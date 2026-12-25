@@ -103,7 +103,7 @@ pub async fn serve(
                             return Ok(());
                         }
                     }
-                    body => conn.mailbox_command(tag, body),
+                    body => conn.mailbox_command(tag, body).await,
                 }
             }
             Event::CommandAuthenticateReceived { command_authenticate } => {
@@ -133,40 +133,42 @@ struct Connection<'a> {
 type Tag = imap_next::imap_types::core::Tag<'static>;
 
 impl Connection<'_> {
-    fn mailbox_command(&mut self, tag: Tag, body: CommandBody<'static>) {
+    async fn mailbox_command(&mut self, tag: Tag, body: CommandBody<'static>) {
         match body {
-            CommandBody::Select { mailbox } => self.select(tag, &mailbox, Access::ReadWrite),
-            CommandBody::Examine { mailbox } => self.select(tag, &mailbox, Access::ReadOnly),
+            CommandBody::Select { mailbox } => self.select(tag, &mailbox, Access::ReadWrite).await,
+            CommandBody::Examine { mailbox } => self.select(tag, &mailbox, Access::ReadOnly).await,
             CommandBody::List { reference, mailbox_wildcard } => {
-                self.list(tag, &pattern(&reference, &mailbox_wildcard), Listing::List);
+                self.list(tag, &pattern(&reference, &mailbox_wildcard), Listing::List).await;
             }
             CommandBody::Lsub { reference, mailbox_wildcard } => {
-                self.list(tag, &pattern(&reference, &mailbox_wildcard), Listing::Lsub);
+                self.list(tag, &pattern(&reference, &mailbox_wildcard), Listing::Lsub).await;
             }
-            CommandBody::Status { mailbox, item_names } => self.status(tag, mailbox, &item_names),
+            CommandBody::Status { mailbox, item_names } => {
+                self.status(tag, mailbox, &item_names).await
+            }
             CommandBody::Noop => {
-                self.refresh();
+                self.refresh().await;
                 enqueue_ok(&mut self.server, tag, "NOOP completed");
             }
-            CommandBody::Subscribe { mailbox } => self.subscribe(tag, &mailbox),
-            body => self.message_command(tag, body),
+            CommandBody::Subscribe { mailbox } => self.subscribe(tag, &mailbox).await,
+            body => self.message_command(tag, body).await,
         }
     }
 
-    fn message_command(&mut self, tag: Tag, body: CommandBody<'static>) {
+    async fn message_command(&mut self, tag: Tag, body: CommandBody<'static>) {
         match body {
             CommandBody::Fetch { sequence_set, macro_or_item_names, uid } => {
-                self.fetch(tag, &sequence_set, &macro_or_item_names, uid);
+                self.fetch(tag, &sequence_set, &macro_or_item_names, uid).await;
             }
             CommandBody::Search { charset, criteria, uid } => {
-                self.search(tag, charset.as_ref(), criteria.as_ref(), uid);
+                self.search(tag, charset.as_ref(), criteria.as_ref(), uid).await;
             }
             CommandBody::Store { sequence_set, kind, response, flags, uid } => {
-                self.store(tag, &sequence_set, kind, response, &flags, uid);
+                self.store(tag, &sequence_set, kind, response, &flags, uid).await;
             }
-            CommandBody::Check => self.check(tag),
-            CommandBody::Close => self.close(tag),
-            CommandBody::Expunge => self.expunge(tag),
+            CommandBody::Check => self.check(tag).await,
+            CommandBody::Close => self.close(tag).await,
+            CommandBody::Expunge => self.expunge(tag).await,
             body => self.refuse(tag, &body),
         }
     }
@@ -191,27 +193,28 @@ impl Connection<'_> {
         }
     }
 
-    fn subscribe(&mut self, tag: Tag, mailbox: &Mailbox<'_>) {
+    async fn subscribe(&mut self, tag: Tag, mailbox: &Mailbox<'_>) {
         let Some(operator) = self.authenticated(&tag) else { return };
-        if self.find_mailbox(&tag, &operator, mailbox).is_some() {
+        if self.find_mailbox(&tag, &operator, mailbox).await.is_some() {
             enqueue_ok(&mut self.server, tag, "SUBSCRIBE completed");
         }
     }
 
-    fn find_mailbox(
+    async fn find_mailbox(
         &mut self,
         tag: &Tag,
         operator: &station::Callsign,
         mailbox: &Mailbox<'_>,
     ) -> Option<Area> {
-        let refusal = match session::find_mailbox(self.messages, operator, &mailbox_name(mailbox)) {
-            Ok(Some(found)) => return Some(found),
-            Ok(None) => "No such mailbox",
-            Err(e) => {
-                log::error!("IMAP could not list the mailboxes: {e}");
-                "The mailboxes could not be read"
-            }
-        };
+        let refusal =
+            match session::find_mailbox(self.messages, operator, &mailbox_name(mailbox)).await {
+                Ok(Some(found)) => return Some(found),
+                Ok(None) => "No such mailbox",
+                Err(e) => {
+                    log::error!("IMAP could not list the mailboxes: {e}");
+                    "The mailboxes could not be read"
+                }
+            };
         enqueue_no(&mut self.server, tag.clone(), refusal);
         None
     }
@@ -276,9 +279,9 @@ impl Connection<'_> {
         ControlFlow::Continue(())
     }
 
-    fn list(&mut self, tag: Tag, pattern: &str, listing: Listing) {
+    async fn list(&mut self, tag: Tag, pattern: &str, listing: Listing) {
         let Some(operator) = self.authenticated(&tag) else { return };
-        let mailboxes = match session::list_mailboxes(self.messages, &operator) {
+        let mailboxes = match session::list_mailboxes(self.messages, &operator).await {
             Ok(mailboxes) => mailboxes,
             Err(e) => {
                 log::error!("IMAP LIST error: {e}");
@@ -298,9 +301,9 @@ impl Connection<'_> {
         enqueue_ok(&mut self.server, tag, completed);
     }
 
-    fn refresh(&mut self) {
+    async fn refresh(&mut self) {
         let Some((operator, area)) = self.session.selection() else { return };
-        let messages = match session::load_mailbox(self.messages, operator, area) {
+        let messages = match session::load_mailbox(self.messages, operator, area).await {
             Ok(messages) => messages,
             Err(e) => {
                 log::error!("IMAP refresh error: {e}");
@@ -315,19 +318,19 @@ impl Connection<'_> {
         }
     }
 
-    fn check(&mut self, tag: Tag) {
+    async fn check(&mut self, tag: Tag) {
         if !self.selected(&tag) {
             return;
         }
-        self.refresh();
+        self.refresh().await;
         enqueue_ok(&mut self.server, tag, "CHECK completed");
     }
 
-    fn select(&mut self, tag: Tag, mailbox: &Mailbox<'_>, access: Access) {
+    async fn select(&mut self, tag: Tag, mailbox: &Mailbox<'_>, access: Access) {
         let Some(operator) = self.authenticated(&tag) else { return };
         self.session.deselect();
-        let Some(area) = self.find_mailbox(&tag, &operator, mailbox) else { return };
-        let msgs = match session::load_mailbox(self.messages, &operator, &area) {
+        let Some(area) = self.find_mailbox(&tag, &operator, mailbox).await else { return };
+        let msgs = match session::load_mailbox(self.messages, &operator, &area).await {
             Ok(msgs) => msgs,
             Err(e) => {
                 log::error!("IMAP SELECT error: {e}");
@@ -362,7 +365,7 @@ impl Connection<'_> {
         self.server.enqueue_status(Status::ok(Some(tag), Some(code), text).unwrap());
     }
 
-    fn fetch(
+    async fn fetch(
         &mut self,
         tag: Tag,
         sequence_set: &SequenceSet,
@@ -379,7 +382,7 @@ impl Connection<'_> {
         let ranges = sequence_set_to_ranges(sequence_set, self.session.max_value(uid));
         let mut unreadable = false;
         for idx in self.session.resolve_set(&ranges, uid) {
-            if let Err(e) = self.fetch_message(idx, &item_names, uid) {
+            if let Err(e) = self.fetch_message(idx, &item_names, uid).await {
                 log::error!("IMAP FETCH body error: {e}");
                 unreadable = true;
             }
@@ -391,20 +394,20 @@ impl Connection<'_> {
         }
     }
 
-    fn fetch_message(
+    async fn fetch_message(
         &mut self,
         idx: usize,
         item_names: &[FetchItem],
         uid: bool,
     ) -> Result<(), StoreError> {
         let body = if item_names.iter().any(needs_body) {
-            Some(self.body(self.session.messages()[idx].header.id)?)
+            Some(self.body(self.session.messages()[idx].header.id).await?)
         } else {
             None
         };
         let newly_seen = item_names.iter().any(sets_seen)
             && self.session.is_writable()
-            && self.store_seen(idx, true);
+            && self.store_seen(idx, true).await;
         let msg = &self.session.messages()[idx];
         let mut items = build_fetch_response(msg, body.as_deref(), item_names, uid, self.node_id);
         if newly_seen && !item_names.contains(&FetchItem::Flags) {
@@ -416,13 +419,14 @@ impl Connection<'_> {
         Ok(())
     }
 
-    fn body(&self, id: message::Id) -> Result<String, StoreError> {
+    async fn body(&self, id: message::Id) -> Result<String, StoreError> {
         self.messages
             .read_body(id, self.session.requester())
+            .await
             .map(|body| internet_utils::wire::crlf(&body))
     }
 
-    fn search(
+    async fn search(
         &mut self,
         tag: Tag,
         charset: Option<&Charset<'_>>,
@@ -440,7 +444,7 @@ impl Connection<'_> {
             self.server.enqueue_status(Status::no(Some(tag), Some(code), text).unwrap());
             return;
         }
-        match self.found(criteria, uid) {
+        match self.found(criteria, uid).await {
             Ok(ids) => {
                 self.server.enqueue_data(Data::Search(ids));
                 enqueue_ok(&mut self.server, tag, "SEARCH completed");
@@ -452,11 +456,15 @@ impl Connection<'_> {
         }
     }
 
-    fn found(&self, criteria: &[SearchKey<'_>], uid: bool) -> Result<Vec<NonZeroU32>, StoreError> {
+    async fn found(
+        &self,
+        criteria: &[SearchKey<'_>],
+        uid: bool,
+    ) -> Result<Vec<NonZeroU32>, StoreError> {
         let needs_body = criteria.iter().any(search::needs_body);
         let mut ids = Vec::new();
         for (idx, message) in self.session.messages().iter().enumerate() {
-            let body = if needs_body { self.body(message.header.id)? } else { String::new() };
+            let body = if needs_body { self.body(message.header.id).await? } else { String::new() };
             let seq = session::seq(idx);
             let candidate = search::Candidate {
                 seq,
@@ -473,7 +481,7 @@ impl Connection<'_> {
         Ok(ids)
     }
 
-    fn store(
+    async fn store(
         &mut self,
         tag: Tag,
         sequence_set: &SequenceSet,
@@ -488,7 +496,7 @@ impl Connection<'_> {
         let changes = FlagChanges::new(kind, flags);
         let ranges = sequence_set_to_ranges(sequence_set, self.session.max_value(uid));
         for idx in self.session.resolve_set(&ranges, uid) {
-            self.store_flags(idx, &changes);
+            self.store_flags(idx, &changes).await;
             let msg = &self.session.messages()[idx];
             let items = build_fetch_response(msg, None, &[FetchItem::Flags], uid, self.node_id);
             if response == StoreResponse::Answer
@@ -500,22 +508,22 @@ impl Connection<'_> {
         enqueue_ok(&mut self.server, tag, "STORE completed");
     }
 
-    fn store_flags(&mut self, idx: usize, changes: &FlagChanges) {
+    async fn store_flags(&mut self, idx: usize, changes: &FlagChanges) {
         if let Some(seen) = changes.seen {
-            self.store_seen(idx, seen);
+            self.store_seen(idx, seen).await;
         }
         if let Some(deleted) = changes.deleted {
             self.session.set_deleted_at(idx, deleted);
         }
     }
 
-    fn store_seen(&mut self, idx: usize, seen: bool) -> bool {
+    async fn store_seen(&mut self, idx: usize, seen: bool) -> bool {
         let header = &self.session.messages()[idx].header;
         if header.read() == seen {
             return false;
         }
         let read_at = seen.then(|| self.clock.now());
-        match self.persist_seen(header, read_at) {
+        match self.persist_seen(header, read_at).await {
             Ok(()) => {
                 self.session.set_read_at(idx, read_at);
                 true
@@ -527,7 +535,7 @@ impl Connection<'_> {
         }
     }
 
-    fn persist_seen(
+    async fn persist_seen(
         &self,
         header: &message::Header,
         read_at: Option<jiff::Timestamp>,
@@ -538,25 +546,25 @@ impl Connection<'_> {
             return Ok(());
         }
         match read_at {
-            Some(at) => self.messages.mark_read(header.id, at, self.session.requester()),
-            None => self.messages.mark_unread(header.id, self.session.requester()),
+            Some(at) => self.messages.mark_read(header.id, at, self.session.requester()).await,
+            None => self.messages.mark_unread(header.id, self.session.requester()).await,
         }
     }
 
-    fn close(&mut self, tag: Tag) {
+    async fn close(&mut self, tag: Tag) {
         if !self.selected(&tag) {
             return;
         }
-        self.kill_deleted();
+        self.kill_deleted().await;
         self.session.close();
         enqueue_ok(&mut self.server, tag, "CLOSE completed");
     }
 
-    fn expunge(&mut self, tag: Tag) {
+    async fn expunge(&mut self, tag: Tag) {
         if !self.writable(&tag) {
             return;
         }
-        let kept = self.kill_deleted();
+        let kept = self.kill_deleted().await;
         for (idx, _) in &kept {
             let flags = MessageDataItem::Flags(current_flags(&self.session.messages()[*idx]));
             let items = Vec1::from(flags);
@@ -571,10 +579,10 @@ impl Connection<'_> {
         }
     }
 
-    fn kill_deleted(&mut self) -> Vec<(usize, &'static str)> {
+    async fn kill_deleted(&mut self) -> Vec<(usize, &'static str)> {
         let mut kept = Vec::new();
         for (idx, id) in self.session.deleted() {
-            let why = match self.messages.kill_message(id, self.session.requester()) {
+            let why = match self.messages.kill_message(id, self.session.requester()).await {
                 Ok(KillResult::Killed | KillResult::NotFound) => continue,
                 Ok(KillResult::NotYours) => {
                     "Only its sender, its recipient or the sysop may delete a message"
@@ -590,10 +598,15 @@ impl Connection<'_> {
         kept
     }
 
-    fn status(&mut self, tag: Tag, mailbox: Mailbox<'static>, item_names: &[StatusDataItemName]) {
+    async fn status(
+        &mut self,
+        tag: Tag,
+        mailbox: Mailbox<'static>,
+        item_names: &[StatusDataItemName],
+    ) {
         let Some(operator) = self.authenticated(&tag) else { return };
-        let Some(area) = self.find_mailbox(&tag, &operator, &mailbox) else { return };
-        let msgs = match session::load_mailbox(self.messages, &operator, &area) {
+        let Some(area) = self.find_mailbox(&tag, &operator, &mailbox).await else { return };
+        let msgs = match session::load_mailbox(self.messages, &operator, &area).await {
             Ok(msgs) => msgs,
             Err(e) => {
                 log::error!("IMAP STATUS load error: {e}");

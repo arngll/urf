@@ -228,11 +228,11 @@ pub(crate) fn cmd_ctext(cfg: &urf::config::Config) -> NodeCtext {
 }
 
 /// Returns the HADR forwarding statistics, for the FWDSTAT command.
-pub(crate) fn cmd_fwdstat(
+pub(crate) async fn cmd_fwdstat(
     cfg: &urf::config::Config,
     hadr: &messagesd_client::hadr::Handle,
 ) -> FwdStatData {
-    let mut destinations = hadr.destinations().unwrap_or_else(|e| {
+    let mut destinations = hadr.destinations().await.unwrap_or_else(|e| {
         log::error!("HADR destinations error: {e}");
         Vec::new()
     });

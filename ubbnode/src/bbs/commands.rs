@@ -468,13 +468,13 @@ fn placed_note(placed: &Placed) -> String {
     format!("Address @{} added from {from}\n", placed.at)
 }
 
-fn chosen(
+async fn chosen(
     bbs: &Bbs,
     which: &Selection,
     requester: Requester,
 ) -> Result<Vec<message::Name>, Diagnostic> {
     let Selection::Numbered(areas) = which else {
-        let found = bbs.select(which, requester).map_err(|e| store_error(&e))?;
+        let found = bbs.select(which, requester).await.map_err(|e| store_error(&e))?;
         return Ok(found.into_iter().map(|entry| entry.name).collect());
     };
     let mut chosen = Vec::new();
@@ -485,38 +485,41 @@ fn chosen(
                 continue;
             }
             let numbered = message::Numbered { area: area.clone(), spans: vec![span] };
-            let found = bbs.mail.messages.numbered(&numbered, requester);
+            let found = bbs.mail.messages.numbered(&numbered, requester).await;
             chosen.extend(found.map_err(|e| store_error(&e))?);
         }
     }
     Ok(chosen)
 }
 
-pub(super) fn chosen_all(
+pub(super) async fn chosen_all(
     bbs: &Bbs,
     which: &[Selection],
     requester: Requester,
 ) -> Result<Vec<message::Name>, Diagnostic> {
     let mut all = Vec::new();
     for selection in which {
-        all.extend(chosen(bbs, selection, requester)?);
+        all.extend(chosen(bbs, selection, requester).await?);
     }
     Ok(all)
 }
 
-pub(super) fn each_chosen(
+pub(super) async fn each_chosen<F>(
     bbs: &Bbs,
     which: &[Selection],
     requester: Requester,
-    mut one: impl FnMut(&message::Name) -> Result<String, Diagnostic>,
-) -> Result<Evaluated, Diagnostic> {
-    let chosen = chosen_all(bbs, which, requester)?;
+    one: impl Fn(message::Name) -> F,
+) -> Result<Evaluated, Diagnostic>
+where
+    F: Future<Output = Result<String, Diagnostic>>,
+{
+    let chosen = chosen_all(bbs, which, requester).await?;
     if chosen.is_empty() {
         return Ok(Evaluated::text("No messages.\n".to_owned()));
     }
     let mut out = String::new();
-    for name in &chosen {
-        out.push_str(&one(name)?);
+    for name in chosen {
+        out.push_str(&one(name).await?);
     }
     Ok(Evaluated::text(out))
 }
@@ -527,7 +530,7 @@ async fn reply(
     which: &Selection,
     requester: Requester,
 ) -> Result<Evaluated, Diagnostic> {
-    let Some(name) = chosen(bbs, which, requester)?.into_iter().next() else {
+    let Some(name) = chosen(bbs, which, requester).await?.into_iter().next() else {
         return Ok(Evaluated::text("No messages.\n".to_owned()));
     };
     let said = match bbs.reply_to(&name, requester).await.map_err(|e| store_error(&e))? {
@@ -556,7 +559,7 @@ async fn change_profile(
     Ok(Evaluated::text(said.to_owned()))
 }
 
-fn area(
+async fn area(
     bbs: &Bbs,
     current: &mut message::Area,
     name: Option<&TypedArea>,
@@ -564,14 +567,16 @@ fn area(
 ) -> Result<Evaluated, Diagnostic> {
     let user = bbs.user();
     let area = name.map_or_else(|| current.clone(), |name| name.of(user));
-    let count = |which: &Selection| bbs.select(which, requester).map(|found| found.len());
+    let count = async |which: Selection| {
+        bbs.select(&which, requester).await.map(|found| found.len()).map_err(|e| store_error(&e))
+    };
     let within = Selection::Area(area.clone());
-    let total = count(&within).map_err(|e| store_error(&e))?;
+    let total = count(within.clone()).await?;
     let own = [message::Area::of_user(user), message::Area::sent_by(user)];
     if name.is_some() && total == 0 && !own.contains(&area) {
         return Ok(Evaluated::text(format!("No area {area}.\n")));
     }
-    let new = count(&both(within, Selection::New)).map_err(|e| store_error(&e))?;
+    let new = count(both(within, Selection::New)).await?;
     let messages = if total == 1 { "message" } else { "messages" };
     let said = format!("Area {area}: {total} {messages}, {new} new.\n");
     *current = area;
@@ -640,7 +645,7 @@ fn filed(bbs: &Bbs, current: &message::Area, file: &str) -> Option<message::Name
     Some(message::Name { area, number })
 }
 
-fn download(
+async fn download(
     bbs: &Bbs,
     current: &message::Area,
     file: &str,
@@ -649,7 +654,7 @@ fn download(
     let Some(name) = filed(bbs, current, file) else {
         return Ok(Evaluated::text("No such message.\n".to_owned()));
     };
-    let header = match bbs.mail.messages.get_named(&name, requester) {
+    let header = match bbs.mail.messages.get_named(&name, requester).await {
         Ok(Some(header)) => header,
         Ok(None) => return Ok(Evaluated::text("No such message.\n".to_owned())),
         Err(StoreError::NotYours(_)) => {
@@ -681,46 +686,59 @@ impl BbsCommands {
             Self::Bye => Ok(Evaluated::then(Control::Exit)),
             Self::Operator => Ok(ask_operator(bbs)),
             Self::Send { kind, dst } => send(bbs, composing, kind, dst).await,
-            Self::Read { which } => each_chosen(bbs, &which, requester, |name| {
-                let read = bbs.read(name, requester).map_err(|e| store_error(&e))?;
-                Ok(format::format_message(&read))
-            }),
-            Self::Kill { which } => each_chosen(bbs, &which, requester, |name| {
-                let killed = bbs.mail.messages.kill_message(name.clone(), requester);
-                Ok(format::format_kill_result(&killed.map_err(|e| store_error(&e))?, name))
-            }),
-            Self::Unkill { which } => each_chosen(bbs, &which, requester, |name| {
-                let unkilled = bbs.mail.messages.unkill_message(name.clone(), requester);
-                Ok(match unkilled.map_err(|e| store_error(&e))? {
-                    UnkillResult::Unkilled => format!("Message {name} restored.\n"),
-                    UnkillResult::NotFound => "Message not found.\n".to_owned(),
-                    UnkillResult::NotYours => {
-                        "Not authorized to restore this message.\n".to_owned()
-                    }
+            Self::Read { which } => {
+                each_chosen(bbs, &which, requester, |name| async move {
+                    let read = bbs.read(&name, requester).await.map_err(|e| store_error(&e))?;
+                    Ok(format::format_message(&read))
                 })
-            }),
-            Self::Delivered { which } => each_chosen(bbs, &which, requester, |name| {
-                let delivered = bbs.mail.messages.mark_delivered(name.clone(), requester);
-                Ok(match delivered.map_err(|e| store_error(&e))? {
-                    DeliverResult::Delivered => format!("Message {name} delivered.\n"),
-                    DeliverResult::NotFound => "Message not found.\n".to_owned(),
-                    DeliverResult::NotYours => {
-                        "Not authorized to deliver this message.\n".to_owned()
-                    }
-                    DeliverResult::NotTraffic => format!("Message {name} is not traffic.\n"),
+                .await
+            }
+            Self::Kill { which } => {
+                each_chosen(bbs, &which, requester, |name| async move {
+                    let killed = bbs.mail.messages.kill_message(name.clone(), requester).await;
+                    Ok(format::format_kill_result(&killed.map_err(|e| store_error(&e))?, &name))
                 })
-            }),
-            Self::Area(name) => area(bbs, here, name.as_ref(), requester),
+                .await
+            }
+            Self::Unkill { which } => {
+                each_chosen(bbs, &which, requester, |name| async move {
+                    let unkilled = bbs.mail.messages.unkill_message(name.clone(), requester).await;
+                    Ok(match unkilled.map_err(|e| store_error(&e))? {
+                        UnkillResult::Unkilled => format!("Message {name} restored.\n"),
+                        UnkillResult::NotFound => "Message not found.\n".to_owned(),
+                        UnkillResult::NotYours => {
+                            "Not authorized to restore this message.\n".to_owned()
+                        }
+                    })
+                })
+                .await
+            }
+            Self::Delivered { which } => {
+                each_chosen(bbs, &which, requester, |name| async move {
+                    let delivered = bbs.mail.messages.mark_delivered(name.clone(), requester).await;
+                    Ok(match delivered.map_err(|e| store_error(&e))? {
+                        DeliverResult::Delivered => format!("Message {name} delivered.\n"),
+                        DeliverResult::NotFound => "Message not found.\n".to_owned(),
+                        DeliverResult::NotYours => {
+                            "Not authorized to deliver this message.\n".to_owned()
+                        }
+                        DeliverResult::NotTraffic => format!("Message {name} is not traffic.\n"),
+                    })
+                })
+                .await
+            }
+            Self::Area(name) => area(bbs, here, name.as_ref(), requester).await,
             Self::List(listing) => {
                 let which = listing.within(here.clone());
-                let entries = bbs.select(&which, requester).map_err(|e| store_error(&e))?;
+                let entries = bbs.select(&which, requester).await.map_err(|e| store_error(&e))?;
                 Ok(Evaluated::value(Value::MsgList(Selection::Listed(entries))))
             }
             Self::Mark { name, which, mark } => {
                 let mut changed = 0;
                 for selection in &which {
                     let scope = Scope { requester, killed: selection.killed() };
-                    let marked = bbs.mail.messages.mark_sequence(&name, selection, mark, &scope);
+                    let marked =
+                        bbs.mail.messages.mark_sequence(&name, selection, mark, &scope).await;
                     changed += marked.map_err(|e| store_error(&e))?;
                 }
                 Ok(Evaluated::text(match mark {
@@ -730,11 +748,11 @@ impl BbsCommands {
             }
             Self::Sequences => {
                 let sequences =
-                    bbs.mail.messages.sequences(bbs.user()).map_err(|e| store_error(&e))?;
+                    bbs.mail.messages.sequences(bbs.user()).await.map_err(|e| store_error(&e))?;
                 Ok(Evaluated::text(format::format_sequences(&sequences)))
             }
             Self::Categories => {
-                let categories = bbs.mail.messages.categories(Some(bbs.user()));
+                let categories = bbs.mail.messages.categories(Some(bbs.user())).await;
                 let categories = categories.map_err(|e| store_error(&e))?;
                 if categories.is_empty() {
                     return Ok(Evaluated::text("No bulletins.\n".to_owned()));
@@ -749,8 +767,8 @@ impl BbsCommands {
             }
             Self::Reply { which } => reply(bbs, composing, &which, requester).await,
             Self::Copy { which, to } => {
-                each_chosen(bbs, std::slice::from_ref(&which), requester, |name| {
-                    Ok(match bbs.copy_to(name, &to, requester) {
+                each_chosen(bbs, std::slice::from_ref(&which), requester, |name| async move {
+                    Ok(match bbs.copy_to(&name, &to, requester).await {
                         Ok(Taken::Got(sent)) => format::format_send_result(&sent),
                         Ok(Taken::NotFound) => "No such message.\n".to_owned(),
                         Ok(Taken::NotYours) => "That message is not yours.\n".to_owned(),
@@ -760,6 +778,7 @@ impl BbsCommands {
                         }
                     })
                 })
+                .await
             }
             Self::Info(lookup) => look_up(bbs, lookup).await,
             Self::Select(which) => Ok(Evaluated::value(Value::MsgList(which))),
@@ -821,7 +840,7 @@ impl BbsCommands {
             Self::Profile => Ok(Evaluated::text(format::format_profile(
                 &bbs.profile().await.map_err(|e| store_error(&e))?,
             ))),
-            Self::Download { file } => download(bbs, here, &file, requester),
+            Self::Download { file } => download(bbs, here, &file, requester).await,
             Self::Upload => Ok(Evaluated {
                 value: Some(Value::Text("Send your file over DIDADIT.\n".to_owned())),
                 control: Control::Transition(Next::Didadit(Box::new(Transfer::Upload))),

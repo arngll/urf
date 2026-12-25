@@ -36,7 +36,7 @@ pub(crate) trait LineUi: Send {
 
     fn stack(&self) -> &CommandStack;
 
-    fn greeting(&mut self, state: &State) -> Option<String>;
+    async fn greeting(&mut self, state: &State) -> Option<String>;
 
     fn prompt(&self, state: &State) -> String;
 
@@ -139,7 +139,7 @@ impl<U: LineUi> LineMode<U> {
         tty: &mut Tty,
         state: &mut State,
     ) -> Result<std::convert::Infallible, Option<Leave>> {
-        if let Some(greeting) = self.ui.greeting(state)
+        if let Some(greeting) = self.ui.greeting(state).await
             && tty.send(&greeting).await.is_err()
         {
             return Err(None);

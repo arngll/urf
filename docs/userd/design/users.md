@@ -331,10 +331,10 @@ proved the callsign, and keeps what the session has proved since as
 `userd_client::Client` holds three handles, one for each service:
 `AuthService`, `profile::Handle` and `wp::Handle`.  Their methods take
 and return the types the rest of the station uses, and a reply is parsed
-before a caller sees it.  The calls themselves are made by a thread of
-the client's own, through `urf::calls`, which `messagesd-client` uses too.
-Both clients read and write times, counts and callsigns with the functions
-of `urf::time` and `urf::packet::wire`.
+before a caller sees it.  The calls themselves are made on the runtime of
+the program that uses the client, through `urf::calls`, which
+`messagesd-client` uses too.  Both clients read and write times, counts
+and callsigns with the functions of `urf::time` and `urf::packet::wire`.
 
 The methods of all three handles are asynchronous.  The programs that
 call them serve others at the same time, so a caller that waits for

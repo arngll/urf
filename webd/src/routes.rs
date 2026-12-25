@@ -132,7 +132,7 @@ async fn handle_mail(State(state): State<HttpState>) -> Result<Html, StatusCode>
     let scope = Scope { requester: Requester::Anonymous, killed: false };
     let bulletins = message::Selection::Bulletins(None);
     let newest = message::Selection::Last(MAIL_PAGE, Box::new(bulletins));
-    let entries = state.messagesd.messages.select(&newest, &scope).map_err(|e| {
+    let entries = state.messagesd.messages.select(&newest, &scope).await.map_err(|e| {
         log::error!("store error: {e}");
         crate::unread(&e)
     })?;

@@ -196,11 +196,11 @@ impl TextUi {
     /// It begins with our SID line, which tells the remote that we support
     /// FBB forwarding.  A remote that answers with its own SID starts
     /// forwarding.
-    pub(crate) fn welcome(&self, proven: Proven) -> String {
+    pub(crate) async fn welcome(&mut self, proven: Proven) -> String {
         let sid = self.caller.offer().sid.line();
         let bbs = &self.bbs;
-        let total = bbs.mail.messages.message_count().unwrap_or(0);
-        let new_count = bbs.mail.messages.count_new_for(bbs.user()).unwrap_or(0);
+        let total = bbs.mail.messages.message_count().await.unwrap_or(0);
+        let new_count = bbs.mail.messages.count_new_for(bbs.user()).await.unwrap_or(0);
         let sysop = if proven.sysop() { " [Sysop]" } else { "" };
         let messages = if total == 1 { "message" } else { "messages" };
         format!(
@@ -266,7 +266,7 @@ impl TextUi {
         subject: &str,
         body: &str,
     ) -> Vec<Response> {
-        match self.bbs.store(composition.kind, composition.dst.clone(), subject, body) {
+        match self.bbs.store(composition.kind, composition.dst.clone(), subject, body).await {
             Ok(result) => {
                 if let Err(e) = self.bbs.mail.forward.route_pending().await {
                     log::warn!("BBS: message stored but the forward task did not answer: {e}");
@@ -289,12 +289,12 @@ impl LineUi for TextUi {
         &self.stack
     }
 
-    fn greeting(&mut self, state: &State) -> Option<String> {
+    async fn greeting(&mut self, state: &State) -> Option<String> {
         if self.stage != Stage::Greeting {
             return None;
         }
         self.stage = Stage::Offered;
-        Some(self.welcome(state.proven))
+        Some(self.welcome(state.proven).await)
     }
 
     fn prompt(&self, _state: &State) -> String {

@@ -1,16 +1,13 @@
 // SPDX-License-Identifier: ISC
 
 use std::os::unix::net::UnixStream;
-use std::sync::Arc;
-use std::sync::mpsc::sync_channel;
 use std::time::Duration;
 
-use tokio::sync::oneshot;
 use tonic::transport::Channel;
 use tonic::{Response, Status};
 
 use crate::dial::{self, Address};
-use crate::store::{StoreError, actor};
+use crate::store::StoreError;
 
 pub const WITHIN: Duration = Duration::from_secs(30);
 
@@ -20,8 +17,6 @@ pub enum Error {
     Refused(Box<Status>),
     #[error("no reply within {0:?}")]
     NoReply(Duration),
-    #[error("the thread that makes the calls is gone")]
-    Gone,
 }
 
 pub fn said(status: &Status) -> String {
@@ -34,88 +29,45 @@ pub fn said(status: &Status) -> String {
 
 #[derive(Clone)]
 pub struct Calls {
-    running: Arc<Running>,
     channel: Channel,
     within: Duration,
 }
 
-struct Running {
-    runtime: tokio::runtime::Handle,
-    _until: Option<oneshot::Sender<()>>,
-}
-
 impl Calls {
-    pub fn at(name: &str, address: &Address, within: Duration) -> std::io::Result<Self> {
-        Self::start(name, within, || Ok(dial::dial_lazy(address)))
+    pub fn new(channel: Channel, within: Duration) -> Self {
+        Self { channel, within }
     }
 
-    pub fn over(name: &str, stream: UnixStream, within: Duration) -> std::io::Result<Self> {
-        Self::start(name, within, || {
-            stream.set_nonblocking(true)?;
-            Ok(dial::over(tokio::net::UnixStream::from_std(stream)?))
-        })
+    pub fn at(address: &Address, within: Duration) -> Self {
+        Self::new(dial::dial_lazy(address), within)
     }
 
-    fn start(
-        name: &str,
-        within: Duration,
-        connect: impl FnOnce() -> std::io::Result<Channel>,
-    ) -> std::io::Result<Self> {
-        let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
-        let channel = {
-            let _entered = runtime.enter();
-            connect()?
-        };
-        let (until, dropped) = oneshot::channel();
-        let running = Arc::new(Running { runtime: runtime.handle().clone(), _until: Some(until) });
-        std::thread::Builder::new().name(name.to_owned()).spawn(move || {
-            let _ = runtime.block_on(dropped);
-        })?;
-        Ok(Self { running, channel, within })
-    }
-
-    pub fn on_this_runtime(channel: Channel, within: Duration) -> Self {
-        let running = Running { runtime: tokio::runtime::Handle::current(), _until: None };
-        Self { running: Arc::new(running), channel, within }
+    pub fn over(stream: UnixStream, within: Duration) -> std::io::Result<Self> {
+        stream.set_nonblocking(true)?;
+        Ok(Self::new(dial::over(tokio::net::UnixStream::from_std(stream)?), within))
     }
 
     pub fn channel(&self) -> Channel {
         self.channel.clone()
     }
 
-    pub fn spawn(&self, task: impl Future<Output = ()> + Send + 'static) {
-        self.running.runtime.spawn(task);
+    pub async fn ask<T>(&self, call: impl Future<Output = Result<T, Status>>) -> Result<T, Error> {
+        match tokio::time::timeout(self.within, call).await {
+            Ok(answer) => answer.map_err(refused),
+            Err(_) => Err(Error::NoReply(self.within)),
+        }
     }
 
-    pub async fn ask<T: Send + 'static>(
+    pub async fn ask_without_limit<T>(
         &self,
-        call: impl Future<Output = Result<T, Status>> + Send + 'static,
+        call: impl Future<Output = Result<T, Status>>,
     ) -> Result<T, Error> {
-        let within = self.within;
-        let asked =
-            self.running.runtime.spawn(async move { tokio::time::timeout(within, call).await });
-        answered(asked.await.map_err(|_| Error::Gone)?, within)
+        call.await.map_err(refused)
     }
+}
 
-    pub async fn ask_without_limit<T: Send + 'static>(
-        &self,
-        call: impl Future<Output = Result<T, Status>> + Send + 'static,
-    ) -> Result<T, Error> {
-        let answer = self.running.runtime.spawn(call).await.map_err(|_| Error::Gone)?;
-        answer.map_err(|status| Error::Refused(Box::new(status)))
-    }
-
-    pub fn run<T: Send + 'static>(
-        &self,
-        call: impl Future<Output = Result<T, Status>> + Send + 'static,
-    ) -> Result<T, Error> {
-        let within = self.within;
-        let (answer, answers) = sync_channel(1);
-        self.running.runtime.spawn(async move {
-            let _ = answer.send(tokio::time::timeout(within, call).await);
-        });
-        answered(actor::reply(&answers).map_err(|_| Error::Gone)?, within)
-    }
+fn refused(status: Status) -> Error {
+    Error::Refused(Box::new(status))
 }
 
 #[derive(Clone)]
@@ -134,33 +86,12 @@ impl<C: Clone> Service<C> {
         self.client.clone()
     }
 
-    pub fn run<T, F>(&self, call: impl FnOnce(C) -> F) -> Result<T, StoreError>
-    where
-        T: Send + 'static,
-        F: Future<Output = Result<Response<T>, Status>> + Send + 'static,
-    {
-        let reply = self.calls.run(call(self.client()));
-        reply.map(Response::into_inner).map_err(|error| (self.failed)(&error))
-    }
-
     pub async fn ask<T, F>(&self, call: impl FnOnce(C) -> F) -> Result<T, StoreError>
     where
-        T: Send + 'static,
-        F: Future<Output = Result<Response<T>, Status>> + Send + 'static,
+        F: Future<Output = Result<Response<T>, Status>>,
     {
         let reply = self.calls.ask(call(self.client())).await;
         reply.map(Response::into_inner).map_err(|error| (self.failed)(&error))
-    }
-}
-
-fn answered<T>(
-    answer: Result<Result<T, Status>, tokio::time::error::Elapsed>,
-    within: Duration,
-) -> Result<T, Error> {
-    match answer {
-        Ok(Ok(answered)) => Ok(answered),
-        Ok(Err(status)) => Err(Error::Refused(Box::new(status))),
-        Err(_) => Err(Error::NoReply(within)),
     }
 }
 

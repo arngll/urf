@@ -23,8 +23,6 @@ use urf::store::StoreError;
 
 pub const LARGEST: usize = 64 * 1024 * 1024;
 
-const THREAD: &str = "messagesd-calls";
-
 #[derive(Clone)]
 pub struct Client {
     pub messages: message::Handle,
@@ -33,16 +31,16 @@ pub struct Client {
 }
 
 impl Client {
-    pub fn at(address: &Address) -> Result<Self, StoreError> {
+    pub fn at(address: &Address) -> Self {
         Self::at_within(address, WITHIN)
     }
 
-    pub fn at_within(address: &Address, within: Duration) -> Result<Self, StoreError> {
-        Ok(Self::calling(Calls::at(THREAD, address, within)?))
+    pub fn at_within(address: &Address, within: Duration) -> Self {
+        Self::calling(Calls::at(address, within))
     }
 
     pub fn over(stream: UnixStream) -> Result<Self, StoreError> {
-        Ok(Self::calling(Calls::over(THREAD, stream, WITHIN)?))
+        Ok(Self::calling(Calls::over(stream, WITHIN)?))
     }
 
     fn calling(calls: Calls) -> Self {

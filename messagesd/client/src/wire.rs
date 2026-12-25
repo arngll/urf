@@ -690,7 +690,6 @@ pub(crate) fn failed(error: &calls::Error) -> StoreError {
     match error {
         calls::Error::Refused(status) => self::error(status),
         calls::Error::NoReply(_) => StoreError::Messagesd(error.to_string()),
-        calls::Error::Gone => StoreError::Gone,
     }
 }
 

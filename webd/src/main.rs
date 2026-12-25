@@ -61,7 +61,7 @@ async fn state(
     let sessions = userd_client::sessions::Sessions::at(userd);
     let messagesd =
         directory.get(lookup::Service::Messagesd).context("the station runs no messagesd")?;
-    let messagesd = messagesd_client::Client::at(messagesd)?;
+    let messagesd = messagesd_client::Client::at(messagesd);
     let partners = config.mail().map_or(&[][..], |mail| &mail.forward_remotes);
     let chat = config.services.as_ref().and_then(|services| services.chat.as_ref());
     let monitor_log = MonitorLog::new(MONITOR_LOG_CAPACITY);
@@ -69,7 +69,7 @@ async fn state(
         clock: Clock::system(),
         packetd: Arc::new(packetd(&directory, &monitor_log, stopping)),
         sessions: sessions.clone(),
-        users: userd_client::Client::at(userd)?,
+        users: userd_client::Client::at(userd),
         mheard: urf::store::mheard::Handle::open_for(&config)?,
         forward: Some(messagesd.forward(partners)),
         messagesd,

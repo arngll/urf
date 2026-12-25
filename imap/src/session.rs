@@ -244,13 +244,13 @@ impl Session {
 }
 
 /// Load messages for a mailbox from the store.
-pub(crate) fn load_mailbox(
+pub(crate) async fn load_mailbox(
     messages: &messagesd_client::message::Handle,
     user: &station::Callsign,
     area: &Area,
 ) -> Result<Vec<MailboxMessage>, StoreError> {
     let scope = Scope { requester: Requester::User(*user), killed: false };
-    let mut entries = messages.select(&message::Selection::Area(area.clone()), &scope)?;
+    let mut entries = messages.select(&message::Selection::Area(area.clone()), &scope).await?;
     if *area == Area::sent_by(user) {
         for message::Entry { header, .. } in &mut entries {
             header.read_at.get_or_insert(header.created);
@@ -268,12 +268,12 @@ pub(crate) fn load_mailbox(
 }
 
 /// List available mailboxes (INBOX, INBOX/SENT and bulletin categories).
-pub(crate) fn list_mailboxes(
+pub(crate) async fn list_mailboxes(
     messages: &messagesd_client::message::Handle,
     user: &station::Callsign,
 ) -> Result<Vec<Area>, StoreError> {
     let own = Area::of_user(user);
-    let categories = messages.categories(None)?;
+    let categories = messages.categories(None).await?;
     let bulletin_areas: Vec<Area> = categories
         .iter()
         .filter_map(|category| Area::addressed_to(&category.name))
@@ -283,13 +283,13 @@ pub(crate) fn list_mailboxes(
     Ok([own, Area::sent_by(user)].into_iter().chain(bulletin_areas).collect())
 }
 
-pub(crate) fn find_mailbox(
+pub(crate) async fn find_mailbox(
     messages: &messagesd_client::message::Handle,
     user: &station::Callsign,
     name: &str,
 ) -> Result<Option<Area>, StoreError> {
     let Some(area) = area_named(name, user) else { return Ok(None) };
-    let mailboxes = list_mailboxes(messages, user)?;
+    let mailboxes = list_mailboxes(messages, user).await?;
     Ok(mailboxes.contains(&area).then_some(area))
 }
 

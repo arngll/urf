@@ -382,9 +382,9 @@ async fn start(starting: Starting<'_>, supervisor: &mut Supervisor) -> anyhow::R
     }
     let userd = directory.get(Service::Userd).context("stationd runs no userd")?;
     let sessions = userd_client::sessions::Sessions::at(userd);
-    let users = userd_client::Client::at(userd)?;
+    let users = userd_client::Client::at(userd);
     let messagesd = directory.get(Service::Messagesd).context("stationd runs no messagesd")?;
-    let messagesd = messagesd_client::Client::at(messagesd)?;
+    let messagesd = messagesd_client::Client::at(messagesd);
     let station = services::Station {
         config: sc,
         packet: packetd.clone().unwrap_or_else(|| Arc::new(urf::packetd::Protocol::none())),

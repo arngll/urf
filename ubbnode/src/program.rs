@@ -185,9 +185,9 @@ pub async fn run(mode: Mode, caller: Caller) -> anyhow::Result<()> {
     let mheard = urf::store::mheard::Handle::open_for(&config)?;
     let userd = socket.lookup().find(Service::Userd).await?;
     let sessions = Sessions::at(&userd);
-    let users = userd_client::Client::at(&userd)?;
+    let users = userd_client::Client::at(&userd);
     let messagesd = socket.lookup().find(Service::Messagesd).await?;
-    let messagesd = messagesd_client::Client::at(&messagesd)?;
+    let messagesd = messagesd_client::Client::at(&messagesd);
     let partners = config.mail().map_or(&[][..], |mail| &mail.forward_remotes);
     let forward = messagesd.forward(partners);
 

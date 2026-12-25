@@ -116,7 +116,7 @@ impl DbActor {
     }
 }
 
-pub fn reply<T>(replies: &Receiver<T>) -> Result<T, StoreError> {
+fn reply<T>(replies: &Receiver<T>) -> Result<T, StoreError> {
     let reply = match tokio::runtime::Handle::try_current() {
         Ok(runtime) if runtime.runtime_flavor() == tokio::runtime::RuntimeFlavor::MultiThread => {
             tokio::task::block_in_place(|| replies.recv())

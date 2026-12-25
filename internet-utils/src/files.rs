@@ -32,12 +32,12 @@ impl From<StoreError> for NotServed {
 
 /// The header of the message that a file path names, if the path and the
 /// requester are allowed to read it.
-fn header_at(
+async fn header_at(
     messages: &message::Handle,
     name: &Name,
     requester: Requester,
 ) -> Result<Header, NotServed> {
-    let header = messages.get_named(name, requester)?.ok_or(NotServed::NoSuchFile)?;
+    let header = messages.get_named(name, requester).await?.ok_or(NotServed::NoSuchFile)?;
     let user = requester.callsign();
     let in_own_area = user.is_some_and(|user| name.area == Area::of_user(user));
     let in_sent_area = user.is_some_and(|user| name.area == Area::sent_by(user));
@@ -86,7 +86,7 @@ enum Directory<'a> {
     Bulletins(Recipient),
 }
 
-fn directory_of<'a>(
+async fn directory_of<'a>(
     messages: &message::Handle,
     area: &Area,
     requester: &'a Requester,
@@ -99,7 +99,7 @@ fn directory_of<'a>(
             return Ok(Some(Directory::SentBy(user)));
         }
     }
-    let mut categories = messages.categories(None)?.into_iter().map(|category| category.name);
+    let mut categories = messages.categories(None).await?.into_iter().map(|category| category.name);
     let category = categories.find(|name| Area::addressed_to(name).as_ref() == Some(area));
     Ok(category.map(Directory::Bulletins))
 }
@@ -132,45 +132,49 @@ impl Kind {
     }
 }
 
-pub fn stat(
+pub async fn stat(
     messages: &message::Handle,
     path: &Path,
     requester: Requester,
 ) -> Result<Kind, NotServed> {
     match classify_path(path) {
         VPath::Root => Ok(Kind::Dir),
-        VPath::Area(area) => match directory_of(messages, &area, &requester)? {
+        VPath::Area(area) => match directory_of(messages, &area, &requester).await? {
             Some(_) => Ok(Kind::Dir),
             None => Err(NotServed::NoSuchFile),
         },
-        VPath::Message(name) => Ok(Kind::file(&header_at(messages, &name, requester)?)),
+        VPath::Message(name) => Ok(Kind::file(&header_at(messages, &name, requester).await?)),
         VPath::NotFound => Err(NotServed::NoSuchFile),
     }
 }
 
-pub fn list(
+pub async fn list(
     messages: &message::Handle,
     path: &Path,
     requester: Requester,
 ) -> Result<Vec<Entry>, NotServed> {
     let area = match classify_path(path) {
-        VPath::Root => return list_root(messages, requester),
+        VPath::Root => return list_root(messages, requester).await,
         VPath::Area(area) => area,
         VPath::Message(_) | VPath::NotFound => return Err(NotServed::NotADirectory),
     };
-    let directory = directory_of(messages, &area, &requester)?.ok_or(NotServed::NotADirectory)?;
+    let directory =
+        directory_of(messages, &area, &requester).await?.ok_or(NotServed::NotADirectory)?;
     match directory {
-        Directory::Own(user) => list_own(messages, user),
-        Directory::SentBy(user) => Ok(files(&messages.list_sent(user, Id(0), LIST_LIMIT)?)),
+        Directory::Own(user) => list_own(messages, user).await,
+        Directory::SentBy(user) => Ok(files(&messages.list_sent(user, Id(0), LIST_LIMIT).await?)),
         Directory::Bulletins(category) => {
-            Ok(files(&messages.list_bulletins(category.as_str(), Id(0), LIST_LIMIT)?))
+            Ok(files(&messages.list_bulletins(category.as_str(), Id(0), LIST_LIMIT).await?))
         }
     }
 }
 
-fn list_root(messages: &message::Handle, requester: Requester) -> Result<Vec<Entry>, NotServed> {
+async fn list_root(
+    messages: &message::Handle,
+    requester: Requester,
+) -> Result<Vec<Entry>, NotServed> {
     let own = requester.callsign().map(Area::of_user);
-    let categories = messages.categories(None)?;
+    let categories = messages.categories(None).await?;
     let bulletin_areas = categories
         .iter()
         .filter_map(|category| Area::addressed_to(&category.name))
@@ -178,9 +182,12 @@ fn list_root(messages: &message::Handle, requester: Requester) -> Result<Vec<Ent
     Ok(own.iter().cloned().chain(bulletin_areas).map(|area| Entry::dir(&area)).collect())
 }
 
-fn list_own(messages: &message::Handle, user: &station::Callsign) -> Result<Vec<Entry>, NotServed> {
-    let mut filed = messages.list_for_user(user, Id(0), LIST_LIMIT)?;
-    filed.extend(messages.list_bulletins(user.as_str(), Id(0), LIST_LIMIT)?);
+async fn list_own(
+    messages: &message::Handle,
+    user: &station::Callsign,
+) -> Result<Vec<Entry>, NotServed> {
+    let mut filed = messages.list_for_user(user, Id(0), LIST_LIMIT).await?;
+    filed.extend(messages.list_bulletins(user.as_str(), Id(0), LIST_LIMIT).await?);
     filed.sort_by_key(|entry| entry.name.number);
     let mut entries = vec![Entry::dir(&Area::sent_by(user))];
     entries.extend(files(&filed));
@@ -191,7 +198,7 @@ fn files(filed: &[types::Entry]) -> Vec<Entry> {
     filed.iter().map(Entry::file).collect()
 }
 
-pub fn contents(
+pub async fn contents(
     messages: &message::Handle,
     path: &Path,
     requester: Requester,
@@ -200,8 +207,8 @@ pub fn contents(
     let VPath::Message(name) = classify_path(path) else {
         return Err(NotServed::NoSuchFile);
     };
-    let hdr = header_at(messages, &name, requester)?;
-    let body = messages.read_body(hdr.id, requester)?;
+    let hdr = header_at(messages, &name, requester).await?;
+    let body = messages.read_body(hdr.id, requester).await?;
     Ok(crate::rfc822::render(&hdr, &body, node_id).into_bytes())
 }
 
@@ -211,7 +218,7 @@ pub mod testing {
 
     use super::*;
 
-    pub(crate) fn stored(store: &message::Handle, msg_type: Type, to: &str, body: &str) {
+    pub(crate) async fn stored(store: &message::Handle, msg_type: Type, to: &str, body: &str) {
         let new = New {
             msg_type,
             from: "W1AW".into(),
@@ -220,13 +227,13 @@ pub mod testing {
             created: jiff::Timestamp::UNIX_EPOCH,
             ..Default::default()
         };
-        store.create_message(new, body).unwrap();
+        store.create_message(new, body).await.unwrap();
     }
 
-    pub fn filed() -> message::Handle {
+    pub async fn filed() -> message::Handle {
         let store = messagesd::test_util::served().client.messages;
-        stored(&store, Type::Personal, "K1ABC", "their secret");
-        stored(&store, Type::Bulletin, "WX", "weather");
+        stored(&store, Type::Personal, "K1ABC", "their secret").await;
+        stored(&store, Type::Bulletin, "WX", "weather").await;
         store
     }
 }

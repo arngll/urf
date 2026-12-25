@@ -330,7 +330,7 @@ where
                 Response::RetrieveMessage(id) => conn.retrieve(id, None).await?,
                 Response::RetrieveTop { id, lines } => conn.retrieve(id, Some(lines)).await?,
                 Response::Close => {
-                    conn.update();
+                    conn.update().await;
                     return Ok(conn.lines.flush().await?);
                 }
             }
@@ -371,7 +371,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Connection<'_, S> {
                 return Ok(ControlFlow::Break(()));
             }
         }
-        let answer = match self.entries(&operator) {
+        let answer = match self.entries(&operator).await {
             Ok(entries) => self.session.confirm_auth(Some((operator, entries))),
             Err(e) => {
                 log::error!("POP3 store error: {e}");
@@ -382,22 +382,31 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Connection<'_, S> {
         Ok(ControlFlow::Continue(()))
     }
 
-    fn entries(&self, operator: &station::Callsign) -> Result<Vec<MailboxEntry>, StoreError> {
+    async fn entries(&self, operator: &station::Callsign) -> Result<Vec<MailboxEntry>, StoreError> {
         let limit = messagesd_client::message::LIST_LIMIT;
-        let listed = self.messages.list_for_user(operator, message::Id(0), limit)?;
-        let entries = listed
-            .iter()
-            .zip(1..)
-            .map(|(message::Entry { header, .. }, seq)| {
-                let body = self.messages.read_body(header.id, self.requester).unwrap_or_else(|e| {
-                    log::error!("POP3 store error for message #{}: {e}", header.id);
-                    String::new()
-                });
-                let size = full_text(header, &body, self.node_id).len();
-                MailboxEntry { seq, msg_id: header.id, size }
-            })
-            .collect();
+        let listed = self.messages.list_for_user(operator, message::Id(0), limit).await?;
+        let mut entries = Vec::with_capacity(listed.len());
+        for (message::Entry { header, .. }, seq) in listed.iter().zip(1..) {
+            let body = self.messages.read_body(header.id, self.requester).await;
+            let body = body.unwrap_or_else(|e| {
+                log::error!("POP3 store error for message #{}: {e}", header.id);
+                String::new()
+            });
+            let size = full_text(header, &body, self.node_id).len();
+            entries.push(MailboxEntry { seq, msg_id: header.id, size });
+        }
         Ok(entries)
+    }
+
+    async fn found(
+        &self,
+        id: message::Id,
+    ) -> Result<Option<(message::Header, String)>, StoreError> {
+        let Some(header) = self.messages.get_header(id, self.requester).await? else {
+            return Ok(None);
+        };
+        let body = self.messages.read_body(id, self.requester).await?;
+        Ok(Some((header, body)))
     }
 
     /// Write a message as RFC 822 text: all of it, or its headers and the
@@ -407,12 +416,8 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Connection<'_, S> {
         id: message::Id,
         top: Option<usize>,
     ) -> Result<(), std::io::Error> {
-        let (messages, requester) = (self.messages, self.requester);
+        let found = self.found(id).await;
         let stream = self.lines.stream();
-        let found = messages.get_header(id, requester).and_then(|header| match header {
-            Some(header) => Ok(Some((header, messages.read_body(id, requester)?))),
-            None => Ok(None),
-        });
         let (header, body) = match found {
             Ok(Some(found)) => found,
             Ok(None) | Err(StoreError::NotYours(_)) => {
@@ -439,9 +444,9 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Connection<'_, S> {
         internet_utils::wire::write_dot_stuffed(stream, &text).await
     }
 
-    fn update(&self) {
+    async fn update(&self) {
         if !self.session.deleted().is_empty()
-            && let Err(e) = self.messages.kill_by_ids(self.session.deleted(), self.requester)
+            && let Err(e) = self.messages.kill_by_ids(self.session.deleted(), self.requester).await
         {
             log::error!("POP3 kill_by_ids: {e}");
         }

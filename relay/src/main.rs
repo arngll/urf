@@ -29,7 +29,7 @@ impl Station {
             Login::Open
         };
         let messagesd = lookup.find(Service::Messagesd).await.context("cannot find messagesd")?;
-        let messagesd = messagesd_client::Client::at(&messagesd)?;
+        let messagesd = messagesd_client::Client::at(&messagesd);
         let partners = config.mail().map(|mail| &*mail.forward_remotes).unwrap_or_default();
         let forward = messagesd.forward(partners);
         Ok(Self { login, packet: packetd(lookup).await, forward })

@@ -128,16 +128,18 @@ async fn queue_for(
     Ok(Evaluated::text(said))
 }
 
-fn chosen_ids(
+async fn chosen_ids(
     bbs: &Bbs,
     which: &[Selection],
     requester: Requester,
 ) -> Result<Vec<(message::Name, Option<message::Id>)>, Diagnostic> {
-    let identified = |name: message::Name| {
-        let header = bbs.mail.messages.get_named(&name, requester).map_err(|e| store_error(&e))?;
-        Ok((name, header.map(|header| header.id)))
-    };
-    chosen_all(bbs, which, requester)?.into_iter().map(identified).collect()
+    let mut identified = Vec::new();
+    for name in chosen_all(bbs, which, requester).await? {
+        let header = bbs.mail.messages.get_named(&name, requester).await;
+        let header = header.map_err(|e| store_error(&e))?;
+        identified.push((name, header.map(|header| header.id)));
+    }
+    Ok(identified)
 }
 
 fn shown(held: Result<Holding, StoreError>, name: &message::Name) -> Result<String, Diagnostic> {
@@ -153,21 +155,28 @@ impl Commands for BbsSysopCommands {
         bbs: &mut Self::Context,
         state: &mut State,
     ) -> Result<Evaluated, Diagnostic> {
+        let bbs = &*bbs;
         let requester = bbs.requester(state.proven);
         match self {
-            Self::Hold(which) => each_chosen(bbs, &which, requester, |name| {
-                shown(bbs.mail.messages.hold_message(name.clone(), requester), name)
-            }),
-            Self::Unhold(which) => each_chosen(bbs, &which, requester, |name| {
-                shown(bbs.mail.messages.unhold_message(name.clone(), requester), name)
-            }),
+            Self::Hold(which) => {
+                each_chosen(bbs, &which, requester, |name| async move {
+                    shown(bbs.mail.messages.hold_message(name.clone(), requester).await, &name)
+                })
+                .await
+            }
+            Self::Unhold(which) => {
+                each_chosen(bbs, &which, requester, |name| async move {
+                    shown(bbs.mail.messages.unhold_message(name.clone(), requester).await, &name)
+                })
+                .await
+            }
             Self::ForwardNow(partner) => forward_now(&bbs.mail.forward, &partner).await,
             Self::Reroute => Ok(Evaluated::text(match bbs.mail.forward.reroute().await {
                 Ok(_) => "Ok\n".to_owned(),
                 Err(e) => format!("*** REROUTEMSGS: {e}\n"),
             })),
             Self::QueueFor(partner, which) => {
-                let chosen = chosen_ids(bbs, &which, requester)?;
+                let chosen = chosen_ids(bbs, &which, requester).await?;
                 queue_for(&bbs.mail.forward, &partner, chosen).await
             }
         }

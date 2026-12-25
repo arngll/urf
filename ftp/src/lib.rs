@@ -254,7 +254,7 @@ impl StorageBackend<User> for Storage {
         _user: &User,
         path: P,
     ) -> storage::Result<Self::Metadata> {
-        let kind = files::stat(&self.messages, path.as_ref(), self.requester);
+        let kind = files::stat(&self.messages, path.as_ref(), self.requester).await;
         Ok(Meta::of(kind.map_err(refused)?, self.opened))
     }
 
@@ -263,7 +263,7 @@ impl StorageBackend<User> for Storage {
         _user: &User,
         path: P,
     ) -> storage::Result<Vec<Fileinfo<PathBuf, Self::Metadata>>> {
-        let entries = files::list(&self.messages, path.as_ref(), self.requester);
+        let entries = files::list(&self.messages, path.as_ref(), self.requester).await;
         Ok(entries
             .map_err(refused)?
             .into_iter()
@@ -281,6 +281,7 @@ impl StorageBackend<User> for Storage {
         start_pos: u64,
     ) -> storage::Result<Box<dyn tokio::io::AsyncRead + Send + Sync + Unpin>> {
         let bytes = files::contents(&self.messages, path.as_ref(), self.requester, &self.node_id)
+            .await
             .map_err(refused)?;
         let start = usize::try_from(start_pos).unwrap_or(usize::MAX);
         let slice = if start < bytes.len() { &bytes[start..] } else { &[] };
@@ -338,7 +339,7 @@ impl StorageBackend<User> for Storage {
         _user: &User,
         path: P,
     ) -> storage::Result<()> {
-        match files::stat(&self.messages, path.as_ref(), self.requester) {
+        match files::stat(&self.messages, path.as_ref(), self.requester).await {
             Ok(files::Kind::Dir) => Ok(()),
             Err(error @ files::NotServed::Store(_)) => Err(refused(error)),
             Ok(files::Kind::File { .. }) | Err(_) => Err(refused(files::NotServed::NotADirectory)),

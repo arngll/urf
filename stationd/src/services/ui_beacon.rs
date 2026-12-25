@@ -115,7 +115,7 @@ async fn run(
     while ticks.next().await {
         let mut beacons: Vec<(&station::Id, Vec<u8>)> = Vec::new();
         if config.headers {
-            match messages.bulletins_since(last) {
+            match messages.bulletins_since(last).await {
                 Ok(headers) => {
                     if let Some(newest) = headers.last() {
                         last = newest.id;
@@ -126,7 +126,7 @@ async fn run(
             }
         }
         if config.mail_for {
-            match messages.who_has_unread() {
+            match messages.who_has_unread().await {
                 Ok(calls) => {
                     let payload = format_mail_for_beacon(&calls);
                     if !payload.is_empty() {

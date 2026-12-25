@@ -23,7 +23,7 @@ async fn main() -> anyhow::Result<()> {
         mail: config.mail,
         packet_logs: config.packet_logs,
         isp_gateway: config.isp_gateway,
-        users: userd_client::Client::at_within(&userd, USERD_WITHIN)?,
+        users: userd_client::Client::at_within(&userd, USERD_WITHIN),
         clock: Clock::system(),
     };
     let router = messagesd::router(stores, station).context("cannot start the forward task")?;

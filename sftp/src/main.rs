@@ -30,7 +30,7 @@ async fn main() -> anyhow::Result<()> {
     let station = Socket::inherited().await?;
     let messagesd =
         station.lookup().find(Service::Messagesd).await.context("cannot find messagesd")?;
-    let messages = messagesd_client::Client::at(&messagesd)?.messages;
+    let messages = messagesd_client::Client::at(&messagesd).messages;
     log::info!("SFTP for {user}");
     let sftp = SftpSession::new(messages, config.station.id, *user.operator());
     urf_sftp::serve(sftp, channel).await?;

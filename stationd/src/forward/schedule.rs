@@ -66,16 +66,16 @@ async fn run_queues(forward: &Handle, due: &[station::Id]) {
 
 async fn learn_hops(packet: &Protocol, hadr: &hadr::Handle) {
     let Ok(tables) = packet.routes().await else { return };
-    if let Err(e) = record_hops(&tables, hadr) {
+    if let Err(e) = record_hops(&tables, hadr).await {
         log::error!("recording the hops to the partners: {e}");
     }
 }
 
-fn record_hops(tables: &Tables, hadr: &hadr::Handle) -> Result<(), StoreError> {
-    for destination in hadr.destinations()? {
+async fn record_hops(tables: &Tables, hadr: &hadr::Handle) -> Result<(), StoreError> {
+    for destination in hadr.destinations().await? {
         for partner in &destination.partners {
             if let Some(hops) = hops_to(tables, &partner.id).filter(|hops| *hops != partner.hops) {
-                hadr.update_hops(&destination.dst, &partner.id, hops)?;
+                hadr.update_hops(&destination.dst, &partner.id, hops).await?;
             }
         }
     }

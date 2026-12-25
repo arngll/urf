@@ -692,6 +692,8 @@ fn evaluate(reader: &Reader, which: &Selection, all: &[Shown]) -> Vec<Shown> {
 fn a_listing_has_what_a_reference_evaluator_picks_from_the_headers_it_reads() {
     let messages = (prop::collection::vec((odd_header(), any::<[bool; 5]>()), 0..24), sequences());
     let reader = (prop::sample::select(OPERATORS), any::<bool>());
+    let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+    let _entered = runtime.enter();
     runner()
         .run(
             &(odd_selection(), messages, reader),
@@ -732,9 +734,8 @@ fn a_listing_has_what_a_reference_evaluator_picks_from_the_headers_it_reads() {
                     .collect();
                 let expected = reference(&reader, &which, &stored);
                 let scope = Scope { requester, killed: which.killed() };
-                let selected: Vec<(message::Id, message::Name)> = client
-                    .messages
-                    .select(&which, &scope)
+                let selected: Vec<(message::Id, message::Name)> = runtime
+                    .block_on(client.messages.select(&which, &scope))
                     .unwrap()
                     .into_iter()
                     .map(|entry| (entry.header.id, entry.name))

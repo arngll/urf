@@ -13,8 +13,6 @@ const ANSWERS: Duration = Duration::from_secs(5);
 pub enum Away {
     #[error("cannot find {service}")]
     NotFound { service: Service, source: urf::stationd::Error },
-    #[error("cannot call {service}")]
-    NotCalled { service: Service, source: StoreError },
     #[error("{service} does not answer")]
     NoAnswer { service: Service, source: StoreError },
     #[error("{service} has not answered in {} s", ANSWERS.as_secs())]
@@ -24,8 +22,7 @@ pub enum Away {
 pub async fn userd(lookup: &Lookup) -> Result<userd_client::Client, Away> {
     let service = Service::Userd;
     let address = found(lookup, service).await?;
-    let users =
-        userd_client::Client::at(&address).map_err(|source| Away::NotCalled { service, source })?;
+    let users = userd_client::Client::at(&address);
     answered(service, users.answers()).await?;
     Ok(users)
 }
@@ -33,8 +30,7 @@ pub async fn userd(lookup: &Lookup) -> Result<userd_client::Client, Away> {
 pub async fn messagesd(lookup: &Lookup) -> Result<messagesd_client::Client, Away> {
     let service = Service::Messagesd;
     let address = found(lookup, service).await?;
-    let messagesd = messagesd_client::Client::at(&address)
-        .map_err(|source| Away::NotCalled { service, source })?;
+    let messagesd = messagesd_client::Client::at(&address);
     answered(service, messagesd.answers()).await?;
     Ok(messagesd)
 }

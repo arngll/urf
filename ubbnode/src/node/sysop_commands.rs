@@ -137,7 +137,7 @@ impl Commands for SysopCommands {
                 None => "Housekeeping error: Mail disabled\n".to_owned(),
             })),
             Self::ForwardStats => Ok(Evaluated::text(if context.config.mail().is_some() {
-                crate::commands::cmd_fwdstat(&context.config, &context.hadr).format()
+                crate::commands::cmd_fwdstat(&context.config, &context.hadr).await.format()
             } else {
                 format!("{}\n", crate::command::error::MailDisabled)
             })),

@@ -76,8 +76,8 @@ pub fn start_isp_gateway(
 
             if let Some(smtp) = &config.smtp {
                 let isp_id = isp_remote_id();
-                enqueue_isp_messages(&messages, &config, &isp_id, clock.now());
-                let emails = collect_queued_outbound(&messages, &config, &isp_id);
+                enqueue_isp_messages(&messages, &config, &isp_id, clock.now()).await;
+                let emails = collect_queued_outbound(&messages, &config, &isp_id).await;
                 for email in &emails {
                     if let Err(e) = send_smtp(smtp, email, &tls).await {
                         log::warn!("ISP SMTP send error for msg {}: {}", email.msg_id, e);
@@ -296,14 +296,14 @@ fn isp_remote_id() -> station::Id {
 ///
 /// This runs once per poll cycle to discover new messages that need SMTP
 /// delivery. Messages already in the queue are skipped (INSERT OR IGNORE).
-fn enqueue_isp_messages(
+async fn enqueue_isp_messages(
     messages: &messagesd_client::message::Handle,
     config: &IspConfig,
     isp_id: &station::Id,
     now: jiff::Timestamp,
 ) {
     let relay = config.remote_email.as_deref().and_then(message::At::new);
-    let to_enqueue = match messages.unforwarded_email(relay.as_ref()) {
+    let to_enqueue = match messages.unforwarded_email(relay.as_ref()).await {
         Ok(ids) => ids,
         Err(e) => {
             log::error!("ISP store error: {e}");
@@ -312,7 +312,9 @@ fn enqueue_isp_messages(
     };
 
     for msg_id in to_enqueue {
-        if let Err(e) = messages.enqueue_for_remotes(msg_id, std::slice::from_ref(isp_id), now) {
+        if let Err(e) =
+            messages.enqueue_for_remotes(msg_id, std::slice::from_ref(isp_id), now).await
+        {
             log::error!("ISP enqueue_for_remotes({msg_id}): {e}");
         }
     }
@@ -322,17 +324,17 @@ fn enqueue_isp_messages(
 ///
 /// Reads from the send queue for the ISP remote, then builds `IspOutbound`
 /// structs with headers, bodies, and attachments for each pending message.
-fn collect_queued_outbound(
+async fn collect_queued_outbound(
     messages: &messagesd_client::message::Handle,
     config: &IspConfig,
     isp_id: &station::Id,
 ) -> Vec<IspOutbound> {
-    let result: Result<Vec<IspOutbound>, StoreError> = (|| {
-        let pending = messages.pending_for_remote(isp_id)?;
+    let result: Result<Vec<IspOutbound>, StoreError> = async {
+        let pending = messages.pending_for_remote(isp_id).await?;
         let mut entries = Vec::new();
 
         for msg_id in pending {
-            let header = match messages.get_header(msg_id, Requester::Station) {
+            let header = match messages.get_header(msg_id, Requester::Station).await {
                 Ok(Some(hdr)) => hdr,
                 Ok(None) => continue,
                 Err(e) => {
@@ -347,7 +349,7 @@ fn collect_queued_outbound(
                 continue;
             };
 
-            let body = match messages.read_body(header.id, Requester::Station) {
+            let body = match messages.read_body(header.id, Requester::Station).await {
                 Ok(b) => b,
                 Err(e) => {
                     log::error!("ISP store error reading body for message #{}: {e}", header.id);
@@ -355,7 +357,7 @@ fn collect_queued_outbound(
                 }
             };
 
-            let attachments = match attachments(messages, &header) {
+            let attachments = match attachments(messages, &header).await {
                 Ok(attachments) => attachments,
                 Err(e) => {
                     log::error!(
@@ -384,7 +386,8 @@ fn collect_queued_outbound(
         }
 
         Ok(entries)
-    })();
+    }
+    .await;
 
     match result {
         Ok(entries) => entries,
@@ -395,23 +398,20 @@ fn collect_queued_outbound(
     }
 }
 
-fn attachments(
+async fn attachments(
     messages: &messagesd_client::message::Handle,
     header: &message::Header,
 ) -> Result<Vec<urf::mail::Attachment>, StoreError> {
-    header
-        .attachments
-        .iter()
-        .enumerate()
-        .map(|(index, attachment)| {
-            let data = messages.read_attachment(header.id, index, Requester::Station)?;
-            Ok(urf::mail::Attachment::new(
-                attachment.name.clone(),
-                attachment.content_type.clone(),
-                data,
-            ))
-        })
-        .collect()
+    let mut attachments = Vec::with_capacity(header.attachments.len());
+    for (index, attachment) in header.attachments.iter().enumerate() {
+        let data = messages.read_attachment(header.id, index, Requester::Station).await?;
+        attachments.push(urf::mail::Attachment::new(
+            attachment.name.clone(),
+            attachment.content_type.clone(),
+            data,
+        ));
+    }
+    Ok(attachments)
 }
 
 /// Confirm successful SMTP delivery via the send queue.

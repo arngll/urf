@@ -101,9 +101,9 @@ pub(crate) fn mail_admin_router(state: HttpState) -> Router {
 }
 
 async fn handle_index(_auth: SysopAuth, State(state): State<HttpState>) -> Page {
-    let msg_count = state.messagesd.messages.message_count()?;
+    let msg_count = state.messagesd.messages.message_count().await?;
     let user_count = state.users.profiles.profile_count().await?;
-    let next_id = state.messagesd.messages.next_id()?;
+    let next_id = state.messagesd.messages.next_id().await?;
     Ok(pages::page_index(state.station.bbs_id(), msg_count, user_count, next_id))
 }
 
@@ -120,7 +120,7 @@ async fn handle_status(_auth: SysopAuth, State(state): State<HttpState>) -> Page
     let partners = partners(&state).await?;
     let fwd_queues: Vec<(station::Id, usize)> =
         partners.iter().map(|(id, partner)| (*id, partner.queued)).collect();
-    let msg_count = state.messagesd.messages.message_count()?;
+    let msg_count = state.messagesd.messages.message_count().await?;
     Ok(pages::page_status(state.station.bbs_id(), msg_count, partners.len(), &fwd_queues))
 }
 
@@ -149,7 +149,7 @@ async fn handle_msg_list(
     let filter = params.filter;
     let page_size = 50usize;
     let skip = (page_num - 1).saturating_mul(page_size);
-    let found = state.messagesd.messages.search(&filter, skip, page_size)?;
+    let found = state.messagesd.messages.search(&filter, skip, page_size).await?;
     let entries: Vec<&message::Entry> = found.entries.iter().collect();
     Ok(pages::page_msg_list(
         state.station.bbs_id(),
@@ -161,7 +161,7 @@ async fn handle_msg_list(
     ))
 }
 
-fn header(
+async fn header(
     state: &HttpState,
     msg_id: message::Id,
     sysop: Requester,
@@ -169,14 +169,15 @@ fn header(
     state
         .messagesd
         .messages
-        .get_header(msg_id, sysop)?
+        .get_header(msg_id, sysop)
+        .await?
         .ok_or_else(|| Error::not_found(format!("Message {msg_id}"), "/mail-admin/msgs"))
 }
 
-fn msg_detail(state: &HttpState, msg_id: message::Id, sysop: Requester) -> Page {
-    let header = header(state, msg_id, sysop)?;
-    let names = state.messagesd.messages.places(msg_id)?;
-    let body = state.messagesd.messages.read_body(msg_id, sysop)?;
+async fn msg_detail(state: &HttpState, msg_id: message::Id, sysop: Requester) -> Page {
+    let header = header(state, msg_id, sysop).await?;
+    let names = state.messagesd.messages.places(msg_id).await?;
+    let body = state.messagesd.messages.read_body(msg_id, sysop).await?;
     Ok(pages::page_msg_detail(state.station.bbs_id(), &names, &header, &body))
 }
 
@@ -186,7 +187,7 @@ async fn handle_msg_detail(
     Path(msg_id): Path<message::Id>,
 ) -> Page {
     let sysop = Requester::Sysop(operator);
-    msg_detail(&state, msg_id, sysop)
+    msg_detail(&state, msg_id, sysop).await
 }
 
 #[derive(Deserialize)]
@@ -210,11 +211,11 @@ async fn handle_msg_action(
 ) -> Page {
     let sysop = Requester::Sysop(operator);
     match form.action {
-        Action::Kill => state.messagesd.messages.kill_message(msg_id, sysop).map(drop)?,
-        Action::Hold => state.messagesd.messages.hold_message(msg_id, sysop).map(drop)?,
-        Action::Unhold => state.messagesd.messages.unhold_message(msg_id, sysop).map(drop)?,
+        Action::Kill => state.messagesd.messages.kill_message(msg_id, sysop).await.map(drop)?,
+        Action::Hold => state.messagesd.messages.hold_message(msg_id, sysop).await.map(drop)?,
+        Action::Unhold => state.messagesd.messages.unhold_message(msg_id, sysop).await.map(drop)?,
     }
-    msg_detail(&state, msg_id, sysop)
+    msg_detail(&state, msg_id, sysop).await
 }
 
 /// Download message as text file.
@@ -224,8 +225,8 @@ async fn handle_msg_download(
     Path(msg_id): Path<message::Id>,
 ) -> Result<Response, Error> {
     let sysop = Requester::Sysop(operator);
-    let header = header(&state, msg_id, sysop)?;
-    let body = state.messagesd.messages.read_body(msg_id, sysop)?;
+    let header = header(&state, msg_id, sysop).await?;
+    let body = state.messagesd.messages.read_body(msg_id, sysop).await?;
     let text = format!(
         "From: {}\nTo: {}\nSubject: {}\nDate: {}\nType: {}\nStatus: {}\n\n{}",
         header.from,
@@ -253,14 +254,14 @@ async fn handle_msg_attachment(
     Path((msg_id, idx)): Path<(message::Id, usize)>,
 ) -> Result<Response, Error> {
     let sysop = Requester::Sysop(operator);
-    let header = header(&state, msg_id, sysop)?;
+    let header = header(&state, msg_id, sysop).await?;
     let Some(attachment) = header.attachments.get(idx) else {
         return Err(Error::not_found(
             format!("Attachment {idx} of message {msg_id}"),
             "/mail-admin/msgs",
         ));
     };
-    let data = state.messagesd.messages.read_attachment(msg_id, idx, sysop)?;
+    let data = state.messagesd.messages.read_attachment(msg_id, idx, sysop).await?;
     Ok(Response::builder()
         .header(header::CONTENT_TYPE, "application/octet-stream")
         .header(header::CONTENT_DISPOSITION, crate::attachment_disposition(&attachment.name))
@@ -506,7 +507,7 @@ async fn handle_next_save(
     State(state): State<HttpState>,
     axum::Form(form): axum::Form<NextForm>,
 ) -> Page {
-    match state.messagesd.messages.set_next_id(message::Id(form.next)) {
+    match state.messagesd.messages.set_next_id(message::Id(form.next)).await {
         Ok(()) => Ok(pages::page_saved("Next message number", state.station.bbs_id())),
         Err(StoreError::NextIdTaken { wanted, max }) => Ok(pages::page_refused(
             state.station.bbs_id(),

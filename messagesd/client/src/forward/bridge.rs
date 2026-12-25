@@ -6,6 +6,7 @@ use messages_api::v1;
 use messages_api::v1::control_client::ControlClient;
 use messages_api::v1::forward_client::ForwardClient;
 use tokio::sync::{mpsc, oneshot};
+use tokio_stream::StreamExt;
 use tokio_stream::wrappers::ReceiverStream;
 use tonic::Streaming;
 use tonic::transport::Channel;
@@ -43,7 +44,7 @@ pub(crate) fn spawn(calls: &Calls, partners: &[ForwardRemoteConfig]) -> Handle {
         forward: Service::new(calls.clone(), client, wire::failed),
         partners: partners.iter().cloned().map(Arc::new).collect(),
     };
-    calls.spawn(async move {
+    tokio::spawn(async move {
         while let Some(command) = received.recv().await {
             tokio::spawn(bridge.clone().serve(command));
         }
@@ -166,15 +167,11 @@ impl Bridge {
     async fn tx_queue(&self, remote: station::Id) -> Result<Vec<TxEntry>, StoreError> {
         let request = v1::ListOutgoingRequest { partner: remote.to_string() };
         let mut client = self.forward.client();
-        let listed = self.calls.ask(async move {
-            let mut listing = client.list_outgoing(request).await?.into_inner();
-            let mut listed = Vec::new();
-            while let Some(message) = listing.message().await? {
-                listed.push(message);
-            }
-            Ok(listed)
-        });
-        let listed = listed.await.map_err(|error| wire::failed(&error))?;
+        let listed: Result<Vec<_>, _> = self
+            .calls
+            .ask(async move { client.list_outgoing(request).await?.into_inner().collect().await })
+            .await;
+        let listed = listed.map_err(|error| wire::failed(&error))?;
         wire::replied(listed.into_iter().map(codec::read_outgoing).collect())
     }
 
@@ -249,7 +246,7 @@ impl Bridge {
             .await?;
         let (calls, placing) = mpsc::channel(1);
         let bridge = self.clone();
-        self.calls.spawn(async move {
+        tokio::spawn(async move {
             tokio::select! {
                 () = calls.closed() => {}
                 relayed = relay(to_place, &outcomes, &calls) => if let Err(e) = relayed {

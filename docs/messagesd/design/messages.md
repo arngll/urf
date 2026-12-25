@@ -274,19 +274,15 @@ user's `seen` sequence in the area it was read in.  `Handle::mark_sent`
 is what it asks for once a user's message is stored: the sender has seen
 it in every area that has it but their own.
 
-The methods of the forwarding handle are asynchronous, because the
-sessions that use it are.  Those of the other two are synchronous.  A
-method starts the call on a thread that the client keeps for the
-purpose, with a tokio runtime of its own, and waits for the answer.  The
-thread and the connection are those of `urf::calls`, which
-`userd-client` uses too.  Nearly two hundred places in stationd,
-`ubbnode` and the Internet servers call these methods, many from code
-that is not asynchronous, and they were written for a store that answers
-through a channel in the same way.  An asynchronous client is better,
-since a waiting call then holds no thread, and it can replace this one a
-program at a time.  The client does not use its caller's runtime,
-because a caller that blocks the only thread of a runtime would stop the
-call it is waiting for.
+The methods of all three handles are asynchronous.  The programs that
+call them serve several users or do several things at once, and a caller
+that waits for `messagesd` holds no thread while it does.  The client has
+no thread of its own.  It makes its connection and its calls on the
+runtime of the program that uses it, through `urf::calls`, which
+`userd-client` uses too, and so it has to be made inside a runtime.  A
+caller that is dropped while it waits gives up its call.  `messagesd`
+finishes a request that it has begun, whether or not the caller still
+waits for the reply.
 
 A call has thirty seconds (`urf::calls::WITHIN`) to be answered.  After
 that the method returns an error, as it does when the connection fails,
@@ -322,8 +318,8 @@ for its mail may therefore be called once sooner than
 ## Tests
 
 The feature `test-util` of `messagesd` serves the real service, with its
-stores in memory, on a thread and a runtime apart from the test's, and
-gives the test a client.  Every test of a program that uses messages does
+stores in memory, on the test's own runtime, and gives the test a client.
+Every test of a program that uses messages does
 so through that client, and what the tests exercise is then the
 conversions and the store together.  Tests of the store itself are in
 `messagesd` and call it directly.

@@ -119,8 +119,9 @@ impl SftpSession {
         }
     }
 
-    fn build_dir_entries(&self, path: &Path) -> Result<Vec<File>, StatusCode> {
-        let listed = files::list(&self.messages, path, self.requester).map_err(|e| refused(&e))?;
+    async fn build_dir_entries(&self, path: &Path) -> Result<Vec<File>, StatusCode> {
+        let listed =
+            files::list(&self.messages, path, self.requester).await.map_err(|e| refused(&e))?;
         let here = [File::new(".", Self::dir_attrs()), File::new("..", Self::dir_attrs())];
         Ok(here
             .into_iter()
@@ -128,8 +129,11 @@ impl SftpSession {
             .collect())
     }
 
-    fn path_attrs(&self, path: &Path) -> Result<FileAttributes, StatusCode> {
-        files::stat(&self.messages, path, self.requester).map(Self::attrs).map_err(|e| refused(&e))
+    async fn path_attrs(&self, path: &Path) -> Result<FileAttributes, StatusCode> {
+        files::stat(&self.messages, path, self.requester)
+            .await
+            .map(Self::attrs)
+            .map_err(|e| refused(&e))
     }
 }
 
@@ -166,7 +170,7 @@ impl russh_sftp::server::Handler for SftpSession {
     }
 
     async fn opendir(&mut self, id: u32, path: String) -> Result<Handle, Self::Error> {
-        let entries = self.build_dir_entries(Path::new(&path))?;
+        let entries = self.build_dir_entries(Path::new(&path)).await?;
         let handle = self.alloc_handle();
         self.handles.insert(handle.clone(), OpenHandle::Dir { entries, done: false });
         Ok(Handle { id, handle })
@@ -213,13 +217,13 @@ impl russh_sftp::server::Handler for SftpSession {
     }
 
     async fn stat(&mut self, id: u32, path: String) -> Result<Attrs, Self::Error> {
-        let attrs = self.path_attrs(Path::new(&path))?;
+        let attrs = self.path_attrs(Path::new(&path)).await?;
         Ok(Attrs { id, attrs })
     }
 
     async fn lstat(&mut self, id: u32, path: String) -> Result<Attrs, Self::Error> {
         // There are no symlinks, so this is the same as `stat`.
-        let attrs = self.path_attrs(Path::new(&path))?;
+        let attrs = self.path_attrs(Path::new(&path)).await?;
         Ok(Attrs { id, attrs })
     }
 
@@ -253,6 +257,7 @@ impl russh_sftp::server::Handler for SftpSession {
 
         let data =
             files::contents(&self.messages, Path::new(&filename), self.requester, &self.node_id)
+                .await
                 .map_err(|e| refused(&e))?;
 
         let handle = self.alloc_handle();

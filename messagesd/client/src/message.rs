@@ -8,6 +8,7 @@ use messages_api::v1::mark_request::Mark;
 use messages_api::v1::messages_client::MessagesClient;
 use messages_api::v1::queue_client::QueueClient;
 use messages_api::v1::queue_list_request::Which as Waiting;
+use tokio_stream::StreamExt;
 use tonic::transport::Channel;
 use tonic::{Status, Streaming};
 use urf::calls::{Calls, Service};
@@ -187,11 +188,15 @@ impl Handle {
         }
     }
 
-    pub fn create_message(&self, new: message::New, body: &str) -> Result<message::Id, StoreError> {
-        self.create_message_with_attachments(new, body, &[])
+    pub async fn create_message(
+        &self,
+        new: message::New,
+        body: &str,
+    ) -> Result<message::Id, StoreError> {
+        self.create_message_with_attachments(new, body, &[]).await
     }
 
-    pub fn create_message_with_attachments(
+    pub async fn create_message_with_attachments(
         &self,
         new: message::New,
         body: &str,
@@ -199,32 +204,39 @@ impl Handle {
     ) -> Result<message::Id, StoreError> {
         wire::within_largest(body, attachment_data)?;
         let request = wire::create(new, body, attachment_data);
-        let reply = self.messages.run(|mut client| async move { client.create(request).await })?;
+        let reply =
+            self.messages.ask(|mut client| async move { client.create(request).await }).await?;
         Ok(message::Id(reply.id))
     }
 
-    pub fn submit(&self, delivery: Delivery) -> Result<Accepted, Rejection> {
+    pub async fn submit(&self, delivery: Delivery) -> Result<Accepted, Rejection> {
         wire::forward::within_largest(&delivery)?;
         let request = v1::SubmitRequest { delivery: Some(wire::forward::delivery(delivery)) };
-        let reply = self.messages.run(|mut client| async move { client.submit(request).await })?;
+        let reply =
+            self.messages.ask(|mut client| async move { client.submit(request).await }).await?;
         wire::replied(wire::forward::read_verdict(reply.verdict))?
     }
 
-    fn mark(&self, which: &Reference, mark: Mark, requester: Requester) -> Result<(), StoreError> {
+    async fn mark(
+        &self,
+        which: &Reference,
+        mark: Mark,
+        requester: Requester,
+    ) -> Result<(), StoreError> {
         let request = v1::MarkRequest {
             message: Some(wire::reference(which)),
             mark: Some(mark),
             requester: Some(wire::requester(requester)),
         };
-        self.messages.run(|mut client| async move { client.mark(request).await }).map(drop)
+        self.messages.ask(|mut client| async move { client.mark(request).await }).await.map(drop)
     }
 
-    pub fn kill_message(
+    pub async fn kill_message(
         &self,
         which: impl Into<Reference>,
         requester: Requester,
     ) -> Result<KillResult, StoreError> {
-        match self.mark(&which.into(), Mark::Killed(true), requester) {
+        match self.mark(&which.into(), Mark::Killed(true), requester).await {
             Ok(()) => Ok(KillResult::Killed),
             Err(StoreError::NotFound(_) | StoreError::NoneAt(_)) => Ok(KillResult::NotFound),
             Err(StoreError::NotYours(_)) => Ok(KillResult::NotYours),
@@ -232,12 +244,12 @@ impl Handle {
         }
     }
 
-    pub fn unkill_message(
+    pub async fn unkill_message(
         &self,
         which: impl Into<Reference>,
         requester: Requester,
     ) -> Result<UnkillResult, StoreError> {
-        match self.mark(&which.into(), Mark::Killed(false), requester) {
+        match self.mark(&which.into(), Mark::Killed(false), requester).await {
             Ok(()) => Ok(UnkillResult::Unkilled),
             Err(StoreError::NotFound(_) | StoreError::NoneAt(_)) => Ok(UnkillResult::NotFound),
             Err(StoreError::NotYours(_)) => Ok(UnkillResult::NotYours),
@@ -245,12 +257,12 @@ impl Handle {
         }
     }
 
-    pub fn hold_message(
+    pub async fn hold_message(
         &self,
         which: impl Into<Reference>,
         requester: Requester,
     ) -> Result<Holding, StoreError> {
-        match self.mark(&which.into(), Mark::Held(true), requester) {
+        match self.mark(&which.into(), Mark::Held(true), requester).await {
             Ok(()) => Ok(Holding::Held),
             Err(StoreError::WrongState(_)) => Ok(Holding::AlreadyHeld),
             Err(StoreError::NotFound(_) | StoreError::NoneAt(_)) => Ok(Holding::NotFound),
@@ -259,12 +271,12 @@ impl Handle {
         }
     }
 
-    pub fn unhold_message(
+    pub async fn unhold_message(
         &self,
         which: impl Into<Reference>,
         requester: Requester,
     ) -> Result<Holding, StoreError> {
-        match self.mark(&which.into(), Mark::Held(false), requester) {
+        match self.mark(&which.into(), Mark::Held(false), requester).await {
             Ok(()) => Ok(Holding::Released),
             Err(StoreError::WrongState(_)) => Ok(Holding::NotHeld),
             Err(StoreError::NotFound(_) | StoreError::NoneAt(_)) => Ok(Holding::NotFound),
@@ -273,12 +285,12 @@ impl Handle {
         }
     }
 
-    pub fn mark_delivered(
+    pub async fn mark_delivered(
         &self,
         which: impl Into<Reference>,
         requester: Requester,
     ) -> Result<DeliverResult, StoreError> {
-        match self.mark(&which.into(), Mark::Delivered(v1::Delivered {}), requester) {
+        match self.mark(&which.into(), Mark::Delivered(v1::Delivered {}), requester).await {
             Ok(()) => Ok(DeliverResult::Delivered),
             Err(StoreError::WrongState(_)) => Ok(DeliverResult::NotTraffic),
             Err(StoreError::NotFound(_) | StoreError::NoneAt(_)) => Ok(DeliverResult::NotFound),
@@ -287,62 +299,78 @@ impl Handle {
         }
     }
 
-    pub fn mark_read(
+    pub async fn mark_read(
         &self,
         which: impl Into<Reference>,
         at: Timestamp,
         requester: Requester,
     ) -> Result<(), StoreError> {
         let mark = Mark::Read(v1::ReadMark { at: Some(time::wire_timestamp(at)) });
-        self.mark(&which.into(), mark, requester)
+        self.mark(&which.into(), mark, requester).await
     }
 
-    pub fn mark_shown(
+    pub async fn mark_shown(
         &self,
         name: &message::Name,
         at: Timestamp,
         requester: Requester,
     ) -> Result<(), StoreError> {
-        match self.mark_read(name.clone(), at, requester) {
+        match self.mark_read(name.clone(), at, requester).await {
             Ok(()) | Err(StoreError::NotYours(_) | StoreError::WrongState(_)) => {
-                self.mark_seen(name, requester)
+                self.mark_seen(name, requester).await
             }
             Err(e) => Err(e),
         }
     }
 
-    pub fn mark_sent(&self, id: message::Id, sender: &station::Callsign) -> Result<(), StoreError> {
+    pub async fn mark_sent(
+        &self,
+        id: message::Id,
+        sender: &station::Callsign,
+    ) -> Result<(), StoreError> {
         let own = message::Area::of_user(sender);
-        for place in self.places(id)?.iter().filter(|place| place.area != own) {
-            self.mark_seen(place, Requester::User(*sender))?;
+        for place in self.places(id).await?.iter().filter(|place| place.area != own) {
+            self.mark_seen(place, Requester::User(*sender)).await?;
         }
         Ok(())
     }
 
-    fn mark_seen(&self, name: &message::Name, requester: Requester) -> Result<(), StoreError> {
+    async fn mark_seen(
+        &self,
+        name: &message::Name,
+        requester: Requester,
+    ) -> Result<(), StoreError> {
         let which = message::Selection::Numbered(vec![name.clone().into()]);
         let scope = Scope { requester, killed: false };
         self.mark_sequence(&message::sequence::Name::seen(), &which, SequenceMark::Add, &scope)
+            .await
             .map(drop)
     }
 
-    pub fn mark_unread(
+    pub async fn mark_unread(
         &self,
         which: impl Into<Reference>,
         requester: Requester,
     ) -> Result<(), StoreError> {
-        self.mark(&which.into(), Mark::Read(v1::ReadMark { at: None }), requester)
+        self.mark(&which.into(), Mark::Read(v1::ReadMark { at: None }), requester).await
     }
 
-    pub fn kill_by_ids(&self, ids: &[message::Id], requester: Requester) -> Result<(), StoreError> {
+    pub async fn kill_by_ids(
+        &self,
+        ids: &[message::Id],
+        requester: Requester,
+    ) -> Result<(), StoreError> {
         let request = v1::KillEachRequest {
             ids: wire::ids(ids),
             requester: Some(wire::requester(requester)),
         };
-        self.messages.run(|mut client| async move { client.kill_each(request).await }).map(drop)
+        self.messages
+            .ask(|mut client| async move { client.kill_each(request).await })
+            .await
+            .map(drop)
     }
 
-    pub fn get_header(
+    pub async fn get_header(
         &self,
         id: message::Id,
         requester: Requester,
@@ -350,11 +378,11 @@ impl Handle {
         let request =
             v1::GetHeaderRequest { id: id.0, requester: Some(wire::requester(requester)) };
         let reply =
-            self.messages.run(|mut client| async move { client.get_header(request).await })?;
+            self.messages.ask(|mut client| async move { client.get_header(request).await }).await?;
         wire::replied(reply.header.map(wire::read_header).transpose())
     }
 
-    pub fn get_named(
+    pub async fn get_named(
         &self,
         name: &message::Name,
         requester: Requester,
@@ -364,19 +392,23 @@ impl Handle {
             number: name.number.get(),
             requester: Some(wire::requester(requester)),
         };
-        let reply =
-            self.messages.run(|mut client| async move { client.find_header(request).await })?;
+        let reply = self
+            .messages
+            .ask(|mut client| async move { client.find_header(request).await })
+            .await?;
         wire::replied(reply.header.map(wire::read_header).transpose())
     }
 
-    pub fn places(&self, id: message::Id) -> Result<Vec<message::Name>, StoreError> {
+    pub async fn places(&self, id: message::Id) -> Result<Vec<message::Name>, StoreError> {
         let request = v1::ListPlacesRequest { id: id.0 };
-        let reply =
-            self.messages.run(|mut client| async move { client.list_places(request).await })?;
+        let reply = self
+            .messages
+            .ask(|mut client| async move { client.list_places(request).await })
+            .await?;
         wire::replied(reply.places.iter().map(wire::read_place).collect())
     }
 
-    pub fn numbered(
+    pub async fn numbered(
         &self,
         numbers: &message::Numbered,
         requester: Requester,
@@ -385,12 +417,14 @@ impl Handle {
             numbers: Some(wire::numbers(numbers)),
             requester: Some(wire::requester(requester)),
         };
-        let reply =
-            self.messages.run(|mut client| async move { client.find_places(request).await })?;
+        let reply = self
+            .messages
+            .ask(|mut client| async move { client.find_places(request).await })
+            .await?;
         wire::replied(reply.places.iter().map(wire::read_place).collect())
     }
 
-    pub fn read_body(
+    pub async fn read_body(
         &self,
         which: impl Into<Reference>,
         requester: Requester,
@@ -400,11 +434,11 @@ impl Handle {
             requester: Some(wire::requester(requester)),
         };
         let reply =
-            self.messages.run(|mut client| async move { client.read_body(request).await })?;
+            self.messages.ask(|mut client| async move { client.read_body(request).await }).await?;
         Ok(reply.body)
     }
 
-    pub fn read_attachment(
+    pub async fn read_attachment(
         &self,
         which: impl Into<Reference>,
         index: usize,
@@ -415,29 +449,35 @@ impl Handle {
             index: u32::try_from(index).unwrap_or(u32::MAX),
             requester: Some(wire::requester(requester)),
         };
-        let reply =
-            self.messages.run(|mut client| async move { client.read_attachment(request).await })?;
+        let reply = self
+            .messages
+            .ask(|mut client| async move { client.read_attachment(request).await })
+            .await?;
         Ok(reply.data)
     }
 
-    pub fn read(&self, name: &message::Name, requester: Requester) -> Result<Read, StoreError> {
-        let header = match self.get_named(name, requester) {
+    pub async fn read(
+        &self,
+        name: &message::Name,
+        requester: Requester,
+    ) -> Result<Read, StoreError> {
+        let header = match self.get_named(name, requester).await {
             Ok(Some(header)) => header,
             Ok(None) => return Ok(Read::NotFound),
             Err(StoreError::NotYours(_)) => return Ok(Read::NotYours),
             Err(e) => return Err(e),
         };
-        let body = self.read_body(header.id, requester)?;
+        let body = self.read_body(header.id, requester).await?;
         Ok(Read::Message(Box::new(MessageContent { name: name.clone(), header, body })))
     }
 
-    pub fn attachment(
+    pub async fn attachment(
         &self,
         name: &message::Name,
         index: usize,
         requester: Requester,
     ) -> Result<Attached, StoreError> {
-        let header = match self.get_named(name, requester) {
+        let header = match self.get_named(name, requester).await {
             Ok(Some(header)) => header,
             Ok(None) => return Ok(Attached::NotFound),
             Err(StoreError::NotYours(_)) => return Ok(Attached::NotYours),
@@ -446,43 +486,36 @@ impl Handle {
         let Some(descriptor) = header.attachments.get(index).cloned() else {
             return Ok(Attached::NotFound);
         };
-        let bytes = self.read_attachment(header.id, index, requester)?;
+        let bytes = self.read_attachment(header.id, index, requester).await?;
         Ok(Attached::Data { descriptor, bytes })
     }
 
-    fn listed<T, F>(
+    async fn listed<T, F>(
         &self,
         call: impl FnOnce(MessagesClient<Channel>) -> F,
     ) -> Result<Vec<T>, StoreError>
     where
-        T: Send + 'static,
-        F: Future<Output = Result<tonic::Response<Streaming<T>>, Status>> + Send + 'static,
+        F: Future<Output = Result<tonic::Response<Streaming<T>>, Status>>,
     {
         let asked = call(MessagesClient::new(self.calls.channel()));
-        let listed = self.calls.run(async move {
-            let mut listing = asked.await?.into_inner();
-            let mut listed = Vec::new();
-            while let Some(message) = listing.message().await? {
-                listed.push(message);
-            }
-            Ok(listed)
-        });
-        listed.map_err(|error| wire::failed(&error))
+        let listed = self.calls.ask(async move { asked.await?.into_inner().collect().await });
+        listed.await.map_err(|error| wire::failed(&error))
     }
 
-    fn list(&self, which: Which) -> Result<Vec<message::Entry>, StoreError> {
+    async fn list(&self, which: Which) -> Result<Vec<message::Entry>, StoreError> {
         let request = v1::ListRequest { which: Some(which) };
-        let listed = self.listed(|mut client| async move { client.list(request).await })?;
+        let listed = self.listed(|mut client| async move { client.list(request).await }).await?;
         wire::replied(listed.into_iter().map(wire::read_entry).collect())
     }
 
-    fn headers(&self, which: Headers) -> Result<Vec<message::Header>, StoreError> {
+    async fn headers(&self, which: Headers) -> Result<Vec<message::Header>, StoreError> {
         let request = v1::ListHeadersRequest { which: Some(which) };
-        let listed = self.listed(|mut client| async move { client.list_headers(request).await })?;
+        let listed =
+            self.listed(|mut client| async move { client.list_headers(request).await }).await?;
         wire::replied(listed.into_iter().map(wire::read_header).collect())
     }
 
-    pub fn list_for_user(
+    pub async fn list_for_user(
         &self,
         operator: &station::Callsign,
         since_id: message::Id,
@@ -493,9 +526,10 @@ impl Handle {
             after: since_id.0,
             limit: wire::count(limit),
         }))
+        .await
     }
 
-    pub fn list_bulletins(
+    pub async fn list_bulletins(
         &self,
         category: &str,
         since_id: message::Id,
@@ -506,9 +540,10 @@ impl Handle {
             after: since_id.0,
             limit: wire::count(limit),
         }))
+        .await
     }
 
-    pub fn list_sent(
+    pub async fn list_sent(
         &self,
         sender: &station::Callsign,
         since_id: message::Id,
@@ -519,29 +554,33 @@ impl Handle {
             after: since_id.0,
             limit: wire::count(limit),
         }))
+        .await
     }
 
-    pub fn bulletins_since(&self, id: message::Id) -> Result<Vec<message::Header>, StoreError> {
-        self.headers(Headers::BulletinsAfter(v1::BulletinsAfter { id: id.0 }))
+    pub async fn bulletins_since(
+        &self,
+        id: message::Id,
+    ) -> Result<Vec<message::Header>, StoreError> {
+        self.headers(Headers::BulletinsAfter(v1::BulletinsAfter { id: id.0 })).await
     }
 
-    pub fn bulletins_created_since(
+    pub async fn bulletins_created_since(
         &self,
         since: Timestamp,
     ) -> Result<Vec<message::Header>, StoreError> {
         let created = Some(time::wire_timestamp(since));
-        self.headers(Headers::BulletinsSince(v1::BulletinsSince { created }))
+        self.headers(Headers::BulletinsSince(v1::BulletinsSince { created })).await
     }
 
-    pub fn select(
+    pub async fn select(
         &self,
         which: &message::Selection,
         scope: &Scope,
     ) -> Result<Vec<message::Entry>, StoreError> {
-        self.list(Which::Selected(wire::selected(which, scope)))
+        self.list(Which::Selected(wire::selected(which, scope))).await
     }
 
-    pub fn mark_sequence(
+    pub async fn mark_sequence(
         &self,
         name: &message::sequence::Name,
         which: &message::Selection,
@@ -553,29 +592,37 @@ impl Handle {
             name: name.to_string(),
             mark: wire::sequence_mark(mark).into(),
         };
-        let reply =
-            self.messages.run(|mut client| async move { client.mark_sequence(request).await })?;
+        let reply = self
+            .messages
+            .ask(|mut client| async move { client.mark_sequence(request).await })
+            .await?;
         wire::replied(wire::read_count("changed", reply.changed))
     }
 
-    pub fn sequences(&self, operator: &station::Callsign) -> Result<Vec<Sequence>, StoreError> {
+    pub async fn sequences(
+        &self,
+        operator: &station::Callsign,
+    ) -> Result<Vec<Sequence>, StoreError> {
         let request = v1::ListSequencesRequest { operator: operator.to_string() };
-        let reply =
-            self.messages.run(|mut client| async move { client.list_sequences(request).await })?;
+        let reply = self
+            .messages
+            .ask(|mut client| async move { client.list_sequences(request).await })
+            .await?;
         wire::replied(reply.sequences.iter().map(wire::read_sequence).collect())
     }
 
-    pub fn all_headers(&self) -> Result<Vec<message::Header>, StoreError> {
-        self.headers(Headers::Everything(v1::Everything {}))
+    pub async fn all_headers(&self) -> Result<Vec<message::Header>, StoreError> {
+        self.headers(Headers::Everything(v1::Everything {})).await
     }
 
-    pub fn search(&self, text: &str, skip: usize, take: usize) -> Result<Found, StoreError> {
+    pub async fn search(&self, text: &str, skip: usize, take: usize) -> Result<Found, StoreError> {
         let request = v1::SearchRequest {
             text: text.to_owned(),
             skip: wire::count(skip),
             take: wire::count(take),
         };
-        let reply = self.messages.run(|mut client| async move { client.search(request).await })?;
+        let reply =
+            self.messages.ask(|mut client| async move { client.search(request).await }).await?;
         let entries = reply.entries.into_iter().map(wire::read_entry).collect();
         Ok(Found {
             total: wire::replied(wire::read_count("total", reply.total))?,
@@ -583,74 +630,89 @@ impl Handle {
         })
     }
 
-    pub fn count_new_for(&self, call: &station::Callsign) -> Result<usize, StoreError> {
+    pub async fn count_new_for(&self, call: &station::Callsign) -> Result<usize, StoreError> {
         let request = v1::CountUnreadRequest { callsign: call.to_string() };
-        let reply =
-            self.messages.run(|mut client| async move { client.count_unread(request).await })?;
+        let reply = self
+            .messages
+            .ask(|mut client| async move { client.count_unread(request).await })
+            .await?;
         wire::replied(wire::read_count("count", reply.count))
     }
 
-    pub fn who_has_unread(&self) -> Result<Vec<message::Recipient>, StoreError> {
+    pub async fn who_has_unread(&self) -> Result<Vec<message::Recipient>, StoreError> {
         let request = v1::ListUnreadRecipientsRequest {};
         let reply = self
             .messages
-            .run(|mut client| async move { client.list_unread_recipients(request).await })?;
+            .ask(|mut client| async move { client.list_unread_recipients(request).await })
+            .await?;
         Ok(reply.recipients.into_iter().map(message::Recipient::from).collect())
     }
 
-    pub fn categories(
+    pub async fn categories(
         &self,
         operator: Option<&station::Callsign>,
     ) -> Result<Vec<Category>, StoreError> {
         let request = v1::ListCategoriesRequest { operator: operator.map(ToString::to_string) };
-        let reply =
-            self.messages.run(|mut client| async move { client.list_categories(request).await })?;
+        let reply = self
+            .messages
+            .ask(|mut client| async move { client.list_categories(request).await })
+            .await?;
         wire::replied(reply.categories.into_iter().map(wire::read_category).collect())
     }
 
-    pub fn traffic(&self) -> Result<Traffic, StoreError> {
+    pub async fn traffic(&self) -> Result<Traffic, StoreError> {
         let request = v1::CountTrafficRequest {};
-        let reply =
-            self.messages.run(|mut client| async move { client.count_traffic(request).await })?;
+        let reply = self
+            .messages
+            .ask(|mut client| async move { client.count_traffic(request).await })
+            .await?;
         wire::replied(wire::read_traffic(&reply))
     }
 
-    pub fn message_count(&self) -> Result<usize, StoreError> {
-        let traffic = self.traffic()?;
+    pub async fn message_count(&self) -> Result<usize, StoreError> {
+        let traffic = self.traffic().await?;
         Ok(traffic.total() - traffic.killed)
     }
 
-    pub fn next_id(&self) -> Result<message::Id, StoreError> {
+    pub async fn next_id(&self) -> Result<message::Id, StoreError> {
         let request = v1::GetNextIdRequest {};
-        let reply =
-            self.messages.run(|mut client| async move { client.get_next_id(request).await })?;
+        let reply = self
+            .messages
+            .ask(|mut client| async move { client.get_next_id(request).await })
+            .await?;
         Ok(message::Id(reply.id))
     }
 
-    pub fn set_next_id(&self, id: message::Id) -> Result<(), StoreError> {
+    pub async fn set_next_id(&self, id: message::Id) -> Result<(), StoreError> {
         let request = v1::SetNextIdRequest { id: id.0 };
-        self.messages.run(|mut client| async move { client.set_next_id(request).await }).map(drop)
+        self.messages
+            .ask(|mut client| async move { client.set_next_id(request).await })
+            .await
+            .map(drop)
     }
 
-    fn waiting(&self, which: Waiting) -> Result<Vec<message::Id>, StoreError> {
+    async fn waiting(&self, which: Waiting) -> Result<Vec<message::Id>, StoreError> {
         let request = v1::QueueListRequest { which: Some(which) };
-        let reply = self.queue.run(|mut client| async move { client.list(request).await })?;
+        let reply = self.queue.ask(|mut client| async move { client.list(request).await }).await?;
         Ok(wire::read_ids(reply.ids))
     }
 
-    pub fn pending_for_remote(&self, remote: &station::Id) -> Result<Vec<message::Id>, StoreError> {
-        self.waiting(Waiting::PendingFor(remote.to_string()))
+    pub async fn pending_for_remote(
+        &self,
+        remote: &station::Id,
+    ) -> Result<Vec<message::Id>, StoreError> {
+        self.waiting(Waiting::PendingFor(remote.to_string())).await
     }
 
-    pub fn unforwarded_email(
+    pub async fn unforwarded_email(
         &self,
         relay: Option<&message::At>,
     ) -> Result<Vec<message::Id>, StoreError> {
         let relay = relay.map(ToString::to_string);
-        self.waiting(Waiting::UnforwardedEmail(v1::UnforwardedEmail { relay }))
+        self.waiting(Waiting::UnforwardedEmail(v1::UnforwardedEmail { relay })).await
     }
 
-    pub fn enqueue_for_remotes(
+    pub async fn enqueue_for_remotes(
         &self,
         id: message::Id,
         remotes: &[station::Id],
@@ -661,6 +723,6 @@ impl Handle {
             partners: remotes.iter().map(ToString::to_string).collect(),
             now: Some(time::wire_timestamp(now)),
         };
-        self.queue.run(|mut client| async move { client.enqueue(request).await }).map(drop)
+        self.queue.ask(|mut client| async move { client.enqueue(request).await }).await.map(drop)
     }
 }

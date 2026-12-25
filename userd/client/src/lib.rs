@@ -12,14 +12,11 @@ use std::time::Duration;
 
 pub use unanswered::{Unanswered, unless_answered};
 
-use tonic::transport::Channel;
 use urf::calls::{Calls, WITHIN};
 use urf::dial::Address;
 use urf::store::StoreError;
 use user_api::v1::CountProfilesRequest;
 use user_api::v1::profiles_client::ProfilesClient;
-
-const THREAD: &str = "userd-calls";
 
 #[derive(Clone)]
 pub struct Client {
@@ -30,20 +27,16 @@ pub struct Client {
 }
 
 impl Client {
-    pub fn at(address: &Address) -> Result<Self, StoreError> {
+    pub fn at(address: &Address) -> Self {
         Self::at_within(address, WITHIN)
     }
 
-    pub fn at_within(address: &Address, within: Duration) -> Result<Self, StoreError> {
-        Ok(Self::calling(Calls::at(THREAD, address, within)?))
+    pub fn at_within(address: &Address, within: Duration) -> Self {
+        Self::calling(Calls::at(address, within))
     }
 
     pub fn over(stream: UnixStream) -> Result<Self, StoreError> {
-        Ok(Self::calling(Calls::over(THREAD, stream, WITHIN)?))
-    }
-
-    pub fn on_this_runtime(channel: Channel) -> Self {
-        Self::calling(Calls::on_this_runtime(channel, WITHIN))
+        Ok(Self::calling(Calls::over(stream, WITHIN)?))
     }
 
     fn calling(calls: Calls) -> Self {

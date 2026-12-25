@@ -15,7 +15,7 @@ async fn main() -> anyhow::Result<()> {
     let state = State {
         node_id: handler.given.station,
         sessions: Sessions::at(&userd),
-        profiles: userd_client::Client::at(&userd)?.profiles,
+        profiles: userd_client::Client::at(&userd).profiles,
     };
     let remote = handler.given.remote;
     handler.serve(|opened| urf_finger::serve(opened.into_connection(), remote, &state)).await;

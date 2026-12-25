@@ -43,23 +43,23 @@ impl Bbs {
     /// The messages that `which` selects from those the user may see, in
     /// id order.  Each call queries the store, so the result includes
     /// changes made since the last command.
-    pub(super) fn select(
+    pub(super) async fn select(
         &self,
         which: &message::Selection,
         requester: Requester,
     ) -> Result<Vec<message::Entry>, StoreError> {
-        self.mail.messages.select(which, &Scope { requester, killed: which.killed() })
+        self.mail.messages.select(which, &Scope { requester, killed: which.killed() }).await
     }
 
     /// Read a message by its name.
-    pub(super) fn read(
+    pub(super) async fn read(
         &self,
         name: &message::Name,
         requester: Requester,
     ) -> Result<Read, StoreError> {
-        let read = self.mail.messages.read(name, requester)?;
+        let read = self.mail.messages.read(name, requester).await?;
         if matches!(read, Read::Message(_))
-            && let Err(e) = self.mail.messages.mark_shown(name, self.now(), requester)
+            && let Err(e) = self.mail.messages.mark_shown(name, self.now(), requester).await
         {
             log::warn!("marking message {name} read by {}: {e}", self.user);
         }
@@ -82,13 +82,13 @@ impl Bbs {
         name: &message::Name,
         requester: Requester,
     ) -> Result<Taken<(Composition, Option<Placed>)>, StoreError> {
-        let header = match self.mail.messages.get_named(name, requester) {
+        let header = match self.mail.messages.get_named(name, requester).await {
             Ok(Some(header)) => header,
             Ok(None) => return Ok(Taken::NotFound),
             Err(StoreError::NotYours(_)) => return Ok(Taken::NotYours),
             Err(e) => return Err(e),
         };
-        self.mark_read(name, requester);
+        self.mark_read(name, requester).await;
         let subject = prefixed(&header.subject, "Re:");
         let (dst, placed) = self.placed(message::Type::Personal, (&header.from).into()).await?;
         let composition =
@@ -96,25 +96,26 @@ impl Bbs {
         Ok(Taken::Got((composition, placed)))
     }
 
-    pub(super) fn copy_to(
+    pub(super) async fn copy_to(
         &self,
         name: &message::Name,
         to: &station::Id,
         requester: Requester,
     ) -> Result<Taken<SendResult>, StoreError> {
-        let original = match self.mail.messages.read(name, requester)? {
+        let original = match self.mail.messages.read(name, requester).await? {
             Read::Message(original) => original,
             Read::NotFound => return Ok(Taken::NotFound),
             Read::NotYours => return Ok(Taken::NotYours),
         };
-        self.mark_read(name, requester);
+        self.mark_read(name, requester).await;
         let dst = message::Destination::Station { to: to.into(), at: None };
         self.store(message::Type::Personal, dst, &original.header.subject, &original.body)
+            .await
             .map(Taken::Got)
     }
 
-    fn mark_read(&self, name: &message::Name, requester: Requester) {
-        match self.mail.messages.mark_read(name.clone(), self.now(), requester) {
+    async fn mark_read(&self, name: &message::Name, requester: Requester) {
+        match self.mail.messages.mark_read(name.clone(), self.now(), requester).await {
             Ok(()) | Err(StoreError::NotYours(_) | StoreError::WrongState(_)) => {}
             Err(e) => log::warn!("marking message {name} read by {}: {e}", self.user),
         }
@@ -136,7 +137,7 @@ impl Bbs {
         Ok((message::Destination::Station { to, at: Some(placed.at.clone()) }, Some(placed)))
     }
 
-    pub(super) fn store(
+    pub(super) async fn store(
         &self,
         kind: message::Type,
         dst: message::Destination,
@@ -152,9 +153,9 @@ impl Bbs {
             body: body.to_owned().into(),
             attachments: Vec::new(),
         };
-        match self.mail.messages.submit(delivery) {
-            Ok(Accepted::Stored(id)) => self.sent(id).map(SendResult::Saved),
-            Ok(Accepted::Held(id)) => self.sent(id).map(SendResult::Held),
+        match self.mail.messages.submit(delivery).await {
+            Ok(Accepted::Stored(id)) => self.sent(id).await.map(SendResult::Saved),
+            Ok(Accepted::Held(id)) => self.sent(id).await.map(SendResult::Held),
             Err(Rejection::Filtered) => Ok(SendResult::Rejected),
             Err(Rejection::NoGateway) => Ok(SendResult::NoGateway),
             Err(Rejection::DuplicateBid(bid)) => Err(StoreError::DuplicateBid(bid)),
@@ -162,12 +163,12 @@ impl Bbs {
         }
     }
 
-    fn sent(&self, id: message::Id) -> Result<message::Name, StoreError> {
-        if let Err(e) = self.mail.messages.mark_sent(id, &self.user) {
+    async fn sent(&self, id: message::Id) -> Result<message::Name, StoreError> {
+        if let Err(e) = self.mail.messages.mark_sent(id, &self.user).await {
             log::warn!("marking message {id} seen by {}, who sent it: {e}", self.user);
         }
         let sent = message::Area::sent_by(&self.user);
-        let places = self.mail.messages.places(id)?;
+        let places = self.mail.messages.places(id).await?;
         places.into_iter().find(|place| place.area == sent).ok_or(StoreError::NotFound(id))
     }
 

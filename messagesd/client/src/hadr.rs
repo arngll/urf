@@ -21,7 +21,7 @@ impl Handle {
         Self { history: Service::new(calls, client, wire::failed) }
     }
 
-    pub fn update_hops(
+    pub async fn update_hops(
         &self,
         dst: &str,
         partner: &station::Id,
@@ -32,12 +32,13 @@ impl Handle {
             partner: partner.to_string(),
             hops: u32::from(hops),
         };
-        self.history.run(|mut client| async move { client.set_hops(request).await }).map(drop)
+        self.history.ask(|mut client| async move { client.set_hops(request).await }).await.map(drop)
     }
 
-    pub fn destinations(&self) -> Result<Vec<DestinationHistory>, StoreError> {
+    pub async fn destinations(&self) -> Result<Vec<DestinationHistory>, StoreError> {
         let request = v1::HistoryListRequest {};
-        let reply = self.history.run(|mut client| async move { client.list(request).await })?;
+        let reply =
+            self.history.ask(|mut client| async move { client.list(request).await }).await?;
         wire::replied(reply.destinations.into_iter().map(wire::read_history).collect())
     }
 }

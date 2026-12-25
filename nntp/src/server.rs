@@ -135,11 +135,10 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Connection<'_, S> {
 
     async fn fetch_group(&mut self, group: &Group) -> Result<(), Error> {
         log::debug!("NNTP: GROUP {}", group.name);
-        let listed = self.messages.list_bulletins(
-            &group.category,
-            message::Id(0),
-            messagesd_client::message::LIST_LIMIT,
-        );
+        let listed = self
+            .messages
+            .list_bulletins(&group.category, message::Id(0), messagesd_client::message::LIST_LIMIT)
+            .await;
         let Some(entries) = self.loaded(listed).await? else { return Ok(()) };
         let selected = self.selected(&group.name, &entries);
         Ok(self.line(&selected).await?)
@@ -157,8 +156,11 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Connection<'_, S> {
         selected
     }
 
-    fn header(&self, id: message::Id) -> Result<Option<(message::Header, String)>, StoreError> {
-        let header = match self.messages.get_header(id, self.requester) {
+    async fn header(
+        &self,
+        id: message::Id,
+    ) -> Result<Option<(message::Header, String)>, StoreError> {
+        let header = match self.messages.get_header(id, self.requester).await {
             Ok(Some(header)) => header,
             Ok(None) | Err(StoreError::NotYours(_)) => return Ok(None),
             Err(e) => return Err(e),
@@ -167,12 +169,12 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Connection<'_, S> {
         Ok(group.map(|group| (header, group.name)))
     }
 
-    fn article(
+    async fn article(
         &self,
         id: message::Id,
     ) -> Result<Option<(message::Header, String, String)>, StoreError> {
-        let Some((header, group)) = self.header(id)? else { return Ok(None) };
-        let body = self.messages.read_body(id, self.requester)?;
+        let Some((header, group)) = self.header(id).await? else { return Ok(None) };
+        let body = self.messages.read_body(id, self.requester).await?;
         Ok(Some((header, group, body)))
     }
 
@@ -182,7 +184,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Connection<'_, S> {
         parts: ArticleParts,
         article_num: u32,
     ) -> Result<(), Error> {
-        let found = self.article(id);
+        let found = self.article(id).await;
         let (hdr, group, body) = match self.loaded(found).await? {
             Some(Some(found)) => found,
             Some(None) if article_num == 0 => return Ok(self.line("430 No such article").await?),
@@ -215,7 +217,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Connection<'_, S> {
     }
 
     async fn fetch_listing(&mut self, id: message::Id, listing: &Listing) -> Result<(), Error> {
-        let found = self.header(id);
+        let found = self.header(id).await;
         let Some(found) = self.loaded(found).await? else { return Ok(()) };
         let Some((header, group)) = found else {
             return Ok(self.line("430 No such article").await?);
@@ -251,11 +253,10 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Connection<'_, S> {
         range: std::ops::RangeInclusive<u32>,
         listing: &Listing,
     ) -> Result<(), Error> {
-        let listed = self.messages.list_bulletins(
-            &group.category,
-            message::Id(0),
-            messagesd_client::message::LIST_LIMIT,
-        );
+        let listed = self
+            .messages
+            .list_bulletins(&group.category, message::Id(0), messagesd_client::message::LIST_LIMIT)
+            .await;
         let Some(entries) = self.loaded(listed).await? else { return Ok(()) };
         let status = self.listing_status(listing, &group.name, &entries);
         let lines: Vec<String> = entries
@@ -311,7 +312,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Connection<'_, S> {
     }
 
     async fn list_groups(&mut self, list: GroupList, wildmat: &Wildmat) -> Result<(), Error> {
-        let categories = self.messages.categories(None);
+        let categories = self.messages.categories(None).await;
         let Some(categories) = self.loaded(categories).await? else { return Ok(()) };
         let status = match list {
             GroupList::Active => "215 List of newsgroups follows",
@@ -335,7 +336,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Connection<'_, S> {
     }
 
     async fn new_news(&mut self, wildmat: &Wildmat, since: jiff::Timestamp) -> Result<(), Error> {
-        let created = self.messages.bulletins_created_since(since);
+        let created = self.messages.bulletins_created_since(since).await;
         let Some(headers) = self.loaded(created).await? else { return Ok(()) };
         self.line("230 List of new articles follows").await?;
         for hdr in headers {

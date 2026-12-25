@@ -72,7 +72,8 @@ impl DidaditMode {
             Transfer::Download { message, file } => {
                 let operator = state.id.operator();
                 let requester = Requester::logged_in(*operator, state.proven.sysop());
-                let body = self.mail.messages.read_body(message.clone(), requester)?.into_bytes();
+                let body =
+                    self.mail.messages.read_body(message.clone(), requester).await?.into_bytes();
                 let info = InfoFields::for_body(file.clone(), &body, None)
                     .map_err(|e| Failed::Protocol(e.to_string()))?;
                 let mut session = DidaditSession::new_sender(info, body);
@@ -81,7 +82,7 @@ impl DidaditMode {
                     return Err(Failed::Protocol("the receiver sent data".into()));
                 };
                 let now = self.mail.clock.now();
-                if let Err(e) = self.mail.messages.mark_shown(&message, now, requester) {
+                if let Err(e) = self.mail.messages.mark_shown(&message, now, requester).await {
                     warn!("marking message {message} read by {operator}: {e}");
                 }
                 Ok(format!("sent {file}"))
@@ -100,7 +101,8 @@ impl DidaditMode {
                 let name = self
                     .mail
                     .messages
-                    .places(stored)?
+                    .places(stored)
+                    .await?
                     .into_iter()
                     .find(|name| name.area == sent)
                     .ok_or(StoreError::NotFound(stored))?;

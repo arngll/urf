@@ -20,7 +20,6 @@ use urf::config::services::{Attach, Destination};
 use urf::session::Destinations;
 use urf::station;
 use urf::stationd::lookup::{self, Lookup};
-use urf::store::StoreError;
 use urf::transport::{Address, Protocol};
 use urf_term::Mode;
 use userd_client::auth::AuthService;
@@ -34,8 +33,6 @@ pub enum Error {
     Lookup(#[from] urf::stationd::Error),
     #[error("the station runs no userd")]
     NoUserd,
-    #[error("cannot call userd")]
-    Userd(#[from] StoreError),
     #[error("cannot read the station's configuration: {0}")]
     Config(String),
     #[error(transparent)]
@@ -85,7 +82,7 @@ impl Answering {
         stop: CancellationToken,
     ) -> Result<Self, Error> {
         let userd = directory.get(lookup::Service::Userd).ok_or(Error::NoUserd)?;
-        let auth = userd_client::Client::at(userd)?.auth;
+        let auth = userd_client::Client::at(userd).auth;
         let sessions = Sessions::at(userd);
         let manager = Manager::new(given.config.clone(), sessions, directory.clone(), GRACE);
         Ok(Self {

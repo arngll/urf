@@ -197,15 +197,15 @@ impl FromRequestParts<WebMailState> for Mailbox {
 }
 
 impl Mailbox {
-    fn select(&self, which: &message::Selection) -> Result<Vec<message::Entry>, StoreError> {
+    async fn select(&self, which: &message::Selection) -> Result<Vec<message::Entry>, StoreError> {
         let scope = Scope { requester: self.requester, killed: which.killed() };
-        self.messages.select(which, &scope)
+        self.messages.select(which, &scope).await
     }
 
-    fn read(&self, name: &message::Name) -> Result<Read, StoreError> {
-        let read = self.messages.read(name, self.requester)?;
+    async fn read(&self, name: &message::Name) -> Result<Read, StoreError> {
+        let read = self.messages.read(name, self.requester).await?;
         if matches!(read, Read::Message(_))
-            && let Err(e) = self.messages.mark_shown(name, self.clock.now(), self.requester)
+            && let Err(e) = self.messages.mark_shown(name, self.clock.now(), self.requester).await
         {
             log::warn!("webmail: marking message {name} read by {}: {e}", self.caller);
         }
@@ -213,7 +213,7 @@ impl Mailbox {
     }
 
     async fn stored(&self, id: message::Id) {
-        if let Err(e) = self.messages.mark_sent(id, &self.caller) {
+        if let Err(e) = self.messages.mark_sent(id, &self.caller).await {
             log::warn!("webmail: marking message {id} seen by {}, who sent it: {e}", self.caller);
         }
         if let Err(e) = self.forward.route_pending().await {
@@ -316,7 +316,7 @@ async fn handle_list(
     headers: HeaderMap,
     Query(params): Query<ListParams>,
 ) -> Result<Html, Error> {
-    listed(&state, &mailbox, &headers, params, pages::Place::Messages)
+    listed(&state, &mailbox, &headers, params, pages::Place::Messages).await
 }
 
 async fn handle_sent(
@@ -325,10 +325,10 @@ async fn handle_sent(
     headers: HeaderMap,
     Query(params): Query<ListParams>,
 ) -> Result<Html, Error> {
-    listed(&state, &mailbox, &headers, params, pages::Place::Sent)
+    listed(&state, &mailbox, &headers, params, pages::Place::Sent).await
 }
 
-fn listed(
+async fn listed(
     state: &WebMailState,
     mailbox: &Mailbox,
     headers: &HeaderMap,
@@ -340,7 +340,7 @@ fn listed(
         pages::Place::Messages => message::Selection::All,
         pages::Place::Sent => message::Selection::Area(message::Area::sent_by(caller)),
     };
-    let all = mailbox.select(&which)?;
+    let all = mailbox.select(&which).await?;
 
     let visible: Vec<&message::Entry> = all
         .iter()
@@ -390,7 +390,7 @@ async fn handle_read(
     Path(name): Path<message::Name>,
 ) -> Result<Html, Error> {
     let call = &state.node_id;
-    let content = match mailbox.read(&name)? {
+    let content = match mailbox.read(&name).await? {
         Read::Message(content) => content,
         Read::NotFound => return Ok(pages::page_error(call, "Message not found")),
         Read::NotYours => {
@@ -406,7 +406,7 @@ async fn handle_read(
         None => message::Selection::All,
     };
     let visible: Vec<message::Name> =
-        mailbox.select(&beside)?.into_iter().rev().map(|entry| entry.name).collect();
+        mailbox.select(&beside).await?.into_iter().rev().map(|entry| entry.name).collect();
     let pos = visible.iter().position(|name| *name == content.name);
     let prev = pos.and_then(|p| visible.get(p.checked_sub(1)?));
     let next = pos.and_then(|p| visible.get(p + 1));
@@ -419,11 +419,12 @@ async fn handle_attachment(
     mailbox: Mailbox,
     Path((idx, name)): Path<(usize, message::Name)>,
 ) -> Result<impl IntoResponse, Error> {
-    let (descriptor, data) = match mailbox.messages.attachment(&name, idx, mailbox.requester)? {
-        Attached::Data { descriptor, bytes } => (descriptor, bytes),
-        Attached::NotFound => return Err(Error::NotFound("attachment")),
-        Attached::NotYours => return Err(Error::NotYours),
-    };
+    let (descriptor, data) =
+        match mailbox.messages.attachment(&name, idx, mailbox.requester).await? {
+            Attached::Data { descriptor, bytes } => (descriptor, bytes),
+            Attached::NotFound => return Err(Error::NotFound("attachment")),
+            Attached::NotYours => return Err(Error::NotYours),
+        };
     let content_type = descriptor.content_type;
     let name = descriptor.name;
 
@@ -638,7 +639,7 @@ async fn handle_compose_submit(
         body: fields.body.into(),
         attachments: fields.attachments,
     };
-    let why = match mailbox.messages.submit(delivery) {
+    let why = match mailbox.messages.submit(delivery).await {
         Ok(Accepted::Stored(id) | Accepted::Held(id)) => {
             mailbox.stored(id).await;
             return Ok(Redirect::to("/webmail/list").into_response());
@@ -656,7 +657,7 @@ async fn handle_reply(
     Path(name): Path<message::Name>,
 ) -> Result<Html, Error> {
     let call = &state.node_id;
-    let content = match mailbox.read(&name)? {
+    let content = match mailbox.read(&name).await? {
         Read::Message(content) => content,
         Read::NotFound => return Ok(pages::page_error(call, "Message not found")),
         Read::NotYours => {
@@ -693,7 +694,7 @@ async fn handle_forward(
     Path(name): Path<message::Name>,
 ) -> Result<Html, Error> {
     let call = &state.node_id;
-    let content = match mailbox.read(&name)? {
+    let content = match mailbox.read(&name).await? {
         Read::Message(content) => content,
         Read::NotFound => return Ok(pages::page_error(call, "Message not found")),
         Read::NotYours => {
@@ -716,7 +717,7 @@ async fn handle_display_text(
     mailbox: Mailbox,
     Path(name): Path<message::Name>,
 ) -> Result<impl IntoResponse, Error> {
-    let content = match mailbox.read(&name)? {
+    let content = match mailbox.read(&name).await? {
         Read::Message(content) => content,
         Read::NotFound => return Err(Error::NotFound("message")),
         Read::NotYours => return Err(Error::NotYours),
@@ -745,7 +746,7 @@ async fn handle_delete(
 ) -> Result<impl IntoResponse, Error> {
     let htmx = is_htmx(&headers);
     let call = &state.node_id;
-    match mailbox.messages.kill_message(name, mailbox.requester) {
+    match mailbox.messages.kill_message(name, mailbox.requester).await {
         Ok(KillResult::Killed) => {
             if htmx {
                 Ok("".into_response())
