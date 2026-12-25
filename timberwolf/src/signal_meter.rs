@@ -97,6 +97,7 @@ impl SignalMeter {
         mut dcd: Option<&mut crate::dcd::DcdTracker>,
     ) -> Vec<bool> {
         let mut edges = Vec::new();
+        let muted = dcd.as_ref().is_some_and(|tracker| tracker.is_muted());
 
         for &s in samples {
             let level = self.envelope.push(f64::from(s));
@@ -104,7 +105,9 @@ impl SignalMeter {
             let threshold = self.noise_floor.max(1e-6) * self.squelch_ratio;
             let signal_present = self.settling == 0 && level > threshold;
             self.busy = if signal_present { self.busy + 1 } else { 0 };
-            self.follow_noise();
+            if !muted {
+                self.follow_noise();
+            }
 
             self.occupancy +=
                 self.occ_alpha * (if signal_present { 1.0 } else { 0.0 } - self.occupancy);

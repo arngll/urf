@@ -260,6 +260,8 @@ impl DcdTracker {
     /// Mute the receiver while the channel's own transmitter is keyed.
     pub fn mute(&mut self, muted: bool);
 
+    pub fn is_muted(&self) -> bool;
+
     /// Make DCD active because the receiver cannot hear.  Returns
     /// Some(true) if it was not active, and None if it was.
     pub fn deafen(&mut self) -> Option<bool>;
@@ -271,6 +273,12 @@ signal, so a carrier that was heard before the transmitter keyed is held
 for the rest of its hold time and then deasserted.  The reader thread
 calls `mute()` before each chunk with the flag that the TX thread sets.
 On a full-duplex channel it never mutes the tracker.
+
+The noise floor does not move while the tracker is muted.  A half-duplex
+radio silences its receiver while it transmits, and a floor that followed
+the audio down would be far below the receiver's idle noise by the end of a
+transmission.  That noise would then hold the channel busy until the floor
+had risen again, more than a minute later.
 
 **Calling convention:** `DcdTracker::update()` is called once per audio
 sample.  `hold_remaining` is counted in samples, so the hold time is
@@ -366,6 +374,8 @@ events, and the client has to handle this.
 - **Signal that does not decode:** noise well above the ambient level
   keeps the channel busy for as long as it lasts, and the channel is
   free soon after it stops.
+- **Own transmission:** a receiver whose audio falls silent while the
+  tracker is muted is not busy when its idle noise returns.
 - **Cold start in noise:** receiver noise that is there from the start does
   not make the channel busy beyond the first 250 ms.
 
