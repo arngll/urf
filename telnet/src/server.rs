@@ -15,12 +15,12 @@ use tokio_util::sync::CancellationToken;
 use crate::codec::{self, TelnetStream};
 use internet_utils::answering::{Answering, Visitor};
 use internet_utils::handler::Given;
-use internet_utils::session::Refusal;
 use urf::circuit::{Circuit, Close, Reason, Received, Size, Terminal, pair};
 use urf::config::listener;
 use urf::station;
 use urf::transport::Protocol;
 use userd_client::auth::{AuthService, Refused, Role};
+use userd_client::{Unanswered, unless_answered};
 
 const LOGIN_PROMPT: &[u8] = b"user: ";
 const PASSWORD_PROMPT: &[u8] = b"password: ";
@@ -66,7 +66,7 @@ where
 #[derive(Debug, thiserror::Error)]
 enum NotLoggedIn {
     #[error(transparent)]
-    Refused(#[from] Refusal),
+    Unanswered(#[from] Unanswered),
     #[error(transparent)]
     Telnet(#[from] codec::Error),
 }
@@ -87,8 +87,8 @@ where
     };
     match user {
         Ok(user) => Ok(Some(user)),
-        Err(NotLoggedIn::Refused(refusal)) => {
-            telnet.write_raw(format!("{refusal}\r\n").as_bytes()).await?;
+        Err(NotLoggedIn::Unanswered(unanswered)) => {
+            telnet.write_raw(format!("{unanswered}\r\n").as_bytes()).await?;
             Ok(None)
         }
         Err(NotLoggedIn::Telnet(e)) => Err(e),
@@ -173,14 +173,14 @@ where
         if srp && srp_login(telnet, auth, &operator).await? {
             return Ok((user, true));
         }
-        let account = Refusal::unless_answered(user, auth.describe(&operator)).await?;
+        let account = unless_answered(user, auth.describe(&operator)).await?;
         if !account.has_password && !account.roles.contains(&Role::Sysop) {
             return Ok((user, false));
         }
         telnet.write_raw(PASSWORD_PROMPT).await?;
         let password = telnet.read_password().await?;
         let login = async { Ok(auth.log_in("Telnet", &operator, password.trim()).await) };
-        match Refusal::unless_answered(user, login).await? {
+        match unless_answered(user, login).await? {
             Ok(_) => return Ok((user, true)),
             Err(Refused::Disabled) => {
                 telnet.write_raw(b"Account disabled\r\n").await?;
@@ -188,7 +188,7 @@ where
             Err(Refused::WrongPassword) => {
                 telnet.write_raw(b"Invalid password\r\n").await?;
             }
-            Err(Refused::Unavailable) => return Err(Refusal::Unchecked.into()),
+            Err(Refused::Unavailable) => return Err(Unanswered.into()),
         }
         telnet.write_raw(LOGIN_PROMPT).await?;
     }
@@ -203,7 +203,7 @@ where
     S: AsyncRead + AsyncWrite + Unpin,
 {
     let user = station::Id::from(*operator);
-    let Some(challenge) = Refusal::unless_answered(user, auth.challenge(operator)).await? else {
+    let Some(challenge) = unless_answered(user, auth.challenge(operator)).await? else {
         return Ok(false);
     };
     let line =
@@ -220,7 +220,7 @@ where
     let proven = match proof {
         Some((a_pub, m1)) => {
             let checked = auth.check_proof(challenge.token, &a_pub, &m1);
-            Refusal::unless_answered(user, checked).await?
+            unless_answered(user, checked).await?
         }
         None => None,
     };

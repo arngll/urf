@@ -13,13 +13,13 @@ use tokio_util::task::TaskTracker;
 
 use internet_utils::answering::{Answering, Visitor};
 use internet_utils::handler::Given;
-use internet_utils::session::Refusal;
 use urf::circuit::{Circuit, Sender, Size, Terminal, pair, pump};
 use urf::config::listener::Serves;
 use urf::station;
 use urf::store::StoreError;
 use urf::transport::Protocol;
 use userd_client::auth::Flags;
+use userd_client::unless_answered;
 
 const CIRCUIT_QUEUE: usize = 32;
 const CLOSES_WITHIN: Duration = Duration::from_secs(1);
@@ -169,7 +169,7 @@ impl russh::server::Handler for Caller {
     async fn auth_password(&mut self, user: &str, password: &str) -> Result<Auth, Self::Error> {
         let Some(operator) = self.admits(user) else { return Ok(rejected()) };
         let proves = self.proves(&operator, password);
-        match Refusal::unless_answered(operator.into(), proves).await {
+        match unless_answered(operator, proves).await {
             Ok(true) => Ok(self.accepted(operator)),
             Ok(false) | Err(_) => Ok(rejected()),
         }
@@ -182,7 +182,7 @@ impl russh::server::Handler for Caller {
     ) -> Result<Auth, Self::Error> {
         let Some(operator) = self.admits(user) else { return Ok(rejected()) };
         let registered = self.answering.auth().ssh_keys(&operator);
-        let Ok(registered) = Refusal::unless_answered(operator.into(), registered).await else {
+        let Ok(registered) = unless_answered(operator, registered).await else {
             return Ok(rejected());
         };
         let known = registered
