@@ -15,6 +15,7 @@ use urf::config::services::Name;
 use urf::dial;
 use urf::station::testing::{id, who};
 use urf::stationd::testing::serving::Listening;
+use urf::telemetry::testing::{keep_warnings, warnings_about};
 
 const WITHIN: Duration = Duration::from_secs(20);
 const SERVICES: &str = r#"
@@ -214,13 +215,42 @@ async fn a_barred_caller_is_told_so_and_one_who_speaks_sftp_is_only_hung_up_on()
     assert_eq!(station.tells_over_sftp(visitor("G4KLX")).await, "");
 }
 
+const UNCHECKED: &str = "The station cannot check who you are right now. Call again later.\r\n";
+
+fn station_whose_userd_is_silent() -> (Station, UnixListener) {
+    let mut silent = None;
+    let station = station_with(|path| {
+        silent = Some(UnixListener::bind(path).unwrap());
+        None
+    });
+    (station, silent.unwrap())
+}
+
 #[tokio::test]
-async fn every_caller_is_turned_away_while_userd_does_not_answer() {
+async fn a_caller_is_told_to_call_again_when_userd_is_not_there() {
     let station = station_with(|_| None);
+    assert_eq!(station.tells(Destination::Node, visitor("KZ2X")).await, UNCHECKED);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_caller_is_told_to_call_again_when_userd_does_not_answer_within_five_seconds() {
+    keep_warnings();
+    let (station, _silent) = station_whose_userd_is_silent();
+    let asked = tokio::time::Instant::now();
+    let told = station.tells(Destination::Node, visitor("G4KLX-7")).await;
+    assert_eq!((told.as_str(), asked.elapsed()), (UNCHECKED, Duration::from_secs(5)));
     assert_eq!(
-        station.tells(Destination::Node, visitor("KZ2X")).await,
-        "KZ2X is not allowed here.\r\n"
+        warnings_about("G4KLX-7"),
+        ["G4KLX-7 is turned away: userd did not answer within 5s"]
     );
+}
+
+#[tokio::test(start_paused = true)]
+async fn one_who_speaks_sftp_is_only_hung_up_on_when_userd_does_not_answer() {
+    let (station, _silent) = station_whose_userd_is_silent();
+    let asked = tokio::time::Instant::now();
+    let told = station.tells_over_sftp(visitor("G4KLX-8")).await;
+    assert_eq!((told.as_str(), asked.elapsed()), ("", Duration::from_secs(5)));
 }
 
 #[tokio::test]

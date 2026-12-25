@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: ISC
 
 use std::path::Path;
-use std::sync::{Arc, Mutex, Once};
+use std::sync::Arc;
 
 use super::*;
 use tokio::net::UnixStream;
@@ -15,6 +15,7 @@ use urf::packet::double::{Double, Recorder, serve_at, serve_control, serve_descr
 use urf::service::passing::{Passed, pair};
 use urf::session::{Established, Info};
 use urf::station::testing::id;
+use urf::telemetry::testing::{keep_warnings, warnings_about};
 use urf::time::Clock;
 use urf::transport::CircuitId;
 use userd_client::sessions::Sessions;
@@ -476,7 +477,7 @@ async fn a_caller_is_told_to_call_again_when_userd_does_not_answer_within_five_s
     assert_eq!((routed, rang.elapsed()), (Ok(()), Duration::from_secs(5)));
     assert_eq!(told(&mut circuit).await, UNCHECKED);
     assert_eq!(
-        WARNINGS.about("G4KLX-7"),
+        warnings_about("G4KLX-7"),
         ["G4KLX-7 is turned away: userd did not answer within 5s"]
     );
 }
@@ -588,39 +589,6 @@ fn unanswering(station: &mut Station) -> Unanswering {
     Unanswering { _passed, _requests }
 }
 
-struct Warnings(Mutex<Vec<String>>);
-
-static WARNINGS: Warnings = Warnings(Mutex::new(Vec::new()));
-
-impl Warnings {
-    fn about(&self, caller: &str) -> Vec<String> {
-        let warnings = self.0.lock().unwrap();
-        warnings.iter().filter(|warning| warning.contains(caller)).cloned().collect()
-    }
-}
-
-impl log::Log for Warnings {
-    fn enabled(&self, metadata: &log::Metadata<'_>) -> bool {
-        metadata.level() == log::Level::Warn
-    }
-
-    fn log(&self, record: &log::Record<'_>) {
-        if self.enabled(record.metadata()) {
-            self.0.lock().unwrap().push(record.args().to_string());
-        }
-    }
-
-    fn flush(&self) {}
-}
-
-fn keep_warnings() {
-    static KEPT: Once = Once::new();
-    KEPT.call_once(|| {
-        log::set_logger(&WARNINGS).unwrap();
-        log::set_max_level(log::LevelFilter::Warn);
-    });
-}
-
 #[tokio::test(start_paused = true)]
 async fn a_caller_is_taken_for_a_person_when_chatd_does_not_answer_within_250_ms() {
     keep_warnings();
@@ -630,7 +598,7 @@ async fn a_caller_is_taken_for_a_person_when_chatd_does_not_answer_within_250_ms
     let is_node = tokio::time::timeout(WITHIN, station.router.is_chat_node(&id("G4KLX-9"))).await;
     assert_eq!((is_node, asked.elapsed()), (Ok(false), Duration::from_millis(250)));
     assert_eq!(
-        WARNINGS.about("G4KLX-9"),
+        warnings_about("G4KLX-9"),
         ["G4KLX-9 is taken for a user and not for a chat node: chatd did not answer within 250ms"]
     );
 }

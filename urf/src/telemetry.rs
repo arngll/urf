@@ -255,6 +255,9 @@ pub fn meter_provider() -> Result<SdkMeterProvider, TelemetryError> {
     Ok(provider)
 }
 
+#[cfg(any(test, feature = "test-util"))]
+pub mod testing;
+
 #[cfg(test)]
 mod tests {
     use super::{choose_filter, meter_provider};
