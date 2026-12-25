@@ -465,14 +465,13 @@ async fn read_cooked(
     max_size: usize,
 ) -> ReadInner {
     loop {
-        let (echo, edited) = edit(state, max_size);
-        echo_characters(state, network, &echo).await;
+        let held = state.input.len();
+        let (echo, edited) = edit(state, held, max_size);
+        if !echo.is_empty() {
+            network.write(&echo).await;
+        }
         match edited {
-            Edited::Line(line) => {
-                let line = Bytes::from(line);
-                echo_line(state, network, &line).await;
-                return ReadInner::Done(Ok(Read::Line(line)));
-            }
+            Edited::Line(line) => return ReadInner::Done(Ok(Read::Line(line.into()))),
             Edited::TooLong => {
                 state.line_buf.clear();
                 return ReadInner::Done(Err(Error::LineTooLong));
@@ -517,35 +516,21 @@ enum Edited {
     Short,
 }
 
-async fn echo_characters(state: &TtyState, network: &mut impl NetworkHandle, echo: &[u8]) {
-    if matches!(state.echo, Some(EchoPolicy::Character)) && !echo.is_empty() {
-        network.write(echo).await;
-    }
-}
-
-async fn echo_line(state: &TtyState, network: &mut impl NetworkHandle, line: &[u8]) {
-    // Line echo: the line + line ending.
-    if matches!(state.echo, Some(EchoPolicy::Line)) {
-        network.write(line).await;
-        network.write(state.line_ending.as_bytes()).await;
-    }
-}
-
 /// Edit input into the current line, taking bytes from `input` only
 /// until the CR or LF that completes it.  The bytes behind that CR or LF
 /// are not this read's: they stay in `input`, unprocessed, for whatever
 /// read comes next, cooked or raw.  Returns the echo for the bytes taken.
-fn edit(state: &mut TtyState, max_size: usize) -> (Vec<u8>, Edited) {
-    let mut echo = Vec::new();
+fn edit(state: &mut TtyState, limit: usize, max_size: usize) -> (Vec<u8>, Edited) {
+    let mut characters = Vec::new();
     let mut taken = 0;
     let mut edited = Edited::Short;
-    for &byte in state.input.iter() {
+    for &byte in state.input.iter().take(limit) {
         taken += 1;
         let follows_cr = state.taken_since_cr.take() == Some(0);
         if follows_cr && byte == b'\n' {
             continue;
         }
-        process_byte(&mut state.line_buf, byte, &mut echo, state.line_ending, state.charset);
+        process_byte(&mut state.line_buf, byte, &mut characters, state.line_ending, state.charset);
         if matches!(byte, b'\r' | b'\n') {
             if byte == b'\r' {
                 state.taken_since_cr = Some(0);
@@ -560,6 +545,15 @@ fn edit(state: &mut TtyState, max_size: usize) -> (Vec<u8>, Edited) {
         }
     }
     state.input.advance(taken);
+
+    let echo = match (state.echo, &edited) {
+        (Some(EchoPolicy::Character), _) => characters,
+        // Line echo: the line + line ending.
+        (Some(EchoPolicy::Line), Edited::Line(line)) => {
+            [&line[..], state.line_ending.as_bytes()].concat()
+        }
+        (Some(EchoPolicy::Line) | None, _) => Vec::new(),
+    };
     (echo, edited)
 }
 

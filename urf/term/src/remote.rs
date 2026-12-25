@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: ISC
 
+use std::collections::VecDeque;
+use std::ops::Range;
+
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::sync::mpsc;
 
@@ -21,6 +24,48 @@ pub trait Control: Send + 'static {
         &mut self,
         written: u64,
     ) -> impl std::future::Future<Output = Result<(), Error>> + Send;
+
+    fn echo(
+        &mut self,
+    ) -> impl std::future::Future<Output = Result<Option<EchoPolicy>, Error>> + Send;
+}
+
+struct Run {
+    length: usize,
+    echoed: bool,
+}
+
+#[derive(Default)]
+struct Unechoed(VecDeque<Range<u64>>);
+
+impl Unechoed {
+    fn add(&mut self, received: Range<u64>) {
+        match self.0.back_mut() {
+            Some(last) if last.end == received.start => last.end = received.end,
+            _ => self.0.push_back(received),
+        }
+    }
+
+    fn remove_before(&mut self, offset: u64) {
+        while let Some(first) = self.0.front_mut() {
+            if first.end > offset {
+                first.start = first.start.max(offset);
+                break;
+            }
+            self.0.pop_front();
+        }
+    }
+
+    fn run_at(&self, offset: u64) -> Run {
+        let length = |end: u64| usize::try_from(end - offset).unwrap_or(usize::MAX);
+        match self.0.iter().find(|range| range.end > offset) {
+            Some(range) if range.start > offset => {
+                Run { length: length(range.start), echoed: true }
+            }
+            Some(range) => Run { length: length(range.end), echoed: false },
+            None => Run { length: usize::MAX, echoed: true },
+        }
+    }
 }
 
 struct Remote<I, O, C> {
@@ -28,6 +73,7 @@ struct Remote<I, O, C> {
     output: O,
     control: C,
     state: TtyState,
+    unechoed: Unechoed,
     received: u64,
     written: u64,
 }
@@ -38,33 +84,55 @@ where
     O: AsyncWrite + Unpin + Send + 'static,
     C: Control,
 {
-    fn take(&mut self, max_size: usize) -> Result<Option<Read>, Error> {
+    async fn take(&mut self, max_size: usize) -> Result<Option<Read>, Error> {
         match self.state.mode {
-            Mode::Cooked => {
-                let (_, edited) = edit(&mut self.state, max_size);
-                match edited {
-                    Edited::Line(line) => Ok(Some(Read::Line(line.into()))),
-                    Edited::TooLong => {
-                        self.state.line_buf.clear();
-                        Err(Error::LineTooLong)
-                    }
-                    Edited::Short => Ok(None),
-                }
-            }
+            Mode::Cooked => self.take_cooked(max_size).await,
             Mode::Raw => Ok(held_raw(&mut self.state, max_size).map(Read::Raw)),
         }
+    }
+
+    async fn take_cooked(&mut self, max_size: usize) -> Result<Option<Read>, Error> {
+        while !self.state.input.is_empty() {
+            let run = self.unechoed.run_at(self.next_offset());
+            if !run.echoed {
+                self.state.echo = self.control.echo().await.unwrap_or(None);
+            }
+            let (echo, edited) = edit(&mut self.state, run.length, max_size);
+            if !run.echoed {
+                self.write(&echo).await;
+            }
+            self.unechoed.remove_before(self.next_offset());
+            match edited {
+                Edited::Line(line) => return Ok(Some(Read::Line(line.into()))),
+                Edited::TooLong => {
+                    self.state.line_buf.clear();
+                    return Err(Error::LineTooLong);
+                }
+                Edited::Short => {}
+            }
+        }
+        Ok(None)
+    }
+
+    fn next_offset(&self) -> u64 {
+        let held = u64::try_from(self.state.input.len()).unwrap_or(u64::MAX);
+        self.received.saturating_sub(held)
     }
 
     async fn receive(&mut self, chunk: &mut [u8]) -> Result<(), Error> {
         let Ok(n @ 1..) = self.input.read(chunk).await else {
             return Err(Error::Disconnected);
         };
+        let start = self.received;
         self.received += u64::try_from(n).unwrap_or(u64::MAX);
         let received = &mut chunk[..n];
-        if self.state.mode == Mode::Cooked {
-            for byte in received.iter_mut().filter(|byte| **byte == b'\n') {
-                *byte = b'\r';
+        match self.state.mode {
+            Mode::Cooked => {
+                for byte in received.iter_mut().filter(|byte| **byte == b'\n') {
+                    *byte = b'\r';
+                }
             }
+            Mode::Raw => self.unechoed.add(start..self.received),
         }
         self.state.input.extend_from_slice(received);
         Ok(())
@@ -128,7 +196,7 @@ where
     ) -> Result<Read, Error> {
         let mut chunk = vec![0; CHUNK];
         loop {
-            if let Some(read) = self.take(max_size)? {
+            if let Some(read) = self.take(max_size).await? {
                 return Ok(read);
             }
             tokio::select! {
@@ -190,6 +258,7 @@ where
             mode,
             charset: Charset::Ascii,
         }),
+        unechoed: Unechoed::default(),
         received: 0,
         written: 0,
     };

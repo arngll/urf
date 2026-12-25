@@ -171,4 +171,11 @@ impl urf_term::remote::Control for Tty {
     async fn drain(&mut self, written: u64) -> Result<(), urf_term::Error> {
         Tty::drain(self, Written(written)).await.map_err(|_| urf_term::Error::Disconnected)
     }
+
+    async fn echo(&mut self) -> Result<Option<EchoPolicy>, urf_term::Error> {
+        self.get().await.map(|terminal| terminal.echo).map_err(|e| {
+            log::warn!("the line discipline did not say whether it echoes: {e}");
+            urf_term::Error::Disconnected
+        })
+    }
 }

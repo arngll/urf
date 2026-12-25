@@ -32,8 +32,28 @@ its parent starts the discipline, which is raw for ABTP and cooked for
 every other service.  A line still held when the session goes raw is
 returned with a CR at its end.
 
-What was read raw was not echoed, and it is not echoed when it is put
-back and read as a line in the spawned program.
+The parent echoes only what it edits, so what it delivered raw was not
+echoed.  If the session puts such bytes back, as the node does with what a
+caller typed while a call was being placed, the program echoes them when it
+reads them as a line, as the TTY task does.  It first asks the parent for
+the echo policy (`Tty.Get`), because the caller may have said since the
+session began that it echoes its own typing.  If the parent does not
+answer, nothing is echoed.  The echo comes from the code that the TTY task
+uses, and the program writes it to its standard output, where it counts as
+output and the parent gives it the transport's line ending.
+
+The program must not echo what the parent has already echoed, even if the
+session read it raw and put it back.  It therefore remembers which parts of
+its input came raw and have not been echoed since.  A line can begin in
+such a part and end in what the parent edited.  With character echo each of
+the two echoes its own part.  With line echo, the one that takes the end of
+the line echoes it: the program the whole line, the parent the part it
+edited.
+
+One case is echoed twice.  If the caller has typed part of a line when the
+session goes raw, the parent has echoed that part and then delivers it as
+raw input, and `Applied` does not say that it was echoed.  The program
+echoes it again if it is put back.
 
 ## Problem
 
