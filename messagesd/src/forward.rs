@@ -37,7 +37,7 @@ use crate::{Station, USERD_WITHIN};
 mod handle;
 mod learn;
 
-use handle::{Command, Reply};
+use handle::{Command, PartnerRequest, Reply};
 pub(crate) use handle::{Error, Handle};
 
 #[cfg(test)]
@@ -210,10 +210,6 @@ impl ForwardTask {
         }
     }
 
-    fn partner(&self, remote: station::Id) -> station::Id {
-        self.forwarding.partner_id(&remote).copied().unwrap_or(remote)
-    }
-
     async fn process(&mut self, cmd: Command) {
         match cmd {
             Command::ReceiveMessage { delivery, reply } => {
@@ -239,37 +235,39 @@ impl ForwardTask {
                 self.placing = Placing::Stopped;
                 let _ = reply.send(());
             }
-            Command::ConfirmSent { msg_id, remote, reply } => {
-                let remote = self.partner(remote);
-                answer(reply, self.messages.confirm_sent(msg_id, &remote, self.clock.now()));
+            Command::Partner { remote, request } => {
+                let partner = self.forwarding.partner_id(&remote).copied().unwrap_or(remote);
+                self.process_for(partner, request);
             }
-            Command::Partner { remote, reply } => {
-                let remote = self.partner(remote);
-                answer(reply, self.forwarding.partner(&self.messages, &remote));
+        }
+    }
+
+    fn process_for(&mut self, partner: station::Id, request: PartnerRequest) {
+        match request {
+            PartnerRequest::ConfirmSent { msg_id, reply } => {
+                answer(reply, self.messages.confirm_sent(msg_id, &partner, self.clock.now()));
             }
-            Command::TxQueue { remote, reply } => {
-                let remote = self.partner(remote);
-                answer(reply, self.forwarding.build_tx_queue(&remote, &self.messages));
+            PartnerRequest::Status { reply } => {
+                answer(reply, self.forwarding.partner(&self.messages, &partner));
             }
-            Command::Reached { remote, reply } => {
-                let remote = self.partner(remote);
-                self.forwarding.reached(&remote, self.clock.now());
+            PartnerRequest::TxQueue { reply } => {
+                answer(reply, self.forwarding.build_tx_queue(&partner, &self.messages));
+            }
+            PartnerRequest::Reached { reply } => {
+                self.forwarding.reached(&partner, self.clock.now());
                 let _ = reply.send(());
             }
-            Command::SessionEnded { remote, destinations, outcome, reply } => {
-                let remote = self.partner(remote);
-                answer(reply, self.session_ended(remote, &destinations, outcome));
+            PartnerRequest::SessionEnded { destinations, outcome, reply } => {
+                answer(reply, self.session_ended(partner, &destinations, outcome));
             }
-            Command::Offer { remote, reply } => {
-                let remote = self.partner(remote);
-                let offer =
-                    self.forwarding.remote_config(&remote).map(|c| Offer::to(Some(c.as_ref())));
-                let _ = reply.send(offer);
+            PartnerRequest::Offer { reply } => {
+                let config = self.forwarding.remote_config(&partner);
+                let _ = reply.send(config.map(|c| Offer::to(Some(c.as_ref()))));
             }
-            Command::ForwardNow { remote, reply } => self.forward_now(remote, reply),
-            Command::RunQueue { remote, reply } => answer(reply, self.run_queue(remote)),
-            Command::QueueFor { remote, msg_ids, reply } => {
-                answer(reply, self.queue_for(remote, &msg_ids));
+            PartnerRequest::ForwardNow { reply } => self.forward_now(partner, reply),
+            PartnerRequest::RunQueue { reply } => answer(reply, self.run_queue(partner)),
+            PartnerRequest::QueueFor { msg_ids, reply } => {
+                answer(reply, self.queue_for(partner, &msg_ids));
             }
         }
     }
@@ -342,7 +340,6 @@ impl ForwardTask {
     /// Start an outgoing forward session to a remote now, without waiting
     /// for its timer.
     fn forward_now(&self, remote: station::Id, reply: oneshot::Sender<Called>) {
-        let remote = self.partner(remote);
         if self.forwarding.remote_config(&remote).is_none() {
             let _ = reply.send(Called::NotAPartner);
             return;
@@ -351,7 +348,6 @@ impl ForwardTask {
     }
 
     fn run_queue(&self, remote: station::Id) -> Result<(), StoreError> {
-        let remote = self.partner(remote);
         if !self.forwarding.is_due(&remote, &self.messages, self.clock.now())? {
             log::debug!("Forward[{remote}]: no messages for {remote}, skipping");
             return Ok(());
@@ -366,7 +362,6 @@ impl ForwardTask {
         remote: station::Id,
         msg_ids: &[message::Id],
     ) -> Result<Queuing, StoreError> {
-        let remote = self.partner(remote);
         if self.forwarding.remote_config(&remote).is_none() {
             return Ok(Queuing::NotAPartner);
         }

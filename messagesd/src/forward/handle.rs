@@ -34,12 +34,6 @@ pub(super) enum Command {
     RoutePending {
         reply: Reply<usize, routing::Error>,
     },
-    /// Confirm successful delivery of a message to a remote.
-    ConfirmSent {
-        msg_id: message::Id,
-        remote: station::Id,
-        reply: Reply<()>,
-    },
     /// Run housekeeping immediately and return result stats.
     RunHousekeeping {
         reply: oneshot::Sender<HousekeepingResult>,
@@ -49,47 +43,52 @@ pub(super) enum Command {
     },
     Partner {
         remote: station::Id,
-        reply: Reply<Option<Partner>>,
-    },
-    TxQueue {
-        remote: station::Id,
-        reply: Reply<Vec<TxEntry>>,
-    },
-    Reached {
-        remote: station::Id,
-        reply: oneshot::Sender<()>,
-    },
-    SessionEnded {
-        remote: station::Id,
-        destinations: Vec<message::At>,
-        outcome: Outcome,
-        reply: Reply<()>,
-    },
-    Offer {
-        remote: station::Id,
-        reply: oneshot::Sender<Option<Offer>>,
-    },
-    ForwardNow {
-        remote: station::Id,
-        reply: oneshot::Sender<Called>,
-    },
-    RunQueue {
-        remote: station::Id,
-        reply: Reply<()>,
+        request: PartnerRequest,
     },
     PlaceCalls {
         reply: oneshot::Sender<mpsc::Receiver<Call>>,
-    },
-    QueueFor {
-        remote: station::Id,
-        msg_ids: Vec<message::Id>,
-        reply: Reply<Queuing>,
     },
     Reroute {
         reply: Reply<usize, routing::Error>,
     },
     StopForwarding {
         reply: oneshot::Sender<()>,
+    },
+}
+
+#[derive(Debug)]
+pub(super) enum PartnerRequest {
+    /// Confirm successful delivery of a message to a remote.
+    ConfirmSent {
+        msg_id: message::Id,
+        reply: Reply<()>,
+    },
+    Status {
+        reply: Reply<Option<Partner>>,
+    },
+    TxQueue {
+        reply: Reply<Vec<TxEntry>>,
+    },
+    Reached {
+        reply: oneshot::Sender<()>,
+    },
+    SessionEnded {
+        destinations: Vec<message::At>,
+        outcome: Outcome,
+        reply: Reply<()>,
+    },
+    Offer {
+        reply: oneshot::Sender<Option<Offer>>,
+    },
+    ForwardNow {
+        reply: oneshot::Sender<Called>,
+    },
+    RunQueue {
+        reply: Reply<()>,
+    },
+    QueueFor {
+        msg_ids: Vec<message::Id>,
+        reply: Reply<Queuing>,
     },
 }
 
@@ -127,6 +126,14 @@ impl Handle {
         answer.await.map_err(|_| Error::Gone)
     }
 
+    async fn ask_about<T>(
+        &self,
+        remote: &station::Id,
+        request: impl FnOnce(oneshot::Sender<T>) -> PartnerRequest,
+    ) -> Result<T, Error> {
+        self.ask(|reply| Command::Partner { remote: *remote, request: request(reply) }).await
+    }
+
     pub(crate) async fn receive_message(
         &self,
         delivery: Delivery,
@@ -150,7 +157,7 @@ impl Handle {
         msg_id: message::Id,
         remote: station::Id,
     ) -> Result<(), Error> {
-        Ok(self.ask(|reply| Command::ConfirmSent { msg_id, remote, reply }).await??)
+        Ok(self.ask_about(&remote, |reply| PartnerRequest::ConfirmSent { msg_id, reply }).await??)
     }
 
     pub(crate) async fn run_housekeeping(&self) -> Result<HousekeepingResult, Error> {
@@ -162,15 +169,15 @@ impl Handle {
     }
 
     pub(crate) async fn partner(&self, remote: &station::Id) -> Result<Option<Partner>, Error> {
-        Ok(self.ask(|reply| Command::Partner { remote: *remote, reply }).await??)
+        Ok(self.ask_about(remote, |reply| PartnerRequest::Status { reply }).await??)
     }
 
     pub(crate) async fn tx_queue(&self, remote: &station::Id) -> Result<Vec<TxEntry>, Error> {
-        Ok(self.ask(|reply| Command::TxQueue { remote: *remote, reply }).await??)
+        Ok(self.ask_about(remote, |reply| PartnerRequest::TxQueue { reply }).await??)
     }
 
     pub(crate) async fn reached(&self, remote: &station::Id) -> Result<(), Error> {
-        self.ask(|reply| Command::Reached { remote: *remote, reply }).await
+        self.ask_about(remote, |reply| PartnerRequest::Reached { reply }).await
     }
 
     pub(crate) async fn session_ended(
@@ -179,24 +186,24 @@ impl Handle {
         destinations: Vec<message::At>,
         outcome: Outcome,
     ) -> Result<(), Error> {
-        let remote = *remote;
-        let ended = |reply| Command::SessionEnded { remote, destinations, outcome, reply };
-        Ok(self.ask(ended).await??)
+        let ended = |reply| PartnerRequest::SessionEnded { destinations, outcome, reply };
+        Ok(self.ask_about(remote, ended).await??)
     }
 
     pub(crate) async fn offer(&self, remote: &station::Id) -> Result<Option<Offer>, Error> {
-        self.ask(|reply| Command::Offer { remote: *remote, reply }).await
+        self.ask_about(remote, |reply| PartnerRequest::Offer { reply }).await
     }
 
     pub(crate) async fn forward_now(&self, remote: &station::Id) -> Result<Called, Error> {
         let (reply, called) = oneshot::channel();
-        let asked = Command::ForwardNow { remote: *remote, reply };
+        let request = PartnerRequest::ForwardNow { reply };
+        let asked = Command::Partner { remote: *remote, request };
         self.commands.send(asked).await.map_err(|_| Error::Gone)?;
         Ok(called.await.unwrap_or(Called::Failed))
     }
 
     pub(crate) async fn run_queue(&self, remote: &station::Id) -> Result<(), Error> {
-        Ok(self.ask(|reply| Command::RunQueue { remote: *remote, reply }).await??)
+        Ok(self.ask_about(remote, |reply| PartnerRequest::RunQueue { reply }).await??)
     }
 
     pub(crate) async fn place_calls(&self) -> Result<mpsc::Receiver<Call>, Error> {
@@ -208,7 +215,7 @@ impl Handle {
         remote: &station::Id,
         msg_ids: Vec<message::Id>,
     ) -> Result<Queuing, Error> {
-        Ok(self.ask(|reply| Command::QueueFor { remote: *remote, msg_ids, reply }).await??)
+        Ok(self.ask_about(remote, |reply| PartnerRequest::QueueFor { msg_ids, reply }).await??)
     }
 
     pub(crate) async fn reroute(&self) -> Result<usize, Error> {
