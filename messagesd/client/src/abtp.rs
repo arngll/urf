@@ -116,3 +116,6 @@ async fn identify_caller(
     link.send(framed(&confirmation)).await?;
     Ok(handshake::key(&proven.session_key)?)
 }
+
+#[cfg(test)]
+mod tests;
