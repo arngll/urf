@@ -22,7 +22,7 @@ use winnow::combinator::repeat;
 use winnow::error::{ContextError, ErrMode};
 use winnow::prelude::*;
 
-use urf::mail::abtp::Key;
+use urf_mail::abtp::Key;
 
 /// ABTP protocol version.
 pub(crate) const PROTOCOL_VERSION: u8 = 0x01;
@@ -237,7 +237,7 @@ impl Frame {
     ///
     /// ```
     /// use urf_forward::abtp::frame::{Frame, FrameHeader, Direction, Kind};
-    /// use urf::mail::abtp::Key;
+    /// use urf_mail::abtp::Key;
     ///
     /// let frame = Frame {
     ///     header: FrameHeader {
@@ -364,7 +364,7 @@ mod tests {
         assert_eq!(FrameHeader::parse(&file), Err(FrameError::InvalidTransferType(0)));
     }
 
-    use urf::mail::abtp::testing::key as test_key;
+    use urf_mail::abtp::testing::key as test_key;
 
     fn make_frame(kind: Kind, seq: u16, payload: &[u8]) -> Frame {
         Frame {

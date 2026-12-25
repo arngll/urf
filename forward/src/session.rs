@@ -27,7 +27,7 @@ use crate::fbb::proposal::Disposition;
 use crate::fbb::proposal::Proposal;
 use crate::fbb::sid;
 use crate::fbb::sid::SidFlags;
-use urf::mail::Delivery;
+use urf_mail::Delivery;
 
 use crate::didadit::block::InfoFields;
 use crate::didadit::block::TooLarge;

@@ -42,7 +42,7 @@ pub(crate) enum Response {
         message_id: Option<String>,
         subject: String,
         body: String,
-        attachments: Vec<urf::mail::Attachment>,
+        attachments: Vec<urf_mail::Attachment>,
     },
     /// Close the connection.
     Close,
@@ -420,7 +420,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Connection<'_, S> {
                             || bid(self.node_id, received_at, idx),
                             |message_id| resent_bid(self.node_id, from, recipient, message_id),
                         );
-                        urf::mail::Delivery {
+                        urf_mail::Delivery {
                             msg_type: message::Type::Personal,
                             from: from.as_str().into(),
                             dst: recipient.clone(),
@@ -448,7 +448,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Connection<'_, S> {
 
 async fn all_stored(
     forward: &messagesd_client::forward::Handle,
-    deliveries: Vec<urf::mail::Delivery>,
+    deliveries: Vec<urf_mail::Delivery>,
 ) -> bool {
     let mut all = true;
     for delivery in deliveries {
@@ -1096,7 +1096,7 @@ mod tests {
                 message_id: None,
                 subject: "Report".into(),
                 body: "See the file.".into(),
-                attachments: vec![urf::mail::Attachment::new(
+                attachments: vec![urf_mail::Attachment::new(
                     "wx.txt".into(),
                     "text/plain".into(),
                     b"Sunny".to_vec(),

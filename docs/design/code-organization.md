@@ -311,6 +311,12 @@ What the programs share is in libraries, each with one subject:
   station, such as which service each address reaches and the identity
   that stationd gives packetd.  It depends on `urf`, and `urf` does not
   depend on it.
+- `urf-mail` has what the programs that handle mail share: a delivery
+  and its attachments, hierarchical addresses, the names of the files
+  that messages are served as, and ABTP's keys and passwords.  It
+  depends on `urf`.  The types of a message are in `urf::mail`, because
+  `urf::store::StoreError` names a message by its number, its place or
+  its BID.
 - `urf-term`, the terminal discipline, as above.
 - What the Internet protocol programs share (message headers, the line
   reader and writer, TLS and serving), in a crate called
@@ -334,7 +340,7 @@ are those of the appendix's tables, tests included.
 | stationd `http` | 8,500 with the next row | `webd` |
 | stationd `rhp`, `upnp` | | Removed, with the configuration that turns them on.  Either can be brought back later if it is wanted |
 | stationd `chat`, `convers`, `hub`, `backlog` | 6,300 | `chatd` |
-| `urf::mail`, `urf::store` | 23,000 | `messagesd` for the stores and the BBS's rules; the forwarding protocols in their library; profiles and White Pages to `userd` |
+| `urf::mail`, `urf::store` | 23,000 | `messagesd` for the stores and the BBS's rules; the forwarding protocols in their library; what the mail programs share in `urf-mail`, at `mail`; profiles and White Pages to `userd` |
 | `urf::identity`, `urf::auth` | | `userd`, with a client library for the programs that log a user in |
 | `urf::tty` | 2,850 | `urf-term` |
 | `urf::serve`, `urf::tls` | | The Internet library; stationd alone uses them today |
@@ -513,6 +519,7 @@ is still open.
 | The shared types' names | As they are now, moved to where they belong: `urf::station::Id`, `urf::Callsign` |
 | The helpers that tests share | Each is in a `testing` module beside the code it stands in for; a service's own are in its crate, and what only live tests need is in `testkit`.  So are the helpers that run messagesd and userd for another crate's tests (the owner, 25 December) |
 | The station's configuration | One crate, `urf-config`, and all of it leaves `urf` (the owner, 25 December) |
+| The types of mail | All of `urf::mail` leaves `urf` (the owner, 25 December) |
 | The order of the moves | Once the tree is quiet, move everything that can move in one pass; then make it compile, pass its tests, and work in the live tests |
 | Documents | Stay in `docs/` |
 | Defects by subject in the tracker | Approved |

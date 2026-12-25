@@ -2760,6 +2760,7 @@ dependencies = [
  "tonic",
  "urf",
  "urf-config",
+ "urf-mail",
  "urf-term",
  "userd",
  "userd-client",
@@ -3506,6 +3507,7 @@ dependencies = [
  "urf",
  "urf-config",
  "urf-forward",
+ "urf-mail",
  "userd",
  "userd-client",
  "wildmatch",
@@ -3534,6 +3536,7 @@ dependencies = [
  "urf",
  "urf-config",
  "urf-forward",
+ "urf-mail",
  "userd",
  "userd-client",
 ]
@@ -5353,6 +5356,7 @@ dependencies = [
  "urf",
  "urf-config",
  "urf-forward",
+ "urf-mail",
  "userd-client",
  "winnow 1.0.5",
 ]
@@ -7270,6 +7274,7 @@ dependencies = [
  "urf",
  "urf-config",
  "urf-forward",
+ "urf-mail",
  "urf-protocol",
  "urf-term",
  "userd",
@@ -7375,7 +7380,6 @@ dependencies = [
  "hyper-util",
  "jiff",
  "kdl",
- "keshvar",
  "log",
  "loom",
  "num_enum",
@@ -7429,6 +7433,7 @@ dependencies = [
  "strum",
  "thiserror 2.0.21",
  "urf",
+ "urf-mail",
 ]
 
 [[package]]
@@ -7473,6 +7478,7 @@ dependencies = [
  "tokio-util",
  "urf",
  "urf-config",
+ "urf-mail",
  "userd-client",
  "winnow 1.0.5",
 ]
@@ -7548,7 +7554,23 @@ dependencies = [
  "tokio-util",
  "urf",
  "urf-config",
+ "urf-mail",
  "webpki-roots",
+ "winnow 1.0.5",
+]
+
+[[package]]
+name = "urf-mail"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "jiff",
+ "keshvar",
+ "proptest",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "urf",
  "winnow 1.0.5",
 ]
 
@@ -7569,6 +7591,7 @@ dependencies = [
  "testkit",
  "tokio",
  "urf",
+ "urf-mail",
  "userd",
  "userd-client",
  "wildmatch",
@@ -7669,6 +7692,7 @@ dependencies = [
  "tokio",
  "urf",
  "urf-config",
+ "urf-mail",
  "userd",
  "userd-client",
  "winnow 1.0.5",
@@ -8041,6 +8065,7 @@ dependencies = [
  "tower-http 0.7.1",
  "urf",
  "urf-config",
+ "urf-mail",
  "urf-term",
  "userd",
  "userd-client",

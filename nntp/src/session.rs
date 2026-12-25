@@ -63,7 +63,7 @@ pub(crate) struct Posting {
     pub message_id: Option<String>,
     pub subject: String,
     pub body: String,
-    pub attachments: Vec<urf::mail::Attachment>,
+    pub attachments: Vec<urf_mail::Attachment>,
     pub from: message::Sender,
 }
 
@@ -1003,7 +1003,7 @@ mod tests {
                 message_id: Some("one@client.example".into()),
                 subject: "Map".into(),
                 body: "Above\n .".into(),
-                attachments: vec![urf::mail::Attachment::new(
+                attachments: vec![urf_mail::Attachment::new(
                     "map.png".into(),
                     "image/png".into(),
                     vec![1, 2, 3]

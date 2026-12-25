@@ -25,9 +25,9 @@ use messagesd_client::delivery::Accepted;
 use messagesd_client::forward::Rejection;
 use messagesd_client::message::{Attached, KillResult, Read, Requester, Scope};
 use urf::mail::message;
-use urf::mail::prefixed;
 use urf::station;
 use urf::store::StoreError;
+use urf_mail::prefixed;
 use userd_client::{Unanswered, unless_answered};
 
 use super::pages;
@@ -462,7 +462,7 @@ struct ComposeFields {
     body: String,
     msg_type: Option<message::Type>,
     bid: String,
-    attachments: Vec<urf::mail::Attachment>,
+    attachments: Vec<urf_mail::Attachment>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -559,7 +559,7 @@ async fn parse_compose_multipart(mut multipart: Multipart) -> Result<ComposeFiel
                     return Err(ComposeError::AttachmentsTooLarge);
                 }
 
-                fields.attachments.push(urf::mail::Attachment::new(file_name, content_type, data));
+                fields.attachments.push(urf_mail::Attachment::new(file_name, content_type, data));
             }
             _ => {
                 // Drain unknown fields to advance the multipart stream.
@@ -629,7 +629,7 @@ async fn handle_compose_submit(
         Err(why) => return Ok(pages::page_error(&state.node_id, &why).into_response()),
     };
 
-    let delivery = urf::mail::Delivery {
+    let delivery = urf_mail::Delivery {
         // Use the type from the form, or guess it from the recipient.
         msg_type: fields.msg_type.unwrap_or_else(|| guessed_kind(&dst)),
         from: mailbox.caller.as_str().into(),

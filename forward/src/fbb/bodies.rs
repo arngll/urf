@@ -8,8 +8,8 @@ use crate::fbb::lzhuf;
 use crate::fbb::lzhuf::Framing;
 use crate::fbb::proposal;
 use crate::fbb::proposal::Proposal;
-use urf::mail::Attachment;
-use urf::mail::Delivery;
+use urf_mail::Attachment;
+use urf_mail::Delivery;
 
 const LIMIT: usize = 10 * 1024 * 1024;
 

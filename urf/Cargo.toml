@@ -55,7 +55,6 @@ full = [
     "dep:hyper-util",
     "dep:jiff",
     "dep:kdl",
-    "dep:keshvar",
     "dep:log",
     "dep:opentelemetry",
     "dep:opentelemetry-appender-tracing",
@@ -95,7 +94,6 @@ http = { workspace = true, optional = true }
 hyper-util = { workspace = true, optional = true }
 jiff = { workspace = true, optional = true }
 kdl = { workspace = true, optional = true }
-keshvar = { workspace = true, optional = true }
 log = { workspace = true, optional = true }
 num_enum.workspace = true
 opentelemetry = { workspace = true, optional = true }

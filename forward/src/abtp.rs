@@ -50,9 +50,9 @@ use crate::abtp::session::Action;
 use crate::abtp::session::Transfer;
 use crate::fbb::proposal;
 use crate::session::TxEntry;
-use urf::mail::Delivery;
-use urf::mail::abtp::Key;
 use urf::mail::message;
+use urf_mail::Delivery;
+use urf_mail::abtp::Key;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 struct Envelope {
@@ -338,7 +338,7 @@ mod tests {
     use crate::abtp::session::State;
     use crate::fbb::proposal;
 
-    use urf::mail::abtp::testing::key;
+    use urf_mail::abtp::testing::key;
 
     fn entry(id: u32, bid: &str, body: &[u8]) -> TxEntry {
         TxEntry {

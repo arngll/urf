@@ -16,24 +16,24 @@ fn sanitized(s: &str) -> String {
 }
 
 /// Build a virtual filename from a message's number and its header.
-pub fn name(number: crate::mail::message::Number, hdr: &crate::mail::message::Header) -> String {
+pub fn name(number: urf::mail::message::Number, hdr: &urf::mail::message::Header) -> String {
     let subj = sanitized(&hdr.subject);
     format!("{number}_{}.txt", if subj.is_empty() { "untitled" } else { &subj })
 }
 
 /// Parse a message number from a virtual filename like "42_subject.txt".
-pub fn number(filename: &str) -> Option<crate::mail::message::Number> {
+pub fn number(filename: &str) -> Option<urf::mail::message::Number> {
     let mut input = filename;
     terminated(dec_uint::<_, u32, ContextError>, alt(('_'.void(), eof.void())))
         .parse_next(&mut input)
         .ok()
-        .and_then(crate::mail::message::Number::new)
+        .and_then(urf::mail::message::Number::new)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::mail::message;
+    use urf::mail::message;
 
     #[test]
     fn number_valid() {
@@ -59,8 +59,8 @@ mod tests {
 
     #[test]
     fn name_format() {
-        let hdr = crate::mail::message::Header {
-            id: crate::mail::message::Id(1042),
+        let hdr = urf::mail::message::Header {
+            id: urf::mail::message::Id(1042),
             subject: "Weather Report".into(),
             ..test_header()
         };
@@ -69,18 +69,18 @@ mod tests {
 
     #[test]
     fn name_empty_subject() {
-        let hdr = crate::mail::message::Header {
-            id: crate::mail::message::Id(1),
+        let hdr = urf::mail::message::Header {
+            id: urf::mail::message::Id(1),
             subject: String::new(),
             ..test_header()
         };
         assert_eq!(name(message::Number::FIRST, &hdr), "1_untitled.txt");
     }
 
-    fn test_header() -> crate::mail::message::Header {
-        let mut header = crate::mail::message::testing::header(
+    fn test_header() -> urf::mail::message::Header {
+        let mut header = urf::mail::message::testing::header(
             1,
-            crate::mail::message::Type::Personal,
+            urf::mail::message::Type::Personal,
             "N7LEM",
             "VK2DOT",
             "Test",

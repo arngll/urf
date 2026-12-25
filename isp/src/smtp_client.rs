@@ -9,9 +9,9 @@
 use jiff::Timestamp;
 use mail_builder::MessageBuilder;
 
-use urf::mail::Attachment;
 use urf_config::Security;
 use urf_config::SmtpAccount;
+use urf_mail::Attachment;
 
 /// SMTP client states.
 #[derive(Debug, Clone, PartialEq)]

@@ -4,7 +4,7 @@ use messagesd_client::forward::{self, Rejection};
 
 pub async fn stored(
     forward: &forward::Handle,
-    delivery: urf::mail::Delivery,
+    delivery: urf_mail::Delivery,
 ) -> Result<(), forward::Error> {
     match forward.receive_message(delivery).await {
         Ok(_) | Err(forward::Error::Rejected(Rejection::DuplicateBid(_))) => Ok(()),

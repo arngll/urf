@@ -6,10 +6,10 @@ use messagesd_client::message::{
     Attached, DeliverResult, Holding, KillResult, MessageContent, Read, Requester, Scope,
     SequenceMark, UnkillResult,
 };
-use urf::mail::Delivery;
 use urf::mail::message::Type;
 use urf::mail::message::testing::{NOW as STATION_NOW, area};
 use urf::station::testing::id;
+use urf_mail::Delivery;
 
 use super::*;
 use crate::Station;

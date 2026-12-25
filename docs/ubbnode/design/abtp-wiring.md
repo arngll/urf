@@ -190,7 +190,7 @@ message at a time, moving to the next on `ACK` or `NAK`.  It yields
 `Step::Send` (a frame to write), `Step::MarkForwarded`, `Step::Refused`
 and `Step::Done`.  `urf_forward::abtp::Inbound` accepts the transfers and
 yields `Step::Send` and `Step::Store(delivery)`, which holds the message
-as a `urf::mail::Delivery`.  Its caller reports the outcome with
+as a `urf_mail::Delivery`.  Its caller reports the outcome with
 `stored(Ok(()))` or `stored(Err(reason))` and sends the frames that call
 returns.  Both are sans-IO over `AbtpSession`.  The code around them
 only moves bytes and calls handles, as `rfmsgsfwd/src/session.rs` does
@@ -265,5 +265,5 @@ On the answering station the caller must be a BBS user who has a
 password, set with `PASSWORD` in the BBS or by the sysop in the mail
 admin.  A `forward_remote` block must also name the caller, which is
 what `Handle::is_partner` checks, and a caller that no block names is
-disconnected before the handshake.  `urf::mail::abtp::Password` and
-`urf::mail::abtp::Key` never print their contents.
+disconnected before the handshake.  `urf_mail::abtp::Password` and
+`urf_mail::abtp::Key` never print their contents.

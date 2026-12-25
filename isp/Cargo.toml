@@ -28,6 +28,7 @@ tokio-rustls.workspace = true
 tokio-util.workspace = true
 urf.workspace = true
 urf-config.workspace = true
+urf-mail.workspace = true
 webpki-roots.workspace = true
 winnow.workspace = true
 

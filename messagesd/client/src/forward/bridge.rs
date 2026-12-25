@@ -11,7 +11,6 @@ use tokio_stream::wrappers::ReceiverStream;
 use tonic::Streaming;
 use tonic::transport::Channel;
 use urf::calls::{Calls, Service};
-use urf::mail::Delivery;
 use urf::mail::fwd_history::Outcome;
 use urf::mail::message;
 use urf::station;
@@ -20,6 +19,7 @@ use urf_config::ForwardRemoteConfig;
 use urf_forward::fbb::proposal::{Disposition, Proposal};
 use urf_forward::fbb::sid::Offer;
 use urf_forward::session::TxEntry;
+use urf_mail::Delivery;
 
 use crate::delivery::Accepted;
 use crate::forward::{

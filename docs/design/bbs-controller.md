@@ -179,7 +179,7 @@ and keeps no object between requests.  [bbs-mvc](../ubbnode/design/bbs-mvc.md)
 describes the two as views of one model.
 
 `prefixed`, which puts `Re:` or `FW:` before a subject once, is used by
-both and depends on nothing, so it is in `urf::mail`.
+both and depends on nothing, so it is in `urf-mail`.
 
 ### The other programs that read mail for a person
 

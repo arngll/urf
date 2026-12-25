@@ -3,12 +3,12 @@
 use log::{info, warn};
 
 use messagesd_client::message::Requester;
-use urf::mail::Delivery;
 use urf::mail::message;
 use urf::store::StoreError;
 use urf_forward::didadit::block::InfoFields;
 use urf_forward::didadit::session::Action;
 use urf_forward::didadit::session::DidaditSession;
+use urf_mail::Delivery;
 
 use super::{Leave, MailHandles, Mode};
 use crate::session::State;

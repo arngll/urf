@@ -27,6 +27,7 @@ tonic-types.workspace = true
 urf.workspace = true
 urf-config.workspace = true
 urf-forward.workspace = true
+urf-mail.workspace = true
 userd-client.workspace = true
 
 [dev-dependencies]

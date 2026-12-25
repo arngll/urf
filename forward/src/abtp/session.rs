@@ -19,7 +19,7 @@ use winnow::error::ContextError;
 use winnow::prelude::*;
 
 use super::frame::{self, Direction, Frame, FrameHeader, Kind};
-use urf::mail::abtp::Key;
+use urf_mail::abtp::Key;
 
 // ---------------------------------------------------------------------------
 // Session state

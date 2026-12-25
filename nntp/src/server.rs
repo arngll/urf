@@ -294,7 +294,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Connection<'_, S> {
                 || bid(self.node_id, posted_at, &category),
                 |message_id| resent_bid(self.node_id, &from, &category, message_id),
             );
-            let delivery = urf::mail::Delivery {
+            let delivery = urf_mail::Delivery {
                 msg_type: message::Type::Bulletin,
                 from: message::Originator::Station(from.clone()),
                 dst: message::Destination::Station { to: category, at: None },

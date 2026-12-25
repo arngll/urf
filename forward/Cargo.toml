@@ -34,12 +34,14 @@ thiserror.workspace = true
 tokio-util.workspace = true
 urf.workspace = true
 urf-config.workspace = true
+urf-mail.workspace = true
 userd-client.workspace = true
 winnow.workspace = true
 
 [dev-dependencies]
 proptest.workspace = true
 urf = { workspace = true, features = ["test-util"] }
+urf-mail = { workspace = true, features = ["test-util"] }
 
 [package.metadata.cargo-machete]
 ignored = ["md-5"]

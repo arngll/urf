@@ -9,7 +9,6 @@ use messagesd_client::forward::abtp::Frames;
 use messagesd_client::forward::abtp::framed;
 use messagesd_client::forward::session::Ledger;
 use urf::circuit::Circuit;
-use urf::mail::abtp::Key;
 use urf::station;
 use urf::transport::Endpoint;
 use urf_forward::abtp::Outbound;
@@ -17,6 +16,7 @@ use urf_forward::abtp::handshake;
 use urf_forward::abtp::handshake::Caller;
 use urf_forward::abtp::outbound::Step;
 use urf_forward::session::TxEntry;
+use urf_mail::abtp::Key;
 
 use super::dial;
 use super::disconnect;

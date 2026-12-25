@@ -53,6 +53,9 @@
   "urf-forward": [
     "forward/src/**"
   ],
+  "urf-mail": [
+    "mail/src/**"
+  ],
   "userd": [
     "userd/src/**"
   ],

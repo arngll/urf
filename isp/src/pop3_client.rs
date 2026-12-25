@@ -48,7 +48,7 @@ pub(crate) struct ReceivedEmail {
     pub to: String,
     pub subject: String,
     pub body: String,
-    pub attachments: Vec<urf::mail::Attachment>,
+    pub attachments: Vec<urf_mail::Attachment>,
 }
 
 fn first_address(addresses: Option<AddressList<'_>>) -> String {
@@ -489,7 +489,7 @@ mod tests {
                 to: String::new(),
                 subject: "MIME test".into(),
                 body: "text body".into(),
-                attachments: vec![urf::mail::Attachment::octet_stream(
+                attachments: vec![urf_mail::Attachment::octet_stream(
                     "file.bin".into(),
                     vec![1, 2, 3]
                 )],

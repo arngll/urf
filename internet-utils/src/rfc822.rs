@@ -32,7 +32,7 @@ pub struct Content {
     pub message_id: Option<String>,
     pub subject: String,
     pub body: String,
-    pub attachments: Vec<urf::mail::Attachment>,
+    pub attachments: Vec<urf_mail::Attachment>,
 }
 
 impl Content {
@@ -76,13 +76,13 @@ impl Content {
     }
 }
 
-fn attachment(index: usize, part: mail_parser::MessagePart<'_>) -> urf::mail::Attachment {
+fn attachment(index: usize, part: mail_parser::MessagePart<'_>) -> urf_mail::Attachment {
     let name = part.attachment_name().map_or_else(|| format!("attachment_{index}"), str::to_owned);
     let content_type = match part.content_type().and_then(|ct| Some((ct.ctype(), ct.subtype()?))) {
         Some((kind, sub)) => format!("{kind}/{sub}"),
         None => mime_guess::from_path(&name).first_or_octet_stream().to_string(),
     };
-    urf::mail::Attachment::new(name, content_type, part.decoded().into_owned())
+    urf_mail::Attachment::new(name, content_type, part.decoded().into_owned())
 }
 
 /// The operator that an address names, if its local part is a callsign.
@@ -330,8 +330,8 @@ mod tests {
         assert_eq!(
             content.attachments,
             [
-                urf::mail::Attachment::new("map.png".into(), "image/png".into(), vec![1, 2, 3]),
-                urf::mail::Attachment::new(
+                urf_mail::Attachment::new("map.png".into(), "image/png".into(), vec![1, 2, 3]),
+                urf_mail::Attachment::new(
                     "attachment_1".into(),
                     "application/pdf".into(),
                     vec![4, 5, 6]

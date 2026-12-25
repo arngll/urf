@@ -10,8 +10,8 @@ use crate::{
     AtCall, FilterResult, ForwardRemoteConfig, ForwardVia, Forwarding, LifetimeOverride, MailConfig,
 };
 use urf::dial::SocketPath;
-use urf::mail::ha;
 use urf::port::Ports;
+use urf_mail::ha;
 
 const PUBLISHER: &str = "conferences.sock";
 

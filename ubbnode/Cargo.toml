@@ -23,6 +23,7 @@ thiserror.workspace = true
 urf.workspace = true
 urf-config.workspace = true
 urf-forward.workspace = true
+urf-mail.workspace = true
 urf-term.workspace = true
 userd-client.workspace = true
 messagesd-client.workspace = true

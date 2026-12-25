@@ -151,8 +151,8 @@ fn delivery(
     bid: &str,
     subject: &str,
     body: &[u8],
-) -> urf::mail::Delivery {
-    urf::mail::Delivery {
+) -> urf_mail::Delivery {
+    urf_mail::Delivery {
         msg_type,
         from: "VK2DOT".into(),
         dst: urf::mail::message::testing::station(to, at_bbs),

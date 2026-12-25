@@ -1204,6 +1204,7 @@ dependencies = [
  "tonic",
  "urf",
  "urf-config",
+ "urf-mail",
  "urf-term",
  "userd-client",
  "winnow 1.0.5",
@@ -1508,6 +1509,7 @@ dependencies = [
  "urf",
  "urf-config",
  "urf-forward",
+ "urf-mail",
  "userd-client",
 ]
 
@@ -3096,7 +3098,6 @@ dependencies = [
  "hyper-util",
  "jiff",
  "kdl",
- "keshvar",
  "log",
  "loom",
  "num_enum",
@@ -3145,6 +3146,7 @@ dependencies = [
  "strum",
  "thiserror 2.0.21",
  "urf",
+ "urf-mail",
 ]
 
 [[package]]
@@ -3171,7 +3173,20 @@ dependencies = [
  "tokio-util",
  "urf",
  "urf-config",
+ "urf-mail",
  "userd-client",
+ "winnow 1.0.5",
+]
+
+[[package]]
+name = "urf-mail"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "keshvar",
+ "serde",
+ "thiserror 2.0.21",
+ "urf",
  "winnow 1.0.5",
 ]
 
@@ -3188,6 +3203,7 @@ dependencies = [
  "messagesd-client",
  "tokio",
  "urf",
+ "urf-mail",
  "userd-client",
  "wildmatch",
 ]

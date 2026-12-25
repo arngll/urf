@@ -3,10 +3,11 @@
 use messagesd_client::delivery::Accepted;
 use messagesd_client::forward::Rejection;
 use messagesd_client::message::{Read, Requester, Scope};
-use urf::mail::{Delivery, message, prefixed, user};
+use urf::mail::{message, user};
 use urf::station;
 use urf::store::StoreError;
 use urf::time::Clock;
+use urf_mail::{Delivery, prefixed};
 
 use super::BbsConfig;
 use crate::session::Proven;

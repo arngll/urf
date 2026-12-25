@@ -13,7 +13,6 @@ use messagesd_client::message::Requester;
 use messagesd_client::wire::forward as codec;
 use tokio::sync::mpsc;
 use tonic::Request;
-use urf::mail::Delivery;
 use urf::mail::fwd_history::Outcome;
 use urf::mail::message;
 use urf::station;
@@ -22,6 +21,7 @@ use urf::time::Clock;
 use urf_config::{ForwardRemoteConfig, MailConfig, MailFilterConfig};
 use urf_forward::fbb::proposal::{Disposition, Proposal};
 use urf_forward::session::TxEntry;
+use urf_mail::Delivery;
 
 use crate::service::Taking;
 use crate::test_util::{Served, served, served_with, socket, stores};

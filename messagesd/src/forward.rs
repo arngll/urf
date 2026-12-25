@@ -19,7 +19,6 @@ use messagesd_client::forward::{
     Rejection, Reply,
 };
 use tokio::sync::{mpsc, oneshot};
-use urf::mail::Delivery;
 use urf::mail::fwd_history::Outcome;
 use urf::mail::message;
 use urf::station;
@@ -27,6 +26,7 @@ use urf::store::StoreError;
 use urf::time::Clock;
 use urf_config::{AutofwdConfig, WpConfig};
 use urf_forward::fbb::sid::Offer;
+use urf_mail::Delivery;
 use userd_client::{profile, wp};
 
 use crate::forwarding::Forwarding;

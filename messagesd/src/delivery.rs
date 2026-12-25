@@ -2,10 +2,11 @@
 
 use messagesd_client::delivery::Accepted;
 use messagesd_client::forward::Rejection;
-use urf::mail::{Attachment, Delivery, message};
+use urf::mail::message;
 use urf::station;
 use urf::store::StoreError;
 use urf_config::{FilterResult, MailConfig, MailFilterConfig};
+use urf_mail::{Attachment, Delivery};
 
 use crate::filters::{self, what_to_do};
 use crate::store::message::Handle;

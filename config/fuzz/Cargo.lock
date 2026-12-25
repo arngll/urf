@@ -2311,7 +2311,6 @@ dependencies = [
  "hyper-util",
  "jiff",
  "kdl",
- "keshvar",
  "log",
  "loom",
  "num_enum",
@@ -2360,6 +2359,7 @@ dependencies = [
  "strum",
  "thiserror 2.0.21",
  "urf",
+ "urf-mail",
 ]
 
 [[package]]
@@ -2368,6 +2368,18 @@ version = "0.0.0"
 dependencies = [
  "libfuzzer-sys",
  "urf-config",
+]
+
+[[package]]
+name = "urf-mail"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "keshvar",
+ "serde",
+ "thiserror 2.0.21",
+ "urf",
+ "winnow 1.0.5",
 ]
 
 [[package]]

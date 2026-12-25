@@ -77,8 +77,8 @@ impl Header {
         message::Destination::Station { to: self.to.clone(), at: self.at_bbs.clone() }
     }
 
-    pub(crate) fn delivery(&self, subject: String, body: bytes::Bytes) -> urf::mail::Delivery {
-        urf::mail::Delivery {
+    pub(crate) fn delivery(&self, subject: String, body: bytes::Bytes) -> urf_mail::Delivery {
+        urf_mail::Delivery {
             msg_type: self.msg_type,
             from: self.from.clone(),
             dst: self.dst(),
@@ -383,7 +383,7 @@ mod tests {
         };
         assert_eq!(
             proposed.header.delivery("Hi".into(), bytes::Bytes::from_static(b"body")),
-            urf::mail::Delivery {
+            urf_mail::Delivery {
                 msg_type: message::Type::Personal,
                 from: "N7LEM".into(),
                 dst: urf::mail::message::testing::station("VK2DOT", "NOAM"),

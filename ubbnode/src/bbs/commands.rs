@@ -641,7 +641,7 @@ fn filed(bbs: &Bbs, current: &message::Area, file: &str) -> Option<message::Name
         Some((area, file)) => (area.parse::<TypedArea>().ok()?.of(bbs.user()), file),
         None => (current.clone(), file),
     };
-    let number = urf::mail::file::number(file)?;
+    let number = urf_mail::file::number(file)?;
     Some(message::Name { area, number })
 }
 
@@ -662,7 +662,7 @@ async fn download(
         }
         Err(e) => return Err(store_error(&e)),
     };
-    let file = urf::mail::file::name(name.number, &header);
+    let file = urf_mail::file::name(name.number, &header);
     Ok(Evaluated {
         value: Some(Value::Text(format!("Sending {file} over DIDADIT.\n"))),
         control: Control::Transition(Next::Didadit(Box::new(Transfer::Download {

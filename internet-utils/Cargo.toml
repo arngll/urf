@@ -36,6 +36,7 @@ tokio-util.workspace = true
 tonic.workspace = true
 urf.workspace = true
 urf-config.workspace = true
+urf-mail.workspace = true
 urf-term.workspace = true
 userd-client.workspace = true
 winnow.workspace = true

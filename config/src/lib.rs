@@ -327,7 +327,7 @@ pub enum ForwardVia {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AbtpPartner {
-    pub password: urf::mail::abtp::Password,
+    pub password: urf_mail::abtp::Password,
     pub id: Option<station::Id>,
 }
 
@@ -436,7 +436,7 @@ pub struct ForwardRemoteConfig {
     /// Connect timeout.
     pub con_timeout: Duration,
     /// Hierarchical address of this BBS partner (for routing decisions).
-    pub hierarchical_address: Option<urf::mail::ha::Address>,
+    pub hierarchical_address: Option<urf_mail::ha::Address>,
     /// Time windows in which forwarding occurs (empty = always forward).
     pub fwd_times: Vec<TimeBand>,
     /// Connect script lines.
@@ -783,8 +783,8 @@ pub struct MailConfig {
     pub beacon: Option<MailBeaconConfig>,
     /// This station's own hierarchical address, which determines what
     /// area a bulletin has reached.
-    pub hierarchical_address: Option<urf::mail::ha::Address>,
-    pub continents: urf::mail::ha::Continents,
+    pub hierarchical_address: Option<urf_mail::ha::Address>,
+    pub continents: urf_mail::ha::Continents,
     /// Allow personal messages to be forwarded to multiple BBSes.
     pub forward_personal_to_many: bool,
     /// Send SYS-type messages to SYSOP callsign.
@@ -813,7 +813,7 @@ impl Default for MailConfig {
             maint: None,
             beacon: None,
             hierarchical_address: None,
-            continents: urf::mail::ha::Continents::TwoLetter,
+            continents: urf_mail::ha::Continents::TwoLetter,
             forward_personal_to_many: false,
             sys_messages_to_sysop: false,
             forward_remotes: Vec::new(),

@@ -1276,14 +1276,14 @@ services {
     assert_eq!(
         remotes[0].abtp,
         Some(crate::AbtpPartner {
-            password: urf::mail::abtp::Password::new("s3cret").unwrap(),
+            password: urf_mail::abtp::Password::new("s3cret").unwrap(),
             id: Some(station::Id::parse("VK2DOT-3").unwrap()),
         })
     );
     assert_eq!(
         remotes[1].abtp,
         Some(crate::AbtpPartner {
-            password: urf::mail::abtp::Password::new("other").unwrap(),
+            password: urf_mail::abtp::Password::new("other").unwrap(),
             id: None,
         })
     );
@@ -1937,7 +1937,7 @@ fn a_hierarchical_address_the_routing_tables_cannot_read_is_refused() {
             .mail()
             .unwrap()
             .hierarchical_address,
-        urf::mail::ha::Address::of_route("W1AW.CT.USA.NA", urf::mail::ha::Continents::TwoLetter)
+        urf_mail::ha::Address::of_route("W1AW.CT.USA.NA", urf_mail::ha::Continents::TwoLetter)
     );
     assert!(parse("services { bbs { hierarchical_address \"\" } }").is_ok());
     assert_eq!(
@@ -1950,15 +1950,12 @@ fn a_hierarchical_address_the_routing_tables_cannot_read_is_refused() {
     .unwrap();
     assert_eq!(
         remote.mail().unwrap().forward_remotes[0].hierarchical_address,
-        urf::mail::ha::Address::of_route(
-            "VK2DOT.NSW.AUS.OC",
-            urf::mail::ha::Continents::FourLetter
-        )
+        urf_mail::ha::Address::of_route("VK2DOT.NSW.AUS.OC", urf_mail::ha::Continents::FourLetter)
     );
-    assert_eq!(remote.mail().unwrap().continents, urf::mail::ha::Continents::FourLetter);
+    assert_eq!(remote.mail().unwrap().continents, urf_mail::ha::Continents::FourLetter);
     assert_eq!(
         parse("services { bbs { } }").unwrap().mail().unwrap().continents,
-        urf::mail::ha::Continents::TwoLetter
+        urf_mail::ha::Continents::TwoLetter
     );
     assert_eq!(
         value_error(

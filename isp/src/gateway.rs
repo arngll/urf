@@ -259,7 +259,7 @@ async fn deliver_inbound(
         routing.msg_type,
     );
 
-    let delivery = urf::mail::Delivery {
+    let delivery = urf_mail::Delivery {
         msg_type: routing.msg_type,
         from: message::Originator::Station(from_call),
         dst: message::Destination::Station { to: routing.to, at: routing.at },
@@ -401,11 +401,11 @@ async fn collect_queued_outbound(
 async fn attachments(
     messages: &messagesd_client::message::Handle,
     header: &message::Header,
-) -> Result<Vec<urf::mail::Attachment>, StoreError> {
+) -> Result<Vec<urf_mail::Attachment>, StoreError> {
     let mut attachments = Vec::with_capacity(header.attachments.len());
     for (index, attachment) in header.attachments.iter().enumerate() {
         let data = messages.read_attachment(header.id, index, Requester::Station).await?;
-        attachments.push(urf::mail::Attachment::new(
+        attachments.push(urf_mail::Attachment::new(
             attachment.name.clone(),
             attachment.content_type.clone(),
             data,
@@ -601,7 +601,7 @@ mod tests {
             messagesd::test_util::served_in(dir.path(), &urf::station::testing::id("N7LEM"))
                 .client
                 .messages;
-        let map = urf::mail::Attachment::new("map.png".into(), "image/png".into(), vec![1, 2, 3]);
+        let map = urf_mail::Attachment::new("map.png".into(), "image/png".into(), vec![1, 2, 3]);
         let mut new = urf::mail::message::testing::new_message(
             message::Type::Personal,
             "W1AW",
@@ -625,7 +625,7 @@ mod tests {
         };
         let isp = isp_remote_id();
         enqueue_isp_messages(&messages, &config, &isp, jiff::Timestamp::UNIX_EPOCH).await;
-        let to_send = async || -> Vec<(message::Id, Vec<urf::mail::Attachment>)> {
+        let to_send = async || -> Vec<(message::Id, Vec<urf_mail::Attachment>)> {
             collect_queued_outbound(&messages, &config, &isp)
                 .await
                 .into_iter()
@@ -717,8 +717,8 @@ mod tests {
         Credentials { name: "user".into(), password: "pw".into() }
     }
 
-    fn over_tls() -> urf::mail::Delivery {
-        urf::mail::Delivery {
+    fn over_tls() -> urf_mail::Delivery {
+        urf_mail::Delivery {
             msg_type: message::Type::Personal,
             from: message::Originator::Station("A".into()),
             dst: message::Destination::Station { to: "".into(), at: None },
@@ -733,7 +733,7 @@ mod tests {
         script: Vec<Step>,
         security: Security,
         answer: fn() -> Result<message::Id, Rejection>,
-    ) -> (Result<(), String>, Vec<urf::mail::Delivery>) {
+    ) -> (Result<(), String>, Vec<urf_mail::Delivery>) {
         let (port, served) = server(script).await;
         let (forward, recorder) =
             messagesd_client::test_util::recording_forward(None, move |_| answer());
@@ -838,7 +838,7 @@ mod tests {
         assert_eq!(polled, Ok(()));
         assert_eq!(
             delivered,
-            [urf::mail::Delivery {
+            [urf_mail::Delivery {
                 bid: message::Bid::new("ISP_AKXB35RM"),
                 body: bytes::Bytes::from(format!("café\n{}", "a".repeat(5000))),
                 ..over_tls()
@@ -1115,7 +1115,7 @@ mod tests {
             bid(ReceivedEmail { date: Some("2023-11-14T22:13:20Z".into()), ..hello() }),
             "ISP_0C7VGGTD"
         );
-        let attachments = vec![urf::mail::Attachment::octet_stream("a.bin".into(), vec![1, 2, 3])];
+        let attachments = vec![urf_mail::Attachment::octet_stream("a.bin".into(), vec![1, 2, 3])];
         assert_eq!(bid(ReceivedEmail { attachments, ..hello() }), "ISP_TJYJ82KV");
     }
 

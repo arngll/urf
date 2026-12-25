@@ -346,12 +346,12 @@ fn parse_aprs_config(doc: &KdlDocument) -> Result<crate::AprsConfig, ConfigError
 /// parse it, or `None` if the stanza has none.
 fn hierarchical_address(
     doc: &KdlDocument,
-    continents: urf::mail::ha::Continents,
-) -> Result<Option<urf::mail::ha::Address>, ConfigError> {
+    continents: urf_mail::ha::Continents,
+) -> Result<Option<urf_mail::ha::Address>, ConfigError> {
     kdl_str(doc, "hierarchical_address")?
         .filter(|text| !text.is_empty())
         .map(|text| {
-            urf::mail::ha::Address::of_route(&text, continents).ok_or_else(|| {
+            urf_mail::ha::Address::of_route(&text, continents).ok_or_else(|| {
                 invalid(
                     "hierarchical_address",
                     &text,
@@ -362,10 +362,10 @@ fn hierarchical_address(
         .transpose()
 }
 
-fn parse_continents(doc: &KdlDocument) -> Result<urf::mail::ha::Continents, ConfigError> {
+fn parse_continents(doc: &KdlDocument) -> Result<urf_mail::ha::Continents, ConfigError> {
     Ok(match kdl_bool(doc, "four_char_continents")? {
-        Some(true) => urf::mail::ha::Continents::FourLetter,
-        Some(false) | None => urf::mail::ha::Continents::TwoLetter,
+        Some(true) => urf_mail::ha::Continents::FourLetter,
+        Some(false) | None => urf_mail::ha::Continents::TwoLetter,
     })
 }
 
@@ -953,7 +953,7 @@ fn parse_abtp_partner(doc: &KdlDocument) -> Result<Option<crate::AbtpPartner>, C
         reason,
     };
     let password = if let Some(password) = named("password") {
-        urf::mail::abtp::Password::new(password)
+        urf_mail::abtp::Password::new(password)
             .map_err(|e| invalid("forward_remote > abtp password", password, e.to_string()))?
     } else {
         let id = kdl_str(doc, "id")?.unwrap_or_default();
@@ -975,7 +975,7 @@ fn parse_abtp_partner(doc: &KdlDocument) -> Result<Option<crate::AbtpPartner>, C
 
 fn parse_forward_remote_config(
     doc: &KdlDocument,
-    continents: urf::mail::ha::Continents,
+    continents: urf_mail::ha::Continents,
 ) -> Result<ForwardRemoteConfig, ConfigError> {
     let id = kdl_station_id(doc, "id")?
         .ok_or_else(|| ConfigError::Missing("forward_remote.id".to_string()))?;

@@ -3,13 +3,14 @@
 use bytes::Bytes;
 use messages_api::v1;
 use urf::mail::fwd_history::Outcome;
-use urf::mail::{Attachment, Delivery, message};
+use urf::mail::message;
 use urf::packet::wire::{Malformed, length, moment, span};
 use urf::station;
 use urf::time;
 use urf_forward::fbb::proposal::{self, Disposition, Kind, Proposal};
 use urf_forward::fbb::sid::{Offer, SidFlags};
 use urf_forward::session::TxEntry;
+use urf_mail::{Attachment, Delivery};
 
 use super::{
     count, delivered, destination, failed_after, ids, kind, read_bid, read_count, read_delivered,

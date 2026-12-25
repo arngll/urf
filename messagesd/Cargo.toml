@@ -28,6 +28,7 @@ tonic.workspace = true
 urf.workspace = true
 urf-config.workspace = true
 urf-forward.workspace = true
+urf-mail.workspace = true
 userd-client.workspace = true
 wildmatch.workspace = true
 winnow.workspace = true

@@ -92,7 +92,7 @@ pub fn listening_as(listener: UnixListener, stores: Stores, station: Station) ->
 
 pub async fn stored(
     messages: &message::Handle,
-    delivery: urf::mail::Delivery,
+    delivery: urf_mail::Delivery,
 ) -> Result<urf::mail::message::Id, messagesd_client::forward::Rejection> {
     messages.submit(delivery).await.map(Accepted::id)
 }

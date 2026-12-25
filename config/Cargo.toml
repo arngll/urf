@@ -23,6 +23,7 @@ rustix.workspace = true
 strum.workspace = true
 thiserror.workspace = true
 urf.workspace = true
+urf-mail.workspace = true
 
 [dev-dependencies]
 proptest.workspace = true

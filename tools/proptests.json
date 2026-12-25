@@ -829,9 +829,9 @@
     "decode_only": "the monitor shows the frames packetd decoded and writes none",
     "never_panics": "urf monitor::text::tests::properties::any_frame_observed_is_shown"
   },
-  "urf/src/mail/abtp.rs::Password": {
-    "round_trip": "urf mail::abtp::tests::password_serde_agrees_with_construction",
-    "never_panics": "urf mail::abtp::tests::password_serde_agrees_with_construction"
+  "mail/src/abtp.rs::Password": {
+    "round_trip": "urf-mail abtp::tests::password_serde_agrees_with_construction",
+    "never_panics": "urf-mail abtp::tests::password_serde_agrees_with_construction"
   },
   "aprsd/client/src/lib.rs::Path": {
     "round_trip": "aprsd-client tests::properties::a_tnc2_line_round_trips",

@@ -3,7 +3,6 @@
 use std::path::Path;
 
 use messagesd_client::message::{self, LIST_LIMIT, Requester};
-use urf::mail;
 use urf::mail::message::{self as types, Area, Header, Id, Name, Recipient, Type};
 use urf::station;
 use urf::store::StoreError;
@@ -70,7 +69,7 @@ fn classify_path(path: &Path) -> VPath {
 
     let classified = match components.as_slice() {
         [] => Some(VPath::Root),
-        [levels @ .., file] if !levels.is_empty() => match mail::file::number(file) {
+        [levels @ .., file] if !levels.is_empty() => match urf_mail::file::number(file) {
             Some(number) => area(levels).map(|area| VPath::Message(Name { area, number })),
             None => area(&components).map(VPath::Area),
         },
@@ -122,7 +121,7 @@ impl Entry {
     }
 
     fn file(types::Entry { name, header }: &types::Entry) -> Self {
-        Self { name: mail::file::name(name.number, header), kind: Kind::file(header) }
+        Self { name: urf_mail::file::name(name.number, header), kind: Kind::file(header) }
     }
 }
 

@@ -36,6 +36,7 @@ members = [
   "librax25/testkit",
   "librax25/wire",
   "lsockemud",
+  "mail",
   "messagesd",
   "messagesd/client",
   "nntp",
@@ -193,6 +194,7 @@ urf = { path = "urf" }
 urf-config = { path = "config" }
 urf-forward = { path = "forward" }
 urf-isp = { path = "isp" }
+urf-mail = { path = "mail" }
 urf-protocol = { path = "urf/protocol" }
 urf-term = { path = "urf/term" }
 user-api = { path = "api/user" }
