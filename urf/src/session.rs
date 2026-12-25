@@ -438,9 +438,9 @@ mod tests {
         .ok();
         let destinations = Destinations::from_config(&config).unwrap();
 
-        assert_eq!(destinations.service_for(&at("N7LEM-5"), None), Service::Abtp);
-        assert_eq!(destinations.service_for(&at("LEMABT"), None), Service::Abtp);
-        assert_eq!(destinations.service_for(&at("N7LEM-1"), None), Service::Bbs);
+        assert_eq!(destinations.service_for(&at("N7LEM-5")), Service::Abtp);
+        assert_eq!(destinations.service_for(&at("LEMABT")), Service::Abtp);
+        assert_eq!(destinations.service_for(&at("N7LEM-1")), Service::Bbs);
         assert!(destinations.ids().any(|(c, _)| *c == id("N7LEM-5")));
     }
 
@@ -501,8 +501,8 @@ mod tests {
             .unwrap(),
         );
         let table = Destinations::from_config(&config).unwrap();
-        assert_eq!(table.service_for(&at("N7LEM-2"), None), Service::Node);
-        assert_eq!(table.service_for(&at("LEMHUB"), None), Service::Node);
+        assert_eq!(table.service_for(&at("N7LEM-2")), Service::Node);
+        assert_eq!(table.service_for(&at("LEMHUB")), Service::Node);
         assert!(table.ids().any(|(c, _)| *c == id("N7LEM-2")));
         assert_eq!(
             table
@@ -556,10 +556,10 @@ mod tests {
     #[test]
     fn a_caller_reaches_the_service_at_the_station_id_it_dialled() {
         let table = Destinations::from_config(&configured()).unwrap();
-        assert_eq!(table.service_for(&at("N7LEM-1"), None), Service::Bbs);
-        assert_eq!(table.service_for(&at("N7LEM-4"), None), Service::Chat);
+        assert_eq!(table.service_for(&at("N7LEM-1")), Service::Bbs);
+        assert_eq!(table.service_for(&at("N7LEM-4")), Service::Chat);
         assert!(
-            matches!(table.service_for(&at("N7LEM-3"), None), Service::Spawn(cfg) if cfg.name.as_str() == "WX")
+            matches!(table.service_for(&at("N7LEM-3")), Service::Spawn(cfg) if cfg.name.as_str() == "WX")
         );
     }
 
@@ -572,17 +572,14 @@ mod tests {
         let table = Destinations::from_config(&config).unwrap();
         let socket = |s: &str| crate::transport::Address::Socket(s.parse().unwrap());
         assert!(
-            matches!(table.service_for(&socket("[::]:8023"), Some(&named("WX"))), Service::Spawn(cfg) if cfg.name.as_str() == "WX")
+            matches!(table.service_named(&named("WX")), Service::Spawn(cfg) if cfg.name.as_str() == "WX")
         );
         assert_eq!(
-            table.service_for(&socket("[::]:8023"), None),
+            table.service_for(&socket("[::]:8023")),
             Service::Node,
             "a socket is where a service answers, not what it is: an arrival naming none is the node's"
         );
-        assert_eq!(
-            table.service_for(&socket("127.0.0.1:8010"), Some(&Destination::Node)),
-            Service::Node
-        );
+        assert_eq!(table.service_named(&Destination::Node), Service::Node);
     }
 
     fn a_spawn_service_of_this_name_and_the_node_are_told_apart(name: &'static str) {
@@ -592,13 +589,9 @@ mod tests {
         services.spawn[0].address = vec![listening(8023)];
         services.node = Some(NodeService::new(vec![listening(8010)]).unwrap());
         let table = Destinations::from_config(&config).unwrap();
-        let reached = |port: u16, asked: &Destination| {
-            let at = std::net::SocketAddr::from(([127, 0, 0, 1], port));
-            table.service_for(&crate::transport::Address::Socket(at), Some(asked))
-        };
         let spawned = Arc::new(config.services.as_ref().unwrap().spawn[0].clone());
-        assert_eq!(reached(8023, &named(name)), Service::Spawn(spawned));
-        assert_eq!(reached(8010, &Destination::Node), Service::Node);
+        assert_eq!(table.service_named(&named(name)), Service::Spawn(spawned));
+        assert_eq!(table.service_named(&Destination::Node), Service::Node);
     }
 
     #[test]
@@ -650,9 +643,7 @@ mod tests {
         let mut reached: Vec<_> = table
             .listening()
             .map(|Listening { service, binding }| {
-                let at = crate::transport::Address::Socket(binding.addr);
-                let reached = table.service_for(&at, Some(&service.destination()));
-                (binding.addr.port(), reached)
+                (binding.addr.port(), table.service_named(&service.destination()))
             })
             .collect();
         reached.sort_by_key(|(port, _)| *port);
@@ -674,11 +665,11 @@ mod tests {
         let mut config = configured();
         config.services.as_mut().unwrap().spawn[0].address = vec![listening(8023), listening(8024)];
         let table = Destinations::from_config(&config).unwrap();
-        for socket in ["127.0.0.1:8023", "127.0.0.1:8024"] {
-            let dialled = crate::transport::Address::Socket(socket.parse().unwrap());
-            let service = table.service_for(&dialled, Some(&named("WX")));
-            assert!(matches!(service, Service::Spawn(cfg) if cfg.name.as_str() == "WX"));
-        }
+        let listed: Vec<_> = table
+            .listening()
+            .map(|Listening { service, binding }| (binding.addr.port(), service.destination()))
+            .collect();
+        assert_eq!(listed, [(8023, named("WX")), (8024, named("WX"))]);
     }
 
     #[test]
@@ -696,8 +687,8 @@ mod tests {
     #[test]
     fn a_station_id_no_service_claims_reaches_the_node() {
         let table = Destinations::from_config(&configured()).unwrap();
-        assert_eq!(table.service_for(&at("N7LEM"), None), Service::Node);
-        assert_eq!(table.service_for(&at("N7LEM-9"), None), Service::Node);
+        assert_eq!(table.service_for(&at("N7LEM")), Service::Node);
+        assert_eq!(table.service_for(&at("N7LEM-9")), Service::Node);
     }
 
     #[test]
@@ -706,14 +697,14 @@ mod tests {
         let number = crate::transport::Address::X121(
             crate::types::rose::Address::parse("2043651001").unwrap(),
         );
-        assert_eq!(table.service_for(&number, None), Service::Node);
+        assert_eq!(table.service_for(&number), Service::Node);
     }
 
     #[test]
     fn a_caller_reaches_a_service_by_its_alias_whatever_the_ssid() {
         let table = Destinations::from_config(&configured()).unwrap();
-        assert_eq!(table.service_for(&at("LEMBBS"), None), Service::Bbs);
-        assert_eq!(table.service_for(&at("LEMBBS-7"), None), Service::Bbs);
+        assert_eq!(table.service_for(&at("LEMBBS")), Service::Bbs);
+        assert_eq!(table.service_for(&at("LEMBBS-7")), Service::Bbs);
     }
 
     #[test]
@@ -722,7 +713,7 @@ mod tests {
             crate::config::StationConfig::new(id("N7LEM")),
         ))
         .unwrap();
-        assert_eq!(table.service_for(&at("N7LEM-1"), None), Service::Node);
+        assert_eq!(table.service_for(&at("N7LEM-1")), Service::Node);
     }
 
     #[test]
@@ -792,10 +783,9 @@ mod tests {
         });
         let table = Destinations::with_ttylink(&config, |port| port.operator.callsign).unwrap();
         let port = crate::types::station::Callsign::new("N7LEM").unwrap();
-        assert_eq!(table.service_for(&at("N7LEM-6"), None), Service::TtyLink(port));
-        assert_eq!(table.service_for(&at("LEMTLK"), None), Service::TtyLink(port));
-        let socket = crate::transport::Address::Socket("127.0.0.1:87".parse().unwrap());
-        assert_eq!(table.service_for(&socket, Some(&named("ttylink"))), Service::TtyLink(port));
+        assert_eq!(table.service_for(&at("N7LEM-6")), Service::TtyLink(port));
+        assert_eq!(table.service_for(&at("LEMTLK")), Service::TtyLink(port));
+        assert_eq!(table.service_named(&named("ttylink")), Service::TtyLink(port));
         assert_eq!(table.ttylink(), Some(&port));
     }
 

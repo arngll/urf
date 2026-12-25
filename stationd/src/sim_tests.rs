@@ -341,7 +341,6 @@ impl Line {
             local_echo: false,
             protocol,
             port: None,
-            service: None,
         };
         let id = CircuitId(call);
         let far = far.clone();

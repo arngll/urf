@@ -149,7 +149,7 @@ fn arrival(caller: &str, called: Address) -> Arrival {
         remote: None,
         port: None,
     };
-    Arrival { caller, called, service: None }
+    Arrival { caller, called }
 }
 
 async fn bar(users: &userd_client::Client, callsign: &str) {

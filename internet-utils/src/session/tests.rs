@@ -139,7 +139,6 @@ fn handing_at(
             local_echo: false,
             protocol: Protocol::Ax25,
             port: None,
-            service: None,
         },
         connection,
     };

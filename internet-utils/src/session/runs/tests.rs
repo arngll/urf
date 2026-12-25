@@ -102,14 +102,13 @@ fn each_kind_of_service_runs_ubbnode_in_its_mode_or_its_own_program_or_ttylink()
         ("N7LEM-10", "ttylink"),
     ] {
         let called = Address::Station(urf::types::station::Id::parse(called).unwrap());
-        assert_eq!(described(&destinations.service_for(&called, None)), expected, "{called}");
+        assert_eq!(described(&destinations.service_for(&called)), expected, "{called}");
     }
 }
 
 #[test]
 fn a_caller_from_the_internet_reaches_what_the_service_its_listener_names_runs() {
     let destinations = destinations();
-    let at = Address::Socket("127.0.0.1:8010".parse().unwrap());
     for (service, expected) in [
         ("the BBS", "/usr/lib/urf/ubbnode bbs as bbs, Tty, Cooked"),
         ("chat", "/usr/lib/urf/ubbnode chat as chat, Tty, Cooked"),
@@ -122,10 +121,10 @@ fn a_caller_from_the_internet_reaches_what_the_service_its_listener_names_runs()
         ("ttylink", "ttylink"),
     ] {
         let named = Destination::Service(Name::given(service));
-        assert_eq!(described(&destinations.service_for(&at, Some(&named))), expected, "{service}");
+        assert_eq!(described(&destinations.service_named(&named)), expected, "{service}");
     }
     assert_eq!(
-        described(&destinations.service_for(&at, Some(&Destination::Node))),
+        described(&destinations.service_named(&Destination::Node)),
         "/usr/lib/urf/ubbnode node as node, Tty, Cooked"
     );
 }
