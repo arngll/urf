@@ -18,6 +18,7 @@ use crate::fib::{self, Change, Fib};
 
 mod arngll;
 mod ax25;
+mod hosts;
 mod netrom;
 mod rose;
 
