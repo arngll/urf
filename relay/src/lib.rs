@@ -512,6 +512,28 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_login_that_userd_does_not_answer_within_five_seconds_is_not_a_wrong_password() {
+        use urf::telemetry::testing::{keep_warnings, warnings_about};
+        keep_warnings();
+        let (users, mut logins) = userd::test_util::client_withholding(&["LogIn"]);
+        let login = Login::Checked(users.auth);
+        let (mut client, serving) = connected(login, Arc::new(Protocol::none()), None).await;
+        let start = tokio::time::Instant::now();
+        client.write_all(b"G4KLX\r\nhunter2\r\n").await.unwrap();
+        assert_eq!(logins.recv().await.as_deref(), Some("LogIn"));
+        tokio::time::pause();
+        serving.await.unwrap().unwrap();
+        assert_eq!(start.elapsed().as_secs(), 5);
+        let mut heard = String::new();
+        client.read_to_string(&mut heard).await.unwrap();
+        assert_eq!(heard, "Password :\r\nService not available\r\n");
+        assert_eq!(
+            warnings_about("G4KLX"),
+            ["G4KLX cannot be checked: userd did not answer within 5s"]
+        );
+    }
+
+    #[tokio::test]
     async fn a_login_while_userd_does_not_answer_is_not_called_a_wrong_password() {
         let nowhere = urf::dial::Address::Unix("/nonexistent/userd.sock".into());
         let login = Login::Checked(userd_client::Client::at(&nowhere).unwrap().auth);

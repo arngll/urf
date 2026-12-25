@@ -1134,6 +1134,36 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_login_that_userd_does_not_answer_within_five_seconds_is_answered_with_bye() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        use urf::telemetry::testing::{keep_warnings, warnings_about};
+        keep_warnings();
+        let (ts, _cancel) = messagesd::test_util::spawn_station();
+        let (users, mut logins) = userd::test_util::client_withholding(&["LogIn"]);
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let at = listener.local_addr().unwrap();
+        let mut client = tokio::net::TcpStream::connect(at).await.unwrap();
+        let (near, _) = listener.accept().await.unwrap();
+        client.write_all(b"a LOGIN G4KLX hunter2\r\n").await.unwrap();
+        let served = serve(Either::Left(near), &users.auth, &ts.my_id, &ts.messagesd.messages);
+        let reaches_userd = async {
+            assert_eq!(logins.recv().await.as_deref(), Some("LogIn"));
+            tokio::time::pause();
+        };
+        let start = tokio::time::Instant::now();
+        let (served, ()) = tokio::join!(served, reaches_userd);
+        served.unwrap();
+        assert_eq!(start.elapsed().as_secs(), 5);
+        let mut said = String::new();
+        client.read_to_string(&mut said).await.unwrap();
+        assert_eq!(said, "* OK N7LEM IMAP4rev1 ready\r\n* BYE Service not available\r\n");
+        assert_eq!(
+            warnings_about("G4KLX"),
+            ["G4KLX cannot be checked: userd did not answer within 5s"]
+        );
+    }
+
+    #[tokio::test]
     async fn a_login_while_userd_does_not_answer_is_answered_with_bye_and_the_connection_closes() {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
         let (ts, _cancel) = messagesd::test_util::spawn_station();

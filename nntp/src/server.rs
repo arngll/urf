@@ -495,6 +495,34 @@ mod tests {
         assert_eq!(said, "200 N7LEM ubb NNTP server ready (posting ok)\r\n205 Goodbye\r\n");
     }
 
+    #[tokio::test(start_paused = true)]
+    async fn a_login_that_userd_does_not_answer_within_five_seconds_is_400() {
+        use urf::telemetry::testing::{keep_warnings, warnings_about};
+        let (ts, _cancel) = messagesd::test_util::spawn_station();
+        keep_warnings();
+        let (users, _asked) = userd::test_util::client_withholding(&["LogIn"]);
+        let (near, mut client) = tokio::io::duplex(4096);
+        client
+            .write_all(b"AUTHINFO USER G4KLX\r\nAUTHINFO PASS hunter2\r\nQUIT\r\n")
+            .await
+            .unwrap();
+        let asked = tokio::time::Instant::now();
+        serve(near, &users.auth, &ts.my_id, &ts.messagesd.messages, None).await.unwrap();
+        assert_eq!(asked.elapsed(), std::time::Duration::from_secs(5));
+        let mut said = String::new();
+        tokio::io::AsyncReadExt::read_to_string(&mut client, &mut said).await.unwrap();
+        assert_eq!(
+            said,
+            "200 N7LEM ubb NNTP server ready (posting ok)\r\n\
+             381 Password required\r\n\
+             400 Service not available\r\n"
+        );
+        assert_eq!(
+            warnings_about("G4KLX"),
+            ["G4KLX cannot be checked: userd did not answer within 5s"]
+        );
+    }
+
     #[tokio::test]
     async fn a_login_while_userd_does_not_answer_is_400_and_the_connection_closes() {
         let (ts, _cancel) = messagesd::test_util::spawn_station();

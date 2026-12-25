@@ -546,6 +546,32 @@ mod tests {
         assert_eq!(said, "220 N7LEM ubb SMTP Service Ready\r\n221 N7LEM closing connection\r\n");
     }
 
+    #[tokio::test(start_paused = true)]
+    async fn a_login_that_userd_does_not_answer_within_five_seconds_is_421() {
+        use tokio::io::AsyncWriteExt;
+        use urf::telemetry::testing::{keep_warnings, warnings_about};
+        keep_warnings();
+        let (users, _asked) = userd::test_util::client_withholding(&["LogIn"]);
+        let (near, mut client) = tokio::io::duplex(4096);
+        client.write_all(b"AUTH LOGIN\r\nRzRLTFg=\r\naHVudGVyMg==\r\nNOOP\r\n").await.unwrap();
+        let asked = tokio::time::Instant::now();
+        serve(near, &users.auth, &urf::station::testing::id("N7LEM"), None, false).await.unwrap();
+        assert_eq!(asked.elapsed(), std::time::Duration::from_secs(5));
+        let mut said = String::new();
+        tokio::io::AsyncReadExt::read_to_string(&mut client, &mut said).await.unwrap();
+        assert_eq!(
+            said,
+            "220 N7LEM ubb SMTP Service Ready\r\n\
+             334 VXNlcm5hbWU6\r\n\
+             334 UGFzc3dvcmQ6\r\n\
+             421 N7LEM Service not available, closing transmission channel\r\n"
+        );
+        assert_eq!(
+            warnings_about("G4KLX"),
+            ["G4KLX cannot be checked: userd did not answer within 5s"]
+        );
+    }
+
     #[tokio::test]
     async fn a_login_while_userd_does_not_answer_is_421_and_the_connection_closes() {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};

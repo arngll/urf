@@ -678,6 +678,31 @@ mod tests {
         );
     }
 
+    #[tokio::test(start_paused = true)]
+    async fn a_login_that_userd_does_not_answer_within_five_seconds_is_a_temporary_error() {
+        use urf::telemetry::testing::{keep_warnings, warnings_about};
+        let (station, _cancel) = messagesd::test_util::spawn_station();
+        keep_warnings();
+        let (users, _asked) = userd::test_util::client_withholding(&["LogIn"]);
+        let (near, mut client) = tokio::io::duplex(4096);
+        client.write_all(b"USER G4KLX\r\nPASS hunter2\r\nQUIT\r\n").await.unwrap();
+        let asked = tokio::time::Instant::now();
+        serve(near, &users.auth, &station.my_id, &station.messagesd.messages).await.unwrap();
+        assert_eq!(asked.elapsed(), std::time::Duration::from_secs(5));
+        let mut said = String::new();
+        tokio::io::AsyncReadExt::read_to_string(&mut client, &mut said).await.unwrap();
+        assert_eq!(
+            said,
+            "+OK N7LEM ubb POP3 server ready\r\n\
+             +OK User G4KLX accepted\r\n\
+             -ERR [SYS/TEMP] Service not available\r\n"
+        );
+        assert_eq!(
+            warnings_about("G4KLX"),
+            ["G4KLX cannot be checked: userd did not answer within 5s"]
+        );
+    }
+
     #[tokio::test]
     async fn a_login_while_userd_does_not_answer_is_a_temporary_error_and_the_connection_closes() {
         let (station, _cancel) = messagesd::test_util::spawn_station();

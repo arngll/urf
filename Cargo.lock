@@ -7447,6 +7447,7 @@ dependencies = [
  "tokio-util",
  "unftp-core",
  "urf",
+ "userd",
  "userd-client",
 ]
 
@@ -7467,6 +7468,7 @@ dependencies = [
  "tokio-rustls",
  "tokio-util",
  "urf",
+ "userd",
  "userd-client",
 ]
 
@@ -7515,6 +7517,7 @@ dependencies = [
  "strum",
  "tokio",
  "urf",
+ "userd",
  "userd-client",
  "wildmatch",
 ]
@@ -7533,6 +7536,7 @@ dependencies = [
  "strum",
  "tokio",
  "urf",
+ "userd",
  "userd-client",
 ]
 
@@ -7607,6 +7611,7 @@ dependencies = [
  "strum",
  "tokio",
  "urf",
+ "userd",
  "userd-client",
  "winnow 1.0.5",
 ]

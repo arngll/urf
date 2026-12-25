@@ -35,4 +35,6 @@ internet-utils = { workspace = true, features = ["test-util"] }
 messagesd = { workspace = true, features = ["test-util"] }
 proptest.workspace = true
 strum.workspace = true
+tokio = { workspace = true, features = ["test-util"] }
 urf = { workspace = true, features = ["test-util"] }
+userd = { workspace = true, features = ["test-util"] }

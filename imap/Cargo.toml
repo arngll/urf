@@ -34,4 +34,6 @@ userd-client.workspace = true
 [dev-dependencies]
 internet-utils = { workspace = true, features = ["test-util"] }
 messagesd = { workspace = true, features = ["test-util"] }
+tokio = { workspace = true, features = ["test-util"] }
 urf = { workspace = true, features = ["test-util"] }
+userd = { workspace = true, features = ["test-util"] }

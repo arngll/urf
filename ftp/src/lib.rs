@@ -516,6 +516,41 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_login_that_userd_does_not_answer_within_five_seconds_is_421() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        use urf::telemetry::testing::{keep_warnings, warnings_about};
+        keep_warnings();
+        let (users, mut logins) = userd::test_util::client_withholding(&["LogIn"]);
+        let listener = tokio::net::TcpListener::bind((LOCALHOST, 0)).await.unwrap();
+        let mut client = TcpStream::connect(listener.local_addr().unwrap()).await.unwrap();
+        let (near, _) = listener.accept().await.unwrap();
+        client.write_all(b"USER G4KLX\r\nPASS hunter2\r\n").await.unwrap();
+        let node_id = station::Id::parse("N7LEM").unwrap();
+        let ports = PortRange::new(NonZeroU16::MIN, NonZeroU16::MAX).unwrap();
+        let served = serve(near, None, ports, users.auth, node_id, files::testing::filed());
+        let reaches_userd = async {
+            assert_eq!(logins.recv().await.as_deref(), Some("LogIn"));
+            tokio::time::pause();
+        };
+        let start = tokio::time::Instant::now();
+        let (served, ()) = tokio::join!(served, reaches_userd);
+        served.unwrap();
+        assert_eq!(start.elapsed().as_secs(), 5);
+        let mut said = String::new();
+        client.read_to_string(&mut said).await.unwrap();
+        let last = said.lines().last();
+        assert_eq!(
+            last,
+            Some("421 Service not available, closing control connection."),
+            "{said:?}"
+        );
+        assert_eq!(
+            warnings_about("G4KLX"),
+            ["G4KLX cannot be checked: userd did not answer within 5s"]
+        );
+    }
+
+    #[tokio::test]
     async fn a_login_while_userd_does_not_answer_is_421_and_the_connection_closes() {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
         let nowhere = urf::dial::Address::Unix("/nonexistent/userd.sock".into());
