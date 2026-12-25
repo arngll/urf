@@ -438,7 +438,7 @@ pub(crate) struct Room {
 pub(crate) fn attach() -> (Attachment, Session) {
     let (up, heard) = tokio::sync::mpsc::channel(UP_CAPACITY);
     let (last, rest) = oneshot::channel();
-    let (asking, down) = crossbeam_channel::bounded(DOWN_CAPACITY);
+    let (asking, down) = crossbeam_channel::unbounded();
     let put_back = crossbeam_channel::unbounded();
     let aborts = crossbeam_channel::bounded(1);
     let (reading, read) = crossbeam_channel::bounded(1);
@@ -577,7 +577,7 @@ impl Session {
     }
 
     pub(crate) fn hang_up(self, clear: Option<Clear>) {
-        let _ = self.writer.down.try_send(Request::Disconnect(clear).into());
+        let _ = self.writer.down.send(Request::Disconnect(clear).into());
     }
 
     pub(crate) fn read_now(&mut self) -> Option<Received> {
@@ -650,18 +650,13 @@ impl Writer {
     }
 
     pub(crate) fn try_ask(&self, request: Request) -> Result<(), NotTaken<Request>> {
-        use crossbeam_channel::TrySendError;
         use tokio::sync::TryAcquireError;
         let slot = match Arc::clone(&self.room).try_acquire_owned() {
             Ok(permit) => Slot { _permit: permit },
             Err(TryAcquireError::NoPermits) => return Err(NotTaken::Full(request)),
             Err(TryAcquireError::Closed) => return Err(NotTaken::Gone),
         };
-        match self.down.try_send(Asked { request, slot: Some(slot) }) {
-            Ok(()) => Ok(()),
-            Err(TrySendError::Full(asked)) => Err(NotTaken::Full(asked.into())),
-            Err(TrySendError::Disconnected(_)) => Err(NotTaken::Gone),
-        }
+        self.down.send(Asked { request, slot: Some(slot) }).map_err(|_| NotTaken::Gone)
     }
 
     /// Ask the link to come down.
@@ -686,13 +681,13 @@ impl Writer {
 
     pub(crate) fn abort(&self, clear: Option<Clear>) {
         let _ = self.aborts.try_send(clear);
-        let _ = self.down.try_send(Request::Disconnect(clear).into());
+        let _ = self.down.send(Request::Disconnect(clear).into());
     }
 }
 
 impl Room {
     pub(crate) fn ask(self, request: Request) -> Result<(), Gone> {
-        self.down.try_send(Asked { request, slot: Some(self.slot) }).map_err(|_| Gone)
+        self.down.send(Asked { request, slot: Some(self.slot) }).map_err(|_| Gone)
     }
 }
 

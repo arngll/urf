@@ -492,8 +492,8 @@ impl End {
             return false;
         };
         if self.hanging_up {
-            self.hanging_up = !writer.try_disconnect();
-            return !self.hanging_up;
+            self.hanging_up = false;
+            return writer.disconnect().is_ok();
         }
         let mut wrote = false;
         while let Some(&n) = self.to_write.front() {
@@ -758,8 +758,7 @@ impl Run {
         self.ends[0].writer = Some(writer);
     }
 
-    /// N7LEM hangs up once its link will take the asking, and waits to
-    /// be told the call is over.
+    /// N7LEM hangs up, and waits to be told the call is over.
     fn hang_up(&mut self) {
         self.ends[0].hanging_up = true;
     }

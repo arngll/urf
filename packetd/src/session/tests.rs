@@ -24,7 +24,15 @@ impl Writer {
     /// accepting data the radio cannot send.  Call it off the async
     /// runtime.
     pub(crate) fn send(&self, pid: Pid, data: Bytes) -> Result<(), Gone> {
-        self.down.send(Request::Data { pid, data }.into()).map_err(|_| Gone)
+        let mut waiting = data;
+        loop {
+            match self.try_send(pid, waiting) {
+                Ok(()) => return Ok(()),
+                Err(NotTaken::Full(data)) => waiting = data,
+                Err(NotTaken::Gone) => return Err(Gone),
+            }
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
     }
 }
 
@@ -54,16 +62,6 @@ impl Session {
 }
 
 impl Writer {
-    /// Ask the link to come down, unless it has all it can hold: false
-    /// then, and the asking is to be done again.  For a writer that
-    /// must never wait on a link.
-    pub(crate) fn try_disconnect(&self) -> bool {
-        !matches!(
-            self.down.try_send(Request::Disconnect(None).into()),
-            Err(crossbeam_channel::TrySendError::Full(_))
-        )
-    }
-
     pub(crate) fn clear(&self, clear: Clear) -> Result<(), Gone> {
         self.down.send(Request::Disconnect(Some(clear)).into()).map_err(|_| Gone)
     }

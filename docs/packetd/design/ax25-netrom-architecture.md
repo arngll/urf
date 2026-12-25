@@ -5338,6 +5338,17 @@ the answer, after what had already come for it.  A text circuit on a
 link that NET/ROM or ROSE uses ends either way without a DISC, and what
 the link had already taken of it for transmission still goes.
 
+What a session asks of its link waits in a queue until the link takes
+it.  A write needs one of eight places in that queue
+(`session::DOWN_CAPACITY`), which is how a session that writes faster
+than its link sends is made to wait.  A disconnect needs no place.  It
+comes after the writes that were asked before it, but asking for it
+always succeeds at once, however many writes are waiting.  The router and
+the ROSE thread depend on this.  Both ask for disconnects from the loop
+that serves all their neighbors, and when a user's link is spliced to a
+ROSE call, the ROSE thread is also the one that takes requests from the
+call's queue, so if it waited for a place there it would wait forever.
+
 `Closed` says which way the link went where the far end can tell them
 apart: `Normal` for its DISC, or for a call it refused with DM;
 `DmAllAcknowledged` for a DM on a link that was up with everything the
