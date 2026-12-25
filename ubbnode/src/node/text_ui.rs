@@ -22,6 +22,8 @@ pub(crate) use crate::command::line::Response;
 use crate::session::Proven;
 use crate::session::State;
 use urf::monitor::wire::Event;
+use urf::station;
+use urf::store::StoreError;
 use userd_client::unless_answered;
 
 /// The text UI's own commands: HELP and ?, which need the whole stack,
@@ -70,6 +72,23 @@ impl crate::definitions::bind::Bound for UiCommands {
     }
 }
 
+pub(crate) enum Asked {
+    Code,
+    Proof(userd_client::auth::Challenge),
+}
+
+impl Asked {
+    async fn of(
+        auth: &userd_client::auth::AuthService,
+        operator: &station::Callsign,
+    ) -> Result<Option<Self>, StoreError> {
+        if auth.describe(operator).await?.has_totp {
+            return Ok(Some(Self::Code));
+        }
+        Ok(auth.challenge(operator).await?.map(Self::Proof))
+    }
+}
+
 /// Node command text UI.
 ///
 /// Design: [composable-commands](/docs/ubbnode/design/composable-commands.md)
@@ -81,7 +100,7 @@ pub(crate) struct TextUi {
     sysop: super::sysop_commands::SysopHandles,
     stack: crate::command::stack::CommandStack,
     own: crate::definitions::Definitions,
-    collect: Option<userd_client::auth::Token>,
+    collect: Option<Asked>,
     greeting: Option<String>,
     monitor: broadcast::Sender<Event>,
     packet: Arc<urf::packetd::Protocol>,
@@ -129,9 +148,12 @@ impl TextUi {
         &mut self,
         line: &str,
         session: &mut State,
-        token: userd_client::auth::Token,
+        asked: &Asked,
     ) -> Vec<Response> {
-        self.verify_proof(line, session, token).await
+        match asked {
+            Asked::Code => self.verify_code(line, session).await,
+            Asked::Proof(challenge) => self.verify_proof(line, session, challenge.token).await,
+        }
     }
 
     /// Dispatch a line when no macro is being defined.
@@ -185,19 +207,19 @@ impl TextUi {
     /// are.
     async fn handle_password(&mut self, session: &State) -> Vec<Response> {
         let id = session.id;
-        match unless_answered(id, self.auth.challenge(id.operator())).await {
-            Ok(Some(challenge)) => {
-                let line = format!(
-                    "SRP {} {}\n",
-                    hex::encode(&challenge.salt),
-                    hex::encode(&challenge.b_pub)
-                );
-                self.collect = Some(challenge.token);
-                vec![Response::Output(line)]
+        let asked = match unless_answered(id, Asked::of(&self.auth, id.operator())).await {
+            Ok(Some(asked)) => asked,
+            Ok(None) => return vec![Response::Output(format!("{id} has nothing to prove with\n"))],
+            Err(unanswered) => return vec![Response::Output(format!("{unanswered}\n"))],
+        };
+        let line = match &asked {
+            Asked::Code => "TOTP\n".to_owned(),
+            Asked::Proof(challenge) => {
+                format!("SRP {} {}\n", hex::encode(&challenge.salt), hex::encode(&challenge.b_pub))
             }
-            Ok(None) => vec![Response::Output(format!("{id} has nothing to prove with\n"))],
-            Err(unanswered) => vec![Response::Output(format!("{unanswered}\n"))],
-        }
+        };
+        self.collect = Some(asked);
+        vec![Response::Output(line)]
     }
 
     pub(crate) fn admit_sysop(&mut self) {
@@ -216,10 +238,6 @@ impl TextUi {
     }
 
     /// Check the caller's answer to the SRP challenge.
-    ///
-    /// If the caller is the sysop, this pushes the sysop's definitions onto
-    /// the front of the command stack, so that the sysop's commands are
-    /// only available after authentication.
     async fn verify_proof(
         &mut self,
         line: &str,
@@ -245,11 +263,30 @@ impl TextUi {
         let Some(proven) = proven else {
             return vec![Response::Output("SRP FAIL\n".into())];
         };
-        let mut said =
-            vec![Response::Output(format!("SRP OK {}\n", hex::encode(&proven.server_proof)))];
+        let accepted = format!("SRP OK {}\n", hex::encode(&proven.server_proof));
+        self.admit(session, accepted, proven.sysop)
+    }
+
+    async fn verify_code(&mut self, line: &str, session: &mut State) -> Vec<Response> {
+        let Ok(code) = line.trim().parse() else {
+            return vec![Response::Output("TOTP FAIL\n".into())];
+        };
+        let checked = self.auth.check_code(session.id.operator(), code);
+        match unless_answered(session.id, checked).await {
+            Ok(Some(login)) => self.admit(session, "TOTP OK\n".into(), login.sysop),
+            Ok(None) => vec![Response::Output("TOTP FAIL\n".into())],
+            Err(unanswered) => vec![Response::Output(format!("{unanswered}\n"))],
+        }
+    }
+
+    /// If the caller is the sysop, this pushes the sysop's definitions onto
+    /// the front of the command stack, so that the sysop's commands are
+    /// only available after authentication.
+    fn admit(&mut self, session: &mut State, accepted: String, sysop: bool) -> Vec<Response> {
+        let mut said = vec![Response::Output(accepted)];
         let admitted = session.proven.sysop();
-        session.proven = if proven.sysop { Proven::Sysop } else { Proven::Callsign };
-        if proven.sysop {
+        session.proven = if sysop { Proven::Sysop } else { Proven::Callsign };
+        if sysop {
             if !admitted {
                 self.admit_sysop();
             }
@@ -275,7 +312,7 @@ impl TextUi {
 
 #[async_trait]
 impl LineUi for TextUi {
-    type Collect = userd_client::auth::Token;
+    type Collect = Asked;
 
     fn stack(&self) -> &crate::command::stack::CommandStack {
         &self.stack
@@ -297,17 +334,17 @@ impl LineUi for TextUi {
         self.collect.take()
     }
 
-    fn begin(&self, _token: &Self::Collect) -> Vec<Response> {
+    fn begin(&self, _asked: &Self::Collect) -> Vec<Response> {
         Vec::new()
     }
 
     async fn collected(
         &mut self,
-        token: &mut Self::Collect,
+        asked: &mut Self::Collect,
         line: &str,
         state: &mut State,
     ) -> Collected {
-        Collected::Done(self.proving(line, state, *token).await)
+        Collected::Done(self.proving(line, state, asked).await)
     }
 
     async fn aside(&mut self, state: &State) -> Aside {
