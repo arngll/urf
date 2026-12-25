@@ -197,38 +197,71 @@ where
 
 #[cfg(test)]
 mod tests {
+    use std::sync::atomic::{AtomicU64, Ordering};
     use std::sync::{Arc, Mutex};
+    use std::time::Duration;
 
     use bytes::Bytes;
-    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::io::{AsyncReadExt, AsyncWriteExt, DuplexStream};
 
     use super::*;
 
     #[derive(Clone, Default)]
-    struct Recorded(Arc<Mutex<Vec<String>>>);
+    struct Parent {
+        asked: Arc<Mutex<Vec<String>>>,
+        delivered: Arc<AtomicU64>,
+    }
 
-    impl Control for Recorded {
-        async fn apply(&mut self, change: Change, written: u64) -> Result<(), Error> {
-            self.0.lock().unwrap().push(format!("{change:?} after {written}"));
-            Ok(())
+    impl Parent {
+        fn has_delivered(&self, bytes: u64) {
+            self.delivered.store(bytes, Ordering::Relaxed);
+        }
+
+        fn asked(&self) -> Vec<String> {
+            self.asked.lock().unwrap().clone()
+        }
+    }
+
+    impl Control for Parent {
+        async fn apply(&mut self, change: Change, written: u64) -> Result<u64, Error> {
+            self.asked.lock().unwrap().push(format!("{change:?} after {written}"));
+            Ok(self.delivered.load(Ordering::Relaxed))
         }
 
         async fn drain(&mut self, written: u64) -> Result<(), Error> {
-            self.0.lock().unwrap().push(format!("drain {written}"));
+            self.asked.lock().unwrap().push(format!("drain {written}"));
             Ok(())
         }
     }
 
+    fn session(mode: Mode) -> (DuplexStream, Parent, Tty) {
+        let (caller, ours) = tokio::io::duplex(256);
+        let (input, output) = tokio::io::split(ours);
+        let parent = Parent::default();
+        let tty = spawn(input, output, parent.clone(), mode);
+        (caller, parent, tty)
+    }
+
+    async fn line(tty: &mut Tty) -> Bytes {
+        let read = tokio::time::timeout(Duration::from_secs(5), tty.read_line());
+        read.await.expect("a line within five seconds").unwrap()
+    }
+
+    async fn raw(tty: &mut Tty) -> Vec<u8> {
+        let mut buf = [0; 64];
+        let read = tokio::time::timeout(Duration::from_secs(5), tty.read_raw_bytes(&mut buf));
+        let n = read.await.expect("bytes within five seconds").unwrap();
+        buf[..n].to_vec()
+    }
+
     #[tokio::test]
     async fn lines_come_from_standard_input_and_a_mode_is_set_after_what_was_written() {
-        let (mut caller, ours) = tokio::io::duplex(256);
-        let (input, output) = tokio::io::split(ours);
-        let recorded = Recorded::default();
-        let mut tty = spawn(input, output, recorded.clone());
+        let (mut caller, parent, mut tty) = session(Mode::Cooked);
 
         caller.write_all(b"hello\nab\x15").await.unwrap();
         assert_eq!(tty.read_line().await, Ok(Bytes::from_static(b"hello")));
         tty.send("prompt>\n").await.unwrap();
+        parent.has_delivered(6);
         tty.set_mode(Mode::Raw);
         let mut buf = [0; 16];
         let n = tty.read_raw_bytes(&mut buf).await.unwrap();
@@ -237,8 +270,120 @@ mod tests {
         let mut heard = [0; 8];
         caller.read_exact(&mut heard).await.unwrap();
         assert_eq!(&heard, b"prompt>\n");
-        assert_eq!(*recorded.0.lock().unwrap(), ["Mode(Raw) after 8", "drain 8"]);
+        assert_eq!(parent.asked(), ["Mode(Raw) after 8", "drain 8"]);
         drop(caller);
         assert_eq!(tty.read_raw_bytes(&mut buf).await, Err(Error::Disconnected));
+    }
+
+    #[tokio::test]
+    async fn an_empty_line_from_the_parent_is_an_empty_line() {
+        let (mut caller, _parent, mut tty) = session(Mode::Cooked);
+        caller.write_all(b"a\n\nb\n").await.unwrap();
+        assert_eq!(line(&mut tty).await, "a");
+        assert_eq!(line(&mut tty).await, "");
+        assert_eq!(line(&mut tty).await, "b");
+    }
+
+    #[tokio::test]
+    async fn a_line_typed_ahead_with_cr_alone_is_one_line_after_it_is_put_back() {
+        let (mut caller, parent, mut tty) = session(Mode::Raw);
+        caller.write_all(b"hello\r").await.unwrap();
+        let typed = raw(&mut tty).await;
+        assert_eq!(typed, b"hello\r");
+
+        parent.has_delivered(6);
+        tty.unread(&typed);
+        caller.write_all(b"bye\n").await.unwrap();
+        assert_eq!(line(&mut tty).await, "hello");
+        assert_eq!(line(&mut tty).await, "bye");
+    }
+
+    #[tokio::test]
+    async fn the_lf_of_a_pair_read_raw_and_put_back_ends_no_line() {
+        let (mut caller, parent, mut tty) = session(Mode::Cooked);
+        caller.write_all(b"C N7LEM\n").await.unwrap();
+        assert_eq!(line(&mut tty).await, "C N7LEM");
+
+        parent.has_delivered(8);
+        tty.set_mode(Mode::Raw);
+        caller.write_all(b"\nhello\r\n").await.unwrap();
+        let typed = raw(&mut tty).await;
+        assert_eq!(typed, b"\nhello\r\n");
+
+        parent.has_delivered(16);
+        tty.unread(&typed);
+        caller.write_all(b"bye\n").await.unwrap();
+        assert_eq!(line(&mut tty).await, "hello");
+        assert_eq!(line(&mut tty).await, "bye");
+    }
+
+    #[tokio::test]
+    async fn an_empty_line_typed_after_a_line_put_back_is_an_empty_line() {
+        let (mut caller, parent, mut tty) = session(Mode::Raw);
+        caller.write_all(b"hello\r").await.unwrap();
+        let typed = raw(&mut tty).await;
+
+        parent.has_delivered(6);
+        tty.unread(&typed);
+        caller.write_all(b"\nbye\n").await.unwrap();
+        assert_eq!(line(&mut tty).await, "hello");
+        assert_eq!(line(&mut tty).await, "");
+        assert_eq!(line(&mut tty).await, "bye");
+    }
+
+    #[tokio::test]
+    async fn the_editing_characters_in_what_is_put_back_edit_it() {
+        let (mut caller, parent, mut tty) = session(Mode::Raw);
+        caller.write_all(b"junk\x15helx\x08lp\x7fo you\x17\r").await.unwrap();
+        let typed = raw(&mut tty).await;
+
+        parent.has_delivered(20);
+        tty.unread(&typed);
+        assert_eq!(line(&mut tty).await, "hello ");
+    }
+
+    #[tokio::test]
+    async fn a_backspace_put_back_erases_a_whole_character_once_the_session_says_utf_8() {
+        let (mut caller, parent, mut tty) = session(Mode::Raw);
+        caller.write_all("caf\u{e9}\x08e\r".as_bytes()).await.unwrap();
+        let typed = raw(&mut tty).await;
+
+        parent.has_delivered(8);
+        tty.writer().apply(Change::Charset(Charset::Utf8)).await.unwrap();
+        assert_eq!(tty.writer().settings().await.unwrap().charset, Charset::Utf8);
+        tty.unread(&typed);
+        assert_eq!(line(&mut tty).await, "cafe");
+    }
+
+    #[tokio::test]
+    async fn what_the_parent_sent_raw_before_it_went_cooked_is_read_as_typed() {
+        let (mut caller, parent, mut tty) = session(Mode::Raw);
+        caller.write_all(b"a").await.unwrap();
+        let typed = raw(&mut tty).await;
+        assert_eq!(typed, b"a");
+
+        caller.write_all(b"b\r\nc\n").await.unwrap();
+        parent.has_delivered(4);
+        tty.unread(&typed);
+        assert_eq!(line(&mut tty).await, "ab");
+        assert_eq!(line(&mut tty).await, "c");
+    }
+
+    #[tokio::test]
+    async fn a_line_held_when_the_session_goes_raw_is_read_with_a_cr() {
+        let (mut caller, parent, mut tty) = session(Mode::Cooked);
+        caller.write_all(b"one\ntwo\n").await.unwrap();
+        assert_eq!(line(&mut tty).await, "one");
+        parent.has_delivered(8);
+        assert_eq!(raw(&mut tty).await, b"two\r");
+    }
+
+    #[tokio::test]
+    async fn a_session_that_starts_raw_reads_every_byte_as_it_came_and_still_asks_for_raw() {
+        let (mut caller, parent, mut tty) = session(Mode::Raw);
+        caller.write_all(b"\n\0\r\n\x08\n").await.unwrap();
+        parent.has_delivered(6);
+        assert_eq!(raw(&mut tty).await, b"\n\0\r\n\x08\n");
+        assert_eq!(parent.asked(), ["Mode(Raw) after 0"]);
     }
 }
