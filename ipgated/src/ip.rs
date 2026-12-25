@@ -10,6 +10,7 @@ pub(crate) mod ipv6;
 pub(crate) mod mld;
 pub(crate) mod nd;
 
+const IPV4: u8 = 4;
 const ICMP: u8 = 1;
 const UNREACHABLE: u8 = 3;
 const HOST: u8 = 1;
@@ -21,6 +22,10 @@ const TTL: u8 = 64;
 pub(crate) enum Membership<A> {
     Join(A),
     Leave(A),
+}
+
+pub(crate) fn is_ipv4(packet: &[u8]) -> bool {
+    packet.first().is_some_and(|first| first >> 4 == IPV4)
 }
 
 pub(crate) fn host_unreachable(from: Ipv4Addr, packet: &[u8]) -> Option<Vec<u8>> {

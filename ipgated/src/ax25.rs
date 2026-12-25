@@ -12,9 +12,8 @@ use urf::station;
 use urf::{arp, port};
 
 use crate::config::{self, Path};
+use crate::ip::is_ipv4;
 use crate::lines::{Event, Line, Lines, Told, Unwritten};
-
-const IPV4: u8 = 4;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Heard {
@@ -60,11 +59,6 @@ fn named(call: station::Id, port: &port::Name, peers: Vec<station::Id>) -> Bind<
         ax25::wire::Role::Station { station: call.into(), lists: Some(Listed { pids, peers }) };
     let name = ax25::wire::Name { role, ports: vec![port.clone()] };
     Bind { name, backlog: None, answer_time: None }
-}
-
-fn ipv4(packet: &[u8]) -> Result<(), Dropped> {
-    let first = packet.first().ok_or(Dropped::NotIpv4)?;
-    if first >> 4 == IPV4 { Ok(()) } else { Err(Dropped::NotIpv4) }
 }
 
 impl Side {
@@ -146,12 +140,16 @@ impl Side {
     }
 
     pub(crate) async fn send(&self, to: station::Id, packet: Bytes) -> Result<(), Dropped> {
-        ipv4(&packet)?;
+        if !is_ipv4(&packet) {
+            return Err(Dropped::NotIpv4);
+        }
         self.ui(to, ClientPid::IP, packet).await
     }
 
     pub(crate) async fn broadcast(&self, packet: Bytes) -> Result<(), Dropped> {
-        ipv4(&packet)?;
+        if !is_ipv4(&packet) {
+            return Err(Dropped::NotIpv4);
+        }
         self.ui(station::Id::QST, ClientPid::IP, packet).await
     }
 
@@ -230,7 +228,7 @@ fn heard(event: Event<station::Id>) -> Heard {
         Event::Answered { from, circuit } => Heard::Answered { from, circuit },
         Event::Spare(circuit) => Heard::Spare(circuit),
         Event::Failed(to) => Heard::Failed(to),
-        Event::Packet { from, circuit, packet } if ipv4(&packet).is_ok() => {
+        Event::Packet { from, circuit, packet } if is_ipv4(&packet) => {
             Heard::Carried { from, circuit, packet }
         }
         Event::Packet { .. } | Event::Unreadable => Heard::Unreadable,
@@ -243,8 +241,8 @@ fn read(received: ax25::wire::Received) -> Heard {
     let ax25::wire::Received { source, destination, pid, info, .. } = received;
     let everyone = destination == station::Id::QST;
     let heard = match ClientPid::try_from(pid) {
-        Ok(ClientPid::IP) => {
-            ipv4(&info).ok().map(|()| Heard::Packet { from: source, everyone, packet: info })
+        Ok(ClientPid::IP) if is_ipv4(&info) => {
+            Some(Heard::Packet { from: source, everyone, packet: info })
         }
         Ok(ClientPid::ARP) => urf::arp::parse(&info).ok().map(Heard::Arp),
         _ => None,

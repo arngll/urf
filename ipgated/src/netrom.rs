@@ -9,7 +9,7 @@ use urf::packet::calls::{Bind, Netrom};
 use urf::packet::{Arrival, Endpoint, Handle};
 use urf::station;
 
-const IPV4: u8 = 4;
+use crate::ip::is_ipv4;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Heard {
@@ -34,10 +34,6 @@ pub(crate) struct Side {
     bound: watch::Receiver<bool>,
 }
 
-fn ipv4(packet: &[u8]) -> bool {
-    packet.first().is_some_and(|first| first >> 4 == IPV4)
-}
-
 impl Side {
     pub(crate) async fn bind(
         handle: Handle,
@@ -52,7 +48,7 @@ impl Side {
     }
 
     pub(crate) async fn send(&self, to: station::Id, packet: Bytes) -> Result<(), Refused> {
-        if !ipv4(&packet) {
+        if !is_ipv4(&packet) {
             return Err(Refused::NotIpv4);
         }
         if packet.len() > DATAGRAM_MOST {
@@ -89,7 +85,7 @@ impl Side {
 }
 
 fn read(datagram: netrom::wire::Received) -> Heard {
-    if ipv4(&datagram.info) {
+    if is_ipv4(&datagram.info) {
         Heard::Packet { from: datagram.source, packet: datagram.info }
     } else {
         Heard::Unreadable

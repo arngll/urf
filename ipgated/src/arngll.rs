@@ -70,7 +70,7 @@ impl Carried for Ipv4Addr {
     const ALWAYS: Group = Group::Ipv4([0, 0, 1]);
 
     fn is(packet: &[u8]) -> bool {
-        packet.first().is_some_and(|first| first >> 4 == 4)
+        crate::ip::is_ipv4(packet)
     }
 
     fn group(of: Self) -> Group {

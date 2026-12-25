@@ -9,9 +9,9 @@ use urf::rose::wire::{Digipeaters, Identifiers, UserData};
 use urf::rose::{self, Address};
 use urf::station;
 
+use crate::ip::is_ipv4;
 use crate::lines::{Event, Line, Lines, Told, Unwritten};
 
-const IPV4: u8 = 4;
 const IP: u8 = 0xCC;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -45,10 +45,6 @@ fn ax25_address() -> station::Id {
 
 fn ip() -> UserData {
     UserData::new(Bytes::from_static(&[IP])).expect("one octet")
-}
-
-fn ipv4(packet: &[u8]) -> bool {
-    packet.first().is_some_and(|first| first >> 4 == IPV4)
 }
 
 impl Side {
@@ -137,7 +133,7 @@ fn heard(event: Event<Address>) -> Heard {
         Event::Answered { from, circuit } => Heard::Answered { from, circuit },
         Event::Spare(circuit) => Heard::Spare(circuit),
         Event::Failed(to) => Heard::Failed(to),
-        Event::Packet { from, circuit, packet } if ipv4(&packet) => {
+        Event::Packet { from, circuit, packet } if is_ipv4(&packet) => {
             Heard::Carried { from, circuit, packet }
         }
         Event::Packet { .. } | Event::Unreadable => Heard::Unreadable,
