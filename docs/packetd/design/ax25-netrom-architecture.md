@@ -5341,10 +5341,14 @@ cause the session gives, and the session is closed without waiting for
 the answer, after what had already come for it.  A circuit on a link
 that something else still uses, whether it carries text or a client's own
 PID, ends either way without a DISC, and what the transmit window had
-already taken of it still goes.  When the last circuit on a link is
-aborted, DISC goes at once, unless a circuit that disconnected before it
-is still owed the acknowledgment of what it wrote; then DISC waits for
-that.
+already taken of it still goes.  One that disconnects is closed once the
+far end has acknowledged what it wrote, and reads until then.  A circuit
+under a client's PID counts as using the link until it is closed, so if
+it is the last thing on the link, DISC goes when its data has been
+acknowledged and the circuit is closed when the far end answers.  When
+the last circuit on a link is aborted, DISC goes at once, unless a
+circuit or a network layer that finished before it is still owed the
+acknowledgment of what it wrote; then DISC waits for that.
 
 What a session asks of its link waits in a queue until the link takes
 it.  A write needs one of eight places in that queue
@@ -6287,9 +6291,10 @@ or ROSE circuit's traffic rides it, or while routing keeps it up, as it
 does a link accepted under DP1 and one to a neighbor that a static route
 names.  packetd sends DISC when neither a text circuit, nor layer 3, nor the circuit
 of an endpoint that lists a PID uses the link.  A circuit under a
-listed PID that disconnects, or whose client goes, while anything else
-uses its link ends alone and sends no DISC; the last thing on a link
-to end takes the link down with it.  A link accepted for a peer
+listed PID that disconnects while anything else uses its link closes
+once its data is acknowledged, as a text circuit does, and sends no
+DISC; one whose client goes ends alone as well.  The last thing on a
+link to end takes the link down with it.  A link accepted for a peer
 under DP1a, with no circuit on it yet, is in use until no frame under a
 PID a client may list has gone either way on it for five minutes, the
 measure the router uses.  Once a circuit has been on it, or a network

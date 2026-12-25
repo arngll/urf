@@ -56,11 +56,12 @@ struct Circuit {
     told_up: bool,
     taken: u64,
     paclen: Option<NonZeroU16>,
+    leaving: bool,
 }
 
 impl Circuit {
     fn new(end: session::Attachment, told_up: bool, paclen: Option<NonZeroU16>) -> Self {
-        Self { end, dropped: 0, told_up, taken: 0, paclen }
+        Self { end, dropped: 0, told_up, taken: 0, paclen, leaving: false }
     }
 
     fn take(&mut self, received: session::Received) {
@@ -375,11 +376,19 @@ impl Queued {
         self.disconnect_when_sent = false;
     }
 
-    fn all_from(&self, by: Writer) -> bool {
+    fn writers(&self) -> impl Iterator<Item = Writer> {
         let held = self.held.iter().map(|held| held.batch.by());
         let again = self.again.iter().map(|written| written.by);
         let sent = self.sent.iter().map(|sent| sent.batch.by());
-        held.chain(again).chain(sent).all(|writer| writer == by)
+        held.chain(again).chain(sent)
+    }
+
+    fn all_from(&self, by: Writer) -> bool {
+        self.writers().all(|writer| writer == by)
+    }
+
+    fn any_from(&self, by: Writer) -> bool {
+        self.writers().any(|writer| writer == by)
     }
 
     fn drop_all(&mut self) {
@@ -842,7 +851,11 @@ impl LinkThread {
         if !self.queued.is_empty() {
             return Vec::new();
         }
-        self.circuits.iter().map(|(&pid, circuit)| (pid, circuit.end.requests())).collect()
+        self.circuits
+            .iter()
+            .filter(|(_, circuit)| !circuit.leaving)
+            .map(|(&pid, circuit)| (pid, circuit.end.requests()))
+            .collect()
     }
 
     /// One wake's work, done at `now`: `Timeout` when a deadline came
@@ -911,7 +924,7 @@ impl LinkThread {
                 self.uses(owner, true);
                 self.handle_request(request, Writer::Layer3(owner));
             }
-            Woke::Circuit(pid, Ok(session::Request::Disconnect(_))) => self.end_circuit(pid),
+            Woke::Circuit(pid, Ok(session::Request::Disconnect(_))) => self.disconnect_circuit(pid),
             Woke::Circuit(pid, Ok(request)) => self.handle_request(request, Writer::Client(pid)),
             Woke::Circuit(pid, Err(_)) => self.circuit_gone(pid),
             Woke::Session(Err(_)) => self.session_gone(),
@@ -1398,6 +1411,7 @@ impl LinkThread {
 
     /// Take the link down if that is all the session was waiting for.
     fn disconnect_if_sent(&mut self) {
+        self.end_circuits_if_sent();
         if self.owed_to_the_peer() > 0 {
             return;
         }
@@ -1455,8 +1469,22 @@ impl LinkThread {
                 "text circuit ended; layer 3 keeps the link"
             );
             self.release_session(session::Closed::Normal);
+        } else if self.others_are_owed() {
+            self.release_session(session::Closed::Normal);
+            self.hang_up_if_unused();
         } else {
             self.handle_event(Event::DisconnectRequest);
+        }
+    }
+
+    fn others_are_owed(&mut self) -> bool {
+        self.forget_acknowledged();
+        self.is_up() && !self.queued.all_from(Writer::Text)
+    }
+
+    fn forget_acknowledged(&mut self) {
+        if self.is_up() {
+            self.queued.acknowledged(self.link.outstanding().into());
         }
     }
 
@@ -1718,11 +1746,42 @@ impl LinkThread {
         self.circuits.insert(pid, Circuit::new(attachment, true, None));
     }
 
+    fn disconnect_circuit(&mut self, pid: ClientPid) {
+        if let Some(circuit) = self.circuits.get_mut(&pid) {
+            circuit.leaving = true;
+        }
+    }
+
+    fn end_circuits_if_sent(&mut self) {
+        if matches!(self.link, Link::AwaitingRelease(_)) {
+            return;
+        }
+        self.forget_acknowledged();
+        let sent: Vec<ClientPid> = self
+            .circuits
+            .iter()
+            .filter(|(_, circuit)| circuit.leaving)
+            .map(|(&pid, _)| pid)
+            .filter(|&pid| !self.queued.any_from(Writer::Client(pid)))
+            .collect();
+        sent.into_iter().for_each(|pid| self.end_circuit(pid));
+    }
+
     fn end_circuit(&mut self, pid: ClientPid) {
+        if self.is_up() && self.only_one_circuit_uses() {
+            if self.owed_to_the_peer() == 0 {
+                self.handle_event(Event::DisconnectRequest);
+            }
+            return;
+        }
         if let Some(circuit) = self.circuits.remove(&pid) {
             circuit.close(session::Closed::Normal);
         }
         self.hang_up_if_unused();
+    }
+
+    fn only_one_circuit_uses(&self) -> bool {
+        self.session.is_none() && !self.layer3_uses() && self.circuits.len() == 1
     }
 
     fn abort_circuit(&mut self, pid: ClientPid) {
@@ -1732,9 +1791,7 @@ impl LinkThread {
         );
         let by = Writer::Client(pid);
         self.queued.drop_from(by);
-        if self.is_up() {
-            self.queued.acknowledged(self.link.outstanding().into());
-        }
+        self.forget_acknowledged();
         if let Some(circuit) = self.circuits.remove(&pid) {
             circuit.close(session::Closed::Normal);
         }
