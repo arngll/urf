@@ -38,10 +38,8 @@ fn a_frame_is_timed_from_the_start_of_the_daemon() {
     let (frame_tx, mut frame_rx) = broadcast::channel(16);
 
     run_channel(
-        "test-frame-time",
+        &receiving(MONO, &[framing]),
         &modulation,
-        &[framing],
-        MONO,
         &audio_rx,
         frame_tx,
         &Arc::new(Mutex::new(telemetry_a_minute_old())),

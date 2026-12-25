@@ -4,10 +4,10 @@ use super::*;
 use twaudio::iq_adapter::IqMode;
 use twmodem::channel::Signal;
 
-const FRAME: &[u8] =
+pub(super) const FRAME: &[u8] =
     b"\x82\xa0\xa4\xa6\x40\x40\x60\x9c\x60\x86\x82\x98\x98\x61\x03\xf0Heard on a channel of its own.";
 
-fn on_air(modulation: &config::ModulationConfig, iq: IqMode) -> Vec<f32> {
+pub(super) fn on_air(modulation: &config::ModulationConfig, iq: IqMode) -> Vec<f32> {
     let air = modulation.modem();
     let framing = config::Framing::Hdlc;
     let bits = twmodem::framing::burst(

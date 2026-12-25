@@ -62,10 +62,13 @@ fn receive(
     drop(audio_tx);
     let (frame_tx, mut frame_rx) = tokio::sync::broadcast::channel(16);
     crate::rx_thread::run_channel(
-        "legacy-test",
+        &crate::rx_thread::Receiving {
+            channel_id: "legacy-test".to_owned(),
+            framings: vec![framing],
+            stream: stream_for(modulation),
+            receptions: twmodem::channel::receive::Receptions::default(),
+        },
         modulation,
-        &[framing],
-        stream_for(modulation),
         &audio_rx,
         frame_tx,
         &Arc::new(crate::sync::Mutex::new(crate::telemetry::ChannelTelemetry::new())),

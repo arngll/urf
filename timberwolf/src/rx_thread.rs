@@ -345,6 +345,7 @@ mod loom_models;
 mod tests {
     mod air;
     mod carrier;
+    mod diversity;
     mod dsss;
     mod emitter;
     mod ldpc;
@@ -376,21 +377,36 @@ mod tests {
         signal: &[f32],
         chunk: usize,
     ) -> Vec<modem_api::Frame> {
-        let (audio_tx, audio_rx) = channel::unbounded();
-        for samples in signal.chunks(chunk) {
-            audio_tx.send(Arc::from(samples)).unwrap();
-        }
-        drop(audio_tx);
-        let (frame_tx, mut frame_rx) = broadcast::channel(16);
-        run_channel(
-            "test",
-            modulation,
-            framings,
+        received_by_all(stream, std::slice::from_ref(modulation), framings, signal, chunk)
+    }
+
+    fn receiving(stream: StreamConfig, framings: &[config::Framing]) -> Receiving {
+        Receiving {
+            channel_id: "test".to_owned(),
+            framings: framings.to_vec(),
             stream,
-            &audio_rx,
-            frame_tx,
-            &Arc::new(Mutex::new(ChannelTelemetry::new())),
-        );
+            receptions: Receptions::default(),
+        }
+    }
+
+    fn received_by_all(
+        stream: StreamConfig,
+        modulations: &[config::ModulationConfig],
+        framings: &[config::Framing],
+        signal: &[f32],
+        chunk: usize,
+    ) -> Vec<modem_api::Frame> {
+        let channel = receiving(stream, framings);
+        let telemetry = Arc::new(Mutex::new(ChannelTelemetry::new()));
+        let (frame_tx, mut frame_rx) = broadcast::channel(16);
+        for modulation in modulations {
+            let (audio_tx, audio_rx) = channel::unbounded();
+            for samples in signal.chunks(chunk) {
+                audio_tx.send(Arc::from(samples)).unwrap();
+            }
+            drop(audio_tx);
+            run_channel(&channel, modulation, &audio_rx, frame_tx.clone(), &telemetry);
+        }
         std::iter::from_fn(|| frame_rx.try_recv().ok()).collect()
     }
 
@@ -405,10 +421,8 @@ mod tests {
         let (frame_tx, _) = broadcast::channel(16);
 
         run_channel(
-            "test",
+            &receiving(MONO, &[config::Framing::Hdlc]),
             &config::ModulationConfig::Afsk1200(vec![]),
-            &[config::Framing::Hdlc],
-            MONO,
             &rx,
             frame_tx,
             &telem,

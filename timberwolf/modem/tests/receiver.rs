@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use proptest::prelude::*;
 use twl2::il2p::{FecLevelBit, TrailingCrc};
-use twmodem::channel::receive::{self, Event, Receiver};
+use twmodem::channel::receive::{self, Event, Receiver, Receptions};
 use twmodem::channel::{Modulation, Samples, Signal, Tx};
 use twmodem::framing::{self, Framing};
 use twmodem::iq::Iq;
@@ -171,6 +171,39 @@ fn a_recording_given_to_the_receiver_whole_is_reported_as_it_is_in_slices() {
         payloads(receiver.process(Samples::Real(samples))),
         [UA.to_vec(), RECEIVE_READY.to_vec(), UA.to_vec()]
     );
+}
+
+fn receivers_with_one_path_each() -> [Receiver; 2] {
+    let paths = afsk_diversity_specs(SAMPLE_RATE);
+    [&paths[3], &paths[6]]
+        .map(|path| Receiver::afsk(std::slice::from_ref(path), SAMPLE_RATE, &[Framing::Hdlc]))
+}
+
+fn heard_by_two_receivers(signal: &Signal) -> Vec<Vec<u8>> {
+    let receptions = Receptions::default();
+    let [mut first, mut second] =
+        receivers_with_one_path_each().map(|receiver| receiver.sharing(receptions.clone()));
+    let mut heard = Vec::new();
+    for samples in signal.chunks(1024) {
+        heard.extend(payloads(first.process(samples)));
+        heard.extend(payloads(second.process(samples)));
+    }
+    heard
+}
+
+#[test]
+fn a_transmission_that_two_receivers_of_a_channel_decode_is_reported_once() {
+    let signal = burst(Modulation::Afsk1200);
+    for mut alone in receivers_with_one_path_each() {
+        assert_eq!(decoded(&mut alone, &signal), [FRAME.to_vec()]);
+    }
+    assert_eq!(heard_by_two_receivers(&signal), [FRAME.to_vec()]);
+}
+
+#[test]
+fn a_frame_sent_twice_to_two_receivers_of_a_channel_is_reported_twice() {
+    let signal = sent(Modulation::Afsk1200, Framing::Hdlc, &[UA, UA], 0);
+    assert_eq!(heard_by_two_receivers(&signal), [UA.to_vec(), UA.to_vec()]);
 }
 
 const HDLC_AND_FX25: [Framing; 2] = [Framing::Hdlc, Framing::Fx25];
