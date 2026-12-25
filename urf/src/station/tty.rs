@@ -155,14 +155,14 @@ impl Tty {
 }
 
 impl urf_term::remote::Control for Tty {
-    async fn apply(&mut self, change: Change, written: u64) -> Result<(), urf_term::Error> {
+    async fn apply(&mut self, change: Change, written: u64) -> Result<u64, urf_term::Error> {
         let after = Written(written);
         let applied = match change {
             Change::Mode(to) => self.set_mode(to, after).await,
             Change::Echo(to) => self.set_echo(to, after).await,
             Change::Charset(to) => self.set_charset(to, after).await,
         };
-        applied.map(|_| ()).map_err(|e| {
+        applied.map(|delivered| delivered.0).map_err(|e| {
             log::warn!("the line discipline did not take {change:?}: {e}");
             urf_term::Error::Disconnected
         })

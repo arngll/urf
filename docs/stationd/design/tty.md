@@ -12,6 +12,29 @@ party on TTY-Link it is stationd.  In the spawned program,
 sends each mode or echo change to its parent through a `Control`, with
 the offset of the output written before the change.
 
+The parent's discipline has already edited what a cooked session reads
+there, but not what the session read raw and then put back.  The spawned
+program therefore keeps its input in the same state as the TTY task does
+and reads it with the same code.  Each line that the parent's discipline
+delivered has one LF at its end, whatever the caller typed, and the
+program takes that LF as a CR.  An empty line that follows a line ended
+by CR is then still a line, and an LF that was read raw straight after a
+line is the second half of a CR LF pair, as it is in the TTY task.  The
+program cannot know whether the caller ended that line with CR, so a
+caller who ends lines with LF alone, and types an empty line while a call
+is being placed, loses that empty line.
+
+The parent answers each change of mode with the number of bytes it had
+delivered before the change, and the program reads up to that offset
+under the old mode.  What is still on its way when the mode changes is
+thus read as the parent sent it.  A session starts in the mode in which
+its parent starts the discipline, which is raw for ABTP and cooked for
+every other service.  A line still held when the session goes raw is
+returned with a CR at its end.
+
+What was read raw was not echoed, and it is not echoed when it is put
+back and read as a line in the spawned program.
+
 ## Problem
 
 A session needs line editing, echo, mode switching, buffer management

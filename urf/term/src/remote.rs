@@ -1,12 +1,11 @@
 // SPDX-License-Identifier: ISC
 
-use bytes::BytesMut;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::sync::mpsc;
 
 use super::{
-    CMD_CHANNEL_CAP, Change, Cmd, EchoPolicy, Error, LineEnding, Mode, Read, ReadRequest, Settings,
-    Tty, TtyReader, TtyWriter,
+    CMD_CHANNEL_CAP, Change, Charset, Cmd, Config, EchoPolicy, Edited, Error, LineEnding, Mode,
+    Read, ReadRequest, Tty, TtyReader, TtyState, TtyWriter, edit, held_raw,
 };
 
 const CHUNK: usize = 4096;
@@ -16,7 +15,7 @@ pub trait Control: Send + 'static {
         &mut self,
         change: Change,
         written: u64,
-    ) -> impl std::future::Future<Output = Result<(), Error>> + Send;
+    ) -> impl std::future::Future<Output = Result<u64, Error>> + Send;
 
     fn drain(
         &mut self,
@@ -28,16 +27,9 @@ struct Remote<I, O, C> {
     input: I,
     output: O,
     control: C,
-    held: BytesMut,
-    mode: Mode,
-    echo: Option<EchoPolicy>,
+    state: TtyState,
+    received: u64,
     written: u64,
-    read: u64,
-}
-
-enum Taken {
-    Read(Read),
-    More,
 }
 
 impl<I, O, C> Remote<I, O, C>
@@ -46,27 +38,45 @@ where
     O: AsyncWrite + Unpin + Send + 'static,
     C: Control,
 {
-    fn take(&mut self, max_size: usize) -> Result<Taken, Error> {
-        match self.mode {
-            Mode::Cooked => match self.held.iter().position(|&b| b == b'\n') {
-                Some(end) if end > max_size => Err(Error::LineTooLong),
-                Some(end) => {
-                    let mut line = self.held.split_to(end + 1);
-                    line.truncate(end);
-                    if line.last() == Some(&b'\r') {
-                        line.truncate(end - 1);
+    fn take(&mut self, max_size: usize) -> Result<Option<Read>, Error> {
+        match self.state.mode {
+            Mode::Cooked => {
+                let (_, edited) = edit(&mut self.state, max_size);
+                match edited {
+                    Edited::Line(line) => Ok(Some(Read::Line(line.into()))),
+                    Edited::TooLong => {
+                        self.state.line_buf.clear();
+                        Err(Error::LineTooLong)
                     }
-                    Ok(Taken::Read(Read::Line(line.freeze())))
+                    Edited::Short => Ok(None),
                 }
-                None if self.held.len() > max_size => Err(Error::LineTooLong),
-                None => Ok(Taken::More),
-            },
-            Mode::Raw if self.held.is_empty() => Ok(Taken::More),
-            Mode::Raw => {
-                let n = self.held.len().min(max_size);
-                Ok(Taken::Read(Read::Raw(self.held.split_to(n).freeze())))
+            }
+            Mode::Raw => Ok(held_raw(&mut self.state, max_size).map(Read::Raw)),
+        }
+    }
+
+    async fn receive(&mut self, chunk: &mut [u8]) -> Result<(), Error> {
+        let Ok(n @ 1..) = self.input.read(chunk).await else {
+            return Err(Error::Disconnected);
+        };
+        self.received += u64::try_from(n).unwrap_or(u64::MAX);
+        let received = &mut chunk[..n];
+        if self.state.mode == Mode::Cooked {
+            for byte in received.iter_mut().filter(|byte| **byte == b'\n') {
+                *byte = b'\r';
             }
         }
+        self.state.input.extend_from_slice(received);
+        Ok(())
+    }
+
+    async fn receive_up_to(&mut self, offset: u64) -> Result<(), Error> {
+        let mut chunk = vec![0; CHUNK];
+        while let Some(due @ 1..) = offset.checked_sub(self.received) {
+            let room = usize::try_from(due).unwrap_or(CHUNK).min(CHUNK);
+            self.receive(&mut chunk[..room]).await?;
+        }
+        Ok(())
     }
 
     async fn write(&mut self, data: &[u8]) {
@@ -77,26 +87,24 @@ where
 
     async fn change(&mut self, change: Change) {
         let _ = self.output.flush().await;
-        if self.control.apply(change, self.written).await.is_ok() {
-            match change {
-                Change::Mode(mode) => self.mode = mode,
-                Change::Echo(echo) => self.echo = echo,
-                Change::Charset(_) => {}
+        let Ok(delivered) = self.control.apply(change, self.written).await else {
+            return;
+        };
+        match change {
+            Change::Mode(mode) => {
+                let _ = self.receive_up_to(delivered).await;
+                self.state.mode = mode;
             }
+            Change::Echo(echo) => self.state.echo = echo,
+            Change::Charset(charset) => self.state.charset = charset,
         }
     }
 
     async fn command(&mut self, cmd: Cmd) {
         match cmd {
             Cmd::Write { data, .. } => self.write(&data).await,
-            Cmd::Unread(data) => {
-                let mut held = BytesMut::with_capacity(data.len() + self.held.len());
-                held.extend_from_slice(&data);
-                held.extend_from_slice(&self.held);
-                self.held = held;
-            }
-            Cmd::SetMode(mode) if mode != self.mode => self.change(Change::Mode(mode)).await,
-            Cmd::SetMode(_) => {}
+            Cmd::Unread(data) => self.state.put_back(&data),
+            Cmd::SetMode(mode) => self.change(Change::Mode(mode)).await,
             Cmd::SetEcho(echo) => self.change(Change::Echo(echo)).await,
             Cmd::Flush(done) => {
                 let _ = self.output.flush().await;
@@ -105,16 +113,10 @@ where
             }
             Cmd::Apply(change, done) => {
                 self.change(change).await;
-                let _ = done.send(self.read);
+                let _ = done.send(self.state.read);
             }
             Cmd::Settings(done) => {
-                let _ = done.send(Settings {
-                    mode: self.mode,
-                    echo: self.echo,
-                    line_ending: LineEnding::Lf,
-                    charset: super::Charset::Ascii,
-                    read: self.read,
-                });
+                let _ = done.send(self.state.settings());
             }
         }
     }
@@ -126,7 +128,7 @@ where
     ) -> Result<Read, Error> {
         let mut chunk = vec![0; CHUNK];
         loop {
-            if let Taken::Read(read) = self.take(max_size)? {
+            if let Some(read) = self.take(max_size)? {
                 return Ok(read);
             }
             tokio::select! {
@@ -135,10 +137,7 @@ where
                     Some(cmd) => self.command(cmd).await,
                     None => return Err(Error::Disconnected),
                 },
-                got = self.input.read(&mut chunk) => match got {
-                    Ok(n @ 1..) => self.held.extend_from_slice(&chunk[..n]),
-                    Ok(0) | Err(_) => return Err(Error::Disconnected),
-                },
+                received = self.receive(&mut chunk) => received?,
             }
         }
     }
@@ -163,7 +162,7 @@ where
                     };
                     let result = self.read(max_size, &mut commands).await;
                     if let Ok(read) = &result {
-                        self.read += read.counted();
+                        self.state.taken(read);
                     }
                     let _ = reply.send(result);
                 }
@@ -173,7 +172,7 @@ where
     }
 }
 
-pub fn spawn<I, O, C>(input: I, output: O, control: C) -> Tty
+pub fn spawn<I, O, C>(input: I, output: O, control: C, mode: Mode) -> Tty
 where
     I: AsyncRead + Unpin + Send + 'static,
     O: AsyncWrite + Unpin + Send + 'static,
@@ -185,11 +184,14 @@ where
         input,
         output,
         control,
-        held: BytesMut::new(),
-        mode: Mode::Cooked,
-        echo: Some(EchoPolicy::Character),
+        state: TtyState::new(Config {
+            echo: Some(EchoPolicy::Character),
+            line_ending: LineEnding::Lf,
+            mode,
+            charset: Charset::Ascii,
+        }),
+        received: 0,
         written: 0,
-        read: 0,
     };
     tokio::spawn(remote.run(cmd_rx, read_rx));
     Tty::new(TtyReader { cmd_tx: cmd_tx.clone(), read_tx, pending: None }, TtyWriter { cmd_tx })

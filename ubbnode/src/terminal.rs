@@ -13,7 +13,7 @@ use urf::station::Socket;
 use urf::station::lookup::Service;
 use urf::transport::Protocol;
 use urf::wire::monitor::Event;
-use urf_term::{Tty, TtyWriter};
+use urf_term::{Mode, Tty, TtyWriter};
 use userd_client::sessions::{Seat, Told};
 
 const GRACE: Duration = Duration::from_secs(5);
@@ -58,10 +58,11 @@ pub(crate) async fn handed(
 
 pub(crate) async fn relayed(
     socket: &Socket,
+    mode: Mode,
     protocol: Protocol,
     monitor: broadcast::Sender<Event>,
 ) -> Terminal {
-    let tty = urf_term::remote::spawn(tokio::io::stdin(), tokio::io::stdout(), socket.tty());
+    let tty = urf_term::remote::spawn(tokio::io::stdin(), tokio::io::stdout(), socket.tty(), mode);
     let packet = match socket.lookup().find(Service::Packetd).await {
         Ok(address) => Packetd::attach(&address, monitor),
         Err(e) => {

@@ -324,16 +324,7 @@ async fn run(
     mut read_rx: mpsc::Receiver<ReadRequest>,
     mut feed_rx: mpsc::Receiver<Bytes>,
 ) {
-    let mut state = TtyState {
-        line_buf: Vec::with_capacity(256),
-        input: BytesMut::new(),
-        taken_since_cr: None,
-        mode: config.mode,
-        echo: config.echo,
-        line_ending: config.line_ending,
-        charset: config.charset,
-        read: 0,
-    };
+    let mut state = TtyState::new(config);
 
     let mut reading = true;
     loop {
@@ -353,10 +344,7 @@ async fn run(
                 let result =
                     do_read(&mut state, &mut network, &mut feed_rx, &mut cmd_rx, max_size).await;
                 if let Ok(read) = &result {
-                    state.read += read.counted();
-                }
-                if let Ok(Read::Raw(bytes)) = &result {
-                    state.taken_since_cr = state.taken_since_cr.map(|taken| taken + bytes.len());
+                    state.taken(read);
                 }
                 let _ = reply.send(result);
             }
@@ -395,6 +383,46 @@ struct TtyState {
     line_ending: LineEnding,
     charset: Charset,
     read: u64,
+}
+
+impl TtyState {
+    fn new(config: Config) -> Self {
+        Self {
+            line_buf: Vec::with_capacity(256),
+            input: BytesMut::new(),
+            taken_since_cr: None,
+            mode: config.mode,
+            echo: config.echo,
+            line_ending: config.line_ending,
+            charset: config.charset,
+            read: 0,
+        }
+    }
+
+    fn settings(&self) -> Settings {
+        Settings {
+            mode: self.mode,
+            echo: self.echo,
+            line_ending: self.line_ending,
+            charset: self.charset,
+            read: self.read,
+        }
+    }
+
+    fn taken(&mut self, read: &Read) {
+        self.read += read.counted();
+        if let Read::Raw(bytes) = read {
+            self.taken_since_cr = self.taken_since_cr.map(|taken| taken + bytes.len());
+        }
+    }
+
+    fn put_back(&mut self, data: &[u8]) {
+        let mut input = BytesMut::with_capacity(data.len() + self.input.len());
+        input.extend_from_slice(data);
+        input.extend_from_slice(&self.input);
+        self.input = input;
+        self.taken_since_cr = self.taken_since_cr.and_then(|taken| taken.checked_sub(data.len()));
+    }
 }
 
 /// Dispatch a read based on current mode.
@@ -722,12 +750,7 @@ async fn handle_inline_cmd(
             InlineResult::Continue
         }
         Cmd::Unread(data) => {
-            let mut input = BytesMut::with_capacity(data.len() + state.input.len());
-            input.extend_from_slice(&data);
-            input.extend_from_slice(&state.input);
-            state.input = input;
-            state.taken_since_cr =
-                state.taken_since_cr.and_then(|taken| taken.checked_sub(data.len()));
+            state.put_back(&data);
             InlineResult::Continue
         }
         Cmd::SetMode(m) => set_mode(state, network, m).await,
@@ -755,13 +778,7 @@ async fn handle_inline_cmd(
             }
         }
         Cmd::Settings(done) => {
-            let _ = done.send(Settings {
-                mode: state.mode,
-                echo: state.echo,
-                line_ending: state.line_ending,
-                charset: state.charset,
-                read: state.read,
-            });
+            let _ = done.send(state.settings());
             InlineResult::Continue
         }
     }

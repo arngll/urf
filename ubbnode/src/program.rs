@@ -43,6 +43,15 @@ impl Mode {
             ),
         }
     }
+
+    fn terminal(&self) -> urf_term::Mode {
+        match self {
+            Self::Abtp => urf_term::Mode::Raw,
+            Self::Node | Self::Bbs | Self::Chat | Self::Convers | Self::Gateway(_) => {
+                urf_term::Mode::Cooked
+            }
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -180,7 +189,9 @@ pub async fn run(mode: Mode, caller: Caller) -> anyhow::Result<()> {
         Arrival::Handed => {
             terminal::handed(config.station.max_data_wait, monitor_tx.clone()).await?
         }
-        Arrival::Relayed => terminal::relayed(&socket, caller.protocol, monitor_tx.clone()).await,
+        Arrival::Relayed => {
+            terminal::relayed(&socket, mode.terminal(), caller.protocol, monitor_tx.clone()).await
+        }
     };
     let packet = Arc::new(packet);
     let monitor_log = urf::monitor::MonitorLog::new(urf::monitor::MONITOR_LOG_CAPACITY);
