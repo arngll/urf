@@ -532,6 +532,14 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_transfer_has_the_fifteen_minute_limit_on_what_its_client_leaves_unread() {
+        let listener = claimed((LOCALHOST, 0).into()).unwrap().listen(1).unwrap();
+        let _client = TcpStream::connect(listener.local_addr().unwrap()).await.unwrap();
+        let (transfer, _) = listener.accept().await.unwrap();
+        assert_eq!(rustix::net::sockopt::tcp_user_timeout(&transfer).unwrap(), 900_000);
+    }
+
+    #[tokio::test]
     async fn a_login_that_userd_does_not_answer_within_five_seconds_is_421() {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
         use urf::telemetry::testing::{keep_warnings, warnings_about};

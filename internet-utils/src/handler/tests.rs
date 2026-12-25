@@ -306,6 +306,8 @@ async fn as_handler() {
     assert!(rustix::net::sockopt::socket_keepalive(&handler.stream).unwrap());
     let probed_after = rustix::net::sockopt::tcp_keepidle(&handler.stream).unwrap();
     assert_eq!(probed_after, Duration::from_secs(300));
+    let unread_for = rustix::net::sockopt::tcp_user_timeout(&handler.stream).unwrap();
+    assert_eq!(unread_for, 900_000);
     let chatd = handler.station.lookup().find(Service::Chatd).await.unwrap();
     assert_eq!(chatd, Address::Unix("/chatd.sock".into()));
     let motto = urf::kdl::kdl_str(&handler.settings, "motto").unwrap().unwrap();
