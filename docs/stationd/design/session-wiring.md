@@ -139,10 +139,17 @@ This is what urf does with the circuits that packetd gives it.
   caller gets a session as that operator, with the node or the X.121
   number as the session's remote.
 
-  No service addresses an X.121 number, and a ROSE endpoint always names
-  a callsign.  Over ROSE, therefore, the node answers at each of the
-  ROSE node's addresses, for calls to the station callsign or to the
-  ROSE node's own.  A call to another callsign there is refused.  The
+  ROSE has no port numbers.  A ROSE call names a station beside the
+  X.121 number, and that station chooses the service, as the station
+  called does over AX.25.  urf therefore listens at each of the ROSE
+  node's addresses for the station's own ID, for the ROSE node's, and
+  for the ID of each service that answers AX.25 on every port.  It
+  describes a call to the router by the station the call names, so the
+  table that picks the service for an AX.25 call picks it for a ROSE
+  call too, and the node answers for the IDs no service claims.  A call
+  that names no station is described by the number, which no service
+  addresses, so the node answers it.  A call to any other station at
+  these addresses is refused by packetd.  The
   addresses are those in the station's configuration.  If the
   configuration states no identity at all, urf reads them from packetd's
   identity, which `packetctl` set, and reads them again every thirty

@@ -101,7 +101,7 @@ fn over_netrom(remote: &netrom::Address, local: station::Id, circuit: CircuitId)
 fn over_rose(remote: &rose::Party, local: &rose::Party, circuit: CircuitId) -> session::Info {
     let ends = Ends {
         remote: Address::X121(remote.address),
-        local: Address::X121(local.address),
+        local: local.ax25.map_or(Address::X121(local.address), Address::Station),
         user: remote.ax25,
         port: None,
     };
