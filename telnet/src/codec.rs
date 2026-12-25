@@ -412,6 +412,22 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_line_feed_that_follows_no_carriage_return_ends_a_login_line() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let (mut client, server) = tokio::io::duplex(1024);
+        let mut ts = TelnetStream::new(server);
+        client.write_all(b"kz2x\nsecret\n").await.unwrap();
+        client.shutdown().await.unwrap();
+
+        assert_eq!(ts.read_line().await.unwrap(), "kz2x");
+        assert_eq!(ts.read_password().await.unwrap(), "secret");
+
+        let mut echo = [0; 8];
+        client.read_exact(&mut echo).await.unwrap();
+        assert_eq!(&echo, b"kz2x\r\n\r\n");
+    }
+
+    #[tokio::test]
     async fn read_password_no_echo() {
         let (client, server) = tokio::io::duplex(1024);
         let mut ts = TelnetStream::new(server);

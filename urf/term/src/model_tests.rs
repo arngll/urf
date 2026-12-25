@@ -138,6 +138,7 @@ struct Model {
     line_buf: Vec<u8>,
     input: VecDeque<u8>,
     queued: VecDeque<Vec<u8>>,
+    taken: Vec<(Mode, u8)>,
     closed: bool,
     mode: Mode,
     echo: Option<EchoPolicy>,
@@ -153,6 +154,7 @@ impl Model {
             line_buf: Vec::new(),
             input: VecDeque::new(),
             queued: VecDeque::new(),
+            taken: Vec::new(),
             closed: false,
             mode,
             echo,
@@ -195,6 +197,12 @@ impl Model {
             Op::Unread(bytes) => {
                 for &byte in bytes.iter().rev() {
                     self.input.push_front(byte);
+                    match self.taken.last() {
+                        Some((Mode::Raw, _)) => {
+                            self.taken.pop();
+                        }
+                        Some((Mode::Cooked, _)) | None => self.taken.clear(),
+                    }
                 }
             }
             Op::Hangup => self.closed = true,
@@ -222,19 +230,31 @@ impl Model {
     fn raw(&mut self, max: usize) -> Option<Result<Read, Error>> {
         if !self.line_buf.is_empty() {
             let n = self.line_buf.len().min(max);
-            return Some(Ok(Read::Raw(self.line_buf.drain(..n).collect())));
+            let drained = self.line_buf.drain(..n).collect();
+            return Some(Ok(self.taken_raw(drained)));
         }
         if !self.input.is_empty() {
             let n = self.input.len().min(max);
-            return Some(Ok(Read::Raw(self.input.drain(..n).collect())));
+            let drained = self.input.drain(..n).collect();
+            return Some(Ok(self.taken_raw(drained)));
         }
         None
+    }
+
+    fn taken_raw(&mut self, bytes: Vec<u8>) -> Read {
+        self.taken.extend(bytes.iter().map(|&byte| (Mode::Raw, byte)));
+        Read::Raw(bytes.into())
     }
 
     fn edit(&mut self, max: usize) -> Option<Result<Read, Error>> {
         let mut echo = Vec::new();
         let mut read = None;
         while let Some(byte) = self.input.pop_front() {
+            let ends_a_pair = byte == 0x0A && self.taken.last() == Some(&(Mode::Cooked, 0x0D));
+            self.taken.push((Mode::Cooked, byte));
+            if ends_a_pair {
+                continue;
+            }
             read = self.edit_byte(byte, max, &mut echo);
             if read.is_some() {
                 break;
@@ -265,11 +285,11 @@ impl Model {
                 self.line_buf.push(byte);
                 echo.resize(echo.len() + width(&self.line_buf, self.charset) - before, b' ');
             }
-            0x0D => {
+            0x0D | 0x0A => {
                 echo.extend_from_slice(self.ending.as_bytes());
                 return Some(Ok(Read::Line(std::mem::take(&mut self.line_buf).into())));
             }
-            0x0A | 0x00 => {}
+            0x00 => {}
             _ => {
                 self.line_buf.push(byte);
                 echo.push(byte);

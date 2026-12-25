@@ -227,7 +227,7 @@ async fn cooked_to_raw_drains_line_buf() {
 }
 
 #[tokio::test]
-async fn nul_and_lf_stripped() {
+async fn nul_stripped() {
     let (net, _writes, _mode) = MockNetwork::new();
     let (mut reader, _writer, feed_tx) = spawn(
         Config {
@@ -239,7 +239,7 @@ async fn nul_and_lf_stripped() {
         net,
     );
 
-    feed_tx.send(Bytes::from_static(b"a\x00b\nc\r")).await.unwrap();
+    feed_tx.send(Bytes::from_static(b"a\x00b\x00c\r")).await.unwrap();
     assert_eq!(reader.read(4096).await, Ok(Read::Line(Bytes::from_static(b"abc"))));
 }
 
@@ -568,6 +568,15 @@ fn process_byte_cr_echo_bare_cr() {
 }
 
 #[test]
+fn process_byte_lf_ends_the_line_as_cr_does() {
+    let mut buf = b"line".to_vec();
+    let mut echo = Vec::new();
+    process_byte(&mut buf, 0x0A, &mut echo, LineEnding::CrLf, Charset::Ascii);
+    assert_eq!(&buf, b"line\n");
+    assert_eq!(&echo, b"\r\n");
+}
+
+#[test]
 fn process_byte_tab_echo() {
     let mut buf = b"ab".to_vec();
     let mut echo = Vec::new();
@@ -720,6 +729,185 @@ async fn within<T>(read: impl std::future::Future<Output = T>) -> T {
 
 async fn read_within(reader: &mut TtyReader, max_size: usize) -> Result<Read, Error> {
     within(reader.read(max_size)).await
+}
+
+async fn lines_and_echo(
+    echo: EchoPolicy,
+    line_ending: LineEnding,
+    chunks: &[&'static [u8]],
+) -> (Vec<Bytes>, Vec<u8>) {
+    let (net, writes, _mode) = MockNetwork::new();
+    let (mut reader, _writer, feed_tx) = spawn(
+        Config { echo: Some(echo), line_ending, mode: Mode::Cooked, charset: Charset::Ascii },
+        net,
+    );
+    for chunk in chunks {
+        feed_tx.send(Bytes::from_static(chunk)).await.unwrap();
+    }
+    drop(feed_tx);
+
+    let mut lines = Vec::new();
+    loop {
+        match read_within(&mut reader, 4096).await {
+            Ok(Read::Line(line)) => lines.push(line),
+            Err(Error::Disconnected) => return (lines, all_writes(&writes)),
+            other => panic!("{other:?}"),
+        }
+    }
+}
+
+#[tokio::test]
+async fn an_lf_alone_ends_a_line() {
+    let (lines, echo) = lines_and_echo(EchoPolicy::Character, LineEnding::CrLf, &[b"a\nb\n"]).await;
+    assert_eq!(lines, ["a", "b"]);
+    assert_eq!(echo, b"a\r\nb\r\n");
+}
+
+#[tokio::test]
+async fn an_lf_alone_ends_a_line_in_line_echo() {
+    let (lines, echo) = lines_and_echo(EchoPolicy::Line, LineEnding::Cr, &[b"a\nb\n"]).await;
+    assert_eq!(lines, ["a", "b"]);
+    assert_eq!(echo, b"a\rb\r");
+}
+
+#[tokio::test]
+async fn a_cr_alone_ends_a_line() {
+    let (lines, echo) = lines_and_echo(EchoPolicy::Character, LineEnding::CrLf, &[b"a\rb\r"]).await;
+    assert_eq!(lines, ["a", "b"]);
+    assert_eq!(echo, b"a\r\nb\r\n");
+}
+
+#[tokio::test]
+async fn a_cr_alone_ends_a_line_in_line_echo() {
+    let (lines, echo) = lines_and_echo(EchoPolicy::Line, LineEnding::Cr, &[b"a\rb\r"]).await;
+    assert_eq!(lines, ["a", "b"]);
+    assert_eq!(echo, b"a\rb\r");
+}
+
+#[tokio::test]
+async fn a_cr_lf_pair_ends_one_line() {
+    let (lines, echo) =
+        lines_and_echo(EchoPolicy::Character, LineEnding::CrLf, &[b"a\r\nb\r\n"]).await;
+    assert_eq!(lines, ["a", "b"]);
+    assert_eq!(echo, b"a\r\nb\r\n");
+}
+
+#[tokio::test]
+async fn a_cr_lf_pair_ends_one_line_in_line_echo() {
+    let (lines, echo) = lines_and_echo(EchoPolicy::Line, LineEnding::Cr, &[b"a\r\nb\r\n"]).await;
+    assert_eq!(lines, ["a", "b"]);
+    assert_eq!(echo, b"a\rb\r");
+}
+
+#[tokio::test]
+async fn a_cr_lf_pair_split_across_chunks_ends_one_line() {
+    let (lines, echo) =
+        lines_and_echo(EchoPolicy::Character, LineEnding::CrLf, &[b"a\r", b"\nb\r", b"\n"]).await;
+    assert_eq!(lines, ["a", "b"]);
+    assert_eq!(echo, b"a\r\nb\r\n");
+}
+
+#[tokio::test]
+async fn a_cr_lf_pair_split_across_chunks_ends_one_line_in_line_echo() {
+    let (lines, echo) =
+        lines_and_echo(EchoPolicy::Line, LineEnding::Cr, &[b"a\r", b"\nb\r", b"\n"]).await;
+    assert_eq!(lines, ["a", "b"]);
+    assert_eq!(echo, b"a\rb\r");
+}
+
+#[tokio::test]
+async fn a_second_lf_ends_an_empty_line() {
+    let (lines, echo) = lines_and_echo(EchoPolicy::Character, LineEnding::CrLf, &[b"a\n\n"]).await;
+    assert_eq!(lines, ["a", ""]);
+    assert_eq!(echo, b"a\r\n\r\n");
+}
+
+#[tokio::test]
+async fn a_second_lf_ends_an_empty_line_in_line_echo() {
+    let (lines, echo) = lines_and_echo(EchoPolicy::Line, LineEnding::Cr, &[b"a\n\n"]).await;
+    assert_eq!(lines, ["a", ""]);
+    assert_eq!(echo, b"a\r\r");
+}
+
+#[tokio::test]
+async fn an_lf_after_a_cr_lf_pair_ends_an_empty_line() {
+    let (lines, echo) =
+        lines_and_echo(EchoPolicy::Character, LineEnding::CrLf, &[b"a\r\n\n"]).await;
+    assert_eq!(lines, ["a", ""]);
+    assert_eq!(echo, b"a\r\n\r\n");
+}
+
+#[tokio::test]
+async fn an_lf_that_does_not_come_straight_after_the_cr_ends_a_line() {
+    let (lines, echo) =
+        lines_and_echo(EchoPolicy::Character, LineEnding::CrLf, &[b"a\r\0\n"]).await;
+    assert_eq!(lines, ["a", ""]);
+    assert_eq!(echo, b"a\r\n\r\n");
+}
+
+#[tokio::test]
+async fn an_lf_after_what_a_raw_read_took_ends_a_line() {
+    let (net, _writes, _mode) = MockNetwork::new();
+    let (mut reader, writer, feed_tx) = spawn(
+        Config {
+            echo: None,
+            line_ending: LineEnding::CrLf,
+            mode: Mode::Cooked,
+            charset: Charset::Ascii,
+        },
+        net,
+    );
+
+    feed_tx.send(Bytes::from_static(b"a\r\n\nb\r")).await.unwrap();
+    assert_eq!(read_within(&mut reader, 4096).await, Ok(Read::Line(Bytes::from_static(b"a"))));
+    writer.set_mode(Mode::Raw).await.unwrap();
+    assert_eq!(read_within(&mut reader, 1).await, Ok(Read::Raw(Bytes::from_static(b"\n"))));
+    writer.set_mode(Mode::Cooked).await.unwrap();
+    assert_eq!(read_within(&mut reader, 4096).await, Ok(Read::Line(Bytes::from_static(b""))));
+    assert_eq!(read_within(&mut reader, 4096).await, Ok(Read::Line(Bytes::from_static(b"b"))));
+}
+
+#[tokio::test]
+async fn an_unread_line_and_an_lf_that_arrives_after_it_are_one_line() {
+    let (net, _writes, _mode) = MockNetwork::new();
+    let (mut reader, _writer, feed_tx) = spawn(
+        Config {
+            echo: None,
+            line_ending: LineEnding::CrLf,
+            mode: Mode::Cooked,
+            charset: Charset::Ascii,
+        },
+        net,
+    );
+
+    feed_tx.send(Bytes::from_static(b"a\r")).await.unwrap();
+    assert_eq!(read_within(&mut reader, 4096).await, Ok(Read::Line(Bytes::from_static(b"a"))));
+    reader.unread(Bytes::from_static(b"a\r")).await.unwrap();
+    assert_eq!(read_within(&mut reader, 4096).await, Ok(Read::Line(Bytes::from_static(b"a"))));
+    feed_tx.send(Bytes::from_static(b"\nb\r")).await.unwrap();
+    assert_eq!(read_within(&mut reader, 4096).await, Ok(Read::Line(Bytes::from_static(b"b"))));
+}
+
+#[tokio::test]
+async fn the_lf_of_a_pair_that_a_raw_read_took_and_put_back_ends_no_line() {
+    let (net, _writes, _mode) = MockNetwork::new();
+    let (mut reader, writer, feed_tx) = spawn(
+        Config {
+            echo: None,
+            line_ending: LineEnding::CrLf,
+            mode: Mode::Cooked,
+            charset: Charset::Ascii,
+        },
+        net,
+    );
+
+    feed_tx.send(Bytes::from_static(b"a\r\nb\r")).await.unwrap();
+    assert_eq!(read_within(&mut reader, 4096).await, Ok(Read::Line(Bytes::from_static(b"a"))));
+    writer.set_mode(Mode::Raw).await.unwrap();
+    assert_eq!(read_within(&mut reader, 4096).await, Ok(Read::Raw(Bytes::from_static(b"\nb\r"))));
+    writer.set_mode(Mode::Cooked).await.unwrap();
+    reader.unread(Bytes::from_static(b"\nb\r")).await.unwrap();
+    assert_eq!(read_within(&mut reader, 4096).await, Ok(Read::Line(Bytes::from_static(b"b"))));
 }
 
 #[tokio::test]
