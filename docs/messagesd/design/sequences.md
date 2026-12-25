@@ -39,8 +39,9 @@ that a user's sequence could not.
 messages of that area the user has read.  A message joins it when an
 interface has shown the user its body, and the interface says so, because
 only it knows that it did.  A message a user sends joins it as well: its
-author has seen it.  A user may also mark `seen` as any other
-sequence.
+author has seen it.  Mail to oneself is the exception, and is new in
+one's own area like any other mail that arrives there.  A user may also
+mark `seen` as any other sequence.
 
 What is new to a user is the negation of `seen`: the messages the user
 may read and has not.  Nothing is kept for it.  A message that is held

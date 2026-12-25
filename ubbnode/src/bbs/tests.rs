@@ -419,8 +419,6 @@ async fn list_commands() {
     let mut ui = make_text_ui();
     assert_eq!(say(&mut ui, "L").await, said("No messages.\n"));
     compose(&mut ui, "N7LEM/1", "N7LEM", "Test", "body").await;
-    assert_eq!(say(&mut ui, "L").await, said("No messages.\n"), "what one sent is not new");
-    as_if_unread(&mut ui).await;
     let listed = say(&mut ui, "L").await;
     assert_eq!(
         listed,

@@ -367,7 +367,9 @@ impl Bbs {
         match self.messages.submit(delivery) {
             Ok(Accepted::Stored(id)) => {
                 let header = self.stored(id)?;
-                self.mark_seen(&header);
+                if header.area() != message::Area::of_user(&self.operator) {
+                    self.mark_seen(&header);
+                }
                 Ok(SendResult::Saved(header))
             }
             Ok(Accepted::Held(id)) => Ok(SendResult::Held(self.stored(id)?)),
