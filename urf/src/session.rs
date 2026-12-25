@@ -19,6 +19,7 @@ use thiserror::Error;
 
 use crate::circuit::Circuit;
 use crate::config;
+use crate::config::services::Destination;
 use crate::packetd::NotConnected;
 use crate::transport::{Address, CircuitId, Protocol};
 use crate::types::{netrom, port, station};
@@ -56,6 +57,13 @@ impl<T> Service<T> {
             Self::Gateway(cfg) => cfg.name.clone(),
             Self::Abtp => config::services::Name::given("ABTP"),
             Self::TtyLink(_) => config::services::Name::given("ttylink"),
+        }
+    }
+
+    fn destination(&self) -> Destination {
+        match self {
+            Self::Node => Destination::Node,
+            service => Destination::Service(service.name()),
         }
     }
 }
@@ -188,8 +196,10 @@ impl<T: Clone> Destinations<T> {
         service: &Service<T>,
     ) -> Result<(), Error> {
         let name = &service.name();
-        if addresses.iter().any(|address| matches!(address, config::services::Address::Tcp(_))) {
-            self.claim_name(name, service)?;
+        if addresses.iter().any(|address| address.tcp().is_some())
+            && let Destination::Service(name) = service.destination()
+        {
+            self.claim_name(&name, service)?;
         }
         let mut reaching = None;
         for address in addresses {
@@ -260,18 +270,16 @@ impl<T: Clone> Destinations<T> {
     /// The node answers for any station ID no service claimed, so a caller
     /// always reaches something.  It also answers for every X.121 number
     /// and HAM-64 address, because no service claims those.
-    pub fn service_for(
-        &self,
-        dialled: &Address,
-        named: Option<&config::services::Name>,
-    ) -> Service<T> {
+    pub fn service_for(&self, dialled: &Address, asked: Option<&Destination>) -> Service<T> {
         let id = match dialled {
             Address::Station(id) => id,
             Address::Socket(_) => {
-                return named
-                    .and_then(|name| self.by_name.get(name))
-                    .cloned()
-                    .unwrap_or(Service::Node);
+                return match asked {
+                    Some(Destination::Service(name)) => {
+                        self.by_name.get(name).cloned().unwrap_or(Service::Node)
+                    }
+                    Some(Destination::Node) | None => Service::Node,
+                };
             }
             Address::X121(_) => return Service::Node,
         };
@@ -331,7 +339,7 @@ pub struct Info {
     pub protocol: Protocol,
     /// The port the session arrived on, by name (`None` for circuits).
     pub port: Option<port::Name>,
-    pub service: Option<config::services::Name>,
+    pub service: Option<Destination>,
 }
 
 impl Info {
@@ -371,7 +379,7 @@ mod tests {
     use crate::config::services::{AbtpService, Address, NodeService, ServicesConfig};
     use crate::config::{
         ChatConfig,
-        services::{Destination, Name, Program, SpawnServiceConfig},
+        services::{Name, Program, SpawnServiceConfig},
     };
     use crate::types::netrom::testing::alias;
 

@@ -14,7 +14,7 @@ use crate::ttylink::{self, Attached, Party};
 use urf::circuit::Circuit;
 use urf::circuit::tty::Terminal;
 use urf::config::Config;
-use urf::config::services::{Attach, Name};
+use urf::config::services::{Attach, Destination};
 use urf::session::Destinations;
 use urf::station::lookup::{self, Lookup};
 use urf::store::StoreError;
@@ -107,8 +107,9 @@ impl Answering {
         &self.auth
     }
 
-    pub fn runs(&self, service: &Name) -> Runs<()> {
-        let service = self.destinations.service_for(&Address::Socket(self.remote), Some(service));
+    pub fn runs(&self, destination: &Destination) -> Runs<()> {
+        let at = Address::Socket(self.remote);
+        let service = self.destinations.service_for(&at, Some(destination));
         Runs::of(&service, &self.programs.join("ubbnode"))
     }
 
@@ -131,14 +132,14 @@ impl Answering {
         }
     }
 
-    pub async fn answer(&self, service: &Name, visitor: Visitor, circuit: Circuit) {
+    pub async fn answer(&self, destination: &Destination, visitor: Visitor, circuit: Circuit) {
         if self.is_barred(&visitor.id).await {
             let line = format!("{} is not allowed here.\r\n", visitor.id);
             let _ = circuit.send(Bytes::from(line)).await;
             circuit.disconnect();
             return;
         }
-        match self.runs(service) {
+        match self.runs(destination) {
             Runs::Program { program, mode } => self.run(program, mode, visitor, circuit).await,
             Runs::TtyLink(()) => self.talk(visitor, circuit).await,
         }

@@ -44,7 +44,7 @@ where
     let Some(arrived) = stop.run_until_cancelled(arriving).await else { return Ok(()) };
     let Some((user, authenticated)) = arrived? else { return Ok(()) };
     log::info!("telnet from {} on {}: logged in as {user}", given.remote, given.local);
-    if answering.runs(&settings.service).has_window() {
+    if answering.runs(&settings.destination).has_window() {
         telnet.ask_for_window().await?;
     }
     let visitor = Visitor {
@@ -57,7 +57,7 @@ where
     };
     let (ours, theirs) = pair(CIRCUIT_QUEUE);
     tokio::join!(
-        answering.answer(&settings.service, visitor, theirs),
+        answering.answer(&settings.destination, visitor, theirs),
         bridge(telnet, ours, &broke)
     );
     Ok(())

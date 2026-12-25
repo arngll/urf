@@ -37,10 +37,11 @@ list of `service` and `address`.  This is how to find the port that was
 chosen when the configuration says port 0.  `PATH` must not exist
 beforehand.  stationd's services are `telnet`, `ssh`, `http`, `smtp`,
 `pop3`, `imap`, `nntp`, `ftp`, `finger`, `relay`, `ttylink`,
-`ttylink.operator`, and each `spawn` block by its own name.  A listener
-that failed to start is logged and left out.  aprsd's one service is
-`aprs`.  A Unix socket is not in the list, because its path is the one
-that the configuration gives.
+`ttylink.operator`, and `spawn.` followed by the block's name for each
+`spawn` block, such as `spawn.WX`.  A listener that failed to start is
+logged and left out.  aprsd's one service is `aprs`.  A Unix socket is
+not in the list, because its path is the one that the configuration
+gives.
 
 **Presence means enabled.**  A service runs if its section is present in
 the file, and leaving the section out turns it off.

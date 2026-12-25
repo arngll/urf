@@ -2,17 +2,17 @@
 
 use std::path::PathBuf;
 
-use kdl::KdlDocument;
+use kdl::{KdlDocument, KdlNode};
 
 use super::ConfigError;
-use super::services::Name;
-use super::stanza::{block, document, path, value};
-use crate::kdl::{kdl_bool, kdl_str};
+use super::services::{Destination, Name};
+use super::stanza::{block, document, node, path, value};
+use crate::kdl::{kdl_bool, kdl_node, kdl_str};
 use crate::types::station;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Telnet {
-    pub service: Name,
+    pub destination: Destination,
     pub srp: bool,
     pub unproved_may_transmit: bool,
 }
@@ -25,7 +25,7 @@ pub struct Ssh {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Serves {
-    Service(Name),
+    Destination(Destination),
     Operator(station::Callsign),
 }
 
@@ -43,16 +43,37 @@ fn service(settings: &KdlDocument) -> Result<Option<Name>, ConfigError> {
         .transpose()
 }
 
+fn destination(settings: &KdlDocument) -> Result<Option<Destination>, ConfigError> {
+    let is_the_node = kdl_node(settings, "node").is_some();
+    match service(settings)? {
+        Some(name) if is_the_node => {
+            let why = "the port is for the node or for a service";
+            Err(invalid("service", name.to_string(), why))
+        }
+        Some(name) => Ok(Some(Destination::Service(name))),
+        None => Ok(is_the_node.then_some(Destination::Node)),
+    }
+}
+
 fn operator(settings: &KdlDocument) -> Result<Option<station::Callsign>, ConfigError> {
     kdl_str(settings, "operator")?
         .map(|text| station::Callsign::new(&text).map_err(|e| invalid("operator", text, e)))
         .transpose()
 }
 
+impl Destination {
+    fn setting(&self) -> KdlNode {
+        match self {
+            Self::Node => node("node", []),
+            Self::Service(name) => value("service", name.as_str()),
+        }
+    }
+}
+
 impl Telnet {
     pub fn stanza(&self) -> String {
         let settings = vec![
-            value("service", self.service.as_str()),
+            self.destination.setting(),
             value("srp", self.srp),
             value("unproved_may_transmit", self.unproved_may_transmit),
         ];
@@ -61,7 +82,7 @@ impl Telnet {
 
     pub fn parse(settings: &KdlDocument) -> Result<Self, ConfigError> {
         Ok(Self {
-            service: required("service", service(settings)?)?,
+            destination: required("service", destination(settings)?)?,
             srp: required("srp", kdl_bool(settings, "srp")?)?,
             unproved_may_transmit: required(
                 "unproved_may_transmit",
@@ -74,7 +95,7 @@ impl Telnet {
 impl Ssh {
     pub fn stanza(&self) -> String {
         let serves = match &self.serves {
-            Serves::Service(service) => value("service", service.as_str()),
+            Serves::Destination(destination) => destination.setting(),
             Serves::Operator(callsign) => value("operator", callsign.to_string()),
         };
         document(vec![block("ssh", vec![value("host_key", path(&self.host_key)), serves])])
@@ -82,12 +103,15 @@ impl Ssh {
 
     pub fn parse(settings: &KdlDocument) -> Result<Self, ConfigError> {
         let host_key = required("host_key", kdl_str(settings, "host_key")?)?.into();
-        let serves = match (service(settings)?, operator(settings)?) {
+        let serves = match (destination(settings)?, operator(settings)?) {
             (None, None) => return Err(ConfigError::Missing("service".to_owned())),
-            (Some(service), None) => Serves::Service(service),
+            (Some(destination), None) => Serves::Destination(destination),
             (None, Some(operator)) => Serves::Operator(operator),
-            (Some(_), Some(operator)) => {
-                let why = "the port is for a service or for the operator";
+            (Some(destination), Some(operator)) => {
+                let why = match destination {
+                    Destination::Node => "the port is for the node or for the operator",
+                    Destination::Service(_) => "the port is for a service or for the operator",
+                };
                 return Err(invalid("operator", operator.to_string(), why));
             }
         };

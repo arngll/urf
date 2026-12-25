@@ -17,7 +17,9 @@ use internet_utils::serve;
 use internet_utils::station_socket::Directory;
 use urf::child::terminate;
 use urf::config::listener::{self, Serves};
-use urf::config::services::{self, Bindings, Name, ServicesConfig, TcpBinding, TlsConfig};
+use urf::config::services::{
+    self, Address, Bindings, Destination, Name, ServicesConfig, TcpBinding, TlsConfig,
+};
 use urf::config::{Config, Transmit};
 use urf::port_file::Listeners;
 use urf::telemetry::TelemetryConfig;
@@ -61,14 +63,18 @@ struct Served {
 fn telnet(config: &Config) -> Vec<Served> {
     let srp = config.mail().is_some_and(|mail| mail.srp);
     let own = config.services.iter().filter_map(|services| services.telnet.as_ref());
-    let own = own.flat_map(|telnet| telnet.tcp.iter()).map(|b| (Name::given("telnet"), b));
+    let own = own.flat_map(|telnet| telnet.tcp.iter()).map(|binding| Answered {
+        name: "telnet".to_owned(),
+        destination: Destination::Node,
+        binding,
+    });
     own.chain(answered(config))
-        .map(|(service, binding)| Served {
-            name: service.to_string(),
+        .map(|Answered { name, destination, binding }| Served {
+            name,
             protocol: Protocol::Telnet,
             binding: binding.clone(),
             stanza: listener::Telnet {
-                service,
+                destination,
                 srp,
                 unproved_may_transmit: transmit_at(config, &binding.addr).allows(&binding.addr),
             }
@@ -81,16 +87,28 @@ fn transmit_at(config: &Config, listener: &SocketAddr) -> Transmit {
     config.services.as_ref().map_or_else(Transmit::default, |s| s.transmit_at(listener))
 }
 
-fn answered(config: &Config) -> impl Iterator<Item = (Name, &TcpBinding)> {
+struct Answered<'a> {
+    name: String,
+    destination: Destination,
+    binding: &'a TcpBinding,
+}
+
+fn answered(config: &Config) -> impl Iterator<Item = Answered<'_>> {
     let spawned = config.services.iter().flat_map(|services| services.spawn.iter());
-    let spawned = spawned
-        .flat_map(|spawn| spawn.address.iter().map(move |address| (spawn.name.clone(), address)));
+    let spawned = spawned.flat_map(|spawn| {
+        spawn.address.iter().filter_map(Address::tcp).map(move |binding| Answered {
+            name: format!("spawn.{}", spawn.name),
+            destination: Destination::Service(spawn.name.clone()),
+            binding,
+        })
+    });
     let ttylink = config.ttylink.iter().flat_map(|ttylink| ttylink.addresses.iter());
-    let ttylink = ttylink.map(|address| (Name::given("ttylink"), address));
-    spawned.chain(ttylink).filter_map(|(name, address)| match address {
-        services::Address::Tcp(binding) => Some((name, binding)),
-        services::Address::Ax25 { .. } | services::Address::Netrom { .. } => None,
-    })
+    let ttylink = ttylink.filter_map(Address::tcp).map(|binding| Answered {
+        name: "ttylink".to_owned(),
+        destination: Destination::Service(Name::given("ttylink")),
+        binding,
+    });
+    spawned.chain(ttylink)
 }
 
 fn ssh(config: &Config, host_key: &Path) -> Vec<Served> {
@@ -103,7 +121,7 @@ fn ssh(config: &Config, host_key: &Path) -> Vec<Served> {
     let own = config.services.iter().filter_map(|services| services.ssh.as_ref());
     let own = own
         .flat_map(|ssh| ssh.tcp.iter())
-        .map(|binding| on("ssh", binding.addr, Serves::Service(Name::given("ssh"))));
+        .map(|binding| on("ssh", binding.addr, Serves::Destination(Destination::Node)));
     let operator = config.ttylink.iter().map(|ttylink| {
         let operator = &ttylink.operator;
         on("ttylink.operator", operator.address, Serves::Operator(operator.callsign))

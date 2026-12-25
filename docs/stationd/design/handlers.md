@@ -114,8 +114,8 @@ the station socket.
 
 | Program | Its stanza holds | It reads from `URF_CONFIG` | It calls |
 |---|---|---|---|
-| `telnet` | the service that the port is for, whether SRP is offered, and whether a caller who proves nothing may transmit | what each service runs | `userd`, and TTY-Link |
-| `ssh` | the path of the host key, and the service that the port is for or the operator who may log in | what each service runs | `userd`, and TTY-Link |
+| `telnet` | the node or the service that the port is for, whether SRP is offered, and whether a caller who proves nothing may transmit | what each service runs | `userd`, and TTY-Link |
+| `ssh` | the path of the host key, and the node or service that the port is for or the operator who may log in | what each service runs | `userd`, and TTY-Link |
 | `smtp` | the addresses | whether the station has an Internet mail gateway (`isp`) | `userd`, `messagesd` |
 | `pop3` | the addresses | nothing | `userd`, `messagesd` |
 | `nntp` | the addresses | nothing | `userd`, `messagesd` |
@@ -161,20 +161,22 @@ telnet {
 }
 ```
 
-`service` is the name of a `spawn` block, `ttylink`, or `telnet` for the
-station's own port, which leads to the node.  `srp` is the setting of the
-BBS.  `unproved_may_transmit` is what the `transmit` setting comes to at
+`service` is the name of a `spawn` block, or `ttylink`.  At the station's
+own telnet and SSH ports, which lead to the node, the stanza has `node`
+in place of `service`.  The node is not given as a service with a name of
+its own, because a `spawn` block could have the same name and would then
+get the node's callers.  `srp` is the setting of the BBS.  `unproved_may_transmit` is what the `transmit` setting comes to at
 this listener's address ([users](../../userd/design/users.md)).
 
 ```
 ssh {
     host_key "/var/lib/urf/ssh_host_key"
-    service "ssh"
+    node
 }
 ```
 
 At the operator port the stanza has `operator`, with the operator's
-callsign, in place of `service`.  Nobody else can log in there, and what a
+callsign, in place of `node`.  Nobody else can log in there, and what a
 caller opens is a slot and not a session.  The types of both stanzas, with
 the code that writes them and the code that reads them back, are in
 `urf::config::listener`.
@@ -306,10 +308,12 @@ stationd looks for a handler's program beside its own, under the name of
 the protocol.  `stationd::handlers::listeners` makes the list of
 listeners from the configuration: for each, its name, address, program,
 stanza and certificate.  The name is the one under which stationd
-publishes the port ([config](../config.md)): the protocol's, a `spawn`
-block's, `ttylink` or `ttylink.operator`.  Making the list is a pure
-function, and so is the step from a listener and the two addresses of a
-connection to the environment.
+publishes the port ([config](../config.md)): the protocol's, `ttylink`,
+`ttylink.operator`, or `spawn.` followed by the name of a `spawn` block.
+With the prefix, a block may be named `telnet` and still be told from the
+station's own telnet port.  Making the list is a pure function, and so is
+the step from a listener and the two addresses of a connection to the
+environment.
 
 If the program cannot be started, stationd logs the reason and the
 connection closes.  The listener stays, so a program that is installed

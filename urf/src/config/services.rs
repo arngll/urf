@@ -143,7 +143,7 @@ pub enum Address {
 }
 
 impl Address {
-    fn tcp(&self) -> Option<&TcpBinding> {
+    pub fn tcp(&self) -> Option<&TcpBinding> {
         match self {
             Self::Tcp(binding) => Some(binding),
             Self::Ax25 { .. } | Self::Netrom { .. } => None,
@@ -251,6 +251,12 @@ impl fmt::Display for Name {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(&self.0)
     }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Destination {
+    Node,
+    Service(Name),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

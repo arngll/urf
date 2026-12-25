@@ -219,12 +219,14 @@ start.
 
 A service reached over TCP is matched by its name instead.  Its socket
 address cannot identify it, because the address may ask for port 0, in
-which case the daemon chooses the port.  A `telnet` or `ssh` listen
-request therefore names the service it answers for.  The daemon gives
-that name in its log and on the circuits that listener accepts, and
-`Destinations` holds those services by name.  A circuit that names no
-service, such as an arrival on the station's own telnet or SSH port,
-reaches the node.
+which case the daemon chooses the port.  stationd therefore tells the
+program that serves a connection, `telnet` or `ssh`, what the listener is
+for: the node, or a service by its name
+(`urf::config::services::Destination`).  The program passes that to
+`service_for`, and `Destinations` holds the services that have TCP
+addresses by name.  The station's own telnet and SSH ports are for the
+node.  Because the node is not one of the names, a `spawn` block may have
+any name, `telnet` and `ssh` included, without taking the node's callers.
 
 A NET/ROM address also says what packetd should advertise.  A NET/ROM
 connect request names a callsign and not an alias: the calling node

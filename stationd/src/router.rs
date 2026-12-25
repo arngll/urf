@@ -31,7 +31,7 @@ enum Answerer {
 struct Arrival {
     caller: Caller,
     called: Address,
-    service: Option<urf::config::services::Name>,
+    service: Option<urf::config::services::Destination>,
 }
 
 #[derive(Clone)]

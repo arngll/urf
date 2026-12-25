@@ -117,7 +117,7 @@ impl Caller {
                 log::info!("SSH from {}: {callsign} is not the operator", self.given.remote);
                 None
             }
-            Serves::Operator(_) | Serves::Service(_) => Some(callsign),
+            Serves::Operator(_) | Serves::Destination(_) => Some(callsign),
         }
     }
 
@@ -267,13 +267,13 @@ impl russh::server::Handler for Caller {
                     self.running.spawn(async move { answering.carry(attached).await });
                 }
             }
-            Serves::Service(service) => {
+            Serves::Destination(destination) => {
                 let sizes = self.channels[&channel_id].size.subscribe();
                 let visitor = visitor(user, Protocol::Ssh, *sizes.borrow());
                 tokio::spawn(resize(sizes, ours.sender()));
-                let service = service.clone();
+                let destination = destination.clone();
                 self.running
-                    .spawn(async move { answering.answer(&service, visitor, theirs).await });
+                    .spawn(async move { answering.answer(&destination, visitor, theirs).await });
             }
         }
         session.channel_success(channel_id)?;
@@ -287,7 +287,7 @@ impl russh::server::Handler for Caller {
         name: &str,
         session: &mut Session,
     ) -> Result<(), Self::Error> {
-        let sftp = name == "sftp" && matches!(self.serves, Serves::Service(_));
+        let sftp = name == "sftp" && matches!(self.serves, Serves::Destination(_));
         let Some((user, channel)) = self.taken(channel_id).filter(|_| sftp) else {
             return session.channel_failure(channel_id);
         };
