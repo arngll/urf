@@ -224,6 +224,10 @@ impl Transmitter {
         Turn::Key
     }
 
+    fn listen_for_a_slot(&mut self) {
+        self.clock.sleep(self.access.slot_time);
+    }
+
     /// Key the radio, play `samples`, and unkey once they have played.
     fn play(&mut self, samples: &[f32], channel_id: &str) -> TxResult {
         let mut output = self.output.lock();
@@ -439,6 +443,7 @@ pub fn run_tx(
         next = burst.gather(rx);
         let samples = burst.audio();
         burst.answer(&transmitter.play(&samples, &channel.channel_id));
+        transmitter.listen_for_a_slot();
     }
 
     tracing::debug!(channel = %channel.channel_id, "TX thread exiting");
