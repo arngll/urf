@@ -182,7 +182,7 @@ counts them on receive, after they have happened.
 | StartFrame | The audio write loop in `tx_thread.rs`.  TXDELAY is sent as idle octets by `timberwolf/modem/src/framing.rs`: flags for HDLC and FX.25, 0x55 for IL2P (0x1b on uncoded and LDPC-coded coherent QPSK and O-QPSK, 0xdd on K=7-coded PSK, 0x00 on differential PSK), and for IEEE 802.15.4 zero octets, its preamble symbol (IEEE Std 802.15.4-2003 6.3.1.1: the preamble field "shall be composed of 32 binary zeros") | Yes, as `channel_access.cfg`; `channel_access_no_tx_delay.cfg` shows a transmitter without TXDELAY |
 | EnterTail | `tx_thread.rs` `Burst::gather`.  Once the channel clears, every queued frame with the same modulation and framing as the first is added to the burst, as long as the burst's airtime stays within `LONGEST_BURST` (MaxBurst).  TXTAIL follows the last frame (`timberwolf/modem/src/framing.rs` `burst`).  A frame that is queued after the burst has been modulated waits for the next one. | Yes, as `channel_access.cfg`; `channel_access_one_frame_per_key.cfg` shows a transmitter that keys once per frame |
 | Unkey | `PttGuard` is dropped in `tx_thread.rs` `Transmitter::play`, after `wait_until_played` finds that `AudioOutput::unplayed` is zero.  The cpal output includes both its queue and the device's playback latency in that value.  `Transmitter::listen_for_a_slot` follows. | Yes, as `channel_access.cfg`; `channel_access_unkeys_on_handoff.cfg` shows a transmitter that unkeys once the output has the audio |
-| LimitReached | `ANTI_HOGGING_LIMIT` (T107) is 5 s from key-up.  In `tx_thread.rs` it bounds both the audio write and the wait for the audio to play, and a frame that it cuts off is reported as failed.  The airtime of a burst, with its preamble and tail, is at most `LONGEST_BURST` (4.5 s), because the sound card begins to play a burst only after the audio it has already buffered, and that delay counts toward the limit too.  A frame that would exceed `LONGEST_BURST` by itself is refused without being sent.  This matches the model's assumption that every frame fits: TxDelay + MaxBurst * FrameSlots + TxTail <= KeyLimit | Yes |
+| LimitReached | `ANTI_HOGGING_LIMIT` (T107) is 5 s from key-up.  In `tx_thread.rs` it bounds both the audio write and the wait for the audio to play, and a frame that it cuts off is reported as failed.  A burst whose sound card stops playing is cut off in the same way, but sooner, when no audio has been taken for `STALL_LIMIT` (1 s).  The airtime of a burst, with its preamble and tail, is at most `LONGEST_BURST` (4.5 s), because the sound card begins to play a burst only after the audio it has already buffered, and that delay counts toward the limit too.  A frame that would exceed `LONGEST_BURST` by itself is refused without being sent.  This matches the model's assumption that every frame fits: TxDelay + MaxBurst * FrameSlots + TxTail <= KeyLimit | Yes |
 | Queue order | One `std::sync::mpsc` channel per TX thread.  A request that cannot join the current burst is held and begins the next one. | Yes |
 
 Carrier detect in timberwolf is an energy squelch, whereas AX.25 2.2 and
@@ -269,8 +269,9 @@ waited for its queue to close.  A client that stays connected keeps the
 queue open.  A card that stops delivering samples makes the channel read
 busy until it is opened again or timberwolf gives it up (see "When the
 sound card stops" in [dcd-streaming](dcd-streaming.md)), and the thread
-would defer for as long.  A card that stops playing costs every queued
-burst the whole transmission limit.
+would defer for as long.  A card that stops playing costs the burst that
+finds it a second, and the TX thread then waits until the card is open
+again.
 
 The TX thread therefore starts no transmission later than `SENDING_LIMIT`
 (5 s, in `timberwolf/src/stop.rs`) after the request to stop.  A frame
@@ -303,8 +304,10 @@ keyed unless a call to a device never returns.
   a hold measured in slots.
 * A sound card that stops.  A half-duplex station then hears a carrier,
   which the model allows at any time, and no station keys while its card
-  is closed.  Neither lets a station key where the model does not, but
-  the frames still queued when timberwolf gives the card up are not sent.
+  is closed.  A burst during which the card stops playing ends before its
+  tail, as one does at the transmission limit.  None of these lets a
+  station key where the model does not, but the frames still queued when
+  timberwolf gives the card up are not sent.
 * The request to stop, after which not every queued frame is sent.
 * PTT backend errors, audio underruns, scheduling jitter, and the gRPC
   reply.

@@ -7,7 +7,7 @@ use anyhow::{Result, anyhow};
 use twaudio::backend::{AudioInput, AudioOutput};
 
 use crate::clock::Clock;
-use crate::stall::{Deliveries, Next};
+use crate::stall::{Deliveries, Direction, Next, Outage, OutputState};
 use crate::sync::{Mutex, MutexGuard};
 
 pub(crate) struct AudioStreams {
@@ -15,15 +15,26 @@ pub(crate) struct AudioStreams {
     pub(crate) input: Box<dyn AudioInput>,
 }
 
+pub(crate) struct OpenOutput {
+    pub(crate) stream: Box<dyn AudioOutput>,
+    pub(crate) has_played: bool,
+}
+
+impl OpenOutput {
+    fn new(stream: Box<dyn AudioOutput>) -> Self {
+        Self { stream, has_played: false }
+    }
+}
+
 #[derive(Clone)]
-pub(crate) struct Output(Arc<Mutex<Option<Box<dyn AudioOutput>>>>);
+pub(crate) struct Output(Arc<Mutex<Option<OpenOutput>>>);
 
 impl Output {
     pub(crate) fn new(output: Box<dyn AudioOutput>) -> Self {
-        Self(Arc::new(Mutex::new(Some(output))))
+        Self(Arc::new(Mutex::new(Some(OpenOutput::new(output)))))
     }
 
-    pub(crate) fn lock(&self) -> MutexGuard<'_, Option<Box<dyn AudioOutput>>> {
+    pub(crate) fn lock(&self) -> MutexGuard<'_, Option<OpenOutput>> {
         self.0.lock().unwrap()
     }
 
@@ -36,7 +47,18 @@ impl Output {
     }
 
     fn open(&self, output: Box<dyn AudioOutput>) {
-        *self.lock() = Some(output);
+        *self.lock() = Some(OpenOutput::new(output));
+    }
+
+    fn state(&self) -> OutputState {
+        let Ok(output) = self.0.try_lock() else {
+            return OutputState::Open;
+        };
+        match &*output {
+            None => OutputState::Closed,
+            Some(output) if output.has_played => OutputState::Played,
+            Some(_) => OutputState::Open,
+        }
     }
 }
 
@@ -85,25 +107,20 @@ impl Card {
     pub(crate) fn read(&mut self, buf: &mut [f32], clock: &dyn Clock) -> Result<Read> {
         let count = self.input.as_mut().map_or(0, |input| input.read(buf));
         let now = clock.now();
-        if count > 0 {
-            if let Some(silence) = self.deliveries.samples(now) {
-                tracing::info!(
-                    channel = %self.channel_id,
-                    card = %self.device,
-                    "the sound card delivers samples again after {} s",
-                    silence.as_secs()
-                );
+        let read = if count > 0 {
+            self.deliveries.samples(now);
+            Read::Samples(count)
+        } else {
+            Read::Nothing
+        };
+        match self.deliveries.next(now, self.output.state()) {
+            Next::Wait => Ok(read),
+            Next::Recovered(outage) => {
+                self.log_recovery(outage, now);
+                Ok(read)
             }
-            return Ok(Read::Samples(count));
-        }
-        match self.deliveries.nothing(now) {
-            Next::Wait => Ok(Read::Nothing),
-            Next::ReportStall => {
-                tracing::error!(
-                    channel = %self.channel_id,
-                    card = %self.device,
-                    "the sound card has stopped delivering samples; the channel reads busy while timberwolf reopens the card"
-                );
+            Next::Report(direction) => {
+                self.log_stop(direction);
                 Ok(Read::Stalled)
             }
             Next::Reopen => {
@@ -111,8 +128,33 @@ impl Card {
                 self.deliveries.reopened(clock.now());
                 Ok(Read::Nothing)
             }
-            Next::GiveUp => Err(self.lost(now)),
+            Next::GiveUp(outage) => Err(self.lost(outage, now)),
         }
+    }
+
+    fn log_stop(&self, direction: Direction) {
+        let stopped = match direction {
+            Direction::Input => "delivering samples",
+            Direction::Output => "playing",
+        };
+        tracing::error!(
+            channel = %self.channel_id,
+            card = %self.device,
+            "the sound card has stopped {stopped}; the channel reads busy while timberwolf reopens the card"
+        );
+    }
+
+    fn log_recovery(&self, outage: Outage, now: Instant) {
+        let recovered = match outage.direction {
+            Direction::Input => "delivers samples",
+            Direction::Output => "plays",
+        };
+        tracing::info!(
+            channel = %self.channel_id,
+            card = %self.device,
+            "the sound card {recovered} again after {} s",
+            now.saturating_duration_since(outage.since).as_secs()
+        );
     }
 
     fn reopen(&mut self) -> Result<()> {
@@ -124,12 +166,16 @@ impl Card {
         Ok(())
     }
 
-    fn lost(&mut self, now: Instant) -> anyhow::Error {
+    fn lost(&mut self, outage: Outage, now: Instant) -> anyhow::Error {
+        let silence = match outage.direction {
+            Direction::Input => "delivered no samples",
+            Direction::Output => "played nothing",
+        };
         let lost = format!(
-            "channel '{}': sound card '{}' has delivered no samples for {} s",
+            "channel '{}': sound card '{}' has {silence} for {} s",
             self.channel_id,
             self.device,
-            self.deliveries.silence(now).as_secs()
+            now.saturating_duration_since(outage.since).as_secs()
         );
         match self.reopen_error.take() {
             Some(error) => error.context(lost),

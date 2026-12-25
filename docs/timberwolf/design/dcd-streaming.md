@@ -111,12 +111,12 @@ the middle of a frame.
 
 timberwolf leaves the length of the period to the device.  According to
 cpal's documentation, a sound card typically chooses 512 to 2048 frames,
-or 11 to 43 ms at 48 kHz, but nothing holds it to that.  cpal can say which period a stream was given
-once the stream is open and before its first callback, so timberwolf makes
-the ring buffer then, with room for four periods (`PERIODS_PER_RING`) and
-for at least 100 ms (`SHORTEST_RING`).  Four periods let the thread at the
-other end be late by up to three, and the 100 ms give it the same leeway
-on a card with short periods.
+or 11 to 43 ms at 48 kHz, but nothing holds it to that.  cpal can say
+which period a stream was given once the stream is open and before its
+first callback, so timberwolf makes the ring buffer then, with room for
+four periods (`PERIODS_PER_RING`) and for at least 100 ms
+(`SHORTEST_RING`).  Four periods let the thread at the other end be late
+by up to three, and the 100 ms leave it time on a card with short periods.
 
 No ring buffer is longer than 800 ms (`LONGEST_RING`), so the longest
 period that timberwolf accepts is 200 ms, or 9600 frames at 48 kHz.  A
@@ -132,11 +132,13 @@ the ring buffer are logged for each direction.
 
 ### When the sound card stops
 
-A sound card can stop delivering samples while timberwolf runs, for
-instance because it was unplugged or its driver stopped.  cpal's ALSA
-thread then either ends after reporting one error or waits for the card
-without a limit, and in both cases `AudioInput::read` returns nothing from
-then on.
+A sound card can stop while timberwolf runs, for instance because it was
+unplugged or its driver stopped.  cpal has a thread for each of the
+card's two streams, and either stream can stop while the other goes on.
+cpal's ALSA thread then either ends after reporting one error or waits for
+the card without a limit.  If it was the input's thread,
+`AudioInput::read` returns nothing from then on, and if it was the
+output's, nothing takes the audio that is written to the output.
 
 Carrier detect is computed from samples, so without them it would stay as
 it was.  If it stayed busy, the transmitter would defer and packetd's link
@@ -148,6 +150,25 @@ samples once per period, and no card is opened whose period is longer than
 200 ms (see "The period of the sound card" above).  A second is five of
 the longest periods, so a card with an unusually long period is not
 mistaken for one that has stopped.
+
+**A burst finds an output that has stopped.**  An output with nothing to
+play looks the same whether it works or not, so it can only be found to
+have stopped while it holds audio that should be playing.  That is while
+the TX thread plays a burst, and the TX thread holds the output's lock for
+all of that time, so it is the TX thread that finds out.  It treats the
+output as stopped when for `STALL_LIMIT` no audio has been taken from it:
+none could be written, or, once the whole burst was written,
+`AudioOutput::unplayed` has not gone down.  The radio is keyed for this
+second and no longer.  The TX thread unkeys, then closes the output, and
+refuses the burst with the reason.
+
+The TX thread does not open the card again, because the reader owns the
+card and a second path to reopen it would have to be kept in step with the
+first.  The closed output tells the reader what happened.  The reader
+looks at the output on every read, and one that it did not close itself is
+a card that has stopped, which it handles as it does one that delivers no
+samples: everything below is the same for both.  It only tries the
+output's lock, so a burst that is playing does not keep it from reading.
 
 **A stalled channel reads busy.**  A station that cannot hear the channel
 has no grounds to call it clear, so when the card stalls the reader makes
@@ -184,23 +205,36 @@ deliver its first samples before it is closed for the next attempt.  The
 stall is logged once as an error and the recovery once, both with the
 channel and the card, however many attempts there were.
 
+A card whose input stopped has recovered when it delivers samples again.
+Samples say nothing about the output, so a card whose output stopped has
+recovered only when it has played a burst to its end.  Until then the
+channel is used as usual, since a burst is the only test there is.  If the
+next burst finds the output stopped again, that is the same outage: it is
+not logged again, the next attempt waits for the pause to pass, and no
+burst keys the radio meanwhile because the output is closed.  An input
+that stops in the meantime is an outage of its own.
+
 **timberwolf exits if the card does not come back.**  A card that has been
 silent for a minute (`REOPEN_LIMIT`) when an attempt's pause ends is given
-up.  A minute is enough to plug a USB card in again or for its driver to
-reset it.  timberwolf then stops as it does on a signal, and exits with an
-error that names the channel, the card and the reason that the last
-attempt failed.  A modem that will never hear again should not stay up and
-hold its channel busy.  When it exits, the program that started it can
-report the failure or start it again, and packetd sees its connection to
-the modem end.  This stops the other channels of the same timberwolf as
-well, because a process that stayed up without one of its channels would
-hide the failure from both.
+up.  So is one whose output has stopped again, if a minute or more has
+passed since it first stopped and it has played nothing since.  A minute
+is enough to plug a USB card in again or for its driver to reset it.
+timberwolf then stops as it does on a signal, and exits with an error that
+names the channel, the card and the reason that the last attempt failed.
+A modem that will never hear again should not stay up and hold its channel
+busy, and one that will never play again should not go on keying the radio
+for nothing.  When it exits, the program that started it can report the
+failure or start it again, and packetd sees its connection to the modem
+end.  This stops the other channels of the same timberwolf as well,
+because a process that stayed up without one of its channels would hide
+the failure from both.
 
 `Deliveries`, in `timberwolf/src/stall.rs`, makes these decisions.  It is
-a state machine that is told when samples came and when a read returned
-none, and says what is to be done.  `Card::read` carries that out, and
-takes the clock as a parameter, so the tests run a minute of silence
-without waiting for it.
+a state machine that is told when samples came and, on every read, whether
+the output is closed, open, or has played a burst since it was opened, and
+says what is to be done.  `Card::read` carries that out, and takes the
+clock as a parameter, so the tests run a minute of silence without waiting
+for it.
 
 ### DCD state machine
 
@@ -421,6 +455,11 @@ events, and the client has to handle this.
   names it, 61 seconds after its last samples on the test's clock.
 - **Reopening:** both streams are closed before the card is opened, and
   the TX thread plays through the new output.
+- **Output:** a burst on a card that takes audio but plays none keeps the
+  radio keyed for one second and is refused.  The next is refused without
+  keying, and the one after the card is opened again is played.  An output
+  that never plays is given up after a minute, while a card that plays too
+  slowly is cut off at the transmission limit and stays open.
 
 ### System tests: gRPC streams
 

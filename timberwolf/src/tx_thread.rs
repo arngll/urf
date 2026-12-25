@@ -25,6 +25,7 @@ use crate::channel_access::{Access, Duplex, Slot, contend};
 use crate::clock::{Clock, SystemClock};
 use crate::config::{self, Modulation, ModulationConfig};
 use crate::ptt::Ptt;
+use crate::stall::STALL_LIMIT;
 use crate::stop::Stop;
 use crate::sync::AtomicBool;
 use crate::tx::{TxRequest, TxResult};
@@ -231,7 +232,7 @@ impl Transmitter {
     /// Key the radio, play `samples`, and unkey once they have played.
     fn play(&mut self, samples: &[f32], channel_id: &str) -> TxResult {
         let mut output = self.output.lock();
-        let Some(audio) = output.as_deref_mut() else {
+        let Some(open) = output.as_mut() else {
             return TxResult::Error("the sound card is not open".into());
         };
         self.dcd_muted.store(true, Ordering::Release);
@@ -242,7 +243,7 @@ impl Transmitter {
         // Release ordering ensures that a thread that sees the flag set
         // also sees that the radio is keyed.
         self.ptt_active.store(true, Ordering::Release);
-        let _guard = PttGuard {
+        let guard = PttGuard {
             ptt: self.ptt.as_mut(),
             ptt_active: &self.ptt_active,
             dcd_muted: &self.dcd_muted,
@@ -250,18 +251,35 @@ impl Transmitter {
         };
 
         let deadline = self.clock.now() + ANTI_HOGGING_LIMIT;
-        let written = write(audio, self.clock.as_mut(), samples, deadline);
-        let played = wait_until_played(audio, self.clock.as_mut(), deadline);
-        if written && played {
-            return TxResult::Accepted;
+        let audio = open.stream.as_mut();
+        let played = write(audio, self.clock.as_mut(), samples, deadline)
+            .and_then(|()| wait_until_played(audio, self.clock.as_mut(), deadline));
+        drop(guard);
+        match played {
+            Ok(()) => {
+                open.has_played = true;
+                TxResult::Accepted
+            }
+            Err(CutOff::CardStopped) => {
+                *output = None;
+                TxResult::Error("the sound card has stopped playing".into())
+            }
+            Err(CutOff::LimitReached) => {
+                let error = format!(
+                    "transmission limit of {:?} reached before the frame had played",
+                    ANTI_HOGGING_LIMIT
+                );
+                tracing::error!(channel = %channel_id, "{}", error);
+                TxResult::Error(error)
+            }
         }
-        let error = format!(
-            "transmission limit of {:?} reached before the frame had played",
-            ANTI_HOGGING_LIMIT
-        );
-        tracing::error!(channel = %channel_id, "{}", error);
-        TxResult::Error(error)
     }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum CutOff {
+    CardStopped,
+    LimitReached,
 }
 
 fn write(
@@ -269,32 +287,53 @@ fn write(
     clock: &mut dyn Clock,
     samples: &[f32],
     deadline: Instant,
-) -> bool {
+) -> Result<(), CutOff> {
     let mut offset = 0;
+    let mut taken_at = clock.now();
     while offset < samples.len() {
-        if clock.now() > deadline {
-            return false;
+        let now = clock.now();
+        if now > deadline {
+            return Err(CutOff::LimitReached);
         }
         let written = audio.write(&samples[offset..]);
-        if written == 0 {
+        if written > 0 {
+            offset += written;
+            taken_at = now;
+        } else if now.saturating_duration_since(taken_at) >= STALL_LIMIT {
+            return Err(CutOff::CardStopped);
+        } else {
             clock.sleep(Duration::from_millis(1));
         }
-        offset += written;
     }
-    true
+    Ok(())
 }
 
-fn wait_until_played(audio: &dyn AudioOutput, clock: &mut dyn Clock, deadline: Instant) -> bool {
+fn wait_until_played(
+    audio: &dyn AudioOutput,
+    clock: &mut dyn Clock,
+    deadline: Instant,
+) -> Result<(), CutOff> {
+    let mut last_left = audio.unplayed();
+    let mut fell_at = clock.now();
     loop {
         let left = audio.unplayed();
         if left.is_zero() {
-            return true;
+            return Ok(());
         }
-        let remaining = deadline.saturating_duration_since(clock.now());
+        let now = clock.now();
+        if left < last_left {
+            fell_at = now;
+        }
+        last_left = left;
+        let remaining = deadline.saturating_duration_since(now);
         if remaining.is_zero() {
-            return false;
+            return Err(CutOff::LimitReached);
         }
-        clock.sleep(left.min(remaining));
+        let until_stalled = STALL_LIMIT.saturating_sub(now.saturating_duration_since(fell_at));
+        if until_stalled.is_zero() {
+            return Err(CutOff::CardStopped);
+        }
+        clock.sleep(left.min(remaining).min(until_stalled));
     }
 }
 
