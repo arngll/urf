@@ -344,16 +344,19 @@ async fn until(holds: impl Fn() -> bool) {
 }
 
 fn w1aw_5(info: &session::Info) {
+    let session::Info { remote, local, user, authenticated, local_echo, protocol, port, service } =
+        info;
     assert_eq!(
-        (&info.remote, &info.local, info.user, info.protocol, &info.port),
+        (remote, local, user, protocol, port),
         (
             &Called::Station(id("W1AW-5")),
             &Called::Station(id("KZ2X-7")),
-            None,
-            Over::Ax25,
+            &None,
+            &Over::Ax25,
             &Some(vhf())
         )
     );
+    assert_eq!((authenticated, local_echo, service), (&false, &false, &None));
 }
 
 #[tokio::test]

@@ -99,7 +99,7 @@ fn a_rose_circuit_whose_caller_gave_no_callsign_has_no_user() {
         largest_packet: 32_639,
         through: ax25::NeighborLinked { neighbor: id("W1AW"), link: link.clone() },
     };
-    let user = |ax25| <Rose as Carries>::info(&established(ax25), CircuitId(1)).user;
+    let user = |ax25| <Rose as Carries>::info(&established(ax25)).user;
     assert_eq!(user(Some(id("N7LEM"))), Some(id("N7LEM")));
     assert_eq!(user(None), None);
 }

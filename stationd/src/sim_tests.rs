@@ -290,6 +290,7 @@ struct Line {
 
 struct Call {
     info: Info,
+    id: CircuitId,
     far_end: Circuit,
 }
 
@@ -300,8 +301,8 @@ impl Ringing for Call {
     }
 
     async fn answer(self: Box<Self>) -> Result<Established, urf::packetd::NotConnected> {
-        let Info { circuit: id, protocol, port, .. } = self.info;
-        Ok(Established { id, protocol, port, circuit: self.far_end })
+        let Info { protocol, port, .. } = self.info;
+        Ok(Established { id: self.id, protocol, port, circuit: self.far_end })
     }
 
     async fn hand(self: Box<Self>) -> Result<std::os::fd::OwnedFd, urf::packet::Error> {
@@ -340,12 +341,12 @@ impl Line {
             local_echo: false,
             protocol,
             port: None,
-            circuit: CircuitId(call),
             service: None,
         };
+        let id = CircuitId(call);
         let far = far.clone();
-        tokio::spawn(async move { far.route(Box::new(Call { info, far_end })).await });
-        Ok(Established { id: CircuitId(call), protocol, port: None, circuit: near })
+        tokio::spawn(async move { far.route(Box::new(Call { info, id, far_end })).await });
+        Ok(Established { id, protocol, port: None, circuit: near })
     }
 
     fn protocol(self: &Arc<Self>) -> urf::packetd::Protocol {
