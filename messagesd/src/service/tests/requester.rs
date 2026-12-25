@@ -8,7 +8,7 @@ use messagesd_client::message::{
 };
 use urf::mail::Delivery;
 use urf::types::message::Type;
-use urf::types::message::testing::NOW as STATION_NOW;
+use urf::types::message::testing::{NOW as STATION_NOW, area};
 use urf::types::station::testing::id;
 
 use super::*;
@@ -168,7 +168,7 @@ fn a_traffic_message_is_not_read_by_a_reader_who_has_not_logged_in() {
 #[test]
 fn a_message_read_whole_comes_with_the_name_it_was_asked_for_by() {
     let one = One::stored(Type::Personal);
-    let at = name("W1AW.SENT/1");
+    let at = name("W1AW/SENT/1");
     assert_eq!(
         one.messages.read(&at, sender()).unwrap(),
         Read::Message(Box::new(MessageContent {
@@ -210,7 +210,7 @@ fn reading_a_message_marks_nothing() {
 #[test]
 fn anothers_sent_area_has_no_message_but_for_the_sysop_and_the_station() {
     let one = One::stored(Type::Bulletin);
-    let at = name("W1AW.SENT/1");
+    let at = name("W1AW/SENT/1");
     let named = |requester| one.messages.get_named(&at, requester).unwrap();
     assert_eq!(named(sender()), Some(One::untouched(Type::Bulletin)));
     assert_eq!(named(sysop()), Some(One::untouched(Type::Bulletin)));
@@ -219,7 +219,7 @@ fn anothers_sent_area_has_no_message_but_for_the_sysop_and_the_station() {
     assert_eq!(named(third_user()), None);
     assert_eq!(named(Requester::Anonymous), None);
     let refused = one.messages.read_body(at, third_user()).unwrap_err();
-    assert_eq!(refused.to_string(), "there is no message W1AW.SENT/1");
+    assert_eq!(refused.to_string(), "there is no message /W1AW/SENT/1");
 }
 
 #[test]
@@ -583,10 +583,10 @@ fn the_messages_under_some_numbers_are_named_killed_or_not_whoever_they_are_for(
     assert_eq!(under("KZ2X/1-9", sender()), both);
     assert_eq!(under("KZ2X/2,5", third_user()), [name("KZ2X/2")]);
     assert_eq!(under("KZ2X/3-9", sysop()), []);
-    assert_eq!(under("W1AW.SENT/1-9", third_user()), []);
-    assert_eq!(under("W1AW.SENT/1-9", Requester::Anonymous), []);
-    assert_eq!(under("W1AW.SENT/1-9", sender()), [name("W1AW.SENT/1"), name("W1AW.SENT/2")]);
-    assert_eq!(under("W1AW.SENT/2", sysop()), [name("W1AW.SENT/2")]);
+    assert_eq!(under("W1AW/SENT/1-9", third_user()), []);
+    assert_eq!(under("W1AW/SENT/1-9", Requester::Anonymous), []);
+    assert_eq!(under("W1AW/SENT/1-9", sender()), [name("W1AW/SENT/1"), name("W1AW/SENT/2")]);
+    assert_eq!(under("W1AW/SENT/2", sysop()), [name("W1AW/SENT/2")]);
 }
 
 fn one_of_each() -> store::Handle {
@@ -611,7 +611,7 @@ fn a_listing_for_a_reader_who_has_not_logged_in_has_the_bulletins_and_nothing_el
     assert_eq!(listed(Selection::New), [2]);
     assert_eq!(listed(Selection::Mine), [] as [u32; 0]);
     assert_eq!(listed(Selection::Not(Box::new(Selection::Mine))), [2]);
-    assert_eq!(listed(Selection::Area("W1AW.SENT".into())), [] as [u32; 0]);
+    assert_eq!(listed(Selection::Area(area("W1AW/SENT"))), [] as [u32; 0]);
 }
 
 #[test]

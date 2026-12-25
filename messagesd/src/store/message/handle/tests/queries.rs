@@ -324,7 +324,7 @@ fn a_search_finds_the_text_in_any_case_in_the_sender_addressee_bid_or_subject_ne
     let named = |entry: &message::Entry| entry.name.to_string();
     assert_eq!(
         store.search("", 0, 50).unwrap().entries.iter().map(named).collect::<Vec<_>>(),
-        ["W1AW.SENT/3", "WX/1", "VK2DOT/1", "N7LEM/1"]
+        ["/W1AW/SENT/3", "/WX/1", "/VK2DOT/1", "/N7LEM/1"]
     );
 }
 

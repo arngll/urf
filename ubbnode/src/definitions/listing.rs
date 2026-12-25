@@ -63,8 +63,8 @@ mod tests {
             ..header(1042, Type::Personal, "N7LEM", "", "Lunch", NOW)
         };
         let listed = [
-            entry("N7LEM.SENT/11", letter.clone()),
-            entry("N7LEM.SENT/12", email),
+            entry("N7LEM/SENT/11", letter.clone()),
+            entry("N7LEM/SENT/12", email),
             entry("K1ABC/7", letter),
         ];
         assert_eq!(

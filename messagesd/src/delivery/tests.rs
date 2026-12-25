@@ -58,19 +58,22 @@ fn a_hold_the_filters_or_the_caller_name_holds_it_and_tells_the_sysop_why() {
         assert!(store.get_header(message::Id(1)).unwrap().unwrap().held);
         assert_eq!(
             store.read_body(message::Id(2)).unwrap(),
-            format!("Held message VK2DOT/1: {why}\nFrom N7LEM to VK2DOT: Offer\n")
+            format!("Held message /VK2DOT/1: {why}\nFrom N7LEM to VK2DOT: Offer\n")
         );
     }
 }
 
 #[test]
-fn a_message_addressed_to_a_sent_area_is_refused() {
+fn a_message_addressed_to_what_names_no_addressees_area_is_refused() {
     let rules = Rules::default();
     for (msg_type, to) in [
         (message::Type::Bulletin, "SENT"),
         (message::Type::Bulletin, "sent"),
-        (message::Type::Bulletin, "N7LEM.SENT"),
+        (message::Type::Bulletin, "N7LEM/SENT"),
+        (message::Type::Bulletin, "/WX"),
+        (message::Type::Bulletin, ""),
         (message::Type::Personal, "SENT"),
+        (message::Type::Personal, "KZ2X/3"),
     ] {
         let store = store();
         let dst = urf::types::message::testing::station(to, "");

@@ -66,14 +66,14 @@ fn a_header_has_all_that_the_store_knows_of_a_message_but_its_text() {
 
 #[test]
 fn a_message_is_listed_under_a_place_and_may_have_several() {
-    let sent = v1::Place { area: "N7LEM.SENT".into(), number: 12 };
+    let sent = v1::Place { area: "/N7LEM/SENT".into(), number: 12 };
     round_trip(&v1::Entry {
         place: Some(sent.clone()),
         header: Some(v1::Header { id: 7, ..Default::default() }),
     });
     round_trip(&v1::ListPlacesRequest { id: 7 });
     round_trip(&v1::ListPlacesReply {
-        places: vec![v1::Place { area: "K1ABC".into(), number: 7 }, sent],
+        places: vec![v1::Place { area: "/K1ABC".into(), number: 7 }, sent],
     });
 }
 
@@ -100,7 +100,7 @@ fn kz2x() -> v1::Requester {
 fn a_request_about_a_message_says_which_and_who_it_is_for() {
     use v1::message_reference::Reference;
     use v1::requester::Requester;
-    let seventh = v1::Place { area: "KZ2X".into(), number: 7 };
+    let seventh = v1::Place { area: "/KZ2X".into(), number: 7 };
     let message = v1::MessageReference { reference: Some(Reference::Place(seventh)) };
     for requester in [
         Requester::User("KZ2X".into()),
@@ -115,7 +115,7 @@ fn a_request_about_a_message_says_which_and_who_it_is_for() {
         });
     }
     let numbers =
-        v1::NumbersInArea { area: "KZ2X".into(), spans: vec![v1::Span { first: 1, last: 7 }] };
+        v1::NumbersInArea { area: "/KZ2X".into(), spans: vec![v1::Span { first: 1, last: 7 }] };
     round_trip(&v1::FindPlacesRequest { numbers: Some(numbers), requester: Some(kz2x()) });
 }
 
@@ -149,7 +149,7 @@ fn the_requests_about_a_users_sequences_keep_every_field() {
             selection: Some(v1::Selection {
                 selection: Some(v1::selection::Selection::Numbered(v1::Numbered {
                     areas: vec![v1::NumbersInArea {
-                        area: "WX".into(),
+                        area: "/WX".into(),
                         spans: vec![v1::Span { first: 3, last: 3 }, v1::Span { first: 5, last: 9 }],
                     }],
                 })),
@@ -161,7 +161,7 @@ fn the_requests_about_a_users_sequences_keep_every_field() {
     round_trip(&v1::MarkSequenceReply { changed: 2 });
     round_trip(&v1::ListSequencesRequest { operator: "KZ2X".into() });
     round_trip(&v1::ListSequencesReply {
-        sequences: vec![v1::Sequence { area: "WX".into(), name: "todo".into(), members: 2 }],
+        sequences: vec![v1::Sequence { area: "/WX".into(), name: "todo".into(), members: 2 }],
     });
     round_trip(&v1::ListCategoriesRequest { operator: Some("KZ2X".into()) });
     round_trip(&v1::ListCategoriesReply {

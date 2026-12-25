@@ -224,7 +224,7 @@ async fn a_number_that_the_area_does_not_have_is_not_found() {
 async fn a_page_links_to_the_messages_before_and_after_it_by_area_and_number() {
     let (webmail, cookie) = webmail_as("W1AW", false);
     let (_, body) = request(&webmail, "GET", "/read/ALL/1", &cookie).await;
-    assert!(body.contains("<h2>Message ALL/1</h2>"), "{body}");
+    assert!(body.contains("<h2>Message /ALL/1</h2>"), "{body}");
     assert!(body.contains("<a href=\"/webmail/read/W1AW/1\">"), "{body}");
 }
 
@@ -235,10 +235,10 @@ async fn the_sent_page_lists_what_the_caller_sent_by_its_number_there() {
     assert_eq!(status, StatusCode::OK);
     for expected in [
         "<h2>Sent</h2>",
-        "<a href=\"/webmail/read/N7LEM.SENT/1\">SENT/1</a>",
-        "<a href=\"/webmail/read/N7LEM.SENT/1\">For W1AW only</a>",
-        "<a href=\"/webmail/read/N7LEM.SENT/2\">SENT/2</a>",
-        "<a href=\"/webmail/read/N7LEM.SENT/2\">For everyone</a>",
+        "<a href=\"/webmail/read/N7LEM%2FSENT/1\">/N7LEM/SENT/1</a>",
+        "<a href=\"/webmail/read/N7LEM%2FSENT/1\">For W1AW only</a>",
+        "<a href=\"/webmail/read/N7LEM%2FSENT/2\">/N7LEM/SENT/2</a>",
+        "<a href=\"/webmail/read/N7LEM%2FSENT/2\">For everyone</a>",
     ] {
         assert!(body.contains(expected), "{expected}\n{body}");
     }
@@ -255,27 +255,27 @@ async fn the_list_names_a_message_once_under_its_addressees_area() {
     let (webmail, cookie) = webmail_as("N7LEM", false);
     let (_, body) = request(&webmail, "GET", "/list", &cookie).await;
     for expected in
-        ["<a href=\"/webmail/read/W1AW/1\">W1AW/1</a>", "<a href=\"/webmail/read/ALL/1\">ALL/1</a>"]
+        ["<a href=\"/webmail/read/W1AW/1\">/W1AW/1</a>", "<a href=\"/webmail/read/ALL/1\">/ALL/1</a>"]
     {
         assert!(body.contains(expected), "{expected}\n{body}");
     }
-    assert!(!body.contains("N7LEM.SENT"), "{body}");
+    assert!(!body.contains("SENT"), "{body}");
 }
 
 #[tokio::test]
 async fn a_message_read_in_the_sent_area_links_to_those_beside_it_there() {
     let (webmail, cookie) = webmail_as("N7LEM", false);
-    let (_, body) = request(&webmail, "GET", "/read/N7LEM.SENT/2", &cookie).await;
+    let (_, body) = request(&webmail, "GET", "/read/N7LEM%2FSENT/2", &cookie).await;
     for expected in [
-        "<h2>Message SENT/2</h2>",
+        "<h2>Message /N7LEM/SENT/2</h2>",
         "the public body",
-        "<a href=\"/webmail/read/N7LEM.SENT/1\">",
-        "<a href=\"/webmail/reply/N7LEM.SENT/2\">",
-        "<a href=\"/webmail/attachment/N7LEM.SENT/2/0\">",
+        "<a href=\"/webmail/read/N7LEM%2FSENT/1\">",
+        "<a href=\"/webmail/reply/N7LEM%2FSENT/2\">",
+        "<a href=\"/webmail/attachment/N7LEM%2FSENT/2/0\">",
     ] {
         assert!(body.contains(expected), "{expected}\n{body}");
     }
-    let (status, _) = request(&webmail, "GET", "/attachment/N7LEM.SENT/1/0", &cookie).await;
+    let (status, _) = request(&webmail, "GET", "/attachment/N7LEM%2FSENT/1/0", &cookie).await;
     assert_eq!(status, StatusCode::OK);
 }
 
@@ -283,26 +283,26 @@ async fn a_message_read_in_the_sent_area_links_to_those_beside_it_there() {
 async fn anothers_sent_area_has_nothing_for_anyone_but_the_sysop() {
     for caller in ["W1AW", "VK2DOT"] {
         let (webmail, cookie) = webmail_as(caller, false);
-        for uri in ["/read/N7LEM.SENT/1", "/read/N7LEM.SENT/2", "/reply/N7LEM.SENT/2"] {
+        for uri in ["/read/N7LEM%2FSENT/1", "/read/N7LEM%2FSENT/2", "/reply/N7LEM%2FSENT/2"] {
             let (status, body) = request(&webmail, "GET", uri, &cookie).await;
             assert_eq!(status, StatusCode::OK, "{uri}");
             assert!(body.contains("Message not found"), "{caller} {uri}: {body}");
         }
-        for uri in ["/display-text/N7LEM.SENT/2", "/attachment/N7LEM.SENT/2/0"] {
+        for uri in ["/display-text/N7LEM%2FSENT/2", "/attachment/N7LEM%2FSENT/2/0"] {
             let (status, _) = request(&webmail, "GET", uri, &cookie).await;
             assert_eq!(status, StatusCode::NOT_FOUND, "{caller} {uri}");
         }
     }
     let (webmail, cookie) = webmail_as("KZ2X", true);
-    let (_, body) = request(&webmail, "GET", "/read/N7LEM.SENT/1", &cookie).await;
-    assert!(body.contains("<h2>Message N7LEM.SENT/1</h2>"), "{body}");
+    let (_, body) = request(&webmail, "GET", "/read/N7LEM%2FSENT/1", &cookie).await;
+    assert!(body.contains("<h2>Message /N7LEM/SENT/1</h2>"), "{body}");
     assert!(body.contains("the private body"), "{body}");
 }
 
 #[tokio::test]
 async fn a_message_deleted_in_the_sent_area_is_killed() {
     let (ts, webmail, cookie) = webmail_station("N7LEM", false);
-    let (status, _) = request(&webmail, "POST", "/delete/N7LEM.SENT/1", &cookie).await;
+    let (status, _) = request(&webmail, "POST", "/delete/N7LEM%2FSENT/1", &cookie).await;
     assert_eq!(status, StatusCode::SEE_OTHER);
     assert!(
         ts.messagesd

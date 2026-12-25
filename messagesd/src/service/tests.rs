@@ -11,7 +11,7 @@ use tonic::{Code, Request, Status};
 use urf::store::StoreError;
 use urf::types::fwd_history::{DestinationHistory, Outcome, PartnerStats};
 use urf::types::message::sequence::Name;
-use urf::types::message::testing::{name, new_message, selected};
+use urf::types::message::testing::{area, name, new_message, selected};
 use urf::types::message::{self, Selection};
 use urf::types::station;
 use urf::types::station::testing::who;
@@ -64,7 +64,7 @@ fn a_message_created_through_the_client_is_read_back_whole() {
 
     assert_eq!(id, message::Id(1));
     let names = client.messages.places(id).unwrap();
-    assert_eq!(names, [name("VK2DOT/1"), name("N7LEM.SENT/1")]);
+    assert_eq!(names, [name("VK2DOT/1"), name("N7LEM/SENT/1")]);
     for name in names {
         assert_eq!(
             client.messages.get_named(&name, Requester::Station).unwrap(),
@@ -190,8 +190,8 @@ fn a_selection_is_made_within_its_scope() {
     assert_eq!(named(Selection::All, &scope), [name("VK2DOT/1"), name("VK2DOT/2")]);
     let sysop = store::Scope { requester: Requester::Sysop(who("VK2DOT")), killed: false };
     assert_eq!(
-        named(Selection::Area("N7LEM.SENT".into()), &sysop),
-        ["N7LEM.SENT/1", "N7LEM.SENT/2", "N7LEM.SENT/3"].map(name)
+        named(Selection::Area(area("N7LEM/SENT")), &sysop),
+        ["N7LEM/SENT/1", "N7LEM/SENT/2", "N7LEM/SENT/3"].map(name)
     );
     assert_eq!(ids(&messages.select(&newest_first, &sysop).unwrap()), [3, 2, 1]);
 }
@@ -223,9 +223,9 @@ fn messages_marked_through_the_client_are_selected_counted_and_listed() {
     assert_eq!(
         messages.sequences(&who("VK2DOT")).unwrap(),
         [
-            Sequence { area: "ALL".into(), name: Name::seen(), members: 1 },
-            Sequence { area: "WX".into(), name: Name::seen(), members: 1 },
-            Sequence { area: "WX".into(), name: todo, members: 1 },
+            Sequence { area: area("ALL"), name: Name::seen(), members: 1 },
+            Sequence { area: area("WX"), name: Name::seen(), members: 1 },
+            Sequence { area: area("WX"), name: todo, members: 1 },
         ]
     );
     assert_eq!(messages.sequences(&who("KZ2X")).unwrap(), []);
@@ -489,6 +489,8 @@ fn a_malformed_request_about_messages_is_refused_with_the_field_at_fault() {
     let not_nothing = v1::Selection {
         selection: Some(v1::selection::Selection::Not(Box::new(v1::Selection { selection: None }))),
     };
+    let no_area =
+        v1::Selection { selection: Some(v1::selection::Selection::Area("/WX/".into())) };
     for (request, why) in [
         (listed(None), "which: is absent"),
         (
@@ -501,8 +503,15 @@ fn a_malformed_request_about_messages_is_refused_with_the_field_at_fault() {
         ),
         (listed(Some(Which::Expired(v1::Lifetimes::default()))), "expired.personal: is absent"),
         (selected(None, Some(scope.clone())), "selected.selection: is absent"),
-        (selected(Some(not_nothing), Some(scope)), "selected.selection.not.selection: is absent"),
+        (
+            selected(Some(not_nothing), Some(scope.clone())),
+            "selected.selection.not.selection: is absent",
+        ),
         (selected(Some(wire::selection(&Selection::All)), None), "selected.scope: is absent"),
+        (
+            selected(Some(no_area), Some(scope)),
+            "selected.selection.area: \"/WX/\" is not the name of an area",
+        ),
     ] {
         let reply = runtime.block_on(messages.list(Request::new(request)));
         assert_eq!(refused(reply.map(|_| ())), why);
@@ -522,6 +531,9 @@ fn a_malformed_request_about_messages_is_refused_with_the_field_at_fault() {
     let nothing = v1::FindHeaderRequest { area: "WX".into(), number: 0, requester: None };
     let unnumbered = runtime.block_on(messages.find_header(Request::new(nothing)));
     assert_eq!(refused(unnumbered.map(|_| ())), "number: is absent");
+    let nowhere = v1::FindHeaderRequest { area: "/WX/".into(), number: 1, requester: None };
+    let nowhere = runtime.block_on(messages.find_header(Request::new(nowhere)));
+    assert_eq!(refused(nowhere.map(|_| ())), "area: \"/WX/\" is not the name of an area");
     let mark = |mark| v1::MarkRequest {
         message: Some(wire::reference(&message::Id(1).into())),
         mark,

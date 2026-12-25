@@ -1176,11 +1176,11 @@ mod selection_tests {
         assert_eq!(Selection::Reversed(Box::new(Selection::All)).to_string(), "[reverse [all]]");
         assert_eq!(
             Selection::Listed(vec![testing::entry(
-                "W1AW.SENT/1",
+                "/W1AW/SENT/1",
                 testing::header(1, Type::Personal, "W1AW", "K1ABC", "", Timestamp::UNIX_EPOCH)
             )])
             .to_string(),
-            "W1AW.SENT/1"
+            "/W1AW/SENT/1"
         );
         assert_eq!(Selection::Listed(vec![]).to_string(), "");
     }

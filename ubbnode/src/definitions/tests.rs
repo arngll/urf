@@ -371,12 +371,12 @@ fn an_integer_no_message_has_does_not_widen_to_a_message_list() {
 
 #[test]
 fn numbers_are_placed_in_the_current_area_and_every_other_value_is_as_it_was() {
-    use urf::types::message::testing::selected;
+    use urf::types::message::testing::{area, selected};
     let user = urf::types::station::testing::who("KZ2X");
-    let placed = |value: Value| value.placed(&"WX".into(), &user);
+    let placed = |value: Value| value.placed(&area("WX"), &user);
     assert_eq!(placed(numbers("1-3")), Value::MsgList(selected("WX/1-3")));
     assert_eq!(placed(numbers("dx/7")), Value::MsgList(selected("DX/7")));
-    assert_eq!(placed(numbers("SENT/7")), Value::MsgList(selected("KZ2X.SENT/7")));
+    assert_eq!(placed(numbers("SENT/7")), Value::MsgList(selected("KZ2X/SENT/7")));
     let new = Value::MsgList(message::Selection::New);
     assert_eq!(placed(new.clone()), new);
     assert_eq!(placed(Value::Int(3)), Value::Int(3));
@@ -430,13 +430,13 @@ abbrev "sp" "send /personal"
 
 #[test]
 fn message_lists_are_read_whole_one_or_from_a_parameter_on() {
-    use urf::types::message::testing::selected;
+    use urf::types::message::testing::{area, selected};
     let t = mail();
     let placed = |line: &str| {
         let mut call = t.resolve(line).unwrap();
         let user = urf::types::station::testing::who("KZ2X");
         call.params =
-            call.params.into_iter().map(|value| value.placed(&"WX".into(), &user)).collect();
+            call.params.into_iter().map(|value| value.placed(&area("WX"), &user)).collect();
         call
     };
     assert_eq!(placed("r 3").msg_list("range"), Ok(selected("WX/3")));

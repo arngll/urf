@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: ISC
 
 use messagesd_client::message::{Category, Scope, Sequence, SequenceMark};
-use urf::types::message::testing::NOW as STATION_NOW;
+use urf::types::message::testing::{self, NOW as STATION_NOW};
 
 use super::*;
 
@@ -143,7 +143,7 @@ fn nothing_is_found_in_the_sent_area_of_another_but_by_the_sysop() {
     let reader = Reader::user("KZ2X");
     reader.seed(message::Type::Bulletin, "N7LEM", "WX", "Rain");
     let messages = &reader.messages;
-    let sent = name("N7LEM.SENT/1");
+    let sent = name("N7LEM/SENT/1");
     let user = reader.scope.requester;
     assert_eq!(messages.read(&sent, user).unwrap(), store::Read::NotFound);
     assert_eq!(messages.numbered(&sent.clone().into(), user).unwrap(), []);
@@ -265,8 +265,8 @@ fn a_user_marks_the_messages_they_may_read_and_lists_the_sequences() {
     assert_eq!(
         sequences(),
         [
-            Sequence { area: "WX".into(), name: Name::seen(), members: 1 },
-            Sequence { area: "WX".into(), name: todo, members: 2 },
+            Sequence { area: testing::area("WX"), name: Name::seen(), members: 1 },
+            Sequence { area: testing::area("WX"), name: todo, members: 2 },
         ]
     );
 }
@@ -305,7 +305,7 @@ fn a_personal_message_shown_to_a_sysop_it_is_not_for_is_seen_and_stays_unread() 
 fn a_message_sent_is_seen_by_its_sender_in_every_area_but_their_own() {
     let reader = Reader::user("N7LEM");
     let new_in = |area: &str| {
-        let area = Box::new(Selection::Area(area.into()));
+        let area = Box::new(Selection::Area(testing::area(area)));
         ids(&reader.select(&Selection::And(area, Box::new(Selection::New))))
     };
     let letter = reader.seed(message::Type::Personal, "N7LEM", "K1ABC", "Hello");
@@ -313,6 +313,6 @@ fn a_message_sent_is_seen_by_its_sender_in_every_area_but_their_own() {
     reader.messages.mark_sent(letter, &who("N7LEM")).unwrap();
     reader.messages.mark_sent(note, &who("N7LEM")).unwrap();
     assert_eq!(new_in("K1ABC"), [] as [u32; 0]);
-    assert_eq!(new_in("N7LEM.SENT"), [] as [u32; 0]);
+    assert_eq!(new_in("N7LEM/SENT"), [] as [u32; 0]);
     assert_eq!(new_in("N7LEM"), [2]);
 }

@@ -9,7 +9,7 @@ use prost::Message as _;
 use tonic::Code;
 use urf::store::StoreError;
 use urf::types::fwd_history::{DestinationHistory, Outcome, PartnerStats};
-use urf::types::message::testing::{entry, name, selected};
+use urf::types::message::testing::{self, entry, name, selected};
 use urf::types::message::{self, Selection};
 use urf::types::station;
 
@@ -109,13 +109,7 @@ fn number() -> impl Strategy<Value = message::Number> {
 }
 
 fn area() -> impl Strategy<Value = message::Area> {
-    ("[A-Z0-9]{1,8}", any::<bool>()).prop_map(|(name, sent)| {
-        if sent {
-            message::Area::Sent(name.as_str().into())
-        } else {
-            message::Area::To(name.as_str().into())
-        }
-    })
+    "(/[A-Z0-9]{1,8}){1,3}".prop_map(|name| name.parse().unwrap())
 }
 
 fn span() -> impl Strategy<Value = message::Span> {
@@ -242,10 +236,10 @@ proptest! {
 
 #[test]
 fn the_messages_of_a_listing_are_named_by_the_area_and_numbers_they_are_listed_under() {
-    let listed = ["VK2DOT/3", "KZ2X.SENT/2", "VK2DOT/5"].map(|name| entry(name, lunch()));
+    let listed = ["VK2DOT/3", "KZ2X/SENT/2", "VK2DOT/5"].map(|name| entry(name, lunch()));
     assert_eq!(
         read_selection(selection(&Selection::Listed(listed.to_vec()))),
-        Ok(selected("VK2DOT/3,5 KZ2X.SENT/2"))
+        Ok(selected("VK2DOT/3,5 KZ2X/SENT/2"))
     );
 }
 
@@ -298,15 +292,44 @@ fn a_number_that_is_nought_and_a_range_that_runs_backwards_are_refused() {
 
 #[test]
 fn a_sequence_reads_back_as_it_was_and_one_without_a_name_is_refused() {
-    for area in ["WX", "N7LEM.SENT"] {
-        let sent = Sequence { area: area.into(), name: "todo".parse().unwrap(), members: 2 };
+    for area in ["/WX", "/N7LEM/SENT"] {
+        let sent = Sequence { area: testing::area(area), name: "todo".parse().unwrap(), members: 2 };
         assert_eq!(read_sequence(&over_the_wire(&sequence(&sent))), Ok(sent));
     }
-    let sent = Sequence { area: "WX".into(), name: "todo".parse().unwrap(), members: 2 };
+    let sent = Sequence { area: testing::area("/WX"), name: "todo".parse().unwrap(), members: 2 };
     let unnamed = v1::Sequence { name: String::new(), ..sequence(&sent) };
     assert_eq!(
         read_sequence(&unnamed).unwrap_err().to_string(),
         "sequences.name: a sequence's name is a letter followed by letters and digits, not \"\""
+    );
+}
+
+#[test]
+fn an_area_that_is_no_path_is_refused_wherever_it_comes() {
+    let place = v1::Place { area: "/WX/".into(), number: 1 };
+    assert_eq!(
+        read_place(&place).unwrap_err().to_string(),
+        "place.area: \"/WX/\" is not the name of an area"
+    );
+
+    let selecting = |which| read_selection(v1::Selection { selection: Some(which) });
+    let areas = vec![v1::NumbersInArea { area: "/".into(), spans: Vec::new() }];
+    let numbered = v1::selection::Selection::Numbered(v1::Numbered { areas });
+    assert_eq!(
+        selecting(numbered).unwrap_err().to_string(),
+        "numbered.area: \"/\" is not the name of an area"
+    );
+    let area = v1::selection::Selection::Area("/N7LEM//SENT".into());
+    assert_eq!(
+        selecting(area).unwrap_err().to_string(),
+        "area: \"/N7LEM//SENT\" is not the name of an area"
+    );
+
+    let kept = Sequence { area: testing::area("/WX"), name: "todo".parse().unwrap(), members: 2 };
+    let nowhere = v1::Sequence { area: String::new(), ..sequence(&kept) };
+    assert_eq!(
+        read_sequence(&nowhere).unwrap_err().to_string(),
+        "sequences.area: \"\" is not the name of an area"
     );
 }
 
@@ -353,7 +376,7 @@ fn a_scope_reads_back_as_it_was() {
 
 #[test]
 fn a_reference_to_a_message_reads_back_as_it_was_and_one_left_out_is_refused() {
-    for sent in [Reference::Id(message::Id(7)), Reference::Name(name("KZ2X.SENT/7"))] {
+    for sent in [Reference::Id(message::Id(7)), Reference::Name(name("KZ2X/SENT/7"))] {
         assert_eq!(read_reference(Some(over_the_wire(&reference(&sent)))), Ok(sent));
     }
     assert_eq!(read_reference(None).unwrap_err().to_string(), "message: is absent");
@@ -381,7 +404,7 @@ fn each_refusal_reaches_the_client_as_the_error_it_was() {
     let three = message::Id(3);
     for (refused, code) in [
         (StoreError::NotFound(three), Code::NotFound),
-        (StoreError::NoneAt(name("KZ2X.SENT/7")), Code::NotFound),
+        (StoreError::NoneAt(name("KZ2X/SENT/7")), Code::NotFound),
         (StoreError::NotYours(three), Code::PermissionDenied),
         (StoreError::WrongState(three), Code::FailedPrecondition),
         (StoreError::NoAttachment { id: three, index: 2 }, Code::NotFound),

@@ -55,12 +55,12 @@ fn ui_of(messages: &messagesd_client::message::Handle, call: &str) -> TextUi {
 #[tokio::test]
 async fn area_says_which_area_is_current_and_goes_to_another() {
     let mut ui = ui_of(&station_with_mail(), "N7LEM");
-    assert_eq!(say(&mut ui, "AREA").await, said("Area N7LEM: 2 messages, 2 new.\n"));
-    assert_eq!(say(&mut ui, "ar wx").await, said("Area WX: 2 messages, 2 new.\n"));
+    assert_eq!(say(&mut ui, "AREA").await, said("Area /N7LEM: 2 messages, 2 new.\n"));
+    assert_eq!(say(&mut ui, "ar wx").await, said("Area /WX: 2 messages, 2 new.\n"));
     say(&mut ui, "R 1").await;
-    assert_eq!(say(&mut ui, "AREA").await, said("Area WX: 2 messages, 1 new.\n"));
-    assert_eq!(say(&mut ui, "AREA DX").await, said("Area DX: 1 message, 1 new.\n"));
-    assert_eq!(say(&mut ui, "AREA n7lem").await, said("Area N7LEM: 2 messages, 2 new.\n"));
+    assert_eq!(say(&mut ui, "AREA").await, said("Area /WX: 2 messages, 1 new.\n"));
+    assert_eq!(say(&mut ui, "AREA DX").await, said("Area /DX: 1 message, 1 new.\n"));
+    assert_eq!(say(&mut ui, "AREA n7lem").await, said("Area /N7LEM: 2 messages, 2 new.\n"));
     assert_eq!(say(&mut ui, "AREA WX DX").await, said("*** Usage: AR[EA] [name]\n"));
 }
 
@@ -68,16 +68,16 @@ async fn area_says_which_area_is_current_and_goes_to_another() {
 async fn an_area_with_nothing_the_user_may_read_is_no_area() {
     let mut ui = ui_of(&station_with_mail(), "N7LEM");
     say(&mut ui, "AREA DX").await;
-    assert_eq!(say(&mut ui, "AREA k1abc").await, said("No area K1ABC.\n"));
-    assert_eq!(say(&mut ui, "AREA NOWHERE").await, said("No area NOWHERE.\n"));
-    assert_eq!(say(&mut ui, "AREA").await, said("Area DX: 1 message, 1 new.\n"));
+    assert_eq!(say(&mut ui, "AREA k1abc").await, said("No area /K1ABC.\n"));
+    assert_eq!(say(&mut ui, "AREA NOWHERE").await, said("No area /NOWHERE.\n"));
+    assert_eq!(say(&mut ui, "AREA").await, said("Area /DX: 1 message, 1 new.\n"));
 }
 
 #[tokio::test]
 async fn ones_own_area_may_be_empty() {
     let mut ui = make_text_ui();
-    assert_eq!(say(&mut ui, "AREA").await, said("Area N7LEM: 0 messages, 0 new.\n"));
-    assert_eq!(say(&mut ui, "AREA N7LEM").await, said("Area N7LEM: 0 messages, 0 new.\n"));
+    assert_eq!(say(&mut ui, "AREA").await, said("Area /N7LEM: 0 messages, 0 new.\n"));
+    assert_eq!(say(&mut ui, "AREA N7LEM").await, said("Area /N7LEM: 0 messages, 0 new.\n"));
     assert_eq!(say(&mut ui, "L").await, said("No messages.\n"));
 }
 
@@ -87,10 +87,10 @@ async fn an_area_counts_the_messages_it_has_and_not_its_highest_number() {
     let mut ui = ui_of(&messages, "N7LEM");
     assert_eq!(
         say(&mut ui, "K 1-2").await,
-        said("Message N7LEM/1 killed.\nMessage N7LEM/2 killed.\n")
+        said("Message /N7LEM/1 killed.\nMessage /N7LEM/2 killed.\n")
     );
     arrives(&messages, Personal, "W1AW", "N7LEM", "Again");
-    assert_eq!(say(&mut ui, "AREA").await, said("Area N7LEM: 1 message, 1 new.\n"));
+    assert_eq!(say(&mut ui, "AREA").await, said("Area /N7LEM: 1 message, 1 new.\n"));
     assert_eq!(say(&mut ui, "L").await, listing(&["    3 P   N    W1AW       N7LEM      Again\n"]));
 }
 
@@ -133,9 +133,9 @@ async fn a_list_of_a_selection_or_a_kind_is_of_every_area() {
 #[tokio::test]
 async fn a_bare_number_is_a_message_of_the_current_area() {
     let mut ui = ui_of(&station_with_mail(), "N7LEM");
-    let hello = "Message N7LEM/1 P N\nFrom: W1AW\nTo: N7LEM\nSubject: Hello\n\ntext\n";
-    let rain = "Message WX/1 B N\nFrom: W1AW\nTo: WX\nSubject: Rain\n\ntext\n";
-    let snow = "Message WX/2 B N\nFrom: KZ2X\nTo: WX\nSubject: Snow\n\ntext\n";
+    let hello = "Message /N7LEM/1 P N\nFrom: W1AW\nTo: N7LEM\nSubject: Hello\n\ntext\n";
+    let rain = "Message /WX/1 B N\nFrom: W1AW\nTo: WX\nSubject: Rain\n\ntext\n";
+    let snow = "Message /WX/2 B N\nFrom: KZ2X\nTo: WX\nSubject: Snow\n\ntext\n";
     assert_eq!(say(&mut ui, "R 1").await, said(hello));
     assert_eq!(say(&mut ui, "R wx/1").await, said(rain));
     say(&mut ui, "AREA WX").await;
@@ -152,9 +152,9 @@ async fn a_bare_number_is_a_message_of_the_current_area() {
 #[tokio::test]
 async fn a_sender_may_name_the_message_in_the_area_of_whom_it_is_to() {
     let mut ui = ui_of(&station_with_mail(), "N7LEM");
-    compose(&mut ui, "SENT/1", "KZ2X", "Yes", "At noon").await;
-    assert_eq!(say(&mut ui, "AREA KZ2X").await, said("Area KZ2X: 1 message, 0 new.\n"));
-    assert_eq!(say(&mut ui, "K KZ2X/1").await, said("Message KZ2X/1 killed.\n"));
+    compose(&mut ui, "/N7LEM/SENT/1", "KZ2X", "Yes", "At noon").await;
+    assert_eq!(say(&mut ui, "AREA KZ2X").await, said("Area /KZ2X: 1 message, 0 new.\n"));
+    assert_eq!(say(&mut ui, "K KZ2X/1").await, said("Message /KZ2X/1 killed.\n"));
     assert_eq!(say(&mut ui, "K WX/1").await, said("Not authorized to kill this message.\n"));
 }
 
@@ -162,25 +162,25 @@ async fn a_sender_may_name_the_message_in_the_area_of_whom_it_is_to() {
 async fn mail_to_the_internet_is_in_its_senders_sent_area() {
     let messages = station_with_mail();
     let mut ui = ui_of(&messages, "N7LEM");
-    assert_eq!(say(&mut ui, "AREA SENT").await, said("Area SENT: 0 messages, 0 new.\n"));
-    compose(&mut ui, "SENT/1", "SMTP:a@b.example", "Hi", "body").await;
-    assert_eq!(say(&mut ui, "AREA sent").await, said("Area SENT: 1 message, 0 new.\n"));
+    assert_eq!(say(&mut ui, "AREA SENT").await, said("Area /N7LEM/SENT: 0 messages, 0 new.\n"));
+    compose(&mut ui, "/N7LEM/SENT/1", "SMTP:a@b.example", "Hi", "body").await;
+    assert_eq!(say(&mut ui, "AREA sent").await, said("Area /N7LEM/SENT: 1 message, 0 new.\n"));
     assert_eq!(say(&mut ui, "LR").await, listing(&["    1 P   N    N7LEM      a@b.exampl Hi\n"]));
     let mut other = ui_of(&messages, "VK2DOT");
     assert_eq!(
-        say_as(&mut other, "VK2DOT", "AREA N7LEM.SENT").await,
-        said("No area N7LEM.SENT.\n")
+        say_as(&mut other, "VK2DOT", "AREA \"N7LEM/SENT\"").await,
+        said("No area /N7LEM/SENT.\n")
     );
     let mut sysop = ui_of(&messages, "KZ2X");
     assert_eq!(
-        say_as_sysop(&mut sysop, "KZ2X", "AREA N7LEM.SENT").await,
-        said("Area N7LEM.SENT: 1 message, 1 new.\n")
+        say_as_sysop(&mut sysop, "KZ2X", "AREA \"N7LEM/SENT\"").await,
+        said("Area /N7LEM/SENT: 1 message, 1 new.\n")
     );
     assert_eq!(
         say_as_sysop(&mut sysop, "KZ2X", "K 1").await,
-        said("Message N7LEM.SENT/1 killed.\n")
+        said("Message /N7LEM/SENT/1 killed.\n")
     );
-    assert_eq!(say(&mut ui, "R SENT/1").await, said("Message SENT/1 has been killed.\n"));
+    assert_eq!(say(&mut ui, "R SENT/1").await, said("Message /N7LEM/SENT/1 has been killed.\n"));
 }
 
 const YES: &str = "    1 P   N    N7LEM      K1ABC      Yes\n";
@@ -190,17 +190,17 @@ const HI: &str = "    4 P   N    N7LEM      a@b.exampl Hi\n";
 
 async fn n7lem_who_has_sent_four(messages: &messagesd_client::message::Handle) -> TextUi {
     let mut ui = ui_of(messages, "N7LEM");
-    compose(&mut ui, "SENT/1", "K1ABC", "Yes", "At noon").await;
-    compose(&mut ui, "SENT/2", "/bulletin WX", "Fog", "Thick").await;
-    compose(&mut ui, "SENT/3", "N7LEM", "Note", "Buy solder").await;
-    compose(&mut ui, "SENT/4", "SMTP:a@b.example", "Hi", "body").await;
+    compose(&mut ui, "/N7LEM/SENT/1", "K1ABC", "Yes", "At noon").await;
+    compose(&mut ui, "/N7LEM/SENT/2", "/bulletin WX", "Fog", "Thick").await;
+    compose(&mut ui, "/N7LEM/SENT/3", "N7LEM", "Note", "Buy solder").await;
+    compose(&mut ui, "/N7LEM/SENT/4", "SMTP:a@b.example", "Hi", "body").await;
     ui
 }
 
 #[tokio::test]
 async fn the_sent_area_has_everything_its_user_sent_and_says_whom_each_message_is_to() {
     let mut ui = n7lem_who_has_sent_four(&station_with_mail()).await;
-    assert_eq!(say(&mut ui, "AREA SENT").await, said("Area SENT: 4 messages, 0 new.\n"));
+    assert_eq!(say(&mut ui, "AREA SENT").await, said("Area /N7LEM/SENT: 4 messages, 0 new.\n"));
     for (line, shown) in [
         ("L", said("No messages.\n")),
         ("LR", listing(&[HI, NOTE, FOG, YES])),
@@ -235,30 +235,30 @@ async fn a_list_of_several_areas_shows_each_message_once_in_its_addressees_area(
 async fn either_name_of_a_message_reads_and_kills_it_and_is_the_name_in_the_answer() {
     let mut ui = n7lem_who_has_sent_four(&station_with_mail()).await;
     let rest = "P N\nFrom: N7LEM\nTo: K1ABC\nSubject: Yes\n\nAt noon\n";
-    assert_eq!(say(&mut ui, "R SENT/1").await, said(&format!("Message SENT/1 {rest}")));
-    assert_eq!(say(&mut ui, "R K1ABC/2").await, said(&format!("Message K1ABC/2 {rest}")));
-    assert_eq!(say(&mut ui, "K SENT/1").await, said("Message SENT/1 killed.\n"));
-    assert_eq!(say(&mut ui, "R K1ABC/2").await, said("Message K1ABC/2 has been killed.\n"));
-    assert_eq!(say(&mut ui, "UNK K1ABC/2").await, said("Message K1ABC/2 restored.\n"));
-    assert_eq!(say(&mut ui, "K K1ABC/2").await, said("Message K1ABC/2 killed.\n"));
-    assert_eq!(say(&mut ui, "R SENT/1").await, said("Message SENT/1 has been killed.\n"));
-    assert_eq!(say(&mut ui, "DELIV SENT/2").await, said("Message SENT/2 is not traffic.\n"));
+    assert_eq!(say(&mut ui, "R SENT/1").await, said(&format!("Message /N7LEM/SENT/1 {rest}")));
+    assert_eq!(say(&mut ui, "R K1ABC/2").await, said(&format!("Message /K1ABC/2 {rest}")));
+    assert_eq!(say(&mut ui, "K SENT/1").await, said("Message /N7LEM/SENT/1 killed.\n"));
+    assert_eq!(say(&mut ui, "R K1ABC/2").await, said("Message /K1ABC/2 has been killed.\n"));
+    assert_eq!(say(&mut ui, "UNK K1ABC/2").await, said("Message /K1ABC/2 restored.\n"));
+    assert_eq!(say(&mut ui, "K K1ABC/2").await, said("Message /K1ABC/2 killed.\n"));
+    assert_eq!(say(&mut ui, "R SENT/1").await, said("Message /N7LEM/SENT/1 has been killed.\n"));
+    assert_eq!(say(&mut ui, "DELIV SENT/2").await, said("Message /N7LEM/SENT/2 is not traffic.\n"));
 }
 
 #[tokio::test]
 async fn a_note_to_oneself_is_new_in_ones_own_area_and_read_in_each_area_apart() {
     let mut ui = n7lem_who_has_sent_four(&station_with_mail()).await;
-    assert_eq!(say(&mut ui, "AREA").await, said("Area N7LEM: 3 messages, 3 new.\n"));
+    assert_eq!(say(&mut ui, "AREA").await, said("Area /N7LEM: 3 messages, 3 new.\n"));
     say(&mut ui, "R SENT/3").await;
-    assert_eq!(say(&mut ui, "AREA").await, said("Area N7LEM: 3 messages, 3 new.\n"));
+    assert_eq!(say(&mut ui, "AREA").await, said("Area /N7LEM: 3 messages, 3 new.\n"));
     say(&mut ui, "AREA SENT").await;
     assert_eq!(say(&mut ui, "MARK SEEN 3 /DELETE").await, said("1 taken from seen.\n"));
-    assert_eq!(say(&mut ui, "AREA").await, said("Area SENT: 4 messages, 1 new.\n"));
+    assert_eq!(say(&mut ui, "AREA").await, said("Area /N7LEM/SENT: 4 messages, 1 new.\n"));
     say(&mut ui, "R N7LEM/3").await;
-    assert_eq!(say(&mut ui, "AREA").await, said("Area SENT: 4 messages, 1 new.\n"));
+    assert_eq!(say(&mut ui, "AREA").await, said("Area /N7LEM/SENT: 4 messages, 1 new.\n"));
     let read_by_its_addressee = "    3 P   Y    N7LEM      N7LEM      Note\n";
     assert_eq!(say(&mut ui, "L").await, listing(&[read_by_its_addressee]));
-    assert_eq!(say(&mut ui, "AREA N7LEM").await, said("Area N7LEM: 3 messages, 2 new.\n"));
+    assert_eq!(say(&mut ui, "AREA N7LEM").await, said("Area /N7LEM: 3 messages, 2 new.\n"));
 }
 
 #[tokio::test]
@@ -266,10 +266,10 @@ async fn what_a_list_showed_is_read_in_the_area_it_was_listed_in() {
     let mut ui = n7lem_who_has_sent_four(&station_with_mail()).await;
     say(&mut ui, "MARK SEEN SENT/1-4 /DELETE").await;
     say(&mut ui, "R [list [mine]]").await;
-    assert_eq!(say(&mut ui, "AREA").await, said("Area N7LEM: 3 messages, 0 new.\n"));
-    assert_eq!(say(&mut ui, "AREA SENT").await, said("Area SENT: 4 messages, 4 new.\n"));
+    assert_eq!(say(&mut ui, "AREA").await, said("Area /N7LEM: 3 messages, 0 new.\n"));
+    assert_eq!(say(&mut ui, "AREA SENT").await, said("Area /N7LEM/SENT: 4 messages, 4 new.\n"));
     say(&mut ui, "R [list 3]").await;
-    assert_eq!(say(&mut ui, "AREA").await, said("Area SENT: 4 messages, 3 new.\n"));
+    assert_eq!(say(&mut ui, "AREA").await, said("Area /N7LEM/SENT: 4 messages, 3 new.\n"));
 }
 
 #[tokio::test]
@@ -279,10 +279,10 @@ async fn a_mark_in_the_sent_area_is_listed_as_sent() {
     assert_eq!(
         say(&mut ui, "MARK").await,
         said(concat!(
-            "K1ABC      seen           1\n",
-            "SENT       seen           4\n",
-            "SENT       todo           2\n",
-            "WX         seen           1\n",
+            "/K1ABC       seen           1\n",
+            "/N7LEM/SENT  seen           4\n",
+            "/N7LEM/SENT  todo           2\n",
+            "/WX          seen           1\n",
         ))
     );
     say(&mut ui, "AREA SENT").await;
@@ -295,18 +295,18 @@ async fn nobody_else_finds_a_message_in_a_users_sent_area() {
     n7lem_who_has_sent_four(&messages).await;
     let mut other = ui_of(&messages, "K1ABC");
     for (line, answer) in [
-        ("AREA N7LEM.SENT", "No area N7LEM.SENT.\n"),
-        ("R N7LEM.SENT/1", "Message not found.\n"),
-        ("K N7LEM.SENT/1", "Message not found.\n"),
-        ("SR N7LEM.SENT/1", "No such message.\n"),
-        ("DD N7LEM.SENT/1_Yes.txt", "No such message.\n"),
-        ("L N7LEM.SENT/1-9", "No messages.\n"),
-        ("MARK TODO N7LEM.SENT/1-9", "0 added to todo.\n"),
+        ("AREA \"N7LEM/SENT\"", "No area /N7LEM/SENT.\n"),
+        ("R N7LEM/SENT/1", "Message not found.\n"),
+        ("K N7LEM/SENT/1", "Message not found.\n"),
+        ("SR N7LEM/SENT/1", "No such message.\n"),
+        ("DD N7LEM/SENT/1_Yes.txt", "No such message.\n"),
+        ("L N7LEM/SENT/1-9", "No messages.\n"),
+        ("MARK TODO N7LEM/SENT/1-9", "0 added to todo.\n"),
     ] {
         assert_eq!(say_as(&mut other, "K1ABC", line).await, said(answer), "{line}");
     }
     let mut sysop = ui_of(&messages, "KZ2X");
-    assert_eq!(say_as_sysop(&mut sysop, "KZ2X", "L N7LEM.SENT/1").await, listing(&[YES]));
+    assert_eq!(say_as_sysop(&mut sysop, "KZ2X", "L N7LEM/SENT/1").await, listing(&[YES]));
 }
 
 #[tokio::test]
@@ -338,6 +338,6 @@ async fn a_download_is_named_by_its_file_in_the_current_area() {
     say(&mut ui, "AREA WX").await;
     assert_eq!(say(&mut ui, "DD 2").await, sending(3, "2_Snow.txt"));
     assert_eq!(say(&mut ui, "DD 3").await, said("No such message.\n"));
-    compose(&mut ui, "SENT/1", "K1ABC", "Yes", "At noon").await;
+    compose(&mut ui, "/N7LEM/SENT/1", "K1ABC", "Yes", "At noon").await;
     assert_eq!(say(&mut ui, "DD SENT/1_Yes.txt").await, sending(7, "1_Yes.txt"));
 }

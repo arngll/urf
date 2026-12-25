@@ -87,10 +87,10 @@ struct Shown {
 }
 
 fn shown(stored: &[Stored], which: &Selection, requester: &Requester, killed: bool) -> Vec<Shown> {
-    let open = |place: &&message::Name| match &place.area {
-        message::Area::To(_) => true,
-        message::Area::Sent(sender) => match requester {
-            Requester::User(operator) => sender.is(operator.as_str()),
+    let open = |place: &&message::Name| match place.area.owner() {
+        None => true,
+        Some(owner) => match requester {
+            Requester::User(operator) => owner == operator.as_str(),
             Requester::Sysop(_) | Requester::Station => true,
             Requester::Anonymous => false,
         },
@@ -123,9 +123,11 @@ fn number() -> impl Strategy<Value = message::Number> {
 }
 
 fn area(calls: &'static [&'static str]) -> impl Strategy<Value = message::Area> {
-    (prop::sample::select(calls), any::<bool>()).prop_map(|(call, sent)| {
-        if sent { message::Area::Sent(call.into()) } else { message::Area::To(call.into()) }
-    })
+    let sent_or_not = prop::sample::select(vec!["", "/SENT"]);
+    (prop::sample::select(calls), sent_or_not)
+        .prop_filter_map("no area has that name", |(call, under)| {
+            format!("/{call}{under}").parse().ok()
+        })
 }
 
 fn numbered(calls: &'static [&'static str]) -> impl Strategy<Value = Vec<message::Numbered>> {
@@ -158,9 +160,9 @@ enum Marked {
 
 impl From<&message::Area> for Marked {
     fn from(area: &message::Area) -> Self {
-        match area {
-            message::Area::To(_) => Self::ToAddressee,
-            message::Area::Sent(_) => Self::Sent,
+        match area.owner() {
+            None => Self::ToAddressee,
+            Some(_) => Self::Sent,
         }
     }
 }
@@ -542,7 +544,8 @@ fn reversing_twice_and_negating_twice_change_nothing_but_order() {
         .unwrap();
 }
 
-const ODD_CALLS: &[&str] = &["N7LEM", "W1AW", "WX", "A@B", "SMTP:X@Y", "SMTP:nobody", "", "@B"];
+const ODD_CALLS: &[&str] =
+    &["N7LEM", "W1AW", "WX", "A@B", "SMTP:X@Y", "SMTP:nobody", "", "@B", "W1AW/4"];
 const ODD_BBSS: &[&str] = &["GB7XYZ", "X@Y", "W1AW"];
 const OPERATORS: &[&str] = &["N7LEM", "W1AW", "VK2DOT"];
 

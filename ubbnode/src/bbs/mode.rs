@@ -226,7 +226,7 @@ mod tests {
                 "N7LEM BBS> ",
                 "Subject:\n",
                 "Enter message body. /EX to send, /ABORT to cancel.\n",
-                "Message SENT/1 saved.\n",
+                "Message /N7LEM/SENT/1 saved.\n",
                 "N7LEM BBS> "
             ]
         );
@@ -246,7 +246,7 @@ mod tests {
                 "N7LEM BBS> ",
                 "Subject:\n",
                 "Enter message body. /EX to send, /ABORT to cancel.\n",
-                "Message SENT/1 saved.\n",
+                "Message /N7LEM/SENT/1 saved.\n",
                 "N7LEM BBS> "
             ],
             "one prompt for SEND and one for the line after the message, and none between"
@@ -287,7 +287,7 @@ mod tests {
                 "Subject cannot be empty\n",
                 "Subject:\n",
                 "Enter message body. /EX to send, /ABORT to cancel.\n",
-                "Message SENT/1 saved.\n",
+                "Message /N7LEM/SENT/1 saved.\n",
                 "N7LEM BBS> "
             ]
         );

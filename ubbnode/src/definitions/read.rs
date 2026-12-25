@@ -840,9 +840,9 @@ command "status" help="By status" returns="msglist" { args { param "s" type="wor
     }
 
     #[test]
-    fn a_slash_before_a_digit_is_part_of_the_word() {
+    fn a_slash_of_a_messages_name_is_part_of_the_word() {
         let t = commands();
-        for typed in ["WX/3", "WX/1-5", "N7LEM.SENT/3,7"] {
+        for typed in ["WX/3", "WX/1-5", "/WX/3", "N7LEM/SENT/3,7", "/N7LEM/SENT/3"] {
             let got = rd(&format!("list {typed}/from=k1abc"), &t).unwrap();
             assert_eq!(got.params, vec![Arg::Value(Value::Numbers(typed.parse().unwrap()))]);
             assert_eq!(got.quals["FROM"], Arg::Value(Value::Station(call("K1ABC"))));
@@ -850,7 +850,7 @@ command "status" help="By status" returns="msglist" { args { param "s" type="wor
         assert_eq!(
             rd("list /3", &t).unwrap_err().to_string(),
             "*** LIST: cannot read \"/3\"",
-            "a word does not begin with a slash"
+            "no area has an empty name"
         );
         assert_eq!(
             rd("list WX/", &t).unwrap_err().to_string(),

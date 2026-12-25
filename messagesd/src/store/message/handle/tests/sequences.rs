@@ -48,7 +48,7 @@ fn members(store: &Handle, name: Name, scope: &Scope) -> Vec<u32> {
 }
 
 fn sequence(area: &str, name: Name, members: usize) -> Sequence {
-    Sequence { area: area.into(), name, members }
+    Sequence { area: urf::types::message::testing::area(area), name, members }
 }
 
 fn rows(store: &Handle) -> Vec<(String, String, String, u32)> {
@@ -106,10 +106,10 @@ fn a_member_is_kept_under_the_area_of_its_message() {
     assert_eq!(
         rows(&store),
         [
-            row("N7LEM", "WX", "seen", 1),
-            row("N7LEM", "ALL", "seen", 2),
-            row("N7LEM", "N7LEM", "seen", 3),
-            row("N7LEM", "WX", "seen", 5),
+            row("N7LEM", "/WX", "seen", 1),
+            row("N7LEM", "/ALL", "seen", 2),
+            row("N7LEM", "/N7LEM", "seen", 3),
+            row("N7LEM", "/WX", "seen", 5),
         ]
     );
 }
@@ -195,7 +195,7 @@ fn a_message_removed_for_good_leaves_every_sequence() {
     let (purged, _) = store.run_housekeeping(SignedDuration::from_hours(24), NOW).unwrap();
 
     assert_eq!(purged, [message::Id(1)]);
-    assert_eq!(rows(&store), [row("N7LEM", "WX", "seen", 5)]);
+    assert_eq!(rows(&store), [row("N7LEM", "/WX", "seen", 5)]);
 }
 
 #[test]
@@ -217,7 +217,7 @@ fn the_sequences_are_listed_by_area_and_then_by_name_with_their_members() {
 }
 
 fn sent(call: &str) -> Selection {
-    Selection::Area(message::Area::Sent(call.into()))
+    Selection::Area(message::Area::sent_by(&who(call)))
 }
 
 fn new_in(store: &Handle, area: Selection, scope: &Scope) -> Vec<u32> {
@@ -228,12 +228,12 @@ fn new_in(store: &Handle, area: Selection, scope: &Scope) -> Vec<u32> {
 fn a_mark_is_made_in_the_area_the_message_is_named_in_and_in_no_other() {
     let store = test_store();
     let n7lem = reader("N7LEM");
-    let own = || Selection::Area("N7LEM".into());
+    let own = || Selection::Area(message::Area::of_user(&who("N7LEM")));
     let note = new_message(Personal, "N7LEM", "N7LEM", "Note", NOW);
     store.create_message(note, "text").unwrap();
 
     assert_eq!(mark(&store, &Name::seen(), &selected("SENT/1"), Add, &n7lem), 1);
-    assert_eq!(rows(&store), [row("N7LEM", "N7LEM.SENT", "seen", 1)]);
+    assert_eq!(rows(&store), [row("N7LEM", "/N7LEM/SENT", "seen", 1)]);
     assert_eq!(new_in(&store, sent("N7LEM"), &n7lem), [] as [u32; 0]);
     assert_eq!(new_in(&store, own(), &n7lem), [1]);
     assert_eq!(new(&store, &n7lem), [1], "it is listed in N7LEM's own area");
@@ -241,7 +241,7 @@ fn a_mark_is_made_in_the_area_the_message_is_named_in_and_in_no_other() {
     assert_eq!(mark(&store, &Name::seen(), &selected("N7LEM/1"), Add, &n7lem), 1);
     assert_eq!(new_in(&store, own(), &n7lem), [] as [u32; 0]);
     assert_eq!(mark(&store, &Name::seen(), &selected("SENT/1"), Delete, &n7lem), 1);
-    assert_eq!(rows(&store), [row("N7LEM", "N7LEM", "seen", 1)]);
+    assert_eq!(rows(&store), [row("N7LEM", "/N7LEM", "seen", 1)]);
     assert_eq!(new_in(&store, sent("N7LEM"), &n7lem), [1]);
 }
 
@@ -267,7 +267,7 @@ fn a_number_an_area_does_not_have_marks_nothing() {
 #[test]
 fn a_user_marks_nothing_in_the_sent_area_of_another() {
     let store = mailbox();
-    let theirs = selected("W1AW.SENT/1-9");
+    let theirs = selected("W1AW/SENT/1-9");
     assert_eq!(mark(&store, &todo(), &theirs, Add, &reader("N7LEM")), 0);
     assert_eq!(mark(&store, &todo(), &theirs, Add, &sysop("N7LEM")), 5);
 }

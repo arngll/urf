@@ -250,7 +250,7 @@ async fn send_settles_the_header_and_leaves_the_message_to_collect() {
     assert_eq!(composition.subject, None, "SEND knows no subject; it is asked for");
 
     let sent = ui.store_message(&composition, "Hello there", "Line 1\nLine 2").await;
-    assert_eq!(sent, said("Message SENT/1 saved.\n"));
+    assert_eq!(sent, said("Message /N7LEM/SENT/1 saved.\n"));
 }
 
 #[tokio::test]
@@ -366,49 +366,49 @@ async fn read_and_kill_by_selection() {
         say(&mut ui, "R x").await,
         said("*** READ: which takes a message list, not \"x\"\n")
     );
-    compose(&mut ui, "SENT/1", "N7LEM", "Test subject", "Test body").await;
+    compose(&mut ui, "/N7LEM/SENT/1", "N7LEM", "Test subject", "Test body").await;
     let read = say(&mut ui, "R 1").await;
     let [Response::Output(text)] = &read[..] else { panic!("{read:?}") };
     assert!(text.contains("Test subject") && text.contains("Test body"), "{text}");
-    assert_eq!(say(&mut ui, "K 1").await, said("Message N7LEM/1 killed.\n"));
+    assert_eq!(say(&mut ui, "K 1").await, said("Message /N7LEM/1 killed.\n"));
     assert_eq!(say(&mut ui, "k").await, said("*** Usage: K[ILL] which...\n"));
-    compose(&mut ui, "SENT/2", "N7LEM", "Second", "body").await;
-    compose(&mut ui, "SENT/3", "N7LEM", "Third", "body").await;
+    compose(&mut ui, "/N7LEM/SENT/2", "N7LEM", "Second", "body").await;
+    compose(&mut ui, "/N7LEM/SENT/3", "N7LEM", "Third", "body").await;
     let both = say(&mut ui, "r [list [mine]]").await;
     let [Response::Output(text)] = &both[..] else { panic!("{both:?}") };
     assert!(text.contains("Second") && text.contains("Third"), "{text}");
     let killed = say(&mut ui, "k [mine]").await;
     let [Response::Output(text)] = &killed[..] else { panic!("{killed:?}") };
-    assert_eq!(text, "Message N7LEM/2 killed.\nMessage N7LEM/3 killed.\n");
+    assert_eq!(text, "Message /N7LEM/2 killed.\nMessage /N7LEM/3 killed.\n");
     assert_eq!(say(&mut ui, "k [mine]").await, said("No messages.\n"));
 }
 
 #[tokio::test]
 async fn read_kill_unkill_and_delivered_take_numbers_apart_as_linbpq_does() {
     let mut ui = make_text_ui();
-    compose(&mut ui, "SENT/1", "VK2DOT", "One", "a").await;
-    compose(&mut ui, "SENT/2", "VK2DOT", "Two", "b").await;
-    compose(&mut ui, "SENT/3", "VK2DOT", "Three", "c").await;
+    compose(&mut ui, "/N7LEM/SENT/1", "VK2DOT", "One", "a").await;
+    compose(&mut ui, "/N7LEM/SENT/2", "VK2DOT", "Two", "b").await;
+    compose(&mut ui, "/N7LEM/SENT/3", "VK2DOT", "Three", "c").await;
     let read = say(&mut ui, "R VK2DOT/2").await;
     let [Response::Output(two)] = &read[..] else { panic!("{read:?}") };
     assert_eq!(
         say(&mut ui, "K VK2DOT/1 VK2DOT/3").await,
-        said("Message VK2DOT/1 killed.\nMessage VK2DOT/3 killed.\n")
+        said("Message /VK2DOT/1 killed.\nMessage /VK2DOT/3 killed.\n")
     );
     assert_eq!(
         say(&mut ui, "R VK2DOT/1 VK2DOT/2 VK2DOT/3").await,
         said(&format!(
-            "Message VK2DOT/1 has been killed.\n{two}Message VK2DOT/3 has been killed.\n"
+            "Message /VK2DOT/1 has been killed.\n{two}Message /VK2DOT/3 has been killed.\n"
         ))
     );
     assert_eq!(
         say(&mut ui, "UNK VK2DOT/1 VK2DOT/3").await,
-        said("Message VK2DOT/1 restored.\nMessage VK2DOT/3 restored.\n")
+        said("Message /VK2DOT/1 restored.\nMessage /VK2DOT/3 restored.\n")
     );
     assert_eq!(
         say(&mut ui, "DELIV VK2DOT/1 VK2DOT/2-3").await,
         said(
-            "Message VK2DOT/1 is not traffic.\nMessage VK2DOT/2 is not traffic.\nMessage VK2DOT/3 is not traffic.\n"
+            "Message /VK2DOT/1 is not traffic.\nMessage /VK2DOT/2 is not traffic.\nMessage /VK2DOT/3 is not traffic.\n"
         )
     );
 }
@@ -416,8 +416,8 @@ async fn read_kill_unkill_and_delivered_take_numbers_apart_as_linbpq_does() {
 #[tokio::test]
 async fn a_listing_lines_its_columns_up_under_the_header() {
     let mut ui = make_text_ui();
-    compose(&mut ui, "SENT/1", "VK2DOT", "Test", "body").await;
-    compose(&mut ui, "SENT/2", "KZ2X", "Another", "body").await;
+    compose(&mut ui, "/N7LEM/SENT/1", "VK2DOT", "Test", "body").await;
+    compose(&mut ui, "/N7LEM/SENT/2", "KZ2X", "Another", "body").await;
     assert_eq!(
         say(&mut ui, "L [all]").await,
         said(concat!(
@@ -438,7 +438,7 @@ async fn date_is_today_or_so_many_days_from_it_and_a_selection_takes_it() {
     assert_eq!(say(&mut ui, "date -7").await, shown(today.checked_sub(7.days()).unwrap()));
     assert_eq!(say(&mut ui, "date 2").await, shown(today.checked_add(2.days()).unwrap()));
 
-    compose(&mut ui, "SENT/1", "VK2DOT", "Test", "body").await;
+    compose(&mut ui, "/N7LEM/SENT/1", "VK2DOT", "Test", "body").await;
     assert_eq!(say(&mut ui, "l [since [date -1]]").await, say(&mut ui, "l [all]").await);
     assert_eq!(say(&mut ui, "l [since [date 1]]").await, said("No messages.\n"));
 }
@@ -446,7 +446,7 @@ async fn date_is_today_or_so_many_days_from_it_and_a_selection_takes_it() {
 #[tokio::test]
 async fn since_without_a_year_uses_the_bbs_clock() {
     let mut ui = make_text_ui();
-    compose(&mut ui, "SENT/1", "VK2DOT", "Test", "body").await;
+    compose(&mut ui, "/N7LEM/SENT/1", "VK2DOT", "Test", "body").await;
     assert_eq!(
         say(&mut ui, "l [since 0101]").await,
         said(concat!(
@@ -461,7 +461,7 @@ async fn since_without_a_year_uses_the_bbs_clock() {
 async fn list_commands() {
     let mut ui = make_text_ui();
     assert_eq!(say(&mut ui, "L").await, said("No messages.\n"));
-    compose(&mut ui, "SENT/1", "N7LEM", "Test", "body").await;
+    compose(&mut ui, "/N7LEM/SENT/1", "N7LEM", "Test", "body").await;
     let listed = say(&mut ui, "L").await;
     assert_eq!(
         listed,
@@ -513,9 +513,9 @@ async fn as_if_unread(ui: &mut TextUi) {
 }
 
 async fn three_bulletins(ui: &mut TextUi) {
-    compose(ui, "SENT/1", "/bulletin WX", "Rain", "wx").await;
-    compose(ui, "SENT/2", "/bulletin ALL", "Field Day", "all").await;
-    compose(ui, "SENT/3", "/bulletin WX", "Snow", "wx").await;
+    compose(ui, "/N7LEM/SENT/1", "/bulletin WX", "Rain", "wx").await;
+    compose(ui, "/N7LEM/SENT/2", "/bulletin ALL", "Field Day", "all").await;
+    compose(ui, "/N7LEM/SENT/3", "/bulletin WX", "Snow", "wx").await;
     as_if_unread(ui).await;
 }
 
@@ -571,9 +571,9 @@ async fn mark_adds_messages_to_a_sequence_and_takes_them_out() {
     assert_eq!(
         say(&mut ui, "MARK").await,
         said(concat!(
-            "ALL        todo           1\n",
-            "WX         seen           1\n",
-            "WX         todo           2\n"
+            "/ALL         todo           1\n",
+            "/WX          seen           1\n",
+            "/WX          todo           2\n"
         ))
     );
     assert_eq!(say(&mut ui, "MARK TODO WX/2 /DELETE").await, said("1 taken from todo.\n"));
@@ -581,7 +581,7 @@ async fn mark_adds_messages_to_a_sequence_and_takes_them_out() {
     assert_eq!(say(&mut ui, "L [sequence todo]").await, listing(&[RAIN, FIELD_DAY]));
     assert_eq!(say(&mut ui, "L [and [seq todo] [bulletins WX]]").await, listing(&[RAIN]));
     assert_eq!(say(&mut ui, "MARK TODO [seq todo] /D").await, said("2 taken from todo.\n"));
-    assert_eq!(say(&mut ui, "MARK").await, said("WX         seen           1\n"));
+    assert_eq!(say(&mut ui, "MARK").await, said("/WX          seen           1\n"));
 }
 
 #[tokio::test]
@@ -759,8 +759,8 @@ async fn reading_someone_elses_message_is_refused_in_words() {
 #[tokio::test]
 async fn a_macro_composes_the_bbs_commands() {
     let mut ui = make_text_ui();
-    compose(&mut ui, "SENT/1", "N7LEM", "One", "body").await;
-    compose(&mut ui, "SENT/2", "N7LEM", "Two", "body").await;
+    compose(&mut ui, "/N7LEM/SENT/1", "N7LEM", "One", "body").await;
+    compose(&mut ui, "/N7LEM/SENT/2", "N7LEM", "Two", "body").await;
     assert_eq!(
         say(&mut ui, "def sw*eep /d*ays:int=30").await,
         vec![Response::Output("Defining SWEEP; end ends it\n".into())]
@@ -774,7 +774,7 @@ async fn a_macro_composes_the_bbs_commands() {
         panic!("{swept:?}")
     };
     assert!(listing.contains("One") && listing.contains("Two"), "{listing}");
-    assert_eq!(killed, "Message N7LEM/1 killed.\nMessage N7LEM/2 killed.\n");
+    assert_eq!(killed, "Message /N7LEM/1 killed.\nMessage /N7LEM/2 killed.\n");
     assert_eq!(say(&mut ui, "end").await, said("*** end outside a definition\n"));
     say(&mut ui, "def n*oop").await;
     assert_eq!(say(&mut ui, "/b").await, said("*** Unknown command: /b\n"), "a body line");
@@ -808,12 +808,12 @@ async fn the_welcome_counts_one_message_in_the_singular() {
         ui.welcome(Proven::Nothing),
         format!("{sid}\nWelcome to the BBS, N7LEM.\n0 messages, 0 new for you.\n")
     );
-    compose(&mut ui, "SENT/1", "N7LEM", "One", "the first").await;
+    compose(&mut ui, "/N7LEM/SENT/1", "N7LEM", "One", "the first").await;
     assert_eq!(
         ui.welcome(Proven::Nothing),
         format!("{sid}\nWelcome to the BBS, N7LEM.\n1 message, 1 new for you.\n")
     );
-    compose(&mut ui, "SENT/2", "N7LEM", "Two", "the second").await;
+    compose(&mut ui, "/N7LEM/SENT/2", "N7LEM", "Two", "the second").await;
     assert_eq!(
         ui.welcome(Proven::Nothing),
         format!("{sid}\nWelcome to the BBS, N7LEM.\n2 messages, 2 new for you.\n")
@@ -928,27 +928,27 @@ async fn send_to_an_email_address_composes_one_when_the_isp_gateway_runs() {
 #[tokio::test]
 async fn a_sysop_holds_and_releases_messages_as_linbpq_answers() {
     let mut ui = make_text_ui();
-    compose(&mut ui, "SENT/1", "VK2DOT", "One", "body").await;
-    compose(&mut ui, "SENT/2", "VK2DOT", "Two", "body").await;
+    compose(&mut ui, "/N7LEM/SENT/1", "VK2DOT", "One", "body").await;
+    compose(&mut ui, "/N7LEM/SENT/2", "VK2DOT", "Two", "body").await;
     assert_eq!(
         say_as_sysop(&mut ui, "N7LEM", "HOLD VK2DOT/1").await,
-        said("Message VK2DOT/1 held\n")
+        said("Message /VK2DOT/1 held\n")
     );
     assert_eq!(
         say_as_sysop(&mut ui, "N7LEM", "HOLD VK2DOT/1,9").await,
-        said("Message VK2DOT/1 was already held\nMessage VK2DOT/9 not found\n")
+        said("Message /VK2DOT/1 was already held\nMessage /VK2DOT/9 not found\n")
     );
     assert_eq!(
         say_as_sysop(&mut ui, "N7LEM", "UH VK2DOT/1 VK2DOT/2").await,
-        said("Message VK2DOT/1 Unheld\nMessage VK2DOT/2 was not held\n")
+        said("Message /VK2DOT/1 Unheld\nMessage /VK2DOT/2 was not held\n")
     );
     assert_eq!(
         say_as_sysop(&mut ui, "N7LEM", "HOLD VK2DOT/1-2").await,
-        said("Message VK2DOT/1 held\nMessage VK2DOT/2 held\n")
+        said("Message /VK2DOT/1 held\nMessage /VK2DOT/2 held\n")
     );
     assert_eq!(
         say_as_sysop(&mut ui, "N7LEM", "UH ALL").await,
-        said("Message VK2DOT/1 Unheld\nMessage VK2DOT/2 Unheld\n")
+        said("Message /VK2DOT/1 Unheld\nMessage /VK2DOT/2 Unheld\n")
     );
     assert_eq!(say_as_sysop(&mut ui, "N7LEM", "UH ALL").await, said("No messages.\n"));
 }
@@ -973,10 +973,10 @@ async fn a_sysop_starts_forwarding_to_a_partner_now_as_linbpq_answers() {
 #[tokio::test]
 async fn a_sysop_queues_messages_for_a_partner_by_hand() {
     let mut ui = make_text_ui();
-    compose(&mut ui, "SENT/1", "VK2DOT", "One", "body").await;
+    compose(&mut ui, "/N7LEM/SENT/1", "VK2DOT", "One", "body").await;
     assert_eq!(
         say_as_sysop(&mut ui, "N7LEM", "FWD W1AW SEND VK2DOT/1 VK2DOT/9").await,
-        said("Message VK2DOT/1 queued for W1AW\nMessage VK2DOT/9 not found\n")
+        said("Message /VK2DOT/1 queued for W1AW\nMessage /VK2DOT/9 not found\n")
     );
     assert_eq!(
         say_as_sysop(&mut ui, "N7LEM", "FWD K1ABC SEND 1").await,
@@ -1014,7 +1014,7 @@ async fn a_message_sent_from_the_bbs_is_in_messagesd_and_is_listed_read_and_kill
     let t = TestBbs::new();
     let messages = t.messages.clone();
     let mut ui = t.ui("N7LEM");
-    compose(&mut ui, "SENT/1", "VK2DOT", "Net tonight", "1900 local").await;
+    compose(&mut ui, "/N7LEM/SENT/1", "VK2DOT", "Net tonight", "1900 local").await;
 
     let sent = messages.get_header(message::Id(1), Requester::Station).unwrap().unwrap();
     assert_eq!((sent.subject.as_str(), sent.killed), ("Net tonight", false));
@@ -1032,7 +1032,7 @@ async fn a_message_sent_from_the_bbs_is_in_messagesd_and_is_listed_read_and_kill
     let [Response::Output(text)] = &read[..] else { panic!("{read:?}") };
     assert!(text.contains("1900 local"), "{text}");
 
-    assert_eq!(say(&mut ui, "K VK2DOT/1").await, said("Message VK2DOT/1 killed.\n"));
+    assert_eq!(say(&mut ui, "K VK2DOT/1").await, said("Message /VK2DOT/1 killed.\n"));
     assert!(messages.get_header(message::Id(1), Requester::Station).unwrap().unwrap().killed);
 }
 

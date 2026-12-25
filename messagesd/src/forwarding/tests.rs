@@ -305,10 +305,10 @@ fn a_message_whose_r_lines_name_us_twice_is_held_as_looping() {
         (
             "SYSTEM".into(),
             urf::types::message::testing::station("SYSOP", ""),
-            "Held message KD8QQQ/1"
+            "Held message /KD8QQQ/1"
         )
     );
-    assert_eq!(text, "Held message KD8QQQ/1: it may be looping\nFrom KD8XYZ to KD8QQQ: Round\n");
+    assert_eq!(text, "Held message /KD8QQQ/1: it may be looping\nFrom KD8XYZ to KD8QQQ: Round\n");
 }
 
 #[test]
@@ -332,7 +332,7 @@ fn a_message_its_r_lines_date_more_than_a_week_ahead_is_held() {
     assert_eq!(
         held_at_ab8pa("R:261004/2106Z 1@AB8PB ubb0.1.0").as_deref(),
         Some(
-            "Held message KD8QQQ/1: its R: lines date it more than a week ahead\nFrom KD8XYZ to KD8QQQ: Round\n"
+            "Held message /KD8QQQ/1: its R: lines date it more than a week ahead\nFrom KD8XYZ to KD8QQQ: Round\n"
         )
     );
     assert_eq!(held_at_ab8pa("R:261004/2104Z 1@AB8PB ubb0.1.0"), None, "seven days ahead is not");
@@ -343,7 +343,7 @@ fn a_message_its_r_lines_date_older_than_the_bid_lifetime_or_max_age_is_held() {
     assert_eq!(
         held_at_ab8pa("R:260826/2105Z 1@AB8PB ubb0.1.0").as_deref(),
         Some(
-            "Held message KD8QQQ/1: its R: lines date it too long ago\nFrom KD8XYZ to KD8QQQ: Round\n"
+            "Held message /KD8QQQ/1: its R: lines date it too long ago\nFrom KD8XYZ to KD8QQQ: Round\n"
         )
     );
     assert_eq!(held_at_ab8pa("R:260826/2106Z 1@AB8PB ubb0.1.0"), None, "thirty days is not");
@@ -354,7 +354,7 @@ fn a_message_whose_first_r_line_date_cannot_be_read_is_held() {
     assert_eq!(
         held_at_ab8pa("R:260926/2100Z 2@AB8PB ubb0.1.0\r\nR:2609/2059Z 1@AB8PC").as_deref(),
         Some(
-            "Held message KD8QQQ/1: the date on its R: lines cannot be read\nFrom KD8XYZ to KD8QQQ: Round\n"
+            "Held message /KD8QQQ/1: the date on its R: lines cannot be read\nFrom KD8XYZ to KD8QQQ: Round\n"
         )
     );
 }
@@ -445,12 +445,12 @@ fn a_forwarded_message_held_is_noticed_to_the_station_callsign_when_configured()
         (
             "SYSTEM".into(),
             urf::types::message::testing::station("N7LEM", ""),
-            "Held message KZ2X/1"
+            "Held message /KZ2X/1"
         )
     );
     assert_eq!(
         store.read_body(notice.id).unwrap(),
-        "Held message KZ2X/1: a hold filter matched\nFrom VK2DOT to KZ2X: Offer\n"
+        "Held message /KZ2X/1: a hold filter matched\nFrom VK2DOT to KZ2X: Offer\n"
     );
 }
 
@@ -961,10 +961,10 @@ fn a_housekeeping_run_reports_to_the_sysop_and_to_whoever_was_not_delivered_to()
     let ndr =
         all.iter().find(|h| h.dst.names("K1ABC")).expect("its sender is told it was not delivered");
     assert_eq!(ndr.from.to_string(), "SYSTEM");
-    assert_eq!(ndr.subject, "NDR: Message VK2DOT/1 to VK2DOT undelivered");
+    assert_eq!(ndr.subject, "NDR: Message /VK2DOT/1 to VK2DOT undelivered");
     assert_eq!(
         store.read_body(ndr.id).unwrap(),
-        "Non-delivery report:\nYour message VK2DOT/1 to VK2DOT was not delivered.\n\
+        "Non-delivery report:\nYour message /VK2DOT/1 to VK2DOT was not delivered.\n\
              Subject: are you there\nDate: 1970-01-02T03:46:40Z\nThe message has expired.\n"
     );
 

@@ -755,11 +755,11 @@ mod tests {
         let mut state = test_state();
         assert_eq!(
             stack.dispatch("list [count]", &mut state).await,
-            vec![Response::Output("list N7LEM/3 from -\n".into())]
+            vec![Response::Output("list /N7LEM/3 from -\n".into())]
         );
         assert_eq!(
             stack.dispatch("list [[pick count]]", &mut state).await,
-            vec![Response::Output("list N7LEM/3 from -\n".into())],
+            vec![Response::Output("list /N7LEM/3 from -\n".into())],
             "a computed form in a msglist place is widened once it has a value"
         );
         assert_eq!(
@@ -781,9 +781,9 @@ mod tests {
                 jiff::Timestamp::UNIX_EPOCH,
             )
         };
-        let sent = urf::types::message::testing::entry("N7LEM.SENT/3", sent);
+        let sent = urf::types::message::testing::entry("N7LEM/SENT/3", sent);
         let listed = Value::MsgList(urf::types::message::Selection::Listed(vec![sent]));
-        assert_eq!(listed.to_string(), "N7LEM.SENT/3");
+        assert_eq!(listed.to_string(), "/N7LEM/SENT/3");
         let header = "   ID Typ Stat From       To         Subject\n";
         assert_eq!(
             print(Ok(Evaluated::value(listed))),
@@ -840,7 +840,7 @@ mod tests {
         );
         assert_eq!(
             stack.dispatch("list 42", &mut state).await,
-            vec![Response::Output("list N7LEM/42 from -\n".into())],
+            vec![Response::Output("list /N7LEM/42 from -\n".into())],
             "an int is the one-message list"
         );
         assert_eq!(

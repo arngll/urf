@@ -337,7 +337,7 @@ mod tests {
             assert_eq!(list(&store, Path::new("/bulletins/W1AW.SENT"), requester).unwrap(), []);
             for path in ["/bulletins/W1AW.SENT/1_x.txt", "/bulletins/W1AW.SENT/2_x.txt"] {
                 assert!(
-                    matches!(stat(&store, Path::new(path), requester), Err(NotServed::NotYours)),
+                    matches!(stat(&store, Path::new(path), requester), Err(NotServed::NoSuchFile)),
                     "{path}"
                 );
             }

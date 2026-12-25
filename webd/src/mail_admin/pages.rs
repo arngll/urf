@@ -597,7 +597,7 @@ mod tests {
         let html = page_msg_list(&id("N7LEM"), &[&listed], 1, 1, 50, "").into_string();
         assert!(
             html.contains(
-                "<tr class=\"\"><td><a href=\"/mail-admin/msg/123\">W1AW/3</a></td><td>P</td><td>N</td>\
+                "<tr class=\"\"><td><a href=\"/mail-admin/msg/123\">/W1AW/3</a></td><td>P</td><td>N</td>\
                  <td>N7LEM</td><td>W1AW</td><td>Test subject</td><td>256</td><td>2024-01-01 00:00</td></tr>"
             ),
             "{html}"
@@ -609,7 +609,7 @@ mod tests {
         let mut msg = header(42, message::Type::Personal, "N7LEM", "W1AW", "Hello", AT);
         msg.dst = urf::types::message::testing::station("W1AW", "NOAM");
         msg.body_length = 100;
-        let names = [name("W1AW/3"), name("N7LEM.SENT/7")];
+        let names = [name("W1AW/3"), name("N7LEM/SENT/7")];
         let html = page_msg_detail(&id("N7LEM"), &names, &msg, "Message body here").into_string();
         for action in ["kill", "hold", "unhold"] {
             assert!(
@@ -621,8 +621,8 @@ mod tests {
             );
         }
         assert!(html.contains("<pre>Message body here</pre>"), "{html}");
-        assert!(html.contains("<h2>Message W1AW/3</h2>"), "{html}");
-        assert!(html.contains("<tr><td>ID</td><td>W1AW/3, N7LEM.SENT/7</td></tr>"), "{html}");
+        assert!(html.contains("<h2>Message /W1AW/3</h2>"), "{html}");
+        assert!(html.contains("<tr><td>ID</td><td>/W1AW/3, /N7LEM/SENT/7</td></tr>"), "{html}");
     }
 
     #[test]

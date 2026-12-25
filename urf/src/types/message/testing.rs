@@ -2,7 +2,7 @@
 
 use jiff::Timestamp;
 
-use super::{At, Bid, Destination, Entry, Header, Id, Name, New, Numbers, Selection, Type};
+use super::{Area, At, Bid, Destination, Entry, Header, Id, Name, New, Numbers, Selection, Type};
 
 pub const NOW: Timestamp = Timestamp::constant(1_700_000_000, 0);
 
@@ -37,9 +37,13 @@ pub fn header(
     }
 }
 
+pub fn area(text: &str) -> Area {
+    text.parse().expect("the name of an area")
+}
+
 pub fn name(text: &str) -> Name {
-    let (area, number) = text.rsplit_once('/').expect("an area and a number");
-    Name { area: area.into(), number: number.parse().expect("a message's number") }
+    let (path, number) = text.rsplit_once('/').expect("an area and a number");
+    Name { area: area(path), number: number.parse().expect("a message's number") }
 }
 
 pub fn entry(listed_as: &str, header: Header) -> Entry {
@@ -61,7 +65,7 @@ pub fn selected(names: &str) -> Selection {
     let user = crate::types::station::testing::who("N7LEM");
     let placed = |name: &str| {
         let numbers: Numbers = name.parse().expect("an area and its numbers");
-        numbers.placed(&"N7LEM".into(), &user)
+        numbers.placed(&area("N7LEM"), &user)
     };
     Selection::Numbered(names.split_whitespace().map(placed).collect())
 }

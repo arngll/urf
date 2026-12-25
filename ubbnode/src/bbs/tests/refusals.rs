@@ -38,10 +38,10 @@ async fn a_user_may_not_kill_a_message_of_anothers() {
 async fn a_range_says_of_each_message_of_anothers_that_the_user_may_not_kill_it() {
     let t = with_a_message_for_k1abc(message::Type::Personal);
     let mut ui = t.ui("N7LEM");
-    compose(&mut ui, "SENT/1", "K1ABC", "Mine", "body").await;
+    compose(&mut ui, "/N7LEM/SENT/1", "K1ABC", "Mine", "body").await;
     assert_eq!(
         say(&mut ui, "K K1ABC/1-5").await,
-        said("Not authorized to kill this message.\nMessage K1ABC/2 killed.\n")
+        said("Not authorized to kill this message.\nMessage /K1ABC/2 killed.\n")
     );
     assert!(!header(&t).killed);
 }
@@ -126,6 +126,6 @@ async fn one_who_proves_to_be_the_sysop_in_the_bbs_is_the_sysop_from_the_next_co
     assert_eq!(say(&mut ui, "K K1ABC/1").await, said("Not authorized to kill this message.\n"));
     assert_eq!(
         say_as_sysop(&mut ui, "N7LEM", "K K1ABC/1").await,
-        said("Message K1ABC/1 killed.\n")
+        said("Message /K1ABC/1 killed.\n")
     );
 }

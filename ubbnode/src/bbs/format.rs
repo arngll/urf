@@ -145,7 +145,7 @@ mod tests {
     #[test]
     fn message_not_found() {
         let content = Read::NotFound;
-        assert_eq!(format_message(&content, &who("N7LEM")), "Message not found.\n");
+        assert_eq!(format_message(&content), "Message not found.\n");
     }
 
     #[test]
@@ -167,15 +167,15 @@ mod tests {
                 header,
                 body: "Hello".into(),
             };
-            format_message(&Read::Message(Box::new(content)), &who("N7LEM"))
+            format_message(&Read::Message(Box::new(content)))
         };
         assert_eq!(
             read(""),
-            "Message KD8QQQ/1 P N\nFrom: KD8XYZ\nTo: KD8QQQ\nSubject: Hi\n\nHello\n"
+            "Message /KD8QQQ/1 P N\nFrom: KD8XYZ\nTo: KD8QQQ\nSubject: Hi\n\nHello\n"
         );
         assert_eq!(
             read("AB8PB"),
-            "Message KD8QQQ/1 P N\nFrom: KD8XYZ\nTo: KD8QQQ @ AB8PB\nSubject: Hi\n\nHello\n"
+            "Message /KD8QQQ/1 P N\nFrom: KD8XYZ\nTo: KD8QQQ @ AB8PB\nSubject: Hi\n\nHello\n"
         );
     }
 
@@ -187,29 +187,29 @@ mod tests {
                 header: header(1, message::Type::Personal, "N7LEM", "K1ABC", "Hi", NOW),
                 body: "Hello".into(),
             };
-            format_message(&Read::Message(Box::new(content)), &who("N7LEM"))
+            format_message(&Read::Message(Box::new(content)))
         };
         let rest = "P N\nFrom: N7LEM\nTo: K1ABC\nSubject: Hi\n\nHello\n";
-        assert_eq!(read("K1ABC/7"), format!("Message K1ABC/7 {rest}"));
-        assert_eq!(read("N7LEM.SENT/12"), format!("Message SENT/12 {rest}"));
+        assert_eq!(read("K1ABC/7"), format!("Message /K1ABC/7 {rest}"));
+        assert_eq!(read("N7LEM/SENT/12"), format!("Message /N7LEM/SENT/12 {rest}"));
     }
 
     #[test]
     fn send_saved() {
-        let result = SendResult::Saved(name("N7LEM.SENT/7"));
-        assert_eq!(format_send_result(&result, &who("N7LEM")), "Message SENT/7 saved.\n");
+        let result = SendResult::Saved(name("N7LEM/SENT/7"));
+        assert_eq!(format_send_result(&result), "Message /N7LEM/SENT/7 saved.\n");
     }
 
     #[test]
     fn send_held() {
-        let result = SendResult::Held(name("N7LEM.SENT/7"));
-        assert_eq!(format_send_result(&result, &who("N7LEM")), "Message SENT/7 held for review.\n");
+        let result = SendResult::Held(name("N7LEM/SENT/7"));
+        assert_eq!(format_send_result(&result), "Message /N7LEM/SENT/7 held for review.\n");
     }
 
     #[test]
     fn send_rejected() {
         assert_eq!(
-            format_send_result(&SendResult::Rejected, &who("N7LEM")),
+            format_send_result(&SendResult::Rejected),
             "Message rejected by filter.\n"
         );
     }
@@ -217,13 +217,13 @@ mod tests {
     #[test]
     fn kill_result() {
         let result = KillResult::Killed;
-        assert_eq!(format_kill_result(&result, "N7LEM/99"), "Message N7LEM/99 killed.\n");
+        assert_eq!(format_kill_result(&result, "/N7LEM/99"), "Message /N7LEM/99 killed.\n");
     }
 
     #[test]
     fn send_to_the_internet_without_a_gateway() {
         assert_eq!(
-            format_send_result(&SendResult::NoGateway, &who("N7LEM")),
+            format_send_result(&SendResult::NoGateway),
             "*** Internet mail is not configured on this BBS\n"
         );
     }
@@ -231,7 +231,7 @@ mod tests {
     #[test]
     fn a_hold_or_a_release_refused() {
         assert_eq!(
-            format_holding(Holding::NotYours, "N7LEM/9"),
+            format_holding(Holding::NotYours, "/N7LEM/9"),
             "Not authorized to hold or release this message.\n"
         );
     }

@@ -6,7 +6,7 @@ use urf::config::{MailConfig, MailFilterConfig};
 use urf::types::message::Selection;
 use urf::types::message::Type::{Bulletin, Personal, Traffic};
 use urf::types::message::sequence::Name;
-use urf::types::message::testing::{name, new_message, station as to};
+use urf::types::message::testing::{self, name, new_message, station as to};
 use urf::types::user;
 
 use super::*;
@@ -37,7 +37,7 @@ fn new_messages(bbs: &Bbs) -> Vec<u32> {
 }
 
 fn new_in(bbs: &Bbs, area: &str) -> Vec<String> {
-    let area = Box::new(Selection::Area(area.into()));
+    let area = Box::new(Selection::Area(testing::area(area)));
     let new = Selection::And(area, Box::new(Selection::New));
     selected(bbs, &new).iter().map(|entry| entry.name.to_string()).collect()
 }
@@ -75,17 +75,17 @@ async fn a_held_message_is_noticed_to(noticed: &str, sys_messages_to_sysop: bool
 
     let held = bbs.store(Personal, to("VK2DOT", ""), "Offer", "cheap spam").unwrap();
 
-    assert_eq!(held, SendResult::Held(name("KZ2X.SENT/1")));
+    assert_eq!(held, SendResult::Held(name("KZ2X/SENT/1")));
     assert_eq!(new_in(&bbs, "VK2DOT"), [] as [String; 0]);
-    assert_eq!(new_in(&bbs, "KZ2X.SENT"), [] as [String; 0]);
+    assert_eq!(new_in(&bbs, "KZ2X/SENT"), [] as [String; 0]);
     let notice = t.messages.get_header(message::Id(2), Requester::Station).unwrap().unwrap();
     assert_eq!(
         (notice.from, notice.dst, notice.subject.as_str()),
-        ("SYSTEM".into(), to(noticed, ""), "Held message VK2DOT/1")
+        ("SYSTEM".into(), to(noticed, ""), "Held message /VK2DOT/1")
     );
     assert_eq!(
         t.messages.read_body(message::Id(2), Requester::Station).unwrap(),
-        "Held message VK2DOT/1: a hold filter matched\nFrom KZ2X to VK2DOT: Offer\n"
+        "Held message /VK2DOT/1: a hold filter matched\nFrom KZ2X to VK2DOT: Offer\n"
     );
 }
 
@@ -126,10 +126,10 @@ async fn a_message_is_seen_by_whoever_sent_it_and_new_to_whom_it_is_for() {
     let sender = t.bbs("N7LEM");
     let sent = sender.store(Personal, to("K1ABC", ""), "hello", "body").unwrap();
 
-    assert_eq!(sent, SendResult::Saved(name("N7LEM.SENT/1")));
+    assert_eq!(sent, SendResult::Saved(name("N7LEM/SENT/1")));
     assert_eq!(new_messages(&sender), [] as [u32; 0]);
     assert_eq!(new_in(&sender, "K1ABC"), [] as [String; 0]);
-    assert_eq!(new_in(&sender, "N7LEM.SENT"), [] as [String; 0]);
+    assert_eq!(new_in(&sender, "N7LEM/SENT"), [] as [String; 0]);
     assert_eq!(new_messages(&t.bbs("K1ABC")), [1]);
 }
 
@@ -138,10 +138,10 @@ async fn a_message_one_sends_to_oneself_is_new() {
     let bbs = TestBbs::new().bbs("N7LEM");
     let sent = bbs.store(Personal, to("N7LEM", ""), "note", "body").unwrap();
 
-    assert_eq!(sent, SendResult::Saved(name("N7LEM.SENT/1")));
+    assert_eq!(sent, SendResult::Saved(name("N7LEM/SENT/1")));
     assert_eq!(new_messages(&bbs), [1]);
-    assert_eq!(new_in(&bbs, "N7LEM"), ["N7LEM/1"]);
-    assert_eq!(new_in(&bbs, "N7LEM.SENT"), [] as [String; 0]);
+    assert_eq!(new_in(&bbs, "N7LEM"), ["/N7LEM/1"]);
+    assert_eq!(new_in(&bbs, "N7LEM/SENT"), [] as [String; 0]);
 }
 
 #[tokio::test]
@@ -151,7 +151,7 @@ async fn a_bulletin_one_sends_is_new_to_others_and_not_to_oneself() {
     bbs.store(Bulletin, to("WX", ""), "Rain", "wx").unwrap();
 
     assert_eq!(new_in(&bbs, "WX"), [] as [String; 0]);
-    assert_eq!(new_in(&bbs, "N7LEM.SENT"), [] as [String; 0]);
+    assert_eq!(new_in(&bbs, "N7LEM/SENT"), [] as [String; 0]);
     let new_to = |call: &str| -> Vec<usize> {
         t.messages.categories(Some(&who(call))).unwrap().iter().map(|c| c.new).collect()
     };
@@ -166,15 +166,15 @@ async fn a_message_is_seen_in_the_area_it_is_read_in_and_no_other() {
     seed(&t.messages, Personal, "N7LEM", "N7LEM", "Note", "one");
     seed(&t.messages, Personal, "N7LEM", "N7LEM", "Note", "two");
 
-    let first = read(&bbs, "N7LEM.SENT/1");
-    assert_eq!((first.name, first.body.as_str()), (name("N7LEM.SENT/1"), "one"));
-    assert_eq!(new_in(&bbs, "N7LEM"), ["N7LEM/1", "N7LEM/2"]);
-    assert_eq!(new_in(&bbs, "N7LEM.SENT"), ["N7LEM.SENT/2"]);
+    let first = read(&bbs, "N7LEM/SENT/1");
+    assert_eq!((first.name, first.body.as_str()), (name("N7LEM/SENT/1"), "one"));
+    assert_eq!(new_in(&bbs, "N7LEM"), ["/N7LEM/1", "/N7LEM/2"]);
+    assert_eq!(new_in(&bbs, "N7LEM/SENT"), ["/N7LEM/SENT/2"]);
 
     let second = read(&bbs, "N7LEM/2");
     assert_eq!((second.name, second.body.as_str()), (name("N7LEM/2"), "two"));
-    assert_eq!(new_in(&bbs, "N7LEM"), ["N7LEM/1"]);
-    assert_eq!(new_in(&bbs, "N7LEM.SENT"), ["N7LEM.SENT/2"]);
+    assert_eq!(new_in(&bbs, "N7LEM"), ["/N7LEM/1"]);
+    assert_eq!(new_in(&bbs, "N7LEM/SENT"), ["/N7LEM/SENT/2"]);
 }
 
 #[tokio::test]
@@ -236,7 +236,7 @@ async fn a_personal_message_shown_to_its_sender_is_not_marked_read() {
 async fn a_message_that_no_filter_matches_is_saved() {
     let bbs = TestBbs::new().bbs("N7LEM");
     let sent = bbs.store(Personal, to("W1AW", ""), "Hello", "body text").unwrap();
-    assert_eq!(sent, SendResult::Saved(name("N7LEM.SENT/1")));
+    assert_eq!(sent, SendResult::Saved(name("N7LEM/SENT/1")));
 }
 
 fn filtered(filters: MailFilterConfig) -> Bbs {
@@ -255,7 +255,7 @@ async fn a_message_that_a_filter_rejects_is_rejected() {
 async fn a_message_that_a_filter_holds_is_held() {
     let bbs = filtered(MailFilterConfig { hold_to: vec!["SUSPECT".into()], ..Default::default() });
     let sent = bbs.store(Personal, to("SUSPECT", ""), "Hello", "body").unwrap();
-    assert_eq!(sent, SendResult::Held(name("N7LEM.SENT/1")));
+    assert_eq!(sent, SendResult::Held(name("N7LEM/SENT/1")));
 }
 
 #[tokio::test]
@@ -281,7 +281,7 @@ async fn a_message_sent_here_is_queued_for_its_partner() {
     );
 
     let sent = bbs.store(Personal, to("W1AW", ""), "Hello", "body text").unwrap();
-    assert_eq!(sent, SendResult::Saved(name("N7LEM.SENT/1")));
+    assert_eq!(sent, SendResult::Saved(name("N7LEM/SENT/1")));
     bbs.mail.forward.route_pending().await.unwrap();
 
     assert_eq!(
@@ -328,7 +328,7 @@ async fn a_message_stored_behind_the_forward_task_is_routed_on_the_next_scan() {
 async fn a_message_for_a_local_user_is_queued_for_no_one() {
     let t = TestBbs::new();
     let sent = t.bbs("N7LEM").store(Personal, to("N7LEM", ""), "To myself", "body").unwrap();
-    assert_eq!(sent, SendResult::Saved(name("N7LEM.SENT/1")));
+    assert_eq!(sent, SendResult::Saved(name("N7LEM/SENT/1")));
     assert_eq!(
         t.messages.pending_for_remote(&station::Id::try_from("W1AW").unwrap()).unwrap(),
         [],
@@ -426,7 +426,7 @@ async fn a_copy_goes_to_another_station_word_for_word() {
     let vk2dot = station::Id::parse("VK2DOT").unwrap();
     let copied = bbs.copy_to(&name("K1ABC/1"), &vk2dot, user("K1ABC")).unwrap();
 
-    assert_eq!(copied, Taken::Got(SendResult::Saved(name("K1ABC.SENT/2"))));
+    assert_eq!(copied, Taken::Got(SendResult::Saved(name("K1ABC/SENT/2"))));
     let all = selected(&bbs, &Selection::All);
     assert_eq!(all.len(), 2);
     assert_eq!(all[1].header.dst, to("VK2DOT", ""));

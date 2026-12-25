@@ -309,7 +309,7 @@ mod tests {
     use proptest::prelude::*;
 
     use super::*;
-    use crate::types::message::testing::{NOW, entry, header, station};
+    use crate::types::message::testing::{NOW, area, entry, header, name, station};
     use crate::types::message::{Destination, Selection, Type};
     use crate::types::station::testing::who;
 
@@ -321,16 +321,16 @@ mod tests {
         Span::new(number(first), number(last)).unwrap()
     }
 
-    fn numbered(area: &str, spans: &[(u32, u32)]) -> Numbered {
+    fn numbered(name: &str, spans: &[(u32, u32)]) -> Numbered {
         Numbered {
-            area: area.into(),
+            area: area(name),
             spans: spans.iter().map(|&(first, last)| span(first, last)).collect(),
         }
     }
 
     fn placed(text: &str, current: &str) -> Selection {
         let numbers = text.parse::<Numbers>().unwrap();
-        Selection::Numbered(vec![numbers.placed(&current.into(), &who("N7LEM"))])
+        Selection::Numbered(vec![numbers.placed(&area(current), &who("N7LEM"))])
     }
 
     #[test]
@@ -355,90 +355,153 @@ mod tests {
     }
 
     #[test]
-    fn an_area_is_whom_messages_are_to_or_what_one_user_sent() {
-        assert_eq!(Area::from("wx"), Area::To("WX".into()));
-        assert_eq!(Area::from("n7lem.sent"), Area::Sent("N7LEM".into()));
-        assert_eq!(Area::from("SENT"), Area::To("SENT".into()));
-        assert_eq!(Area::from(".SENT"), Area::Sent("".into()));
-        assert_eq!(Area::To("WX".into()).to_string(), "WX");
-        assert_eq!(Area::Sent("N7LEM".into()).to_string(), "N7LEM.SENT");
-        assert_eq!(Area::of_user(&who("N7LEM")), Area::To("N7LEM".into()));
-    }
-
-    #[test]
-    fn a_users_own_sent_area_is_sent_to_them_and_named_in_full_to_anyone_else() {
-        let sent = Area::Sent("N7LEM".into());
-        assert_eq!(Area::typed("sent", &who("N7LEM")), sent);
-        assert_eq!(Area::typed("N7LEM.SENT", &who("KZ2X")), sent);
-        assert_eq!(Area::typed("wx", &who("N7LEM")), Area::To("WX".into()));
-        assert_eq!(sent.shown_to(&who("N7LEM")), "SENT");
-        assert_eq!(sent.shown_to(&who("KZ2X")), "N7LEM.SENT");
-        assert_eq!(Area::To("WX".into()).shown_to(&who("N7LEM")), "WX");
-    }
-
-    #[test]
-    fn a_sent_area_is_open_to_its_sender_and_any_other_area_to_everyone() {
-        let sent = Area::Sent("N7LEM".into());
-        assert!(sent.open_to(&who("N7LEM")));
-        assert!(!sent.open_to(&who("KZ2X")));
-        assert!(Area::To("N7LEM".into()).open_to(&who("KZ2X")));
-    }
-
-    #[test]
-    fn a_message_may_not_be_addressed_to_a_sent_area() {
-        for (to, reserved) in
-            [("SENT", true), ("n7lem.sent", true), ("SENTRY", false), ("WX", false)]
-        {
-            assert_eq!(names_a_sent_area(&station(to, "")), reserved, "{to}");
+    fn an_area_is_named_by_its_path_from_the_root() {
+        for (text, path) in [
+            ("wx", "/WX"),
+            ("/wx", "/WX"),
+            ("n7lem/Sent", "/N7LEM/SENT"),
+            ("/N7LEM/SENT", "/N7LEM/SENT"),
+            (" /wx/ne/ma ", "/WX/NE/MA"),
+            ("N7LEM.SENT", "/N7LEM.SENT"),
+        ] {
+            assert_eq!(text.parse::<Area>().unwrap().to_string(), path, "{text}");
         }
-        assert!(!names_a_sent_area(&Destination::Email("a@b.sent".parse().unwrap())));
+        assert_eq!("wx".parse::<Area>(), "/WX".parse::<Area>());
+        assert_eq!(format!("{:<6}|", area("WX")), "/WX   |");
+    }
+
+    #[test]
+    fn an_area_has_at_least_one_level_and_none_that_is_empty() {
+        for bad in ["", " ", "/", "//", "//WX", "WX/", "/WX/", "N7LEM//SENT", "N7LEM/ /SENT"] {
+            assert_eq!(bad.parse::<Area>(), Err(NotAnArea(bad.to_owned())), "{bad:?}");
+        }
+        let refused = "WX/".parse::<Area>().unwrap_err();
+        assert_eq!(refused.to_string(), "\"WX/\" is not the name of an area");
+    }
+
+    #[test]
+    fn a_users_own_area_is_their_callsign_and_their_sent_area_is_under_it() {
+        assert_eq!(Area::of_user(&who("n7lem")).to_string(), "/N7LEM");
+        assert_eq!(Area::sent_by(&who("n7lem")).to_string(), "/N7LEM/SENT");
+        assert_eq!(Area::of_user(&who("N7LEM")), area("/N7LEM"));
+        assert_eq!(Area::sent_by(&who("N7LEM")), area("/N7LEM/SENT"));
+    }
+
+    #[test]
+    fn an_addressees_area_is_the_one_level_that_names_them() {
+        assert_eq!(Area::addressed_to(&"wx".into()), Some(area("/WX")));
+        assert_eq!(Area::addressed_to(&"N7LEM/SENT".into()), None);
+        assert_eq!(Area::addressed_to(&"/WX".into()), None);
+        assert_eq!(Area::addressed_to(&"".into()), None);
+    }
+
+    #[test]
+    fn sent_alone_is_the_typing_users_sent_area_and_any_other_name_is_from_the_root() {
+        for (text, path) in [
+            ("sent", "/N7LEM/SENT"),
+            (" SENT ", "/N7LEM/SENT"),
+            ("/SENT", "/SENT"),
+            ("SENT/SENT", "/SENT/SENT"),
+            ("KZ2X/SENT", "/KZ2X/SENT"),
+            ("/kz2x/sent", "/KZ2X/SENT"),
+            ("wx", "/WX"),
+            ("/wx", "/WX"),
+        ] {
+            let typed: TypedArea = text.parse().unwrap();
+            assert_eq!(typed.of(&who("N7LEM")).to_string(), path, "{text}");
+        }
+        assert_eq!("WX/".parse::<TypedArea>(), Err(NotAnArea("WX/".to_owned())));
+    }
+
+    #[test]
+    fn an_area_of_more_than_one_level_belongs_to_the_user_its_first_level_names() {
+        assert_eq!(area("/N7LEM").owner(), None);
+        assert_eq!(area("/WX").owner(), None);
+        assert_eq!(area("/N7LEM/SENT").owner(), Some("N7LEM"));
+        assert_eq!(area("/N7LEM/SAVED/2026").owner(), Some("N7LEM"));
+    }
+
+    #[test]
+    fn an_area_that_belongs_to_a_user_is_open_to_them_and_any_other_area_to_everyone() {
+        for owned in ["/N7LEM/SENT", "/N7LEM/SAVED/2026"] {
+            assert!(area(owned).open_to(Some(&who("N7LEM"))), "{owned}");
+            assert!(!area(owned).open_to(Some(&who("KZ2X"))), "{owned}");
+            assert!(!area(owned).open_to(None), "{owned}");
+        }
+        for open in ["/N7LEM", "/WX"] {
+            assert!(area(open).open_to(Some(&who("KZ2X"))), "{open}");
+            assert!(area(open).open_to(None), "{open}");
+        }
+    }
+
+    #[test]
+    fn a_message_may_not_be_addressed_to_sent_or_to_a_name_that_is_not_one_level() {
+        for (to, addressable) in [
+            ("SENT", false),
+            ("sent", false),
+            ("N7LEM/SENT", false),
+            ("/WX", false),
+            ("WX/NE", false),
+            ("", false),
+            ("N7LEM.SENT", true),
+            ("SENTRY", true),
+            ("WX", true),
+        ] {
+            assert_eq!(is_addressable(&station(to, "")), addressable, "{to}");
+        }
+        assert!(is_addressable(&Destination::Email("a/b@c.sent".parse().unwrap())));
     }
 
     #[test]
     fn a_message_is_in_the_area_it_is_addressed_to_and_in_its_senders_sent_area() {
-        let sent = Area::Sent("N7LEM".into());
-        let from = "N7LEM".into();
-        assert_eq!(
-            areas_of(&from, &station("K1ABC", "W1AW")),
-            [Area::To("K1ABC".into()), sent.clone()]
-        );
-        assert_eq!(areas_of(&from, &station("WX", "")), [Area::To("WX".into()), sent.clone()]);
-        assert_eq!(areas_of(&from, &station("N7LEM", "")), [Area::of_user(&who("N7LEM")), sent]);
+        let places = |to: &str| -> Vec<String> {
+            let areas = areas_of(&"N7LEM".into(), &station(to, "W1AW"));
+            areas.iter().map(ToString::to_string).collect()
+        };
+        assert_eq!(places("K1ABC"), ["/K1ABC", "/N7LEM/SENT"]);
+        assert_eq!(places("WX"), ["/WX", "/N7LEM/SENT"]);
+        assert_eq!(places("N7LEM"), ["/N7LEM", "/N7LEM/SENT"]);
     }
 
     #[test]
     fn a_message_to_the_internet_is_in_its_senders_sent_area_only() {
         let to = Destination::Email("john@example.com".parse().unwrap());
-        assert_eq!(areas_of(&"N7LEM".into(), &to), [Area::Sent("N7LEM".into())]);
+        assert_eq!(areas_of(&"N7LEM".into(), &to), [area("/N7LEM/SENT")]);
     }
 
     #[test]
-    fn a_name_is_an_area_and_a_number_and_ones_own_sent_area_is_sent() {
-        let name = Name { area: "N7LEM.SENT".into(), number: number(3) };
-        assert_eq!(name.to_string(), "N7LEM.SENT/3");
-        assert_eq!(name.shown_to(&who("N7LEM")), "SENT/3");
-        assert_eq!(name.shown_to(&who("KZ2X")), "N7LEM.SENT/3");
-        assert_eq!(Name { area: "KZ2X".into(), number: number(3) }.to_string(), "KZ2X/3");
+    fn a_name_that_is_not_one_level_gives_a_message_no_place() {
+        assert_eq!(areas_of(&"N7LEM".into(), &station("WX/NE", "")), [area("/N7LEM/SENT")]);
+        assert_eq!(areas_of(&"N7LEM".into(), &station("", "")), [area("/N7LEM/SENT")]);
+        assert_eq!(areas_of(&"W1AW/4".into(), &station("WX", "")), [area("/WX")]);
+    }
+
+    #[test]
+    fn a_name_is_the_path_of_an_area_and_then_a_number() {
+        assert_eq!(name("N7LEM/SENT/3").to_string(), "/N7LEM/SENT/3");
+        assert_eq!(name("/KZ2X/3").to_string(), "/KZ2X/3");
     }
 
     #[test]
     fn numbers_are_of_the_current_area_unless_they_name_another() {
-        let of = |area, spans: &[_]| Selection::Numbered(vec![numbered(area, spans)]);
+        let of = |name, spans: &[_]| Selection::Numbered(vec![numbered(name, spans)]);
         assert_eq!(placed("3", "AX25"), of("AX25", &[(3, 3)]));
         assert_eq!(placed("1-5", "AX25"), of("AX25", &[(1, 5)]));
         assert_eq!(placed("1,3, 7-9", "AX25"), of("AX25", &[(1, 1), (3, 3), (7, 9)]));
         assert_eq!(placed("wx/3", "AX25"), of("WX", &[(3, 3)]));
         assert_eq!(placed("WX/1-5,8", "AX25"), of("WX", &[(1, 5), (8, 8)]));
-        assert_eq!(placed("SENT/3", "AX25"), of("N7LEM.SENT", &[(3, 3)]));
-        assert_eq!(placed("KZ2X.SENT/3", "AX25"), of("KZ2X.SENT", &[(3, 3)]));
+        assert_eq!(placed("/WX/3", "AX25"), of("WX", &[(3, 3)]));
+        assert_eq!(placed("SENT/1-5", "AX25"), of("N7LEM/SENT", &[(1, 5)]));
+        assert_eq!(placed("KZ2X/SENT/3", "AX25"), of("KZ2X/SENT", &[(3, 3)]));
+        assert_eq!(placed("/N7LEM/SENT/3", "AX25"), of("N7LEM/SENT", &[(3, 3)]));
         assert_eq!(placed("1-4000000000", "WX"), of("WX", &[(1, 4_000_000_000)]));
     }
 
     #[test]
     fn what_is_not_numbers_is_refused() {
         for bad in [
-            "", "0", "x", "5-2", "1-", "-3", "1,,2", "0-3", "[new]", "WX/", "/3", "WX/0", "WX/x",
-            "1,WX/3", "W X/3", "WX",
+            "", "0", "x", "5-2", "1-", "-3", "1,,2", "0-3", "[new]", "WX/", "/3", "//3", "WX/0",
+            "WX/x", "WX//3", "1,WX/3", "W X/3", "WX", "/N7LEM/SENT",
         ] {
             assert_eq!(
                 bad.parse::<Numbers>().unwrap_err().to_string(),
@@ -450,43 +513,53 @@ mod tests {
     #[test]
     fn a_selection_of_numbers_is_written_as_it_would_be_typed() {
         assert_eq!(Numbers::from(number(3)).to_string(), "3");
-        assert_eq!("wx/1-3,7".parse::<Numbers>().unwrap().to_string(), "WX/1-3,7");
-        assert_eq!(placed("1-3,7,9-10", "WX").to_string(), "WX/1-3,7,9-10");
-        assert_eq!(placed("42", "N7LEM").to_string(), "N7LEM/42");
-        assert_eq!(Selection::Area("WX".into()).to_string(), "[area WX]");
-        assert_eq!(Selection::Area("N7LEM.SENT".into()).to_string(), "[area N7LEM.SENT]");
+        assert_eq!("wx/1-3,7".parse::<Numbers>().unwrap().to_string(), "/WX/1-3,7");
+        assert_eq!("sent/1-3".parse::<Numbers>().unwrap().to_string(), "SENT/1-3");
+        assert_eq!(placed("1-3,7,9-10", "WX").to_string(), "/WX/1-3,7,9-10");
+        assert_eq!(placed("42", "N7LEM").to_string(), "/N7LEM/42");
+        assert_eq!(Selection::Area(area("WX")).to_string(), "[area /WX]");
+        assert_eq!(Selection::Area(area("N7LEM/SENT")).to_string(), "[area /N7LEM/SENT]");
     }
 
     #[test]
     fn a_listing_names_each_area_once_with_its_numbers_as_ranges() {
         let letter = header(1042, Type::Personal, "N7LEM", "KZ2X", "", NOW);
-        let entries = ["WX/1", "N7LEM.SENT/4", "WX/2", "WX/5", "N7LEM.SENT/3"]
+        let entries = ["/WX/1", "/N7LEM/SENT/4", "/WX/2", "/WX/5", "/N7LEM/SENT/3"]
             .map(|name| entry(name, letter.clone()));
         assert_eq!(
             numbers_of(&entries),
-            [numbered("WX", &[(1, 2), (5, 5)]), numbered("N7LEM.SENT", &[(4, 4), (3, 3)])]
+            [numbered("WX", &[(1, 2), (5, 5)]), numbered("N7LEM/SENT", &[(4, 4), (3, 3)])]
         );
-        assert_eq!(Selection::Listed(entries.to_vec()).to_string(), "WX/1-2,5 N7LEM.SENT/4,3");
+        assert_eq!(Selection::Listed(entries.to_vec()).to_string(), "/WX/1-2,5 /N7LEM/SENT/4,3");
         assert_eq!(Selection::Listed(vec![]).to_string(), "");
     }
+
+    const PATH: &str = "/?[A-Za-z0-9][A-Za-z0-9.-]{0,9}(/[A-Za-z0-9][A-Za-z0-9.-]{0,9}){0,3}";
 
     proptest! {
         #![proptest_config(ProptestConfig::with_cases(1024))]
 
         #[test]
         fn numbers_read_back_as_they_are_written(
-            area in "[A-Z0-9][A-Z0-9.-]{0,9}".prop_filter("one's own", |area| area != "SENT"),
+            path in PATH,
             spans in prop::collection::vec((1u32.., 0u32..1000), 1..6),
         ) {
             let spans: Vec<(u32, u32)> =
                 spans.into_iter().map(|(n, more)| (n, n.saturating_add(more))).collect();
-            let numbered = numbered(&area, &spans);
+            let numbered = numbered(&path, &spans);
             let read = numbered.to_string().parse::<Numbers>().unwrap();
-            prop_assert_eq!(read.placed(&"AX25".into(), &who("KZ2X")), numbered);
+            prop_assert_eq!(read.placed(&area("AX25"), &who("KZ2X")), numbered);
+        }
+
+        #[test]
+        fn an_area_reads_back_as_it_is_written(path in PATH) {
+            let written = area(&path);
+            prop_assert_eq!(written.to_string().parse::<Area>(), Ok(written));
         }
 
         #[test]
         fn no_text_panics_the_parser(text in "\\PC{0,24}") {
+            let _ = text.parse::<Area>();
             let _ = text.parse::<Numbers>();
         }
     }
