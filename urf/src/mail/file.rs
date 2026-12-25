@@ -15,10 +15,10 @@ fn sanitized(s: &str) -> String {
         .collect()
 }
 
-/// Build a virtual filename from a message header.
-pub fn name(hdr: &crate::types::message::Header) -> String {
+/// Build a virtual filename from a message's number and its header.
+pub fn name(number: crate::types::message::Number, hdr: &crate::types::message::Header) -> String {
     let subj = sanitized(&hdr.subject);
-    format!("{}_{}.txt", hdr.number, if subj.is_empty() { "untitled" } else { &subj })
+    format!("{number}_{}.txt", if subj.is_empty() { "untitled" } else { &subj })
 }
 
 /// Parse a message number from a virtual filename like "42_subject.txt".

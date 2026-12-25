@@ -23,7 +23,9 @@ use crate::types::station;
 
 mod area;
 
-pub use area::{Area, Name, Number, Numbered, Numbers, Span, names_a_sent_area, numbers_of};
+pub use area::{
+    Area, Entry, Name, Number, Numbered, Numbers, Span, areas_of, names_a_sent_area, numbers_of,
+};
 
 /// Unique identifier for a message in the store.
 ///
@@ -582,7 +584,6 @@ pub struct Attachment {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Header {
     pub id: Id,
-    pub number: Number,
     pub msg_type: Type,
     pub from: Originator,
     pub dst: Destination,
@@ -696,7 +697,7 @@ pub enum Selection {
     Not(Box<Self>),
     Reversed(Box<Self>),
     /// Messages a listing showed, headers and all.
-    Listed(Vec<Header>),
+    Listed(Vec<Entry>),
 }
 
 impl Selection {
@@ -705,7 +706,7 @@ impl Selection {
             Self::Status(Status::Killed) => true,
             Self::And(a, b) | Self::Or(a, b) => a.killed() || b.killed(),
             Self::Last(_, of) | Self::Reversed(of) => of.killed(),
-            Self::Listed(headers) => headers.iter().any(|h| h.killed),
+            Self::Listed(entries) => entries.iter().any(|entry| entry.header.killed),
             Self::All
             | Self::New
             | Self::Sequence(_)
@@ -753,7 +754,7 @@ impl fmt::Display for Selection {
             Self::Or(a, b) => write!(f, "[or {a} {b}]"),
             Self::Not(a) => write!(f, "[not {a}]"),
             Self::Reversed(a) => write!(f, "[reverse {a}]"),
-            Self::Listed(headers) => area::write_numbered(f, &numbers_of(headers)),
+            Self::Listed(entries) => area::write_numbered(f, &numbers_of(entries)),
         }
     }
 }

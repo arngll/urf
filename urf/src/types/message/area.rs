@@ -6,7 +6,7 @@ use std::str::FromStr;
 
 use serde::{Deserialize, Serialize};
 
-use super::{Destination, Header, New, NotAList, Originator, Recipient, Sender};
+use super::{Destination, Header, NotAList, Originator, Recipient, Sender};
 use crate::types::station::Callsign;
 
 const SENT: &str = "SENT";
@@ -141,11 +141,19 @@ impl Area {
         }
     }
 
-    pub fn holding(from: &Originator, dst: &Destination) -> Self {
-        match dst {
-            Destination::Station { to, .. } => Self::To(to.clone()),
-            Destination::Email(_) => Self::Sent(from.to_string().into()),
+    pub fn open_to(&self, user: &Callsign) -> bool {
+        match self {
+            Self::To(_) => true,
+            Self::Sent(sender) => sender.is(user.as_str()),
         }
+    }
+}
+
+pub fn areas_of(from: &Originator, dst: &Destination) -> Vec<Area> {
+    let sent = Area::Sent(from.to_string().into());
+    match dst {
+        Destination::Station { to, .. } => vec![Area::To(to.clone()), sent],
+        Destination::Email(_) => vec![sent],
     }
 }
 
@@ -153,8 +161,8 @@ impl From<&str> for Area {
     fn from(text: &str) -> Self {
         let name = Recipient::from(text);
         match name.strip_suffix(SENT_SUFFIX) {
-            Some(sender) if !sender.is_empty() => Self::Sent(sender.into()),
-            _ => Self::To(name),
+            Some(sender) => Self::Sent(sender.into()),
+            None => Self::To(name),
         }
     }
 }
@@ -193,20 +201,10 @@ impl fmt::Display for Name {
     }
 }
 
-impl Header {
-    pub fn area(&self) -> Area {
-        Area::holding(&self.from, &self.dst)
-    }
-
-    pub fn name(&self) -> Name {
-        Name { area: self.area(), number: self.number }
-    }
-}
-
-impl New {
-    pub fn area(&self) -> Area {
-        Area::holding(&self.from, &self.dst)
-    }
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Entry {
+    pub name: Name,
+    pub header: Header,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -228,9 +226,9 @@ impl fmt::Display for Numbered {
     }
 }
 
-pub fn numbers_of(headers: &[Header]) -> Vec<Numbered> {
+pub fn numbers_of(entries: &[Entry]) -> Vec<Numbered> {
     let mut areas: Vec<Numbered> = Vec::new();
-    for Name { area, number } in headers.iter().map(Header::name) {
+    for Name { area, number } in entries.iter().map(|entry| entry.name.clone()) {
         let Some(numbered) = areas.iter_mut().find(|numbered| numbered.area == area) else {
             areas.push(Name { area, number }.into());
             continue;
