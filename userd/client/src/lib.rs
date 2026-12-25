@@ -12,13 +12,11 @@ use std::time::Duration;
 
 pub use unanswered::{Unanswered, unless_answered};
 
-use urf::calls::Calls;
+use urf::calls::{Calls, WITHIN};
 use urf::dial::Address;
 use urf::store::StoreError;
 use user_api::v1::CountProfilesRequest;
 use user_api::v1::profiles_client::ProfilesClient;
-
-const WITHIN: Duration = Duration::from_secs(30);
 
 const THREAD: &str = "userd-calls";
 
@@ -36,15 +34,11 @@ impl Client {
     }
 
     pub fn at_within(address: &Address, within: Duration) -> Result<Self, StoreError> {
-        Ok(Self::calling(Calls::start(THREAD, within, || Ok(urf::dial::dial_lazy(address)))?))
+        Ok(Self::calling(Calls::at(THREAD, address, within)?))
     }
 
     pub fn over(stream: UnixStream) -> Result<Self, StoreError> {
-        let calls = Calls::start(THREAD, WITHIN, || {
-            stream.set_nonblocking(true)?;
-            Ok(urf::dial::over(tokio::net::UnixStream::from_std(stream)?))
-        })?;
-        Ok(Self::calling(calls))
+        Ok(Self::calling(Calls::over(THREAD, stream, WITHIN)?))
     }
 
     fn calling(calls: Calls) -> Self {

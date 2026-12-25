@@ -1,7 +1,5 @@
 // SPDX-License-Identifier: ISC
 
-use std::time::Duration;
-
 use chat_api::v1;
 use jiff::Timestamp;
 use tonic::transport::Channel;
@@ -580,8 +578,6 @@ impl From<&ChatLink> for v1::ChatLink {
     }
 }
 
-const REPLY: Duration = Duration::from_secs(5);
-
 #[derive(Clone)]
 pub struct Conferences {
     client: v1::conferences_client::ConferencesClient<Channel>,
@@ -589,7 +585,7 @@ pub struct Conferences {
 
 impl Conferences {
     pub fn at(address: &urf::dial::Address) -> Self {
-        Self::over(urf::dial::connect_lazy(address, &address.endpoint().timeout(REPLY)))
+        Self::over(urf::dial::dial_lazy_within(address, urf::dial::REPLY))
     }
 
     pub fn over(channel: Channel) -> Self {

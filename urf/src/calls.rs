@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: ISC
 
+use std::os::unix::net::UnixStream;
 use std::sync::Arc;
 use std::sync::mpsc::sync_channel;
 use std::time::Duration;
@@ -8,7 +9,10 @@ use tokio::sync::oneshot;
 use tonic::Status;
 use tonic::transport::Channel;
 
+use crate::dial::{self, Address};
 use crate::store::actor;
+
+pub const WITHIN: Duration = Duration::from_secs(30);
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -41,7 +45,18 @@ struct Running {
 }
 
 impl Calls {
-    pub fn start(
+    pub fn at(name: &str, address: &Address, within: Duration) -> std::io::Result<Self> {
+        Self::start(name, within, || Ok(dial::dial_lazy(address)))
+    }
+
+    pub fn over(name: &str, stream: UnixStream, within: Duration) -> std::io::Result<Self> {
+        Self::start(name, within, || {
+            stream.set_nonblocking(true)?;
+            Ok(dial::over(tokio::net::UnixStream::from_std(stream)?))
+        })
+    }
+
+    fn start(
         name: &str,
         within: Duration,
         connect: impl FnOnce() -> std::io::Result<Channel>,

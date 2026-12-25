@@ -16,14 +16,12 @@ use messages_api::v1;
 use messages_api::v1::GetNextIdRequest;
 use messages_api::v1::control_client::ControlClient;
 use messages_api::v1::messages_client::MessagesClient;
-use urf::calls::Calls;
+use urf::calls::{Calls, WITHIN};
 use urf::config::ForwardRemoteConfig;
 use urf::dial::Address;
 use urf::store::StoreError;
 
 pub const LARGEST: usize = 64 * 1024 * 1024;
-
-const WITHIN: Duration = Duration::from_secs(30);
 
 const THREAD: &str = "messagesd-calls";
 
@@ -40,15 +38,11 @@ impl Client {
     }
 
     pub fn at_within(address: &Address, within: Duration) -> Result<Self, StoreError> {
-        Ok(Self::calling(Calls::start(THREAD, within, || Ok(urf::dial::dial_lazy(address)))?))
+        Ok(Self::calling(Calls::at(THREAD, address, within)?))
     }
 
     pub fn over(stream: UnixStream) -> Result<Self, StoreError> {
-        let calls = Calls::start(THREAD, WITHIN, || {
-            stream.set_nonblocking(true)?;
-            Ok(urf::dial::over(tokio::net::UnixStream::from_std(stream)?))
-        })?;
-        Ok(Self::calling(calls))
+        Ok(Self::calling(Calls::over(THREAD, stream, WITHIN)?))
     }
 
     fn calling(calls: Calls) -> Self {

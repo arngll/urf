@@ -8,10 +8,13 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use hyper_util::rt::TokioIo;
 use tokio::net::UnixStream;
 use tonic::transport::{Channel, Endpoint, Error, Uri};
+
+pub const REPLY: Duration = Duration::from_secs(5);
 
 const UNIX_URI: &str = "http://unix.socket";
 
@@ -182,6 +185,10 @@ pub async fn dial(address: &Address) -> Result<Channel, Error> {
 
 pub fn dial_lazy(address: &Address) -> Channel {
     connect_lazy(address, &address.endpoint())
+}
+
+pub fn dial_lazy_within(address: &Address, within: Duration) -> Channel {
+    connect_lazy(address, &address.endpoint().timeout(within))
 }
 
 pub fn connect_lazy(address: &Address, endpoint: &Endpoint) -> Channel {

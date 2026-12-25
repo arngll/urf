@@ -4,7 +4,7 @@
 
 use tonic::Status;
 use tonic::transport::Channel;
-use urf::calls::Calls;
+use urf::calls::{Calls, WITHIN};
 use urf::station;
 use urf::store::StoreError;
 use user_api::v1;
@@ -90,7 +90,7 @@ impl AuthService {
     }
 
     pub fn on_this_runtime(channel: Channel) -> Self {
-        Self::new(Calls::on_this_runtime(channel, crate::WITHIN))
+        Self::new(Calls::on_this_runtime(channel, WITHIN))
     }
 
     async fn accounts<T, F>(

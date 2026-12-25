@@ -277,18 +277,20 @@ it in every area that has it but their own.
 The methods of the forwarding handle are asynchronous, because the
 sessions that use it are.  Those of the other two are synchronous.  A
 method starts the call on a thread that the client keeps for the
-purpose, with a tokio runtime of its own, and waits for the answer.
-Nearly two hundred places in stationd, `ubbnode` and the Internet
-servers call these methods, many from code that is not asynchronous, and
-they were written for a store that answers through a channel in the same
-way.  An asynchronous client is better, since a waiting call then holds
-no thread, and it can replace this one a program at a time.  The client
-does not use its caller's runtime, because a caller that blocks the only
-thread of a runtime would stop the call it is waiting for.
+purpose, with a tokio runtime of its own, and waits for the answer.  The
+thread and the connection are those of `urf::calls`, which
+`userd-client` uses too.  Nearly two hundred places in stationd,
+`ubbnode` and the Internet servers call these methods, many from code
+that is not asynchronous, and they were written for a store that answers
+through a channel in the same way.  An asynchronous client is better,
+since a waiting call then holds no thread, and it can replace this one a
+program at a time.  The client does not use its caller's runtime,
+because a caller that blocks the only thread of a runtime would stop the
+call it is waiting for.
 
-A call has thirty seconds to be answered.  After that the method returns
-an error, as it does when the connection fails, and the caller treats it
-as it does any other failure of a store.
+A call has thirty seconds (`urf::calls::WITHIN`) to be answered.  After
+that the method returns an error, as it does when the connection fails,
+and the caller treats it as it does any other failure of a store.
 
 Housekeeping has no such limit.  How long a run takes depends on the size
 of the store and on how fast `userd` answers, and `messagesd` finishes it

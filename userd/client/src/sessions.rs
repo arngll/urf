@@ -13,8 +13,6 @@ use urf::transport::{Address, Protocol};
 
 mod wire;
 
-const REPLY: Duration = Duration::from_secs(5);
-
 pub const FIRST_WAIT: Duration = Duration::from_millis(100);
 pub const LONGEST_WAIT: Duration = Duration::from_secs(10);
 
@@ -138,7 +136,7 @@ pub struct Sessions {
 
 impl Sessions {
     pub fn at(address: &urf::dial::Address) -> Self {
-        Self::over(urf::dial::connect_lazy(address, &address.endpoint().timeout(REPLY)))
+        Self::over(urf::dial::dial_lazy_within(address, urf::dial::REPLY))
     }
 
     pub fn over(channel: Channel) -> Self {
