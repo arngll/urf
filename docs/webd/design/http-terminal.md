@@ -50,7 +50,12 @@ that comes straight after it, whether in the same message or in the next.
 `telnet` has the same rule for an LF after a pair
 ([tty](../../stationd/design/tty.md), "Telnet Considerations").  A binary
 message is sent as it is.  Output goes to the browser as text messages, with
-any octets that are not UTF-8 replaced.
+any octets that are not UTF-8 replaced.  Each message is written to the
+connection before the next output is taken from the session's circuit, so
+when the program's flush succeeds, its text has been written to the browser's
+connection ([session-wiring](../../stationd/design/session-wiring.md),
+"Flushing a circuit").  The two directions are carried separately, so output
+still reaches a browser whose input the program is not reading.
 
 The session ends when either side does.  When the browser closes the
 WebSocket the program sees its input end, and is sent a signal if it has

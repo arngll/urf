@@ -117,19 +117,12 @@ fn reason_and_detail(
     if detail.is_empty() { write!(f, "{reason}") } else { write!(f, "{reason}: {detail}") }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg(feature = "circuit")]
+#[derive(Debug)]
 pub enum Sent {
     Data(Bytes),
     Terminal(Terminal),
-}
-
-impl From<Sent> for Received {
-    fn from(sent: Sent) -> Self {
-        match sent {
-            Sent::Data(data) => Self::Data(data),
-            Sent::Terminal(terminal) => Self::Terminal(terminal),
-        }
-    }
+    Flush(tokio::sync::oneshot::Sender<()>),
 }
 
 #[cfg(test)]

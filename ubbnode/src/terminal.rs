@@ -92,6 +92,17 @@ impl Line {
         }
     }
 
+    pub(crate) async fn last_flush(&self, tty: &Tty) {
+        match self {
+            Self::Relayed => {
+                let _ = tokio::time::timeout(GRACE, tty.flush()).await;
+            }
+            Self::Circuit(_) => {
+                let _ = tty.flush().await;
+            }
+        }
+    }
+
     pub(crate) async fn hang_up(self) {
         match self {
             Self::Relayed => {}

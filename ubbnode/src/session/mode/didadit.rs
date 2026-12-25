@@ -176,7 +176,7 @@ mod tests {
     use super::*;
     use crate::session::Proven;
     use bytes::Bytes;
-    use tokio::sync::mpsc;
+    use tokio::sync::{mpsc, oneshot};
     use urf::station;
     use urf_forward::didadit::session::Action;
     use urf_mail::message;
@@ -188,8 +188,8 @@ mod tests {
         async fn write(&mut self, data: &[u8]) {
             let _ = self.0.send(data.to_vec());
         }
-        async fn flush(&mut self) -> Result<(), urf_term::Error> {
-            Ok(())
+        async fn flush(&mut self, done: oneshot::Sender<()>) {
+            let _ = done.send(());
         }
         async fn set_mode(&mut self, _mode: urf_term::Mode) {}
     }

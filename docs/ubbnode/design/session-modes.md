@@ -298,10 +298,13 @@ station or a conference, it waits for half a second without any, so that the
 terminal can still gather small pieces into one packet.
 
 A session relayed by `telnet`, `ssh` or `webd` knows less.  Its flush
-returns when that program has handed the text to the caller's connection, and
-that is the moment the idle time starts from.  If the connection has ended
-the flush fails instead, so the session does not take the text for
-delivered.
+returns when that program has written the text to the caller's connection, and
+that is the moment the idle time starts from.  If the connection ends with
+the text still queued the flush fails instead, so the session does not take
+the text for delivered, and `READ` leaves the message unread.  If the caller
+stops reading, the flush waits, and the session goes idle at its limit.  The
+flush with which a relayed session ends waits five seconds at most, so that
+such a caller does not keep `ubbnode` running.
 
 ### Initial mode selection
 

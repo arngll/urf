@@ -8,7 +8,7 @@ use tokio::time::Instant;
 
 use urf::circuit;
 use urf::circuit::Terminal;
-use urf_term::{Error, Mode, NetworkHandle};
+use urf_term::{Mode, NetworkHandle};
 
 const QUEUE: usize = 4;
 const MOST_HELD: usize = 4096;
@@ -37,10 +37,8 @@ impl NetworkHandle for Network {
         let _ = self.output.send(Output::Write(Bytes::copy_from_slice(data))).await;
     }
 
-    async fn flush(&mut self) -> Result<(), Error> {
-        let (done, flushed) = oneshot::channel();
-        self.output.send(Output::Flush(done)).await.map_err(|_| Error::Disconnected)?;
-        flushed.await.map_err(|_| Error::Disconnected)
+    async fn flush(&mut self, done: oneshot::Sender<()>) {
+        let _ = self.output.send(Output::Flush(done)).await;
     }
 
     async fn set_mode(&mut self, mode: Mode) {
@@ -75,9 +73,7 @@ impl Held {
             Output::Write(data) => self.write(&data).await,
             Output::Flush(done) => {
                 self.send().await;
-                if !self.sender.is_closed() {
-                    let _ = done.send(());
-                }
+                let _ = self.sender.flush(done).await;
             }
             Output::Mode(mode) => {
                 self.send().await;

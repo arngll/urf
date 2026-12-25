@@ -74,10 +74,16 @@ async fn write<P: Carries>(
     let paclen = paclen(&writer).await;
     let _ = known.send(paclen.min(writer.largest_packet()));
     while let Some(sent) = circuit::next_sent(&mut to_send, &closed).await {
-        if let Sent::Data(data) = sent
-            && writer.write(data, paclen).await.is_err()
-        {
-            return;
+        match sent {
+            Sent::Data(data) => {
+                if writer.write(data, paclen).await.is_err() {
+                    return;
+                }
+            }
+            Sent::Terminal(_) => {}
+            Sent::Flush(written) => {
+                let _ = written.send(());
+            }
         }
     }
     writer.disconnect(None).await;

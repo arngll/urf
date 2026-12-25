@@ -298,9 +298,19 @@ lasts exactly as long as the session.  Its operations take `urf-term`'s
 | `SetMode(Cooked \| Raw)` | `ICANON` on or off | cooked: line editing, echo as set, output line-ending conversion; raw: bytes pass both ways untouched, with no echo |
 | `SetEcho(None \| Character \| Line)` | `ECHO` | `None` while a password is typed |
 | `SetCharset(Ascii \| Utf8)` | `IUTF8` | how erase counts a character |
-| `Drain` | `tcdrain` | returns when every byte the child has written has been handed to the session's transport, and fails when the caller's connection has ended |
+| `Drain` | `tcdrain` | returns when every byte the child has written has been written to the caller's connection, and fails when that connection ends first |
 
 The line ending is fixed by the origin, and `Get` reports it.
+
+`Drain` waits as long as the caller's connection takes no more.  The wait
+ends when the caller reads, or when the connection ends, which TCP brings
+about in time if the caller's machine has gone.  A program that cannot wait
+so long must set a limit of its own.  ubbnode goes by its idle time, and
+gives its last flush five seconds.  Once the program has exited, the
+relaying program likewise waits no longer than its grace period for the
+caller to take what is left, and then counts the session as ended.  The
+text stays queued for as long as the connection is up, and the caller is
+disconnected after it.
 
 **Ordering.**  A mode change must take effect at an exact point in the
 data, but the request travels on a different socket and is not ordered

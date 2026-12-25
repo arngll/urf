@@ -24,8 +24,8 @@ impl NetworkHandle for MockNetwork {
     async fn write(&mut self, data: &[u8]) {
         self.writes.lock().unwrap().push(data.to_vec());
     }
-    async fn flush(&mut self) -> Result<(), Error> {
-        Ok(())
+    async fn flush(&mut self, done: oneshot::Sender<()>) {
+        let _ = done.send(());
     }
     async fn set_mode(&mut self, mode: Mode) {
         *self.mode.lock().unwrap() = mode;

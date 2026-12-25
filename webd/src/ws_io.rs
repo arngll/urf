@@ -10,50 +10,50 @@
 
 use axum::extract::ws::{Message, Utf8Bytes, WebSocket};
 use bytes::Bytes;
+use futures_util::stream::{SplitSink, SplitStream};
 use futures_util::{SinkExt, StreamExt};
 
-use urf::circuit::Circuit;
-use urf::circuit::Received;
+use urf::circuit::{Circuit, Reader, Received, Sender};
 
 pub(crate) async fn ws_bridge(ws: WebSocket, circuit: Circuit) {
-    let (mut ws_writer, mut ws_reader) = ws.split();
-    let (sender, mut reader) = circuit.split();
-    let mut input = Input::default();
-
-    loop {
-        tokio::select! {
-            biased;
-
-            received = reader.recv() => {
-                let data = match received {
-                    Ok(Received::Data(data)) => data,
-                    Ok(Received::Terminal(_) | Received::Reset(_) | Received::Lost(_)) => continue,
-                    Ok(Received::Closed(_)) | Err(_) => break,
-                };
-                let text = String::from_utf8_lossy(&data).into_owned();
-                if ws_writer.send(Message::Text(text.into())).await.is_err() {
-                    break;
-                }
-            }
-
-            msg = ws_reader.next() => {
-                let data = match msg {
-                    Some(Ok(Message::Text(text))) => input.text(text),
-                    Some(Ok(Message::Binary(data))) => input.binary(data),
-                    Some(Ok(Message::Close(_))) | None => break,
-                    Some(Ok(_)) => continue,
-                    Some(Err(e)) => {
-                        log::debug!("WebSocket recv error: {e}");
-                        break;
-                    }
-                };
-                if sender.send(data).await.is_err() {
-                    break;
-                }
-            }
-        }
+    let (ws_writer, ws_reader) = ws.split();
+    let (sender, reader) = circuit.split();
+    tokio::select! {
+        () = send_output(reader, ws_writer) => {}
+        () = send_input(ws_reader, &sender) => {}
     }
     sender.disconnect();
+}
+
+async fn send_output(mut reader: Box<dyn Reader>, mut ws_writer: SplitSink<WebSocket, Message>) {
+    loop {
+        let data = match reader.recv().await {
+            Ok(Received::Data(data)) => data,
+            Ok(Received::Terminal(_) | Received::Reset(_) | Received::Lost(_)) => continue,
+            Ok(Received::Closed(_)) | Err(_) => return,
+        };
+        let text = String::from_utf8_lossy(&data).into_owned();
+        if ws_writer.send(Message::Text(text.into())).await.is_err() {
+            return;
+        }
+    }
+}
+
+async fn send_input(mut ws_reader: SplitStream<WebSocket>, sender: &Sender) {
+    let mut input = Input::default();
+    loop {
+        let data = match ws_reader.next().await {
+            Some(Ok(Message::Text(text))) => input.text(text),
+            Some(Ok(Message::Binary(data))) => input.binary(data),
+            Some(Ok(Message::Close(_))) | None => return,
+            Some(Ok(_)) => continue,
+            Some(Err(e)) => {
+                log::debug!("WebSocket recv error: {e}");
+                return;
+            }
+        };
+        let _ = sender.send(data).await;
+    }
 }
 
 #[derive(Debug, Default)]

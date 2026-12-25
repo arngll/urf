@@ -352,6 +352,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> TelnetStream<S> {
         }
         self.writer.flush().await?;
         self.writer.get_mut().write_all(&escaped).await?;
+        self.writer.get_mut().flush().await?;
         Ok(())
     }
 

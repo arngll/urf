@@ -43,8 +43,8 @@ pub trait Reader: Send + Sync {
 A circuit has two halves.  Every transport sends in the same way,
 through a bounded channel and a cancellation token, so the sending half
 is one concrete type, cloned wherever something writes.  What it sends
-is either data or a change to the terminal (`Sent`), on one channel so
-that the two stay in order.  `ended` holds the reason if the side that
+is data, a change to the terminal or a flush (`Sent`), on one channel so
+that they stay in order.  `ended` holds the reason if the side that
 ends the circuit gives one (`Sender::close`).  Only the reading half
 differs (an in-memory pair's `mpsc::Receiver`, or the gRPC stream from
 packetd), so it is a trait.  Its `recv` takes `&mut self` because the
@@ -68,6 +68,66 @@ is in the `Close { reason, detail }` of `Received::Closed`.
 ([packet-api.md](../../packetd/design/packet-api.md)).  `Received`,
 `Close` and their companions are in `urf::circuit`, with the in-process
 circuits.
+
+### Flushing a circuit
+
+`Sender::send` returns when the data is in the circuit's queue, which says
+nothing about whether anyone has read it.  A program that must know, as the
+BBS must before it marks a message read, asks with `Sender::flush`.  It
+puts a reply channel in the queue behind the data, so the order of the
+queue says what the answer covers, and nothing has to be counted.
+
+The reader of an in-memory pair answers the flush when it comes to it, which
+is when the program that owns the reader calls `recv` again after it took
+the last of the data ahead of the flush.  Asking for the next item is
+therefore a promise: whoever calls `recv` says that everything it received
+before has been written to where it was going, and flushed.  Nothing else
+tells the reader so, and it can't check.  A program that collects several
+items and writes them later, or that puts each one in a queue of its own and
+asks for the next, does not keep the promise, and a flush would be answered
+while the data was still in its hands.  Such a program may read a circuit
+only if the other end never flushes.
+
+The one thing that flushes a circuit is the terminal that `tty::attach` puts
+on a session's end of it, so the promise binds whoever reads the other end:
+the relays to a caller's connection in `telnet`, `ssh` and `webd`, and
+TTY-Link's socket.  The terminal's own reader queues what the caller types,
+and chat links, forwarding sessions and the gateway collect input into lines
+and blocks before they use it.  They may, because no terminal is at the
+other end of what they read, and a circuit from packetd has no flush for its
+reader to answer.
+
+A relay that can no longer write has not kept the promise for what it could
+not write, and must see that no later flush succeeds.  `telnet` and `webd`
+stop reading the circuit when a write fails, which drops the reader and with
+it every flush still in the queue.  `pump` has to go on reading, because it
+learns from the circuit when to hang up, so it calls
+`Reader::refuse_flushes` before it asks for the next item.  From then on the
+reader drops each flush it comes to, which its asker sees as a failure, and
+still returns everything else.  A flush also fails if either end closes the
+circuit before the reader comes to it.
+
+TTY-Link's socket keeps less than the whole promise.  Its reader feeds a
+gRPC stream, which asks for the next message when it has encoded the last,
+so the answer says that the text is in the stream's buffer.  That is enough
+for TTY-Link, which flushes only its last words to a party before it hangs
+up and decides nothing by the answer.
+
+A relay must go on taking output while the circuit has no room for what the
+caller typed.  A program that waits for its flush reads no input, so if the
+relay waited for room first, neither would ever go on.  `pump` and `webd`
+carry the two directions separately, and `telnet`, which answers
+negotiation on the connection it reads from, keeps what it could not send
+and reads no more from the caller until the circuit has taken it.
+
+The answer means that the relay has written the text, and not that the
+caller has it.  Text may still be in the kernel's buffers for the
+connection, or, for `ssh`, in the queue between a channel and the task that
+encrypts for the whole connection.
+
+On a circuit from packetd the task that writes to packetd answers the flush
+after it has given packetd the data.  How much of that has gone out over
+the air is what `Outbound` is for.
 
 ### Where circuits come from
 

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: ISC
 
+use std::collections::VecDeque;
 use std::pin::Pin;
 use std::sync::OnceLock;
 use std::task::{Context, Poll};
@@ -15,7 +16,7 @@ use tokio_util::sync::CancellationToken;
 use crate::codec::{self, TelnetStream};
 use internet_utils::handler::Given;
 use stationd_session::answering::{Answering, Visitor};
-use urf::circuit::{Circuit, Close, Reason, Received, Size, Terminal, pair};
+use urf::circuit::{Circuit, Close, Reason, Received, Sender, Size, Terminal, pair};
 use urf::station;
 use urf::transport::Protocol;
 use urf_config::listener;
@@ -144,11 +145,9 @@ impl<S: AsyncWrite + Unpin> AsyncWrite for Watched<'_, S> {
     }
 }
 
-fn hang_up(circuit: &Circuit, broke: &OnceLock<String>) {
+fn hang_up(circuit: &Sender, broke: &OnceLock<String>) {
     match broke.get() {
-        Some(why) => {
-            circuit.sender().close(Close { reason: Reason::LinkFailure, detail: why.clone() });
-        }
+        Some(why) => circuit.close(Close { reason: Reason::LinkFailure, detail: why.clone() }),
         None => circuit.disconnect(),
     }
 }
@@ -251,27 +250,52 @@ where
     }
 }
 
-async fn bridge<S>(mut telnet: TelnetStream<S>, mut circuit: Circuit, broke: &OnceLock<String>)
+enum Typed {
+    Data(Bytes),
+    Terminal(Terminal),
+}
+
+async fn send_typed(
+    circuit: &Sender,
+    typed: &mut VecDeque<Typed>,
+) -> Result<(), urf::circuit::Error> {
+    while let Some(next) = typed.front() {
+        match next {
+            Typed::Data(data) => circuit.send(data.clone()).await?,
+            Typed::Terminal(terminal) => circuit.set_terminal(*terminal).await?,
+        }
+        typed.pop_front();
+    }
+    Ok(())
+}
+
+async fn bridge<S>(mut telnet: TelnetStream<S>, circuit: Circuit, broke: &OnceLock<String>)
 where
     S: AsyncRead + AsyncWrite + Unpin,
 {
     enum Got {
         Received(Result<Received, urf::circuit::Error>),
+        Sent(Result<(), urf::circuit::Error>),
         Event(Option<Result<TelnetEvent, nectar::error::TelnetError>>),
     }
+    let (sender, mut reader) = circuit.split();
+    let mut typed = VecDeque::new();
     loop {
+        let all_sent = typed.is_empty();
         let got = tokio::select! {
-            received = circuit.recv() => Got::Received(received),
-            event = telnet.reader.next() => Got::Event(event),
+            received = reader.recv() => Got::Received(received),
+            sent = send_typed(&sender, &mut typed), if !all_sent => Got::Sent(sent),
+            event = telnet.reader.next(), if all_sent => Got::Event(event),
         };
         let bridged = match got {
             Got::Received(received) => deliver(&mut telnet, received).await,
-            Got::Event(event) => relay(&mut telnet, &circuit, event).await,
+            Got::Sent(sent) => sent.map_err(|_| Ended::Closed),
+            Got::Event(event) => relay(&mut telnet, &mut typed, event).await,
         };
         match bridged {
             Ok(()) => {}
             Err(Ended::Broken) => {
-                hang_up(&circuit, broke);
+                hang_up(&sender, broke);
                 return;
             }
             Err(Ended::Closed) => return,
@@ -307,7 +331,7 @@ where
 
 async fn relay<S>(
     telnet: &mut TelnetStream<S>,
-    circuit: &Circuit,
+    typed: &mut VecDeque<Typed>,
     event: Option<Result<TelnetEvent, nectar::error::TelnetError>>,
 ) -> Result<(), Ended>
 where
@@ -318,24 +342,23 @@ where
     };
     let after = match event {
         TelnetEvent::Character(ch) => {
-            let (batch, after) = typed(telnet, ch);
-            circuit.send(Bytes::from(batch)).await.map_err(|_| Ended::Closed)?;
+            let (batch, after) = characters(telnet, ch);
+            typed.push_back(Typed::Data(Bytes::from(batch)));
             after
         }
         other => Some(other),
     };
     match after {
-        Some(TelnetEvent::Subnegotiate(SubnegotiationType::WindowSize(columns, rows))) => circuit
-            .sender()
-            .set_terminal(Terminal::Size(Size { columns, rows }))
-            .await
-            .map_err(|_| Ended::Closed),
-        Some(other) => answer(telnet, circuit, &other).await,
+        Some(TelnetEvent::Subnegotiate(SubnegotiationType::WindowSize(columns, rows))) => {
+            typed.push_back(Typed::Terminal(Terminal::Size(Size { columns, rows })));
+            Ok(())
+        }
+        Some(other) => answer(telnet, typed, &other).await,
         None => Ok(()),
     }
 }
 
-fn typed<S>(telnet: &mut TelnetStream<S>, first: u8) -> (Vec<u8>, Option<TelnetEvent>)
+fn characters<S>(telnet: &mut TelnetStream<S>, first: u8) -> (Vec<u8>, Option<TelnetEvent>)
 where
     S: AsyncRead + AsyncWrite + Unpin,
 {
@@ -351,7 +374,7 @@ where
 
 async fn answer<S>(
     telnet: &mut TelnetStream<S>,
-    circuit: &Circuit,
+    typed: &mut VecDeque<Typed>,
     event: &TelnetEvent,
 ) -> Result<(), Ended>
 where
@@ -360,8 +383,7 @@ where
     let echoed = telnet.echo;
     telnet.answer(event).await.map_err(|_| Ended::Broken)?;
     if telnet.echo != echoed {
-        let local_echo = Terminal::LocalEcho(!telnet.echo);
-        circuit.sender().set_terminal(local_echo).await.map_err(|_| Ended::Closed)?;
+        typed.push_back(Typed::Terminal(Terminal::LocalEcho(!telnet.echo)));
     }
     Ok(())
 }

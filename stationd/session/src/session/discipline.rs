@@ -7,7 +7,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::station_socket::tty::{self as station_tty, Delivered, Written};
 use crate::tty::{Attachment, Terminal, attach};
-use urf::circuit::Circuit;
+use urf::circuit::{self, Circuit};
 use urf_term::{Applied, Change, Read, TtyReader, TtyWriter};
 
 const CHUNK: usize = 4096;
@@ -87,12 +87,23 @@ where
     tokio::spawn(typed(tty_reader, to_child));
     let (requests, asked) = mpsc::channel(REQUESTS);
     let discipline = Discipline { requests, writer: writer.clone() };
-    let output = Output { writer, line_ending, written: Written(0), asked: Some(asked) };
+    let output =
+        Output { writer: writer.clone(), line_ending, written: Written(0), asked: Some(asked) };
+    let ended = CancellationToken::new();
+    let hanging_up = tokio::spawn(hang_up_after(ended.clone(), writer, sender));
+    let ending = ended.drop_guard();
     let done = tokio::spawn(async move {
         output.run(from_child).await;
-        sender.disconnect();
+        drop(ending);
+        let _ = hanging_up.await;
     });
     Bridged { discipline, hung_up, done }
+}
+
+async fn hang_up_after(ended: CancellationToken, writer: TtyWriter, sender: circuit::Sender) {
+    ended.cancelled().await;
+    let _ = writer.flush().await;
+    sender.disconnect();
 }
 
 async fn typed(mut reader: TtyReader, mut to_child: impl AsyncWrite + Unpin) {
@@ -144,7 +155,6 @@ impl Output {
                 }
             }
         }
-        let _ = self.writer.flush().await;
     }
 
     async fn answer(&mut self, request: Request) {

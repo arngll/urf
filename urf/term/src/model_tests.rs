@@ -63,8 +63,8 @@ impl NetworkHandle for Network {
     async fn write(&mut self, data: &[u8]) {
         record(&mut self.0.lock().unwrap(), data);
     }
-    async fn flush(&mut self) -> Result<(), Error> {
-        Ok(())
+    async fn flush(&mut self, done: oneshot::Sender<()>) {
+        let _ = done.send(());
     }
     async fn set_mode(&mut self, mode: Mode) {
         self.0.lock().unwrap().push(Out::Mode(mode));

@@ -97,7 +97,9 @@ impl Port {
     pub(crate) async fn open(&self, circuit: Circuit) -> Option<Operator> {
         let attached = attach(circuit, internet_terminal(false));
         let Some(slot) = self.slots.open(attached.writer.clone()).await else {
-            hang_up(&attached, "*** Every slot is open already.").await;
+            tokio::spawn(async move {
+                hang_up(&attached, "*** Every slot is open already.").await;
+            });
             return None;
         };
         Some(Operator { slots: self.slots.clone(), slot, attached })

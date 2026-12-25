@@ -22,7 +22,7 @@ use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use bytes::Bytes;
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, oneshot};
 use tokio_util::sync::CancellationToken;
 
 use super::gathering::{Gathering, Held};
@@ -75,6 +75,10 @@ impl Sender {
         self.put(Sent::Terminal(terminal)).await
     }
 
+    pub async fn flush(&self, written: oneshot::Sender<()>) -> Result<(), Error> {
+        self.put(Sent::Flush(written)).await
+    }
+
     async fn put(&self, sent: Sent) -> Result<(), Error> {
         if self.closed.is_cancelled() {
             return Err(Error::Disconnected);
@@ -88,10 +92,6 @@ impl Sender {
     #[cfg(feature = "full")]
     pub(crate) fn sent(&self) -> Arc<AtomicU64> {
         self.sent.clone()
-    }
-
-    pub fn is_closed(&self) -> bool {
-        self.closed.is_cancelled() || self.tx.is_closed()
     }
 
     /// Tear down the connection.
@@ -135,6 +135,8 @@ pub trait Reader: Send + Sync {
     async fn recv(&mut self) -> Result<Received, Error>;
 
     async fn closed(&mut self) {}
+
+    fn refuse_flushes(&mut self) {}
 }
 
 /// A connection between a transport and a session.
@@ -278,9 +280,13 @@ async fn pump_outbound(
     let mut taking = true;
     loop {
         match reader.recv().await {
-            Ok(Received::Data(data)) => {
-                taking = taking && to_io.write_all(&data).await.is_ok();
+            Ok(Received::Data(data)) if taking => {
+                taking = to_io.write_all(&data).await.is_ok() && to_io.flush().await.is_ok();
+                if !taking {
+                    reader.refuse_flushes();
+                }
             }
+            Ok(Received::Data(_)) => {}
             Ok(Received::Terminal(Terminal::Size(size))) => resize(size),
             Ok(Received::Reset(_) | Received::Lost(_) | Received::Terminal(_)) => {}
             Ok(Received::Closed(_)) | Err(_) => break,
@@ -305,7 +311,12 @@ pub fn pair(capacity: usize) -> (Circuit, Circuit) {
     let end = |tx, rx| {
         Circuit::new(
             Sender { tx, closed: closed.clone(), ended: ended.clone(), sent: Arc::default() },
-            Box::new(ChannelReader { rx, closed: closed.clone(), ended: ended.clone() }),
+            Box::new(ChannelReader {
+                rx,
+                closed: closed.clone(),
+                ended: ended.clone(),
+                refuses_flushes: false,
+            }),
         )
     };
     (end(a_tx, a_rx), end(b_tx, b_rx))
@@ -316,20 +327,36 @@ pub(crate) struct ChannelReader {
     rx: mpsc::Receiver<Sent>,
     closed: CancellationToken,
     ended: Arc<OnceLock<Close>>,
+    refuses_flushes: bool,
 }
 
 #[async_trait::async_trait]
 impl Reader for ChannelReader {
     async fn recv(&mut self) -> Result<Received, Error> {
-        let sent = tokio::select! {
-            biased;
-            sent = self.rx.recv() => sent,
-            () = self.closed.cancelled() => self.rx.try_recv().ok(),
-        };
-        Ok(sent.map_or_else(
-            || Received::Closed(self.ended.get().cloned().unwrap_or_else(Close::normal)),
-            Received::from,
-        ))
+        loop {
+            let sent = tokio::select! {
+                biased;
+                sent = self.rx.recv() => sent,
+                () = self.closed.cancelled() => self.rx.try_recv().ok(),
+            };
+            match sent {
+                Some(Sent::Data(data)) => return Ok(Received::Data(data)),
+                Some(Sent::Terminal(terminal)) => return Ok(Received::Terminal(terminal)),
+                Some(Sent::Flush(written)) => {
+                    if !self.refuses_flushes && !self.closed.is_cancelled() {
+                        let _ = written.send(());
+                    }
+                }
+                None => {
+                    let close = self.ended.get().cloned().unwrap_or_else(Close::normal);
+                    return Ok(Received::Closed(close));
+                }
+            }
+        }
+    }
+
+    fn refuse_flushes(&mut self) {
+        self.refuses_flushes = true;
     }
 }
 

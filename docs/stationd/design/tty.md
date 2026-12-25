@@ -373,7 +373,7 @@ pub trait NetworkHandle: Send + 'static {
     async fn write(&mut self, data: &[u8]);
 
     /// Flush buffered output.
-    async fn flush(&mut self) -> Result<(), Error>;
+    async fn flush(&mut self, done: oneshot::Sender<()>);
 
     /// Notify the transport of a raw/cooked mode change.
     async fn set_mode(&mut self, mode: Mode);
@@ -459,8 +459,11 @@ time-sensitive:
   iteration.  If switching modes, the read loop breaks and
   re-dispatches to the appropriate read function.
 - **`set_echo`**: takes effect immediately.
-- **`flush`**: forwarded to `NetworkHandle::flush()`, and fails when
-  that does.
+- **`flush`**: the reply is passed to `NetworkHandle::flush()`, behind
+  what was written before it, and the flush fails if the reply is dropped
+  without an answer.  The TTY does not wait for the answer.  It goes on
+  editing and echoing what the caller types while the caller's connection
+  is slow to take the output.
 
 ## Output Buffering
 
@@ -471,8 +474,8 @@ packets:
 - `write()` adds to what is held.
 - `flush()` sends all of it on the circuit at once.  The circuit's
   writer cuts it into packets of the circuit's paclen, which only it
-  knows.  If the circuit has ended, the flush fails, whether the circuit
-  refused what was held just now or something written before it.
+  knows.  The flush is answered when that writer has given packetd all of
+  it, and it fails if the circuit ends first.
 - If no flush comes, a timer sends what is held.  The delay is
   `station.max_data_wait`, 20 ms by default, counted from the first byte
   held.  Once 4096 bytes are held they are sent without waiting for it.
@@ -496,8 +499,12 @@ A typical BBS interaction therefore produces minimal packets:
    packets.
 
 Output to telnet, SSH and web sessions is not held: each `write()` is
-sent at once, and `flush()` has nothing left to send, but it still says
-whether the circuit is up.
+sent on the circuit at once.  The circuit there is a queue in memory
+between the TTY and the code that writes to the caller's connection, so
+text on the circuit may not have reached the connection.  `flush()`
+therefore goes through the same queue, and is answered when everything
+ahead of it has been written to the connection
+([session-wiring](session-wiring.md), "Flushing a circuit").
 
 ## Line Ending Configuration
 

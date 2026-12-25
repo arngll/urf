@@ -341,7 +341,7 @@ pub(crate) mod mock_io {
     use std::sync::{Arc, Mutex};
 
     use bytes::Bytes;
-    use tokio::sync::mpsc;
+    use tokio::sync::{mpsc, oneshot};
 
     use urf_term::Charset;
     use urf_term::Config;
@@ -363,8 +363,8 @@ pub(crate) mod mock_io {
         async fn write(&mut self, data: &[u8]) {
             self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push(data.to_vec());
         }
-        async fn flush(&mut self) -> Result<(), urf_term::Error> {
-            Ok(())
+        async fn flush(&mut self, done: oneshot::Sender<()>) {
+            let _ = done.send(());
         }
         async fn set_mode(&mut self, _mode: urf_term::Mode) {}
     }

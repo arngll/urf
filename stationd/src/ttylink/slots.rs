@@ -161,8 +161,8 @@ mod tests {
 
     impl urf_term::NetworkHandle for Nowhere {
         async fn write(&mut self, _: &[u8]) {}
-        async fn flush(&mut self) -> Result<(), urf_term::Error> {
-            Ok(())
+        async fn flush(&mut self, done: oneshot::Sender<()>) {
+            let _ = done.send(());
         }
         async fn set_mode(&mut self, _: urf_term::Mode) {}
     }
