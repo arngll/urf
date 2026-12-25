@@ -124,3 +124,36 @@ async fn hear(seat: Seat, writer: TtyWriter) {
         tokio::time::sleep(backoff.wait()).await;
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use urf_term::{Applied, Change, EchoPolicy, Error};
+
+    use super::*;
+
+    struct Stalled;
+
+    impl urf_term::remote::Control for Stalled {
+        async fn apply(&mut self, _: Change, _: u64) -> Result<Applied, Error> {
+            Err(Error::Disconnected)
+        }
+
+        async fn drain(&mut self, _: u64) -> Result<(), Error> {
+            std::future::pending().await
+        }
+
+        async fn echo(&mut self) -> Result<Option<EchoPolicy>, Error> {
+            Ok(None)
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_relayed_session_whose_caller_has_stalled_ends_after_the_grace_period() {
+        let (_parent, ours) = tokio::io::duplex(64);
+        let (input, output) = tokio::io::split(ours);
+        let tty = urf_term::remote::spawn(input, output, Stalled, Mode::Cooked);
+        let began = tokio::time::Instant::now();
+        Line::Relayed.last_flush(&tty).await;
+        assert_eq!(began.elapsed(), GRACE);
+    }
+}

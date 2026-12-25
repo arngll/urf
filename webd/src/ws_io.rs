@@ -89,7 +89,52 @@ impl Input {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::{Arc, Mutex};
+    use std::time::Duration;
+
+    use axum::extract::ws::WebSocketUpgrade;
+    use tokio::sync::oneshot;
+    use tokio_tungstenite::tungstenite::Message as Sent;
+
     use super::*;
+
+    const WITHIN: Duration = Duration::from_secs(20);
+
+    type Browser = tokio_tungstenite::WebSocketStream<tokio::net::TcpStream>;
+
+    async fn bridged(circuit: Circuit) -> Browser {
+        let circuit = Arc::new(Mutex::new(Some(circuit)));
+        let upgrade = move |ws: WebSocketUpgrade| {
+            let circuit = circuit.lock().unwrap().take().unwrap();
+            std::future::ready(ws.on_upgrade(move |socket| ws_bridge(socket, circuit)))
+        };
+        let app = axum::Router::new().route("/", axum::routing::get(upgrade));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let at = listener.local_addr().unwrap();
+        tokio::spawn(async move { axum::serve(listener, app).await });
+        let stream = tokio::net::TcpStream::connect(at).await.unwrap();
+        tokio_tungstenite::client_async(format!("ws://{at}/"), stream).await.unwrap().0
+    }
+
+    #[tokio::test]
+    async fn output_reaches_a_browser_that_has_typed_more_than_the_circuit_holds_and_is_flushed() {
+        let (ours, mut theirs) = urf::circuit::pair(1);
+        let mut browser = bridged(ours).await;
+        for line in ["1", "2", "3", "4"] {
+            browser.send(Sent::Text(line.into())).await.unwrap();
+        }
+        assert_eq!(theirs.recv().await, Ok(Received::Data(Bytes::from_static(b"1\r"))));
+        theirs.send(Bytes::from_static(b"hi")).await.unwrap();
+        let (written, flushed) = oneshot::channel();
+        theirs.sender().flush(written).await.unwrap();
+        let shown = tokio::time::timeout(WITHIN, browser.next()).await.expect("the output");
+        assert_eq!(shown.unwrap().unwrap(), Sent::Text("hi".into()));
+        let flushed = tokio::time::timeout(WITHIN, flushed).await.expect("an answer");
+        assert_eq!(flushed, Ok(()));
+        for line in ["2\r", "3\r", "4\r"] {
+            assert_eq!(theirs.recv().await, Ok(Received::Data(line.into())));
+        }
+    }
 
     #[test]
     fn a_text_message_with_no_line_end_is_a_line() {

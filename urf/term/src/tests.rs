@@ -1447,6 +1447,34 @@ async fn bytes_unread_while_a_raw_read_waits_are_what_it_returns() {
     assert_eq!(read_within(&mut reader, 4096).await, Ok(Read::Raw(Bytes::from_static(b"second"))));
 }
 
+struct Stalled(Vec<oneshot::Sender<()>>);
+
+impl NetworkHandle for Stalled {
+    async fn write(&mut self, _: &[u8]) {}
+    async fn flush(&mut self, done: oneshot::Sender<()>) {
+        self.0.push(done);
+    }
+    async fn set_mode(&mut self, _: Mode) {}
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_line_is_read_while_a_flush_waits_for_the_network() {
+    let (mut reader, writer, feed_tx) = spawn(
+        Config {
+            echo: None,
+            line_ending: LineEnding::CrLf,
+            mode: Mode::Cooked,
+            charset: Charset::Ascii,
+        },
+        Stalled(Vec::new()),
+    );
+    let flushing = writer.flush();
+    tokio::pin!(flushing);
+    assert!(tokio::time::timeout(std::time::Duration::from_secs(1), &mut flushing).await.is_err());
+    feed_tx.send(Bytes::from_static(b"hello\r")).await.unwrap();
+    assert_eq!(read_within(&mut reader, 80).await, Ok(Read::Line(Bytes::from_static(b"hello"))));
+}
+
 #[tokio::test]
 async fn a_change_answers_what_was_read_before_it_and_a_held_line_goes_raw() {
     let (net, writes, _mode) = MockNetwork::new();

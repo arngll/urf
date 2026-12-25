@@ -6,6 +6,7 @@ use std::time::Duration;
 
 use bytes::Bytes;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, DuplexStream, ReadBuf};
+use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
 use tokio::time::Instant;
 
@@ -29,7 +30,11 @@ const ECHO: u8 = 0x01;
 const SGA: u8 = 0x03;
 
 async fn bridged(typed: &[u8]) -> (DuplexStream, Circuit, JoinHandle<()>) {
-    let (mut caller, station) = tokio::io::duplex(1024);
+    bridged_with_room(1024, typed).await
+}
+
+async fn bridged_with_room(room: usize, typed: &[u8]) -> (DuplexStream, Circuit, JoinHandle<()>) {
+    let (mut caller, station) = tokio::io::duplex(room);
     let (ours, theirs) = pair(8);
     caller.write_all(typed).await.unwrap();
     let broke: &'static std::sync::OnceLock<String> = Box::leak(Box::default());
@@ -103,6 +108,44 @@ async fn the_circuit_reaches_the_caller_until_it_closes() {
     drop(circuit);
     drop(sender);
     bridge.await.unwrap();
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_flush_waits_until_the_caller_has_been_written_what_was_sent_before_it() {
+    let (mut caller, theirs, _bridge) = bridged_with_room(4, &[]).await;
+    theirs.send(Bytes::from_static(b"hello")).await.unwrap();
+    let (written, mut flushed) = oneshot::channel();
+    theirs.sender().flush(written).await.unwrap();
+    assert!(tokio::time::timeout(Duration::from_secs(60), &mut flushed).await.is_err());
+    assert_eq!(heard(&mut caller, 5).await, b"hello");
+    assert_eq!(flushed.await, Ok(()));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_flush_fails_when_the_callers_connection_breaks_before_what_was_sent_is_written() {
+    let (caller, theirs, _bridge) = bridged_with_room(4, &[]).await;
+    theirs.send(Bytes::from_static(b"hello")).await.unwrap();
+    let (written, mut flushed) = oneshot::channel();
+    theirs.sender().flush(written).await.unwrap();
+    assert!(tokio::time::timeout(Duration::from_secs(60), &mut flushed).await.is_err());
+    drop(caller);
+    assert!(flushed.await.is_err());
+}
+
+#[tokio::test(start_paused = true)]
+async fn output_reaches_a_caller_who_has_typed_more_than_the_circuit_holds() {
+    let typed = [b'a', IAC, DONT, ECHO, b'b', IAC, DO, ECHO].repeat(5);
+    let (mut caller, mut circuit, _bridge) = bridged(&typed).await;
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    circuit.send(Bytes::from_static(b"hi")).await.unwrap();
+    let hears = tokio::time::timeout(Duration::from_secs(60), heard(&mut caller, 2));
+    assert_eq!(hears.await.expect("the output"), b"hi");
+    for _ in 0..5 {
+        assert_eq!(circuit.recv().await, Ok(data(b"a")));
+        assert_eq!(circuit.recv().await, Ok(Received::Terminal(Terminal::LocalEcho(true))));
+        assert_eq!(circuit.recv().await, Ok(data(b"b")));
+        assert_eq!(circuit.recv().await, Ok(Received::Terminal(Terminal::LocalEcho(false))));
+    }
 }
 
 #[tokio::test]

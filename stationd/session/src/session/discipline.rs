@@ -234,17 +234,33 @@ mod tests {
         assert_eq!(tty.read_raw_bytes(&mut typed).await, Ok(6));
         tty.unread(&typed);
         assert_eq!(tty.read_line().await, Ok(Bytes::from_static(b"hello")));
-        tty.flush().await.unwrap();
+        assert_eq!(heard_during(&mut far, tty.flush()).await, (Ok(()), "hello\r\n".to_owned()));
         far.send(Bytes::from_static(b"bye\r")).await.unwrap();
         assert_eq!(tty.read_line().await, Ok(Bytes::from_static(b"bye")));
         tty.send("73\n").await.unwrap();
 
-        hears(&mut far, "hello\r\nbye\r\n73\r\n").await;
+        hears(&mut far, "bye\r\n73\r\n").await;
+    }
+
+    async fn heard_during<T>(far: &mut Circuit, doing: impl Future<Output = T>) -> (T, String) {
+        tokio::pin!(doing);
+        let mut heard = Vec::new();
+        loop {
+            let received = tokio::select! {
+                done = &mut doing => return (done, String::from_utf8(heard).unwrap()),
+                received = far.recv() => received,
+            };
+            match received {
+                Ok(Received::Data(data)) => heard.extend_from_slice(&data),
+                Ok(Received::Terminal(_)) => {}
+                other => panic!("{other:?}"),
+            }
+        }
     }
 
     #[tokio::test]
     async fn a_programs_flush_fails_once_the_callers_connection_has_gone() {
-        let (near, far) = urf::circuit::pair(16);
+        let (near, mut far) = urf::circuit::pair(16);
         let (ours, theirs) = tokio::net::UnixStream::pair().unwrap();
         let config = urf_term::Config {
             echo: None,
@@ -258,10 +274,66 @@ mod tests {
         let mut tty = urf_term::remote::spawn(input, output, parent, Mode::Cooked);
 
         tty.send("Message 1\n").await.unwrap();
-        assert_eq!(tty.flush().await, Ok(()));
+        assert_eq!(heard_during(&mut far, tty.flush()).await, (Ok(()), "Message 1\r\n".to_owned()));
         far.disconnect();
         tty.send("Message 2\n").await.unwrap();
         assert_eq!(tty.flush().await, Err(urf_term::Error::Disconnected));
+    }
+
+    fn relayed() -> (Bridged, tokio::io::DuplexStream, Circuit) {
+        let (near, far) = urf::circuit::pair(16);
+        let (ours, theirs) = tokio::io::duplex(1024);
+        let config = urf_term::Config {
+            echo: None,
+            line_ending: LineEnding::CrLf,
+            mode: Mode::Cooked,
+            charset: Charset::Ascii,
+        };
+        let bridged = start(near, ours, Terminal { config, hold: Duration::ZERO, size: None });
+        (bridged, theirs, far)
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_programs_flush_waits_until_the_callers_connection_has_taken_its_text() {
+        let (bridged, theirs, mut far) = relayed();
+        let (input, output) = tokio::io::split(theirs);
+        let parent = Parent(bridged.discipline.clone());
+        let mut tty = urf_term::remote::spawn(input, output, parent, Mode::Cooked);
+
+        tty.send("Message 1\n").await.unwrap();
+        let flushing = tty.flush();
+        tokio::pin!(flushing);
+        assert!(tokio::time::timeout(Duration::from_secs(60), &mut flushing).await.is_err());
+        let (flushed, heard) = heard_during(&mut far, flushing).await;
+        assert_eq!((flushed, heard.as_str()), (Ok(()), "Message 1\r\n"));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_programs_flush_fails_when_the_callers_connection_breaks_with_its_text_queued() {
+        let (bridged, theirs, far) = relayed();
+        let (input, output) = tokio::io::split(theirs);
+        let parent = Parent(bridged.discipline.clone());
+        let mut tty = urf_term::remote::spawn(input, output, parent, Mode::Cooked);
+
+        tty.send("Message 1\n").await.unwrap();
+        let flushing = tty.flush();
+        tokio::pin!(flushing);
+        assert!(tokio::time::timeout(Duration::from_secs(60), &mut flushing).await.is_err());
+        drop(far);
+        assert_eq!(flushing.await, Err(urf_term::Error::Disconnected));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_caller_who_reads_after_the_program_was_given_up_on_hears_it_all_and_is_hung_up_on() {
+        let (mut bridged, mut theirs, mut far) = relayed();
+        theirs.write_all(b"73\n").await.unwrap();
+        drop(theirs);
+        assert!(tokio::time::timeout(Duration::from_secs(5), &mut bridged.done).await.is_err());
+        bridged.done.abort();
+        drop(bridged);
+        assert_eq!(far.recv().await, Ok(Received::Data(Bytes::from_static(b"73\r\n"))));
+        let ended = tokio::time::timeout(Duration::from_secs(5), far.recv()).await;
+        assert_eq!(ended.unwrap(), Ok(Received::Closed(urf::circuit::Close::normal())));
     }
 
     async fn hears(far: &mut Circuit, expected: &str) {
@@ -322,15 +394,9 @@ mod tests {
             };
             let terminal = Terminal { config, hold: Duration::ZERO, size: None };
             let bridged = start(near, ours, terminal);
-            assert!(bridged.discipline.tell("\n*** KZ2X: call from VK2DOT?\n").await);
-            let mut heard = Vec::new();
-            while heard.len() < expected.len() {
-                match far.recv().await {
-                    Ok(Received::Data(data)) => heard.extend_from_slice(&data),
-                    other => panic!("{other:?}"),
-                }
-            }
-            assert_eq!(String::from_utf8(heard).unwrap(), expected, "{line_ending:?}");
+            let telling = bridged.discipline.tell("\n*** KZ2X: call from VK2DOT?\n");
+            let told = heard_during(&mut far, telling).await;
+            assert_eq!(told, (true, expected.to_owned()), "{line_ending:?}");
         }
     }
 }

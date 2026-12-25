@@ -37,9 +37,30 @@ async fn a_flush_sends_what_is_held_at_once() {
     let (attachment, mut far) = attached(HOLD);
     let began = tokio::time::Instant::now();
     attachment.writer.write_str("prompt> ").await.unwrap();
-    attachment.writer.flush().await.unwrap();
-    assert_eq!(hear(&mut far).await, Received::Data(Bytes::from_static(b"prompt> ")));
+    let flushing = attachment.writer.flush();
+    tokio::pin!(flushing);
+    let heard = tokio::select! {
+        heard = hear(&mut far) => heard,
+        flushed = &mut flushing => panic!("{flushed:?} before the text was read"),
+    };
+    assert_eq!(heard, Received::Data(Bytes::from_static(b"prompt> ")));
     assert_eq!(began.elapsed(), Duration::ZERO);
+    let flushed = tokio::select! {
+        flushed = &mut flushing => flushed,
+        more = hear(&mut far) => panic!("{more:?}"),
+    };
+    assert_eq!(flushed, Ok(()));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_flush_fails_when_the_circuit_ends_with_the_text_still_queued() {
+    let (attachment, far) = attached(Duration::ZERO);
+    attachment.writer.write_str("one\n").await.unwrap();
+    let flushing = attachment.writer.flush();
+    tokio::pin!(flushing);
+    assert!(tokio::time::timeout(Duration::from_secs(1), &mut flushing).await.is_err());
+    drop(far);
+    assert_eq!(flushing.await, Err(Error::Disconnected));
 }
 
 #[tokio::test(start_paused = true)]

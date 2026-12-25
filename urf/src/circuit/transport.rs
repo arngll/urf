@@ -424,6 +424,46 @@ mod channel_adapter_tests {
         assert_eq!(a.send(Bytes::from_static(b"x")).await, Err(Error::Disconnected));
     }
 
+    async fn asked_to_flush(circuit: &Circuit) -> oneshot::Receiver<()> {
+        let (written, flushed) = oneshot::channel();
+        circuit.sender().flush(written).await.unwrap();
+        flushed
+    }
+
+    #[tokio::test]
+    async fn a_flush_is_answered_when_the_reader_comes_back_after_what_was_sent_before_it() {
+        let (a, mut b) = pair(4);
+        a.send(Bytes::from_static(b"one")).await.unwrap();
+        let mut flushed = asked_to_flush(&a).await;
+        a.send(Bytes::from_static(b"two")).await.unwrap();
+        assert_eq!(b.recv().await, Ok(Received::Data(Bytes::from_static(b"one"))));
+        assert_eq!(flushed.try_recv(), Err(oneshot::error::TryRecvError::Empty));
+        assert_eq!(b.recv().await, Ok(Received::Data(Bytes::from_static(b"two"))));
+        assert_eq!(flushed.await, Ok(()));
+    }
+
+    #[tokio::test]
+    async fn a_flush_fails_when_the_far_end_goes_with_data_unread() {
+        let (a, b) = pair(4);
+        a.send(Bytes::from_static(b"one")).await.unwrap();
+        let flushed = asked_to_flush(&a).await;
+        drop(b);
+        assert!(flushed.await.is_err());
+        let (written, _flushed) = oneshot::channel();
+        assert_eq!(a.sender().flush(written).await, Err(Error::Disconnected));
+    }
+
+    #[tokio::test]
+    async fn a_flush_fails_when_the_circuit_ends_before_what_was_sent_is_read() {
+        let (a, mut b) = pair(4);
+        a.send(Bytes::from_static(b"one")).await.unwrap();
+        let flushed = asked_to_flush(&a).await;
+        b.disconnect();
+        assert_eq!(b.recv().await, Ok(Received::Data(Bytes::from_static(b"one"))));
+        assert_eq!(b.recv().await, Ok(Received::Closed(Close::normal())));
+        assert!(flushed.await.is_err());
+    }
+
     struct Failing;
 
     impl tokio::io::AsyncRead for Failing {
@@ -581,6 +621,30 @@ mod channel_adapter_tests {
         far.write_all(b"73").await.unwrap();
         drop(far);
         assert_eq!(said(&mut theirs, Duration::ZERO).await, (b"73".to_vec(), Close::normal()));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_flush_waits_until_a_pumped_stream_has_taken_what_was_sent() {
+        use tokio::io::AsyncReadExt;
+        let (ours, theirs) = pair(4);
+        let (near, mut far) = tokio::io::duplex(1);
+        let _pumped = pump(ours, near);
+        theirs.send(Bytes::from_static(b"73")).await.unwrap();
+        let mut flushed = asked_to_flush(&theirs).await;
+        assert!(tokio::time::timeout(Duration::from_secs(1), &mut flushed).await.is_err());
+        let mut taken = [0; 2];
+        far.read_exact(&mut taken).await.unwrap();
+        assert_eq!(&taken, b"73");
+        assert_eq!(flushed.await, Ok(()));
+    }
+
+    #[tokio::test]
+    async fn a_flush_fails_once_a_pumped_stream_takes_no_more() {
+        let (ours, theirs) = pair(4);
+        let (near, _far) = tokio::io::duplex(64);
+        let _pumped = pump(ours, tokio::io::join(near, Shut));
+        theirs.send(Bytes::from_static(b"lost")).await.unwrap();
+        assert!(asked_to_flush(&theirs).await.await.is_err());
     }
 
     #[tokio::test]

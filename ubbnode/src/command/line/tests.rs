@@ -3,8 +3,11 @@
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use bytes::Bytes;
+use stationd_session::session::internet_terminal;
+use stationd_session::tty;
 use tokio::time::Instant;
-use urf::circuit::{self, Outbound, Outgoing};
+use urf::circuit::{self, Outbound, Outgoing, Received};
 use urf_mail::message;
 
 use super::*;
@@ -185,4 +188,59 @@ async fn a_message_sent_through_a_relay_is_shown_once_it_is_flushed() {
     let (shown, output) = read_two(None).await;
     assert_eq!(shown, [("/WX/1".to_owned(), 0), ("/WX/2".to_owned(), 0)]);
     assert_eq!(output, ["Hello\n", "> ", "message 1\n", "message 2\n", "> ", "Timeout\n"]);
+}
+
+struct Caller {
+    circuit: circuit::Circuit,
+}
+
+impl Caller {
+    async fn hears(&mut self, expected: &str) {
+        let mut heard = Vec::new();
+        while heard.len() < expected.len() {
+            match self.circuit.recv().await {
+                Ok(Received::Data(data)) => heard.extend_from_slice(&data),
+                other => panic!("{other:?} after {heard:?}"),
+            }
+        }
+        assert_eq!(String::from_utf8(heard).unwrap(), expected);
+    }
+
+    async fn reads_a_message(&mut self) {
+        self.hears("Hello\r\n> ").await;
+        self.circuit.send(Bytes::from_static(b"R 1\r")).await.unwrap();
+    }
+}
+
+async fn relayed(caller: impl AsyncFnOnce(Caller)) -> Vec<(String, u64)> {
+    let name = message::testing::name("WX/1");
+    let greeter = Greeter::saying(vec![Response::Message(name, "message 1\n".to_owned())]);
+    let shown = greeter.shown.clone();
+    let (near, far) = circuit::pair(32);
+    let attached = tty::attach(near, internet_terminal(true));
+    let mut tty = Tty::new(attached.reader, attached.writer);
+    let mut state = test_state();
+    let mut mode = LineMode::new(greeter);
+    let (left, ()) = tokio::join!(mode.run(&mut tty, &mut state), caller(Caller { circuit: far }));
+    assert_eq!(left, None);
+    let shown = shown.lock().unwrap().clone();
+    shown
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_message_the_callers_connection_has_taken_is_shown() {
+    let shown = relayed(async |mut caller| {
+        caller.reads_a_message().await;
+        caller.hears("message 1\r\n> ").await;
+    });
+    assert_eq!(shown.await, [("/WX/1".to_owned(), 0)]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_message_still_queued_when_the_callers_connection_breaks_is_not_shown() {
+    let shown = relayed(async |mut caller| {
+        caller.reads_a_message().await;
+        tokio::time::sleep(Duration::from_secs(1)).await;
+    });
+    assert_eq!(shown.await, []);
 }

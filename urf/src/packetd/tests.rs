@@ -6,7 +6,7 @@ use std::time::Duration;
 use bytes::Bytes;
 use packet_api::v1::bind_request;
 use station_api::v1::{FindReply, FindRequest, lookup_server};
-use tokio::sync::{broadcast, mpsc};
+use tokio::sync::{broadcast, mpsc, oneshot};
 use tonic::{Request, Response, Status};
 
 use super::*;
@@ -621,6 +621,21 @@ async fn a_handed_calls_circuit_is_over_once_packetd_says_it_has_closed() {
     soon(taken.over.cancelled()).await;
     assert_eq!((packetd.written(0), packetd.disconnects(0)), (vec!["73".into()], 1));
     assert_eq!(soon(taken.circuit.recv()).await, Ok(Received::Closed(Close::normal())));
+}
+
+#[tokio::test]
+async fn a_flush_of_a_handed_calls_circuit_is_answered_and_fails_once_it_has_hung_up() {
+    let (double, packetd) = Double::recording();
+    let taken = took(handed_ax25(ax25_caller()), &packetd, double).await;
+    let sender = taken.circuit.sender();
+    sender.send(Bytes::from_static(b"73")).await.unwrap();
+    let (written, flushed) = oneshot::channel();
+    sender.flush(written).await.unwrap();
+    assert_eq!(soon(flushed).await, Ok(()));
+
+    taken.circuit.disconnect();
+    let (written, _flushed) = oneshot::channel();
+    assert_eq!(sender.flush(written).await, Err(crate::circuit::Error::Disconnected));
 }
 
 #[tokio::test]
