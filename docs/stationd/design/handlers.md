@@ -340,6 +340,14 @@ partner's `con_timeout`.  A gateway login has no limit once the call is
 made, because its client may have nothing to send for a long time while a
 slow radio link carries a message.
 
+A client like that, or a caller whose `telnet` or `ssh` session has no
+limit of its own, is watched by TCP.  `Handler::started` turns on
+keepalive for the connection of every handler.  After five minutes without
+traffic the kernel asks the client's host whether the connection still
+exists.  A host that is there answers by itself, however long its user is
+silent.  If none answers, the kernel ends the connection, and with Linux's
+usual settings that takes about eleven minutes more.
+
 The wait is `internet_utils::serve::unless_silent`, which `Lines` applies
 to each line it reads.  `telnet` limits the time a caller has to log in,
 and after that a session is ended by the program that serves it.
@@ -449,11 +457,11 @@ it leaves nothing behind that the next stationd would run into.
 `internet_utils::handler` is the handler's side.  `Handler::started`
 takes the connection from descriptor 0, reads the environment into typed
 values (`Given`) and the stanza into its settings, loads the certificate,
-connects to stationd, and sets up logging on standard error.  A variable
-that is missing or malformed is an error that names it.  It points
-descriptors 0 and 1 at `/dev/null` once it has the connection, so that
-closing the connection closes it and nothing printed by accident reaches
-the client.
+connects to stationd, and sets up logging on standard error.  It also
+turns on TCP keepalive.  A variable that is missing or malformed is an
+error that names it.  It points descriptors 0 and 1 at `/dev/null` once it
+has the connection, so that closing the connection closes it and nothing
+printed by accident reaches the client.
 
 `Handler::serve` runs the conversation until it ends or SIGTERM arrives.
 The conversation receives the connection as `Opened`: either `Secured`,
