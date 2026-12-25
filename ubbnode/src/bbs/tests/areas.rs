@@ -320,6 +320,27 @@ async fn a_mark_in_the_sent_area_is_listed_as_sent() {
 }
 
 #[tokio::test]
+async fn a_message_marked_by_both_of_its_names_is_marked_in_both_areas() {
+    let mut ui = n7lem_who_has_sent_four(&station_with_mail()).await;
+    assert_eq!(say(&mut ui, "MARK TODO /K1ABC/2 SENT/1").await, said("2 added to todo.\n"));
+    assert_eq!(
+        say(&mut ui, "MARK").await,
+        said(concat!(
+            "/K1ABC       seen           1\n",
+            "/K1ABC       todo           1\n",
+            "/N7LEM/SENT  seen           4\n",
+            "/N7LEM/SENT  todo           1\n",
+            "/WX          seen           1\n",
+        ))
+    );
+    assert_eq!(say(&mut ui, "MARK TODO SENT/1 /K1ABC/2").await, said("0 added to todo.\n"));
+    assert_eq!(
+        say(&mut ui, "MARK TODO SENT/1 /K1ABC/2 /DELETE").await,
+        said("2 taken from todo.\n")
+    );
+}
+
+#[tokio::test]
 async fn nobody_else_finds_a_message_in_a_users_sent_area() {
     let messages = station_with_mail();
     n7lem_who_has_sent_four(&messages).await;

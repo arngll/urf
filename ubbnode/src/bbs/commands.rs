@@ -1021,13 +1021,17 @@ mod tests {
         assert_eq!(bound("unk 4"), BbsCommands::Unkill { which: vec![selected("AX25/4")] });
         assert_eq!(
             bound("mark Todo 4"),
-            BbsCommands::Mark { name: todo(), which: selected("AX25/4"), mark: SequenceMark::Add }
+            BbsCommands::Mark {
+                name: todo(),
+                which: vec![selected("AX25/4")],
+                mark: SequenceMark::Add
+            }
         );
         assert_eq!(
             bound("mark todo 4 7-8 /d"),
             BbsCommands::Mark {
                 name: todo(),
-                which: Selection::Or(Box::new(selected("AX25/4")), Box::new(selected("AX25/7-8"))),
+                which: vec![selected("AX25/4"), selected("AX25/7-8")],
                 mark: SequenceMark::Delete
             }
         );
