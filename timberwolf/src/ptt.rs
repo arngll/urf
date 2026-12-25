@@ -114,13 +114,4 @@ impl Ptt for GpioPtt {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn noop_ptt_does_nothing() {
-        let mut ptt = NoOpPtt;
-        ptt.key().unwrap();
-        ptt.unkey().unwrap();
-    }
-}
+pub(crate) mod tests;

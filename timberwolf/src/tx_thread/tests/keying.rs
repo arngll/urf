@@ -5,6 +5,7 @@ use std::time::{Duration, Instant};
 
 use super::*;
 use crate::channel_access::{Access, Duplex, Persistence};
+use crate::ptt::tests::Interface;
 
 #[derive(Debug, PartialEq, Eq)]
 enum Event {
@@ -292,4 +293,42 @@ fn a_radio_that_fails_to_unkey_keeps_carrier_detect_muted() {
     transmitter.ptt = Box::new(Stuck);
     assert_eq!(transmitter.play(&[0.0; 4], "keying-test"), TxResult::Accepted);
     assert!(transmitter.dcd_muted.load(Ordering::Relaxed));
+}
+
+struct UnpluggedWhilePlaying(Option<Interface>);
+
+impl AudioOutput for UnpluggedWhilePlaying {
+    fn write(&mut self, buf: &[f32]) -> usize {
+        if let Some(interface) = self.0.take() {
+            assert!(interface.is_keyed());
+            interface.unplug();
+        }
+        buf.len()
+    }
+
+    fn unplayed(&self) -> Duration {
+        Duration::ZERO
+    }
+}
+
+#[test]
+fn a_channel_whose_ptt_port_went_while_keyed_reads_unkeyed_and_transmits_once_it_is_back() {
+    let interface = Interface::default();
+    let mut transmitter = on_a_clear_channel(UnpluggedWhilePlaying(Some(interface.clone())));
+    transmitter.ptt = Box::new(interface.ptt());
+
+    assert_eq!(transmitter.play(&[0.0; 4], "keying-test"), TxResult::Accepted);
+    assert!(!transmitter.ptt_active.load(Ordering::Relaxed));
+    assert!(!transmitter.dcd_muted.load(Ordering::Relaxed));
+
+    assert_eq!(
+        transmitter.play(&[0.0; 4], "keying-test"),
+        TxResult::Error("PTT key: no such file".into())
+    );
+    assert!(!transmitter.ptt_active.load(Ordering::Relaxed));
+    assert!(!transmitter.dcd_muted.load(Ordering::Relaxed));
+
+    interface.plug_in();
+    assert_eq!(transmitter.play(&[0.0; 4], "keying-test"), TxResult::Accepted);
+    assert!(!interface.is_keyed());
 }
