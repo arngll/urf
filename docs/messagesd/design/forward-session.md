@@ -359,15 +359,25 @@ circuit and dispatches to the current phase:
 - `Received::Data` is appended to the buffer, and the phase runs until
   it needs more input.
 - `Received::Reset`, `Received::Lost`, `Received::Closed`, or hearing
-  nothing for the idle time, gives `End::Disconnect`.  The reason is a
-  `messagesd_client::forward::Gone`.  The connect script and the ABTP runners
-  read the circuit in the same way (`Gone::heard`).
+  nothing for the idle time, ends the session with an error that carries
+  the reason, a `messagesd_client::forward::Gone`.  The connect script
+  and the ABTP runners read the circuit in the same way (`Gone::heard`).
 - On `Transition::Decide(deciding)` the runner calls
   `fwd.dispositions(...)`, then `deciding.decide(...)`, before it reads
   more.
 - On `Transition::Done(end)` it calls `hang_up`, which disconnects,
   after waiting up to `HANGUP_WAIT` for the partner to close if `end` is
   `PartnerDisconnects`.
+
+Only `Transition::Done` without an error is the end of the protocol: one
+side said `FQ`, or an MBL session said `B`.  The session's `Ledger` then
+reports to `messagesd` that the forward was delivered.  A session that
+ends in any other way is reported as failed, even if the partner had
+taken some of the messages, because the history from which `autofwd`
+chooses partners must not favor a partner that hangs up
+([mail-routing](mail-routing.md)).  The messages it did take were
+confirmed one by one and are not sent again.  The program's log says
+what cut the session off.
 
 It carries out each action through a handle:
 

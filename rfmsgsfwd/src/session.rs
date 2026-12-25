@@ -17,6 +17,7 @@ use std::sync::Arc;
 use messagesd_client::forward::Error as QueueError;
 use messagesd_client::forward::Gone;
 use messagesd_client::forward::Handle as ForwardHandle;
+use messagesd_client::forward::session::Completion;
 use messagesd_client::forward::session::call;
 use urf::circuit::Circuit;
 use urf::circuit::Received;
@@ -95,7 +96,7 @@ pub(crate) async fn run_forward_session(
             }
             Err(e) => {
                 log::warn!("Forward[{remote}]: script failed: {e}");
-                disconnect(circuit, ledger, &fwd, &remote, false).await;
+                disconnect(circuit, ledger, &fwd, &remote, Completion::Incomplete).await;
                 return Ok(());
             }
         }
@@ -106,11 +107,11 @@ pub(crate) async fn run_forward_session(
     }
 
     let ended = call(&fwd, l4, &partner, tx_queue, ledger, heard, idle).await;
-    if let Err(e) = ended {
-        log::warn!("Forward[{remote}]: session error: {e}");
+    match ended {
+        Ok(_) => log::info!("Forward[{remote}]: session with {dst} complete"),
+        Err(e) => log::warn!("Forward[{remote}]: session with {dst} failed: {e}"),
     }
     circuit.hang_up().await;
-    log::info!("Forward[{remote}]: session with {dst} complete");
     Ok(())
 }
 

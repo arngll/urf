@@ -10,7 +10,7 @@ use tokio::task::JoinHandle;
 use tokio::time::{Duration, Instant};
 use tokio_util::sync::CancellationToken;
 
-use messagesd_client::forward::session::Ledger;
+use messagesd_client::forward::session::{Completion, Ledger};
 use messagesd_client::forward::{Call, Called, Handle};
 use urf::station;
 
@@ -113,7 +113,9 @@ async fn follow(
 
 async fn tell_failed(forward: &Handle, remote: &station::Id, started: Instant) {
     match forward.tx_queue(remote).await {
-        Ok(queued) => Ledger::since(started, &queued).close(forward, remote, false).await,
+        Ok(queued) => {
+            Ledger::since(started, &queued).close(forward, remote, Completion::Incomplete).await;
+        }
         Err(e) => log::warn!("Forward[{remote}]: what is still queued: {e}"),
     }
 }

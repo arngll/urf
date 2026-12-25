@@ -33,6 +33,14 @@ pub enum Error {
     Forward(#[from] ForwardError),
     #[error("protocol error: {0}")]
     Session(#[from] urf_forward::session::Error),
+    #[error(transparent)]
+    Gone(#[from] Gone),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Completion {
+    Complete,
+    Incomplete,
 }
 
 pub struct Ledger {
@@ -73,15 +81,14 @@ impl Ledger {
         self.delivered += self.sizes.get(&msg_id).copied().unwrap_or(0);
     }
 
-    pub async fn close(self, fwd: &ForwardHandle, remote: &station::Id, complete: bool) {
+    pub async fn close(self, fwd: &ForwardHandle, remote: &station::Id, completion: Completion) {
         if self.destinations.is_empty() {
             return;
         }
         let rtt = self.started.elapsed();
-        let outcome = if complete {
-            Outcome::Delivered { rtt, bytes: self.delivered }
-        } else {
-            Outcome::Failed { rtt }
+        let outcome = match completion {
+            Completion::Complete => Outcome::Delivered { rtt, bytes: self.delivered },
+            Completion::Incomplete => Outcome::Failed { rtt },
         };
         if let Err(e) = fwd.session_ended(remote, self.destinations, outcome).await {
             log::warn!("Forward[{remote}]: telling the forward task how the session ended: {e}");
@@ -154,12 +161,12 @@ async fn finish<L: Link>(
     ledger: Ledger,
     outcome: Result<End, Error>,
 ) -> Result<End, Error> {
-    let (end, complete) = match &outcome {
-        Ok(end) => (*end, true),
-        Err(_) => (End::Disconnect, false),
+    let (end, completion) = match &outcome {
+        Ok(end) => (*end, Completion::Complete),
+        Err(_) => (End::Disconnect, Completion::Incomplete),
     };
     hang_up(l4, end).await;
-    ledger.close(fwd, remote, complete).await;
+    ledger.close(fwd, remote, completion).await;
     outcome
 }
 
@@ -224,15 +231,7 @@ async fn run_phases<L: Link>(
             }
         }
 
-        let data = match next_data(l4, idle).await {
-            Ok(data) => data,
-            Err(Gone::HungUp) => return Ok(End::Disconnect),
-            Err(gone) => {
-                log::warn!("Forward[{remote}]: {gone}; the transfer cannot go on");
-                return Ok(End::Disconnect);
-            }
-        };
-        buf.extend_from_slice(&data);
+        buf.extend_from_slice(&next_data(l4, idle).await?);
     }
 }
 

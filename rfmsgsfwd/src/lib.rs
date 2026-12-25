@@ -11,6 +11,7 @@ use jiff::Timestamp;
 use rand::rngs::StdRng;
 
 use messagesd_client::forward::Handle;
+use messagesd_client::forward::session::Completion;
 use messagesd_client::forward::session::Ledger;
 use urf::circuit::Circuit;
 use urf::packetd::Protocol;
@@ -95,7 +96,7 @@ async fn dial(
         }
         Err(e) => {
             log::warn!("Forward[{remote}]: connect to {dst} failed: {e}");
-            ledger.close(fwd, remote, false).await;
+            ledger.close(fwd, remote, Completion::Incomplete).await;
             Ok(None)
         }
     }
@@ -106,10 +107,10 @@ async fn disconnect(
     ledger: Ledger,
     fwd: &Handle,
     remote: &station::Id,
-    complete: bool,
+    completion: Completion,
 ) {
     circuit.hang_up().await;
-    ledger.close(fwd, remote, complete).await;
+    ledger.close(fwd, remote, completion).await;
 }
 
 #[cfg(test)]

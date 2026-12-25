@@ -7,6 +7,7 @@ use tokio::time::Duration;
 use messagesd_client::forward::Gone;
 use messagesd_client::forward::abtp::Frames;
 use messagesd_client::forward::abtp::framed;
+use messagesd_client::forward::session::Completion;
 use messagesd_client::forward::session::Ledger;
 use urf::circuit::Circuit;
 use urf::station;
@@ -42,17 +43,18 @@ pub(crate) async fn run_abtp_session(
     else {
         return Ok(());
     };
-    let complete = match session(&fwd, &remote, caller, tx_queue, &mut circuit, &mut ledger).await {
+    let completion = match session(&fwd, &remote, caller, tx_queue, &mut circuit, &mut ledger).await
+    {
         Ok(()) => {
             log::info!("ABTP[{remote}]: session with {dst} complete");
-            true
+            Completion::Complete
         }
         Err(e) => {
             log::warn!("ABTP[{remote}]: {e}");
-            false
+            Completion::Incomplete
         }
     };
-    disconnect(circuit, ledger, &fwd, &remote, complete).await;
+    disconnect(circuit, ledger, &fwd, &remote, completion).await;
     Ok(())
 }
 

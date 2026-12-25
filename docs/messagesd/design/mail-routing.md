@@ -152,7 +152,9 @@ Every forwarding session reports how it ended for each destination it
 carried mail for.  The destination is the BBS the message is addressed
 at, or the callsign when the message names no BBS.  The report is either
 delivered, with the round trip time and the number of bytes the partner
-took, or failed.  For each pair of destination and partner the store
+took, or failed.  A session is delivered only when the forwarding
+protocol ended it.  One that a hang-up, a link reset or a silence cut off
+has failed.  For each pair of destination and partner the store
 keeps an exponentially weighted moving average (EWMA) of the round trip
 time, the counts of successes and failures, and the bytes carried.
 
