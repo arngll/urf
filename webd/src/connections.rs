@@ -225,7 +225,7 @@ where
     connection.await
 }
 
-async fn serve_http2<I>(
+pub(crate) async fn serve_http2<I>(
     stream: I,
     arrived: Arrived,
     router: Router,
@@ -240,6 +240,7 @@ where
         .map_response(move |response: Response| answered.until_written(response))
         .service(pages(router, arrived));
     let connection = http2::Builder::new(in_flight.clone())
+        .enable_connect_protocol()
         .serve_connection(TokioIo::new(stream), TowerToHyperService::new(service));
     let mut connection = pin!(connection);
     tokio::select! {

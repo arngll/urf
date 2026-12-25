@@ -17,6 +17,14 @@ again with the request that opens the WebSocket, so the session begins
 with a caller whose callsign and role have been checked.  `ubbnode` is
 told that the caller is authenticated and may transmit.
 
+The WebSocket is opened in one of two ways.  On an HTTP/1 connection it is a
+`GET` that asks for an upgrade, and the whole connection then belongs to the
+WebSocket.  On an HTTP/2 connection it is a `CONNECT` with the protocol
+`websocket` (RFC 8441), and the WebSocket is one stream beside the
+browser's other requests.  `webd` says in its HTTP/2 settings that it accepts
+this, and the browser chooses which way to use.  The route takes both
+methods, and the session that follows is the same.
+
 A reverse proxy in front of the station has to be configured to pass
 WebSockets for `/terminal/ws`.
 

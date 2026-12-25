@@ -135,8 +135,10 @@ Over HTTP/2 it ends only the stream of that request, and the other requests
 on the connection go on.
 
 Neither limit applies to the time that a page takes to answer.  Nor do they
-apply to a WebSocket: the connection is then no longer HTTP, and a sysop may
-leave the terminal open without typing.
+apply to a WebSocket, so a sysop may leave the terminal open without typing.
+Over HTTP/1 the connection is then no longer HTTP.  Over HTTP/2 the WebSocket
+is one stream of the connection, and counts as a request in flight until it
+is closed.
 
 ## TLS
 
@@ -193,10 +195,11 @@ webmail's pages log out with a form that is posted.  With a link, an
 image on another site that named the same address could log the user
 out.  A `GET` of the logout path is answered with 405.
 
-The check also applies to a `GET` that opens a WebSocket, which is how
-the web terminal starts: a browser does not keep one site's page from
-opening a WebSocket to another, and may send the credentials it has
-stored for the station with it, so without the check a page elsewhere
+The check also applies to the request that opens a WebSocket, which is how
+the web terminal starts.  It is a `GET` over HTTP/1 and a `CONNECT` over
+HTTP/2.  The check is needed because a browser does not keep one site's
+page from opening a WebSocket to another, and may send the credentials it
+has stored for the station with it.  Without the check a page elsewhere
 could open a terminal as the user who is logged in.
 
 Current browsers say in `Sec-Fetch-Site` where a request came from, and

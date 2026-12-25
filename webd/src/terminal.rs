@@ -64,7 +64,7 @@ fn sysop(operator: station::Callsign, browser: SocketAddr) -> Caller {
 pub(crate) fn router(state: HttpState) -> Router {
     Router::new()
         .route("/", get(handle_terminal_page))
-        .route("/ws", get(handle_terminal_ws))
+        .route("/ws", get(handle_terminal_ws).connect(handle_terminal_ws))
         .with_state(state)
 }
 
@@ -76,7 +76,7 @@ async fn handle_terminal_page(
     client_html(&state.station.my_id)
 }
 
-/// GET /terminal/ws — upgrade to a WebSocket and run a session on it.
+/// GET or CONNECT /terminal/ws — upgrade to a WebSocket and run a session on it.
 async fn handle_terminal_ws(
     auth: SysopAuth,
     ws: WebSocketUpgrade,
