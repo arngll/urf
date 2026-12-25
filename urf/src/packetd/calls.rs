@@ -31,16 +31,7 @@ struct Ends {
 
 fn info(protocol: Protocol, ends: Ends) -> session::Info {
     let Ends { remote, local, user, port } = ends;
-    session::Info {
-        remote,
-        local,
-        user,
-        authenticated: false,
-        local_echo: false,
-        protocol,
-        port,
-        service: None,
-    }
+    session::Info { remote, local, user, authenticated: false, local_echo: false, protocol, port }
 }
 
 fn link_failure(why: impl Display) -> Close {

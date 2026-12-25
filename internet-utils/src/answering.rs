@@ -108,8 +108,7 @@ impl Answering {
     }
 
     pub fn runs(&self, destination: &Destination) -> Runs<()> {
-        let at = Address::Socket(self.remote);
-        let service = self.destinations.service_for(&at, Some(destination));
+        let service = self.destinations.service_named(destination);
         Runs::of(&service, &self.programs.join("ubbnode"))
     }
 

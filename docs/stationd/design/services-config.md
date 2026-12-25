@@ -229,11 +229,12 @@ which case the daemon chooses the port.  stationd therefore tells the
 program that serves a connection, `telnet` or `ssh`, what the listener is
 for: the node, or a service by its name
 (`urf::config::services::Destination`).  The program passes that to
-`service_for`, and `Destinations` holds the services that have TCP
-addresses by name.  It also lists those addresses, and stationd listens
-at each one it lists.  The station's own telnet and SSH ports are for the
-node.  Because the node is not one of the names, a `spawn` block may have
-any name, `telnet` and `ssh` included, without taking the node's callers.
+`Destinations::service_named`, and `Destinations` holds the services that
+have TCP addresses by name.  It also lists those addresses, and stationd
+listens at each one it lists.  The station's own telnet and SSH ports are
+for the node.  Because the node is not one of the names, a `spawn` block
+may have any name, `telnet` and `ssh` included, without taking the node's
+callers.
 
 A NET/ROM address also says what packetd should advertise.  A NET/ROM
 connect request names a callsign and not an alias: the calling node

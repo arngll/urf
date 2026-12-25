@@ -302,18 +302,10 @@ impl<T: Clone> Destinations<T> {
     /// The node answers for any station ID no service claimed, so a caller
     /// always reaches something.  It also answers for every X.121 number
     /// and HAM-64 address, because no service claims those.
-    pub fn service_for(&self, dialled: &Address, asked: Option<&Destination>) -> Service<T> {
+    pub fn service_for(&self, dialled: &Address) -> Service<T> {
         let id = match dialled {
             Address::Station(id) => id,
-            Address::Socket(_) => {
-                return match asked {
-                    Some(Destination::Service(name)) => {
-                        self.by_name.get(name).cloned().unwrap_or(Service::Node)
-                    }
-                    Some(Destination::Node) | None => Service::Node,
-                };
-            }
-            Address::X121(_) => return Service::Node,
+            Address::X121(_) | Address::Socket(_) => return Service::Node,
         };
         if let Some(service) = self.by_id.get(id) {
             return service.clone();
@@ -322,6 +314,13 @@ impl<T: Clone> Destinations<T> {
             .iter()
             .find(|a| a.alias.as_str().eq_ignore_ascii_case(&id.callsign()))
             .map_or(Service::Node, |a| a.service.clone())
+    }
+
+    pub fn service_named(&self, destination: &Destination) -> Service<T> {
+        match destination {
+            Destination::Node => Service::Node,
+            Destination::Service(name) => self.by_name.get(name).cloned().unwrap_or(Service::Node),
+        }
     }
 
     /// The NET/ROM aliases this station advertises, each with the station
@@ -375,7 +374,6 @@ pub struct Info {
     pub protocol: Protocol,
     /// The port the session arrived on, by name (`None` for circuits).
     pub port: Option<port::Name>,
-    pub service: Option<Destination>,
 }
 
 impl Info {

@@ -31,7 +31,6 @@ enum Answerer {
 struct Arrival {
     caller: Caller,
     called: Address,
-    service: Option<urf::config::services::Destination>,
 }
 
 #[derive(Clone)]
@@ -64,7 +63,7 @@ pub(crate) fn hands_calls_over<T: Clone>(
     let mut called = destinations.ids().map(|(id, _)| *id).chain([config.station.id]).chain(netrom);
     config.rose.is_some()
         || called.any(|id| {
-            let service = destinations.service_for(&Address::Station(id), None);
+            let service = destinations.service_for(&Address::Station(id));
             !matches!(service, Service::TtyLink(_))
         })
 }
@@ -91,7 +90,7 @@ impl Router {
             return None;
         }
         let services = &self.settings.services;
-        match self.destinations.service_for(&arrival.called, arrival.service.as_ref()) {
+        match self.destinations.service_for(&arrival.called) {
             Service::Chat => {
                 let configured = services.chat.as_ref()?.links_to(caller);
                 (configured || self.is_chat_node(caller).await).then_some(Conference::Chat)
@@ -144,7 +143,7 @@ impl Router {
         if self.is_barred(&arrival.caller.id).await {
             return Serving::Stationd(Answerer::Barred);
         }
-        let service = self.destinations.service_for(&arrival.called, arrival.service.as_ref());
+        let service = self.destinations.service_for(&arrival.called);
         match Runs::of(&service, &self.settings.ubbnode) {
             Runs::Program { program, .. } => Serving::Program(self.over_the_air(program)),
             Runs::TtyLink(port) => Serving::Stationd(Answerer::TtyLink(port)),
@@ -232,7 +231,6 @@ impl urf::session::Router for Router {
                 port: info.port.clone(),
             },
             called: info.local,
-            service: info.service,
         };
         if let Some(conference) = self.linked(&arrival).await {
             return self.link(conference, &arrival, call).await;
