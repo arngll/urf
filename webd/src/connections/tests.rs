@@ -4,14 +4,21 @@ use std::net::SocketAddr;
 use std::os::fd::AsFd;
 use std::time::Duration;
 
-use axum::serve::Listener;
+use axum::Router;
+use axum::extract::ConnectInfo;
+use axum::extract::ws::WebSocketUpgrade;
+use axum::routing::{get, post};
+use futures_util::{SinkExt, StreamExt};
 use rustix::net::sockopt;
-use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, DuplexStream};
 use tokio::net::{TcpListener, TcpStream};
+use tokio::task::JoinHandle;
+use tokio::time::Instant;
+use tokio_tungstenite::tungstenite::Message;
 use tokio_util::either::Either;
 use tokio_util::sync::CancellationToken;
 
-use super::{Arrived, Certificates, Connections, presented_at};
+use super::{Arrived, Certificates, Connections, HEAD_TIMEOUT, presented_at, serve_http1};
 use crate::HttpState;
 use internet_utils::tls::testing::{generate_self_signed, trust_anything};
 use urf::service::passing::{self, Passed, Passer};
@@ -19,6 +26,9 @@ use urf::service::passing::{self, Passed, Passer};
 const WITHIN: Duration = Duration::from_secs(20);
 const HTTP: u64 = 1;
 const HTTPS: u64 = 2;
+const GET_AND_KEEP: &[u8] = b"GET / HTTP/1.1\r\nHost: localhost\r\n\r\n";
+const GET_AND_CLOSE: &[u8] = b"GET / HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n";
+const A_SECOND: Duration = Duration::from_secs(1);
 
 struct Stationd {
     listener: TcpListener,
@@ -50,22 +60,25 @@ async fn passing(most: usize) -> (Stationd, Connections) {
 }
 
 async fn serving(most: usize) -> Stationd {
+    serving_until(most, CancellationToken::new()).await.0
+}
+
+async fn serving_until(most: usize, stopping: CancellationToken) -> (Stationd, JoinHandle<()>) {
     let (stationd, connections) = passing(most).await;
     let (ts, _cancel) = testkit::messagesd::spawn_station();
     let state = HttpState {
         packetd: std::sync::Arc::new(urf::packetd::Protocol::none()),
         ..crate::test_util::state_for(&ts)
     };
-    tokio::spawn(async move {
+    let served = tokio::spawn(async move {
         let _ts = ts;
-        crate::serve(state, connections, CancellationToken::new()).await
+        crate::serve(state, connections, stopping).await
     });
-    stationd
+    (stationd, served)
 }
 
 async fn index(mut browser: impl AsyncRead + AsyncWrite + Unpin) -> String {
-    let request = b"GET / HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n";
-    browser.write_all(request).await.unwrap();
+    browser.write_all(GET_AND_CLOSE).await.unwrap();
     let mut heard = Vec::new();
     let read = tokio::time::timeout(WITHIN, browser.read_to_end(&mut heard)).await;
     read.expect("the page in time").unwrap();
@@ -117,7 +130,7 @@ async fn a_connection_over_the_bound_is_closed_until_one_that_is_served_ends() {
     let again = async {
         loop {
             let mut browser = stationd.passes(HTTP).await;
-            let _ = browser.write_all(b"GET / HTTP/1.1\r\nHost: localhost\r\n\r\n").await;
+            let _ = browser.write_all(GET_AND_KEEP).await;
             let mut heard = [0; 15];
             if browser.read_exact(&mut heard).await.is_ok() {
                 return heard;
@@ -157,6 +170,131 @@ async fn tcp_ends_a_connection_whose_browser_has_vanished_or_does_not_read() {
     assert!(sockopt::socket_keepalive(stream).unwrap());
     assert_eq!(sockopt::tcp_keepidle(stream).unwrap(), Duration::from_secs(300));
     assert_eq!(sockopt::tcp_user_timeout(stream).unwrap(), 900_000);
+}
+
+#[tokio::test]
+async fn stopping_closes_a_connection_kept_for_the_next_request() {
+    let stopping = CancellationToken::new();
+    let (stationd, served) = serving_until(8, stopping.clone()).await;
+    let mut browser = stationd.passes(HTTP).await;
+    browser.write_all(GET_AND_KEEP).await.unwrap();
+    let mut heard = [0; 15];
+    browser.read_exact(&mut heard).await.unwrap();
+    assert_eq!(&heard, b"HTTP/1.1 200 OK");
+    stopping.cancel();
+    tokio::time::timeout(WITHIN, served).await.expect("stopped in time").unwrap();
+    browser.read_to_end(&mut Vec::new()).await.unwrap();
+}
+
+fn browsing() -> DuplexStream {
+    let router = Router::new()
+        .route("/", get(async |ConnectInfo(arrived): ConnectInfo<Arrived>| format!("{arrived:?}")))
+        .route("/upload", post(async |body: String| body))
+        .route(
+            "/slow",
+            get(async || {
+                tokio::time::sleep(2 * HEAD_TIMEOUT).await;
+                "at last"
+            }),
+        )
+        .route(
+            "/echo",
+            get(async |upgrade: WebSocketUpgrade| {
+                upgrade.on_upgrade(async |mut socket| {
+                    while let Some(Ok(message)) = socket.recv().await {
+                        socket.send(message).await.unwrap();
+                    }
+                })
+            }),
+        );
+    let (browser, stream) = tokio::io::duplex(4096);
+    tokio::spawn(serve_http1(stream, arrived(), router, CancellationToken::new()));
+    browser
+}
+
+fn arrived() -> Arrived {
+    Arrived {
+        local: "192.0.2.1:80".parse().unwrap(),
+        remote: "192.0.2.7:50000".parse().unwrap(),
+        secure: false,
+    }
+}
+
+async fn heard_until_closed(mut browser: DuplexStream) -> String {
+    let mut heard = String::new();
+    browser.read_to_string(&mut heard).await.unwrap();
+    heard
+}
+
+fn assert_answers(heard: &str, body: &str) {
+    assert!(heard.starts_with("HTTP/1.1 200 OK\r\n"), "{heard}");
+    let (_, said) = heard.split_once("\r\n\r\n").unwrap();
+    assert_eq!(said, body);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_browser_that_sends_nothing_is_closed() {
+    let began = Instant::now();
+    assert_eq!(heard_until_closed(browsing()).await, "");
+    assert_eq!(began.elapsed(), HEAD_TIMEOUT);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_browser_that_sends_part_of_a_head_is_closed_however_late_the_part() {
+    let began = Instant::now();
+    let mut browser = browsing();
+    browser.write_all(b"GET / HTTP/1.1\r\n").await.unwrap();
+    tokio::time::sleep(HEAD_TIMEOUT - A_SECOND).await;
+    browser.write_all(b"Host: localhost\r\n").await.unwrap();
+    assert_eq!(heard_until_closed(browser).await, "");
+    assert_eq!(began.elapsed(), HEAD_TIMEOUT);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_request_that_is_late_but_within_the_limit_is_answered() {
+    let mut browser = browsing();
+    tokio::time::sleep(HEAD_TIMEOUT - A_SECOND).await;
+    browser.write_all(GET_AND_CLOSE).await.unwrap();
+    assert_answers(&heard_until_closed(browser).await, &format!("{:?}", arrived()));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_kept_connection_has_the_whole_limit_again_for_its_next_request() {
+    let began = Instant::now();
+    let mut browser = browsing();
+    tokio::time::sleep(HEAD_TIMEOUT - A_SECOND).await;
+    browser.write_all(GET_AND_KEEP).await.unwrap();
+    assert_answers(&heard_until_closed(browser).await, &format!("{:?}", arrived()));
+    assert_eq!(began.elapsed(), 2 * HEAD_TIMEOUT - A_SECOND);
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_upload_may_take_longer_than_the_limit() {
+    let mut browser = browsing();
+    let head = b"POST /upload HTTP/1.1\r\nHost: localhost\r\nContent-Length: 10\r\n\
+                 Connection: close\r\n\r\n";
+    browser.write_all(head).await.unwrap();
+    browser.write_all(b"first").await.unwrap();
+    tokio::time::sleep(2 * HEAD_TIMEOUT).await;
+    browser.write_all(b" last").await.unwrap();
+    assert_answers(&heard_until_closed(browser).await, "first last");
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_answer_may_take_longer_than_the_limit() {
+    let mut browser = browsing();
+    let request = b"GET /slow HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n";
+    browser.write_all(request).await.unwrap();
+    assert_answers(&heard_until_closed(browser).await, "at last");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_websocket_may_be_silent_for_longer_than_the_limit() {
+    let (mut socket, _) =
+        tokio_tungstenite::client_async("ws://localhost/echo", browsing()).await.unwrap();
+    tokio::time::sleep(2 * HEAD_TIMEOUT).await;
+    socket.send(Message::Text("still here".into())).await.unwrap();
+    assert_eq!(socket.next().await.unwrap().unwrap(), Message::Text("still here".into()));
 }
 
 #[test]
