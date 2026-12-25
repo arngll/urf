@@ -71,14 +71,7 @@ pub fn afsk_diversity_specs(sample_rate: f32) -> Vec<PathSpec> {
         diversity_path(&flat, rate, 1.0, (1600, 1800), disc(Power, 1.0, false), timing(0.07, true)),
         diversity_path(&flat, rate, 1.0, (1200, 2200), disc(Power, 1.0, true), timing(0.10, false)),
         diversity_path(&flat, rate, 1.0, (1600, 1800), disc(Power, 1.0, true), timing(0.05, false)),
-        diversity_path(
-            &flat,
-            rate,
-            1.0,
-            (1300, 2100),
-            disc(Magnitude, 1.0, true),
-            timing(0.17, true),
-        ),
+        afsk_carrier_path(sample_rate),
         diversity_path(
             &flat,
             rate,
@@ -121,6 +114,19 @@ pub fn afsk_diversity_specs(sample_rate: f32) -> Vec<PathSpec> {
             timing(0.05, false),
         ),
     ]
+}
+
+pub(crate) fn afsk_carrier_path(sample_rate: f32) -> PathSpec {
+    let rate = Decimation::for_rate(sample_rate).rate();
+    let flat = CondSpec { dc_block: false, agc: false, pre_emphasis: false };
+    diversity_path(
+        &flat,
+        rate,
+        1.0,
+        (1300, 2100),
+        disc(Detector::Magnitude, 1.0, true),
+        timing(0.17, true),
+    )
 }
 
 pub fn afsk_single_path(sample_rate: f32) -> PathSpec {
@@ -376,6 +382,24 @@ impl Pipeline {
         }
 
         &self.bits
+    }
+
+    pub(crate) fn detects_data(&self, path: usize) -> bool {
+        self.groups
+            .iter()
+            .flat_map(|group| &group.corr_groups)
+            .flat_map(|group| &group.discs)
+            .flat_map(|group| &group.leaves)
+            .any(|leaf| leaf.path == path && leaf.clock.detects_data())
+    }
+
+    pub(crate) fn forget_transitions(&mut self) {
+        self.groups
+            .iter_mut()
+            .flat_map(|group| &mut group.corr_groups)
+            .flat_map(|group| &mut group.discs)
+            .flat_map(|group| &mut group.leaves)
+            .for_each(|leaf| leaf.clock.forget_transitions());
     }
 }
 

@@ -3,6 +3,8 @@
 //! Recovers the bit clock from the discriminator output by tracking
 //! zero-crossings and nudging the phase accumulator.
 
+use crate::transitions::Transitions;
+
 /// DPLL bit clock recovery.
 pub(crate) struct ClockRecovery {
     /// Phase accumulator (0.0 to 1.0 represents one bit period).
@@ -15,6 +17,7 @@ pub(crate) struct ClockRecovery {
     /// zero-crossing.  Higher values track faster but are noisier.
     phase_correction: f32,
     interpolate: bool,
+    transitions: Transitions,
 }
 
 impl ClockRecovery {
@@ -26,6 +29,7 @@ impl ClockRecovery {
             last_sample: 0.0,
             phase_correction: correction,
             interpolate: false,
+            transitions: Transitions::new(baud_rate / sample_rate),
         }
     }
 
@@ -47,6 +51,7 @@ impl ClockRecovery {
         let previous = self.last_sample;
         let crossed = (previous >= 0.0) != (sample >= 0.0);
         self.last_sample = sample;
+        self.transitions.push(crossed.then(|| previous / (previous - sample)));
 
         if crossed {
             // The loop samples when the phase wraps, so transitions should
@@ -67,6 +72,14 @@ impl ClockRecovery {
         } else {
             None
         }
+    }
+
+    pub(crate) fn detects_data(&self) -> bool {
+        self.transitions.show_data()
+    }
+
+    pub(crate) fn forget_transitions(&mut self) {
+        self.transitions.forget();
     }
 
     fn crossing(&self, previous: f32, sample: f32) -> f32 {

@@ -1,6 +1,6 @@
 //! Carrier-detect edge tracker.
 //!
-//! A pure state machine that converts a squelch decision for each sample
+//! A pure state machine that converts a busy decision for each sample
 //! into edge-triggered DCD events, with a configurable deassert hold time.
 //!
 //! Design: [dcd-streaming](/docs/timberwolf/design/dcd-streaming.md)
@@ -26,7 +26,7 @@ impl DcdTracker {
         Self { active: false, hold_remaining: 0, hold_samples, muted: false }
     }
 
-    /// Feed the squelch decision for one sample.
+    /// Feed the busy decision for one sample.
     ///
     /// Returns `Some(true)` when DCD is asserted, `Some(false)` when it is
     /// deasserted, and `None` if it does not change.

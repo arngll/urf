@@ -321,13 +321,8 @@ async fn main() -> Result<()> {
 
         // The reader sends each chunk of audio to every modulation's
         // thread, on a channel per modulation.
-        let mut audio_txs = Vec::new();
-        let mut audio_rxs = Vec::new();
-        for _ in &ch.modulations {
-            let (tx, rx) = sync::channel::bounded::<Arc<[f32]>>(4);
-            audio_txs.push(tx);
-            audio_rxs.push(rx);
-        }
+        let (reader_ends, demodulator_ends): (Vec<_>, Vec<_>) =
+            ch.modulations.iter().map(|_| rx_thread::demodulator_link(4)).unzip();
 
         // The DCD hold time comes from the configuration, or else is the
         // shortest of the default times for the channel's modulations.
@@ -364,7 +359,7 @@ async fn main() -> Result<()> {
                         &telem,
                         &dcd_active,
                         &dcd_tx,
-                        &audio_txs,
+                        &reader_ends,
                         &shutdown,
                         dcd_hold_ms,
                         muted,
@@ -383,7 +378,7 @@ async fn main() -> Result<()> {
             stream,
             receptions: Receptions::default(),
         });
-        for (modulation, audio_rx) in ch.modulations.iter().zip(audio_rxs) {
+        for (modulation, demodulator_end) in ch.modulations.iter().zip(demodulator_ends) {
             let receiving = Arc::clone(&receiving);
             let modulation = modulation.clone();
             let frame_broadcast = frame_tx.clone();
@@ -402,7 +397,7 @@ async fn main() -> Result<()> {
                     rx_thread::run_channel(
                         &receiving,
                         &modulation,
-                        &audio_rx,
+                        &demodulator_end,
                         frame_broadcast,
                         &telem,
                     );

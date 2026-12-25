@@ -16,7 +16,5 @@ pub(crate) use std::sync::{Mutex, MutexGuard, atomic::AtomicBool};
 pub(crate) mod channel;
 #[cfg(not(timberwolf_loom))]
 pub(crate) mod channel {
-    #[cfg(test)]
-    pub(crate) use crossbeam_channel::unbounded;
     pub(crate) use crossbeam_channel::{Receiver, Sender, bounded};
 }

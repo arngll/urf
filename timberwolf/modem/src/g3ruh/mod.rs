@@ -172,6 +172,14 @@ impl G3ruh9600Demod {
         self.samples_per_symbol
     }
 
+    pub(crate) fn detects_data(&self) -> bool {
+        self.timing.clock.detects_data()
+    }
+
+    pub(crate) fn forget_transitions(&mut self) {
+        self.timing.clock.forget_transitions();
+    }
+
     /// Process a buffer of audio samples and return raw symbols.
     ///
     /// Samples should be normalized to the range -1.0 to 1.0. Returns

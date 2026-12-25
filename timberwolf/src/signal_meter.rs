@@ -85,7 +85,7 @@ impl SignalMeter {
     /// Process a chunk of audio samples.
     #[cfg(test)]
     pub fn process(&mut self, samples: &[f32]) {
-        self.process_with_dcd(samples, None);
+        self.process_with_dcd(samples, false, None);
     }
 
     /// Process audio and optionally drive a DCD tracker.
@@ -94,6 +94,7 @@ impl SignalMeter {
     pub fn process_with_dcd(
         &mut self,
         samples: &[f32],
+        data_detected: bool,
         mut dcd: Option<&mut crate::dcd::DcdTracker>,
     ) -> Vec<bool> {
         let mut edges = Vec::new();
@@ -105,15 +106,15 @@ impl SignalMeter {
             let threshold = self.noise_floor.max(1e-6) * self.squelch_ratio;
             let signal_present = self.settling == 0 && level > threshold;
             self.busy = if signal_present { self.busy + 1 } else { 0 };
-            if !muted {
+            if !muted && !data_detected {
                 self.follow_noise();
             }
 
-            self.occupancy +=
-                self.occ_alpha * (if signal_present { 1.0 } else { 0.0 } - self.occupancy);
+            let heard = signal_present || data_detected;
+            self.occupancy += self.occ_alpha * (if heard { 1.0 } else { 0.0 } - self.occupancy);
 
             if let Some(ref mut tracker) = dcd
-                && let Some(edge) = tracker.update(signal_present)
+                && let Some(edge) = tracker.update(heard)
             {
                 edges.push(edge);
             }

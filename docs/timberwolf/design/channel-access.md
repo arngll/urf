@@ -185,14 +185,15 @@ counts them on receive, after they have happened.
 | LimitReached | `ANTI_HOGGING_LIMIT` (T107) is 5 s from key-up.  In `tx_thread.rs` it bounds both the audio write and the wait for the audio to play, and a frame that it cuts off is reported as failed.  A burst whose sound card stops playing is cut off in the same way, but sooner, when no audio has been taken for `STALL_LIMIT` (1 s).  The airtime of a burst, with its preamble and tail, is at most `LONGEST_BURST` (4.5 s), because the sound card begins to play a burst only after the audio it has already buffered, and that delay counts toward the limit too.  A frame that would exceed `LONGEST_BURST` by itself is refused without being sent.  This matches the model's assumption that every frame fits: TxDelay + MaxBurst * FrameSlots + TxTail <= KeyLimit | Yes |
 | Queue order | One `std::sync::mpsc` channel per TX thread.  A request that cannot join the current burst is held and begins the next one. | Yes |
 
-Carrier detect in timberwolf is an energy squelch, whereas AX.25 2.2 and
-Dire Wolf define busy as HDLC or modem synchronization.  The model does
+Carrier detect in timberwolf is an energy squelch together with a detector
+of FSK data, whereas AX.25 2.2 and Dire Wolf define busy as HDLC or modem
+synchronization only.  The model does
 not depend on which is used.  [dcd-streaming](dcd-streaming.md) explains
 the choice.
 
 A frame waits for as long as carrier detect is busy.  A receiver whose
-squelch is open, or a card with a noisy input, can therefore keep a station
-from transmitting with nothing on the air to explain it.  When a frame has
+squelch opens on noise, or a card with a noisy input, can therefore keep a
+station from transmitting with nothing on the air to explain it.  When a frame has
 waited a minute (`LONG_WAIT`) and carrier detect is busy, the TX thread
 logs a warning with the channel, and logs again when the channel clears.
 Each wait is reported once.

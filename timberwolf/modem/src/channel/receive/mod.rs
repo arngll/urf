@@ -16,7 +16,7 @@ use crate::afsk::BAUD_RATE;
 use crate::channel::{Modulation, Samples};
 use crate::framing::Framing;
 use crate::nrzi::NrziDecoder;
-use crate::pipeline::{PathSpec, Pipeline, afsk_diversity_specs};
+use crate::pipeline::{PathSpec, Pipeline, afsk_carrier_path, afsk_diversity_specs};
 use clock::SampleClock;
 use frames::Frames;
 
@@ -79,6 +79,22 @@ impl Receiver {
             .flat_map(|slice| self.receptions.report(self.demodulator.process(slice)))
             .collect()
     }
+
+    pub fn detects_data(&self) -> bool {
+        match &self.demodulator {
+            Demodulator::Afsk(rx) => rx.pipeline.detects_data(rx.carrier_path),
+            Demodulator::G3ruh(rx) => rx.demod.detects_data(),
+            Demodulator::Psk(_) | Demodulator::Differential(_) => false,
+        }
+    }
+
+    pub fn forget_transitions(&mut self) {
+        match &mut self.demodulator {
+            Demodulator::Afsk(rx) => rx.pipeline.forget_transitions(),
+            Demodulator::G3ruh(rx) => rx.demod.forget_transitions(),
+            Demodulator::Psk(_) | Demodulator::Differential(_) => {}
+        }
+    }
 }
 
 impl Demodulator {
@@ -110,18 +126,26 @@ impl Demodulator {
 
 pub struct Afsk {
     pipeline: Pipeline,
+    carrier_path: usize,
     paths: Vec<(NrziDecoder, Frames)>,
     clock: SampleClock,
 }
 
 impl Afsk {
     pub fn new(specs: &[PathSpec], sample_rate: f32, framings: &[Framing]) -> Self {
-        let pipeline = Pipeline::from_specs(specs, sample_rate);
+        let carrier = afsk_carrier_path(sample_rate);
+        let mut demodulated = specs.to_vec();
+        let carrier_path = specs.iter().position(|spec| *spec == carrier).unwrap_or_else(|| {
+            demodulated.push(carrier);
+            specs.len()
+        });
+        let pipeline = Pipeline::from_specs(&demodulated, sample_rate);
         let clock = SampleClock::new(sample_rate / BAUD_RATE);
-        let paths = (0..pipeline.num_paths())
+        let paths = specs
+            .iter()
             .map(|_| (NrziDecoder::new(), Frames::new(framings, clock.samples_per_symbol())))
             .collect();
-        Self { pipeline, paths, clock }
+        Self { pipeline, carrier_path, paths, clock }
     }
 
     pub fn process(&mut self, samples: &[f32]) -> Vec<Event> {

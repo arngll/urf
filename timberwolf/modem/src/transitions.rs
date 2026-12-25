@@ -1,5 +1,71 @@
 // SPDX-License-Identifier: ISC
 
+use std::f32::consts::TAU;
+
+use crate::iq::Iq;
+
+const TRANSITIONS: usize = 16;
+const ASSERT_ALIGNED: f32 = 15.0;
+const RELEASE_ALIGNED: f32 = 12.0;
+const LONGEST_RUN_BITS: f32 = 16.0;
+
+pub(crate) struct Transitions {
+    bits_per_sample: f32,
+    phase: f32,
+    run_bits: f32,
+    recent: [Iq; TRANSITIONS],
+    count: usize,
+    data: bool,
+}
+
+impl Transitions {
+    pub(crate) fn new(bits_per_sample: f32) -> Self {
+        Self {
+            bits_per_sample,
+            phase: 0.0,
+            run_bits: 0.0,
+            recent: [Iq::default(); TRANSITIONS],
+            count: 0,
+            data: false,
+        }
+    }
+
+    pub(crate) fn push(&mut self, crossing: Option<f32>) {
+        if let Some(into_sample) = crossing {
+            self.record(self.phase + into_sample * self.bits_per_sample);
+        }
+        self.run_bits += self.bits_per_sample;
+        if self.run_bits > LONGEST_RUN_BITS {
+            self.forget();
+        }
+        self.phase = (self.phase + self.bits_per_sample).fract();
+    }
+
+    fn record(&mut self, instant: f32) {
+        self.recent[self.count % TRANSITIONS] = Iq::from_polar(1.0, TAU * instant);
+        self.count += 1;
+        self.run_bits = 0.0;
+        let needed = if self.data { RELEASE_ALIGNED } else { ASSERT_ALIGNED };
+        self.data = self.count >= TRANSITIONS && self.aligned() >= needed;
+    }
+
+    fn aligned(&self) -> f32 {
+        let one_direction =
+            |first: usize| -> f32 { self.recent.iter().skip(first).step_by(2).sum::<Iq>().norm() };
+        one_direction(0) + one_direction(1)
+    }
+
+    pub(crate) fn show_data(&self) -> bool {
+        self.data
+    }
+
+    pub(crate) fn forget(&mut self) {
+        self.count = 0;
+        self.run_bits = 0.0;
+        self.data = false;
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

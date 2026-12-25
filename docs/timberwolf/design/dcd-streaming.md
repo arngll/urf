@@ -16,12 +16,22 @@ There must also be a single authoritative DCD state for each channel, so
 the signal level has to be measured once per channel and not once per
 demodulator.
 
+The signal level alone does not say that a channel is busy.  When the
+receiver's squelch is open, it delivers noise at full level while nobody
+transmits, and a station that comes on the air makes the audio quieter,
+because its carrier quiets the receiver.  Its level then never rises above
+the noise floor, and a carrier detect that looks only at the level would let
+the modem transmit over it.  Carrier detect must therefore also hear that
+the audio carries data.
+
 ## Decision
 
 Carrier detect is reported by a streaming `WatchDcd` RPC and a unary
 `GetDcd` RPC.  To support them, each channel has a single reader thread
 that runs `SignalMeter` and `DcdTracker` once, and then passes each
-chunk of audio to a demodulator thread for each modulation.
+chunk of audio to a demodulator thread for each modulation.  The channel
+is busy when the meter measures energy above the ambient level or when one
+of the demodulators detects data.
 
 ## Design
 
@@ -50,8 +60,8 @@ channel "vhf0" with AFSK1200 + G3RUH9600:
        │                                    │
        │ audio chunks via crossbeam          │ DcdEvent via broadcast
        ├──────────► AFSK demod thread        │ dcd_active via AtomicBool
-       └──────────► G3RUH demod thread       │ snapshot via telemetry mutex
-                                             ▼
+       ├──────────► G3RUH demod thread       │ snapshot via telemetry mutex
+       ◄── data_detected via AtomicBool      ▼
                                         dcd_tx / dcd_active
 ```
 
@@ -79,12 +89,16 @@ stereo ones (PSK direct-baseband I/Q) read both.  Each demod thread is
 told the channel count at construction so that it can index the buffer
 correctly.
 
-**Fan-out channel:** This is a `crossbeam_channel::bounded<Arc<[f32]>>`
-that holds ~4 chunks, which provides backpressure.  Because the chunks
-are `Arc<[f32]>`, the audio is not copied for each subscriber.
+**Fan-out channel:** `demodulator_link()` in `timberwolf/src/rx_thread.rs`
+joins the reader to one demod thread.  The audio goes through a bounded
+channel that holds 4 chunks, which provides backpressure.  Each `Chunk` has
+its samples as an `Arc<[f32]>`, so the audio is not copied for each
+subscriber, and says whether the tracker was muted when it was read.  In
+the other direction the link has a flag, `data_detected`, which the demod
+thread sets after each chunk (see "Detecting data" below).
 
-**Demod threads** receive audio chunks from the reader and only run the
-pipeline, decode L2 and emit frames.  They have no `SignalMeter`, and do
+**Demod threads** receive audio chunks from the reader, run the pipeline,
+decode L2, emit frames and report whether they detect data.  They have no `SignalMeter`, and do
 not take the telemetry mutex for signal levels.  At shutdown the reader
 runs until the TX threads have ended, because a frame that is still to be
 sent needs carrier detect (see "Stopping" in
@@ -248,20 +262,22 @@ input into edges, with a hold time.
 **State model:**
 
 ```
-         envelope > threshold
+   envelope > threshold OR data detected
               (immediate)
     Idle ──────────────────────► Active
      ▲                              │
      │    envelope < threshold      │
+     │    AND no data detected      │
      │    AND hold_time expired     │
      └──────────────────────────────┘
 ```
 
 - **Assert (Idle → Active):** immediate, on the first sample where
-  `envelope > noise_floor * squelch_ratio`, with zero added latency.
+  `envelope > noise_floor * squelch_ratio` or for which a demodulator
+  reports data.  The tracker adds no latency of its own.
 - **Deassert (Active → Idle):** only after the signal has been
-  continuously below the threshold for `hold_samples`.  If the signal
-  returns during the hold period, the timer is reset and DCD stays
+  continuously below the threshold, with no data detected, for
+  `hold_samples`.  If either returns during the hold period, the timer is reset and DCD stays
   active.
 - **Hold time default:** depends on the modulation: 50 ms for AFSK 1200,
   10 ms for G3RUH 9600, and 20 ms for QPSK and O-QPSK.  A channel with
@@ -271,11 +287,14 @@ input into edges, with a hold time.
 **What carrier detect means.**  "CD means someone else is transmitting,
 or the RF channel is otherwise busy."  DCD is therefore asserted
 whenever there is energy above the ambient level, whether or not it can
-be decoded.  The channel's own transmission never counts, because the
-tracker is muted while it lasts.
+be decoded, and whenever a demodulator detects data, whatever its level.
+The channel's own transmission never counts, because the tracker is muted
+while it lasts, and the demodulators forget what they heard of it.
 
-This definition is wider than that of C2a.1 in AX.25 2.2 and of Dire
-Wolf, where busy means that HDLC data is being detected.  In Dire Wolf,
+This definition is wider than that of C2a.1 in AX.25 2.2, where busy means
+"the detection of a valid modem synchronization sequence, HDLC Flags or HDLC
+frames", and than that of Dire Wolf, where it means that HDLC data is being
+detected.  In Dire Wolf,
 `dcd_change` and `hdlc_rec_data_detect_any` (hdlc_rec.c:764, 825) are
 driven by the PLL, when enough of its recent transitions were on time
 (`pll_dcd_signal_transition2`, fsk_demod_state.h:515, with
@@ -297,6 +316,12 @@ transmitter is not blocked forever.  The envelope releases with a 10 ms
 time constant, so the channel is free within about 0.2 s after a signal
 stops, including the hold time.
 
+The floor does not move while a demodulator detects data.  The audio of a
+station heard through an open squelch is quieter than the receiver's idle
+noise, so a floor that followed it would fall during the transmission, and
+the noise that returned afterwards would hold the channel busy for more than
+a minute.
+
 **Rationale for zero-latency assert:** Missing a real carrier is worse
 than briefly detecting one that is not there.  A false assertion delays
 a transmission by one slot, whereas a missed carrier causes a collision.
@@ -316,7 +341,7 @@ pub(crate) struct DcdTracker {
 impl DcdTracker {
     pub fn new(hold_time_ms: f64, sample_rate: f32) -> Self;
 
-    /// Feed the squelch decision for one sample.  Returns Some(true) on
+    /// Feed the busy decision for one sample.  Returns Some(true) on
     /// assert edge, Some(false) on deassert edge, None if no change.
     pub fn update(&mut self, heard: bool) -> Option<bool>;
 
@@ -349,13 +374,139 @@ accurate to one sample.
 
 **Integration with `SignalMeter`:** `SignalMeter::process_with_dcd()`
 (`timberwolf/src/signal_meter.rs`) runs the meter over a chunk and
-passes the squelch decision for each sample, `signal_present`, to
-`dcd.update()`.  It returns every DCD edge in the chunk, in order, and
+passes the busy decision for each sample to `dcd.update()`.  A sample is
+busy if its envelope is above the threshold or if the reader says that data
+was detected, which it says once for the whole chunk.  `occupancy` averages
+the same decision.  `process_with_dcd()` returns every DCD edge in the chunk, in order, and
 the reader thread emits a `DcdEvent` for each.  A chunk can hold more
 than one, because the shortest default hold time (10 ms, or 480 samples at
 48 kHz) is less than its 1024 samples.  Events from the same chunk carry
 the same signal levels, which are those measured at the end of the
 chunk.
+
+### Detecting data
+
+#### What is measured
+
+Data has a clock and noise does not.  In every FSK modulation the
+discriminator's output crosses zero where one tone gives way to the other,
+and in a data signal those transitions are a whole number of bit periods
+apart.  In noise they fall anywhere.  `Transitions`
+(`timberwolf/modem/src/transitions.rs`) measures how well the last 16
+transitions agree.  It takes the instant of each one, interpolated between
+the two samples around it, as a fraction of a bit on a clock that runs
+freely at the nominal bit rate, and treats that fraction as an angle.  The
+length of the sum of the 16 unit vectors is 16 if the transitions agree
+exactly and about 5 if they are random.
+
+Rising and falling transitions are summed separately and the two lengths
+are added.  When a radio's audio response makes one tone stronger than the
+other, all rising transitions move one way and all falling ones the other.
+In a single sum they would partly cancel, although each kind is as regular
+as before.
+
+Data is detected when the sum reaches 15, and is lost when it falls below 12
+or when more than 16 bits pass without a transition.  AFSK never sends more
+than seven bits of HDLC without one, so the second rule only takes effect
+when the signal has given way to silence.  The scrambled bits of G3RUH
+exceed 16 about once in 65,000, and then data is detected again before the
+hold time ends.  The two limits differ so that a few
+transitions disturbed by noise in the middle of a frame do not end the
+detection.
+
+The limits were chosen by simulating the AFSK and G3RUH receivers.  In a
+day of simulated noise, white and colored, the AFSK measure never reached
+15.  In white noise the highest value in a minute was about 12.8.  A
+preamble of HDLC flags has two transitions in eight bits, so 16 of them take
+some 60 bits, and data is detected 59 to 68 bits (49 to 57 ms) after an AFSK
+1200 preamble starts if it is at least 4 dB above the noise that remains
+under it.  The octets of an IL2P preamble and the contents of a frame have
+more transitions, and take about 20 bits.  G3RUH has eight times as many
+transitions in a second, and so more chances to be wrong: its measure
+reached 15 about once in ten minutes of noise, which makes the channel busy
+for the hold time of 10 ms.
+
+#### Alternatives
+
+*Decoding flags or frames* is what C2a.1 names.  But eight bits of noise form a
+flag every few hundred bits on each path, so several flags in a row would be
+needed, and a station that comes on the air during another's frame would
+hear none until the frame ended.
+
+*The phase of the bit clock's loop* is already computed, and transitions
+near the middle of its bit would indicate data.  But the loop has to
+converge first, and the loops that decode best converge slowly.  The
+detector would then assert late, by an amount that depends on settings that
+were chosen for decoding.  A free-running clock has nothing to converge.
+It drifts against the sender's by a small part of a bit during the 60 bits
+that the 16 transitions span, so their agreement is not affected.
+
+*A second threshold on the level*, for a level that falls, would treat every
+change in the receiver's noise as a station.
+
+#### Where the state belongs
+
+The transitions are found by `ClockRecovery`, which already looks for them
+to steer its loop, so it has the `Transitions`.  AFSK 1200 and G3RUH 9600
+both recover their clock with it, and any modulation that does so has the
+detector too.  A `Receiver` says whether it `detects_data()`.
+
+An AFSK receiver has several paths, and it asks only one of them, the same
+one in every configuration (`afsk_carrier_path()`): the correlator one
+symbol long with the magnitude detector, which is one of the ten that run by
+default.  Asking them all would make noise pass for data more often and would
+gain little.  If the channel's configuration names paths of its
+own, this one runs beside them for carrier detect alone and decodes nothing,
+because a correlator chosen for some other purpose may blur the transitions
+too much to be measured.
+
+The demod thread stores the answer in `data_detected` after each chunk, and
+the reader reads the flags of all its demodulators before it meters the next
+chunk.  `DcdTracker` still has one `bool` for each sample as its input and
+knows nothing of where it came from.  The alternative was a second tracker
+in each demod thread, with the results combined afterwards, but then hold
+time, muting and the order of edges would each have had several owners.
+
+The reader is ahead of the demodulators, so a detection counts from the next
+chunk that the reader meters after the demodulator has finished the one with
+the data.  With 1024 samples in a chunk that is up to 21 ms at 48 kHz when
+the demodulator keeps up, and up to four chunks more if it has fallen behind
+and its queue is full.  An AFSK 1200 station heard through an open squelch
+therefore makes the channel busy 50 to 80 ms after its preamble starts.  An
+energy detection has none of this delay.  `slot-time` is 100 ms by default,
+which is longer.  With a slot shorter than about 80 ms, the channel can
+still read clear in the slot after a station has begun to transmit.
+
+The channel's own transmission reaches the demodulators as well.  After each
+chunk that was read while the tracker was muted, the demod thread has its
+receiver forget the transitions it has recorded.  Such a chunk is thus never
+reported as data, and the first transitions counted after the transmission
+are those of another station.
+
+#### What it covers
+
+| Modulation | Busy because of data | Busy because of energy |
+|---|---|---|
+| AFSK 1200 | yes | yes |
+| G3RUH 9600 | yes | yes |
+| QPSK, O-QPSK and DSSS O-QPSK | no | yes |
+
+The PSK receivers do not recover their clock from zero crossings, so they
+have no `Transitions` and never report data.  On a channel that has only
+those modulations the receiver's squelch must be closed, or carrier detect
+will not hear other stations.
+
+A closed squelch remains the better choice where the radio has one that
+opens quickly, because energy is detected at once and also shows voice and
+other signals that are not data.  A voice contact heard through an open
+squelch is quieter than the noise and is not data, so it does not make the
+channel busy.
+
+A buzz whose harmonics lie in the AFSK passband and whose frequency divides
+the bit rate, such as mains hum at 60 or 120 Hz, also has transitions a whole
+number of bits apart.  If it is nearly free of noise it can be taken for data
+although it is below the squelch threshold, and would then hold the channel
+busy.
 
 ### Proto API
 
@@ -441,6 +592,25 @@ events, and the client has to handle this.
   tracker is muted is not busy when its idle noise returns.
 - **Cold start in noise:** receiver noise that is there from the start does
   not make the channel busy beyond the first 250 ms.
+
+- **Data below the squelch:** with silence as audio and data reported, the
+  channel is busy until exactly the hold time after the data ends, and the
+  noise floor does not move while data is reported.
+
+### Tests of data detection
+
+- **`Transitions`:** the sample at which data is detected and lost, for
+  transitions placed by hand.
+- **Receivers** (`timberwolf/modem/tests/data_detect.rs`): the number of
+  bits within which AFSK, at two sample rates and with unequal tones, IL2P
+  and G3RUH are detected after noise, that they stay detected until they
+  end, and that a minute of noise and a steady tone are never data.
+- **Channel** (`timberwolf/src/rx_thread/tests/data.rs`): the chunks during
+  which the channel is busy for a frame below the noise of an open squelch,
+  for a minute of noise, for a closed squelch, and for a tone and a voice
+  above the noise floor.  Two tests run the reader and a demod thread
+  together: one that a frame below the noise gives one assert and one
+  deassert edge, and one that the channel's own transmission gives none.
 
 ### Tests of a sound card that stops
 

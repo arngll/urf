@@ -41,12 +41,6 @@ pub(crate) fn bounded<T>(capacity: usize) -> (Sender<T>, Receiver<T>) {
     (Sender(Arc::clone(&shared)), Receiver(shared))
 }
 
-/// Creates a channel with no limit on the number of messages.
-#[cfg(test)]
-pub(crate) fn unbounded<T>() -> (Sender<T>, Receiver<T>) {
-    bounded(usize::MAX)
-}
-
 impl<T> Sender<T> {
     pub(crate) fn send(&self, message: T) -> Result<(), crossbeam_channel::SendError<T>> {
         let mut state = self.0.state.lock().expect("the channel");

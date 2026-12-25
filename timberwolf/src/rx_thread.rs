@@ -59,6 +59,42 @@ fn afsk_paths_to_specs(paths: &[config::AfskPathConfig], sample_rate: f32) -> Ve
         .collect()
 }
 
+#[derive(Clone)]
+pub struct Chunk {
+    samples: Arc<[f32]>,
+    muted: bool,
+}
+
+pub struct ReaderEnd {
+    audio: channel::Sender<Chunk>,
+    data_detected: Arc<AtomicBool>,
+}
+
+pub struct DemodulatorEnd {
+    audio: channel::Receiver<Chunk>,
+    data_detected: Arc<AtomicBool>,
+}
+
+pub fn demodulator_link(chunks: usize) -> (ReaderEnd, DemodulatorEnd) {
+    let (audio_tx, audio_rx) = channel::bounded(chunks);
+    let data_detected = Arc::new(AtomicBool::new(false));
+    (
+        ReaderEnd { audio: audio_tx, data_detected: Arc::clone(&data_detected) },
+        DemodulatorEnd { audio: audio_rx, data_detected },
+    )
+}
+
+#[cfg(test)]
+impl DemodulatorEnd {
+    pub(crate) fn holding(signal: &[f32], chunk: usize) -> Self {
+        let (reader_end, demodulator_end) = demodulator_link(signal.len().div_ceil(chunk));
+        for samples in signal.chunks(chunk) {
+            reader_end.audio.send(Chunk { samples: samples.into(), muted: false }).unwrap();
+        }
+        demodulator_end
+    }
+}
+
 fn emit_events(
     events: Vec<twmodem::channel::receive::Event>,
     heard: Heard,
@@ -90,8 +126,8 @@ fn emit_events(
 /// reader.  It ends when the reader has gone and everything it sent has
 /// been received.  A demodulator thread does not check for shutdown itself:
 /// the reader stops, and the demodulators finish the chunks that it sent.
-fn chunks(audio_rx: &channel::Receiver<Arc<[f32]>>) -> impl Iterator<Item = Arc<[f32]>> + '_ {
-    audio_rx.iter()
+fn chunks(audio: &channel::Receiver<Chunk>) -> impl Iterator<Item = Chunk> + '_ {
+    audio.iter()
 }
 
 pub struct Receiving {
@@ -110,7 +146,7 @@ pub struct Receiving {
 pub fn run_channel(
     channel: &Receiving,
     modulation: &config::ModulationConfig,
-    audio_rx: &channel::Receiver<Arc<[f32]>>,
+    demodulator_end: &DemodulatorEnd,
     frame_tx: broadcast::Sender<modem_api::Frame>,
     shared_telemetry: &Arc<Mutex<ChannelTelemetry>>,
 ) {
@@ -136,8 +172,8 @@ pub fn run_channel(
     let heard_as = modulation.modulation_type();
     let mut emitter = FrameEmitter::new(channel_id.clone(), frame_tx, shared_telemetry.clone());
 
-    for chunk in chunks(audio_rx) {
-        let audio = stream.channels.narrow(audio_channels, &chunk, &mut first_channel);
+    for chunk in chunks(&demodulator_end.audio) {
+        let audio = stream.channels.narrow(audio_channels, &chunk.samples, &mut first_channel);
         let events = match &mut iq {
             Some((adapter, baseband)) => {
                 let len = adapter.to_iq(audio, baseband);
@@ -145,6 +181,10 @@ pub fn run_channel(
             }
             None => receiver.process(Samples::Real(audio)),
         };
+        if chunk.muted {
+            receiver.forget_transitions();
+        }
+        demodulator_end.data_detected.store(receiver.detects_data(), Ordering::Relaxed);
 
         let (sig_rms, noise_rms, timestamp_ns) = {
             let t = shared_telemetry.lock().unwrap();
@@ -202,7 +242,7 @@ pub fn run_reader(
     shared_telemetry: &Mutex<ChannelTelemetry>,
     dcd_active: &AtomicBool,
     dcd_tx: &broadcast::Sender<modem_api::DcdEvent>,
-    audio_outs: &[channel::Sender<Arc<[f32]>>],
+    demodulators: &[ReaderEnd],
     shutdown: &AtomicBool,
     dcd_hold_ms: f64,
     muted: Option<Arc<AtomicBool>>,
@@ -246,8 +286,12 @@ pub fn run_reader(
         // The signal meter and DCD always use one channel of audio (channel
         // 0).
         let meter_samples = stream.channels.narrow(Channels::Mono, samples, &mut mono_buf);
-        dcd_tracker.mute(muted.load(Ordering::Acquire));
-        let dcd_edges = signal_meter.process_with_dcd(meter_samples, Some(&mut dcd_tracker));
+        let is_muted = muted.load(Ordering::Acquire);
+        dcd_tracker.mute(is_muted);
+        let data_detected =
+            demodulators.iter().any(|end| end.data_detected.load(Ordering::Relaxed));
+        let dcd_edges =
+            signal_meter.process_with_dcd(meter_samples, data_detected, Some(&mut dcd_tracker));
 
         // Update the telemetry.  This is the only thread that writes these
         // fields.
@@ -266,9 +310,9 @@ pub fn run_reader(
         }
 
         // Send the audio to every demodulator thread.
-        let chunk: Arc<[f32]> = samples.into();
-        for tx in audio_outs {
-            let _ = tx.send(chunk.clone());
+        let chunk = Chunk { samples: samples.into(), muted: is_muted };
+        for end in demodulators {
+            let _ = end.audio.send(chunk.clone());
         }
     }
 }
