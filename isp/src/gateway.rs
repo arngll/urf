@@ -813,7 +813,7 @@ mod tests {
         ];
 
         let (polled, delivered) = polled(script, Security::None, || {
-            Err(Rejection::Store(urf::store::StoreError::Gone.into()))
+            Err(Rejection::Store(messagesd_client::test_util::no_reply()))
         })
         .await;
 

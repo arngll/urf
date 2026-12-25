@@ -167,11 +167,21 @@ mod tests {
         assert_eq!(when_started(&calls).await.unwrap(), STARTED);
     }
 
-    fn failed(error: &Error) -> StoreError {
-        StoreError::Userd(error.to_string())
+    #[tokio::test]
+    async fn a_call_to_an_address_where_nothing_listens_gives_the_cause_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let calls = Calls::at(&Address::Unix(dir.path().join("station")), WITHIN);
+        assert_eq!(
+            when_started(&calls).await.unwrap_err().to_string(),
+            "No such file or directory (os error 2)"
+        );
     }
 
-    fn station(router: fn() -> Router) -> Service<StationClient<Channel>> {
+    fn failed(error: Error) -> String {
+        format!("userd: {error}")
+    }
+
+    fn station(router: fn() -> Router) -> Service<StationClient<Channel>, String> {
         let stream = serving::over_a_pair("station", router);
         let calls = Calls::over(stream, WITHIN).unwrap();
         let client = StationClient::new(calls.channel());
@@ -192,7 +202,7 @@ mod tests {
         let station = station(refusing);
         let asked = v1::StartedRequest {};
         let reply = station.ask(|mut client| async move { client.started(asked).await }).await;
-        assert_eq!(reply.unwrap_err().to_string(), "userd: the station is shutting down");
+        assert_eq!(reply.unwrap_err(), "userd: the station is shutting down");
     }
 
     #[tokio::test]

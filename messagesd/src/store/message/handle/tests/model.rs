@@ -9,7 +9,8 @@ use urf::station;
 use urf_mail::message;
 
 use super::super::Handle;
-use messagesd_client::Error;
+use crate::store::Error;
+use messagesd_client::Refusal;
 use messagesd_client::message::{LIST_LIMIT, Requester};
 
 const TOS: [&str; 4] = ["N7LEM", "VK2DOT", "WX", "ALL"];
@@ -50,9 +51,11 @@ enum Outcome<T> {
 fn outcome<T>(result: Result<T, impl Into<Error>>) -> Outcome<T> {
     match result.map_err(Into::into) {
         Ok(value) => Outcome::Done(value),
-        Err(Error::DuplicateBid(bid)) => Outcome::DuplicateBid(bid.as_str().to_owned()),
-        Err(Error::NotFound(id)) => Outcome::NotFound(id.0),
-        Err(Error::NextIdTaken { wanted, max }) => {
+        Err(Error::Refused(Refusal::DuplicateBid(bid))) => {
+            Outcome::DuplicateBid(bid.as_str().to_owned())
+        }
+        Err(Error::Refused(Refusal::NotFound(id))) => Outcome::NotFound(id.0),
+        Err(Error::Refused(Refusal::NextIdTaken { wanted, max })) => {
             Outcome::NextIdTaken { wanted: wanted.0, max: max.0 }
         }
         Err(_) => Outcome::Refused,

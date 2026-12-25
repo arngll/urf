@@ -18,6 +18,10 @@ impl Recorded {
     }
 }
 
+pub fn no_reply() -> crate::Error {
+    crate::Error::Call(urf::calls::Error::NoReply(urf::calls::WITHIN))
+}
+
 pub fn recording_forward(
     offer: Option<&'static str>,
     mut store: impl FnMut(

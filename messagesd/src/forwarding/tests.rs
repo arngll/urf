@@ -4,6 +4,7 @@ use super::*;
 use crate::housekeeping::PacketLogs;
 use crate::test_util::stores_at;
 use jiff::SignedDuration;
+use messagesd_client::Refusal;
 use std::time::Duration;
 use tempfile::TempDir;
 use urf::station;
@@ -246,7 +247,7 @@ async fn build_tx_queue_reports_a_message_whose_body_is_gone() {
     store.drop_body_for_tests(msg_id).unwrap();
     assert!(matches!(
         forwarding.build_tx_queue(&id("W1AW"), &store),
-        Err(Error::NotFound(id)) if id == msg_id
+        Err(Error::Refused(Refusal::NotFound(id))) if id == msg_id
     ));
 }
 

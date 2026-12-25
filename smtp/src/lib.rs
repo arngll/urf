@@ -839,7 +839,7 @@ mod tests {
             messagesd_client::test_util::recording_forward(None, move |delivery| {
                 if delivery.dst == refused {
                     Err(messagesd_client::forward::Rejection::Store(
-                        urf::store::StoreError::Gone.into(),
+                        messagesd_client::test_util::no_reply(),
                     ))
                 } else {
                     Ok(message::Id(1))

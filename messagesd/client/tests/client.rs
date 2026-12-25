@@ -9,9 +9,9 @@ use messagesd::test_util::{listening, listening_as, served, station, stores};
 use messagesd_client::forward::HousekeepingResult;
 use messagesd_client::message::Requester;
 use messagesd_client::{Client, Error};
+use urf::calls;
 use urf::dial::Address;
 use urf::stationd::testing::serving::Listening;
-use urf::store::StoreError;
 use urf_config::{MailConfig, WpConfig};
 use urf_mail::message;
 use urf_mail::message::testing::{NOW, new_message};
@@ -29,9 +29,11 @@ async fn a_call_when_nothing_is_at_the_socket_is_an_error_at_once() {
     let asked = Instant::now();
     let error = client.messages.message_count().await.unwrap_err();
     assert!(asked.elapsed() < BOUND, "{:?}", asked.elapsed());
-    assert!(matches!(&error, Error::Store(StoreError::Messagesd(_))), "{error:?}");
+    assert!(matches!(&error, Error::Call(calls::Error::Refused(_))), "{error:?}");
+    assert_eq!(error.to_string(), "messagesd: No such file or directory (os error 2)");
     let error = client.hadr.destinations().await.unwrap_err();
-    assert!(matches!(&error, StoreError::Messagesd(_)), "{error:?}");
+    assert!(matches!(&error, Error::Call(calls::Error::Refused(_))), "{error:?}");
+    assert_eq!(error.to_string(), "messagesd: No such file or directory (os error 2)");
 }
 
 #[tokio::test]

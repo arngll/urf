@@ -544,19 +544,20 @@ mod tests {
     }
 
     #[test]
-    fn a_store_failure_is_a_500() {
-        let failed = Error::Store(StoreError::Io(std::io::Error::other("disk full")));
+    fn a_page_that_cannot_be_saved_is_a_500() {
+        let failed = Error::Io(std::io::Error::other("disk full"));
         assert_eq!(failed.into_response().status(), StatusCode::INTERNAL_SERVER_ERROR);
     }
 
     #[test]
     fn a_service_that_does_not_answer_is_a_503() {
-        let away = || StoreError::Messagesd("no reply".to_owned());
+        let no_reply = || urf::calls::Error::NoReply(urf::calls::WITHIN);
+        let messagesd = || messagesd_client::Error::Call(no_reply());
         let gone = forward::Error::Gone;
         let failed = [
-            Error::Messages(away().into()),
-            Error::Store(StoreError::Userd("no reply".to_owned())),
-            Error::Forward(forward::Error::Store(away().into())),
+            Error::Messages(messagesd()),
+            Error::Users(userd_client::Error::Call(no_reply())),
+            Error::Forward(forward::Error::Store(messagesd())),
             Error::Forward(gone),
         ];
         for error in failed {

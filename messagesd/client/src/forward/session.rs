@@ -290,7 +290,6 @@ mod tests {
     use crate::forward::Rejection;
     use urf::circuit::Close;
     use urf::circuit::pair;
-    use urf::store::StoreError;
     use urf_forward::fbb::lzhuf;
     use urf_forward::fbb::sid;
     use urf_forward::fbb::transfer;
@@ -470,11 +469,11 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn a_body_the_store_fails_to_keep_ends_the_session_without_a_receipt() {
         let (heard, closed, end) =
-            after_one_body(|| Err(Rejection::Store(StoreError::Gone.into()))).await;
+            after_one_body(|| Err(Rejection::Store(crate::test_util::no_reply()))).await;
 
         assert_eq!(heard, b"FS +\r");
         assert!(closed);
-        assert_eq!(end, Err("forward: the store's thread is gone".to_owned()));
+        assert_eq!(end, Err("forward: messagesd: no reply within 30s".to_owned()));
     }
 
     #[tokio::test(start_paused = true)]

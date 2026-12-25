@@ -8,7 +8,6 @@ use proptest::prelude::*;
 use prost::Message as _;
 use tonic::Code;
 use urf::station;
-use urf::store::StoreError;
 use urf_mail::message::testing::{self, entry, name, selected};
 use urf_mail::message::{self, Selection};
 
@@ -395,31 +394,30 @@ fn each_refusal_reaches_the_client_as_the_error_it_was() {
     let bid = message::Bid::new("1_N7LEM").unwrap();
     let three = message::Id(3);
     for (refused, code) in [
-        (Error::NotFound(three), Code::NotFound),
-        (Error::NoneAt(name("KZ2X/SENT/7")), Code::NotFound),
-        (Error::NotYours(three), Code::PermissionDenied),
-        (Error::WrongState(three), Code::FailedPrecondition),
-        (Error::NoAttachment { id: three, index: 2 }, Code::NotFound),
-        (Error::NextIdTaken { wanted: three, max: message::Id(9) }, Code::FailedPrecondition),
-        (Error::DuplicateBid(bid), Code::AlreadyExists),
-        (Error::TooLarge { size: 11, limit: 10 }, Code::ResourceExhausted),
+        (Refusal::NotFound(three), Code::NotFound),
+        (Refusal::NoneAt(name("KZ2X/SENT/7")), Code::NotFound),
+        (Refusal::NotYours(three), Code::PermissionDenied),
+        (Refusal::WrongState(three), Code::FailedPrecondition),
+        (Refusal::NoAttachment { id: three, index: 2 }, Code::NotFound),
+        (Refusal::NextIdTaken { wanted: three, max: message::Id(9) }, Code::FailedPrecondition),
+        (Refusal::DuplicateBid(bid), Code::AlreadyExists),
+        (Refusal::TooLarge { size: 11, limit: 10 }, Code::ResourceExhausted),
     ] {
         let status = refusal(&refused);
         assert_eq!(status.code(), code, "{refused}");
-        assert_eq!(format!("{:?}", error(&status)), format!("{refused:?}"));
+        assert_eq!(format!("{:?}", error(status)), format!("{:?}", Error::Refused(refused)));
     }
 }
 
 #[test]
 fn a_failure_of_the_store_reaches_the_client_as_what_messagesd_says_of_it() {
-    let status = refusal(&StoreError::Gone.into());
-    assert_eq!(status.code(), Code::Internal);
-    assert_eq!(error(&status).to_string(), "messagesd: the store's thread is gone");
+    let status = Status::internal("the store's thread is gone");
+    assert_eq!(error(status).to_string(), "messagesd: the store's thread is gone");
 }
 
 #[test]
 fn a_status_that_only_seems_to_be_a_refusal_is_a_failure() {
-    let mut status = refusal(&Error::NotFound(message::Id(3)));
-    status = tonic::Status::new(status.code(), status.message());
-    assert_eq!(error(&status).to_string(), "messagesd: message 3 not found");
+    let mut status = refusal(&Refusal::NotFound(message::Id(3)));
+    status = Status::new(status.code(), status.message());
+    assert_eq!(error(status).to_string(), "messagesd: message 3 not found");
 }

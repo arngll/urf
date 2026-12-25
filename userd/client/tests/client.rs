@@ -6,19 +6,18 @@ use std::time::{Duration, Instant};
 use jiff::{SignedDuration, Timestamp};
 use rand::SeedableRng;
 use rand::rngs::StdRng;
+use urf::calls;
 use urf::dial::Address;
 use urf::station::testing::who;
-use urf::store::StoreError;
 use urf::transport::Protocol;
 use urf_mail::message;
 use userd::identity::totp::Secret;
 use userd::test_util::{Served, listening, served};
-use userd_client::Client;
 use userd_client::auth::{Challenge, Flags, Login, Refused, Role};
 use userd_client::profile::testing::NOW;
 use userd_client::sessions::{Opened, Opening, Terminal};
 use userd_client::srp;
-use userd_client::{profile, wp};
+use userd_client::{Client, Error, profile, wp};
 
 const BOUND: Duration = Duration::from_secs(10);
 
@@ -245,7 +244,7 @@ async fn nobody_gets_in(client: &Client) {
         client.wp.lookup(&who("K1ABC")).await.map(drop),
     ];
     for refused in refused {
-        assert!(matches!(&refused, Err(StoreError::Userd(_))), "{refused:?}");
+        assert!(matches!(&refused, Err(Error::Call(_))), "{refused:?}");
     }
     assert!(asked.elapsed() < BOUND, "{:?}", asked.elapsed());
 }
@@ -254,6 +253,15 @@ async fn nobody_gets_in(client: &Client) {
 async fn nobody_is_logged_in_when_nothing_is_at_the_socket() {
     let dir = tempfile::tempdir().unwrap();
     nobody_gets_in(&Client::at(&Address::Unix(dir.path().join("userd")))).await;
+}
+
+#[tokio::test]
+async fn a_call_when_nothing_is_at_the_socket_is_an_error_that_names_userd_and_the_cause() {
+    let dir = tempfile::tempdir().unwrap();
+    let client = Client::at(&Address::Unix(dir.path().join("userd")));
+    let error = client.profiles.profile_count().await.unwrap_err();
+    assert!(matches!(&error, Error::Call(calls::Error::Refused(_))), "{error:?}");
+    assert_eq!(error.to_string(), "userd: No such file or directory (os error 2)");
 }
 
 #[tokio::test]

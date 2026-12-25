@@ -523,7 +523,7 @@ async fn a_message_waits_unrouted_until_the_users_it_depends_on_can_be_asked() {
 
     let refused = forward.route_pending().await.unwrap_err().to_string();
 
-    assert!(refused.starts_with("forward: userd: "), "{refused}");
+    assert!(refused.starts_with("forward: messagesd: userd: "), "{refused}");
     assert_eq!(messages.unrouted().unwrap(), [unknown]);
 }
 

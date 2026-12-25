@@ -270,7 +270,10 @@ fn a_name_that_no_message_has_for_the_user_cannot_be_marked_shown() {
     let store = mailbox();
     for absent in ["WX/9", "W1AW/SENT/1"] {
         let refused = show(&store, absent, &reader("N7LEM")).unwrap_err();
-        assert!(matches!(&refused, Error::NoneAt(at) if *at == name(absent)), "{refused:?}");
+        assert!(
+            matches!(&refused, Error::Refused(Refusal::NoneAt(at)) if *at == name(absent)),
+            "{refused:?}"
+        );
     }
     assert_eq!(rows(&store), []);
 }

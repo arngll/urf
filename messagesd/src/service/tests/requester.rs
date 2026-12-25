@@ -100,11 +100,11 @@ impl One {
 }
 
 fn not_yours<T: std::fmt::Debug>(reply: &Result<T, Error>) {
-    assert!(matches!(reply, Err(Error::NotYours(ONE))), "{reply:?}");
+    assert!(matches!(reply, Err(Error::Refused(Refusal::NotYours(ONE)))), "{reply:?}");
 }
 
 fn in_the_wrong_state<T: std::fmt::Debug>(reply: &Result<T, Error>) {
-    assert!(matches!(reply, Err(Error::WrongState(ONE))), "{reply:?}");
+    assert!(matches!(reply, Err(Error::Refused(Refusal::WrongState(ONE)))), "{reply:?}");
 }
 
 #[tokio::test]
@@ -235,7 +235,7 @@ async fn a_message_named_by_an_absent_number_is_refused_as_absent() {
     let one = One::stored(Type::Personal).await;
     let absent = name("KZ2X/2");
     let refused = one.messages.mark_read(absent.clone(), NOW, addressee()).await.unwrap_err();
-    assert!(matches!(refused, Error::NoneAt(at) if at == absent));
+    assert!(matches!(refused, Error::Refused(Refusal::NoneAt(at)) if at == absent));
     let kill = one.messages.kill_message(absent, addressee()).await.unwrap();
     assert_eq!(kill, KillResult::NotFound);
 }
@@ -564,7 +564,10 @@ async fn a_user_kills_a_set_of_their_own_messages_and_one_already_gone_is_passed
 async fn a_set_with_a_message_that_is_not_the_users_kills_none() {
     let messages = three_notes().await;
     let refused = messages.kill_by_ids(&[message::Id(1), message::Id(2)], addressee()).await;
-    assert!(matches!(refused, Err(Error::NotYours(message::Id(2)))), "{refused:?}");
+    assert!(
+        matches!(refused, Err(Error::Refused(Refusal::NotYours(message::Id(2))))),
+        "{refused:?}"
+    );
     assert_eq!(killed(&messages).await, [] as [u32; 0]);
 }
 
@@ -572,7 +575,10 @@ async fn a_set_with_a_message_that_is_not_the_users_kills_none() {
 async fn the_sysop_and_the_station_kill_any_set_and_a_reader_who_has_not_logged_in_none() {
     let messages = three_notes().await;
     let refused = messages.kill_by_ids(&[message::Id(1)], Requester::Anonymous).await;
-    assert!(matches!(refused, Err(Error::NotYours(message::Id(1)))), "{refused:?}");
+    assert!(
+        matches!(refused, Err(Error::Refused(Refusal::NotYours(message::Id(1))))),
+        "{refused:?}"
+    );
     messages.kill_by_ids(&[message::Id(1)], sysop()).await.unwrap();
     messages.kill_by_ids(&[message::Id(2)], Requester::Station).await.unwrap();
     assert_eq!(killed(&messages).await, [1, 2]);
@@ -665,7 +671,7 @@ async fn a_message_that_is_absent_is_not_marked_shown() {
     let one = One::stored(Type::Personal).await;
     let absent = name("KZ2X/2");
     let refused = one.messages.mark_shown(&absent, NOW, addressee()).await.unwrap_err();
-    assert!(matches!(refused, Error::NoneAt(at) if at == absent));
+    assert!(matches!(refused, Error::Refused(Refusal::NoneAt(at)) if at == absent));
 }
 
 #[tokio::test]

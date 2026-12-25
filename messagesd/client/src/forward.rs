@@ -415,10 +415,10 @@ mod tests {
         for outcome in [Ok(message::Id(2)), Err(duplicate), Err(Rejection::Filtered)] {
             assert_eq!(answering(outcome).store(delivery(), &vk2dot).await.ok(), Some(()));
         }
-        let failed = answering(Err(Rejection::Store(StoreError::Gone.into())));
+        let failed = answering(Err(Rejection::Store(crate::test_util::no_reply())));
         assert_eq!(
             failed.store(delivery(), &vk2dot).await.unwrap_err().to_string(),
-            "forward: the store's thread is gone"
+            "forward: messagesd: no reply within 30s"
         );
     }
 

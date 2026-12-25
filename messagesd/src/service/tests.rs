@@ -6,7 +6,7 @@ use jiff::{SignedDuration, Timestamp};
 use messages_api::v1;
 use messagesd_client::fwd_history::{DestinationHistory, Outcome, PartnerStats};
 use messagesd_client::wire;
-use messagesd_client::{Error, LARGEST, message as store};
+use messagesd_client::{Error, LARGEST, Refusal, message as store};
 use store::Requester;
 use tonic::Request;
 use urf::station;
@@ -370,23 +370,24 @@ async fn what_the_store_refuses_the_client_reports_as_the_store_does() {
         messages.kill_message(nine, Requester::Station).await.unwrap(),
         store::KillResult::NotFound
     );
-    assert!(
-        matches!(messages.read_body(nine, Requester::Station).await, Err(Error::NotFound(id)) if id == nine)
-    );
+    assert!(matches!(
+        messages.read_body(nine, Requester::Station).await,
+        Err(Error::Refused(Refusal::NotFound(id))) if id == nine
+    ));
 
     let new = message::New { bid: message::Bid::new("SAME"), ..note("VK2DOT", "Test") };
     let id = messages.create_message(new.clone(), "text").await.unwrap();
     assert!(matches!(
         messages.create_message(new, "text").await,
-        Err(Error::DuplicateBid(bid)) if bid.as_str() == "SAME"
+        Err(Error::Refused(Refusal::DuplicateBid(bid))) if bid.as_str() == "SAME"
     ));
     assert!(matches!(
         messages.read_attachment(id, 3, Requester::Station).await,
-        Err(Error::NoAttachment { id: message::Id(1), index: 3 })
+        Err(Error::Refused(Refusal::NoAttachment { id: message::Id(1), index: 3 }))
     ));
     assert!(matches!(
         messages.set_next_id(id).await,
-        Err(Error::NextIdTaken { wanted: message::Id(1), max: message::Id(1) })
+        Err(Error::Refused(Refusal::NextIdTaken { wanted: message::Id(1), max: message::Id(1) }))
     ));
     messages.set_next_id(message::Id(40)).await.unwrap();
     assert_eq!(messages.next_id().await.unwrap(), message::Id(40));

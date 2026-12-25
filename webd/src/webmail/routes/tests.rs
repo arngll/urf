@@ -734,7 +734,7 @@ fn each_refusal_answers_with_its_status() {
     assert_eq!(status(Error::NotFound("message")), StatusCode::NOT_FOUND);
     assert_eq!(status(Error::NotYours), StatusCode::FORBIDDEN);
     assert_eq!(
-        status(Error::Messages(messagesd_client::Error::NotFound(message::Id(7)))),
+        status(Error::Messages(messagesd_client::Refusal::NotFound(message::Id(7)).into())),
         StatusCode::INTERNAL_SERVER_ERROR
     );
 }
