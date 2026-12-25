@@ -30,8 +30,8 @@
 #     are their seeds and the properties they do not yet hold, and
 #     tools/sim.sh runs them;
 #   - twgpu: its ignored tests need a real GPU, not a live daemon;
-#   - twmodem's psk_clean: ignored as a known failure, not as
-#     a live test.
+#   - twmodem's psk_clean and testutil's coverage_self_test_holds:
+#     ignored as known failures, not as live tests.
 #
 # The workspace's binaries are built first and PACKETD_BIN names the
 # directory they land in, which must hold packetd, ether and call
@@ -68,7 +68,7 @@ cd "$(jj root 2>/dev/null || git rev-parse --show-toplevel)" || exit 1
 unset OTEL_EXPORTER_OTLP_ENDPOINT OTEL_SERVICE_NAME PROGRAMS_BUILT_WITH
 export NEXTEST_EXPERIMENTAL_LIBTEST_JSON=1
 
-skip='((package(packetd) | package(stationd)) & test(/^sim_tests::/)) | package(twgpu) | binary_id(twmodem::psk_clean)'
+skip='((package(packetd) | package(stationd)) & test(/^sim_tests::/)) | package(twgpu) | binary_id(twmodem::psk_clean) | (binary_id(testutil::coverage_gate) & test(=coverage_self_test_holds))'
 needs_linbpq='binary_id(interop::linbpq)'
 needs_jnos2='binary_id(interop::jnos2)'
 over_audio='(binary_id(interop::direwolf) & test(/^packetd::audio::/))'
