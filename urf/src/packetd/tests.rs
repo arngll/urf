@@ -4,7 +4,9 @@ use std::time::Duration;
 
 use bytes::Bytes;
 use packet_api::v1::bind_request;
+use station_api::v1::{FindReply, FindRequest, lookup_server};
 use tokio::sync::{broadcast, mpsc};
+use tonic::{Request, Response, Status};
 
 use super::*;
 use crate::circuit::{Close, Received};
@@ -20,6 +22,8 @@ use crate::rose;
 use crate::rose::Address;
 use crate::session::Ringing;
 use crate::station::wire::{Identity as StationIdentity, Routes};
+use crate::stationd::lookup::Lookup;
+use crate::stationd::testing::station_socket;
 use crate::transport::{Address as Called, Endpoint, Port, Protocol as Over};
 
 fn id(call: &str) -> station::Id {
@@ -44,6 +48,38 @@ async fn packetds_ports_are_numbered_as_it_lists_them() {
 }
 
 const WAIT: Duration = Duration::from_secs(10);
+
+struct Directory(Option<crate::dial::Address>);
+
+#[tonic::async_trait]
+impl lookup_server::Lookup for Directory {
+    async fn find(&self, _: Request<FindRequest>) -> Result<Response<FindReply>, Status> {
+        match &self.0 {
+            Some(address) => Ok(Response::new(FindReply { address: address.to_string() })),
+            None => Err(Status::not_found("this station runs no packetd")),
+        }
+    }
+}
+
+async fn lookup(packetd: Option<crate::dial::Address>) -> Lookup {
+    let directory = lookup_server::LookupServer::new(Directory(packetd));
+    station_socket(tonic::transport::Server::builder().add_service(directory)).await.lookup()
+}
+
+#[tokio::test]
+async fn a_program_attaches_to_the_packetd_that_the_lookup_service_finds() {
+    let lookup = lookup(Some(serve_at(Double::default()).await)).await;
+    let protocol = Protocol::found_by(&lookup, broadcast::channel(4).0).await.unwrap();
+    soon(protocol.until_attached()).await;
+    assert!(protocol.client().is_some());
+}
+
+#[tokio::test]
+async fn a_program_is_told_why_when_the_lookup_service_finds_no_packetd() {
+    let found = Protocol::found_by(&lookup(None).await, broadcast::channel(4).0).await;
+    let Err(crate::stationd::Error::Status(why)) = found else { panic!("packetd was found") };
+    assert_eq!(why.message(), "this station runs no packetd");
+}
 
 fn listeners() -> Listeners {
     let config = crate::config::testing::config();
