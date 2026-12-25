@@ -30,7 +30,7 @@ stack when the session is constructed, according to the node's
 configuration and whether the session is the sysop's.
 
 ```rust
-trait CommandParser: Send {
+trait CommandParser: Send + Sync {
     /// Help entries contributed by this parser.
     fn help_entries(&self) -> Vec<HelpEntry>;
 

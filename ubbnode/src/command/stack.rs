@@ -42,7 +42,7 @@ use urf::mail::message;
 /// execute them.  Parsers are composed into a [`CommandStack`] at session
 /// construction time, based on node configuration and authentication state.
 #[async_trait]
-pub(crate) trait CommandParser: Send {
+pub(crate) trait CommandParser: Send + Sync {
     /// Help entries contributed by this parser.
     fn help_entries(&self) -> Vec<HelpEntry>;
 

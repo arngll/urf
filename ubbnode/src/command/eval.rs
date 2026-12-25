@@ -74,7 +74,7 @@ pub(crate) type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 pub(crate) trait Commands: Bound {
     /// What the operations run against: the controller, or the
     /// handles the set needs.
-    type Context: Send;
+    type Context: Send + Sync;
 
     fn area(context: &Self::Context) -> Option<message::Area> {
         let _ = context;

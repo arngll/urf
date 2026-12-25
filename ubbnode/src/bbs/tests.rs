@@ -825,7 +825,7 @@ async fn the_welcome_counts_one_message_in_the_singular() {
 
 #[tokio::test]
 async fn sysop_welcome() {
-    let mut ui = make_text_ui();
+    let ui = make_text_ui();
     assert_eq!(
         ui.welcome(Proven::Sysop).await,
         format!(

@@ -196,7 +196,7 @@ impl TextUi {
     /// It begins with our SID line, which tells the remote that we support
     /// FBB forwarding.  A remote that answers with its own SID starts
     /// forwarding.
-    pub(crate) async fn welcome(&mut self, proven: Proven) -> String {
+    pub(crate) async fn welcome(&self, proven: Proven) -> String {
         let sid = self.caller.offer().sid.line();
         let bbs = &self.bbs;
         let total = bbs.mail.messages.message_count().await.unwrap_or(0);
