@@ -214,11 +214,14 @@ byte:
 Both sides take the SHA-256 of the premaster secret as the session key.
 The answerer refuses a hello that does not name the session's caller,
 and a caller with no password here.  A wrong password makes the proof
-wrong, so it is refused as a bad proof.  A caller that no
-`forward_remote` block names never gets this far: `Maker::abtp` hangs up
-on it before the exchange begins.  The two stations share no configured
-secret, because the caller holds a password and the answerer holds only
-a verifier.
+wrong, so it is refused as a bad proof.  If `userd` does not give the
+challenge or check the proof within five seconds
+(`userd_client::unless_answered`), the refusal says that the station
+cannot check who the caller is right now and to call again later.  A
+caller that no `forward_remote` block names never gets this far:
+`Maker::abtp` hangs up on it before the exchange begins.  The two
+stations share no configured secret, because the caller holds a password
+and the answerer holds only a verifier.
 
 ## Configuration
 

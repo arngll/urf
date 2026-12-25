@@ -6,9 +6,9 @@ use crate::forward::session::Link;
 use tokio::time::Duration;
 use urf::mail::abtp::Key;
 use urf::station;
-use urf::store::StoreError;
 use urf_forward::abtp::{Inbound, handshake, inbound};
 use userd_client::auth::AuthService;
+use userd_client::{Unanswered, unless_answered};
 
 #[derive(Debug, thiserror::Error)]
 pub enum Refusal {
@@ -19,7 +19,7 @@ pub enum Refusal {
     #[error("the hello names {named}, the caller is {caller}")]
     WrongCaller { named: station::Id, caller: station::Id },
     #[error(transparent)]
-    Store(#[from] StoreError),
+    Unanswered(#[from] Unanswered),
     #[error("{0} has no password here")]
     NoPassword(station::Id),
     #[error(transparent)]
@@ -39,7 +39,9 @@ pub async fn answer(answering: &Answering<'_>, link: &mut impl Link) {
     let key = match identify_caller(answering, link, &mut frames).await {
         Ok(key) => key,
         Err(reason) => {
-            log::warn!("ABTP {remote}: {reason}");
+            if !matches!(reason, Refusal::Unanswered(_)) {
+                log::warn!("ABTP {remote}: {reason}");
+            }
             let _ = link.send(framed(&handshake::refusal(&reason.to_string()))).await;
             return;
         }
@@ -97,9 +99,7 @@ async fn identify_caller(
     if hello.id() != remote {
         return Err(Refusal::WrongCaller { named: *hello.id(), caller: *remote });
     }
-    let challenge = answering
-        .auth
-        .challenge(remote.operator())
+    let challenge = unless_answered(*remote, answering.auth.challenge(remote.operator()))
         .await?
         .ok_or_else(|| Refusal::NoPassword(*remote))?;
     let frame = hello.challenge(&challenge.salt, &challenge.b_pub);
@@ -107,11 +107,8 @@ async fn identify_caller(
     let frame =
         frames.next(link, answering.idle).await.map_err(|gone| Refusal::Missing("proof", gone))?;
     let (a_pub, m1) = handshake::proof(&frame)?;
-    let proven = answering
-        .auth
-        .finish_srp_keyed(challenge.token, &a_pub, &m1)
-        .await?
-        .ok_or(handshake::Error::BadProof)?;
+    let checked = answering.auth.finish_srp_keyed(challenge.token, &a_pub, &m1);
+    let proven = unless_answered(*remote, checked).await?.ok_or(handshake::Error::BadProof)?;
     let confirmation = handshake::confirmation(&proven.server_proof);
     link.send(framed(&confirmation)).await?;
     Ok(handshake::key(&proven.session_key)?)
