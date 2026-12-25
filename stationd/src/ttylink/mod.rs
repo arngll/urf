@@ -58,19 +58,11 @@ pub(crate) struct Operator {
 impl Operator {
     pub(crate) async fn operate(self) {
         let Self { slots, slot, attached } = self;
-        let Attachment { reader, writer, sender, hung_up, .. } = attached;
+        let Attachment { reader, writer, sender, .. } = attached;
         let mut tty = Tty::new(reader, writer);
-        loop {
-            tokio::select! {
-                line = tty.read_line() => match line {
-                    Ok(line) => {
-                        if let Some(caller) = slots.typed(slot).await {
-                            relay(line, &caller).await;
-                        }
-                    }
-                    Err(_) => break,
-                },
-                () = hung_up.cancelled() => break,
+        while let Ok(line) = tty.read_line().await {
+            if let Some(caller) = slots.typed(slot).await {
+                relay(line, &caller).await;
             }
         }
         slots.close(slot).await;
@@ -121,7 +113,7 @@ impl Port {
         let notice =
             format!("\x07*** TTY-Link call from {} by {} at {at}", call.caller, call.protocol);
         say(&to_operator, &notice).await;
-        let Attachment { reader, writer, sender, hung_up, .. } = attached;
+        let Attachment { reader, writer, sender, .. } = attached;
         let mut tty = Tty::new(reader, writer.clone());
         loop {
             tokio::select! {
@@ -129,7 +121,6 @@ impl Port {
                     Ok(line) => relay(line, &to_operator).await,
                     Err(_) => break,
                 },
-                () = hung_up.cancelled() => break,
                 () = left.cancelled() => {
                     say(&writer, "*** The operator has left.").await;
                     let _ = writer.flush().await;
