@@ -84,10 +84,11 @@ pub fn listening(listener: UnixListener, storage: &Path) -> Listening {
 }
 
 fn accounts_withholding(
+    identity: Local,
     withheld: &'static [&'static str],
 ) -> (Withholding<AccountsServer<impl Accounts>>, mpsc::UnboundedReceiver<String>) {
     let (asking, asked) = mpsc::unbounded_channel();
-    let service = crate::service::accounts_over(Local::new(in_memory().identity), password_hash());
+    let service = crate::service::accounts_over(identity, password_hash(), clock());
     (Withholding { service, withheld, asking }, asked)
 }
 
@@ -95,7 +96,8 @@ pub fn withholding(
     listener: UnixListener,
     withheld: &'static [&'static str],
 ) -> (Listening, mpsc::UnboundedReceiver<String>) {
-    let (accounts, asked) = accounts_withholding(withheld);
+    let identity = Local::new(in_memory().identity);
+    let (accounts, asked) = accounts_withholding(identity, withheld);
     let listening =
         Listening::on("userd", listener, move || Server::builder().add_service(accounts));
     (listening, asked)
@@ -104,9 +106,22 @@ pub fn withholding(
 pub fn client_withholding(
     withheld: &'static [&'static str],
 ) -> (Client, mpsc::UnboundedReceiver<String>) {
-    let (accounts, asked) = accounts_withholding(withheld);
+    let (Served { client, .. }, asked) = serving_withholding(withheld);
+    (client, asked)
+}
+
+pub fn served_withholding(withheld: &'static [&'static str]) -> Served {
+    let (served, _asked) = serving_withholding(withheld);
+    served
+}
+
+fn serving_withholding(
+    withheld: &'static [&'static str],
+) -> (Served, mpsc::UnboundedReceiver<String>) {
+    let stores = in_memory();
+    let (accounts, asked) = accounts_withholding(Local::new(stores.identity.clone()), withheld);
     let router = Server::builder().add_service(accounts);
-    (client_over(serving::on_this_runtime(router)), asked)
+    (Served { client: client_over(serving::on_this_runtime(router)), stores }, asked)
 }
 
 pub struct TestStation {

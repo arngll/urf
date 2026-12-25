@@ -25,6 +25,7 @@ service Accounts {
   rpc LogIn(LogInRequest) returns (LogInReply);
   rpc Challenge(ChallengeRequest) returns (ChallengeReply);
   rpc Prove(ProveRequest) returns (ProveReply);
+  rpc CheckCode(CheckCodeRequest) returns (CheckCodeReply);
   rpc Describe(DescribeRequest) returns (DescribeReply);
   rpc SetPassword(SetPasswordRequest) returns (SetPasswordReply);
   rpc SetFlags(SetFlagsRequest) returns (SetFlagsReply);
@@ -258,6 +259,19 @@ message Proven {
   optional bytes session_key = 3;
 }
 
+message CheckCodeRequest {
+  string callsign = 1;
+  string code = 2;
+}
+
+message CheckCodeReply {
+  optional Accepted accepted = 1;
+}
+
+message Accepted {
+  repeated Role roles = 1;
+}
+
 message DescribeRequest {
   string callsign = 1;
 }
@@ -266,6 +280,7 @@ message DescribeReply {
   bool has_password = 1;
   repeated Role roles = 2;
   repeated Flag flags = 3;
+  bool has_totp = 4;
 }
 
 message SetPasswordRequest {

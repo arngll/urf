@@ -3,6 +3,7 @@
 use tonic::{Request, Response, Status};
 use urf::service::well_formed;
 use urf::station;
+use urf::time::Clock;
 use user_api::v1;
 use user_api::v1::log_in_reply::Answer;
 use userd_client::wire;
@@ -13,6 +14,7 @@ use crate::identity::{self, Local, Params, Proven, Role, Token, Verified};
 pub(super) struct Accounts {
     pub(super) identity: Local,
     pub(super) password_hash: Params,
+    pub(super) clock: Clock,
 }
 
 fn failed(error: &identity::Error) -> Status {
@@ -94,6 +96,23 @@ impl v1::accounts_server::Accounts for Accounts {
         Ok(Response::new(v1::ProveReply { proven }))
     }
 
+    async fn check_code(
+        &self,
+        request: Request<v1::CheckCodeRequest>,
+    ) -> Result<Response<v1::CheckCodeReply>, Status> {
+        let v1::CheckCodeRequest { callsign: operator, code } = request.into_inner();
+        let operator = callsign(&operator)?;
+        let code = well_formed(wire::read_code(&code))?;
+        let now = self.clock.now();
+        let verified =
+            self.asked(move |identity| identity.check_code(&operator, code, now)).await?;
+        let accepted = match verified {
+            Verified::Authenticated { sysop } => Some(v1::Accepted { roles: roles(sysop) }),
+            Verified::Failed | Verified::Disabled => None,
+        };
+        Ok(Response::new(v1::CheckCodeReply { accepted }))
+    }
+
     async fn describe(
         &self,
         request: Request<v1::DescribeRequest>,
@@ -103,6 +122,7 @@ impl v1::accounts_server::Accounts for Accounts {
             .asked(move |identity| {
                 Ok(v1::DescribeReply {
                     has_password: identity.has_password(&operator)?,
+                    has_totp: identity.has_totp(&operator)?,
                     roles: roles(identity.is_sysop(&operator)?),
                     flags: wire::flags(identity.flags(&operator)?),
                 })

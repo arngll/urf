@@ -7,13 +7,16 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
 
+use jiff::Timestamp;
 use rand::rngs::StdRng;
 use rand::{CryptoRng, RngExt, SeedableRng};
 use tokio::time::Instant;
 
+use super::totp::Outcome;
 use super::{Challenge, Error, Flags, Params, Proven, Role, Token, Verified, store};
 use crate::sync::{Mutex, MutexGuard};
 use urf::station;
+use userd_client::auth::Code;
 use userd_client::srp;
 
 pub const CHALLENGE_TTL: Duration = Duration::from_secs(60);
@@ -177,6 +180,31 @@ impl Local {
         })
     }
 
+    pub(crate) fn has_totp(&self, operator: &station::Callsign) -> Result<bool, Error> {
+        Ok(self.store.has_totp(operator)?)
+    }
+
+    pub(crate) fn check_code(
+        &self,
+        operator: &station::Callsign,
+        code: Code,
+        now: Timestamp,
+    ) -> Result<Verified, Error> {
+        if self.flags(operator)?.contains(Flags::DISABLED) {
+            return Ok(Verified::Disabled);
+        }
+        match self.store.check_code(operator, code, now)? {
+            Some(Outcome::Accepted(_)) => {
+                Ok(Verified::Authenticated { sysop: self.is_sysop(operator)? })
+            }
+            Some(Outcome::UsedUp) => {
+                log::info!("{operator} gave a one-time password that is used up");
+                Ok(Verified::Failed)
+            }
+            Some(Outcome::Wrong) | None => Ok(Verified::Failed),
+        }
+    }
+
     pub(crate) fn ssh_keys(&self, operator: &station::Callsign) -> Result<String, Error> {
         Ok(self.store.get(operator)?.map(|r| r.ssh_keys).unwrap_or_default())
     }
@@ -216,7 +244,6 @@ mod tests {
     use crate::identity::add_sysop;
     use crate::identity::totp::Secret;
     use crate::test_util::password_hash;
-    use jiff::Timestamp;
 
     fn local() -> Local {
         Local::with_rng(store::Handle::in_memory(), StdRng::seed_from_u64(1))

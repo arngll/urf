@@ -83,6 +83,13 @@ impl Accounts for Withheld {
         not_expected()
     }
 
+    async fn check_code(
+        &self,
+        _: Request<v1::CheckCodeRequest>,
+    ) -> Result<Response<v1::CheckCodeReply>, Status> {
+        not_expected()
+    }
+
     async fn set_password(
         &self,
         _: Request<v1::SetPasswordRequest>,

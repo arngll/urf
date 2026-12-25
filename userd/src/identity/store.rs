@@ -5,12 +5,15 @@
 use std::path::Path;
 use urf::store::actor::Reader;
 
+use jiff::Timestamp;
 use rusqlite::{OptionalExtension, params};
 
+use super::totp::{self, Outcome, SECRET_BYTES, Secret, Step};
 use super::{Argon2Hash, Credentials, Flags, Role};
 use urf::station;
 use urf::store::StoreError;
 use urf::store::actor::DbActor;
+use userd_client::auth::Code;
 use userd_client::srp;
 
 pub(crate) const SCHEMA: &str = "
@@ -26,6 +29,11 @@ CREATE TABLE IF NOT EXISTS roles (
     call TEXT NOT NULL,
     role TEXT NOT NULL,
     PRIMARY KEY (call, role)
+);
+CREATE TABLE IF NOT EXISTS totp (
+    call      TEXT    PRIMARY KEY,
+    secret    BLOB    NOT NULL,
+    last_step INTEGER
 );
 ";
 
@@ -126,6 +134,72 @@ impl Handle {
             .map(|_| ())
         })
     }
+
+    pub fn set_totp(
+        &self,
+        operator: &station::Callsign,
+        secret: &Secret,
+    ) -> Result<(), StoreError> {
+        let call = operator.to_string();
+        let secret = secret.clone();
+        self.db.write(move |tx| {
+            tx.execute(
+                "INSERT OR REPLACE INTO totp (call, secret, last_step) VALUES (?1, ?2, NULL)",
+                params![call, secret.as_bytes()],
+            )
+            .map(|_| ())
+        })
+    }
+
+    pub(crate) fn remove_totp(&self, operator: &station::Callsign) -> Result<(), StoreError> {
+        let call = operator.to_string();
+        self.db.write(move |tx| {
+            tx.execute("DELETE FROM totp WHERE call = ?1", params![call]).map(|_| ())
+        })
+    }
+
+    pub(crate) fn has_totp(&self, operator: &station::Callsign) -> Result<bool, StoreError> {
+        let call = operator.to_string();
+        self.db.read(move |conn| {
+            conn.query_row(
+                "SELECT EXISTS (SELECT 1 FROM totp WHERE call = ?1)",
+                params![call],
+                |row| row.get::<_, bool>(0),
+            )
+        })
+    }
+
+    pub(crate) fn check_code(
+        &self,
+        operator: &station::Callsign,
+        code: Code,
+        now: Timestamp,
+    ) -> Result<Option<Outcome>, StoreError> {
+        let call = operator.to_string();
+        self.db.write(move |tx| {
+            let Some(kept) = read_totp(tx, &call)? else { return Ok(None) };
+            let outcome = totp::check(&kept.secret, now, code, kept.last);
+            if let Outcome::Accepted(Step(step)) = outcome {
+                tx.execute("UPDATE totp SET last_step = ?2 WHERE call = ?1", params![call, step])?;
+            }
+            Ok::<_, rusqlite::Error>(Some(outcome))
+        })
+    }
+}
+
+struct Totp {
+    secret: Secret,
+    last: Option<Step>,
+}
+
+fn read_totp(tx: &rusqlite::Transaction<'_>, call: &str) -> rusqlite::Result<Option<Totp>> {
+    tx.query_row("SELECT secret, last_step FROM totp WHERE call = ?1", params![call], |row| {
+        Ok(Totp {
+            secret: Secret::from(row.get::<_, [u8; SECRET_BYTES]>(0)?),
+            last: row.get::<_, Option<i64>>(1)?.map(Step),
+        })
+    })
+    .optional()
 }
 
 fn read(conn: &Reader<'_>, call: &str) -> rusqlite::Result<Option<Record>> {

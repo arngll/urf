@@ -11,7 +11,7 @@ use urf::store::StoreError;
 use urf::time;
 use user_api::v1;
 
-use crate::auth::{Challenge, Flags, Keyed, Login, Proven, Refused, Role, Token};
+use crate::auth::{Challenge, Code, Flags, Keyed, Login, Proven, Refused, Role, Token};
 
 pub(crate) use urf::packet::wire::read_count;
 pub use urf::packet::wire::{count, read_callsign};
@@ -126,6 +126,14 @@ pub(crate) fn read_proven(proven: v1::Proven) -> Result<Proven, Malformed> {
 pub(crate) fn read_keyed(proven: v1::Proven) -> Result<Keyed, Malformed> {
     let session_key = proven.session_key.ok_or_else(|| Malformed::absent("session_key"))?;
     Ok(Keyed { server_proof: proven.server_proof, session_key })
+}
+
+pub fn read_code(text: &str) -> Result<Code, Malformed> {
+    text.parse().map_err(|_| Malformed::new("code", format!("{text:?} is not six digits")))
+}
+
+pub(crate) fn read_accepted(accepted: &v1::Accepted) -> Result<Login, Malformed> {
+    Ok(Login { sysop: read_roles(&accepted.roles)?.contains(&Role::Sysop) })
 }
 
 pub fn profile(profile: &Profile) -> v1::Profile {

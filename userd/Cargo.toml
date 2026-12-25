@@ -15,7 +15,9 @@ test-util = ["urf/test-util", "dep:tokio-util"]
 [dependencies]
 anyhow.workspace = true
 argon2.workspace = true
+data-encoding.workspace = true
 futures-util.workspace = true
+hmac.workspace = true
 jiff.workspace = true
 kdl.workspace = true
 lexopt.workspace = true
@@ -23,6 +25,7 @@ log.workspace = true
 rand.workspace = true
 rpassword = "7.5.4"
 rusqlite.workspace = true
+sha1.workspace = true
 thiserror.workspace = true
 tokio.workspace = true
 tokio-stream.workspace = true

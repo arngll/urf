@@ -102,6 +102,7 @@ clap = { version = "4", features = ["derive"] }
 cobs = "0.5"
 crc = "3"
 crc32fast = "1"
+data-encoding = "2"
 dns-lookup = "4"
 fastrand = "2"
 form_urlencoded = "1"
@@ -157,6 +158,7 @@ rustls = "0.23"
 rustls-pki-types = { version = "1", features = ["std"] }
 serde_json = "1"
 serde = { version = "1", features = ["derive"] }
+sha1 = "0.11"
 sha2 = "0.10"
 sha2-11 = { package = "sha2", version = "0.11" }
 smtp-proto = "0.2"

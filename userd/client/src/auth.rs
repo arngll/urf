@@ -38,6 +38,38 @@ pub struct Challenge {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Code(u32);
+
+impl Code {
+    const DIGITS: usize = 6;
+
+    pub fn of(number: u32) -> Self {
+        Self(number % 1_000_000)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[error("a one-time password is six digits")]
+pub struct NotACode;
+
+impl std::str::FromStr for Code {
+    type Err = NotACode;
+
+    fn from_str(text: &str) -> Result<Self, Self::Err> {
+        if text.len() != Self::DIGITS || !text.bytes().all(|byte| byte.is_ascii_digit()) {
+            return Err(NotACode);
+        }
+        text.parse().map(Self).map_err(|_| NotACode)
+    }
+}
+
+impl std::fmt::Display for Code {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{:0width$}", self.0, width = Self::DIGITS)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Login {
     pub sysop: bool,
 }
@@ -62,6 +94,7 @@ pub struct Keyed {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Account {
     pub has_password: bool,
+    pub has_totp: bool,
     pub roles: Vec<Role>,
     pub flags: Flags,
 }
@@ -114,6 +147,7 @@ impl AuthService {
             self.accounts.ask(|mut client| async move { client.describe(request).await }).await?;
         Ok(Account {
             has_password: reply.has_password,
+            has_totp: reply.has_totp,
             roles: wire::read_roles(&reply.roles)
                 .map_err(|malformed| wire::unreadable(&malformed))?,
             flags: wire::read_flags(&reply.flags)
@@ -156,6 +190,23 @@ impl AuthService {
         let request = v1::ProveRequest { session_key: true, ..wire::proof(token, a_pub, m1) };
         let proven = self.prove(request).await?;
         proven.map(wire::read_keyed).transpose().map_err(|malformed| wire::unreadable(&malformed))
+    }
+
+    pub async fn check_code(
+        &self,
+        operator: &station::Callsign,
+        code: Code,
+    ) -> Result<Option<Login>, StoreError> {
+        let request =
+            v1::CheckCodeRequest { callsign: operator.to_string(), code: code.to_string() };
+        let reply =
+            self.accounts.ask(|mut client| async move { client.check_code(request).await }).await?;
+        reply
+            .accepted
+            .as_ref()
+            .map(wire::read_accepted)
+            .transpose()
+            .map_err(|malformed| wire::unreadable(&malformed))
     }
 
     pub async fn set_password(
