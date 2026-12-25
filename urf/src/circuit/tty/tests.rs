@@ -43,6 +43,22 @@ async fn a_flush_sends_what_is_held_at_once() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_flush_fails_when_the_circuit_ended_before_it_took_what_is_held() {
+    let (attachment, far) = attached(HOLD);
+    attachment.writer.write_str("prompt> ").await.unwrap();
+    far.disconnect();
+    assert_eq!(attachment.writer.flush().await, Err(Error::Disconnected));
+}
+
+#[tokio::test]
+async fn a_flush_with_nothing_held_fails_when_the_circuit_has_ended() {
+    let (attachment, far) = attached(Duration::ZERO);
+    drop(far);
+    attachment.writer.write_str("one\n").await.unwrap();
+    assert_eq!(attachment.writer.flush().await, Err(Error::Disconnected));
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_switch_of_mode_sends_what_is_held_ahead_of_it() {
     let (attachment, mut far) = attached(HOLD);
     let began = tokio::time::Instant::now();

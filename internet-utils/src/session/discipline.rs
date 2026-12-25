@@ -242,6 +242,28 @@ mod tests {
         hears(&mut far, "hello\r\nbye\r\n73\r\n").await;
     }
 
+    #[tokio::test]
+    async fn a_programs_flush_fails_once_the_callers_connection_has_gone() {
+        let (near, far) = urf::circuit::pair(16);
+        let (ours, theirs) = tokio::net::UnixStream::pair().unwrap();
+        let config = urf_term::Config {
+            echo: None,
+            line_ending: LineEnding::CrLf,
+            mode: Mode::Cooked,
+            charset: Charset::Ascii,
+        };
+        let bridged = start(near, ours, Terminal { config, hold: Duration::ZERO, size: None });
+        let (input, output) = tokio::io::split(theirs);
+        let parent = Parent(bridged.discipline.clone());
+        let mut tty = urf_term::remote::spawn(input, output, parent, Mode::Cooked);
+
+        tty.send("Message 1\n").await.unwrap();
+        assert_eq!(tty.flush().await, Ok(()));
+        far.disconnect();
+        tty.send("Message 2\n").await.unwrap();
+        assert_eq!(tty.flush().await, Err(urf_term::Error::Disconnected));
+    }
+
     async fn hears(far: &mut Circuit, expected: &str) {
         let mut heard = Vec::new();
         while heard.len() < expected.len() {
