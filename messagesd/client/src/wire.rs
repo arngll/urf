@@ -3,14 +3,13 @@
 use std::collections::HashMap;
 use std::time::Duration;
 
-use jiff::Timestamp;
 use messages_api::v1;
 use tonic::{Code, Status};
 use tonic_types::{ErrorDetails, StatusExt};
 use urf::calls;
 use urf::mail::fwd_history::{DestinationHistory, Outcome, PartnerStats};
 use urf::mail::message::{self, Selection};
-use urf::packet::wire::{Malformed, length, moment, octet, span};
+use urf::packet::wire::{Malformed, length, moment, octet, optional_moment, span};
 use urf::station;
 use urf::store::StoreError;
 use urf::time;
@@ -18,31 +17,14 @@ use urf::time;
 use crate::LARGEST;
 use crate::message::{Category, Reference, Requester, Scope, Sequence, SequenceMark, Traffic};
 
+pub use urf::packet::wire::{count, read_callsign, read_count};
+
 pub mod forward;
 
 #[cfg(test)]
 mod tests;
 
 pub const DOMAIN: &str = "messages.v1";
-
-pub fn timestamp(at: Timestamp) -> prost_types::Timestamp {
-    time::wire_timestamp(at)
-}
-
-fn read_moment(
-    field: &str,
-    at: Option<prost_types::Timestamp>,
-) -> Result<Option<Timestamp>, Malformed> {
-    at.map(|at| moment(field, Some(at))).transpose()
-}
-
-pub fn count(n: usize) -> u64 {
-    u64::try_from(n).unwrap_or(u64::MAX)
-}
-
-pub fn read_count(field: &str, n: u64) -> Result<usize, Malformed> {
-    usize::try_from(n).map_err(|why| Malformed::new(field, why))
-}
 
 pub fn ids(ids: &[message::Id]) -> Vec<u32> {
     ids.iter().map(|id| id.0).collect()
@@ -60,11 +42,6 @@ pub fn read_area(field: &str, path: &str) -> Result<message::Area, Malformed> {
     path.parse().map_err(|e: message::NotAnArea| Malformed::new(field, e.to_string()))
 }
 
-pub fn read_callsign(field: &str, text: &str) -> Result<station::Callsign, Malformed> {
-    station::Callsign::new(text)
-        .map_err(|_| Malformed::new(field, format!("{text:?} is not a callsign")))
-}
-
 pub fn read_partner(field: &str, text: &str) -> Result<station::Id, Malformed> {
     station::Id::parse(text)
         .map_err(|_| Malformed::new(field, format!("{text:?} is not an address")))
@@ -80,10 +57,6 @@ pub fn read_partners(field: &str, partners: &[String]) -> Result<Vec<station::Id
 
 pub fn read_bid(text: &str) -> Result<message::Bid, Malformed> {
     message::Bid::new(text).ok_or_else(|| Malformed::new("bid", format!("{text:?} is not a BID")))
-}
-
-pub fn read_at(field: &str, text: &str) -> Result<message::At, Malformed> {
-    message::At::new(text).ok_or_else(|| Malformed::new(field, format!("{text:?} is not a BBS")))
 }
 
 fn kind(kind: message::Type) -> v1::MessageType {
@@ -161,9 +134,9 @@ pub fn header(header: &message::Header) -> v1::Header {
         bid: header.bid.to_string(),
         subject: header.subject.clone(),
         body_length: count(header.body_length),
-        created: Some(timestamp(header.created)),
-        read: header.read_at.map(timestamp),
-        forwarded: header.forwarded_at.map(timestamp),
+        created: Some(time::wire_timestamp(header.created)),
+        read: header.read_at.map(time::wire_timestamp),
+        forwarded: header.forwarded_at.map(time::wire_timestamp),
         attachments: header.attachments.iter().map(descriptor).collect(),
         killed: header.killed,
         held: header.held,
@@ -197,8 +170,8 @@ pub fn read_header(header: v1::Header) -> Result<message::Header, Malformed> {
         subject: header.subject,
         body_length: read_count("body_length", header.body_length)?,
         created: moment("created", header.created)?,
-        read_at: read_moment("read", header.read)?,
-        forwarded_at: read_moment("forwarded", header.forwarded)?,
+        read_at: optional_moment("read", header.read)?,
+        forwarded_at: optional_moment("forwarded", header.forwarded)?,
         attachments: header
             .attachments
             .into_iter()
@@ -304,7 +277,7 @@ pub fn create(new: message::New, body: &str, attachment_data: &[Vec<u8>]) -> v1:
         dst: Some(destination(&new.dst)),
         bid: new.bid.as_ref().map(ToString::to_string),
         subject: new.subject,
-        created: Some(timestamp(new.created)),
+        created: Some(time::wire_timestamp(new.created)),
         held: new.held,
         body: body.to_owned(),
         attachments,
@@ -447,7 +420,7 @@ pub fn read_selection(which: v1::Selection) -> Result<Selection, Malformed> {
         Wire::Area(area) => Selection::Area(read_area("area", &area)?),
         Wire::From(call) => Selection::From(call.into()),
         Wire::To(call) => Selection::To(call.into()),
-        Wire::At(bbs) => Selection::At(read_at("at", &bbs)?),
+        Wire::At(bbs) => Selection::At(message::At::from_wire("at", &bbs)?),
         Wire::Type(of) => {
             Selection::Kind(read_kind(v1::MessageType::try_from(of).unwrap_or_default())?)
         }

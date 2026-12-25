@@ -333,6 +333,8 @@ proved the callsign, and keeps what the session has proved since as
 and return the types the rest of the station uses, and a reply is parsed
 before a caller sees it.  The calls themselves are made by a thread of
 the client's own, through `urf::calls`, which `messagesd-client` uses too.
+Both clients read and write times, counts and callsigns with the functions
+of `urf::time` and `urf::packet::wire`.
 
 The methods of `AuthService` are asynchronous.  They are called while
 someone is arriving or logging in, by programs that serve others at the

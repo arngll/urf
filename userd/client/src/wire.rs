@@ -5,13 +5,16 @@ use urf::calls;
 use urf::mail::message;
 use urf::mail::user::{Change, Known, Profile, Query, Said, Source};
 use urf::mail::wp::{Record, Type, UpdateInfo};
-use urf::packet::wire::{Malformed, moment};
+use urf::packet::wire::{Malformed, moment, optional_moment};
 use urf::station;
 use urf::store::StoreError;
 use urf::time;
 use user_api::v1;
 
 use crate::auth::{Challenge, Flags, Keyed, Login, Proven, Refused, Role, Token};
+
+pub(crate) use urf::packet::wire::read_count;
+pub use urf::packet::wire::{count, read_callsign};
 
 #[cfg(test)]
 mod tests;
@@ -24,44 +27,16 @@ pub(crate) fn unreadable(malformed: &Malformed) -> StoreError {
     StoreError::Userd(format!("the reply is malformed: {malformed}"))
 }
 
-pub fn timestamp(at: Timestamp) -> prost_types::Timestamp {
-    time::wire_timestamp(at)
-}
-
-fn read_moment(
-    field: &str,
-    at: Option<prost_types::Timestamp>,
-) -> Result<Option<Timestamp>, Malformed> {
-    at.map(|at| moment(field, Some(at))).transpose()
-}
-
-pub fn count(n: usize) -> u64 {
-    u64::try_from(n).unwrap_or(u64::MAX)
-}
-
-pub(crate) fn read_count(field: &str, n: u64) -> Result<usize, Malformed> {
-    usize::try_from(n).map_err(|why| Malformed::new(field, why))
-}
-
 fn read_u16(field: &str, n: u32) -> Result<u16, Malformed> {
     u16::try_from(n).map_err(|_| Malformed::new(field, format!("{n} is more than {}", u16::MAX)))
-}
-
-pub fn read_callsign(field: &str, text: &str) -> Result<station::Callsign, Malformed> {
-    station::Callsign::new(text)
-        .map_err(|_| Malformed::new(field, format!("{text:?} is not a callsign")))
 }
 
 fn at(at: Option<&message::At>) -> String {
     at.map(ToString::to_string).unwrap_or_default()
 }
 
-fn read_at(field: &str, text: &str) -> Result<message::At, Malformed> {
-    message::At::new(text).ok_or_else(|| Malformed::new(field, format!("{text:?} is not a BBS")))
-}
-
 fn read_home(text: &str) -> Result<Option<message::At>, Malformed> {
-    if text.is_empty() { Ok(None) } else { read_at("homebbs", text).map(Some) }
+    if text.is_empty() { Ok(None) } else { message::At::from_wire("homebbs", text).map(Some) }
 }
 
 pub(crate) fn role(role: Role) -> v1::Role {
@@ -162,8 +137,8 @@ pub fn profile(profile: &Profile) -> v1::Profile {
         zip: profile.zip.clone(),
         expert: profile.expert,
         page_length: profile.page_len.into(),
-        last_connected: profile.last_connected.map(timestamp),
-        created: Some(timestamp(profile.created)),
+        last_connected: profile.last_connected.map(time::wire_timestamp),
+        created: Some(time::wire_timestamp(profile.created)),
         connects: profile.connects_in,
     }
 }
@@ -177,7 +152,7 @@ pub(crate) fn read_profile(profile: v1::Profile) -> Result<Profile, Malformed> {
         zip: profile.zip,
         expert: profile.expert,
         page_len: read_u16("page_length", profile.page_length)?,
-        last_connected: read_moment("last_connected", profile.last_connected)?,
+        last_connected: optional_moment("last_connected", profile.last_connected)?,
         created: moment("created", profile.created)?,
         connects_in: profile.connects,
     })
@@ -218,7 +193,7 @@ pub(crate) fn query(query: &Query) -> v1::known_by_request::Query {
 pub fn read_query(query: Option<v1::known_by_request::Query>) -> Result<Query, Malformed> {
     use v1::known_by_request::Query as Asked;
     match query.ok_or_else(|| Malformed::absent("query"))? {
-        Asked::Homebbs(at) => read_at("homebbs", &at).map(Query::HomeBbs),
+        Asked::Homebbs(at) => message::At::from_wire("homebbs", &at).map(Query::HomeBbs),
         Asked::Area(area) => Ok(Query::Area(area)),
         Asked::Zip(zip) => Ok(Query::Zip(zip)),
     }
@@ -258,7 +233,9 @@ pub fn known(known: &Known) -> v1::Known {
 
 pub(crate) fn read_known(known: v1::Known) -> Result<Known, Malformed> {
     let homebbs = match read_said("homebbs", known.homebbs)? {
-        Some(Said { value, source }) => Some(Said { value: read_at("homebbs", &value)?, source }),
+        Some(Said { value, source }) => {
+            Some(Said { value: message::At::from_wire("homebbs", &value)?, source })
+        }
         None => None,
     };
     Ok(Known {
@@ -296,7 +273,7 @@ pub(crate) fn update(
     v1::UpdateRequest {
         callsign: call.to_string(),
         authority: authority(by).into(),
-        at: Some(timestamp(at)),
+        at: Some(time::wire_timestamp(at)),
         name: info.name.clone(),
         homebbs: info.homebbs.as_ref().map(ToString::to_string),
         qth: info.qth.clone(),
@@ -307,7 +284,10 @@ pub(crate) fn update(
 pub fn read_update(request: v1::UpdateRequest) -> Result<UpdateInfo, Malformed> {
     Ok(UpdateInfo {
         name: request.name,
-        homebbs: request.homebbs.map(|text| read_at("homebbs", &text)).transpose()?,
+        homebbs: request
+            .homebbs
+            .map(|text| message::At::from_wire("homebbs", &text))
+            .transpose()?,
         qth: request.qth,
         zip: request.zip,
     })
@@ -320,8 +300,8 @@ pub fn record(record: &Record) -> v1::Record {
         authority: authority(record.wp_type).into(),
         changed: record.changed,
         seen: record.seen_count.into(),
-        last_modified: record.last_modified.map(timestamp),
-        last_seen: record.last_seen.map(timestamp),
+        last_modified: record.last_modified.map(time::wire_timestamp),
+        last_seen: record.last_seen.map(time::wire_timestamp),
         stated: Some(v1::Whereabouts {
             homebbs: at(record.first_homebbs.as_ref()),
             qth: record.first_qth.clone(),
@@ -345,8 +325,8 @@ pub(crate) fn read_record(record: v1::Record) -> Result<Record, Malformed> {
         wp_type,
         changed: record.changed,
         seen_count: read_u16("seen", record.seen)?,
-        last_modified: read_moment("last_modified", record.last_modified)?,
-        last_seen: read_moment("last_seen", record.last_seen)?,
+        last_modified: optional_moment("last_modified", record.last_modified)?,
+        last_seen: optional_moment("last_seen", record.last_seen)?,
         first_homebbs: read_home(&stated.homebbs).map_err(|e| e.within("stated"))?,
         second_homebbs: read_home(&heard.homebbs).map_err(|e| e.within("heard"))?,
         first_zip: stated.zip,

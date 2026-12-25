@@ -19,6 +19,7 @@ use winnow::error::ContextError;
 use winnow::prelude::*;
 
 use crate::mail::email;
+use crate::packet::wire::Malformed;
 use crate::station;
 
 mod area;
@@ -147,6 +148,10 @@ impl At {
         let text = text.trim();
         (!text.is_empty() && !text.contains(char::is_whitespace))
             .then(|| Self(text.to_ascii_uppercase()))
+    }
+
+    pub fn from_wire(field: &str, text: &str) -> Result<Self, Malformed> {
+        Self::new(text).ok_or_else(|| Malformed::new(field, format!("{text:?} is not a BBS")))
     }
 
     pub fn as_str(&self) -> &str {

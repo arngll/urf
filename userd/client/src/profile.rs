@@ -7,6 +7,7 @@ use urf::mail::message;
 use urf::mail::user::{Change, Known, Profile, Query, Said};
 use urf::station;
 use urf::store::StoreError;
+use urf::time;
 use user_api::v1;
 use user_api::v1::profiles_client::ProfilesClient;
 
@@ -40,7 +41,7 @@ impl Handle {
     ) -> Result<(), StoreError> {
         let request = v1::RecordLoginRequest {
             callsign: operator.to_string(),
-            now: Some(wire::timestamp(now)),
+            now: Some(time::wire_timestamp(now)),
         };
         self.profiles.run(|mut client| async move { client.record_login(request).await }).map(drop)
     }

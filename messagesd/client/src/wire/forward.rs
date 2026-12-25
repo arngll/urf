@@ -6,13 +6,14 @@ use urf::mail::fwd_history::Outcome;
 use urf::mail::{Attachment, Delivery, message};
 use urf::packet::wire::{Malformed, length, moment, span};
 use urf::station;
+use urf::time;
 use urf_forward::fbb::proposal::{self, Disposition, Kind, Proposal};
 use urf_forward::fbb::sid::{Offer, SidFlags};
 use urf_forward::session::TxEntry;
 
 use super::{
-    count, delivered, destination, failed_after, ids, kind, read_at, read_bid, read_count,
-    read_delivered, read_destination, read_failed, read_ids, read_kind, read_partner, timestamp,
+    count, delivered, destination, failed_after, ids, kind, read_bid, read_count, read_delivered,
+    read_destination, read_failed, read_ids, read_kind, read_partner,
 };
 use crate::delivery::Accepted;
 use crate::forward::{Called, HousekeepingResult, Queued, Queuing, Rejection};
@@ -200,7 +201,7 @@ pub fn outgoing(entry: TxEntry) -> v1::OutgoingMessage {
         id: entry.msg_id.0,
         proposal: Some(proposed(&entry.proposal)),
         body: entry.body,
-        created: Some(timestamp(entry.created)),
+        created: Some(time::wire_timestamp(entry.created)),
         subject: entry.subject,
     }
 }
@@ -249,7 +250,7 @@ pub fn read_session_ended(request: &v1::EndSessionRequest) -> Result<Ended, Malf
         .destinations
         .iter()
         .enumerate()
-        .map(|(at, dst)| read_at(&format!("destinations[{at}]"), dst))
+        .map(|(at, dst)| message::At::from_wire(&format!("destinations[{at}]"), dst))
         .collect::<Result<_, _>>()?;
     Ok(Ended { remote: read_partner("partner", &request.partner)?, destinations, outcome })
 }

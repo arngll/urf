@@ -223,7 +223,7 @@ fn a_malformed_white_pages_update_is_refused_with_the_field_at_fault() {
     let update = v1::UpdateRequest {
         callsign: "KZ2X".into(),
         authority: v1::Authority::User.into(),
-        at: Some(wire::timestamp(NOW)),
+        at: Some(urf::time::wire_timestamp(NOW)),
         ..v1::UpdateRequest::default()
     };
     for (request, why) in [

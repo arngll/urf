@@ -15,6 +15,7 @@ use urf::mail::Delivery;
 use urf::mail::message;
 use urf::station;
 use urf::store::StoreError;
+use urf::time;
 
 use crate::delivery::Accepted;
 use crate::forward::Rejection;
@@ -292,7 +293,7 @@ impl Handle {
         at: Timestamp,
         requester: Requester,
     ) -> Result<(), StoreError> {
-        let mark = Mark::Read(v1::ReadMark { at: Some(wire::timestamp(at)) });
+        let mark = Mark::Read(v1::ReadMark { at: Some(time::wire_timestamp(at)) });
         self.mark(&which.into(), mark, requester)
     }
 
@@ -528,7 +529,7 @@ impl Handle {
         &self,
         since: Timestamp,
     ) -> Result<Vec<message::Header>, StoreError> {
-        let created = Some(wire::timestamp(since));
+        let created = Some(time::wire_timestamp(since));
         self.headers(Headers::BulletinsSince(v1::BulletinsSince { created }))
     }
 
@@ -658,7 +659,7 @@ impl Handle {
         let request = v1::EnqueueRequest {
             id: id.0,
             partners: remotes.iter().map(ToString::to_string).collect(),
-            now: Some(wire::timestamp(now)),
+            now: Some(time::wire_timestamp(now)),
         };
         self.queue.run(|mut client| async move { client.enqueue(request).await }).map(drop)
     }

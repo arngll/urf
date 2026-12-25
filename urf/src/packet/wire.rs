@@ -10,7 +10,7 @@ use std::time::Duration;
 use packet_api::v1;
 
 use crate::packet::calls;
-use crate::station::Id;
+use crate::station::{Callsign, Id};
 use crate::{ax25, netrom, port, rose, time};
 
 pub const LARGEST_PACKET: u32 = 32_639;
@@ -276,6 +276,25 @@ pub fn moment(
 ) -> Result<jiff::Timestamp, Malformed> {
     time::timestamp(&at.ok_or_else(|| Malformed::absent(field))?)
         .map_err(|why| Malformed::new(field, why))
+}
+
+pub fn optional_moment(
+    field: &str,
+    at: Option<prost_types::Timestamp>,
+) -> Result<Option<jiff::Timestamp>, Malformed> {
+    at.map(|at| moment(field, Some(at))).transpose()
+}
+
+pub fn count(n: usize) -> u64 {
+    u64::try_from(n).unwrap_or(u64::MAX)
+}
+
+pub fn read_count(field: &str, n: u64) -> Result<usize, Malformed> {
+    usize::try_from(n).map_err(|why| Malformed::new(field, why))
+}
+
+pub fn read_callsign(field: &str, text: &str) -> Result<Callsign, Malformed> {
+    Callsign::new(text).map_err(|_| Malformed::new(field, format!("{text:?} is not a callsign")))
 }
 
 macro_rules! reasons {

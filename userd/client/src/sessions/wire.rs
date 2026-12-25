@@ -6,6 +6,7 @@ use user_api::v1;
 use super::{Error, Number, Opening, Placed, Session, Terminal};
 use urf::port;
 use urf::station;
+use urf::time;
 use urf::transport::{Address, Protocol};
 
 fn protocol(protocol: Protocol) -> v1::Protocol {
@@ -72,14 +73,10 @@ fn read_caller(text: &str) -> Result<station::Id, Error> {
     station::Id::parse(text).map_err(|_| Error::Malformed("caller"))
 }
 
-fn since(since: Timestamp) -> prost_types::Timestamp {
-    prost_types::Timestamp { seconds: since.as_second(), nanos: since.subsec_nanosecond() }
-}
-
 fn read_since(since: Option<prost_types::Timestamp>) -> Result<Timestamp, Error> {
     let malformed = Error::Malformed("session start");
     let Some(since) = since else { return Err(malformed) };
-    Timestamp::new(since.seconds, since.nanos).map_err(|_| malformed)
+    time::timestamp(&since).map_err(|_| malformed)
 }
 
 impl From<&Placed> for v1::Placed {
@@ -112,7 +109,7 @@ impl From<&Session> for v1::Session {
             protocol: protocol(session.protocol).into(),
             service: session.service.clone(),
             pid: session.pid,
-            since: Some(since(session.since)),
+            since: Some(time::wire_timestamp(session.since)),
             remote: text_of(session.remote.as_ref()),
             port: text_of(session.port.as_ref()),
             doing: session.doing.clone().unwrap_or_default(),
@@ -146,7 +143,7 @@ impl From<&Opening> for v1::OpenRequest {
             caller: opening.caller.to_string(),
             protocol: protocol(opening.protocol).into(),
             service: opening.service.clone(),
-            since: Some(since(opening.since)),
+            since: Some(time::wire_timestamp(opening.since)),
             remote: text_of(opening.remote.as_ref()),
             port: text_of(opening.port.as_ref()),
             terminal: terminal(opening.terminal).into(),

@@ -7,6 +7,7 @@ use urf::mail::message;
 use urf::mail::wp::{Record, Type, UpdateInfo};
 use urf::station;
 use urf::store::StoreError;
+use urf::time;
 use user_api::v1;
 use user_api::v1::white_pages_client::WhitePagesClient;
 
@@ -44,7 +45,7 @@ impl Handle {
     }
 
     pub fn housekeeping(&self, now: Timestamp) -> Result<(), StoreError> {
-        let request = v1::PromoteRequest { now: Some(wire::timestamp(now)) };
+        let request = v1::PromoteRequest { now: Some(time::wire_timestamp(now)) };
         self.white_pages.run(|mut client| async move { client.promote(request).await }).map(drop)
     }
 

@@ -606,7 +606,7 @@ fn a_malformed_request_about_the_queue_is_refused_with_the_field_at_fault() {
     let enqueued = runtime.block_on(queue.enqueue(Request::new(v1::EnqueueRequest {
         id: 1,
         partners: vec!["W1AW".into(), String::new()],
-        now: Some(wire::timestamp(NOW)),
+        now: Some(urf::time::wire_timestamp(NOW)),
     })));
     assert_eq!(refused(enqueued), "partners[1]: \"\" is not an address");
 }

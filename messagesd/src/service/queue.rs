@@ -26,7 +26,9 @@ impl Waiting {
         Ok(match which.ok_or_else(|| Malformed::absent("which"))? {
             Which::PendingFor(partner) => Self::For(wire::read_partner("pending_for", &partner)?),
             Which::UnforwardedEmail(v1::UnforwardedEmail { relay }) => Self::Email(
-                relay.map(|at| wire::read_at("unforwarded_email.relay", &at)).transpose()?,
+                relay
+                    .map(|at| message::At::from_wire("unforwarded_email.relay", &at))
+                    .transpose()?,
             ),
         })
     }
