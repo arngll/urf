@@ -37,7 +37,7 @@ thiserror.workspace = true
 tokio.workspace = true
 tokio-util.workspace = true
 tonic.workspace = true
-tower-http = { workspace = true, features = ["compression-gzip", "compression-deflate", "fs", "set-header", "trace"] }
+tower-http = { workspace = true, features = ["compression-gzip", "compression-deflate", "fs", "set-header", "timeout", "trace"] }
 urf.workspace = true
 urf-config.workspace = true
 urf-mail.workspace = true

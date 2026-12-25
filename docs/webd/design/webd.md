@@ -89,10 +89,19 @@ answer has been sent and the connection is kept for the next request.  A
 browser whose kept connection was closed opens another when it next needs
 one.
 
-The limit does not apply once the head has arrived, so an upload or an
-answer may take longer.  Nor does it apply to a WebSocket: the connection
-is then no longer HTTP, and a sysop may leave the terminal open without
-typing.
+A browser can also send the whole head and then stop partway through the
+body.  While a page reads the body of a request, no more than a minute may
+pass without another piece of it (`connections::BODY_TIMEOUT`).  The limit
+is on each wait and not on the whole body, so a large upload over a slow
+link finishes as long as it keeps moving.  When the minute passes, the page
+is told that the body could not be read, and answers the browser with that
+error.  hyper then closes the connection, because the rest of the body never
+came.  If a page answers without reading the body, hyper closes the
+connection in the same way, without waiting for what is missing.
+
+Neither limit applies to the time that a page takes to answer.  Nor do they
+apply to a WebSocket: the connection is then no longer HTTP, and a sysop may
+leave the terminal open without typing.
 
 ## TLS
 

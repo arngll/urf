@@ -18,6 +18,7 @@ use tokio::net::TcpStream;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore, mpsc};
 use tokio_util::either::Either;
 use tokio_util::sync::CancellationToken;
+use tower_http::timeout::RequestBodyTimeoutLayer;
 
 use internet_utils::serve;
 use internet_utils::tls::{self, HandshakeError, TlsError, TlsState};
@@ -29,7 +30,9 @@ use urf_config::services::Tls;
 
 pub const MOST: usize = 1024;
 
-pub(crate) const HEAD_TIMEOUT: Duration = Duration::from_secs(60);
+const HEAD_TIMEOUT: Duration = Duration::from_secs(60);
+
+const BODY_TIMEOUT: Duration = Duration::from_secs(60);
 
 const READY: usize = 16;
 
@@ -175,7 +178,9 @@ pub(crate) async fn serve_http1<I>(
 where
     I: AsyncRead + AsyncWrite + Unpin + Send + 'static,
 {
-    let router = router.layer(Extension(ConnectInfo(arrived)));
+    let router = router
+        .layer(RequestBodyTimeoutLayer::new(BODY_TIMEOUT))
+        .layer(Extension(ConnectInfo(arrived)));
     let connection = http1::Builder::new()
         .timer(TokioTimer::new())
         .header_read_timeout(HEAD_TIMEOUT)
