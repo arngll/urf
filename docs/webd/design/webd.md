@@ -95,6 +95,33 @@ answer has been sent and the connection is kept for the next request.  A
 browser whose kept connection was closed opens another when it next needs
 one.
 
+Over HTTP/2 many requests share a connection, so the minute is that in which
+no request is in flight.  It starts when the connection is ready, and again
+when the last request in flight has been answered.  A request is in flight
+from the moment its whole head has arrived until its answer has been written
+to the connection, however slowly the browser reads it
+(`connections::in_flight`).  A client that sends part of a head and stops has
+no request in flight, and is treated as one that sends nothing.
+
+When the minute has passed, `webd` tells the browser that the connection is
+going away (GOAWAY), as HTTP/2 provides, and closes it when the browser
+acknowledges this.  A request that crosses the message on its way is still
+answered.  If the client does not acknowledge it, or never began to speak
+HTTP/2 at all, `webd` closes the connection when another minute has passed
+with no request in flight.
+
+One case has no limit.  Over HTTP/2 a browser can stop reading one answer and
+still accept everything else on the connection.  TCP then sees nothing
+unread, and the request stays in flight for as long as the browser keeps the
+connection.
+
+hyper can also send an HTTP/2 client a ping at intervals and close the
+connection if no answer comes.  `webd` does not use it.  A client that asks
+for nothing still answers pings, so the limit above is needed in any case,
+and TCP already finds the browser whose host is gone.  The answer to a ping
+also waits behind everything that is queued for the browser, so on a slow
+link a ping would end a connection on which a long answer is still arriving.
+
 A browser can also send the whole head and then stop partway through the
 body.  While a page reads the body of a request, no more than a minute may
 pass without another piece of it (`connections::BODY_TIMEOUT`).  The limit

@@ -9,15 +9,17 @@ use std::task::{Context, Poll};
 use std::time::Duration;
 
 use axum::extract::ConnectInfo;
+use axum::response::Response;
 use axum::{Extension, Router};
 use hyper::server::conn::{http1, http2};
-use hyper_util::rt::{TokioExecutor, TokioIo, TokioTimer};
+use hyper_util::rt::{TokioIo, TokioTimer};
 use hyper_util::service::TowerToHyperService;
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 use tokio::net::TcpStream;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore, mpsc};
 use tokio_util::either::Either;
 use tokio_util::sync::CancellationToken;
+use tower::ServiceBuilder;
 use tower_http::timeout::RequestBodyTimeoutLayer;
 
 use internet_utils::serve;
@@ -27,6 +29,10 @@ use urf::handover::Record;
 use urf::service::passing::Passed;
 use urf_config::Config;
 use urf_config::services::Tls;
+
+use in_flight::InFlight;
+
+mod in_flight;
 
 pub const MOST: usize = 1024;
 
@@ -228,15 +234,24 @@ async fn serve_http2<I>(
 where
     I: AsyncRead + AsyncWrite + Unpin + Send + 'static,
 {
-    let service = TowerToHyperService::new(pages(router, arrived));
-    let connection =
-        http2::Builder::new(TokioExecutor::new()).serve_connection(TokioIo::new(stream), service);
+    let in_flight = InFlight::default();
+    let answered = in_flight.clone();
+    let service = ServiceBuilder::new()
+        .map_response(move |response: Response| answered.until_written(response))
+        .service(pages(router, arrived));
+    let connection = http2::Builder::new(in_flight.clone())
+        .serve_connection(TokioIo::new(stream), TowerToHyperService::new(service));
     let mut connection = pin!(connection);
     tokio::select! {
         served = connection.as_mut() => return served,
-        () = stopping.cancelled() => connection.as_mut().graceful_shutdown(),
+        () = stopping.cancelled() => {}
+        () = in_flight.none_for(HEAD_TIMEOUT) => {}
     }
-    connection.await
+    connection.as_mut().graceful_shutdown();
+    tokio::select! {
+        served = connection => served,
+        () = in_flight.none_for(HEAD_TIMEOUT) => Ok(()),
+    }
 }
 
 async fn admit(
