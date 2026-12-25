@@ -48,6 +48,7 @@ internet-utils = { workspace = true, features = ["test-util"] }
 messagesd = { workspace = true, features = ["test-util"] }
 rustls-pki-types = { workspace = true, features = ["std"] }
 tempfile.workspace = true
+testkit = { workspace = true, features = ["services"] }
 tokio = { workspace = true, features = ["test-util"] }
 tokio-tungstenite = "0.30"
 tower = { workspace = true, features = ["util"] }

@@ -645,9 +645,9 @@ mod tests {
         let mut session = connected();
         assert_eq!(session.process_line("STAT"), reply("-ERR Unknown command"));
     }
-    async fn a_station_with_one_message_for_k1abc()
-    -> (messagesd::test_util::TestStation, message::Id) {
-        let (station, _cancel) = messagesd::test_util::spawn_station();
+    async fn a_station_with_one_message_for_k1abc() -> (testkit::messagesd::TestStation, message::Id)
+    {
+        let (station, _cancel) = testkit::messagesd::spawn_station();
         let header = urf::mail::message::testing::new_message(
             message::Type::Personal,
             "N7LEM",
@@ -696,7 +696,7 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn a_login_that_userd_does_not_answer_within_five_seconds_is_a_temporary_error() {
         use urf::telemetry::testing::{keep_warnings, warnings_about};
-        let (station, _cancel) = messagesd::test_util::spawn_station();
+        let (station, _cancel) = testkit::messagesd::spawn_station();
         keep_warnings();
         let (users, _asked) = userd::test_util::client_withholding(&["LogIn"]);
         let (near, mut client) = tokio::io::duplex(4096);
@@ -720,7 +720,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_login_while_userd_does_not_answer_is_a_temporary_error_and_the_connection_closes() {
-        let (station, _cancel) = messagesd::test_util::spawn_station();
+        let (station, _cancel) = testkit::messagesd::spawn_station();
         let nowhere = urf::dial::Address::Unix("/nonexistent/userd.sock".into());
         let away = userd_client::Client::at(&nowhere).auth;
         let (near, mut client) = tokio::io::duplex(4096);
@@ -738,7 +738,7 @@ mod tests {
 
     #[tokio::test]
     async fn the_goodbye_is_flushed_before_the_connection_closes() {
-        let (station, _cancel) = messagesd::test_util::spawn_station();
+        let (station, _cancel) = testkit::messagesd::spawn_station();
         let (near, mut far) = tokio::io::duplex(4096);
         far.write_all(b"QUIT\r\n").await.unwrap();
         let near = tokio::io::BufWriter::new(near);

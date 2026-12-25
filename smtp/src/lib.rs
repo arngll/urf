@@ -503,7 +503,7 @@ mod tests {
     #[tokio::test]
     async fn quit_is_answered_and_the_connection_closed() {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
-        let (ts, _cancel) = messagesd::test_util::spawn_station();
+        let (ts, _cancel) = testkit::messagesd::spawn_station();
         let (server, mut client) = tokio::io::duplex(4096);
         let node_id = station::Id::parse("N7LEM").unwrap();
         let served = tokio::spawn(async move {
@@ -522,7 +522,7 @@ mod tests {
     #[tokio::test]
     async fn the_goodbye_is_flushed_before_the_connection_closes() {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
-        let (ts, _cancel) = messagesd::test_util::spawn_station();
+        let (ts, _cancel) = testkit::messagesd::spawn_station();
         let (near, mut client) = tokio::io::duplex(4096);
         client.write_all(b"QUIT\r\n").await.unwrap();
         let near = tokio::io::BufWriter::new(near);
@@ -580,7 +580,7 @@ mod tests {
     #[tokio::test]
     async fn a_message_in_latin_1_with_a_long_line_is_stored_as_it_was_written() {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
-        let (ts, _cancel) = messagesd::test_util::spawn_station();
+        let (ts, _cancel) = testkit::messagesd::spawn_station();
         let operator = urf::station::testing::who("K1ABC");
         ts.users.auth.set_password(&operator, "hunter2").await.unwrap();
         let forward = messagesd::test_util::forward_for(&ts.messagesd.messages);
@@ -627,7 +627,7 @@ mod tests {
 
     #[tokio::test]
     async fn smtp_stores_the_bid_at_the_connection_time() {
-        let (ts, _cancel) = messagesd::test_util::spawn_station();
+        let (ts, _cancel) = testkit::messagesd::spawn_station();
         let forward = messagesd::test_util::forward_for(&ts.messagesd.messages);
         let (stream, _peer) = tokio::io::duplex(4096);
         let mut conn = Connection {
@@ -673,7 +673,7 @@ mod tests {
     async fn a_message_sent_again_with_its_message_id_is_accepted_and_stored_once_for_each_recipient()
      {
         use tokio::io::AsyncReadExt;
-        let (ts, _cancel) = messagesd::test_util::spawn_station();
+        let (ts, _cancel) = testkit::messagesd::spawn_station();
         let forward = messagesd::test_util::forward_for(&ts.messagesd.messages);
         let (stream, mut client) = tokio::io::duplex(4096);
         let mut conn = Connection {
@@ -710,7 +710,7 @@ mod tests {
     #[tokio::test]
     async fn a_message_not_stored_for_every_recipient_is_451_so_that_the_client_sends_it_again() {
         use tokio::io::AsyncReadExt;
-        let (ts, _cancel) = messagesd::test_util::spawn_station();
+        let (ts, _cancel) = testkit::messagesd::spawn_station();
         let refused = urf::mail::message::testing::station("VK2DOT", "");
         let (forward, _recorder) =
             messagesd_client::test_util::recording_forward(None, move |delivery| {
@@ -775,7 +775,7 @@ mod tests {
 
     #[tokio::test]
     async fn the_same_text_sent_twice_without_a_message_id_is_two_messages() {
-        let (ts, _cancel) = messagesd::test_util::spawn_station();
+        let (ts, _cancel) = testkit::messagesd::spawn_station();
         let forward = messagesd::test_util::forward_for(&ts.messagesd.messages);
         let (stream, _client) = tokio::io::duplex(4096);
         let mut conn = Connection {

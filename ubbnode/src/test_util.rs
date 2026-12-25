@@ -12,7 +12,7 @@ use urf::monitor::MonitorLog;
 
 /// A test station, with public fields for tests to use directly.
 pub(crate) struct TestStation {
-    pub station: messagesd::test_util::TestStation,
+    pub station: testkit::messagesd::TestStation,
     /// Node alias.
     pub my_alias: Option<urf::netrom::Alias>,
     /// Monitor log ring buffer.
@@ -26,7 +26,7 @@ pub(crate) struct TestStation {
 }
 
 impl std::ops::Deref for TestStation {
-    type Target = messagesd::test_util::TestStation;
+    type Target = testkit::messagesd::TestStation;
 
     fn deref(&self) -> &Self::Target {
         &self.station
@@ -45,7 +45,7 @@ pub(crate) fn spawn_station() -> (TestStation, CancellationToken) {
 pub(crate) fn spawn_station_with_config(
     config: urf::config::Config,
 ) -> (TestStation, CancellationToken) {
-    let (station, cancel) = messagesd::test_util::spawn_station_with_config(config);
+    let (station, cancel) = testkit::messagesd::spawn_station_with_config(config);
     let (monitor_tx, _) = tokio::sync::broadcast::channel(16);
     let bundle = TestStation {
         my_alias: station.config.node_alias().cloned(),

@@ -505,12 +505,12 @@ mod tests {
     /// The `CancellationToken` is held for the duration of the request so
     /// that the station's background tasks remain alive.
     async fn get(path: &str) -> (StatusCode, String) {
-        let (ts, _cancel) = messagesd::test_util::spawn_station();
+        let (ts, _cancel) = testkit::messagesd::spawn_station();
         let (status, body, _) = get_from(&app_for(&ts), path).await;
         (status, body)
     }
 
-    fn app_for(ts: &messagesd::test_util::TestStation) -> Router {
+    fn app_for(ts: &testkit::messagesd::TestStation) -> Router {
         app_with(state_for(ts))
     }
 
@@ -520,7 +520,7 @@ mod tests {
 
     #[tokio::test]
     async fn uptime_is_elapsed_time_at_the_http_clock() {
-        let (ts, _cancel) = messagesd::test_util::spawn_station();
+        let (ts, _cancel) = testkit::messagesd::spawn_station();
         let mut state = state_for(&ts);
         state.station.started_at = jiff::Timestamp::constant(1_699_999_940, 0);
         assert_eq!(state.uptime(state.clock.now()), std::time::Duration::from_secs(60));
@@ -530,7 +530,7 @@ mod tests {
 
     #[tokio::test]
     async fn mail_admin_creates_a_profile_and_the_white_pages_take_what_it_says() {
-        let (ts, _cancel) = messagesd::test_util::spawn_station();
+        let (ts, _cancel) = testkit::messagesd::spawn_station();
         let operator = urf::station::testing::who("N7LEM");
         ts.users.auth.set_password(&operator, "secret").await.unwrap();
         ts.users.auth.grant(&operator, userd_client::auth::Role::Sysop).await.unwrap();
@@ -580,7 +580,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_line_posted_from_the_web_is_said_in_chatd_and_shown_with_its_topic() {
-        let (ts, _cancel) = messagesd::test_util::spawn_station();
+        let (ts, _cancel) = testkit::messagesd::spawn_station();
         let directory = tempfile::tempdir().unwrap();
         let config = chatd::test_util::config(directory.path(), "chat {\n}\n");
         let clock = urf::time::Clock::fixed(jiff::Timestamp::constant(1_700_000_000, 0));
@@ -608,7 +608,7 @@ mod tests {
 
     #[tokio::test]
     async fn the_chat_pages_are_unavailable_while_chatd_does_not_answer() {
-        let (ts, _cancel) = messagesd::test_util::spawn_station();
+        let (ts, _cancel) = testkit::messagesd::spawn_station();
         let nowhere = urf::dial::Address::Unix("/nonexistent/chatd.sock".into());
         let chat = Some(chatd_client::conference::Conferences::at(&nowhere));
         let state = HttpState { chat, ..state_for(&ts) };
@@ -620,7 +620,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_page_is_unavailable_while_the_service_it_needs_does_not_answer() {
-        let (ts, _cancel) = messagesd::test_util::spawn_station();
+        let (ts, _cancel) = testkit::messagesd::spawn_station();
         let nowhere = urf::dial::Address::Unix("/nonexistent/service.sock".into());
         let messagesd = messagesd_client::Client::at(&nowhere);
         let app = app_with(HttpState { messagesd, ..state_for(&ts) });
@@ -647,7 +647,7 @@ mod tests {
 
     const SYSOP: &str = "Basic TjdMRU06c2VjcmV0";
 
-    async fn add_sysop(ts: &messagesd::test_util::TestStation) {
+    async fn add_sysop(ts: &testkit::messagesd::TestStation) {
         let operator = urf::station::testing::who("N7LEM");
         ts.users.auth.set_password(&operator, "secret").await.unwrap();
         ts.users.auth.grant(&operator, userd_client::auth::Role::Sysop).await.unwrap();
@@ -667,7 +667,7 @@ mod tests {
 
     #[tokio::test]
     async fn the_profiles_are_shown_to_the_sysop_and_anyone_else_is_asked_to_log_in() {
-        let (ts, _cancel) = messagesd::test_util::spawn_station();
+        let (ts, _cancel) = testkit::messagesd::spawn_station();
         add_sysop(&ts).await;
         let w1aw = urf::station::testing::who("W1AW");
         ts.users.profiles.change(&w1aw, &urf::mail::user::Change::default()).await.unwrap();
@@ -692,7 +692,7 @@ mod tests {
     async fn a_users_page_is_unavailable_when_userd_does_not_answer_within_five_seconds() {
         use urf::telemetry::testing::{keep_warnings, warnings_about};
         keep_warnings();
-        let (ts, _cancel) = messagesd::test_util::spawn_station();
+        let (ts, _cancel) = testkit::messagesd::spawn_station();
         let sysop = urf::station::testing::who("N7LEM");
         let withheld: [(&str, &'static [&'static str], &str); 2] = [
             ("G4KLX", &["Describe"], "G4KLX cannot be checked: userd did not answer within 5s"),
@@ -732,7 +732,7 @@ mod tests {
     #[tokio::test]
     async fn a_sysops_form_sent_by_another_site_changes_nothing() {
         const FORM: &str = "name=Hiram&homebbs=&qth=&zip=&page_len=20&sysop=on";
-        let (ts, _cancel) = messagesd::test_util::spawn_station();
+        let (ts, _cancel) = testkit::messagesd::spawn_station();
         add_sysop(&ts).await;
         let app = app_for(&ts);
         let operator = urf::station::testing::who("W1AW");
@@ -752,7 +752,7 @@ mod tests {
     async fn the_expert_box_a_sysop_ticks_is_kept_until_it_is_cleared() {
         const TICKED: &str = "name=Hiram&homebbs=&qth=&zip=&page_len=20&expert=1";
         const CLEARED: &str = "name=Hiram&homebbs=&qth=&zip=&page_len=20";
-        let (ts, _cancel) = messagesd::test_util::spawn_station();
+        let (ts, _cancel) = testkit::messagesd::spawn_station();
         add_sysop(&ts).await;
         let app = app_for(&ts);
         let operator = urf::station::testing::who("W1AW");
@@ -769,7 +769,7 @@ mod tests {
 
     #[tokio::test]
     async fn every_part_of_the_site_that_changes_something_refuses_another_sites_form() {
-        let (ts, _cancel) = messagesd::test_util::spawn_station();
+        let (ts, _cancel) = testkit::messagesd::spawn_station();
         add_sysop(&ts).await;
         let app = app_for(&ts);
         for path in ["/chat/send", "/mail-admin/next", "/config/editor", "/webmail/login"] {
@@ -780,7 +780,7 @@ mod tests {
 
     #[tokio::test]
     async fn the_public_mail_page_lists_bulletins_and_no_personal_message() {
-        let (ts, _cancel) = messagesd::test_util::spawn_station();
+        let (ts, _cancel) = testkit::messagesd::spawn_station();
         let created = jiff::Timestamp::constant(1_700_000_000, 0);
         let new = |kind, from, to, subject| {
             urf::mail::message::testing::new_message(kind, from, to, subject, created)
@@ -830,7 +830,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_heard_list_that_cannot_be_read_is_an_error_and_not_an_empty_list() {
-        let (ts, _cancel) = messagesd::test_util::spawn_station();
+        let (ts, _cancel) = testkit::messagesd::spawn_station();
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("mheard.db");
         let mheard = urf::store::mheard::Handle::open(&path, 10).unwrap();
@@ -873,7 +873,7 @@ mod tests {
         std::fs::write(dir.path().join("secret.txt"), "no").unwrap();
         let mut config = urf::config::testing::config();
         config.storage.data_dir = dir.path().to_path_buf();
-        let (ts, _cancel) = messagesd::test_util::spawn_station_with_config(config);
+        let (ts, _cancel) = testkit::messagesd::spawn_station_with_config(config);
         let app = app_for(&ts);
 
         assert_eq!(
@@ -889,7 +889,7 @@ mod tests {
 
     #[tokio::test]
     async fn metrics_reports_uptime_at_the_http_clock_in_seconds() {
-        let (ts, _cancel) = messagesd::test_util::spawn_station();
+        let (ts, _cancel) = testkit::messagesd::spawn_station();
         let mut state = state_for(&ts);
         state.station.started_at = jiff::Timestamp::constant(1_699_999_939, 750_000_000);
         let app = build_router(state, std::sync::Arc::new(super::metrics::Metrics::new()));

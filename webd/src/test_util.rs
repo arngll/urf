@@ -9,7 +9,7 @@ use internet_utils::station_socket::Directory;
 use crate::terminal::Node;
 use crate::{HttpState, Station};
 
-pub(crate) fn state_for(ts: &messagesd::test_util::TestStation) -> HttpState {
+pub(crate) fn state_for(ts: &testkit::messagesd::TestStation) -> HttpState {
     let sessions = userd::test_util::sessions();
     HttpState {
         clock: urf::time::Clock::fixed(jiff::Timestamp::constant(1_700_000_000, 0)),

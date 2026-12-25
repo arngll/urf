@@ -322,7 +322,10 @@ stores in memory, on the test's own runtime, and gives the test a client.
 Every test of a program that uses messages does
 so through that client, and what the tests exercise is then the
 conversions and the store together.  Tests of the store itself are in
-`messagesd` and call it directly.
+`messagesd` and call it directly.  A test that needs users as well as
+messages takes both from `testkit::messagesd`, which gives `messagesd` a
+real `userd`, so that `messagesd` itself does not depend on `userd`
+outside its own tests.
 
 Tests of routing, housekeeping and what a forwarding session asks call
 the forward task directly and give it a clock they control.  `userd` is the

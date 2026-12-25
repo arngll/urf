@@ -34,7 +34,7 @@ async fn a_sysops_websocket_is_the_terminal_of_a_node_program_of_its_own() {
     let ubbnode = directory.path().join("ubbnode");
     std::fs::write(&ubbnode, NODE).unwrap();
     std::fs::set_permissions(&ubbnode, std::fs::Permissions::from_mode(0o755)).unwrap();
-    let (ts, _cancel) = messagesd::test_util::spawn_station();
+    let (ts, _cancel) = testkit::messagesd::spawn_station();
     ts.users.auth.set_password(&who("W1AW"), "secret").await.unwrap();
     ts.users.auth.grant(&who("W1AW"), Role::Sysop).await.unwrap();
     let mut state = crate::test_util::state_for(&ts);

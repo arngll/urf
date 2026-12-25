@@ -50,7 +50,7 @@ async fn passing(most: usize) -> (Stationd, Connections) {
 
 async fn serving(most: usize) -> Stationd {
     let (stationd, connections) = passing(most).await;
-    let (ts, _cancel) = messagesd::test_util::spawn_station();
+    let (ts, _cancel) = testkit::messagesd::spawn_station();
     let state = HttpState {
         packetd: std::sync::Arc::new(urf::packetd::Protocol::none()),
         ..crate::test_util::state_for(&ts)

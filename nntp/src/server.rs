@@ -396,7 +396,7 @@ mod tests {
 
     #[tokio::test]
     async fn nntp_stores_the_bid_at_the_connection_time() {
-        let (ts, _cancel) = messagesd::test_util::spawn_station();
+        let (ts, _cancel) = testkit::messagesd::spawn_station();
         let forward = messagesd::test_util::forward_for(&ts.messagesd.messages);
         let (stream, _peer) = tokio::io::duplex(4096);
         let mut conn = Connection {
@@ -427,7 +427,7 @@ mod tests {
     #[tokio::test]
     async fn an_article_posted_again_with_its_message_id_is_accepted_and_stored_once_in_each_group()
     {
-        let (ts, _cancel) = messagesd::test_util::spawn_station();
+        let (ts, _cancel) = testkit::messagesd::spawn_station();
         let forward = messagesd::test_util::forward_for(&ts.messagesd.messages);
         let (stream, mut client) = tokio::io::duplex(4096);
         let mut conn = Connection {
@@ -473,7 +473,7 @@ mod tests {
 
     #[tokio::test]
     async fn the_goodbye_is_flushed_before_the_connection_closes() {
-        let (ts, _cancel) = messagesd::test_util::spawn_station();
+        let (ts, _cancel) = testkit::messagesd::spawn_station();
         let (near, mut client) = tokio::io::duplex(4096);
         client.write_all(b"QUIT\r\n").await.unwrap();
         let near = tokio::io::BufWriter::new(near);
@@ -486,7 +486,7 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn a_login_that_userd_does_not_answer_within_five_seconds_is_400() {
         use urf::telemetry::testing::{keep_warnings, warnings_about};
-        let (ts, _cancel) = messagesd::test_util::spawn_station();
+        let (ts, _cancel) = testkit::messagesd::spawn_station();
         keep_warnings();
         let (users, _asked) = userd::test_util::client_withholding(&["LogIn"]);
         let (near, mut client) = tokio::io::duplex(4096);
@@ -513,7 +513,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_login_while_userd_does_not_answer_is_400_and_the_connection_closes() {
-        let (ts, _cancel) = messagesd::test_util::spawn_station();
+        let (ts, _cancel) = testkit::messagesd::spawn_station();
         let nowhere = urf::dial::Address::Unix("/nonexistent/userd.sock".into());
         let away = userd_client::Client::at(&nowhere).auth;
         let (near, mut client) = tokio::io::duplex(4096);
@@ -532,7 +532,7 @@ mod tests {
 
     #[tokio::test]
     async fn an_article_in_latin_1_with_a_long_line_is_stored_as_it_was_written() {
-        let (ts, _cancel) = messagesd::test_util::spawn_station();
+        let (ts, _cancel) = testkit::messagesd::spawn_station();
         let operator = urf::station::testing::who("K1ABC");
         ts.users.auth.set_password(&operator, "hunter2").await.unwrap();
         let forward = messagesd::test_util::forward_for(&ts.messagesd.messages);
@@ -578,7 +578,7 @@ mod tests {
     }
 
     async fn transcript_over(bulletins: &[(&str, &str)], commands: &str) -> String {
-        let (ts, _cancel) = messagesd::test_util::spawn_station();
+        let (ts, _cancel) = testkit::messagesd::spawn_station();
         for (category, subject) in bulletins {
             let new = urf::mail::message::testing::new_message(
                 message::Type::Bulletin,
@@ -592,7 +592,7 @@ mod tests {
         converse(&ts, commands).await
     }
 
-    async fn converse(ts: &messagesd::test_util::TestStation, commands: &str) -> String {
+    async fn converse(ts: &testkit::messagesd::TestStation, commands: &str) -> String {
         let (near, mut far) = tokio::io::duplex(4096);
         let server = serve(near, &ts.users.auth, &ts.my_id, &ts.messagesd.messages, None);
         let client = async move {
@@ -878,7 +878,7 @@ mod tests {
 
     #[tokio::test]
     async fn an_article_whose_body_is_beyond_ascii_declares_utf_8() {
-        let (ts, _cancel) = messagesd::test_util::spawn_station();
+        let (ts, _cancel) = testkit::messagesd::spawn_station();
         let bulletin = urf::mail::message::testing::new_message(
             message::Type::Bulletin,
             "N7LEM",
@@ -909,7 +909,7 @@ mod tests {
 
     #[tokio::test]
     async fn personal_mail_is_no_article_to_a_user_logged_in_who_may_read_it_elsewhere() {
-        let (ts, _cancel) = messagesd::test_util::spawn_station();
+        let (ts, _cancel) = testkit::messagesd::spawn_station();
         ts.users.auth.set_password(&urf::station::testing::who("W1AW"), "hunter2").await.unwrap();
         for to in ["W1AW", "K1ABC"] {
             let personal = urf::mail::message::testing::new_message(
@@ -939,7 +939,7 @@ mod tests {
 
     #[tokio::test]
     async fn personal_mail_asked_for_by_its_message_id_is_no_article() {
-        let (ts, _cancel) = messagesd::test_util::spawn_station();
+        let (ts, _cancel) = testkit::messagesd::spawn_station();
         let personal = urf::mail::message::testing::new_message(
             message::Type::Personal,
             "N7LEM",

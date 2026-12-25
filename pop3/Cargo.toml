@@ -27,7 +27,6 @@ userd-client.workspace = true
 
 [dev-dependencies]
 jiff.workspace = true
-messagesd = { workspace = true, features = ["test-util"] }
 proptest.workspace = true
 strum.workspace = true
 testkit = { workspace = true, features = ["services"] }

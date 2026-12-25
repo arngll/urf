@@ -13,6 +13,8 @@ pub mod files;
 pub mod jnos2;
 pub mod linbpq;
 pub mod logs;
+#[cfg(feature = "services")]
+pub mod messagesd;
 pub mod netns;
 pub mod packetd;
 pub mod ports;

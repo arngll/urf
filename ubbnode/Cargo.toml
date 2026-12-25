@@ -44,6 +44,7 @@ tokio-stream = { workspace = true, features = ["net"] }
 prost-types = { workspace = true }
 rcgen.workspace = true
 tempfile = { workspace = true }
+testkit = { workspace = true, features = ["services"] }
 urf = { workspace = true, features = ["test-util"] }
 http-body-util = "0.1"
 proptest.workspace = true

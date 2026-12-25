@@ -14,8 +14,8 @@ async fn webmail_as(caller: &str, sysop: bool) -> (Router, String) {
 async fn webmail_station(
     caller: &str,
     sysop: bool,
-) -> (messagesd::test_util::TestStation, Router, String) {
-    let (ts, _cancel) = messagesd::test_util::spawn_station();
+) -> (testkit::messagesd::TestStation, Router, String) {
+    let (ts, _cancel) = testkit::messagesd::spawn_station();
     let header = |msg_type, to: &str, subject: &str| {
         let mut header = urf::mail::message::testing::new_message(
             msg_type,
@@ -85,7 +85,7 @@ async fn request(router: &Router, method: &str, uri: &str, cookie: &str) -> (Sta
 }
 
 async fn login(
-    ts: &messagesd::test_util::TestStation,
+    ts: &testkit::messagesd::TestStation,
     auth: userd_client::auth::AuthService,
     secure: bool,
 ) -> axum::response::Response {
@@ -115,7 +115,7 @@ async fn login(
 
 #[tokio::test(start_paused = true)]
 async fn the_login_page_says_that_nobody_can_log_in_when_userd_is_silent_for_five_seconds() {
-    let (ts, _cancel) = messagesd::test_util::spawn_station();
+    let (ts, _cancel) = testkit::messagesd::spawn_station();
     let (users, _asked) = userd::test_util::client_withholding(&["LogIn"]);
     let asked = tokio::time::Instant::now();
     let response = login(&ts, users.auth, false).await;
@@ -131,7 +131,7 @@ async fn the_login_page_says_that_nobody_can_log_in_when_userd_is_silent_for_fiv
 
 #[tokio::test]
 async fn the_login_page_says_that_nobody_can_log_in_while_userd_does_not_answer() {
-    let (ts, _cancel) = messagesd::test_util::spawn_station();
+    let (ts, _cancel) = testkit::messagesd::spawn_station();
     let nowhere = urf::dial::Address::Unix("/nonexistent/userd.sock".into());
     let away = userd_client::Client::at(&nowhere).auth;
     let response = login(&ts, away, false).await;
@@ -151,7 +151,7 @@ async fn a_login_sets_a_session_cookie_that_is_secure_only_over_tls() {
         (false, "; HttpOnly; SameSite=Strict; Path=/webmail"),
         (true, "; HttpOnly; SameSite=Strict; Secure; Path=/webmail"),
     ] {
-        let (ts, _cancel) = messagesd::test_util::spawn_station();
+        let (ts, _cancel) = testkit::messagesd::spawn_station();
         ts.users.auth.set_password(&who("K1ABC"), "hunter2").await.unwrap();
         let response = login(&ts, ts.users.auth.clone(), secure).await;
         assert_eq!(response.status(), StatusCode::SEE_OTHER);
@@ -414,7 +414,7 @@ async fn reading_a_bulletin_does_not_mark_it_read() {
     );
 }
 
-async fn new_to(ts: &messagesd::test_util::TestStation, call: &str) -> Vec<u32> {
+async fn new_to(ts: &testkit::messagesd::TestStation, call: &str) -> Vec<u32> {
     let scope = Scope { requester: Requester::User(who(call)), killed: false };
     let new = ts.messagesd.messages.select(&message::Selection::New, &scope).await.unwrap();
     new.iter().map(|entry| entry.header.id.0).collect()
