@@ -38,7 +38,7 @@ instead of proposing it (`BBSUtilities.c` 6856-6865), so an email
 message leaves only through the ISP gateway, which sends `RCPT TO:
 <via>` (`MailTCP.c` 3070).
 
-ubbnode does the same.  `Routes::for_message` gives an email destination
+messagesd does the same.  `Routes::for_message` gives an email destination
 no partner, so it is never proposed in FA, FB or FC and never written
 in a B2 or ABTP header, which hold only station addresses.  The ISP
 gateway sends the message, and `resolve_outbound_email` gives SMTP the
@@ -92,11 +92,12 @@ sender `From: SMTP:user@domain` (`lzhuf32.c` 1030-1043).  LinBPQ keeps
 `SMTP:` as the sender and the address as written in `emailfrom`, and
 sends a reply to `SMTP:` and that address (`BBSUtilities.c` 5169-5173).
 
-ubbnode reads such a sender as an email address that keeps its case, and
-stores it as `SMTP:user@domain` in `from_call`.  A reply to it is an
-email destination.  In a B2 `From:`, ubbnode writes the address back, as
-LinBPQ does (`FBBRoutines.c` 1780-1781).  The From field of an FA or FB
-proposal holds only six characters, so there it writes `SMTP:` alone.
+Such a sender is read as an email address that keeps its case, and
+messagesd stores it as `SMTP:user@domain` in `from_call`.  A reply to it
+is an email destination.  In a B2 `From:`, the forwarding library
+`urf-forward` writes the address back, as LinBPQ does (`FBBRoutines.c`
+1780-1781).  The From field of an FA or FB proposal holds only six
+characters, so there it writes `SMTP:` alone.
 
 ## The SMTP server
 
