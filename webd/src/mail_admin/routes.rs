@@ -16,6 +16,7 @@ use serde::Deserialize;
 use messagesd_client::forward::{self, Partner};
 use messagesd_client::message::Requester;
 use urf::store::StoreError;
+use userd_client::{Unanswered, unless_answered};
 
 use crate::HttpState;
 use urf::mail::message;
@@ -31,6 +32,8 @@ use super::pages;
 enum Error {
     #[error("store: {0}")]
     Store(#[from] StoreError),
+    #[error(transparent)]
+    Unanswered(#[from] Unanswered),
     #[error("{0}")]
     Forward(#[from] forward::Error),
     #[error("{0}")]
@@ -60,6 +63,7 @@ impl IntoResponse for Error {
                 log::error!("mail admin: {self}");
                 crate::unread(e).into_response()
             }
+            Self::Unanswered(Unanswered) => StatusCode::SERVICE_UNAVAILABLE.into_response(),
             Self::Forward(forward::Error::Gone) => {
                 log::error!("mail admin: {self}");
                 StatusCode::SERVICE_UNAVAILABLE.into_response()
@@ -284,8 +288,9 @@ async fn handle_user_detail(
     State(state): State<HttpState>,
     Path(operator): Path<station::Callsign>,
 ) -> Page {
-    let sysop = state.users.auth.is_sysop(&operator).await;
-    let flags = state.users.auth.flags(&operator).await?;
+    let auth = &state.users.auth;
+    let asked = async { Ok((auth.describe(&operator).await?, auth.ssh_keys(&operator).await?)) };
+    let (account, ssh_keys) = unless_answered(operator, asked).await?;
     let p = state
         .users
         .profiles
@@ -298,11 +303,11 @@ async fn handle_user_detail(
         qth: p.qth,
         zip: p.zip,
         page_len: p.page_len,
-        is_sysop: sysop,
+        is_sysop: account.is_sysop(),
         is_expert: p.expert,
         last_connected: p.last_connected,
-        flags,
-        ssh_keys: state.users.auth.ssh_keys(&operator).await?,
+        flags: account.flags,
+        ssh_keys,
     };
     Ok(pages::page_user_detail(state.station.bbs_id(), &user))
 }

@@ -41,7 +41,7 @@ async fn a_password_logs_its_user_in_and_nobody_else() {
         Ok(Login { sysop: true })
     );
     auth.revoke(&who("K1ABC"), Role::Sysop).await.unwrap();
-    assert!(!auth.is_sysop(&who("K1ABC")).await);
+    assert!(!auth.describe(&who("K1ABC")).await.unwrap().is_sysop());
 
     auth.set_flags(&who("K1ABC"), Flags::DISABLED).await.unwrap();
     assert_eq!(auth.flags(&who("K1ABC")).await.unwrap(), Flags::DISABLED);
@@ -206,7 +206,6 @@ fn a_home_bbs_heard_of_is_stood_by_after_a_month() {
 async fn nobody_gets_in(client: &Client) {
     let asked = Instant::now();
     let auth = &client.auth;
-    assert!(!auth.is_sysop(&who("K1ABC")).await);
     let refused = [
         auth.log_in("TEST", &who("K1ABC"), "hunter2").await.map(drop),
         auth.challenge(&who("K1ABC")).await.map(drop),

@@ -28,6 +28,7 @@ use urf::mail::message;
 use urf::mail::prefixed;
 use urf::station;
 use urf::store::StoreError;
+use userd_client::{Unanswered, unless_answered};
 
 use super::pages;
 use super::session::SessionStore;
@@ -266,7 +267,8 @@ async fn handle_login_submit(
     let Ok(operator) = urf::station::Callsign::new(call) else {
         return pages::page_login(node_id, Some("Invalid callsign or password")).into_response();
     };
-    match state.auth.log_in("WebMail", &operator, &password).await {
+    let checked = state.auth.log_in("WebMail", &operator, &password);
+    match unless_answered(operator, checked).await {
         Ok(Ok(userd_client::auth::Login { sysop })) => {
             let login = Login { sysop };
             let session_key = if let Ok(mut store) = state.sessions.lock() {
@@ -285,8 +287,7 @@ async fn handle_login_submit(
         Ok(Err(userd_client::auth::Refused::WrongPassword)) => {
             pages::page_login(node_id, Some("Invalid callsign or password")).into_response()
         }
-        Err(e) => {
-            log::warn!("WebMail: verifying {operator}: {e}");
+        Err(Unanswered) => {
             let page = pages::page_login(node_id, Some("Nobody can log in now; try again later"));
             (StatusCode::SERVICE_UNAVAILABLE, page).into_response()
         }

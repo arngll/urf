@@ -244,8 +244,8 @@ fn a_malformed_white_pages_update_is_refused_with_the_field_at_fault() {
 async fn the_service_answers_its_client() {
     let client = crate::test_util::served().client;
     client.auth.grant(&who("KZ2X"), Role::Sysop).await.unwrap();
-    assert!(client.auth.is_sysop(&who("KZ2X")).await);
-    assert!(!client.auth.is_sysop(&who("K1ABC")).await);
+    assert!(client.auth.describe(&who("KZ2X")).await.unwrap().is_sysop());
+    assert!(!client.auth.describe(&who("K1ABC")).await.unwrap().is_sysop());
 }
 
 fn at(text: &str) -> message::At {

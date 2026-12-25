@@ -13,6 +13,7 @@ use axum_extra::headers::authorization::Basic;
 
 use urf::station;
 use userd_client::auth::{AuthService, Login, Refused};
+use userd_client::{Unanswered, unless_answered};
 
 pub(crate) trait HasAuthContext {
     fn node_id(&self) -> &station::Id;
@@ -78,15 +79,13 @@ where
         let Ok(operator) = urf::station::Callsign::new(&named) else {
             return Err(unauthorized_response("stationd config", &node_id));
         };
-        match state.auth().log_in("HTTP", &operator, basic.password()).await {
+        let login = state.auth().log_in("HTTP", &operator, basic.password());
+        match unless_answered(operator, login).await {
             Ok(Ok(Login { sysop: true })) => Ok(Self { node_id, operator }),
             Ok(Ok(Login { sysop: false }) | Err(Refused::WrongPassword | Refused::Disabled)) => {
                 Err(unauthorized_response("stationd config", &node_id))
             }
-            Err(e) => {
-                log::warn!("HTTP: verifying {operator}: {e}");
-                Err(StatusCode::SERVICE_UNAVAILABLE.into_response())
-            }
+            Err(Unanswered) => Err(StatusCode::SERVICE_UNAVAILABLE.into_response()),
         }
     }
 }
@@ -109,13 +108,11 @@ where
         let refused = || unauthorized_response("stationd", &node_id);
         let basic = basic(parts).await.ok_or_else(refused)?;
         let operator = urf::station::Callsign::new(basic.username()).map_err(|_| refused())?;
-        match state.auth().log_in("HTTP", &operator, basic.password()).await {
+        let login = state.auth().log_in("HTTP", &operator, basic.password());
+        match unless_answered(operator, login).await {
             Ok(Ok(_)) => Ok(Self { operator }),
             Ok(Err(Refused::WrongPassword | Refused::Disabled)) => Err(refused()),
-            Err(e) => {
-                log::warn!("HTTP: verifying {operator}: {e}");
-                Err(StatusCode::SERVICE_UNAVAILABLE.into_response())
-            }
+            Err(Unanswered) => Err(StatusCode::SERVICE_UNAVAILABLE.into_response()),
         }
     }
 }

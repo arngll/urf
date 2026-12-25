@@ -160,9 +160,11 @@ answer 503, and the log says which service was asked and what went
 wrong.  The home, users, streams and statistics pages say how many are
 connected or who they are, so they need `userd`; what packetd is doing is
 text in a page, which says that packetd is out of reach.  A login needs
-`userd` too.  While it does not answer, the pages that ask for a login
-answer 503 instead of asking the browser for the password again, and
-webmail's login page says that nobody can log in now.  The clients
+`userd` too.  If it does not answer within five seconds
+(`userd_client::unless_answered`), the pages that ask for a login answer
+503 instead of asking the browser for the password again, and webmail's
+login page says that nobody can log in now.  The sysop's page about a user
+asks for the user's account and keys under the same limit.  The clients
 connect again by themselves, so the pages work again when the service
 does.
 

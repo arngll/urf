@@ -141,16 +141,6 @@ impl AuthService {
         })
     }
 
-    pub async fn is_sysop(&self, operator: &station::Callsign) -> bool {
-        self.describe(operator).await.map_or_else(
-            |e| {
-                log::warn!("asking whether {operator} is sysop: {e}");
-                false
-            },
-            |account| account.is_sysop(),
-        )
-    }
-
     pub async fn challenge(
         &self,
         operator: &station::Callsign,

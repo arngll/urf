@@ -214,8 +214,8 @@ warning that names the caller and the reason, and has the words to tell
 the caller
 ([session-manager](../../stationd/design/session-manager.md), 4.1.2).
 stationd's router, `telnet` and `ssh` do so, and so do the mail protocols,
-FTP and the relay port when a client logs in, and `ubbnode` when a session
-starts and for the node's `PASSWORD` command.  Every other request
+FTP, the relay port and `webd` when a client logs in, and `ubbnode` when a
+session starts and for the node's `PASSWORD` command.  Every other request
 has the 30 seconds.
 
 A login fails if `userd` cannot be asked, and the client library reports

@@ -734,12 +734,12 @@ mod tests {
         let status = post_as_sysop(&app, "/mail-admin/user/W1AW", "cross-site", FORM).await;
         assert_eq!(status, StatusCode::FORBIDDEN);
         assert_eq!(ts.users.profiles.get(&operator).unwrap(), None);
-        assert!(!ts.users.auth.is_sysop(&operator).await);
+        assert!(!ts.users.auth.describe(&operator).await.unwrap().is_sysop());
 
         let status = post_as_sysop(&app, "/mail-admin/user/W1AW", "same-origin", FORM).await;
         assert_eq!(status, StatusCode::OK);
         assert_eq!(ts.users.profiles.get(&operator).unwrap().unwrap().name, "Hiram");
-        assert!(ts.users.auth.is_sysop(&operator).await);
+        assert!(ts.users.auth.describe(&operator).await.unwrap().is_sysop());
     }
 
     #[tokio::test]
