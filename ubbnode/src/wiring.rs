@@ -8,7 +8,7 @@ use urf::stationd::heard;
 
 use session::mode::{
     AppModeFactory, AppModeFuture, AppModes, Handles, Kind, ServiceHandles, StationView,
-    unavailable,
+    convers::Entry, unavailable,
 };
 
 // Design: [maker-decomposition](/docs/Archive/maker-decomposition.md)
@@ -18,13 +18,14 @@ use session::mode::{
 /// Node is always registered.  The BBS is registered when it is configured
 /// and the forward task is running, and chat and CONVERS when each is
 /// configured and the conferences are available.
-pub fn app_modes(
+pub(crate) fn app_modes(
     station: &StationView,
     handles: &Handles,
     users: &userd_client::Client,
     messagesd: &messagesd_client::Client,
     mheard: &heard::List,
     services: &ServiceHandles,
+    convers: Entry,
 ) -> AppModes {
     let mut modes = AppModes::new();
     modes.register(
@@ -47,19 +48,10 @@ pub fn app_modes(
         modes.register(Kind::Chat, chat_mode_factory(conferences, station, users.profiles.clone()));
     }
     if let Some(conferences) = services.convers(&station.config) {
-        modes.register(
-            Kind::Convers,
-            convers_mode_factory(conferences.clone(), station, Entry::Node),
-        );
-        modes.register(
-            Kind::ConversAddress,
-            convers_mode_factory(conferences, station, Entry::Address),
-        );
+        modes.register(Kind::Convers, convers_mode_factory(conferences, station, convers));
     }
     modes
 }
-
-use session::mode::convers::Entry;
 
 fn convers_mode_factory(
     conferences: chatd_client::conference::Conferences,
@@ -179,6 +171,7 @@ mod tests {
             &ts.messagesd,
             &ts.mheard,
             &services,
+            Entry::Node,
         );
         let mut cache = Cache::new();
         let state =

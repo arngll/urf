@@ -45,7 +45,7 @@ pub(crate) mod node;
 pub(crate) mod terminal;
 
 pub mod program;
-pub mod wiring;
+pub(crate) mod wiring;
 
 #[cfg(test)]
 pub(crate) mod test_util;

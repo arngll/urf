@@ -17,7 +17,7 @@ use urf::station;
 use urf_term::Tty;
 
 use super::relay::{self, Attached, Relay, Then};
-use super::{Leave, Mode};
+use super::{Leave, Mode, Next};
 use crate::definitions::bind::{Bound, Reads, Signature};
 use crate::definitions::{Binding, Diagnostic, Invocation, ValueType, parsed_once};
 use crate::session::State;
@@ -136,6 +136,12 @@ fn help() -> String {
 pub(crate) enum Entry {
     Node,
     Address,
+}
+
+impl Entry {
+    pub(crate) fn of(initial: &Next) -> Self {
+        if *initial == Next::Convers { Self::Address } else { Self::Node }
+    }
 }
 
 pub(crate) struct Conference {

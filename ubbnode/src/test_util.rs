@@ -7,6 +7,7 @@ use std::sync::Arc;
 use jiff::Timestamp;
 use tokio_util::sync::CancellationToken;
 
+use crate::session::mode::convers::Entry;
 use urf::monitor::MonitorLog;
 use urf_config::testing::config;
 use urf_config::{ForwardRemoteConfig, MailConfig};
@@ -138,12 +139,13 @@ impl TestStation {
     /// Build an [`AppModes`](crate::session::mode::AppModes) registry with
     /// no optional services, which offers only the Node mode.
     pub(crate) fn app_modes(&self) -> Arc<crate::session::mode::AppModes> {
-        self.app_modes_with(&crate::session::mode::ServiceHandles::default())
+        self.app_modes_with(&crate::session::mode::ServiceHandles::default(), Entry::Node)
     }
 
     pub(crate) fn app_modes_with(
         &self,
         services: &crate::session::mode::ServiceHandles,
+        convers: Entry,
     ) -> Arc<crate::session::mode::AppModes> {
         Arc::new(crate::wiring::app_modes(
             &self.station_view(),
@@ -152,6 +154,7 @@ impl TestStation {
             &self.messagesd,
             &self.mheard,
             services,
+            convers,
         ))
     }
 }

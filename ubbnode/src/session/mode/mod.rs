@@ -101,7 +101,6 @@ pub(crate) enum Next {
     Chat,
     /// The CONVERS conference.
     Convers,
-    ConversAddress,
     /// An outbound call, over whichever protocol it names.
     Call(Called),
     /// FBB mail forwarding.
@@ -126,7 +125,7 @@ impl Next {
             Self::Node => "node",
             Self::Bbs => "BBS",
             Self::Chat => "chat",
-            Self::Convers | Self::ConversAddress => "convers",
+            Self::Convers => "convers",
             Self::Abtp => "ABTP",
             Self::Didadit(_) => "DIDADIT",
             Self::FbbRelay { .. } => "FBB",
@@ -149,8 +148,6 @@ pub(crate) enum Kind {
     /// The CONVERS conference.
     #[strum(serialize = "CONVERS")]
     Convers,
-    #[strum(serialize = "CONVERS")]
-    ConversAddress,
 }
 
 pub(crate) fn unavailable(kind: Kind) -> impl FnOnce(chatd_client::Error) -> String {
@@ -169,7 +166,6 @@ impl Next {
             Self::Bbs => Some(Kind::Bbs),
             Self::Chat => Some(Kind::Chat),
             Self::Convers => Some(Kind::Convers),
-            Self::ConversAddress => Some(Kind::ConversAddress),
             Self::Call(_) | Self::FbbRelay { .. } | Self::Abtp | Self::Didadit(_) => None,
         }
     }
@@ -488,7 +484,6 @@ impl Cache {
             Next::Bbs => Kind::Bbs,
             Next::Chat => Kind::Chat,
             Next::Convers => Kind::Convers,
-            Next::ConversAddress => Kind::ConversAddress,
             Next::Call(called) => {
                 return self.ephemeral(maker.gateway(called.clone(), tty).await);
             }

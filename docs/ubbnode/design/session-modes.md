@@ -72,7 +72,6 @@ enum Next {
     Bbs,
     Chat,
     Convers,
-    ConversAddress,
     Call(Called),
     FbbRelay { ours: SidFlags, theirs: SidFlags },
     Abtp,
@@ -302,10 +301,16 @@ the session's first `Next`:
 Mode::Node => Next::Node,
 Mode::Bbs => Next::Bbs,
 Mode::Chat => Next::Chat,
-Mode::Convers => Next::ConversAddress,
+Mode::Convers => Next::Convers,
 Mode::Abtp => Next::Abtp,
 Mode::Gateway(name) => return gateway(config, name, caller),
 ```
+
+A session that starts in CONVERS never reaches the node, because leaving
+the conference ends it.  So the first `Next` also decides, for the whole
+session, whether the conference signs the caller on by callsign or asks
+for a name (`convers::Entry`), and `wiring::app_modes` gives that to the
+one CONVERS factory.
 
 ### Relationship to existing BBS MVC
 
@@ -596,5 +601,5 @@ is its own discipline's for a call it was handed, and otherwise
 own packetd client; the Chat and CONVERS modes subscribe to what `chatd`
 publishes and make their requests of it through `chatd-client`; the spawn
 mode and `Next::Spawn` are deleted, since ubbnode spawns nothing.  `Next`
-is `Node`, `Bbs`, `Chat`, `Convers`, `ConversAddress`, `Call`,
-`FbbRelay`, `Abtp` and `Didadit`.
+is `Node`, `Bbs`, `Chat`, `Convers`, `Call`, `FbbRelay`, `Abtp` and
+`Didadit`.

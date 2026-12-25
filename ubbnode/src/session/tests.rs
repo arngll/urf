@@ -136,6 +136,7 @@ async fn defaults_are_zero() {
 
 use super::mock_io::MockIo;
 use super::mode;
+use super::mode::convers::Entry;
 use crate::test_util::spawn_station;
 use userd_client::sessions::Number;
 
@@ -340,7 +341,7 @@ fn make_bbs_session(io: &mut MockIo) -> Session {
         bbs_config: Some(BbsConfig::default()),
         ..Default::default()
     };
-    let app_modes = ts.app_modes_with(&services);
+    let app_modes = ts.app_modes_with(&services, Entry::Node);
     // With mail configured, a partner's SID starts the forwarding protocol
     // instead of being refused.
     let maker = mode::Maker::with_mail(
@@ -565,7 +566,7 @@ async fn talking_session(io: &mut MockIo, initial: mode::Next) -> Session {
         while fake.asked.recv().await.is_some() {}
     });
     let services = mode::ServiceHandles { conferences: Some(conferences), ..Default::default() };
-    let modes = ts.app_modes_with(&services);
+    let modes = ts.app_modes_with(&services, Entry::of(&initial));
     let state = State::new(id("W1AW"), Proven::Nothing, id("N7LEM"), userd::test_util::sessions());
     Session::new(io.take_tty(), state, ts.maker(), modes, initial)
 }
@@ -609,7 +610,7 @@ async fn a_caller_who_dialed_chat_and_leaves_is_hung_up() {
 #[tokio::test]
 async fn a_caller_who_dialed_convers_and_quits_is_hung_up() {
     assert_eq!(
-        dialed(mode::Next::ConversAddress, &["/name W1AW", "/quit"]).await,
+        dialed(mode::Next::Convers, &["/name W1AW", "/quit"]).await,
         [
             "CONVERS.  Type /name <yours> before you speak, /? for help.\n",
             "*** You are W1AW on channel 0.\n"

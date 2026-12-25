@@ -7,6 +7,7 @@ use anyhow::Context as _;
 
 use crate::calls::{Calls, Transmit};
 use crate::session::Proven;
+use crate::session::mode::convers::Entry;
 use crate::session::mode::{Handles, MailHandles, Maker, Next, ServiceHandles, StationView};
 use crate::terminal::{self, Terminal};
 use chatd_client::conference::Conferences;
@@ -134,7 +135,7 @@ fn initial(mode: &Mode, config: &urf_config::Config) -> anyhow::Result<Next> {
         Mode::Node => Next::Node,
         Mode::Bbs => Next::Bbs,
         Mode::Chat => Next::Chat,
-        Mode::Convers => Next::ConversAddress,
+        Mode::Convers => Next::Convers,
         Mode::Abtp => Next::Abtp,
         Mode::Gateway(name) => return gateway(config, name),
     })
@@ -251,7 +252,13 @@ pub async fn run(mode: Mode, caller: Caller) -> anyhow::Result<()> {
         },
     );
     let app_modes = Arc::new(crate::wiring::app_modes(
-        &station, &handles, &users, &messagesd, &mheard, &services,
+        &station,
+        &handles,
+        &users,
+        &messagesd,
+        &mheard,
+        &services,
+        Entry::of(&next),
     ));
     log::info!("{} by {protocol}: {mode:?}", caller.id);
     let mut session = crate::session::Session::new(tty, state, maker, app_modes, next);
