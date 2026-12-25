@@ -35,7 +35,7 @@ fn switched_at() -> jiff::Timestamp {
 
 fn setup_at(
     address: &str,
-) -> (super::Setup, crate::switch::Handle, crossbeam_channel::Sender<crate::switch::Tapped>) {
+) -> (super::Setup, crate::switch::Handle, crossbeam_channel::Sender<crate::switch::FromLink>) {
     let node = id("NJ7P-3");
     let (mgmt_tx, _mgmt_rx) = crossbeam_channel::unbounded();
     let switch = crate::switch::Handle::new(
@@ -305,7 +305,7 @@ fn call_option(option: Workaround) -> NeighborOptions {
 struct Neighbored {
     rose: super::Handle,
     thread: std::thread::JoinHandle<()>,
-    tap: crossbeam_channel::Sender<crate::switch::Tapped>,
+    tap: crossbeam_channel::Sender<crate::switch::FromLink>,
     vk2dot: Neighbor,
 }
 
@@ -361,7 +361,7 @@ impl Neighbored {
 
     fn call_held_by(
         setup: super::Setup,
-        tap: crossbeam_channel::Sender<crate::switch::Tapped>,
+        tap: crossbeam_channel::Sender<crate::switch::FromLink>,
     ) -> (Self, crate::served::Held<urf::wire::rose::Setting>) {
         let (_listener, calls) = setup.switch.listeners().open(
             crate::listener::Kind::Rose,
@@ -409,7 +409,8 @@ impl Neighbored {
     /// `packet` off VK2DOT's link to the running thread, with the link
     /// itself the first time.
     fn tapped(&self, session: Option<crate::session::Session>, packet: &Packet) {
-        self.tap.send(self.vk2dot.tapped(session, packet)).expect("the ROSE thread is running");
+        let tapped = crate::switch::FromLink::Frame(self.vk2dot.tapped(session, packet));
+        self.tap.send(tapped).expect("the ROSE thread is running");
     }
 
     /// Stop the thread and wait for it to finish: VK2DOT's end of its

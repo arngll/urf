@@ -31,7 +31,7 @@ struct Station {
     management: crossbeam_channel::Receiver<switch::Command>,
 }
 
-pub(crate) fn netrom(tap: crossbeam_channel::Receiver<switch::Tapped>) -> Netrom {
+pub(crate) fn netrom(tap: crossbeam_channel::Receiver<switch::FromLink>) -> Netrom {
     Netrom {
         config: NetromConfig {
             quality: Quality::new(200).expect("a quality"),
@@ -51,7 +51,7 @@ pub(crate) fn netrom(tap: crossbeam_channel::Receiver<switch::Tapped>) -> Netrom
     }
 }
 
-pub(crate) fn rose(tap: crossbeam_channel::Receiver<switch::Tapped>) -> Rose {
+pub(crate) fn rose(tap: crossbeam_channel::Receiver<switch::FromLink>) -> Rose {
     let config = RoseConfig {
         params: protocol::rose::state::Params::default(),
         out_of_order: Duration::from_secs(60),
@@ -302,13 +302,13 @@ fn rose_station() -> Station {
     rose_station_with_its_tap().0
 }
 
-fn rose_station_with_its_tap() -> (Station, crossbeam_channel::Sender<switch::Tapped>) {
+fn rose_station_with_its_tap() -> (Station, crossbeam_channel::Sender<switch::FromLink>) {
     rose_station_speaking(BTreeMap::new())
 }
 
 fn rose_station_speaking(
     versions: BTreeMap<station::Id, protocol::ax25::Version>,
-) -> (Station, crossbeam_channel::Sender<switch::Tapped>) {
+) -> (Station, crossbeam_channel::Sender<switch::FromLink>) {
     let (management_tx, management) = crossbeam_channel::unbounded();
     let (wire_tx, wire) = crossbeam_channel::unbounded();
     let mac = port::Mac::for_tests("vhf", id("NJ7P-1"), wire_tx).with_peer_versions(versions);
@@ -422,11 +422,11 @@ fn a_port_takes_260_octets_only_on_a_link_to_a_neighbor_with_long_info_fields() 
 
 struct RoseNeighbor {
     link: session::Attachment,
-    tap: crossbeam_channel::Sender<switch::Tapped>,
+    tap: crossbeam_channel::Sender<switch::FromLink>,
 }
 
 impl RoseNeighbor {
-    fn up(link: session::Attachment, tap: crossbeam_channel::Sender<switch::Tapped>) -> Self {
+    fn up(link: session::Attachment, tap: crossbeam_channel::Sender<switch::FromLink>) -> Self {
         let effective = session::Effective {
             modulus: urf_protocol::ax25::Modulus::Mod8,
             window: 4,
@@ -448,7 +448,7 @@ impl RoseNeighbor {
     fn sends(&self, packet: &Packet) {
         let key = switch::LinkKey { port: VHF, remote: id("VK2AAA"), local: id("NJ7P-1") };
         let tapped = switch::Tapped { key, data: packet.encode().into(), session: None };
-        self.tap.send(tapped).expect("ROSE is running");
+        self.tap.send(switch::FromLink::Frame(tapped)).expect("ROSE is running");
     }
 
     fn next_heard(&self) -> Packet {

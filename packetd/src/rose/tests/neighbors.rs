@@ -70,6 +70,38 @@ fn a_neighbor_that_cannot_be_reached_is_out_of_order_until_the_period_has_passed
     assert_eq!(state_of(&rose, l.via), Some(NOT_ASKED));
 }
 
+fn hears_link_up(rose: &mut super::super::Rose, via: Via<port::Num>, at: Instant) {
+    assert!(rose.step(Picked::Tap(crate::switch::FromLink::Up(via)), at));
+}
+
+#[test]
+fn a_link_to_a_neighbor_that_another_placed_ends_its_out_of_order_mark_when_it_comes_up() {
+    let (mut rose, mgmt_rx) = with_routes_through(&[n0l(), named("N0R")]);
+    rose.begin();
+    let l = link_placed(&rose, &mgmt_rx).expect("a link placed");
+    l.link.send_closed(crate::session::Closed::Timeout);
+    let start = rose.now;
+    step_at(&mut rose, start);
+    let until = start + crate::config::OUT_OF_ORDER;
+    let marked = NeighborState { out_of_order_until: Some(until), ..NOT_ASKED };
+
+    hears_link_up(&mut rose, named("N0R"), start + Duration::from_secs(1));
+    assert_eq!(state_of(&rose, n0l()), Some(marked));
+    hears_link_up(&mut rose, n0l(), start + Duration::from_secs(2));
+    assert_eq!(state_of(&rose, n0l()), Some(NOT_ASKED));
+}
+
+#[test]
+fn a_neighbor_whose_link_comes_up_before_rose_reads_that_its_own_failed_is_not_out_of_order() {
+    let (mut rose, mgmt_rx) = with_routes_through(&[n0l()]);
+    rose.begin();
+    let l = link_placed(&rose, &mgmt_rx).expect("a link placed");
+    l.link.send_closed(crate::session::Closed::Timeout);
+    let now = rose.now;
+    hears_link_up(&mut rose, n0l(), now);
+    assert_eq!(state_of(&rose, n0l()), Some(NOT_ASKED));
+}
+
 #[test]
 fn a_neighbor_with_neither_a_route_nor_a_link_has_no_state() {
     let (mut rose, l, r) = switching();

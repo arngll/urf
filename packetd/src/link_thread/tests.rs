@@ -12,6 +12,7 @@ use crate::session::UP_CAPACITY;
 use bytes::Bytes;
 use protocol::ax25::Version;
 use protocol::ax25::state::{Mod8Window, NegotiatedParams, Timers};
+use protocol::netrom::routing::Via;
 use protocol::timers::TimerChange;
 use urf::codec::ax25::Frame;
 use urf_protocol::ax25::UnnumberedKind;
@@ -258,6 +259,17 @@ fn deliver(lt: &mut LinkThread, frame_tx: &FrameTx, frame: &Frame) {
 fn sent(port_rx: &crossbeam_channel::Receiver<crate::port::Leaving>, expect: &str) -> Frame {
     let raw = port_rx.try_recv().expect(expect);
     Frame::parse(&raw).expect("valid AX.25 frame")
+}
+
+fn frame_of(from_link: switch::FromLink) -> switch::Tapped {
+    match from_link {
+        switch::FromLink::Frame(tapped) => tapped,
+        switch::FromLink::Up(via) => panic!("a frame, not that the link to {} is up", via.id),
+    }
+}
+
+fn next_tapped(tap: &crossbeam_channel::Receiver<switch::FromLink>) -> switch::Tapped {
+    frame_of(tap.try_recv().expect("tapped"))
 }
 
 /// Create a SABM command frame: N7LEM -> NJ7P.
@@ -1910,7 +1922,7 @@ fn a_quiet_link_its_network_layer_has_finished_with_is_reaped() {
 fn a_quiet_link_accepted_for_layer3_is_reaped_once_layer3_has_finished_with_it() {
     let (mut lt, frame_tx, port_rx, netrom_rx) = layer3_link();
     deliver(&mut lt, &frame_tx, &i_frame_with(0, Pid::NetRom, b"nodes"));
-    let router = netrom_rx.try_recv().expect("tapped").session.expect("the router's end");
+    let router = next_tapped(&netrom_rx).session.expect("the router's end");
     let quiet = Instant::now() + KILL_TIMEOUT;
     lt.reap_if_idle_at(quiet);
     assert_eq!(controls(&port_rx), vec![]);
@@ -1958,7 +1970,7 @@ fn a_session_attached_to_a_link_long_quiet_is_told_it_is_up_and_has_the_whole_id
 fn a_session_text_rings_for_on_a_link_long_quiet_has_the_whole_idle_time() {
     let (mut lt, frame_tx, _port_rx, netrom_rx) = layer3_link();
     deliver(&mut lt, &frame_tx, &i_frame_with(0, Pid::NetRom, b"nodes"));
-    let _router = netrom_rx.try_recv().expect("tapped").session.expect("the router's end");
+    let _router = next_tapped(&netrom_rx).session.expect("the router's end");
     let calls = listening_at_nj7p(&lt);
     let rang_at = Instant::now() + KILL_TIMEOUT * 12;
     hear_at(&mut lt, &frame_tx, &i_frame(1, b"hello"), rang_at);
@@ -2145,7 +2157,7 @@ fn a_compressed_batch_carrying_netrom_reaches_the_netrom_tap() {
     peer.lt.taps.netrom = Some(netrom_tx);
     let data = counted_lines(600);
     assert_eq!(peer.sends(&compressed_batch_under(Pid::NetRom, &data)), vec![]);
-    assert_eq!(netrom_rx.try_recv().expect("tapped").data, data);
+    assert_eq!(next_tapped(&netrom_rx).data, data);
 }
 
 /// 257 bytes of `byte` as the peer's two segments at 256.
@@ -2231,7 +2243,7 @@ fn a_netrom_frame_reaches_its_tap_while_text_waits_for_the_session() {
     // A NET/ROM frame arrives.  It is not the session's: it goes
     // to its tap at once, and nothing about the session stops it.
     deliver(&mut lt, &frame_tx, &i_frame_with(0, Pid::NetRom, b"nodes"));
-    let tapped = netrom_rx.try_recv().expect("tapped");
+    let tapped = next_tapped(&netrom_rx);
     assert_eq!(
         (tapped.key, &tapped.data[..]),
         (LinkKey::between(port::num(1), "N7LEM", "NJ7P"), &b"nodes"[..])
@@ -2278,7 +2290,7 @@ fn a_full_tap_holds_rose_frames_in_the_window_and_the_peer_is_told_rnr() {
     let refused = (WINDOW + 1) as u8;
     lt.fire_expired_timers_at(Instant::now() + Duration::from_secs(1));
     assert_eq!(controls(&port_rx), vec![rnr(refused)]);
-    let first = rose_rx.try_recv().expect("the first is tapped");
+    let first = next_tapped(&rose_rx);
     assert_eq!(&first.data[..], b"rose 0");
     assert!(rose_rx.try_recv().is_err(), "the rest wait in the window");
 
@@ -2286,7 +2298,7 @@ fn a_full_tap_holds_rose_frames_in_the_window_and_the_peer_is_told_rnr() {
     // order, none lost.
     for n in 1..=WINDOW as u8 {
         lt.drain_to_session();
-        let next = rose_rx.try_recv().expect("the next goes once the tap has room");
+        let next = next_tapped(&rose_rx);
         assert_eq!(next.data, Bytes::from(format!("rose {n}")));
         assert!(rose_rx.try_recv().is_err());
     }
@@ -2301,11 +2313,11 @@ fn the_first_netrom_frame_brings_the_router_an_end_that_writes_down_the_link() {
     port_rx.try_recv().expect("UA for the SABM");
 
     deliver(&mut lt, &frame_tx, &i_frame_with(0, Pid::NetRom, b"first"));
-    let first = netrom_rx.try_recv().expect("tapped");
+    let first = next_tapped(&netrom_rx);
     let mut router = first.session.expect("the router's end");
     assert_eq!(router.try_recv(), Some(up()));
     deliver(&mut lt, &frame_tx, &i_frame_with(1, Pid::NetRom, b"second"));
-    let second = netrom_rx.try_recv().expect("tapped");
+    let second = next_tapped(&netrom_rx);
     assert!(second.session.is_none(), "made once per link");
     assert_eq!(&second.data[..], b"second");
 
@@ -2472,7 +2484,7 @@ fn a_rose_packet_above_the_i_field_goes_down_a_segmenting_v20_link_in_segments_a
     for frame in peer_i_frames(&segments, 0, Modulus::Mod8) {
         deliver(&mut lt, &frame_tx, &frame);
     }
-    let tapped = rose_rx.try_recv().expect("tapped");
+    let tapped = next_tapped(&rose_rx);
     assert_eq!(tapped.data, packet);
     assert!(rose_rx.try_recv().is_err(), "the segments themselves are not tapped");
 }
@@ -2554,13 +2566,13 @@ fn text_nobody_serves_on_a_link_the_router_uses_is_dropped_and_the_link_stays() 
     deliver(&mut lt, &frame_tx, &sabm_frame());
     port_rx.try_recv().expect("UA");
     deliver(&mut lt, &frame_tx, &i_frame_with(0, Pid::NetRom, b"nodes"));
-    let _router = netrom_rx.try_recv().expect("tapped").session;
+    let _router = next_tapped(&netrom_rx).session;
 
     // Text with no listener: dropped, and what follows it still
     // reaches the router; no DISC.
     deliver(&mut lt, &frame_tx, &i_frame(1, b"hello?"));
     deliver(&mut lt, &frame_tx, &i_frame_with(2, Pid::NetRom, b"more"));
-    assert_eq!(&netrom_rx.try_recv().expect("tapped").data[..], b"more");
+    assert_eq!(&next_tapped(&netrom_rx).data[..], b"more");
     assert!(
         !controls(&port_rx)
             .iter()
@@ -2599,13 +2611,84 @@ fn text_on_a_link_the_router_placed_reaches_no_listener_and_the_link_stays() {
     deliver(&mut lt, &frame_tx, &i_frame_with(1, Pid::NetRom, b"nodes"));
 
     assert!(calls.try_take().is_none());
-    assert_eq!(&netrom_rx.try_recv().expect("tapped").data[..], b"nodes");
+    assert_eq!(&next_tapped(&netrom_rx).data[..], b"nodes");
     assert!(
         !controls(&port_rx)
             .iter()
             .any(|c| matches!(c, ControlField::U { kind: UnnumberedKind::Disc, .. }))
     );
     assert!(matches!(lt.link, Link::Connected(_)));
+}
+
+fn n7lem() -> Via<port::Num> {
+    Via { id: id("N7LEM"), port: port::num(1) }
+}
+
+fn calling_n7lem_for_the_router(
+    rose: crossbeam_channel::Sender<switch::FromLink>,
+) -> (LinkThread, FrameTx, session::Session) {
+    let key: LinkKey = LinkKey::between(port::num(1), "N7LEM", "NJ7P");
+    let (router, router_session) = session::attach();
+    let link_params = LinkParams { version: Version::V20, ..test_link_params() };
+    let origin = switch::Origin::Outbound { route: switch::Route::through(vec![]) };
+    let (mut lt, frame_tx, _port_rx, _mgmt_rx) = link_thread_of(
+        born(key, link_params, origin, switch::Served::Router(router)),
+        Instant::now(),
+    );
+    lt.taps.rose = Some(rose);
+    (lt, frame_tx, router_session)
+}
+
+fn n7lem_answers(lt: &mut LinkThread, frame_tx: &FrameTx) {
+    let ua = Frame::response_u(id("NJ7P"), id("N7LEM"), Unnumbered::Ua, Final::Final);
+    deliver(lt, frame_tx, &ua);
+}
+
+fn next_link_up(rose_rx: &crossbeam_channel::Receiver<switch::FromLink>) -> Option<Via<port::Num>> {
+    match rose_rx.try_recv().ok()? {
+        switch::FromLink::Up(via) => Some(via),
+        switch::FromLink::Frame(tapped) => panic!("a link up, not {tapped:?}"),
+    }
+}
+
+#[test]
+fn rose_is_told_once_that_a_link_the_router_placed_to_a_rose_neighbor_is_up() {
+    let (rose_tx, rose_rx) = crossbeam_channel::unbounded();
+    let (mut lt, frame_tx, _router) = calling_n7lem_for_the_router(rose_tx);
+    lt.switch.rose_neighbors_are([n7lem()].into());
+    assert_eq!(next_link_up(&rose_rx), None, "N7LEM has not answered");
+
+    n7lem_answers(&mut lt, &frame_tx);
+    assert_eq!(next_link_up(&rose_rx), Some(n7lem()));
+    assert!(lt.step(Woke::Timeout, Instant::now()));
+    assert_eq!(next_link_up(&rose_rx), None);
+}
+
+#[test]
+fn rose_is_not_told_of_a_link_to_a_station_that_is_no_rose_neighbor() {
+    let (rose_tx, rose_rx) = crossbeam_channel::unbounded();
+    let (mut lt, frame_tx, _router) = calling_n7lem_for_the_router(rose_tx);
+    lt.switch.rose_neighbors_are([Via { id: id("KZ2X"), port: port::num(1) }].into());
+    n7lem_answers(&mut lt, &frame_tx);
+    assert!(lt.is_up());
+    assert_eq!(next_link_up(&rose_rx), None);
+}
+
+#[test]
+fn rose_is_told_a_link_is_up_once_its_full_tap_has_room() {
+    let (rose_tx, rose_rx) = crossbeam_channel::bounded(1);
+    let kz2x = Via { id: id("KZ2X"), port: port::num(1) };
+    rose_tx.send(switch::FromLink::Up(kz2x)).unwrap();
+    let (mut lt, frame_tx, _router) = calling_n7lem_for_the_router(rose_tx);
+    lt.switch.rose_neighbors_are([n7lem()].into());
+    n7lem_answers(&mut lt, &frame_tx);
+
+    let now = Instant::now();
+    assert!(lt.step(Woke::Timeout, now));
+    assert_eq!(lt.deadline(), Some(now + ROOM_RETRY));
+    assert_eq!(next_link_up(&rose_rx), Some(kz2x));
+    assert!(lt.step(Woke::Timeout, now + ROOM_RETRY));
+    assert_eq!(next_link_up(&rose_rx), Some(n7lem()));
 }
 
 #[test]
@@ -3611,7 +3694,7 @@ fn layer3_link() -> (
     LinkThread,
     FrameTx,
     crossbeam_channel::Receiver<crate::port::Leaving>,
-    crossbeam_channel::Receiver<switch::Tapped>,
+    crossbeam_channel::Receiver<switch::FromLink>,
 ) {
     let key: LinkKey = LinkKey::between(port::num(1), "N7LEM", "NJ7P");
     let origin = switch::Origin::Inbound {
@@ -3677,7 +3760,7 @@ fn text_on_a_layer3_link_nobody_listens_for_is_discarded_and_counted_and_the_lin
 
     assert_eq!(controls(&port_rx), vec![]);
     assert!(matches!(lt.link, Link::Connected(_)));
-    assert_eq!(&netrom_rx.try_recv().expect("tapped").data[..], b"nodes");
+    assert_eq!(&next_tapped(&netrom_rx).data[..], b"nodes");
     assert_eq!(lt.switch.discarded().total(), switch::Discards { count: 2, bytes: 11 });
 }
 
@@ -3692,7 +3775,7 @@ fn a_circuit_refused_on_a_layer3_link_leaves_the_link_up_for_layer3() {
     deliver(&mut lt, &frame_tx, &i_frame_with(1, Pid::NetRom, b"nodes"));
     assert_eq!(controls(&port_rx), vec![]);
     assert!(matches!(lt.link, Link::Connected(_)));
-    assert_eq!(&netrom_rx.try_recv().expect("tapped").data[..], b"nodes");
+    assert_eq!(&next_tapped(&netrom_rx).data[..], b"nodes");
 }
 
 #[test]
@@ -3726,7 +3809,7 @@ fn shared_link() -> (
     let (netrom_tx, netrom_rx) = crossbeam_channel::unbounded();
     lt.taps.netrom = Some(netrom_tx);
     deliver(&mut lt, &frame_tx, &i_frame_with(0, Pid::NetRom, b"nodes"));
-    let mut router = netrom_rx.try_recv().expect("tapped").session.expect("the router's end");
+    let mut router = next_tapped(&netrom_rx).session.expect("the router's end");
     assert_eq!(router.try_recv(), Some(up()));
     (lt, frame_tx, port_rx, session, router)
 }
@@ -3840,7 +3923,7 @@ fn a_link_one_network_layer_has_finished_with_stays_up_for_the_other() {
 fn a_link_accepted_for_layer3_stays_up_when_layer3_has_finished_with_it() {
     let (mut lt, frame_tx, port_rx, netrom_rx) = layer3_link();
     deliver(&mut lt, &frame_tx, &i_frame_with(0, Pid::NetRom, b"nodes"));
-    let router = netrom_rx.try_recv().expect("tapped").session.expect("the router's end");
+    let router = next_tapped(&netrom_rx).session.expect("the router's end");
     router.disconnect().unwrap();
     stepped(&mut lt, Instant::now());
     assert_eq!(controls(&port_rx), vec![]);
@@ -4674,7 +4757,7 @@ fn rose_link(
     LinkThread,
     FrameTx,
     crossbeam_channel::Receiver<crate::port::Leaving>,
-    crossbeam_channel::Receiver<switch::Tapped>,
+    crossbeam_channel::Receiver<switch::FromLink>,
 ) {
     rose_link_speaking(LinkParams { least_receive_limit, ..test_link_params() })
 }
@@ -4683,7 +4766,7 @@ fn linux_rose_link() -> (
     LinkThread,
     FrameTx,
     crossbeam_channel::Receiver<crate::port::Leaving>,
-    crossbeam_channel::Receiver<switch::Tapped>,
+    crossbeam_channel::Receiver<switch::FromLink>,
 ) {
     rose_link_speaking(LinkParams {
         least_receive_limit: 260,
@@ -4698,7 +4781,7 @@ fn rose_link_speaking(
     LinkThread,
     FrameTx,
     crossbeam_channel::Receiver<crate::port::Leaving>,
-    crossbeam_channel::Receiver<switch::Tapped>,
+    crossbeam_channel::Receiver<switch::FromLink>,
 ) {
     let (mut lt, frame_tx, port_rx, _mgmt_rx) = test_link_thread_speaking(params);
     let (rose_tx, rose_rx) = crossbeam_channel::unbounded();
@@ -4708,8 +4791,8 @@ fn rose_link_speaking(
     (lt, frame_tx, port_rx, rose_rx)
 }
 
-fn tapped(rose_rx: &crossbeam_channel::Receiver<switch::Tapped>) -> Vec<Bytes> {
-    rose_rx.try_iter().map(|tapped| tapped.data).collect()
+fn tapped(rose_rx: &crossbeam_channel::Receiver<switch::FromLink>) -> Vec<Bytes> {
+    rose_rx.try_iter().map(|from_link| frame_of(from_link).data).collect()
 }
 
 fn acknowledged(
@@ -4765,7 +4848,7 @@ fn a_link_to_any_other_neighbor_neither_takes_nor_acknowledges_a_257_octet_i_fra
 fn a_link_with_segment_unnegotiated_sends_no_longer_an_i_field_than_n1() {
     let (mut lt, frame_tx, port_rx, rose_rx) = linux_rose_link();
     deliver(&mut lt, &frame_tx, &i_frame_with(0, Pid::X25Plp, b"first"));
-    let _rose = rose_rx.try_recv().expect("tapped").session.expect("ROSE's end");
+    let _rose = next_tapped(&rose_rx).session.expect("ROSE's end");
     lt.handle_request(
         session::Request::Data { pid: Pid::X25Plp, data: Bytes::from(vec![0x20; 700]) },
         Writer::Layer3(Owner::Rose),
@@ -4782,7 +4865,7 @@ fn a_link_that_is_up_takes_260_octets_while_its_neighbor_has_long_info_fields() 
     n7lem_is_given(&lt, &[ax25::Workaround::LongInfoFields]);
     let packet = Bytes::from(vec![0x10; 260]);
     hear_at(&mut lt, &frame_tx, &i_frame_with(0, Pid::X25Plp, &packet), now);
-    let first = rose_rx.try_recv().expect("tapped");
+    let first = next_tapped(&rose_rx);
     assert_eq!(first.data, packet);
 
     n7lem_is_given(&lt, &[]);
@@ -4795,7 +4878,7 @@ fn a_link_that_is_up_takes_260_octets_while_its_neighbor_has_long_info_fields() 
 fn a_link_that_is_up_segments_while_its_neighbor_has_segment_unnegotiated() {
     let (mut lt, frame_tx, port_rx, rose_rx) = rose_link(256);
     deliver(&mut lt, &frame_tx, &i_frame_with(0, Pid::X25Plp, b"first"));
-    let rose = rose_rx.try_recv().expect("tapped").session.expect("ROSE's end");
+    let rose = next_tapped(&rose_rx).session.expect("ROSE's end");
     let segments = || rose.figures().link.expect("the link is up").segments;
     let packet = Bytes::from(vec![0x20; 700]);
     let writes = |lt: &mut LinkThread| {
@@ -4897,7 +4980,7 @@ fn rose_writes(lt: &mut LinkThread, len: usize) {
 fn a_link_made_with_sabm_sends_nothing_of_a_layer_3_packet_longer_than_n1() {
     let (mut lt, frame_tx, port_rx, rose_rx) = rose_link(256);
     deliver(&mut lt, &frame_tx, &i_frame_with(0, Pid::X25Plp, b"first"));
-    let _rose = rose_rx.try_recv().expect("tapped").session.expect("ROSE's end");
+    let _rose = next_tapped(&rose_rx).session.expect("ROSE's end");
     rose_writes(&mut lt, 700);
     assert_eq!(i_frames_of(&port_rx), vec![]);
     rose_writes(&mut lt, 200);
@@ -4914,7 +4997,7 @@ fn a_link_whose_peers_xid_was_answered_segments_a_layer_3_packet_longer_than_n1(
     deliver(&mut lt, &frame_tx, &sabm_frame());
     let _answers = controls(&port_rx);
     deliver(&mut lt, &frame_tx, &i_frame_with(0, Pid::X25Plp, b"first"));
-    let _rose = rose_rx.try_recv().expect("tapped").session.expect("ROSE's end");
+    let _rose = next_tapped(&rose_rx).session.expect("ROSE's end");
     rose_writes(&mut lt, 700);
     let sent = [
         segment(&[0x82, 0x01], &[0x20; 254]),
@@ -5137,7 +5220,7 @@ fn a_peers_link_a_network_layer_uses_is_not_ended_by_the_quiet_time() {
     let t0 = lt.timing.now;
     let at = t0 + Duration::from_secs(100);
     hear_at(&mut lt, &frame_tx, &i_frame_with(0, Pid::X25Plp, b"rose"), at);
-    let rose = rose_rx.try_recv().expect("tapped").session.expect("ROSE's end");
+    let rose = next_tapped(&rose_rx).session.expect("ROSE's end");
     assert!(!disc_by(&mut lt, &port_rx, t0 + Duration::from_secs(300)));
     assert!(!disc_by(&mut lt, &port_rx, t0 + Duration::from_secs(599)));
 
@@ -5149,7 +5232,7 @@ fn a_peers_link_a_network_layer_uses_is_not_ended_by_the_quiet_time() {
 fn text_beside_a_tap(
     owner: Owner,
     compression: bool,
-) -> (Peer, session::Session, crossbeam_channel::Receiver<switch::Tapped>) {
+) -> (Peer, session::Session, crossbeam_channel::Receiver<switch::FromLink>) {
     let mut peer = Peer::connected(compression);
     let (tap, tapped) = crossbeam_channel::unbounded();
     match owner {

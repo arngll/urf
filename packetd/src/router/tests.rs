@@ -1085,7 +1085,7 @@ impl Inp3Node {
             None
         };
         let tapped = Tapped { key: self.key(from), data, session };
-        assert!(self.router.step(Picked::Tap(tapped), now));
+        assert!(self.router.step(Picked::Tap(FromLink::Frame(tapped)), now));
     }
 
     fn key(&self, remote: station::Id) -> LinkKey {
@@ -1624,7 +1624,7 @@ fn a_call_names_the_link_its_first_neighbor_placed_to_another_of_our_addresses()
     let (_link, session) = session::attach();
     let data = Bytes::from_static(&[inp3::RIF_SIGNATURE]);
     let tapped = Tapped { key, data, session: Some(session) };
-    assert!(router.step(Picked::Tap(tapped), router.now));
+    assert!(router.step(Picked::Tap(FromLink::Frame(tapped)), router.now));
     let (placed, mut caller) = places(&mut router, calling(id("VK2AAA"), id("N7LEM")));
     assert_eq!(placed, Ok(id("VK2AAA")));
     let told: Vec<Received> = std::iter::from_fn(|| caller.try_recv()).collect();
@@ -2075,7 +2075,7 @@ fn a_frame_passed_on_for_another_node_keeps_its_link_for_five_minutes_more() {
         data: Bytes::from(Frame::new(network, &header, b"").encode()),
         session: None,
     };
-    assert!(router.step(Picked::Tap(tapped), at(299)));
+    assert!(router.step(Picked::Tap(FromLink::Frame(tapped)), at(299)));
     assert!(router.step(Picked::Nothing, at(598)));
     assert!(!let_go(&attachment));
     assert!(router.step(Picked::Nothing, at(599)));

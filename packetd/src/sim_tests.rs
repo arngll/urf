@@ -219,7 +219,7 @@ impl Layer {
         protocol: Protocol,
         switch: &switch::Handle,
         call: &str,
-        tap: crossbeam_channel::Receiver<switch::Tapped>,
+        tap: crossbeam_channel::Receiver<switch::FromLink>,
         now: Instant,
     ) -> Self {
         let id = station::Id::try_from(call).expect("a callsign");
@@ -386,7 +386,7 @@ fn rose_setup(
     switch: &switch::Handle,
     call: &str,
     routes: &[(&str, &[&str])],
-    tap: crossbeam_channel::Receiver<switch::Tapped>,
+    tap: crossbeam_channel::Receiver<switch::FromLink>,
 ) -> rose::Setup {
     let mut table = protocol::rose::route::Routes::default();
     for (to, through) in routes {
@@ -417,7 +417,7 @@ fn netrom_setup(
     switch: &switch::Handle,
     node: station::Id,
     neighbor: &str,
-    tap: crossbeam_channel::Receiver<switch::Tapped>,
+    tap: crossbeam_channel::Receiver<switch::FromLink>,
 ) -> router::Setup {
     let quality = |q| urf::types::netrom::routing::Quality::new(q).expect("a quality");
     router::Setup {
