@@ -55,11 +55,6 @@ fn receive(
     samples: &[f32],
     chunk_size: usize,
 ) -> Vec<(i32, Vec<u8>)> {
-    let (audio_tx, audio_rx) = crate::sync::channel::unbounded();
-    for chunk in samples.chunks(chunk_size) {
-        audio_tx.send(Arc::from(chunk)).unwrap();
-    }
-    drop(audio_tx);
     let (frame_tx, mut frame_rx) = tokio::sync::broadcast::channel(16);
     crate::rx_thread::run_channel(
         &crate::rx_thread::Receiving {
@@ -69,7 +64,7 @@ fn receive(
             receptions: twmodem::channel::receive::Receptions::default(),
         },
         modulation,
-        &audio_rx,
+        &crate::rx_thread::DemodulatorEnd::holding(samples, chunk_size),
         frame_tx,
         &Arc::new(crate::sync::Mutex::new(crate::telemetry::ChannelTelemetry::new())),
     );

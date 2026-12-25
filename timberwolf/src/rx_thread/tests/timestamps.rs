@@ -30,17 +30,12 @@ fn a_frame_is_timed_from_the_start_of_the_daemon() {
     let Signal::Real(samples) = Tx::new(air, 48000.0).burst(&bits, framing) else {
         panic!("AFSK is sent as real samples");
     };
-    let (audio_tx, audio_rx) = channel::unbounded();
-    for chunk in samples.chunks(CHUNK_SIZE) {
-        audio_tx.send(Arc::from(chunk)).unwrap();
-    }
-    drop(audio_tx);
     let (frame_tx, mut frame_rx) = broadcast::channel(16);
 
     run_channel(
         &receiving(MONO, &[framing]),
         &modulation,
-        &audio_rx,
+        &DemodulatorEnd::holding(&samples, CHUNK_SIZE),
         frame_tx,
         &Arc::new(Mutex::new(telemetry_a_minute_old())),
     );

@@ -378,6 +378,7 @@ mod loom_models;
 mod tests {
     mod air;
     mod carrier;
+    mod data;
     mod diversity;
     mod dsss;
     mod emitter;
@@ -437,12 +438,8 @@ mod tests {
         let telemetry = Arc::new(Mutex::new(ChannelTelemetry::new()));
         let (frame_tx, mut frame_rx) = broadcast::channel(16);
         for modulation in modulations {
-            let (audio_tx, audio_rx) = channel::unbounded();
-            for samples in signal.chunks(chunk) {
-                audio_tx.send(Arc::from(samples)).unwrap();
-            }
-            drop(audio_tx);
-            run_channel(&channel, modulation, &audio_rx, frame_tx.clone(), &telemetry);
+            let held = DemodulatorEnd::holding(signal, chunk);
+            run_channel(&channel, modulation, &held, frame_tx.clone(), &telemetry);
         }
         std::iter::from_fn(|| frame_rx.try_recv().ok()).collect()
     }
@@ -451,8 +448,8 @@ mod tests {
     fn demod_thread_does_not_write_signal_telemetry() {
         // The audio channel is already closed, so run_channel exits without
         // writing the signal fields.
-        let (tx, rx) = channel::bounded::<Arc<[f32]>>(1);
-        drop(tx); // close immediately
+        let (reader_end, demodulator_end) = demodulator_link(1);
+        drop(reader_end); // close immediately
 
         let telem = Arc::new(Mutex::new(ChannelTelemetry::new()));
         let (frame_tx, _) = broadcast::channel(16);
@@ -460,7 +457,7 @@ mod tests {
         run_channel(
             &receiving(MONO, &[config::Framing::Hdlc]),
             &config::ModulationConfig::Afsk1200(vec![]),
-            &rx,
+            &demodulator_end,
             frame_tx,
             &telem,
         );
@@ -550,7 +547,7 @@ mod tests {
 
         // There are no demodulators, because this test is only of the
         // reader's DCD output.
-        let audio_outs: Vec<channel::Sender<Arc<[f32]>>> = vec![];
+        let demodulators: Vec<ReaderEnd> = vec![];
 
         // Run reader in a thread (it blocks on audio_in.read).
         let reader_shutdown = shutdown.clone();
@@ -563,7 +560,7 @@ mod tests {
                 &telem,
                 &dcd_active,
                 &dcd_tx,
-                &audio_outs,
+                &demodulators,
                 &reader_shutdown,
                 50.0, // 50ms hold
                 None,

@@ -152,7 +152,7 @@ impl SignalMeter {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use std::f32::consts::PI;
 
@@ -240,13 +240,13 @@ mod tests {
         // Settle with silence.  The envelope stays near 0, below the 1e-6
         // minimum noise floor, so the squelch stays closed.
         let silence = vec![0.0f32; 48000 * 2];
-        meter.process_with_dcd(&silence, Some(&mut dcd));
+        meter.process_with_dcd(&silence, false, Some(&mut dcd));
 
         assert!(!dcd.is_active(), "DCD should be idle after silence");
 
         // A 100 ms tone burst should assert DCD.
         let burst = tone(1000.0, 0.5, sr, (sr * 0.1) as usize);
-        let edges = meter.process_with_dcd(&burst, Some(&mut dcd));
+        let edges = meter.process_with_dcd(&burst, false, Some(&mut dcd));
 
         assert_eq!(edges, [true], "DCD should assert on tone onset");
         assert!(dcd.is_active());
@@ -262,17 +262,17 @@ mod tests {
 
         // Settle with silence.
         let silence = vec![0.0f32; 48000 * 2];
-        meter.process_with_dcd(&silence, Some(&mut dcd));
+        meter.process_with_dcd(&silence, false, Some(&mut dcd));
 
         // 1s sustained tone.
         let signal = tone(1000.0, 0.5, sr, 48000);
-        meter.process_with_dcd(&signal, Some(&mut dcd));
+        meter.process_with_dcd(&signal, false, Some(&mut dcd));
         assert!(dcd.is_active());
 
         // Feed 200 ms of silence, which is well past the end of the 50 ms
         // hold.
         let silence = vec![0.0f32; (sr * 0.2) as usize];
-        let edges = meter.process_with_dcd(&silence, Some(&mut dcd));
+        let edges = meter.process_with_dcd(&silence, false, Some(&mut dcd));
 
         assert_eq!(edges, [false], "DCD should deassert after silence");
         assert!(!dcd.is_active());
@@ -288,27 +288,27 @@ mod tests {
 
         // Settle with silence.
         let silence = vec![0.0f32; 48000 * 2];
-        meter.process_with_dcd(&silence, Some(&mut dcd));
+        meter.process_with_dcd(&silence, false, Some(&mut dcd));
         let signal = tone(1000.0, 0.5, sr, 48000);
-        meter.process_with_dcd(&signal, Some(&mut dcd));
+        meter.process_with_dcd(&signal, false, Some(&mut dcd));
         assert!(dcd.is_active());
 
         // DCD should stay active through a 10 ms gap, which is shorter than
         // the 50 ms hold.
         let gap = vec![0.0f32; (sr * 0.01) as usize];
-        let edges = meter.process_with_dcd(&gap, Some(&mut dcd));
+        let edges = meter.process_with_dcd(&gap, false, Some(&mut dcd));
         assert_eq!(edges, Vec::<bool>::new(), "DCD should hold through brief gap");
         assert!(dcd.is_active());
 
         // Signal returns.
         let signal2 = tone(1000.0, 0.5, sr, 48000);
-        meter.process_with_dcd(&signal2, Some(&mut dcd));
+        meter.process_with_dcd(&signal2, false, Some(&mut dcd));
         assert!(dcd.is_active());
     }
 
     /// Returns seeded white noise with a peak amplitude of `amplitude`.  It
     /// has energy across the band, but no demodulator decodes it.
-    fn noise(seed: u64, amplitude: f32, n: usize) -> Vec<f32> {
+    pub(crate) fn noise(seed: u64, amplitude: f32, n: usize) -> Vec<f32> {
         let mut state = seed;
         (0..n)
             .map(|_| {
@@ -330,7 +330,7 @@ mod tests {
         samples
             .chunks(1024)
             .map(|chunk| {
-                meter.process_with_dcd(chunk, Some(&mut *dcd));
+                meter.process_with_dcd(chunk, false, Some(&mut *dcd));
                 dcd.is_active()
             })
             .collect()
@@ -358,6 +358,29 @@ mod tests {
             released_at.is_some_and(|sample| sample <= (sr * 0.25) as usize),
             "the channel is released within 250 ms of the signal stopping: {released_at:?}"
         );
+    }
+
+    #[test]
+    fn data_below_the_squelch_is_busy_until_the_hold_time_after_it() {
+        let mut meter = SignalMeter::new(48000.0);
+        let mut dcd = crate::dcd::DcdTracker::new(50.0, 48000.0);
+        assert_eq!(meter.process_with_dcd(&[0.0; 96_000], false, Some(&mut dcd)), []);
+        assert_eq!(meter.process_with_dcd(&[0.0; 1024], true, Some(&mut dcd)), [true]);
+        let occupancy = meter.snapshot().occupancy;
+        assert!((occupancy - 0.081_797).abs() < 1e-6, "{occupancy}");
+        assert_eq!(meter.process_with_dcd(&[0.0; 2399], false, Some(&mut dcd)), []);
+        assert_eq!(meter.process_with_dcd(&[0.0; 1], false, Some(&mut dcd)), [false]);
+    }
+
+    #[test]
+    fn the_noise_floor_stays_where_it_is_while_a_receiver_detects_data() {
+        let mut meter = SignalMeter::new(48000.0);
+        meter.process(&noise(1, 0.5, 96_000));
+        let floor = meter.snapshot().noise_rms;
+        meter.process_with_dcd(&noise(2, 0.02, 48_000), true, None);
+        assert_eq!(meter.snapshot().noise_rms, floor);
+        meter.process_with_dcd(&noise(3, 0.02, 48_000), false, None);
+        assert!(meter.snapshot().noise_rms < floor / 2.0);
     }
 
     #[test]

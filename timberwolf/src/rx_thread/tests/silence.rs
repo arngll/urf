@@ -26,11 +26,7 @@ impl AudioInput for Late {
     }
 }
 
-fn read_until_shutdown(
-    input: impl AudioInput,
-    shutdown: &AtomicBool,
-    audio_outs: &[channel::Sender<Arc<[f32]>>],
-) {
+fn read_until_shutdown(input: impl AudioInput, shutdown: &AtomicBool, demodulators: &[ReaderEnd]) {
     run_reader(
         "silence-test",
         MONO,
@@ -39,7 +35,7 @@ fn read_until_shutdown(
         &Mutex::new(ChannelTelemetry::new()),
         &AtomicBool::new(false),
         &broadcast::channel(1).0,
-        audio_outs,
+        demodulators,
         shutdown,
         50.0,
         None,
@@ -61,8 +57,9 @@ fn a_reader_loses_nothing_from_a_card_that_delivers_late() {
     let samples: Vec<f32> = (0..CHUNK_SIZE + 100).map(|n| n as f32 / 2048.0).collect();
     let shutdown = Arc::new(AtomicBool::new(false));
     let recording = Recording { samples: samples.clone(), shutdown: shutdown.clone() };
-    let (audio_tx, audio_rx) = channel::unbounded();
-    read_until_shutdown(Late { empty_reads: 20, recording }, &shutdown, &[audio_tx]);
-    let received: Vec<f32> = audio_rx.iter().flat_map(|chunk| chunk.to_vec()).collect();
+    let (reader_end, demodulator_end) = demodulator_link(2);
+    read_until_shutdown(Late { empty_reads: 20, recording }, &shutdown, &[reader_end]);
+    let received: Vec<f32> =
+        demodulator_end.audio.iter().flat_map(|chunk| chunk.samples.to_vec()).collect();
     assert_eq!(received, samples);
 }

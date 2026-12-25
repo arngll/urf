@@ -435,6 +435,17 @@ mod tests {
     }
 
     #[test]
+    fn the_carrier_path_is_the_one_symbol_magnitude_correlator_of_the_diversity_paths() {
+        assert_eq!(
+            afsk_carrier_path(48000.0),
+            path(false, corr(8, (1300, 2100)), magnitude(true), interpolated(0.17))
+        );
+        for rate in [7200.0, 9600.0, 11025.0, 44100.0, 48000.0] {
+            assert!(afsk_diversity_specs(rate).contains(&afsk_carrier_path(rate)), "{rate} Hz");
+        }
+    }
+
+    #[test]
     fn the_diversity_windows_are_whole_samples_at_the_decimated_rate() {
         let windows = |rate: f32| -> Vec<usize> {
             afsk_diversity_specs(rate).iter().map(|spec| spec.corr.window_len).collect()

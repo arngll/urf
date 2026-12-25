@@ -21,7 +21,7 @@ fn interleaved(left: &[f32], right: &[f32]) -> Vec<f32> {
 fn read_stereo(samples: Vec<f32>) -> (Vec<bool>, Vec<f32>) {
     let shutdown = Arc::new(AtomicBool::new(false));
     let (dcd_tx, mut dcd_rx) = broadcast::channel::<modem_api::DcdEvent>(64);
-    let (audio_tx, audio_rx) = channel::unbounded::<Arc<[f32]>>();
+    let (reader_end, demodulator_end) = demodulator_link(samples.len() / CHUNK_SIZE);
     run_reader(
         "test-stereo",
         StreamConfig { sample_rate: 48000, channels: Channels::Stereo },
@@ -30,7 +30,7 @@ fn read_stereo(samples: Vec<f32>) -> (Vec<bool>, Vec<f32>) {
         &Mutex::new(ChannelTelemetry::new()),
         &AtomicBool::new(false),
         &dcd_tx,
-        &[audio_tx],
+        &[reader_end],
         &shutdown,
         50.0,
         None,
@@ -40,7 +40,8 @@ fn read_stereo(samples: Vec<f32>) -> (Vec<bool>, Vec<f32>) {
     while let Ok(event) = dcd_rx.try_recv() {
         edges.push(event.carrier_detected);
     }
-    let handed: Vec<f32> = audio_rx.iter().flat_map(|chunk| chunk.to_vec()).collect();
+    let handed: Vec<f32> =
+        demodulator_end.audio.iter().flat_map(|chunk| chunk.samples.to_vec()).collect();
     (edges, handed)
 }
 
