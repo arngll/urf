@@ -63,3 +63,28 @@ pub(crate) async fn ws_bridge(ws: WebSocket, circuit: Circuit) {
     }
     sender.disconnect();
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_text_message_with_no_line_end_is_a_line() {
+        assert_eq!(typed("NODES".into()), "NODES\r");
+        assert_eq!(typed("".into()), "\r");
+        assert_eq!(typed("a\nb".into()), "a\nb\r");
+    }
+
+    #[test]
+    fn a_text_message_that_ends_in_cr_is_passed_as_it_is() {
+        assert_eq!(typed("a\r".into()), "a\r");
+        assert_eq!(typed("a\r\nb\r".into()), "a\r\nb\r");
+    }
+
+    #[test]
+    fn a_text_message_that_ends_in_lf_is_passed_as_it_is() {
+        assert_eq!(typed("a\n".into()), "a\n");
+        assert_eq!(typed("a\r\n".into()), "a\r\n");
+        assert_eq!(typed("a\n\n".into()), "a\n\n");
+    }
+}
