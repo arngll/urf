@@ -213,17 +213,18 @@ caller waits for it to find out who they are.  It passes its question to
 warning that names the caller and the reason, and has the words to tell
 the caller
 ([session-manager](../../stationd/design/session-manager.md), 4.1.2).
-stationd's router, `telnet` and `ssh` do so, and so does `ubbnode` when a
-session starts and for the node's `PASSWORD` command.  Every other request
+stationd's router, `telnet` and `ssh` do so, and so do the mail protocols,
+FTP and the relay port when a client logs in, and `ubbnode` when a session
+starts and for the node's `PASSWORD` command.  Every other request
 has the 30 seconds.
 
 A login fails if `userd` cannot be asked, and the client library reports
-that separately from a wrong password (`auth::Refused`).  Nothing is
-wrong with the user's password, and a user who was told otherwise would
-try others or ask for a new one.  Each program answers in the way its
-protocol has.  The sysop's web pages and webmail answer 503.  The mail
-protocols and FTP send the reply for a service that is not available and
-close the connection
+that as an error and not as a refusal (`auth::Refused`), which only
+`userd` can give.  Nothing is wrong with the user's password, and a user
+who was told otherwise would try others or ask for a new one.  Each
+program answers in the way its protocol has.  The sysop's web pages and
+webmail answer 503.  The mail protocols and FTP send the reply for a
+service that is not available and close the connection
 ([handlers](../../stationd/design/handlers.md)).  Telnet says that the
 station cannot check who the caller is right now and to call again later,
 and hangs up.  The node's `PASSWORD` command says the same, whether it was

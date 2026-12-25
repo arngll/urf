@@ -340,6 +340,7 @@ use urf::station;
 use internet_utils::serve::Error;
 use internet_utils::serve::Lines;
 use userd_client::auth;
+use userd_client::{Unanswered, unless_answered};
 
 pub fn unavailable(node_id: &station::Id) -> String {
     format!("421 {node_id} Service not available, closing transmission channel")
@@ -410,10 +411,11 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Connection<'_, S> {
             match action {
                 Response::Reply(text) => self.lines.line(text).await?,
                 Response::VerifyAuth { operator, password } => {
-                    let proved = match self.auth.log_in("SMTP", operator, password).await {
-                        Ok(_) => Some(operator),
-                        Err(auth::Refused::WrongPassword | auth::Refused::Disabled) => None,
-                        Err(auth::Refused::Unavailable) => {
+                    let login = self.auth.log_in("SMTP", operator, password);
+                    let proved = match unless_answered(*operator, login).await {
+                        Ok(Ok(_)) => Some(operator),
+                        Ok(Err(auth::Refused::WrongPassword | auth::Refused::Disabled)) => None,
+                        Err(Unanswered) => {
                             self.lines.line(&unavailable(self.node_id)).await?;
                             return Ok(ControlFlow::Break(()));
                         }

@@ -727,12 +727,12 @@ async fn a_password_is_the_rest_of_the_line_as_typed() {
     use userd_client::auth::{Login, Refused};
     let operator = who("N7LEM");
     assert_eq!(
-        auth.log_in("TEST", &operator, "The quick fox, 2 hops!").await,
+        auth.log_in("TEST", &operator, "The quick fox, 2 hops!").await.unwrap(),
         Ok(Login { sysop: false })
     );
-    assert_eq!(auth.log_in("TEST", &operator, "The").await, Err(Refused::WrongPassword));
+    assert_eq!(auth.log_in("TEST", &operator, "The").await.unwrap(), Err(Refused::WrongPassword));
     assert_eq!(
-        auth.log_in("TEST", &operator, "the quick fox, 2 hops!").await,
+        auth.log_in("TEST", &operator, "the quick fox, 2 hops!").await.unwrap(),
         Err(Refused::WrongPassword)
     );
 

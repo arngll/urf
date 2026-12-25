@@ -49,6 +49,7 @@ use urf::station;
 
 use internet_utils::tls::TlsState;
 use userd_client::auth;
+use userd_client::{Unanswered, unless_answered};
 
 const BACKLOG: i32 = 1;
 
@@ -99,12 +100,12 @@ impl Authenticator for Auth {
         let Ok(operator) = urf::station::Callsign::new(username) else {
             return Err(AuthenticationError::BadUser);
         };
-        match self.auth.log_in("FTP", &operator, password).await {
-            Ok(_) => Ok(Principal { username: username.to_ascii_uppercase() }),
-            Err(auth::Refused::WrongPassword | auth::Refused::Disabled) => {
+        match unless_answered(operator, self.auth.log_in("FTP", &operator, password)).await {
+            Ok(Ok(_)) => Ok(Principal { username: username.to_ascii_uppercase() }),
+            Ok(Err(auth::Refused::WrongPassword | auth::Refused::Disabled)) => {
                 Err(AuthenticationError::BadPassword)
             }
-            Err(auth::Refused::Unavailable) => {
+            Err(Unanswered) => {
                 self.away.cancel();
                 std::future::pending().await
             }

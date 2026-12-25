@@ -288,6 +288,7 @@ use internet_utils::serve::Lines;
 use messagesd_client::message::Requester;
 use urf::store::StoreError;
 use userd_client::auth;
+use userd_client::{Unanswered, unless_answered};
 
 pub const UNAVAILABLE: &str = "-ERR [SYS/TEMP] Service not available";
 
@@ -357,14 +358,15 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Connection<'_, S> {
         operator: station::Callsign,
         password: &str,
     ) -> Result<ControlFlow<()>, Error> {
-        match self.auth.log_in("POP3", &operator, password).await {
-            Ok(login) => self.requester = Requester::logged_in(operator, login.sysop),
-            Err(auth::Refused::WrongPassword | auth::Refused::Disabled) => {
+        let login = self.auth.log_in("POP3", &operator, password);
+        match unless_answered(operator, login).await {
+            Ok(Ok(login)) => self.requester = Requester::logged_in(operator, login.sysop),
+            Ok(Err(auth::Refused::WrongPassword | auth::Refused::Disabled)) => {
                 let refused = self.session.confirm_auth(None);
                 self.line(&refused).await?;
                 return Ok(ControlFlow::Continue(()));
             }
-            Err(auth::Refused::Unavailable) => {
+            Err(Unanswered) => {
                 self.line(UNAVAILABLE).await?;
                 return Ok(ControlFlow::Break(()));
             }

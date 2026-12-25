@@ -179,7 +179,7 @@ where
         }
         telnet.write_raw(PASSWORD_PROMPT).await?;
         let password = telnet.read_password().await?;
-        let login = async { Ok(auth.log_in("Telnet", &operator, password.trim()).await) };
+        let login = auth.log_in("Telnet", &operator, password.trim());
         match unless_answered(user, login).await? {
             Ok(_) => return Ok((user, true)),
             Err(Refused::Disabled) => {
@@ -188,7 +188,6 @@ where
             Err(Refused::WrongPassword) => {
                 telnet.write_raw(b"Invalid password\r\n").await?;
             }
-            Err(Refused::Unavailable) => return Err(Unanswered.into()),
         }
         telnet.write_raw(LOGIN_PROMPT).await?;
     }

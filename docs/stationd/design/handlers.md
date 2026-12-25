@@ -240,8 +240,9 @@ once the client has logged in to forward mail.  A gateway login needs no
 messages and goes on.
 
 `userd` may also stop answering after the client was greeted.  A login
-is then answered with the same reply, and the connection is closed, so
-that a mail program tries again later and does not tell its user that the
+that it does not answer within five seconds (`userd_client::unless_answered`)
+is answered with the same reply, and the connection is closed, so that a
+mail program tries again later and does not tell its user that the
 password is wrong.  The relay port has asked for the password by then,
 and says that the service is not available before it hangs up.  The FTP
 library can answer a failed login only as a wrong password, so `ftp`

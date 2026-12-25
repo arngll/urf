@@ -15,6 +15,7 @@ use internet_utils::serve::Error;
 use internet_utils::serve::Lines;
 use messagesd_client::message::Requester;
 use userd_client::auth;
+use userd_client::{Unanswered, unless_answered};
 
 use super::article;
 use super::groups::{self, Group, GroupInfo};
@@ -116,13 +117,14 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Connection<'_, S> {
         operator: &station::Callsign,
         password: &str,
     ) -> Result<ControlFlow<()>, Error> {
-        let proved = match self.auth.log_in("NNTP", operator, password).await {
-            Ok(login) => {
+        let login = self.auth.log_in("NNTP", operator, password);
+        let proved = match unless_answered(*operator, login).await {
+            Ok(Ok(login)) => {
                 self.requester = Requester::logged_in(*operator, login.sysop);
                 Some(operator)
             }
-            Err(auth::Refused::WrongPassword | auth::Refused::Disabled) => None,
-            Err(auth::Refused::Unavailable) => {
+            Ok(Err(auth::Refused::WrongPassword | auth::Refused::Disabled)) => None,
+            Err(Unanswered) => {
                 self.line(UNAVAILABLE).await?;
                 return Ok(ControlFlow::Break(()));
             }

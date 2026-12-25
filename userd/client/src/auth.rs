@@ -47,7 +47,6 @@ pub struct Login {
 pub enum Refused {
     WrongPassword,
     Disabled,
-    Unavailable,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -116,25 +115,17 @@ impl AuthService {
         service: &str,
         operator: &station::Callsign,
         password: &str,
-    ) -> Result<Login, Refused> {
+    ) -> Result<Result<Login, Refused>, StoreError> {
         let request =
             v1::LogInRequest { callsign: operator.to_string(), password: password.to_owned() };
-        let reply = self.accounts(|mut client| async move { client.log_in(request).await }).await;
-        let answered = reply
-            .and_then(|reply| {
-                wire::read_login(reply).map_err(|malformed| wire::unreadable(&malformed))
-            })
-            .unwrap_or_else(|e| {
-                log::warn!("{service}: verifying {operator}: {e}");
-                Err(Refused::Unavailable)
-            });
+        let reply = self.accounts(|mut client| async move { client.log_in(request).await }).await?;
+        let answered = wire::read_login(reply).map_err(|malformed| wire::unreadable(&malformed))?;
         match answered {
             Ok(_) => log::info!("{service}: auth success for {operator}"),
             Err(Refused::WrongPassword) => log::info!("{service}: auth failed for {operator}"),
             Err(Refused::Disabled) => log::info!("{service}: {operator} is disabled"),
-            Err(Refused::Unavailable) => {}
         }
-        answered
+        Ok(answered)
     }
 
     pub async fn describe(&self, operator: &station::Callsign) -> Result<Account, StoreError> {

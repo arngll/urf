@@ -37,6 +37,8 @@ use messagesd_client::forward::session as forward;
 use messagesd_client::forward::session::Link;
 use urf::circuit;
 use urf::circuit::{Close, Reason, Received};
+use userd_client::auth::Refused;
+use userd_client::{Unanswered, unless_answered};
 
 /// Maximum input line length.
 const MAX_LINE_LEN: usize = 512;
@@ -203,17 +205,17 @@ pub async fn serve<S: AsyncRead + AsyncWrite + Unpin + Send>(
 
     if let Login::Checked(auth) = login {
         let secret = password.split('$').next().unwrap_or_default();
-        match auth.log_in("Relay", call.operator(), secret).await {
-            Ok(_) => {}
-            Err(userd_client::auth::Refused::Disabled) => {
+        match unless_answered(call, auth.log_in("Relay", call.operator(), secret)).await {
+            Ok(Ok(_)) => {}
+            Ok(Err(Refused::Disabled)) => {
                 framed.get_mut().write_all(b"Account disabled\r\n").await?;
                 return Ok(());
             }
-            Err(userd_client::auth::Refused::WrongPassword) => {
+            Ok(Err(Refused::WrongPassword)) => {
                 framed.get_mut().write_all(b"Invalid password\r\n").await?;
                 return Ok(());
             }
-            Err(userd_client::auth::Refused::Unavailable) => {
+            Err(Unanswered) => {
                 framed.get_mut().write_all(b"Service not available\r\n").await?;
                 return Ok(());
             }

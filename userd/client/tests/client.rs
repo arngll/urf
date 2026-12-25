@@ -22,25 +22,40 @@ const BOUND: Duration = Duration::from_secs(10);
 async fn a_password_logs_its_user_in_and_nobody_else() {
     let auth = served().client.auth;
     auth.set_password(&who("K1ABC"), "hunter2").await.unwrap();
-    assert_eq!(auth.log_in("TEST", &who("K1ABC"), "hunter2").await, Ok(Login { sysop: false }));
-    assert_eq!(auth.log_in("TEST", &who("K1ABC"), "nope").await, Err(Refused::WrongPassword));
-    assert_eq!(auth.log_in("TEST", &who("W1AW"), "hunter2").await, Err(Refused::WrongPassword));
+    assert_eq!(
+        auth.log_in("TEST", &who("K1ABC"), "hunter2").await.unwrap(),
+        Ok(Login { sysop: false })
+    );
+    assert_eq!(
+        auth.log_in("TEST", &who("K1ABC"), "nope").await.unwrap(),
+        Err(Refused::WrongPassword)
+    );
+    assert_eq!(
+        auth.log_in("TEST", &who("W1AW"), "hunter2").await.unwrap(),
+        Err(Refused::WrongPassword)
+    );
 
     auth.grant(&who("K1ABC"), Role::Sysop).await.unwrap();
-    assert_eq!(auth.log_in("TEST", &who("K1ABC"), "hunter2").await, Ok(Login { sysop: true }));
+    assert_eq!(
+        auth.log_in("TEST", &who("K1ABC"), "hunter2").await.unwrap(),
+        Ok(Login { sysop: true })
+    );
     auth.revoke(&who("K1ABC"), Role::Sysop).await.unwrap();
     assert!(!auth.is_sysop(&who("K1ABC")).await);
 
     auth.set_flags(&who("K1ABC"), Flags::DISABLED).await.unwrap();
     assert_eq!(auth.flags(&who("K1ABC")).await.unwrap(), Flags::DISABLED);
-    assert_eq!(auth.log_in("TEST", &who("K1ABC"), "hunter2").await, Err(Refused::Disabled));
+    assert_eq!(
+        auth.log_in("TEST", &who("K1ABC"), "hunter2").await.unwrap(),
+        Err(Refused::Disabled)
+    );
     auth.set_flags(&who("K1ABC"), Flags::KEY_ONLY).await.unwrap();
     assert_eq!(auth.flags(&who("K1ABC")).await.unwrap(), Flags::KEY_ONLY);
 
     assert!(auth.describe(&who("K1ABC")).await.unwrap().has_password);
     auth.set_password(&who("K1ABC"), "").await.unwrap();
     assert!(!auth.describe(&who("K1ABC")).await.unwrap().has_password);
-    assert_eq!(auth.log_in("TEST", &who("K1ABC"), "").await, Err(Refused::WrongPassword));
+    assert_eq!(auth.log_in("TEST", &who("K1ABC"), "").await.unwrap(), Err(Refused::WrongPassword));
 }
 
 #[tokio::test]
@@ -191,9 +206,9 @@ fn a_home_bbs_heard_of_is_stood_by_after_a_month() {
 async fn nobody_gets_in(client: &Client) {
     let asked = Instant::now();
     let auth = &client.auth;
-    assert_eq!(auth.log_in("TEST", &who("K1ABC"), "hunter2").await, Err(Refused::Unavailable));
     assert!(!auth.is_sysop(&who("K1ABC")).await);
     let refused = [
+        auth.log_in("TEST", &who("K1ABC"), "hunter2").await.map(drop),
         auth.challenge(&who("K1ABC")).await.map(drop),
         auth.describe(&who("K1ABC")).await.map(drop),
         auth.flags(&who("K1ABC")).await.map(drop),
@@ -247,5 +262,8 @@ async fn a_challenge_is_forgotten_when_userd_restarts_and_the_password_is_not() 
     let challenge = auth.challenge(&who("K1ABC")).await.unwrap().unwrap();
     let (a_pub, m1, _) = answer(&challenge, "hunter2");
     assert!(auth.check_proof(challenge.token, &a_pub, &m1).await.unwrap().is_some());
-    assert_eq!(auth.log_in("TEST", &who("K1ABC"), "hunter2").await, Ok(Login { sysop: false }));
+    assert_eq!(
+        auth.log_in("TEST", &who("K1ABC"), "hunter2").await.unwrap(),
+        Ok(Login { sysop: false })
+    );
 }

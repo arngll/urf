@@ -37,6 +37,7 @@ use internet_utils::serve;
 use messagesd_client::message::KillResult;
 use urf::store::StoreError;
 use userd_client::auth;
+use userd_client::{Unanswered, unless_answered};
 
 use super::search;
 use super::session::{self, Access, MailboxMessage, Session};
@@ -259,15 +260,15 @@ impl Connection<'_> {
             enqueue_no(&mut self.server, tag, "LOGIN failed");
             return ControlFlow::Continue(());
         };
-        match self.auth.log_in("IMAP", &operator, pass).await {
-            Ok(login) => {
+        match unless_answered(operator, self.auth.log_in("IMAP", &operator, pass)).await {
+            Ok(Ok(login)) => {
                 self.session.authenticate(operator, login);
                 enqueue_ok(&mut self.server, tag, "LOGIN completed");
             }
-            Err(auth::Refused::WrongPassword | auth::Refused::Disabled) => {
+            Ok(Err(auth::Refused::WrongPassword | auth::Refused::Disabled)) => {
                 enqueue_no(&mut self.server, tag, "LOGIN failed");
             }
-            Err(auth::Refused::Unavailable) => {
+            Err(Unanswered) => {
                 let bye = Status::bye(None, "Service not available").unwrap();
                 return ControlFlow::Break(self.server.enqueue_status(bye));
             }

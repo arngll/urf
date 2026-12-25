@@ -267,7 +267,7 @@ async fn handle_login_submit(
         return pages::page_login(node_id, Some("Invalid callsign or password")).into_response();
     };
     match state.auth.log_in("WebMail", &operator, &password).await {
-        Ok(userd_client::auth::Login { sysop }) => {
+        Ok(Ok(userd_client::auth::Login { sysop })) => {
             let login = Login { sysop };
             let session_key = if let Ok(mut store) = state.sessions.lock() {
                 store.expire();
@@ -279,13 +279,14 @@ async fn handle_login_submit(
             let jar = jar.add(session_cookie(session_key, arrived.secure));
             (jar, Redirect::to("/webmail/list")).into_response()
         }
-        Err(userd_client::auth::Refused::Disabled) => {
+        Ok(Err(userd_client::auth::Refused::Disabled)) => {
             pages::page_login(node_id, Some("Account is disabled")).into_response()
         }
-        Err(userd_client::auth::Refused::WrongPassword) => {
+        Ok(Err(userd_client::auth::Refused::WrongPassword)) => {
             pages::page_login(node_id, Some("Invalid callsign or password")).into_response()
         }
-        Err(userd_client::auth::Refused::Unavailable) => {
+        Err(e) => {
+            log::warn!("WebMail: verifying {operator}: {e}");
             let page = pages::page_login(node_id, Some("Nobody can log in now; try again later"));
             (StatusCode::SERVICE_UNAVAILABLE, page).into_response()
         }

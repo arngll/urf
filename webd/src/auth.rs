@@ -79,11 +79,14 @@ where
             return Err(unauthorized_response("stationd config", &node_id));
         };
         match state.auth().log_in("HTTP", &operator, basic.password()).await {
-            Ok(Login { sysop: true }) => Ok(Self { node_id, operator }),
-            Ok(Login { sysop: false }) | Err(Refused::WrongPassword | Refused::Disabled) => {
+            Ok(Ok(Login { sysop: true })) => Ok(Self { node_id, operator }),
+            Ok(Ok(Login { sysop: false }) | Err(Refused::WrongPassword | Refused::Disabled)) => {
                 Err(unauthorized_response("stationd config", &node_id))
             }
-            Err(Refused::Unavailable) => Err(StatusCode::SERVICE_UNAVAILABLE.into_response()),
+            Err(e) => {
+                log::warn!("HTTP: verifying {operator}: {e}");
+                Err(StatusCode::SERVICE_UNAVAILABLE.into_response())
+            }
         }
     }
 }
@@ -107,9 +110,12 @@ where
         let basic = basic(parts).await.ok_or_else(refused)?;
         let operator = urf::station::Callsign::new(basic.username()).map_err(|_| refused())?;
         match state.auth().log_in("HTTP", &operator, basic.password()).await {
-            Ok(_) => Ok(Self { operator }),
-            Err(Refused::WrongPassword | Refused::Disabled) => Err(refused()),
-            Err(Refused::Unavailable) => Err(StatusCode::SERVICE_UNAVAILABLE.into_response()),
+            Ok(Ok(_)) => Ok(Self { operator }),
+            Ok(Err(Refused::WrongPassword | Refused::Disabled)) => Err(refused()),
+            Err(e) => {
+                log::warn!("HTTP: verifying {operator}: {e}");
+                Err(StatusCode::SERVICE_UNAVAILABLE.into_response())
+            }
         }
     }
 }

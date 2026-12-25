@@ -132,7 +132,7 @@ impl Caller {
             log::info!("SSH from {}: {operator} is key only", self.given.remote);
             return Ok(false);
         }
-        Ok(auth.log_in("SSH", operator, password).await.is_ok())
+        Ok(auth.log_in("SSH", operator, password).await?.is_ok())
     }
 
     fn accepted(&mut self, operator: station::Callsign) -> Auth {

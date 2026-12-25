@@ -30,7 +30,7 @@ async fn userd_is_found_by_asking_stationd_and_logs_a_user_in() {
     let _running = ::userd::test_util::listening(listener, IN_MEMORY.as_ref());
     let users = userd(&lookup([(Service::Userd, address)]).await).await.unwrap();
     users.auth.set_password(&who("K1ABC"), "hunter2").await.unwrap();
-    assert!(users.auth.log_in("test", &who("K1ABC"), "hunter2").await.is_ok());
+    assert!(users.auth.log_in("test", &who("K1ABC"), "hunter2").await.unwrap().is_ok());
 }
 
 #[tokio::test]
