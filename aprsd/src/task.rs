@@ -230,6 +230,19 @@ mod tests {
     }
 
     #[test]
+    fn the_address_it_transmits_from_is_a_station_or_the_task_does_not_start() {
+        let with = |id: &str| {
+            let config = aprsd::config::AprsConfig { id: id.to_owned(), ..Default::default() };
+            super::source(&aprsd::igate::Igate::new(config)).map_err(|e| format!("{e:#}"))
+        };
+        assert_eq!(with("N7LEM-10"), Ok(id("N7LEM-10")));
+        assert_eq!(
+            with("N7LEM-99"),
+            Err("the APRS address: SSID out of range (0-15): 99".to_owned())
+        );
+    }
+
+    #[test]
     fn the_destination_is_a_station_or_the_task_does_not_start() {
         let with = |dst: &str| {
             let config = aprsd::config::AprsConfig { dest: dst.to_owned(), ..Default::default() };
