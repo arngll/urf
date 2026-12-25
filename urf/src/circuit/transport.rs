@@ -36,29 +36,49 @@ pub enum Error {
     Disconnected,
 }
 
-#[cfg(feature = "full")]
-pub(crate) async fn next_sent(
-    rx: &mut mpsc::Receiver<Sent>,
-    closed: &CancellationToken,
-) -> Option<Sent> {
-    tokio::select! {
-        biased;
-        sent = rx.recv() => sent,
-        () = closed.cancelled() => None,
+#[derive(Debug, Clone, Default)]
+pub(crate) struct Ending {
+    closed: CancellationToken,
+    close: Arc<OnceLock<Close>>,
+}
+
+impl Ending {
+    pub(crate) fn disconnect(&self) {
+        self.closed.cancel();
+    }
+
+    pub(crate) fn end(&self, close: Close) {
+        let _ = self.close.set(close);
+        self.closed.cancel();
+    }
+
+    pub(crate) fn closed_as(&self) -> Close {
+        self.close.get().cloned().unwrap_or_else(Close::normal)
+    }
+
+    pub(crate) async fn next<T>(&self, queue: &mut mpsc::Receiver<T>) -> Option<T> {
+        tokio::select! {
+            biased;
+            queued = queue.recv() => queued,
+            () = self.closed.cancelled() => queue.try_recv().ok(),
+        }
     }
 }
 
 #[derive(Debug, Clone)]
 pub struct Sender {
     tx: mpsc::Sender<Sent>,
-    closed: CancellationToken,
-    ended: Arc<OnceLock<Close>>,
+    ending: Ending,
     sent: Arc<AtomicU64>,
 }
 
 impl Sender {
     pub fn new(tx: mpsc::Sender<Sent>, closed: CancellationToken) -> Self {
-        Self { tx, closed, ended: Arc::default(), sent: Arc::default() }
+        Self::ending_with(tx, Ending { closed, close: Arc::default() })
+    }
+
+    pub(crate) fn ending_with(tx: mpsc::Sender<Sent>, ending: Ending) -> Self {
+        Self { tx, ending, sent: Arc::default() }
     }
 
     /// Send data toward the wire (session → transport).
@@ -80,18 +100,18 @@ impl Sender {
     }
 
     async fn put(&self, sent: Sent) -> Result<(), Error> {
-        if self.closed.is_cancelled() {
+        if self.ending.closed.is_cancelled() {
             return Err(Error::Disconnected);
         }
         tokio::select! {
-            () = self.closed.cancelled() => Err(Error::Disconnected),
+            () = self.ending.closed.cancelled() => Err(Error::Disconnected),
             sent = self.tx.send(sent) => sent.map_err(|_| Error::Disconnected),
         }
     }
 
     pub async fn unless_given_up<T>(&self, write: impl Future<Output = T>) -> Option<T> {
         let given_up = async {
-            self.closed.cancelled().await;
+            self.ending.closed.cancelled().await;
             tokio::time::sleep(STALLED).await;
         };
         tokio::select! {
@@ -108,12 +128,11 @@ impl Sender {
 
     /// Tear down the connection.
     pub fn disconnect(&self) {
-        self.closed.cancel();
+        self.ending.disconnect();
     }
 
     pub fn close(&self, close: Close) {
-        let _ = self.ended.set(close);
-        self.closed.cancel();
+        self.ending.end(close);
     }
 }
 
@@ -142,8 +161,8 @@ pub trait Reader: Send + Sync {
     ///
     /// Returns `Ok(Received::Data)` when data arrives, `Ok(Received::Reset)`
     /// when the link under the conversation restarted,
-    /// `Ok(Received::Closed)` when the far end or the transport ended the
-    /// conversation, and `Err` when this side disconnected.
+    /// `Ok(Received::Closed)` when either end or the transport ended the
+    /// conversation.
     async fn recv(&mut self) -> Result<Received, Error>;
 
     async fn closed(&mut self) {}
@@ -346,17 +365,11 @@ async fn pump_outbound(
 pub fn pair(capacity: usize) -> (Circuit, Circuit) {
     let (a_tx, b_rx) = mpsc::channel(capacity);
     let (b_tx, a_rx) = mpsc::channel(capacity);
-    let closed = CancellationToken::new();
-    let ended: Arc<OnceLock<Close>> = Arc::default();
+    let ending = Ending::default();
     let end = |tx, rx| {
         Circuit::new(
-            Sender { tx, closed: closed.clone(), ended: ended.clone(), sent: Arc::default() },
-            Box::new(ChannelReader {
-                rx,
-                closed: closed.clone(),
-                ended: ended.clone(),
-                refuses_flushes: false,
-            }),
+            Sender::ending_with(tx, ending.clone()),
+            Box::new(ChannelReader { rx, ending: ending.clone(), refuses_flushes: false }),
         )
     };
     (end(a_tx, a_rx), end(b_tx, b_rx))
@@ -365,8 +378,7 @@ pub fn pair(capacity: usize) -> (Circuit, Circuit) {
 /// The reading half of an in-memory circuit; see [`pair`].
 pub(crate) struct ChannelReader {
     rx: mpsc::Receiver<Sent>,
-    closed: CancellationToken,
-    ended: Arc<OnceLock<Close>>,
+    ending: Ending,
     refuses_flushes: bool,
 }
 
@@ -374,23 +386,15 @@ pub(crate) struct ChannelReader {
 impl Reader for ChannelReader {
     async fn recv(&mut self) -> Result<Received, Error> {
         loop {
-            let sent = tokio::select! {
-                biased;
-                sent = self.rx.recv() => sent,
-                () = self.closed.cancelled() => self.rx.try_recv().ok(),
-            };
-            match sent {
+            match self.ending.next(&mut self.rx).await {
                 Some(Sent::Data(data)) => return Ok(Received::Data(data)),
                 Some(Sent::Terminal(terminal)) => return Ok(Received::Terminal(terminal)),
                 Some(Sent::Flush(written)) => {
-                    if !self.refuses_flushes && !self.closed.is_cancelled() {
+                    if !self.refuses_flushes && !self.ending.closed.is_cancelled() {
                         let _ = written.send(());
                     }
                 }
-                None => {
-                    let close = self.ended.get().cloned().unwrap_or_else(Close::normal);
-                    return Ok(Received::Closed(close));
-                }
+                None => return Ok(Received::Closed(self.ending.closed_as())),
             }
         }
     }
@@ -402,7 +406,7 @@ impl Reader for ChannelReader {
 
 impl Drop for ChannelReader {
     fn drop(&mut self) {
-        self.closed.cancel();
+        self.ending.disconnect();
     }
 }
 

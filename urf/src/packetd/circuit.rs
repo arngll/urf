@@ -7,9 +7,7 @@ use tokio::sync::{mpsc, oneshot};
 use tokio_util::sync::CancellationToken;
 
 use super::calls::{self, Carries};
-use crate::circuit::{
-    self, Circuit, Close, Error, Outbound, Outgoing, Reader, Received, Sender, Sent,
-};
+use crate::circuit::{Circuit, Ending, Error, Outbound, Outgoing, Reader, Received, Sender, Sent};
 use crate::packet;
 
 const QUEUE: usize = 4;
@@ -25,18 +23,18 @@ pub(super) fn adapt<P: Carries>(circuit: packet::Circuit<P>) -> Adapted {
     let (sent, to_send) = mpsc::channel(QUEUE);
     let (deliver, received) = mpsc::channel(QUEUE);
     let (known, paclen) = oneshot::channel();
-    let closed = CancellationToken::new();
+    let ending = Ending::default();
     let writer = circuit.writer();
-    tokio::spawn(write(writer.clone(), known, to_send, closed.clone()));
+    tokio::spawn(write(writer.clone(), known, to_send, ending.clone()));
     let over = CancellationToken::new();
-    let reading = read(circuit, deliver, closed.clone());
-    let ending = over.clone().drop_guard();
+    let reading = read(circuit, deliver, ending.clone());
+    let is_over = over.clone().drop_guard();
     tokio::spawn(async move {
         reading.await;
-        drop(ending);
+        drop(is_over);
     });
-    let stream = Stream { received, closed: closed.clone(), ended: None };
-    let sender = Sender::new(sent, closed);
+    let stream = Stream { received, ending: ending.clone() };
+    let sender = Sender::ending_with(sent, ending);
     let outbound = Arc::new(Observed { writer, sent: sender.sent() });
     let circuit = Circuit::new(sender, Box::new(stream));
     Adapted { circuit, over, paclen, outbound }
@@ -69,11 +67,11 @@ async fn write<P: Carries>(
     writer: packet::Writer<P>,
     known: oneshot::Sender<u32>,
     mut to_send: mpsc::Receiver<Sent>,
-    closed: CancellationToken,
+    ending: Ending,
 ) {
     let paclen = paclen(&writer).await;
     let _ = known.send(paclen.min(writer.largest_packet()));
-    while let Some(sent) = circuit::next_sent(&mut to_send, &closed).await {
+    while let Some(sent) = ending.next(&mut to_send).await {
         match sent {
             Sent::Data(data) => {
                 if writer.write(data, paclen).await.is_err() {
@@ -92,49 +90,38 @@ async fn write<P: Carries>(
 async fn read<P: Carries>(
     mut circuit: packet::Circuit<P>,
     deliver: mpsc::Sender<Received>,
-    closed: CancellationToken,
+    ending: Ending,
 ) {
     loop {
-        let Some(received) = calls::received(circuit.recv().await) else {
-            continue;
-        };
-        let over = matches!(received, Received::Closed(_));
-        if deliver.send(received).await.is_err() {
-            closed.cancel();
-        }
-        if over {
-            return;
+        match calls::received(circuit.recv().await) {
+            Some(Received::Closed(close)) => {
+                ending.end(close);
+                return;
+            }
+            Some(received) => {
+                let _ = deliver.send(received).await;
+            }
+            None => {}
         }
     }
 }
 
 struct Stream {
     received: mpsc::Receiver<Received>,
-    closed: CancellationToken,
-    ended: Option<Close>,
+    ending: Ending,
 }
 
 impl Drop for Stream {
     fn drop(&mut self) {
-        self.closed.cancel();
+        self.ending.disconnect();
     }
 }
 
 #[async_trait::async_trait]
 impl Reader for Stream {
     async fn recv(&mut self) -> Result<Received, Error> {
-        if let Some(close) = &self.ended {
-            return Ok(Received::Closed(close.clone()));
-        }
-        let received = tokio::select! {
-            biased;
-            received = self.received.recv() => received,
-            () = self.closed.cancelled() => None,
-        };
-        if let Some(Received::Closed(close)) = &received {
-            self.ended = Some(close.clone());
-        }
-        received.ok_or(Error::Disconnected)
+        let received = self.ending.next(&mut self.received).await;
+        Ok(received.unwrap_or_else(|| Received::Closed(self.ending.closed_as())))
     }
 
     async fn closed(&mut self) {

@@ -16,7 +16,7 @@ pub use gathering::Gathering;
 #[cfg(feature = "circuit")]
 pub use queued::Queued;
 #[cfg(feature = "full")]
-pub(crate) use transport::next_sent;
+pub(crate) use transport::Ending;
 #[cfg(feature = "circuit")]
 pub use transport::{
     Circuit, Error, Outbound, Outgoing, Pumped, Reader, Sender, line, lines, pair, pump,

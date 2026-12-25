@@ -30,8 +30,13 @@ pub struct Circuit { sender: Sender, reader: Box<dyn Reader> }
 #[derive(Clone)]
 pub struct Sender {
     tx: mpsc::Sender<Sent>,
+    ending: Ending,
+}
+
+#[derive(Clone)]
+struct Ending {
     closed: CancellationToken,
-    ended: Arc<OnceLock<Close>>,
+    close: Arc<OnceLock<Close>>,
 }
 
 #[async_trait]
@@ -44,26 +49,39 @@ A circuit has two halves.  Every transport sends in the same way,
 through a bounded channel and a cancellation token, so the sending half
 is one concrete type, cloned wherever something writes.  What it sends
 is data, a change to the terminal or a flush (`Sent`), on one channel so
-that they stay in order.  `ended` holds the reason if the side that
-ends the circuit gives one (`Sender::close`).  Only the reading half
-differs (an in-memory pair's `mpsc::Receiver`, or the gRPC stream from
-packetd), so it is a trait.  Its `recv` takes `&mut self` because the
-one task that reads owns it, and no receiver has to be kept behind a
-lock.  Where one task writes and another reads, `Circuit::split` gives
-each its half.
+that they stay in order.  Only the reading half differs (an in-memory
+pair's `mpsc::Receiver`, or the gRPC stream from packetd), so it is a
+trait.  Its `recv` takes `&mut self` because the one task that reads owns
+it, and no receiver has to be kept behind a lock.  Where one task writes
+and another reads, `Circuit::split` gives each its half.
+
+Every circuit closes by the same rule, which is in `Ending`.  Whoever
+ends the circuit gives the reason, if there is one, and cancels the
+token.  From then on `send` fails, and `recv` returns what is already in
+the queue and after it `Received::Closed`, with that reason or as a
+normal close.  The two sides of an in-memory pair share one `Ending`, and
+either may end it, by `Sender::disconnect`, by `Sender::close`, which
+gives a reason, or by dropping its reader.  For a circuit from packetd
+the task that reads the gRPC stream does it when packetd says that the
+circuit has closed.  The reason is not in the queue, so it needs no room
+there and is not lost when the token is canceled.  The two readers are
+separate types because their queues hold different things.  A pair's
+holds what the other side sent, including flushes that the reader has to
+answer, and packetd's holds resets and losses.  A reader of packetd's
+circuit can also wait until packetd has cleared it.
 
 The session owns its `circuit::Circuit` and calls:
 - `send().await`: pushes data toward the wire.  Blocks if the
   transport's input buffer is full (backpressure).
 - `recv().await`: pulls from the wire.  Blocks until something arrives.
   Returns `Received::Data`, `Received::Reset` when the link beneath
-  started over, or `Received::Closed` with the reason when the far end
+  started over, or `Received::Closed` with the reason when either end
   or the transport ended the conversation.
 - `disconnect()`: a non-blocking teardown request.
 
 `circuit::Error` has only one value, `Disconnected`, which means that
-this side hung up.  If the other side ended the conversation, the reason
-is in the `Close { reason, detail }` of `Received::Closed`.
+the circuit has closed and takes no more.  The reason is in the
+`Close { reason, detail }` of `Received::Closed`.
 `urf::packetd` makes it from the cause in the circuit's `Closed`
 ([packet-api.md](../../packetd/design/packet-api.md)).  `Received`,
 `Close` and their companions are in `urf::circuit`, with the in-process
@@ -156,7 +174,13 @@ has closed they give up on a write that is not taken within a minute, drop
 what is left, and end.  Before it closes there is no limit, because the
 program at the other end decides how long it waits for its caller.  All four
 make their writes to the caller through `Sender::unless_given_up`, which
-waits for the write and for that minute, and says which came first.
+waits for the write and for that minute, and says which came first.  The
+minute begins when the circuit's token is canceled, so a write that is
+waiting when a station called through packetd disconnects is given up too,
+although nothing reads the circuit meanwhile.  There is one exception.  If
+the station's data has filled the circuit's queue, the task that reads from
+packetd is itself waiting for room and has not yet heard that the circuit
+closed, and the minute does not begin until it has.
 
 `ssh` also has to end when its connection is gone, although the channel does
 not tell a write that waits for window.  A minute after the connection ends
@@ -173,10 +197,11 @@ delivered to the program.
   in packets of the circuit's paclen.  Once the token is canceled or
   the sender dropped, it finishes what was sent before and ends with
   `Disconnect`.  The other reads the circuit's packets, resets and
-  losses into the `Reader`.  The circuit's attachment window is the only
-  queue, apart from the `QUEUE` chunks at most that a `Sender` holds
-  ahead of it, so backpressure comes from packetd's RNR or choke and not
-  from a buffer of ours.  A call handed to a program also comes with an
+  losses into the `Reader`, and ends the circuit with packetd's reason
+  when packetd says that it has closed.  The circuit's attachment window
+  is the only queue, apart from the `QUEUE` chunks at most that a
+  `Sender` holds ahead of it, so backpressure comes from packetd's RNR or
+  choke and not from a buffer of ours.  A call handed to a program also comes with an
   `Outbound`, which tells the program how much of what it sent packetd
   has accepted and how much the far end has still to acknowledge.
 - **The terminals.**  `telnet`, `ssh` and `webd` each have a circuit
