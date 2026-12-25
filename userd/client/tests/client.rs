@@ -214,7 +214,7 @@ async fn a_white_pages_entry_updated_is_found_and_is_known_of() {
     assert_eq!(known(profile::Query::Area("AUS.OC".into())).await, [dot]);
     assert_eq!(known(profile::Query::Zip("06111".into())).await, []);
 
-    wp.clear_changed().await.unwrap();
+    wp.clear_changed(&[record]).await.unwrap();
     assert!(!wp.lookup(&who("VK2DOT")).await.unwrap().unwrap().changed);
 }
 

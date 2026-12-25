@@ -116,20 +116,25 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(
-            composed(&wp, SignedDuration::MAX, ts(19737 * 86400)).await.unwrap().as_deref(),
+            composed(&wp, SignedDuration::MAX, ts(19737 * 86400))
+                .await
+                .unwrap()
+                .map(|said| said.body)
+                .as_deref(),
             Some("On 240115 N7LEM/U @ W1AW zip 98101 Dan Seattle\r\n")
         );
     }
 
     #[tokio::test]
-    async fn a_record_is_broadcast_until_the_changed_flags_are_cleared() {
+    async fn a_record_is_broadcast_until_it_is_cleared_as_said() {
         let wp = userd::test_util::served().client.wp;
         wp.update(&who("N7LEM"), wp::Type::User, &user_info("Dan", "W1AW", "", ""), ts(1000))
             .await
             .unwrap();
         let broadcast = async || composed(&wp, SignedDuration::MAX, ts(1000)).await.unwrap();
-        assert_eq!(broadcast().await.as_deref(), Some("On 700101 N7LEM/U @ W1AW zip ? Dan ?\r\n"));
-        wp.clear_changed().await.unwrap();
+        let said = broadcast().await.unwrap();
+        assert_eq!(said.body, "On 700101 N7LEM/U @ W1AW zip ? Dan ?\r\n");
+        wp.clear_changed(&said.records).await.unwrap();
         assert_eq!(broadcast().await, None);
     }
 
@@ -148,7 +153,7 @@ mod tests {
         let now = ts(1_705_276_800);
         wp.housekeeping(now).await.unwrap();
         assert_eq!(
-            composed(&wp, BROADCAST_AGE, now).await.unwrap().as_deref(),
+            composed(&wp, BROADCAST_AGE, now).await.unwrap().map(|said| said.body).as_deref(),
             Some("On 240115 N7LEM/G @ W1AW zip ? Hiram ?\r\n")
         );
     }
@@ -164,22 +169,17 @@ mod tests {
         rec.changed = true;
         rec.last_modified = Some(ts(1_705_276_800));
 
-        let body = create_broadcast(
-            std::iter::once(&rec),
-            SignedDuration::from_hours(5 * 24),
-            ts(1_705_276_800 + 100),
-        )
-        .unwrap();
+        let body =
+            create_broadcast([rec], SignedDuration::from_hours(5 * 24), ts(1_705_276_800 + 100))
+                .unwrap()
+                .body;
         assert_eq!(body, "On 240115 N7LEM/U @ W1AW zip 06111 Hiram Newington\r\n");
     }
 
     #[test]
     fn broadcast_none_when_no_changes() {
         let rec = make_record("N7LEM");
-        assert!(
-            create_broadcast(std::iter::once(&rec), SignedDuration::from_hours(5 * 24), ts(2000))
-                .is_none()
-        );
+        assert!(create_broadcast([rec], SignedDuration::from_hours(5 * 24), ts(2000)).is_none());
     }
 
     #[test]
@@ -190,12 +190,7 @@ mod tests {
         rec.last_modified = Some(ts(100));
 
         assert!(
-            create_broadcast(
-                std::iter::once(&rec),
-                SignedDuration::from_hours(5 * 24),
-                ts(1_000_000)
-            )
-            .is_none()
+            create_broadcast([rec], SignedDuration::from_hours(5 * 24), ts(1_000_000)).is_none()
         );
     }
 
@@ -211,11 +206,27 @@ mod tests {
         rec.changed = true;
 
         assert_eq!(
-            create_broadcast(std::iter::once(&rec), SignedDuration::MAX, ts(19737 * 86400))
-                .unwrap(),
+            create_broadcast([rec], SignedDuration::MAX, ts(19737 * 86400)).unwrap().body,
             "On 240115 N7LEM/U @ W1AW zip 98101 Dan Seattle\r\n"
         );
     }
+
+    #[test]
+    fn a_broadcast_names_the_records_it_says_and_not_those_past_its_limit() {
+        let records = ["K1ABC", "N7LEM", "W1AW"].map(|call| wp::Record {
+            first_homebbs: message::At::new("W1AW"),
+            first_qth: "x".repeat(60_000),
+            last_modified: Some(ts(1000)),
+            changed: true,
+            ..make_record(call)
+        });
+
+        let said = create_broadcast(records, SignedDuration::MAX, ts(1000)).unwrap().records;
+
+        let calls: Vec<_> = said.iter().map(|record| record.callsign.as_str()).collect();
+        assert_eq!(calls, ["K1ABC", "N7LEM"]);
+    }
+
     #[test]
     fn a_broadcast_is_a_bulletin_titled_wp_update() {
         let to: urf_config::WpAddress = "WP@W1AW".parse().unwrap();

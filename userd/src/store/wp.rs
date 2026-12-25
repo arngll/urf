@@ -443,6 +443,60 @@ mod tests {
         );
     }
 
+    #[test]
+    fn only_a_record_that_was_said_is_no_longer_changed() {
+        let store = open_store();
+        for heard in ["N7LEM", "W1AW"] {
+            let info = user_info("Dan", "W1AW", "", "");
+            store.update(&call(heard), wp::Type::User, &info, at(1000)).unwrap();
+        }
+        let said = store.lookup(&call("N7LEM")).unwrap().unwrap();
+
+        store.clear_changed(&[said]).unwrap();
+
+        let changed: Vec<_> = store
+            .all_records()
+            .unwrap()
+            .into_iter()
+            .map(|record| (record.callsign, record.changed))
+            .collect();
+        assert_eq!(changed, [(call("N7LEM"), false), (call("W1AW"), true)]);
+    }
+
+    #[test]
+    fn a_record_that_changed_after_it_was_read_is_still_changed_even_within_the_second() {
+        let store = open_store();
+        let update = |qth: &str| {
+            let info = user_info("Dan", "W1AW", qth, "");
+            store.update(&call("N7LEM"), wp::Type::User, &info, at(1000)).unwrap();
+        };
+        update("Seattle");
+        let said = store.lookup(&call("N7LEM")).unwrap().unwrap();
+        update("Tacoma");
+
+        store.clear_changed(&[said]).unwrap();
+
+        let record = store.lookup(&call("N7LEM")).unwrap().unwrap();
+        assert_eq!((record.first_qth.as_str(), record.changed), ("Tacoma", true));
+    }
+
+    #[test]
+    fn a_station_seen_again_after_its_record_was_read_has_not_changed() {
+        let store = open_store();
+        let info = user_info("Dan", "W1AW", "Seattle", "98101");
+        store.update(&call("N7LEM"), wp::Type::User, &info, at(1000)).unwrap();
+        let said = store.lookup(&call("N7LEM")).unwrap().unwrap();
+        store.update(&call("N7LEM"), wp::Type::User, &info, at(2000)).unwrap();
+
+        store.clear_changed(&[said]).unwrap();
+
+        let record = store.lookup(&call("N7LEM")).unwrap().unwrap();
+        assert_eq!(
+            (record.seen_count, record.last_seen, record.changed),
+            (2, Some(at(2000)), false)
+        );
+    }
+
     // ── lookup_homebbs ───────────────────────────────────────
 
     #[test]

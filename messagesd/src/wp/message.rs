@@ -181,12 +181,10 @@ On 260215 VK2DOT/I @ VK2RZ zip 2000 Dave Sydney
         rec.changed = true;
         rec.last_modified = parse_date_yymmdd("260101");
 
-        let body = super::super::broadcast::create_broadcast(
-            std::iter::once(&rec),
-            jiff::SignedDuration::MAX,
-            rec.last_modified.unwrap(),
-        )
-        .unwrap();
+        let now = rec.last_modified.unwrap();
+        let body = super::super::broadcast::create_broadcast([rec], jiff::SignedDuration::MAX, now)
+            .unwrap()
+            .body;
         assert_eq!(
             parse_wp_message(&body),
             vec![WpUpdateEntry {

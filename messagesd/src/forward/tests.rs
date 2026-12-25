@@ -468,8 +468,38 @@ async fn white_pages_changes_are_kept_for_the_next_broadcast_when_this_one_is_no
 
     assert_eq!(messages.message_count().unwrap(), 0);
     assert_eq!(
-        broadcast::composed(&wp, broadcast::BROADCAST_AGE, NOW).await.unwrap().as_deref(),
-        Some("On 231114 VK2DOT/U @ W1AW zip 98101 Dan Seattle\r\n")
+        broadcast::composed(&wp, broadcast::BROADCAST_AGE, NOW).await.unwrap().unwrap().body,
+        "On 231114 VK2DOT/U @ W1AW zip 98101 Dan Seattle\r\n"
+    );
+}
+
+#[tokio::test]
+async fn white_pages_changes_past_the_limit_of_one_broadcast_are_said_in_the_next() {
+    let Scheduled { forward: handle, messages, wp } = with_a_changed_white_pages_record(true).await;
+    for call in ["K1ABC", "N7LEM"] {
+        let info = userd_client::wp::UpdateInfo {
+            homebbs: message::At::new("W1AW"),
+            qth: Some("x".repeat(60_000)),
+            ..Default::default()
+        };
+        let call = station::Callsign::new(call).unwrap();
+        wp.update(&call, userd_client::wp::Type::User, &info, NOW).await.unwrap();
+    }
+    let still_changed = async || -> Vec<String> {
+        let records = wp.all_records().await.unwrap();
+        records.iter().filter(|r| r.changed).map(|r| r.callsign.to_string()).collect()
+    };
+
+    handle.run_housekeeping().await.unwrap();
+    assert_eq!(still_changed().await, ["VK2DOT"]);
+
+    handle.run_housekeeping().await.unwrap();
+    assert_eq!(still_changed().await, Vec::<String>::new());
+    let headers = messages.all_headers().unwrap();
+    let last = headers.iter().rfind(|h| h.subject == "WP Update").unwrap();
+    assert_eq!(
+        messages.read_body(last.id).unwrap(),
+        "On 231114 VK2DOT/U @ W1AW zip 98101 Dan Seattle\r\n"
     );
 }
 
