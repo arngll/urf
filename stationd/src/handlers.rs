@@ -62,29 +62,28 @@ struct Served {
 
 fn telnet<T: Clone>(config: &Config, destinations: &Destinations<T>) -> Vec<Served> {
     let srp = config.mail().is_some_and(|mail| mail.srp);
-    let on = |name: String, destination: Destination, binding: &TcpBinding| Served {
+    let on = |name: String, destination, binding: &TcpBinding, transmit: Transmit| Served {
         name,
         protocol: Protocol::Telnet,
         binding: binding.clone(),
         stanza: listener::Telnet {
             destination,
             srp,
-            unproved_may_transmit: transmit_at(config, &binding.addr).allows(&binding.addr),
+            unproved_may_transmit: transmit.allows(&binding.addr),
         }
         .stanza(),
     };
     let own = config.services.iter().filter_map(|services| services.telnet.as_ref());
-    let own = own
-        .flat_map(|telnet| telnet.tcp.iter())
-        .map(|binding| on("telnet".to_owned(), Destination::Node, binding));
+    let own = own.flat_map(|telnet| {
+        telnet
+            .tcp
+            .iter()
+            .map(|binding| on("telnet".to_owned(), Destination::Node, binding, telnet.transmit))
+    });
     let services = destinations.listening().map(|Listening { service, binding }| {
-        on(published(service), service.destination(), binding)
+        on(published(service), service.destination(), binding, Transmit::Local)
     });
     own.chain(services).collect()
-}
-
-fn transmit_at(config: &Config, listener: &SocketAddr) -> Transmit {
-    config.services.as_ref().map_or_else(Transmit::default, |s| s.transmit_at(listener))
 }
 
 fn published<T>(service: &Service<T>) -> String {

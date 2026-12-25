@@ -18,7 +18,7 @@ use crate::types::netrom;
 use crate::types::{port, station};
 
 // Re-export parent module types used in ServicesConfig.
-use super::{ChatConfig, FingerConfig, HttpConfig, SshConfig, TelnetConfig, Transmit};
+use super::{ChatConfig, FingerConfig, HttpConfig, SshConfig, TelnetConfig};
 
 /// A resolved TCP binding, optionally with TLS.
 ///
@@ -417,21 +417,12 @@ impl ServicesConfig {
         .chain(self.gateway.iter().map(|s| &s.address))
         .flatten()
     }
-
-    pub fn transmit_at(&self, listener: &SocketAddr) -> Transmit {
-        let telnet = self.telnet.as_ref().filter(|t| t.tcp.iter().any(|b| b.addr == *listener));
-        let ssh = self.ssh.as_ref().filter(|s| s.tcp.iter().any(|b| b.addr == *listener));
-        match (telnet, ssh) {
-            (Some(telnet), _) => telnet.transmit,
-            (None, Some(ssh)) => ssh.transmit,
-            (None, None) => Transmit::default(),
-        }
-    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::config::Transmit;
 
     fn one_binding(binding: TcpBinding) -> Bindings {
         Bindings::new(vec![binding]).unwrap()
@@ -580,32 +571,6 @@ mod tests {
         );
         assert_eq!(Program::parse(""), Err(EmptyProgram));
         assert_eq!(EmptyProgram.to_string(), "a program path must not be empty");
-    }
-
-    #[test]
-    fn a_listener_is_found_by_the_address_a_caller_reached_it_on() {
-        let bind = |addr: &str| TcpBinding { addr: addr.parse().unwrap(), tls: None };
-        let at = |addr: &str| -> SocketAddr { addr.parse().unwrap() };
-        let services = ServicesConfig {
-            telnet: Some(TelnetConfig {
-                tcp: Bindings::new(vec![bind("127.0.0.1:8010"), bind("192.0.2.1:8010")]).unwrap(),
-                transmit: Transmit::Anyone,
-            }),
-            ssh: Some(SshConfig {
-                tcp: one_binding(bind("127.0.0.1:8022")),
-                host_key: None,
-                transmit: Transmit::Proved,
-            }),
-            ..ServicesConfig::default()
-        };
-        assert_eq!(services.transmit_at(&at("127.0.0.1:8010")), Transmit::Anyone);
-        assert_eq!(services.transmit_at(&at("192.0.2.1:8010")), Transmit::Anyone);
-        assert_eq!(services.transmit_at(&at("127.0.0.1:8022")), Transmit::Proved);
-        assert_eq!(
-            services.transmit_at(&at("127.0.0.1:9999")),
-            Transmit::Local,
-            "an address no listener was configured at is nothing this station serves"
-        );
     }
 
     #[test]
