@@ -188,7 +188,65 @@ mod tests {
 
     use super::*;
     use urf::types::circuit::Received;
-    use urf_term::{Charset, LineEnding, Mode};
+    use urf_term::{Charset, EchoPolicy, LineEnding, Mode};
+
+    struct Parent(Discipline);
+
+    impl urf_term::remote::Control for Parent {
+        async fn apply(&mut self, change: Change, written: u64) -> Result<u64, urf_term::Error> {
+            let applied = self.0.apply(change, Written(written)).await;
+            applied.map(|read| read.0).map_err(|_| urf_term::Error::Disconnected)
+        }
+
+        async fn drain(&mut self, written: u64) -> Result<(), urf_term::Error> {
+            let drained = self.0.drain(Written(written)).await;
+            drained.map_err(|_| urf_term::Error::Disconnected)
+        }
+
+        async fn echo(&mut self) -> Result<Option<EchoPolicy>, urf_term::Error> {
+            let terminal = self.0.terminal().await;
+            terminal.map(|terminal| terminal.echo).map_err(|_| urf_term::Error::Disconnected)
+        }
+    }
+
+    #[tokio::test]
+    async fn each_line_is_echoed_once_whether_it_was_read_raw_and_put_back_or_not() {
+        let (near, mut far) = urf::circuit::pair(16);
+        let (ours, theirs) = tokio::net::UnixStream::pair().unwrap();
+        let config = urf_term::Config {
+            echo: Some(EchoPolicy::Character),
+            line_ending: LineEnding::CrLf,
+            mode: Mode::Cooked,
+            charset: Charset::Ascii,
+        };
+        let bridged = start(near, ours, Terminal { config, hold: Duration::ZERO, size: None });
+        let (input, output) = tokio::io::split(theirs);
+        let parent = Parent(bridged.discipline.clone());
+        let mut tty = urf_term::remote::spawn(input, output, parent, Mode::Cooked);
+
+        tty.writer().apply(Change::Mode(Mode::Raw)).await.unwrap();
+        far.send(Bytes::from_static(b"hello\r")).await.unwrap();
+        let mut typed = [0; 6];
+        assert_eq!(tty.read_raw_bytes(&mut typed).await, Ok(6));
+        tty.unread(&typed);
+        assert_eq!(tty.read_line().await, Ok(Bytes::from_static(b"hello")));
+        tty.flush().await.unwrap();
+        far.send(Bytes::from_static(b"bye\r")).await.unwrap();
+        assert_eq!(tty.read_line().await, Ok(Bytes::from_static(b"bye")));
+        tty.send("73\n").await.unwrap();
+
+        let expected = "hello\r\nbye\r\n73\r\n";
+        let mut heard = Vec::new();
+        while heard.len() < expected.len() {
+            let received = tokio::time::timeout(Duration::from_secs(5), far.recv()).await;
+            match received.expect("the output within five seconds") {
+                Ok(Received::Data(data)) => heard.extend_from_slice(&data),
+                Ok(Received::Terminal(_)) => {}
+                other => panic!("{other:?}"),
+            }
+        }
+        assert_eq!(String::from_utf8(heard).unwrap(), expected);
+    }
 
     #[tokio::test]
     async fn a_session_is_told_something_with_its_own_line_ending() {

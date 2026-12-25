@@ -212,11 +212,16 @@ mod tests {
     struct Parent {
         asked: Arc<Mutex<Vec<String>>>,
         delivered: Arc<AtomicU64>,
+        echo: Arc<Mutex<Option<EchoPolicy>>>,
     }
 
     impl Parent {
         fn has_delivered(&self, bytes: u64) {
             self.delivered.store(bytes, Ordering::Relaxed);
+        }
+
+        fn echoes(&self, echo: EchoPolicy) {
+            *self.echo.lock().unwrap() = Some(echo);
         }
 
         fn asked(&self) -> Vec<String> {
@@ -227,12 +232,19 @@ mod tests {
     impl Control for Parent {
         async fn apply(&mut self, change: Change, written: u64) -> Result<u64, Error> {
             self.asked.lock().unwrap().push(format!("{change:?} after {written}"));
+            if let Change::Echo(echo) = change {
+                *self.echo.lock().unwrap() = echo;
+            }
             Ok(self.delivered.load(Ordering::Relaxed))
         }
 
         async fn drain(&mut self, written: u64) -> Result<(), Error> {
             self.asked.lock().unwrap().push(format!("drain {written}"));
             Ok(())
+        }
+
+        async fn echo(&mut self) -> Result<Option<EchoPolicy>, Error> {
+            Ok(*self.echo.lock().unwrap())
         }
     }
 
@@ -254,6 +266,14 @@ mod tests {
         let read = tokio::time::timeout(Duration::from_secs(5), tty.read_raw_bytes(&mut buf));
         let n = read.await.expect("bytes within five seconds").unwrap();
         buf[..n].to_vec()
+    }
+
+    async fn heard(mut caller: DuplexStream, tty: Tty) -> String {
+        drop(tty);
+        let mut heard = String::new();
+        let read = tokio::time::timeout(Duration::from_secs(5), caller.read_to_string(&mut heard));
+        read.await.expect("the output ends within five seconds").unwrap();
+        heard
     }
 
     #[tokio::test]
@@ -387,5 +407,134 @@ mod tests {
         parent.has_delivered(6);
         assert_eq!(raw(&mut tty).await, b"\n\0\r\n\x08\n");
         assert_eq!(parent.asked(), ["Mode(Raw) after 0"]);
+    }
+
+    #[tokio::test]
+    async fn what_is_put_back_is_echoed_as_it_is_edited_when_the_parent_echoes_characters() {
+        let (mut caller, parent, mut tty) = session(Mode::Raw);
+        parent.echoes(EchoPolicy::Character);
+        caller.write_all(b"helx\x08lo\r\nbye\r").await.unwrap();
+        let typed = raw(&mut tty).await;
+        assert_eq!(typed, b"helx\x08lo\r\nbye\r");
+
+        parent.has_delivered(13);
+        tty.unread(&typed);
+        assert_eq!(line(&mut tty).await, "hello");
+        tty.send("Connect canceled\n").await.unwrap();
+        assert_eq!(line(&mut tty).await, "bye");
+        assert_eq!(heard(caller, tty).await, "helx\x08 \x08lo\nConnect canceled\nbye\n");
+    }
+
+    #[tokio::test]
+    async fn what_is_put_back_is_echoed_a_line_at_a_time_when_the_parent_echoes_lines() {
+        let (mut caller, parent, mut tty) = session(Mode::Raw);
+        parent.echoes(EchoPolicy::Line);
+        caller.write_all(b"helx\x08lo\r").await.unwrap();
+        let typed = raw(&mut tty).await;
+
+        parent.has_delivered(8);
+        tty.unread(&typed);
+        assert_eq!(line(&mut tty).await, "hello");
+        assert_eq!(heard(caller, tty).await, "hello\n");
+    }
+
+    #[tokio::test]
+    async fn what_is_put_back_is_not_echoed_when_the_parent_does_not_echo() {
+        let (mut caller, parent, mut tty) = session(Mode::Raw);
+        caller.write_all(b"hello\r").await.unwrap();
+        let typed = raw(&mut tty).await;
+
+        parent.has_delivered(6);
+        tty.unread(&typed);
+        assert_eq!(line(&mut tty).await, "hello");
+        assert_eq!(heard(caller, tty).await, "");
+    }
+
+    #[tokio::test]
+    async fn what_is_put_back_is_not_echoed_once_the_session_has_turned_echo_off() {
+        let (mut caller, parent, mut tty) = session(Mode::Raw);
+        parent.echoes(EchoPolicy::Character);
+        caller.write_all(b"secret\r").await.unwrap();
+        let typed = raw(&mut tty).await;
+
+        parent.has_delivered(7);
+        tty.writer().set_echo(None).await.unwrap();
+        tty.unread(&typed);
+        assert_eq!(line(&mut tty).await, "secret");
+        assert_eq!(heard(caller, tty).await, "");
+    }
+
+    #[tokio::test]
+    async fn a_line_the_parent_edited_is_not_echoed_after_it_is_read_raw_and_put_back() {
+        let (mut caller, parent, mut tty) = session(Mode::Cooked);
+        parent.echoes(EchoPolicy::Character);
+        caller.write_all(b"one\ntwo\n").await.unwrap();
+        assert_eq!(line(&mut tty).await, "one");
+
+        parent.has_delivered(8);
+        assert_eq!(raw(&mut tty).await, b"two\r");
+        caller.write_all(b"x\r").await.unwrap();
+        assert_eq!(raw(&mut tty).await, b"x\r");
+
+        parent.has_delivered(10);
+        tty.unread(b"two\rx\r");
+        assert_eq!(line(&mut tty).await, "two");
+        assert_eq!(line(&mut tty).await, "x");
+        assert_eq!(heard(caller, tty).await, "x\n");
+    }
+
+    #[tokio::test]
+    async fn only_the_part_of_a_line_that_was_read_raw_is_echoed() {
+        let (mut caller, parent, mut tty) = session(Mode::Raw);
+        parent.echoes(EchoPolicy::Character);
+        caller.write_all(b"hel").await.unwrap();
+        let typed = raw(&mut tty).await;
+
+        parent.has_delivered(3);
+        tty.unread(&typed);
+        caller.write_all(b"lo\n").await.unwrap();
+        assert_eq!(line(&mut tty).await, "hello");
+        assert_eq!(heard(caller, tty).await, "hel");
+    }
+
+    #[tokio::test]
+    async fn what_was_echoed_is_not_echoed_again_when_it_is_put_back_again() {
+        let (mut caller, parent, mut tty) = session(Mode::Raw);
+        parent.echoes(EchoPolicy::Character);
+        caller.write_all(b"hel").await.unwrap();
+        let typed = raw(&mut tty).await;
+
+        parent.has_delivered(3);
+        tty.unread(&typed);
+        let mut echoed = [0; 3];
+        tokio::select! {
+            read = caller.read_exact(&mut echoed) => read.unwrap(),
+            line = tty.read_line() => panic!("{line:?}"),
+        };
+        assert_eq!(&echoed, b"hel");
+
+        let typed = raw(&mut tty).await;
+        assert_eq!(typed, b"hel");
+        tty.unread(&typed);
+        caller.write_all(b"lo\n").await.unwrap();
+        assert_eq!(line(&mut tty).await, "hello");
+        assert_eq!(heard(caller, tty).await, "");
+    }
+
+    #[tokio::test]
+    async fn the_echo_counts_as_output_written_before_the_next_change() {
+        let (mut caller, parent, mut tty) = session(Mode::Raw);
+        parent.echoes(EchoPolicy::Character);
+        caller.write_all(b"hello\r").await.unwrap();
+        let typed = raw(&mut tty).await;
+
+        parent.has_delivered(6);
+        tty.unread(&typed);
+        assert_eq!(line(&mut tty).await, "hello");
+        tty.writer().apply(Change::Mode(Mode::Raw)).await.unwrap();
+        assert_eq!(
+            parent.asked(),
+            ["Mode(Raw) after 0", "Mode(Cooked) after 0", "Mode(Raw) after 6"]
+        );
     }
 }
