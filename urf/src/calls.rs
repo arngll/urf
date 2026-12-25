@@ -176,15 +176,11 @@ mod tests {
         );
     }
 
-    fn failed(error: Error) -> String {
-        format!("userd: {error}")
-    }
-
     fn station(router: fn() -> Router) -> Service<StationClient<Channel>, String> {
         let stream = serving::over_a_pair("station", router);
         let calls = Calls::over(stream, WITHIN).unwrap();
         let client = StationClient::new(calls.channel());
-        Service::new(calls, client, failed)
+        Service::new(calls, client, |error| format!("userd: {error}"))
     }
 
     #[tokio::test]
