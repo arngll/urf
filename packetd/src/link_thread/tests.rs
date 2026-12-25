@@ -1028,9 +1028,7 @@ fn a_link_that_ends_leaves_the_link_table_before_anyone_is_told() {
     assert!(lt.switch.lookup_link(&key).is_none());
 
     let (frames, _frames) = crossbeam_channel::unbounded();
-    let again = switch::LinkEntry::fed_by(frames);
-    let placed = lt.switch.get_or_insert_link(key, again);
-    assert!(matches!(placed, switch::InsertOutcome::Inserted));
+    lt.switch.insert_link(key, switch::LinkEntry::fed_by(frames));
     let switch = lt.switch.clone();
     drop(lt);
     assert!(switch.lookup_link(&key).is_some(), "the new link's entry is its own");

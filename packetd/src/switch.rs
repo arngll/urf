@@ -40,6 +40,10 @@ use crate::served::Abandoning;
 use crate::session;
 use crate::sync::{AtomicBool, AtomicU64, Mutex, RwLock};
 
+mod table;
+
+use table::{Entry, Table};
+
 /// Whether this frame is asking to open a link.
 ///
 /// SABM and SABME are what bring a link into being, and an XID command
@@ -269,7 +273,6 @@ pub(crate) struct LinkEntry {
     clear: Sender<()>,
     polled: Sender<()>,
     modulus: Modulus,
-    awaits_call: bool,
     last_repeated: Option<station::Id>,
 }
 
@@ -350,7 +353,6 @@ impl LinkEntry {
             clear,
             polled,
             modulus: Modulus::Mod8,
-            awaits_call: false,
             last_repeated: None,
         };
         let inbox = Inbox {
@@ -478,6 +480,13 @@ struct Holding {
     serial: u64,
     abandoning: Option<Abandoning>,
     refusal: Route,
+    link: Option<LinkEntry>,
+}
+
+struct Unplaced {
+    entry: LinkEntry,
+    inbox: Inbox,
+    params: LinkParams,
 }
 
 enum Claim {
@@ -512,20 +521,35 @@ struct Held {
 impl Held {
     fn accept(mut self, settings: Settings<Setting>) -> Option<crate::session::Session> {
         let (heard, origin) = self.call.take()?;
-        self.switch.unhold(&self.key, self.serial)?;
+        let Unplaced { entry, inbox, params } =
+            self.switch.unplaced(&self.key, &origin.route(), heard.mode);
+        let frames = entry.tx.clone();
+        let outcome = self.switch.place_answered(self.key, self.serial, entry)?;
         let (attachment, session) = crate::session::attach();
-        if let Some(negotiated) = self.switch.called(&self.key) {
-            negotiated.attach(Served::Called(attachment, Box::new(heard.frame), settings));
-            return Some(session);
+        match outcome {
+            InsertOutcome::Existing(negotiated) => {
+                negotiated.attach(Served::Called(attachment, Box::new(heard.frame), settings));
+            }
+            InsertOutcome::Inserted => {
+                let _ = frames.try_send(heard.frame);
+                self.switch.request_new_link(Born {
+                    key: self.key,
+                    inbox: Box::new(inbox),
+                    link_params: Box::new(params.answering(&settings)),
+                    origin,
+                    served: Served::Session(attachment),
+                });
+            }
+            refused @ (InsertOutcome::Held
+            | InsertOutcome::AtCapacity
+            | InsertOutcome::Stopping) => {
+                self.switch.log_if_at_capacity(&refused, &self.key);
+                self.switch.refuse_along(heard, &self.refusal);
+                self.switch.shared.report_if_down();
+                return None;
+            }
         }
-        let served = Served::Session(attachment);
-        let refused = self.switch.open_inbound(heard, origin, served, &settings);
-        let opened = refused.is_none().then_some(session);
-        if let Some(heard) = refused {
-            self.switch.refuse_along(heard, &self.refusal);
-        }
-        self.switch.shared.report_if_down();
-        opened
+        Some(session)
     }
 }
 
@@ -534,11 +558,11 @@ impl Drop for Held {
         let Some((heard, _)) = self.call.take() else {
             return;
         };
-        if self.switch.unhold(&self.key, self.serial).is_none() {
+        let Some(holding) = self.switch.unhold(&self.key, self.serial) else {
             return;
-        }
+        };
         self.switch.refuse_along(heard, &self.refusal);
-        if let Some(negotiated) = self.switch.called(&self.key) {
+        if let Some(negotiated) = holding.link {
             negotiated.uncalled();
         }
         self.switch.shared.report_if_down();
@@ -546,30 +570,22 @@ impl Drop for Held {
 }
 
 impl Handle {
-    fn awaits_call(&self, key: &LinkKey) -> bool {
+    fn calls_ring(&self, key: &LinkKey) -> bool {
         let table = self.shared.links.read().unwrap_or_else(std::sync::PoisonError::into_inner);
-        table.get(key).is_some_and(|entry| entry.awaits_call)
-    }
-
-    fn called(&self, key: &LinkKey) -> Option<LinkEntry> {
-        let mut table =
-            self.shared.links.write().unwrap_or_else(std::sync::PoisonError::into_inner);
-        let entry = table.get_mut(key)?;
-        std::mem::take(&mut entry.awaits_call).then(|| entry.clone())
+        matches!(table.get(key), Some(Entry::AwaitsCall(_) | Entry::Held(_)))
     }
 
     fn unhold(&self, key: &LinkKey, serial: u64) -> Option<Holding> {
-        let mut held = self.shared.held.write().unwrap_or_else(std::sync::PoisonError::into_inner);
-        if held.get(key)?.serial != serial {
-            return None;
-        }
-        held.remove(key)
+        let mut table =
+            self.shared.links.write().unwrap_or_else(std::sync::PoisonError::into_inner);
+        table.answered(key, serial)
     }
 
     fn abandoned(&self, key: &LinkKey) {
-        let mut held = self.shared.held.write().unwrap_or_else(std::sync::PoisonError::into_inner);
-        let holding = held.remove(key);
-        drop(held);
+        let mut table =
+            self.shared.links.write().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let holding = table.abandoned(key);
+        drop(table);
         if let Some(abandoning) = holding.and_then(|holding| holding.abandoning) {
             abandoning.abandon(crate::session::Closed::Normal);
         }
@@ -578,9 +594,9 @@ impl Handle {
 
     pub(crate) fn take_no_more_links(&self) {
         self.shared.takes_no_more.store(true, Ordering::Release);
-        drop(self.shared.links.write().unwrap_or_else(std::sync::PoisonError::into_inner));
-        let mut held = self.shared.held.write().unwrap_or_else(std::sync::PoisonError::into_inner);
-        for abandoning in held.values_mut().filter_map(|holding| holding.abandoning.take()) {
+        let mut table =
+            self.shared.links.write().unwrap_or_else(std::sync::PoisonError::into_inner);
+        for abandoning in table.all_held_mut().filter_map(|holding| holding.abandoning.take()) {
             abandoning.abandon(crate::session::Closed::DaemonShutdown);
         }
     }
@@ -593,14 +609,15 @@ impl Handle {
         let (report, down) = crossbeam_channel::bounded(1);
         self.shared.waiting().push(report);
         let table = self.shared.links.read().unwrap_or_else(std::sync::PoisonError::into_inner);
-        table.values().for_each(LinkEntry::quiesce);
+        table.links().for_each(|(_, link)| link.quiesce());
         drop(table);
         self.shared.report_if_down();
         down
     }
 
     pub(crate) fn links_up(&self) -> usize {
-        self.shared.links.read().unwrap_or_else(std::sync::PoisonError::into_inner).len()
+        let table = self.shared.links.read().unwrap_or_else(std::sync::PoisonError::into_inner);
+        table.links().count()
     }
 }
 
@@ -807,9 +824,10 @@ impl std::fmt::Debug for Command {
 }
 
 /// Result of [`Handle::get_or_insert_link`].
-pub(crate) enum InsertOutcome {
+enum InsertOutcome {
     /// Key already existed — cloned sender returned.
     Existing(LinkEntry),
+    Held,
     /// Inserted a new entry.
     Inserted,
     /// Link table is at `max_links` capacity — entry not inserted.
@@ -835,7 +853,7 @@ pub(crate) struct Handle {
 /// write-rare (only on connect/disconnect).
 #[derive(Clone)]
 struct Shared {
-    links: Arc<RwLock<BTreeMap<LinkKey, LinkEntry>>>,
+    links: Arc<RwLock<Table>>,
     /// Port Mac objects.  Frozen at startup -- no `RwLock` needed.
     ports: Arc<BTreeMap<port::Num, Arc<port::Mac>>>,
     /// Maximum number of concurrent link entries.
@@ -856,7 +874,6 @@ struct Shared {
     /// The stations this node knows as neighbors, which a link from
     /// is admitted for the network layer rather than greeted.
     neighbors: Arc<RwLock<Neighbors>>,
-    held: Arc<RwLock<BTreeMap<LinkKey, Holding>>>,
     holds: Arc<AtomicU64>,
     discarded: Arc<Discarded>,
     ports_started: Arc<AtomicBool>,
@@ -873,7 +890,7 @@ impl Handle {
     ) -> Self {
         Self {
             shared: Arc::new(Shared {
-                links: Arc::new(RwLock::new(BTreeMap::new())),
+                links: Arc::new(RwLock::new(Table::default())),
                 ports,
                 max_links,
                 listeners: Listeners::new(),
@@ -882,7 +899,6 @@ impl Handle {
                 monitor: crate::monitor::Subscribers::default(),
                 acks: Arc::new(crate::acks::Awaited::default()),
                 neighbors: Arc::new(RwLock::new(Neighbors::default())),
-                held: Arc::new(RwLock::new(BTreeMap::new())),
                 holds: Arc::new(AtomicU64::new(0)),
                 discarded: Arc::new(Discarded::default()),
                 rose_users: None,
@@ -979,18 +995,18 @@ impl Handle {
     /// before returning -- callers never hold the lock while sending.
     pub(crate) fn lookup_link(&self, key: &LinkKey) -> Option<Sender<urf::ax25::codec::Addressed>> {
         let table = self.shared.links.read().unwrap_or_else(std::sync::PoisonError::into_inner);
-        table.get(key).map(|entry| entry.tx.clone())
+        table.link(key).map(|entry| entry.tx.clone())
     }
 
     fn modulus_of(&self, key: &LinkKey) -> Option<Modulus> {
         let table = self.shared.links.read().unwrap_or_else(std::sync::PoisonError::into_inner);
-        table.get(key).map(|entry| entry.modulus)
+        table.link(key).map(|entry| entry.modulus)
     }
 
     pub(crate) fn numbered(&self, key: &LinkKey, modulus: Modulus) {
         let mut table =
             self.shared.links.write().unwrap_or_else(std::sync::PoisonError::into_inner);
-        if let Some(entry) = table.get_mut(key) {
+        if let Some(entry) = table.link_mut(key) {
             entry.modulus = modulus;
         }
     }
@@ -999,16 +1015,31 @@ impl Handle {
     ///
     /// Holds a single write lock across lookup, capacity check, and insert
     /// — no TOCTOU between count and insertion.
-    pub(crate) fn get_or_insert_link(&self, key: LinkKey, entry: LinkEntry) -> InsertOutcome {
+    fn get_or_insert_link(&self, key: LinkKey, entry: Entry) -> InsertOutcome {
         let mut table =
             self.shared.links.write().unwrap_or_else(std::sync::PoisonError::into_inner);
-        if table.contains_key(&key) {
-            return InsertOutcome::Existing(table[&key].clone());
+        self.insert_if_vacant(&mut table, key, entry)
+    }
+
+    fn place_answered(&self, key: LinkKey, serial: u64, entry: LinkEntry) -> Option<InsertOutcome> {
+        let mut table =
+            self.shared.links.write().unwrap_or_else(std::sync::PoisonError::into_inner);
+        table.answered(&key, serial)?;
+        Some(self.insert_if_vacant(&mut table, key, Entry::Link(entry)))
+    }
+
+    fn insert_if_vacant(&self, table: &mut Table, key: LinkKey, entry: Entry) -> InsertOutcome {
+        match table.get(&key) {
+            Some(Entry::Link(link) | Entry::AwaitsCall(link)) => {
+                return InsertOutcome::Existing(link.clone());
+            }
+            Some(Entry::Held(_)) => return InsertOutcome::Held,
+            None => {}
         }
         if self.takes_no_more() {
             return InsertOutcome::Stopping;
         }
-        if table.len() >= self.shared.max_links {
+        if table.links().count() >= self.shared.max_links {
             return InsertOutcome::AtCapacity;
         }
         table.insert(key, entry);
@@ -1020,7 +1051,7 @@ impl Handle {
     /// link (ukza-aqi.23).
     pub(crate) fn polled(&self, key: &LinkKey) {
         let table = self.shared.links.read().unwrap_or_else(std::sync::PoisonError::into_inner);
-        for (other, entry) in table.iter() {
+        for (other, entry) in table.links() {
             if other != key && other.port == key.port {
                 entry.polled();
             }
@@ -1029,7 +1060,7 @@ impl Handle {
 
     pub(crate) fn channel_clear(&self, port: port::Num) {
         let table = self.shared.links.read().unwrap_or_else(std::sync::PoisonError::into_inner);
-        for (_, entry) in table.iter().filter(|(key, _)| key.port == port) {
+        for (_, entry) in table.links().filter(|(key, _)| key.port == port) {
             entry.channel_clear();
         }
     }
@@ -1191,7 +1222,7 @@ impl Handle {
 
     fn mode_of(&self, key: &LinkKey) -> Option<Mode> {
         let table = self.shared.links.read().unwrap_or_else(std::sync::PoisonError::into_inner);
-        let linked = table.get(key);
+        let linked = table.link(key);
         linked.map_or_else(|| self.mode_to(key.port, key.remote, None), |entry| entry.mode)
     }
 
@@ -1444,14 +1475,14 @@ impl Handle {
         hop: station::Id,
     ) -> Option<Sender<urf::ax25::codec::Addressed>> {
         let table = self.shared.links.read().unwrap_or_else(std::sync::PoisonError::into_inner);
-        let entry = table.get(key).filter(|entry| entry.last_repeated == Some(hop))?;
+        let entry = table.link(key).filter(|entry| entry.last_repeated == Some(hop))?;
         Some(entry.tx.clone())
     }
 
     fn held_through(&self, key: &LinkKey, hop: station::Id) -> Option<Route> {
-        let held = self.shared.held.read().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let table = self.shared.links.read().unwrap_or_else(std::sync::PoisonError::into_inner);
         let holding =
-            held.get(key).filter(|holding| holding.refusal.last_repeated() == Some(hop))?;
+            table.held(key).filter(|holding| holding.refusal.last_repeated() == Some(hop))?;
         Some(holding.refusal.clone())
     }
 
@@ -1466,6 +1497,8 @@ impl Handle {
         match claim {
             Claim::Link(link) => self.dispatch_to_link(heard, Some(link)),
             Claim::Held(refusal) => self.answer_while_held(heard, &refusal),
+            Claim::Digipeater { .. } | Claim::UserAccess(_)
+                if is_connection_request(&heard.frame) && self.is_held(&heard.key) => {}
             Claim::Digipeater { at, modulus } => self.hold_for_digipeater(heard, at, modulus),
             Claim::UserAccess(_)
                 if matches!(heard.frame.unnumbered(), Some(UnnumberedKind::Ui)) => {}
@@ -1474,9 +1507,6 @@ impl Handle {
     }
 
     fn hold_for_digipeater(&self, heard: Heard, at: usize, modulus: Modulus) {
-        if self.is_held(&heard.key) {
-            return;
-        }
         let hops = heard.frame.digipeaters();
         let Some((&digipeater, after)) = hops[at..].split_first() else {
             return;
@@ -1865,12 +1895,10 @@ impl Handle {
 
     fn dispatch_to_existing(&self, heard: Heard, tx: &Sender<urf::ax25::codec::Addressed>) {
         if let Some(modulus) = calls_at(&heard.frame)
-            && self.awaits_call(&heard.key)
+            && self.calls_ring(&heard.key)
             && !self.refuses_v22(&heard)
         {
-            if !self.is_held(&heard.key) {
-                self.hold(heard, modulus);
-            }
+            self.hold(heard, modulus);
             return;
         }
         if let Err(e) = tx.try_send(heard.frame) {
@@ -1908,7 +1936,8 @@ impl Handle {
     }
 
     fn is_held(&self, key: &LinkKey) -> bool {
-        self.shared.held.read().unwrap_or_else(std::sync::PoisonError::into_inner).contains_key(key)
+        let table = self.shared.links.read().unwrap_or_else(std::sync::PoisonError::into_inner);
+        table.held(key).is_some()
     }
 
     fn hold(&self, heard: Heard, modulus: Modulus) {
@@ -1922,6 +1951,19 @@ impl Handle {
         let Ringing { modulus, origin, via, through, refusal } = ringing;
         let key = heard.key;
         let mode = self.mode_to(key.port, via.first().copied().unwrap_or(key.remote), heard.mode);
+        let mut table =
+            self.shared.links.write().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let link = match table.get(&key) {
+            Some(Entry::Held(_)) => return,
+            Some(Entry::Link(link)) => {
+                let link = link.tx.clone();
+                drop(table);
+                self.dispatch_to_existing(heard, &link);
+                return;
+            }
+            Some(Entry::AwaitsCall(link)) => Some(link.clone()),
+            None => None,
+        };
         let serial = self.shared.holds.fetch_add(1, Ordering::Relaxed);
         let call = Some((Heard { mode, ..heard }, origin));
         let refusal_back = refusal.clone();
@@ -1931,14 +1973,14 @@ impl Handle {
                 reply.send(call.accept(settings));
             }
         });
-        let mut table = self.shared.held.write().unwrap_or_else(std::sync::PoisonError::into_inner);
         let abandoning = if self.takes_no_more() {
             abandoning.abandon(crate::session::Closed::DaemonShutdown);
             None
         } else {
             Some(abandoning)
         };
-        table.insert(key, Holding { serial, abandoning, refusal: refusal_back });
+        let holding = Holding { serial, abandoning, refusal: refusal_back, link };
+        table.insert(key, Entry::Held(holding));
         drop(table);
         let offered = self.shared.listeners.offer(crate::listener::Incoming::Held {
             key,
@@ -2019,30 +2061,24 @@ impl Handle {
         settings: &[Setting],
     ) -> Option<Heard> {
         let key = heard.key;
-        let mac = &self.shared.ports[&key.port];
-        let mode = mac.mode_to(Some(origin.route().next().unwrap_or(key.remote)), heard.mode);
-        let (entry, inbox) = LinkEntry::new();
+        let Unplaced { entry, inbox, params } = self.unplaced(&key, &origin.route(), heard.mode);
         let link_tx = entry.tx.clone();
         let awaits_call = origin.admitted_by_a_text_service() && calls_at(&heard.frame).is_none();
-        let last_repeated = origin.route().last_repeated();
-        let entry = LinkEntry { mode, awaits_call, last_repeated, ..entry };
+        let entry = if awaits_call { Entry::AwaitsCall(entry) } else { Entry::Link(entry) };
 
         match self.get_or_insert_link(key, entry) {
             InsertOutcome::Existing(existing) => {
                 if let Err(e) = existing.tx.try_send(heard.frame) {
-                    warn!(port = %mac.name(), error = %e, "link channel full or disconnected");
+                    let port = self.shared.ports[&key.port].name();
+                    warn!(%port, error = %e, "link channel full or disconnected");
                 }
                 return None;
             }
-            InsertOutcome::AtCapacity => {
-                warn!(
-                    port = %mac.name(), remote = %key.remote, local = %key.local,
-                    max = self.shared.max_links,
-                    "link count at limit — rejecting new connection"
-                );
+            InsertOutcome::Held => return None,
+            refused @ (InsertOutcome::AtCapacity | InsertOutcome::Stopping) => {
+                self.log_if_at_capacity(&refused, &key);
                 return Some(heard);
             }
-            InsertOutcome::Stopping => return Some(heard),
             InsertOutcome::Inserted => {}
         }
 
@@ -2050,11 +2086,33 @@ impl Handle {
         self.request_new_link(Born {
             key,
             inbox: Box::new(inbox),
-            link_params: Box::new(Self::link_params_for(mac, &key, mode).answering(settings)),
+            link_params: Box::new(params.answering(settings)),
             origin,
             served,
         });
         None
+    }
+
+    fn log_if_at_capacity(&self, outcome: &InsertOutcome, key: &LinkKey) {
+        if matches!(outcome, InsertOutcome::AtCapacity) {
+            warn!(
+                port = %self.shared.ports[&key.port].name(),
+                remote = %key.remote, local = %key.local,
+                max = self.shared.max_links,
+                "link count at limit — rejecting new connection"
+            );
+        }
+    }
+
+    fn unplaced(&self, key: &LinkKey, route: &Route, given: Option<Mode>) -> Unplaced {
+        let mac = &self.shared.ports[&key.port];
+        let mode = mac.mode_to(Some(route.next().unwrap_or(key.remote)), given);
+        let (entry, inbox) = LinkEntry::new();
+        Unplaced {
+            entry: LinkEntry { mode, last_repeated: route.last_repeated(), ..entry },
+            inbox,
+            params: Self::link_params_for(mac, key, mode),
+        }
     }
 
     /// The negotiated parameters a link with `key` starts from.
@@ -2165,9 +2223,6 @@ impl Handle {
         given: Option<Mode>,
         settings: &[Setting],
     ) -> Result<session::Session, CallRefused> {
-        if self.is_held(&key) {
-            return Err(CallRefused::AlreadyLinked);
-        }
         let asked = |params: LinkParams| params.dialing(settings);
         self.place_on(key, Route::through(via), given, asked, Served::Session, IfLinked::Ride)
     }
@@ -2179,9 +2234,6 @@ impl Handle {
         given: Option<Mode>,
         settings: &[Setting],
     ) -> Result<session::Session, CallRefused> {
-        if self.is_held(&key) {
-            return Err(CallRefused::AlreadyLinked);
-        }
         let asked = |params: LinkParams| params.dialing(settings);
         self.place_on(key, route, given, asked, Served::Session, IfLinked::Refuse)
     }
@@ -2194,9 +2246,6 @@ impl Handle {
         settings: &[Setting],
         pid: urf::ax25::wire::ClientPid,
     ) -> Result<session::Session, CallRefused> {
-        if self.is_held(&key) {
-            return Err(CallRefused::AlreadyLinked);
-        }
         let asked = |params: LinkParams| LinkParams { paclen: None, ..params.dialing(settings) };
         let serve = move |attachment| Served::Circuit(pid, attachment, paclen(settings));
         self.place_on(key, Route::through(via), given, asked, serve, IfLinked::Ride)
@@ -2221,23 +2270,21 @@ impl Handle {
         if self.takes_no_more() {
             return Err(CallRefused::Stopping);
         }
-        let mac = &self.shared.ports[&key.port];
-        let mode = mac.mode_to(Some(route.next().unwrap_or(key.remote)), given);
-        let (entry, inbox) = LinkEntry::new();
-        let entry = LinkEntry { mode, last_repeated: route.last_repeated(), ..entry };
+        let Unplaced { entry, inbox, params } = self.unplaced(&key, &route, given);
         let (attachment, session) = session::attach();
-        match self.get_or_insert_link(key, entry) {
+        match self.get_or_insert_link(key, Entry::Link(entry)) {
             InsertOutcome::Inserted => {}
             InsertOutcome::Existing(existing) => {
                 return if_linked.join(&existing, serve(attachment)).and(Ok(session));
             }
+            InsertOutcome::Held => return Err(CallRefused::AlreadyLinked),
             InsertOutcome::AtCapacity => return Err(CallRefused::AtCapacity),
             InsertOutcome::Stopping => return Err(CallRefused::Stopping),
         }
         self.request_new_link(Born {
             key,
             inbox: Box::new(inbox),
-            link_params: Box::new(tune(Self::link_params_for(mac, &key, mode))),
+            link_params: Box::new(tune(params)),
             origin: Origin::Outbound { route },
             served: serve(attachment),
         });
@@ -2359,7 +2406,7 @@ impl Shared {
     /// Tell the link at `key` to come down; nothing if it is gone.
     fn disconnect_link(&self, key: &LinkKey) {
         let table = self.links.read().unwrap_or_else(std::sync::PoisonError::into_inner);
-        if let Some(entry) = table.get(key) {
+        if let Some(entry) = table.link(key) {
             entry.disconnect();
         }
     }
@@ -2367,7 +2414,7 @@ impl Shared {
     /// Remove a link entry from the routing table.
     fn remove_link(&self, key: &LinkKey) {
         let mut table = self.links.write().unwrap_or_else(std::sync::PoisonError::into_inner);
-        table.remove(key);
+        table.remove_link(key);
         drop(table);
         self.report_if_down();
     }
@@ -2378,7 +2425,6 @@ impl Shared {
 
     fn is_down(&self) -> bool {
         self.links.read().unwrap_or_else(std::sync::PoisonError::into_inner).is_empty()
-            && self.held.read().unwrap_or_else(std::sync::PoisonError::into_inner).is_empty()
     }
 
     fn report_if_down(&self) {
@@ -2398,8 +2444,7 @@ impl Shared {
     /// number of entries cleared.
     fn clear_links(&self) -> usize {
         let mut table = self.links.write().unwrap_or_else(std::sync::PoisonError::into_inner);
-        let count = table.len();
-        table.clear();
+        let count = table.clear_links();
         drop(table);
         self.report_if_down();
         count

@@ -78,6 +78,7 @@ packetd/
 │   ├── modem_adapter.rs   # Async gRPC bridge to the modem
 │   ├── switch.rs          # switch::Handle (links, identities, listeners),
 │   │                      #   run_management (link lifecycle)
+│   ├── switch/table.rs    # The table of links and held calls
 │   ├── port.rs            # port::Mac, the port's typed face
 │   ├── port_thread.rs     # Thin per-port I/O thread
 │   ├── link_thread.rs     # Per-link OS thread (state machine,
@@ -5530,9 +5531,29 @@ port (see `config`), not by name strings.  Names are for logs and
 #### switch::Handle
 
 **`switch::Handle`** (Clone, shared by all threads):
-- `links: Arc<RwLock<BTreeMap<LinkKey, LinkEntry>>>` — read-heavy,
-  write-rare.  `lookup_link` clones the sender and releases the lock
-  before the caller sends.
+- `links: Arc<RwLock<Table>>` — read-heavy, write-rare.
+  `lookup_link` clones the sender and releases the lock before the
+  caller sends.  The table has at most one `Entry` for a `LinkKey`,
+  and the entry is one of three things.  `Link` is a link, whichever
+  end placed it.  `AwaitsCall` is a link that has answered a peer's XID
+  for a text service, and whose peer has yet to call.  `Held` is a call
+  that rings while its listener decides, and has with it the link on
+  which the call was made if there was one, which is an `AwaitsCall`
+  link that the caller's SABM(E) then came to.
+
+  A link is placed, whether for a session, the router or ROSE, only
+  where there is no entry, or by joining the `Link` or `AwaitsCall` that
+  is there.  Where a call is held, placing one fails with
+  `CallRefused::AlreadyLinked`.  The far end is already setting up the
+  one link that the two stations may have, and whether it comes up is
+  for the listener to say, so the router and ROSE ask again later, as
+  they do after any link they could not place.  Accepting a held call
+  puts its link in its place without letting go of the lock, so nothing
+  can be placed between the two.  Refusing it, or the caller's DISC,
+  leaves the link that was with it, if any, and otherwise nothing.  A
+  link that ends while a call is held on it leaves the call ringing, and
+  the call gets a new link if it is accepted.  Held calls do not count
+  toward the limit on links.
   `LinkKey` is the link's port and its `remote` and `local`
   addresses, and `local` is the address the caller dialled: the
   port's callsign, the NET/ROM node's, the ROSE node's, one of the
@@ -5582,10 +5603,10 @@ port (see `config`), not by name strings.  Names are for logs and
   addresses on the port that answers to it, or `None`.
 - `dial(key, via, mode, settings)` — builds the outbound link, on
   the port its key names, or says why not:
-  `CallRefused::AlreadyLinked` or `AtCapacity`.  `local` need not be
-  an address of the port: a call placed for an operator is from the
-  operator's own callsign, as LinBPQ places a node user's downlink,
-  and the link held for it is what the answers reach.
+  `CallRefused::AlreadyLinked`, `AtCapacity` or `Stopping`.  `local`
+  need not be an address of the port: a call placed for an operator is
+  from the operator's own callsign, as LinBPQ places a node user's
+  downlink, and the link held for it is what the answers reach.
 
 All transmit goes through the switch — `handle.transmit_on_port(id,
 bytes)` is the single interception point for metrics, MHEARD,
@@ -6784,7 +6805,10 @@ hands data back when the link has all it can hold.  When the router
 lets go of a link that has no text session, the link comes down.
 
 One link per pair of stations on a port, shared: a call to a station a
-link on that port already reaches does not build another.  A call under
+link on that port already reaches does not build another.  While a call
+from the station rings here, a call to it is refused with
+`CallRefused::AlreadyLinked`, and so is a link that the router or ROSE
+would place to it.  A call under
 a PID an endpoint lists joins the link there is
 (`switch::Handle::dial_under`, `Served::Circuit`), and the link thread
 refuses it with `Closed::AlreadyLinked` only when the link already has

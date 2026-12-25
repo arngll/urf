@@ -70,20 +70,20 @@ impl Handle {
     pub(crate) fn insert_link(&self, key: LinkKey, entry: LinkEntry) {
         let mut table =
             self.shared.links.write().unwrap_or_else(std::sync::PoisonError::into_inner);
-        table.insert(key, entry);
+        table.insert(key, Entry::Link(entry));
     }
 
     /// Remove a link entry from the routing table.
     pub(crate) fn remove_link(&self, key: &LinkKey) {
         let mut table =
             self.shared.links.write().unwrap_or_else(std::sync::PoisonError::into_inner);
-        table.remove(key);
+        table.remove_link(key);
     }
 
     /// Number of active links in the routing table.
     pub(crate) fn link_count(&self) -> usize {
         let table = self.shared.links.read().unwrap_or_else(std::sync::PoisonError::into_inner);
-        table.len()
+        table.links().count()
     }
 
     /// Returns `true` if the link table is empty.
@@ -467,7 +467,7 @@ fn link_down_removes_the_entry() {
     // Pre-insert a link entry so there is something to remove.
     let (link_tx, _link_rx) = crossbeam_channel::unbounded();
     handle.insert_link(key, LinkEntry::fed_by(link_tx));
-    assert!(links.read().unwrap().contains_key(&key));
+    assert!(links.read().unwrap().link(&key).is_some());
 
     // Run management in a background thread.
     let mgmt_handle = handle.clone();
@@ -483,7 +483,7 @@ fn link_down_removes_the_entry() {
 
     // The link entry should have been removed.
     let table = links.read().unwrap();
-    assert!(!table.contains_key(&key), "link entry should be removed after LinkDown");
+    assert!(table.link(&key).is_none(), "link entry should be removed after LinkDown");
     assert!(table.is_empty());
 }
 

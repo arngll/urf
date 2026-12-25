@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use urf::station;
 
-use super::{Handle, InsertOutcome, LinkEntry, LinkKey};
+use super::{Entry, Handle, InsertOutcome, LinkEntry, LinkKey};
 use crate::port;
 
 fn call(s: &str) -> station::Id {
@@ -23,9 +23,9 @@ fn link(remote: &str, local: &str) -> LinkKey {
     LinkKey { port: port::num(1), remote: call(remote), local: call(local) }
 }
 
-fn entry() -> LinkEntry {
+fn entry() -> Entry {
     let (tx, _) = crossbeam_channel::unbounded();
-    LinkEntry::fed_by(tx)
+    Entry::Link(LinkEntry::fed_by(tx))
 }
 
 /// What two threads placing `keys` at once are told, in the order
