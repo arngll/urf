@@ -443,8 +443,6 @@ fn ringing(caller: &str, called: &str) -> (Circuit, Box<Rung>) {
         remote: Address::Station(id(caller)),
         local: Address::Station(id(called)),
         user: None,
-        authenticated: false,
-        local_echo: false,
         protocol: Protocol::Ax25,
         port: None,
     };

@@ -340,8 +340,6 @@ impl Line {
             remote: Address::Station(self.me),
             local: Address::Station(dst),
             user: Some(self.me),
-            authenticated: false,
-            local_echo: false,
             protocol,
             port: None,
         };

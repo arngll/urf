@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::packet::Gone;
+use crate::port;
 use crate::rose::codec::packet::InterruptData;
 use crate::station::testing::id;
 

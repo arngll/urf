@@ -391,7 +391,7 @@ async fn until(holds: impl Fn() -> bool) {
 }
 
 fn w1aw_5(info: &session::Info) {
-    let session::Info { remote, local, user, authenticated, local_echo, protocol, port } = info;
+    let session::Info { remote, local, user, protocol, port } = info;
     assert_eq!(
         (remote, local, user, protocol, port),
         (
@@ -402,7 +402,6 @@ fn w1aw_5(info: &session::Info) {
             &Some(vhf())
         )
     );
-    assert_eq!((authenticated, local_echo), (&false, &false));
 }
 
 #[tokio::test]

@@ -212,7 +212,7 @@ impl urf::session::Router for Router {
             caller: Caller {
                 id,
                 protocol,
-                authenticated: info.authenticated,
+                authenticated: false,
                 may_transmit: true,
                 remote: Some(info.remote.clone()),
                 port: info.port.clone(),

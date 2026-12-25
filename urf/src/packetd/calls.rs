@@ -11,7 +11,7 @@ use crate::packet::{self, Calls, Closed};
 use crate::session;
 use crate::station;
 use crate::transport::{Address, Called, Endpoint, Protocol};
-use crate::{ax25, netrom, port, rose};
+use crate::{ax25, netrom, rose};
 
 pub(super) trait Carries: Calls {
     fn calling(caller: &Self::Caller) -> session::Info;
@@ -24,18 +24,6 @@ pub(super) trait Carries: Calls {
     fn ended(why: Self::Ended) -> Close;
     fn lost(why: Self::Lost) -> Loss;
     fn reset(why: Self::Reset) -> String;
-}
-
-struct Ends {
-    remote: Address,
-    local: Address,
-    user: Option<station::Id>,
-    port: Option<port::Name>,
-}
-
-fn info(protocol: Protocol, ends: Ends) -> session::Info {
-    let Ends { remote, local, user, port } = ends;
-    session::Info { remote, local, user, authenticated: false, local_echo: false, protocol, port }
 }
 
 fn link_failure(why: impl Display) -> Close {
@@ -68,33 +56,33 @@ fn local(why: Local) -> Close {
 }
 
 fn over_ax25(remote: station::Id, local: station::Id, link: &Link) -> session::Info {
-    let ends = Ends {
+    session::Info {
         remote: Address::Station(remote),
         local: Address::Station(local),
         user: None,
+        protocol: Protocol::Ax25,
         port: Some(link.port.clone()),
-    };
-    info(Protocol::Ax25, ends)
+    }
 }
 
 fn over_netrom(remote: &netrom::wire::Address, local: station::Id) -> session::Info {
-    let ends = Ends {
+    session::Info {
         remote: Address::Station(remote.node),
         local: Address::Station(local),
         user: Some(remote.user),
+        protocol: Protocol::Netrom,
         port: None,
-    };
-    info(Protocol::Netrom, ends)
+    }
 }
 
 fn over_rose(remote: &rose::wire::Party, local: &rose::wire::Party) -> session::Info {
-    let ends = Ends {
+    session::Info {
         remote: Address::X121(remote.address),
         local: local.ax25.map_or(Address::X121(local.address), Address::Station),
         user: remote.ax25,
+        protocol: Protocol::Rose,
         port: None,
-    };
-    info(Protocol::Rose, ends)
+    }
 }
 
 impl Carries for Ax25 {

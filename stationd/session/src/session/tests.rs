@@ -138,8 +138,6 @@ fn handing_at(
             remote: Address::Station(w1aw().id),
             local: Address::Station(station::Id::parse("KZ2X-7").unwrap()),
             user: None,
-            authenticated: false,
-            local_echo: false,
             protocol: Protocol::Ax25,
             port: None,
         },

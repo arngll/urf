@@ -32,8 +32,6 @@ pub struct Info {
     /// chat call, …).  The router selects the service by this.
     pub local: Address,
     pub user: Option<station::Id>,
-    pub authenticated: bool,
-    pub local_echo: bool,
     pub protocol: Protocol,
     /// The port the session arrived on, by name (`None` for circuits).
     pub port: Option<port::Name>,
