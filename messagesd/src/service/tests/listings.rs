@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: ISC
 
 use messagesd_client::message::{Category, Scope, Sequence, SequenceMark};
-use urf::types::message::testing::{self, NOW as STATION_NOW};
+use urf::mail::message::testing::{self, NOW as STATION_NOW};
 
 use super::*;
 
@@ -36,7 +36,7 @@ impl Reader {
         subject: &str,
     ) -> message::Id {
         let new = message::New {
-            dst: urf::types::message::testing::station(to, at),
+            dst: urf::mail::message::testing::station(to, at),
             ..new_message(kind, from, to, subject, STATION_NOW)
         };
         self.messages.create_message(new, "body").unwrap()

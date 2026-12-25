@@ -5,7 +5,7 @@ use std::time::Duration;
 use bytes::Bytes;
 
 use super::*;
-use crate::types::circuit::{Close, Reason};
+use crate::circuit::{Close, Reason};
 use urf_term::{Change, Charset, Error, LineEnding, Read};
 
 const HOLD: Duration = Duration::from_millis(20);
@@ -49,7 +49,7 @@ async fn a_switch_of_mode_sends_what_is_held_ahead_of_it() {
     attachment.writer.write_str("go ahead\n").await.unwrap();
     attachment.writer.apply(Change::Mode(Mode::Raw)).await.unwrap();
     assert_eq!(hear(&mut far).await, Received::Data(Bytes::from_static(b"go ahead\r")));
-    let binary = crate::types::circuit::Terminal::Binary(true);
+    let binary = crate::circuit::Terminal::Binary(true);
     assert_eq!(hear(&mut far).await, Received::Terminal(binary));
     assert_eq!(began.elapsed(), Duration::ZERO);
 }

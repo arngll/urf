@@ -1277,14 +1277,14 @@ services {
     assert_eq!(
         remotes[0].abtp,
         Some(config::AbtpPartner {
-            password: crate::types::abtp::Password::new("s3cret").unwrap(),
+            password: crate::mail::abtp::Password::new("s3cret").unwrap(),
             id: Some(station::Id::parse("VK2DOT-3").unwrap()),
         })
     );
     assert_eq!(
         remotes[1].abtp,
         Some(config::AbtpPartner {
-            password: crate::types::abtp::Password::new("other").unwrap(),
+            password: crate::mail::abtp::Password::new("other").unwrap(),
             id: None,
         })
     );
@@ -1899,7 +1899,7 @@ fn the_relay_block_is_parsed_on_its_own_and_both_settings_are_off_unless_set() {
 #[test]
 fn wp_broadcast_to_names_where_the_white_pages_broadcast_goes() {
     use crate::config::{WpAddress, WpConfig};
-    use crate::types::message::At;
+    use crate::mail::message::At;
 
     let config = parse(
         "services { bbs { wp_enabled #true; wp_broadcast_to \"WP@W1AW\"; wp_broadcast_to \"WP\" } }",
@@ -1943,9 +1943,9 @@ fn a_hierarchical_address_the_routing_tables_cannot_read_is_refused() {
             .mail()
             .unwrap()
             .hierarchical_address,
-        crate::types::ha::Address::of_route(
+        crate::mail::ha::Address::of_route(
             "W1AW.CT.USA.NA",
-            crate::types::ha::Continents::TwoLetter
+            crate::mail::ha::Continents::TwoLetter
         )
     );
     assert!(parse("services { bbs { hierarchical_address \"\" } }").is_ok());
@@ -1959,15 +1959,15 @@ fn a_hierarchical_address_the_routing_tables_cannot_read_is_refused() {
     .unwrap();
     assert_eq!(
         remote.mail().unwrap().forward_remotes[0].hierarchical_address,
-        crate::types::ha::Address::of_route(
+        crate::mail::ha::Address::of_route(
             "VK2DOT.NSW.AUS.OC",
-            crate::types::ha::Continents::FourLetter
+            crate::mail::ha::Continents::FourLetter
         )
     );
-    assert_eq!(remote.mail().unwrap().continents, crate::types::ha::Continents::FourLetter);
+    assert_eq!(remote.mail().unwrap().continents, crate::mail::ha::Continents::FourLetter);
     assert_eq!(
         parse("services { bbs { } }").unwrap().mail().unwrap().continents,
-        crate::types::ha::Continents::TwoLetter
+        crate::mail::ha::Continents::TwoLetter
     );
     assert_eq!(
         value_error(
@@ -1995,7 +1995,7 @@ fn an_at_call_is_a_bbs_by_name_or_the_start_of_one() {
     let at = |text: &str| text.parse::<config::AtCall>();
     assert_eq!(
         at("w1aw"),
-        Ok(config::AtCall::Named(crate::types::message::At::new("W1AW").unwrap()))
+        Ok(config::AtCall::Named(crate::mail::message::At::new("W1AW").unwrap()))
     );
     assert_eq!(at("vk2*"), Ok(config::AtCall::Prefix("VK2".into())));
     assert_eq!(at("vk2*").unwrap().to_string(), "VK2*");

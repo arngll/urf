@@ -784,9 +784,9 @@
     "round_trip": "urf-telnet codec::tests::properties::data_with_a_nul_after_each_cr_and_its_iacs_doubled_decodes_to_itself",
     "never_panics": "urf-telnet codec::tests::properties::any_bytes_decode_the_same_however_they_are_split"
   },
-  "urf/src/circuit.rs::Delimited<E>": {
-    "round_trip": "urf circuit::channel_adapter_tests::properties::delimited_frames_come_back_whatever_the_chunks",
-    "never_panics": "urf circuit::channel_adapter_tests::properties::any_bytes_are_frames_or_are_passed_over"
+  "urf/src/circuit/transport.rs::Delimited<E>": {
+    "round_trip": "urf circuit::transport::channel_adapter_tests::properties::delimited_frames_come_back_whatever_the_chunks",
+    "never_panics": "urf circuit::transport::channel_adapter_tests::properties::any_bytes_are_frames_or_are_passed_over"
   },
   "urf/src/config/listener.rs::Ssh": {
     "round_trip": "urf config::render::tests::an_ssh_listeners_stanza_is_read_back_as_the_settings_it_was_written_from",
@@ -829,17 +829,17 @@
     "decode_only": "the monitor shows the frames packetd decoded and writes none",
     "never_panics": "urf monitor::text::tests::properties::any_frame_observed_is_shown"
   },
-  "urf/src/types/abtp.rs::Password": {
-    "round_trip": "urf types::abtp::tests::password_serde_agrees_with_construction",
-    "never_panics": "urf types::abtp::tests::password_serde_agrees_with_construction"
+  "urf/src/mail/abtp.rs::Password": {
+    "round_trip": "urf mail::abtp::tests::password_serde_agrees_with_construction",
+    "never_panics": "urf mail::abtp::tests::password_serde_agrees_with_construction"
   },
-  "urf/src/types/aprs.rs::Path": {
-    "round_trip": "urf types::aprs::tests::properties::a_tnc2_line_round_trips",
-    "never_panics": "urf types::aprs::tests::properties::any_text_is_a_tnc2_line_or_is_refused"
+  "urf/src/aprs.rs::Path": {
+    "round_trip": "urf aprs::tests::properties::a_tnc2_line_round_trips",
+    "never_panics": "urf aprs::tests::properties::any_text_is_a_tnc2_line_or_is_refused"
   },
-  "urf/src/types/aprs.rs::Tnc2": {
-    "round_trip": "urf types::aprs::tests::properties::a_tnc2_line_round_trips",
-    "never_panics": "urf types::aprs::tests::properties::any_octets_are_a_tnc2_line_or_are_refused"
+  "urf/src/aprs.rs::Tnc2": {
+    "round_trip": "urf aprs::tests::properties::a_tnc2_line_round_trips",
+    "never_panics": "urf aprs::tests::properties::any_octets_are_a_tnc2_line_or_are_refused"
   },
   "urf/src/arngll.rs::Address": {
     "round_trip": "urf arngll::tests::proptests::every_string_of_the_alphabet_up_to_twelve_is_an_address",
@@ -865,20 +865,20 @@
     "round_trip": "urf interface::tests::a_name_of_the_kernels_characters_reads_back_as_written",
     "never_panics": "urf interface::tests::any_text_is_refused_or_is_a_name_written_as_it"
   },
-  "urf/src/types/message.rs::Destination": {
+  "urf/src/mail/message.rs::Destination": {
     "decode_only": "parse reads a destination as it is typed; a destination is written as its columns, not as one text",
-    "never_panics": "urf types::message::properties::any_text_is_a_destination_or_is_refused"
+    "never_panics": "urf mail::message::properties::any_text_is_a_destination_or_is_refused"
   },
-  "urf/src/types/message.rs::Header": {
+  "urf/src/mail/message.rs::Header": {
     "not_a_codec": "read says whether a message has been read; it reads no bytes"
   },
-  "urf/src/types/message.rs::Status": {
-    "round_trip": "urf types::message::properties::a_type_and_a_status_serialize_back",
-    "never_panics": "urf types::message::properties::any_json_is_a_type_and_a_status_or_is_refused"
+  "urf/src/mail/message.rs::Status": {
+    "round_trip": "urf mail::message::properties::a_type_and_a_status_serialize_back",
+    "never_panics": "urf mail::message::properties::any_json_is_a_type_and_a_status_or_is_refused"
   },
-  "urf/src/types/message.rs::Type": {
-    "round_trip": "urf types::message::properties::a_type_and_a_status_serialize_back",
-    "never_panics": "urf types::message::properties::any_json_is_a_type_and_a_status_or_is_refused"
+  "urf/src/mail/message.rs::Type": {
+    "round_trip": "urf mail::message::properties::a_type_and_a_status_serialize_back",
+    "never_panics": "urf mail::message::properties::any_json_is_a_type_and_a_status_or_is_refused"
   },
   "urf/src/netrom/alias.rs::Alias": {
     "round_trip": "urf netrom::alias::tests::properties::an_alias_parses_back",

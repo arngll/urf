@@ -18,8 +18,8 @@ use winnow::ascii::Caseless;
 use winnow::error::ContextError;
 use winnow::prelude::*;
 
+use crate::mail::email;
 use crate::station;
-use crate::types::email;
 
 mod area;
 

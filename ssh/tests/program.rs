@@ -13,9 +13,9 @@ use russh::keys::ssh_key::private::Ed25519Keypair;
 use russh::keys::{PrivateKey, PrivateKeyWithHashAlg, PublicKeyOrCertificate};
 use urf::config::listener::{Serves, Ssh};
 use urf::config::services::{Destination, Name};
+use urf::mail::message::{New, Type};
 use urf::station::testing::who;
 use urf::stationd::lookup::Service;
-use urf::types::message::{New, Type};
 use userd_client::auth::Flags;
 
 const WITHIN: Duration = Duration::from_secs(20);
@@ -217,7 +217,7 @@ async fn the_sftp_subsystem_lists_and_reads_a_file() {
     let new = New {
         msg_type: Type::Bulletin,
         from: "W1AW".into(),
-        dst: urf::types::message::testing::station("WX", ""),
+        dst: urf::mail::message::testing::station("WX", ""),
         subject: "x".into(),
         created: jiff::Timestamp::UNIX_EPOCH,
         ..Default::default()

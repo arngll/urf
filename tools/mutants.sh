@@ -5,7 +5,7 @@
 # given with `-p CRATE` (repeatable), each on its own.
 # tools/mutants-scope.json gives, by crate, the files that the crate's
 # mutants are taken from, as workspace-relative globs
-# (`{"urf": ["urf/src/types/**"]}`); a crate that is not in it is
+# (`{"urf": ["urf/src/store/**"]}`); a crate that is not in it is
 # mutated whole.
 # Property tests draw a fixed seed, so that caught means caught and not
 # a lucky draw.

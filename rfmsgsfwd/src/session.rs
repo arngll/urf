@@ -19,11 +19,11 @@ use messagesd_client::forward::Gone;
 use messagesd_client::forward::Handle as ForwardHandle;
 use messagesd_client::forward::session::call;
 use urf::circuit::Circuit;
+use urf::circuit::Received;
 use urf::config::ForwardRemoteConfig;
 use urf::config::Forwarding;
 use urf::station;
 use urf::transport::Endpoint;
-use urf::types::circuit::Received;
 use urf_forward::fbb::take_line;
 
 use super::dial;
@@ -215,8 +215,7 @@ mod tests {
     use tokio::sync::mpsc;
 
     use urf::circuit::pair;
-    use urf::types::circuit::Loss;
-    use urf::types::circuit::Reset;
+    use urf::circuit::{Loss, Reset};
 
     #[tokio::test(start_paused = true)]
     async fn an_outgoing_session_hangs_up_on_a_partner_silent_for_fifteen_minutes() {
@@ -309,7 +308,7 @@ mod tests {
     }
 
     fn reset() -> Reset {
-        Reset { reason: urf::types::circuit::ResetReason::Remote, detail: "SABM".to_owned() }
+        Reset { reason: urf::circuit::ResetReason::Remote, detail: "SABM".to_owned() }
     }
 
     fn loss() -> Loss {
@@ -319,7 +318,7 @@ mod tests {
     #[tokio::test]
     async fn a_script_finishes_on_a_connected_line_split_across_frames() {
         let heard = vec![
-            Ok(Received::Terminal(urf::types::circuit::Terminal::Binary(false))),
+            Ok(Received::Terminal(urf::circuit::Terminal::Binary(false))),
             Ok(Received::Data(bytes::Bytes::from_static(b"*** CONNECTED"))),
             Ok(Received::Data(bytes::Bytes::from_static(b" to W1AW\r"))),
         ];

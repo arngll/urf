@@ -3,6 +3,7 @@
 use std::fmt::Display;
 
 use super::NotConnected;
+use crate::circuit::{Close, Loss, Reason, Received, Reset, ResetReason};
 use crate::packet::calls::{Ax25, Cause, Netrom, Rose};
 use crate::packet::link::Link;
 use crate::packet::wire::{Local, Malformed, Settings};
@@ -10,7 +11,6 @@ use crate::packet::{self, Calls, Closed};
 use crate::session;
 use crate::station;
 use crate::transport::{Address, Endpoint, Protocol};
-use crate::types::circuit::{Close, Loss, Reason, Received, Reset, ResetReason};
 use crate::{ax25, netrom, port, rose};
 
 pub(super) trait Carries: Calls {

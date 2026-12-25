@@ -5,8 +5,8 @@ use message::Selection;
 use message::Type::{Bulletin, Personal};
 use message::sequence::Name;
 use messagesd_client::message::{Requester, Scope, SequenceMark};
+use urf::mail::message::testing::{NOW, area, name, new_message, selected};
 use urf::station::testing::who;
-use urf::types::message::testing::{NOW, area, name, new_message, selected};
 
 fn send_from(store: &Handle, msg_type: message::Type, from: &str, to: &str) -> Vec<String> {
     let id = store.create_message(new_message(msg_type, from, to, "Test", NOW), "text").unwrap();

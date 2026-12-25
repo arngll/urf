@@ -262,5 +262,5 @@ On the answering station the caller must be a BBS user who has a
 password, set with `PASSWORD` in the BBS or by the sysop in the mail
 admin.  A `forward_remote` block must also name the caller, which is
 what `Handle::is_partner` checks, and a caller that no block names is
-disconnected before the handshake.  `urf::types::abtp::Password` and
-`urf::types::abtp::Key` never print their contents.
+disconnected before the handshake.  `urf::mail::abtp::Password` and
+`urf::mail::abtp::Key` never print their contents.

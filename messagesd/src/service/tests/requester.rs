@@ -7,9 +7,9 @@ use messagesd_client::message::{
     SequenceMark, UnkillResult,
 };
 use urf::mail::Delivery;
+use urf::mail::message::Type;
+use urf::mail::message::testing::{NOW as STATION_NOW, area};
 use urf::station::testing::id;
-use urf::types::message::Type;
-use urf::types::message::testing::{NOW as STATION_NOW, area};
 
 use super::*;
 use crate::Station;
@@ -66,7 +66,7 @@ impl One {
                 size: 3,
             }],
             body_length: 4,
-            ..urf::types::message::testing::header(1, kind, "W1AW", "KZ2X", "Lunch", NOW)
+            ..urf::mail::message::testing::header(1, kind, "W1AW", "KZ2X", "Lunch", NOW)
         }
     }
 

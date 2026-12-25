@@ -6,7 +6,7 @@
 //! definitions, and packets with TCPIP, TCPXX, NOGATE or RFONLY in the path.
 
 use crate::config::AprsConfig;
-use urf::types::aprs::{Hop, Path, Tnc2};
+use urf::aprs::{Hop, Path, Tnc2};
 
 const TELEMETRY_DEFINITIONS: [&[u8]; 4] = [b":PARM.", b":UNIT.", b":EQNS.", b":BITS."];
 

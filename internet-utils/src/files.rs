@@ -4,9 +4,9 @@ use std::path::Path;
 
 use messagesd_client::message::{self, LIST_LIMIT, Requester};
 use urf::mail;
+use urf::mail::message::{self as types, Area, Header, Id, Name, Recipient, Type};
 use urf::station;
 use urf::store::StoreError;
-use urf::types::message::{self as types, Area, Header, Id, Name, Recipient, Type};
 
 /// Why a message file is not served at a path.
 #[derive(Debug, thiserror::Error)]
@@ -207,7 +207,7 @@ pub fn contents(
 
 #[cfg(any(test, feature = "test-util"))]
 pub mod testing {
-    use urf::types::message::{New, Type};
+    use urf::mail::message::{New, Type};
 
     use super::*;
 
@@ -215,7 +215,7 @@ pub mod testing {
         let new = New {
             msg_type,
             from: "W1AW".into(),
-            dst: urf::types::message::testing::station(to, ""),
+            dst: urf::mail::message::testing::station(to, ""),
             subject: "x".into(),
             created: jiff::Timestamp::UNIX_EPOCH,
             ..Default::default()
@@ -233,8 +233,8 @@ pub mod testing {
 
 #[cfg(test)]
 mod tests {
-    use urf::types::message::Type;
-    use urf::types::message::testing::{area, name};
+    use urf::mail::message::Type;
+    use urf::mail::message::testing::{area, name};
 
     use super::*;
 

@@ -7,6 +7,7 @@ use packet_api::v1::bind_request;
 use tokio::sync::{broadcast, mpsc};
 
 use super::*;
+use crate::circuit::{Close, Received};
 use crate::packet::double::example::{
     ax25_caller, ax25_established, handed_ax25, handed_netrom, handed_rose, netrom_caller,
     netrom_established, node_identity, rose_caller, rose_established,
@@ -20,7 +21,6 @@ use crate::rose::Address;
 use crate::session::Ringing;
 use crate::station::wire::{Identity as StationIdentity, Routes};
 use crate::transport::{Address as Called, Endpoint, Port, Protocol as Over};
-use crate::types::circuit::{Close, Received};
 
 fn id(call: &str) -> station::Id {
     station::Id::parse(call).unwrap()

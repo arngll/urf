@@ -17,7 +17,7 @@ use crate::definitions::Diagnostic;
 use crate::definitions::HelpEntry;
 use crate::definitions::Invocation;
 use crate::session::State;
-use urf::types::message;
+use urf::mail::message;
 
 /// Definitions and the command set their operations are bound to.
 pub(crate) struct DefinitionsParser<C: Commands> {

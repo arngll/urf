@@ -6,8 +6,8 @@ use bytes::Bytes;
 use chatd_client::conference::{Attributes, Conference as Which, Event, Kind, Member, Node, Topic};
 use chatd_client::convers::Channel;
 use chatd_client::test_util::Asked;
+use urf::convers::Name;
 use urf::station;
-use urf::types::convers::Name;
 
 use super::{Conference, ConversCommands, ConversMode, Entry, command};
 use crate::definitions::bind::Bound;

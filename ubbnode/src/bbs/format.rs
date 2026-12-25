@@ -7,8 +7,7 @@
 
 use messagesd_client::message::Sequence;
 use std::fmt::Write as _;
-use urf::types::message;
-use urf::types::user;
+use urf::mail::{message, user};
 
 use super::{Holding, KillResult, Read, SendResult};
 
@@ -109,7 +108,7 @@ pub(crate) fn format_profile(p: &user::Profile) -> String {
 }
 
 pub(crate) fn format_known(found: &[user::Known]) -> String {
-    use urf::types::user::Said;
+    use urf::mail::user::Said;
 
     let said = |field: &Option<Said<String>>| {
         field.as_ref().map_or_else(|| "-".to_owned(), |said| said.value.clone())
@@ -133,7 +132,7 @@ pub(crate) fn format_known(found: &[user::Known]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use urf::types::message::testing::{NOW, header, name};
+    use urf::mail::message::testing::{NOW, header, name};
 
     #[test]
     fn message_not_found() {
@@ -145,8 +144,8 @@ mod tests {
     fn a_message_says_whom_it_is_to_and_at_which_bbs_with_nothing_after() {
         let read = |at: &str| {
             let header = message::Header {
-                dst: urf::types::message::testing::station("KD8QQQ", at),
-                ..urf::types::message::testing::header(
+                dst: urf::mail::message::testing::station("KD8QQQ", at),
+                ..urf::mail::message::testing::header(
                     1,
                     message::Type::Personal,
                     "KD8XYZ",

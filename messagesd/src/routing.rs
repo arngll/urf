@@ -6,11 +6,10 @@
 
 use urf::config::AtCall;
 use urf::config::ForwardRemoteConfig;
+use urf::mail::ha::{Address, Continents};
+use urf::mail::message;
 use urf::station;
 use urf::store::StoreError;
-use urf::types::ha::Address;
-use urf::types::ha::Continents;
-use urf::types::message;
 use userd_client::profile;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -287,16 +286,16 @@ impl Routes {
 mod tests {
     use super::*;
     use jiff::Timestamp;
+    use urf::mail::message;
+    use urf::mail::user::Change;
     use urf::station;
     use urf::station::testing::who;
-    use urf::types::message;
-    use urf::types::user::Change;
 
     fn make_header(msg_type: message::Type, from: &str, to: &str, at: &str) -> message::Header {
         message::Header {
-            dst: urf::types::message::testing::station(to, at),
+            dst: urf::mail::message::testing::station(to, at),
             body_length: 10,
-            ..urf::types::message::testing::header(
+            ..urf::mail::message::testing::header(
                 1,
                 msg_type,
                 from,
@@ -383,7 +382,7 @@ mod tests {
 
     #[test]
     fn wp_lookup_fills_empty_at() {
-        use urf::types::wp;
+        use urf::mail::wp;
 
         let profiles = make_profile_store();
         let wp = profiles.white_pages();
@@ -411,7 +410,7 @@ mod tests {
 
     #[test]
     fn wp_lookup_not_used_when_at_present() {
-        use urf::types::wp;
+        use urf::mail::wp;
 
         let profiles = make_profile_store();
         let wp = profiles.white_pages();
@@ -451,7 +450,7 @@ mod tests {
 
     #[test]
     fn wp_lookup_with_ha_patterns() {
-        use urf::types::wp;
+        use urf::mail::wp;
 
         let profiles = make_profile_store();
         let wp = profiles.white_pages();
@@ -476,7 +475,7 @@ mod tests {
 
     #[test]
     fn wp_lookup_traffic_routes_like_personal() {
-        use urf::types::wp;
+        use urf::mail::wp;
 
         let profiles = make_profile_store();
         let wp = profiles.white_pages();
@@ -521,7 +520,7 @@ mod tests {
     }
 
     fn the_white_pages_say(profiles: &userd_client::profile::Handle, homebbs: &str) {
-        use urf::types::wp;
+        use urf::mail::wp;
 
         let info = wp::UpdateInfo { homebbs: message::At::new(homebbs), ..Default::default() };
         let later = Timestamp::from_second(1_800_000_000).unwrap();

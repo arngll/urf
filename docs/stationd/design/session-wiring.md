@@ -66,8 +66,8 @@ this side hung up.  If the other side ended the conversation, the reason
 is in the `Close { reason, detail }` of `Received::Closed`.
 `urf::packetd` makes it from the cause in the circuit's `Closed`
 ([packet-api.md](../../packetd/design/packet-api.md)).  `Received`,
-`Close` and their companions are in `urf::types::circuit`, below both
-the packet client and the in-process circuits.
+`Close` and their companions are in `urf::circuit`, with the in-process
+circuits.
 
 ### Where circuits come from
 

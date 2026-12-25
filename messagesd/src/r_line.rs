@@ -9,9 +9,9 @@ use winnow::error::ContextError;
 use winnow::prelude::*;
 use winnow::token::{one_of, take_till, take_while};
 
+use urf::mail::ha::Address;
+use urf::mail::message;
 use urf::station;
-use urf::types::ha::Address;
-use urf::types::message;
 
 const SOFTWARE: &str = concat!("ubb", env!("CARGO_PKG_VERSION"));
 
@@ -145,7 +145,7 @@ fn number<T: std::str::FromStr>(digits: &[u8]) -> Option<T> {
 mod tests {
     use super::*;
     use proptest::prelude::*;
-    use urf::types::ha::Continents;
+    use urf::mail::ha::Continents;
 
     fn at(text: &str) -> Timestamp {
         text.parse().unwrap()

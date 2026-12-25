@@ -8,8 +8,9 @@ use tokio::net::UnixStream;
 use tokio::process::Command;
 
 use super::pty::{self, Master, Window};
-use super::{Circuit, Gathering, Pumped, pump_resized};
-use crate::types::circuit::Size;
+use super::transport::pump_resized;
+use super::{Circuit, Gathering, Pumped};
+use crate::circuit::Size;
 
 pub struct Attachment {
     pub ours: Attached,

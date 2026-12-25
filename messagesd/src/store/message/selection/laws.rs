@@ -4,8 +4,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use jiff::Timestamp;
 use messagesd_client::message::{Requester, Scope, SequenceMark};
+use urf::mail::message;
 use urf::station;
-use urf::types::message;
 
 use crate::store::message::{Handle, permission};
 use crate::test_util::{Served, served};
@@ -14,14 +14,14 @@ use message::sequence::Name;
 use proptest::prelude::*;
 use proptest::test_runner::{Config, TestRunner};
 
-const NOW: Timestamp = urf::types::message::testing::NOW;
+const NOW: Timestamp = urf::mail::message::testing::NOW;
 
 const CALLS: &[&str] = &["N7LEM", "W1AW", "VK2DOT", "WX", "ALL"];
 const BBSS: &[&str] = &["GB7XYZ", "W1AW", "VK2DOT"];
 
 fn header() -> impl Strategy<Value = message::Header> {
     let station = (prop::sample::select(CALLS), prop::option::of(prop::sample::select(BBSS)))
-        .prop_map(|(to, at)| urf::types::message::testing::station(to, at.unwrap_or("")));
+        .prop_map(|(to, at)| urf::mail::message::testing::station(to, at.unwrap_or("")));
     let email = Just(message::Destination::Email("user@example.com".parse().unwrap()));
     let moment = (-90i64..90).prop_map(|days| {
         NOW + jiff::SignedDuration::from_hours(24 * days) - jiff::SignedDuration::from_mins(1)
@@ -47,7 +47,7 @@ fn header() -> impl Strategy<Value = message::Header> {
                 killed: flags.0,
                 held: flags.1,
                 delivered: flags.2,
-                ..urf::types::message::testing::header(0, msg_type, from, "", "", created)
+                ..urf::mail::message::testing::header(0, msg_type, from, "", "", created)
             }
         })
 }
@@ -142,7 +142,7 @@ fn numbered(calls: &'static [&'static str]) -> impl Strategy<Value = Vec<message
 fn listed() -> impl Strategy<Value = Vec<message::Entry>> {
     let one = (area(CALLS), number()).prop_map(|(area, number)| message::Entry {
         name: message::Name { area, number },
-        header: urf::types::message::testing::header(1, message::Type::Personal, "", "", "", NOW),
+        header: urf::mail::message::testing::header(1, message::Type::Personal, "", "", "", NOW),
     });
     prop::collection::vec(one, 0..6)
 }
@@ -553,7 +553,7 @@ const OPERATORS: &[&str] = &["N7LEM", "W1AW", "VK2DOT"];
 fn odd_header() -> impl Strategy<Value = message::New> {
     let station =
         (prop::sample::select(ODD_CALLS), prop::option::of(prop::sample::select(ODD_BBSS)))
-            .prop_map(|(to, at)| urf::types::message::testing::station(to, at.unwrap_or("")));
+            .prop_map(|(to, at)| urf::mail::message::testing::station(to, at.unwrap_or("")));
     let email = Just(message::Destination::Email("user@example.com".parse().unwrap()));
     let from = prop_oneof![
         prop::sample::select(ODD_CALLS).prop_map(message::Originator::from),

@@ -21,11 +21,11 @@ use messagesd_client::forward::{
 use tokio::sync::{mpsc, oneshot};
 use urf::config::{AutofwdConfig, WpConfig};
 use urf::mail::Delivery;
+use urf::mail::fwd_history::Outcome;
+use urf::mail::message;
 use urf::station;
 use urf::store::StoreError;
 use urf::time::Clock;
-use urf::types::fwd_history::Outcome;
-use urf::types::message;
 use urf_forward::fbb::sid::Offer;
 use userd_client::{profile, wp};
 

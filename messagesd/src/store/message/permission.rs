@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: ISC
 
 use messagesd_client::message::Requester;
+use urf::mail::message::{Area, Header, Type};
 use urf::store::error::StoreError;
-use urf::types::message::{Area, Header, Type};
 
 use super::Marking;
 
@@ -69,8 +69,8 @@ fn applies(in_state: bool, header: &Header) -> Result<(), StoreError> {
 
 #[cfg(test)]
 mod tests {
+    use urf::mail::message::testing::{NOW, header};
     use urf::station::testing::who;
-    use urf::types::message::testing::{NOW, header};
 
     use super::*;
 

@@ -4,10 +4,10 @@ use jiff::Timestamp;
 use tonic::Status;
 use tonic::transport::Channel;
 use urf::calls::Calls;
+use urf::mail::message;
+use urf::mail::user::{Change, Known, Profile, Query, Said};
 use urf::station;
 use urf::store::StoreError;
-use urf::types::message;
-use urf::types::user::{Change, Known, Profile, Query, Said};
 use user_api::v1;
 use user_api::v1::profiles_client::ProfilesClient;
 

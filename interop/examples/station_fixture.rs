@@ -2,10 +2,10 @@
 
 use std::io::{BufRead, Read, Write};
 
+use urf::circuit::Received;
 use urf::packetd::handed::Call;
 use urf::stationd::lookup::Service;
 use urf::stationd::tty::Written;
-use urf::types::circuit::Received;
 use urf_term::{Charset, EchoPolicy, Mode};
 use userd_client::sessions::Sessions;
 

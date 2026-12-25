@@ -17,7 +17,7 @@ fn webmail_station(
 ) -> (messagesd::test_util::TestStation, Router, String) {
     let (ts, _cancel) = messagesd::test_util::spawn_station();
     let header = |msg_type, to: &str, subject: &str| {
-        let mut header = urf::types::message::testing::new_message(
+        let mut header = urf::mail::message::testing::new_message(
             msg_type,
             "N7LEM",
             to,

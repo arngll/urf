@@ -9,10 +9,10 @@ use tokio::sync::oneshot;
 use messagesd_client::forward::Command;
 use urf::config::{ForwardRemoteConfig, MailConfig};
 use urf::dial::Address;
+use urf::mail::fwd_history::Outcome;
 use urf::packetd::Protocol;
 use urf::stationd::lookup::Service;
 use urf::telemetry::TelemetryConfig;
-use urf::types::fwd_history::Outcome;
 use urf_forward::test_util::tx_entry;
 
 use super::program::{LONGEST, Rfmsgsfwd, Settings};
@@ -55,7 +55,7 @@ async fn messagesd(
                 let _ = reply.send(Ok(vec![tx_entry(1, "BID1", "VK2DOT", b"hello")]));
             }
             Command::SessionEnded { remote, destinations, outcome, reply } => {
-                assert_eq!(destinations, [urf::types::message::At::new("NOAM").unwrap()]);
+                assert_eq!(destinations, [urf::mail::message::At::new("NOAM").unwrap()]);
                 assert!(matches!(outcome, Outcome::Failed { .. }), "{outcome:?}");
                 failed.send(remote).unwrap();
                 let _ = reply.send(Ok(()));

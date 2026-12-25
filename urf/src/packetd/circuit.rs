@@ -4,9 +4,8 @@ use tokio::sync::{mpsc, oneshot};
 use tokio_util::sync::CancellationToken;
 
 use super::calls::{self, Carries};
-use crate::circuit::{self, Circuit, Error, Reader, Sender};
+use crate::circuit::{self, Circuit, Close, Error, Reader, Received, Sender, Sent};
 use crate::packet;
-use crate::types::circuit::{Close, Received, Sent};
 
 const QUEUE: usize = 4;
 

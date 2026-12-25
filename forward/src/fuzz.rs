@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: ISC
 
-use urf::types::abtp::Key;
+use urf::mail::abtp::Key;
 
 use crate::abtp::frame::{self, Frame};
 use crate::abtp::session::{AbtpSession, Transfer};

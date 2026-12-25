@@ -6,7 +6,7 @@
 //! Uses maud compile-time templates with automatic escaping.
 
 use messagesd_client::message::MessageContent;
-use urf::types::message;
+use urf::mail::message;
 
 use maud::{Html, html};
 use urf::station;
@@ -420,8 +420,8 @@ pub(crate) fn page_error(node_id: &station::Id, msg: &str) -> Html {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use urf::mail::message::testing::{entry, header, name};
     use urf::station::testing::id;
-    use urf::types::message::testing::{entry, header, name};
 
     const ON: jiff::Timestamp = jiff::Timestamp::constant(1_705_276_800, 0);
 

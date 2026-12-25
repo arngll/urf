@@ -26,7 +26,7 @@ pub(crate) fn format_via(via: &[impl std::fmt::Display]) -> String {
     }
 }
 
-fn heard_at(entry: &urf::types::mheard::Entry, tz: &jiff::tz::TimeZone) -> String {
+fn heard_at(entry: &urf::store::mheard::Entry, tz: &jiff::tz::TimeZone) -> String {
     entry.last_heard.to_zoned_datetime(tz.clone()).strftime("%Y-%m-%d %H:%M:%S").to_string()
 }
 
@@ -509,8 +509,7 @@ mod tests {
 
     #[test]
     fn fwdstat_enabled_with_destinations() {
-        use urf::types::fwd_history::DestinationHistory;
-        use urf::types::fwd_history::PartnerStats;
+        use urf::mail::fwd_history::{DestinationHistory, PartnerStats};
         let data = command::FwdStatData {
             enabled: true,
             destinations: vec![DestinationHistory {
@@ -558,13 +557,13 @@ mod tests {
         assert_eq!(urf::duration::elapsed(jiff::SignedDuration::from_secs(-100)), "00:00:00");
     }
 
-    fn mheard_entry(call: &str, port: &str) -> urf::types::mheard::Entry {
-        urf::types::mheard::Entry {
+    fn mheard_entry(call: &str, port: &str) -> urf::store::mheard::Entry {
+        urf::store::mheard::Entry {
             id: id(call),
             port: Some(urf::port::Name::parse(port).unwrap()),
             last_heard: "2026-03-04T14:30:00Z".parse::<jiff::Timestamp>().unwrap(),
             count: 42,
-            mode: urf::types::mheard::Mode::Packet,
+            mode: urf::store::mheard::Mode::Packet,
             digis: vec![],
             frequency: None,
             locator: None,

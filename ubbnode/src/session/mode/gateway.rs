@@ -9,11 +9,7 @@
 //! remote station with a trailing CR.
 
 use urf::circuit;
-use urf::types::circuit::Close;
-use urf::types::circuit::Loss;
-use urf::types::circuit::Reason;
-use urf::types::circuit::Received;
-use urf::types::circuit::Reset;
+use urf::circuit::{Close, Loss, Reason, Received, Reset};
 
 use crate::calls::Placed;
 use crate::session::State;
@@ -179,11 +175,11 @@ mod tests {
     use crate::session::mock_io::MockIo;
     use crate::test_util::test_state;
     use urf::circuit::Circuit;
+    use urf::circuit::ResetReason;
     use urf::circuit::Sender;
     use urf::circuit::pair;
     use urf::circuit::testing::{Script, Scripted};
     use urf::station::testing::id;
-    use urf::types::circuit::ResetReason;
 
     fn scripted() -> (GatewayMode, CancellationToken, Script, mpsc::Receiver<Bytes>) {
         let (script, received) = mpsc::channel(16);
@@ -195,12 +191,9 @@ mod tests {
         (GatewayMode::new(Placed::from(far)), hung_up, script, collected)
     }
 
-    async fn collect_data(
-        mut put: mpsc::Receiver<urf::types::circuit::Sent>,
-        data: mpsc::Sender<Bytes>,
-    ) {
+    async fn collect_data(mut put: mpsc::Receiver<urf::circuit::Sent>, data: mpsc::Sender<Bytes>) {
         while let Some(sent) = put.recv().await {
-            if let urf::types::circuit::Sent::Data(bytes) = sent
+            if let urf::circuit::Sent::Data(bytes) = sent
                 && data.send(bytes).await.is_err()
             {
                 break;

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: ISC
 
-use urf::types::message;
-use urf::types::message::testing::NOW;
+use urf::mail::message;
+use urf::mail::message::testing::NOW;
 
 use crate::fbb::proposal;
 use crate::session::TxEntry;

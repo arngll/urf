@@ -26,14 +26,14 @@ impl urf::monitor::Sink for ToHeard {
     }
 }
 
-fn heard(station: &Heard) -> Option<urf::types::mheard::Heard> {
+fn heard(station: &Heard) -> Option<urf::store::mheard::Heard> {
     let Station::Ax25(id) = station.station else {
         return None;
     };
-    Some(urf::types::mheard::Heard {
+    Some(urf::store::mheard::Heard {
         id,
         port: Some(station.port.clone()),
-        mode: urf::types::mheard::Mode::Packet,
+        mode: urf::store::mheard::Mode::Packet,
         timestamp: station.at,
         digis: station.via.iter().map(|hop| hop.id).collect(),
         frequency: None,
@@ -65,10 +65,10 @@ mod tests {
         };
         assert_eq!(
             heard(&event),
-            Some(urf::types::mheard::Heard {
+            Some(urf::store::mheard::Heard {
                 id: id("W1AW"),
                 port: Some(urf::port::Name::parse("vhf0").unwrap()),
-                mode: urf::types::mheard::Mode::Packet,
+                mode: urf::store::mheard::Mode::Packet,
                 timestamp: at,
                 digis: vec![id("RELAY"), id("WIDE2-1")],
                 frequency: None,

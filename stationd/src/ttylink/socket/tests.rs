@@ -6,11 +6,11 @@ use tonic::Code;
 
 use super::super::tests::{End, id, port};
 use super::*;
+use urf::circuit;
 use urf::circuit::pair;
 use urf::dial::Address;
 use urf::station;
 use urf::transport::Protocol;
-use urf::types::circuit;
 
 struct Station {
     address: Address,

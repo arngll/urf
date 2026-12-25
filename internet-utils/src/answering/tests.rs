@@ -10,11 +10,11 @@ use bytes::Bytes;
 use super::*;
 use crate::handler::Protocol as Named;
 use urf::circuit::pair;
+use urf::circuit::{Close, Received};
 use urf::config::services::Name;
 use urf::dial;
 use urf::station::testing::{id, who};
 use urf::stationd::testing::serving::Listening;
-use urf::types::circuit::{Close, Received};
 
 const WITHIN: Duration = Duration::from_secs(20);
 const SERVICES: &str = r#"

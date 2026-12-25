@@ -8,13 +8,13 @@ use messagesd_client::wire;
 use messagesd_client::{LARGEST, message as store};
 use store::Requester;
 use tonic::{Code, Request, Status};
+use urf::mail::fwd_history::{DestinationHistory, Outcome, PartnerStats};
+use urf::mail::message::sequence::Name;
+use urf::mail::message::testing::{area, name, new_message, selected};
+use urf::mail::message::{self, Selection};
 use urf::station;
 use urf::station::testing::who;
 use urf::store::StoreError;
-use urf::types::fwd_history::{DestinationHistory, Outcome, PartnerStats};
-use urf::types::message::sequence::Name;
-use urf::types::message::testing::{area, name, new_message, selected};
-use urf::types::message::{self, Selection};
 
 use crate::store::message::Lifetimes;
 use crate::test_util::{Served, served};
@@ -51,7 +51,7 @@ fn a_message_created_through_the_client_is_read_back_whole() {
         size: data.len(),
     };
     let new = message::New {
-        dst: urf::types::message::testing::station("VK2DOT", "NOAM"),
+        dst: urf::mail::message::testing::station("VK2DOT", "NOAM"),
         bid: message::Bid::new("77_KZ2X"),
         attachments: vec![descriptor.clone()],
         held: true,
@@ -79,7 +79,7 @@ fn a_message_created_through_the_client_is_read_back_whole() {
             id,
             msg_type: message::Type::Personal,
             from: "N7LEM".into(),
-            dst: urf::types::message::testing::station("VK2DOT", "NOAM"),
+            dst: urf::mail::message::testing::station("VK2DOT", "NOAM"),
             bid: message::Bid::new("77_KZ2X").unwrap(),
             subject: "Lunch".into(),
             body_length: 12,

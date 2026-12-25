@@ -2,10 +2,10 @@
 
 use internet_utils::handler::Protocol;
 use internet_utils::handler::testing::{Program, Station};
+use urf::mail::message::Type;
+use urf::mail::message::testing::{NOW, new_message};
 use urf::station::testing::who;
 use urf::stationd::lookup::Service;
-use urf::types::message::Type;
-use urf::types::message::testing::{NOW, new_message};
 
 const STANZA: &str = "imap {\n    address \"tcp\" \"127.0.0.1\" 143\n}\n";
 

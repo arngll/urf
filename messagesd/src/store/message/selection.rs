@@ -5,8 +5,8 @@ use messagesd_client::message::{Requester, Scope, SequenceMark};
 use rusqlite::types::Value;
 
 use crate::store::message::permission;
-use urf::types::message::sequence::Name;
-use urf::types::message::{self, Selection};
+use urf::mail::message::sequence::Name;
+use urf::mail::message::{self, Selection};
 
 macro_rules! address {
     ($column:expr) => {

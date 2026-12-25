@@ -31,12 +31,10 @@ use async_trait::async_trait;
 use messagesd_client::message::{
     Category, DeliverResult, Requester, Scope, SequenceMark, UnkillResult,
 };
+use urf::mail::message::{Selection, TypedArea, sequence};
+use urf::mail::{message, user};
 use urf::station;
 use urf::store::StoreError;
-use urf::types::message;
-use urf::types::message::sequence;
-use urf::types::message::{Selection, TypedArea};
-use urf::types::user;
 use userd_client::auth::AuthService;
 
 /// The BBS's operations, one variant for each that its definitions bind.
@@ -460,7 +458,7 @@ fn send(
 }
 
 fn placed_note(placed: &Placed) -> String {
-    use urf::types::user::Source;
+    use urf::mail::user::Source;
     let from = match placed.from {
         Source::Profile => "HomeBBS",
         Source::WhitePages => "WP",
@@ -581,7 +579,7 @@ fn ask_operator(bbs: &Bbs) -> Evaluated {
 }
 
 fn look_up(bbs: &Bbs, lookup: Lookup) -> Result<Evaluated, Diagnostic> {
-    use urf::types::user::Query;
+    use urf::mail::user::Query;
     let by = |query: Query| bbs.mail.profiles.known_by(&query).map_err(|e| store_error(&e));
     let (found, nobody) = match lookup {
         Lookup::Nobody => return Ok(Evaluated::text("Who?\n".to_owned())),
@@ -947,8 +945,8 @@ impl Commands for BbsCommands {
 mod tests {
     use super::*;
     use crate::definitions::Definitions;
+    use urf::mail::message::testing::{area, selected};
     use urf::station::testing::who;
-    use urf::types::message::testing::{area, selected};
 
     const BBS: &str = include_str!("definitions/bbs.kdl");
 
@@ -1086,14 +1084,14 @@ mod tests {
             bound("SB wx @ noam"),
             BbsCommands::Send {
                 kind: message::Type::Bulletin,
-                dst: urf::types::message::testing::station("WX", "NOAM"),
+                dst: urf::mail::message::testing::station("WX", "NOAM"),
             }
         );
         assert_eq!(
             bound("s vk2dot"),
             BbsCommands::Send {
                 kind: message::Type::Personal,
-                dst: urf::types::message::testing::station("VK2DOT", "")
+                dst: urf::mail::message::testing::station("VK2DOT", "")
             }
         );
         assert_eq!(bound("na John Smith"), BbsCommands::Name(Some("John Smith".into())));

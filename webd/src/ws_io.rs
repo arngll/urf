@@ -13,7 +13,7 @@ use bytes::Bytes;
 use futures_util::{SinkExt, StreamExt};
 
 use urf::circuit::Circuit;
-use urf::types::circuit::Received;
+use urf::circuit::Received;
 
 pub(crate) async fn ws_bridge(ws: WebSocket, circuit: Circuit) {
     let (mut ws_writer, mut ws_reader) = ws.split();

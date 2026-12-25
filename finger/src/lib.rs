@@ -22,8 +22,8 @@ use futures_util::StreamExt;
 use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt};
 use tokio_util::codec::{Framed, LinesCodec};
 
+use urf::mail::user;
 use urf::station;
-use urf::types::user;
 use userd_client::profile;
 use userd_client::sessions::Sessions;
 
@@ -254,7 +254,7 @@ mod tests {
         let mut profile = user::Profile::new(&who("G8BPQ"), at);
         profile.name = "John Wiseman".into();
         profile.qth = "Northampton".into();
-        profile.homebbs = urf::types::message::At::new("G8BPQ");
+        profile.homebbs = urf::mail::message::At::new("G8BPQ");
         profile.last_connected = Some(at);
         assert_eq!(
             format_user_response(&station::Id::parse("W1AW").unwrap(), Some((&profile, true))),

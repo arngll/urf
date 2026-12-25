@@ -2,11 +2,10 @@
 
 use bytes::Bytes;
 use messages_api::v1;
-use urf::mail::{Attachment, Delivery};
+use urf::mail::fwd_history::Outcome;
+use urf::mail::{Attachment, Delivery, message};
 use urf::packet::wire::{Malformed, length, moment, span};
 use urf::station;
-use urf::types::fwd_history::Outcome;
-use urf::types::message;
 use urf_forward::fbb::proposal::{self, Disposition, Kind, Proposal};
 use urf_forward::fbb::sid::{Offer, SidFlags};
 use urf_forward::session::TxEntry;

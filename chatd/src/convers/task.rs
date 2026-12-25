@@ -18,15 +18,14 @@ use super::protocol::Host;
 use crate::backlog::{self, Limits, Overrun};
 use crate::hub::{ClientId, Here, Hub, Published, Publisher, Request, Service, first_seat};
 use chatd_client::conference::{Conference as Which, Down, Event, Topic};
-use urf::circuit::{Circuit, lines};
+use urf::circuit::{Circuit, Received, lines};
 use urf::config::ConversConfig;
+use urf::convers::Name;
 use urf::packetd::ProtocolError;
 use urf::retry::Backoff;
 use urf::station;
 use urf::time::Clock;
 use urf::transport::Endpoint;
-use urf::types::circuit::Received;
-use urf::types::convers::Name;
 
 /// Capacity for the conference command channel.
 const CMD_CHANNEL_CAPACITY: usize = 64;

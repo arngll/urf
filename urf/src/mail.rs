@@ -5,9 +5,16 @@
 //! The message store itself is messagesd's, and the interactive BBS
 //! interface is in ubbnode's `bbs` module.
 
+pub mod abtp;
 pub mod bbs_config;
 pub mod delivery;
+pub mod email;
 pub mod file;
+pub mod fwd_history;
+pub mod ha;
+pub mod message;
+pub mod user;
+pub mod wp;
 
 pub use bbs_config::BbsConfig;
 pub use delivery::Attachment;

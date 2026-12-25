@@ -14,16 +14,15 @@ use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
 use messagesd_client::message::{self as message_store, Requester};
-use urf::circuit::{self, Circuit, Sender};
+use urf::circuit::{self, Circuit, Close, Received, Sender, Sent};
 use urf::config::services::{AbtpService, Address as ServiceAddress, Ports, ServicesConfig};
 use urf::config::{AbtpPartner, AtCall, ForwardRemoteConfig, MailConfig, StationConfig};
+use urf::mail::message;
 use urf::packetd::ProtocolError;
 use urf::session::{Established, Info, Ringing, Router};
 use urf::station;
 use urf::time::Clock;
 use urf::transport::{Address, CircuitId, Endpoint, Protocol};
-use urf::types::circuit::{Close, Received, Sent};
-use urf::types::message;
 
 const FAULTS_FOR: Duration = Duration::from_secs(30 * 60);
 const POSTED_WITHIN: Duration = Duration::from_secs(20 * 60);
@@ -198,7 +197,7 @@ impl Direction {
             Fate::Reset => self.reset(&what),
             Fate::Lost => {
                 self.air.note(&format!("{what} lost"));
-                let _ = self.to.send(Received::Lost(urf::types::circuit::Loss::Reassembly));
+                let _ = self.to.send(Received::Lost(urf::circuit::Loss::Reassembly));
             }
             Fate::Failed => {
                 self.fail(&what);
@@ -211,8 +210,8 @@ impl Direction {
     fn reset(&self, what: &str) {
         self.air.note(&format!("{what} reset"));
         let reset = || {
-            Received::Reset(urf::types::circuit::Reset {
-                reason: urf::types::circuit::ResetReason::Remote,
+            Received::Reset(urf::circuit::Reset {
+                reason: urf::circuit::ResetReason::Remote,
                 detail: "SABM while up".to_owned(),
             })
         };
@@ -223,8 +222,8 @@ impl Direction {
     fn fail(&self, what: &str) {
         self.air.note(&format!("{what} failed the link"));
         let failure = || {
-            Received::Closed(urf::types::circuit::Close {
-                reason: urf::types::circuit::Reason::LinkFailure,
+            Received::Closed(urf::circuit::Close {
+                reason: urf::circuit::Reason::LinkFailure,
                 detail: "retries exhausted".to_owned(),
             })
         };
@@ -616,7 +615,7 @@ async fn post(station: &Station, peer: &station::Id, posts: Vec<Post>) -> Vec<me
         let new = message::New {
             msg_type: message::Type::Personal,
             from: station.id.operator().as_str().into(),
-            dst: urf::types::message::testing::station(&post.to, peer.operator().as_str()),
+            dst: urf::mail::message::testing::station(&post.to, peer.operator().as_str()),
             subject: post.subject,
             created: Timestamp::constant(1_700_000_000, 0),
             ..Default::default()

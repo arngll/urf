@@ -3,10 +3,10 @@
 use internet_utils::handler::Protocol;
 use internet_utils::handler::testing::{Program, Station};
 use messagesd_client::message::Requester;
+use urf::mail::message::testing::{NOW, new_message};
+use urf::mail::message::{Id, Type};
 use urf::station::testing::who;
 use urf::stationd::lookup::Service;
-use urf::types::message::testing::{NOW, new_message};
-use urf::types::message::{Id, Type};
 
 const STANZA: &str = "nntp {\n    address \"tcp\" \"127.0.0.1\" 119\n}\n";
 

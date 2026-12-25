@@ -6,8 +6,8 @@
 //! longitude/course/speed in the first bytes of the information field.
 
 use crate::error::Error;
-use urf::types::aprs::{Course, CourseSpeed, Symbol};
-use urf::types::geo::Position;
+use urf::aprs::geo::Position;
+use urf::aprs::{Course, CourseSpeed, Symbol};
 
 /// A decoded MIC-E packet.
 #[derive(Debug, Clone)]
@@ -174,8 +174,8 @@ fn decode_dest_char(ch: u8) -> Result<(u8, bool, bool), Error> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use urf::types::aprs::{Course, Fault};
-    use urf::types::geo::Ambiguity;
+    use urf::aprs::geo::Ambiguity;
+    use urf::aprs::{Course, Fault};
 
     #[test]
     fn the_altitude_in_the_status_is_read() {

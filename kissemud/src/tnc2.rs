@@ -10,9 +10,9 @@ use crate::config::Streams;
 use crate::packetd::{self, Paclen};
 use crate::path::Path;
 use crate::tnc::{Action, FrontEnd};
+use urf::aprs;
 use urf::ax25;
 use urf::station;
-use urf::types::aprs;
 
 const CTRL_C: u8 = 0x03;
 const ESCAPE_LENGTH: u8 = 3;

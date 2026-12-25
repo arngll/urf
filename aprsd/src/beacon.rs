@@ -5,8 +5,8 @@
 
 use crate::config::{AprsBeacon, SmartBeaconConfig};
 use crate::parse::position::encode_uncompressed;
-use urf::types::aprs::CourseSpeed;
-use urf::types::geo::Position;
+use urf::aprs::CourseSpeed;
+use urf::aprs::geo::Position;
 
 /// Format a position beacon information field.
 ///
@@ -85,7 +85,7 @@ pub fn calculate_smart_beacon_interval(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use urf::types::aprs::{Course, Symbol};
+    use urf::aprs::{Course, Symbol};
 
     #[test]
     fn test_position_beacon() {

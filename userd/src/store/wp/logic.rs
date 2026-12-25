@@ -6,7 +6,7 @@
 
 use jiff::{SignedDuration, Timestamp};
 
-use urf::types::wp;
+use urf::mail::wp;
 
 pub const PROMOTE_THRESHOLD: SignedDuration = SignedDuration::from_hours(30 * 24);
 
@@ -117,7 +117,7 @@ pub(crate) fn promote_if_stable(record: &mut wp::Record, now: Timestamp) -> bool
 #[cfg(test)]
 mod tests {
     use super::*;
-    use urf::types::message;
+    use urf::mail::message;
 
     fn ts(secs: i64) -> Timestamp {
         Timestamp::from_second(secs).unwrap()

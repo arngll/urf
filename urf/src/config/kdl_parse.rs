@@ -28,11 +28,11 @@ use crate::config::{
     ChatLinkConfig, FbbFilterConfig, FilterResult, ForwardRemoteConfig, ForwardVia, IspConfig,
     LifetimeOverride, MailConfig, RelayConfig,
 };
+use crate::convers::{Name, NotAName};
+use crate::mail::message;
 use crate::netrom;
 use crate::packet::identity;
 use crate::station;
-use crate::types::convers::{Name, NotAName};
-use crate::types::message;
 
 use crate::config::ConfigError;
 use crate::kdl::{
@@ -348,12 +348,12 @@ fn parse_aprs_config(doc: &KdlDocument) -> Result<config::AprsConfig, ConfigErro
 /// parse it, or `None` if the stanza has none.
 fn hierarchical_address(
     doc: &KdlDocument,
-    continents: crate::types::ha::Continents,
-) -> Result<Option<crate::types::ha::Address>, ConfigError> {
+    continents: crate::mail::ha::Continents,
+) -> Result<Option<crate::mail::ha::Address>, ConfigError> {
     kdl_str(doc, "hierarchical_address")?
         .filter(|text| !text.is_empty())
         .map(|text| {
-            crate::types::ha::Address::of_route(&text, continents).ok_or_else(|| {
+            crate::mail::ha::Address::of_route(&text, continents).ok_or_else(|| {
                 invalid(
                     "hierarchical_address",
                     &text,
@@ -364,10 +364,10 @@ fn hierarchical_address(
         .transpose()
 }
 
-fn parse_continents(doc: &KdlDocument) -> Result<crate::types::ha::Continents, ConfigError> {
+fn parse_continents(doc: &KdlDocument) -> Result<crate::mail::ha::Continents, ConfigError> {
     Ok(match kdl_bool(doc, "four_char_continents")? {
-        Some(true) => crate::types::ha::Continents::FourLetter,
-        Some(false) | None => crate::types::ha::Continents::TwoLetter,
+        Some(true) => crate::mail::ha::Continents::FourLetter,
+        Some(false) | None => crate::mail::ha::Continents::TwoLetter,
     })
 }
 
@@ -961,7 +961,7 @@ fn parse_abtp_partner(doc: &KdlDocument) -> Result<Option<config::AbtpPartner>, 
         reason,
     };
     let password = if let Some(password) = named("password") {
-        crate::types::abtp::Password::new(password)
+        crate::mail::abtp::Password::new(password)
             .map_err(|e| invalid("forward_remote > abtp password", password, e.to_string()))?
     } else {
         let id = kdl_str(doc, "id")?.unwrap_or_default();
@@ -983,7 +983,7 @@ fn parse_abtp_partner(doc: &KdlDocument) -> Result<Option<config::AbtpPartner>, 
 
 fn parse_forward_remote_config(
     doc: &KdlDocument,
-    continents: crate::types::ha::Continents,
+    continents: crate::mail::ha::Continents,
 ) -> Result<ForwardRemoteConfig, ConfigError> {
     let id = kdl_station_id(doc, "id")?
         .ok_or_else(|| ConfigError::Missing("forward_remote.id".to_string()))?;

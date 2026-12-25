@@ -11,10 +11,9 @@ use urf::station;
 
 use super::pages;
 use urf::aprs::geo;
+use urf::aprs::geo::Position;
 use urf::aprs::symbol::symbol_name;
-use urf::types::aprs::Station;
-use urf::types::aprs::Symbol;
-use urf::types::geo::Position;
+use urf::aprs::{Station, Symbol};
 
 /// How long ago `then` was, as the pages say it.
 pub(crate) fn elapsed(now: u64, then: u64) -> String {

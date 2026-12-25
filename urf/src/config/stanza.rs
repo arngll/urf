@@ -11,7 +11,7 @@ use crate::config::{
     AtCall, FilterResult, ForwardRemoteConfig, ForwardVia, Forwarding, LifetimeOverride, MailConfig,
 };
 use crate::dial::SocketPath;
-use crate::types::ha;
+use crate::mail::ha;
 
 const PUBLISHER: &str = "conferences.sock";
 
@@ -507,7 +507,7 @@ fn filters(f: &config::MailFilterConfig) -> KdlNode {
             FilterResult::Reject => "R",
             FilterResult::Hold => "H",
         };
-        let msg_type = filter.msg_type.map_or('*', crate::types::message::Type::as_char);
+        let msg_type = filter.msg_type.map_or('*', crate::mail::message::Type::as_char);
         let mut b = vec![value("action", action), value("msg_type", msg_type.to_string())];
         for (name, pattern) in
             [("from", &filter.from), ("at", &filter.at), ("to", &filter.to), ("bid", &filter.bid)]

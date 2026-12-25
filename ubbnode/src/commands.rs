@@ -58,7 +58,7 @@ pub(crate) fn cmd_info(
 pub(crate) fn cmd_mheard_ext(
     mheard: &mheard_store::Handle,
     port_filter: Option<&urf::port::Name>,
-) -> Vec<urf::types::mheard::Entry> {
+) -> Vec<urf::store::mheard::Entry> {
     let entries = match port_filter {
         Some(port) => mheard.entries_for_port(port),
         None => mheard.all_entries(),

@@ -51,8 +51,8 @@ use crate::abtp::session::Transfer;
 use crate::fbb::proposal;
 use crate::session::TxEntry;
 use urf::mail::Delivery;
-use urf::types::abtp::Key;
-use urf::types::message;
+use urf::mail::abtp::Key;
+use urf::mail::message;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 struct Envelope {
@@ -338,7 +338,7 @@ mod tests {
     use crate::abtp::session::State;
     use crate::fbb::proposal;
 
-    use urf::types::abtp::testing::key;
+    use urf::mail::abtp::testing::key;
 
     fn entry(id: u32, bid: &str, body: &[u8]) -> TxEntry {
         TxEntry {
@@ -353,8 +353,8 @@ mod tests {
                 msg_type: message::Type::Personal,
                 from: "N7LEM".into(),
                 to: "VK2DOT".into(),
-                at_bbs: urf::types::message::At::new("NOAM"),
-                bid: urf::types::message::Bid::new("12345_N7LEM").unwrap(),
+                at_bbs: urf::mail::message::At::new("NOAM"),
+                bid: urf::mail::message::Bid::new("12345_N7LEM").unwrap(),
             },
             subject: "Test message".into(),
         }

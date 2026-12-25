@@ -11,16 +11,14 @@ use maud::{Html, html};
 
 use chatd_client::chat::Topic;
 use chatd_client::conference::{Down, Event};
+use urf::aprs::Station;
+use urf::mail::{message, user, wp};
 use urf::monitor::DecodedFrame;
 use urf::monitor::wire::Direction;
 use urf::packetd::ProtocolError;
 use urf::station;
+use urf::store::mheard;
 use urf::transport::Status;
-use urf::types::aprs::Station;
-use urf::types::message;
-use urf::types::mheard;
-use urf::types::user;
-use urf::types::wp;
 use userd_client::sessions::Session;
 
 use super::layout;
@@ -351,9 +349,9 @@ pub(crate) fn page_404(call: &station::Id) -> Html {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use urf::aprs::geo::Position;
     use urf::station::Id;
     use urf::station::testing::{id, who};
-    use urf::types::geo::Position;
     use userd_client::sessions::Number;
 
     fn n7lem() -> urf::station::Id {
@@ -371,7 +369,7 @@ mod tests {
         to: &str,
         subject: &str,
     ) -> message::Header {
-        urf::types::message::testing::header(
+        urf::mail::message::testing::header(
             id,
             msg_type,
             from,
@@ -397,11 +395,11 @@ mod tests {
         }
     }
 
-    fn heard(id: &str, port: &str, digis: Vec<Id>) -> urf::types::mheard::Heard {
-        urf::types::mheard::Heard {
+    fn heard(id: &str, port: &str, digis: Vec<Id>) -> urf::store::mheard::Heard {
+        urf::store::mheard::Heard {
             id: Id::parse(id).unwrap(),
             port: Some(urf::port::Name::parse(port).unwrap()),
-            mode: urf::types::mheard::Mode::Packet,
+            mode: urf::store::mheard::Mode::Packet,
             timestamp: Timestamp::constant(1_700_000_000, 0),
             digis,
             frequency: None,

@@ -4,10 +4,10 @@ use messages_api::v1;
 use messages_api::v1::queue_list_request::Which;
 use messagesd_client::wire;
 use tonic::{Request, Response, Status};
+use urf::mail::message;
 use urf::packet::wire::{Malformed, moment};
 use urf::station;
 use urf::store::StoreError;
-use urf::types::message;
 
 use super::{asked, well_formed};
 use crate::store::message::Handle;

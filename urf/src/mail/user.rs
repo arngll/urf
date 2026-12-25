@@ -9,7 +9,7 @@
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 
-use crate::types::message;
+use crate::mail::message;
 
 use crate::station;
 

@@ -7,9 +7,9 @@ use std::ops::ControlFlow;
 use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt};
 
 use internet_utils::wire;
+use urf::mail::message;
 use urf::station;
 use urf::store::StoreError;
-use urf::types::message;
 
 use internet_utils::serve::Error;
 use internet_utils::serve::Lines;
@@ -564,7 +564,7 @@ mod tests {
     async fn transcript_over(bulletins: &[(&str, &str)], commands: &str) -> String {
         let (ts, _cancel) = messagesd::test_util::spawn_station();
         for (category, subject) in bulletins {
-            let new = urf::types::message::testing::new_message(
+            let new = urf::mail::message::testing::new_message(
                 message::Type::Bulletin,
                 "N7LEM",
                 category,
@@ -863,7 +863,7 @@ mod tests {
     #[tokio::test]
     async fn an_article_whose_body_is_beyond_ascii_declares_utf_8() {
         let (ts, _cancel) = messagesd::test_util::spawn_station();
-        let bulletin = urf::types::message::testing::new_message(
+        let bulletin = urf::mail::message::testing::new_message(
             message::Type::Bulletin,
             "N7LEM",
             "WX",
@@ -896,7 +896,7 @@ mod tests {
         let (ts, _cancel) = messagesd::test_util::spawn_station();
         ts.users.auth.set_password(&urf::station::testing::who("W1AW"), "hunter2").await.unwrap();
         for to in ["W1AW", "K1ABC"] {
-            let personal = urf::types::message::testing::new_message(
+            let personal = urf::mail::message::testing::new_message(
                 message::Type::Personal,
                 "N7LEM",
                 to,
@@ -924,7 +924,7 @@ mod tests {
     #[tokio::test]
     async fn personal_mail_asked_for_by_its_message_id_is_no_article() {
         let (ts, _cancel) = messagesd::test_util::spawn_station();
-        let personal = urf::types::message::testing::new_message(
+        let personal = urf::mail::message::testing::new_message(
             message::Type::Personal,
             "N7LEM",
             "W1AW",

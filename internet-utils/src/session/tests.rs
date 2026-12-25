@@ -8,7 +8,7 @@ use std::time::Duration;
 use tokio::runtime::Runtime;
 
 use super::*;
-use urf::types::circuit::{Received, Size};
+use urf::circuit::{Received, Size};
 use urf_term::{Charset, LineEnding, Mode};
 use userd_client::sessions::Session;
 

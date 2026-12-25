@@ -9,9 +9,9 @@ use messagesd_client::forward::abtp::Frames;
 use messagesd_client::forward::abtp::framed;
 use messagesd_client::forward::session::Ledger;
 use urf::circuit::Circuit;
+use urf::mail::abtp::Key;
 use urf::station;
 use urf::transport::Endpoint;
-use urf::types::abtp::Key;
 use urf_forward::abtp::Outbound;
 use urf_forward::abtp::handshake;
 use urf_forward::abtp::handshake::Caller;
@@ -165,10 +165,10 @@ enum Error {
 mod tests {
     use super::*;
 
+    use urf::circuit::Received;
     use urf::circuit::pair;
     use urf::crypto::srp;
-    use urf::types::circuit::Received;
-    use urf::types::message;
+    use urf::mail::message;
     use urf_forward::abtp::Inbound;
     use urf_forward::abtp::handshake;
     use urf_forward::abtp::inbound;

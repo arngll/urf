@@ -12,6 +12,7 @@ use bytes::Bytes;
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 use tonic::transport::Channel;
+use urf::aprs::{Hop, Path};
 use urf::ax25;
 use urf::ax25::wire::ClientPid;
 use urf::monitor::wire::{Ax25Filter, Direction, Kind, Observed, Watch, Watched};
@@ -20,7 +21,6 @@ use urf::packet;
 use urf::packet::calls::{Ax25, Bind};
 use urf::port;
 use urf::station::Id;
-use urf::types::aprs::{Hop, Path};
 use weather_api::weather_client::WeatherClient;
 
 use crate::handle::{COMMANDS, Command, Handle};

@@ -12,9 +12,9 @@ use tonic::transport::Channel;
 use tonic::{Status, Streaming};
 use urf::calls::Calls;
 use urf::mail::Delivery;
+use urf::mail::message;
 use urf::station;
 use urf::store::StoreError;
-use urf::types::message;
 
 use crate::delivery::Accepted;
 use crate::forward::Rejection;

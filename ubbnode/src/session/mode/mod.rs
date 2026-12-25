@@ -49,8 +49,7 @@ use async_trait::async_trait;
 use bytes::Bytes;
 use messagesd_client::forward::session::Link;
 use urf::circuit;
-use urf::types::circuit::Close;
-use urf::types::circuit::Received;
+use urf::circuit::{Close, Received};
 use urf_term::Tty;
 
 /// Adapts a session's [`Tty`] to a [`Link`].

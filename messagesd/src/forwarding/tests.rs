@@ -24,8 +24,8 @@ fn make_partner(call: &str, interval_secs: u64) -> ForwardRemoteConfig {
 
 fn make_message(to: &str, at: &str, mt: message::Type) -> message::New {
     message::New {
-        dst: urf::types::message::testing::station(to, at),
-        ..urf::types::message::testing::new_message(mt, "N7LEM", to, "Test", Timestamp::UNIX_EPOCH)
+        dst: urf::mail::message::testing::station(to, at),
+        ..urf::mail::message::testing::new_message(mt, "N7LEM", to, "Test", Timestamp::UNIX_EPOCH)
     }
 }
 
@@ -41,8 +41,8 @@ fn delivery(
     Delivery {
         msg_type,
         from: from.into(),
-        dst: urf::types::message::testing::station(to, at_bbs),
-        bid: urf::types::message::Bid::new(bid),
+        dst: urf::mail::message::testing::station(to, at_bbs),
+        bid: urf::mail::message::Bid::new(bid),
         subject: subject.into(),
         body: bytes::Bytes::copy_from_slice(body),
         attachments: Vec::new(),
@@ -192,9 +192,9 @@ fn a_forwarded_body_starts_with_this_bbss_r_line_and_its_size_counts_it() {
         vec![make_partner("W1AW", 60)],
         id("AB8PA"),
         routing::Settings {
-            hierarchical_address: urf::types::ha::Address::of_route(
+            hierarchical_address: urf::mail::ha::Address::of_route(
                 "AB8PA.MI.USA.NA",
-                urf::types::ha::Continents::TwoLetter,
+                urf::mail::ha::Continents::TwoLetter,
             ),
             ..Default::default()
         },
@@ -304,7 +304,7 @@ fn a_message_whose_r_lines_name_us_twice_is_held_as_looping() {
         (notice.from, notice.dst, notice.subject.as_str()),
         (
             "SYSTEM".into(),
-            urf::types::message::testing::station("SYSOP", ""),
+            urf::mail::message::testing::station("SYSOP", ""),
             "Held message /KD8QQQ/1"
         )
     );
@@ -444,7 +444,7 @@ fn a_forwarded_message_held_is_noticed_to_the_station_callsign_when_configured()
         (notice.from, notice.dst, notice.subject.as_str()),
         (
             "SYSTEM".into(),
-            urf::types::message::testing::station("N7LEM", ""),
+            urf::mail::message::testing::station("N7LEM", ""),
             "Held message /KZ2X/1"
         )
     );
@@ -478,7 +478,7 @@ fn receive_message_creates_in_store() {
 
     let hdr = store.get_header(id).unwrap().unwrap();
     assert_eq!(hdr.from.to_string(), "VK2DOT");
-    assert_eq!(hdr.dst, urf::types::message::testing::station("N7LEM", "NOAM"));
+    assert_eq!(hdr.dst, urf::mail::message::testing::station("N7LEM", "NOAM"));
     assert_eq!(hdr.bid.as_str(), "BID123");
     assert!(store.has_bid(&message::Bid::new("BID123").unwrap()).unwrap());
 }
@@ -501,8 +501,8 @@ fn a_known_bid_is_declined_and_the_rest_accepted() {
                 msg_type: message::Type::Bulletin,
                 from: "VK2DOT".into(),
                 to: "WX".into(),
-                at_bbs: urf::types::message::At::new("WW"),
-                bid: urf::types::message::Bid::new(bid).unwrap(),
+                at_bbs: urf::mail::message::At::new("WW"),
+                bid: urf::mail::message::Bid::new(bid).unwrap(),
             },
             size: 4,
         })
@@ -524,8 +524,8 @@ fn a_message_entered_here_and_proposed_back_is_declined() {
             msg_type: message::Type::Personal,
             from: "N7LEM".into(),
             to: "VK2DOT".into(),
-            at_bbs: urf::types::message::At::new("KZ2X"),
-            bid: urf::types::message::Bid::new("1_KZ2X").unwrap(),
+            at_bbs: urf::mail::message::At::new("KZ2X"),
+            bid: urf::mail::message::Bid::new("1_KZ2X").unwrap(),
         },
         size: 4,
     });
@@ -545,8 +545,8 @@ fn a_bid_the_store_cannot_check_is_deferred_not_taken() {
                 msg_type: message::Type::Bulletin,
                 from: "VK2DOT".into(),
                 to: "WX".into(),
-                at_bbs: urf::types::message::At::new("WW"),
-                bid: urf::types::message::Bid::new(bid).unwrap(),
+                at_bbs: urf::mail::message::At::new("WW"),
+                bid: urf::mail::message::Bid::new(bid).unwrap(),
             },
             size: 4,
         })
@@ -615,7 +615,7 @@ fn the_partners_are_listed_in_order_with_what_waits_for_them() {
 
 #[test]
 fn route_new_message_with_wp_fallback() {
-    use urf::types::wp;
+    use urf::mail::wp;
 
     let store = stores_at(&id("KZ2X")).messages;
 
@@ -781,7 +781,7 @@ fn run_housekeeping_expires_bids() {
 
     // Manually insert old BIDs
     let mut hdr = make_message("WX", "WW", message::Type::Bulletin);
-    hdr.bid = urf::types::message::Bid::new("OLD_BID");
+    hdr.bid = urf::mail::message::Bid::new("OLD_BID");
     hdr.created = ts(1000);
     store.create_message(hdr, "old").unwrap();
 
@@ -857,7 +857,7 @@ fn run_housekeeping_mixed_types() {
 fn auto_generate_bid() {
     let forwarding = Forwarding::new(vec![], id("KZ2X"));
     let store = stores_at(&id("KZ2X")).messages;
-    let hdr = urf::types::message::testing::new_message(
+    let hdr = urf::mail::message::testing::new_message(
         message::Type::Personal,
         "N7LEM",
         "VK2DOT",
@@ -912,8 +912,8 @@ fn a_proposal_the_filters_would_refuse_is_refused_before_its_body_comes() {
                 msg_type: kind,
                 from: from.into(),
                 to: "ALL".into(),
-                at_bbs: urf::types::message::At::new("NOAM"),
-                bid: urf::types::message::Bid::new(&format!("{from}_{size}")).unwrap(),
+                at_bbs: urf::mail::message::At::new("NOAM"),
+                bid: urf::mail::message::Bid::new(&format!("{from}_{size}")).unwrap(),
             },
             size,
         })

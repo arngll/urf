@@ -12,8 +12,8 @@ use chatd_client::conference::{
     Attributes, Conference as Which, Conferences, Down, Event, Kind, Member, Node, Topic,
 };
 use chatd_client::convers::Channel;
+use urf::convers::Name;
 use urf::station;
-use urf::types::convers::Name;
 use urf_term::Tty;
 
 use super::relay::{self, Attached, Relay, Then};

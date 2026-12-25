@@ -187,7 +187,7 @@ mod tests {
     use std::time::Duration;
 
     use super::*;
-    use urf::types::circuit::Received;
+    use urf::circuit::Received;
     use urf_term::{Charset, EchoPolicy, LineEnding, Mode};
 
     struct Parent(Discipline);

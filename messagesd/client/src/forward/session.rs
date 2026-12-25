@@ -9,11 +9,11 @@ use crate::forward::Gone;
 use crate::forward::Handle as ForwardHandle;
 use urf::circuit;
 use urf::circuit::Circuit;
+use urf::circuit::Received;
 use urf::config::ForwardRemoteConfig;
+use urf::mail::fwd_history::Outcome;
+use urf::mail::message;
 use urf::station;
-use urf::types::circuit::Received;
-use urf::types::fwd_history::Outcome;
-use urf::types::message;
 use urf_forward::fbb::HANGUP_WAIT;
 use urf_forward::fbb::sid::SidFlags;
 use urf_forward::fbb::take_line;
@@ -288,10 +288,10 @@ mod tests {
     use tokio::time::sleep;
 
     use crate::forward::Rejection;
+    use urf::circuit::Close;
     use urf::circuit::pair;
+    use urf::mail::message;
     use urf::store::StoreError;
-    use urf::types::circuit::Close;
-    use urf::types::message;
     use urf_forward::fbb::lzhuf;
     use urf_forward::fbb::sid;
     use urf_forward::fbb::transfer;
@@ -528,7 +528,7 @@ mod tests {
     fn queued(msg_id: u32, to: &str, at_bbs: &str, size: usize) -> TxEntry {
         let mut entry =
             urf_forward::test_util::tx_entry(msg_id, &format!("{msg_id}_N7LEM"), to, b"");
-        entry.proposal.header.at_bbs = urf::types::message::At::new(at_bbs);
+        entry.proposal.header.at_bbs = urf::mail::message::At::new(at_bbs);
         entry.proposal.size = size;
         entry
     }
@@ -624,13 +624,13 @@ mod tests {
     #[tokio::test]
     async fn a_forward_ends_on_a_reset_a_loss_or_a_close_and_passes_a_terminal_setting_over() {
         let sid = || Ok(Received::Data(Bytes::from_static(b"[FBB-7.0.10-FHB$]\rVK2DOT BBS>\r")));
-        let terminal = || Ok(Received::Terminal(urf::types::circuit::Terminal::Binary(false)));
+        let terminal = || Ok(Received::Terminal(urf::circuit::Terminal::Binary(false)));
         let ended = [
-            Ok(Received::Reset(urf::types::circuit::Reset {
-                reason: urf::types::circuit::ResetReason::Remote,
+            Ok(Received::Reset(urf::circuit::Reset {
+                reason: urf::circuit::ResetReason::Remote,
                 detail: "SABM".to_owned(),
             })),
-            Ok(Received::Lost(urf::types::circuit::Loss::Reassembly)),
+            Ok(Received::Lost(urf::circuit::Loss::Reassembly)),
             Ok(Received::Closed(Close::normal())),
             Err(urf::circuit::Error::Disconnected),
         ];

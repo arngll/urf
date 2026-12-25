@@ -13,9 +13,7 @@ use winnow::combinator::{opt, preceded};
 use winnow::prelude::*;
 use winnow::token::{rest, take_while};
 
-use urf::types::wp;
-
-use urf::types::message;
+use urf::mail::{message, wp};
 
 use urf::station;
 

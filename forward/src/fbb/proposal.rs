@@ -22,8 +22,8 @@
 //! is the negated byte sum of the proposal lines, each with its CR
 //! ([`Checksum`]).
 
-use urf::types::message;
-use urf::types::message::Bid;
+use urf::mail::message;
+use urf::mail::message::Bid;
 use winnow::ascii::{digit0, multispace0};
 use winnow::combinator::{alt, opt, preceded, repeat, terminated};
 use winnow::error::ContextError;
@@ -386,7 +386,7 @@ mod tests {
             urf::mail::Delivery {
                 msg_type: message::Type::Personal,
                 from: "N7LEM".into(),
-                dst: urf::types::message::testing::station("VK2DOT", "NOAM"),
+                dst: urf::mail::message::testing::station("VK2DOT", "NOAM"),
                 bid: message::Bid::new("12345_N7LEM"),
                 subject: "Hi".into(),
                 body: bytes::Bytes::from_static(b"body"),
@@ -410,8 +410,8 @@ mod tests {
                 msg_type,
                 from: from.into(),
                 to: to.into(),
-                at_bbs: urf::types::message::At::new(at_bbs),
-                bid: urf::types::message::Bid::new(bid).unwrap(),
+                at_bbs: urf::mail::message::At::new(at_bbs),
+                bid: urf::mail::message::Bid::new(bid).unwrap(),
             },
             size,
         })
@@ -471,7 +471,7 @@ mod tests {
     #[test]
     fn an_fc_proposal_names_only_its_bid_and_sizes() {
         let p = Proposal::Encapsulated {
-            bid: urf::types::message::Bid::new("12345_N7LEM").unwrap(),
+            bid: urf::mail::message::Bid::new("12345_N7LEM").unwrap(),
             size: 5000,
             compressed_size: 1234,
         };
@@ -486,7 +486,7 @@ mod tests {
         let proposals = vec![
             named(Kind::Binary, message::Type::Personal, "F6FBB", "NOAM", "N7LEM", "BID1", 100),
             Proposal::Encapsulated {
-                bid: urf::types::message::Bid::new("BID2").unwrap(),
+                bid: urf::mail::message::Bid::new("BID2").unwrap(),
                 size: 2000,
                 compressed_size: 800,
             },

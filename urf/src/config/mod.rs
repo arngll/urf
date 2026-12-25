@@ -30,11 +30,11 @@ use std::num::NonZeroU16;
 use std::path::PathBuf;
 use std::time::Duration;
 
+pub(crate) use crate::aprs::geo::Position;
+use crate::mail::message;
 use crate::packet::identity;
 use crate::port;
 use crate::station;
-pub(crate) use crate::types::geo::Position;
-use crate::types::message;
 use kdl::KdlDocument;
 use thiserror::Error;
 
@@ -326,7 +326,7 @@ pub enum ForwardVia {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AbtpPartner {
-    pub password: crate::types::abtp::Password,
+    pub password: crate::mail::abtp::Password,
     pub id: Option<station::Id>,
 }
 
@@ -372,7 +372,7 @@ pub const DEFAULT_MAX_FBB_BLOCK_SIZE: usize = 10_000;
 /// whose name begins with a prefix (`VK*`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AtCall {
-    Named(crate::types::message::At),
+    Named(crate::mail::message::At),
     Prefix(String),
 }
 
@@ -387,7 +387,7 @@ impl std::str::FromStr for AtCall {
     fn from_str(text: &str) -> Result<Self, Self::Err> {
         match text.split_once('*') {
             Some((start, _)) => Ok(Self::Prefix(start.to_ascii_uppercase())),
-            None => crate::types::message::At::new(text)
+            None => crate::mail::message::At::new(text)
                 .map(Self::Named)
                 .ok_or_else(|| NotAnAtCall(text.to_owned())),
         }
@@ -414,7 +414,7 @@ pub struct ForwardRemoteConfig {
     /// Whether forwarding to this remote is enabled.
     pub enabled: bool,
     /// Callsigns to forward TO (personal messages).
-    pub to_calls: Vec<crate::types::message::Recipient>,
+    pub to_calls: Vec<crate::mail::message::Recipient>,
     /// BBSs to forward AT, by name or by prefix.
     pub at_calls: Vec<AtCall>,
     /// Hierarchical address patterns for bulletins.
@@ -435,7 +435,7 @@ pub struct ForwardRemoteConfig {
     /// Connect timeout.
     pub con_timeout: Duration,
     /// Hierarchical address of this BBS partner (for routing decisions).
-    pub hierarchical_address: Option<crate::types::ha::Address>,
+    pub hierarchical_address: Option<crate::mail::ha::Address>,
     /// Time windows in which forwarding occurs (empty = always forward).
     pub fwd_times: Vec<TimeBand>,
     /// Connect script lines.
@@ -565,7 +565,7 @@ pub struct ConversConfig {
     pub address: Vec<services::Address>,
     /// This host's name as sent on the wire.  `None` means the station's
     /// callsign.
-    pub host: Option<crate::types::convers::Name>,
+    pub host: Option<crate::convers::Name>,
     /// Channel names, and the channel number each one stands for.
     pub channels: std::collections::BTreeMap<String, u32>,
     /// The other conference hosts this one links to.
@@ -784,8 +784,8 @@ pub struct MailConfig {
     pub beacon: Option<MailBeaconConfig>,
     /// This station's own hierarchical address, which determines what
     /// area a bulletin has reached.
-    pub hierarchical_address: Option<crate::types::ha::Address>,
-    pub continents: crate::types::ha::Continents,
+    pub hierarchical_address: Option<crate::mail::ha::Address>,
+    pub continents: crate::mail::ha::Continents,
     /// Allow personal messages to be forwarded to multiple BBSes.
     pub forward_personal_to_many: bool,
     /// Send SYS-type messages to SYSOP callsign.
@@ -815,7 +815,7 @@ impl Default for MailConfig {
             maint: None,
             beacon: None,
             hierarchical_address: None,
-            continents: crate::types::ha::Continents::TwoLetter,
+            continents: crate::mail::ha::Continents::TwoLetter,
             forward_personal_to_many: false,
             sys_messages_to_sysop: false,
             forward_remotes: Vec::new(),

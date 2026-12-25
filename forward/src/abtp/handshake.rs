@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: ISC
 
 use urf::crypto::srp::{ClientSession, Proved};
+use urf::mail::abtp::Key;
 use urf::station;
-use urf::types::abtp::Key;
 use winnow::binary::be_u16;
 use winnow::error::ContextError;
 use winnow::prelude::*;

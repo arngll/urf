@@ -15,11 +15,10 @@ use tokio_util::sync::CancellationToken;
 use crate::codec::{self, TelnetStream};
 use internet_utils::answering::{Answering, Visitor};
 use internet_utils::handler::Given;
-use urf::circuit::{Circuit, pair};
+use urf::circuit::{Circuit, Close, Reason, Received, Size, Terminal, pair};
 use urf::config::listener;
 use urf::station;
 use urf::transport::Protocol;
-use urf::types::circuit::{Close, Reason, Received, Size, Terminal};
 use userd_client::auth::{AuthService, Refused};
 
 const LOGIN_PROMPT: &[u8] = b"user: ";

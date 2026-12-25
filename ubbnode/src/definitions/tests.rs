@@ -372,7 +372,7 @@ fn an_integer_no_message_has_does_not_widen_to_a_message_list() {
 #[test]
 fn an_area_is_a_value_of_its_own_type() {
     let named = ValueType::Area.parse("/n7lem/sent").unwrap();
-    let area = urf::types::message::testing::area("N7LEM/SENT");
+    let area = urf::mail::message::testing::area("N7LEM/SENT");
     assert_eq!(named, Value::Area(message::TypedArea::Named(area)));
     assert_eq!(ValueType::Area.parse("sent"), Some(Value::Area(message::TypedArea::OwnSent)));
     assert_eq!(ValueType::Area.parse("WX/"), None);
@@ -385,7 +385,7 @@ fn an_area_is_a_value_of_its_own_type() {
 
 #[test]
 fn numbers_are_placed_in_the_current_area_and_every_other_value_is_as_it_was() {
-    use urf::types::message::testing::{area, selected};
+    use urf::mail::message::testing::{area, selected};
     let user = urf::station::testing::who("KZ2X");
     let placed = |value: Value| value.placed(&area("WX"), &user);
     assert_eq!(placed(numbers("1-3")), Value::MsgList(selected("WX/1-3")));
@@ -444,7 +444,7 @@ abbrev "sp" "send /personal"
 
 #[test]
 fn message_lists_are_read_whole_one_or_from_a_parameter_on() {
-    use urf::types::message::testing::{area, selected};
+    use urf::mail::message::testing::{area, selected};
     let t = mail();
     let placed = |line: &str| {
         let mut call = t.resolve(line).unwrap();

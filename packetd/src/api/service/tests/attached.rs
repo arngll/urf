@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: ISC
 
 use tokio::sync::broadcast;
+use urf::circuit::{Close, Received as Got};
 use urf::dial::SocketPath;
 use urf::monitor;
 use urf::monitor::wire::{Event, Seen};
@@ -8,7 +9,6 @@ use urf::packet::{Arrival, Dialing, Handle, Received};
 use urf::packetd::{Listeners, NotConnected, Protocol as Attached, ProtocolError, Sockets};
 use urf::session::{Destinations, Established, Info, Ringing, Router};
 use urf::transport::{Address, Endpoint, Protocol as Over};
-use urf::types::circuit::{Close, Received as Got};
 
 use super::client::{Cable, soon};
 use super::*;

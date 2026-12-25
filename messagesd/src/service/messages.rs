@@ -11,10 +11,10 @@ use messagesd_client::message::{Reference, Scope};
 use messagesd_client::wire;
 use tokio_stream::Stream;
 use tonic::{Request, Response, Status};
+use urf::mail::message::{self, Entry, Header, Selection};
 use urf::packet::wire::{Malformed, moment};
 use urf::station;
 use urf::store::StoreError;
-use urf::types::message::{self, Entry, Header, Selection};
 
 use super::{asked, well_formed};
 use crate::store::message::{Handle, Marking};

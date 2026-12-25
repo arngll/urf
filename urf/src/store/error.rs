@@ -4,7 +4,7 @@
 
 use std::io;
 
-use crate::types::message;
+use crate::mail::message;
 
 /// Uniform error type for all store operations.
 #[derive(Debug, thiserror::Error)]

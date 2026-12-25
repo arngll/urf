@@ -41,7 +41,6 @@ def new_floor($file):
 
 def complete_trees:
   ["packetd/protocol/src/",
-   "urf/src/types/",
    "timberwolf/l2/src/",
    "urf/src/station.rs",
    "urf/src/station/callsign_tests.rs",
@@ -71,7 +70,27 @@ def complete_trees:
    "urf/src/crypto.rs",
    "urf/src/crypto/srp.rs",
    "urf/src/monitor.rs",
-   "urf/src/monitor/testing.rs"];
+   "urf/src/monitor/testing.rs",
+   "urf/src/circuit.rs",
+   "urf/src/convers.rs",
+   "urf/src/mail/message.rs",
+   "urf/src/mail/message/area.rs",
+   "urf/src/mail/message/properties.rs",
+   "urf/src/mail/message/sequence.rs",
+   "urf/src/mail/message/testing.rs",
+   "urf/src/mail/ha.rs",
+   "urf/src/mail/ha/tables.rs",
+   "urf/src/mail/wp.rs",
+   "urf/src/mail/user.rs",
+   "urf/src/mail/user/testing.rs",
+   "urf/src/mail/fwd_history.rs",
+   "urf/src/mail/abtp.rs",
+   "urf/src/mail/abtp/testing.rs",
+   "urf/src/mail/email.rs",
+   "urf/src/store/mheard/entry.rs",
+   "urf/src/aprs.rs",
+   "urf/src/aprs/wire.rs",
+   "urf/src/aprs/geo.rs"];
 def complete($file): any(complete_trees[]; . as $t | $file | startswith($t));
 
 def natural: type == "number" and . >= 0 and . < 67108864 and floor == .;

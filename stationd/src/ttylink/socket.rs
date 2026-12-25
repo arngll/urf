@@ -14,11 +14,10 @@ use tonic::{Request, Response, Status, Streaming};
 use super::{Call, Port};
 use internet_utils::session::internet_terminal;
 use internet_utils::ttylink::Party;
-use urf::circuit::{Circuit, Reader, Sender, pair};
+use urf::circuit::{Circuit, Reader, Received, Sender, Terminal, pair};
 use urf::listen::Bound;
 use urf::packet::wire::Malformed;
 use urf::service::well_formed;
-use urf::types::circuit::{Received, Terminal};
 
 const CIRCUIT_QUEUE: usize = 32;
 

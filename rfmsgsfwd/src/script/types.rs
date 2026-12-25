@@ -5,7 +5,7 @@
 use std::time::Duration;
 
 use urf::config::TimeBand;
-use urf::types::message;
+use urf::mail::message;
 
 /// A parsed connect script command.
 #[derive(Debug, Clone, PartialEq)]

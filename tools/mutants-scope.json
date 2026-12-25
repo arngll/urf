@@ -43,8 +43,12 @@
     "urf/src/crypto/srp.rs",
     "urf/src/monitor.rs",
     "urf/src/monitor/testing.rs",
-    "urf/src/store/**",
-    "urf/src/types/**"
+    "urf/src/circuit.rs",
+    "urf/src/convers.rs",
+    "urf/src/aprs.rs",
+    "urf/src/aprs/wire.rs",
+    "urf/src/aprs/geo.rs",
+    "urf/src/store/**"
   ],
   "urf-forward": [
     "forward/src/**"

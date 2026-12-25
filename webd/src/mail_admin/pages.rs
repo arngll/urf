@@ -6,7 +6,7 @@
 //! [`Html`] value.  The pages are maud templates, which escape what is put
 //! into them.
 
-use urf::types::wp;
+use urf::mail::{message, wp};
 
 use std::time::Duration;
 use urf::station;
@@ -14,7 +14,6 @@ use urf::station;
 use maud::{Html, html};
 
 use crate::layout;
-use urf::types::message;
 use userd_client::auth::Flags;
 
 /// Module-specific CSS rules for mail admin pages.
@@ -562,8 +561,8 @@ pub(crate) fn page_refused(bbs_id: &station::Id, why: &str) -> Html {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use urf::mail::message::testing::{entry, header, name};
     use urf::station::testing::id;
-    use urf::types::message::testing::{entry, header, name};
 
     const AT: jiff::Timestamp = jiff::Timestamp::constant(1_704_067_200, 0);
 
@@ -607,7 +606,7 @@ mod tests {
     #[test]
     fn msg_detail_page_has_actions() {
         let mut msg = header(42, message::Type::Personal, "N7LEM", "W1AW", "Hello", AT);
-        msg.dst = urf::types::message::testing::station("W1AW", "NOAM");
+        msg.dst = urf::mail::message::testing::station("W1AW", "NOAM");
         msg.body_length = 100;
         let names = [name("W1AW/3"), name("N7LEM/SENT/7")];
         let html = page_msg_detail(&id("N7LEM"), &names, &msg, "Message body here").into_string();

@@ -5,7 +5,7 @@
 use tonic::transport::Channel;
 use tonic::{Code, Status};
 
-use crate::types::aprs::Station;
+use crate::aprs::Station;
 use aprs_api as pb;
 use aprs_api::aprs_client::AprsClient;
 
@@ -81,3 +81,6 @@ impl Client {
         Ok(reply.into_inner().killed)
     }
 }
+
+#[cfg(test)]
+mod tests;

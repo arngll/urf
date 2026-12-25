@@ -13,14 +13,11 @@ use std::path::Path;
 use std::time::Duration;
 use urf::store::actor::Reader;
 
-use urf::types::fwd_history::DestinationHistory;
-
-use urf::types::fwd_history::Outcome;
+use urf::mail::fwd_history::{DestinationHistory, Outcome, PartnerStats};
 
 use jiff::{SignedDuration, Timestamp};
 use rusqlite::{OptionalExtension, Transaction, params};
 use urf::station;
-use urf::types::fwd_history::PartnerStats;
 
 use urf::store::error::StoreError;
 

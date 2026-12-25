@@ -11,11 +11,11 @@ use messagesd::test_util::{served, stores};
 use messagesd_client::forward::{Called, Handle};
 use stationd::forwards;
 use urf::config::{ForwardRemoteConfig, MailConfig};
+use urf::mail::message;
 use urf::netrom::routing::{Destination, Quality, Tables, Word};
 use urf::station;
 use urf::time::Clock;
 use urf::transport::Endpoint;
-use urf::types::message;
 
 use super::in_process::InProcess;
 use super::schedule;
@@ -149,7 +149,7 @@ async fn a_partners_hops_are_learned_from_the_route_table_once_a_session_has_end
         .session_ended(
             &w1aw,
             vec![message::At::new("VK2DOT").unwrap()],
-            urf::types::fwd_history::Outcome::Delivered {
+            urf::mail::fwd_history::Outcome::Delivered {
                 rtt: Duration::from_millis(500),
                 bytes: 10,
             },

@@ -30,8 +30,8 @@ use imap_next::server::{Event, Options, ResponseHandle, Server};
 use imap_next::stream::Stream;
 use internet_utils::rfc822;
 use tokio_util::either::Either;
+use urf::mail::message::{self, Area};
 use urf::station;
-use urf::types::message::{self, Area};
 
 use internet_utils::serve;
 use messagesd_client::message::KillResult;
@@ -1059,7 +1059,7 @@ mod tests {
     use imap_next::imap_types::fetch::Macro as FetchMacro;
     use imap_next::{Interrupt, Io, State as _};
     use messagesd_client::message::Requester;
-    use urf::types::message;
+    use urf::mail::message;
     use userd_client::auth::Login;
 
     const NOW: jiff::Timestamp = jiff::Timestamp::constant(1_700_000_000, 500_000_000);
@@ -1119,7 +1119,7 @@ mod tests {
         body: &str,
     ) -> message::Id {
         let created = jiff::Timestamp::from_second(second).unwrap();
-        let new = urf::types::message::testing::new_message(
+        let new = urf::mail::message::testing::new_message(
             message::Type::Personal,
             from,
             to,
@@ -1302,7 +1302,7 @@ mod tests {
         msg_type: message::Type,
         to: &str,
     ) -> message::Id {
-        let new = urf::types::message::testing::new_message(
+        let new = urf::mail::message::testing::new_message(
             msg_type,
             "N7LEM",
             to,
@@ -1569,7 +1569,7 @@ mod tests {
         ts: &messagesd::test_util::TestStation,
     ) -> (message::Id, message::Id) {
         let theirs = create_bulletin(ts);
-        let own = urf::types::message::testing::new_message(
+        let own = urf::mail::message::testing::new_message(
             message::Type::Bulletin,
             "W1AW",
             "WX",
@@ -1641,7 +1641,7 @@ mod tests {
     }
 
     fn test_header(id: u32, from: &str, to: &str, subject: &str) -> message::Header {
-        urf::types::message::testing::header(
+        urf::mail::message::testing::header(
             id,
             message::Type::Personal,
             from,

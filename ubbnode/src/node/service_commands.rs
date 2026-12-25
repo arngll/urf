@@ -298,7 +298,7 @@ impl Commands for AprsSysopCommands {
 #[derive(Clone)]
 pub(crate) struct AprsHandles {
     pub aprs: urf::aprs::client::Client,
-    pub position: Option<urf::types::geo::Position>,
+    pub position: Option<urf::aprs::geo::Position>,
 }
 
 /// The APRS service's status, for the APRS command to show.

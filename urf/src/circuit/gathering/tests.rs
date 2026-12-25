@@ -8,8 +8,8 @@ use tokio::io::{AsyncWriteExt, DuplexStream};
 use tokio::time::Instant;
 
 use super::*;
-use crate::circuit::{Circuit, Pumped, pair, pump_resized};
-use crate::types::circuit::{Close, Received};
+use crate::circuit::transport::pump_resized;
+use crate::circuit::{Circuit, Close, Pumped, Received, pair};
 
 const DELAY: Duration = Duration::from_millis(250);
 

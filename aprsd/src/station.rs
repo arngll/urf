@@ -6,11 +6,11 @@
 
 use std::collections::HashMap;
 
-use urf::types::aprs::Station;
+use urf::aprs::Station;
+use urf::aprs::geo::Position;
 
 use crate::types::{Extension, Located, Payload};
 use urf::port;
-use urf::types::geo::Position;
 
 /// Station aging timeout in seconds (12 hours).
 pub const STATION_AGE_SECS: u64 = 12 * 3600;
@@ -144,8 +144,8 @@ mod tests {
     fn db() -> StationDb {
         StationDb::with_limits(5000, STATION_AGE_SECS)
     }
-    use urf::types::aprs::{Course, CourseSpeed, Symbol};
-    use urf::types::geo::Position;
+    use urf::aprs::geo::Position;
+    use urf::aprs::{Course, CourseSpeed, Symbol};
 
     fn pos_payload(lat: f64, lon: f64) -> Payload {
         Payload::Position(Located {

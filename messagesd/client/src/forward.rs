@@ -19,15 +19,13 @@ use bytes::Bytes;
 use tokio::sync::{mpsc, oneshot};
 
 use urf::circuit;
+use urf::circuit::{Loss, Received, Reset};
 use urf::config::ForwardRemoteConfig;
 use urf::mail::Delivery;
+use urf::mail::fwd_history::Outcome;
+use urf::mail::message;
 use urf::station;
 use urf::store::StoreError;
-use urf::types::circuit::Loss;
-use urf::types::circuit::Received;
-use urf::types::circuit::Reset;
-use urf::types::fwd_history::Outcome;
-use urf::types::message;
 use urf_forward::fbb::proposal::Disposition;
 use urf_forward::fbb::proposal::Proposal;
 use urf_forward::fbb::sid::Offer;
@@ -395,7 +393,7 @@ mod tests {
         Delivery {
             msg_type: message::Type::Personal,
             from: "N7LEM".into(),
-            dst: urf::types::message::testing::station("VK2DOT", ""),
+            dst: urf::mail::message::testing::station("VK2DOT", ""),
             bid: message::Bid::new("BID456"),
             subject: "Hi".into(),
             body: bytes::Bytes::from_static(b"body"),
@@ -419,13 +417,13 @@ mod tests {
 
     #[test]
     fn what_a_circuit_says_is_data_nothing_or_the_reason_it_is_gone() {
-        use urf::types::circuit::{Close, Loss, Received, Reset, ResetReason};
+        use urf::circuit::{Close, Loss, Received, Reset, ResetReason};
         let reset = Reset { reason: ResetReason::Remote, detail: "SABM".to_owned() };
         let loss = Loss::Reassembly;
         let data = bytes::Bytes::from_static(b"FF\r");
         assert_eq!(Gone::heard(Ok(Received::Data(data.clone()))), Ok(Some(data)));
         assert_eq!(
-            Gone::heard(Ok(Received::Terminal(urf::types::circuit::Terminal::Binary(false)))),
+            Gone::heard(Ok(Received::Terminal(urf::circuit::Terminal::Binary(false)))),
             Ok(None)
         );
         assert_eq!(Gone::heard(Ok(Received::Reset(reset.clone()))), Err(Gone::Reset(reset)));
@@ -444,7 +442,7 @@ mod tests {
     async fn forward_error_display() {
         assert_eq!(Error::Gone.to_string(), "forward task gone");
         assert_eq!(
-            Error::Rejected(Rejection::DuplicateBid(urf::types::message::Bid::new("X").unwrap()))
+            Error::Rejected(Rejection::DuplicateBid(urf::mail::message::Bid::new("X").unwrap()))
                 .to_string(),
             "forward: duplicate BID: X"
         );

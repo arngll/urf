@@ -7,9 +7,9 @@ use internet_utils::session::{Caller, Program};
 use russh_sftp::client::SftpSession;
 use urf::circuit::{pair, pump};
 use urf::config::services::Attach;
+use urf::mail::message::{New, Type};
 use urf::station;
 use urf::transport::Protocol;
-use urf::types::message::{New, Type};
 
 const WITHIN: Duration = Duration::from_secs(20);
 
@@ -37,7 +37,7 @@ fn filed(station: &Station, msg_type: Type, to: &str, body: &str) {
     let new = New {
         msg_type,
         from: "W1AW".into(),
-        dst: urf::types::message::testing::station(to, ""),
+        dst: urf::mail::message::testing::station(to, ""),
         subject: "x".into(),
         created: jiff::Timestamp::UNIX_EPOCH,
         ..Default::default()

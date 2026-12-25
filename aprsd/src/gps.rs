@@ -5,8 +5,8 @@
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Fix {
-    pub position: urf::types::geo::Position,
-    pub motion: Option<urf::types::aprs::CourseSpeed>,
+    pub position: urf::aprs::geo::Position,
+    pub motion: Option<urf::aprs::CourseSpeed>,
 }
 
 pub fn fix(sentence: &str) -> Option<Fix> {
@@ -14,15 +14,15 @@ pub fn fix(sentence: &str) -> Option<Fix> {
     match nmea::parse_str(sentence).ok()? {
         nmea::ParseResult::RMC(rmc) if rmc.status_of_fix != RmcStatusOfFix::Invalid => {
             let motion = rmc.true_course.zip(rmc.speed_over_ground).map(|(course, speed)| {
-                urf::types::aprs::CourseSpeed {
-                    course: urf::types::aprs::Course::bearing(f64::from(course).round() as u16),
+                urf::aprs::CourseSpeed {
+                    course: urf::aprs::Course::bearing(f64::from(course).round() as u16),
                     speed: f64::from(speed),
                 }
             });
-            Some(Fix { position: urf::types::geo::Position::new(rmc.lat?, rmc.lon?), motion })
+            Some(Fix { position: urf::aprs::geo::Position::new(rmc.lat?, rmc.lon?), motion })
         }
         nmea::ParseResult::GGA(gga) if gga.fix_type.is_some_and(|t| t.is_valid()) => Some(Fix {
-            position: urf::types::geo::Position::new(gga.latitude?, gga.longitude?),
+            position: urf::aprs::geo::Position::new(gga.latitude?, gga.longitude?),
             motion: None,
         }),
         _ => None,

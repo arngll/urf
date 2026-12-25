@@ -16,7 +16,7 @@ use crate::types::{Extension, Located, Payload};
 use position::{
     parse_compressed_position, parse_course_speed, parse_phg, parse_uncompressed_position,
 };
-use urf::types::aprs::Tnc2;
+use urf::aprs::Tnc2;
 
 /// Parse an APRS information field into a structured payload.
 ///

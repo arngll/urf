@@ -121,7 +121,7 @@ fn port_of(bound: &Invocation<'_>) -> Result<Option<port::Num>, Diagnostic> {
 fn heard_on(
     context: &StationHandles,
     port: Option<port::Num>,
-) -> Result<Vec<urf::types::mheard::Entry>, String> {
+) -> Result<Vec<urf::store::mheard::Entry>, String> {
     let ports = context.packet.ports();
     let named = match port {
         None => None,
@@ -440,10 +440,10 @@ mod tests {
         let mheard = crate::test_util::spawn_station().0.mheard.clone();
         for (call, port) in [("N7LEM", "vhf0"), ("W1AW", "udp0")] {
             mheard
-                .update(&urf::types::mheard::Heard {
+                .update(&urf::store::mheard::Heard {
                     id: id(call),
                     port: Some(port::Name::parse(port).unwrap()),
-                    mode: urf::types::mheard::Mode::Packet,
+                    mode: urf::store::mheard::Mode::Packet,
                     timestamp: jiff::Timestamp::constant(1_700_000_000, 0),
                     digis: vec![],
                     frequency: None,
@@ -472,10 +472,10 @@ mod tests {
     async fn heard_lists_use_the_supplied_clock_and_timezone() {
         let mheard = crate::test_util::spawn_station().0.mheard.clone();
         mheard
-            .update(&urf::types::mheard::Heard {
+            .update(&urf::store::mheard::Heard {
                 id: id("N7LEM"),
                 port: Some(urf::port::Name::parse("vhf0").unwrap()),
-                mode: urf::types::mheard::Mode::Packet,
+                mode: urf::store::mheard::Mode::Packet,
                 timestamp: jiff::Timestamp::constant(1_700_000_000, 0),
                 digis: vec![],
                 frequency: None,

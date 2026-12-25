@@ -36,9 +36,7 @@ use messagesd_client::forward::session as forward;
 
 use messagesd_client::forward::session::Link;
 use urf::circuit;
-use urf::types::circuit::Close;
-use urf::types::circuit::Reason;
-use urf::types::circuit::Received;
+use urf::circuit::{Close, Reason, Received};
 
 /// Maximum input line length.
 const MAX_LINE_LEN: usize = 512;
@@ -389,8 +387,8 @@ mod tests {
     use std::sync::Arc;
     use tokio::net::{TcpListener, TcpStream};
     use tokio_util::codec::LinesCodec;
+    use urf::mail::message;
     use urf::packetd::Protocol;
-    use urf::types::message;
     use urf_forward::fbb::transfer;
 
     fn answering_forward(offered: Option<&'static str>) -> messagesd_client::forward::Handle {
@@ -527,8 +525,8 @@ mod tests {
     #[tokio::test]
     async fn a_pat_gateway_login_places_the_call_and_joins_the_caller_to_it() {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        use urf::circuit::Received;
         use urf::transport::Endpoint;
-        use urf::types::circuit::Received;
         let id = |s: &str| station::Id::parse(s).unwrap();
         let (calls_tx, mut calls) = tokio::sync::mpsc::channel(1);
         let packet = Arc::new(urf::packetd::testing::Double::answering(calls_tx).protocol());

@@ -13,13 +13,13 @@ use station_api::v1;
 
 use urf::config::{AtCall, ForwardRemoteConfig, MailConfig};
 use urf::dial::Address;
+use urf::mail::message;
+use urf::mail::message::testing::{NOW, new_message};
 use urf::packet::double::example::{netrom_established, node_identity};
 use urf::packet::double::{self, Double, Recorder};
 use urf::station;
 use urf::station::testing::id;
 use urf::stationd::testing::serving::Listening;
-use urf::types::message;
-use urf::types::message::testing::{NOW, new_message};
 
 const WITHIN: Duration = Duration::from_secs(20);
 const GREETING: &[u8] = b"[FBB-7.0.10-FHB$]\rW1AW BBS>\r";
@@ -73,7 +73,7 @@ impl Drop for Running {
 
 fn queue(client: &messagesd_client::Client, runtime: &tokio::runtime::Runtime) -> message::Id {
     let new = message::New {
-        dst: urf::types::message::testing::station("KZ2X", "VK2DOT"),
+        dst: urf::mail::message::testing::station("KZ2X", "VK2DOT"),
         bid: message::Bid::new("BID1"),
         ..new_message(message::Type::Personal, "N7LEM", "KZ2X", "Lunch", NOW)
     };
@@ -182,7 +182,7 @@ impl Running {
     }
 
     fn outcomes(&self) -> Vec<(String, station::Id, u32, u32)> {
-        let told = |history: urf::types::fwd_history::DestinationHistory| {
+        let told = |history: urf::mail::fwd_history::DestinationHistory| {
             let dst = history.dst;
             history
                 .partners

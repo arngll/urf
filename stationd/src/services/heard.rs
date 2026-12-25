@@ -24,7 +24,7 @@ pub fn spawn(config: &HeardConfig, heard: mheard::Handle, cancel: CancellationTo
 mod tests {
     use super::*;
     use urf::station;
-    use urf::types::mheard as heard_types;
+    use urf::store::mheard as heard_types;
 
     fn heard_on(call: &str, at: i64) -> heard_types::Heard {
         heard_types::Heard {

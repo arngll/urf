@@ -7,7 +7,7 @@ use tokio::process::Command;
 
 use super::*;
 use crate::circuit::pair;
-use crate::types::circuit::{Close, Received, Size, Terminal};
+use crate::circuit::{Close, Received, Size, Terminal};
 
 const WITHIN: Duration = Duration::from_secs(20);
 

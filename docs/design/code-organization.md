@@ -431,30 +431,28 @@ it.  The cost is moving
 about 200 tests and their helpers, most of which are in `testkit`
 already, and re-keying the nextest groups in `.config/nextest.toml`.
 
-**`urf` is divided by subject.**  `urf::types` goes away.  Each row of
-the appendix's table of `urf::types` moves to the module in its last
-column, and for the protocols `types`, `codec` and `wire` are joined:
-`urf::netrom` has the alias, the codec for NET/ROM's headers and NODES
-broadcasts, and the packet.v1 forms.  The rows that belong to mail, APRS
-and login leave `urf` with those subjects.
+**`urf` is divided by subject.**  Each definition is in the module of
+its subject, and what `urf` has for a protocol is one module.
+`urf::netrom` has the alias, with the codec for NET/ROM's headers and
+NODES broadcasts in its submodule `codec` and the packet.v1 forms in
+`wire`.  The two are not joined with the types into one namespace,
+because each has names, such as `Frame` and `Error`, that another has
+too.  The modules that belong to mail, APRS and login leave `urf` with
+those subjects.
 
-The shared types keep the names they have and move to where they
-belong.  `urf::types::station::Id` becomes `urf::station::Id`, and a
-type that every program names, such as `Callsign`, may be exported from
-the top of the crate as `urf::Callsign`.  The client of the station
-socket has the name `urf::station` today and gives it up.  Nearly every
-file in the workspace names `urf::types::station`, so this is the
-largest rename of all.  It is made in batches, with one build and one
-test run for a batch and not for each row.
+A station's address is `urf::station::Id`, and a type that every program
+names, such as `Callsign`, may be exported from the top of the crate as
+`urf::Callsign`.  The client of the station socket is `urf::stationd`,
+as the attachment to packetd is `urf::packetd`.
 
 **Each helper that tests share is beside the code it stands in for.**
 This is about what other crates' tests build on, and not about `urf`'s
 own tests, which stay beside the code they test.  A shared type or
 interface in `urf` has a module `testing` beside it, behind the feature
-`test-util`: `types::station`, `types::message` and `config` have the
-values that tests start from, `circuit` has a circuit that reads what
-the test sends it, `packetd` has an attachment that answers as the test
-chooses, and `station` serves a station socket in the test.  The
+`test-util`: `station`, `mail::message` and `config` have the values
+that tests start from, `circuit` has a circuit that reads what the test
+sends it, `packetd` has an attachment that answers as the test chooses,
+and `stationd` serves a station socket in the test.  The
 `testing` modules of the types also hold their `Arbitrary`
 implementations, which could not be in another crate, because proptest
 owns the trait and only the crate that owns `station::Id` may implement

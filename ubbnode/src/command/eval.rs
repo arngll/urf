@@ -12,7 +12,7 @@ use crate::definitions::read::Form;
 use crate::definitions::{Command, Diagnostic, Value};
 use crate::session::State;
 use crate::session::mode::Next;
-use urf::types::message;
+use urf::mail::message;
 
 /// Outcome of the command on the session
 ///

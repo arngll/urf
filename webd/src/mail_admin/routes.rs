@@ -18,9 +18,9 @@ use messagesd_client::message::Requester;
 use urf::store::StoreError;
 
 use crate::HttpState;
+use urf::mail::message;
+use urf::mail::user::Change;
 use urf::station;
-use urf::types::message;
-use urf::types::user::Change;
 use userd_client::auth::{Flags, Role};
 
 use crate::auth::SysopAuth;

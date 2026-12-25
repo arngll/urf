@@ -23,6 +23,7 @@ use crate::config::{
     self as cfg, AtCall, FilterResult, ForwardRemoteConfig, ForwardVia, Forwarding, MailConfig,
     Security, TimeBand, Transmit, listener, ttylink,
 };
+use crate::mail::{abtp, ha, message};
 use crate::netrom::routing::Quality;
 use crate::packet::identity;
 use crate::packet::link::{Framing, Mode, Modulation};
@@ -31,7 +32,6 @@ use crate::rose::MaxCalls;
 use crate::rose::testing::max_calls;
 use crate::station;
 use crate::station::wire::{NeighborOptions, PortIdentity};
-use crate::types::{abtp, ha, message};
 use crate::{ax25, netrom, port, rose};
 
 const SPAN_SECONDS: u64 = 631_107_417_600;
@@ -621,7 +621,7 @@ fn chat() -> BoxedStrategy<cfg::ChatConfig> {
 fn convers() -> BoxedStrategy<cfg::ConversConfig> {
     let channels = vec((text().prop_map(|n| n.to_ascii_lowercase()), any::<u32>()), 0..2)
         .prop_map(|pairs| pairs.into_iter().collect::<BTreeMap<_, _>>());
-    let host = "\\S{1,10}".prop_map(|name| name.parse::<crate::types::convers::Name>().unwrap());
+    let host = "\\S{1,10}".prop_map(|name| name.parse::<crate::convers::Name>().unwrap());
     (addresses(), option::of(host), channels, vec(any::<station::Id>(), 0..2))
         .prop_map(|(address, host, channels, links)| cfg::ConversConfig {
             address,

@@ -7,7 +7,7 @@
 //!
 //! - [`station`], [`port`], [`interface`], [`ax25`], [`netrom`], [`rose`],
 //!   [`arngll`], [`ip`], [`arp`], [`time`], [`duration`], [`crypto`],
-//!   [`types`]: the domain's types.
+//!   [`convers`]: the domain's types.
 //! - [`kdl`], [`listen`], [`dial`], [`transport`], [`packet`],
 //!   [`retry`], [`telemetry`], [`shutdown`]: KDL helpers, serving and
 //!   dialing a tonic service, the session interface's terms, the
@@ -33,6 +33,7 @@
 pub mod arngll;
 pub mod arp;
 pub mod ax25;
+pub mod convers;
 #[cfg(feature = "full")]
 pub mod crypto;
 #[cfg(feature = "full")]
@@ -45,7 +46,6 @@ pub mod rose;
 pub mod station;
 #[cfg(any(feature = "full", feature = "packet-api"))]
 pub mod time;
-pub mod types;
 
 pub mod codec;
 #[cfg(feature = "dial")]
@@ -82,13 +82,11 @@ pub mod calls;
 
 #[cfg(feature = "full")]
 pub mod child;
-#[cfg(feature = "circuit")]
 pub mod circuit;
 pub mod monitor;
 #[cfg(feature = "full")]
 pub mod session;
 
-#[cfg(feature = "full")]
 pub mod aprs;
 #[cfg(feature = "full")]
 pub mod mail;

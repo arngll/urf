@@ -4,9 +4,9 @@ use crate::forward::Gone;
 use crate::forward::abtp::{Frames, framed};
 use crate::forward::session::Link;
 use tokio::time::Duration;
+use urf::mail::abtp::Key;
 use urf::station;
 use urf::store::StoreError;
-use urf::types::abtp::Key;
 use urf_forward::abtp::{Inbound, handshake, inbound};
 use userd_client::auth::AuthService;
 

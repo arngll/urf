@@ -14,10 +14,10 @@ use tonic::Status;
 use tonic::transport::Server;
 use tonic::transport::server::Router;
 use urf::mail::Delivery;
+use urf::mail::message;
 use urf::service::well_formed;
 use urf::store::StoreError;
 use urf::time::Clock;
-use urf::types::message;
 
 use crate::delivery::Rules;
 use crate::store::{self, Stores};

@@ -34,7 +34,7 @@ use crate::definitions::read::Defined;
 use crate::definitions::read::Form;
 use crate::definitions::read::Named;
 use crate::session;
-use urf::types::message;
+use urf::mail::message;
 
 /// A command parser that can attempt to handle a line of input.
 ///
@@ -671,7 +671,7 @@ mod tests {
                     let from = from.map_or("-".to_string(), |v| v.to_string());
                     Evaluated::value(Value::Text(format!("list {range} from {from}")))
                 }
-                Self::New => Evaluated::value(Value::MsgList(urf::types::message::Selection::New)),
+                Self::New => Evaluated::value(Value::MsgList(urf::mail::message::Selection::New)),
                 Self::Send { to, subject } => {
                     Evaluated::value(Value::Word(format!("to {to}: {subject}")))
                 }
@@ -770,19 +770,19 @@ mod tests {
 
     #[tokio::test]
     async fn a_listing_is_printed_as_lines_and_named_by_number_inside_a_call() {
-        let sent = urf::types::message::Header {
-            dst: urf::types::message::Destination::Email("a@b.example".parse().unwrap()),
-            ..urf::types::message::testing::header(
+        let sent = urf::mail::message::Header {
+            dst: urf::mail::message::Destination::Email("a@b.example".parse().unwrap()),
+            ..urf::mail::message::testing::header(
                 3,
-                urf::types::message::Type::Personal,
+                urf::mail::message::Type::Personal,
                 "N7LEM",
                 "",
                 "Hi",
                 jiff::Timestamp::UNIX_EPOCH,
             )
         };
-        let sent = urf::types::message::testing::entry("N7LEM/SENT/3", sent);
-        let listed = Value::MsgList(urf::types::message::Selection::Listed(vec![sent]));
+        let sent = urf::mail::message::testing::entry("N7LEM/SENT/3", sent);
+        let listed = Value::MsgList(urf::mail::message::Selection::Listed(vec![sent]));
         assert_eq!(listed.to_string(), "/N7LEM/SENT/3");
         let header = "   ID Typ Stat From       To         Subject\n";
         assert_eq!(

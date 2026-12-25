@@ -17,10 +17,9 @@ use urf::netrom;
 use urf::netrom::routing;
 
 use jiff::Timestamp;
+use urf::mail::{fwd_history, message};
 use urf::port;
 use urf::station;
-use urf::types::fwd_history;
-use urf::types::message;
 
 /// A session entry (for the `USERS` command).
 #[derive(Debug, Clone, PartialEq)]
@@ -49,7 +48,7 @@ pub(crate) struct InfoData {
 /// computed.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct MheardDisplay {
-    pub entries: Vec<urf::types::mheard::Entry>,
+    pub entries: Vec<urf::store::mheard::Entry>,
     pub now: Timestamp,
 }
 
@@ -77,7 +76,7 @@ pub(crate) struct WpRecord {
     /// Station identity.
     pub id: station::Id,
     /// WP record type.
-    pub wp_type: urf::types::wp::Type,
+    pub wp_type: urf::mail::wp::Type,
     /// Operator name.
     pub name: String,
     /// Home BBS.
@@ -227,7 +226,7 @@ pub(crate) struct FwdStatData {
 #[derive(Debug, Clone)]
 pub(crate) struct MheardExtDisplay {
     /// The MHeard entries to format.
-    pub entries: Vec<urf::types::mheard::Entry>,
+    pub entries: Vec<urf::store::mheard::Entry>,
     /// Timezone for display.
     pub tz: jiff::tz::TimeZone,
     /// Whether to show verbose details (packet count, digipeater path).

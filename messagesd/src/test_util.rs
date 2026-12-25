@@ -7,11 +7,11 @@ use std::time::Duration;
 use messagesd_client::delivery::Accepted;
 use messagesd_client::{Client, message};
 use urf::config::MailConfig;
+use urf::mail::message::testing::NOW;
 use urf::station;
 use urf::station::testing::id;
 use urf::stationd::testing::serving::{self, Listening};
 use urf::time::Clock;
-use urf::types::message::testing::NOW;
 
 use crate::Station;
 use crate::store::Stores;
@@ -125,7 +125,7 @@ pub fn spawn_station_with_config(
 pub fn stored(
     messages: &message::Handle,
     delivery: urf::mail::Delivery,
-) -> Result<urf::types::message::Id, messagesd_client::forward::Rejection> {
+) -> Result<urf::mail::message::Id, messagesd_client::forward::Rejection> {
     messages.submit(delivery).map(Accepted::id)
 }
 

@@ -13,11 +13,10 @@ use tokio_util::task::TaskTracker;
 
 use internet_utils::answering::{Answering, Visitor};
 use internet_utils::handler::Given;
-use urf::circuit::{Circuit, Sender, pair, pump};
+use urf::circuit::{Circuit, Sender, Size, Terminal, pair, pump};
 use urf::config::listener::Serves;
 use urf::station;
 use urf::transport::Protocol;
-use urf::types::circuit::{Size, Terminal};
 use userd_client::auth::{Flags, Refused};
 
 const CIRCUIT_QUEUE: usize = 32;

@@ -6,12 +6,11 @@ use futures_util::{FutureExt as _, StreamExt as _};
 use station_api::v1;
 use tonic::{Status, Streaming};
 
-use urf::circuit::{Circuit, Reader, Sender};
+use urf::circuit::{Circuit, Reader, Received, Sender, Terminal};
 use urf::dial::Address;
 use urf::packet::wire::Malformed;
 use urf::station;
 use urf::transport::Protocol;
-use urf::types::circuit::{Received, Terminal};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Party {

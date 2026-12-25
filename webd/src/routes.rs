@@ -21,8 +21,8 @@ use serde::{Deserialize, Serialize};
 
 use chatd_client::chat::Topic;
 use messagesd_client::message::{Requester, Scope};
-use urf::types::aprs::Station;
-use urf::types::message;
+use urf::aprs::Station;
+use urf::mail::message;
 
 use super::HttpState;
 use super::aprs_pages;
@@ -99,7 +99,7 @@ async fn handle_users(State(state): State<HttpState>) -> Result<Html, StatusCode
     Ok(pages::page_users(call, &sessions))
 }
 
-fn heard(state: &HttpState) -> Result<Vec<urf::types::mheard::Entry>, StatusCode> {
+fn heard(state: &HttpState) -> Result<Vec<urf::store::mheard::Entry>, StatusCode> {
     state.mheard.all_entries().map_err(|e| {
         log::error!("store error: {e}");
         crate::unread(&e)
@@ -547,14 +547,14 @@ mod tests {
             jiff::Timestamp::constant(1_700_000_000, 0)
         );
         let w1aw = urf::station::testing::who("W1AW");
-        let expected = urf::types::wp::Record {
+        let expected = urf::mail::wp::Record {
             name: "Hiram".into(),
-            wp_type: urf::types::wp::Type::User,
+            wp_type: urf::mail::wp::Type::User,
             changed: true,
             seen_count: 1,
             last_modified: Some(jiff::Timestamp::constant(1_700_000_000, 0)),
             last_seen: Some(jiff::Timestamp::constant(1_700_000_000, 0)),
-            ..urf::types::wp::Record::new(w1aw)
+            ..urf::mail::wp::Record::new(w1aw)
         };
         assert_eq!(ts.users.wp.lookup(&w1aw).unwrap(), Some(expected));
     }
@@ -664,7 +664,7 @@ mod tests {
         let (ts, _cancel) = messagesd::test_util::spawn_station();
         add_sysop(&ts).await;
         let w1aw = urf::station::testing::who("W1AW");
-        ts.users.profiles.change(&w1aw, &urf::types::user::Change::default()).unwrap();
+        ts.users.profiles.change(&w1aw, &urf::mail::user::Change::default()).unwrap();
         let app = app_for(&ts);
 
         for path in ["/profiles", "/mail-admin/users"] {
@@ -744,7 +744,7 @@ mod tests {
         let (ts, _cancel) = messagesd::test_util::spawn_station();
         let created = jiff::Timestamp::constant(1_700_000_000, 0);
         let new = |kind, from, to, subject| {
-            urf::types::message::testing::new_message(kind, from, to, subject, created)
+            urf::mail::message::testing::new_message(kind, from, to, subject, created)
         };
         let messages = &ts.messagesd.messages;
         let bulletin = new(message::Type::Bulletin, "K1ABC", "ALL", "Field Day");

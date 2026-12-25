@@ -15,8 +15,8 @@ use urf::circuit::tty::Terminal;
 use urf::config::services::Attach;
 use urf::session::{Destinations, Ringing, Service};
 use urf::station;
+use urf::store::mheard;
 use urf::transport::{Address, Protocol};
-use urf::types::mheard;
 use userd_client::auth::AuthService;
 
 const CHATD_ANSWERS: Duration = Duration::from_millis(250);

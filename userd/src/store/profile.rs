@@ -9,10 +9,8 @@ use std::path::Path;
 use urf::store::actor::Reader;
 use urf::store::column_usize;
 
-use urf::types::user;
-use urf::types::wp;
-
-use urf::types::message;
+use urf::mail::user::Query;
+use urf::mail::{message, user, wp};
 
 use jiff::Timestamp;
 use rusqlite::{OptionalExtension, Transaction, params, params_from_iter};
@@ -20,7 +18,6 @@ use urf::station;
 
 use urf::store::error::StoreError;
 use urf::store::parse_db_timestamp;
-use urf::types::user::Query;
 
 use crate::store::schema;
 use crate::store::wp::do_update;
@@ -413,8 +410,8 @@ mod tests {
             .white_pages()
             .update(
                 &who("N7LEM"),
-                urf::types::wp::Type::User,
-                &urf::types::wp::UpdateInfo::default(),
+                urf::mail::wp::Type::User,
+                &urf::mail::wp::UpdateInfo::default(),
                 now(),
             )
             .unwrap();
@@ -537,14 +534,14 @@ mod tests {
     }
 
     fn heard(store: &Handle, call: &str, name: &str, homebbs: &str) {
-        let info = urf::types::wp::UpdateInfo {
+        let info = urf::mail::wp::UpdateInfo {
             name: Some(name.to_owned()),
             homebbs: message::At::new(homebbs),
             qth: Some("Newington".to_owned()),
             zip: Some("06111".to_owned()),
         };
         let wp = store.white_pages();
-        wp.update(&who(call), urf::types::wp::Type::User, &info, now()).unwrap();
+        wp.update(&who(call), urf::mail::wp::Type::User, &info, now()).unwrap();
     }
 
     fn directory() -> Handle {

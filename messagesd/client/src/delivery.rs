@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: ISC
 
-use urf::types::message;
+use urf::mail::message;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Accepted {

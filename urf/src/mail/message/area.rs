@@ -393,9 +393,9 @@ mod tests {
     use proptest::prelude::*;
 
     use super::*;
+    use crate::mail::message::testing::{NOW, area, entry, header, name, station};
+    use crate::mail::message::{Destination, Selection, Type};
     use crate::station::testing::who;
-    use crate::types::message::testing::{NOW, area, entry, header, name, station};
-    use crate::types::message::{Destination, Selection, Type};
 
     fn number(n: u32) -> Number {
         Number::new(n).unwrap()

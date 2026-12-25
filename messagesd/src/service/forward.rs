@@ -12,8 +12,8 @@ use tokio::sync::mpsc;
 use tokio_stream::Stream;
 use tokio_stream::wrappers::ReceiverStream;
 use tonic::{Request, Response, Status, Streaming};
+use urf::mail::message;
 use urf::station;
-use urf::types::message;
 
 use super::well_formed;
 

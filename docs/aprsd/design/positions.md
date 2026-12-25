@@ -31,11 +31,11 @@ symbol in either form.
 
 ## The types
 
-`Symbol`, `Course` and `Ambiguity` in `urf::types` each hold only the
-values that APRS allows.  A symbol has a table of `/`, `\`, a digit or a
-capital letter, and a printable code.  A course is 0 to 360 degrees, with
-0 for unknown.  An ambiguity is the number of digits, 0 to 4, that the
-sender left out of the position.  All three are made with `TryFrom`, both
-from a packet and from a message of the APRS interface, so a value out of
-range is refused where it is read and the code after that does not check
-it again.
+`Symbol` and `Course` in `urf::aprs` and `Ambiguity` in `urf::aprs::geo`
+each hold only the values that APRS allows.  A symbol has a table of
+`/`, `\`, a digit or a capital letter, and a printable code.  A course
+is 0 to 360 degrees, with 0 for unknown.  An ambiguity is the number of
+digits, 0 to 4, that the sender left out of the position.  All three are
+made with `TryFrom`, both from a packet and from a message of the APRS
+interface, so a value out of range is refused where it is read and the
+code after that does not check it again.

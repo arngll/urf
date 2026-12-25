@@ -7,7 +7,7 @@ use tokio::sync::{mpsc, oneshot};
 use tokio::time::Instant;
 
 use crate::circuit;
-use crate::types::circuit::Terminal;
+use crate::circuit::Terminal;
 use urf_term::{Mode, NetworkHandle};
 
 const QUEUE: usize = 4;

@@ -37,7 +37,7 @@ use crate::fbb::transfer;
 use urf::config::DEFAULT_MAX_FBB_BLOCK_SIZE;
 use urf::config::ForwardRemoteConfig;
 use urf::config::Forwarding;
-use urf::types::message;
+use urf::mail::message;
 
 // ---------------------------------------------------------------------------
 // Actions & TX entry

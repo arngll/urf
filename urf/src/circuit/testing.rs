@@ -3,7 +3,7 @@
 use tokio::sync::mpsc;
 
 use super::{Error, Reader};
-use crate::types::circuit::Received;
+use crate::circuit::Received;
 
 pub struct Scripted(pub mpsc::Receiver<Result<Received, Error>>);
 

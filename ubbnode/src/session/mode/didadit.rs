@@ -4,8 +4,8 @@ use log::{info, warn};
 
 use messagesd_client::message::Requester;
 use urf::mail::Delivery;
+use urf::mail::message;
 use urf::store::StoreError;
-use urf::types::message;
 use urf_forward::didadit::block::InfoFields;
 use urf_forward::didadit::session::Action;
 use urf_forward::didadit::session::DidaditSession;
@@ -175,8 +175,8 @@ mod tests {
     use crate::session::Proven;
     use bytes::Bytes;
     use tokio::sync::mpsc;
+    use urf::mail::message;
     use urf::station;
-    use urf::types::message;
     use urf_forward::didadit::session::Action;
     use urf_term::NetworkHandle;
 
@@ -217,7 +217,7 @@ mod tests {
             Delivery {
                 msg_type: message::Type::Personal,
                 from: "VK2DOT".into(),
-                dst: urf::types::message::testing::station("VK2DOT", ""),
+                dst: urf::mail::message::testing::station("VK2DOT", ""),
                 bid: message::Bid::new("DIDAF4EGJ5QK"),
                 subject: "notes.txt".into(),
                 body: Bytes::from_static(b"notes"),
@@ -252,7 +252,7 @@ mod tests {
     fn downloading() -> Downloading {
         let (ts, _cancel) = crate::test_util::spawn_station();
         let messages = ts.messagesd.messages.clone();
-        let new = urf::types::message::testing::new_message(
+        let new = urf::mail::message::testing::new_message(
             message::Type::Personal,
             "VK2DOT",
             "N7LEM",
@@ -280,7 +280,7 @@ mod tests {
         let mut tty = urf_term::Tty::new(reader, writer);
         let mut state =
             State::new(id("N7LEM"), Proven::Nothing, id("VK2DOT"), userd::test_util::sessions());
-        let name = urf::types::message::testing::name("N7LEM/1");
+        let name = urf::mail::message::testing::name("N7LEM/1");
         let transfer = Transfer::Download { message: name.clone(), file: "1_Notes.txt".to_owned() };
         let mut mode = DidaditMode::new(mail, transfer);
         let sending = tokio::spawn(async move { mode.run(&mut tty, &mut state).await });
