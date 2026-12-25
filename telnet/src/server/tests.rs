@@ -156,20 +156,38 @@ async fn a_caller_hanging_up_ends_its_circuit() {
     assert_eq!(circuit.recv().await, Ok(Received::Closed(Close::normal())));
 }
 
-#[tokio::test]
-async fn a_circuit_that_takes_no_more_ends_the_bridge() {
-    let (_caller, circuit, bridge) = bridged(b"x").await;
-    let (_sender, reader) = circuit.split();
-    drop(reader);
-    bridge.await.unwrap();
+#[tokio::test(start_paused = true)]
+async fn output_queued_when_the_circuit_closes_reaches_a_caller_who_goes_on_typing() {
+    let (mut caller, station) = tokio::io::duplex(4);
+    let (ours, theirs) = pair(64);
+    for _ in 0..64 {
+        theirs.send(Bytes::from_static(b"line ")).await.unwrap();
+    }
+    drop(theirs);
+    let broke = std::sync::OnceLock::new();
+    let bridged = bridge(TelnetStream::new(station), ours, &broke);
+    let caller = async {
+        caller.write_all(b"BYE\r").await.unwrap();
+        let mut heard = String::new();
+        caller.read_to_string(&mut heard).await.unwrap();
+        heard
+    };
+    let ((), heard) = tokio::join!(bridged, caller);
+    assert_eq!(heard, "line ".repeat(64));
 }
 
 #[tokio::test]
-async fn a_circuit_that_cannot_be_told_of_the_callers_echo_ends_the_bridge() {
-    let (_caller, circuit, bridge) = bridged(&[IAC, DONT, ECHO]).await;
-    let (_sender, reader) = circuit.split();
-    drop(reader);
-    bridge.await.unwrap();
+async fn a_circuit_that_takes_no_more_input_is_still_heard_until_it_closes() {
+    for typed in [&b"x"[..], &[IAC, DONT, ECHO]] {
+        let (mut caller, circuit, bridge) = bridged(typed).await;
+        let (sender, reader) = circuit.split();
+        drop(reader);
+        caller.write_all(b"y").await.unwrap();
+        sender.send(Bytes::from_static(b"hi")).await.unwrap();
+        assert_eq!(heard(&mut caller, 2).await, b"hi");
+        drop(sender);
+        bridge.await.unwrap();
+    }
 }
 
 struct Unwritable {

@@ -4,6 +4,8 @@ use bytes::Bytes;
 
 #[cfg(feature = "circuit")]
 mod gathering;
+#[cfg(feature = "circuit")]
+mod queued;
 #[cfg(all(feature = "circuit", any(test, feature = "test-util")))]
 pub mod testing;
 #[cfg(feature = "circuit")]

@@ -295,6 +295,55 @@ mod tests {
         );
     }
 
+    #[tokio::test(start_paused = true)]
+    async fn the_called_station_is_heard_while_its_circuit_has_no_room_for_what_the_user_types() {
+        let (near, mut far) = pair(1);
+        let mut mode = GatewayMode::new(Placed::from(near));
+        let mut io = MockIo::new();
+        let user = io.feed();
+        let called = tokio::spawn(async move {
+            user.send(Bytes::from("one\rtwo\rthree\r")).await.unwrap();
+            after(1000).await;
+            for line in ["four\n", "five\n", "six\n"] {
+                let sent = far.send(Bytes::from(line));
+                tokio::time::timeout(Duration::from_secs(60), sent).await.unwrap().unwrap();
+            }
+            for line in ["one\r", "two\r", "three\r"] {
+                assert_eq!(far.recv().await, Ok(Received::Data(Bytes::from(line))));
+            }
+            user
+        });
+        let mut state = test_state();
+
+        assert_eq!(mode.run(io.tty(), &mut state).await, Some(Leave::Back));
+        called.await.unwrap();
+        assert_eq!(
+            io.take_output().await,
+            ["Connected\n", "four\n", "five\n", "six\n", "Disconnected by remote\n"]
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn what_the_called_station_said_before_it_hung_up_is_shown_to_a_user_who_goes_on_typing()
+    {
+        let (near, far) = pair(16);
+        for _ in 0..16 {
+            far.send(Bytes::from("line\n")).await.unwrap();
+        }
+        drop(far);
+        let mut mode = GatewayMode::new(Placed::from(near));
+        let mut io = MockIo::new();
+        let user = io.feed();
+        user.send(Bytes::from("one\rtwo\rthree\r")).await.unwrap();
+        let mut state = test_state();
+
+        assert_eq!(mode.run(io.tty(), &mut state).await, Some(Leave::Back));
+        let mut expected = vec!["Connected\n"];
+        expected.extend(["line\n"; 16]);
+        expected.push("Disconnected by remote\n");
+        assert_eq!(io.take_output().await, expected);
+    }
+
     #[tokio::test]
     async fn a_circuit_the_engine_closed_tells_the_operator_why() {
         let (mut mode, _far, script, _collected) = scripted();

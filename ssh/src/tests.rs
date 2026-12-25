@@ -149,3 +149,103 @@ async fn a_registered_key_is_refused_when_userd_does_not_give_the_keys_within_fi
         ["VK2DOT cannot be checked: userd did not answer within 5s"]
     );
 }
+
+struct Shells {
+    circuit: Option<Circuit>,
+    channel: Option<Channel<Msg>>,
+    over: CancellationToken,
+    carried: Option<tokio::sync::oneshot::Sender<()>>,
+}
+
+impl russh::server::Handler for Shells {
+    type Error = russh::Error;
+
+    async fn auth_none(&mut self, _user: &str) -> Result<Auth, Self::Error> {
+        Ok(Auth::Accept)
+    }
+
+    async fn channel_open_session(
+        &mut self,
+        channel: Channel<Msg>,
+        reply: ChannelOpenHandle,
+        _session: &mut Session,
+    ) -> Result<(), Self::Error> {
+        self.channel = Some(channel);
+        reply.accept().await;
+        Ok(())
+    }
+
+    async fn shell_request(
+        &mut self,
+        id: ChannelId,
+        session: &mut Session,
+    ) -> Result<(), Self::Error> {
+        let (circuit, channel) = (self.circuit.take().unwrap(), self.channel.take().unwrap());
+        let (over, carried) = (self.over.clone(), self.carried.take().unwrap());
+        tokio::spawn(async move {
+            carry(circuit, channel, over).await;
+            let _ = carried.send(());
+        });
+        session.channel_success(id)
+    }
+}
+
+struct Carried {
+    session: Handle<Trusting>,
+    channel: Channel<russh::client::Msg>,
+    done: tokio::sync::oneshot::Receiver<()>,
+}
+
+async fn carried(circuit: Circuit, window: u32) -> Carried {
+    let (client, server) = tokio::io::duplex(64 * 1024);
+    let over = CancellationToken::new();
+    let (carried, done) = tokio::sync::oneshot::channel();
+    let handler = Shells {
+        circuit: Some(circuit),
+        channel: None,
+        over: over.clone(),
+        carried: Some(carried),
+    };
+    let config = Arc::new(russh::server::Config { keys: vec![key(7)], ..Default::default() });
+    tokio::spawn(async move {
+        let (_handle, session) =
+            russh::server::start_stream(config, server, handler).await.unwrap();
+        let _ = session.await;
+        over.cancel();
+    });
+    let config = Arc::new(Config { window_size: window, ..Config::default() });
+    let mut session = russh::client::connect_stream(config, client, Trusting).await.unwrap();
+    assert!(session.authenticate_none("KZ2X").await.unwrap().success());
+    let mut channel = session.channel_open_session().await.unwrap();
+    channel.request_shell(true).await.unwrap();
+    while !matches!(channel.wait().await.unwrap(), russh::ChannelMsg::Success) {}
+    Carried { session, channel, done }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_channel_whose_client_takes_nothing_is_let_go_a_minute_after_the_program_ends() {
+    let (ours, theirs) = pair(CIRCUIT_QUEUE);
+    let caller = carried(ours, 1).await;
+    theirs.send("73".into()).await.unwrap();
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    let ended = Instant::now();
+    drop(theirs);
+    caller.done.await.unwrap();
+    assert_eq!(ended.elapsed().as_secs(), 60);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_channel_is_let_go_a_minute_after_its_client_leaves_a_program_that_reads_nothing() {
+    let (ours, theirs) = pair(1);
+    let Carried { session, channel, done } = carried(ours, 1).await;
+    theirs.send("73".into()).await.unwrap();
+    for _ in 0..4 {
+        channel.data(&b"typed\r"[..]).await.unwrap();
+        tokio::time::sleep(Duration::from_secs(1)).await;
+    }
+    let left = Instant::now();
+    drop((channel, session));
+    done.await.unwrap();
+    assert_eq!(left.elapsed().as_secs(), 60);
+    assert!(theirs.send("73".into()).await.is_err());
+}

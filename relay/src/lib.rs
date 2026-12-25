@@ -645,6 +645,59 @@ mod tests {
         );
     }
 
+    async fn joined(
+        room: usize,
+    ) -> (tokio::io::DuplexStream, circuit::Circuit, tokio::task::JoinHandle<io::Result<()>>) {
+        let (calls_tx, mut calls) = tokio::sync::mpsc::channel(1);
+        let packet = urf::packetd::testing::Double::answering(calls_tx).protocol();
+        let (near, mut client) = tokio::io::duplex(room);
+        let addr: SocketAddr = "127.0.0.1:6300".parse().unwrap();
+        let serving = tokio::spawn(async move {
+            serve(near, addr, false, &Login::Open, &packet, None).await
+        });
+        client.write_all(b"K1ABC\r\nsecret$7$W1AW\r\n").await.unwrap();
+        let mut greeting = [0; 31];
+        client.read_exact(&mut greeting).await.unwrap();
+        assert_eq!(&greeting, b"Password :\r\nConnected to W1AW\r\n");
+        let (_endpoint, far) = calls.recv().await.expect("the call is placed");
+        (client, far, serving)
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_called_station_is_heard_while_its_circuit_has_no_room_for_what_the_caller_types() {
+        let (client, mut far, _serving) = joined(16).await;
+        let (mut hears, mut types) = tokio::io::split(client);
+        let typing = tokio::spawn(async move { types.write_all(&[b'x'; 1024]).await });
+        tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+        far.send(bytes::Bytes::from_static(b"FF\r")).await.unwrap();
+        let mut heard = [0; 3];
+        let hearing =
+            tokio::time::timeout(std::time::Duration::from_secs(60), hears.read_exact(&mut heard));
+        hearing.await.expect("the called station is heard").unwrap();
+        assert_eq!(&heard, b"FF\r");
+        let mut typed = 0;
+        while typed < 1024 {
+            let Ok(Received::Data(data)) = far.recv().await else { panic!("after {typed}") };
+            typed += data.len();
+        }
+        assert_eq!(typed, 1024);
+        typing.await.unwrap().unwrap();
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn what_the_called_station_said_before_it_hung_up_reaches_a_caller_who_goes_on_typing() {
+        let (mut client, far, serving) = joined(32).await;
+        for _ in 0..16 {
+            far.send(bytes::Bytes::from_static(b"FC EM 1_W1AW 73 73 0\r")).await.unwrap();
+        }
+        drop(far);
+        client.write_all(b"FF\r").await.unwrap();
+        let mut heard = String::new();
+        client.read_to_string(&mut heard).await.unwrap();
+        assert_eq!(heard, "FC EM 1_W1AW 73 73 0\r".repeat(16));
+        serving.await.unwrap().unwrap();
+    }
+
     #[tokio::test]
     async fn a_b1_partners_compressed_body_is_stored_as_it_was_written() {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};

@@ -694,6 +694,108 @@ mod channel_adapter_tests {
         assert!(rest.len() <= 1, "{rest:?}");
     }
 
+    #[tokio::test(start_paused = true)]
+    async fn a_pump_gives_up_a_stream_that_takes_nothing_for_a_minute_after_its_circuit_closes() {
+        let (ours, theirs) = pair(4);
+        let (near, _far) = tokio::io::duplex(1);
+        let pumped = pump(ours, near);
+        theirs.send(Bytes::from_static(b"73")).await.unwrap();
+        tokio::time::sleep(Duration::from_secs(600)).await;
+        assert!(!pumped.hung_up.is_cancelled());
+        let closed = tokio::time::Instant::now();
+        drop(theirs);
+        pumped.hung_up.cancelled().await;
+        assert_eq!(closed.elapsed().as_secs(), 60);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_relay_goes_on_with_output_while_its_circuit_has_no_room_for_input() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let (ours, mut theirs) = pair(1);
+        let (near, far) = tokio::io::duplex(1);
+        tokio::spawn(relay(ours, near));
+        let (mut hears, mut types) = tokio::io::split(far);
+        let typing = tokio::spawn(async move { types.write_all(b"typed ahead").await });
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        theirs.send(Bytes::from_static(b"73")).await.unwrap();
+        let flushed = asked_to_flush(&theirs).await;
+        let mut heard = [0; 2];
+        hears.read_exact(&mut heard).await.unwrap();
+        assert_eq!(&heard, b"73");
+        assert_eq!(flushed.await, Ok(()));
+        let mut typed = Vec::new();
+        while typed.len() < 11 {
+            match theirs.recv().await {
+                Ok(Received::Data(data)) => typed.extend_from_slice(&data),
+                other => panic!("{other:?} after {typed:?}"),
+            }
+        }
+        assert_eq!(typed, b"typed ahead");
+        typing.await.unwrap().unwrap();
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_relay_writes_what_was_sent_before_its_circuit_closed_however_slowly_it_is_taken() {
+        use tokio::io::AsyncReadExt;
+        let (ours, theirs) = pair(8);
+        let (near, mut far) = tokio::io::duplex(1);
+        let relaying = tokio::spawn(relay(ours, near));
+        for sent in [b"one ", b"two ", b"end."] {
+            theirs.send(Bytes::from_static(sent)).await.unwrap();
+        }
+        drop(theirs);
+        let mut heard = Vec::new();
+        loop {
+            tokio::time::sleep(Duration::from_secs(10)).await;
+            let mut next = [0];
+            if far.read(&mut next).await.unwrap() == 0 {
+                break;
+            }
+            heard.extend_from_slice(&next);
+        }
+        assert_eq!(heard, b"one two end.");
+        relaying.await.unwrap();
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_relay_ends_a_minute_after_its_far_end_that_takes_nothing_stops_sending() {
+        let (ours, mut theirs) = pair(4);
+        let (near, _far) = tokio::io::duplex(1);
+        let gone = tokio::io::join(tokio::io::empty(), near);
+        theirs.send(Bytes::from_static(b"73")).await.unwrap();
+        let began = tokio::time::Instant::now();
+        relay(ours, gone).await;
+        assert_eq!(began.elapsed().as_secs(), 60);
+        assert_eq!(theirs.recv().await, Ok(Received::Closed(Close::normal())));
+    }
+
+    struct Clearing(tokio::sync::oneshot::Receiver<()>);
+
+    #[async_trait::async_trait]
+    impl Reader for Clearing {
+        async fn recv(&mut self) -> Result<Received, Error> {
+            Ok(Received::Closed(Close::normal()))
+        }
+
+        async fn closed(&mut self) {
+            let _ = (&mut self.0).await;
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_relay_waits_until_its_circuit_has_been_cleared() {
+        let (cleared, clearing) = oneshot::channel();
+        let (sent, _to_send) = mpsc::channel(1);
+        let closed = CancellationToken::new();
+        let circuit = Circuit::new(Sender::new(sent, closed.clone()), Box::new(Clearing(clearing)));
+        let relaying = tokio::spawn(relay(circuit, tokio::io::duplex(1).0));
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        assert!(closed.is_cancelled());
+        assert!(!relaying.is_finished());
+        cleared.send(()).unwrap();
+        relaying.await.unwrap();
+    }
+
     #[tokio::test]
     async fn a_pumped_stream_that_ends_ends_its_circuit_as_normal() {
         let (ours, mut theirs) = pair(4);
