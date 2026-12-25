@@ -484,7 +484,7 @@ mod tests {
         };
         let email = entry("N7LEM/SENT/3", email);
         let html = list_content(&listing(&[&email], 1, 1, "", ListFilter::All)).into_string();
-        let link = "<a href=\"/webmail/read/N7LEM%2FSENT/3\">/N7LEM/SENT/3</a>";
+        let link = "<a href=\"/webmail/read/N7LEM/SENT/3\">/N7LEM/SENT/3</a>";
         assert!(html.contains(link), "{html}");
     }
 
@@ -545,8 +545,8 @@ mod tests {
         assert!(html.contains("Attachments"));
         assert!(html.contains("document.pdf"));
         assert!(html.contains("photo.jpg"));
-        assert!(html.contains("/webmail/attachment/VK2DOT/10/0"));
-        assert!(html.contains("/webmail/attachment/VK2DOT/10/1"));
+        assert!(html.contains("/webmail/attachment/0/VK2DOT/10"));
+        assert!(html.contains("/webmail/attachment/1/VK2DOT/10"));
     }
 
     #[test]
@@ -762,7 +762,7 @@ mod tests {
         let html = page_list(&id("N7LEM"), &sent).into_string();
         for expected in [
             "<h2>Sent</h2>",
-            "<a href=\"/webmail/read/N7LEM%2FSENT/2\">/N7LEM/SENT/2</a>",
+            "<a href=\"/webmail/read/N7LEM/SENT/2\">/N7LEM/SENT/2</a>",
             "<td>VK2DOT</td>",
             "href=\"/webmail/sent?page=1&amp;filter=VK2&amp;type=P\"",
             "hx-get=\"/webmail/sent?page=3&amp;filter=VK2&amp;type=P\"",

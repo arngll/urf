@@ -550,6 +550,22 @@ mod tests {
     }
 
     #[test]
+    fn a_name_is_read_with_or_without_the_slash_that_begins_it() {
+        assert_eq!("/N7LEM/SENT/3".parse(), Ok(name("/N7LEM/SENT/3")));
+        assert_eq!("n7lem/sent/3".parse(), Ok(name("/N7LEM/SENT/3")));
+        assert_eq!("WX/3".parse(), Ok(name("/WX/3")));
+    }
+
+    #[test]
+    fn what_is_not_an_area_and_a_number_is_no_messages_name() {
+        for bad in ["", "3", "/3", "WX", "WX/", "WX/0", "WX/x", "WX/1-3", "WX//3", "/N7LEM/SENT"] {
+            assert_eq!(bad.parse::<Name>(), Err(NotAName(bad.to_owned())), "{bad:?}");
+        }
+        let refused = "WX/0".parse::<Name>().unwrap_err();
+        assert_eq!(refused.to_string(), "\"WX/0\" is not the name of a message");
+    }
+
+    #[test]
     fn numbers_are_of_the_current_area_unless_they_name_another() {
         let of = |name, spans: &[_]| Selection::Numbered(vec![numbered(name, spans)]);
         assert_eq!(placed("3", "AX25"), of("AX25", &[(3, 3)]));
@@ -642,8 +658,15 @@ mod tests {
         }
 
         #[test]
+        fn a_name_reads_back_as_it_is_written(path in PATH, n in 1u32..) {
+            let written = Name { area: area(&path), number: number(n) };
+            prop_assert_eq!(written.to_string().parse::<Name>(), Ok(written));
+        }
+
+        #[test]
         fn no_text_panics_the_parser(text in "\\PC{0,24}") {
             let _ = text.parse::<Area>();
+            let _ = text.parse::<Name>();
             let _ = text.parse::<Numbers>();
         }
     }
