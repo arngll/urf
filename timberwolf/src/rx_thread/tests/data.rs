@@ -53,6 +53,10 @@ struct Heard {
     data: Vec<Range<usize>>,
 }
 
+fn only(range: Range<usize>) -> Vec<Range<usize>> {
+    std::iter::once(range).collect()
+}
+
 fn ranges(states: &[bool]) -> Vec<Range<usize>> {
     let mut end = 0;
     states
@@ -110,7 +114,7 @@ fn assert_a_frame_below_the_noise_is_busy(seed: u64) {
         .concat(),
     );
     let end = LEAD + BURST;
-    assert_eq!(heard, Heard { busy: vec![LEAD + 3..end + 3], data: vec![LEAD + 2..end] });
+    assert_eq!(heard, Heard { busy: only(LEAD + 3..end + 3), data: only(LEAD + 2..end) });
 }
 
 #[test]
@@ -136,7 +140,7 @@ fn the_noise_that_returns_after_two_seconds_of_quiet_frames_is_not_busy() {
         chunks_of_noise(6, OPEN_SQUELCH, 94),
     ]
     .concat();
-    assert_eq!(hear(afsk(), &samples).busy, [LEAD + 3..201]);
+    assert_eq!(hear(afsk(), &samples).busy, only(LEAD + 3..201));
 }
 
 fn assert_a_minute_of_noise_is_never_busy(seed: u64) {
@@ -165,7 +169,7 @@ fn a_minute_of_noise_from_seed_5_is_never_busy() {
 fn a_frame_from_a_closed_squelch_is_busy_from_its_first_chunk() {
     let samples =
         [vec![0.0; LEAD * CHUNK_SIZE], frames(1, 0.5), vec![0.0; 47 * CHUNK_SIZE]].concat();
-    assert_eq!(hear(afsk(), &samples).busy, [LEAD..131]);
+    assert_eq!(hear(afsk(), &samples).busy, only(LEAD..131));
 }
 
 #[test]
@@ -176,7 +180,7 @@ fn a_tone_above_the_noise_floor_is_busy_and_is_not_data() {
         chunks_of_noise(8, QUIET_SQUELCH, 47),
     ]
     .concat();
-    assert_eq!(hear(afsk(), &samples), Heard { busy: vec![LEAD..145], data: vec![] });
+    assert_eq!(hear(afsk(), &samples), Heard { busy: only(LEAD..145), data: vec![] });
 }
 
 #[test]
@@ -187,7 +191,7 @@ fn voice_above_the_noise_floor_is_busy_and_is_not_data() {
         chunks_of_noise(8, QUIET_SQUELCH, 47),
     ]
     .concat();
-    assert_eq!(hear(afsk(), &samples), Heard { busy: vec![LEAD..241], data: vec![] });
+    assert_eq!(hear(afsk(), &samples), Heard { busy: only(LEAD..241), data: vec![] });
 }
 
 struct Keyed {

@@ -365,11 +365,11 @@ pub(crate) mod tests {
     fn data_below_the_squelch_is_busy_until_the_hold_time_after_it() {
         let mut meter = SignalMeter::new(48000.0);
         let mut dcd = crate::dcd::DcdTracker::new(50.0, 48000.0);
-        assert_eq!(meter.process_with_dcd(&[0.0; 96_000], false, Some(&mut dcd)), []);
+        assert_eq!(meter.process_with_dcd(&[0.0; 96_000], false, Some(&mut dcd)), [false; 0]);
         assert_eq!(meter.process_with_dcd(&[0.0; 1024], true, Some(&mut dcd)), [true]);
         let occupancy = meter.snapshot().occupancy;
         assert!((occupancy - 0.081_797).abs() < 1e-6, "{occupancy}");
-        assert_eq!(meter.process_with_dcd(&[0.0; 2399], false, Some(&mut dcd)), []);
+        assert_eq!(meter.process_with_dcd(&[0.0; 2399], false, Some(&mut dcd)), [false; 0]);
         assert_eq!(meter.process_with_dcd(&[0.0; 1], false, Some(&mut dcd)), [false]);
     }
 
