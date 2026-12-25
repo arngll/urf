@@ -350,7 +350,7 @@ reasons! {
         Aborted = "aborted",
         Idle = "idle",
         OwnerGone = "owner gone",
-        PortDown = "port down",
+        PortDown = "the port or the link beneath it is down",
         Stopping = "stopping",
     }
     OptionRefused = v1::option_refused::Reason {
