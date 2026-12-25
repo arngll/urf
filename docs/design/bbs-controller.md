@@ -149,8 +149,7 @@ and not a callsign with a flag beside it.
 
 - A message may be read, and its attachments fetched, by the sysop, by
   its sender and by whom it is addressed to, and a bulletin by anyone.
-  This is `Header::readable_by`, which moves from `urf::mail` to
-  `messagesd`, since nothing else will need it.
+  This is `may_read` in `messagesd/src/store/message/permission.rs`.
 - A message may be killed and unkilled by the sysop, its sender and its
   addressee.
 - A traffic message may be marked delivered by the sysop or its
