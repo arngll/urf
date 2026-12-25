@@ -6,6 +6,7 @@ use std::time::Duration;
 
 use jiff::Timestamp;
 
+use urf::types::user::Change;
 use urf::types::{message, station, wp};
 
 const ROUNDS: usize = 1000;
@@ -31,7 +32,7 @@ fn write_rounds(dir: &Path) {
     let stores = super::Stores::open(dir).unwrap();
     for round in 0..ROUNDS {
         let call = station(round % STATIONS);
-        stores.profiles.get_or_create(&call, at(round)).unwrap();
+        stores.profiles.change(&call, Change::default(), at(round)).unwrap();
         stores.profiles.record_login(&call, at(round)).unwrap();
         let info = wp::UpdateInfo {
             name: Some("Dan".to_string()),

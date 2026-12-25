@@ -533,7 +533,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn mail_admin_creates_a_profile_at_the_http_time() {
+    async fn mail_admin_creates_a_profile_and_the_white_pages_take_what_it_says() {
         let (ts, _cancel) = messagesd::test_util::spawn_station();
         let operator = urf::types::station::testing::who("N7LEM");
         ts.users.auth.set_password(&operator, "secret").await.unwrap();
@@ -555,6 +555,17 @@ mod tests {
                 .created,
             jiff::Timestamp::constant(1_700_000_000, 0)
         );
+        let w1aw = urf::types::station::testing::who("W1AW");
+        let expected = urf::types::wp::Record {
+            name: "Hiram".into(),
+            wp_type: urf::types::wp::Type::User,
+            changed: true,
+            seen_count: 1,
+            last_modified: Some(jiff::Timestamp::constant(1_700_000_000, 0)),
+            last_seen: Some(jiff::Timestamp::constant(1_700_000_000, 0)),
+            ..urf::types::wp::Record::new(w1aw)
+        };
+        assert_eq!(ts.users.wp.lookup(&w1aw).unwrap(), Some(expected));
     }
 
     async fn get_from(app: &Router, path: &str) -> (StatusCode, String, String) {
@@ -661,8 +672,8 @@ mod tests {
     async fn the_profiles_are_shown_to_the_sysop_and_anyone_else_is_asked_to_log_in() {
         let (ts, _cancel) = messagesd::test_util::spawn_station();
         add_sysop(&ts).await;
-        let now = jiff::Timestamp::constant(1_700_000_000, 0);
-        ts.users.profiles.get_or_create(&urf::types::station::testing::who("W1AW"), now).unwrap();
+        let w1aw = urf::types::station::testing::who("W1AW");
+        ts.users.profiles.change(&w1aw, &urf::types::user::Change::default()).unwrap();
         let app = app_for(&ts);
 
         for path in ["/profiles", "/mail-admin/users"] {

@@ -300,6 +300,7 @@ mod tests {
     use urf::types::message;
     use urf::types::station;
     use urf::types::station::testing::who;
+    use urf::types::user::Change;
 
     fn make_header(msg_type: message::Type, from: &str, to: &str, at: &str) -> message::Header {
         message::Header {
@@ -350,11 +351,8 @@ mod tests {
             ..packet.clone()
         };
 
-        assert_eq!(routes.for_message(&packet, None, None, None).unwrap(), vec![id("N1AA")]);
-        assert_eq!(
-            routes.for_message(&email, None, None, None).unwrap(),
-            Vec::<station::Id>::new()
-        );
+        assert_eq!(routes.for_message(&packet, None, None).unwrap(), vec![id("N1AA")]);
+        assert_eq!(routes.for_message(&email, None, None).unwrap(), Vec::<station::Id>::new());
     }
 
     #[test]
@@ -363,11 +361,8 @@ mod tests {
         let at_bbs = make_header(message::Type::Personal, "KD8XYZ", "KD8QQQ", "AB8PB");
         let elsewhere = make_header(message::Type::Personal, "KD8XYZ", "KD8QQQ", "AB8PC");
 
-        assert_eq!(routes.for_message(&at_bbs, None, None, None).unwrap(), vec![id("AB8PB-1")]);
-        assert_eq!(
-            routes.for_message(&elsewhere, None, None, None).unwrap(),
-            Vec::<station::Id>::new()
-        );
+        assert_eq!(routes.for_message(&at_bbs, None, None).unwrap(), vec![id("AB8PB-1")]);
+        assert_eq!(routes.for_message(&elsewhere, None, None).unwrap(), Vec::<station::Id>::new());
     }
 
     #[test]
@@ -377,10 +372,10 @@ mod tests {
         let routes = Routes::new(&[first, second], &Settings::default());
         let msg = make_header(message::Type::Personal, "N7LEM", "W1AW", "");
 
-        assert_eq!(routes.for_message(&msg, None, None, None).unwrap(), vec![id("N1AA")]);
+        assert_eq!(routes.for_message(&msg, None, None).unwrap(), vec![id("N1AA")]);
 
         let prefers = Prefers { partner: id("N2BB"), asked: std::cell::RefCell::default() };
-        assert_eq!(routes.for_message(&msg, None, None, Some(&prefers)).unwrap(), vec![id("N2BB")]);
+        assert_eq!(routes.for_message(&msg, None, Some(&prefers)).unwrap(), vec![id("N2BB")]);
         assert_eq!(prefers.asked.borrow().as_slice(), ["W1AW"]);
 
         let at_bbs = make_header(message::Type::Personal, "N7LEM", "W1AW", "GB7XYZ");
@@ -390,24 +385,18 @@ mod tests {
         };
         let routes = Routes::new(&[keeps("N1AA"), keeps("N2BB")], &Settings::default());
         let prefers = Prefers { partner: id("N2BB"), asked: std::cell::RefCell::default() };
-        assert_eq!(
-            routes.for_message(&at_bbs, None, None, Some(&prefers)).unwrap(),
-            vec![id("N2BB")]
-        );
+        assert_eq!(routes.for_message(&at_bbs, None, Some(&prefers)).unwrap(), vec![id("N2BB")]);
         assert_eq!(prefers.asked.borrow().as_slice(), ["GB7XYZ"]);
     }
 
     // --- WP routing fallback tests ---
 
-    fn make_wp_store() -> userd_client::wp::Handle {
-        userd::test_util::served().client.wp
-    }
-
     #[test]
     fn wp_lookup_fills_empty_at() {
         use urf::types::wp;
 
-        let wp = make_wp_store();
+        let profiles = make_profile_store();
+        let wp = profiles.white_pages();
 
         // Add WP record for N7LEM → home BBS is W1AW
         wp.update(
@@ -425,7 +414,7 @@ mod tests {
         // Message to N7LEM with no AT — should find W1AW via WP
         let msg = make_header(message::Type::Personal, "VK2DOT", "N7LEM", "");
         let result = Routes::new(&[p], &Settings::default())
-            .for_message(&msg, Some(&wp), None, None)
+            .for_message(&msg, Some(&profiles), None)
             .unwrap();
         assert_eq!(result, vec![id("RELAY")]);
     }
@@ -434,7 +423,8 @@ mod tests {
     fn wp_lookup_not_used_when_at_present() {
         use urf::types::wp;
 
-        let wp = make_wp_store();
+        let profiles = make_profile_store();
+        let wp = profiles.white_pages();
         wp.update(
             &station::Callsign::new("N7LEM").unwrap(),
             wp::Type::User,
@@ -449,14 +439,14 @@ mod tests {
         // Message with AT already set — WP not consulted
         let msg = make_header(message::Type::Personal, "VK2DOT", "N7LEM", "VK2RZ");
         let result = Routes::new(&[p], &Settings::default())
-            .for_message(&msg, Some(&wp), None, None)
+            .for_message(&msg, Some(&profiles), None)
             .unwrap();
         assert_eq!(result, vec![id("RELAY")]);
     }
 
     #[test]
     fn wp_lookup_no_record_returns_empty() {
-        let wp = make_wp_store();
+        let profiles = make_profile_store();
 
         let mut p = make_partner("RELAY");
         p.at_calls = vec!["W1AW".parse().unwrap()];
@@ -464,7 +454,7 @@ mod tests {
         // Message to unknown call — WP has no record
         let msg = make_header(message::Type::Personal, "VK2DOT", "UNKNOWN", "");
         let result = Routes::new(&[p], &Settings::default())
-            .for_message(&msg, Some(&wp), None, None)
+            .for_message(&msg, Some(&profiles), None)
             .unwrap();
         assert!(result.is_empty());
     }
@@ -473,7 +463,8 @@ mod tests {
     fn wp_lookup_with_ha_patterns() {
         use urf::types::wp;
 
-        let wp = make_wp_store();
+        let profiles = make_profile_store();
+        let wp = profiles.white_pages();
         wp.update(
             &station::Callsign::new("N7LEM").unwrap(),
             wp::Type::User,
@@ -488,7 +479,7 @@ mod tests {
         // Message to N7LEM with no AT — WP gives "W1AW.NOAM.USA", matches HA pattern "USA"
         let msg = make_header(message::Type::Personal, "VK2DOT", "N7LEM", "");
         let result = Routes::new(&[p], &Settings::default())
-            .for_message(&msg, Some(&wp), None, None)
+            .for_message(&msg, Some(&profiles), None)
             .unwrap();
         assert_eq!(result, vec![id("RELAY")]);
     }
@@ -497,7 +488,8 @@ mod tests {
     fn wp_lookup_traffic_routes_like_personal() {
         use urf::types::wp;
 
-        let wp = make_wp_store();
+        let profiles = make_profile_store();
+        let wp = profiles.white_pages();
         wp.update(
             &station::Callsign::new("N7LEM").unwrap(),
             wp::Type::User,
@@ -511,7 +503,7 @@ mod tests {
 
         let msg = make_header(message::Type::Traffic, "VK2DOT", "N7LEM", "");
         let result = Routes::new(&[p], &Settings::default())
-            .for_message(&msg, Some(&wp), None, None)
+            .for_message(&msg, Some(&profiles), None)
             .unwrap();
         assert_eq!(result, vec![id("RELAY")]);
     }
@@ -523,8 +515,7 @@ mod tests {
 
         // No WP, no AT — can't route
         let msg = make_header(message::Type::Personal, "VK2DOT", "N7LEM", "");
-        let result =
-            Routes::new(&[p], &Settings::default()).for_message(&msg, None, None, None).unwrap();
+        let result = Routes::new(&[p], &Settings::default()).for_message(&msg, None, None).unwrap();
         assert!(result.is_empty());
     }
 
@@ -534,44 +525,44 @@ mod tests {
         userd::test_util::served().client.profiles
     }
 
+    fn at_home_at(profiles: &userd_client::profile::Handle, homebbs: &str) {
+        let change = Change { homebbs: Some(message::At::new(homebbs)), ..Change::default() };
+        profiles.change(&who("N7LEM"), &change).unwrap();
+    }
+
+    fn the_white_pages_say(profiles: &userd_client::profile::Handle, homebbs: &str) {
+        use urf::types::wp;
+
+        let info = wp::UpdateInfo { homebbs: message::At::new(homebbs), ..Default::default() };
+        let later = Timestamp::from_second(1_800_000_000).unwrap();
+        let taken =
+            profiles.white_pages().update(&who("N7LEM"), wp::Type::User, &info, later).unwrap();
+        assert!(taken);
+    }
+
     #[test]
     fn profile_homebbs_fills_empty_at() {
         let profiles = make_profile_store();
-        let mut p =
-            profiles.get_or_create(&who("N7LEM"), Timestamp::from_second(1000).unwrap()).unwrap();
-        p.homebbs = message::At::new("W1AW");
-        profiles.put(&p).unwrap();
+        at_home_at(&profiles, "W1AW");
 
         let mut partner = make_partner("RELAY");
         partner.at_calls = vec!["W1AW".parse().unwrap()];
 
         let msg = make_header(message::Type::Personal, "VK2DOT", "N7LEM", "");
         let result = Routes::new(&[partner], &Settings::default())
-            .for_message(&msg, None, Some(&profiles), None)
+            .for_message(&msg, Some(&profiles), None)
             .unwrap();
         assert_eq!(result, vec![id("RELAY")]);
     }
 
     #[test]
     fn profile_homebbs_takes_priority_over_wp() {
-        use urf::types::wp;
-
         // Profile says N7LEM's home BBS is "PROFILE_BBS"
         let profiles = make_profile_store();
-        let mut p =
-            profiles.get_or_create(&who("N7LEM"), Timestamp::from_second(1000).unwrap()).unwrap();
-        p.homebbs = message::At::new("PROFILE_BBS");
-        profiles.put(&p).unwrap();
+        at_home_at(&profiles, "PROFILE_BBS");
 
         // WP says N7LEM's home BBS is "WP_BBS"
-        let wp = make_wp_store();
-        wp.update(
-            &station::Callsign::new("N7LEM").unwrap(),
-            wp::Type::User,
-            &wp::UpdateInfo { homebbs: message::At::new("WP_BBS"), ..Default::default() },
-            jiff::Timestamp::UNIX_EPOCH,
-        )
-        .unwrap();
+        the_white_pages_say(&profiles, "WP_BBS");
 
         // Partner routes to PROFILE_BBS
         let mut partner = make_partner("RELAY");
@@ -579,37 +570,44 @@ mod tests {
 
         let msg = make_header(message::Type::Personal, "VK2DOT", "N7LEM", "");
         let result = Routes::new(&[partner], &Settings::default())
-            .for_message(&msg, Some(&wp), Some(&profiles), None)
+            .for_message(&msg, Some(&profiles), None)
             .unwrap();
         assert_eq!(result, vec![id("RELAY")]); // Profile HB used, not WP
     }
 
     #[test]
     fn profile_homebbs_falls_back_to_wp() {
-        use urf::types::wp;
-
         // Profile exists but no homebbs set
         let profiles = make_profile_store();
-        profiles.get_or_create(&who("N7LEM"), Timestamp::from_second(1000).unwrap()).unwrap();
+        profiles.change(&who("N7LEM"), &Change::default()).unwrap();
 
         // WP has a homebbs
-        let wp = make_wp_store();
-        wp.update(
-            &station::Callsign::new("N7LEM").unwrap(),
-            wp::Type::User,
-            &wp::UpdateInfo { homebbs: message::At::new("WP_BBS"), ..Default::default() },
-            jiff::Timestamp::UNIX_EPOCH,
-        )
-        .unwrap();
+        the_white_pages_say(&profiles, "WP_BBS");
 
         let mut partner = make_partner("RELAY");
         partner.at_calls = vec!["WP_BBS".parse().unwrap()];
 
         let msg = make_header(message::Type::Personal, "VK2DOT", "N7LEM", "");
         let result = Routes::new(&[partner], &Settings::default())
-            .for_message(&msg, Some(&wp), Some(&profiles), None)
+            .for_message(&msg, Some(&profiles), None)
             .unwrap();
         assert_eq!(result, vec![id("RELAY")]); // WP fallback works
+    }
+
+    #[test]
+    fn a_home_bbs_the_user_gave_is_not_passed_over_for_the_white_pages() {
+        let profiles = make_profile_store();
+        at_home_at(&profiles, "PROFILE_BBS");
+        the_white_pages_say(&profiles, "WP_BBS");
+
+        let mut partner = make_partner("RELAY");
+        partner.at_calls = vec!["WP_BBS".parse().unwrap()];
+
+        let msg = make_header(message::Type::Personal, "VK2DOT", "N7LEM", "");
+        let result = Routes::new(&[partner], &Settings::default())
+            .for_message(&msg, Some(&profiles), None)
+            .unwrap();
+        assert_eq!(result, vec![]);
     }
 
     #[test]
@@ -622,7 +620,7 @@ mod tests {
         // No profile, no WP — can't route
         let msg = make_header(message::Type::Personal, "VK2DOT", "UNKNOWN", "");
         let result = Routes::new(&[partner], &Settings::default())
-            .for_message(&msg, None, Some(&profiles), None)
+            .for_message(&msg, Some(&profiles), None)
             .unwrap();
         assert!(result.is_empty());
     }
@@ -642,12 +640,7 @@ mod tests {
     }
 
     fn sent(routes: &Routes, msg: &message::Header) -> Vec<String> {
-        routes
-            .for_message(msg, None, None, None)
-            .unwrap()
-            .iter()
-            .map(station::Id::to_string)
-            .collect()
+        routes.for_message(msg, None, None).unwrap().iter().map(station::Id::to_string).collect()
     }
 
     fn bulletin(at: &str) -> message::Header {
@@ -962,7 +955,7 @@ mod tests {
             history: bool,
         ) -> Vec<station::Id> {
             let history: Option<&dyn History> = if history { Some(&Picks) } else { None };
-            Routes::new(partners, settings).for_message(msg, None, None, history).unwrap()
+            Routes::new(partners, settings).for_message(msg, None, history).unwrap()
         }
 
         proptest! {

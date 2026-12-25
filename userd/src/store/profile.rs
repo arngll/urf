@@ -296,64 +296,28 @@ mod tests {
         assert!(store.get(&who("N0CALL")).unwrap().is_none());
     }
 
-    #[test]
-    fn seeding_the_station_fills_only_what_the_operator_left_empty() {
-        let store = open_memory();
-        let alias = urf::types::netrom::Alias::parse("LEMHUB").unwrap();
-        seed_station(&store, &who("N7LEM"), Some(&alias), "CN85", now()).unwrap();
-        let seeded = store.get(&who("N7LEM")).unwrap().unwrap();
-        assert_eq!(seeded.created, now());
-        assert_eq!(
-            (
-                seeded.name.as_str(),
-                seeded.homebbs.as_deref().unwrap_or_default(),
-                seeded.qth.as_str()
-            ),
-            ("LEMHUB", "N7LEM", "CN85")
-        );
-
-        let mut edited = seeded;
-        edited.name = "Hiram".to_owned();
-        edited.qth = String::new();
-        store.put(edited).unwrap();
-        seed_station(&store, &who("N7LEM"), None, "CN87", now()).unwrap();
-        let seeded = store.get(&who("N7LEM")).unwrap().unwrap();
-        assert_eq!(
-            (
-                seeded.name.as_str(),
-                seeded.homebbs.as_deref().unwrap_or_default(),
-                seeded.qth.as_str()
-            ),
-            ("Hiram", "N7LEM", "CN87")
-        );
+    fn made(store: &Handle, call: &str) {
+        store.change(&who(call), user::Change::default(), now()).unwrap();
     }
 
     #[test]
-    fn get_or_create_creates_profile() {
+    fn a_change_makes_the_profile_it_does_not_find() {
         let store = open_memory();
-        let profile = store.get_or_create(&who("n7lem"), now()).unwrap();
+        made(&store, "n7lem");
+        let profile = store.get(&who("N7LEM")).unwrap().unwrap();
         assert_eq!(profile.call.as_str(), "N7LEM"); // Uppercased.
         assert_eq!(profile.last_connected, None, "a profile created is not one connected");
         assert_eq!(profile.created, now());
     }
 
     #[test]
-    fn get_or_create_returns_existing() {
+    fn a_change_keeps_when_the_profile_was_made() {
         let store = open_memory();
-        let first = store.get_or_create(&who("N7LEM"), now()).unwrap();
+        made(&store, "N7LEM");
         let later = Timestamp::from_second(1_800_000_000).unwrap();
-        let second = store.get_or_create(&who("N7LEM"), later).unwrap();
-        // Should return existing, not overwrite created time.
-        assert_eq!(second.created, first.created);
+        store.change(&who("N7LEM"), user::Change::default(), later).unwrap();
+        assert_eq!(store.get(&who("N7LEM")).unwrap().unwrap().created, now());
         assert_eq!(store.profile_count().unwrap(), 1);
-    }
-
-    #[test]
-    fn get_returns_existing() {
-        let store = open_memory();
-        store.get_or_create(&who("N7LEM"), now()).unwrap();
-        let profile = store.get(&who("N7LEM")).unwrap().unwrap();
-        assert_eq!(profile.call.as_str(), "N7LEM");
     }
 
     #[test]
@@ -363,35 +327,74 @@ mod tests {
     }
 
     #[test]
-    fn put_updates_profile() {
+    fn a_change_sets_every_field_it_gives() {
         let store = open_memory();
-        let mut profile = store.get_or_create(&who("N7LEM"), now()).unwrap();
-        profile.name = "Dan".to_string();
-        profile.homebbs = message::At::new("W1AW");
-        profile.qth = "CT".to_string();
-        profile.zip = "06117".to_string();
-        store.put(profile).unwrap();
+        made(&store, "N7LEM");
+        let change = user::Change {
+            name: Some("Dan".to_string()),
+            homebbs: Some(message::At::new("W1AW")),
+            qth: Some("CT".to_string()),
+            zip: Some("06117".to_string()),
+            page_len: Some(24),
+        };
+        store.change(&who("N7LEM"), change, now()).unwrap();
 
         let loaded = store.get(&who("N7LEM")).unwrap().unwrap();
         assert_eq!(loaded.name, "Dan");
         assert_eq!(loaded.homebbs, message::At::new("W1AW"));
         assert_eq!(loaded.qth, "CT");
         assert_eq!(loaded.zip, "06117");
+        assert_eq!(loaded.page_len, 24);
+    }
+
+    #[test]
+    fn a_profile_is_not_changed_when_the_white_pages_cannot_be() {
+        let store = open_memory();
+        let named =
+            |name: &str| user::Change { name: Some(name.to_owned()), ..user::Change::default() };
+        store.change(&who("N7LEM"), named("Hiram"), now()).unwrap();
+        store.db.write(|conn| conn.execute("UPDATE wp_records SET wp_type = 'X'", [])).unwrap();
+
+        let err = store.change(&who("N7LEM"), named("Percy"), now()).unwrap_err();
+        assert_eq!(
+            err.to_string(),
+            "database: Conversion error from type Text at index: 0, wp_type \"X\""
+        );
+        assert_eq!(store.get(&who("N7LEM")).unwrap().unwrap().name, "Hiram");
+    }
+
+    #[test]
+    fn no_profile_is_made_when_the_white_pages_cannot_be_changed() {
+        let store = open_memory();
+        store
+            .white_pages()
+            .update(
+                &who("N7LEM"),
+                urf::types::wp::Type::User,
+                &urf::types::wp::UpdateInfo::default(),
+                now(),
+            )
+            .unwrap();
+        store.db.write(|conn| conn.execute("UPDATE wp_records SET wp_type = 'X'", [])).unwrap();
+
+        let change = user::Change { qth: Some("CT".to_owned()), ..user::Change::default() };
+        store.change(&who("N7LEM"), change, now()).unwrap_err();
+        assert_eq!(store.get(&who("N7LEM")).unwrap(), None);
     }
 
     #[test]
     fn profile_count_after_inserts() {
         let store = open_memory();
-        store.get_or_create(&who("N7LEM"), now()).unwrap();
-        store.get_or_create(&who("W1AW"), now()).unwrap();
+        made(&store, "N7LEM");
+        made(&store, "W1AW");
         assert_eq!(store.profile_count().unwrap(), 2);
     }
 
     #[test]
     fn all_profiles_sorted_by_call() {
         let store = open_memory();
-        store.get_or_create(&who("W1AW"), now()).unwrap();
-        store.get_or_create(&who("N7LEM"), now()).unwrap();
+        made(&store, "W1AW");
+        made(&store, "N7LEM");
         let all = store.all_profiles().unwrap();
         assert_eq!(all.len(), 2);
         assert_eq!(all[0].call.as_str(), "N7LEM");
@@ -422,14 +425,28 @@ mod tests {
         assert_eq!(profile.last_connected, Some(later));
     }
 
+    #[test]
+    fn a_login_after_the_last_that_can_be_counted_leaves_the_count_as_it_is() {
+        let store = open_memory();
+        store.record_login(&who("N7LEM"), now()).unwrap();
+        store
+            .db
+            .write(|conn| conn.execute("UPDATE profiles SET connects_in = 4294967295", []))
+            .unwrap();
+        store.record_login(&who("N7LEM"), now()).unwrap();
+        assert_eq!(store.get(&who("N7LEM")).unwrap().unwrap().connects_in, 4_294_967_295);
+    }
+
     // ── lookup_homebbs ───────────────────────────────────────
+
+    fn homed(homebbs: Option<message::At>) -> user::Change {
+        user::Change { homebbs: Some(homebbs), ..user::Change::default() }
+    }
 
     #[test]
     fn lookup_homebbs_returns_set_value() {
         let store = open_memory();
-        let mut profile = store.get_or_create(&who("N7LEM"), now()).unwrap();
-        profile.homebbs = message::At::new("W1AW");
-        store.put(profile).unwrap();
+        store.change(&who("N7LEM"), homed(message::At::new("W1AW")), now()).unwrap();
 
         assert_eq!(store.lookup_homebbs(&who("N7LEM")).unwrap(), message::At::new("W1AW"));
     }
@@ -437,7 +454,7 @@ mod tests {
     #[test]
     fn stored_homebbs_normalizes_and_clears_as_an_empty_column() {
         let store = open_memory();
-        store.get_or_create(&who("N7LEM"), now()).unwrap();
+        made(&store, "N7LEM");
         store
             .db
             .write(|conn| conn.execute("UPDATE profiles SET homebbs = 'w1aw.ct.usa.noam'", []))
@@ -446,9 +463,7 @@ mod tests {
             store.lookup_homebbs(&who("N7LEM")).unwrap().as_deref(),
             Some("W1AW.CT.USA.NOAM")
         );
-        let mut profile = store.get(&who("N7LEM")).unwrap().unwrap();
-        profile.homebbs = None;
-        store.put(profile).unwrap();
+        store.change(&who("N7LEM"), homed(None), now()).unwrap();
         let stored: String = store
             .db
             .read(|conn| conn.query_row("SELECT homebbs FROM profiles", [], |row| row.get(0)))
@@ -460,7 +475,7 @@ mod tests {
     #[test]
     fn lookup_homebbs_empty_returns_none() {
         let store = open_memory();
-        store.get_or_create(&who("N7LEM"), now()).unwrap();
+        made(&store, "N7LEM");
         assert!(store.lookup_homebbs(&who("N7LEM")).unwrap().is_none());
     }
 
@@ -470,62 +485,104 @@ mod tests {
         assert!(store.lookup_homebbs(&who("NOBODY")).unwrap().is_none());
     }
 
+    fn profiled(store: &Handle, call: &str, name: &str, homebbs: &str) {
+        let mut profile = user::Profile::new(&who(call), now());
+        profile.name = name.to_owned();
+        profile.homebbs = message::At::new(homebbs);
+        profile.zip = "06111".to_owned();
+        store.db.write(move |conn| upsert_profile(conn, &profile)).unwrap();
+    }
+
+    fn heard(store: &Handle, call: &str, name: &str, homebbs: &str) {
+        let info = urf::types::wp::UpdateInfo {
+            name: Some(name.to_owned()),
+            homebbs: message::At::new(homebbs),
+            qth: Some("Newington".to_owned()),
+            zip: Some("06111".to_owned()),
+        };
+        let wp = store.white_pages();
+        wp.update(&who(call), urf::types::wp::Type::User, &info, now()).unwrap();
+    }
+
+    fn directory() -> Handle {
+        let store = open_memory();
+        profiled(&store, "K1ABC", "Ann", "W1AW.CT.USA.NOAM");
+        profiled(&store, "N7LEM", "Hiram", "VK2RZA.NSW.AUS.OC");
+        heard(&store, "K1ABC", "Not Ann", "W1AW.CT.USA.NOAM");
+        heard(&store, "N7LEM", "Hiram Percy", "W1AW.CT.USA.NOAM");
+        heard(&store, "W1XYZ", "Xavier", "W1AW");
+        heard(&store, "VK2DOT", "Dot", "VK2RZA.NSW.AUS.OC");
+        store
+    }
+
+    fn known(call: &str, name: &str, homebbs: &str, source: user::Source) -> user::Known {
+        let said = |value: &str| Some(user::Said { value: value.to_owned(), source });
+        user::Known {
+            call: who(call),
+            name: said(name),
+            homebbs: Some(user::Said { value: message::At::new(homebbs).unwrap(), source }),
+            qth: Some(user::Said {
+                value: "Newington".to_owned(),
+                source: user::Source::WhitePages,
+            }),
+            zip: said("06111"),
+        }
+    }
+
     #[test]
     fn a_station_is_known_by_its_profile_and_else_by_the_white_pages() {
-        let store = open_memory();
-        let wp = store.white_pages();
-        let profile = |call: &str, name: &str, homebbs: &str| {
-            let mut profile = user::Profile::new(&who(call), now());
-            profile.name = name.to_owned();
-            profile.homebbs = message::At::new(homebbs);
-            profile.zip = "06111".to_owned();
-            store.put(profile).unwrap();
-        };
-        let heard = |call: &str, name: &str, homebbs: &str| {
-            let info = urf::types::wp::UpdateInfo {
-                name: Some(name.to_owned()),
-                homebbs: message::At::new(homebbs),
-                qth: Some("Newington".to_owned()),
-                zip: Some("06111".to_owned()),
-            };
-            wp.update(&who(call), urf::types::wp::Type::User, &info, now()).unwrap();
-        };
-        profile("K1ABC", "Ann", "W1AW.CT.USA.NOAM");
-        profile("N7LEM", "Hiram", "VK2RZA.NSW.AUS.OC");
-        heard("K1ABC", "Not Ann", "W1AW.CT.USA.NOAM");
-        heard("N7LEM", "Hiram Percy", "W1AW.CT.USA.NOAM");
-        heard("W1XYZ", "Xavier", "W1AW");
-        heard("VK2DOT", "Dot", "VK2RZA.NSW.AUS.OC");
-
-        let known = |call: &str, name: &str, homebbs: &str, qth: &str, source| user::Known {
-            call: who(call),
-            name: name.to_owned(),
-            homebbs: message::At::new(homebbs),
-            qth: qth.to_owned(),
-            zip: "06111".to_owned(),
-            source,
-        };
+        let store = directory();
         assert_eq!(
             store.known_by(&Query::HomeBbs(message::At::new("w1aw").unwrap())).unwrap(),
             [
-                known("K1ABC", "Ann", "W1AW.CT.USA.NOAM", "", user::Source::Profile),
-                known(
-                    "N7LEM",
-                    "Hiram Percy",
-                    "W1AW.CT.USA.NOAM",
-                    "Newington",
-                    user::Source::WhitePages
-                ),
-                known("W1XYZ", "Xavier", "W1AW", "Newington", user::Source::WhitePages),
-            ]
+                known("K1ABC", "Ann", "W1AW.CT.USA.NOAM", user::Source::Profile),
+                known("W1XYZ", "Xavier", "W1AW", user::Source::WhitePages),
+            ],
+            "N7LEM says another home BBS than the White Pages do"
         );
         assert_eq!(
             store.known_by(&Query::Area("OC".into())).unwrap(),
             [
-                known("N7LEM", "Hiram", "VK2RZA.NSW.AUS.OC", "", user::Source::Profile),
-                known("VK2DOT", "Dot", "VK2RZA.NSW.AUS.OC", "Newington", user::Source::WhitePages),
+                known("N7LEM", "Hiram", "VK2RZA.NSW.AUS.OC", user::Source::Profile),
+                known("VK2DOT", "Dot", "VK2RZA.NSW.AUS.OC", user::Source::WhitePages),
             ]
         );
         assert_eq!(store.known_by(&Query::Zip("99999".into())).unwrap(), []);
+    }
+
+    #[test]
+    fn a_callsign_has_the_answer_that_the_search_for_its_home_bbs_gives_it() {
+        let store = directory();
+        let n7lem = known("N7LEM", "Hiram", "VK2RZA.NSW.AUS.OC", user::Source::Profile);
+        let vk2dot = known("VK2DOT", "Dot", "VK2RZA.NSW.AUS.OC", user::Source::WhitePages);
+        assert_eq!(store.known(&who("N7LEM")).unwrap(), Some(n7lem.clone()));
+        assert_eq!(store.known(&who("VK2DOT")).unwrap(), Some(vk2dot.clone()));
+        let vk2rza = message::At::new("VK2RZA").unwrap();
+        assert_eq!(store.known_by(&Query::HomeBbs(vk2rza)).unwrap(), [n7lem, vk2dot]);
+    }
+
+    #[test]
+    fn a_profile_that_says_nothing_leaves_the_callsign_unknown() {
+        let store = open_memory();
+        made(&store, "N7LEM");
+        assert_eq!(store.known(&who("N7LEM")).unwrap(), None);
+        assert_eq!(store.known(&who("K1ABC")).unwrap(), None);
+    }
+
+    #[test]
+    fn a_profile_with_a_name_and_no_home_bbs_has_the_home_bbs_of_the_white_pages() {
+        let store = directory();
+        store.change(&who("N7LEM"), homed(None), now()).unwrap();
+        let found = store.known(&who("N7LEM")).unwrap().unwrap();
+        assert_eq!(
+            (found.name, found.homebbs),
+            (
+                Some(user::Said { value: "Hiram".to_owned(), source: user::Source::Profile }),
+                Some(user::Said {
+                    value: message::At::new("W1AW.CT.USA.NOAM").unwrap(),
+                    source: user::Source::WhitePages
+                })
+            )
+        );
     }
 }

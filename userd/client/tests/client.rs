@@ -87,37 +87,34 @@ async fn an_srp_proof_says_whether_the_caller_is_sysop_and_only_a_keyed_one_has_
     assert_eq!(auth.srp_challenge(&who("W1AW")).await, None);
 }
 
-fn profile(call: &str) -> user::Profile {
-    user::Profile {
-        name: "Hiram".into(),
-        homebbs: message::At::new("W1AW.CT.USA.NOAM"),
-        qth: "Newington".into(),
-        zip: "06111".into(),
-        expert: true,
-        page_len: 24,
-        last_connected: Some(NOW),
-        connects_in: 3,
-        ..user::Profile::new(&who(call), NOW)
-    }
-}
-
 #[test]
 fn a_profile_changed_is_the_profile_read_back() {
     let profiles = served().client.profiles;
     assert_eq!(profiles.get(&who("W1AW")).unwrap(), None);
-    let created = profiles.get_or_create(&who("W1AW"), NOW).unwrap();
-    assert_eq!(created, user::Profile::new(&who("W1AW"), NOW));
+    profiles.change(&who("W1AW"), &user::Change::default()).unwrap();
+    assert_eq!(profiles.get(&who("W1AW")).unwrap(), Some(user::Profile::new(&who("W1AW"), NOW)));
 
-    profiles.put(&profile("W1AW")).unwrap();
-    assert_eq!(profiles.get(&who("W1AW")).unwrap(), Some(profile("W1AW")));
-    assert_eq!(
-        profiles.lookup_homebbs(&who("W1AW")).unwrap(),
-        message::At::new("W1AW.CT.USA.NOAM")
-    );
+    let change = user::Change {
+        name: Some("Hiram".into()),
+        homebbs: Some(message::At::new("W1AW.CT.USA.NOAM")),
+        qth: Some("Newington".into()),
+        zip: Some("06111".into()),
+        page_len: Some(24),
+    };
+    profiles.change(&who("W1AW"), &change).unwrap();
+    let changed = user::Profile {
+        name: "Hiram".into(),
+        homebbs: message::At::new("W1AW.CT.USA.NOAM"),
+        qth: "Newington".into(),
+        zip: "06111".into(),
+        page_len: 24,
+        ..user::Profile::new(&who("W1AW"), NOW)
+    };
+    assert_eq!(profiles.get(&who("W1AW")).unwrap(), Some(changed.clone()));
 
     let later = NOW + SignedDuration::from_secs(60);
     profiles.record_login(&who("W1AW"), later).unwrap();
-    let seen = user::Profile { last_connected: Some(later), connects_in: 4, ..profile("W1AW") };
+    let seen = user::Profile { last_connected: Some(later), connects_in: 1, ..changed };
     assert_eq!(profiles.all_profiles().unwrap(), [seen]);
     assert_eq!(profiles.profile_count().unwrap(), 1);
 }
@@ -153,8 +150,22 @@ fn a_white_pages_entry_updated_is_found_and_is_known_of() {
     assert_eq!(wp.all_records().unwrap(), std::slice::from_ref(&record));
     assert_eq!(wp.record_count().unwrap(), 1);
     assert_eq!(wp.lookup_homebbs(&who("VK2DOT")).unwrap(), message::At::new("VK2RZA.NSW.AUS.OC"));
+    let said =
+        |value: &str| Some(user::Said { value: value.into(), source: user::Source::WhitePages });
+    let dot = user::Known {
+        call: who("VK2DOT"),
+        name: said("Dot"),
+        homebbs: Some(user::Said {
+            value: message::At::new("VK2RZA.NSW.AUS.OC").unwrap(),
+            source: user::Source::WhitePages,
+        }),
+        qth: said("Sydney"),
+        zip: None,
+    };
     let known = |query| profiles.known_by(&query).unwrap();
-    assert_eq!(known(user::Query::Area("AUS.OC".into())), [user::Known::from(record)]);
+    assert_eq!(profiles.known(&who("VK2DOT")).unwrap(), Some(dot.clone()));
+    assert_eq!(profiles.known(&who("KZ2X")).unwrap(), None);
+    assert_eq!(known(user::Query::Area("AUS.OC".into())), [dot]);
     assert_eq!(known(user::Query::Zip("06111".into())), []);
 
     wp.clear_changed().unwrap();

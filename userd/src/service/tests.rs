@@ -5,8 +5,10 @@ use rand::rngs::StdRng;
 use tonic::{Code, Request, Status};
 use urf::types::crypto::srp;
 use urf::types::station::testing::who;
-use urf::types::user::Profile;
 use urf::types::user::testing::NOW;
+use urf::types::user::{Change, Known, Profile, Query, Said, Source};
+use urf::types::wp::{Record, Type, UpdateInfo};
+use urf::types::{message, station};
 use user_api::v1;
 use user_api::v1::accounts_client::AccountsClient;
 use user_api::v1::accounts_server::Accounts as _;
@@ -18,7 +20,7 @@ use super::accounts::Accounts;
 use crate::identity::{CHALLENGE_TTL, Local, store};
 use crate::test_util::password_hash;
 use userd_client::auth::Role;
-use userd_client::wire;
+use userd_client::{Client, wire};
 
 fn accounts() -> Accounts {
     let identity = Local::with_rng(store::Handle::in_memory(), StdRng::seed_from_u64(1));
@@ -184,24 +186,31 @@ fn a_malformed_request_about_an_account_is_refused_with_the_field_at_fault() {
 fn a_malformed_request_about_a_profile_is_refused_with_the_field_at_fault() {
     let Raw { runtime, channel } = raw();
     let mut profiles = ProfilesClient::new(channel);
-    let profile = || wire::profile(&Profile::new(&who("KZ2X"), NOW));
-    for (profile, why) in [
-        (None, "profile: is absent"),
+    let change = || v1::ChangeProfileRequest { callsign: "KZ2X".into(), ..Default::default() };
+    for (request, why) in [
         (
-            Some(v1::Profile { callsign: String::new(), ..profile() }),
-            "profile.callsign: \"\" is not a callsign",
+            v1::ChangeProfileRequest { callsign: String::new(), ..change() },
+            "callsign: \"\" is not a callsign",
         ),
         (
-            Some(v1::Profile { page_length: 70_000, ..profile() }),
-            "profile.page_length: 70000 is more than 65535",
+            v1::ChangeProfileRequest { homebbs: Some(" ".into()), ..change() },
+            "homebbs: \" \" is not a BBS",
         ),
-        (Some(v1::Profile { created: None, ..profile() }), "profile.created: is absent"),
+        (
+            v1::ChangeProfileRequest { page_length: Some(70_000), ..change() },
+            "page_length: 70000 is more than 65535",
+        ),
     ] {
-        let reply = runtime.block_on(profiles.put(v1::PutProfileRequest { profile }));
-        assert_eq!(refused(reply), why);
+        assert_eq!(refused(runtime.block_on(profiles.change(request))), why);
     }
-    let request = v1::GetOrCreateProfileRequest { callsign: "KZ2X".into(), now: None };
-    assert_eq!(refused(runtime.block_on(profiles.get_or_create(request))), "now: is absent");
+    let request = v1::GetProfileRequest { callsign: "KZ2X".into() };
+    let reply = runtime.block_on(profiles.get(request)).unwrap().into_inner();
+    assert_eq!(reply, v1::GetProfileReply { profile: None }, "a change refused makes no profile");
+    let request = v1::FindKnownRequest { callsign: "not a call".into() };
+    assert_eq!(
+        refused(runtime.block_on(profiles.find_known(request))),
+        "callsign: \"not a call\" is not a callsign"
+    );
     let request = v1::KnownByRequest { query: None };
     assert_eq!(refused(runtime.block_on(profiles.known_by(request))), "query: is absent");
 }
@@ -238,15 +247,252 @@ async fn the_service_answers_its_client() {
     assert!(!client.auth.is_sysop(&who("K1ABC")).await);
 }
 
+fn at(text: &str) -> message::At {
+    message::At::new(text).unwrap()
+}
+
+fn users() -> Client {
+    crate::test_util::served().client
+}
+
 #[test]
-fn a_login_after_the_last_that_can_be_counted_leaves_the_count_as_it_is() {
-    let profiles = crate::test_util::served().client.profiles;
-    let full = Profile {
-        connects_in: u32::MAX,
-        last_connected: Some(NOW),
+fn a_change_to_the_home_bbs_leaves_the_rest_of_the_profile_as_it_was() {
+    let profiles = users().profiles;
+    let everything = Change {
+        name: Some("Hiram".into()),
+        homebbs: Some(Some(at("W1AW.CT.USA.NOAM"))),
+        qth: Some("Newington".into()),
+        zip: Some("06111".into()),
+        page_len: Some(24),
+    };
+    profiles.change(&who("KZ2X"), &everything).unwrap();
+    let moved = Change { homebbs: Some(Some(at("N7LEM.WA.USA.NOAM"))), ..Change::default() };
+    profiles.change(&who("KZ2X"), &moved).unwrap();
+    let expected = Profile {
+        name: "Hiram".into(),
+        homebbs: Some(at("N7LEM.WA.USA.NOAM")),
+        qth: "Newington".into(),
+        zip: "06111".into(),
+        page_len: 24,
         ..Profile::new(&who("KZ2X"), NOW)
     };
-    profiles.put(&full).unwrap();
-    profiles.record_login(&who("KZ2X"), NOW).unwrap();
-    assert_eq!(profiles.all_profiles().unwrap(), [full]);
+    assert_eq!(profiles.get(&who("KZ2X")).unwrap(), Some(expected));
+}
+
+#[test]
+fn a_field_set_to_nothing_is_cleared_in_the_profile_and_kept_in_the_white_pages() {
+    let Client { profiles, wp, .. } = users();
+    let given = Change {
+        name: Some("Hiram".into()),
+        homebbs: Some(Some(at("W1AW"))),
+        qth: Some("Newington".into()),
+        zip: Some("06111".into()),
+        page_len: Some(24),
+    };
+    profiles.change(&who("KZ2X"), &given).unwrap();
+    let emptied = Change {
+        name: Some(String::new()),
+        homebbs: Some(None),
+        qth: Some(String::new()),
+        zip: Some(String::new()),
+        page_len: Some(0),
+    };
+    profiles.change(&who("KZ2X"), &emptied).unwrap();
+    assert_eq!(
+        profiles.get(&who("KZ2X")).unwrap(),
+        Some(Profile { page_len: 0, ..Profile::new(&who("KZ2X"), NOW) })
+    );
+    let kept = Record {
+        name: "Hiram".into(),
+        wp_type: Type::User,
+        changed: true,
+        seen_count: 2,
+        last_modified: Some(NOW),
+        last_seen: Some(NOW),
+        first_homebbs: Some(at("W1AW")),
+        second_homebbs: Some(at("W1AW")),
+        first_qth: "Newington".into(),
+        second_qth: "Newington".into(),
+        first_zip: "06111".into(),
+        second_zip: "06111".into(),
+        ..Record::new(who("KZ2X"))
+    };
+    assert_eq!(wp.lookup(&who("KZ2X")).unwrap(), Some(kept));
+}
+
+#[test]
+fn a_change_for_a_callsign_with_no_profile_makes_one_at_userds_time() {
+    let profiles = users().profiles;
+    profiles.change(&who("KZ2X"), &Change::default()).unwrap();
+    assert_eq!(profiles.get(&who("KZ2X")).unwrap(), Some(Profile::new(&who("KZ2X"), NOW)));
+}
+
+#[test]
+fn a_change_to_the_page_length_alone_is_no_news_to_the_white_pages() {
+    let Client { profiles, wp, .. } = users();
+    let longer = Change { page_len: Some(48), ..Change::default() };
+    profiles.change(&who("KZ2X"), &longer).unwrap();
+    assert_eq!(
+        profiles.get(&who("KZ2X")).unwrap(),
+        Some(Profile { page_len: 48, ..Profile::new(&who("KZ2X"), NOW) })
+    );
+    assert_eq!(wp.lookup(&who("KZ2X")).unwrap(), None);
+}
+
+fn named(name: &str) -> Change {
+    Change { name: Some(name.into()), ..Change::default() }
+}
+
+fn homed(homebbs: &str) -> Change {
+    Change { homebbs: Some(Some(at(homebbs))), ..Change::default() }
+}
+
+fn living_in(qth: &str) -> Change {
+    Change { qth: Some(qth.into()), ..Change::default() }
+}
+
+fn zipped(zip: &str) -> Change {
+    Change { zip: Some(zip.into()), ..Change::default() }
+}
+
+fn said_once(callsign: station::Callsign) -> Record {
+    Record {
+        wp_type: Type::User,
+        changed: true,
+        seen_count: 1,
+        last_modified: Some(NOW),
+        last_seen: Some(NOW),
+        ..Record::new(callsign)
+    }
+}
+
+fn recorded_after(change: &Change) -> Option<Record> {
+    let Client { profiles, wp, .. } = users();
+    profiles.change(&who("KZ2X"), change).unwrap();
+    wp.lookup(&who("KZ2X")).unwrap()
+}
+
+#[test]
+fn the_white_pages_take_a_name_from_the_user() {
+    let expected = Record { name: "Hiram".into(), ..said_once(who("KZ2X")) };
+    assert_eq!(recorded_after(&named("Hiram")), Some(expected));
+}
+
+#[test]
+fn the_white_pages_take_a_home_bbs_from_the_user_as_both_copies() {
+    let expected = Record {
+        first_homebbs: Some(at("W1AW.CT.USA.NOAM")),
+        second_homebbs: Some(at("W1AW.CT.USA.NOAM")),
+        ..said_once(who("KZ2X"))
+    };
+    assert_eq!(recorded_after(&homed("W1AW.CT.USA.NOAM")), Some(expected));
+}
+
+#[test]
+fn the_white_pages_take_a_location_from_the_user_as_both_copies() {
+    let expected = Record {
+        first_qth: "Newington".into(),
+        second_qth: "Newington".into(),
+        ..said_once(who("KZ2X"))
+    };
+    assert_eq!(recorded_after(&living_in("Newington")), Some(expected));
+}
+
+#[test]
+fn the_white_pages_take_a_postal_code_from_the_user_as_both_copies() {
+    let expected =
+        Record { first_zip: "06111".into(), second_zip: "06111".into(), ..said_once(who("KZ2X")) };
+    assert_eq!(recorded_after(&zipped("06111")), Some(expected));
+}
+
+fn heard() -> UpdateInfo {
+    UpdateInfo {
+        name: Some("Percy".into()),
+        homebbs: Some(at("VK2DOT")),
+        qth: Some("Sydney".into()),
+        zip: Some("2000".into()),
+    }
+}
+
+#[test]
+fn what_the_user_says_replaces_only_that_field_of_what_was_inferred() {
+    let Client { profiles, wp, .. } = users();
+    let earlier = NOW - jiff::SignedDuration::from_secs(60);
+    wp.update(&who("KZ2X"), Type::Inferred, &heard(), earlier).unwrap();
+    profiles.change(&who("KZ2X"), &homed("W1AW")).unwrap();
+    let expected = Record {
+        name: "Percy".into(),
+        wp_type: Type::User,
+        changed: true,
+        seen_count: 2,
+        last_modified: Some(NOW),
+        last_seen: Some(NOW),
+        first_homebbs: Some(at("W1AW")),
+        second_homebbs: Some(at("W1AW")),
+        first_qth: "Sydney".into(),
+        second_qth: "Sydney".into(),
+        first_zip: "2000".into(),
+        second_zip: "2000".into(),
+        ..Record::new(who("KZ2X"))
+    };
+    assert_eq!(wp.lookup(&who("KZ2X")).unwrap(), Some(expected));
+}
+
+#[test]
+fn a_newer_white_pages_record_refuses_a_change_that_the_profile_takes() {
+    let Client { profiles, wp, .. } = users();
+    let later = NOW + jiff::SignedDuration::from_secs(60);
+    wp.update(&who("KZ2X"), Type::User, &heard(), later).unwrap();
+    profiles.change(&who("KZ2X"), &homed("W1AW")).unwrap();
+    assert_eq!(
+        profiles.get(&who("KZ2X")).unwrap(),
+        Some(Profile { homebbs: Some(at("W1AW")), ..Profile::new(&who("KZ2X"), NOW) })
+    );
+    let expected = Record {
+        name: "Percy".into(),
+        wp_type: Type::User,
+        changed: true,
+        seen_count: 2,
+        last_modified: Some(later),
+        last_seen: Some(later),
+        first_homebbs: Some(at("VK2DOT")),
+        second_homebbs: Some(at("VK2DOT")),
+        first_qth: "Sydney".into(),
+        second_qth: "Sydney".into(),
+        first_zip: "2000".into(),
+        second_zip: "2000".into(),
+        ..Record::new(who("KZ2X"))
+    };
+    assert_eq!(wp.lookup(&who("KZ2X")).unwrap(), Some(expected));
+}
+
+#[test]
+fn a_callsign_is_known_by_its_profile_where_that_speaks_and_else_by_the_white_pages() {
+    let Client { profiles, wp, .. } = users();
+    let earlier = NOW - jiff::SignedDuration::from_secs(60);
+    profiles.change(&who("KZ2X"), &named("Hiram")).unwrap();
+    wp.update(&who("KZ2X"), Type::Inferred, &heard(), NOW).unwrap();
+    wp.update(&who("W1AW"), Type::Inferred, &heard(), earlier).unwrap();
+
+    let from_white_pages =
+        |value: &str| Some(Said { value: value.into(), source: Source::WhitePages });
+    let vk2dot = Some(Said { value: at("VK2DOT"), source: Source::WhitePages });
+    let kz2x = Known {
+        call: who("KZ2X"),
+        name: Some(Said { value: "Hiram".into(), source: Source::Profile }),
+        homebbs: vk2dot.clone(),
+        qth: from_white_pages("Sydney"),
+        zip: from_white_pages("2000"),
+    };
+    let w1aw = Known {
+        call: who("W1AW"),
+        name: from_white_pages("Percy"),
+        homebbs: vk2dot,
+        qth: from_white_pages("Sydney"),
+        zip: from_white_pages("2000"),
+    };
+    assert_eq!(profiles.known(&who("KZ2X")).unwrap(), Some(kz2x.clone()));
+    assert_eq!(profiles.known(&who("W1AW")).unwrap(), Some(w1aw.clone()));
+    assert_eq!(profiles.known(&who("K1ABC")).unwrap(), None);
+    assert_eq!(profiles.known_by(&Query::HomeBbs(at("VK2DOT"))).unwrap(), [kz2x, w1aw]);
 }

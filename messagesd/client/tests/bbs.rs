@@ -763,6 +763,24 @@ async fn view_profile() {
 }
 
 #[tokio::test]
+async fn a_user_with_no_profile_is_shown_a_blank_one_and_none_is_made() {
+    let (messages, profiles, _) = test_stores();
+    let bbs = Bbs::new(
+        who("N7LEM"),
+        false,
+        Mail {
+            messages: messages.clone(),
+            profiles: profiles.clone(),
+            forward: tests_support::forward_for(&messages),
+            config: test_config(),
+            clock: Clock::fixed(tests_support::NOW),
+        },
+    );
+    assert_eq!(bbs.view_profile().unwrap(), user::Profile::new(&who("N7LEM"), tests_support::NOW));
+    assert_eq!(profiles.get(&who("N7LEM")).unwrap(), None);
+}
+
+#[tokio::test]
 async fn set_name() {
     let (bbs, _) = test_bbs("N7LEM");
     bbs.set_name("Dan Cross").unwrap();
@@ -1049,8 +1067,11 @@ async fn the_directory_answers_from_profiles_before_the_white_pages() {
     let found = bbs.known_by(&Query::HomeBbs(message::At::new("KZ2X").unwrap())).unwrap();
     assert_eq!(found.len(), 1, "the station said so itself: {found:?}");
     assert_eq!(found[0].call.as_str(), "K1ABC");
-    assert_eq!(found[0].name, "Dan");
-    assert_eq!(found[0].source, user::Source::Profile);
+    assert_eq!(
+        found[0].name,
+        Some(user::Said { value: "Dan".to_owned(), source: user::Source::Profile })
+    );
+    assert_eq!(bbs.known(&who("K1ABC")).unwrap().as_ref(), Some(&found[0]));
 }
 
 #[tokio::test]

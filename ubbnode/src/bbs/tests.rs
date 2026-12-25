@@ -652,6 +652,22 @@ async fn the_home_bbs_a_station_gave_answers_info_at() {
 }
 
 #[tokio::test]
+async fn info_and_send_agree_on_a_home_bbs_that_only_the_white_pages_have() {
+    let t = messagesd::test_util::bbs::bbs("N7LEM", false, make_bbs_config());
+    placed_by_the_white_pages(&t, "N7LEM", "W1AW");
+    let mut ui = TextUi::new(t.bbs, t.auth, Caller::User);
+    assert_eq!(say(&mut ui, "NAME Dan").await, said("Name updated.\n"));
+    assert_eq!(
+        say(&mut ui, "INFO N7LEM").await,
+        said(
+            "Callsign   Name             Home BBS         QTH              Zip\n\
+                 N7LEM      Dan              W1AW             -                -\n"
+        )
+    );
+    assert_eq!(say(&mut ui, "SP N7LEM").await, said("Address @W1AW added from WP\n"));
+}
+
+#[tokio::test]
 async fn a_station_this_node_knows_nothing_of_is_said_to_be_unknown() {
     let mut ui = make_text_ui();
     assert_eq!(say(&mut ui, "INFO VK2DOT").await, said("Nobody here by that name.\n"));

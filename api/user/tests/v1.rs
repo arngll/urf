@@ -109,7 +109,7 @@ fn a_challenge_is_answered_by_its_token_and_a_proof_has_a_key_only_when_there_is
 
 #[test]
 fn a_profile_and_a_white_pages_record_keep_every_field() {
-    round_trip(&v1::PutProfileRequest {
+    round_trip(&v1::GetProfileReply {
         profile: Some(v1::Profile {
             callsign: "KZ2X".into(),
             name: "Hiram".into(),
@@ -140,6 +140,58 @@ fn a_profile_and_a_white_pages_record_keep_every_field() {
             heard: Some(v1::Whereabouts::default()),
         }),
     });
+}
+
+#[test]
+fn a_change_to_a_profile_tells_a_field_left_alone_from_a_field_set_to_nothing() {
+    round_trip(&v1::ChangeProfileRequest {
+        callsign: "KZ2X".into(),
+        name: Some("Hiram".into()),
+        homebbs: Some("N7LEM.WA.USA.NOAM".into()),
+        qth: Some("Seattle".into()),
+        zip: Some("98101".into()),
+        page_length: Some(24),
+    });
+    let alone = v1::ChangeProfileRequest { callsign: "KZ2X".into(), ..Default::default() };
+    assert_eq!(alone.encode_to_vec(), [0x0a, 4, b'K', b'Z', b'2', b'X']);
+    round_trip(&alone);
+    let emptied = v1::ChangeProfileRequest {
+        callsign: "KZ2X".into(),
+        name: Some(String::new()),
+        homebbs: Some(String::new()),
+        qth: Some(String::new()),
+        zip: Some(String::new()),
+        page_length: Some(0),
+    };
+    assert_eq!(
+        emptied.encode_to_vec(),
+        [0x0a, 4, b'K', b'Z', b'2', b'X', 0x12, 0, 0x1a, 0, 0x22, 0, 0x2a, 0, 0x30, 0]
+    );
+    round_trip(&emptied);
+}
+
+#[test]
+fn what_is_known_of_a_callsign_says_where_each_field_came_from() {
+    assert_eq!(
+        v1::FindKnownRequest { callsign: "KZ2X".into() }.encode_to_vec(),
+        [0x0a, 4, b'K', b'Z', b'2', b'X']
+    );
+    let said = |value: &str, source: v1::Source| {
+        Some(v1::Said { value: value.into(), source: source.into() })
+    };
+    round_trip(&v1::FindKnownReply {
+        known: Some(v1::Known {
+            callsign: "KZ2X".into(),
+            name: said("Hiram", v1::Source::Profile),
+            homebbs: said("N7LEM.WA.USA.NOAM", v1::Source::WhitePages),
+            qth: said("Seattle", v1::Source::Profile),
+            zip: said("98101", v1::Source::WhitePages),
+        }),
+    });
+    round_trip(&v1::FindKnownReply {
+        known: Some(v1::Known { callsign: "KZ2X".into(), ..v1::Known::default() }),
+    });
+    assert_eq!(v1::FindKnownReply { known: None }.encode_to_vec(), Vec::<u8>::new());
 }
 
 #[test]

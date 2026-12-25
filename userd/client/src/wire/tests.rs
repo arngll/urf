@@ -42,11 +42,34 @@ fn profiles() -> impl Strategy<Value = Profile> {
         })
 }
 
-fn known_of() -> impl Strategy<Value = Known> {
+fn said<T: std::fmt::Debug>(
+    value: impl Strategy<Value = T>,
+) -> impl Strategy<Value = Option<Said<T>>> {
     let source = prop::sample::select(vec![Source::Profile, Source::WhitePages]);
-    (call(), ".{0,12}", home(), ".{0,12}", ".{0,8}", source).prop_map(
-        |(call, name, homebbs, qth, zip, source)| Known { call, name, homebbs, qth, zip, source },
+    prop::option::of((value, source).prop_map(|(value, source)| Said { value, source }))
+}
+
+fn known_of() -> impl Strategy<Value = Known> {
+    let at = "[A-Z0-9.#]{1,12}".prop_map(|text| message::At::new(&text).unwrap());
+    (call(), said(".{0,12}"), said(at), said(".{0,12}"), said(".{0,8}"))
+        .prop_map(|(call, name, homebbs, qth, zip)| Known { call, name, homebbs, qth, zip })
+}
+
+fn changes() -> impl Strategy<Value = Change> {
+    (
+        prop::option::of(".{0,12}"),
+        prop::option::of(home()),
+        prop::option::of(".{0,12}"),
+        prop::option::of(".{0,8}"),
+        prop::option::of(any::<u16>()),
     )
+        .prop_map(|(name, homebbs, qth, zip, page_len)| Change {
+            name,
+            homebbs,
+            qth,
+            zip,
+            page_len,
+        })
 }
 
 fn authorities() -> impl Strategy<Value = Type> {
@@ -118,6 +141,14 @@ proptest! {
     }
 
     #[test]
+    fn every_change_to_a_profile_reads_back_as_it_was(sent in changes()) {
+        let callsign = station::Callsign::new("KZ2X").unwrap();
+        let received = over_the_wire(&change(&callsign, &sent));
+        prop_assert_eq!(&received.callsign, "KZ2X");
+        prop_assert_eq!(read_change(received), Ok(sent));
+    }
+
+    #[test]
     fn every_update_reads_back_as_it_was(
         name in prop::option::of(".{0,12}"),
         homebbs in home(),
@@ -150,6 +181,9 @@ proptest! {
         if let Ok(message) = v1::Known::decode(bytes.as_slice()) {
             let _ = read_known(message);
         }
+        if let Ok(message) = v1::ChangeProfileRequest::decode(bytes.as_slice()) {
+            let _ = read_change(message);
+        }
         if let Ok(message) = v1::UpdateRequest::decode(bytes.as_slice()) {
             let _ = read_update(message);
         }
@@ -176,6 +210,22 @@ fn every_set_of_flags_reads_back_as_it_was() {
         assert_eq!(flags(sent), sent_as);
         assert_eq!(read_flags(&sent_as), Ok(sent));
     }
+}
+
+#[test]
+fn a_field_known_from_nowhere_is_refused_with_its_name() {
+    let known = v1::Known {
+        callsign: "KZ2X".into(),
+        qth: Some(v1::Said { value: "Newington".into(), source: 0 }),
+        ..v1::Known::default()
+    };
+    assert_eq!(read_known(known).unwrap_err().to_string(), "qth.source: is absent");
+    let known = v1::Known {
+        callsign: "KZ2X".into(),
+        homebbs: Some(v1::Said { value: " ".into(), source: v1::Source::Profile.into() }),
+        ..v1::Known::default()
+    };
+    assert_eq!(read_known(known).unwrap_err().to_string(), "homebbs: \" \" is not a BBS");
 }
 
 #[test]

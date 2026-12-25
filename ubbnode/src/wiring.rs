@@ -163,11 +163,12 @@ mod tests {
         config.services.get_or_insert_with(Default::default).chat =
             Some(urf::config::ChatConfig::default());
         let (ts, _cancel) = spawn_station_with_config(config);
-        let mut profile =
-            urf::types::user::Profile::new(id("W1AW").operator(), jiff::Timestamp::UNIX_EPOCH);
-        profile.name = "Hiram".to_string();
-        profile.qth = "Hartford".to_string();
-        ts.users.profiles.put(&profile).unwrap();
+        let change = urf::types::user::Change {
+            name: Some("Hiram".to_string()),
+            qth: Some("Hartford".to_string()),
+            ..urf::types::user::Change::default()
+        };
+        ts.users.profiles.change(id("W1AW").operator(), &change).unwrap();
         let (conferences, mut fake) = chatd_client::test_util::fake_conferences().await;
         let services =
             ServiceHandles { conferences: Some(conferences), ..ServiceHandles::default() };
