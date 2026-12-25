@@ -4,6 +4,7 @@ pub mod answering;
 pub mod bid;
 pub mod files;
 pub mod handler;
+pub mod programs;
 pub mod rfc822;
 pub mod serve;
 pub mod services;
