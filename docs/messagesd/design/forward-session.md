@@ -69,7 +69,10 @@ The not-forwarded lifetime applies to a personal message that is queued
 for a partner, and the unread lifetime to one that is only unread.  When
 a personal message expires unread and unforwarded, it is killed, and its
 sender gets one non-delivery report from SYSTEM.  SYSTEM's own messages
-(reports and sysop notices) expire without a report.
+(reports and sysop notices) expire without a report.  The expired
+messages are killed and the reports stored in one transaction.  If it
+fails, no message is killed and no report is sent, and the next run
+starts over with the same messages.
 
 A message's age counts from times that the station itself recorded, never
 from a date its sender gave.  A message that is newer than the present

@@ -19,7 +19,7 @@ use urf_forward::fbb::proposal::Kind;
 
 use crate::delivery::Rules;
 use crate::filters::{self, what_to_do};
-use crate::housekeeping::{self, HousekeepingConfig};
+use crate::housekeeping::{self, Expiry, HousekeepingConfig};
 use crate::r_line;
 use crate::routing;
 use crate::store::message as message_store;
@@ -27,7 +27,6 @@ use crate::sysop::Hold;
 use messagesd_client::Error;
 use messagesd_client::delivery::Accepted;
 use messagesd_client::forward::{HousekeepingResult, Partner, Rejection};
-use messagesd_client::message::Requester;
 use urf::station;
 use urf::store::StoreError;
 use urf_config::FilterResult;
@@ -304,18 +303,16 @@ impl Forwarding {
             .and_then(|expired| Ok((expired, store.queued()?)))
         {
             Ok((expired, queued)) => {
-                let expiry = housekeeping::expire(&expired, &queued, now);
-                for (report, text) in expiry.non_delivery_reports {
-                    match store.create_message(report, &text) {
-                        Ok(_) => result.non_delivery_reports += 1,
-                        Err(e) => log::warn!("Housekeeping: non-delivery report: {e}"),
+                let Expiry { ids, non_delivery_reports } =
+                    housekeeping::expire(&expired, &queued, now);
+                let killed = ids.len();
+                let reported = non_delivery_reports.len();
+                match store.kill_and_report(ids, non_delivery_reports) {
+                    Ok(()) => {
+                        result.expired = killed;
+                        result.non_delivery_reports = reported;
                     }
-                }
-                result.expired = expiry.ids.len();
-                if !expiry.ids.is_empty()
-                    && let Err(e) = store.kill_by_ids(&expiry.ids, Requester::Station)
-                {
-                    log::warn!("Housekeeping: kill_by_ids failed: {e}");
+                    Err(e) => log::warn!("Housekeeping: killing {killed} expired messages: {e}"),
                 }
             }
             Err(e) => {

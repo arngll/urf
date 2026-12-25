@@ -322,6 +322,21 @@ impl Handle {
         self.db.write(move |tx| do_kill_by_ids(tx, &ids, &requester))
     }
 
+    pub fn kill_and_report(
+        &self,
+        ids: Vec<message::Id>,
+        reports: Vec<(message::New, String)>,
+    ) -> Result<(), Error> {
+        let bbs = self.bbs;
+        self.db.write(move |tx| {
+            do_kill_by_ids(tx, &ids, &Requester::Station)?;
+            for (report, text) in reports {
+                do_create_message(tx, &bbs, &report, &text, &[])?;
+            }
+            Ok(())
+        })
+    }
+
     /// Override the next message ID counter.
     ///
     /// Rejects values that would collide with existing IDs.
