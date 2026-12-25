@@ -418,6 +418,7 @@ async fn bbs_normal_command_after_welcome() {
                 "  STATUS       Messages in a status: N unread, Y read, F forwarded, H held, K killed, D delivered\n",
                 "  TO           Messages to a station\n",
                 "  TRAFFIC      Traffic\n",
+                "  WITHIN       Messages in an area\n",
                 "Profile:\n",
                 "  HO[MEBBS]    Show or set your home BBS\n",
                 "  I[NFO]       Look a station up in the White Pages\n",

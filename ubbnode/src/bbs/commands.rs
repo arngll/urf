@@ -1057,6 +1057,8 @@ mod tests {
         assert_eq!(bound("mine"), BbsCommands::Select(Selection::Mine));
         assert_eq!(bound("new"), BbsCommands::Select(Selection::New));
         assert_eq!(bound("seq todo"), BbsCommands::Select(Selection::Sequence(todo())));
+        assert_eq!(bound("within /wx"), BbsCommands::Within(TypedArea::Named(area("WX"))));
+        assert_eq!(bound("within sent"), BbsCommands::Within(TypedArea::OwnSent));
         assert_eq!(bound("older 30"), BbsCommands::Select(Selection::OlderThan(30)));
         assert_eq!(
             bound("since 20260901"),

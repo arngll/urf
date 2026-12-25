@@ -642,8 +642,8 @@ mod tests {
         assert_eq!("sent/1-3".parse::<Numbers>().unwrap().to_string(), "SENT/1-3");
         assert_eq!(placed("1-3,7,9-10", "WX").to_string(), "/WX/1-3,7,9-10");
         assert_eq!(placed("42", "N7LEM").to_string(), "/N7LEM/42");
-        assert_eq!(Selection::Area(area("WX")).to_string(), "[area /WX]");
-        assert_eq!(Selection::Area(area("N7LEM/SENT")).to_string(), "[area /N7LEM/SENT]");
+        assert_eq!(Selection::Area(area("WX")).to_string(), "[within /WX]");
+        assert_eq!(Selection::Area(area("N7LEM/SENT")).to_string(), "[within /N7LEM/SENT]");
     }
 
     #[test]

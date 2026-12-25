@@ -341,6 +341,33 @@ async fn a_message_marked_by_both_of_its_names_is_marked_in_both_areas() {
 }
 
 #[tokio::test]
+async fn within_selects_the_messages_of_an_area_and_leaves_the_current_area_alone() {
+    let mut ui = n7lem_who_has_sent_four(&station_with_mail()).await;
+    let fog = "    3 B   N    N7LEM      WX         Fog\n";
+    for (line, shown) in [
+        ("L [within SENT]", listing(&[YES, FOG, NOTE, HI])),
+        ("L [within /N7LEM/SENT]", listing(&[YES, FOG, NOTE, HI])),
+        ("L [within WX]", listing(&[RAIN, SNOW, fog])),
+        ("L [within /WX]", listing(&[RAIN, SNOW, fog])),
+        ("L [within NOSUCH]", said("No messages.\n")),
+        ("L [within]", said("*** Usage: WITHIN name\n")),
+        ("L [within WX/]", said("*** WITHIN: name takes an area's name, not \"WX/\"\n")),
+    ] {
+        assert_eq!(say(&mut ui, line).await, shown, "{line}");
+        assert_eq!(say(&mut ui, "AREA").await, said("Area /N7LEM: 3 messages, 3 new.\n"));
+    }
+}
+
+#[tokio::test]
+async fn a_sequence_is_listed_within_the_area_it_was_marked_in() {
+    let mut ui = n7lem_who_has_sent_four(&station_with_mail()).await;
+    assert_eq!(say(&mut ui, "MARK TODO SENT/1").await, said("1 added to todo.\n"));
+    assert_eq!(say(&mut ui, "L [sequence todo]").await, said("No messages.\n"));
+    assert_eq!(say(&mut ui, "L [and [within SENT] [sequence todo]]").await, listing(&[YES]));
+    assert_eq!(say(&mut ui, "MARK TODO [within SENT]").await, said("3 added to todo.\n"));
+}
+
+#[tokio::test]
 async fn nobody_else_finds_a_message_in_a_users_sent_area() {
     let messages = station_with_mail();
     n7lem_who_has_sent_four(&messages).await;
@@ -352,6 +379,7 @@ async fn nobody_else_finds_a_message_in_a_users_sent_area() {
         ("SR N7LEM/SENT/1", "No such message.\n"),
         ("DD N7LEM/SENT/1_Yes.txt", "No such message.\n"),
         ("L N7LEM/SENT/1-9", "No messages.\n"),
+        ("L [within N7LEM/SENT]", "No messages.\n"),
         ("MARK TODO N7LEM/SENT/1-9", "0 added to todo.\n"),
     ] {
         assert_eq!(say_as(&mut other, "K1ABC", line).await, said(answer), "{line}");

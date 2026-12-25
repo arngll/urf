@@ -130,6 +130,7 @@ fn the_definitions_name_the_fbb_set_with_its_abbreviations() {
             "ALL",
             "NEW",
             "SEQUENCE",
+            "WITHIN",
             "MINE",
             "LAST",
             "OLDER",
