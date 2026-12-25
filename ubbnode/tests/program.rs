@@ -210,6 +210,32 @@ fn until(session: &mut UnixStream, heard: &mut Vec<u8>, needle: &[u8]) {
     }
 }
 
+fn refusal(option: &str) -> (Option<i32>, String, String) {
+    let output =
+        Command::new(env!("CARGO_BIN_EXE_ubbnode")).args([option, "station.kdl"]).output().unwrap();
+    (
+        output.status.code(),
+        String::from_utf8(output.stdout).unwrap(),
+        String::from_utf8(output.stderr).unwrap(),
+    )
+}
+
+#[test]
+fn ubbnode_refuses_an_option_it_does_not_know() {
+    assert_eq!(
+        refusal("--verbose"),
+        (Some(1), String::new(), "Error: invalid option '--verbose'\n".to_owned())
+    );
+}
+
+#[test]
+fn ubbnode_refuses_check_as_it_refuses_any_option_it_does_not_know() {
+    assert_eq!(
+        refusal("--check"),
+        (Some(1), String::new(), "Error: invalid option '--check'\n".to_owned())
+    );
+}
+
 #[test]
 fn ubbnode_runs_one_session_on_its_standard_input_and_output() {
     let dir = tempfile::tempdir().unwrap();
