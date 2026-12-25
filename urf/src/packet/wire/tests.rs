@@ -13,7 +13,10 @@ use tonic::{Code, Status};
 use tonic_types::StatusExt;
 use urf_protocol::ax25::{ControlField, Modulus, Pid, Poll, Seq};
 
-use super::{Bounded, Local, Malformed, OptionRefused, Settings, State};
+use super::{
+    Bounded, Local, Malformed, OptionRefused, Settings, State, count, optional_moment,
+    read_callsign, read_count,
+};
 use crate::ax25::wire::{ClientPid, Path, Version};
 use crate::monitor::Frame;
 use crate::monitor::wire::{Seen, Watch};
@@ -1675,4 +1678,34 @@ fn a_nodes_route_is_locked_or_counts_its_obsolescence_from_1() {
     assert_eq!(malformed(None), named("nodes.obsolescence", "is absent"));
     assert_eq!(malformed(Some(Wire::Count(0))), named("nodes.count", "0 is not 1 to 255"));
     assert_eq!(malformed(Some(Wire::Count(256))), named("nodes.count", "256 is not 0 to 255"));
+}
+
+#[test]
+fn a_moment_that_may_be_absent_is_read_or_is_refused() {
+    let wire = |seconds, nanos| Some(prost_types::Timestamp { seconds, nanos });
+    let at = jiff::Timestamp::new(45_296, 500).unwrap();
+    assert_eq!(optional_moment("read", None), Ok(None));
+    assert_eq!(optional_moment("read", wire(45_296, 500)), Ok(Some(at)));
+    assert_eq!(
+        optional_moment("read", wire(0, 1_000_000_000)).unwrap_err().to_string(),
+        "read: parameter 'subsecond nanosecond' is not in the required range of \
+         -999999999..=999999999"
+    );
+}
+
+#[test]
+fn a_count_crosses_the_wire_unchanged() {
+    assert_eq!(count(0), 0);
+    assert_eq!(count(67_108_864), 67_108_864);
+    assert_eq!(read_count("total", 67_108_864), Ok(67_108_864));
+}
+
+#[test]
+fn a_callsign_is_read_in_upper_case_or_is_refused() {
+    let kz2x = station::Callsign::new("KZ2X").unwrap();
+    assert_eq!(read_callsign("callsign", "kz2x"), Ok(kz2x));
+    assert_eq!(
+        read_callsign("callsign", "not a call").unwrap_err().to_string(),
+        "callsign: \"not a call\" is not a callsign"
+    );
 }

@@ -1039,6 +1039,15 @@ mod selection_tests {
     }
 
     #[test]
+    fn an_at_from_the_wire_is_a_bbs_or_is_refused_with_its_field() {
+        assert_eq!(At::from_wire("homebbs", "vk2rza"), Ok(At::new("VK2RZA").unwrap()));
+        assert_eq!(
+            At::from_wire("homebbs", " ").unwrap_err().to_string(),
+            "homebbs: \" \" is not a BBS"
+        );
+    }
+
+    #[test]
     fn an_at_is_named_by_its_bbs_in_any_case_and_by_no_other() {
         let at = At::new("vk2rza").unwrap();
         assert_eq!(at.as_str(), "VK2RZA");
