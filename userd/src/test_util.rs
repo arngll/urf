@@ -2,7 +2,6 @@
 
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::Path;
-use std::sync::Arc;
 
 use rand::SeedableRng;
 use rand::rngs::StdRng;
@@ -122,27 +121,4 @@ fn serving_withholding(
     let (accounts, asked) = accounts_withholding(Local::new(stores.identity.clone()), withheld);
     let router = Server::builder().add_service(accounts);
     (Served { client: client_over(serving::on_this_runtime(router)), stores }, asked)
-}
-
-pub struct TestStation {
-    pub my_id: urf::station::Id,
-    pub config: Arc<urf_config::Config>,
-    pub users: Client,
-    pub mheard: urf::stationd::heard::List,
-}
-
-pub fn spawn_station() -> (TestStation, tokio_util::sync::CancellationToken) {
-    spawn_station_with_config(urf_config::testing::config())
-}
-
-pub fn spawn_station_with_config(
-    config: urf_config::Config,
-) -> (TestStation, tokio_util::sync::CancellationToken) {
-    let station = TestStation {
-        my_id: config.station.id,
-        mheard: urf::stationd::testing::heard::list_of(Vec::new()),
-        users: served().client,
-        config: Arc::new(config),
-    };
-    (station, tokio_util::sync::CancellationToken::new())
 }
