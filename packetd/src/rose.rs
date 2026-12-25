@@ -691,7 +691,7 @@ impl served::Thread for Rose {
             self.calls.get(&key).is_some_and(|s| s.call.queued() < CALL_QUEUE)
                 && !self.pressed(key.0)
         });
-        served::pick(&self.tap, &self.commands, &requests, timeout)
+        served::pick(&self.tap, &self.commands, &self.aborts(), &requests, timeout)
     }
 
     /// The next time the thread has something to do unwoken: a timer.
@@ -737,6 +737,7 @@ impl served::Thread for Rose {
                 self.drive(key, |c| c.goodbye(Cause::from(cause), diagnostic));
             }
             Picked::Session(key, Err(session::Gone)) => self.session_gone(key),
+            Picked::Aborted(key, clear) => self.aborted(key, clear),
             Picked::Nothing => {}
         }
         self.fire_timers();

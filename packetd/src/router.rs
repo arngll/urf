@@ -652,7 +652,7 @@ impl served::Thread for Router {
     fn pick(&self, timeout: Duration) -> Picked<FromLink, Command, Self::Key> {
         let requests =
             self.requests(|id| self.circuits.get(id).is_some_and(|c| c.queued() < CIRCUIT_QUEUE));
-        served::pick(&self.tap, &self.commands, &requests, timeout)
+        served::pick(&self.tap, &self.commands, &self.aborts(), &requests, timeout)
     }
 
     /// The next time the router has something to do unwoken: a timer,
@@ -701,6 +701,7 @@ impl served::Thread for Router {
                 self.drive(id, Circuit::disconnect);
             }
             Picked::Session(id, Err(session::Gone)) => self.session_gone(id),
+            Picked::Aborted(id, clear) => self.aborted(id, clear),
             Picked::Tap(FromLink::Up(_)) | Picked::Nothing => {}
         }
         self.fire_timers();

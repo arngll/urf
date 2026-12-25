@@ -681,7 +681,6 @@ impl Writer {
 
     pub(crate) fn abort(&self, clear: Option<Clear>) {
         let _ = self.aborts.try_send(clear);
-        let _ = self.down.send(Request::Disconnect(clear).into());
     }
 }
 

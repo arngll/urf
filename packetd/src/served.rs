@@ -223,17 +223,25 @@ pub(crate) trait Serving<K: Copy> {
             .collect()
     }
 
+    fn aborts(&self) -> Vec<(K, Receiver<Option<Clear>>)> {
+        self.served_all()
+            .filter_map(|(key, served)| Some((key, served.attachment()?.aborts().clone())))
+            .collect()
+    }
+
     fn abort(&mut self, key: K, clear: Option<Clear>);
 
+    fn aborted(&mut self, key: K, clear: Option<Clear>) {
+        self.abort(key, clear);
+        if let Some(served) = self.served_mut(key) {
+            served.finish(session::Closed::Normal);
+        }
+    }
+
     fn poll_aborts(&mut self) {
-        let aborted: Vec<(K, Option<Clear>)> = self
-            .served_all()
-            .filter_map(|(key, served)| Some((key, served.attachment()?.aborts().try_recv().ok()?)))
-            .collect();
-        for (key, clear) in aborted {
-            self.abort(key, clear);
-            if let Some(served) = self.served_mut(key) {
-                served.finish(session::Closed::Normal);
+        for (key, aborts) in self.aborts() {
+            if let Ok(clear) = aborts.try_recv() {
+                self.aborted(key, clear);
             }
         }
     }
@@ -301,6 +309,7 @@ pub(crate) enum Picked<T, C, K> {
     Command(C),
     /// The session server is gone.
     CommandsGone,
+    Aborted(K, Option<Clear>),
     /// This session asked something of its circuit, or let go of it.
     Session(K, Result<Request, session::Gone>),
     /// The timeout expired first.
@@ -312,20 +321,24 @@ pub(crate) enum Picked<T, C, K> {
 ///
 /// The index arithmetic is the reason this is one function: the
 /// router and the ROSE thread both register the tap, then the
-/// commands, then a receiver per session, and both recover the key
+/// commands, then two receivers per session, and both recover the key
 /// by subtracting the first session's index.  Getting that wrong
 /// wakes the wrong circuit, quietly.
 pub(crate) fn pick<T, C, K: Copy>(
     tap: &Receiver<T>,
     commands: &Receiver<C>,
+    aborts: &[(K, Receiver<Option<Clear>>)],
     requests: &[(K, Receiver<Asked>)],
     timeout: Duration,
 ) -> Picked<T, C, K> {
     let mut select = crossbeam_channel::Select::new();
     let tap_at = select.recv(tap);
     let commands_at = select.recv(commands);
-    let first = requests.first().map_or(usize::MAX, |(_, rx)| select.recv(rx));
-    for (_, rx) in requests.iter().skip(1) {
+    let first = commands_at + 1;
+    for (_, rx) in aborts {
+        select.recv(rx);
+    }
+    for (_, rx) in requests {
         select.recv(rx);
     }
     let Ok(ready) = select.select_timeout(timeout) else {
@@ -338,7 +351,10 @@ pub(crate) fn pick<T, C, K: Copy>(
     if at == commands_at {
         return ready.recv(commands).map_or(Picked::CommandsGone, Picked::Command);
     }
-    let (key, rx) = &requests[at - first];
+    if let Some((key, rx)) = aborts.get(at - first) {
+        return ready.recv(rx).map_or(Picked::Nothing, |clear| Picked::Aborted(*key, clear));
+    }
+    let (key, rx) = &requests[at - first - aborts.len()];
     Picked::Session(*key, ready.recv(rx).map(Request::from).map_err(|_| session::Gone))
 }
 
