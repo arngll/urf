@@ -315,11 +315,8 @@ impl Handle {
         let (calls, placing) = mpsc::channel(1);
         let handle = self.clone();
         tokio::spawn(async move {
-            tokio::select! {
-                () = calls.closed() => {}
-                relayed = relay(to_place, &outcomes, &calls) => if let Err(e) = relayed {
-                    log::warn!("the calls to place have ended: {e}");
-                },
+            if let Err(e) = relay(to_place, &outcomes, &calls).await {
+                log::warn!("the calls to place have ended: {e}");
             }
             drop(handle);
         });

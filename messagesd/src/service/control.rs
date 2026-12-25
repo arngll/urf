@@ -18,7 +18,7 @@ impl v1::control_server::Control for Control {
         &self,
         _: Request<v1::StopForwardingRequest>,
     ) -> Result<Response<v1::StopForwardingReply>, Status> {
-        self.forward.stop_forwarding().await.map_err(refused)?;
+        self.forward.stop_forwarding().await.map_err(|e| refused(&e))?;
         log::info!("no partner is named to be called from here on");
         Ok(Response::new(v1::StopForwardingReply {}))
     }

@@ -25,9 +25,9 @@ pub(super) struct Forward {
     pub(super) handle: Handle,
 }
 
-pub(super) fn refused(error: Error) -> Status {
+pub(super) fn refused(error: &Error) -> Status {
     log::debug!("refused: {error}");
-    status::of_forward(&error)
+    status::of_forward(error)
 }
 
 fn partner(text: &str) -> Result<station::Id, Status> {
@@ -91,7 +91,7 @@ impl v1::forward_server::Forward for Forward {
     ) -> Result<Response<v1::ReceiveReply>, Status> {
         let delivery = well_formed(codec::read_delivery(request.into_inner().delivery))?;
         codec::within_largest(&delivery).map_err(|e| wire::refusal(&e))?;
-        let verdict = match self.handle.receive_message(delivery).await.map_err(refused)? {
+        let verdict = match self.handle.receive_message(delivery).await.map_err(|e| refused(&e))? {
             Ok(id) => codec::accepted(Accepted::Stored(id)),
             Err(rejection) => codec::rejected(rejection).map_err(|e| status::of_store(&e))?,
         };
@@ -103,7 +103,7 @@ impl v1::forward_server::Forward for Forward {
         request: Request<v1::DecideRequest>,
     ) -> Result<Response<v1::DecideReply>, Status> {
         let proposals = well_formed(codec::read_proposals(request.into_inner().proposals))?;
-        let decided = self.handle.dispositions(proposals).await.map_err(refused)?;
+        let decided = self.handle.dispositions(proposals).await.map_err(|e| refused(&e))?;
         let dispositions = decided.iter().map(codec::disposition).collect();
         Ok(Response::new(v1::DecideReply { dispositions }))
     }
@@ -112,7 +112,7 @@ impl v1::forward_server::Forward for Forward {
         &self,
         _: Request<v1::RoutePendingRequest>,
     ) -> Result<Response<v1::RoutePendingReply>, Status> {
-        let routed = self.handle.route_pending().await.map_err(refused)?;
+        let routed = self.handle.route_pending().await.map_err(|e| refused(&e))?;
         Ok(Response::new(v1::RoutePendingReply { routed: wire::count(routed) }))
     }
 
@@ -120,7 +120,7 @@ impl v1::forward_server::Forward for Forward {
         &self,
         _: Request<v1::RerouteRequest>,
     ) -> Result<Response<v1::RerouteReply>, Status> {
-        let routed = self.handle.reroute().await.map_err(refused)?;
+        let routed = self.handle.reroute().await.map_err(|e| refused(&e))?;
         Ok(Response::new(v1::RerouteReply { routed: wire::count(routed) }))
     }
 
@@ -128,7 +128,7 @@ impl v1::forward_server::Forward for Forward {
         &self,
         _: Request<v1::RunHousekeepingRequest>,
     ) -> Result<Response<v1::RunHousekeepingReply>, Status> {
-        let result = self.handle.run_housekeeping().await.map_err(refused)?;
+        let result = self.handle.run_housekeeping().await.map_err(|e| refused(&e))?;
         Ok(Response::new(codec::housekept(&result)))
     }
 
@@ -136,7 +136,7 @@ impl v1::forward_server::Forward for Forward {
         &self,
         _: Request<v1::ListPartnersRequest>,
     ) -> Result<Response<v1::ListPartnersReply>, Status> {
-        let partners = self.handle.partners().await.map_err(refused)?;
+        let partners = self.handle.partners().await.map_err(|e| refused(&e))?;
         let partners = partners.iter().map(|(_, partner)| listed(partner)).collect();
         Ok(Response::new(v1::ListPartnersReply { partners }))
     }
@@ -146,7 +146,7 @@ impl v1::forward_server::Forward for Forward {
         request: Request<v1::GetPartnerRequest>,
     ) -> Result<Response<v1::GetPartnerReply>, Status> {
         let remote = partner(&request.into_inner().partner)?;
-        let found = self.handle.partner(&remote).await.map_err(refused)?;
+        let found = self.handle.partner(&remote).await.map_err(|e| refused(&e))?;
         Ok(Response::new(v1::GetPartnerReply { partner: found.as_ref().map(listed) }))
     }
 
@@ -155,7 +155,7 @@ impl v1::forward_server::Forward for Forward {
         request: Request<v1::GetOfferRequest>,
     ) -> Result<Response<v1::GetOfferReply>, Status> {
         let remote = partner(&request.into_inner().partner)?;
-        let offer = self.handle.offer(&remote).await.map_err(refused)?;
+        let offer = self.handle.offer(&remote).await.map_err(|e| refused(&e))?;
         Ok(Response::new(v1::GetOfferReply { offer: offer.as_ref().map(codec::offer) }))
     }
 
@@ -164,7 +164,7 @@ impl v1::forward_server::Forward for Forward {
         request: Request<v1::ListOutgoingRequest>,
     ) -> Result<Response<Self::ListOutgoingStream>, Status> {
         let remote = partner(&request.into_inner().partner)?;
-        let queue = self.handle.tx_queue(&remote).await.map_err(refused)?;
+        let queue = self.handle.tx_queue(&remote).await.map_err(|e| refused(&e))?;
         let queue = queue.into_iter().map(|entry| Ok(codec::outgoing(entry)));
         Ok(Response::new(Box::pin(tokio_stream::iter(queue))))
     }
@@ -175,7 +175,7 @@ impl v1::forward_server::Forward for Forward {
     ) -> Result<Response<v1::ConfirmSentReply>, Status> {
         let v1::ConfirmSentRequest { id, partner: remote } = request.into_inner();
         let remote = partner(&remote)?;
-        self.handle.confirm_sent(message::Id(id), remote).await.map_err(refused)?;
+        self.handle.confirm_sent(message::Id(id), remote).await.map_err(|e| refused(&e))?;
         Ok(Response::new(v1::ConfirmSentReply {}))
     }
 
@@ -184,7 +184,7 @@ impl v1::forward_server::Forward for Forward {
         request: Request<v1::NoteReachedRequest>,
     ) -> Result<Response<v1::NoteReachedReply>, Status> {
         let remote = partner(&request.into_inner().partner)?;
-        self.handle.reached(&remote).await.map_err(refused)?;
+        self.handle.reached(&remote).await.map_err(|e| refused(&e))?;
         Ok(Response::new(v1::NoteReachedReply {}))
     }
 
@@ -194,7 +194,7 @@ impl v1::forward_server::Forward for Forward {
     ) -> Result<Response<v1::EndSessionReply>, Status> {
         let codec::Ended { remote, destinations, outcome } =
             well_formed(codec::read_session_ended(&request.into_inner()))?;
-        self.handle.session_ended(&remote, destinations, outcome).await.map_err(refused)?;
+        self.handle.session_ended(&remote, destinations, outcome).await.map_err(|e| refused(&e))?;
         Ok(Response::new(v1::EndSessionReply {}))
     }
 
@@ -203,7 +203,7 @@ impl v1::forward_server::Forward for Forward {
         request: Request<v1::QueueForRequest>,
     ) -> Result<Response<v1::QueueForReply>, Status> {
         let (remote, ids) = well_formed(codec::read_queue_for(request.into_inner()))?;
-        let queuing = self.handle.queue_for(&remote, ids).await.map_err(refused)?;
+        let queuing = self.handle.queue_for(&remote, ids).await.map_err(|e| refused(&e))?;
         Ok(Response::new(codec::queuing(&queuing)))
     }
 
@@ -212,7 +212,7 @@ impl v1::forward_server::Forward for Forward {
         request: Request<v1::ForwardNowRequest>,
     ) -> Result<Response<v1::ForwardNowReply>, Status> {
         let remote = partner(&request.into_inner().partner)?;
-        let called = self.handle.forward_now(&remote).await.map_err(refused)?;
+        let called = self.handle.forward_now(&remote).await.map_err(|e| refused(&e))?;
         Ok(Response::new(v1::ForwardNowReply { outcome: codec::called(called).into() }))
     }
 
@@ -221,7 +221,7 @@ impl v1::forward_server::Forward for Forward {
         request: Request<v1::RunQueueRequest>,
     ) -> Result<Response<v1::RunQueueReply>, Status> {
         let remote = partner(&request.into_inner().partner)?;
-        self.handle.run_queue(&remote).await.map_err(refused)?;
+        self.handle.run_queue(&remote).await.map_err(|e| refused(&e))?;
         Ok(Response::new(v1::RunQueueReply {}))
     }
 
@@ -229,7 +229,7 @@ impl v1::forward_server::Forward for Forward {
         &self,
         request: Request<Streaming<v1::PlacedCall>>,
     ) -> Result<Response<Self::PlaceCallsStream>, Status> {
-        let calls = self.handle.place_calls().await.map_err(refused)?;
+        let calls = self.handle.place_calls().await.map_err(|e| refused(&e))?;
         let (to_place, asked) = mpsc::channel(1);
         tokio::spawn(relay(calls, request.into_inner(), to_place));
         Ok(Response::new(ReceiverStream::new(asked)))

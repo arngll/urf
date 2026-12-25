@@ -223,8 +223,7 @@ async fn relayed(caller: impl AsyncFnOnce(Caller)) -> Vec<(String, u64)> {
     let mut mode = LineMode::new(greeter);
     let (left, ()) = tokio::join!(mode.run(&mut tty, &mut state), caller(Caller { circuit: far }));
     assert_eq!(left, None);
-    let shown = shown.lock().unwrap().clone();
-    shown
+    shown.lock().unwrap().clone()
 }
 
 #[tokio::test(start_paused = true)]
