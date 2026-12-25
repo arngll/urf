@@ -53,8 +53,9 @@ profiles and the White Pages
 ([users](../../userd/design/users.md)) and `messagesd` for the messages
 and the forwarding history
 ([messages](../../messagesd/design/messages.md)).  Even so, `userd` may
-be running when the operator adds a sysop with `userd add-sysop`, which
-opens the identities itself.  SQLite is built for this:
+be running when the operator adds a sysop with `userd add-sysop` or gives
+a user a TOTP secret with `userd set-totp`, and those commands open the
+identities themselves.  SQLite is built for this:
 
 - The FAQ (<https://www.sqlite.org/faq.html>, question 5): "Multiple
   processes can have the same database open at the same time.

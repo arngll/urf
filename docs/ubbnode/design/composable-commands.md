@@ -219,9 +219,9 @@ fallback parser.
 
 ### Sysop authentication extends the stack
 
-PASSWORD starts an SRP exchange.  When the caller completes it and is
-the sysop, `TextUi` pushes the sysop's parsers to the front of the
-stack:
+PASSWORD asks the caller for an SRP proof or a one-time password.  When
+the caller gives it and is the sysop, `TextUi` pushes the sysop's
+parsers to the front of the stack:
 
 ```rust
 fn admit_sysop(&mut self) {

@@ -80,8 +80,8 @@ check with `userd`.
 `ubbnode` does know.  `userd` is what says who holds the sysop role, and
 the program with the session is what knows whether the session proved
 its callsign: a caller over the air is known by the callsign their
-frames carry until they prove it (by SRP at the node today; a one-time
-password scheme over the radio would be another way), and a user who
+frames carry until they prove it (at the node, by SRP or with a one-time
+password, as [users](../userd/design/users.md) describes), and a user who
 logged in by SSH, telnet, the web or a mail protocol has proved it.  A
 user is the sysop for a request when both are true, and the program
 works that out once for the session, as `ubbnode` does in

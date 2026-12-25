@@ -1,13 +1,13 @@
 # userd: the station's users
 
 The station knows its users in three ways.  An identity says how a user
-proves who they are and what they may do: a password, SSH keys, the
-sysop role.  A profile is what a user has told the BBS about themselves,
-such as their name, their home BBS and how they want listings shown.
-The White Pages say where the users of other stations receive their
-mail, as learned from messages and from other BBSs.  `userd` keeps all
-three.  Every other program asks it, through the client library
-`userd-client`.
+proves who they are and what they may do: a password, a TOTP secret, SSH
+keys, the sysop role.  A profile is what a user has told the BBS about
+themselves, such as their name, their home BBS and how they want
+listings shown.  The White Pages say where the users of other stations
+receive their mail, as learned from messages and from other BBSs.
+`userd` keeps all three.  Every other program asks it, through the
+client library `userd-client`.
 
 This document says what `userd` keeps, what a program can ask of it, and
 which secrets leave it.  It also says how the rest of the station uses
@@ -38,11 +38,12 @@ call.
 `userd.storage` in the station's configuration, or `station.storage` if
 that is not set ([config](../../stationd/config.md)).
 
-`identity.db` holds the identities, in two tables:
+`identity.db` holds the identities, in three tables:
 
 ```sql
 users (call PRIMARY KEY, password_hash, srp_salt, srp_verifier, ssh_keys, flags)
 roles (call, role, PRIMARY KEY (call, role))
+totp (call PRIMARY KEY, secret, last_step)
 ```
 
 `users` holds a callsign's Argon2id hash, SRP-6a salt and verifier, SSH
@@ -51,6 +52,10 @@ in to the SSH server with a password.  A user who is `DISABLED` cannot
 log in at all, and the station turns their calls away.  A row with a
 hash has a password, and a row with a salt and verifier can answer SRP.
 `roles` says what a callsign may do.  The only role so far is `sysop`.
+`totp` holds the secrets from which users' one-time passwords are
+computed, described in "One-time passwords" below.  A user with a row
+there has a TOTP secret, and `last_step` is absent until a code of the
+user's has been accepted.
 
 `profiles_node.db` holds the profiles and the White Pages, and one number
 from which the sessions are numbered ([sessions](sessions.md), "When
@@ -86,9 +91,72 @@ start.  It reads the station's configuration to find the file, asks for
 the password, and writes the password hash, the SRP salt and verifier,
 and the role.  All of them are needed: a user with a password and no
 verifier can log in over telnet, SSH and the web, but cannot become
-sysop at the node, because `PASSWORD` there uses SRP.  The command opens
-the file itself, because no `userd` need be running yet.  If one is, it
-sees the new row, because SQLite lets both write the file.
+sysop at the node with that password, because `PASSWORD` there checks a
+password by SRP.  The command opens the file itself, because no `userd`
+need be running yet.  If one is, it sees the new row, because SQLite
+lets both write the file.
+
+## One-time passwords
+
+A sysop who calls over the air has to prove who they are where anyone
+can listen.  SRP does that without revealing the password, but the
+caller has to compute the answer to a challenge of several hundred hex
+digits, which takes a program at the caller's end.  A sysop with a plain
+terminal and a radio has no such program.  They may have a telephone with
+an authenticator app, so the node can also be given a one-time password:
+a code of six digits that the app shows, that the caller types, and that
+is of no use to a listener once it has been accepted.
+
+The codes are TOTP, as RFC 6238 defines it and authenticator apps
+implement it.  The app and the station share a secret of 160 random
+bits.  Time is counted in steps of 30 seconds since the start of 1970, and
+the code for a step is computed from the secret and the number of the
+step with HMAC-SHA-1.
+
+The secret belongs to a user, so it is kept with the user's other
+credentials in `identity.db` and not in the station's configuration.
+The configuration is one file that every program of the station reads,
+and it may be readable by every user of the machine.  Unlike a password,
+the secret cannot be kept as a hash, because `userd` needs the secret
+itself to compute a code.  Whoever can read `identity.db` can therefore
+compute the codes of every user in it, and the file should be readable
+by the station's own user alone.
+
+The operator gives a user a secret with `userd set-totp CALL [CONFIG]`,
+which finds and opens the file in the way `add-sysop` does.  It makes a
+new secret, replaces the one the user had, if any, and prints the new
+one: once in base32, to be typed into an authenticator, and once in the
+`otpauth://totp/...` URI that authenticators take, usually from a QR code.
+The URI names the station and the user, so that an app with several codes
+shows which is which.  The secret is not shown again.  A user whose
+telephone is lost is given a new secret in the same way, and the codes of
+the old one stop working at once.  `userd remove-totp CALL [CONFIG]`
+takes the secret away, and the user then proves themselves with the
+password, if they have one.  Neither command changes the user's roles: a
+secret says who a user is, and `add-sysop` says that they are sysop.
+
+`userd` checks a code by its own clock.  It accepts the code of the
+current step and of the step on either side of it, because the
+telephone's clock may differ from the station's and the caller needs
+time to type.  Clocks that differ by a few seconds do not matter, but a
+station whose clock is minutes wrong refuses every code.
+
+A code is accepted once.  `userd` keeps the last step it accepted for a
+user beside the secret, and refuses the code of that step and of every
+step before it.  A listener who hears an accepted code can therefore not
+use it.  A code that the listener hears and the station does not is
+still good until the end of the step after the one it belongs to.  A
+user who has just proved themselves in one session waits for the app's
+next code to do so in another.  The check and the new last step are one
+transaction, so two sessions that offer the same code at the same moment
+do not both succeed.  A new secret starts with no last step.
+
+The check itself is a function of the secret, the time, the code and the
+last accepted step, and says whether the code is accepted and for which
+step, belongs to a step that is used up, or is wrong.  The store around
+it reads the row and writes the step.  A user who is `DISABLED` is
+refused whatever the code.  `userd` does not limit how often a user may
+try, for a code as for a password.
 
 ## What a program can ask
 
@@ -112,11 +180,18 @@ server's own proof and the user's roles, or nothing if the proof was
 wrong.  Between the two, `userd` keeps the exchange under its token.  A
 token is used once, and `userd` forgets it a minute after the challenge.
 
-`Describe` says whether a user has a password, which roles the user
-holds and which flags are set.  `SetPassword` sets a password, or clears
-it if the new one is empty.  `SetFlags`, `Grant` and `Revoke` change the
-flags and the roles.  `SshKeys` and `SetSshKeys` read and replace the
-user's authorized keys, one to a line, as OpenSSH writes them.
+`CheckCode` takes a callsign and a one-time password.  Its answer is the
+roles the user holds, or nothing if the code was not accepted: because it
+is wrong or used up, because the user has no TOTP secret, or because the
+user is disabled.  No request sets a secret, removes one or reads one
+back.  Only the operator does that, with the commands above.
+
+`Describe` says whether a user has a password, whether they have a TOTP
+secret, which roles the user holds and which flags are set.
+`SetPassword` sets a password, or clears it if the new one is empty.
+`SetFlags`, `Grant` and `Revoke` change the flags and the roles.
+`SshKeys` and `SetSshKeys` read and replace the user's authorized keys,
+one to a line, as OpenSSH writes them.
 
 ### Profiles
 
@@ -185,11 +260,13 @@ or a role has already established that the user may.
 
 ## Which secrets leave
 
-Password hashes, SRP verifiers and the server's half of an SRP exchange
-never leave `userd`.  A password travels to `userd` when a user logs in
-with it or sets it, because the hash can only be checked or made there.
-The salt and the public ephemeral value in a challenge are not secret.
-SRP sends them to anyone who asks to log in.
+Password hashes, SRP verifiers, TOTP secrets and the server's half of an
+SRP exchange never leave the running `userd`.  A TOTP secret is shown
+once, to the operator whose command made it.  A password travels to
+`userd` when a user logs in with it or sets it, because the hash can
+only be checked or made there.  The salt and the public ephemeral value
+in a challenge are not secret.  SRP sends them to anyone who asks to log
+in.
 
 The one secret that leaves is an SRP session key.  ABTP signs each
 forwarding frame with a key that both stations derive from the SRP
@@ -229,9 +306,9 @@ service that is not available and close the connection
 ([handlers](../../stationd/design/handlers.md)).  Telnet says that the
 station cannot check who the caller is right now and to call again later,
 and hangs up.  The node's `PASSWORD` command says the same, whether it was
-the challenge or the check of the proof that did not come, and the session
-goes on with the caller as unproved as before.  The log gives the reason
-in every case.
+the challenge or the check of the proof or code that did not come, and
+the session goes on with the caller as unproved as before.  The log gives
+the reason in every case.
 
 SSH is the exception: it refuses the password, or the key, as it refuses
 a wrong one.  SSH answers a proof only with success or failure.  A
@@ -266,8 +343,8 @@ A session is the sysop's when its caller has proved a callsign that
 holds the `sysop` role.  How the callsign is proved depends on how the
 caller arrived.
 
-A telnet caller gives a callsign.  If that callsign is sysop or has
-credentials, the caller must give a password or an SRP-6a proof.  An SSH
+A telnet caller gives a callsign.  If that callsign is sysop or has a
+password, the caller must give the password or an SRP-6a proof.  An SSH
 caller authenticates by password or by a registered public key.  The
 program that logged the caller in, `telnet` or `ssh`, starts `ubbnode`
 for the session with the logged-in callsign as `URF_REMOTE_USER`, and
@@ -285,12 +362,39 @@ user name is the callsign, and an empty one means the station's.  Only a
 user who holds the role is shown those pages.
 
 At the node, `PASSWORD` has the caller prove the callsign they connected
-as by SRP-6a, which sends nothing that a listener on the air can use.
-The node never asks for the password itself, because anyone listening
-would hear it.  Nor can it ask for characters of the password by
-position, because only a hash is stored.  If the callsign holds the
-role, the proof makes the session sysop and pushes the sysop definitions
-onto the command stack.
+as, by SRP-6a or with a one-time password.  Neither tells a listener on
+the air the password or the TOTP secret.  The node never asks for the
+password itself, because anyone listening would hear it.  Nor can it ask
+for characters of the password by position, because only a hash is
+stored.
+
+What the node asks for depends on what the user has.  A user who has a
+TOTP secret is asked for a code, and the node does not offer them SRP as
+well, even if they have a password.  An operator who gives a user a
+secret thus decides what that user must have in hand at the node, and a
+password that someone has learned or guessed does not get around it.  The
+password still logs the user in everywhere else, and a forwarding partner
+that logs in with ABTP still proves it by SRP.  A user who has a password
+and no secret is given an SRP challenge.  One who has neither is told so.
+
+The node asks for a code with the line `TOTP`, and takes the next line as
+the six digits.  It answers `TOTP OK` or `TOTP FAIL`, as it answers an SRP
+proof with `SRP OK` or `SRP FAIL`, and then `Ok` to a caller who is sysop:
+
+```
+N7LEM > PASSWORD
+TOTP
+921300
+TOTP OK
+Ok
+```
+
+A line that is not six digits fails like a wrong code, and the caller can
+give `PASSWORD` again.  Once a code or a proof is accepted, it makes no
+difference which of the two it was.  If the callsign holds the role, the
+session becomes the sysop's and the sysop definitions are pushed onto the
+command stack.  If it does not, the session has proved its callsign and
+nothing more.
 
 The BBS makes no exception.  LinBPQ's BBS takes a callsign flagged as
 sysop to be the sysop however it arrived, and over radio a callsign is
