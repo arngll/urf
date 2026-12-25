@@ -7,9 +7,9 @@ use tokio::io::{AsyncBufReadExt, AsyncRead, BufReader};
 use tokio::net::TcpStream;
 use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
+use urf::silence::unless_silent;
 
 use crate::handle::Handle;
-use crate::silence::unless_silent;
 
 const MAX_BACKOFF: Duration = Duration::from_secs(300);
 

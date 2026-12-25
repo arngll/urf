@@ -21,6 +21,7 @@ use tokio_util::sync::CancellationToken;
 use tokio_util::task::TaskTracker;
 
 use crate::tls;
+use urf::silence::{Silent, unless_silent};
 
 /// Maximum concurrent connections per TCP accept loop.
 ///
@@ -120,23 +121,6 @@ where
     running
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
-#[error("the client has sent nothing for {}", urf::duration::friendly(*.0))]
-pub struct Silent(pub Duration);
-
-impl From<Silent> for std::io::Error {
-    fn from(silent: Silent) -> Self {
-        Self::new(std::io::ErrorKind::TimedOut, silent)
-    }
-}
-
-pub async fn unless_silent<T>(
-    limit: Duration,
-    heard: impl Future<Output = T>,
-) -> Result<T, Silent> {
-    tokio::time::timeout(limit, heard).await.map_err(|_| Silent(limit))
-}
-
 const MOST_UNREAD_MILLIS: u32 = 15 * 60 * 1000;
 
 pub fn end_if_unread(socket: impl AsFd) -> std::io::Result<()> {
@@ -168,7 +152,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Lines<S> {
     }
 
     pub async fn next(&mut self) -> Option<Result<Bytes, Error>> {
-        match unless_silent(self.silence, self.flushed_and_heard()).await {
+        match unless_silent("the client", self.silence, self.flushed_and_heard()).await {
             Ok(line) => line,
             Err(silent) => Some(Err(silent.into())),
         }

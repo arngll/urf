@@ -31,10 +31,11 @@ use imap_next::server::{Event, Options, ResponseHandle, Server};
 use imap_next::stream::Stream;
 use internet_utils::rfc822;
 use tokio_util::either::Either;
+use urf::silence::unless_silent;
 use urf::station;
 use urf_mail::message::{self, Area};
 
-use internet_utils::serve::{self, unless_silent};
+use internet_utils::serve;
 use messagesd_client::message::KillResult;
 use userd_client::auth::{self, FailedLogins};
 use userd_client::{Unanswered, delay_refusal, unless_answered};
@@ -81,7 +82,7 @@ pub async fn serve(
     while !matches!(stream.next(&mut conn.server).await?, Event::GreetingSent { .. }) {}
 
     loop {
-        let heard = unless_silent(SILENCE, stream.next(&mut conn.server)).await;
+        let heard = unless_silent("the client", SILENCE, stream.next(&mut conn.server)).await;
         let Ok(event) = heard else {
             let silence = urf::duration::friendly(SILENCE);
             let bye = Status::bye(None, format!("Nothing received for {silence}")).unwrap();

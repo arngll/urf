@@ -17,8 +17,7 @@ use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 
 use aprsd::config::Passcode;
-
-use crate::silence::unless_silent;
+use urf::silence::unless_silent;
 
 /// Build the APRS-IS login string.
 ///

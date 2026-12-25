@@ -8,7 +8,6 @@ mod handle;
 mod heard;
 mod is_client;
 mod serve;
-mod silence;
 mod task;
 
 use anyhow::Context;

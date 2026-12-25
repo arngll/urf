@@ -355,9 +355,9 @@ exists.  A host that is there answers by itself, however long its user is
 silent.  If none answers, the kernel ends the connection about fifteen
 minutes after it last heard from that host.
 
-The wait is `internet_utils::serve::unless_silent`, which `Lines` applies
-to each line it reads.  `telnet` limits the time a caller has to log in,
-and after that a session is ended by the program that serves it.
+The wait is `urf::silence::unless_silent`, which `Lines` applies to each
+line it reads.  `telnet` limits the time a caller has to log in, and after
+that a session is ended by the program that serves it.
 
 ### When a client does not read
 

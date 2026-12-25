@@ -26,8 +26,8 @@ use futures_util::StreamExt;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio_util::codec::{Decoder, Framed};
 
-use internet_utils::serve::unless_silent;
 use urf::port;
+use urf::silence::unless_silent;
 use urf::station;
 use urf_forward::fbb::BBS_IDLE_TIME;
 use urf_forward::fbb::sid;
@@ -139,7 +139,7 @@ async fn read_line<S: AsyncRead + Unpin>(framed: &mut Framed<S, Lines>) -> Optio
 async fn login_line<S: AsyncRead + Unpin>(
     framed: &mut Framed<S, Lines>,
 ) -> io::Result<Option<String>> {
-    Ok(unless_silent(BBS_IDLE_TIME, read_line(framed)).await?)
+    Ok(unless_silent("the client", BBS_IDLE_TIME, read_line(framed)).await?)
 }
 
 struct Wire<S> {

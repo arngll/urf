@@ -23,7 +23,7 @@ use futures_util::StreamExt;
 use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt};
 use tokio_util::codec::{Framed, LinesCodec};
 
-use internet_utils::serve::unless_silent;
+use urf::silence::unless_silent;
 use urf::station;
 use userd_client::profile;
 use userd_client::sessions::Sessions;
@@ -154,7 +154,7 @@ pub async fn serve<S: AsyncRead + AsyncWrite + Unpin>(
 ) -> io::Result<()> {
     let mut framed = Framed::new(stream, LinesCodec::new_with_max_length(MAX_QUERY_LEN));
 
-    let line = match unless_silent(SILENCE, framed.next()).await? {
+    let line = match unless_silent("the client", SILENCE, framed.next()).await? {
         Some(Ok(line)) => line,
         Some(Err(_)) => {
             // Line too long or I/O error.

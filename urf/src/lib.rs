@@ -61,6 +61,8 @@ pub mod retry;
 #[cfg(feature = "shutdown")]
 pub mod shutdown;
 #[cfg(feature = "full")]
+pub mod silence;
+#[cfg(feature = "full")]
 mod sync;
 #[cfg(feature = "telemetry")]
 pub mod telemetry;
