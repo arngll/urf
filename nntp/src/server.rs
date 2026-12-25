@@ -670,12 +670,29 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_bulletin_to_a_name_with_a_dot_is_in_no_group() {
+        let bulletins = [("WX.NE", "Snow"), ("WX", "Forecast")];
+        let commands = "LIST\r\nNEWNEWS * 20230101 000000\r\nHEAD <1@n7lem>\r\nQUIT\r\n";
+        assert_eq!(
+            transcript_over(&bulletins, commands).await,
+            "200 N7LEM ubb NNTP server ready (posting ok)\r\n\
+             215 List of newsgroups follows\r\n\
+             bbs.wx 1 1 y\r\n\
+             .\r\n\
+             230 List of new articles follows\r\n\
+             <2@n7lem>\r\n\
+             .\r\n\
+             430 No such article\r\n\
+             205 Goodbye\r\n"
+        );
+    }
+
+    #[tokio::test]
     async fn a_sent_area_is_no_group() {
         assert_eq!(
             transcript("LISTGROUP bbs.n7lem.sent\r\nLIST ACTIVE bbs.n7lem*\r\nQUIT\r\n").await,
             "200 N7LEM ubb NNTP server ready (posting ok)\r\n\
-             211 0 0 0 bbs.n7lem.sent list follows\r\n\
-             .\r\n\
+             411 No such newsgroup\r\n\
              215 List of newsgroups follows\r\n\
              .\r\n\
              205 Goodbye\r\n"

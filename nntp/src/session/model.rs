@@ -3,7 +3,7 @@
 use jiff::Timestamp;
 use proptest::prelude::*;
 
-use super::{Article, ArticleParts, GroupList, Listing, Response, Session, Wildmat};
+use super::{Article, ArticleParts, Group, GroupList, Listing, Response, Session, Wildmat};
 use urf::types::{message, station};
 
 #[derive(Debug, Clone)]
@@ -46,7 +46,7 @@ enum Fixed {
     Quit,
 }
 
-const GROUPS: [&str; 5] = ["bbs.wx", "BBS.All", "alt.test", "bbs.", ""];
+const GROUPS: [&str; 6] = ["bbs.wx", "BBS.All", "alt.test", "bbs.wx.ne", "bbs.", ""];
 const NOW: Timestamp = Timestamp::constant(1_700_000_000, 0);
 
 fn op() -> impl Strategy<Value = Op> {
@@ -114,15 +114,15 @@ struct Model {
     login: Option<station::Callsign>,
     pending: Option<station::Callsign>,
     post: Option<Vec<Vec<u8>>>,
-    group: Option<message::Recipient>,
+    group: Option<Group>,
     articles: Vec<Article>,
     current: Option<Article>,
     counts: [usize; 2],
 }
 
 impl Model {
-    fn stored(&self, group: &message::Recipient) -> Vec<Article> {
-        let count = if group == "WX" { self.counts[0] } else { self.counts[1] };
+    fn stored(&self, group: &Group) -> Vec<Article> {
+        let count = if group.category == "WX" { self.counts[0] } else { self.counts[1] };
         (0..count)
             .map(|i| {
                 let number = u32::try_from(40 + 3 * i).unwrap();
@@ -134,21 +134,20 @@ impl Model {
             .collect()
     }
 
-    fn select(name: &str) -> Result<message::Recipient, Response> {
-        let Some(category) = name
-            .to_ascii_lowercase()
-            .strip_prefix("bbs.")
-            .and_then(|c| (!c.is_empty()).then(|| message::Recipient::from(c)))
-        else {
-            return Err(reply("411 No such newsgroup"));
-        };
-        Ok(category)
+    fn select(name: &str) -> Result<Group, Response> {
+        let name = name.to_ascii_lowercase();
+        match name.strip_prefix("bbs.") {
+            Some(category) if !category.is_empty() && !category.contains('.') => {
+                Ok(Group { category: message::Recipient::from(category), name })
+            }
+            _ => Err(reply("411 No such newsgroup")),
+        }
     }
 
-    fn fetched(&mut self, category: &message::Recipient) {
-        self.articles = self.stored(category);
+    fn fetched(&mut self, group: &Group) {
+        self.articles = self.stored(group);
         self.current = self.articles.first().copied();
-        self.group = Some(category.clone());
+        self.group = Some(group.clone());
     }
 
     fn article(&mut self, n: Option<u32>) -> Result<Article, Response> {
@@ -275,9 +274,9 @@ impl Model {
             return vec![reply("501 Group name required")];
         }
         match Self::select(name) {
-            Ok(category) => {
-                self.fetched(&category);
-                vec![Response::FetchGroup(category)]
+            Ok(group) => {
+                self.fetched(&group);
+                vec![Response::FetchGroup(group)]
             }
             Err(refused) => vec![refused],
         }
@@ -305,13 +304,13 @@ impl Model {
 
     fn list_group(&mut self, name: Option<&str>) -> Vec<Response> {
         let named = name.filter(|name| !name.is_empty());
-        let category = match named {
+        let group = match named {
             Some(name) => Self::select(name),
             None => self.group.clone().ok_or_else(|| reply("412 No newsgroup selected")),
         };
-        match category {
-            Ok(category) => {
-                self.fetched(&category);
+        match group {
+            Ok(group) => {
+                self.fetched(&group);
                 self.range(0, u32::MAX, Listing::Numbers)
             }
             Err(refused) => vec![refused],
@@ -319,10 +318,10 @@ impl Model {
     }
 
     fn range(&self, low: u32, high: u32, listing: Listing) -> Vec<Response> {
-        let Some(category) = self.group.clone() else {
+        let Some(group) = self.group.clone() else {
             return vec![reply("412 No newsgroup selected")];
         };
-        vec![Response::FetchRange { category, low, high, listing }]
+        vec![Response::FetchRange { group, low, high, listing }]
     }
 
     fn overview(&self, range: &str, listing: Listing) -> Vec<Response> {
@@ -358,7 +357,7 @@ proptest! {
                 }
                 Some(
                     Response::FetchGroup(group)
-                    | Response::FetchRange { category: group, listing: Listing::Numbers, .. },
+                    | Response::FetchRange { group, listing: Listing::Numbers, .. },
                 ) => session.set_articles(model.stored(group)),
                 _ => {}
             }

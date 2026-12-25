@@ -56,6 +56,9 @@ pub(crate) fn list_active_groups(categories: &[Category]) -> Vec<GroupInfo> {
 
 #[cfg(test)]
 mod tests {
+    use proptest::prelude::*;
+    use urf::types::message::testing::area;
+
     use super::*;
 
     #[test]
@@ -78,24 +81,46 @@ mod tests {
     }
 
     #[test]
-    fn category_to_group_mapping() {
-        assert_eq!(category_to_group("WX"), "bbs.wx");
-        assert_eq!(category_to_group("DX"), "bbs.dx");
-        assert_eq!(category_to_group("ALL"), "bbs.all");
+    fn a_groups_name_is_bbs_and_its_areas_levels_in_lowercase_joined_with_dots() {
+        assert_eq!(name_of(&area("/WX")), Some("bbs.wx".to_owned()));
+        assert_eq!(name_of(&area("/WX/NE")), Some("bbs.wx.ne".to_owned()));
+        assert_eq!(name_of(&area("/WX/NE/MA")), Some("bbs.wx.ne.ma".to_owned()));
     }
 
     #[test]
-    fn group_to_category_mapping() {
-        assert_eq!(group_to_category("bbs.wx"), Some("WX".into()));
-        assert_eq!(group_to_category("bbs.dx"), Some("DX".into()));
-        assert_eq!(group_to_category("bbs.all"), Some("ALL".into()));
+    fn an_area_with_a_dot_in_a_level_has_no_group() {
+        assert_eq!(name_of(&area("/WX.NE")), None);
+        assert_eq!(name_of(&area("/WX/N.E")), None);
     }
 
     #[test]
-    fn invalid_group_prefix() {
-        assert_eq!(group_to_category("alt.test"), None);
-        assert_eq!(group_to_category("comp.lang.rust"), None);
-        assert_eq!(group_to_category("wx"), None);
+    fn a_groups_name_is_read_back_into_an_area_by_splitting_at_the_dots() {
+        assert_eq!(area_of("bbs.wx"), Some(area("/WX")));
+        assert_eq!(area_of("BBS.Wx.Ne"), Some(area("/WX/NE")));
+        assert_eq!(area_of("bbs.n7lem.sent"), Some(area("/N7LEM/SENT")));
+    }
+
+    #[test]
+    fn a_name_outside_bbs_or_with_an_empty_level_or_a_slash_names_no_area() {
+        for name in ["alt.test", "wx", "bbs", "bbs.", "bbs..wx", "bbs.wx.", "bbs.wx/ne", "bbs./wx"]
+        {
+            assert_eq!(area_of(name), None, "{name}");
+        }
+    }
+
+    #[test]
+    fn a_group_is_a_bulletin_areas_by_either_of_its_names() {
+        let wx = Group { name: "bbs.wx".to_owned(), category: "WX".into() };
+        assert_eq!(Group::named("bbs.wx"), Some(wx.clone()));
+        assert_eq!(Group::named("BBS.WX"), Some(wx.clone()));
+        assert_eq!(Group::of(&"WX".into()), Some(wx));
+        assert_eq!(Group::of(&"WX.NE".into()), None);
+    }
+
+    #[test]
+    fn an_area_of_more_than_one_level_is_no_group() {
+        assert_eq!(Group::named("bbs.n7lem.sent"), None);
+        assert_eq!(Group::named("bbs.wx.ne"), None);
     }
 
     fn category_of(name: &str, low: u32, high: u32) -> Category {
@@ -118,7 +143,7 @@ mod tests {
     fn list_single_category() {
         let groups = list_active_groups(&[category_of("WX", 1, 5)]);
         assert_eq!(groups.len(), 1);
-        assert_eq!(groups[0].name, "bbs.wx");
+        assert_eq!(groups[0].group.name, "bbs.wx");
         assert_eq!(groups[0].low.get(), 1);
         assert_eq!(groups[0].high.get(), 5);
     }
@@ -132,7 +157,25 @@ mod tests {
             category_of("EMCOMM", 4, 4),
             category_of("WX", 1, 3),
         ]);
-        let names: Vec<&str> = groups.iter().map(|g| g.name.as_str()).collect();
+        let names: Vec<&str> = groups.iter().map(|g| g.group.name.as_str()).collect();
         assert_eq!(names, ["bbs.a_", "bbs.ab", "bbs.dx", "bbs.emcomm", "bbs.wx"]);
+    }
+
+    #[test]
+    fn a_category_with_a_dot_in_its_name_is_not_listed() {
+        let groups = list_active_groups(&[category_of("WX", 1, 3), category_of("WX.NE", 4, 4)]);
+        let names: Vec<&str> = groups.iter().map(|g| g.group.name.as_str()).collect();
+        assert_eq!(names, ["bbs.wx"]);
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(1024))]
+
+        #[test]
+        fn a_groups_name_reads_back_as_its_area(path in "/[A-Z0-9_-]{1,8}(/[A-Z0-9_-]{1,8}){0,3}") {
+            let written = area(&path);
+            let name = name_of(&written).unwrap();
+            prop_assert_eq!(area_of(&name), Some(written));
+        }
     }
 }

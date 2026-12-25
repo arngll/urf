@@ -640,8 +640,12 @@ mod tests {
         vec![Response::Reply(text.to_owned())]
     }
 
+    fn group(category: &str) -> Group {
+        Group::of(&category.into()).unwrap()
+    }
+
     fn fetch_range(category: &str, low: u32, high: u32, listing: Listing) -> Vec<Response> {
-        vec![Response::FetchRange { category: category.into(), low, high, listing }]
+        vec![Response::FetchRange { group: group(category), low, high, listing }]
     }
 
     const NOW: Timestamp = Timestamp::constant(1_700_000_000, 0);
@@ -665,7 +669,7 @@ mod tests {
 
     fn make_group_session() -> Session {
         let mut s = make_session();
-        assert_eq!(s.process_line("GROUP bbs.wx", NOW), vec![Response::FetchGroup("WX".into())]);
+        assert_eq!(s.process_line("GROUP bbs.wx", NOW), vec![Response::FetchGroup(group("WX"))]);
         s.set_articles(vec![article(1, 10), article(4, 20), article(5, 30)]);
         s
     }
@@ -685,7 +689,9 @@ mod tests {
     #[test]
     fn a_group_outside_the_bbs_hierarchy_is_no_such_newsgroup() {
         let mut session = make_session();
-        for command in ["GROUP alt.test", "LISTGROUP alt.test", "GROUP bbs."] {
+        for command in
+            ["GROUP alt.test", "LISTGROUP alt.test", "GROUP bbs.", "GROUP bbs.n7lem.sent"]
+        {
             assert_eq!(
                 session.process_line(command, NOW),
                 reply("411 No such newsgroup"),
@@ -700,9 +706,9 @@ mod tests {
         let mut session = make_session();
         assert_eq!(
             session.process_line("GROUP BBS.WX", NOW),
-            vec![Response::FetchGroup("WX".into())]
+            vec![Response::FetchGroup(group("WX"))]
         );
-        assert_eq!(session.current_group().map(|c| c.as_str()), Some("WX"));
+        assert_eq!(session.current_group(), Some(&group("WX")));
         assert_eq!(session.process_line("GROUP", NOW), reply("501 Group name required"));
     }
 
@@ -1011,6 +1017,7 @@ mod tests {
     fn a_post_that_names_no_group_of_the_bbs_is_441() {
         let refused = reply("441 Posting failed - no newsgroup of this BBS is named");
         assert_eq!(posted(&["Newsgroups: alt.test", "", "Hello"]), refused);
+        assert_eq!(posted(&["Newsgroups: bbs.wx.ne", "", "Hello"]), refused);
         assert_eq!(posted(&["Subject: Hello", "", "Hello"]), refused);
     }
 
@@ -1076,7 +1083,7 @@ mod tests {
             session.process_line("LISTGROUP bbs.dx", NOW),
             fetch_range("DX", 0, u32::MAX, Listing::Numbers)
         );
-        assert_eq!(session.current_group().map(|c| c.as_str()), Some("DX"));
+        assert_eq!(session.current_group(), Some(&group("DX")));
     }
 
     #[test]
