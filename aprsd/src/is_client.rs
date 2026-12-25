@@ -69,6 +69,7 @@ pub fn spawn_is_client(
 
 const INITIAL_BACKOFF: Duration = Duration::from_secs(5);
 const MAX_BACKOFF: Duration = Duration::from_secs(300);
+const SILENCE: Duration = Duration::from_secs(120);
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// Returns the wait between connection attempts, which doubles from
@@ -90,7 +91,7 @@ async fn run_is_client(
     while let Some(session) = redial
         .connected(|| {
             log::info!("APRS-IS: connecting to {addr}");
-            connect(&config)
+            async { unless_silent(connect(&config)).await? }
         })
         .await
     {
@@ -106,6 +107,14 @@ async fn run_is_client(
 struct Session {
     lines: Split<BufReader<OwnedReadHalf>>,
     writer: OwnedWriteHalf,
+}
+
+async fn unless_silent<T>(heard: impl Future<Output = T>) -> Result<T, std::io::Error> {
+    tokio::time::timeout(SILENCE, heard).await.map_err(|_| {
+        let silence = urf::duration::friendly(SILENCE);
+        let why = format!("the server has sent nothing for {silence}");
+        std::io::Error::new(std::io::ErrorKind::TimedOut, why)
+    })
 }
 
 async fn next_line(
@@ -156,47 +165,47 @@ async fn connect(config: &IsClientConfig) -> Result<Session, std::io::Error> {
 
 /// Run the bidirectional line relay until disconnect or cancellation.
 async fn relay(
-    Session { mut lines, mut writer }: Session,
+    Session { lines, writer }: Session,
     inbound: &mpsc::Sender<Bytes>,
     outbound_rx: &mut mpsc::Receiver<Bytes>,
     cancel: &CancellationToken,
 ) -> Result<(), std::io::Error> {
-    loop {
-        tokio::select! {
-            biased;
+    tokio::select! {
+        biased;
 
-            _ = cancel.cancelled() => return Ok(()),
+        _ = cancel.cancelled() => Ok(()),
 
-            // Inbound: server → igate.
-            line = next_line(&mut lines) => {
-                match line {
-                    Ok(Some(line)) => {
-                        // Skip server comments (lines starting with '#').
-                        if !line.starts_with(b"#")
-                            && !line.is_empty()
-                            && inbound.try_send(line).is_err()
-                        {
-                            log::warn!("APRS-IS: channel to the igate full, line dropped");
-                        }
-                    }
-                    Ok(None) => {
-                        return Err(std::io::Error::new(
-                            std::io::ErrorKind::ConnectionReset,
-                            "server closed connection",
-                        ));
-                    }
-                    Err(e) => return Err(e),
-                }
-            }
+        // Inbound: server → igate.
+        ended = receive(lines, inbound) => ended,
 
-            // Outbound: igate → server.
-            Some(line) = outbound_rx.recv() => {
-                writer.write_all(&line).await?;
-                writer.write_all(b"\r\n").await?;
-                writer.flush().await?;
-            }
+        // Outbound: igate → server.
+        ended = send(writer, outbound_rx) => ended,
+    }
+}
+
+async fn receive(
+    mut lines: Split<BufReader<OwnedReadHalf>>,
+    inbound: &mpsc::Sender<Bytes>,
+) -> Result<(), std::io::Error> {
+    while let Some(line) = unless_silent(next_line(&mut lines)).await?? {
+        // Skip server comments (lines starting with '#').
+        if !line.starts_with(b"#") && !line.is_empty() && inbound.try_send(line).is_err() {
+            log::warn!("APRS-IS: channel to the igate full, line dropped");
         }
     }
+    Err(std::io::Error::new(std::io::ErrorKind::ConnectionReset, "server closed connection"))
+}
+
+async fn send(
+    mut writer: OwnedWriteHalf,
+    outbound_rx: &mut mpsc::Receiver<Bytes>,
+) -> Result<(), std::io::Error> {
+    while let Some(line) = outbound_rx.recv().await {
+        writer.write_all(&line).await?;
+        writer.write_all(b"\r\n").await?;
+        writer.flush().await?;
+    }
+    std::future::pending().await
 }
 
 #[cfg(test)]

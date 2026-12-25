@@ -98,6 +98,15 @@ These keys of the `aprs` block describe the station:
 * `igate.passcode` must be the passcode for `id`.  Without one, the
   uplink is receive-only.
 
+An APRS-IS server sends a comment line about every twenty seconds when it
+has nothing else to send.  aprsd takes a connection on which no line has
+arrived for two minutes for dead, whatever it has sent itself in that
+time.  It gives a server the same two minutes to accept a connection and
+answer the login.  In either case it logs the silence and connects again,
+as it does when the server closes the connection.  It waits from 5 to 10
+seconds before the first attempt, and longer after each one that fails,
+up to at most 10 minutes.
+
 aprsd does not digipeat, and refuses a `digipeat` block, because
 packetd's ports do that.  packetd's configuration sets it with
 `digipeat-trace` and `digipeat-flood`, and the station identity that
