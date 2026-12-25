@@ -23,6 +23,7 @@ use tokio::time::Instant;
 
 use urf::port;
 use urf::station;
+use userd_client::auth::FailedLogins;
 use userd_client::sessions::{Seat, Sessions};
 
 use urf_term::Tty;
@@ -194,6 +195,7 @@ pub(crate) struct State {
     /// The station that the session is with.
     pub id: station::Id,
     pub proven: Proven,
+    pub failed_logins: FailedLogins,
     /// Time of last command activity.
     pub last_activity: Instant,
     /// The address this session reached.
@@ -220,6 +222,7 @@ impl State {
         Self {
             id,
             proven,
+            failed_logins: FailedLogins::default(),
             last_activity: Instant::now(),
             node_id,
             sessions,

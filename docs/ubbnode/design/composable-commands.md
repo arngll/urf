@@ -237,6 +237,11 @@ If `userd` does not answer within five seconds, the caller is told that
 the station cannot check who they are, and nothing else changes
 ([users](../../userd/design/users.md), "When userd does not answer").
 
+A wrong proof or code is a failed login
+([users](../../userd/design/users.md), "Failed logins").  The count is kept
+in the session's `State`, beside what the caller has proved.  After the
+tenth failure `TextUi` returns `Disconnect` with the refusal.
+
 A session that has already proved it is the sysop's at login gets the
 same parsers when it starts.  Dispatch makes no check of its own for the
 sysop.  If the parser is in the stack, the command exists, and if it is

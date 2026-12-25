@@ -24,7 +24,8 @@ use crate::session::State;
 use urf::monitor::wire::Event;
 use urf::station;
 use urf::store::StoreError;
-use userd_client::unless_answered;
+use userd_client::auth::FailedLogins;
+use userd_client::{delay_refusal, unless_answered};
 
 /// The text UI's own commands: HELP and ?, which need the whole stack,
 /// and PASSWORD, which changes the UI's state.
@@ -87,6 +88,16 @@ impl Asked {
         }
         Ok(auth.challenge(operator).await?.map(Self::Proof))
     }
+}
+
+async fn refuse(session: &mut State, refusal: &str) -> Vec<Response> {
+    let next = delay_refusal(&mut session.failed_logins).await;
+    session.touch();
+    let mut said = vec![Response::Output(refusal.to_owned())];
+    if next.is_break() {
+        said.push(Response::Disconnect);
+    }
+    said
 }
 
 /// Node command text UI.
@@ -261,7 +272,7 @@ impl TextUi {
             None => None,
         };
         let Some(proven) = proven else {
-            return vec![Response::Output("SRP FAIL\n".into())];
+            return refuse(session, "SRP FAIL\n").await;
         };
         let accepted = format!("SRP OK {}\n", hex::encode(&proven.server_proof));
         self.admit(session, accepted, proven.sysop)
@@ -269,12 +280,12 @@ impl TextUi {
 
     async fn verify_code(&mut self, line: &str, session: &mut State) -> Vec<Response> {
         let Ok(code) = line.trim().parse() else {
-            return vec![Response::Output("TOTP FAIL\n".into())];
+            return refuse(session, "TOTP FAIL\n").await;
         };
         let checked = self.auth.check_code(session.id.operator(), code);
         match unless_answered(session.id, checked).await {
             Ok(Some(login)) => self.admit(session, "TOTP OK\n".into(), login.sysop),
-            Ok(None) => vec![Response::Output("TOTP FAIL\n".into())],
+            Ok(None) => refuse(session, "TOTP FAIL\n").await,
             Err(unanswered) => vec![Response::Output(format!("{unanswered}\n"))],
         }
     }
@@ -284,6 +295,7 @@ impl TextUi {
     /// only available after authentication.
     fn admit(&mut self, session: &mut State, accepted: String, sysop: bool) -> Vec<Response> {
         let mut said = vec![Response::Output(accepted)];
+        session.failed_logins = FailedLogins::default();
         let admitted = session.proven.sysop();
         session.proven = if sysop { Proven::Sysop } else { Proven::Callsign };
         if sysop {

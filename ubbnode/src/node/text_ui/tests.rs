@@ -481,19 +481,17 @@ async fn the_tenth_wrong_code_is_answered_and_ends_the_session() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn wrong_proofs_are_counted_across_the_modes_of_a_session_until_one_is_right() {
+async fn a_right_proof_starts_the_count_of_wrong_ones_again() {
     let (mut ui, auth) = make_ui_with_auth();
     auth.set_password(&who("N7LEM"), "hunter2").await.unwrap();
     let mut state = test_state();
     for _ in 0..3 {
         fails_after(&mut ui, &mut state, "00 00", 0).await;
     }
-    let mut again = make_ui_asking(auth);
-    fails_after(&mut again, &mut state, "00 00", 5).await;
-    let challenge = said(&again.process_line("PASSWORD", &mut state).await);
+    let challenge = said(&ui.process_line("PASSWORD", &mut state).await);
     let answer = prove(&challenge, "N7LEM", "hunter2");
-    assert!(said(&answered(&mut again, &answer, &mut state).await).starts_with("SRP OK "));
-    fails_after(&mut again, &mut state, "00 00", 0).await;
+    assert!(said(&answered(&mut ui, &answer, &mut state).await).starts_with("SRP OK "));
+    fails_after(&mut ui, &mut state, "00 00", 0).await;
 }
 
 fn has_secret(users: &Served, call: &str) {

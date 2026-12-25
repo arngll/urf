@@ -450,8 +450,11 @@ Ok
 ```
 
 A line that is not six digits fails like a wrong code, but the node does
-not send it to `userd`, so it does not count as one.  After either, the
-caller can give `PASSWORD` again.  Once a code or a proof is accepted,
+not send it to `userd`, so `userd` does not count it as one.  After either,
+the caller can give `PASSWORD` again.  The session counts both as failed
+logins, and so it counts a wrong proof.  After the tenth the node answers
+`TOTP FAIL` or `SRP FAIL`, says goodbye and ends the session, as `BYE`
+does.  Once a code or a proof is accepted,
 it makes no difference which of the two it was.  If the callsign holds
 the role, the session becomes the sysop's and the sysop definitions are
 pushed onto the command stack.  If it does not, the session has proved
