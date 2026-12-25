@@ -22,17 +22,18 @@ impl Handle {
         self.db.write(move |tx| {
             let first = bound(&Reader::of(tx))?;
             set_bound(tx, first.get().saturating_add(size))?;
-            Ok::<_, rusqlite::Error>(first)
+            Ok(first)
         })
     }
 
     pub(crate) fn raise_above(&self, number: Number) -> Result<(), StoreError> {
-        if number.get() < self.db.read(bound)?.get() {
+        if number.get() < self.db.read(|conn| Ok::<_, StoreError>(bound(conn)?))?.get() {
             return Ok(());
         }
         self.db.write(move |tx| {
             let raised = bound(&Reader::of(tx))?.get().max(number.get().saturating_add(1));
-            set_bound(tx, raised)
+            set_bound(tx, raised)?;
+            Ok(())
         })
     }
 }

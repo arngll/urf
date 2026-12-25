@@ -36,7 +36,8 @@ impl Handle {
         let db = DbActor::open(path, schema::PROFILE_SCHEMA, "profile-store")?;
         db.write(|tx| {
             tx.execute_batch(schema::WP_SCHEMA)?;
-            tx.execute_batch(schema::NUMBERS_SCHEMA)
+            tx.execute_batch(schema::NUMBERS_SCHEMA)?;
+            Ok::<_, StoreError>(())
         })?;
         Ok(Self { db })
     }
@@ -86,14 +87,15 @@ impl Handle {
         operator: &station::Callsign,
     ) -> Result<Option<profile::Profile>, StoreError> {
         let call = operator.to_string();
-        self.db.read(move |conn| do_get_profile(conn, &call))
+        self.db.read(move |conn| Ok(do_get_profile(conn, &call)?))
     }
 
     /// Return the total number of stored profiles.
     pub fn profile_count(&self) -> Result<usize, StoreError> {
         self.db.read(|conn| {
-            conn.prepare_cached("SELECT COUNT(*) FROM profiles")?
-                .query_row([], |row| row.get::<_, i64>(0).and_then(column_usize))
+            Ok(conn
+                .prepare_cached("SELECT COUNT(*) FROM profiles")?
+                .query_row([], |row| row.get::<_, i64>(0).and_then(column_usize))?)
         })
     }
 
@@ -115,7 +117,7 @@ impl Handle {
         operator: &station::Callsign,
     ) -> Result<Option<profile::Known>, StoreError> {
         let operator = *operator;
-        self.db.read(move |conn| do_known(conn, &operator))
+        self.db.read(move |conn| Ok(do_known(conn, &operator)?))
     }
 
     pub fn known_by(&self, query: &Query) -> Result<Vec<profile::Known>, StoreError> {
@@ -403,7 +405,12 @@ mod tests {
             ..profile::Change::default()
         };
         store.change(&who("N7LEM"), named("Hiram"), now()).unwrap();
-        store.db.write(|conn| conn.execute("UPDATE wp_records SET wp_type = 'X'", [])).unwrap();
+        store
+            .db
+            .write(|conn| {
+                Ok::<_, StoreError>(conn.execute("UPDATE wp_records SET wp_type = 'X'", [])?)
+            })
+            .unwrap();
 
         let err = store.change(&who("N7LEM"), named("Percy"), now()).unwrap_err();
         assert_eq!(
@@ -425,7 +432,12 @@ mod tests {
                 now(),
             )
             .unwrap();
-        store.db.write(|conn| conn.execute("UPDATE wp_records SET wp_type = 'X'", [])).unwrap();
+        store
+            .db
+            .write(|conn| {
+                Ok::<_, StoreError>(conn.execute("UPDATE wp_records SET wp_type = 'X'", [])?)
+            })
+            .unwrap();
 
         let change = profile::Change { qth: Some("CT".to_owned()), ..profile::Change::default() };
         store.change(&who("N7LEM"), change, now()).unwrap_err();
@@ -481,7 +493,11 @@ mod tests {
         store.record_login(&who("N7LEM"), now()).unwrap();
         store
             .db
-            .write(|conn| conn.execute("UPDATE profiles SET connects_in = 4294967295", []))
+            .write(|conn| {
+                Ok::<_, StoreError>(
+                    conn.execute("UPDATE profiles SET connects_in = 4294967295", [])?,
+                )
+            })
             .unwrap();
         store.record_login(&who("N7LEM"), now()).unwrap();
         assert_eq!(store.get(&who("N7LEM")).unwrap().unwrap().connects_in, 4_294_967_295);
@@ -507,7 +523,11 @@ mod tests {
         made(&store, "N7LEM");
         store
             .db
-            .write(|conn| conn.execute("UPDATE profiles SET homebbs = 'w1aw.ct.usa.noam'", []))
+            .write(|conn| {
+                Ok::<_, StoreError>(
+                    conn.execute("UPDATE profiles SET homebbs = 'w1aw.ct.usa.noam'", [])?,
+                )
+            })
             .unwrap();
         assert_eq!(
             store.lookup_homebbs(&who("N7LEM")).unwrap().as_deref(),
@@ -516,7 +536,11 @@ mod tests {
         store.change(&who("N7LEM"), homed(None), now()).unwrap();
         let stored: String = store
             .db
-            .read(|conn| conn.query_row("SELECT homebbs FROM profiles", [], |row| row.get(0)))
+            .read(|conn| {
+                Ok::<_, StoreError>(
+                    conn.query_row("SELECT homebbs FROM profiles", [], |row| row.get(0))?,
+                )
+            })
             .unwrap();
         assert_eq!(stored, "");
         assert_eq!(store.lookup_homebbs(&who("N7LEM")).unwrap(), None);

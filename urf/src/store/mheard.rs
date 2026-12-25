@@ -82,33 +82,36 @@ impl Handle {
     pub fn entries_for_port(&self, port: &port::Name) -> Result<Vec<Entry>, StoreError> {
         let port = port.to_owned();
         let keep = self.keep;
-        self.db.read(move |conn| do_entries_for_port(conn, &port, keep))
+        self.db.read(move |conn| Ok(do_entries_for_port(conn, &port, keep)?))
     }
 
     /// Load the newest `keep` entries across all ports, most recently
     /// heard first.
     pub fn all_entries(&self) -> Result<Vec<Entry>, StoreError> {
         let keep = self.keep;
-        self.db.read(move |conn| do_all_entries(conn, keep))
+        self.db.read(move |conn| Ok(do_all_entries(conn, keep)?))
     }
 
     pub fn trim(&self) -> Result<usize, StoreError> {
         let keep = self.keep;
         self.db.write(move |conn| {
-            conn.prepare_cached(
-                "DELETE FROM mheard WHERE rowid NOT IN (\
-                    SELECT rowid FROM mheard ORDER BY last_heard DESC LIMIT ?1\
-                 )",
-            )?
-            .execute(params![param_usize(keep)])
+            let trimmed = conn
+                .prepare_cached(
+                    "DELETE FROM mheard WHERE rowid NOT IN (\
+                        SELECT rowid FROM mheard ORDER BY last_heard DESC LIMIT ?1\
+                     )",
+                )?
+                .execute(params![param_usize(keep)])?;
+            Ok(trimmed)
         })
     }
 
     /// Return the total number of stored entries.
     pub fn count(&self) -> Result<usize, StoreError> {
         self.db.read(|conn| {
-            conn.prepare_cached("SELECT COUNT(*) FROM mheard")?
-                .query_row([], |row| row.get::<_, i64>(0).and_then(column_usize))
+            Ok(conn
+                .prepare_cached("SELECT COUNT(*) FROM mheard")?
+                .query_row([], |row| row.get::<_, i64>(0).and_then(column_usize))?)
         })
     }
 }

@@ -63,7 +63,7 @@ impl DbActor {
         conn.busy_handler(Some(wait_for_lock(path.to_owned())))?;
         wal(&conn)?;
         conn.execute_batch(PRAGMAS)?;
-        immediate(&conn, |tx| tx.execute_batch(schema))?;
+        immediate(&conn, |tx| tx.execute_batch(schema).map_err(StoreError::from))?;
 
         let (tx, rx) = sync_channel::<Job>(CHANNEL_CAPACITY);
 
@@ -79,21 +79,21 @@ impl DbActor {
     pub fn read<T, E>(
         &self,
         f: impl FnOnce(&Reader<'_>) -> Result<T, E> + Send + 'static,
-    ) -> Result<T, StoreError>
+    ) -> Result<T, E>
     where
         T: Send + 'static,
-        E: Into<StoreError> + Send + 'static,
+        E: From<StoreError> + Send + 'static,
     {
-        self.run(move |conn| f(&Reader { conn }).map_err(Into::into))
+        self.run(move |conn| f(&Reader { conn }))
     }
 
     pub fn write<T, E>(
         &self,
         f: impl FnOnce(&Transaction<'_>) -> Result<T, E> + Send + 'static,
-    ) -> Result<T, StoreError>
+    ) -> Result<T, E>
     where
         T: Send + 'static,
-        E: Into<StoreError> + Send + 'static,
+        E: From<StoreError> + Send + 'static,
     {
         self.run(move |conn| immediate(conn, f))
     }
@@ -102,10 +102,14 @@ impl DbActor {
     ///
     /// Blocks the calling thread until the actor executes the closure and
     /// sends the result back through a bounded(1) reply channel.
-    fn run<T: Send + 'static>(
+    fn run<T, E>(
         &self,
-        f: impl FnOnce(&Connection) -> Result<T, StoreError> + Send + 'static,
-    ) -> Result<T, StoreError> {
+        f: impl FnOnce(&Connection) -> Result<T, E> + Send + 'static,
+    ) -> Result<T, E>
+    where
+        T: Send + 'static,
+        E: From<StoreError> + Send + 'static,
+    {
         let (reply_tx, reply_rx) = sync_channel(1);
         self.tx
             .send(Box::new(move |conn| {
@@ -147,13 +151,14 @@ fn wal(conn: &Connection) -> Result<(), StoreError> {
     }
 }
 
-fn immediate<T, E: Into<StoreError>>(
+fn immediate<T, E: From<StoreError>>(
     conn: &Connection,
     f: impl FnOnce(&Transaction<'_>) -> Result<T, E>,
-) -> Result<T, StoreError> {
-    let tx = Transaction::new_unchecked(conn, TransactionBehavior::Immediate)?;
-    let value = f(&tx).map_err(Into::into)?;
-    tx.commit()?;
+) -> Result<T, E> {
+    let tx = Transaction::new_unchecked(conn, TransactionBehavior::Immediate)
+        .map_err(StoreError::from)?;
+    let value = f(&tx)?;
+    tx.commit().map_err(StoreError::from)?;
     Ok(value)
 }
 
@@ -209,7 +214,7 @@ mod tests {
         let answer = db.write(|conn| {
             conn.execute_batch("CREATE TABLE t (x INTEGER)")?;
             conn.execute("INSERT INTO t VALUES (?1)", rusqlite::params![42])?;
-            conn.query_row("SELECT x FROM t", [], |row| row.get::<_, i64>(0))
+            Ok::<_, StoreError>(conn.query_row("SELECT x FROM t", [], |row| row.get::<_, i64>(0))?)
         })?;
         assert_eq!(answer, 42);
         Ok(())
@@ -219,10 +224,12 @@ mod tests {
     fn a_write_is_read_back() -> Result<(), StoreError> {
         let dir = tempfile::tempdir().unwrap();
         let db = DbActor::open(&dir.path().join("test.db"), "", "test-write")?;
-        db.write(|conn| conn.execute_batch("CREATE TABLE t (x INTEGER)"))?;
-        db.write(|conn| conn.execute("INSERT INTO t VALUES (1)", []))?;
+        db.write(|conn| Ok::<_, StoreError>(conn.execute_batch("CREATE TABLE t (x INTEGER)")?))?;
+        db.write(|conn| Ok::<_, StoreError>(conn.execute("INSERT INTO t VALUES (1)", [])?))?;
         let count = db.read(|conn| {
-            conn.query_row("SELECT COUNT(*) FROM t", [], |row| row.get::<_, i64>(0))
+            Ok::<_, StoreError>(
+                conn.query_row("SELECT COUNT(*) FROM t", [], |row| row.get::<_, i64>(0))?,
+            )
         })?;
         assert_eq!(count, 1);
         Ok(())
@@ -233,10 +240,11 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let db1 = DbActor::open(&dir.path().join("test.db"), "", "test-clone")?;
         let db2 = db1.clone();
-        db1.write(|conn| conn.execute_batch("CREATE TABLE t (x INTEGER)"))?;
-        db2.write(|conn| conn.execute("INSERT INTO t VALUES (99)", []))?;
-        let val =
-            db1.read(|conn| conn.query_row("SELECT x FROM t", [], |row| row.get::<_, i64>(0)))?;
+        db1.write(|conn| Ok::<_, StoreError>(conn.execute_batch("CREATE TABLE t (x INTEGER)")?))?;
+        db2.write(|conn| Ok::<_, StoreError>(conn.execute("INSERT INTO t VALUES (99)", [])?))?;
+        let val = db1.read(|conn| {
+            Ok::<_, StoreError>(conn.query_row("SELECT x FROM t", [], |row| row.get::<_, i64>(0))?)
+        })?;
         assert_eq!(val, 99);
         Ok(())
     }
@@ -249,9 +257,14 @@ mod tests {
             "CREATE TABLE IF NOT EXISTS things (id INTEGER PRIMARY KEY);",
             "test-schema",
         )?;
-        db.write(|conn| conn.execute("INSERT INTO things (id) VALUES (7)", []))?;
-        let got = db
-            .read(|conn| conn.query_row("SELECT id FROM things", [], |row| row.get::<_, i64>(0)))?;
+        db.write(|conn| {
+            Ok::<_, StoreError>(conn.execute("INSERT INTO things (id) VALUES (7)", [])?)
+        })?;
+        let got = db.read(|conn| {
+            Ok::<_, StoreError>(
+                conn.query_row("SELECT id FROM things", [], |row| row.get::<_, i64>(0))?,
+            )
+        })?;
         assert_eq!(got, 7);
         Ok(())
     }
@@ -261,7 +274,9 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let db = DbActor::open(&dir.path().join("test.db"), "", "test-error").unwrap();
         let err = db
-            .read(|conn| conn.prepare_cached("SELECT * FROM no_such_table").map(drop))
+            .read(|conn| {
+                Ok::<_, StoreError>(conn.prepare_cached("SELECT * FROM no_such_table").map(drop)?)
+            })
             .unwrap_err();
         assert!(
             matches!(&err, StoreError::Database(rusqlite::Error::SqliteFailure(_, Some(text))) if text == "no such table: no_such_table"),
@@ -279,7 +294,7 @@ mod tests {
         let call = runtime.spawn(async move {
             tokio::spawn(async move { ran.send("the other task ran") });
             db.read(move |_| {
-                Ok::<_, rusqlite::Error>(other_ran.recv().expect("a word from the other task"))
+                Ok::<_, StoreError>(other_ran.recv().expect("a word from the other task"))
             })
         });
         assert_eq!(runtime.block_on(call).unwrap().unwrap(), "the other task ran");
@@ -291,8 +306,10 @@ mod tests {
         let path = dir.path().join("test.db");
         for _ in 0..500 {
             let db = DbActor::open(&path, "", "test-race").unwrap();
-            db.write(|conn| conn.execute_batch("CREATE TABLE IF NOT EXISTS t (x INTEGER)"))
-                .unwrap();
+            db.write(|conn| {
+                Ok::<_, StoreError>(conn.execute_batch("CREATE TABLE IF NOT EXISTS t (x INTEGER)")?)
+            })
+            .unwrap();
             drop(db);
             drop(Connection::open(&path).unwrap());
         }
@@ -311,14 +328,20 @@ mod tests {
             DbActor::open(&dir.path().join("test.db"), "CREATE TABLE t (x INTEGER);", "test-ro")
                 .unwrap();
         let err = db
-            .read(|conn| conn.prepare_cached("INSERT INTO t VALUES (1)")?.execute([]))
+            .read(|conn| {
+                Ok::<_, StoreError>(conn.prepare_cached("INSERT INTO t VALUES (1)")?.execute([])?)
+            })
             .unwrap_err();
         assert!(
             matches!(&err, StoreError::Database(rusqlite::Error::SqliteFailure(failure, _)) if failure.code == rusqlite::ErrorCode::ReadOnly),
             "{err:?}"
         );
         let count = db
-            .read(|conn| conn.query_row("SELECT COUNT(*) FROM t", [], |row| row.get::<_, i64>(0)))
+            .read(|conn| {
+                Ok::<_, StoreError>(
+                    conn.query_row("SELECT COUNT(*) FROM t", [], |row| row.get::<_, i64>(0))?,
+                )
+            })
             .unwrap();
         assert_eq!(count, 0);
     }
@@ -332,17 +355,25 @@ mod tests {
         let err = db
             .write(|tx| {
                 tx.execute("INSERT INTO t VALUES (1)", [])?;
-                tx.execute("INSERT INTO no_such_table VALUES (1)", [])
+                Ok::<_, StoreError>(tx.execute("INSERT INTO no_such_table VALUES (1)", [])?)
             })
             .unwrap_err();
         assert!(matches!(err, StoreError::Database(_)), "{err:?}");
         let count = db
-            .read(|conn| conn.query_row("SELECT COUNT(*) FROM t", [], |row| row.get::<_, i64>(0)))
+            .read(|conn| {
+                Ok::<_, StoreError>(
+                    conn.query_row("SELECT COUNT(*) FROM t", [], |row| row.get::<_, i64>(0))?,
+                )
+            })
             .unwrap();
         assert_eq!(count, 0);
-        db.write(|tx| tx.execute("INSERT INTO t VALUES (2)", [])).unwrap();
+        db.write(|tx| Ok::<_, StoreError>(tx.execute("INSERT INTO t VALUES (2)", [])?)).unwrap();
         let sum = db
-            .read(|conn| conn.query_row("SELECT SUM(x) FROM t", [], |row| row.get::<_, i64>(0)))
+            .read(|conn| {
+                Ok::<_, StoreError>(
+                    conn.query_row("SELECT SUM(x) FROM t", [], |row| row.get::<_, i64>(0))?,
+                )
+            })
             .unwrap();
         assert_eq!(sum, 2);
     }
@@ -353,7 +384,7 @@ mod tests {
         let path = dir.path().join("test.db");
         let db =
             DbActor::open(&path, "CREATE TABLE IF NOT EXISTS t (x INTEGER);", "test-wait").unwrap();
-        db.write(|tx| tx.execute("INSERT INTO t VALUES (1)", [])).unwrap();
+        db.write(|tx| Ok::<_, StoreError>(tx.execute("INSERT INTO t VALUES (1)", [])?)).unwrap();
         let other = Connection::open(&path).unwrap();
         other.execute_batch("BEGIN IMMEDIATE; UPDATE t SET x = x + 10;").unwrap();
         let (seen_tx, seen_rx) = std::sync::mpsc::channel();
@@ -362,7 +393,7 @@ mod tests {
                 .write(|tx| {
                     let x: i64 = tx.query_row("SELECT x FROM t", [], |row| row.get(0))?;
                     tx.execute("UPDATE t SET x = ?1", [x + 100])?;
-                    Ok::<_, rusqlite::Error>(x)
+                    Ok::<_, StoreError>(x)
                 })
                 .unwrap();
             let _ = seen_tx.send(seen);
@@ -376,7 +407,11 @@ mod tests {
         assert_eq!(seen_rx.recv(), Ok(11));
         let db = writer.join().unwrap();
         let x = db
-            .read(|conn| conn.query_row("SELECT x FROM t", [], |row| row.get::<_, i64>(0)))
+            .read(|conn| {
+                Ok::<_, StoreError>(
+                    conn.query_row("SELECT x FROM t", [], |row| row.get::<_, i64>(0))?,
+                )
+            })
             .unwrap();
         assert_eq!(x, 111);
     }

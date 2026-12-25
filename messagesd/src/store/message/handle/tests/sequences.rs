@@ -55,11 +55,12 @@ fn rows(store: &Handle) -> Vec<(String, String, String, u32)> {
     store
         .db
         .read(|conn| {
-            conn.prepare_cached(
+            let rows = conn.prepare_cached(
                 "SELECT operator, area, name, msg_id FROM sequences ORDER BY operator, name, msg_id",
             )?
             .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)))?
-            .collect::<rusqlite::Result<_>>()
+            .collect::<rusqlite::Result<_>>()?;
+            Ok::<_, StoreError>(rows)
         })
         .unwrap()
 }
@@ -277,7 +278,7 @@ fn a_name_that_no_message_has_for_the_user_cannot_be_marked_shown() {
 #[test]
 fn a_message_that_cannot_be_marked_seen_is_not_marked_read_either() {
     let store = mailbox();
-    store.db.write(|tx| tx.execute_batch("DROP TABLE sequences")).unwrap();
+    store.db.write(|tx| Ok::<_, StoreError>(tx.execute_batch("DROP TABLE sequences")?)).unwrap();
     let failed = show(&store, "N7LEM/1", &reader("N7LEM"));
     assert!(matches!(failed, Err(StoreError::Database(_))), "{failed:?}");
     assert_eq!(read_at(&store, 3), None);

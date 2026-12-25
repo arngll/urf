@@ -70,7 +70,7 @@ impl Handle {
                      ALTER TABLE destination_meta_nullable RENAME TO destination_meta;",
                 )?;
             }
-            Ok::<(), rusqlite::Error>(())
+            Ok(())
         })
     }
 }
@@ -103,8 +103,8 @@ impl Handle {
             conn.prepare_cached(
                 "UPDATE partner_stats SET hops = ?1 WHERE dst = ?2 AND partner_call = ?3",
             )?
-            .execute(params![i64::from(hops), dst, partner])
-            .map(|_| ())
+            .execute(params![i64::from(hops), dst, partner])?;
+            Ok(())
         })
     }
 
@@ -147,7 +147,7 @@ impl Handle {
             .execute(params![dst, selected])?;
             conn.prepare_cached("INSERT INTO partner_stats (dst, partner_call) VALUES (?1, ?2)")?
                 .execute(params![dst, partner])?;
-            Ok::<(), rusqlite::Error>(())
+            Ok(())
         })
     }
 }

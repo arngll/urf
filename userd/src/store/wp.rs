@@ -61,7 +61,8 @@ impl Handle {
     /// Reset the changed flag on all records.
     pub fn clear_changed(&self) -> Result<(), StoreError> {
         self.db.write(|conn| {
-            conn.prepare_cached("UPDATE wp_records SET changed = 0")?.execute([]).map(|_| ())
+            conn.prepare_cached("UPDATE wp_records SET changed = 0")?.execute([])?;
+            Ok(())
         })
     }
 
@@ -73,7 +74,7 @@ impl Handle {
     /// Look up the WP record for a callsign.
     pub fn lookup(&self, call: &station::Callsign) -> Result<Option<wp::Record>, StoreError> {
         let call = *call;
-        self.db.read(move |conn| do_lookup(conn, &call))
+        self.db.read(move |conn| Ok(do_lookup(conn, &call)?))
     }
 
     /// Look up the home BBS for a callsign.
@@ -92,8 +93,9 @@ impl Handle {
     /// Return the total number of stored records.
     pub fn record_count(&self) -> Result<usize, StoreError> {
         self.db.read(|conn| {
-            conn.prepare_cached("SELECT COUNT(*) FROM wp_records")?
-                .query_row([], |row| row.get::<_, i64>(0).and_then(column_usize))
+            Ok(conn
+                .prepare_cached("SELECT COUNT(*) FROM wp_records")?
+                .query_row([], |row| row.get::<_, i64>(0).and_then(column_usize))?)
         })
     }
 

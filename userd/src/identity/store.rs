@@ -77,7 +77,7 @@ impl Handle {
 
     pub(crate) fn get(&self, operator: &station::Callsign) -> Result<Option<Record>, StoreError> {
         let call = operator.to_string();
-        self.db.read(move |conn| read(conn, &call))
+        self.db.read(move |conn| Ok(read(conn, &call)?))
     }
 
     pub fn update(
@@ -89,7 +89,8 @@ impl Handle {
         self.db.write(move |tx| {
             let mut record = read(&Reader::of(tx), &call)?.unwrap_or_default();
             change(&mut record);
-            write(tx, &call, &record)
+            write(tx, &call, &record)?;
+            Ok(())
         })
     }
 
@@ -107,7 +108,7 @@ impl Handle {
                         .map_err(|_| urf::store::error::corrupt(format!("role {name:?}")))?,
                 );
             }
-            Ok::<_, rusqlite::Error>(roles)
+            Ok(roles)
         })
     }
 
@@ -117,8 +118,8 @@ impl Handle {
             conn.execute(
                 "INSERT OR IGNORE INTO roles (call, role) VALUES (?1, ?2)",
                 params![call, role.to_string()],
-            )
-            .map(|_| ())
+            )?;
+            Ok(())
         })
     }
 
@@ -132,8 +133,8 @@ impl Handle {
             conn.execute(
                 "DELETE FROM roles WHERE call = ?1 AND role = ?2",
                 params![call, role.to_string()],
-            )
-            .map(|_| ())
+            )?;
+            Ok(())
         })
     }
 
@@ -148,26 +149,27 @@ impl Handle {
             tx.execute(
                 "INSERT OR REPLACE INTO totp (call, secret) VALUES (?1, ?2)",
                 params![call, secret.as_bytes()],
-            )
-            .map(|_| ())
+            )?;
+            Ok(())
         })
     }
 
     pub(crate) fn remove_totp(&self, operator: &station::Callsign) -> Result<(), StoreError> {
         let call = operator.to_string();
         self.db.write(move |tx| {
-            tx.execute("DELETE FROM totp WHERE call = ?1", params![call]).map(|_| ())
+            tx.execute("DELETE FROM totp WHERE call = ?1", params![call])?;
+            Ok(())
         })
     }
 
     pub(crate) fn has_totp(&self, operator: &station::Callsign) -> Result<bool, StoreError> {
         let call = operator.to_string();
         self.db.read(move |conn| {
-            conn.query_row(
+            Ok(conn.query_row(
                 "SELECT EXISTS (SELECT 1 FROM totp WHERE call = ?1)",
                 params![call],
                 |row| row.get::<_, bool>(0),
-            )
+            )?)
         })
     }
 
@@ -182,7 +184,7 @@ impl Handle {
             let Some(Totp { secret, kept }) = read_totp(tx, &call)? else { return Ok(None) };
             let outcome = totp::check(&secret, now, code, kept);
             write_kept(tx, &call, kept.after(outcome, now))?;
-            Ok::<_, rusqlite::Error>(Some(outcome))
+            Ok(Some(outcome))
         })
     }
 }

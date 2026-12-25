@@ -70,15 +70,20 @@ fn refused(status: Status) -> Error {
     Error::Refused(Box::new(status))
 }
 
-#[derive(Clone)]
-pub struct Service<C> {
+pub struct Service<C, E = StoreError> {
     calls: Calls,
     client: C,
-    failed: fn(&Error) -> StoreError,
+    failed: fn(&Error) -> E,
 }
 
-impl<C: Clone> Service<C> {
-    pub fn new(calls: Calls, client: C, failed: fn(&Error) -> StoreError) -> Self {
+impl<C: Clone, E> Clone for Service<C, E> {
+    fn clone(&self) -> Self {
+        Self { calls: self.calls.clone(), client: self.client.clone(), failed: self.failed }
+    }
+}
+
+impl<C: Clone, E> Service<C, E> {
+    pub fn new(calls: Calls, client: C, failed: fn(&Error) -> E) -> Self {
         Self { calls, client, failed }
     }
 
@@ -86,7 +91,7 @@ impl<C: Clone> Service<C> {
         self.client.clone()
     }
 
-    pub async fn ask<T, F>(&self, call: impl FnOnce(C) -> F) -> Result<T, StoreError>
+    pub async fn ask<T, F>(&self, call: impl FnOnce(C) -> F) -> Result<T, E>
     where
         F: Future<Output = Result<Response<T>, Status>>,
     {

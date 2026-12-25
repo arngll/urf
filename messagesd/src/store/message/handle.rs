@@ -105,7 +105,7 @@ impl Handle {
                 "CREATE INDEX IF NOT EXISTS message_headers_unrouted \
                      ON message_headers (id) WHERE routed_at IS NULL;",
             )?;
-            Ok::<(), rusqlite::Error>(())
+            Ok(())
         })
     }
 
@@ -123,7 +123,7 @@ impl Handle {
                 .execute([])?;
                 tx.execute_batch(&format!("PRAGMA user_version = {BIDS_RECORDED}"))?;
             }
-            Ok::<(), rusqlite::Error>(())
+            Ok(())
         })
     }
 
@@ -140,7 +140,7 @@ impl Handle {
                      ALTER TABLE message_headers DROP COLUMN read;",
                 )?;
             }
-            Ok::<(), rusqlite::Error>(())
+            Ok(())
         })
     }
 
@@ -151,7 +151,7 @@ impl Handle {
             let mut stmt = conn.prepare_cached("SELECT DISTINCT msg_id FROM send_queue")?;
             let ids =
                 stmt.query_map([], |row| row.get::<_, u32>(0))?.collect::<Result<Vec<u32>, _>>()?;
-            Ok::<_, rusqlite::Error>(ids.into_iter().map(message::Id).collect())
+            Ok(ids.into_iter().map(message::Id).collect())
         })
     }
 
@@ -170,7 +170,7 @@ impl Handle {
                 tx.prepare_cached("UPDATE message_headers SET routed_at = NULL WHERE id = ?1")?
                     .execute(params![i64::from(id)])?;
             }
-            Ok::<_, rusqlite::Error>(ids.into_iter().map(message::Id).collect())
+            Ok(ids.into_iter().map(message::Id).collect())
         })
     }
 
@@ -182,7 +182,7 @@ impl Handle {
             )?;
             let ids =
                 stmt.query_map([], |row| row.get::<_, u32>(0))?.collect::<Result<Vec<u32>, _>>()?;
-            Ok::<_, rusqlite::Error>(ids.into_iter().map(message::Id).collect())
+            Ok(ids.into_iter().map(message::Id).collect())
         })
     }
 
@@ -291,8 +291,8 @@ impl Handle {
                 sequence::Name::seen().as_str(),
                 i64::from(id.0),
                 message::Area::of_user(&sender).to_string(),
-            ])
-            .map(drop)
+            ])?;
+            Ok(())
         })
     }
 
@@ -311,8 +311,8 @@ impl Handle {
                 read_at.map(urf::store::db_timestamp),
                 forwarded_at.map(urf::store::db_timestamp),
                 i64::from(id.0)
-            ])
-            .map(drop)
+            ])?;
+            Ok(())
         })
     }
 
@@ -438,33 +438,36 @@ impl Handle {
     /// Count unread personal messages for a user.
     pub fn count_new_for(&self, call: &station::Callsign) -> Result<usize, StoreError> {
         let call = call.to_string();
-        self.db.read(move |conn| do_count_new_for(conn, &call))
+        self.db.read(move |conn| Ok(do_count_new_for(conn, &call)?))
     }
 
     #[cfg(any(test, feature = "test-util"))]
     pub fn forget_bids_for_tests(&self) -> Result<(), StoreError> {
-        self.db.write(|conn| conn.execute_batch("DROP TABLE msg_bids"))
+        self.db.write(|conn| {
+            conn.execute_batch("DROP TABLE msg_bids")?;
+            Ok(())
+        })
     }
 
     #[cfg(any(test, feature = "test-util"))]
     pub fn drop_body_for_tests(&self, id: message::Id) -> Result<(), StoreError> {
         self.db.write(move |conn| {
             conn.prepare_cached("DELETE FROM message_bodies WHERE msg_id = ?1")?
-                .execute(params![i64::from(id.0)])
-                .map(|_| ())
+                .execute(params![i64::from(id.0)])?;
+            Ok(())
         })
     }
 
     /// Check whether a BID already exists.
     pub fn has_bid(&self, bid: &message::Bid) -> Result<bool, StoreError> {
         let bid = bid.to_string();
-        self.db.read(move |conn| do_has_bid(conn, &bid))
+        self.db.read(move |conn| Ok(do_has_bid(conn, &bid)?))
     }
 
     /// Return the total number of live (non-killed) messages.
     #[cfg(test)]
     pub fn message_count(&self) -> Result<usize, StoreError> {
-        self.db.read(do_message_count)
+        self.db.read(|conn| Ok(do_message_count(conn)?))
     }
 
     pub fn bulletins_since(&self, id: message::Id) -> Result<Vec<message::Header>, StoreError> {
@@ -474,7 +477,7 @@ impl Handle {
                  WHERE id > ?1 AND msg_type = 'B' AND killed = 0 AND held = 0 ORDER BY id ASC",
             )?;
             let rows = stmt.query_map(params![i64::from(id.0)], row_to_header)?;
-            rows.collect::<Result<Vec<_>, _>>()
+            Ok(rows.collect::<Result<Vec<_>, _>>()?)
         })
     }
 
@@ -486,7 +489,7 @@ impl Handle {
             )?;
             let rows =
                 stmt.query_map([], |row| row.get::<_, String>(0).map(message::Recipient::from))?;
-            rows.collect::<Result<Vec<_>, _>>()
+            Ok(rows.collect::<Result<Vec<_>, _>>()?)
         })
     }
 
@@ -514,8 +517,9 @@ impl Handle {
         now: Timestamp,
     ) -> Result<usize, StoreError> {
         let mark = selection::mark(name, which, mark, scope, now);
-        self.db
-            .write(move |tx| tx.prepare_cached(&mark.sql)?.execute(params_from_iter(mark.params)))
+        self.db.write(move |tx| {
+            Ok(tx.prepare_cached(&mark.sql)?.execute(params_from_iter(mark.params))?)
+        })
     }
 
     pub fn sequences(&self, operator: &station::Callsign) -> Result<Vec<Sequence>, StoreError> {
