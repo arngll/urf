@@ -11,7 +11,7 @@ use std::fmt::Write as _;
 use chatd_client::conference::{
     Attributes, Conference as Which, Conferences, Down, Event, Kind, Member, Node, Topic,
 };
-use chatd_client::convers::Channel;
+use chatd_client::convers::{Channel, REVISION};
 use urf::convers::Name;
 use urf::station;
 use urf_term::Tty;
@@ -22,8 +22,6 @@ use crate::definitions::bind::{Bound, Reads, Signature};
 use crate::definitions::{Binding, Diagnostic, Invocation, ValueType, parsed_once};
 use crate::session::State;
 use async_trait::async_trait;
-
-const REVISION: &str = "1.0";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum ConversCommands {

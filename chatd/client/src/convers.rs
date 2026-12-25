@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: ISC
 
+/// The revision given in our greeting.
+pub const REVISION: &str = "1.0";
+
 /// A channel, which is a number.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Channel(pub u32);

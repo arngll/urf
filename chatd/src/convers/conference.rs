@@ -12,7 +12,7 @@ use std::collections::BTreeMap;
 use super::protocol::{Change, Host};
 use crate::hub::ClientId;
 use chatd_client::conference::{Attributes, Event, Kind, Member as Seen, Node as Where, Topic};
-use chatd_client::convers::Channel;
+use chatd_client::convers::{Channel, REVISION};
 use urf::convers::Name;
 use urf::time::Clock;
 
@@ -95,9 +95,6 @@ struct Remote {
     member: Member,
     via: Id,
 }
-
-/// The revision given in our greeting.
-const REVISION: &str = "1.0";
 
 fn seen(member: &Member) -> Seen {
     Seen {
