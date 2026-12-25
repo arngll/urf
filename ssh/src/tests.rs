@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: ISC
 
-use russh::client::{Config, Handle};
+use russh::client::{AuthResult, Config, Handle};
 use russh::keys::ssh_key::private::Ed25519Keypair;
 use russh::keys::{PrivateKey, PrivateKeyWithHashAlg, PublicKeyOrCertificate};
+use russh::{MethodKind, MethodSet};
 use tokio::task::JoinHandle;
 use tokio::time::Instant;
 
@@ -47,6 +48,25 @@ async fn is_refused_after(session: &mut Handle<Trusting>, seconds: u64) {
     let presented = Instant::now();
     assert!(!session.authenticate_password("first.last", "wrong").await.unwrap().success());
     assert_eq!(presented.elapsed(), Duration::from_secs(seconds));
+}
+
+fn may_go_on_with(answer: AuthResult) -> MethodSet {
+    match answer {
+        AuthResult::Failure { remaining_methods, partial_success: false } => remaining_methods,
+        other => panic!("not refused: {other:?}"),
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_client_may_give_a_key_or_a_password_before_and_after_a_refused_password() {
+    let station = Station::running();
+    let mut session = connected(&station).await;
+    let asked = session.authenticate_none("first.last").await.unwrap();
+    assert_eq!(*may_go_on_with(asked), [MethodKind::PublicKey, MethodKind::Password]);
+    let first = session.authenticate_password("first.last", "wrong").await.unwrap();
+    assert_eq!(*may_go_on_with(first), [MethodKind::PublicKey, MethodKind::Password]);
+    let second = session.authenticate_password("first.last", "wrong").await.unwrap();
+    assert_eq!(*may_go_on_with(second), [MethodKind::PublicKey, MethodKind::Password]);
 }
 
 #[tokio::test(start_paused = true)]
