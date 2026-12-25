@@ -254,6 +254,37 @@ ttylink {
 }
 
 #[test]
+fn a_service_at_port_0_does_not_take_the_transmit_setting_of_telnet_at_the_same_host() {
+    let text = r#"services {
+    telnet {
+        address tcp "0.0.0.0" 0
+        transmit "anyone"
+    }
+    spawn "WX" {
+        command "/usr/local/bin/wx"
+        address tcp "0.0.0.0" 0
+        attach "pty"
+    }
+}"#;
+    let listed: Vec<_> = listening(text, None)
+        .unwrap()
+        .into_iter()
+        .map(|Listener { name, addr, stanza, .. }| (name, addr.to_string(), stanza))
+        .collect();
+    let telnet = |name: &str, serves: &str, unproved: bool| {
+        let stanza = format!(
+            "telnet {{\n    {serves}\n    srp #false\n    \
+             unproved_may_transmit #{unproved}\n}}\n"
+        );
+        (name.to_owned(), "0.0.0.0:0".to_owned(), stanza)
+    };
+    assert_eq!(
+        listed,
+        [telnet("telnet", "node", true), telnet("spawn.WX", "service \"WX\"", false)]
+    );
+}
+
+#[test]
 fn a_services_listener_with_tls_presents_the_stations_certificate() {
     let services = r#"services { bbs { address tcp "127.0.0.1" 8002 { tls {} } } }"#;
     let listeners = listening(services, Some(&files("station"))).unwrap();
