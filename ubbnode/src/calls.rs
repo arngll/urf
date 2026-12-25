@@ -7,7 +7,7 @@ use urf::circuit::Circuit;
 use urf::packetd::{Protocol as Packetd, ProtocolError};
 use urf::session::{Destinations, Established};
 use urf::station;
-use urf::transport::{Address, Called, Endpoint, Protocol};
+use urf::transport::{Address, Called, Endpoint};
 use userd_client::sessions::{self, PlacedCall, Seat};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -58,14 +58,6 @@ pub(crate) fn own_addresses(
     Ok(own)
 }
 
-fn protocol_and_address(called: &Called) -> (Protocol, Address) {
-    match called {
-        Called::Ax25 { dst, .. } => (Protocol::Ax25, Address::Station(*dst)),
-        Called::Netrom { dst } => (Protocol::Netrom, Address::Station(*dst)),
-        Called::Rose { dst, .. } => (Protocol::Rose, Address::X121(*dst)),
-    }
-}
-
 #[derive(Clone)]
 pub struct Calls {
     caller: station::Id,
@@ -87,7 +79,11 @@ impl Calls {
     pub(crate) async fn place(&self, to: Called) -> Result<Placed, Unplaced> {
         let src = self.source.clone()?;
         log::info!("{} calls {to} as {src}", self.caller);
-        let (protocol, called) = protocol_and_address(&to);
+        let protocol = to.protocol();
+        let called = match &to {
+            Called::Ax25 { dst, .. } | Called::Netrom { dst } => Address::Station(*dst),
+            Called::Rose { dst, .. } => Address::X121(*dst),
+        };
         let endpoint = Endpoint { called: to, src };
         let Established { circuit, port, .. } = self.packet.connect(endpoint).await?;
         let listed = self.listed(&sessions::Placed { protocol, called, port }).await;
