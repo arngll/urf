@@ -141,8 +141,8 @@ pub(crate) fn cmd_dump(
     }
 }
 
-pub(crate) fn cmd_version(name: &str) -> String {
-    format!("{name} {}\n", env!("CARGO_PKG_VERSION"))
+pub(crate) fn cmd_version() -> String {
+    format!("ubbnode {}\n", env!("CARGO_PKG_VERSION"))
 }
 
 /// Returns the current UTC date and time as text, for the DATE command.

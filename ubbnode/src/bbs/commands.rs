@@ -748,7 +748,7 @@ impl BbsCommands {
             Self::Date { days } => today_plus(bbs.today(), days),
             Self::Node => Ok(Evaluated::then(Control::Transition(Next::Node))),
             Self::Chat => Ok(Evaluated::then(Control::Transition(Next::Chat))),
-            Self::Version => Ok(Evaluated::text(crate::commands::cmd_version("ubb"))),
+            Self::Version => Ok(Evaluated::text(crate::commands::cmd_version())),
             Self::Users => Ok(Evaluated::text(crate::command::format::ResponseFormat::format(
                 &crate::commands::users(listed, bbs.now()),
             ))),

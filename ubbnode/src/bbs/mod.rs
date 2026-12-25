@@ -299,8 +299,6 @@ impl TextUi {
 impl LineUi for TextUi {
     type Collect = Composer;
 
-    const PROGRAM: &'static str = "ubb";
-
     fn stack(&self) -> &CommandStack {
         &self.stack
     }

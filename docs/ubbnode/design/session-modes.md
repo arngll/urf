@@ -299,15 +299,14 @@ runs both: `command::line::LineMode<U: LineUi>`.  The driver writes the
 prompt, reads a line with the idle timeout (on which it sends `Timeout`
 and the session ends), sends each `Response`, says goodbye on
 `Response::Disconnect`, and collects further lines after a command that
-asked for them.  The node says goodbye with the station ID that its
+asked for them.  It says goodbye with the station ID that the node's
 prompt shows, so a session whose prompt is `N7LEM > ` ends with
-`73 de N7LEM`.  The BBS says it with its program's name, `73 de ubb`.
+`73 de N7LEM`, whether the user leaves from the node or from the BBS.
 
 The UI supplies the rest through `LineUi`: its greeting on first entry,
-its prompt, its sign-off, `process_line`, and what it wants collected
-after a line (`to_collect`, `begin`, `collected`).  The node collects one
-line of SRP proof after PASSWORD, and the BBS a subject and body after
-SEND.
+its prompt, `process_line`, and what it wants collected after a line
+(`to_collect`, `begin`, `collected`).  The node collects one line of SRP
+proof after PASSWORD, and the BBS a subject and body after SEND.
 `aside` is what the UI does while waiting for a line.  The node prints
 frames heard on the ports LISTEN named, and the BBS hangs up when a
 forwarding partner never answers its SID.

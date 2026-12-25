@@ -34,17 +34,11 @@ pub(crate) enum Aside {
 pub(crate) trait LineUi: Send {
     type Collect: Send;
 
-    const PROGRAM: &'static str;
-
     fn stack(&self) -> &CommandStack;
 
     fn greeting(&mut self, state: &State) -> Option<String>;
 
     fn prompt(&self, state: &State) -> String;
-
-    fn sign_off(&self, _state: &State) -> String {
-        format!("73 de {}\n", Self::PROGRAM)
-    }
 
     async fn process_line(&mut self, line: &str, state: &mut State) -> Vec<Response>;
 
@@ -92,7 +86,7 @@ impl<U: LineUi> LineMode<U> {
                     }
                 }
                 Response::Disconnect => {
-                    let _ = tty.send(&self.ui.sign_off(state)).await;
+                    let _ = tty.send(&format!("73 de {}\n", state.node_id())).await;
                     return Err(None);
                 }
                 Response::Transition(next) => return Err(Some(Leave::To(next))),
