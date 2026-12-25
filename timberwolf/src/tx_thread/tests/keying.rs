@@ -190,15 +190,12 @@ fn a_persistence_of_255_keys_on_the_first_clear_slot() {
 }
 
 #[test]
-fn a_frame_the_output_stalls_on_is_cut_off_at_the_limit_and_refused() {
+fn a_frame_the_output_stalls_on_is_cut_off_after_a_second_and_refused() {
     let access = Access { persistence: Persistence(255), ..Access::default() };
     let (result, log) = send(access, 0, vec![0], Some(Duration::ZERO));
-    assert_eq!(
-        result,
-        TxResult::Error("transmission limit of 5s reached before the frame had played".into())
-    );
+    assert_eq!(result, TxResult::Error("the sound card has stopped playing".into()));
     let mut expected = vec![Event::Keyed, Event::Wrote(4)];
-    expected.extend((0..1250).map(|_| Event::Slept(4 * SAMPLE)));
+    expected.extend((0..250).map(|_| Event::Slept(4 * SAMPLE)));
     expected.push(Event::Unkeyed);
     assert_eq!(log, expected);
 }

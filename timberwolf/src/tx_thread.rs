@@ -464,6 +464,7 @@ mod tests {
     mod listening;
     mod oqpsk;
     mod stereo;
+    mod stopped_card;
     mod stopping;
 
     use super::*;

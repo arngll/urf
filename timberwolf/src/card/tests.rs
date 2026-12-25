@@ -92,7 +92,7 @@ fn what_is_played_after_a_card_is_reopened_goes_to_the_new_output() {
     let output = card.output();
     reopen_after_a_stall(&mut card, &mut clock);
 
-    assert_eq!(output.lock().as_mut().unwrap().write(&[0.5; 4]), 4);
+    assert_eq!(output.lock().as_mut().unwrap().stream.write(&[0.5; 4]), 4);
     let mut heard = [0.0; 16];
     assert_eq!(first_heard.read(&mut heard), 0);
     assert_eq!(second_heard.read(&mut heard), 4);
@@ -115,4 +115,59 @@ fn the_output_of_a_card_that_cannot_be_opened_again_is_closed() {
     assert!(output.is_open());
     reopen_after_a_stall(&mut card, &mut clock);
     assert!(!output.is_open());
+}
+
+struct Hearing;
+
+impl AudioInput for Hearing {
+    fn read(&mut self, buf: &mut [f32]) -> usize {
+        buf.len()
+    }
+}
+
+fn that_hears_but_does_not_play() -> Result<AudioStreams> {
+    let output = Box::new(Stream::open(&Arc::default()));
+    Ok(AudioStreams { output, input: Box::new(Hearing) })
+}
+
+#[test]
+fn a_card_whose_output_was_closed_is_opened_again_while_it_still_delivers_samples() {
+    let mut clock = Clock(Instant::now());
+    let mut card = Card::open("vhf", "hw:1,0", clock.0, that_hears_but_does_not_play).unwrap();
+    let output = card.output();
+    assert_eq!(card.read(&mut [0.0; 4], &clock).unwrap(), Read::Samples(4));
+    output.close();
+    clock.0 += Duration::from_millis(1);
+    assert_eq!(card.read(&mut [0.0; 4], &clock).unwrap(), Read::Stalled);
+    assert_eq!(card.read(&mut [0.0; 4], &clock).unwrap(), Read::Nothing);
+    assert!(output.is_open());
+    assert_eq!(card.read(&mut [0.0; 4], &clock).unwrap(), Read::Samples(4));
+}
+
+#[test]
+fn a_card_whose_output_never_plays_is_given_up_with_an_error_that_names_it() {
+    let mut clock = Clock(Instant::now());
+    let mut card = Card::open("vhf", "hw:1,0", clock.0, that_hears_but_does_not_play).unwrap();
+    let output = card.output();
+    let mut reopenings = 0;
+    let lost = loop {
+        output.close();
+        match card.read(&mut [0.0; 4], &clock) {
+            Ok(Read::Nothing) => reopenings += 1,
+            Ok(_) => {}
+            Err(lost) => break lost,
+        }
+        clock.0 += Duration::from_millis(500);
+    };
+    assert_eq!(lost.to_string(), "channel 'vhf': sound card 'hw:1,0' has played nothing for 60 s");
+    assert_eq!(reopenings, 30);
+}
+
+#[test]
+fn a_card_whose_output_is_playing_a_burst_is_read_without_waiting_for_it() {
+    let clock = Clock(Instant::now());
+    let mut card = Card::open("vhf", "hw:1,0", clock.0, that_hears_but_does_not_play).unwrap();
+    let output = card.output();
+    let _playing = output.lock();
+    assert_eq!(card.read(&mut [0.0; 4], &clock).unwrap(), Read::Samples(4));
 }

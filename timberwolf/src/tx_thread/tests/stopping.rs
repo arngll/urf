@@ -161,10 +161,8 @@ fn a_stalled_output_holds_up_a_stop_for_one_transmission_and_not_for_the_queue()
     assert_eq!(
         stopped.replies,
         [
-            Ok(TxResult::Error(
-                "transmission limit of 5s reached before the frame had played".into()
-            )),
-            Err(TryRecvError::Closed),
+            Ok(TxResult::Error("the sound card has stopped playing".into())),
+            Ok(TxResult::Error("timberwolf stopped before the channel was clear".into())),
             Err(TryRecvError::Closed),
         ]
     );
