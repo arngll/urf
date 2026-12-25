@@ -57,11 +57,19 @@ mod tests {
     const HOST: (&str, &str) = ("host", "station.example:8080");
 
     fn admitted(method: &Method, headers: &[(&'static str, &'static str)]) -> bool {
+        admitted_to("/chat/send", method, headers)
+    }
+
+    fn admitted_to(
+        uri: &'static str,
+        method: &Method,
+        headers: &[(&'static str, &'static str)],
+    ) -> bool {
         let headers = headers
             .iter()
             .map(|(name, value)| (HeaderName::from_static(name), HeaderValue::from_static(value)))
             .collect();
-        admits(method, &headers)
+        admits(method, &Uri::from_static(uri), &headers)
     }
 
     #[test]
@@ -130,6 +138,27 @@ mod tests {
         assert!(!admitted(&Method::POST, &[HOST, ("origin", "null")]));
         assert!(!admitted(&Method::POST, &[HOST, ("origin", "")]));
         assert!(!admitted(&Method::POST, &[("origin", "http://station.example:8080")]));
+    }
+
+    #[test]
+    fn over_http2_the_origin_is_compared_with_the_authority_that_the_request_names() {
+        let uri = "https://station.example:8443/chat/send";
+        let own = ("origin", "https://station.example:8443");
+        let other = ("origin", "https://elsewhere.example:8443");
+        for method in [Method::POST, Method::CONNECT] {
+            assert!(admitted_to(uri, &method, &[own]), "{method}");
+            assert!(!admitted_to(uri, &method, &[other]), "{method}");
+        }
+    }
+
+    #[test]
+    fn the_authority_that_the_request_names_counts_and_not_a_host_header_beside_it() {
+        let uri = "https://station.example:8443/chat/send";
+        let host = ("host", "elsewhere.example:8443");
+        let own = ("origin", "https://station.example:8443");
+        assert!(admitted_to(uri, &Method::POST, &[host, own]));
+        let other = ("origin", "https://elsewhere.example:8443");
+        assert!(!admitted_to(uri, &Method::POST, &[host, other]));
     }
 
     const WEBSOCKET: (&str, &str) = ("upgrade", "websocket");
