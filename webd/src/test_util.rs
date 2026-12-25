@@ -4,9 +4,14 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use axum::body::Body;
+use axum::http::{Method, StatusCode, header, request};
 use hyper::client::conn::http2::{self, SendRequest};
+use hyper::ext::Protocol;
+use hyper::upgrade::Upgraded;
 use hyper_util::rt::{TokioExecutor, TokioIo};
 use tokio::io::{AsyncRead, AsyncWrite};
+use tokio_tungstenite::WebSocketStream;
+use tokio_tungstenite::tungstenite::protocol::Role;
 
 use stationd_session::session::Server;
 use stationd_session::station_socket::Directory;
@@ -52,4 +57,20 @@ pub(crate) async fn browser_over_http2(
         http2::handshake(TokioExecutor::new(), TokioIo::new(stream)).await.unwrap();
     tokio::spawn(connection);
     browser
+}
+
+pub(crate) async fn websocket_over_http2(
+    browser: &mut SendRequest<Body>,
+    request: request::Builder,
+) -> WebSocketStream<TokioIo<Upgraded>> {
+    let request = request
+        .method(Method::CONNECT)
+        .extension(Protocol::from_static("websocket"))
+        .header(header::SEC_WEBSOCKET_VERSION, "13")
+        .body(Body::empty())
+        .unwrap();
+    let response = browser.send_request(request).await.unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let upgraded = TokioIo::new(hyper::upgrade::on(response).await.unwrap());
+    WebSocketStream::from_raw_socket(upgraded, Role::Client, None).await
 }

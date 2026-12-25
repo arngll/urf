@@ -9,6 +9,7 @@ use axum::body::Body;
 use axum::extract::ConnectInfo;
 use axum::extract::ws::WebSocketUpgrade;
 use axum::http::{Request, StatusCode, Version};
+use axum::response::Response;
 use axum::routing::{get, post};
 use futures_util::{SinkExt, StreamExt, stream};
 use http_body_util::BodyExt;
@@ -28,7 +29,7 @@ use super::{
     serve_http2,
 };
 use crate::HttpState;
-use crate::test_util::browser_over_http2;
+use crate::test_util::{browser_over_http2, websocket_over_http2};
 use internet_utils::tls::testing::{generate_self_signed, trust_anything};
 use urf::service::passing::{self, Passed, Passer};
 
@@ -262,16 +263,15 @@ fn router() -> Router {
             }),
         )
         .route("/long", get(async || "x".repeat(LONG)))
-        .route(
-            "/echo",
-            get(async |upgrade: WebSocketUpgrade| {
-                upgrade.on_upgrade(async |mut socket| {
-                    while let Some(Ok(message)) = socket.recv().await {
-                        socket.send(message).await.unwrap();
-                    }
-                })
-            }),
-        )
+        .route("/echo", get(echo).connect(echo))
+}
+
+async fn echo(upgrade: WebSocketUpgrade) -> Response {
+    upgrade.on_upgrade(async |mut socket| {
+        while let Some(Ok(message)) = socket.recv().await {
+            socket.send(message).await.unwrap();
+        }
+    })
 }
 
 fn browsing() -> DuplexStream {
@@ -495,6 +495,20 @@ async fn over_http2_an_upload_that_keeps_moving_may_take_longer_than_the_limit()
     let upload = Request::post("http://localhost/upload").body(Body::from_stream(pieces)).unwrap();
     let answered = answer(&mut browser, upload).await;
     assert_eq!(answered, (StatusCode::OK, "one two three".to_owned()));
+}
+
+#[tokio::test(start_paused = true)]
+async fn over_http2_a_websocket_may_be_silent_for_longer_than_the_limit() {
+    let began = Instant::now();
+    let (mut browser, served) = browsing_http2().await;
+    let request = Request::builder().uri("http://localhost/echo");
+    let mut socket = websocket_over_http2(&mut browser, request).await;
+    tokio::time::sleep(2 * HEAD_TIMEOUT).await;
+    socket.send(Message::Text("still here".into())).await.unwrap();
+    assert_eq!(socket.next().await.unwrap().unwrap(), Message::Text("still here".into()));
+    drop(socket);
+    let _ = served.await.unwrap();
+    assert_eq!(began.elapsed(), 3 * HEAD_TIMEOUT);
 }
 
 #[tokio::test(start_paused = true)]
