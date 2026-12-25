@@ -9,7 +9,7 @@ use super::{Refused, TOLD, Table};
 use crate::store::Stores;
 use urf::station;
 use urf::transport::{Address, Protocol};
-use userd_client::sessions::{Number, Opening, Placed, Session, Terminal};
+use userd_client::sessions::{Lines, Number, Opening, Placed, Session, Terminal};
 
 fn in_memory() -> Stores {
     Stores::open(Path::new(":memory:")).unwrap()
@@ -193,7 +193,7 @@ async fn what_a_session_is_doing_and_its_process_are_listed_with_it() {
     let seat = table.enter(Opening { pid: None, ..opening("KZ2X", 0) }).await.unwrap();
     let before = only(&table).await;
     assert_eq!((before.doing, before.pid), (None, None));
-    table.doing(seat.number(), "BBS".to_owned()).await.unwrap();
+    table.doing(seat.number(), "BBS".to_owned(), Lines::Shown).await.unwrap();
     table.started(seat.number(), 4242).await.unwrap();
     let after = only(&table).await;
     assert_eq!((after.doing.as_deref(), after.pid), (Some("BBS"), Some(4242)));
@@ -235,6 +235,18 @@ async fn a_session_is_told_something_or_the_reason_it_is_not_is_given() {
     assert_eq!(tell(1, "hello").await, Err(Refused::Behind));
     drop(told);
     assert_eq!(tell(1, "hello").await, Err(Refused::NoSession(number(1))));
+}
+
+#[tokio::test]
+async fn a_session_that_forwards_mail_or_transfers_a_file_is_not_told_until_it_has_done() {
+    let table = table_over(&in_memory());
+    let mut told = table.enter(opening("KZ2X", 100)).await.unwrap();
+    table.doing(number(1), "FBB".to_owned(), Lines::Refused).await.unwrap();
+    assert_eq!(table.tell(number(1), "hello".to_owned()).await, Err(Refused::Transferring));
+    assert_eq!(table.tell_all("down in 1m\n".to_owned()).await, Ok(0));
+    table.doing(number(1), "BBS".to_owned(), Lines::Shown).await.unwrap();
+    assert_eq!(table.tell(number(1), "\n*** hello\n".to_owned()).await, Ok(()));
+    assert_eq!(told.told().await.as_deref(), Some("\n*** hello\n"));
 }
 
 fn served_by_its_program(caller: &str) -> Opening {
@@ -317,7 +329,7 @@ async fn a_draining_table_takes_no_session_keeps_those_it_has_and_says_when_the_
     let mut draining = table.drain().await.unwrap();
     assert_eq!(draining.sessions, 2);
     assert_eq!(table.enter(opening("W1AW", 300)).await.err(), Some(Refused::ShuttingDown));
-    table.doing(first.number(), "mail".to_owned()).await.unwrap();
+    table.doing(first.number(), "mail".to_owned(), Lines::Shown).await.unwrap();
     drop(first);
     assert_eq!(listed(&table).await, [(2, "N7LEM".to_owned(), Some(200))]);
     assert_eq!(draining.drained.try_recv(), Err(TryRecvError::Empty));

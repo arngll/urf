@@ -9,7 +9,7 @@ use user_api::v1;
 use urf::station;
 use urf::station::testing::who;
 use urf::transport::{Address, Protocol};
-use userd_client::sessions::{Error, Number, Opening, Placed, Sessions, Terminal};
+use userd_client::sessions::{Error, Lines, Number, Opening, Placed, Sessions, Terminal};
 
 const WITHIN: Duration = Duration::from_secs(20);
 
@@ -127,6 +127,25 @@ async fn a_session_that_has_gone_or_has_no_terminal_is_not_told_and_the_reason_i
 }
 
 #[tokio::test]
+async fn a_session_that_forwards_mail_is_not_told_and_is_told_again_when_it_has_done() {
+    let sessions = crate::test_util::sessions();
+    let mut opened = sessions.open(&opening("KZ2X")).await.unwrap();
+    let number = opened.seat.number();
+    opened.seat.doing("FBB", Lines::Refused).await.unwrap();
+    assert_eq!(
+        refusal(sessions.tell(number, "hello").await),
+        (
+            Code::FailedPrecondition,
+            "the session is forwarding mail or transferring a file".to_owned()
+        )
+    );
+    assert_eq!(sessions.tell_user(&who("KZ2X"), "new mail\n").await.unwrap(), 0);
+    opened.seat.doing("BBS", Lines::Shown).await.unwrap();
+    sessions.tell(number, "\n*** hello\n").await.unwrap();
+    assert_eq!(opened.told.next().await.unwrap().as_deref(), Some("\n*** hello\n"));
+}
+
+#[tokio::test]
 async fn a_session_whose_program_has_the_terminal_is_heard_by_that_program_alone() {
     let sessions = crate::test_util::sessions();
     let opening = Opening { terminal: Terminal::Program, ..opening("KZ2X") };
@@ -165,7 +184,7 @@ async fn a_session_is_listed_with_its_process_what_it_is_doing_and_its_call() {
         port: None,
     };
     opened.seat.started(4242).await.unwrap();
-    opened.seat.doing("call").await.unwrap();
+    opened.seat.doing("call", Lines::Shown).await.unwrap();
     let call = opened.seat.call_placed(&placed).await.unwrap();
     let listed = sessions.list().await.unwrap().remove(0);
     assert_eq!(
@@ -269,7 +288,7 @@ async fn a_draining_station_refuses_a_session_with_its_reason_and_reports_the_la
     assert_eq!(refused.to_string(), "the station is shutting down");
     assert_eq!(callers(&sessions).await, ["KZ2X"]);
     let drained = tokio::spawn(draining.drained());
-    opened.seat.doing("mail").await.unwrap();
+    opened.seat.doing("mail", Lines::Shown).await.unwrap();
     assert!(!drained.is_finished());
     drop(opened);
     let reported = tokio::time::timeout(WITHIN, drained).await.expect("the last is reported");

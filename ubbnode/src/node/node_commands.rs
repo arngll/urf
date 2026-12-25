@@ -326,6 +326,7 @@ mod tests {
     use urf::port;
     use urf::stationd::heard::List;
     use urf::stationd::testing::heard::{entry, list_of};
+    use userd_client::sessions::Lines;
 
     fn handles_with(config: urf_config::Config) -> NodeHandles {
         let (ts, cancel) = crate::test_util::spawn_station_with_config(config);
@@ -523,7 +524,7 @@ mod tests {
         let parser =
             DefinitionsParser::<NodeCommands>::new(Binding::compiled_in(DEFINITIONS), handles);
         let mut stack = CommandStack::new(vec![Box::new(parser)]);
-        kz2x.seat.doing("BBS").await.unwrap();
+        kz2x.seat.doing("BBS", Lines::Shown).await.unwrap();
         let mut state = test_state();
 
         assert_eq!(

@@ -581,6 +581,19 @@ mod tests {
     }
 
     #[test]
+    fn a_session_is_told_nothing_while_it_forwards_mail_or_transfers_a_file() {
+        let relay = Next::FbbRelay { ours: SidFlags::default(), theirs: SidFlags::default() };
+        assert_eq!(relay.lines(), Lines::Refused);
+        assert_eq!(Next::Abtp.lines(), Lines::Refused);
+        assert_eq!(Next::Didadit(Box::new(didadit::Transfer::Upload)).lines(), Lines::Refused);
+        assert_eq!(Next::Node.lines(), Lines::Shown);
+        assert_eq!(Next::Bbs.lines(), Lines::Shown);
+        assert_eq!(Next::Chat.lines(), Lines::Shown);
+        assert_eq!(Next::Convers.lines(), Lines::Shown);
+        assert_eq!(Next::Call(Called::Netrom { dst: id("N7LEM") }).lines(), Lines::Shown);
+    }
+
+    #[test]
     fn next_kind_ephemeral() {
         assert_eq!(Next::Call(Called::Netrom { dst: id("N7LEM") }).kind(), None);
         assert_eq!(

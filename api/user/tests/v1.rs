@@ -59,8 +59,8 @@ fn every_other_request_names_the_session_by_number() {
     assert_eq!(v1::HangUpRequest { number: 5 }.encode_to_vec(), [0x08, 5]);
     assert_eq!(v1::StartedRequest { number: 5, pid: 9 }.encode_to_vec(), [0x08, 5, 0x10, 9]);
     assert_eq!(
-        v1::DoingRequest { number: 5, doing: "BBS".into() }.encode_to_vec(),
-        [0x08, 5, 0x12, 3, b'B', b'B', b'S']
+        v1::DoingRequest { number: 5, doing: "FBB".into(), refuses_lines: true }.encode_to_vec(),
+        [0x08, 5, 0x12, 3, b'F', b'B', b'B', 0x18, 1]
     );
     assert_eq!(
         v1::TellRequest { number: 5, text: "hi".into() }.encode_to_vec(),

@@ -199,10 +199,10 @@ async fn a_userd_that_answers_late_ends_with_the_newest_of_what_a_session_did_me
     let seat = Sessions::over(urf::dial::over(far)).seat(opened.seat.number());
     let state =
         State::new(id("VK2DOT"), Proven::Nothing, id("N7LEM"), sessions.clone()).seated(Some(seat));
-    state.doing("node");
+    state.doing("node", Lines::Shown);
     late.readable().await.unwrap();
-    state.doing("BBS");
-    state.doing("chat");
+    state.doing("BBS", Lines::Shown);
+    state.doing("chat", Lines::Shown);
     connections.send(Ok(late)).await.unwrap();
     until_doing(&sessions, "chat").await;
 }
