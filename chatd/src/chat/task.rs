@@ -427,8 +427,8 @@ impl LinkTask {
         ended
     }
 
-    /// Carry data in both directions until the circuit closes or the task
-    /// is cancelled.
+    /// Carry data in both directions until the circuit closes or the chat
+    /// task stops.
     async fn bridge(
         &mut self,
         circuit: &mut Circuit,
@@ -439,8 +439,6 @@ impl LinkTask {
         loop {
             tokio::select! {
                 biased;
-
-                () = self.cancel.cancelled() => return Ended::Stopped,
 
                 Some(newer) = self.answered.recv() => {
                     if self.may_replace().await {

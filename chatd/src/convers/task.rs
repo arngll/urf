@@ -189,7 +189,12 @@ impl Convers {
         let (to_host, outbound) = backlog::backlog(LINK);
         self.reach.insert(id, Reach::Open(to_host));
         self.conference.answered(id);
-        tokio::spawn(carry(id, circuit, outbound, self.cmd_tx.clone(), None));
+        let cmd_tx = self.cmd_tx.clone();
+        tokio::spawn(async move {
+            carry(id, circuit, outbound, &cmd_tx).await;
+            let (ended, _) = oneshot::channel();
+            let _ = cmd_tx.send(Command::Unlinked { link: id, ended }).await;
+        });
         (Vec::new(), None)
     }
 
@@ -292,21 +297,12 @@ async fn carry(
     id: Id,
     mut circuit: Circuit,
     mut outbound: backlog::Reader<Bytes>,
-    cmd_tx: mpsc::Sender<Command>,
-    cancel: Option<&tokio_util::sync::CancellationToken>,
+    cmd_tx: &mpsc::Sender<Command>,
 ) {
     let mut held = Vec::new();
-    let stopped = async {
-        match cancel {
-            Some(cancel) => cancel.cancelled().await,
-            None => std::future::pending().await,
-        }
-    };
-    tokio::pin!(stopped);
     loop {
         tokio::select! {
             biased;
-            () = &mut stopped => break,
             outgoing = outbound.recv() => match outgoing {
                 Some(Ok(line)) => {
                     if circuit.send(line).await.is_err() {
@@ -329,11 +325,6 @@ async fn carry(
             },
         }
     }
-    circuit.disconnect();
-    if cancel.is_none() {
-        let (ended, _) = oneshot::channel();
-        let _ = cmd_tx.send(Command::Unlinked { link: id, ended }).await;
-    }
 }
 
 /// Keep a link to another host up, opening it again when it is lost.
@@ -347,7 +338,7 @@ async fn run_link(
     cancel: tokio_util::sync::CancellationToken,
 ) {
     loop {
-        match open(link, &dst, &local, &cmd_tx, packet.as_deref(), &mut relink, &cancel).await {
+        match open(link, &dst, &local, &cmd_tx, packet.as_deref(), &mut relink).await {
             Ok(()) => log::info!("the conference link to {dst} ended"),
             Err(e) => log::warn!("the conference link to {dst} is not up: {e}"),
         }
@@ -377,7 +368,6 @@ async fn open(
     cmd_tx: &mpsc::Sender<Command>,
     packet: Option<&urf::packetd::Protocol>,
     relink: &mut Relink,
-    cancel: &tokio_util::sync::CancellationToken,
 ) -> Result<(), ProtocolError> {
     let packet = packet.ok_or(ProtocolError::NotConfigured)?;
     let endpoint = Endpoint { called: Called::Netrom { dst: *dst }, src: *local };
@@ -385,11 +375,9 @@ async fn open(
     log::info!("the conference is linked to {dst}");
     relink.linked();
     let (to_host, outbound) = backlog::backlog(LINK);
-    if cmd_tx.send(Command::Linked { link, to_host }).await.is_err() {
-        established.circuit.disconnect();
-        return Ok(());
+    if cmd_tx.send(Command::Linked { link, to_host }).await.is_ok() {
+        carry(link, established.circuit, outbound, cmd_tx).await;
     }
-    carry(link, established.circuit, outbound, cmd_tx.clone(), Some(cancel)).await;
     Ok(())
 }
 
