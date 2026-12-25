@@ -3,18 +3,18 @@
 use std::net::Ipv4Addr;
 
 use proptest::prelude::*;
-use urf::arp::{Error, Operation, Packet};
+use urf::arp::{self, Operation, Packet};
 
-use super::{encode_ethernet, parse_ethernet};
+use super::{Error, encode_ethernet, parse_ethernet};
 
 mod arngll_form {
     use std::net::Ipv4Addr;
 
     use proptest::prelude::*;
     use urf::arngll::Address;
-    use urf::arp::{Error, Operation, Packet};
+    use urf::arp::{self, Operation, Packet};
 
-    use super::super::{encode_arngll, parse_arngll};
+    use super::super::{Error, encode_arngll, parse_arngll};
 
     const N6DRC: [u8; 8] = [0x5C, 0xAC, 0x70, 0xF8, 0, 0, 0, 0];
     const NA1SS: [u8; 8] = [0x57, 0xC4, 0x79, 0xB8, 0, 0, 0, 0];
@@ -64,17 +64,30 @@ mod arngll_form {
     fn what_is_not_arp_over_arngll_is_refused() {
         let mut ax25 = arp(1, N6DRC, [0; 8]);
         ax25[..2].copy_from_slice(&[0, 3]);
-        assert_eq!(parse_arngll(&ax25), Err(Error::Hardware(3)));
+        assert_eq!(parse_arngll(&ax25), Err(Error::Arp(arp::Error::Hardware(3))));
         let mut over_ax25 = arp(1, N6DRC, [0; 8]);
         over_ax25[2..4].copy_from_slice(&[0x00, 0xCC]);
-        assert_eq!(parse_arngll(&over_ax25), Err(Error::Protocol(0x00CC)));
+        assert_eq!(parse_arngll(&over_ax25), Err(Error::Arp(arp::Error::Protocol(0x00CC))));
         let mut seven = arp(1, N6DRC, [0; 8]);
         seven[4] = 7;
-        assert_eq!(parse_arngll(&seven), Err(Error::Lengths { hardware: 7, protocol: 4 }));
+        assert_eq!(
+            parse_arngll(&seven),
+            Err(Error::Arp(arp::Error::Lengths { hardware: 7, protocol: 4 }))
+        );
         assert_eq!(parse_arngll(&arp(1, [0; 8], [0; 8])), Err(Error::NoStation));
         let broadcast = [0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF];
         assert_eq!(parse_arngll(&arp(1, broadcast, [0; 8])), Err(Error::NoStation));
-        assert_eq!(parse_arngll(&arp(1, N6DRC, [0; 8])[..27]), Err(Error::TooShort(27)));
+        assert_eq!(
+            parse_arngll(&arp(1, N6DRC, [0; 8])[..27]),
+            Err(Error::Arp(arp::Error::TooShort(27)))
+        );
+    }
+
+    #[test]
+    fn a_refusal_says_what_was_wrong() {
+        let said = |bytes: &[u8]| parse_arngll(bytes).unwrap_err().to_string();
+        assert_eq!(said(&arp(1, [0; 8], [0; 8])), "ARP sender is no station");
+        assert_eq!(said(&arp(1, N6DRC, [0; 8])[..27]), "ARP packet too short: 27 bytes");
     }
 
     fn any_address() -> impl Strategy<Value = Address> {
@@ -137,7 +150,7 @@ fn arp_in_ethernets_form_is_read_and_written() {
     assert_eq!(parse_ethernet(&padded), Ok(ethernet_request()));
     let mut ax25 = ETHERNET_REQUEST;
     ax25[1] = 3;
-    assert_eq!(parse_ethernet(&ax25), Err(Error::Hardware(3)));
+    assert_eq!(parse_ethernet(&ax25), Err(Error::Arp(arp::Error::Hardware(3))));
 }
 
 proptest! {
