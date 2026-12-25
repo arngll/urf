@@ -604,10 +604,7 @@ mod tests {
         assert_eq!(session.process_line("DELE 2"), reply("-ERR Message already deleted"));
         assert_eq!(session.process_line("DELE 9"), reply("-ERR No such message"));
         session.process_line("DELE 3");
-        assert_eq!(
-            session.process_line("QUIT"),
-            vec![Response::Reply("+OK Goodbye".into()), Response::Close]
-        );
+        assert_eq!(session.process_line("QUIT"), vec![Response::Update, Response::Close]);
         assert_eq!(session.deleted(), &[message::Id(200), message::Id(300)]);
     }
 
@@ -638,7 +635,7 @@ mod tests {
     }
 
     #[test]
-    fn noop_is_ok_and_quit_closes_before_a_login_too() {
+    fn noop_is_ok_and_quit_before_a_login_closes_with_nothing_to_delete() {
         let mut session = auth_session();
         assert_eq!(session.process_line("NOOP"), reply("+OK"));
         let mut session = connected();
@@ -828,7 +825,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_message_of_anothers_is_neither_sent_nor_deleted() {
+    async fn a_message_of_anothers_is_neither_sent_nor_deleted_and_quit_says_so() {
         let (station, id) = a_station_with_one_message_for_k1abc().await;
         let (near, mut far) = tokio::io::duplex(4096);
         let mut conn = Connection {
@@ -845,15 +842,19 @@ mod tests {
             vec![MailboxEntry { seq: 1, msg_id: id, size: 126 }],
         )));
 
-        conn.retrieve(id, None).await.unwrap();
-        conn.retrieve(id, Some(1)).await.unwrap();
-        assert_eq!(conn.session.process_line("DELE 1"), reply("+OK Message 1 deleted"));
-        conn.update().await;
+        far.write_all(b"RETR 1\r\nTOP 1 1\r\nDELE 1\r\nQUIT\r\n").await.unwrap();
+        conn.converse().await.unwrap();
 
         drop(conn);
         let mut heard = String::new();
         tokio::io::AsyncReadExt::read_to_string(&mut far, &mut heard).await.unwrap();
-        assert_eq!(heard, "-ERR Message not found\r\n-ERR Message not found\r\n");
+        assert_eq!(
+            heard,
+            "-ERR Message not found\r\n\
+             -ERR Message not found\r\n\
+             +OK Message 1 deleted\r\n\
+             -ERR Some deleted messages not removed\r\n"
+        );
         assert!(
             !station
                 .messagesd
@@ -864,6 +865,30 @@ mod tests {
                 .unwrap()
                 .killed
         );
+    }
+
+    #[tokio::test]
+    async fn a_quit_is_an_error_when_messagesd_does_not_make_the_deletions() {
+        let (station, _cancel) = testkit::messagesd::spawn_station();
+        let nowhere = urf::dial::Address::Unix("/nonexistent/messagesd.sock".into());
+        let away = messagesd_client::Client::at(&nowhere).messages;
+        let (near, mut far) = tokio::io::duplex(4096);
+        let mut conn = Connection {
+            lines: Lines::new(near),
+            session: auth_session(),
+            auth: &station.users.auth,
+            node_id: &station.my_id,
+            messages: &away,
+            requester: Requester::User(who("N7LEM")),
+            failed_logins: FailedLogins::default(),
+        };
+        far.write_all(b"DELE 2\r\nQUIT\r\n").await.unwrap();
+        conn.converse().await.unwrap();
+
+        drop(conn);
+        let mut heard = String::new();
+        tokio::io::AsyncReadExt::read_to_string(&mut far, &mut heard).await.unwrap();
+        assert_eq!(heard, "+OK Message 2 deleted\r\n-ERR Some deleted messages not removed\r\n");
     }
 
     #[tokio::test]

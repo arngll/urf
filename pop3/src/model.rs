@@ -114,6 +114,9 @@ impl Model {
 
     fn step(&mut self, op: &Op, proves: bool) -> Vec<Response> {
         match (&self.stage, op) {
+            (Stage::Transaction, Op::Fixed(Fixed::Quit)) => {
+                vec![Response::Update, Response::Close]
+            }
             (_, Op::Fixed(Fixed::Quit)) => {
                 if matches!(self.stage, Stage::UserGiven(_)) {
                     self.stage = Stage::Authorization;
