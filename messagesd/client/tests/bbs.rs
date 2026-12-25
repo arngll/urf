@@ -147,6 +147,26 @@ async fn a_message_is_seen_by_whoever_sent_it_and_new_to_whom_it_is_for() {
 }
 
 #[tokio::test]
+async fn a_message_one_sends_to_oneself_is_new() {
+    let (bbs, _store) = test_bbs("N7LEM");
+
+    let sent = bbs
+        .store(Outgoing::text(
+            message::Type::Personal,
+            urf::types::message::testing::station("N7LEM", ""),
+            "note",
+            "body",
+        ))
+        .unwrap();
+
+    assert!(
+        matches!(sent, SendResult::Saved(ref h) if h.name().to_string() == "N7LEM/1"),
+        "{sent:?}"
+    );
+    assert_eq!(numbers(&bbs.select(&message::Selection::New).unwrap()), [1]);
+}
+
+#[tokio::test]
 async fn a_message_whose_body_is_not_shown_is_not_seen() {
     let (mut bbs, store) = test_bbs("N7LEM");
     let answered = seed_message(&store, message::Type::Bulletin, "W1AW", "WX", "", "Weather", "wx");
