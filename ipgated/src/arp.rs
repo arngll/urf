@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: ISC
 
 use urf::arngll::{Address, HamAddr};
-use urf::arp::{Error, PROTOCOL, Packet, address, header};
+use urf::arp::{self, Operation, PROTOCOL, Packet, address, header};
 use urf::codec::{self, Input};
 use winnow::binary;
 use winnow::prelude::*;
@@ -12,27 +12,35 @@ const HAM: u8 = 8;
 const ETHERNET: u16 = 1;
 const MAC: u8 = 6;
 
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub(crate) enum Error {
+    #[error(transparent)]
+    Arp(#[from] arp::Error),
+    #[error("ARP sender is no station")]
+    NoStation,
+}
+
 pub(crate) fn parse_arngll(bytes: &[u8]) -> Result<Packet<Address>, Error> {
     let input = &mut Input::new(bytes);
     header(input, ARNGLL, IPV4, HAM)?;
-    let operation = binary::be_u16.parse_next(input)?;
+    let operation = operation(input)?;
     let sender_hardware = ham(input)?.ok_or(Error::NoStation)?;
     let sender = address(input)?;
     let target_hardware = ham(input)?;
     let target = address(input)?;
-    Ok(Packet { operation: operation.into(), sender_hardware, sender, target_hardware, target })
+    Ok(Packet { operation, sender_hardware, sender, target_hardware, target })
 }
 
 pub(crate) fn parse_ethernet(bytes: &[u8]) -> Result<Packet<[u8; 6]>, Error> {
     let input = &mut Input::new(bytes);
     header(input, ETHERNET, IPV4, MAC)?;
-    let operation = binary::be_u16.parse_next(input)?;
-    let sender_hardware: [u8; MAC as usize] = codec::array(input)?;
+    let operation = operation(input)?;
+    let sender_hardware = mac(input)?;
     let sender = address(input)?;
-    let target_hardware: [u8; MAC as usize] = codec::array(input)?;
+    let target_hardware = mac(input)?;
     let target = address(input)?;
     let target_hardware = (target_hardware != [0; MAC as usize]).then_some(target_hardware);
-    Ok(Packet { operation: operation.into(), sender_hardware, sender, target_hardware, target })
+    Ok(Packet { operation, sender_hardware, sender, target_hardware, target })
 }
 
 pub(crate) fn encode_ethernet(packet: &Packet<[u8; 6]>) -> Vec<u8> {
@@ -49,7 +57,15 @@ pub(crate) fn encode_ethernet(packet: &Packet<[u8; 6]>) -> Vec<u8> {
     .concat()
 }
 
-fn ham(input: &mut Input<'_>) -> Result<Option<Address>, Error> {
+fn operation(input: &mut Input<'_>) -> Result<Operation, arp::Error> {
+    binary::be_u16.map(Operation::from).parse_next(input)
+}
+
+fn mac(input: &mut Input<'_>) -> Result<[u8; MAC as usize], arp::Error> {
+    codec::array(input)
+}
+
+fn ham(input: &mut Input<'_>) -> Result<Option<Address>, arp::Error> {
     let bytes: [u8; HAM as usize] = codec::array(input)?;
     Ok(HamAddr::parse(&bytes).ok().and_then(Address::of))
 }

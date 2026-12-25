@@ -73,8 +73,6 @@ pub enum Error {
     Lengths { hardware: u8, protocol: u8 },
     #[error("ARP hardware address: {0}")]
     Address(#[source] DecodeError),
-    #[error("ARP sender is no station")]
-    NoStation,
 }
 
 impl<'a> ParserError<Input<'a>> for Error {
