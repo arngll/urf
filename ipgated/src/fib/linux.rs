@@ -10,7 +10,7 @@ use rtnetlink::packet_route::address::{AddressAttribute, AddressMessage};
 use rtnetlink::packet_route::link::{AfSpecInet6, AfSpecUnspec, In6AddrGenMode, LinkAttribute};
 use rtnetlink::packet_route::route::{RouteAddress, RouteAttribute, RouteMessage};
 use rtnetlink::{LinkUnspec, MulticastGroup, RouteMessageBuilder};
-use urf::types::interface::Name;
+use urf::interface::Name;
 
 use super::{Address, Change, Family, Kernel};
 use crate::fib;

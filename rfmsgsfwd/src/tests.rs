@@ -16,7 +16,7 @@ fn id(text: &str) -> station::Id {
 fn mail() -> MailConfig {
     let mut w1aw = ForwardRemoteConfig::new(id("W1AW-3"));
     w1aw.via = ForwardVia::Ax25 {
-        port: urf::types::port::Name::parse("vhf0").unwrap(),
+        port: urf::port::Name::parse("vhf0").unwrap(),
         via: vec![id("N0ARY-1")],
     };
     w1aw.connect_script = vec!["C VK2DOT-1".to_owned(), "C W1AW-3".to_owned()];

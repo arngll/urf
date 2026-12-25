@@ -102,8 +102,8 @@ async fn apply_paclen_sets_field() {
     assert_eq!(text, "Paclen: 236\n");
 }
 
-fn port(n: u16) -> urf::types::port::Num {
-    urf::types::port::Num::new(n).unwrap()
+fn port(n: u16) -> urf::port::Num {
+    urf::port::Num::new(n).unwrap()
 }
 
 #[tokio::test]
@@ -351,7 +351,7 @@ fn make_bbs_session(io: &mut MockIo) -> Session {
     let maker = mode::Maker::with_mail(
         ts.handles(),
         mode::MailHandles {
-            clock: urf::types::time::Clock::fixed(jiff::Timestamp::constant(1_700_000_000, 0)),
+            clock: urf::time::Clock::fixed(jiff::Timestamp::constant(1_700_000_000, 0)),
             messages: ts.messagesd.messages.clone(),
             profiles: ts.users.profiles.clone(),
             forward: services.forward.clone().expect("just built one"),

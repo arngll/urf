@@ -199,7 +199,7 @@ mod tests {
         let (ts, _cancel) = crate::test_util::spawn_station();
         let mode = DidaditMode::new(
             MailHandles {
-                clock: urf::types::time::Clock::fixed(jiff::Timestamp::constant(
+                clock: urf::time::Clock::fixed(jiff::Timestamp::constant(
                     1_700_000_000,
                     123_000_000,
                 )),
@@ -261,7 +261,7 @@ mod tests {
         );
         messages.create_message(new, "hello over didadit").unwrap();
         let mail = MailHandles {
-            clock: urf::types::time::Clock::fixed(NOW),
+            clock: urf::time::Clock::fixed(NOW),
             messages: messages.clone(),
             profiles: ts.users.profiles.clone(),
             forward: messagesd::test_util::forward_for(&messages),

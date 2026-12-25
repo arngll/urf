@@ -8,11 +8,10 @@ use crate::session;
 use crate::station;
 use crate::transport::{Address, Endpoint, Protocol};
 use crate::types::circuit::{Close, Loss, Reason, Received, Reset, ResetReason};
-use crate::types::port;
 use crate::wire::calls::{Ax25, Cause, Netrom, Rose};
 use crate::wire::link::Link;
 use crate::wire::{Local, Malformed, Settings};
-use crate::{ax25, netrom, rose};
+use crate::{ax25, netrom, port, rose};
 
 pub(super) trait Carries: Calls {
     fn calling(caller: &Self::Caller) -> session::Info;

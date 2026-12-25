@@ -8,7 +8,7 @@ use rustix::net::{AddressFamily, SocketType, netdevice};
 use urf::rose;
 use urf::station;
 use urf::station::wire::Identity;
-use urf::types::{interface, port};
+use urf::{interface, port};
 
 use crate::config::{self, Address, Addressing};
 use crate::linux::{self, Ifreq, Ioctl, State};

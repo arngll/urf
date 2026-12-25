@@ -78,7 +78,7 @@ pub(crate) fn page_mheard(call: &station::Id, all: &[mheard::Entry], now: Timest
                 tr { td colspan="8" { "(none)" } }
             } @else {
                 @for entry in all {
-                    @let age = urf::types::duration::elapsed(now.duration_since(entry.last_heard));
+                    @let age = urf::duration::elapsed(now.duration_since(entry.last_heard));
                     @let via = if entry.digis.is_empty() {
                         "direct".into()
                     } else {
@@ -108,7 +108,7 @@ pub(crate) fn page_stats(
     session_count: usize,
     packetd: Result<&Status, &ProtocolError>,
 ) -> Html {
-    let uptime = urf::types::duration::friendly(uptime);
+    let uptime = urf::duration::friendly(uptime);
 
     let body = html! {
         h2 { "Statistics" }
@@ -134,7 +134,7 @@ pub(crate) fn page_streams(call: &station::Id, sessions: &[Session], now: Timest
                 tr { td colspan="4" { "(none)" } }
             } @else {
                 @for session in sessions {
-                    @let uptime = urf::types::duration::elapsed(now.duration_since(session.since));
+                    @let uptime = urf::duration::elapsed(now.duration_since(session.since));
                     tr {
                         td { (session.caller) }
                         td { (session.service) }
@@ -304,7 +304,7 @@ pub(crate) fn page_chat_topics(node_id: &station::Id, topics: Option<&[(Topic, u
 
 fn said(down: &Down) -> Option<String> {
     let Event::Said { from, text, .. } = &down.event else { return None };
-    Some(format!("{} {}: {text}", urf::types::time::utc(down.at, "%H:%M"), from.callsign))
+    Some(format!("{} {}: {text}", urf::time::utc(down.at, "%H:%M"), from.callsign))
 }
 
 pub(crate) fn page_chat_messages(
@@ -392,7 +392,7 @@ mod tests {
             status: String::new(),
             last_heard: 1_700_000_000,
             packet_count: 15,
-            last_port: Some(urf::types::port::Name::parse("udp0").unwrap()),
+            last_port: Some(urf::port::Name::parse("udp0").unwrap()),
             position_history: std::collections::VecDeque::default(),
         }
     }
@@ -400,7 +400,7 @@ mod tests {
     fn heard(id: &str, port: &str, digis: Vec<Id>) -> urf::types::mheard::Heard {
         urf::types::mheard::Heard {
             id: Id::parse(id).unwrap(),
-            port: Some(urf::types::port::Name::parse(port).unwrap()),
+            port: Some(urf::port::Name::parse(port).unwrap()),
             mode: urf::types::mheard::Mode::Packet,
             timestamp: Timestamp::constant(1_700_000_000, 0),
             digis,
@@ -671,7 +671,7 @@ mod tests {
             frame_type: "I".into(),
             body: String::new(),
             full_text: "W1AW>N7LEM [P/F]".into(),
-            port: urf::types::port::Name::parse("vhf0").unwrap(),
+            port: urf::port::Name::parse("vhf0").unwrap(),
             direction: Direction::Received,
         };
         let body = page_monitor(&id("N7LEM"), &[frame]).into_string();

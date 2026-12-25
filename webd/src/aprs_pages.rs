@@ -19,7 +19,7 @@ use urf::types::geo::Position;
 /// How long ago `then` was, as the pages say it.
 pub(crate) fn elapsed(now: u64, then: u64) -> String {
     let since = std::time::Duration::from_secs(now.saturating_sub(then));
-    format!("{} ago", urf::types::duration::friendly(since))
+    format!("{} ago", urf::duration::friendly(since))
 }
 
 /// The time of day of a Unix timestamp, as the track page says it.
@@ -27,7 +27,7 @@ pub(crate) fn time_of_day(unix: u64) -> String {
     i64::try_from(unix)
         .ok()
         .and_then(|secs| jiff::Timestamp::from_second(secs).ok())
-        .map_or_else(|| "--:-- UTC".to_owned(), |at| urf::types::time::utc(at, "%H:%M UTC"))
+        .map_or_else(|| "--:-- UTC".to_owned(), |at| urf::time::utc(at, "%H:%M UTC"))
 }
 
 /// Generate the APRS station detail page.
@@ -191,7 +191,7 @@ mod tests {
             status: String::new(),
             last_heard: 1_000,
             packet_count: 42,
-            last_port: Some(urf::types::port::Name::parse("vhf0").unwrap()),
+            last_port: Some(urf::port::Name::parse("vhf0").unwrap()),
             position_history: std::collections::VecDeque::default(),
         }
     }

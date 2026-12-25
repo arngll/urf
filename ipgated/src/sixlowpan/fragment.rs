@@ -4,7 +4,7 @@ use std::time::{Duration, Instant};
 
 use urf::arngll::Address;
 use urf::arngll::wire::Destination;
-use urf::codec::ipv6;
+use urf::ip::ipv6;
 
 use super::{Unpacked, compress, compress_header, decompress, unpack};
 

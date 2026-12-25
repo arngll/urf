@@ -2,11 +2,10 @@
 
 use urf_protocol::ax25::Pid;
 
-use super::{arp, ip};
 use crate::netrom::codec::frame::Frame;
 use crate::netrom::codec::nodes::Nodes;
 use crate::rose::codec::packet::Packet;
-use crate::types;
+use crate::{arp, ip};
 
 const NODES: u8 = 0xFF;
 
@@ -15,8 +14,8 @@ pub enum Layer3 {
     Netrom(Frame),
     Nodes(Nodes),
     Rose(Packet),
-    Ip(types::ip::Header),
-    Arp(types::arp::Packet),
+    Ip(ip::Header),
+    Arp(arp::Packet),
 }
 
 impl Layer3 {

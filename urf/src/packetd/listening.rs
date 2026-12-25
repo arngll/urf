@@ -23,10 +23,9 @@ use crate::rose::Address;
 use crate::session::{Destinations, Established, Info, Ringing, Router};
 use crate::station;
 use crate::transport::{self, CircuitId};
-use crate::types::port;
 use crate::wire::Settings;
 use crate::wire::calls::{Ax25, Bind, Netrom, Protocol, Rose};
-use crate::{ax25, netrom, rose};
+use crate::{ax25, netrom, port, rose};
 
 type Offered = BTreeMap<port::Num, transport::Port>;
 

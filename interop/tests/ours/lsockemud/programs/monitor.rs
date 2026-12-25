@@ -6,9 +6,9 @@ use std::process::Command;
 use bytes::Bytes;
 use packet_api::v1;
 use rax25_testkit::program::{FORTIFIED, Linking, Program};
+use urf::port;
 use urf::station::testing::id;
 use urf::types::ax25::Frame;
-use urf::types::port;
 use urf::wire::monitor::{Event, Frame as Monitored, How, Observed, Seen};
 use urf_protocol::ax25::{ControlField, Pid, Poll, PollFinal, UnnumberedKind};
 

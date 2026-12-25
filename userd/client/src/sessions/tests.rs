@@ -6,9 +6,9 @@ use proptest::sample::select;
 use user_api::v1;
 
 use super::{Error, Number, Opening, Placed, Session, Terminal};
+use urf::port;
 use urf::station;
 use urf::transport::{Address, Protocol};
-use urf::types::port;
 
 const NOW: Timestamp = Timestamp::constant(1_760_000_000, 0);
 

@@ -30,7 +30,7 @@ use crate::definitions::bind::Signature;
 use crate::session::State;
 use urf::netrom::routing;
 use urf::packetd::ProtocolError;
-use urf::types::port;
+use urf::port;
 
 /// The definitions of the station's commands.
 pub(crate) const DEFINITIONS: &str = include_str!("definitions/station.kdl");
@@ -42,7 +42,7 @@ parsed_once! {
 
 /// What the station's commands run against.
 pub(crate) struct StationHandles {
-    pub clock: urf::types::time::Clock,
+    pub clock: urf::time::Clock,
     pub timezone: jiff::tz::TimeZone,
     pub packet: Arc<urf::packetd::Protocol>,
     pub mheard: urf::store::mheard::Handle,
@@ -269,13 +269,13 @@ mod tests {
             neighbors: vec![
                 routing::Neighbor {
                     station: id("VK2ABC"),
-                    port: urf::types::port::Name::parse("vhf1").unwrap(),
+                    port: urf::port::Name::parse("vhf1").unwrap(),
                     quality: quality(100),
                     locked: false,
                 },
                 routing::Neighbor {
                     station: id("VK2DOT-2"),
-                    port: urf::types::port::Name::parse("vhf0").unwrap(),
+                    port: urf::port::Name::parse("vhf0").unwrap(),
                     quality: quality(192),
                     locked: true,
                 },
@@ -308,7 +308,7 @@ mod tests {
                     remote: Address::Station(id("VK2DOT-2")),
                     local: Address::Station(id("N7LEM")),
                     user: None,
-                    port: Some(urf::types::port::Name::parse("vhf0").unwrap()),
+                    port: Some(urf::port::Name::parse("vhf0").unwrap()),
                     opened,
                     inbound: true,
                 },
@@ -318,7 +318,7 @@ mod tests {
 
     fn stack(packet: Arc<urf::packetd::Protocol>) -> CommandStack {
         let handles = StationHandles {
-            clock: urf::types::time::Clock::fixed(jiff::Timestamp::constant(1_800_000_312, 0)),
+            clock: urf::time::Clock::fixed(jiff::Timestamp::constant(1_800_000_312, 0)),
             timezone: jiff::tz::TimeZone::get("US/Eastern").unwrap(),
             packet,
             mheard: crate::test_util::spawn_station().0.mheard.clone(),
@@ -383,7 +383,7 @@ mod tests {
                 port::Num::new(num).unwrap(),
                 urf::transport::Port {
                     num: port::Num::new(num).unwrap(),
-                    name: urf::types::port::Name::parse(name).unwrap(),
+                    name: urf::port::Name::parse(name).unwrap(),
                 },
             )
         };
@@ -452,7 +452,7 @@ mod tests {
                 .unwrap();
         }
         let mut context = StationHandles {
-            clock: urf::types::time::Clock::fixed(jiff::Timestamp::constant(1_700_000_312, 0)),
+            clock: urf::time::Clock::fixed(jiff::Timestamp::constant(1_700_000_312, 0)),
             timezone: jiff::tz::TimeZone::UTC,
             packet: Arc::new(urf::packetd::testing::Double::offering().protocol()),
             mheard,
@@ -474,7 +474,7 @@ mod tests {
         mheard
             .update(&urf::types::mheard::Heard {
                 id: id("N7LEM"),
-                port: Some(urf::types::port::Name::parse("vhf0").unwrap()),
+                port: Some(urf::port::Name::parse("vhf0").unwrap()),
                 mode: urf::types::mheard::Mode::Packet,
                 timestamp: jiff::Timestamp::constant(1_700_000_000, 0),
                 digis: vec![],
@@ -483,7 +483,7 @@ mod tests {
             })
             .unwrap();
         let mut context = StationHandles {
-            clock: urf::types::time::Clock::fixed(jiff::Timestamp::constant(1_700_000_312, 0)),
+            clock: urf::time::Clock::fixed(jiff::Timestamp::constant(1_700_000_312, 0)),
             timezone: jiff::tz::TimeZone::get("US/Eastern").unwrap(),
             packet: Arc::new(urf::packetd::Protocol::none()),
             mheard,

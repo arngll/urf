@@ -6,7 +6,7 @@ use std::io;
 use std::os::fd::AsFd;
 
 use bytes::Bytes;
-use urf::types::interface::Name;
+use urf::interface::Name;
 
 const LARGEST: usize = 65_535;
 

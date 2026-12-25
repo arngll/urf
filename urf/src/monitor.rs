@@ -10,8 +10,8 @@ use urf_protocol::ax25::{ControlField, UnnumberedKind};
 
 use crate::arngll;
 use crate::codec::layer3::Layer3;
+use crate::port;
 use crate::types::ax25::Frame;
-use crate::types::port;
 use crate::wire::monitor::{self, Direction, Event, Observed, Seen};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -38,7 +38,7 @@ impl DecodedFrame {
             }
             monitor::Frame::Undecodable(_) => return None,
         };
-        let clock = crate::types::time::utc(seen.at, "%H:%M:%S");
+        let clock = crate::time::utc(seen.at, "%H:%M:%S");
         let direction = seen.how.direction();
         let way = match direction {
             Direction::Transmitted => "tx",

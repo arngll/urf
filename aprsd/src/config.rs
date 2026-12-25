@@ -91,7 +91,7 @@ mod tests {
         let aprs = daemon.aprs;
         assert_eq!(
             (aprs.id.as_str(), aprs.ports),
-            ("KZ2X-5", vec![urf::types::port::Name::parse("vhf1").unwrap()])
+            ("KZ2X-5", vec![urf::port::Name::parse("vhf1").unwrap()])
         );
         let beacon = aprs.beacon.unwrap();
         assert_eq!(
@@ -441,7 +441,7 @@ pub struct AprsConfig {
     pub dest: String,
     /// The ports to receive and transmit on.  If empty, every port
     /// packetd offers is used.
-    pub ports: Vec<urf::types::port::Name>,
+    pub ports: Vec<urf::port::Name>,
     pub rx_only: bool,
     pub max_stations: usize,
     /// The station's configured position.
@@ -672,10 +672,10 @@ fn weather(block: &kdl::KdlDocument) -> Result<Option<AprsWeather>, Error> {
     Ok(Some(AprsWeather { address, interval }))
 }
 
-fn port_names(block: &kdl::KdlDocument) -> Result<Vec<urf::types::port::Name>, Error> {
+fn port_names(block: &kdl::KdlDocument) -> Result<Vec<urf::port::Name>, Error> {
     let names = kdl_strings(block, "ports")?;
     let parsed = names.iter().map(|name| {
-        urf::types::port::Name::parse(name).map_err(|e| invalid("ports", name, e.to_string()))
+        urf::port::Name::parse(name).map_err(|e| invalid("ports", name, e.to_string()))
     });
     Ok(parsed.collect::<Result<_, _>>()?)
 }

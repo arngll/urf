@@ -437,7 +437,7 @@ async fn housekeeping_sends_the_white_pages_to_each_configured_address() {
         ],
         "the report to the sysop, then one bulletin per address"
     );
-    let date = urf::types::time::utc(NOW, "%y%m%d");
+    let date = urf::time::utc(NOW, "%y%m%d");
     assert_eq!(
         messages.read_body(headers[1].id).unwrap(),
         format!("On {date} VK2DOT/U @ W1AW zip 98101 Dan Seattle\r\n")

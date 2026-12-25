@@ -23,10 +23,10 @@ use urf::config::ConversConfig;
 use urf::packetd::ProtocolError;
 use urf::retry::Backoff;
 use urf::station;
+use urf::time::Clock;
 use urf::transport::Endpoint;
 use urf::types::circuit::Received;
 use urf::types::convers::Name;
-use urf::types::time::Clock;
 
 /// Capacity for the conference command channel.
 const CMD_CHANNEL_CAPACITY: usize = 64;

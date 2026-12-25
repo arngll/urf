@@ -28,8 +28,7 @@ use crate::station;
 use crate::station::testing::id;
 use crate::station::wire::{Client, Configure, Neighbor, NeighborOptions};
 use crate::types::ax25::Frame;
-use crate::types::port;
-use crate::{arngll, ax25, netrom, rose};
+use crate::{arngll, ax25, netrom, port, rose};
 
 fn wire_id(callsign: &str, ssid: u32) -> v1::ax25::Address {
     v1::ax25::Address { callsign: callsign.to_owned(), ssid }

@@ -32,11 +32,11 @@ impl From<&Station> for pb::StationRecord {
     }
 }
 
-fn port(name: &str) -> Result<Option<crate::types::port::Name>, Fault> {
+fn port(name: &str) -> Result<Option<crate::port::Name>, Fault> {
     if name.is_empty() {
         return Ok(None);
     }
-    crate::types::port::Name::parse(name).map(Some).map_err(|_| Fault::Port)
+    crate::port::Name::parse(name).map(Some).map_err(|_| Fault::Port)
 }
 
 fn to_wire(p: &Position) -> pb::Position {
@@ -181,8 +181,8 @@ mod tests {
         }
     }
 
-    fn vhf0() -> crate::types::port::Name {
-        crate::types::port::Name::parse("vhf0").unwrap()
+    fn vhf0() -> crate::port::Name {
+        crate::port::Name::parse("vhf0").unwrap()
     }
 
     #[test]

@@ -11,12 +11,12 @@ use crate::netrom::codec::header::Family;
 use crate::netrom::routing::{self, Obsolescence, Quality, Word};
 use crate::netrom::{Addresses, Alias};
 use crate::station;
-use crate::types::{port, time};
 use crate::wire::link::Attempt;
 use crate::wire::{
     Bounded, Malformed, Settings, duration, each, length, moment, octet, optional, port_name,
     reasons, required, span, wires,
 };
+use crate::{port, time};
 
 const TIMER_LEAST: Duration = Duration::from_secs(1);
 pub const TIMER_MOST: Duration = Duration::from_secs(3600);

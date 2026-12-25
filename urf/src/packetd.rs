@@ -30,10 +30,9 @@ use crate::station;
 use crate::station::wire::Client;
 use crate::sync::RwLock;
 use crate::transport::{self, CircuitId, Endpoint};
-use crate::types::port;
 use crate::wire::calls as protocols;
 use crate::wire::monitor::{Event, Watch, Watched};
-use crate::{ax25, netrom};
+use crate::{ax25, netrom, port};
 
 const FIRST_RETRY: Duration = Duration::from_millis(100);
 const LONGEST_RETRY: Duration = Duration::from_secs(30);

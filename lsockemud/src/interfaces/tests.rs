@@ -3,8 +3,7 @@
 use rustix::io::Errno;
 use urf::station::testing::id;
 use urf::station::wire::Identity;
-use urf::types::port;
-use urf::{netrom, rose};
+use urf::{netrom, port, rose};
 
 use super::*;
 use crate::config::{Address, Addressing};

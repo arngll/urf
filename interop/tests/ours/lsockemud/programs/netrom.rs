@@ -8,8 +8,8 @@ use rax25_testkit::program::Linking;
 use urf::ax25::wire::NeighborLinked;
 use urf::netrom::wire::{Address, Caller, Ended, Established};
 use urf::packet::double::Recorder;
+use urf::port;
 use urf::station::testing::id;
-use urf::types::port;
 use urf::wire::calls::Cause;
 use urf::wire::link::{Link, Medium};
 

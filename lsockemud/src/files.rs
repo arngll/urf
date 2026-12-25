@@ -11,9 +11,9 @@ use tokio::sync::{mpsc, oneshot, watch};
 use urf::ax25::wire::NeighborLink;
 use urf::netrom::routing::Destination;
 use urf::packet;
+use urf::port;
 use urf::rose::wire::{Route, SwitchedCall};
 use urf::station::wire::NeighborStatus;
-use urf::types::port;
 
 use crate::associations;
 use crate::interfaces::Interfaces;

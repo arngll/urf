@@ -67,7 +67,7 @@ fn format_user_response(node_id: &station::Id, found: Option<(&user::Profile, bo
 
     let last_on = match profile.last_connected {
         None => "Never".to_owned(),
-        Some(at) => urf::types::time::utc(at, "%Y-%m-%d %H:%M UTC"),
+        Some(at) => urf::time::utc(at, "%Y-%m-%d %H:%M UTC"),
     };
 
     let status = if online { "Online" } else { "Offline" };

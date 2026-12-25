@@ -19,8 +19,8 @@ use tempfile::TempDir;
 use urf::ax25;
 use urf::ax25::wire::Path as Digipeaters;
 use urf::packet::double::{Double, Recorder, serve_at};
+use urf::port;
 use urf::station::testing::id;
-use urf::types::port;
 use urf::wire::calls::{self, Figures, SequenceNumbers};
 use urf::wire::link::{Link, Medium, Offers, Port};
 

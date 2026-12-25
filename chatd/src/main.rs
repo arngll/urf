@@ -11,7 +11,7 @@ use chatd::config::Config;
 use urf::packetd::Protocol;
 use urf::service::Service;
 use urf::stationd::lookup;
-use urf::types::time::Clock;
+use urf::time::Clock;
 
 const MONITOR: usize = 16;
 

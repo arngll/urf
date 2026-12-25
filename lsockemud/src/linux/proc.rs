@@ -9,11 +9,11 @@ use strum::{EnumIter, IntoEnumIterator, IntoStaticStr};
 use urf::ax25::wire::NeighborLink;
 use urf::netrom::Alias;
 use urf::netrom::routing::{Destination, Obsolescence, Word};
+use urf::port;
 use urf::rose::Address;
 use urf::rose::wire::{NeighborState, Role, Route, SwitchedCall, SwitchedSide};
 use urf::station;
 use urf::station::wire::{Neighbor, NeighborStatus};
-use urf::types::port;
 use urf::wire::calls::SequenceNumbers;
 
 use crate::associations::Table;

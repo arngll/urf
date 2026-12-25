@@ -8,9 +8,9 @@ use urf::circuit::{Circuit, pair};
 use urf::config::services::{Address, Ports};
 use urf::config::ttylink::{Operator, TtyLink};
 use urf::station;
+use urf::time::Clock;
 use urf::transport::Protocol;
 use urf::types::circuit::Received;
-use urf::types::time::Clock;
 
 use super::{Call, Port};
 use urf::circuit::tty::Terminal;

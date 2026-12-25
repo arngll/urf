@@ -169,7 +169,7 @@ impl Router {
         Program { path: self.settings.term.clone(), args, ..program }
     }
 
-    fn heard(&self, caller: station::Id, port: Option<urf::types::port::Name>) {
+    fn heard(&self, caller: station::Id, port: Option<urf::port::Name>) {
         let heard = mheard::Heard {
             id: caller,
             port,

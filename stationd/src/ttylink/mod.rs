@@ -7,8 +7,8 @@ use internet_utils::session::internet_terminal;
 use urf::circuit::Circuit;
 use urf::circuit::tty::{Attachment, Terminal, attach};
 use urf::station;
+use urf::time::Clock;
 use urf::transport::Protocol;
-use urf::types::time::Clock;
 use urf_term::{Tty, TtyWriter};
 
 mod slots;
@@ -115,7 +115,7 @@ impl Port {
     async fn talk(&self, call: Call, attached: Attachment, answered: Answered) {
         let Answered { slot, to_operator, left } = answered;
         say(&attached.writer, &self.texts.welcome).await;
-        let at = urf::types::time::utc(self.clock.now(), "%Y-%m-%d %H:%MZ");
+        let at = urf::time::utc(self.clock.now(), "%Y-%m-%d %H:%MZ");
         let notice =
             format!("\x07*** TTY-Link call from {} by {} at {at}", call.caller, call.protocol);
         say(&to_operator, &notice).await;

@@ -55,11 +55,9 @@ fn command(input: &mut &str) -> ModalResult<ScriptCommand> {
         "MSGTYPE" => rest
             .map(|flags: &str| ScriptCommand::MsgType(MsgTypeFilter::from_letters(flags)))
             .parse_next(input),
-        "INTERLOCK" => {
-            preceded(space1, dec_uint::<_, u16, _>.try_map(urf::types::port::Num::try_from))
-                .map(|port| ScriptCommand::Interlock { port })
-                .parse_next(input)
-        }
+        "INTERLOCK" => preceded(space1, dec_uint::<_, u16, _>.try_map(urf::port::Num::try_from))
+            .map(|port| ScriptCommand::Interlock { port })
+            .parse_next(input),
         "IDLETIME" => seconds(input).map(|idle| ScriptCommand::IdleTime { idle }),
         "SKIPCON" => eof.value(ScriptCommand::SkipCon).parse_next(input),
         "SKIPPROMPT" => eof.value(ScriptCommand::SkipPrompt).parse_next(input),
@@ -136,10 +134,7 @@ mod tests {
     #[test]
     fn parse_interlock() {
         let cmds = parse_script(&["INTERLOCK 2".into()]);
-        assert_eq!(
-            cmds,
-            vec![ScriptCommand::Interlock { port: urf::types::port::Num::new(2).unwrap() }]
-        );
+        assert_eq!(cmds, vec![ScriptCommand::Interlock { port: urf::port::Num::new(2).unwrap() }]);
         assert_eq!(
             parse_script(&["INTERLOCK 0".into()]),
             vec![ScriptCommand::Raw { text: "INTERLOCK 0".into() }],

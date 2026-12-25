@@ -21,7 +21,6 @@ use crate::station::wire::{
 };
 use crate::types::ax25::Hop;
 use crate::types::ax25::testing::any_frame;
-use crate::types::port;
 use crate::wire::calls::{
     Abort, Answer, Attach, AttachEvent, AttachRequest, Ax25, Bind, Bound, Call, Cause, Circuit,
     CircuitStatus, ConnectEvent, ConnectRequest, Connected, Control, Dialed, DialedStatus,
@@ -33,7 +32,7 @@ use crate::wire::link::{
 };
 use crate::wire::monitor::{self, ArngllFilter, Ax25Filter, How, Kind, Observed, Seen, Watch};
 use crate::wire::{Bounded, Local, OptionRefused, Setting, Settings, State, Via};
-use crate::{arngll, ax25, netrom, rose};
+use crate::{arngll, ax25, netrom, port, rose};
 
 fn one_of<T: IntoEnumIterator + Clone + std::fmt::Debug + 'static>() -> BoxedStrategy<T> {
     prop::sample::select(T::iter().collect::<Vec<_>>()).boxed()

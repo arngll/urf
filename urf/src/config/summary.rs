@@ -9,11 +9,11 @@ use crate::config::services::{
 };
 use crate::config::{ForwardRemoteConfig, ForwardVia, MailConfig, Security, TncConfig};
 use crate::packet::identity::{Netrom, NetromRoute, Port, PortNeighbor, Reserve};
+use crate::port;
 use crate::rose;
 use crate::rose::Prefix;
 use crate::station;
 use crate::station::wire::PortIdentity;
-use crate::types::port;
 
 pub fn summary(sc: &crate::config::Config) -> Vec<String> {
     let mut out = station_lines(sc);
@@ -200,7 +200,7 @@ fn shutdown(grace: std::time::Duration) -> Option<String> {
     Some(if grace.is_zero() {
         "shutdown: does not wait for the sessions".to_owned()
     } else {
-        let grace = crate::types::duration::friendly(grace);
+        let grace = crate::duration::friendly(grace);
         format!("shutdown: waits up to {grace} for the sessions")
     })
 }
@@ -294,7 +294,7 @@ fn program_lines(svc: &ServicesConfig) -> Vec<String> {
             "beacon {}: to {}{from} on {on} every {}",
             beacon.name,
             beacon.to,
-            crate::types::duration::friendly(beacon.every)
+            crate::duration::friendly(beacon.every)
         ));
     }
     out
@@ -359,7 +359,7 @@ fn partner(p: &ForwardRemoteConfig) -> String {
         ForwardVia::Ax25 { port, via } => ax25_route(port, via),
     };
     let timer = match p.fwd_interval {
-        Some(interval) => format!("every {}", crate::types::duration::friendly(interval)),
+        Some(interval) => format!("every {}", crate::duration::friendly(interval)),
         None => "on no timer".to_owned(),
     };
     format!("forward: {id} {timer} by {protocol} over {via}")

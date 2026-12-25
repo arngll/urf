@@ -9,8 +9,8 @@ use opentelemetry::KeyValue;
 use opentelemetry::metrics::Counter;
 use tokio::sync::{mpsc, oneshot};
 use tonic::transport::Channel;
+use urf::interface::Name;
 use urf::retry::Backoff;
-use urf::types::interface::Name;
 
 use crate::config;
 use crate::device::{Device, Mtu};
@@ -158,7 +158,7 @@ impl Version for Ipv4Addr {
     const FAMILY: fib::Family = fib::Family::Ipv4;
 
     fn destination(packet: &[u8]) -> Option<Self> {
-        urf::codec::ip::parse(packet).ok().map(|header| header.dst)
+        urf::ip::parse(packet).ok().map(|header| header.dst)
     }
 
     fn of(address: IpAddr) -> Option<Self> {
@@ -174,7 +174,7 @@ impl Version for Ipv6Addr {
     const FAMILY: fib::Family = fib::Family::Ipv6;
 
     fn destination(packet: &[u8]) -> Option<Self> {
-        urf::codec::ipv6::parse(packet).ok().map(|packet| packet.dst)
+        urf::ip::ipv6::parse(packet).ok().map(|packet| packet.dst)
     }
 
     fn of(address: IpAddr) -> Option<Self> {

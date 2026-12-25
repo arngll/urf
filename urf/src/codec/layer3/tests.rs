@@ -15,7 +15,7 @@ use crate::netrom::codec::nodes::{Nodes, NodesEntry};
 use crate::netrom::routing::Quality;
 use crate::rose::codec::packet::{Lci, Packet, PacketBody};
 use crate::station::testing::id;
-use crate::types::{arp, ip};
+use crate::{arp, ip};
 
 #[test]
 fn a_net_rom_frame_is_a_circuits_or_a_nodes_broadcast_by_its_first_byte() {

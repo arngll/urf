@@ -31,10 +31,10 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use crate::packet::identity;
+use crate::port;
 use crate::station;
 pub(crate) use crate::types::geo::Position;
 use crate::types::message;
-use crate::types::port;
 use kdl::KdlDocument;
 use thiserror::Error;
 

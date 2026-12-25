@@ -361,7 +361,7 @@ where
         auth,
         node_id,
         forward,
-        clock: urf::types::time::Clock::system(),
+        clock: urf::time::Clock::system(),
     };
 
     let actions = conn.session.on_connect();
@@ -399,7 +399,7 @@ struct Connection<'a, S> {
     auth: &'a auth::AuthService,
     node_id: &'a station::Id,
     forward: Option<&'a messagesd_client::forward::Handle>,
-    clock: urf::types::time::Clock,
+    clock: urf::time::Clock,
 }
 
 impl<S: AsyncRead + AsyncWrite + Unpin> Connection<'_, S> {
@@ -624,10 +624,7 @@ mod tests {
             auth: &ts.users.auth,
             node_id: &ts.my_id,
             forward: Some(&forward),
-            clock: urf::types::time::Clock::fixed(jiff::Timestamp::constant(
-                1_700_000_000,
-                500_000_000,
-            )),
+            clock: urf::time::Clock::fixed(jiff::Timestamp::constant(1_700_000_000, 500_000_000)),
         };
         let flow = conn
             .execute(&[Response::StoreMessage {
@@ -652,7 +649,7 @@ mod tests {
         recipient: &str,
         content: &[&str],
     ) {
-        conn.clock = urf::types::time::Clock::fixed(jiff::Timestamp::from_second(second).unwrap());
+        conn.clock = urf::time::Clock::fixed(jiff::Timestamp::from_second(second).unwrap());
         let envelope = ["MAIL FROM:<sysop@n7lem>", recipient, "DATA"];
         for line in envelope.iter().chain(content).chain(&["", "A message", "."]) {
             let actions = conn.session.process_line(line);
@@ -673,7 +670,7 @@ mod tests {
             auth: &ts.users.auth,
             node_id: &ts.my_id,
             forward: Some(&forward),
-            clock: urf::types::time::Clock::system(),
+            clock: urf::time::Clock::system(),
         };
         let content = ["Message-ID: <one@client.example>", "Subject: Again"];
         submit(&mut conn, 1_700_000_000, "RCPT TO:<vk2dot@n7lem>", &content).await;
@@ -717,7 +714,7 @@ mod tests {
             auth: &ts.users.auth,
             node_id: &ts.my_id,
             forward: Some(&forward),
-            clock: urf::types::time::Clock::system(),
+            clock: urf::time::Clock::system(),
         };
         let flow = conn
             .execute(&[Response::StoreMessage {
@@ -774,7 +771,7 @@ mod tests {
             auth: &ts.users.auth,
             node_id: &ts.my_id,
             forward: Some(&forward),
-            clock: urf::types::time::Clock::system(),
+            clock: urf::time::Clock::system(),
         };
         let content = ["Subject: Again"];
         submit(&mut conn, 1_700_000_000, "RCPT TO:<vk2dot@n7lem>", &content).await;

@@ -9,9 +9,9 @@ use packet_api::v1;
 use proptest::prelude::*;
 use urf::arngll::wire::{Destination, Protocols};
 use urf::arngll::{self, Address, Group, Protocol};
+use urf::arp::{Operation, Packet};
 use urf::packet::double::{Double, Recorder, serve_at};
-use urf::types::arp::{Operation, Packet};
-use urf::types::port;
+use urf::port;
 
 use super::*;
 use crate::config;
@@ -159,7 +159,7 @@ async fn an_arp_request_goes_to_all_stations() {
         target: Ipv4Addr::new(44, 0, 0, 2),
     };
     side.ask(Ipv4Addr::new(44, 0, 0, 2), Ipv4Addr::new(44, 0, 0, 1));
-    let arp = Bytes::from(urf::codec::arp::encode_arngll(&request));
+    let arp = Bytes::from(urf::arp::encode_arngll(&request));
     assert_eq!(sent(&recorder, 1).await, vec![packet(Destination::AllStations, None, false, arp)]);
 }
 
@@ -171,7 +171,7 @@ fn reply_to_na1ss() -> Bytes {
         target_hardware: Some(ham("NA1SS")),
         target: Ipv4Addr::new(44, 0, 0, 2),
     };
-    Bytes::from(urf::codec::arp::encode_arngll(&reply))
+    Bytes::from(urf::arp::encode_arngll(&reply))
 }
 
 #[tokio::test]
@@ -222,10 +222,10 @@ async fn ipv4_and_arp_are_told_apart_by_the_first_nibble() {
         target_hardware: Some(ham("N6DRC")),
         target: Ipv4Addr::new(44, 0, 0, 1),
     };
-    let arp = urf::codec::arp::encode_arngll(&reply);
+    let arp = urf::arp::encode_arngll(&reply);
     assert_eq!(&arp[..2], &[0x22, 0x01]);
     recorder.arngll_hears(0, heard(Bytes::from(arp)));
-    let payload = Bytes::from(urf::codec::arp::encode_arngll(&reply));
+    let payload = Bytes::from(urf::arp::encode_arngll(&reply));
     let neighbor =
         Heard::Neighbor { heard: reply.into(), from: ham("NA1SS"), everyone: false, payload };
     assert_eq!(next(&mut side).await, neighbor);

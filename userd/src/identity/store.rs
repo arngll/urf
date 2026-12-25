@@ -8,10 +8,10 @@ use urf::store::actor::Reader;
 use rusqlite::{OptionalExtension, params};
 
 use super::{Argon2Hash, Credentials, Flags, Role};
+use urf::crypto::srp;
 use urf::station;
 use urf::store::StoreError;
 use urf::store::actor::DbActor;
-use urf::types::crypto::srp;
 
 pub(crate) const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS users (

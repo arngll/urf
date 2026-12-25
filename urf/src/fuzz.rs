@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: ISC
 
+use crate::port;
 use crate::station;
 use crate::types::ax25::Hop;
-use crate::types::port;
 
 pub fn monitor(data: &[u8]) {
     use crate::wire::monitor::{self, How, Observed, Seen};

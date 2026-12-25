@@ -4,9 +4,9 @@ use std::collections::BTreeMap;
 
 use super::calls::Carries;
 use crate::netrom::routing;
+use crate::port;
 use crate::station::wire::{NeighborStatus, Objects, Routes};
 use crate::transport::{self, CircuitId};
-use crate::types::port;
 use crate::wire::calls::CircuitStatus;
 use crate::wire::link::Port;
 

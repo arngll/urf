@@ -11,7 +11,7 @@ use crate::netrom::codec::nodes::Nodes;
 use crate::rose::Address;
 use crate::rose::codec::facility::{Facilities, Party};
 use crate::rose::codec::packet::{Packet, PacketBody};
-use crate::types::{arp, ip};
+use crate::{arp, ip};
 
 pub(super) fn lines(layer3: &Layer3) -> Vec<String> {
     match layer3 {

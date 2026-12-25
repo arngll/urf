@@ -67,7 +67,7 @@ impl IntoResponse for Error {
 /// Shared application state for webmail routes.
 #[derive(Clone)]
 struct WebMailState {
-    clock: urf::types::time::Clock,
+    clock: urf::time::Clock,
     node_id: station::Id,
     data_dir: std::path::PathBuf,
     messages: messagesd_client::message::Handle,
@@ -171,7 +171,7 @@ struct Mailbox {
     requester: Requester,
     messages: messagesd_client::message::Handle,
     forward: messagesd_client::forward::Handle,
-    clock: urf::types::time::Clock,
+    clock: urf::time::Clock,
 }
 
 impl FromRequestParts<WebMailState> for Mailbox {

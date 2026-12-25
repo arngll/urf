@@ -11,9 +11,8 @@ use crate::session::Destinations;
 use crate::station;
 use crate::station::testing::id;
 use crate::station::wire::{Neighbor, NeighborOptions, PortIdentity};
-use crate::types::port;
 use crate::wire::Bounded;
-use crate::{arngll, rose};
+use crate::{arngll, port, rose};
 
 fn config(kdl: &str) -> Config {
     crate::config::parse_kdl_station_config(&format!("station {{ id \"N7LEM\" }}\n{kdl}"))

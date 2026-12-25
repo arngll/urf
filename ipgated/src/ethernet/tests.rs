@@ -4,7 +4,7 @@ use proptest::prelude::*;
 use urf::station::testing::id;
 
 use super::*;
-use urf::types::arp;
+use urf::arp;
 
 fn ham(text: &str) -> urf::arngll::Address {
     urf::arngll::Address::parse(text).unwrap()
@@ -102,7 +102,7 @@ proptest! {
 #[test]
 fn the_device_is_known_by_its_interfaces_address() {
     let ax25 = crate::config::Link::Ax25(crate::config::Ax25 {
-        port: urf::types::port::Name::parse("vhf").unwrap(),
+        port: urf::port::Name::parse("vhf").unwrap(),
         id: id("W1AW"),
         mode: crate::config::Mode::Datagram,
         neighbors: std::collections::BTreeMap::new(),
@@ -170,7 +170,7 @@ fn the_kernels_arp_goes_out_in_the_links_form_and_comes_back_in_ethernets() {
 
 #[test]
 fn neighbor_discovery_options_follow_the_station_table() {
-    use urf::codec::nd::{Advertisement, Message};
+    use urf::ip::nd::{Advertisement, Message};
     let at: std::net::Ipv6Addr = "fe80::5c:acff:fe70:f800".parse().unwrap();
     let told = |link| {
         Message::Advertisement(Advertisement {
@@ -182,7 +182,7 @@ fn neighbor_discovery_options_follow_the_station_table() {
         })
     };
     let dst: std::net::Ipv6Addr = "fe80::1".parse().unwrap();
-    let on_air = urf::codec::nd::write(at, dst, &told(Some(ham("N6DRC"))));
+    let on_air = urf::ip::nd::write(at, dst, &told(Some(ham("N6DRC"))));
     let mut stations: Addresses<urf::arngll::Address> = Addresses::default();
     let written = relinked_to_ethernet(&mut stations, &on_air).unwrap();
     let opening = [2, 1, 0x02, 0x5C, 0xAC, 0x70, 0xF8, 0x00];

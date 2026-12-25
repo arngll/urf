@@ -7,9 +7,9 @@ use tokio::sync::mpsc;
 use super::{Dial, Protocol, Scripted, SentUi};
 use crate::circuit::{self, Circuit};
 use crate::netrom;
+use crate::port;
 use crate::session;
 use crate::transport::{self, Endpoint};
-use crate::types::port;
 
 /// A stand-in for packetd whose answers a test chooses: the ports it
 /// lists, the routes it knows, and where it connects a call.

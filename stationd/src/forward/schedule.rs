@@ -12,7 +12,7 @@ use urf::netrom::routing::{Tables, Word};
 use urf::packetd::Protocol;
 use urf::station;
 use urf::store::StoreError;
-use urf::types::time::Clock;
+use urf::time::Clock;
 
 use super::timers::Timers;
 use crate::services::periodic::Ticks;

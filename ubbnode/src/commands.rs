@@ -57,7 +57,7 @@ pub(crate) fn cmd_info(
 
 pub(crate) fn cmd_mheard_ext(
     mheard: &mheard_store::Handle,
-    port_filter: Option<&urf::types::port::Name>,
+    port_filter: Option<&urf::port::Name>,
 ) -> Vec<urf::types::mheard::Entry> {
     let entries = match port_filter {
         Some(port) => mheard.entries_for_port(port),
@@ -147,7 +147,7 @@ pub(crate) fn cmd_version() -> String {
 
 /// Returns the current UTC date and time as text, for the DATE command.
 pub(crate) fn cmd_date(now: jiff::Timestamp) -> String {
-    urf::types::time::utc(now, "%d %b %Y %H:%M:%S UTC")
+    urf::time::utc(now, "%d %b %Y %H:%M:%S UTC")
 }
 
 /// Returns the sessions that have placed a call, for the LINKED command.
@@ -282,12 +282,12 @@ mod tests {
             },
             Session {
                 remote: Some(Address::Station(id("N7LEM"))),
-                port: Some(urf::types::port::Name::parse("vhf0").unwrap()),
+                port: Some(urf::port::Name::parse("vhf0").unwrap()),
                 doing: Some("call".to_owned()),
                 placed: Some(Placed {
                     protocol: Protocol::Ax25,
                     called: Address::Station(id("VK2DOT")),
-                    port: Some(urf::types::port::Name::parse("vhf0").unwrap()),
+                    port: Some(urf::port::Name::parse("vhf0").unwrap()),
                 }),
                 ..session(3, "N7LEM", Protocol::Ax25)
             },

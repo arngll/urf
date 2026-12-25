@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 use proptest::prelude::*;
 use urf::arngll::Address;
 use urf::arngll::wire::Destination;
-use urf::codec::ipv6::{self, FlowLabel, Header};
+use urf::ip::ipv6::{self, FlowLabel, Header};
 
 use super::*;
 

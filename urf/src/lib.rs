@@ -5,8 +5,9 @@
 //! Layering: [the crate layering](/docs/design/layering.md).  This
 //! file declares the modules in groups:
 //!
-//! - [`station`], [`ax25`], [`netrom`], [`rose`], [`arngll`], [`types`]: the
-//!   domain's types.
+//! - [`station`], [`port`], [`interface`], [`ax25`], [`netrom`], [`rose`],
+//!   [`arngll`], [`ip`], [`arp`], [`time`], [`duration`], [`crypto`],
+//!   [`types`]: the domain's types.
 //! - [`kdl`], [`listen`], [`dial`], [`transport`], [`packet`],
 //!   [`retry`], [`telemetry`], [`shutdown`]: KDL helpers, serving and
 //!   dialing a tonic service, the session interface's terms, the
@@ -30,10 +31,20 @@
 #![allow(rustdoc::private_intra_doc_links)]
 
 pub mod arngll;
+pub mod arp;
 pub mod ax25;
+#[cfg(feature = "full")]
+pub mod crypto;
+#[cfg(feature = "full")]
+pub mod duration;
+pub mod interface;
+pub mod ip;
 pub mod netrom;
+pub mod port;
 pub mod rose;
 pub mod station;
+#[cfg(any(feature = "full", feature = "packet-api"))]
+pub mod time;
 pub mod types;
 
 pub mod codec;

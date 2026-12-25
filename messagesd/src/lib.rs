@@ -6,7 +6,7 @@ use std::time::Duration;
 use tonic::transport::server::Router;
 use urf::config::MailConfig;
 use urf::station;
-use urf::types::time::Clock;
+use urf::time::Clock;
 
 pub mod config;
 pub mod forward;

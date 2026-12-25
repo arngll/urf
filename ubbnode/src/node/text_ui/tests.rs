@@ -38,7 +38,7 @@ fn make_ui_with_auth() -> (TextUi, userd_client::auth::AuthService) {
     let node = DefinitionsParser::<NodeCommands>::new(
         Binding::compiled_in(super::super::node_commands::DEFINITIONS),
         NodeHandles {
-            clock: urf::types::time::Clock::fixed(jiff::Timestamp::constant(1_700_000_000, 0)),
+            clock: urf::time::Clock::fixed(jiff::Timestamp::constant(1_700_000_000, 0)),
             packet: shared.packet.clone(),
             my_id: shared.my_id,
             my_alias: shared.my_alias,
@@ -52,7 +52,7 @@ fn make_ui_with_auth() -> (TextUi, userd_client::auth::AuthService) {
     let station = DefinitionsParser::<StationCommands>::new(
         Binding::compiled_in(super::super::station_commands::DEFINITIONS),
         StationHandles {
-            clock: urf::types::time::Clock::fixed(jiff::Timestamp::constant(1_700_000_000, 0)),
+            clock: urf::time::Clock::fixed(jiff::Timestamp::constant(1_700_000_000, 0)),
             timezone: jiff::tz::TimeZone::UTC,
             packet: shared.packet.clone(),
             mheard: mheard.clone(),
@@ -279,7 +279,7 @@ async fn connect_returns_transition() {
 /// The line a station with the caller's password would send in answer to
 /// `challenge`.
 fn prove(challenge: &str, call: &str, password: &str) -> String {
-    use urf::types::crypto::srp;
+    use urf::crypto::srp;
     let mut words = challenge.split_whitespace();
     assert_eq!(words.next(), Some("SRP"), "the challenge names SRP: {challenge:?}");
     let salt = hex::decode(words.next().expect("a salt")).expect("hex");

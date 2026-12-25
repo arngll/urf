@@ -5,8 +5,8 @@ use std::collections::BTreeMap;
 use loom::sync::Arc;
 
 use super::Ports;
+use crate::port;
 use crate::transport;
-use crate::types::port;
 
 fn offered(nums: &[u16]) -> BTreeMap<port::Num, transport::Port> {
     nums.iter()

@@ -19,10 +19,9 @@ use urf::station::wire::{
     Configuration, Identity, Loopback, Neighbor, NeighborOptions, NeighborRemove, NeighborStatus,
     PortIdentity, RouteRemove, Routes, Step,
 };
-use urf::types::port;
 use urf::wire::Bounded;
 use urf::wire::link::{Framing, Mode, Modulation};
-use urf::{ax25, netrom, rose};
+use urf::{ax25, netrom, port, rose};
 
 use super::plan::Clients;
 use super::{Args, Asked, Change, packetd, plan, up};

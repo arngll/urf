@@ -8,7 +8,7 @@ use smoltcp::wire::{
 };
 use urf::arngll::wire::Destination;
 use urf::arngll::{Address, Group};
-use urf::codec::ipv6::{self, FlowLabel, Header};
+use urf::ip::ipv6::{self, FlowLabel, Header};
 
 use super::*;
 

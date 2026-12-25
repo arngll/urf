@@ -13,7 +13,7 @@ use stationd::forwards::{Ended, Program};
 use urf::config::ForwardRemoteConfig;
 use urf::packetd::Protocol;
 use urf::station;
-use urf::types::time::Clock;
+use urf::time::Clock;
 
 pub(crate) struct InProcess {
     pub(crate) station: station::Id,

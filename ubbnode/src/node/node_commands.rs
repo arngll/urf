@@ -30,9 +30,9 @@ use crate::session::PortSet;
 use crate::session::State;
 use crate::session::mode::Next;
 use async_trait::async_trait;
+use urf::port;
 use urf::station;
 use urf::transport::Called;
-use urf::types::port;
 use userd_client::sessions::Sessions;
 
 /// The definitions of the node's own commands.
@@ -45,7 +45,7 @@ parsed_once! {
 
 /// What the node's own commands run against.
 pub(crate) struct NodeHandles {
-    pub clock: urf::types::time::Clock,
+    pub clock: urf::time::Clock,
     pub packet: std::sync::Arc<urf::packetd::Protocol>,
     pub my_id: station::Id,
     pub my_alias: Option<urf::netrom::Alias>,
@@ -323,13 +323,13 @@ mod tests {
     use crate::node::text_ui::Response;
     use crate::session::Proven;
     use crate::test_util::{opening, test_state};
-    use urf::types::port;
+    use urf::port;
 
     fn handles_with(config: urf::config::Config) -> NodeHandles {
         let (ts, cancel) = crate::test_util::spawn_station_with_config(config);
         std::mem::forget(cancel);
         NodeHandles {
-            clock: urf::types::time::Clock::fixed(jiff::Timestamp::constant(1_700_000_000, 0)),
+            clock: urf::time::Clock::fixed(jiff::Timestamp::constant(1_700_000_000, 0)),
             packet: std::sync::Arc::new(urf::packetd::testing::Double::offering().protocol()),
             my_id: ts.my_id,
             my_alias: ts.my_alias,
@@ -665,7 +665,7 @@ mod tests {
         let (ts, cancel) = crate::test_util::spawn_station_with_config(config);
         std::mem::forget(cancel);
         let handles = NodeHandles {
-            clock: urf::types::time::Clock::fixed(jiff::Timestamp::constant(1_700_000_000, 0)),
+            clock: urf::time::Clock::fixed(jiff::Timestamp::constant(1_700_000_000, 0)),
             packet: std::sync::Arc::new(urf::packetd::testing::Double::offering().protocol()),
             my_id: ts.my_id,
             my_alias: ts.my_alias,

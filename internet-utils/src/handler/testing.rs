@@ -22,7 +22,7 @@ use urf::dial::Address;
 use urf::station::testing::id;
 use urf::stationd::lookup::Service;
 use urf::stationd::testing::serving::Listening;
-use urf::types::time::Clock;
+use urf::time::Clock;
 use userd_client::sessions::Sessions;
 
 const WITHIN: Duration = Duration::from_secs(20);

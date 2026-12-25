@@ -9,7 +9,7 @@ use rand::rngs::StdRng;
 use tokio_stream::StreamExt;
 use tonic::transport::server::Router;
 use urf::stationd::testing::serving::{self, Listening};
-use urf::types::time::Clock;
+use urf::time::Clock;
 use urf::types::user::testing::NOW;
 use userd_client::Client;
 use userd_client::auth::AuthService;

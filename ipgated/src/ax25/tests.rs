@@ -6,12 +6,12 @@ use std::time::Duration;
 
 use bytes::Bytes;
 use packet_api::v1;
+use urf::arp::{Operation, Packet};
 use urf::ax25;
 use urf::ax25::wire::{ClientPid, Listed, Pids};
 use urf::packet::double::{Double, Recorder, serve_at};
+use urf::port;
 use urf::station::testing::id;
-use urf::types::arp::{Operation, Packet};
-use urf::types::port;
 use urf::wire::calls::{Ax25, Bind};
 
 use super::*;
@@ -118,7 +118,7 @@ async fn an_arp_request_goes_under_0xcd_to_qst_and_a_reply_to_its_station() {
     let reply =
         Packet { operation: Operation::Reply, target_hardware: Some(id("N7LEM-1")), ..request };
     assert_eq!(side.arp(id("N7LEM-1"), reply).await, Ok(()));
-    let arp = |packet: &Packet| Bytes::from(urf::codec::arp::encode(packet));
+    let arp = |packet: &Packet| Bytes::from(urf::arp::encode(packet));
     assert_eq!(
         recorder.sent(),
         vec![
@@ -163,7 +163,7 @@ async fn a_ui_frame_under_0xcc_is_a_packet_for_the_device_and_under_0xcd_an_arp_
         target_hardware: None,
         target: Ipv4Addr::new(44, 0, 0, 1),
     };
-    recorder.hears(1, heard("QST", 0xCD, Bytes::from(urf::codec::arp::encode(&request))));
+    recorder.hears(1, heard("QST", 0xCD, Bytes::from(urf::arp::encode(&request))));
     assert_eq!(next(&mut side).await, Heard::Arp(request));
 }
 

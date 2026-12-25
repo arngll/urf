@@ -11,9 +11,9 @@
 
 use std::collections::BTreeMap;
 
+use crate::port;
 use crate::rose;
 use crate::station;
-use crate::types::port;
 
 /// An outbound call: where it goes, and over which protocol.
 ///
@@ -290,7 +290,7 @@ mod tests {
     fn a_call_reads_back_as_the_operator_dialled_it() {
         assert_eq!(
             Endpoint::Ax25 {
-                port: Some(crate::types::port::Name::parse("udp0").unwrap()),
+                port: Some(crate::port::Name::parse("udp0").unwrap()),
                 dst: id("VK2DOT"),
                 via: Vec::new(),
                 src: id("N7LEM")
@@ -300,7 +300,7 @@ mod tests {
         );
         assert_eq!(
             Endpoint::Ax25 {
-                port: Some(crate::types::port::Name::parse("udp0").unwrap()),
+                port: Some(crate::port::Name::parse("udp0").unwrap()),
                 dst: id("VK2DOT"),
                 via: vec![id("N1CALL"), id("N2CALL")],
                 src: id("N7LEM"),
@@ -331,7 +331,7 @@ mod tests {
 
     #[test]
     fn an_endpoint_names_the_station_called_and_both_read_the_same() {
-        let udp0 = crate::types::port::Name::parse("udp0").unwrap();
+        let udp0 = crate::port::Name::parse("udp0").unwrap();
         let number = rose::Address::parse("2043651001").unwrap();
         let (vk2dot, n7lem, via) = (id("VK2DOT"), id("N7LEM"), vec![id("N1CALL"), id("N2CALL")]);
         for (endpoint, called, shown) in [
@@ -364,7 +364,7 @@ mod tests {
 
     #[test]
     fn an_endpoint_names_its_protocol_and_the_port_it_goes_out_on() {
-        let udp0 = crate::types::port::Name::parse("udp0").unwrap();
+        let udp0 = crate::port::Name::parse("udp0").unwrap();
         let ax25 = Endpoint::Ax25 {
             port: Some(udp0.clone()),
             dst: id("VK2DOT"),

@@ -2,18 +2,43 @@
 
 use std::net::Ipv4Addr;
 
-use crate::types::ip::{Header, Ports};
 use winnow::binary;
 use winnow::error::ParserError;
 use winnow::prelude::*;
 
-use crate::codec::checksum;
 use crate::codec::wire::{self, Input};
+
+mod checksum;
+pub mod igmp;
+pub mod ipv6;
+pub mod mld;
+pub mod nd;
 
 const HEADER: usize = 20;
 const VERSION: u8 = 4;
 const TCP: u8 = 6;
 const UDP: u8 = 17;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Header {
+    pub src: Ipv4Addr,
+    pub dst: Ipv4Addr,
+    pub protocol: u8,
+    pub length: u16,
+    pub ports: Option<Ports>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Ports {
+    pub src: u16,
+    pub dst: u16,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Membership<A> {
+    Join(A),
+    Leave(A),
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum Error {

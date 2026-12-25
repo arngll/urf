@@ -9,9 +9,8 @@ use tonic::Status;
 use urf::packet::{self, Gone};
 use urf::rose;
 use urf::station::testing::id;
-use urf::types::interface;
-use urf::types::port;
 use urf::wire::{Bounded, Local, Malformed, status};
+use urf::{interface, port};
 
 use super::*;
 use crate::config::{Address, Addressing};

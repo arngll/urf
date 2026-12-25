@@ -10,7 +10,6 @@ use crate::arngll::wire::EndpointStatus as ArngllEndpoint;
 use crate::netrom::routing;
 use crate::rose::MaxCalls;
 use crate::station;
-use crate::types::{port, time};
 use crate::wire::calls::{
     Ax25, CircuitStatus, DialedStatus, EndpointStatus, HandedCall, Netrom, Offered, RingingStatus,
     Rose,
@@ -20,7 +19,7 @@ use crate::wire::{
     Malformed, each, known, length, moment, octet, optional, options, port_name, required, span,
     wires,
 };
-use crate::{arngll, ax25, netrom, rose};
+use crate::{arngll, ax25, netrom, port, rose, time};
 
 pub const CLIENT_KEY: &str = "packet-client-bin";
 

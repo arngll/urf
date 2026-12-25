@@ -30,11 +30,10 @@ use urf::service::testing::Stationd;
 use urf::station;
 use urf::station::wire::{Neighbor, NeighborOptions};
 use urf::types::ax25::Frame;
-use urf::types::port;
 use urf::wire::Settings;
 use urf::wire::calls::{Ax25, Bind, Cause, Netrom as NetromCalls, Rose as RoseCalls};
 use urf::wire::monitor::{self, Ax25Filter, Direction, Event, Watch, Watched};
-use urf::{ax25, netrom, rose};
+use urf::{ax25, netrom, port, rose};
 
 const INTERFACES: &str = r#"interface "ax0" { ax25 { port "vhf"; id "KZ2X-1"; }; }
 interface "nr0" { netrom { id "KZ2X-2"; alias "KZNODE"; }; }

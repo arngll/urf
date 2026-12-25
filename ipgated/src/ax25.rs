@@ -6,11 +6,10 @@ use urf::ax25;
 use urf::ax25::wire::{ClientPid, Listed, Pids};
 use urf::packet::{Arrival, Endpoint, Handle, Rung};
 use urf::station;
-use urf::types::arp;
-use urf::types::port;
 use urf::wire::Settings;
 use urf::wire::calls::{Ax25, Bind};
 use urf::wire::link::Port;
+use urf::{arp, port};
 
 use crate::config::{self, Path};
 use crate::lines::{Event, Line, Lines, Told, Unwritten};
@@ -161,7 +160,7 @@ impl Side {
     }
 
     pub(crate) async fn arp(&self, to: station::Id, packet: arp::Packet) -> Result<(), Dropped> {
-        self.ui(to, ClientPid::ARP, Bytes::from(urf::codec::arp::encode(&packet))).await
+        self.ui(to, ClientPid::ARP, Bytes::from(urf::arp::encode(&packet))).await
     }
 
     async fn ui(&self, to: station::Id, pid: ClientPid, info: Bytes) -> Result<(), Dropped> {
@@ -247,7 +246,7 @@ fn read(received: ax25::wire::Received) -> Heard {
         Ok(ClientPid::IP) => {
             ipv4(&info).ok().map(|()| Heard::Packet { from: source, everyone, packet: info })
         }
-        Ok(ClientPid::ARP) => urf::codec::arp::parse(&info).ok().map(Heard::Arp),
+        Ok(ClientPid::ARP) => urf::arp::parse(&info).ok().map(Heard::Arp),
         _ => None,
     };
     heard.unwrap_or(Heard::Unreadable)

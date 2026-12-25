@@ -6,10 +6,10 @@ use bytes::Bytes;
 use packet_api::v1;
 
 use crate::arngll::{Address, Group, HamAddr, Protocol};
-use crate::types::{port, time};
 use crate::wire::calls::Endpoint;
 use crate::wire::link::{Mode, Port, Reception};
 use crate::wire::{Malformed, each, moment, optional, port_name, required, wires};
+use crate::{port, time};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Arngll;

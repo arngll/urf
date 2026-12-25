@@ -2,7 +2,7 @@
 
 use std::net::Ipv4Addr;
 
-use crate::types::ip::{Header, Ports};
+use crate::ip::{Header, Ports};
 use proptest::prelude::*;
 
 use super::{Error, host_unreachable, parse};

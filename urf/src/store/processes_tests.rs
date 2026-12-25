@@ -6,8 +6,9 @@ use std::time::Duration;
 
 use jiff::Timestamp;
 
+use crate::port;
 use crate::station;
-use crate::types::{mheard, port};
+use crate::types::mheard;
 
 const ROUNDS: usize = 1000;
 const STATIONS: usize = 50;

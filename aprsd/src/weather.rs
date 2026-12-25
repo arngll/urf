@@ -123,7 +123,7 @@ fn format_after_wind(report: &WeatherReport) -> String {
 /// Format: `_MMDDhhmmcCCCsSSS` + the fields after the wind
 /// where `_` is the APRS data type identifier for positionless weather.
 pub fn format_positionless_wx(report: &WeatherReport, at: jiff::Timestamp) -> String {
-    let time = urf::types::time::utc(at, "_%m%d%H%M");
+    let time = urf::time::utc(at, "_%m%d%H%M");
     let direction = three_digits(report.wind_dir.map(|degrees| degrees.min(360)));
     let speed = three_digits(report.wind_speed);
     format!("{time}c{direction}s{speed}{}", format_after_wind(report))

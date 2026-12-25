@@ -8,9 +8,9 @@
 #[cfg(any(feature = "full", feature = "packet-api"))]
 use crate::netrom::Alias;
 #[cfg(any(feature = "full", feature = "packet-api"))]
-use crate::station;
+use crate::port;
 #[cfg(any(feature = "full", feature = "packet-api"))]
-use crate::types::port;
+use crate::station;
 
 /// NET/ROM route quality (1–255).
 ///

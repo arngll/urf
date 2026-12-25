@@ -26,8 +26,8 @@ use futures_util::StreamExt;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio_util::codec::{Decoder, Framed};
 
+use urf::port;
 use urf::station;
-use urf::types::port;
 use urf_forward::fbb::sid;
 use urf_forward::fbb::sid::Offer;
 use urf_forward::session::End;
@@ -543,7 +543,7 @@ mod tests {
         assert_eq!(
             endpoint,
             Endpoint::Ax25 {
-                port: Some(urf::types::port::Name::parse("hf0").unwrap()),
+                port: Some(urf::port::Name::parse("hf0").unwrap()),
                 dst: id("W1AW"),
                 via: Vec::new(),
                 src: id("K1ABC"),

@@ -31,7 +31,7 @@ pub(crate) fn date(at: jiff::Timestamp) -> String {
     if at == jiff::Timestamp::UNIX_EPOCH {
         return "---".to_owned();
     }
-    urf::types::time::shown(at)
+    urf::time::shown(at)
 }
 
 #[derive(

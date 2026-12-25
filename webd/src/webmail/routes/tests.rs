@@ -57,7 +57,7 @@ fn webmail_station(
     let key = sessions.lock().unwrap().create(&who(caller), login);
     let auth = ts.users.auth.clone();
     let router = routes(WebMailState {
-        clock: urf::types::time::Clock::fixed(jiff::Timestamp::constant(1_700_000_000, 0)),
+        clock: urf::time::Clock::fixed(jiff::Timestamp::constant(1_700_000_000, 0)),
         node_id: urf::station::testing::id("N7LEM"),
         data_dir: std::path::PathBuf::new(),
         messages: ts.messagesd.messages.clone(),
@@ -88,7 +88,7 @@ async fn login(
     secure: bool,
 ) -> axum::response::Response {
     let router = routes(WebMailState {
-        clock: urf::types::time::Clock::fixed(jiff::Timestamp::constant(1_700_000_000, 0)),
+        clock: urf::time::Clock::fixed(jiff::Timestamp::constant(1_700_000_000, 0)),
         node_id: urf::station::testing::id("N7LEM"),
         data_dir: std::path::PathBuf::new(),
         messages: ts.messagesd.messages.clone(),

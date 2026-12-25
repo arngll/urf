@@ -10,11 +10,11 @@ use crate::ax25::wire::NeighborLinked;
 use crate::rose::codec::packet::{self, Lci};
 use crate::rose::{Address, Digit, Prefix};
 use crate::station;
-use crate::types::{port, time};
 use crate::wire::{
     Bounded, LARGEST_PACKET, Malformed, Settings, Via, duration, length, moment, octet, optional,
     options, port_name, reasons, required, required_pair, span,
 };
+use crate::{port, time};
 
 pub const DIGIPEATERS: usize = 6;
 

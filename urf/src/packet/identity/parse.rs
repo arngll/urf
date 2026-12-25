@@ -18,10 +18,9 @@ use crate::netrom::routing::Quality;
 use crate::rose::{Address, MaxCalls};
 use crate::station;
 use crate::station::wire::{NeighborOptions, OptionRefused, PortIdentity};
-use crate::types::port;
 use crate::wire::Bounded;
 use crate::wire::link::Mode;
-use crate::{arngll, rose};
+use crate::{arngll, port, rose};
 
 const NETROM_ROUTE: Key = with(
     "route",

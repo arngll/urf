@@ -227,7 +227,7 @@ async fn handle_msg_download(
         header.from,
         header.dst,
         header.subject,
-        urf::types::time::shown(header.created),
+        urf::time::shown(header.created),
         header.msg_type,
         header.status(),
         body,

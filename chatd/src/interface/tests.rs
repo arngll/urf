@@ -6,7 +6,7 @@ use chat_api::v1::conferences_client::ConferencesClient;
 use tokio::net::UnixStream;
 use tonic::Code;
 use tonic::transport::Channel;
-use urf::types::time::Clock;
+use urf::time::Clock;
 
 use super::*;
 use crate::test_util::{Served, config, served};

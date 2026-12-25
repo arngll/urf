@@ -14,7 +14,7 @@ use crate::kdl::{
 use crate::netrom::Alias;
 use crate::rose;
 use crate::station;
-use crate::types::{interface, port};
+use crate::{interface, port};
 
 pub const SOCKET: &str = "/run/lsockemud/lsockemud.sock";
 

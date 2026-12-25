@@ -360,7 +360,7 @@ pub struct Maker {
 /// What a mail session needs from the station.
 #[derive(Clone)]
 pub struct MailHandles {
-    pub clock: urf::types::time::Clock,
+    pub clock: urf::time::Clock,
     pub messages: messagesd_client::message::Handle,
     pub profiles: userd_client::profile::Handle,
     pub forward: messagesd_client::forward::Handle,
@@ -809,7 +809,7 @@ mod tests {
         let maker = Maker::with_mail(
             ts.handles(),
             MailHandles {
-                clock: urf::types::time::Clock::fixed(jiff::Timestamp::constant(1_700_000_000, 0)),
+                clock: urf::time::Clock::fixed(jiff::Timestamp::constant(1_700_000_000, 0)),
                 messages: ts.messagesd.messages.clone(),
                 profiles: ts.users.profiles.clone(),
                 forward: messagesd_client::forward::Handle::new(tx),

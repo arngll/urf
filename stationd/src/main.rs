@@ -268,7 +268,7 @@ async fn main() -> anyhow::Result<()> {
 
     let mheard = urf::store::mheard::Handle::open_for(sc)?;
     let destinations = Destinations::with_ttylink(sc, |config| {
-        ttylink::Port::new(config, &sc.station.id, sc.bbs_id(), urf::types::time::Clock::system())
+        ttylink::Port::new(config, &sc.station.id, sc.bbs_id(), urf::time::Clock::system())
     })?;
     let (monitor, _) = tokio::sync::broadcast::channel(MONITOR);
     let sockets = packetd_sockets(sc, &destinations)?;

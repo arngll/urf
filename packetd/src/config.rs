@@ -19,7 +19,7 @@ use urf::kdl::{
     kdl_integer, kdl_node, kdl_str, nodes_named, ranged, required, string_of,
 };
 
-use urf::types::port;
+use urf::port;
 use urf::wire::link::Mode;
 
 mod schema;

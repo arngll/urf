@@ -7,7 +7,7 @@
 use std::time::Duration;
 
 use tokio_util::sync::CancellationToken;
-use urf::types::time::Clock;
+use urf::time::Clock;
 use userd_client::wp;
 
 /// Run the mail maintenance timer task.

@@ -9,14 +9,14 @@ use std::time::{Duration, Instant};
 use bytes::Bytes;
 use packet_api::v1;
 use tokio::sync::watch;
+use urf::arp::{Operation, Packet};
 use urf::ax25;
 use urf::ax25::wire::{ClientPid, Listed, Pids};
 use urf::packet::double::{Double, Recorder, serve_at, serve_on};
+use urf::port;
 use urf::station;
 use urf::station::testing::id;
 use urf::station::wire::Identity;
-use urf::types::arp::{Operation, Packet};
-use urf::types::port;
 use urf::wire::calls::{Ax25, Bind};
 
 use super::*;
@@ -241,7 +241,7 @@ fn heard(from: &str, to: &str, pid: u8, info: Bytes) -> ax25::wire::Received {
 }
 
 fn arp(packet: &Packet) -> Bytes {
-    Bytes::from(urf::codec::arp::encode(packet))
+    Bytes::from(urf::arp::encode(packet))
 }
 
 fn request_for(target: Ipv4Addr) -> Packet {
@@ -291,7 +291,7 @@ async fn an_unanswered_next_hop_is_written_host_unreachable_and_counted() {
     running.clock.step(Duration::from_secs(5));
     sent(&recorder, 3).await;
     running.clock.step(Duration::from_secs(5));
-    let unreachable = urf::codec::ip::host_unreachable(W1AW_AT, &packet(W1AW_AT)).unwrap();
+    let unreachable = urf::ip::host_unreachable(W1AW_AT, &packet(W1AW_AT)).unwrap();
     assert_eq!(written(&running.kernel).await, vec![Bytes::from(unreachable)]);
     assert_eq!(running.handle.counts().await, Some(Counts { unreachable: 1, ..Counts::default() }));
 }
@@ -525,7 +525,7 @@ async fn a_failed_call_writes_host_unreachable_and_counts() {
     let (running, recorder) = attached(in_vc_mode(interface("KZ2X-7", "ax0", vhf()))).await;
     recorder.circuits_as(None);
     running.kernel.sends(packet(W1AW_AT));
-    let unreachable = urf::codec::ip::host_unreachable(W1AW_AT, &packet(W1AW_AT)).unwrap();
+    let unreachable = urf::ip::host_unreachable(W1AW_AT, &packet(W1AW_AT)).unwrap();
     assert_eq!(written(&running.kernel).await, vec![Bytes::from(unreachable)]);
     assert_eq!(running.handle.counts().await, Some(Counts { unreachable: 1, ..Counts::default() }));
 }
@@ -620,7 +620,7 @@ async fn a_packet_for_a_next_hop_with_no_host_is_unreachable_at_once() {
     let (running, _recorder) = attached(nr0()).await;
     let other = Ipv4Addr::new(44, 0, 1, 8);
     running.kernel.sends(packet(other));
-    let unreachable = urf::codec::ip::host_unreachable(other, &packet(other)).unwrap();
+    let unreachable = urf::ip::host_unreachable(other, &packet(other)).unwrap();
     assert_eq!(written(&running.kernel).await, vec![Bytes::from(unreachable)]);
     counted(&running.handle, Counts { unreachable: 1, ..Counts::default() }).await;
 }
@@ -641,7 +641,7 @@ async fn a_node_with_no_route_writes_host_unreachable_and_its_hosts_stay_unreach
     let (running, recorder) = attached(nr0()).await;
     recorder.no_route_to(vec![id("K1ABC-4")]);
     running.kernel.sends(packet(HOST));
-    let unreachable = Bytes::from(urf::codec::ip::host_unreachable(HOST, &packet(HOST)).unwrap());
+    let unreachable = Bytes::from(urf::ip::host_unreachable(HOST, &packet(HOST)).unwrap());
     assert_eq!(written(&running.kernel).await, vec![unreachable.clone()]);
     recorder.no_route_to(vec![]);
     running.kernel.sends(packet(HOST));
@@ -744,7 +744,7 @@ async fn a_cleared_call_writes_host_unreachable() {
     let (running, recorder) = attached(rs0()).await;
     recorder.rose_circuits_as(None);
     running.kernel.sends(packet(ROSE_HOST));
-    let unreachable = urf::codec::ip::host_unreachable(ROSE_HOST, &packet(ROSE_HOST)).unwrap();
+    let unreachable = urf::ip::host_unreachable(ROSE_HOST, &packet(ROSE_HOST)).unwrap();
     assert_eq!(written(&running.kernel).await, vec![Bytes::from(unreachable)]);
     counted(&running.handle, Counts { unreachable: 1, ..Counts::default() }).await;
 }
@@ -892,7 +892,7 @@ async fn resolved_on_arngll(running: &Running, recorder: &Recorder) {
         target_hardware: None,
         target: W1AW_AT,
     };
-    let asked = Bytes::from(urf::codec::arp::encode_arngll(&request));
+    let asked = Bytes::from(urf::arp::encode_arngll(&request));
     assert_eq!(
         sent(recorder, 1).await,
         vec![on_air(urf::arngll::wire::Destination::AllStations, false, asked)]
@@ -904,7 +904,7 @@ async fn resolved_on_arngll(running: &Running, recorder: &Recorder) {
         target_hardware: Some(ham("N6DRC")),
         target: HERE,
     };
-    recorder.arngll_hears(0, heard_on_arngll(Bytes::from(urf::codec::arp::encode_arngll(&reply))));
+    recorder.arngll_hears(0, heard_on_arngll(Bytes::from(urf::arp::encode_arngll(&reply))));
 }
 
 #[tokio::test]
@@ -920,8 +920,7 @@ async fn an_unacknowledged_packet_makes_the_neighbor_unreachable() {
     let (running, recorder) = on_arngll(4, 200).await;
     recorder.acknowledges(false);
     resolved_on_arngll(&running, &recorder).await;
-    let unreachable =
-        Bytes::from(urf::codec::ip::host_unreachable(W1AW_AT, &packet(W1AW_AT)).unwrap());
+    let unreachable = Bytes::from(urf::ip::host_unreachable(W1AW_AT, &packet(W1AW_AT)).unwrap());
     assert_eq!(written(&running.kernel).await, vec![unreachable.clone()]);
     running.kernel.sends(packet(W1AW_AT));
     assert_eq!(written(&running.kernel).await, vec![unreachable]);
@@ -963,7 +962,7 @@ async fn an_igmp_report_from_the_kernel_joins_its_group() {
 
 fn ipv6_packet() -> Bytes {
     let to = "2001:db8::9".parse().unwrap();
-    Bytes::from(urf::codec::ipv6::write("2001:db8::1".parse().unwrap(), to, 64, 17, &[0; 8]))
+    Bytes::from(urf::ip::ipv6::write("2001:db8::1".parse().unwrap(), to, 64, 17, &[0; 8]))
 }
 
 #[tokio::test]
@@ -1136,7 +1135,7 @@ fn heard6(source: &str, payload: Bytes) -> urf::arngll::wire::Received {
 }
 
 fn echo6(to: Ipv6Addr) -> Bytes {
-    Bytes::from(urf::codec::ipv6::write(here6(), to, 64, 58, &[128, 0, 0, 0, 0, 1, 0, 1]))
+    Bytes::from(urf::ip::ipv6::write(here6(), to, 64, 58, &[128, 0, 0, 0, 0, 1, 0, 1]))
 }
 
 fn v6_groups(groups: &[[u8; 7]]) -> Vec<v1::arngll::Group> {
@@ -1148,10 +1147,10 @@ const SOLICITED_HERE: [u8; 7] = [0, 0, 1, 0xFF, 0, 0, 1];
 const SOLICITED_LOCAL: [u8; 7] = [0, 0, 1, 0xFF, 0x96, 0, 0];
 
 async fn solicited_and_advertised(running: &Running, recorder: &Recorder) {
-    use urf::codec::nd::{Advertisement, Message, Solicitation};
+    use urf::ip::nd::{Advertisement, Message, Solicitation};
     running.kernel.sends(echo6(w1aw6()));
     let asking = Message::Solicitation(Solicitation { target: w1aw6(), link: Some(ham("KZ2X")) });
-    let solicitation = urf::codec::nd::write(here6(), "ff02::1:ff00:9".parse().unwrap(), &asking);
+    let solicitation = urf::ip::nd::write(here6(), "ff02::1:ff00:9".parse().unwrap(), &asking);
     let group = urf::arngll::Group::Ipv6([0, 0, 1, 0xFF, 0, 0, 9]);
     let to_group = urf::arngll::wire::Destination::Group(group);
     assert_eq!(sent(recorder, 1).await, vec![on_air6(to_group, false, Bytes::from(solicitation))]);
@@ -1162,7 +1161,7 @@ async fn solicited_and_advertised(running: &Running, recorder: &Recorder) {
         overrides: true,
         link: Some(ham("W1AW")),
     });
-    let advertisement = Bytes::from(urf::codec::nd::write(w1aw6(), here6(), &told));
+    let advertisement = Bytes::from(urf::ip::nd::write(w1aw6(), here6(), &told));
     recorder.arngll_hears(0, heard6("W1AW", advertisement));
 }
 
@@ -1210,7 +1209,7 @@ async fn an_ipv6_interface_names_all_nodes_and_its_solicited_node_groups() {
 async fn an_mld_report_from_the_kernel_joins_its_group() {
     let (running, recorder) = on_arngll6(5, 1500).await;
     until(|| recorder.groups_set().first().cloned()).await;
-    let mut report = urf::codec::ipv6::write(
+    let mut report = urf::ip::ipv6::write(
         kz2x_local(),
         "ff02::16".parse().unwrap(),
         1,
@@ -1251,16 +1250,16 @@ async fn an_unacknowledged_ipv6_station_writes_address_unreachable() {
     let (running, recorder) = on_arngll6(5, 1500).await;
     recorder.acknowledges(false);
     solicited_and_advertised(&running, &recorder).await;
-    let unreachable = urf::codec::ipv6::address_unreachable(w1aw6(), &echo6(w1aw6())).unwrap();
+    let unreachable = urf::ip::ipv6::address_unreachable(w1aw6(), &echo6(w1aw6())).unwrap();
     assert_eq!(written(&running.kernel).await, vec![Bytes::from(unreachable)]);
 }
 
 #[tokio::test]
 async fn neighbor_discovery_the_kernel_writes_is_not_sent() {
-    use urf::codec::nd::{Message, Solicitation};
+    use urf::ip::nd::{Message, Solicitation};
     let (running, recorder) = on_arngll6(5, 1500).await;
     let asking = Message::Solicitation(Solicitation { target: w1aw6(), link: None });
-    let kernels = urf::codec::nd::write(here6(), "ff02::1:ff00:9".parse().unwrap(), &asking);
+    let kernels = urf::ip::nd::write(here6(), "ff02::1:ff00:9".parse().unwrap(), &asking);
     running.kernel.sends(Bytes::from(kernels));
     let n6drc: Ipv6Addr = "fe80::5c:acff:fe70:f800".parse().unwrap();
     running.kernel.sends(echo6(n6drc));
@@ -1289,7 +1288,7 @@ fn n6drc6() -> Ipv6Addr {
 
 fn echo_of(to: Ipv6Addr, length: usize) -> Bytes {
     let payload: Vec<u8> = (0..length).map(|n| u8::try_from(n % 251).unwrap() | 0x80).collect();
-    Bytes::from(urf::codec::ipv6::write(here6(), to, 64, 58, &payload))
+    Bytes::from(urf::ip::ipv6::write(here6(), to, 64, 58, &payload))
 }
 
 fn to_station(callsign: &str) -> urf::arngll::wire::Destination {
@@ -1318,7 +1317,7 @@ async fn a_packet_longer_than_the_frame_goes_in_fragments_and_comes_in_whole() {
         .map(|frame| on_air_under(6, to_station("N6DRC"), true, Bytes::from(frame)))
         .collect();
     assert_eq!(sent(&recorder, expected.len()).await, expected);
-    let reply = Bytes::from(urf::codec::ipv6::write(n6drc6(), here6(), 64, 58, &[129; 600]));
+    let reply = Bytes::from(urf::ip::ipv6::write(n6drc6(), here6(), 64, 58, &[129; 600]));
     let heard =
         crate::sixlowpan::fragment::cut(&reply, ham("N6DRC"), to_station("KZ2X"), 128, 7).unwrap();
     for frame in heard.into_iter().rev() {
@@ -1330,7 +1329,7 @@ async fn a_packet_longer_than_the_frame_goes_in_fragments_and_comes_in_whole() {
 #[tokio::test]
 async fn a_datagram_whose_fragments_do_not_all_arrive_is_counted_after_sixty_seconds() {
     let (running, recorder) = on_arngll6(6, 128).await;
-    let reply = urf::codec::ipv6::write(n6drc6(), here6(), 64, 58, &[129; 600]);
+    let reply = urf::ip::ipv6::write(n6drc6(), here6(), 64, 58, &[129; 600]);
     let frames =
         crate::sixlowpan::fragment::cut(&reply, ham("N6DRC"), to_station("KZ2X"), 128, 7).unwrap();
     recorder.arngll_hears(0, heard_under(6, "N6DRC", Bytes::from(frames[0].clone())));
@@ -1343,7 +1342,7 @@ async fn a_datagram_whose_fragments_do_not_all_arrive_is_counted_after_sixty_sec
 #[tokio::test]
 async fn a_frame_under_protocol_5_is_still_read_where_6_is_sent() {
     let (running, recorder) = on_arngll6(6, 1500).await;
-    let reply = Bytes::from(urf::codec::ipv6::write(n6drc6(), here6(), 64, 58, &[129, 0, 0, 0]));
+    let reply = Bytes::from(urf::ip::ipv6::write(n6drc6(), here6(), 64, 58, &[129, 0, 0, 0]));
     recorder.arngll_hears(0, heard_under(5, "N6DRC", reply.clone()));
     assert_eq!(written(&running.kernel).await, vec![reply]);
 }
@@ -1383,9 +1382,9 @@ fn advertised_by_n6drc(options: &[u8], damaged: bool) -> Bytes {
     let all_nodes: Ipv6Addr = "ff02::1".parse().unwrap();
     let fixed = [134, 0, 0, 0, 64, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
     let mut message = [&fixed[..], options].concat();
-    let sum = urf::codec::ipv6::upper_checksum(n6drc6(), all_nodes, 58, &message);
+    let sum = urf::ip::ipv6::upper_checksum(n6drc6(), all_nodes, 58, &message);
     message[2..4].copy_from_slice(&(sum ^ u16::from(damaged)).to_be_bytes());
-    Bytes::from(urf::codec::ipv6::write(n6drc6(), all_nodes, 255, 58, &message))
+    Bytes::from(urf::ip::ipv6::write(n6drc6(), all_nodes, 255, 58, &message))
 }
 
 #[tokio::test]
@@ -1423,7 +1422,7 @@ fn ethernet_arp(
         target_hardware: target.0,
         target: target.1,
     };
-    Bytes::from(urf::codec::arp::encode_ethernet(&packet))
+    Bytes::from(urf::arp::encode_ethernet(&packet))
 }
 
 #[tokio::test]
@@ -1542,7 +1541,7 @@ async fn the_kernels_arp_goes_on_the_air_in_arnglls_form_and_the_answer_comes_ba
         target_hardware: None,
         target: W1AW_AT,
     };
-    let on_the_air = Bytes::from(urf::codec::arp::encode_arngll(&request));
+    let on_the_air = Bytes::from(urf::arp::encode_arngll(&request));
     let everyone = urf::arngll::wire::Destination::AllStations;
     assert_eq!(sent(&recorder, 1).await, vec![on_air(everyone, false, on_the_air)]);
     let reply = Packet {
@@ -1552,7 +1551,7 @@ async fn the_kernels_arp_goes_on_the_air_in_arnglls_form_and_the_answer_comes_ba
         target_hardware: Some(ham("N6DRC")),
         target: HERE,
     };
-    recorder.arngll_hears(0, heard_on_arngll(Bytes::from(urf::codec::arp::encode_arngll(&reply))));
+    recorder.arngll_hears(0, heard_on_arngll(Bytes::from(urf::arp::encode_arngll(&reply))));
     let told = ethernet_arp(Operation::Reply, (NA1SS_MAC, W1AW_AT), (Some(N6DRC_MAC), HERE));
     assert_eq!(written(&running.kernel).await, vec![frame(N6DRC_MAC, NA1SS_MAC, 0x0806, &told)]);
 }
@@ -1569,7 +1568,7 @@ async fn the_kernels_arp_to_one_stations_address_goes_acknowledged_over_arngll()
         target_hardware: None,
         target: W1AW_AT,
     };
-    let on_the_air = Bytes::from(urf::codec::arp::encode_arngll(&request));
+    let on_the_air = Bytes::from(urf::arp::encode_arngll(&request));
     let to = urf::arngll::wire::Destination::Station(ham("NA1SS"));
     assert_eq!(sent(&recorder, 1).await, vec![on_air(to, true, on_the_air)]);
 }
@@ -1586,11 +1585,11 @@ async fn an_ipv4_packet_heard_over_arngll_comes_out_from_its_station() {
 
 #[tokio::test]
 async fn the_kernels_solicitation_goes_on_the_air_with_the_stations_option() {
-    use urf::codec::nd::{Message, Solicitation};
+    use urf::ip::nd::{Message, Solicitation};
     let (running, recorder) =
         on_arngll6_as(5, 1500, tapped(ar6_as(config::Encapsulation::Plain)), None).await;
     let group: Ipv6Addr = "ff02::1:ff00:9".parse().unwrap();
-    let ethernet = urf::codec::nd::write(
+    let ethernet = urf::ip::nd::write(
         here6(),
         group,
         &Message::Solicitation(Solicitation { target: w1aw6(), link: None }),
@@ -1600,7 +1599,7 @@ async fn the_kernels_solicitation_goes_on_the_air_with_the_stations_option() {
     let mut kernels = ethernet.clone();
     kernels.extend_from_slice(&option);
     kernels[5] += 8;
-    let sum = urf::codec::ipv6::upper_checksum(here6(), group, 58, &{
+    let sum = urf::ip::ipv6::upper_checksum(here6(), group, 58, &{
         let mut message = kernels[40..].to_vec();
         message[2..4].fill(0);
         message
@@ -1608,7 +1607,7 @@ async fn the_kernels_solicitation_goes_on_the_air_with_the_stations_option() {
     kernels[42..44].copy_from_slice(&sum.to_be_bytes());
     running.running.kernel.sends(frame([0x33, 0x33, 0xFF, 0, 0, 9], KZ2X_MAC, 0x86DD, &kernels));
     let asking = Message::Solicitation(Solicitation { target: w1aw6(), link: Some(ham("KZ2X")) });
-    let on_the_air = Bytes::from(urf::codec::nd::write(here6(), group, &asking));
+    let on_the_air = Bytes::from(urf::ip::nd::write(here6(), group, &asking));
     let to =
         urf::arngll::wire::Destination::Group(urf::arngll::Group::Ipv6([0, 0, 1, 0xFF, 0, 0, 9]));
     assert_eq!(sent(&recorder, 1).await, vec![on_air6(to, false, on_the_air)]);
@@ -1616,7 +1615,7 @@ async fn the_kernels_solicitation_goes_on_the_air_with_the_stations_option() {
 
 #[tokio::test]
 async fn an_advertisement_heard_comes_out_with_the_stations_ethernet_address() {
-    use urf::codec::nd::{Advertisement, Message};
+    use urf::ip::nd::{Advertisement, Message};
     let (running, recorder) =
         on_arngll6_as(5, 1500, tapped(ar6_as(config::Encapsulation::Plain)), None).await;
     let told = |link| {
@@ -1628,9 +1627,9 @@ async fn an_advertisement_heard_comes_out_with_the_stations_ethernet_address() {
             link,
         })
     };
-    let on_the_air = urf::codec::nd::write(w1aw6(), here6(), &told(Some(ham("W1AW"))));
+    let on_the_air = urf::ip::nd::write(w1aw6(), here6(), &told(Some(ham("W1AW"))));
     recorder.arngll_hears(0, heard6("W1AW", Bytes::from(on_the_air)));
-    let mut kernels = urf::codec::nd::write(w1aw6(), here6(), &told(None));
+    let mut kernels = urf::ip::nd::write(w1aw6(), here6(), &told(None));
     kernels.extend_from_slice(&[
         2,
         1,
@@ -1642,7 +1641,7 @@ async fn an_advertisement_heard_comes_out_with_the_stations_ethernet_address() {
         W1AW_MAC[5],
     ]);
     kernels[5] += 8;
-    let sum = urf::codec::ipv6::upper_checksum(w1aw6(), here6(), 58, &{
+    let sum = urf::ip::ipv6::upper_checksum(w1aw6(), here6(), 58, &{
         let mut message = kernels[40..].to_vec();
         message[2..4].fill(0);
         message

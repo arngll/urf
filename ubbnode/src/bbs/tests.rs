@@ -45,7 +45,7 @@ impl TestBbs {
             profiles: self.users.profiles.clone(),
             forward: messagesd::test_util::bbs::forward_for(&self.messages),
             config: self.config.clone(),
-            clock: urf::types::time::Clock::fixed(messagesd::test_util::bbs::NOW),
+            clock: urf::time::Clock::fixed(messagesd::test_util::bbs::NOW),
         }
     }
 

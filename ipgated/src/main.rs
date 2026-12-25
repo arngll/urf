@@ -17,7 +17,7 @@ mod rose;
 mod sixlowpan;
 
 use anyhow::Context;
-use urf::types::interface::Name;
+use urf::interface::Name;
 
 use config::Config;
 

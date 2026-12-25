@@ -108,11 +108,11 @@ fn comma_list(text: &str) -> impl Iterator<Item = &str> {
     text.split(',').map(str::trim).filter(|item| !item.is_empty())
 }
 
-fn port_of(key: &str, text: &str) -> Result<crate::types::port::Name, ConfigError> {
-    crate::types::port::Name::parse(text).map_err(|e| invalid(key, text, e.to_string()))
+fn port_of(key: &str, text: &str) -> Result<crate::port::Name, ConfigError> {
+    crate::port::Name::parse(text).map_err(|e| invalid(key, text, e.to_string()))
 }
 
-fn port_list(key: &str, text: &str) -> Result<Vec<crate::types::port::Name>, ConfigError> {
+fn port_list(key: &str, text: &str) -> Result<Vec<crate::port::Name>, ConfigError> {
     comma_list(text).map(|name| port_of(key, name)).collect()
 }
 
@@ -1166,7 +1166,7 @@ fn parse_isp_config(doc: &KdlDocument) -> Result<IspConfig, ConfigError> {
         Some(interval) if interval < Duration::from_secs(30) => {
             return Err(invalid(
                 "poll_interval",
-                crate::types::duration::friendly(interval),
+                crate::duration::friendly(interval),
                 "the ISP is polled no oftener than every 30s",
             ));
         }

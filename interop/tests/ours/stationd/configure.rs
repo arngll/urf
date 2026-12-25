@@ -9,11 +9,11 @@ use urf::netrom::routing::Quality;
 use urf::netrom::wire::NeighborSettings;
 use urf::netrom::{self, Alias};
 use urf::packet::Control;
+use urf::port;
 use urf::rose;
 use urf::rose::Address;
 use urf::station;
 use urf::station::wire::{Identity, Neighbor, NeighborOptions, PortIdentity};
-use urf::types::port;
 use urf::wire::Bounded;
 
 use interop::stationd as support;

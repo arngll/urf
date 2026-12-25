@@ -9,11 +9,10 @@ use crate::rose::Address;
 use crate::rose::wire::Station;
 use crate::station::testing::id;
 use crate::station::wire::Identity;
-use crate::types::port;
 use crate::wire::Via;
 use crate::wire::calls::{HandedCall, Protocol, Ring, Ringing};
 use crate::wire::link::{Link, Medium};
-use crate::{ax25, netrom, rose};
+use crate::{ax25, netrom, port, rose};
 
 const RINGING: Bytes = Bytes::from_static(b"ringing");
 

@@ -61,7 +61,15 @@ def complete_trees:
    "urf/src/arngll/ham_addr.rs",
    "urf/src/arngll/ham_addr/tests.rs",
    "urf/src/arngll/ham_char.rs",
-   "urf/src/arngll/ham_char/tests.rs"];
+   "urf/src/arngll/ham_char/tests.rs",
+   "urf/src/port.rs",
+   "urf/src/interface.rs",
+   "urf/src/time.rs",
+   "urf/src/duration.rs",
+   "urf/src/ip.rs",
+   "urf/src/arp.rs",
+   "urf/src/crypto.rs",
+   "urf/src/crypto/srp.rs"];
 def complete($file): any(complete_trees[]; . as $t | $file | startswith($t));
 
 def natural: type == "number" and . >= 0 and . < 67108864 and floor == .;

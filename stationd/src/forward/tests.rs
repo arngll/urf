@@ -13,9 +13,9 @@ use stationd::forwards;
 use urf::config::{ForwardRemoteConfig, MailConfig};
 use urf::netrom::routing::{Destination, Quality, Tables, Word};
 use urf::station;
+use urf::time::Clock;
 use urf::transport::Endpoint;
 use urf::types::message;
-use urf::types::time::Clock;
 
 use super::in_process::InProcess;
 use super::schedule;
@@ -125,7 +125,7 @@ async fn a_partners_hops_are_learned_from_the_route_table_once_a_session_has_end
             neighbor: w1aw,
             quality: Quality::MAX,
             word: Word::Inp3 { hops: 3, rtt: Duration::from_millis(400) },
-            port: urf::types::port::Name::parse("vhf0").unwrap(),
+            port: urf::port::Name::parse("vhf0").unwrap(),
         }],
         neighbors: Vec::new(),
     };

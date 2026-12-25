@@ -7,7 +7,7 @@ use messagesd::store::Stores;
 use messagesd::{Station, USERD_WITHIN};
 use urf::service::Service;
 use urf::stationd::lookup::Service as Found;
-use urf::types::time::Clock;
+use urf::time::Clock;
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {

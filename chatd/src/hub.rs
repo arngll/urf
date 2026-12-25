@@ -10,7 +10,7 @@ use chatd_client::conference::{
     Address, Attributes, Conference, Down, Event, Kind, Member, Node, Topic,
 };
 use urf::station;
-use urf::types::time::Clock;
+use urf::time::Clock;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Published {

@@ -7,10 +7,10 @@ use urf::ax25::wire::Path;
 use urf::netrom::routing::Quality;
 use urf::netrom::wire::NeighborSettings;
 use urf::packet::{Control, Error};
+use urf::port;
 use urf::rose::wire::Route;
 use urf::station;
 use urf::station::wire::{Neighbor, NeighborOptions, NeighborRemove, RouteRemove};
-use urf::types::port;
 
 use crate::linux;
 

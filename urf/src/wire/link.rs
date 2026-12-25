@@ -6,7 +6,7 @@ use packet_api::v1;
 
 use super::{Malformed, known, port_name, wires};
 use crate::arngll::Protocol;
-use crate::types::port;
+use crate::port;
 
 #[derive(
     Debug, Clone, Copy, PartialEq, Eq, Hash, strum::Display, strum::EnumIter, strum::EnumString,

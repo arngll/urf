@@ -199,7 +199,7 @@ impl Em {
     pub fn encode(&self) -> Vec<u8> {
         let mut out = String::new();
         let _ = write!(out, "MID: {}\r\n", self.mid.as_deref().unwrap_or(""));
-        let _ = write!(out, "Date: {}\r\n", urf::types::time::utc(self.date, DATE_LAYOUT));
+        let _ = write!(out, "Date: {}\r\n", urf::time::utc(self.date, DATE_LAYOUT));
         let _ = write!(out, "Type: {}\r\n", <&str>::from(self.msg_type));
         let _ = write!(out, "From: {}\r\n", self.from);
         let _ = write!(out, "To: {}\r\n", written(&self.to));

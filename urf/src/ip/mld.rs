@@ -2,9 +2,9 @@
 
 use std::net::Ipv6Addr;
 
-use crate::codec::igmp::record_membership;
-use crate::codec::ipv6::{ICMPV6, Packet};
-use crate::types::ip::Membership;
+use crate::ip::Membership;
+use crate::ip::igmp::record_membership;
+use crate::ip::ipv6::{ICMPV6, Packet};
 
 const V1_REPORT: u8 = 131;
 const V1_DONE: u8 = 132;

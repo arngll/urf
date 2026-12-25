@@ -225,7 +225,7 @@ pub async fn run(mode: Mode, caller: Caller) -> anyhow::Result<()> {
     let maker = Maker::with_mail(
         handles.clone(),
         MailHandles {
-            clock: urf::types::time::Clock::system(),
+            clock: urf::time::Clock::system(),
             messages: messagesd.messages.clone(),
             profiles: users.profiles.clone(),
             forward,
@@ -248,8 +248,8 @@ pub async fn run(mode: Mode, caller: Caller) -> anyhow::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use urf::port;
     use urf::station::testing::id;
-    use urf::types::port;
 
     const GATEWAYS: &str = r#"
 station { id "N7LEM" }

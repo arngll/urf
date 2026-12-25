@@ -455,7 +455,7 @@ Setting `tap #true` in an interface makes its device a TAP device.
 | `hosts` | The host entries of NET/ROM and ROSE, and which hosts are unreachable, without IO |
 | `circuits` | The circuits of AX.25's virtual circuit mode and of ROSE without IO: which to call, which carry packets, which are idle |
 | `ethernet` | The TAP front end without IO: the Ethernet address of each station, assigned where it has no ARNCE form, and the rewriting of frames, ARP and neighbor discovery between Ethernet's form and the link's |
-| `groups` | The multicast groups that the kernel has joined on an ARNGLL device, learned from its IGMP and MLD reports, which `urf::codec::igmp` and `urf::codec::mld` read |
+| `groups` | The multicast groups that the kernel has joined on an ARNGLL device, learned from its IGMP and MLD reports, which `urf::ip::igmp` and `urf::ip::mld` read |
 | `sixlowpan` | AR-6LoWPAN: header compression and fragmentation, without IO |
 | `lines` | The circuits of `ax25` and `rose` as tasks: each carries packets both ways between one circuit and the interface, which sends on one circuit to a station and only reads any other |
 | `ax25` | The AX.25 side: the endpoints, unconnected packets under 0xCC and 0xCD, the circuits of virtual circuit mode |
@@ -568,7 +568,7 @@ unreachable at once.
 **ARP over AX.25** is the same as the kernel's and LinBPQ's.  It uses
 hardware type 3, protocol type 0x00CC and seven-octet addresses, in UI
 frames under PID 0xCD.  Requests go to `QST-0`, and replies to the
-station that asked.  `urf::codec::arp` reads and writes it.  ipgated
+station that asked.  `urf::arp` reads and writes it.  ipgated
 answers requests only for the addresses that its device holds.
 
 **ARP over ARNGLL** follows the ARNGLL specification.  It uses hardware

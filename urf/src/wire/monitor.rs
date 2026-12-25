@@ -12,7 +12,7 @@ use crate::arngll;
 use crate::arngll::wire as relay;
 use crate::station;
 use crate::types::ax25::Hop;
-use crate::types::{port, time};
+use crate::{port, time};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Direction {

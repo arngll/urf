@@ -38,7 +38,7 @@ fn forward(
     let maint_interval = sc.mail().and_then(|m| m.maint.as_ref()).map(|maint| maint.interval);
     let partners = sc.mail().map(|mail| mail.forward_remotes.clone()).unwrap_or_default();
     let forward = station.messagesd.forward(&partners);
-    let clock = urf::types::time::Clock::system();
+    let clock = urf::time::Clock::system();
     let running = sc.mail().map(|mail| {
         let program = Rfmsgsfwd::new(program::Settings {
             path: station.rfmsgsfwd.clone(),
@@ -92,7 +92,7 @@ fn beacons(station: &Station<'_>, my_id: &station::Id, cancel: &CancellationToke
             station.messagesd.messages.clone(),
             cancel.child_token(),
         );
-        log::info!("mail beacons every {}", urf::types::duration::friendly(beacon.every));
+        log::info!("mail beacons every {}", urf::duration::friendly(beacon.every));
     }
 }
 
@@ -109,7 +109,7 @@ pub(crate) fn start(
     if sc.mail().is_some() {
         tokio::spawn(mail_timer::run_mail_timer(
             station.users.wp.clone(),
-            urf::types::time::Clock::system(),
+            urf::time::Clock::system(),
             cancel.child_token(),
         ));
     }

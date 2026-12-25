@@ -12,11 +12,11 @@ use tokio::runtime::Runtime;
 use urf::ax25::wire::{Effective, Ended, Established, Path as Digipeaters, Version};
 use urf::netrom::wire::Node;
 use urf::packet::double::{Double, Recorder};
+use urf::port;
 use urf::rose;
 use urf::rose::Address;
 use urf::station::testing::id;
 use urf::station::wire::Identity;
-use urf::types::port;
 use urf::wire::calls::{Cause, Figures};
 use urf::wire::link::{Link, Medium};
 

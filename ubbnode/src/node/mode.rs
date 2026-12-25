@@ -83,7 +83,7 @@ impl Wired {
         let node = DefinitionsParser::<NodeCommands>::new(
             node_commands::definitions().clone(),
             NodeHandles {
-                clock: urf::types::time::Clock::system(),
+                clock: urf::time::Clock::system(),
                 packet: self.handles.packet.clone(),
                 my_id: self.station.my_id,
                 my_alias: self.station.my_alias,
@@ -97,7 +97,7 @@ impl Wired {
         let station_tables = DefinitionsParser::<StationCommands>::new(
             station_commands::definitions().clone(),
             StationHandles {
-                clock: urf::types::time::Clock::system(),
+                clock: urf::time::Clock::system(),
                 timezone: jiff::tz::TimeZone::system(),
                 packet: self.handles.packet.clone(),
                 mheard: self.mheard.clone(),
@@ -213,7 +213,7 @@ mod tests {
         let user = io.feed();
         let heard = |port: &str| {
             Event::Observed(Box::new(Observed {
-                port: urf::types::port::Name::parse(port).unwrap(),
+                port: urf::port::Name::parse(port).unwrap(),
                 at: jiff::Timestamp::from_second(45296).unwrap(),
                 how: How::Received(None),
                 frame: Frame::Ax25(Seen {

@@ -180,7 +180,7 @@ pub(crate) fn page_msg_list(
                         td { (m.dst) }
                         td { (m.subject) }
                         td { (m.body_length) }
-                        td { (urf::types::time::shown(m.created)) }
+                        td { (urf::time::shown(m.created)) }
                     }
                 }
             }
@@ -211,7 +211,7 @@ pub(crate) fn page_msg_detail(
             tr { td { "BID" } td { (msg.bid) } }
             tr { td { "Subject" } td { (msg.subject) } }
             tr { td { "Size" } td { (msg.body_length) } }
-            tr { td { "Created" } td { (urf::types::time::shown(msg.created)) } }
+            tr { td { "Created" } td { (urf::time::shown(msg.created)) } }
         }
         div.section {
             h3 { "Body" }
@@ -366,14 +366,14 @@ pub(crate) fn page_fwd_list(bbs_id: &station::Id, partners: &[FwdPartnerEntry]) 
 
 fn timer(interval: Option<Duration>) -> String {
     match interval {
-        Some(interval) => urf::types::duration::friendly(interval),
+        Some(interval) => urf::duration::friendly(interval),
         None => "none".to_owned(),
     }
 }
 
 /// Format a time as a date, or as `(never)` if there is none.
 fn date_or_never(at: Option<jiff::Timestamp>) -> String {
-    at.map_or_else(|| "(never)".to_owned(), urf::types::time::shown)
+    at.map_or_else(|| "(never)".to_owned(), urf::time::shown)
 }
 
 /// Forwarding partner detail.
@@ -517,7 +517,7 @@ pub(crate) fn page_housekeeping(bbs_id: &station::Id, hk: &HkConfig) -> Html {
             div.field { label { "BID Lifetime (days):" } span { (hk.bid_lifetime) } }
             div.field { label { "Maint Interval:" }
                 @if let Some(d) = hk.maint_interval {
-                    span { (urf::types::duration::friendly(d)) }
+                    span { (urf::duration::friendly(d)) }
                 } @else {
                     span { "(disabled)" }
                 }

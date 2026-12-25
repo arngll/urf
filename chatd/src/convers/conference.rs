@@ -13,8 +13,8 @@ use super::protocol::{Change, Host};
 use crate::hub::ClientId;
 use chatd_client::conference::{Attributes, Event, Kind, Member as Seen, Node as Where, Topic};
 use chatd_client::convers::Channel;
+use urf::time::Clock;
 use urf::types::convers::Name;
-use urf::types::time::Clock;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct Id(pub(crate) u64);

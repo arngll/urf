@@ -15,10 +15,10 @@ use tonic::transport::Channel;
 use urf::ax25;
 use urf::ax25::wire::ClientPid;
 use urf::packet;
+use urf::port;
 use urf::station::Id;
 use urf::types::aprs::{Hop, Path};
 use urf::types::ax25::Frame;
-use urf::types::port;
 use urf::wire::calls::{Ax25, Bind};
 use urf::wire::monitor::{self, Ax25Filter, Direction, Kind, Observed, Watch, Watched};
 use weather_api::weather_client::WeatherClient;
@@ -217,8 +217,8 @@ async fn run(
 
 #[cfg(test)]
 mod tests {
+    use urf::port;
     use urf::types::ax25::{Frame, Hop};
-    use urf::types::port;
     use urf::wire::monitor::{
         self, Ax25Filter, Direction, How, Kind, Observed, Seen, Watch, Watched,
     };
@@ -268,7 +268,7 @@ mod tests {
     fn a_frame_heard_through_a_digipeater_is_gated_with_its_star() {
         let config = aprsd::config::AprsConfig {
             id: "N0CALL-5".to_owned(),
-            ports: vec![urf::types::port::Name::parse("vhf0").unwrap()],
+            ports: vec![urf::port::Name::parse("vhf0").unwrap()],
             ..Default::default()
         };
         let mut igate = aprsd::igate::Igate::new(config);

@@ -30,8 +30,7 @@ fn said_or_unknown(text: &str) -> &str {
 }
 
 fn broadcast_line(record: &wp::Record) -> String {
-    let date =
-        urf::types::time::utc(record.last_modified.unwrap_or(Timestamp::UNIX_EPOCH), "%y%m%d");
+    let date = urf::time::utc(record.last_modified.unwrap_or(Timestamp::UNIX_EPOCH), "%y%m%d");
     format!(
         "On {date} {}/{} @ {} zip {} {} {}\r\n",
         record.callsign,

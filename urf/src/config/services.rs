@@ -15,8 +15,8 @@ use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 
 use crate::netrom;
+use crate::port;
 use crate::station;
-use crate::types::port;
 
 // Re-export parent module types used in ServicesConfig.
 use super::{ChatConfig, FingerConfig, HttpConfig, SshConfig, TelnetConfig};

@@ -10,8 +10,7 @@ use urf::kdl::{
     required, string_of,
 };
 use urf::station;
-use urf::types::{interface, port};
-use urf::{arngll, rose};
+use urf::{arngll, interface, port, rose};
 
 mod schema;
 

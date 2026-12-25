@@ -10,11 +10,11 @@ use urf::ax25::wire::{
     Ended, IDLE_MOST, NotConnected, Path, Setting, T1_MOST, T2_MOST, T3_MOST, Version,
 };
 use urf::codec::wire::Input;
+use urf::interface;
 use urf::packet;
 use urf::station;
 use urf::station::codec::{DecodeError, WireId};
 use urf::types::ax25::Hop;
-use urf::types::interface;
 use urf::wire::Bounded;
 use urf::wire::calls::{Ax25, Cause, SequenceNumbers};
 

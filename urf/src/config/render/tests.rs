@@ -29,10 +29,10 @@ use crate::rose::MaxCalls;
 use crate::rose::testing::max_calls;
 use crate::station;
 use crate::station::wire::{NeighborOptions, PortIdentity};
-use crate::types::{abtp, ha, message, port};
+use crate::types::{abtp, ha, message};
 use crate::wire::Bounded;
 use crate::wire::link::{Framing, Mode, Modulation};
-use crate::{ax25, netrom, rose};
+use crate::{ax25, netrom, port, rose};
 
 const SPAN_SECONDS: u64 = 631_107_417_600;
 

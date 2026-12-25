@@ -11,11 +11,10 @@ use urf::ax25::wire::{
 };
 use urf::packet;
 use urf::station::testing::id;
-use urf::types::interface;
-use urf::types::port;
 use urf::wire::calls::{Ax25, Cause, CircuitStatus, Figures, SequenceNumbers};
 use urf::wire::link::{Link, Medium};
 use urf::wire::{Bounded, Settings, State as CircuitState};
+use urf::{interface, port};
 
 use super::*;
 use crate::associations;

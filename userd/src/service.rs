@@ -6,7 +6,7 @@ use tonic::transport::server::Router;
 use urf::service::well_formed;
 use urf::station;
 use urf::store::StoreError;
-use urf::types::time::Clock;
+use urf::time::Clock;
 use user_api::v1::accounts_server::AccountsServer;
 use user_api::v1::profiles_server::ProfilesServer;
 use user_api::v1::sessions_server::SessionsServer;

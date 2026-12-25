@@ -11,12 +11,12 @@ use urf::netrom::routing::Quality;
 use urf::netrom::wire::NeighborSettings;
 use urf::packet::identity::{File, Identity};
 use urf::packet::{self, Control};
+use urf::port;
 use urf::rose;
 use urf::rose::MaxCalls;
 use urf::rose::wire::Route;
 use urf::station;
 use urf::station::wire::{Neighbor, NeighborOptions, NeighborRemove, RouteRemove};
-use urf::types::port;
 use urf::wire::Bounded;
 use urf::wire::link::Mode;
 

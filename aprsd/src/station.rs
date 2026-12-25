@@ -9,8 +9,8 @@ use std::collections::HashMap;
 use urf::types::aprs::Station;
 
 use crate::types::{Extension, Located, Payload};
+use urf::port;
 use urf::types::geo::Position;
-use urf::types::port;
 
 /// Station aging timeout in seconds (12 hours).
 pub const STATION_AGE_SECS: u64 = 12 * 3600;
@@ -158,8 +158,8 @@ mod tests {
         })
     }
 
-    fn vhf0() -> urf::types::port::Name {
-        urf::types::port::Name::parse("vhf0").unwrap()
+    fn vhf0() -> urf::port::Name {
+        urf::port::Name::parse("vhf0").unwrap()
     }
 
     #[test]

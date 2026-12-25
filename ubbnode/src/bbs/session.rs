@@ -6,8 +6,8 @@ use messagesd_client::message::{Read, Requester, Scope};
 use urf::mail::{BbsConfig, Delivery, prefixed};
 use urf::station;
 use urf::store::StoreError;
+use urf::time::Clock;
 use urf::types::message;
-use urf::types::time::Clock;
 use urf::types::user;
 
 use crate::session::Proven;

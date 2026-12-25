@@ -3,9 +3,9 @@
 use rand::SeedableRng;
 use rand::rngs::StdRng;
 use tonic::{Code, Request, Status};
+use urf::crypto::srp;
 use urf::station;
 use urf::station::testing::who;
-use urf::types::crypto::srp;
 use urf::types::message;
 use urf::types::user::testing::NOW;
 use urf::types::user::{Change, Known, Profile, Query, Said, Source};

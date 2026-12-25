@@ -2,9 +2,9 @@
 
 use std::net::Ipv4Addr;
 
+use crate::arp::{Operation, Packet};
 use crate::station;
 use crate::station::codec::DecodeError;
-use crate::types::arp::{Operation, Packet};
 use proptest::prelude::*;
 
 use super::{Error, encode, encode_ethernet, parse, parse_ethernet};
@@ -163,7 +163,7 @@ mod arngll_form {
 
     use super::super::{Error, encode_arngll, parse_arngll};
     use crate::arngll::Address;
-    use crate::types::arp::{Operation, Packet};
+    use crate::arp::{Operation, Packet};
 
     const N6DRC: [u8; 8] = [0x5C, 0xAC, 0x70, 0xF8, 0, 0, 0, 0];
     const NA1SS: [u8; 8] = [0x57, 0xC4, 0x79, 0xB8, 0, 0, 0, 0];

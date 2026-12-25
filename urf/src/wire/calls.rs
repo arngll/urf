@@ -15,8 +15,7 @@ use super::{
 };
 use crate::rose::codec::packet::{INTERRUPT_DATA_MOST, InterruptData};
 use crate::station;
-use crate::types::time;
-use crate::{ax25, netrom, rose};
+use crate::{ax25, netrom, rose, time};
 
 pub trait Value: Clone + fmt::Debug + PartialEq + Send + Sync + 'static {}
 

@@ -4,7 +4,7 @@ use anyhow::Context as _;
 
 use urf::service::Service;
 use urf::station;
-use urf::types::time::Clock;
+use urf::time::Clock;
 use userd::command::{self, Command};
 use userd::config::Config;
 use userd::store::Stores;

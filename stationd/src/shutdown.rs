@@ -11,10 +11,10 @@ use futures_util::future::Shared;
 use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 
+use urf::duration;
 use urf::packetd::Protocol;
 use urf::station;
 use urf::stationd::lookup::Service;
-use urf::types::duration;
 use userd_client::sessions::{Draining, Sessions};
 
 use crate::supervisor::Supervisor;

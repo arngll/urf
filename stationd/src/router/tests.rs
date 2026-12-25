@@ -13,7 +13,7 @@ use urf::packet::double::example::{
 use urf::packet::double::{Double, Recorder, serve_at, serve_control, serve_descriptors};
 use urf::service::passing::{Passed, pair};
 use urf::station::testing::id;
-use urf::types::time::Clock;
+use urf::time::Clock;
 use userd_client::sessions::Sessions;
 
 mod userd_double;
@@ -286,12 +286,7 @@ async fn a_call_for_ubbnode_is_handed_to_it_unanswered_and_listed_until_it_exits
     let session = &listed[0];
     assert_eq!(
         (session.caller, session.protocol, session.service.as_str(), &session.port),
-        (
-            id("W1AW-5"),
-            Protocol::Ax25,
-            "node",
-            &Some(urf::types::port::Name::parse("vhf").unwrap())
-        )
+        (id("W1AW-5"), Protocol::Ax25, "node", &Some(urf::port::Name::parse("vhf").unwrap()))
     );
     assert_eq!(session.remote, Some(Address::Station(id("W1AW-5"))));
 

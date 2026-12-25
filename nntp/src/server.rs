@@ -34,7 +34,7 @@ where
     S: AsyncRead + AsyncWrite + Unpin,
 {
     let mut conn = Connection {
-        clock: urf::types::time::Clock::system(),
+        clock: urf::time::Clock::system(),
         lines: Lines::new(stream),
         session: Session::new(*node_id),
         auth,
@@ -58,7 +58,7 @@ where
 }
 
 struct Connection<'a, S> {
-    clock: urf::types::time::Clock,
+    clock: urf::time::Clock,
     lines: Lines<S>,
     session: Session,
     auth: &'a auth::AuthService,
@@ -413,10 +413,7 @@ mod tests {
         let forward = messagesd::test_util::forward_for(&ts.messagesd.messages);
         let (stream, _peer) = tokio::io::duplex(4096);
         let mut conn = Connection {
-            clock: urf::types::time::Clock::fixed(jiff::Timestamp::constant(
-                1_700_000_000,
-                500_000_000,
-            )),
+            clock: urf::time::Clock::fixed(jiff::Timestamp::constant(1_700_000_000, 500_000_000)),
             lines: Lines::new(stream),
             session: Session::new(ts.my_id),
             requester: Requester::Anonymous,
@@ -447,7 +444,7 @@ mod tests {
         let forward = messagesd::test_util::forward_for(&ts.messagesd.messages);
         let (stream, mut client) = tokio::io::duplex(4096);
         let mut conn = Connection {
-            clock: urf::types::time::Clock::system(),
+            clock: urf::time::Clock::system(),
             lines: Lines::new(stream),
             session: Session::new(ts.my_id),
             requester: Requester::Anonymous,
@@ -457,8 +454,7 @@ mod tests {
             forward: Some(&forward),
         };
         for second in [1_700_000_000, 1_700_000_060] {
-            conn.clock =
-                urf::types::time::Clock::fixed(jiff::Timestamp::from_second(second).unwrap());
+            conn.clock = urf::time::Clock::fixed(jiff::Timestamp::from_second(second).unwrap());
             conn.post(Posting {
                 categories: vec!["WX".into(), "ALL".into()],
                 message_id: Some("one@client.example".into()),

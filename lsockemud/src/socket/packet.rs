@@ -5,9 +5,8 @@ use rustix::io::Errno;
 use urf::ax25;
 use urf::station;
 use urf::types::ax25::Frame;
-use urf::types::interface;
-use urf::types::port;
 use urf::wire::monitor::{Direction, Frame as Monitored, Observed, Watch, Watched};
+use urf::{interface, port};
 
 use super::{Frames, SocketLevel};
 use crate::config::Addressing;

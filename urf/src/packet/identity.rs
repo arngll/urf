@@ -14,9 +14,8 @@ use crate::station::wire::{
     Configure, Neighbor, NeighborOptions, NeighborRemove, NeighborStatus, PortIdentity, RouteRemove,
 };
 use crate::station::{self, Id};
-use crate::types::port;
 use crate::wire::link::Mode;
-use crate::{arngll, rose};
+use crate::{arngll, port, rose};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NetromRoute {

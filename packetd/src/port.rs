@@ -19,7 +19,7 @@ use urf::{ax25, rose};
 use crate::config::{Digipeat, PortArngll, PortConfig};
 use crate::heard;
 
-pub(crate) use urf::types::port::{LOCAL, LOCAL_NAME, Name, Num};
+pub(crate) use urf::port::{LOCAL, LOCAL_NAME, Name, Num};
 
 /// The port numbered `n`, for a number known not to be zero.
 ///

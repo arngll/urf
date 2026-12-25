@@ -7,11 +7,11 @@ use bytes::Bytes;
 use packet_api::v1;
 use urf::ax25::wire::NeighborLinked;
 use urf::packet::double::{Double, Recorder, serve_at};
+use urf::port;
 use urf::rose::wire::{Digipeaters, Identifiers, Path, Station, UserData};
 use urf::rose::{self, Address};
 use urf::station::testing::id;
 use urf::station::wire::Identity;
-use urf::types::port;
 use urf::wire::calls::{Bind, Rose};
 use urf::wire::link::{Link, Medium};
 

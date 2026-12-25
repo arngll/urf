@@ -10,8 +10,8 @@ use urf::config::MailConfig;
 use urf::station;
 use urf::station::testing::id;
 use urf::stationd::testing::serving::{self, Listening};
+use urf::time::Clock;
 use urf::types::message::testing::NOW;
-use urf::types::time::Clock;
 
 use crate::Station;
 use crate::store::Stores;

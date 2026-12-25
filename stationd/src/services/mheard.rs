@@ -55,7 +55,7 @@ mod tests {
     fn a_station_heard_is_recorded_on_its_port_with_its_path() {
         let at = jiff::Timestamp::from_second(45296).unwrap();
         let event = Heard {
-            port: urf::types::port::Name::parse("vhf0").unwrap(),
+            port: urf::port::Name::parse("vhf0").unwrap(),
             at,
             station: Station::Ax25(id("W1AW")),
             via: vec![
@@ -67,7 +67,7 @@ mod tests {
             heard(&event),
             Some(urf::types::mheard::Heard {
                 id: id("W1AW"),
-                port: Some(urf::types::port::Name::parse("vhf0").unwrap()),
+                port: Some(urf::port::Name::parse("vhf0").unwrap()),
                 mode: urf::types::mheard::Mode::Packet,
                 timestamp: at,
                 digis: vec![id("RELAY"), id("WIDE2-1")],

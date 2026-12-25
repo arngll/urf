@@ -6,9 +6,9 @@ use std::time::{Duration, Instant};
 
 use bytes::Bytes;
 use proptest::prelude::*;
+use urf::arp::{Operation, Packet};
 use urf::station;
 use urf::station::testing::id;
-use urf::types::arp::{Operation, Packet};
 
 use super::*;
 
@@ -88,7 +88,7 @@ fn three_requests_five_seconds_apart_then_host_unreachable() {
     assert_eq!(resolve.tick(t0 + secs(4), OURS), vec![]);
     assert_eq!(resolve.tick(t0 + secs(5), OURS), vec![request_for(W1AW_AT)]);
     assert_eq!(resolve.tick(t0 + secs(10), OURS), vec![request_for(W1AW_AT)]);
-    let unreachable = urf::codec::ip::host_unreachable(W1AW_AT, &waiting).unwrap();
+    let unreachable = urf::ip::host_unreachable(W1AW_AT, &waiting).unwrap();
     assert_eq!(
         resolve.tick(t0 + secs(15), OURS),
         vec![Action::Unreachable(Some(unreachable.clone()))]
@@ -259,7 +259,7 @@ fn an_unacknowledged_station_is_unreachable_for_a_minute_fixed_or_learned() {
     let fixed = Ipv4Addr::new(44, 0, 0, 7);
     resolve.heard(t0, OURS, reply_from_w1aw());
     let unreachable =
-        |to| Action::Unreachable(Some(urf::codec::ip::host_unreachable(to, &packet(to)).unwrap()));
+        |to| Action::Unreachable(Some(urf::ip::host_unreachable(to, &packet(to)).unwrap()));
     assert_eq!(
         resolve.unacknowledged(t0, OURS, id("W1AW-5"), W1AW_AT, packet(W1AW_AT)),
         vec![unreachable(W1AW_AT)]
@@ -317,7 +317,7 @@ fn a_packet_through_a_gateway_that_never_answers_is_unreachable_from_the_gateway
     resolve.packet(t0, OURS, W1AW_AT, packet(far));
     resolve.tick(t0 + secs(5), OURS);
     resolve.tick(t0 + secs(10), OURS);
-    let unreachable = urf::codec::ip::host_unreachable(W1AW_AT, &packet(far)).unwrap();
+    let unreachable = urf::ip::host_unreachable(W1AW_AT, &packet(far)).unwrap();
     assert_eq!(
         resolve.tick(t0 + secs(15), OURS),
         vec![Action::Unreachable(Some(unreachable.clone()))]
@@ -336,7 +336,7 @@ fn n6drc_at() -> Ipv6Addr {
 }
 
 fn packet6(to: Ipv6Addr) -> Bytes {
-    Bytes::from(urf::codec::ipv6::write(OURS6[0], to, 64, 17, &[0x30, 0x39, 0, 0x35, 0, 8, 0, 0]))
+    Bytes::from(urf::ip::ipv6::write(OURS6[0], to, 64, 17, &[0x30, 0x39, 0, 0x35, 0, 8, 0, 0]))
 }
 
 fn neighbors() -> Resolve<Ipv6Addr, urf::arngll::Address> {
@@ -368,8 +368,7 @@ fn three_unanswered_solicitations_write_address_unreachable() {
     assert_eq!(neighbors.packet(t0, OURS6, global(9), packet6(global(9))), vec![ask.clone()]);
     assert_eq!(neighbors.tick(t0 + secs(5), OURS6), vec![ask.clone()]);
     assert_eq!(neighbors.tick(t0 + secs(10), OURS6), vec![ask]);
-    let unreachable =
-        urf::codec::ipv6::address_unreachable(global(9), &packet6(global(9))).unwrap();
+    let unreachable = urf::ip::ipv6::address_unreachable(global(9), &packet6(global(9))).unwrap();
     assert_eq!(neighbors.tick(t0 + secs(15), OURS6), vec![Action::Unreachable(Some(unreachable))]);
 }
 

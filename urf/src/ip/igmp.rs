@@ -2,8 +2,7 @@
 
 use std::net::Ipv4Addr;
 
-use crate::codec::checksum;
-use crate::types::ip::Membership;
+use crate::ip::{Membership, checksum};
 
 const V1_REPORT: u8 = 0x12;
 const V2_REPORT: u8 = 0x16;

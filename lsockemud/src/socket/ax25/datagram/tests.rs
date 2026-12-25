@@ -8,8 +8,7 @@ use rustix::io::Errno;
 use urf::ax25::wire::{ClientPid, Path, Received, Send, SendRaw};
 use urf::station::testing::id;
 use urf::types::ax25::{Frame, Hop};
-use urf::types::interface;
-use urf::types::port;
+use urf::{interface, port};
 use urf_protocol::ax25::{ControlField, Pid, Poll, PollFinal, UnnumberedKind};
 
 use super::*;

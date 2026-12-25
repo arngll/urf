@@ -28,7 +28,7 @@ pub enum ScriptCommand {
     /// Use text-mode forwarding instead of FBB binary.
     TextForwarding,
     /// Interlock: only connect if the specified port is free.
-    Interlock { port: urf::types::port::Num },
+    Interlock { port: urf::port::Num },
     /// Set idle timeout for this session.
     IdleTime { idle: Duration },
     /// Remote system needs LF line endings.

@@ -602,7 +602,7 @@ fn parse_date_and_time(text: &str, now: Timestamp) -> Option<Timestamp> {
 
 /// Convert a timestamp to NNTP DATE format: YYYYMMDDHHMMSS.
 fn format_nntp_date(at: Timestamp) -> String {
-    urf::types::time::utc(at, "%Y%m%d%H%M%S")
+    urf::time::utc(at, "%Y%m%d%H%M%S")
 }
 
 /// Parse NNTP date/time arguments into a [`Timestamp`].

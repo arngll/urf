@@ -65,7 +65,7 @@ pub async fn serve(
     };
     let greeting = Greeting::ok(None, &format!("{node_id} IMAP4rev1 ready"))?.into_static();
     let mut conn = Connection {
-        clock: urf::types::time::Clock::system(),
+        clock: urf::time::Clock::system(),
         server: Server::new(Options::default(), greeting),
         session: Session::new(),
         auth,
@@ -121,7 +121,7 @@ pub async fn serve(
 }
 
 struct Connection<'a> {
-    clock: urf::types::time::Clock,
+    clock: urf::time::Clock,
     server: Server,
     session: Session,
     auth: &'a auth::AuthService,
@@ -1075,7 +1075,7 @@ mod tests {
         login: Login,
     ) -> Connection<'a> {
         let mut conn = Connection {
-            clock: urf::types::time::Clock::fixed(NOW),
+            clock: urf::time::Clock::fixed(NOW),
             server: Server::new(Options::default(), Greeting::ok(None, "ready").unwrap()),
             session: Session::new(),
             auth: &ts.users.auth,

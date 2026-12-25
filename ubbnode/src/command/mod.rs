@@ -17,10 +17,10 @@ use urf::netrom;
 use urf::netrom::routing;
 
 use jiff::Timestamp;
+use urf::port;
 use urf::station;
 use urf::types::fwd_history;
 use urf::types::message;
-use urf::types::port;
 
 /// A session entry (for the `USERS` command).
 #[derive(Debug, Clone, PartialEq)]

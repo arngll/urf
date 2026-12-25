@@ -35,7 +35,7 @@ pub(crate) fn factory(
         profiles: users.profiles.clone(),
         forward,
         config,
-        clock: urf::types::time::Clock::system(),
+        clock: urf::time::Clock::system(),
     };
     let auth = users.auth.clone();
     Box::new(move |state| -> AppModeFuture {

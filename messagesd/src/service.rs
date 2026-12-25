@@ -16,8 +16,8 @@ use tonic::transport::server::Router;
 use urf::mail::Delivery;
 use urf::service::well_formed;
 use urf::store::StoreError;
+use urf::time::Clock;
 use urf::types::message;
-use urf::types::time::Clock;
 
 use crate::delivery::Rules;
 use crate::store::{self, Stores};

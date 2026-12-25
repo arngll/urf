@@ -25,11 +25,10 @@ use urf::dial;
 use urf::packet;
 use urf::rose::wire as x25;
 use urf::station;
-use urf::types::port;
 use urf::wire::calls::{Ax25, Bind, Netrom, Rose};
 use urf::wire::link::Link;
 use urf::wire::{Malformed, Settings};
-use urf::{arngll, ax25, netrom, rose};
+use urf::{arngll, ax25, netrom, port, rose};
 
 /// What the call is placed over, or the datagram sent by.
 #[derive(Clone, Copy, PartialEq, Eq, clap::ValueEnum)]

@@ -2,7 +2,7 @@
 
 use tonic::{Request, Response, Status};
 use urf::service::well_formed;
-use urf::types::time::Clock;
+use urf::time::Clock;
 use urf::wire::moment;
 use user_api::v1;
 use userd_client::wire;

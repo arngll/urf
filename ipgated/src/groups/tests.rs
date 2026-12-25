@@ -2,7 +2,7 @@
 
 use std::net::{Ipv4Addr, Ipv6Addr};
 
-use urf::types::ip::Membership;
+use urf::ip::Membership;
 
 use super::*;
 

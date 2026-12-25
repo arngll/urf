@@ -125,7 +125,7 @@ impl fmt::Display for Name {
 /// # Examples
 ///
 /// ```
-/// use urf::types::port;
+/// use urf::port;
 ///
 /// let p = port::Num::new(1).unwrap();
 /// assert_eq!(p.get(), 1);
@@ -142,7 +142,7 @@ impl Num {
     /// value is zero.
     ///
     /// ```
-    /// use urf::types::port;
+    /// use urf::port;
     ///
     /// assert!(port::Num::new(1).is_some());
     /// assert!(port::Num::new(65535).is_some());

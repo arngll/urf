@@ -37,7 +37,7 @@ pub(crate) fn format_header_beacon(headers: &[message::Header]) -> Vec<u8> {
     let mut out = String::new();
 
     for hdr in headers {
-        let ts = urf::types::time::utc(hdr.created, "%y%m%d");
+        let ts = urf::time::utc(hdr.created, "%y%m%d");
 
         let _ = write!(
             out,
@@ -148,10 +148,10 @@ mod tests {
     use super::*;
     use jiff::Timestamp;
     use std::collections::BTreeMap;
+    use urf::port;
     use urf::transport::Port;
     use urf::types::message::Header;
     use urf::types::message::Type;
-    use urf::types::port;
 
     fn make_header(id: u32, msg_type: Type, from: &str, to: &str, subject: &str) -> Header {
         // 2024-03-04 16:00:00 UTC
@@ -253,7 +253,7 @@ mod tests {
 
     fn two_meters() -> BTreeMap<port::Num, Port> {
         let num = port::Num::new(1).unwrap();
-        BTreeMap::from([(num, Port { num, name: urf::types::port::Name::parse("2m").unwrap() })])
+        BTreeMap::from([(num, Port { num, name: urf::port::Name::parse("2m").unwrap() })])
     }
 
     #[tokio::test(start_paused = true)]
@@ -266,7 +266,7 @@ mod tests {
         let (sent, mut heard) = tokio::sync::mpsc::unbounded_channel();
         let config = MailBeaconConfig {
             every: std::time::Duration::from_secs(600),
-            ports: vec![urf::types::port::Name::parse("2m").unwrap()],
+            ports: vec![urf::port::Name::parse("2m").unwrap()],
             headers: true,
             mail_for: true,
         };
@@ -284,15 +284,15 @@ mod tests {
         let header = "1      B      4 WX            N7LEM  240304 Storm\r1      !!\r";
         assert_eq!(
             heard.recv().await.unwrap(),
-            (urf::types::port::Name::parse("2m").unwrap(), fbb, header.as_bytes().to_vec())
+            (urf::port::Name::parse("2m").unwrap(), fbb, header.as_bytes().to_vec())
         );
         assert_eq!(
             heard.recv().await.unwrap(),
-            (urf::types::port::Name::parse("2m").unwrap(), mail, b"Mail for: K1ABC\r".to_vec())
+            (urf::port::Name::parse("2m").unwrap(), mail, b"Mail for: K1ABC\r".to_vec())
         );
         assert_eq!(
             heard.recv().await.unwrap(),
-            (urf::types::port::Name::parse("2m").unwrap(), mail, b"Mail for: K1ABC\r".to_vec()),
+            (urf::port::Name::parse("2m").unwrap(), mail, b"Mail for: K1ABC\r".to_vec()),
             "the next beacon repeats who has mail and says nothing of the bulletin already announced"
         );
         cancel.cancel();
@@ -323,7 +323,7 @@ mod tests {
         let mail = station::Id::parse("MAIL").unwrap();
         assert_eq!(
             heard.recv().await.unwrap(),
-            (urf::types::port::Name::parse("2m").unwrap(), mail, b"Mail for: K1ABC\r".to_vec())
+            (urf::port::Name::parse("2m").unwrap(), mail, b"Mail for: K1ABC\r".to_vec())
         );
         cancel.cancel();
     }

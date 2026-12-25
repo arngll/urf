@@ -8,10 +8,10 @@ use bytes::Bytes;
 use tokio::sync::{mpsc, watch};
 use urf::arngll::wire::{Arngll, Destination, ListenEvent, Protocols, Received};
 use urf::arngll::{self, Address, Group, Protocol};
-use urf::codec::nd::{self, Advertisement, Message, Solicitation};
+use urf::ip::nd::{self, Advertisement, Message, Solicitation};
 use urf::packet::{Endpoint, Handle};
-use urf::types::{arp, port};
 use urf::wire::link::Port;
+use urf::{arp, port};
 
 use crate::config;
 use crate::resolve;
@@ -82,7 +82,7 @@ impl Carried for Ipv4Addr {
 
     fn ask(local: Address, target: Self, from: Self) -> (Destination, Bytes) {
         let request = resolve::request(local, from, target);
-        (Destination::AllStations, Bytes::from(urf::codec::arp::encode_arngll(&request)))
+        (Destination::AllStations, Bytes::from(urf::arp::encode_arngll(&request)))
     }
 
     fn answer(
@@ -92,7 +92,7 @@ impl Carried for Ipv4Addr {
     ) -> Option<(Destination, Bytes)> {
         let asker = asker?;
         let reply = resolve::reply_to(local, target, asker);
-        Some((Destination::Station(asker.1), Bytes::from(urf::codec::arp::encode_arngll(&reply))))
+        Some((Destination::Station(asker.1), Bytes::from(urf::arp::encode_arngll(&reply))))
     }
 
     fn read(received: Received) -> Heard<Self> {
@@ -103,7 +103,7 @@ impl Carried for Ipv4Addr {
         if Self::is(&payload) {
             return Heard::Packet { from, everyone, packet: payload };
         }
-        let Ok(arp) = urf::codec::arp::parse_arngll(&payload) else { return Heard::Unreadable };
+        let Ok(arp) = urf::arp::parse_arngll(&payload) else { return Heard::Unreadable };
         Heard::Neighbor { heard: arp.into(), from, everyone, payload }
     }
 }
@@ -156,7 +156,7 @@ impl Carried for Ipv6Addr {
     }
 
     fn classify(from: Address, everyone: bool, payload: Bytes) -> Heard<Self> {
-        let Ok(packet) = urf::codec::ipv6::parse(&payload) else {
+        let Ok(packet) = urf::ip::ipv6::parse(&payload) else {
             return Heard::Unreadable;
         };
         match nd::parse(&packet) {
@@ -362,7 +362,7 @@ impl<V: Carried> Side<V> {
 
 impl Side<Ipv4Addr> {
     pub(crate) fn arp(&self, to: Destination, packet: &arp::Packet<Address>) {
-        self.transmit(to, &Bytes::from(urf::codec::arp::encode_arngll(packet)));
+        self.transmit(to, &Bytes::from(urf::arp::encode_arngll(packet)));
     }
 }
 

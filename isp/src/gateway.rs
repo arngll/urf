@@ -59,12 +59,12 @@ pub fn start_isp_gateway(
             "ISP gateway: fetching by POP3 from {}:{} every {}",
             pop3.host,
             pop3.port,
-            urf::types::duration::friendly(config.poll_interval),
+            urf::duration::friendly(config.poll_interval),
         );
     }
 
     let tls = client_connector();
-    let clock = urf::types::time::Clock::system();
+    let clock = urf::time::Clock::system();
     tokio::spawn(async move {
         let interval = config.poll_interval;
         loop {

@@ -221,7 +221,7 @@ pub struct Station {
     pub status: String,
     pub last_heard: u64,
     pub packet_count: u32,
-    pub last_port: Option<super::port::Name>,
+    pub last_port: Option<crate::port::Name>,
     /// Position history: (timestamp, position) pairs, newest last.
     pub position_history: VecDeque<(u64, Position)>,
 }

@@ -7,7 +7,7 @@ use bytes::Bytes;
 use urf::packet::double::example::{ax25_caller, ax25_established, handed_ax25, node_identity};
 use urf::packet::double::{Double, Recorder, connection};
 use urf::service::passing::{Passer, pair};
-use urf::types::time::Clock;
+use urf::time::Clock;
 
 use super::*;
 use crate::test_util::{config, served};

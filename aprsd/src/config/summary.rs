@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: ISC
 
+use urf::duration::friendly;
 use urf::listen::Listen;
-use urf::types::duration::friendly;
 
 use super::{AprsConfig, Daemon};
 

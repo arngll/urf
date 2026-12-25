@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 
 use bytes::Bytes;
 use urf::arngll;
-use urf::types::arp::{Operation, Packet};
+use urf::arp::{Operation, Packet};
 
 const ASK_EVERY: Duration = Duration::from_secs(5);
 const ASKS: u8 = 3;
@@ -32,7 +32,7 @@ impl<H> Family<H> for Ipv4Addr {
 
 impl Family<arngll::Address> for Ipv6Addr {
     fn unreachable(next_hop: Self, packet: &[u8]) -> Option<Vec<u8>> {
-        urf::codec::ipv6::address_unreachable(next_hop, packet)
+        urf::ip::ipv6::address_unreachable(next_hop, packet)
     }
 
     fn read(self) -> Option<arngll::Address> {
@@ -311,7 +311,7 @@ fn unreachable<P: Family<H>, H>(next_hop: P, packet: &[u8]) -> Action<P, H> {
 }
 
 pub(crate) fn host_unreachable(next_hop: Ipv4Addr, packet: &[u8]) -> Option<Vec<u8>> {
-    urf::codec::ip::host_unreachable(next_hop, packet)
+    urf::ip::host_unreachable(next_hop, packet)
 }
 
 #[cfg(test)]

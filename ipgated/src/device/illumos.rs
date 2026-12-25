@@ -7,7 +7,7 @@ use std::process::Command;
 
 use libc::c_int;
 use tun_rs::AsyncDevice;
-use urf::types::interface::Name;
+use urf::interface::Name;
 
 use super::{Kind, Mtu};
 use crate::ethernet::Address;

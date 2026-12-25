@@ -24,13 +24,12 @@ use tonic::{Request, Response, Status, Streaming};
 use crate::handover::{self, MATCHED, Tie, Tied};
 use crate::rose::wire::{CallStatus, SwitchedCall};
 use crate::station::wire::{Neighbor, NeighborRemove, NeighborStatus, RouteRemove, Routes};
-use crate::types::port;
 use crate::wire::State;
 use crate::wire::calls::{
     Ax25, Circuit, CircuitStatus, Figures, HandedCall, Netrom, Protocol, Ring, Ringing, Rose,
 };
 use crate::wire::link::{Offers, Port};
-use crate::{ax25, netrom};
+use crate::{ax25, netrom, port};
 
 type Events<T> = Pin<Box<dyn Stream<Item = Result<T, Status>> + Send>>;
 

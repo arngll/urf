@@ -6,10 +6,10 @@ use std::net::{IpAddr, Ipv4Addr};
 use bytes::Bytes;
 
 use urf::arngll::{self, Eui48, HamAddr};
-use urf::codec::nd::{self, LinkLayer};
+use urf::arp;
+use urf::ip::nd::{self, LinkLayer};
 use urf::rose;
 use urf::station;
-use urf::types::arp;
 
 const ASSIGNED: u8 = 0x06;
 const GROUP_BIT: u8 = 0x01;
@@ -194,7 +194,7 @@ impl<S: Station> Tap<S> {
             target_hardware: Some(asked.sender_hardware),
             target: asked.sender,
         };
-        let written = urf::codec::arp::encode_ethernet(&told);
+        let written = urf::arp::encode_ethernet(&told);
         Some(Frame::write(Address(asked.sender_hardware), mac, Kind::Arp, &written))
     }
 
@@ -204,7 +204,7 @@ impl<S: Station> Tap<S> {
 }
 
 pub(crate) fn ipv4_of(payload: &[u8]) -> Option<(Ipv4Addr, Bytes)> {
-    let header = urf::codec::ip::parse(payload).ok()?;
+    let header = urf::ip::parse(payload).ok()?;
     let length = usize::from(header.length).min(payload.len());
     Some((header.dst, Bytes::copy_from_slice(&payload[..length])))
 }

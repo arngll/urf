@@ -577,7 +577,7 @@ mod tests {
         let (ts, _cancel) = messagesd::test_util::spawn_station();
         let directory = tempfile::tempdir().unwrap();
         let config = chatd::test_util::config(directory.path(), "chat {\n}\n");
-        let clock = urf::types::time::Clock::fixed(jiff::Timestamp::constant(1_700_000_000, 0));
+        let clock = urf::time::Clock::fixed(jiff::Timestamp::constant(1_700_000_000, 0));
         let served = chatd::test_util::served(&config, None, &clock);
         let operator = urf::station::testing::who("W1AW");
         ts.users.auth.set_password(&operator, "secret").await.unwrap();

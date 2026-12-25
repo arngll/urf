@@ -54,7 +54,7 @@ impl Station {
 
 #[derive(Clone)]
 pub struct HttpState {
-    pub clock: urf::types::time::Clock,
+    pub clock: urf::time::Clock,
     pub station: Station,
     pub packetd: Arc<urf::packetd::Protocol>,
     pub sessions: userd_client::sessions::Sessions,

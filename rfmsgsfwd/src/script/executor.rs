@@ -40,7 +40,7 @@ pub struct Script {
 pub enum Running {
     AwaitingLine(AwaitingLine),
     Paused { delay: Duration, then: Ready },
-    Interlocked { port: urf::types::port::Num, then: Interlock },
+    Interlocked { port: urf::port::Num, then: Interlock },
     Done(ScriptFlags),
     Retry { delay: Duration, script: Script },
     Failed(String),
@@ -498,7 +498,7 @@ mod tests {
         let (sends, running) = started(&["C RELAY", "INTERLOCK 2", "C W1AW"]);
         assert_eq!(sends, Vec::<Vec<u8>>::new());
         assert!(
-            matches!(running, Running::Interlocked { port, .. } if port == urf::types::port::Num::new(2).unwrap())
+            matches!(running, Running::Interlocked { port, .. } if port == urf::port::Num::new(2).unwrap())
         );
         let (sends, running) = interlocked(running).found(Port::Free);
         assert_eq!(sends, [b"C W1AW\r".to_vec()]);

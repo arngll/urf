@@ -192,7 +192,7 @@ fn script_heard(
     Ok(())
 }
 
-async fn port_busy(packet: &urf::packetd::Protocol, port: urf::types::port::Num) -> bool {
+async fn port_busy(packet: &urf::packetd::Protocol, port: urf::port::Num) -> bool {
     let ports = packet.ports();
     match packet.status().await {
         Ok(status) => status.circuits.iter().any(|circuit| {

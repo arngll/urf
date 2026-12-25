@@ -22,9 +22,9 @@ use crate::config;
 use crate::config::services::{Destination, ServicesConfig, TcpBinding};
 use crate::netrom;
 use crate::packetd::NotConnected;
+use crate::port;
 use crate::station;
 use crate::transport::{Address, CircuitId, Protocol};
-use crate::types::port;
 
 // ── Destinations ─────────────────────────────────────────────────
 
@@ -534,7 +534,7 @@ mod tests {
     fn a_service_is_not_advertised_at_the_address_of_an_interface_of_lsockemuds() {
         let mut config = configured();
         let interface = |address| config::lsockemud::Interface {
-            name: crate::types::interface::Name::parse("nr0").unwrap(),
+            name: crate::interface::Name::parse("nr0").unwrap(),
             addressing: config::lsockemud::Addressing::Netrom { id: id(address), alias: None },
         };
         let lsockemud = |address| config::lsockemud::Config {

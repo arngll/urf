@@ -8,9 +8,9 @@ use packet_api::v1;
 use urf_protocol::ax25::{Modulus, Pid};
 use urf_protocol::seq::SequenceNumbers;
 
+use crate::port;
 use crate::station;
 use crate::types::ax25::{Frame, Hop};
-use crate::types::port;
 use crate::wire::link::{Attempt, Link, Mode, Reception};
 use crate::wire::{
     Bounded, Conflict, Malformed, Settings, Via, duration, each, length, moment, octet, optional,
@@ -891,7 +891,7 @@ impl From<Received> for v1::ax25::Received {
     fn from(received: Received) -> Self {
         Self {
             port: received.port.into(),
-            at: Some(crate::types::time::wire_timestamp(received.at)),
+            at: Some(crate::time::wire_timestamp(received.at)),
             source: Some(received.source.into()),
             destination: Some(received.destination.into()),
             via: wires(received.via),

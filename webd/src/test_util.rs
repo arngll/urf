@@ -12,7 +12,7 @@ use crate::{HttpState, Station};
 pub(crate) fn state_for(ts: &messagesd::test_util::TestStation) -> HttpState {
     let sessions = userd::test_util::sessions();
     HttpState {
-        clock: urf::types::time::Clock::fixed(jiff::Timestamp::constant(1_700_000_000, 0)),
+        clock: urf::time::Clock::fixed(jiff::Timestamp::constant(1_700_000_000, 0)),
         station: Station {
             my_id: ts.my_id,
             my_alias: None,

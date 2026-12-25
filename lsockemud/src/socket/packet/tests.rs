@@ -3,9 +3,9 @@
 use bytes::Bytes;
 use rax25_wire::{Call, Reply};
 use rustix::io::Errno;
+use urf::port;
 use urf::station::testing::id;
 use urf::types::ax25::Frame;
-use urf::types::port;
 use urf::wire::monitor::{Frame as Monitored, How, Observed, Seen, Watch, Watched};
 use urf_protocol::ax25::{ControlField, Pid, Poll, PollFinal, UnnumberedKind};
 

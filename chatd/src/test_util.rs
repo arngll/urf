@@ -8,7 +8,7 @@ use tokio_stream::StreamExt;
 use tokio_stream::wrappers::UnixListenerStream;
 use tokio_util::sync::CancellationToken;
 use urf::packetd::Protocol;
-use urf::types::time::Clock;
+use urf::time::Clock;
 
 use crate::Conferences;
 use crate::config::Config;

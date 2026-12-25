@@ -20,10 +20,10 @@ use urf::config::{AbtpPartner, AtCall, ForwardRemoteConfig, MailConfig, StationC
 use urf::packetd::ProtocolError;
 use urf::session::{Established, Info, Ringing, Router};
 use urf::station;
+use urf::time::Clock;
 use urf::transport::{Address, CircuitId, Endpoint, Protocol};
 use urf::types::circuit::{Close, Received, Sent};
 use urf::types::message;
-use urf::types::time::Clock;
 
 const FAULTS_FOR: Duration = Duration::from_secs(30 * 60);
 const POSTED_WITHIN: Duration = Duration::from_secs(20 * 60);

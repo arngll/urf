@@ -8,8 +8,8 @@ use rand::rngs::StdRng;
 use super::Local;
 use crate::identity::{add_sysop, store};
 use crate::test_util::password_hash;
+use urf::crypto::srp;
 use urf::station;
-use urf::types::crypto::srp;
 
 fn sysop() -> station::Callsign {
     station::Callsign::of("KZ2X").expect("a callsign")

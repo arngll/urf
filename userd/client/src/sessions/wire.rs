@@ -4,9 +4,9 @@ use jiff::Timestamp;
 use user_api::v1;
 
 use super::{Error, Number, Opening, Placed, Session, Terminal};
+use urf::port;
 use urf::station;
 use urf::transport::{Address, Protocol};
-use urf::types::port;
 
 fn protocol(protocol: Protocol) -> v1::Protocol {
     match protocol {

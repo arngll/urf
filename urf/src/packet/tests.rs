@@ -35,8 +35,8 @@ mod recording {
     use crate::ax25;
     use crate::packet::double::{Double, serve_at};
     use crate::packet::{Arrival, Handle};
+    use crate::port;
     use crate::station::testing::id;
-    use crate::types::port;
     use crate::wire::Via;
     use crate::wire::calls::{Ax25, Bind};
 
@@ -151,7 +151,7 @@ async fn a_client_attaches_to_a_packetd_that_starts_after_it() {
 
     use crate::packet::Handle;
     use crate::packet::double::{Double, serve_on};
-    use crate::types::port;
+    use crate::port;
 
     let reserved = tokio::net::TcpSocket::new_v4().unwrap();
     reserved.bind("127.0.0.1:0".parse().unwrap()).unwrap();
@@ -195,8 +195,8 @@ mod calling {
     use crate::packet::double::example::{ax25_caller as caller, ax25_established as established};
     use crate::packet::double::{Double, Recorder, serve_at};
     use crate::packet::{Arrival, Closed, Error, Handle, NotConnected, Received, Unsent};
+    use crate::port;
     use crate::station::testing::id;
-    use crate::types::port;
     use crate::wire::calls::{Ax25, Bind, Cause, Figures, SequenceNumbers};
     use crate::wire::{Settings, State, Via};
 
@@ -1060,7 +1060,7 @@ mod arngll_packets {
     use crate::arngll::{self, Address, Group, Protocol};
     use crate::packet::Handle;
     use crate::packet::double::{Double, serve_at};
-    use crate::types::port;
+    use crate::port;
     use crate::wire::link::{Offers, Port};
 
     const WAIT: Duration = Duration::from_secs(5);
@@ -1210,9 +1210,9 @@ mod monitoring {
     use crate::ax25;
     use crate::packet::Handle;
     use crate::packet::double::{Double, serve_at};
+    use crate::port;
     use crate::station::testing::id;
     use crate::types::ax25::Frame;
-    use crate::types::port;
     use crate::wire::monitor::{Event, Frame as Monitored, How, Observed, Seen, Watch, Watched};
 
     const WAIT: Duration = Duration::from_secs(5);
@@ -1326,9 +1326,8 @@ mod tables {
     use crate::packet::{Error, Handle};
     use crate::station::testing::id;
     use crate::station::wire::{Neighbor, NeighborOptions, NeighborStatus, Routes};
-    use crate::types::port;
     use crate::wire::Via;
-    use crate::{ax25, rose};
+    use crate::{ax25, port, rose};
 
     async fn client(double: Double) -> Handle {
         let address = serve_at(double).await;

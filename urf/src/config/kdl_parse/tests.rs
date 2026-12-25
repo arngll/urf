@@ -761,8 +761,8 @@ fn mail_beacons_need_an_interval_and_send_both_kinds_unless_told_otherwise() {
         Some(config::MailBeaconConfig {
             every: Duration::from_secs(1800),
             ports: vec![
-                crate::types::port::Name::parse("2m").unwrap(),
-                crate::types::port::Name::parse("70cm").unwrap()
+                crate::port::Name::parse("2m").unwrap(),
+                crate::port::Name::parse("70cm").unwrap()
             ],
             headers: true,
             mail_for: false,
@@ -1235,7 +1235,7 @@ services {
     assert_eq!(
         remotes[0].via,
         ForwardVia::Ax25 {
-            port: crate::types::port::Name::parse("vhf0").unwrap(),
+            port: crate::port::Name::parse("vhf0").unwrap(),
             via: vec![
                 station::Id::try_from("G8BPQ-1").unwrap(),
                 station::Id::try_from("RELAY-7").unwrap(),
@@ -1658,7 +1658,7 @@ services {
             GatewayServiceConfig {
                 name: Name::parse("RMS").unwrap(),
                 call: GatewayCall::Ax25 {
-                    port: crate::types::port::Name::parse("hf0").unwrap(),
+                    port: crate::port::Name::parse("hf0").unwrap(),
                     dst: id("GB7XYZ-10"),
                     via: vec![id("RELAY"), id("WIDE1-1")],
                 },
@@ -1692,8 +1692,8 @@ fn an_ax25_address_may_answer_on_some_ports_only() {
         vec![Address::Ax25 {
             id: station::Id::parse("N7LEM-3").unwrap(),
             ports: Ports::Only(vec![
-                crate::types::port::Name::parse("vhf0").unwrap(),
-                crate::types::port::Name::parse("udp0").unwrap()
+                crate::port::Name::parse("vhf0").unwrap(),
+                crate::port::Name::parse("udp0").unwrap()
             ]),
         }]
     );
@@ -1804,8 +1804,8 @@ fn the_beacon_block_is_parsed_on_its_own() {
         config::MailBeaconConfig {
             every: Duration::from_secs(30 * 60),
             ports: vec![
-                crate::types::port::Name::parse("2m").unwrap(),
-                crate::types::port::Name::parse("70cm").unwrap()
+                crate::port::Name::parse("2m").unwrap(),
+                crate::port::Name::parse("70cm").unwrap()
             ],
             headers: false,
             mail_for: true,
@@ -2079,7 +2079,7 @@ port "hf" {}
 "#,
     );
     let id = |text: &str| station::Id::parse(text).unwrap();
-    let port = |text: &str| crate::types::port::Name::parse(text).unwrap();
+    let port = |text: &str| crate::port::Name::parse(text).unwrap();
     let x121 = |text: &str| crate::rose::Address::parse(text).unwrap();
     let quality = |worth| crate::netrom::routing::Quality::new(worth).unwrap();
     assert_eq!(

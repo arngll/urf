@@ -20,10 +20,10 @@ use crate::station::StationDb;
 use crate::types::{Message, ObjState, Payload};
 use crate::weather;
 use urf::ax25;
+use urf::port;
 use urf::types::aprs::CourseSpeed;
 use urf::types::aprs::{Hop, Path, Tnc2};
 use urf::types::geo::Position;
-use urf::types::port;
 
 /// How recently a station must have been heard on RF to count as local
 /// (40 minutes).
@@ -634,7 +634,7 @@ fn object_report(object: &AprsObject, state: ObjState, now: u64) -> String {
 }
 
 fn zulu(now: u64) -> String {
-    moment(now).map(|at| urf::types::time::utc(at, "%d%H%Mz")).unwrap_or_default()
+    moment(now).map(|at| urf::time::utc(at, "%d%H%Mz")).unwrap_or_default()
 }
 
 fn moment(now: u64) -> Option<jiff::Timestamp> {
@@ -661,8 +661,8 @@ fn pad_addressee(call: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    fn port(name: &str) -> urf::types::port::Name {
-        urf::types::port::Name::parse(name).unwrap()
+    fn port(name: &str) -> urf::port::Name {
+        urf::port::Name::parse(name).unwrap()
     }
 
     fn text(octets: &[u8]) -> &str {
@@ -1046,9 +1046,8 @@ mod tests {
             ports: ports.iter().copied().map(port).collect(),
             ..AprsConfig::default()
         };
-        let offered = |names: &[&str]| -> Vec<urf::types::port::Name> {
-            names.iter().copied().map(port).collect()
-        };
+        let offered =
+            |names: &[&str]| -> Vec<urf::port::Name> { names.iter().copied().map(port).collect() };
         let ports = |igate: &Igate| igate.config().ports.clone();
 
         let igate = Igate::for_service(&station(&["vhf1"]), &offered(&["vhf0", "vhf1"]));
@@ -1072,7 +1071,7 @@ mod tests {
         let mut igate = Igate::for_service(&station, &[]);
         let info = b"!4200.00N/07200.00W#";
         for (from, via) in [("W1AW", "WIDE2-2"), ("W2XX", "WIDE1-1"), ("W3XX", "N7LEM-9")] {
-            let sent: Vec<urf::types::port::Name> = igate
+            let sent: Vec<urf::port::Name> = igate
                 .process_rf_frame(
                     from,
                     "APRS",
@@ -1087,7 +1086,7 @@ mod tests {
                     _ => None,
                 })
                 .collect();
-            assert_eq!(sent, Vec::<urf::types::port::Name>::new(), "{via}");
+            assert_eq!(sent, Vec::<urf::port::Name>::new(), "{via}");
         }
     }
 

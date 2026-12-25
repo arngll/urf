@@ -16,8 +16,7 @@ use std::time::Duration;
 use packet_api::v1;
 
 use crate::station::Id;
-use crate::types::{port, time};
-use crate::{ax25, netrom, rose};
+use crate::{ax25, netrom, port, rose, time};
 
 pub const LARGEST_PACKET: u32 = 32_639;
 

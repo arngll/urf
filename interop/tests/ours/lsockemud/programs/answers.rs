@@ -6,8 +6,8 @@ use bytes::Bytes;
 use packet_api::v1;
 use rax25_testkit::program::{Linking, Running};
 use urf::ax25::wire::{Caller, ClientPid, Path as Digipeaters, Version};
+use urf::port;
 use urf::station::testing::id;
-use urf::types::port;
 use urf::wire::link::{Link, Medium};
 
 use crate::lsockemud::programs::SOURCES;

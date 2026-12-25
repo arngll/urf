@@ -166,8 +166,8 @@ mod tests {
     use super::*;
 
     use urf::circuit::pair;
+    use urf::crypto::srp;
     use urf::types::circuit::Received;
-    use urf::types::crypto::srp;
     use urf::types::message;
     use urf_forward::abtp::Inbound;
     use urf_forward::abtp::handshake;

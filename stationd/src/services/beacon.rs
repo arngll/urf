@@ -8,8 +8,8 @@ use bytes::Bytes;
 use tokio_util::sync::CancellationToken;
 
 use urf::config::services::BeaconConfig;
+use urf::port;
 use urf::station;
-use urf::types::port;
 
 pub fn spawn(
     beacons: &[BeaconConfig],
@@ -79,7 +79,7 @@ mod tests {
             from: Some(id("KZ2X-1")),
             to: id("ID"),
             via: Vec::new(),
-            ports: ports.iter().map(|p| urf::types::port::Name::parse(p).unwrap()).collect(),
+            ports: ports.iter().map(|p| urf::port::Name::parse(p).unwrap()).collect(),
             every: std::time::Duration::from_secs(1800),
             text: "KZ2X-1/N".into(),
         }
@@ -88,7 +88,7 @@ mod tests {
     fn ports() -> BTreeMap<port::Num, urf::transport::Port> {
         let port = |num: u16, name: &str| {
             let num = port::Num::new(num).unwrap();
-            (num, urf::transport::Port { num, name: urf::types::port::Name::parse(name).unwrap() })
+            (num, urf::transport::Port { num, name: urf::port::Name::parse(name).unwrap() })
         };
         BTreeMap::from([port(1, "2m"), port(2, "aprs"), port(3, "LOCAL")])
     }

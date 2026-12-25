@@ -32,7 +32,7 @@ fn heard_at(entry: &urf::types::mheard::Entry, tz: &jiff::tz::TimeZone) -> Strin
 
 /// Format a `SignedDuration` as a friendly human-readable duration (e.g. `2d 3h 15m`).
 fn format_uptime(td: jiff::SignedDuration) -> String {
-    std::time::Duration::try_from(td).ok().map(urf::types::duration::friendly).unwrap_or_default()
+    std::time::Duration::try_from(td).ok().map(urf::duration::friendly).unwrap_or_default()
 }
 
 impl ResponseFormat for command::InfoData {
@@ -52,7 +52,7 @@ impl ResponseFormat for command::UsersData {
     fn format(&self) -> String {
         let mut out = format!("Sessions: {}\n", self.sessions.len());
         for entry in &self.sessions {
-            let on_for = urf::types::duration::elapsed(
+            let on_for = urf::duration::elapsed(
                 jiff::SignedDuration::try_from(entry.on_for).unwrap_or_default(),
             );
             let doing = entry.doing.clone().unwrap_or_default();
@@ -94,7 +94,7 @@ impl ResponseFormat for command::MheardDisplay {
         }
         let mut out = String::from("MHeard:\n");
         for e in &self.entries {
-            let elapsed = urf::types::duration::elapsed(self.now.duration_since(e.last_heard));
+            let elapsed = urf::duration::elapsed(self.now.duration_since(e.last_heard));
             let via = if e.digis.is_empty() { String::new() } else { format_via(&e.digis) };
             let mut line = format!(
                 "  {:<10} {:<4} Port={} {} Pkts={}{}",
@@ -291,7 +291,7 @@ impl ResponseFormat for command::LinksData {
             let user = c.user.as_ref().map(|u| format!(" U={u}")).unwrap_or_default();
             let port = c.port.as_ref().map(|p| format!(" P={p}")).unwrap_or_default();
             let way = if c.inbound { "IN" } else { "OUT" };
-            let age = urf::types::duration::elapsed(self.now.duration_since(c.opened));
+            let age = urf::duration::elapsed(self.now.duration_since(c.opened));
             let _ = writeln!(
                 out,
                 "{} {} {} {}{user}{port} {way} {age}",
@@ -412,14 +412,14 @@ mod tests {
                     pos: Some((41.71, -72.73)),
                     range: Some(urf::aprs::geo::Range { km: 12.34, bearing: 245.6 }),
                     packet_count: 42,
-                    last_port: Some(urf::types::port::Name::parse("vhf0").unwrap()),
+                    last_port: Some(urf::port::Name::parse("vhf0").unwrap()),
                 },
                 command::AprsStation {
                     id: id("N0POS"),
                     pos: None,
                     range: None,
                     packet_count: 1,
-                    last_port: Some(urf::types::port::Name::parse("vhf0").unwrap()),
+                    last_port: Some(urf::port::Name::parse("vhf0").unwrap()),
                 },
             ],
         };
@@ -540,37 +540,28 @@ mod tests {
 
     #[test]
     fn elapsed_zero() {
-        assert_eq!(urf::types::duration::elapsed(jiff::SignedDuration::ZERO), "00:00:00");
+        assert_eq!(urf::duration::elapsed(jiff::SignedDuration::ZERO), "00:00:00");
     }
 
     #[test]
     fn elapsed_sub_hour() {
-        assert_eq!(
-            urf::types::duration::elapsed(jiff::SignedDuration::from_secs(3661)),
-            "01:01:01"
-        );
+        assert_eq!(urf::duration::elapsed(jiff::SignedDuration::from_secs(3661)), "01:01:01");
     }
 
     #[test]
     fn elapsed_over_24h() {
-        assert_eq!(
-            urf::types::duration::elapsed(jiff::SignedDuration::from_secs(90061)),
-            "25:01:01"
-        );
+        assert_eq!(urf::duration::elapsed(jiff::SignedDuration::from_secs(90061)), "25:01:01");
     }
 
     #[test]
     fn elapsed_negative_clamps() {
-        assert_eq!(
-            urf::types::duration::elapsed(jiff::SignedDuration::from_secs(-100)),
-            "00:00:00"
-        );
+        assert_eq!(urf::duration::elapsed(jiff::SignedDuration::from_secs(-100)), "00:00:00");
     }
 
     fn mheard_entry(call: &str, port: &str) -> urf::types::mheard::Entry {
         urf::types::mheard::Entry {
             id: id(call),
-            port: Some(urf::types::port::Name::parse(port).unwrap()),
+            port: Some(urf::port::Name::parse(port).unwrap()),
             last_heard: "2026-03-04T14:30:00Z".parse::<jiff::Timestamp>().unwrap(),
             count: 42,
             mode: urf::types::mheard::Mode::Packet,

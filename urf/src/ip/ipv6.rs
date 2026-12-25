@@ -2,7 +2,7 @@
 
 use std::net::Ipv6Addr;
 
-use crate::codec::checksum;
+use crate::ip::checksum;
 
 pub const ICMPV6: u8 = 58;
 const HEADER: usize = 40;

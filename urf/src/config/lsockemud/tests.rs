@@ -14,7 +14,7 @@ use crate::netrom::Alias;
 use crate::rose;
 use crate::station;
 use crate::station::testing::id;
-use crate::types::{interface, port};
+use crate::{interface, port};
 
 const DESIGN: &str = r#"socket "/run/lsockemud/lsockemud.sock"
 allow_routing_updates #true
