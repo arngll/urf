@@ -210,6 +210,14 @@ fn config_nothing_reads_is_not_accepted() {
 }
 
 #[test]
+fn an_ssh_listener_has_no_transmit_setting() {
+    assert_eq!(
+        report("services { ssh { address tcp \"*\" 22; transmit \"anyone\" } }"),
+        Some(refusal("line 1: unknown key \"transmit\" in services > ssh"))
+    );
+}
+
+#[test]
 fn the_sections_the_station_stanza_replaced_are_not_accepted() {
     for (kdl, problem) in [
         ("identity { node_id \"N7LEM\" }", "line 1: unknown key \"identity\" at the top level"),
