@@ -284,12 +284,10 @@ struct Heard {
 }
 
 /// The state that a demodulator thread needs to emit frames, for
-/// collision detection, metrics, telemetry batching and broadcast.
+/// metrics, telemetry batching and broadcast.
 struct FrameEmitter {
     channel_id: String,
     frame_tx: broadcast::Sender<modem_api::Frame>,
-    last_frame_ns: i64,
-    collision_det: crate::collision::CollisionDetector,
     shared_telemetry: Arc<Mutex<ChannelTelemetry>>,
     pending_frames: Vec<(config::Framing, config::Modulation, usize)>,
     pending_failures: Vec<(config::Framing, config::Modulation)>,
@@ -304,8 +302,6 @@ impl FrameEmitter {
         Self {
             channel_id,
             frame_tx,
-            last_frame_ns: 0,
-            collision_det: crate::collision::CollisionDetector::new(50),
             shared_telemetry,
             pending_frames: Vec::new(),
             pending_failures: Vec::new(),
@@ -324,8 +320,8 @@ impl FrameEmitter {
         let corrected = rs_corrections.unwrap_or(0);
         self.pending_frames.push((framing, modulation, corrected));
 
-        if self.collision_det.record_frame(timestamp_ns, &data) {
-            self.shared_telemetry.lock().unwrap().collisions += 1;
+        let arrival = self.shared_telemetry.lock().unwrap().record_arrival(timestamp_ns, &data);
+        if arrival.collided {
             crate::metrics::record_collision(&self.channel_id);
         }
 
@@ -335,11 +331,9 @@ impl FrameEmitter {
             &modulation.to_string(),
         );
 
-        if self.last_frame_ns > 0 {
-            let delta_ns = timestamp_ns - self.last_frame_ns;
-            crate::metrics::record_inter_frame_time(&self.channel_id, delta_ns as f64 / 1e9);
+        if let Some(interval) = arrival.since_last {
+            crate::metrics::record_inter_frame_time(&self.channel_id, interval.as_secs_f64());
         }
-        self.last_frame_ns = timestamp_ns;
 
         if corrected > 0 {
             crate::metrics::record_rs_corrections(&self.channel_id, corrected as u64);

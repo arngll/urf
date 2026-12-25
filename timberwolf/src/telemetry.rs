@@ -5,8 +5,9 @@
 //! `ChannelStats` proto message.
 
 use std::collections::HashMap;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
+use crate::collision::CollisionDetector;
 use crate::config;
 
 /// Key for per-(framing, modulation) frame counters.
@@ -74,6 +75,12 @@ impl InterFrameTracker {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Arrival {
+    pub collided: bool,
+    pub since_last: Option<Duration>,
+}
+
 /// Per-channel telemetry state.
 pub struct ChannelTelemetry {
     /// Frame counts per (framing, modulation) pair.
@@ -92,10 +99,14 @@ pub struct ChannelTelemetry {
     start_time: Instant,
     /// Windowed inter-frame timing.
     timing: InterFrameTracker,
+    collision_detector: CollisionDetector,
+    last_arrival_ns: Option<i64>,
 }
 
 /// Default window size for inter-frame timing (last 256 frames).
 const TIMING_WINDOW: usize = 256;
+
+const COLLISION_GAP_MS: u64 = 50;
 
 impl ChannelTelemetry {
     pub fn new() -> Self {
@@ -112,7 +123,21 @@ impl ChannelTelemetry {
             collisions: 0,
             start_time,
             timing: InterFrameTracker::new(TIMING_WINDOW),
+            collision_detector: CollisionDetector::new(COLLISION_GAP_MS),
+            last_arrival_ns: None,
         }
+    }
+
+    pub fn record_arrival(&mut self, timestamp_ns: i64, payload: &[u8]) -> Arrival {
+        let collided = self.collision_detector.record_frame(timestamp_ns, payload);
+        if collided {
+            self.collisions += 1;
+        }
+        let since_last = self.last_arrival_ns.map(|last_ns| {
+            Duration::from_nanos(u64::try_from(timestamp_ns - last_ns).unwrap_or(0))
+        });
+        self.last_arrival_ns = self.last_arrival_ns.max(Some(timestamp_ns));
+        Arrival { collided, since_last }
     }
 
     /// Record a successfully decoded frame.

@@ -40,8 +40,7 @@ impl CollisionDetector {
 
         let collided = match self.last_frame {
             Some((last_ns, last_hash)) if hash != last_hash => {
-                let gap = timestamp_ns - last_ns;
-                gap >= 0 && gap < self.min_gap_ns
+                (timestamp_ns - last_ns).abs() < self.min_gap_ns
             }
             _ => false,
         };
