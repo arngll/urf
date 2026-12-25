@@ -7,7 +7,7 @@ use super::*;
 use crate::bbs::commands::each_chosen;
 use crate::bbs::sysop::BbsSysopCommands;
 use crate::command::eval::Commands as _;
-use crate::definitions::{Part, Value};
+use crate::definitions::Value;
 
 async fn with_a_message_for_k1abc(kind: message::Type) -> TestBbs {
     let t = TestBbs::new();
@@ -62,14 +62,10 @@ async fn a_failure_partway_keeps_what_was_done_to_the_messages_before_it() {
     let n7lem = bbs.requester(Proven::Nothing);
 
     let four = ["WX/1", "WX/2", "WX/3", "WX/4"].map(selected);
-    let done =
-        Part { text: "Message /WX/1 killed.\nMessage /WX/2 killed.\n".to_owned(), message: None };
+    let done = Value::Text("Message /WX/1 killed.\nMessage /WX/2 killed.\n".to_owned());
     assert_eq!(
         each_chosen(&bbs, &four, n7lem, killed).await,
-        Err(Diagnostic::Partway {
-            done: Box::new(Value::Parts(vec![done])),
-            why: Box::new(failed())
-        })
+        Err(Diagnostic::Partway { done: Box::new(done), why: Box::new(failed()) })
     );
 
     let two = ["WX/3", "WX/4"].map(selected);

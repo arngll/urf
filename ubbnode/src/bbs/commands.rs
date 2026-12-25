@@ -523,10 +523,18 @@ where
     for name in chosen {
         match one(name).await {
             Ok(part) => add(&mut parts, part.into()),
-            Err(why) => return Err(why.after((!parts.is_empty()).then_some(Value::Parts(parts)))),
+            Err(why) => return Err(why.after((!parts.is_empty()).then(|| answered(parts)))),
         }
     }
-    Ok(Evaluated::value(Value::Parts(parts)))
+    Ok(Evaluated::value(answered(parts)))
+}
+
+fn answered(parts: Vec<Part>) -> Value {
+    if parts.iter().any(|part| part.message.is_some()) {
+        Value::Parts(parts)
+    } else {
+        Value::Text(parts.into_iter().map(|part| part.text).collect())
+    }
 }
 
 fn add(parts: &mut Vec<Part>, part: Part) {
