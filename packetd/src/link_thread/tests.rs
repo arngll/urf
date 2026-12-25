@@ -4606,6 +4606,93 @@ fn an_abort_of_the_last_circuit_does_not_wait_for_its_own_data_behind_text_that_
 }
 
 #[test]
+fn a_pid_circuit_that_disconnects_reads_on_until_its_data_is_acknowledged_and_leaves_the_link_to_text()
+ {
+    let (mut lt, frame_tx, port_rx, [_text, mut circuit]) = beside_a_pid_circuit();
+    circuit.send(Pid::from(ip()), Bytes::from_static(b"bye")).unwrap();
+    step_now(&mut lt);
+    circuit.disconnect().unwrap();
+    step_now(&mut lt);
+    assert_eq!(rest(&mut circuit), vec![]);
+    deliver(&mut lt, &frame_tx, &i_frame_with(1, Pid::from(0xCC), b"more"));
+    assert_eq!(rest(&mut circuit), vec![ip_data(b"more")]);
+
+    deliver(&mut lt, &frame_tx, &peer_says(SupervisoryKind::Rr, 1));
+    assert_eq!(rest(&mut circuit), vec![Received::Closed(Closed::Normal)]);
+    assert!(!controls(&port_rx).iter().any(is_disc));
+    assert!(matches!(lt.link, Link::Connected(_)));
+}
+
+#[test]
+fn the_last_circuit_to_disconnect_is_closed_when_the_far_end_answers_the_disc() {
+    let (mut lt, frame_tx, port_rx, mut circuit) = link_with_a_pid_circuit();
+    circuit.send(Pid::from(ip()), Bytes::from_static(b"bye")).unwrap();
+    step_now(&mut lt);
+    circuit.disconnect().unwrap();
+    step_now(&mut lt);
+    assert_eq!(i_frames(&port_rx, Modulus::Mod8), [(ip().into(), Bytes::from_static(b"bye"))]);
+
+    deliver(&mut lt, &frame_tx, &peer_says(SupervisoryKind::Rr, 1));
+    assert_eq!(controls(&port_rx), vec![disc()]);
+    assert_eq!(rest(&mut circuit), vec![]);
+    let ua = Frame::response_u(id("NJ7P"), id("N7LEM"), Unnumbered::Ua, Final::Final);
+    deliver(&mut lt, &frame_tx, &ua);
+    assert_eq!(rest(&mut circuit), vec![Received::Closed(Closed::Normal)]);
+}
+
+#[test]
+fn an_abort_cuts_short_a_pid_circuits_disconnect() {
+    let (mut lt, _frame_tx, port_rx, circuit) = link_with_a_pid_circuit();
+    let (mut reader, writer) = circuit.split();
+    writer.try_send(Pid::from(ip()), Bytes::from_static(b"bye")).unwrap();
+    step_now(&mut lt);
+    writer.disconnect().unwrap();
+    step_now(&mut lt);
+    assert_eq!(i_frames(&port_rx, Modulus::Mod8), [(ip().into(), Bytes::from_static(b"bye"))]);
+
+    writer.abort(None);
+    step_now(&mut lt);
+    assert_eq!(controls(&port_rx), vec![disc()]);
+    assert_eq!(reader.try_recv(), Ok(Some(Received::Closed(Closed::Normal))));
+}
+
+#[test]
+fn an_abort_of_the_text_circuit_waits_for_what_a_pid_circuit_that_disconnected_had_sent() {
+    let (mut lt, frame_tx, port_rx, [text, circuit]) = beside_a_pid_circuit();
+    circuit.send(Pid::from(ip()), Bytes::from_static(b"bye")).unwrap();
+    step_now(&mut lt);
+    circuit.disconnect().unwrap();
+    step_now(&mut lt);
+    assert_eq!(i_frames(&port_rx, Modulus::Mod8), [(ip().into(), Bytes::from_static(b"bye"))]);
+
+    let (mut reader, writer) = text.split();
+    writer.abort(None);
+    step_now(&mut lt);
+    assert_eq!(reader.try_recv(), Ok(Some(Received::Closed(Closed::Normal))));
+    assert_eq!(controls(&port_rx), vec![]);
+    deliver(&mut lt, &frame_tx, &peer_says(SupervisoryKind::Rr, 1));
+    assert_eq!(controls(&port_rx), vec![disc()]);
+}
+
+#[test]
+fn an_abort_of_the_text_circuit_waits_for_what_a_network_layer_that_has_finished_had_sent() {
+    let (mut lt, frame_tx, port_rx, text, router) = shared_link();
+    router.send(Pid::NetRom, Bytes::from_static(b"last")).unwrap();
+    stepped(&mut lt, Instant::now());
+    router.disconnect().unwrap();
+    stepped(&mut lt, Instant::now());
+    assert_eq!(i_frame_info(&port_rx), b"last");
+
+    let (mut reader, writer) = text.split();
+    writer.abort(None);
+    step_now(&mut lt);
+    assert_eq!(reader.try_recv(), Ok(Some(Received::Closed(Closed::Normal))));
+    assert_eq!(controls(&port_rx), vec![]);
+    deliver(&mut lt, &frame_tx, &peer_says(SupervisoryKind::Rr, 1));
+    assert_eq!(controls(&port_rx), vec![disc()]);
+}
+
+#[test]
 fn a_pid_circuit_whose_client_has_gone_is_noticed_and_the_link_ends_when_it_was_the_last() {
     let (mut lt, _frame_tx, port_rx, circuit) = link_with_a_pid_circuit();
     drop(circuit);
