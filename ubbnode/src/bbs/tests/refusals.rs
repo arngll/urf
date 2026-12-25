@@ -4,9 +4,10 @@ use urf_mail::message::Selection;
 use urf_mail::message::testing::{new_message, selected};
 
 use super::*;
+use crate::bbs::commands::each_chosen;
 use crate::bbs::sysop::BbsSysopCommands;
 use crate::command::eval::Commands as _;
-use crate::definitions::Value;
+use crate::definitions::{Part, Value};
 
 async fn with_a_message_for_k1abc(kind: message::Type) -> TestBbs {
     let t = TestBbs::new();
@@ -44,6 +45,35 @@ async fn a_range_says_of_each_message_of_anothers_that_the_user_may_not_kill_it(
         said("Not authorized to kill this message.\nMessage /K1ABC/2 killed.\n")
     );
     assert!(!header(&t).await.killed);
+}
+
+#[tokio::test]
+async fn a_failure_partway_keeps_what_was_done_to_the_messages_before_it() {
+    let bbs = TestBbs::new().bbs("N7LEM");
+    let failed = || Diagnostic::Malformed { verb: "BBS".into(), what: "system error".into() };
+    let killed = |name: message::Name| {
+        let fails = name == urf_mail::message::testing::name("WX/3");
+        std::future::ready(if fails {
+            Err(failed())
+        } else {
+            Ok(format!("Message {name} killed.\n"))
+        })
+    };
+    let n7lem = bbs.requester(Proven::Nothing);
+
+    let four = ["WX/1", "WX/2", "WX/3", "WX/4"].map(selected);
+    let done =
+        Part { text: "Message /WX/1 killed.\nMessage /WX/2 killed.\n".to_owned(), message: None };
+    assert_eq!(
+        each_chosen(&bbs, &four, n7lem, killed).await,
+        Err(Diagnostic::Partway {
+            done: Box::new(Value::Parts(vec![done])),
+            why: Box::new(failed())
+        })
+    );
+
+    let two = ["WX/3", "WX/4"].map(selected);
+    assert_eq!(each_chosen(&bbs, &two, n7lem, killed).await, Err(failed()));
 }
 
 #[tokio::test]

@@ -691,6 +691,27 @@ mod tests {
         }
     }
 
+    #[test]
+    fn a_failure_partway_prints_what_was_done_and_then_why_it_stopped() {
+        let name = urf_mail::message::testing::name("WX/1");
+        let shown = Part { text: "rain\n".to_owned(), message: Some(name.clone()) };
+        let failed = Diagnostic::Partway {
+            done: Box::new(Value::Parts(vec![shown, "Message not found.\n".to_owned().into()])),
+            why: Box::new(Diagnostic::Malformed {
+                verb: "BBS".to_owned(),
+                what: "system error, please try again".to_owned(),
+            }),
+        };
+        assert_eq!(
+            print(Err(failed)),
+            [
+                Response::Message(name, "rain\n".to_owned()),
+                Response::Output("Message not found.\n".to_owned()),
+                Response::Output("*** BBS: system error, please try again\n".to_owned()),
+            ]
+        );
+    }
+
     /// A stack of two parsers, one for each set.
     fn repl() -> CommandStack {
         let info = Definitions::parse(
