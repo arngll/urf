@@ -20,6 +20,7 @@ futures-util.workspace = true
 internet-utils.workspace = true
 log.workspace = true
 messagesd-client.workspace = true
+thiserror.workspace = true
 tokio.workspace = true
 tokio-util.workspace = true
 urf.workspace = true

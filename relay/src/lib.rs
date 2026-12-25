@@ -40,7 +40,9 @@ use messagesd_client::forward::session as forward;
 
 use messagesd_client::forward::session::Link;
 use urf::circuit;
-use urf::circuit::{Close, Reason, Received};
+use urf::circuit::{Circuit, Close, Reason, Received};
+use urf::packetd::ProtocolError;
+use urf::transport::{NoSuchPort, endpoint_for};
 use userd_client::auth::Refused;
 use userd_client::{Unanswered, unless_answered};
 
@@ -59,13 +61,26 @@ pub(crate) enum Mode {
     Pat { port: Option<port::Num>, remote: station::Id },
 }
 
-/// The part of a gateway login that could not be parsed.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, PartialEq, Eq, thiserror::Error)]
 pub(crate) enum Refusal {
+    #[error("Account disabled")]
+    Disabled,
+    #[error("Invalid password")]
+    WrongPassword,
+    #[error("Service not available")]
+    PasswordUnchecked,
     /// The text between the `$`s was not a port number.
+    #[error("{0} is not a port number")]
     NotAPort(String),
     /// The text after the second `$` was not an address.
+    #[error("{0} is not an address")]
     NotAnAddress(String),
+    #[error("Connect failed: {0}")]
+    NoSuchPort(#[from] NoSuchPort),
+    #[error("No packetd attached")]
+    NoPacketd,
+    #[error("Connect failed: {0}")]
+    NotConnected(ProtocolError),
 }
 
 /// Parse a relay password.  `password$port$call`, with neither the port
@@ -250,42 +265,14 @@ pub async fn serve<S: AsyncRead + AsyncWrite + Unpin + Send>(
     let Some(password_line) = login_line(&mut framed).await? else { return Ok(()) };
     let password = password_line.trim();
 
-    if let Login::Checked(auth) = login {
-        let secret = password.split('$').next().unwrap_or_default();
-        match unless_answered(call, auth.log_in("Relay", call.operator(), secret)).await {
-            Ok(Ok(_)) => {}
-            Ok(Err(Refused::Disabled)) => {
-                framed.get_mut().write_all(b"Account disabled\r\n").await?;
-                return Ok(());
-            }
-            Ok(Err(Refused::WrongPassword)) => {
-                framed.get_mut().write_all(b"Invalid password\r\n").await?;
-                return Ok(());
-            }
-            Err(Unanswered) => {
-                framed.get_mut().write_all(b"Service not available\r\n").await?;
-                return Ok(());
-            }
-        }
-    }
-
-    match login_mode(password) {
-        Ok(Mode::Relay) => {}
-        Ok(Mode::Pat { port, remote }) => {
-            log::info!("Relay {addr}: PAT gateway {call} → {remote} on {port:?}");
-            return pat_gateway(framed, &call, port, &remote, packet).await;
-        }
-        Err(Refusal::NotAnAddress(text)) => {
-            framed.get_mut().write_all(format!("{text} is not an address\r\n").as_bytes()).await?;
+    match admitted(call, password, login, packet, addr).await {
+        Ok(Admitted::Relay) => {}
+        Ok(Admitted::Pat { remote, circuit }) => {
+            send_line(framed.get_mut(), &format!("Connected to {remote}")).await?;
+            circuit::relay(circuit, Wire::after_login(framed)).await;
             return Ok(());
         }
-        Err(Refusal::NotAPort(text)) => {
-            framed
-                .get_mut()
-                .write_all(format!("{text} is not a port number\r\n").as_bytes())
-                .await?;
-            return Ok(());
-        }
+        Err(refusal) => return send_line(framed.get_mut(), &refusal.to_string()).await,
     }
 
     log::info!("Relay {addr}: {call} connecting (FBB mail relay)");
@@ -300,37 +287,50 @@ pub async fn serve<S: AsyncRead + AsyncWrite + Unpin + Send>(
     run_incoming_fbb(framed, addr, &call, forward).await
 }
 
-async fn pat_gateway<S: AsyncRead + AsyncWrite + Unpin + Send>(
-    mut framed: Framed<S, Lines>,
+enum Admitted {
+    Relay,
+    Pat { remote: station::Id, circuit: Circuit },
+}
+
+async fn admitted(
+    call: station::Id,
+    password: &str,
+    login: &Login,
+    packet: &urf::packetd::Protocol,
+    addr: SocketAddr,
+) -> Result<Admitted, Refusal> {
+    if let Login::Checked(auth) = login {
+        let secret = password.split('$').next().unwrap_or_default();
+        match unless_answered(call, auth.log_in("Relay", call.operator(), secret)).await {
+            Ok(Ok(_)) => {}
+            Ok(Err(Refused::Disabled)) => return Err(Refusal::Disabled),
+            Ok(Err(Refused::WrongPassword)) => return Err(Refusal::WrongPassword),
+            Err(Unanswered) => return Err(Refusal::PasswordUnchecked),
+        }
+    }
+    match login_mode(password)? {
+        Mode::Relay => Ok(Admitted::Relay),
+        Mode::Pat { port, remote } => {
+            log::info!("Relay {addr}: PAT gateway {call} → {remote} on {port:?}");
+            let circuit = dial(&call, port, &remote, packet).await?;
+            Ok(Admitted::Pat { remote, circuit })
+        }
+    }
+}
+
+async fn dial(
     id: &station::Id,
     port: Option<port::Num>,
     dst: &station::Id,
     packet: &urf::packetd::Protocol,
-) -> io::Result<()> {
-    use urf::packetd::ProtocolError;
-    use urf::transport::endpoint_for;
+) -> Result<Circuit, Refusal> {
     packet.until_attached().await;
-    let endpoint = match endpoint_for(&packet.ports(), port, id, dst) {
-        Ok(endpoint) => endpoint,
-        Err(e) => {
-            framed.get_mut().write_all(format!("Connect failed: {e}\r\n").as_bytes()).await?;
-            return Ok(());
-        }
-    };
-    let established = match packet.connect(endpoint).await {
-        Ok(established) => established,
-        Err(ProtocolError::NotConfigured) => {
-            framed.get_mut().write_all(b"No packetd attached\r\n").await?;
-            return Ok(());
-        }
-        Err(reason) => {
-            framed.get_mut().write_all(format!("Connect failed: {reason}\r\n").as_bytes()).await?;
-            return Ok(());
-        }
-    };
-    framed.get_mut().write_all(format!("Connected to {dst}\r\n").as_bytes()).await?;
-    circuit::relay(established.circuit, Wire::after_login(framed)).await;
-    Ok(())
+    let endpoint = endpoint_for(&packet.ports(), port, id, dst)?;
+    match packet.connect(endpoint).await {
+        Ok(established) => Ok(established.circuit),
+        Err(ProtocolError::NotConfigured) => Err(Refusal::NoPacketd),
+        Err(reason) => Err(Refusal::NotConnected(reason)),
+    }
 }
 
 /// Run an incoming FBB forwarding session over a framed TCP connection.
