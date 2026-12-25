@@ -218,8 +218,8 @@ impl Session {
     }
 
     /// Called when a client connects. Returns the greeting.
-    pub(crate) fn on_connect(&self) -> Vec<Response> {
-        vec![Response::Reply(format!("200 {} ubb NNTP server ready (posting ok)", self.node_id))]
+    pub(crate) fn on_connect(&self) -> String {
+        format!("200 {} ubb NNTP server ready (posting ok)", self.node_id)
     }
 
     /// Process one line of input from the client.
@@ -339,13 +339,13 @@ impl Session {
     }
 
     /// Confirm or reject authentication after VerifyAuth.
-    pub(crate) fn confirm_auth(&mut self, proved: Option<&station::Callsign>) -> Vec<Response> {
+    pub(crate) fn confirm_auth(&mut self, proved: Option<&station::Callsign>) -> &'static str {
         match proved {
             Some(operator) => {
                 self.state = State::Authenticated { operator: *operator };
-                vec![Response::Reply("281 Authentication accepted".into())]
+                "281 Authentication accepted"
             }
-            None => vec![Response::Reply("481 Authentication rejected".into())],
+            None => "481 Authentication rejected",
         }
     }
 

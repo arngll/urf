@@ -45,7 +45,7 @@ where
         requester: Requester::Anonymous,
     };
     let greeting = conn.session.on_connect();
-    send_nntp_replies(&mut conn.lines, &greeting).await?;
+    conn.line(&greeting).await?;
 
     while let Some(result) = conn.lines.next().await {
         let line = result?;
@@ -129,8 +129,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Connection<'_, S> {
                 return Ok(ControlFlow::Break(()));
             }
         };
-        let confirmed = self.session.confirm_auth(proved);
-        send_nntp_replies(&mut self.lines, &confirmed).await?;
+        self.lines.line(self.session.confirm_auth(proved)).await?;
         Ok(ControlFlow::Continue(()))
     }
 
@@ -360,21 +359,6 @@ fn none_listed(listing: &Listing) -> Option<&'static str> {
 async fn fault<S: AsyncWrite + Unpin>(stream: &mut S, e: StoreError) -> Result<(), std::io::Error> {
     log::error!("NNTP store error: {e}");
     stream.write_all(b"403 Internal fault\r\n").await
-}
-
-async fn send_nntp_replies<S>(
-    lines: &mut Lines<S>,
-    actions: &[Response],
-) -> Result<(), std::io::Error>
-where
-    S: AsyncRead + AsyncWrite + Unpin,
-{
-    for action in actions {
-        if let Response::Reply(text) = action {
-            lines.line(text).await?;
-        }
-    }
-    Ok(())
 }
 
 fn resent_bid(

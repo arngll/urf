@@ -76,9 +76,9 @@ impl Session {
     }
 
     /// Called when a client connects. Returns the greeting.
-    pub(crate) fn on_connect(&mut self) -> Vec<Response> {
+    pub(crate) fn on_connect(&mut self) -> String {
         self.state = State::Init;
-        vec![Response::Reply(format!("220 {} ubb SMTP Service Ready", self.node_id))]
+        format!("220 {} ubb SMTP Service Ready", self.node_id)
     }
 
     /// Process one line of input from the client.
@@ -261,13 +261,13 @@ impl Session {
     }
 
     /// Confirm or reject authentication after VerifyAuth.
-    pub(crate) fn confirm_auth(&mut self, proved: Option<&station::Callsign>) -> Vec<Response> {
+    pub(crate) fn confirm_auth(&mut self, proved: Option<&station::Callsign>) -> &'static str {
         match proved {
             Some(operator) => {
                 self.authenticated_call = Some(*operator);
-                vec![Response::Reply("235 Authentication successful".into())]
+                "235 Authentication successful"
             }
-            None => vec![Response::Reply("535 Authentication failed".into())],
+            None => "535 Authentication failed",
         }
     }
 
@@ -365,8 +365,8 @@ where
         clock: urf::time::Clock::system(),
     };
 
-    let actions = conn.session.on_connect();
-    send_smtp_responses(&mut conn.lines, &actions).await?;
+    let greeting = conn.session.on_connect();
+    conn.lines.line(&greeting).await?;
 
     while let Some(result) = conn.lines.next().await {
         let line = result?;
@@ -377,21 +377,6 @@ where
     }
 
     Ok(conn.lines.flush().await?)
-}
-
-async fn send_smtp_responses<S>(
-    lines: &mut Lines<S>,
-    actions: &[Response],
-) -> Result<(), std::io::Error>
-where
-    S: AsyncRead + AsyncWrite + Unpin,
-{
-    for action in actions {
-        if let Response::Reply(text) = action {
-            lines.line(text).await?;
-        }
-    }
-    Ok(())
 }
 
 struct Connection<'a, S> {
@@ -420,8 +405,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Connection<'_, S> {
                             return Ok(ControlFlow::Break(()));
                         }
                     };
-                    let confirm_actions = self.session.confirm_auth(proved);
-                    send_smtp_responses(&mut self.lines, &confirm_actions).await?;
+                    self.lines.line(self.session.confirm_auth(proved)).await?;
                 }
                 Response::StoreMessage { from, to, message_id, subject, body, attachments } => {
                     log::debug!("SMTP: message from {from} to {to:?} subject={subject:?}");
