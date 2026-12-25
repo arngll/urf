@@ -5,6 +5,7 @@
 //! All functions are pure: they take data and return `Html`.
 //! Uses maud compile-time templates with automatic escaping.
 
+use messagesd_client::bbs::MessageContent;
 use urf::types::message;
 
 use maud::{Html, html};
@@ -89,6 +90,37 @@ impl ListFilter {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Place {
+    Messages,
+    Sent,
+}
+
+impl Place {
+    fn path(self) -> &'static str {
+        match self {
+            Self::Messages => "/webmail/list",
+            Self::Sent => "/webmail/sent",
+        }
+    }
+
+    fn heading(self) -> &'static str {
+        match self {
+            Self::Messages => "Messages",
+            Self::Sent => "Sent",
+        }
+    }
+}
+
+pub(crate) struct Listing<'a> {
+    pub place: Place,
+    pub entries: &'a [&'a message::Entry],
+    pub page: u32,
+    pub pages: u32,
+    pub filter: &'a str,
+    pub kind: ListFilter,
+}
+
 /// Module-specific CSS rules for WebMail pages.
 const EXTRA_CSS: &str = r#"
 table { width: 100%; }
@@ -117,6 +149,7 @@ fn webmail_nav(node_id: &station::Id) -> Html {
             strong { (node_id) " WebMail" }
             " | "
             a href="/webmail/list" { "Inbox" }
+            a href="/webmail/sent" { "Sent" }
             a href="/webmail/compose" { "Compose" }
             a href="/" { "Back to Node" }
             form method="POST" action="/webmail/logout" style="display:inline" {
@@ -175,29 +208,19 @@ pub(crate) fn page_login(node_id: &station::Id, error: Option<&str>) -> Html {
 }
 
 /// Paginated message list page.
-///
-/// `headers` is the slice of messages to show on this page.
-/// `page_num` is the current page number (1-based).
-/// `total` is the total number of pages.
-/// `filter` is the current search/filter string (shown in the UI).
-/// `type_filter` is the current type filter (B/P/T/Mine/toMe/fromMe or empty for all).
 pub(crate) fn page_list(
     node_id: &station::Id,
     caller: &station::Callsign,
-    headers: &[&message::Header],
-    page_num: u32,
-    total: u32,
-    filter: &str,
-    type_filter: ListFilter,
+    listing: &Listing<'_>,
 ) -> Html {
     let body = html! {
-        h2 { "Messages" }
+        h2 { (listing.place.heading()) }
         div id="message-list" {
-            (list_content(caller, headers, page_num, total, filter, type_filter))
+            (list_content(caller, listing))
         }
     };
 
-    page_with_refresh("Messages", node_id, &body, true)
+    page_with_refresh(listing.place.heading(), node_id, &body, true)
 }
 
 /// The part of the message list page that changes: the type tabs, the
@@ -205,26 +228,17 @@ pub(crate) fn page_list(
 ///
 /// The first load gets it inside the full page.  Later htmx requests get it
 /// alone, and swap it into `#message-list`.
-pub(crate) fn list_content(
-    caller: &station::Callsign,
-    headers: &[&message::Header],
-    page_num: u32,
-    total: u32,
-    filter: &str,
-    type_filter: ListFilter,
-) -> Html {
-    let tab =
-        |kind: ListFilter| link("/webmail/list", &[("type", kind.into()), ("filter", filter)]);
+pub(crate) fn list_content(caller: &station::Callsign, listing: &Listing<'_>) -> Html {
+    let &Listing { place, entries, page: page_num, pages, filter, kind: chosen } = listing;
+    let path = place.path();
+    let tab = |kind: ListFilter| link(path, &[("type", kind.into()), ("filter", filter)]);
     let page = |n: u32| {
-        link(
-            "/webmail/list",
-            &[("page", &n.to_string()), ("filter", filter), ("type", type_filter.into())],
-        )
+        link(path, &[("page", &n.to_string()), ("filter", filter), ("type", chosen.into())])
     };
     html! {
         div.type-tabs style="margin:8px 0;" {
             @for &kind in <ListFilter as strum::VariantArray>::VARIANTS {
-                @if kind == type_filter {
+                @if kind == chosen {
                     strong { "[" (kind.label()) "]" }
                     " "
                 } @else {
@@ -236,11 +250,11 @@ pub(crate) fn list_content(
                 }
             }
         }
-        form method="GET" action="/webmail/list"
-            hx-get="/webmail/list"
+        form method="GET" action=(path)
+            hx-get=(path)
             hx-target="#message-list"
             hx-push-url="true" {
-            input type="hidden" name="type" value=(type_filter);
+            input type="hidden" name="type" value=(chosen);
             input type="text" name="filter" value=(filter) placeholder="Filter by call...";
             input type="submit" value="Filter";
         }
@@ -249,22 +263,21 @@ pub(crate) fn list_content(
                 th { "ID" } th { "Type" } th { "Status" } th { "From" }
                 th { "To" } th { "Subject" } th { "Date" } th {}
             }
-            @if headers.is_empty() {
+            @if entries.is_empty() {
                 tr { td colspan="8" { "(no messages)" } }
             } @else {
-                @for h in headers {
-                    @let name = h.name();
+                @for message::Entry { name, header: h } in entries {
                     @let shown = name.shown_to(caller);
                     tr id=(format!("msg-{}", h.id)) {
-                        td { a href=(message_link("read", &name)) { (shown) } }
+                        td { a href=(message_link("read", name)) { (shown) } }
                         td { (h.msg_type) }
                         td { (h.status()) }
                         td { (h.from) }
                         td { (h.dst) }
-                        td { a href=(message_link("read", &name)) { (h.subject) } }
+                        td { a href=(message_link("read", name)) { (h.subject) } }
                         td { (date(h.created)) }
                         td {
-                            button hx-post=(message_link("delete", &name))
+                            button hx-post=(message_link("delete", name))
                                 hx-target=(format!("#msg-{}", h.id))
                                 hx-swap="outerHTML"
                                 hx-confirm=(format!("Delete message {shown}?"))
@@ -274,7 +287,7 @@ pub(crate) fn list_content(
                 }
             }
         }
-        @if total > 1 {
+        @if pages > 1 {
             div.pager {
                 @if page_num > 1 {
                     a href=(page(page_num - 1))
@@ -284,8 +297,8 @@ pub(crate) fn list_content(
                         "Previous"
                     }
                 }
-                (format!(" Page {} of {} ", page_num, total))
-                @if page_num < total {
+                (format!(" Page {} of {} ", page_num, pages))
+                @if page_num < pages {
                     a href=(page(page_num + 1))
                         hx-get=(page(page_num + 1))
                         hx-target="#message-list"
@@ -302,13 +315,11 @@ pub(crate) fn list_content(
 pub(crate) fn page_read(
     node_id: &station::Id,
     caller: &station::Callsign,
-    header: &message::Header,
-    body: &str,
+    MessageContent { name, header, body }: &MessageContent,
     attachments: &[String],
     prev: Option<&message::Name>,
     next: Option<&message::Name>,
 ) -> Html {
-    let name = header.name();
     let shown = name.shown_to(caller);
 
     let content = html! {
@@ -326,7 +337,7 @@ pub(crate) fn page_read(
             div.attachments {
                 h3 { "Attachments" }
                 @for (i, file) in attachments.iter().enumerate() {
-                    a href=(format!("{}/{i}", message_link("attachment", &name))) { (file) }
+                    a href=(format!("{}/{i}", message_link("attachment", name))) { (file) }
                 }
             }
         }
@@ -336,13 +347,13 @@ pub(crate) fn page_read(
             }
             " | "
         }
-        a href=(message_link("reply", &name)) { "Reply" }
+        a href=(message_link("reply", name)) { "Reply" }
         " | "
-        a href=(message_link("forward", &name)) { "Forward" }
+        a href=(message_link("forward", name)) { "Forward" }
         " | "
-        a href=(message_link("display-text", &name)) { "Display as Text" }
+        a href=(message_link("display-text", name)) { "Display as Text" }
         " | "
-        form method="POST" action=(message_link("delete", &name)) style="display:inline" {
+        form method="POST" action=(message_link("delete", name)) style="display:inline" {
             input type="submit" value="Delete"
                 data-confirm=(format!("Delete message {shown}?"))
                 onclick="return confirm(this.dataset.confirm)";

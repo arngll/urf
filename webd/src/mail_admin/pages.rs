@@ -149,7 +149,7 @@ fn pager(page_num: usize, total_pages: usize, filter: &str) -> Html {
 /// Message list page.
 pub(crate) fn page_msg_list(
     bbs_id: &station::Id,
-    messages: &[&message::Header],
+    messages: &[&message::Entry],
     total: usize,
     page_num: usize,
     page_size: usize,
@@ -170,10 +170,10 @@ pub(crate) fn page_msg_list(
             @if messages.is_empty() {
                 tr { td colspan="8" { "(no messages)" } }
             } @else {
-                @for m in messages {
+                @for message::Entry { name, header: m } in messages {
                     @let class = if m.killed { "msg-killed" } else if m.held { "msg-held" } else { "" };
                     tr class=(class) {
-                        td { a href=(format!("/mail-admin/msg/{}", m.id)) { (m.name()) } }
+                        td { a href=(format!("/mail-admin/msg/{}", m.id)) { (name) } }
                         td { (m.msg_type) }
                         td { (m.status()) }
                         td { (m.from) }
@@ -191,11 +191,17 @@ pub(crate) fn page_msg_list(
 }
 
 /// Message detail page.
-pub(crate) fn page_msg_detail(bbs_id: &station::Id, msg: &message::Header, body: &str) -> Html {
+pub(crate) fn page_msg_detail(
+    bbs_id: &station::Id,
+    names: &[message::Name],
+    msg: &message::Header,
+    body: &str,
+) -> Html {
+    let shown: Vec<String> = names.iter().map(ToString::to_string).collect();
     let body = html! {
-        h2 { "Message " (msg.name()) }
+        h2 { "Message " (shown.first().map_or("", String::as_str)) }
         table {
-            tr { td { "ID" } td { (msg.name()) } }
+            tr { td { "ID" } td { (shown.join(", ")) } }
             tr { td { "Type" } td { (msg.msg_type) } }
             tr { td { "Status" } td { (msg.status()) } }
             tr { td { "From" } td { (msg.from) } }

@@ -144,7 +144,7 @@ async fn handle_msg_list(
     let page_size = 50usize;
     let skip = (page_num - 1).saturating_mul(page_size);
     let found = state.messagesd.messages.search(&filter, skip, page_size)?;
-    let entries: Vec<&message::Header> = found.headers.iter().collect();
+    let entries: Vec<&message::Entry> = found.entries.iter().collect();
     Ok(pages::page_msg_list(
         state.station.bbs_id(),
         &entries,
@@ -163,10 +163,11 @@ fn header(state: &HttpState, msg_id: message::Id) -> Result<message::Header, Err
         .ok_or_else(|| Error::not_found(format!("Message {msg_id}"), "/mail-admin/msgs"))
 }
 
-fn msg_detail(state: &HttpState, msg_id: message::Id) -> Result<(message::Header, String), Error> {
+fn msg_detail(state: &HttpState, msg_id: message::Id) -> Page {
     let header = header(state, msg_id)?;
+    let names = state.messagesd.messages.places(msg_id)?;
     let body = state.messagesd.messages.read_body(msg_id)?;
-    Ok((header, body))
+    Ok(pages::page_msg_detail(state.station.bbs_id(), &names, &header, &body))
 }
 
 async fn handle_msg_detail(
@@ -174,8 +175,7 @@ async fn handle_msg_detail(
     State(state): State<HttpState>,
     Path(msg_id): Path<message::Id>,
 ) -> Page {
-    let (header, body) = msg_detail(&state, msg_id)?;
-    Ok(pages::page_msg_detail(state.station.bbs_id(), &header, &body))
+    msg_detail(&state, msg_id)
 }
 
 #[derive(Deserialize)]
@@ -202,8 +202,7 @@ async fn handle_msg_action(
         Action::Hold => state.messagesd.messages.hold_message(msg_id)?,
         Action::Unhold => state.messagesd.messages.unhold_message(msg_id)?,
     }
-    let (header, body) = msg_detail(&state, msg_id)?;
-    Ok(pages::page_msg_detail(state.station.bbs_id(), &header, &body))
+    msg_detail(&state, msg_id)
 }
 
 /// Download message as text file.

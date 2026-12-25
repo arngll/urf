@@ -132,6 +132,7 @@ fn routes(state: WebMailState) -> Router {
         .route("/", get(handle_root))
         .route("/login", get(handle_login_page).post(handle_login_submit))
         .route("/list", get(handle_list))
+        .route("/sent", get(handle_sent))
         .route("/read/{area}/{number}", get(handle_read))
         .route("/compose", get(handle_compose_page).post(handle_compose_submit))
         .route("/reply/{area}/{number}", get(handle_reply))
@@ -214,14 +215,11 @@ impl Mailbox {
         number: message::Number,
     ) -> Result<Option<message::Id>, StoreError> {
         let name = message::Name { area: message::Area::from(area), number };
-        Ok(self.bbs.under(&name.into())?.pop().map(|header| header.id))
+        Ok(self.bbs.under(&name.into())?.pop().map(|entry| entry.header.id))
     }
 
     fn read(&self, area: &str, number: message::Number) -> Result<Read, StoreError> {
-        match self.named(area, number)? {
-            Some(id) => self.bbs.read(id),
-            None => Ok(Read::NotFound),
-        }
+        self.bbs.read(&message::Name { area: message::Area::from(area), number })
     }
 }
 
@@ -314,26 +312,40 @@ fn default_page() -> u32 {
 
 async fn handle_list(
     State(state): State<WebMailState>,
-    Mailbox { caller, bbs }: Mailbox,
+    mailbox: Mailbox,
     headers: HeaderMap,
     Query(params): Query<ListParams>,
 ) -> Result<Html, Error> {
-    let call = &state.node_id;
+    listed(&state, &mailbox, &headers, params, pages::Place::Messages)
+}
 
-    let page = if params.page == 0 { 1 } else { params.page };
-    let filter = params.filter.clone();
-    let type_filter = params.r#type;
+async fn handle_sent(
+    State(state): State<WebMailState>,
+    mailbox: Mailbox,
+    headers: HeaderMap,
+    Query(params): Query<ListParams>,
+) -> Result<Html, Error> {
+    listed(&state, &mailbox, &headers, params, pages::Place::Sent)
+}
 
-    let htmx = is_htmx(&headers);
+fn listed(
+    state: &WebMailState,
+    Mailbox { caller, bbs }: &Mailbox,
+    headers: &HeaderMap,
+    ListParams { page, filter, r#type: kind }: ListParams,
+    place: pages::Place,
+) -> Result<Html, Error> {
+    let which = match place {
+        pages::Place::Messages => message::Selection::All,
+        pages::Place::Sent => message::Selection::Area(message::Area::Sent(caller.as_str().into())),
+    };
+    let all = bbs.select(&which)?;
 
-    let all = bbs.select(&message::Selection::All)?;
-    let caller_upper = caller.to_string();
-
-    let visible: Vec<&message::Header> = all
+    let visible: Vec<&message::Entry> = all
         .iter()
         .rev()
-        .filter(|h| type_filter.admits(h, &caller_upper))
-        .filter(|h| {
+        .filter(|entry| kind.admits(&entry.header, caller.as_str()))
+        .filter(|message::Entry { header: h, .. }| {
             if filter.is_empty() {
                 true
             } else {
@@ -350,32 +362,25 @@ async fn handle_list(
     } else {
         u32::try_from(total_count.div_ceil(PAGE_SIZE)).unwrap_or(u32::MAX)
     };
-    let page = page.min(total_pages);
+    let page = page.clamp(1, total_pages);
     let skip = ((page - 1) as usize) * PAGE_SIZE;
 
-    let page_headers: Vec<&message::Header> =
+    let entries: Vec<&message::Entry> =
         visible.iter().copied().skip(skip).take(PAGE_SIZE).collect();
 
-    if htmx {
-        Ok(pages::list_content(
-            &caller,
-            &page_headers,
-            page,
-            total_pages,
-            &params.filter,
-            params.r#type,
-        ))
+    let listing = pages::Listing {
+        place,
+        entries: &entries,
+        page,
+        pages: total_pages,
+        filter: &filter,
+        kind,
+    };
+    Ok(if is_htmx(headers) {
+        pages::list_content(caller, &listing)
     } else {
-        Ok(pages::page_list(
-            call,
-            &caller,
-            &page_headers,
-            page,
-            total_pages,
-            &params.filter,
-            params.r#type,
-        ))
-    }
+        pages::page_list(&state.node_id, caller, &listing)
+    })
 }
 
 async fn handle_read(
@@ -394,26 +399,17 @@ async fn handle_read(
     let att_names: Vec<String> =
         content.header.attachments.iter().map(|a| a.name.clone()).collect();
 
-    let visible: Vec<message::Name> = mailbox
-        .bbs
-        .select(&message::Selection::All)?
-        .iter()
-        .rev()
-        .map(message::Header::name)
-        .collect();
-    let pos = visible.iter().position(|name| *name == content.header.name());
+    let beside = match &content.name.area {
+        message::Area::To(_) => message::Selection::All,
+        sent @ message::Area::Sent(_) => message::Selection::Area(sent.clone()),
+    };
+    let visible: Vec<message::Name> =
+        mailbox.bbs.select(&beside)?.into_iter().rev().map(|entry| entry.name).collect();
+    let pos = visible.iter().position(|name| *name == content.name);
     let prev = pos.and_then(|p| visible.get(p.checked_sub(1)?));
     let next = pos.and_then(|p| visible.get(p + 1));
 
-    Ok(pages::page_read(
-        call,
-        &mailbox.caller,
-        &content.header,
-        &content.body,
-        &att_names,
-        prev,
-        next,
-    ))
+    Ok(pages::page_read(call, &mailbox.caller, &content, &att_names, prev, next))
 }
 
 /// Serve attachment file downloads.
