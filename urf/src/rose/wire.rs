@@ -12,7 +12,7 @@ use crate::packet::wire::{
     options, port_name, reasons, required, required_pair, span,
 };
 use crate::rose::codec::packet::{self, Lci};
-use crate::rose::{Address, Digit, Prefix};
+use crate::rose::{Address, Addresses, Digit, Prefix};
 use crate::station;
 use crate::{port, time};
 
@@ -247,8 +247,8 @@ pub struct Node {
 }
 
 impl Node {
-    pub fn is_at(&self, address: Address) -> bool {
-        self.address == address || self.coverage.contains(&address)
+    pub fn all_addresses(&self) -> Addresses {
+        Addresses::new(self.address, self.coverage.clone())
     }
 }
 

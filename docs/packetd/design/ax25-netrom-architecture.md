@@ -4376,7 +4376,14 @@ The node's X.121 address, the addresses it covers besides (W2VY's
 COVERAGE, whose exchanges are six-digit national numbers), its L2
 callsign and the options of its far ends, by address prefix, are the
 identity's `rose.Node`; its static routes, prefix, digits, neighbor and
-port, are `RouteAdd`'s (packet-api.md, "Routes").
+port, are `RouteAdd`'s (packet-api.md, "Routes").  Whether an address is
+the node's own or one it covers is asked of `urf::rose::Addresses`, which
+packetd's `RoseNode` and the interface's `rose.Node` each make
+(`all_addresses`), as they do `urf::netrom::Addresses` for NET/ROM.  The
+ROSE thread holds one and asks it about the address called when a call
+arrives or is placed (`Rose::takes_calls_for`).  The session interface
+makes one from the identity in force when an endpoint is bound, when a
+call is placed from an address, and when the identity changes.
 
 ### Data Flow
 

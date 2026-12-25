@@ -161,7 +161,7 @@ impl Interface {
             }
             Addressing::Rose { address, .. } => {
                 let node = station.rose.as_ref();
-                let here = node.is_some_and(|node| node.is_at(address));
+                let here = node.is_some_and(|node| node.all_addresses().contains(address));
                 (!here).then_some(Elsewhere::Rose(&self.name, address))
             }
         }

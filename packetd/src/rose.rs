@@ -59,7 +59,7 @@ use urf::rose::codec::packet::{
 use urf::rose::wire::{
     Dial, FarEnds, InterruptRefused, OptionName, Role, Setting, Station, UserData, Workaround,
 };
-use urf::rose::{self, Address, MaxCalls};
+use urf::rose::{self, Address, Addresses, MaxCalls};
 use urf::station;
 use urf_protocol::seq::Mod8;
 
@@ -503,7 +503,7 @@ impl Serving<CallKey> for Rose {
 
 pub(crate) struct Rose {
     switch: switch::Handle,
-    address: Address,
+    addresses: Addresses,
     node: station::Id,
     routes: Routes<Via<port::Num>>,
     far_ends: far_end::Table,
@@ -515,7 +515,6 @@ pub(crate) struct Rose {
     /// until the link comes up.
     out_of_order: BTreeMap<Via<port::Num>, Instant>,
     tap: crossbeam_channel::Receiver<FromLink>,
-    coverage: Vec<Address>,
     user_port: Option<port::Num>,
     users: crossbeam_channel::Receiver<switch::UserLink>,
     /// Users' links spliced to their calls, until both sides end.
@@ -553,7 +552,7 @@ impl Rose {
         }
         Self {
             switch: setup.switch,
-            address: setup.address,
+            addresses: Addresses::new(setup.address, setup.coverage),
             node: setup.node,
             routes: setup.routes,
             far_ends: setup.far_ends,
@@ -561,7 +560,6 @@ impl Rose {
             out_of_order_for: setup.out_of_order,
             out_of_order: BTreeMap::new(),
             tap: setup.tap,
-            coverage: setup.coverage,
             user_port: setup.user_port,
             users: setup.users,
             splices: Vec::new(),
@@ -583,7 +581,7 @@ impl Rose {
     }
 
     fn run(mut self) {
-        info!(address = %self.address.hyphenated(), "rose started");
+        info!(address = %self.addresses.node().hyphenated(), "rose started");
         self.begin();
         served::run(&mut self);
         info!("rose stopped");
@@ -1463,7 +1461,7 @@ impl Rose {
     /// A CLEAR REQUEST that says the call failed here, this node
     /// being the one refusing it.
     fn refusal(&self, lci: Lci, clear: Clear) -> Packet {
-        let at = Failed { call: self.node, address: self.address };
+        let at = Failed { call: self.node, address: self.addresses.node() };
         cleared_here(lci, Cause::from(clear.cause), clear.diagnostic, &at)
     }
 
@@ -1483,7 +1481,7 @@ impl Rose {
     }
 
     fn clear_and_hold(&mut self, key: CallKey, cause: Cause, diagnostic: u8, held: Held) {
-        let at = Failed { call: self.node, address: self.address };
+        let at = Failed { call: self.node, address: self.addresses.node() };
         self.send_on(key.0, &cleared_here(key.1, cause, diagnostic, &at));
         self.hold(key, held);
     }
@@ -1565,7 +1563,7 @@ impl Rose {
     /// address, or one it covers, which it takes as its own (W2VY,
     /// "The ROSE X.25 Packet Switch", COVERAGE).
     fn takes_calls_for(&self, address: Address) -> bool {
-        address == self.address || self.coverage.contains(&address)
+        self.addresses.contains(address)
     }
 
     /// Take the call on `key` for `attachment`: at once, CALL ACCEPTED
@@ -1634,7 +1632,7 @@ impl Rose {
     ) -> Result<session::Session, Cause> {
         let caller = calling.ax25;
         let me = self.switch.identity_on(port).ok_or(Cause::NotObtainable)?;
-        let mut repeated = access::fields(calling.address, self.address);
+        let mut repeated = access::fields(calling.address, self.addresses.node());
         repeated.reverse();
         repeated.push(me.id());
         let route = switch::Route::along(repeated, digis);
@@ -1970,7 +1968,7 @@ impl Rose {
     fn take_users(&mut self) {
         while let Ok(user) = self.users.try_recv() {
             let switch::LinkKey { port, remote: user_call, local: called } = user.key;
-            let dst = user.access.address(self.address);
+            let dst = user.access.address(self.addresses.node());
             info!(%user_call, %called, dst = %dst.hyphenated(), %port, "ROSE: a user's call through this switch");
             let (attachment, call) = session::attach();
             self.splices.push(Splice::new(call, user.session, called));
@@ -1978,7 +1976,7 @@ impl Rose {
                 Placing {
                     called: Station { address: dst, ax25: called },
                     called_digis: user.access.digis,
-                    calling: Station { address: self.address, ax25: user_call },
+                    calling: Station { address: self.addresses.node(), ax25: user_call },
                     calling_digis: user.digis,
                     options: Settings::default(),
                     user_data: UserData::default(),

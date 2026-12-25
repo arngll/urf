@@ -2,13 +2,12 @@
 
 use packet_api::v1::ErrorReason;
 use tonic::Status;
-use urf::netrom;
-use urf::netrom::Addresses;
 use urf::packet::calls::{Endpoint, Netrom, Rose};
 use urf::packet::status;
 use urf::packet::wire::{Local, Malformed};
 use urf::rose::Address;
 use urf::station::Pattern;
+use urf::{netrom, rose};
 
 use super::{Binds, Live, Service};
 use crate::api::Number;
@@ -42,7 +41,7 @@ impl Service {
     pub(super) fn rose_node_at(&self, address: Address) -> Result<RoseNode, Status> {
         let (_, identity) = self.0.stack.configuration();
         let node = identity.rose.ok_or_else(|| not_configured("ROSE"))?;
-        if !node.is_at(address) {
+        if !node.all_addresses().contains(address) {
             return Err(not_available(format!("the station has no ROSE address {address}")));
         }
         Ok(node)
@@ -51,11 +50,12 @@ impl Service {
     pub(super) fn close_endpoints_elsewhere(&self, live: &mut Live) {
         let (_, identity) = self.0.stack.configuration();
         let netrom = identity.netrom.as_ref().map(NetromNode::all_addresses);
+        let rose = identity.rose.as_ref().map(RoseNode::all_addresses);
         for (number, address) in netrom_elsewhere(live, netrom.as_ref()) {
             let why = format!("the station no longer has the NET/ROM address {address}");
             self.close_elsewhere::<Netrom>(live, number, why);
         }
-        for (number, address) in rose_elsewhere(live, identity.rose.as_ref()) {
+        for (number, address) in rose_elsewhere(live, rose.as_ref()) {
             let why = format!("the station no longer has the ROSE address {address}");
             self.close_elsewhere::<Rose>(live, number, why);
         }
@@ -71,7 +71,7 @@ impl Service {
     }
 }
 
-fn netrom_elsewhere(live: &Live, ours: Option<&Addresses>) -> Vec<(Number, Pattern)> {
+fn netrom_elsewhere(live: &Live, ours: Option<&netrom::Addresses>) -> Vec<(Number, Pattern)> {
     let mut elsewhere = Vec::new();
     for (names, open) in live.netrom.all() {
         let here = ours.is_some_and(|ours| open.name.is_at(ours));
@@ -84,11 +84,11 @@ fn netrom_elsewhere(live: &Live, ours: Option<&Addresses>) -> Vec<(Number, Patte
     elsewhere
 }
 
-fn rose_elsewhere(live: &Live, node: Option<&RoseNode>) -> Vec<(Number, Address)> {
+fn rose_elsewhere(live: &Live, ours: Option<&rose::Addresses>) -> Vec<(Number, Address)> {
     let mut elsewhere = Vec::new();
     for (names, open) in live.rose.all() {
         let address = open.name.address;
-        if !node.is_some_and(|node| node.is_at(address)) {
+        if !ours.is_some_and(|ours| ours.contains(address)) {
             elsewhere.push((names.number, address));
         }
     }

@@ -116,7 +116,7 @@ pub(crate) fn rose_beside(
     rose: Option<&Rose>,
 ) -> Result<(), Refused> {
     let rose = rose.ok_or_else(|| needed("rose", holder, address))?;
-    if rose.node.is_at(address) {
+    if rose.node.all_addresses().contains(address) {
         return Err(NamedTwice::new(address, "the rose block", holder).into());
     }
     Ok(())

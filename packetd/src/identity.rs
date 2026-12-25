@@ -5,15 +5,16 @@ use std::collections::{BTreeMap, BTreeSet};
 use protocol::netrom::routing::Via;
 use urf::arngll;
 use urf::ax25::wire::Path;
+use urf::netrom::Alias;
 use urf::netrom::routing::Quality;
 use urf::netrom::wire::NeighborSettings;
-use urf::netrom::{Addresses, Alias};
 use urf::packet::link::Mode;
 use urf::packet::wire::Bounded;
 use urf::rose::wire::FarEnds;
 use urf::rose::{Address, MaxCalls, Prefix};
 use urf::station;
 use urf::station::wire::NeighborOptions;
+use urf::{netrom, rose};
 
 use crate::port;
 
@@ -25,8 +26,8 @@ pub(crate) struct NetromNode {
 }
 
 impl NetromNode {
-    pub(crate) fn all_addresses(&self) -> Addresses {
-        Addresses::new(self.id, self.addresses.clone())
+    pub(crate) fn all_addresses(&self) -> netrom::Addresses {
+        netrom::Addresses::new(self.id, self.addresses.clone())
     }
 
     pub(crate) fn only_gains_addresses_on(&self, other: &Self) -> bool {
@@ -45,8 +46,8 @@ pub(crate) struct RoseNode {
 }
 
 impl RoseNode {
-    pub(crate) fn is_at(&self, address: Address) -> bool {
-        self.address == address || self.coverage.contains(&address)
+    pub(crate) fn all_addresses(&self) -> rose::Addresses {
+        rose::Addresses::new(self.address, self.coverage.clone())
     }
 
     pub(crate) fn differs_only_in_far_ends(&self, other: &Self) -> bool {

@@ -1,5 +1,27 @@
 // SPDX-License-Identifier: ISC
 
+use crate::rose::Address;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Addresses {
+    node: Address,
+    coverage: Vec<Address>,
+}
+
+impl Addresses {
+    pub fn new(node: Address, coverage: Vec<Address>) -> Self {
+        Self { node, coverage }
+    }
+
+    pub fn node(&self) -> Address {
+        self.node
+    }
+
+    pub fn contains(&self, address: Address) -> bool {
+        address == self.node || self.coverage.contains(&address)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::Addresses;

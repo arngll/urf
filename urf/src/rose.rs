@@ -27,6 +27,8 @@ pub mod codec;
 #[cfg(feature = "packet-api")]
 pub mod wire;
 
+pub use addresses::Addresses;
+
 /// The digits of a DNIC, which prefixes every X.121 address.
 const DNIC_DIGITS: usize = 4;
 

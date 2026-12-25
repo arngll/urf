@@ -620,7 +620,7 @@ impl Recorded {
                 let name =
                     crate::rose::wire::Name::try_from(bind.name.clone().unwrap_or_default())?;
                 let node = identity.rose.map(crate::rose::wire::Node::try_from).transpose()?;
-                node.map(|node| node.is_at(name.address))
+                node.map(|node| node.all_addresses().contains(name.address))
             }
             Some(v1::bind_request::Protocol::Ax25(_) | v1::bind_request::Protocol::Arngll(_))
             | None => Some(true),

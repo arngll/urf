@@ -908,7 +908,8 @@ fn reservable(
     (mut stations, mut numbers): (BTreeSet<station::Id>, BTreeSet<crate::rose::Address>),
 ) -> identity::Reserve {
     stations.retain(|address| netrom.is_some_and(|netrom| netrom.id != *address));
-    numbers.retain(|address| rose.is_some_and(|rose| !rose.node.is_at(*address)));
+    numbers
+        .retain(|address| rose.is_some_and(|rose| !rose.node.all_addresses().contains(*address)));
     identity::Reserve { netrom: stations, rose: numbers }
 }
 
@@ -957,7 +958,8 @@ fn station_config() -> BoxedStrategy<crate::config::Config> {
                             && !reserve.netrom.contains(&id)
                     }
                     Addressing::Rose { address } => {
-                        rose.as_ref().is_some_and(|rose| !rose.node.is_at(address))
+                        rose.as_ref()
+                            .is_some_and(|rose| !rose.node.all_addresses().contains(address))
                             && !reserve.rose.contains(&address)
                     }
                 });
