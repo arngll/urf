@@ -143,9 +143,15 @@ The handlers:
   carries the bytes between it and the call.
 - **One program for each Internet protocol**, mostly not interactive,
   and named for its protocol: `smtp`, `nntp`, `imap`, `pop3`, `finger`,
-  `ttylink`, `ftp`, `sftp`, and whatever is added later of that kind.
+  `ftp`, `sftp`, and whatever is added later of that kind.
   IMAP and NNTP call `userd` to authenticate and `messagesd` for
   messages and bulletins; SMTP calls `messagesd` to deliver.
+
+TTY-Link is not one of these programs.  It stays in stationd, which
+keeps the operator's slots and joins a caller to an operator who is
+connected.  The operator is there only while connected, so nothing has
+to run between calls, and a program of its own would have nothing to do
+but hold the slots that stationd already holds.
 
 A program that serves RF calls speaks the session interface itself.
 That interface says things a byte stream cannot, and a relay in between
@@ -338,7 +344,7 @@ are those of the appendix's tables, tests included.
 | Today | Lines | In the design |
 |---|---|---|
 | stationd's session daemon: `session`, `router`, `services`, `internet`, `table`, `servers`, `main` | about 5,000 | stationd: the listeners, the choice of handler for a call, the supervisor, the name service and the periodic work.  The relaying of bytes and the discipline it runs today leave; the table of sessions goes to `userd` |
-| stationd `telnet`, `ttylink`, `internet/ssh` | 1,160 and SSH | The programs `telnet`, `ttylink` and `ssh` |
+| stationd `telnet`, `ttylink`, `internet/ssh` | 1,160 and SSH | The programs `telnet` and `ssh`; `ttylink` stays in stationd |
 | Nothing | | `term` |
 | stationd `mail`, `forward`, `relay`, `isp`, `rfc822`, `bid` | 10,500 | `messagesd` for routing, expiry, the queue and R: lines; `rfmsgsfwd` for outgoing sessions; the White Pages to `userd` |
 | stationd `imap`, `nntp`, `smtp`, `pop3`, `ftp`, `sftp`, `finger`, `files`, `wire` | 8,700 | One program each, with what they share in the Internet library |
