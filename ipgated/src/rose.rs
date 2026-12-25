@@ -39,8 +39,8 @@ pub(crate) struct Side {
     lines: Lines<Address>,
 }
 
-fn callsign() -> station::Id {
-    station::Id::try_from("IP").expect("IP is a callsign")
+fn ax25_address() -> station::Id {
+    station::Id::try_from("IP").expect("IP is an address")
 }
 
 fn ip() -> UserData {
@@ -54,7 +54,7 @@ fn ipv4(packet: &[u8]) -> bool {
 impl Side {
     pub(crate) async fn bind(handle: Handle, address: Address) -> Result<Self, urf::packet::Error> {
         let identifiers = Identifiers::new([IP]);
-        let name = rose::wire::Name { address, ax25: Some(callsign()), identifiers };
+        let name = rose::wire::Name { address, ax25: Some(ax25_address()), identifiers };
         let endpoint = handle.bind::<Rose>(Bind { name, backlog: None, answer_time: None }).await?;
         let bound = endpoint.bound();
         Ok(Self { endpoint, bound, lines: Lines::new() })
@@ -63,7 +63,7 @@ impl Side {
     pub(crate) fn connect(&self, to: Address) {
         let dial = rose::wire::Dial {
             destination: to,
-            called: Some(callsign()),
+            called: Some(ax25_address()),
             via: Digipeaters::DIRECT,
             options: Settings::default(),
             user_data: ip(),
