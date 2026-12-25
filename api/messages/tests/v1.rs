@@ -120,6 +120,16 @@ fn a_request_about_a_message_says_which_and_who_it_is_for() {
 }
 
 #[test]
+fn the_requests_that_mark_a_message_shown_and_sent_keep_every_field() {
+    round_trip(&v1::MarkShownRequest {
+        place: Some(v1::Place { area: "/KZ2X".into(), number: 7 }),
+        at: Some(CREATED),
+        requester: Some(kz2x()),
+    });
+    round_trip(&v1::MarkSentRequest { id: 7, sender: "KZ2X".into() });
+}
+
+#[test]
 fn a_selection_nests() {
     use v1::selection::Selection;
     let of = |selection| Box::new(v1::Selection { selection: Some(selection) });

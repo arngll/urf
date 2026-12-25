@@ -588,6 +588,28 @@ fn a_malformed_request_about_sequences_is_refused_with_the_field_at_fault() {
 }
 
 #[test]
+fn a_malformed_request_to_mark_a_message_shown_or_sent_is_refused_with_the_field_at_fault() {
+    let Raw { runtime, channel } = raw(socket());
+    let mut messages = v1::messages_client::MessagesClient::new(channel);
+    let shown = v1::MarkShownRequest {
+        place: Some(wire::place(&name("WX/1"))),
+        at: Some(urf::time::wire_timestamp(NOW)),
+        requester: Some(wire::requester(Requester::User(who("VK2DOT")))),
+    };
+    for (request, why) in [
+        (v1::MarkShownRequest { place: None, ..shown.clone() }, "place: is absent"),
+        (v1::MarkShownRequest { at: None, ..shown.clone() }, "at: is absent"),
+        (v1::MarkShownRequest { requester: None, ..shown }, "requester: is absent"),
+    ] {
+        let reply = runtime.block_on(messages.mark_shown(Request::new(request)));
+        assert_eq!(refused(reply), why);
+    }
+    let nobodys = v1::MarkSentRequest { id: 1, sender: String::new() };
+    let reply = runtime.block_on(messages.mark_sent(Request::new(nobodys)));
+    assert_eq!(refused(reply), "sender: \"\" is not a callsign");
+}
+
+#[test]
 fn a_malformed_request_about_the_queue_is_refused_with_the_field_at_fault() {
     let Raw { runtime, channel } = raw(socket());
     let mut queue = v1::queue_client::QueueClient::new(channel);

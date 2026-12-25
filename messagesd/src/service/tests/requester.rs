@@ -648,6 +648,27 @@ async fn a_requester_with_no_callsign_has_no_sequence_to_mark() {
 }
 
 #[tokio::test]
+async fn a_message_is_not_marked_shown_to_a_requester_with_no_callsign() {
+    let one = One::stored(Type::Personal).await;
+    for requester in [Requester::Anonymous, Requester::Station] {
+        let shown = one.messages.mark_shown(&name("KZ2X/1"), NOW, requester).await;
+        assert_eq!(
+            shown.unwrap_err().to_string(),
+            "messagesd: requester: has no callsign to keep a sequence for"
+        );
+    }
+    assert_eq!(one.header().await, One::untouched(Type::Personal));
+}
+
+#[tokio::test]
+async fn a_message_that_is_absent_is_not_marked_shown() {
+    let one = One::stored(Type::Personal).await;
+    let absent = name("KZ2X/2");
+    let refused = one.messages.mark_shown(&absent, NOW, addressee()).await.unwrap_err();
+    assert!(matches!(refused, StoreError::NoneAt(at) if at == absent));
+}
+
+#[tokio::test]
 async fn a_listing_ages_messages_by_the_clock_of_messagesd() {
     let Served { client, .. } = served();
     let messages = &client.messages;

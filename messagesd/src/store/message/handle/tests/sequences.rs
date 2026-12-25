@@ -6,7 +6,7 @@ use message::Type::{Bulletin, Personal};
 use message::sequence::Name;
 use messagesd_client::message::SequenceMark::{Add, Delete};
 use messagesd_client::message::{Requester, Scope, Sequence, SequenceMark};
-use urf::mail::message::testing::{NOW, new_message, selected};
+use urf::mail::message::testing::{NOW, name, new_message, selected};
 use urf::station::testing::who;
 
 fn reader(call: &str) -> Scope {
@@ -214,6 +214,105 @@ fn the_sequences_are_listed_by_area_and_then_by_name_with_their_members() {
             sequence("WX", todo(), 2),
         ]
     );
+}
+
+fn read_at(store: &Handle, id: u32) -> Option<Timestamp> {
+    store.get_header(message::Id(id)).unwrap().unwrap().read_at
+}
+
+fn show(store: &Handle, which: &str, scope: &Scope) -> Result<(), StoreError> {
+    store.mark_shown(&name(which), at(1000), scope.requester)
+}
+
+#[test]
+fn a_personal_message_shown_to_its_addressee_is_read_and_seen() {
+    let store = mailbox();
+    show(&store, "N7LEM/1", &reader("N7LEM")).unwrap();
+    assert_eq!(read_at(&store, 3), Some(at(1000)));
+    assert_eq!(rows(&store), [row("N7LEM", "/N7LEM", "seen", 3)]);
+}
+
+#[test]
+fn a_bulletin_shown_is_seen_by_its_reader_and_not_marked_read() {
+    let store = mailbox();
+    show(&store, "WX/2", &reader("N7LEM")).unwrap();
+    assert_eq!(read_at(&store, 5), None);
+    assert_eq!(rows(&store), [row("N7LEM", "/WX", "seen", 5)]);
+}
+
+#[test]
+fn a_personal_message_shown_to_its_sender_is_seen_in_their_sent_area_and_not_marked_read() {
+    let store = mailbox();
+    show(&store, "W1AW/SENT/3", &reader("W1AW")).unwrap();
+    assert_eq!(read_at(&store, 3), None);
+    assert_eq!(rows(&store), [row("W1AW", "/W1AW/SENT", "seen", 3)]);
+}
+
+#[test]
+fn a_personal_message_shown_to_a_sysop_it_is_not_for_is_seen_and_not_marked_read() {
+    let store = mailbox();
+    show(&store, "VK2DOT/1", &sysop("N7LEM")).unwrap();
+    assert_eq!(read_at(&store, 4), None);
+    assert_eq!(rows(&store), [row("N7LEM", "/VK2DOT", "seen", 4)]);
+}
+
+#[test]
+fn a_message_the_user_may_not_read_is_neither_read_nor_seen_when_marked_shown() {
+    let store = mailbox();
+    show(&store, "VK2DOT/1", &reader("N7LEM")).unwrap();
+    assert_eq!(read_at(&store, 4), None);
+    assert_eq!(rows(&store), []);
+}
+
+#[test]
+fn a_name_that_no_message_has_for_the_user_cannot_be_marked_shown() {
+    let store = mailbox();
+    for absent in ["WX/9", "W1AW/SENT/1"] {
+        let refused = show(&store, absent, &reader("N7LEM")).unwrap_err();
+        assert!(matches!(&refused, StoreError::NoneAt(at) if *at == name(absent)), "{refused:?}");
+    }
+    assert_eq!(rows(&store), []);
+}
+
+#[test]
+fn a_message_that_cannot_be_marked_seen_is_not_marked_read_either() {
+    let store = mailbox();
+    store.db.write(|tx| tx.execute_batch("DROP TABLE sequences")).unwrap();
+    let failed = show(&store, "N7LEM/1", &reader("N7LEM"));
+    assert!(matches!(failed, Err(StoreError::Database(_))), "{failed:?}");
+    assert_eq!(read_at(&store, 3), None);
+}
+
+fn from_n7lem_to(to: &str) -> Handle {
+    let store = test_store();
+    store.create_message(new_message(Personal, "N7LEM", to, "Hello", NOW), "text").unwrap();
+    store
+}
+
+#[test]
+fn a_message_sent_is_seen_by_its_sender_in_the_addressees_area_and_in_their_sent_area() {
+    let store = from_n7lem_to("K1ABC");
+    store.mark_sent(message::Id(1), &who("N7LEM")).unwrap();
+    assert_eq!(
+        store.sequences(&who("N7LEM")).unwrap(),
+        [sequence("K1ABC", Name::seen(), 1), sequence("N7LEM/SENT", Name::seen(), 1)]
+    );
+    assert_eq!(store.sequences(&who("K1ABC")).unwrap(), []);
+}
+
+#[test]
+fn a_message_sent_to_oneself_is_seen_in_ones_sent_area_only() {
+    let store = from_n7lem_to("N7LEM");
+    store.mark_sent(message::Id(1), &who("N7LEM")).unwrap();
+    assert_eq!(rows(&store), [row("N7LEM", "/N7LEM/SENT", "seen", 1)]);
+}
+
+#[test]
+fn a_message_is_marked_sent_only_for_the_user_who_sent_it() {
+    let store = from_n7lem_to("K1ABC");
+    store.mark_sent(message::Id(1), &who("K1ABC")).unwrap();
+    store.mark_sent(message::Id(9), &who("N7LEM")).unwrap();
+    assert_eq!(rows(&store), []);
 }
 
 fn sent(call: &str) -> Selection {
