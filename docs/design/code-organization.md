@@ -679,9 +679,9 @@ program that has the code it governs.  Today:
 |---|---|
 | `docs/chatd/design` (5), `docs/chatd/formal` (17) | **chatd:** `conferences.md`, `convers.md`, `chat-link-model.md`, `chat-link-tasks.md`, `chat-link-told.md` and the `chat_links` models |
 | `docs/messagesd/design` (5) | **messagesd:** `messages.md`, `mail-routing.md`, `mail-filters.md`, `r-lines.md`, `sequences.md` |
-| `docs/userd/design` (2) | **userd:** `users.md`, `sessions.md` |
+| `docs/userd/design` (3) | **userd:** `users.md`, `sessions.md`, `white-pages.md` |
 | `docs/webd/design` (2) | **webd:** `webd.md`, `http-terminal.md` |
-| `docs/ubbnode/design` (9) | **ubbnode:** `bbs-mvc.md`, `command-definitions.md`, `composable-commands.md`, `rf-calls.md`, `session-modes.md`.  **userd:** `white-pages.md`.  **messagesd:** `forward-session.md`.  **`urf-forward` and the programs that use it:** `fbb-forward-model.md`, `abtp-wiring.md` |
+| `docs/ubbnode/design` (8) | **ubbnode:** `bbs-mvc.md`, `command-definitions.md`, `composable-commands.md`, `rf-calls.md`, `session-modes.md`.  **messagesd:** `forward-session.md`.  **`urf-forward` and the programs that use it:** `fbb-forward-model.md`, `abtp-wiring.md` |
 | `docs/ubbnode/formal` (14) | **`urf-forward` and messagesd:** the `fbb_forward` models |
 | `docs/stationd/design` (14) | **`urf` and `urf-term`:** `tty.md`, `monitor.md`, `config-schema.md`, `config-isomorphism.md`, `services-config.md`, `email-address.md`.  **`tools/`:** `quality-gates.md`, `quality-sweeps.md`.  **stationd:** `session-manager.md`, `session-wiring.md`, `handlers.md`, `supervision.md`, `keyboard-to-keyboard.md`, `scope.md` |
 | `docs/timberwolf/design` (15) | Four of them describe scripts in `tools/` as they apply to the modem (`metrics-check.md`, `decode-check.md`, `coverage-check.md`, `fuzz-check.md`) |

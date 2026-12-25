@@ -80,7 +80,7 @@ No home BBS is then learned for the sender, and the message is held (see
 
 ## What the White Pages learn
 
-When a message is received, the [White Pages](../../ubbnode/design/white-pages.md) are
+When a message is received, the [White Pages](../../userd/design/white-pages.md) are
 updated from its R: lines:
 
 - The sender is recorded as seen, with the home BBS named in the last R:

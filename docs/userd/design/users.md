@@ -58,7 +58,7 @@ userd restarts").  The profiles and the White Pages are in one file
 because a user's change is written to both in one transaction, and what
 is known of a callsign is read from both.  How a White Pages record is
 updated and promoted is described in
-[white-pages](../../ubbnode/design/white-pages.md).
+[white-pages](white-pages.md).
 
 A profile has the user's name, home BBS, location and postal code,
 whether they want terse prompts, how many lines make a page, when they
@@ -135,7 +135,7 @@ fields at the same time both keep their change.
 
 `userd` also offers the change to the user's White Pages record as
 something the user said, dated by `userd`'s own clock.  The record takes
-it by the rules in [white-pages](../../ubbnode/design/white-pages.md).
+it by the rules in [white-pages](white-pages.md).
 What the user says replaces both copies of a field, a field given as
 empty leaves the record's field alone, and a record that is newer than
 the change refuses it and only counts the sighting.  The White Pages

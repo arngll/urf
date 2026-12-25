@@ -86,7 +86,7 @@ records the sender of a received message as seen, and learns from the R:
 lines where the sender and the BBSs the message passed are
 ([r-lines](../../messagesd/design/r-lines.md)).  It records a user's own name, home BBS, QTH
 and postal code when the user or the sysop changes them in the user's
-profile ([users](../../userd/design/users.md)).  Housekeeping promotes secondary copies, routing looks
+profile ([users](users.md)).  Housekeeping promotes secondary copies, routing looks
 up a home BBS, and the `WP` and `I` commands and the web page show the
 records.
 
@@ -102,7 +102,7 @@ takes part.
 ## Where it runs
 
 `userd` keeps the White Pages, and every other program asks it
-([users](../../userd/design/users.md)).  `userd::store::wp::logic` is
+([users](users.md)).  `userd::store::wp::logic` is
 the specification in code, and `userd::store::wp` runs it against the
 database:
 

@@ -2,7 +2,7 @@
 
 //! What the White Pages keep about a station.
 //!
-//! Design: [white-pages](/docs/ubbnode/design/white-pages.md)
+//! Design: [white-pages](/docs/userd/design/white-pages.md)
 
 use jiff::{SignedDuration, Timestamp};
 
