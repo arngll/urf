@@ -168,12 +168,19 @@ impl Model {
     }
 
     fn create(&mut self, new: &message::New, body: &str) -> Outcome<u32> {
-        let id = self.next_id();
-        let bbs = urf::station::testing::id("N7LEM");
-        let bid = new.bid.clone().unwrap_or_else(|| message::Bid::assigned(message::Id(id), &bbs));
-        if self.bids.contains_key(bid.as_str()) {
-            return Outcome::DuplicateBid(bid.as_str().to_owned());
-        }
+        let mut id = self.next_id();
+        let bid = match &new.bid {
+            Some(bid) if self.bids.contains_key(bid.as_str()) => {
+                return Outcome::DuplicateBid(bid.as_str().to_owned());
+            }
+            Some(bid) => bid.clone(),
+            None => {
+                while self.bids.contains_key(&format!("{id}_N7LEM")) {
+                    id += 1;
+                }
+                message::Bid::new(&format!("{id}_N7LEM")).unwrap()
+            }
+        };
         self.bids.insert(bid.as_str().to_owned(), new.created);
         let places = message::areas_of(&new.from, &new.dst)
             .into_iter()

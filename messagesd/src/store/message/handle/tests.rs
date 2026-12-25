@@ -655,6 +655,37 @@ fn a_message_stored_without_a_bid_is_given_its_number_and_our_call_and_the_bid_i
 }
 
 #[test]
+fn a_message_without_a_bid_passes_over_the_numbers_whose_bids_are_known() {
+    let store = test_store();
+    let stored = |bid: Option<&str>| {
+        let mut new = make_message("VK2DOT", message::Type::Personal);
+        new.bid = bid.and_then(message::Bid::new);
+        let id = store.create_message(new, "a").unwrap();
+        (id.0, store.get_header(id).unwrap().unwrap().bid.as_str().to_owned())
+    };
+    assert_eq!(stored(Some("3_N7LEM")), (1, "3_N7LEM".to_owned()));
+    assert_eq!(stored(Some("4_N7LEM")), (2, "4_N7LEM".to_owned()));
+    assert_eq!(stored(None), (5, "5_N7LEM".to_owned()));
+    assert_eq!(stored(None), (6, "6_N7LEM".to_owned()));
+}
+
+#[test]
+fn expired_messages_are_killed_and_reported_though_the_next_numbers_bid_is_known() {
+    let store = test_store();
+    let mut partners = make_message("WX", message::Type::Bulletin);
+    partners.bid = message::Bid::new("2_N7LEM");
+    let expired = store.create_message(partners, "a").unwrap();
+    let report = make_message("VK2DOT", message::Type::Personal);
+
+    store.kill_and_report(vec![expired], vec![(report, "not delivered".to_owned())]).unwrap();
+
+    assert!(store.get_header(expired).unwrap().unwrap().killed);
+    let reported = store.get_header(message::Id(3)).unwrap().unwrap();
+    assert_eq!(reported.bid.as_str(), "3_N7LEM");
+    assert_eq!(store.read_body(reported.id).unwrap(), "not delivered");
+}
+
+#[test]
 fn a_store_that_has_messages_without_bids_gives_each_one_when_it_opens() {
     let dir = tempfile::tempdir().unwrap();
     let db_path = dir.path().join("test.db");
