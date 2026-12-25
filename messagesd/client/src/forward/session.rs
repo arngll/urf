@@ -127,22 +127,23 @@ pub async fn answer<L: Link>(
     let mut ledger = Ledger::open(&tx_queue);
     let phase =
         LinePhase::answering(*ours, *theirs, tx_queue, partner.as_ref().map(|p| &*p.config))?;
-    let outcome = run_phases(fwd, phase, remote, l4, &mut ledger, idle).await;
+    let outcome = run_phases(fwd, phase, remote, l4, &mut ledger, Vec::new(), idle).await;
     finish(fwd, remote, l4, ledger, outcome).await
 }
 
 pub async fn call<L: Link>(
     fwd: &ForwardHandle,
-    remote: &station::Id,
     l4: &mut L,
     partner: &ForwardRemoteConfig,
     tx_queue: Vec<TxEntry>,
     mut ledger: Ledger,
+    heard: Vec<u8>,
     idle: Option<Duration>,
 ) -> Result<End, Error> {
+    let remote = &partner.id;
     // Create and start the forward session state machine.
     let phase = LinePhase::AwaitingSid(AwaitingSid::new_outgoing(partner, tx_queue));
-    let outcome = run_phases(fwd, phase, remote, l4, &mut ledger, idle).await;
+    let outcome = run_phases(fwd, phase, remote, l4, &mut ledger, heard, idle).await;
     finish(fwd, remote, l4, ledger, outcome).await
 }
 
@@ -181,22 +182,12 @@ async fn run_phases<L: Link>(
     remote: &station::Id,
     l4: &mut L,
     ledger: &mut Ledger,
+    mut buf: Vec<u8>,
     idle: Option<Duration>,
 ) -> Result<End, Error> {
     let mut phase = Phase::Line(phase);
-    let mut buf: Vec<u8> = Vec::new();
 
     loop {
-        let data = match next_data(l4, idle).await {
-            Ok(data) => data,
-            Err(Gone::HungUp) => return Ok(End::Disconnect),
-            Err(gone) => {
-                log::warn!("Forward[{remote}]: {gone}; the transfer cannot go on");
-                return Ok(End::Disconnect);
-            }
-        };
-        buf.extend_from_slice(&data);
-
         loop {
             let binary = matches!(phase, Phase::Binary(_));
             let (mut actions, mut next) = match phase {
@@ -232,6 +223,16 @@ async fn run_phases<L: Link>(
                 break;
             }
         }
+
+        let data = match next_data(l4, idle).await {
+            Ok(data) => data,
+            Err(Gone::HungUp) => return Ok(End::Disconnect),
+            Err(gone) => {
+                log::warn!("Forward[{remote}]: {gone}; the transfer cannot go on");
+                return Ok(End::Disconnect);
+            }
+        };
+        buf.extend_from_slice(&data);
     }
 }
 
@@ -367,7 +368,7 @@ mod tests {
 
         let end = tokio::time::timeout(
             Duration::from_secs(60),
-            run_phases(&fwd, phase, &remote, &mut ours, &mut Ledger::open(&[]), None),
+            run_phases(&fwd, phase, &remote, &mut ours, &mut Ledger::open(&[]), Vec::new(), None),
         )
         .await
         .expect("the session must not wait for a line it already has")
@@ -564,7 +565,9 @@ mod tests {
         ));
         let mut ledger = Ledger::open(&[queued(42, "N7LEM", "GB7XYZ", 100)]);
 
-        let end = run_phases(&fwd, phase, &remote, &mut ours, &mut ledger, None).await.unwrap();
+        let end = run_phases(&fwd, phase, &remote, &mut ours, &mut ledger, Vec::new(), None)
+            .await
+            .unwrap();
         drop(fwd);
 
         assert_eq!(end, End::PartnerDisconnects);
@@ -613,7 +616,9 @@ mod tests {
             vec![],
         ));
         let mut ledger = Ledger::open(&[]);
-        let end = run_phases(&fwd, phase, &remote, &mut ours, &mut ledger, idle).await.unwrap();
+        let end = run_phases(&fwd, phase, &remote, &mut ours, &mut ledger, Vec::new(), idle)
+            .await
+            .unwrap();
         drop(ours);
         let mut sent = Vec::new();
         while let Ok(Received::Data(data)) = far.recv().await {

@@ -157,8 +157,10 @@ for the calls to place gets a stream that ends at once
 3. `packet.connect(endpoint)` → `Established { circuit, .. }`
 4. Run the connect script, if any, on the circuit
 5. `AwaitingSid::new_outgoing(&partner, tx_queue)`
-6. Enter the event loop.  We send our SID only after the partner has
-   sent its SID and prompt.
+6. Enter the event loop, beginning with whatever arrived behind the
+   script's last line.  A node may send its connected line and the
+   partner's SID in one packet, so the SID may already be there.  We send
+   our SID only after the partner has sent its SID and prompt.
 
 ## TX Queue
 
@@ -330,7 +332,8 @@ enum Transition { Line(LinePhase), Binary(BinaryPhase), Decide(Deciding), Done(E
 enum End { Disconnect, PartnerDisconnects }
 ```
 
-The runner owns one receive buffer.  A line phase removes lines from the
+The runner owns one receive buffer, which starts with what the caller
+already received from the partner.  A line phase removes lines from the
 front of it.  A binary phase removes the frames it understands and
 leaves the rest, so a line from the partner that arrives in the same
 chunk as the last body is still there for the line phase.  A frame split

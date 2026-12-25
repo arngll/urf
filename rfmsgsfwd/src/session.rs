@@ -46,6 +46,12 @@ enum Error {
 
 const BBS_IDLE_TIME: Duration = Duration::from_secs(900);
 
+#[derive(Debug)]
+struct Completed {
+    flags: ScriptFlags,
+    unread: Vec<u8>,
+}
+
 /// Run an outgoing forward session to a remote.
 ///
 /// Connects to `endpoint` through packetd, runs the partner's connect
@@ -68,6 +74,7 @@ pub(crate) async fn run_forward_session(
 
     let mut partner = Cow::Borrowed(&*partner);
     let mut idle = Some(BBS_IDLE_TIME);
+    let mut heard = Vec::new();
     if !partner.connect_script.is_empty() {
         let script = run_script_phase(&remote, &partner.connect_script, l4, packet.as_ref(), now);
         let outcome = match tokio::time::timeout(partner.con_timeout, script).await {
@@ -75,12 +82,13 @@ pub(crate) async fn run_forward_session(
             Err(_) => Err(Gone::Silent(partner.con_timeout).into()),
         };
         match outcome {
-            Ok(flags) => {
+            Ok(Completed { flags, unread }) => {
                 log::info!("Forward[{remote}]: script completed, flags={flags:?}");
                 if flags.text_forwarding {
                     partner.to_mut().forwarding = Forwarding::Mbl { ctrl_z: false };
                 }
                 idle = flags.idle_time.or(idle);
+                heard = unread;
                 if let Some(ref filter) = flags.msg_filter {
                     tx_queue.retain(|entry| filter.allows(entry.proposal.header.msg_type));
                 }
@@ -97,7 +105,7 @@ pub(crate) async fn run_forward_session(
         log::warn!("Forward[{remote}]: telling messagesd the partner was reached: {e}");
     }
 
-    let ended = call(&fwd, &remote, l4, &partner, tx_queue, ledger, idle).await;
+    let ended = call(&fwd, l4, &partner, tx_queue, ledger, heard, idle).await;
     if let Err(e) = ended {
         log::warn!("Forward[{remote}]: session error: {e}");
     }
@@ -109,15 +117,15 @@ pub(crate) async fn run_forward_session(
 /// Run the connect script, sending its lines and waiting for the
 /// responses it expects.
 ///
-/// Returns the `ScriptFlags` that the script set, or an `Error` if it
-/// failed.
+/// Returns the `ScriptFlags` that the script set and what was received
+/// after its last line, or an `Error` if it failed.
 async fn run_script_phase(
     remote: &station::Id,
     script_lines: &[String],
     l4: &mut Circuit,
     packet: &urf::packetd::Protocol,
     started_at: Timestamp,
-) -> Result<ScriptFlags, Error> {
+) -> Result<Completed, Error> {
     let started = Instant::now();
     let now = || started_at + started.elapsed();
     let mut line_buf = Vec::new();
@@ -125,7 +133,7 @@ async fn run_script_phase(
     send_all(l4, sends).await?;
     loop {
         running = match running {
-            Running::Done(flags) => return Ok(flags),
+            Running::Done(flags) => return Ok(Completed { flags, unread: line_buf }),
             Running::Failed(reason) => return Err(Error::Script(reason)),
             Running::Retry { delay, script } => {
                 log::info!("Forward[{remote}]: script starts over in {}s", delay.as_secs());
@@ -308,7 +316,7 @@ mod tests {
         let (mut ours, mut partner) = pair(4);
         let script = ["C RELAY".to_owned(), "PAUSE 30".to_owned(), "C W1AW".to_owned()];
         partner.send(Bytes::from_static(b"*** CONNECTED to W1AW\r")).await.unwrap();
-        let flags = run_script_phase(
+        let completed = run_script_phase(
             &station::Id::parse("W1AW").unwrap(),
             &script,
             &mut ours,
@@ -317,7 +325,7 @@ mod tests {
         )
         .await
         .unwrap();
-        assert_eq!(flags, ScriptFlags::default());
+        assert_eq!(completed.flags, ScriptFlags::default());
         let Ok(Received::Data(sent)) = partner.recv().await else { panic!("no line") };
         assert_eq!(sent, Bytes::from_static(b"C W1AW\r"));
     }
@@ -345,7 +353,9 @@ mod tests {
         let lines: Vec<String> = script.iter().map(|line| (*line).to_owned()).collect();
         let remote = station::Id::parse("W1AW").unwrap();
         let packet = urf::packetd::testing::Double::default().protocol();
-        run_script_phase(&remote, &lines, &mut l4, &packet, Timestamp::UNIX_EPOCH).await
+        run_script_phase(&remote, &lines, &mut l4, &packet, Timestamp::UNIX_EPOCH)
+            .await
+            .map(|completed| completed.flags)
     }
 
     fn reset() -> Reset {
