@@ -472,6 +472,13 @@ message that `READ` could not show, because it is killed or belongs to
 someone else, is not marked, and neither is one that `READ` returned as the
 argument of another command.
 
+A command over several messages stops at the first that `messagesd` fails
+to handle, and its diagnostic (`Diagnostic::Partway`) carries what was done
+before.  Print shows that first and then the reason for stopping, so `K 1 2
+3` that fails at the third answers `Message /N7LEM/1 killed.`, `Message
+/N7LEM/2 killed.` and `*** BBS: system error, please try again`.  A macro
+stops there as at any other failure.
+
 Each definition also produces a help entry, such as `L[IST]`, listed
 under its category with its `help` text.
 

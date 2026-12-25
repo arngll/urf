@@ -521,7 +521,10 @@ where
     }
     let mut parts = Vec::new();
     for name in chosen {
-        add(&mut parts, one(name).await?.into());
+        match one(name).await {
+            Ok(part) => add(&mut parts, part.into()),
+            Err(why) => return Err(why.after((!parts.is_empty()).then_some(Value::Parts(parts)))),
+        }
     }
     Ok(Evaluated::value(Value::Parts(parts)))
 }
@@ -533,6 +536,31 @@ fn add(parts: &mut Vec<Part>, part: Part) {
         }
         _ => parts.push(part),
     }
+}
+
+async fn mark_each(
+    bbs: &Bbs,
+    name: &sequence::Name,
+    which: &[Selection],
+    mark: SequenceMark,
+    requester: Requester,
+) -> Result<Evaluated, Diagnostic> {
+    let said = |changed: usize| match mark {
+        SequenceMark::Add => format!("{changed} added to {name}.\n"),
+        SequenceMark::Delete => format!("{changed} taken from {name}.\n"),
+    };
+    let mut changed = 0;
+    for (before, selection) in which.iter().enumerate() {
+        let scope = Scope { requester, killed: selection.killed() };
+        match bbs.mail.messages.mark_sequence(name, selection, mark, &scope).await {
+            Ok(more) => changed += more,
+            Err(e) => {
+                let done = (before > 0).then(|| Value::Text(said(changed)));
+                return Err(store_error(&e).after(done));
+            }
+        }
+    }
+    Ok(Evaluated::text(said(changed)))
 }
 
 async fn reply(
@@ -747,17 +775,7 @@ impl BbsCommands {
                 Ok(Evaluated::value(Value::MsgList(Selection::Listed(entries))))
             }
             Self::Mark { name, which, mark } => {
-                let mut changed = 0;
-                for selection in &which {
-                    let scope = Scope { requester, killed: selection.killed() };
-                    let marked =
-                        bbs.mail.messages.mark_sequence(&name, selection, mark, &scope).await;
-                    changed += marked.map_err(|e| store_error(&e))?;
-                }
-                Ok(Evaluated::text(match mark {
-                    SequenceMark::Add => format!("{changed} added to {name}.\n"),
-                    SequenceMark::Delete => format!("{changed} taken from {name}.\n"),
-                }))
+                mark_each(bbs, &name, &which, mark, requester).await
             }
             Self::Sequences => {
                 let sequences =

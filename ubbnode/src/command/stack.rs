@@ -406,6 +406,11 @@ fn print(step: Result<Evaluated, Diagnostic>) -> Vec<Response> {
             }
             out
         }
+        Err(Diagnostic::Partway { done, why }) => {
+            let mut out = said(*done);
+            out.extend(print(Err(*why)));
+            out
+        }
         Err(shown) => vec![Response::Output(format!("{shown}\n"))],
     }
 }

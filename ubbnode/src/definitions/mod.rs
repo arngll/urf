@@ -421,11 +421,19 @@ pub(crate) enum Diagnostic {
     Exclusive { verb: String, quals: Vec<String> },
     Malformed { verb: String, what: String },
     Stopped { verb: String, lines: usize },
+    Partway { done: Box<Value>, why: Box<Diagnostic> },
 }
 
 impl Diagnostic {
     pub(crate) fn unknown(operation: &str) -> Self {
         Self::Unknown(operation.to_owned())
+    }
+
+    pub(crate) fn after(self, done: Option<Value>) -> Self {
+        match done {
+            Some(done) => Self::Partway { done: Box::new(done), why: Box::new(self) },
+            None => self,
+        }
     }
 }
 
@@ -443,6 +451,7 @@ impl fmt::Display for Diagnostic {
             }
             Self::Malformed { verb, what } => write!(f, "*** {verb}: {what}"),
             Self::Stopped { verb, lines } => write!(f, "*** {verb} stopped after {lines} lines"),
+            Self::Partway { done, why } => write!(f, "{done}{why}"),
         }
     }
 }
