@@ -1816,12 +1816,12 @@ fn an_arngll_key_names_a_good_peer_or_index_and_not_both() {
 }
 
 #[test]
-fn a_peers_block_may_be_empty_and_names_good_callsigns() {
+fn a_peers_block_may_be_empty_and_names_good_addresses() {
     let cfg = Config::parse(&format!("{MINIMAL_CONFIG}peers\n")).unwrap();
     assert_eq!(cfg.peers, BTreeMap::new());
     assert_eq!(
         refusal(&format!("{MINIMAL_CONFIG}peers {{\n    \"TOOLONG7\" \"v22\"\n}}\n")),
-        "peers callsign = \"TOOLONG7\": callsign base too long (max 6 characters): TOOLONG7"
+        "peers address = \"TOOLONG7\": callsign base too long (max 6 characters): TOOLONG7"
     );
 }
 
