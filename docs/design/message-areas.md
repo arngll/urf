@@ -1,17 +1,20 @@
 # Message numbers by area
 
-Status: the owner chose this on 2026-12-24 (see "Decided"), and it is
-built, after [sequences](../messagesd/design/sequences.md), which gave each user
-sequences in each area and left the numbers as they were.  The issue is
-urf-knn.68.72.
+Status: the owner chose this on 2026-12-24 and 2026-12-25 (see
+"Decided").  Decisions 1 to 6 are built (urf-knn.68.72), after
+[sequences](../messagesd/design/sequences.md), which gave each user
+sequences in each area.  Decisions 7 and 8, of 2026-12-25, are not built
+yet (urf-knn.68.74): as built, a message is in one area only, its number
+is a column of its header, and a sent area holds only mail to the
+Internet.  The text below describes the design with all eight.
 
-## What is there now
+## What there was
 
-`messagesd` gives every message the next number of one series for the
+`messagesd` gave every message the next number of one series for the
 whole station, whatever the message is addressed to.  A bulletin to `FORSALE`
 may be 1038, the next bulletin to `AX25` 1039, and a personal message
-1040.  `R 1039` names a message without naming an area.  That number is
-`message::Id`, and it is the message's identity everywhere: in the store's
+1040.  `R 1039` named a message without naming an area.  That number is
+`message::Id`, and it was the message's identity everywhere: in the store's
 tables, in every request of messagesd's interface, in the BBS's commands,
 in webmail's links, as IMAP's UID, as NNTP's article number, and in the
 file names FTP and SFTP show (`/bulletins/WX/42_weather.txt`).  It also
@@ -31,19 +34,20 @@ do not:
   area and the current message).  Its numbers are positions in the area's
   file, counted from 1, and move when the file shrinks.
 
-## What is wrong with it
+## What was wrong with it
 
-An area is the unit a user reads by, and now the unit the station keeps
-what the user has seen by, and its messages have no numbering of their
-own.  The numbers of one area have holes wherever another area got a
-message, so a range (`L 10-20`) means little, and the NNTP server serves
-a group whose article numbers are mostly absent.  IMAP's UIDs happen to
-work, because holes are allowed there.
+An area is the unit a user reads by, and the unit the station keeps what
+the user has seen by, and its messages had no numbering of their own.
+The numbers of one area had holes wherever another area got a message, so
+a range (`L 10-20`) meant little, and the NNTP server served a group whose
+article numbers were mostly absent.  IMAP's UIDs happened to work, because
+holes are allowed there.
 
 ## Options
 
 *Leave the numbers station-wide.*  It is what FBB and LinBPQ users know,
-and nothing changes.  The areas stay a way of filtering one list.
+and nothing would change.  The areas would stay a way of filtering one
+list.
 
 *Number each area from 1, by position*, as JNOS does.  The numbers are
 dense and small, and they change under the user when a message is
@@ -54,52 +58,88 @@ does and as MH does between packs.
 
 ## Proposal
 
-The third.  A message is named by its area and its number in that area:
-`FORSALE` has 1 to 5, `AX25` has 1 to 10.  `messagesd` remembers the next
-number of each area and gives it to the message that arrives there.  A
-number is never given twice: when a message is removed its number is not
+The third.
+
+### A message and its places
+
+A message is stored once and has one identity, which is the serial number
+the station counts across everything it stores: `message::Id`, as before.
+Two things on the wire need that number, the `#:` of the `R:` line and the
+BID of a message the station originates.  The programs use it between
+themselves, as the handle a request names a message by once a listing or
+a lookup has found it, and the store's other tables refer to a message by
+it.
+
+An area is made from the messages.  It is a numbered list of the messages
+that belong in it, and a message's place in an area is the area's name
+and a number: `FORSALE` has 1 to 5, `AX25` has 1 to 10.  `messagesd` keeps
+the places in a table of their own, each row an area, a number and the
+message's serial, and keeps each area's next number.  The next number goes
+to the message that arrives in the area.  A number is never given twice:
+when a message is removed its place goes with it and the number is not
 used again, and an area that has been emptied goes on from where it was.
 How many messages an area has is another thing, and is the number of its
 messages that exist.  An area that has had ten messages and lost four has
-six messages, and its next is 11.  The
-area of a message is whom it is addressed to, as
-[sequences](../messagesd/design/sequences.md) says, with one exception.  A
-message to an Internet address is addressed to nobody on the air, and
-would make an area of every address anyone wrote to.  It goes in its
-sender's sent area instead.  Each user has one, it holds only what that
-user sent to the Internet, and it is numbered as any other area is.  To
-its user it is `SENT` (`AREA SENT`, `R SENT/3`); the sysop, who may go to
-anyone's, writes the user's callsign before it, `N7LEM.SENT`.  No bulletin
-may be addressed to `SENT`.
+six messages, and its next is 11.
 
-A person names a message by that pair and never sees another number:
-the BBS, webmail, the mail servers and the file names all show the area
-and the number in it.
+A message is in more than one area.  Which areas follows from its header
+alone, so the areas need nothing but the messages to be made:
 
-A message also keeps the serial number the station counts across areas,
-which is `message::Id` as it is now.  Two things on the wire need one: the
-`#:` of the `R:` line, and the BID of a message the station originates.
-The programs go on using it between themselves, as the handle a request
-names a message by once a listing or a lookup has found it, and the
-store's other tables refer to a message by it.  It is to an area's number
-what a row's key is to a name.  The first version of this document had
-the pair replace `message::Id` everywhere; the serial has to exist
-anyway, and making every program carry an area's name with each message
-it mentions buys nothing that a person would see.
+- It is in the area named for whom it is addressed to, as
+  [sequences](../messagesd/design/sequences.md) says: a user's callsign
+  for personal mail, the bulletin's name for a bulletin.  A message to an
+  Internet address is addressed to nobody on the air and has no such
+  area.
+- It is in the sent area of whom it is from.  Each sender has one, and it
+  holds everything from that sender that the station has.  To its user it
+  is `SENT` (`AREA SENT`, `R SENT/3`); the sysop, who may go to anyone's,
+  writes the callsign before it, `N7LEM.SENT`.  No message may be
+  addressed to `SENT`.
 
-A header gains its number in its area.  A selection by number names the
-area and the numbers, and `messagesd` finds the messages; that is how a
-program turns what a person typed, or the UID or article number a client
-sent, into messages.
+So a message from N7LEM to K1ABC is `K1ABC/7` and `SENT/12` to N7LEM, the
+same message under two names; a message N7LEM sends to an Internet
+address is `SENT/13` only; and a note N7LEM sends to N7LEM is `N7LEM/4`
+and `SENT/14`.  Nothing changes a message's sender or addressee once it
+is stored, so a message's places are given when it is stored and never
+change.
+
+A person names a message by an area and a number and never sees another
+number: the BBS, webmail, the mail servers and the file names all show
+the area and the number in it.
+
+A header no longer carries one number, because the message has one in
+each of its areas.  A listing of an area gives each message with its
+number there.  A listing that covers more than one area gives each
+message once, under one place: its addressee's area if it has one and the
+user may read it there, and otherwise its sender's sent area.  A selection
+by number names the area and the numbers, and `messagesd` finds the
+messages; that is how a program turns what a person typed, or the UID or
+article number a client sent, into messages.
+
+### Seen, by area
+
+A user's sequences are kept by area, so a message in two areas is in a
+user's `seen` in each of them separately.  Reading a message marks it
+seen in the area it was read in: `R 4` in one's own area marks `N7LEM/4`,
+and `R SENT/14` marks that place and not the other.  A listing of one
+area calls new what is not in the user's `seen` for that area, and a
+listing of several judges each message in the area it is listed under.
+
+Sending marks too.  A message a user sends joins the user's `seen` in
+every area it is in except the user's own.  Its author has seen it, so it
+is not new in `SENT`, or in `WX` if it is a bulletin, or in `K1ABC` where
+the author may also read it.  Mail to oneself is the exception that the
+rule is written for: it is seen in `SENT` and new in one's own area, like
+any other mail that arrives there.
 
 ### The BBS
 
 The BBS has a current area, as MH has a current folder.  It is part of
 the session, starts as the user's own, and is not in the prompt.  `AREA`
 says which it is, with how many messages it has and how many are new to
-the user, and `AREA name` changes it.  A user may go to their own area
-and to any area that has a message they may read; any other name is
-refused.
+the user, and `AREA name` changes it.  A user may go to their own area,
+to their sent area, and to any area that has a message they may read; any
+other name is refused.
 
 A bare number is a message of the current area (`R 3`, `K 1-5`), and
 `WX/3` or `WX/1-5` names messages of another.
@@ -113,37 +153,42 @@ kind of message (`LB`, `LB WX`, `LP`, `LT`), which is that kind wherever
 it is.  `LC` lists the bulletin areas with how many messages of each are
 new, so a user reads by looking at `LC`, going to an area and listing it.
 
-A listing's number column is the number in the area, and its column for
-whom the message is to is the area.  Wherever else the BBS names a
-message, in what it says after a kill or a send, it writes `AREA/number`.
+A listing's number column is the number in the area listed, and its
+column for whom the message is to says that: the area's name, or in a
+sent area the addressee.  Wherever else the BBS names a message, in what
+it says after a kill, it writes `AREA/number`, with the area the user
+named it in.  After a send it names the message in the sender's sent
+area, `SENT/12`, which is where the sender will look for it.
 
-A message a user sent is in the area of whom it was sent to.  The sender
-still may read and kill it, and names it there: `K N7LEM/4`.
+A user may read and kill what they sent from either of its places:
+`K SENT/12` or `K K1ABC/7`.
 
 ### The other programs
 
 A sequence's rows are unchanged: they hold the area and refer to the
-message by its serial, as the store's other tables do.  IMAP's UID is the
-number in the mailbox.  NNTP's article
-number is the number in the group, which is what the protocol expects.
-POP3 serves the user's own area.  FTP and SFTP name a file by its number
-in the directory it is in.  Webmail's links carry the area and the
-number.
+message by its serial, as the store's other tables do.  The area of a row
+is the area the mark was made in, which is one of the message's places.
+IMAP's UID is the number in the mailbox, and the user's sent area is a
+mailbox, `Sent`.  NNTP's article number is the number in the group, which
+is what the protocol expects.  POP3 serves the user's own area.  FTP and
+SFTP name a file by its number in the directory it is in, and show the
+user's sent area as a directory.  Webmail's links carry the area and the
+number, and it has a page for the sent area.
 
 Forwarding is unchanged.  A partner knows a message by its BID and never
 by a number of ours.
 
-Nothing changes a message's addressee once it is stored, so a message
-never moves between areas and never needs a second number.
-
 ## Order of work
 
-The change is one piece of work that lands together, with the interfaces
-replaced outright: the store, each area's next number and the number in a
-header; the
-selection by area and number; the BBS's current area and its listings;
-then webmail and the mail servers.  The stores of the tests are made new each
-run, and there is no station whose numbers have to be carried over.
+Decisions 1 to 6 landed together, with the interfaces replaced outright:
+the store, each area's next number, the selection by area and number, the
+BBS's current area and its listings, then webmail and the mail servers.
+Decisions 7 and 8 are a second piece that lands together the same way:
+the table of places in the store and the two places of a message, what a
+listing gives in place of a header's number, where a mark is made, and
+then the sent area in the BBS, webmail and the mail servers.  The stores
+of the tests are made new each run, and there is no station whose numbers
+have to be carried over.
 
 ## Decided
 
@@ -156,3 +201,31 @@ The owner, 2026-12-24:
 5. The command that changes the area is `AREA`.
 6. A message to the Internet is in a sent area of its sender's, named
    `SENT` to its user and `N7LEM.SENT` in full.
+
+The owner, 2026-12-25:
+
+7. A user's sent area holds all the mail the user sent, not only mail to
+   the Internet.  A message a user sends to themselves is new in their
+   own area; it may be in `seen` in their sent area and not in `seen` in
+   their own.
+8. A message has one station-wide identity, and the areas are made from
+   the messages.
+
+## Choices made in writing this up
+
+These follow from 7 and 8 but the owner did not state them, and each can
+be changed by itself.
+
+- The sent area is of whom the message is from, whether or not the
+  message was sent at this station.  A bulletin from W1AW that arrived by
+  forwarding is in `W1AW.SENT` here.  Nobody but W1AW and the sysop may
+  go there, and the rule needs nothing but the header.  The other rule,
+  that only what a user sends at this station is in their sent area,
+  needs `messagesd` to be told which messages those are.
+- After a send the BBS names the message in the sender's sent area
+  (`SENT/12`), for a bulletin as for personal mail.
+- A sender may still go to the area of whom they wrote to and read their
+  own message there, as before.
+- Sending marks the message seen in every area it is in but the sender's
+  own, so that a listing of several areas does not show the sender their
+  own mail as new under its addressee's area.
