@@ -23,8 +23,11 @@ struct Station {
 impl Station {
     async fn found(given: &Given, checks: bool, lookup: &Lookup) -> anyhow::Result<Self> {
         let config = urf::config::load(&given.config)?;
-        let login =
-            if checks { Login::Checked(services::userd(lookup).await?.auth) } else { Login::Open };
+        let login = if checks {
+            Login::Checked(Box::new(services::userd(lookup).await?.auth))
+        } else {
+            Login::Open
+        };
         let messagesd = lookup.find(Service::Messagesd).await.context("cannot find messagesd")?;
         let messagesd = messagesd_client::Client::at(&messagesd)?;
         let partners = config.mail().map(|mail| &*mail.forward_remotes).unwrap_or_default();

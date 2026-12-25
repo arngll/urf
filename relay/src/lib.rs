@@ -85,7 +85,7 @@ pub(crate) fn login_mode(password: &str) -> Result<Mode, Refusal> {
 
 pub enum Login {
     Open,
-    Checked(userd_client::auth::AuthService),
+    Checked(Box<userd_client::auth::AuthService>),
 }
 
 #[derive(Debug, Default)]
@@ -504,7 +504,7 @@ mod tests {
         let auth = userd::test_util::served().client.auth;
         auth.set_password(&who("K1ABC"), "hunter2").await.unwrap();
         let answer = async |password: &str| {
-            let login = Login::Checked(auth.clone());
+            let login = Login::Checked(Box::new(auth.clone()));
             let (mut client, _serving) = connected(login, Arc::new(Protocol::none()), None).await;
             client.write_all(format!("K1ABC\r\n{password}\r\n").as_bytes()).await.unwrap();
             let mut heard = Vec::new();
@@ -531,7 +531,7 @@ mod tests {
         use urf::telemetry::testing::{keep_warnings, warnings_about};
         keep_warnings();
         let (users, mut logins) = userd::test_util::client_withholding(&["LogIn"]);
-        let login = Login::Checked(users.auth);
+        let login = Login::Checked(Box::new(users.auth));
         let (mut client, serving) = connected(login, Arc::new(Protocol::none()), None).await;
         let start = tokio::time::Instant::now();
         client.write_all(b"G4KLX\r\nhunter2\r\n").await.unwrap();
@@ -551,7 +551,7 @@ mod tests {
     #[tokio::test]
     async fn a_login_while_userd_does_not_answer_is_not_called_a_wrong_password() {
         let nowhere = urf::dial::Address::Unix("/nonexistent/userd.sock".into());
-        let login = Login::Checked(userd_client::Client::at(&nowhere).unwrap().auth);
+        let login = Login::Checked(Box::new(userd_client::Client::at(&nowhere).unwrap().auth));
         let (mut client, _serving) = connected(login, Arc::new(Protocol::none()), None).await;
         client.write_all(b"K1ABC\r\nhunter2\r\n").await.unwrap();
         let mut heard = String::new();
