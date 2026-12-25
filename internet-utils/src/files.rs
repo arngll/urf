@@ -2,8 +2,8 @@
 
 use std::path::Path;
 
-use messagesd_client::Error;
 use messagesd_client::message::{self, LIST_LIMIT, Requester};
+use messagesd_client::{Error, Refusal};
 use urf::station;
 use urf_mail::message::{self as types, Area, Header, Id, Name, Recipient, Type};
 
@@ -23,7 +23,7 @@ pub enum NotServed {
 impl From<Error> for NotServed {
     fn from(error: Error) -> Self {
         match error {
-            Error::NotYours(_) => Self::NotYours,
+            Error::Refused(Refusal::NotYours(_)) => Self::NotYours,
             error => Self::Store(error),
         }
     }

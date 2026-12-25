@@ -21,7 +21,6 @@ use tokio::sync::{mpsc, oneshot};
 use urf::circuit;
 use urf::circuit::{Loss, Received, Reset};
 use urf::station;
-use urf::store::StoreError;
 use urf_config::ForwardRemoteConfig;
 use urf_forward::fbb::proposal::Disposition;
 use urf_forward::fbb::proposal::Proposal;
@@ -79,15 +78,9 @@ pub struct Partner {
 impl From<crate::Error> for Rejection {
     fn from(e: crate::Error) -> Self {
         match e {
-            crate::Error::DuplicateBid(bid) => Self::DuplicateBid(bid),
+            crate::Error::Refused(crate::Refusal::DuplicateBid(bid)) => Self::DuplicateBid(bid),
             other => Self::Store(other),
         }
-    }
-}
-
-impl From<StoreError> for Rejection {
-    fn from(e: StoreError) -> Self {
-        Self::Store(e.into())
     }
 }
 

@@ -20,15 +20,6 @@ pub enum Error {
     Userd(#[from] userd_client::Error),
 }
 
-impl From<Error> for messagesd_client::Error {
-    fn from(error: Error) -> Self {
-        match error {
-            Error::Store(e) => e.into(),
-            Error::Userd(e) => StoreError::Userd(e.to_string()).into(),
-        }
-    }
-}
-
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Settings {
     pub local: Option<station::Id>,

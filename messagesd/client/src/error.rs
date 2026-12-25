@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: ISC
 
-use urf::store::StoreError;
+use urf::calls;
+use urf::packet::wire::Malformed;
 use urf_mail::message;
 
 #[derive(Debug, thiserror::Error)]
-pub enum Error {
+pub enum Refusal {
     #[error("message {0} not found")]
     NotFound(message::Id),
 
@@ -29,7 +30,16 @@ pub enum Error {
 
     #[error("a message of {size} bytes is larger than the {limit} a message may be")]
     TooLarge { size: usize, limit: usize },
+}
 
+#[derive(Debug, thiserror::Error)]
+pub enum Error {
     #[error(transparent)]
-    Store(#[from] StoreError),
+    Refused(#[from] Refusal),
+
+    #[error("messagesd: {0}")]
+    Call(calls::Error),
+
+    #[error("messagesd: a malformed reply: {0}")]
+    Malformed(Malformed),
 }

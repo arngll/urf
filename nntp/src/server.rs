@@ -13,6 +13,7 @@ use urf_mail::message;
 
 use internet_utils::serve::Error;
 use internet_utils::serve::Lines;
+use messagesd_client::Refusal;
 use messagesd_client::message::Requester;
 use userd_client::auth::{self, FailedLogins};
 use userd_client::{Unanswered, delay_refusal, unless_answered};
@@ -176,7 +177,9 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Connection<'_, S> {
     ) -> Result<Option<(message::Header, String)>, messagesd_client::Error> {
         let header = match self.messages.get_header(id, self.requester).await {
             Ok(Some(header)) => header,
-            Ok(None) | Err(messagesd_client::Error::NotYours(_)) => return Ok(None),
+            Ok(None) | Err(messagesd_client::Error::Refused(Refusal::NotYours(_))) => {
+                return Ok(None);
+            }
             Err(e) => return Err(e),
         };
         let group = groups::category(&header).and_then(Group::of);

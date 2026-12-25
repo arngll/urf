@@ -16,6 +16,7 @@ use urf::station;
 use urf_mail::message;
 
 use super::well_formed;
+use crate::status;
 
 const PLACED_WITHIN: Duration = Duration::from_secs(10);
 
@@ -27,7 +28,7 @@ pub(super) fn refused(error: Error) -> Status {
     log::debug!("refused: {error}");
     match error {
         Error::Gone | Error::Rejected(_) => Status::unavailable(error.to_string()),
-        Error::Store(e) => wire::refusal(&e),
+        Error::Store(e) => status::of_answer(&e),
     }
 }
 
@@ -95,7 +96,7 @@ impl v1::forward_server::Forward for Forward {
         let verdict = match self.handle.receive_message(delivery).await {
             Ok(id) => codec::accepted(Accepted::Stored(id)),
             Err(Error::Rejected(rejection)) => {
-                codec::rejected(rejection).map_err(|e| wire::refusal(&e))?
+                codec::rejected(rejection).map_err(|e| status::of_answer(&e))?
             }
             Err(e) => return Err(refused(e)),
         };

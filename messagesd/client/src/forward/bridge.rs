@@ -90,7 +90,7 @@ impl Bridge {
     }
 
     async fn receive(&self, delivery: Delivery) -> Result<message::Id, Rejection> {
-        codec::within_largest(&delivery)?;
+        codec::within_largest(&delivery).map_err(Error::from)?;
         let request = v1::ReceiveRequest { delivery: Some(codec::delivery(delivery)) };
         let reply =
             self.forward.ask(|mut client| async move { client.receive(request).await }).await?;
@@ -261,7 +261,7 @@ async fn relay(
     outcomes: &mpsc::Sender<v1::PlacedCall>,
     calls: &mpsc::Sender<Call>,
 ) -> Result<(), Error> {
-    while let Some(call) = to_place.message().await.map_err(|status| wire::error(&status))? {
+    while let Some(call) = to_place.message().await.map_err(wire::error)? {
         let remote = wire::replied(wire::read_partner("partner", &call.partner))?;
         let (reply, placed) = oneshot::channel();
         if calls.send(Call { remote, reply }).await.is_err() {

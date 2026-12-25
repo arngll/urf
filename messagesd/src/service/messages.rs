@@ -7,7 +7,7 @@ use messages_api::v1;
 use messages_api::v1::list_headers_request::Which as Headers;
 use messages_api::v1::list_request::Which;
 use messages_api::v1::mark_request::Mark;
-use messagesd_client::Error;
+use messagesd_client::Refusal;
 use messagesd_client::message::{Reference, Requester, Scope};
 use messagesd_client::wire;
 use tokio_stream::Stream;
@@ -18,6 +18,8 @@ use urf::store::StoreError;
 use urf_mail::message::{self, Entry, Header, Selection};
 
 use super::{asked, well_formed};
+use crate::status;
+use crate::store::Error;
 use crate::store::message::{Handle, Marking};
 
 pub(super) struct Messages {
@@ -145,7 +147,7 @@ impl Shown {
 fn if_there(found: Result<Header, Error>) -> Result<Option<Header>, Error> {
     match found {
         Ok(header) => Ok(Some(header)),
-        Err(Error::NotFound(_) | Error::NoneAt(_)) => Ok(None),
+        Err(Error::Refused(Refusal::NotFound(_) | Refusal::NoneAt(_))) => Ok(None),
         Err(e) => Err(e),
     }
 }
@@ -175,9 +177,11 @@ impl v1::messages_server::Messages for Messages {
     ) -> Result<Response<v1::SubmitReply>, Status> {
         let delivery = well_formed(wire::forward::read_delivery(request.into_inner().delivery))?;
         wire::forward::within_largest(&delivery).map_err(|e| wire::refusal(&e))?;
-        let verdict = asked(&self.taking, move |taking| match taking.accept(&delivery) {
-            Ok(accepted) => Ok(wire::forward::accepted(accepted)),
-            Err(rejection) => wire::forward::rejected(rejection),
+        let verdict = urf::service::asked(&self.taking, status::of_answer, move |taking| {
+            match taking.accept(&delivery) {
+                Ok(accepted) => Ok(wire::forward::accepted(accepted)),
+                Err(rejection) => wire::forward::rejected(rejection),
+            }
         })
         .await?;
         Ok(Response::new(v1::SubmitReply { verdict: Some(verdict) }))

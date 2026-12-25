@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: ISC
 
 use bytes::Bytes;
-use messagesd_client::Error;
 use messagesd_client::delivery::Accepted;
 use messagesd_client::forward::Rejection;
 use messagesd_client::message::{Read, Requester, Scope};
+use messagesd_client::{Error, Refusal};
 use urf::station;
 use urf::time::Clock;
 use urf_mail::message;
@@ -89,7 +89,7 @@ impl Bbs {
         let header = match self.mail.messages.get_named(name, requester).await {
             Ok(Some(header)) => header,
             Ok(None) => return Ok(Taken::NotFound),
-            Err(Error::NotYours(_)) => return Ok(Taken::NotYours),
+            Err(Error::Refused(Refusal::NotYours(_))) => return Ok(Taken::NotYours),
             Err(e) => return Err(e.into()),
         };
         self.mark_read(name, requester).await;
@@ -120,7 +120,7 @@ impl Bbs {
 
     async fn mark_read(&self, name: &message::Name, requester: Requester) {
         match self.mail.messages.mark_read(name.clone(), self.now(), requester).await {
-            Ok(()) | Err(Error::NotYours(_) | Error::WrongState(_)) => {}
+            Ok(()) | Err(Error::Refused(Refusal::NotYours(_) | Refusal::WrongState(_))) => {}
             Err(e) => log::warn!("marking message {name} read by {}: {e}", self.user),
         }
     }
@@ -162,7 +162,7 @@ impl Bbs {
             Ok(Accepted::Held(id)) => self.sent(id).await.map(SendResult::Held),
             Err(Rejection::Filtered) => Ok(SendResult::Rejected),
             Err(Rejection::NoGateway) => Ok(SendResult::NoGateway),
-            Err(Rejection::DuplicateBid(bid)) => Err(Error::DuplicateBid(bid)),
+            Err(Rejection::DuplicateBid(bid)) => Err(Refusal::DuplicateBid(bid).into()),
             Err(Rejection::Store(e)) => Err(e),
         }
     }
@@ -173,7 +173,8 @@ impl Bbs {
         }
         let sent = message::Area::sent_by(&self.user);
         let places = self.mail.messages.places(id).await?;
-        places.into_iter().find(|place| place.area == sent).ok_or(Error::NotFound(id))
+        let sent = places.into_iter().find(|place| place.area == sent);
+        Ok(sent.ok_or(Refusal::NotFound(id))?)
     }
 
     /// Retrieve the user's profile.

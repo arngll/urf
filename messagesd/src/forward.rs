@@ -33,7 +33,7 @@ use userd_client::{profile, wp};
 use crate::forwarding::Forwarding;
 use crate::housekeeping::HousekeepingConfig;
 use crate::routing::{self, History};
-use crate::store::{Stores, hadr, message as message_store};
+use crate::store::{self, Stores, hadr, message as message_store};
 use crate::wp::broadcast;
 use crate::{Station, USERD_WITHIN};
 
@@ -137,8 +137,8 @@ impl History for Learned<'_> {
     }
 }
 
-fn answer<T>(reply: Reply<T>, answered: Result<T, impl Into<Error>>) {
-    let _ = reply.send(answered.map_err(Into::into));
+fn answer<T>(reply: Reply<T>, answered: Result<T, impl Into<store::Error>>) {
+    let _ = reply.send(answered.map_err(|e| Error::from(e.into())));
 }
 
 impl ForwardTask {
@@ -221,8 +221,12 @@ impl ForwardTask {
             Command::Dispositions { proposals, reply } => {
                 let _ = reply.send(Ok(self.forwarding.dispositions(&proposals, &self.messages)));
             }
-            Command::RoutePending { reply } => answer(reply, self.route_pending().await),
-            Command::Reroute { reply } => answer(reply, self.reroute().await),
+            Command::RoutePending { reply } => {
+                let _ = reply.send(self.route_pending().await.map_err(Error::from));
+            }
+            Command::Reroute { reply } => {
+                let _ = reply.send(self.reroute().await.map_err(Error::from));
+            }
             Command::RunHousekeeping { reply } => {
                 let _ = reply.send(Ok(self.housekeep(self.clock.now()).await));
             }

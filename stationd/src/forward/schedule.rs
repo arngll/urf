@@ -10,7 +10,6 @@ use messagesd_client::hadr;
 use urf::netrom::routing::{Tables, Word};
 use urf::packetd::Protocol;
 use urf::station;
-use urf::store::StoreError;
 use urf::time::Clock;
 use urf_config::ForwardRemoteConfig;
 
@@ -71,7 +70,7 @@ async fn learn_hops(packet: &Protocol, hadr: &hadr::Handle) {
     }
 }
 
-async fn record_hops(tables: &Tables, hadr: &hadr::Handle) -> Result<(), StoreError> {
+async fn record_hops(tables: &Tables, hadr: &hadr::Handle) -> Result<(), messagesd_client::Error> {
     for destination in hadr.destinations().await? {
         for partner in &destination.partners {
             if let Some(hops) = hops_to(tables, &partner.id).filter(|hops| *hops != partner.hops) {

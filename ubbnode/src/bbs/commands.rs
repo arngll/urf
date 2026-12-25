@@ -28,6 +28,7 @@ use crate::session::State;
 use crate::session::mode::Next;
 use crate::session::mode::didadit::Transfer;
 use async_trait::async_trait;
+use messagesd_client::Refusal;
 use messagesd_client::message::{
     Category, DeliverResult, Read, Requester, Scope, SequenceMark, UnkillResult,
 };
@@ -704,7 +705,7 @@ async fn download(
     let header = match bbs.mail.messages.get_named(&name, requester).await {
         Ok(Some(header)) => header,
         Ok(None) => return Ok(Evaluated::text("No such message.\n".to_owned())),
-        Err(messagesd_client::Error::NotYours(_)) => {
+        Err(messagesd_client::Error::Refused(Refusal::NotYours(_))) => {
             return Ok(Evaluated::text("That message is not yours.\n".to_owned()));
         }
         Err(e) => return Err(store_error(&e)),

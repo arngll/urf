@@ -293,6 +293,7 @@ use urf::station;
 
 use internet_utils::serve::Error;
 use internet_utils::serve::Lines;
+use messagesd_client::Refusal;
 use messagesd_client::message::Requester;
 use userd_client::auth::{self, FailedLogins};
 use userd_client::{Unanswered, delay_refusal, unless_answered};
@@ -446,7 +447,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Connection<'_, S> {
         let stream = self.lines.stream();
         let (header, body) = match found {
             Ok(Some(found)) => found,
-            Ok(None) | Err(messagesd_client::Error::NotYours(_)) => {
+            Ok(None) | Err(messagesd_client::Error::Refused(Refusal::NotYours(_))) => {
                 return stream.write_all(b"-ERR Message not found\r\n").await;
             }
             Err(e) => {

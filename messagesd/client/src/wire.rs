@@ -9,13 +9,12 @@ use tonic_types::{ErrorDetails, StatusExt};
 use urf::calls;
 use urf::packet::wire::{Malformed, length, moment, octet, optional_moment, span};
 use urf::station;
-use urf::store::StoreError;
 use urf::time;
 use urf_mail::message::{self, Selection};
 
 use crate::fwd_history::{DestinationHistory, Outcome, PartnerStats};
 use crate::message::{Category, Reference, Requester, Scope, Sequence, SequenceMark, Traffic};
-use crate::{Error, LARGEST};
+use crate::{Error, LARGEST, Refusal};
 
 pub use urf::packet::wire::{count, read_callsign, read_count};
 
@@ -246,14 +245,14 @@ pub fn read_entry(entry: v1::Entry) -> Result<message::Entry, Malformed> {
     Ok(message::Entry { name: read_place(&place)?, header: read_header(header)? })
 }
 
-pub fn within_largest(body: &[u8], attachments: &[Vec<u8>]) -> Result<(), Error> {
+pub fn within_largest(body: &[u8], attachments: &[Vec<u8>]) -> Result<(), Refusal> {
     size_allowed(body.len(), attachments.iter().map(Vec::len))
 }
 
-fn size_allowed(body: usize, attachments: impl Iterator<Item = usize>) -> Result<(), Error> {
+fn size_allowed(body: usize, attachments: impl Iterator<Item = usize>) -> Result<(), Refusal> {
     let size = attachments.fold(body, usize::saturating_add);
     if size > LARGEST {
-        return Err(Error::TooLarge { size, limit: LARGEST });
+        return Err(Refusal::TooLarge { size, limit: LARGEST });
     }
     Ok(())
 }
@@ -605,49 +604,48 @@ pub fn read_history(history: v1::DestinationHistory) -> Result<DestinationHistor
     })
 }
 
-pub fn refusal(error: &Error) -> Status {
-    let (reason, code, details) = match error {
-        Error::NotFound(id) => {
+pub fn refusal(refusal: &Refusal) -> Status {
+    let (reason, code, details) = match refusal {
+        Refusal::NotFound(id) => {
             (v1::ErrorReason::NoSuchMessage, Code::NotFound, vec![("id", id.to_string())])
         }
-        Error::NoneAt(message::Name { area, number }) => (
+        Refusal::NoneAt(message::Name { area, number }) => (
             v1::ErrorReason::NoSuchMessage,
             Code::NotFound,
             vec![("area", area.to_string()), ("number", number.to_string())],
         ),
-        Error::NotYours(id) => {
+        Refusal::NotYours(id) => {
             (v1::ErrorReason::NotYours, Code::PermissionDenied, vec![("id", id.to_string())])
         }
-        Error::WrongState(id) => {
+        Refusal::WrongState(id) => {
             (v1::ErrorReason::WrongState, Code::FailedPrecondition, vec![("id", id.to_string())])
         }
-        Error::NoAttachment { id, index } => (
+        Refusal::NoAttachment { id, index } => (
             v1::ErrorReason::NoSuchAttachment,
             Code::NotFound,
             vec![("id", id.to_string()), ("index", index.to_string())],
         ),
-        Error::NextIdTaken { wanted, max } => (
+        Refusal::NextIdTaken { wanted, max } => (
             v1::ErrorReason::NextIdTaken,
             Code::FailedPrecondition,
             vec![("wanted", wanted.to_string()), ("max", max.to_string())],
         ),
-        Error::DuplicateBid(bid) => {
+        Refusal::DuplicateBid(bid) => {
             (v1::ErrorReason::DuplicateBid, Code::AlreadyExists, vec![("bid", bid.to_string())])
         }
-        Error::TooLarge { size, limit } => (
+        Refusal::TooLarge { size, limit } => (
             v1::ErrorReason::TooLarge,
             Code::ResourceExhausted,
             vec![("size", size.to_string()), ("limit", limit.to_string())],
         ),
-        Error::Store(_) => return Status::internal(error.to_string()),
     };
     let details: HashMap<String, String> =
         details.into_iter().map(|(name, value)| (name.to_owned(), value)).collect();
     let details = ErrorDetails::with_error_info(reason.as_str_name(), DOMAIN, details);
-    Status::with_error_details(code, error.to_string(), details)
+    Status::with_error_details(code, refusal.to_string(), details)
 }
 
-fn refused(status: &Status) -> Option<Error> {
+fn refused(status: &Status) -> Option<Refusal> {
     let info = status.get_details_error_info().filter(|info| info.domain == DOMAIN)?;
     let said = |name: &str| info.metadata.get(name);
     let id = |name: &str| said(name)?.parse::<message::Id>().ok();
@@ -655,48 +653,43 @@ fn refused(status: &Status) -> Option<Error> {
     match v1::ErrorReason::from_str_name(&info.reason)? {
         v1::ErrorReason::Unspecified => None,
         v1::ErrorReason::NoSuchMessage => match said("area") {
-            Some(area) => Some(Error::NoneAt(message::Name {
+            Some(area) => Some(Refusal::NoneAt(message::Name {
                 area: area.parse().ok()?,
                 number: said("number")?.parse().ok()?,
             })),
-            None => Some(Error::NotFound(id("id")?)),
+            None => Some(Refusal::NotFound(id("id")?)),
         },
-        v1::ErrorReason::NotYours => Some(Error::NotYours(id("id")?)),
-        v1::ErrorReason::WrongState => Some(Error::WrongState(id("id")?)),
+        v1::ErrorReason::NotYours => Some(Refusal::NotYours(id("id")?)),
+        v1::ErrorReason::WrongState => Some(Refusal::WrongState(id("id")?)),
         v1::ErrorReason::NoSuchAttachment => {
-            Some(Error::NoAttachment { id: id("id")?, index: number("index")? })
+            Some(Refusal::NoAttachment { id: id("id")?, index: number("index")? })
         }
         v1::ErrorReason::NextIdTaken => {
-            Some(Error::NextIdTaken { wanted: id("wanted")?, max: id("max")? })
+            Some(Refusal::NextIdTaken { wanted: id("wanted")?, max: id("max")? })
         }
         v1::ErrorReason::DuplicateBid => {
-            Some(Error::DuplicateBid(message::Bid::new(said("bid")?)?))
+            Some(Refusal::DuplicateBid(message::Bid::new(said("bid")?)?))
         }
         v1::ErrorReason::TooLarge => {
-            Some(Error::TooLarge { size: number("size")?, limit: number("limit")? })
+            Some(Refusal::TooLarge { size: number("size")?, limit: number("limit")? })
         }
     }
 }
 
-pub fn error(status: &Status) -> Error {
-    refused(status).unwrap_or_else(|| StoreError::Messagesd(calls::said(status)).into())
+pub fn error(status: Status) -> Error {
+    match refused(&status) {
+        Some(refusal) => Error::Refused(refusal),
+        None => Error::Call(calls::Error::Refused(Box::new(status))),
+    }
 }
 
 pub(crate) fn failed(error: calls::Error) -> Error {
     match error {
-        calls::Error::Refused(status) => self::error(&status),
-        calls::Error::NoReply(_) => store_failure(error).into(),
+        calls::Error::Refused(status) => self::error(*status),
+        calls::Error::NoReply(_) => Error::Call(error),
     }
 }
 
-pub(crate) fn store_failure(error: calls::Error) -> StoreError {
-    StoreError::Messagesd(error.to_string())
-}
-
-pub(crate) fn malformed(reply: &Malformed) -> StoreError {
-    StoreError::Messagesd(format!("a malformed reply: {reply}"))
-}
-
 pub(crate) fn replied<T>(reply: Result<T, Malformed>) -> Result<T, Error> {
-    reply.map_err(|error| malformed(&error).into())
+    reply.map_err(Error::Malformed)
 }

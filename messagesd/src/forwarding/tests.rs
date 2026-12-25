@@ -247,7 +247,7 @@ async fn build_tx_queue_reports_a_message_whose_body_is_gone() {
     store.drop_body_for_tests(msg_id).unwrap();
     assert!(matches!(
         forwarding.build_tx_queue(&id("W1AW"), &store),
-        Err(Error::Refused(Refusal::NotFound(id))) if id == msg_id
+        Err(store::Error::Refused(Refusal::NotFound(id))) if id == msg_id
     ));
 }
 

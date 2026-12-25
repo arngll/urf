@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: ISC
 
-use messagesd_client::Error;
+use messagesd_client::Refusal;
 use messagesd_client::delivery::Accepted;
 use messagesd_client::forward::Rejection;
 use urf::station;
@@ -9,7 +9,7 @@ use urf_mail::message;
 use urf_mail::{Attachment, Delivery};
 
 use crate::filters::{self, what_to_do};
-use crate::store::message::Handle;
+use crate::store::{self, message::Handle};
 use crate::sysop::{Address, Hold};
 
 #[cfg(test)]
@@ -65,12 +65,23 @@ impl Rules {
         let id = store.create_message_with_attachments(header, &delivery.body, &data)?;
         let Some(why) = hold else { return Ok(Accepted::Stored(id)) };
         log::info!("Message from {from} to {dst} held: {why}");
-        let held = store.get_header(id)?.ok_or(Error::NotFound(id))?;
+        self.report_held(store, id, why, now)?;
+        Ok(Accepted::Held(id))
+    }
+
+    fn report_held(
+        &self,
+        store: &Handle,
+        id: message::Id,
+        why: Hold,
+        now: jiff::Timestamp,
+    ) -> Result<(), store::Error> {
+        let held = store.get_header(id)?.ok_or(Refusal::NotFound(id))?;
         let places = store.places(id)?;
-        let name = places.first().ok_or(Error::NotFound(id))?;
+        let name = places.first().ok_or(Refusal::NotFound(id))?;
         let (notice, said) = self.sysop.held(name, &held, why, now);
         store.create_message(notice, &said)?;
-        Ok(Accepted::Held(id))
+        Ok(())
     }
 
     fn filtered(&self, delivery: &Delivery, text: &str) -> FilterResult {

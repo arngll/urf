@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: ISC
 
+mod error;
 pub mod hadr;
 pub mod message;
 mod schema;
@@ -11,6 +12,8 @@ use std::path::Path;
 
 use urf::station;
 use urf::store::{StoreError, db_path, opened};
+
+pub use error::Error;
 
 #[derive(Clone)]
 pub struct Stores {

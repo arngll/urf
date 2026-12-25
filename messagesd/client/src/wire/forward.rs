@@ -19,7 +19,7 @@ use crate::delivery::Accepted;
 use crate::forward::{Called, HousekeepingResult, Queued, Queuing, Rejection};
 use crate::fwd_history::Outcome;
 
-pub fn within_largest(delivery: &Delivery) -> Result<(), crate::Error> {
+pub fn within_largest(delivery: &Delivery) -> Result<(), crate::Refusal> {
     super::size_allowed(delivery.body.len(), delivery.attachments.iter().map(|a| a.data.len()))
 }
 

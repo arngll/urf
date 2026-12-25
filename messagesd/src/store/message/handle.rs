@@ -13,10 +13,11 @@ use jiff::{SignedDuration, Timestamp};
 use rusqlite::types::{Null, Value};
 use rusqlite::{Connection, OptionalExtension, Row, ToSql, Transaction, params, params_from_iter};
 
+use crate::store::Error;
 use crate::store::message::permission;
 use crate::store::message::selection::{self, EMAIL_DST, ENTRIES};
 use crate::store::schema::MESSAGE_SCHEMA;
-use messagesd_client::Error;
+use messagesd_client::Refusal;
 use messagesd_client::message::{
     Category, Found, Reference, Requester, Scope, Sequence, SequenceMark, Traffic,
 };
@@ -884,7 +885,7 @@ fn record_bid(tx: &Transaction<'_>, bid: &message::Bid, created: Timestamp) -> R
             rusqlite::Error::SqliteFailure(f, _)
                 if f.code == rusqlite::ErrorCode::ConstraintViolation =>
             {
-                Error::DuplicateBid(bid.clone())
+                Refusal::DuplicateBid(bid.clone()).into()
             }
             e => StoreError::Database(e).into(),
         })
@@ -1074,7 +1075,7 @@ fn do_set_next_id(conn: &Transaction<'_>, id: message::Id) -> Result<(), Error> 
     let max_id = highest_id(&Reader::of(conn))?;
 
     if id.0 <= max_id {
-        return Err(Error::NextIdTaken { wanted: id, max: message::Id(max_id) });
+        return Err(Refusal::NextIdTaken { wanted: id, max: message::Id(max_id) }.into());
     }
 
     Ok(keep_next_id(conn, u64::from(id.0))?)
@@ -1105,14 +1106,14 @@ fn found(
     requester: &Requester,
 ) -> Result<message::Header, Error> {
     match which {
-        Reference::Id(id) => do_get_header(conn, *id)?.ok_or(Error::NotFound(*id)),
+        Reference::Id(id) => Ok(do_get_header(conn, *id)?.ok_or(Refusal::NotFound(*id))?),
         Reference::Name(name) => {
             let header = if permission::may_open(requester, &name.area) {
                 do_get_named(conn, &name.area.to_string(), name.number.get())?
             } else {
                 None
             };
-            header.ok_or_else(|| Error::NoneAt(name.clone()))
+            Ok(header.ok_or_else(|| Refusal::NoneAt(name.clone()))?)
         }
     }
 }
@@ -1124,7 +1125,7 @@ fn readable(
 ) -> Result<message::Header, Error> {
     let header = found(conn, which, requester)?;
     if !permission::may_read(requester, &header) {
-        return Err(Error::NotYours(header.id));
+        return Err(Refusal::NotYours(header.id).into());
     }
     Ok(header)
 }
@@ -1188,7 +1189,7 @@ fn do_read_body(conn: &Reader<'_>, id: message::Id) -> Result<Bytes, Error> {
         .prepare_cached("SELECT body FROM message_bodies WHERE msg_id = ?1")
         .and_then(|mut stmt| stmt.query_row(params![i64::from(id.0)], stored_body).optional())
         .map_err(StoreError::from)?;
-    body.ok_or(Error::NotFound(id))
+    Ok(body.ok_or(Refusal::NotFound(id))?)
 }
 
 fn do_read_attachment(
@@ -1202,7 +1203,7 @@ fn do_read_attachment(
             stmt.query_row(params![msg_id.0, param_usize(index)], |row| row.get(0)).optional()
         })
         .map_err(StoreError::from)?;
-    data.ok_or(Error::NoAttachment { id: msg_id, index })
+    Ok(data.ok_or(Refusal::NoAttachment { id: msg_id, index })?)
 }
 
 fn do_list_addressed(

@@ -20,10 +20,9 @@ use messages_api::v1::control_client::ControlClient;
 use messages_api::v1::messages_client::MessagesClient;
 use urf::calls::{Calls, WITHIN};
 use urf::dial::Address;
-use urf::store::StoreError;
 use urf_config::ForwardRemoteConfig;
 
-pub use error::Error;
+pub use error::{Error, Refusal};
 
 pub const LARGEST: usize = 64 * 1024 * 1024;
 
@@ -43,7 +42,7 @@ impl Client {
         Self::calling(Calls::at(address, within))
     }
 
-    pub fn over(stream: UnixStream) -> Result<Self, StoreError> {
+    pub fn over(stream: UnixStream) -> std::io::Result<Self> {
         Ok(Self::calling(Calls::over(stream, WITHIN)?))
     }
 
@@ -55,19 +54,19 @@ impl Client {
         }
     }
 
-    pub async fn answers(&self) -> Result<(), StoreError> {
+    pub async fn answers(&self) -> Result<(), Error> {
         let mut messages = MessagesClient::new(self.calls.channel());
         let next_id = async move { messages.get_next_id(GetNextIdRequest {}).await };
-        self.calls.ask(next_id).await.map(drop).map_err(wire::store_failure)
+        self.calls.ask(next_id).await.map(drop).map_err(wire::failed)
     }
 
     pub fn forward(&self, partners: &[ForwardRemoteConfig]) -> forward::Handle {
         forward::spawn(&self.calls, partners)
     }
 
-    pub async fn quiesce(&self) -> Result<(), StoreError> {
+    pub async fn quiesce(&self) -> Result<(), Error> {
         let mut client = ControlClient::new(self.calls.channel());
         let asked = self.calls.ask(async move { client.quiesce(v1::QuiesceRequest {}).await });
-        asked.await.map(drop).map_err(wire::store_failure)
+        asked.await.map(drop).map_err(wire::failed)
     }
 }

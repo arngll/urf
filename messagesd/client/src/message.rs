@@ -20,10 +20,10 @@ use urf::time;
 use urf_mail::Delivery;
 use urf_mail::message;
 
-use crate::Error;
 use crate::delivery::Accepted;
 use crate::forward::Rejection;
 use crate::wire;
+use crate::{Error, Refusal};
 
 /// The most messages one listing returns to a protocol.
 pub const LIST_LIMIT: usize = 10_000;
@@ -219,7 +219,7 @@ impl Handle {
     }
 
     pub async fn submit(&self, delivery: Delivery) -> Result<Accepted, Rejection> {
-        wire::forward::within_largest(&delivery)?;
+        wire::forward::within_largest(&delivery).map_err(Error::from)?;
         let request = v1::SubmitRequest { delivery: Some(wire::forward::delivery(delivery)) };
         let reply =
             self.messages.ask(|mut client| async move { client.submit(request).await }).await?;
@@ -242,8 +242,10 @@ impl Handle {
     ) -> Result<KillResult, Error> {
         match self.mark(&which.into(), Mark::Killed(true), requester).await {
             Ok(()) => Ok(KillResult::Killed),
-            Err(Error::NotFound(_) | Error::NoneAt(_)) => Ok(KillResult::NotFound),
-            Err(Error::NotYours(_)) => Ok(KillResult::NotYours),
+            Err(Error::Refused(Refusal::NotFound(_) | Refusal::NoneAt(_))) => {
+                Ok(KillResult::NotFound)
+            }
+            Err(Error::Refused(Refusal::NotYours(_))) => Ok(KillResult::NotYours),
             Err(e) => Err(e),
         }
     }
@@ -255,8 +257,10 @@ impl Handle {
     ) -> Result<UnkillResult, Error> {
         match self.mark(&which.into(), Mark::Killed(false), requester).await {
             Ok(()) => Ok(UnkillResult::Unkilled),
-            Err(Error::NotFound(_) | Error::NoneAt(_)) => Ok(UnkillResult::NotFound),
-            Err(Error::NotYours(_)) => Ok(UnkillResult::NotYours),
+            Err(Error::Refused(Refusal::NotFound(_) | Refusal::NoneAt(_))) => {
+                Ok(UnkillResult::NotFound)
+            }
+            Err(Error::Refused(Refusal::NotYours(_))) => Ok(UnkillResult::NotYours),
             Err(e) => Err(e),
         }
     }
@@ -268,9 +272,9 @@ impl Handle {
     ) -> Result<Holding, Error> {
         match self.mark(&which.into(), Mark::Held(true), requester).await {
             Ok(()) => Ok(Holding::Held),
-            Err(Error::WrongState(_)) => Ok(Holding::AlreadyHeld),
-            Err(Error::NotFound(_) | Error::NoneAt(_)) => Ok(Holding::NotFound),
-            Err(Error::NotYours(_)) => Ok(Holding::NotYours),
+            Err(Error::Refused(Refusal::WrongState(_))) => Ok(Holding::AlreadyHeld),
+            Err(Error::Refused(Refusal::NotFound(_) | Refusal::NoneAt(_))) => Ok(Holding::NotFound),
+            Err(Error::Refused(Refusal::NotYours(_))) => Ok(Holding::NotYours),
             Err(e) => Err(e),
         }
     }
@@ -282,9 +286,9 @@ impl Handle {
     ) -> Result<Holding, Error> {
         match self.mark(&which.into(), Mark::Held(false), requester).await {
             Ok(()) => Ok(Holding::Released),
-            Err(Error::WrongState(_)) => Ok(Holding::NotHeld),
-            Err(Error::NotFound(_) | Error::NoneAt(_)) => Ok(Holding::NotFound),
-            Err(Error::NotYours(_)) => Ok(Holding::NotYours),
+            Err(Error::Refused(Refusal::WrongState(_))) => Ok(Holding::NotHeld),
+            Err(Error::Refused(Refusal::NotFound(_) | Refusal::NoneAt(_))) => Ok(Holding::NotFound),
+            Err(Error::Refused(Refusal::NotYours(_))) => Ok(Holding::NotYours),
             Err(e) => Err(e),
         }
     }
@@ -296,9 +300,11 @@ impl Handle {
     ) -> Result<DeliverResult, Error> {
         match self.mark(&which.into(), Mark::Delivered(v1::Delivered {}), requester).await {
             Ok(()) => Ok(DeliverResult::Delivered),
-            Err(Error::WrongState(_)) => Ok(DeliverResult::NotTraffic),
-            Err(Error::NotFound(_) | Error::NoneAt(_)) => Ok(DeliverResult::NotFound),
-            Err(Error::NotYours(_)) => Ok(DeliverResult::NotYours),
+            Err(Error::Refused(Refusal::WrongState(_))) => Ok(DeliverResult::NotTraffic),
+            Err(Error::Refused(Refusal::NotFound(_) | Refusal::NoneAt(_))) => {
+                Ok(DeliverResult::NotFound)
+            }
+            Err(Error::Refused(Refusal::NotYours(_))) => Ok(DeliverResult::NotYours),
             Err(e) => Err(e),
         }
     }
@@ -455,7 +461,7 @@ impl Handle {
         let header = match self.get_named(name, requester).await {
             Ok(Some(header)) => header,
             Ok(None) => return Ok(Read::NotFound),
-            Err(Error::NotYours(_)) => return Ok(Read::NotYours),
+            Err(Error::Refused(Refusal::NotYours(_))) => return Ok(Read::NotYours),
             Err(e) => return Err(e),
         };
         let body = self.read_body(header.id, requester).await?;
@@ -471,7 +477,7 @@ impl Handle {
         let header = match self.get_named(name, requester).await {
             Ok(Some(header)) => header,
             Ok(None) => return Ok(Attached::NotFound),
-            Err(Error::NotYours(_)) => return Ok(Attached::NotYours),
+            Err(Error::Refused(Refusal::NotYours(_))) => return Ok(Attached::NotYours),
             Err(e) => return Err(e),
         };
         let Some(descriptor) = header.attachments.get(index).cloned() else {

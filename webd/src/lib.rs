@@ -112,15 +112,8 @@ pub(crate) fn users_unread(e: &userd_client::Error) -> axum::http::StatusCode {
 pub(crate) fn messages_unread(e: &messagesd_client::Error) -> axum::http::StatusCode {
     use messagesd_client::Error;
     match e {
-        Error::Store(e) => unread(e),
-        Error::NotFound(_)
-        | Error::NoneAt(_)
-        | Error::NotYours(_)
-        | Error::WrongState(_)
-        | Error::NoAttachment { .. }
-        | Error::NextIdTaken { .. }
-        | Error::DuplicateBid(_)
-        | Error::TooLarge { .. } => axum::http::StatusCode::INTERNAL_SERVER_ERROR,
+        Error::Refused(_) => axum::http::StatusCode::INTERNAL_SERVER_ERROR,
+        Error::Call(_) | Error::Malformed(_) => axum::http::StatusCode::SERVICE_UNAVAILABLE,
     }
 }
 

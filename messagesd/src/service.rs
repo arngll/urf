@@ -7,10 +7,9 @@ use messages_api::v1::forward_server::ForwardServer;
 use messages_api::v1::history_server::HistoryServer;
 use messages_api::v1::messages_server::MessagesServer;
 use messages_api::v1::queue_server::QueueServer;
-use messagesd_client::Error;
+use messagesd_client::LARGEST;
 use messagesd_client::delivery::Accepted;
 use messagesd_client::forward::{Handle, Rejection};
-use messagesd_client::{LARGEST, wire};
 use tonic::Status;
 use tonic::transport::Server;
 use tonic::transport::server::Router;
@@ -20,6 +19,7 @@ use urf_mail::Delivery;
 use urf_mail::message;
 
 use crate::delivery::Rules;
+use crate::status;
 use crate::store::{self, Stores};
 
 mod control;
@@ -74,7 +74,7 @@ async fn asked<S, T, E>(
 where
     S: Clone + Send + 'static,
     T: Send + 'static,
-    E: Into<Error>,
+    E: Into<store::Error>,
 {
-    urf::service::asked(store, wire::refusal, |store| ask(store).map_err(Into::into)).await
+    urf::service::asked(store, status::of_store, |store| ask(store).map_err(Into::into)).await
 }

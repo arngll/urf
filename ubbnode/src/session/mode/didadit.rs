@@ -2,8 +2,8 @@
 
 use log::{info, warn};
 
-use messagesd_client::Error;
 use messagesd_client::message::Requester;
+use messagesd_client::{Error, Refusal};
 use urf_forward::didadit::block::InfoFields;
 use urf_forward::didadit::session::Action;
 use urf_forward::didadit::session::DidaditSession;
@@ -105,7 +105,7 @@ impl DidaditMode {
                     .await?
                     .into_iter()
                     .find(|name| name.area == sent)
-                    .ok_or(Error::NotFound(stored))?;
+                    .ok_or(Error::Refused(Refusal::NotFound(stored)))?;
                 Ok(format!("stored {filename} as message {name}"))
             }
         }

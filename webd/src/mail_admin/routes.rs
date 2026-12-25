@@ -13,6 +13,7 @@ use axum::routing::get;
 use maud::{Html, html};
 use serde::Deserialize;
 
+use messagesd_client::Refusal;
 use messagesd_client::forward::{self, Partner};
 use messagesd_client::message::Requester;
 use userd_client::{Unanswered, unless_answered};
@@ -519,10 +520,12 @@ async fn handle_next_save(
 ) -> Page {
     match state.messagesd.messages.set_next_id(message::Id(form.next)).await {
         Ok(()) => Ok(pages::page_saved("Next message number", state.station.bbs_id())),
-        Err(messagesd_client::Error::NextIdTaken { wanted, max }) => Ok(pages::page_refused(
-            state.station.bbs_id(),
-            &format!("{wanted} is not above the last message number, {max}"),
-        )),
+        Err(messagesd_client::Error::Refused(Refusal::NextIdTaken { wanted, max })) => {
+            Ok(pages::page_refused(
+                state.station.bbs_id(),
+                &format!("{wanted} is not above the last message number, {max}"),
+            ))
+        }
         Err(e) => Err(e.into()),
     }
 }

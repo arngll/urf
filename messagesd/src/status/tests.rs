@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: ISC
 
+use messagesd_client::Refusal;
 use tonic::Code;
 use urf_mail::message;
 
@@ -30,10 +31,7 @@ fn a_refusal_of_the_store_is_the_same_refusal_in_the_answer_of_the_forward_task(
     let refused = store::Error::Refused(Refusal::NotFound(message::Id(3)));
     assert_eq!(of_store(&refused).code(), Code::NotFound);
     let answered = Error::from(refused);
-    assert!(
-        matches!(answered, Error::Refused(Refusal::NotFound(message::Id(3)))),
-        "{answered:?}"
-    );
+    assert!(matches!(answered, Error::Refused(Refusal::NotFound(message::Id(3)))), "{answered:?}");
     assert_eq!(of_answer(&answered).code(), Code::NotFound);
 }
 

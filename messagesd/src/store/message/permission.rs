@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: ISC
 
-use messagesd_client::Error;
+use messagesd_client::Refusal;
 use messagesd_client::message::Requester;
 use urf_mail::message::{Area, Header, Type};
 
@@ -31,7 +31,7 @@ pub(super) fn allow(
     requester: &Requester,
     marking: &Marking,
     header: &Header,
-) -> Result<(), Error> {
+) -> Result<(), Refusal> {
     if *requester == Requester::Station {
         return Ok(());
     }
@@ -59,12 +59,12 @@ pub(super) fn allow(
     }
 }
 
-fn yours(allowed: bool, header: &Header) -> Result<(), Error> {
-    if allowed { Ok(()) } else { Err(Error::NotYours(header.id)) }
+fn yours(allowed: bool, header: &Header) -> Result<(), Refusal> {
+    if allowed { Ok(()) } else { Err(Refusal::NotYours(header.id)) }
 }
 
-fn applies(in_state: bool, header: &Header) -> Result<(), Error> {
-    if in_state { Ok(()) } else { Err(Error::WrongState(header.id)) }
+fn applies(in_state: bool, header: &Header) -> Result<(), Refusal> {
+    if in_state { Ok(()) } else { Err(Refusal::WrongState(header.id)) }
 }
 
 #[cfg(test)]
