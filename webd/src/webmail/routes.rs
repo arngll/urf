@@ -25,7 +25,6 @@ use messagesd_client::delivery::Accepted;
 use messagesd_client::forward::Rejection;
 use messagesd_client::message::{Attached, KillResult, Read, Requester, Scope};
 use urf::station;
-use urf::store::StoreError;
 use urf_mail::message;
 use urf_mail::prefixed;
 use userd_client::{Unanswered, unless_answered};
@@ -46,7 +45,7 @@ enum Error {
     #[error("store: {0}")]
     Messages(#[from] messagesd_client::Error),
     #[error("store: {0}")]
-    Store(#[from] StoreError),
+    Users(#[from] userd_client::Error),
     #[error("{0} not found")]
     NotFound(&'static str),
     #[error("not the caller's to read")]
@@ -60,9 +59,9 @@ impl IntoResponse for Error {
                 log::error!("webmail: {self}");
                 crate::messages_unread(e)
             }
-            Self::Store(e) => {
+            Self::Users(e) => {
                 log::error!("webmail: {self}");
-                crate::unread(e)
+                crate::users_unread(e)
             }
             Self::NotFound(_) => StatusCode::NOT_FOUND,
             Self::NotYours => StatusCode::FORBIDDEN,

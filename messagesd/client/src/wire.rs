@@ -682,14 +682,14 @@ pub fn error(status: &Status) -> Error {
     refused(status).unwrap_or_else(|| StoreError::Messagesd(calls::said(status)).into())
 }
 
-pub(crate) fn failed(error: &calls::Error) -> Error {
+pub(crate) fn failed(error: calls::Error) -> Error {
     match error {
-        calls::Error::Refused(status) => self::error(status),
+        calls::Error::Refused(status) => self::error(&status),
         calls::Error::NoReply(_) => store_failure(error).into(),
     }
 }
 
-pub(crate) fn store_failure(error: &calls::Error) -> StoreError {
+pub(crate) fn store_failure(error: calls::Error) -> StoreError {
     StoreError::Messagesd(error.to_string())
 }
 

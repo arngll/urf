@@ -128,7 +128,7 @@ impl Forwarding {
         history: Option<&dyn routing::History>,
         store: &message_store::Handle,
         now: Timestamp,
-    ) -> Result<Vec<station::Id>, StoreError> {
+    ) -> Result<Vec<station::Id>, routing::Error> {
         let remote_ids = self.routes.for_message(msg, profiles, history).await?;
         // We queue the message and mark it routed together, even when it
         // is for no remote.  A message found to be local is as finished

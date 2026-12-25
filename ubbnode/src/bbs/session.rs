@@ -6,7 +6,6 @@ use messagesd_client::delivery::Accepted;
 use messagesd_client::forward::Rejection;
 use messagesd_client::message::{Read, Requester, Scope};
 use urf::station;
-use urf::store::StoreError;
 use urf::time::Clock;
 use urf_mail::message;
 use urf_mail::{Delivery, prefixed};
@@ -77,7 +76,7 @@ impl Bbs {
         &self,
         kind: message::Type,
         dst: message::Destination,
-    ) -> Result<(Composition, Option<Placed>), StoreError> {
+    ) -> Result<(Composition, Option<Placed>), userd_client::Error> {
         let (dst, placed) = self.placed(kind, dst).await?;
         Ok((Composition { kind, dst, subject: None }, placed))
     }
@@ -86,12 +85,12 @@ impl Bbs {
         &self,
         name: &message::Name,
         requester: Requester,
-    ) -> Result<Taken<(Composition, Option<Placed>)>, Error> {
+    ) -> Result<Taken<(Composition, Option<Placed>)>, ServiceError> {
         let header = match self.mail.messages.get_named(name, requester).await {
             Ok(Some(header)) => header,
             Ok(None) => return Ok(Taken::NotFound),
             Err(Error::NotYours(_)) => return Ok(Taken::NotYours),
-            Err(e) => return Err(e),
+            Err(e) => return Err(e.into()),
         };
         self.mark_read(name, requester).await;
         let subject = prefixed(&header.subject, "Re:");
@@ -130,7 +129,7 @@ impl Bbs {
         &self,
         kind: message::Type,
         dst: message::Destination,
-    ) -> Result<(message::Destination, Option<Placed>), StoreError> {
+    ) -> Result<(message::Destination, Option<Placed>), userd_client::Error> {
         let message::Destination::Station { to, at: None } = &dst else { return Ok((dst, None)) };
         let Some(call) = station::Callsign::of(to).ok().filter(|_| kind == message::Type::Personal)
         else {
@@ -178,7 +177,7 @@ impl Bbs {
     }
 
     /// Retrieve the user's profile.
-    pub(super) async fn profile(&self) -> Result<profile::Profile, StoreError> {
+    pub(super) async fn profile(&self) -> Result<profile::Profile, userd_client::Error> {
         let profile = self.mail.profiles.get(&self.user).await?;
         Ok(profile.unwrap_or_else(|| profile::Profile::new(&self.user, self.now())))
     }
@@ -191,6 +190,14 @@ impl Bbs {
     pub(super) fn today(&self) -> jiff::civil::Date {
         self.now().to_zoned_datetime(jiff::tz::TimeZone::UTC).date()
     }
+}
+
+#[derive(Debug, thiserror::Error)]
+pub(super) enum ServiceError {
+    #[error(transparent)]
+    Messagesd(#[from] Error),
+    #[error(transparent)]
+    Userd(#[from] userd_client::Error),
 }
 
 /// A message being composed, as SEND began it.

@@ -15,7 +15,6 @@ use internet_utils::handler::Given;
 use stationd_session::answering::{Answering, Visitor};
 use urf::circuit::{Circuit, Sender, Size, Terminal, pair, pump};
 use urf::station;
-use urf::store::StoreError;
 use urf::transport::Protocol;
 use urf_config::listener::Serves;
 use userd_client::auth::{FailedLogins, Flags};
@@ -144,7 +143,7 @@ impl Caller {
         &self,
         operator: &station::Callsign,
         password: &str,
-    ) -> Result<bool, StoreError> {
+    ) -> Result<bool, userd_client::Error> {
         let auth = self.answering.auth();
         if auth.flags(operator).await?.contains(Flags::KEY_ONLY) {
             log::info!("SSH from {}: {operator} is key only", self.given.remote);

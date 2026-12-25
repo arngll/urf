@@ -12,6 +12,23 @@ use urf_mail::ha::{Address, Continents};
 use urf_mail::message;
 use userd_client::profile;
 
+#[derive(Debug, thiserror::Error)]
+pub enum Error {
+    #[error(transparent)]
+    Store(#[from] StoreError),
+    #[error(transparent)]
+    Userd(#[from] userd_client::Error),
+}
+
+impl From<Error> for messagesd_client::Error {
+    fn from(error: Error) -> Self {
+        match error {
+            Error::Store(e) => e.into(),
+            Error::Userd(e) => StoreError::Userd(e.to_string()).into(),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Settings {
     pub local: Option<station::Id>,
@@ -144,7 +161,7 @@ impl Routes {
         msg: &message::Header,
         profiles: Option<&profile::Handle>,
         history: Option<&dyn History>,
-    ) -> Result<Vec<station::Id>, StoreError> {
+    ) -> Result<Vec<station::Id>, userd_client::Error> {
         let message::Destination::Station { to, at } = &msg.dst else { return Ok(Vec::new()) };
         let area = at.as_deref().and_then(|at| Address::of_message(at, self.continents));
         let taken = self.decide(msg.msg_type, to, area.as_ref(), history);

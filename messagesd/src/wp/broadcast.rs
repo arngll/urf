@@ -7,7 +7,6 @@
 use jiff::{SignedDuration, Timestamp};
 
 use urf::station;
-use urf::store::StoreError;
 use urf_mail::message;
 use userd_client::wp::{self, Handle};
 
@@ -25,7 +24,7 @@ pub async fn composed(
     wp: &Handle,
     max_age: SignedDuration,
     now: Timestamp,
-) -> Result<Option<Broadcast>, StoreError> {
+) -> Result<Option<Broadcast>, userd_client::Error> {
     Ok(create_broadcast(wp.all_records().await?, max_age, now))
 }
 

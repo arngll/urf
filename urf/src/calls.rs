@@ -21,9 +21,9 @@ pub enum Error {
 
 pub fn said(status: &Status) -> String {
     let causes = std::iter::successors(std::error::Error::source(status), |cause| cause.source());
-    match causes.last() {
-        Some(cause) => format!("{}: {cause}", status.message()),
-        None => status.message().to_owned(),
+    match causes.last().map(ToString::to_string) {
+        Some(cause) if cause != status.message() => format!("{}: {cause}", status.message()),
+        Some(_) | None => status.message().to_owned(),
     }
 }
 
@@ -73,7 +73,7 @@ fn refused(status: Status) -> Error {
 pub struct Service<C, E = StoreError> {
     calls: Calls,
     client: C,
-    failed: fn(&Error) -> E,
+    failed: fn(Error) -> E,
 }
 
 impl<C: Clone, E> Clone for Service<C, E> {
@@ -83,7 +83,7 @@ impl<C: Clone, E> Clone for Service<C, E> {
 }
 
 impl<C: Clone, E> Service<C, E> {
-    pub fn new(calls: Calls, client: C, failed: fn(&Error) -> E) -> Self {
+    pub fn new(calls: Calls, client: C, failed: fn(Error) -> E) -> Self {
         Self { calls, client, failed }
     }
 
@@ -96,7 +96,7 @@ impl<C: Clone, E> Service<C, E> {
         F: Future<Output = Result<Response<T>, Status>>,
     {
         let reply = self.calls.ask(call(self.client())).await;
-        reply.map(Response::into_inner).map_err(|error| (self.failed)(&error))
+        reply.map(Response::into_inner).map_err(self.failed)
     }
 }
 

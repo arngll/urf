@@ -32,7 +32,7 @@ use userd_client::{profile, wp};
 
 use crate::forwarding::Forwarding;
 use crate::housekeeping::HousekeepingConfig;
-use crate::routing::History;
+use crate::routing::{self, History};
 use crate::store::{Stores, hadr, message as message_store};
 use crate::wp::broadcast;
 use crate::{Station, USERD_WITHIN};
@@ -285,7 +285,7 @@ impl ForwardTask {
         dst: &message::Destination,
         body: &[u8],
         now: Timestamp,
-    ) -> Result<(), StoreError> {
+    ) -> Result<(), userd_client::Error> {
         let (message::Originator::Station(from), message::Destination::Station { to, .. }) =
             (from, dst)
         else {
@@ -382,7 +382,7 @@ impl ForwardTask {
         Ok(Queuing::Queued(queued))
     }
 
-    async fn reroute(&self) -> Result<usize, StoreError> {
+    async fn reroute(&self) -> Result<usize, routing::Error> {
         let unsent = self.messages.unroute_unsent()?;
         self.route_pending().await?;
         Ok(unsent.len())
@@ -394,24 +394,26 @@ impl ForwardTask {
     /// Both stationd's timer and [`Command::RoutePending`]
     /// end up here, so a message reaches its partners even if whatever
     /// stored it did not ask for it to be routed.
-    async fn route_pending(&self) -> Result<usize, StoreError> {
+    async fn route_pending(&self) -> Result<usize, routing::Error> {
         let pending = self.messages.unrouted()?;
         let started = Instant::now();
         let mut unanswered = None;
         for msg_id in &pending {
             match self.route(*msg_id).await {
-                Err(e @ StoreError::Userd(_)) => {
+                Err(routing::Error::Userd(e)) => {
                     unanswered.get_or_insert(e);
                     if started.elapsed() >= USERD_WITHIN {
                         break;
                     }
                 }
-                Err(e) => log::error!("Forward: routing message {msg_id}: {e}"),
+                Err(routing::Error::Store(e)) => {
+                    log::error!("Forward: routing message {msg_id}: {e}");
+                }
                 Ok(()) => {}
             }
         }
         if let Some(e) = unanswered {
-            return Err(e);
+            return Err(e.into());
         }
         if !pending.is_empty() {
             log::debug!("Forward: routed {} message(s)", pending.len());
@@ -426,7 +428,7 @@ impl ForwardTask {
     }
 
     /// Route a newly received message to forward partners.
-    async fn route(&self, msg_id: message::Id) -> Result<(), StoreError> {
+    async fn route(&self, msg_id: message::Id) -> Result<(), routing::Error> {
         let Some(hdr) = self.messages.get_header(msg_id)? else { return Ok(()) };
         let now = self.clock.now();
         let history = Learned { hadr: &self.hadr, reselect: self.autofwd.reselect_interval, now };

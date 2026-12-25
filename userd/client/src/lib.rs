@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: ISC
 
 pub mod auth;
+mod error;
 pub mod profile;
 mod refusal;
 pub mod sessions;
@@ -12,12 +13,12 @@ pub mod wp;
 use std::os::unix::net::UnixStream;
 use std::time::Duration;
 
+pub use error::Error;
 pub use refusal::delay_refusal;
 pub use unanswered::{Unanswered, unless_answered};
 
 use urf::calls::{Calls, WITHIN};
 use urf::dial::Address;
-use urf::store::StoreError;
 use user_api::v1::CountProfilesRequest;
 use user_api::v1::profiles_client::ProfilesClient;
 
@@ -38,7 +39,7 @@ impl Client {
         Self::calling(Calls::at(address, within))
     }
 
-    pub fn over(stream: UnixStream) -> Result<Self, StoreError> {
+    pub fn over(stream: UnixStream) -> std::io::Result<Self> {
         Ok(Self::calling(Calls::over(stream, WITHIN)?))
     }
 
@@ -51,9 +52,9 @@ impl Client {
         }
     }
 
-    pub async fn answers(&self) -> Result<(), StoreError> {
+    pub async fn answers(&self) -> Result<(), Error> {
         let mut profiles = ProfilesClient::new(self.calls.channel());
         let count = async move { profiles.count(CountProfilesRequest {}).await };
-        self.calls.ask(count).await.map(drop).map_err(|error| wire::failed(&error))
+        self.calls.ask(count).await.map(drop).map_err(Error::Call)
     }
 }

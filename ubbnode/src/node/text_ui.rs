@@ -23,7 +23,6 @@ use crate::session::Proven;
 use crate::session::State;
 use urf::monitor::wire::Event;
 use urf::station;
-use urf::store::StoreError;
 use userd_client::auth::FailedLogins;
 use userd_client::{delay_refusal, unless_answered};
 
@@ -82,7 +81,7 @@ impl Asked {
     async fn of(
         auth: &userd_client::auth::AuthService,
         operator: &station::Callsign,
-    ) -> Result<Option<Self>, StoreError> {
+    ) -> Result<Option<Self>, userd_client::Error> {
         if auth.describe(operator).await?.has_totp {
             return Ok(Some(Self::Code));
         }

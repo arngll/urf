@@ -1,10 +1,8 @@
 // SPDX-License-Identifier: ISC
 
 use jiff::Timestamp;
-use urf::calls;
 use urf::packet::wire::{Malformed, moment, optional_moment};
 use urf::station;
-use urf::store::StoreError;
 use urf::time;
 use urf_mail::message;
 use user_api::v1;
@@ -18,14 +16,6 @@ pub use urf::packet::wire::{count, read_callsign};
 
 #[cfg(test)]
 mod tests;
-
-pub(crate) fn failed(error: &calls::Error) -> StoreError {
-    StoreError::Userd(error.to_string())
-}
-
-pub(crate) fn unreadable(malformed: &Malformed) -> StoreError {
-    StoreError::Userd(format!("the reply is malformed: {malformed}"))
-}
 
 fn read_u16(field: &str, n: u32) -> Result<u16, Malformed> {
     u16::try_from(n).map_err(|_| Malformed::new(field, format!("{n} is more than {}", u16::MAX)))

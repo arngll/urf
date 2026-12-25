@@ -102,6 +102,13 @@ pub(crate) fn unread(e: &StoreError) -> axum::http::StatusCode {
     }
 }
 
+pub(crate) fn users_unread(e: &userd_client::Error) -> axum::http::StatusCode {
+    use userd_client::Error;
+    match e {
+        Error::Call(_) | Error::Malformed(_) => axum::http::StatusCode::SERVICE_UNAVAILABLE,
+    }
+}
+
 pub(crate) fn messages_unread(e: &messagesd_client::Error) -> axum::http::StatusCode {
     use messagesd_client::Error;
     match e {

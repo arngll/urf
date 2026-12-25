@@ -58,7 +58,7 @@ impl Client {
     pub async fn answers(&self) -> Result<(), StoreError> {
         let mut messages = MessagesClient::new(self.calls.channel());
         let next_id = async move { messages.get_next_id(GetNextIdRequest {}).await };
-        self.calls.ask(next_id).await.map(drop).map_err(|error| wire::store_failure(&error))
+        self.calls.ask(next_id).await.map(drop).map_err(wire::store_failure)
     }
 
     pub fn forward(&self, partners: &[ForwardRemoteConfig]) -> forward::Handle {
@@ -68,6 +68,6 @@ impl Client {
     pub async fn quiesce(&self) -> Result<(), StoreError> {
         let mut client = ControlClient::new(self.calls.channel());
         let asked = self.calls.ask(async move { client.quiesce(v1::QuiesceRequest {}).await });
-        asked.await.map(drop).map_err(|error| wire::store_failure(&error))
+        asked.await.map(drop).map_err(wire::store_failure)
     }
 }

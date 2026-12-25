@@ -2,9 +2,8 @@
 
 use jiff::Timestamp;
 use urf::station;
-use urf::store::StoreError;
 use urf_mail::message;
-use userd_client::wp;
+use userd_client::{Error, wp};
 
 use crate::r_line;
 use crate::wp::message::parse_wp_message;
@@ -16,7 +15,7 @@ pub(super) async fn update_wp_from_message(
     body: &[u8],
     horizon: r_line::Horizon,
     now: Timestamp,
-) -> Result<(), StoreError> {
+) -> Result<(), Error> {
     let taken = |hop: &r_line::Hop, ahead_days| {
         horizon.dated(hop.at, now, ahead_days) == r_line::Dated::Taken
     };
@@ -44,28 +43,16 @@ async fn update_home_bbs(
     wp_type: wp::Type,
     homebbs: Option<message::At>,
     at: Timestamp,
-) -> Result<(), StoreError> {
+) -> Result<(), Error> {
     let info = wp::UpdateInfo { homebbs, ..Default::default() };
-    told_or_unreachable(call, wp.update(call, wp_type, &info, at).await)
-}
-
-fn told_or_unreachable(
-    call: &station::Callsign,
-    updated: Result<bool, StoreError>,
-) -> Result<(), StoreError> {
-    match updated {
-        Err(e @ StoreError::Userd(_)) => return Err(e),
-        Err(e) => log::warn!("WP update for {call}: {e}"),
-        Ok(_) => {}
-    }
-    Ok(())
+    wp.update(call, wp_type, &info, at).await.map(drop)
 }
 
 pub(super) async fn take_wp_updates(
     wp: &wp::Handle,
     body: &[u8],
     now: Timestamp,
-) -> Result<(), StoreError> {
+) -> Result<(), Error> {
     let body_str = String::from_utf8_lossy(body);
     for entry in &parse_wp_message(&body_str) {
         let info = wp::UpdateInfo {
@@ -75,10 +62,7 @@ pub(super) async fn take_wp_updates(
             zip: (!entry.zip.is_empty()).then(|| entry.zip.clone()),
         };
         let at = entry.timestamp.unwrap_or(now);
-        told_or_unreachable(
-            &entry.callsign,
-            wp.update(&entry.callsign, entry.wp_type, &info, at).await,
-        )?;
+        wp.update(&entry.callsign, entry.wp_type, &info, at).await?;
     }
     Ok(())
 }

@@ -3,7 +3,8 @@
 use std::time::Duration;
 
 use urf::station;
-use urf::store::StoreError;
+
+use crate::Error;
 
 const USERD_ANSWERS: Duration = Duration::from_secs(5);
 
@@ -13,7 +14,7 @@ pub struct Unanswered;
 
 pub async fn unless_answered<T>(
     caller: impl Into<station::Id>,
-    answer: impl Future<Output = Result<T, StoreError>>,
+    answer: impl Future<Output = Result<T, Error>>,
 ) -> Result<T, Unanswered> {
     let why = match tokio::time::timeout(USERD_ANSWERS, answer).await {
         Ok(Ok(answered)) => return Ok(answered),

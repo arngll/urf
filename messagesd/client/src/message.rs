@@ -490,7 +490,7 @@ impl Handle {
     {
         let asked = call(MessagesClient::new(self.calls.channel()));
         let listed = self.calls.ask(async move { asked.await?.into_inner().collect().await });
-        listed.await.map_err(|error| wire::failed(&error))
+        listed.await.map_err(wire::failed)
     }
 
     async fn list(&self, which: Which) -> Result<Vec<message::Entry>, Error> {

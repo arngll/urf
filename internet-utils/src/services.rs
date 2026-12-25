@@ -5,16 +5,17 @@ use std::time::Duration;
 use tokio::io::{AsyncWrite, AsyncWriteExt};
 
 use urf::stationd::lookup::{Lookup, Service};
-use urf::store::StoreError;
 
 const ANSWERS: Duration = Duration::from_secs(5);
+
+type Failure = Box<dyn std::error::Error + Send + Sync>;
 
 #[derive(Debug, thiserror::Error)]
 pub enum Away {
     #[error("cannot find {service}")]
     NotFound { service: Service, source: urf::stationd::Error },
     #[error("{service} does not answer")]
-    NoAnswer { service: Service, source: StoreError },
+    NoAnswer { service: Service, source: Failure },
     #[error("{service} has not answered in {} s", ANSWERS.as_secs())]
     Silent { service: Service },
 }
@@ -23,7 +24,7 @@ pub async fn userd(lookup: &Lookup) -> Result<userd_client::Client, Away> {
     let service = Service::Userd;
     let address = found(lookup, service).await?;
     let users = userd_client::Client::at(&address);
-    answered(service, users.answers()).await?;
+    answered(service, async { Ok(users.answers().await?) }).await?;
     Ok(users)
 }
 
@@ -31,7 +32,7 @@ pub async fn messagesd(lookup: &Lookup) -> Result<messagesd_client::Client, Away
     let service = Service::Messagesd;
     let address = found(lookup, service).await?;
     let messagesd = messagesd_client::Client::at(&address);
-    answered(service, messagesd.answers()).await?;
+    answered(service, async { Ok(messagesd.answers().await?) }).await?;
     Ok(messagesd)
 }
 
@@ -41,7 +42,7 @@ async fn found(lookup: &Lookup, service: Service) -> Result<urf::dial::Address, 
 
 async fn answered(
     service: Service,
-    answer: impl Future<Output = Result<(), StoreError>>,
+    answer: impl Future<Output = Result<(), Failure>>,
 ) -> Result<(), Away> {
     match tokio::time::timeout(ANSWERS, answer).await {
         Ok(answered) => answered.map_err(|source| Away::NoAnswer { service, source }),

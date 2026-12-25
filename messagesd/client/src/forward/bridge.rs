@@ -126,7 +126,7 @@ impl Bridge {
         let mut client = self.forward.client();
         let asked =
             self.calls.ask_without_limit(async move { client.run_housekeeping(request).await });
-        let reply = asked.await.map_err(|error| wire::failed(&error))?;
+        let reply = asked.await.map_err(wire::failed)?;
         wire::replied(codec::read_housekept(reply.get_ref()))
     }
 
@@ -168,7 +168,7 @@ impl Bridge {
             .calls
             .ask(async move { client.list_outgoing(request).await?.into_inner().collect().await })
             .await;
-        let listed = listed.map_err(|error| wire::failed(&error))?;
+        let listed = listed.map_err(wire::failed)?;
         wire::replied(listed.into_iter().map(codec::read_outgoing).collect())
     }
 
@@ -232,7 +232,7 @@ impl Bridge {
         let asked = self
             .calls
             .ask(async move { client.stop_forwarding(v1::StopForwardingRequest {}).await });
-        asked.await.map(drop).map_err(|error| wire::failed(&error))
+        asked.await.map(drop).map_err(wire::failed)
     }
 
     async fn place_calls(&self) -> Result<mpsc::Receiver<Call>, Error> {

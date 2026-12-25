@@ -345,11 +345,15 @@ shows them.
 stationd holds the socket on which `userd` listens, so a request made
 while `userd` restarts waits until the new one takes it.  The client
 waits 30 seconds for a reply.  After that, or if there is nothing at the
-socket, the request has failed.  A program does not wait that long while a
-caller waits for it to find out who they are.  It passes its question to
-`userd_client::unless_answered`, which allows five seconds, writes one
-warning that names the caller and the reason, and has the words to tell
-the caller
+socket, the request has failed.  The client reports a failed request as a
+`userd_client::Error`.  The error holds either the call that got no reply or
+got a status that is not success, or what was malformed in the reply.  Its
+text begins with "userd:", so a log entry says which service failed.
+
+A program does not wait 30 seconds while a caller waits for it to find out
+who they are.  It passes its question to `userd_client::unless_answered`,
+which allows five seconds, writes one warning that names the caller and
+the reason, and has the words to tell the caller
 ([session-manager](../../stationd/design/session-manager.md), 4.1.2).
 stationd's router, `telnet` and `ssh` do so, and so do the mail protocols,
 FTP, the relay port and `webd` when a client logs in.  `webd` also does so
@@ -386,8 +390,8 @@ is sysop, before it asks for the password, and turns the caller away if
 there is no answer.  `ubbnode` asks whether a caller who has proved their
 callsign is sysop, and starts the session without the sysop's rights if
 there is no answer.  A program that asked for a user's account, a
-profile, the flags, the keys or the White Pages gets an error, reported in
-the same way as an error in a store.  The flags say who is barred, so a
+profile, the flags, the keys or the White Pages gets the same
+`userd_client::Error`.  The flags say who is barred, so a
 caller who arrives while `userd` cannot answer is turned away.  The caller
 is told that the station cannot check who they are right now, and to call
 again later.

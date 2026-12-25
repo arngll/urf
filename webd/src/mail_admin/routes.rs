@@ -15,7 +15,6 @@ use serde::Deserialize;
 
 use messagesd_client::forward::{self, Partner};
 use messagesd_client::message::Requester;
-use urf::store::StoreError;
 use userd_client::{Unanswered, unless_answered};
 
 use crate::HttpState;
@@ -33,7 +32,7 @@ enum Error {
     #[error("store: {0}")]
     Messages(#[from] messagesd_client::Error),
     #[error("store: {0}")]
-    Store(#[from] StoreError),
+    Users(#[from] userd_client::Error),
     #[error(transparent)]
     Unanswered(#[from] Unanswered),
     #[error("{0}")]
@@ -65,9 +64,9 @@ impl IntoResponse for Error {
                 log::error!("mail admin: {self}");
                 crate::messages_unread(e).into_response()
             }
-            Self::Store(e) => {
+            Self::Users(e) => {
                 log::error!("mail admin: {self}");
-                crate::unread(e).into_response()
+                crate::users_unread(e).into_response()
             }
             Self::Unanswered(Unanswered) => StatusCode::SERVICE_UNAVAILABLE.into_response(),
             Self::Forward(forward::Error::Gone) => {
