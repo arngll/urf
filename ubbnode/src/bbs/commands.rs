@@ -62,7 +62,7 @@ pub(crate) enum BbsCommands {
     },
     Mark {
         name: sequence::Name,
-        which: Selection,
+        which: Vec<Selection>,
         mark: SequenceMark,
     },
     Sequences,
@@ -377,11 +377,10 @@ fn mark(bound: &Invocation<'_>) -> Result<BbsCommands, Diagnostic> {
         return if delete { Err(usage()) } else { Ok(BbsCommands::Sequences) };
     };
     let name = sequence_name(bound, &name)?;
-    let which = bound
-        .msg_lists("which")?
-        .into_iter()
-        .reduce(|a, b| Selection::Or(Box::new(a), Box::new(b)))
-        .ok_or_else(usage)?;
+    let which = bound.msg_lists("which")?;
+    if which.is_empty() {
+        return Err(usage());
+    }
     let mark = if delete { SequenceMark::Delete } else { SequenceMark::Add };
     Ok(BbsCommands::Mark { name, which, mark })
 }
@@ -691,9 +690,12 @@ impl BbsCommands {
                 Ok(Evaluated::value(Value::MsgList(Selection::Listed(entries))))
             }
             Self::Mark { name, which, mark } => {
-                let scope = Scope { requester, killed: which.killed() };
-                let changed = bbs.mail.messages.mark_sequence(&name, &which, mark, &scope);
-                let changed = changed.map_err(|e| store_error(&e))?;
+                let mut changed = 0;
+                for selection in &which {
+                    let scope = Scope { requester, killed: selection.killed() };
+                    let marked = bbs.mail.messages.mark_sequence(&name, selection, mark, &scope);
+                    changed += marked.map_err(|e| store_error(&e))?;
+                }
                 Ok(Evaluated::text(match mark {
                     SequenceMark::Add => format!("{changed} added to {name}.\n"),
                     SequenceMark::Delete => format!("{changed} taken from {name}.\n"),

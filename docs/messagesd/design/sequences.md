@@ -76,10 +76,12 @@ not by `L [sequence todo]` alone.
 
 `MARK NAME which` adds messages to the user's sequences of that name,
 each to the sequence of the area it is listed under, and makes a sequence
-where there was none.  `MARK NAME which /DELETE` takes them out, and a sequence with
-no members is gone.  `MARK` alone lists the user's sequences, one line
-for each area and name, with the number of members; `L [sequence NAME]`
-shows the messages.
+where there was none.  Each argument is marked by itself, so `MARK TODO
+/K1ABC/1 SENT/1`, in which both arguments name one message, marks it in both
+areas.  `MARK NAME which /DELETE` takes them out, and a sequence with no
+members is gone.  `MARK` alone lists the user's sequences, one line for
+each area and name, with the number of members; `L [sequence NAME]` shows
+the messages.
 
 Catching up on an area is `MARK SEEN [bulletins WX]`, and `MARK SEEN
 [all]` catches up on everything.  `MARK SEEN WX/42 /DELETE` makes a
