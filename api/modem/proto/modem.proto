@@ -132,7 +132,7 @@ message ChannelStats {
   double signal_rms = 4;
   double noise_rms  = 5;
   double snr_db     = 6;
-  double occupancy  = 7;  // 0.0–1.0, duty cycle (fraction of time squelch open)
+  double occupancy  = 7;  // 0.0–1.0, duty cycle (fraction of time with a signal or data)
 
   // Windowed inter-frame arrival time percentiles.
   int64  inter_frame_time_p50_ns = 8;
@@ -189,7 +189,7 @@ message DcdEvent {
   // Which channel this event describes.
   string channel = 1;
 
-  // True when carrier is detected (squelch open).
+  // True when carrier is detected (a signal or data), or the receiver cannot hear.
   bool carrier_detected = 2;
 
   // Signal conditions at the moment of the state transition
