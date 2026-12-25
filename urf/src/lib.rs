@@ -70,7 +70,7 @@ pub mod telemetry;
 #[cfg(feature = "packet-api")]
 pub mod transport;
 
-#[cfg(feature = "full")]
+#[cfg(feature = "store")]
 pub mod store;
 
 #[cfg(feature = "full")]

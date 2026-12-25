@@ -7,7 +7,7 @@ rust-version.workspace = true
 description = "What every urf program shares: domain types, circuits, the attachment to packetd, identity, stores and plumbing"
 
 [features]
-default = ["full"]
+default = ["full", "store"]
 telemetry = [
     "dep:log",
     "dep:opentelemetry",
@@ -61,7 +61,6 @@ full = [
     "dep:opentelemetry-otlp",
     "dep:opentelemetry_sdk",
     "dep:packet-api",
-    "dep:rusqlite",
     "dep:rustix",
     "dep:serde_json",
     "dep:strsim",
@@ -78,6 +77,7 @@ full = [
 ]
 # Fixtures for other crates' tests.
 test-util = ["dep:proptest", "rustix?/event"]
+store = ["dep:jiff", "dep:rusqlite", "dep:tokio"]
 fuzz = ["full"]
 
 [dependencies]

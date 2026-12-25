@@ -27,7 +27,7 @@ thiserror.workspace = true
 tokio.workspace = true
 tokio-stream.workspace = true
 tonic.workspace = true
-urf.workspace = true
+urf = { workspace = true, features = ["store"] }
 urf-config.workspace = true
 urf-forward.workspace = true
 urf-mail.workspace = true

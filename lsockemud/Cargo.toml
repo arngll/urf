@@ -22,7 +22,7 @@ rustix = { workspace = true, features = ["event", "net", "process"] }
 strum.workspace = true
 tokio = { workspace = true, features = ["full"] }
 tracing.workspace = true
-urf = { path = "../urf" }
+urf = { path = "../urf", default-features = false, features = ["full"] }
 urf-config.workspace = true
 urf-protocol.workspace = true
 

@@ -24,7 +24,7 @@ chatd-client.workspace = true
 internet-utils.workspace = true
 jiff = { workspace = true }
 async-trait = { workspace = true }
-urf.workspace = true
+urf = { workspace = true, features = ["store"] }
 urf-config.workspace = true
 urf-isp.workspace = true
 urf-mail.workspace = true
