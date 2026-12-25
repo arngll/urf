@@ -5,7 +5,7 @@ use std::net::Ipv4Addr;
 use proptest::prelude::*;
 use urf::ip::parse;
 
-use super::host_unreachable;
+use super::{host_unreachable, is_ipv4};
 
 pub(crate) fn sealed(src: &str, dst: &str, hop_limit: u8, message: &[u8]) -> Vec<u8> {
     let at = |text: &str| text.parse::<std::net::Ipv6Addr>().unwrap();
@@ -40,6 +40,15 @@ fn an_unreachable_host_is_answered_as_rfc_792_has_it() {
     ];
     let from = Ipv4Addr::new(44, 0, 0, 1);
     assert_eq!(host_unreachable(from, &UDP_TO_44_1_2_3), Some(expected.to_vec()));
+}
+
+#[test]
+fn a_packet_is_ipv4_if_its_first_four_bits_are_4() {
+    assert!(is_ipv4(&UDP_TO_44_1_2_3));
+    assert!(is_ipv4(&[0x4F]));
+    assert!(!is_ipv4(&[0x60, 0, 0, 0]));
+    assert!(!is_ipv4(&[0x54]));
+    assert!(!is_ipv4(&[]));
 }
 
 #[test]
