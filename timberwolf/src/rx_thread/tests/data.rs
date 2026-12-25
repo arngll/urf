@@ -194,22 +194,6 @@ fn voice_above_the_noise_floor_is_busy_and_is_not_data() {
     assert_eq!(hear(afsk(), &samples), Heard { busy: only(LEAD..241), data: vec![] });
 }
 
-struct Keyed {
-    recording: Recording,
-    position: usize,
-    transmission: Range<usize>,
-    muted: Arc<AtomicBool>,
-}
-
-impl AudioInput for Keyed {
-    fn read(&mut self, buf: &mut [f32]) -> usize {
-        self.muted.store(self.transmission.contains(&self.position), Ordering::Release);
-        let count = self.recording.read(buf);
-        self.position += count;
-        count
-    }
-}
-
 fn edges_and_frames(samples: Vec<f32>, transmission: Range<usize>) -> (Vec<bool>, Vec<Bytes>) {
     let shutdown = Arc::new(AtomicBool::new(false));
     let muted = Arc::new(AtomicBool::new(false));
@@ -275,5 +259,5 @@ fn the_channels_own_data_does_not_keep_it_busy_when_the_transmission_ends() {
     let transmission = LEAD * CHUNK_SIZE..(LEAD + BURST) * CHUNK_SIZE;
     let (edges, frames) = edges_and_frames(a_frame_below_the_noise(), transmission);
     assert_eq!(edges, Vec::<bool>::new());
-    assert_eq!(frames, [Bytes::from_static(FRAME)]);
+    assert!(frames.is_empty());
 }

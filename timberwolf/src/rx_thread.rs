@@ -434,6 +434,7 @@ mod tests {
     mod diversity;
     mod dsss;
     mod emitter;
+    mod keyed;
     mod ldpc;
     mod panicking;
     mod quadrants;
@@ -443,6 +444,8 @@ mod tests {
     mod stereo;
     mod timestamps;
     mod viterbi;
+
+    use std::ops::Range;
 
     use super::*;
     use crate::card::AudioStreams;
@@ -647,6 +650,22 @@ mod tests {
                 self.shutdown.store(true, Ordering::Relaxed);
             }
             n
+        }
+    }
+
+    struct Keyed {
+        recording: Recording,
+        position: usize,
+        transmission: Range<usize>,
+        muted: Arc<AtomicBool>,
+    }
+
+    impl AudioInput for Keyed {
+        fn read(&mut self, buf: &mut [f32]) -> usize {
+            self.muted.store(self.transmission.contains(&self.position), Ordering::Release);
+            let count = self.recording.read(buf);
+            self.position += count;
+            count
         }
     }
 
