@@ -35,6 +35,7 @@ pub(crate) enum ValueType {
     Station,
     Date,
     MsgList,
+    Area,
     Bool,
     Command,
 }
@@ -57,6 +58,7 @@ pub(crate) enum Value {
     Date(DateSpec),
     MsgList(message::Selection),
     Numbers(message::Numbers),
+    Area(message::TypedArea),
     Bool(bool),
     Command(String),
 }
@@ -292,6 +294,14 @@ impl Invocation<'_> {
             .collect()
     }
 
+    pub(crate) fn area_opt(&self, name: &str) -> Result<Option<message::TypedArea>, Diagnostic> {
+        match self.param(name)? {
+            None => Ok(None),
+            Some(Value::Area(area)) => Ok(Some(area.clone())),
+            Some(other) => Err(self.mistyped(name, ValueType::Area, other)),
+        }
+    }
+
     pub(crate) fn int_as<T: TryFrom<i64>>(&self, name: &str) -> Result<T, Diagnostic> {
         self.narrowed(name, self.int(name)?)
     }
@@ -431,6 +441,7 @@ impl fmt::Display for Value {
             Self::Word(s) | Self::Text(s) => f.write_str(s),
             Self::MsgList(selection) => write!(f, "{selection}"),
             Self::Numbers(numbers) => write!(f, "{numbers}"),
+            Self::Area(area) => write!(f, "{area}"),
             Self::Station(id) => write!(f, "{id}"),
             Self::Date(DateSpec { year: Some(y), month, day }) => {
                 write!(f, "{y:04}{month:02}{day:02}")
@@ -453,6 +464,7 @@ impl Value {
             Self::Station(_) => ValueType::Station,
             Self::Date(_) => ValueType::Date,
             Self::MsgList(_) | Self::Numbers(_) => ValueType::MsgList,
+            Self::Area(_) => ValueType::Area,
             Self::Bool(_) => ValueType::Bool,
             Self::Command(_) => ValueType::Command,
         }
@@ -492,6 +504,7 @@ impl ValueType {
             "station" => Self::Station,
             "date" => Self::Date,
             "msglist" => Self::MsgList,
+            "area" => Self::Area,
             "bool" => Self::Bool,
             "command" => Self::Command,
             _ => return None,
@@ -506,6 +519,7 @@ impl ValueType {
             Self::Station => "station",
             Self::Date => "date",
             Self::MsgList => "msglist",
+            Self::Area => "area",
             Self::Bool => "bool",
             Self::Command => "command",
         }
@@ -519,6 +533,7 @@ impl ValueType {
             Self::Station => "a station ID",
             Self::Date => "a date, MMDD or YYYYMMDD",
             Self::MsgList => "a message list",
+            Self::Area => "an area's name",
             Self::Bool => "yes or no",
             Self::Command => "a command",
         }
@@ -532,6 +547,7 @@ impl ValueType {
             Self::Station => Value::Station(station::Id::parse(text).ok()?),
             Self::Date => Value::Date(date(text)?),
             Self::MsgList => Value::Numbers(text.parse().ok()?),
+            Self::Area => Value::Area(text.parse().ok()?),
             Self::Bool => Value::Bool(match text.to_ascii_lowercase().as_str() {
                 "yes" | "true" | "on" => true,
                 "no" | "false" | "off" => false,

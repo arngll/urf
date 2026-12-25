@@ -203,6 +203,7 @@ is read, so an operation never checks it again:
 | `station` | a `station::Id` |
 | `date` | `MMDD` or `YYYYMMDD`: a month and day, and a year when given |
 | `msglist` | a message selection, or numbers as typed until they are put in an area |
+| `area` | the name of an area, a path from the root, or `SENT` for the user's own sent area |
 | `bool` | `yes` or `no`; a flag |
 | `command` | the name of a command, which only the operator of a computed form returns |
 
@@ -289,14 +290,21 @@ operators in the WHERE clause, `reverse` reverses the order, and `last
 n` is a subquery with a LIMIT.
 
 A literal message list is numbers and ranges (`1`, `1-5`, `1,3,7-9`),
-which may follow the name of an area and a slash (`WX/3`, `WX/1-5`), and an
-`int` where a `msglist` is expected is a list of one message.  A number is
-a message's number in an area ([message
+which may follow the name of an area and a slash (`/WX/3`, `/WX/1-5`,
+`/N7LEM/SENT/12`), and an `int` where a `msglist` is expected is a list of
+one message.  A number is a message's number in an area ([message
 areas](../../design/message-areas.md)).  The reader leaves a literal as it
 was typed.  When the call that holds it is evaluated, the stack puts it in
 its area: the one it names, or the current area when it names none.  The
 BBS's command set says which area is current; a stack without one takes the
-user's own.  `SENT` is the sent area of the user who typed it.
+user's own.
+
+A user may leave off the slash that begins an area's name: `WX/3` is `/WX/3`.
+`SENT` alone is not taken from the root.  It is the sent area of the user who
+typed it, so `SENT/12` is `/N7LEM/SENT/12` when N7LEM types it.  A command
+whose parameter has the type `area` takes a name without a number, by the
+same two rules, and `AREA` is one.
+
 The commands that return a selection are `all`, `new` (what the user has
 not read) and `sequence name` (the messages in the user's sequences of
 that name, as [sequences](../../messagesd/design/sequences.md)
@@ -309,7 +317,7 @@ it, so `[since [date -7]]` is the last week's messages.
 
 The current area is part of the BBS's state in a session.  It starts as the
 user's own, and `AREA name` changes it to that, to the user's sent area, or
-to an area with a message the user may read; any other is `No area NAME.`,
+to an area with a message the user may read; any other is `No area /NAME.`,
 and changes nothing.  With a name or without, `AREA` answers with the area,
 how many messages it has that the user may read, and how many of them are
 new to the user: `Area /WX: 12 messages, 3 new.`
@@ -397,7 +405,9 @@ nothing else.  The pieces of a line are separated by whitespace:
 - `/name` and `/name=` are qualifiers, and the piece after `/name=` is
   its value.  A slash that has a number after it in the same word is not a
   qualifier's, and is part of the word, as each is in `WX/3` and in
-  `/N7LEM/SENT/12`.
+  `/N7LEM/SENT/12`.  Where a parameter of the type `area` comes next, every
+  slash is part of the word, so the qualifiers of such a command come after
+  the area.
 - A string literal is double-quoted, with `\"` and `\\` inside it.
 - Anything else is a word, in which `[[` after the first character is a
   literal `[`.

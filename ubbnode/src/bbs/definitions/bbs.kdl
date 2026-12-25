@@ -80,7 +80,7 @@ command "l*ist" category="Mail" help="List messages" returns="msglist" {
 command "lc" category="Mail" help="List the bulletin categories, with how many messages each has and how many are new" bind="categories" returns="text"
 command "ar*ea" category="Mail" help="Show or change the current area" returns="text" {
     args {
-        param "name" type="word" min=0 help="The area to go to"
+        param "name" type="area" min=0 help="The area to go to"
     }
 }
 abbrev "LR" "list /reverse"

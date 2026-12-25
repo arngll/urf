@@ -165,6 +165,7 @@ fn piece(input: &mut &str) -> Result<Option<Piece>, Unread> {
     if input.is_empty() {
         return Ok(None);
     }
+    let unread = *input;
     let parsed = alt((
         '['.value(Piece::Open),
         ']'.value(Piece::Close),
@@ -175,9 +176,9 @@ fn piece(input: &mut &str) -> Result<Option<Piece>, Unread> {
     .parse_next(input);
     match parsed {
         Ok(piece) => Ok(Some(piece)),
-        Err(_) if input.starts_with('"') => Err(Unread::Unterminated),
+        Err(_) if unread.starts_with('"') => Err(Unread::Unterminated),
         Err(_) => {
-            let chunk = input.split_whitespace().next().unwrap_or_default();
+            let chunk = unread.split_whitespace().next().unwrap_or_default();
             Err(Unread::Unreadable(chunk.to_owned()))
         }
     }
@@ -199,6 +200,24 @@ fn next_piece(input: &mut &str, verb: &str) -> Result<Option<Piece>, Diagnostic>
         Unread::Unterminated => malformed(verb, "a \" without its \""),
         Unread::Unreadable(chunk) => malformed(verb, &format!("cannot read \"{chunk}\"")),
     })
+}
+
+fn area_name(input: &mut &str) -> ModalResult<String> {
+    let in_a_name = |c: char| c == '/' || !SEPARATORS.contains(&c);
+    preceded(multispace0, take_while(1.., in_a_name)).map(str::to_owned).parse_next(input)
+}
+
+fn next_piece_for(
+    param: Option<&Param>,
+    input: &mut &str,
+    verb: &str,
+) -> Result<Option<Piece>, Diagnostic> {
+    if param.is_some_and(|param| param.ty == ValueType::Area)
+        && let Ok(name) = area_name(input)
+    {
+        return Ok(Some(Piece::Word(name)));
+    }
+    next_piece(input, verb)
 }
 
 /// The rest of the call, unparsed: up to the end of the line, or for a
@@ -475,7 +494,7 @@ fn read_call(
         let piece = match waiting.take() {
             Some(piece) => piece,
             None => {
-                if let Some(piece) = next_piece(input, &verb.name)? {
+                if let Some(piece) = next_piece_for(verb.params.get(next), input, &verb.name)? {
                     piece
                 } else {
                     if nested {

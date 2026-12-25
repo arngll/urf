@@ -29,7 +29,7 @@ use crate::session::mode::Next;
 use crate::session::mode::didadit::Transfer;
 use async_trait::async_trait;
 use messagesd_client::message::{
-    DeliverResult, Read, Requester, Scope, SequenceMark, UnkillResult,
+    Category, DeliverResult, Read, Requester, Scope, SequenceMark, UnkillResult,
 };
 use urf::types::message;
 use urf::types::message::sequence;
@@ -67,7 +67,7 @@ pub(crate) enum BbsCommands {
     },
     Sequences,
     List(Listing),
-    Area(Option<String>),
+    Area(Option<TypedArea>),
     /// NODE: go back to the node.
     Node,
     Chat,
@@ -149,7 +149,7 @@ const SIGNATURES: &[Signature] = &[
     Signature { operation: "categories", params: &[], quals: &[] },
     Signature {
         operation: "area",
-        params: &[Reads::optional("name", ValueType::Word)],
+        params: &[Reads::optional("name", ValueType::Area)],
         quals: &[],
     },
     Signature {
@@ -540,17 +540,11 @@ fn change_profile(bbs: &Bbs, change: &user::Change, said: &str) -> Result<Evalua
 fn area(
     bbs: &Bbs,
     current: &mut message::Area,
-    name: Option<&str>,
+    name: Option<&TypedArea>,
     requester: Requester,
 ) -> Result<Evaluated, Diagnostic> {
     let user = bbs.user();
-    let area = match name.map(str::parse::<TypedArea>) {
-        Some(Ok(typed)) => typed.of(user),
-        Some(Err(message::NotAnArea(name))) => {
-            return Ok(Evaluated::text(format!("No area {name}.\n")));
-        }
-        None => current.clone(),
-    };
+    let area = name.map_or_else(|| current.clone(), |name| name.of(user));
     let count = |which: &Selection| bbs.select(which, requester).map(|found| found.len());
     let within = Selection::Area(area.clone());
     let total = count(&within).map_err(|e| store_error(&e))?;
@@ -690,7 +684,7 @@ impl BbsCommands {
                     DeliverResult::NotTraffic => format!("Message {name} is not traffic.\n"),
                 })
             }),
-            Self::Area(name) => area(bbs, here, name.as_deref(), requester),
+            Self::Area(name) => area(bbs, here, name.as_ref(), requester),
             Self::List(listing) => {
                 let which = listing.within(here.clone());
                 let entries = bbs.select(&which, requester).map_err(|e| store_error(&e))?;
@@ -717,12 +711,10 @@ impl BbsCommands {
                     return Ok(Evaluated::text("No bulletins.\n".to_owned()));
                 }
                 let mut out = String::new();
-                for category in categories {
-                    let _ = writeln!(
-                        out,
-                        "{:<10} {:>5} {:>5}",
-                        category.name, category.count, category.new
-                    );
+                for Category { name, count, new, .. } in categories {
+                    if let Some(area) = message::Area::addressed_to(&name) {
+                        let _ = writeln!(out, "{area:<10} {count:>5} {new:>5}");
+                    }
                 }
                 Ok(Evaluated::text(out))
             }
@@ -825,7 +817,7 @@ impl Bound for BbsCommands {
             "delivered" => Self::Delivered { which: bound.msg_lists("which")? },
             "mark" => mark(bound)?,
             "list" => Self::List(listed(bound)?),
-            "area" => Self::Area(bound.word_opt("name")?),
+            "area" => Self::Area(bound.area_opt("name")?),
             "categories" => Self::Categories,
             "info" => Self::Info(lookup(bound)?),
             "reply" => Self::Reply { which: bound.msg_list("which")? },
