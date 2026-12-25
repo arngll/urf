@@ -32,8 +32,8 @@ use messagesd_client::message::{
     DeliverResult, Read, Requester, Scope, SequenceMark, UnkillResult,
 };
 use urf::types::message;
-use urf::types::message::Selection;
 use urf::types::message::sequence;
+use urf::types::message::{Selection, TypedArea};
 use urf::types::station;
 use urf::types::user;
 use userd_client::auth::AuthService;
@@ -502,7 +502,7 @@ pub(super) fn each_chosen(
     bbs: &Bbs,
     which: &[Selection],
     requester: Requester,
-    mut one: impl FnMut(&message::Name, &str) -> Result<String, Diagnostic>,
+    mut one: impl FnMut(&message::Name) -> Result<String, Diagnostic>,
 ) -> Result<Evaluated, Diagnostic> {
     let chosen = chosen_all(bbs, which, requester)?;
     if chosen.is_empty() {
@@ -510,7 +510,7 @@ pub(super) fn each_chosen(
     }
     let mut out = String::new();
     for name in &chosen {
-        out.push_str(&one(name, &name.shown_to(bbs.user()))?);
+        out.push_str(&one(name)?);
     }
     Ok(Evaluated::text(out))
 }
@@ -544,19 +544,25 @@ fn area(
     requester: Requester,
 ) -> Result<Evaluated, Diagnostic> {
     let user = bbs.user();
-    let area = name.map_or_else(|| current.clone(), |name| message::Area::typed(name, user));
+    let area = match name.map(str::parse::<TypedArea>) {
+        Some(Ok(typed)) => typed.of(user),
+        Some(Err(message::NotAnArea(name))) => {
+            return Ok(Evaluated::text(format!("No area {name}.\n")));
+        }
+        None => current.clone(),
+    };
     let count = |which: &Selection| bbs.select(which, requester).map(|found| found.len());
     let within = Selection::Area(area.clone());
     let total = count(&within).map_err(|e| store_error(&e))?;
-    let shown = area.shown_to(user);
-    let own = [message::Area::of_user(user), message::Area::Sent(user.as_str().into())];
+    let own = [message::Area::of_user(user), message::Area::sent_by(user)];
     if name.is_some() && total == 0 && !own.contains(&area) {
-        return Ok(Evaluated::text(format!("No area {shown}.\n")));
+        return Ok(Evaluated::text(format!("No area {area}.\n")));
     }
     let new = count(&both(within, Selection::New)).map_err(|e| store_error(&e))?;
-    *current = area;
     let messages = if total == 1 { "message" } else { "messages" };
-    Ok(Evaluated::text(format!("Area {shown}: {total} {messages}, {new} new.\n")))
+    let said = format!("Area {area}: {total} {messages}, {new} new.\n");
+    *current = area;
+    Ok(Evaluated::text(said))
 }
 
 fn ask_operator(bbs: &Bbs) -> Evaluated {
@@ -612,7 +618,7 @@ fn today_plus(today: jiff::civil::Date, days: i64) -> Result<Evaluated, Diagnost
 
 fn filed(bbs: &Bbs, current: &message::Area, file: &str) -> Option<message::Name> {
     let (area, file) = match file.rsplit_once('/') {
-        Some((area, file)) => (message::Area::typed(area, bbs.user()), file),
+        Some((area, file)) => (area.parse::<TypedArea>().ok()?.of(bbs.user()), file),
         None => (current.clone(), file),
     };
     let number = urf::mail::file::number(file)?;
@@ -655,33 +661,33 @@ impl BbsCommands {
             Self::Bye => Ok(Evaluated::then(Control::Exit)),
             Self::Operator => Ok(ask_operator(bbs)),
             Self::Send { kind, dst } => send(bbs, kind, dst),
-            Self::Read { which } => each_chosen(bbs, &which, requester, |name, _| {
+            Self::Read { which } => each_chosen(bbs, &which, requester, |name| {
                 let read = bbs.read(name, requester).map_err(|e| store_error(&e))?;
-                Ok(format::format_message(&read, bbs.user()))
+                Ok(format::format_message(&read))
             }),
-            Self::Kill { which } => each_chosen(bbs, &which, requester, |name, shown| {
+            Self::Kill { which } => each_chosen(bbs, &which, requester, |name| {
                 let killed = bbs.mail.messages.kill_message(name.clone(), requester);
-                Ok(format::format_kill_result(&killed.map_err(|e| store_error(&e))?, shown))
+                Ok(format::format_kill_result(&killed.map_err(|e| store_error(&e))?, name))
             }),
-            Self::Unkill { which } => each_chosen(bbs, &which, requester, |name, shown| {
+            Self::Unkill { which } => each_chosen(bbs, &which, requester, |name| {
                 let unkilled = bbs.mail.messages.unkill_message(name.clone(), requester);
                 Ok(match unkilled.map_err(|e| store_error(&e))? {
-                    UnkillResult::Unkilled => format!("Message {shown} restored.\n"),
+                    UnkillResult::Unkilled => format!("Message {name} restored.\n"),
                     UnkillResult::NotFound => "Message not found.\n".to_owned(),
                     UnkillResult::NotYours => {
                         "Not authorized to restore this message.\n".to_owned()
                     }
                 })
             }),
-            Self::Delivered { which } => each_chosen(bbs, &which, requester, |name, shown| {
+            Self::Delivered { which } => each_chosen(bbs, &which, requester, |name| {
                 let delivered = bbs.mail.messages.mark_delivered(name.clone(), requester);
                 Ok(match delivered.map_err(|e| store_error(&e))? {
-                    DeliverResult::Delivered => format!("Message {shown} delivered.\n"),
+                    DeliverResult::Delivered => format!("Message {name} delivered.\n"),
                     DeliverResult::NotFound => "Message not found.\n".to_owned(),
                     DeliverResult::NotYours => {
                         "Not authorized to deliver this message.\n".to_owned()
                     }
-                    DeliverResult::NotTraffic => format!("Message {shown} is not traffic.\n"),
+                    DeliverResult::NotTraffic => format!("Message {name} is not traffic.\n"),
                 })
             }),
             Self::Area(name) => area(bbs, here, name.as_deref(), requester),
@@ -702,7 +708,7 @@ impl BbsCommands {
             Self::Sequences => {
                 let sequences =
                     bbs.mail.messages.sequences(bbs.user()).map_err(|e| store_error(&e))?;
-                Ok(Evaluated::text(format::format_sequences(&sequences, bbs.user())))
+                Ok(Evaluated::text(format::format_sequences(&sequences)))
             }
             Self::Categories => {
                 let categories = bbs.mail.messages.categories(Some(bbs.user()));
@@ -722,9 +728,9 @@ impl BbsCommands {
             }
             Self::Reply { which } => reply(bbs, &which, requester),
             Self::Copy { which, to } => {
-                each_chosen(bbs, std::slice::from_ref(&which), requester, |name, _| {
+                each_chosen(bbs, std::slice::from_ref(&which), requester, |name| {
                     Ok(match bbs.copy_to(name, &to, requester) {
-                        Ok(Taken::Got(sent)) => format::format_send_result(&sent, bbs.user()),
+                        Ok(Taken::Got(sent)) => format::format_send_result(&sent),
                         Ok(Taken::NotFound) => "No such message.\n".to_owned(),
                         Ok(Taken::NotYours) => "That message is not yours.\n".to_owned(),
                         Err(e) => {
@@ -929,7 +935,7 @@ impl Commands for BbsCommands {
 mod tests {
     use super::*;
     use crate::definitions::Definitions;
-    use urf::types::message::testing::selected;
+    use urf::types::message::testing::{area, selected};
     use urf::types::station::testing::who;
 
     const BBS: &str = include_str!("definitions/bbs.kdl");
@@ -998,18 +1004,18 @@ mod tests {
         let defs = Definitions::parse(BBS).unwrap();
         let mut bound = defs.resolve(line).unwrap();
         for value in bound.params.iter_mut().chain(bound.quals.values_mut()) {
-            *value = value.clone().placed(&"AX25".into(), &who("N7LEM"));
+            *value = value.clone().placed(&area("AX25"), &who("N7LEM"));
         }
         BbsCommands::bind(&bound.verb.bind, &bound).unwrap()
     }
 
     fn listed(line: &str) -> Selection {
         let BbsCommands::List(listing) = bound(line) else { panic!("{line} is not a listing") };
-        listing.within("AX25".into())
+        listing.within(area("AX25"))
     }
 
     fn in_ax25(by: Selection) -> Selection {
-        Selection::And(Box::new(Selection::Area("AX25".into())), Box::new(by))
+        Selection::And(Box::new(Selection::Area(area("AX25"))), Box::new(by))
     }
 
     #[test]
@@ -1085,8 +1091,8 @@ mod tests {
     #[test]
     fn a_listing_that_names_no_place_is_of_the_current_area() {
         assert_eq!(listed("l"), in_ax25(Selection::New));
-        assert_eq!(listed("lr"), Selection::Reversed(Box::new(Selection::Area("AX25".into()))));
-        assert_eq!(listed("ll 5"), Selection::Last(5, Box::new(Selection::Area("AX25".into()))));
+        assert_eq!(listed("lr"), Selection::Reversed(Box::new(Selection::Area(area("AX25")))));
+        assert_eq!(listed("ll 5"), Selection::Last(5, Box::new(Selection::Area(area("AX25")))));
         assert_eq!(listed("l< w1aw"), in_ax25(Selection::From("W1AW".into())));
         assert_eq!(listed("l> vk2dot"), in_ax25(Selection::To("VK2DOT".into())));
         assert_eq!(listed("l@ noam"), in_ax25(Selection::At(message::At::new("NOAM").unwrap())));

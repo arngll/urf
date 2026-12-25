@@ -13,20 +13,20 @@ kept for one user.  It does not take MH's commands or its reserved names.
 ## Areas
 
 The station's folders are its areas.  A message addressed to a station or
-a category is in the area of that name: the category of a bulletin (`WX`,
-`ALL`), or the station that a personal or traffic message is for.  A
-user's own mail is the area named by their callsign.  Every message is
-also in its sender's sent area, `N7LEM.SENT`, and a message to an Internet
-address is in no other.  A message is in the same areas for as long as it
-exists, and has a number in each of them ([message
+a category is in the area of that name: the category of a bulletin (`/WX`,
+`/ALL`), or the station that a personal or traffic message is for.  A
+user's own mail is the area named by their callsign, such as `/N7LEM`.
+Every message is also in its sender's sent area, `/N7LEM/SENT`, and a
+message to an Internet address is in no other.  A message is in the same
+areas for as long as it exists, and has a number in each of them ([message
 areas](../../design/message-areas.md)).
 
 ## A user's sequences in an area
 
 `messagesd` keeps each user's sequences, because they are facts about
 messages and it has the messages.  A sequence belongs to one user and one
-area, and has a name: a user's `todo` in `WX` and the same user's `todo`
-in `ALL` are two sequences, and marking one leaves the other as it was.
+area, and has a name: a user's `todo` in `/WX` and the same user's `todo`
+in `/ALL` are two sequences, and marking one leaves the other as it was.
 A program names the user in each request that reads or changes a
 sequence, as a listing already names the user it is for.
 
@@ -90,11 +90,11 @@ are new to the user.
 
 ## What is kept
 
-One table holds a row for each member of a sequence: the user, the area,
-the name and the message.  The area is one of those the message is in,
-the one it is listed under, and is found in the statement that adds the
-row.  Marking by a selection is one
-statement, in which `messagesd` applies the selection and the rule for
+One table holds a row for each member of a sequence: the user, the area by
+its full name, the name of the sequence and the message.  The area is one
+of those the message is in, the one it is listed under, and is found in
+the statement that adds the row.  Marking by a selection is one statement,
+in which `messagesd` applies the selection and the rule for
 what the user may read, so that a user cannot mark a message they could
 not list.  When housekeeping removes a message for good, its rows go with
 it.

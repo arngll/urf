@@ -7,20 +7,20 @@
 
 use messagesd_client::message::Sequence;
 use std::fmt::Write as _;
-use urf::types::station;
+use urf::types::message;
 use urf::types::user;
 
 use super::{Holding, KillResult, Read, SendResult};
 
 /// Format a read message (header + body) as text.
-pub(crate) fn format_message(read: &Read, viewer: &station::Callsign) -> String {
+pub(crate) fn format_message(read: &Read) -> String {
     let content = match read {
         Read::Message(content) => content,
         Read::NotFound => return "Message not found.\n".into(),
         Read::NotYours => return "Not authorized to read this message.\n".into(),
     };
     let header = &content.header;
-    let name = content.name.shown_to(viewer);
+    let name = &content.name;
 
     if header.killed {
         return format!("Message {name} has been killed.\n");
@@ -55,34 +55,29 @@ pub(crate) fn format_message(read: &Read, viewer: &station::Callsign) -> String 
     out
 }
 
-pub(crate) fn format_sequences(sequences: &[Sequence], viewer: &station::Callsign) -> String {
+pub(crate) fn format_sequences(sequences: &[Sequence]) -> String {
     if sequences.is_empty() {
         return "No sequences.\n".to_owned();
     }
     let mut out = String::new();
     for Sequence { area, name, members } in sequences {
-        let area = area.shown_to(viewer);
-        let _ = writeln!(out, "{area:<10} {name:<10} {members:>5}");
+        let _ = writeln!(out, "{area:<12} {name:<10} {members:>5}");
     }
     out
 }
 
 /// Format the result of a send operation.
-pub(crate) fn format_send_result(result: &SendResult, viewer: &station::Callsign) -> String {
+pub(crate) fn format_send_result(result: &SendResult) -> String {
     match result {
-        SendResult::Saved(name) => {
-            format!("Message {} saved.\n", name.shown_to(viewer))
-        }
-        SendResult::Held(name) => {
-            format!("Message {} held for review.\n", name.shown_to(viewer))
-        }
+        SendResult::Saved(name) => format!("Message {name} saved.\n"),
+        SendResult::Held(name) => format!("Message {name} held for review.\n"),
         SendResult::Rejected => "Message rejected by filter.\n".into(),
         SendResult::NoGateway => "*** Internet mail is not configured on this BBS\n".into(),
     }
 }
 
 /// Format the result of a kill operation.
-pub(crate) fn format_kill_result(result: &KillResult, name: &str) -> String {
+pub(crate) fn format_kill_result(result: &KillResult, name: &message::Name) -> String {
     match result {
         KillResult::Killed => format!("Message {name} killed.\n"),
         KillResult::NotFound => "Message not found.\n".to_owned(),
@@ -90,7 +85,7 @@ pub(crate) fn format_kill_result(result: &KillResult, name: &str) -> String {
     }
 }
 
-pub(crate) fn format_holding(holding: Holding, name: &str) -> String {
+pub(crate) fn format_holding(holding: Holding, name: &message::Name) -> String {
     match holding {
         Holding::Held => format!("Message {name} held\n"),
         Holding::AlreadyHeld => format!("Message {name} was already held\n"),
@@ -138,9 +133,7 @@ pub(crate) fn format_known(found: &[user::Known]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use urf::types::message;
     use urf::types::message::testing::{NOW, header, name};
-    use urf::types::station::testing::who;
 
     #[test]
     fn message_not_found() {
@@ -208,16 +201,13 @@ mod tests {
 
     #[test]
     fn send_rejected() {
-        assert_eq!(
-            format_send_result(&SendResult::Rejected),
-            "Message rejected by filter.\n"
-        );
+        assert_eq!(format_send_result(&SendResult::Rejected), "Message rejected by filter.\n");
     }
 
     #[test]
     fn kill_result() {
         let result = KillResult::Killed;
-        assert_eq!(format_kill_result(&result, "/N7LEM/99"), "Message /N7LEM/99 killed.\n");
+        assert_eq!(format_kill_result(&result, &name("N7LEM/99")), "Message /N7LEM/99 killed.\n");
     }
 
     #[test]
@@ -231,7 +221,7 @@ mod tests {
     #[test]
     fn a_hold_or_a_release_refused() {
         assert_eq!(
-            format_holding(Holding::NotYours, "/N7LEM/9"),
+            format_holding(Holding::NotYours, &name("N7LEM/9")),
             "Not authorized to hold or release this message.\n"
         );
     }

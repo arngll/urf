@@ -186,9 +186,10 @@ impl v1::messages_server::Messages for Messages {
         request: Request<v1::FindHeaderRequest>,
     ) -> Result<Response<v1::FindHeaderReply>, Status> {
         let v1::FindHeaderRequest { area, number, requester } = request.into_inner();
+        let area = well_formed(wire::read_area("area", &area))?;
         let number = well_formed(wire::read_number("number", number))?;
         let requester = well_formed(wire::read_requester(requester))?;
-        let which = Reference::Name(message::Name { area: area.as_str().into(), number });
+        let which = Reference::Name(message::Name { area, number });
         let header =
             asked(&self.store, move |store| if_there(store.header_for(&which, requester))).await?;
         Ok(Response::new(v1::FindHeaderReply { header: header.as_ref().map(wire::header) }))

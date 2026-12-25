@@ -254,9 +254,10 @@ async fn the_sent_page_lists_what_the_caller_sent_by_its_number_there() {
 async fn the_list_names_a_message_once_under_its_addressees_area() {
     let (webmail, cookie) = webmail_as("N7LEM", false);
     let (_, body) = request(&webmail, "GET", "/list", &cookie).await;
-    for expected in
-        ["<a href=\"/webmail/read/W1AW/1\">/W1AW/1</a>", "<a href=\"/webmail/read/ALL/1\">/ALL/1</a>"]
-    {
+    for expected in [
+        "<a href=\"/webmail/read/W1AW/1\">/W1AW/1</a>",
+        "<a href=\"/webmail/read/ALL/1\">/ALL/1</a>",
+    ] {
         assert!(body.contains(expected), "{expected}\n{body}");
     }
     assert!(!body.contains("SENT"), "{body}");

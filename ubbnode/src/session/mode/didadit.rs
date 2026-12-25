@@ -92,14 +92,14 @@ impl DidaditMode {
                 };
                 let delivery = self.uploaded(state, filename.clone(), received);
                 let stored = self.mail.forward.receive_message(delivery).await?;
+                let sent = message::Area::sent_by(state.id.operator());
                 let name = self
                     .mail
                     .messages
                     .places(stored)?
                     .into_iter()
-                    .find(|name| matches!(name.area, message::Area::Sent(_)))
-                    .ok_or(StoreError::NotFound(stored))?
-                    .shown_to(state.id.operator());
+                    .find(|name| name.area == sent)
+                    .ok_or(StoreError::NotFound(stored))?;
                 Ok(format!("stored {filename} as message {name}"))
             }
         }

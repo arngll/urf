@@ -575,7 +575,7 @@ fn the_messages_under_some_numbers_are_named_killed_or_not_whoever_they_are_for(
     messages.kill_message(ONE, Requester::Station).unwrap();
     let under = |numbers: &str, requester| {
         let numbers: message::Numbers = numbers.parse().unwrap();
-        let numbered = numbers.placed(&"KZ2X".into(), &who("N7LEM"));
+        let numbered = numbers.placed(&area("KZ2X"), &who("N7LEM"));
         messages.numbered(&numbered, requester).unwrap()
     };
     let both = [name("KZ2X/1"), name("KZ2X/2")];

@@ -202,7 +202,8 @@ impl Mailbox {
     }
 
     fn read(&self, area: &str, number: message::Number) -> Result<Read, StoreError> {
-        let name = message::Name { area: message::Area::from(area), number };
+        let Ok(area) = area.parse() else { return Ok(Read::NotFound) };
+        let name = message::Name { area, number };
         let read = self.messages.read(&name, self.requester)?;
         if matches!(read, Read::Message(_))
             && let Err(e) = self.messages.mark_shown(&name, self.clock.now(), self.requester)
@@ -337,7 +338,7 @@ fn listed(
     let caller = &mailbox.caller;
     let which = match place {
         pages::Place::Messages => message::Selection::All,
-        pages::Place::Sent => message::Selection::Area(message::Area::Sent(caller.as_str().into())),
+        pages::Place::Sent => message::Selection::Area(message::Area::sent_by(caller)),
     };
     let all = mailbox.select(&which)?;
 
@@ -377,9 +378,9 @@ fn listed(
         kind,
     };
     Ok(if is_htmx(headers) {
-        pages::list_content(caller, &listing)
+        pages::list_content(&listing)
     } else {
-        pages::page_list(&state.node_id, caller, &listing)
+        pages::page_list(&state.node_id, &listing)
     })
 }
 
@@ -399,9 +400,10 @@ async fn handle_read(
     let att_names: Vec<String> =
         content.header.attachments.iter().map(|a| a.name.clone()).collect();
 
-    let beside = match &content.name.area {
-        message::Area::To(_) => message::Selection::All,
-        sent @ message::Area::Sent(_) => message::Selection::Area(sent.clone()),
+    let area = &content.name.area;
+    let beside = match area.owner() {
+        Some(_) => message::Selection::Area(area.clone()),
+        None => message::Selection::All,
     };
     let visible: Vec<message::Name> =
         mailbox.select(&beside)?.into_iter().rev().map(|entry| entry.name).collect();
@@ -409,7 +411,7 @@ async fn handle_read(
     let prev = pos.and_then(|p| visible.get(p.checked_sub(1)?));
     let next = pos.and_then(|p| visible.get(p + 1));
 
-    Ok(pages::page_read(call, &mailbox.caller, &content, &att_names, prev, next))
+    Ok(pages::page_read(call, &content, &att_names, prev, next))
 }
 
 /// Serve attachment file downloads.
@@ -417,7 +419,8 @@ async fn handle_attachment(
     mailbox: Mailbox,
     Path((area, number, idx)): Path<(String, message::Number, usize)>,
 ) -> Result<impl IntoResponse, Error> {
-    let name = message::Name { area: message::Area::from(area.as_str()), number };
+    let Ok(area) = area.parse() else { return Err(Error::NotFound("attachment")) };
+    let name = message::Name { area, number };
     let (descriptor, data) = match mailbox.messages.attachment(&name, idx, mailbox.requester)? {
         Attached::Data { descriptor, bytes } => (descriptor, bytes),
         Attached::NotFound => return Err(Error::NotFound("attachment")),
@@ -744,7 +747,10 @@ async fn handle_delete(
 ) -> Result<impl IntoResponse, Error> {
     let htmx = is_htmx(&headers);
     let call = &state.node_id;
-    let name = message::Name { area: message::Area::from(area.as_str()), number };
+    let Ok(area) = area.parse() else {
+        return Ok(pages::page_error(call, "Message not found").into_response());
+    };
+    let name = message::Name { area, number };
     match mailbox.messages.kill_message(name, mailbox.requester) {
         Ok(KillResult::Killed) => {
             if htmx {

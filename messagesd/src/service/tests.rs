@@ -489,8 +489,7 @@ fn a_malformed_request_about_messages_is_refused_with_the_field_at_fault() {
     let not_nothing = v1::Selection {
         selection: Some(v1::selection::Selection::Not(Box::new(v1::Selection { selection: None }))),
     };
-    let no_area =
-        v1::Selection { selection: Some(v1::selection::Selection::Area("/WX/".into())) };
+    let no_area = v1::Selection { selection: Some(v1::selection::Selection::Area("/WX/".into())) };
     for (request, why) in [
         (listed(None), "which: is absent"),
         (

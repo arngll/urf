@@ -77,7 +77,7 @@ LinBPQ's (`BBSUtilities.c` 13012-13035, `MailCommands.c` 504-640).
 
 - `HOLD <msglist>` holds messages.  LinBPQ has no command for this.
 - `UH <msglist>` (`UNHOLD`) releases them, and `UH ALL` releases every
-  held message.  For each one it says `Message AREA/N Unheld`,
+  held message.  For each one it says `Message /AREA/N Unheld`,
   `was not held` or `not found`, as LinBPQ's `UH` does.  Both `HOLD` and
   `UH` accept up to sixteen lists, so `UH 1 2 3` works as it does in
   LinBPQ.
@@ -87,8 +87,8 @@ LinBPQ's (`BBSUtilities.c` 13012-13035, `MailCommands.c` 504-640).
   forms of LinBPQ's `FWD` are not supported, because they would change
   the configuration from the prompt.
 - `FWD <partner> SEND <msglist>` queues the messages for the partner
-  regardless of what routing decided, and says `Message AREA/N queued for P`
-  or `not found` for each.  In LinBPQ, the sysop does this by setting a
+  regardless of what routing decided, and says `Message /AREA/N queued for
+  P` or `not found` for each.  In LinBPQ, the sysop does this by setting a
   message's forward bits in the web editor.
 - `REROUTEMSGS` (`REROUTE`) reroutes every message that has been routed
   but not yet sent, unless it has been killed or delivered.  It discards

@@ -312,7 +312,7 @@ user's own, and `AREA name` changes it to that, to the user's sent area, or
 to an area with a message the user may read; any other is `No area NAME.`,
 and changes nothing.  With a name or without, `AREA` answers with the area,
 how many messages it has that the user may read, and how many of them are
-new to the user: `Area WX: 12 messages, 3 new.`
+new to the user: `Area /WX: 12 messages, 3 new.`
 
 `LIST` takes one message list.  Without one it lists the current area: what
 is new there when it is typed alone, and all of the area, narrowed by the
@@ -328,9 +328,9 @@ A listing of an area shows the message's number there, and one across areas
 its number in the addressee's area, or in the sent area when it went to an
 Internet address.  The To column is the addressee: the callsign or category,
 or as much of the Internet address as the column holds.  Anything else that
-names a message writes `AREA/number`, and a command answers with the name
-the user gave.  A message that was just sent is named in the sender's sent
-area: `Message SENT/12 saved.`  When the user gives one message's number,
+names a message writes its name in full, as `/WX/3`, and a command answers
+with the name in the area the user named.  A message that was just sent is
+named in the sender's sent area: `Message /N7LEM/SENT/12 saved.`  When the user gives one message's number,
 the command answers for it, so `R 42` says the message is not there rather
 than listing nothing.  A range is the messages there are in it, since an
 area's numbers have gaps where messages were removed.
@@ -395,8 +395,9 @@ nothing else.  The pieces of a line are separated by whitespace:
 - `[` and `]` nest a call.  `[[` at the start of a piece opens two
   calls, as in the computed form below.
 - `/name` and `/name=` are qualifiers, and the piece after `/name=` is
-  its value.  A slash before a digit is not a qualifier's, and is part of
-  the word it follows, as in `WX/3`.
+  its value.  A slash that has a number after it in the same word is not a
+  qualifier's, and is part of the word, as each is in `WX/3` and in
+  `/N7LEM/SENT/12`.
 - A string literal is double-quoted, with `\"` and `\\` inside it.
 - Anything else is a word, in which `[[` after the first character is a
   literal `[`.

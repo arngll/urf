@@ -11,13 +11,7 @@ pub(super) fn sees_all(requester: &Requester) -> bool {
 }
 
 pub(super) fn may_open(requester: &Requester, area: &Area) -> bool {
-    match area {
-        Area::To(_) => true,
-        Area::Sent(sender) => {
-            sees_all(requester)
-                || requester.callsign().is_some_and(|operator| sender.is(operator.as_str()))
-        }
-    }
+    sees_all(requester) || area.open_to(requester.callsign())
 }
 
 pub(super) fn may_read(requester: &Requester, header: &Header) -> bool {

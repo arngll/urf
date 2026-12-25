@@ -39,12 +39,11 @@ pub(crate) fn header_at(
 ) -> Result<Header, NotServed> {
     let number = mail::file::number(filed.file()).ok_or(NotServed::NoSuchFile)?;
     let area = match filed {
-        Filed::Bulletin { category, .. } => match Area::from(category) {
-            Area::Sent(_) => return Err(NotServed::NotYours),
-            to => to,
-        },
+        Filed::Bulletin { category, .. } => {
+            Area::addressed_to(&category.into()).ok_or(NotServed::NoSuchFile)?
+        }
         Filed::Personal { .. } => Area::of_user(user(&requester)?),
-        Filed::Sent { .. } => sent_by(user(&requester)?),
+        Filed::Sent { .. } => Area::sent_by(user(&requester)?),
     };
     let hdr =
         messages.get_named(&Name { area, number }, requester)?.ok_or(NotServed::NoSuchFile)?;
@@ -60,10 +59,6 @@ pub(crate) fn header_at(
 
 fn user(requester: &Requester) -> Result<&station::Callsign, NotServed> {
     requester.callsign().ok_or(NotServed::NotYours)
-}
-
-fn sent_by(operator: &station::Callsign) -> Area {
-    Area::Sent(operator.as_str().into())
 }
 
 /// A virtual path, broken into its logical parts.

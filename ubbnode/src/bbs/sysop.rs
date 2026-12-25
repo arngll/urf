@@ -108,7 +108,7 @@ async fn forward_now(
 async fn queue_for(
     forward: messagesd_client::forward::Handle,
     partner: &station::Id,
-    chosen: Vec<(String, Option<message::Id>)>,
+    chosen: Vec<(message::Name, Option<message::Id>)>,
 ) -> Result<Evaluated, Diagnostic> {
     if chosen.is_empty() {
         return Ok(Evaluated::text("No messages.\n".to_owned()));
@@ -134,15 +134,15 @@ fn chosen_ids(
     bbs: &Bbs,
     which: &[Selection],
     requester: Requester,
-) -> Result<Vec<(String, Option<message::Id>)>, Diagnostic> {
+) -> Result<Vec<(message::Name, Option<message::Id>)>, Diagnostic> {
     let identified = |name: message::Name| {
         let header = bbs.mail.messages.get_named(&name, requester).map_err(|e| store_error(&e))?;
-        Ok((name.shown_to(bbs.user()), header.map(|header| header.id)))
+        Ok((name, header.map(|header| header.id)))
     };
     chosen_all(bbs, which, requester)?.into_iter().map(identified).collect()
 }
 
-fn shown(held: Result<Holding, StoreError>, name: &str) -> Result<String, Diagnostic> {
+fn shown(held: Result<Holding, StoreError>, name: &message::Name) -> Result<String, Diagnostic> {
     held.map(|holding| format::format_holding(holding, name)).map_err(|e| store_error(&e))
 }
 
@@ -160,14 +160,14 @@ impl Commands for BbsSysopCommands {
         match self {
             Self::Hold(which) => {
                 let bbs = bbs();
-                each_chosen(&bbs, &which, requester, |name, as_shown| {
-                    shown(bbs.mail.messages.hold_message(name.clone(), requester), as_shown)
+                each_chosen(&bbs, &which, requester, |name| {
+                    shown(bbs.mail.messages.hold_message(name.clone(), requester), name)
                 })
             }
             Self::Unhold(which) => {
                 let bbs = bbs();
-                each_chosen(&bbs, &which, requester, |name, as_shown| {
-                    shown(bbs.mail.messages.unhold_message(name.clone(), requester), as_shown)
+                each_chosen(&bbs, &which, requester, |name| {
+                    shown(bbs.mail.messages.unhold_message(name.clone(), requester), name)
                 })
             }
             Self::ForwardNow(partner) => {

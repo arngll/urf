@@ -24,7 +24,8 @@ use crate::types::station;
 mod area;
 
 pub use area::{
-    Area, Entry, Name, Number, Numbered, Numbers, Span, areas_of, names_a_sent_area, numbers_of,
+    Area, Entry, Name, NotAnArea, Number, Numbered, Numbers, Span, TypedArea, areas_of,
+    is_addressable, numbers_of,
 };
 
 /// Unique identifier for a message in the store.

@@ -369,7 +369,7 @@ impl Handle {
         since_id: message::Id,
         limit: usize,
     ) -> Result<Vec<message::Entry>, StoreError> {
-        let area = message::Area::Sent(sender.as_str().into()).to_string();
+        let area = message::Area::sent_by(sender).to_string();
         self.db.read(move |conn| do_list_sent(conn, &area, since_id, limit))
     }
 
@@ -664,8 +664,14 @@ fn row_to_entry(row: &rusqlite::Row<'_>) -> rusqlite::Result<message::Entry> {
 }
 
 fn row_to_name(row: &rusqlite::Row<'_>) -> rusqlite::Result<message::Name> {
-    let area: String = row.get("area")?;
-    Ok(message::Name { area: area.as_str().into(), number: number(row.get("number")?)? })
+    Ok(message::Name {
+        area: area(&row.get::<_, String>("area")?)?,
+        number: number(row.get("number")?)?,
+    })
+}
+
+fn area(path: &str) -> rusqlite::Result<message::Area> {
+    path.parse().map_err(|e: message::NotAnArea| corrupt(e.to_string()))
 }
 
 fn number(number: u32) -> rusqlite::Result<message::Number> {
@@ -1034,7 +1040,7 @@ fn do_get_named(
 fn do_places(conn: &Reader<'_>, id: message::Id) -> Result<Vec<message::Name>, StoreError> {
     let mut stmt = conn.prepare_cached(
         "SELECT area, number FROM places JOIN message_headers ON id = msg_id \
-         WHERE msg_id = ?1 ORDER BY area = to_call DESC",
+         WHERE msg_id = ?1 ORDER BY area = '/' || to_call DESC",
     )?;
     let rows = stmt.query_map(params![i64::from(id.0)], row_to_name)?;
     Ok(rows.collect::<Result<Vec<_>, _>>()?)
@@ -1075,7 +1081,7 @@ fn do_list_addressed(
 ) -> Result<Vec<message::Entry>, StoreError> {
     let mut stmt = conn.prepare_cached(
         "SELECT message_headers.*, area, number FROM message_headers \
-             JOIN places ON msg_id = id AND area = to_call \
+             JOIN places ON msg_id = id AND area = '/' || to_call \
              WHERE to_call = ?1 AND msg_type = ?2 AND killed = 0 AND id > ?3 \
              ORDER BY id ASC LIMIT ?4",
     )?;
@@ -1293,7 +1299,7 @@ fn do_sequences(
     let rows = stmt.query_map(params![operator.as_str()], |row| {
         let name: String = row.get(1)?;
         Ok(Sequence {
-            area: row.get::<_, String>(0)?.as_str().into(),
+            area: area(&row.get::<_, String>(0)?)?,
             name: name.parse().map_err(|e: sequence::NotAName| corrupt(e.to_string()))?,
             members: column_usize(row.get(2)?)?,
         })
@@ -1308,7 +1314,7 @@ fn do_categories(
     let sql = format!(
         "SELECT to_call, COUNT(*), MIN(number), MAX(number), COUNT(*) - COUNT(sequences.msg_id) \
          FROM message_headers \
-         JOIN places ON places.msg_id = id AND places.area = to_call \
+         JOIN places ON places.msg_id = id AND places.area = '/' || to_call \
          LEFT JOIN sequences ON operator = ?1 AND sequences.area = places.area \
          AND name = ?2 AND sequences.msg_id = id \
          WHERE msg_type = 'B' AND killed = 0 AND NOT {EMAIL_DST} \

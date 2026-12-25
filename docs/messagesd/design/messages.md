@@ -88,8 +88,8 @@ decision and the act:
   it has shown the message, because only the program knows that it did: an
   IMAP client may fetch a body without reading it.
 
-A user's sent area is open to that user and the sysop.  To anyone else it
-has no messages.
+An area under a user's own, as their sent area `/N7LEM/SENT` is, is open to
+that user and the sysop.  To anyone else it has no messages.
 
 `messagesd` takes a program at its word about who the user is.  The
 station's programs are one trust domain: stationd starts them, and the
@@ -127,7 +127,9 @@ services, one for each subject.
 
 A message has a serial number, which counts every message of the station,
 and a number in each area it is in ([message
-areas](../../design/message-areas.md)).  The store gives them when it
+areas](../../design/message-areas.md)).  A request or an answer names an
+area by its path from the root, and a request with a name that is no such
+path is malformed.  The store gives them when it
 stores the message, and gives none of them a second time.  A person sees
 an area and the number in it, so a request that reads or marks one message
 names it by either.  A listing gives the area and number with each
@@ -142,8 +144,11 @@ its body and attachments, and answers with its serial number.  It gives the
 message a BID if it came without one, and it refuses a BID the station
 has seen.  `Submit` puts a message a user has written through the rules
 first, and answers that it was stored, stored and held, refused by a
-filter, or known by its BID.  A message addressed to a sent area is refused
-as a filter would refuse it, since a sent area holds what its user sent.
+filter, or known by its BID.  A message to a station or a category is
+refused as a filter would refuse it when no addressee's area can have that
+name: when it is `SENT`, which a user types for their own sent area, when it
+has a `/` in it, which would put the message under another area, or when it
+is empty.
 One to an Internet address is refused, with an answer of its own, when the
 station has no gateway to an Internet provider.
 It does not route the message; the caller asks for that with

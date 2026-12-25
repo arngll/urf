@@ -54,7 +54,7 @@ const AT_STATION: &str = concat!("(NOT ", email_dst!(), " AND at_bbs = ? COLLATE
 
 macro_rules! bulletin {
     () => {
-        concat!("(msg_type = 'B' AND NOT ", email_dst!(), ")")
+        concat!("(msg_type = 'B' AND NOT ", email_dst!(), " AND places.area = '/' || to_call)")
     };
 }
 
@@ -70,7 +70,7 @@ macro_rules! entries {
              JOIN places ON places.rowid = (SELECT place.rowid FROM places AS place \
              WHERE place.msg_id = message_headers.id ORDER BY ",
             $first,
-            "place.area = message_headers.to_call DESC LIMIT 1)"
+            "place.area = '/' || message_headers.to_call DESC LIMIT 1)"
         )
     };
 }

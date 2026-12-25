@@ -176,7 +176,7 @@ impl Bbs {
         if let Err(e) = self.mail.messages.mark_sent(id, &self.user) {
             log::warn!("marking message {id} seen by {}, who sent it: {e}", self.user);
         }
-        let sent = message::Area::Sent(self.user.as_str().into());
+        let sent = message::Area::sent_by(&self.user);
         let places = self.mail.messages.places(id)?;
         places.into_iter().find(|place| place.area == sent).ok_or(StoreError::NotFound(id))
     }

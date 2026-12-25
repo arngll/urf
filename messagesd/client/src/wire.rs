@@ -68,6 +68,10 @@ pub fn read_number(field: &str, number: u32) -> Result<message::Number, Malforme
     message::Number::new(number).ok_or_else(|| Malformed::absent(field))
 }
 
+pub fn read_area(field: &str, path: &str) -> Result<message::Area, Malformed> {
+    path.parse().map_err(|e: message::NotAnArea| Malformed::new(field, e.to_string()))
+}
+
 pub fn read_callsign(field: &str, text: &str) -> Result<station::Callsign, Malformed> {
     station::Callsign::new(text)
         .map_err(|_| Malformed::new(field, format!("{text:?} is not a callsign")))
@@ -224,7 +228,7 @@ pub fn place(name: &message::Name) -> v1::Place {
 
 pub fn read_place(place: &v1::Place) -> Result<message::Name, Malformed> {
     Ok(message::Name {
-        area: place.area.as_str().into(),
+        area: read_area("place.area", &place.area)?,
         number: read_number("place.number", place.number)?,
     })
 }
@@ -381,8 +385,9 @@ fn read_numbered(numbered: v1::Numbered) -> Result<Vec<message::Numbered>, Malfo
 }
 
 pub fn read_numbers(numbers: v1::NumbersInArea) -> Result<message::Numbered, Malformed> {
+    let area = read_area("numbered.area", &numbers.area)?;
     let spans = numbers.spans.into_iter().map(read_span).collect::<Result<_, _>>()?;
-    Ok(message::Numbered { area: numbers.area.as_str().into(), spans })
+    Ok(message::Numbered { area, spans })
 }
 
 pub fn selection(which: &Selection) -> v1::Selection {
@@ -451,7 +456,7 @@ pub fn read_selection(which: v1::Selection) -> Result<Selection, Malformed> {
         Wire::Sequence(name) => Selection::Sequence(read_name("sequence", &name)?),
         Wire::Mine(v1::Mine {}) => Selection::Mine,
         Wire::Numbered(areas) => Selection::Numbered(read_numbered(areas)?),
-        Wire::Area(area) => Selection::Area(area.as_str().into()),
+        Wire::Area(area) => Selection::Area(read_area("area", &area)?),
         Wire::From(call) => Selection::From(call.into()),
         Wire::To(call) => Selection::To(call.into()),
         Wire::At(bbs) => Selection::At(read_at("at", &bbs)?),
@@ -533,7 +538,7 @@ pub fn sequence(sequence: &Sequence) -> v1::Sequence {
 
 pub(crate) fn read_sequence(sequence: &v1::Sequence) -> Result<Sequence, Malformed> {
     Ok(Sequence {
-        area: sequence.area.as_str().into(),
+        area: read_area("sequences.area", &sequence.area)?,
         name: read_name("sequences.name", &sequence.name)?,
         members: read_count("sequences.members", sequence.members)?,
     })
@@ -754,7 +759,7 @@ fn refused(status: &Status) -> Option<StoreError> {
         v1::ErrorReason::Unspecified => None,
         v1::ErrorReason::NoSuchMessage => match said("area") {
             Some(area) => Some(StoreError::NoneAt(message::Name {
-                area: area.as_str().into(),
+                area: area.parse().ok()?,
                 number: said("number")?.parse().ok()?,
             })),
             None => Some(StoreError::NotFound(id("id")?)),

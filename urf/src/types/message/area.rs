@@ -6,11 +6,10 @@ use std::str::FromStr;
 
 use serde::{Deserialize, Serialize};
 
-use super::{Destination, Header, NotAList, Originator, Recipient, Sender};
+use super::{Destination, Header, NotAList, Originator, Recipient};
 use crate::types::station::Callsign;
 
 const SENT: &str = "SENT";
-const SENT_SUFFIX: &str = ".SENT";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(transparent)]
@@ -115,71 +114,135 @@ fn write_spans(f: &mut fmt::Formatter<'_>, spans: &[Span]) -> fmt::Result {
     Ok(())
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("{0:?} is not the name of an area")]
+pub struct NotAnArea(pub String);
+
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub enum Area {
-    To(Recipient),
-    Sent(Sender),
+struct Level(String);
+
+impl Level {
+    fn new(text: &str) -> Option<Self> {
+        let text = text.trim();
+        let named = !text.is_empty() && !text.contains('/');
+        named.then(|| Self(text.to_ascii_uppercase()))
+    }
+
+    fn of(user: &Callsign) -> Self {
+        Self(user.as_str().to_owned())
+    }
+
+    fn sent() -> Self {
+        Self(SENT.to_owned())
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct Area {
+    top: Level,
+    under: Vec<Level>,
 }
 
 impl Area {
     pub fn of_user(user: &Callsign) -> Self {
-        Self::To(user.as_str().into())
+        Self { top: Level::of(user), under: Vec::new() }
     }
 
-    pub fn typed(text: &str, user: &Callsign) -> Self {
-        if text.trim().eq_ignore_ascii_case(SENT) {
-            Self::Sent(user.as_str().into())
-        } else {
-            text.into()
-        }
+    pub fn sent_by(user: &Callsign) -> Self {
+        Self { top: Level::of(user), under: vec![Level::sent()] }
     }
 
-    pub fn shown_to(&self, viewer: &Callsign) -> String {
-        match self {
-            Self::Sent(sender) if sender.is(viewer.as_str()) => SENT.to_owned(),
-            _ => self.to_string(),
-        }
+    pub fn addressed_to(to: &Recipient) -> Option<Self> {
+        Some(Self { top: Level::new(to)?, under: Vec::new() })
     }
 
-    pub fn open_to(&self, user: &Callsign) -> bool {
-        match self {
-            Self::To(_) => true,
-            Self::Sent(sender) => sender.is(user.as_str()),
+    pub fn owner(&self) -> Option<&str> {
+        (!self.under.is_empty()).then_some(self.top.0.as_str())
+    }
+
+    pub fn open_to(&self, user: Option<&Callsign>) -> bool {
+        match self.owner() {
+            Some(owner) => user.is_some_and(|user| user.as_str() == owner),
+            None => true,
         }
     }
 }
 
-pub fn areas_of(from: &Originator, dst: &Destination) -> Vec<Area> {
-    let sent = Area::Sent(from.to_string().into());
-    match dst {
-        Destination::Station { to, .. } => vec![Area::To(to.clone()), sent],
-        Destination::Email(_) => vec![sent],
-    }
-}
+impl FromStr for Area {
+    type Err = NotAnArea;
 
-impl From<&str> for Area {
-    fn from(text: &str) -> Self {
-        let name = Recipient::from(text);
-        match name.strip_suffix(SENT_SUFFIX) {
-            Some(sender) => Self::Sent(sender.into()),
-            None => Self::To(name),
+    fn from_str(text: &str) -> Result<Self, NotAnArea> {
+        let path = text.trim();
+        let mut levels = path.strip_prefix('/').unwrap_or(path).split('/').map(Level::new);
+        let top = levels.next().flatten();
+        let under = levels.collect::<Option<Vec<Level>>>();
+        match (top, under) {
+            (Some(top), Some(under)) => Ok(Self { top, under }),
+            _ => Err(NotAnArea(text.to_owned())),
         }
     }
 }
 
 impl fmt::Display for Area {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let mut path = format!("/{}", self.top.0);
+        for Level(name) in &self.under {
+            path.push('/');
+            path.push_str(name);
+        }
+        f.pad(&path)
+    }
+}
+
+pub fn areas_of(from: &Originator, dst: &Destination) -> Vec<Area> {
+    let addressed = match dst {
+        Destination::Station { to, .. } => Area::addressed_to(to),
+        Destination::Email(_) => None,
+    };
+    let sent = Level::new(&from.to_string()).map(|top| Area { top, under: vec![Level::sent()] });
+    addressed.into_iter().chain(sent).collect()
+}
+
+pub fn is_addressable(dst: &Destination) -> bool {
+    match dst {
+        Destination::Station { to, .. } => !to.is(SENT) && Area::addressed_to(to).is_some(),
+        Destination::Email(_) => true,
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TypedArea {
+    OwnSent,
+    Named(Area),
+}
+
+impl TypedArea {
+    pub fn of(&self, user: &Callsign) -> Area {
         match self {
-            Self::To(to) => fmt::Display::fmt(to, f),
-            Self::Sent(sender) => f.pad(&format!("{sender}{SENT_SUFFIX}")),
+            Self::OwnSent => Area::sent_by(user),
+            Self::Named(area) => area.clone(),
         }
     }
 }
 
-pub fn names_a_sent_area(dst: &Destination) -> bool {
-    match dst {
-        Destination::Station { to, .. } => to.is(SENT) || to.ends_with(SENT_SUFFIX),
-        Destination::Email(_) => false,
+impl FromStr for TypedArea {
+    type Err = NotAnArea;
+
+    fn from_str(text: &str) -> Result<Self, NotAnArea> {
+        if text.trim().eq_ignore_ascii_case(SENT) {
+            Ok(Self::OwnSent)
+        } else {
+            text.parse().map(Self::Named)
+        }
+    }
+}
+
+impl fmt::Display for TypedArea {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::OwnSent => f.pad(SENT),
+            Self::Named(area) => fmt::Display::fmt(area, f),
+        }
     }
 }
 
@@ -187,12 +250,6 @@ pub fn names_a_sent_area(dst: &Destination) -> bool {
 pub struct Name {
     pub area: Area,
     pub number: Number,
-}
-
-impl Name {
-    pub fn shown_to(&self, viewer: &Callsign) -> String {
-        format!("{}/{}", self.area.shown_to(viewer), self.number)
-    }
 }
 
 impl fmt::Display for Name {
@@ -243,14 +300,14 @@ pub fn numbers_of(entries: &[Entry]) -> Vec<Numbered> {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Numbers {
-    area: Option<Recipient>,
+    area: Option<TypedArea>,
     spans: Vec<Span>,
 }
 
 impl Numbers {
     pub fn placed(&self, current: &Area, user: &Callsign) -> Numbered {
         let area = match &self.area {
-            Some(area) => Area::typed(area, user),
+            Some(area) => area.of(user),
             None => current.clone(),
         };
         Numbered { area, spans: self.spans.clone() }
@@ -268,20 +325,18 @@ impl FromStr for Numbers {
 
     fn from_str(text: &str) -> Result<Self, NotAList> {
         let bad = || NotAList(text.to_owned());
+        let not_a_word = |c: char| c.is_whitespace() || c == ',';
         let (area, spans) = match text.rsplit_once('/') {
-            Some((area, spans)) => (Some(area.trim()), spans),
+            Some((area, _)) if area.trim().contains(not_a_word) => return Err(bad()),
+            Some((area, spans)) => (Some(area.parse().map_err(|_| bad())?), spans),
             None => (None, text),
         };
-        let not_a_word = |c: char| c.is_whitespace() || c == ',';
-        if area.is_some_and(|area| area.is_empty() || area.contains(not_a_word)) {
-            return Err(bad());
-        }
         let spans = spans
             .split(',')
             .map(str::parse::<Span>)
             .collect::<Result<_, _>>()
             .map_err(|_| bad())?;
-        Ok(Self { area: area.map(Recipient::from), spans })
+        Ok(Self { area, spans })
     }
 }
 
@@ -500,8 +555,25 @@ mod tests {
     #[test]
     fn what_is_not_numbers_is_refused() {
         for bad in [
-            "", "0", "x", "5-2", "1-", "-3", "1,,2", "0-3", "[new]", "WX/", "/3", "//3", "WX/0",
-            "WX/x", "WX//3", "1,WX/3", "W X/3", "WX", "/N7LEM/SENT",
+            "",
+            "0",
+            "x",
+            "5-2",
+            "1-",
+            "-3",
+            "1,,2",
+            "0-3",
+            "[new]",
+            "WX/",
+            "/3",
+            "//3",
+            "WX/0",
+            "WX/x",
+            "WX//3",
+            "1,WX/3",
+            "W X/3",
+            "WX",
+            "/N7LEM/SENT",
         ] {
             assert_eq!(
                 bad.parse::<Numbers>().unwrap_err().to_string(),

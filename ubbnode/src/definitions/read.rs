@@ -15,7 +15,7 @@ use winnow::ascii::multispace0;
 use winnow::combinator::{alt, delimited, opt, peek, preceded, repeat, terminated};
 use winnow::error::ContextError;
 use winnow::prelude::*;
-use winnow::token::{any, none_of, one_of, take_while};
+use winnow::token::{any, none_of, one_of, rest, take_while};
 
 use super::{Check, Command, Diagnostic, Param, Value, ValueType};
 
@@ -140,10 +140,16 @@ fn qual(input: &mut &str) -> ModalResult<String> {
     .parse_next(input)
 }
 
+fn has_a_number(text: &str) -> bool {
+    let word = text.split([' ', '\t', '\r', '\n', '[', ']', '"', '=']).next().unwrap_or_default();
+    word.split('/').skip(1).any(|part| part.starts_with(|c: char| c.is_ascii_digit()))
+}
+
 fn word(input: &mut &str) -> ModalResult<String> {
-    let first = none_of(SEPARATORS).parse_next(input)?;
-    let before_a_number = terminated('/', peek(one_of(|c: char| c.is_ascii_digit())));
-    repeat(0.., alt(("[[".value('['), none_of(SEPARATORS), before_a_number)))
+    let from_the_root = terminated('/', peek(rest.verify(has_a_number)));
+    let first = alt((none_of(SEPARATORS), from_the_root)).parse_next(input)?;
+    let within = preceded(peek(rest.verify(has_a_number)), '/');
+    repeat(0.., alt(("[[".value('['), none_of(SEPARATORS), within)))
         .fold(
             move || String::from(first),
             |mut s, c| {
@@ -163,8 +169,8 @@ fn piece(input: &mut &str) -> Result<Option<Piece>, Unread> {
         '['.value(Piece::Open),
         ']'.value(Piece::Close),
         quoted.map(Piece::Quoted),
-        qual.map(Piece::Qual),
         word.map(Piece::Word),
+        qual.map(Piece::Qual),
     ))
     .parse_next(input);
     match parsed {

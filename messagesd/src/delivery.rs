@@ -32,8 +32,12 @@ impl Rules {
         also: Option<Hold>,
         now: jiff::Timestamp,
     ) -> Result<Accepted, Rejection> {
-        if message::names_a_sent_area(&delivery.dst) {
-            log::info!("Message from {} refused: {} is a sent area", delivery.from, delivery.dst);
+        if !message::is_addressable(&delivery.dst) {
+            log::info!(
+                "Message from {} refused: {} names no addressee's area",
+                delivery.from,
+                delivery.dst
+            );
             return Err(Rejection::Filtered);
         }
         let text = String::from_utf8_lossy(&delivery.body);
