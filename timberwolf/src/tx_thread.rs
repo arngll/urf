@@ -456,6 +456,7 @@ mod tests {
     mod latency;
     mod ldpc;
     mod legacy;
+    mod listening;
     mod oqpsk;
     mod stereo;
     mod stopping;
