@@ -114,7 +114,7 @@ a run of the whole workspace must leave it out.
 `tools/interop.sh` records nextest's status the same way and blocks on
 it. `tools/interop-test.sh` runs it on a fixture workspace that has a
 package `interop` and some ignored unit tests, one of which kills
-nextest when asked. It requires the 39
+nextest when asked. It requires the 40
 tests that passed before the kill to be counted and nextest status 137.
 It also runs it with a config nextest rejects (96, with its reason).
 The fixture's `interop` has a test for each program test that runs a
