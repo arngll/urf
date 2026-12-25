@@ -315,7 +315,7 @@ fn a_message_posted_on_each_bbs_reaches_the_other() {
     ours.expect("/EX", WITHIN);
     ours.say("Posted on N7LEM.");
     ours.say("/EX");
-    ours.expect("Message SENT/1 saved.\r\nK1ABC BBS>", WITHIN);
+    ours.expect("Message /K1ABC/SENT/1 saved.\r\nK1ABC BBS>", WITHIN);
 
     let mut theirs = network.operator();
     theirs.say("BBS");
@@ -381,7 +381,7 @@ fn a_message_posted_on_each_bbs_reaches_the_other() {
         undated(&read),
         [
             " R 1",
-            "Message K1ABC/1 P N",
+            "Message /K1ABC/1 P N",
             "From: VK3XX",
             "To: K1ABC @ N7LEM",
             "Subject: Hello from LinBPQ",

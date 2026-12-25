@@ -251,9 +251,9 @@ the parameter's place, in upper or lower case, it is read as if the text
 it stands for, a literal or a call, had been typed there.  Any other
 word is read as the parameter's type reads it.  The word has no special
 meaning in any other parameter's place, so a message list's literal is
-still only numbers and ranges, with or without an area before them.  This is how the sysop's `UH ALL` becomes
-`UH [status H]` and releases every held message, as LinBPQ's `UH ALL`
-does, while `K ALL` is still refused.
+still only numbers and ranges, with or without an area before them.  This
+is how the sysop's `UH ALL` becomes `UH [status H]` and releases every held
+message, as LinBPQ's `UH ALL` does, while `K ALL` is still refused.
 
 ## Abbreviations
 
@@ -338,10 +338,11 @@ Internet address.  The To column is the addressee: the callsign or category,
 or as much of the Internet address as the column holds.  Anything else that
 names a message writes its name in full, as `/WX/3`, and a command answers
 with the name in the area the user named.  A message that was just sent is
-named in the sender's sent area: `Message /N7LEM/SENT/12 saved.`  When the user gives one message's number,
-the command answers for it, so `R 42` says the message is not there rather
-than listing nothing.  A range is the messages there are in it, since an
-area's numbers have gaps where messages were removed.
+named in the sender's sent area: `Message /N7LEM/SENT/12 saved.`  When the
+user gives one message's number, the command answers for it, so `R 42` says
+the message is not there rather than listing nothing.  A range is the
+messages there are in it, since an area's numbers have gaps where messages
+were removed.
 
 The LinBPQ spellings are abbreviations and bound commands over these:
 `LM`, `LN` … `LK` by status, `L>`, `L<`, `L@`, `LL n`, `LP`, `LT`, `LB`,
