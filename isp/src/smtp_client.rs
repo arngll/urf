@@ -203,12 +203,11 @@ impl Client {
 }
 
 fn text_part(body: &[u8]) -> MimePart<'_> {
-    match std::str::from_utf8(body) {
-        Ok(text) => MimePart::new("text/plain", text),
-        Err(_) => {
-            let unknown = ContentType::new("text/plain").attribute("charset", "unknown-8bit");
-            MimePart::new(unknown, body)
-        }
+    if let Ok(text) = std::str::from_utf8(body) {
+        MimePart::new("text/plain", text)
+    } else {
+        let unknown = ContentType::new("text/plain").attribute("charset", "unknown-8bit");
+        MimePart::new(unknown, body)
     }
 }
 

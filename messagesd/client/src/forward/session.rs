@@ -628,8 +628,8 @@ mod tests {
         Called { end, sent, outcomes: recorded.await.unwrap().outcomes }
     }
 
-    fn greeting() -> Result<Received, urf::circuit::Error> {
-        Ok(Received::Data(Bytes::from_static(b"[FBB-7.0.10-FHB$]\rVK2DOT BBS>\r")))
+    fn greeting() -> Received {
+        Received::Data(Bytes::from_static(b"[FBB-7.0.10-FHB$]\rVK2DOT BBS>\r"))
     }
 
     fn reset() -> urf::circuit::Reset {
@@ -652,7 +652,7 @@ mod tests {
     async fn a_forward_ends_on_a_reset_a_loss_or_a_close_and_passes_a_terminal_setting_over() {
         let terminal = || Ok(Received::Terminal(urf::circuit::Terminal::Binary(false)));
         for (ending, why) in cut_off() {
-            let heard = vec![terminal(), greeting(), ending, greeting()];
+            let heard = vec![terminal(), Ok(greeting()), ending, Ok(greeting())];
             let Called { end, sent, .. } = called(vec![], heard, false, None).await;
             assert!(matches!(&end, Err(Error::Gone(gone)) if *gone == why), "{end:?}");
             assert_eq!(
@@ -667,7 +667,7 @@ mod tests {
         for (ending, why) in cut_off() {
             let queue = vec![queued(42, "N7LEM", "GB7XYZ", 100)];
             let Called { outcomes, .. } =
-                called(queue, vec![greeting(), ending], false, None).await;
+                called(queue, vec![Ok(greeting()), ending], false, None).await;
             assert_eq!(outcomes, [Outcome::Failed { rtt: Duration::ZERO }], "{why}");
         }
     }
@@ -677,7 +677,7 @@ mod tests {
         let queue = vec![queued(42, "N7LEM", "GB7XYZ", 100)];
         let quits = Ok(Received::Data(Bytes::from_static(b"FS -\rFQ\r")));
         let Called { end, outcomes, .. } =
-            called(queue, vec![greeting(), quits], false, None).await;
+            called(queue, vec![Ok(greeting()), quits], false, None).await;
         assert!(matches!(end, Ok(End::Disconnect)), "{end:?}");
         assert_eq!(outcomes, [Outcome::Delivered { rtt: Duration::ZERO, bytes: 0 }]);
     }
