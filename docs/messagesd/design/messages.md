@@ -102,9 +102,9 @@ services, one for each subject.
 A message has a serial number, which counts every message of the station,
 and a number in its area ([message areas](../../design/message-areas.md)).
 The store gives both when it stores the message, and gives neither a second
-time.  A request that names one message names it by its serial number.  A
+time.  A request that acts on one message names it by its serial number.  A
 person sees the area and the number in it, which every header carries, and
-a selection finds messages by them.
+a selection and `FindHeader` find messages by them.
 
 **`Messages`** is about messages themselves.  `Create` stores one, with
 its body and attachments, and answers with its serial number.  It gives the
@@ -116,7 +116,10 @@ as a filter would refuse it, since only what a user sends to the Internet
 goes there.  It does not route the message; the caller
 asks for that with `RoutePending`.  `GetHeader`, `ReadBody` and
 `ReadAttachment` read a message by its serial; the header lists the
-attachments but does not hold them.
+attachments but does not hold them.  `FindHeader` answers with the header
+of the message that has a number in an area, for a program such as the FTP
+server that was given a name rather than a serial.  It finds a killed
+message too, and the caller decides who may see it.
 
 `List` answers with a stream of headers, and the request says which:
 those to a user, those of a bulletin category, bulletins stored since a

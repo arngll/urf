@@ -307,6 +307,12 @@ impl Handle {
         self.db.read(move |conn| do_get_header(conn, id))
     }
 
+    pub fn get_named(&self, name: &message::Name) -> Result<Option<message::Header>, StoreError> {
+        let area = name.area.to_string();
+        let number = name.number.get();
+        self.db.read(move |conn| do_get_named(conn, &area, number))
+    }
+
     /// Read the body text of a message.
     pub fn read_body(&self, id: message::Id) -> Result<String, StoreError> {
         self.db.read(move |conn| do_read_body(conn, id))
@@ -860,14 +866,27 @@ fn do_get_header(
         .prepare_cached("SELECT * FROM message_headers WHERE id = ?1")?
         .query_row(params![i64::from(id.0)], row_to_header)
         .optional()?;
+    row.map(|header| with_attachments(conn, header)).transpose()
+}
 
-    match row {
-        Some(mut header) => {
-            header.attachments = load_attachments(conn, id)?;
-            Ok(Some(header))
-        }
-        None => Ok(None),
-    }
+fn do_get_named(
+    conn: &Reader<'_>,
+    area: &str,
+    number: u32,
+) -> Result<Option<message::Header>, StoreError> {
+    let row = conn
+        .prepare_cached("SELECT * FROM message_headers WHERE area = ?1 AND number = ?2")?
+        .query_row(params![area, number], row_to_header)
+        .optional()?;
+    row.map(|header| with_attachments(conn, header)).transpose()
+}
+
+fn with_attachments(
+    conn: &Reader<'_>,
+    header: message::Header,
+) -> Result<message::Header, StoreError> {
+    let attachments = load_attachments(conn, header.id)?;
+    Ok(message::Header { attachments, ..header })
 }
 
 fn do_read_body(conn: &Reader<'_>, id: message::Id) -> Result<String, StoreError> {

@@ -158,6 +158,17 @@ impl v1::messages_server::Messages for Messages {
         Ok(Response::new(v1::GetHeaderReply { header: header.as_ref().map(wire::header) }))
     }
 
+    async fn find_header(
+        &self,
+        request: Request<v1::FindHeaderRequest>,
+    ) -> Result<Response<v1::FindHeaderReply>, Status> {
+        let v1::FindHeaderRequest { area, number } = request.into_inner();
+        let number = well_formed(wire::read_number("number", number))?;
+        let name = message::Name { area: area.as_str().into(), number };
+        let header = asked(&self.store, move |store| store.get_named(&name)).await?;
+        Ok(Response::new(v1::FindHeaderReply { header: header.as_ref().map(wire::header) }))
+    }
+
     async fn read_body(
         &self,
         request: Request<v1::ReadBodyRequest>,

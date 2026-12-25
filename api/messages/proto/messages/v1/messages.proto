@@ -12,6 +12,7 @@ service Messages {
   rpc Create(CreateRequest) returns (CreateReply);
   rpc Submit(SubmitRequest) returns (SubmitReply);
   rpc GetHeader(GetHeaderRequest) returns (GetHeaderReply);
+  rpc FindHeader(FindHeaderRequest) returns (FindHeaderReply);
   rpc ReadBody(ReadBodyRequest) returns (ReadBodyReply);
   rpc ReadAttachment(ReadAttachmentRequest) returns (ReadAttachmentReply);
   rpc List(ListRequest) returns (stream Header);
@@ -186,6 +187,15 @@ message GetHeaderRequest {
 }
 
 message GetHeaderReply {
+  optional Header header = 1;
+}
+
+message FindHeaderRequest {
+  string area = 1;
+  uint32 number = 2;
+}
+
+message FindHeaderReply {
   optional Header header = 1;
 }
 

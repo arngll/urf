@@ -204,6 +204,13 @@ impl Handle {
         wire::replied(reply.header.map(wire::read_header).transpose())
     }
 
+    pub fn get_named(&self, name: &message::Name) -> Result<Option<message::Header>, StoreError> {
+        let request =
+            v1::FindHeaderRequest { area: name.area.to_string(), number: name.number.get() };
+        let reply = self.messages(|mut client| async move { client.find_header(request).await })?;
+        wire::replied(reply.header.map(wire::read_header).transpose())
+    }
+
     pub fn read_body(&self, id: message::Id) -> Result<String, StoreError> {
         let request = v1::ReadBodyRequest { id: id.0 };
         let reply = self.messages(|mut client| async move { client.read_body(request).await })?;

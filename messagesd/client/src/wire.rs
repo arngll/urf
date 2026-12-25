@@ -62,7 +62,7 @@ pub fn read_ids(ids: Vec<u32>) -> Vec<message::Id> {
     ids.into_iter().map(message::Id).collect()
 }
 
-fn read_number(field: &str, number: u32) -> Result<message::Number, Malformed> {
+pub fn read_number(field: &str, number: u32) -> Result<message::Number, Malformed> {
     message::Number::new(number).ok_or_else(|| Malformed::absent(field))
 }
 
