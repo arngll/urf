@@ -7446,7 +7446,6 @@ dependencies = [
  "tracing-opentelemetry",
  "tracing-subscriber",
  "urf-protocol",
- "urf-term",
  "winnow 1.0.5",
 ]
 

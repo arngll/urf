@@ -73,7 +73,6 @@ full = [
     "dep:tracing-log",
     "dep:tracing-opentelemetry",
     "dep:tracing-subscriber",
-    "dep:urf-term",
     "dep:station-api",
     "dep:prost-types",
 ]
@@ -121,7 +120,6 @@ tracing-log = { workspace = true, optional = true }
 tracing-opentelemetry = { workspace = true, optional = true }
 tracing-subscriber = { workspace = true, optional = true }
 urf-protocol.workspace = true
-urf-term = { workspace = true, optional = true }
 winnow.workspace = true
 station-api = { workspace = true, optional = true }
 
