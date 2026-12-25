@@ -553,8 +553,9 @@ mod tests {
         let storage = seeded();
         let user = User { call: station::Callsign::new("N7LEM").unwrap() };
         for (path, refusal) in [
-            ("/personal/1_x.txt", storage::ErrorKind::PermanentFileNotAvailable),
-            ("/bulletins/K1ABC/1_x.txt", storage::ErrorKind::PermissionDenied),
+            ("/N7LEM/1_x.txt", storage::ErrorKind::PermanentFileNotAvailable),
+            ("/W1AW/SENT/1_x.txt", storage::ErrorKind::PermanentFileNotAvailable),
+            ("/K1ABC/1_x.txt", storage::ErrorKind::PermissionDenied),
         ] {
             assert_eq!(fetched(&storage, path).await, Err(refusal), "{path}");
             let meta = StorageBackend::<User>::metadata(&storage, &user, Path::new(path)).await;
@@ -567,16 +568,15 @@ mod tests {
         let user = User { call: station::Callsign::new("W1AW").unwrap() };
         let storage = seeded_for("W1AW");
         for (path, expected) in
-            [("/", vec!["bulletins", "personal", "sent"]), ("/sent", vec!["1_x.txt", "2_x.txt"])]
+            [("/", vec!["W1AW", "WX"]), ("/W1AW/SENT", vec!["1_x.txt", "2_x.txt"])]
         {
             let listed =
                 StorageBackend::<User>::list(&storage, &user, Path::new(path)).await.unwrap();
             let names: Vec<PathBuf> = listed.into_iter().map(|entry| entry.path).collect();
             assert_eq!(names, expected.into_iter().map(PathBuf::from).collect::<Vec<_>>());
         }
-        StorageBackend::<User>::cwd(&storage, &user, Path::new("/sent")).await.unwrap();
         assert_eq!(
-            fetched(&storage, "/sent/1_x.txt").await,
+            fetched(&storage, "/W1AW/SENT/1_x.txt").await,
             Ok("From: <w1aw@n7lem>\r\n\
                 To: <k1abc@n7lem>\r\n\
                 Subject: x\r\n\
@@ -586,17 +586,30 @@ mod tests {
                 their secret"
                 .to_owned())
         );
-        assert_eq!(
-            fetched(&seeded(), "/sent/1_x.txt").await,
-            Err(storage::ErrorKind::PermanentFileNotAvailable)
-        );
+    }
+
+    #[tokio::test]
+    async fn cwd_goes_to_the_root_and_to_a_directory_that_stat_finds() {
+        let storage = seeded();
+        let user = User { call: station::Callsign::new("N7LEM").unwrap() };
+        for path in ["/", "/WX", "/wx", "/N7LEM", "/N7LEM/SENT"] {
+            StorageBackend::<User>::cwd(&storage, &user, Path::new(path)).await.unwrap();
+        }
+        for path in ["/WX/1_x.txt", "/K1ABC/1_x.txt", "/K1ABC", "/DX", "/W1AW/SENT"] {
+            let refused = StorageBackend::<User>::cwd(&storage, &user, Path::new(path)).await;
+            assert_eq!(
+                refused.unwrap_err().kind(),
+                storage::ErrorKind::PermanentDirectoryNotAvailable,
+                "{path}"
+            );
+        }
     }
 
     #[tokio::test]
     async fn a_bulletin_is_served_from_its_category_only() {
         let storage = seeded();
         assert_eq!(
-            fetched(&storage, "/bulletins/WX/1_x.txt").await,
+            fetched(&storage, "/WX/1_x.txt").await,
             Ok("From: <w1aw@n7lem>\r\n\
                 To: <wx@n7lem>\r\n\
                 Subject: x\r\n\
@@ -607,7 +620,7 @@ mod tests {
                 .to_owned())
         );
         assert_eq!(
-            fetched(&storage, "/bulletins/DX/1_x.txt").await,
+            fetched(&storage, "/DX/1_x.txt").await,
             Err(storage::ErrorKind::PermanentFileNotAvailable)
         );
     }

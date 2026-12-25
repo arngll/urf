@@ -63,11 +63,11 @@ async fn sftp_lists_and_reads_the_callers_messages_and_ends_when_its_channel_clo
     pump(ours, carried);
     let sftp = tokio::time::timeout(WITHIN, SftpSession::new(channel)).await.unwrap().unwrap();
 
-    assert_eq!(listed(&sftp, "/bulletins/WX").await, ["1_x.txt"]);
-    assert_eq!(listed(&sftp, "/personal").await, ["1_x.txt"]);
-    assert!(sftp.read("/personal/2_x.txt").await.is_err());
+    assert_eq!(listed(&sftp, "/WX").await, ["1_x.txt"]);
+    assert_eq!(listed(&sftp, "/KZ2X").await, ["SENT", "1_x.txt"]);
+    assert!(sftp.read("/KZ2X/2_x.txt").await.is_err());
     assert_eq!(
-        String::from_utf8(sftp.read("/personal/1_x.txt").await.unwrap()).unwrap(),
+        String::from_utf8(sftp.read("/KZ2X/1_x.txt").await.unwrap()).unwrap(),
         "From: <w1aw@n7lem>\r\n\
          To: <kz2x@n7lem>\r\n\
          Subject: x\r\n\

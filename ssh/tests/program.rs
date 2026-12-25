@@ -223,15 +223,11 @@ async fn the_sftp_subsystem_lists_and_reads_a_file() {
     let channel = session.channel_open_session().await.unwrap();
     channel.request_subsystem(true, "sftp").await.unwrap();
     let sftp = russh_sftp::client::SftpSession::new(channel.into_stream()).await.unwrap();
-    let names: Vec<String> = sftp
-        .read_dir("/bulletins/WX")
-        .await
-        .unwrap()
-        .map(|entry| entry.file_name().to_string())
-        .collect();
+    let names: Vec<String> =
+        sftp.read_dir("/WX").await.unwrap().map(|entry| entry.file_name().to_string()).collect();
     assert_eq!(names, ["1_x.txt"]);
     assert_eq!(
-        String::from_utf8(sftp.read("/bulletins/WX/1_x.txt").await.unwrap()).unwrap(),
+        String::from_utf8(sftp.read("/WX/1_x.txt").await.unwrap()).unwrap(),
         "From: <w1aw@n7lem>\r\n\
          To: <wx@n7lem>\r\n\
          Subject: x\r\n\

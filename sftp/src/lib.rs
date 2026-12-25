@@ -395,8 +395,9 @@ mod tests {
     async fn someone_elses_personal_message_is_not_served_under_any_path() {
         let mut session = seeded();
         for (path, refusal) in [
-            ("/personal/1_x.txt", StatusCode::NoSuchFile),
-            ("/bulletins/K1ABC/1_x.txt", StatusCode::PermissionDenied),
+            ("/N7LEM/1_x.txt", StatusCode::NoSuchFile),
+            ("/W1AW/SENT/1_x.txt", StatusCode::NoSuchFile),
+            ("/K1ABC/1_x.txt", StatusCode::PermissionDenied),
         ] {
             assert_eq!(opened(&mut session, path).await, Err(refusal), "{path}");
             assert_eq!(stat(&mut session, path).await, Err(refusal), "{path}");
@@ -413,20 +414,21 @@ mod tests {
             let entries = session.build_dir_entries(Path::new(path)).unwrap();
             entries.into_iter().map(|entry| entry.filename).collect()
         };
-        assert_eq!(names(&sender, "/"), [".", "..", "bulletins", "personal", "sent"]);
-        assert_eq!(names(&sender, "/sent"), [".", "..", "1_x.txt", "2_x.txt"]);
-        assert_eq!(opened(&mut sender, "/sent/1_x.txt").await, Ok(()));
+        assert_eq!(names(&sender, "/"), [".", "..", "W1AW", "WX"]);
+        assert_eq!(names(&sender, "/W1AW"), [".", "..", "SENT"]);
+        assert_eq!(names(&sender, "/W1AW/SENT"), [".", "..", "1_x.txt", "2_x.txt"]);
+        assert_eq!(opened(&mut sender, "/W1AW/SENT/1_x.txt").await, Ok(()));
         let mut other =
             SftpSession::new(messages, node_id, station::Callsign::new("N7LEM").unwrap());
-        assert_eq!(names(&other, "/sent"), [".", ".."]);
-        assert_eq!(opened(&mut other, "/sent/1_x.txt").await, Err(StatusCode::NoSuchFile));
+        assert_eq!(names(&other, "/N7LEM/SENT"), [".", ".."]);
+        assert_eq!(opened(&mut other, "/N7LEM/SENT/1_x.txt").await, Err(StatusCode::NoSuchFile));
     }
 
     #[tokio::test]
     async fn a_bulletin_is_served_from_its_category_only() {
         let mut session = seeded();
-        assert_eq!(opened(&mut session, "/bulletins/WX/1_x.txt").await, Ok(()));
-        for path in ["/bulletins/DX/1_x.txt", "/personal/1_x.txt"] {
+        assert_eq!(opened(&mut session, "/WX/1_x.txt").await, Ok(()));
+        for path in ["/DX/1_x.txt", "/N7LEM/1_x.txt"] {
             assert_eq!(stat(&mut session, path).await, Err(StatusCode::NoSuchFile), "{path}");
         }
     }

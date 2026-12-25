@@ -67,7 +67,7 @@ async fn ftp_lists_and_retrieves_a_bulletin_over_passive_data_connections() {
     let station = station_with_a_bulletin().await;
     let mut ftp = ftp(&station, "49152 65535").await;
     log_in(&mut ftp).await;
-    assert!(asked(&mut ftp, "CWD /bulletins/WX").await.starts_with("250 "));
+    assert!(asked(&mut ftp, "CWD /WX").await.starts_with("250 "));
     let listed = transferred(&mut ftp, "NLST").await;
     assert_eq!(listed.lines().collect::<Vec<_>>(), ["1_Forecast.txt"]);
     assert_eq!(transferred(&mut ftp, "RETR 1_Forecast.txt").await, FORECAST);
@@ -109,7 +109,7 @@ async fn a_transfer_goes_on_to_its_end_after_the_client_says_quit() {
     log_in(&mut ftp).await;
     let port = passive_port(&mut ftp).await;
     let mut data = TcpStream::connect((Ipv4Addr::LOCALHOST, port)).await.unwrap();
-    assert!(asked(&mut ftp, "RETR /bulletins/WX/2_Long.txt").await.starts_with("150 "));
+    assert!(asked(&mut ftp, "RETR /WX/2_Long.txt").await.starts_with("150 "));
     ftp.is_told("QUIT\r\n").await;
     tokio::time::sleep(std::time::Duration::from_millis(500)).await;
     let mut transferred = String::new();

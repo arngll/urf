@@ -435,6 +435,14 @@ mod tests {
     }
 
     #[test]
+    fn an_areas_levels_are_the_names_in_its_path_from_the_root_down() {
+        let levels = |name: &str| area(name).levels().map(str::to_owned).collect::<Vec<_>>();
+        assert_eq!(levels("/wx"), ["WX"]);
+        assert_eq!(levels("/N7LEM/SENT"), ["N7LEM", "SENT"]);
+        assert_eq!(levels("/WX/NE/MA"), ["WX", "NE", "MA"]);
+    }
+
+    #[test]
     fn a_users_own_area_is_their_callsign_and_their_sent_area_is_under_it() {
         assert_eq!(Area::of_user(&who("n7lem")).to_string(), "/N7LEM");
         assert_eq!(Area::sent_by(&who("n7lem")).to_string(), "/N7LEM/SENT");
