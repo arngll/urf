@@ -489,7 +489,7 @@ timers (`stationd::forward`), the starting of `rfmsgsfwd`
 (`stationd/src/ttylink/`).  The rules about messages are in `messagesd`:
 filters, routing, R: lines, expiry, the White Pages messages and the
 forwarding queue ([messages](../../messagesd/design/messages.md)).  The
-BBS's operations, which the web mail uses as `ubbnode` does, are in
+requests that the BBS and the web mail make of it are in
 `messagesd-client`, and so are the sessions that answer a partner in
 FBB, DIDADIT and ABTP; the last logs its caller in through
 `userd-client`.  The node, the BBS, the command language and the session

@@ -206,8 +206,8 @@ is read, so an operation never checks it again:
 | `bool` | `yes` or `no`; a flag |
 | `command` | the name of a command, which only the operator of a computed form returns |
 
-`SINCE` resolves an omitted year when it executes, using the BBS
-controller's current UTC date. Command binding does not read the clock.
+`SINCE` resolves an omitted year when it executes, using the current
+UTC date by the BBS's clock. Command binding does not read the clock.
 Node and station commands receive a clock through their contexts; local
 heard-list times use the timezone supplied by the application wiring.
 
@@ -369,7 +369,7 @@ Each implements `Bound`, which has three parts:
   definition does not declare is therefore a diagnostic.
 
 A set whose operations run on the stack also implements `Commands`.  It
-has a `Context`, the controller or handles the operations run against,
+has a `Context`, the session or the handles the operations run against,
 and `run`, which returns the call's `Value` and what the call asks of
 the session.
 
@@ -523,7 +523,7 @@ The stack handles `def` and `end` itself: while a definition is open,
 every line the UI is given goes to it.
 
 The BBS's commands are in `ubbnode/src/bbs/definitions/bbs.kdl`, bound
-to `BbsCommands` over the shared controller, with the LinBPQ spellings
+to `BbsCommands` over the session's `Bbs`, with the LinBPQ spellings
 as abbreviations.  `sysop.kdl` beside it has the sysop's commands
 (`BbsSysopCommands`, `ubbnode/src/bbs/sysop.rs`), which are put on the
 stack only for a sysop.  `ui.kdl` is the BBS text UI's own list, read

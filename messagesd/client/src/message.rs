@@ -328,6 +328,35 @@ impl Handle {
         self.mark(&which.into(), mark, requester)
     }
 
+    pub fn mark_shown(
+        &self,
+        name: &message::Name,
+        at: Timestamp,
+        requester: Requester,
+    ) -> Result<(), StoreError> {
+        match self.mark_read(name.clone(), at, requester) {
+            Ok(()) | Err(StoreError::NotYours(_) | StoreError::WrongState(_)) => {
+                self.mark_seen(name, requester)
+            }
+            Err(e) => Err(e),
+        }
+    }
+
+    pub fn mark_sent(&self, id: message::Id, sender: &station::Callsign) -> Result<(), StoreError> {
+        let own = message::Area::of_user(sender);
+        for place in self.places(id)?.iter().filter(|place| place.area != own) {
+            self.mark_seen(place, Requester::User(*sender))?;
+        }
+        Ok(())
+    }
+
+    fn mark_seen(&self, name: &message::Name, requester: Requester) -> Result<(), StoreError> {
+        let which = message::Selection::Numbered(vec![name.clone().into()]);
+        let scope = Scope { requester, killed: false };
+        self.mark_sequence(&message::sequence::Name::seen(), &which, SequenceMark::Add, &scope)
+            .map(drop)
+    }
+
     pub fn mark_unread(
         &self,
         which: impl Into<Reference>,

@@ -2,7 +2,7 @@
 
 //! Text formatting for BBS output.
 //!
-//! These functions render structured data from the [`super::Bbs`] controller
+//! These functions render structured data from messagesd and userd
 //! into text suitable for an interactive terminal session.
 
 use messagesd_client::message::Sequence;
@@ -70,11 +70,11 @@ pub(crate) fn format_sequences(sequences: &[Sequence], viewer: &station::Callsig
 /// Format the result of a send operation.
 pub(crate) fn format_send_result(result: &SendResult, viewer: &station::Callsign) -> String {
     match result {
-        SendResult::Saved(entry) => {
-            format!("Message {} saved.\n", entry.name.shown_to(viewer))
+        SendResult::Saved(name) => {
+            format!("Message {} saved.\n", name.shown_to(viewer))
         }
-        SendResult::Held(entry) => {
-            format!("Message {} held for review.\n", entry.name.shown_to(viewer))
+        SendResult::Held(name) => {
+            format!("Message {} held for review.\n", name.shown_to(viewer))
         }
         SendResult::Rejected => "Message rejected by filter.\n".into(),
         SendResult::NoGateway => "*** Internet mail is not configured on this BBS\n".into(),
@@ -97,7 +97,7 @@ pub(crate) fn format_holding(holding: Holding, name: &str) -> String {
         Holding::Released => format!("Message {name} Unheld\n"),
         Holding::NotHeld => format!("Message {name} was not held\n"),
         Holding::NotFound => format!("Message {name} not found\n"),
-        Holding::NotYours => "Not authorized to hold this message.\n".to_owned(),
+        Holding::NotYours => "Not authorized to hold or release this message.\n".to_owned(),
     }
 }
 

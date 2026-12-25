@@ -15,15 +15,15 @@ use crate::session::mode::AppModeFuture;
 use crate::session::mode::Mode;
 use urf::mail::BbsConfig;
 
-use super::{Bbs, Caller, TextUi};
-use messagesd_client::bbs::Mail;
+use super::session::{Bbs, Mail};
+use super::{Caller, TextUi};
 
 /// Build the BBS-mode factory for the
 /// [`AppModes`](crate::session::mode::AppModes) registry.
 ///
 /// It is registered only when the BBS is configured and the forward task is
-/// running.  Each session gets its own [`Bbs`] controller, opened for the
-/// operator who is connected.
+/// running.  Each session gets its own [`Bbs`], for the operator who is
+/// connected.
 pub(crate) fn factory(
     users: &userd_client::Client,
     messagesd: &messagesd_client::Client,
@@ -40,7 +40,6 @@ pub(crate) fn factory(
     let auth = users.auth.clone();
     Box::new(move |state| -> AppModeFuture {
         let id = state.id;
-        let sysop = state.proven.sysop();
         let auth = auth.clone();
         let mail = mail.clone();
         Box::pin(async move {
@@ -53,7 +52,7 @@ pub(crate) fn factory(
                 }
             };
             let _ = mail.profiles.record_login(id.operator(), mail.clock.now());
-            let bbs = Bbs::new(*id.operator(), sysop, mail);
+            let bbs = Bbs::new(*id.operator(), mail);
             Ok(Box::new(LineMode::new(TextUi::new(bbs, auth, caller))) as Box<dyn Mode>)
         })
     })

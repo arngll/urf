@@ -615,9 +615,6 @@
   "timberwolf/src/tx_thread.rs::TxEncoder": {
     "not_a_codec": "modulates framed bits to audio samples; the modem's decode and channel gates hold what it sends, and framing.rs::encode its bits"
   },
-  "messagesd/client/src/bbs.rs::Bbs": {
-    "not_a_codec": "read fetches a message from the store; it parses no bytes"
-  },
   "chatd/src/chat/message.rs::Message": {
     "round_trip": "chatd chat::message::tests::properties::a_message_parses_back_from_its_frame",
     "never_panics": "chatd chat::message::tests::properties::any_frame_is_a_message_or_is_not"
@@ -636,6 +633,9 @@
   "chatd/src/convers/protocol.rs::Host": {
     "round_trip": "chatd convers::protocol::tests::properties::host_round_trip",
     "never_panics": "chatd convers::protocol::tests::properties::host_arbitrary_input"
+  },
+  "ubbnode/src/bbs/session.rs::Bbs": {
+    "not_a_codec": "read fetches a message from the store; it parses no bytes"
   },
   "ubbnode/src/definitions/mod.rs::Definitions": {
     "decode_only": "command definitions are written by hand in KDL and nothing writes them",

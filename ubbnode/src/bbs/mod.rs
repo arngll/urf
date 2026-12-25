@@ -1,15 +1,15 @@
 // SPDX-License-Identifier: ISC
 
-//! The BBS, divided into a model, a view and a controller.
+//! The BBS, divided into a model and a view.
 //!
 //! - **Model**: the message and profile stores
 //!   (`messagesd_client::message::Handle` and `userd_client::profile::Handle`).
-//! - **Controller**: [`Bbs`], which holds the state of one session and its
-//!   store handles.  Its methods take parsed arguments and return
-//!   structured data.
+//! - **Session**: [`Bbs`], which holds the user of one session, the message
+//!   being composed and the store handles.
 //! - **View**: [`TextUi`], which reads commands from an interactive
-//!   session, runs each one against the controller, and renders the results
-//!   as text.  The commands are FBB's, and are read from their definitions.
+//!   session, asks the model for each one on behalf of the user, and renders
+//!   the results as text.  The commands are FBB's, and are read from their
+//!   definitions.
 //!
 //! Design: [bbs-mvc](/docs/ubbnode/design/bbs-mvc.md),
 //! [command-definitions](/docs/ubbnode/design/command-definitions.md)
@@ -17,11 +17,13 @@
 pub(crate) mod commands;
 pub(crate) mod format;
 pub(crate) mod mode;
+mod session;
 pub(crate) mod sysop;
 
-pub(crate) use messagesd_client::bbs::{
-    Bbs, Composition, Holding, KillResult, Outgoing, Read, SendResult,
-};
+use messagesd_client::message::{Holding, KillResult, Read};
+#[cfg(test)]
+use session::Mail;
+use session::{Bbs, Composition, SendResult};
 
 use std::sync::{Arc, Mutex, MutexGuard};
 
@@ -44,6 +46,7 @@ use crate::definitions::bind::Bound;
 use crate::definitions::bind::Reads;
 use crate::definitions::bind::Signature;
 use crate::node::Response;
+use crate::session::Proven;
 use crate::session::State;
 use crate::session::mode::Next;
 use async_trait::async_trait;
@@ -124,13 +127,14 @@ enum Stage {
 
 /// Interactive text UI for BBS sessions.
 ///
-/// Owns a [`Bbs`] controller, which it shares with the operations on its
+/// Owns a [`Bbs`], which it shares with the operations on its
 /// command stack.  A line is matched against the UI's own commands first,
 /// and then against the stack.
 pub(crate) struct TextUi {
     bbs: Arc<Mutex<Bbs>>,
     own: Definitions,
     stack: CommandStack,
+    has_sysop_commands: bool,
     collect: Option<Composer>,
     caller: Caller,
     stage: Stage,
@@ -156,29 +160,22 @@ impl TextUi {
         let bbs = Arc::new(Mutex::new(bbs));
         let context = BbsContext::new(bbs.clone(), auth);
         let parser = DefinitionsParser::new(bbs_definitions().clone(), context);
-        let mut ui = Self {
+        Self {
             bbs,
             own: own_definitions().clone(),
             stack: CommandStack::new(vec![Box::new(parser)]),
+            has_sysop_commands: false,
             collect: None,
             caller,
             stage: Stage::Greeting,
-        };
-        if ui.bbs().is_sysop() {
-            ui.push_sysop_commands();
         }
-        ui
     }
 
-    fn push_sysop_commands(&mut self) {
-        let sysop = DefinitionsParser::new(sysop::definitions().clone(), self.bbs.clone());
-        self.stack.push_front(Box::new(sysop));
-    }
-
-    fn admit_sysop_once_proved(&mut self, session: &crate::session::State) {
-        if session.proven.sysop() && !self.bbs().is_sysop() {
-            self.bbs().admit_sysop();
-            self.push_sysop_commands();
+    fn admit_sysop_once_proved(&mut self, proven: Proven) {
+        if proven.sysop() && !self.has_sysop_commands {
+            let sysop = DefinitionsParser::new(sysop::definitions().clone(), self.bbs.clone());
+            self.stack.push_front(Box::new(sysop));
+            self.has_sysop_commands = true;
         }
     }
 
@@ -195,8 +192,8 @@ impl TextUi {
     /// one before proposing.
     pub(crate) fn prompt(&self) -> String {
         match self.caller {
-            Caller::ForwardingPartner(_) => format!("{} BBS>\n", self.bbs().call()),
-            Caller::User => format!("{} BBS> ", self.bbs().call()),
+            Caller::ForwardingPartner(_) => format!("{} BBS>\n", self.bbs().user()),
+            Caller::User => format!("{} BBS> ", self.bbs().user()),
         }
     }
 
@@ -205,16 +202,16 @@ impl TextUi {
     /// It begins with our SID line, which tells the remote that we support
     /// FBB forwarding.  A remote that answers with its own SID starts
     /// forwarding.
-    pub(crate) fn welcome(&self) -> String {
+    pub(crate) fn welcome(&self, proven: Proven) -> String {
         let sid = self.caller.offer().sid.line();
         let bbs = self.bbs();
-        let total = bbs.message_count().unwrap_or(0);
-        let new_count = bbs.count_new().unwrap_or(0);
-        let sysop = if bbs.is_sysop() { " [Sysop]" } else { "" };
+        let total = bbs.mail.messages.message_count().unwrap_or(0);
+        let new_count = bbs.mail.messages.count_new_for(bbs.user()).unwrap_or(0);
+        let sysop = if proven.sysop() { " [Sysop]" } else { "" };
         let messages = if total == 1 { "message" } else { "messages" };
         format!(
             "{sid}\nWelcome to the BBS, {}{sysop}.\n{total} {messages}, {new_count} new for you.\n",
-            bbs.call(),
+            bbs.user(),
         )
     }
 
@@ -223,7 +220,7 @@ impl TextUi {
         line: &str,
         session: &mut crate::session::State,
     ) -> Vec<Response> {
-        self.admit_sysop_once_proved(session);
+        self.admit_sysop_once_proved(session.proven);
         if self.stack.defining() {
             return self.stack.dispatch(line, session).await;
         }
@@ -276,12 +273,12 @@ impl TextUi {
         subject: &str,
         body: &str,
     ) -> Vec<Response> {
-        let (operator, stored, forward) = {
+        let (user, stored, forward) = {
             let bbs = self.bbs();
             (
-                *bbs.operator(),
-                bbs.store(Outgoing::text(composition.kind, composition.dst.clone(), subject, body)),
-                bbs.forward(),
+                *bbs.user(),
+                bbs.store(composition.kind, composition.dst.clone(), subject, body),
+                bbs.mail.forward.clone(),
             )
         };
         match stored {
@@ -289,7 +286,7 @@ impl TextUi {
                 if let Err(e) = forward.route_pending().await {
                     log::warn!("BBS: message stored but the forward task did not answer: {e}");
                 }
-                vec![Response::Output(format::format_send_result(&result, &operator))]
+                vec![Response::Output(format::format_send_result(&result, &user))]
             }
             Err(e) => {
                 log::error!("BBS send error: {e}");
@@ -309,12 +306,12 @@ impl LineUi for TextUi {
         &self.stack
     }
 
-    fn greeting(&mut self) -> Option<String> {
+    fn greeting(&mut self, state: &State) -> Option<String> {
         if self.stage != Stage::Greeting {
             return None;
         }
         self.stage = Stage::Offered;
-        Some(self.welcome())
+        Some(self.welcome(state.proven))
     }
 
     fn prompt(&self, _state: &State) -> String {

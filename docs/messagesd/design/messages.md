@@ -265,6 +265,12 @@ program makes it once, when it knows who the user is, and gives it with
 each request.  The methods that read a message or change its state return
 what became of the request as a type of its own, such as
 `message::KillResult`, so that a program says a refusal in its own words.
+Reading a body marks nothing.  `Handle::mark_shown` is what a program
+asks for once it has shown a message to a user: the message is marked
+read, if it is personal and the user is its addressee, and joins the
+user's `seen` sequence in the area it was read in.  `Handle::mark_sent`
+is what it asks for once a user's message is stored: the sender has seen
+it in every area that has it but their own.
 
 The methods of the forwarding handle are asynchronous, because the
 sessions that use it are.  Those of the other two are synchronous.  A

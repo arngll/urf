@@ -456,10 +456,7 @@ async fn a_message_composed_is_stored_from_its_sender_who_has_seen_it() {
     assert_eq!(response.status(), StatusCode::SEE_OTHER);
     let sent = ts.messagesd.messages.get_header(message::Id(3), Requester::Station).unwrap();
     let sent = sent.unwrap();
-    assert_eq!(
-        (sent.from.to_string().as_str(), sent.subject.as_str()),
-        ("KZ2X", "Lunch")
-    );
+    assert_eq!((sent.from.to_string().as_str(), sent.subject.as_str()), ("KZ2X", "Lunch"));
     assert_eq!(new_to(&ts, "KZ2X"), [2]);
     assert_eq!(new_to(&ts, "W1AW"), [1, 2, 3]);
 }

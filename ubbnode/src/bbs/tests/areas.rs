@@ -176,7 +176,10 @@ async fn mail_to_the_internet_is_in_its_senders_sent_area() {
         say_as_sysop(&mut sysop, "KZ2X", "AREA N7LEM.SENT").await,
         said("Area N7LEM.SENT: 1 message, 1 new.\n")
     );
-    assert_eq!(say_as_sysop(&mut sysop, "KZ2X", "K 1").await, said("Message N7LEM.SENT/1 killed.\n"));
+    assert_eq!(
+        say_as_sysop(&mut sysop, "KZ2X", "K 1").await,
+        said("Message N7LEM.SENT/1 killed.\n")
+    );
     assert_eq!(say(&mut ui, "R SENT/1").await, said("Message SENT/1 has been killed.\n"));
 }
 

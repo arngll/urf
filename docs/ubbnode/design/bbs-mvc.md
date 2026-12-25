@@ -1,4 +1,4 @@
-# BBS MVC Architecture
+# The BBS: Model and Views
 
 ## Three System Categories
 
@@ -11,38 +11,42 @@ The system does three kinds of work, and the BBS is in the third:
 ## BBS Is a Session Mode, Not a Service
 
 There is no central BBS task and no registry of BBS sessions.  A session
-is in BBS mode when it holds a `bbs::Bbs` instance, and the BBS keeps no
+is in BBS mode when it holds a `bbs::session::Bbs`, and the BBS keeps no
 record of who is using it.  The other modes work the same way: chat and
 node commands, for example, are each a mode that a session can be in.
 
-## MVC Separation
+## The model and its views
 
-The BBS is divided into a model, a view and a controller (MVC):
+The BBS is divided into a model and the views of it.
 
 - **Model**: the message store, which `messagesd` keeps and
   `messagesd_client::message::Handle` reaches, and the profiles, which
-  `userd` keeps and `userd_client::profile::Handle` reaches.
-- **Controller**: `messagesd_client::bbs::Bbs`, which carries out operations on
-  the stores.  Its methods take arguments that are already parsed and
-  validated, and return structured data.  It does not know whether the
-  UI is text or HTML, and it has no method that takes a line of input.
+  `userd` keeps and `userd_client::profile::Handle` reaches.  `messagesd`
+  decides what a user may do to a message, and what becomes of a message
+  that is sent, held, killed or read
+  ([messages](../../messagesd/design/messages.md)).
 - **View**: the code that parses requests and renders replies for one
-  medium.
+  medium.  A view asks the model through the handles, names the user in
+  each request, and says what became of the request in its own words.
   - `bbs::TextUi` is the interactive text interface.  It renders text,
     and reads commands in a loop.  The FBB command set is a list of
     definitions on a command stack
     ([command-definitions](command-definitions.md)), and each definition
-    names an operation on the controller.  HELP is defined in a separate
-    list that belongs to the UI, and the UI looks a command up in that
-    list before it tries the stack.
+    names an operation.  HELP is defined in a separate list that belongs
+    to the UI, and the UI looks a command up in that list before it tries
+    the stack.
   - `webd::webmail` parses HTTP requests and renders HTML.
-  - Both go through the `Bbs` controller for every BBS operation, and
-    neither bypasses it by using the stores directly.
-  - The sysop's mail pages, `webd::mail_admin`, do not use the
-    controller.  They administer the stores themselves, and show, hold,
-    release and kill messages and edit user profiles through the store
-    handles.  They answer only to a sysop, who may do any of this to any
-    message.
+  - The sysop's mail pages, `webd::mail_admin`, show, hold, release and
+    kill messages and edit user profiles.  They answer only to a sysop,
+    and ask as that sysop.
+
+A view keeps only what its own session needs.  For the interactive BBS
+that is `bbs::session::Bbs`: the user, and the message being composed
+between `SEND` and the end of its body.  Whether the user is the sysop is
+not kept there.  It is read from the session's `Proven` when a request is
+made, so a user who proves to be the sysop while in the BBS is the sysop
+from the next command on.  Webmail keeps nothing between requests: the
+session cookie says who is asking, and each request names that user.
 
 ## Parse, Don't Validate — Applied to Arguments
 
@@ -50,22 +54,23 @@ The UI recognizes a command by its definition, and binds the operation
 that the definition names to a variant of `BbsCommands`
 (`ubbnode/src/bbs/commands.rs`), or of `BbsSysopCommands` for the
 sysop's commands.  The variant holds the parsed arguments, and running
-it calls the corresponding method of `Bbs`.
+it makes the requests that the operation needs.
 
-Arguments must be fully parsed and validated before that call (the number
-of a message is a `message::Number`, for example, which is never 0), so the
-controller never sees invalid data.  The UI handles parse errors, because it has the context
-to report them.
+Arguments must be fully parsed and validated before that (the number of a
+message is a `message::Number`, for example, which is never 0), so no
+request carries invalid data.  The UI handles parse errors, because it has
+the context to report them.
 
 ## The sysop's commands
 
-When the controller reports that the caller is the sysop, the BBS pushes
+When the session has proved that the caller is the sysop, the BBS pushes
 a second list of commands, `definitions/sysop.kdl`, onto the command
 stack above the FBB set.  The list is bound to `BbsSysopCommands` in
 `ubbnode/src/bbs/sysop.rs`.  The node does the same with its own sysop
-table after PASSWORD.  Because a caller who is not the sysop does not
-have these commands on the stack at all, no command has to check for the
-privilege itself.
+table after PASSWORD.  A caller who is not the sysop does not
+have these commands on the stack at all.  The commands do not check for
+the privilege themselves: `messagesd` holds and releases a message only
+for the sysop, whichever program asks.
 
 Where LinBPQ's BBS has the same command, the name and the replies are
 LinBPQ's (`BBSUtilities.c` 13012-13035, `MailCommands.c` 504-640).
@@ -94,9 +99,10 @@ LinBPQ's (`BBSUtilities.c` 13012-13035, `MailCommands.c` 504-640).
 
 ## Code Locations
 
-- Controller: `messagesd/client/src/bbs.rs` for `Bbs`
+- The session of the interactive BBS: `ubbnode/src/bbs/session.rs`
 - Views: `bbs::TextUi` (`ubbnode/src/bbs/mod.rs`), and webmail
   (`webd/src/webmail/`)
-- `messagesd/src/` holds the rules about messages: routing, filters,
-  the forwarding queue, expiry and the White Pages messages.
-  `Bbs::store` submits a message to `messagesd`, which applies them.
+- `messagesd/src/` holds the rules about messages: who may read a message
+  and change its state, routing, filters, the forwarding queue, expiry
+  and the White Pages messages.  Both views submit a message that a user
+  has composed to `messagesd`, which applies them.

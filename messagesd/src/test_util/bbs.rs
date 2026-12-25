@@ -1,42 +1,10 @@
 // SPDX-License-Identifier: ISC
 
 use jiff::Timestamp;
-use messagesd_client::bbs::{Bbs, Mail};
 use messagesd_client::message;
 use urf::mail::BbsConfig;
 use urf::types::message::Id;
 use urf::types::station;
-use urf::types::time::Clock;
-use userd_client::auth::AuthService;
-use userd_client::wp;
-
-pub struct TestBbs {
-    pub bbs: Bbs,
-    pub messages: message::Handle,
-    pub wp: wp::Handle,
-    pub auth: AuthService,
-}
-
-pub fn bbs(call: &str, sysop: bool, config: BbsConfig) -> TestBbs {
-    bbs_over(super::served(), call, sysop, config)
-}
-
-pub fn bbs_over(served: super::Served, call: &str, sysop: bool, config: BbsConfig) -> TestBbs {
-    let messages = served.client.messages;
-    let users = userd::test_util::served().client;
-    let bbs = Bbs::new(
-        station::Callsign::of(call).unwrap(),
-        sysop,
-        Mail {
-            messages: messages.clone(),
-            profiles: users.profiles,
-            forward: forward_for(&messages),
-            config,
-            clock: Clock::fixed(NOW),
-        },
-    );
-    TestBbs { bbs, messages, wp: users.wp, auth: users.auth }
-}
 
 /// The moment every test BBS believes it is.
 pub const NOW: Timestamp = Timestamp::constant(1_700_000_000, 0);

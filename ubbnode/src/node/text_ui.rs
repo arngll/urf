@@ -274,7 +274,7 @@ impl LineUi for TextUi {
         &self.stack
     }
 
-    fn greeting(&mut self) -> Option<String> {
+    fn greeting(&mut self, _state: &State) -> Option<String> {
         self.greeting.take()
     }
 

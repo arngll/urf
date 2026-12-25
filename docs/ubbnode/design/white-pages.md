@@ -122,9 +122,9 @@ database:
 The White Pages records are in the profile database, in the table
 `wp_records` beside `profiles`, and one actor serves both.
 `userd::store::profile::Handle::white_pages` returns the White Pages
-handle on it.  An `I` lookup, whether of a callsign (`Bbs::known`) or by
-home BBS, area or ZIP (`Bbs::known_by`), can therefore be one query over
-both tables.  The query makes one row for each station that has a
+handle on it.  An `I` lookup, whether of a callsign
+(`userd_client::profile::Handle::known`) or by home BBS, area or ZIP
+(`known_by`), can therefore be one query over both tables.  The query makes one row for each station that has a
 profile or a record, and takes each field from the profile if the
 profile has it, and otherwise from the record's primary copy.  What a
 station said about itself in its profile is thus used in preference to

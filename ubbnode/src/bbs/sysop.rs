@@ -23,12 +23,15 @@ use crate::session::State;
 use messagesd_client::forward::Called;
 use messagesd_client::forward::Queued;
 use messagesd_client::forward::Queuing;
+use messagesd_client::message::Requester;
 use urf::store::StoreError;
+use urf::types::message;
 use urf::types::message::Selection;
 use urf::types::station;
 
-use super::commands::{Chosen, chosen_all, each_chosen, store_error};
-use super::{Bbs, Holding, format};
+use super::commands::{chosen_all, each_chosen, store_error};
+use super::session::Bbs;
+use super::{Holding, format};
 
 pub(crate) const DEFINITIONS: &str = include_str!("definitions/sysop.kdl");
 
@@ -105,29 +108,21 @@ async fn forward_now(
 async fn queue_for(
     forward: messagesd_client::forward::Handle,
     partner: &station::Id,
-    chosen: Vec<Chosen>,
-    viewer: &station::Callsign,
+    chosen: Vec<(String, Option<message::Id>)>,
 ) -> Result<Evaluated, Diagnostic> {
     if chosen.is_empty() {
         return Ok(Evaluated::text("No messages.\n".to_owned()));
     }
-    let ids = chosen
-        .iter()
-        .filter_map(|message| match message {
-            Chosen::Found(entry) => Some(entry.header.id),
-            Chosen::Absent(_) => None,
-        })
-        .collect();
+    let ids = chosen.iter().filter_map(|(_, id)| *id).collect();
     let said = match forward.queue_for(partner, ids).await {
         Ok(Queuing::NotAPartner) => format!("BBS {partner} not found\n"),
         Ok(Queuing::Queued(queued)) => chosen
             .iter()
-            .map(|message| match message {
-                Chosen::Found(entry) if queued.contains(&Queued::Queued(entry.header.id)) => {
-                    format!("Message {} queued for {partner}\n", entry.name.shown_to(viewer))
+            .map(|(name, id)| match id {
+                Some(id) if queued.contains(&Queued::Queued(*id)) => {
+                    format!("Message {name} queued for {partner}\n")
                 }
-                Chosen::Found(entry) => absent(&entry.name.shown_to(viewer)),
-                Chosen::Absent(name) => absent(&name.shown_to(viewer)),
+                _ => format!("Message {name} not found\n"),
             })
             .collect(),
         Err(e) => format!("*** FWD: {e}\n"),
@@ -135,12 +130,20 @@ async fn queue_for(
     Ok(Evaluated::text(said))
 }
 
-fn shown(held: Result<Holding, StoreError>, name: &str) -> Result<String, Diagnostic> {
-    held.map(|holding| format::format_holding(holding, name)).map_err(|e| store_error(&e))
+fn chosen_ids(
+    bbs: &Bbs,
+    which: &[Selection],
+    requester: Requester,
+) -> Result<Vec<(String, Option<message::Id>)>, Diagnostic> {
+    let identified = |name: message::Name| {
+        let header = bbs.mail.messages.get_named(&name, requester).map_err(|e| store_error(&e))?;
+        Ok((name.shown_to(bbs.user()), header.map(|header| header.id)))
+    };
+    chosen_all(bbs, which, requester)?.into_iter().map(identified).collect()
 }
 
-fn absent(name: &str) -> String {
-    format!("Message {name} not found\n")
+fn shown(held: Result<Holding, StoreError>, name: &str) -> Result<String, Diagnostic> {
+    held.map(|holding| format::format_holding(holding, name)).map_err(|e| store_error(&e))
 }
 
 #[async_trait]
@@ -150,33 +153,40 @@ impl Commands for BbsSysopCommands {
     async fn run(
         self,
         context: &mut Self::Context,
-        _state: &mut State,
+        state: &mut State,
     ) -> Result<Evaluated, Diagnostic> {
         let bbs = || context.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let requester = bbs().requester(state.proven);
         match self {
-            Self::Hold(which) => each_chosen(&mut bbs(), &which, absent, |bbs, entry, name| {
-                shown(bbs.hold(entry.header.id), name)
-            }),
-            Self::Unhold(which) => each_chosen(&mut bbs(), &which, absent, |bbs, entry, name| {
-                shown(bbs.unhold(entry.header.id), name)
-            }),
+            Self::Hold(which) => {
+                let bbs = bbs();
+                each_chosen(&bbs, &which, requester, |name, as_shown| {
+                    shown(bbs.mail.messages.hold_message(name.clone(), requester), as_shown)
+                })
+            }
+            Self::Unhold(which) => {
+                let bbs = bbs();
+                each_chosen(&bbs, &which, requester, |name, as_shown| {
+                    shown(bbs.mail.messages.unhold_message(name.clone(), requester), as_shown)
+                })
+            }
             Self::ForwardNow(partner) => {
-                let forward = bbs().forward();
+                let forward = bbs().mail.forward.clone();
                 forward_now(forward, &partner).await
             }
             Self::Reroute => {
-                let forward = bbs().forward();
+                let forward = bbs().mail.forward.clone();
                 Ok(Evaluated::text(match forward.reroute().await {
                     Ok(_) => "Ok\n".to_owned(),
                     Err(e) => format!("*** REROUTEMSGS: {e}\n"),
                 }))
             }
             Self::QueueFor(partner, which) => {
-                let (forward, viewer, chosen) = {
+                let (forward, chosen) = {
                     let bbs = bbs();
-                    (bbs.forward(), *bbs.operator(), chosen_all(&bbs, &which)?)
+                    (bbs.mail.forward.clone(), chosen_ids(&bbs, &which, requester)?)
                 };
-                queue_for(forward, &partner, chosen, &viewer).await
+                queue_for(forward, &partner, chosen).await
             }
         }
     }

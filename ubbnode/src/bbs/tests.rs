@@ -274,13 +274,18 @@ async fn the_send_abbreviations_choose_the_kind_and_the_route_follows_at() {
 }
 
 fn placed_by_the_white_pages(t: &TestBbs, call: &str, homebbs: &str) {
-    t.users.wp.update(
-        &who(call),
-        urf::types::wp::Type::User,
-        &urf::types::wp::UpdateInfo { homebbs: message::At::new(homebbs), ..Default::default() },
-        jiff::Timestamp::UNIX_EPOCH,
-    )
-    .unwrap();
+    t.users
+        .wp
+        .update(
+            &who(call),
+            urf::types::wp::Type::User,
+            &urf::types::wp::UpdateInfo {
+                homebbs: message::At::new(homebbs),
+                ..Default::default()
+            },
+            jiff::Timestamp::UNIX_EPOCH,
+        )
+        .unwrap();
 }
 
 #[tokio::test]
@@ -925,7 +930,10 @@ async fn a_sysop_holds_and_releases_messages_as_linbpq_answers() {
     let mut ui = make_text_ui();
     compose(&mut ui, "SENT/1", "VK2DOT", "One", "body").await;
     compose(&mut ui, "SENT/2", "VK2DOT", "Two", "body").await;
-    assert_eq!(say_as_sysop(&mut ui, "N7LEM", "HOLD VK2DOT/1").await, said("Message VK2DOT/1 held\n"));
+    assert_eq!(
+        say_as_sysop(&mut ui, "N7LEM", "HOLD VK2DOT/1").await,
+        said("Message VK2DOT/1 held\n")
+    );
     assert_eq!(
         say_as_sysop(&mut ui, "N7LEM", "HOLD VK2DOT/1,9").await,
         said("Message VK2DOT/1 was already held\nMessage VK2DOT/9 not found\n")
@@ -956,7 +964,10 @@ async fn a_user_who_is_not_the_sysop_has_no_hold_or_unhold() {
 async fn a_sysop_starts_forwarding_to_a_partner_now_as_linbpq_answers() {
     let mut ui = make_text_ui();
     assert_eq!(say_as_sysop(&mut ui, "N7LEM", "FWD W1AW NOW").await, said("Forwarding Started\n"));
-    assert_eq!(say_as_sysop(&mut ui, "N7LEM", "fwd k1abc now").await, said("BBS K1ABC not found\n"));
+    assert_eq!(
+        say_as_sysop(&mut ui, "N7LEM", "fwd k1abc now").await,
+        said("BBS K1ABC not found\n")
+    );
 }
 
 #[tokio::test]
@@ -967,7 +978,10 @@ async fn a_sysop_queues_messages_for_a_partner_by_hand() {
         say_as_sysop(&mut ui, "N7LEM", "FWD W1AW SEND VK2DOT/1 VK2DOT/9").await,
         said("Message VK2DOT/1 queued for W1AW\nMessage VK2DOT/9 not found\n")
     );
-    assert_eq!(say_as_sysop(&mut ui, "N7LEM", "FWD K1ABC SEND 1").await, said("BBS K1ABC not found\n"));
+    assert_eq!(
+        say_as_sysop(&mut ui, "N7LEM", "FWD K1ABC SEND 1").await,
+        said("BBS K1ABC not found\n")
+    );
     assert_eq!(
         say_as_sysop(&mut ui, "N7LEM", "FWD W1AW SEND").await,
         said("*** Usage: FWD partner action [which...]\n")

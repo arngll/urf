@@ -82,8 +82,8 @@ impl HttpState {
         Duration::try_from(now.duration_since(self.station.started_at)).unwrap_or_default()
     }
 
-    pub(crate) fn bbs(&self) -> Option<(messagesd_client::forward::Handle, urf::mail::BbsConfig)> {
-        self.forward.clone().zip(self.bbs.clone())
+    pub(crate) fn bbs_forward(&self) -> Option<messagesd_client::forward::Handle> {
+        self.bbs.as_ref().and(self.forward.clone())
     }
 }
 

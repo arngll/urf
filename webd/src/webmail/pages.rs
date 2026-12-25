@@ -5,7 +5,7 @@
 //! All functions are pure: they take data and return `Html`.
 //! Uses maud compile-time templates with automatic escaping.
 
-use messagesd_client::bbs::MessageContent;
+use messagesd_client::message::MessageContent;
 use urf::types::message;
 
 use maud::{Html, html};

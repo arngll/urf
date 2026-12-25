@@ -21,17 +21,10 @@ use rand::rngs::StdRng;
 use tower_http::services::ServeDir;
 use tower_http::set_header::SetResponseHeaderLayer;
 
-use messagesd_client::bbs::Attached;
-
-use messagesd_client::bbs::Bbs;
-
-use messagesd_client::bbs::KillResult;
-
-use messagesd_client::bbs::Outgoing;
-
-use messagesd_client::bbs::Read;
-
-use messagesd_client::bbs::SendResult;
+use messagesd_client::delivery::Accepted;
+use messagesd_client::forward::Rejection;
+use messagesd_client::message::{Attached, KillResult, Read, Requester, Scope};
+use urf::mail::prefixed;
 use urf::store::StoreError;
 use urf::types::message;
 use urf::types::station;
@@ -80,25 +73,8 @@ struct WebMailState {
     messages: messagesd_client::message::Handle,
     profiles: userd_client::profile::Handle,
     auth: userd_client::auth::AuthService,
-    bbs: Option<(messagesd_client::forward::Handle, urf::mail::BbsConfig)>,
+    forward: Option<messagesd_client::forward::Handle>,
     sessions: Arc<Mutex<SessionStore>>,
-}
-
-impl WebMailState {
-    fn bbs(&self, operator: &station::Callsign, sysop: bool) -> Option<Bbs> {
-        let (forward, config) = self.bbs.as_ref()?;
-        Some(Bbs::new(
-            *operator,
-            sysop,
-            messagesd_client::bbs::Mail {
-                messages: self.messages.clone(),
-                profiles: self.profiles.clone(),
-                forward: forward.clone(),
-                config: config.clone(),
-                clock: self.clock.clone(),
-            },
-        ))
-    }
 }
 
 fn no_bbs(call: &station::Id) -> Html {
@@ -113,7 +89,7 @@ const PAGE_SIZE: usize = 35;
 /// Returns a `Router` with all WebMail routes. The caller should mount this
 /// at the appropriate path prefix.
 pub(crate) fn router(http_state: crate::HttpState) -> Router {
-    let bbs = http_state.bbs();
+    let forward = http_state.bbs_forward();
     routes(WebMailState {
         clock: http_state.clock,
         node_id: http_state.station.my_id,
@@ -121,7 +97,7 @@ pub(crate) fn router(http_state: crate::HttpState) -> Router {
         messages: http_state.messagesd.messages,
         profiles: http_state.users.profiles,
         auth: http_state.users.auth,
-        bbs,
+        forward,
         sessions: Arc::new(Mutex::new(SessionStore::new(rand::make_rng::<StdRng>()))),
     })
 }
@@ -166,7 +142,7 @@ fn check_session(
 /// any other request gets a redirect to it.
 struct Caller {
     operator: station::Callsign,
-    sysop: bool,
+    requester: Requester,
 }
 
 impl FromRequestParts<WebMailState> for Caller {
@@ -178,7 +154,9 @@ impl FromRequestParts<WebMailState> for Caller {
     ) -> Result<Self, Self::Rejection> {
         let jar = CookieJar::from_headers(&parts.headers);
         match check_session(&state.sessions, &jar) {
-            Some((operator, sysop)) => Ok(Self { operator, sysop }),
+            Some((operator, sysop)) => {
+                Ok(Self { operator, requester: Requester::logged_in(operator, sysop) })
+            }
             None if parts.method == axum::http::Method::GET => {
                 Err(pages::page_login(&state.node_id, Some("Session expired")).into_response())
             }
@@ -190,7 +168,10 @@ impl FromRequestParts<WebMailState> for Caller {
 /// The caller's mailbox: the BBS opened as that user.
 struct Mailbox {
     caller: station::Callsign,
-    bbs: Bbs,
+    requester: Requester,
+    messages: messagesd_client::message::Handle,
+    forward: messagesd_client::forward::Handle,
+    clock: urf::types::time::Clock,
 }
 
 impl FromRequestParts<WebMailState> for Mailbox {
@@ -200,26 +181,44 @@ impl FromRequestParts<WebMailState> for Mailbox {
         parts: &mut axum::http::request::Parts,
         state: &WebMailState,
     ) -> Result<Self, Self::Rejection> {
-        let Caller { operator, sysop } = Caller::from_request_parts(parts, state).await?;
-        match state.bbs(&operator, sysop) {
-            Some(bbs) => Ok(Self { caller: operator, bbs }),
-            None => Err(no_bbs(&state.node_id).into_response()),
-        }
+        let Caller { operator, requester } = Caller::from_request_parts(parts, state).await?;
+        let Some(forward) = state.forward.clone() else {
+            return Err(no_bbs(&state.node_id).into_response());
+        };
+        Ok(Self {
+            caller: operator,
+            requester,
+            messages: state.messages.clone(),
+            forward,
+            clock: state.clock.clone(),
+        })
     }
 }
 
 impl Mailbox {
-    fn named(
-        &self,
-        area: &str,
-        number: message::Number,
-    ) -> Result<Option<message::Id>, StoreError> {
-        let name = message::Name { area: message::Area::from(area), number };
-        Ok(self.bbs.under(&name.into())?.pop().map(|entry| entry.header.id))
+    fn select(&self, which: &message::Selection) -> Result<Vec<message::Entry>, StoreError> {
+        let scope = Scope { requester: self.requester, killed: which.killed() };
+        self.messages.select(which, &scope)
     }
 
     fn read(&self, area: &str, number: message::Number) -> Result<Read, StoreError> {
-        self.bbs.read(&message::Name { area: message::Area::from(area), number })
+        let name = message::Name { area: message::Area::from(area), number };
+        let read = self.messages.read(&name, self.requester)?;
+        if matches!(read, Read::Message(_))
+            && let Err(e) = self.messages.mark_shown(&name, self.clock.now(), self.requester)
+        {
+            log::warn!("webmail: marking message {name} read by {}: {e}", self.caller);
+        }
+        Ok(read)
+    }
+
+    async fn stored(&self, id: message::Id) {
+        if let Err(e) = self.messages.mark_sent(id, &self.caller) {
+            log::warn!("webmail: marking message {id} seen by {}, who sent it: {e}", self.caller);
+        }
+        if let Err(e) = self.forward.route_pending().await {
+            log::warn!("webmail: message stored but the forward task did not answer: {e}");
+        }
     }
 }
 
@@ -330,16 +329,17 @@ async fn handle_sent(
 
 fn listed(
     state: &WebMailState,
-    Mailbox { caller, bbs }: &Mailbox,
+    mailbox: &Mailbox,
     headers: &HeaderMap,
     ListParams { page, filter, r#type: kind }: ListParams,
     place: pages::Place,
 ) -> Result<Html, Error> {
+    let caller = &mailbox.caller;
     let which = match place {
         pages::Place::Messages => message::Selection::All,
         pages::Place::Sent => message::Selection::Area(message::Area::Sent(caller.as_str().into())),
     };
-    let all = bbs.select(&which)?;
+    let all = mailbox.select(&which)?;
 
     let visible: Vec<&message::Entry> = all
         .iter()
@@ -404,7 +404,7 @@ async fn handle_read(
         sent @ message::Area::Sent(_) => message::Selection::Area(sent.clone()),
     };
     let visible: Vec<message::Name> =
-        mailbox.bbs.select(&beside)?.into_iter().rev().map(|entry| entry.name).collect();
+        mailbox.select(&beside)?.into_iter().rev().map(|entry| entry.name).collect();
     let pos = visible.iter().position(|name| *name == content.name);
     let prev = pos.and_then(|p| visible.get(p.checked_sub(1)?));
     let next = pos.and_then(|p| visible.get(p + 1));
@@ -418,7 +418,7 @@ async fn handle_attachment(
     Path((area, number, idx)): Path<(String, message::Number, usize)>,
 ) -> Result<impl IntoResponse, Error> {
     let name = message::Name { area: message::Area::from(area.as_str()), number };
-    let (descriptor, data) = match mailbox.bbs.attachment(&name, idx)? {
+    let (descriptor, data) = match mailbox.messages.attachment(&name, idx, mailbox.requester)? {
         Attached::Data { descriptor, bytes } => (descriptor, bytes),
         Attached::NotFound => return Err(Error::NotFound("attachment")),
         Attached::NotYours => return Err(Error::NotYours),
@@ -576,13 +576,10 @@ async fn text_of(
     field.text().await.map_err(|source| ComposeError::Field { name, source })
 }
 
-fn addressed(to: &str, bbs: &Bbs) -> Result<message::Destination, String> {
+fn addressed(to: &str) -> Result<message::Destination, String> {
     let dst = message::Destination::parse(to).map_err(|e| e.to_string())?;
     if matches!(&dst, message::Destination::Station { to, .. } if to.is_empty()) {
         return Err("Recipient (To) is required".to_owned());
-    }
-    if !bbs.reaches(&dst) {
-        return Err("Internet mail is not configured on this BBS".to_owned());
     }
     Ok(dst)
 }
@@ -613,7 +610,7 @@ fn guessed_kind(dst: &message::Destination) -> message::Type {
 
 async fn handle_compose_submit(
     State(state): State<WebMailState>,
-    Mailbox { bbs, .. }: Mailbox,
+    mailbox: Mailbox,
     multipart: Multipart,
 ) -> Result<impl IntoResponse, Error> {
     let fields = match parse_compose_multipart(multipart).await {
@@ -624,36 +621,32 @@ async fn handle_compose_submit(
         }
     };
 
-    let named = addressed(&fields.to, &bbs).and_then(|dst| Ok((dst, given_bid(&fields.bid)?)));
+    let named = addressed(&fields.to).and_then(|dst| Ok((dst, given_bid(&fields.bid)?)));
     let (dst, bid) = match named {
         Ok(named) => named,
         Err(why) => return Ok(pages::page_error(&state.node_id, &why).into_response()),
     };
-    let subject = fields.subject;
-    let body = fields.body;
 
-    // Use the type from the form, or guess it from the recipient.
-    let msg_type = fields.msg_type.unwrap_or_else(|| guessed_kind(&dst));
-
-    let call = &state.node_id;
-    let outgoing =
-        Outgoing { kind: msg_type, dst, bid, subject, body, attachments: fields.attachments };
-    match bbs.store(outgoing) {
-        Ok(SendResult::Saved(_) | SendResult::Held(_)) => {
-            if let Err(e) = bbs.forward().route_pending().await {
-                log::warn!("webmail: message stored but the forward task did not answer: {e}");
-            }
-            Ok(Redirect::to("/webmail/list").into_response())
+    let delivery = urf::mail::Delivery {
+        // Use the type from the form, or guess it from the recipient.
+        msg_type: fields.msg_type.unwrap_or_else(|| guessed_kind(&dst)),
+        from: mailbox.caller.as_str().into(),
+        dst,
+        bid,
+        subject: fields.subject,
+        body: fields.body.into(),
+        attachments: fields.attachments,
+    };
+    let why = match mailbox.messages.submit(delivery) {
+        Ok(Accepted::Stored(id) | Accepted::Held(id)) => {
+            mailbox.stored(id).await;
+            return Ok(Redirect::to("/webmail/list").into_response());
         }
-        Ok(SendResult::Rejected) => {
-            Ok(pages::page_error(call, "The message was rejected by a filter").into_response())
-        }
-        Ok(SendResult::NoGateway) => {
-            Ok(pages::page_error(call, "Internet mail is not configured on this BBS")
-                .into_response())
-        }
-        Err(e) => Ok(pages::page_error(call, &e.to_string()).into_response()),
-    }
+        Err(Rejection::Filtered) => "The message was rejected by a filter".to_owned(),
+        Err(Rejection::NoGateway) => "Internet mail is not configured on this BBS".to_owned(),
+        Err(rejection) => rejection.to_string(),
+    };
+    Ok(pages::page_error(&state.node_id, &why).into_response())
 }
 
 async fn handle_reply(
@@ -679,7 +672,7 @@ async fn handle_reply(
         header.from.to_string()
     };
 
-    let subject = messagesd_client::bbs::prefixed(&header.subject, "Re:");
+    let subject = prefixed(&header.subject, "Re:");
 
     Ok(pages::page_compose(
         call,
@@ -712,7 +705,7 @@ async fn handle_forward(
         header.from, content.body,
     );
 
-    let subject = messagesd_client::bbs::prefixed(&header.subject, "FW:");
+    let subject = prefixed(&header.subject, "FW:");
 
     Ok(pages::page_compose(call, "", &subject, &fwd_body, None, header.msg_type, ""))
 }
@@ -751,10 +744,8 @@ async fn handle_delete(
 ) -> Result<impl IntoResponse, Error> {
     let htmx = is_htmx(&headers);
     let call = &state.node_id;
-    let Some(id) = mailbox.named(&area, number)? else {
-        return Ok(pages::page_error(call, "Message not found").into_response());
-    };
-    match mailbox.bbs.kill(id) {
+    let name = message::Name { area: message::Area::from(area.as_str()), number };
+    match mailbox.messages.kill_message(name, mailbox.requester) {
         Ok(KillResult::Killed) => {
             if htmx {
                 Ok("".into_response())

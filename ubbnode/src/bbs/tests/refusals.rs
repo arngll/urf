@@ -123,10 +123,7 @@ async fn a_user_who_reached_the_sysops_unhold_would_be_refused() {
 async fn one_who_proves_to_be_the_sysop_in_the_bbs_is_the_sysop_from_the_next_command() {
     let t = with_a_message_for_k1abc(message::Type::Personal);
     let mut ui = t.ui("N7LEM");
-    assert_eq!(
-        say(&mut ui, "K K1ABC/1").await,
-        said("Not authorized to kill this message.\n")
-    );
+    assert_eq!(say(&mut ui, "K K1ABC/1").await, said("Not authorized to kill this message.\n"));
     assert_eq!(
         say_as_sysop(&mut ui, "N7LEM", "K K1ABC/1").await,
         said("Message K1ABC/1 killed.\n")

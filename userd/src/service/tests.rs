@@ -537,11 +537,7 @@ fn the_directory_answers_by_callsign_by_home_bbs_and_by_area() {
         [] as [String; 0],
         "an area is not a home BBS: /AT asks for one BBS"
     );
-    assert_eq!(
-        calls(Query::Area("USA.NOAM".into())),
-        ["K1ABC", "N7LEM"],
-        "/HOME asks for an area"
-    );
+    assert_eq!(calls(Query::Area("USA.NOAM".into())), ["K1ABC", "N7LEM"], "/HOME asks for an area");
     assert_eq!(
         calls(Query::Area("OC".into())),
         ["VK2DOT"],

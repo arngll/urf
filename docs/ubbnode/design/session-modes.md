@@ -144,8 +144,8 @@ state intact.
 ```rust
 // BBS → Node → BBS:
 // BbsMode sits in the cache while NodeMode runs.
-// On re-entry, BbsMode resumes with its TextUi and Bbs
-// controller intact.
+// On re-entry, BbsMode resumes with its TextUi intact, and
+// with it the Bbs that has the user and any message being composed.
 
 // BBS → DIDADIT → BBS:
 // The transfer ends with Leave::Back.  Session looks up the
@@ -160,7 +160,7 @@ nothing has to be synchronized by hand on entry and exit.
 | Mode | Entry | Dependencies | Cached? |
 |------|-------|-------------|---------|
 | Node | Default for interactive sessions | `node::text_ui::TextUi` (station queries and actions) | Yes |
-| BBS | `BBS` command from Node, or direct entry | `TextUi` (owns `Bbs` controller) | Yes |
+| BBS | `BBS` command from Node, or direct entry | `TextUi` (owns `Bbs`) | Yes |
 | Chat | `CHAT` from Node or BBS, or direct entry | `chatd` | Yes |
 | CONVERS | `CONVERS` from Node, or direct entry | `chatd` | Yes |
 | FbbRelay | SID received in BBS | forward handle | No |
@@ -226,8 +226,8 @@ wraps its controller:
 - **Node mode** has `node::text_ui::TextUi`, which reads commands
   through a `CommandStack`
   ([command-definitions.md](command-definitions.md)).
-- **BBS mode** has `bbs::TextUi`, which wraps the `Bbs`
-  controller and does its own parsing internally.
+- **BBS mode** has `bbs::TextUi`, which wraps the
+  session's `Bbs` and does its own parsing internally.
 - **Chat mode** subscribes to what the conference publishes and
   publishes what the user says.  It reads lines from the `Tty` and has a
   small set of commands of its own (`/B`, `/S`, etc.).
@@ -285,10 +285,10 @@ Mode::Gateway(name) => return gateway(config, name, caller),
 
 ### Relationship to existing BBS MVC
 
-The BBS is the *reference* for this pattern.  `Bbs` (the controller)
-does no IO, receives only the dependencies it uses (the clients of the
-message and profile stores, the forward handle, the BBS configuration and a clock),
-and returns structured data.  `TextUi` wraps `Bbs`, owns parsing, and
+The BBS is the *reference* for this pattern.  `Bbs` has the user, the
+message being composed, and the dependencies that the commands use (the
+clients of the message and profile stores, the forward handle, the BBS
+configuration and a clock).  It returns structured data.  `TextUi` wraps `Bbs`, owns parsing, and
 produces `Response` values.  `LineMode<TextUi>` implements `Mode` and
 handles IO via the session's `Tty`.
 
