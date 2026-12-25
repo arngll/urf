@@ -93,10 +93,10 @@ impl<U: LineUi> LineMode<U> {
                     }
                 }
                 Response::Message(name, text) => {
-                    if tty.send(&text).await.is_err() {
+                    let Ok(delivered) = state.deliver(tty, &text).await else {
                         return Err(None);
-                    }
-                    match state.output(tty).delivered(state).await {
+                    };
+                    match delivered {
                         Delivered::Yes => self.ui.shown(&name, state).await,
                         Delivered::Unknown => log::debug!("line mode: {name} may not have arrived"),
                         Delivered::Idle => {

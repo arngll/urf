@@ -142,6 +142,7 @@ pub struct Outgoing {
     pub accepted: u64,
     pub unsent: u32,
     pub unacknowledged: u32,
+    pub resets: u64,
 }
 
 impl Outgoing {

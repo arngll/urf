@@ -203,7 +203,8 @@ delivered to the program.
   `Sender` holds ahead of it, so backpressure comes from packetd's RNR or
   choke and not from a buffer of ours.  A call handed to a program also comes with an
   `Outbound`, which tells the program how much of what it sent packetd
-  has accepted and how much the far end has still to acknowledge.
+  has accepted, how much the far end has still to acknowledge, and how
+  many times the circuit has been reset.
 - **The terminals.**  `telnet`, `ssh` and `webd` each have a circuit
   between the caller's connection and the program they start for the
   session, or between the connection and TTY-Link's socket.  The circuit

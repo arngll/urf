@@ -2143,6 +2143,9 @@ impl Rose {
         for packet in &effects.transmit {
             session.sent(matches!(packet.body, PacketBody::Rej { .. }));
         }
+        if effects.indications.iter().any(|told| matches!(told, Indication::Reset { .. })) {
+            session.was_reset();
+        }
         session.report_call(reported_call(call.state(), key, &self.timers));
         session.report(call.sent_again(), sending(call));
     }

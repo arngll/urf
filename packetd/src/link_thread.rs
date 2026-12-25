@@ -533,6 +533,7 @@ impl LinkThread {
         let up = self.is_up();
         self.session = Some(session);
         self.figures.taken = 0;
+        self.figures.resets = 0;
         if up {
             self.timing.last_data = Some(self.timing.now);
             self.tell_connected();
@@ -1354,11 +1355,16 @@ impl LinkThread {
     }
 
     fn report_figures(&mut self) {
+        let unacknowledged = if self.is_up() {
+            self.link.outstanding().into()
+        } else {
+            self.figures.sending.unacknowledged
+        };
         self.figures.sending = session::Sending {
             round_trip: self.ctx.round_trip(),
             window: self.link.at_once().or(self.figures.sending.window),
             unsent: 0,
-            unacknowledged: self.link.outstanding().into(),
+            unacknowledged,
             sequence: self.link.sequence(),
         };
         self.figures.link = self.effective_while_up().or(self.figures.link);
@@ -1390,6 +1396,7 @@ impl LinkThread {
             sending: session::Sending { unsent, ..self.figures.sending },
             paclen: self.paclen_in_force(by),
             link: self.figures.link.map(|link| by.carried_by(link)),
+            resets: if by == Writer::Text { self.figures.resets } else { 0 },
             ..self.figures
         }
     }
@@ -2020,6 +2027,9 @@ impl LinkThread {
     /// The link is up, with the parameters XID settled on: what sits
     /// above the window starts afresh with them.
     fn link_came_up(&mut self) {
+        if self.session_connected {
+            self.figures.resets += 1;
+        }
         self.report_figures();
         self.cut_short();
         self.queued.for_a_new_link();
@@ -2083,6 +2093,7 @@ impl LinkThread {
                 self.timing.last_data = Some(self.timing.now);
                 self.paclen = None;
                 self.figures.taken = 0;
+                self.figures.resets = 0;
                 self.session_connected = false;
                 true
             }

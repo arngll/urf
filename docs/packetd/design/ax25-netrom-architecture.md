@@ -6205,6 +6205,20 @@ has no frames, window or round trip; what is unsent on it is what the
 other end has yet to read, and it is heard whenever the other end
 writes.
 
+A reset empties the window, so once an AX.25 link or a ROSE call has
+started over nothing is unacknowledged, although the far end may never
+have had what was.  The figures therefore count the resets that the
+circuit has been through, and a reset is counted in the same report that
+first shows the window empty.  A client that finds nothing unsent and
+nothing unacknowledged knows that the far end has all it wrote only if
+the count is the same as before it wrote.  The `Reset` event cannot tell
+it so in time, because the event waits its turn behind data that the
+client has not read, and the figures do not.  While this station waits
+for the answer to its own SABM after a FRMR, the link keeps reporting
+what was unacknowledged when it went down.  A circuit under a listed PID
+counts no resets and is told of none, because the new link sends again
+what the old one had not delivered for it.
+
 The window and the paclen in force travel with the figures, because an
 option can change either on a live circuit and only the thread that
 serves the circuit knows what it made of the option.  `CircuitStat`

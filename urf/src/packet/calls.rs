@@ -403,6 +403,7 @@ pub struct Figures {
     pub unacknowledged: u32,
     pub since_heard: Duration,
     pub sequence: SequenceNumbers,
+    pub resets: u64,
 }
 
 fn sequence_numbers(figures: &v1::Figures) -> Result<SequenceNumbers, Malformed> {
@@ -436,6 +437,7 @@ impl TryFrom<v1::Figures> for Figures {
             unacknowledged: figures.unacknowledged,
             since_heard: length("since_heard", figures.since_heard)?,
             sequence,
+            resets: figures.resets,
         })
     }
 }
@@ -459,6 +461,7 @@ impl From<Figures> for v1::Figures {
             send_sequence: figures.sequence.send.into(),
             receive_sequence: figures.sequence.receive.into(),
             acknowledged_sequence: figures.sequence.acknowledged.into(),
+            resets: figures.resets,
         }
     }
 }

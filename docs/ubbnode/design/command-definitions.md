@@ -477,7 +477,10 @@ then asks `messagesd` to mark that message read and seen
 ([messages](../../messagesd/design/messages.md)).  Over a circuit that
 `ubbnode` has, the text has reached the user when the user's station has
 acknowledged all of it, which is as near as the protocol comes to saying
-that it is on their screen.  In a session relayed by `telnet`, `ssh` or
+that it is on their screen.  A reset of the circuit discards text that the
+user's station has not acknowledged, and nothing says which, so a message
+during which packetd counts a reset has not been shown, whatever is
+outstanding afterwards.  In a session relayed by `telnet`, `ssh` or
 `webd` it is when that program has handed the text to the caller's
 connection.  If the circuit ends or the session goes idle before that, the
 message stays new, so a caller who loses the link in the third of forty

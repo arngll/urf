@@ -18,6 +18,17 @@ enum Step {
     Unknown,
 }
 
+impl State {
+    pub(crate) async fn deliver(&mut self, tty: &mut Tty, text: &str) -> Result<Delivered, Error> {
+        let resets = match &self.outbound {
+            Some(outbound) => outbound.outgoing().await.ok().map(|before| before.resets),
+            None => None,
+        };
+        tty.send(text).await?;
+        Ok(self.output(tty).unless_reset_since(resets).delivered(self).await)
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Delivered {
     Yes,
@@ -29,6 +40,7 @@ pub(crate) struct Output {
     flushing: Option<BoxFuture<'static, Result<(), Error>>>,
     outbound: Option<Arc<dyn Outbound>>,
     last: Option<Outgoing>,
+    resets: Option<u64>,
     settled: bool,
 }
 
@@ -41,7 +53,11 @@ impl Output {
             }
             writer.flush().await
         });
-        Self { flushing: Some(flushing), outbound, last: None, settled: false }
+        Self { flushing: Some(flushing), outbound, last: None, resets: None, settled: false }
+    }
+
+    fn unless_reset_since(self, resets: Option<u64>) -> Self {
+        Self { resets, ..self }
     }
 
     pub(crate) async fn moved(&mut self) {
@@ -58,7 +74,7 @@ impl Output {
         }
     }
 
-    pub(crate) async fn delivered(mut self, state: &mut State) -> Delivered {
+    async fn delivered(mut self, state: &mut State) -> Delivered {
         loop {
             let idle_deadline = state.idle_deadline();
             tokio::select! {
@@ -92,6 +108,9 @@ impl Output {
             }
             let Some(outbound) = &self.outbound else { return Step::Taken };
             let Ok(now) = outbound.outgoing().await else { return Step::Unknown };
+            if self.resets.is_some_and(|resets| resets != now.resets) {
+                return Step::Unknown;
+            }
             if self.flushing.is_none() && now.is_acknowledged() {
                 return Step::Taken;
             }

@@ -401,7 +401,7 @@ impl<P: Rings> Task<P> {
 
     fn figures(&self) -> Figures {
         let (sent, received) = (self.accepted, self.delivered);
-        let session::Figures { taken, frames, sending, .. } = self.reader.figures();
+        let session::Figures { taken, frames, sending, resets, .. } = self.reader.figures();
         let waiting = sent.packets.saturating_sub(taken);
         let unsent = waiting.saturating_add(sending.unsent as u64);
         Figures {
@@ -419,6 +419,7 @@ impl<P: Rings> Task<P> {
             unacknowledged: u32::try_from(sending.unacknowledged).unwrap_or(u32::MAX),
             since_heard: frames.heard.unwrap_or(self.connected).elapsed(),
             sequence: sending.sequence,
+            resets,
         }
     }
 

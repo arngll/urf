@@ -335,6 +335,7 @@ pub(crate) struct Figures {
     pub(crate) link: Option<Effective>,
     pub(crate) call: Option<RoseCall>,
     pub(crate) through: Option<LinkKey>,
+    pub(crate) resets: u64,
 }
 
 /// The link thread's end of a session.

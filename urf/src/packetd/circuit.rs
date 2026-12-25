@@ -53,8 +53,9 @@ impl<P: Carries> Outbound for Observed<P> {
             log::debug!("asking how much of a circuit's output has gone: {why}");
             Error::Disconnected
         })?;
-        let packet::calls::Figures { bytes_sent, unsent, unacknowledged, .. } = status.figures;
-        Ok(Outgoing { sent, accepted: bytes_sent, unsent, unacknowledged })
+        let packet::calls::Figures { bytes_sent, unsent, unacknowledged, resets, .. } =
+            status.figures;
+        Ok(Outgoing { sent, accepted: bytes_sent, unsent, unacknowledged, resets })
     }
 }
 

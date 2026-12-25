@@ -75,6 +75,10 @@ impl Served {
         self.figures.frames.send(reject);
     }
 
+    pub(crate) fn was_reset(&mut self) {
+        self.figures.resets += 1;
+    }
+
     pub(crate) fn report(&mut self, sent_again: u64, sending: Sending) {
         self.figures.frames.again = sent_again;
         self.figures.sending = sending;
