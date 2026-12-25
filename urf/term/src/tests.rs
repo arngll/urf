@@ -1476,3 +1476,91 @@ async fn a_change_answers_what_was_read_before_it_and_a_held_line_goes_raw() {
     );
     assert_eq!(all_writes(&writes), b"hi\r\n");
 }
+
+fn session(echo: Option<EchoPolicy>) -> (Tty, mpsc::Sender<Bytes>, MockWrites) {
+    let (net, writes, _mode) = MockNetwork::new();
+    let config =
+        Config { echo, line_ending: LineEnding::CrLf, mode: Mode::Cooked, charset: Charset::Ascii };
+    let (reader, writer, feed_tx) = spawn(config, net);
+    (Tty::new(reader, writer), feed_tx, writes)
+}
+
+async fn give_up_a_raw_read(tty: &mut Tty) {
+    let mut buf = [0; 64];
+    tokio::select! {
+        biased;
+        read = tty.read_raw_bytes(&mut buf) => panic!("{read:?}"),
+        () = tokio::task::yield_now() => {}
+    }
+}
+
+async fn give_up_a_line(tty: &mut Tty) {
+    tokio::select! {
+        biased;
+        line = tty.read_line() => panic!("{line:?}"),
+        () = tokio::task::yield_now() => {}
+    }
+}
+
+async fn feed(feed_tx: &mpsc::Sender<Bytes>, typed: &'static [u8]) {
+    feed_tx.send(Bytes::from_static(typed)).await.unwrap();
+    tokio::task::yield_now().await;
+    tokio::task::yield_now().await;
+}
+
+#[tokio::test]
+async fn what_a_raw_read_that_was_given_up_took_follows_what_is_put_back() {
+    let (mut tty, feed_tx, writes) = session(Some(EchoPolicy::Character));
+    let mut buf = [0; 64];
+    feed(&feed_tx, b"a").await;
+    assert_eq!(within(tty.read_raw_bytes(&mut buf)).await, Ok(1));
+    give_up_a_raw_read(&mut tty).await;
+    feed(&feed_tx, b"b\r").await;
+
+    tty.unread(b"a");
+    assert_eq!(within(tty.read_line()).await, Ok(Bytes::from_static(b"ab")));
+    assert_eq!(all_writes(&writes), b"ab\r\n");
+}
+
+#[tokio::test]
+async fn what_arrives_once_the_session_is_cooked_again_follows_what_is_put_back() {
+    let (mut tty, feed_tx, writes) = session(Some(EchoPolicy::Character));
+    let mut buf = [0; 64];
+    feed(&feed_tx, b"a").await;
+    assert_eq!(within(tty.read_raw_bytes(&mut buf)).await, Ok(1));
+    give_up_a_raw_read(&mut tty).await;
+
+    tty.set_mode(Mode::Cooked);
+    tty.unread(b"a");
+    tty.send("Connected\n").await.unwrap();
+    feed(&feed_tx, b"b\r").await;
+    assert_eq!(within(tty.read_line()).await, Ok(Bytes::from_static(b"ab")));
+    assert_eq!(all_writes(&writes), b"Connected\r\nab\r\n");
+}
+
+#[tokio::test]
+async fn a_line_put_back_comes_before_the_part_of_the_next_line_that_was_edited() {
+    let (mut tty, feed_tx, _writes) = session(None);
+    feed(&feed_tx, b"first\r").await;
+    assert_eq!(within(tty.read_line()).await, Ok(Bytes::from_static(b"first")));
+    feed(&feed_tx, b"se").await;
+    give_up_a_line(&mut tty).await;
+
+    tty.unread(b"first\r");
+    feed_tx.send(Bytes::from_static(b"cond\r")).await.unwrap();
+    assert_eq!(within(tty.read_line()).await, Ok(Bytes::from_static(b"first")));
+    assert_eq!(within(tty.read_line()).await, Ok(Bytes::from_static(b"second")));
+}
+
+#[tokio::test]
+async fn a_line_put_back_comes_before_the_line_of_a_read_that_was_given_up() {
+    let (mut tty, feed_tx, _writes) = session(None);
+    feed(&feed_tx, b"first\r").await;
+    assert_eq!(within(tty.read_line()).await, Ok(Bytes::from_static(b"first")));
+    give_up_a_line(&mut tty).await;
+    feed(&feed_tx, b"second\r").await;
+
+    tty.unread(b"first\r");
+    assert_eq!(within(tty.read_line()).await, Ok(Bytes::from_static(b"first")));
+    assert_eq!(within(tty.read_line()).await, Ok(Bytes::from_static(b"second")));
+}

@@ -461,6 +461,29 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn what_was_on_its_way_when_the_mode_changed_follows_what_is_put_back() {
+        let (mut caller, parent, mut tty) = session(Mode::Raw);
+        parent.echoes(EchoPolicy::Character);
+        caller.write_all(b"a").await.unwrap();
+        let typed = raw(&mut tty).await;
+        assert_eq!(typed, b"a");
+        let mut buf = [0; 64];
+        tokio::select! {
+            biased;
+            read = tty.read_raw_bytes(&mut buf) => panic!("{read:?}"),
+            () = tokio::task::yield_now() => {}
+        }
+
+        caller.write_all(b"b\r").await.unwrap();
+        parent.has_delivered(3);
+        tty.set_mode(Mode::Cooked);
+        tty.unread(&typed);
+        tty.send("Connected\n").await.unwrap();
+        assert_eq!(line(&mut tty).await, "ab");
+        assert_eq!(heard(caller, tty).await, "Connected\nab\n");
+    }
+
+    #[tokio::test]
     async fn a_line_held_when_the_session_goes_raw_is_read_with_a_cr() {
         let (mut caller, parent, mut tty) = session(Mode::Cooked);
         caller.write_all(b"one\ntwo\n").await.unwrap();

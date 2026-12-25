@@ -195,6 +195,10 @@ impl Model {
             }
             Op::SetEcho(echo) => self.echo = *echo,
             Op::Unread(bytes) => {
+                if !bytes.is_empty() {
+                    let line = std::mem::take(&mut self.line_buf);
+                    line.into_iter().rev().for_each(|byte| self.input.push_front(byte));
+                }
                 for &byte in bytes.iter().rev() {
                     self.input.push_front(byte);
                     match self.taken.last() {
@@ -334,6 +338,9 @@ impl Spawned {
             Op::SetEcho(echo) => self.writer.set_echo(*echo).await.expect("the TTY runs"),
             Op::Unread(bytes) => {
                 self.reader.unread(Bytes::from(bytes.clone())).await.expect("the TTY runs");
+                if !idle {
+                    let _ = poll_once(pin!(self.reader.read(self.max)));
+                }
             }
             Op::Hangup => self.feed = None,
         }
