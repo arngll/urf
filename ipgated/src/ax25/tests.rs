@@ -6,11 +6,12 @@ use std::time::Duration;
 
 use bytes::Bytes;
 use packet_api::v1;
+use urf::ax25;
+use urf::ax25::wire::{ClientPid, Listed, Pids};
 use urf::packet::double::{Double, Recorder, serve_at};
 use urf::station::testing::id;
 use urf::types::arp::{Operation, Packet};
 use urf::types::port;
-use urf::wire::ax25::{self as wire, ClientPid, Listed, Pids};
 use urf::wire::calls::{Ax25, Bind};
 
 use super::*;
@@ -56,18 +57,18 @@ fn ipv4(to: Ipv4Addr) -> Bytes {
 
 fn named(call: &str, peers: Vec<urf::station::Id>) -> v1::BindRequest {
     let listed = Listed { pids: Pids::new([ClientPid::IP, ClientPid::ARP]).unwrap(), peers };
-    let role = wire::Role::Station { station: id(call).into(), lists: Some(listed) };
-    let name = wire::Name { role, ports: vec![vhf()] };
+    let role = ax25::wire::Role::Station { station: id(call).into(), lists: Some(listed) };
+    let name = ax25::wire::Name { role, ports: vec![vhf()] };
     let bind = Bind::<Ax25> { name, backlog: None, answer_time: None };
     v1::BindRequest { protocol: Some(v1::bind_request::Protocol::Ax25(bind.into())) }
 }
 
 fn sent_ui(to: &str, via: &[&str], pid: ClientPid, info: Bytes) -> v1::SendPktRequest {
-    let send = wire::Send {
+    let send = ax25::wire::Send {
         port: vhf(),
         source: id("KZ2X-7"),
         destination: id(to),
-        via: wire::Path::new(via.iter().map(|call| id(call)).collect()).unwrap(),
+        via: ax25::wire::Path::new(via.iter().map(|call| id(call)).collect()).unwrap(),
         pid,
         info,
         mode: None,
@@ -127,8 +128,8 @@ async fn an_arp_request_goes_under_0xcd_to_qst_and_a_reply_to_its_station() {
     );
 }
 
-fn heard(to: &str, pid: u8, info: Bytes) -> wire::Received {
-    wire::Received {
+fn heard(to: &str, pid: u8, info: Bytes) -> ax25::wire::Received {
+    ax25::wire::Received {
         port: vhf(),
         at: jiff::Timestamp::UNIX_EPOCH,
         source: id("N7LEM-1"),
@@ -215,13 +216,13 @@ async fn the_side_finds_its_port() {
     assert_eq!(side.port().await.map(|port| port.largest_frame), Some(330));
 }
 
-fn established(remote: &str, largest_packet: u32) -> wire::Established {
-    wire::Established {
+fn established(remote: &str, largest_packet: u32) -> ax25::wire::Established {
+    ax25::wire::Established {
         remote: id(remote),
         local: id("KZ2X-7"),
         via: Path::new(vec![]).unwrap(),
-        effective: wire::Effective {
-            version: Some(wire::Version::V2_0),
+        effective: ax25::wire::Effective {
+            version: Some(ax25::wire::Version::V2_0),
             modulus: None,
             window: 4,
             n1: 256,
@@ -259,14 +260,14 @@ async fn until<T>(what: impl Fn() -> Option<T>) -> T {
     tokio::time::timeout(Duration::from_secs(5), polled).await.expect("in time")
 }
 
-fn ip_option() -> urf::wire::Settings<wire::Setting> {
-    urf::wire::Settings::new(vec![wire::Setting::Pid(ClientPid::IP)]).unwrap()
+fn ip_option() -> urf::wire::Settings<ax25::wire::Setting> {
+    urf::wire::Settings::new(vec![ax25::wire::Setting::Pid(ClientPid::IP)]).unwrap()
 }
 
 #[tokio::test]
 async fn a_connect_names_pid_0xcc_and_the_digipeaters_from_the_interfaces_endpoint() {
     let (_side, recorder) = connected("N7LEM-1").await;
-    let dial = wire::Dial {
+    let dial = ax25::wire::Dial {
         destination: id("N7LEM-1"),
         ssid: None,
         via: Path::new(vec![id("RELAY-1"), id("RELAY-2")]).unwrap(),
@@ -331,17 +332,17 @@ async fn a_circuit_the_far_end_closes_is_heard_closed() {
     assert_eq!(next(&mut side).await, Heard::Closed(id("N7LEM-1")));
 }
 
-fn caller(pid: ClientPid) -> wire::Caller {
+fn caller(pid: ClientPid) -> ax25::wire::Caller {
     caller_from("W1AW-5", pid)
 }
 
-fn caller_from(remote: &str, pid: ClientPid) -> wire::Caller {
-    wire::Caller {
+fn caller_from(remote: &str, pid: ClientPid) -> ax25::wire::Caller {
+    ax25::wire::Caller {
         remote: id(remote),
         local: id("KZ2X-7"),
         via: Path::new(vec![]).unwrap(),
         link: established("W1AW-5", 300).link,
-        version: Some(wire::Version::V2_0),
+        version: Some(ax25::wire::Version::V2_0),
         rides_link: true,
         pid,
         behind: Path::DIRECT,

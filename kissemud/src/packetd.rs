@@ -8,10 +8,11 @@ use std::num::NonZeroU16;
 
 use tokio::sync::mpsc;
 use tokio_stream::wrappers::ReceiverStream;
+use urf::ax25;
+use urf::ax25::wire::ClientPid;
 use urf::packet;
 use urf::station;
 use urf::types::port;
-use urf::wire::ax25::{self, ClientPid};
 use urf::wire::calls::{Ax25, Cause, Figures};
 use urf::wire::monitor::{Ax25Filter, Direction, Watch, Watched};
 use urf::wire::{Bounded, Settings};
@@ -83,7 +84,7 @@ impl From<packet::NotConnected<Ax25>> for Error {
     fn from(why: packet::NotConnected<Ax25>) -> Self {
         match why {
             packet::NotConnected::Error(why) => Self::Refused(why),
-            packet::NotConnected::Failed(Cause::Protocol(ax25::NotConnected::Refused)) => {
+            packet::NotConnected::Failed(Cause::Protocol(ax25::wire::NotConnected::Refused)) => {
                 Self::Busy(why.to_string())
             }
             packet::NotConnected::Failed(_) => Self::Failed(why.to_string()),
@@ -147,9 +148,10 @@ pub(crate) struct Circuit {
     pub(crate) events: ReceiverStream<Event>,
 }
 
-fn asked(port: &str, path: &Path, paclen: Option<Paclen>) -> Result<ax25::Dial, Error> {
-    let paclen = paclen.and_then(|paclen| Bounded::new(paclen.into())).map(ax25::Setting::Paclen);
-    Ok(ax25::Dial {
+fn asked(port: &str, path: &Path, paclen: Option<Paclen>) -> Result<ax25::wire::Dial, Error> {
+    let paclen =
+        paclen.and_then(|paclen| Bounded::new(paclen.into())).map(ax25::wire::Setting::Paclen);
+    Ok(ax25::wire::Dial {
         destination: path.dst,
         ssid: None,
         via: path.via.clone(),
@@ -169,10 +171,10 @@ pub(crate) async fn call(
     paclen: Option<Paclen>,
 ) -> Result<Circuit, Error> {
     let dial = asked(port, path, paclen)?;
-    let name = ax25::Name::new(from.into(), dial.port.iter().cloned().collect());
+    let name = ax25::wire::Name::new(from.into(), dial.port.iter().cloned().collect());
     let dialing = client.dial::<Ax25>(name, dial).await?;
     let mut placed = dialing.connected().await?;
-    let ax25::Established { remote, ref effective, .. } = *placed.established();
+    let ax25::wire::Established { remote, ref effective, .. } = *placed.established();
     let up = Uplink { writer: placed.writer(), paclen: effective.paclen };
     let (events_tx, events) = mpsc::channel(QUEUE);
     tokio::spawn(async move {
@@ -205,7 +207,7 @@ pub(crate) async fn send_ui(
     path: &Path,
     data: &[u8],
 ) -> Result<(), Error> {
-    let ui = ax25::Send {
+    let ui = ax25::wire::Send {
         port: port::Name::parse(port)?,
         source: src,
         destination: path.dst,
@@ -240,14 +242,16 @@ mod tests {
         let paclen = Paclen::try_from("128").unwrap();
         assert_eq!(
             asked("vhf", &path, Some(paclen)).unwrap(),
-            ax25::Dial {
+            ax25::wire::Dial {
                 destination: id("W1AW"),
                 ssid: None,
-                via: ax25::Path::new(vec![id("N1CALL")]).unwrap(),
+                via: ax25::wire::Path::new(vec![id("N1CALL")]).unwrap(),
                 port: Some(port::Name::parse("vhf").unwrap()),
                 mode: None,
-                options: Settings::new(vec![ax25::Setting::Paclen(Bounded::new(128).unwrap())])
-                    .unwrap(),
+                options: Settings::new(vec![ax25::wire::Setting::Paclen(
+                    Bounded::new(128).unwrap()
+                )])
+                .unwrap(),
                 behalf: None,
             }
         );
@@ -259,8 +263,8 @@ mod tests {
         let failed = |why| {
             Error::from(packet::NotConnected::<Ax25>::Failed(Cause::Protocol(why))).to_string()
         };
-        assert_eq!(failed(ax25::NotConnected::Refused), "the far end is busy: busy");
-        assert_eq!(failed(ax25::NotConnected::TimedOut), "the call failed: timed out");
+        assert_eq!(failed(ax25::wire::NotConnected::Refused), "the far end is busy: busy");
+        assert_eq!(failed(ax25::wire::NotConnected::TimedOut), "the call failed: timed out");
     }
 
     #[test]
@@ -271,15 +275,17 @@ mod tests {
             Event::Data(b"hi\r".to_vec())
         );
         assert_eq!(
-            event_of(Received::Reset(ax25::Restarted::Remote)),
+            event_of(Received::Reset(ax25::wire::Restarted::Remote)),
             Event::Reset("by remote".into())
         );
         assert_eq!(
-            event_of(Received::Lost(ax25::Lost::Reassembly)),
+            event_of(Received::Lost(ax25::wire::Lost::Reassembly)),
             Event::Lost("reassembly failed".into())
         );
         assert_eq!(
-            event_of(Received::Closed(Closed::Ended(Cause::Protocol(ax25::Ended::Disconnected)))),
+            event_of(Received::Closed(Closed::Ended(Cause::Protocol(
+                ax25::wire::Ended::Disconnected
+            )))),
             Event::Closed("disconnected".into())
         );
     }

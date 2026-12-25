@@ -2,11 +2,12 @@
 
 use packet_api::v1::ErrorReason;
 use tonic::Status;
-use urf::codec::rose::packet::Lci;
+use urf::rose::codec::packet::Lci;
 use urf::station;
 use urf::wire::calls::{Ax25, Netrom, Protocol, Rose};
 use urf::wire::link::Link;
-use urf::wire::{Local, Malformed, Via, ax25, netrom, rose, status};
+use urf::wire::{Local, Malformed, Via, status};
+use urf::{ax25, netrom, rose};
 
 use super::addresses::not_configured;
 use super::{Service, not_offered, stopping};
@@ -35,8 +36,8 @@ fn several_ports(field: &str) -> Status {
     Malformed::new(field, "the first hop is a neighbor on several ports").into()
 }
 
-fn through_loopback(node: station::Id) -> ax25::NeighborLinked {
-    ax25::NeighborLinked { neighbor: node, link: port::loopback_link() }
+fn through_loopback(node: station::Id) -> ax25::wire::NeighborLinked {
+    ax25::wire::NeighborLinked { neighbor: node, link: port::loopback_link() }
 }
 
 fn link_of(switch: &switch::Handle) -> impl Fn(Beneath) -> Link + Send + use<> {
@@ -45,10 +46,10 @@ fn link_of(switch: &switch::Handle) -> impl Fn(Beneath) -> Link + Send + use<> {
 }
 
 fn listed_pid(
-    name: &ax25::Name,
-    options: &[ax25::Setting],
-) -> Result<Option<ax25::ClientPid>, Malformed> {
-    let ax25::Role::Station { lists: Some(listed), .. } = &name.role else { return Ok(None) };
+    name: &ax25::wire::Name,
+    options: &[ax25::wire::Setting],
+) -> Result<Option<ax25::wire::ClientPid>, Malformed> {
+    let ax25::wire::Role::Station { lists: Some(listed), .. } = &name.role else { return Ok(None) };
     match pid_given(options) {
         Some(pid) if listed.pids.contains(pid) => Ok(Some(pid)),
         Some(pid) => {
@@ -62,7 +63,7 @@ fn listed_pid(
     }
 }
 
-fn may_go_out_on(name: &ax25::Name, port: &port::Name) -> bool {
+fn may_go_out_on(name: &ax25::wire::Name, port: &port::Name) -> bool {
     name.ports.is_empty() || name.ports.contains(port)
 }
 
@@ -71,7 +72,11 @@ impl Service {
         Ok(self.live().names.free_for(client, name)?)
     }
 
-    fn names_a_bound_port(&self, name: &ax25::Name, dial: &ax25::Dial) -> Result<(), Status> {
+    fn names_a_bound_port(
+        &self,
+        name: &ax25::wire::Name,
+        dial: &ax25::wire::Dial,
+    ) -> Result<(), Status> {
         let Some(port) = &dial.port else { return Ok(()) };
         if self.port_named(port, "dial.port")? == port::LOCAL || may_go_out_on(name, port) {
             return Ok(());
@@ -80,7 +85,7 @@ impl Service {
         Err(Malformed::new("dial.port", why).into())
     }
 
-    fn ports_for(&self, name: &ax25::Name) -> Vec<Port> {
+    fn ports_for(&self, name: &ax25::wire::Name) -> Vec<Port> {
         let switch = &self.0.switch;
         let port = |num| {
             let described = switch.mac(num)?.described();
@@ -98,8 +103,8 @@ impl Service {
     fn route(
         &self,
         source: station::Id,
-        name: &ax25::Name,
-        dial: &ax25::Dial,
+        name: &ax25::wire::Name,
+        dial: &ax25::wire::Dial,
     ) -> Result<Option<Route>, Status> {
         self.names_a_bound_port(name, dial)?;
         let called = Called::Station(dial.destination);
@@ -126,11 +131,11 @@ impl Service {
     pub(super) fn place_ax25(
         &self,
         from: &From<'_, Ax25>,
-        dial: &ax25::Dial,
+        dial: &ax25::wire::Dial,
     ) -> Result<Placing<Ax25>, Status> {
         match from.name.role {
-            ax25::Role::Station { .. } => self.place_from_station(from, dial),
-            ax25::Role::Digipeater(digipeater) => self.place_through(digipeater, from, dial),
+            ax25::wire::Role::Station { .. } => self.place_from_station(from, dial),
+            ax25::wire::Role::Digipeater(digipeater) => self.place_through(digipeater, from, dial),
         }
     }
 
@@ -138,7 +143,7 @@ impl Service {
         &self,
         digipeater: station::Id,
         &From { name, source, .. }: &From<'_, Ax25>,
-        dial: &ax25::Dial,
+        dial: &ax25::wire::Dial,
     ) -> Result<Placing<Ax25>, Status> {
         if pid_given(&dial.options).is_some() {
             let why = "a call placed for another station names no PID";
@@ -154,14 +159,14 @@ impl Service {
         let repeated = behind.iter().copied().chain([digipeater]).collect();
         let route = switch::Route::along(repeated, via.to_vec());
         let link = link_of(&self.0.switch);
-        let caller = ax25::Caller {
+        let caller = ax25::wire::Caller {
             remote: dial.destination,
             local: source,
             via: via.clone(),
             link: link(Beneath::Port(port, mode)),
             version: None,
             rides_link: false,
-            pid: ax25::ClientPid::TEXT,
+            pid: ax25::wire::ClientPid::TEXT,
             behind: rings::path(behind),
         };
         let key = switch::LinkKey { port, remote: dial.destination, local: source };
@@ -177,7 +182,7 @@ impl Service {
     fn place_from_station(
         &self,
         &From { client, name, source }: &From<'_, Ax25>,
-        dial: &ax25::Dial,
+        dial: &ax25::wire::Dial,
     ) -> Result<Placing<Ax25>, Status> {
         let Some(route) = self.route(source, name, dial)? else {
             return Ok(ready(Err(NotPlaced::Failed(Local::NoRoute))));
@@ -189,13 +194,13 @@ impl Service {
         let next = via.first().copied().unwrap_or(dial.destination);
         let mode = self.0.switch.mode_to(port, next, dial.mode);
         let listed = listed_pid(name, &dial.options)?;
-        let pid = pid_given(&dial.options).unwrap_or(ax25::ClientPid::TEXT);
+        let pid = pid_given(&dial.options).unwrap_or(ax25::wire::ClientPid::TEXT);
         self.ours(
             client,
             Name::Ax25 { port, station: source.into(), lists: Lists::Pid(pid.into()) },
         )?;
         let link = link_of(&self.0.switch);
-        let caller = ax25::Caller {
+        let caller = ax25::wire::Caller {
             remote: dial.destination,
             local: source,
             via,
@@ -217,7 +222,7 @@ impl Service {
     pub(super) fn place_netrom(
         &self,
         &From { name, source: user, .. }: &From<'_, Netrom>,
-        dial: &netrom::Dial,
+        dial: &netrom::wire::Dial,
     ) -> Result<Placing<Netrom>, Status> {
         if !self.0.stack.offers_netrom() {
             return Err(not_offered("NET/ROM"));
@@ -247,16 +252,16 @@ impl Service {
                     NotPlaced::Refused(several_ports("dial.through.port"))
                 }
             })?;
-            let caller = netrom::Caller {
-                remote: netrom::Address { node: reached.node, user: reached.node },
+            let caller = netrom::wire::Caller {
+                remote: netrom::wire::Address { node: reached.node, user: reached.node },
                 local: user,
                 window: u32::from(reached.window.get()),
                 through: through_loopback(node),
             };
-            let local = netrom::Address { node: reached.origin, user };
+            let local = netrom::wire::Address { node: reached.origin, user };
             let established = Box::new(move |up: &_| {
                 let established = Netrom::established(&caller, up, &[], link);
-                netrom::Established { local, ..established }
+                netrom::wire::Established { local, ..established }
             });
             Ok(Placed { session, established })
         }))
@@ -264,7 +269,7 @@ impl Service {
 
     fn rose_at(
         &self,
-        address: urf::types::rose::Address,
+        address: urf::rose::Address,
     ) -> Result<(crate::rose::Handle, RoseNode), Status> {
         let node = self.rose_node_at(address)?;
         let thread = self.0.stack.rose().ok_or_else(|| not_configured("ROSE"))?;
@@ -274,15 +279,15 @@ impl Service {
     pub(super) fn place_rose(
         &self,
         &From { source: local, .. }: &From<'_, Rose>,
-        dial: &rose::Dial,
+        dial: &rose::wire::Dial,
     ) -> Result<Placing<Rose>, Status> {
         if !self.0.stack.offers_rose() {
             return Err(not_offered("ROSE"));
         }
         let (thread, node) = self.rose_at(local.address)?;
         let ax25 = dial.called.unwrap_or(local.ax25);
-        let caller = rose::Caller {
-            remote: rose::Party { address: dial.destination, ax25: Some(ax25) },
+        let caller = rose::wire::Caller {
+            remote: rose::wire::Party { address: dial.destination, ax25: Some(ax25) },
             local: local.into(),
             via: dial.via.called().clone(),
             called_via: dial.via.calling().clone(),

@@ -19,21 +19,22 @@ use testkit::{LogDir, log_dir, socket_at, write_file};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::process::Command;
 use tokio::time::timeout;
-use urf::codec::rose::packet::{Kind, Unread};
 use urf::dial;
+use urf::netrom::Alias;
+use urf::netrom::routing::Quality;
 use urf::packet::{
     Arrival, Calls, Circuit, Closed, Control, Endpoint, Handle, Monitor, NotConnected, Received,
 };
+use urf::rose::codec::packet::{Kind, Unread};
 use urf::service::testing::Stationd;
 use urf::station;
 use urf::station::wire::{Neighbor, NeighborOptions};
 use urf::types::ax25::Frame;
-use urf::types::netrom::Alias;
-use urf::types::netrom::routing::Quality;
 use urf::types::port;
+use urf::wire::Settings;
 use urf::wire::calls::{Ax25, Bind, Cause, Netrom as NetromCalls, Rose as RoseCalls};
 use urf::wire::monitor::{self, Ax25Filter, Direction, Event, Watch, Watched};
-use urf::wire::{Settings, ax25, netrom, rose};
+use urf::{ax25, netrom, rose};
 
 const INTERFACES: &str = r#"interface "ax0" { ax25 { port "vhf"; id "KZ2X-1"; }; }
 interface "nr0" { netrom { id "KZ2X-2"; alias "KZNODE"; }; }
@@ -370,7 +371,7 @@ pub async fn neighbor_added(at: &Packetd, address: &str, via: &[&str], options: 
     let neighbor = Neighbor {
         port: port::Name::parse("vhf").unwrap(),
         address: id(address),
-        via: ax25::Path::new(via).unwrap(),
+        via: ax25::wire::Path::new(via).unwrap(),
         mode: None,
         netrom: None,
         max_calls: None,
@@ -437,20 +438,20 @@ async fn client(sessions: &str) -> Handle {
     Handle::register(channel).await.unwrap()
 }
 
-fn name(callsign: &str) -> ax25::Name {
-    ax25::Name::new(station::Id::try_from(callsign).unwrap().into(), vec![])
+fn name(callsign: &str) -> ax25::wire::Name {
+    ax25::wire::Name::new(station::Id::try_from(callsign).unwrap().into(), vec![])
 }
 
-fn dial(to: &str) -> ax25::Dial {
+fn dial(to: &str) -> ax25::wire::Dial {
     dial_through(to, &[])
 }
 
-fn dial_through(to: &str, via: &[&str]) -> ax25::Dial {
+fn dial_through(to: &str, via: &[&str]) -> ax25::wire::Dial {
     let via = via.iter().map(|&digipeater| id(digipeater)).collect();
-    ax25::Dial {
+    ax25::wire::Dial {
         destination: station::Id::try_from(to).unwrap(),
         ssid: None,
-        via: ax25::Path::new(via).unwrap(),
+        via: ax25::wire::Path::new(via).unwrap(),
         port: Some(port::Name::parse("vhf").unwrap()),
         mode: None,
         options: Settings::default(),
@@ -486,7 +487,7 @@ impl Caller {
         let client = client(&far.sessions.url()).await;
         let call = async || client.call::<Ax25>(name(from), dial_through(to, via)).await;
         let circuit = tried_async(PATIENCE, async || match call().await {
-            Err(NotConnected::Failed(Cause::Protocol(ax25::NotConnected::Refused))) => {
+            Err(NotConnected::Failed(Cause::Protocol(ax25::wire::NotConnected::Refused))) => {
                 Err(format!("{to} refuses the call"))
             }
             placed => Ok(placed),
@@ -503,10 +504,10 @@ impl Caller {
 }
 
 impl Caller<NetromCalls> {
-    pub async fn netrom(far: &Packetd, user: &str, to: netrom::Called) -> Self {
+    pub async fn netrom(far: &Packetd, user: &str, to: netrom::wire::Called) -> Self {
         let client = client(&far.sessions.url()).await;
-        let from = netrom::Name::CallsOnly;
-        let dial = netrom::Dial {
+        let from = netrom::wire::Name::CallsOnly;
+        let dial = netrom::wire::Dial {
             destination: to,
             user: id(user),
             through: None,
@@ -519,7 +520,7 @@ impl Caller<NetromCalls> {
         Self { _client: client, circuit }
     }
 
-    pub fn called(&self) -> netrom::Address {
+    pub fn called(&self) -> netrom::wire::Address {
         self.circuit.established().remote
     }
 }
@@ -527,12 +528,12 @@ impl Caller<NetromCalls> {
 impl Caller<RoseCalls> {
     pub async fn rose(far: &Packetd, user: &str, to: &str, called: &str) -> Self {
         let client = client(&far.sessions.url()).await;
-        let dial = rose::Dial {
+        let dial = rose::wire::Dial {
             destination: x121(to),
             called: Some(id(called)),
-            via: rose::Digipeaters::DIRECT,
+            via: rose::wire::Digipeaters::DIRECT,
             options: Settings::default(),
-            user_data: rose::UserData::default(),
+            user_data: rose::wire::UserData::default(),
         };
         let circuit = timeout(PATIENCE, client.call_rose(id(user), dial))
             .await
@@ -541,7 +542,7 @@ impl Caller<RoseCalls> {
         Self { _client: client, circuit }
     }
 
-    pub fn called(&self) -> rose::Party {
+    pub fn called(&self) -> rose::wire::Party {
         self.circuit.established().remote
     }
 
@@ -604,7 +605,7 @@ impl Unconnected {
         Self { client, endpoint }
     }
 
-    pub async fn received(&mut self) -> ax25::Received {
+    pub async fn received(&mut self) -> ax25::wire::Received {
         loop {
             let arrival = timeout(PATIENCE, self.endpoint.next())
                 .await
@@ -624,12 +625,12 @@ impl Unconnected {
     }
 
     pub async fn send(&self, from: &str, to: &str, info: &'static [u8]) {
-        let packet = ax25::Send {
+        let packet = ax25::wire::Send {
             port: port::Name::parse("vhf").unwrap(),
             source: station::Id::try_from(from).unwrap(),
             destination: station::Id::try_from(to).unwrap(),
-            via: ax25::Path::DIRECT,
-            pid: ax25::ClientPid::TEXT,
+            via: ax25::wire::Path::DIRECT,
+            pid: ax25::wire::ClientPid::TEXT,
             info: Bytes::from_static(info),
             mode: None,
         };
@@ -641,16 +642,16 @@ pub fn ui(
     source: &str,
     destination: &str,
     info: &'static [u8],
-    timestamps_from: &ax25::Received,
-) -> ax25::Received {
-    let ax25::Received { at, reception, .. } = timestamps_from;
-    ax25::Received {
+    timestamps_from: &ax25::wire::Received,
+) -> ax25::wire::Received {
+    let ax25::wire::Received { at, reception, .. } = timestamps_from;
+    ax25::wire::Received {
         port: port::Name::parse("vhf").unwrap(),
         at: *at,
         source: station::Id::try_from(source).unwrap(),
         destination: station::Id::try_from(destination).unwrap(),
         via: Vec::new(),
-        pid: u8::from(ax25::ClientPid::TEXT),
+        pid: u8::from(ax25::wire::ClientPid::TEXT),
         command: true,
         poll: false,
         info: Bytes::from_static(info),
@@ -712,7 +713,7 @@ pub fn far_rose_node_unrouted(near: &Lsockemud) -> Packetd {
     Packetd::start(&near.bins, &near.dir, "kz2y", &station.port("vhf", "2m"))
 }
 
-pub async fn rose_role_toward(at: &Packetd, neighbor: &str) -> rose::Role {
+pub async fn rose_role_toward(at: &Packetd, neighbor: &str) -> rose::wire::Role {
     let neighbors = client(&at.sessions.url()).await.neighbors().await.unwrap();
     let status = neighbors.into_iter().find(|status| status.neighbor.address == id(neighbor));
     status.and_then(|status| status.rose).expect("a ROSE neighbor").role
@@ -720,7 +721,7 @@ pub async fn rose_role_toward(at: &Packetd, neighbor: &str) -> rose::Role {
 
 pub async fn rose_route_added(at: &Packetd, address: &str, neighbor: &str) {
     let control = control(at);
-    let route = rose::Route {
+    let route = rose::wire::Route {
         prefix: x121(address),
         digits: urf::wire::Bounded::new(10).unwrap(),
         neighbor: id(neighbor),
@@ -789,7 +790,7 @@ pub async fn converse_over_netrom(
     near: &Lsockemud,
     echo: Listener<NetromCalls>,
     called: &str,
-) -> Conversation<netrom::Address> {
+) -> Conversation<netrom::wire::Address> {
     let echoed = tokio::spawn(async move {
         let Echoed { caller, heard } = echo.echo().await;
         Echoed { caller: caller.remote, heard }
@@ -802,7 +803,7 @@ pub async fn converse_over_rose(
     echo: Listener<RoseCalls>,
     called: &str,
     address: &str,
-) -> Conversation<rose::Party> {
+) -> Conversation<rose::wire::Party> {
     let echoed = tokio::spawn(async move {
         let Echoed { caller, heard } = echo.echo().await;
         Echoed { caller: caller.remote, heard }
@@ -875,13 +876,13 @@ impl Listener<NetromCalls> {
     pub async fn netrom(sessions: &str, callsign: &str, alias: Option<&str>) -> Self {
         let client = client(sessions).await;
         let advertise = alias
-            .map(|alias| netrom::Advertisement {
+            .map(|alias| netrom::wire::Advertisement {
                 alias: Alias::new(alias).unwrap(),
                 quality: Quality::MAX,
             })
             .into_iter()
             .collect();
-        let name = netrom::Name::Station { id: id(callsign), advertise };
+        let name = netrom::wire::Name::Station { id: id(callsign), advertise };
         let bind = Bind { name, backlog: None, answer_time: None };
         let endpoint = client.bind::<NetromCalls>(bind).await.unwrap();
         Self { _client: client, endpoint }
@@ -891,13 +892,16 @@ impl Listener<NetromCalls> {
 impl Listener<RoseCalls> {
     pub async fn rose(sessions: &str, callsign: &str, address: &str) -> Self {
         let client = client(sessions).await;
-        let name = rose::Name::new(rose::Station { address: x121(address), ax25: id(callsign) });
+        let name = rose::wire::Name::new(rose::wire::Station {
+            address: x121(address),
+            ax25: id(callsign),
+        });
         let bind = Bind { name, backlog: None, answer_time: None };
         let endpoint = client.bind::<RoseCalls>(bind).await.unwrap();
         Self { _client: client, endpoint }
     }
 
-    pub async fn clear_after_a_packet(mut self, cause: rose::Cause) -> Bytes {
+    pub async fn clear_after_a_packet(mut self, cause: rose::wire::Cause) -> Bytes {
         let mut circuit = self.answered().await;
         let heard = loop {
             match circuit.recv().await {
@@ -915,8 +919,8 @@ impl Listener<RoseCalls> {
     }
 }
 
-pub fn x121(address: &str) -> urf::types::rose::Address {
-    urf::types::rose::Address::parse_str(address).unwrap()
+pub fn x121(address: &str) -> urf::rose::Address {
+    urf::rose::Address::parse_str(address).unwrap()
 }
 
 impl<P: Calls> Listener<P> {

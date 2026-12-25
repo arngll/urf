@@ -5,15 +5,15 @@ use std::time::Duration;
 
 use bytes::Bytes;
 use packet_api::v1;
+use urf::ax25::wire::NeighborLinked;
 use urf::packet::double::{Double, Recorder, serve_at};
+use urf::rose::wire::{Digipeaters, Identifiers, Path, Station, UserData};
+use urf::rose::{self, Address};
 use urf::station::testing::id;
 use urf::station::wire::Identity;
 use urf::types::port;
-use urf::types::rose::Address;
-use urf::wire::ax25::NeighborLinked;
 use urf::wire::calls::{Bind, Rose};
 use urf::wire::link::{Link, Medium};
-use urf::wire::rose::{self as wire, Digipeaters, Identifiers, Path, Station, UserData};
 
 use super::*;
 
@@ -39,8 +39,8 @@ fn through() -> NeighborLinked {
     NeighborLinked { neighbor: id("W1AW"), link }
 }
 
-fn established(largest_packet: u32) -> wire::Established {
-    wire::Established {
+fn established(largest_packet: u32) -> rose::wire::Established {
+    rose::wire::Established {
         remote: ip_at(there()).into(),
         local: ip_at(here()).into(),
         lci: 1,
@@ -55,7 +55,7 @@ fn ip() -> UserData {
 
 async fn side() -> (Side, Recorder) {
     let (double, recorder) = Double::recording();
-    let node = wire::Node {
+    let node = rose::wire::Node {
         ax25: id("N7LEM"),
         address: here(),
         coverage: Vec::new(),
@@ -90,8 +90,11 @@ fn ipv4(length: usize) -> Bytes {
 #[tokio::test]
 async fn the_endpoint_is_ip_at_the_interfaces_address_listing_0xcc() {
     let (_side, recorder) = side().await;
-    let name =
-        wire::Name { address: here(), ax25: Some(id("IP")), identifiers: Identifiers::new([0xCC]) };
+    let name = rose::wire::Name {
+        address: here(),
+        ax25: Some(id("IP")),
+        identifiers: Identifiers::new([0xCC]),
+    };
     let bind = Bind::<Rose> { name, backlog: None, answer_time: None };
     let asked = v1::BindRequest { protocol: Some(v1::bind_request::Protocol::Rose(bind.into())) };
     assert_eq!(recorder.binds(), vec![asked]);
@@ -100,7 +103,7 @@ async fn the_endpoint_is_ip_at_the_interfaces_address_listing_0xcc() {
 #[tokio::test]
 async fn a_connect_calls_ip_at_the_address_with_user_data_0xcc() {
     let (_side, recorder) = connected(32_639).await;
-    let dial = wire::Dial {
+    let dial = rose::wire::Dial {
         destination: there(),
         called: Some(id("IP")),
         via: Digipeaters::DIRECT,
@@ -140,13 +143,13 @@ async fn a_packet_is_one_write_and_one_past_the_largest_is_dropped() {
 async fn a_ring_is_answered_whoever_calls_and_carries() {
     let (mut side, recorder) = side().await;
     recorder.rose_circuits_as(Some(established(32_639)));
-    let caller = wire::Caller {
+    let caller = rose::wire::Caller {
         remote: ip_at(there()).into(),
         local: ip_at(here()).into(),
         via: Path::DIRECT,
         called_via: Path::DIRECT,
         through: through(),
-        lci: urf::codec::rose::packet::Lci::ZERO,
+        lci: urf::rose::codec::packet::Lci::ZERO,
         random_number: None,
         user_data: ip(),
     };

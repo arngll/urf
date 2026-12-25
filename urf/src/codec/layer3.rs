@@ -2,9 +2,10 @@
 
 use urf_protocol::ax25::Pid;
 
-use super::netrom::{frame::Frame, nodes::Nodes};
-use super::rose::packet::Packet;
 use super::{arp, ip};
+use crate::netrom::codec::frame::Frame;
+use crate::netrom::codec::nodes::Nodes;
+use crate::rose::codec::packet::Packet;
 use crate::types;
 
 const NODES: u8 = 0xFF;

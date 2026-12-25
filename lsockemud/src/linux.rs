@@ -136,7 +136,7 @@ impl Ifreq {
             libc::ARPHRD_NETROM => self.callsign().map(Address::Netrom),
             libc::ARPHRD_ROSE => {
                 let digits = self.0[SA_DATA..SA_DATA + ROSE_ADDRESS].try_into().ok()?;
-                urf::types::rose::Address::from_bytes(digits).ok().map(Address::Rose)
+                urf::rose::Address::from_bytes(digits).ok().map(Address::Rose)
             }
             _ => None,
         }

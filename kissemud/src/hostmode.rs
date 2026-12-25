@@ -2,8 +2,8 @@
 
 use std::collections::VecDeque;
 
+use urf::ax25;
 use urf::station;
-use urf::wire::ax25;
 use urf_protocol::ax25::{ControlField, UnnumberedKind};
 
 use crate::config::Streams;
@@ -101,7 +101,10 @@ impl Session {
                     data: VecDeque::new(),
                 })
                 .collect(),
-            unproto: Path { dst: station::Id::try_from("CQ").unwrap(), via: ax25::Path::DIRECT },
+            unproto: Path {
+                dst: station::Id::try_from("CQ").unwrap(),
+                via: ax25::wire::Path::DIRECT,
+            },
             filter: None,
             monitor_asked: VecDeque::new(),
             heard: VecDeque::new(),
@@ -679,7 +682,7 @@ mod tests {
                     stream: 0,
                     path: Path {
                         dst: id("W1AW"),
-                        via: ax25::Path::new(vec![id("RELAY")]).unwrap()
+                        via: ax25::wire::Path::new(vec![id("RELAY")]).unwrap()
                     },
                     user: id("N7LEM")
                 },
@@ -782,7 +785,10 @@ mod tests {
             data(&mut s, 0, b"hello\r"),
             [Action::Unproto {
                 src: id("N7LEM"),
-                path: Path { dst: id("CQ"), via: ax25::Path::new(vec![id("WIDE1-1")]).unwrap() },
+                path: Path {
+                    dst: id("CQ"),
+                    via: ax25::wire::Path::new(vec![id("WIDE1-1")]).unwrap()
+                },
                 data: b"hello\r".to_vec()
             }]
         );

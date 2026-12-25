@@ -6,10 +6,11 @@ use std::time::Instant;
 use packet_api::v1::ErrorReason;
 use protocol::netrom::routing::Via;
 use tonic::Status;
+use urf::ax25::wire::Path;
+use urf::rose;
 use urf::station;
 use urf::station::wire::{Neighbor, NeighborOptions, NeighborRemove, NeighborStatus};
-use urf::wire::ax25::Path;
-use urf::wire::{Malformed, rose, status as refusal};
+use urf::wire::{Malformed, status as refusal};
 
 use super::{Service, no_such_port, stopping};
 use crate::heard::Observed;
@@ -50,7 +51,7 @@ fn status(
     configured: Option<&identity::Neighbor>,
     observed: &Observed,
     quality: Option<u8>,
-    rose: Option<rose::NeighborState>,
+    rose: Option<rose::wire::NeighborState>,
 ) -> NeighborStatus {
     NeighborStatus {
         neighbor: neighbor(port, at, configured),

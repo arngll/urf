@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
-use urf::types::arngll::HamAddr;
+use urf::arngll::HamAddr;
 
 pub(crate) const HOLDS_FOR: Duration = Duration::from_secs(60 * 60);
 pub(crate) const MOST_STATIONS: usize = 64;

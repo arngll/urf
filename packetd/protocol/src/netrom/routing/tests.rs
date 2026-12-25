@@ -4,9 +4,9 @@
 
 use super::aliases::ALIASES_PER_DESTINATION;
 use super::*;
-use urf::codec::netrom::header::{NetworkHeader, NodeAddress, TransportHeader};
+use urf::netrom::codec::header::{NetworkHeader, NodeAddress, TransportHeader};
+use urf::netrom::testing::alias;
 use urf::station::testing::id;
-use urf::types::netrom::testing::alias;
 use urf_protocol::netrom::Opcode;
 
 fn q(n: u8) -> Quality {

@@ -5,18 +5,16 @@ use std::path::Path;
 use bytes::Bytes;
 use packet_api::v1;
 use rax25_testkit::program::Linking;
-use urf::codec::rose::packet::Lci;
+use urf::ax25::wire::NeighborLinked;
 use urf::packet::double::Recorder;
+use urf::rose::codec::packet::Lci;
+use urf::rose::wire::{Caller, Cause, Cleared, Established, Path as Digipeaters, UserData};
+use urf::rose::{self, Address};
 use urf::station::testing::id;
 use urf::types::port;
-use urf::types::rose::Address;
 use urf::wire::Local;
-use urf::wire::ax25::NeighborLinked;
 use urf::wire::calls;
 use urf::wire::link::{Link, Medium};
-use urf::wire::rose::{
-    self as wire, Caller, Cause, Cleared, Established, Path as Digipeaters, UserData,
-};
 
 use crate::lsockemud::programs::answers::hello_answered;
 use crate::lsockemud::programs::calls::{
@@ -35,8 +33,8 @@ const CALLER: &str = "  length: 64\n\
 const NEAR: &str = "  length: 64\n\
                     \x20 3100123456 KZ2X-7\n";
 
-fn station(digits: &str, call: &str) -> wire::Station {
-    wire::Station { address: Address::parse_str(digits).unwrap(), ax25: id(call) }
+fn station(digits: &str, call: &str) -> rose::wire::Station {
+    rose::wire::Station { address: Address::parse_str(digits).unwrap(), ax25: id(call) }
 }
 
 fn through() -> NeighborLinked {

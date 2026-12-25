@@ -10,8 +10,8 @@ use chatd_client::chat::Topic as Room;
 use chatd_client::conference::{
     Attributes, ChatLink, Conference, Down, Event, Kind, KnownNode, Member, Node, Topic,
 };
+use urf::netrom;
 use urf::station;
-use urf::types::netrom;
 use urf_term::Tty;
 
 use super::relay::{self, Attached, Relay, Then};

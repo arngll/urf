@@ -117,7 +117,7 @@ fn a_name_is_released_when_the_last_endpoint_holding_it_closes() {
 #[test]
 fn two_clients_hold_one_rose_address_for_different_identifiers() {
     let mut names = Names::default();
-    let address = urf::types::rose::Address::parse_str("2043651001").unwrap();
+    let address = urf::rose::Address::parse_str("2043651001").unwrap();
     let rose = |identifier| Name::Rose { address, ax25: Some(id("IP")), identifier };
     assert_eq!(names.hold(ONE, &[rose(None)]), Ok(()));
     assert_eq!(names.hold(TWO, &[rose(Some(0xCC))]), Ok(()));
@@ -129,11 +129,11 @@ fn two_clients_hold_one_rose_address_for_different_identifiers() {
 #[test]
 fn two_clients_hold_one_arngll_address_for_different_protocols() {
     let mut names = Names::default();
-    let address = urf::types::arngll::testing::ham("KZ2X");
+    let address = urf::arngll::testing::ham("KZ2X");
     let at = |protocol: Option<u32>| Name::Arngll {
         port: port::num(1),
         address,
-        protocol: protocol.and_then(urf::types::arngll::Protocol::new),
+        protocol: protocol.and_then(urf::arngll::Protocol::new),
     };
     assert_eq!(names.hold(ONE, &[at(None)]), Ok(()));
     assert_eq!(names.hold(TWO, &[at(Some(4))]), Ok(()));

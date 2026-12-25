@@ -3,8 +3,8 @@
 use rustix::io::Errno;
 use urf::station::testing::id;
 use urf::station::wire::Identity;
-use urf::types::{port, rose};
-use urf::wire::{self, netrom};
+use urf::types::port;
+use urf::{netrom, rose};
 
 use super::*;
 use crate::config::{Address, Addressing};
@@ -231,16 +231,16 @@ interface "lo" { netrom { id "KZ2X-3"; alias "KZLO"; }; }
     assert_eq!(names(interfaces.shadowed().unwrap()), Some(("lo", 0x4158_0001)));
 }
 
-fn netrom_node(node: &str, addresses: &[&str]) -> netrom::Node {
-    netrom::Node {
+fn netrom_node(node: &str, addresses: &[&str]) -> netrom::wire::Node {
+    netrom::wire::Node {
         id: id(node),
         alias: None,
         addresses: addresses.iter().map(|&address| id(address)).collect(),
     }
 }
 
-fn rose_node(address: &str, coverage: &[&str]) -> wire::rose::Node {
-    wire::rose::Node {
+fn rose_node(address: &str, coverage: &[&str]) -> rose::wire::Node {
+    rose::wire::Node {
         ax25: id("KZ2X"),
         address: rose::Address::parse_str(address).unwrap(),
         coverage: coverage.iter().map(|&to| rose::Address::parse_str(to).unwrap()).collect(),
@@ -248,7 +248,7 @@ fn rose_node(address: &str, coverage: &[&str]) -> wire::rose::Node {
     }
 }
 
-fn station(netrom: Option<netrom::Node>, rose: Option<wire::rose::Node>) -> Identity {
+fn station(netrom: Option<netrom::wire::Node>, rose: Option<rose::wire::Node>) -> Identity {
     Identity { netrom, rose, arngll: None, ports: Vec::new() }
 }
 

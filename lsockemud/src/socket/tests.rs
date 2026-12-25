@@ -3,7 +3,7 @@
 use rax25_wire::{Family, Kind};
 use rustix::io::Errno;
 use rustix::process::Uid;
-use urf::wire::ax25::ClientPid;
+use urf::ax25::wire::ClientPid;
 use urf::wire::calls;
 
 use super::*;

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: ISC
 
 use super::*;
-use urf::types::arngll::testing::ham;
+use urf::arngll::testing::ham;
 
 impl Mic {
     /// The MIC `octets` are, when there are 4, 8, 12 or 16 of them.

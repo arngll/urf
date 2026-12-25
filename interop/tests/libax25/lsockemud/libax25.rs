@@ -10,9 +10,9 @@ use testkit::process::env_path;
 use testkit::wait::polled;
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, BufReader};
 use tokio::time::timeout;
+use urf::rose::wire::Station as RoseStation;
 use urf::station;
 use urf::station::wire::NeighborOptions;
-use urf::wire::rose::Station as RoseStation;
 
 use interop::lsockemud as support;
 use support::{Caller, FAR_X121, Listener, NEAR_X121, PATIENCE, ROSE_USER, x121};
@@ -668,7 +668,7 @@ fn the_netrom_files_are_read(linking: Linking) {
         )
     );
     assert_eq!(String::from_utf8(output.stderr).unwrap(), "");
-    let caller = urf::wire::netrom::Address {
+    let caller = urf::netrom::wire::Address {
         node: station::Id::try_from("KZ2X").unwrap(),
         user: station::Id::try_from("KZ2X-2").unwrap(),
     };

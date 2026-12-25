@@ -3,10 +3,10 @@
 use std::time::Instant;
 
 use protocol::arngll::{Direction, FrameInfo, FrameType, relay};
-use urf::types::arngll::testing::ham;
-use urf::types::arngll::{Address, Group, Protocol};
+use urf::arngll;
+use urf::arngll::testing::ham;
+use urf::arngll::{Address, Group, Protocol};
 use urf::types::ax25::Hop;
-use urf::wire::arngll;
 use urf::wire::link::Reception;
 use urf_protocol::ax25::{PollFinal, Seq, SupervisoryKind};
 
@@ -18,24 +18,24 @@ fn vhf_port() -> port::Name {
     port::Name::parse("vhf").unwrap()
 }
 
-pub(super) fn packet(from: &str, to: &str, info: &'static [u8]) -> ax25::Send {
-    ax25::Send {
+pub(super) fn packet(from: &str, to: &str, info: &'static [u8]) -> ax25::wire::Send {
+    ax25::wire::Send {
         port: vhf_port(),
         source: id(from),
         destination: id(to),
         via: Via::DIRECT,
-        pid: ax25::ClientPid::TEXT,
+        pid: ax25::wire::ClientPid::TEXT,
         info: Bytes::from_static(info),
         mode: None,
     }
 }
 
-pub(super) fn raw(frame: urf::types::ax25::Frame) -> ax25::SendRaw {
-    ax25::SendRaw { port: vhf_port(), frame, mode: None }
+pub(super) fn raw(frame: urf::types::ax25::Frame) -> ax25::wire::SendRaw {
+    ax25::wire::SendRaw { port: vhf_port(), frame, mode: None }
 }
 
-fn to_station(call: &str) -> arngll::Destination {
-    arngll::Destination::Station(Address::parse(call).unwrap())
+fn to_station(call: &str) -> arngll::wire::Destination {
+    arngll::wire::Destination::Station(Address::parse(call).unwrap())
 }
 
 fn reception() -> Reception {
@@ -48,8 +48,8 @@ fn reception() -> Reception {
     }
 }
 
-pub(super) fn message(to: arngll::Destination) -> arngll::Send {
-    arngll::Send {
+pub(super) fn message(to: arngll::wire::Destination) -> arngll::wire::Send {
+    arngll::wire::Send {
         port: vhf_port(),
         source: Address::parse("KZ2X").unwrap(),
         destination: to,
@@ -74,7 +74,7 @@ impl Station {
     pub(super) async fn sends_ui(
         &self,
         client: &Client,
-        packet: ax25::Send,
+        packet: ax25::wire::Send,
     ) -> Result<Sent, Status> {
         self.sends_pkt(client, v1::send_pkt_request::Packet::Ax25(packet.into())).await
     }
@@ -82,7 +82,7 @@ impl Station {
     pub(super) async fn sends_raw(
         &self,
         client: &Client,
-        frame: ax25::SendRaw,
+        frame: ax25::wire::SendRaw,
     ) -> Result<Sent, Status> {
         self.sends_pkt(client, v1::send_pkt_request::Packet::Ax25Raw(frame.into())).await
     }
@@ -90,7 +90,7 @@ impl Station {
     pub(super) async fn sends_arngll(
         &self,
         client: &Client,
-        packet: arngll::Send,
+        packet: arngll::wire::Send,
     ) -> Result<Sent, Status> {
         self.sends_pkt(client, v1::send_pkt_request::Packet::Arngll(packet.into())).await
     }
@@ -135,9 +135,10 @@ impl Station {
         let port = port::Name::parse(port).unwrap();
         let groups = groups.to_vec();
         let protocols =
-            arngll::Protocols::new(protocols.iter().map(|&n| Protocol::new(n).unwrap()));
-        let name = arngll::Name { address: Address::parse(call).unwrap(), port, groups, protocols };
-        let asked = v1::bind_request::Protocol::Arngll(arngll::Bind { name }.into());
+            arngll::wire::Protocols::new(protocols.iter().map(|&n| Protocol::new(n).unwrap()));
+        let name =
+            arngll::wire::Name { address: Address::parse(call).unwrap(), port, groups, protocols };
+        let asked = v1::bind_request::Protocol::Arngll(arngll::wire::Bind { name }.into());
         let v1::bound::Protocol::Arngll(bound) = self.bind(client, asked).await? else {
             panic!("not an ARNGLL endpoint");
         };
@@ -149,12 +150,12 @@ impl Station {
 
 pub(super) async fn arngll_event(
     events: &mut Events<v1::arngll::ListenEvent>,
-) -> arngll::ListenEvent {
+) -> arngll::wire::ListenEvent {
     let event = tokio::time::timeout(SOON, events.next()).await.expect("an event");
     event.expect("the stream goes on").unwrap().try_into().unwrap()
 }
 
-async fn heard_by(events: &mut Events<v1::ax25::ListenEvent>) -> ax25::Received {
+async fn heard_by(events: &mut Events<v1::ax25::ListenEvent>) -> ax25::wire::Received {
     match next::<Ax25, _>(events).await {
         ListenEvent::Received(packet) => packet,
         other => panic!("{other:?} is not a packet"),
@@ -165,8 +166,8 @@ async fn heard_by(events: &mut Events<v1::ax25::ListenEvent>) -> ax25::Received 
 async fn a_packet_goes_out_as_one_ui_frame_on_the_port_and_path_it_names() {
     let station = station();
     let client = station.registered().await;
-    let via = ax25::Path::new(vec![id("K1ABC"), id("WIDE2-1")]).unwrap();
-    let beacon = ax25::Send { via, ..packet("N0CALL-10", "APZ001", b">on the air") };
+    let via = ax25::wire::Path::new(vec![id("K1ABC"), id("WIDE2-1")]).unwrap();
+    let beacon = ax25::wire::Send { via, ..packet("N0CALL-10", "APZ001", b">on the air") };
     let sent = station.sends_ui(&client, beacon).await.unwrap();
     assert_eq!(sent, Sent::Ax25(v1::ax25::Sent {}));
     let mut expected = vec![
@@ -184,19 +185,19 @@ async fn a_packet_the_station_cannot_send_is_refused_and_nothing_goes_out() {
     let (client, other) = (station.registered().await, station.registered().await);
     station.bind_ax25(&other, ax25("KZ2X-7")).await.unwrap();
     let plain = || packet("KZ2X-9", "QST", b"hello");
-    let on = |name: &str| ax25::Send { port: port::Name::parse(name).unwrap(), ..plain() };
+    let on = |name: &str| ax25::wire::Send { port: port::Name::parse(name).unwrap(), ..plain() };
     let il2p = Mode { modulation: Modulation::Afsk1200, framing: Framing::Il2p };
     let long = Bytes::from(vec![0; 257]);
     for (asked, why, said) in [
         (on("hf"), ErrorReason::NoSuchPort, "ax25.port: there is no port hf"),
         (on("local"), ErrorReason::NoSuchPort, "ax25.port: there is no port local"),
         (
-            ax25::Send { mode: Some(il2p), ..plain() },
+            ax25::wire::Send { mode: Some(il2p), ..plain() },
             ErrorReason::ModeNotOffered,
             "ax25.mode: the port does not offer it",
         ),
         (
-            ax25::Send { info: long, ..plain() },
+            ax25::wire::Send { info: long, ..plain() },
             ErrorReason::Malformed,
             "ax25.info: 257 bytes is more than the 256 of a frame on vhf",
         ),
@@ -206,9 +207,9 @@ async fn a_packet_the_station_cannot_send_is_refused_and_nothing_goes_out() {
         assert_eq!((reason(&refused), refused.message()), (why, said));
     }
     assert!(station.vhf.is_empty());
-    let full = ax25::Send { info: Bytes::from(vec![0; 256]), ..plain() };
+    let full = ax25::wire::Send { info: Bytes::from(vec![0; 256]), ..plain() };
     let afsk = Mode { modulation: Modulation::Afsk1200, framing: Framing::Hdlc };
-    station.sends_ui(&client, ax25::Send { mode: Some(afsk), ..full }).await.unwrap();
+    station.sends_ui(&client, ax25::wire::Send { mode: Some(afsk), ..full }).await.unwrap();
     assert_eq!(station.on_the_air().await.len(), 16 + 256);
     station.sends_ui(&other, packet("KZ2X-7", "QST", b"hello")).await.unwrap();
 }
@@ -239,8 +240,10 @@ async fn a_raw_frame_goes_out_as_given_from_an_endpoint_that_is_its_source_or_re
         let refused = station.sends_raw(&client, raw(not_ours)).await.unwrap_err();
         assert_eq!(reason(&refused), ErrorReason::SourceNotBound);
     }
-    let uhf =
-        ax25::SendRaw { port: port::Name::parse("uhf").unwrap(), ..raw(frame("KZ2X-7", &[])) };
+    let uhf = ax25::wire::SendRaw {
+        port: port::Name::parse("uhf").unwrap(),
+        ..raw(frame("KZ2X-7", &[]))
+    };
     let refused = station.sends_raw(&client, uhf).await.unwrap_err();
     assert_eq!(reason(&refused), ErrorReason::SourceNotBound);
     assert!(station.vhf.is_empty());
@@ -264,7 +267,7 @@ async fn a_packet_reaches_the_most_specific_endpoint_it_is_addressed_to_and_no_o
     let station = station();
     let (client, other) = (station.registered().await, station.registered().await);
     let open = station::Pattern { callsign: id("KZ2X").callsign(), ssid: None };
-    let any = Bind { name: ax25::Name::new(open, vec![]), backlog: None, answer_time: None };
+    let any = Bind { name: ax25::wire::Name::new(open, vec![]), backlog: None, answer_time: None };
     let any = station.bind_ax25(&other, any).await.unwrap();
     let mut any = station.listen(&other, &any.endpoint).await.unwrap();
     let seven = station.bind_ax25(&client, ax25("KZ2X-7")).await.unwrap();
@@ -285,7 +288,7 @@ async fn a_packet_reaches_the_most_specific_endpoint_it_is_addressed_to_and_no_o
 
     let packet = heard_by(&mut seven).await;
     assert!((before..=jiff::Timestamp::now()).contains(&packet.at));
-    let expected = ax25::Received {
+    let expected = ax25::wire::Received {
         port: vhf_port(),
         at: packet.at,
         source: id("N7LEM"),
@@ -332,8 +335,8 @@ async fn a_packet_under_a_listed_pid_is_sent_only_by_the_client_that_lists_it() 
     let (one, two) = (station.registered().await, station.registered().await);
     station.bind_ax25(&one, ax25("KZ2X-7")).await.unwrap();
     station.bind_ax25(&two, listing("KZ2X-7", &[0xCC])).await.unwrap();
-    let ip = ax25::Send {
-        pid: ax25::ClientPid::try_from(0xCC).unwrap(),
+    let ip = ax25::wire::Send {
+        pid: ax25::wire::ClientPid::try_from(0xCC).unwrap(),
         ..packet("KZ2X-7", "QST", b"ip")
     };
 
@@ -397,13 +400,13 @@ async fn an_arngll_message_is_acknowledged_once_its_endpoint_is_listened_on() {
     let station = station();
     let client = station.registered().await;
     for call in ["KZ2X", "NJ7P"] {
-        let name = arngll::Name {
+        let name = arngll::wire::Name {
             address: Address::parse(call).unwrap(),
             port: vhf_port(),
             groups: vec![],
             protocols: None,
         };
-        let asked = v1::bind_request::Protocol::Arngll(arngll::Bind { name }.into());
+        let asked = v1::bind_request::Protocol::Arngll(arngll::wire::Bind { name }.into());
         let v1::bound::Protocol::Arngll(bound) = station.bind(&client, asked).await.unwrap() else {
             panic!("not an ARNGLL endpoint");
         };
@@ -419,7 +422,7 @@ async fn an_arngll_message_is_acknowledged_once_its_endpoint_is_listened_on() {
         let (ack, _) = FrameInfo::parse(&station.on_the_air().await).unwrap();
         assert_eq!(ack.frame_type(), FrameType::Ack);
         assert_eq!(ack.ack_crc(), relay::acknowledgment(&raw));
-        let arngll::ListenEvent::Received(packet) = arngll_event(&mut events).await else {
+        let arngll::wire::ListenEvent::Received(packet) = arngll_event(&mut events).await else {
             panic!("not a packet");
         };
         assert_eq!(packet.payload, Bytes::from_static(b"heard"));
@@ -433,7 +436,7 @@ async fn an_arngll_message_to_a_station_is_sent_until_acknowledged_or_given_up()
     let client = station.registered().await;
     let il2p = reception().mode;
     station.switch.modem_lists(VHF, il2p.into_iter().collect());
-    let in_il2p = arngll::Send { mode: il2p, ..message(to_station("N7LEM")) };
+    let in_il2p = arngll::wire::Send { mode: il2p, ..message(to_station("N7LEM")) };
     let asked = station.sends_arngll(&client, in_il2p);
     let acknowledged = async {
         let (_, fire) = acks.recv().await.unwrap();
@@ -463,11 +466,11 @@ async fn an_arngll_message_to_a_station_is_sent_until_acknowledged_or_given_up()
     assert_eq!(sent.unwrap(), Sent::Arngll(v1::arngll::Sent { acknowledged: false, tries: 4 }));
 }
 
-fn under(protocol: u32, payload: &'static [u8]) -> arngll::Send {
-    arngll::Send {
+fn under(protocol: u32, payload: &'static [u8]) -> arngll::wire::Send {
+    arngll::wire::Send {
         payload: Bytes::from_static(payload),
         protocol: Protocol::new(protocol),
-        ..message(arngll::Destination::AllStations)
+        ..message(arngll::wire::Destination::AllStations)
     }
 }
 
@@ -508,7 +511,7 @@ async fn a_packet_from_an_endpoint_that_lists_no_protocol_is_sent_untouched() {
     let station = station();
     let client = station.registered().await;
     let _all = station.bind_arngll(&client, "KZ2X", "vhf").await.unwrap();
-    station.sends_arngll(&client, message(arngll::Destination::AllStations)).await.unwrap();
+    station.sends_arngll(&client, message(arngll::wire::Destination::AllStations)).await.unwrap();
     assert_eq!(payload_on_the_air(&station).await, b"hello");
 }
 
@@ -516,16 +519,17 @@ async fn a_packet_from_an_endpoint_that_lists_no_protocol_is_sent_untouched() {
 async fn an_arngll_message_to_all_stations_is_sent_once_and_asks_nothing() {
     let station = station();
     let (client, other) = (station.registered().await, station.registered().await);
-    let sent = station.sends_arngll(&client, message(arngll::Destination::AllStations)).await;
+    let sent = station.sends_arngll(&client, message(arngll::wire::Destination::AllStations)).await;
     assert_eq!(sent.unwrap(), Sent::Arngll(v1::arngll::Sent { acknowledged: false, tries: 1 }));
     let on_the_air = station.on_the_air().await;
     let (info, _) = FrameInfo::parse(&on_the_air).unwrap();
-    assert_eq!(info.dst(), urf::types::arngll::HamAddr::BROADCAST);
+    assert_eq!(info.dst(), urf::arngll::HamAddr::BROADCAST);
     assert_eq!(relay::generate_ack(&info, &on_the_air), None);
     let _held = station.bind_arngll(&other, "KZ2X", "vhf").await.unwrap();
     let refused = station.sends_arngll(&client, message(to_station("N7LEM"))).await.unwrap_err();
     assert_eq!(reason(&refused), ErrorReason::InUse);
-    let long = arngll::Send { payload: Bytes::from(vec![0; 257]), ..message(to_station("N7LEM")) };
+    let long =
+        arngll::wire::Send { payload: Bytes::from(vec![0; 257]), ..message(to_station("N7LEM")) };
     let refused = station.sends_arngll(&other, long).await.unwrap_err();
     let why = "arngll.payload: 257 bytes is more than the 256 of a frame on vhf";
     assert_eq!((reason(&refused), refused.message()), (ErrorReason::Malformed, why));
@@ -553,20 +557,20 @@ async fn an_arngll_endpoint_hears_what_is_for_it_and_for_all_and_the_station_ack
     assert_eq!(ack.frame_type(), FrameType::Ack);
     assert_eq!(ack.ack_crc(), relay::acknowledgment(&raw));
     hears(ham("KZ2X-9"), None, b"for nobody");
-    hears(urf::types::arngll::HamAddr::BROADCAST, None, b"for all");
+    hears(urf::arngll::HamAddr::BROADCAST, None, b"for all");
     assert!(station.vhf.is_empty(), "neither is acknowledged");
 
-    let arngll::ListenEvent::Received(packet) = arngll_event(&mut kz2x).await else {
+    let arngll::wire::ListenEvent::Received(packet) = arngll_event(&mut kz2x).await else {
         panic!("not a packet");
     };
-    let expected = arngll::Received {
+    let expected = arngll::wire::Received {
         port: vhf_port(),
         at: packet.at,
         source: Address::parse("N7LEM").unwrap(),
         destination: to_station("KZ2X"),
-        relayed: Some(arngll::Relayed {
+        relayed: Some(arngll::wire::Relayed {
             relay: Address::parse("W1AW").unwrap(),
-            direction: Some(arngll::Direction::FromRelay),
+            direction: Some(arngll::wire::Direction::FromRelay),
         }),
         payload: Bytes::from_static(b"for one"),
         reception: Some(reception()),
@@ -574,10 +578,10 @@ async fn an_arngll_endpoint_hears_what_is_for_it_and_for_all_and_the_station_ack
     };
     assert_eq!(packet, expected);
     for events in [&mut kz2x, &mut nj7p] {
-        let arngll::ListenEvent::Received(packet) = arngll_event(events).await else {
+        let arngll::wire::ListenEvent::Received(packet) = arngll_event(events).await else {
             panic!("not a packet");
         };
-        assert_eq!(packet.destination, arngll::Destination::AllStations);
+        assert_eq!(packet.destination, arngll::wire::Destination::AllStations);
         assert_eq!(packet.payload, Bytes::from_static(b"for all"));
     }
     let nothing = tokio::time::timeout(Duration::from_millis(20), uhf.next()).await;
@@ -600,12 +604,13 @@ async fn a_packet_to_a_group_reaches_each_endpoint_on_its_port_that_asked_for_th
     assert!(station.vhf.is_empty(), "neither is acknowledged");
 
     let heard = async |events: &mut Events<v1::arngll::ListenEvent>| {
-        let arngll::ListenEvent::Received(packet) = arngll_event(events).await else {
+        let arngll::wire::ListenEvent::Received(packet) = arngll_event(events).await else {
             panic!("not a packet");
         };
         (packet.destination, packet.payload)
     };
-    let to = |group, payload| (arngll::Destination::Group(group), Bytes::from_static(payload));
+    let to =
+        |group, payload| (arngll::wire::Destination::Group(group), Bytes::from_static(payload));
     assert_eq!(heard(&mut both).await, to(mdns, b"to mdns"));
     assert_eq!(heard(&mut both).await, to(nodes, b"to node"));
     assert_eq!(heard(&mut one).await, to(nodes, b"to node"));
@@ -620,7 +625,8 @@ async fn a_packet_is_sent_to_a_group_once_and_asks_nothing() {
     let station = station();
     let client = station.registered().await;
     let group = Group::Ipv4([0, 0, 251]);
-    let sent = station.sends_arngll(&client, message(arngll::Destination::Group(group))).await;
+    let sent =
+        station.sends_arngll(&client, message(arngll::wire::Destination::Group(group))).await;
     assert_eq!(sent.unwrap(), Sent::Arngll(v1::arngll::Sent { acknowledged: false, tries: 1 }));
     let on_the_air = station.on_the_air().await;
     let (info, payload) = FrameInfo::parse(&on_the_air).unwrap();
@@ -642,14 +648,14 @@ async fn a_client_that_gives_up_on_an_acknowledgment_stops_the_sending() {
     assert_eq!(station.vhf.try_iter().count(), 1);
 }
 
-fn heard_on(station: &Station, to: urf::types::arngll::HamAddr, payload: &[u8]) {
+fn heard_on(station: &Station, to: urf::arngll::HamAddr, payload: &[u8]) {
     let info = FrameInfo::data(to, ham("N7LEM"), None);
     let raw = info.with_ack_requested(false).to_vec(payload);
     station.switch.route_frame_at(VHF, &raw, Some(reception()), Instant::now());
 }
 
 async fn received(events: &mut Events<v1::arngll::ListenEvent>) -> (Vec<u8>, Option<u32>) {
-    let arngll::ListenEvent::Received(packet) = arngll_event(events).await else {
+    let arngll::wire::ListenEvent::Received(packet) = arngll_event(events).await else {
         panic!("not a packet");
     };
     (packet.payload.to_vec(), packet.protocol.map(Protocol::get))
@@ -690,7 +696,7 @@ async fn a_frame_to_all_stations_goes_to_every_endpoint_that_lists_its_protocol_
     let mut four = station.bind_arngll_listing(&client, ("KZ2X", "vhf"), &[], &[4]).await.unwrap();
     let mut five = station.bind_arngll_listing(&client, ("NJ7P", "vhf"), &[], &[5]).await.unwrap();
     let mut rest = station.bind_arngll(&client, "KZ2X", "vhf").await.unwrap();
-    heard_on(&station, urf::types::arngll::HamAddr::BROADCAST, &[0x04, b'i', b'p']);
+    heard_on(&station, urf::arngll::HamAddr::BROADCAST, &[0x04, b'i', b'p']);
     assert_eq!(received(&mut four).await, (b"ip".to_vec(), Some(4)));
     assert_eq!(received(&mut rest).await, (vec![0x04, b'i', b'p'], None));
     nothing_for(&mut five).await;
@@ -701,7 +707,7 @@ async fn a_frame_to_a_group_goes_to_the_endpoints_that_named_it_and_list_its_pro
     let station = station();
     let client = station.registered().await;
     let group = Group::Ipv4([0, 0, 9]);
-    let to = arngll::Destination::Group(group).ham_addr();
+    let to = arngll::wire::Destination::Group(group).ham_addr();
     let mut named =
         station.bind_arngll_listing(&client, ("KZ2X", "vhf"), &[group], &[4]).await.unwrap();
     let mut unnamed =
@@ -752,13 +758,13 @@ async fn an_endpoints_groups_are_replaced_while_it_listens() {
     let station = station();
     let (client, other) = (station.registered().await, station.registered().await);
     let (a, b) = (Group::Ipv4([0, 0, 1]), Group::Ipv4([0, 0, 2]));
-    let name = arngll::Name {
+    let name = arngll::wire::Name {
         address: Address::parse("KZ2X").unwrap(),
         port: port::Name::parse("vhf").unwrap(),
         groups: vec![a],
         protocols: None,
     };
-    let asked = v1::bind_request::Protocol::Arngll(arngll::Bind { name }.into());
+    let asked = v1::bind_request::Protocol::Arngll(arngll::wire::Bind { name }.into());
     let v1::bound::Protocol::Arngll(bound) = station.bind(&client, asked).await.unwrap() else {
         panic!("not an ARNGLL endpoint");
     };
@@ -769,7 +775,7 @@ async fn an_endpoints_groups_are_replaced_while_it_listens() {
     let refused = set_groups(&station, &other, bound.endpoint.clone(), &[b]).await.unwrap_err();
     assert_eq!(reason(&refused), ErrorReason::UnknownDescriptor);
     set_groups(&station, &client, bound.endpoint, &[b]).await.unwrap();
-    heard_on(&station, arngll::Destination::Group(a).ham_addr(), b"to a");
-    heard_on(&station, arngll::Destination::Group(b).ham_addr(), b"to b");
+    heard_on(&station, arngll::wire::Destination::Group(a).ham_addr(), b"to a");
+    heard_on(&station, arngll::wire::Destination::Group(b).ham_addr(), b"to b");
     assert_eq!(received(&mut events).await, (b"to b".to_vec(), None));
 }

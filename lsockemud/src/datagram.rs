@@ -6,7 +6,7 @@ use bytes::Bytes;
 use rax25_wire::Reply;
 use rustix::io::Errno;
 use tokio::sync::mpsc;
-use urf::wire::ax25::Received;
+use urf::ax25::wire::Received;
 use urf::wire::calls::Ax25;
 
 use crate::linux;

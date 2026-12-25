@@ -13,7 +13,7 @@
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-use urf::types::netrom::routing::{Destination, Word};
+use urf::netrom::routing::{Destination, Word};
 
 use interop::packetd as support;
 use support::{

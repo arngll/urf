@@ -25,9 +25,9 @@ use winnow::prelude::*;
 use winnow::{binary, token};
 
 use crate::codec::wire::{self, Input};
+use crate::rose::Address;
 use crate::station;
 use crate::station::codec::{DecodeError, WireId};
-use crate::types::rose::Address;
 
 const NATIONAL: u8 = 0x00;
 const CCITT: u8 = 0x0F;
@@ -134,8 +134,8 @@ impl<'a> FromExternalError<Input<'a>, DecodeError> for Error {
     }
 }
 
-impl<'a> FromExternalError<Input<'a>, crate::types::rose::ParseError> for Error {
-    fn from_external_error(_: &Input<'a>, _: crate::types::rose::ParseError) -> Self {
+impl<'a> FromExternalError<Input<'a>, crate::rose::ParseError> for Error {
+    fn from_external_error(_: &Input<'a>, _: crate::rose::ParseError) -> Self {
         Self::BadAddress
     }
 }

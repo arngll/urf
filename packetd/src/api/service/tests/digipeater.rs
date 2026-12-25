@@ -5,7 +5,7 @@ use urf_protocol::ax25::Seq;
 use super::*;
 
 fn digipeater(call: &str) -> Bind<Ax25> {
-    Bind { name: ax25::Name::digipeater(id(call), vec![]), backlog: None, answer_time: None }
+    Bind { name: ax25::wire::Name::digipeater(id(call), vec![]), backlog: None, answer_time: None }
 }
 
 fn along(mut frame: Frame, path: &[(&str, bool)]) -> Frame {
@@ -15,8 +15,8 @@ fn along(mut frame: Frame, path: &[(&str, bool)]) -> Frame {
     frame
 }
 
-fn path(calls: &[&str]) -> ax25::Path {
-    ax25::Path::new(calls.iter().map(|call| id(call)).collect()).unwrap()
+fn path(calls: &[&str]) -> ax25::wire::Path {
+    ax25::wire::Path::new(calls.iter().map(|call| id(call)).collect()).unwrap()
 }
 
 fn text(from: &str, to: &str, ns: u8, nr: u8, info: &'static [u8]) -> Frame {
@@ -59,14 +59,14 @@ async fn a_call_through_a_digipeater_rings_as_the_station_called_and_is_answered
     let client = station.registered().await;
     let (_events, ring) = station.rung_through(&client, USER_TO_SWITCH).await;
     let behind = path(&["175520", "2080"]);
-    assert_eq!(ring.caller, ax25::Caller { behind, ..caller("W1AW", "VE7APU") });
+    assert_eq!(ring.caller, ax25::wire::Caller { behind, ..caller("W1AW", "VE7APU") });
     assert!(station.vhf.is_empty(), "nothing is repeated or answered before the client answers");
 
     let circuit = connected(station.answer_ax25(&client, &ring.ringing).await.unwrap());
-    let expected = ax25::Established {
+    let expected = ax25::wire::Established {
         remote: id("W1AW"),
         local: id("VE7APU"),
-        ..over_afsk(ax25::Version::V2_0)
+        ..over_afsk(ax25::wire::Version::V2_0)
     };
     assert_eq!(circuit.established, expected);
     let ua = Frame::response_u(id("W1AW"), id("VE7APU"), Unnumbered::Ua, Final::Final);
@@ -88,8 +88,11 @@ async fn a_digipeater_that_repeated_before_the_endpoints_address_is_the_way_back
     let client = station.registered().await;
     let user_to_switch = [("W1XX", true), ("NJ7P", false), ("2080", false)];
     let (_events, ring) = station.rung_through(&client, &user_to_switch).await;
-    let expected =
-        ax25::Caller { via: path(&["W1XX"]), behind: path(&["2080"]), ..caller("W1AW", "VE7APU") };
+    let expected = ax25::wire::Caller {
+        via: path(&["W1XX"]),
+        behind: path(&["2080"]),
+        ..caller("W1AW", "VE7APU")
+    };
     assert_eq!(ring.caller, expected);
 
     connected(station.answer_ax25(&client, &ring.ringing).await.unwrap());
@@ -117,7 +120,7 @@ async fn an_answer_through_a_digipeater_under_a_pid_another_client_lists_at_its_
     let (_events, ring) = station.rung_through(&one, USER_TO_SWITCH).await;
     station.bind_ax25(&two, listing("NJ7P", &[0xCC])).await.unwrap();
 
-    let ip = ax25::Setting::Pid(ax25::ClientPid::IP);
+    let ip = ax25::wire::Setting::Pid(ax25::wire::ClientPid::IP);
     let refused = station.answer_ax25_with(&one, &ring.ringing, vec![ip]).await.unwrap_err();
     assert_eq!(reason(&refused), ErrorReason::InUse);
 }
@@ -129,14 +132,14 @@ async fn an_answer_through_a_digipeater_is_not_refused_for_a_pid_listed_at_the_s
     let (_events, ring) = station.rung_through(&one, USER_TO_SWITCH).await;
     station.bind_ax25(&two, listing("VE7APU", &[0xCC])).await.unwrap();
 
-    let ip = ax25::Setting::Pid(ax25::ClientPid::IP);
+    let ip = ax25::wire::Setting::Pid(ax25::wire::ClientPid::IP);
     let answered = station.answer_ax25_with(&one, &ring.ringing, vec![ip]).await.unwrap();
     assert_eq!(connected(answered).established.effective.pid, 0xCC);
 }
 
-fn for_w2vy() -> ax25::Dial {
-    let behalf = ax25::Behalf { source: id("W2VY"), behind: vec![id("617385"), id("3020")] };
-    ax25::Dial {
+fn for_w2vy() -> ax25::wire::Dial {
+    let behalf = ax25::wire::Behalf { source: id("W2VY"), behind: vec![id("617385"), id("3020")] };
+    ax25::wire::Dial {
         destination: id("N7LEM"),
         via: path(&["K1ABC"]),
         behalf: Some(behalf),
@@ -163,11 +166,11 @@ async fn a_call_placed_from_a_digipeater_goes_for_its_source_marked_and_carries_
     station.hears(&along(ua, BACK_TO_W2VY));
     let circuit = connected::<Ax25>(outcome(&mut events).await);
     assert!(station.vhf.is_empty(), "the answer is not repeated");
-    let expected = ax25::Established {
+    let expected = ax25::wire::Established {
         remote: id("N7LEM"),
         local: id("W2VY"),
         via: path(&["K1ABC"]),
-        ..over_afsk(ax25::Version::V2_0)
+        ..over_afsk(ax25::wire::Version::V2_0)
     };
     assert_eq!(circuit.established, expected);
 
@@ -219,15 +222,15 @@ async fn only_a_digipeater_places_a_call_for_another_station_and_it_names_one() 
         )
     );
 
-    let with_ssid = ax25::Dial { ssid: Some(id("W2VY-1").ssid()), ..for_w2vy() };
+    let with_ssid = ax25::wire::Dial { ssid: Some(id("W2VY-1").ssid()), ..for_w2vy() };
     let refused = station.connect_ax25(&client, &from_a_digipeater.endpoint, with_ssid).await;
     assert_eq!(
         malformed(&refused.err().unwrap()),
         (ErrorReason::Malformed, "dial.ssid: a call placed for another station names no SSID")
     );
 
-    let under_pid = ax25::Dial {
-        options: Settings::new(vec![ax25::Setting::Pid(ax25::ClientPid::IP)]).unwrap(),
+    let under_pid = ax25::wire::Dial {
+        options: Settings::new(vec![ax25::wire::Setting::Pid(ax25::wire::ClientPid::IP)]).unwrap(),
         ..for_w2vy()
     };
     let refused = station.connect_ax25(&client, &from_a_digipeater.endpoint, under_pid).await;
@@ -335,7 +338,7 @@ async fn a_caller_that_gives_up_through_a_digipeater_has_abandoned_its_call() {
     let (mut events, ring) = station.rung_through(&client, USER_TO_SWITCH).await;
 
     station.hears(&along(disc("W1AW", "VE7APU"), USER_TO_SWITCH));
-    let gave_up = Cause::Protocol(ax25::Ended::Disconnected);
+    let gave_up = Cause::Protocol(ax25::wire::Ended::Disconnected);
     assert_eq!(next(&mut events).await, ListenEvent::<Ax25>::Abandoned(ring.ringing, gave_up));
     let dm = Frame::response_u(id("W1AW"), id("VE7APU"), Unnumbered::Dm, Final::Final);
     assert_eq!(station.sent_frame().await, along(dm, SWITCH_TO_USER));

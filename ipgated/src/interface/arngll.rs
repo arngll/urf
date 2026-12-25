@@ -5,10 +5,10 @@ use std::net::{Ipv4Addr, Ipv6Addr};
 use std::time::Instant;
 
 use bytes::Bytes;
+use urf::arngll::Address;
+use urf::arngll::wire::Destination;
 use urf::packet::Handle;
-use urf::types::arngll::Address;
 use urf::types::ip::Membership;
-use urf::wire::arngll::Destination;
 use urf::wire::link::Port;
 
 use super::{Carry, Services, Version, Why, addresses};

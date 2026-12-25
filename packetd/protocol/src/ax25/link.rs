@@ -17,7 +17,7 @@ use super::state::{
 };
 use crate::timers::{Attempt, TimerChange};
 use bytes::Bytes;
-use urf::codec::ax25::{Body, CommandResponse, Frame, Unnumbered};
+use urf::ax25::codec::{Body, CommandResponse, Frame, Unnumbered};
 use urf_protocol::ax25::{ControlField, SupervisoryKind, UnnumberedKind};
 use urf_protocol::seq::SequenceNumbers;
 

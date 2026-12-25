@@ -46,8 +46,8 @@ fn written_out(result: i64) -> Reply {
     Reply::Done { result, data: Vec::new() }
 }
 
-fn ui(source: &str, destination: &str, pid: u8, info: &[u8]) -> wire::Received {
-    wire::Received {
+fn ui(source: &str, destination: &str, pid: u8, info: &[u8]) -> ax25::wire::Received {
+    ax25::wire::Received {
         port: port::Name::parse("vhf").unwrap(),
         at: jiff::Timestamp::UNIX_EPOCH,
         source: id(source),
@@ -295,7 +295,7 @@ async fn sendto_the_peer_on_a_connected_sequenced_packet_socket_is_written_on_th
 async fn a_ui_frame_from_a_digipeater_that_is_an_interface_is_heard_with_its_bits() {
     let (lsockemud, recorder) = recorded().await;
     let socket = lsockemud.datagram(SOCK_RAW, 0xf0, sockaddr_ax25(KZ2X_7, 1, &[KZ2X_1])).await;
-    let through_kz2x_1 = wire::Received {
+    let through_kz2x_1 = ax25::wire::Received {
         via: vec![Hop { id: id("KZ2X-1"), repeated: true }],
         ..ui("N0CALL", "KZ2X-7", 0xf0, b"hi")
     };

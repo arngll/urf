@@ -6,11 +6,11 @@ use proptest::collection::vec;
 use proptest::prelude::*;
 use rustix::io::Errno;
 use urf::packet::{self, Gone};
+use urf::rose::testing::rose_address;
+use urf::rose::wire::{Cleared, Party, Setting, Station};
 use urf::station;
 use urf::station::testing::id;
-use urf::types::rose::testing::rose_address;
 use urf::wire::calls::{Cause as Failure, Rose};
-use urf::wire::rose::{Cleared, Party, Setting, Station};
 use urf::wire::{Bounded, Local};
 
 use super::*;
@@ -563,11 +563,11 @@ fn a_rose_route_added_is_the_address_its_digits_the_neighbor_its_device_and_digi
     let given = rose_route(FAR, 10, G4KLX, b"ax0", (1, &[N0CALL_7]));
     let added = Admin::AddRoute {
         route: route_to_far(10),
-        digipeaters: urf::wire::ax25::Path::new(vec![id("N0CALL-7")]).unwrap(),
+        digipeaters: urf::ax25::wire::Path::new(vec![id("N0CALL-7")]).unwrap(),
     };
     assert_eq!(Admin::read(AdminName::AddRoute, &given), Ok(added));
     let given = rose_route(FAR, 0, G4KLX, b"ax0", (0, &[NOT_A_CALL]));
-    let none = urf::wire::ax25::Path::new(Vec::new()).unwrap();
+    let none = urf::ax25::wire::Path::new(Vec::new()).unwrap();
     let added = Admin::AddRoute { route: route_to_far(0), digipeaters: none };
     assert_eq!(Admin::read(AdminName::AddRoute, &given), Ok(added));
 }
@@ -630,7 +630,7 @@ fn a_rose_route_reads_its_device_to_the_first_nul_and_no_digipeater_past_its_cou
     let mut given = rose_route(FAR, 10, G4KLX, b"ax0", (0, &[]));
     given[19..31].fill(0xa5);
     given[32..].fill(0x5a);
-    let none = urf::wire::ax25::Path::new(Vec::new()).unwrap();
+    let none = urf::ax25::wire::Path::new(Vec::new()).unwrap();
     let added = Admin::AddRoute { route: route_to_far(10), digipeaters: none };
     assert_eq!(Admin::read(AdminName::AddRoute, &given), Ok(added));
     assert_eq!(

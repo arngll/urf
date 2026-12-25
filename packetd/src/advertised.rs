@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: ISC
 
+use urf::netrom::Alias;
+use urf::netrom::routing::Quality;
 use urf::station;
-use urf::types::netrom::Alias;
-use urf::types::netrom::routing::Quality;
 
 use crate::listener;
 use crate::router;

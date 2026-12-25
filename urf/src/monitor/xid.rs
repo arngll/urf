@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: ISC
 
-use crate::codec::ax25::xid::{HdlcOptions, XidParams};
+use crate::ax25::codec::xid::{HdlcOptions, XidParams};
 
 const MODULI: [(HdlcOptions, &str); 2] = [(HdlcOptions::MOD8, "8"), (HdlcOptions::MOD128, "128")];
 

@@ -2,7 +2,7 @@
 
 use rax25_wire::{Call, Kind, Reply};
 use rustix::io::Errno;
-use urf::codec;
+use urf::ax25;
 use urf::station;
 use urf::types::ax25::Frame;
 use urf::types::interface;
@@ -161,7 +161,7 @@ impl Packet {
             return None;
         }
         let octets = match &observed.frame {
-            Monitored::Ax25(seen) => codec::ax25::Frame::from(&seen.frame).encode(),
+            Monitored::Ax25(seen) => ax25::codec::Frame::from(&seen.frame).encode(),
             Monitored::Undecodable(octets) => octets.clone(),
             Monitored::Arngll(_) => return None,
         };

@@ -3,9 +3,10 @@
 use std::collections::BTreeMap;
 
 use tonic::Status;
+use urf::netrom::Alias;
 use urf::station;
-use urf::types::netrom::Alias;
-use urf::wire::{Malformed, netrom, rose};
+use urf::wire::Malformed;
+use urf::{netrom, rose};
 
 use crate::identity::{Identity, NetromNode, PortIdentity, RoseNode};
 use crate::port;
@@ -45,12 +46,12 @@ pub(crate) fn in_force(
     port_name: impl Fn(port::Num) -> port::Name,
 ) -> station::wire::Identity {
     station::wire::Identity {
-        netrom: identity.netrom.map(|node| netrom::Node {
+        netrom: identity.netrom.map(|node| netrom::wire::Node {
             id: node.id,
             alias: (!node.alias.is_blank()).then_some(node.alias),
             addresses: node.addresses,
         }),
-        rose: identity.rose.map(|node| rose::Node {
+        rose: identity.rose.map(|node| rose::wire::Node {
             ax25: node.ax25,
             address: node.address,
             coverage: node.coverage,

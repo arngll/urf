@@ -6,20 +6,21 @@ use std::time::Duration;
 use bytes::Bytes;
 use packet_api::v1;
 
+use crate::arngll::wire::EndpointStatus as ArngllEndpoint;
+use crate::netrom::routing;
+use crate::rose::MaxCalls;
 use crate::station;
-use crate::types::netrom::routing;
-use crate::types::rose::MaxCalls;
-use crate::types::{arngll, port, time};
-use crate::wire::arngll::EndpointStatus as ArngllEndpoint;
+use crate::types::{port, time};
 use crate::wire::calls::{
     Ax25, CircuitStatus, DialedStatus, EndpointStatus, HandedCall, Netrom, Offered, RingingStatus,
     Rose,
 };
 use crate::wire::link::{Mode, Port};
 use crate::wire::{
-    Malformed, ax25, each, known, length, moment, netrom, octet, optional, options, port_name,
-    required, rose, span, wires,
+    Malformed, each, known, length, moment, octet, optional, options, port_name, required, span,
+    wires,
 };
+use crate::{arngll, ax25, netrom, rose};
 
 pub const CLIENT_KEY: &str = "packet-client-bin";
 
@@ -139,8 +140,8 @@ impl From<PortIdentity> for v1::PortIdentity {
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Identity {
-    pub netrom: Option<netrom::Node>,
-    pub rose: Option<rose::Node>,
+    pub netrom: Option<netrom::wire::Node>,
+    pub rose: Option<rose::wire::Node>,
     pub arngll: Option<arngll::Address>,
     pub ports: Vec<PortIdentity>,
 }
@@ -219,17 +220,17 @@ impl From<Configuration> for v1::ConfigurationReply {
 pub struct Neighbor {
     pub port: port::Name,
     pub address: station::Id,
-    pub via: ax25::Path,
+    pub via: ax25::wire::Path,
     pub mode: Option<Mode>,
-    pub netrom: Option<netrom::NeighborSettings>,
+    pub netrom: Option<netrom::wire::NeighborSettings>,
     pub max_calls: Option<MaxCalls>,
     pub options: NeighborOptions,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct NeighborOptions {
-    pub link: BTreeSet<ax25::Workaround>,
-    pub call: BTreeSet<rose::Workaround>,
+    pub link: BTreeSet<ax25::wire::Workaround>,
+    pub call: BTreeSet<rose::wire::Workaround>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
@@ -258,8 +259,8 @@ impl NeighborOptions {
 
 fn neighbor_options(link: &[i32], call: &[i32]) -> Result<NeighborOptions, Malformed> {
     Ok(NeighborOptions {
-        link: options("link_options", link, ax25::Workaround::known)?,
-        call: options("call_options", call, rose::Workaround::known)?,
+        link: options("link_options", link, ax25::wire::Workaround::known)?,
+        call: options("call_options", call, rose::wire::Workaround::known)?,
     })
 }
 
@@ -275,7 +276,7 @@ impl TryFrom<v1::Neighbor> for Neighbor {
         Ok(Self {
             port,
             address,
-            via: ax25::Path::parse("via", neighbor.via)?,
+            via: ax25::wire::Path::parse("via", neighbor.via)?,
             mode: optional(neighbor.mode, "mode")?,
             netrom: optional(neighbor.netrom, "netrom")?,
             max_calls: neighbor.max_calls.map(max_calls).transpose()?,
@@ -377,7 +378,7 @@ pub struct NeighborStatus {
     pub bytes_received: u64,
     pub conditions: Option<Conditions>,
     pub quality: Option<u8>,
-    pub rose: Option<rose::NeighborState>,
+    pub rose: Option<rose::wire::NeighborState>,
 }
 
 fn neighbor_in_known_mode(neighbor: Option<v1::Neighbor>) -> Result<Neighbor, Malformed> {
@@ -428,7 +429,7 @@ impl From<NeighborStatus> for v1::NeighborStatus {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RouteRemove {
     Forget(station::Id),
-    Rose(rose::Route),
+    Rose(rose::wire::Route),
 }
 
 impl TryFrom<v1::RouteRemoveRequest> for RouteRemove {
@@ -456,9 +457,9 @@ impl From<RouteRemove> for v1::RouteRemoveRequest {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Loopback {
-    Ax25(ax25::Name),
-    Netrom(netrom::Name),
-    Rose(rose::Name),
+    Ax25(ax25::wire::Name),
+    Netrom(netrom::wire::Name),
+    Rose(rose::wire::Name),
 }
 
 impl TryFrom<v1::Loopback> for Loopback {
@@ -489,7 +490,7 @@ impl From<Loopback> for v1::Loopback {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Routes {
     pub destinations: Vec<routing::Destination>,
-    pub rose: Vec<rose::Route>,
+    pub rose: Vec<rose::wire::Route>,
     pub loopback: Vec<Loopback>,
 }
 
@@ -611,9 +612,9 @@ pub struct Objects {
     pub netrom: ProtocolObjects<Netrom>,
     pub rose: ProtocolObjects<Rose>,
     pub arngll: Vec<ArngllEndpoint>,
-    pub text_on_layer3_links: ax25::Discarded,
-    pub switched: Vec<rose::SwitchedCall>,
-    pub neighbor_links: Vec<ax25::NeighborLink>,
+    pub text_on_layer3_links: ax25::wire::Discarded,
+    pub switched: Vec<rose::wire::SwitchedCall>,
+    pub neighbor_links: Vec<ax25::wire::NeighborLink>,
 }
 
 #[derive(Debug, Clone, PartialEq)]

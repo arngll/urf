@@ -9,16 +9,16 @@ use rax25_testkit::program::{FORTIFIED, Linking, Program, Running};
 use rax25_testkit::script;
 use rax25_wire::{Family, Kind, Reply, Request};
 use tokio::runtime::Runtime;
+use urf::ax25::wire::{Effective, Ended, Established, Path as Digipeaters, Version};
+use urf::netrom::wire::Node;
 use urf::packet::double::{Double, Recorder};
+use urf::rose;
+use urf::rose::Address;
 use urf::station::testing::id;
 use urf::station::wire::Identity;
 use urf::types::port;
-use urf::types::rose::Address;
-use urf::wire::ax25::{Effective, Ended, Established, Path as Digipeaters, Version};
 use urf::wire::calls::{Cause, Figures};
 use urf::wire::link::{Link, Medium};
-use urf::wire::netrom::Node;
-use urf::wire::rose;
 
 use crate::lsockemud::programs::SOURCES;
 use crate::lsockemud::programs::lsockemud::{Daemon, PATIENCE, Packetd};
@@ -55,7 +55,7 @@ impl Station {
 
 pub fn at_every_interface() -> Identity {
     let node = Node { id: id("KZ2X"), alias: None, addresses: [id("KZ2X-2")].into() };
-    let rose = rose::Node {
+    let rose = rose::wire::Node {
         ax25: id("KZ2X"),
         address: Address::parse_str("3100123456").unwrap(),
         coverage: Vec::new(),

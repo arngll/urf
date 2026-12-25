@@ -16,10 +16,11 @@ use rustix::net::SendFlags;
 use rustix::net::{AddressFamily, SocketAddrUnix, SocketFlags, SocketType, sockopt};
 use rustix::process::{Uid, getuid};
 use tempfile::TempDir;
+use urf::ax25;
+use urf::ax25::wire::Path as Digipeaters;
 use urf::packet::double::{Double, Recorder, serve_at};
 use urf::station::testing::id;
 use urf::types::port;
-use urf::wire::ax25::{self as wire, Path as Digipeaters};
 use urf::wire::calls::{self, Figures, SequenceNumbers};
 use urf::wire::link::{Link, Medium, Offers, Port};
 
@@ -375,13 +376,13 @@ fn connect_request(options: Vec<v1::ax25::Option>) -> v1::ax25::ConnectRequest {
     v1::ax25::ConnectRequest { endpoint: Some(v1::ax25::Endpoint { descriptor }), dial: Some(dial) }
 }
 
-fn established() -> wire::Established {
-    wire::Established {
+fn established() -> ax25::wire::Established {
+    ax25::wire::Established {
         remote: id("N0CALL"),
         local: id("KZ2X-7"),
         via: Digipeaters::new(vec![id("G4KLX")]).unwrap(),
-        effective: wire::Effective {
-            version: Some(wire::Version::V2_0),
+        effective: ax25::wire::Effective {
+            version: Some(ax25::wire::Version::V2_0),
             modulus: None,
             window: 4,
             n1: 256,
@@ -1673,7 +1674,7 @@ async fn after_an_orderly_disconnect_an_empty_read_is_enotconn_whenever_it_began
 #[tokio::test]
 async fn a_read_waiting_when_the_circuit_timed_out_is_etimedout_once_and_then_enotconn() {
     let (lsockemud, recorder, socket) = on_a_circuit().await;
-    recorder.ends(0, calls::Cause::Protocol(wire::Ended::TimedOut));
+    recorder.ends(0, calls::Cause::Protocol(ax25::wire::Ended::TimedOut));
     assert_eq!(read(&socket, 1).await, [Vec::<u8>::new()]);
     assert_eq!(lsockemud.empty_read(&socket, false, WAITING).await, failed(libc::ETIMEDOUT));
     assert_eq!(lsockemud.empty_read(&socket, false, WAITING).await, failed(libc::ENOTCONN));
@@ -1683,7 +1684,7 @@ async fn a_read_waiting_when_the_circuit_timed_out_is_etimedout_once_and_then_en
 #[tokio::test]
 async fn a_read_begun_after_the_circuit_timed_out_is_enotconn_and_so_error_etimedout_once() {
     let (lsockemud, recorder, socket) = on_a_circuit().await;
-    recorder.ends(0, calls::Cause::Protocol(wire::Ended::TimedOut));
+    recorder.ends(0, calls::Cause::Protocol(ax25::wire::Ended::TimedOut));
     assert_eq!(read(&socket, 1).await, [Vec::<u8>::new()]);
     assert_eq!(lsockemud.empty_read(&socket, false, LATER).await, failed(libc::ENOTCONN));
     let timed_out = libc::ETIMEDOUT.to_le_bytes();
@@ -1694,7 +1695,7 @@ async fn a_read_begun_after_the_circuit_timed_out_is_enotconn_and_so_error_etime
 #[tokio::test]
 async fn a_read_waiting_when_the_far_end_reset_the_circuit_is_econnreset_once() {
     let (lsockemud, recorder, socket) = on_a_circuit().await;
-    recorder.ends(0, calls::Cause::Protocol(wire::Ended::Reset));
+    recorder.ends(0, calls::Cause::Protocol(ax25::wire::Ended::Reset));
     assert_eq!(read(&socket, 1).await, [Vec::<u8>::new()]);
     assert_eq!(lsockemud.empty_read(&socket, false, WAITING).await, failed(libc::ECONNRESET));
     assert_eq!(lsockemud.empty_read(&socket, false, WAITING).await, failed(libc::ENOTCONN));
@@ -1703,7 +1704,7 @@ async fn a_read_waiting_when_the_far_end_reset_the_circuit_is_econnreset_once() 
 #[tokio::test]
 async fn a_read_waiting_when_the_far_end_sent_dm_with_all_acknowledged_is_econnreset_once() {
     let (lsockemud, recorder, socket) = on_a_circuit().await;
-    recorder.ends(0, calls::Cause::Protocol(wire::Ended::DmAllAcknowledged));
+    recorder.ends(0, calls::Cause::Protocol(ax25::wire::Ended::DmAllAcknowledged));
     assert_eq!(read(&socket, 1).await, [Vec::<u8>::new()]);
     assert_eq!(lsockemud.empty_read(&socket, false, WAITING).await, failed(libc::ECONNRESET));
     assert_eq!(lsockemud.empty_read(&socket, false, WAITING).await, failed(libc::ENOTCONN));
@@ -1713,7 +1714,7 @@ async fn a_read_waiting_when_the_far_end_sent_dm_with_all_acknowledged_is_econnr
 #[tokio::test]
 async fn a_read_waiting_when_the_far_end_disconnected_is_enotconn_and_leaves_no_error() {
     let (lsockemud, recorder, socket) = on_a_circuit().await;
-    recorder.ends(0, calls::Cause::Protocol(wire::Ended::Disconnected));
+    recorder.ends(0, calls::Cause::Protocol(ax25::wire::Ended::Disconnected));
     assert_eq!(read(&socket, 1).await, [Vec::<u8>::new()]);
     assert_eq!(lsockemud.empty_read(&socket, false, WAITING).await, failed(libc::ENOTCONN));
     assert_eq!(lsockemud.call(&socket, so_error()).await, done(&[0, 0, 0, 0]));
@@ -1777,8 +1778,8 @@ async fn packetd_ending_the_registration_ends_the_circuits_socket() {
     assert_eq!(lsockemud.call(&socket, Call::GetPeerName).await, failed(libc::ENOTCONN));
 }
 
-fn caller() -> wire::Caller {
-    wire::Caller {
+fn caller() -> ax25::wire::Caller {
+    ax25::wire::Caller {
         remote: id("N0CALL"),
         local: id("KZ2X-7"),
         via: Digipeaters::new(vec![id("G4KLX")]).unwrap(),
@@ -1788,9 +1789,9 @@ fn caller() -> wire::Caller {
             bit_rate: 1200,
             largest_frame: 330,
         },
-        version: Some(wire::Version::V2_0),
+        version: Some(ax25::wire::Version::V2_0),
         rides_link: false,
-        pid: wire::ClientPid::TEXT,
+        pid: ax25::wire::ClientPid::TEXT,
         behind: Digipeaters::DIRECT,
     }
 }

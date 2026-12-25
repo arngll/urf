@@ -6,7 +6,8 @@ use std::collections::BTreeMap;
 use std::num::NonZeroU32;
 use std::sync::Arc;
 use std::time::Duration;
-use urf::codec::ax25::Unnumbered;
+use urf::ax25::codec::{Frame, Unnumbered};
+use urf::ax25::wire::{ClientPid, OptionName, Setting};
 
 use crate::session::UP_CAPACITY;
 use bytes::Bytes;
@@ -14,7 +15,6 @@ use protocol::ax25::Version;
 use protocol::ax25::state::{Mod8Window, NegotiatedParams, Timers};
 use protocol::netrom::routing::Via;
 use protocol::timers::TimerChange;
-use urf::codec::ax25::Frame;
 use urf_protocol::ax25::UnnumberedKind;
 use urf_protocol::ax25::{ControlField, Final, Modulus, Poll, PollFinal, Seq, SupervisoryKind};
 
@@ -209,21 +209,21 @@ fn born(
 fn neighbor_with(params: &LinkParams) -> port::Neighbor {
     let mut options = Vec::new();
     if params.least_receive_limit == 260 {
-        options.push(ax25::Workaround::LongInfoFields);
+        options.push(ax25::wire::Workaround::LongInfoFields);
     }
     if params.segment_unnegotiated {
-        options.push(ax25::Workaround::SegmentUnnegotiated);
+        options.push(ax25::wire::Workaround::SegmentUnnegotiated);
     }
     neighbor_with_options(&options)
 }
 
-fn neighbor_with_options(link: &[ax25::Workaround]) -> port::Neighbor {
+fn neighbor_with_options(link: &[ax25::wire::Workaround]) -> port::Neighbor {
     let link = link.iter().copied().collect();
     let options = urf::station::wire::NeighborOptions { link, ..Default::default() };
-    port::Neighbor { via: ax25::Path::DIRECT, mode: None, max_calls: None, options }
+    port::Neighbor { via: ax25::wire::Path::DIRECT, mode: None, max_calls: None, options }
 }
 
-fn n7lem_is_given(lt: &LinkThread, options: &[ax25::Workaround]) {
+fn n7lem_is_given(lt: &LinkThread, options: &[ax25::wire::Workaround]) {
     let n7lem = neighbor_with_options(options);
     let mac = lt.switch.mac(port::num(1)).expect("port 1");
     mac.neighbors_are(BTreeMap::from([(id("N7LEM"), n7lem)]));
@@ -758,7 +758,6 @@ fn link_lifecycle_connect_disconnect() {
 
 use crate::session::{self, Closed, Received, Reset};
 use urf::station::testing::id;
-use urf::wire::ax25::ClientPid;
 use urf_protocol::ax25::Pid;
 
 /// A link with a session attached, not yet connected.
@@ -3942,7 +3941,6 @@ fn the_far_ends_disc_ends_the_text_circuit_and_layer3_on_a_shared_link() {
 use crate::session::Ask;
 use std::num::NonZeroU8;
 use urf::wire::Bounded;
-use urf::wire::ax25::{OptionName, Setting};
 
 fn answered(lt: &mut LinkThread, ask: Ask<Setting>) -> Option<Setting> {
     let (tuning, mut replied) = session::Tuning::new(ask);
@@ -3967,7 +3965,7 @@ fn an_option_set_on_a_link_is_answered_with_what_is_in_effect() {
         (Setting::T2(secs(25)), Setting::T2(secs(20))),
         (Setting::T3(None), Setting::T3(None)),
         (Setting::Idle(Some(secs(9))), Setting::Idle(Some(secs(9)))),
-        (Setting::Version(urf::wire::ax25::Version::V2_2), Setting::Version(V2_0)),
+        (Setting::Version(urf::ax25::wire::Version::V2_2), Setting::Version(V2_0)),
         (Setting::N1(Bounded::new(64).unwrap()), Setting::N1(Bounded::new(256).unwrap())),
         (Setting::Compression(true), Setting::Compression(false)),
     ] {
@@ -4011,7 +4009,7 @@ fn a_window_set_on_a_link_stays_in_its_figures_while_the_link_goes_down() {
     assert_eq!(session.figures().sending.window, NonZeroU8::new(3), "the link is down");
 }
 
-const V2_0: urf::wire::ax25::Version = urf::wire::ax25::Version::V2_0;
+const V2_0: urf::ax25::wire::Version = urf::ax25::wire::Version::V2_0;
 
 #[test]
 fn a_paclen_cuts_what_is_written_after_it_and_not_before() {
@@ -4862,7 +4860,7 @@ fn a_link_with_segment_unnegotiated_sends_no_longer_an_i_field_than_n1() {
 fn a_link_that_is_up_takes_260_octets_while_its_neighbor_has_long_info_fields() {
     let (mut lt, frame_tx, port_rx, rose_rx) = rose_link(256);
     let now = Instant::now();
-    n7lem_is_given(&lt, &[ax25::Workaround::LongInfoFields]);
+    n7lem_is_given(&lt, &[ax25::wire::Workaround::LongInfoFields]);
     let packet = Bytes::from(vec![0x10; 260]);
     hear_at(&mut lt, &frame_tx, &i_frame_with(0, Pid::X25Plp, &packet), now);
     let first = next_tapped(&rose_rx);
@@ -4886,7 +4884,7 @@ fn a_link_that_is_up_segments_while_its_neighbor_has_segment_unnegotiated() {
         assert!(lt.step(Woke::Owner(Owner::Rose, Ok(request)), Instant::now()));
         i_frames_of(&port_rx).iter().map(|(_, info)| info.len()).collect::<Vec<_>>()
     };
-    n7lem_is_given(&lt, &[ax25::Workaround::SegmentUnnegotiated]);
+    n7lem_is_given(&lt, &[ax25::wire::Workaround::SegmentUnnegotiated]);
     assert_eq!(writes(&mut lt), [256, 256, 192]);
     assert!(segments());
 

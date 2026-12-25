@@ -248,7 +248,7 @@ async fn the_answer_time_of_a_call_runs_on_when_it_is_handed_over() {
 
 #[tokio::test]
 async fn a_call_handed_over_is_answered_under_a_pid_unless_a_third_client_lists_it() {
-    let ip = ax25::Setting::Pid(ax25::ClientPid::try_from(0xCC).unwrap());
+    let ip = ax25::wire::Setting::Pid(ax25::wire::ClientPid::try_from(0xCC).unwrap());
     let station = station();
     let handed = station.handed_over().await;
     let (_client, mut rung) = taken(handed.connection).await;
@@ -289,11 +289,11 @@ async fn a_netrom_call_is_handed_over_and_answered() {
     let connection = received(&socket, ring.number).await;
     let (_client, handed) = soon(Handle::handed(connection)).await.unwrap();
     let Handed::Netrom(mut rung) = handed else { panic!("{handed:?} is not a NET/ROM call") };
-    let expected = netrom::Caller {
-        remote: netrom::Address { node: id("N7LEM"), user: id("VK2DOT-5") },
+    let expected = netrom::wire::Caller {
+        remote: netrom::wire::Address { node: id("N7LEM"), user: id("VK2DOT-5") },
         local: id("KZ2X-7"),
         window: 4,
-        through: ax25::NeighborLinked { neighbor: id("W7AAA"), link: vhf() },
+        through: ax25::wire::NeighborLinked { neighbor: id("W7AAA"), link: vhf() },
     };
     assert_eq!(rung.caller(), &expected);
     let up = session::Established::Netrom {
@@ -313,14 +313,14 @@ async fn a_rose_call_is_handed_over_with_its_user_data_and_cleared_with_the_caus
     station.configure(&first, rose_alone(), None).await.unwrap();
     let address = X121::parse_str("2043651001").unwrap();
     let calling = X121::parse_str("3100201002").unwrap();
-    let name = rose::Name::new(rose::Station { address, ax25: id("KZ2X-7") });
+    let name = rose::wire::Name::new(rose::wire::Station { address, ax25: id("KZ2X-7") });
     let asked = Bind::<Rose> { name, backlog: None, answer_time: None };
     let bound = station.bind(&first, v1::bind_request::Protocol::Rose(asked.into())).await;
     let Ok(v1::bound::Protocol::Rose(bound)) = bound else { panic!("bound {bound:?}") };
     let request = from(&first, v1::rose::ListenRequest { endpoint: bound.endpoint });
     let listening = rose_server::Rose::listen(&station.service, request);
     let mut events = listening.await.unwrap().into_inner();
-    let user_data = rose::UserData::new(Bytes::from_static(&[0xCC, 1, 2])).unwrap();
+    let user_data = rose::wire::UserData::new(Bytes::from_static(&[0xCC, 1, 2])).unwrap();
     let (held, _abandoning, decisions) = decided();
     let call = Incoming::Rose {
         called: address,
@@ -345,18 +345,18 @@ async fn a_rose_call_is_handed_over_with_its_user_data_and_cleared_with_the_caus
     let connection = received(&socket, ring.number).await;
     let (_client, handed) = soon(Handle::handed(connection)).await.unwrap();
     let Handed::Rose(rung) = handed else { panic!("{handed:?} is not a ROSE call") };
-    let expected = rose::Caller {
-        remote: rose::Party { address: calling, ax25: Some(id("VK2DOT")) },
-        local: rose::Party { address, ax25: Some(id("KZ2X-7")) },
+    let expected = rose::wire::Caller {
+        remote: rose::wire::Party { address: calling, ax25: Some(id("VK2DOT")) },
+        local: rose::wire::Party { address, ax25: Some(id("KZ2X-7")) },
         via: Via::DIRECT,
         called_via: Via::DIRECT,
-        through: ax25::NeighborLinked { neighbor: id("W7AAA"), link: vhf() },
+        through: ax25::wire::NeighborLinked { neighbor: id("W7AAA"), link: vhf() },
         lci: Lci::try_from(9).unwrap(),
         random_number: Some(0x01A5),
         user_data,
     };
     assert_eq!(rung.caller(), &expected);
-    soon(rung.reject(Some(rose::Cause { cause: 0x01, diagnostic: 7 }))).await;
+    soon(rung.reject(Some(rose::wire::Cause { cause: 0x01, diagnostic: 7 }))).await;
     let Ok(Decision::Refuse(cleared)) = decisions.try_recv() else { panic!("not refused") };
     assert_eq!(cleared, Some(session::Clear { cause: 0x01, diagnostic: 7 }));
 }

@@ -5,14 +5,14 @@ use std::fmt;
 use bytes::Bytes;
 use rax25_wire::{Monotonic, Reply};
 use rustix::io::Errno;
+use urf::netrom::Alias;
+use urf::netrom::routing::Quality;
+use urf::netrom::wire::{self, Advertisement, Called, Caller, Dial, Received, Setting};
 use urf::packet;
 use urf::station;
 use urf::station::wire::Identity;
-use urf::types::netrom::Alias;
-use urf::types::netrom::routing::Quality;
 use urf::wire::calls::{Bind, CircuitStatus, Netrom, Never};
-use urf::wire::netrom::{Advertisement, Called, Caller, Dial, Received, Setting};
-use urf::wire::{self, Conflict, Settings};
+use urf::wire::{Conflict, Settings};
 
 use crate::associations::Association;
 use crate::config::{self, Address};
@@ -111,10 +111,8 @@ impl names::Protocol for Netrom {
 
     fn bind(name: &Name) -> Bind<Netrom> {
         let advertise = name.alias.map(|alias| Advertisement { alias, quality: Quality::MAX });
-        let name = wire::netrom::Name::Station {
-            id: name.address,
-            advertise: advertise.into_iter().collect(),
-        };
+        let name =
+            wire::Name::Station { id: name.address, advertise: advertise.into_iter().collect() };
         Bind { name, backlog: None, answer_time: None }
     }
 
@@ -187,7 +185,7 @@ impl socket::Seqpacket for Seqpacket {
         let Ok(options) = self.options.settings() else { return Err(Errno::INVAL) };
         let destination = Called::Node(called);
         let dial = Dial { destination, user: bound.user, through: None, options };
-        let place = Place { from: Origin::OwnEndpoint(wire::netrom::Name::CallsOnly), dial };
+        let place = Place { from: Origin::OwnEndpoint(wire::Name::CallsOnly), dial };
         let decision = bound.state.connecting(called, place, mode);
         self.binding = Binding::Bound(bound);
         Ok(decision)

@@ -75,7 +75,7 @@ mod tests {
                 locator: None,
             })
         );
-        let station = Station::Arngll(urf::types::arngll::Address::parse("W1AW").unwrap());
+        let station = Station::Arngll(urf::arngll::Address::parse("W1AW").unwrap());
         assert_eq!(heard(&Heard { station, ..event }), None);
     }
 }

@@ -28,11 +28,11 @@ use crate::config::{
     ChatLinkConfig, FbbFilterConfig, FilterResult, ForwardRemoteConfig, ForwardVia, IspConfig,
     LifetimeOverride, MailConfig, RelayConfig,
 };
+use crate::netrom;
 use crate::packet::identity;
 use crate::station;
 use crate::types::convers::{Name, NotAName};
 use crate::types::message;
-use crate::types::netrom;
 
 use crate::config::ConfigError;
 use crate::kdl::{

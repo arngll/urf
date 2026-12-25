@@ -14,8 +14,7 @@
 
 use urf::station;
 
-use urf::types::rose::Address;
-use urf::types::rose::Digit;
+use urf::rose::{Address, Digit};
 
 /// A call a user asks for by digipeater path: the address called, its
 /// DNIC when the user named one, and the digipeaters on the called

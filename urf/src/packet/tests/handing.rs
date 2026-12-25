@@ -21,7 +21,8 @@ use crate::packet::{
 };
 use crate::station::testing::id;
 use crate::wire::calls::{Ax25, Bind, Netrom, Rose};
-use crate::wire::{Settings, ax25, netrom, rose, status};
+use crate::wire::{Settings, status};
+use crate::{ax25, netrom, rose};
 
 const WAIT: Duration = Duration::from_secs(5);
 
@@ -57,7 +58,7 @@ impl Served {
     }
 
     async fn bound_ax25(&self) -> Endpoint<Ax25> {
-        self.bound(ax25::Name::new(id("KZ2X-7").into(), vec![])).await
+        self.bound(ax25::wire::Name::new(id("KZ2X-7").into(), vec![])).await
     }
 }
 
@@ -66,8 +67,8 @@ async fn rung<P: Calls>(endpoint: &mut Endpoint<P>) -> Rung<P> {
     rung
 }
 
-fn calling_from(remote: &str) -> ax25::Caller {
-    ax25::Caller { remote: id(remote), ..ax25_caller() }
+fn calling_from(remote: &str) -> ax25::wire::Caller {
+    ax25::wire::Caller { remote: id(remote), ..ax25_caller() }
 }
 
 async fn taken(connection: OwnedFd) -> (Handle, Handed) {
@@ -113,7 +114,7 @@ async fn a_call_handed_over_is_answered_on_the_connection_passed_and_carries() {
 async fn a_netrom_call_is_handed_over_as_a_netrom_call() {
     let served = Served::new().await;
     served.recorder.identity_as(netrom_calls::kz2x());
-    let name = netrom::Name::Station { id: id("KZ2X-3"), advertise: Vec::new() };
+    let name = netrom::wire::Name::Station { id: id("KZ2X-3"), advertise: Vec::new() };
     let mut endpoint = served.bound::<Netrom>(name).await;
     served.recorder.netrom_rings(0, netrom_caller());
     let mut ringing = rung(&mut endpoint).await;
@@ -128,7 +129,10 @@ async fn a_rose_call_is_handed_over_as_a_rose_call_with_its_user_data() {
     let served = Served::new().await;
     served.recorder.identity_as(rose_calls::identity());
     let local = rose_established().local;
-    let name = rose::Name::new(rose::Station { address: local.address, ax25: local.ax25.unwrap() });
+    let name = rose::wire::Name::new(rose::wire::Station {
+        address: local.address,
+        ax25: local.ax25.unwrap(),
+    });
     let mut endpoint = served.bound::<Rose>(name).await;
     served.recorder.rose_rings(0, rose_caller());
     let mut ringing = rung(&mut endpoint).await;

@@ -7,20 +7,21 @@ use kdl::{KdlDocument, KdlNode, KdlValue};
 use super::{
     File, FileError, Identity, Netrom, NetromRoute, Port, PortNeighbor, Refused, Reserve, Rose,
 };
+use crate::ax25::wire::Path;
 use crate::kdl::schema::{
     Args, Key, Kind, Positional, SOCKET_ADDRESS, Section, Type, key, kind, refused, some_values,
     values, with,
 };
 use crate::kdl::{kdl_children, kdl_node, kdl_str, named_options, nodes_named};
+use crate::netrom::Alias;
+use crate::netrom::routing::Quality;
+use crate::rose::{Address, MaxCalls};
 use crate::station;
 use crate::station::wire::{NeighborOptions, OptionRefused, PortIdentity};
-use crate::types::netrom::Alias;
-use crate::types::netrom::routing::Quality;
-use crate::types::rose::{Address, MaxCalls};
-use crate::types::{arngll, port};
-use crate::wire::ax25::Path;
+use crate::types::port;
+use crate::wire::Bounded;
 use crate::wire::link::Mode;
-use crate::wire::{Bounded, rose};
+use crate::{arngll, rose};
 
 const NETROM_ROUTE: Key = with(
     "route",
@@ -205,18 +206,18 @@ pub(crate) fn rose(doc: &KdlDocument) -> Result<Rose, Refused> {
     Ok(Rose { node, routes })
 }
 
-fn rose_node(doc: &KdlDocument) -> Result<rose::Node, Refused> {
+fn rose_node(doc: &KdlDocument) -> Result<rose::wire::Node, Refused> {
     let ax25 = kdl_station_id(doc, "ax25")?.ok_or_else(|| Refused::Missing("rose ax25".into()))?;
     let mut addresses = nodes_named(doc, "address")
         .map(|node| x121("rose address", positional(node, "rose address")?));
     let address = addresses.next().ok_or_else(|| Refused::Missing("rose address".into()))??;
     let coverage = addresses.collect::<Result<Vec<_>, _>>()?;
-    Ok(rose::Node { ax25, address, coverage, far_ends: prefix_blocks(doc)? })
+    Ok(rose::wire::Node { ax25, address, coverage, far_ends: prefix_blocks(doc)? })
 }
 
-fn prefix_blocks(doc: &KdlDocument) -> Result<rose::FarEnds, Refused> {
+fn prefix_blocks(doc: &KdlDocument) -> Result<rose::wire::FarEnds, Refused> {
     const KEY: &str = "rose prefix";
-    let mut far_ends = rose::FarEnds::new();
+    let mut far_ends = rose::wire::FarEnds::new();
     for node in nodes_named(doc, "prefix") {
         let (address, digits) = rose_prefix(KEY, node)?;
         let options = prefix_options(KEY, node)?;
@@ -227,11 +228,11 @@ fn prefix_blocks(doc: &KdlDocument) -> Result<rose::FarEnds, Refused> {
     Ok(far_ends)
 }
 
-fn prefix_options(key: &str, node: &KdlNode) -> Result<BTreeSet<rose::Workaround>, Refused> {
+fn prefix_options(key: &str, node: &KdlNode) -> Result<BTreeSet<rose::wire::Workaround>, Refused> {
     let key = format!("{key} {} options", positional(node, key)?);
     let mut options = BTreeSet::new();
     for name in named_options(node) {
-        let option = rose::Workaround::for_a_far_end(name)
+        let option = rose::wire::Workaround::for_a_far_end(name)
             .map_err(|why| invalid(&key, name, why.to_string()))?;
         if !options.insert(option) {
             return Err(invalid(&key, name, OptionRefused::Twice.to_string()));
@@ -240,7 +241,7 @@ fn prefix_options(key: &str, node: &KdlNode) -> Result<BTreeSet<rose::Workaround
     if options.is_empty() { Err(Refused::Missing(key)) } else { Ok(options) }
 }
 
-fn rose_route(node: &KdlNode) -> Result<rose::Route, Refused> {
+fn rose_route(node: &KdlNode) -> Result<rose::wire::Route, Refused> {
     const KEY: &str = "rose route";
     if node.children().is_some_and(|doc| doc.get("options").is_some()) {
         let reason = "a call's options are set by address, in a prefix block";
@@ -249,7 +250,7 @@ fn rose_route(node: &KdlNode) -> Result<rose::Route, Refused> {
     let (prefix, digits) = rose_prefix(KEY, node)?;
     let neighbor = station_id_of(KEY, named_string(node, KEY, "via")?)?;
     let port = port_named(KEY, named_string(node, KEY, "port")?)?;
-    Ok(rose::Route { prefix, digits, neighbor, port })
+    Ok(rose::wire::Route { prefix, digits, neighbor, port })
 }
 
 fn rose_prefix(key: &str, node: &KdlNode) -> Result<(Address, Bounded<0, 10>), Refused> {

@@ -28,7 +28,8 @@ use std::time::{Duration, Instant};
 
 use tracing::{debug, info};
 use urf::station;
-use urf::wire::{Bounded, Setting, Settings, ax25, netrom, rose};
+use urf::wire::{Bounded, Setting, Settings};
+use urf::{ax25, netrom, rose};
 
 use crate::listener::{Incoming, Listeners, NotTaken};
 use crate::port;
@@ -56,9 +57,9 @@ pub(crate) trait Loops: Setting {
 
 macro_rules! loops {
     ($($protocol:ident),*) => {$(
-        impl Loops for $protocol::Setting {
-            const IDLE: Self::Name = $protocol::OptionName::Idle;
-            const PACLEN: Self::Name = $protocol::OptionName::Paclen;
+        impl Loops for $protocol::wire::Setting {
+            const IDLE: Self::Name = $protocol::wire::OptionName::Idle;
+            const PACLEN: Self::Name = $protocol::wire::OptionName::Paclen;
 
             fn idle(&self) -> Option<Option<Duration>> {
                 if let Self::Idle(idle) = self { Some(*idle) } else { None }
@@ -93,7 +94,7 @@ loops!(ax25, netrom, rose);
 pub(crate) fn serve(
     listeners: &Listeners,
     (source, destination): (station::Id, station::Id),
-    asked: Settings<ax25::Setting>,
+    asked: Settings<ax25::wire::Setting>,
 ) -> session::Session {
     let (ours, caller) = session::attach();
     let key = LinkKey { port: port::LOCAL, remote: source, local: destination };
@@ -223,7 +224,7 @@ fn ring<S>(ours: &Attachment, decided: &crossbeam_channel::Receiver<Decision<S>>
                 Ok(Request::Data { pid, data }) => written.push(Received::Data { pid, data }),
                 Ok(Request::Qualified(data)) => written.push(Received::Qualified(data)),
                 Ok(Request::Interrupt(interrupting)) => {
-                    interrupting.answer(Err(urf::wire::rose::InterruptRefused::NotReady));
+                    interrupting.answer(Err(urf::rose::wire::InterruptRefused::NotReady));
                 }
                 Ok(Request::Ax25(_) | Request::Netrom(_) | Request::Rose(_)) => {}
                 Ok(Request::Disconnect(clear)) => return Rung::GivenUp(clear),

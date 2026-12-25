@@ -8,10 +8,10 @@ mod xid;
 
 use urf_protocol::ax25::{ControlField, UnnumberedKind};
 
+use crate::arngll;
 use crate::codec::layer3::Layer3;
 use crate::types::ax25::Frame;
 use crate::types::port;
-use crate::wire::arngll;
 use crate::wire::monitor::{self, Direction, Event, Observed, Seen};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -70,11 +70,11 @@ fn ax25_type(heard: &Seen) -> String {
     }
 }
 
-fn arngll_path(frame: &arngll::Frame) -> String {
+fn arngll_path(frame: &arngll::wire::Frame) -> String {
     let to = match frame.destination {
-        arngll::Destination::Station(address) => address.to_string(),
-        arngll::Destination::AllStations => "all".to_owned(),
-        arngll::Destination::Group(group) => format!("group {group}"),
+        arngll::wire::Destination::Station(address) => address.to_string(),
+        arngll::wire::Destination::AllStations => "all".to_owned(),
+        arngll::wire::Destination::Group(group) => format!("group {group}"),
     };
     let via = frame.relayed.map(|relayed| match relayed.direction {
         Some(direction) => format!(" via {} ({direction})", relayed.relay),
@@ -83,7 +83,7 @@ fn arngll_path(frame: &arngll::Frame) -> String {
     format!("{}>{to}{}", frame.source, via.unwrap_or_default())
 }
 
-fn arngll_type(frame: &arngll::Frame) -> String {
+fn arngll_type(frame: &arngll::wire::Frame) -> String {
     let acknowledge = if frame.acknowledgment_requested { " ack requested" } else { "" };
     format!("ARNGLL len={}{acknowledge}", frame.payload.len())
 }
@@ -358,18 +358,18 @@ mod tests {
     use urf_protocol::ax25::{Modulus, Pid, Poll, PollFinal, Seq, SupervisoryKind};
     use urf_protocol::netrom::Opcode;
 
-    use crate::codec::netrom::frame::Frame as Circuit;
-    use crate::codec::netrom::header::{
+    use crate::netrom::Alias;
+    use crate::netrom::codec::frame::Frame as Circuit;
+    use crate::netrom::codec::header::{
         ConnectAckInfo, ConnectRequestInfo, Family, NetworkHeader, TransportHeader,
     };
-    use crate::codec::netrom::nodes::{Nodes, NodesEntry};
-    use crate::codec::rose::facility::{Facilities, Party};
-    use crate::codec::rose::packet::{Cause, InterruptData, Lci, Packet, PacketBody, ResetCause};
+    use crate::netrom::codec::nodes::{Nodes, NodesEntry};
+    use crate::netrom::routing::Quality;
+    use crate::rose;
+    use crate::rose::codec::facility::{Facilities, Party};
+    use crate::rose::codec::packet::{Cause, InterruptData, Lci, Packet, PacketBody, ResetCause};
     use crate::station;
     use crate::types::ax25::{Frame, Hop};
-    use crate::types::netrom::Alias;
-    use crate::types::netrom::routing::Quality;
-    use crate::types::rose;
     use crate::wire::monitor::How;
 
     #[tokio::test]
@@ -760,15 +760,15 @@ mod tests {
 
     #[test]
     fn an_arngll_frame_says_its_path_whether_it_asks_for_an_acknowledgment_and_its_text() {
-        let address = |call: &str| crate::types::arngll::Address::parse(call).unwrap();
-        let shown = |frame: arngll::Frame| {
+        let address = |call: &str| crate::arngll::Address::parse(call).unwrap();
+        let shown = |frame: arngll::wire::Frame| {
             let frame = monitor::Frame::Arngll(frame);
             let seen = Observed { frame, ..on("vhf0", ui("N7LEM", "W1AW", &[], 0xF0, b"")) };
             DecodedFrame::read(&seen).unwrap()
         };
-        let to_one = arngll::Frame {
+        let to_one = arngll::wire::Frame {
             source: address("N7LEM"),
-            destination: arngll::Destination::Station(address("W1AW")),
+            destination: arngll::wire::Destination::Station(address("W1AW")),
             relayed: None,
             acknowledgment_requested: true,
             payload: Bytes::from_static(b"Hi\rthere\x00"),
@@ -781,9 +781,9 @@ mod tests {
             "12:34:56 rx vhf0  N7LEM>W1AW  ARNGLL len=9 ack requested\n    Hi\n    there."
         );
 
-        let group = crate::types::arngll::Group::Ipv4([0, 0, 251]);
-        let to_group = arngll::Frame {
-            destination: arngll::Destination::Group(group),
+        let group = crate::arngll::Group::Ipv4([0, 0, 251]);
+        let to_group = arngll::wire::Frame {
+            destination: arngll::wire::Destination::Group(group),
             acknowledgment_requested: false,
             payload: Bytes::new(),
             ..to_one.clone()
@@ -791,10 +791,10 @@ mod tests {
         assert_eq!(shown(to_group).full_text, "12:34:56 rx vhf0  N7LEM>group FBFB  ARNGLL len=0");
 
         let through = |direction| {
-            let relayed = Some(arngll::Relayed { relay: address("NJ7P"), direction });
+            let relayed = Some(arngll::wire::Relayed { relay: address("NJ7P"), direction });
             let payload = Bytes::new();
-            let frame = arngll::Frame {
-                destination: arngll::Destination::AllStations,
+            let frame = arngll::wire::Frame {
+                destination: arngll::wire::Destination::AllStations,
                 relayed,
                 acknowledgment_requested: false,
                 payload,
@@ -803,8 +803,12 @@ mod tests {
             shown(frame).full_text
         };
         assert_eq!(
-            [None, Some(arngll::Direction::TowardRelay), Some(arngll::Direction::FromRelay)]
-                .map(through),
+            [
+                None,
+                Some(arngll::wire::Direction::TowardRelay),
+                Some(arngll::wire::Direction::FromRelay)
+            ]
+            .map(through),
             [
                 "12:34:56 rx vhf0  N7LEM>all via NJ7P  ARNGLL len=0",
                 "12:34:56 rx vhf0  N7LEM>all via NJ7P (toward relay)  ARNGLL len=0",

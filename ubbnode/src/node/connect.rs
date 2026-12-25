@@ -6,9 +6,9 @@
 //! callsign after them, is a ROSE circuit.
 
 use crate::definitions::Diagnostic;
+use urf::rose;
 use urf::station;
 use urf::types::port;
-use urf::types::rose;
 use winnow::ascii::multispace1;
 use winnow::combinator::{delimited, preceded, separated};
 use winnow::prelude::*;

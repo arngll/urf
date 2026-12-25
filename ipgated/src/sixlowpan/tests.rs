@@ -6,9 +6,9 @@ use proptest::prelude::*;
 use smoltcp::wire::{
     Ieee802154Address, IpProtocol, SixlowpanIphcPacket, SixlowpanIphcRepr, SixlowpanNextHeader,
 };
+use urf::arngll::wire::Destination;
+use urf::arngll::{Address, Group};
 use urf::codec::ipv6::{self, FlowLabel, Header};
-use urf::types::arngll::{Address, Group};
-use urf::wire::arngll::Destination;
 
 use super::*;
 

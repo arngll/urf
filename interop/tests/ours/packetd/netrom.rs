@@ -21,8 +21,8 @@
 
 use std::time::Duration;
 
-use urf::types::netrom::Alias;
-use urf::types::netrom::routing::Word;
+use urf::netrom::Alias;
+use urf::netrom::routing::Word;
 use urf::wire::calls;
 
 use interop::packetd as support;

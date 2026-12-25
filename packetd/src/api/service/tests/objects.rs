@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: ISC
 
+use urf::arngll::wire::EndpointStatus as ArngllEndpoint;
 use urf::station::wire::{Objects, ProtocolObjects};
 use urf::wire::State;
-use urf::wire::arngll::EndpointStatus as ArngllEndpoint;
 use urf::wire::calls::{
     AttachEvent, AttachRequest, CircuitStatus, Control, DialedStatus, EndpointStatus, Figures,
     Response as Said, RingingStatus, SequenceNumbers,
@@ -70,7 +70,7 @@ async fn circuit_stat_describes_a_circuit_from_its_answer_until_it_has_ended() {
         attached: false,
         state: State::Connected,
         since: status.since,
-        established: over_afsk(ax25::Version::V2_0),
+        established: over_afsk(ax25::wire::Version::V2_0),
         figures: Figures {
             frames_sent: 1,
             frames_received: 1,
@@ -93,7 +93,7 @@ async fn circuit_stat_describes_a_circuit_from_its_answer_until_it_has_ended() {
 
     let confirms = Frame::response_u(id("KZ2X-7"), id("N7LEM"), Unnumbered::Ua, Final::Final);
     station.hears(&confirms);
-    assert_eq!(attached.reads().await, closed(Cause::Protocol(ax25::Ended::Shutdown)));
+    assert_eq!(attached.reads().await, closed(Cause::Protocol(ax25::wire::Ended::Shutdown)));
     station
         .until("the circuit is gone", async || {
             let refused = station.status(&client, &up.circuit).await.err()?;
@@ -102,20 +102,20 @@ async fn circuit_stat_describes_a_circuit_from_its_answer_until_it_has_ended() {
         .await;
 }
 
-fn window(k: u32) -> ax25::Setting {
-    ax25::Setting::Window(Bounded::new(k).unwrap())
+fn window(k: u32) -> ax25::wire::Setting {
+    ax25::wire::Setting::Window(Bounded::new(k).unwrap())
 }
 
-fn paclen(length: u32) -> ax25::Setting {
-    ax25::Setting::Paclen(Bounded::new(length).unwrap())
+fn paclen(length: u32) -> ax25::wire::Setting {
+    ax25::wire::Setting::Paclen(Bounded::new(length).unwrap())
 }
 
 impl Attached<Ax25, v1::ax25::AttachRequest> {
-    async fn sets(&mut self, setting: ax25::Setting) {
+    async fn sets(&mut self, setting: ax25::wire::Setting) {
         self.asks(setting.clone(), setting).await;
     }
 
-    async fn asks(&mut self, asked: ax25::Setting, in_effect: ax25::Setting) {
+    async fn asks(&mut self, asked: ax25::wire::Setting, in_effect: ax25::wire::Setting) {
         self.writes(AttachRequest::Control(Control::Set(asked)));
         assert_eq!(self.reads().await, AttachEvent::Response(Said::Option(in_effect)));
     }
@@ -128,17 +128,17 @@ async fn circuit_stat_gives_the_window_and_paclen_set_on_a_live_circuit() {
     let (_endpoint, _listening, ringing) = station.ringing(&client).await;
     let up = connected(station.answer_ax25(&client, &ringing).await.unwrap());
     let mut attached = station.attach_ax25(&client, &up.circuit).await.unwrap();
-    let as_connected = over_afsk(ax25::Version::V2_0);
+    let as_connected = over_afsk(ax25::wire::Version::V2_0);
     assert_eq!(up.established, as_connected);
 
     attached.sets(window(3)).await;
-    let effective = ax25::Effective { window: 3, ..as_connected.effective.clone() };
-    let narrower = ax25::Established { effective, ..as_connected };
+    let effective = ax25::wire::Effective { window: 3, ..as_connected.effective.clone() };
+    let narrower = ax25::wire::Established { effective, ..as_connected };
     assert_eq!(station.status(&client, &up.circuit).await.unwrap().established, narrower);
 
     attached.sets(paclen(100)).await;
-    let effective = ax25::Effective { paclen: 100, ..narrower.effective.clone() };
-    let shorter = ax25::Established { effective, ..narrower };
+    let effective = ax25::wire::Effective { paclen: 100, ..narrower.effective.clone() };
+    let shorter = ax25::wire::Established { effective, ..narrower };
     assert_eq!(station.status(&client, &up.circuit).await.unwrap().established, shorter);
 }
 
@@ -162,9 +162,15 @@ async fn a_window_set_on_a_live_circuit_passes_the_one_its_call_was_answered_wit
     station.window_goes_from_2_to_the_ports_4(&client, &connected(answered.unwrap())).await;
 }
 
-async fn placed_with(station: &Station, client: &Client, asked: ax25::Setting) -> Connected<Ax25> {
-    let options = Settings::new(vec![ax25::Setting::Version(ax25::Version::V2_0), asked]).unwrap();
-    let dial = ax25::Dial { options, ..to_w1aw() };
+async fn placed_with(
+    station: &Station,
+    client: &Client,
+    asked: ax25::wire::Setting,
+) -> Connected<Ax25> {
+    let options =
+        Settings::new(vec![ax25::wire::Setting::Version(ax25::wire::Version::V2_0), asked])
+            .unwrap();
+    let dial = ax25::wire::Dial { options, ..to_w1aw() };
     let mut events = station.dial_ax25(client, "KZ2X-7", dial).await.unwrap();
     let _: calls::Dialed<Ax25> = dialing(&mut events).await;
     assert_eq!(station.sends().await, (id("W1AW"), UnnumberedKind::Sabm));
@@ -185,10 +191,10 @@ async fn circuit_stat_gives_the_figures_and_the_paclen_of_a_circuit_under_a_list
     let station = station();
     let client = station.registered().await;
     let ip = station.bind_ax25(&client, listing("KZ2X-7", &[0xCC])).await.unwrap();
-    let pid = ax25::Setting::Pid(ax25::ClientPid::try_from(0xCC).unwrap());
-    let version = ax25::Setting::Version(ax25::Version::V2_0);
+    let pid = ax25::wire::Setting::Pid(ax25::wire::ClientPid::try_from(0xCC).unwrap());
+    let version = ax25::wire::Setting::Version(ax25::wire::Version::V2_0);
     let options = Settings::new(vec![version.clone(), pid, paclen(64)]).unwrap();
-    let dial = ax25::Dial { options, ..to_w1aw() };
+    let dial = ax25::wire::Dial { options, ..to_w1aw() };
     let mut events = station.connect_ax25(&client, &ip.endpoint, dial).await.unwrap();
     let _: calls::Dialed<Ax25> = dialing(&mut events).await;
     assert_eq!(station.sends().await, (id("W1AW"), UnnumberedKind::Sabm));
@@ -210,7 +216,7 @@ async fn circuit_stat_gives_the_figures_and_the_paclen_of_a_circuit_under_a_list
 
     let text = station.bind_ax25(&client, ax25("KZ2X-7")).await.unwrap();
     let options = Settings::new(vec![version]).unwrap();
-    let dial = ax25::Dial { options, ..to_w1aw() };
+    let dial = ax25::wire::Dial { options, ..to_w1aw() };
     let mut events = station.connect_ax25(&client, &text.endpoint, dial).await.unwrap();
     let _: calls::Dialed<Ax25> = dialing(&mut events).await;
     let text = connected(outcome(&mut events).await);
@@ -259,10 +265,11 @@ async fn circuit_stat_and_the_longest_write_follow_an_xid_on_the_link_and_then_t
     station.hears(&ip_datagram());
     let ring: Ring<Ax25> = rung(&mut ip_rings).await;
     let ip = connected(station.answer_ax25(&client, &ring.ringing).await.unwrap());
-    let reported = async |effective: &ax25::Effective, largest_packet: u32| {
+    let reported = async |effective: &ax25::wire::Effective, largest_packet: u32| {
         for (up, pid) in [(&text, 0xF0), (&ip, 0xCC)] {
-            let effective = ax25::Effective { pid, ..effective.clone() };
-            let now = ax25::Established { effective, largest_packet, ..up.established.clone() };
+            let effective = ax25::wire::Effective { pid, ..effective.clone() };
+            let now =
+                ax25::wire::Established { effective, largest_packet, ..up.established.clone() };
             station
                 .until("CircuitStat gives what the link has now", async || {
                     let status = station.status(&client, &up.circuit).await.unwrap();
@@ -272,9 +279,9 @@ async fn circuit_stat_and_the_longest_write_follow_an_xid_on_the_link_and_then_t
         }
     };
 
-    let v20 = over_afsk(ax25::Version::V2_0).effective;
-    let v22 = ax25::Effective {
-        version: Some(ax25::Version::V2_2),
+    let v20 = over_afsk(ax25::wire::Version::V2_0).effective;
+    let v22 = ax25::wire::Effective {
+        version: Some(ax25::wire::Version::V2_2),
         modulus: Some(Modulus::Mod128),
         ..v20.clone()
     };
@@ -294,7 +301,7 @@ async fn circuit_stat_and_the_longest_write_follow_an_xid_on_the_link_and_then_t
     station.hears(&still_there());
     station.hears(&to_us(Unnumbered::Sabm));
     reported(&v20, 256).await;
-    assert_eq!(attached[0].reads().await, AttachEvent::Reset(ax25::Restarted::Remote));
+    assert_eq!(attached[0].reads().await, AttachEvent::Reset(ax25::wire::Restarted::Remote));
     for attached in &mut attached {
         attached.writes(AttachRequest::Data(Bytes::from(vec![0; 257])));
         assert_eq!(attached.over().await, Some(ErrorReason::Malformed));
@@ -317,7 +324,7 @@ async fn circuit_stat_gives_the_paclen_set_on_a_circuit_within_the_station_and_n
     let effective = async |client, circuit| {
         station.status(client, circuit).await.unwrap().established.effective
     };
-    let as_connected = ax25::Effective {
+    let as_connected = ax25::wire::Effective {
         version: None,
         modulus: None,
         window: 0,
@@ -330,7 +337,7 @@ async fn circuit_stat_gives_the_paclen_set_on_a_circuit_within_the_station_and_n
 
     let mut attached = station.attach_ax25(&caller, &calling).await.unwrap();
     attached.sets(paclen(100)).await;
-    let shorter = ax25::Effective { paclen: 100, ..as_connected.clone() };
+    let shorter = ax25::wire::Effective { paclen: 100, ..as_connected.clone() };
     assert_eq!(effective(&caller, &calling).await, shorter);
     assert_eq!(effective(&called, &answered).await, as_connected, "each end has its own");
 }
@@ -463,23 +470,25 @@ async fn objects_covers_each_protocol_and_the_text_nobody_took() {
     let client = station.registered().await;
     station.configure(&client, further(&["KZ2X-7"]), None).await.unwrap();
     let netrom = station.bind_netrom(&client, "KZ2X-7", &[]).await.unwrap();
-    let at = rose::Station { address: X121::parse_str("2043651002").unwrap(), ax25: id("KZ2X") };
-    let asked = Bind::<Rose> { name: rose::Name::new(at), backlog: None, answer_time: None };
+    let at =
+        rose::wire::Station { address: X121::parse_str("2043651002").unwrap(), ax25: id("KZ2X") };
+    let asked = Bind::<Rose> { name: rose::wire::Name::new(at), backlog: None, answer_time: None };
     let asked = v1::bind_request::Protocol::Rose(asked.into());
     let v1::bound::Protocol::Rose(rose) = station.bind(&client, asked).await.unwrap() else {
         panic!("a ROSE endpoint");
     };
-    let name = arngll::Name {
-        address: urf::types::arngll::Address::parse("KZ2X").unwrap(),
+    let name = arngll::wire::Name {
+        address: urf::arngll::Address::parse("KZ2X").unwrap(),
         port: port::Name::parse("vhf").unwrap(),
-        groups: vec![urf::types::arngll::Group::Ipv4([0, 0, 251])],
+        groups: vec![urf::arngll::Group::Ipv4([0, 0, 251])],
         protocols: None,
     };
-    let asked = v1::bind_request::Protocol::Arngll(arngll::Bind { name: name.clone() }.into());
+    let asked =
+        v1::bind_request::Protocol::Arngll(arngll::wire::Bind { name: name.clone() }.into());
     let v1::bound::Protocol::Arngll(bound) = station.bind(&client, asked).await.unwrap() else {
         panic!("an ARNGLL endpoint");
     };
-    let bound = arngll::Bound::try_from(bound).unwrap();
+    let bound = arngll::wire::Bound::try_from(bound).unwrap();
     station.switch.discarded().text(&Bytes::from_static(b"hello"));
 
     let seen = station.objects(&client).await;
@@ -488,7 +497,7 @@ async fn objects_covers_each_protocol_and_the_text_nobody_took() {
     assert_eq!(numbered(&seen.rose)[0], [(rose.number, true)]);
     let endpoint = Some(bound.endpoint);
     assert_eq!(seen.arngll, [ArngllEndpoint { number: bound.number, endpoint, name }]);
-    assert_eq!(seen.text_on_layer3_links, ax25::Discarded { count: 1, bytes: 5 });
+    assert_eq!(seen.text_on_layer3_links, ax25::wire::Discarded { count: 1, bytes: 5 });
     assert_eq!(seen.switched, []);
     assert_eq!(seen.neighbor_links, []);
 
@@ -504,21 +513,23 @@ async fn objects_lists_a_link_to_a_netrom_neighbor() {
     let station = station_with(true, false);
     let client = station.registered().await;
     station.runs_a_node_that_knows(&client, "KZ2X-7").await;
-    let _calling =
-        station.dial_netrom(&client, to_node(netrom::Called::Node(id("KZ2X-7")))).await.unwrap();
+    let _calling = station
+        .dial_netrom(&client, to_node(netrom::wire::Called::Node(id("KZ2X-7"))))
+        .await
+        .unwrap();
     let links = station
         .until("the request goes down the link", async || {
             let links = station.objects(&client).await.neighbor_links;
             links.iter().any(|link| link.sequence.send == 1).then_some(links)
         })
         .await;
-    let expected = ax25::NeighborLink {
+    let expected = ax25::wire::NeighborLink {
         neighbor: id("W1AW"),
         port: port::Name::parse("vhf").unwrap(),
         local: id("NJ7P"),
         via: Via::DIRECT,
-        effective: Some(ax25::Effective {
-            version: Some(ax25::Version::V2_0),
+        effective: Some(ax25::wire::Effective {
+            version: Some(ax25::wire::Version::V2_0),
             modulus: Some(Modulus::Mod8),
             window: 4,
             n1: 256,

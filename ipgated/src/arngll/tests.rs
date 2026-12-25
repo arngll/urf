@@ -7,11 +7,11 @@ use std::time::Duration;
 use bytes::Bytes;
 use packet_api::v1;
 use proptest::prelude::*;
+use urf::arngll::wire::{Destination, Protocols};
+use urf::arngll::{self, Address, Group, Protocol};
 use urf::packet::double::{Double, Recorder, serve_at};
-use urf::types::arngll::{Address, Group, Protocol};
 use urf::types::arp::{Operation, Packet};
 use urf::types::port;
-use urf::wire::arngll::{self as wire, Destination, Protocols};
 
 use super::*;
 use crate::config;
@@ -68,7 +68,7 @@ fn packet(
     acknowledge: bool,
     payload: Bytes,
 ) -> v1::SendPktRequest {
-    let send = wire::Send {
+    let send = arngll::wire::Send {
         port: uhf(),
         source: ham("N6DRC"),
         destination,
@@ -84,14 +84,14 @@ fn packet(
 #[tokio::test]
 async fn the_endpoint_lists_protocol_4_and_the_all_hosts_group() {
     let (_side, recorder) = side().await;
-    let name = wire::Name {
+    let name = arngll::wire::Name {
         address: ham("N6DRC"),
         port: uhf(),
         groups: vec![Group::Ipv4([0, 0, 1])],
         protocols: Protocols::new([Protocol::new(4).unwrap()]),
     };
     let asked = v1::BindRequest {
-        protocol: Some(v1::bind_request::Protocol::Arngll(wire::Bind { name }.into())),
+        protocol: Some(v1::bind_request::Protocol::Arngll(arngll::wire::Bind { name }.into())),
     };
     assert_eq!(recorder.binds(), vec![asked]);
 }
@@ -193,8 +193,8 @@ async fn an_unacknowledged_arp_reply_is_heard_unsent() {
     assert_eq!(next(&mut side).await, Heard::Unsent);
 }
 
-fn heard(payload: Bytes) -> wire::Received {
-    wire::Received {
+fn heard(payload: Bytes) -> arngll::wire::Received {
+    arngll::wire::Received {
         port: uhf(),
         at: jiff::Timestamp::UNIX_EPOCH,
         source: ham("NA1SS"),
@@ -275,7 +275,7 @@ proptest! {
     fn any_payload_is_a_packet_a_neighbors_message_or_unreadable(payload in on_air()) {
         prop_assert!(is_from_a_payload(&Ipv4Addr::read(heard(payload.clone()))));
         prop_assert!(is_from_a_payload(&Ipv6Addr::read(heard(payload.clone()))));
-        let compressed = wire::Received { protocol: Protocol::new(LOWPAN), ..heard(payload.clone()) };
+        let compressed = arngll::wire::Received { protocol: Protocol::new(LOWPAN), ..heard(payload.clone()) };
         prop_assert_eq!(
             Ipv6Addr::read(compressed),
             Heard::Compressed {

@@ -5,15 +5,16 @@
 
 use std::time::Duration;
 
+use urf::netrom::Alias;
+use urf::netrom::routing::Quality;
 use urf::packet::{Arrival, Calls, Circuit, Closed, Endpoint, Handle, Received};
-use urf::station as stations;
+use urf::rose::wire as x25;
 use urf::types::ax25::Frame;
-use urf::types::netrom::Alias;
-use urf::types::netrom::routing::Quality;
-use urf::types::{port, rose};
+use urf::types::port;
+use urf::wire::Settings;
 use urf::wire::calls::{self, Ax25, Bind, Rose};
 use urf::wire::monitor::{self, Event, Observed, Watch, Watched};
-use urf::wire::{Settings, ax25, netrom, rose as x25};
+use urf::{ax25, netrom, rose, station};
 use urf_protocol::ax25::{ControlField, PollFinal, UnnumberedKind};
 
 pub mod digipeat;
@@ -115,8 +116,8 @@ pub fn bins() -> testkit::packetd::Bins {
 }
 
 /// The station `call` names.
-pub fn station(call: &str) -> stations::Id {
-    stations::Id::try_from(call).unwrap()
+pub fn station(call: &str) -> station::Id {
+    station::Id::try_from(call).unwrap()
 }
 
 pub fn port_named(name: &str) -> port::Name {
@@ -132,7 +133,7 @@ fn bind<P: Calls>(name: P::Name) -> Bind<P> {
 }
 
 pub fn ax25_listen(call: &str) -> Bind<Ax25> {
-    bind(ax25::Name::new(station(call).into(), vec![]))
+    bind(ax25::wire::Name::new(station(call).into(), vec![]))
 }
 
 pub fn rose_listen(call: &str, address: &str) -> Bind<Rose> {
@@ -142,16 +143,17 @@ pub fn rose_listen(call: &str, address: &str) -> Bind<Rose> {
 /// A NET/ROM listener for `call`, advertised as `alias`.
 pub fn netrom_listen(call: &str, alias: &str) -> Bind<calls::Netrom> {
     let alias = Alias::new(alias).unwrap();
-    let advertise = vec![netrom::Advertisement { alias, quality: Quality::new(255).unwrap() }];
-    bind(netrom::Name::Station { id: station(call), advertise })
+    let advertise =
+        vec![netrom::wire::Advertisement { alias, quality: Quality::new(255).unwrap() }];
+    bind(netrom::wire::Name::Station { id: station(call), advertise })
 }
 
-pub fn ax25_dial(dst: &str, src: &str, port: &str) -> (ax25::Name, ax25::Dial) {
-    let from = ax25::Name::new(station(src).into(), vec![port_named(port)]);
-    let dial = ax25::Dial {
+pub fn ax25_dial(dst: &str, src: &str, port: &str) -> (ax25::wire::Name, ax25::wire::Dial) {
+    let from = ax25::wire::Name::new(station(src).into(), vec![port_named(port)]);
+    let dial = ax25::wire::Dial {
         destination: station(dst),
         ssid: None,
-        via: ax25::Path::DIRECT,
+        via: ax25::wire::Path::DIRECT,
         port: Some(port_named(port)),
         mode: None,
         options: Settings::default(),
@@ -160,64 +162,64 @@ pub fn ax25_dial(dst: &str, src: &str, port: &str) -> (ax25::Name, ax25::Dial) {
     (from, dial)
 }
 
-pub fn ax25_ui(dst: &str, src: &str, port: &str, info: &'static [u8]) -> ax25::Send {
-    ax25::Send {
+pub fn ax25_ui(dst: &str, src: &str, port: &str, info: &'static [u8]) -> ax25::wire::Send {
+    ax25::wire::Send {
         port: port_named(port),
         source: station(src),
         destination: station(dst),
-        via: ax25::Path::DIRECT,
-        pid: ax25::ClientPid::TEXT,
+        via: ax25::wire::Path::DIRECT,
+        pid: ax25::wire::ClientPid::TEXT,
         info: bytes::Bytes::from_static(info),
         mode: None,
     }
 }
 
-pub fn netrom_dial(node: &str, user: &str) -> (netrom::Name, netrom::Dial) {
-    let dial = netrom::Dial {
-        destination: netrom::Called::Node(station(node)),
+pub fn netrom_dial(node: &str, user: &str) -> (netrom::wire::Name, netrom::wire::Dial) {
+    let dial = netrom::wire::Dial {
+        destination: netrom::wire::Called::Node(station(node)),
         user: station(user),
         through: None,
         options: Settings::default(),
     };
-    (netrom::Name::CallsOnly, dial)
+    (netrom::wire::Name::CallsOnly, dial)
 }
 
 /// What a circuit of each protocol says of who is at its far end.
 pub trait Spoken: Calls {
-    fn remote(established: &Self::Established) -> stations::Id;
-    fn user(established: &Self::Established) -> Option<stations::Id>;
+    fn remote(established: &Self::Established) -> station::Id;
+    fn user(established: &Self::Established) -> Option<station::Id>;
     fn port(established: &Self::Established) -> &port::Name;
 }
 
 impl Spoken for Ax25 {
-    fn remote(established: &ax25::Established) -> stations::Id {
+    fn remote(established: &ax25::wire::Established) -> station::Id {
         established.remote
     }
-    fn user(_: &ax25::Established) -> Option<stations::Id> {
+    fn user(_: &ax25::wire::Established) -> Option<station::Id> {
         None
     }
-    fn port(established: &ax25::Established) -> &port::Name {
+    fn port(established: &ax25::wire::Established) -> &port::Name {
         &established.link.port
     }
 }
 
 impl Spoken for calls::Netrom {
-    fn remote(established: &netrom::Established) -> stations::Id {
+    fn remote(established: &netrom::wire::Established) -> station::Id {
         established.remote.node
     }
-    fn user(established: &netrom::Established) -> Option<stations::Id> {
+    fn user(established: &netrom::wire::Established) -> Option<station::Id> {
         Some(established.remote.user)
     }
-    fn port(established: &netrom::Established) -> &port::Name {
+    fn port(established: &netrom::wire::Established) -> &port::Name {
         &established.through.link.port
     }
 }
 
 impl Spoken for Rose {
-    fn remote(established: &x25::Established) -> stations::Id {
+    fn remote(established: &x25::Established) -> station::Id {
         established.remote.ax25.expect("the far end gave its callsign")
     }
-    fn user(established: &x25::Established) -> Option<stations::Id> {
+    fn user(established: &x25::Established) -> Option<station::Id> {
         established.remote.ax25
     }
     fn port(established: &x25::Established) -> &port::Name {
@@ -253,7 +255,7 @@ pub async fn listening<P: Spoken>(sessions: &str, bind: Bind<P>) -> Listening<P>
 /// answers at announces nothing (ukza-4y8), so a station that is to be
 /// heard in NODES holds one of these for as long as it is.
 pub async fn node_answering(sessions: &str, call: &str) -> Listening<calls::Netrom> {
-    let name = netrom::Name::Station { id: station(call), advertise: vec![] };
+    let name = netrom::wire::Name::Station { id: station(call), advertise: vec![] };
     listening(sessions, bind(name)).await
 }
 
@@ -343,11 +345,11 @@ impl<P: Spoken> Taken<P> {
         heard
     }
 
-    pub fn remote(&self) -> stations::Id {
+    pub fn remote(&self) -> station::Id {
         P::remote(self.circuit.established())
     }
 
-    pub fn user(&self) -> Option<stations::Id> {
+    pub fn user(&self) -> Option<station::Id> {
         P::user(self.circuit.established())
     }
 }
@@ -424,7 +426,7 @@ pub async fn serve_circuit<P: Spoken>(
     greeting: &str,
     hears: &str,
     port: Option<&str>,
-    user: Option<stations::Id>,
+    user: Option<station::Id>,
 ) {
     let mut taken = listening.accept().await;
     if let Some(port) = port {

@@ -2,6 +2,7 @@
 
 //! APRS configuration types.
 
+use urf::ax25::wire::Path;
 use urf::kdl::{
     Error, invalid, kdl_bool, kdl_duration, kdl_integer, kdl_node, kdl_position, kdl_str,
     kdl_strings, required, string_of, tcp_address,
@@ -10,7 +11,6 @@ use urf::listen::Listen;
 use urf::station;
 use urf::types::aprs::Symbol;
 use urf::types::geo::Position;
-use urf::wire::ax25::Path;
 
 /// Compute APRS-IS passcode from a callsign.
 ///

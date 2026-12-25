@@ -5,10 +5,11 @@ use std::net::{IpAddr, Ipv4Addr};
 
 use bytes::Bytes;
 
+use urf::arngll::{self, Eui48, HamAddr};
 use urf::codec::nd::{self, LinkLayer};
+use urf::rose;
 use urf::station;
-use urf::types::arngll::{self, Eui48, HamAddr};
-use urf::types::{arp, rose};
+use urf::types::arp;
 
 const ASSIGNED: u8 = 0x06;
 const GROUP_BIT: u8 = 0x01;

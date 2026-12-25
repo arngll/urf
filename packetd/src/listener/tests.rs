@@ -16,14 +16,14 @@ impl Arrivals {
         }
     }
 
-    pub(crate) fn try_datagram(&self) -> Option<netrom::Received> {
+    pub(crate) fn try_datagram(&self) -> Option<netrom::wire::Received> {
         match self.0.try_recv() {
             Ok(Told::Arrived(Arrival::Datagram(datagram))) => Some(datagram),
             Ok(_) | Err(_) => None,
         }
     }
 
-    fn try_packet(&self) -> Option<ax25::Received> {
+    fn try_packet(&self) -> Option<ax25::wire::Received> {
         match self.0.try_recv() {
             Ok(Told::Arrived(Arrival::Packet(packet))) => Some(packet),
             Ok(Told::Arrived(Arrival::Call(_) | Arrival::Datagram(_)) | Told::PortChanged(_))
@@ -73,7 +73,7 @@ fn call_to(dialled: &str, port: port::Num) -> Incoming {
         modulus: Modulus::Mod8,
         session,
         rides_link: false,
-        pid: ax25::ClientPid::TEXT,
+        pid: ax25::wire::ClientPid::TEXT,
     }
 }
 
@@ -81,8 +81,8 @@ fn only(pids: &[u8]) -> Takes {
     Takes::Only(Listing { octets: pids.iter().copied().collect(), peers: vec![] })
 }
 
-fn ui(to: &str, pid: u8) -> ax25::Received {
-    ax25::testing::received(id("N7LEM"), id(to), pid)
+fn ui(to: &str, pid: u8) -> ax25::wire::Received {
+    ax25::wire::testing::received(id("N7LEM"), id(to), pid)
 }
 
 fn heard(arrivals: &Arrivals) -> Option<(station::Id, u8)> {
@@ -254,7 +254,7 @@ fn a_call_waiting_when_its_listener_is_closed_is_refused() {
         modulus: Modulus::Mod8,
         session,
         rides_link: false,
-        pid: ax25::ClientPid::TEXT,
+        pid: ax25::wire::ClientPid::TEXT,
     };
     assert!(listeners.offer(call).is_ok());
     assert!(listeners.remove(listener));
@@ -285,10 +285,10 @@ fn rose_call_to(called: &str, ax25: Option<station::Id>, user_data: &[u8]) -> In
         via: vec![],
         called_via: vec![],
         through: LinkKey::between(port::num(1), "VK2DOT", "NJ7P"),
-        lci: urf::codec::rose::packet::Lci::ZERO,
+        lci: urf::rose::codec::packet::Lci::ZERO,
         random_number: None,
         held: crate::served::Held::new(drop).0,
-        user_data: urf::wire::rose::UserData::new(Bytes::copy_from_slice(user_data)).unwrap(),
+        user_data: urf::rose::wire::UserData::new(Bytes::copy_from_slice(user_data)).unwrap(),
     }
 }
 

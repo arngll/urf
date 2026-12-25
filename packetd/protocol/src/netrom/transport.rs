@@ -54,7 +54,7 @@ use bytes::Bytes;
 use crate::ax25::timer::JacobsonKarels;
 use crate::seq::{Mod256, ReceiveWindow, Unacknowledged};
 use crate::timers::{Attempt, TimerChange};
-use urf::codec::netrom::header::{CircuitT1, ConnectAckInfo, ConnectRequestInfo, TransportHeader};
+use urf::netrom::codec::header::{CircuitT1, ConnectAckInfo, ConnectRequestInfo, TransportHeader};
 use urf::station;
 use urf_protocol::netrom::Opcode;
 use urf_protocol::seq::{Seq, SequenceNumbers};

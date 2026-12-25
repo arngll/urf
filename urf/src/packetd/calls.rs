@@ -11,7 +11,8 @@ use crate::types::circuit::{Close, Loss, Reason, Received, Reset, ResetReason};
 use crate::types::port;
 use crate::wire::calls::{Ax25, Cause, Netrom, Rose};
 use crate::wire::link::Link;
-use crate::wire::{Local, Malformed, Settings, ax25, netrom, rose};
+use crate::wire::{Local, Malformed, Settings};
+use crate::{ax25, netrom, rose};
 
 pub(super) trait Carries: Calls {
     fn calling(caller: &Self::Caller) -> session::Info;
@@ -47,7 +48,7 @@ fn timed_out() -> Close {
     Close { reason: Reason::Timeout, detail: String::new() }
 }
 
-fn cleared(why: &rose::Cleared) -> Reason {
+fn cleared(why: &rose::wire::Cleared) -> Reason {
     Reason::Cleared {
         cause: u32::from(why.cause.cause),
         diagnostic: u32::from(why.cause.diagnostic),
@@ -74,7 +75,7 @@ fn over_ax25(remote: station::Id, local: station::Id, link: &Link) -> session::I
     info(Protocol::Ax25, ends)
 }
 
-fn over_netrom(remote: &netrom::Address, local: station::Id) -> session::Info {
+fn over_netrom(remote: &netrom::wire::Address, local: station::Id) -> session::Info {
     let ends = Ends {
         remote: Address::Station(remote.node),
         local: Address::Station(local),
@@ -84,7 +85,7 @@ fn over_netrom(remote: &netrom::Address, local: station::Id) -> session::Info {
     info(Protocol::Netrom, ends)
 }
 
-fn over_rose(remote: &rose::Party, local: &rose::Party) -> session::Info {
+fn over_rose(remote: &rose::wire::Party, local: &rose::wire::Party) -> session::Info {
     let ends = Ends {
         remote: Address::X121(remote.address),
         local: local.ax25.map_or(Address::X121(local.address), Address::Station),
@@ -95,100 +96,100 @@ fn over_rose(remote: &rose::Party, local: &rose::Party) -> session::Info {
 }
 
 impl Carries for Ax25 {
-    fn calling(caller: &ax25::Caller) -> session::Info {
+    fn calling(caller: &ax25::wire::Caller) -> session::Info {
         over_ax25(caller.remote, caller.local, &caller.link)
     }
 
-    fn info(established: &ax25::Established) -> session::Info {
+    fn info(established: &ax25::wire::Established) -> session::Info {
         over_ax25(established.remote, established.local, &established.link)
     }
 
-    fn paclen(setting: &ax25::Setting) -> Option<u32> {
+    fn paclen(setting: &ax25::wire::Setting) -> Option<u32> {
         match setting {
-            ax25::Setting::Paclen(paclen) => Some(paclen.get()),
+            ax25::wire::Setting::Paclen(paclen) => Some(paclen.get()),
             _ => None,
         }
     }
 
-    fn not_connected(why: ax25::NotConnected) -> NotConnected {
+    fn not_connected(why: ax25::wire::NotConnected) -> NotConnected {
         match why {
-            ax25::NotConnected::Refused => NotConnected::Refused,
-            ax25::NotConnected::TimedOut => NotConnected::TimedOut,
-            ax25::NotConnected::FrameReject | ax25::NotConnected::Unknown => {
+            ax25::wire::NotConnected::Refused => NotConnected::Refused,
+            ax25::wire::NotConnected::TimedOut => NotConnected::TimedOut,
+            ax25::wire::NotConnected::FrameReject | ax25::wire::NotConnected::Unknown => {
                 NotConnected::Failed(why.to_string())
             }
         }
     }
 
-    fn ended(why: ax25::Ended) -> Close {
+    fn ended(why: ax25::wire::Ended) -> Close {
         match why {
-            ax25::Ended::Disconnected
-            | ax25::Ended::DmAllAcknowledged
-            | ax25::Ended::Shutdown
-            | ax25::Ended::ShutdownUnacknowledged => Close::normal(),
-            ax25::Ended::TimedOut => timed_out(),
-            ax25::Ended::Reset | ax25::Ended::FrameReject => link_failure(why),
-            ax25::Ended::Unknown => daemon_failure(why),
+            ax25::wire::Ended::Disconnected
+            | ax25::wire::Ended::DmAllAcknowledged
+            | ax25::wire::Ended::Shutdown
+            | ax25::wire::Ended::ShutdownUnacknowledged => Close::normal(),
+            ax25::wire::Ended::TimedOut => timed_out(),
+            ax25::wire::Ended::Reset | ax25::wire::Ended::FrameReject => link_failure(why),
+            ax25::wire::Ended::Unknown => daemon_failure(why),
         }
     }
 
-    fn lost(why: ax25::Lost) -> Loss {
+    fn lost(why: ax25::wire::Lost) -> Loss {
         match why {
-            ax25::Lost::Reassembly => Loss::Reassembly,
-            ax25::Lost::Decompression => Loss::Decompression,
-            ax25::Lost::BoundExceeded => Loss::BoundExceeded,
-            ax25::Lost::Interleaved => Loss::Interleaved,
-            ax25::Lost::Unknown => Loss::Unknown,
+            ax25::wire::Lost::Reassembly => Loss::Reassembly,
+            ax25::wire::Lost::Decompression => Loss::Decompression,
+            ax25::wire::Lost::BoundExceeded => Loss::BoundExceeded,
+            ax25::wire::Lost::Interleaved => Loss::Interleaved,
+            ax25::wire::Lost::Unknown => Loss::Unknown,
         }
     }
 
-    fn reset(why: ax25::Restarted) -> String {
+    fn reset(why: ax25::wire::Restarted) -> String {
         match why {
-            ax25::Restarted::Remote => String::new(),
-            ax25::Restarted::FrameReject | ax25::Restarted::Unknown => why.to_string(),
+            ax25::wire::Restarted::Remote => String::new(),
+            ax25::wire::Restarted::FrameReject | ax25::wire::Restarted::Unknown => why.to_string(),
         }
     }
 }
 
 impl Carries for Netrom {
-    fn calling(caller: &netrom::Caller) -> session::Info {
+    fn calling(caller: &netrom::wire::Caller) -> session::Info {
         over_netrom(&caller.remote, caller.local)
     }
 
-    fn info(established: &netrom::Established) -> session::Info {
+    fn info(established: &netrom::wire::Established) -> session::Info {
         over_netrom(&established.remote, established.local.node)
     }
 
-    fn paclen(setting: &netrom::Setting) -> Option<u32> {
+    fn paclen(setting: &netrom::wire::Setting) -> Option<u32> {
         match setting {
-            netrom::Setting::Paclen(paclen) => Some(paclen.get()),
+            netrom::wire::Setting::Paclen(paclen) => Some(paclen.get()),
             _ => None,
         }
     }
 
-    fn not_connected(why: netrom::NotConnected) -> NotConnected {
+    fn not_connected(why: netrom::wire::NotConnected) -> NotConnected {
         match why {
-            netrom::NotConnected::Refused => NotConnected::Refused,
-            netrom::NotConnected::TimedOut => NotConnected::TimedOut,
-            netrom::NotConnected::Unknown => NotConnected::Failed(why.to_string()),
+            netrom::wire::NotConnected::Refused => NotConnected::Refused,
+            netrom::wire::NotConnected::TimedOut => NotConnected::TimedOut,
+            netrom::wire::NotConnected::Unknown => NotConnected::Failed(why.to_string()),
         }
     }
 
-    fn ended(why: netrom::Ended) -> Close {
+    fn ended(why: netrom::wire::Ended) -> Close {
         match why {
-            netrom::Ended::Disconnected
-            | netrom::Ended::Shutdown
-            | netrom::Ended::ShutdownUnacknowledged => Close::normal(),
-            netrom::Ended::TimedOut => timed_out(),
-            netrom::Ended::Reset => link_failure(why),
-            netrom::Ended::Unknown => daemon_failure(why),
+            netrom::wire::Ended::Disconnected
+            | netrom::wire::Ended::Shutdown
+            | netrom::wire::Ended::ShutdownUnacknowledged => Close::normal(),
+            netrom::wire::Ended::TimedOut => timed_out(),
+            netrom::wire::Ended::Reset => link_failure(why),
+            netrom::wire::Ended::Unknown => daemon_failure(why),
         }
     }
 
-    fn lost(why: netrom::Lost) -> Loss {
+    fn lost(why: netrom::wire::Lost) -> Loss {
         match why {
-            netrom::Lost::Reassembly => Loss::Reassembly,
-            netrom::Lost::Unknown => Loss::Unknown,
+            netrom::wire::Lost::Reassembly => Loss::Reassembly,
+            netrom::wire::Lost::Unknown => Loss::Unknown,
         }
     }
 
@@ -198,37 +199,37 @@ impl Carries for Netrom {
 }
 
 impl Carries for Rose {
-    fn calling(caller: &rose::Caller) -> session::Info {
+    fn calling(caller: &rose::wire::Caller) -> session::Info {
         over_rose(&caller.remote, &caller.local)
     }
 
-    fn info(established: &rose::Established) -> session::Info {
+    fn info(established: &rose::wire::Established) -> session::Info {
         over_rose(&established.remote, &established.local)
     }
 
-    fn paclen(setting: &rose::Setting) -> Option<u32> {
+    fn paclen(setting: &rose::wire::Setting) -> Option<u32> {
         match setting {
-            rose::Setting::Paclen(paclen) => Some(paclen.get()),
+            rose::wire::Setting::Paclen(paclen) => Some(paclen.get()),
             _ => None,
         }
     }
 
-    fn not_connected(why: rose::Cleared) -> NotConnected {
+    fn not_connected(why: rose::wire::Cleared) -> NotConnected {
         NotConnected::Failed(why.to_string())
     }
 
-    fn ended(why: rose::Cleared) -> Close {
+    fn ended(why: rose::wire::Cleared) -> Close {
         Close { reason: cleared(&why), detail: String::new() }
     }
 
-    fn lost(why: rose::Lost) -> Loss {
+    fn lost(why: rose::wire::Lost) -> Loss {
         match why {
-            rose::Lost::Reassembly => Loss::Reassembly,
-            rose::Lost::Unknown => Loss::Unknown,
+            rose::wire::Lost::Reassembly => Loss::Reassembly,
+            rose::wire::Lost::Unknown => Loss::Unknown,
         }
     }
 
-    fn reset(why: rose::Cause) -> String {
+    fn reset(why: rose::wire::Cause) -> String {
         why.to_string()
     }
 }
@@ -265,13 +266,13 @@ pub(super) fn not_connected<P: Carries>(why: packet::NotConnected<P>) -> NotConn
 }
 
 pub(super) enum Dial {
-    Ax25 { from: ax25::Name, dial: ax25::Dial },
+    Ax25 { from: ax25::wire::Name, dial: ax25::wire::Dial },
     Netrom { name: station::Id, user: station::Id },
-    Rose { user: station::Id, dial: rose::Dial },
+    Rose { user: station::Id, dial: rose::wire::Dial },
 }
 
-pub(super) fn path(via: &[station::Id]) -> Result<ax25::Path, Malformed> {
-    ax25::Path::new(via.to_vec())
+pub(super) fn path(via: &[station::Id]) -> Result<ax25::wire::Path, Malformed> {
+    ax25::wire::Path::new(via.to_vec())
         .map_err(|via| Malformed::new("via", format!("{} digipeaters are too many", via.len())))
 }
 
@@ -281,8 +282,8 @@ impl TryFrom<Endpoint> for Dial {
     fn try_from(endpoint: Endpoint) -> Result<Self, Malformed> {
         Ok(match endpoint {
             Endpoint::Ax25 { port, dst, via, src } => Self::Ax25 {
-                from: ax25::Name::new(src.into(), Vec::new()),
-                dial: ax25::Dial {
+                from: ax25::wire::Name::new(src.into(), Vec::new()),
+                dial: ax25::wire::Dial {
                     destination: dst,
                     ssid: None,
                     via: path(&via)?,
@@ -294,11 +295,11 @@ impl TryFrom<Endpoint> for Dial {
             },
             Endpoint::Netrom { dst, user } => Self::Netrom { name: dst, user },
             Endpoint::Rose { dst, user, called } => {
-                let (via, options) = (rose::Digipeaters::DIRECT, Settings::default());
-                let user_data = rose::UserData::default();
+                let (via, options) = (rose::wire::Digipeaters::DIRECT, Settings::default());
+                let user_data = rose::wire::UserData::default();
                 Self::Rose {
                     user,
-                    dial: rose::Dial { destination: dst, called, via, options, user_data },
+                    dial: rose::wire::Dial { destination: dst, called, via, options, user_data },
                 }
             }
         })

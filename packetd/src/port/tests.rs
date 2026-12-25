@@ -4,9 +4,9 @@ use super::*;
 use protocol::ax25::state::Mod8Window;
 use std::collections::BTreeMap;
 
+use urf::arngll::testing::ham;
 use urf::station;
 use urf::station::testing::id;
-use urf::types::arngll::testing::ham;
 use urf::wire::link::{Framing, Medium, Modulation, Port};
 use urf_protocol::ax25::Pid;
 
@@ -288,7 +288,7 @@ fn a_port_offers_its_default_first_and_what_its_modem_lists_and_says_when_that_c
         offers: Offers::Radio { default: Some(default), modes: modes.to_vec() },
         bit_rate: 1200,
         largest_frame: 256,
-        arngll_protocol: urf::types::arngll::Protocol::new(1),
+        arngll_protocol: urf::arngll::Protocol::new(1),
     };
     assert_eq!(mac.described(), offering(&[default]));
     assert_eq!(mac.listed(vec![default]), None);
@@ -399,7 +399,7 @@ fn a_frame_counts_once_for_a_neighbor_and_through_a_digipeater_only_when_it_is_r
     let now = Instant::now();
     let at = jiff::Timestamp::UNIX_EPOCH;
     let path = |to: &str, from: &str, hops: &[(station::Id, bool)]| {
-        let mut frame = urf::codec::ax25::Frame::ui(id(to), id(from), &[], Pid::NoLayer3, b"");
+        let mut frame = urf::ax25::codec::Frame::ui(id(to), id(from), &[], Pid::NoLayer3, b"");
         frame.along(hops);
         frame.path().clone()
     };

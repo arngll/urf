@@ -5,8 +5,8 @@ use proptest::prelude::*;
 use super::facility::{Facilities, Failed};
 use super::packet::{Lci, Packet, Unread};
 use crate::codec::strategy;
+use crate::rose::testing::rose_address;
 use crate::station;
-use crate::types::rose::testing::rose_address;
 
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(1024))]

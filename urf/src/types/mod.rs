@@ -6,7 +6,6 @@
 #[cfg(feature = "full")]
 pub mod abtp;
 pub mod aprs;
-pub mod arngll;
 pub mod arp;
 pub mod ax25;
 pub mod circuit;
@@ -28,9 +27,7 @@ pub mod ip;
 pub mod message;
 #[cfg(feature = "full")]
 pub mod mheard;
-pub mod netrom;
 pub mod port;
-pub mod rose;
 #[cfg(any(feature = "full", feature = "packet-api"))]
 pub mod time;
 #[cfg(feature = "full")]

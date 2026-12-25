@@ -2,7 +2,7 @@
 
 use std::collections::BTreeSet;
 
-use urf::codec::netrom::nodes::NodesEntry;
+use urf::netrom::codec::nodes::NodesEntry;
 
 use super::*;
 
@@ -54,8 +54,8 @@ fn x121(address: &str) -> X121 {
     X121::parse_str(address).unwrap()
 }
 
-fn any_ssid_of(call: &str) -> netrom::Name {
-    netrom::Name::AnySsid(id(call).callsign())
+fn any_ssid_of(call: &str) -> netrom::wire::Name {
+    netrom::wire::Name::AnySsid(id(call).callsign())
 }
 
 fn only_ports() -> station_wire::Identity {
@@ -98,7 +98,7 @@ async fn a_rose_endpoint_is_bound_only_at_an_x121_address_of_the_stations() {
     let station = station_with(false, true);
     let client = station.registered().await;
     station.configure(&client, rose_alone(), None).await.unwrap();
-    let at = |address| rose::Station { address: x121(address), ax25: id("KZ2X-7") };
+    let at = |address| rose::wire::Station { address: x121(address), ax25: id("KZ2X-7") };
     station.bind_rose(&client, at("2043651001")).await.unwrap();
     station.bind_rose(&client, at("2043651002")).await.unwrap();
     let refused = station.bind_rose(&client, at("2043651003")).await.unwrap_err();
@@ -118,7 +118,7 @@ async fn an_endpoint_of_a_protocol_the_identity_does_not_configure_is_refused() 
     assert_eq!(said(&refused), (ErrorReason::NotConfigured, why));
     let refused = station.bind_datagrams(&client, NODE).await.unwrap_err();
     assert_eq!(said(&refused), (ErrorReason::NotConfigured, why));
-    let at = rose::Station { address: x121("2043651001"), ax25: id("KZ2X-7") };
+    let at = rose::wire::Station { address: x121("2043651001"), ax25: id("KZ2X-7") };
     let refused = station.bind_rose(&client, at).await.unwrap_err();
     let why = "the station's identity names no ROSE node";
     assert_eq!(said(&refused), (ErrorReason::NotConfigured, why));
@@ -134,7 +134,7 @@ async fn a_listen_ends_with_the_reason_when_a_later_identity_takes_its_address_a
     let open = station.bind_netrom_name(&client, any_ssid_of("W1ABC")).await.unwrap();
     let mut open = station.listen_netrom(&client, &open.endpoint).await.unwrap();
     let calls_only = station.bind_calls_only(&client).await.unwrap();
-    let covered = rose::Station { address: x121("2043651002"), ax25: id("KZ2X-7") };
+    let covered = rose::wire::Station { address: x121("2043651002"), ax25: id("KZ2X-7") };
     let covered = station.bind_rose(&client, covered).await.unwrap();
     let mut covered = station.listen_rose(&client, covered).await;
 
@@ -177,7 +177,7 @@ async fn a_call_ringing_at_an_address_taken_away_is_abandoned_before_the_listen_
     let client = station.registered().await;
     station.configure(&client, netrom_at(&["KZ2X-5"]), None).await.unwrap();
     let mut listening = station.answers_netrom(&client, "KZ2X-5", &[]).await;
-    let called = to_node(netrom::Called::Node(id("KZ2X-5")));
+    let called = to_node(netrom::wire::Called::Node(id("KZ2X-5")));
     let mut calling = station.dial_netrom(&client, called).await.unwrap();
     let _: calls::Dialed<Netrom> = dialing(&mut calling).await;
     let ring: Ring<Netrom> = rung(&mut listening).await;
@@ -196,11 +196,11 @@ async fn a_call_is_placed_from_the_address_its_endpoint_names() {
     station.configure(&client, netrom_at(&["KZ2X-5"]), None).await.unwrap();
     let mut called = station.answers_netrom(&client, NODE, &[]).await;
     let bound = station.bind_netrom(&client, "KZ2X-5", &[]).await.unwrap();
-    let to = to_node(netrom::Called::Node(id(NODE)));
+    let to = to_node(netrom::wire::Called::Node(id(NODE)));
     let mut calling = station.connect_netrom(&client, bound.endpoint, to).await.unwrap();
     let _: calls::Dialed<Netrom> = dialing(&mut calling).await;
     let ring: Ring<Netrom> = rung(&mut called).await;
-    let from = netrom::Address { node: id("KZ2X-5"), user: id("N7LEM") };
+    let from = netrom::wire::Address { node: id("KZ2X-5"), user: id("N7LEM") };
     assert_eq!(ring.caller.remote, from);
 }
 

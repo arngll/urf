@@ -15,12 +15,12 @@ use crate::packet::double::{
     Double, Recorder, connection, serve_at, serve_control, serve_descriptors, serve_on,
 };
 use crate::packet::{Handed, Rung};
+use crate::rose;
+use crate::rose::Address;
 use crate::session::Ringing;
 use crate::station::wire::{Identity as StationIdentity, Routes};
 use crate::transport::{Address as Called, Endpoint, Port, Protocol as Over};
 use crate::types::circuit::{Close, Received};
-use crate::types::rose::Address;
-use crate::wire::rose;
 
 fn id(call: &str) -> station::Id {
     station::Id::parse(call).unwrap()
@@ -543,7 +543,8 @@ async fn a_handed_call_is_answered_and_says_who_calls_over_what() {
 async fn a_rose_call_that_names_no_station_says_the_number_it_called() {
     let (double, packetd) = Double::recording();
     let address = Address::parse("2403110100").unwrap();
-    let caller = rose::Caller { local: rose::Party { address, ax25: None }, ..rose_caller() };
+    let caller =
+        rose::wire::Caller { local: rose::wire::Party { address, ax25: None }, ..rose_caller() };
     let info = took(handed_rose(caller), &packetd, double).await.info;
     assert_eq!(info.local, Called::X121(address));
 }
@@ -645,30 +646,30 @@ async fn a_connection_that_carries_no_call_is_not_answered() {
     assert_eq!(packetd.answers(), []);
 }
 
-fn rose_node(address: &str, far_ends: rose::FarEnds) -> StationIdentity {
+fn rose_node(address: &str, far_ends: rose::wire::FarEnds) -> StationIdentity {
     let address = Address::parse(address).unwrap();
-    let node = rose::Node { ax25: id("N7LEM"), address, coverage: Vec::new(), far_ends };
+    let node = rose::wire::Node { ax25: id("N7LEM"), address, coverage: Vec::new(), far_ends };
     StationIdentity { rose: Some(node), ..Default::default() }
 }
 
-fn rose_names_bound(packetd: &Recorder) -> Vec<rose::Name> {
+fn rose_names_bound(packetd: &Recorder) -> Vec<rose::wire::Name> {
     let names = packetd.binds().into_iter().filter_map(|bind| match bind.protocol {
         Some(bind_request::Protocol::Rose(bind)) => bind.name,
         _ => None,
     });
-    names.map(|name| rose::Name::try_from(name).unwrap()).collect()
+    names.map(|name| rose::wire::Name::try_from(name).unwrap()).collect()
 }
 
-fn n7lem_at(address: &str) -> rose::Name {
+fn n7lem_at(address: &str) -> rose::wire::Name {
     let address = Address::parse(address).unwrap();
-    rose::Name::new(rose::Station { address, ax25: id("N7LEM") })
+    rose::wire::Name::new(rose::wire::Station { address, ax25: id("N7LEM") })
 }
 
 #[tokio::test]
 async fn a_change_of_far_end_options_alone_binds_no_rose_endpoint_again() {
     let (double, packetd) = Double::recording();
     let (called, mut calls) = mpsc::unbounded_channel();
-    packetd.identity_as(rose_node("3100555123", rose::FarEnds::new()));
+    packetd.identity_as(rose_node("3100555123", rose::wire::FarEnds::new()));
     let address = serve_at(Double { called: Some(called), ..double }).await;
     let handle = Handle::register(dial(&address)).await.unwrap();
     let every = Duration::from_millis(10);
@@ -683,7 +684,7 @@ async fn a_change_of_far_end_options_alone_binds_no_rose_endpoint_again() {
     tokio::time::timeout(WAIT, bound(1)).await.expect("the node's address is bound");
 
     let prefix = Address::parse("2080000000").unwrap().prefix(4);
-    let options = [rose::Workaround::MessagePerPacket].into();
+    let options = [rose::wire::Workaround::MessagePerPacket].into();
     packetd.identity_as(rose_node("3100555123", [(prefix, options)].into()));
     while calls.try_recv().is_ok() {}
     for _ in 0..4 {
@@ -692,7 +693,7 @@ async fn a_change_of_far_end_options_alone_binds_no_rose_endpoint_again() {
     }
     assert_eq!(rose_names_bound(&packetd), [n7lem_at("3100555123")]);
 
-    packetd.identity_as(rose_node("3100555124", rose::FarEnds::new()));
+    packetd.identity_as(rose_node("3100555124", rose::wire::FarEnds::new()));
     tokio::time::timeout(WAIT, bound(2)).await.expect("the node's new address is bound");
     assert_eq!(rose_names_bound(&packetd), [n7lem_at("3100555123"), n7lem_at("3100555124")]);
     following.abort();

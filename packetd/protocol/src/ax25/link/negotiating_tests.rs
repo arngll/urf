@@ -3,7 +3,7 @@
 use std::time::Duration;
 
 use bytes::Bytes;
-use urf::codec::ax25::{Frame, Unnumbered};
+use urf::ax25::codec::{Frame, Unnumbered};
 use urf_protocol::ax25::{Final, Modulus, Pid, Poll, Seq, SupervisoryKind, UnnumberedKind};
 
 use super::super::state::{

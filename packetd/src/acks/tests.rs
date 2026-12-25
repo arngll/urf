@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: ISC
 
 use super::*;
-use urf::types::arngll::testing::ham;
+use urf::arngll::testing::ham;
 
 impl Awaited {
     pub(crate) fn is_empty(&self) -> bool {

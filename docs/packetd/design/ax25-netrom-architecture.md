@@ -121,12 +121,13 @@ ARNCE address encoding (`hamaddr` module), the AX.25 state machine, ARNGLL
 frame parsing, digipeat/relay functions, and NET/ROM and ROSE routing
 and circuits.  AX.25's frames, and the formats NET/ROM and ROSE send
 above the link layer (NET/ROM's headers and NODES broadcasts, ROSE's
-packets and facilities), are read and written by `urf::codec`, which
-other programs use too: a client of the packet interface reads a
-monitored frame's information field with it.  The `hamaddr` module is a
-shared foundation used by ARNGLL frames, and later by IPv6-over-ARNGLL
-address derivation.  Tested with unit tests and property tests against
-known byte sequences.
+packets and facilities), are read and written by the `codec` modules of
+`urf::ax25`, `urf::netrom` and `urf::rose`, which other programs use
+too: a client of the packet interface reads a monitored frame's
+information field with them.  The `hamaddr` module is a shared
+foundation used by ARNGLL frames, and later by IPv6-over-ARNGLL address
+derivation.  Tested with unit tests and property tests against known
+byte sequences.
 
 **`packetd`** — binary crate.  Depends on `protocol`, `packet-api`,
 `tonic`, `tokio`, `crossbeam`, `kdl`.  Contains the async modem
@@ -137,7 +138,7 @@ config parsing, and the orchestration logic.
 
 #### Wire Parsing
 
-Every parser in the protocol crate and in `urf::codec` is a [winnow](https://docs.rs/winnow)
+Every parser of a frame in the protocol crate and in `urf` is a [winnow](https://docs.rs/winnow)
 parser.  The conventions, which `urf::codec::wire` restates for the
 code:
 
@@ -264,7 +265,7 @@ return `FrameError`.
   display, config.  Two frames from the same station compare equal by
   `Id` regardless of any protocol-specific metadata bits.
 
-#### `urf::codec::ax25`
+#### `urf::ax25::codec`
 
 Core types for AX.25 frame parsing and encoding:
 
@@ -1525,7 +1526,7 @@ leaves it out.
 XID frames hold operational parameters in ISO 8885 TLV encoding:
 FI (0x82) + GI (0x80) + 2-byte group length + PI/PL/PV tuples.
 
-They are read and written by `urf::codec::ax25::xid`, beside the frame
+They are read and written by `urf::ax25::codec::xid`, beside the frame
 codec, because the monitor shows an XID's parameters outside packetd.
 What an omitted parameter stands for, 6.3.2's default set, belongs to the
 reading and is there too.  The negotiation is packetd's own:
@@ -2099,7 +2100,7 @@ takes of a caller's (`L4Code.c:2103-2108`), so the two ends start
 timing each other alike; Linux instead only lowers its fixed T1 to it,
 having no estimate to take over (ukza-831.103).
 
-#### `urf::codec::ax25::Addressed::digipeat`
+#### `urf::ax25::codec::Addressed::digipeat`
 
 ```rust
 impl Addressed {
@@ -2421,7 +2422,7 @@ destination is a configured neighbor, the lock and its route stay, since
 they are the operator's, and everything learned about it goes.  `route`
 answers `Local` for an address of the station's own and for no other,
 whatever is bound or advertised (`is_our_own`, which asks
-`urf::types::netrom::Addresses`).  Nothing is advertised for an address
+`urf::netrom::Addresses`).  Nothing is advertised for an address
 merely because it is the station's own.
 
 Without this rule a node hears its own address back from its neighbors,

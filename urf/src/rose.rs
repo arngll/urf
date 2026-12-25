@@ -22,6 +22,10 @@ use winnow::token::{one_of, take_while};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
+pub mod codec;
+#[cfg(feature = "packet-api")]
+pub mod wire;
+
 /// The digits of a DNIC, which prefixes every X.121 address.
 const DNIC_DIGITS: usize = 4;
 

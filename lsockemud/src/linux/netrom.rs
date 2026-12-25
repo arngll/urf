@@ -3,12 +3,12 @@
 use std::num::NonZeroU32;
 
 use rustix::io::Errno;
+use urf::ax25::wire::Path;
+use urf::netrom::routing::Quality;
+use urf::netrom::wire::{Ended, IDLE_MOST, NotConnected, Setting, TIMER_MOST};
 use urf::packet;
 use urf::station;
-use urf::types::netrom::routing::Quality;
-use urf::wire::ax25::Path;
 use urf::wire::calls::{Cause, Netrom};
-use urf::wire::netrom::{Ended, IDLE_MOST, NotConnected, Setting, TIMER_MOST};
 use urf::wire::{Bounded, Local};
 
 use super::ax25::{self, ADDRESS, CALL, Device, FULL, NDIGIS, SOCKADDR, address_at, digipeaters};

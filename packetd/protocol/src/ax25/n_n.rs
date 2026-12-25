@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: ISC
 
-use urf::codec::ax25::{MAX_DIGIPEATERS, Path};
+use urf::ax25::codec::{MAX_DIGIPEATERS, Path};
 use urf::station::codec::WireId;
 use urf::station::{self, Callsign, Ssid};
 

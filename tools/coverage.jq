@@ -45,7 +45,23 @@ def complete_trees:
    "timberwolf/l2/src/",
    "urf/src/station.rs",
    "urf/src/station/callsign_tests.rs",
-   "urf/src/station/testing.rs"];
+   "urf/src/station/testing.rs",
+   "urf/src/netrom.rs",
+   "urf/src/netrom/addresses.rs",
+   "urf/src/netrom/alias.rs",
+   "urf/src/netrom/routing.rs",
+   "urf/src/netrom/testing.rs",
+   "urf/src/rose.rs",
+   "urf/src/rose/address_tests.rs",
+   "urf/src/rose/testing.rs",
+   "urf/src/arngll.rs",
+   "urf/src/arngll/testing.rs",
+   "urf/src/arngll/eui.rs",
+   "urf/src/arngll/eui/tests.rs",
+   "urf/src/arngll/ham_addr.rs",
+   "urf/src/arngll/ham_addr/tests.rs",
+   "urf/src/arngll/ham_char.rs",
+   "urf/src/arngll/ham_char/tests.rs"];
 def complete($file): any(complete_trees[]; . as $t | $file | startswith($t));
 
 def natural: type == "number" and . >= 0 and . < 67108864 and floor == .;

@@ -9,21 +9,19 @@ use proptest::strategy::Union;
 use strum::IntoEnumIterator;
 use urf_protocol::ax25::{ControlField, Modulus, Pid, UnnumberedKind};
 
-use crate::codec::rose::packet::{InterruptData, Lci};
+use crate::arngll::Group;
+use crate::netrom::routing::{self, Obsolescence, Quality, Word};
+use crate::rose::codec::packet::{InterruptData, Lci};
+use crate::rose::testing::max_calls;
 use crate::station;
 use crate::station::wire::{
     Client, Conditions, Configuration, Configure, Identity, Info, Instance, Loopback, Neighbor,
     NeighborOptions, NeighborRemove, NeighborStatus, Objects, PortIdentity, ProtocolObjects,
     Registered, RouteRemove, Routes,
 };
-use crate::types::arngll::Group;
 use crate::types::ax25::Hop;
 use crate::types::ax25::testing::any_frame;
-use crate::types::netrom::routing::{self, Obsolescence, Quality, Word};
-use crate::types::rose::testing::max_calls;
-use crate::types::{arngll as hamaddr, netrom as alias, port, rose as x121};
-use crate::wire::arngll;
-use crate::wire::ax25;
+use crate::types::port;
 use crate::wire::calls::{
     Abort, Answer, Attach, AttachEvent, AttachRequest, Ax25, Bind, Bound, Call, Cause, Circuit,
     CircuitStatus, ConnectEvent, ConnectRequest, Connected, Control, Dialed, DialedStatus,
@@ -34,7 +32,8 @@ use crate::wire::link::{
     Attempt, Framing, Link, Medium, Mode, Modulation, Offers, Port, Reception,
 };
 use crate::wire::monitor::{self, ArngllFilter, Ax25Filter, How, Kind, Observed, Seen, Watch};
-use crate::wire::{Bounded, Local, OptionRefused, Setting, Settings, State, Via, netrom, rose};
+use crate::wire::{Bounded, Local, OptionRefused, Setting, Settings, State, Via};
+use crate::{arngll, ax25, netrom, rose};
 
 fn one_of<T: IntoEnumIterator + Clone + std::fmt::Debug + 'static>() -> BoxedStrategy<T> {
     prop::sample::select(T::iter().collect::<Vec<_>>()).boxed()
@@ -82,21 +81,21 @@ fn pattern() -> impl Strategy<Value = station::Pattern> {
         .prop_map(|(callsign, ssid)| station::Pattern { callsign, ssid })
 }
 
-fn node_alias() -> impl Strategy<Value = alias::Alias> {
-    "[A-Z0-9#]{1,6}".prop_map(|text| alias::Alias::new(&text).unwrap())
+fn node_alias() -> impl Strategy<Value = netrom::Alias> {
+    "[A-Z0-9#]{1,6}".prop_map(|text| netrom::Alias::new(&text).unwrap())
 }
 
-fn rose_address() -> impl Strategy<Value = x121::Address> {
-    "[0-9]{10}".prop_map(|text| x121::Address::parse(&text).unwrap())
+fn rose_address() -> impl Strategy<Value = rose::Address> {
+    "[0-9]{10}".prop_map(|text| rose::Address::parse(&text).unwrap())
 }
 
-fn rose_station() -> impl Strategy<Value = rose::Station> {
+fn rose_station() -> impl Strategy<Value = rose::wire::Station> {
     (rose_address(), any::<station::Id>())
-        .prop_map(|(address, ax25)| rose::Station { address, ax25 })
+        .prop_map(|(address, ax25)| rose::wire::Station { address, ax25 })
 }
 
-fn ham_address() -> impl Strategy<Value = hamaddr::Address> {
-    "[A-Z0-9]{3,8}".prop_map(|text| hamaddr::Address::parse(&text).unwrap())
+fn ham_address() -> impl Strategy<Value = arngll::Address> {
+    "[A-Z0-9]{3,8}".prop_map(|text| arngll::Address::parse(&text).unwrap())
 }
 
 fn quality() -> impl Strategy<Value = Quality> {
@@ -149,36 +148,36 @@ fn attempt() -> impl Strategy<Value = Attempt> {
     any::<(u32, u32)>().prop_map(|(number, of)| Attempt { number, of })
 }
 
-fn neighbor_linked() -> impl Strategy<Value = ax25::NeighborLinked> {
+fn neighbor_linked() -> impl Strategy<Value = ax25::wire::NeighborLinked> {
     (any::<station::Id>(), link())
-        .prop_map(|(neighbor, link)| ax25::NeighborLinked { neighbor, link })
+        .prop_map(|(neighbor, link)| ax25::wire::NeighborLinked { neighbor, link })
 }
 
-fn version() -> impl Strategy<Value = ax25::Version> {
-    prop_oneof![Just(ax25::Version::V2_0), Just(ax25::Version::V2_2)]
+fn version() -> impl Strategy<Value = ax25::wire::Version> {
+    prop_oneof![Just(ax25::wire::Version::V2_0), Just(ax25::wire::Version::V2_2)]
 }
 
-fn client_pid() -> impl Strategy<Value = ax25::ClientPid> {
-    any::<u8>().prop_filter_map("the provider's", |pid| ax25::ClientPid::try_from(pid).ok())
+fn client_pid() -> impl Strategy<Value = ax25::wire::ClientPid> {
+    any::<u8>().prop_filter_map("the provider's", |pid| ax25::wire::ClientPid::try_from(pid).ok())
 }
 
-fn listed() -> impl Strategy<Value = ax25::Listed> {
+fn listed() -> impl Strategy<Value = ax25::wire::Listed> {
     (prop::collection::btree_set(client_pid(), 1..4), few(any::<station::Id>()))
         .prop_filter_map("no PID", |(pids, peers)| {
-            ax25::Pids::new(pids).map(|pids| ax25::Listed { pids, peers })
+            ax25::wire::Pids::new(pids).map(|pids| ax25::wire::Listed { pids, peers })
         })
 }
 
-fn behalf() -> impl Strategy<Value = ax25::Behalf> {
+fn behalf() -> impl Strategy<Value = ax25::wire::Behalf> {
     (any::<station::Id>(), prop::collection::vec(any::<station::Id>(), 0..=7))
-        .prop_map(|(source, behind)| ax25::Behalf { source, behind })
+        .prop_map(|(source, behind)| ax25::wire::Behalf { source, behind })
 }
 
-fn within_eight(via: ax25::Path, behalf: Option<&ax25::Behalf>) -> ax25::Path {
+fn within_eight(via: ax25::wire::Path, behalf: Option<&ax25::wire::Behalf>) -> ax25::wire::Path {
     let Some(behalf) = behalf else { return via };
     let mut hops = via.into_vec();
     hops.truncate(7 - behalf.behind.len());
-    ax25::Path::new(hops).unwrap()
+    ax25::wire::Path::new(hops).unwrap()
 }
 
 fn hop() -> impl Strategy<Value = Hop> {
@@ -189,18 +188,18 @@ fn off_or_seconds() -> impl Strategy<Value = Option<Duration>> {
     prop::option::of(seconds(1..=86_400))
 }
 
-fn rose_party() -> impl Strategy<Value = rose::Party> {
+fn rose_party() -> impl Strategy<Value = rose::wire::Party> {
     (rose_address(), prop::option::of(any::<station::Id>()))
-        .prop_map(|(address, ax25)| rose::Party { address, ax25 })
+        .prop_map(|(address, ax25)| rose::wire::Party { address, ax25 })
 }
 
-fn cause() -> impl Strategy<Value = rose::Cause> {
-    any::<(u8, u8)>().prop_map(|(cause, diagnostic)| rose::Cause { cause, diagnostic })
+fn cause() -> impl Strategy<Value = rose::wire::Cause> {
+    any::<(u8, u8)>().prop_map(|(cause, diagnostic)| rose::wire::Cause { cause, diagnostic })
 }
 
-fn cleared() -> BoxedStrategy<rose::Cleared> {
+fn cleared() -> BoxedStrategy<rose::wire::Cleared> {
     (cause(), any::<bool>(), prop::option::of(rose_station()))
-        .prop_map(|(cause, local, failed_at)| rose::Cleared { cause, local, failed_at })
+        .prop_map(|(cause, local, failed_at)| rose::wire::Cleared { cause, local, failed_at })
         .boxed()
 }
 
@@ -250,15 +249,16 @@ pub(super) trait Sample: Protocol {
 }
 
 impl Sample for Ax25 {
-    fn name() -> BoxedStrategy<ax25::Name> {
+    fn name() -> BoxedStrategy<ax25::wire::Name> {
         let station = (pattern(), prop::option::of(listed()))
-            .prop_map(|(station, lists)| ax25::Role::Station { station, lists });
-        let role = prop_oneof![station, any::<station::Id>().prop_map(ax25::Role::Digipeater)];
-        (role, few(port_name())).prop_map(|(role, ports)| ax25::Name { role, ports }).boxed()
+            .prop_map(|(station, lists)| ax25::wire::Role::Station { station, lists });
+        let role =
+            prop_oneof![station, any::<station::Id>().prop_map(ax25::wire::Role::Digipeater)];
+        (role, few(port_name())).prop_map(|(role, ports)| ax25::wire::Name { role, ports }).boxed()
     }
 
-    fn setting() -> BoxedStrategy<ax25::Setting> {
-        use ax25::Setting as S;
+    fn setting() -> BoxedStrategy<ax25::wire::Setting> {
+        use ax25::wire::Setting as S;
         prop_oneof![
             bounded().prop_map(S::Paclen),
             version().prop_map(S::Version),
@@ -279,7 +279,7 @@ impl Sample for Ax25 {
         any::<station::Id>().boxed()
     }
 
-    fn dial() -> BoxedStrategy<ax25::Dial> {
+    fn dial() -> BoxedStrategy<ax25::wire::Dial> {
         (
             any::<station::Id>(),
             prop::option::of(any::<station::Id>()),
@@ -289,7 +289,7 @@ impl Sample for Ax25 {
             any_settings(Self::setting()),
             prop::option::of(behalf()),
         )
-            .prop_map(|(destination, from, via, port, mode, options, behalf)| ax25::Dial {
+            .prop_map(|(destination, from, via, port, mode, options, behalf)| ax25::wire::Dial {
                 destination,
                 ssid: from.map(|from| from.ssid()),
                 via: within_eight(via, behalf.as_ref()),
@@ -301,16 +301,16 @@ impl Sample for Ax25 {
             .boxed()
     }
 
-    fn progress() -> BoxedStrategy<ax25::Progress> {
+    fn progress() -> BoxedStrategy<ax25::wire::Progress> {
         prop_oneof![
-            attempt().prop_map(ax25::Progress::Attempt),
-            effective().prop_map(ax25::Progress::Negotiated),
-            any::<station::Id>().prop_map(ax25::Progress::RepeatedBy),
+            attempt().prop_map(ax25::wire::Progress::Attempt),
+            effective().prop_map(ax25::wire::Progress::Negotiated),
+            any::<station::Id>().prop_map(ax25::wire::Progress::RepeatedBy),
         ]
         .boxed()
     }
 
-    fn caller() -> BoxedStrategy<ax25::Caller> {
+    fn caller() -> BoxedStrategy<ax25::wire::Caller> {
         (
             any::<station::Id>(),
             any::<station::Id>(),
@@ -321,52 +321,40 @@ impl Sample for Ax25 {
             client_pid(),
             via(),
         )
-            .prop_map(|(remote, local, via, link, version, rides_link, pid, behind)| ax25::Caller {
-                remote,
-                local,
-                via,
-                link,
-                version,
-                rides_link,
-                pid,
-                behind,
+            .prop_map(|(remote, local, via, link, version, rides_link, pid, behind)| {
+                ax25::wire::Caller { remote, local, via, link, version, rides_link, pid, behind }
             })
             .boxed()
     }
 
-    fn established() -> BoxedStrategy<ax25::Established> {
+    fn established() -> BoxedStrategy<ax25::wire::Established> {
         (any::<station::Id>(), any::<station::Id>(), via(), effective(), any::<u32>(), link())
-            .prop_map(|(remote, local, via, effective, largest_packet, link)| ax25::Established {
-                remote,
-                local,
-                via,
-                effective,
-                largest_packet,
-                link,
+            .prop_map(|(remote, local, via, effective, largest_packet, link)| {
+                ax25::wire::Established { remote, local, via, effective, largest_packet, link }
             })
             .boxed()
     }
 
-    fn not_connected() -> BoxedStrategy<ax25::NotConnected> {
+    fn not_connected() -> BoxedStrategy<ax25::wire::NotConnected> {
         one_of()
     }
 
-    fn ended() -> BoxedStrategy<ax25::Ended> {
+    fn ended() -> BoxedStrategy<ax25::wire::Ended> {
         one_of()
     }
 
-    fn lost() -> BoxedStrategy<ax25::Lost> {
+    fn lost() -> BoxedStrategy<ax25::wire::Lost> {
         one_of()
     }
 
-    fn packets() -> Vec<BoxedStrategy<ax25::Received>> {
+    fn packets() -> Vec<BoxedStrategy<ax25::wire::Received>> {
         let packet = (
             (port_name(), at(), any::<station::Id>(), any::<station::Id>(), few(hop())),
             (any::<u8>(), any::<bool>(), any::<bool>(), data(), prop::option::of(reception())),
         )
             .prop_map(
                 |((port, at, source, destination, via), (pid, command, poll, info, reception))| {
-                    ax25::Received {
+                    ax25::wire::Received {
                         port,
                         at,
                         source,
@@ -387,15 +375,15 @@ impl Sample for Ax25 {
         vec![any::<u64>().boxed()]
     }
 
-    fn resets() -> Vec<BoxedStrategy<ax25::Restarted>> {
+    fn resets() -> Vec<BoxedStrategy<ax25::wire::Restarted>> {
         vec![one_of()]
     }
 }
 
-fn effective() -> impl Strategy<Value = ax25::Effective> {
+fn effective() -> impl Strategy<Value = ax25::wire::Effective> {
     let modulus = prop::option::of(prop_oneof![Just(Modulus::Mod8), Just(Modulus::Mod128)]);
     (prop::option::of(version()), modulus, any::<(u32, u32, u32, u8, bool)>()).prop_map(
-        |(version, modulus, (window, n1, paclen, pid, compression))| ax25::Effective {
+        |(version, modulus, (window, n1, paclen, pid, compression))| ax25::wire::Effective {
             version,
             modulus,
             window,
@@ -407,25 +395,25 @@ fn effective() -> impl Strategy<Value = ax25::Effective> {
     )
 }
 
-fn netrom_address() -> impl Strategy<Value = netrom::Address> {
+fn netrom_address() -> impl Strategy<Value = netrom::wire::Address> {
     (any::<station::Id>(), any::<station::Id>())
-        .prop_map(|(node, user)| netrom::Address { node, user })
+        .prop_map(|(node, user)| netrom::wire::Address { node, user })
 }
 
-fn client_family() -> impl Strategy<Value = netrom::ClientFamily> {
+fn client_family() -> impl Strategy<Value = netrom::wire::ClientFamily> {
     any::<(u8, u8)>()
         .prop_filter("the provider's", |&(family, id)| family != 0 || id > 1)
-        .prop_map(|(family, id)| netrom::ClientFamily::new(family, id).unwrap())
+        .prop_map(|(family, id)| netrom::wire::ClientFamily::new(family, id).unwrap())
 }
 
-pub(super) fn any_datagram() -> impl Strategy<Value = netrom::Send> {
+pub(super) fn any_datagram() -> impl Strategy<Value = netrom::wire::Send> {
     (
         any::<station::Id>(),
         any::<station::Id>(),
         client_family(),
         prop::collection::vec(any::<u8>(), 0..=236),
     )
-        .prop_map(|(source, destination, family, info)| netrom::Send {
+        .prop_map(|(source, destination, family, info)| netrom::wire::Send {
             source,
             destination,
             family,
@@ -433,13 +421,14 @@ pub(super) fn any_datagram() -> impl Strategy<Value = netrom::Send> {
         })
 }
 
-fn advertisement() -> impl Strategy<Value = netrom::Advertisement> {
-    (node_alias(), quality()).prop_map(|(alias, quality)| netrom::Advertisement { alias, quality })
+fn advertisement() -> impl Strategy<Value = netrom::wire::Advertisement> {
+    (node_alias(), quality())
+        .prop_map(|(alias, quality)| netrom::wire::Advertisement { alias, quality })
 }
 
 impl Sample for Netrom {
-    fn packets() -> Vec<BoxedStrategy<netrom::Received>> {
-        let received = (at(), any_datagram()).prop_map(|(at, sent)| netrom::Received {
+    fn packets() -> Vec<BoxedStrategy<netrom::wire::Received>> {
+        let received = (at(), any_datagram()).prop_map(|(at, sent)| netrom::wire::Received {
             at,
             source: sent.source,
             destination: sent.destination,
@@ -449,24 +438,24 @@ impl Sample for Netrom {
         vec![received.boxed()]
     }
 
-    fn name() -> BoxedStrategy<netrom::Name> {
+    fn name() -> BoxedStrategy<netrom::wire::Name> {
         prop_oneof![
             (any::<station::Id>(), few(advertisement()))
-                .prop_map(|(id, advertise)| netrom::Name::Station { id, advertise }),
-            Just(netrom::Name::CallsOnly),
-            any::<station::Callsign>().prop_map(netrom::Name::AnySsid),
+                .prop_map(|(id, advertise)| netrom::wire::Name::Station { id, advertise }),
+            Just(netrom::wire::Name::CallsOnly),
+            any::<station::Callsign>().prop_map(netrom::wire::Name::AnySsid),
             (any::<station::Id>(), prop::collection::btree_set(client_family(), 1..4)).prop_map(
-                |(node, families)| netrom::Name::Datagrams {
+                |(node, families)| netrom::wire::Name::Datagrams {
                     node,
-                    families: netrom::Families::new(families).unwrap(),
+                    families: netrom::wire::Families::new(families).unwrap(),
                 }
             ),
         ]
         .boxed()
     }
 
-    fn setting() -> BoxedStrategy<netrom::Setting> {
-        use netrom::Setting as S;
+    fn setting() -> BoxedStrategy<netrom::wire::Setting> {
+        use netrom::wire::Setting as S;
         prop_oneof![
             bounded().prop_map(S::Window),
             seconds(1..=3600).prop_map(S::T1),
@@ -482,15 +471,15 @@ impl Sample for Netrom {
         any::<station::Id>().boxed()
     }
 
-    fn dial() -> BoxedStrategy<netrom::Dial> {
+    fn dial() -> BoxedStrategy<netrom::wire::Dial> {
         let called = prop_oneof![
-            any::<station::Id>().prop_map(netrom::Called::Node),
-            node_alias().prop_map(netrom::Called::Alias),
+            any::<station::Id>().prop_map(netrom::wire::Called::Node),
+            node_alias().prop_map(netrom::wire::Called::Alias),
         ];
         let through = (any::<station::Id>(), prop::option::of(port_name()))
-            .prop_map(|(neighbor, port)| netrom::FirstHop { neighbor, port });
+            .prop_map(|(neighbor, port)| netrom::wire::FirstHop { neighbor, port });
         (called, any::<station::Id>(), prop::option::of(through), any_settings(Self::setting()))
-            .prop_map(|(destination, user, through, options)| netrom::Dial {
+            .prop_map(|(destination, user, through, options)| netrom::wire::Dial {
                 destination,
                 user,
                 through,
@@ -499,17 +488,17 @@ impl Sample for Netrom {
             .boxed()
     }
 
-    fn progress() -> BoxedStrategy<netrom::Progress> {
+    fn progress() -> BoxedStrategy<netrom::wire::Progress> {
         prop_oneof![
-            neighbor_linked().prop_map(netrom::Progress::Linked),
-            attempt().prop_map(netrom::Progress::Attempt),
+            neighbor_linked().prop_map(netrom::wire::Progress::Linked),
+            attempt().prop_map(netrom::wire::Progress::Attempt),
         ]
         .boxed()
     }
 
-    fn caller() -> BoxedStrategy<netrom::Caller> {
+    fn caller() -> BoxedStrategy<netrom::wire::Caller> {
         (netrom_address(), any::<station::Id>(), any::<u32>(), neighbor_linked())
-            .prop_map(|(remote, local, window, through)| netrom::Caller {
+            .prop_map(|(remote, local, window, through)| netrom::wire::Caller {
                 remote,
                 local,
                 window,
@@ -518,66 +507,70 @@ impl Sample for Netrom {
             .boxed()
     }
 
-    fn established() -> BoxedStrategy<netrom::Established> {
+    fn established() -> BoxedStrategy<netrom::wire::Established> {
         (netrom_address(), netrom_address(), any::<u32>(), any::<u32>(), neighbor_linked())
-            .prop_map(|(remote, local, window, largest_packet, through)| netrom::Established {
-                remote,
-                local,
-                window,
-                largest_packet,
-                through,
+            .prop_map(|(remote, local, window, largest_packet, through)| {
+                netrom::wire::Established { remote, local, window, largest_packet, through }
             })
             .boxed()
     }
 
-    fn not_connected() -> BoxedStrategy<netrom::NotConnected> {
+    fn not_connected() -> BoxedStrategy<netrom::wire::NotConnected> {
         one_of()
     }
 
-    fn ended() -> BoxedStrategy<netrom::Ended> {
+    fn ended() -> BoxedStrategy<netrom::wire::Ended> {
         one_of()
     }
 
-    fn lost() -> BoxedStrategy<netrom::Lost> {
+    fn lost() -> BoxedStrategy<netrom::wire::Lost> {
         one_of()
     }
 }
 
-fn user_data() -> impl Strategy<Value = rose::UserData> {
+fn user_data() -> impl Strategy<Value = rose::wire::UserData> {
     prop::collection::vec(any::<u8>(), 0..=16)
-        .prop_map(|data| rose::UserData::new(data.into()).unwrap())
+        .prop_map(|data| rose::wire::UserData::new(data.into()).unwrap())
 }
 
-fn rose_digipeaters() -> impl Strategy<Value = rose::Digipeaters> {
+fn rose_digipeaters() -> impl Strategy<Value = rose::wire::Digipeaters> {
     (prop::collection::vec(any::<station::Id>(), 0..=6), 0..=6usize).prop_map(|(mut called, at)| {
         let calling = called.split_off(at.min(called.len()));
-        rose::Digipeaters::called_side(Via::new(called).unwrap())
+        rose::wire::Digipeaters::called_side(Via::new(called).unwrap())
             .with_calling_side(Via::new(calling).unwrap())
             .unwrap()
     })
 }
 
 impl Sample for Rose {
-    fn call() -> BoxedStrategy<Option<rose::CallStatus>> {
+    fn call() -> BoxedStrategy<Option<rose::wire::CallStatus>> {
         let left = || prop::option::of(length());
-        let status = (one_of::<rose::CallState>(), left(), left()).prop_map(
-            |(state, timer_left, idle_left)| rose::CallStatus { state, timer_left, idle_left },
+        let status = (one_of::<rose::wire::CallState>(), left(), left()).prop_map(
+            |(state, timer_left, idle_left)| rose::wire::CallStatus {
+                state,
+                timer_left,
+                idle_left,
+            },
         );
         prop::option::of(status).boxed()
     }
 
-    fn name() -> BoxedStrategy<rose::Name> {
+    fn name() -> BoxedStrategy<rose::wire::Name> {
         let identifiers = prop::option::of(
             prop::collection::btree_set(any::<u8>(), 1..4)
-                .prop_map(|listed| rose::Identifiers::new(listed).unwrap()),
+                .prop_map(|listed| rose::wire::Identifiers::new(listed).unwrap()),
         );
         (rose_address(), prop::option::of(any::<station::Id>()), identifiers)
-            .prop_map(|(address, ax25, identifiers)| rose::Name { address, ax25, identifiers })
+            .prop_map(|(address, ax25, identifiers)| rose::wire::Name {
+                address,
+                ax25,
+                identifiers,
+            })
             .boxed()
     }
 
-    fn setting() -> BoxedStrategy<rose::Setting> {
-        use rose::Setting as S;
+    fn setting() -> BoxedStrategy<rose::wire::Setting> {
+        use rose::wire::Setting as S;
         prop_oneof![
             seconds(1..=3600).prop_map(S::T1),
             seconds(1..=3600).prop_map(S::T2),
@@ -589,13 +582,13 @@ impl Sample for Rose {
         .boxed()
     }
 
-    fn source() -> BoxedStrategy<rose::Station> {
+    fn source() -> BoxedStrategy<rose::wire::Station> {
         (rose_address(), any::<station::Id>())
-            .prop_map(|(address, ax25)| rose::Station { address, ax25 })
+            .prop_map(|(address, ax25)| rose::wire::Station { address, ax25 })
             .boxed()
     }
 
-    fn dial() -> BoxedStrategy<rose::Dial> {
+    fn dial() -> BoxedStrategy<rose::wire::Dial> {
         (
             rose_address(),
             prop::option::of(any::<station::Id>()),
@@ -603,7 +596,7 @@ impl Sample for Rose {
             any_settings(Self::setting()),
             user_data(),
         )
-            .prop_map(|(destination, called, via, options, user_data)| rose::Dial {
+            .prop_map(|(destination, called, via, options, user_data)| rose::wire::Dial {
                 destination,
                 called,
                 user_data,
@@ -613,21 +606,25 @@ impl Sample for Rose {
             .boxed()
     }
 
-    fn progress() -> BoxedStrategy<rose::Progress> {
+    fn progress() -> BoxedStrategy<rose::wire::Progress> {
         let requested = (neighbor_linked(), lci(), any::<Option<u16>>()).prop_map(
             |(through, lci, random_number)| {
-                rose::Progress::Requested(rose::Requested { through, lci, random_number })
+                rose::wire::Progress::Requested(rose::wire::Requested {
+                    through,
+                    lci,
+                    random_number,
+                })
             },
         );
-        prop_oneof![neighbor_linked().prop_map(rose::Progress::Linked), requested].boxed()
+        prop_oneof![neighbor_linked().prop_map(rose::wire::Progress::Linked), requested].boxed()
     }
 
-    fn caller() -> BoxedStrategy<rose::Caller> {
+    fn caller() -> BoxedStrategy<rose::wire::Caller> {
         let link = (neighbor_linked(), lci());
         (rose_party(), rose_party(), via(), via(), link, any::<Option<u16>>(), user_data())
             .prop_map(|(remote, local, via, called_via, link, random_number, user_data)| {
                 let (through, lci) = link;
-                rose::Caller {
+                rose::wire::Caller {
                     remote,
                     local,
                     via,
@@ -641,9 +638,9 @@ impl Sample for Rose {
             .boxed()
     }
 
-    fn established() -> BoxedStrategy<rose::Established> {
+    fn established() -> BoxedStrategy<rose::wire::Established> {
         (rose_party(), rose_party(), any::<u32>(), any::<u32>(), neighbor_linked())
-            .prop_map(|(remote, local, lci, largest_packet, through)| rose::Established {
+            .prop_map(|(remote, local, lci, largest_packet, through)| rose::wire::Established {
                 remote,
                 local,
                 lci,
@@ -653,23 +650,23 @@ impl Sample for Rose {
             .boxed()
     }
 
-    fn not_connected() -> BoxedStrategy<rose::Cleared> {
+    fn not_connected() -> BoxedStrategy<rose::wire::Cleared> {
         cleared()
     }
 
-    fn ended() -> BoxedStrategy<rose::Cleared> {
+    fn ended() -> BoxedStrategy<rose::wire::Cleared> {
         cleared()
     }
 
-    fn lost() -> BoxedStrategy<rose::Lost> {
+    fn lost() -> BoxedStrategy<rose::wire::Lost> {
         one_of()
     }
 
-    fn clear() -> BoxedStrategy<Option<rose::Cause>> {
+    fn clear() -> BoxedStrategy<Option<rose::wire::Cause>> {
         prop::option::of(cause()).boxed()
     }
 
-    fn resets() -> Vec<BoxedStrategy<rose::Cause>> {
+    fn resets() -> Vec<BoxedStrategy<rose::wire::Cause>> {
         vec![cause().boxed()]
     }
 
@@ -682,8 +679,11 @@ impl Sample for Rose {
         vec![data.prop_map(|data| InterruptData::new(data.into()).expect("one to 32")).boxed()]
     }
 
-    fn interrupted() -> Vec<BoxedStrategy<Result<(), rose::InterruptRefused>>> {
-        vec![prop_oneof![Just(Ok(())), one_of::<rose::InterruptRefused>().prop_map(Err)].boxed()]
+    fn interrupted() -> Vec<BoxedStrategy<Result<(), rose::wire::InterruptRefused>>> {
+        vec![
+            prop_oneof![Just(Ok(())), one_of::<rose::wire::InterruptRefused>().prop_map(Err)]
+                .boxed(),
+        ]
     }
 }
 
@@ -932,50 +932,56 @@ fn arngll_group() -> impl Strategy<Value = Group> {
     prop_oneof![any::<[u8; 3]>().prop_map(Group::Ipv4), any::<[u8; 7]>().prop_map(Group::Ipv6),]
 }
 
-fn arngll_protocol() -> impl Strategy<Value = crate::types::arngll::Protocol> {
-    (1..=crate::types::arngll::Protocol::MOST)
-        .prop_map(|n| crate::types::arngll::Protocol::new(n).unwrap())
+fn arngll_protocol() -> impl Strategy<Value = crate::arngll::Protocol> {
+    (1..=crate::arngll::Protocol::MOST).prop_map(|n| crate::arngll::Protocol::new(n).unwrap())
 }
 
-fn arngll_name() -> impl Strategy<Value = arngll::Name> {
+fn arngll_name() -> impl Strategy<Value = arngll::wire::Name> {
     let protocols = prop::option::of(
         prop::collection::btree_set(arngll_protocol(), 1..4)
-            .prop_map(|listed| arngll::Protocols::new(listed).unwrap()),
+            .prop_map(|listed| arngll::wire::Protocols::new(listed).unwrap()),
     );
     (ham_address(), port_name(), prop::collection::vec(arngll_group(), 0..3), protocols).prop_map(
-        |(address, port, groups, protocols)| arngll::Name { address, port, groups, protocols },
+        |(address, port, groups, protocols)| arngll::wire::Name {
+            address,
+            port,
+            groups,
+            protocols,
+        },
     )
 }
 
-pub(super) fn any_arngll_bind() -> impl Strategy<Value = arngll::Bind> {
-    arngll_name().prop_map(|name| arngll::Bind { name })
+pub(super) fn any_arngll_bind() -> impl Strategy<Value = arngll::wire::Bind> {
+    arngll_name().prop_map(|name| arngll::wire::Bind { name })
 }
 
-pub(super) fn any_arngll_bound() -> impl Strategy<Value = arngll::Bound> {
-    (opaque(), any::<u64>())
-        .prop_map(|(endpoint, number)| arngll::Bound { endpoint: Endpoint::new(endpoint), number })
+pub(super) fn any_arngll_bound() -> impl Strategy<Value = arngll::wire::Bound> {
+    (opaque(), any::<u64>()).prop_map(|(endpoint, number)| arngll::wire::Bound {
+        endpoint: Endpoint::new(endpoint),
+        number,
+    })
 }
 
-fn arngll_destination() -> impl Strategy<Value = arngll::Destination> {
+fn arngll_destination() -> impl Strategy<Value = arngll::wire::Destination> {
     prop_oneof![
-        4 => ham_address().prop_map(arngll::Destination::Station),
-        1 => Just(arngll::Destination::AllStations),
-        2 => arngll_group().prop_map(arngll::Destination::Group),
+        4 => ham_address().prop_map(arngll::wire::Destination::Station),
+        1 => Just(arngll::wire::Destination::AllStations),
+        2 => arngll_group().prop_map(arngll::wire::Destination::Group),
     ]
 }
 
-fn relayed() -> impl Strategy<Value = Option<arngll::Relayed>> {
+fn relayed() -> impl Strategy<Value = Option<arngll::wire::Relayed>> {
     let direction = prop::option::of(prop_oneof![
-        Just(arngll::Direction::TowardRelay),
-        Just(arngll::Direction::FromRelay),
+        Just(arngll::wire::Direction::TowardRelay),
+        Just(arngll::wire::Direction::FromRelay),
     ]);
     prop::option::of(
         (ham_address(), direction)
-            .prop_map(|(relay, direction)| arngll::Relayed { relay, direction }),
+            .prop_map(|(relay, direction)| arngll::wire::Relayed { relay, direction }),
     )
 }
 
-pub(super) fn any_arngll_listen_event() -> impl Strategy<Value = arngll::ListenEvent> {
+pub(super) fn any_arngll_listen_event() -> impl Strategy<Value = arngll::wire::ListenEvent> {
     let packet = (
         port_name(),
         at(),
@@ -987,7 +993,7 @@ pub(super) fn any_arngll_listen_event() -> impl Strategy<Value = arngll::ListenE
     )
         .prop_map(
             |(port, at, source, destination, relayed, payload, (reception, protocol))| {
-                arngll::Received {
+                arngll::wire::Received {
                     port,
                     at,
                     source,
@@ -1000,13 +1006,13 @@ pub(super) fn any_arngll_listen_event() -> impl Strategy<Value = arngll::ListenE
             },
         );
     prop_oneof![
-        any::<u64>().prop_map(arngll::ListenEvent::Dropped),
-        any_port().prop_map(arngll::ListenEvent::PortChanged),
-        packet.prop_map(arngll::ListenEvent::Received),
+        any::<u64>().prop_map(arngll::wire::ListenEvent::Dropped),
+        any_port().prop_map(arngll::wire::ListenEvent::PortChanged),
+        packet.prop_map(arngll::wire::ListenEvent::Received),
     ]
 }
 
-pub(super) fn any_arngll_send() -> impl Strategy<Value = arngll::Send> {
+pub(super) fn any_arngll_send() -> impl Strategy<Value = arngll::wire::Send> {
     (
         port_name(),
         ham_address(),
@@ -1018,7 +1024,7 @@ pub(super) fn any_arngll_send() -> impl Strategy<Value = arngll::Send> {
     )
         .prop_map(
             |(port, source, destination, relay, acknowledge, payload, (mode, protocol))| {
-                arngll::Send {
+                arngll::wire::Send {
                     port,
                     source,
                     destination,
@@ -1032,7 +1038,7 @@ pub(super) fn any_arngll_send() -> impl Strategy<Value = arngll::Send> {
         )
 }
 
-pub(super) fn any_ax25_send() -> impl Strategy<Value = ax25::Send> {
+pub(super) fn any_ax25_send() -> impl Strategy<Value = ax25::wire::Send> {
     (
         port_name(),
         any::<station::Id>(),
@@ -1042,7 +1048,7 @@ pub(super) fn any_ax25_send() -> impl Strategy<Value = ax25::Send> {
         data(),
         prop::option::of(mode()),
     )
-        .prop_map(|(port, source, destination, via, pid, info, mode)| ax25::Send {
+        .prop_map(|(port, source, destination, via, pid, info, mode)| ax25::wire::Send {
             port,
             source,
             destination,
@@ -1053,7 +1059,7 @@ pub(super) fn any_ax25_send() -> impl Strategy<Value = ax25::Send> {
         })
 }
 
-pub(super) fn any_ax25_send_raw() -> impl Strategy<Value = ax25::SendRaw> {
+pub(super) fn any_ax25_send_raw() -> impl Strategy<Value = ax25::wire::SendRaw> {
     (port_name(), any_frame(), prop::option::of(mode())).prop_map(|(port, mut frame, mode)| {
         let has_pid = match frame.control {
             ControlField::I { .. } => true,
@@ -1062,7 +1068,7 @@ pub(super) fn any_ax25_send_raw() -> impl Strategy<Value = ax25::SendRaw> {
         };
         let pid = frame.pid.unwrap_or(Pid::NoLayer3);
         frame.pid = has_pid.then_some(pid);
-        ax25::SendRaw { port, frame, mode }
+        ax25::wire::SendRaw { port, frame, mode }
     })
 }
 
@@ -1101,7 +1107,7 @@ pub(super) fn any_monitor_event() -> impl Strategy<Value = monitor::Event> {
         prop::option::of(mode()).prop_map(How::Transmitted),
     ];
     let relay = (ham_address(), arngll_destination(), relayed(), any::<bool>(), data()).prop_map(
-        |(source, destination, relayed, acknowledgment_requested, payload)| arngll::Frame {
+        |(source, destination, relayed, acknowledgment_requested, payload)| arngll::wire::Frame {
             source,
             destination,
             relayed,
@@ -1154,11 +1160,16 @@ pub(super) fn any_registered() -> impl Strategy<Value = Registered> {
 fn identity() -> impl Strategy<Value = Identity> {
     let addresses = few(any::<station::Id>()).prop_map(BTreeSet::from_iter);
     let netrom = (any::<station::Id>(), prop::option::of(node_alias()), addresses)
-        .prop_map(|(id, alias, addresses)| netrom::Node { id, alias, addresses });
+        .prop_map(|(id, alias, addresses)| netrom::wire::Node { id, alias, addresses });
     let far_ends = few(any_far_end())
         .prop_map(|listed| listed.into_iter().map(|end| (end.prefix, end.options)).collect());
     let rose = (any::<station::Id>(), rose_address(), few(rose_address()), far_ends).prop_map(
-        |(ax25, address, coverage, far_ends)| rose::Node { ax25, address, coverage, far_ends },
+        |(ax25, address, coverage, far_ends)| rose::wire::Node {
+            ax25,
+            address,
+            coverage,
+            far_ends,
+        },
     );
     let port = (port_name(), few(any::<station::Id>()), prop::option::of(any::<station::Id>()))
         .prop_map(|(port, digipeat, address)| PortIdentity { port, digipeat, address });
@@ -1184,7 +1195,7 @@ fn some_of<T: IntoEnumIterator + Clone + Ord + std::fmt::Debug + 'static>()
 pub(super) fn any_neighbor() -> impl Strategy<Value = Neighbor> {
     let settings = any::<(Option<std::num::NonZeroU8>, bool)>().prop_map(|(quality, inp3)| {
         let quality = quality.and_then(|worth| Quality::new(worth.get()));
-        netrom::NeighborSettings { quality, inp3 }
+        netrom::wire::NeighborSettings { quality, inp3 }
     });
     let options = (some_of(), some_of()).prop_map(|(link, call)| NeighborOptions { link, call });
     (
@@ -1246,27 +1257,27 @@ pub(super) fn any_neighbor_status() -> impl Strategy<Value = NeighborStatus> {
         })
 }
 
-fn rose_neighbor_state() -> impl Strategy<Value = rose::NeighborState> {
+fn rose_neighbor_state() -> impl Strategy<Value = rose::wire::NeighborState> {
     (
         any::<(bool, u32)>(),
-        one_of::<rose::Role>(),
+        one_of::<rose::wire::Role>(),
         prop::option::of(length()),
         prop::option::of(length()),
     )
         .prop_map(|((restarted, calls), role, restart_again_in, out_of_order_for)| {
-            rose::NeighborState { restarted, role, restart_again_in, out_of_order_for, calls }
+            rose::wire::NeighborState { restarted, role, restart_again_in, out_of_order_for, calls }
         })
 }
 
-fn rose_route() -> impl Strategy<Value = rose::Route> {
-    (rose_address(), bounded(), any::<station::Id>(), port_name())
-        .prop_map(|(prefix, digits, neighbor, port)| rose::Route { prefix, digits, neighbor, port })
+fn rose_route() -> impl Strategy<Value = rose::wire::Route> {
+    (rose_address(), bounded(), any::<station::Id>(), port_name()).prop_map(
+        |(prefix, digits, neighbor, port)| rose::wire::Route { prefix, digits, neighbor, port },
+    )
 }
 
-pub(super) fn any_far_end() -> impl Strategy<Value = rose::FarEnd> {
-    (rose_address(), 0u32..=10, some_of()).prop_map(|(address, digits, options)| rose::FarEnd {
-        prefix: address.prefix(digits),
-        options,
+pub(super) fn any_far_end() -> impl Strategy<Value = rose::wire::FarEnd> {
+    (rose_address(), 0u32..=10, some_of()).prop_map(|(address, digits, options)| {
+        rose::wire::FarEnd { prefix: address.prefix(digits), options }
     })
 }
 
@@ -1336,7 +1347,7 @@ pub(super) fn any_info() -> impl Strategy<Value = Info> {
 
 pub(super) fn any_objects() -> impl Strategy<Value = Objects> {
     let relay = (any::<u64>(), prop::option::of(opaque()), arngll_name()).prop_map(
-        |(number, endpoint, name)| arngll::EndpointStatus {
+        |(number, endpoint, name)| arngll::wire::EndpointStatus {
             number,
             endpoint: endpoint.map(Endpoint::new),
             name,
@@ -1357,20 +1368,20 @@ pub(super) fn any_objects() -> impl Strategy<Value = Objects> {
                 netrom,
                 rose,
                 arngll,
-                text_on_layer3_links: ax25::Discarded { count, bytes },
+                text_on_layer3_links: ax25::wire::Discarded { count, bytes },
                 switched,
                 neighbor_links,
             }
         })
 }
 
-fn neighbor_link() -> impl Strategy<Value = ax25::NeighborLink> {
+fn neighbor_link() -> impl Strategy<Value = ax25::wire::NeighborLink> {
     let ends = (any::<station::Id>(), port_name(), any::<station::Id>(), via());
     let round_trip = prop::option::of(any::<u32>().prop_map(|ms| Duration::from_millis(ms.into())));
     let sequence = any::<(u8, u8, u8)>();
     (ends, prop::option::of(effective()), round_trip, sequence).prop_map(
         |((neighbor, port, local, via), effective, round_trip, (send, receive, acknowledged))| {
-            ax25::NeighborLink {
+            ax25::wire::NeighborLink {
                 neighbor,
                 port,
                 local,
@@ -1383,23 +1394,23 @@ fn neighbor_link() -> impl Strategy<Value = ax25::NeighborLink> {
     )
 }
 
-fn switched_call() -> impl Strategy<Value = rose::SwitchedCall> {
+fn switched_call() -> impl Strategy<Value = rose::wire::SwitchedCall> {
     let sides = prop_oneof![
         switched_side().prop_map(|calling| (Some(calling), None)),
         switched_side().prop_map(|called| (None, Some(called))),
         (switched_side(), switched_side())
             .prop_map(|(calling, called)| (Some(calling), Some(called))),
     ];
-    (sides, at()).prop_map(|((calling, called), since)| rose::SwitchedCall {
+    (sides, at()).prop_map(|((calling, called), since)| rose::wire::SwitchedCall {
         calling,
         called,
         since,
     })
 }
 
-fn switched_side() -> impl Strategy<Value = rose::SwitchedSide> {
+fn switched_side() -> impl Strategy<Value = rose::wire::SwitchedSide> {
     (any::<station::Id>(), port_name(), lci(), rose_party()).prop_map(
-        |(neighbor, port, lci, station)| rose::SwitchedSide { neighbor, port, lci, station },
+        |(neighbor, port, lci, station)| rose::wire::SwitchedSide { neighbor, port, lci, station },
     )
 }
 

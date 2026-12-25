@@ -9,20 +9,20 @@ use urf::packet::identity::File;
 
 use clap::Parser;
 use strum::IntoEnumIterator;
+use urf::ax25::wire::Path;
+use urf::netrom::Alias;
+use urf::netrom::routing::{Destination, Obsolescence, Quality, Word};
+use urf::netrom::wire::NeighborSettings;
+use urf::rose::MaxCalls;
 use urf::station::testing::id;
 use urf::station::wire::{
     Configuration, Identity, Loopback, Neighbor, NeighborOptions, NeighborRemove, NeighborStatus,
     PortIdentity, RouteRemove, Routes, Step,
 };
-use urf::types::netrom::Alias;
-use urf::types::netrom::routing::{Destination, Obsolescence, Quality, Word};
 use urf::types::port;
-use urf::types::rose::MaxCalls;
 use urf::wire::Bounded;
-use urf::wire::ax25::Path;
 use urf::wire::link::{Framing, Mode, Modulation};
-use urf::wire::netrom::NeighborSettings;
-use urf::wire::{ax25, netrom, rose};
+use urf::{ax25, netrom, rose};
 
 use super::plan::Clients;
 use super::{Args, Asked, Change, packetd, plan, up};
@@ -51,9 +51,9 @@ fn w2xyz() -> Neighbor {
     }
 }
 
-fn to_31() -> rose::Route {
-    rose::Route {
-        prefix: urf::types::rose::Address::parse("3100000000").unwrap(),
+fn to_31() -> rose::wire::Route {
+    rose::wire::Route {
+        prefix: urf::rose::Address::parse("3100000000").unwrap(),
         digits: Bounded::new(4).unwrap(),
         neighbor: id("K2ABC-7"),
         port: vhf(),
@@ -281,13 +281,13 @@ fn the_routes_are_the_nodes_the_rose_routes_and_the_names_bound_here() {
     };
     let nameless = Destination { aliases: vec![], ..node.clone() };
     let bound = vec![
-        Loopback::Ax25(ax25::Name::new(id("KZ2X-7").into(), vec![vhf()])),
-        Loopback::Netrom(netrom::Name::Station { id: id("KZ2X"), advertise: vec![] }),
-        Loopback::Rose(rose::Name::new(rose::Station {
+        Loopback::Ax25(ax25::wire::Name::new(id("KZ2X-7").into(), vec![vhf()])),
+        Loopback::Netrom(netrom::wire::Name::Station { id: id("KZ2X"), advertise: vec![] }),
+        Loopback::Rose(rose::wire::Name::new(rose::wire::Station {
             address: to_31().prefix,
             ax25: id("KZ2X"),
         })),
-        Loopback::Rose(rose::Name { address: to_31().prefix, ax25: None, identifiers: None }),
+        Loopback::Rose(rose::wire::Name { address: to_31().prefix, ax25: None, identifiers: None }),
     ];
     let routes =
         Routes { destinations: vec![node, nameless], rose: vec![to_31()], loopback: bound };
@@ -328,8 +328,8 @@ fn a_neighbor_is_added_with_its_options_and_shown_with_them() {
         mode: None,
         netrom: None,
         options: NeighborOptions {
-            link: BTreeSet::from([ax25::Workaround::LongInfoFields]),
-            call: BTreeSet::from([rose::Workaround::NoInterrupts]),
+            link: BTreeSet::from([ax25::wire::Workaround::LongInfoFields]),
+            call: BTreeSet::from([rose::wire::Workaround::NoInterrupts]),
         },
         ..w2xyz()
     };
@@ -391,8 +391,8 @@ fn a_channel_limit_out_of_range_is_refused() {
 #[test]
 fn every_option_is_added_by_its_name() {
     let options = NeighborOptions {
-        link: ax25::Workaround::iter().collect(),
-        call: rose::Workaround::iter().collect(),
+        link: ax25::wire::Workaround::iter().collect(),
+        call: rose::wire::Workaround::iter().collect(),
     };
     let k2abc = Neighbor { via: Path::DIRECT, mode: None, netrom: None, options, ..w2xyz() };
     assert_eq!(
@@ -455,20 +455,23 @@ fn a_rose_route_is_added_and_removed_and_a_node_forgotten() {
 
 #[test]
 fn the_rose_nodes_far_ends_are_shown_one_to_a_line_as_the_file_gives_them() {
-    let x121 = |digits| urf::types::rose::Address::parse(digits).unwrap();
-    let node = rose::Node {
+    let x121 = |digits| urf::rose::Address::parse(digits).unwrap();
+    let node = rose::wire::Node {
         ax25: id("KZ2X-7"),
         address: x121("3100123456"),
         coverage: vec![],
-        far_ends: rose::FarEnds::from([
+        far_ends: rose::wire::FarEnds::from([
             (
                 x121("2080000000").prefix(4),
                 BTreeSet::from([
-                    rose::Workaround::NoInterrupts,
-                    rose::Workaround::MessagePerPacket,
+                    rose::wire::Workaround::NoInterrupts,
+                    rose::wire::Workaround::MessagePerPacket,
                 ]),
             ),
-            (x121("0000000000").prefix(0), BTreeSet::from([rose::Workaround::ResendAfterReset])),
+            (
+                x121("0000000000").prefix(0),
+                BTreeSet::from([rose::wire::Workaround::ResendAfterReset]),
+            ),
         ]),
     };
     let identity = Identity { netrom: None, rose: Some(node), arngll: None, ports: vec![] };

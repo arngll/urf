@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: ISC
 
 use super::*;
-use urf::types::arngll::testing::ham;
+use urf::arngll::testing::ham;
 
 fn block(n: u32) -> NonZeroU32 {
     NonZeroU32::new(n).unwrap()

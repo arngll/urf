@@ -2,10 +2,9 @@
 
 use std::collections::HashMap;
 
+use urf::arngll::{HamAddr, Protocol};
 use urf::station::{self, Pattern};
-use urf::types::arngll::{HamAddr, Protocol};
-use urf::types::rose;
-use urf::wire::netrom;
+use urf::{netrom, rose};
 
 use super::Number;
 use crate::port;
@@ -21,7 +20,7 @@ pub(crate) enum Name {
     Ax25 { port: port::Num, station: Pattern, lists: Lists },
     Digipeater { port: port::Num, id: station::Id },
     Netrom(Pattern),
-    Datagrams { node: station::Id, family: netrom::ClientFamily },
+    Datagrams { node: station::Id, family: netrom::wire::ClientFamily },
     Rose { address: rose::Address, ax25: Option<station::Id>, identifier: Option<u8> },
     Arngll { port: port::Num, address: HamAddr, protocol: Option<Protocol> },
 }

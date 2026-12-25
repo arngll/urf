@@ -19,8 +19,8 @@ use winnow::error::{FromExternalError, ParserError};
 use winnow::prelude::*;
 use winnow::{binary, token};
 
+use urf::arngll::{HamAddr, HamAddrError};
 use urf::codec::wire::{self, Input};
-use urf::types::arngll::{HamAddr, HamAddrError};
 
 // ---------------------------------------------------------------------------
 // FCF bitfield types

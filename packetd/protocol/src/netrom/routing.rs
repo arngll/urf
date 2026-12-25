@@ -53,11 +53,11 @@ use std::fmt;
 use std::num::{NonZeroU8, NonZeroUsize};
 use std::time::Duration;
 
-use urf::codec::netrom::frame::Frame;
-use urf::codec::netrom::nodes::{Nodes, NodesEntry};
+use urf::netrom::codec::frame::Frame;
+use urf::netrom::codec::nodes::{Nodes, NodesEntry};
+use urf::netrom::routing::{Obsolescence, Quality};
+use urf::netrom::{Addresses, Alias};
 use urf::station;
-use urf::types::netrom::routing::{Obsolescence, Quality};
-use urf::types::netrom::{Addresses, Alias};
 
 use super::inp3::{Metric, Rif, Rip, RipOption};
 use aliases::{Aliases, Heard};

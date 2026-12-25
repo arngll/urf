@@ -86,7 +86,7 @@ fn calls(packet: urf::packetd::Protocol, source: Result<station::Id, Refused>) -
 #[tokio::test]
 async fn a_call_over_each_protocol_is_placed_from_the_callers_source() {
     let port = port::Name::parse("vhf").unwrap();
-    let number = urf::types::rose::Address::parse("2043651001").unwrap();
+    let number = urf::rose::Address::parse("2043651001").unwrap();
     let (src, n7lem, w1aw) = (id("KZ2X-8"), id("N7LEM"), id("W1AW"));
     for (asked, placed) in [
         (

@@ -5,15 +5,16 @@ use std::time::Duration;
 use bytes::Bytes;
 use rax25_wire::{Call, Monotonic, Reply};
 use rustix::io::Errno;
-use urf::codec::rose::packet::Lci;
+use urf::ax25::wire::NeighborLinked;
 use urf::packet;
+use urf::rose;
+use urf::rose::codec::packet::Lci;
+use urf::rose::wire::{Caller, Cleared, Dial, Digipeaters, Node, Setting, UserData};
 use urf::station::testing::id;
 use urf::station::wire::Identity;
 use urf::types::port;
-use urf::wire::ax25::NeighborLinked;
 use urf::wire::calls::{Bind, Cause as Failure, CircuitStatus, Figures, SequenceNumbers};
 use urf::wire::link::{Link as Medium, Medium as Wire};
-use urf::wire::rose::{self as wire, Caller, Cleared, Dial, Digipeaters, Node, Setting, UserData};
 use urf::wire::{Bounded, Local, Settings, State as CircuitState, Via};
 
 use super::*;
@@ -86,8 +87,8 @@ fn setsockopt(name: i32, value: u32) -> Call {
     Call::SetSockOpt { level: SOL_ROSE_LEVEL, name, value: value.to_le_bytes().to_vec() }
 }
 
-fn rose(digits: &str) -> urf::types::rose::Address {
-    urf::types::rose::Address::parse_str(digits).unwrap()
+fn rose(digits: &str) -> urf::rose::Address {
+    urf::rose::Address::parse_str(digits).unwrap()
 }
 
 fn station(digits: &str, call: &str) -> Station {
@@ -110,7 +111,7 @@ fn hold(octets: &[u8], call: &str, state: State) -> Hold {
     Hold { name: name("3100123456", call), sockaddr: read(octets), state }
 }
 
-fn path(hops: &[&str]) -> wire::Path {
+fn path(hops: &[&str]) -> rose::wire::Path {
     Via::new(hops.iter().copied().map(id).collect()).unwrap()
 }
 
@@ -195,7 +196,7 @@ fn cause(cause: u8, diagnostic: u8) -> Vec<u8> {
 }
 
 fn cleared(cause: u8, diagnostic: u8) -> packet::NotConnected<Rose> {
-    let cause = wire::Cause { cause, diagnostic };
+    let cause = rose::wire::Cause { cause, diagnostic };
     packet::NotConnected::Failed(Failure::Protocol(Cleared {
         cause,
         local: false,
@@ -203,15 +204,15 @@ fn cleared(cause: u8, diagnostic: u8) -> packet::NotConnected<Rose> {
     }))
 }
 
-fn requested_with(random_number: Option<u16>) -> wire::Progress {
+fn requested_with(random_number: Option<u16>) -> rose::wire::Progress {
     let lci = Lci::try_from(1).unwrap();
-    let requested = wire::Requested { through: caller().through, lci, random_number };
-    wire::Progress::Requested(requested)
+    let requested = rose::wire::Requested { through: caller().through, lci, random_number };
+    rose::wire::Progress::Requested(requested)
 }
 
 fn cleared_at_n0call_7() -> Cleared {
     Cleared {
-        cause: wire::Cause { cause: 0x0d, diagnostic: 0x43 },
+        cause: rose::wire::Cause { cause: 0x0d, diagnostic: 0x43 },
         local: false,
         failed_at: Some(station("2043651002", "N0CALL-7")),
     }
@@ -259,14 +260,17 @@ fn far_name() -> Vec<u8> {
 fn a_rose_name_is_bound_at_packetd_as_its_station_with_no_identifiers() {
     let bound = Rose::bind(&name("3100123456", "KZ2X-1"));
     let station = station("3100123456", "KZ2X-1");
-    assert_eq!(bound, Bind { name: wire::Name::new(station), backlog: None, answer_time: None });
+    assert_eq!(
+        bound,
+        Bind { name: rose::wire::Name::new(station), backlog: None, answer_time: None }
+    );
     assert_eq!(name("3100123456", "KZ2X-1").to_string(), "KZ2X-1 at 3100123456");
 }
 
 #[test]
 fn a_rose_name_of_an_address_alone_is_bound_at_packetd_with_no_callsign() {
     let bound = Rose::bind(&every_callsign_at("3100123456"));
-    let name = wire::Name { address: rose("3100123456"), ax25: None, identifiers: None };
+    let name = rose::wire::Name { address: rose("3100123456"), ax25: None, identifiers: None };
     assert_eq!(bound, Bind { name, backlog: None, answer_time: None });
     assert_eq!(every_callsign_at("3100123456").to_string(), "every callsign at 3100123456");
 }
@@ -593,7 +597,7 @@ fn a_call_whose_neighbor_is_out_of_order_is_enetunreach_and_leaves_the_cause_as_
     decide(&mut socket, ioctl(SIOCRSSCAUSE, &[0x01, 0x02]));
     decide(&mut socket, connect(short(FAR, G4KLX)));
     let out_of_order = packet::NotConnected::Failed(Failure::Protocol(Cleared {
-        cause: wire::Cause { cause: 0x09, diagnostic: 0 },
+        cause: rose::wire::Cause { cause: 0x09, diagnostic: 0 },
         local: true,
         failed_at: None,
     }));
@@ -927,11 +931,11 @@ fn siocrsaccept_on_a_socket_holding_no_ringing_call_does_nothing() {
 #[test]
 fn the_cause_the_sockets_own_clear_carries_is_the_one_siocrsscause_set() {
     let mut socket = connected();
-    assert_eq!(socket.clear(), Some(wire::Cause { cause: 0, diagnostic: 0 }));
+    assert_eq!(socket.clear(), Some(rose::wire::Cause { cause: 0, diagnostic: 0 }));
     assert_eq!(decide(&mut socket, ioctl(SIOCRSGCAUSE, &[])), done(&cause(0, 0)));
     assert_eq!(decide(&mut socket, ioctl(SIOCRSSCAUSE, &[0x09, 0x30])), done(&[]));
     assert_eq!(decide(&mut socket, ioctl(SIOCRSGCAUSE, &[])), done(&cause(0x09, 0x30)));
-    assert_eq!(socket.clear(), Some(wire::Cause { cause: 0x09, diagnostic: 0x30 }));
+    assert_eq!(socket.clear(), Some(rose::wire::Cause { cause: 0x09, diagnostic: 0x30 }));
 }
 
 fn rose_node(call: &str) -> Identity {
@@ -1198,7 +1202,7 @@ fn line_of(socket: &Seqpacket, status: Option<&CircuitStatus<Rose>>) -> Option<S
 }
 
 fn circuit_status() -> CircuitStatus<Rose> {
-    let established = wire::Established {
+    let established = rose::wire::Established {
         remote: station("3100765432", "G4KLX").into(),
         local: station("3100123456", "KZ2X-1").into(),
         lci: 0x0123,
@@ -1261,7 +1265,7 @@ fn a_rose_socket_placing_a_call_has_the_address_and_callsign_called_and_its_opti
 }
 
 fn routed_through_n0call_7() -> NeighborNumbers {
-    let route = |neighbor| wire::Route {
+    let route = |neighbor| rose::wire::Route {
         prefix: rose("3100765432"),
         digits: Bounded::new(10).unwrap(),
         neighbor: id(neighbor),
@@ -1289,14 +1293,14 @@ fn a_rose_socket_placing_a_call_has_the_neighbor_and_channel_of_the_last_request
     let requested = |neighbor, lci| {
         let through = NeighborLinked { neighbor: id(neighbor), ..caller().through };
         let lci = Lci::try_from(lci).unwrap();
-        wire::Progress::Requested(wire::Requested { through, lci, random_number: None })
+        rose::wire::Progress::Requested(rose::wire::Requested { through, lci, random_number: None })
     };
     socket.progressed(&requested("KZ2Y", 1), at(100 * SECOND));
     let expected = "3100765432 G4KLX-0   3100123456 KZ2X-1    rose0 001 00001  1  0  0  0  20  30 180 180   5   0/000     0     0 4711\n";
     assert_eq!(line_at(&socket, Reported::Nothing, 110).as_deref(), Some(expected));
 
     socket.progressed(&requested("N0CALL-7", 0x1a), at(112 * SECOND));
-    socket.progressed(&wire::Progress::Linked(caller().through), at(113 * SECOND));
+    socket.progressed(&rose::wire::Progress::Linked(caller().through), at(113 * SECOND));
     assert_eq!(decide(&mut socket, setsockopt(ROSE_T1, 90)), done(&[]));
     let expected = "3100765432 G4KLX-0   3100123456 KZ2X-1    rose0 01A 00002  1  0  0  0  28  90 180 180   5   0/000     0     0 4711\n";
     assert_eq!(line_at(&socket, Reported::Nothing, 114).as_deref(), Some(expected));
@@ -1338,11 +1342,11 @@ fn a_connected_rose_socket_has_its_circuits_lci_and_unsent_from_its_status_or_el
 }
 
 fn with_call(
-    state: wire::CallState,
+    state: rose::wire::CallState,
     timer_left: Option<Duration>,
     idle_left: Option<Duration>,
 ) -> CircuitStatus<Rose> {
-    let call = Some(wire::CallStatus { state, timer_left, idle_left });
+    let call = Some(rose::wire::CallStatus { state, timer_left, idle_left });
     CircuitStatus { call, ..circuit_status() }
 }
 
@@ -1353,20 +1357,26 @@ fn a_connected_rose_socket_has_its_calls_state_the_seconds_left_of_its_timer_and
     assert_eq!(decide(&mut socket, setsockopt(ROSE_IDLE, 10)), done(&[]));
     connected_from(&mut socket);
     let held_back = with_call(
-        wire::CallState::DataTransfer,
+        rose::wire::CallState::DataTransfer,
         Some(Duration::from_millis(4_900)),
         Some(Duration::from_secs(599)),
     );
     let expected = "3100765432 G4KLX-0   3100123456 KZ2X-1    rose0 123 00000  3  5  3  2   4 200 180 180   5   9/010   100     0 4711\n";
     assert_eq!(line_of(&socket, Some(&held_back)).as_deref(), Some(expected));
 
-    let resetting =
-        with_call(wire::CallState::AwaitingResetConfirmation, Some(Duration::from_secs(179)), None);
+    let resetting = with_call(
+        rose::wire::CallState::AwaitingResetConfirmation,
+        Some(Duration::from_secs(179)),
+        None,
+    );
     let expected = "3100765432 G4KLX-0   3100123456 KZ2X-1    rose0 123 00000  4  5  3  2 179 200 180 180   5   0/010   100     0 4711\n";
     assert_eq!(line_of(&socket, Some(&resetting)).as_deref(), Some(expected));
 
-    let clearing =
-        with_call(wire::CallState::AwaitingClearConfirmation, Some(Duration::from_secs(90)), None);
+    let clearing = with_call(
+        rose::wire::CallState::AwaitingClearConfirmation,
+        Some(Duration::from_secs(90)),
+        None,
+    );
     let expected = "3100765432 G4KLX-0   3100123456 KZ2X-1    rose0 123 00000  2  5  3  2  90 200 180 180   5   0/010   100     0 4711\n";
     assert_eq!(line_of(&socket, Some(&clearing)).as_deref(), Some(expected));
 }
@@ -1376,15 +1386,18 @@ fn a_closed_rose_socket_is_in_state_2_with_the_time_left_of_t3_once_packetd_send
     let mut socket = connected();
     socket.closed();
     let sending = with_call(
-        wire::CallState::DataTransfer,
+        rose::wire::CallState::DataTransfer,
         Some(Duration::from_secs(4)),
         Some(Duration::from_secs(600)),
     );
     let expected = "3100765432 G4KLX-0   3100123456 KZ2X-1    ???   123 00000  2  5  3  2   0 200 180 180   5   0/000   100     0 4711\n";
     assert_eq!(line_of(&socket, Some(&sending)).as_deref(), Some(expected));
 
-    let clearing =
-        with_call(wire::CallState::AwaitingClearConfirmation, Some(Duration::from_secs(179)), None);
+    let clearing = with_call(
+        rose::wire::CallState::AwaitingClearConfirmation,
+        Some(Duration::from_secs(179)),
+        None,
+    );
     let expected = "3100765432 G4KLX-0   3100123456 KZ2X-1    ???   123 00000  2  5  3  2 179 200 180 180   5   0/000   100     0 4711\n";
     assert_eq!(line_of(&socket, Some(&clearing)).as_deref(), Some(expected));
 }
@@ -1420,8 +1433,8 @@ fn as_superuser(call: Call) -> Decision<Seqpacket> {
     bound().decide(call, Association::AnyAddress, Privilege::Privileged, &interfaces())
 }
 
-fn route_to_far(digits: u32) -> wire::Route {
-    wire::Route {
+fn route_to_far(digits: u32) -> rose::wire::Route {
+    rose::wire::Route {
         prefix: rose("3100765432"),
         digits: urf::wire::Bounded::new(digits).unwrap(),
         neighbor: id("G4KLX"),
@@ -1434,7 +1447,7 @@ fn siocaddrt_asks_packetd_for_the_route_through_the_neighbor_by_its_digipeaters_
     let added = ioctl(SIOCADDRT, &rose_route(FAR, 6, b"ax0", &[N0CALL_7]));
     let change = Change::AddRose {
         route: route_to_far(6),
-        via: urf::wire::ax25::Path::new(vec![id("N0CALL-7")]).unwrap(),
+        via: urf::ax25::wire::Path::new(vec![id("N0CALL-7")]).unwrap(),
     };
     assert_eq!(as_superuser(added), Decision::Ask(Ask::Route(change)));
 }
@@ -1476,7 +1489,7 @@ fn a_route_whose_device_name_and_unused_digipeaters_are_followed_by_garbage_is_a
     let mut given = rose_route(FAR, 6, b"ax0", &[]);
     given[19..31].fill(0xa5);
     given[32..].fill(0x5a);
-    let none = urf::wire::ax25::Path::new(Vec::new()).unwrap();
+    let none = urf::ax25::wire::Path::new(Vec::new()).unwrap();
     let change = Change::AddRose { route: route_to_far(6), via: none };
     assert_eq!(as_superuser(ioctl(SIOCADDRT, &given)), Decision::Ask(Ask::Route(change)));
 }
@@ -1484,7 +1497,7 @@ fn a_route_whose_device_name_and_unused_digipeaters_are_followed_by_garbage_is_a
 #[test]
 fn a_circuit_the_far_end_clears_leaves_its_cause_and_a_socket_in_state_0_with_no_peer() {
     let mut socket = connected();
-    let cause = wire::Cause { cause: 0x01, diagnostic: 0x30 };
+    let cause = rose::wire::Cause { cause: 0x01, diagnostic: 0x30 };
     let cleared = Cleared { cause, local: false, failed_at: None };
     socket.ended(&packet::Closed::Ended(Failure::Protocol(cleared)), at(100));
     assert_eq!(decide(&mut socket, ioctl(SIOCRSGCAUSE, &[])), done(&[0x01, 0x30]));
@@ -1534,8 +1547,11 @@ fn failed_with(errno: Errno) -> Reply {
 }
 
 fn cleared_by_the_far_end() -> packet::Closed<Rose> {
-    let cleared =
-        Cleared { cause: wire::Cause { cause: 0, diagnostic: 0 }, local: false, failed_at: None };
+    let cleared = Cleared {
+        cause: rose::wire::Cause { cause: 0, diagnostic: 0 },
+        local: false,
+        failed_at: None,
+    };
     packet::Closed::Ended(Failure::Protocol(cleared))
 }
 

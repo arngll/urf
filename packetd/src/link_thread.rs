@@ -19,9 +19,10 @@ use protocol::ax25::state::{
 };
 use protocol::seq::Window;
 use protocol::timers::{Attempt, TimerChange};
-use urf::codec::ax25::Addressed;
+use urf::ax25;
+use urf::ax25::codec::Addressed;
+use urf::ax25::wire::{ClientPid, OptionName, Setting};
 use urf::wire::Bounded;
-use urf::wire::ax25::{self, ClientPid, OptionName, Setting};
 use urf_protocol::ax25::{ControlField, Modulus, Pid, SupervisoryKind};
 
 use crate::deadlines::Deadlines;
@@ -558,7 +559,7 @@ impl LinkThread {
         &mut self,
         session: session::Attachment,
         frame: Addressed,
-        settings: &urf::wire::Settings<urf::wire::ax25::Setting>,
+        settings: &urf::wire::Settings<urf::ax25::wire::Setting>,
     ) {
         self.ctx.ask(|params| switch::tuned(params, settings));
         self.timing.kill_timeout = switch::idle_for(self.timing.kill_timeout, settings);
@@ -754,7 +755,7 @@ impl LinkThread {
             return;
         };
         let remote = self.key.remote;
-        let segments = mac.neighbor_has(remote, ax25::Workaround::SegmentUnnegotiated);
+        let segments = mac.neighbor_has(remote, ax25::wire::Workaround::SegmentUnnegotiated);
         self.ctx.set_least_receive_limit(mac.least_receive_limit(remote));
         self.ctx.set_segment_unnegotiated(segments);
     }
@@ -1157,8 +1158,8 @@ impl LinkThread {
         match name {
             OptionName::Paclen => self.paclen_in_force(by).map(Setting::Paclen),
             OptionName::Version => Some(Setting::Version(match self.ctx.modulus() {
-                Modulus::Mod8 => ax25::Version::V2_0,
-                Modulus::Mod128 => ax25::Version::V2_2,
+                Modulus::Mod8 => ax25::wire::Version::V2_0,
+                Modulus::Mod128 => ax25::wire::Version::V2_2,
             })),
             OptionName::Window => {
                 Bounded::new(self.link.window(&self.ctx).into()).map(Setting::Window)
@@ -1772,7 +1773,7 @@ impl LinkThread {
             if pid == Pid::SegmentationFragment && self.taker(pid) != Taker::Session {
                 warn!(
                     port = %self.port_name, remote = %self.key.remote, local = %self.key.local,
-                    len = data.len(), option = %ax25::Workaround::SegmentUnnegotiated,
+                    len = data.len(), option = %ax25::wire::Workaround::SegmentUnnegotiated,
                     "segment dropped: the link has not agreed to segment and the neighbor \
                      does not have the option"
                 );
@@ -2407,7 +2408,7 @@ impl LinkThread {
         }
     }
 
-    fn put_on_the_air(&mut self, frames: Vec<urf::codec::ax25::Frame>) {
+    fn put_on_the_air(&mut self, frames: Vec<urf::ax25::codec::Frame>) {
         let mut next_hop = None;
         for mut frame in frames {
             trace!(

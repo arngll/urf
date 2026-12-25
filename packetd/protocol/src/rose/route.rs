@@ -9,7 +9,7 @@
 //!
 //! Design: [architecture](/docs/packetd/design/ax25-netrom-architecture.md)
 
-use urf::types::rose::{Address, Prefix};
+use urf::rose::{Address, Prefix};
 
 /// A route: the addresses `prefix` begins are reached through
 /// `neighbors`.

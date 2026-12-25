@@ -10,10 +10,11 @@ use super::*;
 use crate::config::{parse_kdl_station_config, schema};
 use crate::dial::SocketPath;
 use crate::kdl::{Error, audited, kdl_node, socket_path};
+use crate::netrom::Alias;
+use crate::rose;
 use crate::station;
 use crate::station::testing::id;
-use crate::types::netrom::Alias;
-use crate::types::{interface, port, rose};
+use crate::types::{interface, port};
 
 const DESIGN: &str = r#"socket "/run/lsockemud/lsockemud.sock"
 allow_routing_updates #true

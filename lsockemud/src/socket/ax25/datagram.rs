@@ -3,10 +3,10 @@
 use bytes::Bytes;
 use rax25_wire::{Call, Kind, Reply};
 use rustix::io::Errno;
-use urf::codec;
+use urf::ax25::codec;
+use urf::ax25::wire::{ClientPid, Received, Send, SendRaw};
 use urf::station;
 use urf::types::ax25::{Frame, Hop};
-use urf::wire::ax25::{ClientPid, Received, Send, SendRaw};
 use urf_protocol::ax25::{ControlField, Pid, Poll, PollFinal, UnnumberedKind};
 
 use super::{
@@ -187,7 +187,7 @@ impl Datagram {
             (Type::Raw, Pidincl::On) => {
                 let poll_final = PollFinal::from_bit(packet.poll, packet.command);
                 let ui = ControlField::U { kind: UnnumberedKind::Ui, poll_final };
-                let control = codec::ax25::encode_control(&ui);
+                let control = codec::encode_control(&ui);
                 Bytes::from([control.as_bytes(), &[packet.pid], &packet.info].concat())
             }
             (Type::Dgram, Pidincl::Off)

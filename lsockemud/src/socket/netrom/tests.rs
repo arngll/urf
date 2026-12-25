@@ -5,17 +5,16 @@ use std::time::Duration;
 use bytes::Bytes;
 use rax25_wire::{Call, Monotonic, Reply};
 use rustix::io::Errno;
+use urf::ax25::wire::NeighborLinked;
+use urf::netrom;
+use urf::netrom::routing::Quality;
+use urf::netrom::testing::alias;
+use urf::netrom::wire::{Address, Advertisement, Called, Caller, Dial, Ended, Setting};
 use urf::packet;
 use urf::station::testing::id;
-use urf::types::netrom::routing::Quality;
-use urf::types::netrom::testing::alias;
 use urf::types::port;
-use urf::wire::ax25::NeighborLinked;
 use urf::wire::calls::{Bind, Cause, CircuitStatus, Figures, SequenceNumbers};
 use urf::wire::link::{Link as Medium, Medium as Wire};
-use urf::wire::netrom::{
-    self as wire, Address, Advertisement, Called, Caller, Dial, Ended, Setting,
-};
 use urf::wire::{Bounded, Local, Settings, State as CircuitState};
 
 use super::*;
@@ -94,7 +93,7 @@ fn placed(user: &str, called: &str, options: Vec<Setting>) -> Place<Netrom> {
     let options = Settings::new(options).unwrap();
     let destination = Called::Node(id(called));
     let dial = Dial { destination, user: id(user), through: None, options };
-    Place { from: Origin::OwnEndpoint(wire::Name::CallsOnly), dial }
+    Place { from: Origin::OwnEndpoint(netrom::wire::Name::CallsOnly), dial }
 }
 
 fn hold_and_listen(name: Name, user: &str, backlog: i32) -> Decision<Seqpacket> {
@@ -678,13 +677,13 @@ fn a_failed_call_is_the_errno_linux_netrom_gives() {
 fn a_name_is_bound_at_packetd_as_a_station_advertising_its_alias_at_quality_255() {
     let advertisement = Advertisement { alias: alias("KZNODE"), quality: Quality::MAX };
     let expected = Bind {
-        name: wire::Name::Station { id: id("KZ2X-2"), advertise: vec![advertisement] },
+        name: netrom::wire::Name::Station { id: id("KZ2X-2"), advertise: vec![advertisement] },
         backlog: None,
         answer_time: None,
     };
     assert_eq!(Netrom::bind(&node()), expected);
     let expected = Bind {
-        name: wire::Name::Station { id: id("N0CALL-7"), advertise: Vec::new() },
+        name: netrom::wire::Name::Station { id: id("N0CALL-7"), advertise: Vec::new() },
         backlog: None,
         answer_time: None,
     };
@@ -704,7 +703,7 @@ fn line_of(socket: &Seqpacket, status: Option<&CircuitStatus<Netrom>>) -> Option
 }
 
 fn circuit_status() -> CircuitStatus<Netrom> {
-    let established = wire::Established {
+    let established = netrom::wire::Established {
         remote: Address { node: id("G4KLX"), user: id("G4KLX") },
         local: Address { node: id("KZ2X"), user: id("KZ2X-2") },
         window: 7,
@@ -858,7 +857,7 @@ fn siocaddrt_for_a_neighbor_asks_packetd_to_add_it_with_its_quality_on_the_ports
     let change = Change::AddNetrom {
         port: vhf(),
         address: id("N0CALL-7"),
-        via: urf::wire::ax25::Path::new(vec![id("G4KLX")]).unwrap(),
+        via: urf::ax25::wire::Path::new(vec![id("G4KLX")]).unwrap(),
         quality: Quality::new(200).unwrap(),
     };
     assert_eq!(as_superuser(added), Decision::Ask(Ask::Route(change)));

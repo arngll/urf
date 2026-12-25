@@ -5,7 +5,7 @@ use std::fmt;
 use std::str::FromStr;
 
 use tokio::time::Instant;
-use urf::codec::ax25::Addressed;
+use urf::ax25::codec::Addressed;
 use urf::station::{self, Callsign, Id, Pattern};
 
 use super::heard;

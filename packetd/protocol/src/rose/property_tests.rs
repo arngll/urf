@@ -9,9 +9,9 @@ use proptest::prelude::*;
 use super::access::{self, Access};
 use super::qualified::{Carried, Qualified};
 use crate::tests::strategy;
+use urf::rose::Address;
+use urf::rose::testing::rose_address;
 use urf::station;
-use urf::types::rose::Address;
-use urf::types::rose::testing::rose_address;
 use urf_protocol::ax25::Pid;
 
 proptest! {

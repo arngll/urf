@@ -37,7 +37,7 @@ fn format_uptime(td: jiff::SignedDuration) -> String {
 
 impl ResponseFormat for command::InfoData {
     fn format(&self) -> String {
-        let mut out = urf::types::netrom::label(&self.node_id, self.alias.as_ref());
+        let mut out = urf::netrom::label(&self.node_id, self.alias.as_ref());
         out.push('\n');
         if !self.info_msg.is_empty() {
             out.push_str(&self.info_msg);
@@ -228,11 +228,7 @@ impl ResponseFormat for command::AprsData {
 impl ResponseFormat for command::DumpData {
     fn format(&self) -> String {
         let mut out = String::from("=== Node State Dump ===\n");
-        let _ = writeln!(
-            out,
-            "Call: {}",
-            urf::types::netrom::label(&self.node_id, self.alias.as_ref())
-        );
+        let _ = writeln!(out, "Call: {}", urf::netrom::label(&self.node_id, self.alias.as_ref()));
         let _ = writeln!(out, "Sessions: {}", self.session_count);
         let _ = writeln!(out, "MonitorLog: {}", self.monitor_log);
         let _ = writeln!(out, "MHeard: {}", self.mheard_count);
@@ -265,7 +261,7 @@ impl ResponseFormat for command::NodesData {
 
 impl ResponseFormat for command::NodeRoutes {
     fn format(&self) -> String {
-        use urf::types::netrom::routing::Word;
+        use urf::netrom::routing::Word;
         let mut out = format!("Routes to {}\n", self.node);
         for (i, route) in self.routes.iter().enumerate() {
             let mark = if i == 0 { '>' } else { ' ' };

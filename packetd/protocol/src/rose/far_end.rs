@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use urf::types::rose::{Address, DIGITS, Prefix};
+use urf::rose::{Address, DIGITS, Prefix};
 
 use super::state::Workarounds;
 

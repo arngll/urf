@@ -6,12 +6,12 @@ use urf::station::testing::id;
 use super::*;
 use urf::types::arp;
 
-fn ham(text: &str) -> urf::types::arngll::Address {
-    urf::types::arngll::Address::parse(text).unwrap()
+fn ham(text: &str) -> urf::arngll::Address {
+    urf::arngll::Address::parse(text).unwrap()
 }
 
-fn rose(digits: &str) -> urf::types::rose::Address {
-    urf::types::rose::Address::parse_str(digits).unwrap()
+fn rose(digits: &str) -> urf::rose::Address {
+    urf::rose::Address::parse_str(digits).unwrap()
 }
 
 #[test]
@@ -68,7 +68,7 @@ proptest! {
             let station = id(callsign);
             let address = ax25.of(station);
             prop_assert_eq!(address.0[0] & 0b111, 0b110);
-            prop_assert_eq!(urf::types::arngll::Eui48::from(address.0).ham_addr(), None);
+            prop_assert_eq!(urf::arngll::Eui48::from(address.0).ham_addr(), None);
             prop_assert_eq!(ax25.station(address), Some(station));
         }
     }
@@ -183,7 +183,7 @@ fn neighbor_discovery_options_follow_the_station_table() {
     };
     let dst: std::net::Ipv6Addr = "fe80::1".parse().unwrap();
     let on_air = urf::codec::nd::write(at, dst, &told(Some(ham("N6DRC"))));
-    let mut stations: Addresses<urf::types::arngll::Address> = Addresses::default();
+    let mut stations: Addresses<urf::arngll::Address> = Addresses::default();
     let written = relinked_to_ethernet(&mut stations, &on_air).unwrap();
     let opening = [2, 1, 0x02, 0x5C, 0xAC, 0x70, 0xF8, 0x00];
     assert_eq!(&written[written.len() - 8..], &opening);

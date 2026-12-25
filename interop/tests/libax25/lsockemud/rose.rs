@@ -7,10 +7,10 @@ use testkit::packetd::Packetd;
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, BufReader};
 use tokio::process::{Child, ChildStdout, Command};
 use tokio::time::timeout;
+use urf::ax25;
+use urf::rose::wire::{Cause, Party, Workaround};
 use urf::station;
 use urf::station::wire::NeighborOptions;
-use urf::wire::ax25;
-use urf::wire::rose::{Cause, Party, Workaround};
 
 use interop::lsockemud as support;
 use support::{Caller, Exited, FAR_X121, Heard, Listener, NEAR_X121, PATIENCE, ROSE_USER, x121};
@@ -86,7 +86,7 @@ fn a_600_octet_write_through_a_neighbor_with_message_per_packet_reaches_the_far_
 
 fn segmenting_and(option: Workaround) -> NeighborOptions {
     NeighborOptions {
-        link: BTreeSet::from([ax25::Workaround::SegmentUnnegotiated]),
+        link: BTreeSet::from([ax25::wire::Workaround::SegmentUnnegotiated]),
         call: BTreeSet::from([option]),
     }
 }

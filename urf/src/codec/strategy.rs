@@ -5,19 +5,19 @@ use proptest::prelude::*;
 use urf_protocol::netrom::Opcode;
 use urf_protocol::seq::{Mod8, Seq};
 
-use super::netrom::frame::Frame;
-use super::netrom::header::{
+use crate::netrom::Alias;
+use crate::netrom::codec::frame::Frame;
+use crate::netrom::codec::header::{
     CircuitT1, ConnectRequestInfo, NetworkHeader, NodeAddress, TransportHeader,
 };
-use super::netrom::nodes::{Nodes, NodesEntry};
-use super::rose::facility::{Facilities, Failed, MAX_DIGIS, Party};
-use super::rose::packet::{
+use crate::netrom::codec::nodes::{Nodes, NodesEntry};
+use crate::netrom::routing::Quality;
+use crate::rose::codec::facility::{Facilities, Failed, MAX_DIGIS, Party};
+use crate::rose::codec::packet::{
     Cause, InterruptData, Lci, Packet, PacketBody, ResetCause, RestartCause,
 };
+use crate::rose::testing::rose_address;
 use crate::station;
-use crate::types::netrom::Alias;
-use crate::types::netrom::routing::Quality;
-use crate::types::rose::testing::rose_address;
 
 /// A node's address in a NET/ROM header.
 pub(crate) fn node_address() -> impl Strategy<Value = NodeAddress> {

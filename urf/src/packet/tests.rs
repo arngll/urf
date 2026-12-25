@@ -32,12 +32,12 @@ mod recording {
     use bytes::Bytes;
     use packet_api::v1;
 
+    use crate::ax25;
     use crate::packet::double::{Double, serve_at};
     use crate::packet::{Arrival, Handle};
     use crate::station::testing::id;
     use crate::types::port;
     use crate::wire::Via;
-    use crate::wire::ax25;
     use crate::wire::calls::{Ax25, Bind};
 
     async fn client(double: Double) -> Handle {
@@ -46,7 +46,11 @@ mod recording {
     }
 
     fn bind(call: &str) -> Bind<Ax25> {
-        Bind { name: ax25::Name::new(id(call).into(), vec![]), backlog: None, answer_time: None }
+        Bind {
+            name: ax25::wire::Name::new(id(call).into(), vec![]),
+            backlog: None,
+            answer_time: None,
+        }
     }
 
     #[tokio::test]
@@ -72,8 +76,8 @@ mod recording {
         client.bind::<Ax25>(bind("KZ2X-8")).await.unwrap();
     }
 
-    fn received() -> ax25::Received {
-        ax25::testing::received(id("W1AW"), id("KZ2X-7"), 0xCC)
+    fn received() -> ax25::wire::Received {
+        ax25::wire::testing::received(id("W1AW"), id("KZ2X-7"), 0xCC)
     }
 
     #[tokio::test]
@@ -91,12 +95,12 @@ mod recording {
     async fn a_send_pkt_is_recorded_byte_for_byte() {
         let (double, recorder) = Double::recording();
         let client = client(double).await;
-        let sent = ax25::Send {
+        let sent = ax25::wire::Send {
             port: port::Name::parse("vhf").unwrap(),
             source: id("KZ2X-7"),
             destination: id("QST"),
             via: Via::DIRECT,
-            pid: ax25::ClientPid::TEXT,
+            pid: ax25::wire::ClientPid::TEXT,
             info: Bytes::from_static(b"hello"),
             mode: None,
         };
@@ -187,13 +191,14 @@ mod calling {
     use packet_api::v1;
     use tonic::Code;
 
+    use crate::ax25;
     use crate::packet::double::example::{ax25_caller as caller, ax25_established as established};
     use crate::packet::double::{Double, Recorder, serve_at};
     use crate::packet::{Arrival, Closed, Error, Handle, NotConnected, Received, Unsent};
     use crate::station::testing::id;
     use crate::types::port;
     use crate::wire::calls::{Ax25, Bind, Cause, Figures, SequenceNumbers};
-    use crate::wire::{Settings, State, Via, ax25};
+    use crate::wire::{Settings, State, Via};
 
     const WAIT: Duration = Duration::from_secs(5);
 
@@ -206,16 +211,16 @@ mod calling {
         port::Name::parse("vhf").unwrap()
     }
 
-    fn ip() -> Settings<ax25::Setting> {
-        Settings::new(vec![ax25::Setting::Pid(ax25::ClientPid::IP)]).unwrap()
+    fn ip() -> Settings<ax25::wire::Setting> {
+        Settings::new(vec![ax25::wire::Setting::Pid(ax25::wire::ClientPid::IP)]).unwrap()
     }
 
-    fn name() -> ax25::Name {
-        ax25::Name::new(id("KZ2X-7").into(), vec![vhf()])
+    fn name() -> ax25::wire::Name {
+        ax25::wire::Name::new(id("KZ2X-7").into(), vec![vhf()])
     }
 
-    fn dial() -> ax25::Dial {
-        ax25::Dial {
+    fn dial() -> ax25::wire::Dial {
+        ax25::wire::Dial {
             destination: id("W1AW-5"),
             ssid: None,
             via: Via::DIRECT,
@@ -272,7 +277,7 @@ mod calling {
         let failed = client.call::<Ax25>(name(), dial()).await.err().expect("refused");
         assert!(matches!(
             failed,
-            NotConnected::Failed(Cause::Protocol(ax25::NotConnected::Refused))
+            NotConnected::Failed(Cause::Protocol(ax25::wire::NotConnected::Refused))
         ));
     }
 
@@ -283,7 +288,7 @@ mod calling {
         let client = client(double).await;
         let circuit = client.call::<Ax25>(name(), dial()).await.unwrap();
         let closed = tokio::time::timeout(WAIT, circuit.disconnect(None)).await.unwrap();
-        assert_eq!(closed, Closed::Ended(Cause::Protocol(ax25::Ended::Disconnected)));
+        assert_eq!(closed, Closed::Ended(Cause::Protocol(ax25::wire::Ended::Disconnected)));
         assert_eq!(recorder.disconnects(0), 1);
     }
 
@@ -335,8 +340,8 @@ mod calling {
         assert_eq!((status.established, status.figures), (established(), figures()));
     }
 
-    fn taking(largest_packet: u32) -> ax25::Established {
-        ax25::Established { largest_packet, ..established() }
+    fn taking(largest_packet: u32) -> ax25::wire::Established {
+        ax25::wire::Established { largest_packet, ..established() }
     }
 
     async fn sizes_written(recorder: &Recorder, packets: usize) -> Vec<usize> {
@@ -406,7 +411,7 @@ mod calling {
         let received = tokio::time::timeout(WAIT, circuit.recv()).await.unwrap();
         assert!(matches!(
             received,
-            Received::Closed(Closed::Ended(Cause::Protocol(ax25::Ended::Disconnected)))
+            Received::Closed(Closed::Ended(Cause::Protocol(ax25::wire::Ended::Disconnected)))
         ));
     }
 
@@ -477,8 +482,8 @@ mod calling {
         assert!(matches!(arrived, Some(Arrival::Packet(_))));
     }
 
-    fn heard() -> ax25::Received {
-        ax25::testing::received(id("W1AW-5"), id("KZ2X-7"), 0xCC)
+    fn heard() -> ax25::wire::Received {
+        ax25::wire::testing::received(id("W1AW-5"), id("KZ2X-7"), 0xCC)
     }
 }
 
@@ -490,12 +495,13 @@ mod datagrams {
     use packet_api::v1;
     use packet_api::v1::ErrorReason;
 
+    use crate::netrom;
+    use crate::netrom::wire::{ClientFamily, Families};
     use crate::packet::double::{Double, serve_at};
     use crate::packet::{Arrival, Handle};
     use crate::station::testing::id;
     use crate::station::wire::Identity;
     use crate::wire::calls::{Bind, Netrom};
-    use crate::wire::netrom::{self, ClientFamily, Families};
 
     async fn client(double: Double) -> Handle {
         let address = serve_at(double).await;
@@ -503,18 +509,19 @@ mod datagrams {
     }
 
     fn n7lem() -> Identity {
-        let node = netrom::Node { id: id("N7LEM"), alias: None, addresses: Default::default() };
+        let node =
+            netrom::wire::Node { id: id("N7LEM"), alias: None, addresses: Default::default() };
         Identity { netrom: Some(node), ..Default::default() }
     }
 
     fn datagrams() -> Bind<Netrom> {
         let families = Families::new([ClientFamily::IP]).unwrap();
-        let name = netrom::Name::Datagrams { node: id("N7LEM"), families };
+        let name = netrom::wire::Name::Datagrams { node: id("N7LEM"), families };
         Bind { name, backlog: None, answer_time: None }
     }
 
-    fn datagram(to: &str) -> netrom::Send {
-        netrom::Send {
+    fn datagram(to: &str) -> netrom::wire::Send {
+        netrom::wire::Send {
             source: id("N7LEM"),
             destination: id(to),
             family: ClientFamily::IP,
@@ -532,7 +539,7 @@ mod datagrams {
             protocol: Some(v1::bind_request::Protocol::Netrom(datagrams().into())),
         };
         assert_eq!(recorder.binds(), vec![bound]);
-        let received = netrom::Received {
+        let received = netrom::wire::Received {
             at: jiff::Timestamp::UNIX_EPOCH,
             source: id("K1ABC-4"),
             destination: id("N7LEM"),
@@ -566,6 +573,7 @@ mod netrom_calls {
     use bytes::Bytes;
     use packet_api::v1;
 
+    use crate::netrom;
     use crate::packet::double::example::{
         netrom_caller as caller, netrom_established as established,
     };
@@ -574,7 +582,7 @@ mod netrom_calls {
     use crate::station::testing::id;
     use crate::station::wire::Identity;
     use crate::wire::calls::{Bind, Cause, Netrom};
-    use crate::wire::{Bounded, Local, Settings, netrom};
+    use crate::wire::{Bounded, Local, Settings};
 
     const WAIT: Duration = Duration::from_secs(5);
 
@@ -585,21 +593,21 @@ mod netrom_calls {
 
     pub(super) fn kz2x() -> Identity {
         let addresses = [id("KZ2X-3")].into();
-        let node = netrom::Node { id: id("KZ2X"), alias: None, addresses };
+        let node = netrom::wire::Node { id: id("KZ2X"), alias: None, addresses };
         Identity { netrom: Some(node), ..Default::default() }
     }
 
-    fn name() -> netrom::Name {
-        netrom::Name::Station { id: id("KZ2X-3"), advertise: Vec::new() }
+    fn name() -> netrom::wire::Name {
+        netrom::wire::Name::Station { id: id("KZ2X-3"), advertise: Vec::new() }
     }
 
-    fn n2(n2: u32) -> netrom::Setting {
-        netrom::Setting::N2(Bounded::new(n2).unwrap())
+    fn n2(n2: u32) -> netrom::wire::Setting {
+        netrom::wire::Setting::N2(Bounded::new(n2).unwrap())
     }
 
-    fn dial(node: &str) -> netrom::Dial {
-        netrom::Dial {
-            destination: netrom::Called::Node(id(node)),
+    fn dial(node: &str) -> netrom::wire::Dial {
+        netrom::wire::Dial {
+            destination: netrom::wire::Called::Node(id(node)),
             user: id("G4KLX-5"),
             through: None,
             options: Settings::new(vec![n2(5)]).unwrap(),
@@ -652,7 +660,7 @@ mod netrom_calls {
         assert_eq!(recorder.netrom_options(0), vec![v1::netrom::Option::from(n2(12))]);
         assert_eq!(recorder.options(0), Vec::new());
         let closed = tokio::time::timeout(WAIT, circuit.disconnect(None)).await.unwrap();
-        assert_eq!(closed, Closed::Ended(Cause::Protocol(netrom::Ended::Disconnected)));
+        assert_eq!(closed, Closed::Ended(Cause::Protocol(netrom::wire::Ended::Disconnected)));
         assert_eq!(recorder.disconnects(0), 1);
     }
 
@@ -667,7 +675,7 @@ mod netrom_calls {
         let refused = endpoint.dial(dial("N0CALL")).await.unwrap().connected().await.err();
         assert!(matches!(
             refused,
-            Some(NotConnected::Failed(Cause::Protocol(netrom::NotConnected::Refused)))
+            Some(NotConnected::Failed(Cause::Protocol(netrom::wire::NotConnected::Refused)))
         ));
         recorder.netrom_circuits_as(Some(established()));
         let unrouted = endpoint.dial(dial("K1ABC-4")).await.unwrap().connected().await.err();
@@ -717,7 +725,7 @@ mod netrom_calls {
         let failed = tokio::time::timeout(WAIT, second.connected()).await.unwrap().err();
         assert!(matches!(
             failed,
-            Some(NotConnected::Failed(Cause::Protocol(netrom::NotConnected::TimedOut)))
+            Some(NotConnected::Failed(Cause::Protocol(netrom::wire::NotConnected::TimedOut)))
         ));
     }
 
@@ -755,16 +763,16 @@ mod rose_calls {
     use packet_api::v1;
     use packet_api::v1::ErrorReason;
 
-    use crate::codec::rose::packet::InterruptData;
     use crate::packet::double::example::{rose_caller, rose_established as established};
     use crate::packet::double::{Double, Recorder, serve_at};
     use crate::packet::{Arrival, Closed, Handle, NotConnected, Received};
+    use crate::rose::codec::packet::InterruptData;
+    use crate::rose::wire::{Digipeaters, Identifiers, Node, Station, UserData};
+    use crate::rose::{self, Address};
     use crate::station::testing::id;
     use crate::station::wire::Identity;
-    use crate::types::rose::Address;
+    use crate::wire::Settings;
     use crate::wire::calls::{Bind, Cause, Figures, Rose};
-    use crate::wire::rose::{self, Digipeaters, Identifiers, Station, UserData};
-    use crate::wire::{Settings, rose::Node};
 
     const WAIT: Duration = Duration::from_secs(5);
 
@@ -788,9 +796,9 @@ mod rose_calls {
         Identity { rose: Some(node), ..Default::default() }
     }
 
-    fn name() -> rose::Name {
+    fn name() -> rose::wire::Name {
         let Station { address, ax25 } = at("2403110100");
-        rose::Name { address, ax25: Some(ax25), identifiers: Identifiers::new([0xCC]) }
+        rose::wire::Name { address, ax25: Some(ax25), identifiers: Identifiers::new([0xCC]) }
     }
 
     fn user_data() -> UserData {
@@ -820,7 +828,7 @@ mod rose_calls {
         recorder.identity_as(identity());
         let client = client(double).await;
         let endpoint = bound(&recorder, &client).await;
-        let dial = rose::Dial {
+        let dial = rose::wire::Dial {
             destination: Address::parse_str("2403110200").unwrap(),
             called: Some(id("IP")),
             via: Digipeaters::DIRECT,
@@ -865,8 +873,8 @@ mod rose_calls {
         assert!(matches!(received, Received::Qualified(packet) if packet == "q"));
     }
 
-    fn dial() -> rose::Dial {
-        rose::Dial {
+    fn dial() -> rose::wire::Dial {
+        rose::wire::Dial {
             destination: Address::parse_str("2403110200").unwrap(),
             called: Some(id("IP")),
             via: Digipeaters::DIRECT,
@@ -875,8 +883,8 @@ mod rose_calls {
         }
     }
 
-    fn t2(seconds: u64) -> rose::Setting {
-        rose::Setting::T2(Duration::from_secs(seconds))
+    fn t2(seconds: u64) -> rose::wire::Setting {
+        rose::wire::Setting::T2(Duration::from_secs(seconds))
     }
 
     async fn until<T>(what: impl Fn() -> Option<T>) -> T {
@@ -904,10 +912,10 @@ mod rose_calls {
         let set = tokio::time::timeout(WAIT, circuit.writer().set(t2(45))).await.unwrap();
         assert_eq!(set.unwrap(), Ok(t2(45)));
         assert_eq!(recorder.rose_options(0), vec![v1::rose::Option::from(t2(45))]);
-        let clear = rose::Cause { cause: 0x09, diagnostic: 0x30 };
+        let clear = rose::wire::Cause { cause: 0x09, diagnostic: 0x30 };
         let closed = tokio::time::timeout(WAIT, circuit.disconnect(Some(clear))).await.unwrap();
-        let cleared = rose::Cleared {
-            cause: rose::Cause { cause: 0, diagnostic: 0 },
+        let cleared = rose::wire::Cleared {
+            cause: rose::wire::Cause { cause: 0, diagnostic: 0 },
             local: false,
             failed_at: None,
         };
@@ -949,8 +957,8 @@ mod rose_calls {
             .bind::<Rose>(Bind { name: name(), backlog: None, answer_time: None })
             .await
             .unwrap();
-        let cleared = rose::Cleared {
-            cause: rose::Cause { cause: 0x0d, diagnostic: 0x43 },
+        let cleared = rose::wire::Cleared {
+            cause: rose::wire::Cause { cause: 0x0d, diagnostic: 0x43 },
             local: false,
             failed_at: None,
         };
@@ -982,9 +990,9 @@ mod rose_calls {
         let client = client(double).await;
         let endpoint = bound(&recorder, &client).await;
         let mut circuit = endpoint.dial(dial()).await.unwrap().connected().await.unwrap();
-        recorder.rose_resets(0, rose::Cause { cause: 0x07, diagnostic: 0x01 });
+        recorder.rose_resets(0, rose::wire::Cause { cause: 0x07, diagnostic: 0x01 });
         let received = tokio::time::timeout(WAIT, circuit.recv()).await.unwrap();
-        assert_eq!(received, Received::Reset(rose::Cause { cause: 0x07, diagnostic: 0x01 }));
+        assert_eq!(received, Received::Reset(rose::wire::Cause { cause: 0x07, diagnostic: 0x01 }));
     }
 
     #[tokio::test]
@@ -995,10 +1003,13 @@ mod rose_calls {
         let client = client(double).await;
         let endpoint = bound(&recorder, &client).await;
         let mut circuit = endpoint.dial(dial()).await.unwrap().connected().await.unwrap();
-        recorder.rose_circuits_as(Some(rose::Established { largest_packet: 128, ..established() }));
-        recorder.rose_resets(0, rose::Cause { cause: 0x07, diagnostic: 0x01 });
+        recorder.rose_circuits_as(Some(rose::wire::Established {
+            largest_packet: 128,
+            ..established()
+        }));
+        recorder.rose_resets(0, rose::wire::Cause { cause: 0x07, diagnostic: 0x01 });
         let received = tokio::time::timeout(WAIT, circuit.recv()).await.unwrap();
-        assert_eq!(received, Received::Reset(rose::Cause { cause: 0x07, diagnostic: 0x01 }));
+        assert_eq!(received, Received::Reset(rose::wire::Cause { cause: 0x07, diagnostic: 0x01 }));
         let writer = circuit.writer();
         let writing = writer.write(Bytes::from(vec![0x55; 200]), u32::MAX);
         assert_eq!(tokio::time::timeout(WAIT, writing).await.unwrap(), Ok(()));
@@ -1026,11 +1037,11 @@ mod rose_calls {
     async fn a_double_refuses_a_name_that_is_none_of_the_stations_as_packetd_does() {
         let (double, recorder) = Double::recording();
         let client = client(double).await;
-        let refused = async |asked: rose::Name| {
+        let refused = async |asked: rose::wire::Name| {
             let bind = Bind { name: asked, backlog: None, answer_time: None };
             client.bind::<Rose>(bind).await.err().map(|why| why.reason())
         };
-        let elsewhere = rose::Name::new(at("2403110200"));
+        let elsewhere = rose::wire::Name::new(at("2403110200"));
         assert_eq!(refused(name()).await, Some(Some(ErrorReason::NotConfigured)));
         recorder.identity_as(identity());
         assert_eq!(refused(elsewhere).await, Some(Some(ErrorReason::AddressNotAvailable)));
@@ -1045,11 +1056,11 @@ mod arngll_packets {
     use bytes::Bytes;
     use packet_api::v1;
 
+    use crate::arngll::wire::{Arngll, Destination, ListenEvent, Protocols};
+    use crate::arngll::{self, Address, Group, Protocol};
     use crate::packet::Handle;
     use crate::packet::double::{Double, serve_at};
-    use crate::types::arngll::{Address, Group, Protocol};
     use crate::types::port;
-    use crate::wire::arngll::{self, Arngll, Destination, ListenEvent, Protocols};
     use crate::wire::link::{Offers, Port};
 
     const WAIT: Duration = Duration::from_secs(5);
@@ -1067,22 +1078,22 @@ mod arngll_packets {
         Address::parse(text).unwrap()
     }
 
-    fn bind() -> arngll::Bind {
-        let name = arngll::Name {
+    fn bind() -> arngll::wire::Bind {
+        let name = arngll::wire::Name {
             address: ham("N6DRC"),
             port: uhf(),
             groups: vec![Group::Ipv4([0, 0, 1])],
             protocols: Protocols::new([Protocol::new(4).unwrap()]),
         };
-        arngll::Bind { name }
+        arngll::wire::Bind { name }
     }
 
     async fn bound(client: &Handle) -> crate::packet::Endpoint<Arngll> {
         client.bind::<Arngll>(bind()).await.unwrap()
     }
 
-    fn send() -> arngll::Send {
-        arngll::Send {
+    fn send() -> arngll::wire::Send {
+        arngll::wire::Send {
             port: uhf(),
             source: ham("N6DRC"),
             destination: Destination::Station(ham("NA1SS")),
@@ -1109,7 +1120,7 @@ mod arngll_packets {
         let (double, recorder) = Double::recording();
         let client = client(double).await;
         let mut endpoint = bound(&client).await;
-        let received = arngll::Received {
+        let received = arngll::wire::Received {
             port: uhf(),
             at: jiff::Timestamp::UNIX_EPOCH,
             source: ham("NA1SS"),
@@ -1129,10 +1140,10 @@ mod arngll_packets {
         let (double, recorder) = Double::recording();
         let client = client(double).await;
         let sent = client.send_arngll(send()).await.unwrap();
-        assert_eq!(sent, arngll::Sent { acknowledged: true, tries: 1 });
+        assert_eq!(sent, arngll::wire::Sent { acknowledged: true, tries: 1 });
         recorder.acknowledges(false);
         let sent = client.send_arngll(send()).await.unwrap();
-        assert_eq!(sent, arngll::Sent { acknowledged: false, tries: 3 });
+        assert_eq!(sent, arngll::wire::Sent { acknowledged: false, tries: 3 });
         let asked = v1::SendPktRequest {
             packet: Some(v1::send_pkt_request::Packet::Arngll(send().into())),
         };
@@ -1196,12 +1207,12 @@ mod monitoring {
     use packet_api::v1;
     use urf_protocol::ax25::{ControlField, Final, Pid, PollFinal, UnnumberedKind};
 
+    use crate::ax25;
     use crate::packet::Handle;
     use crate::packet::double::{Double, serve_at};
     use crate::station::testing::id;
     use crate::types::ax25::Frame;
     use crate::types::port;
-    use crate::wire::ax25;
     use crate::wire::monitor::{Event, Frame as Monitored, How, Observed, Seen, Watch, Watched};
 
     const WAIT: Duration = Duration::from_secs(5);
@@ -1286,7 +1297,7 @@ mod monitoring {
     async fn a_raw_frame_sent_is_recorded_as_sent() {
         let (double, recorder) = Double::recording();
         let client = client(double).await;
-        let raw = ax25::SendRaw { port: vhf(), frame: beacon(), mode: None };
+        let raw = ax25::wire::SendRaw { port: vhf(), frame: beacon(), mode: None };
         client.send_raw(raw.clone()).await.unwrap();
         let sent =
             v1::SendPktRequest { packet: Some(v1::send_pkt_request::Packet::Ax25Raw(raw.into())) };
@@ -1298,7 +1309,7 @@ mod monitoring {
         let (double, recorder) = Double::recording();
         recorder.refuse_raw_frames();
         let client = client(double).await;
-        let raw = ax25::SendRaw { port: vhf(), frame: beacon(), mode: None };
+        let raw = ax25::wire::SendRaw { port: vhf(), frame: beacon(), mode: None };
         let refused = client.send_raw(raw).await.expect_err("refused");
         assert_eq!(refused.reason(), Some(v1::ErrorReason::SourceNotBound));
         assert_eq!(recorder.sent().len(), 1);
@@ -1309,15 +1320,15 @@ mod monitoring {
 mod tables {
     use std::collections::BTreeSet;
 
+    use crate::netrom::Alias;
+    use crate::netrom::routing::{Destination, Obsolescence, Quality, Word};
     use crate::packet::double::{Double, serve_at};
     use crate::packet::{Error, Handle};
     use crate::station::testing::id;
     use crate::station::wire::{Neighbor, NeighborOptions, NeighborStatus, Routes};
-    use crate::types::netrom::Alias;
-    use crate::types::netrom::routing::{Destination, Obsolescence, Quality, Word};
     use crate::types::port;
     use crate::wire::Via;
-    use crate::wire::{ax25, rose};
+    use crate::{ax25, rose};
 
     async fn client(double: Double) -> Handle {
         let address = serve_at(double).await;
@@ -1360,8 +1371,8 @@ mod tables {
                 netrom: None,
                 max_calls: None,
                 options: NeighborOptions {
-                    link: BTreeSet::from([ax25::Workaround::LongInfoFields]),
-                    call: BTreeSet::from([rose::Workaround::MessagePerPacket]),
+                    link: BTreeSet::from([ax25::wire::Workaround::LongInfoFields]),
+                    call: BTreeSet::from([rose::wire::Workaround::MessagePerPacket]),
                 },
             },
             configured: false,

@@ -14,7 +14,7 @@ use urf::monitor::MonitorLog;
 pub(crate) struct TestStation {
     pub station: messagesd::test_util::TestStation,
     /// Node alias.
-    pub my_alias: Option<urf::types::netrom::Alias>,
+    pub my_alias: Option<urf::netrom::Alias>,
     /// Monitor log ring buffer.
     pub monitor_log: MonitorLog,
     /// Timestamp when the station was started.

@@ -4,7 +4,7 @@
 //! acknowledgment.
 
 use protocol::arngll::relay::Ack;
-use urf::types::arngll::HamAddr;
+use urf::arngll::HamAddr;
 
 use super::Awaited;
 use crate::port;

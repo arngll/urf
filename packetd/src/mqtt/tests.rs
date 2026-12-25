@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: ISC
 
 use super::*;
-use urf::codec::ax25::{self, Addressed};
+use urf::ax25;
+use urf::ax25::codec::Addressed;
 use urf::station::testing::id;
 use urf_protocol::ax25::Pid;
 
 #[test]
 fn a_trace_names_the_frame_as_the_monitor_does() {
-    let frame = ax25::Frame::ui(
+    let frame = ax25::codec::Frame::ui(
         id("W1AW"),
         id("N7LEM"),
         &[id("RELAY"), id("WIDE2-1")],

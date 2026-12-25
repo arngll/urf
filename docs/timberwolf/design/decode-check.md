@@ -46,7 +46,7 @@ check; normal runs use the shipped values. `--compare` reads a
 baseline/reference/current JSON object from stdin, which exercises the
 comparison policy independently of the recordings.
 
-The Rust decoder calls `urf::codec::ax25::Frame::parse` on every
+The Rust decoder calls `urf::ax25::codec::Frame::parse` on every
 FCS-stripped frame that HDLC emits. In its JSON each frame is an object
 with `hex` and `well_formed` fields. Whether the parse succeeds is the
 structural criterion, and jq reads that flag rather than duplicating

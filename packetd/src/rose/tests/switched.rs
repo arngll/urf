@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: ISC
 
-use urf::wire::rose::{Party, SwitchedCall as Reported, SwitchedSide as ReportedSide};
+use urf::rose::wire::{Party, SwitchedCall as Reported, SwitchedSide as ReportedSide};
 
 use super::super::{SwitchedCall, SwitchedSide, Via};
 use super::*;

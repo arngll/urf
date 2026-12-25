@@ -7,9 +7,10 @@ use std::time::Duration;
 use jiff::Timestamp;
 use tokio::sync::{mpsc, oneshot};
 use tokio::task::JoinSet;
+use urf::ax25;
+use urf::wire::Local;
 use urf::wire::calls::{ListenEvent, Ring, Ringing};
 use urf::wire::link::Port;
-use urf::wire::{Local, ax25};
 
 use super::Number;
 use super::calls::Table;
@@ -99,7 +100,7 @@ impl<P: Rings> Task<P> {
         }
     }
 
-    fn heard(&mut self, packet: ax25::Received) {
+    fn heard(&mut self, packet: ax25::wire::Received) {
         if let Some(packet) = P::packet(packet) {
             self.outbox.offer(ListenEvent::Received(packet));
         }

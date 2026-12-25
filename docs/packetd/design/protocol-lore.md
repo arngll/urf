@@ -99,7 +99,7 @@ Each alias has a configured maximum n.  A hop is skipped if its n is
 above that maximum, if its N is zero, or if its N is greater than its n.
 Both n and N are a single digit.
 
-**packetd:** `Path::repeat`, in `urf::codec::ax25`, handles the standard
+**packetd:** `Path::repeat`, in `urf::ax25::codec`, handles the standard
 case and matches only an exact station identity.  `ax25::n_n::repeat`
 handles trace and flood, and like `repeat` it is pure path rewriting.  A
 port's `digipeat-trace` and `digipeat-flood` settings name the aliases

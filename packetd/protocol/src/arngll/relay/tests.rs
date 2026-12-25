@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: ISC
 
 use super::*;
-use urf::types::arngll::testing::ham;
+use urf::arngll::testing::ham;
 
 fn data_frame_with_relay(relay_addr: HamAddr, dir: Direction) -> FrameInfo {
     FrameInfo::data(ham("X1X"), ham("HUXLEY"), Some((relay_addr, dir)))

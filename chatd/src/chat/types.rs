@@ -7,7 +7,7 @@ use std::num::NonZeroU32;
 
 use tokio::time::Instant;
 
-use urf::types::netrom;
+use urf::netrom;
 
 use urf::station;
 

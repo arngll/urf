@@ -20,7 +20,7 @@ use std::time::Duration;
 use bytes::Bytes;
 
 use crate::seq::Unacknowledged;
-use urf::codec::ax25::Frame;
+use urf::ax25::codec::Frame;
 use urf::station;
 use urf_protocol::ax25::{Final, Modulus, Pid, Poll, Seq, SupervisoryKind, UnnumberedKind};
 

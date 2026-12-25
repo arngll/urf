@@ -7,7 +7,7 @@
 
 use super::*;
 use bytes::Bytes;
-use urf::codec::ax25::{Body, CommandResponse};
+use urf::ax25::codec::{Body, CommandResponse};
 use urf_protocol::ax25::{ControlField, Pid, PollFinal, SupervisoryKind, UnnumberedKind};
 
 use crate::tests::fixtures::{link_context, local_to_remote, remote_to_local};

@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 
 use loom::sync::Arc;
 use protocol::arngll::beacon::Nonce;
-use urf::types::arngll::HamAddr;
+use urf::arngll::HamAddr;
 
 use super::Beacons;
 use crate::config::PortArngll;

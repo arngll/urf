@@ -16,8 +16,8 @@ use crate::test_util::test_state;
 use async_trait::async_trait;
 use urf::station::testing::{id, who};
 
+use urf::rose;
 use urf::transport::Called;
-use urf::types::rose;
 
 fn make_ui() -> TextUi {
     make_ui_with_auth().0

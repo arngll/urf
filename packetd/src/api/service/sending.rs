@@ -6,10 +6,11 @@ use bytes::Bytes;
 use packet_api::v1::{self, ErrorReason};
 use protocol::arngll::{Direction, FrameInfo};
 use tonic::Status;
+use urf::arngll::Protocol;
 use urf::station;
-use urf::types::arngll::Protocol;
 use urf::wire::link::Mode;
-use urf::wire::{Malformed, arngll, ax25, netrom, status};
+use urf::wire::{Malformed, status};
+use urf::{arngll, ax25, netrom};
 use urf_protocol::ax25::Pid;
 
 use super::{Service, no_such_port};
@@ -55,14 +56,14 @@ impl Service {
     pub(super) fn send_ax25(
         &self,
         client: Number,
-        send: &ax25::Send,
+        send: &ax25::wire::Send,
     ) -> Result<v1::ax25::Sent, Status> {
         let on = ("ax25", &send.port);
         let Leaving { port, .. } = self.leaving(on, send.mode, ("info", send.info.len()))?;
         let lists = Lists::Pid(send.pid.into());
         self.ours(client, Name::Ax25 { port, station: send.source.into(), lists })?;
         let (to, from, pid) = (send.destination, send.source, Pid::from(send.pid));
-        let frame = urf::codec::ax25::Frame::ui(to, from, &send.via, pid, &send.info);
+        let frame = urf::ax25::codec::Frame::ui(to, from, &send.via, pid, &send.info);
         self.0.switch.transmit_on_port(port, frame.encode(), send.mode);
         Ok(v1::ax25::Sent {})
     }
@@ -81,7 +82,7 @@ impl Service {
         self.holds_one_of(client, from, held)
     }
 
-    fn arngll_leaving(&self, send: &arngll::Send) -> Result<(Leaving, bytes::Bytes), Status> {
+    fn arngll_leaving(&self, send: &arngll::wire::Send) -> Result<(Leaving, bytes::Bytes), Status> {
         let leaving = self.leaving(("arngll", &send.port), send.mode, ("payload", 0))?;
         let payload = framed(send, Protocol::new(leaving.mac.arngll().protocol))?;
         let largest = leaving.mac.described().largest_frame;
@@ -92,7 +93,7 @@ impl Service {
     pub(super) fn send_raw(
         &self,
         client: Number,
-        ax25::SendRaw { port, frame, mode }: ax25::SendRaw,
+        ax25::wire::SendRaw { port, frame, mode }: ax25::wire::SendRaw,
     ) -> Result<v1::ax25::Sent, Status> {
         let length = ("frame.info", frame.info.len());
         let Leaving { port, .. } = self.leaving(("ax25_raw", &port), mode, length)?;
@@ -102,7 +103,7 @@ impl Service {
                 "no endpoint of the client's is the frame's source or has repeated it",
             ));
         }
-        let given = urf::codec::ax25::Frame::from(&frame).encode();
+        let given = urf::ax25::codec::Frame::from(&frame).encode();
         self.0.switch.transmit_on_port(port, given, mode);
         Ok(v1::ax25::Sent {})
     }
@@ -110,7 +111,7 @@ impl Service {
     pub(super) async fn send_netrom(
         &self,
         client: Number,
-        send: netrom::Send,
+        send: netrom::wire::Send,
     ) -> Result<v1::netrom::Sent, Status> {
         let name = Name::Datagrams { node: send.source, family: send.family };
         if !self.live().names.held_by(client, name) {
@@ -144,7 +145,7 @@ impl Service {
     pub(super) async fn send_arngll(
         &self,
         client: Number,
-        send: arngll::Send,
+        send: arngll::wire::Send,
     ) -> Result<v1::arngll::Sent, Status> {
         let (Leaving { port, mac }, payload) = self.arngll_leaving(&send)?;
         let source = send.source.ham_addr();
@@ -171,7 +172,7 @@ fn fits(
     Ok(())
 }
 
-fn framed(send: &arngll::Send, carried: Option<Protocol>) -> Result<Bytes, Status> {
+fn framed(send: &arngll::wire::Send, carried: Option<Protocol>) -> Result<Bytes, Status> {
     match send.protocol {
         None => Ok(send.payload.clone()),
         Some(protocol) if carried == Some(Protocol::MULTI) => {
@@ -185,7 +186,7 @@ fn framed(send: &arngll::Send, carried: Option<Protocol>) -> Result<Bytes, Statu
     }
 }
 
-fn frame_info(send: &arngll::Send) -> FrameInfo {
+fn frame_info(send: &arngll::wire::Send) -> FrameInfo {
     let (source, destination) = (send.source.ham_addr(), send.destination.ham_addr());
     let relay = send.relay.map(|relay| (relay.ham_addr(), Direction::Inbound));
     let acknowledge = send.acknowledge.unwrap_or(destination.is_unicast());

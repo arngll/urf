@@ -104,7 +104,7 @@ fn no_nodes() -> Subscription<Datagram> {
 }
 
 fn calling(node: station::Id, user: station::Id) -> Call {
-    let called = netrom::Called::Node(node);
+    let called = netrom::wire::Called::Node(node);
     Call { called, from: None, user, through: None, settings: Settings::default() }
 }
 
@@ -151,10 +151,10 @@ fn a_configured_neighbor_is_taken_for_netrom_as_soon_as_the_router_is_built() {
     };
     let (_handle, _router) = build(setup, Instant::now());
 
-    let sabm = urf::codec::ax25::Frame::command_u(
+    let sabm = urf::ax25::codec::Frame::command_u(
         node,
         neighbor,
-        urf::codec::ax25::Unnumbered::Sabm,
+        urf::ax25::codec::Unnumbered::Sabm,
         urf_protocol::ax25::Poll::Poll,
     );
     switch.route_frame(vhf, &sabm.encode());
@@ -175,7 +175,7 @@ fn a_destination_with_a_circuit_up_is_not_evicted_from_a_full_table() {
             alias: Alias::BLANK,
             entries: entries
                 .iter()
-                .map(|&(node, quality)| urf::codec::netrom::nodes::NodesEntry {
+                .map(|&(node, quality)| urf::netrom::codec::nodes::NodesEntry {
                     destination: call(node),
                     alias: Alias::BLANK,
                     best_neighbor: via.id,
@@ -210,7 +210,7 @@ fn a_call_tells_its_session_each_attempt_the_first_neighbors_link_and_what_was_e
     let policy = PortPolicy { quality: Quality::new(200).expect("a quality"), normalize: false };
     let nodes = Nodes {
         alias: Alias::BLANK,
-        entries: vec![urf::codec::netrom::nodes::NodesEntry {
+        entries: vec![urf::netrom::codec::nodes::NodesEntry {
             destination: id("W1AW"),
             alias: Alias::BLANK,
             best_neighbor: via.id,
@@ -257,7 +257,7 @@ fn a_session_that_lets_go_of_its_circuit_brings_it_down() {
     let policy = PortPolicy { quality: Quality::new(200).expect("a quality"), normalize: false };
     let nodes = Nodes {
         alias: Alias::BLANK,
-        entries: vec![urf::codec::netrom::nodes::NodesEntry {
+        entries: vec![urf::netrom::codec::nodes::NodesEntry {
             destination: call("W1AW"),
             alias: Alias::BLANK,
             best_neighbor: via.id,
@@ -394,7 +394,7 @@ fn a_frame_for_an_address_not_the_stations_is_sent_on_though_a_listener_names_it
     let calls = listening_at(&router, "VK2BBB");
     let (to_vk2bbb, link) = session::attach();
     router.links.adopt(link_to(Via { id: id("VK2BBB"), port: small }), link, || None);
-    let request = urf::codec::netrom::header::ConnectRequestInfo {
+    let request = urf::netrom::codec::header::ConnectRequestInfo {
         window: 4,
         user: id("VK2AAA-3"),
         node: id("VK2AAA"),
@@ -460,7 +460,7 @@ fn a_nodes_broadcast_is_from_the_nodes_address_whatever_the_ports_is() {
     );
     router.broadcast();
     let sent = frames.try_recv().expect("a NODES broadcast");
-    let sent = urf::codec::ax25::Frame::parse(&sent).expect("a frame");
+    let sent = urf::ax25::codec::Frame::parse(&sent).expect("a frame");
     assert_eq!((*sent.src_id(), *sent.dst_id()), (id("NJ7P-9"), id("NODES")));
 }
 
@@ -476,9 +476,9 @@ fn a_nodes_broadcast_is_split_to_fit_the_port_it_goes_out_on() {
         crate::listener::Ports::Every,
     );
     router.broadcast();
-    let sent: std::vec::Vec<urf::codec::ax25::Frame> = frames
+    let sent: std::vec::Vec<urf::ax25::codec::Frame> = frames
         .try_iter()
-        .map(|bytes| urf::codec::ax25::Frame::parse(&bytes).expect("a frame"))
+        .map(|bytes| urf::ax25::codec::Frame::parse(&bytes).expect("a frame"))
         .collect();
     assert!(sent.len() > 1, "four neighbors do not fit one 60-byte frame: {} frames", sent.len());
     for frame in &sent {
@@ -508,10 +508,10 @@ fn a_port_that_broadcasts_its_own_names_no_neighbor_in_its_nodes() {
     router.broadcast();
     let sent: Vec<Nodes> = frames
         .try_iter()
-        .map(|bytes| urf::codec::ax25::Frame::parse(&bytes).expect("a frame"))
+        .map(|bytes| urf::ax25::codec::Frame::parse(&bytes).expect("a frame"))
         .map(|frame| Nodes::parse(frame.info()).expect("a NODES broadcast"))
         .collect();
-    let bbs = urf::codec::netrom::nodes::NodesEntry {
+    let bbs = urf::netrom::codec::nodes::NodesEntry {
         destination: id("NJ7P-6"),
         alias: Alias::new("BBS").expect("an alias"),
         best_neighbor: id("NJ7P-1"),
@@ -631,7 +631,7 @@ fn a_transit_frame_goes_on_as_it_came_whatever_its_transport_says() {
     let to = |neighbor: &str| Via { id: call(neighbor), port: small };
     let nodes = Nodes {
         alias: Alias::BLANK,
-        entries: vec![urf::codec::netrom::nodes::NodesEntry {
+        entries: vec![urf::netrom::codec::nodes::NodesEntry {
             destination: call("W1AW"),
             alias: Alias::BLANK,
             best_neighbor: call("VK2BBB"),
@@ -723,7 +723,7 @@ fn with_every_circuit_name_held_a_circuit_is_not_placed_and_a_request_is_refused
 
     let (attachment, session) = session::attach();
     router.links.adopt(link_to(via), session, || None);
-    let request = urf::codec::netrom::header::ConnectRequestInfo {
+    let request = urf::netrom::codec::header::ConnectRequestInfo {
         window: 4,
         user: call("VK2AAA-3"),
         node: call("VK2AAA"),
@@ -1372,7 +1372,7 @@ fn a_circuit_asked_for_where_nobody_listens_yet_is_not_answered_until_asked_for_
     let (attachment, session) = session::attach();
     let neighbor = Via { id: call("VK2AAA"), port: small };
     router.links.adopt(link_to(neighbor), session, || None);
-    let request = urf::codec::netrom::header::ConnectRequestInfo {
+    let request = urf::netrom::codec::header::ConnectRequestInfo {
         window: 4,
         user: call("VK2AAA-3"),
         node: call("VK2AAA"),
@@ -1400,7 +1400,7 @@ fn a_circuit_asked_for_at_an_address_only_the_identity_names_is_refused_and_not_
     let neighbor = Via { id: id("VK2AAA"), port: small };
     router.links.adopt(link_to(neighbor), session, || None);
     router.on_command(Command::Addresses(Addresses::Further([id("NJ7P-5")].into())));
-    let request = urf::codec::netrom::header::ConnectRequestInfo {
+    let request = urf::netrom::codec::header::ConnectRequestInfo {
         window: 4,
         user: id("VK2AAA-3"),
         node: id("VK2AAA"),
@@ -1442,7 +1442,7 @@ async fn a_node_that_disconnects_a_circuit_held_abandons_it() {
     let (_attachment, session) = session::attach();
     let neighbor = Via { id: call("VK2BBB"), port: small };
     router.links.adopt(link_to(neighbor), session, || None);
-    let request = urf::codec::netrom::header::ConnectRequestInfo {
+    let request = urf::netrom::codec::header::ConnectRequestInfo {
         window: 4,
         user: call("VK2AAA-3"),
         node: call("VK2AAA"),
@@ -1479,7 +1479,7 @@ fn a_circuit_asked_of_us_at_an_application_callsign_is_answered_from_it() {
     );
     let (attachment, session) = session::attach();
     router.links.adopt(link_to(Via { id: call("VK2AAA"), port: small }), session, || None);
-    let request = urf::codec::netrom::header::ConnectRequestInfo {
+    let request = urf::netrom::codec::header::ConnectRequestInfo {
         window: 4,
         user: call("VK2AAA-3"),
         node: call("VK2AAA"),
@@ -1545,7 +1545,7 @@ fn quality(q: u8) -> Quality {
 }
 
 fn hears_nodes(router: &mut Router, from: Via<port::Num>, nodes: &[(&str, &str, u8)]) {
-    let entries = nodes.iter().map(|&(node, alias, q)| urf::codec::netrom::nodes::NodesEntry {
+    let entries = nodes.iter().map(|&(node, alias, q)| urf::netrom::codec::nodes::NodesEntry {
         destination: id(node),
         alias: Alias::new(alias).expect("an alias"),
         best_neighbor: from.id,
@@ -1564,7 +1564,7 @@ fn places(router: &mut Router, call: Call) -> (Result<station::Id, NotPlaced>, s
 }
 
 fn to_alias(alias: &str, through: Option<FirstHop>) -> Call {
-    let called = netrom::Called::Alias(Alias::new(alias).expect("an alias"));
+    let called = netrom::wire::Called::Alias(Alias::new(alias).expect("an alias"));
     Call { called, through, ..calling(id("W1AW"), id("N7LEM")) }
 }
 
@@ -1612,7 +1612,7 @@ fn a_call_comes_from_the_address_it_is_placed_at_if_that_is_the_stations_own_els
         let sent = netrom_frames_sent(&to_neighbor);
         assert_eq!(sent.len(), 1);
         assert_eq!(sent[0].network, NetworkHeader::new(id(origin).into(), id("W1AW").into(), 7));
-        let asked = urf::codec::netrom::header::ConnectRequestInfo::parse(sent[0].info()).unwrap();
+        let asked = urf::netrom::codec::header::ConnectRequestInfo::parse(sent[0].info()).unwrap();
         assert_eq!((asked.user, asked.node), (id("N7LEM"), id(origin)));
     }
 }
@@ -1838,7 +1838,7 @@ fn a_circuit_is_answered_as_its_answer_asks() {
     let via = Via { id: id("VK2AAA"), port: small };
     let (to_a, link) = session::attach();
     router.links.adopt(link_to(via), link, || None);
-    let request = urf::codec::netrom::header::ConnectRequestInfo {
+    let request = urf::netrom::codec::header::ConnectRequestInfo {
         window: 100,
         user: id("VK2AAA-3"),
         node: via.id,
@@ -2114,7 +2114,7 @@ fn a_link_to_a_neighbor_a_route_names_is_kept_however_quiet_it_is() {
     assert!(!let_go(&attachment));
 }
 
-fn datagram_from_vk2aaa(family: urf::codec::netrom::header::Family, info: &[u8]) -> Frame {
+fn datagram_from_vk2aaa(family: urf::netrom::codec::header::Family, info: &[u8]) -> Frame {
     let call = |s: &str| station::Id::try_from(s).expect("a station");
     Frame::new(
         NetworkHeader::new(call("VK2AAA").into(), call("NJ7P-1").into(), 7),
@@ -2125,7 +2125,7 @@ fn datagram_from_vk2aaa(family: urf::codec::netrom::header::Family, info: &[u8])
 
 fn datagrams_at_the_node(router: &Router) -> crate::listener::Arrivals {
     let call = |s: &str| station::Id::try_from(s).expect("a station");
-    let takes = crate::listener::Takes::Families([urf::wire::netrom::ClientFamily::IP].into());
+    let takes = crate::listener::Takes::Families([urf::netrom::wire::ClientFamily::IP].into());
     router
         .switch
         .listeners()
@@ -2144,11 +2144,11 @@ fn a_datagram_for_this_node_goes_to_the_endpoint_that_lists_its_family() {
     let call = |s: &str| station::Id::try_from(s).expect("a station");
     let datagrams = datagrams_at_the_node(&router);
     let via = Via { id: call("VK2AAA"), port: small };
-    router.on_local(via, &datagram_from_vk2aaa(urf::codec::netrom::header::Family::IP, b"ip"));
+    router.on_local(via, &datagram_from_vk2aaa(urf::netrom::codec::header::Family::IP, b"ip"));
     let received = datagrams.try_datagram().expect("the datagram is delivered");
     assert_eq!(
         (received.source, received.destination, received.family, &received.info[..]),
-        (call("VK2AAA"), call("NJ7P-1"), urf::wire::netrom::ClientFamily::IP, &b"ip"[..])
+        (call("VK2AAA"), call("NJ7P-1"), urf::netrom::wire::ClientFamily::IP, &b"ip"[..])
     );
 }
 
@@ -2160,7 +2160,7 @@ fn a_datagram_whose_family_nobody_lists_is_dropped_and_no_reset_is_sent() {
     let via = Via { id: call("VK2AAA"), port: small };
     let (attachment, session) = session::attach();
     router.links.adopt(link_to(via), session, || None);
-    let other = urf::codec::netrom::header::Family { family: 0x0D, id: 0x0D };
+    let other = urf::netrom::codec::header::Family { family: 0x0D, id: 0x0D };
     router.on_local(via, &datagram_from_vk2aaa(other, b"?"));
     assert!(datagrams.try_datagram().is_none());
     assert_eq!(netrom_frames_sent(&attachment), vec![]);
@@ -2179,7 +2179,7 @@ fn a_datagram_from_a_node_with_a_circuit_up_leaves_the_circuit_alone() {
     let (attachment, session) = session::attach();
     let via = Via { id: call("VK2AAA"), port: small };
     router.links.adopt(link_to(via), session, || None);
-    let request = urf::codec::netrom::header::ConnectRequestInfo {
+    let request = urf::netrom::codec::header::ConnectRequestInfo {
         window: 4,
         user: call("VK2AAA-3"),
         node: call("VK2AAA"),
@@ -2202,7 +2202,7 @@ fn a_datagram_from_a_node_with_a_circuit_up_leaves_the_circuit_alone() {
     let _ = std::iter::from_fn(|| circuit.try_recv()).count();
     let _ = netrom_frames_sent(&attachment);
 
-    router.on_local(via, &datagram_from_vk2aaa(urf::codec::netrom::header::Family::IP, b"ip"));
+    router.on_local(via, &datagram_from_vk2aaa(urf::netrom::codec::header::Family::IP, b"ip"));
     assert!(datagrams.try_datagram().is_some());
     assert_eq!(circuit.try_recv(), None);
     assert_eq!(netrom_frames_sent(&attachment), vec![]);
@@ -2216,7 +2216,7 @@ fn a_connect_request_to_the_node_never_rings_a_datagram_endpoint() {
     let (attachment, session) = session::attach();
     let via = Via { id: call("VK2AAA"), port: small };
     router.links.adopt(link_to(via), session, || None);
-    let request = urf::codec::netrom::header::ConnectRequestInfo {
+    let request = urf::netrom::codec::header::ConnectRequestInfo {
         window: 4,
         user: call("VK2AAA-3"),
         node: call("VK2AAA"),
@@ -2242,13 +2242,13 @@ fn a_datagram_is_sent_toward_its_node_by_the_route_there_is() {
     let call = |s: &str| station::Id::try_from(s).expect("a station");
     let (attachment, session) = session::attach();
     router.links.adopt(link_to(Via { id: call("VK2AAA"), port: small }), session, || None);
-    let ip = urf::wire::netrom::ClientFamily::IP;
+    let ip = urf::netrom::wire::ClientFamily::IP;
     assert_eq!(router.send_datagram(call("VK2AAA"), ip, b"ip"), Ok(()));
     assert_eq!(
         netrom_frames_sent(&attachment),
         vec![Frame::new(
             NetworkHeader::new(call("NJ7P-1").into(), call("VK2AAA").into(), router.ttl),
-            &TransportHeader::datagram(urf::codec::netrom::header::Family::IP, 0, 0),
+            &TransportHeader::datagram(urf::netrom::codec::header::Family::IP, 0, 0),
             b"ip",
         )]
     );
@@ -2260,7 +2260,7 @@ fn a_datagram_to_a_node_with_no_route_is_refused() {
     let call = |s: &str| station::Id::try_from(s).expect("a station");
     let (attachment, session) = session::attach();
     router.links.adopt(link_to(Via { id: call("VK2AAA"), port: small }), session, || None);
-    let ip = urf::wire::netrom::ClientFamily::IP;
+    let ip = urf::netrom::wire::ClientFamily::IP;
     let refused = router.send_datagram(call("W1AW"), ip, b"ip");
     assert_eq!(refused, Err(NotSent::NoRoute));
     assert_eq!(netrom_frames_sent(&attachment), vec![]);
@@ -2368,7 +2368,7 @@ fn a_router_that_quiesces_places_no_circuit_and_refuses_one_asked_of_it() {
 
     let (placed, _caller) = places(&mut router, calling(via.id, id("N7LEM")));
     assert_eq!(placed, Err(NotPlaced::Stopping));
-    let request = urf::codec::netrom::header::ConnectRequestInfo {
+    let request = urf::netrom::codec::header::ConnectRequestInfo {
         window: 4,
         user: id("VK2AAA-3"),
         node: id("VK2AAA"),

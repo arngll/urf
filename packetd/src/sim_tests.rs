@@ -26,10 +26,10 @@ use bytes::Bytes;
 use packetd::fault::{Impairments, draw};
 use protocol::ax25::state::{NegotiatedParams, RetriesRestart};
 use protocol::netrom::routing::Via;
-use urf::codec::ax25::{Addressed, Frame};
+use urf::arngll::HamAddr;
+use urf::ax25::codec::{Addressed, Frame};
 use urf::station;
 use urf::station::testing::id;
-use urf::types::arngll::HamAddr;
 use urf_protocol::ax25::{Modulus, Pid};
 
 use crate::config::{NetromConfig, PortNetrom};
@@ -341,10 +341,10 @@ const X121: [(&str, &str); 3] =
     [("N7LEM", "3100555001"), ("NJ7P", "3100555002"), ("VK3XX", "3100555003")];
 
 /// The ROSE address of `call`, one of the run's stations.
-fn x121(call: &str) -> urf::types::rose::Address {
+fn x121(call: &str) -> urf::rose::Address {
     let (_, digits) =
         X121.iter().find(|(station, _)| *station == call).expect("a station of the run");
-    urf::types::rose::Address::parse_str(digits).expect("an address")
+    urf::rose::Address::parse_str(digits).expect("an address")
 }
 
 /// A ROSE station's routes: the station whose address each is for,
@@ -419,11 +419,11 @@ fn netrom_setup(
     neighbor: &str,
     tap: crossbeam_channel::Receiver<switch::FromLink>,
 ) -> router::Setup {
-    let quality = |q| urf::types::netrom::routing::Quality::new(q).expect("a quality");
+    let quality = |q| urf::netrom::routing::Quality::new(q).expect("a quality");
     router::Setup {
         switch: switch.clone(),
         node,
-        alias: urf::types::netrom::Alias::BLANK,
+        alias: urf::netrom::Alias::BLANK,
         addresses: Default::default(),
         config: NetromConfig {
             quality: quality(192),
@@ -728,7 +728,7 @@ impl Run {
         let session = match &self.stations[0].layer {
             Layer::Netrom(netrom, _) => {
                 let call = crate::router::Call {
-                    called: urf::wire::netrom::Called::Node(nj7p),
+                    called: urf::netrom::wire::Called::Node(nj7p),
                     from: None,
                     user: n7lem,
                     through: None,
@@ -737,14 +737,14 @@ impl Run {
                 netrom.connect(call).expect("the router runs").0
             }
             Layer::Rose(rose, _) => {
-                let dial = urf::wire::rose::Dial {
+                let dial = urf::rose::wire::Dial {
                     destination: x121("NJ7P"),
                     called: Some(nj7p),
-                    via: urf::wire::rose::Digipeaters::DIRECT,
+                    via: urf::rose::wire::Digipeaters::DIRECT,
                     options: urf::wire::Settings::default(),
                     user_data: Default::default(),
                 };
-                let from = urf::wire::rose::Station { address: x121("N7LEM"), ax25: n7lem };
+                let from = urf::rose::wire::Station { address: x121("N7LEM"), ax25: n7lem };
                 rose.connect(from, dial).expect("ROSE runs")
             }
             Layer::Links => {

@@ -5,8 +5,9 @@ use std::time::Duration;
 
 use urf::station::testing::id;
 use urf::station::wire::Instance;
+use urf::wire::Found;
 use urf::wire::calls::Netrom;
-use urf::wire::{Found, ax25, netrom};
+use urf::{ax25, netrom};
 
 use super::*;
 use crate::api::descriptor::{Key, Minter};
@@ -19,18 +20,18 @@ fn table() -> (clients::Registration, Arc<Table<Netrom>>) {
     (clients.register(), Arc::new(Table::new(clients, switch::Handle::with_no_ports())))
 }
 
-fn through() -> ax25::NeighborLinked {
-    ax25::NeighborLinked { neighbor: id("W1AW"), link: loopback_link() }
+fn through() -> ax25::wire::NeighborLinked {
+    ax25::wire::NeighborLinked { neighbor: id("W1AW"), link: loopback_link() }
 }
 
 #[tokio::test]
 async fn a_ringing_call_is_held_until_it_ends() {
     let (_registration, table) = table();
-    let remote = netrom::Address { node: id("W1AW"), user: id("N7LEM") };
-    let caller = netrom::Caller { remote, local: id("KZ2X"), window: 4, through: through() };
+    let remote = netrom::wire::Address { node: id("W1AW"), user: id("N7LEM") };
+    let caller = netrom::wire::Caller { remote, local: id("KZ2X"), window: 4, through: through() };
     let rang = Arc::new(ringing::Rang::<Netrom> {
         client: Number(1),
-        name: netrom::Name::CallsOnly,
+        name: netrom::wire::Name::CallsOnly,
         caller,
         since: jiff::Timestamp::UNIX_EPOCH,
     });
@@ -44,8 +45,8 @@ async fn a_ringing_call_is_held_until_it_ends() {
 #[tokio::test]
 async fn a_circuit_that_is_over_leaves_the_table() {
     let (_registration, table) = table();
-    let at = |call| netrom::Address { node: id(call), user: id(call) };
-    let established = netrom::Established {
+    let at = |call| netrom::wire::Address { node: id(call), user: id(call) };
+    let established = netrom::wire::Established {
         remote: at("N7LEM"),
         local: at("KZ2X"),
         window: 4,

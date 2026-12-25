@@ -6,15 +6,15 @@ use std::time::Duration;
 use bytes::Bytes;
 use rax25_wire::{Monotonic, Reply};
 use rustix::io::Errno;
+use urf::ax25::wire::NeighborLinked;
 use urf::packet;
+use urf::rose::wire::{
+    self, CallState, CallStatus, Caller, Cause, Cleared, DIGIPEATERS, Dial, Digipeaters, Party,
+    Requested, Setting, Station, UserData,
+};
 use urf::station;
 use urf::station::wire::Identity;
-use urf::wire::ax25::NeighborLinked;
 use urf::wire::calls::{self, Bind, CircuitStatus, Never, Rose};
-use urf::wire::rose::{
-    self as wire, CallState, CallStatus, Caller, Cause, Cleared, DIGIPEATERS, Dial, Digipeaters,
-    Party, Requested, Setting, Station, UserData,
-};
 use urf::wire::{Conflict, Settings};
 
 use crate::associations::Association;
@@ -47,7 +47,7 @@ const STILL_CONNECTING: StillConnecting = StillConnecting::Already;
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub(crate) enum Name {
     Station(Station),
-    Address(urf::types::rose::Address),
+    Address(urf::rose::Address),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

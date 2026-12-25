@@ -12,8 +12,8 @@ fn at() -> jiff::Timestamp {
     "2026-12-16T12:00:00Z".parse().unwrap()
 }
 
-fn ui(via: &[&str]) -> ax25::Received {
-    ax25::Received {
+fn ui(via: &[&str]) -> ax25::wire::Received {
+    ax25::wire::Received {
         port: vhf(),
         at: at(),
         source: id("KZ2X"),
@@ -37,12 +37,12 @@ fn a_datagram_with_no_digipeaters_names_its_two_ends() {
     assert_eq!(ax25_shown(&ui(&[])), "AX.25 KZ2X > W1AW-5 pid 0xf0");
 }
 
-fn packet(relayed: Option<arngll::Relayed>) -> arngll::Received {
-    arngll::Received {
+fn packet(relayed: Option<arngll::wire::Relayed>) -> arngll::wire::Received {
+    arngll::wire::Received {
         port: vhf(),
         at: at(),
         source: ham("W1AW").unwrap(),
-        destination: arngll::Destination::Station(ham("N7LEM/1").unwrap()),
+        destination: arngll::wire::Destination::Station(ham("N7LEM/1").unwrap()),
         relayed,
         payload: Bytes::new(),
         reception: None,
@@ -53,16 +53,16 @@ fn packet(relayed: Option<arngll::Relayed>) -> arngll::Received {
 #[test]
 fn an_arngll_datagram_names_its_relay_and_which_way_it_was_going() {
     let through = |direction| {
-        let relayed = arngll::Relayed { relay: ham("VK2DOT").unwrap(), direction };
+        let relayed = arngll::wire::Relayed { relay: ham("VK2DOT").unwrap(), direction };
         arngll_shown(&packet(Some(relayed)))
     };
     assert_eq!(arngll_shown(&packet(None)), "ARNGLL W1AW > N7LEM/1");
     assert_eq!(
-        through(Some(arngll::Direction::TowardRelay)),
+        through(Some(arngll::wire::Direction::TowardRelay)),
         "ARNGLL W1AW > N7LEM/1 via VK2DOT, toward relay"
     );
     assert_eq!(
-        through(Some(arngll::Direction::FromRelay)),
+        through(Some(arngll::wire::Direction::FromRelay)),
         "ARNGLL W1AW > N7LEM/1 via VK2DOT, from relay"
     );
     assert_eq!(through(None), "ARNGLL W1AW > N7LEM/1 via VK2DOT");
@@ -70,23 +70,24 @@ fn an_arngll_datagram_names_its_relay_and_which_way_it_was_going() {
 
 #[test]
 fn an_arngll_datagram_for_everyone_says_so() {
-    let destination = arngll::Destination::AllStations;
-    let everyone = arngll::Received { destination, ..packet(None) };
+    let destination = arngll::wire::Destination::AllStations;
+    let everyone = arngll::wire::Received { destination, ..packet(None) };
     assert_eq!(arngll_shown(&everyone), "ARNGLL W1AW > all stations");
 }
 
 #[test]
 fn an_arngll_datagram_for_a_group_says_which() {
-    let group = urf::types::arngll::Group::Ipv6([0, 0, 0, 0, 0, 0, 1]);
-    let destination = arngll::Destination::Group(group);
-    let some = arngll::Received { destination, ..packet(None) };
+    let group = urf::arngll::Group::Ipv6([0, 0, 0, 0, 0, 0, 1]);
+    let destination = arngll::wire::Destination::Group(group);
+    let some = arngll::wire::Received { destination, ..packet(None) };
     assert_eq!(arngll_shown(&some), "ARNGLL W1AW > group FA01");
 }
 
 #[test]
 fn what_came_of_an_arngll_datagram_is_said() {
-    let sent =
-        |acknowledged, tries| arngll_sent("N7LEM", &vhf(), arngll::Sent { acknowledged, tries });
+    let sent = |acknowledged, tries| {
+        arngll_sent("N7LEM", &vhf(), arngll::wire::Sent { acknowledged, tries })
+    };
     assert_eq!(sent(true, 2), "acknowledged by N7LEM on port vhf, try 2");
     assert_eq!(sent(false, 3), "no acknowledgment from N7LEM after 3 tries");
     assert_eq!(sent(false, 1), "sent to N7LEM on port vhf, unacknowledged");
@@ -103,8 +104,8 @@ fn a_call_is_placed_over_the_protocol_named() {
     assert_eq!(
         asked("N7LEM --from KZ2X --port vhf --via RELAY"),
         Ok(call(Dial::Ax25 {
-            from: ax25::Name::new(id("KZ2X").into(), vec![vhf()]),
-            dial: ax25::Dial {
+            from: ax25::wire::Name::new(id("KZ2X").into(), vec![vhf()]),
+            dial: ax25::wire::Dial {
                 destination: id("N7LEM"),
                 ssid: None,
                 via: Path::new(vec![id("RELAY")]).unwrap(),

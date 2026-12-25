@@ -2,7 +2,7 @@
 
 use std::num::{NonZeroU8, NonZeroU32};
 
-use urf::codec::ax25::Unnumbered;
+use urf::ax25::codec::Unnumbered;
 use urf_protocol::ax25::{ControlField, Final, Modulus, Poll, PollFinal, UnnumberedKind};
 
 use super::super::state::{

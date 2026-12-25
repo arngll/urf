@@ -2,9 +2,9 @@
 
 use std::time::{Duration, Instant};
 
+use urf::arngll::Address;
+use urf::arngll::wire::Destination;
 use urf::codec::ipv6;
-use urf::types::arngll::Address;
-use urf::wire::arngll::Destination;
 
 use super::{Unpacked, compress, compress_header, decompress, unpack};
 

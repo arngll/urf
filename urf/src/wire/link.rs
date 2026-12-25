@@ -5,7 +5,7 @@ use std::num::NonZeroU32;
 use packet_api::v1;
 
 use super::{Malformed, known, port_name, wires};
-use crate::types::arngll::Protocol;
+use crate::arngll::Protocol;
 use crate::types::port;
 
 #[derive(
@@ -202,7 +202,7 @@ impl TryFrom<v1::Port> for Port {
             largest_frame: port.largest_frame,
             arngll_protocol: port
                 .arngll_protocol
-                .map(|n| super::arngll::protocol("arngll_protocol", n))
+                .map(|n| crate::arngll::wire::protocol("arngll_protocol", n))
                 .transpose()?,
         })
     }

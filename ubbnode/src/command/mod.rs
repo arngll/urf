@@ -13,13 +13,13 @@ pub(crate) mod line;
 pub(crate) mod macros;
 pub(crate) mod stack;
 
-use urf::types::netrom;
+use urf::netrom;
+use urf::netrom::routing;
 
 use jiff::Timestamp;
 use urf::station;
 use urf::types::fwd_history;
 use urf::types::message;
-use urf::types::netrom::routing;
 use urf::types::port;
 
 /// A session entry (for the `USERS` command).
@@ -38,7 +38,7 @@ pub(crate) struct InfoData {
     /// Node station identity.
     pub node_id: station::Id,
     /// Node alias.
-    pub alias: Option<urf::types::netrom::Alias>,
+    pub alias: Option<urf::netrom::Alias>,
     /// Sysop-configured info message.
     pub info_msg: String,
     /// Number of active sessions.
@@ -138,7 +138,7 @@ pub(crate) struct DumpData {
     /// Node station identity.
     pub node_id: station::Id,
     /// Node alias.
-    pub alias: Option<urf::types::netrom::Alias>,
+    pub alias: Option<urf::netrom::Alias>,
     /// Active session count.
     pub session_count: usize,
     /// Monitor log entry count.

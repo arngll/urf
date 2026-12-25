@@ -10,8 +10,8 @@ fn iamdigi() -> Call {
     Call::GetSockOpt { level: SOL_AX25, name: AX25_IAMDIGI, length: 4 }
 }
 
-fn through_kz2x_7() -> wire::Caller {
-    wire::Caller {
+fn through_kz2x_7() -> ax25::wire::Caller {
+    ax25::wire::Caller {
         local: id("KZ2X-3"),
         behind: Digipeaters::new(vec![id("KZ2X-1")]).unwrap(),
         ..caller()

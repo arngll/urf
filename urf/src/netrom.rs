@@ -4,7 +4,10 @@
 
 mod addresses;
 pub(crate) mod alias;
+pub mod codec;
 pub mod routing;
+#[cfg(feature = "packet-api")]
+pub mod wire;
 
 pub use addresses::Addresses;
 pub use alias::{Alias, InvalidAlias};

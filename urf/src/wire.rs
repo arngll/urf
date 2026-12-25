@@ -1,12 +1,8 @@
 // SPDX-License-Identifier: ISC
 
-pub mod arngll;
-pub mod ax25;
 pub mod calls;
 pub mod link;
 pub mod monitor;
-pub mod netrom;
-pub mod rose;
 pub mod status;
 
 mod frame;
@@ -21,6 +17,7 @@ use packet_api::v1;
 
 use crate::station::Id;
 use crate::types::{port, time};
+use crate::{ax25, netrom, rose};
 
 pub const LARGEST_PACKET: u32 = 32_639;
 
@@ -318,7 +315,7 @@ macro_rules! reasons {
         }
     )+};
 }
-use reasons;
+pub(crate) use reasons;
 
 macro_rules! reason_messages {
     ($($name:ty = $message:ty),+ $(,)?) => {$(
@@ -372,13 +369,13 @@ reasons! {
 reason_messages! {
     Local = v1::Local,
     OptionRefused = v1::OptionRefused,
-    ax25::NotConnected = v1::ax25::NotConnected,
-    ax25::Ended = v1::ax25::Ended,
-    ax25::Restarted = v1::ax25::Restarted,
-    ax25::Lost = v1::ax25::Lost,
-    netrom::NotConnected = v1::netrom::NotConnected,
-    netrom::Ended = v1::netrom::Ended,
-    netrom::Lost = v1::netrom::Lost,
-    rose::Lost = v1::rose::Lost,
-    rose::InterruptRefused = v1::rose::InterruptRefused,
+    ax25::wire::NotConnected = v1::ax25::NotConnected,
+    ax25::wire::Ended = v1::ax25::Ended,
+    ax25::wire::Restarted = v1::ax25::Restarted,
+    ax25::wire::Lost = v1::ax25::Lost,
+    netrom::wire::NotConnected = v1::netrom::NotConnected,
+    netrom::wire::Ended = v1::netrom::Ended,
+    netrom::wire::Lost = v1::netrom::Lost,
+    rose::wire::Lost = v1::rose::Lost,
+    rose::wire::InterruptRefused = v1::rose::InterruptRefused,
 }

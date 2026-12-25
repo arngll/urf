@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: ISC
 
 use urf::dial::SocketPath;
+use urf::netrom::routing::Quality;
+use urf::netrom::wire::NeighborSettings;
 use urf::packet::double::serve_control;
+use urf::rose::Address;
+use urf::rose::wire::Route;
 use urf::station::wire::{Neighbor, NeighborOptions, NeighborRemove, RouteRemove, Routes};
-use urf::types::netrom::routing::Quality;
-use urf::types::rose::Address;
-use urf::wire::netrom::NeighborSettings;
-use urf::wire::rose::Route;
 
 use super::*;
 use crate::testing::addresses::FAR;

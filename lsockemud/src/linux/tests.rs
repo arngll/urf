@@ -7,9 +7,10 @@ use rax25_wire::ioctl::{Shape, interface};
 use rustix::io::Errno;
 use tonic::Status;
 use urf::packet::{self, Gone};
+use urf::rose;
 use urf::station::testing::id;
 use urf::types::interface;
-use urf::types::{port, rose};
+use urf::types::port;
 use urf::wire::{Bounded, Local, Malformed, status};
 
 use super::*;
@@ -345,7 +346,7 @@ proptest! {
 
 #[test]
 fn each_reason_packetd_gives_for_an_ax25_circuit_ending_is_the_error_the_kernel_left_pending() {
-    use urf::wire::ax25::Ended;
+    use urf::ax25::wire::Ended;
     assert_eq!(ax25::ended(Ended::Disconnected), None);
     assert_eq!(ax25::ended(Ended::DmAllAcknowledged), Some(Errno::CONNRESET));
     assert_eq!(ax25::ended(Ended::Reset), Some(Errno::CONNRESET));
@@ -357,7 +358,7 @@ fn each_reason_packetd_gives_for_an_ax25_circuit_ending_is_the_error_the_kernel_
 
 #[test]
 fn each_reason_packetd_gives_for_a_netrom_circuit_ending_is_the_error_the_kernel_left_pending() {
-    use urf::wire::netrom::Ended;
+    use urf::netrom::wire::Ended;
     assert_eq!(netrom::ended(Ended::Disconnected), None);
     assert_eq!(netrom::ended(Ended::TimedOut), Some(Errno::TIMEDOUT));
     assert_eq!(netrom::ended(Ended::Reset), Some(Errno::CONNRESET));

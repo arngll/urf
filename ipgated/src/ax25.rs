@@ -2,12 +2,13 @@
 
 use bytes::Bytes;
 use tokio::sync::watch;
+use urf::ax25;
+use urf::ax25::wire::{ClientPid, Listed, Pids};
 use urf::packet::{Arrival, Endpoint, Handle, Rung};
 use urf::station;
 use urf::types::arp;
 use urf::types::port;
 use urf::wire::Settings;
-use urf::wire::ax25::{self, ClientPid, Listed, Pids};
 use urf::wire::calls::{Ax25, Bind};
 use urf::wire::link::Port;
 
@@ -50,14 +51,15 @@ pub(crate) struct Side {
     lines: Lines<station::Id>,
 }
 
-fn ip() -> Settings<ax25::Setting> {
-    Settings::new(vec![ax25::Setting::Pid(ClientPid::IP)]).expect("one setting")
+fn ip() -> Settings<ax25::wire::Setting> {
+    Settings::new(vec![ax25::wire::Setting::Pid(ClientPid::IP)]).expect("one setting")
 }
 
 fn named(call: station::Id, port: &port::Name, peers: Vec<station::Id>) -> Bind<Ax25> {
     let pids = Pids::new([ClientPid::IP, ClientPid::ARP]).expect("two PIDs");
-    let role = ax25::Role::Station { station: call.into(), lists: Some(Listed { pids, peers }) };
-    let name = ax25::Name { role, ports: vec![port.clone()] };
+    let role =
+        ax25::wire::Role::Station { station: call.into(), lists: Some(Listed { pids, peers }) };
+    let name = ax25::wire::Name { role, ports: vec![port.clone()] };
     Bind { name, backlog: None, answer_time: None }
 }
 
@@ -81,7 +83,7 @@ impl Side {
     }
 
     pub(crate) fn connect(&self, to: station::Id) {
-        let dial = ax25::Dial {
+        let dial = ax25::wire::Dial {
             destination: to,
             ssid: None,
             via: self.via(to),
@@ -164,7 +166,7 @@ impl Side {
 
     async fn ui(&self, to: station::Id, pid: ClientPid, info: Bytes) -> Result<(), Dropped> {
         let via = self.via(to);
-        let send = ax25::Send {
+        let send = ax25::wire::Send {
             port: self.port.clone(),
             source: self.config.id,
             destination: to,
@@ -238,8 +240,8 @@ fn heard(event: Event<station::Id>) -> Heard {
     }
 }
 
-fn read(received: ax25::Received) -> Heard {
-    let ax25::Received { source, destination, pid, info, .. } = received;
+fn read(received: ax25::wire::Received) -> Heard {
+    let ax25::wire::Received { source, destination, pid, info, .. } = received;
     let everyone = destination == station::Id::QST;
     let heard = match ClientPid::try_from(pid) {
         Ok(ClientPid::IP) => {

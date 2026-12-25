@@ -3,7 +3,7 @@
 use std::time::Duration;
 
 use crate::timers::TimerChange;
-use urf::codec::rose::packet::PacketBody;
+use urf::rose::codec::packet::PacketBody;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HeldFor {

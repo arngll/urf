@@ -4,19 +4,19 @@ pub(crate) mod parse;
 
 use std::collections::BTreeSet;
 
+use crate::ax25::wire::Path;
+use crate::netrom::routing::Quality;
+use crate::netrom::wire::NeighborSettings;
+use crate::netrom::{self, Alias};
 use crate::packet::{Control, Error};
+use crate::rose::{Address, MaxCalls};
 use crate::station::wire::{
     Configure, Neighbor, NeighborOptions, NeighborRemove, NeighborStatus, PortIdentity, RouteRemove,
 };
 use crate::station::{self, Id};
-use crate::types::netrom::Alias;
-use crate::types::netrom::routing::Quality;
-use crate::types::rose::{Address, MaxCalls};
-use crate::types::{arngll, port};
-use crate::wire::ax25::Path;
+use crate::types::port;
 use crate::wire::link::Mode;
-use crate::wire::netrom::{self, NeighborSettings};
-use crate::wire::rose;
+use crate::{arngll, rose};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NetromRoute {
@@ -35,8 +35,8 @@ pub struct Netrom {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Rose {
-    pub node: rose::Node,
-    pub routes: Vec<rose::Route>,
+    pub node: rose::wire::Node,
+    pub routes: Vec<rose::wire::Route>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -181,7 +181,7 @@ impl File {
 pub struct Identity {
     pub station: station::wire::Identity,
     pub neighbors: Vec<Neighbor>,
-    pub routes: Vec<rose::Route>,
+    pub routes: Vec<rose::wire::Route>,
 }
 
 impl Identity {
@@ -195,7 +195,7 @@ impl Identity {
         let routes = rose.map_or_else(Vec::new, |rose| rose.routes.clone());
         Self {
             station: station::wire::Identity {
-                netrom: netrom.map(|n| netrom::Node {
+                netrom: netrom.map(|n| netrom::wire::Node {
                     id: n.id,
                     alias: n.alias,
                     addresses: reserve.netrom.clone(),
@@ -256,7 +256,7 @@ fn neighbor(address: Id, port: &port::Name, netrom: Option<NeighborSettings>) ->
     }
 }
 
-fn neighbors(netrom: &[NetromRoute], rose: &[rose::Route], ports: &[Port]) -> Vec<Neighbor> {
+fn neighbors(netrom: &[NetromRoute], rose: &[rose::wire::Route], ports: &[Port]) -> Vec<Neighbor> {
     let netrom = netrom.iter().map(|r| {
         let settings = NeighborSettings { quality: Some(r.quality), inp3: r.inp3 };
         neighbor(r.neighbor, &r.port, Some(settings))
@@ -297,8 +297,8 @@ fn stale_neighbors(table: &[NeighborStatus], wanted: &[Neighbor]) -> Vec<Neighbo
         .collect()
 }
 
-fn stale_routes(there: &[rose::Route], wanted: &[rose::Route]) -> Vec<RouteRemove> {
-    let mut kept: Vec<&rose::Route> = Vec::new();
+fn stale_routes(there: &[rose::wire::Route], wanted: &[rose::wire::Route]) -> Vec<RouteRemove> {
+    let mut kept: Vec<&rose::wire::Route> = Vec::new();
     let mut stale = Vec::new();
     for route in there {
         let before = kept.iter().filter(|other| other.is_alternate_of(route)).count();

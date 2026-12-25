@@ -29,7 +29,7 @@ fn answering_at_nj7p_1() -> (Listeners, Arrivals) {
     (listeners, calls)
 }
 
-fn ringing(calls: &Arrivals) -> Held<urf::wire::ax25::Setting> {
+fn ringing(calls: &Arrivals) -> Held<urf::ax25::wire::Setting> {
     let Incoming::Held { held, .. } = calls.try_take().expect("the call is offered") else {
         panic!("a loopback call is held");
     };
@@ -49,14 +49,14 @@ fn connected() -> Ends {
     (caller, callee)
 }
 
-fn accepted(held: Held<urf::wire::ax25::Setting>) -> Result<session::Session, Closed> {
+fn accepted(held: Held<urf::ax25::wire::Setting>) -> Result<session::Session, Closed> {
     tokio::runtime::Builder::new_current_thread()
         .build()
         .expect("a runtime to wait on")
         .block_on(held.accept(urf::wire::Settings::default()))
 }
 
-fn gives_up(held: &mut Held<urf::wire::ax25::Setting>) -> Closed {
+fn gives_up(held: &mut Held<urf::ax25::wire::Setting>) -> Closed {
     tokio::runtime::Builder::new_current_thread()
         .build()
         .expect("a runtime to wait on")
@@ -161,14 +161,14 @@ fn qualified_data_stays_qualified_whether_written_before_the_call_is_accepted_or
     assert_eq!(told(&mut callee), Some(Received::Qualified(Bytes::from_static(b"late"))));
 }
 
-fn interrupt_data(octets: &'static [u8]) -> urf::codec::rose::packet::InterruptData {
-    urf::codec::rose::packet::InterruptData::new(Bytes::from_static(octets)).unwrap()
+fn interrupt_data(octets: &'static [u8]) -> urf::rose::codec::packet::InterruptData {
+    urf::rose::codec::packet::InterruptData::new(Bytes::from_static(octets)).unwrap()
 }
 
 fn interrupts(
     writer: &session::Writer,
     octets: &'static [u8],
-) -> Result<(), urf::wire::rose::InterruptRefused> {
+) -> Result<(), urf::rose::wire::InterruptRefused> {
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_time()
         .build()
@@ -188,7 +188,7 @@ fn an_interrupt_is_refused_before_the_call_is_accepted_and_reaches_the_far_end_a
     let (_caller, to_callee) =
         serve(&listeners, (id("NJ7P"), id("NJ7P-1")), Settings::default()).split();
     let held = ringing(&calls);
-    let refused = Err(urf::wire::rose::InterruptRefused::NotReady);
+    let refused = Err(urf::rose::wire::InterruptRefused::NotReady);
     assert_eq!(interrupts(&to_callee, b"\x01"), refused);
     let (mut callee, _to_caller) = accepted(held).expect("the call is still there").split();
     assert_eq!(told(&mut callee), Some(Received::Connected(Established::Loopback)));
@@ -301,7 +301,10 @@ fn what_an_end_wrote_before_it_went_reaches_the_other() {
     drop(to_callee);
 }
 
-fn answered(writer: &session::Writer, ask: Ask<ax25::Setting>) -> Option<ax25::Setting> {
+fn answered(
+    writer: &session::Writer,
+    ask: Ask<ax25::wire::Setting>,
+) -> Option<ax25::wire::Setting> {
     tokio::runtime::Builder::new_current_thread()
         .build()
         .expect("a runtime to wait on")
@@ -311,13 +314,13 @@ fn answered(writer: &session::Writer, ask: Ask<ax25::Setting>) -> Option<ax25::S
 #[test]
 fn the_loopback_has_an_idle_time_and_a_paclen_and_no_other_option() {
     let ((_caller, to_callee), _callee) = connected();
-    let paclen = |n| ax25::Setting::Paclen(Bounded::new(n).unwrap());
-    let idle = ax25::Setting::Idle(Some(Duration::from_secs(60)));
+    let paclen = |n| ax25::wire::Setting::Paclen(Bounded::new(n).unwrap());
+    let idle = ax25::wire::Setting::Idle(Some(Duration::from_secs(60)));
     for (asked, in_effect) in [
         (paclen(64), Some(paclen(64))),
         (paclen(65_535), Some(paclen(LARGEST_PACKET))),
         (idle.clone(), Some(idle)),
-        (ax25::Setting::T1(Duration::from_secs(3)), None),
+        (ax25::wire::Setting::T1(Duration::from_secs(3)), None),
     ] {
         let name = asked.name();
         assert_eq!(answered(&to_callee, Ask::Set(asked)), in_effect);
@@ -328,7 +331,7 @@ fn the_loopback_has_an_idle_time_and_a_paclen_and_no_other_option() {
 #[test]
 fn a_loopback_idle_for_as_long_as_an_end_allows_ends_and_tells_that_end_it_was_idle() {
     let (listeners, calls) = answering_at_nj7p_1();
-    let idle = ax25::Setting::Idle(Some(Duration::from_millis(50)));
+    let idle = ax25::wire::Setting::Idle(Some(Duration::from_millis(50)));
     let asked = Settings::new(vec![idle]).unwrap();
     let mut caller = serve(&listeners, (id("NJ7P"), id("NJ7P-1")), asked).split();
     let mut callee = accepted(ringing(&calls)).expect("the call is still there").split();

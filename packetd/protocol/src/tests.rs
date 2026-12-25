@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: ISC
 
 use super::*;
+use urf::arngll::testing::ham;
+use urf::ax25;
 use urf::station::testing::id;
-use urf::types::arngll::testing::ham;
 use urf_protocol::ax25::Pid;
 
 pub(crate) mod fixtures;
@@ -72,14 +73,14 @@ fn odd_second_octet_prefers_arngll_when_both_parsers_accept() {
         frame_type: arngll::FrameType::Ack,
         ack_requested: false,
         network_id: None,
-        dst: urf::types::arngll::HamAddr::EMPTY,
+        dst: urf::arngll::HamAddr::EMPTY,
         src: ham("OX1"),
         relay: None,
         security: None,
         ack_crc: 0x946E,
     };
     let payload = [0xA0, 0xE0, 0x9C, 0x6E, 0x98, 0x8A, 0x9A, 0x40, 0x61, 0x3E, 0xF0];
-    assert!(codec::ax25::Addressed::parse(&raw).is_ok());
+    assert!(ax25::codec::Addressed::parse(&raw).is_ok());
     assert_eq!(arngll::FrameInfo::parse(&raw), Ok((info.clone(), payload.as_slice())));
     assert_eq!(classify(&raw), Ok(LinkFrame::Arngll(info, payload.to_vec())));
 }
@@ -101,6 +102,6 @@ fn even_second_octet_prefers_ax25_when_both_parsers_accept() {
 
 #[test]
 fn a_ui_frame_with_no_pid_is_unrecognized() {
-    let ui = codec::ax25::Frame::ui(id("NJ7P"), id("N7LEM"), &[], Pid::NoLayer3, b"").encode();
+    let ui = ax25::codec::Frame::ui(id("NJ7P"), id("N7LEM"), &[], Pid::NoLayer3, b"").encode();
     assert_eq!(classify(&ui[..15]), Err(ClassifyError::Unrecognized));
 }

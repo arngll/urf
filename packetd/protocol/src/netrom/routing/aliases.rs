@@ -2,7 +2,7 @@
 
 use std::cmp::Reverse;
 
-use urf::types::netrom::Alias;
+use urf::netrom::Alias;
 
 pub(super) const ALIASES_PER_DESTINATION: usize = 16;
 

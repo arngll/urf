@@ -252,7 +252,7 @@ pub struct ChatLinkConfig {
     /// Remote station callsign.
     pub remote: station::Id,
     /// Local alias for this link.
-    pub alias: Option<crate::types::netrom::Alias>,
+    pub alias: Option<crate::netrom::Alias>,
 }
 
 /// Configuration for the relay port (Winlink/PAT gateway service).
@@ -1008,7 +1008,7 @@ pub struct Config {
     pub station: StationConfig,
     pub netrom: Option<identity::Netrom>,
     pub rose: Option<identity::Rose>,
-    pub arngll: Option<crate::types::arngll::Address>,
+    pub arngll: Option<crate::arngll::Address>,
     pub ports: Vec<crate::packet::identity::Port>,
     pub reserve: identity::Reserve,
     pub lsockemud: Option<lsockemud::Config>,
@@ -1136,7 +1136,7 @@ impl Config {
     }
 
     /// The node's NET/ROM alias, when it has one.
-    pub fn node_alias(&self) -> Option<&crate::types::netrom::Alias> {
+    pub fn node_alias(&self) -> Option<&crate::netrom::Alias> {
         self.netrom.as_ref()?.alias.as_ref()
     }
 
@@ -1354,8 +1354,8 @@ mod tests {
         assert_eq!(
             port.addresses[1],
             services::Address::Netrom {
-                alias: crate::types::netrom::Alias::parse("KZTALK").unwrap(),
-                quality: crate::types::netrom::routing::Quality::new(200).unwrap(),
+                alias: crate::netrom::Alias::parse("KZTALK").unwrap(),
+                quality: crate::netrom::routing::Quality::new(200).unwrap(),
             }
         );
         assert!(matches!(port.addresses[2], services::Address::Tcp(_)));

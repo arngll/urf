@@ -27,13 +27,13 @@ use super::layout;
 
 pub(crate) fn page_index(
     id: &urf::station::Id,
-    alias: Option<&urf::types::netrom::Alias>,
+    alias: Option<&urf::netrom::Alias>,
     session_count: usize,
     packetd: Result<&Status, &ProtocolError>,
 ) -> Html {
     let packetd = packetd_summary(packetd);
     let body = html! {
-        h1 { (urf::types::netrom::label(id, alias)) }
+        h1 { (urf::netrom::label(id, alias)) }
         p { (super::SOFTWARE) }
         table {
             tr { td { "Sessions" } td { (session_count) } }
@@ -103,7 +103,7 @@ pub(crate) fn page_mheard(call: &station::Id, all: &[mheard::Entry], now: Timest
 
 pub(crate) fn page_stats(
     id: &urf::station::Id,
-    alias: Option<&urf::types::netrom::Alias>,
+    alias: Option<&urf::netrom::Alias>,
     uptime: std::time::Duration,
     session_count: usize,
     packetd: Result<&Status, &ProtocolError>,
@@ -113,7 +113,7 @@ pub(crate) fn page_stats(
     let body = html! {
         h2 { "Statistics" }
         table {
-            tr { td { "Station" } td { (urf::types::netrom::label(id, alias)) } }
+            tr { td { "Station" } td { (urf::netrom::label(id, alias)) } }
             tr { td { "Version" } td { (super::SOFTWARE) } }
             tr { td { "Uptime" } td { (uptime) } }
             tr { td { "Sessions" } td { (session_count) } }
@@ -360,8 +360,8 @@ mod tests {
         urf::station::Id::parse("N7LEM").unwrap()
     }
 
-    fn test_alias() -> urf::types::netrom::Alias {
-        urf::types::netrom::Alias::parse("TEST").unwrap()
+    fn test_alias() -> urf::netrom::Alias {
+        urf::netrom::Alias::parse("TEST").unwrap()
     }
 
     fn header(

@@ -6,7 +6,7 @@
 #![no_main]
 
 use libfuzzer_sys::fuzz_target;
-use urf::codec::ax25::{Addressed, Frame};
+use urf::ax25::codec::{Addressed, Frame};
 use urf_protocol::ax25::Modulus;
 
 fuzz_target!(|data: &[u8]| {

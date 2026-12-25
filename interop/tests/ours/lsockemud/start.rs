@@ -4,12 +4,12 @@ use std::process::Output;
 
 use interop::lsockemud::as_stationd_starts;
 use tokio::runtime::Runtime;
+use urf::netrom::wire::Node;
 use urf::packet::double::{Double, serve_at};
+use urf::rose;
+use urf::rose::Address;
 use urf::station::testing::id;
 use urf::station::wire::Identity;
-use urf::types::rose::Address;
-use urf::wire::netrom::Node;
-use urf::wire::rose;
 
 fn refused_by_a_station_at(identity: Identity, interface: &str) -> Output {
     let packetd = Runtime::new().unwrap();
@@ -43,7 +43,7 @@ fn lsockemud_refuses_a_netrom_interface_whose_address_the_station_is_not_configu
 
 #[test]
 fn lsockemud_refuses_a_rose_interface_whose_address_the_station_is_not_configured_with() {
-    let node = rose::Node {
+    let node = rose::wire::Node {
         ax25: id("KZ2X"),
         address: Address::parse_str("3100123400").unwrap(),
         coverage: Vec::new(),

@@ -6,17 +6,18 @@ use std::time::Duration;
 
 use bytes::Bytes;
 use packet_api::v1;
+use urf::netrom;
+use urf::netrom::wire::{ClientFamily, Families};
 use urf::packet::double::{Double, Recorder, serve_at};
 use urf::station::testing::id;
 use urf::station::wire::Identity;
 use urf::wire::calls::{Bind, Netrom};
-use urf::wire::netrom::{self as wire, ClientFamily, Families};
 
 use super::*;
 
 async fn side() -> (Side, Recorder) {
     let (double, recorder) = Double::recording();
-    let node = wire::Node { id: id("N7LEM"), alias: None, addresses: BTreeSet::new() };
+    let node = netrom::wire::Node { id: id("N7LEM"), alias: None, addresses: BTreeSet::new() };
     recorder.identity_as(Identity { netrom: Some(node), ..Identity::default() });
     let address = serve_at(double).await;
     let handle =
@@ -32,8 +33,12 @@ fn ipv4(to: Ipv4Addr, length: usize) -> Bytes {
 }
 
 fn datagram(to: &str, info: Bytes) -> v1::SendPktRequest {
-    let send =
-        wire::Send { source: id("N7LEM"), destination: id(to), family: ClientFamily::IP, info };
+    let send = netrom::wire::Send {
+        source: id("N7LEM"),
+        destination: id(to),
+        family: ClientFamily::IP,
+        info,
+    };
     v1::SendPktRequest { packet: Some(v1::send_pkt_request::Packet::Netrom(send.into())) }
 }
 
@@ -45,7 +50,7 @@ async fn next(side: &mut Side) -> Heard {
 async fn the_interface_binds_its_node_for_family_0x0c() {
     let (_side, recorder) = side().await;
     let families = Families::new([ClientFamily::IP]).unwrap();
-    let name = wire::Name::Datagrams { node: id("N7LEM"), families };
+    let name = netrom::wire::Name::Datagrams { node: id("N7LEM"), families };
     let bind = Bind::<Netrom> { name, backlog: None, answer_time: None };
     let bound = v1::BindRequest { protocol: Some(v1::bind_request::Protocol::Netrom(bind.into())) };
     assert_eq!(recorder.binds(), vec![bound]);
@@ -77,8 +82,8 @@ async fn what_netrom_cannot_carry_is_refused_and_sends_nothing() {
     assert_eq!(recorder.sent(), vec![]);
 }
 
-fn heard(info: Bytes) -> wire::Received {
-    wire::Received {
+fn heard(info: Bytes) -> netrom::wire::Received {
+    netrom::wire::Received {
         at: jiff::Timestamp::UNIX_EPOCH,
         source: id("K1ABC-4"),
         destination: id("N7LEM"),

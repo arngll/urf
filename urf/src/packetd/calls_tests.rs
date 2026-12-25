@@ -1,25 +1,25 @@
 // SPDX-License-Identifier: ISC
 
 use super::*;
-use crate::codec::rose::packet::InterruptData;
 use crate::packet::Gone;
+use crate::rose::codec::packet::InterruptData;
 use crate::station::testing::id;
 
-fn clear(cause: u8, diagnostic: u8, local: bool) -> rose::Cleared {
-    rose::Cleared { cause: rose::Cause { cause, diagnostic }, local, failed_at: None }
+fn clear(cause: u8, diagnostic: u8, local: bool) -> rose::wire::Cleared {
+    rose::wire::Cleared { cause: rose::wire::Cause { cause, diagnostic }, local, failed_at: None }
 }
 
 #[test]
 fn how_a_circuit_ended_is_told_by_who_ended_it() {
-    let said = |cause: Cause<ax25::Ended>| closed::<Ax25>(Closed::Ended(cause)).to_string();
+    let said = |cause: Cause<ax25::wire::Ended>| closed::<Ax25>(Closed::Ended(cause)).to_string();
     let by_protocol = [
-        (ax25::Ended::Disconnected, "by remote"),
-        (ax25::Ended::DmAllAcknowledged, "by remote"),
-        (ax25::Ended::Shutdown, "by remote"),
-        (ax25::Ended::ShutdownUnacknowledged, "by remote"),
-        (ax25::Ended::TimedOut, "timeout"),
-        (ax25::Ended::Reset, "link failure: reset"),
-        (ax25::Ended::FrameReject, "link failure: frame reject"),
+        (ax25::wire::Ended::Disconnected, "by remote"),
+        (ax25::wire::Ended::DmAllAcknowledged, "by remote"),
+        (ax25::wire::Ended::Shutdown, "by remote"),
+        (ax25::wire::Ended::ShutdownUnacknowledged, "by remote"),
+        (ax25::wire::Ended::TimedOut, "timeout"),
+        (ax25::wire::Ended::Reset, "link failure: reset"),
+        (ax25::wire::Ended::FrameReject, "link failure: frame reject"),
     ];
     for (why, told) in by_protocol {
         assert_eq!(said(Cause::Protocol(why)), told, "{why:?}");
@@ -41,7 +41,7 @@ fn how_a_circuit_ended_is_told_by_who_ended_it() {
         assert_eq!(close.detail.is_empty(), reason == Reason::Normal, "{why:?}");
     }
     assert_eq!(
-        closed::<Netrom>(Closed::Ended(Cause::Protocol(netrom::Ended::TimedOut))).reason,
+        closed::<Netrom>(Closed::Ended(Cause::Protocol(netrom::wire::Ended::TimedOut))).reason,
         Reason::Timeout
     );
     assert_eq!(
@@ -56,14 +56,14 @@ fn how_a_circuit_ended_is_told_by_who_ended_it() {
 
 #[test]
 fn a_loss_says_what_went_wrong() {
-    let reassembly = packet::Received::<Ax25>::Lost(ax25::Lost::Reassembly);
+    let reassembly = packet::Received::<Ax25>::Lost(ax25::wire::Lost::Reassembly);
     let Some(Received::Lost(loss)) = received(reassembly) else { panic!("not a loss") };
     assert_eq!(loss.to_string(), "reassembly failed");
 }
 
 #[test]
 fn a_rose_reset_says_why_and_qualified_data_is_not_the_streams() {
-    let reset = packet::Received::<Rose>::Reset(rose::Cause { cause: 9, diagnostic: 1 });
+    let reset = packet::Received::<Rose>::Reset(rose::wire::Cause { cause: 9, diagnostic: 1 });
     let told = Reset { reason: ResetReason::Remote, detail: "cause 9 diagnostic 1".to_owned() };
     assert_eq!(received(reset), Some(Received::Reset(told)));
     let qualified = packet::Received::<Rose>::Qualified(bytes::Bytes::from_static(b"x"));
@@ -78,7 +78,8 @@ fn a_rose_interrupt_is_not_the_streams() {
 
 #[test]
 fn a_call_that_did_not_connect_says_why() {
-    let timed_out = packet::NotConnected::Failed(Cause::Protocol(netrom::NotConnected::TimedOut));
+    let timed_out =
+        packet::NotConnected::Failed(Cause::Protocol(netrom::wire::NotConnected::TimedOut));
     assert_eq!(not_connected::<Netrom>(timed_out), NotConnected::TimedOut);
     let cleared = packet::NotConnected::Failed(Cause::Protocol(clear(13, 0, false)));
     assert_eq!(not_connected::<Rose>(cleared).to_string(), "cleared, cause 13 diagnostic 0");
@@ -92,8 +93,8 @@ fn a_call_that_did_not_connect_says_why() {
 #[test]
 fn a_rose_circuit_whose_caller_gave_no_callsign_has_no_user() {
     let at = |digits, ax25| {
-        let address = crate::types::rose::Address::parse_str(digits).unwrap();
-        rose::Party { address, ax25 }
+        let address = crate::rose::Address::parse_str(digits).unwrap();
+        rose::wire::Party { address, ax25 }
     };
     let link = crate::wire::link::Link {
         port: port::Name::parse("vhf").unwrap(),
@@ -101,12 +102,12 @@ fn a_rose_circuit_whose_caller_gave_no_callsign_has_no_user() {
         bit_rate: 1200,
         largest_frame: 330,
     };
-    let established = |ax25| rose::Established {
+    let established = |ax25| rose::wire::Established {
         remote: at("2080175502", ax25),
         local: at("2080175503", Some(id("KZ2X-7"))),
         lci: 1,
         largest_packet: 32_639,
-        through: ax25::NeighborLinked { neighbor: id("W1AW"), link: link.clone() },
+        through: ax25::wire::NeighborLinked { neighbor: id("W1AW"), link: link.clone() },
     };
     let user = |ax25| <Rose as Carries>::info(&established(ax25)).user;
     assert_eq!(user(Some(id("N7LEM"))), Some(id("N7LEM")));

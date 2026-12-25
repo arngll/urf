@@ -6,6 +6,9 @@ use std::time::Duration;
 use libc::c_long;
 use rustix::io::Errno;
 use rustix::process::Uid;
+use urf::ax25::wire::{
+    Ended, IDLE_MOST, NotConnected, Path, Setting, T1_MOST, T2_MOST, T3_MOST, Version,
+};
 use urf::codec::wire::Input;
 use urf::packet;
 use urf::station;
@@ -13,9 +16,6 @@ use urf::station::codec::{DecodeError, WireId};
 use urf::types::ax25::Hop;
 use urf::types::interface;
 use urf::wire::Bounded;
-use urf::wire::ax25::{
-    Ended, IDLE_MOST, NotConnected, Path, Setting, T1_MOST, T2_MOST, T3_MOST, Version,
-};
 use urf::wire::calls::{Ax25, Cause, SequenceNumbers};
 
 use super::option::{Named, Options};

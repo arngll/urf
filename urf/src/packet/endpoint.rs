@@ -9,12 +9,13 @@ use super::circuit::Circuit;
 use super::dialing::NotConnected;
 use super::protocols::{Binds, Calls, Events};
 use super::{Error, Gone, Handle, Held, ended, gone, over, retrying};
-use crate::types::arngll::Group;
+use crate::arngll;
+use crate::arngll::Group;
 use crate::wire::calls::{
     Answer, Call, Cause, ListenEvent, Outcome, Protocol, Reject, Ring, Ringing,
 };
 use crate::wire::link::Port;
-use crate::wire::{Malformed, Settings, arngll};
+use crate::wire::{Malformed, Settings};
 
 const ARRIVALS: usize = 16;
 
@@ -169,8 +170,8 @@ impl Held {
     }
 }
 
-impl Endpoint<arngll::Arngll> {
-    pub async fn next(&mut self) -> Option<arngll::ListenEvent> {
+impl Endpoint<arngll::wire::Arngll> {
+    pub async fn next(&mut self) -> Option<arngll::wire::ListenEvent> {
         self.arrivals.recv().await.map(|(_, event)| event)
     }
 

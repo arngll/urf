@@ -2,8 +2,8 @@
 
 use std::net::Ipv6Addr;
 
+use crate::arngll::{Address, HamAddr};
 use crate::codec::ipv6::{self, ICMPV6, Packet};
-use crate::types::arngll::{Address, HamAddr};
 
 const SOLICITATION: u8 = 135;
 const ADVERTISEMENT: u8 = 136;

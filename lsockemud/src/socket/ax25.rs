@@ -6,13 +6,13 @@ use std::time::Duration;
 use bytes::Bytes;
 use rax25_wire::{Call, Monotonic, Reply};
 use rustix::io::Errno;
+use urf::ax25::wire::{self, Behalf, Caller, ClientPid, Dial, Path, Received, Setting};
 use urf::packet;
 use urf::station;
 use urf::types::interface;
 use urf::types::port;
-use urf::wire::ax25::{Behalf, Caller, ClientPid, Dial, Path, Received, Setting};
 use urf::wire::calls::{Ax25, Bind, CircuitStatus, Never};
-use urf::wire::{self, Conflict, Settings};
+use urf::wire::{Conflict, Settings};
 
 use crate::associations::Association;
 use crate::config::{self, Address};
@@ -191,8 +191,8 @@ impl names::Protocol for Ax25 {
             Ports::Every => Vec::new(),
         };
         let name = match name.role {
-            Role::Station => wire::ax25::Name::new(name.address.into(), ports),
-            Role::Digipeater => wire::ax25::Name::digipeater(name.address, ports),
+            Role::Station => wire::Name::new(name.address.into(), ports),
+            Role::Digipeater => wire::Name::digipeater(name.address, ports),
         };
         Bind { name, backlog: None, answer_time: None }
     }

@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: ISC
 
 use bytes::Bytes;
-use urf::codec::rose::packet::Cause;
-use urf::types::rose::Address;
+use urf::rose::Address;
+use urf::rose::codec::packet::Cause;
 
 use super::*;
 

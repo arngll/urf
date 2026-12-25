@@ -5,9 +5,9 @@ use std::time::Duration;
 use testkit::packetd::Packetd;
 use testkit::process::{ChildGuard, spawn_with};
 use testkit::write_file;
+use urf::rose;
 use urf::station;
 use urf::wire::calls::Rose as RoseCalls;
-use urf::wire::rose;
 
 use interop::lsockemud as support;
 use support::{AXPORTS, Caller, FAR_X121, Listener, NEAR_X121, NRPORTS, PATIENCE, RSPORTS, x121};
@@ -178,7 +178,7 @@ fn a_user_calls_through_fpad_to_a_station_at_the_far_rose_address() {
         (far_end.unwrap(), caller.closed().await)
     });
 
-    let caller_at_near = rose::Station { address: x121(NEAR_X121), ax25: id("KZ2Y-5") };
+    let caller_at_near = rose::wire::Station { address: x121(NEAR_X121), ax25: id("KZ2Y-5") };
     assert_eq!(far_end.caller.remote, caller_at_near.into());
     assert_eq!(far_end.heard, [&b"hello through fpad\r"[..]]);
     assert_eq!(caller, b"");
@@ -263,7 +263,7 @@ fn a_call_placed_outward_from_fpacnode_reaches_a_station_at_the_far_rose_address
                     Trying KZ2Y-7 @ 3100,765432... Type <RETURN> to abort\r\
                     *** Connected to KZ2Y-7 @ 3100,765432 (Escape: ~. )\r";
     assert_eq!(progress, expected);
-    let caller_at_near = rose::Station { address: x121(NEAR_X121), ax25: id("KZ2Y-5") };
+    let caller_at_near = rose::wire::Station { address: x121(NEAR_X121), ax25: id("KZ2Y-5") };
     assert_eq!(far_end.caller.remote, caller_at_near.into());
     assert_eq!(far_end.heard, [&b"hello outward\r"[..]]);
     assert_eq!(stopped(fpad, fpacwpd), Vec::<String>::new());

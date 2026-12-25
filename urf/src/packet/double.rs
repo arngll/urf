@@ -22,16 +22,15 @@ use tonic::transport::server::Router;
 use tonic::{Request, Response, Status, Streaming};
 
 use crate::handover::{self, MATCHED, Tie, Tied};
+use crate::rose::wire::{CallStatus, SwitchedCall};
 use crate::station::wire::{Neighbor, NeighborRemove, NeighborStatus, RouteRemove, Routes};
 use crate::types::port;
 use crate::wire::State;
-use crate::wire::ax25;
 use crate::wire::calls::{
     Ax25, Circuit, CircuitStatus, Figures, HandedCall, Netrom, Protocol, Ring, Ringing, Rose,
 };
 use crate::wire::link::{Offers, Port};
-use crate::wire::netrom;
-use crate::wire::rose::{CallStatus, SwitchedCall};
+use crate::{ax25, netrom};
 
 type Events<T> = Pin<Box<dyn Stream<Item = Result<T, Status>> + Send>>;
 
@@ -54,7 +53,7 @@ struct Recorded {
     netrom: Vec<Feed<v1::netrom::ListenEvent>>,
     unroutable: Vec<crate::station::Id>,
     registrations: Vec<mpsc::UnboundedSender<Result<v1::RegisterReply, Status>>>,
-    circuits_as: Option<ax25::Established>,
+    circuits_as: Option<ax25::wire::Established>,
     connects: Vec<v1::ax25::ConnectRequest>,
     holds_calls: bool,
     held_calls: Vec<Held>,
@@ -64,7 +63,7 @@ struct Recorded {
     unacknowledged: bool,
     groups_set: Vec<v1::SetGroupsRequest>,
     ports: Option<Vec<Port>>,
-    rose_circuits_as: Option<crate::wire::rose::Established>,
+    rose_circuits_as: Option<crate::rose::wire::Established>,
     rose_clear: Option<v1::rose::Cleared>,
     rose_connects: Vec<v1::rose::ConnectRequest>,
     identity: Option<v1::Identity>,
@@ -73,7 +72,7 @@ struct Recorded {
     identity_refused: Option<&'static str>,
     serve_clients_refused: Option<v1::ErrorReason>,
     route_stat_refused_once: Option<v1::ErrorReason>,
-    netrom_circuits_as: Option<netrom::Established>,
+    netrom_circuits_as: Option<netrom::wire::Established>,
     netrom_connects: Vec<v1::netrom::ConnectRequest>,
     answers: Vec<v1::AnswerRequest>,
     rejects: Vec<v1::RejectRequest>,
@@ -86,7 +85,7 @@ struct Recorded {
     routes: Option<Routes>,
     neighbors: Option<Vec<NeighborStatus>>,
     switched: Vec<SwitchedCall>,
-    neighbor_links: Vec<ax25::NeighborLink>,
+    neighbor_links: Vec<ax25::wire::NeighborLink>,
     call: Option<CallStatus>,
     neighbors_added: Vec<v1::NeighborAddRequest>,
     neighbors_removed: Vec<v1::NeighborRemoveRequest>,
@@ -291,7 +290,7 @@ impl Carriage {
         }
     }
 
-    fn reset(&self, cause: crate::wire::rose::Cause) {
+    fn reset(&self, cause: crate::rose::wire::Cause) {
         if let Self::Rose(to) = self {
             let reset = v1::rose::Reset { cause: Some(cause.into()) };
             let _ = to.send(Ok(rose_event(v1::rose::attach_event::Event::Reset(reset))));
@@ -611,14 +610,14 @@ impl Recorded {
         let station = match &asked.protocol {
             Some(v1::bind_request::Protocol::Netrom(bind)) => {
                 let name =
-                    crate::wire::netrom::Name::try_from(bind.name.clone().unwrap_or_default())?;
-                let node = identity.netrom.map(crate::wire::netrom::Node::try_from).transpose()?;
+                    crate::netrom::wire::Name::try_from(bind.name.clone().unwrap_or_default())?;
+                let node = identity.netrom.map(crate::netrom::wire::Node::try_from).transpose()?;
                 node.map(|node| name.is_at(&node.all_addresses()))
             }
             Some(v1::bind_request::Protocol::Rose(bind)) => {
                 let name =
-                    crate::wire::rose::Name::try_from(bind.name.clone().unwrap_or_default())?;
-                let node = identity.rose.map(crate::wire::rose::Node::try_from).transpose()?;
+                    crate::rose::wire::Name::try_from(bind.name.clone().unwrap_or_default())?;
+                let node = identity.rose.map(crate::rose::wire::Node::try_from).transpose()?;
                 node.map(|node| node.is_at(name.address))
             }
             Some(v1::bind_request::Protocol::Ax25(_) | v1::bind_request::Protocol::Arngll(_))
@@ -754,7 +753,7 @@ impl Recorded {
     fn add_route(&mut self, asked: v1::RouteAddRequest) -> Result<v1::RouteAddReply, Status> {
         self.routes_added.push(asked.clone());
         let route = asked.rose.ok_or_else(|| Status::invalid_argument("rose"))?;
-        let route = crate::wire::rose::Route::try_from(route)
+        let route = crate::rose::wire::Route::try_from(route)
             .map_err(|_| Status::invalid_argument("rose"))?;
         let routes = self.routes.get_or_insert_default();
         if !routes.rose.iter().any(|listed| listed.same_as(&route)) {
@@ -826,7 +825,7 @@ impl Recorder {
         self.recorded().refused = stations;
     }
 
-    pub fn hears(&self, endpoint: usize, packet: ax25::Received) {
+    pub fn hears(&self, endpoint: usize, packet: ax25::wire::Received) {
         let event = v1::ax25::listen_event::Event::Received(packet.into());
         self.tells(endpoint, event);
     }
@@ -838,7 +837,7 @@ impl Recorder {
         }
     }
 
-    pub fn circuits_as(&self, established: Option<ax25::Established>) {
+    pub fn circuits_as(&self, established: Option<ax25::wire::Established>) {
         self.recorded().circuits_as = established;
     }
 
@@ -937,7 +936,7 @@ impl Recorder {
         self.recorded().lines.get(circuit).map(|line| line.clears.clone()).unwrap_or_default()
     }
 
-    pub fn rose_resets(&self, circuit: usize, cause: crate::wire::rose::Cause) {
+    pub fn rose_resets(&self, circuit: usize, cause: crate::rose::wire::Cause) {
         let recorded = self.recorded();
         if let Some(to_client) =
             recorded.lines.get(circuit).and_then(|line| line.to_client.as_ref())
@@ -946,7 +945,7 @@ impl Recorder {
         }
     }
 
-    pub fn rose_clears_with(&self, cleared: crate::wire::rose::Cleared) {
+    pub fn rose_clears_with(&self, cleared: crate::rose::wire::Cleared) {
         self.recorded().rose_clear = Some(cleared.into());
     }
 
@@ -1030,7 +1029,7 @@ impl Recorder {
         }
     }
 
-    pub fn ends(&self, circuit: usize, cause: crate::wire::calls::Cause<crate::wire::ax25::Ended>) {
+    pub fn ends(&self, circuit: usize, cause: crate::wire::calls::Cause<crate::ax25::wire::Ended>) {
         let mut recorded = self.recorded();
         if let Some(to_client) =
             recorded.lines.get_mut(circuit).and_then(|line| line.to_client.take())
@@ -1042,7 +1041,7 @@ impl Recorder {
     pub fn netrom_ends(
         &self,
         circuit: usize,
-        cause: crate::wire::calls::Cause<crate::wire::netrom::Ended>,
+        cause: crate::wire::calls::Cause<crate::netrom::wire::Ended>,
     ) {
         let mut recorded = self.recorded();
         if let Some(to_client) =
@@ -1055,7 +1054,7 @@ impl Recorder {
     pub fn rose_ends(
         &self,
         circuit: usize,
-        cause: crate::wire::calls::Cause<crate::wire::rose::Cleared>,
+        cause: crate::wire::calls::Cause<crate::rose::wire::Cleared>,
     ) {
         let mut recorded = self.recorded();
         if let Some(to_client) =
@@ -1065,7 +1064,7 @@ impl Recorder {
         }
     }
 
-    pub fn arngll_hears(&self, endpoint: usize, packet: crate::wire::arngll::Received) {
+    pub fn arngll_hears(&self, endpoint: usize, packet: crate::arngll::wire::Received) {
         let event = Some(v1::arngll::listen_event::Event::Received(packet.into()));
         let recorded = self.recorded();
         if let Some(feed) = recorded.arngll.get(endpoint) {
@@ -1104,7 +1103,7 @@ impl Recorder {
         self.recorded().switched = switched;
     }
 
-    pub fn neighbor_links_as(&self, links: Vec<ax25::NeighborLink>) {
+    pub fn neighbor_links_as(&self, links: Vec<ax25::wire::NeighborLink>) {
         self.recorded().neighbor_links = links;
     }
 
@@ -1124,7 +1123,7 @@ impl Recorder {
         self.recorded().routes_removed.clone()
     }
 
-    pub fn rose_circuits_as(&self, established: Option<crate::wire::rose::Established>) {
+    pub fn rose_circuits_as(&self, established: Option<crate::rose::wire::Established>) {
         self.recorded().rose_circuits_as = established;
     }
 
@@ -1132,7 +1131,7 @@ impl Recorder {
         self.recorded().rose_connects.clone()
     }
 
-    pub fn rose_rings(&self, endpoint: usize, caller: crate::wire::rose::Caller) {
+    pub fn rose_rings(&self, endpoint: usize, caller: crate::rose::wire::Caller) {
         let mut recorded = self.recorded();
         let ring = recorded.ring::<Rose>(caller);
         recorded.ringing.push(Rang { endpoint, call: HandedCall::Rose(ring.clone()) });
@@ -1148,7 +1147,7 @@ impl Recorder {
         }
     }
 
-    pub fn netrom_circuits_as(&self, established: Option<netrom::Established>) {
+    pub fn netrom_circuits_as(&self, established: Option<netrom::wire::Established>) {
         self.recorded().netrom_circuits_as = established;
     }
 
@@ -1156,7 +1155,7 @@ impl Recorder {
         self.recorded().netrom_connects.clone()
     }
 
-    pub fn netrom_rings(&self, endpoint: usize, caller: netrom::Caller) {
+    pub fn netrom_rings(&self, endpoint: usize, caller: netrom::wire::Caller) {
         let mut recorded = self.recorded();
         let ring = recorded.ring::<Netrom>(caller);
         recorded.ringing.push(Rang { endpoint, call: HandedCall::Netrom(ring.clone()) });
@@ -1166,7 +1165,7 @@ impl Recorder {
         }
     }
 
-    pub fn rings(&self, endpoint: usize, caller: ax25::Caller) {
+    pub fn rings(&self, endpoint: usize, caller: ax25::wire::Caller) {
         let ring = {
             let mut recorded = self.recorded();
             let ring = recorded.ring::<Ax25>(caller);
@@ -1233,7 +1232,7 @@ impl Recorder {
         self.recorded().line_at(descriptor).and_then(|line| line.stream.take())
     }
 
-    pub fn netrom_hears(&self, endpoint: usize, datagram: crate::wire::netrom::Received) {
+    pub fn netrom_hears(&self, endpoint: usize, datagram: crate::netrom::wire::Received) {
         let event = v1::netrom::listen_event::Event::Received(datagram.into());
         let recorded = self.recorded();
         if let Some(feed) = recorded.netrom.get(endpoint) {

@@ -3,7 +3,7 @@
 use std::num::NonZeroU32;
 
 use bytes::Bytes;
-use urf::codec::ax25::{Frame, Path, Unnumbered};
+use urf::ax25::codec::{Frame, Path, Unnumbered};
 use urf::station;
 use urf::station::testing::id;
 use urf_protocol::ax25::{Final, Modulus, Pid, Poll, Seq, SupervisoryKind};

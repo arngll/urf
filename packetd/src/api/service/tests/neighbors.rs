@@ -3,9 +3,9 @@
 use std::collections::BTreeSet;
 use std::time::Instant;
 
+use urf::netrom::wire::NeighborSettings;
 use urf::station::wire::{Conditions, Neighbor, NeighborOptions, NeighborRemove, NeighborStatus};
 use urf::wire::link::Reception;
-use urf::wire::netrom::NeighborSettings;
 
 use super::*;
 
@@ -47,7 +47,7 @@ impl Station {
 async fn a_call_to_a_neighbor_goes_by_its_port_and_path_and_in_the_next_hops_mode() {
     let station = station();
     let client = station.registered().await;
-    let dial = || ax25::Dial { port: None, ..to_w1aw() };
+    let dial = || ax25::wire::Dial { port: None, ..to_w1aw() };
     let nowhere = station.dial_ax25(&client, "KZ2X-7", dial()).await.unwrap();
     drop(nowhere);
     assert!(station.vhf.try_recv().is_err(), "there is no route to it");
@@ -59,7 +59,7 @@ async fn a_call_to_a_neighbor_goes_by_its_port_and_path_and_in_the_next_hops_mod
     station.adds_neighbor(&client, relay).await.unwrap();
     let _dialed = station.dial_ax25(&client, "KZ2X-7", dial()).await.unwrap();
     let sent = station.on_the_air().await;
-    let frame = urf::codec::ax25::Addressed::parse(&sent).unwrap();
+    let frame = urf::ax25::codec::Addressed::parse(&sent).unwrap();
     let hops: Vec<_> = frame.path().hops().collect();
     assert_eq!((*frame.dst_id(), hops), (id("W1AW"), vec![(id("K1ABC"), false)]));
     assert_eq!(sent.mode, Some(IL2P));
@@ -95,7 +95,7 @@ async fn a_neighbor_a_rose_route_names_is_not_removed() {
     let client = station.registered().await;
     station.adds_neighbor(&client, direct("W1AW")).await.unwrap();
     let route = crate::identity::RoseRoute {
-        prefix: urf::types::rose::Address::parse_str("3100000000").unwrap(),
+        prefix: urf::rose::Address::parse_str("3100000000").unwrap(),
         digits: urf::wire::Bounded::new(4).unwrap(),
         neighbor: id("W1AW"),
         port: VHF,
@@ -117,15 +117,15 @@ async fn a_neighbor_a_rose_route_names_is_listed_with_its_rose_state_and_another
         station.adds_neighbor(&client, direct(call)).await.unwrap();
     }
     let route = crate::identity::RoseRoute {
-        prefix: urf::types::rose::Address::parse_str("3100000000").unwrap(),
+        prefix: urf::rose::Address::parse_str("3100000000").unwrap(),
         digits: urf::wire::Bounded::new(4).unwrap(),
         neighbor: id("W1AW"),
         port: VHF,
     };
     station.stack.add_rose(route).unwrap();
-    let not_restarted = rose::NeighborState {
+    let not_restarted = rose::wire::NeighborState {
         restarted: false,
-        role: rose::Role::Dte,
+        role: rose::wire::Role::Dte,
         restart_again_in: None,
         out_of_order_for: None,
         calls: 0,
@@ -146,8 +146,8 @@ async fn a_neighbor_is_listed_with_its_options() {
     let station = station();
     let client = station.registered().await;
     let options = NeighborOptions {
-        link: BTreeSet::from([ax25::Workaround::LongInfoFields]),
-        call: BTreeSet::from([rose::Workaround::LongDataPackets]),
+        link: BTreeSet::from([ax25::wire::Workaround::LongInfoFields]),
+        call: BTreeSet::from([rose::wire::Workaround::LongDataPackets]),
     };
     let optioned = Neighbor { options, ..direct("W1AW") };
     station.adds_neighbor(&client, optioned.clone()).await.unwrap();
@@ -160,7 +160,7 @@ async fn a_neighbor_is_listed_with_its_options() {
 async fn a_neighbor_is_listed_with_its_channel_limit_and_its_port_has_it() {
     let station = station();
     let client = station.registered().await;
-    let limit = urf::types::rose::MaxCalls::try_from(254).ok();
+    let limit = urf::rose::MaxCalls::try_from(254).ok();
     let limited = Neighbor { max_calls: limit, ..direct("W1AW") };
     station.adds_neighbor(&client, limited.clone()).await.unwrap();
     assert_eq!(station.neighbors(&client).await, [unobserved(limited)]);

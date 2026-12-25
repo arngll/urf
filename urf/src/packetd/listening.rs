@@ -15,16 +15,18 @@ use super::descriptors::Descriptors;
 use super::{LONGEST_RETRY, NotConnected, circuit, retrying};
 use crate::config::Config;
 use crate::config::services::Ports;
+use crate::netrom::Alias;
+use crate::netrom::routing::Quality;
 use crate::packet::identity::Identity;
 use crate::packet::{Arrival, Error, Gone, Handle, Rung};
+use crate::rose::Address;
 use crate::session::{Destinations, Established, Info, Ringing, Router};
 use crate::station;
 use crate::transport::{self, CircuitId};
-use crate::types::netrom::{Alias, routing::Quality};
 use crate::types::port;
-use crate::types::rose::Address;
+use crate::wire::Settings;
 use crate::wire::calls::{Ax25, Bind, Netrom, Protocol, Rose};
-use crate::wire::{Settings, ax25, netrom, rose};
+use crate::{ax25, netrom, rose};
 
 type Offered = BTreeMap<port::Num, transport::Port>;
 
@@ -51,41 +53,43 @@ impl Listeners {
         Self { node, ax25, netrom, not_at: config.held().rose }
     }
 
-    pub(super) fn give_their_addresses_to(&self, node: &mut netrom::Node) {
+    pub(super) fn give_their_addresses_to(&self, node: &mut netrom::wire::Node) {
         let further = self.netrom.keys().filter(|&&address| address != node.id);
         node.addresses.extend(further);
     }
 
-    pub(super) fn ax25(&self, offered: &Offered) -> Vec<ax25::Name> {
+    pub(super) fn ax25(&self, offered: &Offered) -> Vec<ax25::wire::Name> {
         self.ax25
             .iter()
             .filter_map(|(id, ports)| {
                 let ports = answering_ports(id, ports, offered)?;
-                Some(ax25::Name::new((*id).into(), ports))
+                Some(ax25::wire::Name::new((*id).into(), ports))
             })
             .collect()
     }
 
-    pub(super) fn netrom(&self) -> Vec<netrom::Name> {
-        let advertisement = |&(alias, quality)| netrom::Advertisement { alias, quality };
+    pub(super) fn netrom(&self) -> Vec<netrom::wire::Name> {
+        let advertisement = |&(alias, quality)| netrom::wire::Advertisement { alias, quality };
         self.netrom
             .iter()
-            .map(|(id, aliases)| netrom::Name::Station {
+            .map(|(id, aliases)| netrom::wire::Name::Station {
                 id: *id,
                 advertise: aliases.iter().map(advertisement).collect(),
             })
             .collect()
     }
 
-    pub(super) fn rose(&self, node: &rose::Node) -> Vec<rose::Name> {
+    pub(super) fn rose(&self, node: &rose::wire::Node) -> Vec<rose::wire::Name> {
         let on_every_port =
             self.ax25.iter().filter(|(_, ports)| matches!(ports, Ports::Every)).map(|(id, _)| *id);
         let stations: BTreeSet<station::Id> = on_every_port.chain([self.node, node.ax25]).collect();
         std::iter::once(&node.address)
             .chain(&node.coverage)
             .filter(|address| !self.not_at.contains(address))
-            .flat_map(|&address| stations.iter().map(move |&ax25| rose::Station { address, ax25 }))
-            .map(rose::Name::new)
+            .flat_map(|&address| {
+                stations.iter().map(move |&ax25| rose::wire::Station { address, ax25 })
+            })
+            .map(rose::wire::Name::new)
             .collect()
     }
 }

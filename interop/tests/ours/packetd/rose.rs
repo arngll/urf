@@ -10,10 +10,10 @@
 use std::process::Command;
 use std::time::Duration;
 
+use urf::ax25;
 use urf::packet::Closed;
-use urf::wire::ax25;
+use urf::rose::wire::{Dial, Digipeaters, Name};
 use urf::wire::calls::{Bind, Cause, Rose};
-use urf::wire::rose::{Dial, Digipeaters, Name};
 use urf::wire::{Bounded, Settings};
 
 use interop::packetd as support;
@@ -810,7 +810,7 @@ fn a_call_for_a_user_at_a_switch_is_put_through_on_its_user_port() {
             .unwrap()
     });
     assert!(
-        matches!(hung_up, Closed::Ended(Cause::Protocol(ax25::Ended::Disconnected))),
+        matches!(hung_up, Closed::Ended(Cause::Protocol(ax25::wire::Ended::Disconnected))),
         "the caller's hang-up reached the user, not {hung_up}:\n{}",
         logs()
     );

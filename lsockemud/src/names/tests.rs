@@ -5,11 +5,11 @@ use packet_api::v1;
 use rax25_testkit::socket::PATIENCE;
 use rustix::io::Errno;
 use tokio::sync::watch;
+use urf::ax25;
 use urf::packet;
 use urf::packet::double::{Double, serve_at};
 use urf::station::testing::id;
 use urf::types::port;
-use urf::wire::ax25;
 use urf::wire::calls::Ax25;
 use urf::wire::link::{Link, Medium};
 use urf::wire::{Settings, Via};
@@ -38,8 +38,8 @@ fn digipeater_on_vhf(address: &str) -> Name {
     Name { role: Role::Digipeater, ..on_vhf(address) }
 }
 
-fn caller() -> ax25::Caller {
-    ax25::Caller {
+fn caller() -> ax25::wire::Caller {
+    ax25::wire::Caller {
         remote: id("N0CALL"),
         local: id("KZ2X-7"),
         via: Via::DIRECT,
@@ -49,9 +49,9 @@ fn caller() -> ax25::Caller {
             bit_rate: 1200,
             largest_frame: 330,
         },
-        version: Some(ax25::Version::V2_0),
+        version: Some(ax25::wire::Version::V2_0),
         rides_link: true,
-        pid: ax25::ClientPid::TEXT,
+        pid: ax25::wire::ClientPid::TEXT,
         behind: Via::DIRECT,
     }
 }
@@ -63,14 +63,15 @@ fn rejected(ringing: u64) -> v1::RejectRequest {
     v1::RejectRequest { protocol: Some(v1::reject_request::Protocol::Ax25(reject)) }
 }
 
-fn dial() -> ax25::Dial {
-    ax25::Dial {
+fn dial() -> ax25::wire::Dial {
+    ax25::wire::Dial {
         destination: id("N0CALL"),
         ssid: None,
         via: Via::DIRECT,
         port: Some(port::Name::parse("vhf").unwrap()),
         mode: None,
-        options: Settings::new(vec![ax25::Setting::Pid(ax25::ClientPid::TEXT)]).unwrap(),
+        options: Settings::new(vec![ax25::wire::Setting::Pid(ax25::wire::ClientPid::TEXT)])
+            .unwrap(),
         behalf: None,
     }
 }

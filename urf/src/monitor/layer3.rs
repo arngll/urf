@@ -5,12 +5,12 @@ use std::fmt::Write;
 use urf_protocol::netrom::Opcode;
 
 use crate::codec::layer3::Layer3;
-use crate::codec::netrom::frame::Frame;
-use crate::codec::netrom::header::{ConnectAckInfo, ConnectRequestInfo, TransportHeader};
-use crate::codec::netrom::nodes::Nodes;
-use crate::codec::rose::facility::{Facilities, Party};
-use crate::codec::rose::packet::{Packet, PacketBody};
-use crate::types::rose::Address;
+use crate::netrom::codec::frame::Frame;
+use crate::netrom::codec::header::{ConnectAckInfo, ConnectRequestInfo, TransportHeader};
+use crate::netrom::codec::nodes::Nodes;
+use crate::rose::Address;
+use crate::rose::codec::facility::{Facilities, Party};
+use crate::rose::codec::packet::{Packet, PacketBody};
 use crate::types::{arp, ip};
 
 pub(super) fn lines(layer3: &Layer3) -> Vec<String> {

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: ISC
 
 use bytes::Bytes;
-use urf::codec::ax25::{Body, Frame};
+use urf::ax25::codec::{Body, Frame};
 use urf_protocol::ax25::{Modulus, Seq, SupervisoryKind};
 
 #[derive(Debug, Clone, PartialEq, Eq)]

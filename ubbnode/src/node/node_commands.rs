@@ -48,7 +48,7 @@ pub(crate) struct NodeHandles {
     pub clock: urf::types::time::Clock,
     pub packet: std::sync::Arc<urf::packetd::Protocol>,
     pub my_id: station::Id,
-    pub my_alias: Option<urf::types::netrom::Alias>,
+    pub my_alias: Option<urf::netrom::Alias>,
     pub config: std::sync::Arc<urf::config::Config>,
     pub monitor_log: urf::monitor::MonitorLog,
     pub started_at: Timestamp,
@@ -629,7 +629,7 @@ mod tests {
             vec![
                 Response::Output("Connecting to N0CALL at 2043651001...\n".into()),
                 Response::Transition(Next::Call(Called::Rose {
-                    dst: urf::types::rose::Address::parse("2043651001").unwrap(),
+                    dst: urf::rose::Address::parse("2043651001").unwrap(),
                     called: Some(station::Id::parse("N0CALL").unwrap()),
                 }))
             ]

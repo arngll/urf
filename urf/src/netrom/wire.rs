@@ -6,17 +6,17 @@ use std::time::Duration;
 use bytes::Bytes;
 use packet_api::v1;
 
-use super::ax25::{NeighborLinked, off_when_zero};
-use super::link::Attempt;
-use super::{
+use crate::ax25::wire::{NeighborLinked, off_when_zero};
+use crate::netrom::codec::header::Family;
+use crate::netrom::routing::{self, Obsolescence, Quality, Word};
+use crate::netrom::{Addresses, Alias};
+use crate::station;
+use crate::types::{port, time};
+use crate::wire::link::Attempt;
+use crate::wire::{
     Bounded, Malformed, Settings, duration, each, length, moment, octet, optional, port_name,
     reasons, required, span, wires,
 };
-use crate::codec::netrom::header::Family;
-use crate::station;
-use crate::types::netrom::routing::{self, Obsolescence, Quality, Word};
-use crate::types::netrom::{Addresses, Alias};
-use crate::types::{port, time};
 
 const TIMER_LEAST: Duration = Duration::from_secs(1);
 pub const TIMER_MOST: Duration = Duration::from_secs(3600);
@@ -135,7 +135,7 @@ pub enum Setting {
     Paclen(Bounded<1, 65_535>),
 }
 
-impl super::Setting for Setting {
+impl crate::wire::Setting for Setting {
     type Name = OptionName;
 
     fn name(&self) -> Self::Name {

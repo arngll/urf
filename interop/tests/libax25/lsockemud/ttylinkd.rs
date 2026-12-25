@@ -3,9 +3,9 @@
 use std::time::Duration;
 
 use testkit::write_file;
+use urf::netrom::wire::Called;
 use urf::packet::Calls;
 use urf::station;
-use urf::wire::netrom::Called;
 
 use interop::lsockemud as support;
 use support::{Ax25d, Caller, Listener, Lsockemud, NEAR_X121};

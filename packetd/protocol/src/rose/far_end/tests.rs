@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: ISC
 
 use proptest::prelude::*;
-use urf::types::rose::testing::rose_address;
+use urf::rose::testing::rose_address;
 
 use super::*;
 use crate::tests::strategy;

@@ -8,10 +8,11 @@ use interop::stationd as support;
 use testkit::axinetd::Axinetd;
 use testkit::packetd::{Address, Bins, Ether, Inp3, Netrom, Packetd, Station};
 use testkit::{ChildGuard, Telnet, free_ports, socket_at, write_file};
+use urf::ax25;
 use urf::packet::{Circuit, Handle, Received};
 use urf::station;
+use urf::wire::Settings;
 use urf::wire::calls::Ax25;
-use urf::wire::{Settings, ax25};
 
 fn rose_node(
     address: &'static str,
@@ -273,16 +274,16 @@ async fn hears_until(circuit: &mut Circuit<Ax25>, end: &str) -> Result<String, S
 
 async fn greeted(client: &Handle, called: &str, greeting: &str) -> Result<Circuit<Ax25>, String> {
     let id = |call| station::Id::parse(call).unwrap();
-    let dial = ax25::Dial {
+    let dial = ax25::wire::Dial {
         destination: id(called),
         ssid: None,
-        via: ax25::Path::DIRECT,
+        via: ax25::wire::Path::DIRECT,
         port: None,
         mode: None,
         options: Settings::default(),
         behalf: None,
     };
-    let from = ax25::Name::new(id("VK2DOT").into(), vec![]);
+    let from = ax25::wire::Name::new(id("VK2DOT").into(), vec![]);
     let placed = tokio::time::timeout(Duration::from_secs(10), client.call::<Ax25>(from, dial));
     let mut circuit = placed
         .await

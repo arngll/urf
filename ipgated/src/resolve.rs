@@ -5,7 +5,7 @@ use std::net::{Ipv4Addr, Ipv6Addr};
 use std::time::{Duration, Instant};
 
 use bytes::Bytes;
-use urf::types::arngll;
+use urf::arngll;
 use urf::types::arp::{Operation, Packet};
 
 const ASK_EVERY: Duration = Duration::from_secs(5);

@@ -3,11 +3,11 @@
 use bytes::Bytes;
 use tokio::sync::watch;
 use urf::packet::{Arrival, Endpoint, Handle, Rung};
+use urf::rose::wire::{Digipeaters, Identifiers, UserData};
+use urf::rose::{self, Address};
 use urf::station;
-use urf::types::rose::Address;
 use urf::wire::Settings;
 use urf::wire::calls::{Bind, Rose};
-use urf::wire::rose::{self, Digipeaters, Identifiers, UserData};
 
 use crate::lines::{Event, Line, Lines, Told, Unwritten};
 
@@ -54,14 +54,14 @@ fn ipv4(packet: &[u8]) -> bool {
 impl Side {
     pub(crate) async fn bind(handle: Handle, address: Address) -> Result<Self, urf::packet::Error> {
         let identifiers = Identifiers::new([IP]);
-        let name = rose::Name { address, ax25: Some(callsign()), identifiers };
+        let name = rose::wire::Name { address, ax25: Some(callsign()), identifiers };
         let endpoint = handle.bind::<Rose>(Bind { name, backlog: None, answer_time: None }).await?;
         let bound = endpoint.bound();
         Ok(Self { endpoint, bound, lines: Lines::new() })
     }
 
     pub(crate) fn connect(&self, to: Address) {
-        let dial = rose::Dial {
+        let dial = rose::wire::Dial {
             destination: to,
             called: Some(callsign()),
             via: Digipeaters::DIRECT,

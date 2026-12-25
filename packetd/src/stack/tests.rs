@@ -4,15 +4,15 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use strum::IntoEnumIterator;
-use urf::codec::ax25::{Frame, Unnumbered};
-use urf::codec::rose::facility::{Facilities, Party};
-use urf::codec::rose::packet::{Packet, PacketBody};
-use urf::types::netrom::Alias;
-use urf::types::netrom::routing::Quality;
+use urf::ax25::codec::{Frame, Unnumbered};
+use urf::netrom::Alias;
+use urf::netrom::routing::Quality;
+use urf::rose::codec::facility::{Facilities, Party};
+use urf::rose::codec::packet::{Packet, PacketBody};
+use urf::{ax25, rose};
 
 use urf::station::testing::id;
 use urf::station::wire::{NeighborOptions, Step};
-use urf::wire::{ax25, rose};
 use urf_protocol::ax25::{ControlField, Final, Modulus, Pid, Poll, Seq, SupervisoryKind};
 
 use super::*;
@@ -92,15 +92,15 @@ fn vk2aaa() -> Via<port::Num> {
 }
 
 fn netrom_to_vk2aaa() -> Neighbor {
-    let netrom = Some(urf::wire::netrom::NeighborSettings::default());
+    let netrom = Some(urf::netrom::wire::NeighborSettings::default());
     Neighbor { netrom, ..Neighbor::direct(vk2aaa()) }
 }
 
 fn sabm_from_vk2aaa(station: &Station) {
-    let sabm = urf::codec::ax25::Frame::command_u(
+    let sabm = urf::ax25::codec::Frame::command_u(
         id("NJ7P-1"),
         id("VK2AAA"),
-        urf::codec::ax25::Unnumbered::Sabm,
+        urf::ax25::codec::Unnumbered::Sabm,
         urf_protocol::ax25::Poll::Poll,
     );
     station.switch.route_frame(VHF, &sabm.encode());
@@ -117,7 +117,7 @@ fn new_links(station: &Station) -> Vec<switch::LinkKey> {
 
 fn answered_dm(station: &Station) -> bool {
     std::iter::from_fn(|| station.wire.recv_timeout(Duration::from_secs(1)).ok()).any(|raw| {
-        urf::codec::ax25::Frame::parse(&raw).is_ok_and(|frame| {
+        urf::ax25::codec::Frame::parse(&raw).is_ok_and(|frame| {
             matches!(
                 frame.control(),
                 urf_protocol::ax25::ControlField::U {
@@ -187,7 +187,7 @@ fn a_neighbor_added_to_a_running_router_is_taken_for_netrom_at_once() {
 
 fn call_to_vk2aaa() -> router::Call {
     router::Call {
-        called: urf::wire::netrom::Called::Node(id("VK2AAA")),
+        called: urf::netrom::wire::Called::Node(id("VK2AAA")),
         from: None,
         user: id("N7LEM"),
         through: None,
@@ -262,7 +262,7 @@ fn a_neighbor_whose_netrom_settings_are_taken_away_is_no_static_route() {
     let station = station();
     station.stack.configure(None, answering_on_vhf(Some(node()))).expect("configured");
     let quality = Quality::new(90);
-    let netrom = Some(urf::wire::netrom::NeighborSettings { quality, inp3: false });
+    let netrom = Some(urf::netrom::wire::NeighborSettings { quality, inp3: false });
     station.stack.add_neighbor(netrom_to_vk2aaa()).expect("the node does NET/ROM");
     let worth = || {
         let router = station.stack.router().expect("running");
@@ -287,7 +287,7 @@ fn a_port_knows_the_path_and_mode_of_the_neighbors_configured_on_it() {
     use urf::wire::link::{Framing, Mode, Modulation};
     let station = station();
     let il2p = Mode { modulation: Modulation::Afsk1200, framing: Framing::Il2p };
-    let path = urf::wire::ax25::Path::new(vec![id("K1ABC")]).unwrap();
+    let path = urf::ax25::wire::Path::new(vec![id("K1ABC")]).unwrap();
     let through = Neighbor { via: path.clone(), mode: Some(il2p), ..Neighbor::direct(vk2aaa()) };
     station.stack.add_neighbor(through).unwrap();
     let mac = station.switch.mac(VHF).unwrap();
@@ -295,7 +295,7 @@ fn a_port_knows_the_path_and_mode_of_the_neighbors_configured_on_it() {
     let default = mac.mode_to(None, None);
     assert_eq!(known(), (path, Some(il2p)));
     station.stack.remove_neighbor(vk2aaa()).unwrap();
-    assert_eq!(known(), (urf::wire::ax25::Path::DIRECT, default));
+    assert_eq!(known(), (urf::ax25::wire::Path::DIRECT, default));
 }
 
 fn rose_station() -> Station {
@@ -322,11 +322,11 @@ fn rose_station_speaking(
 }
 
 fn rose_node() -> Identity {
-    rose_node_with(rose::FarEnds::new())
+    rose_node_with(rose::wire::FarEnds::new())
 }
 
-fn rose_node_with(far_ends: rose::FarEnds) -> Identity {
-    let address = urf::types::rose::Address::parse_str("3100123456").expect("an address");
+fn rose_node_with(far_ends: rose::wire::FarEnds) -> Identity {
+    let address = urf::rose::Address::parse_str("3100123456").expect("an address");
     let node =
         crate::identity::RoseNode { ax25: id("NJ7P-1"), address, coverage: vec![], far_ends };
     Identity { rose: Some(node), ..answering_on_vhf(None) }
@@ -338,7 +338,7 @@ fn vk2aaa_with(options: NeighborOptions) -> Neighbor {
 
 fn long_info_fields() -> NeighborOptions {
     NeighborOptions {
-        link: BTreeSet::from([ax25::Workaround::LongInfoFields]),
+        link: BTreeSet::from([ax25::wire::Workaround::LongInfoFields]),
         ..NeighborOptions::default()
     }
 }
@@ -360,7 +360,7 @@ fn rose_has_taken_every_command(station: &Station) {
 
 fn route_through(neighbor: &str) -> RoseRoute {
     RoseRoute {
-        prefix: urf::types::rose::Address::parse_str("5050000000").expect("an address"),
+        prefix: urf::rose::Address::parse_str("5050000000").expect("an address"),
         digits: urf::wire::Bounded::new(4).expect("a mask"),
         neighbor: id(neighbor),
         port: VHF,
@@ -411,8 +411,8 @@ fn a_port_takes_260_octets_only_on_a_link_to_a_neighbor_with_long_info_fields() 
     assert_eq!(mac.least_receive_limit(id("VK2AAA")), 260);
     assert_eq!(mac.least_receive_limit(id("VK2BBB")), 256);
     let others = NeighborOptions {
-        link: BTreeSet::from([ax25::Workaround::SegmentUnnegotiated]),
-        call: rose::Workaround::iter().collect(),
+        link: BTreeSet::from([ax25::wire::Workaround::SegmentUnnegotiated]),
+        call: rose::wire::Workaround::iter().collect(),
     };
     station.stack.add_neighbor(vk2aaa_with(others)).unwrap();
     assert_eq!(mac.least_receive_limit(id("VK2AAA")), 256);
@@ -461,12 +461,12 @@ impl RoseNeighbor {
 }
 
 fn dial_5050(station: &Station) -> session::Session {
-    let address = |digits| urf::types::rose::Address::parse_str(digits).expect("an address");
-    let from = rose::Station { address: address("3100123456"), ax25: id("NJ7P-1") };
-    let dial = rose::Dial {
+    let address = |digits| urf::rose::Address::parse_str(digits).expect("an address");
+    let from = rose::wire::Station { address: address("3100123456"), ax25: id("NJ7P-1") };
+    let dial = rose::wire::Dial {
         destination: address("5050123456"),
         called: Some(id("VK2DOT")),
-        via: rose::Digipeaters::DIRECT,
+        via: rose::wire::Digipeaters::DIRECT,
         options: urf::wire::Settings::default(),
         user_data: Default::default(),
     };
@@ -485,7 +485,7 @@ fn routed_to_vk2aaa(identity: Identity) -> (Station, RoseNeighbor) {
 }
 
 struct Up {
-    lci: urf::codec::rose::packet::Lci,
+    lci: urf::rose::codec::packet::Lci,
     reader: session::Reader,
     writer: session::Writer,
 }
@@ -515,10 +515,10 @@ fn lengths_of_600_octets_sent(call: &Up, vk2aaa: &RoseNeighbor) -> Vec<usize> {
     }
 }
 
-fn message_per_packet_at_5050() -> rose::FarEnds {
-    let address = urf::types::rose::Address::parse_str("5050000000").expect("an address");
-    let options = BTreeSet::from([rose::Workaround::MessagePerPacket]);
-    rose::FarEnds::from([(address.prefix(4), options)])
+fn message_per_packet_at_5050() -> rose::wire::FarEnds {
+    let address = urf::rose::Address::parse_str("5050000000").expect("an address");
+    let options = BTreeSet::from([rose::wire::Workaround::MessagePerPacket]);
+    rose::wire::FarEnds::from([(address.prefix(4), options)])
 }
 
 #[test]
@@ -562,7 +562,7 @@ fn a_configure_that_changes_more_of_the_rose_node_than_its_far_ends_ends_its_cal
     let (station, vk2aaa) = routed_to_vk2aaa(rose_node());
     let mut call = call_up(&station, &vk2aaa);
     let mut identity = rose_node_with(message_per_packet_at_5050());
-    let covered = urf::types::rose::Address::parse_str("3100123457").expect("an address");
+    let covered = urf::rose::Address::parse_str("3100123457").expect("an address");
     identity.rose.as_mut().expect("a ROSE node").coverage.push(covered);
     station.stack.configure(None, identity).unwrap();
     let told = std::iter::from_fn(|| call.reader.try_recv().ok().flatten());
@@ -667,16 +667,16 @@ fn a_call_on_a_link_the_neighbor_placed_to_the_rose_nodes_address_is_taken() {
         Frame::response_u(id("VK2AAA"), id("NJ7P-9"), Unnumbered::Ua, Final::Final)
     );
     let restart = PacketBody::RestartRequest {
-        cause: urf::codec::rose::packet::RestartCause::DteOriginated,
+        cause: urf::rose::codec::packet::RestartCause::DteOriginated,
         diagnostic: 0,
     };
-    let zero = urf::codec::rose::packet::Lci::ZERO;
+    let zero = urf::rose::codec::packet::Lci::ZERO;
     on_the_air.vk2aaa_sends_rose(0, 0, &Packet { lci: zero, body: restart });
     let confirmation = Packet { lci: zero, body: PacketBody::RestartConfirmation };
     let from_us = |packet| (id("NJ7P-9"), id("VK2AAA"), packet);
     assert_eq!(on_the_air.next_rose_sent(), from_us(confirmation));
 
-    let address = |digits| urf::types::rose::Address::parse_str(digits).expect("an address");
+    let address = |digits| urf::rose::Address::parse_str(digits).expect("an address");
     let (_listener, calls) = switch.listeners().open(
         crate::listener::Kind::Rose,
         crate::listener::Address::Rose { address: address("3100123456"), ax25: None },
@@ -694,7 +694,7 @@ fn a_call_on_a_link_the_neighbor_placed_to_the_rose_nodes_address_is_taken() {
         src: address("5050123456"),
         facilities: facilities.encode().into(),
     };
-    let lci = urf::codec::rose::packet::Lci::try_from(1).expect("a channel");
+    let lci = urf::rose::codec::packet::Lci::try_from(1).expect("a channel");
     on_the_air.vk2aaa_sends_rose(1, 1, &Packet { lci, body: request });
     let call = testkit::polled(Duration::from_secs(5), || calls.try_take()).expect("a call");
     let crate::listener::Incoming::Rose { held, .. } = call else { panic!("a ROSE call") };
@@ -746,10 +746,10 @@ fn a_rose_frame_on_a_link_left_at_the_nodes_old_address_ends_that_link() {
     on_the_air.station.stack.configure(None, rose_node_at("NJ7P-8")).expect("configured");
     assert_eq!(on_the_air.next_sent(), sent_to_vk2aaa("NJ7P-8", Unnumbered::Sabm));
     let restart = PacketBody::RestartRequest {
-        cause: urf::codec::rose::packet::RestartCause::DteOriginated,
+        cause: urf::rose::codec::packet::RestartCause::DteOriginated,
         diagnostic: 0,
     };
-    let zero = urf::codec::rose::packet::Lci::ZERO;
+    let zero = urf::rose::codec::packet::Lci::ZERO;
     on_the_air.vk2aaa_sends_rose(0, 0, &Packet { lci: zero, body: restart });
     let answered = testkit::polled(Duration::from_secs(5), || {
         let sent = on_the_air.next_sent();

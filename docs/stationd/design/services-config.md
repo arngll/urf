@@ -252,7 +252,7 @@ it.
 
 In LinBPQ, an `APPLQUAL` of zero means "do not advertise".  Here, a
 service that should not be advertised has no `netrom` address, because
-quality is a `urf::types::netrom::routing::Quality`, which cannot be
+quality is a `urf::netrom::routing::Quality`, which cannot be
 zero.
 
 A `gateway "NAME" { call …; address … }` service answers at its

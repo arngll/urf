@@ -58,8 +58,8 @@ use urf::codec::wire::{self, Input};
 use urf::station;
 use urf::station::codec::DecodeError;
 
-use urf::codec::netrom::header::NodeAddress;
-use urf::types::netrom::Alias;
+use urf::netrom::Alias;
+use urf::netrom::codec::header::NodeAddress;
 
 // ---------------------------------------------------------------------------
 // Target time

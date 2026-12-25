@@ -18,7 +18,7 @@
 use bytes::Bytes;
 use protocol::rose::qualified::{Carried, Qualified};
 use tracing::debug;
-use urf::codec::rose::packet::Cause;
+use urf::rose::codec::packet::Cause;
 use urf::station;
 use urf_protocol::ax25::Pid;
 

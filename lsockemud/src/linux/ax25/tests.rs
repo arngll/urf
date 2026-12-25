@@ -7,11 +7,11 @@ use proptest::collection::vec;
 use proptest::prelude::*;
 use rustix::io::Errno;
 use rustix::process::Uid;
+use urf::ax25::wire::{Ended, NotConnected, Path, Setting, Version};
 use urf::packet::{self, Gone};
 use urf::station;
 use urf::station::testing::id;
 use urf::types::ax25::Hop;
-use urf::wire::ax25::{Ended, NotConnected, Path, Setting, Version};
 use urf::wire::calls::Cause;
 use urf::wire::{Bounded, Local};
 

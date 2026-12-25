@@ -8,7 +8,7 @@ use protocol::arngll::security::Key;
 use protocol::arngll::{FrameType, KeyId, MicLen};
 
 use super::*;
-use urf::types::arngll::testing::ham;
+use urf::arngll::testing::ham;
 
 impl Port {
     /// How many asks stand.

@@ -11,11 +11,12 @@ use packet_api::v1::ErrorReason;
 use tokio::sync::{mpsc, oneshot};
 use tokio_stream::{Stream, StreamExt};
 use tonic::Status;
-use urf::codec::rose::packet::InterruptData;
+use urf::rose;
+use urf::rose::codec::packet::InterruptData;
 use urf::wire::calls::{
     Attach, AttachEvent, AttachRequest, Cause, CircuitStatus, Control, Figures, Response, Unfit,
 };
-use urf::wire::{Found, Local, Malformed, OptionRefused, Setting, State, rose, status};
+use urf::wire::{Found, Local, Malformed, OptionRefused, Setting, State, status};
 
 use super::calls::Table;
 use super::outbox::WAITING;
@@ -124,7 +125,7 @@ type Answer<P> = oneshot::Receiver<Option<<P as urf::wire::calls::Protocol>::Set
 
 enum Asked<P: Rings> {
     Option(Answer<P>),
-    Interrupt(oneshot::Receiver<Result<(), rose::InterruptRefused>>),
+    Interrupt(oneshot::Receiver<Result<(), rose::wire::InterruptRefused>>),
 }
 
 impl<P: Rings> Asked<P> {
@@ -140,9 +141,8 @@ impl<P: Rings> Asked<P> {
     fn given_up(&self) -> Option<Response<P>> {
         match self {
             Self::Option(_) => Some(answered(None)),
-            Self::Interrupt(_) => {
-                P::interrupted(Err(rose::InterruptRefused::NotReady)).map(Response::Interrupted)
-            }
+            Self::Interrupt(_) => P::interrupted(Err(rose::wire::InterruptRefused::NotReady))
+                .map(Response::Interrupted),
         }
     }
 }

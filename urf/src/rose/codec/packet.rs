@@ -12,7 +12,7 @@ use bitfield_struct::bitfield;
 use bytes::Bytes;
 use std::fmt;
 
-use crate::types::rose::Address;
+use crate::rose::Address;
 use winnow::combinator::preceded;
 use winnow::error::ParserError;
 use winnow::prelude::*;

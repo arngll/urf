@@ -20,14 +20,16 @@ use std::io::Write;
 
 use bytes::Bytes;
 use clap::Parser;
+use urf::ax25::wire::{ClientPid, Path};
 use urf::dial;
 use urf::packet;
+use urf::rose::wire as x25;
 use urf::station;
-use urf::types::{arngll as ham, port, rose};
-use urf::wire::ax25::{ClientPid, Path};
+use urf::types::port;
 use urf::wire::calls::{Ax25, Bind, Netrom, Rose};
 use urf::wire::link::Link;
-use urf::wire::{Malformed, Settings, arngll, ax25, netrom, rose as x25};
+use urf::wire::{Malformed, Settings};
+use urf::{arngll, ax25, netrom, rose};
 
 /// What the call is placed over, or the datagram sent by.
 #[derive(Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
@@ -123,8 +125,8 @@ fn path(hops: &[String]) -> Result<Path, Refused> {
     Path::new(hops).map_err(|hops| Refused::TooManyDigipeaters(hops.len()))
 }
 
-fn ham(text: &str) -> Result<ham::Address, ham::Error> {
-    ham::Address::parse(text)
+fn ham(text: &str) -> Result<arngll::Address, arngll::Error> {
+    arngll::Address::parse(text)
 }
 
 /// What the operator asked for, read from the arguments together.
@@ -137,21 +139,21 @@ enum Command {
 
 #[derive(Debug, PartialEq)]
 enum Dial {
-    Ax25 { from: ax25::Name, dial: ax25::Dial },
+    Ax25 { from: ax25::wire::Name, dial: ax25::wire::Dial },
     Netrom { name: station::Id, user: station::Id },
     Rose { user: station::Id, dial: x25::Dial },
 }
 
 #[derive(Debug, PartialEq)]
 enum Outgoing {
-    Ui(ax25::Send),
-    Arngll(arngll::Send),
+    Ui(ax25::wire::Send),
+    Arngll(arngll::wire::Send),
 }
 
 #[derive(Debug, PartialEq)]
 enum Bound {
-    Ax25(ax25::Name),
-    Arngll(arngll::Name),
+    Ax25(ax25::wire::Name),
+    Arngll(arngll::wire::Name),
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -173,7 +175,7 @@ enum Refused {
     #[error("{0}")]
     X121(#[from] rose::Error),
     #[error("{0}")]
-    Ham(#[from] ham::Error),
+    Ham(#[from] arngll::Error),
     #[error("{0}")]
     Port(#[from] port::NameError),
     #[error("{0}")]
@@ -193,13 +195,13 @@ impl Args {
             };
             let port = port::Name::parse(port)?;
             let bound = match self.protocol {
-                Protocol::Arngll => Bound::Arngll(arngll::Name {
+                Protocol::Arngll => Bound::Arngll(arngll::wire::Name {
                     address: ham(from)?,
                     port,
                     groups: Vec::new(),
                     protocols: None,
                 }),
-                Protocol::Ax25 => Bound::Ax25(ax25::Name::new(id(from)?.into(), vec![port])),
+                Protocol::Ax25 => Bound::Ax25(ax25::wire::Name::new(id(from)?.into(), vec![port])),
                 Protocol::Netrom | Protocol::Rose => return Err(Refused::DatagramByCircuit),
             };
             return Ok(Command::Recv { bound, seconds: self.seconds });
@@ -213,17 +215,17 @@ impl Args {
         };
         let port = port::Name::parse(&self.port.ok_or(Refused::MsgNeedsPort)?)?;
         let send = match self.protocol {
-            Protocol::Arngll => Outgoing::Arngll(arngll::Send {
+            Protocol::Arngll => Outgoing::Arngll(arngll::wire::Send {
                 port,
                 source: ham(&from)?,
-                destination: arngll::Destination::Station(ham(&station)?),
+                destination: arngll::wire::Destination::Station(ham(&station)?),
                 relay: self.relay.as_deref().map(ham).transpose()?,
                 acknowledge: Some(!self.no_ack),
                 payload: Bytes::from(text),
                 mode: None,
                 protocol: None,
             }),
-            Protocol::Ax25 => Outgoing::Ui(ax25::Send {
+            Protocol::Ax25 => Outgoing::Ui(ax25::wire::Send {
                 port,
                 source: id(&from)?,
                 destination: id(&station)?,
@@ -245,8 +247,8 @@ impl Args {
             Protocol::Ax25 => {
                 let port = self.port.as_deref().map(port::Name::parse).transpose()?;
                 Dial::Ax25 {
-                    from: ax25::Name::new(id(&from)?.into(), port.iter().cloned().collect()),
-                    dial: ax25::Dial {
+                    from: ax25::wire::Name::new(id(&from)?.into(), port.iter().cloned().collect()),
+                    dial: ax25::wire::Dial {
                         destination: id(&station)?,
                         ssid: None,
                         via: path(&self.digipeaters)?,
@@ -274,7 +276,7 @@ impl Args {
     }
 }
 
-fn ax25_shown(ui: &ax25::Received) -> String {
+fn ax25_shown(ui: &ax25::wire::Received) -> String {
     let pid = format!(" pid {:#04x}", ui.pid);
     let (src, dst) = (ui.source, ui.destination);
     if ui.via.is_empty() {
@@ -284,11 +286,11 @@ fn ax25_shown(ui: &ax25::Received) -> String {
     format!("AX.25 {src} > {dst} via {}{pid}", via.join(","))
 }
 
-fn arngll_shown(packet: &arngll::Received) -> String {
+fn arngll_shown(packet: &arngll::wire::Received) -> String {
     let destination = match &packet.destination {
-        arngll::Destination::Station(station) => station.to_string(),
-        arngll::Destination::AllStations => "all stations".into(),
-        arngll::Destination::Group(group) => format!("group {group}"),
+        arngll::wire::Destination::Station(station) => station.to_string(),
+        arngll::wire::Destination::AllStations => "all stations".into(),
+        arngll::wire::Destination::Group(group) => format!("group {group}"),
     };
     let relayed = packet.relayed.as_ref().map(|relayed| {
         let way = relayed.direction.map(|way| format!(", {way}")).unwrap_or_default();
@@ -297,15 +299,15 @@ fn arngll_shown(packet: &arngll::Received) -> String {
     format!("ARNGLL {} > {destination}{}", packet.source, relayed.unwrap_or_default())
 }
 
-fn arngll_sent(station: &str, port: &port::Name, sent: arngll::Sent) -> String {
+fn arngll_sent(station: &str, port: &port::Name, sent: arngll::wire::Sent) -> String {
     match sent {
-        arngll::Sent { acknowledged: true, tries } => {
+        arngll::wire::Sent { acknowledged: true, tries } => {
             format!("acknowledged by {station} on port {port}, try {tries}")
         }
-        arngll::Sent { tries, .. } if tries > 1 => {
+        arngll::wire::Sent { tries, .. } if tries > 1 => {
             format!("no acknowledgment from {station} after {tries} tries")
         }
-        arngll::Sent { .. } => format!("sent to {station} on port {port}, unacknowledged"),
+        arngll::wire::Sent { .. } => format!("sent to {station} on port {port}, unacknowledged"),
     }
 }
 
@@ -334,7 +336,7 @@ async fn send_msg(handle: &packet::Handle, station: &str, send: Outgoing) -> i32
 
 enum Listening {
     Ax25(packet::Endpoint<Ax25>),
-    Arngll(packet::Endpoint<arngll::Arngll>),
+    Arngll(packet::Endpoint<arngll::wire::Arngll>),
 }
 
 impl Listening {
@@ -344,7 +346,7 @@ impl Listening {
                 let bind = Bind { name, backlog: None, answer_time: None };
                 Self::Ax25(handle.bind(bind).await?)
             }
-            Bound::Arngll(name) => Self::Arngll(handle.bind(arngll::Bind { name }).await?),
+            Bound::Arngll(name) => Self::Arngll(handle.bind(arngll::wire::Bind { name }).await?),
         })
     }
 
@@ -357,7 +359,7 @@ impl Listening {
                     }
                 }
                 Self::Arngll(endpoint) => {
-                    if let arngll::ListenEvent::Received(packet) = endpoint.next().await? {
+                    if let arngll::wire::ListenEvent::Received(packet) = endpoint.next().await? {
                         return Some((arngll_shown(&packet), packet.port, packet.payload));
                     }
                 }
@@ -429,14 +431,14 @@ trait Called: packet::Calls<NotConnected: Display, Ended: Display> {
 
 impl Called for Ax25 {
     const PROTOCOL: &str = "ax25";
-    fn link(established: &ax25::Established) -> &Link {
+    fn link(established: &ax25::wire::Established) -> &Link {
         &established.link
     }
 }
 
 impl Called for Netrom {
     const PROTOCOL: &str = "netrom";
-    fn link(established: &netrom::Established) -> &Link {
+    fn link(established: &netrom::wire::Established) -> &Link {
         &established.through.link
     }
 }

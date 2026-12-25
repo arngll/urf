@@ -13,8 +13,8 @@ use crate::config::stanza::{
 };
 use crate::config::{self, IspConfig, Security, Transmit, ttylink};
 use crate::packet::identity;
-use crate::types::rose::Prefix;
-use crate::wire::rose;
+use crate::rose;
+use crate::rose::Prefix;
 
 pub(crate) fn station_config(cfg: &crate::config::Config) -> String {
     let mut nodes = vec![station_stanza(cfg)];
@@ -86,7 +86,7 @@ fn netrom_route(r: &identity::NetromRoute) -> KdlNode {
     route
 }
 
-fn rose_prefix(prefix: &crate::types::rose::Address) -> String {
+fn rose_prefix(prefix: &crate::rose::Address) -> String {
     let digits = prefix.digits();
     let kept = digits.trim_end_matches('0');
     if kept.is_empty() { "0".to_owned() } else { kept.to_owned() }
@@ -101,7 +101,7 @@ fn rose(rose: &identity::Rose) -> KdlNode {
     block("rose", c)
 }
 
-fn rose_route(route: &rose::Route) -> KdlNode {
+fn rose_route(route: &rose::wire::Route) -> KdlNode {
     node(
         "route",
         [
@@ -113,7 +113,7 @@ fn rose_route(route: &rose::Route) -> KdlNode {
     )
 }
 
-fn prefix_block((prefix, options): (&Prefix, &BTreeSet<rose::Workaround>)) -> KdlNode {
+fn prefix_block((prefix, options): (&Prefix, &BTreeSet<rose::wire::Workaround>)) -> KdlNode {
     let line = if prefix.digits() == 0 {
         node("prefix", [entry("0"), prop("mask", KdlValue::Integer(0))])
     } else {

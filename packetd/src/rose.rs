@@ -50,17 +50,17 @@ use protocol::seq::Unacknowledged;
 use protocol::timers::TimerChange;
 use tokio::sync::oneshot;
 use tracing::{debug, info, warn};
-use urf::codec::rose::facility::{Facilities, Failed, Party};
-use urf::codec::rose::packet::{
+use urf::ax25;
+use urf::rose::codec::facility::{Facilities, Failed, Party};
+use urf::rose::codec::packet::{
     Cause, DATA_HEADER, Error, Kind, Lci, Numbered, Packet, PacketBody, Refused, ResetCause, Unread,
 };
-use urf::station;
-use urf::types::rose::{Address, MaxCalls};
-use urf::wire::rose::{
-    self as wire, Dial, FarEnds, InterruptRefused, OptionName, Role, Setting, Station, UserData,
-    Workaround,
+use urf::rose::wire::{
+    Dial, FarEnds, InterruptRefused, OptionName, Role, Setting, Station, UserData, Workaround,
 };
-use urf::wire::{Settings, ax25};
+use urf::rose::{self, Address, MaxCalls};
+use urf::station;
+use urf::wire::Settings;
 use urf_protocol::seq::Mod8;
 
 use crate::listener::{Incoming, NotTaken};
@@ -155,9 +155,9 @@ pub(crate) struct NeighborState {
 }
 
 impl NeighborState {
-    pub(crate) fn at(&self, now: Instant) -> wire::NeighborState {
+    pub(crate) fn at(&self, now: Instant) -> rose::wire::NeighborState {
         let left = |until: Instant| until.saturating_duration_since(now);
-        wire::NeighborState {
+        rose::wire::NeighborState {
             restarted: self.restarted,
             role: self.role,
             restart_again_in: self.restart_again_at.map(left),
@@ -178,11 +178,11 @@ impl SwitchedCall {
     pub(crate) fn named(
         &self,
         port_name: impl Fn(port::Num) -> Option<port::Name>,
-    ) -> Option<wire::SwitchedCall> {
+    ) -> Option<rose::wire::SwitchedCall> {
         let named = |side: SwitchedSide| side.named(&port_name);
         let (calling, called) = (self.calling.and_then(named), self.called.and_then(named));
         let known = calling.is_some() || called.is_some();
-        known.then_some(wire::SwitchedCall { calling, called, since: self.since })
+        known.then_some(rose::wire::SwitchedCall { calling, called, since: self.since })
     }
 }
 
@@ -190,15 +190,15 @@ impl SwitchedCall {
 pub(crate) struct SwitchedSide {
     pub(crate) via: Via<port::Num>,
     pub(crate) lci: Lci,
-    pub(crate) station: wire::Party,
+    pub(crate) station: rose::wire::Party,
 }
 
 impl SwitchedSide {
     fn named(
         self,
         port_name: impl Fn(port::Num) -> Option<port::Name>,
-    ) -> Option<wire::SwitchedSide> {
-        Some(wire::SwitchedSide {
+    ) -> Option<rose::wire::SwitchedSide> {
+        Some(rose::wire::SwitchedSide {
             neighbor: self.via.id,
             port: port_name(self.via.port)?,
             lci: self.lci,
@@ -372,7 +372,7 @@ struct Transit {
 struct Switched {
     call: u64,
     side: Side,
-    station: wire::Party,
+    station: rose::wire::Party,
     since: Timestamp,
 }
 
@@ -520,7 +520,7 @@ pub(crate) struct Rose {
     users: crossbeam_channel::Receiver<switch::UserLink>,
     /// Users' links spliced to their calls, until both sides end.
     splices: Vec<Splice>,
-    holding: served::Holding<CallKey, session::Session, urf::wire::rose::Setting>,
+    holding: served::Holding<CallKey, session::Session, urf::rose::wire::Setting>,
     commands: crossbeam_channel::Receiver<Command>,
     links: Links<Neighbor>,
     calls: BTreeMap<CallKey, Served>,
@@ -1682,12 +1682,12 @@ impl Rose {
         let calling = Switched {
             call: self.switched_so_far,
             side: Side::Calling,
-            station: wire::Party { address: src, ax25: facilities.calling.call },
+            station: rose::wire::Party { address: src, ax25: facilities.calling.call },
             since: (self.clock)(),
         };
         let called = Switched {
             side: Side::Called,
-            station: wire::Party { address: dest, ax25: facilities.called.call },
+            station: rose::wire::Party { address: dest, ax25: facilities.called.call },
             ..calling
         };
         self.switched_so_far += 1;
@@ -2210,7 +2210,7 @@ impl Rose {
         };
         let n1 = mac.default_params().max_info_len();
         let unit = self.links.largest_unit(via).unwrap_or_else(|| {
-            if mac.neighbor_has(via.id, ax25::Workaround::SegmentUnnegotiated) {
+            if mac.neighbor_has(via.id, ax25::wire::Workaround::SegmentUnnegotiated) {
                 SegmentSession::largest_unit(n1)
             } else {
                 usize::from(n1)
@@ -2512,12 +2512,16 @@ fn value(params: &state::Params, name: OptionName) -> Option<Setting> {
     }
 }
 
-fn call_state(state: state::State) -> Option<wire::CallState> {
+fn call_state(state: state::State) -> Option<rose::wire::CallState> {
     match state {
-        state::State::AwaitingCallAccepted => Some(wire::CallState::AwaitingCallAccepted),
-        state::State::DataTransfer => Some(wire::CallState::DataTransfer),
-        state::State::AwaitingClearConfirmation => Some(wire::CallState::AwaitingClearConfirmation),
-        state::State::AwaitingResetConfirmation => Some(wire::CallState::AwaitingResetConfirmation),
+        state::State::AwaitingCallAccepted => Some(rose::wire::CallState::AwaitingCallAccepted),
+        state::State::DataTransfer => Some(rose::wire::CallState::DataTransfer),
+        state::State::AwaitingClearConfirmation => {
+            Some(rose::wire::CallState::AwaitingClearConfirmation)
+        }
+        state::State::AwaitingResetConfirmation => {
+            Some(rose::wire::CallState::AwaitingResetConfirmation)
+        }
         state::State::Ready | state::State::DeferredCallAcceptance => None,
     }
 }

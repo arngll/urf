@@ -9,11 +9,11 @@ use crate::config::services::{
 };
 use crate::config::{ForwardRemoteConfig, ForwardVia, MailConfig, Security, TncConfig};
 use crate::packet::identity::{Netrom, NetromRoute, Port, PortNeighbor, Reserve};
+use crate::rose;
+use crate::rose::Prefix;
 use crate::station;
 use crate::station::wire::PortIdentity;
 use crate::types::port;
-use crate::types::rose::Prefix;
-use crate::wire::rose;
 
 pub fn summary(sc: &crate::config::Config) -> Vec<String> {
     let mut out = station_lines(sc);
@@ -113,7 +113,7 @@ fn netrom_route(route: &NetromRoute) -> String {
     format!("netrom route {neighbor}: on port {port}, quality {}{inp3}", quality.get())
 }
 
-fn rose_line(node: &rose::Node, held: &BTreeSet<crate::types::rose::Address>) -> String {
+fn rose_line(node: &rose::wire::Node, held: &BTreeSet<crate::rose::Address>) -> String {
     let mut line = format!("rose: {} at {}", node.ax25, node.address);
     let covered: Vec<String> = node.coverage.iter().chain(held).map(ToString::to_string).collect();
     if !covered.is_empty() {
@@ -122,12 +122,12 @@ fn rose_line(node: &rose::Node, held: &BTreeSet<crate::types::rose::Address>) ->
     line
 }
 
-fn rose_route(route: &rose::Route) -> String {
+fn rose_route(route: &rose::wire::Route) -> String {
     let prefix = digits_and_mask(&route.prefix.prefix(route.digits.get()));
     format!("rose route {prefix}: via {} on port {}", route.neighbor, route.port)
 }
 
-fn rose_prefix((prefix, options): (&Prefix, &BTreeSet<rose::Workaround>)) -> String {
+fn rose_prefix((prefix, options): (&Prefix, &BTreeSet<rose::wire::Workaround>)) -> String {
     let options: Vec<String> = options.iter().map(ToString::to_string).collect();
     format!("rose prefix {}: options {}", digits_and_mask(prefix), options.join(" "))
 }

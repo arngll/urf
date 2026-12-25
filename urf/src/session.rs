@@ -20,10 +20,11 @@ use thiserror::Error;
 use crate::circuit::Circuit;
 use crate::config;
 use crate::config::services::{Destination, ServicesConfig, TcpBinding};
+use crate::netrom;
 use crate::packetd::NotConnected;
 use crate::station;
 use crate::transport::{Address, CircuitId, Protocol};
-use crate::types::{netrom, port};
+use crate::types::port;
 
 // ── Destinations ─────────────────────────────────────────────────
 
@@ -416,7 +417,7 @@ mod tests {
         ChatConfig,
         services::{Name, Program, SpawnServiceConfig},
     };
-    use crate::types::netrom::testing::alias;
+    use crate::netrom::testing::alias;
 
     fn id(s: &str) -> station::Id {
         station::Id::parse(s).unwrap()
@@ -693,9 +694,8 @@ mod tests {
     #[test]
     fn a_number_reaches_the_node() {
         let table = Destinations::from_config(&configured()).unwrap();
-        let number = crate::transport::Address::X121(
-            crate::types::rose::Address::parse("2043651001").unwrap(),
-        );
+        let number =
+            crate::transport::Address::X121(crate::rose::Address::parse("2043651001").unwrap());
         assert_eq!(table.service_for(&number), Service::Node);
     }
 

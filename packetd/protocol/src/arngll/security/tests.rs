@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::arngll::{Direction, KeyId, MicLen, Security};
-use urf::types::arngll::testing::ham;
+use urf::arngll::testing::ham;
 
 fn key() -> Key {
     Key::new(*b"a key of sixteen")

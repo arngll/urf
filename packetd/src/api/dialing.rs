@@ -8,10 +8,10 @@ use jiff::Timestamp;
 use tokio::sync::{mpsc, oneshot};
 use tonic::Status;
 use urf::station::{self, Pattern, Ssid};
-use urf::wire::ax25;
 use urf::wire::calls::{Ax25, Cause, ConnectEvent, Netrom, Outcome, Protocol, Rose};
 use urf::wire::link::{Attempt, Link};
-use urf::wire::{Local, Malformed, netrom, rose};
+use urf::wire::{Local, Malformed};
+use urf::{ax25, netrom, rose};
 
 use super::calls::Table;
 use super::circuit::Up;
@@ -46,61 +46,64 @@ fn attempt(number: u16, of: u16) -> Attempt {
 }
 
 impl Dials for Ax25 {
-    fn source(name: &ax25::Name, dial: &ax25::Dial) -> Result<station::Id, Malformed> {
+    fn source(name: &ax25::wire::Name, dial: &ax25::wire::Dial) -> Result<station::Id, Malformed> {
         match (&name.role, &dial.behalf, dial.ssid) {
-            (ax25::Role::Station { station, .. }, None, ssid) => whole(*station, ssid),
-            (ax25::Role::Station { .. }, Some(_), _) => {
+            (ax25::wire::Role::Station { station, .. }, None, ssid) => whole(*station, ssid),
+            (ax25::wire::Role::Station { .. }, Some(_), _) => {
                 Err(Malformed::new("dial.source", "the endpoint is not a digipeater"))
             }
-            (ax25::Role::Digipeater(_), None, _) => Err(Malformed::new(
+            (ax25::wire::Role::Digipeater(_), None, _) => Err(Malformed::new(
                 "dial.source",
                 "a call from a digipeater endpoint names the station it is placed for",
             )),
-            (ax25::Role::Digipeater(_), Some(_), Some(_)) => {
+            (ax25::wire::Role::Digipeater(_), Some(_), Some(_)) => {
                 Err(Malformed::new("dial.ssid", "a call placed for another station names no SSID"))
             }
-            (ax25::Role::Digipeater(_), Some(behalf), None) => Ok(behalf.source),
+            (ax25::wire::Role::Digipeater(_), Some(behalf), None) => Ok(behalf.source),
         }
     }
 
     fn progress(
         said: session::Progress,
-        dial: &ax25::Dial,
+        dial: &ax25::wire::Dial,
         _link: impl Fn(Beneath) -> Link,
-    ) -> Option<ax25::Progress> {
+    ) -> Option<ax25::wire::Progress> {
         match said {
             session::Progress::Attempt { number, of } => {
-                Some(ax25::Progress::Attempt(attempt(number, of)))
+                Some(ax25::wire::Progress::Attempt(attempt(number, of)))
             }
             session::Progress::Negotiated(up) => {
-                Some(ax25::Progress::Negotiated(rings::effective(
+                Some(ax25::wire::Progress::Negotiated(rings::effective(
                     &up,
-                    rings::pid_given(&dial.options).unwrap_or(ax25::ClientPid::TEXT),
+                    rings::pid_given(&dial.options).unwrap_or(ax25::wire::ClientPid::TEXT),
                     &dial.options,
                 )))
             }
-            session::Progress::RepeatedBy(hop) => Some(ax25::Progress::RepeatedBy(hop)),
+            session::Progress::RepeatedBy(hop) => Some(ax25::wire::Progress::RepeatedBy(hop)),
             session::Progress::Linked(_) | session::Progress::Requested { .. } => None,
         }
     }
 
-    fn failed(why: session::Closed) -> Cause<ax25::NotConnected> {
+    fn failed(why: session::Closed) -> Cause<ax25::wire::NotConnected> {
         let ended = match why {
-            session::Closed::Timeout => ax25::NotConnected::TimedOut,
-            session::Closed::FrameReject => ax25::NotConnected::FrameReject,
-            _ => ax25::NotConnected::Refused,
+            session::Closed::Timeout => ax25::wire::NotConnected::TimedOut,
+            session::Closed::FrameReject => ax25::wire::NotConnected::FrameReject,
+            _ => ax25::wire::NotConnected::Refused,
         };
         rings::local(why).map_or(Cause::Protocol(ended), Cause::Local)
     }
 }
 
 impl Dials for Netrom {
-    fn source(name: &netrom::Name, dial: &netrom::Dial) -> Result<station::Id, Malformed> {
+    fn source(
+        name: &netrom::wire::Name,
+        dial: &netrom::wire::Dial,
+    ) -> Result<station::Id, Malformed> {
         match name {
-            netrom::Name::CallsOnly | netrom::Name::Station { .. } | netrom::Name::AnySsid(_) => {
-                Ok(dial.user)
-            }
-            netrom::Name::Datagrams { .. } => {
+            netrom::wire::Name::CallsOnly
+            | netrom::wire::Name::Station { .. }
+            | netrom::wire::Name::AnySsid(_) => Ok(dial.user),
+            netrom::wire::Name::Datagrams { .. } => {
                 Err(Malformed::new("endpoint", "an endpoint that lists families places no calls"))
             }
         }
@@ -108,15 +111,15 @@ impl Dials for Netrom {
 
     fn progress(
         said: session::Progress,
-        _dial: &netrom::Dial,
+        _dial: &netrom::wire::Dial,
         link: impl Fn(Beneath) -> Link,
-    ) -> Option<netrom::Progress> {
+    ) -> Option<netrom::wire::Progress> {
         match said {
             session::Progress::Attempt { number, of } => {
-                Some(netrom::Progress::Attempt(attempt(number, of)))
+                Some(netrom::wire::Progress::Attempt(attempt(number, of)))
             }
             session::Progress::Linked(through) => {
-                Some(netrom::Progress::Linked(neighbor_linked(through, link)))
+                Some(netrom::wire::Progress::Linked(neighbor_linked(through, link)))
             }
             session::Progress::Negotiated(_)
             | session::Progress::RepeatedBy(_)
@@ -124,36 +127,39 @@ impl Dials for Netrom {
         }
     }
 
-    fn failed(why: session::Closed) -> Cause<netrom::NotConnected> {
+    fn failed(why: session::Closed) -> Cause<netrom::wire::NotConnected> {
         let ended = match why {
-            session::Closed::Timeout => netrom::NotConnected::TimedOut,
-            _ => netrom::NotConnected::Refused,
+            session::Closed::Timeout => netrom::wire::NotConnected::TimedOut,
+            _ => netrom::wire::NotConnected::Refused,
         };
         rings::local(why).map_or(Cause::Protocol(ended), Cause::Local)
     }
 }
 
 impl Dials for Rose {
-    fn source(name: &rose::Name, _dial: &rose::Dial) -> Result<rose::Station, Malformed> {
+    fn source(
+        name: &rose::wire::Name,
+        _dial: &rose::wire::Dial,
+    ) -> Result<rose::wire::Station, Malformed> {
         let ax25 = name.ax25.ok_or_else(|| {
             Malformed::new("endpoint", "an endpoint that names no callsign places no calls")
         })?;
-        Ok(rose::Station { address: name.address, ax25 })
+        Ok(rose::wire::Station { address: name.address, ax25 })
     }
 
     fn progress(
         said: session::Progress,
-        _dial: &rose::Dial,
+        _dial: &rose::wire::Dial,
         link: impl Fn(Beneath) -> Link,
-    ) -> Option<rose::Progress> {
+    ) -> Option<rose::wire::Progress> {
         match said {
             session::Progress::Linked(through) => {
-                Some(rose::Progress::Linked(neighbor_linked(through, link)))
+                Some(rose::wire::Progress::Linked(neighbor_linked(through, link)))
             }
             session::Progress::Requested { through, lci, random_number } => {
                 let through = neighbor_linked(through, link);
-                let requested = rose::Requested { through, lci, random_number };
-                Some(rose::Progress::Requested(requested))
+                let requested = rose::wire::Requested { through, lci, random_number };
+                Some(rose::wire::Progress::Requested(requested))
             }
             session::Progress::Attempt { .. }
             | session::Progress::Negotiated(_)
@@ -161,7 +167,7 @@ impl Dials for Rose {
         }
     }
 
-    fn failed(why: session::Closed) -> Cause<rose::Cleared> {
+    fn failed(why: session::Closed) -> Cause<rose::wire::Cleared> {
         match why {
             session::Closed::Busy => Cause::Local(Local::NoRoom),
             _ => Self::ended(why),

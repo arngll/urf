@@ -20,8 +20,8 @@ use std::time::Duration;
 use bytes::Bytes;
 
 use crate::timers::TimerChange;
-use urf::codec::rose::packet::{Lci, Packet, PacketBody, RestartCause};
-use urf::types::rose::MaxCalls;
+use urf::rose::MaxCalls;
+use urf::rose::codec::packet::{Lci, Packet, PacketBody, RestartCause};
 
 /// Linux's T0: RESTART REQUEST again after this long unanswered.
 pub const T0: Duration = Duration::from_secs(180);

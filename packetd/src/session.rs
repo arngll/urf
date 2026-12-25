@@ -37,11 +37,12 @@ use std::time::{Duration, Instant};
 use bytes::Bytes;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore, oneshot};
 
-use urf::codec::rose::facility::Failed;
-use urf::codec::rose::packet::{InterruptData, Lci};
+use urf::rose::codec::facility::Failed;
+use urf::rose::codec::packet::{InterruptData, Lci};
 use urf::station;
 use urf::wire::calls::SequenceNumbers;
-use urf::wire::{Bounded, Setting, ax25, netrom, rose};
+use urf::wire::{Bounded, Setting};
+use urf::{ax25, netrom, rose};
 use urf_protocol::ax25::{Modulus, Pid};
 
 use crate::switch::LinkKey;
@@ -68,9 +69,9 @@ pub(crate) enum Request {
         data: Bytes,
     },
     Qualified(Bytes),
-    Ax25(Tuning<ax25::Setting>),
-    Netrom(Tuning<netrom::Setting>),
-    Rose(Tuning<rose::Setting>),
+    Ax25(Tuning<ax25::wire::Setting>),
+    Netrom(Tuning<netrom::wire::Setting>),
+    Rose(Tuning<rose::wire::Setting>),
     Interrupt(Interrupting),
     /// Take the link down.
     Disconnect(Option<Clear>),
@@ -79,18 +80,18 @@ pub(crate) enum Request {
 #[derive(Debug)]
 pub(crate) struct Interrupting {
     pub(crate) data: InterruptData,
-    reply: oneshot::Sender<Result<(), rose::InterruptRefused>>,
+    reply: oneshot::Sender<Result<(), rose::wire::InterruptRefused>>,
 }
 
 impl Interrupting {
     pub(crate) fn new(
         data: InterruptData,
-    ) -> (Self, oneshot::Receiver<Result<(), rose::InterruptRefused>>) {
+    ) -> (Self, oneshot::Receiver<Result<(), rose::wire::InterruptRefused>>) {
         let (reply, replied) = oneshot::channel();
         (Self { data, reply }, replied)
     }
 
-    pub(crate) fn answer(self, answer: Result<(), rose::InterruptRefused>) {
+    pub(crate) fn answer(self, answer: Result<(), rose::wire::InterruptRefused>) {
         let _ = self.reply.send(answer);
     }
 }
@@ -139,19 +140,19 @@ pub(crate) trait Tunes: Setting {
     fn request(tuning: Tuning<Self>) -> Request;
 }
 
-impl Tunes for ax25::Setting {
+impl Tunes for ax25::wire::Setting {
     fn request(tuning: Tuning<Self>) -> Request {
         Request::Ax25(tuning)
     }
 }
 
-impl Tunes for netrom::Setting {
+impl Tunes for netrom::wire::Setting {
     fn request(tuning: Tuning<Self>) -> Request {
         Request::Netrom(tuning)
     }
 }
 
-impl Tunes for rose::Setting {
+impl Tunes for rose::wire::Setting {
     fn request(tuning: Tuning<Self>) -> Request {
         Request::Rose(tuning)
     }
@@ -319,7 +320,7 @@ pub(crate) struct Sending {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct RoseCall {
-    pub(crate) state: rose::CallState,
+    pub(crate) state: rose::wire::CallState,
     pub(crate) timer: Option<Instant>,
     pub(crate) idle: Option<Instant>,
 }

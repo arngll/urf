@@ -191,8 +191,8 @@ const RS0: &str = r#"interface "rs0" {
 }
 "#;
 
-fn x121(digits: &str) -> urf::types::rose::Address {
-    urf::types::rose::Address::parse_str(digits).unwrap()
+fn x121(digits: &str) -> urf::rose::Address {
+    urf::rose::Address::parse_str(digits).unwrap()
 }
 
 #[test]
@@ -251,12 +251,12 @@ const AR6: &str = r#"interface "ar6" {
 }
 "#;
 
-fn ham(text: &str) -> urf::types::arngll::Address {
-    urf::types::arngll::Address::parse(text).unwrap()
+fn ham(text: &str) -> urf::arngll::Address {
+    urf::arngll::Address::parse(text).unwrap()
 }
 
-fn kz2x_identifier() -> urf::types::arngll::Eui64 {
-    urf::types::arngll::Eui64::from([0x02, 0x48, 0xED, 0xFF, 0xFE, 0x96, 0x00, 0x00])
+fn kz2x_identifier() -> urf::arngll::Eui64 {
+    urf::arngll::Eui64::from([0x02, 0x48, 0xED, 0xFF, 0xFE, 0x96, 0x00, 0x00])
 }
 
 #[test]

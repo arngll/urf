@@ -7,12 +7,12 @@ use std::time::{Duration, Instant};
 use proptest::prelude::*;
 use protocol::rose::state::Workarounds;
 use strum::IntoEnumIterator;
-use urf::codec::rose::facility::{Facilities, Failed, Party};
-use urf::codec::rose::packet::{ResetCause, RestartCause};
+use urf::ax25;
+use urf::rose::codec::facility::{Facilities, Failed, Party};
+use urf::rose::codec::packet::{ResetCause, RestartCause};
+use urf::rose::wire::Workaround;
 use urf::station::testing::id;
 use urf::station::wire::NeighborOptions;
-use urf::wire::ax25;
-use urf::wire::rose::Workaround;
 
 use super::{
     Address, Cause, Dial, Lci, Packet, PacketBody, Picked, Setting, cleared_here, station,
@@ -137,15 +137,15 @@ const THERE: &str = "2043651002";
 const ELSEWHERE: &str = "2043651009";
 const HEARD_WITHIN: Duration = Duration::from_secs(5);
 
-fn from(ax25: station::Id) -> urf::wire::rose::Station {
-    urf::wire::rose::Station { address: address(HERE), ax25 }
+fn from(ax25: station::Id) -> urf::rose::wire::Station {
+    urf::rose::wire::Station { address: address(HERE), ax25 }
 }
 
 fn dial(to: &str, called: station::Id) -> Dial {
     Dial {
         destination: address(to),
         called: Some(called),
-        via: urf::wire::rose::Digipeaters::DIRECT,
+        via: urf::rose::wire::Digipeaters::DIRECT,
         options: urf::wire::Settings::default(),
         user_data: Default::default(),
     }
@@ -324,23 +324,23 @@ impl Neighbored {
 
     /// VK2DOT calls NJ7P-3 at [`HERE`] on channel 1 and the call is
     /// offered held, unanswered.
-    fn call_held() -> (Self, crate::served::Held<urf::wire::rose::Setting>) {
+    fn call_held() -> (Self, crate::served::Held<urf::rose::wire::Setting>) {
         Self::call_held_with(protocol::rose::state::Params::default())
     }
 
     fn call_held_with(
         params: protocol::rose::state::Params,
-    ) -> (Self, crate::served::Held<urf::wire::rose::Setting>) {
+    ) -> (Self, crate::served::Held<urf::rose::wire::Setting>) {
         let (setup, _switch, tap) = setup_at(HERE);
         Self::call_held_by(super::Setup { params, ..setup }, tap)
     }
 
     fn call_held_through_vk2dot_with(
         options: NeighborOptions,
-    ) -> (Self, crate::served::Held<urf::wire::rose::Setting>) {
+    ) -> (Self, crate::served::Held<urf::rose::wire::Setting>) {
         let (switch, _mgmt_rx) = switch_on_port_1();
         let vk2dot = crate::port::Neighbor {
-            via: urf::wire::ax25::Path::DIRECT,
+            via: urf::ax25::wire::Path::DIRECT,
             mode: None,
             max_calls: None,
             options,
@@ -353,7 +353,7 @@ impl Neighbored {
 
     fn call_held_from_a_far_end_with(
         workarounds: Workarounds,
-    ) -> (Self, crate::served::Held<urf::wire::rose::Setting>) {
+    ) -> (Self, crate::served::Held<urf::rose::wire::Setting>) {
         let (setup, _switch, tap) = setup_at(HERE);
         let far_ends = far_end(THERE, 10, workarounds);
         Self::call_held_by(super::Setup { far_ends, ..setup }, tap)
@@ -362,7 +362,7 @@ impl Neighbored {
     fn call_held_by(
         setup: super::Setup,
         tap: crossbeam_channel::Sender<crate::switch::FromLink>,
-    ) -> (Self, crate::served::Held<urf::wire::rose::Setting>) {
+    ) -> (Self, crate::served::Held<urf::rose::wire::Setting>) {
         let (_listener, calls) = setup.switch.listeners().open(
             crate::listener::Kind::Rose,
             crate::listener::Address::Rose { address: address(HERE), ax25: Some(id("NJ7P-3")) },
@@ -2133,9 +2133,9 @@ fn switch_waiting_on_port_1()
 }
 
 fn one_neighbor_is_limited(switch: &crate::switch::Handle, call: &str, max_calls: u32) {
-    let max_calls = urf::types::rose::MaxCalls::try_from(max_calls).expect("a limit");
+    let max_calls = urf::rose::MaxCalls::try_from(max_calls).expect("a limit");
     let limited = crate::port::Neighbor {
-        via: urf::wire::ax25::Path::DIRECT,
+        via: urf::ax25::wire::Path::DIRECT,
         mode: None,
         max_calls: Some(max_calls),
         options: NeighborOptions::default(),
@@ -2747,8 +2747,8 @@ fn dialed(rose: &mut super::Rose, dial: Dial) -> (crate::session::Reader, crate:
 fn a_call_names_its_digipeaters_and_calls_its_own_user_when_it_names_nobody() {
     let (mut rose, _l, r) = switching();
     let digis = ids(&["W7AAA", "W7BBB"]);
-    let via = urf::wire::rose::Path::new(digis.clone()).unwrap();
-    let via = urf::wire::rose::Digipeaters::called_side(via);
+    let via = urf::rose::wire::Path::new(digis.clone()).unwrap();
+    let via = urf::rose::wire::Digipeaters::called_side(via);
     let call = Dial { called: None, via, ..dial(THERE, id("VK2DOT")) };
     let _session = dialed(&mut rose, call);
     let heard = r.heard();
@@ -2764,9 +2764,9 @@ fn a_call_names_its_digipeaters_and_calls_its_own_user_when_it_names_nobody() {
     assert_eq!(facilities.calling, calling);
 }
 
-fn through(called: &[&str], calling: &[&str]) -> urf::wire::rose::Digipeaters {
-    let path = |hops| urf::wire::rose::Path::new(ids(hops)).unwrap();
-    urf::wire::rose::Digipeaters::called_side(path(called))
+fn through(called: &[&str], calling: &[&str]) -> urf::rose::wire::Digipeaters {
+    let path = |hops| urf::rose::wire::Path::new(ids(hops)).unwrap();
+    urf::rose::wire::Digipeaters::called_side(path(called))
         .with_calling_side(path(calling))
         .expect("six at most")
 }
@@ -2849,7 +2849,7 @@ fn a_neighbors_call_rings_with_the_reply_path_and_the_called_sides_digipeaters_a
 fn a_call_says_the_address_it_is_placed_from() {
     let (mut rose, _l, r) = switching();
     let (attachment, _session) = crate::session::attach();
-    let covered = urf::wire::rose::Station { address: address(ELSEWHERE), ax25: id("N7LEM") };
+    let covered = urf::rose::wire::Station { address: address(ELSEWHERE), ax25: id("N7LEM") };
     rose.connect(covered, dial(THERE, id("VK2DOT")), attachment);
     let heard = r.heard();
     let [Packet { body: PacketBody::CallRequest { src, facilities, .. }, .. }] = &heard[..] else {
@@ -3098,7 +3098,7 @@ fn a_session_is_given_the_figures_of_its_call() {
         assert!(rose.step(Picked::Session((r.via, lci(1)), Ok(request)), start));
     }
     let quiet = crate::session::RoseCall {
-        state: urf::wire::rose::CallState::DataTransfer,
+        state: urf::rose::wire::CallState::DataTransfer,
         timer: None,
         idle: None,
     };
@@ -3232,7 +3232,7 @@ fn a_call_with_no_user_data_or_another_first_octet_rings_the_endpoint_that_lists
 #[test]
 fn a_dialed_call_sends_its_user_data() {
     let (mut rose, _l, r) = switching();
-    let user_data = urf::wire::rose::UserData::new(bytes::Bytes::from_static(&[0xCC])).unwrap();
+    let user_data = urf::rose::wire::UserData::new(bytes::Bytes::from_static(&[0xCC])).unwrap();
     let _session = dialed(&mut rose, Dial { user_data, ..dial(THERE, id("VK2DOT")) });
     let heard = r.heard();
     let [Packet { body: PacketBody::CallRequest { facilities, .. }, .. }] = &heard[..] else {
@@ -3511,7 +3511,7 @@ fn accepted_over_vhf(rose: &mut super::Rose, r: &Neighbor, asked: u32) -> Accept
     let paclen_in_force = tune_call_on_channel_1(
         rose,
         r,
-        crate::session::Ask::Get(urf::wire::rose::OptionName::Paclen),
+        crate::session::Ask::Get(urf::rose::wire::OptionName::Paclen),
     );
     AcceptedOverVhf { told, paclen_in_force }
 }
@@ -3853,7 +3853,7 @@ fn data_of_length(len: usize) -> Packet {
 fn switching_through_n0r_with(options: NeighborOptions) -> (super::Rose, Neighbor, Neighbor) {
     let (switch, _mgmt_rx) = switch_on_port_1();
     let n0r = crate::port::Neighbor {
-        via: urf::wire::ax25::Path::DIRECT,
+        via: urf::ax25::wire::Path::DIRECT,
         mode: None,
         max_calls: None,
         options,
@@ -3898,7 +3898,7 @@ fn a_call_through_a_neighbor_with_long_data_packets_delivers_a_data_packet_of_an
 #[test]
 fn a_call_through_a_neighbor_with_other_options_is_reset_for_a_longer_data_packet() {
     let others = NeighborOptions {
-        link: ax25::Workaround::iter().collect(),
+        link: ax25::wire::Workaround::iter().collect(),
         call: BTreeSet::from([
             Workaround::MessagePerPacket,
             Workaround::NoInterrupts,
@@ -3929,7 +3929,7 @@ fn data_packets_heard(neighbor: &Neighbor) -> Vec<(usize, bool)> {
 #[test]
 fn a_call_through_a_neighbor_with_message_per_packet_sends_each_message_as_one_data_packet() {
     let options = NeighborOptions {
-        link: BTreeSet::from([ax25::Workaround::SegmentUnnegotiated]),
+        link: BTreeSet::from([ax25::wire::Workaround::SegmentUnnegotiated]),
         call: BTreeSet::from([Workaround::MessagePerPacket]),
     };
     let (mut rose, _l, r) = switching_through_n0r_with(options);
@@ -3949,7 +3949,7 @@ fn a_call_through_a_neighbor_with_message_per_packet_sends_each_message_as_one_d
 fn switching_between_with(options: &NeighborOptions) -> (super::Rose, Neighbor, Neighbor) {
     let (switch, _mgmt_rx) = switch_on_port_1();
     let neighbor = || crate::port::Neighbor {
-        via: urf::wire::ax25::Path::DIRECT,
+        via: urf::ax25::wire::Path::DIRECT,
         mode: None,
         max_calls: None,
         options: options.clone(),
@@ -3967,8 +3967,8 @@ fn switching_between_with(options: &NeighborOptions) -> (super::Rose, Neighbor, 
     (rose, l, r)
 }
 
-fn interrupt_data(octets: &'static [u8]) -> urf::codec::rose::packet::InterruptData {
-    urf::codec::rose::packet::InterruptData::new(bytes::Bytes::from_static(octets))
+fn interrupt_data(octets: &'static [u8]) -> urf::rose::codec::packet::InterruptData {
+    urf::rose::codec::packet::InterruptData::new(bytes::Bytes::from_static(octets))
         .expect("one to thirty-two octets")
 }
 
@@ -3976,7 +3976,7 @@ fn interrupts(
     rose: &mut super::Rose,
     r: &Neighbor,
     octets: &'static [u8],
-) -> Result<(), urf::wire::rose::InterruptRefused> {
+) -> Result<(), urf::rose::wire::InterruptRefused> {
     let (interrupting, mut answer) = crate::session::Interrupting::new(interrupt_data(octets));
     let request = crate::session::Request::Interrupt(interrupting);
     let now = rose.now;
@@ -4006,7 +4006,7 @@ fn a_sessions_interrupt_goes_to_the_neighbor_as_an_interrupt_packet() {
 fn a_sessions_interrupt_on_a_call_through_a_neighbor_with_nointerrupts_is_refused_and_not_sent() {
     let (mut rose, r, _reader) =
         call_accepted_through_n0r_with(call_option(Workaround::NoInterrupts));
-    let refused = Err(urf::wire::rose::InterruptRefused::NoInterrupts);
+    let refused = Err(urf::rose::wire::InterruptRefused::NoInterrupts);
     assert_eq!(interrupts(&mut rose, &r, b"\x41"), refused);
     assert_eq!(r.heard_octets(), Vec::<Vec<u8>>::new());
 }
@@ -4016,7 +4016,7 @@ fn a_sessions_interrupt_before_its_call_is_accepted_is_refused_and_not_sent() {
     let (mut rose, _l, r) = switching_through_n0r_with(NeighborOptions::default());
     let (_reader, _writer) = place_call(&mut rose);
     let _ = r.heard();
-    let refused = Err(urf::wire::rose::InterruptRefused::NotReady);
+    let refused = Err(urf::rose::wire::InterruptRefused::NotReady);
     assert_eq!(interrupts(&mut rose, &r, b"\x41"), refused);
     assert_eq!(r.heard_octets(), Vec::<Vec<u8>>::new());
 }
@@ -4200,7 +4200,7 @@ fn a_call_placed_to_a_far_end_with_message_per_packet_sends_each_message_as_one_
 #[test]
 fn a_call_has_the_options_of_its_neighbor_and_of_its_far_end() {
     let neighbor = NeighborOptions {
-        link: BTreeSet::from([ax25::Workaround::SegmentUnnegotiated]),
+        link: BTreeSet::from([ax25::wire::Workaround::SegmentUnnegotiated]),
         call: BTreeSet::from([Workaround::LongDataPackets]),
     };
     let (mut rose, _l, r) = switching_through_n0r_with(neighbor);
@@ -4331,7 +4331,7 @@ fn a_call_over_a_link_not_yet_heard_from_is_held_to_one_frame_unless_the_neighbo
     assert_eq!(accepted_over_vhf(&mut rose, &r, 1000), expected);
 
     let (mut rose, _l, r) = switching_through_n0r_with(NeighborOptions {
-        link: BTreeSet::from([ax25::Workaround::SegmentUnnegotiated]),
+        link: BTreeSet::from([ax25::wire::Workaround::SegmentUnnegotiated]),
         ..NeighborOptions::default()
     });
     let call = Dial {

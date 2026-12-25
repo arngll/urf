@@ -285,7 +285,7 @@ fn an_unacknowledged_station_is_unreachable_for_a_minute_fixed_or_learned() {
 
 #[test]
 fn arp_is_the_tables_asking_and_answering_in_arps_form() {
-    let ham = |text| urf::types::arngll::Address::parse(text).unwrap();
+    let ham = |text| urf::arngll::Address::parse(text).unwrap();
     assert_eq!(
         request(ham("N6DRC"), HERE, W1AW_AT),
         Packet {
@@ -339,7 +339,7 @@ fn packet6(to: Ipv6Addr) -> Bytes {
     Bytes::from(urf::codec::ipv6::write(OURS6[0], to, 64, 17, &[0x30, 0x39, 0, 0x35, 0, 8, 0, 0]))
 }
 
-fn neighbors() -> Resolve<Ipv6Addr, urf::types::arngll::Address> {
+fn neighbors() -> Resolve<Ipv6Addr, urf::arngll::Address> {
     Resolve::new(BTreeMap::new())
 }
 
@@ -404,8 +404,8 @@ fn an_unacknowledged_station_read_from_its_identifier_is_solicited() {
     assert_eq!(neighbors.heard(t0 + secs(2), OURS6, told), vec![sent]);
 }
 
-fn arngll(callsign: &str) -> urf::types::arngll::Address {
-    urf::types::arngll::Address::parse(callsign).unwrap()
+fn arngll(callsign: &str) -> urf::arngll::Address {
+    urf::arngll::Address::parse(callsign).unwrap()
 }
 
 #[test]

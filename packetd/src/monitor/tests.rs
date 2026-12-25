@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: ISC
 
 use protocol::arngll::{self as relay, beacon::MacCommand};
-use urf::codec::ax25;
+use urf::arngll::testing::ham;
+use urf::arngll::wire::Destination;
+use urf::arngll::{Group, HamAddr};
+use urf::ax25;
 use urf::station::Pattern;
 use urf::station::testing::id;
-use urf::types::arngll::testing::ham;
-use urf::types::arngll::{Group, HamAddr};
-use urf::wire::arngll::Destination;
 use urf_protocol::ax25::Pid;
 
 use super::*;
@@ -17,7 +17,7 @@ const VHF: port::Num = port::num(1);
 const UHF: port::Num = port::num(2);
 
 fn ui(from: &str, to: &str, pid: Pid) -> Bytes {
-    ax25::Frame::ui(id(to), id(from), &[], pid, b"hi").encode()
+    ax25::codec::Frame::ui(id(to), id(from), &[], pid, b"hi").encode()
 }
 
 fn decode(raw: &Bytes, modulus: Option<Modulus>) -> Decoded {
@@ -68,12 +68,12 @@ fn a_numbered_frame_is_read_by_its_links_modulus_and_says_when_that_is_not_known
 fn an_arngll_data_frame_is_decoded_and_what_the_interface_cannot_say_is_its_bytes() {
     let relay = (ham("W1AW"), relay::Direction::Outbound);
     let raw = relayed_data(HamAddr::BROADCAST, Some(relay));
-    let frame = arngll::Frame {
+    let frame = arngll::wire::Frame {
         source: Address::parse("N7LEM").unwrap(),
         destination: Destination::AllStations,
-        relayed: Some(arngll::Relayed {
+        relayed: Some(arngll::wire::Relayed {
             relay: Address::parse("W1AW").unwrap(),
-            direction: Some(arngll::Direction::FromRelay),
+            direction: Some(arngll::wire::Direction::FromRelay),
         }),
         acknowledgment_requested: true,
         payload: Bytes::from_static(b"hello"),
@@ -190,7 +190,7 @@ fn the_source_of_a_frame_is_heard_and_whoever_repeated_it() {
         heard.into_iter().map(|heard| heard.station).collect()
     };
     let path = [id("RELAY"), id("WIDE2-1")];
-    let frame = ax25::Frame::ui(id("APRS"), id("N7LEM"), &path, Pid::NoLayer3, b"hi");
+    let frame = ax25::codec::Frame::ui(id("APRS"), id("N7LEM"), &path, Pid::NoLayer3, b"hi");
     let mut repeated = Addressed::parse(&frame.encode()).unwrap();
     assert_eq!(stations(&repeated.encode()), [Station::Ax25(id("N7LEM"))]);
     repeated.digipeat(&[id("RELAY")]);

@@ -3,8 +3,8 @@
 use std::mem::offset_of;
 
 use rustix::io::Errno;
-use urf::codec;
-use urf::codec::ax25::{CommandResponse, MAX_DIGIPEATERS};
+use urf::ax25;
+use urf::ax25::codec::{CommandResponse, MAX_DIGIPEATERS};
 use urf::station;
 use urf::types::ax25::Frame;
 use urf::types::interface;
@@ -203,7 +203,7 @@ pub(crate) fn written(octets: &[u8], mtu: u32) -> Result<Frame, Errno> {
 }
 
 fn ax25_frame(octets: &[u8]) -> Result<Frame, Errno> {
-    let frame = codec::ax25::Frame::parse(octets).map_err(|_| Errno::INVAL)?;
+    let frame = ax25::codec::Frame::parse(octets).map_err(|_| Errno::INVAL)?;
     let is_i = matches!(frame.control(), ControlField::I { .. });
     match frame.command_response() {
         CommandResponse::Command => {}

@@ -23,7 +23,7 @@ use super::state::{
 };
 use crate::tests::strategy;
 use crate::timers::TimerChange;
-use urf::codec::ax25::{CommandResponse, Frame, Unnumbered};
+use urf::ax25::codec::{CommandResponse, Frame, Unnumbered};
 use urf::station;
 use urf_protocol::ax25::{ControlField, Final, Pid, PollFinal, UnnumberedKind};
 

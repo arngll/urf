@@ -12,12 +12,13 @@ use bytes::Bytes;
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 use tonic::transport::Channel;
+use urf::ax25;
+use urf::ax25::wire::ClientPid;
 use urf::packet;
 use urf::station::Id;
 use urf::types::aprs::{Hop, Path};
 use urf::types::ax25::Frame;
 use urf::types::port;
-use urf::wire::ax25::{self, ClientPid};
 use urf::wire::calls::{Ax25, Bind};
 use urf::wire::monitor::{self, Ax25Filter, Direction, Kind, Observed, Watch, Watched};
 use weather_api::weather_client::WeatherClient;
@@ -40,7 +41,7 @@ pub(crate) async fn spawn(
     let dst = destination(&igate)?;
     let ports = igate.config().ports.clone();
     if !ports.is_empty() {
-        let name = ax25::Name::new(id.into(), ports.clone());
+        let name = ax25::wire::Name::new(id.into(), ports.clone());
         let endpoint = packet
             .bind::<Ax25>(Bind { name, backlog: None, answer_time: None })
             .await
@@ -132,7 +133,7 @@ async fn dispatch(actions: Vec<Action>, outlets: &mut Outlets) {
                 }
             }
             Action::TransmitRf { port, via, info } => {
-                let beacon = ax25::Send {
+                let beacon = ax25::wire::Send {
                     port,
                     source: *id,
                     destination: *dst,

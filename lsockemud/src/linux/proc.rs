@@ -6,15 +6,15 @@ use std::fmt::Write;
 use std::time::Duration;
 
 use strum::{EnumIter, IntoEnumIterator, IntoStaticStr};
+use urf::ax25::wire::NeighborLink;
+use urf::netrom::Alias;
+use urf::netrom::routing::{Destination, Obsolescence, Word};
+use urf::rose::Address;
+use urf::rose::wire::{NeighborState, Role, Route, SwitchedCall, SwitchedSide};
 use urf::station;
 use urf::station::wire::{Neighbor, NeighborStatus};
-use urf::types::netrom::Alias;
-use urf::types::netrom::routing::{Destination, Obsolescence, Word};
 use urf::types::port;
-use urf::types::rose::Address;
-use urf::wire::ax25::NeighborLink;
 use urf::wire::calls::SequenceNumbers;
-use urf::wire::rose::{NeighborState, Role, Route, SwitchedCall, SwitchedSide};
 
 use crate::associations::Table;
 use crate::linux::ax25::{CircuitOptions, DataLink, Iamdigi, Info};
@@ -174,7 +174,7 @@ struct Node<'a> {
 }
 
 struct RoseNode<'a> {
-    prefix: &'a urf::types::rose::Address,
+    prefix: &'a urf::rose::Address,
     digits: u32,
     routes: Vec<&'a Route>,
 }

@@ -291,7 +291,7 @@ impl AppModes {
 #[derive(Clone)]
 pub struct StationView {
     pub my_id: station::Id,
-    pub my_alias: Option<urf::types::netrom::Alias>,
+    pub my_alias: Option<urf::netrom::Alias>,
     pub config: Arc<urf::config::Config>,
     pub monitor_log: MonitorLog,
     pub started_at: Timestamp,

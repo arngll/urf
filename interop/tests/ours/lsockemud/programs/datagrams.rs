@@ -5,10 +5,10 @@ use std::path::Path;
 use bytes::Bytes;
 use packet_api::v1;
 use rax25_testkit::program::{Linking, Running};
+use urf::ax25::wire::Received;
 use urf::station::testing::id;
 use urf::types::ax25::Hop;
 use urf::types::port;
-use urf::wire::ax25::Received;
 
 use crate::lsockemud::programs::SOURCES;
 use crate::lsockemud::programs::calls::{INTERFACES, Station, established, until};

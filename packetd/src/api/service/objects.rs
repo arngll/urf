@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: ISC
 
 use tonic::Status;
+use urf::arngll::wire::Arngll;
+use urf::rose::wire::SwitchedCall;
 use urf::station::wire::{Objects, ProtocolObjects};
-use urf::wire::arngll::{self, Arngll};
-use urf::wire::ax25;
 use urf::wire::calls::{Circuit, CircuitStatus, Endpoint, EndpointStatus};
-use urf::wire::rose::SwitchedCall;
+use urf::{arngll, ax25};
 
 use super::super::clients::Contact;
 use super::super::descriptor::Descriptor;
@@ -36,7 +36,7 @@ impl Service {
         Ok(named.collect())
     }
 
-    async fn neighbor_links(&self) -> Result<Vec<ax25::NeighborLink>, Status> {
+    async fn neighbor_links(&self) -> Result<Vec<ax25::wire::NeighborLink>, Status> {
         let mut links = match self.0.stack.router() {
             Some(router) => router.links().await.map_err(|NoRouter| stopping())?,
             None => Vec::new(),
@@ -47,9 +47,9 @@ impl Service {
         Ok(links.iter().filter_map(|link| self.neighbor_link(link)).collect())
     }
 
-    fn neighbor_link(&self, link: &NeighborLink) -> Option<ax25::NeighborLink> {
+    fn neighbor_link(&self, link: &NeighborLink) -> Option<ax25::wire::NeighborLink> {
         let LinkKey { port, remote, local } = link.key;
-        Some(ax25::NeighborLink {
+        Some(ax25::wire::NeighborLink {
             neighbor: remote,
             port: self.port_name(port)?,
             local,
@@ -67,7 +67,7 @@ impl Service {
             netrom: self.held_by(client).await,
             rose: self.held_by(client).await,
             arngll: self.arngll_endpoints(client),
-            text_on_layer3_links: ax25::Discarded {
+            text_on_layer3_links: ax25::wire::Discarded {
                 count: discarded.count,
                 bytes: discarded.bytes,
             },
@@ -115,10 +115,10 @@ impl Service {
         described.collect()
     }
 
-    fn arngll_endpoints(&self, client: Option<Number>) -> Vec<arngll::EndpointStatus> {
+    fn arngll_endpoints(&self, client: Option<Number>) -> Vec<arngll::wire::EndpointStatus> {
         let mut live = self.live();
         let described =
-            Arngll::endpoints(&mut live).all().map(|(names, open)| arngll::EndpointStatus {
+            Arngll::endpoints(&mut live).all().map(|(names, open)| arngll::wire::EndpointStatus {
                 number: names.number.0,
                 endpoint: (Some(names.owner) == client).then(|| open.bound.endpoint.clone()),
                 name: open.name.clone(),

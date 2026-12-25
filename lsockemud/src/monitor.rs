@@ -5,8 +5,8 @@ use std::io;
 use rax25_wire::Reply;
 use rustix::io::Errno;
 use tokio::sync::mpsc;
+use urf::ax25::wire::SendRaw;
 use urf::packet::Monitor;
-use urf::wire::ax25::SendRaw;
 use urf::wire::monitor::{self, Observed};
 
 use crate::linux;

@@ -18,17 +18,18 @@ use tokio::sync::{mpsc, oneshot};
 use tokio_stream::Stream;
 use tokio_stream::wrappers::ReceiverStream;
 use tonic::{Request, Response, Status, Streaming};
+use urf::arngll::wire::Arngll;
 use urf::handover::{Tie, Tied};
+use urf::netrom::Alias;
 use urf::station::wire::{CLIENT_KEY, Configuration, Instance, Registered};
 use urf::station::{self, Pattern};
-use urf::types::netrom::Alias;
-use urf::wire::arngll::{self, Arngll};
 use urf::wire::calls::{
     self, Ax25, Bind, Bound, Call, ConnectEvent, ConnectRequest, Endpoint, HandedCall, ListenEvent,
     Netrom, Outcome, Reject, Rose,
 };
 use urf::wire::monitor::Watch;
-use urf::wire::{Found, Local, Malformed, ax25, each, netrom, required, rose, status};
+use urf::wire::{Found, Local, Malformed, each, required, status};
+use urf::{arngll, ax25, netrom, rose};
 
 use super::calls::Table;
 use super::circuit;
@@ -126,10 +127,10 @@ macro_rules! binds {
 }
 
 binds! {
-    Ax25 in ax25 by answer_calls: urf::wire::ax25::Name, ListenEvent<Ax25>, Bound<Ax25>, listener::Id;
-    Netrom in netrom by answer_calls: netrom::Name, ListenEvent<Netrom>, Bound<Netrom>, Option<listener::Id>;
-    Rose in rose by answer_calls: rose::Name, ListenEvent<Rose>, Bound<Rose>, listener::Id;
-    Arngll in arngll by hear_packets: arngll::Name, arngll::ListenEvent, arngll::Bound, listener::Id;
+    Ax25 in ax25 by answer_calls: urf::ax25::wire::Name, ListenEvent<Ax25>, Bound<Ax25>, listener::Id;
+    Netrom in netrom by answer_calls: netrom::wire::Name, ListenEvent<Netrom>, Bound<Netrom>, Option<listener::Id>;
+    Rose in rose by answer_calls: rose::wire::Name, ListenEvent<Rose>, Bound<Rose>, listener::Id;
+    Arngll in arngll by hear_packets: arngll::wire::Name, arngll::wire::ListenEvent, arngll::wire::Bound, listener::Id;
 }
 
 trait Rung:
@@ -468,18 +469,18 @@ impl Service {
         _names: descriptor::Names,
         _open: &Open<Arngll>,
         listener: listener::Id,
-        events: mpsc::Sender<arngll::ListenEvent>,
+        events: mpsc::Sender<arngll::wire::ListenEvent>,
     ) -> Option<endpoint::Handle> {
         Some(endpoint::hearing(
             self.0.switch.listeners().listen_arngll(listener)?,
-            arngll::ListenEvent::Received,
-            arngll::ListenEvent::PortChanged,
-            arngll::ListenEvent::Dropped,
+            arngll::wire::ListenEvent::Received,
+            arngll::wire::ListenEvent::PortChanged,
+            arngll::wire::ListenEvent::Dropped,
             events,
         ))
     }
 
-    fn ax25_ports(&self, name: &urf::wire::ax25::Name) -> Result<Ports, Status> {
+    fn ax25_ports(&self, name: &urf::ax25::wire::Name) -> Result<Ports, Status> {
         let ports = name
             .ports
             .iter()
@@ -503,14 +504,14 @@ impl Service {
             .collect()
     }
 
-    fn ax25_answers(&self, name: &ax25::Name, ports: Ports) -> Answers<ax25::Name> {
+    fn ax25_answers(&self, name: &ax25::wire::Name, ports: Ports) -> Answers<ax25::wire::Name> {
         match &name.role {
-            ax25::Role::Station { station, lists } => {
+            ax25::wire::Role::Station { station, lists } => {
                 let names = self.ax25_names(&ports, *station, &ax25_lists(lists.as_ref()));
                 let takes = Takes::from(lists.as_ref());
                 Answers { name: name.clone(), address: pattern(*station), ports, takes, names }
             }
-            ax25::Role::Digipeater(id) => {
+            ax25::wire::Role::Digipeater(id) => {
                 let on = self.on_ports(&ports);
                 let names = on.into_iter().map(|port| Name::Digipeater { port, id: *id }).collect();
                 let address = Address::Digipeater(*id);
@@ -559,7 +560,7 @@ impl Service {
         contact: &Contact,
         live: &mut Live,
         (station, advertisement): (Pattern, Option<Advertisement>),
-        name: netrom::Name,
+        name: netrom::wire::Name,
         asked: (Option<NonZeroUsize>, Option<Duration>),
     ) -> Result<Bound<Netrom>, Status> {
         if self.alias_taken(live, advertisement.as_ref()) {
@@ -584,8 +585,8 @@ impl Service {
         &self,
         contact: &Contact,
         live: &mut Live,
-        (node, families): (station::Id, &netrom::Families),
-        name: netrom::Name,
+        (node, families): (station::Id, &netrom::wire::Families),
+        name: netrom::wire::Name,
         asked: (Option<NonZeroUsize>, Option<Duration>),
     ) -> Result<Bound<Netrom>, Status> {
         let names = families.iter().map(|family| Name::Datagrams { node, family }).collect();
@@ -608,7 +609,7 @@ impl Service {
         if !self.0.stack.offers_rose() {
             return Err(not_offered("ROSE"));
         }
-        let rose::Name { address, ax25, .. } = bind.name;
+        let rose::wire::Name { address, ax25, .. } = bind.name;
         let mut live = self.live();
         self.rose_node_at(address)?;
         let (takes, names) = rose_names(&bind.name);
@@ -623,7 +624,11 @@ impl Service {
         Ok(self.answer_on(contact, &mut live, answers, asked)?.0)
     }
 
-    fn bind_arngll(&self, contact: &Contact, bind: &arngll::Bind) -> Result<arngll::Bound, Status> {
+    fn bind_arngll(
+        &self,
+        contact: &Contact,
+        bind: &arngll::wire::Bind,
+    ) -> Result<arngll::wire::Bound, Status> {
         let port = self.port_named(&bind.name.port, "arngll.name.port")?;
         let address = bind.name.address.ham_addr();
         let names = arngll_names(port, address, bind.name.protocols.as_ref());
@@ -634,7 +639,7 @@ impl Service {
         let protocols = listed_protocols(bind.name.protocols.as_ref());
         let listener = self.0.switch.listeners().bind_arngll(port, address, groups, protocols);
         let bound =
-            arngll::Bound { endpoint: self.0.clients.name(issued), number: issued.number.0 };
+            arngll::wire::Bound { endpoint: self.0.clients.name(issued), number: issued.number.0 };
         let (name, bound_as) = (bind.name.clone(), bound.clone());
         let open = Open {
             name,
@@ -1007,7 +1012,7 @@ impl Packet for Service {
         let contact = self.contact(&request)?;
         let asked = request.into_inner();
         let endpoint: Endpoint<Arngll> = required(asked.endpoint, "endpoint")?;
-        let groups: Vec<urf::types::arngll::Group> = each(asked.groups, "groups")?;
+        let groups: Vec<urf::arngll::Group> = each(asked.groups, "groups")?;
         let number = contact.ours(&endpoint)?;
         let mut live = self.live();
         let open = live.arngll.get_mut(number)?;
@@ -1251,7 +1256,7 @@ mod watching;
 #[cfg(test)]
 mod tests;
 
-fn ax25_lists(lists: Option<&ax25::Listed>) -> Vec<Lists> {
+fn ax25_lists(lists: Option<&ax25::wire::Listed>) -> Vec<Lists> {
     lists.map_or_else(
         || vec![Lists::Nothing],
         |listed| listed.pids.iter().map(|pid| Lists::Pid(pid.into())).collect(),
@@ -1260,8 +1265,8 @@ fn ax25_lists(lists: Option<&ax25::Listed>) -> Vec<Lists> {
 
 fn arngll_names(
     port: port::Num,
-    address: urf::types::arngll::HamAddr,
-    protocols: Option<&arngll::Protocols>,
+    address: urf::arngll::HamAddr,
+    protocols: Option<&arngll::wire::Protocols>,
 ) -> Vec<Name> {
     match protocols {
         None => vec![Name::Arngll { port, address, protocol: None }],
@@ -1272,8 +1277,8 @@ fn arngll_names(
     }
 }
 
-fn rose_names(name: &rose::Name) -> (Takes, Vec<Name>) {
-    let rose::Name { address, ax25, ref identifiers } = *name;
+fn rose_names(name: &rose::wire::Name) -> (Takes, Vec<Name>) {
+    let rose::wire::Name { address, ax25, ref identifiers } = *name;
     let Some(listed) = identifiers else {
         return (Takes::Rest, vec![Name::Rose { address, ax25, identifier: None }]);
     };
@@ -1288,27 +1293,29 @@ fn rose_names(name: &rose::Name) -> (Takes, Vec<Name>) {
 enum NetromBinding {
     CallsOnly,
     Station(Pattern, Option<Advertisement>),
-    Datagrams(station::Id, netrom::Families),
+    Datagrams(station::Id, netrom::wire::Families),
 }
 
-fn netrom_binding(name: netrom::Name) -> NetromBinding {
+fn netrom_binding(name: netrom::wire::Name) -> NetromBinding {
     match name {
-        netrom::Name::CallsOnly => NetromBinding::CallsOnly,
-        netrom::Name::Station { id, advertise } => {
+        netrom::wire::Name::CallsOnly => NetromBinding::CallsOnly,
+        netrom::wire::Name::Station { id, advertise } => {
             let aliases: Vec<_> = advertise.into_iter().map(|of| (of.alias, of.quality)).collect();
             let advertises = !aliases.is_empty();
             let advertisement = advertises.then_some(Advertisement { station: id, aliases });
             NetromBinding::Station(id.into(), advertisement)
         }
-        netrom::Name::AnySsid(callsign) => {
+        netrom::wire::Name::AnySsid(callsign) => {
             NetromBinding::Station(Pattern { callsign, ssid: None }, None)
         }
-        netrom::Name::Datagrams { node, families } => NetromBinding::Datagrams(node, families),
+        netrom::wire::Name::Datagrams { node, families } => {
+            NetromBinding::Datagrams(node, families)
+        }
     }
 }
 
 fn listed_protocols(
-    protocols: Option<&arngll::Protocols>,
-) -> Option<std::collections::BTreeSet<urf::types::arngll::Protocol>> {
+    protocols: Option<&arngll::wire::Protocols>,
+) -> Option<std::collections::BTreeSet<urf::arngll::Protocol>> {
     Some(protocols?.iter().collect())
 }

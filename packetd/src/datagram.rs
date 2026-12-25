@@ -13,8 +13,8 @@ use std::collections::BTreeSet;
 
 use bytes::Bytes;
 use protocol::arngll::Direction;
+use urf::arngll::HamAddr;
 use urf::station;
-use urf::types::arngll::HamAddr;
 use urf_protocol::ax25::Pid;
 
 use crate::listener::Ports;

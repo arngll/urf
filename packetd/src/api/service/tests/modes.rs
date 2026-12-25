@@ -48,7 +48,7 @@ async fn a_call_is_answered_and_kept_in_the_mode_its_caller_used() {
     let mut events = station.listen(&client, &bound.endpoint).await.unwrap();
     station.hears_in(IL2P, &sabm("N7LEM", "KZ2X-7"));
     let ring: Ring<Ax25> = rung(&mut events).await;
-    assert_eq!(ring.caller, ax25::Caller { link: il2p(), ..caller("N7LEM", "KZ2X-7") });
+    assert_eq!(ring.caller, ax25::wire::Caller { link: il2p(), ..caller("N7LEM", "KZ2X-7") });
     let Outcome::Connected(connected) = station.answer_ax25(&client, &ring.ringing).await.unwrap()
     else {
         panic!("not connected");
@@ -67,7 +67,7 @@ async fn a_call_is_dialed_in_the_mode_of_the_neighbor_it_goes_to_first() {
     let modes = BTreeMap::from([(id("K1ABC"), port::Neighbor::sent_to_in(IL2P))]);
     station.switch.mac(VHF).unwrap().neighbors_are(modes);
     let via = Via::new(vec![id("K1ABC")]).unwrap();
-    let through = ax25::Dial { destination: id("N7LEM"), via, ..to_w1aw() };
+    let through = ax25::wire::Dial { destination: id("N7LEM"), via, ..to_w1aw() };
     let default = Mode { modulation: Modulation::Afsk1200, framing: Framing::Hdlc };
     let _direct = station.dial_ax25(&client, "KZ2X-7", to_w1aw()).await.unwrap();
     assert_eq!(station.sends_in().await, (UnnumberedKind::Sabm, Some(default)));
@@ -105,7 +105,7 @@ fn offering(modes: &[Mode]) -> link::Port {
         offers: link::Offers::Radio { default: Some(default), modes },
         bit_rate: 1200,
         largest_frame: 256,
-        arngll_protocol: urf::types::arngll::Protocol::new(1),
+        arngll_protocol: urf::arngll::Protocol::new(1),
     }
 }
 
@@ -125,7 +125,7 @@ async fn endpoints_on_a_port_are_told_once_when_what_it_offers_changes() {
     for now in [offering(&[IL2P]), offering(&[])] {
         assert_eq!(next::<Ax25, _>(&mut everywhere).await, ListenEvent::PortChanged(now.clone()));
         let told = packets::arngll_event(&mut arngll).await;
-        assert_eq!(told, urf::wire::arngll::ListenEvent::PortChanged(now));
+        assert_eq!(told, urf::arngll::wire::ListenEvent::PortChanged(now));
     }
     let nothing = tokio::time::timeout(Duration::from_millis(20), on_uhf.next()).await;
     assert!(nothing.is_err(), "told of a port it is not on");
@@ -135,14 +135,15 @@ async fn endpoints_on_a_port_are_told_once_when_what_it_offers_changes() {
 async fn what_a_port_comes_to_offer_may_be_named_by_a_call_and_by_a_packet() {
     let station = station();
     let client = station.registered().await;
-    let dial = || ax25::Dial { mode: Some(IL2P), ..to_w1aw() };
+    let dial = || ax25::wire::Dial { mode: Some(IL2P), ..to_w1aw() };
     let refused = station.dial_ax25(&client, "KZ2X-7", dial()).await.err().unwrap();
     assert_eq!(reason(&refused), ErrorReason::ModeNotOffered);
     station.switch.modem_lists(VHF, vec![IL2P]);
     let _dialed = station.dial_ax25(&client, "KZ2X-7", dial()).await.unwrap();
     assert_eq!(station.sends_in().await, (UnnumberedKind::Sabm, Some(IL2P)));
 
-    let beacon = ax25::Send { mode: Some(IL2P), ..packets::packet("KZ2X-9", "QST", b"hello") };
+    let beacon =
+        ax25::wire::Send { mode: Some(IL2P), ..packets::packet("KZ2X-9", "QST", b"hello") };
     station.sends_ui(&client, beacon).await.unwrap();
     assert_eq!(station.on_the_air().await.mode, Some(IL2P));
     let frame = urf::types::ax25::Frame {
@@ -157,11 +158,11 @@ async fn what_a_port_comes_to_offer_may_be_named_by_a_call_and_by_a_packet() {
         info: Bytes::from_static(b"raw"),
     };
     let _bound = station.bind_ax25(&client, ax25("KZ2X-8")).await.unwrap();
-    let raw = ax25::SendRaw { mode: Some(IL2P), ..packets::raw(frame) };
+    let raw = ax25::wire::SendRaw { mode: Some(IL2P), ..packets::raw(frame) };
     station.sends_raw(&client, raw).await.unwrap();
     assert_eq!(station.on_the_air().await.mode, Some(IL2P));
-    let to_all = urf::wire::arngll::Destination::AllStations;
-    let message = urf::wire::arngll::Send { mode: Some(IL2P), ..packets::message(to_all) };
+    let to_all = urf::arngll::wire::Destination::AllStations;
+    let message = urf::arngll::wire::Send { mode: Some(IL2P), ..packets::message(to_all) };
     station.sends_arngll(&client, message).await.unwrap();
     assert_eq!(station.on_the_air().await.mode, Some(IL2P));
 }
@@ -174,16 +175,18 @@ async fn a_beacon_announcing_a_smaller_mtu_is_told_of_and_bounds_what_is_sent() 
     let bound = station.bind_ax25(&client, ax25("KZ2X-7")).await.unwrap();
     let mut events = station.listen(&client, &bound.endpoint).await.unwrap();
     let says = Beacon { protocol: 1, params: vec![Param::PhyMtu(200)], nonce: None };
-    let to_all = urf::types::arngll::HamAddr::BROADCAST;
-    let from = urf::types::arngll::testing::ham("N7LEM");
+    let to_all = urf::arngll::HamAddr::BROADCAST;
+    let from = urf::arngll::testing::ham("N7LEM");
     let beacon = protocol::arngll::FrameInfo::data(to_all, from, None)
         .as_type(protocol::arngll::FrameType::Beacon)
         .to_vec(&says.encode());
     station.switch.route_frame(VHF, &beacon);
     let smaller = link::Port { largest_frame: 172, ..offering(&[]) };
     assert_eq!(next::<Ax25, _>(&mut events).await, ListenEvent::PortChanged(smaller));
-    let long =
-        ax25::Send { info: Bytes::from(vec![0; 173]), ..packets::packet("KZ2X-9", "QST", b"") };
+    let long = ax25::wire::Send {
+        info: Bytes::from(vec![0; 173]),
+        ..packets::packet("KZ2X-9", "QST", b"")
+    };
     let refused = station.sends_ui(&client, long).await.unwrap_err();
     let why = "ax25.info: 173 bytes is more than the 172 of a frame on vhf";
     assert_eq!((reason(&refused), refused.message()), (ErrorReason::Malformed, why));

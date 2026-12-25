@@ -3,15 +3,15 @@
 use std::collections::BTreeSet;
 use std::fmt::Write;
 
+use urf::netrom::routing::Destination;
 use urf::packet::identity::Identity;
+use urf::rose::Prefix;
 use urf::station::Id;
 use urf::station::wire::{
     Configuration, Identity as Station, Loopback, Neighbor, NeighborStatus, PortIdentity, Routes,
     Step,
 };
-use urf::types::netrom::routing::Destination;
-use urf::types::rose::Prefix;
-use urf::wire::{ax25, netrom, rose};
+use urf::{ax25, netrom, rose};
 
 fn listed<'a>(ids: impl IntoIterator<Item = &'a Id>) -> String {
     ids.into_iter().map(|id| format!(" {id}")).collect()
@@ -28,13 +28,13 @@ fn port(port: &PortIdentity) -> String {
     out
 }
 
-fn rose_node(node: &rose::Node) -> String {
+fn rose_node(node: &rose::wire::Node) -> String {
     let addresses = std::iter::once(&node.address).chain(&node.coverage);
     let at: String = addresses.map(|address| format!(" {}", address.hyphenated())).collect();
     format!("rose node {} at{at}", node.ax25)
 }
 
-fn prefix_block((prefix, options): (&Prefix, &BTreeSet<rose::Workaround>)) -> String {
+fn prefix_block((prefix, options): (&Prefix, &BTreeSet<rose::wire::Workaround>)) -> String {
     let options: Vec<String> = options.iter().map(ToString::to_string).collect();
     let options = options.join("; ");
     if prefix.digits() == 0 {
@@ -44,11 +44,11 @@ fn prefix_block((prefix, options): (&Prefix, &BTreeSet<rose::Workaround>)) -> St
     }
 }
 
-fn rose(node: &rose::Node) -> impl Iterator<Item = String> {
+fn rose(node: &rose::wire::Node) -> impl Iterator<Item = String> {
     std::iter::once(rose_node(node)).chain(node.far_ends.iter().map(prefix_block))
 }
 
-fn netrom_node(node: &netrom::Node) -> String {
+fn netrom_node(node: &netrom::wire::Node) -> String {
     let mut out = format!("netrom node {}", node.id);
     if let Some(alias) = node.alias {
         let _ = write!(out, " alias {alias}");
@@ -88,7 +88,7 @@ fn options(names: &[String]) -> String {
     if names.is_empty() { String::new() } else { format!(" options {}", names.join(" ")) }
 }
 
-fn netrom_settings(netrom: netrom::NeighborSettings) -> String {
+fn netrom_settings(netrom: netrom::wire::NeighborSettings) -> String {
     let mut out = String::from(" netrom");
     if let Some(quality) = netrom.quality {
         let _ = write!(out, " quality {}", quality.get());
@@ -113,7 +113,7 @@ fn observed(status: &NeighborStatus) -> String {
     out
 }
 
-fn rose_route(route: &rose::Route) -> String {
+fn rose_route(route: &rose::wire::Route) -> String {
     let shown = usize::try_from(route.digits.get()).unwrap_or(0).max(1);
     let prefix: String = route.prefix.digits().chars().take(shown).collect();
     format!(
@@ -135,10 +135,10 @@ fn destination(node: &Destination) -> String {
     )
 }
 
-fn ax25_name(role: &ax25::Role) -> String {
+fn ax25_name(role: &ax25::wire::Role) -> String {
     match role {
-        ax25::Role::Station { station, .. } => station.to_string(),
-        ax25::Role::Digipeater(id) => format!("{id} digipeater"),
+        ax25::wire::Role::Station { station, .. } => station.to_string(),
+        ax25::wire::Role::Digipeater(id) => format!("{id} digipeater"),
     }
 }
 
@@ -153,14 +153,14 @@ fn loopback(name: &Loopback) -> String {
     }
 }
 
-fn netrom_loopback(name: &netrom::Name) -> String {
+fn netrom_loopback(name: &netrom::wire::Name) -> String {
     match name.station() {
         Some(station) => format!("loopback netrom {station}"),
         None => "loopback netrom".to_owned(),
     }
 }
 
-fn rose_loopback(name: &rose::Name) -> String {
+fn rose_loopback(name: &rose::wire::Name) -> String {
     let at = name.address.hyphenated();
     match name.ax25 {
         Some(ax25) => format!("loopback rose {ax25} at {at}"),

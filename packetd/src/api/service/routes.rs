@@ -2,10 +2,11 @@
 
 use packet_api::v1::ErrorReason;
 use tonic::Status;
+use urf::netrom::routing::{self, Word};
 use urf::station;
 use urf::station::wire::{Loopback, RouteRemove, Routes};
-use urf::types::netrom::routing::{self, Word};
-use urf::wire::{ax25, netrom, rose, status};
+use urf::wire::status;
+use urf::{ax25, netrom, rose};
 
 use super::{Service, not_offered, stopping};
 use crate::identity::RoseRoute;
@@ -16,7 +17,7 @@ fn not_found(what: &str) -> Status {
 }
 
 impl Service {
-    pub(super) fn rose_route(&self, route: &rose::Route) -> Result<RoseRoute, Status> {
+    pub(super) fn rose_route(&self, route: &rose::wire::Route) -> Result<RoseRoute, Status> {
         Ok(RoseRoute {
             prefix: route.prefix,
             digits: route.digits,
@@ -65,10 +66,10 @@ impl Service {
         })
     }
 
-    fn rose_routes(&self) -> Vec<rose::Route> {
+    fn rose_routes(&self) -> Vec<rose::wire::Route> {
         let routes = self.0.stack.routes();
         let given = |route: &RoseRoute| {
-            Some(rose::Route {
+            Some(rose::wire::Route {
                 prefix: route.prefix,
                 digits: route.digits,
                 neighbor: route.neighbor,
@@ -100,10 +101,10 @@ impl Service {
     }
 }
 
-fn netrom_loopback(name: &netrom::Name) -> Option<Loopback> {
+fn netrom_loopback(name: &netrom::wire::Name) -> Option<Loopback> {
     name.station().map(|_| Loopback::Netrom(name.clone()))
 }
 
-fn station_loopback(name: &ax25::Name) -> Option<Loopback> {
-    matches!(name.role, ax25::Role::Station { .. }).then(|| Loopback::Ax25(name.clone()))
+fn station_loopback(name: &ax25::wire::Name) -> Option<Loopback> {
+    matches!(name.role, ax25::wire::Role::Station { .. }).then(|| Loopback::Ax25(name.clone()))
 }

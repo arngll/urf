@@ -15,7 +15,7 @@ use super::xid::{Negotiation, Order};
 use crate::timers::{Attempt, TimerChange};
 use bitflags::bitflags;
 use bytes::Bytes;
-use urf::codec::ax25::{Frame, Unnumbered};
+use urf::ax25::codec::{Frame, Unnumbered};
 use urf::station;
 use urf_protocol::ax25::{
     ControlField, Final, Modulus, Poll, Seq, SupervisoryKind, UnnumberedKind,

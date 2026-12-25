@@ -8,14 +8,14 @@ use packet_api::v1;
 use urf_protocol::ax25::{Modulus, Pid};
 use urf_protocol::seq::SequenceNumbers;
 
-use super::link::{Attempt, Link, Mode, Reception};
-use super::{
-    Bounded, Conflict, Malformed, Settings, Via, duration, each, length, moment, octet, optional,
-    port_name, port_names, reasons, required, required_pair, span, wires,
-};
 use crate::station;
 use crate::types::ax25::{Frame, Hop};
 use crate::types::port;
+use crate::wire::link::{Attempt, Link, Mode, Reception};
+use crate::wire::{
+    Bounded, Conflict, Malformed, Settings, Via, duration, each, length, moment, octet, optional,
+    port_name, port_names, reasons, required, required_pair, span, wires,
+};
 
 #[cfg(any(test, feature = "test-util"))]
 pub mod testing;
@@ -233,7 +233,7 @@ pub enum Setting {
     Compression(bool),
 }
 
-impl super::Setting for Setting {
+impl crate::wire::Setting for Setting {
     type Name = OptionName;
 
     fn name(&self) -> Self::Name {

@@ -123,12 +123,12 @@ pub(super) async fn soon<T>(what: impl Future<Output = T>) -> T {
     tokio::time::timeout(SOON, what).await.expect("it happens soon")
 }
 
-pub(super) fn n7lem() -> ax25::Name {
+pub(super) fn n7lem() -> ax25::wire::Name {
     ax25("N7LEM").name
 }
 
-pub(super) fn here() -> ax25::Dial {
-    ax25::Dial { destination: id("KZ2X-7"), port: None, ..to_w1aw() }
+pub(super) fn here() -> ax25::wire::Dial {
+    ax25::wire::Dial { destination: id("KZ2X-7"), port: None, ..to_w1aw() }
 }
 
 pub(super) async fn ring(endpoint: &mut urf::packet::Endpoint<Ax25>) -> Rung<Ax25> {
@@ -147,11 +147,11 @@ async fn circuit_between(caller: &Handle, called: &Handle) -> (Circuit<Ax25>, Ci
 }
 
 fn shutdown() -> Closed<Ax25> {
-    Closed::Ended(Cause::Protocol(ax25::Ended::Shutdown))
+    Closed::Ended(Cause::Protocol(ax25::wire::Ended::Shutdown))
 }
 
 pub(super) fn disconnected() -> Closed<Ax25> {
-    Closed::Ended(Cause::Protocol(ax25::Ended::Disconnected))
+    Closed::Ended(Cause::Protocol(ax25::wire::Ended::Disconnected))
 }
 
 #[tokio::test]
@@ -237,7 +237,7 @@ async fn a_call_refused_says_so_in_its_protocols_terms() {
     let Err(NotConnected::Failed(cause)) = soon(dialing.connected()).await else {
         panic!("W1AW refused the call");
     };
-    assert_eq!(cause, Cause::Protocol(ax25::NotConnected::Refused));
+    assert_eq!(cause, Cause::Protocol(ax25::wire::NotConnected::Refused));
 }
 
 #[tokio::test]
@@ -375,11 +375,11 @@ async fn an_option_is_set_read_and_refused_in_its_place_among_the_packets() {
     assert_eq!(station.sends().await, (id("W1AW"), UnnumberedKind::Sabm));
     station.hears(&response(Unnumbered::Ua, "N7LEM"));
     let circuit = soon(dialing.connected()).await.unwrap();
-    let paclen = ax25::Setting::Paclen(Bounded::new(64).unwrap());
+    let paclen = ax25::wire::Setting::Paclen(Bounded::new(64).unwrap());
     let writer = circuit.writer();
     assert_eq!(soon(writer.set(paclen.clone())).await, Ok(Ok(paclen.clone())));
-    assert_eq!(soon(writer.get(ax25::OptionName::Paclen)).await, Ok(Ok(paclen)));
-    let compression = ax25::Setting::Compression(true);
+    assert_eq!(soon(writer.get(ax25::wire::OptionName::Paclen)).await, Ok(Ok(paclen)));
+    let compression = ax25::wire::Setting::Compression(true);
     assert_eq!(soon(writer.set(compression)).await, Ok(Err(OptionRefused::NotLive)));
 }
 
@@ -391,7 +391,7 @@ async fn a_circuits_pid_is_not_changed_while_it_lives() {
     assert_eq!(station.sends().await, (id("W1AW"), UnnumberedKind::Sabm));
     station.hears(&response(Unnumbered::Ua, "N7LEM"));
     let circuit = soon(dialing.connected()).await.unwrap();
-    let ip = ax25::Setting::Pid(ax25::ClientPid::try_from(0xCC).unwrap());
+    let ip = ax25::wire::Setting::Pid(ax25::wire::ClientPid::try_from(0xCC).unwrap());
     assert_eq!(soon(circuit.writer().set(ip)).await, Ok(Err(OptionRefused::NotLive)));
 }
 
@@ -432,7 +432,7 @@ async fn a_request_packetd_refuses_gives_the_reason() {
     let station = station();
     let client = station.client().await;
     let nowhere = port::Name::parse("hf").unwrap();
-    let dial = ax25::Dial { port: Some(nowhere), ..to_w1aw() };
+    let dial = ax25::wire::Dial { port: Some(nowhere), ..to_w1aw() };
     let refused = client.dial::<Ax25>(n7lem(), dial).await.err().unwrap();
     assert!(matches!(refused, Error::Refused(_)), "{refused:?}");
     assert_eq!(refused.reason(), Some(ErrorReason::NoSuchPort));
@@ -475,8 +475,9 @@ async fn a_client_let_go_of_leaves_no_connection_behind() {
 #[tokio::test]
 async fn an_arngll_endpoint_hears_the_packets_for_its_address() {
     use protocol::arngll::FrameInfo;
-    use urf::types::arngll::{Address, testing::ham};
-    use urf::wire::arngll::{Arngll, Bind, ListenEvent, Name};
+    use urf::arngll::Address;
+    use urf::arngll::testing::ham;
+    use urf::arngll::wire::{Arngll, Bind, ListenEvent, Name};
     let station = station();
     let client = station.client().await;
     let (address, port) = (Address::parse("KZ2X").unwrap(), port::Name::parse("vhf").unwrap());
@@ -558,7 +559,7 @@ async fn a_call_whose_answer_packetd_refuses_rings_on_and_can_be_answered_again(
     let mut endpoint = called.bind::<Ax25>(ax25("KZ2X-7")).await.unwrap();
     let _attachment = station.text_on_a_layer_3_link();
     let mut rung = ring(&mut endpoint).await;
-    let compression = Settings::new(vec![ax25::Setting::Compression(true)]).unwrap();
+    let compression = Settings::new(vec![ax25::wire::Setting::Compression(true)]).unwrap();
     match soon(rung.answer(compression)).await {
         Err(NotConnected::Error(why)) => assert_eq!(why.reason(), Some(ErrorReason::NotLive)),
         Err(why) => panic!("{why}"),
@@ -614,12 +615,12 @@ async fn the_monitor_gives_the_frames_asked_for_and_goes_on_after_the_connection
 async fn packets_are_sent_and_one_packetd_refuses_gives_the_reason() {
     let station = station();
     let client = station.client().await;
-    let packet = ax25::Send {
+    let packet = ax25::wire::Send {
         port: port::Name::parse("vhf").unwrap(),
         source: id("N7LEM"),
         destination: id("APRS"),
         via: Via::DIRECT,
-        pid: ax25::ClientPid::TEXT,
+        pid: ax25::wire::ClientPid::TEXT,
         info: Bytes::from_static(b"!hi"),
         mode: None,
     };
@@ -633,17 +634,17 @@ async fn packets_are_sent_and_one_packetd_refuses_gives_the_reason() {
         pid: None,
         info: Bytes::new(),
     };
-    let raw = ax25::SendRaw { port: packet.port.clone(), frame, mode: None };
+    let raw = ax25::wire::SendRaw { port: packet.port.clone(), frame, mode: None };
     let refused = client.send_raw(raw.clone()).await.unwrap_err();
     assert_eq!(refused.reason(), Some(ErrorReason::SourceNotBound));
     let _endpoint = client.bind::<Ax25>(ax25("N7LEM")).await.unwrap();
     client.send_raw(raw).await.unwrap();
     assert_eq!(station.sends().await, (id("W1AW"), UnnumberedKind::Sabm));
     let sent = client
-        .send_arngll(packets::message(urf::wire::arngll::Destination::AllStations))
+        .send_arngll(packets::message(urf::arngll::wire::Destination::AllStations))
         .await
         .unwrap();
-    assert_eq!(sent, urf::wire::arngll::Sent { acknowledged: false, tries: 1 });
+    assert_eq!(sent, urf::arngll::wire::Sent { acknowledged: false, tries: 1 });
 }
 
 #[tokio::test]
@@ -674,7 +675,7 @@ async fn the_stations_identity_neighbors_and_routes_are_set_and_read_back() {
     let neighbors = client.neighbors().await.unwrap();
     assert_eq!(neighbors.iter().map(|n| &n.neighbor).collect::<Vec<_>>(), [&neighbor]);
 
-    let route = rose::Route {
+    let route = rose::wire::Route {
         prefix: X121::parse_str("2043000000").unwrap(),
         digits: Bounded::new(4).unwrap(),
         neighbor: id("N7LEM"),
@@ -732,8 +733,9 @@ async fn a_monitor_let_go_of_stops_watching() {
 #[tokio::test]
 async fn an_arngll_endpoints_groups_are_replaced_while_it_listens() {
     use protocol::arngll::FrameInfo;
-    use urf::types::arngll::{Address, Group, testing::ham};
-    use urf::wire::arngll::{Arngll, Bind, Destination, ListenEvent, Name};
+    use urf::arngll::testing::ham;
+    use urf::arngll::wire::{Arngll, Bind, Destination, ListenEvent, Name};
+    use urf::arngll::{Address, Group};
     let station = station();
     let client = station.client().await;
     let (a, b) = (Group::Ipv4([0, 0, 1]), Group::Ipv4([0, 0, 2]));

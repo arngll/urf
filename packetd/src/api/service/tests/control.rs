@@ -10,10 +10,10 @@ use packet_api::v1::station_client::StationClient;
 use tonic::Code;
 use tonic::transport::Channel;
 use urf::dial;
+use urf::netrom::wire::NeighborSettings;
 use urf::packet::{Control, Handle};
 use urf::station::wire::Step::{Taken, TakenBefore};
 use urf::station::wire::{Info, Neighbor};
-use urf::wire::netrom::NeighborSettings;
 
 use super::client::soon;
 use super::neighbors::direct;

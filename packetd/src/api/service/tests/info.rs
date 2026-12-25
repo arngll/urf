@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: ISC
 
+use urf::arngll;
 use urf::station::wire::{Info, ports};
-use urf::types::arngll;
 use urf::wire::calls::Offered;
 use urf::wire::link::{Offers, Port};
 
@@ -17,9 +17,9 @@ impl Station {
 
 #[tokio::test]
 async fn info_gives_what_each_protocol_offers_and_the_figures_of_a_stream() {
-    use ax25::OptionName as A;
-    use netrom::OptionName as N;
-    use rose::OptionName as R;
+    use ax25::wire::OptionName as A;
+    use netrom::wire::OptionName as N;
+    use rose::wire::OptionName as R;
     let station = station_with(true, true);
     let request = Request::new(v1::RegisterRequest {});
     let mut registration = station.service.register(request).await.unwrap().into_inner();

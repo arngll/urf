@@ -8,12 +8,12 @@ use proptest::sample::Index;
 use strum::IntoEnumIterator;
 
 use super::*;
+use crate::ax25;
 use crate::packet::double::{Double, serve_control};
+use crate::rose::{Address, MaxCalls};
 use crate::station::testing::id;
 use crate::station::wire::{NeighborOptions, Routes};
-use crate::types::rose::{Address, MaxCalls};
 use crate::wire::Bounded;
-use crate::wire::ax25;
 use crate::wire::link::{Framing, Modulation};
 
 async fn control(double: Double) -> (tempfile::TempDir, Control) {
@@ -63,8 +63,8 @@ fn quality(quality: u8) -> NeighborSettings {
     NeighborSettings { quality: Quality::new(quality), inp3: false }
 }
 
-fn route(prefix: &str, neighbor: &str) -> rose::Route {
-    rose::Route {
+fn route(prefix: &str, neighbor: &str) -> rose::wire::Route {
+    rose::wire::Route {
         prefix: x121(prefix),
         digits: Bounded::new(4).unwrap(),
         neighbor: id(neighbor),
@@ -131,12 +131,12 @@ fn a_packetctl_file_is_where_packetd_is_and_the_identity_neighbors_and_routes_it
         file.identity,
         Identity {
             station: station::wire::Identity {
-                netrom: Some(netrom::Node {
+                netrom: Some(netrom::wire::Node {
                     id: id("KZ2X-1"),
                     alias: Some(Alias::new("KZ2X").unwrap()),
                     addresses: Default::default(),
                 }),
-                rose: Some(rose::Node {
+                rose: Some(rose::wire::Node {
                     ax25: id("KZ2X-7"),
                     address: x121("3100123456"),
                     coverage: vec![x121("3100123457")],
@@ -185,7 +185,7 @@ reserve {
     let station = file.identity.station;
     assert_eq!(
         station.netrom.unwrap(),
-        netrom::Node {
+        netrom::wire::Node {
             id: id("KZ2X-1"),
             alias: None,
             addresses: [id("KZ2X-5"), id("KZ2X-6")].into(),
@@ -193,7 +193,7 @@ reserve {
     );
     assert_eq!(
         station.rose.unwrap(),
-        rose::Node {
+        rose::wire::Node {
             ax25: id("KZ2X-7"),
             address: x121("3100123456"),
             coverage: vec![x121("3100123457"), x121("3100123458"), x121("3100123459")],
@@ -399,8 +399,8 @@ port "vhf" {
 "#;
     let file = File::parse(text).unwrap();
     let options = NeighborOptions {
-        link: BTreeSet::from([ax25::Workaround::LongInfoFields]),
-        call: BTreeSet::from([rose::Workaround::NoInterrupts]),
+        link: BTreeSet::from([ax25::wire::Workaround::LongInfoFields]),
+        call: BTreeSet::from([rose::wire::Workaround::NoInterrupts]),
     };
     let k2abc = Neighbor { options, ..neighbor("K2ABC-7", None) };
     assert_eq!(file.identity.neighbors, [k2abc, neighbor("W2XYZ", None)]);
@@ -424,13 +424,13 @@ port "vhf" {
 "#;
     let file = File::parse(text).unwrap();
     let options = NeighborOptions {
-        link: ax25::Workaround::iter().collect(),
-        call: rose::Workaround::iter().collect(),
+        link: ax25::wire::Workaround::iter().collect(),
+        call: rose::wire::Workaround::iter().collect(),
     };
     assert_eq!(file.identity.neighbors, [Neighbor { options, ..neighbor("K2ABC-7", None) }]);
 }
 
-fn prefixes_given(stanzas: &str) -> Result<rose::FarEnds, String> {
+fn prefixes_given(stanzas: &str) -> Result<rose::wire::FarEnds, String> {
     let text =
         format!("rose {{\n    ax25 \"KZ2X-7\"\n    address \"3100123456\"\n    {stanzas}\n}}\n");
     let file = File::parse(&text).map_err(|refused| refused.to_string())?;
@@ -465,16 +465,22 @@ rose {
     let identity = File::parse(text).unwrap().identity;
     assert_eq!(
         identity.station.rose.unwrap().far_ends,
-        rose::FarEnds::from([
+        rose::wire::FarEnds::from([
             (
                 x121("2080000000").prefix(4),
                 BTreeSet::from([
-                    rose::Workaround::MessagePerPacket,
-                    rose::Workaround::NoInterrupts,
+                    rose::wire::Workaround::MessagePerPacket,
+                    rose::wire::Workaround::NoInterrupts,
                 ]),
             ),
-            (x121("3100000000").prefix(4), BTreeSet::from([rose::Workaround::LongDataPackets])),
-            (x121("0000000000").prefix(0), BTreeSet::from([rose::Workaround::ResendAfterReset])),
+            (
+                x121("3100000000").prefix(4),
+                BTreeSet::from([rose::wire::Workaround::LongDataPackets])
+            ),
+            (
+                x121("0000000000").prefix(0),
+                BTreeSet::from([rose::wire::Workaround::ResendAfterReset])
+            ),
         ])
     );
     assert_eq!(identity.routes, [route("2080000000", "K2ABC-7")]);
@@ -486,9 +492,9 @@ fn every_call_option_is_read_in_a_prefix_block_by_its_name() {
     let every = "long-data-packets; message-per-packet; nointerrupts; resend-after-reset";
     assert_eq!(
         prefixes_given(&format!("prefix \"2080\" {{ options {{ {every}; }}; }}")),
-        Ok(rose::FarEnds::from([(
+        Ok(rose::wire::FarEnds::from([(
             x121("2080000000").prefix(4),
-            rose::Workaround::iter().collect()
+            rose::wire::Workaround::iter().collect()
         )]))
     );
 }
@@ -581,13 +587,13 @@ rose {
     File::parse(text).unwrap().identity.apply(&control).await.unwrap();
     assert_eq!(
         control.configuration().await.unwrap().identity.rose,
-        Some(rose::Node {
+        Some(rose::wire::Node {
             ax25: id("KZ2X-7"),
             address: x121("3100123456"),
             coverage: vec![],
-            far_ends: rose::FarEnds::from([(
+            far_ends: rose::wire::FarEnds::from([(
                 x121("2080000000").prefix(4),
-                BTreeSet::from([rose::Workaround::MessagePerPacket]),
+                BTreeSet::from([rose::wire::Workaround::MessagePerPacket]),
             )]),
         })
     );
@@ -604,7 +610,7 @@ async fn apply_puts_the_alternates_for_a_prefix_in_the_files_order() {
     recorder
         .routes_as(Routes { rose: vec![alternate.clone(), there.clone()], ..Routes::default() });
     let rose = Rose {
-        node: rose::Node {
+        node: rose::wire::Node {
             ax25: id("KZ2X-7"),
             address: x121("3100123456"),
             coverage: vec![],
@@ -613,7 +619,7 @@ async fn apply_puts_the_alternates_for_a_prefix_in_the_files_order() {
         routes: vec![there.clone(), alternate.clone(), new.clone()],
     };
     Identity::new(None, Some(&rose), None, &[], &Reserve::default()).apply(&control).await.unwrap();
-    let sent = |route: &rose::Route| v1::RouteAddRequest { rose: Some(route.clone().into()) };
+    let sent = |route: &rose::wire::Route| v1::RouteAddRequest { rose: Some(route.clone().into()) };
     assert_eq!(recorder.routes_added(), [sent(&there), sent(&alternate), sent(&new)]);
     let removed = v1::RouteRemoveRequest::from(RouteRemove::Rose(alternate.clone()));
     assert_eq!(recorder.routes_removed(), [removed]);
@@ -624,11 +630,11 @@ async fn apply_puts_the_alternates_for_a_prefix_in_the_files_order() {
 fn a_rose_route_out_of_the_files_order_for_its_prefix_is_removed_to_be_added_again() {
     let [a, b, c] = ["K2ABC-7", "W2XYZ", "N7LEM"].map(|via| route("2080000000", via));
     let elsewhere = route("3100000000", "W2XYZ");
-    let removed = |there: &[&rose::Route]| {
+    let removed = |there: &[&rose::wire::Route]| {
         let there: Vec<_> = there.iter().copied().cloned().collect();
         stale_routes(&there, &[a.clone(), b.clone(), c.clone(), elsewhere.clone()])
     };
-    let remove = |route: &rose::Route| RouteRemove::Rose(route.clone());
+    let remove = |route: &rose::wire::Route| RouteRemove::Rose(route.clone());
     assert_eq!(removed(&[&a, &b, &c, &elsewhere]), []);
     assert_eq!(removed(&[&elsewhere, &a, &b]), []);
     assert_eq!(removed(&[&b, &a, &c]), [remove(&b), remove(&c)]);

@@ -28,8 +28,8 @@ use crate::definitions::bind::Bound;
 use crate::definitions::bind::Reads;
 use crate::definitions::bind::Signature;
 use crate::session::State;
+use urf::netrom::routing;
 use urf::packetd::ProtocolError;
-use urf::types::netrom::routing;
 use urf::types::port;
 
 /// The definitions of the station's commands.
@@ -224,9 +224,9 @@ mod tests {
     use crate::node::text_ui::Response;
     use crate::test_util::test_state;
 
+    use urf::netrom::Alias;
     use urf::station::testing::id;
     use urf::transport::Status;
-    use urf::types::netrom::Alias;
 
     fn port(n: u16) -> port::Num {
         port::Num::new(n).unwrap()

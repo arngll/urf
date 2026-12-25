@@ -23,7 +23,8 @@ use crate::wire::calls::{
     ConnectEvent, ConnectRequest, Endpoint, ListenEvent, Netrom, Outcome, Protocol, Reject,
     Ringing, Rose, Value,
 };
-use crate::wire::{Malformed, Setting, arngll, ax25, netrom, rose};
+use crate::wire::{Malformed, Setting};
+use crate::{arngll, ax25, netrom, rose};
 
 #[derive(Clone)]
 pub struct Named(Option<Client>);
@@ -159,8 +160,8 @@ binds! {
     Rose = rose::Rose by RoseClient {
         Bind<Rose>, Bound<Rose>, Endpoint<Rose>, ListenEvent<Rose>
     }
-    arngll::Arngll = arngll::Arngll by ArngllClient {
-        arngll::Bind, arngll::Bound, Endpoint<arngll::Arngll>, arngll::ListenEvent
+    arngll::wire::Arngll = arngll::Arngll by ArngllClient {
+        arngll::wire::Bind, arngll::wire::Bound, Endpoint<arngll::wire::Arngll>, arngll::wire::ListenEvent
     }
 }
 
@@ -169,9 +170,9 @@ macro_rules! calls {
         qualified: $data:ident => $bytes:expr
     })+) => {$(
         impl Calls for $P {
-            const PACLEN: $wire::OptionName = $wire::OptionName::Paclen;
+            const PACLEN: $wire::wire::OptionName = $wire::wire::OptionName::Paclen;
 
-            fn largest_packet(established: &$wire::Established) -> u32 {
+            fn largest_packet(established: &$wire::wire::Established) -> u32 {
                 established.largest_packet
             }
 

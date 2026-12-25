@@ -288,7 +288,7 @@ fn a_clear_says_where_the_call_failed_and_a_plain_one_stays_five_bytes() {
     // facility field after an address-lengths byte.  A reader that wants
     // only the cause reads the first five bytes and ignores the rest,
     // which is what Linux does with a clear.
-    let failed = crate::codec::rose::facility::Failed {
+    let failed = crate::rose::codec::facility::Failed {
         call: id("VK2XYZ"),
         address: Address::parse_str("2080999999").unwrap(),
     };

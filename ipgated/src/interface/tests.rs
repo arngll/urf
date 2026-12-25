@@ -9,13 +9,14 @@ use std::time::{Duration, Instant};
 use bytes::Bytes;
 use packet_api::v1;
 use tokio::sync::watch;
+use urf::ax25;
+use urf::ax25::wire::{ClientPid, Listed, Pids};
 use urf::packet::double::{Double, Recorder, serve_at, serve_on};
 use urf::station;
 use urf::station::testing::id;
 use urf::station::wire::Identity;
 use urf::types::arp::{Operation, Packet};
 use urf::types::port;
-use urf::wire::ax25::{self as wire, ClientPid, Listed, Pids};
 use urf::wire::calls::{Ax25, Bind};
 
 use super::*;
@@ -166,8 +167,8 @@ fn start_as(address: &urf::dial::Address, interface: config::Interface, at: Ipv4
 
 fn identity() -> Identity {
     let netrom =
-        urf::wire::netrom::Node { id: id("N7LEM"), alias: None, addresses: BTreeSet::new() };
-    let rose = urf::wire::rose::Node {
+        urf::netrom::wire::Node { id: id("N7LEM"), alias: None, addresses: BTreeSet::new() };
+    let rose = urf::rose::wire::Node {
         ax25: id("N7LEM"),
         address: x121("2403110100"),
         coverage: Vec::new(),
@@ -212,11 +213,11 @@ fn packet(to: Ipv4Addr) -> Bytes {
 }
 
 fn ui(to: &str, pid: ClientPid, info: Bytes) -> v1::SendPktRequest {
-    let send = wire::Send {
+    let send = ax25::wire::Send {
         port: vhf(),
         source: id("KZ2X-7"),
         destination: id(to),
-        via: wire::Path::new(vec![]).unwrap(),
+        via: ax25::wire::Path::new(vec![]).unwrap(),
         pid,
         info,
         mode: None,
@@ -224,8 +225,8 @@ fn ui(to: &str, pid: ClientPid, info: Bytes) -> v1::SendPktRequest {
     v1::SendPktRequest { packet: Some(v1::send_pkt_request::Packet::Ax25(send.into())) }
 }
 
-fn heard(from: &str, to: &str, pid: u8, info: Bytes) -> wire::Received {
-    wire::Received {
+fn heard(from: &str, to: &str, pid: u8, info: Bytes) -> ax25::wire::Received {
+    ax25::wire::Received {
         port: vhf(),
         at: jiff::Timestamp::UNIX_EPOCH,
         source: id(from),
@@ -421,8 +422,8 @@ async fn a_packet_from_the_device_while_detached_is_counted() {
 fn bind_at(call: &str, port: port::Name) -> v1::BindRequest {
     let pids = Pids::new([ClientPid::IP, ClientPid::ARP]).unwrap();
     let listed = Listed { pids, peers: Vec::<station::Id>::new() };
-    let role = wire::Role::Station { station: id(call).into(), lists: Some(listed) };
-    let name = wire::Name { role, ports: vec![port] };
+    let role = ax25::wire::Role::Station { station: id(call).into(), lists: Some(listed) };
+    let name = ax25::wire::Name { role, ports: vec![port] };
     let bind = Bind::<Ax25> { name, backlog: None, answer_time: None };
     v1::BindRequest { protocol: Some(v1::bind_request::Protocol::Ax25(bind.into())) }
 }
@@ -478,13 +479,13 @@ fn in_vc_mode(mut interface: config::Interface) -> config::Interface {
     interface
 }
 
-fn established() -> wire::Established {
-    wire::Established {
+fn established() -> ax25::wire::Established {
+    ax25::wire::Established {
         remote: id("W1AW-5"),
         local: id("KZ2X-7"),
-        via: wire::Path::new(vec![]).unwrap(),
-        effective: wire::Effective {
-            version: Some(wire::Version::V2_0),
+        via: ax25::wire::Path::new(vec![]).unwrap(),
+        effective: ax25::wire::Effective {
+            version: Some(ax25::wire::Version::V2_0),
             modulus: None,
             window: 4,
             n1: 256,
@@ -545,15 +546,15 @@ async fn an_idle_circuit_is_disconnected_after_five_minutes() {
 async fn a_ring_under_0xcc_delivers_to_the_device() {
     let (running, recorder) = attached(interface("KZ2X-7", "ax0", vhf())).await;
     recorder.circuits_as(Some(established()));
-    let caller = wire::Caller {
+    let caller = ax25::wire::Caller {
         remote: id("W1AW-5"),
         local: id("KZ2X-7"),
-        via: wire::Path::new(vec![]).unwrap(),
+        via: ax25::wire::Path::new(vec![]).unwrap(),
         link: established().link,
-        version: Some(wire::Version::V2_0),
+        version: Some(ax25::wire::Version::V2_0),
         rides_link: true,
         pid: ClientPid::IP,
-        behind: wire::Path::DIRECT,
+        behind: ax25::wire::Path::DIRECT,
     };
     recorder.rings(0, caller);
     until(|| (recorder.answers().len() == 1).then_some(())).await;
@@ -589,10 +590,10 @@ fn nr0() -> config::Interface {
 }
 
 fn datagram_to(to: &str, info: Bytes) -> v1::SendPktRequest {
-    let send = urf::wire::netrom::Send {
+    let send = urf::netrom::wire::Send {
         source: id("N7LEM"),
         destination: id(to),
-        family: urf::wire::netrom::ClientFamily::IP,
+        family: urf::netrom::wire::ClientFamily::IP,
         info,
     };
     v1::SendPktRequest { packet: Some(v1::send_pkt_request::Packet::Netrom(send.into())) }
@@ -666,19 +667,19 @@ async fn the_netrom_mtu_is_what_a_datagram_holds() {
 #[tokio::test]
 async fn a_datagram_heard_comes_out_of_the_device() {
     let (running, recorder) = attached(nr0()).await;
-    let heard = urf::wire::netrom::Received {
+    let heard = urf::netrom::wire::Received {
         at: jiff::Timestamp::UNIX_EPOCH,
         source: id("K1ABC-4"),
         destination: id("N7LEM"),
-        family: urf::wire::netrom::ClientFamily::IP,
+        family: urf::netrom::wire::ClientFamily::IP,
         info: packet(HERE),
     };
     recorder.netrom_hears(0, heard);
     assert_eq!(written(&running.kernel).await, vec![packet(HERE)]);
 }
 
-fn x121(digits: &str) -> urf::types::rose::Address {
-    urf::types::rose::Address::parse_str(digits).unwrap()
+fn x121(digits: &str) -> urf::rose::Address {
+    urf::rose::Address::parse_str(digits).unwrap()
 }
 
 const ROSE_HOST: Ipv4Addr = Ipv4Addr::new(44, 0, 2, 20);
@@ -694,16 +695,16 @@ fn rs0() -> config::Interface {
     }
 }
 
-fn ip_at(digits: &str) -> urf::wire::rose::Station {
-    urf::wire::rose::Station { address: x121(digits), ax25: id("IP") }
+fn ip_at(digits: &str) -> urf::rose::wire::Station {
+    urf::rose::wire::Station { address: x121(digits), ax25: id("IP") }
 }
 
-fn rose_through() -> wire::NeighborLinked {
-    wire::NeighborLinked { neighbor: id("W1AW"), link: established().link }
+fn rose_through() -> ax25::wire::NeighborLinked {
+    ax25::wire::NeighborLinked { neighbor: id("W1AW"), link: established().link }
 }
 
-fn rose_established() -> urf::wire::rose::Established {
-    urf::wire::rose::Established {
+fn rose_established() -> urf::rose::wire::Established {
+    urf::rose::wire::Established {
         remote: ip_at("2403110200").into(),
         local: ip_at("2403110100").into(),
         lci: 1,
@@ -712,16 +713,16 @@ fn rose_established() -> urf::wire::rose::Established {
     }
 }
 
-fn rose_caller(digits: &str) -> urf::wire::rose::Caller {
-    urf::wire::rose::Caller {
+fn rose_caller(digits: &str) -> urf::rose::wire::Caller {
+    urf::rose::wire::Caller {
         remote: ip_at(digits).into(),
         local: ip_at("2403110100").into(),
-        via: urf::wire::rose::Path::DIRECT,
-        called_via: urf::wire::rose::Path::DIRECT,
+        via: urf::rose::wire::Path::DIRECT,
+        called_via: urf::rose::wire::Path::DIRECT,
         through: rose_through(),
-        lci: urf::codec::rose::packet::Lci::ZERO,
+        lci: urf::rose::codec::packet::Lci::ZERO,
         random_number: None,
-        user_data: urf::wire::rose::UserData::new(Bytes::from_static(&[0xCC])).unwrap(),
+        user_data: urf::rose::wire::UserData::new(Bytes::from_static(&[0xCC])).unwrap(),
     }
 }
 
@@ -822,7 +823,7 @@ fn ar4() -> config::Interface {
         tap: false,
         link: config::Link::Arngll(config::Arngll {
             port: port::Name::parse("uhf").unwrap(),
-            address: urf::types::arngll::Address::parse("N6DRC").unwrap(),
+            address: urf::arngll::Address::parse("N6DRC").unwrap(),
             family: config::Family::Ipv4,
             neighbors: BTreeMap::new(),
         }),
@@ -835,7 +836,7 @@ fn uhf_carrying(protocol: u32, largest_frame: u32) -> urf::wire::link::Port {
         offers: urf::wire::link::Offers::Wire,
         bit_rate: 9600,
         largest_frame,
-        arngll_protocol: urf::types::arngll::Protocol::new(protocol),
+        arngll_protocol: urf::arngll::Protocol::new(protocol),
     }
 }
 
@@ -847,16 +848,16 @@ async fn on_arngll(protocol: u32, largest_frame: u32) -> (Running, Recorder) {
     (running, recorder)
 }
 
-fn ham(text: &str) -> urf::types::arngll::Address {
-    urf::types::arngll::Address::parse(text).unwrap()
+fn ham(text: &str) -> urf::arngll::Address {
+    urf::arngll::Address::parse(text).unwrap()
 }
 
 fn on_air(
-    destination: urf::wire::arngll::Destination,
+    destination: urf::arngll::wire::Destination,
     acknowledge: bool,
     payload: Bytes,
 ) -> v1::SendPktRequest {
-    let send = urf::wire::arngll::Send {
+    let send = urf::arngll::wire::Send {
         port: port::Name::parse("uhf").unwrap(),
         source: ham("N6DRC"),
         destination,
@@ -864,21 +865,21 @@ fn on_air(
         acknowledge: Some(acknowledge),
         payload,
         mode: None,
-        protocol: urf::types::arngll::Protocol::new(4),
+        protocol: urf::arngll::Protocol::new(4),
     };
     v1::SendPktRequest { packet: Some(v1::send_pkt_request::Packet::Arngll(send.into())) }
 }
 
-fn heard_on_arngll(payload: Bytes) -> urf::wire::arngll::Received {
-    urf::wire::arngll::Received {
+fn heard_on_arngll(payload: Bytes) -> urf::arngll::wire::Received {
+    urf::arngll::wire::Received {
         port: port::Name::parse("uhf").unwrap(),
         at: jiff::Timestamp::UNIX_EPOCH,
         source: ham("NA1SS"),
-        destination: urf::wire::arngll::Destination::Station(ham("N6DRC")),
+        destination: urf::arngll::wire::Destination::Station(ham("N6DRC")),
         relayed: None,
         payload,
         reception: None,
-        protocol: urf::types::arngll::Protocol::new(4),
+        protocol: urf::arngll::Protocol::new(4),
     }
 }
 
@@ -894,7 +895,7 @@ async fn resolved_on_arngll(running: &Running, recorder: &Recorder) {
     let asked = Bytes::from(urf::codec::arp::encode_arngll(&request));
     assert_eq!(
         sent(recorder, 1).await,
-        vec![on_air(urf::wire::arngll::Destination::AllStations, false, asked)]
+        vec![on_air(urf::arngll::wire::Destination::AllStations, false, asked)]
     );
     let reply = Packet {
         operation: Operation::Reply,
@@ -910,7 +911,7 @@ async fn resolved_on_arngll(running: &Running, recorder: &Recorder) {
 async fn a_packet_for_an_arngll_neighbor_asks_by_arp_and_goes_acknowledged() {
     let (running, recorder) = on_arngll(4, 200).await;
     resolved_on_arngll(&running, &recorder).await;
-    let to = urf::wire::arngll::Destination::Station(ham("NA1SS"));
+    let to = urf::arngll::wire::Destination::Station(ham("NA1SS"));
     assert_eq!(sent(&recorder, 2).await[1], on_air(to, true, packet(W1AW_AT)));
 }
 
@@ -953,7 +954,7 @@ async fn an_igmp_report_from_the_kernel_joins_its_group() {
     running.kernel.sends(Bytes::from(report));
     let groups = until(|| recorder.groups_set().first().cloned()).await;
     let expected: Vec<v1::arngll::Group> =
-        [urf::types::arngll::Group::Ipv4([0, 0, 1]), urf::types::arngll::Group::Ipv4([0, 0, 251])]
+        [urf::arngll::Group::Ipv4([0, 0, 1]), urf::arngll::Group::Ipv4([0, 0, 251])]
             .into_iter()
             .map(Into::into)
             .collect();
@@ -976,7 +977,7 @@ async fn an_ipv6_packet_is_not_carried_over_ax25_netrom_or_rose() {
 }
 
 fn ar6() -> config::Interface {
-    let address = urf::types::arngll::Address::parse("KZ2X").unwrap();
+    let address = urf::arngll::Address::parse("KZ2X").unwrap();
     let identifier = address.ham_addr().eui64().unwrap();
     let encapsulation = config::Encapsulation::Plain;
     config::Interface {
@@ -1095,7 +1096,7 @@ async fn on_arngll6(protocol: u32, largest: u32) -> (Running, Recorder) {
 }
 
 fn on_air6(
-    destination: urf::wire::arngll::Destination,
+    destination: urf::arngll::wire::Destination,
     acknowledge: bool,
     payload: Bytes,
 ) -> v1::SendPktRequest {
@@ -1104,11 +1105,11 @@ fn on_air6(
 
 fn on_air_under(
     protocol: u32,
-    destination: urf::wire::arngll::Destination,
+    destination: urf::arngll::wire::Destination,
     acknowledge: bool,
     payload: Bytes,
 ) -> v1::SendPktRequest {
-    let send = urf::wire::arngll::Send {
+    let send = urf::arngll::wire::Send {
         port: port::Name::parse("uhf").unwrap(),
         source: ham("KZ2X"),
         destination,
@@ -1116,21 +1117,21 @@ fn on_air_under(
         acknowledge: Some(acknowledge),
         payload,
         mode: None,
-        protocol: urf::types::arngll::Protocol::new(protocol),
+        protocol: urf::arngll::Protocol::new(protocol),
     };
     v1::SendPktRequest { packet: Some(v1::send_pkt_request::Packet::Arngll(send.into())) }
 }
 
-fn heard6(source: &str, payload: Bytes) -> urf::wire::arngll::Received {
-    urf::wire::arngll::Received {
+fn heard6(source: &str, payload: Bytes) -> urf::arngll::wire::Received {
+    urf::arngll::wire::Received {
         port: port::Name::parse("uhf").unwrap(),
         at: jiff::Timestamp::UNIX_EPOCH,
         source: ham(source),
-        destination: urf::wire::arngll::Destination::Station(ham("KZ2X")),
+        destination: urf::arngll::wire::Destination::Station(ham("KZ2X")),
         relayed: None,
         payload,
         reception: None,
-        protocol: urf::types::arngll::Protocol::new(5),
+        protocol: urf::arngll::Protocol::new(5),
     }
 }
 
@@ -1139,7 +1140,7 @@ fn echo6(to: Ipv6Addr) -> Bytes {
 }
 
 fn v6_groups(groups: &[[u8; 7]]) -> Vec<v1::arngll::Group> {
-    groups.iter().map(|&group| urf::types::arngll::Group::Ipv6(group).into()).collect()
+    groups.iter().map(|&group| urf::arngll::Group::Ipv6(group).into()).collect()
 }
 
 const ALL_NODES: [u8; 7] = [0, 0, 0, 0, 0, 0, 1];
@@ -1151,8 +1152,8 @@ async fn solicited_and_advertised(running: &Running, recorder: &Recorder) {
     running.kernel.sends(echo6(w1aw6()));
     let asking = Message::Solicitation(Solicitation { target: w1aw6(), link: Some(ham("KZ2X")) });
     let solicitation = urf::codec::nd::write(here6(), "ff02::1:ff00:9".parse().unwrap(), &asking);
-    let group = urf::types::arngll::Group::Ipv6([0, 0, 1, 0xFF, 0, 0, 9]);
-    let to_group = urf::wire::arngll::Destination::Group(group);
+    let group = urf::arngll::Group::Ipv6([0, 0, 1, 0xFF, 0, 0, 9]);
+    let to_group = urf::arngll::wire::Destination::Group(group);
     assert_eq!(sent(recorder, 1).await, vec![on_air6(to_group, false, Bytes::from(solicitation))]);
     let told = Message::Advertisement(Advertisement {
         target: w1aw6(),
@@ -1169,7 +1170,7 @@ async fn solicited_and_advertised(running: &Running, recorder: &Recorder) {
 async fn an_ipv6_echo_goes_after_a_solicitation_and_an_advertisement() {
     let (running, recorder) = on_arngll6(5, 1500).await;
     solicited_and_advertised(&running, &recorder).await;
-    let to = urf::wire::arngll::Destination::Station(ham("W1AW"));
+    let to = urf::arngll::wire::Destination::Station(ham("W1AW"));
     assert_eq!(sent(&recorder, 2).await[1], on_air6(to, true, echo6(w1aw6())));
 }
 
@@ -1178,7 +1179,7 @@ async fn an_ipv6_echo_to_a_link_local_of_arnce_form_goes_at_once() {
     let (running, recorder) = on_arngll6(5, 1500).await;
     let n6drc: Ipv6Addr = "fe80::5c:acff:fe70:f800".parse().unwrap();
     running.kernel.sends(echo6(n6drc));
-    let to = urf::wire::arngll::Destination::Station(ham("N6DRC"));
+    let to = urf::arngll::wire::Destination::Station(ham("N6DRC"));
     assert_eq!(sent(&recorder, 1).await, vec![on_air6(to, true, echo6(n6drc))]);
 }
 
@@ -1263,7 +1264,7 @@ async fn neighbor_discovery_the_kernel_writes_is_not_sent() {
     running.kernel.sends(Bytes::from(kernels));
     let n6drc: Ipv6Addr = "fe80::5c:acff:fe70:f800".parse().unwrap();
     running.kernel.sends(echo6(n6drc));
-    let to = urf::wire::arngll::Destination::Station(ham("N6DRC"));
+    let to = urf::arngll::wire::Destination::Station(ham("N6DRC"));
     assert_eq!(sent(&recorder, 1).await, vec![on_air6(to, true, echo6(n6drc))]);
     counted(&running.handle, Counts { neighbor_discovery: 1, ..Counts::default() }).await;
 }
@@ -1275,9 +1276,9 @@ async fn the_link_local_is_given_again_when_the_devices_addresses_change() {
     until(|| (*running.owned.lock().unwrap() == [kz2x_local(), kz2x_local()]).then_some(())).await;
 }
 
-fn heard_under(protocol: u32, source: &str, payload: Bytes) -> urf::wire::arngll::Received {
-    urf::wire::arngll::Received {
-        protocol: urf::types::arngll::Protocol::new(protocol),
+fn heard_under(protocol: u32, source: &str, payload: Bytes) -> urf::arngll::wire::Received {
+    urf::arngll::wire::Received {
+        protocol: urf::arngll::Protocol::new(protocol),
         ..heard6(source, payload)
     }
 }
@@ -1291,8 +1292,8 @@ fn echo_of(to: Ipv6Addr, length: usize) -> Bytes {
     Bytes::from(urf::codec::ipv6::write(here6(), to, 64, 58, &payload))
 }
 
-fn to_station(callsign: &str) -> urf::wire::arngll::Destination {
-    urf::wire::arngll::Destination::Station(ham(callsign))
+fn to_station(callsign: &str) -> urf::arngll::wire::Destination {
+    urf::arngll::wire::Destination::Station(ham(callsign))
 }
 
 #[tokio::test]
@@ -1373,9 +1374,9 @@ async fn an_unacknowledged_fragment_stops_the_datagram_and_solicits_the_station(
     let Some(v1::send_pkt_request::Packet::Arngll(asked)) = &sent[1].packet else {
         panic!("ARNGLL")
     };
-    let asked = urf::wire::arngll::Send::try_from(asked.clone()).unwrap();
-    let group = urf::types::arngll::Group::Ipv6([0, 0, 1, 0xFF, 0x70, 0xF8, 0x00]);
-    assert_eq!(asked.destination, urf::wire::arngll::Destination::Group(group));
+    let asked = urf::arngll::wire::Send::try_from(asked.clone()).unwrap();
+    let group = urf::arngll::Group::Ipv6([0, 0, 1, 0xFF, 0x70, 0xF8, 0x00]);
+    assert_eq!(asked.destination, urf::arngll::wire::Destination::Group(group));
 }
 
 fn advertised_by_n6drc(options: &[u8], damaged: bool) -> Bytes {
@@ -1525,7 +1526,7 @@ async fn on_arngll_tapped(protocol: u32, largest_frame: u32) -> (Running, Record
 async fn an_ipv4_frame_to_a_stations_address_goes_acknowledged_over_arngll() {
     let (running, recorder) = on_arngll_tapped(4, 200).await;
     running.kernel.sends(frame(NA1SS_MAC, N6DRC_MAC, 0x0800, &packet(W1AW_AT)));
-    let to = urf::wire::arngll::Destination::Station(ham("NA1SS"));
+    let to = urf::arngll::wire::Destination::Station(ham("NA1SS"));
     assert_eq!(sent(&recorder, 1).await, vec![on_air(to, true, packet(W1AW_AT))]);
 }
 
@@ -1542,7 +1543,7 @@ async fn the_kernels_arp_goes_on_the_air_in_arnglls_form_and_the_answer_comes_ba
         target: W1AW_AT,
     };
     let on_the_air = Bytes::from(urf::codec::arp::encode_arngll(&request));
-    let everyone = urf::wire::arngll::Destination::AllStations;
+    let everyone = urf::arngll::wire::Destination::AllStations;
     assert_eq!(sent(&recorder, 1).await, vec![on_air(everyone, false, on_the_air)]);
     let reply = Packet {
         operation: Operation::Reply,
@@ -1569,7 +1570,7 @@ async fn the_kernels_arp_to_one_stations_address_goes_acknowledged_over_arngll()
         target: W1AW_AT,
     };
     let on_the_air = Bytes::from(urf::codec::arp::encode_arngll(&request));
-    let to = urf::wire::arngll::Destination::Station(ham("NA1SS"));
+    let to = urf::arngll::wire::Destination::Station(ham("NA1SS"));
     assert_eq!(sent(&recorder, 1).await, vec![on_air(to, true, on_the_air)]);
 }
 
@@ -1608,9 +1609,8 @@ async fn the_kernels_solicitation_goes_on_the_air_with_the_stations_option() {
     running.running.kernel.sends(frame([0x33, 0x33, 0xFF, 0, 0, 9], KZ2X_MAC, 0x86DD, &kernels));
     let asking = Message::Solicitation(Solicitation { target: w1aw6(), link: Some(ham("KZ2X")) });
     let on_the_air = Bytes::from(urf::codec::nd::write(here6(), group, &asking));
-    let to = urf::wire::arngll::Destination::Group(urf::types::arngll::Group::Ipv6([
-        0, 0, 1, 0xFF, 0, 0, 9,
-    ]));
+    let to =
+        urf::arngll::wire::Destination::Group(urf::arngll::Group::Ipv6([0, 0, 1, 0xFF, 0, 0, 9]));
     assert_eq!(sent(&recorder, 1).await, vec![on_air6(to, false, on_the_air)]);
 }
 
@@ -1659,7 +1659,7 @@ async fn an_ipv6_frame_to_a_stations_address_goes_acknowledged_under_protocol_5(
     let (running, recorder) =
         on_arngll6_as(5, 1500, tapped(ar6_as(config::Encapsulation::Plain)), None).await;
     running.running.kernel.sends(frame(N6DRC_MAC, KZ2X_MAC, 0x86DD, &echo6(n6drc6())));
-    let to = urf::wire::arngll::Destination::Station(ham("N6DRC"));
+    let to = urf::arngll::wire::Destination::Station(ham("N6DRC"));
     assert_eq!(sent(&recorder, 1).await, vec![on_air6(to, true, echo6(n6drc6()))]);
 }
 
@@ -1675,11 +1675,11 @@ async fn a_netrom_interface_in_tap_mode_answers_for_its_hosts_and_carries_to_the
     assert_eq!(written(&running.kernel).await, vec![frame(N7LEM_MAC, K1ABC_4_MAC, 0x0806, &told)]);
     running.kernel.sends(frame(K1ABC_4_MAC, N7LEM_MAC, 0x0800, &packet(HOST)));
     assert_eq!(sent(&recorder, 1).await, vec![datagram_to("K1ABC-4", packet(HOST))]);
-    let heard = urf::wire::netrom::Received {
+    let heard = urf::netrom::wire::Received {
         at: jiff::Timestamp::UNIX_EPOCH,
         source: id("K1ABC-4"),
         destination: id("N7LEM"),
-        family: urf::wire::netrom::ClientFamily::IP,
+        family: urf::netrom::wire::ClientFamily::IP,
         info: packet(HERE),
     };
     recorder.netrom_hears(0, heard);

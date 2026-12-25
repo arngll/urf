@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: ISC
 
 use bytes::Bytes;
+use urf::ax25::wire::NeighborLinked;
+use urf::netrom::routing::{Destination, Obsolescence, Quality, Word};
+use urf::netrom::wire::{Caller, Established, NeighborSettings};
+use urf::netrom::{self, Alias};
 use urf::station::wire::{Neighbor, NeighborOptions, NeighborStatus, Routes};
-use urf::types::netrom::Alias;
-use urf::types::netrom::routing::{Destination, Obsolescence, Quality, Word};
-use urf::wire::ax25::NeighborLinked;
 use urf::wire::calls;
-use urf::wire::netrom::{self, Caller, Established, NeighborSettings};
 
 use super::*;
 use crate::testing::addresses::{KZ2X_2, KZ2X_2_WRITTEN};
@@ -124,8 +124,8 @@ fn through() -> NeighborLinked {
 
 fn circuit() -> Established {
     Established {
-        remote: netrom::Address { node: id("N0CALL"), user: id("N0CALL") },
-        local: netrom::Address { node: id("KZ2X"), user: id("KZ2X-2") },
+        remote: netrom::wire::Address { node: id("N0CALL"), user: id("N0CALL") },
+        local: netrom::wire::Address { node: id("KZ2X"), user: id("KZ2X-2") },
         window: 4,
         largest_packet: 32_639,
         through: through(),
@@ -134,7 +134,7 @@ fn circuit() -> Established {
 
 fn caller() -> Caller {
     Caller {
-        remote: netrom::Address { node: id("N0CALL"), user: id("G4KLX") },
+        remote: netrom::wire::Address { node: id("N0CALL"), user: id("G4KLX") },
         local: id("KZ2X-2"),
         window: 4,
         through: through(),
@@ -736,7 +736,7 @@ async fn proc_net_nr_has_its_header_and_a_line_for_each_bound_netrom_socket_newe
 #[tokio::test]
 async fn a_read_waiting_when_the_netrom_circuit_timed_out_is_etimedout_once_and_then_enotconn() {
     let (lsockemud, recorder, socket) = on_a_netrom_circuit().await;
-    recorder.netrom_ends(0, calls::Cause::Protocol(netrom::Ended::TimedOut));
+    recorder.netrom_ends(0, calls::Cause::Protocol(netrom::wire::Ended::TimedOut));
     assert_eq!(read(&socket, 1).await, [Vec::<u8>::new()]);
     assert_eq!(lsockemud.empty_read(&socket, false, WAITING).await, failed(libc::ETIMEDOUT));
     assert_eq!(lsockemud.empty_read(&socket, false, WAITING).await, failed(libc::ENOTCONN));
@@ -745,7 +745,7 @@ async fn a_read_waiting_when_the_netrom_circuit_timed_out_is_etimedout_once_and_
 #[tokio::test]
 async fn a_read_begun_after_the_netrom_circuit_timed_out_is_enotconn_and_so_error_etimedout_once() {
     let (lsockemud, recorder, socket) = on_a_netrom_circuit().await;
-    recorder.netrom_ends(0, calls::Cause::Protocol(netrom::Ended::TimedOut));
+    recorder.netrom_ends(0, calls::Cause::Protocol(netrom::wire::Ended::TimedOut));
     assert_eq!(read(&socket, 1).await, [Vec::<u8>::new()]);
     assert_eq!(lsockemud.empty_read(&socket, false, LATER).await, failed(libc::ENOTCONN));
     let timed_out = libc::ETIMEDOUT.to_le_bytes();
@@ -756,7 +756,7 @@ async fn a_read_begun_after_the_netrom_circuit_timed_out_is_enotconn_and_so_erro
 #[tokio::test]
 async fn a_read_waiting_when_the_far_end_reset_the_netrom_circuit_is_econnreset_once() {
     let (lsockemud, recorder, socket) = on_a_netrom_circuit().await;
-    recorder.netrom_ends(0, calls::Cause::Protocol(netrom::Ended::Reset));
+    recorder.netrom_ends(0, calls::Cause::Protocol(netrom::wire::Ended::Reset));
     assert_eq!(read(&socket, 1).await, [Vec::<u8>::new()]);
     assert_eq!(lsockemud.empty_read(&socket, false, WAITING).await, failed(libc::ECONNRESET));
     assert_eq!(lsockemud.empty_read(&socket, false, WAITING).await, failed(libc::ENOTCONN));

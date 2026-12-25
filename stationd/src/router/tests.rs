@@ -5,6 +5,7 @@ use std::sync::{Arc, Mutex};
 
 use super::*;
 use tokio::net::UnixStream;
+use urf::ax25;
 use urf::dial::SocketPath;
 use urf::packet::double::example::{
     ax25_caller, ax25_established, netrom_caller, netrom_established,
@@ -13,7 +14,6 @@ use urf::packet::double::{Double, Recorder, serve_at, serve_control, serve_descr
 use urf::service::passing::{Passed, pair};
 use urf::station::testing::id;
 use urf::types::time::Clock;
-use urf::wire::ax25;
 use userd_client::sessions::Sessions;
 
 mod userd_double;
@@ -379,7 +379,7 @@ async fn a_call_is_served_while_userd_has_yet_to_answer_about_another_caller() {
     station.packetd.rings(0, ax25_caller());
     tokio::time::timeout(WITHIN, userd.is_asked()).await.expect("userd is asked about W1AW");
 
-    station.packetd.rings(0, ax25::Caller { remote: id("VK2DOT"), ..ax25_caller() });
+    station.packetd.rings(0, ax25::wire::Caller { remote: id("VK2DOT"), ..ax25_caller() });
     assert_eq!(station.started().await, "node VK2DOT AX.25 true true 1\n");
     assert_eq!(station.packetd.hands().len(), 1);
 

@@ -422,7 +422,7 @@ fn a_session_stationd_relays_places_its_calls_on_the_packetd_stationd_names() {
 
 fn called_as(packetd: &Recorder) -> Vec<String> {
     let dials = packetd.netrom_connects().into_iter().map(|connect| connect.dial.unwrap());
-    dials.map(|dial| urf::wire::netrom::Dial::try_from(dial).unwrap().user.to_string()).collect()
+    dials.map(|dial| urf::netrom::wire::Dial::try_from(dial).unwrap().user.to_string()).collect()
 }
 
 struct HandedUbbnode {

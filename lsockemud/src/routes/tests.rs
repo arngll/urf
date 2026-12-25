@@ -4,20 +4,21 @@ use std::collections::BTreeSet;
 
 use packet_api::v1;
 use rustix::io::Errno;
+use urf::ax25;
+use urf::ax25::wire::Path;
 use urf::dial::SocketPath;
+use urf::netrom::routing::Quality;
+use urf::netrom::wire::NeighborSettings;
 use urf::packet::double::{Double, Recorder, serve_control};
+use urf::rose::Address;
+use urf::rose::wire::{FarEnds, Node, Route, Workaround};
 use urf::station::testing::id;
 use urf::station::wire::{
     Identity, Neighbor, NeighborOptions, NeighborRemove, NeighborStatus, RouteRemove, Routes,
 };
-use urf::types::netrom::routing::Quality;
 use urf::types::port;
-use urf::types::rose::Address;
 use urf::wire::Bounded;
-use urf::wire::ax25::{self, Path};
 use urf::wire::link::{Framing, Mode, Modulation};
-use urf::wire::netrom::NeighborSettings;
-use urf::wire::rose::{FarEnds, Node, Route, Workaround};
 
 use super::*;
 
@@ -59,7 +60,7 @@ fn neighbor(address: &str, via: &[&str]) -> Neighbor {
 
 fn with_long_info_fields() -> NeighborOptions {
     NeighborOptions {
-        link: BTreeSet::from([ax25::Workaround::LongInfoFields]),
+        link: BTreeSet::from([ax25::wire::Workaround::LongInfoFields]),
         ..NeighborOptions::default()
     }
 }

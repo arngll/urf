@@ -12,7 +12,7 @@
 use std::time::Duration;
 
 use super::state::{Compression, NegotiatedParams, RejectMode, RetriesRestart, WindowSize};
-pub(crate) use urf::codec::ax25::xid::{Classes, HdlcOptions, Order, XidParams};
+pub(crate) use urf::ax25::codec::xid::{Classes, HdlcOptions, Order, XidParams};
 use urf_protocol::ax25::Modulus;
 
 /// AX.25 v2.0's I field, 256 octets: the least receive limit a peer

@@ -40,7 +40,7 @@ pub(crate) const SOFTWARE: &str = concat!("webd ", env!("CARGO_PKG_VERSION"));
 #[derive(Clone)]
 pub struct Station {
     pub my_id: station::Id,
-    pub my_alias: Option<urf::types::netrom::Alias>,
+    pub my_alias: Option<urf::netrom::Alias>,
     pub config: Arc<urf::config::Config>,
     pub monitor_log: urf::monitor::MonitorLog,
     pub started_at: jiff::Timestamp,

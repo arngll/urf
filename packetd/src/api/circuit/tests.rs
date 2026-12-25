@@ -6,13 +6,14 @@ use std::time::Duration;
 use bytes::Bytes;
 use futures_util::FutureExt;
 use tokio_stream::wrappers::UnboundedReceiverStream;
-use urf::codec::rose::packet::InterruptData;
+use urf::rose::Address;
+use urf::rose::codec::packet::InterruptData;
 use urf::station::testing::id;
 use urf::types::port;
-use urf::types::rose::Address;
 use urf::wire::calls::{Ax25, Circuit, Netrom, Protocol, Rose, SequenceNumbers};
 use urf::wire::link::{Link, Medium};
-use urf::wire::{Bounded, Via, ax25, netrom, rose};
+use urf::wire::{Bounded, Via};
+use urf::{ax25, netrom, rose};
 use urf_protocol::ax25::{Modulus, Pid};
 
 use super::*;
@@ -56,12 +57,12 @@ fn cable() -> Link {
 }
 
 fn ax25_up() -> Up<Ax25> {
-    up(&ax25::Established {
+    up(&ax25::wire::Established {
         remote: id("N7LEM"),
         local: id("KZ2X-7"),
         via: Via::DIRECT,
-        effective: ax25::Effective {
-            version: Some(ax25::Version::V2_0),
+        effective: ax25::wire::Effective {
+            version: Some(ax25::wire::Version::V2_0),
             modulus: Some(Modulus::Mod8),
             window: 4,
             n1: 256,
@@ -74,27 +75,27 @@ fn ax25_up() -> Up<Ax25> {
     })
 }
 
-fn over_netrom() -> netrom::Established {
-    netrom::Established {
-        remote: netrom::Address { node: id("N7LEM"), user: id("N7LEM") },
-        local: netrom::Address { node: id("KZ2X-7"), user: id("KZ2X-7") },
+fn over_netrom() -> netrom::wire::Established {
+    netrom::wire::Established {
+        remote: netrom::wire::Address { node: id("N7LEM"), user: id("N7LEM") },
+        local: netrom::wire::Address { node: id("KZ2X-7"), user: id("KZ2X-7") },
         window: 4,
         largest_packet: 32_639,
-        through: ax25::NeighborLinked { neighbor: id("W1AW"), link: cable() },
+        through: ax25::wire::NeighborLinked { neighbor: id("W1AW"), link: cable() },
     }
 }
 
 fn rose_up() -> Up<Rose> {
-    let at = |address, call| rose::Station {
+    let at = |address, call| rose::wire::Station {
         address: Address::parse_str(address).unwrap(),
         ax25: id(call),
     };
-    up(&rose::Established {
+    up(&rose::wire::Established {
         remote: at("2043651001", "N7LEM").into(),
         local: at("2043651002", "KZ2X-7").into(),
         lci: 1,
         largest_packet: 32_639,
-        through: ax25::NeighborLinked { neighbor: id("W1AW"), link: cable() },
+        through: ax25::wire::NeighborLinked { neighbor: id("W1AW"), link: cable() },
     })
 }
 
@@ -189,11 +190,11 @@ fn read<P: Protocol>(data: &'static str) -> AttachEvent<P> {
     AttachEvent::Data(Bytes::from_static(data.as_bytes()))
 }
 
-fn paclen(length: u32) -> ax25::Setting {
-    ax25::Setting::Paclen(Bounded::new(length).unwrap())
+fn paclen(length: u32) -> ax25::wire::Setting {
+    ax25::wire::Setting::Paclen(Bounded::new(length).unwrap())
 }
 
-fn value(setting: ax25::Setting) -> AttachEvent<Ax25> {
+fn value(setting: ax25::wire::Setting) -> AttachEvent<Ax25> {
     AttachEvent::Response(Response::Option(setting))
 }
 
@@ -201,8 +202,8 @@ fn no<P: Protocol>(why: OptionRefused) -> AttachEvent<P> {
     AttachEvent::Response(Response::Refused(why))
 }
 
-const SHUTDOWN: Cause<ax25::Ended> = Cause::Protocol(ax25::Ended::Shutdown);
-const DISCONNECTED: Cause<ax25::Ended> = Cause::Protocol(ax25::Ended::Disconnected);
+const SHUTDOWN: Cause<ax25::wire::Ended> = Cause::Protocol(ax25::wire::Ended::Shutdown);
+const DISCONNECTED: Cause<ax25::wire::Ended> = Cause::Protocol(ax25::wire::Ended::Disconnected);
 
 #[tokio::test]
 async fn packets_go_both_ways_and_the_client_hears_what_its_link_lost() {
@@ -215,8 +216,8 @@ async fn packets_go_both_ways_and_the_client_hears_what_its_link_lost() {
     up.says(Received::Lost(Loss::Decompression));
     up.says(text("three"));
     assert_eq!(client.reads().await, read("one"));
-    assert_eq!(client.reads().await, AttachEvent::Reset(ax25::Restarted::Remote));
-    assert_eq!(client.reads().await, AttachEvent::Lost(ax25::Lost::Decompression));
+    assert_eq!(client.reads().await, AttachEvent::Reset(ax25::wire::Restarted::Remote));
+    assert_eq!(client.reads().await, AttachEvent::Lost(ax25::wire::Lost::Decompression));
     assert_eq!(client.reads().await, read("three"));
 }
 
@@ -236,15 +237,15 @@ async fn a_circuit_is_attached_once() {
 async fn controls_take_effect_among_the_data_and_are_answered_in_order() {
     let up = ax25_up();
     let mut client = up.attach().await;
-    let pid = |pid: u8| ax25::Setting::Pid(pid.try_into().unwrap());
+    let pid = |pid: u8| ax25::wire::Setting::Pid(pid.try_into().unwrap());
     client.writes(write("before"));
     client.controls(Control::Set(paclen(64)));
-    client.controls(Control::Get(ax25::OptionName::Window));
-    client.controls(Control::Set(ax25::Setting::N1(Bounded::new(128).unwrap())));
+    client.controls(Control::Get(ax25::wire::OptionName::Window));
+    client.controls(Control::Set(ax25::wire::Setting::N1(Bounded::new(128).unwrap())));
     let far = Malformed::new("control.set.window", "far too wide");
     client.writes.send(Err(Unreadable::OutOfRange(far))).unwrap();
     client.controls(Control::Set(pid(0xF1)));
-    client.controls(Control::Get(ax25::OptionName::Pid));
+    client.controls(Control::Get(ax25::wire::OptionName::Pid));
     client.writes(write("after"));
 
     assert_eq!(up.asked().await, sent(0xF0, "before"));
@@ -255,7 +256,7 @@ async fn controls_take_effect_among_the_data_and_are_answered_in_order() {
     set.answer(Some(paclen(60)));
     assert_eq!(client.reads().await, value(paclen(60)));
     let Request::Ax25(get) = up.asked().await else { panic!("not an option") };
-    assert_eq!(get.ask, Ask::Get(ax25::OptionName::Window));
+    assert_eq!(get.ask, Ask::Get(ax25::wire::OptionName::Window));
     get.answer(None);
     assert_eq!(client.reads().await, no(OptionRefused::NotLive));
     assert_eq!(client.reads().await, no(OptionRefused::NotLive));
@@ -506,7 +507,7 @@ async fn a_circuit_that_closes_unattached_is_kept_until_its_client_reads_its_end
     let up = closed_unattached().await;
     let mut client = up.attach().await;
     assert_eq!(client.reads().await, read("unread"));
-    client.closes(Cause::Protocol(ax25::Ended::TimedOut)).await;
+    client.closes(Cause::Protocol(ax25::wire::Ended::TimedOut)).await;
     up.over().await;
 }
 
@@ -550,14 +551,14 @@ async fn a_rose_circuit_carries_qualified_data_resets_and_the_causes_of_its_clea
     up.says(Received::Qualified(Bytes::from_static(b"\x03")));
     assert_eq!(client.reads().await, AttachEvent::Qualified(Bytes::from_static(b"\x03")));
     up.says(Received::Reset(Reset::Rose(Clear { cause: 5, diagnostic: 7 })));
-    let reset = rose::Cause { cause: 5, diagnostic: 7 };
+    let reset = rose::wire::Cause { cause: 5, diagnostic: 7 };
     assert_eq!(client.reads().await, AttachEvent::Reset(reset));
-    client.controls(Control::Disconnect(Some(rose::Cause { cause: 0, diagnostic: 9 })));
+    client.controls(Control::Disconnect(Some(rose::wire::Cause { cause: 0, diagnostic: 9 })));
     assert_eq!(up.asked().await, Request::Disconnect(Some(Clear { cause: 0, diagnostic: 9 })));
     assert_eq!(client.reads().await, AttachEvent::Response(Response::Disconnecting));
     up.link.send_closed(Closed::Cleared { cause: 0, diagnostic: 9, failed_at: None, local: true });
-    let cause = rose::Cause { cause: 0, diagnostic: 9 };
-    let cleared = rose::Cleared { cause, local: true, failed_at: None };
+    let cause = rose::wire::Cause { cause: 0, diagnostic: 9 };
+    let cleared = rose::wire::Cleared { cause, local: true, failed_at: None };
     client.closes(Cause::Protocol(cleared)).await;
 }
 
@@ -581,8 +582,8 @@ async fn a_rose_circuit_carries_interrupts_both_ways_and_answers_each_the_client
 
     client.controls(Control::Interrupt(interrupt_data(b"\x02")));
     let Request::Interrupt(asked) = up.asked().await else { panic!("not an interrupt") };
-    asked.answer(Err(rose::InterruptRefused::NoInterrupts));
-    let refused = Response::Interrupted(Err(rose::InterruptRefused::NoInterrupts));
+    asked.answer(Err(rose::wire::InterruptRefused::NoInterrupts));
+    let refused = Response::Interrupted(Err(rose::wire::InterruptRefused::NoInterrupts));
     assert_eq!(client.reads().await, AttachEvent::Response(refused));
 
     up.says(Received::Interrupt(interrupt_data(b"\x03")));
@@ -672,7 +673,7 @@ async fn a_netrom_circuits_status_has_the_window_in_force_once_its_router_report
 
     let sending = session::Sending { window: NonZeroU8::new(2), ..session::Sending::default() };
     up.link.report_figures(session::Figures { sending, ..session::Figures::default() });
-    let narrower = netrom::Established { window: 2, ..over_netrom() };
+    let narrower = netrom::wire::Established { window: 2, ..over_netrom() };
     assert_eq!(up.status().await.established, narrower);
 }
 
@@ -681,8 +682,8 @@ async fn a_netrom_circuits_status_has_the_first_neighbor_it_has_now() {
     let up: Up<Netrom> = up(&over_netrom());
     let through = Some(LinkKey::between(crate::port::num(1), "W7BBB", "KZ2X"));
     up.link.report_figures(session::Figures { through, ..session::Figures::default() });
-    let through = ax25::NeighborLinked { neighbor: id("W7BBB"), link: loopback_link() };
-    let rerouted = netrom::Established { through, ..over_netrom() };
+    let through = ax25::wire::NeighborLinked { neighbor: id("W7BBB"), link: loopback_link() };
+    let rerouted = netrom::wire::Established { through, ..over_netrom() };
     assert_eq!(up.status().await.established, rerouted);
 }
 
@@ -697,14 +698,14 @@ async fn a_rose_circuits_status_has_its_calls_state_and_the_time_left_of_its_tim
         up.link.report_figures(session::Figures { call, ..session::Figures::default() });
     };
 
-    reported(rose::CallState::DataTransfer, None, Some(now + Duration::from_secs(3600)));
+    reported(rose::wire::CallState::DataTransfer, None, Some(now + Duration::from_secs(3600)));
     let call = up.status().await.call.unwrap();
-    assert_eq!((call.state, call.timer_left), (rose::CallState::DataTransfer, None));
+    assert_eq!((call.state, call.timer_left), (rose::wire::CallState::DataTransfer, None));
     assert!((3595..=3600).contains(&call.idle_left.unwrap().as_secs()));
 
-    reported(rose::CallState::AwaitingClearConfirmation, Some(run_out), None);
-    let expected = rose::CallStatus {
-        state: rose::CallState::AwaitingClearConfirmation,
+    reported(rose::wire::CallState::AwaitingClearConfirmation, Some(run_out), None);
+    let expected = rose::wire::CallStatus {
+        state: rose::wire::CallState::AwaitingClearConfirmation,
         timer_left: Some(Duration::ZERO),
         idle_left: None,
     };

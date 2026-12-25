@@ -13,24 +13,23 @@ use tonic::{Code, Status};
 use tonic_types::StatusExt;
 use urf_protocol::ax25::{ControlField, Modulus, Pid, Poll, Seq};
 
-use super::ax25::{self, ClientPid, Path, Version};
 use super::calls::{
     AttachEvent, AttachRequest, Ax25, Bind, Cause, Circuit, ConnectRequest, Control, Endpoint,
     Figures, ListenEvent, Netrom, Outcome, Reject, Rose, SequenceNumbers, Unfit,
 };
 use super::link::{Framing, Medium, Mode, Modulation};
 use super::monitor::{Seen, Watch};
-use super::{
-    Bounded, Local, Malformed, OptionRefused, Settings, State, arngll, netrom, rose, status,
-};
-use crate::codec::rose::packet::Lci;
+use super::{Bounded, Local, Malformed, OptionRefused, Settings, State, status};
+use crate::ax25::wire::{ClientPid, Path, Version};
+use crate::netrom::Alias;
+use crate::rose::codec::packet::Lci;
+use crate::rose::{Address as X121, MaxCalls};
 use crate::station;
 use crate::station::testing::id;
 use crate::station::wire::{Client, Configure, Neighbor, NeighborOptions};
 use crate::types::ax25::Frame;
-use crate::types::netrom::Alias;
 use crate::types::port;
-use crate::types::rose::{Address as X121, MaxCalls};
+use crate::{arngll, ax25, netrom, rose};
 
 fn wire_id(callsign: &str, ssid: u32) -> v1::ax25::Address {
     v1::ax25::Address { callsign: callsign.to_owned(), ssid }
@@ -87,7 +86,7 @@ fn a_rose_node_answers_for_an_address() {
         addresses: vec![],
         far_ends: vec![],
     };
-    assert_eq!(refused::<rose::Node, _>(node), named("addresses", "is absent"));
+    assert_eq!(refused::<rose::wire::Node, _>(node), named("addresses", "is absent"));
 }
 
 fn wire_node(far_ends: Vec<v1::rose::FarEnd>) -> v1::rose::Node {
@@ -101,13 +100,16 @@ fn wire_far_end(digits: u32, options: Vec<i32>) -> v1::rose::FarEnd {
 #[test]
 fn a_rose_node_has_the_options_of_each_far_end_prefix_and_each_option_once() {
     let given = wire_node(vec![wire_far_end(4, vec![3, 2]), wire_far_end(0, vec![4])]);
-    let node = rose::Node::try_from(given).unwrap();
-    let address = crate::types::rose::Address::parse_str("2403110100").unwrap();
-    let expected = rose::FarEnds::from([
-        (address.prefix(0), BTreeSet::from([rose::Workaround::ResendAfterReset])),
+    let node = rose::wire::Node::try_from(given).unwrap();
+    let address = crate::rose::Address::parse_str("2403110100").unwrap();
+    let expected = rose::wire::FarEnds::from([
+        (address.prefix(0), BTreeSet::from([rose::wire::Workaround::ResendAfterReset])),
         (
             address.prefix(4),
-            BTreeSet::from([rose::Workaround::MessagePerPacket, rose::Workaround::NoInterrupts]),
+            BTreeSet::from([
+                rose::wire::Workaround::MessagePerPacket,
+                rose::wire::Workaround::NoInterrupts,
+            ]),
         ),
     ]);
     assert_eq!(node.far_ends, expected);
@@ -125,19 +127,19 @@ fn a_rose_node_has_the_options_of_each_far_end_prefix_and_each_option_once() {
 #[test]
 fn a_far_end_prefix_given_again_replaces_its_options() {
     let given = wire_node(vec![wire_far_end(4, vec![1]), wire_far_end(4, vec![2])]);
-    let address = crate::types::rose::Address::parse_str("2403110100").unwrap();
+    let address = crate::rose::Address::parse_str("2403110100").unwrap();
     assert_eq!(
-        rose::Node::try_from(given).unwrap().far_ends,
-        rose::FarEnds::from([(
+        rose::wire::Node::try_from(given).unwrap().far_ends,
+        rose::wire::FarEnds::from([(
             address.prefix(4),
-            BTreeSet::from([rose::Workaround::MessagePerPacket])
+            BTreeSet::from([rose::wire::Workaround::MessagePerPacket])
         )])
     );
 }
 
 #[test]
 fn a_far_end_that_is_not_one_is_refused_naming_it() {
-    let refusal = |far_end| refused::<rose::Node, _>(wire_node(vec![far_end]));
+    let refusal = |far_end| refused::<rose::wire::Node, _>(wire_node(vec![far_end]));
     assert_eq!(
         refusal(wire_far_end(4, vec![2, 2])),
         named("far_ends[0].options[1]", "message-per-packet is listed twice")
@@ -160,15 +162,15 @@ fn a_far_end_that_is_not_one_is_refused_naming_it() {
 fn a_connect_request_is_the_call_it_describes_both_ways() {
     let request = ConnectRequest::<Ax25> {
         endpoint: Endpoint::new(Bytes::from_static(b"endpoint")),
-        dial: ax25::Dial {
+        dial: ax25::wire::Dial {
             destination: id("W1AW"),
             ssid: Some(id("KZ2X-7").ssid()),
             via: Path::new(vec![id("K1ABC-1")]).unwrap(),
             port: Some(port::Name::parse("vhf").unwrap()),
             mode: Some(Mode { modulation: Modulation::G3ruh9600, framing: Framing::Il2pc }),
             options: Settings::new(vec![
-                ax25::Setting::Window(Bounded::new(4).unwrap()),
-                ax25::Setting::T3(None),
+                ax25::wire::Setting::Window(Bounded::new(4).unwrap()),
+                ax25::wire::Setting::T3(None),
             ])
             .unwrap(),
             behalf: None,
@@ -257,7 +259,7 @@ fn a_mode_a_client_does_not_know_is_unknown_in_an_event_and_refused_in_a_request
     let link = super::link::Link::try_from(linked).unwrap();
     assert_eq!(link.medium, Medium::Radio(None));
     let dial = v1::ax25::Dial { mode: Some(unknown), ..wire_dial() };
-    assert_eq!(refused::<ax25::Dial, _>(dial), named("mode.modulation", "is absent"));
+    assert_eq!(refused::<ax25::wire::Dial, _>(dial), named("mode.modulation", "is absent"));
 }
 
 #[test]
@@ -268,8 +270,8 @@ fn a_reason_a_client_does_not_know_is_unknown() {
     assert_eq!(i32::from(Local::Stopping), 11);
     assert_eq!(State::from(2), State::Disconnecting);
     assert_eq!(OptionRefused::from(2), OptionRefused::NotLive);
-    assert_eq!(ax25::NotConnected::from(1).to_string(), "busy");
-    assert_eq!(netrom::Ended::from(3).to_string(), "reset");
+    assert_eq!(ax25::wire::NotConnected::from(1).to_string(), "busy");
+    assert_eq!(netrom::wire::Ended::from(3).to_string(), "reset");
 }
 
 #[test]
@@ -289,7 +291,7 @@ fn an_endpoint_with_an_open_ssid_advertises_nothing() {
     };
     assert_eq!(
         Bind::<Netrom>::try_from(name(None, vec![])).unwrap().name,
-        netrom::Name::AnySsid(station::Callsign::new("KZ2X").unwrap())
+        netrom::wire::Name::AnySsid(station::Callsign::new("KZ2X").unwrap())
     );
     assert!(Bind::<Netrom>::try_from(name(Some(1), vec![bbs.clone()])).is_ok());
     assert_eq!(
@@ -301,19 +303,19 @@ fn an_endpoint_with_an_open_ssid_advertises_nothing() {
 #[test]
 fn a_netrom_name_without_a_station_is_for_calls_only_and_has_no_aliases_or_families() {
     let nameless = |advertise, families| v1::netrom::Name { station: None, advertise, families };
-    let name = netrom::Name::try_from(nameless(vec![], vec![])).unwrap();
-    assert_eq!(name, netrom::Name::CallsOnly);
+    let name = netrom::wire::Name::try_from(nameless(vec![], vec![])).unwrap();
+    assert_eq!(name, netrom::wire::Name::CallsOnly);
     assert_eq!(v1::netrom::Name::from(name), nameless(vec![], vec![]));
     let bbs = v1::netrom::Advertisement {
         alias: Some(v1::netrom::Alias { alias: "BBS".to_owned() }),
         quality: 200,
     };
     assert_eq!(
-        refused::<netrom::Name, _>(nameless(vec![bbs], vec![])),
+        refused::<netrom::wire::Name, _>(nameless(vec![bbs], vec![])),
         named("advertise", "the name has no station")
     );
     assert_eq!(
-        refused::<netrom::Name, _>(nameless(vec![], vec![wire_family(0x0C, 0x0C)])),
+        refused::<netrom::wire::Name, _>(nameless(vec![], vec![wire_family(0x0C, 0x0C)])),
         named("families", "the name has no station")
     );
 }
@@ -326,15 +328,15 @@ fn a_netrom_dial_names_the_user_it_is_for() {
         through: None,
         options: vec![],
     };
-    let dial = netrom::Dial {
-        destination: netrom::Called::Node(id("W2XYZ")),
+    let dial = netrom::wire::Dial {
+        destination: netrom::wire::Called::Node(id("W2XYZ")),
         user: id("W1ABC-3"),
         through: None,
         options: Settings::default(),
     };
-    assert_eq!(netrom::Dial::try_from(wire(Some(wire_id("W1ABC", 3)))).unwrap(), dial);
+    assert_eq!(netrom::wire::Dial::try_from(wire(Some(wire_id("W1ABC", 3)))).unwrap(), dial);
     assert_eq!(v1::netrom::Dial::from(dial), wire(Some(wire_id("W1ABC", 3))));
-    assert_eq!(refused::<netrom::Dial, _>(wire(None)), named("user", "is absent"));
+    assert_eq!(refused::<netrom::wire::Dial, _>(wire(None)), named("user", "is absent"));
 }
 
 fn wire_family(family: u32, id: u32) -> v1::netrom::Family {
@@ -356,12 +358,12 @@ fn datagram_name(
 #[test]
 fn a_name_that_lists_families_is_a_whole_address_and_advertises_nothing() {
     let ip = || vec![wire_family(0x0C, 0x0C)];
-    let name = netrom::Name::try_from(datagram_name(Some(0), vec![], ip())).unwrap();
-    let netrom::Name::Datagrams { node, families } = name else { panic!("a datagram name") };
+    let name = netrom::wire::Name::try_from(datagram_name(Some(0), vec![], ip())).unwrap();
+    let netrom::wire::Name::Datagrams { node, families } = name else { panic!("a datagram name") };
     assert_eq!(node, id("KZ2X"));
-    assert_eq!(families.iter().collect::<Vec<_>>(), [netrom::ClientFamily::IP]);
+    assert_eq!(families.iter().collect::<Vec<_>>(), [netrom::wire::ClientFamily::IP]);
     assert_eq!(
-        refused::<netrom::Name, _>(datagram_name(None, vec![], ip())),
+        refused::<netrom::wire::Name, _>(datagram_name(None, vec![], ip())),
         named("families", "the SSID is open")
     );
     let bbs = v1::netrom::Advertisement {
@@ -369,7 +371,7 @@ fn a_name_that_lists_families_is_a_whole_address_and_advertises_nothing() {
         quality: 200,
     };
     assert_eq!(
-        refused::<netrom::Name, _>(datagram_name(Some(0), vec![bbs], ip())),
+        refused::<netrom::wire::Name, _>(datagram_name(Some(0), vec![bbs], ip())),
         named("advertise", "the name lists families")
     );
 }
@@ -379,15 +381,15 @@ fn the_providers_families_are_not_a_clients() {
     for (id, which) in [(0x00, "L3RTT"), (0x01, "NRR")] {
         let name = datagram_name(Some(0), vec![], vec![wire_family(0x00, id)]);
         assert_eq!(
-            refused::<netrom::Name, _>(name),
+            refused::<netrom::wire::Name, _>(name),
             named("families[0]", &format!("{which} is the provider's"))
         );
     }
     let twice = datagram_name(Some(0), vec![], vec![wire_family(12, 12), wire_family(12, 12)]);
-    assert_eq!(refused::<netrom::Name, _>(twice), named("families[1]", "IP is listed twice"));
+    assert_eq!(refused::<netrom::wire::Name, _>(twice), named("families[1]", "IP is listed twice"));
     let wide = datagram_name(Some(0), vec![], vec![wire_family(256, 12)]);
     assert_eq!(
-        refused::<netrom::Name, _>(wide),
+        refused::<netrom::wire::Name, _>(wide),
         named("families[0].family", "256 is not 0 to 255")
     );
 }
@@ -400,9 +402,9 @@ fn a_datagram_holds_two_hundred_and_thirty_six_octets() {
         family: Some(wire_family(0x0C, 0x0C)),
         info: Bytes::from(vec![0; length]),
     };
-    assert_eq!(netrom::Send::try_from(send(236)).unwrap().info.len(), 236);
+    assert_eq!(netrom::wire::Send::try_from(send(236)).unwrap().info.len(), 236);
     assert_eq!(
-        refused::<netrom::Send, _>(send(237)),
+        refused::<netrom::wire::Send, _>(send(237)),
         named("info", "237 bytes is more than the 236 of a datagram")
     );
 }
@@ -467,9 +469,9 @@ fn call_user_data_is_at_most_sixteen_octets() {
         user_data: Bytes::from(vec![0xCC; length]),
         calling_via: vec![],
     };
-    assert_eq!(rose::Dial::try_from(dial(16)).unwrap().user_data.len(), 16);
+    assert_eq!(rose::wire::Dial::try_from(dial(16)).unwrap().user_data.len(), 16);
     assert_eq!(
-        refused::<rose::Dial, _>(dial(17)),
+        refused::<rose::wire::Dial, _>(dial(17)),
         named("user_data", "17 bytes is more than the 16 of call user data")
     );
 }
@@ -489,7 +491,7 @@ fn rose_dial_via(called: &[&str], calling: &[&str]) -> v1::rose::Dial {
 #[test]
 fn a_rose_dial_names_the_digipeaters_on_each_side_of_the_call() {
     let wire = rose_dial_via(&["W7CCC"], &["W7AAA", "W7BBB"]);
-    let dial = rose::Dial::try_from(wire.clone()).unwrap();
+    let dial = rose::wire::Dial::try_from(wire.clone()).unwrap();
     assert_eq!(dial.via.called()[..], [id("W7CCC")]);
     assert_eq!(dial.via.calling()[..], [id("W7AAA"), id("W7BBB")]);
     assert_eq!(v1::rose::Dial::from(dial), wire);
@@ -498,8 +500,8 @@ fn a_rose_dial_names_the_digipeaters_on_each_side_of_the_call() {
 #[test]
 fn a_rose_dial_with_no_digipeaters_is_direct() {
     let wire = rose_dial_via(&[], &[]);
-    let dial = rose::Dial::try_from(wire.clone()).unwrap();
-    assert_eq!(dial.via, rose::Digipeaters::DIRECT);
+    let dial = rose::wire::Dial::try_from(wire.clone()).unwrap();
+    assert_eq!(dial.via, rose::wire::Digipeaters::DIRECT);
     assert_eq!(v1::rose::Dial::from(dial), wire);
 }
 
@@ -509,7 +511,7 @@ fn a_rose_dial_has_six_digipeaters_at_most_however_its_two_sides_divide_them() {
     for on_the_called_side in [0, 3, 6] {
         let (called, calling) = six.split_at(on_the_called_side);
         let wire = rose_dial_via(called, calling);
-        let dial = rose::Dial::try_from(wire.clone()).unwrap();
+        let dial = rose::wire::Dial::try_from(wire.clone()).unwrap();
         assert_eq!(v1::rose::Dial::from(dial), wire);
     }
 }
@@ -518,15 +520,15 @@ fn a_rose_dial_has_six_digipeaters_at_most_however_its_two_sides_divide_them() {
 fn a_rose_dial_with_seven_digipeaters_is_refused() {
     let hops = ["W7AAA"; 7];
     assert_eq!(
-        refused::<rose::Dial, _>(rose_dial_via(&hops[..4], &hops[..3])),
+        refused::<rose::wire::Dial, _>(rose_dial_via(&hops[..4], &hops[..3])),
         named("calling_via", "3 and the 4 of via are more than 6")
     );
     assert_eq!(
-        refused::<rose::Dial, _>(rose_dial_via(&hops, &[])),
+        refused::<rose::wire::Dial, _>(rose_dial_via(&hops, &[])),
         named("via", "7 is more than 6")
     );
     assert_eq!(
-        refused::<rose::Dial, _>(rose_dial_via(&[], &hops)),
+        refused::<rose::wire::Dial, _>(rose_dial_via(&[], &hops)),
         named("calling_via", "7 is more than 6")
     );
 }
@@ -538,28 +540,30 @@ fn a_rose_name_lists_an_identifier_once() {
         ax25: Some(wire_id("IP", 0)),
         identifiers,
     };
-    let listed = rose::Name::try_from(name(vec![0xCD, 0xCC])).unwrap().identifiers.unwrap();
+    let listed = rose::wire::Name::try_from(name(vec![0xCD, 0xCC])).unwrap().identifiers.unwrap();
     assert_eq!(listed.iter().collect::<Vec<_>>(), [0xCC, 0xCD]);
-    assert_eq!(rose::Name::try_from(name(vec![])).unwrap().identifiers, None);
+    assert_eq!(rose::wire::Name::try_from(name(vec![])).unwrap().identifiers, None);
     assert_eq!(
-        refused::<rose::Name, _>(name(vec![0xCC, 0xCC])),
+        refused::<rose::wire::Name, _>(name(vec![0xCC, 0xCC])),
         named("identifiers[1]", "0xCC is listed twice")
     );
     assert_eq!(
-        refused::<rose::Name, _>(name(vec![256])),
+        refused::<rose::wire::Name, _>(name(vec![256])),
         named("identifiers[0]", "256 is not 0 to 255")
     );
 }
 
 #[test]
 fn each_ax25_option_has_its_name_and_number() {
-    let options: Vec<_> = ax25::Workaround::iter().map(|o| (o.to_string(), i32::from(o))).collect();
+    let options: Vec<_> =
+        ax25::wire::Workaround::iter().map(|o| (o.to_string(), i32::from(o))).collect();
     assert_eq!(options, [("long-info-fields".into(), 1), ("segment-unnegotiated".into(), 2)]);
 }
 
 #[test]
 fn each_rose_option_has_its_name_and_number() {
-    let options: Vec<_> = rose::Workaround::iter().map(|o| (o.to_string(), i32::from(o))).collect();
+    let options: Vec<_> =
+        rose::wire::Workaround::iter().map(|o| (o.to_string(), i32::from(o))).collect();
     let expected = [
         ("long-data-packets".into(), 1),
         ("message-per-packet".into(), 2),
@@ -571,8 +575,8 @@ fn each_rose_option_has_its_name_and_number() {
 
 #[test]
 fn no_ax25_option_has_the_name_of_a_rose_option() {
-    let ax25: BTreeSet<String> = ax25::Workaround::iter().map(|o| o.to_string()).collect();
-    let rose: BTreeSet<String> = rose::Workaround::iter().map(|o| o.to_string()).collect();
+    let ax25: BTreeSet<String> = ax25::wire::Workaround::iter().map(|o| o.to_string()).collect();
+    let rose: BTreeSet<String> = rose::wire::Workaround::iter().map(|o| o.to_string()).collect();
     assert_eq!(ax25.intersection(&rose).collect::<Vec<_>>(), Vec::<&String>::new());
 }
 
@@ -586,8 +590,11 @@ fn a_neighbor_lists_each_option_of_each_kind_once() {
         ..v1::Neighbor::default()
     };
     let expected = NeighborOptions {
-        link: BTreeSet::from([ax25::Workaround::LongInfoFields]),
-        call: BTreeSet::from([rose::Workaround::LongDataPackets, rose::Workaround::NoInterrupts]),
+        link: BTreeSet::from([ax25::wire::Workaround::LongInfoFields]),
+        call: BTreeSet::from([
+            rose::wire::Workaround::LongDataPackets,
+            rose::wire::Workaround::NoInterrupts,
+        ]),
     };
     let given = Neighbor::try_from(neighbor(vec![1], vec![3, 1])).unwrap();
     assert_eq!(given.options, expected);
@@ -646,14 +653,14 @@ fn wire_neighbor_state() -> v1::rose::NeighborState {
 
 #[test]
 fn a_rose_neighbors_state_is_the_same_both_ways_with_its_timers_running_and_not() {
-    let asked = rose::NeighborState {
+    let asked = rose::wire::NeighborState {
         restarted: false,
-        role: rose::Role::Dce,
+        role: rose::wire::Role::Dce,
         restart_again_in: Some(Duration::from_secs(179)),
         out_of_order_for: Some(Duration::from_secs(299)),
         calls: 3,
     };
-    assert_eq!(rose::NeighborState::try_from(wire_neighbor_state()), Ok(asked));
+    assert_eq!(rose::wire::NeighborState::try_from(wire_neighbor_state()), Ok(asked));
     assert_eq!(v1::rose::NeighborState::from(asked), wire_neighbor_state());
 
     let wire = v1::rose::NeighborState {
@@ -663,14 +670,14 @@ fn a_rose_neighbors_state_is_the_same_both_ways_with_its_timers_running_and_not(
         out_of_order_for: None,
         calls: 0,
     };
-    let restarted = rose::NeighborState {
+    let restarted = rose::wire::NeighborState {
         restarted: true,
-        role: rose::Role::Dte,
+        role: rose::wire::Role::Dte,
         restart_again_in: None,
         out_of_order_for: None,
         calls: 0,
     };
-    assert_eq!(rose::NeighborState::try_from(wire), Ok(restarted));
+    assert_eq!(rose::wire::NeighborState::try_from(wire), Ok(restarted));
     assert_eq!(v1::rose::NeighborState::from(restarted), wire);
 }
 
@@ -681,17 +688,17 @@ fn a_rose_neighbors_state_out_of_range_is_refused_naming_the_field() {
         (v1::rose::NeighborState { role: 0, ..state }, "role", "is absent"),
         (v1::rose::NeighborState { role: 3, ..state }, "role", "3 is no role"),
     ] {
-        assert_eq!(refused::<rose::NeighborState, _>(wire), named(field, why));
+        assert_eq!(refused::<rose::wire::NeighborState, _>(wire), named(field, why));
     }
     let early = v1::rose::NeighborState { restart_again_in: Some(secs(-1)), ..state };
-    assert_eq!(refused::<rose::NeighborState, _>(early).0, "restart_again_in");
+    assert_eq!(refused::<rose::wire::NeighborState, _>(early).0, "restart_again_in");
     let early = v1::rose::NeighborState { out_of_order_for: Some(secs(-1)), ..state };
-    assert_eq!(refused::<rose::NeighborState, _>(early).0, "out_of_order_for");
+    assert_eq!(refused::<rose::wire::NeighborState, _>(early).0, "out_of_order_for");
 }
 
 #[test]
 fn a_rose_calls_status_is_the_same_both_ways_in_every_state() {
-    use rose::CallState::{
+    use rose::wire::CallState::{
         AwaitingCallAccepted, AwaitingClearConfirmation, AwaitingResetConfirmation, DataTransfer,
     };
     let states = [
@@ -707,12 +714,12 @@ fn a_rose_calls_status_is_the_same_both_ways_in_every_state() {
                 timer_left: left.map(secs),
                 idle_left: left.map(|left| secs(left + 595)),
             };
-            let status = rose::CallStatus {
+            let status = rose::wire::CallStatus {
                 state,
                 timer_left: left.map(|_| Duration::from_secs(5)),
                 idle_left: left.map(|_| Duration::from_secs(600)),
             };
-            assert_eq!(rose::CallStatus::try_from(wire), Ok(status));
+            assert_eq!(rose::wire::CallStatus::try_from(wire), Ok(status));
             assert_eq!(v1::rose::CallStatus::from(status), wire);
         }
     }
@@ -723,12 +730,12 @@ fn a_rose_calls_status_out_of_range_is_refused_naming_the_field() {
     let status = v1::rose::CallStatus { state: 2, timer_left: None, idle_left: None };
     for (state, why) in [(0, "is absent"), (5, "5 is no state of a call")] {
         let wire = v1::rose::CallStatus { state, ..status };
-        assert_eq!(refused::<rose::CallStatus, _>(wire), named("state", why));
+        assert_eq!(refused::<rose::wire::CallStatus, _>(wire), named("state", why));
     }
     let early = v1::rose::CallStatus { timer_left: Some(secs(-1)), ..status };
-    assert_eq!(refused::<rose::CallStatus, _>(early).0, "timer_left");
+    assert_eq!(refused::<rose::wire::CallStatus, _>(early).0, "timer_left");
     let early = v1::rose::CallStatus { idle_left: Some(secs(-1)), ..status };
-    assert_eq!(refused::<rose::CallStatus, _>(early).0, "idle_left");
+    assert_eq!(refused::<rose::wire::CallStatus, _>(early).0, "idle_left");
 }
 
 #[test]
@@ -748,25 +755,25 @@ fn a_rose_request_names_its_neighbor_and_channel_both_ways_and_no_channel_above_
         let progress = Some(v1::rose::progress::Progress::Requested(requested));
         v1::rose::Progress { progress }
     };
-    let requested = rose::Progress::Requested(rose::Requested {
+    let requested = rose::wire::Progress::Requested(rose::wire::Requested {
         through: through.clone().try_into().unwrap(),
         lci: Lci::try_from(4095).unwrap(),
         random_number: None,
     });
-    assert_eq!(rose::Progress::try_from(wire(4095)), Ok(requested.clone()));
+    assert_eq!(rose::wire::Progress::try_from(wire(4095)), Ok(requested.clone()));
     assert_eq!(v1::rose::Progress::from(requested), wire(4095));
     let beyond = named("requested.lci", "4096 is not 0 to 4095");
-    assert_eq!(refused::<rose::Progress, _>(wire(4096)), beyond);
+    assert_eq!(refused::<rose::wire::Progress, _>(wire(4096)), beyond);
 }
 
 #[test]
 fn a_rose_callers_channel_is_the_same_both_ways_and_none_is_above_4095() {
     let wire = rose_caller_through(&[]);
-    let caller = rose::Caller::try_from(wire.clone()).unwrap();
+    let caller = rose::wire::Caller::try_from(wire.clone()).unwrap();
     assert_eq!(caller.lci, Lci::try_from(9).unwrap());
     assert_eq!(v1::rose::Caller::from(caller), wire);
     let beyond = v1::rose::Caller { lci: 4096, ..wire };
-    assert_eq!(refused::<rose::Caller, _>(beyond), named("lci", "4096 is not 0 to 4095"));
+    assert_eq!(refused::<rose::wire::Caller, _>(beyond), named("lci", "4096 is not 0 to 4095"));
 }
 
 #[test]
@@ -774,25 +781,25 @@ fn a_rose_request_gives_its_random_number_both_ways_and_none_above_65535() {
     let through = rose_caller_through(&[]).through;
     let wire =
         |random_number| v1::rose::Requested { through: through.clone(), lci: 9, random_number };
-    let largest = rose::Requested::try_from(wire(Some(65_535))).unwrap();
+    let largest = rose::wire::Requested::try_from(wire(Some(65_535))).unwrap();
     assert_eq!(largest.random_number, Some(65_535));
     assert_eq!(v1::rose::Requested::from(largest), wire(Some(65_535)));
-    let without = rose::Requested::try_from(wire(None)).unwrap();
+    let without = rose::wire::Requested::try_from(wire(None)).unwrap();
     assert_eq!(without.random_number, None);
     assert_eq!(v1::rose::Requested::from(without), wire(None));
     let beyond = named("random_number", "65536 is not 0 to 65535");
-    assert_eq!(refused::<rose::Requested, _>(wire(Some(65_536))), beyond);
+    assert_eq!(refused::<rose::wire::Requested, _>(wire(Some(65_536))), beyond);
 }
 
 #[test]
 fn a_rose_callers_random_number_is_the_same_both_ways_and_none_is_above_65535() {
     let wire = v1::rose::Caller { random_number: Some(0x01A5), ..rose_caller_through(&[]) };
-    let caller = rose::Caller::try_from(wire.clone()).unwrap();
+    let caller = rose::wire::Caller::try_from(wire.clone()).unwrap();
     assert_eq!(caller.random_number, Some(0x01A5));
     assert_eq!(v1::rose::Caller::from(caller), wire);
     let beyond = v1::rose::Caller { random_number: Some(65_536), ..wire };
     let refusal = named("random_number", "65536 is not 0 to 65535");
-    assert_eq!(refused::<rose::Caller, _>(beyond), refusal);
+    assert_eq!(refused::<rose::wire::Caller, _>(beyond), refusal);
 }
 
 #[test]
@@ -845,21 +852,21 @@ fn wire_switched_call() -> v1::rose::SwitchedCall {
 
 #[test]
 fn a_switched_call_with_one_side_left_is_the_same_both_ways() {
-    let calling = rose::SwitchedSide {
+    let calling = rose::wire::SwitchedSide {
         neighbor: id("N0L"),
         port: port::Name::parse("vhf").unwrap(),
         lci: Lci::try_from(4095).unwrap(),
-        station: rose::Party {
-            address: crate::types::rose::Address::parse_str("2080123456").unwrap(),
+        station: rose::wire::Party {
+            address: crate::rose::Address::parse_str("2080123456").unwrap(),
             ax25: Some(id("N7LEM")),
         },
     };
-    let call = rose::SwitchedCall {
+    let call = rose::wire::SwitchedCall {
         calling: Some(calling),
         called: None,
         since: jiff::Timestamp::constant(1_766_400_000, 0),
     };
-    assert_eq!(rose::SwitchedCall::try_from(wire_switched_call()), Ok(call.clone()));
+    assert_eq!(rose::wire::SwitchedCall::try_from(wire_switched_call()), Ok(call.clone()));
     assert_eq!(v1::rose::SwitchedCall::from(call), wire_switched_call());
 }
 
@@ -871,13 +878,13 @@ fn a_switched_call_out_of_range_is_refused_naming_the_field() {
         (v1::rose::SwitchedSide { neighbor: None, ..side.clone() }, "neighbor", "is absent"),
         (v1::rose::SwitchedSide { station: None, ..side.clone() }, "station", "is absent"),
     ] {
-        assert_eq!(refused::<rose::SwitchedSide, _>(wire), named(field, why));
+        assert_eq!(refused::<rose::wire::SwitchedSide, _>(wire), named(field, why));
     }
     let call = wire_switched_call();
     let neither = v1::rose::SwitchedCall { calling: None, ..call.clone() };
-    assert_eq!(refused::<rose::SwitchedCall, _>(neither), named("calling", "is absent"));
+    assert_eq!(refused::<rose::wire::SwitchedCall, _>(neither), named("calling", "is absent"));
     let undated = v1::rose::SwitchedCall { since: None, ..call };
-    assert_eq!(refused::<rose::SwitchedCall, _>(undated), named("since", "is absent"));
+    assert_eq!(refused::<rose::wire::SwitchedCall, _>(undated), named("since", "is absent"));
 }
 
 fn wire_neighbor_link() -> v1::ax25::NeighborLink {
@@ -904,12 +911,12 @@ fn wire_neighbor_link() -> v1::ax25::NeighborLink {
 
 #[test]
 fn a_link_to_a_neighbor_is_the_same_both_ways() {
-    let link = ax25::NeighborLink {
+    let link = ax25::wire::NeighborLink {
         neighbor: id("W1AW"),
         port: port::Name::parse("vhf").unwrap(),
         local: id("NJ7P-2"),
-        via: ax25::Path::new(vec![id("RELAY")]).unwrap(),
-        effective: Some(ax25::Effective {
+        via: ax25::wire::Path::new(vec![id("RELAY")]).unwrap(),
+        effective: Some(ax25::wire::Effective {
             version: Some(Version::V2_0),
             modulus: Some(Modulus::Mod8),
             window: 4,
@@ -921,33 +928,33 @@ fn a_link_to_a_neighbor_is_the_same_both_ways() {
         round_trip: Some(Duration::from_secs(6)),
         sequence: SequenceNumbers { send: 5, receive: 3, acknowledged: 2 },
     };
-    assert_eq!(ax25::NeighborLink::try_from(wire_neighbor_link()), Ok(link.clone()));
+    assert_eq!(ax25::wire::NeighborLink::try_from(wire_neighbor_link()), Ok(link.clone()));
     assert_eq!(v1::ax25::NeighborLink::from(link), wire_neighbor_link());
 }
 
 #[test]
 fn a_link_to_a_neighbor_with_no_neighbor_is_refused() {
     let link = v1::ax25::NeighborLink { neighbor: None, ..wire_neighbor_link() };
-    assert_eq!(refused::<ax25::NeighborLink, _>(link), named("neighbor", "is absent"));
+    assert_eq!(refused::<ax25::wire::NeighborLink, _>(link), named("neighbor", "is absent"));
 }
 
 #[test]
 fn a_link_to_a_neighbor_with_no_local_address_is_refused() {
     let link = v1::ax25::NeighborLink { local: None, ..wire_neighbor_link() };
-    assert_eq!(refused::<ax25::NeighborLink, _>(link), named("local", "is absent"));
+    assert_eq!(refused::<ax25::wire::NeighborLink, _>(link), named("local", "is absent"));
 }
 
 #[test]
 fn a_link_to_a_neighbor_with_a_sequence_number_past_255_is_refused() {
     let link = v1::ax25::NeighborLink { send_sequence: 256, ..wire_neighbor_link() };
     let why = named("send_sequence", "256 is not 0 to 255");
-    assert_eq!(refused::<ax25::NeighborLink, _>(link), why);
+    assert_eq!(refused::<ax25::wire::NeighborLink, _>(link), why);
 }
 
 #[test]
 fn two_rose_routes_are_the_same_as_far_as_the_mask_through_one_neighbor_and_port() {
-    let route = |prefix: &str, digits: u32, neighbor: &str, port: &str| rose::Route {
-        prefix: crate::types::rose::Address::parse_str(prefix).unwrap(),
+    let route = |prefix: &str, digits: u32, neighbor: &str, port: &str| rose::wire::Route {
+        prefix: crate::rose::Address::parse_str(prefix).unwrap(),
         digits: Bounded::new(digits).unwrap(),
         neighbor: id(neighbor),
         port: port::Name::parse(port).unwrap(),
@@ -967,31 +974,34 @@ fn two_rose_routes_are_the_same_as_far_as_the_mask_through_one_neighbor_and_port
 #[test]
 fn a_rose_paclen_is_at_most_the_largest_packet() {
     let paclen = |n| v1::rose::Option { value: Some(v1::rose::option::Value::Paclen(n)) };
-    let longest = rose::Setting::Paclen(Bounded::new(32_639).unwrap());
-    assert_eq!(rose::Setting::try_from(paclen(32_639)), Ok(longest));
+    let longest = rose::wire::Setting::Paclen(Bounded::new(32_639).unwrap());
+    assert_eq!(rose::wire::Setting::try_from(paclen(32_639)), Ok(longest));
     assert_eq!(
-        refused::<rose::Setting, _>(paclen(32_640)),
+        refused::<rose::wire::Setting, _>(paclen(32_640)),
         named("paclen", "32640 is not 1 to 32639")
     );
-    assert_eq!(refused::<rose::Setting, _>(paclen(0)), named("paclen", "0 is not 1 to 32639"));
+    assert_eq!(
+        refused::<rose::wire::Setting, _>(paclen(0)),
+        named("paclen", "0 is not 1 to 32639")
+    );
 }
 
 #[test]
 fn a_rose_name_may_leave_its_ax25_address_unset() {
-    let address = crate::types::rose::Address::parse_str("2403110100").unwrap();
+    let address = crate::rose::Address::parse_str("2403110100").unwrap();
     let name = |ax25| v1::rose::Name { address: Some(x121()), ax25, identifiers: vec![0xCC] };
-    let identifiers = rose::Identifiers::new([0xCC]);
+    let identifiers = rose::wire::Identifiers::new([0xCC]);
 
-    let alone = rose::Name::try_from(name(None)).unwrap();
-    assert_eq!(alone, rose::Name { address, ax25: None, identifiers: identifiers.clone() });
+    let alone = rose::wire::Name::try_from(name(None)).unwrap();
+    assert_eq!(alone, rose::wire::Name { address, ax25: None, identifiers: identifiers.clone() });
     assert_eq!(v1::rose::Name::from(alone), name(None));
 
-    let with_callsign = rose::Name::try_from(name(Some(wire_id("IP", 0)))).unwrap();
-    assert_eq!(with_callsign, rose::Name { address, ax25: Some(id("IP")), identifiers });
+    let with_callsign = rose::wire::Name::try_from(name(Some(wire_id("IP", 0)))).unwrap();
+    assert_eq!(with_callsign, rose::wire::Name { address, ax25: Some(id("IP")), identifiers });
     assert_eq!(v1::rose::Name::from(with_callsign), name(Some(wire_id("IP", 0))));
 
     let unaddressed = v1::rose::Name { address: None, ..name(Some(wire_id("IP", 0))) };
-    assert_eq!(refused::<rose::Name, _>(unaddressed), named("address", "is absent"));
+    assert_eq!(refused::<rose::wire::Name, _>(unaddressed), named("address", "is absent"));
 }
 
 fn arngll_name(protocols: Vec<u32>) -> v1::arngll::Name {
@@ -1005,11 +1015,11 @@ fn arngll_name(protocols: Vec<u32>) -> v1::arngll::Name {
 
 #[test]
 fn an_arngll_name_lists_a_protocol_once() {
-    let listed = arngll::Name::try_from(arngll_name(vec![5, 4])).unwrap().protocols.unwrap();
+    let listed = arngll::wire::Name::try_from(arngll_name(vec![5, 4])).unwrap().protocols.unwrap();
     assert_eq!(listed.iter().map(|protocol| protocol.get()).collect::<Vec<_>>(), [4, 5]);
-    assert_eq!(arngll::Name::try_from(arngll_name(vec![])).unwrap().protocols, None);
+    assert_eq!(arngll::wire::Name::try_from(arngll_name(vec![])).unwrap().protocols, None);
     assert_eq!(
-        refused::<arngll::Name, _>(arngll_name(vec![4, 4])),
+        refused::<arngll::wire::Name, _>(arngll_name(vec![4, 4])),
         named("protocols[1]", "4 is listed twice")
     );
 }
@@ -1017,7 +1027,7 @@ fn an_arngll_name_lists_a_protocol_once() {
 #[test]
 fn protocol_zero_is_no_protocol() {
     assert_eq!(
-        refused::<arngll::Name, _>(arngll_name(vec![0])),
+        refused::<arngll::wire::Name, _>(arngll_name(vec![0])),
         named("protocols[0]", "0 is not 1 to 2097151")
     );
     let send = v1::arngll::Send {
@@ -1032,7 +1042,7 @@ fn protocol_zero_is_no_protocol() {
         mode: None,
         protocol: Some(0),
     };
-    assert_eq!(refused::<arngll::Send, _>(send), named("protocol", "0 is not 1 to 2097151"));
+    assert_eq!(refused::<arngll::wire::Send, _>(send), named("protocol", "0 is not 1 to 2097151"));
 }
 
 #[test]
@@ -1044,7 +1054,7 @@ fn a_rose_clear_carries_its_cause_and_diagnostic() {
     };
     assert_eq!(
         Reject::<Rose>::try_from(reject(5)).unwrap().clear,
-        Some(rose::Cause { cause: 5, diagnostic: 120 })
+        Some(rose::wire::Cause { cause: 5, diagnostic: 120 })
     );
     assert_eq!(
         refused::<Reject<Rose>, _>(reject(256)),
@@ -1059,7 +1069,7 @@ fn a_dm_with_all_we_sent_acknowledged_is_a_reason_of_its_own() {
             cause: Some(v1::ax25::closed::Cause::Ax25(v1::ax25::Ended { reason })),
         })),
     };
-    let heard = AttachEvent::<Ax25>::Closed(Cause::Protocol(ax25::Ended::DmAllAcknowledged));
+    let heard = AttachEvent::<Ax25>::Closed(Cause::Protocol(ax25::wire::Ended::DmAllAcknowledged));
     assert_eq!(AttachEvent::<Ax25>::try_from(closed(7)), Ok(heard.clone()));
     assert_eq!(v1::ax25::AttachEvent::from(heard), closed(7));
 }
@@ -1073,7 +1083,7 @@ fn a_numbered_event_keeps_its_number_and_cause() {
     };
     assert_eq!(
         AttachEvent::<Ax25>::try_from(closed),
-        Ok(AttachEvent::Closed(Cause::Protocol(ax25::Ended::Disconnected)))
+        Ok(AttachEvent::Closed(Cause::Protocol(ax25::wire::Ended::Disconnected)))
     );
     let causeless = v1::ax25::AttachEvent {
         event: Some(v1::ax25::attach_event::Event::Closed(v1::ax25::Closed { cause: None })),
@@ -1199,7 +1209,7 @@ fn a_netrom_node_lists_each_further_address_of_the_stations_once() {
         alias: None,
         addresses: vec![wire_id("KZ2X", 5), wire_id("KZ2X", 3), wire_id("KZ2X", 5)],
     };
-    let node = netrom::Node::try_from(given).unwrap();
+    let node = netrom::wire::Node::try_from(given).unwrap();
     assert_eq!(node.addresses, BTreeSet::from([id("KZ2X-3"), id("KZ2X-5")]));
     assert_eq!(v1::netrom::Node::from(node).addresses, [wire_id("KZ2X", 3), wire_id("KZ2X", 5)]);
 }
@@ -1211,7 +1221,7 @@ fn a_netrom_node_says_which_further_address_is_wrong() {
         alias: None,
         addresses: vec![wire_id("KZ2X", 5), wire_id("", 0)],
     };
-    assert_eq!(netrom::Node::try_from(given).unwrap_err().field(), "addresses[1].callsign");
+    assert_eq!(netrom::wire::Node::try_from(given).unwrap_err().field(), "addresses[1].callsign");
 }
 
 #[test]
@@ -1243,22 +1253,22 @@ fn wire_name(pids: Vec<u32>, peers: Vec<v1::ax25::Address>) -> v1::ax25::Name {
     }
 }
 
-fn lists(name: ax25::Name) -> Option<ax25::Listed> {
+fn lists(name: ax25::wire::Name) -> Option<ax25::wire::Listed> {
     match name.role {
-        ax25::Role::Station { lists, .. } => lists,
-        ax25::Role::Digipeater(id) => panic!("{id} is bound as a digipeater"),
+        ax25::wire::Role::Station { lists, .. } => lists,
+        ax25::wire::Role::Digipeater(id) => panic!("{id} is bound as a digipeater"),
     }
 }
 
 #[test]
 fn a_name_lists_pids_and_never_the_providers() {
-    let name = ax25::Name::try_from(wire_name(vec![0xCD, 0xCC], vec![])).unwrap();
+    let name = ax25::wire::Name::try_from(wire_name(vec![0xCD, 0xCC], vec![])).unwrap();
     let pids: Vec<u8> = lists(name).unwrap().pids.iter().map(u8::from).collect();
     assert_eq!(pids, [0xCC, 0xCD]);
-    assert_eq!(lists(ax25::Name::try_from(wire_name(vec![], vec![])).unwrap()), None);
+    assert_eq!(lists(ax25::wire::Name::try_from(wire_name(vec![], vec![])).unwrap()), None);
     for (pid, owner) in [(0x01, "ROSE"), (0x08, "segmentation"), (0xCF, "NET/ROM")] {
         assert_eq!(
-            refused::<ax25::Name, _>(wire_name(vec![pid], vec![])),
+            refused::<ax25::wire::Name, _>(wire_name(vec![pid], vec![])),
             named("pids[0]", &format!("{pid:#04X} is the provider's ({owner})"))
         );
     }
@@ -1267,7 +1277,7 @@ fn a_name_lists_pids_and_never_the_providers() {
 #[test]
 fn a_name_lists_a_pid_once() {
     assert_eq!(
-        refused::<ax25::Name, _>(wire_name(vec![0xCC, 0xCD, 0xCC], vec![])),
+        refused::<ax25::wire::Name, _>(wire_name(vec![0xCC, 0xCD, 0xCC], vec![])),
         named("pids[2]", "0xCC is listed twice")
     );
 }
@@ -1276,10 +1286,10 @@ fn a_name_lists_a_pid_once() {
 fn peers_are_named_only_with_pids() {
     let w1aw = wire_id("W1AW", 5);
     assert_eq!(
-        refused::<ax25::Name, _>(wire_name(vec![], vec![w1aw.clone()])),
+        refused::<ax25::wire::Name, _>(wire_name(vec![], vec![w1aw.clone()])),
         named("peers", "the name lists no PID")
     );
-    let name = ax25::Name::try_from(wire_name(vec![0xCC], vec![w1aw])).unwrap();
+    let name = ax25::wire::Name::try_from(wire_name(vec![0xCC], vec![w1aw])).unwrap();
     assert_eq!(lists(name).unwrap().peers, [id("W1AW-5")]);
 }
 
@@ -1295,21 +1305,27 @@ fn wire_digipeater(ssid: Option<u32>) -> v1::ax25::Name {
 
 #[test]
 fn a_digipeater_is_named_by_a_whole_address_on_its_ports_both_ways() {
-    let name = ax25::Name::digipeater(id("NJ7P"), vec![port::Name::parse("vhf").unwrap()]);
+    let name = ax25::wire::Name::digipeater(id("NJ7P"), vec![port::Name::parse("vhf").unwrap()]);
     assert_eq!(v1::ax25::Name::from(name.clone()), wire_digipeater(Some(0)));
-    assert_eq!(ax25::Name::try_from(wire_digipeater(Some(0))), Ok(name));
+    assert_eq!(ax25::wire::Name::try_from(wire_digipeater(Some(0))), Ok(name));
 }
 
 #[test]
 fn a_digipeater_names_its_ssid_and_lists_no_pids_and_no_peers() {
     assert_eq!(
-        refused::<ax25::Name, _>(wire_digipeater(None)),
+        refused::<ax25::wire::Name, _>(wire_digipeater(None)),
         named("station.ssid", "a digipeater names a whole address")
     );
     let listing = v1::ax25::Name { pids: vec![0xCC], ..wire_digipeater(Some(0)) };
-    assert_eq!(refused::<ax25::Name, _>(listing), named("pids", "a digipeater lists no PIDs"));
+    assert_eq!(
+        refused::<ax25::wire::Name, _>(listing),
+        named("pids", "a digipeater lists no PIDs")
+    );
     let expecting = v1::ax25::Name { peers: vec![wire_id("W1AW", 0)], ..wire_digipeater(Some(0)) };
-    assert_eq!(refused::<ax25::Name, _>(expecting), named("peers", "a digipeater names no peers"));
+    assert_eq!(
+        refused::<ax25::wire::Name, _>(expecting),
+        named("peers", "a digipeater names no peers")
+    );
 }
 
 fn wire_dial_for(source: &str, behind: &[&str], via: &[&str]) -> v1::ax25::Dial {
@@ -1326,8 +1342,8 @@ fn wire_dial_for(source: &str, behind: &[&str], via: &[&str]) -> v1::ax25::Dial 
 #[test]
 fn a_call_placed_for_another_station_names_it_and_the_digipeaters_behind_both_ways() {
     let message = wire_dial_for("W2VY", &["617385", "3020"], &["K1ABC"]);
-    let dial = ax25::Dial::try_from(message.clone()).unwrap();
-    let behalf = ax25::Behalf { source: id("W2VY"), behind: vec![id("617385"), id("3020")] };
+    let dial = ax25::wire::Dial::try_from(message.clone()).unwrap();
+    let behalf = ax25::wire::Behalf { source: id("W2VY"), behind: vec![id("617385"), id("3020")] };
     assert_eq!(dial.behalf, Some(behalf));
     assert_eq!(dial.via, Path::new(vec![id("K1ABC")]).unwrap());
     assert_eq!(v1::ax25::Dial::from(dial), message);
@@ -1336,17 +1352,17 @@ fn a_call_placed_for_another_station_names_it_and_the_digipeaters_behind_both_wa
 #[test]
 fn digipeaters_behind_come_only_with_a_source() {
     let behind = v1::ax25::Dial { source: None, ..wire_dial_for("W2VY", &["3020"], &[]) };
-    assert_eq!(refused::<ax25::Dial, _>(behind), named("behind", "the call names no source"));
+    assert_eq!(refused::<ax25::wire::Dial, _>(behind), named("behind", "the call names no source"));
 }
 
 #[test]
 fn behind_the_endpoints_address_and_via_are_eight_digipeaters_at_most() {
     let behind = ["B1", "B2", "B3", "B4"];
     let eight = wire_dial_for("W2VY", &behind, &["V1", "V2", "V3"]);
-    assert!(ax25::Dial::try_from(eight).is_ok());
+    assert!(ax25::wire::Dial::try_from(eight).is_ok());
     let nine = wire_dial_for("W2VY", &behind, &["V1", "V2", "V3", "V4"]);
     assert_eq!(
-        refused::<ax25::Dial, _>(nine),
+        refused::<ax25::wire::Dial, _>(nine),
         named("behind", "behind, the endpoint's address and via are 9 digipeaters, more than 8")
     );
 }
@@ -1368,7 +1384,7 @@ fn a_caller_through_a_digipeater_says_what_followed_it_both_ways() {
         pid: 0xF0,
         behind: vec![wire_id("175520", 0), wire_id("2080", 0)],
     };
-    let typed = ax25::Caller::try_from(caller.clone()).unwrap();
+    let typed = ax25::wire::Caller::try_from(caller.clone()).unwrap();
     assert_eq!(typed.behind, Path::new(vec![id("175520"), id("2080")]).unwrap());
     assert_eq!(v1::ax25::Caller::from(typed), caller);
 }
@@ -1402,12 +1418,12 @@ fn ax25_t1_and_t2_are_five_minutes_at_most_and_t3_and_idle_a_day() {
     let minutes = Duration::from_secs(300);
     let day = Duration::from_secs(86_400);
     for (value, setting) in [
-        (V::T1(secs(300)), ax25::Setting::T1(minutes)),
-        (V::T2(secs(300)), ax25::Setting::T2(minutes)),
-        (V::T3(secs(86_400)), ax25::Setting::T3(Some(day))),
-        (V::Idle(secs(86_400)), ax25::Setting::Idle(Some(day))),
+        (V::T1(secs(300)), ax25::wire::Setting::T1(minutes)),
+        (V::T2(secs(300)), ax25::wire::Setting::T2(minutes)),
+        (V::T3(secs(86_400)), ax25::wire::Setting::T3(Some(day))),
+        (V::Idle(secs(86_400)), ax25::wire::Setting::Idle(Some(day))),
     ] {
-        assert_eq!(ax25::Setting::try_from(option(value)), Ok(setting));
+        assert_eq!(ax25::wire::Setting::try_from(option(value)), Ok(setting));
     }
     for (value, field, why) in [
         (V::T1(secs(301)), "t1", "301s is not 1s to 300s"),
@@ -1415,7 +1431,7 @@ fn ax25_t1_and_t2_are_five_minutes_at_most_and_t3_and_idle_a_day() {
         (V::T3(secs(86_401)), "t3", "86401s is not 0ns to 86400s"),
         (V::Idle(secs(86_401)), "idle", "86401s is not 0ns to 86400s"),
     ] {
-        assert_eq!(refused::<ax25::Setting, _>(option(value)), named(field, why));
+        assert_eq!(refused::<ax25::wire::Setting, _>(option(value)), named(field, why));
     }
 }
 
@@ -1426,18 +1442,18 @@ fn netrom_t1_and_the_busy_timer_are_an_hour_at_most_and_idle_a_day() {
     let hour = Duration::from_secs(3_600);
     let day = Duration::from_secs(86_400);
     for (value, setting) in [
-        (V::T1(secs(3_600)), netrom::Setting::T1(hour)),
-        (V::Busy(secs(3_600)), netrom::Setting::Busy(hour)),
-        (V::Idle(secs(86_400)), netrom::Setting::Idle(Some(day))),
+        (V::T1(secs(3_600)), netrom::wire::Setting::T1(hour)),
+        (V::Busy(secs(3_600)), netrom::wire::Setting::Busy(hour)),
+        (V::Idle(secs(86_400)), netrom::wire::Setting::Idle(Some(day))),
     ] {
-        assert_eq!(netrom::Setting::try_from(option(value)), Ok(setting));
+        assert_eq!(netrom::wire::Setting::try_from(option(value)), Ok(setting));
     }
     for (value, field, why) in [
         (V::T1(secs(3_601)), "t1", "3601s is not 1s to 3600s"),
         (V::Busy(secs(3_601)), "busy", "3601s is not 1s to 3600s"),
         (V::Idle(secs(86_401)), "idle", "86401s is not 0ns to 86400s"),
     ] {
-        assert_eq!(refused::<netrom::Setting, _>(option(value)), named(field, why));
+        assert_eq!(refused::<netrom::wire::Setting, _>(option(value)), named(field, why));
     }
 }
 
@@ -1447,12 +1463,12 @@ fn a_rose_timer_is_an_hour_at_most() {
     let option = |value| v1::rose::Option { value: Some(value) };
     let longest = Duration::from_secs(3_600);
     for (value, setting) in [
-        (V::T1(secs(3_600)), rose::Setting::T1(longest)),
-        (V::T2(secs(3_600)), rose::Setting::T2(longest)),
-        (V::T3(secs(3_600)), rose::Setting::T3(longest)),
-        (V::HoldBack(secs(3_600)), rose::Setting::HoldBack(longest)),
+        (V::T1(secs(3_600)), rose::wire::Setting::T1(longest)),
+        (V::T2(secs(3_600)), rose::wire::Setting::T2(longest)),
+        (V::T3(secs(3_600)), rose::wire::Setting::T3(longest)),
+        (V::HoldBack(secs(3_600)), rose::wire::Setting::HoldBack(longest)),
     ] {
-        assert_eq!(rose::Setting::try_from(option(value)), Ok(setting));
+        assert_eq!(rose::wire::Setting::try_from(option(value)), Ok(setting));
     }
     for (value, field) in [
         (V::T1(secs(3_601)), "t1"),
@@ -1460,7 +1476,7 @@ fn a_rose_timer_is_an_hour_at_most() {
         (V::T3(secs(3_601)), "t3"),
         (V::HoldBack(secs(3_601)), "hold_back"),
     ] {
-        let refusal = refused::<rose::Setting, _>(option(value));
+        let refusal = refused::<rose::wire::Setting, _>(option(value));
         assert_eq!(refusal, named(field, "3601s is not 1s to 3600s"));
     }
 }
@@ -1470,10 +1486,10 @@ fn a_rose_idle_timeout_is_a_day_at_most_and_zero_is_none() {
     let idle =
         |seconds| v1::rose::Option { value: Some(v1::rose::option::Value::Idle(secs(seconds))) };
     let longest = Some(Duration::from_secs(86_400));
-    assert_eq!(rose::Setting::try_from(idle(86_400)), Ok(rose::Setting::Idle(longest)));
-    assert_eq!(rose::Setting::try_from(idle(0)), Ok(rose::Setting::Idle(None)));
+    assert_eq!(rose::wire::Setting::try_from(idle(86_400)), Ok(rose::wire::Setting::Idle(longest)));
+    assert_eq!(rose::wire::Setting::try_from(idle(0)), Ok(rose::wire::Setting::Idle(None)));
     assert_eq!(
-        refused::<rose::Setting, _>(idle(86_401)),
+        refused::<rose::wire::Setting, _>(idle(86_401)),
         named("idle", "86401s is not 0ns to 86400s")
     );
 }
@@ -1481,18 +1497,18 @@ fn a_rose_idle_timeout_is_a_day_at_most_and_zero_is_none() {
 #[test]
 fn a_rose_caller_names_the_digipeaters_on_the_side_called_both_ways() {
     let wire = rose_caller_through(&["W7CCC", "W7DDD"]);
-    let caller = rose::Caller::try_from(wire.clone()).unwrap();
-    assert_eq!(caller.via, rose::Path::new(vec![id("W7AAA")]).unwrap());
-    assert_eq!(caller.called_via, rose::Path::new(vec![id("W7CCC"), id("W7DDD")]).unwrap());
+    let caller = rose::wire::Caller::try_from(wire.clone()).unwrap();
+    assert_eq!(caller.via, rose::wire::Path::new(vec![id("W7AAA")]).unwrap());
+    assert_eq!(caller.called_via, rose::wire::Path::new(vec![id("W7CCC"), id("W7DDD")]).unwrap());
     assert_eq!(v1::rose::Caller::from(caller), wire);
 }
 
 #[test]
 fn a_rose_caller_has_six_digipeaters_at_most_on_the_side_called() {
     let hops = ["A1", "A2", "A3", "A4", "A5", "A6", "A7"];
-    assert!(rose::Caller::try_from(rose_caller_through(&hops[..6])).is_ok());
+    assert!(rose::wire::Caller::try_from(rose_caller_through(&hops[..6])).is_ok());
     assert_eq!(
-        refused::<rose::Caller, _>(rose_caller_through(&hops)),
+        refused::<rose::wire::Caller, _>(rose_caller_through(&hops)),
         named("called_via", "7 is more than 6")
     );
 }
@@ -1503,25 +1519,25 @@ fn a_rose_party_without_a_callsign_says_so_both_ways() {
         address: Some(v1::rose::Address { dnic: "2080".to_owned(), number: "175502".to_owned() }),
         ax25: None,
     };
-    let party = rose::Party { address: X121::parse_str("2080175502").unwrap(), ax25: None };
-    assert_eq!(rose::Party::try_from(wire.clone()), Ok(party));
+    let party = rose::wire::Party { address: X121::parse_str("2080175502").unwrap(), ax25: None };
+    assert_eq!(rose::wire::Party::try_from(wire.clone()), Ok(party));
     assert_eq!(v1::rose::Station::from(party), wire);
-    assert_eq!(refused::<rose::Station, _>(wire), named("ax25", "is absent"));
+    assert_eq!(refused::<rose::wire::Station, _>(wire), named("ax25", "is absent"));
 }
 
 #[test]
 fn a_version_is_not_assumed() {
     let effective = v1::ax25::Effective { version: 0, ..Default::default() };
-    assert_eq!(ax25::Effective::try_from(effective).unwrap().version, None);
+    assert_eq!(ax25::wire::Effective::try_from(effective).unwrap().version, None);
     let asked = option(v1::ax25::option::Value::Version(0));
-    assert_eq!(refused::<ax25::Setting, _>(asked), named("version", "is absent"));
+    assert_eq!(refused::<ax25::wire::Setting, _>(asked), named("version", "is absent"));
     assert_eq!(Version::V2_2.to_string(), "2.2");
 }
 
 #[test]
 fn a_negative_duration_is_refused() {
     let t1 = option(v1::ax25::option::Value::T1(secs(-1)));
-    assert_eq!(refused::<ax25::Setting, _>(t1).0, "t1");
+    assert_eq!(refused::<ax25::wire::Setting, _>(t1).0, "t1");
     let bound = v1::ax25::Bound {
         endpoint: Some(v1::ax25::Endpoint { descriptor: Bytes::from_static(b"e") }),
         number: 1,
@@ -1600,21 +1616,21 @@ fn port_down_is_written_as_the_loss_of_the_port_or_the_link_beneath_it() {
 
 #[test]
 fn a_rose_clear_is_written_with_its_cause_and_diagnostic() {
-    let cause = rose::Cause { cause: 9, diagnostic: 0 };
-    let cleared = rose::Cleared { cause, local: false, failed_at: None };
+    let cause = rose::wire::Cause { cause: 9, diagnostic: 0 };
+    let cleared = rose::wire::Cleared { cause, local: false, failed_at: None };
     assert_eq!(cleared.to_string(), "cleared, cause 9 diagnostic 0");
 }
 
 #[test]
 fn a_rose_call_cleared_here_as_out_of_order_says_that_the_neighbor_is() {
-    let cause = rose::Cause { cause: 9, diagnostic: 0 };
-    let cleared = rose::Cleared { cause, local: true, failed_at: None };
+    let cause = rose::wire::Cause { cause: 9, diagnostic: 0 };
+    let cleared = rose::wire::Cleared { cause, local: true, failed_at: None };
     assert_eq!(cleared.to_string(), "cleared, cause 9 diagnostic 0 (the neighbor is out of order)");
 }
 
 #[test]
 fn a_group_is_three_octets_of_ipv4_or_seven_of_ipv6() {
-    use crate::types::arngll::Group;
+    use crate::arngll::Group;
     use v1::arngll::group::Family;
     let read = |family| Group::try_from(v1::arngll::Group { family });
     let octets = |most: u8| Bytes::from((1..=most).collect::<Vec<u8>>());
@@ -1628,7 +1644,7 @@ fn a_group_is_three_octets_of_ipv4_or_seven_of_ipv6() {
 
 #[test]
 fn a_nodes_route_is_locked_or_counts_its_obsolescence_from_1() {
-    use crate::types::netrom::routing::{Destination, Obsolescence, Quality, Word};
+    use crate::netrom::routing::{Destination, Obsolescence, Quality, Word};
     use v1::netrom::destination::Learned;
     use v1::netrom::nodes_route::Obsolescence as Wire;
 

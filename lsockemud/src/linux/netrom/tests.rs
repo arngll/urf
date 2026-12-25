@@ -6,12 +6,12 @@ use packet_api::v1::ErrorReason;
 use proptest::collection::vec;
 use proptest::prelude::*;
 use rustix::io::Errno;
+use urf::netrom::routing::Quality;
+use urf::netrom::wire::{NotConnected, Setting};
 use urf::packet::{self, Gone};
 use urf::station;
 use urf::station::testing::id;
-use urf::types::netrom::routing::Quality;
 use urf::wire::calls::Cause;
-use urf::wire::netrom::{NotConnected, Setting};
 use urf::wire::{Bounded, Local, status};
 
 use super::*;
@@ -417,7 +417,7 @@ fn a_neighbor_added_is_its_callsign_quality_and_digipeaters_on_the_device_named(
     let neighbor = Neighbor {
         callsign: id("N0CALL-7"),
         quality: Quality::new(192).unwrap(),
-        digipeaters: urf::wire::ax25::Path::new(vec![id("G4KLX")]).unwrap(),
+        digipeaters: urf::ax25::wire::Path::new(vec![id("G4KLX")]).unwrap(),
     };
     let added = Admin::AddRoute { device: ax0(), route: Route::Neighbor(neighbor) };
     assert_eq!(Admin::read(AdminName::AddRoute, &given), Ok(added));

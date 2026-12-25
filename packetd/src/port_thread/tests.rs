@@ -4,14 +4,14 @@ use super::*;
 use bytes::Bytes;
 use std::collections::BTreeMap;
 use std::num::NonZeroU32;
-use urf::codec::ax25::Unnumbered;
+use urf::arngll::HamAddr;
+use urf::arngll::testing::ham;
+use urf::ax25::codec::Unnumbered;
 
 use crate::config::{Medium, PortConfig};
 use crate::port::{Description, num};
 
 use urf::station::testing::id;
-use urf::types::arngll::HamAddr;
-use urf::types::arngll::testing::ham;
 use urf::wire::link::{Framing, Mode, Modulation};
 
 /// A port thread running as `config` says, as VK3XX.
@@ -244,7 +244,7 @@ fn what_the_modem_says_of_a_frame_goes_with_it() {
     let every = crate::listener::Ports::Every;
     let (_id, arrivals) = port.switch.listeners().open(crate::listener::Kind::Ax25, vk3xx, every);
     let pid = urf_protocol::ax25::Pid::NoLayer3;
-    let ui = urf::codec::ax25::Frame::ui(id("VK3XX-9"), id("N7LEM"), &[], pid, b"hello");
+    let ui = urf::ax25::codec::Frame::ui(id("VK3XX-9"), id("N7LEM"), &[], pid, b"hello");
     let frame = crate::modem::Frame {
         channel: "test-ch".into(),
         modulation: 1,
@@ -274,7 +274,7 @@ fn what_the_modem_says_of_a_frame_goes_with_it() {
 // -- how a frame goes out --
 
 fn sabm(dst: &str, src: &str) -> Bytes {
-    urf::codec::ax25::Frame::command_u(
+    urf::ax25::codec::Frame::command_u(
         id(dst),
         id(src),
         Unnumbered::Sabm,
@@ -362,8 +362,8 @@ fn an_mtu_announced_an_hour_ago_lapses_though_nothing_more_is_heard() {
     let handle = PortHandle { rx: in_rx, tx: out_tx, dcd_rx, modes_rx };
     let (mut port, _switch) = port_on_switch(&PortConfig::for_tests("vhf"), handle, mgmt_tx);
     let says = Beacon { protocol: 1, params: vec![Param::PhyMtu(200)], nonce: None }.encode();
-    let to_all = urf::types::arngll::HamAddr::BROADCAST;
-    let from = urf::types::arngll::testing::ham("N7LEM");
+    let to_all = urf::arngll::HamAddr::BROADCAST;
+    let from = urf::arngll::testing::ham("N7LEM");
     let info = protocol::arngll::FrameInfo::data(to_all, from, None)
         .as_type(protocol::arngll::FrameType::Beacon);
     let an_hour_ago = Instant::now() - crate::announced::HOLDS_FOR;
@@ -409,7 +409,7 @@ fn run_loop_processes_frame_from_channel() {
     );
 
     // Send a SABM frame via the inbound channel, then drop to trigger shutdown.
-    let sabm = urf::codec::ax25::Frame::command_u(
+    let sabm = urf::ax25::codec::Frame::command_u(
         id("VK3XX-1"),
         id("N7LEM"),
         Unnumbered::Sabm,

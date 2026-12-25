@@ -14,8 +14,8 @@ use std::fmt;
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 
+use crate::netrom;
 use crate::station;
-use crate::types::netrom;
 use crate::types::port;
 
 // Re-export parent module types used in ServicesConfig.
@@ -113,8 +113,7 @@ pub enum Tls {
 ///
 /// ```
 /// use urf::config::services::{Address, Ports, TcpBinding};
-/// use urf::station;
-/// use urf::types::netrom;
+/// use urf::{netrom, station};
 ///
 /// let addrs = vec![
 ///     Address::Ax25 { id: station::Id::parse("N7LEM-3").unwrap(), ports: Ports::Every },

@@ -6,11 +6,12 @@ use std::time::Duration;
 
 use bytes::Bytes;
 use testkit::packetd::Bins;
+use urf::ax25;
 use urf::packet::{Arrival, Circuit, Endpoint, Handle, Received};
 use urf::station::testing::id;
 use urf::types::port;
 use urf::wire::calls::{Ax25, Bind};
-use urf::wire::{Settings, Via, ax25};
+use urf::wire::{Settings, Via};
 
 const IN_NAMESPACE: &str = r#"
 "$1" "$2" >"$3" 2>&1 &
@@ -182,7 +183,7 @@ pub async fn routed(sessions: &Path, node: &str) {
 pub async fn node(sessions: &Path, port: &str, station: &str) -> Endpoint<Ax25> {
     let address = urf::dial::Address::Unix(sessions.to_path_buf());
     let handle = Handle::register(urf::dial::dial(&address).await.unwrap()).await.unwrap();
-    let name = ax25::Name::new(id(station).into(), vec![port::Name::parse(port).unwrap()]);
+    let name = ax25::wire::Name::new(id(station).into(), vec![port::Name::parse(port).unwrap()]);
     handle.bind::<Ax25>(Bind { name, backlog: None, answer_time: None }).await.unwrap()
 }
 
@@ -205,8 +206,8 @@ impl Text {
         let address = urf::dial::Address::Unix(sessions.to_path_buf());
         let handle = Handle::register(urf::dial::dial(&address).await.unwrap()).await.unwrap();
         let port = port::Name::parse(port).unwrap();
-        let name = ax25::Name::new(id(from).into(), vec![port.clone()]);
-        let dial = ax25::Dial {
+        let name = ax25::wire::Name::new(id(from).into(), vec![port.clone()]);
+        let dial = ax25::wire::Dial {
             destination: id(to),
             ssid: None,
             via: Via::DIRECT,

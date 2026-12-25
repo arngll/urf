@@ -3,10 +3,11 @@
 use bytes::Bytes;
 use packet_api::v1::ErrorReason;
 use tokio::sync::watch;
+use urf::netrom;
+use urf::netrom::wire::{ClientFamily, DATAGRAM_MOST, Families};
 use urf::packet::{Arrival, Endpoint, Handle};
 use urf::station;
 use urf::wire::calls::{Bind, Netrom};
-use urf::wire::netrom::{self, ClientFamily, DATAGRAM_MOST, Families};
 
 const IPV4: u8 = 4;
 
@@ -43,7 +44,7 @@ impl Side {
         node: station::Id,
     ) -> Result<Self, urf::packet::Error> {
         let families = Families::new([ClientFamily::IP]).expect("one family");
-        let name = netrom::Name::Datagrams { node, families };
+        let name = netrom::wire::Name::Datagrams { node, families };
         let endpoint =
             handle.bind::<Netrom>(Bind { name, backlog: None, answer_time: None }).await?;
         let bound = endpoint.bound();
@@ -57,7 +58,7 @@ impl Side {
         if packet.len() > DATAGRAM_MOST {
             return Err(Refused::TooLong);
         }
-        let datagram = netrom::Send {
+        let datagram = netrom::wire::Send {
             source: self.node,
             destination: to,
             family: ClientFamily::IP,
@@ -87,7 +88,7 @@ impl Side {
     }
 }
 
-fn read(datagram: netrom::Received) -> Heard {
+fn read(datagram: netrom::wire::Received) -> Heard {
     if ipv4(&datagram.info) {
         Heard::Packet { from: datagram.source, packet: datagram.info }
     } else {

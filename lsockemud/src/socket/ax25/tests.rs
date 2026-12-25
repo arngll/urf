@@ -6,13 +6,13 @@ use bytes::Bytes;
 use rax25_wire::{Call, Monotonic, Reply};
 use rustix::io::Errno;
 use rustix::process::Uid;
+use urf::ax25::wire::{
+    Caller, ClientPid, Dial, Effective, Ended, Established, Path, Setting, Version,
+};
 use urf::packet;
 use urf::station::testing::id;
 use urf::types::interface;
 use urf::types::port;
-use urf::wire::ax25::{
-    Caller, ClientPid, Dial, Effective, Ended, Established, Path, Setting, Version,
-};
 use urf::wire::calls::{Ax25, Cause, CircuitStatus, Figures, SequenceNumbers};
 use urf::wire::link::{Link, Medium};
 use urf::wire::{Bounded, Settings, State as CircuitState};

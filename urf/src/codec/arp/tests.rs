@@ -162,7 +162,7 @@ mod arngll_form {
     use proptest::prelude::*;
 
     use super::super::{Error, encode_arngll, parse_arngll};
-    use crate::types::arngll::Address;
+    use crate::arngll::Address;
     use crate::types::arp::{Operation, Packet};
 
     const N6DRC: [u8; 8] = [0x5C, 0xAC, 0x70, 0xF8, 0, 0, 0, 0];

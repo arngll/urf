@@ -170,7 +170,7 @@ mod properties {
     use proptest::prelude::*;
 
     use super::*;
-    use crate::codec::ax25::strategy;
+    use crate::ax25::codec::strategy;
 
     proptest! {
         #![proptest_config(ProptestConfig::with_cases(1024))]

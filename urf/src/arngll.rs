@@ -31,6 +31,8 @@ mod ham_addr;
 mod ham_char;
 #[cfg(any(test, feature = "test-util"))]
 pub mod testing;
+#[cfg(feature = "packet-api")]
+pub mod wire;
 
 pub use eui::{Eui48, Eui64};
 pub use ham_addr::{Error as HamAddrError, Group, HamAddr, Kind};

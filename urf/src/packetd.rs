@@ -30,9 +30,10 @@ use crate::station;
 use crate::station::wire::Client;
 use crate::sync::RwLock;
 use crate::transport::{self, CircuitId, Endpoint};
-use crate::types::{netrom, port};
+use crate::types::port;
+use crate::wire::calls as protocols;
 use crate::wire::monitor::{Event, Watch, Watched};
-use crate::wire::{ax25, calls as protocols};
+use crate::{ax25, netrom};
 
 const FIRST_RETRY: Duration = Duration::from_millis(100);
 const LONGEST_RETRY: Duration = Duration::from_secs(30);
@@ -456,12 +457,12 @@ impl Attached {
         path: &[station::Id],
         payload: Bytes,
     ) -> Result<(), ProtocolError> {
-        let send = ax25::Send {
+        let send = ax25::wire::Send {
             port: port.clone(),
             source: src,
             destination: dst,
             via: calls::path(path).map_err(failed)?,
-            pid: ax25::ClientPid::TEXT,
+            pid: ax25::wire::ClientPid::TEXT,
             info: payload,
             mode: None,
         };

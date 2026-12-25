@@ -3,12 +3,12 @@
 //! NET/ROM routing data types.
 //!
 //! [`Quality`] is the route-quality newtype.  NODES broadcast parsing and
-//! encoding is in `codec::netrom::nodes`, not here.
+//! encoding is in `netrom::codec::nodes`, not here.
 
 #[cfg(any(feature = "full", feature = "packet-api"))]
-use crate::station;
+use crate::netrom::Alias;
 #[cfg(any(feature = "full", feature = "packet-api"))]
-use crate::types::netrom::Alias;
+use crate::station;
 #[cfg(any(feature = "full", feature = "packet-api"))]
 use crate::types::port;
 

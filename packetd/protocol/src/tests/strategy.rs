@@ -11,8 +11,8 @@ use proptest::prelude::*;
 
 use crate::arngll::beacon::{Beacon, Caps, MAX_PROTOCOL, MacCommand, Nonce, Param, SignalReport};
 use crate::netrom::inp3::{Flags, Metric, Rif, Rip, RipOption, RttMessage};
+use urf::netrom::Alias;
 use urf::station;
-use urf::types::netrom::Alias;
 use urf_protocol::ax25::Modulus;
 
 /// Proptest's case count for every codec property.

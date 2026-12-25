@@ -3,11 +3,12 @@
 use std::time::{Duration, Instant};
 
 use bytes::Bytes;
-use urf::codec::rose::packet::InterruptData;
+use urf::rose::codec::packet::InterruptData;
 use urf::station;
 use urf::wire::calls::{Ax25, Cause, HandedCall, Netrom, Never, Protocol, Ring, Rose};
 use urf::wire::link::Link;
-use urf::wire::{Bounded, Local, Setting, Via, ax25, netrom, rose};
+use urf::wire::{Bounded, Local, Setting, Via};
+use urf::{ax25, netrom, rose};
 use urf_protocol::ax25::{Modulus, Pid};
 
 use super::Refused;
@@ -24,11 +25,11 @@ pub(crate) trait Rings: Protocol<Setting: session::Tunes> + Spoken {
     const ANSWER_TIME: Duration;
     const LIVE: &[<Self::Setting as Setting>::Name];
 
-    fn datagram(_datagram: netrom::Received) -> Option<Self::Packet> {
+    fn datagram(_datagram: netrom::wire::Received) -> Option<Self::Packet> {
         None
     }
 
-    fn packet(_packet: ax25::Received) -> Option<Self::Packet> {
+    fn packet(_packet: ax25::wire::Received) -> Option<Self::Packet> {
         None
     }
 
@@ -109,7 +110,7 @@ pub(crate) trait Rings: Protocol<Setting: session::Tunes> + Spoken {
         None
     }
 
-    fn interrupted(_answer: Result<(), rose::InterruptRefused>) -> Option<Self::Interrupted> {
+    fn interrupted(_answer: Result<(), rose::wire::InterruptRefused>) -> Option<Self::Interrupted> {
         None
     }
 
@@ -152,10 +153,10 @@ pub(crate) fn local(why: session::Closed) -> Option<Local> {
 pub(crate) fn effective(
     up: &session::Effective,
     pid: impl Into<u8>,
-    settings: &[ax25::Setting],
-) -> ax25::Effective {
+    settings: &[ax25::wire::Setting],
+) -> ax25::wire::Effective {
     let n1 = u32::from(up.n1);
-    let effective = ax25::Effective {
+    let effective = ax25::wire::Effective {
         version: Some(version(up.modulus)),
         modulus: Some(up.modulus),
         window: u32::from(up.window),
@@ -167,12 +168,17 @@ pub(crate) fn effective(
     with_ours(effective, settings)
 }
 
-fn with_ours(mut effective: ax25::Effective, settings: &[ax25::Setting]) -> ax25::Effective {
+fn with_ours(
+    mut effective: ax25::wire::Effective,
+    settings: &[ax25::wire::Setting],
+) -> ax25::wire::Effective {
     for setting in settings {
         match setting {
-            ax25::Setting::Paclen(asked) => effective.paclen = asked.get().min(effective.n1),
-            ax25::Setting::Pid(pid) => effective.pid = (*pid).into(),
-            ax25::Setting::Window(asked) => effective.window = asked.get().min(effective.window),
+            ax25::wire::Setting::Paclen(asked) => effective.paclen = asked.get().min(effective.n1),
+            ax25::wire::Setting::Pid(pid) => effective.pid = (*pid).into(),
+            ax25::wire::Setting::Window(asked) => {
+                effective.window = asked.get().min(effective.window)
+            }
             _ => {}
         }
     }
@@ -187,24 +193,24 @@ pub(crate) fn path<const MOST: usize>(mut hops: Vec<station::Id>) -> Via<MOST> {
 pub(super) fn neighbor_linked(
     through: LinkKey,
     link: impl Fn(Beneath) -> Link,
-) -> ax25::NeighborLinked {
-    ax25::NeighborLinked { neighbor: through.remote, link: link(Beneath::Neighbor(through)) }
+) -> ax25::wire::NeighborLinked {
+    ax25::wire::NeighborLinked { neighbor: through.remote, link: link(Beneath::Neighbor(through)) }
 }
 
 fn behind(through: Option<Through>) -> Vec<station::Id> {
     through.map(|through| through.behind).unwrap_or_default()
 }
 
-fn version(modulus: Modulus) -> ax25::Version {
+fn version(modulus: Modulus) -> ax25::wire::Version {
     match modulus {
-        Modulus::Mod8 => ax25::Version::V2_0,
-        Modulus::Mod128 => ax25::Version::V2_2,
+        Modulus::Mod8 => ax25::wire::Version::V2_0,
+        Modulus::Mod128 => ax25::wire::Version::V2_2,
     }
 }
 
-pub(crate) fn pid_given(settings: &[ax25::Setting]) -> Option<ax25::ClientPid> {
+pub(crate) fn pid_given(settings: &[ax25::wire::Setting]) -> Option<ax25::wire::ClientPid> {
     settings.iter().find_map(|setting| match setting {
-        ax25::Setting::Pid(pid) => Some(*pid),
+        ax25::wire::Setting::Pid(pid) => Some(*pid),
         _ => None,
     })
 }
@@ -212,17 +218,17 @@ pub(crate) fn pid_given(settings: &[ax25::Setting]) -> Option<ax25::ClientPid> {
 impl Rings for Ax25 {
     const KIND: Kind = Kind::Ax25;
     const ANSWER_TIME: Duration = Duration::from_secs(5);
-    const LIVE: &[ax25::OptionName] = &[
-        ax25::OptionName::Paclen,
-        ax25::OptionName::Window,
-        ax25::OptionName::N2,
-        ax25::OptionName::T1,
-        ax25::OptionName::T2,
-        ax25::OptionName::T3,
-        ax25::OptionName::Idle,
+    const LIVE: &[ax25::wire::OptionName] = &[
+        ax25::wire::OptionName::Paclen,
+        ax25::wire::OptionName::Window,
+        ax25::wire::OptionName::N2,
+        ax25::wire::OptionName::T1,
+        ax25::wire::OptionName::T2,
+        ax25::wire::OptionName::T3,
+        ax25::wire::OptionName::Idle,
     ];
 
-    fn packet(packet: ax25::Received) -> Option<ax25::Received> {
+    fn packet(packet: ax25::wire::Received) -> Option<ax25::wire::Received> {
         Some(packet)
     }
 
@@ -233,8 +239,8 @@ impl Rings for Ax25 {
     fn caller(
         call: Incoming,
         link: impl Fn(Beneath) -> Link,
-    ) -> Option<(ax25::Caller, Answer<ax25::Setting>)> {
-        let text = ax25::ClientPid::TEXT;
+    ) -> Option<(ax25::wire::Caller, Answer<ax25::wire::Setting>)> {
+        let text = ax25::wire::ClientPid::TEXT;
         let (key, beneath, (via, behind), modulus, (rides_link, pid), session) = match call {
             Incoming::Held { key, mode, via, modulus, held, through } => {
                 let ring = (false, text);
@@ -251,7 +257,7 @@ impl Rings for Ax25 {
             ),
             Incoming::Circuit { .. } | Incoming::Rose { .. } => return None,
         };
-        let caller = ax25::Caller {
+        let caller = ax25::wire::Caller {
             remote: key.remote,
             local: key.local,
             via: path(via),
@@ -264,20 +270,20 @@ impl Rings for Ax25 {
         Some((caller, session))
     }
 
-    fn rides_layer3(caller: &ax25::Caller) -> bool {
+    fn rides_layer3(caller: &ax25::wire::Caller) -> bool {
         caller.rides_link
     }
 
-    fn rang_with(caller: &ax25::Caller, setting: &ax25::Setting) -> bool {
-        *setting == ax25::Setting::Pid(caller.pid)
+    fn rang_with(caller: &ax25::wire::Caller, setting: &ax25::wire::Setting) -> bool {
+        *setting == ax25::wire::Setting::Pid(caller.pid)
     }
 
     fn established(
-        caller: &ax25::Caller,
+        caller: &ax25::wire::Caller,
         up: &session::Established,
-        settings: &[ax25::Setting],
+        settings: &[ax25::wire::Setting],
         _link: impl Fn(Beneath) -> Link,
-    ) -> ax25::Established {
+    ) -> ax25::wire::Established {
         let (effective, largest_packet) = match up {
             session::Established::Ax25(up) => {
                 (effective(up, caller.pid, settings), largest_packet(up))
@@ -285,19 +291,19 @@ impl Rings for Ax25 {
             session::Established::Netrom { .. }
             | session::Established::Rose { .. }
             | session::Established::Loopback => {
-                let effective = ax25::Effective {
+                let effective = ax25::wire::Effective {
                     version: None,
                     modulus: None,
                     window: 0,
                     n1: LARGEST_PACKET,
                     paclen: LARGEST_PACKET,
-                    pid: ax25::ClientPid::TEXT.into(),
+                    pid: ax25::wire::ClientPid::TEXT.into(),
                     compression: false,
                 };
                 (with_ours(effective, settings), LARGEST_PACKET)
             }
         };
-        ax25::Established {
+        ax25::wire::Established {
             remote: caller.remote,
             local: caller.local,
             via: caller.via.clone(),
@@ -308,34 +314,36 @@ impl Rings for Ax25 {
     }
 
     fn current(
-        established: &ax25::Established,
+        established: &ax25::wire::Established,
         figures: &session::Figures,
         _link: impl Fn(Beneath) -> Link,
-    ) -> ax25::Established {
+    ) -> ax25::wire::Established {
         let connected = &established.effective;
-        let settled = figures.link.map(|up| effective(&up, ax25::ClientPid::TEXT, &[]));
+        let settled = figures.link.map(|up| effective(&up, ax25::wire::ClientPid::TEXT, &[]));
         let settled = settled.unwrap_or_else(|| connected.clone());
         let window = figures.sending.window.map(|window| window.get().into());
-        let effective = ax25::Effective {
+        let effective = ax25::wire::Effective {
             window: window.unwrap_or(connected.window),
             paclen: figures.paclen.map_or(connected.paclen, Bounded::get),
             pid: connected.pid,
             ..settled
         };
         let largest_packet = Self::largest_packet(established, figures);
-        ax25::Established { effective, largest_packet, ..established.clone() }
+        ax25::wire::Established { effective, largest_packet, ..established.clone() }
     }
 
-    fn not_connected(ended: ax25::Ended) -> Cause<ax25::NotConnected> {
+    fn not_connected(ended: ax25::wire::Ended) -> Cause<ax25::wire::NotConnected> {
         match ended {
-            ax25::Ended::TimedOut => Cause::Protocol(ax25::NotConnected::TimedOut),
-            ax25::Ended::FrameReject => Cause::Protocol(ax25::NotConnected::FrameReject),
-            ax25::Ended::Disconnected
-            | ax25::Ended::DmAllAcknowledged
-            | ax25::Ended::Reset
-            | ax25::Ended::Shutdown
-            | ax25::Ended::ShutdownUnacknowledged
-            | ax25::Ended::Unknown => Cause::Local(Local::Abandoned),
+            ax25::wire::Ended::TimedOut => Cause::Protocol(ax25::wire::NotConnected::TimedOut),
+            ax25::wire::Ended::FrameReject => {
+                Cause::Protocol(ax25::wire::NotConnected::FrameReject)
+            }
+            ax25::wire::Ended::Disconnected
+            | ax25::wire::Ended::DmAllAcknowledged
+            | ax25::wire::Ended::Reset
+            | ax25::wire::Ended::Shutdown
+            | ax25::wire::Ended::ShutdownUnacknowledged
+            | ax25::wire::Ended::Unknown => Cause::Local(Local::Abandoned),
         }
     }
 
@@ -343,45 +351,47 @@ impl Rings for Ax25 {
         match clear {}
     }
 
-    fn ended(why: session::Closed) -> Cause<ax25::Ended> {
+    fn ended(why: session::Closed) -> Cause<ax25::wire::Ended> {
         local(why).map_or_else(|| Cause::Protocol(ended_on_the_link(why)), Cause::Local)
     }
 
-    fn shut(why: session::Closed) -> Cause<ax25::Ended> {
+    fn shut(why: session::Closed) -> Cause<ax25::wire::Ended> {
         match why {
             session::Closed::Normal | session::Closed::DmAllAcknowledged => {
-                Cause::Protocol(ax25::Ended::Shutdown)
+                Cause::Protocol(ax25::wire::Ended::Shutdown)
             }
-            session::Closed::Timeout => Cause::Protocol(ax25::Ended::ShutdownUnacknowledged),
+            session::Closed::Timeout => Cause::Protocol(ax25::wire::Ended::ShutdownUnacknowledged),
             why => Self::ended(why),
         }
     }
 
-    fn largest_packet(established: &ax25::Established, figures: &session::Figures) -> u32 {
+    fn largest_packet(established: &ax25::wire::Established, figures: &session::Figures) -> u32 {
         figures.link.as_ref().map_or(established.largest_packet, largest_packet)
     }
 
     fn answering_as(
-        endpoint: &ax25::Name,
-        caller: &ax25::Caller,
-        settings: &[ax25::Setting],
+        endpoint: &ax25::wire::Name,
+        caller: &ax25::wire::Caller,
+        settings: &[ax25::wire::Setting],
         port: impl Fn(&port::Name) -> Option<port::Num>,
     ) -> Option<Name> {
         let lists = Lists::Pid(pid_given(settings)?.into());
         let station = match endpoint.role {
-            ax25::Role::Station { .. } => caller.local,
-            ax25::Role::Digipeater(id) => id,
+            ax25::wire::Role::Station { .. } => caller.local,
+            ax25::wire::Role::Digipeater(id) => id,
         };
         Some(Name::Ax25 { port: port(&caller.link.port)?, station: station.into(), lists })
     }
 
-    fn own(established: &ax25::Established) -> Option<ax25::Setting> {
-        ax25::ClientPid::try_from(established.effective.pid).ok().map(ax25::Setting::Pid)
+    fn own(established: &ax25::wire::Established) -> Option<ax25::wire::Setting> {
+        ax25::wire::ClientPid::try_from(established.effective.pid)
+            .ok()
+            .map(ax25::wire::Setting::Pid)
     }
 
-    fn pid(own: Option<&ax25::Setting>) -> Pid {
+    fn pid(own: Option<&ax25::wire::Setting>) -> Pid {
         match own {
-            Some(ax25::Setting::Pid(pid)) => (*pid).into(),
+            Some(ax25::wire::Setting::Pid(pid)) => (*pid).into(),
             _ => Pid::NoLayer3,
         }
     }
@@ -394,10 +404,10 @@ impl Rings for Ax25 {
         match data {}
     }
 
-    fn reset(why: session::Reset) -> Option<ax25::Restarted> {
+    fn reset(why: session::Reset) -> Option<ax25::wire::Restarted> {
         match why {
-            session::Reset::Remote => Some(ax25::Restarted::Remote),
-            session::Reset::FrameReject => Some(ax25::Restarted::FrameReject),
+            session::Reset::Remote => Some(ax25::wire::Restarted::Remote),
+            session::Reset::FrameReject => Some(ax25::wire::Restarted::FrameReject),
             session::Reset::Rose(_) => None,
         }
     }
@@ -406,12 +416,12 @@ impl Rings for Ax25 {
         Some(count)
     }
 
-    fn lost(why: session::Loss) -> ax25::Lost {
+    fn lost(why: session::Loss) -> ax25::wire::Lost {
         match why {
-            session::Loss::Decompression => ax25::Lost::Decompression,
-            session::Loss::BoundExceeded => ax25::Lost::BoundExceeded,
-            session::Loss::Interleaved => ax25::Lost::Interleaved,
-            session::Loss::Reassembly => ax25::Lost::Reassembly,
+            session::Loss::Decompression => ax25::wire::Lost::Decompression,
+            session::Loss::BoundExceeded => ax25::wire::Lost::BoundExceeded,
+            session::Loss::Interleaved => ax25::wire::Lost::Interleaved,
+            session::Loss::Reassembly => ax25::wire::Lost::Reassembly,
         }
     }
 }
@@ -419,16 +429,16 @@ impl Rings for Ax25 {
 impl Rings for Netrom {
     const KIND: Kind = Kind::Netrom;
     const ANSWER_TIME: Duration = Duration::from_secs(30);
-    const LIVE: &[netrom::OptionName] = &[
-        netrom::OptionName::Window,
-        netrom::OptionName::T1,
-        netrom::OptionName::N2,
-        netrom::OptionName::Busy,
-        netrom::OptionName::Idle,
-        netrom::OptionName::Paclen,
+    const LIVE: &[netrom::wire::OptionName] = &[
+        netrom::wire::OptionName::Window,
+        netrom::wire::OptionName::T1,
+        netrom::wire::OptionName::N2,
+        netrom::wire::OptionName::Busy,
+        netrom::wire::OptionName::Idle,
+        netrom::wire::OptionName::Paclen,
     ];
 
-    fn datagram(datagram: netrom::Received) -> Option<netrom::Received> {
+    fn datagram(datagram: netrom::wire::Received) -> Option<netrom::wire::Received> {
         Some(datagram)
     }
 
@@ -439,12 +449,12 @@ impl Rings for Netrom {
     fn caller(
         call: Incoming,
         link: impl Fn(Beneath) -> Link,
-    ) -> Option<(netrom::Caller, Answer<netrom::Setting>)> {
+    ) -> Option<(netrom::wire::Caller, Answer<netrom::wire::Setting>)> {
         let Incoming::Circuit { node, user, dialled, window, through, held } = call else {
             return None;
         };
-        let caller = netrom::Caller {
-            remote: netrom::Address { node, user },
+        let caller = netrom::wire::Caller {
+            remote: netrom::wire::Address { node, user },
             local: dialled,
             window: u32::from(window),
             through: neighbor_linked(through, link),
@@ -453,20 +463,20 @@ impl Rings for Netrom {
     }
 
     fn established(
-        caller: &netrom::Caller,
+        caller: &netrom::wire::Caller,
         up: &session::Established,
-        _settings: &[netrom::Setting],
+        _settings: &[netrom::wire::Setting],
         link: impl Fn(Beneath) -> Link,
-    ) -> netrom::Established {
+    ) -> netrom::wire::Established {
         let (window, through) = match up {
             session::Established::Netrom { window, through } => (u32::from(window.get()), *through),
             session::Established::Ax25(_)
             | session::Established::Rose { .. }
             | session::Established::Loopback => (caller.window, None),
         };
-        netrom::Established {
+        netrom::wire::Established {
             remote: caller.remote,
-            local: netrom::Address { node: caller.local, user: caller.local },
+            local: netrom::wire::Address { node: caller.local, user: caller.local },
             window,
             largest_packet: LARGEST_PACKET,
             through: through
@@ -475,27 +485,27 @@ impl Rings for Netrom {
     }
 
     fn current(
-        established: &netrom::Established,
+        established: &netrom::wire::Established,
         figures: &session::Figures,
         link: impl Fn(Beneath) -> Link,
-    ) -> netrom::Established {
+    ) -> netrom::wire::Established {
         let window = figures.sending.window.map(|window| window.get().into());
         let through = figures.through.map(|through| neighbor_linked(through, link));
-        netrom::Established {
+        netrom::wire::Established {
             window: window.unwrap_or(established.window),
             through: through.unwrap_or_else(|| established.through.clone()),
             ..established.clone()
         }
     }
 
-    fn not_connected(ended: netrom::Ended) -> Cause<netrom::NotConnected> {
+    fn not_connected(ended: netrom::wire::Ended) -> Cause<netrom::wire::NotConnected> {
         match ended {
-            netrom::Ended::TimedOut => Cause::Protocol(netrom::NotConnected::TimedOut),
-            netrom::Ended::Disconnected
-            | netrom::Ended::Reset
-            | netrom::Ended::Shutdown
-            | netrom::Ended::ShutdownUnacknowledged
-            | netrom::Ended::Unknown => Cause::Local(Local::Abandoned),
+            netrom::wire::Ended::TimedOut => Cause::Protocol(netrom::wire::NotConnected::TimedOut),
+            netrom::wire::Ended::Disconnected
+            | netrom::wire::Ended::Reset
+            | netrom::wire::Ended::Shutdown
+            | netrom::wire::Ended::ShutdownUnacknowledged
+            | netrom::wire::Ended::Unknown => Cause::Local(Local::Abandoned),
         }
     }
 
@@ -503,28 +513,30 @@ impl Rings for Netrom {
         match clear {}
     }
 
-    fn ended(why: session::Closed) -> Cause<netrom::Ended> {
+    fn ended(why: session::Closed) -> Cause<netrom::wire::Ended> {
         local(why).map_or_else(
             || {
                 Cause::Protocol(match why {
-                    session::Closed::Timeout => netrom::Ended::TimedOut,
-                    session::Closed::Reset => netrom::Ended::Reset,
-                    _ => netrom::Ended::Disconnected,
+                    session::Closed::Timeout => netrom::wire::Ended::TimedOut,
+                    session::Closed::Reset => netrom::wire::Ended::Reset,
+                    _ => netrom::wire::Ended::Disconnected,
                 })
             },
             Cause::Local,
         )
     }
 
-    fn shut(why: session::Closed) -> Cause<netrom::Ended> {
+    fn shut(why: session::Closed) -> Cause<netrom::wire::Ended> {
         match why {
-            session::Closed::Normal => Cause::Protocol(netrom::Ended::Shutdown),
-            session::Closed::Timeout => Cause::Protocol(netrom::Ended::ShutdownUnacknowledged),
+            session::Closed::Normal => Cause::Protocol(netrom::wire::Ended::Shutdown),
+            session::Closed::Timeout => {
+                Cause::Protocol(netrom::wire::Ended::ShutdownUnacknowledged)
+            }
             why => Self::ended(why),
         }
     }
 
-    fn largest_packet(established: &netrom::Established, _figures: &session::Figures) -> u32 {
+    fn largest_packet(established: &netrom::wire::Established, _figures: &session::Figures) -> u32 {
         established.largest_packet
     }
 
@@ -540,20 +552,20 @@ impl Rings for Netrom {
         None
     }
 
-    fn lost(_why: session::Loss) -> netrom::Lost {
-        netrom::Lost::Reassembly
+    fn lost(_why: session::Loss) -> netrom::wire::Lost {
+        netrom::wire::Lost::Reassembly
     }
 }
 
 impl Rings for Rose {
     const KIND: Kind = Kind::Rose;
     const ANSWER_TIME: Duration = Duration::from_secs(60);
-    const LIVE: &[rose::OptionName] = &[
-        rose::OptionName::T2,
-        rose::OptionName::T3,
-        rose::OptionName::Idle,
-        rose::OptionName::Paclen,
-        rose::OptionName::HoldBack,
+    const LIVE: &[rose::wire::OptionName] = &[
+        rose::wire::OptionName::T2,
+        rose::wire::OptionName::T3,
+        rose::wire::OptionName::Idle,
+        rose::wire::OptionName::Paclen,
+        rose::wire::OptionName::HoldBack,
     ];
 
     fn handed(ring: Ring<Rose>) -> HandedCall {
@@ -563,7 +575,7 @@ impl Rings for Rose {
     fn caller(
         call: Incoming,
         link: impl Fn(Beneath) -> Link,
-    ) -> Option<(rose::Caller, Answer<rose::Setting>)> {
+    ) -> Option<(rose::wire::Caller, Answer<rose::wire::Setting>)> {
         let Incoming::Rose {
             called,
             ax25,
@@ -580,9 +592,9 @@ impl Rings for Rose {
         else {
             return None;
         };
-        let caller = rose::Caller {
-            remote: rose::Party { address: calling, ax25: user },
-            local: rose::Party { address: called, ax25 },
+        let caller = rose::wire::Caller {
+            remote: rose::wire::Party { address: calling, ax25: user },
+            local: rose::wire::Party { address: called, ax25 },
             via: path(via),
             called_via: path(called_via),
             lci,
@@ -594,11 +606,11 @@ impl Rings for Rose {
     }
 
     fn established(
-        caller: &rose::Caller,
+        caller: &rose::wire::Caller,
         up: &session::Established,
-        _settings: &[rose::Setting],
+        _settings: &[rose::wire::Setting],
         link: impl Fn(Beneath) -> Link,
-    ) -> rose::Established {
+    ) -> rose::wire::Established {
         let (lci, through, largest_packet) = match up {
             session::Established::Rose { lci, through, largest_packet } => {
                 (u32::from(lci.value()), neighbor_linked(*through, link), *largest_packet)
@@ -607,7 +619,7 @@ impl Rings for Rose {
             | session::Established::Netrom { .. }
             | session::Established::Loopback => (0, caller.through.clone(), LARGEST_PACKET),
         };
-        rose::Established {
+        rose::wire::Established {
             remote: caller.remote,
             local: caller.local,
             lci,
@@ -616,20 +628,20 @@ impl Rings for Rose {
         }
     }
 
-    fn call_status(call: session::RoseCall, now: Instant) -> Option<rose::CallStatus> {
+    fn call_status(call: session::RoseCall, now: Instant) -> Option<rose::wire::CallStatus> {
         let left = |until: Instant| until.saturating_duration_since(now);
-        Some(rose::CallStatus {
+        Some(rose::wire::CallStatus {
             state: call.state,
             timer_left: call.timer.map(left),
             idle_left: call.idle.map(left),
         })
     }
 
-    fn not_connected(ended: rose::Cleared) -> Cause<rose::Cleared> {
+    fn not_connected(ended: rose::wire::Cleared) -> Cause<rose::wire::Cleared> {
         Cause::Protocol(ended)
     }
 
-    fn largest_packet(established: &rose::Established, _figures: &session::Figures) -> u32 {
+    fn largest_packet(established: &rose::wire::Established, _figures: &session::Figures) -> u32 {
         established.largest_packet
     }
 
@@ -650,51 +662,58 @@ impl Rings for Rose {
     }
 
     fn interrupted(
-        answer: Result<(), rose::InterruptRefused>,
-    ) -> Option<Result<(), rose::InterruptRefused>> {
+        answer: Result<(), rose::wire::InterruptRefused>,
+    ) -> Option<Result<(), rose::wire::InterruptRefused>> {
         Some(answer)
     }
 
-    fn reset(why: session::Reset) -> Option<rose::Cause> {
+    fn reset(why: session::Reset) -> Option<rose::wire::Cause> {
         match why {
             session::Reset::Rose(session::Clear { cause, diagnostic }) => {
-                Some(rose::Cause { cause, diagnostic })
+                Some(rose::wire::Cause { cause, diagnostic })
             }
             session::Reset::Remote | session::Reset::FrameReject => None,
         }
     }
 
-    fn lost(_why: session::Loss) -> rose::Lost {
-        rose::Lost::Reassembly
+    fn lost(_why: session::Loss) -> rose::wire::Lost {
+        rose::wire::Lost::Reassembly
     }
 
-    fn clear(rose::Cause { cause, diagnostic }: rose::Cause) -> session::Clear {
+    fn clear(rose::wire::Cause { cause, diagnostic }: rose::wire::Cause) -> session::Clear {
         session::Clear { cause, diagnostic }
     }
 
-    fn ended(why: session::Closed) -> Cause<rose::Cleared> {
+    fn ended(why: session::Closed) -> Cause<rose::wire::Cleared> {
         let (cause, failed_at, ours) = match why {
             session::Closed::Cleared { cause, diagnostic, failed_at, local } => {
-                (rose::Cause { cause, diagnostic }, failed_at, local)
+                (rose::wire::Cause { cause, diagnostic }, failed_at, local)
             }
-            _ => (rose::Cause { cause: 0, diagnostic: 0 }, None, why == session::Closed::Timeout),
+            _ => (
+                rose::wire::Cause { cause: 0, diagnostic: 0 },
+                None,
+                why == session::Closed::Timeout,
+            ),
         };
-        let failed_at = failed_at.map(|at| rose::Station { address: at.address, ax25: at.call });
-        local(why)
-            .map_or(Cause::Protocol(rose::Cleared { cause, local: ours, failed_at }), Cause::Local)
+        let failed_at =
+            failed_at.map(|at| rose::wire::Station { address: at.address, ax25: at.call });
+        local(why).map_or(
+            Cause::Protocol(rose::wire::Cleared { cause, local: ours, failed_at }),
+            Cause::Local,
+        )
     }
 }
 
 #[cfg(test)]
 mod tests;
 
-fn ended_on_the_link(why: session::Closed) -> ax25::Ended {
+fn ended_on_the_link(why: session::Closed) -> ax25::wire::Ended {
     match why {
-        session::Closed::Timeout => ax25::Ended::TimedOut,
-        session::Closed::DmAllAcknowledged => ax25::Ended::DmAllAcknowledged,
-        session::Closed::Reset => ax25::Ended::Reset,
-        session::Closed::FrameReject => ax25::Ended::FrameReject,
-        _ => ax25::Ended::Disconnected,
+        session::Closed::Timeout => ax25::wire::Ended::TimedOut,
+        session::Closed::DmAllAcknowledged => ax25::wire::Ended::DmAllAcknowledged,
+        session::Closed::Reset => ax25::wire::Ended::Reset,
+        session::Closed::FrameReject => ax25::wire::Ended::FrameReject,
+        _ => ax25::wire::Ended::Disconnected,
     }
 }
 

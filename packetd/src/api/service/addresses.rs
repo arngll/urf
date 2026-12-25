@@ -2,11 +2,12 @@
 
 use packet_api::v1::ErrorReason;
 use tonic::Status;
+use urf::netrom;
+use urf::netrom::Addresses;
+use urf::rose::Address;
 use urf::station::Pattern;
-use urf::types::netrom::Addresses;
-use urf::types::rose::Address;
 use urf::wire::calls::{Endpoint, Netrom, Rose};
-use urf::wire::{Local, Malformed, netrom, status};
+use urf::wire::{Local, Malformed, status};
 
 use super::{Binds, Live, Service};
 use crate::api::Number;
@@ -23,7 +24,7 @@ fn not_available(why: String) -> Status {
 }
 
 impl Service {
-    pub(super) fn admits_netrom(&self, name: &netrom::Name) -> Result<(), Status> {
+    pub(super) fn admits_netrom(&self, name: &netrom::wire::Name) -> Result<(), Status> {
         let (_, identity) = self.0.stack.configuration();
         let node = identity.netrom.ok_or_else(|| not_configured("NET/ROM"))?;
         let ours = node.all_addresses();

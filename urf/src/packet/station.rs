@@ -11,7 +11,8 @@ use super::protocols::Line;
 use super::{Control, Error, Handle};
 use crate::station::wire::{Configuration, Info, NeighborStatus, Objects, Routes, ports};
 use crate::wire::link::Port;
-use crate::wire::{Malformed, arngll, ax25, each, netrom};
+use crate::wire::{Malformed, each};
+use crate::{arngll, ax25, netrom};
 
 impl Handle {
     async fn station<T, F, Fut>(&self, call: F) -> Result<T, Error>
@@ -32,15 +33,18 @@ impl Handle {
         Ok(reply.protocol.ok_or_else(|| Malformed::absent("sent.protocol"))?)
     }
 
-    pub async fn send(&self, packet: ax25::Send) -> Result<(), Error> {
+    pub async fn send(&self, packet: ax25::wire::Send) -> Result<(), Error> {
         self.send_pkt(Packet::Ax25(packet.into())).await.map(drop)
     }
 
-    pub async fn send_raw(&self, frame: ax25::SendRaw) -> Result<(), Error> {
+    pub async fn send_raw(&self, frame: ax25::wire::SendRaw) -> Result<(), Error> {
         self.send_pkt(Packet::Ax25Raw(frame.into())).await.map(drop)
     }
 
-    pub async fn send_arngll(&self, packet: arngll::Send) -> Result<arngll::Sent, Error> {
+    pub async fn send_arngll(
+        &self,
+        packet: arngll::wire::Send,
+    ) -> Result<arngll::wire::Sent, Error> {
         match self.send_pkt(Packet::Arngll(packet.into())).await? {
             Sent::Arngll(sent) => Ok(sent.into()),
             Sent::Ax25(_) | Sent::Netrom(_) => {
@@ -49,7 +53,7 @@ impl Handle {
         }
     }
 
-    pub async fn send_datagram(&self, datagram: netrom::Send) -> Result<(), Error> {
+    pub async fn send_datagram(&self, datagram: netrom::wire::Send) -> Result<(), Error> {
         self.send_pkt(Packet::Netrom(datagram.into())).await.map(drop)
     }
 }

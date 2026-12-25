@@ -2,7 +2,7 @@
 
 use std::time::{Duration, Instant};
 
-use urf::wire::rose::CallState;
+use urf::rose::wire::CallState;
 
 use super::*;
 use crate::session::{Reader, RoseCall};

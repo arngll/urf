@@ -33,8 +33,8 @@ use crate::timers::TimerChange;
 use bytes::Bytes;
 
 use crate::seq::Unacknowledged;
-use urf::codec::rose::facility::{Facilities, Failed};
-use urf::codec::rose::packet::{Cause, InterruptData, Lci, Packet, PacketBody, ResetCause};
+use urf::rose::codec::facility::{Facilities, Failed};
+use urf::rose::codec::packet::{Cause, InterruptData, Lci, Packet, PacketBody, ResetCause};
 use urf_protocol::seq::{Mod8, Seq, SequenceNumbers};
 
 /// Modulo-8 sequence numbers.

@@ -53,13 +53,13 @@ use protocol::netrom::transport::{
 };
 use protocol::timers::Attempt;
 use tracing::{debug, info, warn};
-use urf::codec::netrom::frame::Frame;
-use urf::codec::netrom::header::{self, NetworkHeader, TransportHeader};
-use urf::codec::netrom::nodes::Nodes;
+use urf::netrom::codec::frame::Frame;
+use urf::netrom::codec::header::{self, NetworkHeader, TransportHeader};
+use urf::netrom::codec::nodes::Nodes;
+use urf::netrom::routing::{Obsolescence, Quality};
+use urf::netrom::wire::{OptionName, Setting};
+use urf::netrom::{self, Alias};
 use urf::station;
-use urf::types::netrom::Alias;
-use urf::types::netrom::routing::{Obsolescence, Quality};
-use urf::wire::netrom::{self, OptionName, Setting};
 use urf::wire::{Bounded, Settings};
 use urf_protocol::ax25::Pid;
 use urf_protocol::netrom::Opcode;
@@ -127,7 +127,7 @@ pub(crate) struct FirstHop {
 }
 
 pub(crate) struct Call {
-    pub(crate) called: netrom::Called,
+    pub(crate) called: netrom::wire::Called,
     pub(crate) from: Option<station::Id>,
     pub(crate) user: station::Id,
     pub(crate) through: Option<FirstHop>,
@@ -170,7 +170,7 @@ pub(crate) enum Command {
     Route(RouteCommand),
     Datagram {
         destination: station::Id,
-        family: netrom::ClientFamily,
+        family: netrom::wire::ClientFamily,
         info: Bytes,
         sent: tokio::sync::oneshot::Sender<Result<(), NotSent>>,
     },
@@ -300,7 +300,7 @@ impl Handle {
     pub(crate) async fn send_datagram(
         &self,
         destination: station::Id,
-        family: netrom::ClientFamily,
+        family: netrom::wire::ClientFamily,
         info: Bytes,
     ) -> Result<Result<(), NotSent>, NoRouter> {
         let (sent, answer) = tokio::sync::oneshot::channel();
@@ -1017,9 +1017,10 @@ impl Router {
         transport: &TransportHeader,
         info: Bytes,
     ) {
-        let family = transport.family().and_then(|f| netrom::ClientFamily::new(f.family, f.id));
+        let family =
+            transport.family().and_then(|f| netrom::wire::ClientFamily::new(f.family, f.id));
         let delivered = family.is_some_and(|family| {
-            let received = netrom::Received {
+            let received = netrom::wire::Received {
                 at: jiff::Timestamp::now(),
                 source: origin,
                 destination: dialled,
@@ -1159,7 +1160,7 @@ impl Router {
     fn send_datagram(
         &mut self,
         destination: station::Id,
-        family: netrom::ClientFamily,
+        family: netrom::wire::ClientFamily,
         info: &[u8],
     ) -> Result<(), NotSent> {
         let via = self.table.hop(destination).map(|hop| hop.via()).ok_or(NotSent::NoRoute)?;
@@ -1221,12 +1222,12 @@ impl Router {
 
     fn node_called(
         &self,
-        called: netrom::Called,
+        called: netrom::wire::Called,
         through: Option<Via<port::Num>>,
     ) -> Result<station::Id, NotPlaced> {
         let alias = match called {
-            netrom::Called::Alias(alias) => alias,
-            netrom::Called::Node(node) => return Ok(node),
+            netrom::wire::Called::Alias(alias) => alias,
+            netrom::wire::Called::Node(node) => return Ok(node),
         };
         let here = || self.table.advertised_here(alias).filter(|_| through.is_none());
         here().or_else(|| self.table.advertising(alias, through)).ok_or(NotPlaced::NoRoute)
@@ -1650,7 +1651,7 @@ impl Router {
                 Broadcast::Own => self.table.own_nodes(paclen),
             };
             for body in bodies {
-                let frame = urf::codec::ax25::Frame::ui(
+                let frame = urf::ax25::codec::Frame::ui(
                     self.nodes_call,
                     self.node,
                     &[],

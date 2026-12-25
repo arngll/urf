@@ -6,11 +6,11 @@ use std::sync::atomic::{AtomicU16, Ordering};
 
 use bytes::Bytes;
 use tokio::sync::{mpsc, watch};
+use urf::arngll::wire::{Arngll, Destination, ListenEvent, Protocols, Received};
+use urf::arngll::{self, Address, Group, Protocol};
 use urf::codec::nd::{self, Advertisement, Message, Solicitation};
 use urf::packet::{Endpoint, Handle};
-use urf::types::arngll::{Address, Group, Protocol};
 use urf::types::{arp, port};
-use urf::wire::arngll::{self, Arngll, Destination, ListenEvent, Protocols, Received};
 use urf::wire::link::Port;
 
 use crate::config;
@@ -211,13 +211,13 @@ impl<V: Carried> Side<V> {
         handle: Handle,
         config: config::Arngll,
     ) -> Result<Self, urf::packet::Error> {
-        let name = arngll::Name {
+        let name = arngll::wire::Name {
             address: config.address,
             port: config.port.clone(),
             groups: vec![V::ALWAYS],
             protocols: Protocols::new(V::PROTOCOLS.iter().filter_map(|&n| Protocol::new(n))),
         };
-        let endpoint = handle.bind::<Arngll>(arngll::Bind { name }).await?;
+        let endpoint = handle.bind::<Arngll>(arngll::wire::Bind { name }).await?;
         let bound = endpoint.bound();
         let (told, telling) = mpsc::unbounded_channel();
         Ok(Self {
@@ -308,12 +308,12 @@ impl<V: Carried> Side<V> {
         }
     }
 
-    fn frame(&self, destination: Destination, payload: Bytes) -> arngll::Send {
+    fn frame(&self, destination: Destination, payload: Bytes) -> arngll::wire::Send {
         let relay = match destination {
             Destination::Station(to) => self.relays.get(&to).copied(),
             Destination::AllStations | Destination::Group(_) => None,
         };
-        arngll::Send {
+        arngll::wire::Send {
             port: self.port.clone(),
             source: self.address,
             destination,

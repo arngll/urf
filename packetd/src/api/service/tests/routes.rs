@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: ISC
 
-use urf::codec::netrom::nodes::{Nodes, NodesEntry};
+use urf::netrom::codec::nodes::{Nodes, NodesEntry};
+use urf::netrom::routing::{Destination, Obsolescence, Word};
+use urf::netrom::testing::alias;
+use urf::netrom::wire::NeighborSettings;
 use urf::station::wire::{Loopback, Neighbor, RouteRemove, Routes};
-use urf::types::netrom::routing::{Destination, Obsolescence, Word};
-use urf::types::netrom::testing::alias;
-use urf::wire::netrom::NeighborSettings;
 
 use super::neighbors::direct;
 use super::*;
@@ -18,8 +18,8 @@ fn vhf_name() -> port::Name {
     port::Name::parse("vhf").unwrap()
 }
 
-fn rose_route(prefix: &str, digits: u32, neighbor: &str) -> rose::Route {
-    rose::Route {
+fn rose_route(prefix: &str, digits: u32, neighbor: &str) -> rose::wire::Route {
+    rose::wire::Route {
         prefix: X121::parse_str(prefix).unwrap(),
         digits: Bounded::new(digits).unwrap(),
         neighbor: id(neighbor),
@@ -50,7 +50,7 @@ fn learned(station: &str, alias: Alias, worth: u8) -> Destination {
 }
 
 impl Station {
-    async fn adds_route(&self, client: &Client, route: &rose::Route) -> Result<(), Status> {
+    async fn adds_route(&self, client: &Client, route: &rose::wire::Route) -> Result<(), Status> {
         let request = v1::RouteAddRequest { rose: Some(route.clone().into()) };
         self.service.route_add(from(client, request)).await.map(|_| ())
     }
@@ -190,23 +190,32 @@ async fn each_bound_name_has_a_loopback_route_until_it_is_closed() {
     let station = station_with(true, true);
     let client = station.registered().await;
     station.configure(&client, further(&["KZ2X-8"]), None).await.unwrap();
-    let on_vhf = ax25::Name::new(id("KZ2X-7").into(), vec![vhf_name()]);
+    let on_vhf = ax25::wire::Name::new(id("KZ2X-7").into(), vec![vhf_name()]);
     let asked = Bind::<Ax25> { name: on_vhf.clone(), backlog: None, answer_time: None };
     let bound = station.bind_ax25(&client, asked).await.unwrap();
     station.bind_netrom(&client, "KZ2X-8", &["CHAT"]).await.unwrap();
-    let at = rose::Station { address: X121::parse_str("2043651001").unwrap(), ax25: id("KZ2X") };
-    let asked = Bind::<Rose> { name: rose::Name::new(at), backlog: None, answer_time: None };
+    let at =
+        rose::wire::Station { address: X121::parse_str("2043651001").unwrap(), ax25: id("KZ2X") };
+    let asked = Bind::<Rose> { name: rose::wire::Name::new(at), backlog: None, answer_time: None };
     station.bind(&client, v1::bind_request::Protocol::Rose(asked.into())).await.unwrap();
 
-    let advertise = vec![netrom::Advertisement { alias: alias("CHAT"), quality: quality(200) }];
-    let chat = Loopback::Netrom(netrom::Name::Station { id: id("KZ2X-8"), advertise });
+    let advertise =
+        vec![netrom::wire::Advertisement { alias: alias("CHAT"), quality: quality(200) }];
+    let chat = Loopback::Netrom(netrom::wire::Name::Station { id: id("KZ2X-8"), advertise });
     let reader = station.registered().await;
     let expected = Routes {
         destinations: vec![],
         rose: vec![],
-        loopback: vec![Loopback::Ax25(on_vhf), chat.clone(), Loopback::Rose(rose::Name::new(at))],
+        loopback: vec![
+            Loopback::Ax25(on_vhf),
+            chat.clone(),
+            Loopback::Rose(rose::wire::Name::new(at)),
+        ],
     };
     assert_eq!(station.routes(&reader).await, expected);
     station.close_ax25(&client, &bound.endpoint).await.unwrap();
-    assert_eq!(station.routes(&reader).await.loopback, [chat, Loopback::Rose(rose::Name::new(at))]);
+    assert_eq!(
+        station.routes(&reader).await.loopback,
+        [chat, Loopback::Rose(rose::wire::Name::new(at))]
+    );
 }

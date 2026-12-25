@@ -12,10 +12,10 @@
 use bytes::Bytes;
 use protocol::arngll::{FrameInfo, FrameType};
 use protocol::{ClassifyError, LinkFrame};
-use urf::codec::ax25::Addressed;
-use urf::types::arngll::Address;
+use urf::arngll;
+use urf::arngll::Address;
+use urf::ax25::codec::Addressed;
 use urf::types::ax25::Frame as Ax25Frame;
-use urf::wire::arngll;
 use urf::wire::monitor::{
     ArngllFilter, Ax25Filter, Direction, Frame as Decoded, Heard, Kind, Observed, Seen, Station,
     Watched,
@@ -45,22 +45,22 @@ fn ax25(frame: &Addressed, modulus: Option<Modulus>) -> Option<Seen> {
     Some(Seen { frame, modulus_known: numbered && modulus.is_some() })
 }
 
-pub(crate) fn relayed(info: &FrameInfo) -> Option<arngll::Relayed> {
+pub(crate) fn relayed(info: &FrameInfo) -> Option<arngll::wire::Relayed> {
     let (relay, direction) = info.relay()?;
     let direction = match direction {
-        protocol::arngll::Direction::Inbound => arngll::Direction::TowardRelay,
-        protocol::arngll::Direction::Outbound => arngll::Direction::FromRelay,
+        protocol::arngll::Direction::Inbound => arngll::wire::Direction::TowardRelay,
+        protocol::arngll::Direction::Outbound => arngll::wire::Direction::FromRelay,
     };
-    Some(arngll::Relayed { relay: Address::of(relay)?, direction: Some(direction) })
+    Some(arngll::wire::Relayed { relay: Address::of(relay)?, direction: Some(direction) })
 }
 
-fn data(info: &FrameInfo, payload: &[u8]) -> Option<arngll::Frame> {
+fn data(info: &FrameInfo, payload: &[u8]) -> Option<arngll::wire::Frame> {
     if info.frame_type() != FrameType::Data {
         return None;
     }
-    Some(arngll::Frame {
+    Some(arngll::wire::Frame {
         source: Address::of(info.src())?,
-        destination: arngll::Destination::of(info.dst())?,
+        destination: arngll::wire::Destination::of(info.dst())?,
         relayed: relayed(info),
         acknowledgment_requested: info.ack_requested(),
         payload: Bytes::copy_from_slice(payload),
@@ -82,7 +82,7 @@ pub(crate) fn decoded(
 
 fn relay_heard(info: &FrameInfo) -> Option<Address> {
     let relayed = relayed(info)?;
-    (relayed.direction == Some(arngll::Direction::FromRelay)).then_some(relayed.relay)
+    (relayed.direction == Some(arngll::wire::Direction::FromRelay)).then_some(relayed.relay)
 }
 
 pub(crate) fn stations_heard(
@@ -135,7 +135,7 @@ fn admits_ax25(filter: &Ax25Filter, frame: &Ax25Frame) -> bool {
         && any_of(&filter.kinds, |&wanted| wanted == kind(frame.control))
 }
 
-fn admits_arngll(filter: &ArngllFilter, frame: &arngll::Frame) -> bool {
+fn admits_arngll(filter: &ArngllFilter, frame: &arngll::wire::Frame) -> bool {
     any_of(&filter.sources, |&source| source == frame.source)
         && any_of(&filter.destinations, |&destination| destination == frame.destination)
 }

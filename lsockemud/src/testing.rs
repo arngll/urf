@@ -6,11 +6,10 @@ use std::time::Duration;
 use bytes::Bytes;
 use packet_api::v1;
 use rax25_testkit::socket::PATIENCE;
+use urf::rose::wire::Node;
 use urf::station::testing::id;
 use urf::station::wire::Identity;
-use urf::types::rose;
-use urf::wire::netrom;
-use urf::wire::rose::Node;
+use urf::{netrom, rose};
 
 use crate::config::Config;
 use crate::interfaces::Interfaces;
@@ -59,7 +58,8 @@ pub(crate) fn interfaces() -> Interfaces {
 }
 
 pub(crate) fn identity() -> Identity {
-    let netrom = netrom::Node { id: id("KZ2X"), alias: None, addresses: [id("KZ2X-2")].into() };
+    let netrom =
+        netrom::wire::Node { id: id("KZ2X"), alias: None, addresses: [id("KZ2X-2")].into() };
     let rose = Node {
         ax25: id("KZ2X"),
         address: rose::Address::parse_str("3100123456").unwrap(),

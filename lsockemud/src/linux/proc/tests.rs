@@ -6,15 +6,15 @@ use proptest::collection::vec;
 use proptest::prelude::*;
 use proptest::sample::select;
 use rustix::process::Uid;
-use urf::codec::rose::packet::Lci;
+use urf::ax25::wire::{Effective, NeighborLink, Version};
+use urf::netrom::Alias;
+use urf::netrom::routing::{Obsolescence, Quality, Word};
+use urf::netrom::wire::NeighborSettings;
+use urf::rose::Address;
+use urf::rose::codec::packet::Lci;
+use urf::rose::wire::{NeighborState, Party, Path, Role, Station, SwitchedCall, SwitchedSide};
 use urf::station::testing::id;
 use urf::station::wire::{Neighbor, NeighborOptions};
-use urf::types::netrom::Alias;
-use urf::types::netrom::routing::{Obsolescence, Quality, Word};
-use urf::types::rose::Address;
-use urf::wire::ax25::{Effective, NeighborLink, Version};
-use urf::wire::netrom::NeighborSettings;
-use urf::wire::rose::{NeighborState, Party, Path, Role, Station, SwitchedCall, SwitchedSide};
 use urf::wire::{Bounded, Via};
 use urf_protocol::ax25::Modulus;
 
@@ -615,8 +615,8 @@ fn an_x121_address_of_ten_zeros_is_a_star_in_either_address_column_of_rose() {
     assert_eq!(connecting.line(), expected);
 }
 
-fn rose_route(prefix: &str, digits: u32, neighbor: &str, on: &str) -> urf::wire::rose::Route {
-    urf::wire::rose::Route {
+fn rose_route(prefix: &str, digits: u32, neighbor: &str, on: &str) -> urf::rose::wire::Route {
+    urf::rose::wire::Route {
         prefix: Address::parse_str(prefix).unwrap(),
         digits: Bounded::new(digits).unwrap(),
         neighbor: id(neighbor),
@@ -624,7 +624,7 @@ fn rose_route(prefix: &str, digits: u32, neighbor: &str, on: &str) -> urf::wire:
     }
 }
 
-fn rose_routes() -> Vec<urf::wire::rose::Route> {
+fn rose_routes() -> Vec<urf::rose::wire::Route> {
     vec![
         rose_route("3100765432", 10, "KZ2Y", "vhf"),
         rose_route("3100000000", 4, "N0CALL", "hf"),
@@ -740,7 +740,7 @@ fn switched_side(neighbor: &str, lci: u16, address: &str, callsign: Option<&str>
         port: port("vhf"),
         lci: Lci::try_from(lci).unwrap(),
         station: Party {
-            address: urf::types::rose::Address::parse_str(address).unwrap(),
+            address: urf::rose::Address::parse_str(address).unwrap(),
             ax25: callsign.map(id),
         },
     }

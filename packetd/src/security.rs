@@ -30,7 +30,7 @@ use protocol::arngll::beacon::{Beacon, MacCommand, Nonce};
 use protocol::arngll::counter::{Exhausted, Own, Peers};
 use protocol::arngll::security;
 use protocol::arngll::{Direction, FrameInfo, FrameType, KeyId, Security};
-use urf::types::arngll::HamAddr;
+use urf::arngll::HamAddr;
 
 use crate::config::ArngllSecurity;
 

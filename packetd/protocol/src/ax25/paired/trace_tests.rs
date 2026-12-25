@@ -23,7 +23,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use super::super::link::{Event, Link};
 use super::super::state::{Busy, LinkContext, Rejected};
-use urf::codec::ax25::Frame;
+use urf::ax25::codec::Frame;
 use urf_protocol::ax25::ControlField;
 
 /// How many runs of this process have asked to record.

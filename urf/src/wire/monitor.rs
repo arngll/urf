@@ -6,12 +6,13 @@ use packet_api::v1;
 pub use super::frame::Seen;
 use super::link::{Mode, Reception};
 use super::{
-    Malformed, arngll as relay, each, known, moment, octet, optional, port_name, port_names,
-    required, wires,
+    Malformed, each, known, moment, octet, optional, port_name, port_names, required, wires,
 };
+use crate::arngll;
+use crate::arngll::wire as relay;
 use crate::station;
 use crate::types::ax25::Hop;
-use crate::types::{arngll, port, time};
+use crate::types::{port, time};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Direction {

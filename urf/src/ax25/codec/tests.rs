@@ -1602,7 +1602,7 @@ mod properties {
     use proptest::prelude::*;
 
     use super::*;
-    use crate::codec::ax25::strategy;
+    use crate::ax25::codec::strategy;
     use crate::types::ax25::testing::any_frame;
 
     proptest! {

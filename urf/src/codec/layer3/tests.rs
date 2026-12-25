@@ -8,13 +8,13 @@ use urf_protocol::ax25::Pid;
 use urf_protocol::netrom::Opcode;
 
 use super::Layer3;
-use crate::codec::netrom::frame::Frame;
-use crate::codec::netrom::header::{NetworkHeader, TransportHeader};
-use crate::codec::netrom::nodes::{Nodes, NodesEntry};
-use crate::codec::rose::packet::{Lci, Packet, PacketBody};
+use crate::netrom::Alias;
+use crate::netrom::codec::frame::Frame;
+use crate::netrom::codec::header::{NetworkHeader, TransportHeader};
+use crate::netrom::codec::nodes::{Nodes, NodesEntry};
+use crate::netrom::routing::Quality;
+use crate::rose::codec::packet::{Lci, Packet, PacketBody};
 use crate::station::testing::id;
-use crate::types::netrom::Alias;
-use crate::types::netrom::routing::Quality;
 use crate::types::{arp, ip};
 
 #[test]

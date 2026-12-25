@@ -2,7 +2,7 @@
 
 use std::time::{Duration, Instant};
 
-use urf::wire::rose::{NeighborState as Reported, Role};
+use urf::rose::wire::{NeighborState as Reported, Role};
 
 use super::super::{NeighborState, Via};
 use super::*;

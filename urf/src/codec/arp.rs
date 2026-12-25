@@ -2,9 +2,9 @@
 
 use std::net::Ipv4Addr;
 
+use crate::arngll::{Address, HamAddr};
 use crate::station::Id;
 use crate::station::codec::{DecodeError, WireId};
-use crate::types::arngll::{Address, HamAddr};
 use crate::types::arp::Packet;
 use winnow::binary;
 use winnow::error::{FromExternalError, ParserError};

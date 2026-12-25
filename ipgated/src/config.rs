@@ -4,13 +4,14 @@ use std::collections::BTreeMap;
 use std::net::Ipv4Addr;
 
 use kdl::{KdlDocument, KdlNode};
+pub(crate) use urf::ax25::wire::Path;
 use urf::kdl::{
     Error, Invalid, argument, arguments, invalid, kdl_bool, kdl_children, kdl_str, nodes_named,
     required, string_of,
 };
 use urf::station;
-use urf::types::{arngll, interface, port, rose};
-pub(crate) use urf::wire::ax25::Path;
+use urf::types::{interface, port};
+use urf::{arngll, rose};
 
 mod schema;
 

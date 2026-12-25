@@ -11,13 +11,14 @@ use tokio_stream::StreamExt;
 use super::circuit::Circuit;
 use super::protocols::{Calls, Events};
 use super::{Error, Gone, Handle, Held, ended, gone, over};
+use crate::netrom::Alias;
 use crate::station;
-use crate::types::netrom::Alias;
 use crate::wire::calls::{
     Bind, Call, Cause, ConnectEvent, ConnectRequest, Dialed, Endpoint, Netrom, Outcome, Reject,
     Rose,
 };
-use crate::wire::{Found, Local, Settings, netrom, rose, status};
+use crate::wire::{Found, Local, Settings, status};
+use crate::{netrom, rose};
 
 #[derive(Debug, Clone)]
 pub enum NotConnected<P: Calls> {
@@ -93,31 +94,31 @@ impl Handle {
     ) -> Result<Circuit<Netrom>, NotConnected<Netrom>> {
         let called = |destination| {
             let options = Settings::default();
-            let dial = netrom::Dial { destination, user, through: None, options };
-            self.call::<Netrom>(netrom::Name::CallsOnly, dial)
+            let dial = netrom::wire::Dial { destination, user, through: None, options };
+            self.call::<Netrom>(netrom::wire::Name::CallsOnly, dial)
         };
-        match (called(netrom::Called::Node(name)).await, Alias::parse(&name.to_string())) {
+        match (called(netrom::wire::Called::Node(name)).await, Alias::parse(&name.to_string())) {
             (Err(NotConnected::Failed(Cause::Local(Local::NoRoute))), Ok(alias)) => {
-                called(netrom::Called::Alias(alias)).await
+                called(netrom::wire::Called::Alias(alias)).await
             }
             (placed, _) => placed,
         }
     }
 
-    pub async fn rose_station(&self, ax25: station::Id) -> Result<rose::Station, Error> {
+    pub async fn rose_station(&self, ax25: station::Id) -> Result<rose::wire::Station, Error> {
         let node = self.configuration().await?.identity.rose.ok_or_else(|| {
             let why = "the station's identity names no ROSE node";
             status::refused(ErrorReason::NotConfigured, why)
         })?;
-        Ok(rose::Station { address: node.address, ax25 })
+        Ok(rose::wire::Station { address: node.address, ax25 })
     }
 
     pub async fn call_rose(
         &self,
         user: station::Id,
-        dial: rose::Dial,
+        dial: rose::wire::Dial,
     ) -> Result<Circuit<Rose>, NotConnected<Rose>> {
-        self.call::<Rose>(rose::Name::new(self.rose_station(user).await?), dial).await
+        self.call::<Rose>(rose::wire::Name::new(self.rose_station(user).await?), dial).await
     }
 
     pub async fn dial<P: Calls>(&self, from: P::Name, dial: P::Dial) -> Result<Dialing<P>, Error> {

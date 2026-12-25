@@ -10,9 +10,9 @@ use std::time::Duration;
 
 use protocol::ax25::state::{Mod8Window, RetriesRestart};
 use protocol::netrom::transport::Window;
+use urf::arngll::HamAddr;
+use urf::netrom::routing::Quality;
 use urf::station;
-use urf::types::arngll::HamAddr;
-use urf::types::netrom::routing::Quality;
 
 use urf::kdl::{
     Error, Invalid, argument, block, bounded, invalid, kdl_bool, kdl_bounded, kdl_duration,

@@ -518,11 +518,11 @@ fn the_node_service_names_no_alias() {
         "configuration does not match the schema:\n  \
          line 1: unknown address kind \"netrom\" in services > node; a node address is ax25 or tcp"
     );
-    let alias = crate::types::netrom::Alias::parse("LEMHUB").unwrap();
+    let alias = crate::netrom::Alias::parse("LEMHUB").unwrap();
     assert_eq!(
         config::services::NodeService::new(vec![config::services::Address::Netrom {
             alias,
-            quality: crate::types::netrom::routing::Quality::new(200).unwrap(),
+            quality: crate::netrom::routing::Quality::new(200).unwrap(),
         }]),
         Err(config::services::NodeAlias(alias))
     );
@@ -1069,8 +1069,9 @@ fn userd_is_given_where_its_files_are_and_what_a_password_costs_to_hash() {
 // checked.
 
 use crate::config::parse_kdl_station_config;
+use crate::rose;
 use crate::station::wire::PortIdentity;
-use crate::wire::{Bounded, rose};
+use crate::wire::Bounded;
 
 /// Parse a config, with the schema check.
 fn parse(kdl: &str) -> Result<crate::config::Config, crate::config::ConfigError> {
@@ -2079,13 +2080,13 @@ port "hf" {}
     );
     let id = |text: &str| station::Id::parse(text).unwrap();
     let port = |text: &str| crate::types::port::Name::parse(text).unwrap();
-    let x121 = |text: &str| crate::types::rose::Address::parse(text).unwrap();
-    let quality = |worth| crate::types::netrom::routing::Quality::new(worth).unwrap();
+    let x121 = |text: &str| crate::rose::Address::parse(text).unwrap();
+    let quality = |worth| crate::netrom::routing::Quality::new(worth).unwrap();
     assert_eq!(
         config.netrom,
         Some(identity::Netrom {
             id: id("N7LEM-3"),
-            alias: Some(crate::types::netrom::Alias::parse("LEMNOD").unwrap()),
+            alias: Some(crate::netrom::Alias::parse("LEMNOD").unwrap()),
             routes: vec![
                 identity::NetromRoute {
                     neighbor: id("VK2DOT"),
@@ -2105,20 +2106,20 @@ port "hf" {}
     assert_eq!(
         config.rose,
         Some(identity::Rose {
-            node: rose::Node {
+            node: rose::wire::Node {
                 ax25: id("N7LEM"),
                 address: x121("3100555123"),
                 coverage: Vec::new(),
                 far_ends: Default::default(),
             },
             routes: vec![
-                rose::Route {
+                rose::wire::Route {
                     prefix: x121("3100000000"),
                     digits: Bounded::new(4).unwrap(),
                     neighbor: id("VK2DOT"),
                     port: port("vhf"),
                 },
-                rose::Route {
+                rose::wire::Route {
                     prefix: x121("2080000000"),
                     digits: Bounded::new(2).unwrap(),
                     neighbor: id("G8BPQ"),
@@ -2127,7 +2128,7 @@ port "hf" {}
             ],
         })
     );
-    assert_eq!(config.arngll, Some(crate::types::arngll::Address::parse("N7LEM").unwrap()));
+    assert_eq!(config.arngll, Some(crate::arngll::Address::parse("N7LEM").unwrap()));
     assert_eq!(
         config.reserve,
         identity::Reserve { netrom: [id("N7LEM-5")].into(), rose: [x121("3100555124")].into() }

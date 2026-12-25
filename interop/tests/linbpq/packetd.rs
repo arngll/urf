@@ -24,11 +24,12 @@ use std::time::Duration;
 
 use bytes::Bytes;
 use sha2_11::{Digest, Sha256};
+use urf::ax25;
+use urf::ax25::wire::Setting;
+use urf::netrom::routing::{Destination, Word};
 use urf::packet::{Circuit, Closed};
 use urf::types::ax25::Frame;
-use urf::types::netrom::routing::{Destination, Word};
 use urf::wire::Bounded;
-use urf::wire::ax25::{self, Setting};
 use urf::wire::calls::{self, Ax25, Cause};
 use urf_protocol::ax25::{ControlField, Pid};
 
@@ -824,7 +825,7 @@ fn linbpq_hangs_up_first_and_the_session_ends() {
             .unwrap()
     });
     assert!(
-        matches!(ended, Closed::Ended(Cause::Protocol(ax25::Ended::Disconnected))),
+        matches!(ended, Closed::Ended(Cause::Protocol(ax25::wire::Ended::Disconnected))),
         "the session should have ended by the peer's disconnect, not by {ended}:\nlinbpq:\n{}\npacketd:\n{}",
         tail(&pair.dir.join("linbpq.log")),
         tail(&pair.dir.join("packetd.log"))

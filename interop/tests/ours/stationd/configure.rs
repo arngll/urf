@@ -3,18 +3,18 @@
 use std::time::{Duration, Instant};
 
 use testkit::packetd::{Bins, Ether, Netrom, Packetd, Station};
+use urf::ax25::wire::Path;
 use urf::dial::SocketPath;
+use urf::netrom::routing::Quality;
+use urf::netrom::wire::NeighborSettings;
+use urf::netrom::{self, Alias};
 use urf::packet::Control;
+use urf::rose;
+use urf::rose::Address;
 use urf::station;
 use urf::station::wire::{Identity, Neighbor, NeighborOptions, PortIdentity};
-use urf::types::netrom::Alias;
-use urf::types::netrom::routing::Quality;
 use urf::types::port;
-use urf::types::rose::Address;
 use urf::wire::Bounded;
-use urf::wire::ax25::Path;
-use urf::wire::netrom::{self, NeighborSettings};
-use urf::wire::rose;
 
 use interop::stationd as support;
 
@@ -71,7 +71,7 @@ async fn configured(control: &Control, wanted: &Identity, said: impl Fn() -> Str
     }
 }
 
-async fn neighbors_and_routes(control: &Control) -> (Vec<Neighbor>, Vec<rose::Route>) {
+async fn neighbors_and_routes(control: &Control) -> (Vec<Neighbor>, Vec<rose::wire::Route>) {
     let neighbors = control.neighbors().await.unwrap().into_iter();
     let configured = neighbors.filter(|status| status.configured).map(|status| status.neighbor);
     (configured.collect(), control.routes().await.unwrap().rose)
@@ -97,12 +97,12 @@ fn stationd_gives_packetd_the_identity_and_routes_its_configuration_names() {
     let stationd = support::stationd_up(dir.path(), &config, &[]);
 
     let wanted = Identity {
-        netrom: Some(netrom::Node {
+        netrom: Some(netrom::wire::Node {
             id: id("N7LEM-3"),
             alias: Some(Alias::parse("LEMNOD").unwrap()),
             addresses: [id("N7LEM-2")].into(),
         }),
-        rose: Some(rose::Node {
+        rose: Some(rose::wire::Node {
             ax25: id("N7LEM-3"),
             address: Address::parse("3100555123").unwrap(),
             coverage: vec![],
@@ -124,7 +124,7 @@ fn stationd_gives_packetd_the_identity_and_routes_its_configuration_names() {
         max_calls: None,
         options: NeighborOptions::default(),
     };
-    let route = rose::Route {
+    let route = rose::wire::Route {
         prefix: Address::parse("3100000000").unwrap(),
         digits: Bounded::new(4).unwrap(),
         neighbor: id("VK2DOT"),

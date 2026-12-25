@@ -10,12 +10,13 @@ pub use urf_protocol::seq::SequenceNumbers;
 
 use super::link::Port;
 use super::{
-    Bounded, Local, Malformed, OptionRefused, Setting, Settings, State, ax25, duration, length,
-    moment, netrom, octet, optional, required, rose, span,
+    Bounded, Local, Malformed, OptionRefused, Setting, Settings, State, duration, length, moment,
+    octet, optional, required, span,
 };
-use crate::codec::rose::packet::{INTERRUPT_DATA_MOST, InterruptData};
+use crate::rose::codec::packet::{INTERRUPT_DATA_MOST, InterruptData};
 use crate::station;
 use crate::types::time;
+use crate::{ax25, netrom, rose};
 
 pub trait Value: Clone + fmt::Debug + PartialEq + Send + Sync + 'static {}
 
@@ -55,18 +56,18 @@ pub struct Netrom;
 pub struct Rose;
 
 impl Protocol for Ax25 {
-    type Name = ax25::Name;
-    type Packet = ax25::Received;
-    type Setting = ax25::Setting;
+    type Name = ax25::wire::Name;
+    type Packet = ax25::wire::Received;
+    type Setting = ax25::wire::Setting;
     type Source = station::Id;
-    type Dial = ax25::Dial;
-    type Progress = ax25::Progress;
-    type Caller = ax25::Caller;
-    type Established = ax25::Established;
-    type NotConnected = ax25::NotConnected;
-    type Ended = ax25::Ended;
-    type Lost = ax25::Lost;
-    type Reset = ax25::Restarted;
+    type Dial = ax25::wire::Dial;
+    type Progress = ax25::wire::Progress;
+    type Caller = ax25::wire::Caller;
+    type Established = ax25::wire::Established;
+    type NotConnected = ax25::wire::NotConnected;
+    type Ended = ax25::wire::Ended;
+    type Lost = ax25::wire::Lost;
+    type Reset = ax25::wire::Restarted;
     type Drops = u64;
     type Clear = Never;
     type Qualified = Never;
@@ -76,17 +77,17 @@ impl Protocol for Ax25 {
 }
 
 impl Protocol for Netrom {
-    type Name = netrom::Name;
-    type Packet = netrom::Received;
-    type Setting = netrom::Setting;
+    type Name = netrom::wire::Name;
+    type Packet = netrom::wire::Received;
+    type Setting = netrom::wire::Setting;
     type Source = station::Id;
-    type Dial = netrom::Dial;
-    type Progress = netrom::Progress;
-    type Caller = netrom::Caller;
-    type Established = netrom::Established;
-    type NotConnected = netrom::NotConnected;
-    type Ended = netrom::Ended;
-    type Lost = netrom::Lost;
+    type Dial = netrom::wire::Dial;
+    type Progress = netrom::wire::Progress;
+    type Caller = netrom::wire::Caller;
+    type Established = netrom::wire::Established;
+    type NotConnected = netrom::wire::NotConnected;
+    type Ended = netrom::wire::Ended;
+    type Lost = netrom::wire::Lost;
     type Reset = Never;
     type Drops = Never;
     type Clear = Never;
@@ -97,24 +98,24 @@ impl Protocol for Netrom {
 }
 
 impl Protocol for Rose {
-    type Name = rose::Name;
+    type Name = rose::wire::Name;
     type Packet = Never;
-    type Setting = rose::Setting;
-    type Source = rose::Station;
-    type Dial = rose::Dial;
-    type Progress = rose::Progress;
-    type Caller = rose::Caller;
-    type Established = rose::Established;
-    type NotConnected = rose::Cleared;
-    type Ended = rose::Cleared;
-    type Lost = rose::Lost;
-    type Reset = rose::Cause;
+    type Setting = rose::wire::Setting;
+    type Source = rose::wire::Station;
+    type Dial = rose::wire::Dial;
+    type Progress = rose::wire::Progress;
+    type Caller = rose::wire::Caller;
+    type Established = rose::wire::Established;
+    type NotConnected = rose::wire::Cleared;
+    type Ended = rose::wire::Cleared;
+    type Lost = rose::wire::Lost;
+    type Reset = rose::wire::Cause;
     type Drops = Never;
-    type Clear = rose::Cause;
+    type Clear = rose::wire::Cause;
     type Qualified = Bytes;
     type Interrupt = InterruptData;
-    type Interrupted = Result<(), rose::InterruptRefused>;
-    type CallStatus = rose::CallStatus;
+    type Interrupted = Result<(), rose::wire::InterruptRefused>;
+    type CallStatus = rose::wire::CallStatus;
 }
 
 macro_rules! descriptors {

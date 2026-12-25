@@ -4,8 +4,9 @@ use packet_api::v1;
 use packet_api::v1::ErrorReason;
 use packet_api::v1::control_server::Control;
 use tonic::{Request, Response, Status};
+use urf::rose;
 use urf::station::wire::Configure;
-use urf::wire::{required, rose, status};
+use urf::wire::{required, status};
 
 use super::super::client_socket::NotServed;
 use super::{Service, identity, stopping};
@@ -76,7 +77,7 @@ impl Control for Service {
         &self,
         request: Request<v1::RouteAddRequest>,
     ) -> Result<Response<v1::RouteAddReply>, Status> {
-        let route: rose::Route = required(request.into_inner().rose, "rose")?;
+        let route: rose::wire::Route = required(request.into_inner().rose, "rose")?;
         self.0.stack.add_rose(self.rose_route(&route)?)?;
         Ok(Response::new(v1::RouteAddReply {}))
     }

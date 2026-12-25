@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: ISC
 
-use urf::wire::ax25::Behalf;
+use urf::ax25::wire::Behalf;
 
 use super::*;
 use crate::testing::addresses::repeated;

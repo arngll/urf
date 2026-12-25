@@ -19,11 +19,11 @@ use crate::parse;
 use crate::station::StationDb;
 use crate::types::{Message, ObjState, Payload};
 use crate::weather;
+use urf::ax25;
 use urf::types::aprs::CourseSpeed;
 use urf::types::aprs::{Hop, Path, Tnc2};
 use urf::types::geo::Position;
 use urf::types::port;
-use urf::wire::ax25;
 
 /// How recently a station must have been heard on RF to count as local
 /// (40 minutes).
@@ -61,7 +61,7 @@ pub enum Action {
     /// Send a frame on RF (specified port).
     TransmitRf {
         port: port::Name,
-        via: ax25::Path,
+        via: ax25::wire::Path,
         info: Vec<u8>,
     },
     /// Send a line to APRS-IS.
@@ -311,7 +311,7 @@ impl Igate {
             let mut wrapped = b"}".to_vec();
             wrapped.extend_from_slice(&relayed.to_bytes());
             let relay = self.config.igate.as_ref();
-            let via = relay.map_or(ax25::Path::DIRECT, |igate| igate.path.clone());
+            let via = relay.map_or(ax25::wire::Path::DIRECT, |igate| igate.path.clone());
             // Transmit on the port where the addressee was heard
             actions.push(Action::TransmitRf { port, via, info: wrapped });
         }
@@ -480,8 +480,8 @@ impl Igate {
         self.config.ports.is_empty() || self.config.ports.contains(port)
     }
 
-    fn path(&self) -> ax25::Path {
-        self.config.beacon.as_ref().map_or(ax25::Path::DIRECT, |beacon| beacon.path.clone())
+    fn path(&self) -> ax25::wire::Path {
+        self.config.beacon.as_ref().map_or(ax25::wire::Path::DIRECT, |beacon| beacon.path.clone())
     }
 
     fn beaconed(&self, info: &str) -> Bytes {

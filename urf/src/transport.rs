@@ -11,8 +11,9 @@
 
 use std::collections::BTreeMap;
 
+use crate::rose;
 use crate::station;
-use crate::types::{port, rose};
+use crate::types::port;
 
 /// An outbound call: where it goes, and over which protocol.
 ///

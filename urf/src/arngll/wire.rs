@@ -5,11 +5,11 @@ use std::collections::BTreeSet;
 use bytes::Bytes;
 use packet_api::v1;
 
-use super::calls::Endpoint;
-use super::link::{Mode, Port, Reception};
-use super::{Malformed, each, moment, optional, port_name, required, wires};
-use crate::types::arngll::{Address, Group, HamAddr, Protocol};
+use crate::arngll::{Address, Group, HamAddr, Protocol};
 use crate::types::{port, time};
+use crate::wire::calls::Endpoint;
+use crate::wire::link::{Mode, Port, Reception};
+use crate::wire::{Malformed, each, moment, optional, port_name, required, wires};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Arngll;

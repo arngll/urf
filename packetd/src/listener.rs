@@ -20,12 +20,11 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
-use urf::codec::rose::packet::Lci;
+use urf::arngll::{Group, HamAddr, Protocol};
+use urf::rose::codec::packet::Lci;
 use urf::station;
-use urf::types::arngll::{Group, HamAddr, Protocol};
-use urf::types::rose;
 use urf::wire::link::{Mode, Port};
-use urf::wire::{arngll, ax25, netrom};
+use urf::{arngll, ax25, netrom, rose};
 use urf_protocol::ax25::Modulus;
 
 use crate::port;
@@ -58,7 +57,7 @@ pub(crate) enum Kind {
 pub(crate) enum Takes {
     Rest,
     Only(Listing),
-    Families(BTreeSet<netrom::ClientFamily>),
+    Families(BTreeSet<netrom::wire::ClientFamily>),
 }
 
 enum Wants {
@@ -81,7 +80,7 @@ impl Takes {
         }
     }
 
-    fn carries(&self, family: netrom::ClientFamily) -> bool {
+    fn carries(&self, family: netrom::wire::ClientFamily) -> bool {
         match self {
             Self::Rest | Self::Only(_) => false,
             Self::Families(families) => families.contains(&family),
@@ -100,8 +99,8 @@ impl Takes {
     }
 }
 
-impl From<Option<&ax25::Listed>> for Takes {
-    fn from(listed: Option<&ax25::Listed>) -> Self {
+impl From<Option<&ax25::wire::Listed>> for Takes {
+    fn from(listed: Option<&ax25::wire::Listed>) -> Self {
         listed.map_or(Self::Rest, |listed| {
             Self::Only(Listing {
                 octets: listed.pids.iter().map(u8::from).collect(),
@@ -135,7 +134,7 @@ pub(crate) enum Incoming {
         mode: Option<Mode>,
         via: Vec<station::Id>,
         modulus: Modulus,
-        held: Held<ax25::Setting>,
+        held: Held<ax25::wire::Setting>,
         through: Option<Through>,
     },
     /// An AX.25 link a peer opened, offered when its first text frame
@@ -153,7 +152,7 @@ pub(crate) enum Incoming {
         /// The session's end of the link, already connected.
         session: Session,
         rides_link: bool,
-        pid: ax25::ClientPid,
+        pid: ax25::wire::ClientPid,
     },
     /// A NET/ROM circuit a node asked for, offered before it is
     /// accepted: taking it is accepting.
@@ -167,7 +166,7 @@ pub(crate) enum Incoming {
         window: u8,
         through: LinkKey,
         /// The session's end of the circuit.
-        held: Held<netrom::Setting>,
+        held: Held<netrom::wire::Setting>,
     },
     /// A ROSE virtual call to this node's X.121 address, offered
     /// before it is accepted: taking it is accepting.
@@ -185,8 +184,8 @@ pub(crate) enum Incoming {
         lci: Lci,
         random_number: Option<u16>,
         /// The session's end of the call.
-        held: Held<urf::wire::rose::Setting>,
-        user_data: urf::wire::rose::UserData,
+        held: Held<urf::rose::wire::Setting>,
+        user_data: urf::rose::wire::UserData,
     },
 }
 
@@ -219,7 +218,9 @@ impl Incoming {
     /// the links, which any listener of its kind answers.
     fn wants(&self) -> Wants {
         match self {
-            Self::Link { pid, .. } if *pid != ax25::ClientPid::TEXT => Wants::Only((*pid).into()),
+            Self::Link { pid, .. } if *pid != ax25::wire::ClientPid::TEXT => {
+                Wants::Only((*pid).into())
+            }
             Self::Rose { user_data, .. } => {
                 user_data.first().map_or(Wants::Rest, |&first| Wants::First(first))
             }
@@ -239,8 +240,8 @@ impl Incoming {
 
 pub(crate) enum Arrival {
     Call(Incoming),
-    Packet(ax25::Received),
-    Datagram(netrom::Received),
+    Packet(ax25::wire::Received),
+    Datagram(netrom::wire::Received),
 }
 
 pub(crate) enum Told<T> {
@@ -335,19 +336,19 @@ struct Addressed {
     address: HamAddr,
     groups: Vec<Group>,
     protocols: Option<BTreeSet<Protocol>>,
-    packets: Option<async_channel::Sender<Told<arngll::Received>>>,
+    packets: Option<async_channel::Sender<Told<arngll::wire::Received>>>,
 }
 
 impl Addressed {
     fn taking(
         &self,
         port: port::Num,
-        destination: arngll::Destination,
-    ) -> Option<&async_channel::Sender<Told<arngll::Received>>> {
+        destination: arngll::wire::Destination,
+    ) -> Option<&async_channel::Sender<Told<arngll::wire::Received>>> {
         self.packets.as_ref().filter(|_| self.port == port && self.hears(destination))
     }
 
-    fn tell(&self, packet: &arngll::Received) {
+    fn tell(&self, packet: &arngll::wire::Received) {
         if let Some(packets) = &self.packets {
             let _ = packets.try_send(Told::Arrived(packet.clone()));
         }
@@ -360,11 +361,11 @@ impl Addressed {
         }
     }
 
-    fn hears(&self, destination: arngll::Destination) -> bool {
+    fn hears(&self, destination: arngll::wire::Destination) -> bool {
         match destination {
-            arngll::Destination::Station(address) => self.address == address.ham_addr(),
-            arngll::Destination::AllStations => true,
-            arngll::Destination::Group(group) => self.groups.contains(&group),
+            arngll::wire::Destination::Station(address) => self.address == address.ham_addr(),
+            arngll::wire::Destination::AllStations => true,
+            arngll::wire::Destination::Group(group) => self.groups.contains(&group),
         }
     }
 }
@@ -419,7 +420,7 @@ impl Listeners {
         }
     }
 
-    pub(crate) fn listen_arngll(&self, id: Id) -> Option<Arrivals<arngll::Received>> {
+    pub(crate) fn listen_arngll(&self, id: Id) -> Option<Arrivals<arngll::wire::Received>> {
         let mut table = self.addressed.write().unwrap_or_else(std::sync::PoisonError::into_inner);
         opened(&mut table.get_mut(&id)?.packets)
     }
@@ -437,7 +438,7 @@ impl Listeners {
         addressed.remove(&id).is_some() || table.remove(&id).is_some()
     }
 
-    pub(crate) fn deliver(&self, packet: ax25::Received, port: port::Num) {
+    pub(crate) fn deliver(&self, packet: ax25::wire::Received, port: port::Num) {
         let table = self.registered.read().unwrap_or_else(std::sync::PoisonError::into_inner);
         let called = Called::Station(packet.destination);
         let at =
@@ -447,7 +448,7 @@ impl Listeners {
         }
     }
 
-    pub(crate) fn deliver_datagram(&self, datagram: netrom::Received) -> bool {
+    pub(crate) fn deliver_datagram(&self, datagram: netrom::wire::Received) -> bool {
         let table = self.registered.read().unwrap_or_else(std::sync::PoisonError::into_inner);
         let called = Called::Station(datagram.destination);
         let family = datagram.family;
@@ -482,8 +483,8 @@ impl Listeners {
 
     pub(crate) fn deliver_arngll(
         &self,
-        aired: &arngll::Received,
-        listed: Option<&arngll::Received>,
+        aired: &arngll::wire::Received,
+        listed: Option<&arngll::wire::Received>,
         port: port::Num,
     ) {
         let table = self.addressed.read().unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -575,7 +576,7 @@ where
 fn hearing(
     table: &BTreeMap<Id, Addressed>,
     port: port::Num,
-    destination: arngll::Destination,
+    destination: arngll::wire::Destination,
     protocol: Option<Protocol>,
 ) -> (Vec<&Addressed>, Vec<&Addressed>) {
     table
@@ -599,10 +600,10 @@ where
 fn deliver_heard(
     lists: &[&Addressed],
     none: &[&Addressed],
-    listed: &arngll::Received,
-    aired: &arngll::Received,
+    listed: &arngll::wire::Received,
+    aired: &arngll::wire::Received,
 ) {
-    if matches!(aired.destination, arngll::Destination::Station(_)) {
+    if matches!(aired.destination, arngll::wire::Destination::Station(_)) {
         return deliver_once(lists, none, listed, aired);
     }
     lists.iter().for_each(|open| open.tell(listed));
@@ -612,8 +613,8 @@ fn deliver_heard(
 fn deliver_once(
     lists: &[&Addressed],
     none: &[&Addressed],
-    listed: &arngll::Received,
-    aired: &arngll::Received,
+    listed: &arngll::wire::Received,
+    aired: &arngll::wire::Received,
 ) {
     match (lists.first(), none.first()) {
         (Some(open), _) => open.tell(listed),

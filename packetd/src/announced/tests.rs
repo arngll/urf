@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: ISC
 
-use urf::types::arngll::testing::ham;
+use urf::arngll::testing::ham;
 
 use super::*;
 

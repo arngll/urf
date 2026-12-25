@@ -5,7 +5,7 @@ use std::time::Instant;
 
 use bytes::Bytes;
 use urf::packet::Handle;
-use urf::types::rose::Address;
+use urf::rose::Address;
 
 use super::{Carry, Services, Why};
 use crate::circuits::{self, Circuits, Crossing};

@@ -3,7 +3,7 @@
 use proptest::prelude::*;
 
 use super::*;
-use crate::types::arngll::Group;
+use crate::arngll::Group;
 
 fn ham(callsign: &str) -> HamAddr {
     HamAddr::try_from_callsign(callsign).unwrap()

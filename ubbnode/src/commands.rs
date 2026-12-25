@@ -3,8 +3,8 @@
 //! Command implementations for the node shell.
 
 use jiff::SignedDuration;
+use urf::netrom::routing::Destination;
 use urf::station;
-use urf::types::netrom::routing::Destination;
 
 use crate::command::DumpData;
 
@@ -43,7 +43,7 @@ use urf::store::mheard as mheard_store;
 
 pub(crate) fn cmd_info(
     node_id: &station::Id,
-    alias: Option<&urf::types::netrom::Alias>,
+    alias: Option<&urf::netrom::Alias>,
     info_msg: &str,
     sessions: &[Session],
 ) -> InfoData {
@@ -116,7 +116,7 @@ pub(crate) fn users(listed: &[Session], now: jiff::Timestamp) -> crate::command:
 /// Returns a diagnostic dump of node state, for the DUMP command.
 pub(crate) fn cmd_dump(
     node_id: &station::Id,
-    alias: Option<&urf::types::netrom::Alias>,
+    alias: Option<&urf::netrom::Alias>,
     monitor_log: &urf::monitor::MonitorLog,
     sessions: &[Session],
     mheard: &mheard_store::Handle,
@@ -169,7 +169,7 @@ fn node_names(dest: &Destination) -> Vec<NodeName> {
     dest.aliases.iter().map(|&alias| NodeName { alias: Some(alias), station }).collect()
 }
 
-pub(crate) fn cmd_nodes(tables: &urf::types::netrom::routing::Tables) -> NodesData {
+pub(crate) fn cmd_nodes(tables: &urf::netrom::routing::Tables) -> NodesData {
     let mut nodes: Vec<NodeName> = tables.destinations.iter().flat_map(node_names).collect();
     nodes.sort_by_key(ToString::to_string);
     nodes.dedup();
@@ -183,10 +183,7 @@ fn called(dest: &Destination, name: &str) -> Option<NodeName> {
     })
 }
 
-pub(crate) fn cmd_node(
-    tables: &urf::types::netrom::routing::Tables,
-    name: &str,
-) -> Option<NodeRoutes> {
+pub(crate) fn cmd_node(tables: &urf::netrom::routing::Tables, name: &str) -> Option<NodeRoutes> {
     let node = tables.destinations.iter().find_map(|dest| called(dest, name))?;
     let of_node = |dest: &&Destination| called(dest, name).is_some();
     let mut routes: Vec<_> = tables.destinations.iter().filter(of_node).cloned().collect();
@@ -194,7 +191,7 @@ pub(crate) fn cmd_node(
     Some(NodeRoutes { node, routes })
 }
 
-pub(crate) fn cmd_routes(tables: &urf::types::netrom::routing::Tables) -> RoutesData {
+pub(crate) fn cmd_routes(tables: &urf::netrom::routing::Tables) -> RoutesData {
     let mut neighbors: Vec<NeighborEntry> = tables
         .neighbors
         .iter()
@@ -295,9 +292,7 @@ mod tests {
                 ..session(3, "N7LEM", Protocol::Ax25)
             },
             Session {
-                remote: Some(Address::X121(
-                    urf::types::rose::Address::parse("2080110001").unwrap(),
-                )),
+                remote: Some(Address::X121(urf::rose::Address::parse("2080110001").unwrap())),
                 ..session(4, "VK2DOT-7", Protocol::Rose)
             },
             session(5, "N7LEM", Protocol::Http),

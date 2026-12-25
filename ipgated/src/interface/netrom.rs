@@ -4,9 +4,9 @@ use std::net::Ipv4Addr;
 use std::time::Instant;
 
 use bytes::Bytes;
+use urf::netrom::wire::DATAGRAM_MOST;
 use urf::packet::Handle;
 use urf::station;
-use urf::wire::netrom::DATAGRAM_MOST;
 
 use super::{Carry, Services, Why};
 use crate::config;

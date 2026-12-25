@@ -1,17 +1,19 @@
 // SPDX-License-Identifier: ISC
 
+use crate::ax25::wire::Path;
 use crate::config::Config;
+use crate::netrom::routing::Quality;
+use crate::netrom::wire::NeighborSettings;
+use crate::netrom::{self, Alias};
 use crate::packet::identity::Identity;
+use crate::rose::Address;
 use crate::session::Destinations;
 use crate::station;
 use crate::station::testing::id;
 use crate::station::wire::{Neighbor, NeighborOptions, PortIdentity};
-use crate::types::netrom::Alias;
-use crate::types::netrom::routing::Quality;
-use crate::types::{arngll, port, rose::Address};
-use crate::wire::ax25::Path;
-use crate::wire::netrom::{self, NeighborSettings};
-use crate::wire::{Bounded, rose};
+use crate::types::port;
+use crate::wire::Bounded;
+use crate::{arngll, rose};
 
 fn config(kdl: &str) -> Config {
     crate::config::parse_kdl_station_config(&format!("station {{ id \"N7LEM\" }}\n{kdl}"))
@@ -44,8 +46,8 @@ fn vk2dot(inp3: bool) -> Neighbor {
     }
 }
 
-fn lemnod() -> netrom::Node {
-    netrom::Node {
+fn lemnod() -> netrom::wire::Node {
+    netrom::wire::Node {
         id: id("N7LEM-3"),
         alias: Some(Alias::parse("LEMNOD").unwrap()),
         addresses: Default::default(),
@@ -81,7 +83,7 @@ port "vhf" {
     let expected = Identity {
         station: station::wire::Identity {
             netrom: Some(lemnod()),
-            rose: Some(rose::Node {
+            rose: Some(rose::wire::Node {
                 ax25: id("N7LEM"),
                 address: Address::parse("3100555123").unwrap(),
                 coverage: Vec::new(),
@@ -95,7 +97,7 @@ port "vhf" {
             }],
         },
         neighbors: vec![vk2dot(true)],
-        routes: vec![rose::Route {
+        routes: vec![rose::wire::Route {
             prefix: Address::parse("3100000000").unwrap(),
             digits: Bounded::new(4).unwrap(),
             neighbor: id("VK2DOT"),
@@ -130,7 +132,7 @@ fn a_netrom_block_without_an_alias_gives_the_node_none() {
     let identity = stated("netrom {\n    id \"N7LEM-3\"\n}\n").unwrap();
     assert_eq!(
         identity.station.netrom,
-        Some(netrom::Node { id: id("N7LEM-3"), alias: None, addresses: Default::default() })
+        Some(netrom::wire::Node { id: id("N7LEM-3"), alias: None, addresses: Default::default() })
     );
 }
 
@@ -186,7 +188,9 @@ reserve {
     let node = super::identity(&config, &listeners).unwrap().station.rose.unwrap();
     assert_eq!(node.address, x121("3100555123"));
     assert_eq!(node.coverage, [x121("3100555124"), x121("3100555125")]);
-    let at = |digits| rose::Name::new(rose::Station { address: x121(digits), ax25: id("N7LEM") });
+    let at = |digits| {
+        rose::wire::Name::new(rose::wire::Station { address: x121(digits), ax25: id("N7LEM") })
+    };
     assert_eq!(listeners.rose(&node), [at("3100555123"), at("3100555124")]);
 }
 
@@ -222,7 +226,9 @@ lsockemud {
     assert_eq!(netrom.addresses, [id("N7LEM-2"), id("N7LEM-5"), id("N7LEM-9")].into());
     let node = station.rose.unwrap();
     assert_eq!(node.coverage, [x121("3100555125"), x121("3100555126")]);
-    let at = |call| rose::Name::new(rose::Station { address: x121("3100555123"), ax25: id(call) });
+    let at = |call| {
+        rose::wire::Name::new(rose::wire::Station { address: x121("3100555123"), ax25: id(call) })
+    };
     assert_eq!(listeners.rose(&node), [at("N7LEM"), at("N7LEM-2")]);
 }
 
@@ -245,7 +251,10 @@ services {
     let listeners = listeners(&config);
     let node = super::identity(&config, &listeners).unwrap().station.rose.unwrap();
     let at = |digits, call| {
-        rose::Name::new(rose::Station { address: Address::parse(digits).unwrap(), ax25: id(call) })
+        rose::wire::Name::new(rose::wire::Station {
+            address: Address::parse(digits).unwrap(),
+            ax25: id(call),
+        })
     };
     assert_eq!(
         listeners.rose(&node),

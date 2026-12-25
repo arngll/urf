@@ -5,9 +5,9 @@ use std::process::Stdio;
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, BufReader};
 use tokio::process::Command;
 use tokio::time::timeout;
+use urf::netrom::Alias;
+use urf::netrom::wire::{Address, Called};
 use urf::station;
-use urf::types::netrom::Alias;
-use urf::wire::netrom::{Address, Called};
 
 use interop::lsockemud as support;
 use support::{Caller, Listener, PATIENCE};

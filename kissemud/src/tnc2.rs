@@ -10,9 +10,9 @@ use crate::config::Streams;
 use crate::packetd::{self, Paclen};
 use crate::path::Path;
 use crate::tnc::{Action, FrontEnd};
+use urf::ax25;
 use urf::station;
 use urf::types::aprs;
-use urf::wire::ax25;
 
 const CTRL_C: u8 = 0x03;
 const ESCAPE_LENGTH: u8 = 3;
@@ -79,7 +79,7 @@ impl Session {
             monitor: false,
             unproto_dest: Path {
                 dst: station::Id::try_from("CQ").unwrap(),
-                via: ax25::Path::DIRECT,
+                via: ax25::wire::Path::DIRECT,
             },
             stream_calls: vec![None; num],
             links: vec![Link::Down; num],
@@ -606,7 +606,7 @@ mod tests {
                 Action::Output(b"*** CONNECTING to VK2DOT\r\n".to_vec()),
                 Action::Connect {
                     stream: 0,
-                    path: Path { dst: id("VK2DOT"), via: ax25::Path::DIRECT },
+                    path: Path { dst: id("VK2DOT"), via: ax25::wire::Path::DIRECT },
                     user: id("N7LEM")
                 },
             ]
@@ -639,7 +639,7 @@ mod tests {
                     stream: 0,
                     path: Path {
                         dst: id("W1AW"),
-                        via: ax25::Path::new(vec![id("RELAY"), id("WIDE2-1")]).unwrap()
+                        via: ax25::wire::Path::new(vec![id("RELAY"), id("WIDE2-1")]).unwrap()
                     },
                     user: id("N7LEM")
                 },
@@ -864,7 +864,7 @@ mod tests {
         );
         let path = Path {
             dst: id("APRS"),
-            via: ax25::Path::new(vec![id("WIDE1-1"), id("WIDE2-1")]).unwrap(),
+            via: ax25::wire::Path::new(vec![id("WIDE1-1"), id("WIDE2-1")]).unwrap(),
         };
         s.process_input(b"PACLEN 4\r");
         s.process_input(b"CONV\r");

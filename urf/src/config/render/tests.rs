@@ -11,6 +11,7 @@ use proptest::option;
 use proptest::prelude::*;
 use strum::IntoEnumIterator;
 
+use crate::ax25::wire::Path;
 use crate::config::lsockemud::Addressing;
 use crate::config::lsockemud::tests::configurations;
 use crate::config::parse_kdl_station_config;
@@ -22,16 +23,16 @@ use crate::config::{
     self as cfg, AtCall, FilterResult, ForwardRemoteConfig, ForwardVia, Forwarding, MailConfig,
     Security, TimeBand, Transmit, listener, ttylink,
 };
+use crate::netrom::routing::Quality;
 use crate::packet::identity;
+use crate::rose::MaxCalls;
+use crate::rose::testing::max_calls;
 use crate::station;
 use crate::station::wire::{NeighborOptions, PortIdentity};
-use crate::types::netrom::routing::Quality;
-use crate::types::rose::MaxCalls;
-use crate::types::rose::testing::max_calls;
-use crate::types::{abtp, ha, message, netrom, port};
-use crate::wire::ax25::{self, Path};
+use crate::types::{abtp, ha, message, port};
+use crate::wire::Bounded;
 use crate::wire::link::{Framing, Mode, Modulation};
-use crate::wire::{Bounded, rose};
+use crate::{ax25, netrom, rose};
 
 const SPAN_SECONDS: u64 = 631_107_417_600;
 
@@ -804,19 +805,19 @@ fn presenting(offered: Option<&ServicesConfig>) -> Option<cfg::Tls> {
 type Identity = (
     Option<identity::Netrom>,
     Option<identity::Rose>,
-    Option<crate::types::arngll::Address>,
+    Option<crate::arngll::Address>,
     Vec<identity::Port>,
     identity::Reserve,
 );
 
-fn x121() -> impl Strategy<Value = crate::types::rose::Address> {
-    "[0-9]{10}".prop_map(|digits| crate::types::rose::Address::parse(&digits).unwrap())
+fn x121() -> impl Strategy<Value = crate::rose::Address> {
+    "[0-9]{10}".prop_map(|digits| crate::rose::Address::parse(&digits).unwrap())
 }
 
-fn rose_route() -> impl Strategy<Value = rose::Route> {
+fn rose_route() -> impl Strategy<Value = rose::wire::Route> {
     ("[0-9]{1,10}", 0u32..=10, any::<station::Id>(), port_name()).prop_map(
-        |(prefix, digits, neighbor, port)| rose::Route {
-            prefix: crate::types::rose::Address::parse(&format!("{prefix:0<10}")).unwrap(),
+        |(prefix, digits, neighbor, port)| rose::wire::Route {
+            prefix: crate::rose::Address::parse(&format!("{prefix:0<10}")).unwrap(),
             digits: Bounded::new(digits).unwrap(),
             neighbor,
             port,
@@ -824,7 +825,7 @@ fn rose_route() -> impl Strategy<Value = rose::Route> {
     )
 }
 
-fn far_ends() -> impl Strategy<Value = rose::FarEnds> {
+fn far_ends() -> impl Strategy<Value = rose::wire::FarEnds> {
     let prefix = (x121(), 0u32..=10).prop_map(|(address, digits)| address.prefix(digits));
     let options = some_of().prop_filter("an option", |options| !options.is_empty());
     proptest::collection::btree_map(prefix, options, 0..3)
@@ -837,9 +838,14 @@ fn some_of<T: IntoEnumIterator + Clone + Ord + std::fmt::Debug + 'static>()
     btree_set(proptest::sample::select(every), 0..=most)
 }
 
-fn rose_node() -> impl Strategy<Value = rose::Node> {
+fn rose_node() -> impl Strategy<Value = rose::wire::Node> {
     (any::<station::Id>(), x121(), vec(x121(), 0..3), far_ends()).prop_map(
-        |(ax25, address, coverage, far_ends)| rose::Node { ax25, address, coverage, far_ends },
+        |(ax25, address, coverage, far_ends)| rose::wire::Node {
+            ax25,
+            address,
+            coverage,
+            far_ends,
+        },
     )
 }
 
@@ -857,7 +863,7 @@ fn identity() -> BoxedStrategy<Identity> {
     let rose = (rose_node(), vec(rose_route(), 0..3))
         .prop_map(|(node, routes)| identity::Rose { node, routes });
     let arngll =
-        "[A-Z][A-Z0-9]{0,5}".prop_map(|text| crate::types::arngll::Address::parse(&text).unwrap());
+        "[A-Z][A-Z0-9]{0,5}".prop_map(|text| crate::arngll::Address::parse(&text).unwrap());
     let mode = (
         prop_oneof![Just(Modulation::Afsk1200), Just(Modulation::G3ruh9600)],
         prop_oneof![Just(Framing::Hdlc), Just(Framing::Il2p), Just(Framing::Il2pc)],
@@ -899,7 +905,7 @@ fn identity() -> BoxedStrategy<Identity> {
 fn reservable(
     netrom: Option<&identity::Netrom>,
     rose: Option<&identity::Rose>,
-    (mut stations, mut numbers): (BTreeSet<station::Id>, BTreeSet<crate::types::rose::Address>),
+    (mut stations, mut numbers): (BTreeSet<station::Id>, BTreeSet<crate::rose::Address>),
 ) -> identity::Reserve {
     stations.retain(|address| netrom.is_some_and(|netrom| netrom.id != *address));
     numbers.retain(|address| rose.is_some_and(|rose| !rose.node.is_at(*address)));
@@ -1092,21 +1098,24 @@ fn a_station_block_says_how_long_a_shutdown_waits() {
 
 #[test]
 fn a_rose_nodes_far_ends_are_written_as_prefix_blocks_with_their_options_in_one_order() {
-    let address = |digits| crate::types::rose::Address::parse(digits).unwrap();
+    let address = |digits| crate::rose::Address::parse(digits).unwrap();
     let rose = identity::Rose {
-        node: rose::Node {
+        node: rose::wire::Node {
             ax25: station::Id::parse("KZ2X").unwrap(),
             address: address("3100123456"),
             coverage: vec![],
-            far_ends: rose::FarEnds::from([
+            far_ends: rose::wire::FarEnds::from([
                 (
                     address("2080000000").prefix(4),
                     BTreeSet::from([
-                        rose::Workaround::NoInterrupts,
-                        rose::Workaround::MessagePerPacket,
+                        rose::wire::Workaround::NoInterrupts,
+                        rose::wire::Workaround::MessagePerPacket,
                     ]),
                 ),
-                (address("0000000000").prefix(0), BTreeSet::from([rose::Workaround::NoInterrupts])),
+                (
+                    address("0000000000").prefix(0),
+                    BTreeSet::from([rose::wire::Workaround::NoInterrupts]),
+                ),
             ]),
         },
         routes: vec![],
@@ -1128,10 +1137,10 @@ fn a_ports_neighbors_limit_and_options_are_written_in_one_order() {
         mode: None,
         max_calls: MaxCalls::try_from(254).ok(),
         options: NeighborOptions {
-            link: BTreeSet::from([ax25::Workaround::LongInfoFields]),
+            link: BTreeSet::from([ax25::wire::Workaround::LongInfoFields]),
             call: BTreeSet::from([
-                rose::Workaround::NoInterrupts,
-                rose::Workaround::MessagePerPacket,
+                rose::wire::Workaround::NoInterrupts,
+                rose::wire::Workaround::MessagePerPacket,
             ]),
         },
     };
