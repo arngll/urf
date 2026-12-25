@@ -81,7 +81,6 @@ async fn a_partner_calling_from_its_base_callsign_is_known_as_its_block() {
     messages.enqueue_for_remotes(queued, vec![w1aw_bbs], Timestamp::UNIX_EPOCH).unwrap();
     let caller = id("W1AW");
     assert!(forward.offer(&caller).await.unwrap().is_some());
-    assert!(forward.is_partner(&caller).await.unwrap());
     let queue = forward.tx_queue(&caller).await.unwrap();
     assert_eq!(queue.iter().map(|entry| entry.msg_id).collect::<Vec<_>>(), [queued]);
     assert!(forward.offer(&id("K1ABC")).await.unwrap().is_none());
@@ -176,7 +175,7 @@ async fn fwd_receive_message_via_forward_handle() {
             b"Hello from forward",
         ))
         .await;
-    let header = messages.get_header(result.unwrap()).unwrap().unwrap();
+    let header = messages.get_header(result.unwrap().unwrap()).unwrap().unwrap();
     assert_eq!(header.created, Timestamp::from_second(1_700_000_000).unwrap());
 }
 
@@ -193,6 +192,7 @@ async fn a_sender_is_seen_while_the_white_pages_are_not_broadcast() {
             b"Hello",
         ))
         .await
+        .unwrap()
         .unwrap();
     let seen = wp
         .lookup(&station::Callsign::new("VK2DOT").unwrap())
@@ -215,6 +215,7 @@ async fn a_white_pages_update_is_not_taken_while_the_white_pages_are_not_broadca
             b"On 240115 N7LEM/U @ W1AW zip 98101 Dan Seattle\r\n",
         ))
         .await
+        .unwrap()
         .unwrap();
     assert_eq!(wp.lookup(&station::Callsign::new("N7LEM").unwrap()).await.unwrap(), None);
 }
@@ -273,6 +274,7 @@ async fn the_white_pages_learn_nothing_from_r_lines_dated_too_long_ago() {
             b"R:230816/2213Z 1@AB8PA.MI.USA.NA ubbnode0.1.0\r\n\r\nHello\n",
         ))
         .await
+        .unwrap()
         .unwrap();
 
     let home = async |call: &str| {
@@ -302,6 +304,7 @@ async fn a_reply_goes_to_the_bbs_the_r_lines_say_the_sender_is_at() {
             body.as_bytes(),
         ))
         .await
+        .unwrap()
         .unwrap();
 
     let heard = Some(Timestamp::constant(1_699_999_200, 0));
@@ -362,7 +365,7 @@ async fn fwd_receive_duplicate_bid_rejected() {
             b"data",
         ))
         .await;
-    assert!(result1.is_ok());
+    assert!(matches!(result1, Ok(Ok(_))), "{result1:?}");
 
     let result2 = fwd_handle
         .receive_message(delivery(
@@ -374,7 +377,7 @@ async fn fwd_receive_duplicate_bid_rejected() {
             b"data2",
         ))
         .await;
-    assert_eq!(result2.unwrap_err().to_string(), "forward: duplicate BID: DUPBID");
+    assert_eq!(result2.unwrap().unwrap_err().to_string(), "duplicate BID: DUPBID");
 }
 
 #[tokio::test]
@@ -523,7 +526,7 @@ async fn a_message_waits_unrouted_until_the_users_it_depends_on_can_be_asked() {
 
     let refused = forward.route_pending().await.unwrap_err().to_string();
 
-    assert!(refused.starts_with("forward: messagesd: userd: "), "{refused}");
+    assert!(refused.starts_with("forward: userd: "), "{refused}");
     assert_eq!(messages.unrouted().unwrap(), [unknown]);
 }
 
@@ -535,6 +538,7 @@ async fn a_message_is_taken_while_userd_does_not_answer() {
     let kept = forward
         .receive_message(delivery(message::Type::Personal, "KD8QQQ", "", "BID3", "Hi", b"Hello"))
         .await
+        .unwrap()
         .unwrap();
 
     assert_eq!(messages.read_body(kept).unwrap(), "Hello");
@@ -583,11 +587,20 @@ async fn whoever_places_calls_says_how_a_call_the_sysop_asked_for_went() {
     let mut calls = forward.place_calls().await.unwrap();
     let placing = async {
         let Call { remote, reply } = calls.recv().await.unwrap();
-        reply.send(Ok(Called::AlreadyForwarding)).unwrap();
+        reply.send(Called::AlreadyForwarding).unwrap();
         remote
     };
     let (called, remote) = tokio::join!(forward.forward_now(&w1aw), placing);
     assert_eq!((called.unwrap(), remote), (Called::AlreadyForwarding, w1aw));
     assert!(left.recv().await.is_none(), "calls go to whoever asked last");
     assert_eq!(forward.forward_now(&id("K1ABC")).await.unwrap(), Called::NotAPartner);
+}
+
+#[tokio::test]
+async fn a_forward_task_that_has_ended_is_an_error_to_whoever_asks_it() {
+    let (handle, received) = Handle::channel();
+    drop(received);
+    let gone = handle.partners().await.unwrap_err();
+    assert!(matches!(gone, Error::Gone), "{gone:?}");
+    assert_eq!(gone.to_string(), "forward task gone");
 }

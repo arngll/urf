@@ -380,6 +380,27 @@ fn a_reference_to_a_message_reads_back_as_it_was_and_one_left_out_is_refused() {
 }
 
 #[test]
+fn a_disposition_reads_back_as_it_was() {
+    use urf_forward::fbb::proposal::Disposition;
+    for sent in
+        [Disposition::Accept, Disposition::Reject, Disposition::Defer, Disposition::Restart(512)]
+    {
+        let read = forward::read_disposition(over_the_wire(&forward::disposition(&sent)));
+        assert_eq!(read, Ok(sent));
+    }
+}
+
+#[test]
+fn a_message_waiting_for_a_partner_reads_back_as_it_was() {
+    let mut sent = urf_forward::test_util::tx_entry(7, "7_N7LEM", "WX", b"rain");
+    sent.proposal.header.msg_type = message::Type::Bulletin;
+    sent.proposal.header.at_bbs = message::At::new("WW");
+    sent.subject = "Rain".into();
+    let read = forward::read_outgoing(over_the_wire(&forward::outgoing(sent.clone())));
+    assert_eq!(read, Ok(sent));
+}
+
+#[test]
 fn an_outcome_reads_back_as_it_was() {
     let rtt = Duration::from_millis(1_250);
     let w1aw = station::Id::parse("W1AW-1").unwrap();

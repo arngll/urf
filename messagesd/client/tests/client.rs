@@ -5,14 +5,16 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 use messagesd::Station;
-use messagesd::test_util::{listening, listening_as, served, station, stores};
+use messagesd::test_util::{Served, listening, listening_as, served, served_with, station, stores};
 use messagesd_client::forward::HousekeepingResult;
 use messagesd_client::message::Requester;
 use messagesd_client::{Client, Error};
 use urf::calls;
 use urf::dial::Address;
+use urf::station::testing::id;
 use urf::stationd::testing::serving::Listening;
-use urf_config::{MailConfig, WpConfig};
+use urf_config::{MailConfig, MailFilterConfig, WpConfig};
+use urf_mail::Delivery;
 use urf_mail::message;
 use urf_mail::message::testing::{NOW, new_message};
 
@@ -60,7 +62,7 @@ async fn forwarding_with_nothing_at_the_socket_or_nothing_answering_is_an_error_
     let forward = client.forward(&[]);
     let asked = Instant::now();
     let error = forward.route_pending().await.unwrap_err().to_string();
-    assert!(error.starts_with("forward: messagesd: "), "{error}");
+    assert!(error.starts_with("messagesd: "), "{error}");
     assert!(forward.place_calls().await.is_err());
 
     let _silent = UnixListener::bind(&path).unwrap();
@@ -68,9 +70,36 @@ async fn forwarding_with_nothing_at_the_socket_or_nothing_answering_is_an_error_
     let forward = client.forward(&[]);
     assert_eq!(
         forward.route_pending().await.unwrap_err().to_string(),
-        "forward: messagesd: no reply within 200ms"
+        "messagesd: no reply within 200ms"
     );
     assert!(asked.elapsed() < BOUND, "{:?}", asked.elapsed());
+}
+
+#[tokio::test]
+async fn a_message_kept_known_or_refused_by_the_filters_is_settled_and_a_failed_store_is_not() {
+    let filters = MailFilterConfig { rej_to: vec!["BANNED".into()], ..Default::default() };
+    let Served { client, stores } = served_with(MailConfig { filters, ..Default::default() });
+    let forward = client.forward(&[]);
+    let vk2dot = id("VK2DOT");
+    let to = |to: &str| Delivery {
+        msg_type: message::Type::Personal,
+        from: "N7LEM".into(),
+        dst: urf_mail::message::testing::station(to, ""),
+        bid: message::Bid::new("BID456"),
+        subject: "Hi".into(),
+        body: bytes::Bytes::from_static(b"body"),
+        attachments: Vec::new(),
+    };
+
+    for delivery in [to("VK2DOT"), to("VK2DOT"), to("BANNED")] {
+        forward.store(delivery, &vk2dot).await.unwrap();
+        assert_eq!(stores.messages.message_count().unwrap(), 1);
+    }
+    client.quiesce().await.unwrap();
+    assert_eq!(
+        forward.store(to("VK2DOT"), &vk2dot).await.unwrap_err().to_string(),
+        "messagesd: the station is shutting down"
+    );
 }
 
 fn broadcasting_white_pages_of(userd: &Path, userd_within: Duration, at: &Path) -> Listening {
@@ -78,7 +107,7 @@ fn broadcasting_white_pages_of(userd: &Path, userd_within: Duration, at: &Path) 
     let station = Station {
         mail: Some(MailConfig { wp: Some(WpConfig { broadcast_to }), ..MailConfig::default() }),
         users: userd_client::Client::at_within(&Address::Unix(userd.into()), userd_within),
-        ..station(&urf::station::testing::id("N7LEM"))
+        ..station(&id("N7LEM"))
     };
     listening_as(UnixListener::bind(at).unwrap(), stores(), station)
 }
@@ -111,7 +140,7 @@ async fn housekeeping_is_waited_for_no_longer_than_the_connection_to_messagesd_l
     drop(serving);
     let answer = tokio::time::timeout(BOUND, asked).await.expect("the wait ends").unwrap();
     let error = answer.unwrap_err().to_string();
-    assert!(error.starts_with("forward: messagesd: "), "{error}");
+    assert!(error.starts_with("messagesd: "), "{error}");
 }
 
 #[tokio::test]
