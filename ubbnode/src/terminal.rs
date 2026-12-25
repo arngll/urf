@@ -14,11 +14,9 @@ use urf::stationd::Socket;
 use urf::stationd::lookup::Service;
 use urf::transport::Protocol;
 use urf_term::{Mode, Tty, TtyWriter};
-use userd_client::sessions::{Seat, Told};
+use userd_client::sessions::{FIRST_WAIT, LONGEST_WAIT, Seat};
 
 const GRACE: Duration = Duration::from_secs(5);
-const FIRST_WAIT: Duration = Duration::from_millis(100);
-const LONGEST_WAIT: Duration = Duration::from_secs(10);
 
 pub(crate) struct Terminal {
     pub(crate) tty: Tty,
@@ -111,29 +109,17 @@ async fn long_after(hung_up: &CancellationToken) {
 }
 
 async fn hear(seat: Seat, writer: TtyWriter) {
+    let writer = &writer;
     let what = format!("hearing what session {} is told", seat.number());
     let mut backoff = Backoff::doubling(FIRST_WAIT, LONGEST_WAIT);
     loop {
-        let told = backoff.until_ok(&what, || seat.hear()).await;
+        let mut told = backoff.until_ok(&what, || seat.hear()).await;
         backoff.reset();
-        show(told, &writer).await;
+        told.show(|text| async move {
+            writer.write_str(&text).await.is_ok() && writer.flush().await.is_ok()
+        })
+        .await;
+        drop(told);
         tokio::time::sleep(backoff.wait()).await;
-    }
-}
-
-async fn show(mut told: Told, writer: &TtyWriter) {
-    loop {
-        match told.next().await {
-            Ok(Some(text)) => {
-                if writer.write_str(&text).await.is_err() || writer.flush().await.is_err() {
-                    log::debug!("a session was told something after its terminal had gone");
-                }
-            }
-            Ok(None) => return,
-            Err(e) => {
-                log::warn!("{e}");
-                return;
-            }
-        }
     }
 }

@@ -1,14 +1,9 @@
 // SPDX-License-Identifier: ISC
 
-use std::time::Duration;
-
 use tokio::sync::watch;
 
 use urf::retry::Backoff;
-use userd_client::sessions::Seat;
-
-const FIRST_WAIT: Duration = Duration::from_millis(100);
-const LONGEST_WAIT: Duration = Duration::from_secs(10);
+use userd_client::sessions::{FIRST_WAIT, LONGEST_WAIT, Seat};
 
 pub(super) struct Doing(watch::Sender<&'static str>);
 

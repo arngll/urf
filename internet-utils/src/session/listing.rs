@@ -1,15 +1,12 @@
 // SPDX-License-Identifier: ISC
 
-use std::time::Duration;
-
 use tokio_util::sync::CancellationToken;
 
 use super::discipline::Discipline;
 use urf::retry::Backoff;
-use userd_client::sessions::{Error, Number, Opened, Opening, Seat, Sessions, Told};
-
-const FIRST_WAIT: Duration = Duration::from_millis(100);
-const LONGEST_WAIT: Duration = Duration::from_secs(10);
+use userd_client::sessions::{
+    Error, FIRST_WAIT, LONGEST_WAIT, Number, Opened, Opening, Seat, Sessions, Told,
+};
 
 pub(super) struct Listing {
     sessions: Sessions,
@@ -64,8 +61,15 @@ async fn hold(
     terminal: Option<Discipline>,
 ) {
     let what = format!("opening session {number} in userd again");
+    let terminal = terminal.as_ref();
     loop {
-        show(&mut told, terminal.as_ref()).await;
+        told.show(|text| async move {
+            match terminal {
+                Some(terminal) => terminal.tell(&text).await,
+                None => true,
+            }
+        })
+        .await;
         let mut backoff = Backoff::doubling(FIRST_WAIT, LONGEST_WAIT);
         let again = backoff.until_ok(&what, || async {
             match sessions.open(&opening).await {
@@ -76,24 +80,5 @@ async fn hold(
         });
         let Some(opened) = again.await else { return };
         told = opened.told;
-    }
-}
-
-async fn show(told: &mut Told, terminal: Option<&Discipline>) {
-    loop {
-        match told.next().await {
-            Ok(Some(text)) => {
-                if let Some(terminal) = terminal
-                    && !terminal.tell(&text).await
-                {
-                    log::debug!("a session was told something after its terminal had gone");
-                }
-            }
-            Ok(None) => return,
-            Err(e) => {
-                log::warn!("{e}");
-                return;
-            }
-        }
     }
 }

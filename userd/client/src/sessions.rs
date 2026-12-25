@@ -15,6 +15,9 @@ mod wire;
 
 const REPLY: Duration = Duration::from_secs(5);
 
+pub const FIRST_WAIT: Duration = Duration::from_millis(100);
+pub const LONGEST_WAIT: Duration = Duration::from_secs(10);
+
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
     #[error("userd: {}", .0.message())]
@@ -215,6 +218,23 @@ impl Told {
                 Ok(Some(told.text))
             }
             Some(_) => Err(Error::Malformed("session event")),
+        }
+    }
+
+    pub async fn show<F: Future<Output = bool>>(&mut self, mut write: impl FnMut(String) -> F) {
+        loop {
+            match self.next().await {
+                Ok(Some(text)) => {
+                    if !write(text).await {
+                        log::debug!("a session was told something after its terminal had gone");
+                    }
+                }
+                Ok(None) => return,
+                Err(e) => {
+                    log::warn!("{e}");
+                    return;
+                }
+            }
         }
     }
 }
