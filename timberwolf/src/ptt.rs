@@ -47,7 +47,8 @@ impl SerialPtt {
         path: &Path,
         mut open: impl FnMut(&Path) -> Result<Box<dyn Ptt>> + Send + 'static,
     ) -> Result<Self> {
-        let port = open(path)?;
+        let mut port = open(path)?;
+        port.unkey()?;
         Ok(Self {
             channel_id: channel_id.to_owned(),
             path: path.to_owned(),

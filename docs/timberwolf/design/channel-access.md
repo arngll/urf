@@ -190,6 +190,19 @@ Dire Wolf define busy as HDLC or modem synchronization.  The model does
 not depend on which is used.  [dcd-streaming](dcd-streaming.md) explains
 the choice.
 
+## When the serial port that keys PTT is opened
+
+Linux raises RTS and DTR when a serial port is opened, so an interface
+whose PTT is one of those lines keys the radio as soon as timberwolf opens
+the port.  `SerialPtt` therefore lowers the line that keys PTT right after
+it opens the port at start-up, and timberwolf does not start if that
+fails.  The radio is keyed for the moment between the two calls, which
+timberwolf cannot avoid.  The other of the two lines stays as Linux set
+it: timberwolf drives only the line the channel's `ptt` names.
+
+A port opened again after a failure is opened when a transmission is about
+to key, so the line is wanted raised and is set at once.
+
 ## When the serial port that keys PTT fails
 
 An interface that has the sound card and the PTT serial port on one USB
