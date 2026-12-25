@@ -492,6 +492,19 @@ async fn a_code_that_was_used_proves_nothing_in_another_session() {
 }
 
 #[tokio::test]
+async fn a_right_code_straight_after_a_wrong_one_gets_the_answer_a_wrong_one_gets() {
+    let users = userd::test_util::served();
+    has_secret(&users, "N7LEM");
+    let mut ui = make_ui_asking(users.client.auth);
+    let mut state = test_state();
+    ui.process_line("PASSWORD", &mut state).await;
+    assert_eq!(said(&answered(&mut ui, "136087", &mut state).await), "TOTP FAIL\n");
+    assert_eq!(told(&mut ui, "PASSWORD", &mut state).await, "TOTP\n");
+    assert_eq!(said(&answered(&mut ui, "921300", &mut state).await), "TOTP FAIL\n");
+    assert_eq!(state.proven, crate::session::Proven::Nothing);
+}
+
+#[tokio::test]
 async fn a_line_that_is_not_the_code_proves_nothing() {
     let users = userd::test_util::served();
     has_secret(&users, "N7LEM");

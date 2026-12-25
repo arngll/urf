@@ -160,11 +160,23 @@ async fn a_code_is_answered_once_with_the_roles_of_the_user_who_gave_it() {
         let request = v1::CheckCodeRequest { callsign: callsign.into(), code: code.into() };
         accounts.check_code(Request::new(request)).await.unwrap().into_inner().accepted
     };
-    assert_eq!(checked("K1ABC", "136087").await, None, "the code of the step after the next");
     assert_eq!(checked("W1AW", "921300").await, None, "W1AW has no secret");
     let sysop = Some(v1::Accepted { roles: vec![v1::Role::Sysop as i32] });
     assert_eq!(checked("K1ABC", "921300").await, sysop);
     assert_eq!(checked("K1ABC", "921300").await, None, "a code is used once");
+}
+
+#[tokio::test]
+async fn a_right_code_straight_after_a_wrong_one_is_answered_as_a_wrong_one_is() {
+    let store = store::Handle::in_memory();
+    store.set_totp(&who("K1ABC"), &Secret::from(*b"12345678901234567890")).unwrap();
+    let accounts = accounts_in(store);
+    let checked = async |code: &str| {
+        let request = v1::CheckCodeRequest { callsign: "K1ABC".into(), code: code.into() };
+        accounts.check_code(Request::new(request)).await.unwrap().into_inner()
+    };
+    assert_eq!(checked("136087").await, v1::CheckCodeReply { accepted: None });
+    assert_eq!(checked("921300").await, v1::CheckCodeReply { accepted: None });
 }
 
 #[test]

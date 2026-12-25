@@ -390,7 +390,12 @@ mod tests {
     }
 
     fn checked(local: &Local, call: &str, code: &str) -> Verified {
-        local.check_code(&who(call), code.parse().unwrap(), NOW).unwrap()
+        checked_after(local, 0, call, code)
+    }
+
+    fn checked_after(local: &Local, seconds: i64, call: &str, code: &str) -> Verified {
+        let now = NOW + jiff::SignedDuration::from_secs(seconds);
+        local.check_code(&who(call), code.parse().unwrap(), now).unwrap()
     }
 
     #[test]
@@ -401,14 +406,60 @@ mod tests {
 
         local.store.set_totp(&who("K1ABC"), &rfc_secret()).unwrap();
         assert!(local.has_totp(&who("k1abc")).unwrap());
-        assert_eq!(checked(&local, "K1ABC", "000000"), Verified::Failed);
         assert_eq!(checked(&local, "W1AW", THIS_STEP), Verified::Failed);
         assert_eq!(checked(&local, "K1ABC", THIS_STEP), Verified::Authenticated { sysop: false });
         assert_eq!(checked(&local, "K1ABC", THIS_STEP), Verified::Failed);
 
         local.grant(&who("K1ABC"), Role::Sysop).unwrap();
-        assert_eq!(checked(&local, "K1ABC", NEXT_STEP), Verified::Authenticated { sysop: true });
-        assert_eq!(checked(&local, "K1ABC", NEXT_STEP), Verified::Failed);
+        assert_eq!(
+            checked_after(&local, 30, "K1ABC", NEXT_STEP),
+            Verified::Authenticated { sysop: true }
+        );
+        assert_eq!(checked_after(&local, 30, "K1ABC", NEXT_STEP), Verified::Failed);
+    }
+
+    #[test]
+    fn a_wrong_code_refuses_the_users_codes_in_every_program_and_uses_none_up() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("identity.db");
+        let one = Local::new(store::Handle::open(&path).unwrap());
+        one.store.set_totp(&who("K1ABC"), &rfc_secret()).unwrap();
+        one.store.set_totp(&who("W1AW"), &rfc_secret()).unwrap();
+        assert_eq!(checked(&one, "K1ABC", "000000"), Verified::Failed);
+
+        let two = Local::new(store::Handle::open(&path).unwrap());
+        assert_eq!(checked_after(&two, 29, "K1ABC", THIS_STEP), Verified::Failed);
+        assert_eq!(
+            checked_after(&two, 29, "W1AW", THIS_STEP),
+            Verified::Authenticated { sysop: false },
+            "another user is not refused"
+        );
+        assert_eq!(
+            checked_after(&two, 30, "K1ABC", THIS_STEP),
+            Verified::Authenticated { sysop: false }
+        );
+    }
+
+    #[test]
+    fn a_new_secret_starts_with_no_wrong_codes() {
+        let local = local();
+        local.store.set_totp(&who("K1ABC"), &rfc_secret()).unwrap();
+        assert_eq!(checked(&local, "K1ABC", "000000"), Verified::Failed);
+        assert_eq!(checked(&local, "K1ABC", THIS_STEP), Verified::Failed);
+        local.store.set_totp(&who("K1ABC"), &rfc_secret()).unwrap();
+        assert_eq!(checked(&local, "K1ABC", THIS_STEP), Verified::Authenticated { sysop: false });
+    }
+
+    #[tokio::test]
+    async fn a_wrong_code_does_not_refuse_the_password() {
+        let local = local();
+        local.set_password(&password_hash(), &who("K1ABC"), "hunter2").await.unwrap();
+        local.store.set_totp(&who("K1ABC"), &rfc_secret()).unwrap();
+        assert_eq!(checked(&local, "K1ABC", "000000"), Verified::Failed);
+        assert_eq!(
+            local.verify(&who("K1ABC"), "hunter2").await.unwrap(),
+            Verified::Authenticated { sysop: false }
+        );
     }
 
     #[test]
@@ -458,8 +509,11 @@ mod tests {
         assert_eq!(checked(&one, "K1ABC", THIS_STEP), Verified::Authenticated { sysop: false });
         let two = Local::new(store::Handle::open(&path).unwrap());
         assert_eq!(checked(&two, "K1ABC", THIS_STEP), Verified::Failed);
-        assert_eq!(checked(&two, "K1ABC", NEXT_STEP), Verified::Authenticated { sysop: false });
-        assert_eq!(checked(&one, "K1ABC", NEXT_STEP), Verified::Failed);
+        assert_eq!(
+            checked_after(&two, 30, "K1ABC", NEXT_STEP),
+            Verified::Authenticated { sysop: false }
+        );
+        assert_eq!(checked_after(&one, 30, "K1ABC", NEXT_STEP), Verified::Failed);
     }
 
     #[tokio::test]

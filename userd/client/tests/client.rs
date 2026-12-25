@@ -116,9 +116,9 @@ async fn a_one_time_password_is_accepted_once_and_says_whether_the_caller_is_sys
     let checked =
         async |code: &str| auth.check_code(&who("K1ABC"), code.parse().unwrap()).await.unwrap();
     assert_eq!(checked("276857").await, Some(Login { sysop: false }));
-    assert_eq!(checked("276857").await, None);
     auth.grant(&who("K1ABC"), Role::Sysop).await.unwrap();
     assert_eq!(checked("921300").await, Some(Login { sysop: true }));
+    assert_eq!(checked("921300").await, None);
 }
 
 #[tokio::test]
