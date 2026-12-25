@@ -4160,22 +4160,61 @@ fn a_station_whose_link_management_could_not_be_asked_for_may_call_again() {
     let _again = ringing(&calls);
 }
 
-#[test]
-fn a_station_may_be_called_again_once_management_has_room_for_the_request() {
-    let (mgmt_tx, mgmt_rx) = crossbeam_channel::bounded(1);
-    let (port_tx, _port_rx) = crossbeam_channel::unbounded();
-    let mac = port::Mac::station_for_tests("vhf", "NJ7P", port_tx);
-    let handle = Handle::new(Arc::new(BTreeMap::from([(VHF, Arc::new(mac))])), id("NJ7P"), mgmt_tx);
-    let w1aw = LinkKey::between(VHF, "W1AW", "NJ7P");
-    let n7lem = LinkKey::between(VHF, "N7LEM", "NJ7P");
-    let _first = handle.dial(w1aw, vec![], None, &[]).expect("a link");
-    let _unasked = handle.dial(n7lem, vec![], None, &[]);
-    assert_eq!(handle.link_count(), 1);
+const COMMANDS_WAITING: usize = 5000;
 
-    let first = born(&mgmt_rx);
-    assert_eq!(first.key, w1aw);
-    let _second = handle.dial(n7lem, vec![], None, &[]).expect("a link");
-    let second = born(&mgmt_rx);
-    assert_eq!(second.key, n7lem);
-    assert_eq!(handle.link_count(), 2);
+fn switch_behind_by_many_commands() -> (Handle, crossbeam_channel::Receiver<Command>) {
+    let (port_tx, _) = crossbeam_channel::unbounded();
+    let mac = port::Mac::station_for_tests("vhf", "NJ7P", port_tx);
+    let ports = Arc::new(BTreeMap::from([(VHF, Arc::new(mac))]));
+    let (handle, commands) = Handle::with_max_links(ports, 1);
+    handle.start_ports();
+    let modem = crate::config::ModemName::from("tnc");
+    for _ in 0..COMMANDS_WAITING {
+        handle.modem_reconnected(&modem, &[]);
+    }
+    (handle, commands)
+}
+
+#[test]
+fn a_link_that_ends_while_many_commands_wait_is_joined_and_no_longer_named() {
+    let (handle, commands) = switch_behind_by_many_commands();
+    let key = LinkKey::between(VHF, "N7LEM", "NJ7P");
+    let (link_tx, _link_rx) = crossbeam_channel::unbounded();
+    handle.insert_link(key, LinkEntry::fed_by(link_tx));
+    let registered = handle.registered(key);
+    let (ending, ended) = crossbeam_channel::bounded::<()>(0);
+    let link = std::thread::spawn(move || {
+        drop(registered);
+        drop(ending);
+    });
+    let vhf = port::name("vhf");
+    let mut threads = LinkThreads(BTreeMap::from([(key, (vhf.clone(), link))]));
+    assert_eq!(ended.recv(), Err(crossbeam_channel::RecvError));
+    assert_eq!(handle.link_count(), 0);
+    assert_eq!(threads.on(std::slice::from_ref(&vhf)), vec![key]);
+
+    let management = Management::new(handle);
+    for command in commands.try_iter() {
+        assert!(management.manage(&mut threads, command));
+    }
+
+    assert_eq!(threads.on(&[vhf]), vec![]);
+}
+
+#[test]
+fn a_call_placed_while_many_commands_wait_is_given_to_management() {
+    let (handle, commands) = switch_behind_by_many_commands();
+    let key = LinkKey::between(VHF, "N7LEM", "NJ7P");
+
+    let _session = handle.dial(key, vec![], None, &[]).expect("a link");
+
+    assert_eq!(handle.link_count(), 1);
+    let asked: Vec<LinkKey> = commands
+        .try_iter()
+        .filter_map(|command| match command {
+            Command::NewLink(born) => Some(born.key),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(asked, [key]);
 }
