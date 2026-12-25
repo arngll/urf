@@ -274,6 +274,11 @@ the connection closes.  The FTP library starts a check for each `PASS`
 without waiting for the one before, so `ftp` makes the checks take turns,
 and a client that sends several at once gains nothing.
 
+`telnet` answers the tenth failure as it answers the others and hangs up.
+A wrong SRP-6a proof counts as a wrong password does.  A caller has five
+minutes in all to log in, which is also what login(1) allows, because the
+waits alone come to 105 seconds.
+
 Once a caller has logged in and is about to be connected, `telnet` and
 `ssh` ask whether the caller is barred, with the same code as stationd's
 router

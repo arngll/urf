@@ -19,14 +19,14 @@ use urf::circuit::{Circuit, Close, Reason, Received, Size, Terminal, pair};
 use urf::station;
 use urf::transport::Protocol;
 use urf_config::listener;
-use userd_client::auth::{AuthService, Refused};
-use userd_client::{Unanswered, unless_answered};
+use userd_client::auth::{AuthService, FailedLogins, Refused};
+use userd_client::{Unanswered, delay_refusal, unless_answered};
 
 const LOGIN_PROMPT: &[u8] = b"user: ";
 const PASSWORD_PROMPT: &[u8] = b"password: ";
 
 const CIRCUIT_QUEUE: usize = 32;
-const LOGIN_TIMEOUT: Duration = Duration::from_secs(60);
+const LOGIN_TIMEOUT: Duration = Duration::from_secs(300);
 
 pub async fn serve<S>(
     stream: S,
@@ -69,6 +69,8 @@ enum NotLoggedIn {
     Unanswered(#[from] Unanswered),
     #[error(transparent)]
     Telnet(#[from] codec::Error),
+    #[error("too many failed logins")]
+    TooManyFailed,
 }
 
 async fn arrives<S>(
@@ -91,6 +93,7 @@ where
             telnet.write_raw(format!("{unanswered}\r\n").as_bytes()).await?;
             Ok(None)
         }
+        Err(NotLoggedIn::TooManyFailed) => Ok(None),
         Err(NotLoggedIn::Telnet(e)) => Err(e),
     }
 }
@@ -158,6 +161,7 @@ async fn login<S>(
 where
     S: AsyncRead + AsyncWrite + Unpin,
 {
+    let mut failed_logins = FailedLogins::default();
     loop {
         let typed = telnet.read_line().await?;
         let typed = typed.trim();
@@ -170,7 +174,7 @@ where
             continue;
         };
         let user = station::Id::from(operator);
-        if srp && srp_login(telnet, auth, &operator).await? {
+        if srp && srp_login(telnet, auth, &operator, &mut failed_logins).await? {
             return Ok((user, true));
         }
         let account = unless_answered(user, auth.describe(&operator)).await?;
@@ -180,23 +184,37 @@ where
         telnet.write_raw(PASSWORD_PROMPT).await?;
         let password = telnet.read_password().await?;
         let login = auth.log_in("Telnet", &operator, password.trim());
-        match unless_answered(user, login).await? {
+        let refusal = match unless_answered(user, login).await? {
             Ok(_) => return Ok((user, true)),
-            Err(Refused::Disabled) => {
-                telnet.write_raw(b"Account disabled\r\n").await?;
-            }
-            Err(Refused::WrongPassword) => {
-                telnet.write_raw(b"Invalid password\r\n").await?;
-            }
-        }
+            Err(Refused::Disabled) => "Account disabled",
+            Err(Refused::WrongPassword) => "Invalid password",
+        };
+        refuse(telnet, &mut failed_logins, refusal).await?;
         telnet.write_raw(LOGIN_PROMPT).await?;
     }
+}
+
+async fn refuse<S>(
+    telnet: &mut TelnetStream<S>,
+    failed_logins: &mut FailedLogins,
+    refusal: &str,
+) -> Result<(), NotLoggedIn>
+where
+    S: AsyncRead + AsyncWrite + Unpin,
+{
+    let next = delay_refusal(failed_logins).await;
+    telnet.write_raw(format!("{refusal}\r\n").as_bytes()).await?;
+    if next.is_break() {
+        return Err(NotLoggedIn::TooManyFailed);
+    }
+    Ok(())
 }
 
 async fn srp_login<S>(
     telnet: &mut TelnetStream<S>,
     auth: &AuthService,
     operator: &station::Callsign,
+    failed_logins: &mut FailedLogins,
 ) -> Result<bool, NotLoggedIn>
 where
     S: AsyncRead + AsyncWrite + Unpin,
@@ -228,7 +246,7 @@ where
         telnet.write_raw(ok.as_bytes()).await?;
         Ok(true)
     } else {
-        telnet.write_raw(b"SRP FAIL\r\n").await?;
+        refuse(telnet, failed_logins, "SRP FAIL").await?;
         Ok(false)
     }
 }
