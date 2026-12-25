@@ -17,7 +17,7 @@ use urf_forward::fbb::proposal::Disposition;
 
 use urf_forward::fbb::proposal::Kind;
 
-use crate::delivery::Rules;
+use crate::delivery::{Rejection, Rules};
 use crate::filters::{self, what_to_do};
 use crate::housekeeping::{self, Expiry, HousekeepingConfig};
 use crate::r_line;
@@ -25,7 +25,7 @@ use crate::routing;
 use crate::store::{self, message as message_store};
 use crate::sysop::Hold;
 use messagesd_client::delivery::Accepted;
-use messagesd_client::forward::{HousekeepingResult, Partner, Rejection};
+use messagesd_client::forward::{HousekeepingResult, Partner};
 use urf::station;
 use urf::store::StoreError;
 use urf_config::FilterResult;

@@ -7,7 +7,7 @@ use rand::SeedableRng;
 use tokio::time::Duration;
 use tokio_util::sync::CancellationToken;
 
-use messagesd::test_util::{served, stores};
+use messagesd::test_util::{served, served_as, stores};
 use messagesd_client::forward::{Called, Handle};
 use urf::netrom::routing::{Destination, Quality, Tables, Word};
 use urf::station;
@@ -36,7 +36,8 @@ fn answered_task_for(partner: ForwardRemoteConfig) -> (Handle, Calls, Cancellati
         clock: Clock::fixed(NOW),
         ..messagesd::test_util::station(&id("N7LEM"))
     };
-    let forward = messagesd::forward::spawn(messagesd::forward::Setup::of(station, stores()));
+    let messagesd = served_as(stores(), station).client;
+    let forward = messagesd.forward(&partners);
     let (calls_tx, calls) = tokio::sync::mpsc::channel(4);
     let cancel = CancellationToken::new();
     let packet = Arc::new(urf::packetd::testing::Double::answering(calls_tx).protocol());
@@ -60,7 +61,7 @@ fn answered_task_for(partner: ForwardRemoteConfig) -> (Handle, Calls, Cancellati
     schedule::spawn(
         schedule::Setup {
             forward: forward.clone(),
-            hadr: served().client.hadr,
+            hadr: messagesd.hadr,
             partners,
             maint_interval: None,
             packet,
@@ -84,6 +85,18 @@ async fn calls_on_the_first_tick(
     call.ok().flatten().map(|(endpoint, _far)| endpoint)
 }
 
+async fn first_call(forward: &Handle, partner: &station::Id) -> Called {
+    let called = async {
+        loop {
+            match forward.forward_now(partner).await.unwrap() {
+                Called::Failed => tokio::time::sleep(Duration::from_millis(20)).await,
+                called => return called,
+            }
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(10), called).await.expect("calls are placed")
+}
+
 #[tokio::test]
 async fn a_partner_is_called_at_once_when_the_sysop_says_so_and_only_once() {
     let w1aw = id("W1AW");
@@ -91,9 +104,7 @@ async fn a_partner_is_called_at_once_when_the_sysop_says_so_and_only_once() {
         fwd_interval: None,
         ..ForwardRemoteConfig::new(w1aw)
     });
-    tokio::task::yield_now().await;
-
-    assert_eq!(forward.forward_now(&w1aw).await.unwrap(), Called::Started);
+    assert_eq!(first_call(&forward, &w1aw).await, Called::Started);
     let (endpoint, _far) =
         tokio::time::timeout(Duration::from_secs(10), calls.recv()).await.unwrap().unwrap();
     assert_eq!(
@@ -132,10 +143,9 @@ async fn a_partners_hops_are_learned_from_the_route_table_once_a_session_has_end
         }],
         neighbors: Vec::new(),
     };
-    let station = messagesd::test_util::station(&id("N7LEM"));
-    let served = served();
-    let hadr = served.client.hadr;
-    let forward = messagesd::forward::spawn(messagesd::forward::Setup::of(station, served.stores));
+    let messagesd = served().client;
+    let hadr = messagesd.hadr.clone();
+    let forward = messagesd.forward(&[]);
     let cancel = CancellationToken::new();
     schedule::spawn(
         schedule::Setup {

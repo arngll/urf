@@ -13,8 +13,9 @@ use urf::time::Clock;
 use urf_config::MailConfig;
 use urf_mail::message::testing::NOW;
 
-use crate::Station;
+use crate::service::Taking;
 use crate::store::Stores;
+use crate::{Station, forward, service};
 
 pub mod bbs;
 
@@ -68,9 +69,15 @@ pub fn served_with(mail: MailConfig) -> Served {
 }
 
 pub fn served_as(stores: Stores, station: Station) -> Served {
-    let router = crate::router(stores.clone(), station).expect("a router");
-    let client = Client::over(serving::on_this_runtime(router)).expect("a client over the socket");
+    let socket = socket_on_this_runtime(stores.clone(), station);
+    let client = Client::over(socket).expect("a client over the socket");
     Served { client, stores }
+}
+
+pub fn socket_on_this_runtime(stores: Stores, station: Station) -> UnixStream {
+    let taking = Taking::of(&station, &stores);
+    let forward = forward::spawn(forward::Setup::of(station, stores.clone()));
+    serving::on_this_runtime(service::router(stores, taking, forward))
 }
 
 pub fn socket() -> UnixStream {

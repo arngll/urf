@@ -104,7 +104,7 @@ impl Station {
     async fn call(&self, partner: &str) -> Called {
         let (reply, answer) = oneshot::channel();
         self.calls.send(Call { remote: id(partner), reply }).await.unwrap();
-        tokio::time::timeout(WITHIN, answer).await.unwrap().unwrap().unwrap()
+        tokio::time::timeout(WITHIN, answer).await.unwrap().unwrap()
     }
 
     async fn told_failed(&mut self) -> station::Id {

@@ -65,7 +65,7 @@ impl Forwards {
             match self.forward.place_calls().await {
                 Ok(mut calls) => {
                     while let Some(Call { remote, reply }) = calls.recv().await {
-                        let _ = reply.send(Ok(self.call(&remote)));
+                        let _ = reply.send(self.call(&remote));
                     }
                 }
                 Err(e) => log::warn!("asking which partners to call: {e}"),

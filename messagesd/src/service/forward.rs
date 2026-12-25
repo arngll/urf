@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use messages_api::v1;
 use messagesd_client::delivery::Accepted;
-use messagesd_client::forward::{Call, Called, Error, Handle, Partner};
+use messagesd_client::forward::{Call, Called, Partner};
 use messagesd_client::wire;
 use messagesd_client::wire::forward as codec;
 use tokio::sync::mpsc;
@@ -16,6 +16,7 @@ use urf::station;
 use urf_mail::message;
 
 use super::well_formed;
+use crate::forward::{Error, Handle};
 use crate::status;
 
 const PLACED_WITHIN: Duration = Duration::from_secs(10);
@@ -26,10 +27,7 @@ pub(super) struct Forward {
 
 pub(super) fn refused(error: Error) -> Status {
     log::debug!("refused: {error}");
-    match error {
-        Error::Gone | Error::Rejected(_) => Status::unavailable(error.to_string()),
-        Error::Store(e) => status::of_answer(&e),
-    }
+    status::of_forward(&error)
 }
 
 fn partner(text: &str) -> Result<station::Id, Status> {
@@ -53,14 +51,14 @@ async fn relay(
         let Some(Call { remote, reply }) = call else { return };
         let asked = v1::CallToPlace { partner: remote.to_string() };
         if to_place.send(Ok(asked)).await.is_err() {
-            let _ = reply.send(Ok(Called::Failed));
+            let _ = reply.send(Called::Failed);
             return;
         }
         let Some(called) = outcome(&remote, &mut placed).await else {
-            let _ = reply.send(Ok(Called::Failed));
+            let _ = reply.send(Called::Failed);
             return;
         };
-        let _ = reply.send(Ok(called));
+        let _ = reply.send(called);
     }
 }
 
@@ -93,12 +91,9 @@ impl v1::forward_server::Forward for Forward {
     ) -> Result<Response<v1::ReceiveReply>, Status> {
         let delivery = well_formed(codec::read_delivery(request.into_inner().delivery))?;
         codec::within_largest(&delivery).map_err(|e| wire::refusal(&e))?;
-        let verdict = match self.handle.receive_message(delivery).await {
+        let verdict = match self.handle.receive_message(delivery).await.map_err(refused)? {
             Ok(id) => codec::accepted(Accepted::Stored(id)),
-            Err(Error::Rejected(rejection)) => {
-                codec::rejected(rejection).map_err(|e| status::of_answer(&e))?
-            }
-            Err(e) => return Err(refused(e)),
+            Err(rejection) => codec::rejected(rejection).map_err(|e| status::of_store(&e))?,
         };
         Ok(Response::new(v1::ReceiveReply { verdict: Some(verdict) }))
     }

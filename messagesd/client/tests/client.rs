@@ -93,7 +93,7 @@ async fn a_message_kept_known_or_refused_by_the_filters_is_settled_and_a_failed_
 
     for delivery in [to("VK2DOT"), to("VK2DOT"), to("BANNED")] {
         forward.store(delivery, &vk2dot).await.unwrap();
-        assert_eq!(stores.messages.message_count().unwrap(), 1);
+        assert_eq!(stores.messages.all_headers().unwrap().len(), 1);
     }
     client.quiesce().await.unwrap();
     assert_eq!(

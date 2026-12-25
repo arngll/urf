@@ -32,7 +32,7 @@ use urf_mail::message;
 use crate::fwd_history::Outcome;
 
 #[derive(Debug, thiserror::Error)]
-pub enum Rejection {
+pub enum Rejection<E = crate::Error> {
     #[error("rejected by filter")]
     Filtered,
     #[error("duplicate BID: {0}")]
@@ -40,7 +40,7 @@ pub enum Rejection {
     #[error("the station has no gateway to Internet mail")]
     NoGateway,
     #[error("{0}")]
-    Store(crate::Error),
+    Store(E),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -192,7 +192,7 @@ pub enum Command {
 #[derive(Debug)]
 pub struct Call {
     pub remote: station::Id,
-    pub reply: Reply<Called>,
+    pub reply: oneshot::Sender<Called>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

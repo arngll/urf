@@ -2,7 +2,6 @@
 
 use messagesd_client::Refusal;
 use messagesd_client::delivery::Accepted;
-use messagesd_client::forward::Rejection;
 use urf::station;
 use urf_config::{FilterResult, MailConfig, MailFilterConfig};
 use urf_mail::message;
@@ -14,6 +13,17 @@ use crate::sysop::{Address, Hold};
 
 #[cfg(test)]
 mod tests;
+
+pub(crate) type Rejection = messagesd_client::forward::Rejection<store::Error>;
+
+impl From<store::Error> for Rejection {
+    fn from(error: store::Error) -> Self {
+        match error {
+            store::Error::Refused(Refusal::DuplicateBid(bid)) => Self::DuplicateBid(bid),
+            other => Self::Store(other),
+        }
+    }
+}
 
 #[derive(Debug, Clone, Default)]
 pub struct Rules {

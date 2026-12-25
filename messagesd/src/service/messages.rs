@@ -177,13 +177,14 @@ impl v1::messages_server::Messages for Messages {
     ) -> Result<Response<v1::SubmitReply>, Status> {
         let delivery = well_formed(wire::forward::read_delivery(request.into_inner().delivery))?;
         wire::forward::within_largest(&delivery).map_err(|e| wire::refusal(&e))?;
-        let verdict = urf::service::asked(&self.taking, status::of_answer, move |taking| {
-            match taking.accept(&delivery) {
-                Ok(accepted) => Ok(wire::forward::accepted(accepted)),
-                Err(rejection) => wire::forward::rejected(rejection),
-            }
-        })
-        .await?;
+        let verdict =
+            urf::service::asked(&self.taking, status::of_store, move |taking| {
+                match taking.accept(&delivery) {
+                    Ok(accepted) => Ok(wire::forward::accepted(accepted)),
+                    Err(rejection) => wire::forward::rejected(rejection),
+                }
+            })
+            .await?;
         Ok(Response::new(v1::SubmitReply { verdict: Some(verdict) }))
     }
 

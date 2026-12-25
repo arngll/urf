@@ -402,8 +402,6 @@ async fn station(
 ) -> (Station, CancellationToken) {
     let (me, peer) = (id(me), id(peer));
     let config = Arc::new(station_config(me, peer, forwarding));
-    let messagesd::test_util::Served { client: messagesd, stores } =
-        messagesd::test_util::served_at(&me);
     let users = users(air, peer, forwarding, n).await;
     let clock = Clock::fixed(Timestamp::constant(1_700_000_000, 0));
     let line = Arc::new(Line {
@@ -416,7 +414,8 @@ async fn station(
     let packet = Arc::new(line.protocol());
     let cancel = CancellationToken::new();
     let partners = vec![partner(&peer, forwarding)];
-    let forward = messagesd::forward::spawn(messagesd::forward::Setup::of(
+    let messagesd = messagesd::test_util::served_as(
+        messagesd::test_util::stores_at(&me),
         messagesd::Station {
             id: me,
             mail: config.mail().cloned(),
@@ -425,8 +424,9 @@ async fn station(
             users: users.clone(),
             clock: clock.clone(),
         },
-        stores,
-    ));
+    )
+    .client;
+    let forward = messagesd.forward(&partners);
     let program = crate::forward::in_process::InProcess {
         station: me,
         partners: partners.clone(),

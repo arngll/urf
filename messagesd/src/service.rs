@@ -9,7 +9,6 @@ use messages_api::v1::messages_server::MessagesServer;
 use messages_api::v1::queue_server::QueueServer;
 use messagesd_client::LARGEST;
 use messagesd_client::delivery::Accepted;
-use messagesd_client::forward::{Handle, Rejection};
 use tonic::Status;
 use tonic::transport::Server;
 use tonic::transport::server::Router;
@@ -18,7 +17,9 @@ use urf::time::Clock;
 use urf_mail::Delivery;
 use urf_mail::message;
 
-use crate::delivery::Rules;
+use crate::Station;
+use crate::delivery::{Rejection, Rules};
+use crate::forward::Handle;
 use crate::status;
 use crate::store::{self, Stores};
 
@@ -36,13 +37,27 @@ const LARGEST_REQUEST: usize = LARGEST + 1024 * 1024;
 
 #[derive(Clone)]
 pub(crate) struct Taking {
-    pub(crate) store: store::message::Handle,
-    pub(crate) rules: Arc<Rules>,
-    pub(crate) isp_gateway: bool,
-    pub(crate) clock: Clock,
+    store: store::message::Handle,
+    rules: Arc<Rules>,
+    isp_gateway: bool,
+    clock: Clock,
 }
 
 impl Taking {
+    pub(crate) fn of(station: &Station, stores: &Stores) -> Self {
+        Self {
+            store: stores.messages.clone(),
+            rules: station
+                .mail
+                .as_ref()
+                .map(|mail| Rules::of(mail, &station.id))
+                .unwrap_or_default()
+                .into(),
+            isp_gateway: station.isp_gateway,
+            clock: station.clock.clone(),
+        }
+    }
+
     fn accept(&self, delivery: &Delivery) -> Result<Accepted, Rejection> {
         if !self.isp_gateway && matches!(delivery.dst, message::Destination::Email(_)) {
             return Err(Rejection::NoGateway);

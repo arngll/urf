@@ -267,10 +267,7 @@ async fn relay(
         if calls.send(Call { remote, reply }).await.is_err() {
             return Ok(());
         }
-        let called = match placed.await {
-            Ok(Ok(called)) => called,
-            Ok(Err(_)) | Err(_) => Called::Failed,
-        };
+        let called = placed.await.unwrap_or(Called::Failed);
         let outcome = v1::PlacedCall { outcome: codec::called(called).into() };
         if outcomes.send(outcome).await.is_err() {
             return Ok(());

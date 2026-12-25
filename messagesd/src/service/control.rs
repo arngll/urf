@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: ISC
 
 use messages_api::v1;
-use messagesd_client::forward::Handle;
 use tonic::{Request, Response, Status};
 
 use super::forward::refused;
 use super::gate::Gate;
+use crate::forward::Handle;
 
 pub(super) struct Control {
     pub(super) forward: Handle,

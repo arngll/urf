@@ -72,7 +72,7 @@ pub fn accepted(accepted: Accepted) -> v1::Verdict {
     v1::Verdict { verdict: Some(verdict) }
 }
 
-pub fn rejected(rejection: Rejection) -> Result<v1::Verdict, crate::Error> {
+pub fn rejected<E>(rejection: Rejection<E>) -> Result<v1::Verdict, E> {
     use v1::verdict::Verdict;
     let verdict = match rejection {
         Rejection::Filtered => Verdict::Filtered(v1::Filtered {}),
