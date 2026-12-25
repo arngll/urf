@@ -101,22 +101,16 @@ impl Handle {
         Ok(())
     }
 
-    async fn ask<T>(&self, command: impl FnOnce(oneshot::Sender<T>) -> Command) -> Option<T> {
-        let (reply, answer) = oneshot::channel();
-        self.cmd_tx.send(command(reply)).await.ok()?;
-        answer.await.ok()
-    }
-
     pub async fn users(&self) -> Vec<User> {
-        self.ask(|reply| Command::Users { reply }).await.unwrap_or_default()
+        ask(&self.cmd_tx, |reply| Command::Users { reply }).await.unwrap_or_default()
     }
 
     pub async fn known_nodes(&self) -> Vec<KnownNode> {
-        self.ask(|reply| Command::KnownNodes { reply }).await.unwrap_or_default()
+        ask(&self.cmd_tx, |reply| Command::KnownNodes { reply }).await.unwrap_or_default()
     }
 
     pub async fn circuits(&self) -> Vec<ChatLink> {
-        self.ask(|reply| Command::Circuits { reply }).await.unwrap_or_default()
+        ask(&self.cmd_tx, |reply| Command::Circuits { reply }).await.unwrap_or_default()
     }
 
     pub fn relink(&self) {
@@ -124,10 +118,18 @@ impl Handle {
     }
 
     async fn heard_of(&self, node: &station::Id) -> bool {
-        let (reply, heard) = oneshot::channel();
-        let asked = Command::HeardOf { node: *node, reply };
-        self.cmd_tx.send(asked).await.is_ok() && heard.await == Ok(true)
+        let heard = ask(&self.cmd_tx, |reply| Command::HeardOf { node: *node, reply });
+        heard.await.unwrap_or(false)
     }
+}
+
+async fn ask<T>(
+    cmd_tx: &mpsc::Sender<Command>,
+    command: impl FnOnce(oneshot::Sender<T>) -> Command,
+) -> Option<T> {
+    let (reply, answer) = oneshot::channel();
+    cmd_tx.send(command(reply)).await.ok()?;
+    answer.await.ok()
 }
 
 pub fn spawn(
@@ -493,9 +495,8 @@ impl LinkTask {
     }
 
     async fn may_replace(&self) -> bool {
-        let (reply, answer) = oneshot::channel();
-        let asked = Command::MayReplace { link_id: self.link_id, reply };
-        self.cmd_tx.send(asked).await.is_err() || answer.await != Ok(false)
+        let link_id = self.link_id;
+        ask(&self.cmd_tx, |reply| Command::MayReplace { link_id, reply }).await.unwrap_or(true)
     }
 
     /// Wait for `delay` plus a random extra of up to half of it.  The
