@@ -46,7 +46,7 @@ fn a_second_message_with_the_same_bid_is_refused_and_nothing_is_written() {
     let err = store.create_message(header, "second").unwrap_err();
 
     assert_eq!(err.to_string(), "duplicate BID: 1_N7LEM");
-    assert!(matches!(err, StoreError::DuplicateBid(bid) if bid.as_str() == "1_N7LEM"));
+    assert!(matches!(err, Error::DuplicateBid(bid) if bid.as_str() == "1_N7LEM"));
     assert_eq!(store.message_count().unwrap(), 1);
     let mut again = make_message("WX", message::Type::Bulletin);
     again.bid = urf::mail::message::Bid::new("2_N7LEM");

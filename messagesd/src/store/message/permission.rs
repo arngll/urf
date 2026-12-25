@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: ISC
 
+use messagesd_client::Error;
 use messagesd_client::message::Requester;
 use urf::mail::message::{Area, Header, Type};
-use urf::store::error::StoreError;
 
 use super::Marking;
 
@@ -31,7 +31,7 @@ pub(super) fn allow(
     requester: &Requester,
     marking: &Marking,
     header: &Header,
-) -> Result<(), StoreError> {
+) -> Result<(), Error> {
     if *requester == Requester::Station {
         return Ok(());
     }
@@ -59,12 +59,12 @@ pub(super) fn allow(
     }
 }
 
-fn yours(allowed: bool, header: &Header) -> Result<(), StoreError> {
-    if allowed { Ok(()) } else { Err(StoreError::NotYours(header.id)) }
+fn yours(allowed: bool, header: &Header) -> Result<(), Error> {
+    if allowed { Ok(()) } else { Err(Error::NotYours(header.id)) }
 }
 
-fn applies(in_state: bool, header: &Header) -> Result<(), StoreError> {
-    if in_state { Ok(()) } else { Err(StoreError::WrongState(header.id)) }
+fn applies(in_state: bool, header: &Header) -> Result<(), Error> {
+    if in_state { Ok(()) } else { Err(Error::WrongState(header.id)) }
 }
 
 #[cfg(test)]

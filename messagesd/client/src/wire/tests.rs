@@ -395,14 +395,14 @@ fn each_refusal_reaches_the_client_as_the_error_it_was() {
     let bid = message::Bid::new("1_N7LEM").unwrap();
     let three = message::Id(3);
     for (refused, code) in [
-        (StoreError::NotFound(three), Code::NotFound),
-        (StoreError::NoneAt(name("KZ2X/SENT/7")), Code::NotFound),
-        (StoreError::NotYours(three), Code::PermissionDenied),
-        (StoreError::WrongState(three), Code::FailedPrecondition),
-        (StoreError::NoAttachment { id: three, index: 2 }, Code::NotFound),
-        (StoreError::NextIdTaken { wanted: three, max: message::Id(9) }, Code::FailedPrecondition),
-        (StoreError::DuplicateBid(bid), Code::AlreadyExists),
-        (StoreError::TooLarge { size: 11, limit: 10 }, Code::ResourceExhausted),
+        (Error::NotFound(three), Code::NotFound),
+        (Error::NoneAt(name("KZ2X/SENT/7")), Code::NotFound),
+        (Error::NotYours(three), Code::PermissionDenied),
+        (Error::WrongState(three), Code::FailedPrecondition),
+        (Error::NoAttachment { id: three, index: 2 }, Code::NotFound),
+        (Error::NextIdTaken { wanted: three, max: message::Id(9) }, Code::FailedPrecondition),
+        (Error::DuplicateBid(bid), Code::AlreadyExists),
+        (Error::TooLarge { size: 11, limit: 10 }, Code::ResourceExhausted),
     ] {
         let status = refusal(&refused);
         assert_eq!(status.code(), code, "{refused}");
@@ -412,14 +412,14 @@ fn each_refusal_reaches_the_client_as_the_error_it_was() {
 
 #[test]
 fn a_failure_of_the_store_reaches_the_client_as_what_messagesd_says_of_it() {
-    let status = refusal(&StoreError::Gone);
+    let status = refusal(&StoreError::Gone.into());
     assert_eq!(status.code(), Code::Internal);
     assert_eq!(error(&status).to_string(), "messagesd: the store's thread is gone");
 }
 
 #[test]
 fn a_status_that_only_seems_to_be_a_refusal_is_a_failure() {
-    let mut status = refusal(&StoreError::NotFound(message::Id(3)));
+    let mut status = refusal(&Error::NotFound(message::Id(3)));
     status = tonic::Status::new(status.code(), status.message());
     assert_eq!(error(&status).to_string(), "messagesd: message 3 not found");
 }

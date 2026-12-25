@@ -27,7 +27,6 @@ use tokio_util::codec::{AnyDelimiterCodec, AnyDelimiterCodecError, Framed};
 use tokio_util::sync::CancellationToken;
 use urf::mail::message;
 use urf::station;
-use urf::store::StoreError;
 use urf_config::IspConfig;
 use urf_config::Pop3Account;
 use urf_config::Security;
@@ -329,7 +328,7 @@ async fn collect_queued_outbound(
     config: &IspConfig,
     isp_id: &station::Id,
 ) -> Vec<IspOutbound> {
-    let result: Result<Vec<IspOutbound>, StoreError> = async {
+    let result: Result<Vec<IspOutbound>, messagesd_client::Error> = async {
         let pending = messages.pending_for_remote(isp_id).await?;
         let mut entries = Vec::new();
 
@@ -401,7 +400,7 @@ async fn collect_queued_outbound(
 async fn attachments(
     messages: &messagesd_client::message::Handle,
     header: &message::Header,
-) -> Result<Vec<urf_mail::Attachment>, StoreError> {
+) -> Result<Vec<urf_mail::Attachment>, messagesd_client::Error> {
     let mut attachments = Vec::with_capacity(header.attachments.len());
     for (index, attachment) in header.attachments.iter().enumerate() {
         let data = messages.read_attachment(header.id, index, Requester::Station).await?;
@@ -788,8 +787,10 @@ mod tests {
             Expect("QUIT"),
         ];
 
-        let (polled, delivered) =
-            polled(script, Security::None, || Err(Rejection::Store(StoreError::Gone))).await;
+        let (polled, delivered) = polled(script, Security::None, || {
+            Err(Rejection::Store(urf::store::StoreError::Gone.into()))
+        })
+        .await;
 
         assert_eq!(polled, Ok(()));
         assert_eq!(delivered, [over_tls()]);

@@ -221,7 +221,7 @@ fn read_at(store: &Handle, id: u32) -> Option<Timestamp> {
     store.get_header(message::Id(id)).unwrap().unwrap().read_at
 }
 
-fn show(store: &Handle, which: &str, scope: &Scope) -> Result<(), StoreError> {
+fn show(store: &Handle, which: &str, scope: &Scope) -> Result<(), Error> {
     store.mark_shown(&name(which), at(1000), scope.requester)
 }
 
@@ -270,7 +270,7 @@ fn a_name_that_no_message_has_for_the_user_cannot_be_marked_shown() {
     let store = mailbox();
     for absent in ["WX/9", "W1AW/SENT/1"] {
         let refused = show(&store, absent, &reader("N7LEM")).unwrap_err();
-        assert!(matches!(&refused, StoreError::NoneAt(at) if *at == name(absent)), "{refused:?}");
+        assert!(matches!(&refused, Error::NoneAt(at) if *at == name(absent)), "{refused:?}");
     }
     assert_eq!(rows(&store), []);
 }
@@ -280,7 +280,7 @@ fn a_message_that_cannot_be_marked_seen_is_not_marked_read_either() {
     let store = mailbox();
     store.db.write(|tx| Ok::<_, StoreError>(tx.execute_batch("DROP TABLE sequences")?)).unwrap();
     let failed = show(&store, "N7LEM/1", &reader("N7LEM"));
-    assert!(matches!(failed, Err(StoreError::Database(_))), "{failed:?}");
+    assert!(matches!(failed, Err(Error::Store(StoreError::Database(_)))), "{failed:?}");
     assert_eq!(read_at(&store, 3), None);
 }
 

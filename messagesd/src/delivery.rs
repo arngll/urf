@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: ISC
 
+use messagesd_client::Error;
 use messagesd_client::delivery::Accepted;
 use messagesd_client::forward::Rejection;
 use urf::mail::message;
 use urf::station;
-use urf::store::StoreError;
 use urf_config::{FilterResult, MailConfig, MailFilterConfig};
 use urf_mail::{Attachment, Delivery};
 
@@ -65,9 +65,9 @@ impl Rules {
         let id = store.create_message_with_attachments(header, &text, &data)?;
         let Some(why) = hold else { return Ok(Accepted::Stored(id)) };
         log::info!("Message from {from} to {dst} held: {why}");
-        let held = store.get_header(id)?.ok_or(StoreError::NotFound(id))?;
+        let held = store.get_header(id)?.ok_or(Error::NotFound(id))?;
         let places = store.places(id)?;
-        let name = places.first().ok_or(StoreError::NotFound(id))?;
+        let name = places.first().ok_or(Error::NotFound(id))?;
         let (notice, said) = self.sysop.held(name, &held, why, now);
         store.create_message(notice, &said)?;
         Ok(Accepted::Held(id))

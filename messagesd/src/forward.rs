@@ -14,6 +14,7 @@
 use std::time::{Duration, Instant};
 
 use jiff::{SignedDuration, Timestamp};
+use messagesd_client::Error;
 use messagesd_client::forward::{
     Call, Called, Command, FORWARD_CMD_CAPACITY, Handle, HousekeepingResult, Queued, Queuing,
     Rejection, Reply,
@@ -136,8 +137,8 @@ impl History for Learned<'_> {
     }
 }
 
-fn answer<T>(reply: Reply<T>, answered: Result<T, StoreError>) {
-    let _ = reply.send(answered);
+fn answer<T>(reply: Reply<T>, answered: Result<T, impl Into<Error>>) {
+    let _ = reply.send(answered.map_err(Into::into));
 }
 
 impl ForwardTask {
@@ -216,18 +217,20 @@ impl ForwardTask {
                 let _ = reply.send(self.receive(&delivery).await);
             }
             Command::Dispositions { proposals, reply } => {
-                answer(reply, Ok(self.forwarding.dispositions(&proposals, &self.messages)));
+                let _ = reply.send(Ok(self.forwarding.dispositions(&proposals, &self.messages)));
             }
             Command::RoutePending { reply } => answer(reply, self.route_pending().await),
             Command::Reroute { reply } => answer(reply, self.reroute().await),
             Command::RunHousekeeping { reply } => {
-                answer(reply, Ok(self.housekeep(self.clock.now()).await));
+                let _ = reply.send(Ok(self.housekeep(self.clock.now()).await));
             }
             Command::Partners { reply } => answer(reply, self.forwarding.partners(&self.messages)),
-            Command::PlaceCalls { reply } => answer(reply, Ok(self.placed_by())),
+            Command::PlaceCalls { reply } => {
+                let _ = reply.send(Ok(self.placed_by()));
+            }
             Command::StopForwarding { reply } => {
                 self.placing = Placing::Stopped;
-                answer(reply, Ok(()));
+                let _ = reply.send(Ok(()));
             }
             Command::ConfirmSent { msg_id, remote, reply } => {
                 let remote = self.partner(remote);
@@ -244,7 +247,7 @@ impl ForwardTask {
             Command::Reached { remote, reply } => {
                 let remote = self.partner(remote);
                 self.forwarding.reached(&remote, self.clock.now());
-                answer(reply, Ok(()));
+                let _ = reply.send(Ok(()));
             }
             Command::SessionEnded { remote, destinations, outcome, reply } => {
                 let remote = self.partner(remote);
@@ -254,7 +257,7 @@ impl ForwardTask {
                 let remote = self.partner(remote);
                 let offer =
                     self.forwarding.remote_config(&remote).map(|c| Offer::to(Some(c.as_ref())));
-                answer(reply, Ok(offer));
+                let _ = reply.send(Ok(offer));
             }
             Command::ForwardNow { remote, reply } => self.forward_now(remote, reply),
             Command::RunQueue { remote, reply } => answer(reply, self.run_queue(remote)),
@@ -323,13 +326,13 @@ impl ForwardTask {
             Placing::Nobody => Err(call),
             Placing::Stopped => {
                 log::debug!("Forward[{remote}]: not called, the station is shutting down");
-                answer(call.reply, Ok(Called::Failed));
+                let _ = call.reply.send(Ok(Called::Failed));
                 return;
             }
         };
         if let Err(call) = placed {
             log::warn!("Forward[{remote}]: nothing is placing calls");
-            answer(call.reply, Ok(Called::Failed));
+            let _ = call.reply.send(Ok(Called::Failed));
         }
     }
 
@@ -338,7 +341,7 @@ impl ForwardTask {
     fn forward_now(&self, remote: station::Id, reply: Reply<Called>) {
         let remote = self.partner(remote);
         if self.forwarding.remote_config(&remote).is_none() {
-            answer(reply, Ok(Called::NotAPartner));
+            let _ = reply.send(Ok(Called::NotAPartner));
             return;
         }
         self.place(Call { remote, reply });

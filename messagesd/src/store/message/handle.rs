@@ -15,6 +15,7 @@ use rusqlite::{Connection, OptionalExtension, ToSql, Transaction, params, params
 use crate::store::message::permission;
 use crate::store::message::selection::{self, EMAIL_DST, ENTRIES};
 use crate::store::schema::MESSAGE_SCHEMA;
+use messagesd_client::Error;
 use messagesd_client::message::{
     Category, Found, Reference, Requester, Scope, Sequence, SequenceMark, Traffic,
 };
@@ -222,7 +223,7 @@ impl Handle {
     /// Create a new message with the given message and body text.
     ///
     /// The store assigns a [`message::Id`] and returns it.
-    pub fn create_message(&self, new: message::New, body: &str) -> Result<message::Id, StoreError> {
+    pub fn create_message(&self, new: message::New, body: &str) -> Result<message::Id, Error> {
         let body = body.to_string();
         let bbs = self.bbs;
         self.db.write(move |conn| do_create_message(conn, &bbs, new, &body, &[]))
@@ -234,7 +235,7 @@ impl Handle {
         new: message::New,
         body: &str,
         attachment_data: &[Vec<u8>],
-    ) -> Result<message::Id, StoreError> {
+    ) -> Result<message::Id, Error> {
         let body = body.to_string();
         let bbs = self.bbs;
         let attachment_data = attachment_data.to_vec();
@@ -246,12 +247,12 @@ impl Handle {
         which: &Reference,
         marking: Marking,
         requester: Requester,
-    ) -> Result<(), StoreError> {
+    ) -> Result<(), Error> {
         let which = which.clone();
         self.db.write(move |tx| {
             let header = found(&Reader::of(tx), &which, &requester)?;
             permission::allow(&requester, &marking, &header)?;
-            do_mark(tx, header.id, marking)
+            Ok(do_mark(tx, header.id, marking)?)
         })
     }
 
@@ -260,7 +261,7 @@ impl Handle {
         name: &message::Name,
         at: Timestamp,
         requester: Requester,
-    ) -> Result<(), StoreError> {
+    ) -> Result<(), Error> {
         let which = Reference::Name(name.clone());
         let marking = Marking::Read(at);
         let scope = Scope { requester, killed: false };
@@ -271,8 +272,8 @@ impl Handle {
             if permission::allow(&requester, &marking, &header).is_ok() {
                 do_mark(tx, header.id, marking)?;
             }
-            tx.prepare_cached(&seen.sql)?.execute(params_from_iter(seen.params))?;
-            Ok::<(), StoreError>(())
+            do_mark_sequence(tx, seen)?;
+            Ok::<(), Error>(())
         })
     }
 
@@ -317,7 +318,7 @@ impl Handle {
     }
 
     /// Kill multiple messages by ID.
-    pub fn kill_by_ids(&self, ids: &[message::Id], requester: Requester) -> Result<(), StoreError> {
+    pub fn kill_by_ids(&self, ids: &[message::Id], requester: Requester) -> Result<(), Error> {
         let ids = ids.to_vec();
         self.db.write(move |tx| do_kill_by_ids(tx, &ids, &requester))
     }
@@ -325,7 +326,7 @@ impl Handle {
     /// Override the next message ID counter.
     ///
     /// Rejects values that would collide with existing IDs.
-    pub fn set_next_id(&self, id: message::Id) -> Result<(), StoreError> {
+    pub fn set_next_id(&self, id: message::Id) -> Result<(), Error> {
         self.db.write(move |conn| do_set_next_id(conn, id))
     }
 
@@ -340,12 +341,12 @@ impl Handle {
         &self,
         which: &Reference,
         requester: Requester,
-    ) -> Result<message::Header, StoreError> {
+    ) -> Result<message::Header, Error> {
         let which = which.clone();
         self.db.read(move |conn| conn.snapshot(|conn| readable(conn, &which, &requester)))
     }
 
-    pub fn body_for(&self, which: &Reference, requester: Requester) -> Result<String, StoreError> {
+    pub fn body_for(&self, which: &Reference, requester: Requester) -> Result<String, Error> {
         let which = which.clone();
         self.db.read(move |conn| {
             conn.snapshot(|conn| {
@@ -360,7 +361,7 @@ impl Handle {
         which: &Reference,
         index: usize,
         requester: Requester,
-    ) -> Result<Vec<u8>, StoreError> {
+    ) -> Result<Vec<u8>, Error> {
         let which = which.clone();
         self.db.read(move |conn| {
             conn.snapshot(|conn| {
@@ -387,7 +388,7 @@ impl Handle {
     }
 
     /// Read the body text of a message.
-    pub fn read_body(&self, id: message::Id) -> Result<String, StoreError> {
+    pub fn read_body(&self, id: message::Id) -> Result<String, Error> {
         self.db.read(move |conn| do_read_body(conn, id))
     }
 
@@ -517,9 +518,7 @@ impl Handle {
         now: Timestamp,
     ) -> Result<usize, StoreError> {
         let mark = selection::mark(name, which, mark, scope, now);
-        self.db.write(move |tx| {
-            Ok(tx.prepare_cached(&mark.sql)?.execute(params_from_iter(mark.params))?)
-        })
+        self.db.write(move |tx| do_mark_sequence(tx, mark))
     }
 
     pub fn sequences(&self, operator: &station::Callsign) -> Result<Vec<Sequence>, StoreError> {
@@ -611,41 +610,41 @@ impl Handle {
 
 #[cfg(any(test, feature = "test-util"))]
 impl Handle {
-    fn mark_by_id(&self, id: message::Id, marking: Marking) -> Result<(), StoreError> {
+    fn mark_by_id(&self, id: message::Id, marking: Marking) -> Result<(), Error> {
         self.mark(&id.into(), marking, Requester::Station)
     }
 
     /// Mark a message as killed.
-    pub fn kill_message(&self, id: message::Id) -> Result<(), StoreError> {
+    pub fn kill_message(&self, id: message::Id) -> Result<(), Error> {
         self.mark_by_id(id, Marking::Kill)
     }
 
     /// Reverse a kill, restoring the message to its prior state.
-    pub fn unkill_message(&self, id: message::Id) -> Result<(), StoreError> {
+    pub fn unkill_message(&self, id: message::Id) -> Result<(), Error> {
         self.mark_by_id(id, Marking::Unkill)
     }
 
     /// Place a message on hold (sysop action).
-    pub fn hold_message(&self, id: message::Id) -> Result<(), StoreError> {
+    pub fn hold_message(&self, id: message::Id) -> Result<(), Error> {
         self.mark_by_id(id, Marking::Hold)
     }
 
     /// Release a held message.
-    pub fn unhold_message(&self, id: message::Id) -> Result<(), StoreError> {
+    pub fn unhold_message(&self, id: message::Id) -> Result<(), Error> {
         self.mark_by_id(id, Marking::Release)
     }
 
     /// Mark a message as read by its recipient.
-    pub fn mark_read(&self, id: message::Id, now: Timestamp) -> Result<(), StoreError> {
+    pub fn mark_read(&self, id: message::Id, now: Timestamp) -> Result<(), Error> {
         self.mark_by_id(id, Marking::Read(now))
     }
 
-    pub fn mark_unread(&self, id: message::Id) -> Result<(), StoreError> {
+    pub fn mark_unread(&self, id: message::Id) -> Result<(), Error> {
         self.mark_by_id(id, Marking::Unread)
     }
 
     /// Mark a message as delivered (NTS confirmed delivery).
-    pub fn mark_delivered(&self, id: message::Id) -> Result<(), StoreError> {
+    pub fn mark_delivered(&self, id: message::Id) -> Result<(), Error> {
         self.mark_by_id(id, Marking::Deliver)
     }
 
@@ -656,11 +655,7 @@ impl Handle {
     }
 
     /// Read raw attachment data.
-    pub fn read_attachment(
-        &self,
-        msg_id: message::Id,
-        index: usize,
-    ) -> Result<Vec<u8>, StoreError> {
+    pub fn read_attachment(&self, msg_id: message::Id, index: usize) -> Result<Vec<u8>, Error> {
         self.db.read(move |conn| do_read_attachment(conn, msg_id, index))
     }
 }
@@ -768,12 +763,16 @@ fn do_next_id(conn: &Reader<'_>) -> Result<message::Id, StoreError> {
     }
 
     // Fall back to max(id) + 1.
-    let max_id: u32 = conn
-        .prepare_cached("SELECT COALESCE(MAX(id), 0) FROM message_headers")?
-        .query_row([], |row| row.get(0))?;
+    let max_id = highest_id(conn)?;
 
     let next = max_id.checked_add(1).ok_or_else(|| corrupt("no message id is left".to_owned()))?;
     Ok(message::Id(next))
+}
+
+fn highest_id(conn: &Reader<'_>) -> Result<u32, StoreError> {
+    Ok(conn
+        .prepare_cached("SELECT COALESCE(MAX(id), 0) FROM message_headers")?
+        .query_row([], |row| row.get(0))?)
 }
 
 // -- Transactional write operations -----------------------------------------
@@ -816,20 +815,36 @@ fn do_create_message(
     new: message::New,
     body: &str,
     attachment_data: &[Vec<u8>],
-) -> Result<message::Id, StoreError> {
+) -> Result<message::Id, Error> {
     let id = do_next_id(&Reader::of(tx))?;
-    let bid = new.bid.unwrap_or_else(|| message::Bid::assigned(id, bbs));
-    tx.prepare_cached("INSERT INTO msg_bids (bid, created) VALUES (?1, ?2)")?
-        .execute(params![bid.as_str(), urf::store::db_timestamp(new.created)])
+    let bid = new.bid.clone().unwrap_or_else(|| message::Bid::assigned(id, bbs));
+    record_bid(tx, &bid, new.created)?;
+    insert_message(tx, id, &bid, new, body, attachment_data)?;
+    Ok(id)
+}
+
+fn record_bid(tx: &Transaction<'_>, bid: &message::Bid, created: Timestamp) -> Result<(), Error> {
+    tx.prepare_cached("INSERT INTO msg_bids (bid, created) VALUES (?1, ?2)")
+        .and_then(|mut stmt| stmt.execute(params![bid.as_str(), urf::store::db_timestamp(created)]))
+        .map(drop)
         .map_err(|e| match e {
             rusqlite::Error::SqliteFailure(f, _)
                 if f.code == rusqlite::ErrorCode::ConstraintViolation =>
             {
-                StoreError::DuplicateBid(bid.clone())
+                Error::DuplicateBid(bid.clone())
             }
-            e => StoreError::Database(e),
-        })?;
+            e => StoreError::Database(e).into(),
+        })
+}
 
+fn insert_message(
+    tx: &Transaction<'_>,
+    id: message::Id,
+    bid: &message::Bid,
+    new: message::New,
+    body: &str,
+    attachment_data: &[Vec<u8>],
+) -> Result<(), StoreError> {
     let id_val = i64::from(id.0);
     let msg_type = new.msg_type.as_char().to_string();
     let from = new.from.to_string();
@@ -886,11 +901,7 @@ fn do_create_message(
     }
 
     // Advance next_id.
-    let new_next = u64::from(id.0) + 1;
-    tx.prepare_cached("INSERT OR REPLACE INTO meta (key, value) VALUES ('next_id', ?1)")?
-        .execute(params![new_next.to_string()])?;
-
-    Ok(id)
+    keep_next_id(tx, u64::from(id.0) + 1)
 }
 
 fn do_mark(tx: &Transaction<'_>, id: message::Id, marking: Marking) -> Result<(), StoreError> {
@@ -922,11 +933,15 @@ fn set(
         .map(drop)
 }
 
+fn do_mark_sequence(tx: &Transaction<'_>, marked: selection::Filter) -> Result<usize, StoreError> {
+    Ok(tx.prepare_cached(&marked.sql)?.execute(params_from_iter(marked.params))?)
+}
+
 fn do_kill_by_ids(
     tx: &Transaction<'_>,
     ids: &[message::Id],
     requester: &Requester,
-) -> Result<(), StoreError> {
+) -> Result<(), Error> {
     for &id in ids {
         let Some(header) = do_get_header(&Reader::of(tx), id)? else { continue };
         permission::allow(requester, &Marking::Kill, &header)?;
@@ -1001,19 +1016,20 @@ fn do_run_housekeeping(
     Ok((purged, expired))
 }
 
-fn do_set_next_id(conn: &Transaction<'_>, id: message::Id) -> Result<(), StoreError> {
+fn do_set_next_id(conn: &Transaction<'_>, id: message::Id) -> Result<(), Error> {
     // Reject if the requested ID would collide with existing messages.
-    let max_id: u32 = conn
-        .prepare_cached("SELECT COALESCE(MAX(id), 0) FROM message_headers")?
-        .query_row([], |row| row.get(0))?;
+    let max_id = highest_id(&Reader::of(conn))?;
 
     if id.0 <= max_id {
-        return Err(StoreError::NextIdTaken { wanted: id, max: message::Id(max_id) });
+        return Err(Error::NextIdTaken { wanted: id, max: message::Id(max_id) });
     }
 
-    conn.prepare_cached("INSERT OR REPLACE INTO meta (key, value) VALUES ('next_id', ?1)")?
-        .execute(params![id.0.to_string()])?;
+    Ok(keep_next_id(conn, u64::from(id.0))?)
+}
 
+fn keep_next_id(tx: &Transaction<'_>, next: u64) -> Result<(), StoreError> {
+    tx.prepare_cached("INSERT OR REPLACE INTO meta (key, value) VALUES ('next_id', ?1)")?
+        .execute(params![next.to_string()])?;
     Ok(())
 }
 
@@ -1034,16 +1050,16 @@ fn found(
     conn: &Reader<'_>,
     which: &Reference,
     requester: &Requester,
-) -> Result<message::Header, StoreError> {
+) -> Result<message::Header, Error> {
     match which {
-        Reference::Id(id) => do_get_header(conn, *id)?.ok_or(StoreError::NotFound(*id)),
+        Reference::Id(id) => do_get_header(conn, *id)?.ok_or(Error::NotFound(*id)),
         Reference::Name(name) => {
             let header = if permission::may_open(requester, &name.area) {
                 do_get_named(conn, &name.area.to_string(), name.number.get())?
             } else {
                 None
             };
-            header.ok_or_else(|| StoreError::NoneAt(name.clone()))
+            header.ok_or_else(|| Error::NoneAt(name.clone()))
         }
     }
 }
@@ -1052,10 +1068,10 @@ fn readable(
     conn: &Reader<'_>,
     which: &Reference,
     requester: &Requester,
-) -> Result<message::Header, StoreError> {
+) -> Result<message::Header, Error> {
     let header = found(conn, which, requester)?;
     if !permission::may_read(requester, &header) {
-        return Err(StoreError::NotYours(header.id));
+        return Err(Error::NotYours(header.id));
     }
     Ok(header)
 }
@@ -1110,22 +1126,26 @@ fn with_attachments(
     Ok(message::Header { attachments, ..header })
 }
 
-fn do_read_body(conn: &Reader<'_>, id: message::Id) -> Result<String, StoreError> {
-    conn.prepare_cached("SELECT body FROM message_bodies WHERE msg_id = ?1")?
-        .query_row(params![i64::from(id.0)], |row| row.get(0))
-        .optional()?
-        .ok_or(StoreError::NotFound(id))
+fn do_read_body(conn: &Reader<'_>, id: message::Id) -> Result<String, Error> {
+    let body = conn
+        .prepare_cached("SELECT body FROM message_bodies WHERE msg_id = ?1")
+        .and_then(|mut stmt| stmt.query_row(params![i64::from(id.0)], |row| row.get(0)).optional())
+        .map_err(StoreError::from)?;
+    body.ok_or(Error::NotFound(id))
 }
 
 fn do_read_attachment(
     conn: &Reader<'_>,
     msg_id: message::Id,
     index: usize,
-) -> Result<Vec<u8>, StoreError> {
-    conn.prepare_cached("SELECT data FROM attachment_data WHERE msg_id = ?1 AND idx = ?2")?
-        .query_row(params![msg_id.0, param_usize(index)], |row| row.get(0))
-        .optional()?
-        .ok_or(StoreError::NoAttachment { id: msg_id, index })
+) -> Result<Vec<u8>, Error> {
+    let data = conn
+        .prepare_cached("SELECT data FROM attachment_data WHERE msg_id = ?1 AND idx = ?2")
+        .and_then(|mut stmt| {
+            stmt.query_row(params![msg_id.0, param_usize(index)], |row| row.get(0)).optional()
+        })
+        .map_err(StoreError::from)?;
+    data.ok_or(Error::NoAttachment { id: msg_id, index })
 }
 
 fn do_list_addressed(

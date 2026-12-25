@@ -35,7 +35,6 @@ use urf::station;
 
 use internet_utils::serve;
 use messagesd_client::message::KillResult;
-use urf::store::StoreError;
 use userd_client::auth;
 use userd_client::{Unanswered, unless_answered};
 
@@ -399,7 +398,7 @@ impl Connection<'_> {
         idx: usize,
         item_names: &[FetchItem],
         uid: bool,
-    ) -> Result<(), StoreError> {
+    ) -> Result<(), messagesd_client::Error> {
         let body = if item_names.iter().any(needs_body) {
             Some(self.body(self.session.messages()[idx].header.id).await?)
         } else {
@@ -419,7 +418,7 @@ impl Connection<'_> {
         Ok(())
     }
 
-    async fn body(&self, id: message::Id) -> Result<String, StoreError> {
+    async fn body(&self, id: message::Id) -> Result<String, messagesd_client::Error> {
         self.messages
             .read_body(id, self.session.requester())
             .await
@@ -460,7 +459,7 @@ impl Connection<'_> {
         &self,
         criteria: &[SearchKey<'_>],
         uid: bool,
-    ) -> Result<Vec<NonZeroU32>, StoreError> {
+    ) -> Result<Vec<NonZeroU32>, messagesd_client::Error> {
         let needs_body = criteria.iter().any(search::needs_body);
         let mut ids = Vec::new();
         for (idx, message) in self.session.messages().iter().enumerate() {
@@ -539,7 +538,7 @@ impl Connection<'_> {
         &self,
         header: &message::Header,
         read_at: Option<jiff::Timestamp>,
-    ) -> Result<(), StoreError> {
+    ) -> Result<(), messagesd_client::Error> {
         let selection = self.session.selection();
         let in_own_area = selection.is_some_and(|(user, area)| *area == Area::of_user(user));
         if !in_own_area || header.msg_type != message::Type::Personal {

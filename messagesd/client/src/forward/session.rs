@@ -469,7 +469,8 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn a_body_the_store_fails_to_keep_ends_the_session_without_a_receipt() {
-        let (heard, closed, end) = after_one_body(|| Err(Rejection::Store(StoreError::Gone))).await;
+        let (heard, closed, end) =
+            after_one_body(|| Err(Rejection::Store(StoreError::Gone.into()))).await;
 
         assert_eq!(heard, b"FS +\r");
         assert!(closed);

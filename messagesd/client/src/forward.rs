@@ -41,7 +41,7 @@ pub enum Rejection {
     #[error("the station has no gateway to Internet mail")]
     NoGateway,
     #[error("{0}")]
-    Store(StoreError),
+    Store(crate::Error),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -76,12 +76,18 @@ pub struct Partner {
     pub queued: usize,
 }
 
-impl From<StoreError> for Rejection {
-    fn from(e: StoreError) -> Self {
+impl From<crate::Error> for Rejection {
+    fn from(e: crate::Error) -> Self {
         match e {
-            StoreError::DuplicateBid(bid) => Self::DuplicateBid(bid),
+            crate::Error::DuplicateBid(bid) => Self::DuplicateBid(bid),
             other => Self::Store(other),
         }
+    }
+}
+
+impl From<StoreError> for Rejection {
+    fn from(e: StoreError) -> Self {
+        Self::Store(e.into())
     }
 }
 
@@ -112,7 +118,7 @@ impl std::fmt::Display for HousekeepingResult {
 /// Channel capacity for forward commands.
 pub const FORWARD_CMD_CAPACITY: usize = 64;
 
-pub type Reply<T> = oneshot::Sender<Result<T, StoreError>>;
+pub type Reply<T> = oneshot::Sender<Result<T, crate::Error>>;
 
 /// Commands sent to the forward task.
 #[derive(Debug)]
@@ -369,7 +375,7 @@ pub enum Error {
     #[error("forward: {0}")]
     Rejected(Rejection),
     #[error("forward: {0}")]
-    Store(#[from] StoreError),
+    Store(#[from] crate::Error),
 }
 
 #[cfg(test)]
@@ -409,7 +415,7 @@ mod tests {
         for outcome in [Ok(message::Id(2)), Err(duplicate), Err(Rejection::Filtered)] {
             assert_eq!(answering(outcome).store(delivery(), &vk2dot).await.ok(), Some(()));
         }
-        let failed = answering(Err(Rejection::Store(StoreError::Gone)));
+        let failed = answering(Err(Rejection::Store(StoreError::Gone.into())));
         assert_eq!(
             failed.store(delivery(), &vk2dot).await.unwrap_err().to_string(),
             "forward: the store's thread is gone"

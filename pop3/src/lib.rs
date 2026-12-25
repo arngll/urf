@@ -286,7 +286,6 @@ use urf::station;
 use internet_utils::serve::Error;
 use internet_utils::serve::Lines;
 use messagesd_client::message::Requester;
-use urf::store::StoreError;
 use userd_client::auth;
 use userd_client::{Unanswered, unless_answered};
 
@@ -382,7 +381,10 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Connection<'_, S> {
         Ok(ControlFlow::Continue(()))
     }
 
-    async fn entries(&self, operator: &station::Callsign) -> Result<Vec<MailboxEntry>, StoreError> {
+    async fn entries(
+        &self,
+        operator: &station::Callsign,
+    ) -> Result<Vec<MailboxEntry>, messagesd_client::Error> {
         let limit = messagesd_client::message::LIST_LIMIT;
         let listed = self.messages.list_for_user(operator, message::Id(0), limit).await?;
         let mut entries = Vec::with_capacity(listed.len());
@@ -401,7 +403,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Connection<'_, S> {
     async fn found(
         &self,
         id: message::Id,
-    ) -> Result<Option<(message::Header, String)>, StoreError> {
+    ) -> Result<Option<(message::Header, String)>, messagesd_client::Error> {
         let Some(header) = self.messages.get_header(id, self.requester).await? else {
             return Ok(None);
         };
@@ -420,7 +422,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Connection<'_, S> {
         let stream = self.lines.stream();
         let (header, body) = match found {
             Ok(Some(found)) => found,
-            Ok(None) | Err(StoreError::NotYours(_)) => {
+            Ok(None) | Err(messagesd_client::Error::NotYours(_)) => {
                 return stream.write_all(b"-ERR Message not found\r\n").await;
             }
             Err(e) => {

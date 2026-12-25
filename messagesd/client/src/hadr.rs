@@ -18,7 +18,7 @@ pub struct Handle {
 impl Handle {
     pub(crate) fn new(calls: Calls) -> Self {
         let client = HistoryClient::new(calls.channel()).max_decoding_message_size(usize::MAX);
-        Self { history: Service::new(calls, client, wire::failed) }
+        Self { history: Service::new(calls, client, wire::store_failure) }
     }
 
     pub async fn update_hops(
@@ -39,6 +39,7 @@ impl Handle {
         let request = v1::HistoryListRequest {};
         let reply =
             self.history.ask(|mut client| async move { client.list(request).await }).await?;
-        wire::replied(reply.destinations.into_iter().map(wire::read_history).collect())
+        let destinations = reply.destinations.into_iter().map(wire::read_history);
+        destinations.collect::<Result<_, _>>().map_err(|error| wire::malformed(&error))
     }
 }

@@ -31,6 +31,8 @@ use super::pages;
 #[derive(Debug, thiserror::Error)]
 enum Error {
     #[error("store: {0}")]
+    Messages(#[from] messagesd_client::Error),
+    #[error("store: {0}")]
     Store(#[from] StoreError),
     #[error(transparent)]
     Unanswered(#[from] Unanswered),
@@ -59,7 +61,11 @@ impl IntoResponse for Error {
                 },
             )
                 .into_response(),
-            Self::Store(e) | Self::Forward(forward::Error::Store(e)) => {
+            Self::Messages(e) | Self::Forward(forward::Error::Store(e)) => {
+                log::error!("mail admin: {self}");
+                crate::messages_unread(e).into_response()
+            }
+            Self::Store(e) => {
                 log::error!("mail admin: {self}");
                 crate::unread(e).into_response()
             }
@@ -509,7 +515,7 @@ async fn handle_next_save(
 ) -> Page {
     match state.messagesd.messages.set_next_id(message::Id(form.next)).await {
         Ok(()) => Ok(pages::page_saved("Next message number", state.station.bbs_id())),
-        Err(StoreError::NextIdTaken { wanted, max }) => Ok(pages::page_refused(
+        Err(messagesd_client::Error::NextIdTaken { wanted, max }) => Ok(pages::page_refused(
             state.station.bbs_id(),
             &format!("{wanted} is not above the last message number, {max}"),
         )),
@@ -543,9 +549,9 @@ mod tests {
         let away = || StoreError::Messagesd("no reply".to_owned());
         let gone = forward::Error::Gone;
         let failed = [
-            Error::Store(away()),
+            Error::Messages(away().into()),
             Error::Store(StoreError::Userd("no reply".to_owned())),
-            Error::Forward(away().into()),
+            Error::Forward(forward::Error::Store(away().into())),
             Error::Forward(gone),
         ];
         for error in failed {

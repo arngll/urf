@@ -44,6 +44,8 @@ fn is_htmx(headers: &HeaderMap) -> bool {
 #[derive(Debug, thiserror::Error)]
 enum Error {
     #[error("store: {0}")]
+    Messages(#[from] messagesd_client::Error),
+    #[error("store: {0}")]
     Store(#[from] StoreError),
     #[error("{0} not found")]
     NotFound(&'static str),
@@ -54,6 +56,10 @@ enum Error {
 impl IntoResponse for Error {
     fn into_response(self) -> axum::response::Response {
         let status = match &self {
+            Self::Messages(e) => {
+                log::error!("webmail: {self}");
+                crate::messages_unread(e)
+            }
             Self::Store(e) => {
                 log::error!("webmail: {self}");
                 crate::unread(e)
@@ -197,12 +203,15 @@ impl FromRequestParts<WebMailState> for Mailbox {
 }
 
 impl Mailbox {
-    async fn select(&self, which: &message::Selection) -> Result<Vec<message::Entry>, StoreError> {
+    async fn select(
+        &self,
+        which: &message::Selection,
+    ) -> Result<Vec<message::Entry>, messagesd_client::Error> {
         let scope = Scope { requester: self.requester, killed: which.killed() };
         self.messages.select(which, &scope).await
     }
 
-    async fn read(&self, name: &message::Name) -> Result<Read, StoreError> {
+    async fn read(&self, name: &message::Name) -> Result<Read, messagesd_client::Error> {
         let read = self.messages.read(name, self.requester).await?;
         if matches!(read, Read::Message(_))
             && let Err(e) = self.messages.mark_shown(name, self.clock.now(), self.requester).await
@@ -760,7 +769,7 @@ async fn handle_delete(
         Ok(KillResult::NotFound) => {
             Ok(pages::page_error(call, "Message not found").into_response())
         }
-        Err(e) => Err(Error::Store(e)),
+        Err(e) => Err(e.into()),
     }
 }
 

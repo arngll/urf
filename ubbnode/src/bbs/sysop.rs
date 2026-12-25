@@ -18,6 +18,7 @@ use crate::definitions::bind::Bound;
 use crate::definitions::bind::Reads;
 use crate::definitions::bind::Signature;
 use crate::session::State;
+use messagesd_client::Error;
 use messagesd_client::forward::Called;
 use messagesd_client::forward::Queued;
 use messagesd_client::forward::Queuing;
@@ -25,7 +26,6 @@ use messagesd_client::message::Requester;
 use urf::mail::message;
 use urf::mail::message::Selection;
 use urf::station;
-use urf::store::StoreError;
 
 use super::commands::{chosen_all, each_chosen, store_error};
 use super::session::Bbs;
@@ -142,7 +142,7 @@ async fn chosen_ids(
     Ok(identified)
 }
 
-fn shown(held: Result<Holding, StoreError>, name: &message::Name) -> Result<String, Diagnostic> {
+fn shown(held: Result<Holding, Error>, name: &message::Name) -> Result<String, Diagnostic> {
     held.map(|holding| format::format_holding(holding, name)).map_err(|e| store_error(&e))
 }
 

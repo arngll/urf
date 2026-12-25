@@ -134,7 +134,7 @@ async fn handle_mail(State(state): State<HttpState>) -> Result<Html, StatusCode>
     let newest = message::Selection::Last(MAIL_PAGE, Box::new(bulletins));
     let entries = state.messagesd.messages.select(&newest, &scope).await.map_err(|e| {
         log::error!("store error: {e}");
-        crate::unread(&e)
+        crate::messages_unread(&e)
     })?;
     let messages: Vec<&message::Header> = entries.iter().rev().map(|entry| &entry.header).collect();
     Ok(pages::page_mail(call, &messages))

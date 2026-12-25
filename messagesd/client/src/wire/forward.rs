@@ -19,7 +19,7 @@ use crate::delivery::Accepted;
 use crate::forward::{Called, HousekeepingResult, Queued, Queuing, Rejection};
 use crate::fwd_history::Outcome;
 
-pub fn within_largest(delivery: &Delivery) -> Result<(), urf::store::StoreError> {
+pub fn within_largest(delivery: &Delivery) -> Result<(), crate::Error> {
     super::size_allowed(delivery.body.len(), delivery.attachments.iter().map(|a| a.data.len()))
 }
 
@@ -72,7 +72,7 @@ pub fn accepted(accepted: Accepted) -> v1::Verdict {
     v1::Verdict { verdict: Some(verdict) }
 }
 
-pub fn rejected(rejection: Rejection) -> Result<v1::Verdict, urf::store::StoreError> {
+pub fn rejected(rejection: Rejection) -> Result<v1::Verdict, crate::Error> {
     use v1::verdict::Verdict;
     let verdict = match rejection {
         Rejection::Filtered => Verdict::Filtered(v1::Filtered {}),

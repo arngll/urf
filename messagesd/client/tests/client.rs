@@ -6,9 +6,9 @@ use std::time::{Duration, Instant};
 
 use messagesd::Station;
 use messagesd::test_util::{listening, listening_as, served, station, stores};
-use messagesd_client::Client;
 use messagesd_client::forward::HousekeepingResult;
 use messagesd_client::message::Requester;
+use messagesd_client::{Client, Error};
 use urf::dial::Address;
 use urf::mail::message;
 use urf::mail::message::testing::{NOW, new_message};
@@ -29,7 +29,7 @@ async fn a_call_when_nothing_is_at_the_socket_is_an_error_at_once() {
     let asked = Instant::now();
     let error = client.messages.message_count().await.unwrap_err();
     assert!(asked.elapsed() < BOUND, "{:?}", asked.elapsed());
-    assert!(matches!(&error, StoreError::Messagesd(_)), "{error:?}");
+    assert!(matches!(&error, Error::Store(StoreError::Messagesd(_))), "{error:?}");
     let error = client.hadr.destinations().await.unwrap_err();
     assert!(matches!(&error, StoreError::Messagesd(_)), "{error:?}");
 }

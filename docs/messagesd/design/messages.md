@@ -277,9 +277,26 @@ programs use.  A `Client` has two handles, `messages` and `hadr`, and
 `Client::forward` makes a third for forwarding from the partners'
 configuration.  Their methods take and return the types in `urf::mail`
 and `urf-mail` and the library's own, such as those of the forwarding
-history (`messagesd_client::fwd_history`), and report failure as the
-`StoreError` that every store reports.  `Client::quiesce` belongs to no
-handle, because it concerns the whole service.
+history (`messagesd_client::fwd_history`).  `Client::quiesce` belongs to
+no handle, because it concerns the whole service.
+
+There are two types of error.  `urf::store::StoreError` is what every
+store and every client of one reports when the store itself has failed:
+its database cannot be read, or the service that has it does not answer.
+It says nothing about messages.  `messagesd_client::Error` is what can
+become of a request about messages.  It has a variant for each reason to
+refuse one, such as a message that does not exist, a message that belongs
+to another user, or a BID that is known already, and one more that holds
+a `StoreError`.  The methods of `messages` and of the forwarding handle
+report a `messagesd_client::Error`.  The forwarding history has no
+request to refuse for such a reason, and `Client::answers` and
+`Client::quiesce` have none either, so these report a `StoreError`.
+
+`messagesd`'s own message store uses the same two types.  A method that
+can refuse a request returns `messagesd_client::Error`, and one that can
+only fail returns `StoreError`.  The service turns a refusal into a status
+with a code and the details that the client needs to make the same error
+again, and any `StoreError` into an internal error with its text.
 
 `message::Requester` is whom a request is for, and has the four cases.  A
 program makes it once, when it knows who the user is, and gives it with

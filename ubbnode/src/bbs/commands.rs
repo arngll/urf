@@ -33,7 +33,6 @@ use messagesd_client::message::{
 use urf::mail::message;
 use urf::mail::message::{Selection, TypedArea, sequence};
 use urf::station;
-use urf::store::StoreError;
 use userd_client::auth::AuthService;
 use userd_client::profile;
 
@@ -285,7 +284,7 @@ fn current(what: &str, value: &str) -> Evaluated {
     }
 }
 
-pub(super) fn store_error(e: &StoreError) -> Diagnostic {
+pub(super) fn store_error(e: &impl std::fmt::Display) -> Diagnostic {
     log::error!("BBS store error: {e}");
     Diagnostic::Malformed {
         verb: "BBS".to_owned(),
@@ -658,7 +657,7 @@ async fn download(
     let header = match bbs.mail.messages.get_named(&name, requester).await {
         Ok(Some(header)) => header,
         Ok(None) => return Ok(Evaluated::text("No such message.\n".to_owned())),
-        Err(StoreError::NotYours(_)) => {
+        Err(messagesd_client::Error::NotYours(_)) => {
             return Ok(Evaluated::text("That message is not yours.\n".to_owned()));
         }
         Err(e) => return Err(store_error(&e)),

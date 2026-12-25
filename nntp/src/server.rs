@@ -9,7 +9,6 @@ use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt};
 use internet_utils::wire;
 use urf::mail::message;
 use urf::station;
-use urf::store::StoreError;
 
 use internet_utils::serve::Error;
 use internet_utils::serve::Lines;
@@ -78,7 +77,10 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Connection<'_, S> {
         self.lines.dot().await
     }
 
-    async fn loaded<T>(&mut self, result: Result<T, StoreError>) -> Result<Option<T>, Error> {
+    async fn loaded<T>(
+        &mut self,
+        result: Result<T, messagesd_client::Error>,
+    ) -> Result<Option<T>, Error> {
         match result {
             Ok(value) => Ok(Some(value)),
             Err(e) => {
@@ -159,10 +161,10 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Connection<'_, S> {
     async fn header(
         &self,
         id: message::Id,
-    ) -> Result<Option<(message::Header, String)>, StoreError> {
+    ) -> Result<Option<(message::Header, String)>, messagesd_client::Error> {
         let header = match self.messages.get_header(id, self.requester).await {
             Ok(Some(header)) => header,
-            Ok(None) | Err(StoreError::NotYours(_)) => return Ok(None),
+            Ok(None) | Err(messagesd_client::Error::NotYours(_)) => return Ok(None),
             Err(e) => return Err(e),
         };
         let group = groups::category(&header).and_then(Group::of);
@@ -172,7 +174,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Connection<'_, S> {
     async fn article(
         &self,
         id: message::Id,
-    ) -> Result<Option<(message::Header, String, String)>, StoreError> {
+    ) -> Result<Option<(message::Header, String, String)>, messagesd_client::Error> {
         let Some((header, group)) = self.header(id).await? else { return Ok(None) };
         let body = self.messages.read_body(id, self.requester).await?;
         Ok(Some((header, group, body)))
@@ -357,7 +359,10 @@ fn none_listed(listing: &Listing) -> Option<&'static str> {
     }
 }
 
-async fn fault<S: AsyncWrite + Unpin>(stream: &mut S, e: StoreError) -> Result<(), std::io::Error> {
+async fn fault<S: AsyncWrite + Unpin>(
+    stream: &mut S,
+    e: messagesd_client::Error,
+) -> Result<(), std::io::Error> {
     log::error!("NNTP store error: {e}");
     stream.write_all(b"403 Internal fault\r\n").await
 }

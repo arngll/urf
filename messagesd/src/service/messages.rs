@@ -7,6 +7,7 @@ use messages_api::v1;
 use messages_api::v1::list_headers_request::Which as Headers;
 use messages_api::v1::list_request::Which;
 use messages_api::v1::mark_request::Mark;
+use messagesd_client::Error;
 use messagesd_client::message::{Reference, Requester, Scope};
 use messagesd_client::wire;
 use tokio_stream::Stream;
@@ -141,10 +142,10 @@ impl Shown {
     }
 }
 
-fn if_there(found: Result<Header, StoreError>) -> Result<Option<Header>, StoreError> {
+fn if_there(found: Result<Header, Error>) -> Result<Option<Header>, Error> {
     match found {
         Ok(header) => Ok(Some(header)),
-        Err(StoreError::NotFound(_) | StoreError::NoneAt(_)) => Ok(None),
+        Err(Error::NotFound(_) | Error::NoneAt(_)) => Ok(None),
         Err(e) => Err(e),
     }
 }

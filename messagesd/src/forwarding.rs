@@ -24,6 +24,7 @@ use crate::r_line;
 use crate::routing;
 use crate::store::message as message_store;
 use crate::sysop::Hold;
+use messagesd_client::Error;
 use messagesd_client::delivery::Accepted;
 use messagesd_client::forward::{HousekeepingResult, Partner, Rejection};
 use messagesd_client::message::Requester;
@@ -173,7 +174,7 @@ impl Forwarding {
         &self,
         remote: &station::Id,
         store: &message_store::Handle,
-    ) -> Result<Vec<TxEntry>, StoreError> {
+    ) -> Result<Vec<TxEntry>, Error> {
         let mut queue = Vec::new();
 
         for header in Self::sendable(remote, store)? {

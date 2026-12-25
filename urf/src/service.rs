@@ -17,7 +17,6 @@ use crate::listen::Bound;
 use crate::packet::wire::Malformed;
 use crate::shutdown::{Asked, Signals};
 use crate::stationd::{self, descriptors};
-use crate::store::StoreError;
 use crate::telemetry::{TelemetryConfig, TelemetryError, TelemetryGuard};
 
 pub mod passing;
@@ -199,14 +198,15 @@ pub fn well_formed<T>(read: Result<T, Malformed>) -> Result<T, Status> {
     read.map_err(|malformed| Status::invalid_argument(malformed.to_string()))
 }
 
-pub async fn asked<S, T>(
+pub async fn asked<S, T, E>(
     store: &S,
-    refusal: impl FnOnce(&StoreError) -> Status,
-    ask: impl FnOnce(&S) -> Result<T, StoreError> + Send + 'static,
+    refusal: impl FnOnce(&E) -> Status,
+    ask: impl FnOnce(&S) -> Result<T, E> + Send + 'static,
 ) -> Result<T, Status>
 where
     S: Clone + Send + 'static,
     T: Send + 'static,
+    E: std::fmt::Display + Send + 'static,
 {
     let store = store.clone();
     match tokio::task::spawn_blocking(move || ask(&store)).await {

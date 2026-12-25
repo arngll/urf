@@ -2,9 +2,9 @@
 
 use log::{info, warn};
 
+use messagesd_client::Error;
 use messagesd_client::message::Requester;
 use urf::mail::message;
-use urf::store::StoreError;
 use urf_forward::didadit::block::InfoFields;
 use urf_forward::didadit::session::Action;
 use urf_forward::didadit::session::DidaditSession;
@@ -30,7 +30,7 @@ enum Failed {
     #[error(transparent)]
     Tty(#[from] urf_term::Error),
     #[error(transparent)]
-    Store(#[from] StoreError),
+    Store(#[from] Error),
     #[error(transparent)]
     Forward(#[from] messagesd_client::forward::Error),
     #[error("{0}")]
@@ -105,7 +105,7 @@ impl DidaditMode {
                     .await?
                     .into_iter()
                     .find(|name| name.area == sent)
-                    .ok_or(StoreError::NotFound(stored))?;
+                    .ok_or(Error::NotFound(stored))?;
                 Ok(format!("stored {filename} as message {name}"))
             }
         }

@@ -20,10 +20,10 @@
 use std::collections::HashSet;
 use std::num::NonZeroU32;
 
+use messagesd_client::Error;
 use messagesd_client::message::{Requester, Scope};
 use urf::mail::message::{self, Area};
 use urf::station;
-use urf::store::StoreError;
 use userd_client::auth::Login;
 
 /// A message in the selected mailbox snapshot.
@@ -248,7 +248,7 @@ pub(crate) async fn load_mailbox(
     messages: &messagesd_client::message::Handle,
     user: &station::Callsign,
     area: &Area,
-) -> Result<Vec<MailboxMessage>, StoreError> {
+) -> Result<Vec<MailboxMessage>, Error> {
     let scope = Scope { requester: Requester::User(*user), killed: false };
     let mut entries = messages.select(&message::Selection::Area(area.clone()), &scope).await?;
     if *area == Area::sent_by(user) {
@@ -271,7 +271,7 @@ pub(crate) async fn load_mailbox(
 pub(crate) async fn list_mailboxes(
     messages: &messagesd_client::message::Handle,
     user: &station::Callsign,
-) -> Result<Vec<Area>, StoreError> {
+) -> Result<Vec<Area>, Error> {
     let own = Area::of_user(user);
     let categories = messages.categories(None).await?;
     let bulletin_areas: Vec<Area> = categories
@@ -287,7 +287,7 @@ pub(crate) async fn find_mailbox(
     messages: &messagesd_client::message::Handle,
     user: &station::Callsign,
     name: &str,
-) -> Result<Option<Area>, StoreError> {
+) -> Result<Option<Area>, Error> {
     let Some(area) = area_named(name, user) else { return Ok(None) };
     let mailboxes = list_mailboxes(messages, user).await?;
     Ok(mailboxes.contains(&area).then_some(area))

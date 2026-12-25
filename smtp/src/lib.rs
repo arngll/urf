@@ -715,7 +715,9 @@ mod tests {
         let (forward, _recorder) =
             messagesd_client::test_util::recording_forward(None, move |delivery| {
                 if delivery.dst == refused {
-                    Err(messagesd_client::forward::Rejection::Store(urf::store::StoreError::Gone))
+                    Err(messagesd_client::forward::Rejection::Store(
+                        urf::store::StoreError::Gone.into(),
+                    ))
                 } else {
                     Ok(message::Id(1))
                 }

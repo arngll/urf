@@ -7,6 +7,7 @@ use messages_api::v1::forward_server::ForwardServer;
 use messages_api::v1::history_server::HistoryServer;
 use messages_api::v1::messages_server::MessagesServer;
 use messages_api::v1::queue_server::QueueServer;
+use messagesd_client::Error;
 use messagesd_client::delivery::Accepted;
 use messagesd_client::forward::{Handle, Rejection};
 use messagesd_client::{LARGEST, wire};
@@ -15,7 +16,6 @@ use tonic::transport::Server;
 use tonic::transport::server::Router;
 use urf::mail::message;
 use urf::service::well_formed;
-use urf::store::StoreError;
 use urf::time::Clock;
 use urf_mail::Delivery;
 
@@ -67,13 +67,14 @@ pub(crate) fn router(stores: Stores, taking: Taking, forward: Handle) -> Router 
         .add_service(ControlServer::new(control))
 }
 
-async fn asked<S, T>(
+async fn asked<S, T, E>(
     store: &S,
-    ask: impl FnOnce(&S) -> Result<T, StoreError> + Send + 'static,
+    ask: impl FnOnce(&S) -> Result<T, E> + Send + 'static,
 ) -> Result<T, Status>
 where
     S: Clone + Send + 'static,
     T: Send + 'static,
+    E: Into<Error>,
 {
-    urf::service::asked(store, wire::refusal, ask).await
+    urf::service::asked(store, wire::refusal, |store| ask(store).map_err(Into::into)).await
 }

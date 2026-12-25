@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: ISC
 
+use messagesd_client::Error;
 use messagesd_client::delivery::Accepted;
 use messagesd_client::forward::Rejection;
 use messagesd_client::message::{Read, Requester, Scope};
@@ -50,7 +51,7 @@ impl Bbs {
         &self,
         which: &message::Selection,
         requester: Requester,
-    ) -> Result<Vec<message::Entry>, StoreError> {
+    ) -> Result<Vec<message::Entry>, Error> {
         self.mail.messages.select(which, &Scope { requester, killed: which.killed() }).await
     }
 
@@ -59,7 +60,7 @@ impl Bbs {
         &self,
         name: &message::Name,
         requester: Requester,
-    ) -> Result<Read, StoreError> {
+    ) -> Result<Read, Error> {
         let read = self.mail.messages.read(name, requester).await?;
         if matches!(read, Read::Message(_))
             && let Err(e) = self.mail.messages.mark_shown(name, self.now(), requester).await
@@ -84,11 +85,11 @@ impl Bbs {
         &self,
         name: &message::Name,
         requester: Requester,
-    ) -> Result<Taken<(Composition, Option<Placed>)>, StoreError> {
+    ) -> Result<Taken<(Composition, Option<Placed>)>, Error> {
         let header = match self.mail.messages.get_named(name, requester).await {
             Ok(Some(header)) => header,
             Ok(None) => return Ok(Taken::NotFound),
-            Err(StoreError::NotYours(_)) => return Ok(Taken::NotYours),
+            Err(Error::NotYours(_)) => return Ok(Taken::NotYours),
             Err(e) => return Err(e),
         };
         self.mark_read(name, requester).await;
@@ -104,7 +105,7 @@ impl Bbs {
         name: &message::Name,
         to: &station::Id,
         requester: Requester,
-    ) -> Result<Taken<SendResult>, StoreError> {
+    ) -> Result<Taken<SendResult>, Error> {
         let original = match self.mail.messages.read(name, requester).await? {
             Read::Message(original) => original,
             Read::NotFound => return Ok(Taken::NotFound),
@@ -119,7 +120,7 @@ impl Bbs {
 
     async fn mark_read(&self, name: &message::Name, requester: Requester) {
         match self.mail.messages.mark_read(name.clone(), self.now(), requester).await {
-            Ok(()) | Err(StoreError::NotYours(_) | StoreError::WrongState(_)) => {}
+            Ok(()) | Err(Error::NotYours(_) | Error::WrongState(_)) => {}
             Err(e) => log::warn!("marking message {name} read by {}: {e}", self.user),
         }
     }
@@ -146,7 +147,7 @@ impl Bbs {
         dst: message::Destination,
         subject: &str,
         body: &str,
-    ) -> Result<SendResult, StoreError> {
+    ) -> Result<SendResult, Error> {
         let delivery = Delivery {
             msg_type: kind,
             from: self.user.as_str().into(),
@@ -161,18 +162,18 @@ impl Bbs {
             Ok(Accepted::Held(id)) => self.sent(id).await.map(SendResult::Held),
             Err(Rejection::Filtered) => Ok(SendResult::Rejected),
             Err(Rejection::NoGateway) => Ok(SendResult::NoGateway),
-            Err(Rejection::DuplicateBid(bid)) => Err(StoreError::DuplicateBid(bid)),
+            Err(Rejection::DuplicateBid(bid)) => Err(Error::DuplicateBid(bid)),
             Err(Rejection::Store(e)) => Err(e),
         }
     }
 
-    async fn sent(&self, id: message::Id) -> Result<message::Name, StoreError> {
+    async fn sent(&self, id: message::Id) -> Result<message::Name, Error> {
         if let Err(e) = self.mail.messages.mark_sent(id, &self.user).await {
             log::warn!("marking message {id} seen by {}, who sent it: {e}", self.user);
         }
         let sent = message::Area::sent_by(&self.user);
         let places = self.mail.messages.places(id).await?;
-        places.into_iter().find(|place| place.area == sent).ok_or(StoreError::NotFound(id))
+        places.into_iter().find(|place| place.area == sent).ok_or(Error::NotFound(id))
     }
 
     /// Retrieve the user's profile.

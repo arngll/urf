@@ -7,9 +7,9 @@ use proptest::prelude::*;
 use proptest::test_runner::TestCaseError;
 use urf::mail::message;
 use urf::station;
-use urf::store::error::StoreError;
 
 use super::super::Handle;
+use messagesd_client::Error;
 use messagesd_client::message::{LIST_LIMIT, Requester};
 
 const TOS: [&str; 4] = ["N7LEM", "VK2DOT", "WX", "ALL"];
@@ -47,12 +47,12 @@ enum Outcome<T> {
     Refused,
 }
 
-fn outcome<T>(result: Result<T, StoreError>) -> Outcome<T> {
-    match result {
+fn outcome<T>(result: Result<T, impl Into<Error>>) -> Outcome<T> {
+    match result.map_err(Into::into) {
         Ok(value) => Outcome::Done(value),
-        Err(StoreError::DuplicateBid(bid)) => Outcome::DuplicateBid(bid.as_str().to_owned()),
-        Err(StoreError::NotFound(id)) => Outcome::NotFound(id.0),
-        Err(StoreError::NextIdTaken { wanted, max }) => {
+        Err(Error::DuplicateBid(bid)) => Outcome::DuplicateBid(bid.as_str().to_owned()),
+        Err(Error::NotFound(id)) => Outcome::NotFound(id.0),
+        Err(Error::NextIdTaken { wanted, max }) => {
             Outcome::NextIdTaken { wanted: wanted.0, max: max.0 }
         }
         Err(_) => Outcome::Refused,

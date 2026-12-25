@@ -14,10 +14,10 @@ use tonic::{Status, Streaming};
 use urf::calls::{Calls, Service};
 use urf::mail::message;
 use urf::station;
-use urf::store::StoreError;
 use urf::time;
 use urf_mail::Delivery;
 
+use crate::Error;
 use crate::delivery::Accepted;
 use crate::forward::Rejection;
 use crate::wire;
@@ -173,8 +173,8 @@ pub enum DeliverResult {
 #[derive(Clone)]
 pub struct Handle {
     calls: Calls,
-    messages: Service<MessagesClient<Channel>>,
-    queue: Service<QueueClient<Channel>>,
+    messages: Service<MessagesClient<Channel>, Error>,
+    queue: Service<QueueClient<Channel>, Error>,
 }
 
 impl Handle {
@@ -192,7 +192,7 @@ impl Handle {
         &self,
         new: message::New,
         body: &str,
-    ) -> Result<message::Id, StoreError> {
+    ) -> Result<message::Id, Error> {
         self.create_message_with_attachments(new, body, &[]).await
     }
 
@@ -201,7 +201,7 @@ impl Handle {
         new: message::New,
         body: &str,
         attachment_data: &[Vec<u8>],
-    ) -> Result<message::Id, StoreError> {
+    ) -> Result<message::Id, Error> {
         wire::within_largest(body, attachment_data)?;
         let request = wire::create(new, body, attachment_data);
         let reply =
@@ -217,12 +217,7 @@ impl Handle {
         wire::replied(wire::forward::read_verdict(reply.verdict))?
     }
 
-    async fn mark(
-        &self,
-        which: &Reference,
-        mark: Mark,
-        requester: Requester,
-    ) -> Result<(), StoreError> {
+    async fn mark(&self, which: &Reference, mark: Mark, requester: Requester) -> Result<(), Error> {
         let request = v1::MarkRequest {
             message: Some(wire::reference(which)),
             mark: Some(mark),
@@ -235,11 +230,11 @@ impl Handle {
         &self,
         which: impl Into<Reference>,
         requester: Requester,
-    ) -> Result<KillResult, StoreError> {
+    ) -> Result<KillResult, Error> {
         match self.mark(&which.into(), Mark::Killed(true), requester).await {
             Ok(()) => Ok(KillResult::Killed),
-            Err(StoreError::NotFound(_) | StoreError::NoneAt(_)) => Ok(KillResult::NotFound),
-            Err(StoreError::NotYours(_)) => Ok(KillResult::NotYours),
+            Err(Error::NotFound(_) | Error::NoneAt(_)) => Ok(KillResult::NotFound),
+            Err(Error::NotYours(_)) => Ok(KillResult::NotYours),
             Err(e) => Err(e),
         }
     }
@@ -248,11 +243,11 @@ impl Handle {
         &self,
         which: impl Into<Reference>,
         requester: Requester,
-    ) -> Result<UnkillResult, StoreError> {
+    ) -> Result<UnkillResult, Error> {
         match self.mark(&which.into(), Mark::Killed(false), requester).await {
             Ok(()) => Ok(UnkillResult::Unkilled),
-            Err(StoreError::NotFound(_) | StoreError::NoneAt(_)) => Ok(UnkillResult::NotFound),
-            Err(StoreError::NotYours(_)) => Ok(UnkillResult::NotYours),
+            Err(Error::NotFound(_) | Error::NoneAt(_)) => Ok(UnkillResult::NotFound),
+            Err(Error::NotYours(_)) => Ok(UnkillResult::NotYours),
             Err(e) => Err(e),
         }
     }
@@ -261,12 +256,12 @@ impl Handle {
         &self,
         which: impl Into<Reference>,
         requester: Requester,
-    ) -> Result<Holding, StoreError> {
+    ) -> Result<Holding, Error> {
         match self.mark(&which.into(), Mark::Held(true), requester).await {
             Ok(()) => Ok(Holding::Held),
-            Err(StoreError::WrongState(_)) => Ok(Holding::AlreadyHeld),
-            Err(StoreError::NotFound(_) | StoreError::NoneAt(_)) => Ok(Holding::NotFound),
-            Err(StoreError::NotYours(_)) => Ok(Holding::NotYours),
+            Err(Error::WrongState(_)) => Ok(Holding::AlreadyHeld),
+            Err(Error::NotFound(_) | Error::NoneAt(_)) => Ok(Holding::NotFound),
+            Err(Error::NotYours(_)) => Ok(Holding::NotYours),
             Err(e) => Err(e),
         }
     }
@@ -275,12 +270,12 @@ impl Handle {
         &self,
         which: impl Into<Reference>,
         requester: Requester,
-    ) -> Result<Holding, StoreError> {
+    ) -> Result<Holding, Error> {
         match self.mark(&which.into(), Mark::Held(false), requester).await {
             Ok(()) => Ok(Holding::Released),
-            Err(StoreError::WrongState(_)) => Ok(Holding::NotHeld),
-            Err(StoreError::NotFound(_) | StoreError::NoneAt(_)) => Ok(Holding::NotFound),
-            Err(StoreError::NotYours(_)) => Ok(Holding::NotYours),
+            Err(Error::WrongState(_)) => Ok(Holding::NotHeld),
+            Err(Error::NotFound(_) | Error::NoneAt(_)) => Ok(Holding::NotFound),
+            Err(Error::NotYours(_)) => Ok(Holding::NotYours),
             Err(e) => Err(e),
         }
     }
@@ -289,12 +284,12 @@ impl Handle {
         &self,
         which: impl Into<Reference>,
         requester: Requester,
-    ) -> Result<DeliverResult, StoreError> {
+    ) -> Result<DeliverResult, Error> {
         match self.mark(&which.into(), Mark::Delivered(v1::Delivered {}), requester).await {
             Ok(()) => Ok(DeliverResult::Delivered),
-            Err(StoreError::WrongState(_)) => Ok(DeliverResult::NotTraffic),
-            Err(StoreError::NotFound(_) | StoreError::NoneAt(_)) => Ok(DeliverResult::NotFound),
-            Err(StoreError::NotYours(_)) => Ok(DeliverResult::NotYours),
+            Err(Error::WrongState(_)) => Ok(DeliverResult::NotTraffic),
+            Err(Error::NotFound(_) | Error::NoneAt(_)) => Ok(DeliverResult::NotFound),
+            Err(Error::NotYours(_)) => Ok(DeliverResult::NotYours),
             Err(e) => Err(e),
         }
     }
@@ -304,7 +299,7 @@ impl Handle {
         which: impl Into<Reference>,
         at: Timestamp,
         requester: Requester,
-    ) -> Result<(), StoreError> {
+    ) -> Result<(), Error> {
         let mark = Mark::Read(v1::ReadMark { at: Some(time::wire_timestamp(at)) });
         self.mark(&which.into(), mark, requester).await
     }
@@ -314,7 +309,7 @@ impl Handle {
         name: &message::Name,
         at: Timestamp,
         requester: Requester,
-    ) -> Result<(), StoreError> {
+    ) -> Result<(), Error> {
         let request = v1::MarkShownRequest {
             place: Some(wire::place(name)),
             at: Some(time::wire_timestamp(at)),
@@ -330,7 +325,7 @@ impl Handle {
         &self,
         id: message::Id,
         sender: &station::Callsign,
-    ) -> Result<(), StoreError> {
+    ) -> Result<(), Error> {
         let request = v1::MarkSentRequest { id: id.0, sender: sender.to_string() };
         self.messages
             .ask(|mut client| async move { client.mark_sent(request).await })
@@ -342,7 +337,7 @@ impl Handle {
         &self,
         which: impl Into<Reference>,
         requester: Requester,
-    ) -> Result<(), StoreError> {
+    ) -> Result<(), Error> {
         self.mark(&which.into(), Mark::Read(v1::ReadMark { at: None }), requester).await
     }
 
@@ -350,7 +345,7 @@ impl Handle {
         &self,
         ids: &[message::Id],
         requester: Requester,
-    ) -> Result<(), StoreError> {
+    ) -> Result<(), Error> {
         let request = v1::KillEachRequest {
             ids: wire::ids(ids),
             requester: Some(wire::requester(requester)),
@@ -365,7 +360,7 @@ impl Handle {
         &self,
         id: message::Id,
         requester: Requester,
-    ) -> Result<Option<message::Header>, StoreError> {
+    ) -> Result<Option<message::Header>, Error> {
         let request =
             v1::GetHeaderRequest { id: id.0, requester: Some(wire::requester(requester)) };
         let reply =
@@ -377,7 +372,7 @@ impl Handle {
         &self,
         name: &message::Name,
         requester: Requester,
-    ) -> Result<Option<message::Header>, StoreError> {
+    ) -> Result<Option<message::Header>, Error> {
         let request = v1::FindHeaderRequest {
             area: name.area.to_string(),
             number: name.number.get(),
@@ -390,7 +385,7 @@ impl Handle {
         wire::replied(reply.header.map(wire::read_header).transpose())
     }
 
-    pub async fn places(&self, id: message::Id) -> Result<Vec<message::Name>, StoreError> {
+    pub async fn places(&self, id: message::Id) -> Result<Vec<message::Name>, Error> {
         let request = v1::ListPlacesRequest { id: id.0 };
         let reply = self
             .messages
@@ -403,7 +398,7 @@ impl Handle {
         &self,
         numbers: &message::Numbered,
         requester: Requester,
-    ) -> Result<Vec<message::Name>, StoreError> {
+    ) -> Result<Vec<message::Name>, Error> {
         let request = v1::FindPlacesRequest {
             numbers: Some(wire::numbers(numbers)),
             requester: Some(wire::requester(requester)),
@@ -419,7 +414,7 @@ impl Handle {
         &self,
         which: impl Into<Reference>,
         requester: Requester,
-    ) -> Result<String, StoreError> {
+    ) -> Result<String, Error> {
         let request = v1::ReadBodyRequest {
             message: Some(wire::reference(&which.into())),
             requester: Some(wire::requester(requester)),
@@ -434,7 +429,7 @@ impl Handle {
         which: impl Into<Reference>,
         index: usize,
         requester: Requester,
-    ) -> Result<Vec<u8>, StoreError> {
+    ) -> Result<Vec<u8>, Error> {
         let request = v1::ReadAttachmentRequest {
             message: Some(wire::reference(&which.into())),
             index: u32::try_from(index).unwrap_or(u32::MAX),
@@ -447,15 +442,11 @@ impl Handle {
         Ok(reply.data)
     }
 
-    pub async fn read(
-        &self,
-        name: &message::Name,
-        requester: Requester,
-    ) -> Result<Read, StoreError> {
+    pub async fn read(&self, name: &message::Name, requester: Requester) -> Result<Read, Error> {
         let header = match self.get_named(name, requester).await {
             Ok(Some(header)) => header,
             Ok(None) => return Ok(Read::NotFound),
-            Err(StoreError::NotYours(_)) => return Ok(Read::NotYours),
+            Err(Error::NotYours(_)) => return Ok(Read::NotYours),
             Err(e) => return Err(e),
         };
         let body = self.read_body(header.id, requester).await?;
@@ -467,11 +458,11 @@ impl Handle {
         name: &message::Name,
         index: usize,
         requester: Requester,
-    ) -> Result<Attached, StoreError> {
+    ) -> Result<Attached, Error> {
         let header = match self.get_named(name, requester).await {
             Ok(Some(header)) => header,
             Ok(None) => return Ok(Attached::NotFound),
-            Err(StoreError::NotYours(_)) => return Ok(Attached::NotYours),
+            Err(Error::NotYours(_)) => return Ok(Attached::NotYours),
             Err(e) => return Err(e),
         };
         let Some(descriptor) = header.attachments.get(index).cloned() else {
@@ -484,7 +475,7 @@ impl Handle {
     async fn listed<T, F>(
         &self,
         call: impl FnOnce(MessagesClient<Channel>) -> F,
-    ) -> Result<Vec<T>, StoreError>
+    ) -> Result<Vec<T>, Error>
     where
         F: Future<Output = Result<tonic::Response<Streaming<T>>, Status>>,
     {
@@ -493,13 +484,13 @@ impl Handle {
         listed.await.map_err(|error| wire::failed(&error))
     }
 
-    async fn list(&self, which: Which) -> Result<Vec<message::Entry>, StoreError> {
+    async fn list(&self, which: Which) -> Result<Vec<message::Entry>, Error> {
         let request = v1::ListRequest { which: Some(which) };
         let listed = self.listed(|mut client| async move { client.list(request).await }).await?;
         wire::replied(listed.into_iter().map(wire::read_entry).collect())
     }
 
-    async fn headers(&self, which: Headers) -> Result<Vec<message::Header>, StoreError> {
+    async fn headers(&self, which: Headers) -> Result<Vec<message::Header>, Error> {
         let request = v1::ListHeadersRequest { which: Some(which) };
         let listed =
             self.listed(|mut client| async move { client.list_headers(request).await }).await?;
@@ -511,7 +502,7 @@ impl Handle {
         operator: &station::Callsign,
         since_id: message::Id,
         limit: usize,
-    ) -> Result<Vec<message::Entry>, StoreError> {
+    ) -> Result<Vec<message::Entry>, Error> {
         self.list(Which::PersonalTo(v1::PersonalTo {
             callsign: operator.to_string(),
             after: since_id.0,
@@ -525,7 +516,7 @@ impl Handle {
         category: &str,
         since_id: message::Id,
         limit: usize,
-    ) -> Result<Vec<message::Entry>, StoreError> {
+    ) -> Result<Vec<message::Entry>, Error> {
         self.list(Which::BulletinsTo(v1::BulletinsTo {
             category: category.to_owned(),
             after: since_id.0,
@@ -539,7 +530,7 @@ impl Handle {
         sender: &station::Callsign,
         since_id: message::Id,
         limit: usize,
-    ) -> Result<Vec<message::Entry>, StoreError> {
+    ) -> Result<Vec<message::Entry>, Error> {
         self.list(Which::SentBy(v1::SentBy {
             callsign: sender.to_string(),
             after: since_id.0,
@@ -548,17 +539,14 @@ impl Handle {
         .await
     }
 
-    pub async fn bulletins_since(
-        &self,
-        id: message::Id,
-    ) -> Result<Vec<message::Header>, StoreError> {
+    pub async fn bulletins_since(&self, id: message::Id) -> Result<Vec<message::Header>, Error> {
         self.headers(Headers::BulletinsAfter(v1::BulletinsAfter { id: id.0 })).await
     }
 
     pub async fn bulletins_created_since(
         &self,
         since: Timestamp,
-    ) -> Result<Vec<message::Header>, StoreError> {
+    ) -> Result<Vec<message::Header>, Error> {
         let created = Some(time::wire_timestamp(since));
         self.headers(Headers::BulletinsSince(v1::BulletinsSince { created })).await
     }
@@ -567,7 +555,7 @@ impl Handle {
         &self,
         which: &message::Selection,
         scope: &Scope,
-    ) -> Result<Vec<message::Entry>, StoreError> {
+    ) -> Result<Vec<message::Entry>, Error> {
         self.list(Which::Selected(wire::selected(which, scope))).await
     }
 
@@ -577,7 +565,7 @@ impl Handle {
         which: &message::Selection,
         mark: SequenceMark,
         scope: &Scope,
-    ) -> Result<usize, StoreError> {
+    ) -> Result<usize, Error> {
         let request = v1::MarkSequenceRequest {
             selected: Some(wire::selected(which, scope)),
             name: name.to_string(),
@@ -590,10 +578,7 @@ impl Handle {
         wire::replied(wire::read_count("changed", reply.changed))
     }
 
-    pub async fn sequences(
-        &self,
-        operator: &station::Callsign,
-    ) -> Result<Vec<Sequence>, StoreError> {
+    pub async fn sequences(&self, operator: &station::Callsign) -> Result<Vec<Sequence>, Error> {
         let request = v1::ListSequencesRequest { operator: operator.to_string() };
         let reply = self
             .messages
@@ -602,11 +587,11 @@ impl Handle {
         wire::replied(reply.sequences.iter().map(wire::read_sequence).collect())
     }
 
-    pub async fn all_headers(&self) -> Result<Vec<message::Header>, StoreError> {
+    pub async fn all_headers(&self) -> Result<Vec<message::Header>, Error> {
         self.headers(Headers::Everything(v1::Everything {})).await
     }
 
-    pub async fn search(&self, text: &str, skip: usize, take: usize) -> Result<Found, StoreError> {
+    pub async fn search(&self, text: &str, skip: usize, take: usize) -> Result<Found, Error> {
         let request = v1::SearchRequest {
             text: text.to_owned(),
             skip: wire::count(skip),
@@ -621,7 +606,7 @@ impl Handle {
         })
     }
 
-    pub async fn count_new_for(&self, call: &station::Callsign) -> Result<usize, StoreError> {
+    pub async fn count_new_for(&self, call: &station::Callsign) -> Result<usize, Error> {
         let request = v1::CountUnreadRequest { callsign: call.to_string() };
         let reply = self
             .messages
@@ -630,7 +615,7 @@ impl Handle {
         wire::replied(wire::read_count("count", reply.count))
     }
 
-    pub async fn who_has_unread(&self) -> Result<Vec<message::Recipient>, StoreError> {
+    pub async fn who_has_unread(&self) -> Result<Vec<message::Recipient>, Error> {
         let request = v1::ListUnreadRecipientsRequest {};
         let reply = self
             .messages
@@ -642,7 +627,7 @@ impl Handle {
     pub async fn categories(
         &self,
         operator: Option<&station::Callsign>,
-    ) -> Result<Vec<Category>, StoreError> {
+    ) -> Result<Vec<Category>, Error> {
         let request = v1::ListCategoriesRequest { operator: operator.map(ToString::to_string) };
         let reply = self
             .messages
@@ -651,7 +636,7 @@ impl Handle {
         wire::replied(reply.categories.into_iter().map(wire::read_category).collect())
     }
 
-    pub async fn traffic(&self) -> Result<Traffic, StoreError> {
+    pub async fn traffic(&self) -> Result<Traffic, Error> {
         let request = v1::CountTrafficRequest {};
         let reply = self
             .messages
@@ -660,12 +645,12 @@ impl Handle {
         wire::replied(wire::read_traffic(&reply))
     }
 
-    pub async fn message_count(&self) -> Result<usize, StoreError> {
+    pub async fn message_count(&self) -> Result<usize, Error> {
         let traffic = self.traffic().await?;
         Ok(traffic.total() - traffic.killed)
     }
 
-    pub async fn next_id(&self) -> Result<message::Id, StoreError> {
+    pub async fn next_id(&self) -> Result<message::Id, Error> {
         let request = v1::GetNextIdRequest {};
         let reply = self
             .messages
@@ -674,7 +659,7 @@ impl Handle {
         Ok(message::Id(reply.id))
     }
 
-    pub async fn set_next_id(&self, id: message::Id) -> Result<(), StoreError> {
+    pub async fn set_next_id(&self, id: message::Id) -> Result<(), Error> {
         let request = v1::SetNextIdRequest { id: id.0 };
         self.messages
             .ask(|mut client| async move { client.set_next_id(request).await })
@@ -682,7 +667,7 @@ impl Handle {
             .map(drop)
     }
 
-    async fn waiting(&self, which: Waiting) -> Result<Vec<message::Id>, StoreError> {
+    async fn waiting(&self, which: Waiting) -> Result<Vec<message::Id>, Error> {
         let request = v1::QueueListRequest { which: Some(which) };
         let reply = self.queue.ask(|mut client| async move { client.list(request).await }).await?;
         Ok(wire::read_ids(reply.ids))
@@ -691,14 +676,14 @@ impl Handle {
     pub async fn pending_for_remote(
         &self,
         remote: &station::Id,
-    ) -> Result<Vec<message::Id>, StoreError> {
+    ) -> Result<Vec<message::Id>, Error> {
         self.waiting(Waiting::PendingFor(remote.to_string())).await
     }
 
     pub async fn unforwarded_email(
         &self,
         relay: Option<&message::At>,
-    ) -> Result<Vec<message::Id>, StoreError> {
+    ) -> Result<Vec<message::Id>, Error> {
         let relay = relay.map(ToString::to_string);
         self.waiting(Waiting::UnforwardedEmail(v1::UnforwardedEmail { relay })).await
     }
@@ -708,7 +693,7 @@ impl Handle {
         id: message::Id,
         remotes: &[station::Id],
         now: Timestamp,
-    ) -> Result<(), StoreError> {
+    ) -> Result<(), Error> {
         let request = v1::EnqueueRequest {
             id: id.0,
             partners: remotes.iter().map(ToString::to_string).collect(),

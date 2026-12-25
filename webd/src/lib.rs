@@ -96,16 +96,24 @@ pub(crate) fn unread(e: &StoreError) -> axum::http::StatusCode {
         StoreError::Messagesd(_) | StoreError::Userd(_) | StoreError::Gone => {
             axum::http::StatusCode::SERVICE_UNAVAILABLE
         }
-        StoreError::Io(_)
-        | StoreError::Database(_)
-        | StoreError::NotFound(_)
-        | StoreError::NoneAt(_)
-        | StoreError::NotYours(_)
-        | StoreError::WrongState(_)
-        | StoreError::NoAttachment { .. }
-        | StoreError::NextIdTaken { .. }
-        | StoreError::DuplicateBid(_)
-        | StoreError::TooLarge { .. } => axum::http::StatusCode::INTERNAL_SERVER_ERROR,
+        StoreError::Io(_) | StoreError::Database(_) => {
+            axum::http::StatusCode::INTERNAL_SERVER_ERROR
+        }
+    }
+}
+
+pub(crate) fn messages_unread(e: &messagesd_client::Error) -> axum::http::StatusCode {
+    use messagesd_client::Error;
+    match e {
+        Error::Store(e) => unread(e),
+        Error::NotFound(_)
+        | Error::NoneAt(_)
+        | Error::NotYours(_)
+        | Error::WrongState(_)
+        | Error::NoAttachment { .. }
+        | Error::NextIdTaken { .. }
+        | Error::DuplicateBid(_)
+        | Error::TooLarge { .. } => axum::http::StatusCode::INTERNAL_SERVER_ERROR,
     }
 }
 

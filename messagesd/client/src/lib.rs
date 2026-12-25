@@ -2,6 +2,7 @@
 
 pub mod abtp;
 pub mod delivery;
+mod error;
 pub mod forward;
 pub mod fwd_history;
 pub mod hadr;
@@ -21,6 +22,8 @@ use urf::calls::{Calls, WITHIN};
 use urf::dial::Address;
 use urf::store::StoreError;
 use urf_config::ForwardRemoteConfig;
+
+pub use error::Error;
 
 pub const LARGEST: usize = 64 * 1024 * 1024;
 
@@ -55,7 +58,7 @@ impl Client {
     pub async fn answers(&self) -> Result<(), StoreError> {
         let mut messages = MessagesClient::new(self.calls.channel());
         let next_id = async move { messages.get_next_id(GetNextIdRequest {}).await };
-        self.calls.ask(next_id).await.map(drop).map_err(|error| wire::failed(&error))
+        self.calls.ask(next_id).await.map(drop).map_err(|error| wire::store_failure(&error))
     }
 
     pub fn forward(&self, partners: &[ForwardRemoteConfig]) -> forward::Handle {
@@ -65,6 +68,6 @@ impl Client {
     pub async fn quiesce(&self) -> Result<(), StoreError> {
         let mut client = ControlClient::new(self.calls.channel());
         let asked = self.calls.ask(async move { client.quiesce(v1::QuiesceRequest {}).await });
-        asked.await.map(drop).map_err(|error| wire::failed(&error))
+        asked.await.map(drop).map_err(|error| wire::store_failure(&error))
     }
 }

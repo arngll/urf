@@ -2,10 +2,10 @@
 
 use std::path::Path;
 
+use messagesd_client::Error;
 use messagesd_client::message::{self, LIST_LIMIT, Requester};
 use urf::mail::message::{self as types, Area, Header, Id, Name, Recipient, Type};
 use urf::station;
-use urf::store::StoreError;
 
 /// Why a message file is not served at a path.
 #[derive(Debug, thiserror::Error)]
@@ -17,13 +17,13 @@ pub enum NotServed {
     #[error("not a directory")]
     NotADirectory,
     #[error(transparent)]
-    Store(StoreError),
+    Store(Error),
 }
 
-impl From<StoreError> for NotServed {
-    fn from(error: StoreError) -> Self {
+impl From<Error> for NotServed {
+    fn from(error: Error) -> Self {
         match error {
-            StoreError::NotYours(_) => Self::NotYours,
+            Error::NotYours(_) => Self::NotYours,
             error => Self::Store(error),
         }
     }
@@ -89,7 +89,7 @@ async fn directory_of<'a>(
     messages: &message::Handle,
     area: &Area,
     requester: &'a Requester,
-) -> Result<Option<Directory<'a>>, StoreError> {
+) -> Result<Option<Directory<'a>>, Error> {
     if let Some(user) = requester.callsign() {
         if *area == Area::of_user(user) {
             return Ok(Some(Directory::Own(user)));

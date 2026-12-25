@@ -183,13 +183,13 @@ impl<'c> Reader<'c> {
         }
     }
 
-    pub fn snapshot<T, E: From<rusqlite::Error>>(
+    pub fn snapshot<T, E: From<StoreError>>(
         &self,
         f: impl FnOnce(&Reader<'_>) -> Result<T, E>,
     ) -> Result<T, E> {
-        let tx = self.conn.unchecked_transaction()?;
+        let tx = self.conn.unchecked_transaction().map_err(StoreError::from)?;
         let value = f(&Reader { conn: &tx })?;
-        tx.commit()?;
+        tx.commit().map_err(StoreError::from)?;
         Ok(value)
     }
 
