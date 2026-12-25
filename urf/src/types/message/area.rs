@@ -250,10 +250,35 @@ impl fmt::Display for TypedArea {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("{0:?} is not the name of a message")]
+pub struct NotAName(pub String);
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Deserialize)]
+#[serde(try_from = "String")]
 pub struct Name {
     pub area: Area,
     pub number: Number,
+}
+
+impl FromStr for Name {
+    type Err = NotAName;
+
+    fn from_str(text: &str) -> Result<Self, NotAName> {
+        let read = || {
+            let (area, number) = text.rsplit_once('/')?;
+            Some(Self { area: area.parse().ok()?, number: number.parse().ok()? })
+        };
+        read().ok_or_else(|| NotAName(text.to_owned()))
+    }
+}
+
+impl TryFrom<String> for Name {
+    type Error = NotAName;
+
+    fn try_from(text: String) -> Result<Self, NotAName> {
+        text.parse()
+    }
 }
 
 impl fmt::Display for Name {

@@ -24,7 +24,7 @@ use crate::types::station;
 mod area;
 
 pub use area::{
-    Area, Entry, Name, NotAnArea, Number, Numbered, Numbers, Span, TypedArea, areas_of,
+    Area, Entry, Name, NotAName, NotAnArea, Number, Numbered, Numbers, Span, TypedArea, areas_of,
     is_addressable, numbers_of,
 };
 

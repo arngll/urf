@@ -18,9 +18,12 @@ use crate::layout;
 fn message_link(page: &str, name: &message::Name) -> String {
     const KEPT: &percent_encoding::AsciiSet =
         &percent_encoding::NON_ALPHANUMERIC.remove(b'-').remove(b'.').remove(b'_').remove(b'~');
-    let area = name.area.to_string();
-    let area = percent_encoding::utf8_percent_encode(area.trim_start_matches('/'), KEPT);
-    format!("/webmail/{page}/{area}/{}", name.number)
+    let mut link = format!("/webmail/{page}");
+    for level in name.area.levels() {
+        link.push('/');
+        link.extend(percent_encoding::utf8_percent_encode(level, KEPT));
+    }
+    format!("{link}/{}", name.number)
 }
 
 /// The date a message was created, or dashes if the store has none.
@@ -329,7 +332,7 @@ pub(crate) fn page_read(
             div.attachments {
                 h3 { "Attachments" }
                 @for (i, file) in attachments.iter().enumerate() {
-                    a href=(format!("{}/{i}", message_link("attachment", name))) { (file) }
+                    a href=(message_link(&format!("attachment/{i}"), name)) { (file) }
                 }
             }
         }

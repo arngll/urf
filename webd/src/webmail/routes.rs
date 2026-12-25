@@ -109,14 +109,14 @@ fn routes(state: WebMailState) -> Router {
         .route("/login", get(handle_login_page).post(handle_login_submit))
         .route("/list", get(handle_list))
         .route("/sent", get(handle_sent))
-        .route("/read/{area}/{number}", get(handle_read))
+        .route("/read/{*name}", get(handle_read))
         .route("/compose", get(handle_compose_page).post(handle_compose_submit))
-        .route("/reply/{area}/{number}", get(handle_reply))
-        .route("/forward/{area}/{number}", get(handle_forward))
-        .route("/display-text/{area}/{number}", get(handle_display_text))
-        .route("/delete/{area}/{number}", axum::routing::post(handle_delete))
+        .route("/reply/{*name}", get(handle_reply))
+        .route("/forward/{*name}", get(handle_forward))
+        .route("/display-text/{*name}", get(handle_display_text))
+        .route("/delete/{*name}", axum::routing::post(handle_delete))
         .route("/logout", axum::routing::post(handle_logout))
-        .route("/attachment/{area}/{number}/{idx}", get(handle_attachment))
+        .route("/attachment/{idx}/{*name}", get(handle_attachment))
         .route("/webscript.js", get(handle_webscript_js))
         .nest("/WMFile", templates)
         .layer(axum::extract::DefaultBodyLimit::max(16 * 1024 * 1024))
@@ -201,12 +201,10 @@ impl Mailbox {
         self.messages.select(which, &scope)
     }
 
-    fn read(&self, area: &str, number: message::Number) -> Result<Read, StoreError> {
-        let Ok(area) = area.parse() else { return Ok(Read::NotFound) };
-        let name = message::Name { area, number };
-        let read = self.messages.read(&name, self.requester)?;
+    fn read(&self, name: &message::Name) -> Result<Read, StoreError> {
+        let read = self.messages.read(name, self.requester)?;
         if matches!(read, Read::Message(_))
-            && let Err(e) = self.messages.mark_shown(&name, self.clock.now(), self.requester)
+            && let Err(e) = self.messages.mark_shown(name, self.clock.now(), self.requester)
         {
             log::warn!("webmail: marking message {name} read by {}: {e}", self.caller);
         }
@@ -387,10 +385,10 @@ fn listed(
 async fn handle_read(
     State(state): State<WebMailState>,
     mailbox: Mailbox,
-    Path((area, number)): Path<(String, message::Number)>,
+    Path(name): Path<message::Name>,
 ) -> Result<Html, Error> {
     let call = &state.node_id;
-    let content = match mailbox.read(&area, number)? {
+    let content = match mailbox.read(&name)? {
         Read::Message(content) => content,
         Read::NotFound => return Ok(pages::page_error(call, "Message not found")),
         Read::NotYours => {
@@ -417,10 +415,8 @@ async fn handle_read(
 /// Serve attachment file downloads.
 async fn handle_attachment(
     mailbox: Mailbox,
-    Path((area, number, idx)): Path<(String, message::Number, usize)>,
+    Path((idx, name)): Path<(usize, message::Name)>,
 ) -> Result<impl IntoResponse, Error> {
-    let Ok(area) = area.parse() else { return Err(Error::NotFound("attachment")) };
-    let name = message::Name { area, number };
     let (descriptor, data) = match mailbox.messages.attachment(&name, idx, mailbox.requester)? {
         Attached::Data { descriptor, bytes } => (descriptor, bytes),
         Attached::NotFound => return Err(Error::NotFound("attachment")),
@@ -655,10 +651,10 @@ async fn handle_compose_submit(
 async fn handle_reply(
     State(state): State<WebMailState>,
     mailbox: Mailbox,
-    Path((area, number)): Path<(String, message::Number)>,
+    Path(name): Path<message::Name>,
 ) -> Result<Html, Error> {
     let call = &state.node_id;
-    let content = match mailbox.read(&area, number)? {
+    let content = match mailbox.read(&name)? {
         Read::Message(content) => content,
         Read::NotFound => return Ok(pages::page_error(call, "Message not found")),
         Read::NotYours => {
@@ -692,10 +688,10 @@ async fn handle_reply(
 async fn handle_forward(
     State(state): State<WebMailState>,
     mailbox: Mailbox,
-    Path((area, number)): Path<(String, message::Number)>,
+    Path(name): Path<message::Name>,
 ) -> Result<Html, Error> {
     let call = &state.node_id;
-    let content = match mailbox.read(&area, number)? {
+    let content = match mailbox.read(&name)? {
         Read::Message(content) => content,
         Read::NotFound => return Ok(pages::page_error(call, "Message not found")),
         Read::NotYours => {
@@ -716,9 +712,9 @@ async fn handle_forward(
 /// Display a message as raw text (no HTML formatting).
 async fn handle_display_text(
     mailbox: Mailbox,
-    Path((area, number)): Path<(String, message::Number)>,
+    Path(name): Path<message::Name>,
 ) -> Result<impl IntoResponse, Error> {
-    let content = match mailbox.read(&area, number)? {
+    let content = match mailbox.read(&name)? {
         Read::Message(content) => content,
         Read::NotFound => return Err(Error::NotFound("message")),
         Read::NotYours => return Err(Error::NotYours),
@@ -743,14 +739,10 @@ async fn handle_delete(
     State(state): State<WebMailState>,
     mailbox: Mailbox,
     headers: HeaderMap,
-    Path((area, number)): Path<(String, message::Number)>,
+    Path(name): Path<message::Name>,
 ) -> Result<impl IntoResponse, Error> {
     let htmx = is_htmx(&headers);
     let call = &state.node_id;
-    let Ok(area) = area.parse() else {
-        return Ok(pages::page_error(call, "Message not found").into_response());
-    };
-    let name = message::Name { area, number };
     match mailbox.messages.kill_message(name, mailbox.requester) {
         Ok(KillResult::Killed) => {
             if htmx {
@@ -796,7 +788,8 @@ function newmsg() {
 
 // Navigate to reply page for a given message.
 function replyMsg(area, number) {
-    window.location.href = '/webmail/reply/' + encodeURIComponent(area) + '/' + number;
+    window.location.href =
+        '/webmail/reply' + area.split('/').map(encodeURIComponent).join('/') + '/' + number;
 }
 ";
     let mut headers = HeaderMap::new();
