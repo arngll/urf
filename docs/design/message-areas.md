@@ -5,6 +5,8 @@ Status: the owner chose this on 2026-12-24 and 2026-12-25 (see
 [sequences](../messagesd/design/sequences.md), which gave each user
 sequences in each area, and so are decisions 7 and 8, of 2026-12-25
 (urf-knn.68.74), and decisions 9 and 10, of the same day (urf-knn.68.90).
+Decisions 11 to 14, of 2026-12-26, are the areas a user makes
+(urf-knn.68.93), and are being built.
 
 ## What there was
 
@@ -80,8 +82,9 @@ How many messages an area has is another thing, and is the number of its
 messages that exist.  An area that has had ten messages and lost four has
 six messages, and its next is 11.
 
-A message is in more than one area.  Which areas follows from its header
-alone, so the areas need nothing but the messages to be made:
+A message is in more than one area.  It is in those that follow from its
+header, and in those a user has filed it in ("Areas a user makes").  Two
+follow from the header:
 
 - It is in the area named for whom it is addressed to, as
   [sequences](../messagesd/design/sequences.md) says: a user's callsign
@@ -96,8 +99,8 @@ So a message from N7LEM to K1ABC is `/K1ABC/7` and `/N7LEM/SENT/12`, the
 same message under two names; a message N7LEM sends to an Internet
 address is `/N7LEM/SENT/13` only; and a note N7LEM sends to N7LEM is
 `/N7LEM/4` and `/N7LEM/SENT/14`.  Nothing changes a message's sender or
-addressee once it is stored, so a message's places are given when it is
-stored and never change.
+addressee once it is stored, so these places are given when it is stored,
+and it keeps them until a user moves it.
 
 A person names a message by an area and a number and never sees another
 number: the BBS, webmail, the mail servers and the file names all show
@@ -106,8 +109,10 @@ the area and the number in it.
 A header no longer carries one number, because the message has one in
 each of its areas.  A listing of an area gives each message with its
 number there.  A listing that covers more than one area gives each
-message once, under one place: its addressee's area if it has one and the
-user may read it there, and otherwise its sender's sent area.  A selection
+message once, under one place, which is always one the user may open: its
+addressee's area if it is there, and otherwise the area it was put in
+first, which for a message that nobody has moved is its sender's sent
+area.  A selection
 by number names the area and the numbers, and `messagesd` finds the
 messages; that is how a program turns what a person typed, or the UID or
 article number a client sent, into messages.
@@ -125,14 +130,12 @@ is that user's.  `/N7LEM/SENT` is under `/N7LEM`, so N7LEM and the sysop
 may go there and nobody else may.  An area of one level is open as it was
 before, to anyone who may read a message in it.
 
-Nothing makes an area but a message that belongs in it, so the hierarchy
-has the levels the rule above gives: an area for each addressee, and a
-sent area under each sender's.  The name does not limit it to those.  An
-area a user makes under their own to file mail in would be named the same
-way, but a message's place there would not follow from its header, and
-that is not built (urf-knn.68.93).  So that mail cannot be put under
-another user's area by addressing it there, no message may be addressed
-to a name that has a `/` in it.
+An area for each addressee and a sent area under each sender's are there
+because a message is in them, and nobody makes them.  The others are the
+ones a user makes under their own, such as `/N7LEM/SAVED`, which the next
+section describes.  So that mail cannot be put under another user's area
+by addressing it there, no message may be addressed to a name that has a
+`/` in it.
 
 A person who types a name may leave off the `/` that begins it: `WX` and
 `/WX` are the same area, and `WX/3` and `/WX/3` the same message.  One
@@ -158,6 +161,106 @@ hierarchy:
   is no group.  An area that has a `.` in one of its levels has no group,
   because the group's name would be read back as another area.
 
+### Areas a user makes
+
+A user has mail to keep and wants it out of the way of what arrives.  With
+only the areas a header gives, everything addressed to N7LEM stays in
+`/N7LEM` until it is killed, and a bulletin worth keeping can be found
+only in the bulletin area it came in.  Every mail program has folders for
+this, and an IMAP client expects to be able to make them.
+
+A user makes an area under their own, and files messages in it.  It is an
+area like any other: it is listed, read, numbered and marked by the same
+requests, and `messagesd` has no second way of doing any of those for it.
+The one rule for all areas is that a message's places are what its header
+gives it, and then where a user has put it.  `messagesd` keeps the names of
+the areas that users have made, since an area with nothing in it cannot be
+found from the messages, and a filed message has a row in the table of
+places like the rows it was stored with.  Filing copies nothing.  The
+message keeps its identity, its text is stored once, and what is true of
+the message (that it is held, or that its addressee has read it) is true
+of it in every area.
+
+*Who.*  A user makes, removes and files in the areas under their own
+callsign, and the sysop does so under anyone's.  Nobody makes an area
+anywhere else, because an area of one level belongs to whoever is
+addressed by it.  What is under a user's callsign is open to that user and
+the sysop, which is the rule `/N7LEM/SENT` already had, so a made area
+needs no permission of its own.  `messagesd` knows no users, and cannot
+tell a sysop that the callsign they gave is nobody's.
+
+*Names.*  A level of an area's name is a word with no `/` in it.  A level
+that a user makes is also one that can be typed and read back wherever a
+message is named: it begins with a letter and goes on with letters,
+digits, `-` and `_`.  `2026` cannot be the name of an area, because
+`/N7LEM/2026` is message 2026 of `/N7LEM` at the BBS, and in FTP a name that
+begins with a number is a message's file.  A space or a comma would end the
+name in a list of messages.  The alternative is to accept any level and
+have each program find out which of the two things a name means, which
+would make the meaning of `R N7LEM/2026` depend on what areas there are.
+
+A made area may have areas under it, to any depth: `/N7LEM/SAVED/NETS`.  The
+names are paths already, and a limit of one level would be a rule to
+enforce and explain where there is none now.  Making an area also makes
+those above it that are not there, as IMAP asks of a server.
+
+*Until when.*  A made area is there from when it is made until it is
+removed, whether or not it has a message, because an IMAP client makes a
+mailbox and then copies into it.  An area that has messages in it, or areas
+under it, is not removed: the user is told so and moves or kills what is
+in it first.  To take the messages out with the area would be shorter to
+type, and could lose mail that is in no other area by a slip of one word.
+This is also what `rmdir` does.  An area made again after it was removed
+goes on from the number where it was, as an area that was emptied does,
+because `messagesd` keeps the next number of every area it has numbered.
+
+*Filing.*  To file a message in an area gives it the next number there
+and leaves its other places alone.  The message is in an area once, so to
+file it where it already is changes nothing.  The user has to be one who
+may read the message, and when the sysop files it that means the user
+whose area it is, so that filing never shows a user somebody else's mail.
+A message goes only into an area that a user made or one that its own
+header gives it.  A bulletin to `/WX` cannot be filed in `/N7LEM`, which is
+the mail addressed to N7LEM, or in `/N7LEM/SENT`, which is what N7LEM sent,
+and each of those goes on meaning what it says.  A message that was moved
+out of either can be moved back, and gets a new number there.
+
+`SENT` is therefore an area that a user can take a message out of, and put
+back only what they sent.  Nobody makes or removes it, or makes an area
+under it or another of that name: it is there because of what the user
+sent.
+
+*Leaving.*  To move a message is to file it in one area and take it out of
+another, in one step.  Both are under the same callsign, so a bulletin in
+`/WX` is filed and not moved: it is everyone's.  A message can also be
+taken out of an area without being put in another.  A message that is to or
+from a user stays in at least one of that user's areas, so the last of
+them is refused, and nothing is lost except by killing it.  A bulletin that
+is neither to nor from the user leaves freely, and is still in its own
+area.  A number that a message had in an area it left is not given again,
+even if the message comes back.
+
+*Killing.*  To kill a message is to kill the message, from whichever of its
+areas it was named in, and it is gone from all of them.  A copy filed in
+`/N7LEM/SAVED` does not outlive the message, because it is not a copy.  This
+is what `K` did with a message in two areas before there were others, and
+the sender who kills a bulletin means the bulletin.  The alternative, that
+`K` takes the message out of one area until it is in no other, would have
+one command do two things and leave the user to work out which.
+
+A mail program means something else by deleting.  An IMAP client that does
+not know `MOVE` copies the message, marks the original deleted and
+expunges it, and expects the copy to be there.  So expunging a message
+from a mailbox, and deleting it from a POP3 maildrop, takes it out of that
+area, and kills it when it is a message to or from the user that would
+then be in none of their areas.  `messagesd` has this as one request, and
+both programs use it.
+
+Housekeeping kills by the age and the kind of a message, and a filed
+message is not spared.  How long the station keeps mail is the sysop's to
+say, and a user who could exempt a message by filing it could fill the
+disk.
+
 ### Seen, by area
 
 A user's sequences are kept by area, so a message in two areas is in a
@@ -167,6 +270,11 @@ seen in the area it was read in: `R 4` in one's own area marks
 listing of one area calls new what is not in the user's `seen` for that
 area, and a listing of several judges each message in the area it is
 listed under.
+
+A message that is filed takes along the marks the user had on it where it
+was filed from, `seen` among them, so a message that was read and then
+moved is not new again.  From then on the marks are apart, like those of
+any two areas.  Marks in an area that a message leaves go with its place.
 
 Sending marks too.  A message a user sends joins the user's `seen` in
 every area it is in except the user's own.  Its author has seen it, so it
@@ -181,8 +289,8 @@ The BBS has a current area, as MH has a current folder.  It is part of
 the session, starts as the user's own, and is not in the prompt.  `AREA`
 says which it is, with how many messages it has and how many are new to
 the user, and `AREA name` changes it.  A user may go to their own area,
-to their sent area, and to any area that has a message they may read; any
-other name is refused.
+to their sent area, to any area made under their own, and to any area that
+has a message they may read; any other name is refused.
 
 A bare number is a message of the current area (`R 3`, `K 1-5`), and
 `WX/3` or `WX/1-5` names messages of another.
@@ -195,6 +303,15 @@ written and covers every area the user may read, or when it asks for a
 kind of message (`LB`, `LB WX`, `LP`, `LT`), which is that kind wherever
 it is.  `LC` lists the bulletin areas with how many messages of each are
 new, so a user reads by looking at `LC`, going to an area and listing it.
+After them it lists the areas the user has made, under their full names,
+with the same two counts.
+
+`MKAREA name` makes an area and `RMAREA name` removes one.  `FILE n area`
+puts messages in an area as well, `MOVE n area` takes them out of the area
+they were named in and puts them in that one, and `UNFILE n` takes them out
+and puts them nowhere.  Each takes the messages as `R` and `K` do, and an
+area's name as `AREA` does, from the root: `MKAREA KZ2X/SAVED`.  FBB and
+LinBPQ have no commands of these names.
 
 A listing's number column is the number in the area listed, and its
 column for whom the message is to says that: the area's name, or in a
@@ -217,6 +334,21 @@ which is what the protocol expects.  POP3 serves the user's own area.  FTP and
 SFTP name a file by its number in the directory it is in, and show the
 user's sent area as a directory under the user's own.  Webmail's links carry the area and the
 number, and it has a page for the sent area.
+
+A user's made areas are IMAP mailboxes under `INBOX`, and an IMAP client
+makes and removes them with `CREATE` and `DELETE` and files with `COPY` and
+`MOVE`.  A client that tries to make a mailbox beside `INBOX`, and not under
+it, is refused.  IMAP wants UIDs in ascending order, so a mailbox is listed
+by number; the station's other listings are in the order in which it
+received the messages, which in a made area is not always that of their
+numbers.  In FTP and SFTP a made area is a directory under the user's own.
+`mkdir` and `rmdir` make and remove it, and renaming a message's file into
+another directory moves the message; the file's new name is the one the
+station gives it, whatever the client asked for.  NNTP shows no made area,
+because it serves bulletins to anyone and a made area is one user's, and
+POP3 has one maildrop, which is the user's own area.  Webmail lists a filed
+message, and reads it, under the place its listing gives it, and has no page
+for one made area and no way to make one.
 
 Forwarding is unchanged.  A partner knows a message by its BID and never
 by a number of ours.
@@ -260,6 +392,15 @@ The owner, later on 2026-12-25:
    and their sent area is under it: `/KZ2X` and `/KZ2X/SENT`.
 10. NNTP separates the levels with `.`.
 
+The owner, 2026-12-26, told of these, said to build the areas a user
+makes:
+
+11. A user makes areas only under their own, and the sysop for anyone.
+12. A made area exists until it is removed, empty or not.
+13. The BBS has `MKAREA`, `RMAREA`, `FILE` and `MOVE`.
+14. IMAP has `CREATE`, `DELETE`, `COPY` and `MOVE`, and FTP and SFTP make
+    and remove a directory and rename a file into one.
+
 ## Choices made in writing this up
 
 These follow from 7 and 8 but the owner did not state them, and each can
@@ -296,4 +437,17 @@ These follow from 9 and 10 the same way.
   above them that sorts personal mail from bulletins.
 - NNTP has `bbs` before its group names and serves only the bulletin
   areas.
-- An area that a user makes is left out, as "An area's name" says.
+
+"Areas a user makes" gives its reasons where it makes each choice.  The
+ones that 11 to 14 do not settle, and that the owner may want otherwise,
+are these.
+
+- `UNFILE` is not among the commands the owner was told of.  Without it a
+  user who filed another's bulletin could not take it out again, since
+  they may not kill it, and so could not remove the area.
+- An area that is not empty is not removed, by an IMAP client either.
+- Killing a message kills it in every area, and expunging it from an IMAP
+  mailbox or deleting it over POP3 does not, if the user has it in another.
+- Housekeeping does not spare a filed message.
+- A level that a user makes begins with a letter, so no area is named for
+  a year alone.
