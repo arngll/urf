@@ -15,8 +15,8 @@ pub mod wire;
 
 #[cfg(feature = "full")]
 pub use text::{
-    Capture, DecodedFrame, Flow, MONITOR_BROADCAST_CAPACITY, MONITOR_LOG_CAPACITY, MonitorLog,
-    Sink, spawn_monitor_log, subscribe,
+    DecodedFrame, Flow, MONITOR_BROADCAST_CAPACITY, MONITOR_LOG_CAPACITY, MonitorLog, Sink,
+    spawn_monitor_log, subscribe,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]

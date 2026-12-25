@@ -90,7 +90,7 @@ fn make_ui_asking(auth: AuthService) -> TextUi {
             hadr: shared.messagesd.hadr.clone(),
             monitor_tx: monitor_tx.clone(),
             forward: None,
-            capture: urf::monitor::Capture::default(),
+            capture: crate::capture::Capture::default(),
         },
         stack,
         None,

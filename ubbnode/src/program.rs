@@ -227,8 +227,13 @@ pub async fn run(mode: Mode, caller: Caller) -> anyhow::Result<()> {
         monitor_log,
         started_at: jiff::Timestamp::now(),
     };
-    let handles =
-        Handles { packet, sessions, monitor_tx, capture: urf::monitor::Capture::default(), calls };
+    let handles = Handles {
+        packet,
+        sessions,
+        monitor_tx,
+        capture: crate::capture::Capture::default(),
+        calls,
+    };
     let services = ServiceHandles {
         forward: Some(forward.clone()),
         aprs: connect_aprs(&config),

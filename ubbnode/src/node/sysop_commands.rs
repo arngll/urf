@@ -47,7 +47,7 @@ pub(crate) struct SysopHandles {
     pub hadr: messagesd_client::hadr::Handle,
     pub monitor_tx: broadcast::Sender<Event>,
     pub forward: Option<messagesd_client::forward::Handle>,
-    pub capture: urf::monitor::Capture,
+    pub capture: crate::capture::Capture,
     pub aprs: Option<super::service_commands::AprsHandles>,
 }
 
@@ -193,7 +193,7 @@ mod tests {
             hadr,
             monitor_tx,
             forward: None,
-            capture: urf::monitor::Capture::default(),
+            capture: crate::capture::Capture::default(),
         };
         let parser =
             DefinitionsParser::<SysopCommands>::new(Binding::compiled_in(DEFINITIONS), handles);
