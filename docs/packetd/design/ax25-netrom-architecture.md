@@ -2875,7 +2875,7 @@ receiver's side, so its `source` is the wire's called party and its
 never reads, the wrapper `47 00 11 0A`, the BCD address and the
 callsign; its length must be 10 to 20.  The callsign is text with a
 hyphen and the SSID always, `VK2DOT-0` for SSID 0 (specification 5.4.2).
-`callsign_text` writes it, since `station::Id` displays SSID 0 as
+`ax25_address_text` writes it, since `station::Id` displays SSID 0 as
 nothing, and a callsign without its SSID is read as SSID 0.  Linux
 writes `*` where a socket's callsign is null, so a `Party`'s callsign
 may be absent, which is read from and written as `*`.  Items are X.25's four

@@ -46,7 +46,7 @@ const CCITT_SRC_NSAP: u8 = 0xCB;
 /// then `00 11`, then the address's digit count.
 const NSAP_PREFIX: [u8; 4] = [0x47, 0x00, 0x11, 0x0A];
 
-const NO_CALLSIGN: &str = "*";
+const NO_AX25_ADDRESS: &str = "*";
 
 /// The most digipeaters a side may have (Linux ROSE_MAX_DIGIS).
 pub(crate) const MAX_DIGIS: usize = 6;
@@ -101,8 +101,8 @@ pub enum Error {
     #[error("NSAP facility of length {0}, not 10 to 20")]
     BadNsapLength(u8),
     /// A callsign in the block is not one.
-    #[error("facility callsign {0:?} is not a callsign")]
-    BadCallsign(String),
+    #[error("facility address {0:?} is not an AX.25 address")]
+    BadAx25Address(String),
     /// An address in the block has a digit above nine.
     #[error("facility address with a digit above nine")]
     BadAddress,
@@ -390,26 +390,26 @@ fn nsap(value: &[u8]) -> Result<(Address, Option<station::Id>), Error> {
     let (address, text) =
         preceded(token::take(5usize), (address, token::rest)).parse_next(&mut Input::new(value))?;
     let text = std::str::from_utf8(text)
-        .map_err(|_| Error::BadCallsign(String::from_utf8_lossy(text).into_owned()))?;
-    Ok((address, callsign(text)?))
+        .map_err(|_| Error::BadAx25Address(String::from_utf8_lossy(text).into_owned()))?;
+    Ok((address, ax25_address(text)?))
 }
 
-fn callsign(text: &str) -> Result<Option<station::Id>, Error> {
-    if text == NO_CALLSIGN {
+fn ax25_address(text: &str) -> Result<Option<station::Id>, Error> {
+    if text == NO_AX25_ADDRESS {
         return Ok(None);
     }
-    station::Id::try_from(text).map(Some).map_err(|_| Error::BadCallsign(text.to_owned()))
+    station::Id::try_from(text).map(Some).map_err(|_| Error::BadAx25Address(text.to_owned()))
 }
 
-fn callsign_text(call: Option<station::Id>) -> String {
+fn ax25_address_text(call: Option<station::Id>) -> String {
     call.map_or_else(
-        || NO_CALLSIGN.to_owned(),
+        || NO_AX25_ADDRESS.to_owned(),
         |id| format!("{}-{}", id.callsign(), u8::from(id.ssid())),
     )
 }
 
 fn put_nsap(out: &mut Vec<u8>, code: u8, party: &Party) {
-    let call = callsign_text(party.call);
+    let call = ax25_address_text(party.call);
     out.push(code);
     out.push(u8::try_from(call.len() + 10).expect("a facility fits its length byte"));
     out.push(u8::try_from((call.len() + 9) * 2).expect("a facility fits its length byte"));
