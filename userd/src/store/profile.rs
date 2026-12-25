@@ -15,7 +15,7 @@ use urf::types::wp;
 use urf::types::message;
 
 use jiff::Timestamp;
-use rusqlite::{OptionalExtension, Transaction, params};
+use rusqlite::{OptionalExtension, Transaction, params, params_from_iter};
 use urf::types::station;
 
 use urf::store::error::StoreError;
@@ -260,19 +260,22 @@ fn do_known(
 }
 
 fn do_known_by(conn: &Reader<'_>, query: &Query) -> Result<Vec<user::Known>, StoreError> {
-    let (matches, value) = match query {
+    const HOME_BBS: &str = r"(homebbs = ?1 COLLATE NOCASE OR homebbs LIKE ?2 ESCAPE '\')";
+    let (matches, values) = match query {
         Query::HomeBbs(call) => {
-            ("(homebbs = ?1 COLLATE NOCASE OR homebbs LIKE ?1 || '.%')", call.as_str())
+            (HOME_BBS, vec![call.to_string(), format!("{}.%", like_literal(call))])
         }
-        Query::Area(area) => {
-            ("(homebbs = ?1 COLLATE NOCASE OR homebbs LIKE '%.' || ?1)", area.as_str())
-        }
-        Query::Zip(code) => ("zip = ?1 COLLATE NOCASE", code.as_str()),
+        Query::Area(area) => (HOME_BBS, vec![area.clone(), format!("%.{}", like_literal(area))]),
+        Query::Zip(code) => ("zip = ?1 COLLATE NOCASE", vec![code.clone()]),
     };
     let sql = format!("SELECT * FROM ({KNOWN}) WHERE {matches} ORDER BY call");
     let mut stmt = conn.prepare_cached(&sql)?;
-    let rows = stmt.query_map(params![value], row_to_known)?;
+    let rows = stmt.query_map(params_from_iter(values), row_to_known)?;
     Ok(rows.collect::<Result<Vec<_>, _>>()?)
+}
+
+fn like_literal(text: &str) -> String {
+    text.replace('\\', r"\\").replace('%', r"\%").replace('_', r"\_")
 }
 
 fn row_to_known(row: &rusqlite::Row<'_>) -> rusqlite::Result<user::Known> {
