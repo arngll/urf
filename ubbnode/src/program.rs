@@ -179,7 +179,7 @@ pub async fn run(mode: Mode, caller: Caller) -> anyhow::Result<()> {
     };
     let next = initial(&mode, &config)?;
     let source =
-        crate::calls::source(caller.id, caller.transmit, &crate::calls::own_callsigns(&config)?);
+        crate::calls::source(caller.id, caller.transmit, &crate::calls::own_addresses(&config)?);
     let socket = urf::stationd::Socket::inherited().await?;
 
     let mheard = urf::store::mheard::Handle::open_for(&config)?;

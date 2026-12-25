@@ -20,7 +20,7 @@ command "idle*time" category="Session" help="Set idle timeout" returns="text" {
 command "c*onnect" category="Session" returns="text" {
     help "Connect to a station or X.121 address"
     args {
-        param "target" type="text" min=0 help="callsign, or port callsign [VIA digi,...], or x121 [callsign]"
+        param "target" type="text" min=0 help="address, or port address [VIA digi,...], or x121 [address]"
     }
 }
 command "v*ersion" category="Info" help="Software version" returns="text"

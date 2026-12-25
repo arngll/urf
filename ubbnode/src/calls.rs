@@ -20,8 +20,8 @@ pub enum Transmit {
 pub enum Refused {
     #[error("{0} has not proved they may transmit")]
     NotProved(station::Id),
-    #[error("{0} is the station's own callsign")]
-    OwnCallsign(station::Id),
+    #[error("{0} is the station's own address")]
+    OwnAddress(station::Id),
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -42,12 +42,12 @@ pub(crate) fn source(
     }
     let src = caller.with_ssid(caller.ssid().flipped());
     if own.contains(&src) {
-        return Err(Refused::OwnCallsign(src));
+        return Err(Refused::OwnAddress(src));
     }
     Ok(src)
 }
 
-pub(crate) fn own_callsigns(
+pub(crate) fn own_addresses(
     config: &urf::config::Config,
 ) -> Result<BTreeSet<station::Id>, urf::session::Error> {
     let destinations = Destinations::from_config(config)?;

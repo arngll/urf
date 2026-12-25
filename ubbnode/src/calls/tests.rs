@@ -7,7 +7,7 @@ use std::time::Duration;
 use bytes::Bytes;
 use tokio::sync::mpsc;
 
-use super::{Calls, Refused, Transmit, own_callsigns, source};
+use super::{Calls, Refused, Transmit, own_addresses, source};
 use urf::circuit::Received;
 use urf::port;
 use urf::station;
@@ -34,13 +34,13 @@ fn a_caller_calls_from_its_callsign_with_the_ssid_flipped() {
 }
 
 #[test]
-fn no_call_is_placed_from_the_stations_own_callsigns() {
+fn no_call_is_placed_from_the_stations_own_addresses() {
     let refused = source(id("N7LEM-14"), Transmit::Proved, &own()).unwrap_err();
-    assert_eq!(refused, Refused::OwnCallsign(id("N7LEM-1")));
+    assert_eq!(refused, Refused::OwnAddress(id("N7LEM-1")));
     assert_eq!(refused.to_string(), "N7LEM-1 is the station's own address");
     assert_eq!(
         source(id("N7LEM-15"), Transmit::Proved, &own()),
-        Err(Refused::OwnCallsign(id("N7LEM")))
+        Err(Refused::OwnAddress(id("N7LEM")))
     );
 }
 
@@ -54,7 +54,7 @@ fn a_caller_who_has_not_proved_they_may_transmit_places_no_call() {
 }
 
 #[test]
-fn a_stations_own_callsigns_are_its_nodes_and_every_services() {
+fn a_stations_own_addresses_are_its_nodes_and_every_services() {
     let kdl = r#"
 station { id "N7LEM" }
 netrom { id "N7LEM-3"; alias "LEM"; }
@@ -70,7 +70,7 @@ ttylink {
 "#;
     let config = urf::config::parse_kdl_station_config(kdl).unwrap().into_config();
     assert_eq!(
-        own_callsigns(&config).unwrap(),
+        own_addresses(&config).unwrap(),
         ["N7LEM", "N7LEM-1", "N7LEM-3", "N7LEM-4", "N7LEM-6", "N7LEM-9"].map(id).into()
     );
 }

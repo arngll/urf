@@ -15,8 +15,7 @@ use winnow::prelude::*;
 use winnow::token::{take_till, take_while};
 
 /// The usage line shown when CONNECT cannot parse its arguments.
-pub(crate) const USAGE: &str =
-    "C[ONNECT] callsign | port callsign [VIA digi,...] | x121 [callsign]";
+pub(crate) const USAGE: &str = "C[ONNECT] address | port address [VIA digi,...] | x121 [address]";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Target {
@@ -37,7 +36,7 @@ fn station_id(raw: &str) -> Result<station::Id, Diagnostic> {
     if raw.eq_ignore_ascii_case("via") {
         return Err(usage());
     }
-    station::Id::parse(raw).map_err(|e| malformed(format!("bad callsign '{raw}': {e}")))
+    station::Id::parse(raw).map_err(|e| malformed(format!("bad address '{raw}': {e}")))
 }
 
 impl Target {
@@ -83,7 +82,7 @@ impl Target {
         match next_word(&mut input) {
             None => Ok(Self::Netrom { dst }),
             Some(word) if word.eq_ignore_ascii_case("via") => Err(malformed(
-                "digipeaters need a port: CONNECT port callsign VIA digi,...".to_owned(),
+                "digipeaters need a port: CONNECT port address VIA digi,...".to_owned(),
             )),
             Some(_) => Err(usage()),
         }

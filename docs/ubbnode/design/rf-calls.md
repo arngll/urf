@@ -98,12 +98,12 @@ that there is no packetd.
 carries the bytes between the circuit and the terminal.  Two rules
 decide whether it may.  A caller who has not proved they may transmit
 places no call, and no call is placed from one of the station's own
-callsigns, which are the station's, the node's on AX.25 and NET/ROM, and
+addresses, which are the station's, the node's on AX.25 and NET/ROM, and
 every address that a service answers at.  `calls::source` applies both
-and returns the callsign to call from, which is the caller's with the
+and returns the address to call from, which is the caller's with the
 SSID flipped ([session-wiring](../../stationd/design/session-wiring.md),
 "Calls in and out").  It is a function of the caller, what stationd said
-of them, and the station's callsigns, and `Calls` can only be made with
+of them, and the station's addresses, and `Calls` can only be made with
 its result, so no call is placed without the rules having been applied.
 
 stationd says whether the caller may transmit, in `URF_MAY_TRANSMIT`.

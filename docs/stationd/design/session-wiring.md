@@ -164,7 +164,7 @@ This is what urf does with the circuits that packetd gives it.
   SSID, so that the same callsign and SSID are not on the air twice.
   This applies to every user, whether they arrived over the air or by
   telnet, SSH or the web.  ubbnode places the call, and refuses one
-  whose source is any of the station's own callsigns
+  whose source is any of the station's own addresses
   ([session-manager](session-manager.md) 4.5).
 
   The far end decides what an arriving link is for by the callsign that
