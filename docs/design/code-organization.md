@@ -564,7 +564,7 @@ included, grouped by the job they do.
 | The chat and CONVERS servers and their link tasks | `chat`, `convers` | 5,350 | 13% |
 
 One sixth of stationd is the session daemon that
-[session-daemon](../stationd/design/session-daemon.md) describes.  The
+[session-daemon](../Archive/session-daemon.md) describes.  The
 rest is the BBS, the Internet's ways into it, the web pages, and the chat
 and conference servers.
 
@@ -677,14 +677,18 @@ program that has the code it governs.  Today:
 
 | Directory | Its documents are about code that is in |
 |---|---|
-| `docs/chatd/design` (4), `docs/chatd/formal` (17) | **chatd:** `convers.md`, `chat-link-model.md`, `chat-link-tasks.md`, `chat-link-told.md` and the `chat_links` models, which were under `docs/ubbnode` until the code moved to chatd |
-| `docs/ubbnode/design` (12) | **stationd and `urf`:** `mail-routing.md`, `mail-filters.md`, `white-pages.md`, `r-lines.md`, `fbb-forward-model.md`, `forward-session.md`, `abtp-wiring.md`, `http-terminal.md` (which says of itself that the terminal is stationd's).  **ubbnode:** `bbs-mvc.md`, `command-definitions.md`, `composable-commands.md`, `session-modes.md` |
-| `docs/ubbnode/formal` (14) | **stationd and `urf`:** the `fbb_forward` models (`urf::mail::fbb` and stationd's `forward`) |
-| `docs/stationd/design` (13) | **`urf`:** `tty.md`, `monitor.md`, `authentication.md`, `config-schema.md`, `config-isomorphism.md`, `services-config.md`, `email-address.md`.  **`tools/`:** `quality-gates.md`, `quality-sweeps.md`.  **stationd:** `session-manager.md`, `session-wiring.md`, `keyboard-to-keyboard.md`, `scope.md`.  **Records of past decisions:** now in `docs/Archive/`, see below |
-| `docs/timberwolf/design` (15) | Four of them describe scripts in `tools/` as they apply to the modem (`metrics-gate.md`, `decode-gate.md`, `coverage-gate.md`, `fuzz-gate.md`) |
-| `docs/design` (3) | `layering.md`, `tools.md`, `linux-ax25-errata.md` |
+| `docs/chatd/design` (5), `docs/chatd/formal` (17) | **chatd:** `conferences.md`, `convers.md`, `chat-link-model.md`, `chat-link-tasks.md`, `chat-link-told.md` and the `chat_links` models |
+| `docs/messagesd/design` (5) | **messagesd:** `messages.md`, `mail-routing.md`, `mail-filters.md`, `r-lines.md`, `sequences.md` |
+| `docs/userd/design` (2) | **userd:** `users.md`, `sessions.md` |
+| `docs/webd/design` (2) | **webd:** `webd.md`, `http-terminal.md` |
+| `docs/ubbnode/design` (9) | **ubbnode:** `bbs-mvc.md`, `command-definitions.md`, `composable-commands.md`, `rf-calls.md`, `session-modes.md`.  **userd:** `white-pages.md`.  **messagesd:** `forward-session.md`.  **`urf-forward` and the programs that use it:** `fbb-forward-model.md`, `abtp-wiring.md` |
+| `docs/ubbnode/formal` (14) | **`urf-forward` and messagesd:** the `fbb_forward` models |
+| `docs/stationd/design` (14) | **`urf` and `urf-term`:** `tty.md`, `monitor.md`, `config-schema.md`, `config-isomorphism.md`, `services-config.md`, `email-address.md`.  **`tools/`:** `quality-gates.md`, `quality-sweeps.md`.  **stationd:** `session-manager.md`, `session-wiring.md`, `handlers.md`, `supervision.md`, `keyboard-to-keyboard.md`, `scope.md` |
+| `docs/timberwolf/design` (15) | Four of them describe scripts in `tools/` as they apply to the modem (`metrics-check.md`, `decode-check.md`, `coverage-check.md`, `fuzz-check.md`) |
+| `docs/design` (6) | `layering.md`, `code-organization.md`, `bbs-controller.md`, `message-areas.md`, `tools.md`, `linux-ax25-errata.md` |
 | `docs/lsockemud/design` (2) | lsockemud and librax25 together |
-| none | aprsd, kissemud and testkit have no design directory |
+| `docs/aprsd/design`, `docs/ipgated/design`, `docs/rfmsgsfwd/design`, `docs/term/design` (1 each) | The program each is named for |
+| none | kissemud and testkit have no design directory |
 
 Seven documents that were under `docs/stationd/design` are records, and
 they name programs and projects that no longer exist, against the rule
