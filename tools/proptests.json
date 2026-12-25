@@ -695,9 +695,9 @@
     "decode_only": "parse reads RFC 822 mail from SMTP and POP3 clients; outgoing mail is written by mail-builder",
     "never_panics": "internet-utils rfc822::tests::properties::any_text_is_content"
   },
-  "internet-utils/src/ttylink.rs::Party": {
-    "round_trip": "internet-utils ttylink::tests::a_party_comes_back",
-    "never_panics": "internet-utils ttylink::tests::any_party_parses_or_is_refused"
+  "stationd/session/src/ttylink.rs::Party": {
+    "round_trip": "stationd-session ttylink::tests::a_party_comes_back",
+    "never_panics": "stationd-session ttylink::tests::any_party_parses_or_is_refused"
   },
   "ubbnode/src/node/connect.rs::Target": {
     "decode_only": "parse reads what a user types after CONNECT; nothing writes a target back",
@@ -1357,9 +1357,9 @@
     "round_trip": "urf stationd::properties::a_station_heard_comes_back",
     "never_panics": "urf stationd::properties::any_station_heard_parses_or_is_refused"
   },
-  "urf/src/stationd/tty.rs::Terminal": {
-    "round_trip": "urf stationd::properties::a_terminal_comes_back",
-    "never_panics": "urf stationd::properties::any_terminal_parses_or_is_refused"
+  "stationd/session/src/station_socket/tty.rs::Terminal": {
+    "round_trip": "stationd-session station_socket::tty::tests::a_terminal_comes_back",
+    "never_panics": "stationd-session station_socket::tty::tests::any_terminal_parses_or_is_refused"
   },
   "urf/src/store/actor.rs::DbActor": {
     "not_a_codec": "read and write run a query on the database; they parse nothing"
