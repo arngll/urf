@@ -267,18 +267,20 @@ where
             () = typed.send(&sender), if !all_sent => Got::Sent,
             event = telnet.reader.next(), if all_sent => Got::Event(event),
         };
-        let bridged = match got {
-            Got::Received(received) => deliver(&mut telnet, received).await,
-            Got::Sent => Ok(()),
-            Got::Event(event) => relay(&mut telnet, &mut typed, event).await,
+        let bridging = async {
+            match got {
+                Got::Received(received) => deliver(&mut telnet, received).await,
+                Got::Sent => Ok(()),
+                Got::Event(event) => relay(&mut telnet, &mut typed, event).await,
+            }
         };
-        match bridged {
-            Ok(()) => {}
-            Err(Ended::Broken) => {
+        match sender.unless_given_up(bridging).await {
+            Some(Ok(())) => {}
+            Some(Err(Ended::Broken)) => {
                 hang_up(&sender, broke);
                 return;
             }
-            Err(Ended::Closed) => return,
+            Some(Err(Ended::Closed)) | None => return,
         }
     }
 }

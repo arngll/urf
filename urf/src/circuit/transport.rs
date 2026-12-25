@@ -89,6 +89,18 @@ impl Sender {
         }
     }
 
+    pub async fn unless_given_up<T>(&self, write: impl Future<Output = T>) -> Option<T> {
+        let given_up = async {
+            self.closed.cancelled().await;
+            tokio::time::sleep(STALLED).await;
+        };
+        tokio::select! {
+            biased;
+            written = write => Some(written),
+            () = given_up => None,
+        }
+    }
+
     #[cfg(feature = "full")]
     pub(crate) fn sent(&self) -> Arc<AtomicU64> {
         self.sent.clone()
@@ -222,7 +234,7 @@ where
     let hung_up = CancellationToken::new();
     let exited = CancellationToken::new();
     let outbound =
-        tokio::spawn(pump_outbound(reader, to_io, resize, sender.closed.clone(), hung_up.clone()))
+        tokio::spawn(pump_outbound(reader, to_io, resize, sender.clone(), hung_up.clone()))
             .abort_handle();
     let held = Held::new(gathering);
     let done = tokio::spawn(pump_inbound(from_io, sender, held, hung_up.clone(), exited.clone()));
@@ -237,7 +249,7 @@ where
     let (sender, reader) = circuit.split();
     let hung_up = CancellationToken::new();
     let exited = CancellationToken::new();
-    let outbound = pump_outbound(reader, to_io, |_| {}, sender.closed.clone(), hung_up.clone());
+    let outbound = pump_outbound(reader, to_io, |_| {}, sender.clone(), hung_up.clone());
     let inbound = pump_inbound(from_io, sender.clone(), Held::new(None), hung_up, exited);
     let (mut reader, ()) = tokio::join!(outbound, inbound);
     sender.disconnect();
@@ -296,7 +308,7 @@ async fn pump_outbound(
     mut reader: Box<dyn Reader>,
     mut to_io: impl tokio::io::AsyncWrite + Unpin,
     resize: impl Fn(Size),
-    closed: CancellationToken,
+    circuit: Sender,
     hung_up: CancellationToken,
 ) -> Box<dyn Reader> {
     use tokio::io::AsyncWriteExt;
@@ -308,11 +320,7 @@ async fn pump_outbound(
                     to_io.write_all(&data).await?;
                     to_io.flush().await
                 };
-                taking = tokio::select! {
-                    biased;
-                    written = write => written.is_ok(),
-                    () = stalled_after(&closed) => false,
-                };
+                taking = matches!(circuit.unless_given_up(write).await, Some(Ok(())));
                 if !taking {
                     reader.refuse_flushes();
                 }
@@ -326,11 +334,6 @@ async fn pump_outbound(
     let _ = tokio::time::timeout(STALLED, to_io.shutdown()).await;
     hung_up.cancel();
     reader
-}
-
-async fn stalled_after(closed: &CancellationToken) {
-    closed.cancelled().await;
-    tokio::time::sleep(STALLED).await;
 }
 
 /// Create a connected pair of in-memory circuits.

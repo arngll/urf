@@ -150,11 +150,13 @@ and the relay goes on until the circuit's reader says that it is closed.
 `webd` sends and receives WebSocket messages rather than bytes, and runs its
 two directions side by side.
 
-A caller who stays connected and reads nothing would keep `relay` and
-`pump` waiting to write after the circuit has closed.  Once it has closed
-they give up on a write that is not taken within a minute, drop what is
-left, and end.  Before it closes there is no limit, because the program at
-the other end decides how long it waits for its caller.
+A caller who stays connected and reads nothing would keep `relay`, `pump`,
+`telnet` and `webd` waiting to write after the circuit has closed.  Once it
+has closed they give up on a write that is not taken within a minute, drop
+what is left, and end.  Before it closes there is no limit, because the
+program at the other end decides how long it waits for its caller.  All four
+make their writes to the caller through `Sender::unless_given_up`, which
+waits for the write and for that minute, and says which came first.
 
 `ssh` also has to end when its connection is gone, although the channel does
 not tell a write that waits for window.  A minute after the connection ends

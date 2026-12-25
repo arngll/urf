@@ -19,13 +19,17 @@ pub(crate) async fn ws_bridge(ws: WebSocket, circuit: Circuit) {
     let (ws_writer, ws_reader) = ws.split();
     let (sender, reader) = circuit.split();
     tokio::select! {
-        () = send_output(reader, ws_writer) => {}
+        () = send_output(reader, ws_writer, &sender) => {}
         () = send_input(ws_reader, &sender) => {}
     }
     sender.disconnect();
 }
 
-async fn send_output(mut reader: Box<dyn Reader>, mut ws_writer: SplitSink<WebSocket, Message>) {
+async fn send_output(
+    mut reader: Box<dyn Reader>,
+    mut ws_writer: SplitSink<WebSocket, Message>,
+    circuit: &Sender,
+) {
     loop {
         let data = match reader.recv().await {
             Ok(Received::Data(data)) => data,
@@ -33,7 +37,8 @@ async fn send_output(mut reader: Box<dyn Reader>, mut ws_writer: SplitSink<WebSo
             Ok(Received::Closed(_)) | Err(_) => return,
         };
         let text = String::from_utf8_lossy(&data).into_owned();
-        if ws_writer.send(Message::Text(text.into())).await.is_err() {
+        let write = ws_writer.send(Message::Text(text.into()));
+        if !matches!(circuit.unless_given_up(write).await, Some(Ok(()))) {
             return;
         }
     }
