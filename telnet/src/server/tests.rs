@@ -177,15 +177,13 @@ async fn output_queued_when_the_circuit_closes_reaches_a_caller_who_goes_on_typi
 }
 
 #[tokio::test]
-async fn a_circuit_that_takes_no_more_input_is_still_heard_until_it_closes() {
+async fn what_a_circuit_had_queued_when_it_closed_reaches_a_caller_who_types_after() {
     for typed in [&b"x"[..], &[IAC, DONT, ECHO]] {
         let (mut caller, circuit, bridge) = bridged(typed).await;
-        let (sender, reader) = circuit.split();
-        drop(reader);
+        circuit.send(Bytes::from_static(b"hi")).await.unwrap();
+        drop(circuit);
         caller.write_all(b"y").await.unwrap();
-        sender.send(Bytes::from_static(b"hi")).await.unwrap();
         assert_eq!(heard(&mut caller, 2).await, b"hi");
-        drop(sender);
         bridge.await.unwrap();
     }
 }

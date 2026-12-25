@@ -392,6 +392,12 @@ impl Reader for ChannelReader {
     }
 }
 
+impl Drop for ChannelReader {
+    fn drop(&mut self) {
+        self.closed.cancel();
+    }
+}
+
 /// Take the complete lines off the front of `held`, each without its
 /// terminator, which is any byte in `ends`.  What follows the last
 /// terminator stays in `held` for the next read.  Empty lines are dropped,

@@ -352,7 +352,7 @@ mod tests {
         hang_up: bool,
     ) -> Result<ScriptFlags, Error> {
         let (near, _far) = pair(16);
-        let (sender, _) = near.split();
+        let (sender, _unread) = near.split();
         let (tx, rx) = mpsc::channel(heard.len().max(1));
         for received in heard {
             tx.send(received).await.unwrap();
