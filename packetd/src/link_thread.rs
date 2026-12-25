@@ -365,10 +365,21 @@ impl Queued {
             .collect();
     }
 
+    fn drop_from(&mut self, by: Writer) {
+        self.held = self.held.take().filter(|held| held.batch.by() != by);
+        self.again.retain(|written| written.by != by);
+    }
+
     fn drop_text(&mut self) {
-        self.held = self.held.take().filter(|held| held.batch.by() != Writer::Text);
-        self.again.retain(|written| written.by != Writer::Text);
+        self.drop_from(Writer::Text);
         self.disconnect_when_sent = false;
+    }
+
+    fn all_from(&self, by: Writer) -> bool {
+        let held = self.held.iter().map(|held| held.batch.by());
+        let again = self.again.iter().map(|written| written.by);
+        let sent = self.sent.iter().map(|sent| sent.batch.by());
+        held.chain(again).chain(sent).all(|writer| writer == by)
     }
 
     fn drop_all(&mut self) {
@@ -641,6 +652,7 @@ pub(crate) enum Woke {
     Polled(Result<(), crossbeam_channel::RecvError>),
     Frame(Result<Addressed, crossbeam_channel::RecvError>),
     Aborted,
+    CircuitAborted(ClientPid),
     Session(Result<session::Request, crossbeam_channel::RecvError>),
     Owner(Owner, Result<session::Request, crossbeam_channel::RecvError>),
     Circuit(ClientPid, Result<session::Request, crossbeam_channel::RecvError>),
@@ -656,6 +668,7 @@ struct Receivers<'a> {
     session: &'a crossbeam_channel::Receiver<session::Asked>,
     netrom: &'a crossbeam_channel::Receiver<session::Asked>,
     rose: &'a crossbeam_channel::Receiver<session::Asked>,
+    circuit_aborts: Vec<(ClientPid, &'a crossbeam_channel::Receiver<Option<session::Clear>>)>,
     circuits: Vec<(ClientPid, &'a crossbeam_channel::Receiver<session::Asked>)>,
 }
 
@@ -672,6 +685,9 @@ impl<'a> Receivers<'a> {
             select.recv(rx);
         }
         select.recv(self.aborts);
+        for &(_, rx) in &self.circuit_aborts {
+            select.recv(rx);
+        }
         for &(_, rx) in &self.circuits {
             select.recv(rx);
         }
@@ -686,7 +702,12 @@ impl<'a> Receivers<'a> {
         if index < INBOXED + ASKERS {
             return self.asked(op, index - INBOXED);
         }
-        let (pid, rx) = self.circuits[index - INBOXED - ASKERS];
+        let index = index - INBOXED - ASKERS;
+        if let Some(&(pid, rx)) = self.circuit_aborts.get(index) {
+            let _ = op.recv(rx);
+            return Woke::CircuitAborted(pid);
+        }
+        let (pid, rx) = self.circuits[index - self.circuit_aborts.len()];
         Woke::Circuit(pid, op.recv(rx).map(session::Request::from))
     }
 
@@ -767,11 +788,19 @@ impl LinkThread {
         if self.session_aborted() {
             return Woke::Aborted;
         }
+        if let Some(pid) = self.aborted_circuit() {
+            return Woke::CircuitAborted(pid);
+        }
         self.wait_in_turn(patience)
     }
 
     fn session_aborted(&self) -> bool {
         self.session.as_ref().is_some_and(|session| session.aborts().try_recv().is_ok())
+    }
+
+    fn aborted_circuit(&self) -> Option<ClientPid> {
+        let mut circuits = self.circuits.iter();
+        circuits.find(|(_, circuit)| circuit.end.aborts().try_recv().is_ok()).map(|(&pid, _)| pid)
     }
 
     fn wait_in_turn(&self, patience: Duration) -> Woke {
@@ -795,6 +824,11 @@ impl LinkThread {
             session,
             netrom: self.owner_requests(Owner::Netrom).unwrap_or(&never),
             rose: self.owner_requests(Owner::Rose).unwrap_or(&never),
+            circuit_aborts: self
+                .circuits
+                .iter()
+                .map(|(&pid, circuit)| (pid, circuit.end.aborts()))
+                .collect(),
             circuits: self.circuit_requests(),
         };
         let mut select = receivers.select();
@@ -920,6 +954,7 @@ impl LinkThread {
                 return self.on_asked(asked);
             }
             Woke::Aborted => self.abort(),
+            Woke::CircuitAborted(pid) => self.abort_circuit(pid),
             Woke::Timeout => {
                 self.fire_expired_timers();
                 self.reap_if_idle();
@@ -1690,13 +1725,37 @@ impl LinkThread {
         self.hang_up_if_unused();
     }
 
+    fn abort_circuit(&mut self, pid: ClientPid) {
+        debug!(
+            port = %self.port_name, remote = %self.key.remote, local = %self.key.local,
+            ?pid, "circuit aborted"
+        );
+        let by = Writer::Client(pid);
+        self.queued.drop_from(by);
+        if self.is_up() {
+            self.queued.acknowledged(self.link.outstanding().into());
+        }
+        if let Some(circuit) = self.circuits.remove(&pid) {
+            circuit.close(session::Closed::Normal);
+        }
+        if self.has_no_user() && self.queued.all_from(by) {
+            self.handle_event(Event::DisconnectRequest);
+        } else {
+            self.hang_up_if_unused();
+        }
+    }
+
     fn circuit_gone(&mut self, pid: ClientPid) {
         self.circuits.remove(&pid);
         self.hang_up_if_unused();
     }
 
+    fn has_no_user(&self) -> bool {
+        self.session.is_none() && !self.others_use() && !self.has_owner()
+    }
+
     fn hang_up_if_unused(&mut self) {
-        if self.session.is_none() && !self.others_use() && !self.has_owner() {
+        if self.has_no_user() {
             self.hang_up();
         }
     }

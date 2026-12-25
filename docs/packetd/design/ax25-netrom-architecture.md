@@ -5334,9 +5334,13 @@ reading until it does.  Aborting does not wait its turn: what is
 queued or unacknowledged is dropped, the far end is told at once, by
 DISC, a NET/ROM disconnect request or a ROSE CLEAR REQUEST with the
 cause the session gives, and the session is closed without waiting for
-the answer, after what had already come for it.  A text circuit on a
-link that NET/ROM or ROSE uses ends either way without a DISC, and what
-the link had already taken of it for transmission still goes.
+the answer, after what had already come for it.  A circuit on a link
+that something else still uses, whether it carries text or a client's own
+PID, ends either way without a DISC, and what the transmit window had
+already taken of it still goes.  When the last circuit on a link is
+aborted, DISC goes at once, unless a circuit that disconnected before it
+is still owed the acknowledgment of what it wrote; then DISC waits for
+that.
 
 What a session asks of its link waits in a queue until the link takes
 it.  A write needs one of eight places in that queue
