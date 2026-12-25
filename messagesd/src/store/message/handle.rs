@@ -226,7 +226,7 @@ impl Handle {
     pub fn create_message(&self, new: message::New, body: &str) -> Result<message::Id, Error> {
         let body = body.to_string();
         let bbs = self.bbs;
-        self.db.write(move |conn| do_create_message(conn, &bbs, new, &body, &[]))
+        self.db.write(move |conn| do_create_message(conn, &bbs, &new, &body, &[]))
     }
 
     /// Create a new message with attachments.
@@ -239,7 +239,7 @@ impl Handle {
         let body = body.to_string();
         let bbs = self.bbs;
         let attachment_data = attachment_data.to_vec();
-        self.db.write(move |conn| do_create_message(conn, &bbs, new, &body, &attachment_data))
+        self.db.write(move |conn| do_create_message(conn, &bbs, &new, &body, &attachment_data))
     }
 
     pub fn mark(
@@ -812,7 +812,7 @@ fn next_number(tx: &Transaction<'_>, area: &str) -> Result<message::Number, Stor
 fn do_create_message(
     tx: &Transaction<'_>,
     bbs: &station::Id,
-    new: message::New,
+    new: &message::New,
     body: &str,
     attachment_data: &[Vec<u8>],
 ) -> Result<message::Id, Error> {
@@ -841,7 +841,7 @@ fn insert_message(
     tx: &Transaction<'_>,
     id: message::Id,
     bid: &message::Bid,
-    new: message::New,
+    new: &message::New,
     body: &str,
     attachment_data: &[Vec<u8>],
 ) -> Result<(), StoreError> {
