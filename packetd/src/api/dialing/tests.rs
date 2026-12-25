@@ -45,6 +45,13 @@ fn a_call_that_never_connected_says_why_in_its_protocols_terms() {
 }
 
 #[test]
+fn a_call_that_no_thread_can_carry_fails_for_want_of_room_whatever_its_protocol() {
+    assert_eq!(Ax25::failed(Closed::NoRoom), Cause::Local(Local::NoRoom));
+    assert_eq!(Netrom::failed(Closed::NoRoom), Cause::Local(Local::NoRoom));
+    assert_eq!(Rose::failed(Closed::NoRoom), Cause::Local(Local::NoRoom));
+}
+
+#[test]
 fn the_first_neighbors_link_coming_up_is_progress_above_ax25() {
     let through = LinkKey::between(VHF, "W7AAA", "KZ2X");
     let linked = NeighborLinked { neighbor: id("W7AAA"), link: port::loopback_link() };

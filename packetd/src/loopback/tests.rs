@@ -108,6 +108,20 @@ fn a_caller_that_hangs_up_or_goes_abandons_the_call_it_rings() {
 }
 
 #[test]
+fn a_call_that_no_thread_can_carry_ends_for_want_of_room_at_both_ends() {
+    let (ours, caller) = session::attach();
+    let (theirs, called) = session::attach();
+    let (mut held, ringing) =
+        Ringing::<urf::ax25::wire::Setting>::new(ours, "NJ7P-1", Closed::Busy, Settings::default());
+    ringing.not_started(&std::io::Error::from(std::io::ErrorKind::WouldBlock), Some(theirs));
+    let (mut caller, _to_callee) = caller.split();
+    let (mut called, _to_caller) = called.split();
+    assert_eq!(told(&mut caller), Some(Received::Closed(Closed::NoRoom)));
+    assert_eq!(told(&mut called), Some(Received::Closed(Closed::NoRoom)));
+    assert_eq!(gives_up(&mut held), Closed::Normal);
+}
+
+#[test]
 fn a_call_cleared_with_a_cause_tells_the_far_end_the_cause() {
     let (listeners, calls) = answering_at_nj7p_1();
     let (_caller, to_callee) =
