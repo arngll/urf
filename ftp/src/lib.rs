@@ -459,6 +459,10 @@ mod tests {
     use super::*;
 
     fn seeded() -> Storage {
+        seeded_for("N7LEM")
+    }
+
+    fn seeded_for(call: &str) -> Storage {
         let opened = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_700_000_000);
         let mut storage = Storage::new(
             files::testing::filed(),
@@ -468,7 +472,7 @@ mod tests {
         );
         StorageBackend::<User>::enter(
             &mut storage,
-            &User { call: station::Callsign::new("N7LEM").unwrap() },
+            &User { call: station::Callsign::new(call).unwrap() },
         )
         .unwrap();
         storage
@@ -555,6 +559,36 @@ mod tests {
             let meta = StorageBackend::<User>::metadata(&storage, &user, Path::new(path)).await;
             assert_eq!(meta.map(|_| ()).map_err(|e| e.kind()), Err(refusal), "{path}");
         }
+    }
+
+    #[tokio::test]
+    async fn the_sent_directory_has_what_the_user_sent() {
+        let user = User { call: station::Callsign::new("W1AW").unwrap() };
+        let storage = seeded_for("W1AW");
+        for (path, expected) in
+            [("/", vec!["bulletins", "personal", "sent"]), ("/sent", vec!["1_x.txt", "2_x.txt"])]
+        {
+            let listed =
+                StorageBackend::<User>::list(&storage, &user, Path::new(path)).await.unwrap();
+            let names: Vec<PathBuf> = listed.into_iter().map(|entry| entry.path).collect();
+            assert_eq!(names, expected.into_iter().map(PathBuf::from).collect::<Vec<_>>());
+        }
+        StorageBackend::<User>::cwd(&storage, &user, Path::new("/sent")).await.unwrap();
+        assert_eq!(
+            fetched(&storage, "/sent/1_x.txt").await,
+            Ok("From: <w1aw@n7lem>\r\n\
+                To: <k1abc@n7lem>\r\n\
+                Subject: x\r\n\
+                Date: Thu, 1 Jan 1970 00:00:00 +0000\r\n\
+                Message-ID: <1@n7lem>\r\n\
+                \r\n\
+                their secret"
+                .to_owned())
+        );
+        assert_eq!(
+            fetched(&seeded(), "/sent/1_x.txt").await,
+            Err(storage::ErrorKind::PermanentFileNotAvailable)
+        );
     }
 
     #[tokio::test]

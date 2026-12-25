@@ -9,7 +9,7 @@ use prost::Message as _;
 use tonic::Code;
 use urf::store::StoreError;
 use urf::types::fwd_history::{DestinationHistory, Outcome, PartnerStats};
-use urf::types::message::testing::selected;
+use urf::types::message::testing::{entry, selected};
 use urf::types::message::{self, Selection};
 use urf::types::station;
 
@@ -73,25 +73,16 @@ fn descriptor() -> impl Strategy<Value = message::Attachment> {
 
 fn headers() -> impl Strategy<Value = message::Header> {
     (
-        (
-            (any::<u32>(), number()),
-            kind(),
-            originator(),
-            destination(),
-            bid(),
-            ".{0,40}",
-            0usize..1 << 40,
-        ),
+        (any::<u32>(), kind(), originator(), destination(), bid(), ".{0,40}", 0usize..1 << 40),
         (moment(), prop::option::of(moment()), prop::option::of(moment())),
         prop::collection::vec(descriptor(), 0..3),
         any::<[bool; 3]>(),
     )
         .prop_map(|(named, times, attachments, [killed, held, delivered])| {
-            let ((id, number), msg_type, from, dst, bid, subject, body_length) = named;
+            let (id, msg_type, from, dst, bid, subject, body_length) = named;
             let (created, read_at, forwarded_at) = times;
             message::Header {
                 id: message::Id(id),
-                number,
                 msg_type,
                 from,
                 dst,
@@ -107,6 +98,10 @@ fn headers() -> impl Strategy<Value = message::Header> {
                 delivered,
             }
         })
+}
+
+fn names() -> impl Strategy<Value = message::Name> {
+    (area(), number()).prop_map(|(area, number)| message::Name { area, number })
 }
 
 fn number() -> impl Strategy<Value = message::Number> {
@@ -199,6 +194,13 @@ proptest! {
     }
 
     #[test]
+    fn every_entry_reads_back_as_it_was(name in names(), header in headers()) {
+        let sent = message::Entry { name, header };
+        let received = over_the_wire(&super::entry(&sent));
+        prop_assert_eq!(read_entry(received), Ok(sent));
+    }
+
+    #[test]
     fn every_selection_reads_back_as_it_was(sent in selections()) {
         let received = over_the_wire(&selection(&sent));
         prop_assert_eq!(read_selection(received), Ok(sent));
@@ -220,6 +222,9 @@ proptest! {
         if let Ok(message) = v1::Header::decode(bytes.as_slice()) {
             let _ = read_header(message);
         }
+        if let Ok(message) = v1::Entry::decode(bytes.as_slice()) {
+            let _ = read_entry(message);
+        }
         if let Ok(message) = v1::Selection::decode(bytes.as_slice()) {
             let _ = read_selection(message);
         }
@@ -236,22 +241,32 @@ proptest! {
 }
 
 #[test]
-fn the_headers_of_a_listing_are_named_by_their_area_and_numbers() {
-    let now = urf::types::message::testing::NOW;
-    let listed = [3, 5].map(|id| {
-        urf::types::message::testing::header(
-            id,
-            message::Type::Personal,
-            "KZ2X",
-            "VK2DOT",
-            "Lunch",
-            now,
-        )
-    });
+fn the_messages_of_a_listing_are_named_by_the_area_and_numbers_they_are_listed_under() {
+    let listed = ["VK2DOT/3", "KZ2X.SENT/2", "VK2DOT/5"].map(|name| entry(name, lunch()));
     assert_eq!(
         read_selection(selection(&Selection::Listed(listed.to_vec()))),
-        Ok(selected("VK2DOT/3,5"))
+        Ok(selected("VK2DOT/3,5 KZ2X.SENT/2"))
     );
+}
+
+#[test]
+fn an_entry_without_a_place_or_a_header_is_refused() {
+    let sent = super::entry(&entry("VK2DOT/3", lunch()));
+    let unplaced = v1::Entry { place: None, ..sent.clone() };
+    assert_eq!(read_entry(unplaced).unwrap_err().to_string(), "place: is absent");
+    let unheaded = v1::Entry { header: None, ..sent };
+    assert_eq!(read_entry(unheaded).unwrap_err().to_string(), "header: is absent");
+}
+
+fn lunch() -> message::Header {
+    urf::types::message::testing::header(
+        1,
+        message::Type::Personal,
+        "KZ2X",
+        "VK2DOT",
+        "Lunch",
+        urf::types::message::testing::NOW,
+    )
 }
 
 #[test]
@@ -268,11 +283,8 @@ fn a_category_reads_back_as_it_was() {
 
 #[test]
 fn a_number_that_is_nought_and_a_range_that_runs_backwards_are_refused() {
-    let now = urf::types::message::testing::NOW;
-    let sent =
-        urf::types::message::testing::header(1, message::Type::Bulletin, "KZ2X", "WX", "Rain", now);
-    let unnumbered = v1::Header { number: 0, ..header(&sent) };
-    assert_eq!(read_header(unnumbered).unwrap_err().to_string(), "number: is absent");
+    let unnumbered = v1::Place { area: "WX".into(), number: 0 };
+    assert_eq!(read_place(&unnumbered).unwrap_err().to_string(), "place.number: is absent");
     let numbered = |first, last| {
         let spans = vec![v1::Span { first, last }];
         let areas = vec![v1::NumbersInArea { area: "WX".into(), spans }];

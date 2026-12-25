@@ -2,7 +2,7 @@
 
 use jiff::Timestamp;
 
-use super::{At, Bid, Destination, Header, Id, New, Number, Numbers, Selection, Type};
+use super::{At, Bid, Destination, Entry, Header, Id, Name, New, Numbers, Selection, Type};
 
 pub const NOW: Timestamp = Timestamp::constant(1_700_000_000, 0);
 
@@ -18,11 +18,9 @@ pub fn header(
     subject: &str,
     created: Timestamp,
 ) -> Header {
-    let number = Number::new(id).unwrap_or(Number::FIRST);
     let id = Id(id);
     Header {
         id,
-        number,
         msg_type,
         from: from.into(),
         dst: station(to, ""),
@@ -37,6 +35,15 @@ pub fn header(
         held: false,
         delivered: false,
     }
+}
+
+pub fn name(text: &str) -> Name {
+    let (area, number) = text.rsplit_once('/').expect("an area and a number");
+    Name { area: area.into(), number: number.parse().expect("a message's number") }
+}
+
+pub fn entry(listed_as: &str, header: Header) -> Entry {
+    Entry { name: name(listed_as), header }
 }
 
 pub fn new_message(msg_type: Type, from: &str, to: &str, subject: &str, created: Timestamp) -> New {

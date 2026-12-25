@@ -61,11 +61,10 @@ mod tests {
     fn name_format() {
         let hdr = crate::types::message::Header {
             id: crate::types::message::Id(1042),
-            number: message::Number::new(42).unwrap(),
             subject: "Weather Report".into(),
             ..test_header()
         };
-        assert_eq!(name(&hdr), "42_Weather_Report.txt");
+        assert_eq!(name(message::Number::new(42).unwrap(), &hdr), "42_Weather_Report.txt");
     }
 
     #[test]
@@ -75,7 +74,7 @@ mod tests {
             subject: String::new(),
             ..test_header()
         };
-        assert_eq!(name(&hdr), "1_untitled.txt");
+        assert_eq!(name(message::Number::FIRST, &hdr), "1_untitled.txt");
     }
 
     fn test_header() -> crate::types::message::Header {

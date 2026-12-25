@@ -652,6 +652,19 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_sent_area_is_no_group() {
+        assert_eq!(
+            transcript("LISTGROUP bbs.n7lem.sent\r\nLIST ACTIVE bbs.n7lem*\r\nQUIT\r\n").await,
+            "200 N7LEM ubb NNTP server ready (posting ok)\r\n\
+             211 0 0 0 bbs.n7lem.sent list follows\r\n\
+             .\r\n\
+             215 List of newsgroups follows\r\n\
+             .\r\n\
+             205 Goodbye\r\n"
+        );
+    }
+
+    #[tokio::test]
     async fn an_overview_has_the_subject_as_the_header_writes_it() {
         assert_eq!(
             transcript_over(

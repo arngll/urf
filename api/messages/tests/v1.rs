@@ -42,7 +42,6 @@ fn a_new_message_goes_with_its_body_and_its_attachments() {
 fn a_header_has_all_that_the_store_knows_of_a_message_but_its_text() {
     round_trip(&v1::Header {
         id: 7,
-        number: 5,
         r#type: v1::MessageType::Bulletin.into(),
         from: "SMTP:dan@example.net".into(),
         dst: Some(v1::Destination {
@@ -62,6 +61,19 @@ fn a_header_has_all_that_the_store_knows_of_a_message_but_its_text() {
         killed: true,
         held: true,
         delivered: true,
+    });
+}
+
+#[test]
+fn a_message_is_listed_under_a_place_and_may_have_several() {
+    let sent = v1::Place { area: "N7LEM.SENT".into(), number: 12 };
+    round_trip(&v1::Entry {
+        place: Some(sent.clone()),
+        header: Some(v1::Header { id: 7, ..Default::default() }),
+    });
+    round_trip(&v1::ListPlacesRequest { id: 7 });
+    round_trip(&v1::ListPlacesReply {
+        places: vec![v1::Place { area: "K1ABC".into(), number: 7 }, sent],
     });
 }
 

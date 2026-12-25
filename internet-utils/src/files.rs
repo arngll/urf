@@ -219,6 +219,10 @@ mod tests {
         store
     }
 
+    fn w1aw() -> station::Callsign {
+        station::Callsign::new("W1AW").unwrap()
+    }
+
     fn n7lem() -> station::Callsign {
         station::Callsign::new("N7LEM").unwrap()
     }
@@ -235,12 +239,12 @@ mod tests {
     }
 
     #[test]
-    fn the_root_lists_personal_only_to_an_operator() {
+    fn the_root_lists_personal_and_sent_only_to_an_operator() {
         let store = seeded();
         assert_eq!(list(&store, Path::new("/"), None).unwrap(), [dir("bulletins")]);
         assert_eq!(
             list(&store, Path::new("/"), Some(&n7lem())).unwrap(),
-            [dir("bulletins"), dir("personal")]
+            [dir("bulletins"), dir("personal"), dir("sent")]
         );
     }
 
@@ -266,6 +270,59 @@ mod tests {
             [file("1_x.txt", 5)]
         );
         assert!(matches!(list(&store, Path::new("/personal"), None), Err(NotServed::NotYours)));
+    }
+
+    #[test]
+    fn sent_lists_all_the_operator_sent_by_its_number_there_and_nothing_without_one() {
+        let store = seeded();
+        let sent =
+            |operator: Option<&station::Callsign>| list(&store, Path::new("/sent"), operator);
+        assert_eq!(
+            sent(Some(&w1aw())).unwrap(),
+            [file("1_x.txt", 12), file("2_x.txt", 7), file("3_x.txt", 5)]
+        );
+        assert_eq!(sent(Some(&n7lem())).unwrap(), []);
+        assert!(matches!(sent(None), Err(NotServed::NotYours)));
+        store.kill_by_ids(&[Id(2)]).unwrap();
+        assert_eq!(sent(Some(&w1aw())).unwrap(), [file("1_x.txt", 12), file("3_x.txt", 5)]);
+    }
+
+    #[test]
+    fn a_sent_file_is_served_to_its_sender_only() {
+        let store = seeded();
+        let node = station::Id::parse("N7LEM").unwrap();
+        let path = Path::new("/sent/3_x.txt");
+        assert_eq!(
+            String::from_utf8(contents(&store, path, Some(&w1aw()), &node).unwrap()).unwrap(),
+            "From: <w1aw@n7lem>\r\n\
+             To: <n7lem@n7lem>\r\n\
+             Subject: x\r\n\
+             Date: Thu, 1 Jan 1970 00:00:00 +0000\r\n\
+             Message-ID: <3@n7lem>\r\n\
+             \r\n\
+             hello"
+        );
+        assert_eq!(
+            stat(&store, path, Some(&w1aw())).unwrap(),
+            Kind::File { size: 5, created: jiff::Timestamp::UNIX_EPOCH }
+        );
+        assert!(matches!(stat(&store, path, Some(&n7lem())), Err(NotServed::NoSuchFile)));
+        assert!(matches!(stat(&store, path, None), Err(NotServed::NotYours)));
+    }
+
+    #[test]
+    fn a_sent_area_is_not_a_bulletin_category() {
+        let store = seeded();
+        for operator in [None, Some(n7lem()), Some(w1aw())] {
+            let operator = operator.as_ref();
+            assert_eq!(list(&store, Path::new("/bulletins/W1AW.SENT"), operator).unwrap(), []);
+            for path in ["/bulletins/W1AW.SENT/1_x.txt", "/bulletins/W1AW.SENT/2_x.txt"] {
+                assert!(
+                    matches!(stat(&store, Path::new(path), operator), Err(NotServed::NotYours)),
+                    "{path}"
+                );
+            }
+        }
     }
 
     #[test]
@@ -382,6 +439,17 @@ mod tests {
             classify_path(Path::new("/personal/7_hello.txt")),
             VPath::Message(Filed::Personal { file: "7_hello.txt" })
         );
+    }
+
+    #[test]
+    fn classify_sent() {
+        assert_eq!(classify_path(Path::new("/sent")), VPath::Sent);
+        assert_eq!(classify_path(Path::new("/sent/")), VPath::Sent);
+        assert_eq!(
+            classify_path(Path::new("/sent/7_hello.txt")),
+            VPath::Message(Filed::Sent { file: "7_hello.txt" })
+        );
+        assert_eq!(classify_path(Path::new("/sent/N7LEM/7_hello.txt")), VPath::NotFound);
     }
 
     #[test]

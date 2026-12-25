@@ -1084,7 +1084,7 @@ mod selection_tests {
             Selection::Or(all(), killed()),
             Selection::Last(5, killed()),
             Selection::Reversed(killed()),
-            Selection::Listed(vec![gone]),
+            Selection::Listed(vec![testing::entry("K1ABC/1", gone)]),
             Selection::All,
             Selection::Status(Status::New),
             Selection::And(all(), all()),
@@ -1201,16 +1201,12 @@ mod selection_tests {
         assert_eq!(Selection::Not(Box::new(Selection::New)).to_string(), "[not [new]]");
         assert_eq!(Selection::Reversed(Box::new(Selection::All)).to_string(), "[reverse [all]]");
         assert_eq!(
-            Selection::Listed(vec![testing::header(
-                1,
-                Type::Personal,
-                "W1AW",
-                "K1ABC",
-                "",
-                Timestamp::UNIX_EPOCH
+            Selection::Listed(vec![testing::entry(
+                "W1AW.SENT/1",
+                testing::header(1, Type::Personal, "W1AW", "K1ABC", "", Timestamp::UNIX_EPOCH)
             )])
             .to_string(),
-            "K1ABC/1"
+            "W1AW.SENT/1"
         );
         assert_eq!(Selection::Listed(vec![]).to_string(), "");
     }

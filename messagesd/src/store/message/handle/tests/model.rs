@@ -124,6 +124,7 @@ fn op() -> impl Strategy<Value = Op> {
 #[derive(Debug, Clone)]
 struct Message {
     header: message::Header,
+    places: Vec<message::Name>,
     body: String,
     routed: bool,
 }
@@ -164,11 +165,16 @@ impl Model {
             return Outcome::DuplicateBid(bid.as_str().to_owned());
         }
         self.bids.insert(bid.as_str().to_owned(), new.created);
-        let number = self.numbers.entry(new.area().to_string()).or_default();
-        *number += 1;
+        let places = message::areas_of(&new.from, &new.dst)
+            .into_iter()
+            .map(|area| {
+                let number = self.numbers.entry(area.to_string()).or_default();
+                *number += 1;
+                message::Name { area, number: message::Number::new(*number).unwrap() }
+            })
+            .collect();
         let header = message::Header {
             id: message::Id(id),
-            number: message::Number::new(*number).unwrap(),
             msg_type: new.msg_type,
             from: new.from.clone(),
             dst: new.dst.clone(),
@@ -183,7 +189,7 @@ impl Model {
             held: new.held,
             delivered: false,
         };
-        self.messages.insert(id, Message { header, body: body.to_owned(), routed: false });
+        self.messages.insert(id, Message { header, places, body: body.to_owned(), routed: false });
         self.next = Some(id + 1);
         Outcome::Done(id)
     }
@@ -250,6 +256,14 @@ impl Model {
         }
         self.next = Some(id);
         Outcome::Done(())
+    }
+
+    fn entries(&self, keep: impl Fn(&message::Header) -> bool) -> Vec<message::Entry> {
+        self.messages
+            .values()
+            .filter(|m| keep(&m.header))
+            .map(|m| message::Entry { name: m.places[0].clone(), header: m.header.clone() })
+            .collect()
     }
 
     fn headers(&self, keep: impl Fn(&message::Header) -> bool) -> Vec<message::Header> {
@@ -429,6 +443,10 @@ fn views(model: &Model, store: &Handle) -> Result<(), TestCaseError> {
         let m = model.messages.get(&n);
         prop_assert_eq!(store.get_header(message::Id(n)).unwrap(), m.map(|m| m.header.clone()));
         prop_assert_eq!(
+            store.places(message::Id(n)).unwrap(),
+            m.map(|m| m.places.clone()).unwrap_or_default()
+        );
+        prop_assert_eq!(
             outcome(store.read_body(message::Id(n))),
             m.map_or(Outcome::NotFound(n), |m| Outcome::Done(m.body.clone()))
         );
@@ -437,7 +455,8 @@ fn views(model: &Model, store: &Handle) -> Result<(), TestCaseError> {
         move |h: &message::Header| h.msg_type == t && !h.killed && h.dst.columns().to == to
     };
     for to in TOS {
-        let personal = model.headers(live(message::Type::Personal, to));
+        let entries = |kind| model.entries(live(kind, to));
+        let personal = entries(message::Type::Personal);
         if let Ok(call) = station::Callsign::of(to) {
             prop_assert_eq!(
                 store.list_for_user(&call, since, LIST_LIMIT).unwrap(),
@@ -449,12 +468,12 @@ fn views(model: &Model, store: &Handle) -> Result<(), TestCaseError> {
             );
             prop_assert_eq!(
                 store.count_new_for(&call).unwrap(),
-                personal.iter().filter(|h| h.read_at.is_none()).count()
+                personal.iter().filter(|entry| entry.header.read_at.is_none()).count()
             );
         }
         prop_assert_eq!(
             store.list_bulletins(to, since, LIST_LIMIT).unwrap(),
-            model.headers(live(message::Type::Bulletin, to))
+            entries(message::Type::Bulletin)
         );
     }
     prop_assert_eq!(store.list_all(since, LIST_LIMIT).unwrap(), model.headers(|h| !h.killed));

@@ -22,7 +22,7 @@ fn category(name: &str) -> Selection {
 }
 
 fn picked(store: &Handle, which: &Selection, scope: &Scope) -> Vec<u32> {
-    store.select(which, scope).unwrap().iter().map(|h| h.id.0).collect()
+    store.select(which, scope).unwrap().iter().map(|entry| entry.header.id.0).collect()
 }
 
 fn todo() -> Name {
@@ -214,6 +214,62 @@ fn the_sequences_are_listed_by_area_and_then_by_name_with_their_members() {
             sequence("WX", todo(), 2),
         ]
     );
+}
+
+fn sent(call: &str) -> Selection {
+    Selection::Area(message::Area::Sent(call.into()))
+}
+
+fn new_in(store: &Handle, area: Selection, scope: &Scope) -> Vec<u32> {
+    picked(store, &Selection::And(Box::new(area), Box::new(Selection::New)), scope)
+}
+
+#[test]
+fn a_mark_is_made_in_the_area_the_message_is_named_in_and_in_no_other() {
+    let store = test_store();
+    let n7lem = reader("N7LEM");
+    let own = || Selection::Area("N7LEM".into());
+    let note = new_message(Personal, "N7LEM", "N7LEM", "Note", NOW);
+    store.create_message(note, "text").unwrap();
+
+    assert_eq!(mark(&store, &Name::seen(), &selected("SENT/1"), Add, &n7lem), 1);
+    assert_eq!(rows(&store), [row("N7LEM", "N7LEM.SENT", "seen", 1)]);
+    assert_eq!(new_in(&store, sent("N7LEM"), &n7lem), [] as [u32; 0]);
+    assert_eq!(new_in(&store, own(), &n7lem), [1]);
+    assert_eq!(new(&store, &n7lem), [1], "it is listed in N7LEM's own area");
+
+    assert_eq!(mark(&store, &Name::seen(), &selected("N7LEM/1"), Add, &n7lem), 1);
+    assert_eq!(new_in(&store, own(), &n7lem), [] as [u32; 0]);
+    assert_eq!(mark(&store, &Name::seen(), &selected("SENT/1"), Delete, &n7lem), 1);
+    assert_eq!(rows(&store), [row("N7LEM", "N7LEM", "seen", 1)]);
+    assert_eq!(new_in(&store, sent("N7LEM"), &n7lem), [1]);
+}
+
+#[test]
+fn a_sequence_has_a_message_in_the_area_it_is_listed_in() {
+    let store = test_store();
+    let n7lem = reader("N7LEM");
+    let letter = new_message(Personal, "N7LEM", "K1ABC", "Hi", NOW);
+    store.create_message(letter, "text").unwrap();
+    mark(&store, &todo(), &selected("SENT/1"), Add, &n7lem);
+    assert_eq!(members(&store, todo(), &n7lem), [] as [u32; 0]);
+    let in_sent = Selection::And(Box::new(sent("N7LEM")), Box::new(Selection::Sequence(todo())));
+    assert_eq!(picked(&store, &in_sent, &n7lem), [1]);
+}
+
+#[test]
+fn a_number_an_area_does_not_have_marks_nothing() {
+    let store = mailbox();
+    assert_eq!(mark(&store, &todo(), &selected("SENT/1 WX/9"), Add, &reader("N7LEM")), 0);
+    assert_eq!(rows(&store), []);
+}
+
+#[test]
+fn a_user_marks_nothing_in_the_sent_area_of_another() {
+    let store = mailbox();
+    let theirs = selected("W1AW.SENT/1-9");
+    assert_eq!(mark(&store, &todo(), &theirs, Add, &reader("N7LEM")), 0);
+    assert_eq!(mark(&store, &todo(), &theirs, Add, &sysop("N7LEM")), 5);
 }
 
 #[test]

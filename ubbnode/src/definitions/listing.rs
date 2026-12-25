@@ -52,6 +52,31 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_listing_shows_the_number_in_its_area_and_whom_each_message_is_to() {
+        use urf::types::message::testing::{NOW, entry, header};
+        use urf::types::message::{Destination, Header, Type};
+        let letter = header(1041, Type::Personal, "N7LEM", "K1ABC", "Hi", NOW);
+        let email = Header {
+            dst: Destination::Email("John.Doe@example.com".parse().unwrap()),
+            ..header(1042, Type::Personal, "N7LEM", "", "Lunch", NOW)
+        };
+        let listed = [
+            entry("N7LEM.SENT/11", letter.clone()),
+            entry("N7LEM.SENT/12", email),
+            entry("K1ABC/7", letter),
+        ];
+        assert_eq!(
+            message_list(&listed),
+            concat!(
+                "   ID Typ Stat From       To         Subject\n",
+                "   11 P   N    N7LEM      K1ABC      Hi\n",
+                "   12 P   N    N7LEM      John.Doe@e Lunch\n",
+                "    7 P   N    N7LEM      K1ABC      Hi\n",
+            )
+        );
+    }
+
+    #[test]
     fn a_column_is_cut_by_what_it_shows_not_by_its_bytes() {
         assert_eq!(cut("N7LEM", 10), "N7LEM");
         assert_eq!(cut("abcdefghijkl", 10), "abcdefghij");

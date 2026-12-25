@@ -29,8 +29,8 @@ fn email(address: &str) -> message::Destination {
     message::Destination::Email(address.parse().unwrap())
 }
 
-fn ids(headers: &[message::Header]) -> Vec<u32> {
-    headers.iter().map(|h| h.id.0).collect()
+fn ids(entries: &[message::Entry]) -> Vec<u32> {
+    entries.iter().map(|entry| entry.header.id.0).collect()
 }
 
 fn scope(sysop: bool, killed: bool) -> Scope {
@@ -281,7 +281,8 @@ fn the_bulletins_created_since_a_moment_are_the_live_ones_to_a_category() {
         store.create_message(message, "").unwrap();
     }
     store.kill_message(message::Id(3)).unwrap();
-    assert_eq!(ids(&store.bulletins_created_since(days_ago(1)).unwrap()), [2, 6]);
+    let created = store.bulletins_created_since(days_ago(1)).unwrap();
+    assert_eq!(created.iter().map(|header| header.id.0).collect::<Vec<_>>(), [2, 6]);
 }
 
 #[test]
@@ -308,7 +309,7 @@ fn a_search_finds_the_text_in_any_case_in_the_sender_addressee_bid_or_subject_ne
 
     let found = |text: &str, skip, take| {
         let found = store.search(text, skip, take).unwrap();
-        (found.total, ids(&found.headers))
+        (found.total, ids(&found.entries))
     };
     assert_eq!(found("", 0, 50), (4, vec![4, 3, 2, 1]));
     assert_eq!(found("field", 0, 50), (1, vec![1]));
@@ -320,6 +321,11 @@ fn a_search_finds_the_text_in_any_case_in_the_sender_addressee_bid_or_subject_ne
     assert_eq!(found("", 1, 2), (4, vec![3, 2]));
     assert_eq!(found("", 9, 2), (4, vec![]));
     assert_eq!(found("%", 0, 50), (0, vec![]));
+    let named = |entry: &message::Entry| entry.name.to_string();
+    assert_eq!(
+        store.search("", 0, 50).unwrap().entries.iter().map(named).collect::<Vec<_>>(),
+        ["W1AW.SENT/3", "WX/1", "VK2DOT/1", "N7LEM/1"]
+    );
 }
 
 #[test]

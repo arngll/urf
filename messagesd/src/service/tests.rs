@@ -10,7 +10,7 @@ use tonic::{Code, Request, Status};
 use urf::store::StoreError;
 use urf::types::fwd_history::{DestinationHistory, Outcome, PartnerStats};
 use urf::types::message::sequence::Name;
-use urf::types::message::testing::{new_message, selected};
+use urf::types::message::testing::{name, new_message, selected};
 use urf::types::message::{self, Selection};
 use urf::types::station;
 use urf::types::station::testing::who;
@@ -29,7 +29,11 @@ fn partner(call: &str) -> station::Id {
     station::Id::parse(call).unwrap()
 }
 
-fn ids(headers: &[message::Header]) -> Vec<u32> {
+fn ids(entries: &[message::Entry]) -> Vec<u32> {
+    entries.iter().map(|entry| entry.header.id.0).collect()
+}
+
+fn header_ids(headers: &[message::Header]) -> Vec<u32> {
     headers.iter().map(|header| header.id.0).collect()
 }
 
@@ -56,13 +60,19 @@ fn a_message_created_through_the_client_is_read_back_whole() {
         .unwrap();
 
     assert_eq!(id, message::Id(1));
-    let name = message::Name { area: "VK2DOT".into(), number: message::Number::FIRST };
-    assert_eq!(client.messages.get_named(&name).unwrap(), client.messages.get_header(id).unwrap());
+    let names = client.messages.places(id).unwrap();
+    assert_eq!(names, [name("VK2DOT/1"), name("N7LEM.SENT/1")]);
+    for name in names {
+        assert_eq!(
+            client.messages.get_named(&name).unwrap(),
+            client.messages.get_header(id).unwrap(),
+            "{name}"
+        );
+    }
     assert_eq!(
         client.messages.get_header(id).unwrap(),
         Some(message::Header {
             id,
-            number: message::Number::FIRST,
             msg_type: message::Type::Personal,
             from: "N7LEM".into(),
             dst: urf::types::message::testing::station("VK2DOT", "NOAM"),
@@ -142,9 +152,13 @@ fn each_listing_returns_the_messages_it_names_and_no_others() {
     assert_eq!(ids(&messages.list_for_user(&vk2dot, message::Id(1), 100).unwrap()), [2]);
     assert_eq!(ids(&messages.list_bulletins("WX", none, 100).unwrap()), [4, 5]);
     assert_eq!(ids(&messages.list_bulletins("WX", message::Id(4), 100).unwrap()), [5]);
-    assert_eq!(ids(&messages.bulletins_since(none).unwrap()), [4, 5]);
-    assert_eq!(ids(&messages.bulletins_created_since(NOW).unwrap()), [5, 6]);
-    assert_eq!(ids(&messages.all_headers().unwrap()), [1, 2, 3, 4, 5, 6]);
+    assert_eq!(header_ids(&messages.bulletins_since(none).unwrap()), [4, 5]);
+    assert_eq!(header_ids(&messages.bulletins_created_since(NOW).unwrap()), [5, 6]);
+    assert_eq!(header_ids(&messages.all_headers().unwrap()), [1, 2, 3, 4, 5, 6]);
+    let w1aw = who("W1AW");
+    assert_eq!(ids(&messages.list_sent(&w1aw, none, 100).unwrap()), [1, 2, 3, 4, 5, 6]);
+    assert_eq!(ids(&messages.list_sent(&w1aw, message::Id(4), 1).unwrap()), [5]);
+    assert_eq!(ids(&messages.list_sent(&vk2dot, none, 100).unwrap()), [] as [u32; 0]);
     let keep_most = store::Lifetimes {
         personal: old,
         traffic: old,
@@ -167,7 +181,15 @@ fn a_selection_is_made_within_its_scope() {
     let scope = store::Scope { operator: who("VK2DOT"), sysop: false, now: NOW, killed: false };
     let newest_first = Selection::Reversed(Box::new(Selection::All));
     assert_eq!(ids(&messages.select(&newest_first, &scope).unwrap()), [3, 1]);
+    let named = |which: Selection, scope: &store::Scope| -> Vec<message::Name> {
+        messages.select(&which, scope).unwrap().into_iter().map(|entry| entry.name).collect()
+    };
+    assert_eq!(named(Selection::All, &scope), [name("VK2DOT/1"), name("VK2DOT/2")]);
     let sysop = store::Scope { sysop: true, ..scope };
+    assert_eq!(
+        named(Selection::Area("N7LEM.SENT".into()), &sysop),
+        ["N7LEM.SENT/1", "N7LEM.SENT/2", "N7LEM.SENT/3"].map(name)
+    );
     assert_eq!(ids(&messages.select(&newest_first, &sysop).unwrap()), [3, 2, 1]);
 }
 
@@ -245,7 +267,8 @@ fn the_counts_and_the_categories_are_the_stores() {
         }]
     );
     let found = messages.search("vk2", 1, 1).unwrap();
-    assert_eq!((found.total, ids(&found.headers)), (2, vec![1]));
+    assert_eq!((found.total, ids(&found.entries)), (2, vec![1]));
+    assert_eq!(found.entries[0].name, name("VK2DOT/1"));
 }
 
 #[test]
@@ -443,6 +466,7 @@ fn a_malformed_message_is_refused_with_the_field_at_fault() {
 
 #[test]
 fn a_malformed_request_about_messages_is_refused_with_the_field_at_fault() {
+    use v1::list_headers_request::Which as Headers;
     use v1::list_request::Which;
     let Raw { runtime, channel } = raw();
     let mut messages = v1::messages_client::MessagesClient::new(channel);
@@ -465,8 +489,8 @@ fn a_malformed_request_about_messages_is_refused_with_the_field_at_fault() {
             "personal_to.callsign: \"\" is not a callsign",
         ),
         (
-            listed(Some(Which::BulletinsSince(v1::BulletinsSince::default()))),
-            "bulletins_since.created: is absent",
+            listed(Some(Which::SentBy(v1::SentBy::default()))),
+            "sent_by.callsign: \"\" is not a callsign",
         ),
         (listed(Some(Which::Expired(v1::Lifetimes::default()))), "expired.personal: is absent"),
         (selected(None, Some(scope.clone())), "selected.selection: is absent"),
@@ -474,6 +498,17 @@ fn a_malformed_request_about_messages_is_refused_with_the_field_at_fault() {
         (selected(Some(wire::selection(&Selection::All)), None), "selected.scope: is absent"),
     ] {
         let reply = runtime.block_on(messages.list(Request::new(request)));
+        assert_eq!(refused(reply.map(|_| ())), why);
+    }
+    let headers = |which| v1::ListHeadersRequest { which };
+    for (request, why) in [
+        (headers(None), "which: is absent"),
+        (
+            headers(Some(Headers::BulletinsSince(v1::BulletinsSince::default()))),
+            "bulletins_since.created: is absent",
+        ),
+    ] {
+        let reply = runtime.block_on(messages.list_headers(Request::new(request)));
         assert_eq!(refused(reply.map(|_| ())), why);
     }
 

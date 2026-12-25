@@ -132,7 +132,7 @@ pub(crate) fn format_known(found: &[urf::types::user::Known]) -> String {
 mod tests {
     use super::*;
     use urf::types::message;
-    use urf::types::message::testing::{NOW, header};
+    use urf::types::message::testing::{NOW, entry, header, name};
     use urf::types::station::testing::who;
 
     #[test]
@@ -155,7 +155,11 @@ mod tests {
                     jiff::Timestamp::UNIX_EPOCH,
                 )
             };
-            let content = messagesd_client::bbs::MessageContent { header, body: "Hello".into() };
+            let content = messagesd_client::bbs::MessageContent {
+                name: name("KD8QQQ/1"),
+                header,
+                body: "Hello".into(),
+            };
             format_message(&Read::Message(Box::new(content)), &who("N7LEM"))
         };
         assert_eq!(
@@ -168,18 +172,28 @@ mod tests {
         );
     }
 
-    fn sent() -> Box<message::Header> {
-        Box::new(message::Header {
-            dst: message::Destination::Email("a@b.example".parse().unwrap()),
-            ..header(7, message::Type::Personal, "N7LEM", "", "Hi", NOW)
-        })
+    #[test]
+    fn a_message_is_named_as_it_was_asked_for() {
+        let read = |asked: &str| {
+            let content = messagesd_client::bbs::MessageContent {
+                name: name(asked),
+                header: header(1, message::Type::Personal, "N7LEM", "K1ABC", "Hi", NOW),
+                body: "Hello".into(),
+            };
+            format_message(&Read::Message(Box::new(content)), &who("N7LEM"))
+        };
+        let rest = "P N\nFrom: N7LEM\nTo: K1ABC\nSubject: Hi\n\nHello\n";
+        assert_eq!(read("K1ABC/7"), format!("Message K1ABC/7 {rest}"));
+        assert_eq!(read("N7LEM.SENT/12"), format!("Message SENT/12 {rest}"));
+    }
+
+    fn sent() -> Box<message::Entry> {
+        let letter = header(42, message::Type::Personal, "N7LEM", "KZ2X", "Hi", NOW);
+        Box::new(entry("N7LEM.SENT/7", letter))
     }
 
     #[test]
     fn send_saved() {
-        let letter = header(42, message::Type::Personal, "N7LEM", "KZ2X", "Hi", NOW);
-        let result = SendResult::Saved(Box::new(letter));
-        assert_eq!(format_send_result(&result, &who("N7LEM")), "Message KZ2X/42 saved.\n");
         let result = SendResult::Saved(sent());
         assert_eq!(format_send_result(&result, &who("N7LEM")), "Message SENT/7 saved.\n");
     }

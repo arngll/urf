@@ -10,7 +10,7 @@ use messagesd_client::message as message_store;
 use urf::config::{MailConfig, MailFilterConfig};
 use urf::mail::BbsConfig;
 use urf::types::message::sequence::Name;
-use urf::types::message::testing::selected;
+use urf::types::message::testing::{name, selected};
 use urf::types::time::Clock;
 use urf::types::{message, station, user};
 use userd_client::{profile, wp};
@@ -61,9 +61,11 @@ async fn a_held_message_is_noticed_to_sysop_or_to_the_station_callsign() {
             .unwrap();
 
         assert!(
-            matches!(held, SendResult::Held(ref h) if h.name().to_string() == "VK2DOT/1"),
+            matches!(held, SendResult::Held(ref sent) if sent.name == name("KZ2X.SENT/1")),
             "{held:?}"
         );
+        assert_eq!(new_in(&bbs, "VK2DOT"), [] as [String; 0]);
+        assert_eq!(new_in(&bbs, "KZ2X.SENT"), [] as [String; 0]);
         let notice = t.messages.get_header(message::Id(2)).unwrap().expect("a notice");
         assert_eq!(
             (notice.from, notice.dst, notice.subject.as_str()),
@@ -80,8 +82,20 @@ async fn a_held_message_is_noticed_to_sysop_or_to_the_station_callsign() {
     }
 }
 
-fn numbers(headers: &[message::Header]) -> Vec<u32> {
-    headers.iter().map(|h| h.id.0).collect()
+fn numbers(entries: &[message::Entry]) -> Vec<u32> {
+    entries.iter().map(|entry| entry.header.id.0).collect()
+}
+
+fn names(entries: &[message::Entry]) -> Vec<String> {
+    entries.iter().map(|entry| entry.name.to_string()).collect()
+}
+
+fn new_in(bbs: &Bbs, area: &str) -> Vec<String> {
+    let new = message::Selection::And(
+        Box::new(message::Selection::Area(area.into())),
+        Box::new(message::Selection::New),
+    );
+    names(&bbs.select(&new).unwrap())
 }
 
 #[tokio::test]
@@ -95,19 +109,16 @@ async fn a_message_read_is_seen_and_stays_seen_in_a_later_session() {
         clock: Clock::fixed(tests_support::NOW),
     };
     let new = |bbs: &Bbs| numbers(&bbs.select(&message::Selection::New).unwrap());
-    let weather =
-        seed_message(&messages, message::Type::Bulletin, "W1AW", "WX", "", "Weather", "wx");
-    let letter =
-        seed_message(&messages, message::Type::Personal, "W1AW", "N7LEM", "", "Letter", "hi");
-    let traffic =
-        seed_message(&messages, message::Type::Traffic, "W1AW", "N7LEM", "", "QTC 1", "tfc");
+    seed_message(&messages, message::Type::Bulletin, "W1AW", "WX", "", "Weather", "wx");
+    seed_message(&messages, message::Type::Personal, "W1AW", "N7LEM", "", "Letter", "hi");
+    seed_message(&messages, message::Type::Traffic, "W1AW", "N7LEM", "", "QTC 1", "tfc");
     seed_message(&messages, message::Type::Bulletin, "W1AW", "DX", "", "Spots", "dx");
 
     let first = Bbs::new(who("N7LEM"), false, mail());
     assert_eq!(new(&first), [1, 2, 3, 4]);
     assert_eq!(new(&first), [1, 2, 3, 4], "a listing marks nothing");
-    for id in [weather, letter, traffic] {
-        assert!(matches!(first.read(id).unwrap(), Read::Message(_)));
+    for read in ["WX/1", "N7LEM/1", "N7LEM/2"] {
+        assert!(matches!(first.read(&name(read)).unwrap(), Read::Message(_)), "{read}");
     }
     assert_eq!(new(&first), [4]);
     drop(first);
@@ -139,10 +150,13 @@ async fn a_message_is_seen_by_whoever_sent_it_and_new_to_whom_it_is_for() {
         .unwrap();
 
     assert!(
-        matches!(sent, SendResult::Saved(ref h) if h.name().to_string() == "K1ABC/1"),
+        matches!(sent, SendResult::Saved(ref sent) if sent.name == name("N7LEM.SENT/1")),
         "{sent:?}"
     );
     assert_eq!(new(&sender), [] as [u32; 0]);
+    for area in ["K1ABC", "N7LEM.SENT"] {
+        assert_eq!(new_in(&sender, area), [] as [String; 0], "{area}");
+    }
     assert_eq!(new(&Bbs::new(who("K1ABC"), false, mail())), [1]);
 }
 
@@ -160,10 +174,66 @@ async fn a_message_one_sends_to_oneself_is_new() {
         .unwrap();
 
     assert!(
-        matches!(sent, SendResult::Saved(ref h) if h.name().to_string() == "N7LEM/1"),
+        matches!(sent, SendResult::Saved(ref sent) if sent.name == name("N7LEM.SENT/1")),
         "{sent:?}"
     );
     assert_eq!(numbers(&bbs.select(&message::Selection::New).unwrap()), [1]);
+    assert_eq!(new_in(&bbs, "N7LEM"), ["N7LEM/1"]);
+    assert_eq!(new_in(&bbs, "N7LEM.SENT"), [] as [String; 0]);
+}
+
+#[tokio::test]
+async fn a_bulletin_one_sends_is_new_to_others_and_not_to_oneself() {
+    let t = tests_support::bbs("N7LEM", false, test_config());
+    t.bbs
+        .store(Outgoing::text(
+            message::Type::Bulletin,
+            urf::types::message::testing::station("WX", ""),
+            "Rain",
+            "wx",
+        ))
+        .unwrap();
+
+    assert_eq!(new_in(&t.bbs, "WX"), [] as [String; 0]);
+    assert_eq!(new_in(&t.bbs, "N7LEM.SENT"), [] as [String; 0]);
+    let categories = t.messages.categories(Some(&who("N7LEM"))).unwrap();
+    assert_eq!(categories.iter().map(|c| c.new).collect::<Vec<_>>(), [0]);
+    let others = t.messages.categories(Some(&who("KZ2X"))).unwrap();
+    assert_eq!(others.iter().map(|c| c.new).collect::<Vec<_>>(), [1]);
+}
+
+#[tokio::test]
+async fn a_message_is_seen_in_the_area_it_is_read_in_and_no_other() {
+    let (bbs, store) = test_bbs("N7LEM");
+    seed_message(&store, message::Type::Personal, "N7LEM", "N7LEM", "", "Note", "one");
+    seed_message(&store, message::Type::Personal, "N7LEM", "N7LEM", "", "Note", "two");
+    let read = |text: &str| {
+        let Read::Message(content) = bbs.read(&name(text)).unwrap() else { panic!("{text}") };
+        (content.name, content.body)
+    };
+
+    assert_eq!(read("N7LEM.SENT/1"), (name("N7LEM.SENT/1"), "one".to_owned()));
+    assert_eq!(new_in(&bbs, "N7LEM"), ["N7LEM/1", "N7LEM/2"]);
+    assert_eq!(new_in(&bbs, "N7LEM.SENT"), ["N7LEM.SENT/2"]);
+
+    assert_eq!(read("N7LEM/2"), (name("N7LEM/2"), "two".to_owned()));
+    assert_eq!(new_in(&bbs, "N7LEM"), ["N7LEM/1"]);
+    assert_eq!(new_in(&bbs, "N7LEM.SENT"), ["N7LEM.SENT/2"]);
+}
+
+#[tokio::test]
+async fn nothing_is_found_in_the_sent_area_of_another_but_by_the_sysop() {
+    let (bbs, store) = test_bbs("KZ2X");
+    seed_message(&store, message::Type::Bulletin, "N7LEM", "WX", "", "Rain", "wx");
+    let sent = name("N7LEM.SENT/1");
+    assert_eq!(bbs.read(&sent).unwrap(), Read::NotFound);
+    assert_eq!(bbs.under(&sent.clone().into()).unwrap(), []);
+    assert!(matches!(bbs.read(&name("WX/1")).unwrap(), Read::Message(_)));
+
+    let (sysop, store) = test_bbs_as("KZ2X", true);
+    seed_message(&store, message::Type::Bulletin, "N7LEM", "WX", "", "Rain", "wx");
+    assert!(matches!(sysop.read(&sent).unwrap(), Read::Message(_)));
+    assert_eq!(names(&sysop.under(&sent.into()).unwrap()), ["N7LEM.SENT/1"]);
 }
 
 #[tokio::test]
@@ -172,7 +242,7 @@ async fn a_message_whose_body_is_not_shown_is_not_seen() {
     let answered = seed_message(&store, message::Type::Bulletin, "W1AW", "WX", "", "Weather", "wx");
     let copied = seed_message(&store, message::Type::Bulletin, "W1AW", "DX", "", "Spots", "dx");
     let killed = seed_message(&store, message::Type::Bulletin, "W1AW", "ALL", "", "Gone", "gone");
-    let theirs = seed_message(&store, message::Type::Personal, "W1AW", "K1ABC", "", "Hi", "hi");
+    seed_message(&store, message::Type::Personal, "W1AW", "K1ABC", "", "Hi", "hi");
     store.kill_message(killed).unwrap();
 
     assert!(matches!(bbs.reply_to(answered).unwrap(), Taken::Got(_)));
@@ -180,8 +250,8 @@ async fn a_message_whose_body_is_not_shown_is_not_seen() {
         bbs.copy_to(copied, &station::Id::parse("VK2DOT").unwrap()).unwrap(),
         Taken::Got(_)
     ));
-    assert!(matches!(bbs.read(killed).unwrap(), Read::Message(_)));
-    assert_eq!(bbs.read(theirs).unwrap(), Read::NotYours);
+    assert!(matches!(bbs.read(&name("ALL/1")).unwrap(), Read::Message(_)));
+    assert_eq!(bbs.read(&name("K1ABC/1")).unwrap(), Read::NotYours);
     store.unkill_message(killed).unwrap();
 
     assert_eq!(
@@ -264,8 +334,8 @@ async fn non_sysop() {
 #[tokio::test]
 async fn list_all_empty() {
     let (bbs, _) = test_bbs("N7LEM");
-    let headers = bbs.select(&message::Selection::All).unwrap();
-    assert!(headers.is_empty());
+    let entries = bbs.select(&message::Selection::All).unwrap();
+    assert!(entries.is_empty());
 }
 
 #[tokio::test]
@@ -274,8 +344,8 @@ async fn list_all_returns_non_killed() {
     seed_message(&store, message::Type::Personal, "W1AW", "N7LEM", "", "Hello", "hi");
     seed_message(&store, message::Type::Bulletin, "W1AW", "WX", "", "Weather", "wx");
 
-    let headers = bbs.select(&message::Selection::All).unwrap();
-    assert_eq!(headers.len(), 2);
+    let entries = bbs.select(&message::Selection::All).unwrap();
+    assert_eq!(entries.len(), 2);
 }
 
 #[tokio::test]
@@ -292,11 +362,11 @@ async fn list_all_with_limit() {
             "body",
         );
     }
-    let headers =
+    let entries =
         bbs.select(&message::Selection::Last(3, Box::new(message::Selection::All))).unwrap();
-    assert_eq!(headers.len(), 3);
+    assert_eq!(entries.len(), 3);
     // Should return the LAST 3.
-    assert_eq!(headers[0].subject, "msg 2");
+    assert_eq!(entries[0].header.subject, "msg 2");
 }
 
 // ── list_mine ────────────────────────────────────────────
@@ -307,9 +377,9 @@ async fn list_mine_filters_by_user() {
     seed_message(&store, message::Type::Personal, "W1AW", "N7LEM", "", "For me", "hi");
     seed_message(&store, message::Type::Personal, "W1AW", "K1ABC", "", "Not mine", "hi");
 
-    let headers = bbs.select(&message::Selection::Mine).unwrap();
-    assert_eq!(headers.len(), 1);
-    assert_eq!(headers[0].subject, "For me");
+    let entries = bbs.select(&message::Selection::Mine).unwrap();
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0].header.subject, "For me");
 }
 
 #[tokio::test]
@@ -318,9 +388,9 @@ async fn mail_reaches_the_operator_whatever_ssid_they_arrive_on() {
     seed_message(&store, message::Type::Personal, "W1AW", "N7LEM", "", "For me", "hi");
     seed_message(&store, message::Type::Personal, "W1AW", "K1ABC", "", "Not mine", "hi");
 
-    let headers = bbs.select(&message::Selection::Mine).unwrap();
+    let entries = bbs.select(&message::Selection::Mine).unwrap();
     assert_eq!(
-        headers.iter().map(|h| h.subject.as_str()).collect::<Vec<_>>(),
+        entries.iter().map(|entry| entry.header.subject.as_str()).collect::<Vec<_>>(),
         ["For me"],
         "an SSID says which station an operator called from, not who they are"
     );
@@ -331,10 +401,9 @@ async fn mail_reaches_the_operator_whatever_ssid_they_arrive_on() {
 #[tokio::test]
 async fn read_message() {
     let (bbs, store) = test_bbs("N7LEM");
-    let id =
-        seed_message(&store, message::Type::Personal, "W1AW", "N7LEM", "", "Hello", "body text");
+    seed_message(&store, message::Type::Personal, "W1AW", "N7LEM", "", "Hello", "body text");
 
-    let Read::Message(content) = bbs.read(id).unwrap() else { panic!() };
+    let Read::Message(content) = bbs.read(&name("N7LEM/1")).unwrap() else { panic!() };
     assert_eq!(content.header.subject, "Hello");
     assert_eq!(content.body, "body text");
 }
@@ -342,21 +411,21 @@ async fn read_message() {
 #[tokio::test]
 async fn read_nonexistent() {
     let (bbs, _) = test_bbs("N7LEM");
-    assert_eq!(bbs.read(message::Id(999)).unwrap(), Read::NotFound);
+    assert_eq!(bbs.read(&name("N7LEM/999")).unwrap(), Read::NotFound);
 }
 
 #[tokio::test]
 async fn someone_elses_personal_message_is_neither_shown_nor_listed() {
     let (bbs, store) = test_bbs("N7LEM");
-    let theirs =
-        seed_message(&store, message::Type::Personal, "W1AW", "K1ABC", "", "Theirs", "secret");
+    seed_message(&store, message::Type::Personal, "W1AW", "K1ABC", "", "Theirs", "secret");
     seed_message(&store, message::Type::Personal, "N7LEM", "K1ABC", "", "Mine out", "hi");
     seed_message(&store, message::Type::Personal, "W1AW", "N7LEM", "", "Mine in", "hi");
     seed_message(&store, message::Type::Bulletin, "W1AW", "WX", "WW", "Weather", "wx");
 
-    assert_eq!(bbs.read(theirs).unwrap(), Read::NotYours);
-    let subjects =
-        |headers: Vec<message::Header>| headers.into_iter().map(|h| h.subject).collect::<Vec<_>>();
+    assert_eq!(bbs.read(&name("K1ABC/1")).unwrap(), Read::NotYours);
+    let subjects = |entries: Vec<message::Entry>| {
+        entries.into_iter().map(|entry| entry.header.subject).collect::<Vec<_>>()
+    };
     assert_eq!(
         subjects(bbs.select(&message::Selection::All).unwrap()),
         ["Mine out", "Mine in", "Weather"]
@@ -378,10 +447,9 @@ async fn someone_elses_personal_message_is_neither_shown_nor_listed() {
 #[tokio::test]
 async fn the_sysop_reads_and_lists_everything() {
     let (bbs, store) = test_bbs_as("SYSOP", true);
-    let theirs =
-        seed_message(&store, message::Type::Personal, "W1AW", "K1ABC", "", "Theirs", "secret");
+    seed_message(&store, message::Type::Personal, "W1AW", "K1ABC", "", "Theirs", "secret");
 
-    let Read::Message(content) = bbs.read(theirs).unwrap() else { panic!() };
+    let Read::Message(content) = bbs.read(&name("K1ABC/1")).unwrap() else { panic!() };
     assert_eq!(content.body, "secret");
     assert_eq!(bbs.select(&message::Selection::All).unwrap().len(), 1);
     assert_eq!(bbs.select(&message::Selection::To("K1ABC".into())).unwrap().len(), 1);
@@ -392,7 +460,7 @@ async fn read_personal_marks_read() {
     let (bbs, store) = test_bbs("N7LEM");
     let id = seed_message(&store, message::Type::Personal, "W1AW", "N7LEM", "", "Hello", "body");
 
-    bbs.read(id).unwrap();
+    bbs.read(&name("N7LEM/1")).unwrap();
     let hdr = store.get_header(id).unwrap().unwrap();
     assert!(hdr.read());
 }
@@ -429,7 +497,9 @@ async fn a_killed_message_is_listed_by_status_k_and_by_nothing_else() {
         seed_message(&store, message::Type::Personal, "VK2DOT", "W1AW", "", "Killed", "body");
     assert!(matches!(sysop.kill(killed).unwrap(), KillResult::Killed(_)));
 
-    let ids = |headers: Vec<message::Header>| headers.iter().map(|h| h.id).collect::<Vec<_>>();
+    let ids = |entries: Vec<message::Entry>| {
+        entries.iter().map(|entry| entry.header.id).collect::<Vec<_>>()
+    };
     assert_eq!(
         ids(sysop.select(&message::Selection::Status(message::Status::Killed)).unwrap()),
         vec![killed]
@@ -544,7 +614,7 @@ async fn a_message_sent_here_is_queued_for_its_partner() {
 
     assert_eq!(
         store.pending_for_remote(&partner).unwrap(),
-        vec![sent.id],
+        vec![sent.header.id],
         "the message this station composed is queued for W1AW"
     );
 }
@@ -639,9 +709,9 @@ async fn list_bulletins_by_category() {
     seed_message(&store, message::Type::Bulletin, "W1AW", "WX", "", "Rain", "body");
     seed_message(&store, message::Type::Bulletin, "W1AW", "DX", "", "DX spot", "body");
 
-    let headers = bbs.select(&message::Selection::Bulletins(Some("WX".into()))).unwrap();
-    assert_eq!(headers.len(), 1);
-    assert_eq!(headers[0].subject, "Rain");
+    let entries = bbs.select(&message::Selection::Bulletins(Some("WX".into()))).unwrap();
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0].header.subject, "Rain");
 }
 
 // ── list_from ────────────────────────────────────────────
@@ -652,9 +722,9 @@ async fn list_from_filters_by_sender() {
     seed_message(&store, message::Type::Personal, "W1AW", "N7LEM", "", "From W1AW", "body");
     seed_message(&store, message::Type::Personal, "K1ABC", "N7LEM", "", "From K1ABC", "body");
 
-    let headers = bbs.select(&message::Selection::From("W1AW".into())).unwrap();
-    assert_eq!(headers.len(), 1);
-    assert_eq!(headers[0].from.to_string(), "W1AW");
+    let entries = bbs.select(&message::Selection::From("W1AW".into())).unwrap();
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0].header.from.to_string(), "W1AW");
 }
 
 // ── list_to ──────────────────────────────────────────────
@@ -665,9 +735,9 @@ async fn list_to_filters_by_recipient() {
     seed_message(&store, message::Type::Personal, "W1AW", "N7LEM", "", "To me", "body");
     seed_message(&store, message::Type::Personal, "W1AW", "K1ABC", "", "To them", "body");
 
-    let headers = bbs.select(&message::Selection::To("N7LEM".into())).unwrap();
-    assert_eq!(headers.len(), 1);
-    assert_eq!(headers[0].subject, "To me");
+    let entries = bbs.select(&message::Selection::To("N7LEM".into())).unwrap();
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0].header.subject, "To me");
 }
 
 // ── list_at_bbs ──────────────────────────────────────────
@@ -678,9 +748,9 @@ async fn list_at_bbs() {
     seed_message(&store, message::Type::Bulletin, "W1AW", "WX", "NOAM", "At NOAM", "body");
     seed_message(&store, message::Type::Bulletin, "W1AW", "WX", "EUR", "At EUR", "body");
 
-    let headers = bbs.select(&message::Selection::At(message::At::new("NOAM").unwrap())).unwrap();
-    assert_eq!(headers.len(), 1);
-    assert_eq!(headers[0].subject, "At NOAM");
+    let entries = bbs.select(&message::Selection::At(message::At::new("NOAM").unwrap())).unwrap();
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0].header.subject, "At NOAM");
 }
 
 // ── profile operations ───────────────────────────────────
@@ -752,7 +822,7 @@ async fn the_bbs_names_each_bulletin_category_and_how_much_is_in_it() {
     }
     seed_message(&messages, message::Type::Personal, "W1AW", "K1ABC", "", "hello", "body");
 
-    assert!(matches!(bbs.read(message::Id(1)).unwrap(), Read::Message(_)));
+    assert!(matches!(bbs.read(&name("ALL/1")).unwrap(), Read::Message(_)));
 
     assert_eq!(
         bbs.categories().unwrap(),
@@ -781,15 +851,19 @@ async fn a_reversed_listing_shows_the_newest_first() {
         ))
         .unwrap();
     }
-    let forwards: Vec<String> =
-        bbs.select(&message::Selection::All).unwrap().into_iter().map(|h| h.subject).collect();
+    let forwards: Vec<String> = bbs
+        .select(&message::Selection::All)
+        .unwrap()
+        .into_iter()
+        .map(|entry| entry.header.subject)
+        .collect();
     assert_eq!(forwards, ["first", "second", "third"]);
 
     let backwards: Vec<String> = bbs
         .select(&message::Selection::Reversed(Box::new(message::Selection::All)))
         .unwrap()
         .into_iter()
-        .map(|h| h.subject)
+        .map(|entry| entry.header.subject)
         .collect();
     assert_eq!(backwards, ["third", "second", "first"]);
 }
@@ -805,7 +879,7 @@ async fn a_reply_goes_back_to_whoever_sent_it_under_the_same_subject() {
     ))
     .unwrap();
     let sent = bbs.select(&message::Selection::All).unwrap();
-    let id = sent[0].id;
+    let id = sent[0].header.id;
 
     let Taken::Got((composing, None)) = bbs.reply_to(id).unwrap() else {
         panic!("the message is there")
@@ -827,7 +901,7 @@ async fn a_reply_goes_back_to_whoever_sent_it_under_the_same_subject() {
     ))
     .unwrap();
     let again = bbs.select(&message::Selection::All).unwrap();
-    let Taken::Got((replied, None)) = bbs.reply_to(again[1].id).unwrap() else {
+    let Taken::Got((replied, None)) = bbs.reply_to(again[1].header.id).unwrap() else {
         panic!("there too")
     };
     assert_eq!(
@@ -866,16 +940,18 @@ async fn a_copy_goes_to_another_station_word_for_word() {
         "the body\nof it",
     ))
     .unwrap();
-    let id = bbs.select(&message::Selection::All).unwrap()[0].id;
+    let id = bbs.select(&message::Selection::All).unwrap()[0].header.id;
 
     bbs.copy_to(id, &station::Id::parse("VK2DOT").unwrap()).unwrap();
 
     let all = bbs.select(&message::Selection::All).unwrap();
     assert_eq!(all.len(), 2);
-    assert_eq!(all[1].dst, urf::types::message::testing::station("VK2DOT", ""));
-    assert_eq!(all[1].subject, "a notice");
-    assert_eq!(all[1].from.to_string(), "K1ABC", "a copy is sent by whoever copied it");
-    let Read::Message(read) = bbs.read(all[1].id).unwrap() else { panic!("a copy is a message") };
+    assert_eq!(all[1].header.dst, urf::types::message::testing::station("VK2DOT", ""));
+    assert_eq!(all[1].header.subject, "a notice");
+    assert_eq!(all[1].header.from.to_string(), "K1ABC", "a copy is sent by whoever copied it");
+    let Read::Message(read) = bbs.read(&all[1].name).unwrap() else {
+        panic!("a copy is a message")
+    };
     assert_eq!(read.body, "the body\nof it");
 }
 
@@ -1002,11 +1078,15 @@ async fn the_bbs_stamps_and_ages_messages_by_the_clock_it_is_given() {
     .unwrap();
 
     let all = bbs.select(&message::Selection::All).unwrap();
-    assert_eq!(all[1].created, tests_support::NOW, "stored at the clock's moment");
-    let aged: Vec<_> =
-        bbs.select(&message::Selection::OlderThan(30)).unwrap().iter().map(|h| h.id).collect();
+    assert_eq!(all[1].header.created, tests_support::NOW, "stored at the clock's moment");
+    let aged: Vec<_> = bbs
+        .select(&message::Selection::OlderThan(30))
+        .unwrap()
+        .iter()
+        .map(|entry| entry.header.id)
+        .collect();
     assert_eq!(aged, [old]);
-    assert!(matches!(bbs.read(old).unwrap(), Read::Message(_)));
+    assert!(matches!(bbs.read(&name("K1ABC/1")).unwrap(), Read::Message(_)));
     assert_eq!(
         messages.get_header(old).unwrap().unwrap().read_at,
         Some(tests_support::NOW),
@@ -1035,7 +1115,7 @@ async fn the_messages_under_some_numbers_are_found_killed_or_not_whoever_they_ar
     let under = |text: &str| -> Vec<String> {
         let message::Selection::Numbered(numbered) = selected(text) else { panic!("{text}") };
         let found = bbs.under(&numbered[0]).unwrap();
-        found.iter().map(|h| h.subject.clone()).collect()
+        found.iter().map(|entry| entry.header.subject.clone()).collect()
     };
     assert_eq!(under("WX/1-3"), ["One", "Two", "Three"]);
     assert_eq!(under("K1ABC/1"), ["Theirs"]);

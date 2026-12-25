@@ -785,6 +785,7 @@ mod tests {
                 jiff::Timestamp::UNIX_EPOCH,
             )
         };
+        let sent = urf::types::message::testing::entry("N7LEM.SENT/3", sent);
         let listed = Value::MsgList(urf::types::message::Selection::Listed(vec![sent]));
         assert_eq!(listed.to_string(), "N7LEM.SENT/3");
         let printed = |viewer: &str| {
@@ -793,11 +794,11 @@ mod tests {
         let header = "   ID Typ Stat From       To         Subject\n";
         assert_eq!(
             printed("N7LEM"),
-            vec![Response::Output(format!("{header}    3 P   N    N7LEM      SENT       Hi\n"))]
+            vec![Response::Output(format!("{header}    3 P   N    N7LEM      a@b.exampl Hi\n"))]
         );
         assert_eq!(
             printed("KZ2X"),
-            vec![Response::Output(format!("{header}    3 P   N    N7LEM      N7LEM.SENT Hi\n"))]
+            vec![Response::Output(format!("{header}    3 P   N    N7LEM      a@b.exampl Hi\n"))]
         );
     }
 

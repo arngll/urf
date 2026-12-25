@@ -53,23 +53,73 @@ fn header() -> impl Strategy<Value = message::Header> {
         })
 }
 
-fn headers() -> impl Strategy<Value = Vec<message::Header>> {
+#[derive(Debug, Clone)]
+struct Stored {
+    header: message::Header,
+    places: Vec<message::Name>,
+}
+
+fn messages() -> impl Strategy<Value = Vec<Stored>> {
     prop::collection::vec(header(), 0..24).prop_map(|headers| {
         let mut given: BTreeMap<String, u32> = BTreeMap::new();
         headers
             .into_iter()
             .enumerate()
             .map(|(n, h)| {
-                let number = given.entry(h.area().to_string()).or_insert(0);
-                *number += 1;
-                message::Header {
-                    id: message::Id(u32::try_from(n).unwrap() + 1),
-                    number: message::Number::new(*number).unwrap(),
-                    ..h
-                }
+                let places = message::areas_of(&h.from, &h.dst)
+                    .into_iter()
+                    .map(|area| {
+                        let number = given.entry(area.to_string()).or_insert(0);
+                        *number += 1;
+                        message::Name { area, number: message::Number::new(*number).unwrap() }
+                    })
+                    .collect();
+                let id = message::Id(u32::try_from(n).unwrap() + 1);
+                Stored { header: message::Header { id, ..h }, places }
             })
             .collect()
     })
+}
+
+#[derive(Debug, Clone)]
+struct Shown {
+    header: message::Header,
+    listed_as: message::Name,
+    places: Vec<message::Name>,
+}
+
+fn shown(
+    stored: &[Stored],
+    which: &Selection,
+    operator: &station::Callsign,
+    sysop: bool,
+    killed: bool,
+) -> Vec<Shown> {
+    let open = |place: &&message::Name| match &place.area {
+        message::Area::To(_) => true,
+        message::Area::Sent(sender) => sysop || sender.is(operator.as_str()),
+    };
+    stored
+        .iter()
+        .filter(|m| m.header.killed == killed && m.header.readable_by(operator, sysop))
+        .filter_map(|m| {
+            let places: Vec<message::Name> = m.places.iter().filter(open).cloned().collect();
+            let listed_as =
+                places.iter().find(|place| mentions(which, place)).or(places.first())?.clone();
+            Some(Shown { header: m.header.clone(), listed_as, places })
+        })
+        .collect()
+}
+
+fn mentions(which: &Selection, place: &message::Name) -> bool {
+    match which {
+        Selection::Area(area) => *area == place.area,
+        Selection::Numbered(numbered) => names(numbered, place),
+        Selection::Listed(listed) => listed.iter().any(|entry| entry.name == *place),
+        Selection::And(a, b) | Selection::Or(a, b) => mentions(a, place) || mentions(b, place),
+        Selection::Last(_, of) | Selection::Reversed(of) => mentions(of, place),
+        _ => false,
+    }
 }
 
 fn number() -> impl Strategy<Value = message::Number> {
@@ -90,33 +140,69 @@ fn numbered(calls: &'static [&'static str]) -> impl Strategy<Value = Vec<message
     prop::collection::vec(numbers, 0..4)
 }
 
-fn listed() -> impl Strategy<Value = Vec<message::Header>> {
-    let one = (prop::sample::select(CALLS), number()).prop_map(|(to, number)| {
-        urf::types::message::testing::header(number.get(), message::Type::Personal, "", to, "", NOW)
+fn listed() -> impl Strategy<Value = Vec<message::Entry>> {
+    let one = (area(CALLS), number()).prop_map(|(area, number)| message::Entry {
+        name: message::Name { area, number },
+        header: urf::types::message::testing::header(1, message::Type::Personal, "", "", "", NOW),
     });
     prop::collection::vec(one, 0..6)
 }
 
-fn names(numbered: &[message::Numbered], h: &message::Header) -> bool {
+fn names(numbered: &[message::Numbered], place: &message::Name) -> bool {
     numbered
         .iter()
-        .any(|n| n.area == h.area() && n.spans.iter().any(|span| span.contains(h.number)))
+        .any(|n| n.area == place.area && n.spans.iter().any(|span| span.contains(place.number)))
 }
 
-type Sequences = BTreeMap<Name, BTreeSet<message::Id>>;
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Marked {
+    ToAddressee,
+    Sent,
+}
+
+impl From<&message::Area> for Marked {
+    fn from(area: &message::Area) -> Self {
+        match area {
+            message::Area::To(_) => Self::ToAddressee,
+            message::Area::Sent(_) => Self::Sent,
+        }
+    }
+}
+
+type Sequences = BTreeMap<Name, BTreeSet<(message::Id, Marked)>>;
 
 fn todo() -> Name {
     "todo".parse().unwrap()
 }
 
 fn sequences() -> impl Strategy<Value = Sequences> {
-    let members = || prop::collection::btree_set((1u32..26).prop_map(message::Id), 0..24);
+    let members = || {
+        let member = (
+            (1u32..26).prop_map(message::Id),
+            prop::sample::select(vec![Marked::ToAddressee, Marked::Sent]),
+        );
+        prop::collection::btree_set(member, 0..36)
+    };
     (members(), members())
         .prop_map(|(seen, others)| BTreeMap::from([(Name::seen(), seen), (todo(), others)]))
 }
 
-fn mail() -> impl Strategy<Value = (Vec<message::Header>, Sequences)> {
-    (headers(), sequences())
+fn sequences_alike_in_every_area() -> impl Strategy<Value = Sequences> {
+    let members = || {
+        prop::collection::btree_set((1u32..26).prop_map(message::Id), 0..24).prop_map(|ids| {
+            ids.into_iter().flat_map(|id| [(id, Marked::ToAddressee), (id, Marked::Sent)]).collect()
+        })
+    };
+    (members(), members())
+        .prop_map(|(seen, others)| BTreeMap::from([(Name::seen(), seen), (todo(), others)]))
+}
+
+fn mail() -> impl Strategy<Value = (Vec<Stored>, Sequences)> {
+    (messages(), sequences())
+}
+
+fn mail_marked_alike() -> impl Strategy<Value = (Vec<Stored>, Sequences)> {
+    (messages(), sequences_alike_in_every_area())
 }
 
 fn mark(store: &Handle, call: &str, name: &Name, which: &Selection) {
@@ -130,16 +216,30 @@ fn mark(store: &Handle, call: &str, name: &Name, which: &Selection) {
 }
 
 fn mark_all(store: &Handle, call: &str, sequences: &Sequences) {
+    let places: Vec<(message::Id, message::Name)> = store
+        .all_headers()
+        .unwrap()
+        .iter()
+        .flat_map(|h| store.places(h.id).unwrap().into_iter().map(|place| (h.id, place)))
+        .collect();
     for (name, members) in sequences {
-        let members =
-            store.all_headers().unwrap().into_iter().filter(|h| members.contains(&h.id)).collect();
-        mark(store, call, name, &Selection::Listed(members));
+        for kind in [Marked::ToAddressee, Marked::Sent] {
+            let marked = places
+                .iter()
+                .filter(|(id, place)| {
+                    Marked::from(&place.area) == kind && members.contains(&(*id, kind))
+                })
+                .map(|(_, place)| place.clone().into())
+                .collect();
+            mark(store, call, name, &Selection::Numbered(marked));
+        }
         mark(store, "KZ2X", name, &Selection::All);
     }
 }
 
-fn is_member(sequences: &Sequences, name: &Name, id: message::Id) -> bool {
-    sequences.get(name).is_some_and(|members| members.contains(&id))
+fn is_member(sequences: &Sequences, name: &Name, m: &Shown) -> bool {
+    let member = (m.header.id, Marked::from(&m.listed_as.area));
+    sequences.get(name).is_some_and(|members| members.contains(&member))
 }
 
 fn leaf() -> impl Strategy<Value = Selection> {
@@ -210,12 +310,12 @@ fn scope(killed: bool) -> Scope {
     Scope { operator: station::Callsign::of("N7LEM").unwrap(), sysop: false, now: NOW, killed }
 }
 
-fn stored(all: &[message::Header], sequences: &Sequences) -> Handle {
+fn stored(all: &[Stored], sequences: &Sequences) -> Handle {
     let messages =
         Handle::open(std::path::Path::new(":memory:"), &urf::types::station::testing::id("N7LEM"))
             .unwrap();
     let partner = station::Id::try_from("W1AW").unwrap();
-    for h in all {
+    for Stored { header: h, places } in all {
         let new = message::New {
             msg_type: h.msg_type,
             from: h.from.clone(),
@@ -225,10 +325,10 @@ fn stored(all: &[message::Header], sequences: &Sequences) -> Handle {
         };
         let id = messages.create_message(new, "").unwrap();
         assert_eq!(id, h.id);
-        assert_eq!(messages.get_header(id).unwrap().unwrap().name(), h.name());
+        assert_eq!(messages.places(id).unwrap(), *places);
     }
     mark_all(&messages, "N7LEM", sequences);
-    for h in all {
+    for Stored { header: h, .. } in all {
         let id = h.id;
         if let Some(read_at) = h.read_at {
             messages.mark_read(id, read_at).unwrap();
@@ -253,37 +353,44 @@ fn stored(all: &[message::Header], sequences: &Sequences) -> Handle {
 struct Case {
     scope: Scope,
     messages: Handle,
-    all: Vec<message::Header>,
+    all: Vec<Stored>,
     sequences: Sequences,
 }
 
 impl Case {
-    fn new((all, sequences): (Vec<message::Header>, Sequences), killed: bool) -> Self {
+    fn new((all, sequences): (Vec<Stored>, Sequences), killed: bool) -> Self {
         Self { scope: scope(killed), messages: stored(&all, &sequences), all, sequences }
     }
 
     fn picked(&self, which: &Selection) -> Vec<message::Id> {
-        self.messages.select(which, &self.scope).unwrap().into_iter().map(|h| h.id).collect()
+        let entries = self.messages.select(which, &self.scope).unwrap();
+        entries.into_iter().map(|entry| entry.header.id).collect()
+    }
+
+    fn listed(&self, which: &Selection) -> Vec<(message::Id, message::Name)> {
+        let entries = self.messages.select(which, &self.scope).unwrap();
+        entries.into_iter().map(|entry| (entry.header.id, entry.name)).collect()
     }
 
     fn universe(&self) -> Vec<message::Id> {
-        self.all.iter().filter(|h| self.shown(h)).map(|h| h.id).collect()
+        self.shown(&Selection::All).into_iter().map(|m| m.header.id).collect()
     }
 
-    fn shown(&self, h: &message::Header) -> bool {
-        h.killed == self.scope.killed && h.readable_by(&self.scope.operator, self.scope.sysop)
+    fn shown(&self, which: &Selection) -> Vec<Shown> {
+        shown(&self.all, which, &self.scope.operator, self.scope.sysop, self.scope.killed)
     }
 
-    fn admits(&self, which: &Selection, h: &message::Header) -> bool {
+    fn admits(&self, which: &Selection, m: &Shown) -> bool {
         let now = self.scope.now;
+        let h = &m.header;
         match which {
             Selection::All => true,
-            Selection::New => !is_member(&self.sequences, &Name::seen(), h.id),
-            Selection::Sequence(name) => is_member(&self.sequences, name, h.id),
+            Selection::New => !is_member(&self.sequences, &Name::seen(), m),
+            Selection::Sequence(name) => is_member(&self.sequences, name, m),
             Selection::Mine => h.dst.names(self.scope.operator.as_str()),
-            Selection::Numbered(numbered) => names(numbered, h),
-            Selection::Area(area) => h.area() == *area,
-            Selection::Listed(listed) => listed.iter().any(|l| l.name() == h.name()),
+            Selection::Numbered(numbered) => m.places.iter().any(|p| names(numbered, p)),
+            Selection::Area(area) => m.places.iter().any(|p| p.area == *area),
+            Selection::Listed(listed) => listed.iter().any(|entry| m.places.contains(&entry.name)),
             Selection::From(call) => h.from.is(call),
             Selection::To(call) => h.dst.names(call),
             Selection::At(bbs) => matches!(
@@ -302,25 +409,25 @@ impl Case {
             Selection::Since(date) => {
                 h.created >= date.to_zoned_datetime(jiff::tz::TimeZone::UTC).unwrap().timestamp()
             }
-            Selection::And(a, b) => self.admits(a, h) && self.admits(b, h),
-            Selection::Or(a, b) => self.admits(a, h) || self.admits(b, h),
-            Selection::Not(a) => !self.admits(a, h),
-            Selection::Reversed(a) => self.admits(a, h),
+            Selection::And(a, b) => self.admits(a, m) && self.admits(b, m),
+            Selection::Or(a, b) => self.admits(a, m) || self.admits(b, m),
+            Selection::Not(a) => !self.admits(a, m),
+            Selection::Reversed(a) => self.admits(a, m),
             Selection::Last(..) => unreachable!("a last-of selection is not a filter"),
         }
     }
 
-    fn naive(&self, which: &Selection) -> Vec<message::Id> {
-        let mut ids: Vec<message::Id> = self
-            .all
-            .iter()
-            .filter(|h| self.shown(h) && self.admits(which, h))
-            .map(|h| h.id)
+    fn naive(&self, which: &Selection) -> Vec<(message::Id, message::Name)> {
+        let mut listed: Vec<(message::Id, message::Name)> = self
+            .shown(which)
+            .into_iter()
+            .filter(|m| self.admits(which, m))
+            .map(|m| (m.header.id, m.listed_as))
             .collect();
         if reversed(which) {
-            ids.reverse();
+            listed.reverse();
         }
-        ids
+        listed
     }
 }
 
@@ -362,7 +469,7 @@ fn a_selection_picks_what_a_naive_filter_over_each_header_admits() {
     runner()
         .run(&(boolean(), mail(), any::<bool>()), |(which, all, killed)| {
             let case = Case::new(all, killed);
-            prop_assert_eq!(case.picked(&which), case.naive(&which), "{}", which);
+            prop_assert_eq!(case.listed(&which), case.naive(&which), "{}", which);
             Ok(())
         })
         .unwrap();
@@ -371,60 +478,75 @@ fn a_selection_picks_what_a_naive_filter_over_each_header_admits() {
 #[test]
 fn and_is_intersection_in_the_order_of_its_first_selection() {
     runner()
-        .run(&(any_selection(), any_selection(), mail(), any::<bool>()), |(a, b, all, killed)| {
-            let case = Case::new(all, killed);
-            let of_b = case.picked(&b);
-            let expected: Vec<message::Id> =
-                case.picked(&a).into_iter().filter(|id| of_b.contains(id)).collect();
-            prop_assert_eq!(case.picked(&and(&a, &b)), expected);
-            prop_assert_eq!(sorted(case.picked(&and(&a, &b))), sorted(case.picked(&and(&b, &a))));
-            prop_assert_eq!(case.picked(&and(&a, &Selection::All)), case.picked(&a));
-            prop_assert_eq!(case.picked(&and(&a, &not(&a))), Vec::<message::Id>::new());
-            Ok(())
-        })
+        .run(
+            &(any_selection(), any_selection(), mail_marked_alike(), any::<bool>()),
+            |(a, b, all, killed)| {
+                let case = Case::new(all, killed);
+                let of_b = case.picked(&b);
+                let expected: Vec<message::Id> =
+                    case.picked(&a).into_iter().filter(|id| of_b.contains(id)).collect();
+                prop_assert_eq!(case.picked(&and(&a, &b)), expected);
+                prop_assert_eq!(
+                    sorted(case.picked(&and(&a, &b))),
+                    sorted(case.picked(&and(&b, &a)))
+                );
+                prop_assert_eq!(case.picked(&and(&a, &Selection::All)), case.picked(&a));
+                prop_assert_eq!(case.picked(&and(&a, &not(&a))), Vec::<message::Id>::new());
+                Ok(())
+            },
+        )
         .unwrap();
 }
 
 #[test]
 fn or_is_union_in_id_order_and_commutes() {
     runner()
-        .run(&(any_selection(), any_selection(), mail(), any::<bool>()), |(a, b, all, killed)| {
-            let case = Case::new(all, killed);
-            let (of_a, of_b) = (case.picked(&a), case.picked(&b));
-            let expected: Vec<message::Id> = case
-                .all
-                .iter()
-                .map(|h| h.id)
-                .filter(|id| of_a.contains(id) || of_b.contains(id))
-                .collect();
-            prop_assert_eq!(case.picked(&or(&a, &b)), expected);
-            prop_assert_eq!(case.picked(&or(&a, &b)), case.picked(&or(&b, &a)));
-            prop_assert_eq!(case.picked(&or(&a, &not(&a))), case.universe());
-            prop_assert_eq!(case.picked(&not(&and(&a, &b))), case.picked(&or(&not(&a), &not(&b))));
-            prop_assert_eq!(
-                case.picked(&not(&or(&a, &b))),
-                sorted(case.picked(&and(&not(&a), &not(&b))))
-            );
-            Ok(())
-        })
+        .run(
+            &(any_selection(), any_selection(), mail_marked_alike(), any::<bool>()),
+            |(a, b, all, killed)| {
+                let case = Case::new(all, killed);
+                let (of_a, of_b) = (case.picked(&a), case.picked(&b));
+                let expected: Vec<message::Id> = case
+                    .all
+                    .iter()
+                    .map(|m| m.header.id)
+                    .filter(|id| of_a.contains(id) || of_b.contains(id))
+                    .collect();
+                prop_assert_eq!(case.picked(&or(&a, &b)), expected);
+                prop_assert_eq!(case.picked(&or(&a, &b)), case.picked(&or(&b, &a)));
+                prop_assert_eq!(case.picked(&or(&a, &not(&a))), case.universe());
+                prop_assert_eq!(
+                    case.picked(&not(&and(&a, &b))),
+                    case.picked(&or(&not(&a), &not(&b)))
+                );
+                prop_assert_eq!(
+                    case.picked(&not(&or(&a, &b))),
+                    sorted(case.picked(&and(&not(&a), &not(&b))))
+                );
+                Ok(())
+            },
+        )
         .unwrap();
 }
 
 #[test]
 fn reversing_twice_and_negating_twice_change_nothing_but_order() {
     runner()
-        .run(&(any_selection(), 0usize..8, mail(), any::<bool>()), |(a, n, all, killed)| {
-            let case = Case::new(all, killed);
-            let of_a = case.picked(&a);
-            let mut backwards = of_a.clone();
-            backwards.reverse();
-            prop_assert_eq!(case.picked(&reverse(&a)), backwards);
-            prop_assert_eq!(case.picked(&reverse(&reverse(&a))), of_a.clone());
-            prop_assert_eq!(case.picked(&not(&not(&a))), sorted(of_a.clone()));
-            let last = Selection::Last(n, Box::new(a.clone()));
-            prop_assert_eq!(case.picked(&last), of_a[of_a.len().saturating_sub(n)..].to_vec());
-            Ok(())
-        })
+        .run(
+            &(any_selection(), 0usize..8, mail_marked_alike(), any::<bool>()),
+            |(a, n, all, killed)| {
+                let case = Case::new(all, killed);
+                let of_a = case.picked(&a);
+                let mut backwards = of_a.clone();
+                backwards.reverse();
+                prop_assert_eq!(case.picked(&reverse(&a)), backwards);
+                prop_assert_eq!(case.picked(&reverse(&reverse(&a))), of_a.clone());
+                prop_assert_eq!(case.picked(&not(&not(&a))), sorted(of_a.clone()));
+                let last = Selection::Last(n, Box::new(a.clone()));
+                prop_assert_eq!(case.picked(&last), of_a[of_a.len().saturating_sub(n)..].to_vec());
+                Ok(())
+            },
+        )
         .unwrap();
 }
 
@@ -495,30 +617,34 @@ struct Reader {
     sequences: Sequences,
 }
 
-fn reference(reader: &Reader, which: &Selection, stored: &[message::Header]) -> Vec<message::Id> {
-    let shown: Vec<message::Header> = stored
-        .iter()
-        .filter(|h| h.killed == which.killed() && h.readable_by(&reader.operator, reader.sysop))
-        .cloned()
-        .collect();
-    evaluate(reader, which, &shown).into_iter().map(|h| h.id).collect()
+fn reference(
+    reader: &Reader,
+    which: &Selection,
+    stored: &[Stored],
+) -> Vec<(message::Id, message::Name)> {
+    let shown = shown(stored, which, &reader.operator, reader.sysop, which.killed());
+    let picked = evaluate(reader, which, &shown);
+    picked.into_iter().map(|m| (m.header.id, m.listed_as)).collect()
 }
 
-fn evaluate(reader: &Reader, which: &Selection, all: &[message::Header]) -> Vec<message::Header> {
-    let keep = |f: &dyn Fn(&message::Header) -> bool| -> Vec<message::Header> {
-        all.iter().filter(|h| f(h)).cloned().collect()
+fn evaluate(reader: &Reader, which: &Selection, all: &[Shown]) -> Vec<Shown> {
+    let keep_shown = |f: &dyn Fn(&Shown) -> bool| -> Vec<Shown> {
+        all.iter().filter(|m| f(m)).cloned().collect()
     };
+    let keep = |f: &dyn Fn(&message::Header) -> bool| keep_shown(&|m| f(&m.header));
     let ids = |of: &Selection| -> Vec<message::Id> {
-        evaluate(reader, of, all).into_iter().map(|h| h.id).collect()
+        evaluate(reader, of, all).into_iter().map(|m| m.header.id).collect()
     };
     let now = NOW;
     match which {
         Selection::All => all.to_vec(),
-        Selection::New => keep(&|h| !is_member(&reader.sequences, &Name::seen(), h.id)),
-        Selection::Sequence(name) => keep(&|h| is_member(&reader.sequences, name, h.id)),
+        Selection::New => keep_shown(&|m| !is_member(&reader.sequences, &Name::seen(), m)),
+        Selection::Sequence(name) => keep_shown(&|m| is_member(&reader.sequences, name, m)),
         Selection::Mine => keep(&|h| h.dst.names(reader.operator.as_str())),
-        Selection::Numbered(numbered) => keep(&|h| names(numbered, h)),
-        Selection::Area(area) => keep(&|h| h.area() == *area),
+        Selection::Numbered(numbered) => {
+            keep_shown(&|m| m.places.iter().any(|place| names(numbered, place)))
+        }
+        Selection::Area(area) => keep_shown(&|m| m.places.iter().any(|p| p.area == *area)),
         Selection::From(call) => keep(&|h| h.from.is(call)),
         Selection::To(call) => keep(&|h| h.dst.names(call)),
         Selection::At(bbs) => keep(
@@ -545,7 +671,7 @@ fn evaluate(reader: &Reader, which: &Selection, all: &[message::Header]) -> Vec<
         }
         Selection::And(a, b) => {
             let b = ids(b);
-            evaluate(reader, a, all).into_iter().filter(|h| b.contains(&h.id)).collect()
+            evaluate(reader, a, all).into_iter().filter(|m| b.contains(&m.header.id)).collect()
         }
         Selection::Or(a, b) => {
             let (a, b) = (ids(a), ids(b));
@@ -560,7 +686,9 @@ fn evaluate(reader: &Reader, which: &Selection, all: &[message::Header]) -> Vec<
             picked.reverse();
             picked
         }
-        Selection::Listed(headers) => keep(&|h| headers.iter().any(|l| l.name() == h.name())),
+        Selection::Listed(entries) => {
+            keep_shown(&|m| entries.iter().any(|entry| m.places.contains(&entry.name)))
+        }
     }
 }
 
@@ -613,9 +741,19 @@ fn the_bbs_selects_in_the_store_what_a_reference_evaluator_picks_from_the_header
                 }
                 let reader =
                     Reader { operator: station::Callsign::of(call).unwrap(), sysop, sequences };
-                let expected = reference(&reader, &which, &store.all_headers().unwrap());
-                let selected: Vec<message::Id> =
-                    bbs.select(&which).unwrap().into_iter().map(|h| h.id).collect();
+                let stored: Vec<Stored> = store
+                    .all_headers()
+                    .unwrap()
+                    .into_iter()
+                    .map(|header| Stored { places: store.places(header.id).unwrap(), header })
+                    .collect();
+                let expected = reference(&reader, &which, &stored);
+                let selected: Vec<(message::Id, message::Name)> = bbs
+                    .select(&which)
+                    .unwrap()
+                    .into_iter()
+                    .map(|entry| (entry.header.id, entry.name))
+                    .collect();
                 prop_assert_eq!(selected, expected, "{}", which);
                 Ok(())
             },

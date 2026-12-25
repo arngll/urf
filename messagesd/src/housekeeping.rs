@@ -207,8 +207,8 @@ mod tests {
         }
         let mut expired = store.expired(&config.lifetimes(now)).unwrap();
         for found in &mut expired {
-            let given = headers.iter().find(|h| h.id == found.id).unwrap();
-            found.delivered = given.delivered;
+            let given = headers.iter().find(|h| h.id == found.header.id).unwrap();
+            found.header.delivered = given.delivered;
         }
         expire(&expired, queued, now)
     }

@@ -179,12 +179,11 @@ fn an_older_store_keeps_its_read_messages_read_when_the_flag_column_goes() {
                  at_bbs TEXT NOT NULL DEFAULT '', bid TEXT NOT NULL DEFAULT '', \
                  subject TEXT NOT NULL DEFAULT '', body_length INTEGER NOT NULL DEFAULT 0, \
                  created TEXT NOT NULL, read_at TEXT, forwarded_at TEXT, \
-                 area TEXT NOT NULL, number INTEGER NOT NULL, \
                  read INTEGER NOT NULL DEFAULT 0, killed INTEGER NOT NULL DEFAULT 0, \
                  held INTEGER NOT NULL DEFAULT 0, delivered INTEGER NOT NULL DEFAULT 0);\n\
-             INSERT INTO message_headers (id, msg_type, from_call, to_call, area, number, created, read) VALUES \
-                 (1, 'P', 'W1AW', 'N7LEM', 'N7LEM', 1, '2023-11-14T22:13:20Z', 1), \
-                 (2, 'P', 'W1AW', 'N7LEM', 'N7LEM', 2, '2023-11-14T22:13:20Z', 0);",
+             INSERT INTO message_headers (id, msg_type, from_call, to_call, created, read) VALUES \
+                 (1, 'P', 'W1AW', 'N7LEM', '2023-11-14T22:13:20Z', 1), \
+                 (2, 'P', 'W1AW', 'N7LEM', '2023-11-14T22:13:20Z', 0);",
     )
     .unwrap();
     drop(conn);
@@ -583,7 +582,7 @@ fn the_body_length_is_the_length_of_the_body_the_store_was_given() {
     let listed = store
         .list_for_user(&urf::types::station::testing::who("VK2DOT"), message::Id(0), 100)
         .unwrap();
-    assert_eq!(listed[0].body_length, 5);
+    assert_eq!(listed[0].header.body_length, 5);
 }
 
 #[test]
@@ -613,10 +612,10 @@ fn a_row_with_an_address_in_to_or_at_reads_as_an_email_destination() {
     Connection::open(&path)
         .unwrap()
         .execute_batch(
-            "INSERT INTO message_headers (id, msg_type, from_call, to_call, at_bbs, area, number, bid, created) VALUES \
-                 (1, 'P', 'W1AW', 'USER@EXAMPLE.COM', '', 'W1AW.SENT', 1, '1_N7LEM', '2023-11-14T22:13:20Z'), \
-                 (2, 'P', 'W1AW', 'N7LEM', 'OPERATOR@EXAMPLE.NET', 'W1AW.SENT', 2, '2_N7LEM', '2023-11-14T22:13:20Z'), \
-                 (3, 'P', 'W1AW', 'N7LEM', 'NOAM', 'N7LEM', 1, '3_N7LEM', '2023-11-14T22:13:20Z');",
+            "INSERT INTO message_headers (id, msg_type, from_call, to_call, at_bbs, bid, created) VALUES \
+                 (1, 'P', 'W1AW', 'USER@EXAMPLE.COM', '', '1_N7LEM', '2023-11-14T22:13:20Z'), \
+                 (2, 'P', 'W1AW', 'N7LEM', 'OPERATOR@EXAMPLE.NET', '2_N7LEM', '2023-11-14T22:13:20Z'), \
+                 (3, 'P', 'W1AW', 'N7LEM', 'NOAM', '3_N7LEM', '2023-11-14T22:13:20Z');",
         )
         .unwrap();
 
@@ -675,9 +674,9 @@ fn a_store_whose_messages_have_bids_longer_than_twelve_octets_gives_each_a_new_o
     Connection::open(&db_path)
         .unwrap()
         .execute_batch(
-            "INSERT INTO message_headers (id, msg_type, from_call, to_call, at_bbs, area, number, bid, created) VALUES \
-                 (1, 'P', 'W1AW', 'N7LEM', '', 'N7LEM', 1, 'N7LEM_DIDADIT_1', '2023-11-14T22:13:20Z'), \
-                 (1234567, 'P', 'W1AW', 'N7LEM', '', 'N7LEM', 2, '1234567_N7LEM', '2023-11-14T22:13:20Z');",
+            "INSERT INTO message_headers (id, msg_type, from_call, to_call, at_bbs, bid, created) VALUES \
+                 (1, 'P', 'W1AW', 'N7LEM', '', 'N7LEM_DIDADIT_1', '2023-11-14T22:13:20Z'), \
+                 (1234567, 'P', 'W1AW', 'N7LEM', '', '1234567_N7LEM', '2023-11-14T22:13:20Z');",
         )
         .unwrap();
 

@@ -403,6 +403,25 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn the_sent_directory_has_what_the_user_sent() {
+        let messages = files::testing::filed();
+        let node_id = station::Id::parse("N7LEM").unwrap();
+        let mut sender =
+            SftpSession::new(messages.clone(), node_id, station::Callsign::new("W1AW").unwrap());
+        let names = |session: &SftpSession, path: &str| -> Vec<String> {
+            let entries = session.build_dir_entries(Path::new(path)).unwrap();
+            entries.into_iter().map(|entry| entry.filename).collect()
+        };
+        assert_eq!(names(&sender, "/"), [".", "..", "bulletins", "personal", "sent"]);
+        assert_eq!(names(&sender, "/sent"), [".", "..", "1_x.txt", "2_x.txt"]);
+        assert_eq!(opened(&mut sender, "/sent/1_x.txt").await, Ok(()));
+        let mut other =
+            SftpSession::new(messages, node_id, station::Callsign::new("N7LEM").unwrap());
+        assert_eq!(names(&other, "/sent"), [".", ".."]);
+        assert_eq!(opened(&mut other, "/sent/1_x.txt").await, Err(StatusCode::NoSuchFile));
+    }
+
+    #[tokio::test]
     async fn a_bulletin_is_served_from_its_category_only() {
         let mut session = seeded();
         assert_eq!(opened(&mut session, "/bulletins/WX/1_x.txt").await, Ok(()));

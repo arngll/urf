@@ -610,6 +610,45 @@ mod tests {
     }
 
     #[test]
+    fn the_sent_mailbox_has_all_the_user_sent_seen_and_by_its_number_there() {
+        let store = messagesd::test_util::served().client.messages;
+        let mut bulletin = test_message("N7LEM", "WX", "Weather report");
+        bulletin.msg_type = message::Type::Bulletin;
+        let mut email = test_message("N7LEM", "", "To the Internet");
+        email.dst = message::Destination::Email("a@b.example".parse().unwrap());
+        for sent in [
+            test_message("W1AW", "N7LEM", "Not sent by N7LEM"),
+            test_message("N7LEM", "K1ABC", "Killed"),
+            bulletin,
+            test_message("W1AW", "K1ABC", "Not sent by N7LEM"),
+            email,
+            test_message("N7LEM", "N7LEM", "To oneself"),
+        ] {
+            store.create_message(sent, "body").unwrap();
+        }
+        store.kill_message(message::Id(2)).unwrap();
+        let msgs = load_mailbox(&store, &who("N7LEM"), &Mailbox::Sent).unwrap();
+        let uids: Vec<(u32, message::Id)> =
+            msgs.iter().map(|msg| (msg.uid.get(), msg.header.id)).collect();
+        assert_eq!(uids, [(2, message::Id(3)), (3, message::Id(5)), (4, message::Id(6))]);
+        assert_eq!(uid_next(&msgs).get(), 5);
+        assert_eq!(unseen(&msgs), 0);
+        let inbox = load_mailbox(&store, &who("N7LEM"), &Mailbox::Inbox).unwrap();
+        let uids: Vec<(u32, message::Id)> =
+            inbox.iter().map(|msg| (msg.uid.get(), msg.header.id)).collect();
+        assert_eq!(uids, [(1, message::Id(1)), (2, message::Id(6))]);
+        assert_eq!(unseen(&inbox), 2);
+    }
+
+    #[test]
+    fn a_bulletin_category_that_has_the_name_of_a_sent_area_is_empty() {
+        let store = messagesd::test_util::served().client.messages;
+        store.create_message(test_message("W1AW", "K1ABC", "Private"), "body").unwrap();
+        let mailbox = Mailbox::Bulletins("W1AW.SENT".into());
+        assert_eq!(load_mailbox(&store, &who("N7LEM"), &mailbox).unwrap(), []);
+    }
+
+    #[test]
     fn load_mailbox_bulletin_category() {
         let store = messagesd::test_util::served().client.messages;
 
@@ -633,10 +672,13 @@ mod tests {
     }
 
     #[test]
-    fn a_mailbox_is_the_inbox_or_a_bulletin_category_and_nothing_else() {
+    fn a_mailbox_is_the_inbox_the_sent_mailbox_or_a_bulletin_category_and_nothing_else() {
         assert_eq!("inbox".parse(), Ok(Mailbox::Inbox));
+        assert_eq!("Sent".parse(), Ok(Mailbox::Sent));
         assert_eq!("Bulletins/WX".parse(), Ok(Mailbox::Bulletins("WX".into())));
         assert_eq!("Nonexistent".parse::<Mailbox>(), Err(NoSuchMailbox));
+        assert_eq!("sent".parse::<Mailbox>(), Err(NoSuchMailbox));
+        assert_eq!(Mailbox::Sent.to_string(), "Sent");
         assert_eq!(Mailbox::Bulletins("WX".into()).to_string(), "Bulletins/WX");
         assert_eq!(Mailbox::Inbox.to_string(), "INBOX");
     }
@@ -657,7 +699,7 @@ mod tests {
     // ── list_mailboxes ───────────────────────────────────────
 
     #[test]
-    fn list_mailboxes_includes_inbox_and_categories() {
+    fn list_mailboxes_includes_inbox_sent_and_categories() {
         let store = messagesd::test_util::served().client.messages;
 
         let mut hdr = test_message("W1AW", "WX", "Weather");
@@ -671,7 +713,12 @@ mod tests {
         let mailboxes = list_mailboxes(&store).unwrap();
         assert_eq!(
             mailboxes,
-            [Mailbox::Inbox, Mailbox::Bulletins("DX".into()), Mailbox::Bulletins("WX".into())]
+            [
+                Mailbox::Inbox,
+                Mailbox::Sent,
+                Mailbox::Bulletins("DX".into()),
+                Mailbox::Bulletins("WX".into())
+            ]
         );
     }
 
@@ -687,7 +734,7 @@ mod tests {
 
         assert_eq!(
             list_mailboxes(&store).unwrap(),
-            [Mailbox::Inbox, Mailbox::Bulletins("WX".into())]
+            [Mailbox::Inbox, Mailbox::Sent, Mailbox::Bulletins("WX".into())]
         );
     }
 
@@ -695,6 +742,6 @@ mod tests {
     fn list_mailboxes_empty_store() {
         let store = messagesd::test_util::served().client.messages;
         let mailboxes = list_mailboxes(&store).unwrap();
-        assert_eq!(mailboxes, vec![Mailbox::Inbox]);
+        assert_eq!(mailboxes, vec![Mailbox::Inbox, Mailbox::Sent]);
     }
 }

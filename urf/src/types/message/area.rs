@@ -311,8 +311,8 @@ mod tests {
     use proptest::prelude::*;
 
     use super::*;
-    use crate::types::message::testing::{NOW, header, station};
-    use crate::types::message::{Destination, Header, New, Selection, Type};
+    use crate::types::message::testing::{NOW, entry, header, station};
+    use crate::types::message::{Destination, Selection, Type};
     use crate::types::station::testing::who;
 
     fn number(n: u32) -> Number {
@@ -357,10 +357,11 @@ mod tests {
     }
 
     #[test]
-    fn an_area_is_whom_messages_are_to_or_what_one_user_sent_to_the_internet() {
+    fn an_area_is_whom_messages_are_to_or_what_one_user_sent() {
         assert_eq!(Area::from("wx"), Area::To("WX".into()));
         assert_eq!(Area::from("n7lem.sent"), Area::Sent("N7LEM".into()));
         assert_eq!(Area::from("SENT"), Area::To("SENT".into()));
+        assert_eq!(Area::from(".SENT"), Area::Sent("".into()));
         assert_eq!(Area::To("WX".into()).to_string(), "WX");
         assert_eq!(Area::Sent("N7LEM".into()).to_string(), "N7LEM.SENT");
         assert_eq!(Area::of_user(&who("N7LEM")), Area::To("N7LEM".into()));
@@ -378,6 +379,14 @@ mod tests {
     }
 
     #[test]
+    fn a_sent_area_is_open_to_its_sender_and_any_other_area_to_everyone() {
+        let sent = Area::Sent("N7LEM".into());
+        assert!(sent.open_to(&who("N7LEM")));
+        assert!(!sent.open_to(&who("KZ2X")));
+        assert!(Area::To("N7LEM".into()).open_to(&who("KZ2X")));
+    }
+
+    #[test]
     fn a_message_may_not_be_addressed_to_a_sent_area() {
         for (to, reserved) in
             [("SENT", true), ("n7lem.sent", true), ("SENTRY", false), ("WX", false)]
@@ -388,18 +397,30 @@ mod tests {
     }
 
     #[test]
-    fn a_message_is_in_the_area_it_is_addressed_to_or_in_its_senders_sent_area() {
-        let letter = header(1042, Type::Personal, "N7LEM", "KZ2X", "Hi", NOW);
-        let letter = Header { number: number(3), ..letter };
-        assert_eq!(letter.area(), Area::To("KZ2X".into()));
-        assert_eq!(letter.name().to_string(), "KZ2X/3");
+    fn a_message_is_in_the_area_it_is_addressed_to_and_in_its_senders_sent_area() {
+        let sent = Area::Sent("N7LEM".into());
+        let from = "N7LEM".into();
+        assert_eq!(
+            areas_of(&from, &station("K1ABC", "W1AW")),
+            [Area::To("K1ABC".into()), sent.clone()]
+        );
+        assert_eq!(areas_of(&from, &station("WX", "")), [Area::To("WX".into()), sent.clone()]);
+        assert_eq!(areas_of(&from, &station("N7LEM", "")), [Area::of_user(&who("N7LEM")), sent]);
+    }
+
+    #[test]
+    fn a_message_to_the_internet_is_in_its_senders_sent_area_only() {
         let to = Destination::Email("john@example.com".parse().unwrap());
-        let email = Header { dst: to.clone(), ..letter };
-        assert_eq!(email.area(), Area::Sent("N7LEM".into()));
-        assert_eq!(email.name().to_string(), "N7LEM.SENT/3");
-        assert_eq!(email.name().shown_to(&who("N7LEM")), "SENT/3");
-        let new = New { from: "N7LEM".into(), dst: to, ..Default::default() };
-        assert_eq!(new.area(), Area::Sent("N7LEM".into()));
+        assert_eq!(areas_of(&"N7LEM".into(), &to), [Area::Sent("N7LEM".into())]);
+    }
+
+    #[test]
+    fn a_name_is_an_area_and_a_number_and_ones_own_sent_area_is_sent() {
+        let name = Name { area: "N7LEM.SENT".into(), number: number(3) };
+        assert_eq!(name.to_string(), "N7LEM.SENT/3");
+        assert_eq!(name.shown_to(&who("N7LEM")), "SENT/3");
+        assert_eq!(name.shown_to(&who("KZ2X")), "N7LEM.SENT/3");
+        assert_eq!(Name { area: "KZ2X".into(), number: number(3) }.to_string(), "KZ2X/3");
     }
 
     #[test]
@@ -440,17 +461,14 @@ mod tests {
 
     #[test]
     fn a_listing_names_each_area_once_with_its_numbers_as_ranges() {
-        let listed = |to: &str, n: u32| Header {
-            number: number(n),
-            ..header(1000 + n, Type::Bulletin, "W1AW", to, "", NOW)
-        };
-        let headers =
-            [listed("WX", 1), listed("DX", 4), listed("WX", 2), listed("WX", 5), listed("DX", 3)];
+        let letter = header(1042, Type::Personal, "N7LEM", "KZ2X", "", NOW);
+        let entries = ["WX/1", "N7LEM.SENT/4", "WX/2", "WX/5", "N7LEM.SENT/3"]
+            .map(|name| entry(name, letter.clone()));
         assert_eq!(
-            numbers_of(&headers),
-            [numbered("WX", &[(1, 2), (5, 5)]), numbered("DX", &[(4, 4), (3, 3)])]
+            numbers_of(&entries),
+            [numbered("WX", &[(1, 2), (5, 5)]), numbered("N7LEM.SENT", &[(4, 4), (3, 3)])]
         );
-        assert_eq!(Selection::Listed(headers.to_vec()).to_string(), "WX/1-2,5 DX/4,3");
+        assert_eq!(Selection::Listed(entries.to_vec()).to_string(), "WX/1-2,5 N7LEM.SENT/4,3");
         assert_eq!(Selection::Listed(vec![]).to_string(), "");
     }
 
