@@ -279,6 +279,18 @@ A wrong SRP-6a proof counts as a wrong password does.  A caller has five
 minutes in all to log in, which is also what login(1) allows, because the
 waits alone come to 105 seconds.
 
+`ssh` counts refused passwords and not refused keys.  An SSH client offers
+the keys it has one after another, and a user with several would be made
+to wait although nobody guesses keys.  The SSH library (russh) waits a
+fixed time before it sends a refusal, which is one second here, and `ssh`
+waits for the growing time before it gives the library its answer.  The
+library can also close a connection after a number of refusals, but it
+counts the keys, and the request without credentials with which a client
+asks what it may use.  So `ssh` counts for itself, and after the tenth
+password the client is refused and then disconnected with the reason `Too
+many failed logins.`  The library's own limit is set to 20 refusals of any
+kind, which leaves room for the ten passwords and still bounds the rest.
+
 Once a caller has logged in and is about to be connected, `telnet` and
 `ssh` ask whether the caller is barred, with the same code as stationd's
 router

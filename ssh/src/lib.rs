@@ -18,10 +18,11 @@ use urf::station;
 use urf::store::StoreError;
 use urf::transport::Protocol;
 use urf_config::listener::Serves;
-use userd_client::auth::Flags;
-use userd_client::unless_answered;
+use userd_client::auth::{FailedLogins, Flags};
+use userd_client::{delay_refusal, unless_answered};
 
 const CIRCUIT_QUEUE: usize = 32;
+const MOST_ATTEMPTS: usize = 20;
 const CLOSES_WITHIN: Duration = Duration::from_secs(1);
 
 pub async fn serve<S>(
@@ -38,15 +39,19 @@ where
     let config = Arc::new(russh::server::Config {
         auth_rejection_time: Duration::from_secs(1),
         auth_rejection_time_initial: Some(Duration::from_secs(0)),
+        max_auth_attempts: MOST_ATTEMPTS,
         keys: vec![key],
         ..Default::default()
     });
     let running = TaskTracker::new();
+    let too_many_failed = CancellationToken::new();
     let caller = Caller {
         given,
         serves,
         answering,
         running: running.clone(),
+        failed_logins: FailedLogins::default(),
+        too_many_failed: too_many_failed.clone(),
         user: None,
         channels: HashMap::new(),
     };
@@ -55,11 +60,17 @@ where
     let (handle, session) = started?;
     tokio::pin!(session);
     let finished = async {
-        stop.cancelled().await;
+        let (reason, why) = tokio::select! {
+            () = stop.cancelled() => {
+                (Disconnect::ByApplication, "The station is shutting down.")
+            }
+            () = too_many_failed.cancelled() => {
+                (Disconnect::NoMoreAuthMethodsAvailable, "Too many failed logins.")
+            }
+        };
         running.close();
         running.wait().await;
-        let why = "The station is shutting down.".to_owned();
-        let _ = handle.disconnect(Disconnect::ByApplication, why, String::new()).await;
+        let _ = handle.disconnect(reason, why.to_owned(), String::new()).await;
     };
     let ended = tokio::select! {
         ended = &mut session => ended,
@@ -82,6 +93,8 @@ struct Caller {
     serves: Serves,
     answering: Answering,
     running: TaskTracker,
+    failed_logins: FailedLogins,
+    too_many_failed: CancellationToken,
     user: Option<station::Id>,
     channels: HashMap<ChannelId, Opened>,
 }
@@ -135,6 +148,13 @@ impl Caller {
         Ok(auth.log_in("SSH", operator, password).await?.is_ok())
     }
 
+    async fn refuse_password(&mut self) -> Auth {
+        if delay_refusal(&mut self.failed_logins).await.is_break() {
+            self.too_many_failed.cancel();
+        }
+        rejected()
+    }
+
     fn accepted(&mut self, operator: station::Callsign) -> Auth {
         let id = station::Id::from(operator);
         log::info!("SSH from {} on {}: logged in as {id}", self.given.remote, self.given.local);
@@ -167,11 +187,12 @@ impl russh::server::Handler for Caller {
     type Error = russh::Error;
 
     async fn auth_password(&mut self, user: &str, password: &str) -> Result<Auth, Self::Error> {
-        let Some(operator) = self.admits(user) else { return Ok(rejected()) };
+        let Some(operator) = self.admits(user) else { return Ok(self.refuse_password().await) };
         let proves = self.proves(&operator, password);
         match unless_answered(operator, proves).await {
             Ok(true) => Ok(self.accepted(operator)),
-            Ok(false) | Err(_) => Ok(rejected()),
+            Ok(false) => Ok(self.refuse_password().await),
+            Err(_) => Ok(rejected()),
         }
     }
 
