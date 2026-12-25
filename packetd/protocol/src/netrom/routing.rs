@@ -596,9 +596,9 @@ impl<P: Copy + Ord + fmt::Debug> Table<P> {
         )
     }
 
-    /// Whether a frame for `callsign` is for this node.
-    pub fn is_our_own(&self, callsign: station::Id) -> bool {
-        self.addresses.contains(callsign)
+    /// Whether a frame for `address` is for this node.
+    pub fn is_our_own(&self, address: station::Id) -> bool {
+        self.addresses.contains(address)
     }
 
     fn make_destination(&mut self, id: station::Id) -> Option<&mut Destination<P>> {
