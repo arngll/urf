@@ -5588,9 +5588,14 @@ port (see `config`), not by name strings.  Names are for logs and
 - `mgmt: Sender<Command>` — private; callers use typed methods.
 
 **Typed methods** (callers never construct `Command` variants):
-- `request_new_link(key, port_id, frame_rx, link_params)`
-- `registered(key)` — the link's place in the link table, which its
-  thread owns.  Dropping it queues `LinkDown` and then removes the
+- `request_new_link(born)` — asks management for the link's thread.  A
+  request that cannot be queued is logged and dropped, and the link's
+  entry goes with it, so that the station can call and be called again.
+- `registered(key)` — the link's place in the link table.  The switch
+  makes it as it inserts the entry, and it travels in `Born` to the
+  link's thread, so whichever of them is dropped removes the entry: a
+  request that was not queued, a thread that did not start, or a link
+  that has ended.  Dropping it queues `LinkDown` and then removes the
   entry, so that the `NewLink` of a link made next between the same
   stations is handled after it.  A link drops it as it ends and before
   it tells its session, the router or ROSE, so that any of them may

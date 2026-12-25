@@ -58,12 +58,11 @@ struct Stepped {
 }
 
 impl Links for Stepped {
-    fn start(&mut self, born: Born, switch: switch::Handle) -> bool {
+    fn start(&mut self, born: Born, switch: switch::Handle) {
         let key = born.key;
         let port = switch.port_name(key.port).unwrap_or(port::Name::numbered(key.port));
         let link = LinkThread::build(born, switch, self.now);
         self.links.insert(key, (port, link));
-        true
     }
 
     fn down(&mut self, key: &LinkKey) {

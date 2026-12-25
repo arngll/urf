@@ -30,7 +30,7 @@ fn a_neighbor_this_end_restarts_makes_it_the_dte_and_is_asked_again_until_it_con
     let (mut rose, mgmt_rx) = with_routes_through(&[n0l()]);
     assert_eq!(rose.neighbor_states(), [(n0l(), NOT_ASKED)].into());
     rose.begin();
-    let l = link_placed(&rose, &mgmt_rx).expect("a link placed");
+    let l = link_placed(&mgmt_rx).expect("a link placed");
     assert_eq!(state_of(&rose, l.via), Some(NOT_ASKED));
 
     l.link.say(link_up());
@@ -57,7 +57,7 @@ fn a_neighbor_that_restarts_first_makes_this_end_the_dce() {
 fn a_neighbor_that_cannot_be_reached_is_out_of_order_until_the_period_has_passed() {
     let (mut rose, mgmt_rx) = with_routes_through(&[n0l()]);
     rose.begin();
-    let l = link_placed(&rose, &mgmt_rx).expect("a link placed");
+    let l = link_placed(&mgmt_rx).expect("a link placed");
     l.link.send_closed(crate::session::Closed::Timeout);
     let start = rose.now;
     step_at(&mut rose, start);
@@ -78,7 +78,7 @@ fn hears_link_up(rose: &mut super::super::Rose, via: Via<port::Num>, at: Instant
 fn a_link_to_a_neighbor_that_another_placed_ends_its_out_of_order_mark_when_it_comes_up() {
     let (mut rose, mgmt_rx) = with_routes_through(&[n0l(), named("N0R")]);
     rose.begin();
-    let l = link_placed(&rose, &mgmt_rx).expect("a link placed");
+    let l = link_placed(&mgmt_rx).expect("a link placed");
     l.link.send_closed(crate::session::Closed::Timeout);
     let start = rose.now;
     step_at(&mut rose, start);
@@ -95,7 +95,7 @@ fn a_link_to_a_neighbor_that_another_placed_ends_its_out_of_order_mark_when_it_c
 fn a_neighbor_whose_link_comes_up_before_rose_reads_that_its_own_failed_is_not_out_of_order() {
     let (mut rose, mgmt_rx) = with_routes_through(&[n0l()]);
     rose.begin();
-    let l = link_placed(&rose, &mgmt_rx).expect("a link placed");
+    let l = link_placed(&mgmt_rx).expect("a link placed");
     l.link.send_closed(crate::session::Closed::Timeout);
     let now = rose.now;
     hears_link_up(&mut rose, n0l(), now);

@@ -240,8 +240,9 @@ fn a_link_is_placed_from_the_address_its_owner_said() {
     for local in [us(), node] {
         assert!(open(&mut Links::new(Owner::Rose, local), via(), &switch, 0));
     }
-    let placed: Vec<LinkKey> = mgmt
-        .try_iter()
+    let asked: Vec<switch::Command> = mgmt.try_iter().collect();
+    let placed: Vec<LinkKey> = asked
+        .into_iter()
         .map(|command| match command {
             switch::Command::NewLink(born) => born.key,
             other => panic!("expected a NewLink, got {other:?}"),
@@ -258,7 +259,7 @@ fn a_link_opened_twice_is_placed_once_and_keeps_what_it_had() {
     assert!(open(&mut links, via(), &switch, 7));
     assert!(open(&mut links, via(), &switch, 9));
     assert_eq!(links.own(via()), Some(&7));
-    assert_eq!(mgmt.try_iter().count(), 1);
+    assert_eq!(mgmt.try_iter().collect::<Vec<_>>().len(), 1);
 }
 
 #[test]

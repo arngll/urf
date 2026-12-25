@@ -990,6 +990,7 @@ struct Inp3Node {
     router: Router,
     mgmt: crossbeam_channel::Receiver<switch::Command>,
     end: Option<session::Attachment>,
+    linked: Option<switch::Registered>,
     _listening: (crate::listener::Id, crate::listener::Arrivals),
 }
 
@@ -1053,7 +1054,7 @@ fn node_with_route_over(over: OverPorts, node: &str, route: StaticRoute) -> Inp3
         crate::listener::Address::Station(call(node)),
         crate::listener::Ports::Every,
     );
-    Inp3Node { router, mgmt: mgmt_rx, end: None, _listening: listening }
+    Inp3Node { router, mgmt: mgmt_rx, end: None, linked: None, _listening: listening }
 }
 
 impl Inp3Node {
@@ -1068,6 +1069,7 @@ impl Inp3Node {
             {
                 end.say(Received::Connected(session::Established::Loopback));
                 self.end = Some(end);
+                self.linked = Some(born.registered);
             }
         }
     }
@@ -1092,8 +1094,8 @@ impl Inp3Node {
         LinkKey { port: port::num(2), remote, local: self.call() }
     }
 
-    fn link_gone(&mut self, to: station::Id) {
-        self.router.switch.remove_link(&self.key(to));
+    fn link_gone(&mut self) {
+        self.linked = None;
         if let Some(end) = self.end.take() {
             end.send_closed(session::Closed::LinkFailure);
         }
@@ -1131,8 +1133,8 @@ fn carry(
             | Request::Rose(_)
             | Request::Interrupt(_)) => panic!("not for an AX.25 link's data: {request:?}"),
             Request::Disconnect(_) => {
-                from.link_gone(to.call());
-                to.link_gone(from.call());
+                from.link_gone();
+                to.link_gone();
             }
         }
     }
@@ -1190,10 +1192,7 @@ fn calls_placed(node: &Inp3Node) -> Vec<Option<std::num::NonZeroU8>> {
     node.mgmt
         .try_iter()
         .filter_map(|command| match command {
-            switch::Command::NewLink(born) => {
-                node.router.switch.remove_link(&born.key);
-                Some(born.link_params.call_tries)
-            }
+            switch::Command::NewLink(born) => Some(born.link_params.call_tries),
             _ => None,
         })
         .collect()

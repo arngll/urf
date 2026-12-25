@@ -530,9 +530,10 @@ impl Held {
             InsertOutcome::Existing(negotiated) => {
                 negotiated.attach(Served::Called(attachment, Box::new(heard.frame), settings));
             }
-            InsertOutcome::Inserted => {
+            InsertOutcome::Inserted(registered) => {
                 let _ = frames.try_send(heard.frame);
                 self.switch.request_new_link(Born {
+                    registered,
                     key: self.key,
                     inbox: Box::new(inbox),
                     link_params: Box::new(params.answering(&settings)),
@@ -829,7 +830,7 @@ enum InsertOutcome {
     Existing(LinkEntry),
     Held,
     /// Inserted a new entry.
-    Inserted,
+    Inserted(Registered),
     /// Link table is at `max_links` capacity — entry not inserted.
     AtCapacity,
     Stopping,
@@ -1043,7 +1044,7 @@ impl Handle {
             return InsertOutcome::AtCapacity;
         }
         table.insert(key, entry);
-        InsertOutcome::Inserted
+        InsertOutcome::Inserted(self.registered(key))
     }
 
     /// A DAMA master polled `key` on `port`: the port's other links
@@ -2066,7 +2067,7 @@ impl Handle {
         let awaits_call = origin.admitted_by_a_text_service() && calls_at(&heard.frame).is_none();
         let entry = if awaits_call { Entry::AwaitsCall(entry) } else { Entry::Link(entry) };
 
-        match self.get_or_insert_link(key, entry) {
+        let registered = match self.get_or_insert_link(key, entry) {
             InsertOutcome::Existing(existing) => {
                 if let Err(e) = existing.tx.try_send(heard.frame) {
                     let port = self.shared.ports[&key.port].name();
@@ -2079,11 +2080,12 @@ impl Handle {
                 self.log_if_at_capacity(&refused, &key);
                 return Some(heard);
             }
-            InsertOutcome::Inserted => {}
-        }
+            InsertOutcome::Inserted(registered) => registered,
+        };
 
         let _ = link_tx.try_send(heard.frame);
         self.request_new_link(Born {
+            registered,
             key,
             inbox: Box::new(inbox),
             link_params: Box::new(params.answering(settings)),
@@ -2272,16 +2274,17 @@ impl Handle {
         }
         let Unplaced { entry, inbox, params } = self.unplaced(&key, &route, given);
         let (attachment, session) = session::attach();
-        match self.get_or_insert_link(key, Entry::Link(entry)) {
-            InsertOutcome::Inserted => {}
+        let registered = match self.get_or_insert_link(key, Entry::Link(entry)) {
+            InsertOutcome::Inserted(registered) => registered,
             InsertOutcome::Existing(existing) => {
                 return if_linked.join(&existing, serve(attachment)).and(Ok(session));
             }
             InsertOutcome::Held => return Err(CallRefused::AlreadyLinked),
             InsertOutcome::AtCapacity => return Err(CallRefused::AtCapacity),
             InsertOutcome::Stopping => return Err(CallRefused::Stopping),
-        }
+        };
         self.request_new_link(Born {
+            registered,
             key,
             inbox: Box::new(inbox),
             link_params: Box::new(tune(params)),
@@ -2351,9 +2354,8 @@ pub(crate) struct Management {
 /// Where management's links run: a thread each in the daemon, stepped
 /// in place by the simulation (docs/packetd/design/simulation.md).
 pub(crate) trait Links {
-    /// Start `born`, which reaches the switch through `switch`; false
-    /// when it could not be started.
-    fn start(&mut self, born: Born, switch: Handle) -> bool;
+    /// Start `born`, which reaches the switch through `switch`.
+    fn start(&mut self, born: Born, switch: Handle);
     /// `key` is down and gone from the link table.
     fn down(&mut self, key: &LinkKey);
     /// The links on the ports named.
@@ -2373,10 +2375,7 @@ impl Management {
     pub(crate) fn manage(&self, links: &mut impl Links, command: Command) -> bool {
         match command {
             Command::NewLink(born) => {
-                let key = born.key;
-                if !links.start(born, self.shared.link_handle(&self.tx)) {
-                    self.shared.remove_link(&key);
-                }
+                links.start(born, self.shared.link_handle(&self.tx));
             }
             Command::LinkDown { key } => links.down(&key),
             Command::ModemReconnected { modem, ports } => {
@@ -2497,6 +2496,7 @@ pub(crate) fn run_management(rx: &crossbeam_channel::Receiver<Command>, handle: 
 /// A link as management is told to build it: what [`Command::NewLink`]
 /// names.
 pub(crate) struct Born {
+    pub(crate) registered: Registered,
     pub(crate) key: LinkKey,
     pub(crate) inbox: Box<Inbox>,
     pub(crate) link_params: Box<LinkParams>,
@@ -2513,7 +2513,7 @@ struct LinkThreads(BTreeMap<LinkKey, (crate::port::Name, std::thread::JoinHandle
 
 impl Links for LinkThreads {
     /// Spawn the thread for a new link.
-    fn start(&mut self, born: Born, switch: Handle) -> bool {
+    fn start(&mut self, born: Born, switch: Handle) {
         let key = born.key;
         let port_name = switch.port_name(key.port).unwrap_or(crate::port::Name::numbered(key.port));
         let thread_name = format!("link-{}-{}-{}", key.port, key.remote, key.local);
@@ -2527,11 +2527,9 @@ impl Links for LinkThreads {
                     "link thread spawned"
                 );
                 self.0.insert(key, (port_name, jh));
-                true
             }
             Err(e) => {
                 tracing::error!(error = %e, "failed to spawn link thread");
-                false
             }
         }
     }

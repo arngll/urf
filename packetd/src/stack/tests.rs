@@ -163,9 +163,7 @@ fn a_former_neighbor_is_refused_once_the_node_does_no_netrom() {
     station.stack.add_neighbor(netrom_to_vk2aaa()).expect("the node does NET/ROM");
     station.stack.configure(None, answering_on_vhf(Some(node()))).expect("configured");
     station.stack.configure(None, answering_on_vhf(None)).expect("configured");
-    for ended_with_the_router in new_links(&station) {
-        station.switch.remove_link(&ended_with_the_router);
-    }
+    let _ended_with_the_router = new_links(&station);
 
     sabm_from_vk2aaa(&station);
     assert_eq!(new_links(&station), [], "no link for a network layer that is not running");

@@ -3647,26 +3647,26 @@ fn routing_through(
     rose
 }
 
-fn link_placed(
-    rose: &super::Rose,
+fn new_link(
     mgmt_rx: &crossbeam_channel::Receiver<crate::switch::Command>,
-) -> Option<Neighbor> {
-    let Ok(crate::switch::Command::NewLink(born)) = mgmt_rx.try_recv() else {
-        return None;
-    };
+) -> Option<crate::switch::Born> {
+    mgmt_rx.try_iter().find_map(|command| match command {
+        crate::switch::Command::NewLink(born) => Some(born),
+        _ => None,
+    })
+}
+
+fn link_placed(mgmt_rx: &crossbeam_channel::Receiver<crate::switch::Command>) -> Option<Neighbor> {
+    let born = new_link(mgmt_rx)?;
     let crate::switch::Served::Rose(link) = born.served else {
         panic!("a link for ROSE");
     };
-    rose.switch.remove_link(&born.key);
     Some(Neighbor { via: super::Via { id: born.key.remote, port: born.key.port }, link })
 }
 
-fn links_placed(
-    rose: &super::Rose,
-    mgmt_rx: &crossbeam_channel::Receiver<crate::switch::Command>,
-) -> Vec<station::Id> {
+fn links_placed(mgmt_rx: &crossbeam_channel::Receiver<crate::switch::Command>) -> Vec<station::Id> {
     let mut placed: Vec<_> =
-        std::iter::from_fn(|| link_placed(rose, mgmt_rx)).map(|neighbor| neighbor.via.id).collect();
+        std::iter::from_fn(|| link_placed(mgmt_rx)).map(|neighbor| neighbor.via.id).collect();
     placed.sort();
     placed
 }
@@ -3683,7 +3683,7 @@ fn let_go(neighbor: &Neighbor) -> bool {
 fn a_rose_neighbors_link_is_placed_at_start_and_restarted_once_up() {
     let (mut rose, mgmt_rx) = with_routes_through(&[n0l()]);
     rose.begin();
-    let n0l = link_placed(&rose, &mgmt_rx).expect("a link placed without a call");
+    let n0l = link_placed(&mgmt_rx).expect("a link placed without a call");
     assert_eq!(n0l.via, super::Via { id: id("N0L"), port: crate::port::num(1) });
     n0l.link.say(link_up());
     let now = rose.now;
@@ -3701,11 +3701,11 @@ fn a_rose_neighbors_link_is_placed_once_the_ports_are_started_and_not_before() {
     assert!(rose.step(Picked::Command(super::Command::Routes(routes)), start));
     let started = start + Duration::from_secs(3600);
     step_at(&mut rose, started);
-    assert_eq!(links_placed(&rose, &mgmt_rx), []);
+    assert_eq!(links_placed(&mgmt_rx), []);
 
     rose.switch.start_ports();
     assert!(rose.step(Picked::Command(super::Command::PortsStarted), started));
-    assert_eq!(links_placed(&rose, &mgmt_rx), [id("N0L"), id("N0R")]);
+    assert_eq!(links_placed(&mgmt_rx), [id("N0L"), id("N0R")]);
 }
 
 #[test]
@@ -3714,26 +3714,26 @@ fn a_link_is_placed_at_start_to_every_neighbor_of_every_route_once() {
     rose.routes.add(address("3100000000").prefix(4), named("N0M"));
     rose.routes.add(address("3100000000").prefix(4), n0l());
     rose.begin();
-    assert_eq!(links_placed(&rose, &mgmt_rx), [id("N0L"), id("N0M"), id("N0R")]);
+    assert_eq!(links_placed(&mgmt_rx), [id("N0L"), id("N0M"), id("N0R")]);
 }
 
 #[test]
 fn a_change_of_routes_places_a_link_to_each_neighbor_named_first_by_any_of_them() {
     let (mut rose, mgmt_rx) = with_routes_through(&[n0l()]);
     rose.begin();
-    assert_eq!(links_placed(&rose, &mgmt_rx), [id("N0L")]);
+    assert_eq!(links_placed(&mgmt_rx), [id("N0L")]);
     let mut routes = routes_through(&[n0l(), named("N0R")]);
     routes.add(address("3100000000").prefix(4), named("N0M"));
     let now = rose.now;
     assert!(rose.step(Picked::Command(super::Command::Routes(routes)), now));
-    assert_eq!(links_placed(&rose, &mgmt_rx), [id("N0M"), id("N0R")]);
+    assert_eq!(links_placed(&mgmt_rx), [id("N0M"), id("N0R")]);
 }
 
 #[test]
 fn a_rose_neighbors_link_is_kept_however_quiet_it_is() {
     let (mut rose, mgmt_rx) = with_routes_through(&[n0l()]);
     rose.begin();
-    let n0l = link_placed(&rose, &mgmt_rx).expect("a link placed");
+    let n0l = link_placed(&mgmt_rx).expect("a link placed");
     n0l.link.say(link_up());
     let start = rose.now;
     step_at(&mut rose, start);
@@ -3741,14 +3741,14 @@ fn a_rose_neighbors_link_is_kept_however_quiet_it_is() {
     step_at(&mut rose, start + crate::neighbor::QUIET);
     step_at(&mut rose, start + crate::neighbor::QUIET * 12);
     assert!(!let_go(&n0l));
-    assert_eq!(link_placed(&rose, &mgmt_rx).map(|again| again.via), None);
+    assert_eq!(link_placed(&mgmt_rx).map(|again| again.via), None);
 }
 
 #[test]
 fn a_rose_neighbors_link_lost_is_placed_again_once_the_out_of_order_period_passes() {
     let (mut rose, mgmt_rx) = with_routes_through(&[n0l()]);
     rose.begin();
-    let first = link_placed(&rose, &mgmt_rx).expect("a link placed");
+    let first = link_placed(&mgmt_rx).expect("a link placed");
     first.link.say(link_up());
     let start = rose.now;
     step_at(&mut rose, start);
@@ -3756,35 +3756,31 @@ fn a_rose_neighbors_link_lost_is_placed_again_once_the_out_of_order_period_passe
     let lost = start + Duration::from_secs(1);
     step_at(&mut rose, lost);
     step_at(&mut rose, lost + crate::config::OUT_OF_ORDER - Duration::from_millis(1));
-    assert_eq!(link_placed(&rose, &mgmt_rx).map(|again| again.via), None);
+    assert_eq!(link_placed(&mgmt_rx).map(|again| again.via), None);
     step_at(&mut rose, lost + crate::config::OUT_OF_ORDER);
-    assert_eq!(link_placed(&rose, &mgmt_rx).map(|again| again.via), Some(n0l()));
+    assert_eq!(link_placed(&mgmt_rx).map(|again| again.via), Some(n0l()));
 }
 
 #[test]
 fn a_rose_neighbor_that_never_answers_is_called_once_each_out_of_order_period() {
     let (mut rose, mgmt_rx) = with_routes_through(&[n0l()]);
     rose.begin();
-    let unanswered = link_placed(&rose, &mgmt_rx).expect("a link placed");
+    let unanswered = link_placed(&mgmt_rx).expect("a link placed");
     unanswered.link.send_closed(crate::session::Closed::Timeout);
     let start = rose.now;
     step_at(&mut rose, start);
     assert!(rose.is_out_of_order(n0l()));
     step_at(&mut rose, start + crate::config::OUT_OF_ORDER - Duration::from_millis(1));
-    assert_eq!(link_placed(&rose, &mgmt_rx).map(|again| again.via), None);
+    assert_eq!(link_placed(&mgmt_rx).map(|again| again.via), None);
     step_at(&mut rose, start + crate::config::OUT_OF_ORDER);
-    assert_eq!(link_placed(&rose, &mgmt_rx).map(|again| again.via), Some(n0l()));
+    assert_eq!(link_placed(&mgmt_rx).map(|again| again.via), Some(n0l()));
 }
 
 fn call_tries_of_link_placed(
     mgmt_rx: &crossbeam_channel::Receiver<crate::switch::Command>,
 ) -> Option<u8> {
-    match mgmt_rx.try_recv() {
-        Ok(crate::switch::Command::NewLink(born)) => {
-            born.link_params.call_tries.map(std::num::NonZeroU8::get)
-        }
-        other => panic!("expected a NewLink, got {other:?}"),
-    }
+    let born = new_link(mgmt_rx).expect("a NewLink");
+    born.link_params.call_tries.map(std::num::NonZeroU8::get)
 }
 
 #[test]
@@ -3798,7 +3794,7 @@ fn a_rose_neighbor_is_first_called_with_every_try_the_port_allows() {
 fn a_rose_neighbor_called_again_after_the_out_of_order_period_is_sent_two_setup_frames() {
     let (mut rose, mgmt_rx) = with_routes_through(&[n0l()]);
     rose.begin();
-    let unanswered = link_placed(&rose, &mgmt_rx).expect("a link placed");
+    let unanswered = link_placed(&mgmt_rx).expect("a link placed");
     unanswered.link.send_closed(crate::session::Closed::Timeout);
     let start = rose.now;
     step_at(&mut rose, start);
@@ -3810,11 +3806,11 @@ fn a_rose_neighbor_called_again_after_the_out_of_order_period_is_sent_two_setup_
 fn a_neighbor_a_route_first_names_while_rose_runs_has_its_link_placed_and_kept() {
     let (mut rose, mgmt_rx) = with_routes_through(&[]);
     rose.begin();
-    assert_eq!(link_placed(&rose, &mgmt_rx).map(|placed| placed.via), None);
+    assert_eq!(link_placed(&mgmt_rx).map(|placed| placed.via), None);
     let start = rose.now;
     let named = routes_through(&[n0l()]);
     assert!(rose.step(Picked::Command(super::Command::Routes(named)), start));
-    let n0l = link_placed(&rose, &mgmt_rx).expect("a link placed");
+    let n0l = link_placed(&mgmt_rx).expect("a link placed");
     n0l.link.say(link_up());
     step_at(&mut rose, start);
     n0l.sends(&mut rose, &restart_confirmation());
@@ -3834,7 +3830,7 @@ fn a_neighbor_a_route_first_names_while_rose_runs_has_its_link_placed_and_kept()
 fn a_long_quiet_link_is_kept_for_the_quiet_time_after_the_last_route_over_it_goes() {
     let (mut rose, mgmt_rx) = with_routes_through(&[n0l()]);
     rose.begin();
-    let n0l = link_placed(&rose, &mgmt_rx).expect("a link placed");
+    let n0l = link_placed(&mgmt_rx).expect("a link placed");
     n0l.link.say(link_up());
     let start = rose.now;
     step_at(&mut rose, start);
@@ -3855,7 +3851,7 @@ fn a_long_quiet_link_is_kept_for_the_quiet_time_after_the_last_route_over_it_goe
 fn a_neighbor_no_route_names_any_longer_is_not_placed_again_when_its_link_is_lost() {
     let (mut rose, mgmt_rx) = with_routes_through(&[n0l()]);
     rose.begin();
-    let first = link_placed(&rose, &mgmt_rx).expect("a link placed");
+    let first = link_placed(&mgmt_rx).expect("a link placed");
     first.link.say(link_up());
     let start = rose.now;
     step_at(&mut rose, start);
@@ -3864,21 +3860,21 @@ fn a_neighbor_no_route_names_any_longer_is_not_placed_again_when_its_link_is_los
     let lost = start + Duration::from_secs(1);
     step_at(&mut rose, lost);
     step_at(&mut rose, lost + crate::config::OUT_OF_ORDER * 3);
-    assert_eq!(link_placed(&rose, &mgmt_rx).map(|again| again.via), None);
+    assert_eq!(link_placed(&mgmt_rx).map(|again| again.via), None);
 }
 
 #[test]
 fn a_lost_link_waiting_to_be_placed_again_is_not_once_no_route_names_its_neighbor() {
     let (mut rose, mgmt_rx) = with_routes_through(&[n0l()]);
     rose.begin();
-    let unanswered = link_placed(&rose, &mgmt_rx).expect("a link placed");
+    let unanswered = link_placed(&mgmt_rx).expect("a link placed");
     unanswered.link.send_closed(crate::session::Closed::Timeout);
     let lost = rose.now;
     step_at(&mut rose, lost);
     assert!(rose.is_out_of_order(n0l()));
     assert!(rose.step(Picked::Command(super::Command::Routes(routes_through(&[]))), lost));
     step_at(&mut rose, lost + crate::config::OUT_OF_ORDER);
-    assert_eq!(link_placed(&rose, &mgmt_rx).map(|again| again.via), None);
+    assert_eq!(link_placed(&mgmt_rx).map(|again| again.via), None);
 }
 
 fn data_of_length(len: usize) -> Packet {

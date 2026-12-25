@@ -116,14 +116,15 @@ fn the_shutdown_drain_joins_what_reports_down_and_leaves_what_does_not() {
 #[derive(Default)]
 struct Recorded {
     started: BTreeMap<LinkKey, port::Name>,
+    running: Vec<Registered>,
     down: Vec<LinkKey>,
 }
 
 impl Links for Recorded {
-    fn start(&mut self, born: Born, switch: Handle) -> bool {
+    fn start(&mut self, born: Born, switch: Handle) {
         let port = switch.port_name(born.key.port).expect("a test port");
         self.started.insert(born.key, port);
-        true
+        self.running.push(born.registered);
     }
 
     fn down(&mut self, key: &LinkKey) {
@@ -145,7 +146,7 @@ fn management_acts_on_each_command_through_the_links_it_is_given() {
     let vk2dot = LinkKey::between(UHF, "VK2DOT", "NJ7P");
     for key in [n7lem, vk2dot] {
         let (_frame_tx, frames) = crossbeam_channel::bounded(1);
-        handle.request_new_link(inbound_born(key, frames, Served::Nobody));
+        handle.request_new_link(inbound_born(&handle, key, frames, Served::Nobody));
     }
     let management = Management::new(handle);
     let mut links = Recorded::default();
@@ -319,11 +320,13 @@ fn test_link_params() -> LinkParams {
 }
 
 fn inbound_born(
+    handle: &Handle,
     key: LinkKey,
     frames: crossbeam_channel::Receiver<urf::ax25::codec::Addressed>,
     served: Served,
 ) -> Born {
     Born {
+        registered: handle.registered(key),
         key,
         inbox: Box::new(Inbox { frames, ..Inbox::silent() }),
         link_params: Box::new(test_link_params()),
@@ -375,7 +378,7 @@ fn management_new_link_spawns_thread() {
 
     // Request link creation via typed method.
     let (attachment, _session) = session::attach();
-    handle.request_new_link(inbound_born(key, link_rx, Served::Session(attachment)));
+    handle.request_new_link(inbound_born(&handle, key, link_rx, Served::Session(attachment)));
 
     // The spawned link thread should process the SABM and emit UA
     // on the port channel.
@@ -417,7 +420,7 @@ fn handle_request_new_link_sends_command() {
     let (_link_tx, link_rx) = crossbeam_channel::bounded(64);
 
     let (attachment, _session) = session::attach();
-    handle.request_new_link(inbound_born(key, link_rx, Served::Session(attachment)));
+    handle.request_new_link(inbound_born(&handle, key, link_rx, Served::Session(attachment)));
 
     let cmd = mgmt_rx.try_recv().expect("expected NewLink on mgmt channel");
     assert!(
@@ -607,7 +610,7 @@ fn shutdown_with_active_link_completes() {
 
     // Request link creation — spawns a real link thread.
     let (attachment, _session) = session::attach();
-    handle.request_new_link(inbound_born(key, link_rx, Served::Session(attachment)));
+    handle.request_new_link(inbound_born(&handle, key, link_rx, Served::Session(attachment)));
 
     // Wait for the link thread to respond with UA.
     let _ua =
@@ -1135,11 +1138,8 @@ fn a_ui_frame_belongs_to_no_link() {
     );
     handle.route_frame(VHF, &sabm.encode());
     let _session = calls.accept_held();
-    let frame_rx = match mgmt_rx.try_recv().expect("a NewLink for the call") {
-        Command::NewLink(Born { inbox, .. }) => inbox.frames,
-        other => panic!("expected NewLink, got {other:?}"),
-    };
-    assert!(frame_rx.try_recv().is_ok(), "the SABM is the link's");
+    let link = born(&mgmt_rx);
+    assert!(link.inbox.frames.try_recv().is_ok(), "the SABM is the link's");
 
     // A UI frame from N7LEM is not the link's, and unpolled it is
     // not answered.
@@ -1150,7 +1150,7 @@ fn a_ui_frame_belongs_to_no_link() {
         urf_protocol::ax25::Poll::NoPoll,
     );
     handle.route_frame(VHF, &ui.encode());
-    assert!(frame_rx.try_recv().is_err(), "a UI frame is not the link's");
+    assert!(link.inbox.frames.try_recv().is_err(), "a UI frame is not the link's");
     assert!(port_rx.try_recv().is_err(), "and an unpolled one is not answered");
 
     // A polled UI frame from a station with no link builds none
@@ -1429,14 +1429,11 @@ fn the_router_rides_the_link_there_is_to_a_station() {
 
     let key = LinkKey::between(VHF, "W1AW", "NJ7P");
     let first = handle.dial(key, vec![], None, &[]).expect("the first call");
-    let Command::NewLink(Born { inbox, .. }) = mgmt_rx.try_recv().expect("one link thread") else {
-        panic!("a NewLink");
-    };
-    let attach_rx = inbox.attach;
+    let link = born(&mgmt_rx);
     let _router = handle.place_trying(id("W1AW"), local, None, Served::Router).expect("attached");
     assert!(mgmt_rx.try_recv().is_err(), "one link per pair of stations");
     assert_eq!(handle.link_count(), 1);
-    assert!(matches!(attach_rx.try_recv(), Ok(Served::Router(_))));
+    assert!(matches!(link.inbox.attach.try_recv(), Ok(Served::Router(_))));
     drop(first);
 }
 
@@ -1495,12 +1492,15 @@ fn a_link_to_the_node_is_the_network_layers_from_a_neighbor_and_greeted_from_any
         );
         handle.route_frame(VHF, &sabm.encode());
         match mgmt_rx.try_recv().expect("a NewLink") {
-            Command::NewLink(Born { origin: Origin::Inbound { admitted, .. }, .. }) => admitted,
+            Command::NewLink(Born {
+                origin: Origin::Inbound { admitted, .. }, registered, ..
+            }) => (admitted, registered),
             other => panic!("expected an inbound NewLink, got {other:?}"),
         }
     };
 
-    assert_eq!(admitted("N7LEM"), Admitted::NetworkLayer);
+    let (from_a_neighbor, _linked) = admitted("N7LEM");
+    assert_eq!(from_a_neighbor, Admitted::NetworkLayer);
     let sabm = Frame::command_u(
         id("NJ7P"),
         id("W1AW"),
@@ -1534,13 +1534,8 @@ fn the_answers_to_a_call_placed_for_an_operator_reach_its_link() {
 
     let key = LinkKey::between(VHF, "W1AW", "KZ2X");
     let _session = handle.dial(key, vec![], None, &[]).expect("room for the link");
-    let frames = match mgmt_rx.try_recv().expect("a NewLink for the call") {
-        Command::NewLink(Born { key, inbox, .. }) => {
-            assert_eq!(key, LinkKey::between(VHF, "W1AW", "KZ2X"));
-            inbox.frames
-        }
-        other => panic!("expected NewLink, got {other:?}"),
-    };
+    let link = born(&mgmt_rx);
+    assert_eq!(link.key, LinkKey::between(VHF, "W1AW", "KZ2X"));
 
     let ua = Frame::response_u(
         id("KZ2X"),
@@ -1550,7 +1545,7 @@ fn the_answers_to_a_call_placed_for_an_operator_reach_its_link() {
     );
     handle.route_frame(VHF, &ua.encode());
     assert_eq!(
-        frames.try_recv().map(|frame| *frame.src_id()),
+        link.inbox.frames.try_recv().map(|frame| *frame.src_id()),
         Ok(id("W1AW")),
         "W1AW's answer to KZ2X is the link's"
     );
@@ -2290,9 +2285,12 @@ fn rose_address(digits: &str) -> urf::rose::Address {
 
 /// The link management was asked to build.
 fn born(mgmt_rx: &crossbeam_channel::Receiver<Command>) -> Born {
-    match mgmt_rx.try_recv() {
-        Ok(Command::NewLink(born)) => born,
-        other => panic!("expected a NewLink, got {other:?}"),
+    loop {
+        match mgmt_rx.try_recv() {
+            Ok(Command::NewLink(born)) => return born,
+            Ok(Command::LinkDown { .. }) => {}
+            other => panic!("expected a NewLink, got {other:?}"),
+        }
     }
 }
 
@@ -3001,13 +2999,11 @@ fn a_text_call_to_a_station_a_link_reaches_is_handed_to_the_link() {
     let (handle, mgmt_rx, port_rx) = test_handle_with_digipeat("NJ7P", &[]);
     let key = LinkKey::between(VHF, "W1AW", "NJ7P");
     let _ip = handle.dial_under(key, vec![], None, &[], ip()).expect("the call under 0xCC");
-    let Command::NewLink(Born { inbox, .. }) = mgmt_rx.try_recv().expect("one link thread") else {
-        panic!("a NewLink");
-    };
+    let link = born(&mgmt_rx);
     let _text = handle.dial(key, vec![], None, &[]).expect("the text call");
     assert!(mgmt_rx.try_recv().is_err(), "one link per pair of stations");
     assert_eq!(handle.link_count(), 1);
-    assert!(matches!(inbox.attach.try_recv(), Ok(Served::Session(_))));
+    assert!(matches!(link.inbox.attach.try_recv(), Ok(Served::Session(_))));
     assert!(port_rx.try_recv().is_err(), "the switch sends nothing for it");
 }
 
@@ -3091,9 +3087,7 @@ fn a_link_placed_takes_its_first_hops_mode_and_reckons_t1_from_its_rate() {
     handle.mac(VHF).unwrap().neighbors_are(modes);
     let placed = |local: &str, via: Vec<station::Id>, given: Option<Mode>| {
         let _session = handle.dial(LinkKey::between(VHF, "W1AW", local), via, given, &[]).unwrap();
-        let Ok(Command::NewLink(Born { link_params, .. })) = mgmt_rx.try_recv() else {
-            panic!("a link is built");
-        };
+        let link_params = born(&mgmt_rx).link_params;
         (link_params.mode, link_params.baud_rate.get())
     };
     assert_eq!(placed("KZ2X-1", vec![id("K1ABC")], None), (Some(G3RUH), 9600));
@@ -3174,7 +3168,7 @@ fn a_link_to_a_neighbor_is_placed_along_the_path_configured_to_it() {
     let path = |remote: &str| {
         let local = handle.identity_on(VHF).unwrap();
         let _session = handle.place_trying(id(remote), local, None, Served::Session).unwrap();
-        let Ok(Command::NewLink(born)) = mgmt_rx.try_recv() else { panic!("no link") };
+        let born = born(&mgmt_rx);
         let Origin::Outbound { route } = &born.origin else { panic!("not placed by us") };
         route.ahead()
     };
@@ -3242,13 +3236,13 @@ fn a_call_under_a_listed_pid_joins_the_link_to_a_station() {
     let (handle, mgmt_rx, port_rx) = test_handle_with_digipeat("NJ7P", &[]);
     let key = LinkKey::between(VHF, "W1AW", "NJ7P");
     let _text = handle.dial(key, vec![], None, &[]).expect("the text call");
-    let Command::NewLink(Born { inbox, .. }) = mgmt_rx.try_recv().expect("one link thread") else {
-        panic!("a NewLink");
-    };
+    let link = born(&mgmt_rx);
     let _ip = handle.dial_under(key, vec![], None, &[], ip()).expect("the call under 0xCC");
     assert!(mgmt_rx.try_recv().is_err(), "one link per pair of stations");
     assert_eq!(handle.link_count(), 1);
-    assert!(matches!(inbox.attach.try_recv(), Ok(Served::Circuit(pid, _, None)) if pid == ip()));
+    assert!(
+        matches!(link.inbox.attach.try_recv(), Ok(Served::Circuit(pid, _, None)) if pid == ip())
+    );
     assert!(port_rx.try_recv().is_err(), "nothing is sent for a call that joins a link");
 }
 
@@ -3257,12 +3251,9 @@ fn a_call_under_a_listed_pid_makes_a_link_where_there_is_none() {
     let (handle, mgmt_rx, _port_rx) = test_handle_with_digipeat("NJ7P", &[]);
     let key = LinkKey::between(VHF, "W1AW", "NJ7P");
     let _ip = handle.dial_under(key, vec![], None, &[], ip()).expect("the call under 0xCC");
-    let Command::NewLink(Born { served, origin, .. }) = mgmt_rx.try_recv().expect("a link thread")
-    else {
-        panic!("a NewLink");
-    };
-    assert!(matches!(served, Served::Circuit(pid, _, None) if pid == ip()));
-    assert!(matches!(origin, Origin::Outbound { .. }));
+    let link = born(&mgmt_rx);
+    assert!(matches!(link.served, Served::Circuit(pid, _, None) if pid == ip()));
+    assert!(matches!(link.origin, Origin::Outbound { .. }));
     assert_eq!(handle.link_count(), 1);
 }
 
@@ -3296,10 +3287,7 @@ fn link_option(option: ax25::wire::Workaround) -> NeighborOptions {
 }
 
 fn least_receive_limit_of_link(mgmt_rx: &crossbeam_channel::Receiver<Command>) -> u16 {
-    match mgmt_rx.try_recv().expect("a link is built") {
-        Command::NewLink(Born { link_params, .. }) => link_params.least_receive_limit,
-        other => panic!("expected a NewLink, got {other:?}"),
-    }
+    born(mgmt_rx).link_params.least_receive_limit
 }
 
 #[test]
@@ -3330,10 +3318,7 @@ fn a_link_to_a_neighbor_with_long_info_fields_takes_260_octets_whichever_end_pla
 }
 
 fn segments_unnegotiated_on_link(mgmt_rx: &crossbeam_channel::Receiver<Command>) -> bool {
-    match mgmt_rx.try_recv().expect("a link is built") {
-        Command::NewLink(Born { link_params, .. }) => link_params.segment_unnegotiated,
-        other => panic!("expected a NewLink, got {other:?}"),
-    }
+    born(mgmt_rx).link_params.segment_unnegotiated
 }
 
 #[test]
@@ -4146,11 +4131,11 @@ fn a_call_whose_link_ends_while_it_rings_is_given_a_new_link_when_accepted() {
     let calls = listening_at(&handle, "NJ7P");
     let key = LinkKey::between(VHF, "N7LEM", "NJ7P");
     handle.route_frame(VHF, &n7lem_to_nj7p(Unnumbered::Xid));
-    let _negotiated = born(&mgmt_rx);
+    let negotiated = born(&mgmt_rx);
     let sabm = n7lem_to_nj7p(Unnumbered::Sabm);
     handle.route_frame(VHF, &sabm);
     let held = ringing(&calls);
-    drop(handle.registered(key));
+    drop(negotiated);
     assert!(matches!(mgmt_rx.try_recv(), Ok(Command::LinkDown { key: gone }) if gone == key));
     assert_eq!(handle.link_count(), 0);
 
