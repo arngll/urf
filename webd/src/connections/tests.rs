@@ -5,10 +5,14 @@ use std::os::fd::AsFd;
 use std::time::Duration;
 
 use axum::Router;
+use axum::body::Body;
 use axum::extract::ConnectInfo;
 use axum::extract::ws::WebSocketUpgrade;
+use axum::http::{Request, StatusCode, Version};
 use axum::routing::{get, post};
-use futures_util::{SinkExt, StreamExt};
+use futures_util::{SinkExt, StreamExt, stream};
+use http_body_util::BodyExt;
+use hyper::client::conn::http2::SendRequest;
 use rustix::net::sockopt;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, DuplexStream};
 use tokio::net::{TcpListener, TcpStream};
@@ -20,8 +24,10 @@ use tokio_util::sync::CancellationToken;
 
 use super::{
     Arrived, BODY_TIMEOUT, Certificates, Connections, HEAD_TIMEOUT, presented_at, serve_http1,
+    serve_http2,
 };
 use crate::HttpState;
+use crate::test_util::browser_over_http2;
 use internet_utils::tls::testing::{generate_self_signed, trust_anything};
 use urf::service::passing::{self, Passed, Passer};
 
@@ -87,11 +93,36 @@ async fn index(mut browser: impl AsyncRead + AsyncWrite + Unpin) -> String {
     String::from_utf8(heard).unwrap()
 }
 
+const INDEX: &str = "<h1>N7LEM</h1><p>webd 0.1.0</p><table><tr><td>Sessions</td><td>0</td></tr>\
+                     <tr><td>packetd</td><td>not attached</td></tr></table></body></html>";
+
 fn assert_is_the_index(answer: &str) {
     assert!(answer.starts_with("HTTP/1.1 200 OK\r\n"), "{answer}");
-    let body = "<h1>N7LEM</h1><p>webd 0.1.0</p><table><tr><td>Sessions</td><td>0</td></tr>\
-                <tr><td>packetd</td><td>not attached</td></tr></table></body></html>";
-    assert!(answer.ends_with(body), "{answer}");
+    assert!(answer.ends_with(INDEX), "{answer}");
+}
+
+async fn secured(
+    stationd: &Stationd,
+    offered: &[&[u8]],
+) -> (Option<Vec<u8>>, impl AsyncRead + AsyncWrite + Unpin + Send + use<>) {
+    let browser = stationd.passes(HTTPS).await;
+    let name = rustls_pki_types::ServerName::try_from("localhost").unwrap();
+    let offered = offered.iter().map(|protocol| protocol.to_vec()).collect();
+    let secured = trust_anything().with_alpn(offered).connect(name, browser).await.unwrap();
+    let agreed = secured.get_ref().1.alpn_protocol().map(<[u8]>::to_vec);
+    (agreed, secured)
+}
+
+fn get_of(path: &str) -> Request<Body> {
+    Request::get(format!("http://localhost{path}")).body(Body::empty()).unwrap()
+}
+
+async fn answer(browser: &mut SendRequest<Body>, request: Request<Body>) -> (StatusCode, String) {
+    let response = browser.send_request(request).await.unwrap();
+    assert_eq!(response.version(), Version::HTTP_2);
+    let status = response.status();
+    let body = response.into_body().collect().await.unwrap().to_bytes();
+    (status, String::from_utf8(body.into()).unwrap())
 }
 
 async fn is_closed(mut browser: TcpStream) {
@@ -113,6 +144,34 @@ async fn a_page_is_served_over_tls_on_a_connection_passed_as_https() {
     let browser = stationd.passes(HTTPS).await;
     let name = rustls_pki_types::ServerName::try_from("localhost").unwrap();
     let secured = trust_anything().connect(name, browser).await.unwrap();
+    assert_is_the_index(&index(secured).await);
+}
+
+#[tokio::test]
+async fn a_browser_that_offers_http2_over_tls_is_served_http2() {
+    let stationd = serving(8).await;
+    let (agreed, secured) = secured(&stationd, &[b"h2", b"http/1.1"]).await;
+    assert_eq!(agreed.as_deref(), Some(&b"h2"[..]));
+    let mut browser = browser_over_http2(secured).await;
+    let answered = tokio::time::timeout(WITHIN, answer(&mut browser, get_of("/"))).await;
+    let (status, body) = answered.expect("the page in time");
+    assert_eq!(status, StatusCode::OK);
+    assert!(body.ends_with(INDEX), "{body}");
+}
+
+#[tokio::test]
+async fn a_browser_that_offers_only_http1_over_tls_is_served_http1() {
+    let stationd = serving(8).await;
+    let (agreed, secured) = secured(&stationd, &[b"http/1.1"]).await;
+    assert_eq!(agreed.as_deref(), Some(&b"http/1.1"[..]));
+    assert_is_the_index(&index(secured).await);
+}
+
+#[tokio::test]
+async fn a_browser_that_offers_no_protocol_over_tls_is_served_http1() {
+    let stationd = serving(8).await;
+    let (agreed, secured) = secured(&stationd, &[]).await;
+    assert_eq!(agreed, None);
     assert_is_the_index(&index(secured).await);
 }
 
@@ -188,8 +247,8 @@ async fn stopping_closes_a_connection_kept_for_the_next_request() {
     browser.read_to_end(&mut Vec::new()).await.unwrap();
 }
 
-fn browsing() -> DuplexStream {
-    let router = Router::new()
+fn router() -> Router {
+    Router::new()
         .route("/", get(async |ConnectInfo(arrived): ConnectInfo<Arrived>| format!("{arrived:?}")))
         .route("/upload", post(async |body: String| body))
         .route(
@@ -208,10 +267,25 @@ fn browsing() -> DuplexStream {
                     }
                 })
             }),
-        );
+        )
+}
+
+fn browsing() -> DuplexStream {
     let (browser, stream) = tokio::io::duplex(4096);
-    tokio::spawn(serve_http1(stream, arrived(), router, CancellationToken::new()));
+    tokio::spawn(serve_http1(stream, arrived(), router(), CancellationToken::new()));
     browser
+}
+
+type Served = JoinHandle<hyper::Result<()>>;
+
+fn serving_http2(stopping: CancellationToken) -> (DuplexStream, Served) {
+    let (browser, stream) = tokio::io::duplex(4096);
+    (browser, tokio::spawn(serve_http2(stream, arrived(), router(), stopping)))
+}
+
+async fn browsing_http2() -> (SendRequest<Body>, Served) {
+    let (browser, served) = serving_http2(CancellationToken::new());
+    (browser_over_http2(browser).await, served)
 }
 
 fn arrived() -> Arrived {
@@ -316,6 +390,62 @@ async fn a_websocket_may_be_silent_for_longer_than_the_limit() {
     tokio::time::sleep(2 * HEAD_TIMEOUT).await;
     socket.send(Message::Text("still here".into())).await.unwrap();
     assert_eq!(socket.next().await.unwrap().unwrap(), Message::Text("still here".into()));
+}
+
+#[tokio::test(start_paused = true)]
+async fn over_http2_an_upload_that_stops_is_refused() {
+    let began = Instant::now();
+    let (mut browser, _served) = browsing_http2().await;
+    let first = stream::iter([Ok::<_, std::io::Error>("first")]);
+    let upload = Request::post("http://localhost/upload")
+        .body(Body::from_stream(first.chain(stream::pending())))
+        .unwrap();
+    let refusal =
+        "Failed to buffer the request body: data was not received within the designated timeout";
+    let answered = answer(&mut browser, upload).await;
+    assert_eq!(answered, (StatusCode::BAD_REQUEST, refusal.to_owned()));
+    assert_eq!(began.elapsed(), BODY_TIMEOUT);
+}
+
+#[tokio::test(start_paused = true)]
+async fn over_http2_an_upload_that_keeps_moving_may_take_longer_than_the_limit() {
+    let (mut browser, _served) = browsing_http2().await;
+    let pieces = stream::iter(["one ", "two ", "three"]).then(|piece| async move {
+        tokio::time::sleep(BODY_TIMEOUT - A_SECOND).await;
+        Ok::<_, std::io::Error>(piece)
+    });
+    let upload = Request::post("http://localhost/upload").body(Body::from_stream(pieces)).unwrap();
+    let answered = answer(&mut browser, upload).await;
+    assert_eq!(answered, (StatusCode::OK, "one two three".to_owned()));
+}
+
+#[tokio::test(start_paused = true)]
+async fn over_http2_stopping_closes_a_kept_connection_at_once() {
+    let began = Instant::now();
+    let stopping = CancellationToken::new();
+    let (browser, served) = serving_http2(stopping.clone());
+    let mut browser = browser_over_http2(browser).await;
+    let answered = answer(&mut browser, get_of("/")).await;
+    assert_eq!(answered, (StatusCode::OK, format!("{:?}", arrived())));
+    stopping.cancel();
+    let _ = served.await.unwrap();
+    assert_eq!(began.elapsed(), Duration::ZERO);
+}
+
+#[tokio::test(start_paused = true)]
+async fn over_http2_stopping_waits_for_a_request_in_flight() {
+    let began = Instant::now();
+    let stopping = CancellationToken::new();
+    let (browser, served) = serving_http2(stopping.clone());
+    let mut browser = browser_over_http2(browser).await;
+    let stop = async {
+        tokio::time::sleep(A_SECOND).await;
+        stopping.cancel();
+    };
+    let (answered, ()) = tokio::join!(answer(&mut browser, get_of("/slow")), stop);
+    assert_eq!(answered, (StatusCode::OK, "at last".to_owned()));
+    let _ = served.await.unwrap();
+    assert_eq!(began.elapsed(), 2 * HEAD_TIMEOUT);
 }
 
 #[test]

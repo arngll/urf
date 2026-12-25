@@ -3,6 +3,11 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use axum::body::Body;
+use hyper::client::conn::http2::{self, SendRequest};
+use hyper_util::rt::{TokioExecutor, TokioIo};
+use tokio::io::{AsyncRead, AsyncWrite};
+
 use stationd_session::session::Server;
 use stationd_session::station_socket::Directory;
 
@@ -38,4 +43,13 @@ pub(crate) fn state_for(ts: &testkit::messagesd::TestStation) -> HttpState {
             ubbnode: "/nonexistent/ubbnode".into(),
         },
     }
+}
+
+pub(crate) async fn browser_over_http2(
+    stream: impl AsyncRead + AsyncWrite + Unpin + Send + 'static,
+) -> SendRequest<Body> {
+    let (browser, connection) =
+        http2::handshake(TokioExecutor::new(), TokioIo::new(stream)).await.unwrap();
+    tokio::spawn(connection);
+    browser
 }

@@ -50,6 +50,7 @@ loom = "0.7.2"
 [dev-dependencies]
 chatd = { workspace = true, features = ["test-util"] }
 http-body-util = "0.1"
+hyper = { workspace = true, features = ["client"] }
 internet-utils = { workspace = true, features = ["test-util"] }
 messagesd = { workspace = true, features = ["test-util"] }
 rustix = { workspace = true, features = ["net"] }

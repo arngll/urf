@@ -263,6 +263,20 @@ async fn tls_from_the_first_byte_is_done_before_the_conversation_starts() {
 }
 
 #[tokio::test]
+async fn a_client_that_offers_application_protocols_is_told_of_none() {
+    let directory = tempfile::tempdir().unwrap();
+    let presented = presenting(Starts::Immediately, directory.path());
+    let (client, server) = connected().await;
+    let client = tokio::spawn(async move {
+        let name = rustls_pki_types::ServerName::try_from("localhost").unwrap();
+        let offered = vec![b"h2".to_vec(), b"http/1.1".to_vec()];
+        tls::testing::trust_anything().with_alpn(offered).connect(name, client).await.unwrap()
+    });
+    let _server = opened(server, Some(presented)).await.unwrap();
+    assert_eq!(client.await.unwrap().get_ref().1.alpn_protocol(), None);
+}
+
+#[tokio::test]
 async fn tls_on_request_starts_in_the_clear_and_is_done_when_the_client_asks() {
     let directory = tempfile::tempdir().unwrap();
     let presented = presenting(Starts::OnRequest, directory.path());
