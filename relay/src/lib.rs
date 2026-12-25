@@ -372,6 +372,71 @@ mod tests {
         (client, serving)
     }
 
+    async fn heard_until(client: &mut TcpStream, needle: &str) -> String {
+        let mut heard = Vec::new();
+        let mut buf = [0u8; 256];
+        while !String::from_utf8_lossy(&heard).contains(needle) {
+            let n = tokio::time::timeout(std::time::Duration::from_secs(5), client.read(&mut buf))
+                .await
+                .expect("an answer")
+                .unwrap();
+            assert_ne!(n, 0, "closed after {:?}", String::from_utf8_lossy(&heard));
+            heard.extend_from_slice(&buf[..n]);
+        }
+        String::from_utf8_lossy(&heard).into_owned()
+    }
+
+    async fn forwarding_with(end: &str) -> String {
+        let forward = answering_forward(None);
+        let (mut client, _serving) =
+            connected(Login::Open, Arc::new(Protocol::none()), Some(forward)).await;
+        let said = format!("K1ABC{end}secret{end}[FBB-7.00-FHB$]{end}FF{end}");
+        client.write_all(said.as_bytes()).await.unwrap();
+        heard_until(&mut client, "FQ\r").await
+    }
+
+    const FORWARDED: &str = "Password :\r\n[ubb-0.1.0-FHB$]\r\n>\r\nFQ\r";
+
+    #[tokio::test]
+    async fn a_partner_that_ends_its_lines_with_cr_logs_in_and_forwards() {
+        assert_eq!(forwarding_with("\r").await, FORWARDED);
+    }
+
+    #[tokio::test]
+    async fn a_partner_that_ends_its_lines_with_lf_logs_in_and_forwards() {
+        assert_eq!(forwarding_with("\n").await, FORWARDED);
+    }
+
+    #[tokio::test]
+    async fn a_partner_that_ends_its_lines_with_cr_lf_logs_in_and_forwards() {
+        assert_eq!(forwarding_with("\r\n").await, FORWARDED);
+    }
+
+    #[tokio::test]
+    async fn the_lf_of_a_pair_that_arrives_after_its_cr_is_neither_a_line_nor_data() {
+        let (calls_tx, mut calls) = tokio::sync::mpsc::channel(1);
+        let packet = Arc::new(urf::packetd::testing::Double::answering(calls_tx).protocol());
+        let (mut client, _serving) = connected(Login::Open, packet, None).await;
+        client.write_all(b"K1ABC\r").await.unwrap();
+        assert_eq!(heard_until(&mut client, "\r\n").await, "Password :\r\n");
+        client.write_all(b"\nsecret$7$W1AW\r").await.unwrap();
+        assert_eq!(heard_until(&mut client, "\r\n").await, "Connected to W1AW\r\n");
+        let (_endpoint, mut far) = calls.recv().await.expect("the call is placed");
+        client.write_all(b"\n\nhello\r\n").await.unwrap();
+        assert_eq!(far.recv().await, Ok(Received::Data(bytes::Bytes::from_static(b"\nhello\r\n"))));
+    }
+
+    #[tokio::test]
+    async fn a_login_line_longer_than_512_octets_ends_the_connection() {
+        let (mut client, serving) = connected(Login::Open, Arc::new(Protocol::none()), None).await;
+        client.write_all(&[b'A'; 513]).await.unwrap();
+        let ended = tokio::time::timeout(std::time::Duration::from_secs(5), serving).await;
+        ended.expect("the relay hangs up").unwrap().unwrap();
+        let mut heard = Vec::new();
+        client.read_to_end(&mut heard).await.unwrap();
+        assert_eq!(heard, b"");
+    }
+
     #[tokio::test]
     async fn a_caller_that_gives_a_callsign_is_asked_for_a_password() {
         let (mut client, _serving) = connected(Login::Open, Arc::new(Protocol::none()), None).await;
@@ -428,20 +493,6 @@ mod tests {
         let id = |s: &str| station::Id::parse(s).unwrap();
         let (calls_tx, mut calls) = tokio::sync::mpsc::channel(1);
         let packet = Arc::new(urf::packetd::testing::Double::answering(calls_tx).protocol());
-        async fn heard_until(client: &mut TcpStream, needle: &str) -> String {
-            let mut heard = Vec::new();
-            let mut buf = [0u8; 256];
-            while !String::from_utf8_lossy(&heard).contains(needle) {
-                let n =
-                    tokio::time::timeout(std::time::Duration::from_secs(5), client.read(&mut buf))
-                        .await
-                        .expect("an answer")
-                        .unwrap();
-                assert_ne!(n, 0, "closed after {:?}", String::from_utf8_lossy(&heard));
-                heard.extend_from_slice(&buf[..n]);
-            }
-            String::from_utf8_lossy(&heard).into_owned()
-        }
 
         let (mut client, _serving) = connected(Login::Open, packet.clone(), None).await;
         client.write_all(b"K1ABC\r\nsecret$7$W1AW\r\n").await.unwrap();
