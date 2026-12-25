@@ -228,7 +228,7 @@ mod tests {
             from: "bbs@example.com".into(),
             to: "user@example.com".into(),
             subject: subject.into(),
-            body: body.into(),
+            body: body.to_owned().into(),
             attachments,
             message_id: "42.1700000000@ubbnode.local".into(),
             date: Timestamp::constant(1_700_000_000, 0),
@@ -254,6 +254,16 @@ mod tests {
         assert_eq!(
             data_sent(&mut c),
             "Message-ID: <42.1700000000@ubbnode.local>\r\nDate: Tue, 14 Nov 2023 22:13:20 +0000\r\nFrom: <bbs@example.com>\r\nTo: <user@example.com>\r\nSubject: Test\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=\"utf-8\"\r\nContent-Transfer-Encoding: 7bit\r\n\r\nHello\r\n.\r\n"
+        );
+    }
+
+    #[test]
+    fn a_body_that_is_not_utf_8_is_sent_as_its_bytes_in_no_named_charset() {
+        let latin_1 = bytes::Bytes::from_static(b"caf\xe9");
+        let mut c = Client::new(make_smtp(), OutboundEmail { body: latin_1, ..make_email() });
+        assert_eq!(
+            data_sent(&mut c),
+            "Message-ID: <42.1700000000@ubbnode.local>\r\nDate: Tue, 14 Nov 2023 22:13:20 +0000\r\nFrom: <bbs@example.com>\r\nTo: <user@example.com>\r\nSubject: Test\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=\"unknown-8bit\"\r\nContent-Transfer-Encoding: quoted-printable\r\n\r\ncaf=E9\r\n.\r\n"
         );
     }
 
