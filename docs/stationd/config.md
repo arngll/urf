@@ -276,7 +276,7 @@ The ROSE node, in the same grammar as `packetctl.kdl`.
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `rose.ax25` | station ID | required in the block | The AX.25 address of the node's links. |
-| `rose.address` | X.121 address, repeats | required in the block | The node's ten-digit addresses: `address "3100555123"`.  The station's services answer calls to each of them. |
+| `rose.address` | X.121 address, repeats | required in the block | The node's ten-digit addresses: `address "3100555123"`.  ROSE has no port numbers: the callsign called at an address chooses the service.  At each of these addresses the node answers a call to `station.id` or to `rose.ax25`, and each service answers a call to a station ID it has an `address ax25` line for, unless that line limits it with `ports=`. |
 | `rose.route` | prefix, `via=`, `port=`, `mask=`, repeats | none | A static ROSE route: `route "3100" via="VK2DOT" port="vhf" mask=4`, the prefix 1 to 10 digits, the mask 0 to 10 significant digits and by default the prefix's length. |
 | `rose.route.options` | refused | none | A route has no options.  The options of a call depend on the far end's address, and are set in `rose.prefix`. |
 | `rose.prefix` | prefix, `mask=`, `options`, repeats | none | A prefix block sets the options for calls whose far end has an X.121 address beginning with the prefix: `prefix "2080" { options { message-per-packet } }`.  The prefix is 1 to 10 digits.  The mask, 0 to 10, is the number of digits that must match, by default all that are written.  Each prefix may appear only once.  A call gets the options of the longest prefix that matches its far end's address, whatever route it takes, and also those of its neighbor (packet-api.md, "Identity"). |
@@ -667,8 +667,8 @@ may repeat.
 
 | Form | Meaning |
 | --- | --- |
-| `address ax25 "N7LEM-1"` | Answer AX.25 calls to this station ID. |
-| `address ax25 "N7LEM-1" ports="vhf0,udp0"` | Answer AX.25 calls to this station ID on those ports only, named as packetd names them.  A call on another port is not answered at all.  LinBPQ's PERMITTEDAPPLS does the same. |
+| `address ax25 "N7LEM-1"` | Answer AX.25 calls to this station ID, and ROSE calls to it at the station's X.121 addresses if the station has a `rose` block. |
+| `address ax25 "N7LEM-1" ports="vhf0,udp0"` | Answer AX.25 calls to this station ID on those ports only, named as packetd names them.  A call on another port is not answered at all, and neither is a ROSE call, which arrives on no port of the service's choosing.  LinBPQ's PERMITTEDAPPLS does the same. |
 | `address netrom "LEMBBS" quality=200` | Answer NET/ROM calls to this alias, advertised at this quality (1–255).  Not the node's: its alias is `netrom.alias`. |
 | `address tcp "host" port` | Answer telnet here, through the program `telnet`; a `tls` block as under `services.telnet.address`.  A spawn service answering here is a spawn port. |
 

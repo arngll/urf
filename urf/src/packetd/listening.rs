@@ -77,7 +77,9 @@ impl Listeners {
     }
 
     pub(super) fn rose(&self, node: &rose::Node) -> Vec<rose::Name> {
-        let stations = BTreeSet::from([self.node, node.ax25]);
+        let on_every_port =
+            self.ax25.iter().filter(|(_, ports)| matches!(ports, Ports::Every)).map(|(id, _)| *id);
+        let stations: BTreeSet<station::Id> = on_every_port.chain([self.node, node.ax25]).collect();
         std::iter::once(&node.address)
             .chain(&node.coverage)
             .filter(|address| !self.not_at.contains(address))
