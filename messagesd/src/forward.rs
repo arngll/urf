@@ -18,8 +18,8 @@ use messagesd_client::forward::{
     Call, Called, Command, FORWARD_CMD_CAPACITY, Handle, HousekeepingResult, Queued, Queuing,
     Rejection, Reply,
 };
+use messagesd_client::fwd_history::Outcome;
 use tokio::sync::{mpsc, oneshot};
-use urf::mail::fwd_history::Outcome;
 use urf::mail::message;
 use urf::station;
 use urf::store::StoreError;

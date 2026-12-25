@@ -81,7 +81,7 @@ def complete_trees:
    "userd/client/src/wp/record.rs",
    "userd/client/src/profile/user.rs",
    "userd/client/src/profile/testing.rs",
-   "urf/src/mail/fwd_history.rs",
+   "messagesd/client/src/fwd_history.rs",
    "mail/src/abtp.rs",
    "mail/src/abtp/testing.rs",
    "urf/src/mail/email.rs",

@@ -3,7 +3,7 @@
 use std::path::Path;
 use std::time::Duration;
 
-use urf::mail::fwd_history::Outcome;
+use messagesd_client::fwd_history::Outcome;
 use urf::mail::message;
 use urf::station;
 use urf::store::testing::{ROUNDS, STATIONS, WRITERS, Writer, at, run_writers, station};

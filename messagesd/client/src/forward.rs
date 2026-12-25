@@ -20,7 +20,6 @@ use tokio::sync::{mpsc, oneshot};
 
 use urf::circuit;
 use urf::circuit::{Loss, Received, Reset};
-use urf::mail::fwd_history::Outcome;
 use urf::mail::message;
 use urf::station;
 use urf::store::StoreError;
@@ -30,6 +29,8 @@ use urf_forward::fbb::proposal::Proposal;
 use urf_forward::fbb::sid::Offer;
 use urf_forward::session::TxEntry;
 use urf_mail::Delivery;
+
+use crate::fwd_history::Outcome;
 
 #[derive(Debug, thiserror::Error)]
 pub enum Rejection {

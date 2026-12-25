@@ -152,7 +152,7 @@ async fn a_partners_hops_are_learned_from_the_route_table_once_a_session_has_end
         .session_ended(
             &w1aw,
             vec![message::At::new("VK2DOT").unwrap()],
-            urf::mail::fwd_history::Outcome::Delivered {
+            messagesd_client::fwd_history::Outcome::Delivered {
                 rtt: Duration::from_millis(500),
                 bytes: 10,
             },

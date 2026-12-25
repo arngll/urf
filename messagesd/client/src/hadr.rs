@@ -4,10 +4,10 @@ use messages_api::v1;
 use messages_api::v1::history_client::HistoryClient;
 use tonic::transport::Channel;
 use urf::calls::{Calls, Service};
-use urf::mail::fwd_history::DestinationHistory;
 use urf::station;
 use urf::store::StoreError;
 
+use crate::fwd_history::DestinationHistory;
 use crate::wire;
 
 #[derive(Clone)]

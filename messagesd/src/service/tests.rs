@@ -4,11 +4,11 @@ use std::time::Duration;
 
 use jiff::{SignedDuration, Timestamp};
 use messages_api::v1;
+use messagesd_client::fwd_history::{DestinationHistory, Outcome, PartnerStats};
 use messagesd_client::wire;
 use messagesd_client::{LARGEST, message as store};
 use store::Requester;
 use tonic::Request;
-use urf::mail::fwd_history::{DestinationHistory, Outcome, PartnerStats};
 use urf::mail::message::sequence::Name;
 use urf::mail::message::testing::{area, name, new_message, selected};
 use urf::mail::message::{self, Selection};

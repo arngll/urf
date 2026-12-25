@@ -17,7 +17,8 @@ use urf::netrom;
 use urf::netrom::routing;
 
 use jiff::Timestamp;
-use urf::mail::{fwd_history, message};
+use messagesd_client::fwd_history;
+use urf::mail::message;
 use urf::port;
 use urf::station;
 

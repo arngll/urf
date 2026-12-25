@@ -183,7 +183,7 @@ impl Running {
     }
 
     fn outcomes(&self) -> Vec<(String, station::Id, u32, u32)> {
-        let told = |history: urf::mail::fwd_history::DestinationHistory| {
+        let told = |history: messagesd_client::fwd_history::DestinationHistory| {
             let dst = history.dst;
             history
                 .partners

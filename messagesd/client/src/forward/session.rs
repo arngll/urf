@@ -7,10 +7,10 @@ use crate::forward::Error as ForwardError;
 
 use crate::forward::Gone;
 use crate::forward::Handle as ForwardHandle;
+use crate::fwd_history::Outcome;
 use urf::circuit;
 use urf::circuit::Circuit;
 use urf::circuit::Received;
-use urf::mail::fwd_history::Outcome;
 use urf::mail::message;
 use urf::station;
 use urf_config::ForwardRemoteConfig;

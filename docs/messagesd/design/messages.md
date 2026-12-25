@@ -276,9 +276,10 @@ would have been put together in memory before anything was stored.
 programs use.  A `Client` has two handles, `messages` and `hadr`, and
 `Client::forward` makes a third for forwarding from the partners'
 configuration.  Their methods take and return the types in `urf::mail`
-and `urf-mail`, and report failure as the `StoreError` that every store
-reports.  `Client::quiesce` belongs to no handle, because it concerns the
-whole service.
+and `urf-mail` and the library's own, such as those of the forwarding
+history (`messagesd_client::fwd_history`), and report failure as the
+`StoreError` that every store reports.  `Client::quiesce` belongs to no
+handle, because it concerns the whole service.
 
 `message::Requester` is whom a request is for, and has the four cases.  A
 program makes it once, when it knows who the user is, and gives it with

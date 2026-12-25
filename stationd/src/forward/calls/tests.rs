@@ -7,8 +7,8 @@ use tokio::sync::mpsc::{self, UnboundedReceiver, UnboundedSender};
 use tokio::sync::oneshot;
 
 use messagesd_client::forward::Command;
+use messagesd_client::fwd_history::Outcome;
 use urf::dial::Address;
-use urf::mail::fwd_history::Outcome;
 use urf::packetd::Protocol;
 use urf::stationd::lookup::Service;
 use urf::telemetry::TelemetryConfig;

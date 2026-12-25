@@ -2,7 +2,6 @@
 
 use bytes::Bytes;
 use messages_api::v1;
-use urf::mail::fwd_history::Outcome;
 use urf::mail::message;
 use urf::packet::wire::{Malformed, length, moment, span};
 use urf::station;
@@ -18,6 +17,7 @@ use super::{
 };
 use crate::delivery::Accepted;
 use crate::forward::{Called, HousekeepingResult, Queued, Queuing, Rejection};
+use crate::fwd_history::Outcome;
 
 pub fn within_largest(delivery: &Delivery) -> Result<(), urf::store::StoreError> {
     super::size_allowed(delivery.body.len(), delivery.attachments.iter().map(|a| a.data.len()))

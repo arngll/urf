@@ -3,6 +3,7 @@
 pub mod abtp;
 pub mod delivery;
 pub mod forward;
+pub mod fwd_history;
 pub mod hadr;
 pub mod message;
 #[cfg(any(test, feature = "test-util"))]

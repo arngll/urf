@@ -509,7 +509,7 @@ mod tests {
 
     #[test]
     fn fwdstat_enabled_with_destinations() {
-        use urf::mail::fwd_history::{DestinationHistory, PartnerStats};
+        use messagesd_client::fwd_history::{DestinationHistory, PartnerStats};
         let data = command::FwdStatData {
             enabled: true,
             destinations: vec![DestinationHistory {

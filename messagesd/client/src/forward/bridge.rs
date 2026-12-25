@@ -11,7 +11,6 @@ use tokio_stream::wrappers::ReceiverStream;
 use tonic::Streaming;
 use tonic::transport::Channel;
 use urf::calls::{Calls, Service};
-use urf::mail::fwd_history::Outcome;
 use urf::mail::message;
 use urf::station;
 use urf::store::StoreError;
@@ -26,6 +25,7 @@ use crate::forward::{
     Call, Called, Command, FORWARD_CMD_CAPACITY, Handle, HousekeepingResult, Partner, Queuing,
     Rejection, Reply,
 };
+use crate::fwd_history::Outcome;
 use crate::wire;
 use crate::wire::forward as codec;
 

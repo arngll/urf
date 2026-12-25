@@ -7,13 +7,13 @@ use messages_api::v1;
 use proptest::prelude::*;
 use prost::Message as _;
 use tonic::Code;
-use urf::mail::fwd_history::{DestinationHistory, Outcome, PartnerStats};
 use urf::mail::message::testing::{self, entry, name, selected};
 use urf::mail::message::{self, Selection};
 use urf::station;
 use urf::store::StoreError;
 
 use super::*;
+use crate::fwd_history::{DestinationHistory, Outcome, PartnerStats};
 
 fn moment() -> impl Strategy<Value = Timestamp> {
     (-60_000_000_000i64..250_000_000_000, 0i32..1_000_000_000)
