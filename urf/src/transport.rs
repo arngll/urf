@@ -286,102 +286,89 @@ mod tests {
         station::Id::parse(s).unwrap()
     }
 
-    #[test]
-    fn a_call_reads_back_as_the_operator_dialled_it() {
-        assert_eq!(
-            Endpoint::Ax25 {
-                port: Some(crate::port::Name::parse("udp0").unwrap()),
-                dst: id("VK2DOT"),
-                via: Vec::new(),
-                src: id("N7LEM")
-            }
-            .to_string(),
-            "VK2DOT on port udp0"
-        );
-        assert_eq!(
-            Endpoint::Ax25 {
-                port: Some(crate::port::Name::parse("udp0").unwrap()),
-                dst: id("VK2DOT"),
-                via: vec![id("N1CALL"), id("N2CALL")],
-                src: id("N7LEM"),
-            }
-            .to_string(),
-            "VK2DOT on port udp0 via N1CALL, N2CALL"
-        );
-        assert_eq!(Endpoint::Netrom { dst: id("VK2DOT"), user: id("N7LEM") }.to_string(), "VK2DOT");
-        assert_eq!(
-            Endpoint::Rose {
-                dst: rose::Address::parse("2043651001").unwrap(),
-                user: id("N7LEM"),
-                called: None,
-            }
-            .to_string(),
-            "2043651001"
-        );
-        assert_eq!(
-            Endpoint::Rose {
-                dst: rose::Address::parse("2043651001").unwrap(),
-                user: id("N7LEM"),
-                called: Some(id("VK2DOT-9")),
-            }
-            .to_string(),
-            "VK2DOT-9 at 2043651001"
-        );
+    fn udp0() -> port::Name {
+        port::Name::parse("udp0").unwrap()
+    }
+
+    fn number() -> rose::Address {
+        rose::Address::parse("2043651001").unwrap()
     }
 
     #[test]
-    fn an_endpoint_names_the_station_called_and_both_read_the_same() {
-        let udp0 = crate::port::Name::parse("udp0").unwrap();
-        let number = rose::Address::parse("2043651001").unwrap();
-        let (vk2dot, n7lem, via) = (id("VK2DOT"), id("N7LEM"), vec![id("N1CALL"), id("N2CALL")]);
-        for (endpoint, called, shown) in [
+    fn a_call_reads_back_as_the_operator_dialled_it() {
+        let (vk2dot, n1call, n2call) = (id("VK2DOT"), id("N1CALL"), id("N2CALL"));
+        for (called, shown) in [
+            (Called::Ax25 { port: None, dst: vk2dot, via: vec![] }, "VK2DOT"),
+            (Called::Ax25 { port: Some(udp0()), dst: vk2dot, via: vec![] }, "VK2DOT on port udp0"),
             (
-                Endpoint::Ax25 {
-                    port: Some(udp0.clone()),
-                    dst: vk2dot,
-                    via: via.clone(),
-                    src: n7lem,
-                },
-                Called::Ax25 { port: Some(udp0), dst: vk2dot, via },
+                Called::Ax25 { port: Some(udp0()), dst: vk2dot, via: vec![n1call, n2call] },
                 "VK2DOT on port udp0 via N1CALL, N2CALL",
             ),
+            (Called::Netrom { dst: vk2dot }, "VK2DOT"),
+            (Called::Rose { dst: number(), called: None }, "2043651001"),
             (
-                Endpoint::Netrom { dst: vk2dot, user: n7lem },
-                Called::Netrom { dst: vk2dot },
-                "VK2DOT",
-            ),
-            (
-                Endpoint::Rose { dst: number, user: n7lem, called: Some(vk2dot) },
-                Called::Rose { dst: number, called: Some(vk2dot) },
-                "VK2DOT at 2043651001",
+                Called::Rose { dst: number(), called: Some(id("VK2DOT-9")) },
+                "VK2DOT-9 at 2043651001",
             ),
         ] {
-            assert_eq!(endpoint.called(), called);
             assert_eq!(called.to_string(), shown);
-            assert_eq!(endpoint.to_string(), shown);
+            assert_eq!(Endpoint { called, from: id("N7LEM") }.to_string(), shown);
         }
     }
 
     #[test]
-    fn an_endpoint_names_its_protocol_and_the_port_it_goes_out_on() {
-        let udp0 = crate::port::Name::parse("udp0").unwrap();
-        let ax25 = Endpoint::Ax25 {
-            port: Some(udp0.clone()),
-            dst: id("VK2DOT"),
-            via: Vec::new(),
-            src: id("N7LEM"),
+    fn an_endpoint_is_what_is_called_and_the_address_the_call_is_from() {
+        let ax25 = Endpoint {
+            called: Called::Ax25 { port: Some(udp0()), dst: id("VK2DOT"), via: vec![id("N1CALL")] },
+            from: id("N7LEM"),
         };
-        assert_eq!((ax25.protocol(), ax25.port()), (Protocol::Ax25, Some(udp0)));
-        let served_here =
-            Endpoint::Ax25 { port: None, dst: id("VK2DOT"), via: Vec::new(), src: id("N7LEM") };
+        assert_eq!(
+            ax25.called,
+            Called::Ax25 { port: Some(udp0()), dst: id("VK2DOT"), via: vec![id("N1CALL")] }
+        );
+        assert_eq!(ax25.from, id("N7LEM"));
+
+        let netrom = Endpoint { called: Called::Netrom { dst: id("VK2DOT") }, from: id("N7LEM") };
+        assert_eq!(netrom.called, Called::Netrom { dst: id("VK2DOT") });
+        assert_eq!(netrom.from, id("N7LEM"));
+
+        let rose = Endpoint {
+            called: Called::Rose { dst: number(), called: Some(id("VK2DOT")) },
+            from: id("N7LEM"),
+        };
+        assert_eq!(rose.called, Called::Rose { dst: number(), called: Some(id("VK2DOT")) });
+        assert_eq!(rose.from, id("N7LEM"));
+    }
+
+    #[test]
+    fn a_call_placed_by_port_number_goes_over_ax25_and_one_without_a_port_over_netrom() {
+        let num = port::Num::new(3).unwrap();
+        let ports = BTreeMap::from([(num, Port { name: udp0(), num })]);
+        let (local, remote) = (id("N7LEM"), id("VK2DOT"));
+        assert_eq!(
+            endpoint_for(&ports, Some(num), &local, &remote),
+            Ok(Endpoint {
+                called: Called::Ax25 { port: Some(udp0()), dst: remote, via: vec![] },
+                from: local,
+            })
+        );
+        assert_eq!(
+            endpoint_for(&ports, None, &local, &remote),
+            Ok(Endpoint { called: Called::Netrom { dst: remote }, from: local })
+        );
+        let absent = port::Num::new(4).unwrap();
+        assert_eq!(endpoint_for(&ports, Some(absent), &local, &remote), Err(NoSuchPort(absent)));
+    }
+
+    #[test]
+    fn a_call_names_its_protocol_and_the_port_it_goes_out_on() {
+        let ax25 = Called::Ax25 { port: Some(udp0()), dst: id("VK2DOT"), via: vec![] };
+        assert_eq!((ax25.protocol(), ax25.port()), (Protocol::Ax25, Some(udp0())));
+        let served_here = Called::Ax25 { port: None, dst: id("VK2DOT"), via: vec![] };
         assert_eq!((served_here.protocol(), served_here.port()), (Protocol::Ax25, None));
-        let netrom = Endpoint::Netrom { dst: id("VK2DOT"), user: id("N7LEM") };
+        let netrom = Called::Netrom { dst: id("VK2DOT") };
         assert_eq!((netrom.protocol(), netrom.port()), (Protocol::Netrom, None));
-        let rose = Endpoint::Rose {
-            dst: rose::Address::parse("2043651001").unwrap(),
-            user: id("N7LEM"),
-            called: None,
-        };
+        let rose = Called::Rose { dst: number(), called: None };
         assert_eq!((rose.protocol(), rose.port()), (Protocol::Rose, None));
     }
 

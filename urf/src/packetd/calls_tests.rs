@@ -113,3 +113,32 @@ fn a_rose_circuit_whose_caller_gave_no_callsign_has_no_user() {
     assert_eq!(user(Some(id("N7LEM"))), Some(id("N7LEM")));
     assert_eq!(user(None), None);
 }
+
+#[test]
+fn each_protocols_dial_names_the_station_the_call_is_from() {
+    let (n7lem, w1aw) = (id("N7LEM"), id("W1AW"));
+    let vhf = port::Name::parse("vhf").unwrap();
+    let ax25 = Called::Ax25 { port: Some(vhf.clone()), dst: w1aw, via: vec![id("RELAY")] };
+    let Ok(Dial::Ax25 { from, dial }) = Dial::try_from(Endpoint { called: ax25, from: n7lem })
+    else {
+        panic!("an AX.25 call");
+    };
+    assert_eq!(from, ax25::wire::Name::new(n7lem.into(), vec![]));
+    assert_eq!((dial.destination, dial.port), (w1aw, Some(vhf)));
+    assert_eq!(dial.via, ax25::wire::Path::new(vec![id("RELAY")]).unwrap());
+
+    let netrom = Called::Netrom { dst: w1aw };
+    let Ok(Dial::Netrom { name, user }) = Dial::try_from(Endpoint { called: netrom, from: n7lem })
+    else {
+        panic!("a NET/ROM call");
+    };
+    assert_eq!((name, user), (w1aw, n7lem));
+
+    let number = crate::rose::Address::parse_str("2080175502").unwrap();
+    let rose = Called::Rose { dst: number, called: Some(w1aw) };
+    let Ok(Dial::Rose { user, dial }) = Dial::try_from(Endpoint { called: rose, from: n7lem })
+    else {
+        panic!("a ROSE call");
+    };
+    assert_eq!((user, dial.destination, dial.called), (n7lem, number, Some(w1aw)));
+}

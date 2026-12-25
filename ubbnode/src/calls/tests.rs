@@ -88,21 +88,15 @@ async fn a_call_over_each_protocol_is_placed_from_the_callers_source() {
     let port = port::Name::parse("vhf").unwrap();
     let number = urf::rose::Address::parse("2043651001").unwrap();
     let (src, n7lem, w1aw) = (id("KZ2X-8"), id("N7LEM"), id("W1AW"));
-    for (asked, placed) in [
-        (
-            Called::Ax25 { port: Some(port.clone()), dst: w1aw, via: vec![n7lem] },
-            Endpoint::Ax25 { port: Some(port), dst: w1aw, via: vec![n7lem], src },
-        ),
-        (Called::Netrom { dst: w1aw }, Endpoint::Netrom { dst: w1aw, user: src }),
-        (
-            Called::Rose { dst: number, called: Some(w1aw) },
-            Endpoint::Rose { dst: number, user: src, called: Some(w1aw) },
-        ),
+    for called in [
+        Called::Ax25 { port: Some(port), dst: w1aw, via: vec![n7lem] },
+        Called::Netrom { dst: w1aw },
+        Called::Rose { dst: number, called: Some(w1aw) },
     ] {
         let (answered, mut far) = mpsc::channel(1);
         let packet = urf::packetd::testing::Double::answering(answered).protocol();
-        calls(packet, Ok(src)).place(asked).await.unwrap();
-        assert_eq!(far.recv().await.unwrap().0, placed);
+        calls(packet, Ok(src)).place(called.clone()).await.unwrap();
+        assert_eq!(far.recv().await.unwrap().0, Endpoint { called, from: src });
     }
 }
 

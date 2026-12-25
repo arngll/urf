@@ -216,6 +216,7 @@ mod tests {
 
     use urf::circuit::pair;
     use urf::circuit::{Loss, Reset};
+    use urf::transport::Called;
 
     #[tokio::test(start_paused = true)]
     async fn an_outgoing_session_hangs_up_on_a_partner_silent_for_fifteen_minutes() {
@@ -225,7 +226,7 @@ mod tests {
             panic!("the partner sends nothing")
         });
         let remote = station::Id::parse("VK2DOT").unwrap();
-        let endpoint = Endpoint::Netrom { dst: remote, user: remote };
+        let endpoint = Endpoint { called: Called::Netrom { dst: remote }, from: remote };
         let started = Instant::now();
         let session = tokio::spawn(run_forward_session(
             packet,

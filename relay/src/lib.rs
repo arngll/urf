@@ -563,7 +563,7 @@ mod tests {
     async fn a_pat_gateway_login_places_the_call_and_joins_the_caller_to_it() {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
         use urf::circuit::Received;
-        use urf::transport::Endpoint;
+        use urf::transport::{Called, Endpoint};
         let id = |s: &str| station::Id::parse(s).unwrap();
         let (calls_tx, mut calls) = tokio::sync::mpsc::channel(1);
         let packet = Arc::new(urf::packetd::testing::Double::answering(calls_tx).protocol());
@@ -577,11 +577,13 @@ mod tests {
                 .expect("the packet");
         assert_eq!(
             endpoint,
-            Endpoint::Ax25 {
-                port: Some(urf::port::Name::parse("hf0").unwrap()),
-                dst: id("W1AW"),
-                via: Vec::new(),
-                src: id("K1ABC"),
+            Endpoint {
+                called: Called::Ax25 {
+                    port: Some(urf::port::Name::parse("hf0").unwrap()),
+                    dst: id("W1AW"),
+                    via: Vec::new(),
+                },
+                from: id("K1ABC"),
             }
         );
         assert_eq!(
@@ -610,7 +612,10 @@ mod tests {
                 .await
                 .expect("the call is placed")
                 .expect("the packet");
-        assert_eq!(endpoint, Endpoint::Netrom { dst: id("DOTNOD"), user: id("K1ABC") });
+        assert_eq!(
+            endpoint,
+            Endpoint { called: Called::Netrom { dst: id("DOTNOD") }, from: id("K1ABC") }
+        );
     }
 
     #[tokio::test]

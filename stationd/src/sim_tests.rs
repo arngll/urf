@@ -22,7 +22,7 @@ use urf::packetd::ProtocolError;
 use urf::session::{Established, Info, Ringing, Router};
 use urf::station;
 use urf::time::Clock;
-use urf::transport::{Address, CircuitId, Endpoint, Protocol};
+use urf::transport::{Address, Called, CircuitId, Endpoint, Protocol};
 
 const FAULTS_FOR: Duration = Duration::from_secs(30 * 60);
 const POSTED_WITHIN: Duration = Duration::from_secs(20 * 60);
@@ -311,9 +311,9 @@ impl Ringing for Call {
 
 impl Line {
     async fn dial(self: Arc<Self>, endpoint: Endpoint) -> Result<Established, ProtocolError> {
-        let (dst, protocol) = match &endpoint {
-            Endpoint::Netrom { dst, .. } => (*dst, Protocol::Netrom),
-            Endpoint::Ax25 { dst, .. } => (*dst, Protocol::Ax25),
+        let (dst, protocol) = match &endpoint.called {
+            Called::Netrom { dst } => (*dst, Protocol::Netrom),
+            Called::Ax25 { dst, .. } => (*dst, Protocol::Ax25),
             other => return Err(ProtocolError::Failed(format!("{other} is not on the air"))),
         };
         let Some(far) = self.far.get().filter(|_| self.answers.contains(&dst)) else {

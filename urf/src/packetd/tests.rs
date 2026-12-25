@@ -278,7 +278,8 @@ fn vhf() -> port::Name {
 #[tokio::test]
 async fn a_station_with_no_packetd_places_no_call_and_offers_no_port() {
     let protocol = Protocol::none();
-    let endpoint = Endpoint::Netrom { dst: id("W1AW"), user: id("N7LEM") };
+    let endpoint =
+        Endpoint { called: transport::Called::Netrom { dst: id("W1AW") }, from: id("N7LEM") };
     assert_eq!(protocol.connect(endpoint).await.err(), Some(ProtocolError::NotConfigured));
     let sent = protocol.send_ui(&vhf(), id("N7LEM"), id("ID"), &[], Bytes::new()).await;
     assert_eq!(sent, Err(ProtocolError::NotConfigured));
@@ -303,7 +304,8 @@ async fn a_double_answers_from_a_circuit_pair_and_records_what_it_sends() {
     }
     .protocol();
     assert_eq!(protocol.ports(), two_meters());
-    let endpoint = Endpoint::Netrom { dst: id("W1AW"), user: id("N7LEM") };
+    let endpoint =
+        Endpoint { called: transport::Called::Netrom { dst: id("W1AW") }, from: id("N7LEM") };
     let mut placed = protocol.connect(endpoint.clone()).await.unwrap();
     let (asked, far) = dialled.recv().await.unwrap();
     assert_eq!(asked, endpoint);
@@ -593,7 +595,8 @@ async fn the_client_a_call_came_on_places_calls_and_lists_packetds_ports() {
         taken.protocol.ports().values().map(|port| port.name.clone()).collect::<Vec<_>>(),
         [vhf(), port::Name::local()]
     );
-    let endpoint = Endpoint::Netrom { dst: id("N0CALL"), user: id("W1AW-10") };
+    let endpoint =
+        Endpoint { called: transport::Called::Netrom { dst: id("N0CALL") }, from: id("W1AW-10") };
     let placed = soon(taken.protocol.connect(endpoint)).await.unwrap();
     assert_eq!(placed.protocol, Over::Netrom);
     assert_eq!(packetd.netrom_connects().len(), 1);
@@ -650,7 +653,8 @@ async fn a_program_that_acts_for_a_client_calls_as_that_client_and_does_not_regi
     let client = registered.client().unwrap();
 
     let acting = Protocol::acting_for(&address, client.clone()).await;
-    let endpoint = Endpoint::Netrom { dst: id("N0CALL"), user: id("N7LEM") };
+    let endpoint =
+        Endpoint { called: transport::Called::Netrom { dst: id("N0CALL") }, from: id("N7LEM") };
     let placed = soon(acting.connect(endpoint)).await.unwrap();
     assert_eq!(placed.protocol, Over::Netrom);
     assert_eq!(acting.client(), Some(client));
