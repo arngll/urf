@@ -6,14 +6,48 @@
 //! (e.g. "bbs.wx") and vice versa.
 
 use messagesd_client::message::Category;
-use urf::types::message;
+use urf::types::message::{self, Area, Recipient};
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Group {
+    /// NNTP group name (e.g. "bbs.wx").
+    pub name: String,
+    pub category: Recipient,
+}
+
+impl Group {
+    pub(crate) fn of(category: &Recipient) -> Option<Self> {
+        let name = name_of(&Area::addressed_to(category)?)?;
+        Some(Self { name, category: category.clone() })
+    }
+
+    pub(crate) fn named(name: &str) -> Option<Self> {
+        let area = area_of(name)?;
+        let mut levels = area.levels();
+        let category = Recipient::from(levels.next()?);
+        if levels.next().is_some() {
+            return None;
+        }
+        Self::of(&category)
+    }
+}
+
+fn name_of(area: &Area) -> Option<String> {
+    let levels: Vec<&str> = area.levels().collect();
+    let reads_back = levels.iter().all(|level| !level.contains('.'));
+    reads_back.then(|| format!("bbs.{}", levels.join(".").to_ascii_lowercase()))
+}
+
+fn area_of(name: &str) -> Option<Area> {
+    let name = name.to_ascii_lowercase();
+    let levels = name.strip_prefix("bbs.").filter(|levels| !levels.contains('/'))?;
+    format!("/{}", levels.replace('.', "/")).parse().ok()
+}
 
 /// Information about an active newsgroup.
 #[derive(Debug, Clone)]
 pub(crate) struct GroupInfo {
-    /// NNTP group name (e.g. "bbs.wx").
-    pub name: String,
-    pub category: String,
+    pub group: Group,
     /// Lowest article number.
     pub low: message::Number,
     /// Highest article number.
@@ -24,33 +58,16 @@ pub(crate) fn category(hdr: &message::Header) -> Option<&message::Recipient> {
     hdr.category().filter(|_| !hdr.killed)
 }
 
-/// Convert a BBS bulletin category to an NNTP newsgroup name.
-///
-/// `"WX"` → `"bbs.wx"`
-pub(crate) fn category_to_group(category: &str) -> String {
-    format!("bbs.{}", category.to_ascii_lowercase())
-}
-
-/// Convert an NNTP newsgroup name back to a BBS category.
-///
-/// `"bbs.wx"` → `Some("WX")`
-/// `"alt.test"` → `None`
-pub(crate) fn group_to_category(group: &str) -> Option<message::Recipient> {
-    group.strip_prefix("bbs.").filter(|category| !category.is_empty()).map(message::Recipient::from)
-}
-
 /// List active groups from the bulletin categories.
 pub(crate) fn list_active_groups(categories: &[Category]) -> Vec<GroupInfo> {
     let mut result: Vec<GroupInfo> = categories
         .iter()
-        .map(|category| GroupInfo {
-            name: category_to_group(&category.name),
-            category: category.name.to_string(),
-            low: category.low,
-            high: category.high,
+        .filter_map(|category| {
+            let group = Group::of(&category.name)?;
+            Some(GroupInfo { group, low: category.low, high: category.high })
         })
         .collect();
-    result.sort_by(|a, b| a.name.cmp(&b.name));
+    result.sort_by(|a, b| a.group.name.cmp(&b.group.name));
     result
 }
 

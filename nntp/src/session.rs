@@ -17,6 +17,7 @@ use urf::types::message;
 
 use urf::types::station;
 
+use super::groups::Group;
 use super::wildmat::Wildmat;
 
 /// NNTP session states.
@@ -77,7 +78,7 @@ pub(crate) enum Response {
         password: String,
     },
     /// Fetch a newsgroup (populate article list).
-    FetchGroup(message::Recipient),
+    FetchGroup(Group),
     /// Fetch an article (caller retrieves and formats).
     FetchArticle {
         msg_id: message::Id,
@@ -92,7 +93,7 @@ pub(crate) enum Response {
     /// selected group.  These are the group's own article numbers, as
     /// GROUP reported them, which are the messages' numbers in their area.
     FetchRange {
-        category: message::Recipient,
+        group: Group,
         low: u32,
         high: u32,
         listing: Listing,
@@ -124,7 +125,7 @@ pub(crate) struct Session {
     /// Node callsign (used in greeting).
     node_id: station::Id,
     /// Currently selected group.
-    current_group: Option<message::Recipient>,
+    current_group: Option<Group>,
     /// Current article number within the group.
     current_article: Option<Article>,
     /// Articles of the current group (set by caller after FetchGroup).
@@ -204,9 +205,9 @@ impl Session {
         &self.state
     }
 
-    /// The category of the currently selected group.
+    /// The currently selected group.
     #[cfg(test)]
-    pub(crate) fn current_group(&self) -> Option<&message::Recipient> {
+    pub(crate) fn current_group(&self) -> Option<&Group> {
         self.current_group.as_ref()
     }
 
@@ -353,7 +354,7 @@ impl Session {
             return vec![Response::Reply("501 Group name required".into())];
         }
         match self.select_group(group_name) {
-            Ok(category) => vec![Response::FetchGroup(category)],
+            Ok(group) => vec![Response::FetchGroup(group)],
             Err(refused) => vec![refused],
         }
     }
@@ -462,7 +463,7 @@ impl Session {
     }
 
     fn list_range(&self, range: &str, listing: Listing) -> Result<Response, Response> {
-        let Some(category) = self.current_group.clone() else {
+        let Some(group) = self.current_group.clone() else {
             return Err(Response::Reply("412 No newsgroup selected".into()));
         };
         let (low, high) = if range.is_empty() {
@@ -471,7 +472,7 @@ impl Session {
         } else {
             parse_range(range)?
         };
-        Ok(Response::FetchRange { category, low, high, listing })
+        Ok(Response::FetchRange { group, low, high, listing })
     }
 
     fn handle_xover(&self, range: &str) -> Vec<Response> {
@@ -492,24 +493,24 @@ impl Session {
 
     fn list_numbers(&mut self, group_arg: &str, range: &str) -> Result<Response, Response> {
         let (low, high) = if range.is_empty() { (0, u32::MAX) } else { parse_range(range)? };
-        let category = if group_arg.is_empty() {
+        let group = if group_arg.is_empty() {
             self.current_group
                 .clone()
                 .ok_or_else(|| Response::Reply("412 No newsgroup selected".into()))?
         } else {
             self.select_group(group_arg)?
         };
-        Ok(Response::FetchRange { category, low, high, listing: Listing::Numbers })
+        Ok(Response::FetchRange { group, low, high, listing: Listing::Numbers })
     }
 
-    fn select_group(&mut self, name: &str) -> Result<message::Recipient, Response> {
-        let Some(category) = super::groups::group_to_category(&name.to_ascii_lowercase()) else {
+    fn select_group(&mut self, name: &str) -> Result<Group, Response> {
+        let Some(group) = Group::named(name) else {
             return Err(Response::Reply("411 No such newsgroup".into()));
         };
-        self.current_group = Some(category.clone());
+        self.current_group = Some(group.clone());
         self.current_article = None;
         self.articles.clear();
-        Ok(category)
+        Ok(group)
     }
 
     fn handle_field(
@@ -541,9 +542,8 @@ impl Session {
             .and_then(newsgroups)
             .unwrap_or_default()
             .split(',')
-            .filter_map(|group| {
-                super::groups::group_to_category(&group.trim().to_ascii_lowercase())
-            })
+            .filter_map(|name| Group::named(name.trim()))
+            .map(|group| group.category)
             .collect();
         if categories.is_empty() {
             return vec![Response::Reply(

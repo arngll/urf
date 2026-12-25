@@ -17,7 +17,7 @@ use messagesd_client::message::Requester;
 use userd_client::auth;
 
 use super::article;
-use super::groups;
+use super::groups::{self, Group, GroupInfo};
 use super::session::{Article, ArticleParts, GroupList, Listing, Posting, Response, Session};
 use super::wildmat::Wildmat;
 
@@ -97,8 +97,8 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Connection<'_, S> {
             Response::FetchArticle { msg_id, parts, article_num } => {
                 self.fetch_article(msg_id, parts, article_num).await?;
             }
-            Response::FetchRange { category, low, high, listing } => {
-                self.fetch_range(&category, low..=high, &listing).await?;
+            Response::FetchRange { group, low, high, listing } => {
+                self.fetch_range(&group, low..=high, &listing).await?;
             }
             Response::FetchListing { msg_id, listing } => {
                 self.fetch_listing(msg_id, &listing).await?;
@@ -132,16 +132,15 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Connection<'_, S> {
         Ok(ControlFlow::Continue(()))
     }
 
-    async fn fetch_group(&mut self, category: &message::Recipient) -> Result<(), Error> {
-        let group = groups::category_to_group(category);
-        log::debug!("NNTP: GROUP {group}");
+    async fn fetch_group(&mut self, group: &Group) -> Result<(), Error> {
+        log::debug!("NNTP: GROUP {}", group.name);
         let listed = self.messages.list_bulletins(
-            category,
+            &group.category,
             message::Id(0),
             messagesd_client::message::LIST_LIMIT,
         );
         let Some(entries) = self.loaded(listed).await? else { return Ok(()) };
-        let selected = self.selected(&group, &entries);
+        let selected = self.selected(&group.name, &entries);
         Ok(self.line(&selected).await?)
     }
 
@@ -163,8 +162,8 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Connection<'_, S> {
             Ok(None) | Err(StoreError::NotYours(_)) => return Ok(None),
             Err(e) => return Err(e),
         };
-        let group = groups::category(&header).map(|category| groups::category_to_group(category));
-        Ok(group.map(|group| (header, group)))
+        let group = groups::category(&header).and_then(Group::of);
+        Ok(group.map(|group| (header, group.name)))
     }
 
     fn article(
@@ -247,25 +246,24 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Connection<'_, S> {
 
     async fn fetch_range(
         &mut self,
-        category: &message::Recipient,
+        group: &Group,
         range: std::ops::RangeInclusive<u32>,
         listing: &Listing,
     ) -> Result<(), Error> {
-        let group = groups::category_to_group(category);
         let listed = self.messages.list_bulletins(
-            category,
+            &group.category,
             message::Id(0),
             messagesd_client::message::LIST_LIMIT,
         );
         let Some(entries) = self.loaded(listed).await? else { return Ok(()) };
-        let status = self.listing_status(listing, &group, &entries);
+        let status = self.listing_status(listing, &group.name, &entries);
         let lines: Vec<String> = entries
             .iter()
             .filter(|entry| range.contains(&entry.name.number.get()))
             .map(|entry| {
                 let number = entry.name.number.to_string();
                 let header = &entry.header;
-                article::format_listing_line(&number, header, &group, self.node_id, listing)
+                article::format_listing_line(&number, header, &group.name, self.node_id, listing)
             })
             .collect();
         if lines.is_empty()
@@ -320,13 +318,15 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Connection<'_, S> {
             GroupList::Descriptions => "215 Descriptions of newsgroups follow",
         };
         self.line(status).await?;
-        for g in groups::list_active_groups(&categories) {
-            if !wildmat.matches(&g.name) {
+        for GroupInfo { group, low, high } in groups::list_active_groups(&categories) {
+            if !wildmat.matches(&group.name) {
                 continue;
             }
             let line = match list {
-                GroupList::Active | GroupList::New => format!("{} {} {} y", g.name, g.high, g.low),
-                GroupList::Descriptions => format!("{}\tBulletins to {}", g.name, g.category),
+                GroupList::Active | GroupList::New => format!("{} {high} {low} y", group.name),
+                GroupList::Descriptions => {
+                    format!("{}\tBulletins to {}", group.name, group.category)
+                }
             };
             self.line(&line).await?;
         }
@@ -338,9 +338,8 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Connection<'_, S> {
         let Some(headers) = self.loaded(created).await? else { return Ok(()) };
         self.line("230 List of new articles follows").await?;
         for hdr in headers {
-            let Some(category) = groups::category(&hdr) else { continue };
-            let group = groups::category_to_group(category);
-            if wildmat.matches(&group) {
+            let Some(group) = groups::category(&hdr).and_then(Group::of) else { continue };
+            if wildmat.matches(&group.name) {
                 self.line(&internet_utils::rfc822::message_id(hdr.id, self.node_id)).await?;
             }
         }
