@@ -8,7 +8,7 @@
 //!
 //! ## Mailbox model
 //!
-//! - `INBOX` — personal messages for the authenticated user
+//! - `INBOX` — messages in the authenticated user's own area
 //! - `INBOX/SENT` — messages the authenticated user sent
 //! - `<CATEGORY>` — bulletin messages by category
 //!
@@ -20,9 +20,9 @@
 use std::collections::HashSet;
 use std::num::NonZeroU32;
 
-use messagesd_client::message::Requester;
+use messagesd_client::message::{Requester, Scope};
 use urf::store::StoreError;
-use urf::types::message;
+use urf::types::message::{self, Area};
 use urf::types::station;
 use userd_client::auth::Login;
 
@@ -54,23 +54,25 @@ pub(crate) fn unseen(messages: &[MailboxMessage]) -> u32 {
         .unwrap_or(u32::MAX)
 }
 
-/// The mailbox that a message is filed in: the caller's inbox, the
-/// caller's sent mail, or one bulletin category.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum Mailbox {
-    Inbox,
-    Sent,
-    Bulletins(String),
+const INBOX: &str = "INBOX";
+
+pub(crate) fn name_of(area: &Area, user: &station::Callsign) -> String {
+    with_top_level(area, user.as_str(), INBOX)
 }
 
-impl std::fmt::Display for Mailbox {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::Inbox => f.write_str("INBOX"),
-            Self::Sent => f.write_str("INBOX/SENT"),
-            Self::Bulletins(category) => f.write_str(category),
-        }
+pub(crate) fn area_named(name: &str, user: &station::Callsign) -> Option<Area> {
+    let area: Area = format!("/{name}").parse().ok()?;
+    with_top_level(&area, INBOX, user.as_str()).parse().ok()
+}
+
+fn with_top_level(area: &Area, from: &str, to: &str) -> String {
+    let mut levels: Vec<&str> = area.levels().collect();
+    if let Some(top) = levels.first_mut()
+        && *top == from
+    {
+        *top = to;
     }
+    levels.join("/")
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -81,7 +83,7 @@ pub(crate) enum Access {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Selection {
-    mailbox: Mailbox,
+    area: Area,
     access: Access,
 }
 
@@ -129,13 +131,8 @@ impl Session {
     }
 
     /// Select a mailbox, replacing any current selection.
-    pub(crate) fn select(
-        &mut self,
-        mailbox: Mailbox,
-        access: Access,
-        messages: Vec<MailboxMessage>,
-    ) {
-        self.selected = Some(Selection { mailbox, access });
+    pub(crate) fn select(&mut self, area: Area, access: Access, messages: Vec<MailboxMessage>) {
+        self.selected = Some(Selection { area, access });
         self.messages = messages;
     }
 
@@ -144,8 +141,8 @@ impl Session {
         self.messages.clear();
     }
 
-    pub(crate) fn selection(&self) -> Option<(&station::Callsign, &Mailbox)> {
-        Some((self.operator()?, &self.selected.as_ref()?.mailbox))
+    pub(crate) fn selection(&self) -> Option<(&station::Callsign, &Area)> {
+        Some((self.operator()?, &self.selected.as_ref()?.area))
     }
 
     pub(crate) fn drop_missing(&mut self, current: &[MailboxMessage]) -> Vec<NonZeroU32> {
@@ -249,32 +246,16 @@ impl Session {
 /// Load messages for a mailbox from the store.
 pub(crate) fn load_mailbox(
     messages: &messagesd_client::message::Handle,
-    operator: &station::Callsign,
-    mailbox: &Mailbox,
+    user: &station::Callsign,
+    area: &Area,
 ) -> Result<Vec<MailboxMessage>, StoreError> {
-    let entries = match mailbox {
-        Mailbox::Inbox => messages.list_for_user(
-            operator,
-            message::Id(0),
-            messagesd_client::message::LIST_LIMIT,
-        )?,
-        Mailbox::Sent => {
-            let mut sent = messages.list_sent(
-                operator,
-                message::Id(0),
-                messagesd_client::message::LIST_LIMIT,
-            )?;
-            for message::Entry { header, .. } in &mut sent {
-                header.read_at.get_or_insert(header.created);
-            }
-            sent
+    let scope = Scope { requester: Requester::User(*user), killed: false };
+    let mut entries = messages.select(&message::Selection::Area(area.clone()), &scope)?;
+    if *area == Area::sent_by(user) {
+        for message::Entry { header, .. } in &mut entries {
+            header.read_at.get_or_insert(header.created);
         }
-        Mailbox::Bulletins(category) => messages.list_bulletins(
-            category,
-            message::Id(0),
-            messagesd_client::message::LIST_LIMIT,
-        )?,
-    };
+    }
 
     Ok(entries
         .into_iter()
@@ -289,25 +270,27 @@ pub(crate) fn load_mailbox(
 /// List available mailboxes (INBOX, INBOX/SENT and bulletin categories).
 pub(crate) fn list_mailboxes(
     messages: &messagesd_client::message::Handle,
-) -> Result<Vec<Mailbox>, StoreError> {
+    user: &station::Callsign,
+) -> Result<Vec<Area>, StoreError> {
+    let own = Area::of_user(user);
     let categories = messages.categories(None)?;
-    Ok([Mailbox::Inbox, Mailbox::Sent]
-        .into_iter()
-        .chain(
-            categories
-                .into_iter()
-                .filter(|category| !category.name.is_empty() && !category.name.is("INBOX"))
-                .map(|category| Mailbox::Bulletins(category.name.to_string())),
-        )
-        .collect())
+    let bulletin_areas: Vec<Area> = categories
+        .iter()
+        .filter_map(|category| Area::addressed_to(&category.name))
+        .filter(|area| *area != own)
+        .filter(|area| area_named(&name_of(area, user), user).as_ref() == Some(area))
+        .collect();
+    Ok([own, Area::sent_by(user)].into_iter().chain(bulletin_areas).collect())
 }
 
 pub(crate) fn find_mailbox(
     messages: &messagesd_client::message::Handle,
+    user: &station::Callsign,
     name: &str,
-) -> Result<Option<Mailbox>, StoreError> {
-    let mailboxes = list_mailboxes(messages)?;
-    Ok(mailboxes.into_iter().find(|mailbox| mailbox.to_string().eq_ignore_ascii_case(name)))
+) -> Result<Option<Area>, StoreError> {
+    let Some(area) = area_named(name, user) else { return Ok(None) };
+    let mailboxes = list_mailboxes(messages, user)?;
+    Ok(mailboxes.contains(&area).then_some(area))
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -316,13 +299,13 @@ pub(crate) struct Name {
     pub selectable: bool,
 }
 
-pub(crate) fn matching(mailboxes: &[Mailbox], pattern: &str) -> Vec<Name> {
+pub(crate) fn matching(mailboxes: &[Area], user: &station::Callsign, pattern: &str) -> Vec<Name> {
     if pattern.is_empty() {
         return vec![Name { text: String::new(), selectable: false }];
     }
     mailboxes
         .iter()
-        .map(ToString::to_string)
+        .map(|area| name_of(area, user))
         .filter(|text| matches(pattern, text))
         .map(|text| Name { text, selectable: true })
         .collect()

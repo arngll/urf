@@ -30,7 +30,7 @@ use imap_next::server::{Event, Options, ResponseHandle, Server};
 use imap_next::stream::Stream;
 use internet_utils::rfc822;
 use tokio_util::either::Either;
-use urf::types::message;
+use urf::types::message::{self, Area};
 use urf::types::station;
 
 use internet_utils::serve;
@@ -191,16 +191,19 @@ impl Connection<'_> {
     }
 
     fn subscribe(&mut self, tag: Tag, mailbox: &Mailbox<'_>) {
-        if self.authenticated(&tag).is_none() {
-            return;
-        }
-        if self.find_mailbox(&tag, mailbox).is_some() {
+        let Some(operator) = self.authenticated(&tag) else { return };
+        if self.find_mailbox(&tag, &operator, mailbox).is_some() {
             enqueue_ok(&mut self.server, tag, "SUBSCRIBE completed");
         }
     }
 
-    fn find_mailbox(&mut self, tag: &Tag, mailbox: &Mailbox<'_>) -> Option<session::Mailbox> {
-        let refusal = match session::find_mailbox(self.messages, &mailbox_name(mailbox)) {
+    fn find_mailbox(
+        &mut self,
+        tag: &Tag,
+        operator: &station::Callsign,
+        mailbox: &Mailbox<'_>,
+    ) -> Option<Area> {
+        let refusal = match session::find_mailbox(self.messages, operator, &mailbox_name(mailbox)) {
             Ok(Some(found)) => return Some(found),
             Ok(None) => "No such mailbox",
             Err(e) => {
@@ -273,10 +276,8 @@ impl Connection<'_> {
     }
 
     fn list(&mut self, tag: Tag, pattern: &str, listing: Listing) {
-        if self.authenticated(&tag).is_none() {
-            return;
-        }
-        let mailboxes = match session::list_mailboxes(self.messages) {
+        let Some(operator) = self.authenticated(&tag) else { return };
+        let mailboxes = match session::list_mailboxes(self.messages, &operator) {
             Ok(mailboxes) => mailboxes,
             Err(e) => {
                 log::error!("IMAP LIST error: {e}");
@@ -284,7 +285,7 @@ impl Connection<'_> {
                 return;
             }
         };
-        for name in session::matching(&mailboxes, pattern) {
+        for name in session::matching(&mailboxes, &operator, pattern) {
             if let Ok(mailbox) = Mailbox::try_from(name.text) {
                 self.server.enqueue_data(listing.data(mailbox, name.selectable));
             }
@@ -297,8 +298,8 @@ impl Connection<'_> {
     }
 
     fn refresh(&mut self) {
-        let Some((operator, mailbox)) = self.session.selection() else { return };
-        let messages = match session::load_mailbox(self.messages, operator, mailbox) {
+        let Some((operator, area)) = self.session.selection() else { return };
+        let messages = match session::load_mailbox(self.messages, operator, area) {
             Ok(messages) => messages,
             Err(e) => {
                 log::error!("IMAP refresh error: {e}");
@@ -324,8 +325,8 @@ impl Connection<'_> {
     fn select(&mut self, tag: Tag, mailbox: &Mailbox<'_>, access: Access) {
         let Some(operator) = self.authenticated(&tag) else { return };
         self.session.deselect();
-        let Some(name) = self.find_mailbox(&tag, mailbox) else { return };
-        let msgs = match session::load_mailbox(self.messages, &operator, &name) {
+        let Some(area) = self.find_mailbox(&tag, &operator, mailbox) else { return };
+        let msgs = match session::load_mailbox(self.messages, &operator, &area) {
             Ok(msgs) => msgs,
             Err(e) => {
                 log::error!("IMAP SELECT error: {e}");
@@ -336,7 +337,8 @@ impl Connection<'_> {
         let count = u32::try_from(msgs.len()).unwrap_or(u32::MAX);
         let uid_next = session::uid_next(&msgs);
         let unseen = session::first_unseen(&msgs);
-        self.session.select(name.clone(), access, msgs);
+        let permanent = permanent_flags(access, area == Area::of_user(&operator));
+        self.session.select(area, access, msgs);
 
         self.server.enqueue_data(Data::Exists(count));
         self.server.enqueue_data(Data::Recent(0));
@@ -348,7 +350,7 @@ impl Connection<'_> {
         if let Some(unseen) = unseen {
             codes.push((Code::Unseen(unseen), "Unseen messages"));
         }
-        codes.push((Code::PermanentFlags(permanent_flags(access, &name)), "Permanent flags"));
+        codes.push((Code::PermanentFlags(permanent), "Permanent flags"));
         for (code, text) in codes {
             self.server.enqueue_status(Status::ok(None, Some(code), text).unwrap());
         }
@@ -529,8 +531,9 @@ impl Connection<'_> {
         header: &message::Header,
         read_at: Option<jiff::Timestamp>,
     ) -> Result<(), StoreError> {
-        let sent = matches!(self.session.selection(), Some((_, session::Mailbox::Sent)));
-        if sent || header.category().is_some() {
+        let selection = self.session.selection();
+        let in_own_area = selection.is_some_and(|(user, area)| *area == Area::of_user(user));
+        if !in_own_area || header.msg_type != message::Type::Personal {
             return Ok(());
         }
         match read_at {
@@ -588,8 +591,8 @@ impl Connection<'_> {
 
     fn status(&mut self, tag: Tag, mailbox: Mailbox<'static>, item_names: &[StatusDataItemName]) {
         let Some(operator) = self.authenticated(&tag) else { return };
-        let Some(name) = self.find_mailbox(&tag, &mailbox) else { return };
-        let msgs = match session::load_mailbox(self.messages, &operator, &name) {
+        let Some(area) = self.find_mailbox(&tag, &operator, &mailbox) else { return };
+        let msgs = match session::load_mailbox(self.messages, &operator, &area) {
             Ok(msgs) => msgs,
             Err(e) => {
                 log::error!("IMAP STATUS load error: {e}");
@@ -939,15 +942,13 @@ fn build_fetch_response(
     result
 }
 
-fn permanent_flags(access: Access, mailbox: &session::Mailbox) -> Vec<FlagPerm<'static>> {
-    match (access, mailbox) {
-        (Access::ReadOnly, _) => Vec::new(),
-        (Access::ReadWrite, session::Mailbox::Inbox) => {
+fn permanent_flags(access: Access, in_own_area: bool) -> Vec<FlagPerm<'static>> {
+    match access {
+        Access::ReadOnly => Vec::new(),
+        Access::ReadWrite if in_own_area => {
             vec![FlagPerm::Flag(Flag::Seen), FlagPerm::Flag(Flag::Deleted)]
         }
-        (Access::ReadWrite, session::Mailbox::Sent | session::Mailbox::Bulletins(_)) => {
-            vec![FlagPerm::Flag(Flag::Deleted)]
-        }
+        Access::ReadWrite => vec![FlagPerm::Flag(Flag::Deleted)],
     }
 }
 
