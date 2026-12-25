@@ -170,9 +170,12 @@ Current browsers say in `Sec-Fetch-Site` where a request came from, and
 refused, because it is not the station's.  Browsers send the header only
 over HTTPS and to the local machine.  Without it `webd` compares the
 `Origin` header, which browsers send with every form that is posted and
-every WebSocket that is opened, with the `Host` that the request names: the host and the port have to be
-equal.  A reverse proxy in front of a station that is used over plain
-HTTP must therefore pass `Host` on unchanged.
+every WebSocket that is opened, with the host that the request names: the
+host and the port have to be equal.  Over HTTP/1 the request names it in
+the `Host` header, so a reverse proxy in front of a station that is used
+over plain HTTP must pass `Host` on unchanged.  Over HTTP/2 a browser sends
+no `Host` header and names the host in the request's `:authority` field.
+If a request has both, `webd` uses `:authority`.
 
 A request with neither header is admitted.  It comes from a program such
 as `curl`, which sends credentials only if its user gave them to it, and

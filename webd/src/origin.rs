@@ -9,14 +9,14 @@ use axum::response::{IntoResponse, Response};
 const FETCH_SITE: &str = "sec-fetch-site";
 
 pub(crate) async fn refuse_other_sites(request: Request, next: Next) -> Response {
-    if admits(request.method(), request.headers()) {
+    if admits(request.method(), request.uri(), request.headers()) {
         return next.run(request).await;
     }
     log::warn!("HTTP: {} {} refused: another site sent it", request.method(), request.uri().path());
     (StatusCode::FORBIDDEN, "This request was sent by another site.").into_response()
 }
 
-fn admits(method: &Method, headers: &HeaderMap) -> bool {
+fn admits(method: &Method, uri: &Uri, headers: &HeaderMap) -> bool {
     let reads = matches!(*method, Method::GET | Method::HEAD | Method::OPTIONS);
     if reads && !opens_websocket(headers) {
         return true;
@@ -25,7 +25,14 @@ fn admits(method: &Method, headers: &HeaderMap) -> bool {
         return site == "same-origin" || site == "none";
     }
     let Some(origin) = headers.get(header::ORIGIN) else { return true };
-    headers.get(header::HOST).is_some_and(|host| is_origin_of(origin, host))
+    host_asked(uri, headers).is_some_and(|host| is_origin_of(origin, &host))
+}
+
+fn host_asked(uri: &Uri, headers: &HeaderMap) -> Option<Authority> {
+    if let Some(authority) = uri.authority() {
+        return Some(authority.clone());
+    }
+    Authority::try_from(headers.get(header::HOST)?.as_bytes()).ok()
 }
 
 fn opens_websocket(headers: &HeaderMap) -> bool {
@@ -34,9 +41,8 @@ fn opens_websocket(headers: &HeaderMap) -> bool {
         .is_some_and(|upgrade| upgrade.as_bytes().eq_ignore_ascii_case(b"websocket"))
 }
 
-fn is_origin_of(origin: &HeaderValue, host: &HeaderValue) -> bool {
+fn is_origin_of(origin: &HeaderValue, host: &Authority) -> bool {
     let Ok(origin) = Uri::try_from(origin.as_bytes()) else { return false };
-    let Ok(host) = Authority::try_from(host.as_bytes()) else { return false };
     let default_port = match origin.scheme_str() {
         Some("http") => 80,
         Some("https") => 443,
@@ -44,7 +50,7 @@ fn is_origin_of(origin: &HeaderValue, host: &HeaderValue) -> bool {
     };
     let port = |authority: &Authority| authority.port_u16().unwrap_or(default_port);
     origin.authority().is_some_and(|origin| {
-        origin.host().eq_ignore_ascii_case(host.host()) && port(origin) == port(&host)
+        origin.host().eq_ignore_ascii_case(host.host()) && port(origin) == port(host)
     })
 }
 
