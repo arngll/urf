@@ -448,7 +448,7 @@ impl LinkThread {
     pub(crate) fn build(born: switch::Born, switch: switch::Handle, now: Instant) -> Self {
         let carrier = switch.carrier(born.key.port, now);
         let mut lt = Self {
-            registered: Some(born.registered),
+            registered: Some(*born.registered),
             key: born.key,
             port_name: switch
                 .port_name(born.key.port)

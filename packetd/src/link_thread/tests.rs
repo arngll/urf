@@ -198,7 +198,7 @@ fn born(
     served: switch::Served,
 ) -> switch::Born {
     switch::Born {
-        registered: switch::Handle::with_no_ports().registered(key),
+        registered: Box::new(switch::Handle::with_no_ports().registered(key)),
         key,
         inbox: Box::new(switch::Inbox::silent()),
         link_params: Box::new(link_params),
@@ -248,7 +248,7 @@ fn link_thread_of(
     let switch = switch::Handle::new(Arc::new(ports), id("NJ7P"), mgmt_tx);
     let (frame_tx, frame_rx) = crossbeam_channel::unbounded();
     born.inbox.frames = frame_rx;
-    born.registered = switch.registered(born.key);
+    born.registered = Box::new(switch.registered(born.key));
     let lt = LinkThread::build(born, switch, at);
     (lt, FrameTx(frame_tx), port_rx, mgmt_rx)
 }
@@ -310,7 +310,7 @@ fn link_thread_construction() {
 
     let lt = LinkThread::build(
         switch::Born {
-            registered: switch.registered(key),
+            registered: Box::new(switch.registered(key)),
             key,
             inbox: Box::new(switch::Inbox { frames: frame_rx, ..switch::Inbox::silent() }),
             link_params: Box::new(test_link_params()),

@@ -533,7 +533,7 @@ impl Held {
             InsertOutcome::Inserted(registered) => {
                 let _ = frames.try_send(heard.frame);
                 self.switch.request_new_link(Born {
-                    registered,
+                    registered: Box::new(registered),
                     key: self.key,
                     inbox: Box::new(inbox),
                     link_params: Box::new(params.answering(&settings)),
@@ -2085,7 +2085,7 @@ impl Handle {
 
         let _ = link_tx.try_send(heard.frame);
         self.request_new_link(Born {
-            registered,
+            registered: Box::new(registered),
             key,
             inbox: Box::new(inbox),
             link_params: Box::new(params.answering(settings)),
@@ -2284,7 +2284,7 @@ impl Handle {
             InsertOutcome::Stopping => return Err(CallRefused::Stopping),
         };
         self.request_new_link(Born {
-            registered,
+            registered: Box::new(registered),
             key,
             inbox: Box::new(inbox),
             link_params: Box::new(tune(params)),
@@ -2496,7 +2496,7 @@ pub(crate) fn run_management(rx: &crossbeam_channel::Receiver<Command>, handle: 
 /// A link as management is told to build it: what [`Command::NewLink`]
 /// names.
 pub(crate) struct Born {
-    pub(crate) registered: Registered,
+    pub(crate) registered: Box<Registered>,
     pub(crate) key: LinkKey,
     pub(crate) inbox: Box<Inbox>,
     pub(crate) link_params: Box<LinkParams>,

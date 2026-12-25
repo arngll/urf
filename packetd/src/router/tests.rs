@@ -1069,7 +1069,7 @@ impl Inp3Node {
             {
                 end.say(Received::Connected(session::Established::Loopback));
                 self.end = Some(end);
-                self.linked = Some(born.registered);
+                self.linked = Some(*born.registered);
             }
         }
     }

@@ -124,7 +124,7 @@ impl Links for Recorded {
     fn start(&mut self, born: Born, switch: Handle) {
         let port = switch.port_name(born.key.port).expect("a test port");
         self.started.insert(born.key, port);
-        self.running.push(born.registered);
+        self.running.push(*born.registered);
     }
 
     fn down(&mut self, key: &LinkKey) {
@@ -326,7 +326,7 @@ fn inbound_born(
     served: Served,
 ) -> Born {
     Born {
-        registered: handle.registered(key),
+        registered: Box::new(handle.registered(key)),
         key,
         inbox: Box::new(Inbox { frames, ..Inbox::silent() }),
         link_params: Box::new(test_link_params()),
