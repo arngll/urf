@@ -539,10 +539,14 @@ caller ends, because the terminal turns the CR into a newline, and a
 program on a socket reads the CR.  The LF or NUL is dropped even if it
 arrives in a later read than its CR, or after the login that the CR
 completed.  An LF or NUL that follows no CR is passed on, and such an LF
-ends a line at the login prompt and in cooked mode.  The one exception is
-an LF straight after a CR LF pair.  The pair reached the line editor as a
-CR, so the editor takes that LF for the second half of the pair and drops
-it.
+ends a line at the login prompt and in cooked mode.
+
+An LF straight after a CR LF or CR NUL pair is a line end of its own.  The
+pair reached the line editor as a CR, so the editor would take that LF for
+the second half of the pair and drop it.  `telnet` therefore passes the LF
+on as a CR, and does the same for each LF that comes straight after that
+one.  Any other octet ends the run, and an LF after it is passed on as an
+LF again.
 
 When a program puts its TTY in raw mode, `telnet` asks the client to send
 binary (RFC 856).  From the client's `WILL BINARY` to its `WONT BINARY`

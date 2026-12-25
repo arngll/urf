@@ -47,13 +47,20 @@ pub struct Decode {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Reading {
-    Text { after_cr: bool },
+    Text(Last),
     Binary,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Last {
+    Cr,
+    LineEnd,
+    Other,
 }
 
 impl Default for Reading {
     fn default() -> Self {
-        Self::Text { after_cr: false }
+        Self::Text(Last::Other)
     }
 }
 
@@ -77,10 +84,10 @@ impl tokio_util::codec::Decoder for Decode {
             };
             if first != IAC {
                 buf.advance(1);
-                if self.ends_a_pair(first) {
+                let Some(octet) = self.character(first) else {
                     continue;
-                }
-                return Ok(Some(TelnetEvent::Character(first)));
+                };
+                return Ok(Some(TelnetEvent::Character(octet)));
             }
             let Some(&command) = buf.get(1) else {
                 return Ok(None);
@@ -93,13 +100,25 @@ impl tokio_util::codec::Decoder for Decode {
 }
 
 impl Decode {
-    fn ends_a_pair(&mut self, octet: u8) -> bool {
-        let Reading::Text { after_cr } = &mut self.reading else {
-            return false;
+    fn character(&mut self, octet: u8) -> Option<u8> {
+        let Reading::Text(last) = &mut self.reading else {
+            return Some(octet);
         };
-        let ends = *after_cr && matches!(octet, b'\n' | b'\0');
-        *after_cr = octet == b'\r';
-        ends
+        match (*last, octet) {
+            (Last::Cr, b'\n' | b'\0') => {
+                *last = Last::LineEnd;
+                None
+            }
+            (Last::LineEnd, b'\n') => Some(b'\r'),
+            (_, b'\r') => {
+                *last = Last::Cr;
+                Some(octet)
+            }
+            _ => {
+                *last = Last::Other;
+                Some(octet)
+            }
+        }
     }
 
     fn reads_binary(&mut self, binary: bool) {
