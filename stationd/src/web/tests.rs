@@ -10,7 +10,8 @@ use tokio_util::sync::CancellationToken;
 use super::serve;
 use crate::supervisor::Passer;
 use internet_utils::serve::Binding;
-use internet_utils::tls::{TlsState, generate_self_signed};
+use internet_utils::tls::TlsState;
+use internet_utils::tls::testing::generate_self_signed;
 use urf::handover::Record;
 use urf::service::passing::{self, Passed};
 

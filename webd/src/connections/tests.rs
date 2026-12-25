@@ -13,8 +13,7 @@ use tokio_util::sync::CancellationToken;
 
 use super::{Arrived, Certificates, Connections, presented_at};
 use crate::HttpState;
-use internet_utils::tls::generate_self_signed;
-use internet_utils::tls::testing::trust_anything;
+use internet_utils::tls::testing::{generate_self_signed, trust_anything};
 use urf::service::passing::{self, Passed, Passer};
 
 const WITHIN: Duration = Duration::from_secs(20);

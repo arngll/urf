@@ -155,16 +155,6 @@ fn write_private(path: &Path, text: &str) -> Result<(), TlsError> {
         .map_err(|source| TlsError::Write { path: path.to_owned(), source })
 }
 
-/// Generate a self-signed certificate for the given hostname.
-pub fn generate_self_signed(hostname: &str) -> Result<TlsState, TlsError> {
-    let SelfSigned { cert, key } = SelfSigned::generate(hostname)?;
-
-    let cert_der = CertificateDer::from(cert.der().to_vec());
-    let key_der = PrivateKeyDer::try_from(key.serialize_der()).map_err(TlsError::KeyDer)?;
-
-    build_tls_state(vec![cert_der], key_der)
-}
-
 fn server() -> ConfigBuilder<ServerConfig, WantsVerifier> {
     ServerConfig::builder_with_provider(Arc::new(aws_lc_rs::default_provider()))
         .with_safe_default_protocol_versions()
@@ -214,7 +204,7 @@ mod tests {
 
     #[test]
     fn generate_self_signed_produces_valid_state() {
-        let state = generate_self_signed("testnode").unwrap();
+        let state = testing::generate_self_signed("testnode").unwrap();
         let _clone = state.clone();
     }
 
@@ -286,7 +276,7 @@ mod tests {
     async fn tls_handshake_over_duplex() {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
-        let state = generate_self_signed("localhost").unwrap();
+        let state = testing::generate_self_signed("localhost").unwrap();
         let acceptor = state.acceptor().clone();
 
         let (client_io, server_io) = tokio::io::duplex(4096);
@@ -318,8 +308,20 @@ mod tests {
 pub mod testing {
     use std::sync::Arc;
 
-    use rustls_pki_types::CertificateDer;
+    use rustls_pki_types::{CertificateDer, PrivateKeyDer};
     use tokio_rustls::TlsConnector;
+
+    use super::{SelfSigned, TlsError, TlsState, build_tls_state};
+
+    /// Generate a self-signed certificate for the given hostname.
+    pub fn generate_self_signed(hostname: &str) -> Result<TlsState, TlsError> {
+        let SelfSigned { cert, key } = SelfSigned::generate(hostname)?;
+
+        let cert_der = CertificateDer::from(cert.der().to_vec());
+        let key_der = PrivateKeyDer::try_from(key.serialize_der()).map_err(TlsError::KeyDer)?;
+
+        build_tls_state(vec![cert_der], key_der)
+    }
 
     pub fn trust_anything() -> TlsConnector {
         let config = super::client()

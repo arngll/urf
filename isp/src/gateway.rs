@@ -704,8 +704,10 @@ mod tests {
     async fn server(script: Vec<Step>) -> (u16, tokio::task::JoinHandle<()>) {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let port = listener.local_addr().unwrap().port();
-        let acceptor =
-            internet_utils::tls::generate_self_signed("localhost").unwrap().acceptor().clone();
+        let acceptor = internet_utils::tls::testing::generate_self_signed("localhost")
+            .unwrap()
+            .acceptor()
+            .clone();
         (port, tokio::spawn(play(acceptor, listener, script)))
     }
 
