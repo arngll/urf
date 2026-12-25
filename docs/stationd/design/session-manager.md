@@ -345,20 +345,36 @@ time does not send a packet for each line.
 
 **The decision.**  The router (`stationd/src/router.rs`) sees a call
 while it rings, as a `urf::session::Ringing`, which it can answer, hand
-over, or drop.  A dropped call is rejected.  The router first works out
-who serves the call, which needs only who is calling and what they
-called.  A link partner's call goes to `chatd`.  For any other call the
-answer is a value, `Serving`, and the code that answers or hands over the
-call acts on it:
+over, or drop.  A dropped call is rejected.  The router first asks
+`userd`, once for each call, whether the caller is barred, and turns away
+a caller who is.  It then works out who serves the call, which needs only
+who is calling and what they called.  A link partner's call goes to
+`chatd`.  For any other call the answer is a value, `Serving`, and the
+code that answers or hands over the call acts on it:
 
 | Who calls, and what | Served by | The call is |
 |---|---|---|
 | a barred caller | stationd, which tells them so and disconnects | answered |
+| any caller, if `userd` cannot say whether they are barred | stationd, which tells them to call again later and disconnects | answered |
 | a chat or CONVERS link partner, at that service's address | `chatd` | handed over, to `chatd` |
 | anyone else, at the node, BBS, chat, CONVERS, ABTP or a gateway | ubbnode | handed over |
 | anyone else, at the ttylink address | the operator's port (4.8) | answered |
 | anyone else, at a `spawn` service attached `pty` or `socket` | `term`, which runs the service's program | handed over |
 | anyone else, at a `spawn` service attached `tty` | the service's program | handed over |
+
+The caller waits while the router asks `userd`, so the router allows it
+five seconds (`USERD_ANSWERS`) and not the 30 seconds that the client
+library allows every request.  `userd` runs on the same machine and reads
+its answer from a database there, so it answers in far less unless the
+disk is slow and busy, or `userd` is being started again, which takes a
+second or more.  A caller over the air is used to waits of a few seconds,
+and a shorter limit would turn away people who may use the station.  If
+the request fails or the five seconds pass, the router turns the caller
+away,
+because the station cannot tell who may use it.  The caller is told that
+the station cannot check who they are right now and to call again later,
+and not that they are not allowed, which nobody has said.  The log has
+one warning, with the caller and the reason.
 
 A caller whose callsign nobody has given, such as a ROSE caller known
 only by number, cannot be served, and the call is rejected.  The router

@@ -96,16 +96,17 @@ circuits.
 (`stationd/src/router.rs`) each call that rings at one of the station's
 endpoints, with its `Info`: who called, what they called, and over which
 protocol and port.  A call that rings has no circuit yet, so `Info` names
-none.  Answering the call makes the circuit, and `Ringing::answer` returns
-it with its number.  The router resolves the called address against the
-station's `Destinations` and decides who serves the call.  If ubbnode or
-another program does, the router hands over the ringing call, and that
-program answers ([session-manager.md](session-manager.md) 4.1.2).
-Otherwise it answers the call and serves the circuit in stationd, which
-is what happens to a call for TTY-Link.  A barred caller is answered,
-sent a line saying why, and disconnected.  If the router cannot name a
-caller, it rejects the call.  ubbnode places its calls with a packetd
-client of its own (session-manager.md 4.5).
+none.  Answering the call makes the circuit, and `Ringing::answer`
+returns it with its number.  The router resolves the called address
+against the station's `Destinations` and decides who serves the call.  If
+ubbnode or another program does, the router hands over the ringing call,
+and that program answers ([session-manager.md](session-manager.md)
+4.1.2).  Otherwise it answers the call and serves the circuit in stationd,
+which is what happens to a call for TTY-Link.  A caller who is turned
+away is answered, sent a line saying why, and disconnected
+([session-manager.md](session-manager.md) 4.1.2).  If the router cannot
+name a caller, it rejects the call.  ubbnode places its calls with a
+packetd client of its own (session-manager.md 4.5).
 
 ### CTEXT
 

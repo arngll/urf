@@ -207,7 +207,10 @@ shows them.
 stationd holds the socket on which `userd` listens, so a request made
 while `userd` restarts waits until the new one takes it.  The client
 waits 30 seconds for a reply.  After that, or if there is nothing at the
-socket, the request has failed.
+socket, the request has failed.  stationd's router does not wait that
+long to learn whether a caller over the air is barred, since the caller
+is waiting too: it allows five seconds
+([session-manager](../../stationd/design/session-manager.md), 4.1.2).
 
 A login fails if `userd` cannot be asked, and the client library reports
 that separately from a wrong password (`auth::Refused`).  Nothing is
@@ -229,12 +232,14 @@ anything the server asks it to, and a client such as OpenSSH has shown
 moment later was judged better than a connection that closes without a
 word.
 
-The questions that decide whether to ask for a proof are answered so
-that nobody gets in unproved.  A user is taken to have a password, and
-to be disabled, and not to be sysop.  A caller who arrives while `userd`
-cannot answer is therefore turned away.  A program that asked for a
-profile, the flags, the keys or the White Pages gets an error, reported
-in the same way as an error in a store.
+The questions that decide whether to ask for a proof are answered so that
+nobody gets in unproved.  A user is taken to have a password, and to be
+disabled, and not to be sysop.  A caller who arrives while `userd` cannot
+answer is therefore turned away.  One who calls over the air is told that
+the station cannot check who they are right now, and to call again
+later.  A program that asked for a profile, the flags, the keys or the
+White Pages gets an error, reported in the same way as an error in a
+store.
 
 Everything but the SRP exchanges is in the files, so a `userd` that
 restarts loses nothing else.  A user whose challenge was issued by the

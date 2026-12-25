@@ -137,10 +137,20 @@ fn served_by(serving: &Serving) -> String {
             let Program { service, attach, .. } = program;
             format!("{} {} as {service}, {attach:?}", path.display(), args.join(" "))
         }
-        Serving::Stationd(answerer) => match answerer {
-            Answerer::Barred => "barred".to_owned(),
-            Answerer::TtyLink(_) => "ttylink".to_owned(),
-        },
+        Serving::TtyLink(_) => "ttylink".to_owned(),
+    }
+}
+
+async fn taken_by(router: &Router, arrival: &Arrival) -> String {
+    match router.refusal(&arrival.caller.id).await {
+        Some(Refusal::Barred) => return "barred".to_owned(),
+        Some(Refusal::Unchecked) => return "unchecked".to_owned(),
+        None => {}
+    }
+    match router.linked(arrival).await {
+        Some(Conference::Chat) => "chat link".to_owned(),
+        Some(Conference::Convers) => "convers link".to_owned(),
+        None => served_by(&router.serving(arrival)),
     }
 }
 
@@ -193,12 +203,8 @@ async fn who_serves_a_call_over_the_air_is_decided_by_who_calls_and_what_they_ca
     ] {
         let called = Address::Station(id(called));
         let arrival = arrival(caller, called);
-        let served = match station.router.linked(&arrival).await {
-            Some(Conference::Chat) => "chat link".to_owned(),
-            Some(Conference::Convers) => "convers link".to_owned(),
-            None => served_by(&station.router.serving(&arrival).await),
-        };
-        assert_eq!(served, expected, "{caller} called {}", arrival.called);
+        let taken = taken_by(&station.router, &arrival).await;
+        assert_eq!(taken, expected, "{caller} called {}", arrival.called);
     }
 }
 
