@@ -16,6 +16,7 @@ mod port_loader;
 mod ports;
 mod proc;
 mod rose;
+mod rose_defer;
 mod routes;
 
 const SOURCES: Sources = Sources {

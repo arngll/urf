@@ -2573,6 +2573,17 @@ time.  After the far station clears its call with a cause, the same
 program reads `ENOTCONN`, the cause and diagnostic from `SIOCRSGCAUSE`,
 `ENOTCONN` from `getpeername` and `EPIPE` from a `write`.
 
+A program of ours that sets `ROSE_DEFER` on its listening socket answers
+two calls from another program of ours.  Each is linked with librax25
+and served by an lsockemud of its own, and the two lsockemuds are
+attached to the two packetds.  The program accepts the first call with
+`SIOCRSACCEPT`, and each end reads a line from the other.  For the
+second call it sets a cause and diagnostic with `SIOCRSSCAUSE`, writes a
+line and closes the socket without accepting the call.  The caller's
+`connect` fails with `ECONNREFUSED`, `SIOCRSGCAUSE` gives it that cause
+and diagnostic, and neither program receives anything on the second
+call.
+
 With no association for the test's user, the listening program binds
 `rose0`'s address and the null callsign, the far station calls a
 callsign nothing else holds there, and the program prints that callsign
