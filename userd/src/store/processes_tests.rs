@@ -1,35 +1,14 @@
 // SPDX-License-Identifier: ISC
 
 use std::path::Path;
-use std::process::Command;
-use std::time::Duration;
-
-use jiff::Timestamp;
 
 use urf::mail::user::Change;
 use urf::mail::{message, wp};
-use urf::station;
+use urf::store::testing::{ROUNDS, STATIONS, WRITERS, Writer, at, run_writers, station};
 
-const ROUNDS: usize = 1000;
-const STATIONS: usize = 50;
-const WRITERS: usize = 2;
-const WRITER: &str = "URF_STORE_WRITER";
 const TEST: &str = "store::processes_tests::two_processes_writing_one_set_of_stores_lose_nothing";
 
-fn station(n: usize) -> station::Callsign {
-    let suffix = ["A", "B", "C", "D", "E"][n / 10];
-    station::Callsign::new(&format!("W{}{suffix}", n % 10)).unwrap()
-}
-
-fn at(round: usize) -> Timestamp {
-    Timestamp::from_second(1_700_000_000 + i64::try_from(round).unwrap()).unwrap()
-}
-
 fn write_rounds(dir: &Path) {
-    let go = dir.join("go");
-    while !go.exists() {
-        std::thread::sleep(Duration::from_millis(1));
-    }
     let stores = super::Stores::open(dir).unwrap();
     for round in 0..ROUNDS {
         let call = station(round % STATIONS);
@@ -47,27 +26,12 @@ fn write_rounds(dir: &Path) {
 
 #[test]
 fn two_processes_writing_one_set_of_stores_lose_nothing() {
-    if let Ok(dir) = std::env::var(WRITER) {
-        write_rounds(Path::new(&dir));
+    if let Some(writer) = Writer::started() {
+        write_rounds(&writer.dir);
         return;
     }
     let dir = tempfile::tempdir().unwrap();
-    let writers: Vec<_> = (0..WRITERS)
-        .map(|_| {
-            Command::new(std::env::current_exe().unwrap())
-                .args([TEST, "--exact", "--nocapture", "--test-threads", "1"])
-                .env(WRITER, dir.path())
-                .stdout(std::process::Stdio::null())
-                .stderr(std::process::Stdio::piped())
-                .spawn()
-                .unwrap()
-        })
-        .collect();
-    std::fs::write(dir.path().join("go"), "").unwrap();
-    for writer in writers {
-        let output = writer.wait_with_output().unwrap();
-        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
-    }
+    run_writers(TEST, dir.path());
 
     let stores = super::Stores::open(dir.path()).unwrap();
     let each = u32::try_from(WRITERS * ROUNDS / STATIONS).unwrap();

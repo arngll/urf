@@ -1,45 +1,27 @@
 // SPDX-License-Identifier: ISC
 
 use std::path::Path;
-use std::process::Command;
 use std::time::Duration;
 
-use jiff::Timestamp;
 use urf::mail::fwd_history::Outcome;
 use urf::mail::message;
 use urf::station;
+use urf::store::testing::{ROUNDS, STATIONS, WRITERS, Writer, at, run_writers, station};
 
 use super::Stores;
 
-const ROUNDS: usize = 1000;
-const STATIONS: usize = 50;
 const PARTNERS: usize = 10;
-const WRITERS: usize = 2;
-const WRITER: &str = "URF_STORE_WRITER";
 const TEST: &str = "store::processes_tests::two_processes_writing_one_set_of_stores_lose_nothing";
 
 fn opened(dir: &Path) -> Stores {
     Stores::open(dir, &urf::station::testing::id("N7LEM")).unwrap()
 }
 
-fn station(n: usize) -> station::Callsign {
-    let suffix = ["A", "B", "C", "D", "E"][n / 10];
-    station::Callsign::new(&format!("W{}{suffix}", n % 10)).unwrap()
-}
-
 fn partner(n: usize) -> station::Id {
     station::Id::parse(&format!("K{n}HD")).unwrap()
 }
 
-fn at(round: usize) -> Timestamp {
-    Timestamp::from_second(1_700_000_000 + i64::try_from(round).unwrap()).unwrap()
-}
-
 fn write_rounds(dir: &Path, writer: usize) {
-    let go = dir.join("go");
-    while !go.exists() {
-        std::thread::sleep(Duration::from_millis(1));
-    }
     let stores = opened(dir);
     for round in 0..ROUNDS {
         let call = station(round % STATIONS);
@@ -58,28 +40,12 @@ fn write_rounds(dir: &Path, writer: usize) {
 
 #[test]
 fn two_processes_writing_one_set_of_stores_lose_nothing() {
-    if let Ok(spec) = std::env::var(WRITER) {
-        let (dir, writer) = spec.rsplit_once(':').unwrap();
-        write_rounds(Path::new(dir), writer.parse().unwrap());
+    if let Some(Writer { dir, number }) = Writer::started() {
+        write_rounds(&dir, number);
         return;
     }
     let dir = tempfile::tempdir().unwrap();
-    let writers: Vec<_> = (0..WRITERS)
-        .map(|writer| {
-            Command::new(std::env::current_exe().unwrap())
-                .args([TEST, "--exact", "--nocapture", "--test-threads", "1"])
-                .env(WRITER, format!("{}:{writer}", dir.path().display()))
-                .stdout(std::process::Stdio::null())
-                .stderr(std::process::Stdio::piped())
-                .spawn()
-                .unwrap()
-        })
-        .collect();
-    std::fs::write(dir.path().join("go"), "").unwrap();
-    for writer in writers {
-        let output = writer.wait_with_output().unwrap();
-        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
-    }
+    run_writers(TEST, dir.path());
 
     let stores = opened(dir.path());
     let destinations = stores.hadr.destinations().unwrap();
