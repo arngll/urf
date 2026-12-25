@@ -15,11 +15,13 @@
 //! [command-definitions](/docs/ubbnode/design/command-definitions.md)
 
 pub(crate) mod commands;
+mod config;
 pub(crate) mod format;
 pub(crate) mod mode;
 mod session;
 pub(crate) mod sysop;
 
+pub(crate) use config::BbsConfig;
 use messagesd_client::message::{Holding, KillResult, Read};
 pub(crate) use session::Composition;
 #[cfg(test)]

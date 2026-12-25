@@ -344,7 +344,7 @@ mod tests {
     #[tokio::test]
     async fn the_node_offers_the_bbs_only_when_the_bbs_can_run() {
         let (ts, _cancel) = spawn_station();
-        let config = messagesd::test_util::bbs::bbs_config();
+        let config = crate::bbs::BbsConfig::default();
         let forward = messagesd::test_util::bbs::forward_for(&ts.messagesd.messages);
         for (services, listing) in [
             (

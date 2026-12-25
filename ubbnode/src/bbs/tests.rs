@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: ISC
 
 use messagesd_client::message::Requester;
-use urf::mail::BbsConfig;
 use urf::mail::message;
 use urf::station;
 

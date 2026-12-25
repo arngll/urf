@@ -314,14 +314,14 @@ pub struct ServiceHandles {
     pub forward: Option<messagesd_client::forward::Handle>,
     pub conferences: Option<chatd_client::conference::Conferences>,
     pub aprs: Option<aprsd_client::Client>,
-    pub bbs_config: Option<urf::mail::BbsConfig>,
+    pub bbs_config: Option<crate::bbs::BbsConfig>,
 }
 
 impl ServiceHandles {
     /// The forward task and the BBS configuration, or `None` unless both
     /// are present.  A BBS with no forward task would accept mail that it
     /// could not route.
-    pub(crate) fn bbs(&self) -> Option<(messagesd_client::forward::Handle, urf::mail::BbsConfig)> {
+    pub(crate) fn bbs(&self) -> Option<(messagesd_client::forward::Handle, crate::bbs::BbsConfig)> {
         self.forward.clone().zip(self.bbs_config.clone())
     }
 

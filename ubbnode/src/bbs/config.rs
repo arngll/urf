@@ -11,7 +11,7 @@ pub struct BbsConfig {
     /// Address of the talk service, where the `O` command reaches a
     /// person.  `None` when the station runs no talk service; `O` then
     /// says so instead of placing a call.
-    pub operator: Option<crate::station::Id>,
+    pub operator: Option<urf::station::Id>,
     pub isp_gateway: bool,
 }
 
@@ -19,7 +19,7 @@ impl BbsConfig {
     /// Build BBS configuration from station config.
     ///
     /// Returns `None` if `mail` is `None` (BBS disabled).
-    pub fn from_station_config(config: &crate::config::Config) -> Option<Self> {
+    pub fn from_station_config(config: &urf::config::Config) -> Option<Self> {
         let mail = config.mail()?;
         Some(Self { operator: mail.operator, isp_gateway: config.isp.is_some() })
     }

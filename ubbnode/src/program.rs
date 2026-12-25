@@ -232,7 +232,7 @@ pub async fn run(mode: Mode, caller: Caller) -> anyhow::Result<()> {
     let services = ServiceHandles {
         forward: Some(forward.clone()),
         aprs: connect_aprs(&config),
-        bbs_config: urf::mail::BbsConfig::from_station_config(&config),
+        bbs_config: crate::bbs::BbsConfig::from_station_config(&config),
         conferences: conferences(&config, &socket).await,
     };
     let maker = Maker::with_mail(

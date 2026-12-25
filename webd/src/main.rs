@@ -13,7 +13,6 @@ use internet_utils::programs;
 use internet_utils::session;
 use internet_utils::station_socket::Directory;
 use urf::config::Config;
-use urf::mail::BbsConfig;
 use urf::monitor::{MONITOR_LOG_CAPACITY, MonitorLog, spawn_monitor_log};
 use urf::packetd::Protocol;
 use urf::service::Service;
@@ -77,7 +76,6 @@ async fn state(
         forward: Some(messagesd.forward(partners)),
         messagesd,
         aprs: aprs(&config),
-        bbs: BbsConfig::from_station_config(&config),
         chat: chat
             .and_then(|_| directory.get(lookup::Service::Chatd))
             .map(chatd_client::conference::Conferences::at),

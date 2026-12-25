@@ -4,16 +4,11 @@ use std::collections::HashSet;
 
 use jiff::Timestamp;
 use messagesd_client::message;
-use urf::mail::BbsConfig;
 use urf::mail::message::Id;
 use urf::station;
 
 /// The moment every test BBS believes it is.
 pub const NOW: Timestamp = Timestamp::constant(1_700_000_000, 0);
-
-pub fn bbs_config() -> BbsConfig {
-    BbsConfig { operator: None, isp_gateway: false }
-}
 
 pub fn forward_for(messages: &message::Handle) -> messagesd_client::forward::Handle {
     let (commands, received) = tokio::sync::mpsc::channel(16);

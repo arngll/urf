@@ -62,7 +62,6 @@ pub struct HttpState {
     pub mheard: urf::store::mheard::Handle,
     pub messagesd: messagesd_client::Client,
     pub aprs: Option<aprsd_client::Client>,
-    pub bbs: Option<urf::mail::BbsConfig>,
     pub chat: Option<chatd_client::conference::Conferences>,
     pub forward: Option<messagesd_client::forward::Handle>,
     pub node: terminal::Node,
@@ -83,7 +82,7 @@ impl HttpState {
     }
 
     pub(crate) fn bbs_forward(&self) -> Option<messagesd_client::forward::Handle> {
-        self.bbs.as_ref().and(self.forward.clone())
+        self.station.config.mail().and(self.forward.clone())
     }
 }
 

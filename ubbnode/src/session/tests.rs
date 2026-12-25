@@ -329,8 +329,8 @@ async fn run_multiple_commands() {
     );
 }
 
+use crate::bbs::BbsConfig;
 use crate::test_util::spawn_station_with_config;
-use urf::mail::BbsConfig;
 
 fn make_bbs_session(io: &mut MockIo) -> Session {
     let config = urf::config::testing::config_with_bbs();

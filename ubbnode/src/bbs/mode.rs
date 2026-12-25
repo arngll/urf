@@ -13,10 +13,9 @@ use crate::command::line::LineMode;
 use crate::session::mode::AppModeFactory;
 use crate::session::mode::AppModeFuture;
 use crate::session::mode::Mode;
-use urf::mail::BbsConfig;
 
 use super::session::{Bbs, Mail};
-use super::{Caller, TextUi};
+use super::{BbsConfig, Caller, TextUi};
 
 /// Build the BBS-mode factory for the
 /// [`AppModes`](crate::session::mode::AppModes) registry.

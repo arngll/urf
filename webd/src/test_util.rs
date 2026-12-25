@@ -26,7 +26,6 @@ pub(crate) fn state_for(ts: &testkit::messagesd::TestStation) -> HttpState {
         mheard: ts.mheard.clone(),
         messagesd: ts.messagesd.clone(),
         aprs: None,
-        bbs: None,
         chat: None,
         forward: None,
         node: Node {
