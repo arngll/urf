@@ -7,8 +7,8 @@ use urf_protocol::seq::Seq;
 
 use super::xid::{Classes, HdlcOptions, XidParams};
 use super::{Body, CommandResponse, Frame, Path, Unnumbered, poll_final};
-use crate::codec::station::testing::wire_id;
 use crate::codec::wire::Input;
+use crate::station::codec::testing::wire_id;
 
 /// Either modulus.
 pub(crate) fn modulus() -> impl Strategy<Value = Modulus> {

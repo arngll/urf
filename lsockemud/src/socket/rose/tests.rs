@@ -7,13 +7,13 @@ use rax25_wire::{Call, Monotonic, Reply};
 use rustix::io::Errno;
 use urf::codec::rose::packet::Lci;
 use urf::packet;
+use urf::station::testing::id;
+use urf::station::wire::Identity;
 use urf::types::port;
-use urf::types::station::testing::id;
 use urf::wire::ax25::NeighborLinked;
 use urf::wire::calls::{Bind, Cause as Failure, CircuitStatus, Figures, SequenceNumbers};
 use urf::wire::link::{Link as Medium, Medium as Wire};
 use urf::wire::rose::{self as wire, Caller, Cleared, Dial, Digipeaters, Node, Setting, UserData};
-use urf::wire::station::Identity;
 use urf::wire::{Bounded, Local, Settings, State as CircuitState, Via};
 
 use super::*;

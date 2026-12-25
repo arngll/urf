@@ -9,7 +9,7 @@
 use urf::types::wp;
 
 use std::time::Duration;
-use urf::types::station;
+use urf::station;
 
 use maud::{Html, html};
 
@@ -102,7 +102,7 @@ pub(crate) fn page_status(
     bbs_id: &station::Id,
     msg_count: usize,
     fwd_partner_count: usize,
-    fwd_queues: &[(urf::types::station::Id, usize)],
+    fwd_queues: &[(urf::station::Id, usize)],
 ) -> Html {
     let body = html! {
         h2 { "Mail Status" }
@@ -562,8 +562,8 @@ pub(crate) fn page_refused(bbs_id: &station::Id, why: &str) -> Html {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use urf::station::testing::id;
     use urf::types::message::testing::{entry, header, name};
-    use urf::types::station::testing::id;
 
     const AT: jiff::Timestamp = jiff::Timestamp::constant(1_704_067_200, 0);
 
@@ -628,7 +628,7 @@ mod tests {
     #[test]
     fn user_list_page() {
         let users = vec![UserListEntry {
-            call: urf::types::station::testing::who("W1AW"),
+            call: urf::station::testing::who("W1AW"),
             name: "ARRL HQ".into(),
             homebbs: message::At::new("W1AW.CT.USA.NOAM"),
             last_connected: Some(jiff::Timestamp::constant(1_704_067_200, 0)),
@@ -646,7 +646,7 @@ mod tests {
     #[test]
     fn user_detail_page_ticks_the_settings_that_are_set() {
         let user = UserDetail {
-            call: urf::types::station::testing::who("N7LEM"),
+            call: urf::station::testing::who("N7LEM"),
             name: "John".into(),
             homebbs: message::At::new("N7LEM.OR.USA.NOAM"),
             qth: "Portland".into(),
@@ -742,7 +742,7 @@ mod tests {
     #[test]
     fn wp_list_page() {
         let records = vec![WpListEntry {
-            call: urf::types::station::testing::who("VK2DOT"),
+            call: urf::station::testing::who("VK2DOT"),
             wp_type: wp::Type::User,
             homebbs: message::At::new("VK2RZA.NSW.AUS.OC"),
             name: "Dave".into(),

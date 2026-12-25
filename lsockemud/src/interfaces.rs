@@ -5,8 +5,9 @@ use std::io;
 
 use rustix::io::Errno;
 use rustix::net::{AddressFamily, SocketType, netdevice};
-use urf::types::{interface, port, rose, station};
-use urf::wire::station::Identity;
+use urf::station;
+use urf::station::wire::Identity;
+use urf::types::{interface, port, rose};
 
 use crate::config::{self, Address, Addressing};
 use crate::linux::{self, Ifreq, Ioctl, State};

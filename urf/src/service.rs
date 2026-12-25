@@ -15,7 +15,7 @@ use tonic::transport::server::Router;
 
 use crate::listen::Bound;
 use crate::shutdown::{Asked, Signals};
-use crate::station::{self, descriptors};
+use crate::stationd::{self, descriptors};
 use crate::store::StoreError;
 use crate::telemetry::{TelemetryConfig, TelemetryError, TelemetryGuard};
 use crate::wire::Malformed;
@@ -46,7 +46,7 @@ pub enum Error {
     #[error("descriptor {passed} is not a socket", passed = descriptors::PASSED)]
     NotASocket(#[source] std::io::Error),
     #[error("cannot reach stationd")]
-    Station(#[from] station::Error),
+    Station(#[from] stationd::Error),
     #[error("cannot watch the connection to stationd")]
     Watch(#[source] std::io::Error),
     #[error("cannot serve")]
@@ -55,14 +55,14 @@ pub enum Error {
 
 pub struct Service {
     pub stanza: KdlDocument,
-    pub station: station::Socket,
+    pub station: stationd::Socket,
     listener: Bound,
     until: Until,
 }
 
 pub struct Program {
     pub stanza: KdlDocument,
-    pub station: station::Socket,
+    pub station: stationd::Socket,
     until: Until,
 }
 
@@ -94,9 +94,9 @@ impl Program {
         signals: Signals,
         telemetry: TelemetryGuard,
     ) -> Result<Self, Error> {
-        let station = station::inherited_descriptor()?;
+        let station = stationd::inherited_descriptor()?;
         let watched = station.try_clone().map_err(Error::Watch)?;
-        let station = station::Socket::over(station).await?;
+        let station = stationd::Socket::over(station).await?;
         // SAFETY: `watched` is an open `OwnedFd` that we give to the `AsyncFd`,
         // so it stays open as long as the `AsyncFd` does and always names the
         // same socket.

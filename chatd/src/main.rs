@@ -10,12 +10,12 @@ use chatd::Conferences;
 use chatd::config::Config;
 use urf::packetd::Protocol;
 use urf::service::Service;
-use urf::station::lookup;
+use urf::stationd::lookup;
 use urf::types::time::Clock;
 
 const MONITOR: usize = 16;
 
-async fn packetd(station: &urf::station::Socket) -> Option<Arc<Protocol>> {
+async fn packetd(station: &urf::stationd::Socket) -> Option<Arc<Protocol>> {
     match station.lookup().find(lookup::Service::Packetd).await {
         Ok(address) => Some(Arc::new(Protocol::attach(&address, broadcast::channel(MONITOR).0))),
         Err(e) => {

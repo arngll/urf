@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::codec::netrom::header::{Family, NodeAddress};
-use crate::types::station;
+use crate::station;
 use urf_protocol::netrom::Opcode;
 
 fn node(call: &str) -> NodeAddress {

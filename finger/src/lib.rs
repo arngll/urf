@@ -22,7 +22,7 @@ use futures_util::StreamExt;
 use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt};
 use tokio_util::codec::{Framed, LinesCodec};
 
-use urf::types::station;
+use urf::station;
 use urf::types::user;
 use userd_client::profile;
 use userd_client::sessions::Sessions;
@@ -185,7 +185,7 @@ pub async fn serve<S: AsyncRead + AsyncWrite + Unpin>(
 mod tests {
     use super::*;
     use tokio::io::AsyncReadExt;
-    use urf::types::station::testing::who;
+    use urf::station::testing::who;
     use userd_client::sessions::Opening;
 
     async fn asked(sessions: Sessions, query: &str) -> String {

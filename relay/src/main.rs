@@ -9,7 +9,7 @@ use internet_utils::serve::Connection;
 use internet_utils::services;
 use urf::config::RelayConfig;
 use urf::packetd::Protocol;
-use urf::station::lookup::{Lookup, Service};
+use urf::stationd::lookup::{Lookup, Service};
 use urf_relay::Login;
 
 const MONITOR: usize = 1;

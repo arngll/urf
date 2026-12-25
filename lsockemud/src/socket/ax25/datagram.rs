@@ -4,8 +4,8 @@ use bytes::Bytes;
 use rax25_wire::{Call, Kind, Reply};
 use rustix::io::Errno;
 use urf::codec;
+use urf::station;
 use urf::types::ax25::{Frame, Hop};
-use urf::types::station;
 use urf::wire::ax25::{ClientPid, Received, Send, SendRaw};
 use urf_protocol::ax25::{ControlField, Pid, Poll, PollFinal, UnnumberedKind};
 

@@ -1069,7 +1069,7 @@ fn userd_is_given_where_its_files_are_and_what_a_password_costs_to_hash() {
 // checked.
 
 use crate::config::parse_kdl_station_config;
-use crate::wire::station::PortIdentity;
+use crate::station::wire::PortIdentity;
 use crate::wire::{Bounded, rose};
 
 /// Parse a config, with the schema check.

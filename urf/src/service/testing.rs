@@ -11,7 +11,7 @@ use tonic::{Request, Response, Status};
 
 use super::{Inherited, pass};
 use crate::dial::Address;
-use crate::station::testing::serve_station;
+use crate::stationd::testing::serve_station;
 
 pub struct Stationd {
     serving: Option<Runtime>,

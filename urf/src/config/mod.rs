@@ -31,9 +31,10 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use crate::packet::identity;
+use crate::station;
 pub(crate) use crate::types::geo::Position;
 use crate::types::message;
-use crate::types::{port, station};
+use crate::types::port;
 use kdl::KdlDocument;
 use thiserror::Error;
 
@@ -1298,7 +1299,7 @@ mod config_tests {
 mod tests {
     use super::{Invocation, parse_kdl_station_config};
     use crate::config::{services, ttylink};
-    use crate::types::station;
+    use crate::station;
 
     const TTYLINK: &str = "station {\n    id \"KZ2X\"\n}\nttylink {\n    address ax25 \"KZ2X-4\"\n    operator {\n        address tcp \"127.0.0.1\" 9030\n        callsign \"kz2x\"\n        slots 2\n    }\n}\n";
 

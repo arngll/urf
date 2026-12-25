@@ -7,8 +7,8 @@ use rax25_wire::ioctl::{Shape, interface};
 use rustix::io::Errno;
 use tonic::Status;
 use urf::packet::{self, Gone};
+use urf::station::testing::id;
 use urf::types::interface;
-use urf::types::station::testing::id;
 use urf::types::{port, rose};
 use urf::wire::{Bounded, Local, Malformed, status};
 

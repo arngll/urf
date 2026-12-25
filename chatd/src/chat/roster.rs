@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 use std::num::NonZeroUsize;
 
-use urf::types::station;
+use urf::station;
 
 use chatd_client::chat::{LinkId, Topic, User, Via};
 

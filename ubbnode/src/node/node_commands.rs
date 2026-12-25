@@ -30,9 +30,9 @@ use crate::session::PortSet;
 use crate::session::State;
 use crate::session::mode::Next;
 use async_trait::async_trait;
+use urf::station;
 use urf::transport::Called;
 use urf::types::port;
-use urf::types::station;
 use userd_client::sessions::Sessions;
 
 /// The definitions of the node's own commands.
@@ -489,7 +489,7 @@ mod tests {
         let w1aw = sessions.open(&opening("W1AW", None)).await.unwrap();
         let placed = userd_client::sessions::Placed {
             protocol: urf::transport::Protocol::Ax25,
-            called: urf::transport::Address::Station(urf::types::station::testing::id("VK2DOT")),
+            called: urf::transport::Address::Station(urf::station::testing::id("VK2DOT")),
             port: None,
         };
         w1aw.seat.call_placed(&placed).await.unwrap();

@@ -351,7 +351,7 @@ program then connects to that address and calls the service directly, so
 stationd carries none of the traffic between them.
 
 The services that can be asked for are an enumeration, in the interface
-and in Rust (`urf::station::lookup::Service`): `userd`, `messagesd`,
+and in Rust (`urf::stationd::lookup::Service`): `userd`, `messagesd`,
 `chatd`, `webd`, packetd's socket for its clients, and the socket on
 which stationd serves TTY-Link ([session-manager](session-manager.md)
 4.8).  A misspelled name is therefore a compile error and not a failure
@@ -359,7 +359,7 @@ at run time.  When the station does not run the service that is asked
 for, stationd refuses the request and the refusal says so.  A program
 can tell that apart from a service that is running and does not answer.
 
-A program asks through `urf::station::Socket::lookup`.  stationd's side
+A program asks through `urf::stationd::Socket::lookup`.  stationd's side
 is `internet_utils::station_socket::Directory`, which is filled in once,
 before any program is started, because a service's address does not
 change while stationd runs.  A program that needs several services, or

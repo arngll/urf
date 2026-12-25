@@ -19,7 +19,7 @@ use crate::packet::{
     Arrival, Calls, DescriptorSocket, Endpoint, Error, Gone, Handed, Handle, NotConnected,
     Received, Rung,
 };
-use crate::types::station::testing::id;
+use crate::station::testing::id;
 use crate::wire::calls::{Ax25, Bind, Netrom, Rose};
 use crate::wire::{Settings, ax25, netrom, rose, status};
 

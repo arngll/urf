@@ -7,10 +7,10 @@ use std::time::Duration;
 use messagesd_client::delivery::Accepted;
 use messagesd_client::{Client, message};
 use urf::config::MailConfig;
-use urf::station::testing::serving::{self, Listening};
+use urf::station;
+use urf::station::testing::id;
+use urf::stationd::testing::serving::{self, Listening};
 use urf::types::message::testing::NOW;
-use urf::types::station;
-use urf::types::station::testing::id;
 use urf::types::time::Clock;
 
 use crate::Station;

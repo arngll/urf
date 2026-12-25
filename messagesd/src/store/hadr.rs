@@ -19,8 +19,8 @@ use urf::types::fwd_history::Outcome;
 
 use jiff::{SignedDuration, Timestamp};
 use rusqlite::{OptionalExtension, Transaction, params};
+use urf::station;
 use urf::types::fwd_history::PartnerStats;
-use urf::types::station;
 
 use urf::store::error::StoreError;
 
@@ -392,7 +392,7 @@ mod model;
 #[cfg(test)]
 mod tests {
     use super::*;
-    use urf::types::station;
+    use urf::station;
 
     const RESELECT: Duration = Duration::from_secs(3600);
 

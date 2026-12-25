@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: ISC
 
 use bytes::Bytes;
+use urf::station::wire::{Neighbor, NeighborOptions, NeighborStatus, Routes};
 use urf::types::netrom::Alias;
 use urf::types::netrom::routing::{Destination, Obsolescence, Quality, Word};
 use urf::wire::ax25::NeighborLinked;
 use urf::wire::calls;
 use urf::wire::netrom::{self, Caller, Established, NeighborSettings};
-use urf::wire::station::{Neighbor, NeighborOptions, NeighborStatus, Routes};
 
 use super::*;
 use crate::testing::addresses::{KZ2X_2, KZ2X_2_WRITTEN};

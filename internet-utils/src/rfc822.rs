@@ -12,8 +12,8 @@ use winnow::error::ContextError;
 use winnow::prelude::*;
 use winnow::token::take_while;
 
+use urf::station;
 use urf::types::message;
-use urf::types::station;
 
 pub(crate) fn address(call: &str, node_id: &station::Id) -> String {
     format!("{}@{}", call.to_ascii_lowercase(), node_id.to_string().to_ascii_lowercase())

@@ -12,7 +12,7 @@ use tokio_util::sync::CancellationToken;
 
 use messagesd_client::forward::session::Ledger;
 use messagesd_client::forward::{Call, Called, Handle};
-use urf::types::station;
+use urf::station;
 
 const ASK_AGAIN: Duration = Duration::from_secs(5);
 

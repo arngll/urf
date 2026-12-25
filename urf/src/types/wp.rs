@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::types::message;
 
-use crate::types::station;
+use crate::station;
 
 /// WP record type — determines authority level.
 ///

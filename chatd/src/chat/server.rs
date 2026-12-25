@@ -30,8 +30,8 @@ use chatd_client::conference::{
     Attributes, ChatLink, Event, Kind, KnownNode, Member, Node as Where, Topic,
 };
 use urf::config::services::Address;
+use urf::station;
 use urf::types::netrom;
-use urf::types::station;
 
 /// Version string sent in keepalives and link handshakes.
 pub(crate) const VERSION: &str = concat!("unode-", env!("CARGO_PKG_VERSION"));

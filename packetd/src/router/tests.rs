@@ -4,7 +4,7 @@ use super::*;
 use crate::identity::StaticRoute;
 use crate::served::Thread as _;
 use protocol::netrom::routing::Hop;
-use urf::types::station::testing::id;
+use urf::station::testing::id;
 
 fn test_mac(
     name: &str,

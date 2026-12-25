@@ -219,7 +219,7 @@ fn neighbor_with(params: &LinkParams) -> port::Neighbor {
 
 fn neighbor_with_options(link: &[ax25::Workaround]) -> port::Neighbor {
     let link = link.iter().copied().collect();
-    let options = urf::wire::station::NeighborOptions { link, ..Default::default() };
+    let options = urf::station::wire::NeighborOptions { link, ..Default::default() };
     port::Neighbor { via: ax25::Path::DIRECT, mode: None, max_calls: None, options }
 }
 
@@ -757,7 +757,7 @@ fn link_lifecycle_connect_disconnect() {
 // -----------------------------------------------------------------
 
 use crate::session::{self, Closed, Received, Reset};
-use urf::types::station::testing::id;
+use urf::station::testing::id;
 use urf::wire::ax25::ClientPid;
 use urf_protocol::ax25::Pid;
 
@@ -2984,7 +2984,7 @@ fn attempt(number: u16, of: u16) -> Received {
 
 fn calling(
     version: Version,
-    through: Vec<urf::types::station::Id>,
+    through: Vec<urf::station::Id>,
 ) -> (LinkThread, FrameTx, crossbeam_channel::Receiver<crate::port::Leaving>, session::Session) {
     let (attachment, session) = session::attach();
     let link_params = LinkParams { version, ..test_link_params() };

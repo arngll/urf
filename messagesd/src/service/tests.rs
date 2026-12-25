@@ -8,13 +8,13 @@ use messagesd_client::wire;
 use messagesd_client::{LARGEST, message as store};
 use store::Requester;
 use tonic::{Code, Request, Status};
+use urf::station;
+use urf::station::testing::who;
 use urf::store::StoreError;
 use urf::types::fwd_history::{DestinationHistory, Outcome, PartnerStats};
 use urf::types::message::sequence::Name;
 use urf::types::message::testing::{area, name, new_message, selected};
 use urf::types::message::{self, Selection};
-use urf::types::station;
-use urf::types::station::testing::who;
 
 use crate::store::message::Lifetimes;
 use crate::test_util::{Served, served};
@@ -307,7 +307,7 @@ fn housekeeping_purges_the_killed_and_forgets_old_bids() {
     let Served { client, stores } = served();
     let messages = &client.messages;
     let id = messages.create_message(note("VK2DOT", "Test"), "text").unwrap();
-    let bid = message::Bid::assigned(id, &urf::types::station::testing::id("N7LEM"));
+    let bid = message::Bid::assigned(id, &urf::station::testing::id("N7LEM"));
     assert!(stores.messages.has_bid(&bid).unwrap());
     messages.kill_message(id, Requester::Station).unwrap();
     let later = NOW + SignedDuration::from_hours(1);

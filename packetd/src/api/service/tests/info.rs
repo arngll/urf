@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: ISC
 
+use urf::station::wire::{Info, ports};
 use urf::types::arngll;
 use urf::wire::calls::Offered;
 use urf::wire::link::{Offers, Port};
-use urf::wire::station::{Info, ports};
 
 use super::super::info::largest_ax25;
 use super::*;

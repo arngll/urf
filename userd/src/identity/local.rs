@@ -13,8 +13,8 @@ use tokio::time::Instant;
 
 use super::{Challenge, Error, Flags, Params, Proven, Role, Token, Verified, store};
 use crate::sync::{Mutex, MutexGuard};
+use urf::station;
 use urf::types::crypto::srp;
-use urf::types::station;
 
 pub const CHALLENGE_TTL: Duration = Duration::from_secs(60);
 

@@ -7,7 +7,6 @@ pub mod link;
 pub mod monitor;
 pub mod netrom;
 pub mod rose;
-pub mod station;
 pub mod status;
 
 mod frame;
@@ -20,7 +19,7 @@ use std::time::Duration;
 
 use packet_api::v1;
 
-use crate::types::station::Id;
+use crate::station::Id;
 use crate::types::{port, time};
 
 pub const LARGEST_PACKET: u32 = 32_639;
@@ -88,14 +87,14 @@ where
         .collect()
 }
 
-fn known<T, M>(message: Option<M>) -> Option<T>
+pub(crate) fn known<T, M>(message: Option<M>) -> Option<T>
 where
     T: TryFrom<M>,
 {
     message.and_then(|m| T::try_from(m).ok())
 }
 
-fn options<T: Copy + Ord + std::fmt::Display>(
+pub(crate) fn options<T: Copy + Ord + std::fmt::Display>(
     field: &str,
     wire: &[i32],
     known: fn(i32) -> Option<T>,
@@ -112,7 +111,7 @@ fn options<T: Copy + Ord + std::fmt::Display>(
     Ok(options)
 }
 
-fn wires<T, M: From<T>>(values: impl IntoIterator<Item = T>) -> Vec<M> {
+pub(crate) fn wires<T, M: From<T>>(values: impl IntoIterator<Item = T>) -> Vec<M> {
     values.into_iter().map(M::from).collect()
 }
 
@@ -128,7 +127,7 @@ impl<const LEAST: u32, const MOST: u32> Bounded<LEAST, MOST> {
         self.0
     }
 
-    fn parse(field: &str, n: u32) -> Result<Self, Malformed> {
+    pub(crate) fn parse(field: &str, n: u32) -> Result<Self, Malformed> {
         Self::new(n).ok_or_else(|| Malformed::new(field, format!("{n} is not {LEAST} to {MOST}")))
     }
 }
@@ -155,12 +154,12 @@ impl<const MOST: usize> Via<MOST> {
         if hops.len() <= MOST { Ok(Self(hops)) } else { Err(hops) }
     }
 
-    fn parse(field: &str, hops: Vec<v1::ax25::Address>) -> Result<Self, Malformed> {
+    pub(crate) fn parse(field: &str, hops: Vec<v1::ax25::Address>) -> Result<Self, Malformed> {
         Self::new(each(hops, field)?)
             .map_err(|hops| Malformed::new(field, format!("{} is more than {MOST}", hops.len())))
     }
 
-    fn wire(self) -> Vec<v1::ax25::Address> {
+    pub(crate) fn wire(self) -> Vec<v1::ax25::Address> {
         wires(self.0)
     }
 
@@ -189,7 +188,7 @@ pub trait Setting: calls::Value {
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[error("{0}")]
-pub struct Conflict(String);
+pub struct Conflict(pub(crate) String);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Settings<S>(Vec<S>);
@@ -216,14 +215,14 @@ impl<S: Setting> Settings<S> {
         }
     }
 
-    fn parse<M>(field: &str, options: Vec<M>) -> Result<Self, Malformed>
+    pub(crate) fn parse<M>(field: &str, options: Vec<M>) -> Result<Self, Malformed>
     where
         S: TryFrom<M, Error = Malformed>,
     {
         Self::new(each(options, field)?).map_err(|conflict| Malformed::new(field, conflict))
     }
 
-    fn wire<M: From<S>>(self) -> Vec<M> {
+    pub(crate) fn wire<M: From<S>>(self) -> Vec<M> {
         wires(self.0)
     }
 }
@@ -249,15 +248,15 @@ pub fn octet(field: &str, n: u32) -> Result<u8, Malformed> {
     u8::try_from(n).map_err(|_| Malformed::new(field, format!("{n} is not 0 to 255")))
 }
 
-fn port_name(field: &str, name: &str) -> Result<port::Name, Malformed> {
+pub(crate) fn port_name(field: &str, name: &str) -> Result<port::Name, Malformed> {
     port::Name::parse(name).map_err(|why| Malformed::new(field, why))
 }
 
-fn port_names(field: &str, names: &[String]) -> Result<Vec<port::Name>, Malformed> {
+pub(crate) fn port_names(field: &str, names: &[String]) -> Result<Vec<port::Name>, Malformed> {
     names.iter().enumerate().map(|(at, name)| port_name(&format!("{field}[{at}]"), name)).collect()
 }
 
-fn duration(
+pub(crate) fn duration(
     field: &str,
     wire: prost_types::Duration,
     bounds: RangeInclusive<Duration>,

@@ -46,7 +46,7 @@ fn each_step_follows_from_the_last_what_came_of_it_and_the_time_left() {
 
 #[test]
 fn the_announcement_names_the_station_and_the_time_there_is() {
-    let n7lem = urf::types::station::Id::parse("N7LEM").unwrap();
+    let n7lem = urf::station::Id::parse("N7LEM").unwrap();
     for (grace, expected) in [
         (Duration::from_secs(60), "\n*** N7LEM: the station is shutting down in 1m\n"),
         (Duration::from_secs(90), "\n*** N7LEM: the station is shutting down in 1m 30s\n"),

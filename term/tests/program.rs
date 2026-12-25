@@ -47,7 +47,7 @@ impl Term {
             .stdin(Stdio::from(connection))
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
-        urf::station::pass(passed.into(), &mut command).unwrap();
+        urf::stationd::pass(passed.into(), &mut command).unwrap();
         let child = command.spawn().unwrap();
         Self { packetd, child, _runtime: runtime, _station: station }
     }

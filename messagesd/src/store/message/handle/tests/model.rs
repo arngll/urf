@@ -5,9 +5,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use jiff::{SignedDuration, Timestamp};
 use proptest::prelude::*;
 use proptest::test_runner::TestCaseError;
+use urf::station;
 use urf::store::error::StoreError;
 use urf::types::message;
-use urf::types::station;
 
 use super::super::Handle;
 use messagesd_client::message::{LIST_LIMIT, Requester};
@@ -169,7 +169,7 @@ impl Model {
 
     fn create(&mut self, new: &message::New, body: &str) -> Outcome<u32> {
         let id = self.next_id();
-        let bbs = urf::types::station::testing::id("N7LEM");
+        let bbs = urf::station::testing::id("N7LEM");
         let bid = new.bid.clone().unwrap_or_else(|| message::Bid::assigned(message::Id(id), &bbs));
         if self.bids.contains_key(bid.as_str()) {
             return Outcome::DuplicateBid(bid.as_str().to_owned());
@@ -291,12 +291,12 @@ impl Subject {
     fn open() -> Self {
         let dir = crate::store::tmpfs_dir();
         let path = dir.path().join("messages.db");
-        let store = Handle::open(&path, &urf::types::station::testing::id("N7LEM")).unwrap();
+        let store = Handle::open(&path, &urf::station::testing::id("N7LEM")).unwrap();
         Self { _dir: dir, path, store }
     }
 
     fn reopen(&mut self) {
-        self.store = Handle::open(&self.path, &urf::types::station::testing::id("N7LEM")).unwrap();
+        self.store = Handle::open(&self.path, &urf::station::testing::id("N7LEM")).unwrap();
     }
 }
 

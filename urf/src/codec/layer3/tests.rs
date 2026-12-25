@@ -12,9 +12,9 @@ use crate::codec::netrom::frame::Frame;
 use crate::codec::netrom::header::{NetworkHeader, TransportHeader};
 use crate::codec::netrom::nodes::{Nodes, NodesEntry};
 use crate::codec::rose::packet::{Lci, Packet, PacketBody};
+use crate::station::testing::id;
 use crate::types::netrom::Alias;
 use crate::types::netrom::routing::Quality;
-use crate::types::station::testing::id;
 use crate::types::{arp, ip};
 
 #[test]

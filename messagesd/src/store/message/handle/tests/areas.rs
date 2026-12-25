@@ -5,8 +5,8 @@ use message::Selection;
 use message::Type::{Bulletin, Personal};
 use message::sequence::Name;
 use messagesd_client::message::{Requester, Scope, SequenceMark};
+use urf::station::testing::who;
 use urf::types::message::testing::{NOW, area, name, new_message, selected};
-use urf::types::station::testing::who;
 
 fn send_from(store: &Handle, msg_type: message::Type, from: &str, to: &str) -> Vec<String> {
     let id = store.create_message(new_message(msg_type, from, to, "Test", NOW), "text").unwrap();
@@ -112,7 +112,7 @@ fn an_area_that_was_emptied_goes_on_from_where_it_was() {
 fn a_store_opened_again_goes_on_with_each_areas_numbers() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("messages.db");
-    let open = || Handle::open(&path, &urf::types::station::testing::id("N7LEM")).unwrap();
+    let open = || Handle::open(&path, &urf::station::testing::id("N7LEM")).unwrap();
     let store = open();
     send(&store, Bulletin, "WX");
     send(&store, Bulletin, "WX");

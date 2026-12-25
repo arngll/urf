@@ -24,10 +24,10 @@ use winnow::error::{FromExternalError, ParserError};
 use winnow::prelude::*;
 use winnow::{binary, token};
 
-use crate::codec::station::{DecodeError, WireId};
 use crate::codec::wire::{self, Input};
+use crate::station;
+use crate::station::codec::{DecodeError, WireId};
 use crate::types::rose::Address;
-use crate::types::station;
 
 const NATIONAL: u8 = 0x00;
 const CCITT: u8 = 0x0F;

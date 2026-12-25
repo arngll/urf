@@ -21,9 +21,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use urf::codec::rose::packet::Lci;
+use urf::station;
 use urf::types::arngll::{Group, HamAddr, Protocol};
 use urf::types::rose;
-use urf::types::station;
 use urf::wire::link::{Mode, Port};
 use urf::wire::{arngll, ax25, netrom};
 use urf_protocol::ax25::Modulus;

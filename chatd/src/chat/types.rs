@@ -9,7 +9,7 @@ use tokio::time::Instant;
 
 use urf::types::netrom;
 
-use urf::types::station;
+use urf::station;
 
 use chatd_client::chat::{Life, LinkId, Topic, User};
 

@@ -4,7 +4,7 @@ use super::*;
 use messagesd_client::message::{Requester, Scope};
 use std::fmt::Write as _;
 use tower::ServiceExt;
-use urf::types::station::testing::who;
+use urf::station::testing::who;
 
 fn webmail_as(caller: &str, sysop: bool) -> (Router, String) {
     let (_ts, router, cookie) = webmail_station(caller, sysop);
@@ -58,7 +58,7 @@ fn webmail_station(
     let auth = ts.users.auth.clone();
     let router = routes(WebMailState {
         clock: urf::types::time::Clock::fixed(jiff::Timestamp::constant(1_700_000_000, 0)),
-        node_id: urf::types::station::testing::id("N7LEM"),
+        node_id: urf::station::testing::id("N7LEM"),
         data_dir: std::path::PathBuf::new(),
         messages: ts.messagesd.messages.clone(),
         profiles: ts.users.profiles.clone(),
@@ -89,7 +89,7 @@ async fn login(
 ) -> axum::response::Response {
     let router = routes(WebMailState {
         clock: urf::types::time::Clock::fixed(jiff::Timestamp::constant(1_700_000_000, 0)),
-        node_id: urf::types::station::testing::id("N7LEM"),
+        node_id: urf::station::testing::id("N7LEM"),
         data_dir: std::path::PathBuf::new(),
         messages: ts.messagesd.messages.clone(),
         profiles: ts.users.profiles.clone(),

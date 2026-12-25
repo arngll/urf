@@ -12,9 +12,9 @@ use crate::handler::Protocol as Named;
 use urf::circuit::pair;
 use urf::config::services::Name;
 use urf::dial;
-use urf::station::testing::serving::Listening;
+use urf::station::testing::{id, who};
+use urf::stationd::testing::serving::Listening;
 use urf::types::circuit::{Close, Received};
-use urf::types::station::testing::{id, who};
 
 const WITHIN: Duration = Duration::from_secs(20);
 const SERVICES: &str = r#"

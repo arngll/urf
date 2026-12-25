@@ -11,8 +11,8 @@ use tokio_stream::StreamExt;
 use super::circuit::Circuit;
 use super::protocols::{Calls, Events};
 use super::{Error, Gone, Handle, Held, ended, gone, over};
+use crate::station;
 use crate::types::netrom::Alias;
-use crate::types::station;
 use crate::wire::calls::{
     Bind, Call, Cause, ConnectEvent, ConnectRequest, Dialed, Endpoint, Netrom, Outcome, Reject,
     Rose,

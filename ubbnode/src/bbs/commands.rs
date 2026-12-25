@@ -31,11 +31,11 @@ use async_trait::async_trait;
 use messagesd_client::message::{
     Category, DeliverResult, Requester, Scope, SequenceMark, UnkillResult,
 };
+use urf::station;
 use urf::store::StoreError;
 use urf::types::message;
 use urf::types::message::sequence;
 use urf::types::message::{Selection, TypedArea};
-use urf::types::station;
 use urf::types::user;
 use userd_client::auth::AuthService;
 
@@ -947,8 +947,8 @@ impl Commands for BbsCommands {
 mod tests {
     use super::*;
     use crate::definitions::Definitions;
+    use urf::station::testing::who;
     use urf::types::message::testing::{area, selected};
-    use urf::types::station::testing::who;
 
     const BBS: &str = include_str!("definitions/bbs.kdl");
 

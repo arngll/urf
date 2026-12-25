@@ -10,7 +10,7 @@ use std::time::Instant;
 use rand::RngExt;
 use rand::rngs::StdRng;
 
-use urf::types::station;
+use urf::station;
 use userd_client::auth::Login;
 
 /// Session expiry timeout: 30 minutes.
@@ -81,7 +81,7 @@ mod tests {
     use super::*;
     use rand::SeedableRng;
     use std::time::Duration;
-    use urf::types::station::testing::who;
+    use urf::station::testing::who;
 
     fn seeded() -> SessionStore {
         SessionStore::new(StdRng::seed_from_u64(1))

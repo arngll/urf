@@ -1,101 +1,698 @@
 // SPDX-License-Identifier: ISC
 
-pub(crate) mod descriptors;
-pub mod lookup;
-pub mod started;
-pub mod tty;
+//! A station: its addressing, and its configuration.
+//!
+//! [`Id`] represents a station's logical identity (callsign + SSID) as a
+//! parsed, validated type.  `PartialEq` compares identity only, making it
+//! safe for map keys, configuration values, and display.
 
-use std::os::fd::{AsFd, FromRawFd, OwnedFd};
-use std::process::Command;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::fmt;
+use std::ops::Deref;
 
-use jiff::Timestamp;
-use station_api::v1;
-use tokio::net::UnixStream;
-use tonic::transport::{Channel, Endpoint};
+use serde::{Deserialize, Serialize};
+use thiserror::Error;
 
-static TAKEN: AtomicBool = AtomicBool::new(false);
+pub mod codec;
+#[cfg(feature = "packet-api")]
+pub mod wire;
 
-#[derive(Debug, thiserror::Error)]
+// ── Error ───────────────────────────────────────────────────────────
+
+/// Errors from station identifier parsing and wire-format conversion.
+#[derive(Debug, Error, Clone, PartialEq, Eq)]
 pub enum Error {
-    #[error("the station socket was taken already")]
-    Taken,
-    #[error("descriptor {station} is not a socket: {0}", station = descriptors::STATION)]
-    NotASocket(std::io::Error),
-    #[error("the station socket: {0}")]
-    Transport(#[from] tonic::transport::Error),
-    #[error("stationd: {0}")]
-    Status(#[from] tonic::Status),
-    #[error("stationd sent a malformed {0}")]
-    Malformed(&'static str),
+    #[error("callsign is empty")]
+    Empty,
+    #[error("callsign base too long (max 6 characters): {0}")]
+    TooLong(String),
+    #[error("invalid character in callsign: {0}")]
+    InvalidChar(char),
+    #[error("SSID out of range (0-15): {0}")]
+    SsidOutOfRange(u8),
+    #[error("invalid SSID format: {0}")]
+    InvalidSsid(String),
 }
 
-#[derive(Clone)]
-pub struct Socket {
-    channel: Channel,
-}
+// ── Callsign ────────────────────────────────────────────────────────
 
-impl Socket {
-    pub async fn inherited() -> Result<Self, Error> {
-        Self::over(inherited_descriptor()?).await
-    }
+/// A validated AX.25 callsign: 1–6 uppercase ASCII alphanumeric characters.
+///
+/// ```
+/// # use urf::station::Callsign;
+/// let call = Callsign::new("vk2dot").unwrap();
+/// assert_eq!(call.as_str(), "VK2DOT");
+/// ```
+#[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(try_from = "String", into = "String")]
+pub struct Callsign([u8; 6]);
 
-    pub async fn over(fd: OwnedFd) -> Result<Self, Error> {
-        let stream = std::os::unix::net::UnixStream::from(fd);
-        stream.peer_addr().map_err(Error::NotASocket)?;
-        stream.set_nonblocking(true).map_err(Error::NotASocket)?;
-        let stream = UnixStream::from_std(stream).map_err(Error::NotASocket)?;
-        let channel = Endpoint::from_static("http://station.socket")
-            .connect_with_connector(crate::dial::once(stream))
-            .await?;
-        Ok(Self { channel })
-    }
+impl TryFrom<String> for Callsign {
+    type Error = Error;
 
-    pub fn tty(&self) -> tty::Tty {
-        tty::Tty::new(self.channel.clone())
-    }
-
-    pub fn lookup(&self) -> lookup::Lookup {
-        lookup::Lookup::new(self.channel.clone())
-    }
-
-    pub async fn started(&self) -> Result<Timestamp, Error> {
-        let mut client = v1::station_client::StationClient::new(self.channel.clone());
-        started::read(&client.started(v1::StartedRequest {}).await?.into_inner())
-    }
-
-    pub fn channel(&self) -> Channel {
-        self.channel.clone()
+    fn try_from(text: String) -> Result<Self, Error> {
+        Self::new(&text)
     }
 }
 
-pub(crate) fn inherited_descriptor() -> Result<OwnedFd, Error> {
-    descriptors::check(descriptors::STATION).map_err(Error::NotASocket)?;
-    if TAKEN.swap(true, Ordering::SeqCst) {
-        return Err(Error::Taken);
+impl TryFrom<&str> for Callsign {
+    type Error = Error;
+
+    fn try_from(text: &str) -> Result<Self, Error> {
+        Self::new(text)
     }
-    // SAFETY: We rely on the program having been started with the station
-    // socket as descriptor 3, which is how stationd starts one. Nothing
-    // here establishes that 3 is open, or that nothing else in the program
-    // owns it. `TAKEN` keeps us from making a second `OwnedFd` for it.
-    let station = unsafe { OwnedFd::from_raw_fd(descriptors::STATION) };
-    descriptors::keep(&station).map_err(Error::NotASocket)?;
-    Ok(station)
 }
 
-pub fn handed_connection() -> std::io::Result<OwnedFd> {
-    let connection = std::io::stdin().as_fd().try_clone_to_owned()?;
-    rustix::stdio::dup2_stdin(std::fs::File::open("/dev/null")?)?;
-    Ok(connection)
+impl From<Callsign> for String {
+    fn from(call: Callsign) -> Self {
+        call.as_str().to_owned()
+    }
 }
 
-pub fn pass(socket: OwnedFd, command: &mut Command) -> std::io::Result<()> {
-    descriptors::pass([(descriptors::STATION, socket)], command)
+impl From<Callsign> for Id {
+    fn from(call: Callsign) -> Self {
+        Self { call, ssid: Ssid::S0 }
+    }
+}
+
+impl Callsign {
+    /// Validate and construct a callsign, uppercasing the input.
+    pub fn new(s: &str) -> Result<Self, Error> {
+        if s.is_empty() {
+            return Err(Error::Empty);
+        }
+        if s.len() > 6 {
+            return Err(Error::TooLong(s.to_string()));
+        }
+        if let Some(bad) = s.chars().find(|c| !c.is_ascii_alphanumeric()) {
+            return Err(Error::InvalidChar(bad));
+        }
+        let mut bytes = [0u8; 6];
+        bytes[..s.len()].copy_from_slice(s.as_bytes());
+        bytes.make_ascii_uppercase();
+        Ok(Self(bytes))
+    }
+
+    pub fn from_ascii(ascii: &[u8]) -> Result<Self, Error> {
+        let mut bytes = [0u8; 6];
+        if ascii.is_empty() {
+            return Err(Error::Empty);
+        }
+        if ascii.len() > bytes.len() {
+            return Err(Error::TooLong(String::from_utf8_lossy(ascii).into_owned()));
+        }
+        for (slot, &byte) in bytes.iter_mut().zip(ascii) {
+            if !byte.is_ascii_alphanumeric() {
+                return Err(Error::InvalidChar(char::from(byte)));
+            }
+            *slot = byte.to_ascii_uppercase();
+        }
+        Ok(Self(bytes))
+    }
+
+    /// Return the callsign as a string slice.
+    pub fn as_str(&self) -> &str {
+        std::str::from_utf8(self.as_bytes()).unwrap_or_default()
+    }
+
+    #[allow(clippy::len_without_is_empty)]
+    pub fn len(&self) -> usize {
+        self.0.iter().position(|&b| b == 0).unwrap_or(6)
+    }
+
+    pub fn as_bytes(&self) -> &[u8] {
+        &self.0[..self.len()]
+    }
+
+    pub fn of(text: &str) -> Result<Self, Error> {
+        Id::parse(text).map(|id| id.call)
+    }
+}
+
+impl Deref for Callsign {
+    type Target = str;
+    fn deref(&self) -> &str {
+        self.as_str()
+    }
+}
+
+impl PartialEq<str> for Callsign {
+    fn eq(&self, other: &str) -> bool {
+        self.as_str() == other
+    }
+}
+
+impl PartialEq<&str> for Callsign {
+    fn eq(&self, other: &&str) -> bool {
+        self.as_str() == *other
+    }
+}
+
+impl fmt::Debug for Callsign {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_tuple("Callsign").field(&self.as_str()).finish()
+    }
+}
+
+impl fmt::Display for Callsign {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.pad(self.as_str())
+    }
+}
+
+// ── Ssid ────────────────────────────────────────────────────────────
+
+/// AX.25 SSID (Secondary Station Identifier), ranging from 0 to 15.
+///
+/// ```
+/// # use urf::station::Ssid;
+/// let ssid = Ssid::from_repr(5).unwrap();
+/// assert_eq!(u8::from(ssid), 5);
+/// assert_eq!(ssid.to_string(), "-5");
+/// assert_eq!(Ssid::default().to_string(), "");
+/// ```
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    Hash,
+    PartialOrd,
+    Ord,
+    strum::FromRepr,
+    num_enum::IntoPrimitive,
+    Default,
+)]
+#[repr(u8)]
+pub enum Ssid {
+    #[default]
+    S0 = 0,
+    S1 = 1,
+    S2 = 2,
+    S3 = 3,
+    S4 = 4,
+    S5 = 5,
+    S6 = 6,
+    S7 = 7,
+    S8 = 8,
+    S9 = 9,
+    S10 = 10,
+    S11 = 11,
+    S12 = 12,
+    S13 = 13,
+    S14 = 14,
+    S15 = 15,
+}
+
+impl Ssid {
+    #[must_use]
+    pub fn flipped(self) -> Self {
+        match self {
+            Self::S0 => Self::S15,
+            Self::S1 => Self::S14,
+            Self::S2 => Self::S13,
+            Self::S3 => Self::S12,
+            Self::S4 => Self::S11,
+            Self::S5 => Self::S10,
+            Self::S6 => Self::S9,
+            Self::S7 => Self::S8,
+            Self::S8 => Self::S7,
+            Self::S9 => Self::S6,
+            Self::S10 => Self::S5,
+            Self::S11 => Self::S4,
+            Self::S12 => Self::S3,
+            Self::S13 => Self::S2,
+            Self::S14 => Self::S1,
+            Self::S15 => Self::S0,
+        }
+    }
+}
+
+impl TryFrom<u8> for Ssid {
+    type Error = Error;
+
+    fn try_from(n: u8) -> Result<Self, Error> {
+        Self::from_repr(n).ok_or(Error::SsidOutOfRange(n))
+    }
+}
+
+impl fmt::Display for Ssid {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let n: u8 = (*self).into();
+        if n == 0 { Ok(()) } else { write!(f, "-{n}") }
+    }
+}
+
+// ── Id (identity) ───────────────────────────────────────────────────
+
+/// A station's logical identity: a validated callsign paired with an SSID.
+///
+/// Unlike the wire encoding, this type holds no wire-level metadata (extension
+/// bit, command/response bit, H-bit).  `PartialEq` compares identity only.
+///
+/// ```
+/// # use urf::station::{Id, Ssid};
+/// let id = Id::parse("VK2DOT-5").unwrap();
+/// assert_eq!(id.callsign(), "VK2DOT");
+/// assert_eq!(id.ssid(), Ssid::S5);
+/// assert_eq!(id.to_string(), "VK2DOT-5");
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(try_from = "String", into = "String")]
+pub struct Id {
+    call: Callsign,
+    ssid: Ssid,
+}
+
+impl Id {
+    pub const QST: Self = Self { call: Callsign(*b"QST\0\0\0"), ssid: Ssid::S0 };
+
+    pub fn new(call: Callsign, ssid: Ssid) -> Self {
+        Self { call, ssid }
+    }
+
+    /// Parse a text representation like `"VK2DOT-5"`.
+    pub fn parse(s: &str) -> Result<Self, Error> {
+        if s.is_empty() {
+            return Err(Error::Empty);
+        }
+        let (base, ssid) = match s.split_once('-') {
+            Some((base, digits)) => {
+                let n: u8 = digits.parse().map_err(|_| Error::InvalidSsid(digits.to_string()))?;
+                (base, Ssid::from_repr(n).ok_or(Error::SsidOutOfRange(n))?)
+            }
+            None => (s, Ssid::default()),
+        };
+        Ok(Self { call: Callsign::new(base)?, ssid })
+    }
+
+    /// The base callsign (without SSID).
+    pub fn callsign(&self) -> Callsign {
+        self.call
+    }
+
+    pub fn operator(&self) -> &Callsign {
+        &self.call
+    }
+
+    /// The SSID.
+    pub fn ssid(&self) -> Ssid {
+        self.ssid
+    }
+
+    #[must_use]
+    pub fn with_ssid(&self, ssid: Ssid) -> Self {
+        Self { call: self.call, ssid }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct Pattern {
+    pub callsign: Callsign,
+    pub ssid: Option<Ssid>,
+}
+
+impl Pattern {
+    pub fn matches(&self, id: &Id) -> bool {
+        self.callsign == id.call && self.ssid.is_none_or(|ssid| ssid == id.ssid)
+    }
+}
+
+impl From<Id> for Pattern {
+    fn from(id: Id) -> Self {
+        Self { callsign: id.call, ssid: Some(id.ssid) }
+    }
+}
+
+impl fmt::Display for Pattern {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self.ssid {
+            Some(ssid) => Id::new(self.callsign, ssid).fmt(f),
+            None => write!(f, "{}-*", self.callsign),
+        }
+    }
+}
+
+impl fmt::Display for Id {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let s = format!("{}{}", self.call, self.ssid);
+        f.pad(&s)
+    }
+}
+
+impl TryFrom<&str> for Id {
+    type Error = Error;
+    fn try_from(s: &str) -> Result<Self, Self::Error> {
+        Self::parse(s)
+    }
+}
+
+impl From<Id> for String {
+    fn from(id: Id) -> Self {
+        id.to_string()
+    }
+}
+
+impl TryFrom<String> for Id {
+    type Error = Error;
+
+    fn try_from(text: String) -> Result<Self, Self::Error> {
+        Self::parse(&text)
+    }
+}
+
+// ── Tests ───────────────────────────────────────────────────────────
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn qst_is_the_station_qst_with_no_ssid() {
+        assert_eq!(Id::QST, Id::parse("QST").unwrap());
+        assert_eq!(Id::QST.to_string(), "QST");
+    }
+
+    proptest::proptest! {
+        #[test]
+        fn station_serde_agrees_with_parsing(text in "[a-zA-Z0-9 -]{0,10}") {
+            let decoded = serde_json::from_value::<Id>(serde_json::json!(&text)).map_err(|e| e.to_string());
+            let expected = Id::parse(&text).map_err(|e| e.to_string());
+            proptest::prop_assert_eq!(&decoded, &expected);
+            if let Ok(station) = decoded {
+                proptest::prop_assert_eq!(serde_json::to_value(station).unwrap(), serde_json::json!(station.to_string()));
+            }
+        }
+    }
+
+    #[test]
+    fn a_callsign_fills_the_column_it_is_written_in() {
+        assert_eq!(format!("{:<10}|", Callsign::new("N7LEM").unwrap()), "N7LEM     |");
+    }
+
+    // ── Callsign tests ──────────────────────────────────────────
+
+    #[test]
+    fn callsign_valid() {
+        let c = Callsign::new("vk2dot").unwrap();
+        assert_eq!(c.as_str(), "VK2DOT");
+    }
+
+    #[test]
+    fn callsign_short() {
+        let c = Callsign::new("W1").unwrap();
+        assert_eq!(c.as_str(), "W1");
+    }
+
+    #[test]
+    fn callsign_reject_empty() {
+        assert!(matches!(Callsign::new(""), Err(Error::Empty)));
+    }
+
+    #[test]
+    fn callsign_reject_too_long() {
+        assert!(matches!(Callsign::new("VK2DOTX"), Err(Error::TooLong(_))));
+    }
+
+    #[test]
+    fn callsign_reject_invalid_char() {
+        assert!(matches!(Callsign::new("VK2.OT"), Err(Error::InvalidChar('.'))));
+    }
+
+    #[test]
+    fn callsign_display() {
+        let c = Callsign::new("n7lem").unwrap();
+        assert_eq!(c.to_string(), "N7LEM");
+    }
+
+    #[test]
+    fn callsign_deref() {
+        let c = Callsign::new("VK2DOT").unwrap();
+        let s: &str = &c;
+        assert_eq!(s, "VK2DOT");
+    }
+
+    #[test]
+    fn callsign_ord() {
+        let a = Callsign::new("A1B").unwrap();
+        let b = Callsign::new("Z9X").unwrap();
+        assert!(a < b);
+    }
+
+    // ── Ssid tests ──────────────────────────────────────────────
+
+    #[test]
+    fn ssid_from_repr() {
+        assert_eq!(Ssid::from_repr(0), Some(Ssid::S0));
+        assert_eq!(Ssid::from_repr(15), Some(Ssid::S15));
+        assert_eq!(Ssid::from_repr(16), None);
+    }
+
+    #[test]
+    fn ssid_into_u8() {
+        assert_eq!(u8::from(Ssid::S5), 5);
+        assert_eq!(u8::from(Ssid::S0), 0);
+    }
+
+    #[test]
+    fn ssid_display_zero() {
+        assert_eq!(Ssid::S0.to_string(), "");
+    }
+
+    #[test]
+    fn ssid_display_nonzero() {
+        assert_eq!(Ssid::S5.to_string(), "-5");
+        assert_eq!(Ssid::S15.to_string(), "-15");
+    }
+
+    #[test]
+    fn ssid_default() {
+        assert_eq!(Ssid::default(), Ssid::S0);
+    }
+
+    // ── Id tests ────────────────────────────────────────────────
+
+    #[test]
+    fn id_parse_simple() {
+        let id = Id::parse("VK2DOT").unwrap();
+        assert_eq!(id.callsign(), "VK2DOT");
+        assert_eq!(id.ssid(), Ssid::S0);
+        assert_eq!(id.to_string(), "VK2DOT");
+    }
+
+    #[test]
+    fn id_parse_with_ssid() {
+        let id = Id::parse("VK2DOT-5").unwrap();
+        assert_eq!(id.callsign(), "VK2DOT");
+        assert_eq!(id.ssid(), Ssid::S5);
+        assert_eq!(id.to_string(), "VK2DOT-5");
+    }
+
+    #[test]
+    fn id_parse_ssid_15() {
+        let id = Id::parse("N0CALL-15").unwrap();
+        assert_eq!(id.ssid(), Ssid::S15);
+    }
+
+    #[test]
+    fn id_parse_ssid_0_omitted() {
+        let id = Id::parse("N0CALL-0").unwrap();
+        assert_eq!(id.ssid(), Ssid::S0);
+        assert_eq!(id.to_string(), "N0CALL");
+    }
+
+    #[test]
+    fn id_parse_lowercase() {
+        let id = Id::parse("vk2dot-5").unwrap();
+        assert_eq!(id.to_string(), "VK2DOT-5");
+    }
+
+    #[test]
+    fn id_reject_empty() {
+        assert!(matches!(Id::parse(""), Err(Error::Empty)));
+    }
+
+    #[test]
+    fn id_reject_too_long() {
+        assert!(matches!(Id::parse("VK2DOTX-1"), Err(Error::TooLong(_))));
+    }
+
+    #[test]
+    fn id_reject_ssid_out_of_range() {
+        assert!(matches!(Id::parse("VK2DOT-16"), Err(Error::SsidOutOfRange(16))));
+    }
+
+    #[test]
+    fn id_reject_invalid_char() {
+        assert!(matches!(Id::parse("VK2.OT"), Err(Error::InvalidChar('.'))));
+    }
+
+    #[test]
+    fn id_eq_is_identity_only() {
+        let a = Id::parse("VK2DOT-5").unwrap();
+        let b = Id::parse("VK2DOT-5").unwrap();
+        assert_eq!(a, b);
+    }
+
+    #[test]
+    fn id_ne_on_ssid() {
+        let a = Id::parse("VK2DOT-5").unwrap();
+        let b = Id::parse("VK2DOT-6").unwrap();
+        assert_ne!(a, b);
+    }
+
+    #[test]
+    fn id_ne_on_callsign() {
+        let a = Id::parse("VK2DOT-5").unwrap();
+        let b = Id::parse("W1AW-5").unwrap();
+        assert_ne!(a, b);
+    }
+
+    #[test]
+    fn id_try_from_str() {
+        let id: Id = "VK2DOT-5".try_into().unwrap();
+        assert_eq!(id.to_string(), "VK2DOT-5");
+    }
+
+    #[test]
+    fn id_new_with_ssid() {
+        let id = Id::new(Callsign::new("VK2DOT").unwrap(), Ssid::S5);
+        assert_eq!(id.to_string(), "VK2DOT-5");
+    }
+
+    #[test]
+    fn id_serde_roundtrip() {
+        let id = Id::parse("VK2DOT-5").unwrap();
+        let json = serde_json::to_string(&id).unwrap();
+        assert_eq!(json, "\"VK2DOT-5\"");
+        let back: Id = serde_json::from_str(&json).unwrap();
+        assert_eq!(id, back);
+    }
+
+    #[test]
+    fn a_callsign_serializes_and_debugs_as_its_text() {
+        let call = Callsign::new("vk2dot").unwrap();
+        assert_eq!(serde_json::to_string(&call).unwrap(), "\"VK2DOT\"");
+        assert_eq!(format!("{call:?}"), "Callsign(\"VK2DOT\")");
+    }
+
+    #[test]
+    fn a_callsign_equals_its_text_and_no_other() {
+        let call = Callsign::new("vk2dot").unwrap();
+        assert!(call == *"VK2DOT");
+        assert!(call != *"W1AW");
+        assert!(call == "VK2DOT");
+        assert!(call != "W1AW");
+    }
+
+    #[test]
+    fn an_ssid_is_zero_to_fifteen() {
+        assert_eq!(Ssid::try_from(5), Ok(Ssid::S5));
+        assert_eq!(Ssid::try_from(16), Err(Error::SsidOutOfRange(16)));
+    }
+
+    #[test]
+    fn a_flipped_ssid_counts_down_from_fifteen() {
+        assert_eq!(Ssid::S5.flipped(), Ssid::S10);
+        assert_eq!(Ssid::S15.flipped(), Ssid::S0);
+    }
+
+    #[test]
+    fn every_byte_from_0_to_15_and_no_other_is_an_ssid() {
+        for n in 0..=u8::MAX {
+            match Ssid::try_from(n) {
+                Ok(ssid) => {
+                    assert!(n <= 15, "{n}");
+                    assert_eq!(Ssid::from_repr(n), Some(ssid));
+                    assert_eq!(u8::from(ssid), n);
+                    assert_eq!(u8::from(ssid.flipped()), 15 - n);
+                    assert_eq!(ssid.flipped().flipped(), ssid);
+                }
+                Err(error) => {
+                    assert!(n > 15, "{n}");
+                    assert_eq!(Ssid::from_repr(n), None);
+                    assert_eq!(error, Error::SsidOutOfRange(n));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn id_serde_no_ssid() {
+        let id = Id::parse("W1AW").unwrap();
+        let json = serde_json::to_string(&id).unwrap();
+        assert_eq!(json, "\"W1AW\"");
+    }
+
+    mod proptests {
+        use super::*;
+        use proptest::prelude::*;
+
+        /// Strategy for valid callsign strings (1-6 uppercase alphanumeric).
+        fn callsign_strategy() -> impl Strategy<Value = String> {
+            prop::collection::vec(
+                prop::sample::select(b"ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789".as_slice().to_vec()),
+                1..=6,
+            )
+            .prop_map(|chars| chars.into_iter().map(|b| b as char).collect())
+        }
+
+        /// Strategy for valid Ssid values (0-15).
+        fn ssid_strategy() -> impl Strategy<Value = Ssid> {
+            (0u8..=15).prop_map(|n| Ssid::from_repr(n).unwrap())
+        }
+
+        /// Strategy for valid station::Id values.
+        fn id_strategy() -> impl Strategy<Value = Id> {
+            (callsign_strategy(), ssid_strategy())
+                .prop_map(|(call, ssid)| Id::new(Callsign::new(&call).unwrap(), ssid))
+        }
+
+        proptest! {
+            #![proptest_config(ProptestConfig::with_cases(1024))]
+
+            #[test]
+            fn callsign_roundtrip(s in callsign_strategy()) {
+                let cs = Callsign::new(&s).unwrap();
+                prop_assert_eq!(cs.as_str(), &s);
+            }
+
+            #[test]
+            fn id_parse_display_roundtrip(id in id_strategy()) {
+                let s = id.to_string();
+                let parsed = Id::parse(&s).unwrap();
+                prop_assert_eq!(parsed, id);
+            }
+
+            #[test]
+            fn any_text_is_a_station_or_is_refused(text in any::<String>()) {
+                if let Ok(id) = Id::parse(&text) {
+                    prop_assert_eq!(Id::parse(&id.to_string()), Ok(id));
+                }
+            }
+
+        }
+    }
+
+    #[test]
+    fn an_ssid_flips_to_fifteen_less_it() {
+        for (n, flipped) in (0..=15u8).zip((0..=15u8).rev()) {
+            assert_eq!(u8::from(Ssid::try_from(n).unwrap().flipped()), flipped);
+        }
+    }
+
+    #[test]
+    fn a_callsign_is_a_station_at_ssid_zero_and_takes_another() {
+        let call = Callsign::try_from("n7lem".to_string()).unwrap();
+        let id = Id::from(call);
+        assert_eq!(id.to_string(), "N7LEM");
+        assert_eq!(id.operator(), &call);
+        assert_eq!(id.with_ssid(Ssid::S5).to_string(), "N7LEM-5");
+    }
 }
 
 #[cfg(test)]
-mod properties;
+mod callsign_tests;
+
 #[cfg(any(test, feature = "test-util"))]
 pub mod testing;
-#[cfg(test)]
-mod tests;

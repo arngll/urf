@@ -5,8 +5,8 @@ use std::path::Path;
 use bytes::Bytes;
 use packet_api::v1;
 use rax25_testkit::program::Linking;
+use urf::station::testing::id;
 use urf::types::port;
-use urf::types::station::testing::id;
 use urf::wire::ax25::{Caller, ClientPid, Path as Digipeaters, Version};
 use urf::wire::link::{Link, Medium};
 

@@ -4,12 +4,13 @@ use packet_api::v1::ErrorReason;
 use rax25_wire::Reply;
 use rustix::io::Errno;
 use urf::packet::{Control, Error};
+use urf::station;
+use urf::station::wire::{Neighbor, NeighborOptions, NeighborRemove, RouteRemove};
 use urf::types::netrom::routing::Quality;
-use urf::types::{port, station};
+use urf::types::port;
 use urf::wire::ax25::Path;
 use urf::wire::netrom::NeighborSettings;
 use urf::wire::rose::Route;
-use urf::wire::station::{Neighbor, NeighborOptions, NeighborRemove, RouteRemove};
 
 use crate::linux;
 

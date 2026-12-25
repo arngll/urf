@@ -3,11 +3,12 @@
 use std::fmt::Display;
 
 use super::NotConnected;
-use crate::packet::{self as packet, Calls, Closed};
+use crate::packet::{self, Calls, Closed};
 use crate::session;
+use crate::station;
 use crate::transport::{Address, Endpoint, Protocol};
 use crate::types::circuit::{Close, Loss, Reason, Received, Reset, ResetReason};
-use crate::types::{port, station};
+use crate::types::port;
 use crate::wire::calls::{Ax25, Cause, Netrom, Rose};
 use crate::wire::link::Link;
 use crate::wire::{Local, Malformed, Settings, ax25, netrom, rose};

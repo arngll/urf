@@ -6,7 +6,11 @@
 //! encoding is in `codec::netrom::nodes`, not here.
 
 #[cfg(any(feature = "full", feature = "packet-api"))]
-use crate::types::{netrom::Alias, port, station};
+use crate::station;
+#[cfg(any(feature = "full", feature = "packet-api"))]
+use crate::types::netrom::Alias;
+#[cfg(any(feature = "full", feature = "packet-api"))]
+use crate::types::port;
 
 /// NET/ROM route quality (1–255).
 ///

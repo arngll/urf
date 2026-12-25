@@ -18,8 +18,8 @@ use messagesd_client::message::Requester;
 use urf::store::StoreError;
 
 use crate::HttpState;
+use urf::station;
 use urf::types::message;
-use urf::types::station;
 use urf::types::user::Change;
 use userd_client::auth::{Flags, Role};
 

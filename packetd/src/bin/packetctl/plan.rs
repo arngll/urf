@@ -4,13 +4,13 @@ use std::collections::BTreeSet;
 use std::fmt::Write;
 
 use urf::packet::identity::Identity;
-use urf::types::netrom::routing::Destination;
-use urf::types::rose::Prefix;
-use urf::types::station::Id;
-use urf::wire::station::{
+use urf::station::Id;
+use urf::station::wire::{
     Configuration, Identity as Station, Loopback, Neighbor, NeighborStatus, PortIdentity, Routes,
     Step,
 };
+use urf::types::netrom::routing::Destination;
+use urf::types::rose::Prefix;
 use urf::wire::{ax25, netrom, rose};
 
 fn listed<'a>(ids: impl IntoIterator<Item = &'a Id>) -> String {

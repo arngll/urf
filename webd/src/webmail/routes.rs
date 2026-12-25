@@ -25,9 +25,9 @@ use messagesd_client::delivery::Accepted;
 use messagesd_client::forward::Rejection;
 use messagesd_client::message::{Attached, KillResult, Read, Requester, Scope};
 use urf::mail::prefixed;
+use urf::station;
 use urf::store::StoreError;
 use urf::types::message;
-use urf::types::station;
 
 use super::pages;
 use super::session::SessionStore;
@@ -263,7 +263,7 @@ async fn handle_login_submit(
     }
 
     // Verify credentials via the unified auth service.
-    let Ok(operator) = urf::types::station::Callsign::new(call) else {
+    let Ok(operator) = urf::station::Callsign::new(call) else {
         return pages::page_login(node_id, Some("Invalid callsign or password")).into_response();
     };
     match state.auth.log_in("WebMail", &operator, &password).await {

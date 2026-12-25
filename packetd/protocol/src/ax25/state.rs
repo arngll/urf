@@ -16,7 +16,7 @@ use crate::timers::{Attempt, TimerChange};
 use bitflags::bitflags;
 use bytes::Bytes;
 use urf::codec::ax25::{Frame, Unnumbered};
-use urf::types::station;
+use urf::station;
 use urf_protocol::ax25::{
     ControlField, Final, Modulus, Poll, Seq, SupervisoryKind, UnnumberedKind,
 };

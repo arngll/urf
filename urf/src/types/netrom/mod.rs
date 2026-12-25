@@ -9,7 +9,7 @@ pub mod routing;
 pub use addresses::Addresses;
 pub use alias::{Alias, InvalidAlias};
 
-pub fn label(id: &crate::types::station::Id, alias: Option<&Alias>) -> String {
+pub fn label(id: &crate::station::Id, alias: Option<&Alias>) -> String {
     match alias {
         Some(alias) => format!("{id} ({alias})"),
         None => id.to_string(),

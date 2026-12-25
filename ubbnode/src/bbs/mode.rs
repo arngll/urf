@@ -69,7 +69,7 @@ mod tests {
     use crate::session::mode::Leave;
     use crate::session::mode::Next;
     use crate::test_util::test_state;
-    use urf::types::station::testing::id;
+    use urf::station::testing::id;
     use urf_forward::fbb::sid;
 
     fn make_bbs_config() -> BbsConfig {
@@ -115,7 +115,7 @@ mod tests {
 
     async fn welcome_of_kz2x_who_is_sysop_in_a_session_that_has(proven: Proven) -> String {
         let (ts, _cancel) = crate::test_util::spawn_station();
-        let kz2x = urf::types::station::testing::who("KZ2X");
+        let kz2x = urf::station::testing::who("KZ2X");
         ts.users.auth.grant(&kz2x, userd_client::auth::Role::Sysop).await.unwrap();
         let forward = messagesd::test_util::bbs::forward_for(&ts.messagesd.messages);
         let make = factory(&ts.users, &ts.messagesd, forward, make_bbs_config());
@@ -146,7 +146,7 @@ mod tests {
     async fn one_who_proves_to_be_the_sysop_after_entering_the_bbs_has_the_sysops_commands_on_return()
      {
         let (ts, _cancel) = crate::test_util::spawn_station();
-        let kz2x = urf::types::station::testing::who("KZ2X");
+        let kz2x = urf::station::testing::who("KZ2X");
         ts.users.auth.grant(&kz2x, userd_client::auth::Role::Sysop).await.unwrap();
         let forward = messagesd::test_util::bbs::forward_for(&ts.messagesd.messages);
         let make = factory(&ts.users, &ts.messagesd, forward, make_bbs_config());

@@ -8,7 +8,8 @@ use bytes::Bytes;
 use tokio_util::sync::CancellationToken;
 
 use urf::config::services::BeaconConfig;
-use urf::types::{port, station};
+use urf::station;
+use urf::types::port;
 
 pub fn spawn(
     beacons: &[BeaconConfig],

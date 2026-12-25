@@ -3,8 +3,9 @@
 use bytes::Bytes;
 use tokio::sync::watch;
 use urf::packet::{Arrival, Endpoint, Handle, Rung};
+use urf::station;
 use urf::types::arp;
-use urf::types::{port, station};
+use urf::types::port;
 use urf::wire::Settings;
 use urf::wire::ax25::{self, ClientPid, Listed, Pids};
 use urf::wire::calls::{Ax25, Bind};

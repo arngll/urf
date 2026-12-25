@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 
 use testkit::process::env_path;
 use tokio::process::Command;
-use urf::types::station;
+use urf::station;
 
 use interop::lsockemud as support;
 

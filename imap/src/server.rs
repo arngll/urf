@@ -30,8 +30,8 @@ use imap_next::server::{Event, Options, ResponseHandle, Server};
 use imap_next::stream::Stream;
 use internet_utils::rfc822;
 use tokio_util::either::Either;
+use urf::station;
 use urf::types::message::{self, Area};
-use urf::types::station;
 
 use internet_utils::serve;
 use messagesd_client::message::KillResult;
@@ -1082,7 +1082,7 @@ mod tests {
             node_id: &ts.my_id,
             messages: &ts.messagesd.messages,
         };
-        conn.session.authenticate(urf::types::station::testing::who(call), login);
+        conn.session.authenticate(urf::station::testing::who(call), login);
         conn.select("A1".try_into().unwrap(), &Mailbox::Inbox, Access::ReadWrite);
         conn
     }

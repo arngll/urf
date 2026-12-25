@@ -2,7 +2,7 @@
 
 use std::collections::BTreeSet;
 
-use urf::types::station::testing::id;
+use urf::station::testing::id;
 
 use super::*;
 

@@ -5,9 +5,9 @@ use messages_api::v1::history_client::HistoryClient;
 use tonic::Status;
 use tonic::transport::Channel;
 use urf::calls::Calls;
+use urf::station;
 use urf::store::StoreError;
 use urf::types::fwd_history::DestinationHistory;
-use urf::types::station;
 
 use crate::wire;
 

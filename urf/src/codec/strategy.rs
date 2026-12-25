@@ -14,10 +14,10 @@ use super::rose::facility::{Facilities, Failed, MAX_DIGIS, Party};
 use super::rose::packet::{
     Cause, InterruptData, Lci, Packet, PacketBody, ResetCause, RestartCause,
 };
+use crate::station;
 use crate::types::netrom::Alias;
 use crate::types::netrom::routing::Quality;
 use crate::types::rose::testing::rose_address;
-use crate::types::station;
 
 /// A node's address in a NET/ROM header.
 pub(crate) fn node_address() -> impl Strategy<Value = NodeAddress> {

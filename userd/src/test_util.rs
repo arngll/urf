@@ -8,7 +8,7 @@ use rand::SeedableRng;
 use rand::rngs::StdRng;
 use tokio_stream::StreamExt;
 use tonic::transport::server::Router;
-use urf::station::testing::serving::{self, Listening};
+use urf::stationd::testing::serving::{self, Listening};
 use urf::types::time::Clock;
 use urf::types::user::testing::NOW;
 use userd_client::Client;
@@ -100,7 +100,7 @@ pub fn listening(listener: UnixListener, storage: &Path) -> Listening {
 }
 
 pub struct TestStation {
-    pub my_id: urf::types::station::Id,
+    pub my_id: urf::station::Id,
     pub config: Arc<urf::config::Config>,
     pub users: Client,
     pub mheard: urf::store::mheard::Handle,

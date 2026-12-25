@@ -5,15 +5,16 @@ use std::time::{Duration, Instant};
 use testkit::packetd::{Bins, Ether, Netrom, Packetd, Station};
 use urf::dial::SocketPath;
 use urf::packet::Control;
+use urf::station;
+use urf::station::wire::{Identity, Neighbor, NeighborOptions, PortIdentity};
 use urf::types::netrom::Alias;
 use urf::types::netrom::routing::Quality;
+use urf::types::port;
 use urf::types::rose::Address;
-use urf::types::{port, station};
 use urf::wire::Bounded;
 use urf::wire::ax25::Path;
 use urf::wire::netrom::{self, NeighborSettings};
 use urf::wire::rose;
-use urf::wire::station::{Identity, Neighbor, NeighborOptions, PortIdentity};
 
 use interop::stationd as support;
 

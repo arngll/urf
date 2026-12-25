@@ -16,7 +16,7 @@ fn ssid_fifteen_is_valid() {
 
 #[test]
 fn ssid_sixteen_is_error() {
-    assert_eq!(Ssid::try_from(16u8), Err(crate::types::station::Error::SsidOutOfRange(16)));
+    assert_eq!(Ssid::try_from(16u8), Err(crate::station::Error::SsidOutOfRange(16)));
 }
 
 // --- Id parsing ---
@@ -319,7 +319,7 @@ mod properties {
     use proptest::prelude::*;
 
     use super::*;
-    use crate::codec::station::testing::wire_id;
+    use crate::station::codec::testing::wire_id;
 
     proptest! {
         #![proptest_config(ProptestConfig::with_cases(1024))]

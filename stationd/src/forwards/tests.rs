@@ -10,7 +10,7 @@ use messagesd_client::forward::Command;
 use urf::config::{ForwardRemoteConfig, MailConfig};
 use urf::dial::Address;
 use urf::packetd::Protocol;
-use urf::station::lookup::Service;
+use urf::stationd::lookup::Service;
 use urf::telemetry::TelemetryConfig;
 use urf::types::fwd_history::Outcome;
 use urf_forward::test_util::tx_entry;
@@ -175,8 +175,8 @@ async fn the_program_is_given_the_client_that_stationd_is_to_packetd() {
     assert_eq!(text_of(&dir.path().join("given")).await, "0ab1\n");
 }
 
-fn client(descriptor: &'static [u8]) -> urf::wire::station::Client {
-    urf::wire::station::Client::new(bytes::Bytes::from_static(descriptor)).unwrap()
+fn client(descriptor: &'static [u8]) -> urf::station::wire::Client {
+    urf::station::wire::Client::new(bytes::Bytes::from_static(descriptor)).unwrap()
 }
 
 #[tokio::test]

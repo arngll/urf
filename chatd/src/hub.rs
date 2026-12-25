@@ -9,7 +9,7 @@ pub use chatd_client::conference::Seat as ClientId;
 use chatd_client::conference::{
     Address, Attributes, Conference, Down, Event, Kind, Member, Node, Topic,
 };
-use urf::types::station;
+use urf::station;
 use urf::types::time::Clock;
 
 #[derive(Debug, Clone, PartialEq, Eq)]

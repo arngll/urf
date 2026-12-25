@@ -6,8 +6,8 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use protocol::netrom::routing::Via;
-use urf::types::station;
-use urf::wire::station::Step;
+use urf::station;
+use urf::station::wire::Step;
 
 use crate::config::{DEFAULT_DISCONNECT_WITHIN, NetromConfig, PortNetrom, RoseConfig};
 use crate::identity::{

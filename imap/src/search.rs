@@ -6,7 +6,7 @@ use imap_next::imap_types::core::{AString, Charset};
 use imap_next::imap_types::datetime::NaiveDate;
 use imap_next::imap_types::search::SearchKey;
 use imap_next::imap_types::sequence::SequenceSet;
-use urf::types::station;
+use urf::station;
 
 use super::server::sequence_set_to_ranges;
 use super::session::MailboxMessage;

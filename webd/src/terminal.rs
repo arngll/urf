@@ -22,8 +22,8 @@ use maud::{Html, html};
 
 use internet_utils::session::{self, Caller, Manager};
 use urf::circuit::tty::Terminal;
+use urf::station;
 use urf::transport::{Address, Protocol};
-use urf::types::station;
 use urf_term::{Charset, EchoPolicy, LineEnding, Mode};
 
 use super::HttpState;
@@ -251,7 +251,7 @@ mod tests {
 
     #[test]
     fn client_html_contains_websocket_elements() {
-        let markup = client_html(&urf::types::station::testing::id("N7LEM")).into_string();
+        let markup = client_html(&urf::station::testing::id("N7LEM")).into_string();
         assert!(markup.contains("N7LEM - Web Terminal"), "title should contain node ID");
         assert!(markup.contains("id=\"output\""), "should have output div");
         assert!(markup.contains("id=\"cmd\""), "should have command input");

@@ -20,7 +20,7 @@ use rumqttc::{AsyncClient, Event, MqttOptions, Packet, QoS};
 use serde::Serialize;
 use tracing::{debug, info, warn};
 use urf::retry::Backoff;
-use urf::types::station;
+use urf::station;
 use urf::wire::monitor::{Frame, How, Observed};
 
 use crate::config::MqttConfig;

@@ -7,7 +7,7 @@
 //! with automatic escaping.
 
 use std::path::{Path, PathBuf};
-use urf::types::station;
+use urf::station;
 
 use axum::extract::{Path as AxumPath, State};
 use axum::http::StatusCode;
@@ -258,7 +258,7 @@ pub(crate) async fn handle_log_view(
 mod tests {
     use super::*;
     use std::fs;
-    use urf::types::station::testing::id;
+    use urf::station::testing::id;
 
     #[test]
     fn sanitize_log_name_valid() {

@@ -5,7 +5,7 @@ use std::pin::Pin;
 use chat_api::v1;
 use futures_util::{Stream, StreamExt};
 use tonic::{Request, Response, Status};
-use urf::types::station;
+use urf::station;
 
 use crate::Conferences;
 use crate::hub::{ClientId, Request as Asked, Service};

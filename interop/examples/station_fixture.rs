@@ -3,8 +3,8 @@
 use std::io::{BufRead, Read, Write};
 
 use urf::packetd::handed::Call;
-use urf::station::lookup::Service;
-use urf::station::tty::Written;
+use urf::stationd::lookup::Service;
+use urf::stationd::tty::Written;
 use urf::types::circuit::Received;
 use urf_term::{Charset, EchoPolicy, Mode};
 use userd_client::sessions::Sessions;
@@ -30,7 +30,7 @@ fn echo() {
 }
 
 async fn echo_on_a_handed_call() {
-    let connection = urf::station::handed_connection().unwrap();
+    let connection = urf::stationd::handed_connection().unwrap();
     let (monitor, _) = tokio::sync::broadcast::channel(1);
     let mut call = Call::answer(connection, monitor).await.unwrap();
     call.circuit.send(environment().replace('\n', "\r").into()).await.unwrap();
@@ -48,7 +48,7 @@ async fn raw() {
     let mut out = std::io::stdout().lock();
     out.write_all(b"prompt>\n").unwrap();
     out.flush().unwrap();
-    let socket = urf::station::Socket::inherited().await.unwrap();
+    let socket = urf::stationd::Socket::inherited().await.unwrap();
     let applied = socket.tty().set_mode(Mode::Raw, Written(8)).await.unwrap();
     writeln!(out, "offset {}", applied.read).unwrap();
     out.flush().unwrap();
@@ -63,11 +63,11 @@ async fn raw() {
 }
 
 async fn refused() {
-    let socket = urf::station::Socket::inherited().await.unwrap();
+    let socket = urf::stationd::Socket::inherited().await.unwrap();
     let mut tty = socket.tty();
-    fn code<T>(result: Result<T, urf::station::Error>) -> String {
+    fn code<T>(result: Result<T, urf::stationd::Error>) -> String {
         match result {
-            Err(urf::station::Error::Status(status)) => format!("{:?}", status.code()),
+            Err(urf::stationd::Error::Status(status)) => format!("{:?}", status.code()),
             Err(other) => format!("{other}"),
             Ok(_) => "Ok".to_owned(),
         }
@@ -80,7 +80,7 @@ async fn refused() {
 }
 
 async fn sessions() {
-    let socket = urf::station::Socket::inherited().await.unwrap();
+    let socket = urf::stationd::Socket::inherited().await.unwrap();
     let userd = socket.lookup().find(Service::Userd).await.unwrap();
     for session in Sessions::at(&userd).list().await.unwrap() {
         let pid = session.pid.unwrap_or_default();

@@ -7,8 +7,8 @@ use anyhow::Context as _;
 use rfmsgsfwd::Forward;
 use rfmsgsfwd::given::Given;
 use urf::packetd::Protocol;
-use urf::station::Socket;
-use urf::station::lookup::Service;
+use urf::stationd::Socket;
+use urf::stationd::lookup::Service;
 use urf::telemetry::TelemetryConfig;
 
 #[tokio::main]

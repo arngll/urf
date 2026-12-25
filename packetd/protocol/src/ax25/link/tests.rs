@@ -13,7 +13,7 @@ use super::super::xid::Negotiation;
 use super::*;
 use crate::tests::fixtures::{link_context, local, remote, remote_to_local};
 use crate::timers::TimerChange;
-use urf::types::station::testing::id;
+use urf::station::testing::id;
 use urf_protocol::ax25::Modulus;
 use urf_protocol::ax25::{
     ControlField, Final, Poll, PollFinal, Seq, SupervisoryKind, UnnumberedKind,

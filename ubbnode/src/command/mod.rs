@@ -16,11 +16,11 @@ pub(crate) mod stack;
 use urf::types::netrom;
 
 use jiff::Timestamp;
+use urf::station;
 use urf::types::fwd_history;
 use urf::types::message;
 use urf::types::netrom::routing;
 use urf::types::port;
-use urf::types::station;
 
 /// A session entry (for the `USERS` command).
 #[derive(Debug, Clone, PartialEq)]

@@ -84,7 +84,7 @@ fn convers_mode_factory(
     })
 }
 
-fn greeting(config: &urf::config::Config, id: &urf::types::station::Id) -> String {
+fn greeting(config: &urf::config::Config, id: &urf::station::Id) -> String {
     let chat = config.services.as_ref().and_then(|s| s.chat.as_ref());
     let node = chat
         .into_iter()
@@ -130,7 +130,7 @@ fn chat_mode_factory(
 
 fn name_and_qth(
     profiles: &userd_client::profile::Handle,
-    id: &urf::types::station::Id,
+    id: &urf::station::Id,
 ) -> (String, String) {
     let profile = profiles.get(id.operator()).unwrap_or_else(|e| {
         log::warn!("Chat {id}: reading the caller's profile: {e}");
@@ -151,7 +151,7 @@ mod tests {
     use crate::test_util::spawn_station_with_config;
     use chatd_client::conference::{Attributes, Topic};
     use chatd_client::test_util::Asked;
-    use urf::types::station;
+    use urf::station;
 
     fn id(text: &str) -> station::Id {
         station::Id::parse(text).unwrap()

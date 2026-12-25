@@ -45,7 +45,7 @@ use internet_utils::services;
 use messagesd_client::message::{self, Requester};
 
 use urf::config::PortRange;
-use urf::types::station;
+use urf::station;
 
 use internet_utils::tls::TlsState;
 use userd_client::auth;
@@ -96,7 +96,7 @@ impl Authenticator for Auth {
         creds: &Credentials,
     ) -> Result<Principal, AuthenticationError> {
         let password = creds.password.as_deref().unwrap_or("");
-        let Ok(operator) = urf::types::station::Callsign::new(username) else {
+        let Ok(operator) = urf::station::Callsign::new(username) else {
             return Err(AuthenticationError::BadUser);
         };
         match self.auth.log_in("FTP", &operator, password).await {

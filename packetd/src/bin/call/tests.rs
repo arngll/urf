@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: ISC
 
 use super::*;
+use urf::station::testing::id;
 use urf::types::ax25::Hop;
-use urf::types::station::testing::id;
 
 fn vhf() -> port::Name {
     port::Name::parse("vhf").unwrap()

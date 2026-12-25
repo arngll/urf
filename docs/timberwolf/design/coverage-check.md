@@ -97,16 +97,18 @@ percent. Removed source files leave the total, but a source that still
 exists and was not measured is a violation.
 
 Parsing and sans-IO protocol code must have every line covered: each
-file under `packetd/protocol/src`, `urf/src/types` and
-`timberwolf/l2/src` must have all of its executable lines covered,
-whatever the baseline says. A file there with a line no test reaches
-blocks `--check` as `incomplete`. A missed line gets a worked-example
-test, or it is deleted as unreachable and the types changed so that it
-cannot be written. llvm-cov counts a function by its best covered
-instantiation, and counts a function linked into several test binaries
-once per binary. One test binary, normally the crate's own unit tests,
-must therefore reach every line of each function on one instantiation.
-Kani proof modules are not compiled by a test run and are not measured.
+file under `packetd/protocol/src` and `timberwolf/l2/src`, and each of
+the files that define the types shared through `urf`, must have all of
+its executable lines covered, whatever the baseline says.
+`complete_trees` in `tools/coverage.jq` lists them. A file there with a
+line no test reaches blocks `--check` as `incomplete`. A missed line
+gets a worked-example test, or it is deleted as unreachable and the
+types changed so that it cannot be written. llvm-cov counts a function
+by its best covered instantiation, and counts a function linked into
+several test binaries once per binary. One test binary, normally the
+crate's own unit tests, must therefore reach every line of each function
+on one instantiation. Kani proof modules are not compiled by a test run
+and are not measured.
 
 Comparisons use integer cross-products, without rounding the displayed
 percentages. For example, changing 160/200 to 159/200 loses exactly 0.5

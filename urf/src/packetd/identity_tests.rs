@@ -3,13 +3,14 @@
 use crate::config::Config;
 use crate::packet::identity::Identity;
 use crate::session::Destinations;
+use crate::station;
+use crate::station::testing::id;
+use crate::station::wire::{Neighbor, NeighborOptions, PortIdentity};
 use crate::types::netrom::Alias;
 use crate::types::netrom::routing::Quality;
-use crate::types::station::testing::id;
 use crate::types::{arngll, port, rose::Address};
 use crate::wire::ax25::Path;
 use crate::wire::netrom::{self, NeighborSettings};
-use crate::wire::station::{self, Neighbor, NeighborOptions, PortIdentity};
 use crate::wire::{Bounded, rose};
 
 fn config(kdl: &str) -> Config {
@@ -78,7 +79,7 @@ port "vhf" {
 "#,
     );
     let expected = Identity {
-        station: station::Identity {
+        station: station::wire::Identity {
             netrom: Some(lemnod()),
             rose: Some(rose::Node {
                 ax25: id("N7LEM"),
@@ -115,7 +116,7 @@ netrom {
 #[test]
 fn station_kdl_and_packetctl_kdl_read_one_netrom_block_alike() {
     let expected = Identity {
-        station: station::Identity { netrom: Some(lemnod()), ..Default::default() },
+        station: station::wire::Identity { netrom: Some(lemnod()), ..Default::default() },
         neighbors: vec![vk2dot(false)],
         routes: Vec::new(),
     };

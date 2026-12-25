@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: ISC
 
 use proptest::prelude::*;
-use urf::types::station::testing::id;
+use urf::station::testing::id;
 
 use super::*;
 use urf::types::arp;

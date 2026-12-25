@@ -5,7 +5,7 @@ use std::time::Duration;
 use testkit::packetd::Packetd;
 use testkit::process::{ChildGuard, spawn_with};
 use testkit::write_file;
-use urf::types::station;
+use urf::station;
 use urf::wire::calls::Rose as RoseCalls;
 use urf::wire::rose;
 

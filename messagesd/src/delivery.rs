@@ -4,8 +4,9 @@ use messagesd_client::delivery::Accepted;
 use messagesd_client::forward::Rejection;
 use urf::config::{FilterResult, MailConfig, MailFilterConfig};
 use urf::mail::{Attachment, Delivery};
+use urf::station;
 use urf::store::StoreError;
-use urf::types::{message, station};
+use urf::types::message;
 
 use crate::filters::{self, what_to_do};
 use crate::store::message::Handle;

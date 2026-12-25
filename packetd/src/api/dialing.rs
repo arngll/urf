@@ -7,7 +7,7 @@ use std::sync::Arc;
 use jiff::Timestamp;
 use tokio::sync::{mpsc, oneshot};
 use tonic::Status;
-use urf::types::station::{self, Pattern, Ssid};
+use urf::station::{self, Pattern, Ssid};
 use urf::wire::ax25;
 use urf::wire::calls::{Ax25, Cause, ConnectEvent, Netrom, Outcome, Protocol, Rose};
 use urf::wire::link::{Attempt, Link};

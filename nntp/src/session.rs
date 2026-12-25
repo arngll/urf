@@ -15,7 +15,7 @@ use jiff::Timestamp;
 
 use urf::types::message;
 
-use urf::types::station;
+use urf::station;
 
 use super::groups::Group;
 use super::wildmat::Wildmat;
@@ -634,7 +634,7 @@ mod model;
 #[cfg(test)]
 mod tests {
     use super::*;
-    use urf::types::station::testing::who;
+    use urf::station::testing::who;
 
     fn reply(text: &str) -> Vec<Response> {
         vec![Response::Reply(text.to_owned())]

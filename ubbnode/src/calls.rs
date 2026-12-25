@@ -6,8 +6,8 @@ use std::sync::Arc;
 use urf::circuit::Circuit;
 use urf::packetd::{Protocol as Packetd, ProtocolError};
 use urf::session::{Destinations, Established};
+use urf::station;
 use urf::transport::{Address, Called, Endpoint, Protocol};
-use urf::types::station;
 use userd_client::sessions::{self, PlacedCall, Seat};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

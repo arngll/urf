@@ -8,8 +8,8 @@ use strum::IntoEnumIterator;
 use tonic::{Code, Request, Response, Status};
 
 use urf::dial::Address;
-use urf::station::Error;
-use urf::station::lookup::{Lookup, Service};
+use urf::stationd::Error;
+use urf::stationd::lookup::{Lookup, Service};
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Directory {

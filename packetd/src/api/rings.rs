@@ -4,7 +4,7 @@ use std::time::{Duration, Instant};
 
 use bytes::Bytes;
 use urf::codec::rose::packet::InterruptData;
-use urf::types::station;
+use urf::station;
 use urf::wire::calls::{Ax25, Cause, HandedCall, Netrom, Never, Protocol, Ring, Rose};
 use urf::wire::link::Link;
 use urf::wire::{Bounded, Local, Setting, Via, ax25, netrom, rose};

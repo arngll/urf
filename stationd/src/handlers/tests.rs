@@ -9,7 +9,7 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use super::*;
 use internet_utils::handler::Starts;
 use urf::dial::Address;
-use urf::station::lookup::Service;
+use urf::stationd::lookup::Service;
 
 const WITHIN: Duration = Duration::from_secs(20);
 

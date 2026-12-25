@@ -3,7 +3,7 @@
 use proptest::prelude::*;
 
 use super::WireId;
-use crate::types::station::Id;
+use crate::station::Id;
 
 /// An address subfield with any C/H bit and any reserved bits.
 pub fn wire_id() -> impl Strategy<Value = WireId> {

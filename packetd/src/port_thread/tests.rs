@@ -9,9 +9,9 @@ use urf::codec::ax25::Unnumbered;
 use crate::config::{Medium, PortConfig};
 use crate::port::{Description, num};
 
+use urf::station::testing::id;
 use urf::types::arngll::HamAddr;
 use urf::types::arngll::testing::ham;
-use urf::types::station::testing::id;
 use urf::wire::link::{Framing, Mode, Modulation};
 
 /// A port thread running as `config` says, as VK3XX.

@@ -8,7 +8,7 @@ fn seq(value: u8) -> Seq<Mod8> {
     Seq::at(value).unwrap()
 }
 use urf::codec::rose::facility::Party;
-use urf::types::station::testing::id;
+use urf::station::testing::id;
 
 fn facilities() -> Facilities {
     Facilities {

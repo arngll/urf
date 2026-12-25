@@ -54,8 +54,8 @@ use urf::codec::rose::facility::{Facilities, Failed, Party};
 use urf::codec::rose::packet::{
     Cause, DATA_HEADER, Error, Kind, Lci, Numbered, Packet, PacketBody, Refused, ResetCause, Unread,
 };
+use urf::station;
 use urf::types::rose::{Address, MaxCalls};
-use urf::types::station;
 use urf::wire::rose::{
     self as wire, Dial, FarEnds, InterruptRefused, OptionName, Role, Setting, Station, UserData,
     Workaround,

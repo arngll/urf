@@ -40,8 +40,8 @@ use std::sync::Arc;
 use jiff::Timestamp;
 use tokio::sync::broadcast;
 use urf::monitor::MonitorLog;
+use urf::station;
 use urf::transport::Called;
-use urf::types::station;
 use urf_forward::fbb::sid::SidFlags;
 
 use super::State;
@@ -546,7 +546,7 @@ mod tests {
     use crate::session::Proven;
     use crate::session::mock_io::MockIo;
     use crate::test_util::{spawn_station, test_state};
-    use urf::types::station::testing::id;
+    use urf::station::testing::id;
 
     #[test]
     fn b_and_bye_in_any_case_go_back_to_the_node_and_nothing_else_does() {

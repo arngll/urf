@@ -1,26 +1,43 @@
 // SPDX-License-Identifier: ISC
 
-use std::os::unix::net::UnixStream;
+use proptest::prelude::*;
 
-use tonic::transport::server::Router;
+use super::{Callsign, Id, Ssid};
 
-use super::Socket;
-
-pub mod serving;
-
-pub async fn serve_station(router: Router, socket: UnixStream) {
-    socket.set_nonblocking(true).expect("a nonblocking socket");
-    let socket = tokio::net::UnixStream::from_std(socket).expect("a tokio socket");
-    let _ = router
-        .serve_with_incoming(tokio_stream::StreamExt::chain(
-            tokio_stream::once(Ok::<_, std::io::Error>(socket)),
-            tokio_stream::pending(),
-        ))
-        .await;
+pub fn id(call: &str) -> Id {
+    Id::try_from(call).expect("a station")
 }
 
-pub async fn station_socket(router: Router) -> Socket {
-    let (ours, theirs) = UnixStream::pair().expect("a socket pair");
-    tokio::spawn(serve_station(router, ours));
-    Socket::over(theirs.into()).await.expect("the station socket")
+pub fn who(text: &str) -> Callsign {
+    Callsign::of(text).unwrap()
+}
+
+/// One to six uppercase letters and digits.
+impl Arbitrary for Callsign {
+    type Parameters = ();
+    type Strategy = BoxedStrategy<Self>;
+
+    fn arbitrary_with((): Self::Parameters) -> Self::Strategy {
+        "[A-Z0-9]{1,6}".prop_map(|text| Callsign::try_from(text.as_str()).unwrap()).boxed()
+    }
+}
+
+/// Zero to fifteen.
+impl Arbitrary for Ssid {
+    type Parameters = ();
+    type Strategy = BoxedStrategy<Self>;
+
+    fn arbitrary_with((): Self::Parameters) -> Self::Strategy {
+        (0u8..16).prop_map(|n| Ssid::from_repr(n).unwrap()).boxed()
+    }
+}
+
+/// A callsign and an SSID.
+impl Arbitrary for Id {
+    type Parameters = ();
+    type Strategy = BoxedStrategy<Self>;
+
+    fn arbitrary_with((): Self::Parameters) -> Self::Strategy {
+        (any::<Callsign>(), any::<Ssid>()).prop_map(|(call, ssid)| Id::new(call, ssid)).boxed()
+    }
 }

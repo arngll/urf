@@ -18,10 +18,10 @@ use crate::sockets::Locked;
 use crate::station_socket::Station;
 use crate::supervisor::{Program, ServiceProgram, Services, Supervisor};
 use urf::packetd::{Protocol, ProtocolError, Scripted};
-use urf::station::lookup::Service;
+use urf::station;
+use urf::stationd::lookup::Service;
 use urf::telemetry::TelemetryConfig;
 use urf::transport::Protocol as Over;
-use urf::types::station;
 use userd_client::sessions::{Error, Opened, Opening, Sessions, Terminal};
 
 const WITHIN: Duration = Duration::from_secs(20);
@@ -73,7 +73,7 @@ impl Control for Journal {
 }
 
 fn messagesd(journal: Journal) -> messagesd_client::Client {
-    let socket = urf::station::testing::serving::over_a_pair("messagesd", move || {
+    let socket = urf::stationd::testing::serving::over_a_pair("messagesd", move || {
         tonic::transport::Server::builder().add_service(ControlServer::new(journal))
     });
     messagesd_client::Client::over(socket).unwrap()

@@ -9,16 +9,16 @@ use protocol::rose::state::Workarounds;
 use strum::IntoEnumIterator;
 use urf::codec::rose::facility::{Facilities, Failed, Party};
 use urf::codec::rose::packet::{ResetCause, RestartCause};
+use urf::station::testing::id;
+use urf::station::wire::NeighborOptions;
 use urf::wire::ax25;
 use urf::wire::rose::Workaround;
-use urf::wire::station::NeighborOptions;
 
 use super::{
     Address, Cause, Dial, Lci, Packet, PacketBody, Picked, Setting, cleared_here, station,
 };
 use crate::neighbor::Linked as _;
 use crate::served::Thread as _;
-use urf::types::station::testing::id;
 
 mod calls;
 mod channels;

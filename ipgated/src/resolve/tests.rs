@@ -6,9 +6,9 @@ use std::time::{Duration, Instant};
 
 use bytes::Bytes;
 use proptest::prelude::*;
+use urf::station;
+use urf::station::testing::id;
 use urf::types::arp::{Operation, Packet};
-use urf::types::station;
-use urf::types::station::testing::id;
 
 use super::*;
 

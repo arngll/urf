@@ -13,9 +13,9 @@ use russh::keys::ssh_key::private::Ed25519Keypair;
 use russh::keys::{PrivateKey, PrivateKeyWithHashAlg, PublicKeyOrCertificate};
 use urf::config::listener::{Serves, Ssh};
 use urf::config::services::{Destination, Name};
-use urf::station::lookup::Service;
+use urf::station::testing::who;
+use urf::stationd::lookup::Service;
 use urf::types::message::{New, Type};
-use urf::types::station::testing::who;
 use userd_client::auth::Flags;
 
 const WITHIN: Duration = Duration::from_secs(20);

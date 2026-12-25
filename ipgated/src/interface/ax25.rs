@@ -5,8 +5,8 @@ use std::time::Instant;
 
 use bytes::Bytes;
 use urf::packet::Handle;
+use urf::station;
 use urf::types::arp::{self, Operation};
-use urf::types::station;
 
 use super::{Carry, Services, Why, addresses};
 use crate::ax25::{Dropped, Heard, Side};

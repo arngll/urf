@@ -6,8 +6,8 @@ use internet_utils::handler::Protocol;
 use internet_utils::handler::testing::{Program, Station};
 use urf::packet::double::example::ax25_established;
 use urf::packet::double::{Double, serve_at};
-use urf::station::lookup::Service;
-use urf::types::station::testing::who;
+use urf::station::testing::who;
+use urf::stationd::lookup::Service;
 
 const OPEN: &str = "relay {\n    address \"tcp\" \"127.0.0.1\" 8772\n    \
                     fallback_to_relay #false\n    authenticate #false\n}\n";

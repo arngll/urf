@@ -12,7 +12,7 @@ use urf_protocol::ax25::{ControlField, Pid, PollFinal, SupervisoryKind, Unnumber
 
 use crate::tests::fixtures::{link_context, local_to_remote, remote_to_local};
 use crate::timers::TimerChange;
-use urf::types::station::testing::id;
+use urf::station::testing::id;
 
 impl Connected {
     /// Drain all frames from the transmit window for transmission.

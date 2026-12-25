@@ -5,11 +5,11 @@ use std::process::Output;
 use interop::lsockemud::as_stationd_starts;
 use tokio::runtime::Runtime;
 use urf::packet::double::{Double, serve_at};
+use urf::station::testing::id;
+use urf::station::wire::Identity;
 use urf::types::rose::Address;
-use urf::types::station::testing::id;
 use urf::wire::netrom::Node;
 use urf::wire::rose;
-use urf::wire::station::Identity;
 
 fn refused_by_a_station_at(identity: Identity, interface: &str) -> Output {
     let packetd = Runtime::new().unwrap();

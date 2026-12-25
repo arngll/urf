@@ -11,9 +11,9 @@ use tonic::Code;
 use tonic::transport::Channel;
 use urf::dial;
 use urf::packet::{Control, Handle};
+use urf::station::wire::Step::{Taken, TakenBefore};
+use urf::station::wire::{Info, Neighbor};
 use urf::wire::netrom::NeighborSettings;
-use urf::wire::station::Step::{Taken, TakenBefore};
-use urf::wire::station::{Info, Neighbor};
 
 use super::client::soon;
 use super::neighbors::direct;

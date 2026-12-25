@@ -21,7 +21,7 @@ use bytes::Bytes;
 
 use crate::seq::Unacknowledged;
 use urf::codec::ax25::Frame;
-use urf::types::station;
+use urf::station;
 use urf_protocol::ax25::{Final, Modulus, Pid, Poll, Seq, SupervisoryKind, UnnumberedKind};
 
 /// What the frame lifetime guard counts: frames acknowledged in this

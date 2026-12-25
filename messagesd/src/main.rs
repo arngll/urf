@@ -6,7 +6,7 @@ use messagesd::config::Config;
 use messagesd::store::Stores;
 use messagesd::{Station, USERD_WITHIN};
 use urf::service::Service;
-use urf::station::lookup::Service as Found;
+use urf::stationd::lookup::Service as Found;
 use urf::types::time::Clock;
 
 #[tokio::main]

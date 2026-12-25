@@ -224,9 +224,9 @@ mod tests {
     use crate::node::text_ui::Response;
     use crate::test_util::test_state;
 
+    use urf::station::testing::id;
     use urf::transport::Status;
     use urf::types::netrom::Alias;
-    use urf::types::station::testing::id;
 
     fn port(n: u16) -> port::Num {
         port::Num::new(n).unwrap()

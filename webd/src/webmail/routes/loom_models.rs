@@ -6,7 +6,7 @@ use axum_extra::extract::CookieJar;
 use axum_extra::extract::cookie::Cookie;
 use rand::SeedableRng;
 use rand::rngs::StdRng;
-use urf::types::station;
+use urf::station;
 
 use super::{SESSION_COOKIE, check_session};
 use crate::sync::Mutex;

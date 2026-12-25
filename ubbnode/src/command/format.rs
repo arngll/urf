@@ -406,7 +406,7 @@ mod tests {
 
     #[test]
     fn the_aprs_status_names_each_station_with_its_range_when_known() {
-        let id = |s: &str| urf::types::station::Id::parse(s).unwrap();
+        let id = |s: &str| urf::station::Id::parse(s).unwrap();
         let data = command::AprsData {
             station_count: 2,
             messages_pending: 1,
@@ -434,7 +434,7 @@ mod tests {
     }
 
     use crate::command::UserEntry;
-    use urf::types::station;
+    use urf::station;
 
     fn id(s: &str) -> station::Id {
         station::Id::parse(s).unwrap()

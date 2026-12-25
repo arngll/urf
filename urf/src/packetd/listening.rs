@@ -18,10 +18,11 @@ use crate::config::services::Ports;
 use crate::packet::identity::Identity;
 use crate::packet::{Arrival, Error, Gone, Handle, Rung};
 use crate::session::{Destinations, Established, Info, Ringing, Router};
+use crate::station;
 use crate::transport::{self, CircuitId};
 use crate::types::netrom::{Alias, routing::Quality};
+use crate::types::port;
 use crate::types::rose::Address;
-use crate::types::{port, station};
 use crate::wire::calls::{Ax25, Bind, Netrom, Protocol, Rose};
 use crate::wire::{Settings, ax25, netrom, rose};
 

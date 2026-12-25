@@ -15,10 +15,11 @@ use urf::config::{AtCall, ForwardRemoteConfig, MailConfig};
 use urf::dial::Address;
 use urf::packet::double::example::{netrom_established, node_identity};
 use urf::packet::double::{self, Double, Recorder};
-use urf::station::testing::serving::Listening;
+use urf::station;
+use urf::station::testing::id;
+use urf::stationd::testing::serving::Listening;
+use urf::types::message;
 use urf::types::message::testing::{NOW, new_message};
-use urf::types::station::testing::id;
-use urf::types::{message, station};
 
 const WITHIN: Duration = Duration::from_secs(20);
 const GREETING: &[u8] = b"[FBB-7.0.10-FHB$]\rW1AW BBS>\r";
@@ -115,12 +116,12 @@ fn started(answers: bool) -> Running {
         .env("URF_STANZA", mail.rfmsgsfwd_stanza(&mail.forward_remotes[0]))
         .stdin(Stdio::null());
     let (ours, theirs) = UnixStream::pair().unwrap();
-    urf::station::pass(theirs.into(), &mut command).unwrap();
+    urf::stationd::pass(theirs.into(), &mut command).unwrap();
     let child = command.spawn().unwrap();
     let directory = Directory { messagesd: at, packetd: packetd_at };
     let station = tonic::transport::Server::builder()
         .add_service(v1::lookup_server::LookupServer::new(directory));
-    runtime.spawn(async move { urf::station::testing::serve_station(station, ours).await });
+    runtime.spawn(async move { urf::stationd::testing::serve_station(station, ours).await });
     Running {
         child,
         packetd,

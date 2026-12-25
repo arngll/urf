@@ -29,10 +29,10 @@ use crate::config::{
     LifetimeOverride, MailConfig, RelayConfig,
 };
 use crate::packet::identity;
+use crate::station;
 use crate::types::convers::{Name, NotAName};
 use crate::types::message;
 use crate::types::netrom;
-use crate::types::station;
 
 use crate::config::ConfigError;
 use crate::kdl::{

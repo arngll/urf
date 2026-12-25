@@ -8,10 +8,10 @@ use urf::store::actor::Reader;
 use rusqlite::{OptionalExtension, params};
 
 use super::{Argon2Hash, Credentials, Flags, Role};
+use urf::station;
 use urf::store::StoreError;
 use urf::store::actor::DbActor;
 use urf::types::crypto::srp;
-use urf::types::station;
 
 pub(crate) const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS users (
@@ -172,7 +172,7 @@ fn write(conn: &rusqlite::Transaction<'_>, call: &str, record: &Record) -> rusql
 #[cfg(test)]
 mod tests {
     use super::*;
-    use urf::types::station::testing::who;
+    use urf::station::testing::who;
 
     #[test]
     fn a_record_round_trips_and_is_keyed_by_callsign_case_insensitively() {

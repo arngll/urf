@@ -2,12 +2,12 @@
 
 use std::net::Ipv4Addr;
 
+use crate::station;
+use crate::station::codec::DecodeError;
 use crate::types::arp::{Operation, Packet};
-use crate::types::station;
 use proptest::prelude::*;
 
 use super::{Error, encode, encode_ethernet, parse, parse_ethernet};
-use crate::codec::station::DecodeError;
 
 const W1AW: [u8; 7] = [0xAE, 0x62, 0x82, 0xAE, 0x40, 0x40, 0x60];
 const N7LEM_1: [u8; 7] = [0x9C, 0x6E, 0x98, 0x8A, 0x9A, 0x40, 0x62];

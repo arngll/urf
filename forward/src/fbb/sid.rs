@@ -217,7 +217,7 @@ mod tests {
     #[test]
     fn a_partner_is_offered_1_and_2_as_its_block_allows() {
         let version = env!("CARGO_PKG_VERSION");
-        let mut partner = ForwardRemoteConfig::new(urf::types::station::Id::parse("W1AW").unwrap());
+        let mut partner = ForwardRemoteConfig::new(urf::station::Id::parse("W1AW").unwrap());
         assert_eq!(SidFlags::offered_to(Some(&partner)).line(), format!("[ubb-{version}-FHBD$]"));
         partner.forwarding = Forwarding::Fbb { allow_b1: true, allow_b2: false };
         assert_eq!(SidFlags::offered_to(Some(&partner)).line(), format!("[ubb-{version}-FHB1D$]"));
@@ -229,11 +229,11 @@ mod tests {
 
     #[test]
     fn a_partner_forwarded_fbb_style_is_offered_didadit_and_no_one_else_is() {
-        let fbb = ForwardRemoteConfig::new(urf::types::station::Id::parse("W1AW").unwrap());
+        let fbb = ForwardRemoteConfig::new(urf::station::Id::parse("W1AW").unwrap());
         assert!(SidFlags::offered_to(Some(&fbb)).contains(SidFlags::DIDADIT));
         let mbl = ForwardRemoteConfig {
             forwarding: Forwarding::Mbl { ctrl_z: true },
-            ..ForwardRemoteConfig::new(urf::types::station::Id::parse("W1AW").unwrap())
+            ..ForwardRemoteConfig::new(urf::station::Id::parse("W1AW").unwrap())
         };
         assert!(!SidFlags::offered_to(Some(&mbl)).contains(SidFlags::DIDADIT));
         assert!(!SidFlags::offered_to(None).contains(SidFlags::DIDADIT));
@@ -243,7 +243,7 @@ mod tests {
     fn an_offer_is_open_for_the_partners_con_timeout() {
         let partner = ForwardRemoteConfig {
             con_timeout: Duration::from_secs(30),
-            ..ForwardRemoteConfig::new(urf::types::station::Id::parse("W1AW").unwrap())
+            ..ForwardRemoteConfig::new(urf::station::Id::parse("W1AW").unwrap())
         };
         assert_eq!(Offer::to(Some(&partner)).open_for, Duration::from_secs(30));
         assert_eq!(Offer::to(None).open_for, Duration::from_secs(120));
@@ -361,7 +361,7 @@ mod tests {
     fn a_partner_forwarded_mbl_style_is_offered_neither_blocks_nor_compression() {
         let mbl = ForwardRemoteConfig {
             forwarding: Forwarding::Mbl { ctrl_z: false },
-            ..ForwardRemoteConfig::new(urf::types::station::Id::parse("W1AW").unwrap())
+            ..ForwardRemoteConfig::new(urf::station::Id::parse("W1AW").unwrap())
         };
         let offered = SidFlags::offered_to(Some(&mbl));
         assert!(!offered.contains(SidFlags::BLOCKED), "no F: there are no proposals to block");
@@ -373,7 +373,7 @@ mod tests {
 
         let fbb = ForwardRemoteConfig {
             forwarding: Forwarding::Fbb { allow_b1: true, allow_b2: false },
-            ..ForwardRemoteConfig::new(urf::types::station::Id::parse("W1AW").unwrap())
+            ..ForwardRemoteConfig::new(urf::station::Id::parse("W1AW").unwrap())
         };
         let offered = SidFlags::offered_to(Some(&fbb));
         assert!(offered.contains(SidFlags::BLOCKED));

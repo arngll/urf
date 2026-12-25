@@ -7,9 +7,9 @@ use std::ops::ControlFlow;
 use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt};
 
 use internet_utils::wire;
+use urf::station;
 use urf::store::StoreError;
 use urf::types::message;
-use urf::types::station;
 
 use internet_utils::serve::Error;
 use internet_utils::serve::Lines;
@@ -521,7 +521,7 @@ mod tests {
     #[tokio::test]
     async fn an_article_in_latin_1_with_a_long_line_is_stored_as_it_was_written() {
         let (ts, _cancel) = messagesd::test_util::spawn_station();
-        let operator = urf::types::station::testing::who("K1ABC");
+        let operator = urf::station::testing::who("K1ABC");
         ts.users.auth.set_password(&operator, "hunter2").await.unwrap();
         let forward = messagesd::test_util::forward_for(&ts.messagesd.messages);
         let long = "a".repeat(5000);
@@ -898,11 +898,7 @@ mod tests {
     #[tokio::test]
     async fn personal_mail_is_no_article_to_a_user_logged_in_who_may_read_it_elsewhere() {
         let (ts, _cancel) = messagesd::test_util::spawn_station();
-        ts.users
-            .auth
-            .set_password(&urf::types::station::testing::who("W1AW"), "hunter2")
-            .await
-            .unwrap();
+        ts.users.auth.set_password(&urf::station::testing::who("W1AW"), "hunter2").await.unwrap();
         for to in ["W1AW", "K1ABC"] {
             let personal = urf::types::message::testing::new_message(
                 message::Type::Personal,

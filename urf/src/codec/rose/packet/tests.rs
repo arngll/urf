@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: ISC
 
 use super::*;
-use crate::types::station::testing::id;
+use crate::station::testing::id;
 
 fn seq(value: u8) -> Seq<Mod8> {
     Seq::at(value).unwrap()

@@ -17,8 +17,8 @@ use tokio_util::sync::CancellationToken;
 
 use messagesd_client::message as message_store;
 use urf::config::MailBeaconConfig;
+use urf::station;
 use urf::types::message;
-use urf::types::station;
 
 use crate::services::beacon::{Ui, send};
 

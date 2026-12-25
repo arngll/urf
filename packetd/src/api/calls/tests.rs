@@ -3,9 +3,9 @@
 use std::collections::VecDeque;
 use std::time::Duration;
 
-use urf::types::station::testing::id;
+use urf::station::testing::id;
+use urf::station::wire::Instance;
 use urf::wire::calls::Netrom;
-use urf::wire::station::Instance;
 use urf::wire::{Found, ax25, netrom};
 
 use super::*;

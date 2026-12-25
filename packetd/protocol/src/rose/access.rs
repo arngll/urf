@@ -12,7 +12,7 @@
 //!
 //! Design: [architecture](/docs/packetd/design/ax25-netrom-architecture.md), rose.
 
-use urf::types::station;
+use urf::station;
 
 use urf::types::rose::Address;
 use urf::types::rose::Digit;

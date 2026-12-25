@@ -3,7 +3,8 @@
 use bytes::Bytes;
 
 use super::{Effective, Received, Version};
-use crate::types::{port, station};
+use crate::station;
+use crate::types::port;
 
 pub fn effective(version: Version) -> Effective {
     Effective {

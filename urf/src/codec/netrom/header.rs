@@ -26,9 +26,9 @@ use winnow::combinator::seq;
 use winnow::error::{FromExternalError, ParserError};
 use winnow::prelude::*;
 
-use crate::codec::station::{DecodeError, WireId, subfield};
 use crate::codec::wire::{self, Input};
-use crate::types::station::{self, Ssid};
+use crate::station::codec::{DecodeError, WireId, subfield};
+use crate::station::{self, Ssid};
 use urf_protocol::netrom::Opcode;
 
 // ---------------------------------------------------------------------------

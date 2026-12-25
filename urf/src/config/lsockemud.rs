@@ -11,8 +11,9 @@ use crate::kdl::{
     Error, Invalid, argument, integer_of, invalid, kdl_bool, kdl_children, kdl_str, named_options,
     nodes_named, ranged, required, string_of,
 };
+use crate::station;
 use crate::types::netrom::Alias;
-use crate::types::{interface, port, rose, station};
+use crate::types::{interface, port, rose};
 
 pub const SOCKET: &str = "/run/lsockemud/lsockemud.sock";
 

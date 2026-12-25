@@ -25,11 +25,11 @@ use winnow::prelude::*;
 use winnow::stream::Stream;
 use winnow::{binary, token};
 
-use crate::codec::station::{DecodeError, WireId};
 use crate::codec::wire::{self, Input};
+use crate::station;
+use crate::station::codec::{DecodeError, WireId};
 use crate::types;
 use crate::types::ax25::Hop;
-use crate::types::station;
 use urf_protocol::ax25::{
     ControlField, Final, Modulus, Pid, Poll, PollFinal, Seq, SupervisoryKind, UnnumberedKind,
 };

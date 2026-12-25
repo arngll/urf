@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: ISC
 
 use urf::codec::netrom::nodes::{Nodes, NodesEntry};
+use urf::station::wire::{Loopback, Neighbor, RouteRemove, Routes};
 use urf::types::netrom::routing::{Destination, Obsolescence, Word};
 use urf::types::netrom::testing::alias;
 use urf::wire::netrom::NeighborSettings;
-use urf::wire::station::{Loopback, Neighbor, RouteRemove, Routes};
 
 use super::neighbors::direct;
 use super::*;

@@ -16,11 +16,11 @@ use urf::circuit::tty::Terminal;
 use urf::config::Config;
 use urf::config::services::{Attach, Destination};
 use urf::session::Destinations;
-use urf::station::lookup::{self, Lookup};
+use urf::station;
+use urf::stationd::lookup::{self, Lookup};
 use urf::store::StoreError;
 use urf::transport::{Address, Protocol};
 use urf::types::circuit::Size;
-use urf::types::station;
 use urf_term::Mode;
 use userd_client::auth::AuthService;
 use userd_client::sessions::Sessions;
@@ -30,7 +30,7 @@ const GRACE: Duration = Duration::from_secs(5);
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
     #[error("cannot find the station's services")]
-    Lookup(#[from] urf::station::Error),
+    Lookup(#[from] urf::stationd::Error),
     #[error("the station runs no userd")]
     NoUserd,
     #[error("cannot call userd")]

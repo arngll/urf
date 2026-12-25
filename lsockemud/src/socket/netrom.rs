@@ -6,12 +6,12 @@ use bytes::Bytes;
 use rax25_wire::{Monotonic, Reply};
 use rustix::io::Errno;
 use urf::packet;
+use urf::station;
+use urf::station::wire::Identity;
 use urf::types::netrom::Alias;
 use urf::types::netrom::routing::Quality;
-use urf::types::station;
 use urf::wire::calls::{Bind, CircuitStatus, Netrom, Never};
 use urf::wire::netrom::{Advertisement, Called, Caller, Dial, Received, Setting};
-use urf::wire::station::Identity;
 use urf::wire::{self, Conflict, Settings};
 
 use crate::associations::Association;

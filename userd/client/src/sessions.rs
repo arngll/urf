@@ -7,8 +7,9 @@ use jiff::Timestamp;
 use tonic::transport::Channel;
 use user_api::v1;
 
+use urf::station;
 use urf::transport::{Address, Protocol};
-use urf::types::{port, station};
+use urf::types::port;
 
 mod wire;
 

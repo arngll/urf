@@ -10,7 +10,7 @@ use tokio::net::{UnixListener, UnixStream};
 use tokio::time::timeout;
 use tracing::{debug, warn};
 use urf::handover::MATCHED;
-use urf::wire::station::Client;
+use urf::station::wire::Client;
 
 use super::{Refused, clients, descriptor};
 

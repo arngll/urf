@@ -2,9 +2,9 @@
 
 use std::collections::HashMap;
 
+use urf::station::{self, Pattern};
 use urf::types::arngll::{HamAddr, Protocol};
 use urf::types::rose;
-use urf::types::station::{self, Pattern};
 use urf::wire::netrom;
 
 use super::Number;

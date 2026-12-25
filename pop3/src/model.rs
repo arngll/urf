@@ -3,7 +3,8 @@
 use proptest::prelude::*;
 
 use super::{MailboxEntry, Response, Session};
-use urf::types::{message, station};
+use urf::station;
+use urf::types::message;
 
 #[derive(Debug, Clone)]
 enum Op {

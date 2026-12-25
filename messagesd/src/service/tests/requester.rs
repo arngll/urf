@@ -7,9 +7,9 @@ use messagesd_client::message::{
     SequenceMark, UnkillResult,
 };
 use urf::mail::Delivery;
+use urf::station::testing::id;
 use urf::types::message::Type;
 use urf::types::message::testing::{NOW as STATION_NOW, area};
-use urf::types::station::testing::id;
 
 use super::*;
 use crate::Station;

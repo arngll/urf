@@ -55,9 +55,9 @@ use std::time::Duration;
 
 use urf::codec::netrom::frame::Frame;
 use urf::codec::netrom::nodes::{Nodes, NodesEntry};
+use urf::station;
 use urf::types::netrom::routing::{Obsolescence, Quality};
 use urf::types::netrom::{Addresses, Alias};
-use urf::types::station;
 
 use super::inp3::{Metric, Rif, Rip, RipOption};
 use aliases::{Aliases, Heard};

@@ -19,9 +19,9 @@ use crate::session::Manager;
 use crate::station_socket;
 use urf::config::MailConfig;
 use urf::dial::Address;
-use urf::station::lookup::Service;
-use urf::station::testing::serving::Listening;
-use urf::types::station::testing::id;
+use urf::station::testing::id;
+use urf::stationd::lookup::Service;
+use urf::stationd::testing::serving::Listening;
 use urf::types::time::Clock;
 use userd_client::sessions::Sessions;
 
@@ -125,7 +125,7 @@ impl Station {
             .stdout(Stdio::from(connection))
             .envs(given.variables())
             .kill_on_drop(true);
-        urf::station::pass(theirs.into(), command.as_std_mut()).expect("descriptor 3");
+        urf::stationd::pass(theirs.into(), command.as_std_mut()).expect("descriptor 3");
         let child = command.spawn().expect("the program");
         Program { client, running: Running { child, _station: ended.drop_guard() } }
     }

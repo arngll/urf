@@ -3,9 +3,9 @@
 use std::collections::BTreeSet;
 use std::time::Instant;
 
+use urf::station::wire::{Conditions, Neighbor, NeighborOptions, NeighborRemove, NeighborStatus};
 use urf::wire::link::Reception;
 use urf::wire::netrom::NeighborSettings;
-use urf::wire::station::{Conditions, Neighbor, NeighborOptions, NeighborRemove, NeighborStatus};
 
 use super::*;
 

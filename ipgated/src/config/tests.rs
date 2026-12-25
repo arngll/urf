@@ -4,9 +4,9 @@ use std::collections::BTreeMap;
 use std::net::Ipv4Addr;
 
 use proptest::prelude::*;
+use urf::station::testing::id;
 use urf::types::interface::Name;
 use urf::types::port;
-use urf::types::station::testing::id;
 
 use super::*;
 

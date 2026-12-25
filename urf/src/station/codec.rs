@@ -13,7 +13,7 @@ use bitfield_struct::bitfield;
 use winnow::error::{FromExternalError, ParserError};
 
 use crate::codec::wire::{self, Input};
-use crate::types::station::{Callsign, Id, Ssid};
+use crate::station::{Callsign, Id, Ssid};
 
 // ---------------------------------------------------------------------------
 // Shared shifted-ASCII decode

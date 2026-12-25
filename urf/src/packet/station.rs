@@ -9,8 +9,8 @@ use tonic::{Response, Status};
 
 use super::protocols::Line;
 use super::{Control, Error, Handle};
+use crate::station::wire::{Configuration, Info, NeighborStatus, Objects, Routes, ports};
 use crate::wire::link::Port;
-use crate::wire::station::{Configuration, Info, NeighborStatus, Objects, Routes, ports};
 use crate::wire::{Malformed, arngll, ax25, each, netrom};
 
 impl Handle {

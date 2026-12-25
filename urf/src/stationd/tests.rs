@@ -84,7 +84,7 @@ async fn a_child_reaches_stationd_over_the_socket_it_inherits() {
         .unwrap();
     drop(command);
     let child = tokio::task::spawn_blocking(move || child.wait_with_output());
-    let server = tokio::spawn(crate::station::testing::serve_station(
+    let server = tokio::spawn(crate::stationd::testing::serve_station(
         tonic::transport::Server::builder().add_service(v1::tty_server::TtyServer::new(Discipline)),
         ours,
     ));

@@ -3,7 +3,7 @@
 use super::*;
 use crate::codec::rose::packet::InterruptData;
 use crate::packet::Gone;
-use crate::types::station::testing::id;
+use crate::station::testing::id;
 
 fn clear(cause: u8, diagnostic: u8, local: bool) -> rose::Cleared {
     rose::Cleared { cause: rose::Cause { cause, diagnostic }, local, failed_at: None }

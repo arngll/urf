@@ -10,8 +10,8 @@ use urf::codec::rose::packet::{Packet, PacketBody};
 use urf::types::netrom::Alias;
 use urf::types::netrom::routing::Quality;
 
-use urf::types::station::testing::id;
-use urf::wire::station::{NeighborOptions, Step};
+use urf::station::testing::id;
+use urf::station::wire::{NeighborOptions, Step};
 use urf::wire::{ax25, rose};
 use urf_protocol::ax25::{ControlField, Final, Modulus, Pid, Poll, Seq, SupervisoryKind};
 

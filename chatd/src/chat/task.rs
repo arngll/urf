@@ -24,7 +24,7 @@ use crate::hub::{Here, Hub, Published, Publisher, Request, Service, first_seat};
 use chatd_client::chat::{LinkId, Topic as Room, User};
 use chatd_client::conference::{ChatLink, Conference, Down, Event, KnownNode, Member, Topic};
 use urf::retry::Backoff;
-use urf::types::station;
+use urf::station;
 use urf::types::time::Clock;
 
 use urf::circuit::Circuit;

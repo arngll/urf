@@ -7,7 +7,7 @@
 //! compile-time templates with automatic escaping.
 
 use maud::{Html, html};
-use urf::types::station;
+use urf::station;
 
 use super::pages;
 use urf::aprs::geo;
@@ -178,7 +178,7 @@ pub(crate) fn page_aprs_track(station: &Station, node_id: &station::Id) -> Html 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use urf::types::station::testing::id;
+    use urf::station::testing::id;
 
     fn station(id: &str, pos: Option<Position>, comment: &str) -> Station {
         Station {

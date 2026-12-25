@@ -11,7 +11,6 @@ pub mod mld;
 pub mod nd;
 pub mod netrom;
 pub mod rose;
-pub mod station;
 pub mod wire;
 
 #[cfg(test)]

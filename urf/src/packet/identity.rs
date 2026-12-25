@@ -5,19 +5,18 @@ pub(crate) mod parse;
 use std::collections::BTreeSet;
 
 use crate::packet::{Control, Error};
+use crate::station::wire::{
+    Configure, Neighbor, NeighborOptions, NeighborRemove, NeighborStatus, PortIdentity, RouteRemove,
+};
+use crate::station::{self, Id};
 use crate::types::netrom::Alias;
 use crate::types::netrom::routing::Quality;
 use crate::types::rose::{Address, MaxCalls};
-use crate::types::station::Id;
 use crate::types::{arngll, port};
 use crate::wire::ax25::Path;
 use crate::wire::link::Mode;
 use crate::wire::netrom::{self, NeighborSettings};
 use crate::wire::rose;
-use crate::wire::station::{
-    self, Configure, Neighbor, NeighborOptions, NeighborRemove, NeighborStatus, PortIdentity,
-    RouteRemove,
-};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NetromRoute {
@@ -180,7 +179,7 @@ impl File {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Identity {
-    pub station: station::Identity,
+    pub station: station::wire::Identity,
     pub neighbors: Vec<Neighbor>,
     pub routes: Vec<rose::Route>,
 }
@@ -195,7 +194,7 @@ impl Identity {
     ) -> Self {
         let routes = rose.map_or_else(Vec::new, |rose| rose.routes.clone());
         Self {
-            station: station::Identity {
+            station: station::wire::Identity {
                 netrom: netrom.map(|n| netrom::Node {
                     id: n.id,
                     alias: n.alias,

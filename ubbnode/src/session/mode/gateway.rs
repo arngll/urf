@@ -182,8 +182,8 @@ mod tests {
     use urf::circuit::Sender;
     use urf::circuit::pair;
     use urf::circuit::testing::{Script, Scripted};
+    use urf::station::testing::id;
     use urf::types::circuit::ResetReason;
-    use urf::types::station::testing::id;
 
     fn scripted() -> (GatewayMode, CancellationToken, Script, mpsc::Receiver<Bytes>) {
         let (script, received) = mpsc::channel(16);

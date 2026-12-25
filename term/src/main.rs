@@ -25,7 +25,7 @@ const MOST_GATHERED: NonZeroUsize = NonZeroUsize::new(16 * 1024).unwrap();
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     let arguments = Arguments::parse(std::env::args_os().skip(1))?;
-    let connection = urf::station::handed_connection()?;
+    let connection = urf::stationd::handed_connection()?;
     let (monitor, _) = broadcast::channel(1);
     let Call { circuit, over, paclen, protocol: _client, .. } =
         Call::answer(connection, monitor).await?;

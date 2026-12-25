@@ -23,12 +23,12 @@ use protocol::ax25::state::{LinkContext, NegotiatedParams};
 use protocol::netrom::routing::Via;
 use protocol::rose::access::is_address_field;
 use protocol::seq::Window;
-use urf::types::station;
+use urf::station;
+use urf::station::wire::Step;
 use urf::wire::Settings;
 use urf::wire::ax25::{self, Setting, Workaround};
 use urf::wire::link::{Mode, Reception};
 use urf::wire::monitor::{How, Observed};
-use urf::wire::station::Step;
 use urf_protocol::ax25::Modulus;
 use urf_protocol::ax25::UnnumberedKind;
 

@@ -4,7 +4,7 @@ use jiff::Timestamp;
 use tokio::time::Duration;
 
 use urf::config::ForwardRemoteConfig;
-use urf::types::station;
+use urf::station;
 
 #[cfg(test)]
 mod tests;

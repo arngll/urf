@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use testkit::write_file;
 use urf::packet::Calls;
-use urf::types::station;
+use urf::station;
 use urf::wire::netrom::Called;
 
 use interop::lsockemud as support;

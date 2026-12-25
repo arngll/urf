@@ -3,7 +3,7 @@
 use super::*;
 use crate::session;
 use bytes::Bytes;
-use urf::types::station::testing::id;
+use urf::station::testing::id;
 use urf_protocol::ax25::Modulus;
 
 impl Arrivals {

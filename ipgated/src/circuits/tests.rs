@@ -6,8 +6,8 @@ use std::time::{Duration, Instant};
 
 use bytes::Bytes;
 use proptest::prelude::*;
-use urf::types::station;
-use urf::types::station::testing::id;
+use urf::station;
+use urf::station::testing::id;
 
 use super::*;
 

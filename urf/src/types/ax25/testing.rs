@@ -7,7 +7,7 @@ use urf_protocol::ax25::{
 };
 
 use super::{Frame, Hop};
-use crate::types::station;
+use crate::station;
 
 pub fn any_control() -> impl Strategy<Value = ControlField> {
     let modulus = prop_oneof![Just(Modulus::Mod8), Just(Modulus::Mod128)];

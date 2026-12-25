@@ -9,7 +9,7 @@ use testkit::axinetd::Axinetd;
 use testkit::packetd::{Address, Bins, Ether, Inp3, Netrom, Packetd, Station};
 use testkit::{ChildGuard, Telnet, free_ports, socket_at, write_file};
 use urf::packet::{Circuit, Handle, Received};
-use urf::types::station;
+use urf::station;
 use urf::wire::calls::Ax25;
 use urf::wire::{Settings, ax25};
 

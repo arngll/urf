@@ -4,7 +4,7 @@ use std::net::SocketAddr;
 use std::num::NonZeroUsize;
 
 use super::services::Address;
-use crate::types::station;
+use crate::station;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TtyLink {

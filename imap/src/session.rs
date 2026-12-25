@@ -21,9 +21,9 @@ use std::collections::HashSet;
 use std::num::NonZeroU32;
 
 use messagesd_client::message::{Requester, Scope};
+use urf::station;
 use urf::store::StoreError;
 use urf::types::message::{self, Area};
-use urf::types::station;
 use userd_client::auth::Login;
 
 /// A message in the selected mailbox snapshot.
@@ -333,8 +333,8 @@ fn matches(pattern: &str, name: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use urf::station::testing::who;
     use urf::types::message::testing::area;
-    use urf::types::station::testing::who;
     use userd_client::auth::Login;
 
     fn test_header(id: u32, from: &str, to: &str, subject: &str) -> message::Header {
@@ -406,7 +406,7 @@ mod tests {
         let mut s = Session::new();
         s.authenticate(who("N7LEM"), Login { sysop: false });
         assert!(s.is_authenticated());
-        assert_eq!(s.operator().map(urf::types::station::Callsign::as_str), Some("N7LEM"));
+        assert_eq!(s.operator().map(urf::station::Callsign::as_str), Some("N7LEM"));
     }
 
     #[test]

@@ -6,7 +6,8 @@ use chat_api::v1;
 use jiff::Timestamp;
 use tonic::transport::Channel;
 
-use urf::types::{netrom, station};
+use urf::station;
+use urf::types::netrom;
 
 use crate::Error;
 use crate::chat::{Life, LinkId, Topic as Room, User, Via};

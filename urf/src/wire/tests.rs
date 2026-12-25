@@ -20,16 +20,17 @@ use super::calls::{
 };
 use super::link::{Framing, Medium, Mode, Modulation};
 use super::monitor::{Seen, Watch};
-use super::station::{Client, Configure, Neighbor, NeighborOptions};
 use super::{
     Bounded, Local, Malformed, OptionRefused, Settings, State, arngll, netrom, rose, status,
 };
 use crate::codec::rose::packet::Lci;
+use crate::station;
+use crate::station::testing::id;
+use crate::station::wire::{Client, Configure, Neighbor, NeighborOptions};
 use crate::types::ax25::Frame;
 use crate::types::netrom::Alias;
+use crate::types::port;
 use crate::types::rose::{Address as X121, MaxCalls};
-use crate::types::station::testing::id;
-use crate::types::{port, station};
 
 fn wire_id(callsign: &str, ssid: u32) -> v1::ax25::Address {
     v1::ax25::Address { callsign: callsign.to_owned(), ssid }
@@ -82,7 +83,7 @@ fn named(field: &str, why: &str) -> (String, String) {
 #[test]
 fn a_rose_node_answers_for_an_address() {
     let node = v1::rose::Node {
-        ax25: Some(crate::types::station::testing::id("NJ7P").into()),
+        ax25: Some(crate::station::testing::id("NJ7P").into()),
         addresses: vec![],
         far_ends: vec![],
     };

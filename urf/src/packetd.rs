@@ -26,11 +26,12 @@ use crate::packet::identity::Identity;
 use crate::packet::{Control, Error, Handle};
 use crate::retry::Backoff;
 use crate::session;
+use crate::station;
+use crate::station::wire::Client;
 use crate::sync::RwLock;
 use crate::transport::{self, CircuitId, Endpoint};
-use crate::types::{netrom, port, station};
+use crate::types::{netrom, port};
 use crate::wire::monitor::{Event, Watch, Watched};
-use crate::wire::station::Client;
 use crate::wire::{ax25, calls as protocols};
 
 const FIRST_RETRY: Duration = Duration::from_millis(100);

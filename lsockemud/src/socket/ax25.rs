@@ -7,8 +7,9 @@ use bytes::Bytes;
 use rax25_wire::{Call, Monotonic, Reply};
 use rustix::io::Errno;
 use urf::packet;
+use urf::station;
 use urf::types::interface;
-use urf::types::{port, station};
+use urf::types::port;
 use urf::wire::ax25::{Behalf, Caller, ClientPid, Dial, Path, Received, Setting};
 use urf::wire::calls::{Ax25, Bind, CircuitStatus, Never};
 use urf::wire::{self, Conflict, Settings};
@@ -454,7 +455,7 @@ impl socket::Seqpacket for Seqpacket {
         Reply::done(self.connected_info(status).write(form))
     }
 
-    fn identity_info(&self, asked: Never, _: &wire::station::Identity) -> Reply {
+    fn identity_info(&self, asked: Never, _: &station::wire::Identity) -> Reply {
         match asked {}
     }
 

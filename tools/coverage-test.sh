@@ -130,11 +130,11 @@ report=$(jq -nc -L tools --argjson inline "$inline" --argjson outline "$outline"
             {kind: "incomplete", file: "packetd/protocol/src/new.rs", metric: "lines", limit: 100, current: 89.9},
             {kind: "incomplete", file: "packetd/protocol/src/ok.rs", metric: "lines", limit: 100, current: 90}]},
 
-    {name: "every line of every file under packetd/protocol/src, urf/src/types and timberwolf/l2/src is covered",
+    {name: "every line of every file under packetd/protocol/src, timberwolf/l2/src and of the shared types of urf is covered",
      got: (snap([22, 27]; {"packetd/protocol/src/a.rs": f([3, 4]; [1, 1]),
                            "packetd/protocol/src/whole.rs": f([5, 5]; [1, 1]),
                            "packetd/protocol/src/empty.rs": f([0, 0]; [0, 0]),
-                           "urf/src/types/b.rs": f([2, 3]; [1, 1]),
+                           "urf/src/station.rs": f([2, 3]; [1, 1]),
                            "timberwolf/l2/src/c.rs": f([0, 1]; [0, 1]),
                            "urf/src/engine/d.rs": f([1, 2]; [1, 1]),
                            "packetd/src/e.rs": f([11, 12]; [1, 1])}) as $now
@@ -144,7 +144,7 @@ report=$(jq -nc -L tools --argjson inline "$inline" --argjson outline "$outline"
                           limit: 100, current: 75},
                          {kind: "incomplete", file: "timberwolf/l2/src/c.rs", metric: "lines",
                           limit: 100, current: 0},
-                         {kind: "incomplete", file: "urf/src/types/b.rs", metric: "lines",
+                         {kind: "incomplete", file: "urf/src/station.rs", metric: "lines",
                           limit: 100, current: 66.7}],
             lines: {baseline: 81.5, current: 81.5}}},
 

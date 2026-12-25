@@ -5,7 +5,7 @@ use std::fmt;
 use bytes::Bytes;
 use urf_protocol::ax25::{ControlField, Pid, UnnumberedKind};
 
-use crate::types::station;
+use crate::station;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Frame {

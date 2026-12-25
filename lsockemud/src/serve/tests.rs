@@ -17,8 +17,8 @@ use rustix::net::{AddressFamily, SocketAddrUnix, SocketFlags, SocketType, sockop
 use rustix::process::{Uid, getuid};
 use tempfile::TempDir;
 use urf::packet::double::{Double, Recorder, serve_at};
+use urf::station::testing::id;
 use urf::types::port;
-use urf::types::station::testing::id;
 use urf::wire::ax25::{self as wire, Path as Digipeaters};
 use urf::wire::calls::{self, Figures, SequenceNumbers};
 use urf::wire::link::{Link, Medium, Offers, Port};

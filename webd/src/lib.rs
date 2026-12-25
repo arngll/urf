@@ -30,8 +30,8 @@ use std::time::Duration;
 
 use tokio_util::sync::CancellationToken;
 
+use urf::station;
 use urf::store::StoreError;
-use urf::types::station;
 
 use connections::{Arrived, Connections};
 

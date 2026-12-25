@@ -5,14 +5,14 @@ use std::path::PathBuf;
 use anyhow::Context as _;
 use tokio::net::UnixStream;
 
-use urf::station::Socket;
-use urf::station::lookup::Service;
+use urf::station;
+use urf::stationd::Socket;
+use urf::stationd::lookup::Service;
 use urf::telemetry::TelemetryConfig;
-use urf::types::station;
 use urf_sftp::SftpSession;
 
 fn channel() -> std::io::Result<UnixStream> {
-    let channel = std::os::unix::net::UnixStream::from(urf::station::handed_connection()?);
+    let channel = std::os::unix::net::UnixStream::from(urf::stationd::handed_connection()?);
     channel.set_nonblocking(true)?;
     UnixStream::from_std(channel)
 }

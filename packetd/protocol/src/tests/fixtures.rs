@@ -4,8 +4,8 @@ use std::num::NonZeroU32;
 
 use bytes::Bytes;
 use urf::codec::ax25::{Frame, Path, Unnumbered};
-use urf::types::station;
-use urf::types::station::testing::id;
+use urf::station;
+use urf::station::testing::id;
 use urf_protocol::ax25::{Final, Modulus, Pid, Poll, Seq, SupervisoryKind};
 
 use crate::ax25::state::{LinkContext, NegotiatedParams};

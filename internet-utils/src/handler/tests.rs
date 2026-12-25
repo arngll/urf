@@ -18,7 +18,7 @@ use super::*;
 use crate::tls;
 use urf::config;
 use urf::dial::Address;
-use urf::station::lookup::Service;
+use urf::stationd::lookup::Service;
 
 const CHILD: &str = "HANDLER_CHILD";
 const TEST: &str =
@@ -349,9 +349,9 @@ async fn start_as(test: &str) -> (Child, BufReader<TcpStream>) {
         .envs(given().variables())
         .stdin(OwnedFd::from(server))
         .stdout(Stdio::null());
-    urf::station::pass(theirs.into(), &mut command).unwrap();
+    urf::stationd::pass(theirs.into(), &mut command).unwrap();
     let child = command.spawn().unwrap();
-    tokio::spawn(urf::station::testing::serve_station(
+    tokio::spawn(urf::stationd::testing::serve_station(
         Server::builder().add_service(v1::lookup_server::LookupServer::new(Chatd)),
         ours,
     ));

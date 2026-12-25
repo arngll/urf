@@ -2,7 +2,7 @@
 
 use proptest::prelude::*;
 use urf::codec::ax25::{Addressed, Frame};
-use urf::types::station::testing::id;
+use urf::station::testing::id;
 use urf_protocol::ax25::Pid;
 
 use super::*;

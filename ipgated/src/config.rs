@@ -8,7 +8,8 @@ use urf::kdl::{
     Error, Invalid, argument, arguments, invalid, kdl_bool, kdl_children, kdl_str, nodes_named,
     required, string_of,
 };
-use urf::types::{arngll, interface, port, rose, station};
+use urf::station;
+use urf::types::{arngll, interface, port, rose};
 pub(crate) use urf::wire::ax25::Path;
 
 mod schema;

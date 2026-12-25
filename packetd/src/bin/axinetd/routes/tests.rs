@@ -3,7 +3,7 @@
 use std::time::Duration;
 
 use tokio::time::Instant;
-use urf::types::station;
+use urf::station;
 
 use super::{Routes, Station};
 use crate::testing::ui;

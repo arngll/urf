@@ -13,8 +13,9 @@ use super::{
     Bounded, Conflict, Malformed, Settings, Via, duration, each, length, moment, octet, optional,
     port_name, port_names, reasons, required, required_pair, span, wires,
 };
+use crate::station;
 use crate::types::ax25::{Frame, Hop};
-use crate::types::{port, station};
+use crate::types::port;
 
 #[cfg(any(test, feature = "test-util"))]
 pub mod testing;
@@ -48,11 +49,11 @@ fn callsign(text: &str) -> Result<station::Callsign, Malformed> {
     station::Callsign::new(text).map_err(|why| Malformed::new("callsign", why))
 }
 
-pub(super) fn ssid_number(ssid: station::Ssid) -> u32 {
+pub(crate) fn ssid_number(ssid: station::Ssid) -> u32 {
     u8::from(ssid).into()
 }
 
-pub(super) fn ssid(n: u32) -> Result<station::Ssid, Malformed> {
+pub(crate) fn ssid(n: u32) -> Result<station::Ssid, Malformed> {
     u8::try_from(n)
         .ok()
         .and_then(station::Ssid::from_repr)
@@ -150,7 +151,7 @@ pub enum Workaround {
 }
 
 impl Workaround {
-    pub(super) fn known(n: i32) -> Option<Self> {
+    pub(crate) fn known(n: i32) -> Option<Self> {
         match v1::ax25::Workaround::try_from(n).ok()? {
             v1::ax25::Workaround::Unspecified => None,
             v1::ax25::Workaround::LongInfoFields => Some(Self::LongInfoFields),
@@ -201,7 +202,7 @@ impl From<Version> for i32 {
     }
 }
 
-pub(super) fn modulus(field: &str, modulus: i32) -> Result<Modulus, Malformed> {
+pub(crate) fn modulus(field: &str, modulus: i32) -> Result<Modulus, Malformed> {
     match v1::ax25::Modulus::try_from(modulus) {
         Ok(v1::ax25::Modulus::Modulus8) => Ok(Modulus::Mod8),
         Ok(v1::ax25::Modulus::Modulus128) => Ok(Modulus::Mod128),
@@ -210,7 +211,7 @@ pub(super) fn modulus(field: &str, modulus: i32) -> Result<Modulus, Malformed> {
     }
 }
 
-pub(super) fn wire_modulus(modulus: Modulus) -> i32 {
+pub(crate) fn wire_modulus(modulus: Modulus) -> i32 {
     match modulus {
         Modulus::Mod8 => v1::ax25::Modulus::Modulus8.into(),
         Modulus::Mod128 => v1::ax25::Modulus::Modulus128.into(),
@@ -267,7 +268,7 @@ impl super::Setting for Setting {
     }
 }
 
-pub(super) fn off_when_zero(
+pub(crate) fn off_when_zero(
     field: &str,
     wire: prost_types::Duration,
     most: Duration,

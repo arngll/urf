@@ -24,7 +24,7 @@ use super::state::{
 use crate::tests::strategy;
 use crate::timers::TimerChange;
 use urf::codec::ax25::{CommandResponse, Frame, Unnumbered};
-use urf::types::station;
+use urf::station;
 use urf_protocol::ax25::{ControlField, Final, Pid, PollFinal, UnnumberedKind};
 
 #[path = "trace_tests.rs"]

@@ -4,8 +4,8 @@ use tonic::Code;
 
 use super::*;
 use urf::dial::Address;
-use urf::station::lookup::Service;
-use urf::station::{Error, Socket};
+use urf::stationd::lookup::Service;
+use urf::stationd::{Error, Socket};
 
 const STARTED: Timestamp = Timestamp::constant(1_760_000_000, 0);
 

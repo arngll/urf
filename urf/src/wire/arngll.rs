@@ -74,7 +74,7 @@ impl From<Endpoint<Arngll>> for v1::arngll::Endpoint {
     }
 }
 
-pub(super) fn protocol(field: &str, n: u32) -> Result<Protocol, Malformed> {
+pub(crate) fn protocol(field: &str, n: u32) -> Result<Protocol, Malformed> {
     Protocol::new(n)
         .ok_or_else(|| Malformed::new(field, format!("{n} is not 1 to {}", Protocol::MOST)))
 }

@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: ISC
 
 use jiff::Timestamp;
+use urf::station;
 use urf::store::StoreError;
-use urf::types::{message, station};
+use urf::types::message;
 use userd_client::wp;
 
 use crate::r_line;

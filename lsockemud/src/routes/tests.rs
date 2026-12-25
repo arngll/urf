@@ -6,18 +6,18 @@ use packet_api::v1;
 use rustix::io::Errno;
 use urf::dial::SocketPath;
 use urf::packet::double::{Double, Recorder, serve_control};
+use urf::station::testing::id;
+use urf::station::wire::{
+    Identity, Neighbor, NeighborOptions, NeighborRemove, NeighborStatus, RouteRemove, Routes,
+};
 use urf::types::netrom::routing::Quality;
 use urf::types::port;
 use urf::types::rose::Address;
-use urf::types::station::testing::id;
 use urf::wire::Bounded;
 use urf::wire::ax25::{self, Path};
 use urf::wire::link::{Framing, Mode, Modulation};
 use urf::wire::netrom::NeighborSettings;
 use urf::wire::rose::{FarEnds, Node, Route, Workaround};
-use urf::wire::station::{
-    Identity, Neighbor, NeighborOptions, NeighborRemove, NeighborStatus, RouteRemove, Routes,
-};
 
 use super::*;
 

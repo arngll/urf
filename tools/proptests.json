@@ -396,9 +396,9 @@
   "urf/src/codec/arp.rs::parse_ethernet": {
     "covered_by": "urf/src/codec/arp.rs::encode_ethernet"
   },
-  "urf/src/codec/station.rs::WireId": {
-    "round_trip": "urf codec::station::tests::properties::a_subfield_decodes_to_what_encoded_it",
-    "never_panics": "urf codec::station::tests::properties::any_seven_bytes_decode_or_are_refused"
+  "urf/src/station/codec.rs::WireId": {
+    "round_trip": "urf station::codec::tests::properties::a_subfield_decodes_to_what_encoded_it",
+    "never_panics": "urf station::codec::tests::properties::any_seven_bytes_decode_or_are_refused"
   },
   "urf/src/codec/layer3.rs::Layer3": {
     "decode_only": "read picks the codec a frame's PID names; netrom, rose, ip and arp write what it reads",
@@ -899,13 +899,13 @@
   "urf/src/types/rose.rs::Digit": {
     "covered_by": "urf/src/types/rose.rs::Address"
   },
-  "urf/src/types/station.rs::Callsign": {
-    "round_trip": "urf types::station::callsign_tests::properties::a_callsign_reads_back_as_it_displays",
-    "never_panics": "urf types::station::callsign_tests::properties::any_text_parses_or_is_refused"
+  "urf/src/station.rs::Callsign": {
+    "round_trip": "urf station::callsign_tests::properties::a_callsign_reads_back_as_it_displays",
+    "never_panics": "urf station::callsign_tests::properties::any_text_parses_or_is_refused"
   },
-  "urf/src/types/station.rs::Id": {
-    "round_trip": "urf types::station::tests::proptests::id_parse_display_roundtrip",
-    "never_panics": "urf types::station::tests::proptests::any_text_is_a_station_or_is_refused"
+  "urf/src/station.rs::Id": {
+    "round_trip": "urf station::tests::proptests::id_parse_display_roundtrip",
+    "never_panics": "urf station::tests::proptests::any_text_is_a_station_or_is_refused"
   },
   "urf/src/wire.rs::Bounded<LEAST, MOST>": {
     "round_trip": "urf wire::tests::properties::ax25_bind::comes_back",
@@ -1262,63 +1262,63 @@
     "round_trip": "urf wire::tests::properties::objects_reply::comes_back",
     "never_panics": "urf wire::tests::properties::objects_reply::altered_parses_or_is_refused"
   },
-  "urf/src/wire/station.rs::Client": {
+  "urf/src/station/wire.rs::Client": {
     "round_trip": "urf wire::tests::properties::register_reply::comes_back",
     "never_panics": "urf wire::tests::properties::register_reply::altered_parses_or_is_refused"
   },
-  "urf/src/wire/station.rs::Conditions": {
+  "urf/src/station/wire.rs::Conditions": {
     "round_trip": "urf wire::tests::properties::neighbor_status::comes_back",
     "never_panics": "urf wire::tests::properties::neighbor_status::altered_parses_or_is_refused"
   },
-  "urf/src/wire/station.rs::Configuration": {
+  "urf/src/station/wire.rs::Configuration": {
     "round_trip": "urf wire::tests::properties::configuration_reply::comes_back",
     "never_panics": "urf wire::tests::properties::configuration_reply::altered_parses_or_is_refused"
   },
-  "urf/src/wire/station.rs::Configure": {
+  "urf/src/station/wire.rs::Configure": {
     "round_trip": "urf wire::tests::properties::configure_request::comes_back",
     "never_panics": "urf wire::tests::properties::configure_request::altered_parses_or_is_refused"
   },
-  "urf/src/wire/station.rs::Identity": {
+  "urf/src/station/wire.rs::Identity": {
     "round_trip": "urf wire::tests::properties::configure_request::comes_back",
     "never_panics": "urf wire::tests::properties::configure_request::altered_parses_or_is_refused"
   },
-  "urf/src/wire/station.rs::Info": {
+  "urf/src/station/wire.rs::Info": {
     "round_trip": "urf wire::tests::properties::info_reply::comes_back",
     "never_panics": "urf wire::tests::properties::info_reply::altered_parses_or_is_refused"
   },
-  "urf/src/wire/station.rs::Loopback": {
+  "urf/src/station/wire.rs::Loopback": {
     "round_trip": "urf wire::tests::properties::route_stat_reply::comes_back",
     "never_panics": "urf wire::tests::properties::route_stat_reply::altered_parses_or_is_refused"
   },
-  "urf/src/wire/station.rs::Neighbor": {
+  "urf/src/station/wire.rs::Neighbor": {
     "round_trip": "urf wire::tests::properties::neighbor::comes_back",
     "never_panics": "urf wire::tests::properties::neighbor::altered_parses_or_is_refused"
   },
-  "urf/src/wire/station.rs::NeighborRemove": {
+  "urf/src/station/wire.rs::NeighborRemove": {
     "round_trip": "urf wire::tests::properties::neighbor_remove_request::comes_back",
     "never_panics": "urf wire::tests::properties::neighbor_remove_request::altered_parses_or_is_refused"
   },
-  "urf/src/wire/station.rs::NeighborStatus": {
+  "urf/src/station/wire.rs::NeighborStatus": {
     "round_trip": "urf wire::tests::properties::neighbor_status::comes_back",
     "never_panics": "urf wire::tests::properties::neighbor_status::altered_parses_or_is_refused"
   },
-  "urf/src/wire/station.rs::Objects": {
+  "urf/src/station/wire.rs::Objects": {
     "round_trip": "urf wire::tests::properties::objects_reply::comes_back",
     "never_panics": "urf wire::tests::properties::objects_reply::altered_parses_or_is_refused"
   },
-  "urf/src/wire/station.rs::PortIdentity": {
+  "urf/src/station/wire.rs::PortIdentity": {
     "round_trip": "urf wire::tests::properties::configure_request::comes_back",
     "never_panics": "urf wire::tests::properties::configure_request::altered_parses_or_is_refused"
   },
-  "urf/src/wire/station.rs::Registered": {
+  "urf/src/station/wire.rs::Registered": {
     "round_trip": "urf wire::tests::properties::register_reply::comes_back",
     "never_panics": "urf wire::tests::properties::register_reply::altered_parses_or_is_refused"
   },
-  "urf/src/wire/station.rs::RouteRemove": {
+  "urf/src/station/wire.rs::RouteRemove": {
     "round_trip": "urf wire::tests::properties::route_remove_request::comes_back",
     "never_panics": "urf wire::tests::properties::route_remove_request::altered_parses_or_is_refused"
   },
-  "urf/src/wire/station.rs::Routes": {
+  "urf/src/station/wire.rs::Routes": {
     "round_trip": "urf wire::tests::properties::route_stat_reply::comes_back",
     "never_panics": "urf wire::tests::properties::route_stat_reply::altered_parses_or_is_refused"
   },
@@ -1341,13 +1341,13 @@
     "round_trip": "chatd-client conference::properties::a_conference_and_a_kind_come_back",
     "never_panics": "chatd-client conference::properties::only_an_unspecified_conference_or_kind_is_refused"
   },
-  "urf/src/station/lookup.rs::Service": {
-    "round_trip": "urf station::properties::a_service_comes_back",
-    "never_panics": "urf station::properties::only_an_unspecified_service_is_refused"
+  "urf/src/stationd/lookup.rs::Service": {
+    "round_trip": "urf stationd::properties::a_service_comes_back",
+    "never_panics": "urf stationd::properties::only_an_unspecified_service_is_refused"
   },
-  "urf/src/station/tty.rs::Terminal": {
-    "round_trip": "urf station::properties::a_terminal_comes_back",
-    "never_panics": "urf station::properties::any_terminal_parses_or_is_refused"
+  "urf/src/stationd/tty.rs::Terminal": {
+    "round_trip": "urf stationd::properties::a_terminal_comes_back",
+    "never_panics": "urf stationd::properties::any_terminal_parses_or_is_refused"
   },
   "urf/src/store/actor.rs::DbActor": {
     "not_a_codec": "read and write run a query on the database; they parse nothing"

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: ISC
 
 use super::*;
-use crate::types::station::Callsign;
+use crate::station::Callsign;
 
 // --- Spec test vectors ---
 

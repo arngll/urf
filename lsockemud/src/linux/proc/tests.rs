@@ -7,14 +7,14 @@ use proptest::prelude::*;
 use proptest::sample::select;
 use rustix::process::Uid;
 use urf::codec::rose::packet::Lci;
+use urf::station::testing::id;
+use urf::station::wire::{Neighbor, NeighborOptions};
 use urf::types::netrom::Alias;
 use urf::types::netrom::routing::{Obsolescence, Quality, Word};
 use urf::types::rose::Address;
-use urf::types::station::testing::id;
 use urf::wire::ax25::{Effective, NeighborLink, Version};
 use urf::wire::netrom::NeighborSettings;
 use urf::wire::rose::{NeighborState, Party, Path, Role, Station, SwitchedCall, SwitchedSide};
-use urf::wire::station::{Neighbor, NeighborOptions};
 use urf::wire::{Bounded, Via};
 use urf_protocol::ax25::Modulus;
 

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: ISC
 
+use urf::station::wire::{Neighbor, NeighborOptions, NeighborStatus};
 use urf::wire::ax25::NeighborLink;
-use urf::wire::station::{Neighbor, NeighborOptions, NeighborStatus};
 
 use super::*;
 

@@ -6,7 +6,7 @@ use testkit::packetd::{Packetd, Station};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, BufReader};
 use tokio::process::Command;
 use tokio::time::timeout;
-use urf::types::station;
+use urf::station;
 
 use interop::lsockemud as support;
 use support::{Caller, PATIENCE};

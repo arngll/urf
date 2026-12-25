@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: ISC
 
 use super::*;
-use urf::types::station::testing::id;
+use urf::station::testing::id;
 
 /// Air that does nothing to frames, and no modem that goes away.
 fn clean(pieces: u32) -> Plan {

@@ -3,17 +3,17 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use protocol::netrom::routing::Via;
+use urf::station;
+use urf::station::wire::NeighborOptions;
 use urf::types::arngll;
 use urf::types::netrom::routing::Quality;
 use urf::types::netrom::{Addresses, Alias};
 use urf::types::rose::{Address, MaxCalls, Prefix};
-use urf::types::station;
 use urf::wire::Bounded;
 use urf::wire::ax25::Path;
 use urf::wire::link::Mode;
 use urf::wire::netrom::NeighborSettings;
 use urf::wire::rose::FarEnds;
-use urf::wire::station::NeighborOptions;
 
 use crate::port;
 

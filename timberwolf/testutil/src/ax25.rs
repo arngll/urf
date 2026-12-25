@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: ISC
 
 use urf::codec::ax25::Frame;
-use urf::types::station;
+use urf::station;
 use urf_protocol::ax25::Pid;
 
 pub fn ui(src: &str, dst: &str, payload: &[u8]) -> Vec<u8> {

@@ -5,7 +5,7 @@ use anyhow::Context as _;
 use internet_utils::handler::{Given, Handler};
 use internet_utils::serve::Connection;
 use internet_utils::services;
-use urf::station::lookup::Lookup;
+use urf::stationd::lookup::Lookup;
 
 struct Station {
     users: userd_client::Client,

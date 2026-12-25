@@ -3,14 +3,15 @@
 use std::collections::BTreeMap;
 
 use tonic::Status;
+use urf::station;
 use urf::types::netrom::Alias;
-use urf::wire::{Malformed, netrom, rose, station};
+use urf::wire::{Malformed, netrom, rose};
 
 use crate::identity::{Identity, NetromNode, PortIdentity, RoseNode};
 use crate::port;
 
 pub(crate) fn stated(
-    stated: station::Identity,
+    stated: station::wire::Identity,
     port_named: impl Fn(&port::Name, &str) -> Result<port::Num, Status>,
 ) -> Result<Identity, Status> {
     let mut ports = BTreeMap::new();
@@ -42,8 +43,8 @@ pub(crate) fn stated(
 pub(crate) fn in_force(
     identity: Identity,
     port_name: impl Fn(port::Num) -> port::Name,
-) -> station::Identity {
-    station::Identity {
+) -> station::wire::Identity {
+    station::wire::Identity {
         netrom: identity.netrom.map(|node| netrom::Node {
             id: node.id,
             alias: (!node.alias.is_blank()).then_some(node.alias),
@@ -59,7 +60,7 @@ pub(crate) fn in_force(
         ports: identity
             .ports
             .into_iter()
-            .map(|(port, of)| station::PortIdentity {
+            .map(|(port, of)| station::wire::PortIdentity {
                 port: port_name(port),
                 digipeat: of.digipeat,
                 address: of.address,

@@ -6,11 +6,11 @@ use std::time::Duration;
 use bytes::Bytes;
 use packet_api::v1;
 use rax25_testkit::socket::PATIENCE;
+use urf::station::testing::id;
+use urf::station::wire::Identity;
 use urf::types::rose;
-use urf::types::station::testing::id;
 use urf::wire::netrom;
 use urf::wire::rose::Node;
-use urf::wire::station::Identity;
 
 use crate::config::Config;
 use crate::interfaces::Interfaces;

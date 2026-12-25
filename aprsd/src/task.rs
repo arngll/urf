@@ -13,10 +13,10 @@ use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 use tonic::transport::Channel;
 use urf::packet;
+use urf::station::Id;
 use urf::types::aprs::{Hop, Path};
 use urf::types::ax25::Frame;
 use urf::types::port;
-use urf::types::station::Id;
 use urf::wire::ax25::{self, ClientPid};
 use urf::wire::calls::{Ax25, Bind};
 use urf::wire::monitor::{self, Ax25Filter, Direction, Kind, Observed, Watch, Watched};
@@ -226,8 +226,8 @@ mod tests {
     use super::WeatherClient;
     use crate::handle::{Command, Handle};
 
-    fn id(text: &str) -> urf::types::station::Id {
-        urf::types::station::Id::parse(text).unwrap()
+    fn id(text: &str) -> urf::station::Id {
+        urf::station::Id::parse(text).unwrap()
     }
 
     #[test]

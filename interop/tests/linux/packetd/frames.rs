@@ -5,8 +5,8 @@ use protocol::ax25::segment::{ReassembleResult, SegmentSession};
 use urf::codec::netrom::frame::Frame as NetromFrame;
 use urf::codec::rose::facility::Facilities;
 use urf::codec::rose::packet::{Packet, PacketBody};
+use urf::station::Id;
 use urf::types::ax25::Frame;
-use urf::types::station::Id;
 use urf_protocol::ax25::{ControlField, Pid};
 use urf_protocol::netrom::Opcode;
 

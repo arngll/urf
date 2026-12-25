@@ -3,8 +3,8 @@
 //! Command implementations for the node shell.
 
 use jiff::SignedDuration;
+use urf::station;
 use urf::types::netrom::routing::Destination;
-use urf::types::station;
 
 use crate::command::DumpData;
 

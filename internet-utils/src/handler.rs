@@ -19,8 +19,8 @@ use crate::serve::Connection;
 use crate::tls::{self, HandshakeError, TlsError, TlsState};
 use urf::config::services::TlsConfig;
 use urf::shutdown::Signals;
+use urf::station;
 use urf::telemetry::{TelemetryConfig, TelemetryError, TelemetryGuard};
-use urf::types::station;
 
 const PROTOCOL: &str = "URF_PROTOCOL";
 const STATION: &str = "URF_STATION";
@@ -231,13 +231,13 @@ pub enum Error {
     #[error("cannot load the certificate")]
     Tls(#[from] TlsError),
     #[error("cannot reach stationd")]
-    Station(#[from] urf::station::Error),
+    Station(#[from] urf::stationd::Error),
 }
 
 pub struct Handler {
     pub given: Given,
     pub settings: KdlDocument,
-    pub station: urf::station::Socket,
+    pub station: urf::stationd::Socket,
     pub stop: CancellationToken,
     stream: TcpStream,
     tls: Option<Presented>,
@@ -256,7 +256,7 @@ impl Handler {
         let stream = inherited_connection().map_err(Error::Connection)?;
         let settings = given.settings()?;
         let tls = given.tls.as_ref().map(Presented::load).transpose()?;
-        let station = urf::station::Socket::inherited().await?;
+        let station = urf::stationd::Socket::inherited().await?;
         let stop = CancellationToken::new();
         Ok(Self { given, settings, station, stop, stream, tls, signals, _telemetry: telemetry })
     }

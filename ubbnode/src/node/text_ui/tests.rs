@@ -14,7 +14,7 @@ use crate::definitions::bind::Signature;
 use crate::session::mode::Next;
 use crate::test_util::test_state;
 use async_trait::async_trait;
-use urf::types::station::testing::{id, who};
+use urf::station::testing::{id, who};
 
 use urf::transport::Called;
 use urf::types::rose;

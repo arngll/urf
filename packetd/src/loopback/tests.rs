@@ -8,7 +8,7 @@ use urf_protocol::ax25::Pid;
 use super::*;
 use crate::listener::{Address, Arrivals, Kind, Ports, Takes};
 use crate::session::Clear;
-use urf::types::station::testing::id;
+use urf::station::testing::id;
 
 /// Wait for the next thing a session is told, off the runtime:
 /// `None` once it has been told everything it will be.

@@ -7,9 +7,9 @@
 use jiff::{SignedDuration, Timestamp};
 
 use urf::config;
+use urf::station;
 use urf::store::StoreError;
 use urf::types::message;
-use urf::types::station;
 use urf::types::wp;
 use userd_client::wp::Handle;
 
@@ -85,7 +85,7 @@ pub fn broadcast_message(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use urf::types::station::testing::who;
+    use urf::station::testing::who;
 
     fn ts(secs: i64) -> Timestamp {
         Timestamp::from_second(secs).unwrap()

@@ -9,7 +9,7 @@ use messagesd_client::message::MessageContent;
 use urf::types::message;
 
 use maud::{Html, html};
-use urf::types::station;
+use urf::station;
 
 use crate::link;
 
@@ -420,8 +420,8 @@ pub(crate) fn page_error(node_id: &station::Id, msg: &str) -> Html {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use urf::station::testing::id;
     use urf::types::message::testing::{entry, header, name};
-    use urf::types::station::testing::id;
 
     const ON: jiff::Timestamp = jiff::Timestamp::constant(1_705_276_800, 0);
 

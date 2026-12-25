@@ -4,8 +4,9 @@ use messages_api::v1;
 use messages_api::v1::queue_list_request::Which;
 use messagesd_client::wire;
 use tonic::{Request, Response, Status};
+use urf::station;
 use urf::store::StoreError;
-use urf::types::{message, station};
+use urf::types::message;
 use urf::wire::{Malformed, moment};
 
 use super::{asked, well_formed};

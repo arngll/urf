@@ -648,7 +648,7 @@ async fn packets_are_sent_and_one_packetd_refuses_gives_the_reason() {
 
 #[tokio::test]
 async fn the_stations_identity_neighbors_and_routes_are_set_and_read_back() {
-    use urf::wire::station::{
+    use urf::station::wire::{
         Configuration, Neighbor, NeighborOptions, NeighborRemove, RouteRemove,
     };
     let station = station_with(true, true);

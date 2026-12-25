@@ -2,10 +2,10 @@
 
 use protocol::arngll::{self as relay, beacon::MacCommand};
 use urf::codec::ax25;
+use urf::station::Pattern;
+use urf::station::testing::id;
 use urf::types::arngll::testing::ham;
 use urf::types::arngll::{Group, HamAddr};
-use urf::types::station::Pattern;
-use urf::types::station::testing::id;
 use urf::wire::arngll::Destination;
 use urf_protocol::ax25::Pid;
 

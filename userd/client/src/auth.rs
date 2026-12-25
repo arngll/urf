@@ -5,8 +5,8 @@
 use tonic::Status;
 use tonic::transport::Channel;
 use urf::calls::Calls;
+use urf::station;
 use urf::store::StoreError;
-use urf::types::station;
 use user_api::v1;
 use user_api::v1::accounts_client::AccountsClient;
 

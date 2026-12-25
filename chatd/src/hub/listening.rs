@@ -3,7 +3,7 @@
 use std::time::Duration;
 
 use chatd_client::conference::{Attributes, Conference, Down, Event, Subscription, Topic};
-use urf::types::station;
+use urf::station;
 
 use super::{ClientId, Publisher, Request, Service};
 

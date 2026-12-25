@@ -2,10 +2,10 @@
 
 use packet_api::v1;
 use rax25_testkit::program::Linking;
+use urf::station::testing::id;
+use urf::station::wire::{Neighbor, NeighborOptions, NeighborRemove};
 use urf::types::port;
-use urf::types::station::testing::id;
 use urf::wire::ax25::Path as Digipeaters;
-use urf::wire::station::{Neighbor, NeighborOptions, NeighborRemove};
 
 use crate::lsockemud::programs::SOURCES;
 use crate::lsockemud::programs::calls::Station;

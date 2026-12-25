@@ -5,8 +5,8 @@ use std::collections::HashSet;
 use jiff::Timestamp;
 use messagesd_client::message;
 use urf::mail::BbsConfig;
+use urf::station;
 use urf::types::message::Id;
-use urf::types::station;
 
 /// The moment every test BBS believes it is.
 pub const NOW: Timestamp = Timestamp::constant(1_700_000_000, 0);

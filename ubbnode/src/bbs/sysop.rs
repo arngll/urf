@@ -24,10 +24,10 @@ use messagesd_client::forward::Called;
 use messagesd_client::forward::Queued;
 use messagesd_client::forward::Queuing;
 use messagesd_client::message::Requester;
+use urf::station;
 use urf::store::StoreError;
 use urf::types::message;
 use urf::types::message::Selection;
-use urf::types::station;
 
 use super::commands::{chosen_all, each_chosen, store_error};
 use super::session::Bbs;

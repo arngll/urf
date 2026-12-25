@@ -6,8 +6,9 @@ use std::net::{IpAddr, Ipv4Addr};
 use bytes::Bytes;
 
 use urf::codec::nd::{self, LinkLayer};
+use urf::station;
 use urf::types::arngll::{self, Eui48, HamAddr};
-use urf::types::{arp, rose, station};
+use urf::types::{arp, rose};
 
 const ASSIGNED: u8 = 0x06;
 const GROUP_BIT: u8 = 0x01;

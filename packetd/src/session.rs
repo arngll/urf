@@ -39,7 +39,7 @@ use tokio::sync::{OwnedSemaphorePermit, Semaphore, oneshot};
 
 use urf::codec::rose::facility::Failed;
 use urf::codec::rose::packet::{InterruptData, Lci};
-use urf::types::station;
+use urf::station;
 use urf::wire::calls::SequenceNumbers;
 use urf::wire::{Bounded, Setting, ax25, netrom, rose};
 use urf_protocol::ax25::{Modulus, Pid};

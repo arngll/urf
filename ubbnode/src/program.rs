@@ -11,10 +11,10 @@ use crate::session::mode::{Handles, MailHandles, Maker, Next, ServiceHandles, St
 use crate::terminal::{self, Terminal};
 use chatd_client::conference::Conferences;
 use urf::config::services::{GatewayCall, Name};
-use urf::station::lookup::Service;
+use urf::station;
+use urf::stationd::lookup::Service;
 use urf::transport::Called;
 use urf::transport::Protocol;
-use urf::types::station;
 use userd_client::sessions::{Number, Sessions};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -144,7 +144,7 @@ fn connect_aprs(config: &urf::config::Config) -> Option<urf::aprs::client::Clien
 
 async fn conferences(
     config: &urf::config::Config,
-    socket: &urf::station::Socket,
+    socket: &urf::stationd::Socket,
 ) -> Option<Conferences> {
     let services = config.services.as_ref()?;
     if services.chat.is_none() && services.convers.is_none() {
@@ -173,7 +173,7 @@ pub async fn run(mode: Mode, caller: Caller) -> anyhow::Result<()> {
     let next = initial(&mode, &config)?;
     let source =
         crate::calls::source(caller.id, caller.transmit, &crate::calls::own_callsigns(&config)?);
-    let socket = urf::station::Socket::inherited().await?;
+    let socket = urf::stationd::Socket::inherited().await?;
 
     let mheard = urf::store::mheard::Handle::open_for(&config)?;
     let userd = socket.lookup().find(Service::Userd).await?;
@@ -248,8 +248,8 @@ pub async fn run(mode: Mode, caller: Caller) -> anyhow::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use urf::station::testing::id;
     use urf::types::port;
-    use urf::types::station::testing::id;
 
     const GATEWAYS: &str = r#"
 station { id "N7LEM" }

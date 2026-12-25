@@ -3,12 +3,13 @@
 use rand::SeedableRng;
 use rand::rngs::StdRng;
 use tonic::{Code, Request, Status};
+use urf::station;
+use urf::station::testing::who;
 use urf::types::crypto::srp;
-use urf::types::station::testing::who;
+use urf::types::message;
 use urf::types::user::testing::NOW;
 use urf::types::user::{Change, Known, Profile, Query, Said, Source};
 use urf::types::wp::{Record, Type, UpdateInfo};
-use urf::types::{message, station};
 use user_api::v1;
 use user_api::v1::accounts_client::AccountsClient;
 use user_api::v1::accounts_server::Accounts as _;

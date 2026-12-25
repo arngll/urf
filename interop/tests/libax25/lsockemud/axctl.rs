@@ -7,7 +7,7 @@ use testkit::wait::polled;
 use tokio::runtime::Runtime;
 use tokio::task::JoinHandle;
 use tokio::time::timeout;
-use urf::types::station;
+use urf::station;
 
 use interop::lsockemud as support;
 use support::{Echoed, Exited, Listener, Lsockemud, PATIENCE};

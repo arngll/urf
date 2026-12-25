@@ -2,7 +2,7 @@
 
 use tonic::{Request, Response, Status};
 use urf::service::well_formed;
-use urf::types::station;
+use urf::station;
 use user_api::v1;
 use user_api::v1::log_in_reply::Answer;
 use userd_client::wire;

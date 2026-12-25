@@ -2,7 +2,7 @@
 
 use std::collections::VecDeque;
 
-use urf::types::station;
+use urf::station;
 use urf::wire::ax25;
 use urf_protocol::ax25::{ControlField, UnnumberedKind};
 

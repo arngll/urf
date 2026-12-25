@@ -5,7 +5,7 @@ use std::time::Instant;
 
 use bytes::Bytes;
 use urf::packet::Handle;
-use urf::types::station;
+use urf::station;
 use urf::wire::netrom::DATAGRAM_MOST;
 
 use super::{Carry, Services, Why};

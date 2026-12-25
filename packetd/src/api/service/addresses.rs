@@ -2,9 +2,9 @@
 
 use packet_api::v1::ErrorReason;
 use tonic::Status;
+use urf::station::Pattern;
 use urf::types::netrom::Addresses;
 use urf::types::rose::Address;
-use urf::types::station::Pattern;
 use urf::wire::calls::{Endpoint, Netrom, Rose};
 use urf::wire::{Local, Malformed, netrom, status};
 

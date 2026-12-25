@@ -19,6 +19,8 @@
   ],
   "urf": [
     "urf/src/mail/**",
+    "urf/src/station.rs",
+    "urf/src/station/testing.rs",
     "urf/src/store/**",
     "urf/src/types/**"
   ],

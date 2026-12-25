@@ -9,11 +9,11 @@ use rustix::io::Errno;
 use rustix::process::{Uid, geteuid};
 use tokio::sync::watch;
 use urf::packet::{Closed, NotConnected};
-use urf::types::station;
+use urf::station;
+use urf::station::wire::Identity;
 use urf::wire::Settings;
 use urf::wire::ax25::ClientPid;
 use urf::wire::calls::{self, CircuitStatus};
-use urf::wire::station::Identity;
 
 use crate::associations::{self, Association};
 use crate::config::Neighbors;

@@ -4,9 +4,9 @@ use messagesd_client::delivery::Accepted;
 use messagesd_client::forward::Rejection;
 use messagesd_client::message::{Read, Requester, Scope};
 use urf::mail::{BbsConfig, Delivery, prefixed};
+use urf::station;
 use urf::store::StoreError;
 use urf::types::message;
-use urf::types::station;
 use urf::types::time::Clock;
 use urf::types::user;
 

@@ -19,7 +19,7 @@ impl Userd {
         let asked = Arc::new(Notify::new());
         let (answering, answers) = watch::channel(false);
         let withheld = Withheld { callsign, asked: asked.clone(), answers };
-        let socket = urf::station::testing::serving::over_a_pair("userd", move || {
+        let socket = urf::stationd::testing::serving::over_a_pair("userd", move || {
             Server::builder().add_service(AccountsServer::new(withheld))
         });
         let client = userd_client::Client::over(socket).unwrap();

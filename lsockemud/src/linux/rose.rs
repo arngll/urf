@@ -4,8 +4,8 @@ use std::num::NonZeroU32;
 
 use rustix::io::Errno;
 use urf::packet;
+use urf::station;
 use urf::types::rose::Address;
-use urf::types::station;
 use urf::wire::ax25::Path as Digipeaters;
 use urf::wire::calls::{Cause as Failure, Rose};
 use urf::wire::rose::{CallState, Cause, IDLE_MOST, Party, Path, Setting, Station, TIMER_MOST};

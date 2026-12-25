@@ -6,19 +6,20 @@ use std::time::Duration;
 use bytes::Bytes;
 use packet_api::v1;
 
-use super::arngll::EndpointStatus as ArngllEndpoint;
-use super::calls::{
+use crate::station;
+use crate::types::netrom::routing;
+use crate::types::rose::MaxCalls;
+use crate::types::{arngll, port, time};
+use crate::wire::arngll::EndpointStatus as ArngllEndpoint;
+use crate::wire::calls::{
     Ax25, CircuitStatus, DialedStatus, EndpointStatus, HandedCall, Netrom, Offered, RingingStatus,
     Rose,
 };
-use super::link::{Mode, Port};
-use super::{
+use crate::wire::link::{Mode, Port};
+use crate::wire::{
     Malformed, ax25, each, known, length, moment, netrom, octet, optional, options, port_name,
     required, rose, span, wires,
 };
-use crate::types::netrom::routing;
-use crate::types::rose::MaxCalls;
-use crate::types::{arngll, port, station, time};
 
 pub const CLIENT_KEY: &str = "packet-client-bin";
 
@@ -616,14 +617,14 @@ pub struct Objects {
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub struct ProtocolObjects<P: super::calls::Protocol> {
+pub struct ProtocolObjects<P: crate::wire::calls::Protocol> {
     pub endpoints: Vec<EndpointStatus<P>>,
     pub dialed: Vec<DialedStatus<P>>,
     pub ringing: Vec<RingingStatus<P>>,
     pub circuits: Vec<CircuitStatus<P>>,
 }
 
-impl<P: super::calls::Protocol> Default for ProtocolObjects<P> {
+impl<P: crate::wire::calls::Protocol> Default for ProtocolObjects<P> {
     fn default() -> Self {
         Self {
             endpoints: Vec::new(),

@@ -4,8 +4,8 @@
 
 use super::session::Listing;
 use internet_utils::rfc822;
+use urf::station;
 use urf::types::message;
-use urf::types::station;
 
 /// Format article headers only.
 pub(crate) fn format_headers(

@@ -2,7 +2,7 @@
 
 use super::*;
 use urf::codec::ax25::{self, Addressed};
-use urf::types::station::testing::id;
+use urf::station::testing::id;
 use urf_protocol::ax25::Pid;
 
 #[test]

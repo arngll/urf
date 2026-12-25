@@ -177,7 +177,7 @@ fn unix_seconds(now: jiff::Timestamp) -> u64 {
 }
 
 /// The APRS page when there is no APRS service.
-fn aprs_not_enabled(call: &urf::types::station::Id) -> Html {
+fn aprs_not_enabled(call: &urf::station::Id) -> Html {
     pages::page_aprs(call, &html! { p { "APRS is not enabled" } })
 }
 
@@ -250,7 +250,7 @@ async fn handle_chat_send(
     if !text.is_empty()
         && let Some(chat) = &state.chat
     {
-        let caller = urf::types::station::Id::from(auth.operator);
+        let caller = urf::station::Id::from(auth.operator);
         let room = chatd_client::conference::Topic::Chat(room);
         chat.post(&caller, &room, &text).await.map_err(|e| super::no_chatd(&e))?;
     }
@@ -335,7 +335,7 @@ async fn handle_aprs_station(
 }
 
 /// The APRS page shown for a station that has not been heard.
-fn aprs_station_not_found(call: &urf::types::station::Id, station_call: &str) -> Html {
+fn aprs_station_not_found(call: &urf::station::Id, station_call: &str) -> Html {
     pages::page_aprs(
         call,
         &html! {
@@ -531,7 +531,7 @@ mod tests {
     #[tokio::test]
     async fn mail_admin_creates_a_profile_and_the_white_pages_take_what_it_says() {
         let (ts, _cancel) = messagesd::test_util::spawn_station();
-        let operator = urf::types::station::testing::who("N7LEM");
+        let operator = urf::station::testing::who("N7LEM");
         ts.users.auth.set_password(&operator, "secret").await.unwrap();
         ts.users.auth.grant(&operator, userd_client::auth::Role::Sysop).await.unwrap();
         let req = Request::builder()
@@ -543,15 +543,10 @@ mod tests {
             .unwrap();
         assert_eq!(app_for(&ts).oneshot(req).await.unwrap().status(), StatusCode::OK);
         assert_eq!(
-            ts.users
-                .profiles
-                .get(&urf::types::station::testing::who("W1AW"))
-                .unwrap()
-                .unwrap()
-                .created,
+            ts.users.profiles.get(&urf::station::testing::who("W1AW")).unwrap().unwrap().created,
             jiff::Timestamp::constant(1_700_000_000, 0)
         );
-        let w1aw = urf::types::station::testing::who("W1AW");
+        let w1aw = urf::station::testing::who("W1AW");
         let expected = urf::types::wp::Record {
             name: "Hiram".into(),
             wp_type: urf::types::wp::Type::User,
@@ -584,7 +579,7 @@ mod tests {
         let config = chatd::test_util::config(directory.path(), "chat {\n}\n");
         let clock = urf::types::time::Clock::fixed(jiff::Timestamp::constant(1_700_000_000, 0));
         let served = chatd::test_util::served(&config, None, &clock);
-        let operator = urf::types::station::testing::who("W1AW");
+        let operator = urf::station::testing::who("W1AW");
         ts.users.auth.set_password(&operator, "secret").await.unwrap();
         let state = HttpState { chat: Some(served.client), ..state_for(&ts) };
         let app = build_router(state, std::sync::Arc::new(super::metrics::Metrics::new()));
@@ -647,7 +642,7 @@ mod tests {
     const SYSOP: &str = "Basic TjdMRU06c2VjcmV0";
 
     async fn add_sysop(ts: &messagesd::test_util::TestStation) {
-        let operator = urf::types::station::testing::who("N7LEM");
+        let operator = urf::station::testing::who("N7LEM");
         ts.users.auth.set_password(&operator, "secret").await.unwrap();
         ts.users.auth.grant(&operator, userd_client::auth::Role::Sysop).await.unwrap();
     }
@@ -668,7 +663,7 @@ mod tests {
     async fn the_profiles_are_shown_to_the_sysop_and_anyone_else_is_asked_to_log_in() {
         let (ts, _cancel) = messagesd::test_util::spawn_station();
         add_sysop(&ts).await;
-        let w1aw = urf::types::station::testing::who("W1AW");
+        let w1aw = urf::station::testing::who("W1AW");
         ts.users.profiles.change(&w1aw, &urf::types::user::Change::default()).unwrap();
         let app = app_for(&ts);
 
@@ -705,7 +700,7 @@ mod tests {
         let (ts, _cancel) = messagesd::test_util::spawn_station();
         add_sysop(&ts).await;
         let app = app_for(&ts);
-        let operator = urf::types::station::testing::who("W1AW");
+        let operator = urf::station::testing::who("W1AW");
 
         let status = post_as_sysop(&app, "/mail-admin/user/W1AW", "cross-site", FORM).await;
         assert_eq!(status, StatusCode::FORBIDDEN);
@@ -725,7 +720,7 @@ mod tests {
         let (ts, _cancel) = messagesd::test_util::spawn_station();
         add_sysop(&ts).await;
         let app = app_for(&ts);
-        let operator = urf::types::station::testing::who("W1AW");
+        let operator = urf::station::testing::who("W1AW");
         for (form, expert) in [(TICKED, true), (CLEARED, false)] {
             let status = post_as_sysop(&app, "/mail-admin/user/W1AW", "same-origin", form).await;
             assert_eq!(status, StatusCode::OK);

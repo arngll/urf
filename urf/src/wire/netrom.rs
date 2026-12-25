@@ -13,9 +13,10 @@ use super::{
     reasons, required, span, wires,
 };
 use crate::codec::netrom::header::Family;
+use crate::station;
 use crate::types::netrom::routing::{self, Obsolescence, Quality, Word};
 use crate::types::netrom::{Addresses, Alias};
-use crate::types::{port, station, time};
+use crate::types::{port, time};
 
 const TIMER_LEAST: Duration = Duration::from_secs(1);
 pub const TIMER_MOST: Duration = Duration::from_secs(3600);

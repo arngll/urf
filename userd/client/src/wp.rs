@@ -4,9 +4,10 @@ use jiff::Timestamp;
 use tonic::Status;
 use tonic::transport::Channel;
 use urf::calls::Calls;
+use urf::station;
 use urf::store::StoreError;
+use urf::types::message;
 use urf::types::wp::{Record, Type, UpdateInfo};
-use urf::types::{message, station};
 use user_api::v1;
 use user_api::v1::white_pages_client::WhitePagesClient;
 

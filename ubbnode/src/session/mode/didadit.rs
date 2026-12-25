@@ -175,8 +175,8 @@ mod tests {
     use crate::session::Proven;
     use bytes::Bytes;
     use tokio::sync::mpsc;
+    use urf::station;
     use urf::types::message;
-    use urf::types::station;
     use urf_forward::didadit::session::Action;
     use urf_term::NetworkHandle;
 

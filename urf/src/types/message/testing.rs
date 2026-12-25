@@ -24,7 +24,7 @@ pub fn header(
         msg_type,
         from: from.into(),
         dst: station(to, ""),
-        bid: Bid::assigned(id, &crate::types::station::testing::id("N7LEM")),
+        bid: Bid::assigned(id, &crate::station::testing::id("N7LEM")),
         subject: subject.into(),
         body_length: 0,
         created,
@@ -62,7 +62,7 @@ pub fn new_message(msg_type: Type, from: &str, to: &str, subject: &str, created:
 }
 
 pub fn selected(names: &str) -> Selection {
-    let user = crate::types::station::testing::who("N7LEM");
+    let user = crate::station::testing::who("N7LEM");
     let placed = |name: &str| {
         let numbers: Numbers = name.parse().expect("an area and its numbers");
         numbers.placed(&area("N7LEM"), &user)

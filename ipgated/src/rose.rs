@@ -3,8 +3,8 @@
 use bytes::Bytes;
 use tokio::sync::watch;
 use urf::packet::{Arrival, Endpoint, Handle, Rung};
+use urf::station;
 use urf::types::rose::Address;
-use urf::types::station;
 use urf::wire::Settings;
 use urf::wire::calls::{Bind, Rose};
 use urf::wire::rose::{self, Digipeaters, Identifiers, UserData};

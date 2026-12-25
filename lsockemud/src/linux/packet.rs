@@ -5,9 +5,9 @@ use std::mem::offset_of;
 use rustix::io::Errno;
 use urf::codec;
 use urf::codec::ax25::{CommandResponse, MAX_DIGIPEATERS};
+use urf::station;
 use urf::types::ax25::Frame;
 use urf::types::interface;
-use urf::types::station;
 use urf::wire::monitor::Direction;
 use urf_protocol::ax25::ControlField;
 

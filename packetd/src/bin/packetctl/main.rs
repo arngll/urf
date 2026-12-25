@@ -8,15 +8,16 @@ use packet_api::v1::ErrorReason;
 use urf::dial::SocketPath;
 use urf::packet::identity::{File, Identity};
 use urf::packet::{self, Control};
+use urf::station;
+use urf::station::wire::{Neighbor, NeighborOptions, NeighborRemove, RouteRemove};
 use urf::types::netrom::routing::Quality;
 use urf::types::rose::MaxCalls;
-use urf::types::{port, rose, station};
+use urf::types::{port, rose};
 use urf::wire::Bounded;
 use urf::wire::ax25::Path;
 use urf::wire::link::Mode;
 use urf::wire::netrom::NeighborSettings;
 use urf::wire::rose::Route;
-use urf::wire::station::{Neighbor, NeighborOptions, NeighborRemove, RouteRemove};
 
 use plan::Clients;
 

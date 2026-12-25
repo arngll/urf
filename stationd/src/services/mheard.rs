@@ -44,8 +44,8 @@ fn heard(station: &Heard) -> Option<urf::types::mheard::Heard> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use urf::station;
     use urf::types::ax25::Hop;
-    use urf::types::station;
 
     fn id(call: &str) -> station::Id {
         station::Id::parse(call).unwrap()

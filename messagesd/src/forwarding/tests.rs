@@ -8,7 +8,7 @@ use std::time::Duration;
 use tempfile::TempDir;
 use urf::config::MailFilterConfig;
 use urf::config::ReverseForwarding;
-use urf::types::station;
+use urf::station;
 
 fn id(s: &str) -> station::Id {
     station::Id::parse(s).unwrap()
@@ -629,7 +629,7 @@ fn route_new_message_with_wp_fallback() {
     let profiles = userd::test_util::served().client.profiles;
     let wp = profiles.white_pages();
     wp.update(
-        &urf::types::station::Callsign::new("VK2DOT").unwrap(),
+        &urf::station::Callsign::new("VK2DOT").unwrap(),
         wp::Type::User,
         &wp::UpdateInfo { homebbs: message::At::new("RELAY"), ..Default::default() },
         jiff::Timestamp::UNIX_EPOCH,

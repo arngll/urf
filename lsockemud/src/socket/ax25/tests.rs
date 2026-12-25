@@ -7,9 +7,9 @@ use rax25_wire::{Call, Monotonic, Reply};
 use rustix::io::Errno;
 use rustix::process::Uid;
 use urf::packet;
+use urf::station::testing::id;
 use urf::types::interface;
 use urf::types::port;
-use urf::types::station::testing::id;
 use urf::wire::ax25::{
     Caller, ClientPid, Dial, Effective, Ended, Established, Path, Setting, Version,
 };

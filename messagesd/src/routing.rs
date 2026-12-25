@@ -6,11 +6,11 @@
 
 use urf::config::AtCall;
 use urf::config::ForwardRemoteConfig;
+use urf::station;
 use urf::store::StoreError;
 use urf::types::ha::Address;
 use urf::types::ha::Continents;
 use urf::types::message;
-use urf::types::station;
 use userd_client::profile;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -287,9 +287,9 @@ impl Routes {
 mod tests {
     use super::*;
     use jiff::Timestamp;
+    use urf::station;
+    use urf::station::testing::who;
     use urf::types::message;
-    use urf::types::station;
-    use urf::types::station::testing::who;
     use urf::types::user::Change;
 
     fn make_header(msg_type: message::Type, from: &str, to: &str, at: &str) -> message::Header {

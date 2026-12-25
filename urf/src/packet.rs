@@ -31,8 +31,8 @@ pub use monitor::Monitor;
 pub use protocols::{Binds, Calls};
 
 use crate::retry::Backoff;
+use crate::station::wire::{Client, Registered};
 use crate::wire::calls::HandedCall;
-use crate::wire::station::{Client, Registered};
 use crate::wire::{Malformed, status};
 use protocols::{Line, Named};
 

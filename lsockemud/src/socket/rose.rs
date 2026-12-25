@@ -7,14 +7,14 @@ use bytes::Bytes;
 use rax25_wire::{Monotonic, Reply};
 use rustix::io::Errno;
 use urf::packet;
-use urf::types::station;
+use urf::station;
+use urf::station::wire::Identity;
 use urf::wire::ax25::NeighborLinked;
 use urf::wire::calls::{self, Bind, CircuitStatus, Never, Rose};
 use urf::wire::rose::{
     self as wire, CallState, CallStatus, Caller, Cause, Cleared, DIGIPEATERS, Dial, Digipeaters,
     Party, Requested, Setting, Station, UserData,
 };
-use urf::wire::station::Identity;
 use urf::wire::{Conflict, Settings};
 
 use crate::associations::Association;

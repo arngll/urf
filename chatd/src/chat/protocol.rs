@@ -4,7 +4,8 @@
 //!
 //! Frame format: `\x01` (`^A`) + type byte + `NODE FIELD1 FIELD2...` + `\r`
 
-use urf::types::{netrom, station};
+use urf::station;
+use urf::types::netrom;
 use winnow::binary::u8 as byte;
 use winnow::combinator::{opt, preceded};
 use winnow::error::ContextError;

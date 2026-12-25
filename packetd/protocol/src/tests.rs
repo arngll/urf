@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: ISC
 
 use super::*;
+use urf::station::testing::id;
 use urf::types::arngll::testing::ham;
-use urf::types::station::testing::id;
 use urf_protocol::ax25::Pid;
 
 pub(crate) mod fixtures;

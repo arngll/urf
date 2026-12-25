@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: ISC
 
 use super::{Config, MailConfig, StationConfig};
-use crate::types::station::testing::id;
+use crate::station::testing::id;
 
 /// Build a minimal [`Config`] with in-memory SQLite databases.
 ///

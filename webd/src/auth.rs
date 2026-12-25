@@ -11,7 +11,7 @@ use axum_extra::TypedHeader;
 use axum_extra::headers::Authorization;
 use axum_extra::headers::authorization::Basic;
 
-use urf::types::station;
+use urf::station;
 use userd_client::auth::{AuthService, Login, Refused};
 
 pub(crate) trait HasAuthContext {
@@ -54,7 +54,7 @@ pub(crate) fn unauthorized_response(realm: &str, node_id: &station::Id) -> Respo
 pub(crate) struct SysopAuth {
     pub node_id: station::Id,
     /// The sysop who authenticated.
-    pub operator: urf::types::station::Callsign,
+    pub operator: urf::station::Callsign,
 }
 
 impl<S> FromRequestParts<S> for SysopAuth
@@ -75,7 +75,7 @@ where
             "" => node_id.to_string(),
             user => user.to_owned(),
         };
-        let Ok(operator) = urf::types::station::Callsign::new(&named) else {
+        let Ok(operator) = urf::station::Callsign::new(&named) else {
             return Err(unauthorized_response("stationd config", &node_id));
         };
         match state.auth().log_in("HTTP", &operator, basic.password()).await {
@@ -89,7 +89,7 @@ where
 }
 
 pub(crate) struct UserAuth {
-    pub operator: urf::types::station::Callsign,
+    pub operator: urf::station::Callsign,
 }
 
 impl<S> FromRequestParts<S> for UserAuth
@@ -105,8 +105,7 @@ where
         let node_id = *state.node_id();
         let refused = || unauthorized_response("stationd", &node_id);
         let basic = basic(parts).await.ok_or_else(refused)?;
-        let operator =
-            urf::types::station::Callsign::new(basic.username()).map_err(|_| refused())?;
+        let operator = urf::station::Callsign::new(basic.username()).map_err(|_| refused())?;
         match state.auth().log_in("HTTP", &operator, basic.password()).await {
             Ok(_) => Ok(Self { operator }),
             Err(Refused::WrongPassword | Refused::Disabled) => Err(refused()),
@@ -118,7 +117,7 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
-    use urf::types::station::testing::who;
+    use urf::station::testing::who;
 
     #[derive(Clone)]
     struct Configured {
@@ -142,7 +141,7 @@ mod tests {
             auth.set_password(&who("N7LEM"), password).await.unwrap();
             auth.grant(&who("N7LEM"), userd_client::auth::Role::Sysop).await.unwrap();
         }
-        Configured { auth, id: urf::types::station::testing::id("N7LEM") }
+        Configured { auth, id: urf::station::testing::id("N7LEM") }
     }
 
     async fn sysop_status(configured: &Configured, authorization: Option<&str>) -> StatusCode {
@@ -183,7 +182,7 @@ mod tests {
     async fn a_login_is_unavailable_and_not_refused_while_userd_does_not_answer() {
         let nowhere = urf::dial::Address::Unix("/nonexistent/userd.sock".into());
         let auth = userd_client::Client::at(&nowhere).unwrap().auth;
-        let state = Configured { auth, id: urf::types::station::testing::id("N7LEM") };
+        let state = Configured { auth, id: urf::station::testing::id("N7LEM") };
         let credentials = "Basic TjdMRU06c2VjcmV0";
         let status = sysop_status(&state, Some(credentials)).await;
         assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);

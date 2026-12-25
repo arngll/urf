@@ -27,8 +27,9 @@ use packetd::fault::{Impairments, draw};
 use protocol::ax25::state::{NegotiatedParams, RetriesRestart};
 use protocol::netrom::routing::Via;
 use urf::codec::ax25::{Addressed, Frame};
+use urf::station;
+use urf::station::testing::id;
 use urf::types::arngll::HamAddr;
-use urf::types::station;
 use urf_protocol::ax25::{Modulus, Pid};
 
 use crate::config::{NetromConfig, PortNetrom};
@@ -41,7 +42,6 @@ use crate::served::{Picked, Thread};
 use crate::session::{self, Received};
 use crate::switch::{self, Born, Command, LinkKey, Links, Management, Taps};
 use crate::{config, port};
-use urf::types::station::testing::id;
 
 /// The one port each station has.
 const PORT: port::Num = port::num(1);

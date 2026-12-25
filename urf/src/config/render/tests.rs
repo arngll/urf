@@ -23,13 +23,14 @@ use crate::config::{
     Security, TimeBand, Transmit, listener, ttylink,
 };
 use crate::packet::identity;
+use crate::station;
+use crate::station::wire::{NeighborOptions, PortIdentity};
 use crate::types::netrom::routing::Quality;
 use crate::types::rose::MaxCalls;
 use crate::types::rose::testing::max_calls;
-use crate::types::{abtp, ha, message, netrom, port, station};
+use crate::types::{abtp, ha, message, netrom, port};
 use crate::wire::ax25::{self, Path};
 use crate::wire::link::{Framing, Mode, Modulation};
-use crate::wire::station::{NeighborOptions, PortIdentity};
 use crate::wire::{Bounded, rose};
 
 const SPAN_SECONDS: u64 = 631_107_417_600;

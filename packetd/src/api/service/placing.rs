@@ -3,7 +3,7 @@
 use packet_api::v1::ErrorReason;
 use tonic::Status;
 use urf::codec::rose::packet::Lci;
-use urf::types::station;
+use urf::station;
 use urf::wire::calls::{Ax25, Netrom, Protocol, Rose};
 use urf::wire::link::Link;
 use urf::wire::{Local, Malformed, Via, ax25, netrom, rose, status};

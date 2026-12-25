@@ -3,8 +3,8 @@
 use jiff::Timestamp;
 
 use urf::config::MailConfig;
+use urf::station;
 use urf::types::message;
-use urf::types::station;
 
 pub const SYSTEM: &str = "SYSTEM";
 

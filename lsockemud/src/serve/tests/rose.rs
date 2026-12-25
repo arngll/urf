@@ -2,6 +2,7 @@
 
 use bytes::Bytes;
 use urf::codec::rose::packet::Lci;
+use urf::station::wire::{Identity, Neighbor, NeighborOptions, NeighborStatus, Routes};
 use urf::types::rose::Address;
 use urf::wire::ax25::NeighborLinked;
 use urf::wire::calls;
@@ -9,7 +10,6 @@ use urf::wire::rose::{
     CallState, CallStatus, Caller, Cause, Cleared, Established, Node, Party, Path, Progress,
     Requested, Route, Station, SwitchedCall, SwitchedSide, UserData,
 };
-use urf::wire::station::{Identity, Neighbor, NeighborOptions, NeighborStatus, Routes};
 use urf::wire::{Bounded, Local};
 
 use super::*;

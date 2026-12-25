@@ -8,7 +8,7 @@
 //! module-specific CSS.
 
 use maud::{DOCTYPE, Html, html};
-use urf::types::station;
+use urf::station;
 
 use super::style;
 

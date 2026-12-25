@@ -7,8 +7,8 @@ use tokio::sync::oneshot::error::TryRecvError;
 
 use super::{Refused, TOLD, Table};
 use crate::store::Stores;
+use urf::station;
 use urf::transport::{Address, Protocol};
-use urf::types::station;
 use userd_client::sessions::{Number, Opening, Placed, Session, Terminal};
 
 fn in_memory() -> Stores {

@@ -2,7 +2,8 @@
 
 use std::io::Read;
 
-use urf::types::{port, station};
+use urf::station;
+use urf::types::port;
 use urf::wire::ax25::{Effective, Established, Path, Version};
 use urf::wire::calls::Figures;
 use urf::wire::link::{Link, Medium};

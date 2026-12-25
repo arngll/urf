@@ -7,7 +7,7 @@ pub mod store;
 
 use rand::CryptoRng;
 
-use urf::types::station;
+use urf::station;
 
 pub use argon2::Params;
 pub use local::{Argon2Hash, CHALLENGE_TTL, Credentials, Local};

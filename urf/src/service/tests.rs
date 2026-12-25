@@ -16,8 +16,7 @@ use super::{Inherited, Program, Service, pass, passing, stanza};
 use crate::dial::Address;
 use crate::handover::Record;
 use crate::kdl::kdl_str;
-use crate::station::Socket;
-use crate::station::lookup;
+use crate::stationd::{Socket, lookup};
 
 const CHILD: &str = "URF_SERVICE_CHILD";
 const TEST: &str = "service::tests::a_service_answers_on_the_socket_it_is_given_until_it_is_told_to_stop_or_stationd_goes";
@@ -88,7 +87,7 @@ fn start(test: &str, directory: &Path, passed: Option<OwnedFd>) -> Started {
     child.stdin.take().unwrap().write_all(b"testd {\n    motto \"QRP\"\n}\n").unwrap();
     let stationd = tokio::runtime::Runtime::new().unwrap();
     stationd
-        .spawn(crate::station::testing::serve_station(answering("unix:/chatd.sock".into()), ours));
+        .spawn(crate::stationd::testing::serve_station(answering("unix:/chatd.sock".into()), ours));
     Started { child, stationd, path, _listener: listener }
 }
 

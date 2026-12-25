@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: ISC
 
-use crate::types::station;
+use crate::station;
 
 /// How long a name or a host may be on the wire.
 const NAMELEN: usize = 10;

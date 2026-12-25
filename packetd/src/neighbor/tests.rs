@@ -5,8 +5,8 @@ use std::time::{Duration, Instant};
 
 use super::*;
 use crate::session::{Loss, Request, Reset};
-use urf::types::station;
-use urf::types::station::testing::id;
+use urf::station;
+use urf::station::testing::id;
 
 fn via() -> Via<port::Num> {
     Via { id: id("N7LEM"), port: port::num(1) }

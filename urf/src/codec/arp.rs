@@ -2,14 +2,14 @@
 
 use std::net::Ipv4Addr;
 
+use crate::station::Id;
+use crate::station::codec::{DecodeError, WireId};
 use crate::types::arngll::{Address, HamAddr};
 use crate::types::arp::Packet;
-use crate::types::station::Id;
 use winnow::binary;
 use winnow::error::{FromExternalError, ParserError};
 use winnow::prelude::*;
 
-use crate::codec::station::{DecodeError, WireId};
 use crate::codec::wire::{self, Input};
 
 const AX25: u16 = 3;

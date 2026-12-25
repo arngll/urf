@@ -5,8 +5,8 @@ use std::net::Ipv4Addr;
 use std::time::{Duration, Instant};
 
 use bytes::Bytes;
-use urf::types::station;
-use urf::types::station::testing::id;
+use urf::station;
+use urf::station::testing::id;
 
 use super::*;
 

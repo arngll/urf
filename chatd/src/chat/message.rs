@@ -9,7 +9,7 @@
 //! [`Frame`](crate::chat::protocol::Frame)s it receives.
 
 use chatd_client::chat::Topic;
-use urf::types::station;
+use urf::station;
 
 /// A semantic chat message, the unit of the pub/sub interface.
 ///

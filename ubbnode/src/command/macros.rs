@@ -251,7 +251,7 @@ mod tests {
     use super::*;
     use crate::definitions::Value;
     use crate::definitions::read::Arg;
-    use urf::types::station;
+    use urf::station;
 
     const OUTER: &str = r#"
 command "l*ist" returns="msglist" help="List" {

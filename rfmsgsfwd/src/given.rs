@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: ISC
 
 use urf::config::{ConfigError, ForwardRemoteConfig, MailConfig};
-use urf::types::station;
-use urf::wire::station::Client;
+use urf::station;
+use urf::station::wire::Client;
 
 const STATION: &str = "URF_STATION";
 const PACKETD_CLIENT: &str = "URF_PACKETD_CLIENT";

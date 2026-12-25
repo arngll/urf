@@ -6,8 +6,9 @@ use std::time::Duration;
 
 use jiff::Timestamp;
 
+use urf::station;
 use urf::types::user::Change;
-use urf::types::{message, station, wp};
+use urf::types::{message, wp};
 
 const ROUNDS: usize = 1000;
 const STATIONS: usize = 50;

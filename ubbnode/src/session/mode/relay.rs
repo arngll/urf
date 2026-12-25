@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: ISC
 
 use chatd_client::conference::{Attributes, Conferences, Down, Member, Node, Seated, Topic};
-use urf::types::station;
+use urf::station;
 use urf_term::Tty;
 
 use super::{Kind, Leave, unavailable};

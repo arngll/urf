@@ -11,7 +11,7 @@ use urf::packet::double::example::{
 };
 use urf::packet::double::{Double, Recorder, serve_at, serve_control, serve_descriptors};
 use urf::service::passing::{Passed, pair};
-use urf::types::station::testing::id;
+use urf::station::testing::id;
 use urf::types::time::Clock;
 use urf::wire::ax25;
 use userd_client::sessions::Sessions;
@@ -228,7 +228,7 @@ impl OnTheAir {
         let Station { directory, config, router, sessions, mheard, .. } = station;
         let (double, packetd) = Double::recording();
         packetd.neighbors_as(Vec::new());
-        packetd.routes_as(urf::wire::station::Routes::default());
+        packetd.routes_as(urf::station::wire::Routes::default());
         packetd.circuits_as(Some(ax25_established()));
         packetd.netrom_circuits_as(Some(netrom_established()));
         let socket = |name| SocketPath::new(dir.path().join(name)).unwrap();

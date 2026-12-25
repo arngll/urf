@@ -6,14 +6,15 @@ use std::fmt::Write;
 use std::time::Duration;
 
 use strum::{EnumIter, IntoEnumIterator, IntoStaticStr};
+use urf::station;
+use urf::station::wire::{Neighbor, NeighborStatus};
 use urf::types::netrom::Alias;
 use urf::types::netrom::routing::{Destination, Obsolescence, Word};
+use urf::types::port;
 use urf::types::rose::Address;
-use urf::types::{port, station};
 use urf::wire::ax25::NeighborLink;
 use urf::wire::calls::SequenceNumbers;
 use urf::wire::rose::{NeighborState, Role, Route, SwitchedCall, SwitchedSide};
-use urf::wire::station::{Neighbor, NeighborStatus};
 
 use crate::associations::Table;
 use crate::linux::ax25::{CircuitOptions, DataLink, Iamdigi, Info};

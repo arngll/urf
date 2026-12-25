@@ -16,7 +16,7 @@ use urf::mail::BbsConfig;
 use urf::monitor::{MONITOR_LOG_CAPACITY, MonitorLog, spawn_monitor_log};
 use urf::packetd::Protocol;
 use urf::service::Service;
-use urf::station::lookup;
+use urf::stationd::lookup;
 use urf::types::time::Clock;
 use webd::connections::{Certificates, Connections, MOST};
 use webd::terminal::Node;

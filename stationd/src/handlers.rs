@@ -21,8 +21,8 @@ use urf::config::services::{self, Bindings, Destination, ServicesConfig, TcpBind
 use urf::config::{Config, Transmit};
 use urf::port_file::Listeners;
 use urf::session::{Destinations, Listening, Service};
+use urf::station;
 use urf::telemetry::TelemetryConfig;
-use urf::types::station;
 
 use crate::host_key;
 use crate::listening::Error;
@@ -311,7 +311,7 @@ impl Launcher {
             .envs(given.variables())
             .process_group(0)
             .kill_on_drop(true);
-        urf::station::pass(station.into(), command.as_std_mut())?;
+        urf::stationd::pass(station.into(), command.as_std_mut())?;
         Ok(Process { child: command.spawn()?, _station: ended })
     }
 }

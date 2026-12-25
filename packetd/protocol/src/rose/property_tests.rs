@@ -9,9 +9,9 @@ use proptest::prelude::*;
 use super::access::{self, Access};
 use super::qualified::{Carried, Qualified};
 use crate::tests::strategy;
+use urf::station;
 use urf::types::rose::Address;
 use urf::types::rose::testing::rose_address;
-use urf::types::station;
 use urf_protocol::ax25::Pid;
 
 proptest! {
@@ -34,7 +34,7 @@ proptest! {
         fields in prop::collection::vec(
             prop_oneof![
                 any::<station::Id>(),
-                "[0-9]{1,6}".prop_map(|digits| urf::types::station::Id::try_from(digits.as_str())
+                "[0-9]{1,6}".prop_map(|digits| urf::station::Id::try_from(digits.as_str())
                     .expect("digits are a callsign")),
             ],
             0..6,

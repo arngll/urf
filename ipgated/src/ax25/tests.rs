@@ -7,9 +7,9 @@ use std::time::Duration;
 use bytes::Bytes;
 use packet_api::v1;
 use urf::packet::double::{Double, Recorder, serve_at};
+use urf::station::testing::id;
 use urf::types::arp::{Operation, Packet};
 use urf::types::port;
-use urf::types::station::testing::id;
 use urf::wire::ax25::{self as wire, ClientPid, Listed, Pids};
 use urf::wire::calls::{Ax25, Bind};
 
@@ -54,7 +54,7 @@ fn ipv4(to: Ipv4Addr) -> Bytes {
     Bytes::from(bytes)
 }
 
-fn named(call: &str, peers: Vec<urf::types::station::Id>) -> v1::BindRequest {
+fn named(call: &str, peers: Vec<urf::station::Id>) -> v1::BindRequest {
     let listed = Listed { pids: Pids::new([ClientPid::IP, ClientPid::ARP]).unwrap(), peers };
     let role = wire::Role::Station { station: id(call).into(), lists: Some(listed) };
     let name = wire::Name { role, ports: vec![vhf()] };

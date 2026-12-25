@@ -21,8 +21,9 @@ use crate::circuit::Circuit;
 use crate::config;
 use crate::config::services::{Destination, ServicesConfig, TcpBinding};
 use crate::packetd::NotConnected;
+use crate::station;
 use crate::transport::{Address, CircuitId, Protocol};
-use crate::types::{netrom, port, station};
+use crate::types::{netrom, port};
 
 // ── Destinations ─────────────────────────────────────────────────
 
@@ -773,14 +774,14 @@ mod tests {
             ],
             operator: crate::config::ttylink::Operator {
                 address: "127.0.0.1:9030".parse().unwrap(),
-                callsign: crate::types::station::Callsign::new("N7LEM").unwrap(),
+                callsign: crate::station::Callsign::new("N7LEM").unwrap(),
                 slots: std::num::NonZeroUsize::MIN,
                 busy: None,
                 away: None,
             },
         });
         let table = Destinations::with_ttylink(&config, |port| port.operator.callsign).unwrap();
-        let port = crate::types::station::Callsign::new("N7LEM").unwrap();
+        let port = crate::station::Callsign::new("N7LEM").unwrap();
         assert_eq!(table.service_for(&at("N7LEM-6")), Service::TtyLink(port));
         assert_eq!(table.service_for(&at("LEMTLK")), Service::TtyLink(port));
         assert_eq!(table.service_named(&named("ttylink")), Service::TtyLink(port));

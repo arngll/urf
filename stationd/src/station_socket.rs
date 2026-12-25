@@ -24,7 +24,7 @@ impl v1::station_server::Station for Station {
         &self,
         _: Request<v1::StartedRequest>,
     ) -> Result<Response<v1::StartedReply>, Status> {
-        Ok(Response::new(urf::station::started::reply(self.started)))
+        Ok(Response::new(urf::stationd::started::reply(self.started)))
     }
 }
 

@@ -8,7 +8,7 @@ use tokio::net::UnixStream;
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 use tonic::metadata::MetadataMap;
-use urf::wire::station::{CLIENT_KEY, Client, Instance};
+use urf::station::wire::{CLIENT_KEY, Client, Instance};
 
 use super::descriptor::{Descriptor, Minter, Names};
 use super::{Number, Refused};

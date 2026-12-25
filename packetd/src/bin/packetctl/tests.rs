@@ -9,19 +9,19 @@ use urf::packet::identity::File;
 
 use clap::Parser;
 use strum::IntoEnumIterator;
+use urf::station::testing::id;
+use urf::station::wire::{
+    Configuration, Identity, Loopback, Neighbor, NeighborOptions, NeighborRemove, NeighborStatus,
+    PortIdentity, RouteRemove, Routes, Step,
+};
 use urf::types::netrom::Alias;
 use urf::types::netrom::routing::{Destination, Obsolescence, Quality, Word};
 use urf::types::port;
 use urf::types::rose::MaxCalls;
-use urf::types::station::testing::id;
 use urf::wire::Bounded;
 use urf::wire::ax25::Path;
 use urf::wire::link::{Framing, Mode, Modulation};
 use urf::wire::netrom::NeighborSettings;
-use urf::wire::station::{
-    Configuration, Identity, Loopback, Neighbor, NeighborOptions, NeighborRemove, NeighborStatus,
-    PortIdentity, RouteRemove, Routes, Step,
-};
 use urf::wire::{ax25, netrom, rose};
 
 use super::plan::Clients;

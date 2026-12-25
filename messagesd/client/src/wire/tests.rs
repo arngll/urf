@@ -7,11 +7,11 @@ use messages_api::v1;
 use proptest::prelude::*;
 use prost::Message as _;
 use tonic::Code;
+use urf::station;
 use urf::store::StoreError;
 use urf::types::fwd_history::{DestinationHistory, Outcome, PartnerStats};
 use urf::types::message::testing::{self, entry, name, selected};
 use urf::types::message::{self, Selection};
-use urf::types::station;
 
 use super::*;
 

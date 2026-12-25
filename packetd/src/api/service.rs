@@ -19,15 +19,15 @@ use tokio_stream::Stream;
 use tokio_stream::wrappers::ReceiverStream;
 use tonic::{Request, Response, Status, Streaming};
 use urf::handover::{Tie, Tied};
+use urf::station::wire::{CLIENT_KEY, Configuration, Instance, Registered};
+use urf::station::{self, Pattern};
 use urf::types::netrom::Alias;
-use urf::types::station::{self, Pattern};
 use urf::wire::arngll::{self, Arngll};
 use urf::wire::calls::{
     self, Ax25, Bind, Bound, Call, ConnectEvent, ConnectRequest, Endpoint, HandedCall, ListenEvent,
     Netrom, Outcome, Reject, Rose,
 };
 use urf::wire::monitor::Watch;
-use urf::wire::station::{CLIENT_KEY, Configuration, Instance, Registered};
 use urf::wire::{Found, Local, Malformed, ax25, each, netrom, required, rose, status};
 
 use super::calls::Table;
@@ -234,7 +234,7 @@ fn alias_in_use() -> Status {
 
 fn pattern(station: Pattern) -> Address {
     match station.ssid {
-        Some(ssid) => Address::Station(urf::types::station::Id::new(station.callsign, ssid)),
+        Some(ssid) => Address::Station(urf::station::Id::new(station.callsign, ssid)),
         None => Address::Callsign(station.callsign),
     }
 }

@@ -69,8 +69,8 @@ fn applies(in_state: bool, header: &Header) -> Result<(), StoreError> {
 
 #[cfg(test)]
 mod tests {
+    use urf::station::testing::who;
     use urf::types::message::testing::{NOW, header};
-    use urf::types::station::testing::who;
 
     use super::*;
 

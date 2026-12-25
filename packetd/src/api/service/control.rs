@@ -4,7 +4,7 @@ use packet_api::v1;
 use packet_api::v1::ErrorReason;
 use packet_api::v1::control_server::Control;
 use tonic::{Request, Response, Status};
-use urf::wire::station::Configure;
+use urf::station::wire::Configure;
 use urf::wire::{required, rose, status};
 
 use super::super::client_socket::NotServed;

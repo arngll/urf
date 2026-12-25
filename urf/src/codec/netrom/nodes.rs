@@ -6,11 +6,11 @@ use winnow::prelude::*;
 use winnow::{binary, token};
 
 use super::header::NodeAddress;
-use crate::codec::station::DecodeError;
 use crate::codec::wire::{self, Input};
+use crate::station;
+use crate::station::codec::DecodeError;
 use crate::types::netrom::routing::Quality;
 use crate::types::netrom::{Alias, InvalidAlias};
-use crate::types::station;
 
 /// A NODES broadcast entry: destination, alias, next hop, quality.
 const ENTRY_LEN: usize = 21;

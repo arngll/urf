@@ -8,7 +8,7 @@ use super::ConfigError;
 use super::services::{Destination, Name};
 use super::stanza::{block, document, node, path, value};
 use crate::kdl::{kdl_bool, kdl_node, kdl_str};
-use crate::types::station;
+use crate::station;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Telnet {

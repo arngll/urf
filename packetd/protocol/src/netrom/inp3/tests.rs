@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: ISC
 
 use super::*;
+use urf::station::testing::id;
 use urf::types::netrom::testing::alias;
-use urf::types::station::testing::id;
 
 // --- target time ---
 

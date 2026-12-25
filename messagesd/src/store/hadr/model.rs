@@ -6,7 +6,7 @@ use std::time::Duration;
 use jiff::{SignedDuration, Timestamp};
 use proptest::prelude::*;
 use proptest::test_runner::TestCaseError;
-use urf::types::station;
+use urf::station;
 
 use super::{EWMA_ALPHA_NEW, Handle, MIN_SUCCESS_RATE, MIN_SUCCESSES};
 use urf::types::fwd_history::{DestinationHistory, Outcome, PartnerStats};

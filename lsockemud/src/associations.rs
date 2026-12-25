@@ -4,7 +4,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use rustix::io::Errno;
 use rustix::process::Uid;
-use urf::types::station;
+use urf::station;
 
 use crate::config::User;
 use crate::socket::Privilege;

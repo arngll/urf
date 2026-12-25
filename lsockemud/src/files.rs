@@ -9,11 +9,11 @@ use rustix::fs::MemfdFlags;
 use rustix::io::Errno;
 use tokio::sync::{mpsc, oneshot, watch};
 use urf::packet;
+use urf::station::wire::NeighborStatus;
 use urf::types::netrom::routing::Destination;
 use urf::types::port;
 use urf::wire::ax25::NeighborLink;
 use urf::wire::rose::{Route, SwitchedCall};
-use urf::wire::station::NeighborStatus;
 
 use crate::associations;
 use crate::interfaces::Interfaces;

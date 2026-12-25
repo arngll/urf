@@ -33,7 +33,7 @@ use urf::config::{Command, ConfigError, Invocation};
 use urf::dial::Address;
 use urf::port_file::Listeners;
 use urf::session::Destinations;
-use urf::station::lookup::Service;
+use urf::stationd::lookup::Service;
 
 const GRACE: Duration = Duration::from_secs(5);
 const PACKETD_ANSWERS: Duration = Duration::from_secs(5);

@@ -3,7 +3,7 @@
 use bytes::Bytes;
 use chatd_client::conference::{Address, Attributes, Conference, Event, Kind, Topic};
 use chatd_client::test_util::Asked;
-use urf::types::station;
+use urf::station;
 
 use super::{ChatMode, Joining};
 use crate::session::Proven;

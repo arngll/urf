@@ -17,7 +17,7 @@ use super::state::{
 };
 use crate::tests::fixtures::link_context;
 use urf::codec::ax25::Frame;
-use urf::types::station::testing::id;
+use urf::station::testing::id;
 use urf_protocol::ax25::{Final, Pid, Poll};
 use urf_protocol::ax25::{Modulus, Seq, SupervisoryKind};
 

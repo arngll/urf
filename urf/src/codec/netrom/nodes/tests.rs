@@ -4,8 +4,8 @@ use proptest::prelude::*;
 
 use super::*;
 use crate::codec::strategy;
+use crate::station::testing::id;
 use crate::types::netrom::testing::alias;
-use crate::types::station::testing::id;
 
 fn entry(dst: &str, best: &str, quality: u8) -> NodesEntry {
     NodesEntry {

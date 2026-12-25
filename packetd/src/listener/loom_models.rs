@@ -2,7 +2,7 @@
 
 //! Every interleaving of two services registering at once.
 
-use urf::types::station;
+use urf::station;
 
 use super::{Address, Kind, Listeners, Ports, Takes};
 

@@ -26,7 +26,7 @@ use crate::definitions::parsed_once;
 use crate::session::State;
 use crate::session::mode::Next;
 use async_trait::async_trait;
-use urf::types::station;
+use urf::station;
 
 pub(crate) const WP: &str = include_str!("definitions/wp.kdl");
 pub(crate) const CMS: &str = include_str!("definitions/cms.kdl");

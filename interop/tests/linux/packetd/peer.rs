@@ -8,7 +8,7 @@ use modem_api::{Framing, Modulation, ReceiveRequest, TransmitRequest};
 use tokio::sync::mpsc;
 use tonic::transport::Channel;
 use urf::codec::ax25::{Frame, Unnumbered};
-use urf::types::station;
+use urf::station;
 use urf_protocol::ax25::{
     ControlField, Final, Modulus, Pid, Poll, PollFinal, Seq, SupervisoryKind, UnnumberedKind,
 };

@@ -3,7 +3,7 @@
 use std::fmt;
 use std::net::Ipv4Addr;
 
-use crate::types::station;
+use crate::station;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Operation {

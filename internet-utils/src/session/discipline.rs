@@ -7,7 +7,7 @@ use tokio_util::sync::CancellationToken;
 
 use urf::circuit::Circuit;
 use urf::circuit::tty::{Attachment, Terminal, attach};
-use urf::station::tty::{self as station_tty, Delivered, Written};
+use urf::stationd::tty::{self as station_tty, Delivered, Written};
 use urf_term::{Applied, Change, Read, TtyReader, TtyWriter};
 
 const CHUNK: usize = 4096;

@@ -7,10 +7,10 @@ use testkit::packetd::Packetd;
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, BufReader};
 use tokio::process::{Child, ChildStdout, Command};
 use tokio::time::timeout;
-use urf::types::station;
+use urf::station;
+use urf::station::wire::NeighborOptions;
 use urf::wire::ax25;
 use urf::wire::rose::{Cause, Party, Workaround};
-use urf::wire::station::NeighborOptions;
 
 use interop::lsockemud as support;
 use support::{Caller, Exited, FAR_X121, Heard, Listener, NEAR_X121, PATIENCE, ROSE_USER, x121};

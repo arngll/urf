@@ -21,7 +21,7 @@ use urf::child::terminate;
 use urf::dial::Address;
 use urf::retry::Backoff;
 use urf::service::{Inherited, passing};
-use urf::station::lookup::Service;
+use urf::stationd::lookup::Service;
 use urf::telemetry::TelemetryConfig;
 
 const FIRST_WAIT: Duration = Duration::from_secs(1);

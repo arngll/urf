@@ -12,13 +12,14 @@ use crate::kdl::schema::{
     values, with,
 };
 use crate::kdl::{kdl_children, kdl_node, kdl_str, named_options, nodes_named};
+use crate::station;
+use crate::station::wire::{NeighborOptions, OptionRefused, PortIdentity};
 use crate::types::netrom::Alias;
 use crate::types::netrom::routing::Quality;
 use crate::types::rose::{Address, MaxCalls};
-use crate::types::{arngll, port, station};
+use crate::types::{arngll, port};
 use crate::wire::ax25::Path;
 use crate::wire::link::Mode;
-use crate::wire::station::{NeighborOptions, OptionRefused, PortIdentity};
 use crate::wire::{Bounded, rose};
 
 const NETROM_ROUTE: Key = with(

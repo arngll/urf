@@ -618,7 +618,7 @@ mod tests {
     use super::*;
     use crate::definitions::DateSpec;
     use crate::definitions::Definitions;
-    use urf::types::station;
+    use urf::station;
 
     const COMMANDS: &str = r#"
 command "l*ist" category="Mail" help="List" returns="msglist" {

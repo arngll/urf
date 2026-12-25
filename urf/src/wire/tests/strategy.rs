@@ -10,12 +10,18 @@ use strum::IntoEnumIterator;
 use urf_protocol::ax25::{ControlField, Modulus, Pid, UnnumberedKind};
 
 use crate::codec::rose::packet::{InterruptData, Lci};
+use crate::station;
+use crate::station::wire::{
+    Client, Conditions, Configuration, Configure, Identity, Info, Instance, Loopback, Neighbor,
+    NeighborOptions, NeighborRemove, NeighborStatus, Objects, PortIdentity, ProtocolObjects,
+    Registered, RouteRemove, Routes,
+};
 use crate::types::arngll::Group;
 use crate::types::ax25::Hop;
 use crate::types::ax25::testing::any_frame;
 use crate::types::netrom::routing::{self, Obsolescence, Quality, Word};
 use crate::types::rose::testing::max_calls;
-use crate::types::{arngll as hamaddr, netrom as alias, port, rose as x121, station};
+use crate::types::{arngll as hamaddr, netrom as alias, port, rose as x121};
 use crate::wire::arngll;
 use crate::wire::ax25;
 use crate::wire::calls::{
@@ -28,11 +34,6 @@ use crate::wire::link::{
     Attempt, Framing, Link, Medium, Mode, Modulation, Offers, Port, Reception,
 };
 use crate::wire::monitor::{self, ArngllFilter, Ax25Filter, How, Kind, Observed, Seen, Watch};
-use crate::wire::station::{
-    Client, Conditions, Configuration, Configure, Identity, Info, Instance, Loopback, Neighbor,
-    NeighborOptions, NeighborRemove, NeighborStatus, Objects, PortIdentity, ProtocolObjects,
-    Registered, RouteRemove, Routes,
-};
 use crate::wire::{Bounded, Local, OptionRefused, Setting, Settings, State, Via, netrom, rose};
 
 fn one_of<T: IntoEnumIterator + Clone + std::fmt::Debug + 'static>() -> BoxedStrategy<T> {

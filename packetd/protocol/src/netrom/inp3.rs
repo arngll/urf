@@ -54,9 +54,9 @@ use winnow::prelude::*;
 use winnow::stream::Stream;
 use winnow::{binary, token};
 
-use urf::codec::station::DecodeError;
 use urf::codec::wire::{self, Input};
-use urf::types::station;
+use urf::station;
+use urf::station::codec::DecodeError;
 
 use urf::codec::netrom::header::NodeAddress;
 use urf::types::netrom::Alias;

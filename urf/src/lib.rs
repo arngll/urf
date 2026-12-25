@@ -2,11 +2,10 @@
 
 //! urf is the library that every urf program shares.
 //!
-//! Layering: [the crate layering](/docs/design/layering.md).  The modules
-//! form no cycle, and this file declares them in groups, one group per
-//! level.  From the bottom:
+//! Layering: [the crate layering](/docs/design/layering.md).  This
+//! file declares the modules in groups:
 //!
-//! - [`types`]: the domain's types.
+//! - [`station`], [`types`]: the domain's types.
 //! - [`kdl`], [`listen`], [`dial`], [`transport`], [`packet`],
 //!   [`retry`], [`telemetry`], [`shutdown`]: KDL helpers, serving and
 //!   dialing a tonic service, the session interface's terms, the
@@ -21,7 +20,7 @@
 //! - [`aprs`], [`mail`], [`packetd`]: the client of aprsd; mail
 //!   delivery and filters, and the FBB, B1/B2, ABTP and DIDADIT
 //!   protocols; and the station's attachment to packetd.
-//! - [`station`]: the client of the station socket that stationd gives
+//! - [`stationd`]: the client of the station socket that stationd gives
 //!   each program it spawns.
 //! - [`service`]: what every service that stationd runs does the same way.
 //! - [`calls`]: a service's client's calls, made from a thread of its own.
@@ -29,6 +28,7 @@
 
 #![allow(rustdoc::private_intra_doc_links)]
 
+pub mod station;
 pub mod types;
 
 pub mod codec;
@@ -83,7 +83,7 @@ pub mod mail;
 pub mod packetd;
 
 #[cfg(feature = "full")]
-pub mod station;
+pub mod stationd;
 
 #[cfg(feature = "full")]
 pub mod service;

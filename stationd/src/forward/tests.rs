@@ -11,10 +11,11 @@ use messagesd::test_util::{served, stores};
 use messagesd_client::forward::{Called, Handle};
 use stationd::forwards;
 use urf::config::{ForwardRemoteConfig, MailConfig};
+use urf::station;
 use urf::transport::Endpoint;
+use urf::types::message;
 use urf::types::netrom::routing::{Destination, Quality, Tables, Word};
 use urf::types::time::Clock;
-use urf::types::{message, station};
 
 use super::in_process::InProcess;
 use super::schedule;

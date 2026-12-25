@@ -281,7 +281,7 @@ use std::ops::ControlFlow;
 
 use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt};
 
-use urf::types::station;
+use urf::station;
 
 use internet_utils::serve::Error;
 use internet_utils::serve::Lines;
@@ -457,7 +457,7 @@ mod model;
 #[cfg(test)]
 mod tests {
     use super::*;
-    use urf::types::station::testing::who;
+    use urf::station::testing::who;
 
     fn reply(text: &str) -> Vec<Response> {
         vec![Response::Reply(text.to_owned())]
@@ -485,8 +485,7 @@ mod tests {
             vec![Response::FetchMailbox { call: who("N7LEM"), password: "secret".into() }]
         );
         assert_eq!(
-            session
-                .confirm_auth(Some((urf::types::station::testing::who("N7LEM"), make_mailbox()))),
+            session.confirm_auth(Some((urf::station::testing::who("N7LEM"), make_mailbox()))),
             "+OK Maildrop has 3 messages (950 octets)"
         );
         session
@@ -514,7 +513,7 @@ mod tests {
         session.process_line("USER n7lem");
         session.process_line("PASS mypassword");
         assert_eq!(
-            session.confirm_auth(Some((urf::types::station::testing::who("N7LEM"), Vec::new()))),
+            session.confirm_auth(Some((urf::station::testing::who("N7LEM"), Vec::new()))),
             "+OK Maildrop has 0 messages (0 octets)"
         );
         assert_eq!(*session.state(), State::Transaction { call: who("N7LEM") });

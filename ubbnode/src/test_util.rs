@@ -63,7 +63,7 @@ pub(crate) fn spawn_station_with_config(
 pub(crate) fn opening(caller: &str, number: Option<u64>) -> userd_client::sessions::Opening {
     userd_client::sessions::Opening {
         number: number.and_then(userd_client::sessions::Number::new),
-        caller: urf::types::station::testing::id(caller),
+        caller: urf::station::testing::id(caller),
         protocol: urf::transport::Protocol::Telnet,
         service: "node".to_owned(),
         pid: None,
@@ -75,7 +75,7 @@ pub(crate) fn opening(caller: &str, number: Option<u64>) -> userd_client::sessio
 }
 
 pub(crate) fn test_state() -> crate::session::State {
-    let id = urf::types::station::testing::id("N7LEM");
+    let id = urf::station::testing::id("N7LEM");
     crate::session::State::new(
         id,
         crate::session::Proven::Nothing,

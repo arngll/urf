@@ -10,9 +10,9 @@ use testkit::process::env_path;
 use testkit::wait::polled;
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, BufReader};
 use tokio::time::timeout;
-use urf::types::station;
+use urf::station;
+use urf::station::wire::NeighborOptions;
 use urf::wire::rose::Station as RoseStation;
-use urf::wire::station::NeighborOptions;
 
 use interop::lsockemud as support;
 use support::{Caller, FAR_X121, Listener, NEAR_X121, PATIENCE, ROSE_USER, x121};

@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use tokio::io::{AsyncWrite, AsyncWriteExt};
 
-use urf::station::lookup::{Lookup, Service};
+use urf::stationd::lookup::{Lookup, Service};
 use urf::store::StoreError;
 
 const ANSWERS: Duration = Duration::from_secs(5);
@@ -12,7 +12,7 @@ const ANSWERS: Duration = Duration::from_secs(5);
 #[derive(Debug, thiserror::Error)]
 pub enum Away {
     #[error("cannot find {service}")]
-    NotFound { service: Service, source: urf::station::Error },
+    NotFound { service: Service, source: urf::stationd::Error },
     #[error("cannot call {service}")]
     NotCalled { service: Service, source: StoreError },
     #[error("{service} does not answer")]

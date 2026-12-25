@@ -6,9 +6,9 @@ use std::time::Instant;
 use packet_api::v1::ErrorReason;
 use protocol::netrom::routing::Via;
 use tonic::Status;
-use urf::types::station;
+use urf::station;
+use urf::station::wire::{Neighbor, NeighborOptions, NeighborRemove, NeighborStatus};
 use urf::wire::ax25::Path;
-use urf::wire::station::{Neighbor, NeighborOptions, NeighborRemove, NeighborStatus};
 use urf::wire::{Malformed, rose, status as refusal};
 
 use super::{Service, no_such_port, stopping};

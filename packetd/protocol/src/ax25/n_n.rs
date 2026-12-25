@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: ISC
 
 use urf::codec::ax25::{MAX_DIGIPEATERS, Path};
-use urf::codec::station::WireId;
-use urf::types::station::Callsign;
-use urf::types::station::{self, Ssid};
+use urf::station::codec::WireId;
+use urf::station::{self, Callsign, Ssid};
 
 pub const MAX_HOPS: u8 = 7;
 

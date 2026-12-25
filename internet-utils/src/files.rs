@@ -4,9 +4,9 @@ use std::path::Path;
 
 use messagesd_client::message::{self, LIST_LIMIT, Requester};
 use urf::mail;
+use urf::station;
 use urf::store::StoreError;
 use urf::types::message::{self as types, Area, Header, Id, Name, Recipient, Type};
-use urf::types::station;
 
 /// Why a message file is not served at a path.
 #[derive(Debug, thiserror::Error)]

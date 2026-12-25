@@ -21,8 +21,8 @@ use bytes::Bytes;
 use std::time::Duration;
 use tokio::time::Instant;
 
+use urf::station;
 use urf::types::port;
-use urf::types::station;
 use userd_client::sessions::{Seat, Sessions};
 
 use urf_term::Tty;

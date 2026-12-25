@@ -2,7 +2,7 @@
 
 use std::collections::BTreeSet;
 
-use crate::types::station::{Id, Pattern};
+use crate::station::{Id, Pattern};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Addresses {
@@ -31,8 +31,8 @@ impl Addresses {
 #[cfg(test)]
 mod tests {
     use super::Addresses;
-    use crate::types::station::Pattern;
-    use crate::types::station::testing::id;
+    use crate::station::Pattern;
+    use crate::station::testing::id;
 
     fn kz2x() -> Addresses {
         Addresses::new(id("KZ2X-3"), [id("KZ2X-5"), id("W1ABC-7")].into())

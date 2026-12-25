@@ -5,7 +5,7 @@ use anyhow::Context as _;
 use internet_utils::handler::{Given, Handler};
 use internet_utils::serve::Connection;
 use internet_utils::services;
-use urf::station::lookup::Lookup;
+use urf::stationd::lookup::Lookup;
 use urf_nntp::server;
 
 async fn converse(client: Connection, given: Given, lookup: Lookup) -> anyhow::Result<()> {

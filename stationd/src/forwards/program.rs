@@ -15,8 +15,8 @@ use internet_utils::station_socket::Directory;
 use urf::child::terminate;
 use urf::config::MailConfig;
 use urf::packetd::Protocol;
+use urf::station;
 use urf::telemetry::TelemetryConfig;
-use urf::types::station;
 
 use super::{Ended, Program};
 use crate::supervisor::{self, STOP};
@@ -85,7 +85,7 @@ impl Rfmsgsfwd {
         if let Some(client) = self.packet.client() {
             command.env("URF_PACKETD_CLIENT", hex::encode(client));
         }
-        urf::station::pass(station.into(), command.as_std_mut())?;
+        urf::stationd::pass(station.into(), command.as_std_mut())?;
         Ok(Process { child: command.spawn()?, _station: ended })
     }
 }

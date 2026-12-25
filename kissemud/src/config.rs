@@ -21,7 +21,7 @@ use std::path::PathBuf;
 use urf::kdl::{
     Error, invalid, kdl_bool, kdl_bounded, kdl_children, kdl_str, nodes_named, required,
 };
-use urf::types::station;
+use urf::station;
 
 mod schema;
 

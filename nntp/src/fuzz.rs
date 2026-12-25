@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: ISC
 
 use jiff::Timestamp;
-use urf::types::station;
+use urf::station;
 
 fn node() -> station::Id {
     station::Id::parse("N0CALL").expect("N0CALL is a station")

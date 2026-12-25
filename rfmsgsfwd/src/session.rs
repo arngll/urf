@@ -21,9 +21,9 @@ use messagesd_client::forward::session::call;
 use urf::circuit::Circuit;
 use urf::config::ForwardRemoteConfig;
 use urf::config::Forwarding;
+use urf::station;
 use urf::transport::Endpoint;
 use urf::types::circuit::Received;
-use urf::types::station;
 use urf_forward::fbb::take_line;
 
 use super::dial;

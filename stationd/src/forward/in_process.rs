@@ -12,7 +12,7 @@ use rfmsgsfwd::Forward;
 use stationd::forwards::{Ended, Program};
 use urf::config::ForwardRemoteConfig;
 use urf::packetd::Protocol;
-use urf::types::station;
+use urf::station;
 use urf::types::time::Clock;
 
 pub(crate) struct InProcess {

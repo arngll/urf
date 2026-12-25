@@ -3,7 +3,7 @@
 use std::path::PathBuf;
 
 use rand::CryptoRng;
-use urf::types::station;
+use urf::station;
 
 use crate::config::Config;
 use crate::identity;

@@ -4,8 +4,8 @@ use std::num::NonZeroU32;
 
 use rustix::io::Errno;
 use urf::packet;
+use urf::station;
 use urf::types::netrom::routing::Quality;
-use urf::types::station;
 use urf::wire::ax25::Path;
 use urf::wire::calls::{Cause, Netrom};
 use urf::wire::netrom::{Ended, IDLE_MOST, NotConnected, Setting, TIMER_MOST};

@@ -10,8 +10,8 @@ use crate::config::Streams;
 use crate::packetd::{self, Paclen};
 use crate::path::Path;
 use crate::tnc::{Action, FrontEnd};
+use urf::station;
 use urf::types::aprs;
-use urf::types::station;
 use urf::wire::ax25;
 
 const CTRL_C: u8 = 0x03;

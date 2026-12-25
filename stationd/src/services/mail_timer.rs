@@ -29,8 +29,8 @@ fn run_mail_maintenance(wp: &wp::Handle, now: jiff::Timestamp) {
 mod tests {
     use super::*;
     use jiff::{SignedDuration, Timestamp};
+    use urf::station;
     use urf::types::message;
-    use urf::types::station;
     use urf::types::wp as types;
     use userd::store::wp::logic::PROMOTE_THRESHOLD;
 

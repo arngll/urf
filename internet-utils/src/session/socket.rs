@@ -8,7 +8,7 @@ use tonic::{Request, Response, Status};
 
 use super::discipline::Discipline;
 use crate::station_socket::Directory;
-use urf::station::tty::{self as wire, Written};
+use urf::stationd::tty::{self as wire, Written};
 use urf_term::Change;
 
 const NO_DISCIPLINE: &str = "this session has no line discipline";

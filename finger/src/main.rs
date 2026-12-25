@@ -3,7 +3,7 @@
 use anyhow::Context as _;
 
 use internet_utils::handler::Handler;
-use urf::station::lookup::Service;
+use urf::stationd::lookup::Service;
 use urf_finger::State;
 use userd_client::sessions::Sessions;
 

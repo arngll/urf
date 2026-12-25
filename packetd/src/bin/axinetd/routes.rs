@@ -6,7 +6,7 @@ use std::str::FromStr;
 
 use tokio::time::Instant;
 use urf::codec::ax25::Addressed;
-use urf::types::station::{self, Callsign, Id, Pattern};
+use urf::station::{self, Callsign, Id, Pattern};
 
 use super::heard;
 

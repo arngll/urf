@@ -9,7 +9,7 @@ use tonic::{Code, Request, Response, Streaming};
 
 use super::*;
 use urf::circuit::pair;
-use urf::types::station::testing::id;
+use urf::station::testing::id;
 
 const WITHIN: Duration = Duration::from_secs(20);
 

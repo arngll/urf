@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: ISC
 
-use urf::types::station::testing::id;
+use urf::station::testing::id;
 use urf::wire::link::{Framing, Modulation};
 
 use super::*;

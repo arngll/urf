@@ -39,7 +39,13 @@ def excluded($file): any(excluded_trees[]; . as $t | $file | startswith($t.tree)
 def new_floor($file):
   if $file | startswith("packetd/protocol/") then 900 else 800 end;
 
-def complete_trees: ["packetd/protocol/src/", "urf/src/types/", "timberwolf/l2/src/"];
+def complete_trees:
+  ["packetd/protocol/src/",
+   "urf/src/types/",
+   "timberwolf/l2/src/",
+   "urf/src/station.rs",
+   "urf/src/station/callsign_tests.rs",
+   "urf/src/station/testing.rs"];
 def complete($file): any(complete_trees[]; . as $t | $file | startswith($t));
 
 def natural: type == "number" and . >= 0 and . < 67108864 and floor == .;

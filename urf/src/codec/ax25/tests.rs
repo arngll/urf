@@ -3,7 +3,7 @@
 //! The frame codec's worked examples: the specification's figures parsed and encoded byte for byte, and the control field at both moduli.
 
 use super::*;
-use crate::types::station::testing::id;
+use crate::station::testing::id;
 
 /// Shorthand for mod-8 sequence numbers in tests.
 fn s8(v: u8) -> Seq {

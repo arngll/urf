@@ -4,9 +4,9 @@ use super::*;
 use protocol::ax25::state::Mod8Window;
 use std::collections::BTreeMap;
 
+use urf::station;
+use urf::station::testing::id;
 use urf::types::arngll::testing::ham;
-use urf::types::station;
-use urf::types::station::testing::id;
 use urf::wire::link::{Framing, Medium, Modulation, Port};
 use urf_protocol::ax25::Pid;
 

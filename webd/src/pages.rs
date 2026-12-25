@@ -13,11 +13,11 @@ use chatd_client::chat::Topic;
 use chatd_client::conference::{Down, Event};
 use urf::monitor::DecodedFrame;
 use urf::packetd::ProtocolError;
+use urf::station;
 use urf::transport::Status;
 use urf::types::aprs::Station;
 use urf::types::message;
 use urf::types::mheard;
-use urf::types::station;
 use urf::types::user;
 use urf::types::wp;
 use urf::wire::monitor::Direction;
@@ -26,7 +26,7 @@ use userd_client::sessions::Session;
 use super::layout;
 
 pub(crate) fn page_index(
-    id: &urf::types::station::Id,
+    id: &urf::station::Id,
     alias: Option<&urf::types::netrom::Alias>,
     session_count: usize,
     packetd: Result<&Status, &ProtocolError>,
@@ -102,7 +102,7 @@ pub(crate) fn page_mheard(call: &station::Id, all: &[mheard::Entry], now: Timest
 }
 
 pub(crate) fn page_stats(
-    id: &urf::types::station::Id,
+    id: &urf::station::Id,
     alias: Option<&urf::types::netrom::Alias>,
     uptime: std::time::Duration,
     session_count: usize,
@@ -351,13 +351,13 @@ pub(crate) fn page_404(call: &station::Id) -> Html {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use urf::station::Id;
+    use urf::station::testing::{id, who};
     use urf::types::geo::Position;
-    use urf::types::station::Id;
-    use urf::types::station::testing::{id, who};
     use userd_client::sessions::Number;
 
-    fn n7lem() -> urf::types::station::Id {
-        urf::types::station::Id::parse("N7LEM").unwrap()
+    fn n7lem() -> urf::station::Id {
+        urf::station::Id::parse("N7LEM").unwrap()
     }
 
     fn test_alias() -> urf::types::netrom::Alias {

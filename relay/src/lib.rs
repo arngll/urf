@@ -26,8 +26,8 @@ use futures_util::StreamExt;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio_util::codec::{Decoder, Framed};
 
+use urf::station;
 use urf::types::port;
-use urf::types::station;
 use urf_forward::fbb::sid;
 use urf_forward::fbb::sid::Offer;
 use urf_forward::session::End;
@@ -384,7 +384,7 @@ async fn send_line<S: AsyncWrite + Unpin>(io: &mut S, line: &str) -> io::Result<
 #[cfg(test)]
 mod tests {
     use super::*;
-    use urf::types::station::testing::who;
+    use urf::station::testing::who;
 
     use std::sync::Arc;
     use tokio::net::{TcpListener, TcpStream};

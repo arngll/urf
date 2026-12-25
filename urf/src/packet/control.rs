@@ -8,8 +8,8 @@ use tonic::{Response, Status};
 
 use super::Error;
 use super::protocols::{Line, Named};
+use crate::station::wire::{Configure, Neighbor, NeighborRemove, RouteRemove, Step};
 use crate::wire::rose;
-use crate::wire::station::{Configure, Neighbor, NeighborRemove, RouteRemove, Step};
 
 #[derive(Debug, Clone)]
 pub struct Control(Channel);

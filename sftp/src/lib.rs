@@ -26,7 +26,7 @@ use russh_sftp::protocol::{
 use tokio::io::{AsyncRead, AsyncWrite};
 
 use messagesd_client::message::{self, Requester};
-use urf::types::station;
+use urf::station;
 
 use internet_utils::files;
 

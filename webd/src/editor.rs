@@ -10,7 +10,7 @@ use axum::extract::State;
 use axum::http::StatusCode;
 use axum::response::IntoResponse;
 use maud::{Html, html};
-use urf::types::station;
+use urf::station;
 
 use super::HttpState;
 use super::auth::SysopAuth;
@@ -159,7 +159,7 @@ pub(crate) async fn handle_editor_post(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use urf::types::station::testing::id;
+    use urf::station::testing::id;
 
     #[test]
     fn editor_page_contains_textarea() {

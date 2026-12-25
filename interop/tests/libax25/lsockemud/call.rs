@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: ISC
 
 use testkit::packetd::{Packetd, Station};
-use urf::types::station;
+use urf::station;
 
 use interop::lsockemud as support;
 

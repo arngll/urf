@@ -19,7 +19,7 @@ pub struct BbsConfig {
     /// Address of the talk service, where the `O` command reaches a
     /// person.  `None` when the station runs no talk service; `O` then
     /// says so instead of placing a call.
-    pub operator: Option<crate::types::station::Id>,
+    pub operator: Option<crate::station::Id>,
     pub isp_gateway: bool,
 }
 

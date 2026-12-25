@@ -24,7 +24,7 @@ use anyhow::Context;
 use tokio::sync::watch;
 use urf::packet;
 use urf::service::Program;
-use urf::station::lookup::Service;
+use urf::stationd::lookup::Service;
 
 use config::{Config, Neighbors, User};
 use interfaces::Interfaces;

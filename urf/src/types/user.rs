@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::types::message;
 
-use crate::types::station;
+use crate::station;
 
 /// A user profile stored in the profile database.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -103,7 +103,7 @@ pub mod testing;
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::types::station::testing::who;
+    use crate::station::testing::who;
 
     fn ts(secs: i64) -> Timestamp {
         Timestamp::from_second(secs).expect("valid timestamp")

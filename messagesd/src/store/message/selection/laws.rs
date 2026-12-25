@@ -4,7 +4,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use jiff::Timestamp;
 use messagesd_client::message::{Requester, Scope, SequenceMark};
-use urf::types::{message, station};
+use urf::station;
+use urf::types::message;
 
 use crate::store::message::{Handle, permission};
 use crate::test_util::{Served, served};
@@ -306,7 +307,7 @@ fn scope(killed: bool) -> Scope {
 
 fn stored(all: &[Stored], sequences: &Sequences) -> Handle {
     let messages =
-        Handle::open(std::path::Path::new(":memory:"), &urf::types::station::testing::id("N7LEM"))
+        Handle::open(std::path::Path::new(":memory:"), &urf::station::testing::id("N7LEM"))
             .unwrap();
     let partner = station::Id::try_from("W1AW").unwrap();
     for Stored { header: h, places } in all {

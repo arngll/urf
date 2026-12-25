@@ -4,7 +4,7 @@ use bytes::Bytes;
 use packet_api::v1::ErrorReason;
 use tokio::sync::watch;
 use urf::packet::{Arrival, Endpoint, Handle};
-use urf::types::station;
+use urf::station;
 use urf::wire::calls::{Bind, Netrom};
 use urf::wire::netrom::{self, ClientFamily, DATAGRAM_MOST, Families};
 

@@ -9,8 +9,8 @@ use wildmatch::WildMatch;
 use urf::config::FbbFilterConfig;
 use urf::config::FilterResult;
 use urf::config::MailFilterConfig;
+use urf::station;
 use urf::types::message;
-use urf::types::station;
 
 #[derive(Debug, Clone, Copy)]
 pub struct Message<'a> {

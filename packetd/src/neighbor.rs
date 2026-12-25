@@ -16,7 +16,7 @@ use bytes::Bytes;
 use protocol::ax25::segment::SegmentSession;
 use protocol::netrom::routing::Via;
 use tracing::{info, warn};
-use urf::types::station;
+use urf::station;
 use urf_protocol::ax25::Pid;
 
 use crate::port;

@@ -6,8 +6,8 @@ use message::Type::{Bulletin, Personal};
 use message::sequence::Name;
 use messagesd_client::message::SequenceMark::{Add, Delete};
 use messagesd_client::message::{Requester, Scope, Sequence, SequenceMark};
+use urf::station::testing::who;
 use urf::types::message::testing::{NOW, new_message, selected};
-use urf::types::station::testing::who;
 
 fn reader(call: &str) -> Scope {
     Scope { requester: Requester::User(who(call)), killed: false }

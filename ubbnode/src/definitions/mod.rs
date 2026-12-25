@@ -15,8 +15,8 @@ use std::fmt::Write as _;
 use kdl::{KdlDocument, KdlNode, KdlValue};
 
 use read::{Defined, Named};
+use urf::station;
 use urf::types::message;
-use urf::types::station;
 
 pub(crate) mod bind;
 pub(crate) mod listing;

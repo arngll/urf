@@ -11,9 +11,9 @@ use messagesd_client::message::{Reference, Scope};
 use messagesd_client::wire;
 use tokio_stream::Stream;
 use tonic::{Request, Response, Status};
+use urf::station;
 use urf::store::StoreError;
 use urf::types::message::{self, Entry, Header, Selection};
-use urf::types::station;
 use urf::wire::{Malformed, moment};
 
 use super::{asked, well_formed};

@@ -31,7 +31,6 @@ pub mod mheard;
 pub mod netrom;
 pub mod port;
 pub mod rose;
-pub mod station;
 #[cfg(any(feature = "full", feature = "packet-api"))]
 pub mod time;
 #[cfg(feature = "full")]

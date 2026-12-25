@@ -15,7 +15,7 @@ use urf::packet::double::example::{
     netrom_established, node_identity, rose_caller, rose_established,
 };
 use urf::packet::double::{self, Double, Recorder};
-use urf::station::testing::serving::Listening;
+use urf::stationd::testing::serving::Listening;
 use urf::transport::Protocol;
 use urf::wire::calls::HandedCall;
 use userd_client::sessions::{Number, Opening, Sessions, Terminal};
@@ -144,11 +144,11 @@ fn spawned(command: &mut Command, mut directory: Directory) -> (Child, Serving) 
         .add_service(v1::tty_server::TtyServer::new(Discipline))
         .add_service(v1::lookup_server::LookupServer::new(directory));
     let (ours, theirs) = UnixStream::pair().unwrap();
-    urf::station::pass(theirs.into(), command).unwrap();
+    urf::stationd::pass(theirs.into(), command).unwrap();
     let child = command.spawn().unwrap();
     let serving = std::thread::spawn(move || {
         let runtime = tokio::runtime::Runtime::new().unwrap();
-        runtime.block_on(urf::station::testing::serve_station(station, ours));
+        runtime.block_on(urf::stationd::testing::serve_station(station, ours));
     });
     (child, Serving { _station: serving, _messagesd: listening, _userd: userd, _sockets: sockets })
 }
@@ -233,7 +233,7 @@ async fn userd_at(path: &Path) -> Sessions {
 fn opening(terminal: Terminal) -> Opening {
     Opening {
         number: None,
-        caller: urf::types::station::Id::parse("KZ2X-7").unwrap(),
+        caller: urf::station::Id::parse("KZ2X-7").unwrap(),
         protocol: Protocol::Ax25,
         service: "node".to_owned(),
         pid: None,
@@ -313,7 +313,7 @@ fn a_session_finds_chatd_through_stationd_chats_there_and_is_told_when_it_closes
         chatd::test_util::listening(&config, &path)
     };
     let general = Topic::Chat(chatd_client::chat::Topic::default());
-    let w1aw = urf::types::station::Id::parse("W1AW").unwrap();
+    let w1aw = urf::station::Id::parse("W1AW").unwrap();
     let mut seated = runtime.block_on(served.client.sit(&w1aw, Conference::Chat)).unwrap();
     runtime.block_on(seated.join(&general, &Attributes::default())).unwrap();
 
@@ -373,7 +373,7 @@ fn what_a_user_proves_and_changes_in_a_session_is_checked_and_kept_by_userd() {
     let _userd =
         userd::test_util::listening(UnixListener::bind(&path).unwrap(), Path::new(":memory:"));
     let users = userd_client::Client::at(&urf::dial::Address::Unix(path.clone())).unwrap();
-    let kz2x = urf::types::station::testing::who("KZ2X");
+    let kz2x = urf::station::testing::who("KZ2X");
     let runtime = tokio::runtime::Runtime::new().unwrap();
     runtime.block_on(users.auth.set_password(&kz2x, "s3cret")).unwrap();
     runtime.block_on(users.auth.grant(&kz2x, userd_client::auth::Role::Sysop)).unwrap();

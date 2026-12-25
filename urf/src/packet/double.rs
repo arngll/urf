@@ -22,6 +22,7 @@ use tonic::transport::server::Router;
 use tonic::{Request, Response, Status, Streaming};
 
 use crate::handover::{self, MATCHED, Tie, Tied};
+use crate::station::wire::{Neighbor, NeighborRemove, NeighborStatus, RouteRemove, Routes};
 use crate::types::port;
 use crate::wire::State;
 use crate::wire::ax25;
@@ -31,7 +32,6 @@ use crate::wire::calls::{
 use crate::wire::link::{Offers, Port};
 use crate::wire::netrom;
 use crate::wire::rose::{CallStatus, SwitchedCall};
-use crate::wire::station::{Neighbor, NeighborRemove, NeighborStatus, RouteRemove, Routes};
 
 type Events<T> = Pin<Box<dyn Stream<Item = Result<T, Status>> + Send>>;
 
@@ -49,10 +49,10 @@ struct Recorded {
     binds: Vec<v1::BindRequest>,
     closes: Vec<v1::CloseRequest>,
     sent: Vec<v1::SendPktRequest>,
-    refused: Vec<crate::types::station::Pattern>,
+    refused: Vec<crate::station::Pattern>,
     endpoints: Vec<Feed<v1::ax25::ListenEvent>>,
     netrom: Vec<Feed<v1::netrom::ListenEvent>>,
-    unroutable: Vec<crate::types::station::Id>,
+    unroutable: Vec<crate::station::Id>,
     registrations: Vec<mpsc::UnboundedSender<Result<v1::RegisterReply, Status>>>,
     circuits_as: Option<ax25::Established>,
     connects: Vec<v1::ax25::ConnectRequest>,
@@ -644,8 +644,8 @@ impl Recorded {
             }
             Some(v1::bind_request::Protocol::Rose(bind)) => {
                 let ax25 = bind.name.as_ref().and_then(|name| name.ax25.clone());
-                let id = ax25.and_then(|ax25| crate::types::station::Id::try_from(ax25).ok());
-                id.map(|id| crate::types::station::Pattern::from(id).into())
+                let id = ax25.and_then(|ax25| crate::station::Id::try_from(ax25).ok());
+                id.map(|id| crate::station::Pattern::from(id).into())
             }
             _ => None,
         };
@@ -684,7 +684,7 @@ impl Recorded {
         else {
             return true;
         };
-        let node = crate::types::station::Id::try_from(node).ok();
+        let node = crate::station::Id::try_from(node).ok();
         !node.is_some_and(|node| self.unroutable.contains(&node))
     }
 
@@ -692,10 +692,7 @@ impl Recorded {
         let Some(v1::send_pkt_request::Packet::Netrom(datagram)) = &asked.packet else {
             return true;
         };
-        let to = datagram
-            .destination
-            .clone()
-            .and_then(|to| crate::types::station::Id::try_from(to).ok());
+        let to = datagram.destination.clone().and_then(|to| crate::station::Id::try_from(to).ok());
         !to.is_some_and(|to| self.unroutable.contains(&to))
     }
 
@@ -825,7 +822,7 @@ impl Recorder {
         self.recorded().sent.clone()
     }
 
-    pub fn refuse_binds_at(&self, stations: Vec<crate::types::station::Pattern>) {
+    pub fn refuse_binds_at(&self, stations: Vec<crate::station::Pattern>) {
         self.recorded().refused = stations;
     }
 
@@ -985,7 +982,7 @@ impl Recorder {
         self.recorded().route_stat_refused_once = Some(v1::ErrorReason::Stopping);
     }
 
-    pub fn identity_as(&self, identity: crate::wire::station::Identity) {
+    pub fn identity_as(&self, identity: crate::station::wire::Identity) {
         self.recorded().identity = Some(identity.into());
     }
 
@@ -1244,7 +1241,7 @@ impl Recorder {
         }
     }
 
-    pub fn no_route_to(&self, nodes: Vec<crate::types::station::Id>) {
+    pub fn no_route_to(&self, nodes: Vec<crate::station::Id>) {
         self.recorded().unroutable = nodes;
     }
 

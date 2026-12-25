@@ -6,8 +6,8 @@ use jiff::Timestamp;
 use tonic::Code;
 use user_api::v1;
 
+use urf::station;
 use urf::transport::{Address, Protocol};
-use urf::types::station;
 use userd_client::sessions::{Error, Number, Opening, Placed, Sessions, Terminal};
 
 const WITHIN: Duration = Duration::from_secs(20);

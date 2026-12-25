@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: ISC
 
-use urf::types::station;
+use urf::station;
 
 use crate::packetd::{self, Outstanding, Paclen};
 use crate::path::Path;
@@ -58,8 +58,8 @@ pub(crate) trait FrontEnd: Send + Sync {
 #[cfg(test)]
 pub(crate) mod fixtures {
     use bytes::Bytes;
+    use urf::station;
     use urf::types::ax25::{Frame, Hop};
-    use urf::types::station;
     use urf_protocol::ax25::{ControlField, Modulus, Pid, Poll, PollFinal, Seq, UnnumberedKind};
 
     pub(crate) fn id(s: &str) -> station::Id {

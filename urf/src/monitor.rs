@@ -365,10 +365,11 @@ mod tests {
     use crate::codec::netrom::nodes::{Nodes, NodesEntry};
     use crate::codec::rose::facility::{Facilities, Party};
     use crate::codec::rose::packet::{Cause, InterruptData, Lci, Packet, PacketBody, ResetCause};
+    use crate::station;
     use crate::types::ax25::{Frame, Hop};
     use crate::types::netrom::Alias;
     use crate::types::netrom::routing::Quality;
-    use crate::types::{rose, station};
+    use crate::types::rose;
     use crate::wire::monitor::How;
 
     #[tokio::test]

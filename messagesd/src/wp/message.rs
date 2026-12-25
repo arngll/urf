@@ -17,7 +17,7 @@ use urf::types::wp;
 
 use urf::types::message;
 
-use urf::types::station;
+use urf::station;
 
 /// A single entry parsed from a WP update message.
 #[derive(Debug, Clone, PartialEq)]

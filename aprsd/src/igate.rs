@@ -671,8 +671,8 @@ mod tests {
 
     use super::*;
     use std::time::Duration;
+    use urf::station::Id;
     use urf::types::aprs::Symbol;
-    use urf::types::station::Id;
 
     fn test_config() -> AprsConfig {
         AprsConfig {

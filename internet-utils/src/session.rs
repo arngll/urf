@@ -18,9 +18,10 @@ use urf::circuit::tty::Terminal;
 use urf::circuit::{Circuit, Pumped};
 use urf::config::services::Attach;
 use urf::session::Ringing;
+use urf::station;
 use urf::transport::Address;
 use urf::transport::Protocol;
-use urf::types::{port, station};
+use urf::types::port;
 use userd_client::sessions::{self, Number, Opening, Seat, Sessions};
 
 mod discipline;
@@ -167,7 +168,7 @@ impl Manager {
         if errors == Errors::Logged {
             command.stderr(Stdio::inherit());
         }
-        urf::station::pass(station, command.as_std_mut())?;
+        urf::stationd::pass(station, command.as_std_mut())?;
         command.spawn()
     }
 
@@ -181,7 +182,7 @@ impl Manager {
     ) -> std::io::Result<Child> {
         let mut command = self.command(program, caller, number);
         command.env("URF_HANDED", "true").stdin(Stdio::from(connection));
-        urf::station::pass(station, command.as_std_mut())?;
+        urf::stationd::pass(station, command.as_std_mut())?;
         command.spawn()
     }
 

@@ -14,7 +14,7 @@ use jiff::Timestamp;
 
 use crate::types::port;
 
-use crate::types::station;
+use crate::station;
 
 /// How a station was heard.
 ///

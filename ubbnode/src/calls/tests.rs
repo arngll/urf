@@ -8,10 +8,11 @@ use bytes::Bytes;
 use tokio::sync::mpsc;
 
 use super::{Calls, Refused, Transmit, own_callsigns, source};
+use urf::station;
+use urf::station::testing::id;
 use urf::transport::{Address, Called, Endpoint, Protocol};
 use urf::types::circuit::Received;
-use urf::types::station::testing::id;
-use urf::types::{port, station};
+use urf::types::port;
 use userd_client::sessions::Placed as Listed;
 
 fn own() -> BTreeSet<station::Id> {

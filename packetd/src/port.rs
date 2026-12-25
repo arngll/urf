@@ -8,13 +8,13 @@ use bytes::Bytes;
 
 use protocol::ax25::state::NegotiatedParams;
 use protocol::ax25::{n_n, preempt};
+use urf::station;
+use urf::station::wire::NeighborOptions;
 use urf::types::arngll::HamAddr;
 use urf::types::rose::MaxCalls;
-use urf::types::station;
 use urf::wire::ax25::{self, Path};
 use urf::wire::link::{Mode, Offers};
 use urf::wire::rose;
-use urf::wire::station::NeighborOptions;
 
 use crate::config::{Digipeat, PortArngll, PortConfig};
 use crate::heard;

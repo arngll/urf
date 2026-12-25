@@ -7,7 +7,7 @@ use std::str::FromStr;
 use serde::{Deserialize, Serialize};
 
 use super::{Destination, Header, NotAList, Originator, Recipient};
-use crate::types::station::Callsign;
+use crate::station::Callsign;
 
 const SENT: &str = "SENT";
 
@@ -393,9 +393,9 @@ mod tests {
     use proptest::prelude::*;
 
     use super::*;
+    use crate::station::testing::who;
     use crate::types::message::testing::{NOW, area, entry, header, name, station};
     use crate::types::message::{Destination, Selection, Type};
-    use crate::types::station::testing::who;
 
     fn number(n: u32) -> Number {
         Number::new(n).unwrap()

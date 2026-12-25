@@ -34,8 +34,8 @@ mod recording {
 
     use crate::packet::double::{Double, serve_at};
     use crate::packet::{Arrival, Handle};
+    use crate::station::testing::id;
     use crate::types::port;
-    use crate::types::station::testing::id;
     use crate::wire::Via;
     use crate::wire::ax25;
     use crate::wire::calls::{Ax25, Bind};
@@ -190,8 +190,8 @@ mod calling {
     use crate::packet::double::example::{ax25_caller as caller, ax25_established as established};
     use crate::packet::double::{Double, Recorder, serve_at};
     use crate::packet::{Arrival, Closed, Error, Handle, NotConnected, Received, Unsent};
+    use crate::station::testing::id;
     use crate::types::port;
-    use crate::types::station::testing::id;
     use crate::wire::calls::{Ax25, Bind, Cause, Figures, SequenceNumbers};
     use crate::wire::{Settings, State, Via, ax25};
 
@@ -492,10 +492,10 @@ mod datagrams {
 
     use crate::packet::double::{Double, serve_at};
     use crate::packet::{Arrival, Handle};
-    use crate::types::station::testing::id;
+    use crate::station::testing::id;
+    use crate::station::wire::Identity;
     use crate::wire::calls::{Bind, Netrom};
     use crate::wire::netrom::{self, ClientFamily, Families};
-    use crate::wire::station::Identity;
 
     async fn client(double: Double) -> Handle {
         let address = serve_at(double).await;
@@ -571,9 +571,9 @@ mod netrom_calls {
     };
     use crate::packet::double::{Double, serve_at};
     use crate::packet::{Arrival, Closed, Handle, NotConnected, Received};
-    use crate::types::station::testing::id;
+    use crate::station::testing::id;
+    use crate::station::wire::Identity;
     use crate::wire::calls::{Bind, Cause, Netrom};
-    use crate::wire::station::Identity;
     use crate::wire::{Bounded, Local, Settings, netrom};
 
     const WAIT: Duration = Duration::from_secs(5);
@@ -759,11 +759,11 @@ mod rose_calls {
     use crate::packet::double::example::{rose_caller, rose_established as established};
     use crate::packet::double::{Double, Recorder, serve_at};
     use crate::packet::{Arrival, Closed, Handle, NotConnected, Received};
+    use crate::station::testing::id;
+    use crate::station::wire::Identity;
     use crate::types::rose::Address;
-    use crate::types::station::testing::id;
     use crate::wire::calls::{Bind, Cause, Figures, Rose};
     use crate::wire::rose::{self, Digipeaters, Identifiers, Station, UserData};
-    use crate::wire::station::Identity;
     use crate::wire::{Settings, rose::Node};
 
     const WAIT: Duration = Duration::from_secs(5);
@@ -1198,9 +1198,9 @@ mod monitoring {
 
     use crate::packet::Handle;
     use crate::packet::double::{Double, serve_at};
+    use crate::station::testing::id;
     use crate::types::ax25::Frame;
     use crate::types::port;
-    use crate::types::station::testing::id;
     use crate::wire::ax25;
     use crate::wire::monitor::{Event, Frame as Monitored, How, Observed, Seen, Watch, Watched};
 
@@ -1311,12 +1311,12 @@ mod tables {
 
     use crate::packet::double::{Double, serve_at};
     use crate::packet::{Error, Handle};
+    use crate::station::testing::id;
+    use crate::station::wire::{Neighbor, NeighborOptions, NeighborStatus, Routes};
     use crate::types::netrom::Alias;
     use crate::types::netrom::routing::{Destination, Obsolescence, Quality, Word};
     use crate::types::port;
-    use crate::types::station::testing::id;
     use crate::wire::Via;
-    use crate::wire::station::{Neighbor, NeighborOptions, NeighborStatus, Routes};
     use crate::wire::{ax25, rose};
 
     async fn client(double: Double) -> Handle {

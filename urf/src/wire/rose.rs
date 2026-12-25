@@ -12,8 +12,9 @@ use super::{
     options, port_name, reasons, required, required_pair, span,
 };
 use crate::codec::rose::packet::{self, Lci};
+use crate::station;
 use crate::types::rose::{Address, Digit, Prefix};
-use crate::types::{port, station, time};
+use crate::types::{port, time};
 
 pub const DIGIPEATERS: usize = 6;
 
@@ -598,7 +599,7 @@ pub enum Workaround {
 }
 
 impl Workaround {
-    pub(super) fn known(n: i32) -> Option<Self> {
+    pub(crate) fn known(n: i32) -> Option<Self> {
         match v1::rose::Workaround::try_from(n).ok()? {
             v1::rose::Workaround::Unspecified => None,
             v1::rose::Workaround::LongDataPackets => Some(Self::LongDataPackets),

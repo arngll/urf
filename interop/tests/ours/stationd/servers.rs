@@ -406,7 +406,7 @@ async fn a_registered_ssh_key_logs_its_owner_in_whatever_its_comment_says() {
     let line = format!("{} hiram@shack", registered.public_key().to_openssh().unwrap().trim_end());
     let identities = userd::identity::store::Handle::open(&data.join("identity.db")).unwrap();
     identities
-        .update(&urf::types::station::testing::who("N7LEM"), move |record| record.ssh_keys = line)
+        .update(&urf::station::testing::who("N7LEM"), move |record| record.ssh_keys = line)
         .unwrap();
     let mut child = support::stationd_up(dir.path(), &config(&data), &[]);
     let at = child.bound("ssh", WITHIN);

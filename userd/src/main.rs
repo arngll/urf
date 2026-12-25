@@ -3,7 +3,7 @@
 use anyhow::Context as _;
 
 use urf::service::Service;
-use urf::types::station;
+use urf::station;
 use urf::types::time::Clock;
 use userd::command::{self, Command};
 use userd::config::Config;

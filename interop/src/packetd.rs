@@ -6,10 +6,11 @@
 use std::time::Duration;
 
 use urf::packet::{Arrival, Calls, Circuit, Closed, Endpoint, Handle, Received};
+use urf::station as stations;
 use urf::types::ax25::Frame;
 use urf::types::netrom::Alias;
 use urf::types::netrom::routing::Quality;
-use urf::types::{port, rose, station as stations};
+use urf::types::{port, rose};
 use urf::wire::calls::{self, Ax25, Bind, Rose};
 use urf::wire::monitor::{self, Event, Observed, Watch, Watched};
 use urf::wire::{Settings, ax25, netrom, rose as x25};

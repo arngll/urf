@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: ISC
 
 use rustix::io::Errno;
-use urf::types::station::testing::id;
+use urf::station::testing::id;
+use urf::station::wire::Identity;
 use urf::types::{port, rose};
-use urf::wire::station::Identity;
 use urf::wire::{self, netrom};
 
 use super::*;

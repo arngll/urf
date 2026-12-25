@@ -3,9 +3,9 @@
 use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
-use urf::types::station;
+use urf::station;
+use urf::station::wire::Conditions;
 use urf::wire::link::{Mode, Reception};
-use urf::wire::station::Conditions;
 
 pub(crate) const PERIOD: Duration = Duration::from_secs(5 * 60);
 pub(crate) const KEPT_FOR: Duration = Duration::from_secs(24 * 60 * 60);

@@ -2,9 +2,9 @@
 
 use packet_api::v1::ErrorReason;
 use tonic::Status;
+use urf::station;
+use urf::station::wire::{Loopback, RouteRemove, Routes};
 use urf::types::netrom::routing::{self, Word};
-use urf::types::station;
-use urf::wire::station::{Loopback, RouteRemove, Routes};
 use urf::wire::{ax25, netrom, rose, status};
 
 use super::{Service, not_offered, stopping};

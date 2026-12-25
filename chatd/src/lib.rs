@@ -19,7 +19,7 @@ use tonic::transport::Server;
 use tonic::transport::server::Router;
 use urf::circuit::Circuit;
 use urf::packetd::Protocol;
-use urf::types::station;
+use urf::station;
 use urf::types::time::Clock;
 
 use crate::config::Config;

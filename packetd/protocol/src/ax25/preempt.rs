@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: ISC
 
 use urf::codec::ax25::Path;
-use urf::codec::station::WireId;
-use urf::types::station;
+use urf::station;
+use urf::station::codec::WireId;
 
 use super::n_n;
 

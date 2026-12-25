@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: ISC
 
-use urf::types::station;
+use urf::station;
 
 #[derive(Debug, Default)]
 pub struct Recorded {

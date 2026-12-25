@@ -2,11 +2,11 @@
 
 use urf::dial::SocketPath;
 use urf::packet::double::serve_control;
+use urf::station::wire::{Neighbor, NeighborOptions, NeighborRemove, RouteRemove, Routes};
 use urf::types::netrom::routing::Quality;
 use urf::types::rose::Address;
 use urf::wire::netrom::NeighborSettings;
 use urf::wire::rose::Route;
-use urf::wire::station::{Neighbor, NeighborOptions, NeighborRemove, RouteRemove, Routes};
 
 use super::*;
 use crate::testing::addresses::FAR;

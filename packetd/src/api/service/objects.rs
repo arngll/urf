@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: ISC
 
 use tonic::Status;
+use urf::station::wire::{Objects, ProtocolObjects};
 use urf::wire::arngll::{self, Arngll};
 use urf::wire::ax25;
 use urf::wire::calls::{Circuit, CircuitStatus, Endpoint, EndpointStatus};
 use urf::wire::rose::SwitchedCall;
-use urf::wire::station::{Objects, ProtocolObjects};
 
 use super::super::clients::Contact;
 use super::super::descriptor::Descriptor;

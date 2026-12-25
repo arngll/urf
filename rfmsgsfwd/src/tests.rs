@@ -4,7 +4,7 @@ use rand::SeedableRng;
 
 use messagesd_client::test_util::recording_forward;
 use urf::config::MailConfig;
-use urf::wire::station::Client;
+use urf::station::wire::Client;
 
 use super::given::Given;
 use super::*;

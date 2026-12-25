@@ -5,8 +5,9 @@ use std::process::Command;
 use std::time::Duration;
 
 use jiff::Timestamp;
+use urf::station;
 use urf::types::fwd_history::Outcome;
-use urf::types::{message, station};
+use urf::types::message;
 
 use super::Stores;
 
@@ -18,7 +19,7 @@ const WRITER: &str = "URF_STORE_WRITER";
 const TEST: &str = "store::processes_tests::two_processes_writing_one_set_of_stores_lose_nothing";
 
 fn opened(dir: &Path) -> Stores {
-    Stores::open(dir, &urf::types::station::testing::id("N7LEM")).unwrap()
+    Stores::open(dir, &urf::station::testing::id("N7LEM")).unwrap()
 }
 
 fn station(n: usize) -> station::Callsign {

@@ -8,9 +8,9 @@ use tonic::{Status, Streaming};
 
 use urf::circuit::{Circuit, Reader, Sender};
 use urf::dial::Address;
+use urf::station;
 use urf::transport::Protocol;
 use urf::types::circuit::{Received, Terminal};
-use urf::types::station;
 use urf::wire::Malformed;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

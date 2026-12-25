@@ -6,10 +6,10 @@ use std::time::Duration;
 
 use packet_api::v1::ErrorReason;
 use rustix::io::Errno;
-use urf::codec::station::WireId;
 use urf::packet::{Calls, Closed, Error};
+use urf::station;
+use urf::station::codec::WireId;
 use urf::types::interface;
-use urf::types::station;
 use urf::wire::calls::Cause;
 use urf::wire::{Bounded, Local};
 

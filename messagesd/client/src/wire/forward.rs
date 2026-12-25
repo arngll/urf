@@ -3,8 +3,9 @@
 use bytes::Bytes;
 use messages_api::v1;
 use urf::mail::{Attachment, Delivery};
+use urf::station;
 use urf::types::fwd_history::Outcome;
-use urf::types::{message, station};
+use urf::types::message;
 use urf::wire::{Malformed, length, moment, span};
 use urf_forward::fbb::proposal::{self, Disposition, Kind, Proposal};
 use urf_forward::fbb::sid::{Offer, SidFlags};

@@ -2,8 +2,8 @@
 
 use messagesd_client::message::Requester;
 use urf::mail::BbsConfig;
+use urf::station;
 use urf::types::message;
-use urf::types::station;
 
 use super::*;
 use crate::session::Proven;
@@ -79,7 +79,7 @@ async fn say_as_sysop(ui: &mut TextUi, caller: &str, line: &str) -> Vec<Response
 }
 
 fn session_of(caller: &str, proven: Proven) -> State {
-    let id = urf::types::station::Id::parse(caller).unwrap();
+    let id = urf::station::Id::parse(caller).unwrap();
     State::new(id, proven, id, userd::test_util::sessions())
 }
 
@@ -863,7 +863,7 @@ async fn a_forwarding_partners_welcome_opens_with_the_sid_it_is_offered() {
 async fn the_sid_a_forward_session_announces_is_one_we_recognize() {
     let session = urf_forward::session::LinePhase::AwaitingSid(
         urf_forward::session::AwaitingSid::new_outgoing(
-            &urf::config::ForwardRemoteConfig::new(urf::types::station::Id::parse("W1AW").unwrap()),
+            &urf::config::ForwardRemoteConfig::new(urf::station::Id::parse("W1AW").unwrap()),
             Vec::new(),
         ),
     );
@@ -884,7 +884,7 @@ async fn the_sid_a_forward_session_announces_is_one_we_recognize() {
 
 #[tokio::test]
 async fn operator_calls_the_talk_service_and_names_no_port() {
-    let talk = urf::types::station::testing::id("N7LEM-6");
+    let talk = urf::station::testing::id("N7LEM-6");
     let config = BbsConfig { operator: Some(talk), ..make_bbs_config() };
     let t = TestBbs::configured(config);
     let mut ui = t.ui("N7LEM");

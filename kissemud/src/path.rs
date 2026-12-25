@@ -2,7 +2,7 @@
 
 use std::fmt;
 
-use urf::types::station;
+use urf::station;
 use urf::wire::ax25;
 
 #[derive(Debug, Clone, PartialEq, Eq)]

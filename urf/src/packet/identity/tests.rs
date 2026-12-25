@@ -9,12 +9,12 @@ use strum::IntoEnumIterator;
 
 use super::*;
 use crate::packet::double::{Double, serve_control};
+use crate::station::testing::id;
+use crate::station::wire::{NeighborOptions, Routes};
 use crate::types::rose::{Address, MaxCalls};
-use crate::types::station::testing::id;
 use crate::wire::Bounded;
 use crate::wire::ax25;
 use crate::wire::link::{Framing, Modulation};
-use crate::wire::station::{NeighborOptions, Routes};
 
 async fn control(double: Double) -> (tempfile::TempDir, Control) {
     let dir = tempfile::tempdir().unwrap();
@@ -130,7 +130,7 @@ fn a_packetctl_file_is_where_packetd_is_and_the_identity_neighbors_and_routes_it
     assert_eq!(
         file.identity,
         Identity {
-            station: station::Identity {
+            station: station::wire::Identity {
                 netrom: Some(netrom::Node {
                     id: id("KZ2X-1"),
                     alias: Some(Alias::new("KZ2X").unwrap()),
@@ -727,13 +727,13 @@ fn a_digipeaters_packetctl_file_names_only_its_port() {
     assert_eq!(
         file.identity,
         Identity {
-            station: station::Identity {
+            station: station::wire::Identity {
                 ports: vec![PortIdentity {
                     port: port("2m"),
                     digipeat: vec![id("WIDE1-1")],
                     address: Some(id("N7LEM-1")),
                 }],
-                ..station::Identity::default()
+                ..station::wire::Identity::default()
             },
             neighbors: Vec::new(),
             routes: Vec::new(),

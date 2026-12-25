@@ -9,10 +9,11 @@ use crate::config::services::{
 };
 use crate::config::{ForwardRemoteConfig, ForwardVia, MailConfig, Security, TncConfig};
 use crate::packet::identity::{Netrom, NetromRoute, Port, PortNeighbor, Reserve};
+use crate::station;
+use crate::station::wire::PortIdentity;
+use crate::types::port;
 use crate::types::rose::Prefix;
-use crate::types::{port, station};
 use crate::wire::rose;
-use crate::wire::station::PortIdentity;
 
 pub fn summary(sc: &crate::config::Config) -> Vec<String> {
     let mut out = station_lines(sc);

@@ -10,7 +10,7 @@ use maud::{Html, html};
 use crate::layout;
 use chatd_client::chat::{User, Via};
 use chatd_client::conference::ChatLink;
-use urf::types::station;
+use urf::station;
 
 /// Module-specific CSS rules for config pages.
 const EXTRA_CSS: &str = r#"
@@ -112,10 +112,10 @@ pub(crate) fn page_chat_status(node_id: &station::Id, users: &[User], links: &[C
 #[cfg(test)]
 mod tests {
     use super::*;
-    use urf::types::station::testing::id;
+    use urf::station::Id;
+    use urf::station::testing::id;
 
     use chatd_client::chat::{Life, LinkId, Topic};
-    use urf::types::station::Id;
 
     fn user(id: &str, name: &str, qth: &str, via: Via) -> User {
         User {

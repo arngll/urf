@@ -17,9 +17,9 @@ use internet_utils::answering::{Answering, Visitor};
 use internet_utils::handler::Given;
 use urf::circuit::{Circuit, pair};
 use urf::config::listener;
+use urf::station;
 use urf::transport::Protocol;
 use urf::types::circuit::{Close, Reason, Received, Size, Terminal};
-use urf::types::station;
 use userd_client::auth::{AuthService, Refused};
 
 const LOGIN_PROMPT: &[u8] = b"user: ";
@@ -184,7 +184,7 @@ where
 async fn srp_login<S>(
     telnet: &mut TelnetStream<S>,
     auth: &AuthService,
-    operator: &urf::types::station::Callsign,
+    operator: &urf::station::Callsign,
 ) -> Result<bool, codec::Error>
 where
     S: AsyncRead + AsyncWrite + Unpin,

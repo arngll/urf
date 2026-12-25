@@ -7,9 +7,9 @@ use urf::kdl::{
     kdl_strings, required, string_of, tcp_address,
 };
 use urf::listen::Listen;
+use urf::station;
 use urf::types::aprs::Symbol;
 use urf::types::geo::Position;
-use urf::types::station;
 use urf::wire::ax25::Path;
 
 /// Compute APRS-IS passcode from a callsign.

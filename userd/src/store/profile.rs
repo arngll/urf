@@ -16,7 +16,7 @@ use urf::types::message;
 
 use jiff::Timestamp;
 use rusqlite::{OptionalExtension, Transaction, params, params_from_iter};
-use urf::types::station;
+use urf::station;
 
 use urf::store::error::StoreError;
 use urf::store::parse_db_timestamp;
@@ -320,7 +320,7 @@ fn do_all_profiles(conn: &Reader<'_>) -> Result<Vec<user::Profile>, StoreError> 
 mod tests {
     use super::*;
     use jiff::Timestamp;
-    use urf::types::station::testing::who;
+    use urf::station::testing::who;
 
     fn open_memory() -> Handle {
         Handle::open(Path::new(":memory:")).unwrap()

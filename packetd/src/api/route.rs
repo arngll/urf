@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: ISC
 
-use urf::types::station;
+use urf::station;
 use urf::wire::ax25::{ClientPid, Dial, Path};
 use urf::wire::link::Mode;
 

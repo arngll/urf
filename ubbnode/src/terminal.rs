@@ -9,8 +9,8 @@ use tokio_util::sync::CancellationToken;
 use urf::circuit::{Sender, tty};
 use urf::packetd::{Protocol as Packetd, handed};
 use urf::retry::Backoff;
-use urf::station::Socket;
-use urf::station::lookup::Service;
+use urf::stationd::Socket;
+use urf::stationd::lookup::Service;
 use urf::transport::Protocol;
 use urf::wire::monitor::Event;
 use urf_term::{Mode, Tty, TtyWriter};
@@ -43,7 +43,7 @@ pub(crate) async fn handed(
     hold: Duration,
     monitor: broadcast::Sender<Event>,
 ) -> anyhow::Result<Terminal> {
-    let connection = urf::station::handed_connection()?;
+    let connection = urf::stationd::handed_connection()?;
     let handed::Call { info, circuit, over, protocol, .. } =
         handed::Call::answer(connection, monitor).await?;
     let tty::Attachment { reader, writer, sender, hung_up, hearing } =

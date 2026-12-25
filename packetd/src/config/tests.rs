@@ -4,8 +4,8 @@
 
 use super::*;
 
+use urf::station::testing::id;
 use urf::types::arngll::testing::ham;
-use urf::types::station::testing::id;
 use urf::wire::link::{Framing, Modulation};
 
 impl PortConfig {

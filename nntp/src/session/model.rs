@@ -4,7 +4,8 @@ use jiff::Timestamp;
 use proptest::prelude::*;
 
 use super::{Article, ArticleParts, Group, GroupList, Listing, Response, Session, Wildmat};
-use urf::types::{message, station};
+use urf::station;
+use urf::types::message;
 
 #[derive(Debug, Clone)]
 enum Op {
