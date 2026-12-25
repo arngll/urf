@@ -16,12 +16,11 @@ test-util = ["dep:tokio-stream"]
 chat-api.workspace = true
 jiff.workspace = true
 prost.workspace = true
-prost-types.workspace = true
 thiserror.workspace = true
 tokio.workspace = true
 tokio-stream = { workspace = true, optional = true }
 tonic.workspace = true
-urf = { path = "../../urf", default-features = false, features = ["dial"] }
+urf = { path = "../../urf", default-features = false, features = ["dial", "packet-api"] }
 zmq.workspace = true
 
 [dev-dependencies]

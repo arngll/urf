@@ -6,6 +6,7 @@ use tonic::transport::Channel;
 
 use urf::netrom;
 use urf::station;
+use urf::time;
 
 use crate::Error;
 use crate::chat::{Life, LinkId, Topic as Room, User, Via};
@@ -321,7 +322,7 @@ impl TryFrom<v1::Down> for Down {
     fn try_from(down: v1::Down) -> Result<Self, Error> {
         use v1::down::Message as M;
         let at = down.at.ok_or(Error::Malformed("time"))?;
-        let at = Timestamp::new(at.seconds, at.nanos).map_err(malformed("time"))?;
+        let at = time::timestamp(&at).map_err(malformed("time"))?;
         let event = match down.message.ok_or(Error::Malformed("message"))? {
             M::Arrived(arrived) => {
                 Event::Arrived { topic: topic(arrived.topic)?, member: member(arrived.member)? }
@@ -389,10 +390,7 @@ impl From<&Down> for v1::Down {
             }
         };
         Self {
-            at: Some(prost_types::Timestamp {
-                seconds: down.at.as_second(),
-                nanos: down.at.subsec_nanosecond(),
-            }),
+            at: Some(time::wire_timestamp(down.at)),
             origin: Some((&down.origin).into()),
             sequence: down.sequence,
             message: Some(message),
