@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: ISC
 
+use urf::transport::Protocol;
 use urf_config::{AtCall, ForwardRemoteConfig};
+use userd_client::sessions::{Opened, Opening, Terminal};
 
 use super::*;
-use crate::test_util::{absent_users, stores};
+use crate::test_util::{absent_sessions, absent_users, stores};
 
 const NOW: Timestamp = Timestamp::constant(1_700_000_000, 0);
 
@@ -24,6 +26,7 @@ fn setup(forwarding: Forwarding, users: userd_client::Client) -> Setup {
         housekeeping: HousekeepingConfig::default(),
         profiles: users.profiles,
         wp: users.wp,
+        sessions: absent_sessions(),
         stores: stores(),
         autofwd: AutofwdConfig::default(),
         my_id: id("N7LEM"),
@@ -603,4 +606,111 @@ async fn a_forward_task_that_has_ended_is_an_error_to_whoever_asks_it() {
     let gone = handle.partners().await.unwrap_err();
     assert!(matches!(gone, Error::Gone), "{gone:?}");
     assert_eq!(gone.to_string(), "forward task gone");
+}
+
+async fn connected(sessions: &Sessions, caller: &str) -> Opened {
+    let opening = Opening {
+        number: None,
+        caller: id(caller),
+        protocol: Protocol::Telnet,
+        service: "bbs".to_owned(),
+        pid: None,
+        since: NOW,
+        remote: None,
+        port: None,
+        terminal: Terminal::Holder,
+    };
+    sessions.open(&opening).await.unwrap()
+}
+
+fn telling(sessions: &Sessions) -> Scheduled {
+    let partner =
+        ForwardRemoteConfig { fwd_interval: None, ..ForwardRemoteConfig::new(id("W1AW")) };
+    let forwarding = Forwarding::new(vec![partner], id("N7LEM"));
+    let users = userd::test_util::served().client;
+    scheduled(Setup { sessions: sessions.clone(), ..setup(forwarding, users) })
+}
+
+async fn next_told(opened: &mut Opened) -> Option<String> {
+    let told = tokio::time::timeout(Duration::from_secs(20), opened.told.next());
+    told.await.expect("the session is told something").unwrap()
+}
+
+#[tokio::test]
+async fn the_addressee_of_a_message_from_a_partner_is_told_of_it() {
+    let sessions = userd::test_util::sessions();
+    let mut kz2x = connected(&sessions, "KZ2X-7").await;
+    let Scheduled { forward, .. } = telling(&sessions);
+
+    let lunch = delivery(message::Type::Personal, "KZ2X", "", "BID1", "Lunch", b"noon");
+    forward.receive_message(lunch).await.unwrap().unwrap();
+
+    assert_eq!(
+        next_told(&mut kz2x).await.as_deref(),
+        Some("\n*** N7LEM: new message from VK2DOT: Lunch\n")
+    );
+}
+
+#[tokio::test]
+async fn nobody_is_told_of_a_message_that_is_not_new_personal_mail_for_a_user_here() {
+    let sessions = userd::test_util::sessions();
+    let mut vk2dot = connected(&sessions, "VK2DOT").await;
+    let Scheduled { forward, messages, .. } = telling(&sessions);
+    let create = |new: message::New| messages.create_message(new, "text").unwrap();
+    let bulletin = message::Type::Bulletin;
+    create(message::New { msg_type: bulletin, ..note("VK2DOT", "A bulletin") });
+    let onward = urf_mail::message::testing::station("VK2DOT", "W1AW");
+    let onward = create(message::New { dst: onward, ..note("VK2DOT", "For W1AW's BBS") });
+    create(message::New { from: "VK2DOT".into(), ..note("K1ABC", "The sender's copy") });
+    create(message::New { held: true, ..note("VK2DOT", "Held") });
+    create(message::New { from: "VK2DOT".into(), ..note("VK2DOT", "To myself") });
+
+    assert_eq!(forward.route_pending().await.unwrap(), 5);
+
+    assert_eq!(messages.pending_for_remote(&id("W1AW")).unwrap(), [onward]);
+    assert_eq!(
+        next_told(&mut vk2dot).await.as_deref(),
+        Some("\n*** N7LEM: new message from VK2DOT: To myself\n")
+    );
+    vk2dot.seat.hang_up().await.unwrap();
+    assert_eq!(next_told(&mut vk2dot).await, None, "one line and no more");
+}
+
+#[tokio::test]
+async fn a_message_that_is_routed_again_is_not_told_again() {
+    let sessions = userd::test_util::sessions();
+    let mut vk2dot = connected(&sessions, "VK2DOT").await;
+    let Scheduled { forward, messages, .. } = telling(&sessions);
+    messages.create_message(note("VK2DOT", "Lunch"), "noon").unwrap();
+    assert_eq!(forward.route_pending().await.unwrap(), 1);
+    assert_eq!(
+        next_told(&mut vk2dot).await.as_deref(),
+        Some("\n*** N7LEM: new message from N7LEM: Lunch\n")
+    );
+
+    messages.create_message(note("VK2DOT", "Dinner"), "six").unwrap();
+    assert_eq!(forward.reroute().await.unwrap(), 1);
+
+    assert_eq!(
+        next_told(&mut vk2dot).await.as_deref(),
+        Some("\n*** N7LEM: new message from N7LEM: Dinner\n")
+    );
+    vk2dot.seat.hang_up().await.unwrap();
+    assert_eq!(next_told(&mut vk2dot).await, None, "one line and no more");
+}
+
+#[tokio::test]
+async fn a_message_is_stored_and_routed_without_waiting_for_userd_to_tell_its_addressee() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("userd");
+    let _silent = tokio::net::UnixListener::bind(&path).unwrap();
+    let sessions = Sessions::at(&urf::dial::Address::Unix(path));
+    let Scheduled { forward, messages, .. } = telling(&sessions);
+
+    let lunch = delivery(message::Type::Personal, "KZ2X", "", "BID1", "Lunch", b"noon");
+    let receiving = tokio::time::timeout(urf::dial::REPLY / 2, forward.receive_message(lunch));
+    let received = receiving.await.expect("userd is not waited for").unwrap().unwrap();
+
+    assert_eq!(messages.read_body(received).unwrap(), "noon");
+    assert_eq!(messages.unrouted().unwrap(), []);
 }

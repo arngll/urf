@@ -17,15 +17,17 @@ use tonic::Request;
 use urf::dial::Address;
 use urf::station;
 use urf::stationd::testing::serving::{self, Raw, raw, refused};
+use urf::transport::Protocol;
 use urf_config::{ForwardRemoteConfig, MailConfig, MailFilterConfig};
 use urf_forward::fbb::proposal::{self, Disposition, Proposal};
 use urf_forward::fbb::sid::Offer;
 use urf_mail::Delivery;
 use urf_mail::message;
+use userd_client::sessions::{Opening, Terminal};
 
 use crate::Station;
 use crate::store::Stores;
-use crate::test_util::{Served, served, served_with, socket, station, stores};
+use crate::test_util::{Served, served, served_as, served_with, socket, station, stores};
 
 const WITHIN: Duration = Duration::from_secs(20);
 const STOPPING: &str = "messagesd: the station is shutting down";
@@ -310,6 +312,33 @@ async fn once_told_to_start_no_new_forward_no_partner_is_named_and_a_session_goe
     assert_eq!(waiting.iter().map(|entry| entry.msg_id).collect::<Vec<_>>(), [sent]);
     forward.confirm_sent(sent, id("W1AW")).await.unwrap();
     assert_eq!(forward.tx_queue(&id("W1AW")).await.unwrap(), []);
+}
+
+#[tokio::test]
+async fn a_user_is_told_of_a_message_that_another_submits_once_it_is_routed() {
+    let sessions = userd::test_util::sessions();
+    let opening = Opening {
+        number: None,
+        caller: id("KZ2X"),
+        protocol: Protocol::Telnet,
+        service: "bbs".to_owned(),
+        pid: None,
+        since: super::NOW,
+        remote: None,
+        port: None,
+        terminal: Terminal::Holder,
+    };
+    let mut kz2x = sessions.open(&opening).await.unwrap();
+    let users = userd::test_util::served().client;
+    let Served { client, .. } =
+        served_as(stores(), Station { users, sessions, ..station(&id("N7LEM")) });
+    let dst = urf_mail::message::testing::station("KZ2X", "");
+
+    client.messages.submit(Delivery { dst, ..delivery("1_VK2DOT") }).await.unwrap();
+    assert_eq!(client.forward(&[]).route_pending().await.unwrap(), 1);
+
+    let told = tokio::time::timeout(WITHIN, kz2x.told.next()).await.expect("KZ2X is told");
+    assert_eq!(told.unwrap().as_deref(), Some("\n*** N7LEM: new message from VK2DOT: Hello\n"));
 }
 
 fn messagesd_asking(userd: PathBuf, stores: Stores) -> UnixStream {
