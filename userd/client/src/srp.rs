@@ -67,7 +67,7 @@ pub struct Registration {
 /// # Examples
 ///
 /// ```
-/// use urf::crypto::srp;
+/// use userd_client::srp;
 ///
 /// let reg = srp::register(&mut rand::rng(), b"N7LEM", b"s3cret");
 /// assert_eq!(reg.salt.len(), 32);
@@ -102,7 +102,7 @@ pub enum AuthError {
 /// # Usage
 ///
 /// ```rust
-/// use urf::crypto::srp::{self, ServerSession, ClientSession};
+/// use userd_client::srp::{self, ServerSession, ClientSession};
 ///
 /// let mut rng = rand::rng();
 ///

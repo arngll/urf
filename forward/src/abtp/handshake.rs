@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: ISC
 
-use urf::crypto::srp::{ClientSession, Proved};
 use urf::mail::abtp::Key;
 use urf::station;
+use userd_client::srp::{ClientSession, Proved};
 use winnow::binary::be_u16;
 use winnow::error::ContextError;
 use winnow::prelude::*;
@@ -175,8 +175,8 @@ mod tests {
     mod properties;
 
     use super::*;
-    use urf::crypto::srp;
-    use urf::crypto::srp::ServerSession;
+    use userd_client::srp;
+    use userd_client::srp::ServerSession;
 
     fn n7lem() -> station::Id {
         station::Id::parse("N7LEM").unwrap()

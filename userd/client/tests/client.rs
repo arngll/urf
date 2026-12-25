@@ -6,7 +6,6 @@ use std::time::{Duration, Instant};
 use jiff::{SignedDuration, Timestamp};
 use rand::SeedableRng;
 use rand::rngs::StdRng;
-use urf::crypto::srp;
 use urf::dial::Address;
 use urf::mail::user::testing::NOW;
 use urf::mail::{message, user, wp};
@@ -17,6 +16,7 @@ use userd::test_util::{listening, served};
 use userd_client::Client;
 use userd_client::auth::{Challenge, Flags, Login, Refused, Role};
 use userd_client::sessions::{Opened, Opening, Terminal};
+use userd_client::srp;
 
 const BOUND: Duration = Duration::from_secs(10);
 

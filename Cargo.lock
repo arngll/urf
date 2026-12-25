@@ -5329,6 +5329,7 @@ dependencies = [
  "tonic",
  "urf",
  "urf-forward",
+ "userd-client",
  "winnow 1.0.5",
 ]
 
@@ -7359,14 +7360,11 @@ dependencies = [
  "proptest",
  "prost",
  "prost-types",
- "rand 0.10.5",
  "rusqlite",
  "rustix 1.1.6",
  "serde",
  "serde_json",
- "sha2 0.10.9",
  "sha2 0.11.3",
- "srp",
  "station-api",
  "strsim 0.11.1",
  "strum",
@@ -7428,6 +7426,7 @@ dependencies = [
  "thiserror 2.0.21",
  "tokio-util",
  "urf",
+ "userd-client",
  "winnow 1.0.5",
 ]
 
@@ -7728,6 +7727,8 @@ dependencies = [
  "prost",
  "prost-types",
  "rand 0.10.5",
+ "sha2 0.10.9",
+ "srp",
  "strum",
  "tempfile",
  "thiserror 2.0.21",

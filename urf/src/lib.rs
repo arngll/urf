@@ -6,7 +6,7 @@
 //! file declares the modules in groups:
 //!
 //! - [`station`], [`port`], [`interface`], [`ax25`], [`netrom`], [`rose`],
-//!   [`arngll`], [`ip`], [`arp`], [`time`], [`duration`], [`crypto`],
+//!   [`arngll`], [`ip`], [`arp`], [`time`], [`duration`],
 //!   [`convers`]: the domain's types.
 //! - [`kdl`], [`listen`], [`dial`], [`transport`], [`packet`],
 //!   [`retry`], [`telemetry`], [`shutdown`]: KDL helpers, serving and
@@ -33,8 +33,6 @@ pub mod arngll;
 pub mod arp;
 pub mod ax25;
 pub mod convers;
-#[cfg(feature = "full")]
-pub mod crypto;
 #[cfg(feature = "packet-api")]
 pub mod duration;
 pub mod interface;

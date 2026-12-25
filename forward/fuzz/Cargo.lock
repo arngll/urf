@@ -2265,6 +2265,7 @@ name = "station-api"
 version = "0.1.0"
 dependencies = [
  "prost",
+ "prost-types",
  "tonic",
  "tonic-prost",
  "tonic-prost-build",
@@ -2808,14 +2809,11 @@ dependencies = [
  "packet-api",
  "port-file",
  "prost-types",
- "rand 0.10.5",
  "rusqlite",
  "rustix 1.1.6",
  "serde",
  "serde_json",
- "sha2 0.10.9",
  "sha2 0.11.3",
- "srp",
  "station-api",
  "strsim",
  "strum",
@@ -2858,6 +2856,7 @@ dependencies = [
  "thiserror 2.0.21",
  "tokio-util",
  "urf",
+ "userd-client",
  "winnow 1.0.5",
 ]
 
@@ -2897,6 +2896,36 @@ dependencies = [
  "idna",
  "percent-encoding",
  "serde",
+]
+
+[[package]]
+name = "user-api"
+version = "0.1.0"
+dependencies = [
+ "prost",
+ "prost-types",
+ "tonic",
+ "tonic-prost",
+ "tonic-prost-build",
+]
+
+[[package]]
+name = "userd-client"
+version = "0.1.0"
+dependencies = [
+ "bitflags",
+ "jiff",
+ "log",
+ "prost-types",
+ "rand 0.10.5",
+ "sha2 0.10.9",
+ "srp",
+ "strum",
+ "thiserror 2.0.21",
+ "tokio",
+ "tonic",
+ "urf",
+ "user-api",
 ]
 
 [[package]]

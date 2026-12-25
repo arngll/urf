@@ -199,7 +199,7 @@ over `urf_forward::session`.
 ### SRP-6a Key Exchange
 
 The exchange (`urf_forward::abtp::handshake`, sans-IO over
-`urf::crypto::srp`) takes place on the raw circuit, COBS-framed,
+`userd_client::srp`) takes place on the raw circuit, COBS-framed,
 before the first ABTP frame.  Each of its messages begins with a type
 byte:
 

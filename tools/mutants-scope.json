@@ -39,8 +39,6 @@
     "urf/src/duration.rs",
     "urf/src/ip.rs",
     "urf/src/arp.rs",
-    "urf/src/crypto.rs",
-    "urf/src/crypto/srp.rs",
     "urf/src/monitor.rs",
     "urf/src/monitor/testing.rs",
     "urf/src/circuit.rs",

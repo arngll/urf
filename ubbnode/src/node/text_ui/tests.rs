@@ -287,7 +287,7 @@ async fn connect_returns_transition() {
 /// The line a station with the caller's password would send in answer to
 /// `challenge`.
 fn prove(challenge: &str, call: &str, password: &str) -> String {
-    use urf::crypto::srp;
+    use userd_client::srp;
     let mut words = challenge.split_whitespace();
     assert_eq!(words.next(), Some("SRP"), "the challenge names SRP: {challenge:?}");
     let salt = hex::decode(words.next().expect("a salt")).expect("hex");

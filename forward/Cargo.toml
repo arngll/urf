@@ -33,6 +33,7 @@ strum.workspace = true
 thiserror.workspace = true
 tokio-util.workspace = true
 urf.workspace = true
+userd-client.workspace = true
 winnow.workspace = true
 
 [dev-dependencies]

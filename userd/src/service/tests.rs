@@ -3,7 +3,6 @@
 use rand::SeedableRng;
 use rand::rngs::StdRng;
 use tonic::Request;
-use urf::crypto::srp;
 use urf::mail::message;
 use urf::mail::user::testing::NOW;
 use urf::mail::user::{Change, Known, Profile, Query, Said, Source};
@@ -17,6 +16,7 @@ use user_api::v1::accounts_server::Accounts as _;
 use user_api::v1::log_in_reply::Answer;
 use user_api::v1::profiles_client::ProfilesClient;
 use user_api::v1::white_pages_client::WhitePagesClient;
+use userd_client::srp;
 
 use super::accounts::Accounts;
 use crate::identity::{CHALLENGE_TTL, Local, store};
