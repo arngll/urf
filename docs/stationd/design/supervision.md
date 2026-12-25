@@ -303,7 +303,16 @@ Last, stationd ends what is left, from the callers inward:
    It sends SIGTERM to one, waits up to five seconds for it to exit,
    kills it if it has not, and then goes on to the one before.  packetd
    has disconnected its links by now, so the five seconds do not cut
-   that short.
+   that short.  A modem has 25 seconds (`MODEM_STOP` in
+   `stationd/src/supervisor.rs`).  packetd has only handed the last
+   frames to it, among them the disconnects that the far stations are
+   waiting for, and the modem still has to wait for a clear channel and
+   transmit them.  timberwolf exits within 20 seconds of the signal
+   ([channel-access](../../timberwolf/design/channel-access.md)), and
+   within a fraction of a second if it has nothing to send, so the longer
+   limit delays the station only when there is something to wait for.  A
+   modem that is killed while it transmits cuts its frame off, and one
+   that keys the radio with a GPIO pin leaves it keyed.
 
 No step can keep the station from stopping.  Each request has a limit on
 how long its answer may take, and a program that is not running, or does

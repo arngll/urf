@@ -288,7 +288,9 @@ sent.  It waits for at most `TRANSMITTERS_LIMIT` (15 s) and then
 call to a device.  timberwolf logs its name and exits without it, so it
 always exits within 20 s.  `TRANSMITTERS_LIMIT` is longer than the last
 transmission can take, so that timberwolf does not exit with the radio
-keyed unless a call to a device never returns.
+keyed unless a call to a device never returns.  stationd gives a modem
+longer than these 20 s before it kills it (see "Stopping" in
+[supervision](../../stationd/design/supervision.md)).
 
 ## Out of scope
 

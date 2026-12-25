@@ -28,6 +28,7 @@ const FIRST_WAIT: Duration = Duration::from_secs(1);
 const LONGEST_WAIT: Duration = Duration::from_secs(60);
 const SETTLED: Duration = Duration::from_secs(60);
 pub(crate) const STOP: Duration = Duration::from_secs(5);
+const MODEM_STOP: Duration = Duration::from_secs(25);
 
 #[derive(Debug)]
 struct Restarts(Backoff);
@@ -54,6 +55,7 @@ pub struct Program {
     name: String,
     path: PathBuf,
     given: Given,
+    stop_limit: Duration,
 }
 
 enum Given {
@@ -67,7 +69,9 @@ impl Program {
         path: PathBuf,
         arguments: Vec<OsString>,
     ) -> Self {
-        Self { name: name.into(), path, given: Given::Arguments(arguments) }
+        let name = name.into();
+        let stop_limit = if name == "modem" { MODEM_STOP } else { STOP };
+        Self { name, path, given: Given::Arguments(arguments), stop_limit }
     }
 }
 
@@ -182,7 +186,7 @@ impl Services {
                     environment: environment.clone(),
                     station,
                 });
-                Program { name: service.to_string(), path, given }
+                Program { name: service.to_string(), path, given, stop_limit: STOP }
             })
             .collect();
         Ok(Self { directory, programs, passers, environment, station })
@@ -198,7 +202,7 @@ impl Services {
             environment: self.environment.clone(),
             station: self.station,
         });
-        Program { name: name.into(), path, given }
+        Program { name: name.into(), path, given, stop_limit: STOP }
     }
 
     pub fn passer(&self, service: Service) -> Option<Passer> {
@@ -356,7 +360,7 @@ impl Program {
     }
 
     fn launch(&self) -> std::io::Result<Process> {
-        let Self { name, path, given } = self;
+        let Self { name, path, given, .. } = self;
         let mut command = Command::new(path);
         command.env_remove("OTEL_SERVICE_NAME").process_group(0).kill_on_drop(true);
         let (child, connected) = match given {
@@ -377,7 +381,7 @@ impl Program {
         let name = &self.name;
         let ended = tokio::select! {
             ended = process.child.wait() => ended,
-            () = stopping.cancelled() => terminate(&mut process.child, STOP).await,
+            () = stopping.cancelled() => terminate(&mut process.child, self.stop_limit).await,
         };
         match ended {
             Ok(status) if stopping.is_cancelled() => log::info!("{name} stopped: {status}"),
