@@ -15,6 +15,7 @@ use urf::child::terminate;
 use urf::config::MailConfig;
 use urf::packetd::Protocol;
 use urf::station;
+use urf::stationd::variables;
 use urf::telemetry::TelemetryConfig;
 
 use super::{Ended, Program};
@@ -64,10 +65,10 @@ impl Rfmsgsfwd {
         command
             .arg(partner.to_string())
             .stdin(Stdio::null())
-            .env("URF_STATION", self.station.to_string())
-            .env("URF_STANZA", stanza);
+            .env(variables::STATION, self.station.to_string())
+            .env(variables::STANZA, stanza);
         if let Some(client) = self.packet.client() {
-            command.env("URF_PACKETD_CLIENT", hex::encode(client));
+            command.env(variables::PACKETD_CLIENT, hex::encode(client));
         }
         command::spawn(command, &self.directory)
     }

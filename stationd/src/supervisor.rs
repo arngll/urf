@@ -23,6 +23,7 @@ use urf::dial::Address;
 use urf::retry::Backoff;
 use urf::service::{Inherited, passing};
 use urf::stationd::lookup::Service;
+use urf::stationd::variables;
 use urf::telemetry::TelemetryConfig;
 
 const FIRST_WAIT: Duration = Duration::from_secs(1);
@@ -292,7 +293,9 @@ impl Attached {
         let listener = self.answering.as_ref().map(|a| a.listener.try_clone()).transpose()?;
         let inherited =
             Inherited { station: station.into(), listener: listener.map(Into::into), passed };
-        command.stdin(Stdio::piped()).envs(self.config.iter().map(|path| ("URF_CONFIG", path)));
+        command
+            .stdin(Stdio::piped())
+            .envs(self.config.iter().map(|path| (variables::CONFIG, path)));
         urf::service::pass(inherited, command.as_std_mut())?;
         let mut child = command.spawn()?;
         if let Some(mut stdin) = child.stdin.take() {

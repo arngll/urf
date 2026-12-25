@@ -4,6 +4,7 @@ pub(crate) mod descriptors;
 pub mod lookup;
 pub mod started;
 pub mod tty;
+pub mod variables;
 
 use std::os::fd::{AsFd, FromRawFd, OwnedFd};
 use std::process::Command;

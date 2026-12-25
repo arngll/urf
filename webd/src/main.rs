@@ -17,6 +17,7 @@ use urf::monitor::{MONITOR_LOG_CAPACITY, MonitorLog, spawn_monitor_log};
 use urf::packetd::Protocol;
 use urf::service::Service;
 use urf::stationd::lookup;
+use urf::stationd::variables::CONFIG;
 use urf::time::Clock;
 use webd::connections::{Certificates, Connections, MOST};
 use webd::terminal::Node;
@@ -94,7 +95,8 @@ async fn state(
 async fn main() -> anyhow::Result<()> {
     let service =
         Service::started("webd").await.context("webd is a service that stationd starts")?;
-    let config_path = PathBuf::from(std::env::var_os("URF_CONFIG").context("URF_CONFIG is unset")?);
+    let config_path = std::env::var_os(CONFIG).with_context(|| format!("{CONFIG} is unset"))?;
+    let config_path = PathBuf::from(config_path);
     let config: Arc<Config> = urf::config::load(&config_path)?.into();
     let certificates = Certificates::load(&config)?;
     let stopping = CancellationToken::new();

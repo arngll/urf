@@ -3,10 +3,7 @@
 use urf::config::{ConfigError, ForwardRemoteConfig, MailConfig};
 use urf::station;
 use urf::station::wire::Client;
-
-const STATION: &str = "URF_STATION";
-const PACKETD_CLIENT: &str = "URF_PACKETD_CLIENT";
-const STANZA: &str = "URF_STANZA";
+use urf::stationd::variables::{PACKETD_CLIENT, STANZA, STATION};
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {

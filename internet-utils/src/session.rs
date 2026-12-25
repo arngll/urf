@@ -20,6 +20,7 @@ use urf::config::services::Attach;
 use urf::port;
 use urf::session::Ringing;
 use urf::station;
+use urf::stationd::variables;
 use urf::transport::Address;
 use urf::transport::Protocol;
 use userd_client::sessions::{self, Number, Opening, Seat, Sessions};
@@ -134,24 +135,24 @@ impl Manager {
         let mut command = Command::new(&program.path);
         command
             .args(&program.args)
-            .env("URF_REMOTE_USER", caller.id.to_string())
-            .env("URF_PROTOCOL", caller.protocol.env_word())
-            .env("URF_CONFIG", &self.config)
-            .env_remove("URF_SESSION")
-            .env_remove("URF_HANDED")
-            .env_remove("URF_AUTHENTICATED")
-            .env_remove("URF_MAY_TRANSMIT");
+            .env(variables::REMOTE_USER, caller.id.to_string())
+            .env(variables::PROTOCOL, caller.protocol.env_word())
+            .env(variables::CONFIG, &self.config)
+            .env_remove(variables::SESSION)
+            .env_remove(variables::HANDED)
+            .env_remove(variables::AUTHENTICATED)
+            .env_remove(variables::MAY_TRANSMIT);
         for name in handler::OF_THE_CONNECTION {
             command.env_remove(name);
         }
         if let Some(number) = number {
-            command.env("URF_SESSION", number.to_string());
+            command.env(variables::SESSION, number.to_string());
         }
         if caller.authenticated {
-            command.env("URF_AUTHENTICATED", "true");
+            command.env(variables::AUTHENTICATED, "true");
         }
         if caller.may_transmit {
-            command.env("URF_MAY_TRANSMIT", "true");
+            command.env(variables::MAY_TRANSMIT, "true");
         }
         command
     }
@@ -183,7 +184,7 @@ impl Manager {
         station: OwnedFd,
     ) -> std::io::Result<Child> {
         let mut command = self.command(program, caller, number);
-        command.env("URF_HANDED", "true").stdin(Stdio::from(connection));
+        command.env(variables::HANDED, "true").stdin(Stdio::from(connection));
         urf::stationd::pass(station, command.as_std_mut())?;
         command.spawn()
     }

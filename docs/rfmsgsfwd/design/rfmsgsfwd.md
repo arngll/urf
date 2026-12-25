@@ -43,6 +43,9 @@ own.  Three variables describe the forward:
 | `URF_STANZA` | an `rfmsgsfwd` block that has the partner's `forward_remote` block, and the setting that says how hierarchical addresses in it are written |
 | `URF_PACKETD_CLIENT` | the descriptor, in hexadecimal, of the packetd client for which the program acts; absent when stationd has none |
 
+stationd and `rfmsgsfwd` both take these names from
+`urf::stationd::variables`.
+
 The program needs nothing else of the station's configuration, so it is
 not told where the file is.  The stanza holds the partner's password if it
 has one.  Only the station's own user and root can read a process's

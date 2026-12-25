@@ -8,6 +8,7 @@ use tokio::net::UnixStream;
 use urf::station;
 use urf::stationd::Socket;
 use urf::stationd::lookup::Service;
+use urf::stationd::variables::{CONFIG, REMOTE_USER};
 use urf::telemetry::TelemetryConfig;
 use urf_sftp::SftpSession;
 
@@ -21,10 +22,11 @@ fn channel() -> std::io::Result<UnixStream> {
 async fn main() -> anyhow::Result<()> {
     let _telemetry = urf::telemetry::init_to_stderr("sftp", &TelemetryConfig::default())?;
     let channel = channel().context("sftp serves the channel on descriptor 0")?;
-    let user = std::env::var("URF_REMOTE_USER").context("URF_REMOTE_USER is unset")?;
-    let user = station::Id::parse(&user).context("URF_REMOTE_USER is no station ID")?;
-    let config = PathBuf::from(std::env::var_os("URF_CONFIG").context("URF_CONFIG is unset")?);
-    let config = urf::config::load(&config)?;
+    let user = std::env::var(REMOTE_USER).with_context(|| format!("{REMOTE_USER} is unset"))?;
+    let user =
+        station::Id::parse(&user).with_context(|| format!("{REMOTE_USER} is no station ID"))?;
+    let config = std::env::var_os(CONFIG).with_context(|| format!("{CONFIG} is unset"))?;
+    let config = urf::config::load(&PathBuf::from(config))?;
     let station = Socket::inherited().await?;
     let messagesd =
         station.lookup().find(Service::Messagesd).await.context("cannot find messagesd")?;

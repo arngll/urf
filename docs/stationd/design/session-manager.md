@@ -609,6 +609,9 @@ remote address or port either.  They are used to open the session in
 terminal behaves and how long the circuit's packets are
 ([term](../../term/design/term.md)).
 
+The names in the table are written in `urf::stationd::variables`, which
+every program of the station that sets or reads them uses.
+
 ### 4.7 Where each piece is
 
 | Piece | Where |

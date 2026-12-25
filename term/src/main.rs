@@ -11,12 +11,14 @@ use tokio_util::sync::CancellationToken;
 use urf::circuit::program::{Attached, Attachment};
 use urf::circuit::{Gathering, Pumped, pty};
 use urf::packetd::handed::Call;
+use urf::stationd::variables::HANDED;
 use urf_term::far_end::{FarEnd, Input};
 
 mod arguments;
 
 use arguments::{Arguments, Attach};
 
+const TERMINAL: &str = "URF_TERMINAL";
 const GRACE: Duration = Duration::from_secs(5);
 const PACLEN_WITHIN: Duration = Duration::from_secs(2);
 const GATHER_WITHIN: Duration = Duration::from_millis(250);
@@ -55,12 +57,12 @@ fn gathering(paclen: Option<NonZeroU32>) -> Gathering {
 
 fn start(arguments: &Arguments, paclen: Option<NonZeroU32>) -> std::io::Result<(Attached, Child)> {
     let mut command = Command::new(&arguments.program);
-    command.args(&arguments.args).env_remove("URF_HANDED").env_remove("URF_TERMINAL");
+    command.args(&arguments.args).env_remove(HANDED).env_remove(TERMINAL);
     let Attachment { ours, program } = match arguments.attach {
         Attach::Socket => Attachment::socket()?,
         Attach::Pty { signals } => {
             let far_end = FarEnd { input: Input::Line, paclen };
-            command.env("URF_TERMINAL", far_end.to_string());
+            command.env(TERMINAL, far_end.to_string());
             Attachment::terminal(pty::Settings { signals, echo: false })?
         }
     };

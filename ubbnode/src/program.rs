@@ -13,6 +13,9 @@ use chatd_client::conference::Conferences;
 use urf::config::services::{GatewayCall, Name};
 use urf::station;
 use urf::stationd::lookup::Service;
+use urf::stationd::variables::{
+    AUTHENTICATED, CONFIG, HANDED, MAY_TRANSMIT, PROTOCOL, REMOTE_USER, SESSION,
+};
 use urf::transport::Called;
 use urf::transport::Protocol;
 use userd_client::sessions::{Number, Sessions};
@@ -75,24 +78,24 @@ pub struct Caller {
 impl Caller {
     pub fn from_environment() -> anyhow::Result<Self> {
         let named = |name: &str| std::env::var(name).with_context(|| format!("{name} is unset"));
-        let user = named("URF_REMOTE_USER")?;
-        let protocol = named("URF_PROTOCOL")?;
-        let session = std::env::var("URF_SESSION").ok();
+        let user = named(REMOTE_USER)?;
+        let protocol = named(PROTOCOL)?;
+        let session = std::env::var(SESSION).ok();
         let is_true = |name: &str| std::env::var(name).is_ok_and(|value| value == "true");
         Ok(Self {
-            id: station::Id::parse(&user).map_err(|e| anyhow::anyhow!("URF_REMOTE_USER: {e}"))?,
+            id: station::Id::parse(&user).map_err(|e| anyhow::anyhow!("{REMOTE_USER}: {e}"))?,
             protocol: protocol
                 .parse()
-                .map_err(|_| anyhow::anyhow!("URF_PROTOCOL {protocol:?} names no protocol"))?,
-            arrival: if is_true("URF_HANDED") { Arrival::Handed } else { Arrival::Relayed },
-            authenticated: is_true("URF_AUTHENTICATED"),
-            transmit: match is_true("URF_MAY_TRANSMIT") {
+                .map_err(|_| anyhow::anyhow!("{PROTOCOL} {protocol:?} names no protocol"))?,
+            arrival: if is_true(HANDED) { Arrival::Handed } else { Arrival::Relayed },
+            authenticated: is_true(AUTHENTICATED),
+            transmit: match is_true(MAY_TRANSMIT) {
                 true => Transmit::Proved,
                 false => Transmit::Unproved,
             },
-            config: PathBuf::from(named("URF_CONFIG")?),
+            config: PathBuf::from(named(CONFIG)?),
             session: session
-                .map(|number| number.parse().with_context(|| format!("URF_SESSION {number:?}")))
+                .map(|number| number.parse().with_context(|| format!("{SESSION} {number:?}")))
                 .transpose()?,
         })
     }
