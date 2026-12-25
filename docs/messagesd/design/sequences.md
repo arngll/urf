@@ -50,8 +50,8 @@ Were the new messages what the station kept, every arriving bulletin would
 have to be added for every user, including those who have never called.
 
 A listing changes no sequence; reading does.  A bare `L` lists what is
-new, in every area, and lists it again until the user reads it or marks
-it.  This is where the BBS departs from FBB and LinBPQ, in which a
+new in the current area, and lists it again until the user reads it or
+marks it.  This is where the BBS departs from FBB and LinBPQ, in which a
 listing itself moves the mark.
 
 ## What a user types
@@ -71,7 +71,7 @@ for each area and name, with the number of members; `L [sequence NAME]`
 shows the messages.
 
 Catching up on an area is `MARK SEEN [bulletins WX]`, and `MARK SEEN
-[all]` catches up on everything.  `MARK SEEN 1042 /DELETE` makes a
+[all]` catches up on everything.  `MARK SEEN WX/42 /DELETE` makes a
 message new again.
 
 `LC` lists the bulletin areas, and says of each how many of its messages

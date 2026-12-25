@@ -52,9 +52,9 @@ that the definition names to a variant of `BbsCommands`
 sysop's commands.  The variant holds the parsed arguments, and running
 it calls the corresponding method of `Bbs`.
 
-Arguments must be fully parsed and validated before that call (a message
-number is a `message::Id`, for example), so the controller never sees
-invalid data.  The UI handles parse errors, because it has the context
+Arguments must be fully parsed and validated before that call (the number
+of a message is a `message::Number`, for example, which is never 0), so the
+controller never sees invalid data.  The UI handles parse errors, because it has the context
 to report them.
 
 ## The sysop's commands
@@ -72,7 +72,7 @@ LinBPQ's (`BBSUtilities.c` 13012-13035, `MailCommands.c` 504-640).
 
 - `HOLD <msglist>` holds messages.  LinBPQ has no command for this.
 - `UH <msglist>` (`UNHOLD`) releases them, and `UH ALL` releases every
-  held message.  For each one it says `Message #N Unheld`,
+  held message.  For each one it says `Message AREA/N Unheld`,
   `was not held` or `not found`, as LinBPQ's `UH` does.  Both `HOLD` and
   `UH` accept up to sixteen lists, so `UH 1 2 3` works as it does in
   LinBPQ.
@@ -82,7 +82,7 @@ LinBPQ's (`BBSUtilities.c` 13012-13035, `MailCommands.c` 504-640).
   forms of LinBPQ's `FWD` are not supported, because they would change
   the configuration from the prompt.
 - `FWD <partner> SEND <msglist>` queues the messages for the partner
-  regardless of what routing decided, and says `Message #N queued for P`
+  regardless of what routing decided, and says `Message AREA/N queued for P`
   or `not found` for each.  In LinBPQ, the sysop does this by setting a
   message's forward bits in the web editor.
 - `REROUTEMSGS` (`REROUTE`) reroutes every message that has been routed

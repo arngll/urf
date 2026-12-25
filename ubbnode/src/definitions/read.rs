@@ -12,7 +12,7 @@
 use std::collections::BTreeMap;
 
 use winnow::ascii::multispace0;
-use winnow::combinator::{alt, delimited, opt, preceded, repeat};
+use winnow::combinator::{alt, delimited, opt, peek, preceded, repeat, terminated};
 use winnow::error::ContextError;
 use winnow::prelude::*;
 use winnow::token::{any, none_of, one_of, take_while};
@@ -142,7 +142,8 @@ fn qual(input: &mut &str) -> ModalResult<String> {
 
 fn word(input: &mut &str) -> ModalResult<String> {
     let first = none_of(SEPARATORS).parse_next(input)?;
-    repeat(0.., alt(("[[".value('['), none_of(SEPARATORS))))
+    let before_a_number = terminated('/', peek(one_of(|c: char| c.is_ascii_digit())));
+    repeat(0.., alt(("[[".value('['), none_of(SEPARATORS), before_a_number)))
         .fold(
             move || String::from(first),
             |mut s, c| {

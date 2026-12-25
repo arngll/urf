@@ -24,11 +24,10 @@ use messagesd_client::forward::Called;
 use messagesd_client::forward::Queued;
 use messagesd_client::forward::Queuing;
 use urf::store::StoreError;
-use urf::types::message;
 use urf::types::message::Selection;
 use urf::types::station;
 
-use super::commands::{chosen_all, each_chosen, store_error};
+use super::commands::{Chosen, chosen_all, each_chosen, store_error};
 use super::{Bbs, Holding, format};
 
 pub(crate) const DEFINITIONS: &str = include_str!("definitions/sysop.kdl");
@@ -106,18 +105,29 @@ async fn forward_now(
 async fn queue_for(
     forward: messagesd_client::forward::Handle,
     partner: &station::Id,
-    ids: Vec<message::Id>,
+    chosen: Vec<Chosen>,
+    viewer: &station::Callsign,
 ) -> Result<Evaluated, Diagnostic> {
-    if ids.is_empty() {
+    if chosen.is_empty() {
         return Ok(Evaluated::text("No messages.\n".to_owned()));
     }
+    let ids = chosen
+        .iter()
+        .filter_map(|message| match message {
+            Chosen::Found(header) => Some(header.id),
+            Chosen::Absent(_) => None,
+        })
+        .collect();
     let said = match forward.queue_for(partner, ids).await {
         Ok(Queuing::NotAPartner) => format!("BBS {partner} not found\n"),
-        Ok(Queuing::Queued(queued)) => queued
-            .into_iter()
-            .map(|one| match one {
-                Queued::Queued(id) => format!("Message #{id} queued for {partner}\n"),
-                Queued::NotFound(id) => format!("Message #{id} not found\n"),
+        Ok(Queuing::Queued(queued)) => chosen
+            .iter()
+            .map(|message| match message {
+                Chosen::Found(header) if queued.contains(&Queued::Queued(header.id)) => {
+                    format!("Message {} queued for {partner}\n", header.name().shown_to(viewer))
+                }
+                Chosen::Found(header) => absent(&header.name().shown_to(viewer)),
+                Chosen::Absent(name) => absent(&name.shown_to(viewer)),
             })
             .collect(),
         Err(e) => format!("*** FWD: {e}\n"),
@@ -125,8 +135,12 @@ async fn queue_for(
     Ok(Evaluated::text(said))
 }
 
-fn shown(held: Result<Holding, StoreError>) -> Result<String, Diagnostic> {
-    held.map(format::format_holding).map_err(|e| store_error(&e))
+fn shown(held: Result<Holding, StoreError>, name: &str) -> Result<String, Diagnostic> {
+    held.map(|holding| format::format_holding(holding, name)).map_err(|e| store_error(&e))
+}
+
+fn absent(name: &str) -> String {
+    format!("Message {name} not found\n")
 }
 
 #[async_trait]
@@ -140,8 +154,12 @@ impl Commands for BbsSysopCommands {
     ) -> Result<Evaluated, Diagnostic> {
         let bbs = || context.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         match self {
-            Self::Hold(which) => each_chosen(&mut bbs(), &which, |bbs, id| shown(bbs.hold(id))),
-            Self::Unhold(which) => each_chosen(&mut bbs(), &which, |bbs, id| shown(bbs.unhold(id))),
+            Self::Hold(which) => {
+                each_chosen(&mut bbs(), &which, absent, |bbs, id, name| shown(bbs.hold(id), name))
+            }
+            Self::Unhold(which) => {
+                each_chosen(&mut bbs(), &which, absent, |bbs, id, name| shown(bbs.unhold(id), name))
+            }
             Self::ForwardNow(partner) => {
                 let forward = bbs().forward();
                 forward_now(forward, &partner).await
@@ -154,11 +172,11 @@ impl Commands for BbsSysopCommands {
                 }))
             }
             Self::QueueFor(partner, which) => {
-                let (forward, ids) = {
+                let (forward, viewer, chosen) = {
                     let bbs = bbs();
-                    (bbs.forward(), chosen_all(&bbs, &which)?)
+                    (bbs.forward(), *bbs.operator(), chosen_all(&bbs, &which)?)
                 };
-                queue_for(forward, &partner, ids).await
+                queue_for(forward, &partner, chosen, &viewer).await
             }
         }
     }

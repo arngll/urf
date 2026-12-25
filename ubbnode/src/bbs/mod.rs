@@ -276,9 +276,10 @@ impl TextUi {
         subject: &str,
         body: &str,
     ) -> Vec<Response> {
-        let (stored, forward) = {
+        let (operator, stored, forward) = {
             let bbs = self.bbs();
             (
+                *bbs.operator(),
                 bbs.store(Outgoing::text(composition.kind, composition.dst.clone(), subject, body)),
                 bbs.forward(),
             )
@@ -288,7 +289,7 @@ impl TextUi {
                 if let Err(e) = forward.route_pending().await {
                     log::warn!("BBS: message stored but the forward task did not answer: {e}");
                 }
-                vec![Response::Output(format::format_send_result(&result))]
+                vec![Response::Output(format::format_send_result(&result, &operator))]
             }
             Err(e) => {
                 log::error!("BBS send error: {e}");

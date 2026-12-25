@@ -89,7 +89,10 @@ impl DidaditMode {
                 };
                 let delivery = self.uploaded(state, filename.clone(), received);
                 let stored = self.mail.forward.receive_message(delivery).await?;
-                Ok(format!("stored {filename} as message {stored}"))
+                let header =
+                    self.mail.messages.get_header(stored)?.ok_or(StoreError::NotFound(stored))?;
+                let name = header.name().shown_to(state.id.operator());
+                Ok(format!("stored {filename} as message {name}"))
             }
         }
     }

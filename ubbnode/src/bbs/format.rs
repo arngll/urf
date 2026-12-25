@@ -7,27 +7,28 @@
 
 use messagesd_client::message::Sequence;
 use std::fmt::Write as _;
+use urf::types::station;
 use urf::types::user;
 
 use super::{Holding, KillResult, Read, SendResult};
 
 /// Format a read message (header + body) as text.
-pub(crate) fn format_message(read: &Read) -> String {
+pub(crate) fn format_message(read: &Read, viewer: &station::Callsign) -> String {
     let content = match read {
         Read::Message(content) => content,
         Read::NotFound => return "Message not found.\n".into(),
         Read::NotYours => return "Not authorized to read this message.\n".into(),
     };
     let header = &content.header;
+    let name = header.name().shown_to(viewer);
 
     if header.killed {
-        return format!("Message {} has been killed.\n", header.id);
+        return format!("Message {name} has been killed.\n");
     }
 
     let columns = header.dst.columns();
     let mut out = format!(
-        "Message #{} {} {}\nFrom: {}\nTo: {}{}\nSubject: {}\n\n{}\n",
-        header.id,
+        "Message {name} {} {}\nFrom: {}\nTo: {}{}\nSubject: {}\n\n{}\n",
         header.msg_type,
         header.status(),
         header.from,
@@ -54,41 +55,46 @@ pub(crate) fn format_message(read: &Read) -> String {
     out
 }
 
-pub(crate) fn format_sequences(sequences: &[Sequence]) -> String {
+pub(crate) fn format_sequences(sequences: &[Sequence], viewer: &station::Callsign) -> String {
     if sequences.is_empty() {
         return "No sequences.\n".to_owned();
     }
     let mut out = String::new();
     for Sequence { area, name, members } in sequences {
+        let area = area.shown_to(viewer);
         let _ = writeln!(out, "{area:<10} {name:<10} {members:>5}");
     }
     out
 }
 
 /// Format the result of a send operation.
-pub(crate) fn format_send_result(result: &SendResult) -> String {
+pub(crate) fn format_send_result(result: &SendResult, viewer: &station::Callsign) -> String {
     match result {
-        SendResult::Saved(id) => format!("Message {id} saved.\n"),
-        SendResult::Held(id) => format!("Message {id} held for review.\n"),
+        SendResult::Saved(header) => {
+            format!("Message {} saved.\n", header.name().shown_to(viewer))
+        }
+        SendResult::Held(header) => {
+            format!("Message {} held for review.\n", header.name().shown_to(viewer))
+        }
         SendResult::Rejected => "Message rejected by filter.\n".into(),
     }
 }
 
 /// Format the result of a kill operation.
-pub(crate) fn format_kill_result(result: &KillResult) -> String {
+pub(crate) fn format_kill_result(result: &KillResult, name: &str) -> String {
     match result {
-        KillResult::Killed(id) => format!("Message {id} killed.\n"),
+        KillResult::Killed(_) => format!("Message {name} killed.\n"),
         KillResult::NotYours => "Not authorized to kill this message.\n".to_owned(),
     }
 }
 
-pub(crate) fn format_holding(holding: Holding) -> String {
+pub(crate) fn format_holding(holding: Holding, name: &str) -> String {
     match holding {
-        Holding::Held(id) => format!("Message #{id} held\n"),
-        Holding::AlreadyHeld(id) => format!("Message #{id} was already held\n"),
-        Holding::Released(id) => format!("Message #{id} Unheld\n"),
-        Holding::NotHeld(id) => format!("Message #{id} was not held\n"),
-        Holding::NotFound(id) => format!("Message #{id} not found\n"),
+        Holding::Held(_) => format!("Message {name} held\n"),
+        Holding::AlreadyHeld(_) => format!("Message {name} was already held\n"),
+        Holding::Released(_) => format!("Message {name} Unheld\n"),
+        Holding::NotHeld(_) => format!("Message {name} was not held\n"),
+        Holding::NotFound(_) => format!("Message {name} not found\n"),
     }
 }
 

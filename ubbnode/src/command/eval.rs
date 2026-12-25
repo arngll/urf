@@ -12,6 +12,7 @@ use crate::definitions::read::Form;
 use crate::definitions::{Command, Diagnostic, Value};
 use crate::session::State;
 use crate::session::mode::Next;
+use urf::types::message;
 
 /// Outcome of the command on the session
 ///
@@ -74,6 +75,11 @@ pub(crate) trait Commands: Bound {
     /// What the operations run against: the controller, or the
     /// handles the set needs.
     type Context: Send;
+
+    fn area(context: &Self::Context) -> Option<message::Area> {
+        let _ = context;
+        None
+    }
 
     /// Run the operation, and return its value and its effect on the
     /// session.

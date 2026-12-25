@@ -63,9 +63,8 @@ pub(crate) enum BbsCommands {
         mark: SequenceMark,
     },
     Sequences,
-    List {
-        which: Selection,
-    },
+    List(Listing),
+    Area(Option<String>),
     /// NODE: go back to the node.
     Node,
     Chat,
@@ -98,6 +97,32 @@ pub(crate) enum BbsCommands {
     Upload,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Listing {
+    place: Option<Selection>,
+    by: Vec<Selection>,
+    last: Option<usize>,
+    reversed: bool,
+}
+
+impl Listing {
+    fn within(self, current: message::Area) -> Selection {
+        let place = self.place.unwrap_or(Selection::Area(current));
+        let mut which = self.by.into_iter().fold(place, both);
+        if let Some(n) = self.last {
+            which = Selection::Last(n, Box::new(which));
+        }
+        if self.reversed {
+            which = Selection::Reversed(Box::new(which));
+        }
+        which
+    }
+}
+
+fn both(a: Selection, b: Selection) -> Selection {
+    Selection::And(Box::new(a), Box::new(b))
+}
+
 const WHICH: &[Reads] = &[Reads::required("which", ValueType::MsgList)];
 const CALL: &[Reads] = &[Reads::required("call", ValueType::Station)];
 const A_AND_B: &[Reads] =
@@ -119,6 +144,11 @@ const SIGNATURES: &[Signature] = &[
         ],
     },
     Signature { operation: "categories", params: &[], quals: &[] },
+    Signature {
+        operation: "area",
+        params: &[Reads::optional("name", ValueType::Word)],
+        quals: &[],
+    },
     Signature {
         operation: "info",
         params: &[Reads::optional("call", ValueType::Station)],
@@ -288,45 +318,46 @@ fn at_word(bound: &Invocation<'_>, word: &str) -> Result<message::At, Diagnostic
     })
 }
 
-fn listed(bound: &Invocation<'_>) -> Result<Selection, Diagnostic> {
-    let mut which = bound.msg_list_opt("which")?;
-    let mut narrow = |by: Selection| {
-        which = Some(match which.take() {
-            Some(so_far) => Selection::And(Box::new(so_far), Box::new(by)),
-            None => by,
-        });
-    };
+fn kind_listed(bound: &Invocation<'_>) -> Result<Option<Selection>, Diagnostic> {
     if bound.was_given("personal")? {
-        narrow(Selection::Kind(message::Type::Personal));
+        return Ok(Some(Selection::Kind(message::Type::Personal)));
     }
     if bound.was_given("traffic")? {
-        narrow(Selection::Kind(message::Type::Traffic));
+        return Ok(Some(Selection::Kind(message::Type::Traffic)));
     }
-    if bound.was_given("bulletin")? {
-        let category = match bound.qual("bulletin")? {
-            Some(Value::Word(word)) => Some(word.as_str().into()),
-            _ => None,
-        };
-        narrow(Selection::Bulletins(category));
+    if !bound.was_given("bulletin")? {
+        return Ok(None);
+    }
+    let category = match bound.qual("bulletin")? {
+        Some(Value::Word(word)) => Some(word.as_str().into()),
+        _ => None,
+    };
+    Ok(Some(Selection::Bulletins(category)))
+}
+
+fn listed(bound: &Invocation<'_>) -> Result<Listing, Diagnostic> {
+    let place = match (bound.msg_list_opt("which")?, kind_listed(bound)?) {
+        (Some(which), Some(kind)) => Some(both(which, kind)),
+        (which, kind) => which.or(kind),
+    };
+    let mut by = Vec::new();
+    if place.is_none() && bound.given.is_empty() {
+        by.push(Selection::New);
     }
     if let Some(Value::Station(id)) = bound.qual("to")? {
-        narrow(Selection::To(id.into()));
+        by.push(Selection::To(id.into()));
     }
     if let Some(Value::Station(id)) = bound.qual("from")? {
-        narrow(Selection::From(id.into()));
+        by.push(Selection::From(id.into()));
     }
     if let Some(Value::Word(bbs)) = bound.qual("at")? {
-        narrow(Selection::At(at_word(bound, bbs)?));
+        by.push(Selection::At(at_word(bound, bbs)?));
     }
-    let bare = which.is_none() && bound.given.is_empty();
-    let mut which = which.unwrap_or(if bare { Selection::New } else { Selection::All });
-    if let Some(Value::Int(n)) = bound.qual("last")? {
-        which = Selection::Last(usize::try_from(*n).unwrap_or(usize::MAX), Box::new(which));
-    }
-    if bound.flag("reverse")? {
-        which = Selection::Reversed(Box::new(which));
-    }
-    Ok(which)
+    let last = match bound.qual("last")? {
+        Some(Value::Int(n)) => Some(usize::try_from(*n).unwrap_or(usize::MAX)),
+        _ => None,
+    };
+    Ok(Listing { place, by, last, reversed: bound.flag("reverse")? })
 }
 
 fn sequence_name(bound: &Invocation<'_>, word: &str) -> Result<sequence::Name, Diagnostic> {
@@ -427,40 +458,86 @@ fn placed_note(placed: &Placed) -> String {
     format!("Address @{} added from {from}\n", placed.at)
 }
 
-/// The ids of the messages in a selection.  Numbers are returned as given,
-/// so that the command can report on each one that does not exist or is not
-/// the user's.  The store resolves any other selection.
-pub(super) fn chosen(bbs: &Bbs, which: &Selection) -> Result<Vec<message::Id>, Diagnostic> {
-    match which {
-        Selection::Ids(ids) => Ok(ids.clone()),
-        other => {
-            Ok(bbs.select(other).map_err(|e| store_error(&e))?.into_iter().map(|h| h.id).collect())
-        }
-    }
+pub(super) enum Chosen {
+    Found(message::Header),
+    Absent(message::Name),
 }
 
-pub(super) fn chosen_all(bbs: &Bbs, which: &[Selection]) -> Result<Vec<message::Id>, Diagnostic> {
-    let mut ids = Vec::new();
-    for selection in which {
-        ids.extend(chosen(bbs, selection)?);
+pub(super) fn chosen(bbs: &Bbs, which: &Selection) -> Result<Vec<Chosen>, Diagnostic> {
+    let Selection::Numbered(areas) = which else {
+        let found = bbs.select(which).map_err(|e| store_error(&e))?;
+        return Ok(found.into_iter().map(Chosen::Found).collect());
+    };
+    let mut chosen = Vec::new();
+    for message::Numbered { area, spans } in areas {
+        for &span in spans {
+            let numbered = message::Numbered { area: area.clone(), spans: vec![span] };
+            let found = bbs.under(&numbered).map_err(|e| store_error(&e))?;
+            if found.is_empty() && span.first() == span.last() {
+                let name = message::Name { area: area.clone(), number: span.first() };
+                chosen.push(Chosen::Absent(name));
+            }
+            chosen.extend(found.into_iter().map(Chosen::Found));
+        }
     }
-    Ok(ids)
+    Ok(chosen)
+}
+
+pub(super) fn chosen_all(bbs: &Bbs, which: &[Selection]) -> Result<Vec<Chosen>, Diagnostic> {
+    let mut all = Vec::new();
+    for selection in which {
+        all.extend(chosen(bbs, selection)?);
+    }
+    Ok(all)
 }
 
 pub(super) fn each_chosen(
     bbs: &mut Bbs,
     which: &[Selection],
-    mut one: impl FnMut(&mut Bbs, message::Id) -> Result<String, Diagnostic>,
+    absent: impl Fn(&str) -> String,
+    mut one: impl FnMut(&mut Bbs, message::Id, &str) -> Result<String, Diagnostic>,
 ) -> Result<Evaluated, Diagnostic> {
-    let ids = chosen_all(bbs, which)?;
-    if ids.is_empty() {
+    let chosen = chosen_all(bbs, which)?;
+    if chosen.is_empty() {
         return Ok(Evaluated::text("No messages.\n".to_owned()));
     }
+    let viewer = *bbs.operator();
     let mut out = String::new();
-    for id in ids {
-        out.push_str(&one(bbs, id)?);
+    for message in chosen {
+        out.push_str(&match message {
+            Chosen::Found(header) => one(bbs, header.id, &header.name().shown_to(&viewer))?,
+            Chosen::Absent(name) => absent(&name.shown_to(&viewer)),
+        });
     }
     Ok(Evaluated::text(out))
+}
+
+fn not_found(_name: &str) -> String {
+    "Message not found.\n".to_owned()
+}
+
+fn no_such(_name: &str) -> String {
+    "No such message.\n".to_owned()
+}
+
+fn area(
+    bbs: &Bbs,
+    current: &mut message::Area,
+    name: Option<&str>,
+) -> Result<Evaluated, Diagnostic> {
+    let user = bbs.operator();
+    let area = name.map_or_else(|| current.clone(), |name| message::Area::typed(name, user));
+    let count = |which: &Selection| bbs.select(which).map(|found| found.len());
+    let within = Selection::Area(area.clone());
+    let total = count(&within).map_err(|e| store_error(&e))?;
+    let shown = area.shown_to(user);
+    if name.is_some() && total == 0 && area != message::Area::of_user(user) {
+        return Ok(Evaluated::text(format!("No area {shown}.\n")));
+    }
+    let new = count(&both(within, Selection::New)).map_err(|e| store_error(&e))?;
+    *current = area;
+    let messages = if total == 1 { "message" } else { "messages" };
+    Ok(Evaluated::text(format!("Area {shown}: {total} {messages}, {new} new.\n")))
 }
 
 fn ask_operator(bbs: &Bbs) -> Evaluated {
@@ -512,8 +589,22 @@ fn today_plus(today: jiff::civil::Date, days: i64) -> Result<Evaluated, Diagnost
     })))
 }
 
-fn download(bbs: &mut Bbs, file: &str) -> Result<Evaluated, Diagnostic> {
-    let Some(id) = urf::mail::file::id(file) else {
+fn filed(
+    bbs: &Bbs,
+    current: &message::Area,
+    file: &str,
+) -> Result<Option<message::Header>, Diagnostic> {
+    let (area, file) = match file.rsplit_once('/') {
+        Some((area, file)) => (message::Area::typed(area, bbs.operator()), file),
+        None => (current.clone(), file),
+    };
+    let Some(number) = urf::mail::file::number(file) else { return Ok(None) };
+    let name = message::Name { area, number };
+    Ok(bbs.under(&name.into()).map_err(|e| store_error(&e))?.pop())
+}
+
+fn download(bbs: &mut Bbs, current: &message::Area, file: &str) -> Result<Evaluated, Diagnostic> {
+    let Some(message::Header { id, .. }) = filed(bbs, current, file)? else {
         return Ok(Evaluated::text("No such message.\n".to_owned()));
     };
     match bbs.read(id).map_err(|e| store_error(&e))? {
@@ -533,6 +624,7 @@ impl BbsCommands {
     fn perform(
         self,
         bbs: &mut Bbs,
+        here: &mut message::Area,
         listed: &[userd_client::sessions::Session],
     ) -> Result<Evaluated, Diagnostic> {
         match self {
@@ -540,30 +632,33 @@ impl BbsCommands {
             Self::Bye => Ok(Evaluated::then(Control::Exit)),
             Self::Operator => Ok(ask_operator(bbs)),
             Self::Send { kind, dst } => send(bbs, kind, dst),
-            Self::Read { which } => each_chosen(bbs, &which, |bbs, id| {
-                Ok(format::format_message(&bbs.read(id).map_err(|e| store_error(&e))?))
+            Self::Read { which } => each_chosen(bbs, &which, not_found, |bbs, id, _| {
+                let read = bbs.read(id).map_err(|e| store_error(&e))?;
+                Ok(format::format_message(&read, bbs.operator()))
             }),
-            Self::Kill { which } => each_chosen(bbs, &which, |bbs, id| {
-                Ok(format::format_kill_result(&bbs.kill(id).map_err(|e| store_error(&e))?))
+            Self::Kill { which } => each_chosen(bbs, &which, not_found, |bbs, id, name| {
+                Ok(format::format_kill_result(&bbs.kill(id).map_err(|e| store_error(&e))?, name))
             }),
-            Self::Unkill { which } => each_chosen(bbs, &which, |bbs, id| {
+            Self::Unkill { which } => each_chosen(bbs, &which, not_found, |bbs, id, name| {
                 Ok(match bbs.unkill(id).map_err(|e| store_error(&e))? {
-                    UnkillResult::Unkilled(id) => format!("Message {id} restored.\n"),
+                    UnkillResult::Unkilled(_) => format!("Message {name} restored.\n"),
                     UnkillResult::NotYours => {
                         "Not authorized to restore this message.\n".to_owned()
                     }
                 })
             }),
-            Self::Delivered { which } => each_chosen(bbs, &which, |bbs, id| {
+            Self::Delivered { which } => each_chosen(bbs, &which, not_found, |bbs, id, name| {
                 Ok(match bbs.deliver(id).map_err(|e| store_error(&e))? {
-                    DeliverResult::Delivered(id) => format!("Message {id} delivered.\n"),
+                    DeliverResult::Delivered(_) => format!("Message {name} delivered.\n"),
                     DeliverResult::NotYours => {
                         "Not authorized to deliver this message.\n".to_owned()
                     }
-                    DeliverResult::NotTraffic => format!("Message {id} is not traffic.\n"),
+                    DeliverResult::NotTraffic => format!("Message {name} is not traffic.\n"),
                 })
             }),
-            Self::List { which } => {
+            Self::Area(name) => area(bbs, here, name.as_deref()),
+            Self::List(listing) => {
+                let which = listing.within(here.clone());
                 let headers = bbs.select(&which).map_err(|e| store_error(&e))?;
                 Ok(Evaluated::value(Value::MsgList(Selection::Listed(headers))))
             }
@@ -576,7 +671,7 @@ impl BbsCommands {
             }
             Self::Sequences => {
                 let sequences = bbs.sequences().map_err(|e| store_error(&e))?;
-                Ok(Evaluated::text(format::format_sequences(&sequences)))
+                Ok(Evaluated::text(format::format_sequences(&sequences, bbs.operator())))
             }
             Self::Categories => {
                 let categories = bbs.categories().map_err(|e| store_error(&e))?;
@@ -594,8 +689,12 @@ impl BbsCommands {
                 Ok(Evaluated::text(out))
             }
             Self::Reply { which } => {
-                let Some(id) = chosen(bbs, &which)?.into_iter().next() else {
-                    return Ok(Evaluated::text("No messages.\n".to_owned()));
+                let id = match chosen(bbs, &which)?.into_iter().next() {
+                    Some(Chosen::Found(header)) => header.id,
+                    Some(Chosen::Absent(_)) => {
+                        return Ok(Evaluated::text("No such message.\n".to_owned()));
+                    }
+                    None => return Ok(Evaluated::text("No messages.\n".to_owned())),
                 };
                 match bbs.reply_to(id).map_err(|e| store_error(&e))? {
                     Taken::Got((composing, placed)) => Ok(Evaluated::text(format!(
@@ -611,9 +710,9 @@ impl BbsCommands {
                 }
             }
             Self::Copy { which, to } => {
-                each_chosen(bbs, std::slice::from_ref(&which), |bbs, id| {
+                each_chosen(bbs, std::slice::from_ref(&which), no_such, |bbs, id, _| {
                     Ok(match bbs.copy_to(id, &to) {
-                        Ok(Taken::Got(sent)) => format::format_send_result(&sent),
+                        Ok(Taken::Got(sent)) => format::format_send_result(&sent, bbs.operator()),
                         Ok(Taken::NotFound) => "No such message.\n".to_owned(),
                         Ok(Taken::NotYours) => "That message is not yours.\n".to_owned(),
                         Err(e) => {
@@ -679,7 +778,7 @@ impl BbsCommands {
             Self::Profile => Ok(Evaluated::text(format::format_profile(
                 &bbs.view_profile().map_err(|e| store_error(&e))?,
             ))),
-            Self::Download { file } => download(bbs, &file),
+            Self::Download { file } => download(bbs, here, &file),
             Self::Upload => Ok(Evaluated {
                 value: Some(Value::Text("Send your file over DIDADIT.\n".to_owned())),
                 control: Control::Transition(Next::Didadit(Transfer::Upload)),
@@ -715,7 +814,8 @@ impl Bound for BbsCommands {
             "unkill" => Self::Unkill { which: bound.msg_lists("which")? },
             "delivered" => Self::Delivered { which: bound.msg_lists("which")? },
             "mark" => mark(bound)?,
-            "list" => Self::List { which: listed(bound)? },
+            "list" => Self::List(listed(bound)?),
+            "area" => Self::Area(bound.word_opt("name")?),
             "categories" => Self::Categories,
             "info" => Self::Info(lookup(bound)?),
             "reply" => Self::Reply { which: bound.msg_list("which")? },
@@ -773,17 +873,26 @@ impl Bound for BbsCommands {
 pub(crate) struct BbsContext {
     bbs: Arc<Mutex<Bbs>>,
     auth: AuthService,
+    area: message::Area,
 }
 
 impl BbsContext {
     pub(crate) fn new(bbs: Arc<Mutex<Bbs>>, auth: AuthService) -> Self {
-        Self { bbs, auth }
+        let area = {
+            let bbs = bbs.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            message::Area::of_user(bbs.operator())
+        };
+        Self { bbs, auth, area }
     }
 }
 
 #[async_trait]
 impl Commands for BbsCommands {
     type Context = BbsContext;
+
+    fn area(context: &Self::Context) -> Option<message::Area> {
+        Some(context.area.clone())
+    }
 
     async fn run(
         self,
@@ -807,7 +916,7 @@ impl Commands for BbsCommands {
             _ => Vec::new(),
         };
         let mut bbs = context.bbs.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        self.perform(&mut bbs, &listed)
+        self.perform(&mut bbs, &mut context.area, &listed)
     }
 }
 

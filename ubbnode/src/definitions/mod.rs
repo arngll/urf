@@ -19,7 +19,7 @@ use urf::types::message;
 use urf::types::station;
 
 pub(crate) mod bind;
-mod listing;
+pub(crate) mod listing;
 pub(crate) mod read;
 
 /// The special forms: reserved words with their own evaluation rules.  No
@@ -56,6 +56,7 @@ pub(crate) enum Value {
     Station(station::Id),
     Date(DateSpec),
     MsgList(message::Selection),
+    Numbers(message::Numbers),
     Bool(bool),
     Command(String),
 }
@@ -428,10 +429,8 @@ impl fmt::Display for Value {
         match self {
             Self::Int(n) => write!(f, "{n}"),
             Self::Word(s) | Self::Text(s) => f.write_str(s),
-            Self::MsgList(message::Selection::Listed(headers)) => {
-                f.write_str(&listing::message_list(headers))
-            }
             Self::MsgList(selection) => write!(f, "{selection}"),
+            Self::Numbers(numbers) => write!(f, "{numbers}"),
             Self::Station(id) => write!(f, "{id}"),
             Self::Date(DateSpec { year: Some(y), month, day }) => {
                 write!(f, "{y:04}{month:02}{day:02}")
@@ -453,7 +452,7 @@ impl Value {
             Self::Text(_) => ValueType::Text,
             Self::Station(_) => ValueType::Station,
             Self::Date(_) => ValueType::Date,
-            Self::MsgList(_) => ValueType::MsgList,
+            Self::MsgList(_) | Self::Numbers(_) => ValueType::MsgList,
             Self::Bool(_) => ValueType::Bool,
             Self::Command(_) => ValueType::Command,
         }
@@ -464,12 +463,22 @@ impl Value {
     /// that type.
     pub(crate) fn widen(self, ty: ValueType) -> Option<Self> {
         match (self, ty) {
-            (Self::Int(n), ValueType::MsgList) => Some(Self::MsgList(message::Selection::Ids(
-                vec![message::Id(u32::try_from(n).ok()?)],
-            ))),
+            (Self::Int(n), ValueType::MsgList) => {
+                let number = message::Number::new(u32::try_from(n).ok()?)?;
+                Some(Self::Numbers(number.into()))
+            }
             (Self::Word(s), ValueType::Text) => Some(Self::Text(s)),
             (value, ty) if value.ty() == ty => Some(value),
             _ => None,
+        }
+    }
+
+    pub(crate) fn placed(self, current: &message::Area, user: &station::Callsign) -> Self {
+        match self {
+            Self::Numbers(numbers) => {
+                Self::MsgList(message::Selection::Numbered(vec![numbers.placed(current, user)]))
+            }
+            value => value,
         }
     }
 }
@@ -522,7 +531,7 @@ impl ValueType {
             Self::Text => Value::Text(text.to_owned()),
             Self::Station => Value::Station(station::Id::parse(text).ok()?),
             Self::Date => Value::Date(date(text)?),
-            Self::MsgList => Value::MsgList(text.parse().ok()?),
+            Self::MsgList => Value::Numbers(text.parse().ok()?),
             Self::Bool => Value::Bool(match text.to_ascii_lowercase().as_str() {
                 "yes" | "true" | "on" => true,
                 "no" | "false" | "off" => false,

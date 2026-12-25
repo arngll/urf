@@ -17,6 +17,7 @@ use crate::definitions::Diagnostic;
 use crate::definitions::HelpEntry;
 use crate::definitions::Invocation;
 use crate::session::State;
+use urf::types::message;
 
 /// Definitions and the command set their operations are bound to.
 pub(crate) struct DefinitionsParser<C: Commands> {
@@ -48,6 +49,10 @@ impl<C: Commands> CommandParser for DefinitionsParser<C> {
 
     fn command(&self, word: &str) -> Option<Command> {
         self.definitions.command(word).cloned()
+    }
+
+    fn area(&self) -> Option<message::Area> {
+        C::area(&self.context)
     }
 
     async fn evaluate(

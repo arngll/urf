@@ -64,7 +64,7 @@ command "mark" category="Mail" help="Add messages to a sequence of yours, or tak
 }
 command "l*ist" category="Mail" help="List messages" returns="msglist" {
     args {
-        param "which" type="msglist" min=0 help="Which messages; those new to you when not given"
+        param "which" type="msglist" min=0 help="Which messages; those of the current area that are new to you when not given"
         qual "r*everse" type="bool" default=#false help="Newest first"
         qual "l*ast" type="int" help="Only the last so many"
         qual "to" type="station" help="Only messages to a station"
@@ -78,6 +78,11 @@ command "l*ist" category="Mail" help="List messages" returns="msglist" {
     }
 }
 command "lc" category="Mail" help="List the bulletin categories, with how many messages each has and how many are new" bind="categories" returns="text"
+command "ar*ea" category="Mail" help="Show or change the current area" returns="text" {
+    args {
+        param "name" type="word" min=0 help="The area to go to"
+    }
+}
 abbrev "LR" "list /reverse"
 abbrev "LP" "list /personal"
 abbrev "LT" "list /traffic"

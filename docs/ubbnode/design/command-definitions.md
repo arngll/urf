@@ -202,7 +202,7 @@ is read, so an operation never checks it again:
 | `text` | the rest of the call, verbatim; never evaluated |
 | `station` | a `station::Id` |
 | `date` | `MMDD` or `YYYYMMDD`: a month and day, and a year when given |
-| `msglist` | a message selection, kept as its text until the query it stands for exists |
+| `msglist` | a message selection, or numbers as typed until they are put in an area |
 | `bool` | `yes` or `no`; a flag |
 | `command` | the name of a command, which only the operator of a computed form returns |
 
@@ -250,7 +250,7 @@ the parameter's place, in upper or lower case, it is read as if the text
 it stands for, a literal or a call, had been typed there.  Any other
 word is read as the parameter's type reads it.  The word has no special
 meaning in any other parameter's place, so a message list's literal is
-still only numbers and ranges.  This is how the sysop's `UH ALL` becomes
+still only numbers and ranges, with or without an area before them.  This is how the sysop's `UH ALL` becomes
 `UH [status H]` and releases every held message, as LinBPQ's `UH ALL`
 does, while `K ALL` is still refused.
 
@@ -289,7 +289,14 @@ operators in the WHERE clause, `reverse` reverses the order, and `last
 n` is a subquery with a LIMIT.
 
 A literal message list is numbers and ranges (`1`, `1-5`, `1,3,7-9`),
-and an `int` where a `msglist` is expected is a list of one message.
+which may follow the name of an area and a slash (`WX/3`, `WX/1-5`), and an
+`int` where a `msglist` is expected is a list of one message.  A number is
+a message's number in its area ([message
+areas](../../design/message-areas.md)).  The reader leaves a literal as it
+was typed.  When the call that holds it is evaluated, the stack puts it in
+its area: the one it names, or the current area when it names none.  The
+BBS's command set says which area is current; a stack without one takes the
+user's own.  `SENT` is the sent area of the user who typed it.
 The commands that return a selection are `all`, `new` (what the user has
 not read) and `sequence name` (the messages in the user's sequences of
 that name, as [sequences](../../messagesd/design/sequences.md)
@@ -300,14 +307,28 @@ forwarded, held, killed, delivered), and `and`, `or` and `not` over
 selections.  `date [days]` returns a date, today or that many days from
 it, so `[since [date -7]]` is the last week's messages.
 
-`LIST` takes one message list.  `READ`, `KILL`, `UNKILL` and `DELIVERED`
+The current area is part of the BBS's state in a session.  It starts as the
+user's own, and `AREA name` changes it to that, or to any area with a
+message the user may read; any other is `No area NAME.`, and changes
+nothing.  With a name or without, `AREA` answers with the area, how many
+messages it has that the user may read, and how many of them are new to
+the user: `Area WX: 12 messages, 3 new.`
+
+`LIST` takes one message list.  Without one it lists the current area: what
+is new there when it is typed alone, and all of the area, narrowed by the
+qualifiers, when it has any.  `/personal`, `/bulletin` and `/traffic` ask
+for a kind of message, and list that kind in every area.  A list that is
+given is taken as written.  `READ`, `KILL`, `UNKILL` and `DELIVERED`
 take up to sixteen, as LinBPQ's `R`, `K` and `D` take space-separated
 numbers, and so does `MARK` after its name, so `k 1 3 7-9`, `r [list
 [mine]]` and `k [older 30]` all work.  `LIST` returns the messages it
-showed, as a `Listed` selection that prints as the listing.  When the
-user gives message numbers directly, the command answers for each
-number, so `R 42` says the message is not there rather than listing
-nothing.
+showed, as a `Listed` selection that prints as the listing.  A listing
+shows each message's number in its area and, as whom it is to, the area.
+Anything else that names a message writes `AREA/number`.  When the user
+gives one message's number, the command answers for it, so `R 42` says the
+message is not there rather than listing nothing.  A range is the messages
+there are in it, since an area's numbers have gaps where messages were
+removed.
 
 The LinBPQ spellings are abbreviations and bound commands over these:
 `LM`, `LN` … `LK` by status, `L>`, `L<`, `L@`, `LL n`, `LP`, `LT`, `LB`,
@@ -369,7 +390,8 @@ nothing else.  The pieces of a line are separated by whitespace:
 - `[` and `]` nest a call.  `[[` at the start of a piece opens two
   calls, as in the computed form below.
 - `/name` and `/name=` are qualifiers, and the piece after `/name=` is
-  its value.
+  its value.  A slash before a digit is not a qualifier's, and is part of
+  the word it follows, as in `WX/3`.
 - A string literal is double-quoted, with `\"` and `\\` inside it.
 - Anything else is a word, in which `[[` after the first character is a
   literal `[`.

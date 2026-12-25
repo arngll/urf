@@ -26,6 +26,7 @@ use crate::definitions::HelpEntry;
 use crate::definitions::Invocation;
 use crate::definitions::Value;
 use crate::definitions::ValueType;
+use crate::definitions::listing;
 use crate::definitions::read;
 use crate::definitions::read::Arg;
 use crate::definitions::read::Call;
@@ -33,6 +34,8 @@ use crate::definitions::read::Defined;
 use crate::definitions::read::Form;
 use crate::definitions::read::Named;
 use crate::session;
+use urf::types::message;
+use urf::types::station;
 
 /// A command parser that can attempt to handle a line of input.
 ///
@@ -56,6 +59,10 @@ pub(crate) trait CommandParser: Send {
     /// What `word` abbreviates in this parser's definitions.
     fn abbrev(&self, word: &str) -> Option<String> {
         let _ = word;
+        None
+    }
+
+    fn area(&self) -> Option<message::Area> {
         None
     }
 
@@ -149,17 +156,18 @@ impl CommandStack {
             return vec![Response::Output("*** end outside a definition\n".into())];
         }
         self.steps = 0;
+        let viewer = *state.id.operator();
         let form = match read::read(line, &*self) {
             Ok(form) => form,
-            Err(shown) => return print(Err(shown)),
+            Err(shown) => return print(Err(shown), &viewer),
         };
         match self.eval_form(&form, state).await {
             Ok(Outcome::Expanded(expansion)) => {
                 let steps = self.expand(&form.name(), expansion, state).await;
-                steps.into_iter().flat_map(print).collect()
+                steps.into_iter().flat_map(|step| print(step, &viewer)).collect()
             }
-            Ok(Outcome::Value(evaluated)) => print(Ok(evaluated)),
-            Err(shown) => print(Err(shown)),
+            Ok(Outcome::Value(evaluated)) => print(Ok(evaluated), &viewer),
+            Err(shown) => print(Err(shown), &viewer),
         }
     }
 
@@ -263,6 +271,12 @@ impl CommandStack {
         self.scopes.iter().rev().find_map(|scope| scope.iter().find(&is))
     }
 
+    fn placed(&self, value: Value, state: &session::State) -> Value {
+        let user = state.id.operator();
+        let current = self.parsers.iter().find_map(|parser| parser.area());
+        value.placed(&current.unwrap_or_else(|| message::Area::of_user(user)), user)
+    }
+
     /// The value of an argument.  A nested call is evaluated, and its value
     /// is converted to the type expected in that place.  If the call leaves
     /// the session the line ends there, and the inner `Err` holds its
@@ -276,7 +290,7 @@ impl CommandStack {
         state: &mut session::State,
     ) -> Result<Result<Value, Evaluated>, Diagnostic> {
         match arg {
-            Arg::Value(value) => Ok(Ok(value.clone())),
+            Arg::Value(value) => Ok(Ok(self.placed(value.clone(), state))),
             Arg::Call(form) | Arg::Widened(form, _) => {
                 let got = self.evaluated(form, state).await?;
                 if got.control != Control::Stay {
@@ -295,11 +309,13 @@ impl CommandStack {
                     Arg::Widened(..) => value.widen(ty),
                     _ => (value.ty() == ty).then_some(value),
                 };
-                widened.map(Ok).ok_or_else(|| Diagnostic::BadValue {
-                    verb: verb.to_owned(),
-                    place: place.to_owned(),
-                    expected: ty.expected().to_owned(),
-                    got: shown,
+                widened.map(|value| Ok(self.placed(value, state))).ok_or_else(|| {
+                    Diagnostic::BadValue {
+                        verb: verb.to_owned(),
+                        place: place.to_owned(),
+                        expected: ty.expected().to_owned(),
+                        got: shown,
+                    }
                 })
             }
         }
@@ -377,12 +393,12 @@ fn leaves(step: &Result<Evaluated, Diagnostic>) -> bool {
     !matches!(step, Ok(Evaluated { control: Control::Stay, .. }))
 }
 
-fn print(step: Result<Evaluated, Diagnostic>) -> Vec<Response> {
+fn print(step: Result<Evaluated, Diagnostic>, viewer: &station::Callsign) -> Vec<Response> {
     match step {
         Ok(Evaluated { value, control }) => {
             let mut out = Vec::new();
             if let Some(value) = value {
-                out.push(Response::Output(printed(&value)));
+                out.push(Response::Output(printed(&value, viewer)));
             }
             match control {
                 Control::Stay => {}
@@ -430,8 +446,13 @@ const CATEGORY_ORDER: &[&str] = &[
 ];
 
 /// A value as text ending in one newline, for printing.
-fn printed(value: &Value) -> String {
-    let mut text = value.to_string();
+fn printed(value: &Value, viewer: &station::Callsign) -> String {
+    let mut text = match value {
+        Value::MsgList(message::Selection::Listed(headers)) => {
+            listing::message_list(headers, viewer)
+        }
+        value => value.to_string(),
+    };
     if !text.ends_with('\n') {
         text.push('\n');
     }

@@ -3,7 +3,10 @@
 use unicode_width::UnicodeWidthChar;
 
 /// A list of message headers as the BBS shows it, or "No messages."
-pub(crate) fn message_list(headers: &[urf::types::message::Header]) -> String {
+pub(crate) fn message_list(
+    headers: &[urf::types::message::Header],
+    viewer: &urf::types::station::Callsign,
+) -> String {
     if headers.is_empty() {
         return "No messages.\n".into();
     }
@@ -11,11 +14,11 @@ pub(crate) fn message_list(headers: &[urf::types::message::Header]) -> String {
     out.push_str(&listing_line("ID", "Typ", "Stat", "From", "To", "Subject"));
     for h in headers {
         out.push_str(&listing_line(
-            h.id,
+            h.number,
             h.msg_type,
             h.status(),
             cut(&h.from.to_string(), 10),
-            cut(&h.dst.to_string(), 10),
+            &h.area().shown_to(viewer),
             cut(&h.subject, 40),
         ));
     }
