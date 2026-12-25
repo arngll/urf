@@ -38,11 +38,19 @@ discipline ([tty](../../stationd/design/tty.md)).  It starts in cooked
 mode and echoes characters as they are typed, and it ends a line with
 LF, which is what the page shows as a new line.
 
-`ws_bridge` (`webd/src/ws_io.rs`) carries the messages.  A text message
-is a line: each LF in it becomes CR, which is what the line discipline
-reads as the end of a line, and a CR is added if the message does not
-end with one.  A binary message is sent as it is.  Output goes to the
-browser as text messages, with any octets that are not UTF-8 replaced.
+`ws_bridge` (`webd/src/ws_io.rs`) carries the messages.  The text of a
+text message is passed on as the client sent it, and if it ends in neither
+CR nor LF a CR is added, which ends the line for the line discipline.  The
+page sends each line without a line end, so every line typed there ends in
+such a CR.  Another client may send line ends of its own.  If its next text
+message begins with LF, the line discipline would take that LF for the
+second half of a CR LF pair, which the client did not send, and an empty
+line would be lost.  The LF is therefore passed on as CR, as is each LF
+that comes straight after it, whether in the same message or in the next.
+`telnet` has the same rule for an LF after a pair
+([tty](../../stationd/design/tty.md), "Telnet Considerations").  A binary
+message is sent as it is.  Output goes to the browser as text messages, with
+any octets that are not UTF-8 replaced.
 
 The session ends when either side does.  When the browser closes the
 WebSocket the program sees its input end, and is sent a signal if it has

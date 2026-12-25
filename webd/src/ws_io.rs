@@ -18,6 +18,7 @@ use urf::types::circuit::Received;
 pub(crate) async fn ws_bridge(ws: WebSocket, circuit: Circuit) {
     let (mut ws_writer, mut ws_reader) = ws.split();
     let (sender, mut reader) = circuit.split();
+    let mut input = Input::default();
 
     loop {
         tokio::select! {
@@ -37,8 +38,8 @@ pub(crate) async fn ws_bridge(ws: WebSocket, circuit: Circuit) {
 
             msg = ws_reader.next() => {
                 let data = match msg {
-                    Some(Ok(Message::Text(text))) => typed(text),
-                    Some(Ok(Message::Binary(data))) => data,
+                    Some(Ok(Message::Text(text))) => input.text(text),
+                    Some(Ok(Message::Binary(data))) => input.binary(data),
                     Some(Ok(Message::Close(_))) | None => break,
                     Some(Ok(_)) => continue,
                     Some(Err(e)) => {
@@ -55,11 +56,35 @@ pub(crate) async fn ws_bridge(ws: WebSocket, circuit: Circuit) {
     sender.disconnect();
 }
 
-fn typed(text: Utf8Bytes) -> Bytes {
-    if text.ends_with(['\r', '\n']) {
-        return text.into();
+#[derive(Debug, Default)]
+struct Input {
+    ends_in_added_cr: bool,
+}
+
+impl Input {
+    fn text(&mut self, text: Utf8Bytes) -> Bytes {
+        let rest = if self.ends_in_added_cr { text.trim_start_matches('\n') } else { &text };
+        let leading_lfs = text.len() - rest.len();
+        let ends_line = text.ends_with(['\r', '\n']);
+        self.ends_in_added_cr = !ends_line || rest.is_empty();
+        if leading_lfs == 0 && ends_line {
+            return text.into();
+        }
+
+        let mut data = vec![b'\r'; leading_lfs];
+        data.extend_from_slice(rest.as_bytes());
+        if !ends_line {
+            data.push(b'\r');
+        }
+        data.into()
     }
-    [text.as_bytes(), b"\r"].concat().into()
+
+    fn binary(&mut self, data: Bytes) -> Bytes {
+        if !data.is_empty() {
+            self.ends_in_added_cr = false;
+        }
+        data
+    }
 }
 
 #[cfg(test)]

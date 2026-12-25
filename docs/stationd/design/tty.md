@@ -468,7 +468,9 @@ This applies only in cooked mode.  Raw mode sends bytes unmodified.  On
 input, the web terminal passes on the text of each message as the client
 sent it.  The page sends a line with no line end, so if the text ends in
 neither `\r` nor `\n` the web terminal adds a `\r`, which ends a line in
-the line editor as it does from a radio caller.
+the line editor as it does from a radio caller.  An LF straight after
+a `\r` that it added is passed on as `\r`
+([http-terminal](../../webd/design/http-terminal.md)).
 
 ## Line Editing (Cooked Mode)
 
