@@ -121,6 +121,41 @@ A message received from a partner is stored whether or not `userd`
 answers, because the partner will not send it twice; only what the White
 Pages would have learned from it is lost, and the log says so.
 
+## Telling the addressee
+
+A user who is connected when mail arrives for them is told so, in every
+session they have open:
+
+    *** N7LEM: new message from VK2DOT: Lunch
+
+The line names the station, as the other lines that a session is told
+do, and then the sender and the subject.  Characters that would move the
+cursor or end the line are left out, because the subject may have come
+from anywhere.  A line of more than 80 columns is cut to 80 and ends in
+`...`.
+
+Routing decides who is told.  Every personal message is placed in its
+addressee's area, including one that is only passing through on its way to
+another BBS, so the area does not say whether the addressee reads it
+here.  Routing does: a message that goes to no partner stays here
+([mail-routing](mail-routing.md)).  The forward task therefore tells the
+addressee when it has routed a new personal message and no partner takes
+it.  A message that a partner sent is routed as soon as it is stored, and
+one that a user submits is routed when the program that submitted it asks
+for `RoutePending`, or at stationd's next request, which comes within a
+minute.  A message that is held, or has been killed or read by the time it
+is routed, is not told.  `Reroute` routes old messages a second time, and
+tells nobody of them.
+
+`messagesd` asks `userd` to tell the user, with `TellUser`
+([sessions](../../userd/design/sessions.md)), and does not look at how
+many sessions were told.  The request is made in a task of its own, after
+the message has been stored and routed, so neither the forward task nor
+the program that sent the message waits for the answer.  If `userd` does
+not answer within five seconds the log says so, and the user is not told
+later.  They find the message in the count that the BBS gives when they
+next enter it.
+
 ## What can be asked
 
 The interface is `messages.v1`, in `api/messages`.  It has five

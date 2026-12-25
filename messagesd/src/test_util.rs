@@ -5,12 +5,14 @@ use std::path::Path;
 use std::time::Duration;
 
 use messagesd_client::Client;
+use urf::dial::Address;
 use urf::station;
 use urf::station::testing::id;
 use urf::stationd::testing::serving::{self, Listening};
 use urf::time::Clock;
 use urf_config::MailConfig;
 use urf_mail::message::testing::NOW;
+use userd_client::sessions::Sessions;
 
 use crate::service::Taking;
 use crate::store::Stores;
@@ -33,9 +35,16 @@ fn opened(storage: &Path, bbs: &station::Id) -> Stores {
     Stores::open(storage, bbs).expect("the stores")
 }
 
+fn nowhere() -> Address {
+    Address::Unix("/nonexistent/userd.sock".into())
+}
+
 pub fn absent_users() -> userd_client::Client {
-    let nowhere = urf::dial::Address::Unix("/nonexistent/userd.sock".into());
-    userd_client::Client::at_within(&nowhere, Duration::from_millis(100))
+    userd_client::Client::at_within(&nowhere(), Duration::from_millis(100))
+}
+
+pub(crate) fn absent_sessions() -> Sessions {
+    Sessions::at(&nowhere())
 }
 
 pub fn station(bbs: &station::Id) -> Station {
@@ -45,6 +54,7 @@ pub fn station(bbs: &station::Id) -> Station {
         packet_logs: None,
         isp_gateway: false,
         users: absent_users(),
+        sessions: absent_sessions(),
         clock: Clock::fixed(NOW),
     }
 }

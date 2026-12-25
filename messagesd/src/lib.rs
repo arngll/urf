@@ -37,6 +37,7 @@ pub struct Station {
     pub packet_logs: Option<PathBuf>,
     pub isp_gateway: bool,
     pub users: userd_client::Client,
+    pub sessions: userd_client::sessions::Sessions,
     pub clock: Clock,
 }
 

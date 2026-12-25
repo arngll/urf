@@ -11,6 +11,7 @@
 //! Everything else uses it through [`Handle`], which
 //! wraps the command channel.
 
+use std::collections::HashSet;
 use std::time::{Duration, Instant};
 
 use jiff::{SignedDuration, Timestamp};
@@ -24,6 +25,7 @@ use urf_config::{AutofwdConfig, WpConfig};
 use urf_forward::fbb::sid::Offer;
 use urf_mail::Delivery;
 use urf_mail::message;
+use userd_client::sessions::Sessions;
 use userd_client::{profile, wp};
 
 use crate::delivery::Rejection;
@@ -36,9 +38,11 @@ use crate::{Station, USERD_WITHIN};
 
 mod handle;
 mod learn;
+mod notice;
 
 use handle::{Command, PartnerRequest, Reply};
 pub(crate) use handle::{Error, Handle};
+use notice::Notice;
 
 #[cfg(test)]
 mod tests;
@@ -55,6 +59,7 @@ pub(crate) struct Setup {
     pub(crate) housekeeping: HousekeepingConfig,
     pub(crate) profiles: profile::Handle,
     pub(crate) wp: wp::Handle,
+    pub(crate) sessions: Sessions,
     pub(crate) stores: Stores,
     pub(crate) autofwd: AutofwdConfig,
     pub(crate) my_id: station::Id,
@@ -63,7 +68,7 @@ pub(crate) struct Setup {
 
 impl Setup {
     pub(crate) fn of(station: Station, stores: Stores) -> Self {
-        let Station { id, mail, packet_logs, users, clock, isp_gateway: _ } = station;
+        let Station { id, mail, packet_logs, users, sessions, clock, isp_gateway: _ } = station;
         Self {
             clock,
             forwarding: mail
@@ -75,6 +80,7 @@ impl Setup {
                 .unwrap_or_default(),
             profiles: users.profiles,
             wp: users.wp,
+            sessions,
             stores,
             autofwd: mail.as_ref().map(|mail| mail.autofwd.clone()).unwrap_or_default(),
             my_id: id,
@@ -107,6 +113,7 @@ struct ForwardTask {
     messages: message_store::Handle,
     profiles: profile::Handle,
     wp: wp::Handle,
+    sessions: Sessions,
     wp_config: Option<WpConfig>,
     hadr: hadr::Handle,
     autofwd: AutofwdConfig,
@@ -151,6 +158,7 @@ impl ForwardTask {
             messages: setup.stores.messages,
             profiles: setup.profiles,
             wp: setup.wp,
+            sessions: setup.sessions,
             wp_config: setup.wp_config,
             hadr: setup.stores.hadr,
             autofwd: setup.autofwd,
@@ -379,8 +387,8 @@ impl ForwardTask {
     }
 
     async fn reroute(&self) -> Result<usize, routing::Error> {
-        let unsent = self.messages.unroute_unsent()?;
-        self.route_pending().await?;
+        let unsent: HashSet<message::Id> = self.messages.unroute_unsent()?.into_iter().collect();
+        self.route_unrouted(&unsent).await?;
         Ok(unsent.len())
     }
 
@@ -391,6 +399,13 @@ impl ForwardTask {
     /// end up here, so a message reaches its partners even if whatever
     /// stored it did not ask for it to be routed.
     async fn route_pending(&self) -> Result<usize, routing::Error> {
+        self.route_unrouted(&HashSet::new()).await
+    }
+
+    async fn route_unrouted(
+        &self,
+        routed_before: &HashSet<message::Id>,
+    ) -> Result<usize, routing::Error> {
         let pending = self.messages.unrouted()?;
         let started = Instant::now();
         let mut unanswered = None;
@@ -405,7 +420,8 @@ impl ForwardTask {
                 Err(routing::Error::Store(e)) => {
                     log::error!("Forward: routing message {msg_id}: {e}");
                 }
-                Ok(()) => {}
+                Ok(Some(local)) if !routed_before.contains(msg_id) => self.tell_addressee(&local),
+                Ok(_) => {}
             }
         }
         if let Some(e) = unanswered {
@@ -418,14 +434,27 @@ impl ForwardTask {
     }
 
     async fn route_or_leave(&self, msg_id: message::Id) {
-        if let Err(e) = self.route(msg_id).await {
-            log::error!("Forward: message {msg_id} is not routed yet: {e}");
+        match self.route(msg_id).await {
+            Ok(Some(local)) => self.tell_addressee(&local),
+            Ok(None) => {}
+            Err(e) => log::error!("Forward: message {msg_id} is not routed yet: {e}"),
         }
     }
 
+    fn tell_addressee(&self, local: &message::Header) {
+        let Some(Notice { user, text }) = Notice::of(local, &self.my_id) else { return };
+        let id = local.id;
+        let sessions = self.sessions.clone();
+        tokio::spawn(async move {
+            if let Err(e) = sessions.tell_user(&user, &text).await {
+                log::info!("Forward: {user} is not told of message {id}: {e}");
+            }
+        });
+    }
+
     /// Route a newly received message to forward partners.
-    async fn route(&self, msg_id: message::Id) -> Result<(), routing::Error> {
-        let Some(hdr) = self.messages.get_header(msg_id)? else { return Ok(()) };
+    async fn route(&self, msg_id: message::Id) -> Result<Option<message::Header>, routing::Error> {
+        let Some(hdr) = self.messages.get_header(msg_id)? else { return Ok(None) };
         let now = self.clock.now();
         let history = Learned { hadr: &self.hadr, reselect: self.autofwd.reselect_interval, now };
         let history: Option<&dyn History> = self.autofwd.enabled.then_some(&history);
@@ -439,11 +468,14 @@ impl ForwardTask {
                 now,
             )
             .await?;
+        if queued.is_empty() {
+            return Ok(Some(hdr));
+        }
         for remote in queued {
             if self.forwarding.remote_config(&remote).is_some_and(|cfg| cfg.send_new) {
                 self.run_queue(remote)?;
             }
         }
-        Ok(())
+        Ok(None)
     }
 }

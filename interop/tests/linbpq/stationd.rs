@@ -364,16 +364,13 @@ fn a_message_posted_on_each_bbs_reaches_the_other() {
     theirs.say("/EX");
     theirs.expect("Message: 2 Bid:  2_W9BPQ Size: 18\r\nde W9BPQ>", WITHIN);
 
-    let listed = network.until_listed_on(
-        || {
-            ours.say("L");
-            ours.expect("K1ABC BBS>", WITHIN)
-        },
-        "Hello from LinBPQ",
-    );
+    ours.try_expect("*** N7LEM: new message from VK3XX: Hello from LinBPQ\r\n", LINKED_WITHIN)
+        .unwrap_or_else(|why| panic!("{why}\n{}", network.logs()));
+    ours.say("L");
+    let listed = ours.expect("K1ABC BBS>", WITHIN);
     assert_eq!(
         listed,
-        " L\r\n   ID Typ Stat From       To         Subject\r\n    1 P   N    VK3XX      K1ABC      Hello from LinBPQ\r\nK1ABC BBS>"
+        "L\r\n   ID Typ Stat From       To         Subject\r\n    1 P   N    VK3XX      K1ABC      Hello from LinBPQ\r\nK1ABC BBS>"
     );
     ours.say("R 1");
     let read = ours.expect("K1ABC BBS>", WITHIN);

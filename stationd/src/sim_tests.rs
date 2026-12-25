@@ -415,12 +415,11 @@ async fn station(
     let messagesd = messagesd::test_util::served_as(
         messagesd::test_util::stores_at(&me),
         messagesd::Station {
-            id: me,
             mail: config.mail().cloned(),
-            packet_logs: None,
             isp_gateway: config.isp.is_some(),
             users: users.clone(),
             clock: clock.clone(),
+            ..messagesd::test_util::station(&me)
         },
     )
     .client;

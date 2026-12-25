@@ -100,7 +100,7 @@ authentication are then in one place.
 kind of message: mail, bulletins and the rest.  Users' programs ask it
 for their messages.  It asks `userd` about local recipients, and when a
 message arrives for a user it tells `userd`, which passes the notice to
-that user's session.
+each session that the user has open.
 
 **`chatd`** is the chat and CONVERS server.  It publishes what happens
 in a conference on a ZeroMQ `PUB` socket, an `ipc://` endpoint that

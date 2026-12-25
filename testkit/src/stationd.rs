@@ -58,6 +58,7 @@ impl Station {
             messagesd::Station {
                 mail: Some(MailConfig::default()),
                 users: users.clone(),
+                sessions: Sessions::at(&users_at),
                 clock: Clock::system(),
                 ..messagesd::test_util::station(&id("N7LEM"))
             },
