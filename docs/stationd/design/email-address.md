@@ -59,6 +59,18 @@ the store, so mail never goes out with a part missing.  A personal
 message still queued when its lifetime ends is reported to its sender as
 undelivered by housekeeping, as it is for any other partner.
 
+A server can also stop answering without closing the connection, for
+example when a router between it and the station has forgotten the
+connection.  The gateway gives a server up when it has waited ten minutes
+for the next line of a reply, for the TLS handshake, or for the server to
+take the next 64 KiB of a message.  It logs that the server gave no answer
+and goes on as it does after a connection that dropped, so it connects
+again for the next message or at the next poll.  Ten minutes is the longest of the waits that RFC
+5321 section 4.5.3.2 recommends to an SMTP client, the one for the reply
+to the end of a message.  A client that stops waiting too early there
+sends the message a second time.  RFC 1939 gives a POP3 client no time, so
+the gateway uses the same one.
+
 Mail fetched by POP3 is stored one message at a time, and a message is
 deleted from the server only once it is in the store.  A message that
 the mail filters reject, or that the store already holds, is deleted too,

@@ -9,6 +9,7 @@
 
 use std::collections::VecDeque;
 use std::sync::Arc;
+use std::time::Duration;
 use winnow::ascii::Caseless;
 use winnow::combinator::{alt, preceded};
 use winnow::error::ContextError;
@@ -38,6 +39,9 @@ use super::pop3_client::{
 use super::smtp_client::{
     Action as SmtpAction, Client as SmtpClient, OutboundEmail, State as SmtpState,
 };
+
+const ANSWERS_WITHIN: Duration = Duration::from_secs(600);
+const BLOCK: usize = 64 * 1024;
 
 /// Start the ISP gateway background task.
 ///
@@ -118,18 +122,37 @@ fn lines(io: Box<dyn Wire>) -> Lines {
     Framed::new(io, codec)
 }
 
+async fn unless_silent<T>(
+    what: &'static str,
+    host: &str,
+    answer: impl Future<Output = T>,
+) -> Result<T, Error> {
+    tokio::time::timeout(ANSWERS_WITHIN, answer)
+        .await
+        .map_err(|_| Error::Silent { what, host: host.to_owned() })
+}
+
 async fn receive(framed: &mut Lines, what: &'static str, host: &str) -> Result<Vec<u8>, Error> {
-    match framed.next().await {
+    match unless_silent(what, host, framed.next()).await? {
         Some(Ok(line)) => Ok(line.strip_suffix(b"\r").unwrap_or(&line).to_vec()),
         Some(Err(source)) => Err(Error::Read { what, source }),
         None => Err(Error::Closed { what, host: host.to_owned() }),
     }
 }
 
-async fn send(framed: &mut Lines, what: &'static str, command: &str) -> Result<(), Error> {
+async fn send(
+    framed: &mut Lines,
+    what: &'static str,
+    host: &str,
+    command: &str,
+) -> Result<(), Error> {
     let stream = framed.get_mut();
-    stream.write_all(command.as_bytes()).await.map_err(|source| Error::Write { what, source })?;
-    stream.flush().await.map_err(|source| Error::Write { what, source })
+    for block in command.as_bytes().chunks(BLOCK) {
+        unless_silent(what, host, stream.write_all(block))
+            .await?
+            .map_err(|source| Error::Write { what, source })?;
+    }
+    unless_silent(what, host, stream.flush()).await?.map_err(|source| Error::Write { what, source })
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -148,6 +171,8 @@ pub(crate) enum Error {
     Write { what: &'static str, source: std::io::Error },
     #[error("{what} {host}: {reason}")]
     Refused { what: &'static str, host: String, reason: String },
+    #[error("{what} {host}: no answer within {}", urf::duration::friendly(ANSWERS_WITHIN))]
+    Silent { what: &'static str, host: String },
     #[error("{what} {host}: the server closed the connection before the session was over")]
     Closed { what: &'static str, host: String },
 }
@@ -187,11 +212,9 @@ async fn start_tls(
         host: host.to_owned(),
         source,
     })?;
-    let secured = tls.connect(name, parts.io).await.map_err(|source| Error::Tls {
-        what,
-        host: host.to_owned(),
-        source,
-    })?;
+    let secured = unless_silent(what, host, tls.connect(name, parts.io))
+        .await?
+        .map_err(|source| Error::Tls { what, host: host.to_owned(), source })?;
     Ok(lines(Box::new(secured)))
 }
 
@@ -214,7 +237,7 @@ async fn poll_pop3(
         let mut actions = VecDeque::from(client.process_line(&line));
         while let Some(action) = actions.pop_front() {
             match action {
-                Pop3Action::Send(cmd) => send(&mut framed, "POP3", &cmd).await?,
+                Pop3Action::Send(cmd) => send(&mut framed, "POP3", &pop3.host, &cmd).await?,
                 Pop3Action::StartTls => {
                     framed = start_tls("POP3", framed, &pop3.host, tls).await?;
                 }
@@ -435,7 +458,7 @@ async fn send_smtp(
         let actions = client.process_line(&String::from_utf8_lossy(&line));
         for action in actions {
             match action {
-                SmtpAction::Send(cmd) => send(&mut framed, "SMTP", &cmd).await?,
+                SmtpAction::Send(cmd) => send(&mut framed, "SMTP", &smtp.host, &cmd).await?,
                 SmtpAction::StartTls => {
                     framed = start_tls("SMTP", framed, &smtp.host, tls).await?;
                 }
