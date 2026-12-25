@@ -291,7 +291,7 @@ n` is a subquery with a LIMIT.
 A literal message list is numbers and ranges (`1`, `1-5`, `1,3,7-9`),
 which may follow the name of an area and a slash (`WX/3`, `WX/1-5`), and an
 `int` where a `msglist` is expected is a list of one message.  A number is
-a message's number in its area ([message
+a message's number in an area ([message
 areas](../../design/message-areas.md)).  The reader leaves a literal as it
 was typed.  When the call that holds it is evaluated, the stack puts it in
 its area: the one it names, or the current area when it names none.  The
@@ -308,27 +308,32 @@ selections.  `date [days]` returns a date, today or that many days from
 it, so `[since [date -7]]` is the last week's messages.
 
 The current area is part of the BBS's state in a session.  It starts as the
-user's own, and `AREA name` changes it to that, or to any area with a
-message the user may read; any other is `No area NAME.`, and changes
-nothing.  With a name or without, `AREA` answers with the area, how many
-messages it has that the user may read, and how many of them are new to
-the user: `Area WX: 12 messages, 3 new.`
+user's own, and `AREA name` changes it to that, to the user's sent area, or
+to an area with a message the user may read; any other is `No area NAME.`,
+and changes nothing.  With a name or without, `AREA` answers with the area,
+how many messages it has that the user may read, and how many of them are
+new to the user: `Area WX: 12 messages, 3 new.`
 
 `LIST` takes one message list.  Without one it lists the current area: what
 is new there when it is typed alone, and all of the area, narrowed by the
 qualifiers, when it has any.  `/personal`, `/bulletin` and `/traffic` ask
 for a kind of message, and list that kind in every area.  A list that is
-given is taken as written.  `READ`, `KILL`, `UNKILL` and `DELIVERED`
-take up to sixteen, as LinBPQ's `R`, `K` and `D` take space-separated
-numbers, and so does `MARK` after its name, so `k 1 3 7-9`, `r [list
-[mine]]` and `k [older 30]` all work.  `LIST` returns the messages it
-showed, as a `Listed` selection that prints as the listing.  A listing
-shows each message's number in its area and, as whom it is to, the area.
-Anything else that names a message writes `AREA/number`.  When the user
-gives one message's number, the command answers for it, so `R 42` says the
-message is not there rather than listing nothing.  A range is the messages
-there are in it, since an area's numbers have gaps where messages were
-removed.
+given is taken as written.  `READ`, `KILL`, `UNKILL` and `DELIVERED` take up
+to sixteen, as LinBPQ's `R`, `K` and `D` take space-separated numbers, and
+so does `MARK` after its name, so `k 1 3 7-9`, `r [list [mine]]` and `k
+[older 30]` all work.  `LIST` returns the messages it showed, as a `Listed`
+selection that prints as the listing.  A message the user sent to a station
+has two names, one in its addressee's area and one in the user's sent area.
+A listing of an area shows the message's number there, and one across areas
+its number in the addressee's area, or in the sent area when it went to an
+Internet address.  The To column is the addressee: the callsign or category,
+or as much of the Internet address as the column holds.  Anything else that
+names a message writes `AREA/number`, and a command answers with the name
+the user gave.  A message that was just sent is named in the sender's sent
+area: `Message SENT/12 saved.`  When the user gives one message's number,
+the command answers for it, so `R 42` says the message is not there rather
+than listing nothing.  A range is the messages there are in it, since an
+area's numbers have gaps where messages were removed.
 
 The LinBPQ spellings are abbreviations and bound commands over these:
 `LM`, `LN` … `LK` by status, `L>`, `L<`, `L@`, `LL n`, `LP`, `LT`, `LB`,

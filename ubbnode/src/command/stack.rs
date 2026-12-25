@@ -35,7 +35,6 @@ use crate::definitions::read::Form;
 use crate::definitions::read::Named;
 use crate::session;
 use urf::types::message;
-use urf::types::station;
 
 /// A command parser that can attempt to handle a line of input.
 ///
@@ -156,18 +155,17 @@ impl CommandStack {
             return vec![Response::Output("*** end outside a definition\n".into())];
         }
         self.steps = 0;
-        let viewer = *state.id.operator();
         let form = match read::read(line, &*self) {
             Ok(form) => form,
-            Err(shown) => return print(Err(shown), &viewer),
+            Err(shown) => return print(Err(shown)),
         };
         match self.eval_form(&form, state).await {
             Ok(Outcome::Expanded(expansion)) => {
                 let steps = self.expand(&form.name(), expansion, state).await;
-                steps.into_iter().flat_map(|step| print(step, &viewer)).collect()
+                steps.into_iter().flat_map(print).collect()
             }
-            Ok(Outcome::Value(evaluated)) => print(Ok(evaluated), &viewer),
-            Err(shown) => print(Err(shown), &viewer),
+            Ok(Outcome::Value(evaluated)) => print(Ok(evaluated)),
+            Err(shown) => print(Err(shown)),
         }
     }
 
@@ -393,12 +391,12 @@ fn leaves(step: &Result<Evaluated, Diagnostic>) -> bool {
     !matches!(step, Ok(Evaluated { control: Control::Stay, .. }))
 }
 
-fn print(step: Result<Evaluated, Diagnostic>, viewer: &station::Callsign) -> Vec<Response> {
+fn print(step: Result<Evaluated, Diagnostic>) -> Vec<Response> {
     match step {
         Ok(Evaluated { value, control }) => {
             let mut out = Vec::new();
             if let Some(value) = value {
-                out.push(Response::Output(printed(&value, viewer)));
+                out.push(Response::Output(printed(&value)));
             }
             match control {
                 Control::Stay => {}
@@ -446,11 +444,9 @@ const CATEGORY_ORDER: &[&str] = &[
 ];
 
 /// A value as text ending in one newline, for printing.
-fn printed(value: &Value, viewer: &station::Callsign) -> String {
+fn printed(value: &Value) -> String {
     let mut text = match value {
-        Value::MsgList(message::Selection::Listed(headers)) => {
-            listing::message_list(headers, viewer)
-        }
+        Value::MsgList(message::Selection::Listed(entries)) => listing::message_list(entries),
         value => value.to_string(),
     };
     if !text.ends_with('\n') {
@@ -773,7 +769,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_listing_is_printed_as_lines_to_its_viewer_and_named_by_number_inside_a_call() {
+    async fn a_listing_is_printed_as_lines_and_named_by_number_inside_a_call() {
         let sent = urf::types::message::Header {
             dst: urf::types::message::Destination::Email("a@b.example".parse().unwrap()),
             ..urf::types::message::testing::header(
@@ -788,16 +784,9 @@ mod tests {
         let sent = urf::types::message::testing::entry("N7LEM.SENT/3", sent);
         let listed = Value::MsgList(urf::types::message::Selection::Listed(vec![sent]));
         assert_eq!(listed.to_string(), "N7LEM.SENT/3");
-        let printed = |viewer: &str| {
-            print(Ok(Evaluated::value(listed.clone())), &urf::types::station::testing::who(viewer))
-        };
         let header = "   ID Typ Stat From       To         Subject\n";
         assert_eq!(
-            printed("N7LEM"),
-            vec![Response::Output(format!("{header}    3 P   N    N7LEM      a@b.exampl Hi\n"))]
-        );
-        assert_eq!(
-            printed("KZ2X"),
+            print(Ok(Evaluated::value(listed))),
             vec![Response::Output(format!("{header}    3 P   N    N7LEM      a@b.exampl Hi\n"))]
         );
     }

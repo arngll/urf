@@ -20,7 +20,7 @@ pub(crate) fn format_message(read: &Read, viewer: &station::Callsign) -> String 
         Read::NotYours => return "Not authorized to read this message.\n".into(),
     };
     let header = &content.header;
-    let name = header.name().shown_to(viewer);
+    let name = content.name.shown_to(viewer);
 
     if header.killed {
         return format!("Message {name} has been killed.\n");
@@ -70,11 +70,11 @@ pub(crate) fn format_sequences(sequences: &[Sequence], viewer: &station::Callsig
 /// Format the result of a send operation.
 pub(crate) fn format_send_result(result: &SendResult, viewer: &station::Callsign) -> String {
     match result {
-        SendResult::Saved(header) => {
-            format!("Message {} saved.\n", header.name().shown_to(viewer))
+        SendResult::Saved(entry) => {
+            format!("Message {} saved.\n", entry.name.shown_to(viewer))
         }
-        SendResult::Held(header) => {
-            format!("Message {} held for review.\n", header.name().shown_to(viewer))
+        SendResult::Held(entry) => {
+            format!("Message {} held for review.\n", entry.name.shown_to(viewer))
         }
         SendResult::Rejected => "Message rejected by filter.\n".into(),
     }

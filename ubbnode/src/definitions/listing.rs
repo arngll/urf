@@ -1,25 +1,27 @@
 // SPDX-License-Identifier: ISC
 
 use unicode_width::UnicodeWidthChar;
+use urf::types::message::{Destination, Entry};
 
 /// A list of message headers as the BBS shows it, or "No messages."
-pub(crate) fn message_list(
-    headers: &[urf::types::message::Header],
-    viewer: &urf::types::station::Callsign,
-) -> String {
-    if headers.is_empty() {
+pub(crate) fn message_list(entries: &[Entry]) -> String {
+    if entries.is_empty() {
         return "No messages.\n".into();
     }
     let mut out = String::new();
     out.push_str(&listing_line("ID", "Typ", "Stat", "From", "To", "Subject"));
-    for h in headers {
+    for Entry { name, header } in entries {
+        let to = match &header.dst {
+            Destination::Station { to, .. } => to.to_string(),
+            Destination::Email(address) => address.to_string(),
+        };
         out.push_str(&listing_line(
-            h.number,
-            h.msg_type,
-            h.status(),
-            cut(&h.from.to_string(), 10),
-            &h.area().shown_to(viewer),
-            cut(&h.subject, 40),
+            name.number,
+            header.msg_type,
+            header.status(),
+            cut(&header.from.to_string(), 10),
+            cut(&to, 10),
+            cut(&header.subject, 40),
         ));
     }
     out
@@ -54,7 +56,7 @@ mod tests {
     #[test]
     fn a_listing_shows_the_number_in_its_area_and_whom_each_message_is_to() {
         use urf::types::message::testing::{NOW, entry, header};
-        use urf::types::message::{Destination, Header, Type};
+        use urf::types::message::{Header, Type};
         let letter = header(1041, Type::Personal, "N7LEM", "K1ABC", "Hi", NOW);
         let email = Header {
             dst: Destination::Email("John.Doe@example.com".parse().unwrap()),

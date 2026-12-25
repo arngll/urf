@@ -114,7 +114,7 @@ async fn queue_for(
     let ids = chosen
         .iter()
         .filter_map(|message| match message {
-            Chosen::Found(header) => Some(header.id),
+            Chosen::Found(entry) => Some(entry.header.id),
             Chosen::Absent(_) => None,
         })
         .collect();
@@ -123,10 +123,10 @@ async fn queue_for(
         Ok(Queuing::Queued(queued)) => chosen
             .iter()
             .map(|message| match message {
-                Chosen::Found(header) if queued.contains(&Queued::Queued(header.id)) => {
-                    format!("Message {} queued for {partner}\n", header.name().shown_to(viewer))
+                Chosen::Found(entry) if queued.contains(&Queued::Queued(entry.header.id)) => {
+                    format!("Message {} queued for {partner}\n", entry.name.shown_to(viewer))
                 }
-                Chosen::Found(header) => absent(&header.name().shown_to(viewer)),
+                Chosen::Found(entry) => absent(&entry.name.shown_to(viewer)),
                 Chosen::Absent(name) => absent(&name.shown_to(viewer)),
             })
             .collect(),
@@ -154,12 +154,12 @@ impl Commands for BbsSysopCommands {
     ) -> Result<Evaluated, Diagnostic> {
         let bbs = || context.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         match self {
-            Self::Hold(which) => {
-                each_chosen(&mut bbs(), &which, absent, |bbs, id, name| shown(bbs.hold(id), name))
-            }
-            Self::Unhold(which) => {
-                each_chosen(&mut bbs(), &which, absent, |bbs, id, name| shown(bbs.unhold(id), name))
-            }
+            Self::Hold(which) => each_chosen(&mut bbs(), &which, absent, |bbs, entry, name| {
+                shown(bbs.hold(entry.header.id), name)
+            }),
+            Self::Unhold(which) => each_chosen(&mut bbs(), &which, absent, |bbs, entry, name| {
+                shown(bbs.unhold(entry.header.id), name)
+            }),
             Self::ForwardNow(partner) => {
                 let forward = bbs().forward();
                 forward_now(forward, &partner).await
