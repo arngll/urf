@@ -370,11 +370,15 @@ disk is slow and busy, or `userd` is being started again, which takes a
 second or more.  A caller over the air is used to waits of a few seconds,
 and a shorter limit would turn away people who may use the station.  If
 the request fails or the five seconds pass, the router turns the caller
-away,
-because the station cannot tell who may use it.  The caller is told that
-the station cannot check who they are right now and to call again later,
-and not that they are not allowed, which nobody has said.  The log has
-one warning, with the caller and the reason.
+away, because the station cannot tell who may use it.  The caller is told
+that the station cannot check who they are right now and to call again
+later, and not that they are not allowed, which nobody has said.  The log
+has one warning, with the caller and the reason.
+
+`telnet` and `ssh` ask the same question before they connect a caller.
+The question, its limit and what the caller is told are therefore in
+`internet_utils::session::Refusal`, beside the code that starts programs
+for both.
 
 A caller whose callsign nobody has given, such as a ROSE caller known
 only by number, cannot be served, and the call is rejected.  The router

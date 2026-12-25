@@ -8,7 +8,7 @@ use std::time::Duration;
 use bytes::Bytes;
 
 use chatd_client::conference::{Conference, Conferences};
-use internet_utils::session::{Caller, Manager, Program, Runs};
+use internet_utils::session::{Caller, Manager, Program, Refusal, Runs};
 use stationd::supervisor::Passer;
 use urf::circuit::Circuit;
 use urf::circuit::tty::Terminal;
@@ -17,15 +17,9 @@ use urf::session::{Destinations, Ringing, Service};
 use urf::station;
 use urf::store::mheard;
 use urf::transport::{Address, Protocol};
-use userd_client::auth::{AuthService, Flags};
+use userd_client::auth::AuthService;
 
 const CHATD_ANSWERS: Duration = Duration::from_millis(250);
-const USERD_ANSWERS: Duration = Duration::from_secs(5);
-
-enum Refusal {
-    Barred,
-    Unchecked,
-}
 
 enum Serving {
     Program(Program),
@@ -82,17 +76,6 @@ impl Router {
         chatd: Option<Chatd>,
     ) -> Self {
         Self { destinations, chatd, auth, mheard, manager, settings }
-    }
-
-    async fn refusal(&self, caller: &station::Id) -> Option<Refusal> {
-        let answer = self.auth.flags(caller.operator());
-        let why = match tokio::time::timeout(USERD_ANSWERS, answer).await {
-            Ok(Ok(flags)) => return flags.contains(Flags::DISABLED).then_some(Refusal::Barred),
-            Ok(Err(e)) => e.to_string(),
-            Err(_) => format!("userd did not answer within {USERD_ANSWERS:?}"),
-        };
-        log::warn!("{caller} is turned away: {why}");
-        Some(Refusal::Unchecked)
     }
 
     async fn linked(&self, arrival: &Arrival) -> Option<Conference> {
@@ -187,17 +170,10 @@ impl Router {
     }
 
     async fn turn_away(&self, refusal: Refusal, arrival: &Arrival, circuit: &Circuit) {
-        let caller = arrival.caller.id;
-        let line = match refusal {
-            Refusal::Barred => {
-                log::info!("{caller} called {}: refused, the station is barred", arrival.called);
-                format!("{caller} is not allowed here.")
-            }
-            Refusal::Unchecked => {
-                "The station cannot check who you are right now. Call again later.".to_owned()
-            }
-        };
-        let mut line = line.into_bytes();
+        if let Refusal::Barred(caller) = refusal {
+            log::info!("{caller} called {}: refused, the station is barred", arrival.called);
+        }
+        let mut line = refusal.to_string().into_bytes();
         line.extend_from_slice(self.terminal().config.line_ending.as_bytes());
         let _ = circuit.send(Bytes::from(line)).await;
         circuit.disconnect();
@@ -238,7 +214,7 @@ impl urf::session::Router for Router {
             },
             called: info.local,
         };
-        if let Some(refusal) = self.refusal(&arrival.caller.id).await {
+        if let Some(refusal) = Refusal::of(arrival.caller.id, &self.auth).await {
             if let Ok(established) = call.answer().await {
                 self.turn_away(refusal, &arrival, &established.circuit).await;
             }

@@ -250,10 +250,16 @@ It cannot do that when the client has started TLS, because the library
 holds the keys, and closes the connection without a reply.
 
 `telnet` and `ssh` have nothing to ask before they greet a caller, since
-logging in asks `userd` itself.  If `userd` does not answer when a caller
-is about to be connected, the caller counts as barred, is told that they
-are not allowed here, and is disconnected.  A station that cannot ask who
-is barred admits nobody.
+logging in asks `userd` itself.  Once a caller has logged in and is about
+to be connected, they ask whether the caller is barred, with the same code
+as stationd's router
+([session-manager](session-manager.md), 4.1.2), and so wait up to five
+seconds for the answer.  If there is none, the caller is told that the
+station cannot check who they are right now and to call again later, and
+is disconnected.  A barred caller is told that they are not allowed here.
+In both cases an SFTP client is disconnected without a word, because it
+expects only its own protocol, and so is a TTY-Link operator who logs in
+over SSH.  A station that cannot ask who is barred admits nobody.
 
 ### FTP's passive ports
 

@@ -143,8 +143,8 @@ fn served_by(serving: &Serving) -> String {
 }
 
 async fn taken_by(router: &Router, arrival: &Arrival) -> String {
-    match router.refusal(&arrival.caller.id).await {
-        Some(Refusal::Barred) => return "barred".to_owned(),
+    match Refusal::of(arrival.caller.id, &router.auth).await {
+        Some(Refusal::Barred(_)) => return "barred".to_owned(),
         Some(Refusal::Unchecked) => return "unchecked".to_owned(),
         None => {}
     }

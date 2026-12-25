@@ -143,16 +143,6 @@ impl AuthService {
         })
     }
 
-    pub async fn is_disabled(&self, operator: &station::Callsign) -> bool {
-        self.flags(operator).await.map_or_else(
-            |e| {
-                log::warn!("asking whether {operator} is disabled: {e}");
-                true
-            },
-            |flags| flags.contains(Flags::DISABLED),
-        )
-    }
-
     pub async fn has_password(&self, operator: &station::Callsign) -> bool {
         self.describe(operator).await.map_or_else(
             |e| {

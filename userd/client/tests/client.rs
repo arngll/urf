@@ -32,7 +32,7 @@ async fn a_password_logs_its_user_in_and_nobody_else() {
     assert!(!auth.is_sysop(&who("K1ABC")).await);
 
     auth.set_flags(&who("K1ABC"), Flags::DISABLED).await.unwrap();
-    assert!(auth.is_disabled(&who("K1ABC")).await);
+    assert_eq!(auth.flags(&who("K1ABC")).await.unwrap(), Flags::DISABLED);
     assert_eq!(auth.log_in("TEST", &who("K1ABC"), "hunter2").await, Err(Refused::Disabled));
     auth.set_flags(&who("K1ABC"), Flags::KEY_ONLY).await.unwrap();
     assert_eq!(auth.flags(&who("K1ABC")).await.unwrap(), Flags::KEY_ONLY);
@@ -195,7 +195,6 @@ async fn nobody_gets_in(client: &Client) {
     assert_eq!(auth.srp_challenge(&who("K1ABC")).await, None);
     assert!(!auth.is_sysop(&who("K1ABC")).await);
     assert!(auth.has_password(&who("K1ABC")).await, "a password is asked for");
-    assert!(auth.is_disabled(&who("K1ABC")).await, "the caller is not let past");
     let refused = [
         auth.flags(&who("K1ABC")).await.map(drop),
         auth.ssh_keys(&who("K1ABC")).await.map(drop),

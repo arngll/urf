@@ -26,10 +26,12 @@ use userd_client::sessions::{self, Number, Opening, Seat, Sessions};
 
 mod discipline;
 mod listing;
+mod refusal;
 mod runs;
 mod socket;
 
 use listing::Listing;
+pub use refusal::Refusal;
 pub use runs::{Runs, internet_terminal, node};
 
 #[derive(Debug, Clone, PartialEq, Eq)]

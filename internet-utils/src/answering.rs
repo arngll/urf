@@ -8,7 +8,7 @@ use bytes::Bytes;
 use tokio_util::sync::CancellationToken;
 
 use crate::handler::Given;
-use crate::session::{Caller, Manager, Program, Runs, internet_terminal};
+use crate::session::{Caller, Manager, Program, Refusal, Runs, internet_terminal};
 use crate::station_socket::Directory;
 use crate::ttylink::{self, Attached, Party};
 use urf::circuit::Circuit;
@@ -112,12 +112,12 @@ impl Answering {
         Runs::of(&service, &self.programs.join("ubbnode"))
     }
 
-    async fn is_barred(&self, id: &station::Id) -> bool {
-        let barred = self.auth.is_disabled(id.operator()).await;
-        if barred {
+    async fn refusal(&self, id: station::Id) -> Option<Refusal> {
+        let refusal = Refusal::of(id, &self.auth).await;
+        if let Some(Refusal::Barred(id)) = refusal {
             log::info!("{id} from {}: refused, the station is barred", self.remote);
         }
-        barred
+        refusal
     }
 
     fn caller(&self, visitor: &Visitor) -> Caller {
@@ -132,9 +132,8 @@ impl Answering {
     }
 
     pub async fn answer(&self, destination: &Destination, visitor: Visitor, circuit: Circuit) {
-        if self.is_barred(&visitor.id).await {
-            let line = format!("{} is not allowed here.\r\n", visitor.id);
-            let _ = circuit.send(Bytes::from(line)).await;
+        if let Some(refusal) = self.refusal(visitor.id).await {
+            let _ = circuit.send(Bytes::from(format!("{refusal}\r\n"))).await;
             circuit.disconnect();
             return;
         }
@@ -162,7 +161,7 @@ impl Answering {
     }
 
     pub async fn sftp(&self, visitor: Visitor, circuit: Circuit) {
-        if self.is_barred(&visitor.id).await {
+        if self.refusal(visitor.id).await.is_some() {
             circuit.disconnect();
             return;
         }
@@ -185,7 +184,7 @@ impl Answering {
     }
 
     pub async fn operate(&self, operator: station::Callsign, circuit: Circuit) -> Option<Attached> {
-        if self.is_barred(&operator.into()).await {
+        if self.refusal(operator.into()).await.is_some() {
             circuit.disconnect();
             return None;
         }
