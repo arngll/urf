@@ -532,9 +532,18 @@ async fn a_handed_call_is_answered_and_says_who_calls_over_what() {
     let number = |digits| Called::X121(Address::parse(digits).unwrap());
     assert_eq!(
         (info.remote, info.local, info.user, info.protocol, info.port),
-        (number("2403110200"), number("2403110100"), Some(id("IP")), Over::Rose, None)
+        (number("2403110200"), Called::Station(id("IP")), Some(id("IP")), Over::Rose, None)
     );
     assert_eq!(packetd.answers().len(), 3);
+}
+
+#[tokio::test]
+async fn a_rose_call_that_names_no_station_says_the_number_it_called() {
+    let (double, packetd) = Double::recording();
+    let address = Address::parse("2403110100").unwrap();
+    let caller = rose::Caller { local: rose::Party { address, ax25: None }, ..rose_caller() };
+    let info = took(handed_rose(caller), &packetd, double).await.info;
+    assert_eq!(info.local, Called::X121(address));
 }
 
 #[tokio::test]

@@ -685,6 +685,34 @@ fn a_rose_call_reaches_the_node_prompt() {
 }
 
 #[test]
+fn a_rose_call_to_a_services_station_id_reaches_the_service() {
+    let bin = Bins::from_env();
+    let stations = pair(
+        bin,
+        rose_node("2080000001", "VK2DOT", "2080000002"),
+        rose_node("2080000002", "N7LEM", "2080000001"),
+    );
+    stations.call_until(
+        &[
+            "2080000001",
+            "--to-call",
+            "N7LEM-2",
+            "--from",
+            "VK2DOT-5",
+            "--protocol",
+            "rose",
+            "--sessions",
+            &stations.sessions(1),
+            "--seconds",
+            "3",
+        ],
+        "Welcome to chat!",
+        "over rose",
+        Duration::from_secs(40),
+    );
+}
+
+#[test]
 fn an_arngll_datagram_to_the_node_is_acknowledged_by_its_packetd() {
     let bin = Bins::from_env();
     let stations = pair(bin, |s| s, |s| s);

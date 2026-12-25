@@ -333,7 +333,7 @@ async fn a_call_over_each_protocol_reaches_the_station_with_who_called_whom() {
     let (info, _circuit) = attached.called().await;
     assert_eq!((info.protocol, info.port), (Over::Rose, None));
     assert_eq!(info.remote, Address::X121(x121("2043651001")));
-    assert_eq!((info.local, info.user), (Address::X121(x121("2043651002")), Some(id("N7LEM"))));
+    assert_eq!((info.local, info.user), (Address::Station(id("KZ2X")), Some(id("N7LEM"))));
 }
 
 #[tokio::test]
