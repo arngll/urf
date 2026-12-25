@@ -184,6 +184,39 @@ or is refused for now.  The store around it reads the row and writes what
 is to be kept after that outcome.  A user who is `DISABLED` is refused
 whatever the code, and that attempt does not count.
 
+## Failed logins
+
+A connection gets ten tries at a login, as it does from 4.4BSD's
+login(1).  The first three failures are answered at once.  The fourth is
+answered after five seconds, the fifth after ten, and each one after that
+five seconds later than the one before.  The tenth is answered at once,
+and then the connection is closed.  A user who mistypes a password once or
+twice notices nothing, and a program that guesses is slowed down and then
+has to connect again.
+
+The rule is `auth::FailedLogins` in the client library.  It counts the
+failures and says what to do about each one, and it has no clock.  The
+program that logs the caller in keeps one of these for the connection and
+passes it to `userd_client::delay_refusal`, which waits for as long as the
+rule says and reports whether to hang up after the refusal is sent.
+`userd` has no part in this and keeps nothing about it, so the count is
+gone when the connection closes.  A login that succeeds ends the count.
+
+A login has failed when the program answers that it has, whether the
+password was wrong, the user is disabled, or the name is not a callsign.
+A question that `userd` does not answer is not a failed login ("When userd
+does not answer", below).  This count is separate from the one that `userd`
+keeps of a user's wrong one-time passwords, which holds for every
+connection.
+
+`telnet`, `ssh`, the mail protocols, FTP and the node's `PASSWORD` command
+follow the rule.  How each of them closes the connection is described in
+[handlers](../../stationd/design/handlers.md) and, for the node, under "Who
+is sysop" below.  The relay port and ABTP hang up after the first failure,
+so they have nothing to count.  `webd` does not limit failed logins.  An
+HTTP request carries its own credentials, and a server may not assume that
+two requests on one connection come from the same user (RFC 9110, 3.3).
+
 ## What a program can ask
 
 `userd` offers its users on the same socket as its sessions, in three

@@ -82,6 +82,31 @@ pub enum Refused {
     Disabled,
 }
 
+const ANSWERED_AT_ONCE: u32 = 3;
+const FURTHER_DELAY: Duration = Duration::from_secs(5);
+const MOST_FAILED_LOGINS: u32 = 10;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Answer {
+    AtOnce,
+    After(Duration),
+    ThenHangUp,
+}
+
+#[derive(Debug, Default)]
+pub struct FailedLogins(u32);
+
+impl FailedLogins {
+    pub fn another(&mut self) -> Answer {
+        self.0 = self.0.saturating_add(1);
+        match self.0 {
+            ..=ANSWERED_AT_ONCE => Answer::AtOnce,
+            MOST_FAILED_LOGINS.. => Answer::ThenHangUp,
+            failed => Answer::After(FURTHER_DELAY * (failed - ANSWERED_AT_ONCE)),
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Proven {
     pub server_proof: Vec<u8>,

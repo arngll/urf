@@ -2,6 +2,7 @@
 
 pub mod auth;
 pub mod profile;
+mod refusal;
 pub mod sessions;
 pub mod srp;
 mod unanswered;
@@ -11,6 +12,7 @@ pub mod wp;
 use std::os::unix::net::UnixStream;
 use std::time::Duration;
 
+pub use refusal::delay_refusal;
 pub use unanswered::{Unanswered, unless_answered};
 
 use urf::calls::{Calls, WITHIN};
