@@ -652,14 +652,6 @@ mod tests {
     }
 
     #[test]
-    fn a_bulletin_category_that_has_the_name_of_a_sent_area_is_empty() {
-        let store = messagesd::test_util::served().client.messages;
-        store.create_message(test_message("W1AW", "K1ABC", "Private"), "body").unwrap();
-        let mailbox = Mailbox::Bulletins("W1AW.SENT".into());
-        assert_eq!(load_mailbox(&store, &who("N7LEM"), &mailbox).unwrap(), []);
-    }
-
-    #[test]
     fn load_mailbox_bulletin_category() {
         let store = messagesd::test_util::served().client.messages;
 
@@ -682,45 +674,81 @@ mod tests {
         );
     }
 
+    fn store_with_bulletins_to(categories: &[&str]) -> messagesd_client::message::Handle {
+        let store = messagesd::test_util::served().client.messages;
+        for category in categories {
+            let mut hdr = test_message("W1AW", category, "Bulletin");
+            hdr.msg_type = message::Type::Bulletin;
+            store.create_message(hdr, "text").unwrap();
+        }
+        store
+    }
+
     #[test]
-    fn a_mailbox_is_the_inbox_the_sent_mailbox_or_a_bulletin_category_and_nothing_else() {
-        assert_eq!("inbox".parse(), Ok(Mailbox::Inbox));
-        assert_eq!("Sent".parse(), Ok(Mailbox::Sent));
-        assert_eq!("Bulletins/WX".parse(), Ok(Mailbox::Bulletins("WX".into())));
-        assert_eq!("Nonexistent".parse::<Mailbox>(), Err(NoSuchMailbox));
-        assert_eq!("sent".parse::<Mailbox>(), Err(NoSuchMailbox));
-        assert_eq!(Mailbox::Sent.to_string(), "Sent");
-        assert_eq!(Mailbox::Bulletins("WX".into()).to_string(), "Bulletins/WX");
+    fn a_mailboxs_name_is_its_areas_path_with_inbox_for_the_users_own_area() {
         assert_eq!(Mailbox::Inbox.to_string(), "INBOX");
+        assert_eq!(Mailbox::Sent.to_string(), "INBOX/SENT");
+        assert_eq!(Mailbox::Bulletins("WX".into()).to_string(), "WX");
+    }
+
+    #[test]
+    fn a_mailbox_is_found_by_its_name_in_any_case() {
+        let store = store_with_bulletins_to(&["WX"]);
+        for (name, mailbox) in [
+            ("inbox", Mailbox::Inbox),
+            ("INBOX", Mailbox::Inbox),
+            ("INBOX/SENT", Mailbox::Sent),
+            ("Inbox/Sent", Mailbox::Sent),
+            ("WX", Mailbox::Bulletins("WX".into())),
+            ("wx", Mailbox::Bulletins("WX".into())),
+        ] {
+            assert_eq!(find_mailbox(&store, name).unwrap(), Some(mailbox), "{name}");
+        }
+    }
+
+    #[test]
+    fn a_name_that_list_does_not_give_is_no_mailbox() {
+        let store = store_with_bulletins_to(&["WX"]);
+        store.create_message(test_message("W1AW", "K1ABC", "Private"), "body").unwrap();
+        for name in ["", "Drafts", "SENT", "/WX", "WX/", "WX/NE", "K1ABC", "W1AW/SENT"] {
+            assert_eq!(find_mailbox(&store, name).unwrap(), None, "{name:?}");
+        }
+    }
+
+    #[test]
+    fn inbox_is_the_users_own_area_even_when_a_bulletin_is_addressed_to_inbox() {
+        let store = store_with_bulletins_to(&["INBOX", "WX"]);
+        assert_eq!(
+            list_mailboxes(&store).unwrap(),
+            [Mailbox::Inbox, Mailbox::Sent, Mailbox::Bulletins("WX".into())]
+        );
     }
 
     #[test]
     fn a_percent_sign_stops_at_the_hierarchy_delimiter_and_an_asterisk_does_not() {
-        assert!(matches("*", "Bulletins/WX"));
-        assert!(matches("Bull*X", "Bulletins/WX"));
-        assert!(matches("%/%", "Bulletins/WX"));
-        assert!(matches("Bulletins/%", "Bulletins/WX"));
-        assert!(matches("Bulletins/WX*", "Bulletins/WX"));
-        assert!(!matches("%", "Bulletins/WX"));
-        assert!(!matches("Bulletins", "Bulletins/WX"));
-        assert!(!matches("bulletins/wx", "Bulletins/WX"));
+        assert!(matches("*", "INBOX/SENT"));
+        assert!(matches("IN*T", "INBOX/SENT"));
+        assert!(matches("%/%", "INBOX/SENT"));
+        assert!(matches("INBOX/%", "INBOX/SENT"));
+        assert!(matches("INBOX/SENT*", "INBOX/SENT"));
+        assert!(matches("%", "INBOX"));
+        assert!(matches("%", "WX"));
+        assert!(!matches("%", "INBOX/SENT"));
+        assert!(!matches("INBOX", "INBOX/SENT"));
+    }
+
+    #[test]
+    fn a_pattern_matches_a_name_in_any_case() {
         assert!(matches("inbox", "INBOX"));
+        assert!(matches("Inbox/Sent", "INBOX/SENT"));
+        assert!(matches("w%", "WX"));
     }
 
     // ── list_mailboxes ───────────────────────────────────────
 
     #[test]
     fn list_mailboxes_includes_inbox_sent_and_categories() {
-        let store = messagesd::test_util::served().client.messages;
-
-        let mut hdr = test_message("W1AW", "WX", "Weather");
-        hdr.msg_type = message::Type::Bulletin;
-        store.create_message(hdr, "wx").unwrap();
-
-        let mut hdr = test_message("W1AW", "DX", "DX spot");
-        hdr.msg_type = message::Type::Bulletin;
-        store.create_message(hdr, "dx").unwrap();
-
+        let store = store_with_bulletins_to(&["WX", "DX"]);
         let mailboxes = list_mailboxes(&store).unwrap();
         assert_eq!(
             mailboxes,
@@ -735,12 +763,7 @@ mod tests {
 
     #[test]
     fn a_category_with_only_killed_bulletins_is_no_mailbox() {
-        let store = messagesd::test_util::served().client.messages;
-        for category in ["WX", "OLD"] {
-            let mut hdr = test_message("W1AW", category, "Bulletin");
-            hdr.msg_type = message::Type::Bulletin;
-            store.create_message(hdr, "text").unwrap();
-        }
+        let store = store_with_bulletins_to(&["WX", "OLD"]);
         store.kill_message(message::Id(2), Requester::Station).unwrap();
 
         assert_eq!(

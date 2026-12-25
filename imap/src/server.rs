@@ -1307,21 +1307,19 @@ mod tests {
         assert_eq!(
             answer(&mut conn, "A2 LIST \"\" *"),
             "* LIST () \"/\" INBOX\r\n\
-             * LIST () \"/\" Sent\r\n\
-             * LIST () \"/\" Bulletins/WX\r\n\
-             * LIST (\\Noselect) \"/\" Bulletins\r\n\
+             * LIST () \"/\" INBOX/SENT\r\n\
+             * LIST () \"/\" WX\r\n\
              A2 OK LIST completed\r\n"
         );
         assert_eq!(
             answer(&mut conn, "A3 LIST \"\" %"),
             "* LIST () \"/\" INBOX\r\n\
-             * LIST () \"/\" Sent\r\n\
-             * LIST (\\Noselect) \"/\" Bulletins\r\n\
+             * LIST () \"/\" WX\r\n\
              A3 OK LIST completed\r\n"
         );
         assert_eq!(
-            answer(&mut conn, "A4 LIST Bulletins/ %"),
-            "* LIST () \"/\" Bulletins/WX\r\nA4 OK LIST completed\r\n"
+            answer(&mut conn, "A4 LIST Inbox/ %"),
+            "* LIST () \"/\" INBOX/SENT\r\nA4 OK LIST completed\r\n"
         );
         assert_eq!(
             answer(&mut conn, "A5 LIST \"\" inbox"),
@@ -1331,9 +1329,8 @@ mod tests {
         assert_eq!(
             answer(&mut conn, "A7 LSUB \"\" *"),
             "* LSUB () \"/\" INBOX\r\n\
-             * LSUB () \"/\" Sent\r\n\
-             * LSUB () \"/\" Bulletins/WX\r\n\
-             * LSUB (\\Noselect) \"/\" Bulletins\r\n\
+             * LSUB () \"/\" INBOX/SENT\r\n\
+             * LSUB () \"/\" WX\r\n\
              A7 OK LSUB completed\r\n"
         );
     }
@@ -1388,11 +1385,29 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_bulletin_area_with_no_message_is_no_mailbox() {
+        let (ts, _cancel) = messagesd::test_util::spawn_station();
+        create_bulletin(&ts);
+        let mut conn = connection(&ts);
+        assert_eq!(
+            answer(&mut conn, "A2 STATUS wx (MESSAGES)"),
+            "* STATUS wx (MESSAGES 1)\r\nA2 OK STATUS completed\r\n"
+        );
+        for command in ["SELECT DX", "EXAMINE DX", "STATUS DX (MESSAGES)", "SUBSCRIBE DX"] {
+            assert_eq!(
+                answer(&mut conn, &format!("A3 {command}")),
+                "A3 NO No such mailbox\r\n",
+                "{command}"
+            );
+        }
+    }
+
+    #[tokio::test]
     async fn what_a_client_asks_that_this_server_does_not_do_is_no() {
         let (ts, _cancel) = messagesd::test_util::spawn_station();
         create_message(&ts);
         let mut conn = connection(&ts);
-        for command in ["CREATE Drafts", "DELETE Sent", "RENAME Sent Old"] {
+        for command in ["CREATE Drafts", "DELETE INBOX/SENT", "RENAME INBOX/SENT Old"] {
             assert_eq!(
                 answer(&mut conn, &format!("A2 {command}")),
                 "A2 NO Mailboxes cannot be made, deleted or renamed\r\n",
@@ -1400,7 +1415,7 @@ mod tests {
             );
         }
         assert_eq!(
-            answer(&mut conn, "A3 COPY 1 Bulletins/WX"),
+            answer(&mut conn, "A3 COPY 1 WX"),
             "A3 NO Messages cannot be added to a mailbox\r\n"
         );
         assert_eq!(answer(&mut conn, "A4 SUBSCRIBE INBOX"), "A4 OK SUBSCRIBE completed\r\n");
@@ -1454,7 +1469,7 @@ mod tests {
         let (ts, _cancel) = messagesd::test_util::spawn_station();
         let id = create_bulletin(&ts);
         let mut conn = connection(&ts);
-        answer(&mut conn, "A2 SELECT Bulletins/WX");
+        answer(&mut conn, "A2 SELECT WX");
         assert_eq!(
             answer(&mut conn, "A3 STORE 1 +FLAGS (\\Deleted)"),
             "* 1 FETCH (FLAGS (\\Deleted))\r\nA3 OK STORE completed\r\n"
@@ -1491,7 +1506,7 @@ mod tests {
         let (ts, _cancel) = messagesd::test_util::spawn_station();
         let (theirs, own) = a_bulletin_of_anothers_and_one_of_w1aws(&ts);
         let mut conn = connection(&ts);
-        answer(&mut conn, "A2 SELECT Bulletins/WX");
+        answer(&mut conn, "A2 SELECT WX");
         answer(&mut conn, "A3 STORE 1:2 +FLAGS (\\Deleted)");
         assert_eq!(
             answer(&mut conn, "A4 EXPUNGE"),
@@ -1508,7 +1523,7 @@ mod tests {
         let (ts, _cancel) = messagesd::test_util::spawn_station();
         let (theirs, own) = a_bulletin_of_anothers_and_one_of_w1aws(&ts);
         let mut conn = connection(&ts);
-        answer(&mut conn, "A2 SELECT Bulletins/WX");
+        answer(&mut conn, "A2 SELECT WX");
         answer(&mut conn, "A3 STORE 1:2 +FLAGS (\\Deleted)");
         assert_eq!(answer(&mut conn, "A4 CLOSE"), "A4 OK CLOSE completed\r\n");
         assert!(!killed(&ts, theirs));
@@ -1538,7 +1553,7 @@ mod tests {
         let (ts, _cancel) = messagesd::test_util::spawn_station();
         let id = create_bulletin(&ts);
         let mut conn = connection_as(&ts, "W1AW", Login { sysop: true });
-        answer(&mut conn, "A2 SELECT Bulletins/WX");
+        answer(&mut conn, "A2 SELECT WX");
         assert_eq!(
             answer(&mut conn, "A3 STORE 1 +FLAGS (\\Deleted)"),
             "* 1 FETCH (FLAGS (\\Deleted))\r\nA3 OK STORE completed\r\n"
@@ -1579,8 +1594,8 @@ mod tests {
 
     #[test]
     fn mailbox_name_other() {
-        let mbox = Mailbox::try_from("Bulletins/WX".to_string()).unwrap();
-        assert_eq!(mailbox_name(&mbox), "Bulletins/WX");
+        let mbox = Mailbox::try_from("INBOX/SENT".to_string()).unwrap();
+        assert_eq!(mailbox_name(&mbox), "INBOX/SENT");
     }
 
     // ── sequence_set_to_ranges ───────────────────────────────
@@ -1985,7 +2000,7 @@ mod tests {
                         * OK [UNSEEN 1] Unseen messages\r\n\
                         * OK [PERMANENTFLAGS (\\Deleted)] Permanent flags\r\n";
         assert_eq!(
-            answer(&mut conn, "A2 SELECT Bulletins/WX"),
+            answer(&mut conn, "A2 SELECT WX"),
             format!("{selected}A2 OK [READ-WRITE] SELECT completed\r\n")
         );
         assert_eq!(
@@ -2002,7 +2017,7 @@ mod tests {
         let id = create_message(&ts);
         let mut conn = connection_as(&ts, "N7LEM", Login { sysop: false });
         assert_eq!(
-            answer(&mut conn, "A2 SELECT Sent"),
+            answer(&mut conn, "A2 SELECT INBOX/SENT"),
             "* 1 EXISTS\r\n\
              * 0 RECENT\r\n\
              * FLAGS (\\Seen \\Deleted)\r\n\
@@ -2033,7 +2048,7 @@ mod tests {
         let id = create_message(&ts);
         ts.messagesd.messages.mark_read(id, EARLIER, Requester::Station).unwrap();
         let mut conn = connection_as(&ts, "N7LEM", Login { sysop: false });
-        answer(&mut conn, "A2 SELECT Sent");
+        answer(&mut conn, "A2 SELECT INBOX/SENT");
         assert_eq!(
             answer(&mut conn, "A3 STORE 1 -FLAGS (\\Seen)"),
             "* 1 FETCH (FLAGS ())\r\nA3 OK STORE completed\r\n"
@@ -2046,7 +2061,7 @@ mod tests {
         let (ts, _cancel) = messagesd::test_util::spawn_station();
         let id = create_message(&ts);
         let mut conn = connection_as(&ts, "N7LEM", Login { sysop: false });
-        answer(&mut conn, "A2 SELECT Sent");
+        answer(&mut conn, "A2 SELECT INBOX/SENT");
         answer(&mut conn, "A3 STORE 1 +FLAGS (\\Deleted)");
         assert_eq!(answer(&mut conn, "A4 EXPUNGE"), "* 1 EXPUNGE\r\nA4 OK EXPUNGE completed\r\n");
         assert!(ts.messagesd.messages.get_header(id, Requester::Station).unwrap().unwrap().killed);
