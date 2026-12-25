@@ -6,8 +6,11 @@
 //! executes the [`Action`] values it returns: send data, start TLS, or
 //! close the socket.
 
+use bytes::Bytes;
 use jiff::Timestamp;
 use mail_builder::MessageBuilder;
+use mail_builder::headers::content_type::ContentType;
+use mail_builder::mime::MimePart;
 
 use urf_config::Security;
 use urf_config::SmtpAccount;
@@ -64,7 +67,7 @@ pub(crate) struct OutboundEmail {
     pub from: String,
     pub to: String,
     pub subject: String,
-    pub body: String,
+    pub body: Bytes,
     pub attachments: Vec<Attachment>,
     pub message_id: String,
     pub date: Timestamp,
@@ -188,14 +191,24 @@ impl Client {
             .date(email.date.as_second())
             .from(email.from.as_str())
             .to(email.to.as_str())
-            .subject(email.subject.as_str())
-            .text_body(email.body.as_str());
+            .subject(email.subject.as_str());
+        message.text_body = Some(text_part(&email.body));
         for att in &email.attachments {
             message =
                 message.attachment(att.content_type.as_str(), att.name.as_str(), att.data.as_ref());
         }
         let body = message.write_to_string().expect("mail-builder writes UTF-8");
         internet_utils::wire::dot_stuffed(&body)
+    }
+}
+
+fn text_part(body: &[u8]) -> MimePart<'_> {
+    match std::str::from_utf8(body) {
+        Ok(text) => MimePart::new("text/plain", text),
+        Err(_) => {
+            let unknown = ContentType::new("text/plain").attribute("charset", "unknown-8bit");
+            MimePart::new(unknown, body)
+        }
     }
 }
 

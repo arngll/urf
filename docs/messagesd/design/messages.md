@@ -276,6 +276,11 @@ as UTF-8 and show U+FFFD for what is not, and `MessageContent::text` does
 this for the programs that read a message whole.  The filters look for
 words in a text made in the same way, which is used for nothing else.
 
+The gateway to an Internet provider sends a body on, so it keeps the bytes
+too.  A body that is UTF-8 goes as such, and one that is not goes with the
+charset `unknown-8bit`, the name that RFC 1428 gives to text whose
+character set nobody has stated.
+
 The column is a `BLOB`.  A database made when it was `TEXT` needs no
 change, because SQLite keeps a blob unaltered in a `TEXT` column, and a
 body stored there as text is read as the bytes of that text.
