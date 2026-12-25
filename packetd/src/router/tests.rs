@@ -1214,6 +1214,35 @@ fn a_configured_inp3_neighbor_is_called_with_two_tries_at_start_and_30_s_after_i
 }
 
 #[test]
+fn an_inp3_neighbor_that_takes_and_answers_nothing_is_given_up_without_stopping_the_router() {
+    let mut c = inp3_node("VK3XX", "VK2DOT");
+    let via = Via { id: id("VK2DOT"), port: port::num(2) };
+    let start = c.router.now;
+    c.router.begin();
+    c.placed();
+    assert!(c.router.step(Picked::Nothing, start));
+    for _ in 0..session::DOWN_CAPACITY {
+        c.router.send_via(via, Bytes::from_static(b"unread"));
+    }
+    assert_eq!(c.router.links.queued(via), 1, "the RTT message has a place, so one waits");
+
+    let probing = std::thread::spawn(move || {
+        let lost = (1..=600).find(|&seconds| {
+            assert!(c.router.step(Picked::Nothing, start + Duration::from_secs(seconds)));
+            !c.router.links.is_up(via)
+        });
+        (c, lost)
+    });
+    testkit::polled(Duration::from_secs(5), || probing.is_finished().then_some(()))
+        .expect("the router does not wait for room on one neighbor's link");
+    let (mut c, lost) = probing.join().unwrap();
+    assert_eq!(lost, Some(180), "three RTT messages, each given 60 s");
+    let written = c.written();
+    assert_eq!(written.len(), session::DOWN_CAPACITY + 1);
+    assert_eq!(written.last(), Some(&Request::Disconnect(None)));
+}
+
+#[test]
 fn a_router_places_its_neighbors_links_and_times_its_first_nodes_once_the_ports_are_started() {
     let mut c = node_with_route_over(switch::Handle::waiting, "VK3XX", route_to("VK2DOT"));
     let start = c.router.now;
