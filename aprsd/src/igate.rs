@@ -19,9 +19,9 @@ use crate::parse;
 use crate::station::StationDb;
 use crate::types::{Message, ObjState, Payload};
 use crate::weather;
-use urf::aprs::geo::Position;
-use urf::aprs::{CourseSpeed, Hop, Path, Tnc2};
+use aprsd_client::{CourseSpeed, Hop, Path, Tnc2};
 use urf::ax25;
+use urf::geo::Position;
 use urf::port;
 
 /// How recently a station must have been heard on RF to count as local
@@ -669,8 +669,8 @@ mod tests {
     }
 
     use super::*;
+    use aprsd_client::Symbol;
     use std::time::Duration;
-    use urf::aprs::Symbol;
     use urf::station::Id;
 
     fn test_config() -> AprsConfig {

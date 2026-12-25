@@ -1,0 +1,24 @@
+[package]
+name = "aprsd-client"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "The client of aprsd: the APRS stations it has heard, and the types of an APRS packet"
+
+[lints]
+workspace = true
+
+[dependencies]
+aprs-api.workspace = true
+bytes.workspace = true
+log.workspace = true
+maidenhead = "0.2"
+thiserror.workspace = true
+tonic.workspace = true
+urf = { path = "../../urf", default-features = false, features = ["dial"] }
+
+[dev-dependencies]
+proptest.workspace = true
+tokio.workspace = true
+tokio-stream.workspace = true

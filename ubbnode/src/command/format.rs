@@ -410,7 +410,7 @@ mod tests {
                 command::AprsStation {
                     id: id("W1AW"),
                     pos: Some((41.71, -72.73)),
-                    range: Some(urf::aprs::geo::Range { km: 12.34, bearing: 245.6 }),
+                    range: Some(aprsd_client::geo::Range { km: 12.34, bearing: 245.6 }),
                     packet_count: 42,
                     last_port: Some(urf::port::Name::parse("vhf0").unwrap()),
                 },

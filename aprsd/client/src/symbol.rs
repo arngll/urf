@@ -5,7 +5,7 @@
 //! Maps APRS symbol table/code pairs to human-readable names.
 //! Reference: APRS101.PDF Chapter 20, Appendix 2.
 
-use crate::aprs::Symbol;
+use crate::Symbol;
 
 /// Return a human-readable name for an APRS symbol.
 ///

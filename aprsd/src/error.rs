@@ -17,5 +17,5 @@ pub enum Error {
     #[error("invalid object: {0}")]
     InvalidObject(&'static str),
     #[error(transparent)]
-    Fault(#[from] urf::aprs::Fault),
+    Fault(#[from] aprsd_client::Fault),
 }

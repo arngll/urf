@@ -9,7 +9,7 @@ messages.
 aprsd serves what it has heard over a small gRPC service of its own,
 `api/aprs`.  [ubbnode](../ubbnode), the node and BBS program, uses it
 for the node's APRS pages and commands, through
-`urf::aprs::client::Client`.
+`aprsd_client::Client`.
 
 aprsd speaks packetd's gRPC interface, `packet.v1`, directly, and needs
 nothing from stationd, the station daemon.  The igate (`src/igate.rs`

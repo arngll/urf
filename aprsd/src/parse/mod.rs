@@ -13,10 +13,10 @@ pub mod weather;
 
 use crate::error::Error;
 use crate::types::{Extension, Located, Payload};
+use aprsd_client::Tnc2;
 use position::{
     parse_compressed_position, parse_course_speed, parse_phg, parse_uncompressed_position,
 };
-use urf::aprs::Tnc2;
 
 /// Parse an APRS information field into a structured payload.
 ///

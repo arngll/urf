@@ -8,11 +8,11 @@ use std::time::Duration;
 
 use anyhow::Context;
 use aprsd::igate::{Action, Igate};
+use aprsd_client::{Hop, Path};
 use bytes::Bytes;
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 use tonic::transport::Channel;
-use urf::aprs::{Hop, Path};
 use urf::ax25;
 use urf::ax25::wire::ClientPid;
 use urf::monitor::wire::{Ax25Filter, Direction, Kind, Observed, Watch, Watched};

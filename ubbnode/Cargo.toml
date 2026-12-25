@@ -7,6 +7,7 @@ rust-version.workspace = true
 
 [dependencies]
 anyhow = { workspace = true }
+aprsd-client = { workspace = true }
 bitflags = { workspace = true }
 chatd-client = { workspace = true }
 jiff = { workspace = true }

@@ -5,7 +5,7 @@
 use tonic::transport::Channel;
 use tonic::{Code, Status};
 
-use crate::aprs::Station;
+use crate::Station;
 use aprs_api as pb;
 use aprs_api::aprs_client::AprsClient;
 
@@ -47,8 +47,8 @@ fn readable(record: pb::StationRecord) -> Option<Station> {
 impl Client {
     /// A client of the daemon at `address`: `unix:/path`, or the URL
     /// of its TCP listener.  The connection is made on the first call.
-    pub fn connect(address: &crate::dial::Address) -> Self {
-        Self { inner: AprsClient::new(crate::dial::dial_lazy(address)) }
+    pub fn connect(address: &urf::dial::Address) -> Self {
+        Self { inner: AprsClient::new(urf::dial::dial_lazy(address)) }
     }
 
     /// Every station heard, most recently heard first.

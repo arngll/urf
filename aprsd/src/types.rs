@@ -2,8 +2,8 @@
 
 //! APRS data types.
 
-use urf::aprs::geo::Position;
-use urf::aprs::{CourseSpeed, Symbol, Tnc2};
+use aprsd_client::{CourseSpeed, Symbol, Tnc2};
+use urf::geo::Position;
 
 /// Power-Height-Gain descriptor.
 #[derive(Debug, Clone, PartialEq)]

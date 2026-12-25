@@ -7,7 +7,7 @@
 //!
 //! - [`station`], [`port`], [`interface`], [`ax25`], [`netrom`], [`rose`],
 //!   [`arngll`], [`ip`], [`arp`], [`time`], [`duration`],
-//!   [`convers`]: the domain's types.
+//!   [`geo`], [`convers`]: the domain's types.
 //! - [`kdl`], [`listen`], [`dial`], [`transport`], [`packet`],
 //!   [`retry`], [`telemetry`], [`shutdown`]: KDL helpers, serving and
 //!   dialing a tonic service, the session interface's terms, the
@@ -19,8 +19,8 @@
 //! - [`circuit`], [`session`], [`monitor`]: a program's end of
 //!   a circuit, routing a circuit to a session, and showing and keeping
 //!   monitored frames.
-//! - [`aprs`], [`mail`], [`packetd`]: the client of aprsd; mail
-//!   delivery; and the station's attachment to packetd.
+//! - [`mail`], [`packetd`]: mail delivery; and the station's attachment to
+//!   packetd.
 //! - [`stationd`]: the client of the station socket that stationd gives
 //!   each program it spawns.
 //! - [`service`]: what every service that stationd runs does the same way.
@@ -35,6 +35,7 @@ pub mod ax25;
 pub mod convers;
 #[cfg(feature = "packet-api")]
 pub mod duration;
+pub mod geo;
 pub mod interface;
 pub mod ip;
 pub mod netrom;
@@ -84,7 +85,6 @@ pub mod monitor;
 #[cfg(feature = "full")]
 pub mod session;
 
-pub mod aprs;
 #[cfg(feature = "full")]
 pub mod mail;
 #[cfg(feature = "full")]

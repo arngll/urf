@@ -313,7 +313,7 @@ pub struct Handles {
 pub struct ServiceHandles {
     pub forward: Option<messagesd_client::forward::Handle>,
     pub conferences: Option<chatd_client::conference::Conferences>,
-    pub aprs: Option<urf::aprs::client::Client>,
+    pub aprs: Option<aprsd_client::Client>,
     pub bbs_config: Option<urf::mail::BbsConfig>,
 }
 

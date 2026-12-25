@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: ISC
 
 use aprsd::igate::ReceiveOnly;
+use aprsd_client::Station;
 use bytes::Bytes;
 use tokio::sync::{mpsc, oneshot};
-use urf::aprs::Station;
 use urf::monitor::wire::Observed;
 
 pub(crate) const COMMANDS: usize = 64;

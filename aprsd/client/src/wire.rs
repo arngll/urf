@@ -3,7 +3,7 @@
 use aprs_api as pb;
 
 use super::{Course, CourseSpeed, Fault, Station, Symbol, Unreadable};
-use crate::aprs::geo::{Ambiguity, Position};
+use urf::geo::{Ambiguity, Position};
 
 impl From<&Station> for pb::StationRecord {
     fn from(st: &Station) -> Self {
@@ -32,11 +32,11 @@ impl From<&Station> for pb::StationRecord {
     }
 }
 
-fn port(name: &str) -> Result<Option<crate::port::Name>, Fault> {
+fn port(name: &str) -> Result<Option<urf::port::Name>, Fault> {
     if name.is_empty() {
         return Ok(None);
     }
-    crate::port::Name::parse(name).map(Some).map_err(|_| Fault::Port)
+    urf::port::Name::parse(name).map(Some).map_err(|_| Fault::Port)
 }
 
 fn to_wire(p: &Position) -> pb::Position {
@@ -97,7 +97,7 @@ impl TryFrom<pb::StationRecord> for Station {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::aprs::geo::TooAmbiguous;
+    use urf::geo::TooAmbiguous;
 
     #[test]
     fn a_station_is_the_record_the_daemon_serves() {
@@ -181,8 +181,8 @@ mod tests {
         }
     }
 
-    fn vhf0() -> crate::port::Name {
-        crate::port::Name::parse("vhf0").unwrap()
+    fn vhf0() -> urf::port::Name {
+        urf::port::Name::parse("vhf0").unwrap()
     }
 
     #[test]

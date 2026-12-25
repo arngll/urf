@@ -11,8 +11,8 @@
 use crate::error::Error;
 use crate::parse::position::{parse_compressed_position, parse_uncompressed_position};
 use crate::types::{ObjState, Object, ObjectName, Payload};
-use urf::aprs::Symbol;
-use urf::aprs::geo::Position;
+use aprsd_client::Symbol;
+use urf::geo::Position;
 
 const SHORTEST_ITEM_NAME: usize = 3;
 

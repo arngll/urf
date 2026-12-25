@@ -6,8 +6,8 @@
 
 use std::collections::HashMap;
 
-use urf::aprs::Station;
-use urf::aprs::geo::Position;
+use aprsd_client::Station;
+use urf::geo::Position;
 
 use crate::types::{Extension, Located, Payload};
 use urf::port;
@@ -144,8 +144,8 @@ mod tests {
     fn db() -> StationDb {
         StationDb::with_limits(5000, STATION_AGE_SECS)
     }
-    use urf::aprs::geo::Position;
-    use urf::aprs::{Course, CourseSpeed, Symbol};
+    use aprsd_client::{Course, CourseSpeed, Symbol};
+    use urf::geo::Position;
 
     fn pos_payload(lat: f64, lon: f64) -> Payload {
         Payload::Position(Located {

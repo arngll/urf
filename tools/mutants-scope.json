@@ -1,4 +1,8 @@
 {
+  "aprsd-client": [
+    "aprsd/client/src/lib.rs",
+    "aprsd/client/src/wire.rs"
+  ],
   "messagesd": [
     "messagesd/src/**"
   ],
@@ -43,9 +47,7 @@
     "urf/src/monitor/testing.rs",
     "urf/src/circuit.rs",
     "urf/src/convers.rs",
-    "urf/src/aprs.rs",
-    "urf/src/aprs/wire.rs",
-    "urf/src/aprs/geo.rs",
+    "urf/src/geo.rs",
     "urf/src/store/**"
   ],
   "urf-forward": [

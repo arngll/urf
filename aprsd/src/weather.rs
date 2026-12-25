@@ -6,8 +6,8 @@
 
 use crate::parse::position::encode_uncompressed;
 use crate::types::WeatherReport;
-use urf::aprs::Symbol;
-use urf::aprs::geo::Position;
+use aprsd_client::Symbol;
+use urf::geo::Position;
 
 const MPH_PER_M_S: f64 = 2.236_936;
 

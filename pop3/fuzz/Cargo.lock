@@ -68,16 +68,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2cb931c189b85683d69a5cfad41d4d418671e1ac413dd209f3f2fc31e3cfd902"
 
 [[package]]
-name = "aprs-api"
-version = "0.1.0"
-dependencies = [
- "prost",
- "tonic",
- "tonic-prost",
- "tonic-prost-build",
-]
-
-[[package]]
 name = "arbitrary"
 version = "1.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1433,12 +1423,6 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
 ]
-
-[[package]]
-name = "maidenhead"
-version = "0.2.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d5a461fedbac69f935d84179835eda4f947c4ddc492e5c9d5b52aada6d2490c3"
 
 [[package]]
 name = "mail-builder"
@@ -3100,7 +3084,6 @@ name = "urf"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "aprs-api",
  "argon2",
  "async-trait",
  "backon",
@@ -3117,7 +3100,6 @@ dependencies = [
  "lexopt",
  "log",
  "loom",
- "maidenhead",
  "num_enum",
  "opentelemetry",
  "opentelemetry-appender-tracing",

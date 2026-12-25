@@ -86,9 +86,9 @@ def complete_trees:
    "urf/src/mail/abtp/testing.rs",
    "urf/src/mail/email.rs",
    "urf/src/store/mheard/entry.rs",
-   "urf/src/aprs.rs",
-   "urf/src/aprs/wire.rs",
-   "urf/src/aprs/geo.rs",
+   "aprsd/client/src/lib.rs",
+   "aprsd/client/src/wire.rs",
+   "urf/src/geo.rs",
    "userd/client/src/srp.rs"];
 def complete($file): any(complete_trees[]; . as $t | $file | startswith($t));
 

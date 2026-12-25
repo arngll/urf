@@ -148,8 +148,8 @@ fn log_to(config: &urf::config::Config) -> Option<PathBuf> {
     Some(dir.join("ubbnode.log"))
 }
 
-fn connect_aprs(config: &urf::config::Config) -> Option<urf::aprs::client::Client> {
-    config.aprs().map(|aprs| urf::aprs::client::Client::connect(&aprs.address))
+fn connect_aprs(config: &urf::config::Config) -> Option<aprsd_client::Client> {
+    config.aprs().map(|aprs| aprsd_client::Client::connect(&aprs.address))
 }
 
 async fn conferences(

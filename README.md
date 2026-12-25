@@ -118,6 +118,7 @@ The workspace's crates, from the bottom:
 * `ubbnode`: the node, BBS, chat and CONVERS program, which stationd runs
   once per session.
 * `aprsd`, `kissemud`: the APRS daemon and the KISS TNC emulator.
+  `aprsd/client` is the library by which the other programs ask aprsd.
 * `ipgated`: IP over AX.25, NET/ROM, ROSE and ARNGLL on a TUN or TAP
   device.
 * `lsockemud` and `librax25`: Linux's AX.25, NET/ROM and ROSE sockets

@@ -4,7 +4,7 @@
 //! packets, and the igate that receives, gates and beacons them.
 //!
 //! The daemon (`src/main.rs`) runs the igate on packetd's session
-//! interface.  ubbnode reaches the daemon through `urf::aprs::client`.
+//! interface.  ubbnode reaches the daemon through `aprsd_client::Client`.
 
 pub mod beacon;
 pub mod config;

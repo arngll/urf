@@ -2,9 +2,9 @@
 
 //! APRS configuration types.
 
-use urf::aprs::Symbol;
-use urf::aprs::geo::Position;
+use aprsd_client::Symbol;
 use urf::ax25::wire::Path;
+use urf::geo::Position;
 use urf::kdl::{
     Error, invalid, kdl_bool, kdl_duration, kdl_integer, kdl_node, kdl_position, kdl_str,
     kdl_strings, required, string_of, tcp_address,

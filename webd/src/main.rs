@@ -40,10 +40,10 @@ fn packetd(directory: &Directory, log: &MonitorLog, stopping: &CancellationToken
     Protocol::attach(address, monitor)
 }
 
-fn aprs(config: &Config) -> Option<urf::aprs::client::Client> {
+fn aprs(config: &Config) -> Option<aprsd_client::Client> {
     let aprs = config.aprs()?;
     log::info!("APRS daemon: {}", aprs.address);
-    Some(urf::aprs::client::Client::connect(&aprs.address))
+    Some(aprsd_client::Client::connect(&aprs.address))
 }
 
 async fn state(

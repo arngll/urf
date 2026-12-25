@@ -10,7 +10,6 @@ use crate::config::Streams;
 use crate::packetd::{self, Paclen};
 use crate::path::Path;
 use crate::tnc::{Action, FrontEnd};
-use urf::aprs;
 use urf::ax25;
 use urf::station;
 
@@ -487,9 +486,9 @@ impl FrontEnd for Session {
         let via = frame
             .via
             .iter()
-            .map(|hop| aprs::Hop { call: hop.id.to_string(), repeated: hop.repeated });
-        let mut line =
-            format!("{}>{}{}:", frame.src, frame.dst, aprs::Path(via.collect())).into_bytes();
+            .map(|hop| aprsd_client::Hop { call: hop.id.to_string(), repeated: hop.repeated });
+        let mut line = format!("{}>{}{}:", frame.src, frame.dst, aprsd_client::Path(via.collect()))
+            .into_bytes();
         let info = &frame.info;
         let end = info.iter().rposition(|&b| b != b'\r' && b != b'\n').map_or(0, |n| n + 1);
         line.extend_from_slice(&info[..end]);

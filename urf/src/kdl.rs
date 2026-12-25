@@ -179,14 +179,11 @@ pub fn number_of(key: &str, value: &KdlValue) -> Result<f64, Invalid> {
 }
 
 #[cfg(feature = "full")]
-pub fn kdl_position(
-    doc: &KdlDocument,
-    key: &str,
-) -> Result<Option<crate::aprs::geo::Position>, Invalid> {
+pub fn kdl_position(doc: &KdlDocument, key: &str) -> Result<Option<crate::geo::Position>, Invalid> {
     let Some(node) = kdl_node(doc, key) else { return Ok(None) };
     let mut numbers = arguments(node).map(|value| number_of(key, value));
     match (numbers.next().transpose()?, numbers.next().transpose()?) {
-        (Some(lat), Some(lon)) => Ok(Some(crate::aprs::geo::Position::new(lat, lon))),
+        (Some(lat), Some(lon)) => Ok(Some(crate::geo::Position::new(lat, lon))),
         _ => Err(invalid(key, "", "expected a latitude and a longitude")),
     }
 }
@@ -398,10 +395,7 @@ mod tests {
     #[test]
     fn a_position_is_a_latitude_and_a_longitude() {
         let read = |text: &str| kdl_position(&text.parse::<KdlDocument>().unwrap(), "position");
-        assert_eq!(
-            read("position 42.5 -72"),
-            Ok(Some(crate::aprs::geo::Position::new(42.5, -72.0)))
-        );
+        assert_eq!(read("position 42.5 -72"), Ok(Some(crate::geo::Position::new(42.5, -72.0))));
         assert_eq!(read(""), Ok(None));
         assert_eq!(
             read("position 42.5"),

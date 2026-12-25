@@ -10,10 +10,10 @@ use maud::{Html, html};
 use urf::station;
 
 use super::pages;
-use urf::aprs::geo;
-use urf::aprs::geo::Position;
-use urf::aprs::symbol::symbol_name;
-use urf::aprs::{Station, Symbol};
+use aprsd_client::geo;
+use aprsd_client::symbol::symbol_name;
+use aprsd_client::{Station, Symbol};
+use urf::geo::Position;
 
 /// How long ago `then` was, as the pages say it.
 pub(crate) fn elapsed(now: u64, then: u64) -> String {

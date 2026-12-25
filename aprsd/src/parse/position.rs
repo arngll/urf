@@ -5,8 +5,8 @@
 
 use crate::error::Error;
 use crate::types::{Extension, Located, Phg};
-use urf::aprs::geo::{Ambiguity, Position};
-use urf::aprs::{Course, CourseSpeed, Symbol};
+use aprsd_client::{Course, CourseSpeed, Symbol};
+use urf::geo::{Ambiguity, Position};
 
 const NMEA_SOURCE: u8 = 0b0001_1000;
 const GGA: u8 = 0b0001_0000;
@@ -253,8 +253,8 @@ pub fn parse_phg(data: &[u8]) -> Option<(Phg, &[u8])> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use urf::aprs::geo::Ambiguity;
-    use urf::aprs::{Course, Fault};
+    use aprsd_client::{Course, Fault};
+    use urf::geo::Ambiguity;
 
     #[test]
     fn test_parse_standard_position() {

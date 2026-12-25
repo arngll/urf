@@ -438,7 +438,9 @@ NODES broadcasts in its submodule `codec` and the packet.v1 forms in
 `wire`.  The two are not joined with the types into one namespace,
 because each has names, such as `Frame` and `Error`, that another has
 too.  The modules that belong to mail, APRS and login leave `urf` with
-those subjects.
+those subjects.  The client of aprsd and the types of an APRS packet are
+in `aprsd-client`, at `aprsd/client`.  A position stays in `urf`, as
+`urf::geo`, because the station's configuration has one.
 
 A station's address is `urf::station::Id`, and a type that every program
 names, such as `Callsign`, may be exported from the top of the crate as
@@ -647,7 +649,7 @@ Lines include tests.
 | `circuit` | 136 | `Received`, `Close`, `Reason`, `Reset`, `Loss` | stationd, ubbnode, `urf::circuit`, `urf::packetd`, `urf::mail` | `urf::circuit` |
 | `message`, `ha`, `wp`, `user`, `fwd_history`, `abtp`, `email` | 1,339, 420, 258, 178, 85, 112, 90 | BBS messages, hierarchical addresses, White Pages entries, user profiles, forwarding history, ABTP keys, e-mail addresses | stationd, ubbnode, `urf::mail`, `urf::store`, `urf::config` | `urf::mail` |
 | `mheard` | 115 | Entries of the heard list | stationd, ubbnode, `urf::store` | With the store that keeps the list |
-| `aprs`, `geo` | 693, 60 | APRS stations and their wire text; positions | aprsd, stationd, `urf::aprs` | `urf::aprs` |
+| `aprs`, `geo` | 693, 60 | APRS stations and their wire text; positions | aprsd, stationd, `urf::aprs` | `aprsd-client`, and a position in `urf::geo` |
 | `crypto` | 327 | SRP | `urf::identity`, `urf::mail`, stationd, ubbnode | `urf::auth` |
 | `time`, `duration` | 105, 54 | The injected `Clock` and the timestamp formats; elapsed time as text | stationd, ubbnode, aprsd, `urf::wire` | Shared, under a name that says what they are |
 

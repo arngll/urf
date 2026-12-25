@@ -9,9 +9,9 @@
 use jiff::Timestamp;
 use maud::{Html, html};
 
+use aprsd_client::Station;
 use chatd_client::chat::Topic;
 use chatd_client::conference::{Down, Event};
-use urf::aprs::Station;
 use urf::mail::{message, user, wp};
 use urf::monitor::DecodedFrame;
 use urf::monitor::wire::Direction;
@@ -349,7 +349,7 @@ pub(crate) fn page_404(call: &station::Id) -> Html {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use urf::aprs::geo::Position;
+    use urf::geo::Position;
     use urf::station::Id;
     use urf::station::testing::{id, who};
     use userd_client::sessions::Number;

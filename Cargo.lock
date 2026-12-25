@@ -201,6 +201,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "aprs-api",
+ "aprsd-client",
  "bytes",
  "camino",
  "clap",
@@ -218,6 +219,22 @@ dependencies = [
  "urf",
  "urf-protocol",
  "weather-api",
+]
+
+[[package]]
+name = "aprsd-client"
+version = "0.1.0"
+dependencies = [
+ "aprs-api",
+ "bytes",
+ "log",
+ "maidenhead",
+ "proptest",
+ "thiserror 2.0.21",
+ "tokio",
+ "tokio-stream",
+ "tonic",
+ "urf",
 ]
 
 [[package]]
@@ -3064,6 +3081,7 @@ name = "kissemud"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "aprsd-client",
  "bitflags 2.13.2",
  "bytes",
  "clap",
@@ -7215,6 +7233,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "aprs-api",
+ "aprsd-client",
  "async-trait",
  "bitflags 2.13.2",
  "bytes",
@@ -7336,7 +7355,6 @@ name = "urf"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "aprs-api",
  "argon2",
  "async-trait",
  "backon",
@@ -7353,7 +7371,6 @@ dependencies = [
  "lexopt",
  "log",
  "loom",
- "maidenhead",
  "num_enum",
  "opentelemetry",
  "opentelemetry-appender-tracing",
@@ -7952,6 +7969,7 @@ name = "webd"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "aprsd-client",
  "axum",
  "axum-extra",
  "bytes",

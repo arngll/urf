@@ -5,14 +5,13 @@ use std::fmt;
 
 use bytes::Bytes;
 
-#[cfg(feature = "full")]
-pub mod client;
+mod client;
 pub mod geo;
-#[cfg(feature = "full")]
 pub mod symbol;
-use crate::aprs::geo::Position;
 
-#[cfg(feature = "full")]
+pub use client::{Client, Error};
+use urf::geo::Position;
+
 mod wire;
 
 /// APRS symbol table/overlay and code.
@@ -113,7 +112,7 @@ pub enum Fault {
     #[error("course {0} is over 360")]
     Course(u32),
     #[error(transparent)]
-    Ambiguity(#[from] crate::aprs::geo::TooAmbiguous),
+    Ambiguity(#[from] urf::geo::TooAmbiguous),
     #[error("the port heard on is no port name")]
     Port,
 }
@@ -226,7 +225,7 @@ pub struct Station {
     pub status: String,
     pub last_heard: u64,
     pub packet_count: u32,
-    pub last_port: Option<crate::port::Name>,
+    pub last_port: Option<urf::port::Name>,
     /// Position history: (timestamp, position) pairs, newest last.
     pub position_history: VecDeque<(u64, Position)>,
 }

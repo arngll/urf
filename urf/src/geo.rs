@@ -2,12 +2,6 @@
 
 //! Positions on the Earth.
 
-#[cfg(feature = "full")]
-mod distance;
-
-#[cfg(feature = "full")]
-pub use distance::{Range, bearing, distance_km, range, to_maidenhead};
-
 /// A geographic position in decimal degrees.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Position {

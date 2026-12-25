@@ -833,13 +833,13 @@
     "round_trip": "urf mail::abtp::tests::password_serde_agrees_with_construction",
     "never_panics": "urf mail::abtp::tests::password_serde_agrees_with_construction"
   },
-  "urf/src/aprs.rs::Path": {
-    "round_trip": "urf aprs::tests::properties::a_tnc2_line_round_trips",
-    "never_panics": "urf aprs::tests::properties::any_text_is_a_tnc2_line_or_is_refused"
+  "aprsd/client/src/lib.rs::Path": {
+    "round_trip": "aprsd-client tests::properties::a_tnc2_line_round_trips",
+    "never_panics": "aprsd-client tests::properties::any_text_is_a_tnc2_line_or_is_refused"
   },
-  "urf/src/aprs.rs::Tnc2": {
-    "round_trip": "urf aprs::tests::properties::a_tnc2_line_round_trips",
-    "never_panics": "urf aprs::tests::properties::any_octets_are_a_tnc2_line_or_are_refused"
+  "aprsd/client/src/lib.rs::Tnc2": {
+    "round_trip": "aprsd-client tests::properties::a_tnc2_line_round_trips",
+    "never_panics": "aprsd-client tests::properties::any_octets_are_a_tnc2_line_or_are_refused"
   },
   "urf/src/arngll.rs::Address": {
     "round_trip": "urf arngll::tests::proptests::every_string_of_the_alphabet_up_to_twelve_is_an_address",

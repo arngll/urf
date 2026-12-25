@@ -19,6 +19,7 @@ members = [
   "testkit",
   "testkit/cargo",
   "aprsd",
+  "aprsd/client",
   "chatd",
   "chatd/client",
   "finger",
@@ -83,6 +84,7 @@ needless_pass_by_value = "warn"
 anstream = { version = "1", default-features = false }
 anyhow = "1"
 aprs-api = { path = "api/aprs" }
+aprsd-client = { path = "aprsd/client" }
 argon2 = { version = "0.6", features = ["rand_core"] }
 async-channel = "2"
 async-trait = "0.1"

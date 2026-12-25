@@ -29,7 +29,7 @@ use std::num::NonZeroU16;
 use std::path::PathBuf;
 use std::time::Duration;
 
-pub(crate) use crate::aprs::geo::Position;
+pub(crate) use crate::geo::Position;
 use crate::mail::message;
 use crate::packet::identity;
 use crate::port;

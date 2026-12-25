@@ -49,7 +49,6 @@ full = [
     "port-file",
     "kdl",
     "dep:anyhow",
-    "dep:aprs-api",
     "dep:argon2",
     "dep:async-trait",
     "retry",
@@ -79,7 +78,6 @@ full = [
     "dep:tracing-opentelemetry",
     "dep:tracing-subscriber",
     "dep:urf-term",
-    "dep:maidenhead",
     "dep:station-api",
     "dep:prost-types",
     "dep:sha2-11",
@@ -115,7 +113,6 @@ port-file = { workspace = true, optional = true }
 proptest = { workspace = true, optional = true }
 prost-types = { workspace = true, optional = true }
 tonic-types = { workspace = true, optional = true }
-aprs-api = { workspace = true, optional = true }
 rusqlite = { workspace = true, optional = true }
 rustix = { workspace = true, optional = true, features = ["net", "stdio"] }
 serde.workspace = true
@@ -136,7 +133,6 @@ tracing-subscriber = { workspace = true, optional = true }
 urf-protocol.workspace = true
 urf-term = { workspace = true, optional = true }
 winnow.workspace = true
-maidenhead = { version = "0.2", optional = true }
 station-api = { workspace = true, optional = true }
 
 [target.'cfg(urf_loom)'.dependencies]

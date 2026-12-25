@@ -61,7 +61,7 @@ pub struct HttpState {
     pub users: userd_client::Client,
     pub mheard: urf::store::mheard::Handle,
     pub messagesd: messagesd_client::Client,
-    pub aprs: Option<urf::aprs::client::Client>,
+    pub aprs: Option<aprsd_client::Client>,
     pub bbs: Option<urf::mail::BbsConfig>,
     pub chat: Option<chatd_client::conference::Conferences>,
     pub forward: Option<messagesd_client::forward::Handle>,

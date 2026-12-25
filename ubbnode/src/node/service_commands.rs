@@ -297,8 +297,8 @@ impl Commands for AprsSysopCommands {
 
 #[derive(Clone)]
 pub(crate) struct AprsHandles {
-    pub aprs: urf::aprs::client::Client,
-    pub position: Option<urf::aprs::geo::Position>,
+    pub aprs: aprsd_client::Client,
+    pub position: Option<urf::geo::Position>,
 }
 
 /// The APRS service's status, for the APRS command to show.
@@ -309,7 +309,7 @@ async fn status(handles: &AprsHandles) -> String {
     }
 }
 
-async fn tracked(handles: &AprsHandles) -> Result<command::AprsData, urf::aprs::client::Error> {
+async fn tracked(handles: &AprsHandles) -> Result<command::AprsData, aprsd_client::Error> {
     let AprsHandles { aprs, position } = handles;
     let stations = aprs.stations().await?;
     let messages_pending = aprs.messages_pending().await?;
@@ -324,7 +324,7 @@ async fn tracked(handles: &AprsHandles) -> Result<command::AprsData, urf::aprs::
                 pos: st.pos.map(|p| (p.lat, p.lon)),
                 range: position
                     .zip(st.pos)
-                    .map(|(here, there)| urf::aprs::geo::range(&here, &there)),
+                    .map(|(here, there)| aprsd_client::geo::range(&here, &there)),
                 packet_count: st.packet_count,
                 last_port: st.last_port.clone(),
             })
@@ -465,8 +465,7 @@ mod tests {
     async fn aprs_says_that_aprsd_cannot_be_reached_to_a_caller_and_to_a_sysop() {
         let dir = tempfile::tempdir().unwrap();
         let nowhere = urf::dial::Address::Unix(dir.path().join("aprsd"));
-        let handles =
-            AprsHandles { aprs: urf::aprs::client::Client::connect(&nowhere), position: None };
+        let handles = AprsHandles { aprs: aprsd_client::Client::connect(&nowhere), position: None };
         let mut state = test_state();
         let gone = vec![Response::Output("*** APRS: the APRS daemon is gone\n".into())];
         let aprs = Binding::compiled_in(APRS);
@@ -523,8 +522,7 @@ mod tests {
     }
 
     async fn aprssend(aprs: &urf::dial::Address) -> Vec<Response> {
-        let handles =
-            AprsHandles { aprs: urf::aprs::client::Client::connect(aprs), position: None };
+        let handles = AprsHandles { aprs: aprsd_client::Client::connect(aprs), position: None };
         let mut stack = CommandStack::new(vec![Box::new(DefinitionsParser::<AprsCommands>::new(
             Binding::compiled_in(APRS),
             handles,

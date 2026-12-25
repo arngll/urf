@@ -71,7 +71,7 @@ struct Wired {
     wp: userd_client::wp::Handle,
     hadr: messagesd_client::hadr::Handle,
     forward: Option<messagesd_client::forward::Handle>,
-    aprs: Option<urf::aprs::client::Client>,
+    aprs: Option<aprsd_client::Client>,
     mail_configured: bool,
     chat_configured: bool,
     convers_configured: bool,
