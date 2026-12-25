@@ -8065,6 +8065,7 @@ dependencies = [
  "percent-encoding",
  "prometheus-client",
  "rand 0.10.5",
+ "rustix 1.1.6",
  "rustls-pki-types",
  "serde",
  "serde_json",

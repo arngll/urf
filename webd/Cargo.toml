@@ -49,6 +49,7 @@ chatd = { workspace = true, features = ["test-util"] }
 http-body-util = "0.1"
 internet-utils = { workspace = true, features = ["test-util"] }
 messagesd = { workspace = true, features = ["test-util"] }
+rustix = { workspace = true, features = ["net"] }
 rustls-pki-types = { workspace = true, features = ["std"] }
 tempfile.workspace = true
 testkit = { workspace = true, features = ["services"] }

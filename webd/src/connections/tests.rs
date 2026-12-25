@@ -5,8 +5,10 @@ use std::os::fd::AsFd;
 use std::time::Duration;
 
 use axum::serve::Listener;
+use rustix::net::sockopt;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
+use tokio_util::either::Either;
 use tokio_util::sync::CancellationToken;
 
 use super::{Arrived, Certificates, Connections, presented_at};
@@ -142,6 +144,20 @@ async fn a_connections_addresses_are_read_from_its_descriptor() {
     let (_connection, arrived) = accepted.expect("a connection in time");
     let remote = browser.local_addr().unwrap();
     assert_eq!(arrived, Arrived { local: stationd.at(), remote, secure: false });
+}
+
+#[tokio::test]
+async fn tcp_ends_a_connection_whose_browser_has_vanished_or_does_not_read() {
+    let (stationd, mut connections) = passing(8).await;
+    let _browser = stationd.passes(HTTP).await;
+    let accepted = tokio::time::timeout(WITHIN, connections.accept()).await;
+    let (connection, _) = accepted.expect("a connection in time");
+    let Either::Left(stream) = &connection.stream else {
+        panic!("a connection passed as HTTP has no TLS");
+    };
+    assert!(sockopt::socket_keepalive(stream).unwrap());
+    assert_eq!(sockopt::tcp_keepidle(stream).unwrap(), Duration::from_secs(300));
+    assert_eq!(sockopt::tcp_user_timeout(stream).unwrap(), 900_000);
 }
 
 #[test]
