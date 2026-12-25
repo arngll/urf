@@ -13,6 +13,9 @@ use urf_term::{Charset, LineEnding, Mode};
 use userd_client::sessions::Session;
 
 const WITHIN: Duration = Duration::from_secs(20);
+const CHILD: &str = "URF_SESSION_CHILD";
+const GIVEN_TEST: &str =
+    "session::tests::a_program_is_given_the_urf_variables_of_its_session_and_no_other";
 
 fn manager(sessions: Sessions) -> Manager {
     Manager::new(
@@ -264,30 +267,34 @@ async fn ending_the_callers_ends_a_program_run_aside_and_no_other_is_started() {
 }
 
 #[tokio::test]
-async fn a_program_is_not_given_what_stationd_told_its_handler_of_the_connection() {
-    let command = manager(userd::test_util::sessions()).command(&shell(""), &w1aw(), None);
-    let set: std::collections::BTreeMap<_, _> = command
-        .as_std()
-        .get_envs()
-        .map(|(name, value)| (name.to_str().unwrap(), value.map(|value| value.to_str().unwrap())))
-        .collect();
-    let expected = [
-        ("URF_AUTHENTICATED", None),
-        ("URF_CONFIG", Some("/nonexistent/station.kdl")),
-        ("URF_HANDED", None),
-        ("URF_LOCAL_ADDRESS", None),
-        ("URF_MAY_TRANSMIT", None),
-        ("URF_PROTOCOL", Some("telnet")),
-        ("URF_REMOTE_ADDRESS", None),
-        ("URF_REMOTE_USER", Some("W1AW")),
-        ("URF_SESSION", None),
-        ("URF_STANZA", None),
-        ("URF_STATION", None),
-        ("URF_TLS", None),
-        ("URF_TLS_CERT", None),
-        ("URF_TLS_KEY", None),
-    ];
-    assert_eq!(set, expected.into_iter().collect());
+async fn a_program_is_given_the_urf_variables_of_its_session_and_no_other() {
+    if std::env::var_os(CHILD).is_none() {
+        let status = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([GIVEN_TEST, "--exact", "--nocapture"])
+            .env(CHILD, "1")
+            .env("URF_AUTHENTICATED", "true")
+            .env("URF_HANDED", "true")
+            .env("URF_MAY_TRANSMIT", "true")
+            .env("URF_PACKETD_CLIENT", "01")
+            .env("URF_PROTOCOL", "ssh")
+            .env("URF_SESSION", "7")
+            .env("URF_STANZA", "telnet")
+            .env("URF_TERMINAL", "cr")
+            .env("URF_TLS", "immediately")
+            .status()
+            .unwrap();
+        assert!(status.success(), "{status}");
+        return;
+    }
+    let sessions = userd::test_util::sessions();
+    let (mut far, running) = calling(&sessions, shell("env | grep '^URF_' | sort; echo end"));
+    let given = "URF_CONFIG=/nonexistent/station.kdl\r\
+                 URF_PROTOCOL=telnet\r\
+                 URF_REMOTE_USER=W1AW\r\
+                 URF_SESSION=1\r\
+                 end\r";
+    hears(&mut far, given).await;
+    tokio::time::timeout(WITHIN, running).await.expect("the session ends").unwrap();
 }
 
 const UNTIL_A_LINE: &str = "echo \"session $URF_SESSION\"; read line";
