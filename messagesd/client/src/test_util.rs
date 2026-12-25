@@ -6,6 +6,7 @@ use urf::station;
 pub struct Recorded {
     pub delivered: Vec<urf_mail::Delivery>,
     pub confirmed: Vec<(urf_mail::message::Id, station::Id)>,
+    pub outcomes: Vec<crate::fwd_history::Outcome>,
 }
 
 impl Recorded {
@@ -60,7 +61,11 @@ pub fn recording_forward(
                 Command::RoutePending { reply } => {
                     let _ = reply.send(Ok(0));
                 }
-                Command::Reached { reply, .. } | Command::SessionEnded { reply, .. } => {
+                Command::Reached { reply, .. } => {
+                    let _ = reply.send(Ok(()));
+                }
+                Command::SessionEnded { outcome, reply, .. } => {
+                    recorded.outcomes.push(outcome);
                     let _ = reply.send(Ok(()));
                 }
                 other => panic!("unexpected {other:?}"),

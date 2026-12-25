@@ -486,7 +486,7 @@ mod tests {
 
         assert_eq!(heard, b"FS +\rFF\r");
         assert!(!closed);
-        assert_eq!(end, Ok(End::Disconnect));
+        assert_eq!(end, Err("the partner hung up".to_owned()));
     }
 
     #[tokio::test(start_paused = true)]
@@ -596,11 +596,18 @@ mod tests {
         assert_eq!(ledger.delivered, 290);
     }
 
-    async fn phased(
+    struct Called {
+        end: Result<End, Error>,
+        sent: Vec<u8>,
+        outcomes: Vec<Outcome>,
+    }
+
+    async fn called(
+        queue: Vec<TxEntry>,
         heard: Vec<Result<Received, urf::circuit::Error>>,
         hang_up: bool,
         idle: Option<Duration>,
-    ) -> (End, Vec<u8>) {
+    ) -> Called {
         let (near, mut far) = pair(16);
         let (sender, _) = near.split();
         let (tx, rx) = mpsc::channel(heard.len().max(1));
@@ -609,40 +616,46 @@ mod tests {
         }
         let _held = (!hang_up).then_some(tx);
         let mut ours = Circuit::new(sender, Box::new(urf::circuit::testing::Scripted(rx)));
-        let (fwd, _stored) = recording_forward();
-        let remote = station::Id::parse("VK2DOT").unwrap();
-        let phase = LinePhase::AwaitingSid(AwaitingSid::new_outgoing(
-            &ForwardRemoteConfig::new(remote),
-            vec![],
-        ));
-        let mut ledger = Ledger::open(&[]);
-        let end = run_phases(&fwd, phase, &remote, &mut ours, &mut ledger, Vec::new(), idle)
-            .await
-            .unwrap();
+        let (fwd, recorded) = recording_forward();
+        let partner = ForwardRemoteConfig::new(station::Id::parse("VK2DOT").unwrap());
+        let ledger = Ledger::open(&queue);
+        let end = call(&fwd, &mut ours, &partner, queue, ledger, Vec::new(), idle).await;
         drop(ours);
+        drop(fwd);
         let mut sent = Vec::new();
         while let Ok(Received::Data(data)) = far.recv().await {
             sent.extend_from_slice(&data);
         }
-        (end, sent)
+        Called { end, sent, outcomes: recorded.await.unwrap().outcomes }
+    }
+
+    fn greeting() -> Result<Received, urf::circuit::Error> {
+        Ok(Received::Data(Bytes::from_static(b"[FBB-7.0.10-FHB$]\rVK2DOT BBS>\r")))
+    }
+
+    fn reset() -> urf::circuit::Reset {
+        urf::circuit::Reset { reason: urf::circuit::ResetReason::Remote, detail: "SABM".to_owned() }
+    }
+
+    fn cut_off() -> [(Result<Received, urf::circuit::Error>, Gone); 4] {
+        [
+            (Ok(Received::Reset(reset())), Gone::Reset(reset())),
+            (
+                Ok(Received::Lost(urf::circuit::Loss::Reassembly)),
+                Gone::Lost(urf::circuit::Loss::Reassembly),
+            ),
+            (Ok(Received::Closed(Close::normal())), Gone::HungUp),
+            (Err(urf::circuit::Error::Disconnected), Gone::HungUp),
+        ]
     }
 
     #[tokio::test]
     async fn a_forward_ends_on_a_reset_a_loss_or_a_close_and_passes_a_terminal_setting_over() {
-        let sid = || Ok(Received::Data(Bytes::from_static(b"[FBB-7.0.10-FHB$]\rVK2DOT BBS>\r")));
         let terminal = || Ok(Received::Terminal(urf::circuit::Terminal::Binary(false)));
-        let ended = [
-            Ok(Received::Reset(urf::circuit::Reset {
-                reason: urf::circuit::ResetReason::Remote,
-                detail: "SABM".to_owned(),
-            })),
-            Ok(Received::Lost(urf::circuit::Loss::Reassembly)),
-            Ok(Received::Closed(Close::normal())),
-            Err(urf::circuit::Error::Disconnected),
-        ];
-        for end in ended {
-            let (end, sent) = phased(vec![terminal(), sid(), end, sid()], false, None).await;
-            assert_eq!(end, End::Disconnect);
+        for (ending, why) in cut_off() {
+            let heard = vec![terminal(), greeting(), ending, greeting()];
+            let Called { end, sent, .. } = called(vec![], heard, false, None).await;
+            assert!(matches!(&end, Err(Error::Gone(gone)) if *gone == why), "{end:?}");
             assert_eq!(
                 String::from_utf8(sent).unwrap(),
                 format!("[ubb-{}-FHBD$]\rFF\r", env!("CARGO_PKG_VERSION"))
@@ -651,8 +664,31 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
-    async fn a_forward_that_hears_nothing_for_its_idle_time_hangs_up() {
-        let (end, _) = phased(vec![], false, Some(Duration::from_secs(300))).await;
-        assert_eq!(end, End::Disconnect);
+    async fn a_session_that_is_cut_off_is_recorded_as_failed() {
+        for (ending, why) in cut_off() {
+            let queue = vec![queued(42, "N7LEM", "GB7XYZ", 100)];
+            let Called { outcomes, .. } =
+                called(queue, vec![greeting(), ending], false, None).await;
+            assert_eq!(outcomes, [Outcome::Failed { rtt: Duration::ZERO }], "{why}");
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_session_that_the_partner_ends_with_fq_is_recorded_as_delivered() {
+        let queue = vec![queued(42, "N7LEM", "GB7XYZ", 100)];
+        let quits = Ok(Received::Data(Bytes::from_static(b"FS -\rFQ\r")));
+        let Called { end, outcomes, .. } =
+            called(queue, vec![greeting(), quits], false, None).await;
+        assert!(matches!(end, Ok(End::Disconnect)), "{end:?}");
+        assert_eq!(outcomes, [Outcome::Delivered { rtt: Duration::ZERO, bytes: 0 }]);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_forward_that_hears_nothing_for_its_idle_time_hangs_up_and_is_recorded_as_failed() {
+        let idle = Duration::from_secs(300);
+        let queue = vec![queued(42, "N7LEM", "GB7XYZ", 100)];
+        let Called { end, outcomes, .. } = called(queue, vec![], false, Some(idle)).await;
+        assert!(matches!(&end, Err(Error::Gone(gone)) if *gone == Gone::Silent(idle)), "{end:?}");
+        assert_eq!(outcomes, [Outcome::Failed { rtt: idle }]);
     }
 }
