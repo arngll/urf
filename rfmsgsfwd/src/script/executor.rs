@@ -442,6 +442,46 @@ mod tests {
     }
 
     #[test]
+    fn a_sid_answers_a_raw_line_and_is_kept_for_the_session() {
+        let (_, running) = started(&["C RELAY", "BBS", "IDLETIME 300"]);
+        assert_eq!(
+            waiting(running).line("[FBB-7.0.10-FHB$]"),
+            (
+                vec![],
+                Running::Greeted {
+                    flags: ScriptFlags {
+                        idle_time: Some(Duration::from_secs(300)),
+                        ..ScriptFlags::default()
+                    },
+                    sid: "[FBB-7.0.10-FHB$]".to_owned()
+                }
+            )
+        );
+    }
+
+    #[test]
+    fn a_sid_that_answers_a_raw_line_lets_the_script_go_on() {
+        let (_, running) = started(&["C RELAY", "BBS", "C W1AW"]);
+        let (sends, running) = waiting(running).line("[JNOS-2.0-IHM$]");
+        assert_eq!(sends, [b"C W1AW\r".to_vec()]);
+        assert_eq!(
+            waiting(running).line("*** CONNECTED to W1AW"),
+            (vec![], Running::Done(ScriptFlags::default()))
+        );
+    }
+
+    #[test]
+    fn a_sid_before_the_answer_to_a_connect_is_the_relays() {
+        let (_, running) = started(&["C RELAY", "C W1AW"]);
+        let (sends, running) = waiting(running).line("[JNOS-2.0-IHM$]");
+        assert_eq!(sends, Vec::<Vec<u8>>::new());
+        assert_eq!(
+            waiting(running).line("*** CONNECTED to W1AW"),
+            (vec![], Running::Done(ScriptFlags::default()))
+        );
+    }
+
+    #[test]
     fn success_and_error_keywords_are_told_apart_and_anything_else_is_ignored() {
         for keyword in [" CONNECTED", "OK", "PACLEN", "###LINK MADE"] {
             let (_, running) = started(&["C RELAY", "C W1AW"]);
