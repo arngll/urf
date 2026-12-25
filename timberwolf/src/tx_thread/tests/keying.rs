@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 
 use super::*;
 use crate::channel_access::{Access, Duplex, Persistence};
-use crate::ptt::tests::Interface;
+use crate::ptt::tests::{Interface, logged};
 
 #[derive(Debug, PartialEq, Eq)]
 enum Event {
@@ -111,7 +111,7 @@ fn send(
         stop: Stop::default(),
     };
     let result = {
-        transmitter.wait_for_clear_channel();
+        transmitter.wait_for_clear_channel("keying-test");
         transmitter.play(&[0.0; 4], "keying-test")
     };
     drop(transmitter);
@@ -136,6 +136,33 @@ fn a_station_waits_out_a_carrier_then_the_draw() {
             Event::Unkeyed,
         ]
     );
+}
+
+fn logged_while_waiting(busy_slots: usize) -> Vec<(tracing::Level, String)> {
+    let access = Access { persistence: Persistence(255), ..Access::default() };
+    logged(|| {
+        transmit(access, busy_slots, vec![0; busy_slots + 1]);
+    })
+}
+
+#[test]
+fn a_frame_that_waits_a_minute_for_a_busy_channel_is_logged_once() {
+    assert_eq!(
+        logged_while_waiting(1500),
+        [
+            (
+                tracing::Level::WARN,
+                "a frame has waited 60 s for a clear channel; if no station is transmitting, check the receiver's squelch and audio level"
+                    .to_owned()
+            ),
+            (tracing::Level::INFO, "the channel is clear after 150 s".to_owned()),
+        ]
+    );
+}
+
+#[test]
+fn a_frame_that_waits_less_than_a_minute_for_a_busy_channel_is_not_logged() {
+    assert!(logged_while_waiting(599).is_empty());
 }
 
 #[test]
@@ -204,7 +231,7 @@ fn ptt_active_reports_keyed_only_while_ptt_is_keyed() {
         Box::new(Observed { flag: transmitter.ptt_active.clone(), seen: seen.clone() });
     assert_eq!(
         {
-            transmitter.wait_for_clear_channel();
+            transmitter.wait_for_clear_channel("keying-test");
             transmitter.play(&[0.0; 4], "keying-test")
         },
         TxResult::Accepted

@@ -115,7 +115,7 @@ impl Subscriber for Log {
     fn exit(&self, _: &span::Id) {}
 }
 
-fn logged(f: impl FnOnce()) -> Vec<(Level, String)> {
+pub(crate) fn logged(f: impl FnOnce()) -> Vec<(Level, String)> {
     let log = Log::default();
     tracing::subscriber::with_default(log.clone(), f);
     std::mem::take(&mut *log.0.lock().unwrap())
