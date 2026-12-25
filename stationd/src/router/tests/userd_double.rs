@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: ISC
 
-use std::sync::Arc;
-
-use tokio::sync::{Notify, watch};
+use tokio::sync::{mpsc, watch};
 use tonic::transport::Server;
 use tonic::{Request, Response, Status};
 use user_api::v1;
@@ -10,15 +8,15 @@ use user_api::v1::accounts_server::{Accounts, AccountsServer};
 
 pub(super) struct Userd {
     pub(super) client: userd_client::Client,
-    asked: Arc<Notify>,
+    asked: mpsc::UnboundedReceiver<String>,
     answering: watch::Sender<bool>,
 }
 
 impl Userd {
     pub(super) fn withholding(callsign: &'static str) -> Self {
-        let asked = Arc::new(Notify::new());
+        let (asking, asked) = mpsc::unbounded_channel();
         let (answering, answers) = watch::channel(false);
-        let withheld = Withheld { callsign, asked: asked.clone(), answers };
+        let withheld = Withheld { callsign, asking, answers };
         let socket = urf::stationd::testing::serving::over_a_pair("userd", move || {
             Server::builder().add_service(AccountsServer::new(withheld))
         });
@@ -26,8 +24,12 @@ impl Userd {
         Self { client, asked, answering }
     }
 
-    pub(super) async fn is_asked(&self) {
-        self.asked.notified().await;
+    pub(super) async fn next_asked(&mut self) -> String {
+        self.asked.recv().await.expect("the double is running")
+    }
+
+    pub(super) fn asked_since(&mut self) -> Vec<String> {
+        std::iter::from_fn(|| self.asked.try_recv().ok()).collect()
     }
 
     pub(super) fn answers(&self) {
@@ -37,7 +39,7 @@ impl Userd {
 
 struct Withheld {
     callsign: &'static str,
-    asked: Arc<Notify>,
+    asking: mpsc::UnboundedSender<String>,
     answers: watch::Receiver<bool>,
 }
 
@@ -51,8 +53,10 @@ impl Accounts for Withheld {
         &self,
         request: Request<v1::DescribeRequest>,
     ) -> Result<Response<v1::DescribeReply>, Status> {
-        if request.into_inner().callsign == self.callsign {
-            self.asked.notify_one();
+        let callsign = request.into_inner().callsign;
+        let withheld = callsign == self.callsign;
+        let _ = self.asking.send(callsign);
+        if withheld {
             let _ = self.answers.clone().wait_for(|answers| *answers).await;
         }
         Ok(Response::new(v1::DescribeReply::default()))

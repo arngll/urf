@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: ISC
 
 use std::path::Path;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, Once};
 
 use super::*;
 use tokio::net::UnixStream;
@@ -12,8 +12,11 @@ use urf::packet::double::example::{
 };
 use urf::packet::double::{Double, Recorder, serve_at, serve_control, serve_descriptors};
 use urf::service::passing::{Passed, pair};
+use urf::circuit::{Close, Received};
+use urf::session::{Established, Info};
 use urf::station::testing::id;
 use urf::time::Clock;
+use urf::transport::CircuitId;
 use userd_client::sessions::Sessions;
 
 mod userd_double;
@@ -368,21 +371,121 @@ async fn a_barred_caller_is_answered_told_so_and_disconnected() {
 
 #[tokio::test]
 async fn a_call_is_served_while_userd_has_yet_to_answer_about_another_caller() {
-    let userd = userd_double::Userd::withholding("W1AW");
+    let mut userd = userd_double::Userd::withholding("W1AW");
     let auth = userd.client.auth.clone();
     let station = OnTheAir::new(NODE, |station| station.router.auth = auth).await;
     station.packetd.rings(0, ax25_caller());
-    tokio::time::timeout(WITHIN, userd.is_asked()).await.expect("userd is asked about W1AW");
+    let asked = tokio::time::timeout(WITHIN, userd.next_asked()).await;
+    assert_eq!(asked.expect("userd is asked about W1AW"), "W1AW");
 
     station.packetd.rings(0, ax25::wire::Caller { remote: id("VK2DOT"), ..ax25_caller() });
-    assert_eq!(station.started().await, "node VK2DOT AX.25 true true 1\n");
-    assert_eq!(station.packetd.hands().len(), 1);
+    let asked = tokio::time::timeout(WITHIN, userd.next_asked()).await;
+    assert_eq!(asked.expect("userd is asked about VK2DOT"), "VK2DOT");
+    assert_eq!(station.packetd.answers(), []);
 
     userd.answers();
-    soon("W1AW-5 is served", async || {
-        (station.started().await == "node W1AW-5 AX.25 true true 2\n").then_some(())
+    let callers = soon("both are served", async || {
+        let listed = station.sessions.list().await.unwrap();
+        let mut callers: Vec<_> = listed.iter().map(|session| session.caller).collect();
+        callers.sort();
+        (callers.len() == 2).then_some(callers)
     })
     .await;
+    assert_eq!(callers, [id("VK2DOT"), id("W1AW-5")]);
+}
+
+#[tokio::test]
+async fn userd_is_asked_once_about_a_caller() {
+    let mut userd = userd_double::Userd::withholding("W1AW");
+    userd.answers();
+    let auth = userd.client.auth.clone();
+    let station = OnTheAir::new(NODE, |station| station.router.auth = auth).await;
+    station.packetd.rings(0, ax25_caller());
+    assert_eq!(station.started().await, "node W1AW-5 AX.25 true true 1\n");
+    assert_eq!(userd.asked_since(), ["W1AW"]);
+}
+
+struct Rung {
+    info: Info,
+    circuit: Circuit,
+}
+
+#[async_trait::async_trait]
+impl Ringing for Rung {
+    fn info(&self) -> &Info {
+        &self.info
+    }
+
+    async fn answer(self: Box<Self>) -> Result<Established, urf::packetd::NotConnected> {
+        let Info { protocol, port, .. } = self.info;
+        Ok(Established { id: CircuitId(1), protocol, port, circuit: self.circuit })
+    }
+
+    async fn hand(self: Box<Self>) -> Result<std::os::fd::OwnedFd, urf::packet::Error> {
+        Err(urf::packet::Gone::Ended.into())
+    }
+}
+
+fn ringing(caller: &str, called: &str) -> (Circuit, Box<Rung>) {
+    let (ours, circuit) = urf::circuit::pair(4);
+    let info = Info {
+        remote: Address::Station(id(caller)),
+        local: Address::Station(id(called)),
+        user: None,
+        authenticated: false,
+        local_echo: false,
+        protocol: Protocol::Ax25,
+        port: None,
+    };
+    (ours, Box::new(Rung { info, circuit }))
+}
+
+async fn told(circuit: &mut Circuit) -> String {
+    let mut heard = Vec::new();
+    loop {
+        match circuit.recv().await.unwrap() {
+            Received::Data(data) => heard.extend_from_slice(&data),
+            Received::Closed(close) => {
+                assert_eq!(close, Close::normal());
+                return String::from_utf8(heard).unwrap();
+            }
+            other => panic!("{other:?} after {heard:?}"),
+        }
+    }
+}
+
+const UNCHECKED: &str = "The station cannot check who you are right now. Call again later.\r";
+
+#[tokio::test(start_paused = true)]
+async fn a_caller_is_told_to_call_again_when_userd_does_not_answer_within_five_seconds() {
+    use urf::session::Router as _;
+
+    keep_warnings();
+    let userd = userd_double::Userd::withholding("G4KLX");
+    let mut station = station(NODE, Path::new("/nonexistent/station.kdl"));
+    station.router.auth = userd.client.auth.clone();
+    let (mut circuit, call) = ringing("G4KLX-7", "KZ2X-7");
+    let rang = tokio::time::Instant::now();
+    let routed = tokio::time::timeout(WITHIN, station.router.route(call)).await;
+    assert_eq!((routed, rang.elapsed()), (Ok(()), Duration::from_secs(5)));
+    assert_eq!(told(&mut circuit).await, UNCHECKED);
+    assert_eq!(
+        WARNINGS.about("G4KLX-7"),
+        ["G4KLX-7 is turned away: userd did not answer within 5s"]
+    );
+}
+
+#[tokio::test]
+async fn a_caller_is_told_to_call_again_when_userd_is_not_there() {
+    use urf::session::Router as _;
+
+    let (ours, theirs) = std::os::unix::net::UnixStream::pair().unwrap();
+    drop(theirs);
+    let mut station = station(NODE, Path::new("/nonexistent/station.kdl"));
+    station.router.auth = userd_client::Client::over(ours).unwrap().auth;
+    let (mut circuit, call) = ringing("G4KLX-8", "KZ2X-7");
+    station.router.route(call).await;
+    assert_eq!(told(&mut circuit).await, UNCHECKED);
 }
 
 const LINKED: &str = r#"
@@ -504,10 +607,17 @@ impl log::Log for Warnings {
     fn flush(&self) {}
 }
 
+fn keep_warnings() {
+    static KEPT: Once = Once::new();
+    KEPT.call_once(|| {
+        log::set_logger(&WARNINGS).unwrap();
+        log::set_max_level(log::LevelFilter::Warn);
+    });
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_caller_is_taken_for_a_person_when_chatd_does_not_answer_within_250_ms() {
-    log::set_logger(&WARNINGS).unwrap();
-    log::set_max_level(log::LevelFilter::Warn);
+    keep_warnings();
     let mut station = station(UNLINKED, Path::new("/nonexistent/station.kdl"));
     let _chatd = unanswering(&mut station);
     let asked = tokio::time::Instant::now();
