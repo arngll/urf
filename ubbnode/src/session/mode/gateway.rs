@@ -401,6 +401,31 @@ mod tests {
         assert!(state.idle_deadline() > tokio::time::Instant::now());
     }
 
+    #[tokio::test(start_paused = true)]
+    async fn what_the_called_station_sends_keeps_the_call_from_going_idle() {
+        let (mut mode, hung_up, script, _collected) = scripted();
+        let mut io = MockIo::new();
+        let _user = io.feed();
+        tokio::spawn(async move {
+            for line in ["one\n", "two\n", "three\n"] {
+                tokio::time::sleep(Duration::from_secs(200)).await;
+                script.send(Ok(Received::Data(Bytes::from(line)))).await.unwrap();
+            }
+            std::future::pending::<()>().await;
+        });
+        let mut state = test_state();
+        state.idle_timeout = Duration::from_secs(300);
+        let began = tokio::time::Instant::now();
+
+        assert_eq!(mode.run(io.tty(), &mut state).await, Some(Leave::Back));
+        assert_eq!(began.elapsed().as_secs(), 900);
+        assert_eq!(
+            io.take_output().await,
+            ["Connected\n", "one\n", "two\n", "three\n", "Timeout\n"]
+        );
+        assert!(hung_up.is_cancelled());
+    }
+
     #[tokio::test]
     async fn suspend_is_no_op() {
         let (mut mode, _far, _script, _collected) = scripted();

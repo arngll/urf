@@ -10,7 +10,8 @@ use tokio::sync::{broadcast, mpsc};
 use tonic::{Request, Response, Status};
 
 use super::*;
-use crate::circuit::{Close, Received};
+use crate::circuit::{Close, Outgoing, Received};
+use crate::packet::calls::Figures;
 use crate::packet::double::example::{
     ax25_caller, ax25_established, handed_ax25, handed_netrom, handed_rose, netrom_caller,
     netrom_established, node_identity, rose_caller, rose_established,
@@ -620,6 +621,30 @@ async fn a_handed_calls_circuit_is_over_once_packetd_says_it_has_closed() {
     soon(taken.over.cancelled()).await;
     assert_eq!((packetd.written(0), packetd.disconnects(0)), (vec!["73".into()], 1));
     assert_eq!(soon(taken.circuit.recv()).await, Ok(Received::Closed(Close::normal())));
+}
+
+#[tokio::test]
+async fn a_handed_call_says_how_much_of_what_was_sent_packetd_has_and_the_far_end_has_not() {
+    let (double, packetd) = Double::recording();
+    let taken = took(handed_ax25(ax25_caller()), &packetd, double).await;
+    taken.circuit.send(Bytes::from_static(b"seventy-three")).await.unwrap();
+    let after = |bytes_sent, unsent, unacknowledged| {
+        Some(Figures { bytes_sent, unsent, unacknowledged, ..Figures::default() })
+    };
+
+    packetd.figures_as(after(5, 0, 0));
+    let some = soon(taken.outbound.outgoing()).await.unwrap();
+    assert_eq!(some, Outgoing { sent: 13, accepted: 5, unsent: 0, unacknowledged: 0 });
+    assert!(!some.is_acknowledged());
+
+    packetd.figures_as(after(13, 0, 1));
+    assert!(!soon(taken.outbound.outgoing()).await.unwrap().is_acknowledged());
+
+    packetd.figures_as(after(13, 0, 0));
+    assert!(soon(taken.outbound.outgoing()).await.unwrap().is_acknowledged());
+
+    packetd.figures_as(None);
+    assert_eq!(soon(taken.outbound.outgoing()).await, Err(crate::circuit::Error::Disconnected));
 }
 
 #[tokio::test]

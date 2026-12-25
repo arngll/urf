@@ -181,3 +181,6 @@ impl<U: LineUi> Mode for LineMode<U> {
 
     fn suspend(&mut self, _tty: &mut Tty) {}
 }
+
+#[cfg(test)]
+mod tests;
