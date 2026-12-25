@@ -1,9 +1,10 @@
 # Where the BBS's operations belong
 
-Status: approved by the owner on 2026-12-25 and being built; none of it
-is on `main` until all of it is.  The issue is urf-knn.68.65.  The
-owner's answers of 2026-12-24 to the first version's questions are in
-the text, and listed at the end.
+Status: approved by the owner on 2026-12-25 and built (urf-knn.68.65).
+The owner's answers of 2026-12-24 to the first version's questions are
+in the text, and listed at the end.  One thing came out otherwise than
+proposed: `messagesd-client` still depends on `userd-client`, for the
+reason "Proposal" gives.
 
 ## What is there now
 
@@ -98,8 +99,11 @@ has the session.  Nothing is left for a shared controller to do.
 
 ## Proposal
 
-The third.  When it is done `messagesd_client::bbs` does not exist, and
-`messagesd-client` no longer depends on `userd-client`.
+The third.  When it is done `messagesd_client::bbs` does not exist.
+`messagesd-client` was to stop depending on `userd-client` as well, and
+does not: its ABTP module answers a forwarding partner and logs the
+caller in through userd's client.  Whether that module belongs in
+messagesd's client is urf-knn.68.91.
 
 ### Trust
 
@@ -131,8 +135,11 @@ The requests that read or change one message (`GetHeader`, `FindHeader`,
 scope already has: the callsign of the user the request is made for and
 whether that user is the sysop.  A request names its message by the
 station's id for it, or by an area and the message's number there, which
-is how a user names one ([message areas](message-areas.md)).  A request may instead be for a reader who has not
-logged in, who may read bulletins and nothing else, or for nobody, which
+is how a user names one ([message areas](message-areas.md)).  A range a
+user types, as in `K 1-5`, is turned into its messages by `FindPlaces`,
+which gives the numbers in use in a range of an area whoever the messages
+are for, so that the program can answer for each of them.  A request may
+instead be for a reader who has not logged in, who may read bulletins and nothing else, or for nobody, which
 is the station's own request, as a forwarding session's or housekeeping's
 is, and is not checked.  The four cases (a user, the sysop, a reader who
 has not logged in, the station) are one type in the client, parsed once,
@@ -272,8 +279,7 @@ with its tests first.
    and routing's lookup changed to userd's second request.
 3. `ubbnode` and webmail call the handles; `ubbnode` gets its session
    struct; the sysop's page uses userd's first request;
-   `messagesd_client::bbs` is deleted, and with it the client's
-   dependency on `userd-client`.
+   `messagesd_client::bbs` is deleted.
 4. FTP, SFTP, POP3, IMAP and NNTP name the user and lose their checks.
 
 ## Decided
