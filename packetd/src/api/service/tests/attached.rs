@@ -292,7 +292,7 @@ async fn a_call_over_each_protocol_reaches_the_station_with_who_called_whom() {
     let at = station.serve().await;
     let client = client::registered(&at).await;
     let mut attached = Attachment::to(&station, &at, &format!("{IDENTITY}{SERVICES}")).await;
-    bound(&client, 8).await;
+    bound(&client, 10).await;
     answered(&station, Kind::Ax25, Called::Station(id("KZ2X-2"))).await;
     answered(&station, Kind::Netrom, Called::Station(id("KZ2X-2"))).await;
     let kz2x = Called::Rose { address: x121("2043651002"), ax25: Some(id("KZ2X")) };
@@ -342,7 +342,7 @@ async fn the_station_answers_at_its_services_its_node_and_each_rose_address() {
     let at = station.serve().await;
     let client = client::registered(&at).await;
     let _attached = Attachment::to(&station, &at, &format!("{IDENTITY}{SERVICES}")).await;
-    bound(&client, 8).await;
+    bound(&client, 10).await;
     let held = client.objects().await.unwrap();
     let mut ax25: Vec<_> = held.ax25.endpoints.into_iter().map(|of| of.name).collect();
     ax25.sort_by_key(|name| format!("{name:?}"));
@@ -377,8 +377,10 @@ async fn the_station_answers_at_its_services_its_node_and_each_rose_address() {
         [
             at("2043651001", "KZ2X"),
             at("2043651001", "KZ2X-1"),
+            at("2043651001", "KZ2X-2"),
             at("2043651002", "KZ2X"),
             at("2043651002", "KZ2X-1"),
+            at("2043651002", "KZ2X-2"),
         ]
     );
 }
