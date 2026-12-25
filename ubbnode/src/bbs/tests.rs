@@ -625,7 +625,7 @@ async fn the_categories_say_how_many_messages_are_in_each_and_how_many_are_new()
     say(&mut ui, "R WX/1 ALL/1").await;
     assert_eq!(
         say(&mut ui, "LC").await,
-        said(concat!("ALL            1     0\n", "WX             2     1\n"))
+        said(concat!("/ALL           1     0\n", "/WX            2     1\n"))
     );
 }
 

@@ -370,6 +370,20 @@ fn an_integer_no_message_has_does_not_widen_to_a_message_list() {
 }
 
 #[test]
+fn an_area_is_a_value_of_its_own_type() {
+    let named = ValueType::Area.parse("/n7lem/sent").unwrap();
+    let area = urf::types::message::testing::area("N7LEM/SENT");
+    assert_eq!(named, Value::Area(message::TypedArea::Named(area)));
+    assert_eq!(ValueType::Area.parse("sent"), Some(Value::Area(message::TypedArea::OwnSent)));
+    assert_eq!(ValueType::Area.parse("WX/"), None);
+    assert_eq!(named.to_string(), "/N7LEM/SENT");
+    assert_eq!(named.ty(), ValueType::Area);
+    assert_eq!(ValueType::named("area"), Some(ValueType::Area));
+    assert_eq!(ValueType::Area.name(), "area");
+    assert_eq!(ValueType::Area.expected(), "an area's name");
+}
+
+#[test]
 fn numbers_are_placed_in_the_current_area_and_every_other_value_is_as_it_was() {
     use urf::types::message::testing::{area, selected};
     let user = urf::types::station::testing::who("KZ2X");

@@ -18,6 +18,7 @@ fn value_type() -> impl Strategy<Value = ValueType> {
         ValueType::Station,
         ValueType::Date,
         ValueType::MsgList,
+        ValueType::Area,
         ValueType::Bool,
         ValueType::Command,
     ])

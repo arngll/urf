@@ -65,6 +65,36 @@ async fn area_says_which_area_is_current_and_goes_to_another() {
 }
 
 #[tokio::test]
+async fn an_area_is_named_with_or_without_the_slash_of_the_root() {
+    let mut ui = n7lem_who_has_sent_four(&station_with_mail()).await;
+    let sent = said("Area /N7LEM/SENT: 4 messages, 0 new.\n");
+    for name in ["SENT", "N7LEM/SENT", "/N7LEM/SENT", "/n7lem/sent"] {
+        say(&mut ui, "AREA /DX").await;
+        assert_eq!(say(&mut ui, &format!("AREA {name}")).await, sent, "{name}");
+    }
+    assert_eq!(say(&mut ui, "AREA /DX").await, said("Area /DX: 1 message, 1 new.\n"));
+    assert_eq!(say(&mut ui, "AREA /SENT").await, said("No area /SENT.\n"));
+    assert_eq!(say(&mut ui, "AREA /WX/NE").await, said("No area /WX/NE.\n"));
+    assert_eq!(
+        say(&mut ui, "AREA WX/").await,
+        said("*** AREA: name takes an area's name, not \"WX/\"\n")
+    );
+    assert_eq!(say(&mut ui, "AREA").await, said("Area /DX: 1 message, 1 new.\n"));
+}
+
+#[tokio::test]
+async fn a_message_is_named_in_full_as_it_is_by_its_area_and_number() {
+    let mut ui = n7lem_who_has_sent_four(&station_with_mail()).await;
+    for name in ["SENT/1", "N7LEM/SENT/1", "/N7LEM/SENT/1", "/n7lem/sent/1"] {
+        assert_eq!(say(&mut ui, &format!("L {name}")).await, listing(&[YES]), "{name}");
+    }
+    assert_eq!(say(&mut ui, "L /WX/1-2").await, listing(&[RAIN, SNOW]));
+    assert_eq!(say(&mut ui, "L /WX/1-2/from=kz2x").await, listing(&[SNOW]));
+    assert_eq!(say(&mut ui, "MARK TODO /WX/1 /N7LEM/SENT/4").await, said("2 added to todo.\n"));
+    assert_eq!(say(&mut ui, "K /N7LEM/SENT/1").await, said("Message /N7LEM/SENT/1 killed.\n"));
+}
+
+#[tokio::test]
 async fn an_area_with_nothing_the_user_may_read_is_no_area() {
     let mut ui = ui_of(&station_with_mail(), "N7LEM");
     say(&mut ui, "AREA DX").await;
@@ -168,12 +198,12 @@ async fn mail_to_the_internet_is_in_its_senders_sent_area() {
     assert_eq!(say(&mut ui, "LR").await, listing(&["    1 P   N    N7LEM      a@b.exampl Hi\n"]));
     let mut other = ui_of(&messages, "VK2DOT");
     assert_eq!(
-        say_as(&mut other, "VK2DOT", "AREA \"N7LEM/SENT\"").await,
+        say_as(&mut other, "VK2DOT", "AREA N7LEM/SENT").await,
         said("No area /N7LEM/SENT.\n")
     );
     let mut sysop = ui_of(&messages, "KZ2X");
     assert_eq!(
-        say_as_sysop(&mut sysop, "KZ2X", "AREA \"N7LEM/SENT\"").await,
+        say_as_sysop(&mut sysop, "KZ2X", "AREA N7LEM/SENT").await,
         said("Area /N7LEM/SENT: 1 message, 1 new.\n")
     );
     assert_eq!(
@@ -295,7 +325,7 @@ async fn nobody_else_finds_a_message_in_a_users_sent_area() {
     n7lem_who_has_sent_four(&messages).await;
     let mut other = ui_of(&messages, "K1ABC");
     for (line, answer) in [
-        ("AREA \"N7LEM/SENT\"", "No area /N7LEM/SENT.\n"),
+        ("AREA N7LEM/SENT", "No area /N7LEM/SENT.\n"),
         ("R N7LEM/SENT/1", "Message not found.\n"),
         ("K N7LEM/SENT/1", "Message not found.\n"),
         ("SR N7LEM/SENT/1", "No such message.\n"),
@@ -339,5 +369,7 @@ async fn a_download_is_named_by_its_file_in_the_current_area() {
     assert_eq!(say(&mut ui, "DD 2").await, sending(3, "2_Snow.txt"));
     assert_eq!(say(&mut ui, "DD 3").await, said("No such message.\n"));
     compose(&mut ui, "/N7LEM/SENT/1", "K1ABC", "Yes", "At noon").await;
-    assert_eq!(say(&mut ui, "DD SENT/1_Yes.txt").await, sending(7, "1_Yes.txt"));
+    for file in ["SENT/1_Yes.txt", "/N7LEM/SENT/1_Yes.txt"] {
+        assert_eq!(say(&mut ui, &format!("DD {file}")).await, sending(7, "1_Yes.txt"), "{file}");
+    }
 }

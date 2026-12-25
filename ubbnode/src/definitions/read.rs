@@ -630,6 +630,12 @@ command "e*cho" category="Info" help="Echo" returns="word" {
         param "w" type="word"
     }
 }
+command "g*o" category="Mail" help="Go" returns="msglist" {
+    args {
+        param "place" type="area"
+        qual "q*uiet" type="bool"
+    }
+}
 abbrev "SK" "send k1abc"
 abbrev "LN" "list [new]"
 abbrev "SS" "SK"
@@ -862,6 +868,27 @@ command "status" help="By status" returns="msglist" { args { param "s" type="wor
             rd("list WX/", &t).unwrap_err().to_string(),
             "*** LIST: range takes a message list, not \"WX\""
         );
+    }
+
+    #[test]
+    fn an_area_is_read_with_every_slash_of_its_name() {
+        let t = commands();
+        for typed in ["WX", "/WX", "n7lem/sent", "/N7LEM/SENT", "SENT"] {
+            let place = vec![Arg::Value(Value::Area(typed.parse().unwrap()))];
+            assert_eq!(rd(&format!("go {typed}"), &t).unwrap().params, place, "{typed}");
+            let quoted = rd(&format!("go \"{typed}\""), &t).unwrap();
+            assert_eq!(quoted.params, place, "{typed}");
+            let nested = rd(&format!("list [go {typed}]"), &t).unwrap();
+            assert_eq!(bound(&nested.params[0]).params, place, "{typed}");
+            let quiet = rd(&format!("go {typed} /quiet"), &t).unwrap();
+            assert_eq!(quiet.params, place, "{typed}");
+            assert_eq!(quiet.quals["QUIET"], Arg::Value(Value::Bool(true)));
+        }
+        assert_eq!(
+            rd("go WX/", &t).unwrap_err().to_string(),
+            "*** GO: place takes an area's name, not \"WX/\""
+        );
+        assert_eq!(rd("go", &t).unwrap_err().to_string(), "*** Usage: G[O] place [/Q[UIET]]");
     }
 
     #[test]
