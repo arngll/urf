@@ -37,9 +37,9 @@ async fn a_password_logs_its_user_in_and_nobody_else() {
     auth.set_flags(&who("K1ABC"), Flags::KEY_ONLY).await.unwrap();
     assert_eq!(auth.flags(&who("K1ABC")).await.unwrap(), Flags::KEY_ONLY);
 
-    assert!(auth.has_password(&who("K1ABC")).await);
+    assert!(auth.describe(&who("K1ABC")).await.unwrap().has_password);
     auth.set_password(&who("K1ABC"), "").await.unwrap();
-    assert!(!auth.has_password(&who("K1ABC")).await);
+    assert!(!auth.describe(&who("K1ABC")).await.unwrap().has_password);
     assert_eq!(auth.log_in("TEST", &who("K1ABC"), "").await, Err(Refused::WrongPassword));
 }
 
@@ -194,8 +194,8 @@ async fn nobody_gets_in(client: &Client) {
     assert_eq!(auth.log_in("TEST", &who("K1ABC"), "hunter2").await, Err(Refused::Unavailable));
     assert_eq!(auth.srp_challenge(&who("K1ABC")).await, None);
     assert!(!auth.is_sysop(&who("K1ABC")).await);
-    assert!(auth.has_password(&who("K1ABC")).await, "a password is asked for");
     let refused = [
+        auth.describe(&who("K1ABC")).await.map(drop),
         auth.flags(&who("K1ABC")).await.map(drop),
         auth.ssh_keys(&who("K1ABC")).await.map(drop),
         auth.set_password(&who("K1ABC"), "hunter2").await,
@@ -242,7 +242,7 @@ async fn a_challenge_is_forgotten_when_userd_restarts_and_the_password_is_not() 
     let _second = listening(listener, dir.path());
 
     assert_eq!(auth.finish_srp(challenge.token, &a_pub, &m1).await, None);
-    let _ = auth.has_password(&who("K1ABC")).await;
+    let _ = auth.describe(&who("K1ABC")).await;
     let challenge = auth.srp_challenge(&who("K1ABC")).await.unwrap();
     let (a_pub, m1, _) = answer(&challenge, "hunter2");
     assert!(auth.finish_srp(challenge.token, &a_pub, &m1).await.is_some());

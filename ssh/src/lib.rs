@@ -13,11 +13,13 @@ use tokio_util::task::TaskTracker;
 
 use internet_utils::answering::{Answering, Visitor};
 use internet_utils::handler::Given;
+use internet_utils::session::Refusal;
 use urf::circuit::{Circuit, Sender, Size, Terminal, pair, pump};
 use urf::config::listener::Serves;
 use urf::station;
+use urf::store::StoreError;
 use urf::transport::Protocol;
-use userd_client::auth::{Flags, Refused};
+use userd_client::auth::Flags;
 
 const CIRCUIT_QUEUE: usize = 32;
 const CLOSES_WITHIN: Duration = Duration::from_secs(1);
@@ -120,6 +122,19 @@ impl Caller {
         }
     }
 
+    async fn proves(
+        &self,
+        operator: &station::Callsign,
+        password: &str,
+    ) -> Result<bool, StoreError> {
+        let auth = self.answering.auth();
+        if auth.flags(operator).await?.contains(Flags::KEY_ONLY) {
+            log::info!("SSH from {}: {operator} is key only", self.given.remote);
+            return Ok(false);
+        }
+        Ok(auth.log_in("SSH", operator, password).await.is_ok())
+    }
+
     fn accepted(&mut self, operator: station::Callsign) -> Auth {
         let id = station::Id::from(operator);
         log::info!("SSH from {} on {}: logged in as {id}", self.given.remote, self.given.local);
@@ -153,23 +168,10 @@ impl russh::server::Handler for Caller {
 
     async fn auth_password(&mut self, user: &str, password: &str) -> Result<Auth, Self::Error> {
         let Some(operator) = self.admits(user) else { return Ok(rejected()) };
-        let remote = self.given.remote;
-        match self.answering.auth().flags(&operator).await {
-            Ok(flags) if flags.contains(Flags::KEY_ONLY) => {
-                log::info!("SSH from {remote}: {user} is key only");
-                return Ok(rejected());
-            }
-            Ok(_) => {}
-            Err(e) => {
-                log::warn!("SSH from {remote}: asking whether {user} is key only: {e}");
-                return Ok(rejected());
-            }
-        }
-        match self.answering.auth().log_in("SSH", &operator, password).await {
-            Ok(_) => Ok(self.accepted(operator)),
-            Err(Refused::WrongPassword | Refused::Disabled | Refused::Unavailable) => {
-                Ok(rejected())
-            }
+        let proves = self.proves(&operator, password);
+        match Refusal::unless_answered(operator.into(), proves).await {
+            Ok(true) => Ok(self.accepted(operator)),
+            Ok(false) | Err(_) => Ok(rejected()),
         }
     }
 
@@ -179,10 +181,10 @@ impl russh::server::Handler for Caller {
         presented: russh::server::VerifiedPublicKey<'_>,
     ) -> Result<Auth, Self::Error> {
         let Some(operator) = self.admits(user) else { return Ok(rejected()) };
-        let registered = self.answering.auth().ssh_keys(&operator).await.unwrap_or_else(|e| {
-            log::warn!("SSH from {}: asking for the keys of {user}: {e}", self.given.remote);
-            String::new()
-        });
+        let registered = self.answering.auth().ssh_keys(&operator);
+        let Ok(registered) = Refusal::unless_answered(operator.into(), registered).await else {
+            return Ok(rejected());
+        };
         let known = registered
             .lines()
             .map(str::trim)

@@ -61,10 +61,11 @@ pub struct Keyed {
     pub session_key: Vec<u8>,
 }
 
-struct Account {
-    has_password: bool,
-    roles: Vec<Role>,
-    flags: Flags,
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Account {
+    pub has_password: bool,
+    pub roles: Vec<Role>,
+    pub flags: Flags,
 }
 
 #[derive(Clone)]
@@ -130,7 +131,7 @@ impl AuthService {
         answered
     }
 
-    async fn describe(&self, operator: &station::Callsign) -> Result<Account, StoreError> {
+    pub async fn describe(&self, operator: &station::Callsign) -> Result<Account, StoreError> {
         let request = v1::DescribeRequest { callsign: operator.to_string() };
         let reply =
             self.accounts(|mut client| async move { client.describe(request).await }).await?;
@@ -141,16 +142,6 @@ impl AuthService {
             flags: wire::read_flags(&reply.flags)
                 .map_err(|malformed| wire::unreadable(&malformed))?,
         })
-    }
-
-    pub async fn has_password(&self, operator: &station::Callsign) -> bool {
-        self.describe(operator).await.map_or_else(
-            |e| {
-                log::warn!("asking whether {operator} has a password: {e}");
-                true
-            },
-            |account| account.has_password,
-        )
     }
 
     pub async fn is_sysop(&self, operator: &station::Callsign) -> bool {
@@ -185,14 +176,18 @@ impl AuthService {
         Ok(reply.proven)
     }
 
+    pub async fn check_proof(
+        &self,
+        token: Token,
+        a_pub: &[u8],
+        m1: &[u8],
+    ) -> Result<Option<Proven>, StoreError> {
+        let proven = self.prove(wire::proof(token, a_pub, m1)).await?;
+        proven.map(wire::read_proven).transpose().map_err(|malformed| wire::unreadable(&malformed))
+    }
+
     pub async fn finish_srp(&self, token: Token, a_pub: &[u8], m1: &[u8]) -> Option<Proven> {
-        let proven = self.prove(wire::proof(token, a_pub, m1)).await.and_then(|proven| {
-            proven
-                .map(wire::read_proven)
-                .transpose()
-                .map_err(|malformed| wire::unreadable(&malformed))
-        });
-        proven.unwrap_or_else(|e| {
+        self.check_proof(token, a_pub, m1).await.unwrap_or_else(|e| {
             log::warn!("checking an SRP proof: {e}");
             None
         })

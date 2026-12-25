@@ -250,9 +250,16 @@ It cannot do that when the client has started TLS, because the library
 holds the keys, and closes the connection without a reply.
 
 `telnet` and `ssh` have nothing to ask before they greet a caller, since
-logging in asks `userd` itself.  Once a caller has logged in and is about
-to be connected, they ask whether the caller is barred, with the same code
-as stationd's router
+logging in asks `userd` itself.  `telnet` waits up to five seconds each
+time it asks, and if there is no answer it tells the caller that the
+station cannot check who they are right now and to call again later, and
+hangs up.  `ssh` waits as long for the check of a password or a key, and
+then refuses it as it refuses a wrong one
+([users](../../userd/design/users.md), "When userd does not answer").
+
+Once a caller has logged in and is about to be connected, `telnet` and
+`ssh` ask whether the caller is barred, with the same code as stationd's
+router
 ([session-manager](session-manager.md), 4.1.2), and so wait up to five
 seconds for the answer.  If there is none, the caller is told that the
 station cannot check who they are right now and to call again later, and

@@ -378,7 +378,12 @@ has one warning, with the caller and the reason.
 `telnet` and `ssh` ask the same question before they connect a caller.
 The question, its limit and what the caller is told are therefore in
 `internet_utils::session::Refusal`, beside the code that starts programs
-for both.
+for both.  A login has questions of its own, which differ between the two
+protocols and are in the code of each: `telnet` asks whether the callsign
+has to be proved, and `ssh` which keys the user has.  The limit, the
+wording and the warning are those of `Refusal`
+(`Refusal::unless_answered`), so a caller waits as long and is told the
+same whichever question goes unanswered.
 
 A caller whose callsign nobody has given, such as a ROSE caller known
 only by number, cannot be served, and the call is rejected.  The router

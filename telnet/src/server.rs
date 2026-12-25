@@ -15,11 +15,12 @@ use tokio_util::sync::CancellationToken;
 use crate::codec::{self, TelnetStream};
 use internet_utils::answering::{Answering, Visitor};
 use internet_utils::handler::Given;
+use internet_utils::session::Refusal;
 use urf::circuit::{Circuit, Close, Reason, Received, Size, Terminal, pair};
 use urf::config::listener;
 use urf::station;
 use urf::transport::Protocol;
-use userd_client::auth::{AuthService, Refused};
+use userd_client::auth::{AuthService, Refused, Role};
 
 const LOGIN_PROMPT: &[u8] = b"user: ";
 const PASSWORD_PROMPT: &[u8] = b"password: ";
@@ -62,6 +63,14 @@ where
     Ok(())
 }
 
+#[derive(Debug, thiserror::Error)]
+enum NotLoggedIn {
+    #[error(transparent)]
+    Refused(#[from] Refusal),
+    #[error(transparent)]
+    Telnet(#[from] codec::Error),
+}
+
 async fn arrives<S>(
     telnet: &mut TelnetStream<S>,
     auth: &AuthService,
@@ -76,7 +85,14 @@ where
         telnet.write_raw(b"\r\nLogin timeout\r\n").await?;
         return Ok(None);
     };
-    user.map(Some)
+    match user {
+        Ok(user) => Ok(Some(user)),
+        Err(NotLoggedIn::Refused(refusal)) => {
+            telnet.write_raw(format!("{refusal}\r\n").as_bytes()).await?;
+            Ok(None)
+        }
+        Err(NotLoggedIn::Telnet(e)) => Err(e),
+    }
 }
 
 struct Watched<'a, S> {
@@ -138,7 +154,7 @@ async fn login<S>(
     telnet: &mut TelnetStream<S>,
     auth: &AuthService,
     srp: bool,
-) -> Result<(station::Id, bool), codec::Error>
+) -> Result<(station::Id, bool), NotLoggedIn>
 where
     S: AsyncRead + AsyncWrite + Unpin,
 {
@@ -157,13 +173,14 @@ where
         if srp && srp_login(telnet, auth, &operator).await? {
             return Ok((user, true));
         }
-        let known = auth.is_sysop(&operator).await || auth.has_password(&operator).await;
-        if !known {
+        let account = Refusal::unless_answered(user, auth.describe(&operator)).await?;
+        if !account.has_password && !account.roles.contains(&Role::Sysop) {
             return Ok((user, false));
         }
         telnet.write_raw(PASSWORD_PROMPT).await?;
         let password = telnet.read_password().await?;
-        match auth.log_in("Telnet", &operator, password.trim()).await {
+        let login = async { Ok(auth.log_in("Telnet", &operator, password.trim()).await) };
+        match Refusal::unless_answered(user, login).await? {
             Ok(_) => return Ok((user, true)),
             Err(Refused::Disabled) => {
                 telnet.write_raw(b"Account disabled\r\n").await?;
@@ -171,10 +188,7 @@ where
             Err(Refused::WrongPassword) => {
                 telnet.write_raw(b"Invalid password\r\n").await?;
             }
-            Err(Refused::Unavailable) => {
-                telnet.write_raw(b"The station cannot log anyone in now.\r\n").await?;
-                return Err(std::io::Error::other("userd did not answer the login").into());
-            }
+            Err(Refused::Unavailable) => return Err(Refusal::Unchecked.into()),
         }
         telnet.write_raw(LOGIN_PROMPT).await?;
     }
@@ -183,12 +197,13 @@ where
 async fn srp_login<S>(
     telnet: &mut TelnetStream<S>,
     auth: &AuthService,
-    operator: &urf::station::Callsign,
-) -> Result<bool, codec::Error>
+    operator: &station::Callsign,
+) -> Result<bool, NotLoggedIn>
 where
     S: AsyncRead + AsyncWrite + Unpin,
 {
-    let Some(challenge) = auth.srp_challenge(operator).await else {
+    let user = station::Id::from(*operator);
+    let Some(challenge) = Refusal::unless_answered(user, auth.challenge(operator)).await? else {
         return Ok(false);
     };
     let line =
@@ -203,7 +218,10 @@ where
         .split_once(' ')
         .and_then(|(a, m1)| Some((hex::decode(a).ok()?, hex::decode(m1).ok()?)));
     let proven = match proof {
-        Some((a_pub, m1)) => auth.finish_srp(challenge.token, &a_pub, &m1).await,
+        Some((a_pub, m1)) => {
+            let checked = auth.check_proof(challenge.token, &a_pub, &m1);
+            Refusal::unless_answered(user, checked).await?
+        }
         None => None,
     };
     if let Some(proven) = proven {
