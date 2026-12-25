@@ -6,13 +6,13 @@ use std::sync::{Arc, Mutex, Once};
 use super::*;
 use tokio::net::UnixStream;
 use urf::ax25;
+use urf::circuit::{Close, Received};
 use urf::dial::SocketPath;
 use urf::packet::double::example::{
     ax25_caller, ax25_established, netrom_caller, netrom_established,
 };
 use urf::packet::double::{Double, Recorder, serve_at, serve_control, serve_descriptors};
 use urf::service::passing::{Passed, pair};
-use urf::circuit::{Close, Received};
 use urf::session::{Established, Info};
 use urf::station::testing::id;
 use urf::time::Clock;
