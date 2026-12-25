@@ -132,14 +132,14 @@ fn routes(state: WebMailState) -> Router {
         .route("/", get(handle_root))
         .route("/login", get(handle_login_page).post(handle_login_submit))
         .route("/list", get(handle_list))
-        .route("/read/{id}", get(handle_read))
+        .route("/read/{area}/{number}", get(handle_read))
         .route("/compose", get(handle_compose_page).post(handle_compose_submit))
-        .route("/reply/{id}", get(handle_reply))
-        .route("/forward/{id}", get(handle_forward))
-        .route("/display-text/{id}", get(handle_display_text))
-        .route("/delete/{id}", axum::routing::post(handle_delete))
+        .route("/reply/{area}/{number}", get(handle_reply))
+        .route("/forward/{area}/{number}", get(handle_forward))
+        .route("/display-text/{area}/{number}", get(handle_display_text))
+        .route("/delete/{area}/{number}", axum::routing::post(handle_delete))
         .route("/logout", axum::routing::post(handle_logout))
-        .route("/attachment/{id}/{idx}", get(handle_attachment))
+        .route("/attachment/{area}/{number}/{idx}", get(handle_attachment))
         .route("/webscript.js", get(handle_webscript_js))
         .nest("/WMFile", templates)
         .layer(axum::extract::DefaultBodyLimit::max(16 * 1024 * 1024))
@@ -203,6 +203,24 @@ impl FromRequestParts<WebMailState> for Mailbox {
         match state.bbs(&operator, sysop) {
             Some(bbs) => Ok(Self { caller: operator, bbs }),
             None => Err(no_bbs(&state.node_id).into_response()),
+        }
+    }
+}
+
+impl Mailbox {
+    fn named(
+        &self,
+        area: &str,
+        number: message::Number,
+    ) -> Result<Option<message::Id>, StoreError> {
+        let name = message::Name { area: message::Area::from(area), number };
+        Ok(self.bbs.under(&name.into())?.pop().map(|header| header.id))
+    }
+
+    fn read(&self, area: &str, number: message::Number) -> Result<Read, StoreError> {
+        match self.named(area, number)? {
+            Some(id) => self.bbs.read(id),
+            None => Ok(Read::NotFound),
         }
     }
 }
@@ -339,19 +357,34 @@ async fn handle_list(
         visible.iter().copied().skip(skip).take(PAGE_SIZE).collect();
 
     if htmx {
-        Ok(pages::list_content(&page_headers, page, total_pages, &params.filter, params.r#type))
+        Ok(pages::list_content(
+            &caller,
+            &page_headers,
+            page,
+            total_pages,
+            &params.filter,
+            params.r#type,
+        ))
     } else {
-        Ok(pages::page_list(call, &page_headers, page, total_pages, &params.filter, params.r#type))
+        Ok(pages::page_list(
+            call,
+            &caller,
+            &page_headers,
+            page,
+            total_pages,
+            &params.filter,
+            params.r#type,
+        ))
     }
 }
 
 async fn handle_read(
     State(state): State<WebMailState>,
-    Mailbox { bbs, .. }: Mailbox,
-    Path(id): Path<message::Id>,
+    mailbox: Mailbox,
+    Path((area, number)): Path<(String, message::Number)>,
 ) -> Result<Html, Error> {
     let call = &state.node_id;
-    let content = match bbs.read(id)? {
+    let content = match mailbox.read(&area, number)? {
         Read::Message(content) => content,
         Read::NotFound => return Ok(pages::page_error(call, "Message not found")),
         Read::NotYours => {
@@ -361,21 +394,37 @@ async fn handle_read(
     let att_names: Vec<String> =
         content.header.attachments.iter().map(|a| a.name.clone()).collect();
 
-    let visible_ids: Vec<message::Id> =
-        bbs.select(&message::Selection::All)?.iter().rev().map(|h| h.id).collect();
-    let pos = visible_ids.iter().position(|&mid| mid == id);
-    let prev_id = pos.and_then(|p| if p > 0 { Some(visible_ids[p - 1]) } else { None });
-    let next_id = pos.and_then(|p| visible_ids.get(p + 1).copied());
+    let visible: Vec<message::Name> = mailbox
+        .bbs
+        .select(&message::Selection::All)?
+        .iter()
+        .rev()
+        .map(message::Header::name)
+        .collect();
+    let pos = visible.iter().position(|name| *name == content.header.name());
+    let prev = pos.and_then(|p| visible.get(p.checked_sub(1)?));
+    let next = pos.and_then(|p| visible.get(p + 1));
 
-    Ok(pages::page_read(call, &content.header, &content.body, &att_names, prev_id, next_id))
+    Ok(pages::page_read(
+        call,
+        &mailbox.caller,
+        &content.header,
+        &content.body,
+        &att_names,
+        prev,
+        next,
+    ))
 }
 
 /// Serve attachment file downloads.
 async fn handle_attachment(
-    Mailbox { bbs, .. }: Mailbox,
-    Path((id, idx)): Path<(message::Id, usize)>,
+    mailbox: Mailbox,
+    Path((area, number, idx)): Path<(String, message::Number, usize)>,
 ) -> Result<impl IntoResponse, Error> {
-    let (descriptor, data) = match bbs.attachment(id, idx)? {
+    let Some(id) = mailbox.named(&area, number)? else {
+        return Err(Error::NotFound("attachment"));
+    };
+    let (descriptor, data) = match mailbox.bbs.attachment(id, idx)? {
         Attached::Data { descriptor, bytes } => (descriptor, bytes),
         Attached::NotFound => return Err(Error::NotFound("attachment")),
         Attached::NotYours => return Err(Error::NotYours),
@@ -611,11 +660,11 @@ async fn handle_compose_submit(
 
 async fn handle_reply(
     State(state): State<WebMailState>,
-    Mailbox { caller, bbs }: Mailbox,
-    Path(id): Path<message::Id>,
+    mailbox: Mailbox,
+    Path((area, number)): Path<(String, message::Number)>,
 ) -> Result<Html, Error> {
     let call = &state.node_id;
-    let content = match bbs.read(id)? {
+    let content = match mailbox.read(&area, number)? {
         Read::Message(content) => content,
         Read::NotFound => return Ok(pages::page_error(call, "Message not found")),
         Read::NotYours => {
@@ -626,8 +675,11 @@ async fn handle_reply(
     let quoted: String =
         content.body.lines().map(|line| format!("> {line}")).collect::<Vec<_>>().join("\n");
 
-    let reply_to =
-        if header.from.is(&caller) { header.dst.to_string() } else { header.from.to_string() };
+    let reply_to = if header.from.is(&mailbox.caller) {
+        header.dst.to_string()
+    } else {
+        header.from.to_string()
+    };
 
     let subject = messagesd_client::bbs::prefixed(&header.subject, "Re:");
 
@@ -636,7 +688,7 @@ async fn handle_reply(
         &reply_to,
         &subject,
         &quoted,
-        Some(id),
+        Some(header.id),
         message::Type::Personal,
         "",
     ))
@@ -645,11 +697,11 @@ async fn handle_reply(
 /// Forward a message — pre-fills compose with original body and "FW:" subject.
 async fn handle_forward(
     State(state): State<WebMailState>,
-    Mailbox { bbs, .. }: Mailbox,
-    Path(id): Path<message::Id>,
+    mailbox: Mailbox,
+    Path((area, number)): Path<(String, message::Number)>,
 ) -> Result<Html, Error> {
     let call = &state.node_id;
-    let content = match bbs.read(id)? {
+    let content = match mailbox.read(&area, number)? {
         Read::Message(content) => content,
         Read::NotFound => return Ok(pages::page_error(call, "Message not found")),
         Read::NotYours => {
@@ -669,10 +721,10 @@ async fn handle_forward(
 
 /// Display a message as raw text (no HTML formatting).
 async fn handle_display_text(
-    Mailbox { bbs, .. }: Mailbox,
-    Path(id): Path<message::Id>,
+    mailbox: Mailbox,
+    Path((area, number)): Path<(String, message::Number)>,
 ) -> Result<impl IntoResponse, Error> {
-    let content = match bbs.read(id)? {
+    let content = match mailbox.read(&area, number)? {
         Read::Message(content) => content,
         Read::NotFound => return Err(Error::NotFound("message")),
         Read::NotYours => return Err(Error::NotYours),
@@ -695,13 +747,16 @@ async fn handle_display_text(
 
 async fn handle_delete(
     State(state): State<WebMailState>,
-    Mailbox { bbs, .. }: Mailbox,
+    mailbox: Mailbox,
     headers: HeaderMap,
-    Path(id): Path<message::Id>,
+    Path((area, number)): Path<(String, message::Number)>,
 ) -> Result<impl IntoResponse, Error> {
     let htmx = is_htmx(&headers);
     let call = &state.node_id;
-    match bbs.kill(id) {
+    let Some(id) = mailbox.named(&area, number)? else {
+        return Ok(pages::page_error(call, "Message not found").into_response());
+    };
+    match mailbox.bbs.kill(id) {
         Ok(KillResult::Killed(_)) => {
             if htmx {
                 Ok("".into_response())
@@ -745,8 +800,8 @@ function newmsg() {
 }
 
 // Navigate to reply page for a given message.
-function replyMsg(id) {
-    window.location.href = '/webmail/reply/' + id;
+function replyMsg(area, number) {
+    window.location.href = '/webmail/reply/' + encodeURIComponent(area) + '/' + number;
 }
 ";
     let mut headers = HeaderMap::new();

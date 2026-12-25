@@ -14,6 +14,14 @@ use crate::link;
 
 use crate::layout;
 
+fn message_link(page: &str, name: &message::Name) -> String {
+    const KEPT: &percent_encoding::AsciiSet =
+        &percent_encoding::NON_ALPHANUMERIC.remove(b'-').remove(b'.').remove(b'_').remove(b'~');
+    let area = name.area.to_string();
+    let area = percent_encoding::utf8_percent_encode(&area, KEPT);
+    format!("/webmail/{page}/{area}/{}", name.number)
+}
+
 /// The date a message was created, or dashes if the store has none.
 pub(crate) fn date(at: jiff::Timestamp) -> String {
     if at == jiff::Timestamp::UNIX_EPOCH {
@@ -175,6 +183,7 @@ pub(crate) fn page_login(node_id: &station::Id, error: Option<&str>) -> Html {
 /// `type_filter` is the current type filter (B/P/T/Mine/toMe/fromMe or empty for all).
 pub(crate) fn page_list(
     node_id: &station::Id,
+    caller: &station::Callsign,
     headers: &[&message::Header],
     page_num: u32,
     total: u32,
@@ -184,7 +193,7 @@ pub(crate) fn page_list(
     let body = html! {
         h2 { "Messages" }
         div id="message-list" {
-            (list_content(headers, page_num, total, filter, type_filter))
+            (list_content(caller, headers, page_num, total, filter, type_filter))
         }
     };
 
@@ -197,6 +206,7 @@ pub(crate) fn page_list(
 /// The first load gets it inside the full page.  Later htmx requests get it
 /// alone, and swap it into `#message-list`.
 pub(crate) fn list_content(
+    caller: &station::Callsign,
     headers: &[&message::Header],
     page_num: u32,
     total: u32,
@@ -243,19 +253,21 @@ pub(crate) fn list_content(
                 tr { td colspan="8" { "(no messages)" } }
             } @else {
                 @for h in headers {
+                    @let name = h.name();
+                    @let shown = name.shown_to(caller);
                     tr id=(format!("msg-{}", h.id)) {
-                        td { a href=(format!("/webmail/read/{}", h.id)) { (h.id) } }
+                        td { a href=(message_link("read", &name)) { (shown) } }
                         td { (h.msg_type) }
                         td { (h.status()) }
                         td { (h.from) }
                         td { (h.dst) }
-                        td { a href=(format!("/webmail/read/{}", h.id)) { (h.subject) } }
+                        td { a href=(message_link("read", &name)) { (h.subject) } }
                         td { (date(h.created)) }
                         td {
-                            button hx-post=(format!("/webmail/delete/{}", h.id))
+                            button hx-post=(message_link("delete", &name))
                                 hx-target=(format!("#msg-{}", h.id))
                                 hx-swap="outerHTML"
-                                hx-confirm=(format!("Delete message #{}?", h.id))
+                                hx-confirm=(format!("Delete message {shown}?"))
                                 style="font-size:12px;cursor:pointer;" { "Del" }
                         }
                     }
@@ -289,16 +301,18 @@ pub(crate) fn list_content(
 /// Message reading page with prev/next navigation links.
 pub(crate) fn page_read(
     node_id: &station::Id,
+    caller: &station::Callsign,
     header: &message::Header,
     body: &str,
     attachments: &[String],
-    prev_id: Option<message::Id>,
-    next_id: Option<message::Id>,
+    prev: Option<&message::Name>,
+    next: Option<&message::Name>,
 ) -> Html {
-    let confirm_msg = format!("return confirm('Delete message #{}?')", header.id);
+    let name = header.name();
+    let shown = name.shown_to(caller);
 
     let content = html! {
-        h2 { "Message #" (header.id) }
+        h2 { "Message " (shown) }
         table {
             tr { td { strong { "From" } } td { (header.from) } }
             tr { td { strong { "To" } } td { (header.dst) } }
@@ -311,31 +325,33 @@ pub(crate) fn page_read(
         @if !attachments.is_empty() {
             div.attachments {
                 h3 { "Attachments" }
-                @for (i, name) in attachments.iter().enumerate() {
-                    a href=(format!("/webmail/attachment/{}/{}", header.id, i)) { (name) }
+                @for (i, file) in attachments.iter().enumerate() {
+                    a href=(format!("{}/{i}", message_link("attachment", &name))) { (file) }
                 }
             }
         }
-        @if let Some(pid) = prev_id {
-            a href=(format!("/webmail/read/{}", pid)) {
+        @if let Some(prev) = prev {
+            a href=(message_link("read", prev)) {
                 (Html::from_already_escaped_const("&#x25C0;")) " Previous"
             }
             " | "
         }
-        a href=(format!("/webmail/reply/{}", header.id)) { "Reply" }
+        a href=(message_link("reply", &name)) { "Reply" }
         " | "
-        a href=(format!("/webmail/forward/{}", header.id)) { "Forward" }
+        a href=(message_link("forward", &name)) { "Forward" }
         " | "
-        a href=(format!("/webmail/display-text/{}", header.id)) { "Display as Text" }
+        a href=(message_link("display-text", &name)) { "Display as Text" }
         " | "
-        form method="POST" action=(format!("/webmail/delete/{}", header.id)) style="display:inline" {
-            input type="submit" value="Delete" onclick=(confirm_msg);
+        form method="POST" action=(message_link("delete", &name)) style="display:inline" {
+            input type="submit" value="Delete"
+                data-confirm=(format!("Delete message {shown}?"))
+                onclick="return confirm(this.dataset.confirm)";
         }
         " | "
         a href="/webmail/list" { "Back to list" }
-        @if let Some(nid) = next_id {
+        @if let Some(next) = next {
             " | "
-            a href=(format!("/webmail/read/{}", nid)) {
+            a href=(message_link("read", next)) {
                 "Next " (Html::from_already_escaped_const("&#x25B6;"))
             }
         }
@@ -584,11 +600,11 @@ mod tests {
 
     #[test]
     fn read_page_with_nav_links() {
-        let header = header(42, message::Type::Personal, "N7LEM", "VK2DOT", "Test", ON);
+        let read = header(42, message::Type::Personal, "N7LEM", "VK2DOT", "Test", ON);
         let html = page_read(
             &id("N7LEM"),
             &who("N7LEM"),
-            &header,
+            &read,
             "body",
             &[],
             Some(&header(1041, message::Type::Bulletin, "W1AW", "WX", "", ON).name()),

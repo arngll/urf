@@ -173,7 +173,7 @@ pub(crate) fn page_msg_list(
                 @for m in messages {
                     @let class = if m.killed { "msg-killed" } else if m.held { "msg-held" } else { "" };
                     tr class=(class) {
-                        td { a href=(format!("/mail-admin/msg/{}", m.id)) { (m.id) } }
+                        td { a href=(format!("/mail-admin/msg/{}", m.id)) { (m.name()) } }
                         td { (m.msg_type) }
                         td { (m.status()) }
                         td { (m.from) }
@@ -193,9 +193,9 @@ pub(crate) fn page_msg_list(
 /// Message detail page.
 pub(crate) fn page_msg_detail(bbs_id: &station::Id, msg: &message::Header, body: &str) -> Html {
     let body = html! {
-        h2 { "Message " (msg.id) }
+        h2 { "Message " (msg.name()) }
         table {
-            tr { td { "ID" } td { (msg.id) } }
+            tr { td { "ID" } td { (msg.name()) } }
             tr { td { "Type" } td { (msg.msg_type) } }
             tr { td { "Status" } td { (msg.status()) } }
             tr { td { "From" } td { (msg.from) } }
