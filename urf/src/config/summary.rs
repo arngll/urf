@@ -688,6 +688,40 @@ ttylink {
     }
 
     #[test]
+    fn the_summary_lists_each_gateway_with_the_call_it_places_and_its_addresses() {
+        let got = lines(
+            r#"
+station { id "N7LEM" }
+services {
+    gateway "DX" {
+        call ax25 "W7DXC-3" port="vhf"
+        address ax25 "N7LEM-5"
+        address netrom "LEMDX" quality=200
+    }
+    gateway "HILL" {
+        call ax25 "W7DXC-4" port="uhf" via="K7AAA,K7BBB-1"
+        address tcp "127.0.0.1" 8011
+    }
+    gateway "FAR" {
+        call netrom "W1AW-7"
+        address ax25 "N7LEM-6"
+    }
+}
+"#,
+        );
+        assert_eq!(
+            got,
+            [
+                "station: N7LEM",
+                "tnc: not attached",
+                "gateway DX: calls W7DXC-3 over AX.25 port vhf, answers at N7LEM-5, LEMDX (quality 200)",
+                "gateway HILL: calls W7DXC-4 over AX.25 port uhf via K7AAA,K7BBB-1, answers at 127.0.0.1:8011",
+                "gateway FAR: calls W1AW-7 over NET/ROM, answers at N7LEM-6",
+            ]
+        );
+    }
+
+    #[test]
     fn the_summary_names_each_program_that_would_be_started_in_order() {
         let got = lines(
             r#"
