@@ -80,7 +80,7 @@ impl Operator {
 
 impl Port {
     pub(crate) fn new(
-        config: &urf::config::ttylink::TtyLink,
+        config: &urf_config::ttylink::TtyLink,
         station: &station::Id,
         bbs: &station::Id,
         clock: Clock,

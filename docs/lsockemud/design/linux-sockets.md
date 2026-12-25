@@ -923,9 +923,9 @@ reconfigure it are separate facts, but lsockemud never connects there and
 refuses the change.  The key is `#true` when it is left out.  `socket` is
 the service socket's path, and may be left out too.
 
-The stanza is read by `urf::config::lsockemud`, in stationd when it reads
-the station's configuration and again in lsockemud.  The parser is in the
-shared library because stationd needs the interfaces' addresses and one
+The stanza is read by `urf_config::lsockemud`, in stationd when it reads
+the station's configuration and again in lsockemud.  The parser is in a
+library, `urf-config`, because stationd needs the interfaces' addresses and one
 program may not depend on another
 ([layering](../../design/layering.md)).
 

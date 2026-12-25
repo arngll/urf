@@ -29,9 +29,9 @@ use chatd_client::chat::{Life, LinkId, Topic as Room, User, Via};
 use chatd_client::conference::{
     Attributes, ChatLink, Event, Kind, KnownNode, Member, Node as Where, Topic,
 };
-use urf::config::services::Address;
 use urf::netrom;
 use urf::station;
+use urf_config::services::Address;
 
 /// Version string sent in keepalives and link handshakes.
 pub(crate) const VERSION: &str = concat!("unode-", env!("CARGO_PKG_VERSION"));

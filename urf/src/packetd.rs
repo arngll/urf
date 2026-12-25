@@ -21,7 +21,6 @@ use bytes::Bytes;
 use tokio::sync::{broadcast, watch};
 use tokio_util::sync::CancellationToken;
 
-use crate::config;
 use crate::monitor::wire::{Event, Watch, Watched};
 use crate::packet::identity::Identity;
 use crate::packet::{Control, Error, Handle, calls as protocols};
@@ -347,23 +346,6 @@ impl Scripted {
 
 fn retrying() -> Backoff {
     Backoff::doubling(FIRST_RETRY, LONGEST_RETRY)
-}
-
-pub fn identity(config: &config::Config, listeners: &Listeners) -> Option<Identity> {
-    if !config.names_an_identity() {
-        return None;
-    }
-    let mut identity = Identity::new(
-        config.netrom.as_ref(),
-        config.rose.as_ref(),
-        config.arngll,
-        &config.ports,
-        &config.held(),
-    );
-    if let Some(node) = &mut identity.station.netrom {
-        listeners.give_their_addresses_to(node);
-    }
-    Some(identity)
 }
 
 pub fn dial(address: &crate::dial::Address) -> tonic::transport::Channel {
@@ -699,8 +681,6 @@ async fn monitor(handle: &Handle, events: &broadcast::Sender<Event>) {
 #[cfg(all(test, urf_loom))]
 mod loom_models;
 
-#[cfg(test)]
-mod identity_tests;
 #[cfg(any(test, feature = "test-util"))]
 pub mod testing;
 #[cfg(test)]

@@ -25,7 +25,7 @@ start its ports, so the station's start-up runs packetd, then `packetctl
 apply`, and then `packetctl up`.
 A full node does not need packetctl for this, because stationd derives
 the identity, neighbors and routes from the station configuration
-(`urf::packetd::identity`).  It applies them by the same `urf::packet`
+(`urf_config::packetd::identity`).  It applies them by the same `urf::packet`
 operations and brings packetd up itself, and does both again after
 packetd restarts.
 

@@ -116,7 +116,7 @@ fn check_reports_a_bad_config_and_fails() {
 #[test]
 fn the_reference_config_passes_check() {
     let dir = tempfile::tempdir().unwrap();
-    let examples = urf::config::reference::examples("station");
+    let examples = urf_config::reference::examples("station");
     assert_eq!(examples.len(), 1);
     let config = write_config(dir.path(), &examples[0]);
 

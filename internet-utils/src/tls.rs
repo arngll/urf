@@ -20,8 +20,7 @@ use tokio::net::TcpStream;
 use tokio_rustls::TlsAcceptor;
 use tokio_rustls::server::TlsStream;
 
-use urf::config;
-use urf::config::services::TlsConfig;
+use urf_config::services::TlsConfig;
 
 /// Errors arising from TLS configuration.
 #[derive(Debug, thiserror::Error)]
@@ -188,22 +187,22 @@ fn build_tls_state(
     Ok(TlsState { acceptor: TlsAcceptor::from(Arc::new(config)) })
 }
 
-pub fn files(tls: Option<&config::Tls>, directory: &Path) -> Option<TlsConfig> {
+pub fn files(tls: Option<&urf_config::Tls>, directory: &Path) -> Option<TlsConfig> {
     Some(match tls? {
-        config::Tls::Pem { cert, key } => TlsConfig { cert: cert.clone(), key: key.clone() },
-        config::Tls::SelfSigned => {
+        urf_config::Tls::Pem { cert, key } => TlsConfig { cert: cert.clone(), key: key.clone() },
+        urf_config::Tls::SelfSigned => {
             TlsConfig { cert: directory.join("tls-cert.pem"), key: directory.join("tls-key.pem") }
         }
     })
 }
 
 pub fn certificate(
-    tls: Option<&config::Tls>,
+    tls: Option<&urf_config::Tls>,
     hostname: &str,
     directory: &Path,
 ) -> Result<Option<TlsConfig>, TlsError> {
     let files = files(tls, directory);
-    if let (Some(config::Tls::SelfSigned), Some(files)) = (tls, &files) {
+    if let (Some(urf_config::Tls::SelfSigned), Some(files)) = (tls, &files) {
         SelfSigned::generate(hostname)?.write(files)?;
     }
     Ok(files)
@@ -242,8 +241,10 @@ mod tests {
 
     #[test]
     fn a_certificate_that_the_configuration_names_is_left_where_it_is() {
-        let named =
-            config::Tls::Pem { cert: "/etc/urf/cert.pem".into(), key: "/etc/urf/key.pem".into() };
+        let named = urf_config::Tls::Pem {
+            cert: "/etc/urf/cert.pem".into(),
+            key: "/etc/urf/key.pem".into(),
+        };
         assert_eq!(
             certificate(Some(&named), "N7LEM", Path::new("/nonexistent")).unwrap(),
             Some(TlsConfig { cert: "/etc/urf/cert.pem".into(), key: "/etc/urf/key.pem".into() })
@@ -257,7 +258,7 @@ mod tests {
         let key = dir.path().join("tls-key.pem");
         std::fs::write(&key, "left by an earlier run").unwrap();
         std::fs::set_permissions(&key, std::fs::Permissions::from_mode(0o644)).unwrap();
-        let files = certificate(Some(&config::Tls::SelfSigned), "N7LEM", dir.path());
+        let files = certificate(Some(&urf_config::Tls::SelfSigned), "N7LEM", dir.path());
         let files = files.unwrap().unwrap();
         assert_eq!(files, TlsConfig { cert: dir.path().join("tls-cert.pem"), key: key.clone() });
         load_from_pem(&files.cert, &files.key).unwrap();
@@ -268,14 +269,17 @@ mod tests {
     fn a_program_finds_the_stations_certificate_where_the_station_put_it() {
         let dir = tempfile::tempdir().unwrap();
         assert_eq!(files(None, dir.path()), None);
-        let named =
-            config::Tls::Pem { cert: "/etc/urf/cert.pem".into(), key: "/etc/urf/key.pem".into() };
+        let named = urf_config::Tls::Pem {
+            cert: "/etc/urf/cert.pem".into(),
+            key: "/etc/urf/key.pem".into(),
+        };
         assert_eq!(
             files(Some(&named), dir.path()),
             Some(TlsConfig { cert: "/etc/urf/cert.pem".into(), key: "/etc/urf/key.pem".into() })
         );
-        let generated = certificate(Some(&config::Tls::SelfSigned), "N7LEM", dir.path()).unwrap();
-        assert_eq!(files(Some(&config::Tls::SelfSigned), dir.path()), generated);
+        let generated =
+            certificate(Some(&urf_config::Tls::SelfSigned), "N7LEM", dir.path()).unwrap();
+        assert_eq!(files(Some(&urf_config::Tls::SelfSigned), dir.path()), generated);
     }
 
     #[tokio::test]

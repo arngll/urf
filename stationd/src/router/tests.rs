@@ -29,7 +29,7 @@ const NOW: jiff::Timestamp = jiff::Timestamp::constant(1_760_000_000, 0);
 
 struct Station {
     directory: tempfile::TempDir,
-    config: urf::config::Config,
+    config: urf_config::Config,
     router: Router,
     sessions: Sessions,
     mheard: urf::store::mheard::Handle,
@@ -42,7 +42,7 @@ fn served(config: &chatd::config::Config) -> Chatd {
 }
 
 fn station(kdl: &str, config_path: &Path) -> Station {
-    let mut config = urf::config::parse_kdl_station_config(kdl).unwrap().into_config();
+    let mut config = urf_config::parse_kdl_station_config(kdl).unwrap().into_config();
     config.storage.sqlite_data_dir = ":memory:".into();
     let directory = tempfile::tempdir().unwrap();
     config.storage.data_dir = directory.path().to_owned();
@@ -250,11 +250,11 @@ impl OnTheAir {
         serve_control(double.clone(), &control).await;
         serve_descriptors(double.clone(), &descriptors);
         let clients = serve_at(double).await;
-        let listeners = urf::packetd::Listeners::new(&config, &router.destinations);
+        let listeners = urf_config::packetd::listeners(&config, &router.destinations);
         let _protocol = urf::packetd::Protocol::bring_up(
             urf::packetd::Sockets { control, clients, descriptors: Some(descriptors) },
             listeners.clone(),
-            urf::packetd::identity(&config, &listeners),
+            urf_config::packetd::identity(&config, &listeners),
             tokio::sync::broadcast::channel(4).0,
         );
         _protocol.listen(Arc::new(router));

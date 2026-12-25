@@ -4,9 +4,9 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use tonic::transport::server::Router;
-use urf::config::MailConfig;
 use urf::station;
 use urf::time::Clock;
+use urf_config::MailConfig;
 
 pub mod config;
 pub mod forward;

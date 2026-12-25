@@ -1,10 +1,10 @@
-# Config Isomorphism: KDL ≅ config::Config
+# Config Isomorphism: KDL ≅ urf_config::Config
 
 ## Northstar
 
-The KDL config file and `urf::config::Config` are isomorphic: every
+The KDL config file and `urf_config::Config` are isomorphic: every
 block in the file is a sub-object on the struct, and the parser in
-`urf/src/config/kdl_parse.rs` is the one mapping between them.  The
+`config/src/kdl_parse.rs` is the one mapping between them.  The
 parser reads the KDL document directly, without serde or a JSON
 intermediary.
 
@@ -74,7 +74,7 @@ them.
   `userd_client::Client` and passes its `AuthService` to the servers, so
   no server makes its own.
 
-- **TLS**: the `tls` section (`config::Tls`: cert paths, or a
+- **TLS**: the `tls` section (`urf_config::Tls`: cert paths, or a
   self-signed certificate) is resolved once to a `TlsState` at startup,
   because reading or generating a certificate is runtime work.  The
   `TlsState` is passed to the servers whose bindings have a `tls` block.
@@ -86,7 +86,7 @@ config and never _assembles_ it.
 
 ## A finished config from the parser
 
-The parser returns a finished `config::Config`, and there is no builder
+The parser returns a finished `urf_config::Config`, and there is no builder
 type.  Each section parser starts from that section's `Default` and
 overwrites the fields that the file names.  If the section is absent, it
 is the default.  The parser checks each value by converting it to a type

@@ -11,11 +11,11 @@ use russh::keys::ssh_key::LineEnding;
 use russh::keys::ssh_key::private::Ed25519Keypair;
 use russh::keys::{PrivateKey, PrivateKeyWithHashAlg, PublicKeyOrCertificate};
 use testkit::stationd::{Program, Running, Station};
-use urf::config::listener::{Serves, Ssh};
-use urf::config::services::{Destination, Name};
 use urf::mail::message::{New, Type};
 use urf::station::testing::who;
 use urf::stationd::lookup::Service;
+use urf_config::listener::{Serves, Ssh};
+use urf_config::services::{Destination, Name};
 use userd_client::auth::Flags;
 
 const WITHIN: Duration = Duration::from_secs(20);

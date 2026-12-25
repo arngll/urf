@@ -4,12 +4,12 @@
 //!
 //! Design: [mail-routing](/docs/messagesd/design/mail-routing.md)
 
-use urf::config::AtCall;
-use urf::config::ForwardRemoteConfig;
 use urf::mail::ha::{Address, Continents};
 use urf::mail::message;
 use urf::station;
 use urf::store::StoreError;
+use urf_config::AtCall;
+use urf_config::ForwardRemoteConfig;
 use userd_client::profile;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]

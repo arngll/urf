@@ -223,13 +223,13 @@ pub(crate) fn cmd_links(status: &urf::transport::Status, now: jiff::Timestamp) -
 }
 
 /// Returns the node-global CTEXT.
-pub(crate) fn cmd_ctext(cfg: &urf::config::Config) -> NodeCtext {
+pub(crate) fn cmd_ctext(cfg: &urf_config::Config) -> NodeCtext {
     NodeCtext { ctext: cfg.station.ctext.clone() }
 }
 
 /// Returns the HADR forwarding statistics, for the FWDSTAT command.
 pub(crate) async fn cmd_fwdstat(
-    cfg: &urf::config::Config,
+    cfg: &urf_config::Config,
     hadr: &messagesd_client::hadr::Handle,
 ) -> FwdStatData {
     let mut destinations = hadr.destinations().await.unwrap_or_else(|e| {

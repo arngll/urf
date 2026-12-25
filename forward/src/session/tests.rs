@@ -151,7 +151,7 @@ fn w1aw() -> ForwardRemoteConfig {
 
 fn partner() -> ForwardRemoteConfig {
     ForwardRemoteConfig {
-        forwarding: urf::config::Forwarding::Fbb { allow_b1: true, allow_b2: true },
+        forwarding: urf_config::Forwarding::Fbb { allow_b1: true, allow_b2: true },
         ..w1aw()
     }
 }
@@ -159,7 +159,7 @@ fn partner() -> ForwardRemoteConfig {
 #[test]
 fn a_forward_session_offers_what_the_partners_block_allows_and_didadit() {
     let partner = ForwardRemoteConfig {
-        forwarding: urf::config::Forwarding::Fbb { allow_b1: true, allow_b2: false },
+        forwarding: urf_config::Forwarding::Fbb { allow_b1: true, allow_b2: false },
         ..w1aw()
     };
     let session = LinePhase::AwaitingSid(AwaitingSid::new_outgoing(&partner, vec![]));
@@ -1556,7 +1556,7 @@ fn didadit_fallback_no_flag() {
 
 fn mbl_partner(ctrl_z: bool) -> ForwardRemoteConfig {
     ForwardRemoteConfig {
-        forwarding: urf::config::Forwarding::Mbl { ctrl_z },
+        forwarding: urf_config::Forwarding::Mbl { ctrl_z },
         ..ForwardRemoteConfig::new(urf::station::Id::parse("W1AW").unwrap())
     }
 }

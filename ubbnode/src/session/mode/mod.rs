@@ -291,7 +291,7 @@ impl AppModes {
 pub struct StationView {
     pub my_id: station::Id,
     pub my_alias: Option<urf::netrom::Alias>,
-    pub config: Arc<urf::config::Config>,
+    pub config: Arc<urf_config::Config>,
     pub monitor_log: MonitorLog,
     pub started_at: Timestamp,
 }
@@ -327,7 +327,7 @@ impl ServiceHandles {
 
     pub(crate) fn chat(
         &self,
-        config: &urf::config::Config,
+        config: &urf_config::Config,
     ) -> Option<chatd_client::conference::Conferences> {
         config.services.as_ref()?.chat.as_ref()?;
         self.conferences.clone()
@@ -335,7 +335,7 @@ impl ServiceHandles {
 
     pub(crate) fn convers(
         &self,
-        config: &urf::config::Config,
+        config: &urf_config::Config,
     ) -> Option<chatd_client::conference::Conferences> {
         config.services.as_ref()?.convers.as_ref()?;
         self.conferences.clone()

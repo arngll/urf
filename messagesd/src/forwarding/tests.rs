@@ -6,9 +6,9 @@ use crate::test_util::stores_at;
 use jiff::SignedDuration;
 use std::time::Duration;
 use tempfile::TempDir;
-use urf::config::MailFilterConfig;
-use urf::config::ReverseForwarding;
 use urf::station;
+use urf_config::MailFilterConfig;
+use urf_config::ReverseForwarding;
 
 fn id(s: &str) -> station::Id {
     station::Id::parse(s).unwrap()
@@ -361,7 +361,7 @@ fn a_message_whose_first_r_line_date_cannot_be_read_is_held() {
 
 #[test]
 fn the_oldest_r_line_date_taken_is_the_shorter_of_the_bid_lifetime_and_max_age() {
-    let mut config = urf::config::testing::config_with_bbs();
+    let mut config = urf_config::testing::config_with_bbs();
     config.services.as_mut().and_then(|s| s.bbs.as_mut()).unwrap().lifetimes.max_age = 10;
     let forwarding = Forwarding::of(config.mail().unwrap(), id("AB8PA"));
     let store = stores_at(&id("AB8PA")).messages;
@@ -389,7 +389,7 @@ fn the_oldest_r_line_date_taken_is_the_shorter_of_the_bid_lifetime_and_max_age()
 
 #[test]
 fn a_forwarded_message_the_mail_filters_hold_is_held() {
-    let mut config = urf::config::testing::config_with_bbs();
+    let mut config = urf_config::testing::config_with_bbs();
     let mail = config.services.as_mut().and_then(|s| s.bbs.as_mut()).unwrap();
     mail.filters.bad_words = vec!["spam".into()];
     let forwarding = Forwarding::of(config.mail().unwrap(), id("N7LEM"));
@@ -416,7 +416,7 @@ fn a_forwarded_message_the_mail_filters_hold_is_held() {
 
 #[test]
 fn a_forwarded_message_held_is_noticed_to_the_station_callsign_when_configured() {
-    let mut config = urf::config::testing::config_with_bbs();
+    let mut config = urf_config::testing::config_with_bbs();
     let mail = config.services.as_mut().and_then(|s| s.bbs.as_mut()).unwrap();
     mail.filters.bad_words = vec!["spam".into()];
     mail.sys_messages_to_sysop = true;
@@ -900,7 +900,7 @@ fn a_proposal_the_filters_would_refuse_is_refused_before_its_body_comes() {
     let mut forwarding = Forwarding::new(Vec::new(), id("N7LEM"));
     forwarding.rules.filters = MailFilterConfig {
         rej_from: vec!["W1AW".into()],
-        fbb_filters: vec![urf::config::FbbFilterConfig {
+        fbb_filters: vec![urf_config::FbbFilterConfig {
             action: FilterResult::Reject,
             msg_type: Some(message::Type::Bulletin),
             min_len: Some(5000),

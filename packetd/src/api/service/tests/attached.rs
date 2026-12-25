@@ -6,9 +6,10 @@ use urf::dial::SocketPath;
 use urf::monitor;
 use urf::monitor::wire::{Event, Seen};
 use urf::packet::{Arrival, Dialing, Handle, Received};
-use urf::packetd::{Listeners, NotConnected, Protocol as Attached, ProtocolError, Sockets};
-use urf::session::{Destinations, Established, Info, Ringing, Router};
+use urf::packetd::{NotConnected, Protocol as Attached, ProtocolError, Sockets};
+use urf::session::{Established, Info, Ringing, Router};
 use urf::transport::{self, Address, Endpoint, Protocol as Over};
+use urf_config::destinations::Destinations;
 
 use super::client::{Cable, soon};
 use super::*;
@@ -62,11 +63,11 @@ impl Attachment {
 
     async fn over(control: &SocketPath, at: &SocketPath, configuration: &str) -> Self {
         let text = format!("station {{ id \"KZ2X\" }}\n{configuration}");
-        let config = urf::config::parse_kdl_station_config(&text).unwrap().into_config();
+        let config = urf_config::parse_kdl_station_config(&text).unwrap().into_config();
         let destinations = Destinations::from_config(&config).unwrap();
-        let listeners = Listeners::new(&config, &destinations);
+        let listeners = urf_config::packetd::listeners(&config, &destinations);
         let (events, monitor) = broadcast::channel(64);
-        let identity = urf::packetd::identity(&config, &listeners);
+        let identity = urf_config::packetd::identity(&config, &listeners);
         let sockets =
             Sockets { control: control.clone(), clients: at.clone().into(), descriptors: None };
         let protocol = Attached::bring_up(sockets, listeners, identity, events);

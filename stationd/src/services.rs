@@ -21,7 +21,7 @@ use crate::forward::calls;
 use crate::forward::calls::program::{self, Rfmsgsfwd};
 
 pub(crate) struct Station<'a> {
-    pub(crate) config: &'a urf::config::Config,
+    pub(crate) config: &'a urf_config::Config,
     pub(crate) packet: Arc<urf::packetd::Protocol>,
     pub(crate) users: &'a userd_client::Client,
     pub(crate) mheard: &'a urf::store::mheard::Handle,

@@ -15,8 +15,6 @@ use tokio_util::sync::CancellationToken;
 
 use messagesd_client::message::{self as message_store, Requester};
 use urf::circuit::{self, Circuit, Close, Received, Sender, Sent};
-use urf::config::services::{AbtpService, Address as ServiceAddress, ServicesConfig};
-use urf::config::{AbtpPartner, AtCall, ForwardRemoteConfig, MailConfig, StationConfig};
 use urf::mail::message;
 use urf::packetd::ProtocolError;
 use urf::port::Ports;
@@ -24,6 +22,8 @@ use urf::session::{Established, Info, Ringing, Router};
 use urf::station;
 use urf::time::Clock;
 use urf::transport::{Address, Called, CircuitId, Endpoint, Protocol};
+use urf_config::services::{AbtpService, Address as ServiceAddress, ServicesConfig};
+use urf_config::{AbtpPartner, AtCall, ForwardRemoteConfig, MailConfig, StationConfig};
 
 const FAULTS_FOR: Duration = Duration::from_secs(30 * 60);
 const POSTED_WITHIN: Duration = Duration::from_secs(20 * 60);
@@ -378,7 +378,7 @@ fn partner(peer: &station::Id, forwarding: Forwarding) -> ForwardRemoteConfig {
         )],
         fwd_interval: Some(FORWARD_EVERY),
         send_new: true,
-        forwarding: urf::config::Forwarding::Fbb {
+        forwarding: urf_config::Forwarding::Fbb {
             allow_b1: forwarding == Forwarding::B1,
             allow_b2: forwarding == Forwarding::B2,
         },
@@ -461,8 +461,8 @@ fn station_config(
     me: station::Id,
     peer: station::Id,
     forwarding: Forwarding,
-) -> urf::config::Config {
-    let mut config = urf::config::testing::config();
+) -> urf_config::Config {
+    let mut config = urf_config::testing::config();
     config.station = StationConfig::new(me);
     config.services = Some(ServicesConfig {
         bbs: Some(MailConfig {

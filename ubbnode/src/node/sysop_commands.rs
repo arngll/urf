@@ -42,7 +42,7 @@ parsed_once! {
 /// What the sysop's commands run against.
 #[derive(Clone)]
 pub(crate) struct SysopHandles {
-    pub config: std::sync::Arc<urf::config::Config>,
+    pub config: std::sync::Arc<urf_config::Config>,
     pub sessions: userd_client::sessions::Sessions,
     pub hadr: messagesd_client::hadr::Handle,
     pub monitor_tx: broadcast::Sender<Event>,
@@ -173,7 +173,7 @@ mod tests {
     use crate::test_util::opening;
     use crate::test_util::test_state;
 
-    fn sysop_stack() -> (CommandStack, std::sync::Arc<urf::config::Config>) {
+    fn sysop_stack() -> (CommandStack, std::sync::Arc<urf_config::Config>) {
         sysop_stack_over(userd::test_util::sessions())
     }
 
@@ -181,8 +181,8 @@ mod tests {
     /// see what reaches a session.
     fn sysop_stack_over(
         sessions: userd_client::sessions::Sessions,
-    ) -> (CommandStack, std::sync::Arc<urf::config::Config>) {
-        let config = urf::config::testing::config();
+    ) -> (CommandStack, std::sync::Arc<urf_config::Config>) {
+        let config = urf_config::testing::config();
         let config = std::sync::Arc::new(config);
         let hadr = messagesd::test_util::served().client.hadr;
         let (monitor_tx, _) = tokio::sync::broadcast::channel(16);

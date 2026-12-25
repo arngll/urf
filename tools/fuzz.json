@@ -1,4 +1,7 @@
 {
+  "config": {
+    "config": {"runs": 1200, "seconds": 2400, "max_len": 4096}
+  },
   "forward": {
     "abtp": {"runs": 1000000, "seconds": 2700, "max_len": 1024},
     "b2": {"runs": 1000000, "seconds": 1200, "max_len": 4096},
@@ -48,7 +51,6 @@
     "viterbi": {"runs": 1000000, "seconds": 3600, "max_len": 4096}
   },
   "urf": {
-    "config": {"runs": 1200, "seconds": 2400, "max_len": 4096},
     "monitor": {"runs": 1000000, "seconds": 2400, "max_len": 512}
   }
 }

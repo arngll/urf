@@ -47,6 +47,7 @@ tempfile.workspace = true
 async-trait.workspace = true
 tokio = { workspace = true, features = ["test-util"] }
 urf = { path = "../urf", default-features = false, features = ["full", "test-util"] }
+urf-config = { workspace = true, features = ["test-util"] }
 tracing-subscriber.workspace = true
 testkit.workspace = true
 proptest.workspace = true

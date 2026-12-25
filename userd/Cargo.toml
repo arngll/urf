@@ -10,7 +10,7 @@ description = "The service that keeps the station's users, their profiles and th
 workspace = true
 
 [features]
-test-util = ["urf/test-util", "dep:tokio-util"]
+test-util = ["urf/test-util", "urf-config/test-util", "dep:tokio-util"]
 
 [dependencies]
 anyhow.workspace = true
@@ -32,6 +32,7 @@ tokio-stream.workspace = true
 tokio-util = { workspace = true, optional = true }
 tonic.workspace = true
 urf.workspace = true
+urf-config.workspace = true
 user-api.workspace = true
 userd-client.workspace = true
 
@@ -44,3 +45,4 @@ tempfile.workspace = true
 tokio = { workspace = true, features = ["test-util"] }
 tokio-util.workspace = true
 urf = { workspace = true, features = ["test-util"] }
+urf-config = { workspace = true, features = ["test-util"] }

@@ -2,20 +2,20 @@
 
 use std::collections::BTreeSet;
 
-use urf::config::lsockemud;
-use urf::config::programs::CommandLine;
-use urf::config::services::{
-    Address, GatewayCall, GatewayServiceConfig, ServicesConfig, TcpBinding,
-};
-use urf::config::{ForwardRemoteConfig, ForwardVia, MailConfig, Security, TncConfig};
 use urf::packet::identity::{Netrom, NetromRoute, Port, PortNeighbor, Reserve};
 use urf::port;
 use urf::rose;
 use urf::rose::Prefix;
 use urf::station;
 use urf::station::wire::PortIdentity;
+use urf_config::lsockemud;
+use urf_config::programs::CommandLine;
+use urf_config::services::{
+    Address, GatewayCall, GatewayServiceConfig, ServicesConfig, TcpBinding,
+};
+use urf_config::{ForwardRemoteConfig, ForwardVia, MailConfig, Security, TncConfig};
 
-pub fn summary(sc: &urf::config::Config) -> Vec<String> {
+pub fn summary(sc: &urf_config::Config) -> Vec<String> {
     let mut out = station_lines(sc);
     if let Some(svc) = &sc.services {
         out.extend(listener_lines(svc));
@@ -39,7 +39,7 @@ pub fn summary(sc: &urf::config::Config) -> Vec<String> {
     out
 }
 
-fn station_lines(sc: &urf::config::Config) -> Vec<String> {
+fn station_lines(sc: &urf_config::Config) -> Vec<String> {
     let mut out = vec![format!("station: {}", sc.station.id)];
     if let Some(netrom) = &sc.netrom {
         out.push(netrom_line(netrom));
@@ -57,10 +57,10 @@ fn station_lines(sc: &urf::config::Config) -> Vec<String> {
     out.extend(sc.programs.in_order().into_iter().map(started));
     out.extend(sc.lsockemud.iter().flat_map(lsockemud_lines));
     match &sc.tls {
-        Some(urf::config::Tls::SelfSigned) => {
+        Some(urf_config::Tls::SelfSigned) => {
             out.push("tls: self-signed certificate".to_string());
         }
-        Some(urf::config::Tls::Pem { cert, key }) => {
+        Some(urf_config::Tls::Pem { cert, key }) => {
             out.push(format!("tls: {} with key {}", cert.display(), key.display()));
         }
         None => {}
@@ -194,7 +194,7 @@ fn password_hash(params: &argon2::Params) -> Option<String> {
 }
 
 fn shutdown(grace: std::time::Duration) -> Option<String> {
-    if grace == urf::config::DEFAULT_SHUTDOWN_GRACE {
+    if grace == urf_config::DEFAULT_SHUTDOWN_GRACE {
         return None;
     }
     Some(if grace.is_zero() {
@@ -309,7 +309,7 @@ fn gateway(gateway: &GatewayServiceConfig) -> String {
     format!("gateway {name}: calls {dst} over {over}, answers at {}", addresses(address))
 }
 
-fn isp_line(isp: &urf::config::IspConfig) -> String {
+fn isp_line(isp: &urf_config::IspConfig) -> String {
     let mut parts = Vec::new();
     if let Some(smtp) = &isp.smtp {
         parts.push(format!("smtp {}:{} ({})", smtp.host, smtp.port, security(smtp.security)));
@@ -320,7 +320,7 @@ fn isp_line(isp: &urf::config::IspConfig) -> String {
     format!("isp: {}", parts.join(", "))
 }
 
-fn ttylink_line(port: &urf::config::ttylink::TtyLink) -> String {
+fn ttylink_line(port: &urf_config::ttylink::TtyLink) -> String {
     let operator = &port.operator;
     format!(
         "ttylink: answers at {}; {} takes {} calls over SSH on {}",
@@ -384,7 +384,7 @@ fn security(s: Security) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use urf::config::parse_kdl_station_config;
+    use urf_config::parse_kdl_station_config;
 
     fn lines(kdl: &str) -> Vec<String> {
         summary(&parse_kdl_station_config(kdl).unwrap().into_config())

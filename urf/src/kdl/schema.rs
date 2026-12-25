@@ -114,19 +114,6 @@ impl Section {
     }
 }
 
-#[cfg(all(feature = "full", test))]
-pub(crate) fn block(ty: Type) -> Option<&'static Section> {
-    match ty {
-        Type::ValueOrBlock(s)
-        | Type::Block(s)
-        | Type::Blocks(s)
-        | Type::Entries(s)
-        | Type::BlockItems(s) => Some(s),
-        Type::Addresses(kinds) => kinds.iter().find_map(|k| k.block),
-        Type::Value | Type::Values | Type::ValueItems | Type::Table(_) => None,
-    }
-}
-
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[error("configuration does not match the schema:\n  {}", .0.join("\n  "))]
 pub struct Mismatches(pub Vec<String>);

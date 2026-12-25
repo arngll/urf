@@ -4,19 +4,19 @@ use std::collections::BTreeSet;
 
 use kdl::{KdlNode, KdlValue};
 
-use crate::config::programs::{CommandLine, Programs};
-use crate::config::services::{GatewayCall, ServicesConfig};
-use crate::config::stanza::{
+use crate::programs::{CommandLine, Programs};
+use crate::services::{GatewayCall, ServicesConfig};
+use crate::stanza::{
     addresses, bindings, block, chat, comma_joined, convers, document, duration, duration_text,
     entry, finger, integer, lsockemud, mail, node, password_hash, path, prop, relay, tcp_address,
     value, with_children,
 };
-use crate::config::{self, IspConfig, Security, Transmit, ttylink};
-use crate::packet::identity;
-use crate::rose;
-use crate::rose::Prefix;
+use crate::{IspConfig, Security, Transmit, ttylink};
+use urf::packet::identity;
+use urf::rose;
+use urf::rose::Prefix;
 
-pub(crate) fn station_config(cfg: &crate::config::Config) -> String {
+pub(crate) fn station_config(cfg: &crate::Config) -> String {
     let mut nodes = vec![station_stanza(cfg)];
     nodes.extend(cfg.netrom.as_ref().map(netrom));
     nodes.extend(cfg.rose.as_ref().map(rose));
@@ -86,7 +86,7 @@ fn netrom_route(r: &identity::NetromRoute) -> KdlNode {
     route
 }
 
-fn rose_prefix(prefix: &crate::rose::Address) -> String {
+fn rose_prefix(prefix: &urf::rose::Address) -> String {
     let digits = prefix.digits();
     let kept = digits.trim_end_matches('0');
     if kept.is_empty() { "0".to_owned() } else { kept.to_owned() }
@@ -166,7 +166,7 @@ fn ttylink(port: &ttylink::TtyLink) -> KdlNode {
     block("ttylink", c)
 }
 
-fn station_stanza(cfg: &crate::config::Config) -> KdlNode {
+fn station_stanza(cfg: &crate::Config) -> KdlNode {
     let station = &cfg.station;
     let mut children = vec![value("id", station.id.to_string())];
     children.extend(station.ctext.as_deref().map(|text| value("ctext", text)));
@@ -185,29 +185,29 @@ fn station_stanza(cfg: &crate::config::Config) -> KdlNode {
     block("station", children)
 }
 
-fn tls(tls: &config::Tls) -> KdlNode {
+fn tls(tls: &crate::Tls) -> KdlNode {
     let children = match tls {
-        config::Tls::Pem { cert, key } => {
+        crate::Tls::Pem { cert, key } => {
             vec![value("cert_path", path(cert)), value("key_path", path(key))]
         }
-        config::Tls::SelfSigned => vec![value("auto_cert", true)],
+        crate::Tls::SelfSigned => vec![value("auto_cert", true)],
     };
     block("tls", children)
 }
 
-fn tnc(tnc: &config::TncConfig) -> KdlNode {
+fn tnc(tnc: &crate::TncConfig) -> KdlNode {
     let socket =
-        |name, at: &crate::dial::SocketPath| node(name, [entry("unix"), entry(path(at.path()))]);
+        |name, at: &urf::dial::SocketPath| node(name, [entry("unix"), entry(path(at.path()))]);
     let control = tnc.control.as_ref().map(|at| socket("control", at));
     let descriptors = tnc.descriptors.as_ref().map(|at| socket("descriptors", at));
     let address = daemon_address(&tnc.address);
     block("tnc", control.into_iter().chain([address]).chain(descriptors).collect())
 }
 
-fn daemon_address(address: &crate::dial::Address) -> KdlNode {
+fn daemon_address(address: &urf::dial::Address) -> KdlNode {
     let (kind, text) = match address {
-        crate::dial::Address::Tcp { .. } => ("url", address.to_string()),
-        crate::dial::Address::Unix(p) => ("unix", path(p)),
+        urf::dial::Address::Tcp { .. } => ("url", address.to_string()),
+        urf::dial::Address::Unix(p) => ("unix", path(p)),
     };
     node("address", [entry(kind), entry(text)])
 }
@@ -234,7 +234,7 @@ fn security(name: &str, s: Security) -> KdlNode {
     )
 }
 
-fn telemetry(t: &crate::telemetry::TelemetryConfig) -> KdlNode {
+fn telemetry(t: &urf::telemetry::TelemetryConfig) -> KdlNode {
     let mut children = Vec::new();
     children.extend(t.otlp_endpoint.as_deref().map(|e| value("otlp_endpoint", e)));
     children.extend(t.service_name.as_deref().map(|n| value("service_name", n)));
@@ -293,23 +293,23 @@ fn services(svc: &ServicesConfig) -> KdlNode {
     block("services", children)
 }
 
-fn telnet(telnet: &config::TelnetConfig) -> KdlNode {
+fn telnet(telnet: &crate::TelnetConfig) -> KdlNode {
     let mut c = bindings(&telnet.tcp);
     c.push(transmit(telnet.transmit));
     block("telnet", c)
 }
 
-fn ssh(ssh: &config::SshConfig) -> KdlNode {
+fn ssh(ssh: &crate::SshConfig) -> KdlNode {
     let mut c = bindings(&ssh.tcp);
     c.extend(ssh.host_key.as_deref().map(|k| value("host_key", path(k))));
     block("ssh", c)
 }
 
-fn http(http: &config::HttpConfig) -> KdlNode {
+fn http(http: &crate::HttpConfig) -> KdlNode {
     block("http", bindings(&http.tcp))
 }
 
-fn spawn(spawn: &config::services::SpawnServiceConfig) -> KdlNode {
+fn spawn(spawn: &crate::services::SpawnServiceConfig) -> KdlNode {
     let mut command = vec![entry(path(spawn.program.as_path()))];
     command.extend(spawn.args.iter().map(|a| entry(a.to_str().expect("an argument is text"))));
     let mut c = vec![node("command", command), attach(spawn.attach)];
@@ -317,8 +317,8 @@ fn spawn(spawn: &config::services::SpawnServiceConfig) -> KdlNode {
     with_children(node("spawn", [entry(spawn.name.as_str())]), c)
 }
 
-fn attach(attach: config::services::Attach) -> KdlNode {
-    use config::services::Attach;
+fn attach(attach: crate::services::Attach) -> KdlNode {
+    use crate::services::Attach;
     match attach {
         Attach::Tty => node("attach", [entry("tty")]),
         Attach::Socket => node("attach", [entry("socket")]),
@@ -326,7 +326,7 @@ fn attach(attach: config::services::Attach) -> KdlNode {
     }
 }
 
-fn gateway(gateway: &config::services::GatewayServiceConfig) -> KdlNode {
+fn gateway(gateway: &crate::services::GatewayServiceConfig) -> KdlNode {
     let mut c = vec![gateway_call(&gateway.call)];
     c.extend(addresses(&gateway.address));
     with_children(node("gateway", [entry(gateway.name.as_str())]), c)
@@ -346,7 +346,7 @@ fn gateway_call(call: &GatewayCall) -> KdlNode {
     }
 }
 
-fn heard(heard: &config::services::HeardConfig) -> KdlNode {
+fn heard(heard: &crate::services::HeardConfig) -> KdlNode {
     block(
         "heard",
         vec![
@@ -356,13 +356,13 @@ fn heard(heard: &config::services::HeardConfig) -> KdlNode {
     )
 }
 
-fn aprs(aprs: &config::AprsConfig) -> KdlNode {
+fn aprs(aprs: &crate::AprsConfig) -> KdlNode {
     let mut c = vec![daemon_address(&aprs.address)];
     c.extend(aprs.icon_file.as_deref().map(|f| value("icon_file", f)));
     block("aprs", c)
 }
 
-fn beacon(b: &config::services::BeaconConfig) -> KdlNode {
+fn beacon(b: &crate::services::BeaconConfig) -> KdlNode {
     let mut entries = vec![
         entry(b.text.as_str()),
         prop("name", b.name.as_str()),

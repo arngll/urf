@@ -17,10 +17,10 @@ use tokio_util::sync::CancellationToken;
 
 use crate::serve::Connection;
 use crate::tls::{self, HandshakeError, TlsError, TlsState};
-use urf::config::services::TlsConfig;
 use urf::shutdown::Signals;
 use urf::station;
 use urf::telemetry::{TelemetryConfig, TelemetryError, TelemetryGuard};
+use urf_config::services::TlsConfig;
 
 const PROTOCOL: &str = "URF_PROTOCOL";
 const STATION: &str = "URF_STATION";

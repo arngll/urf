@@ -16,9 +16,9 @@ use crate::codec::{self, TelnetStream};
 use internet_utils::answering::{Answering, Visitor};
 use internet_utils::handler::Given;
 use urf::circuit::{Circuit, Close, Reason, Received, Size, Terminal, pair};
-use urf::config::listener;
 use urf::station;
 use urf::transport::Protocol;
+use urf_config::listener;
 use userd_client::auth::{AuthService, Refused};
 use userd_client::{Unanswered, unless_answered};
 

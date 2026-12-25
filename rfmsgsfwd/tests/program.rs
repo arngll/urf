@@ -11,7 +11,6 @@ use packet_api::v1::ax25::Address as Callsign;
 use packet_api::v1::netrom::dial::Destination as Called;
 use station_api::v1;
 
-use urf::config::{AtCall, ForwardRemoteConfig, MailConfig};
 use urf::dial::Address;
 use urf::mail::message;
 use urf::mail::message::testing::{NOW, new_message};
@@ -20,6 +19,7 @@ use urf::packet::double::{self, Double, Recorder};
 use urf::station;
 use urf::station::testing::id;
 use urf::stationd::testing::serving::Listening;
+use urf_config::{AtCall, ForwardRemoteConfig, MailConfig};
 
 const WITHIN: Duration = Duration::from_secs(20);
 const GREETING: &[u8] = b"[FBB-7.0.10-FHB$]\rW1AW BBS>\r";

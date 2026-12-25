@@ -7,12 +7,12 @@ use tokio_util::sync::CancellationToken;
 
 use messagesd_client::forward::{Handle, HousekeepingResult};
 use messagesd_client::hadr;
-use urf::config::ForwardRemoteConfig;
 use urf::netrom::routing::{Tables, Word};
 use urf::packetd::Protocol;
 use urf::station;
 use urf::store::StoreError;
 use urf::time::Clock;
+use urf_config::ForwardRemoteConfig;
 
 use super::timers::Timers;
 use crate::services::periodic::Ticks;

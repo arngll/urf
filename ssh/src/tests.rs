@@ -8,9 +8,9 @@ use tokio::time::Instant;
 use super::*;
 use internet_utils::handler::Protocol as Named;
 use testkit::stationd::Station;
-use urf::config::services::Destination;
 use urf::station::testing::who;
 use urf::telemetry::testing::{keep_warnings, warnings_about};
+use urf_config::services::Destination;
 
 struct Trusting;
 

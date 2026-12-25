@@ -34,7 +34,7 @@ pub struct Password(String);
 pub struct EmptyPassword;
 
 impl Password {
-    pub(crate) fn new(password: &str) -> Result<Self, EmptyPassword> {
+    pub fn new(password: &str) -> Result<Self, EmptyPassword> {
         if password.is_empty() {
             return Err(EmptyPassword);
         }

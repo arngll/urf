@@ -871,7 +871,7 @@ mod tests {
         std::fs::create_dir(dir.path().join("HTML")).unwrap();
         std::fs::write(dir.path().join("HTML/hello.txt"), "hello").unwrap();
         std::fs::write(dir.path().join("secret.txt"), "no").unwrap();
-        let mut config = urf::config::testing::config();
+        let mut config = urf_config::testing::config();
         config.storage.data_dir = dir.path().to_path_buf();
         let (ts, _cancel) = testkit::messagesd::spawn_station_with_config(config);
         let app = app_for(&ts);

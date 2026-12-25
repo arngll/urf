@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: ISC
 
-use urf::config::{ConfigError, ForwardRemoteConfig, MailConfig};
 use urf::station;
 use urf::station::wire::Client;
 use urf::stationd::variables::{PACKETD_CLIENT, STANZA, STATION};
+use urf_config::{ConfigError, ForwardRemoteConfig, MailConfig};
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {

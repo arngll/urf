@@ -21,9 +21,9 @@ use winnow::error::{ContextError, ErrMode};
 use winnow::prelude::*;
 use winnow::token::take_while;
 
-use urf::config::ForwardRemoteConfig;
+use urf_config::ForwardRemoteConfig;
 
-use urf::config::Forwarding;
+use urf_config::Forwarding;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Offer {

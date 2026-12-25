@@ -3,9 +3,9 @@
 use std::time::Duration;
 
 use super::*;
-use urf::config::services::{Attach, Destination, Name};
-use urf::session::Destinations;
 use urf::transport::Address;
+use urf_config::destinations::Destinations;
+use urf_config::services::{Attach, Destination, Name};
 use urf_term::{Charset, Config, EchoPolicy, LineEnding};
 
 const EVERY_SERVICE: &str = r#"
@@ -70,7 +70,7 @@ ttylink {
 "#;
 
 fn destinations() -> Destinations {
-    let config = urf::config::parse_kdl_station_config(EVERY_SERVICE).unwrap().into_config();
+    let config = urf_config::parse_kdl_station_config(EVERY_SERVICE).unwrap().into_config();
     Destinations::from_config(&config).unwrap()
 }
 

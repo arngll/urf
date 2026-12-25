@@ -21,6 +21,7 @@ russh.workspace = true
 tokio.workspace = true
 tokio-util.workspace = true
 urf.workspace = true
+urf-config.workspace = true
 userd-client.workspace = true
 
 [dev-dependencies]

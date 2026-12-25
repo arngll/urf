@@ -21,10 +21,10 @@ impl std::ops::Deref for TestStation {
 }
 
 pub fn spawn_station() -> (TestStation, CancellationToken) {
-    spawn_station_with_config(urf::config::testing::config())
+    spawn_station_with_config(urf_config::testing::config())
 }
 
-pub fn spawn_station_with_config(config: urf::config::Config) -> (TestStation, CancellationToken) {
+pub fn spawn_station_with_config(config: urf_config::Config) -> (TestStation, CancellationToken) {
     let (station, shutdown) = userd::test_util::spawn_station_with_config(config);
     let Served { client, stores } = served_as(
         stores_at(&station.my_id),

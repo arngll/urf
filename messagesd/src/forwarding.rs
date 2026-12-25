@@ -27,13 +27,13 @@ use crate::sysop::Hold;
 use messagesd_client::delivery::Accepted;
 use messagesd_client::forward::{HousekeepingResult, Partner, Rejection};
 use messagesd_client::message::Requester;
-use urf::config::FilterResult;
-use urf::config::ForwardRemoteConfig;
-use urf::config::MailConfig;
 use urf::mail::Delivery;
 use urf::mail::message;
 use urf::station;
 use urf::store::StoreError;
+use urf_config::FilterResult;
+use urf_config::ForwardRemoteConfig;
+use urf_config::MailConfig;
 use urf_forward::fbb::proposal::Proposal;
 use urf_forward::session::TxEntry;
 use userd_client::profile;
@@ -75,7 +75,7 @@ impl Forwarding {
             local,
             bbs,
             horizon: {
-                let lifetimes = urf::config::Lifetimes::default();
+                let lifetimes = urf_config::Lifetimes::default();
                 r_line::Horizon::of(lifetimes.bid, lifetimes.max_age)
             },
             partners,

@@ -6,7 +6,7 @@ use tokio_util::sync::CancellationToken;
 
 use internet_utils::serve::Binding;
 use internet_utils::tls::TlsState;
-use urf::config::services::{TcpBinding, Tls};
+use urf_config::services::{TcpBinding, Tls};
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {

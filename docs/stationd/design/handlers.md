@@ -104,7 +104,7 @@ leaves it out.
 
 A handler that needs a setting from another block reads the station's
 configuration from the file that `URF_CONFIG` names, with the same parser
-as stationd (`urf::config`).  The file is read when the connection
+as stationd (`urf_config`).  The file is read when the connection
 arrives, so a change to it is seen by the next connection, although the
 stanza and the listeners stay as they were when stationd started.
 
@@ -165,8 +165,8 @@ telnet {
 }
 ```
 
-`service` is the name that `urf::session::Destinations` has for the
-service: that of a `spawn` or `gateway` block, or one built in, such as
+`service` is the name that `urf_config::destinations::Destinations` has
+for the service: that of a `spawn` or `gateway` block, or one built in, such as
 `ttylink` or `chat`.  At the station's own telnet and SSH ports, and at
 the TCP addresses of the `node` block, the stanza has `node` in place of
 `service`.  The node is not given as a service with a name of its own,
@@ -186,7 +186,7 @@ At the operator port the stanza has `operator`, with the operator's
 callsign, in place of `node`.  Nobody else can log in there, and what a
 caller opens is a slot and not a session.  The types of both stanzas, with
 the code that writes them and the code that reads them back, are in
-`urf::config::listener`.
+`urf_config::listener`.
 
 What a service runs is decided by `internet_utils::session::Runs`, which
 stationd's router and `webd` ask as well.  What `telnet` and `ssh` do

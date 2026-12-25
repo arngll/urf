@@ -49,7 +49,7 @@ pub(crate) struct NodeHandles {
     pub packet: std::sync::Arc<urf::packetd::Protocol>,
     pub my_id: station::Id,
     pub my_alias: Option<urf::netrom::Alias>,
-    pub config: std::sync::Arc<urf::config::Config>,
+    pub config: std::sync::Arc<urf_config::Config>,
     pub monitor_log: urf::monitor::MonitorLog,
     pub started_at: Timestamp,
     pub sessions: Sessions,
@@ -159,7 +159,7 @@ fn paclen_of(bound: &Invocation<'_>) -> Result<Option<NonZeroU16>, Diagnostic> {
 /// A call to such an address goes over packetd's loopback, not over the air
 /// or to the router.
 fn answers_here(handles: &NodeHandles, dst: &station::Id) -> bool {
-    urf::session::Destinations::from_config(&handles.config)
+    urf_config::destinations::Destinations::from_config(&handles.config)
         .is_ok_and(|answering| answering.answers_at(dst))
 }
 
@@ -325,7 +325,7 @@ mod tests {
     use crate::test_util::{opening, test_state};
     use urf::port;
 
-    fn handles_with(config: urf::config::Config) -> NodeHandles {
+    fn handles_with(config: urf_config::Config) -> NodeHandles {
         let (ts, cancel) = crate::test_util::spawn_station_with_config(config);
         std::mem::forget(cancel);
         NodeHandles {
@@ -341,7 +341,7 @@ mod tests {
         }
     }
 
-    fn stack_with(config: urf::config::Config) -> CommandStack {
+    fn stack_with(config: urf_config::Config) -> CommandStack {
         let parser = DefinitionsParser::<NodeCommands>::new(
             Binding::compiled_in(DEFINITIONS),
             handles_with(config),
@@ -350,7 +350,7 @@ mod tests {
     }
 
     fn session_stack() -> CommandStack {
-        stack_with(urf::config::testing::config())
+        stack_with(urf_config::testing::config())
     }
 
     async fn say(stack: &mut CommandStack, state: &mut State, line: &str) -> Vec<Response> {
@@ -454,7 +454,7 @@ mod tests {
     #[tokio::test]
     async fn stats_and_dump_say_what_packetd_is_serving() {
         use urf::transport::Status;
-        let mut handles = handles_with(urf::config::testing::config());
+        let mut handles = handles_with(urf_config::testing::config());
         handles.packet = std::sync::Arc::new(
             urf::packetd::testing::Double {
                 status: Some(Status { listeners: 1, circuits: Vec::new() }),
@@ -493,7 +493,7 @@ mod tests {
             port: None,
         };
         w1aw.seat.call_placed(&placed).await.unwrap();
-        let mut handles = handles_with(urf::config::testing::config());
+        let mut handles = handles_with(urf_config::testing::config());
         handles.sessions = sessions;
         let parser =
             DefinitionsParser::<NodeCommands>::new(Binding::compiled_in(DEFINITIONS), handles);
@@ -519,7 +519,7 @@ mod tests {
     #[tokio::test]
     async fn info_stats_and_dump_say_that_userd_did_not_give_the_sessions() {
         let nowhere = urf::dial::Address::Unix("/nonexistent/userd.sock".into());
-        let mut handles = handles_with(urf::config::testing::config());
+        let mut handles = handles_with(urf_config::testing::config());
         handles.sessions = userd_client::sessions::Sessions::at(&nowhere);
         let parser =
             DefinitionsParser::<NodeCommands>::new(Binding::compiled_in(DEFINITIONS), handles);
@@ -649,15 +649,15 @@ mod tests {
     #[tokio::test]
     async fn a_connect_to_an_address_we_answer_at_names_no_port() {
         let id = |s: &str| station::Id::parse(s).unwrap();
-        let mut config = urf::config::testing::config();
+        let mut config = urf_config::testing::config();
         // One of our services, on an SSID of its own.
         config.services.get_or_insert_with(Default::default).spawn =
-            vec![urf::config::services::SpawnServiceConfig {
-                attach: urf::config::services::Attach::Tty,
-                name: urf::config::services::Name::parse("TTYLINK").unwrap(),
-                program: urf::config::services::Program::parse("/nonexistent").unwrap(),
+            vec![urf_config::services::SpawnServiceConfig {
+                attach: urf_config::services::Attach::Tty,
+                name: urf_config::services::Name::parse("TTYLINK").unwrap(),
+                program: urf_config::services::Program::parse("/nonexistent").unwrap(),
                 args: Vec::new(),
-                address: vec![urf::config::services::Address::Ax25 {
+                address: vec![urf_config::services::Address::Ax25 {
                     id: id("N7LEM-4"),
                     ports: urf::port::Ports::Every,
                 }],

@@ -36,6 +36,7 @@ tokio-util.workspace = true
 tonic.workspace = true
 tower-http = { workspace = true, features = ["compression-gzip", "compression-deflate", "fs", "set-header", "trace"] }
 urf.workspace = true
+urf-config.workspace = true
 urf-term.workspace = true
 userd-client.workspace = true
 
@@ -54,4 +55,5 @@ tokio = { workspace = true, features = ["test-util"] }
 tokio-tungstenite = "0.30"
 tower = { workspace = true, features = ["util"] }
 urf = { workspace = true, features = ["test-util"] }
+urf-config = { workspace = true, features = ["test-util"] }
 userd = { workspace = true, features = ["test-util"] }

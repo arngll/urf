@@ -1,27 +1,27 @@
 // SPDX-License-Identifier: ISC
 
-use crate::ax25::wire::Path;
-use crate::config::Config;
-use crate::netrom::routing::Quality;
-use crate::netrom::wire::NeighborSettings;
-use crate::netrom::{self, Alias};
-use crate::packet::identity::Identity;
-use crate::packet::wire::Bounded;
-use crate::rose::Address;
-use crate::session::Destinations;
-use crate::station;
-use crate::station::testing::id;
-use crate::station::wire::{Neighbor, NeighborOptions, PortIdentity};
-use crate::{arngll, port, rose};
+use crate::Config;
+use crate::destinations::Destinations;
+use urf::ax25::wire::Path;
+use urf::netrom::routing::Quality;
+use urf::netrom::wire::NeighborSettings;
+use urf::netrom::{self, Alias};
+use urf::packet::identity::Identity;
+use urf::packet::wire::Bounded;
+use urf::rose::Address;
+use urf::station;
+use urf::station::testing::id;
+use urf::station::wire::{Neighbor, NeighborOptions, PortIdentity};
+use urf::{arngll, port, rose};
 
 fn config(kdl: &str) -> Config {
-    crate::config::parse_kdl_station_config(&format!("station {{ id \"N7LEM\" }}\n{kdl}"))
+    crate::parse_kdl_station_config(&format!("station {{ id \"N7LEM\" }}\n{kdl}"))
         .unwrap()
         .into_config()
 }
 
 fn listeners(config: &Config) -> super::Listeners {
-    super::Listeners::new(config, &Destinations::from_config(config).unwrap())
+    super::listeners(config, &Destinations::from_config(config).unwrap())
 }
 
 fn stated(kdl: &str) -> Option<Identity> {
@@ -122,7 +122,7 @@ fn station_kdl_and_packetctl_kdl_read_one_netrom_block_alike() {
         routes: Vec::new(),
     };
     assert_eq!(stated(NETROM).unwrap(), expected);
-    let packetctl = crate::packet::identity::File::parse(NETROM).unwrap().identity;
+    let packetctl = urf::packet::identity::File::parse(NETROM).unwrap().identity;
     assert_eq!(packetctl, expected);
 }
 
@@ -284,7 +284,7 @@ services {
 #[test]
 fn the_kz2x_example_gives_packetd_its_neighbors_and_its_rose_route() {
     let kdl = include_str!("../../../docs/stationd/stations/kz2x/station.kdl");
-    let config = crate::config::parse_kdl_station_config(kdl).unwrap().into_config();
+    let config = crate::parse_kdl_station_config(kdl).unwrap().into_config();
     let identity = super::identity(&config, &listeners(&config)).unwrap();
     let neighbors: Vec<_> = identity
         .neighbors

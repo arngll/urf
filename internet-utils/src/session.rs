@@ -16,13 +16,13 @@ use urf::circuit::program::{Attached, Attachment, End};
 use urf::circuit::pty;
 use urf::circuit::tty::Terminal;
 use urf::circuit::{Circuit, Pumped};
-use urf::config::services::Attach;
 use urf::port;
 use urf::session::Ringing;
 use urf::station;
 use urf::stationd::variables;
 use urf::transport::Address;
 use urf::transport::Protocol;
+use urf_config::services::Attach;
 use userd_client::sessions::{self, Number, Opening, Seat, Sessions};
 
 mod discipline;

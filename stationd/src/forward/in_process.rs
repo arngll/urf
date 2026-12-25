@@ -9,10 +9,10 @@ use tokio_util::sync::CancellationToken;
 
 use messagesd_client::forward::Handle;
 use rfmsgsfwd::Forward;
-use urf::config::ForwardRemoteConfig;
 use urf::packetd::Protocol;
 use urf::station;
 use urf::time::Clock;
+use urf_config::ForwardRemoteConfig;
 
 use super::calls::{Ended, Program};
 

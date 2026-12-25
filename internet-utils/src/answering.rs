@@ -15,12 +15,12 @@ use crate::ttylink::{self, Attached, Party};
 use urf::circuit::Circuit;
 use urf::circuit::Size;
 use urf::circuit::tty::Terminal;
-use urf::config::Config;
-use urf::config::services::{Attach, Destination};
-use urf::session::Destinations;
 use urf::station;
 use urf::stationd::lookup::{self, Lookup};
 use urf::transport::{Address, Protocol};
+use urf_config::Config;
+use urf_config::destinations::Destinations;
+use urf_config::services::{Attach, Destination};
 use urf_term::Mode;
 use userd_client::auth::AuthService;
 use userd_client::sessions::Sessions;
@@ -36,7 +36,7 @@ pub enum Error {
     #[error("cannot read the station's configuration: {0}")]
     Config(String),
     #[error(transparent)]
-    Destinations(#[from] urf::session::Error),
+    Destinations(#[from] urf_config::destinations::Error),
     #[error("cannot find the station's programs")]
     Programs(#[from] std::io::Error),
 }
@@ -69,7 +69,7 @@ impl Answering {
         stop: CancellationToken,
     ) -> Result<Self, Error> {
         let config =
-            urf::config::load(&given.config).map_err(|e| Error::Config(format!("{e:#}")))?;
+            urf_config::load(&given.config).map_err(|e| Error::Config(format!("{e:#}")))?;
         let directory = Directory::found_by(lookup).await?;
         Self::new(&config, given, directory, programs::directory()?, stop)
     }

@@ -8,7 +8,7 @@ fn parsed(text: &str) -> Result<Config, ConfigError> {
 
 #[test]
 fn the_stanza_a_station_gives_chatd_is_read_back_as_the_conferences_configured() {
-    let mut station = urf::config::parse_kdl_station_config(
+    let mut station = urf_config::parse_kdl_station_config(
         r#"
 station { id "N7LEM" }
 netrom { id "N7LEM-3"; alias "LEMNOD"; }

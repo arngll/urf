@@ -333,7 +333,7 @@ use crate::bbs::BbsConfig;
 use crate::test_util::spawn_station_with_config;
 
 fn make_bbs_session(io: &mut MockIo) -> Session {
-    let config = urf::config::testing::config_with_bbs();
+    let config = urf_config::testing::config_with_bbs();
     let (ts, _cancel) = spawn_station_with_config(config);
     let state = State::new(id("W1AW"), Proven::Nothing, id("N7LEM"), userd::test_util::sessions());
     let services = mode::ServiceHandles {
@@ -554,10 +554,10 @@ async fn session_survives_gateway_abort_then_commands() {
 }
 
 async fn talking_session(io: &mut MockIo, initial: mode::Next) -> Session {
-    let mut config = urf::config::testing::config();
+    let mut config = urf_config::testing::config();
     let services = config.services.get_or_insert_with(Default::default);
-    services.chat = Some(urf::config::ChatConfig::default());
-    services.convers = Some(urf::config::ConversConfig::default());
+    services.chat = Some(urf_config::ChatConfig::default());
+    services.convers = Some(urf_config::ConversConfig::default());
     let (ts, _cancel) = crate::test_util::spawn_station_with_config(config);
     let (conferences, fake) = chatd_client::test_util::fake_conferences().await;
     fake.members(vec![mode::conference_tests::here("W1AW", "")]);

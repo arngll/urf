@@ -3,10 +3,10 @@
 use std::path::PathBuf;
 
 use kdl::KdlDocument;
-use urf::config::{ChatConfig, ConfigError, ConversConfig};
 use urf::kdl::{invalid, kdl_children, kdl_str};
 use urf::netrom;
 use urf::station;
+use urf_config::{ChatConfig, ConfigError, ConversConfig};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Config {

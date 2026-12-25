@@ -16,9 +16,9 @@ use bytes::Bytes;
 use tokio_util::sync::CancellationToken;
 
 use messagesd_client::message as message_store;
-use urf::config::MailBeaconConfig;
 use urf::mail::message;
 use urf::station;
+use urf_config::MailBeaconConfig;
 
 use super::beacon::{Ui, send};
 

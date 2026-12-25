@@ -15,7 +15,7 @@ const WITHIN: Duration = Duration::from_secs(20);
 
 fn config(services: &str) -> Config {
     let text = format!("station {{ id \"N7LEM\" }}\ntls {{ auto_cert #true }}\n{services}");
-    urf::config::parse_kdl_station_config(&text).unwrap().into_config()
+    urf_config::parse_kdl_station_config(&text).unwrap().into_config()
 }
 
 fn files(name: &str) -> TlsConfig {

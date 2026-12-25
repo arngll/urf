@@ -19,7 +19,7 @@ impl Config {
     pub fn parse(stanza: &KdlDocument) -> Result<Self, Error> {
         Ok(Self {
             storage: required(kdl_str(stanza, "storage")?, "storage")?.into(),
-            password_hash: urf::config::password_hash(stanza, "password_hash")?,
+            password_hash: urf_config::password_hash(stanza, "password_hash")?,
         })
     }
 }

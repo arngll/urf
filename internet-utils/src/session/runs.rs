@@ -5,8 +5,8 @@ use std::time::Duration;
 
 use super::Program;
 use urf::circuit::tty::Terminal;
-use urf::config::services::Attach;
-use urf::session::Service;
+use urf_config::destinations::Service;
+use urf_config::services::Attach;
 use urf_term::{Charset, Config, EchoPolicy, LineEnding, Mode};
 
 #[derive(Debug, Clone, PartialEq, Eq)]

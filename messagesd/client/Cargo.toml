@@ -25,6 +25,7 @@ tonic.workspace = true
 thiserror.workspace = true
 tonic-types.workspace = true
 urf.workspace = true
+urf-config.workspace = true
 urf-forward.workspace = true
 userd-client.workspace = true
 

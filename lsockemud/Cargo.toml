@@ -23,6 +23,7 @@ strum.workspace = true
 tokio = { workspace = true, features = ["full"] }
 tracing.workspace = true
 urf = { path = "../urf" }
+urf-config.workspace = true
 urf-protocol.workspace = true
 
 [dev-dependencies]

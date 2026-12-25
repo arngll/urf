@@ -5,9 +5,10 @@ use std::sync::Arc;
 
 use urf::circuit::Circuit;
 use urf::packetd::{Protocol as Packetd, ProtocolError};
-use urf::session::{Destinations, Established};
+use urf::session::Established;
 use urf::station;
 use urf::transport::{Address, Called, Endpoint};
+use urf_config::destinations::Destinations;
 use userd_client::sessions::{self, PlacedCall, Seat};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -48,8 +49,8 @@ pub(crate) fn source(
 }
 
 pub(crate) fn own_addresses(
-    config: &urf::config::Config,
-) -> Result<BTreeSet<station::Id>, urf::session::Error> {
+    config: &urf_config::Config,
+) -> Result<BTreeSet<station::Id>, urf_config::destinations::Error> {
     let destinations = Destinations::from_config(config)?;
     let mut own: BTreeSet<_> = destinations.ids().map(|(id, _)| *id).collect();
     own.insert(config.station.id);

@@ -399,7 +399,7 @@ async fn handle_fwd_detail(
         ha_patterns: cfg.ha_patterns.join(","),
         fwd_interval: cfg.fwd_interval,
         max_block_size: cfg.max_fbb_block_size,
-        allow_b1: matches!(cfg.forwarding, urf::config::Forwarding::Fbb { allow_b1: true, .. }),
+        allow_b1: matches!(cfg.forwarding, urf_config::Forwarding::Fbb { allow_b1: true, .. }),
         reverse: cfg.reverse.is_some(),
         personal_only: cfg.personal_only,
         connect_script: cfg.connect_script.join("\n"),

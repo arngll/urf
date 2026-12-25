@@ -10,7 +10,6 @@ use crate::session::Proven;
 use crate::session::mode::{Handles, MailHandles, Maker, Next, ServiceHandles, StationView};
 use crate::terminal::{self, Terminal};
 use chatd_client::conference::Conferences;
-use urf::config::services::{GatewayCall, Name};
 use urf::station;
 use urf::stationd::lookup::Service;
 use urf::stationd::variables::{
@@ -18,6 +17,7 @@ use urf::stationd::variables::{
 };
 use urf::transport::Called;
 use urf::transport::Protocol;
+use urf_config::services::{GatewayCall, Name};
 use userd_client::sessions::{Number, Sessions};
 use userd_client::unless_answered;
 
@@ -114,7 +114,7 @@ impl Caller {
     }
 }
 
-fn gateway(config: &urf::config::Config, name: &Name) -> anyhow::Result<Next> {
+fn gateway(config: &urf_config::Config, name: &Name) -> anyhow::Result<Next> {
     let gateway = config
         .services
         .as_ref()
@@ -128,7 +128,7 @@ fn gateway(config: &urf::config::Config, name: &Name) -> anyhow::Result<Next> {
     }))
 }
 
-fn initial(mode: &Mode, config: &urf::config::Config) -> anyhow::Result<Next> {
+fn initial(mode: &Mode, config: &urf_config::Config) -> anyhow::Result<Next> {
     Ok(match mode {
         Mode::Node => Next::Node,
         Mode::Bbs => Next::Bbs,
@@ -139,7 +139,7 @@ fn initial(mode: &Mode, config: &urf::config::Config) -> anyhow::Result<Next> {
     })
 }
 
-fn log_to(config: &urf::config::Config) -> Option<PathBuf> {
+fn log_to(config: &urf_config::Config) -> Option<PathBuf> {
     if config.storage.in_memory() {
         return None;
     }
@@ -148,12 +148,12 @@ fn log_to(config: &urf::config::Config) -> Option<PathBuf> {
     Some(dir.join("ubbnode.log"))
 }
 
-fn connect_aprs(config: &urf::config::Config) -> Option<aprsd_client::Client> {
+fn connect_aprs(config: &urf_config::Config) -> Option<aprsd_client::Client> {
     config.aprs().map(|aprs| aprsd_client::Client::connect(&aprs.address))
 }
 
 async fn conferences(
-    config: &urf::config::Config,
+    config: &urf_config::Config,
     socket: &urf::stationd::Socket,
 ) -> Option<Conferences> {
     let services = config.services.as_ref()?;
@@ -170,12 +170,12 @@ async fn conferences(
 }
 
 pub async fn run(mode: Mode, caller: Caller) -> anyhow::Result<()> {
-    let invocation = urf::config::Invocation {
-        command: urf::config::Command::Run,
+    let invocation = urf_config::Invocation {
+        command: urf_config::Command::Run,
         config_path: caller.config.display().to_string(),
         port_file: None,
     };
-    let config: Arc<urf::config::Config> = Arc::from(invocation.load()?);
+    let config: Arc<urf_config::Config> = Arc::from(invocation.load()?);
     let _telemetry = match log_to(&config) {
         Some(log) => Some(urf::telemetry::init_appending("ubbnode", &config.telemetry, &log)?),
         None => None,
@@ -280,7 +280,7 @@ services {
 "#;
 
     fn first(name: &str) -> anyhow::Result<Next> {
-        let config = urf::config::parse_kdl_station_config(GATEWAYS).unwrap().into_config();
+        let config = urf_config::parse_kdl_station_config(GATEWAYS).unwrap().into_config();
         initial(&Mode::Gateway(Name::parse(name).unwrap()), &config)
     }
 

@@ -14,11 +14,11 @@ use internet_utils::station_socket::Directory;
 use stationd::command::{self, Process};
 use stationd::supervisor::STOP;
 use urf::child::terminate;
-use urf::config::MailConfig;
 use urf::packetd::Protocol;
 use urf::station;
 use urf::stationd::variables;
 use urf::telemetry::TelemetryConfig;
+use urf_config::MailConfig;
 
 use super::{Ended, Program};
 

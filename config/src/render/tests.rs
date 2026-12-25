@@ -11,27 +11,27 @@ use proptest::option;
 use proptest::prelude::*;
 use strum::IntoEnumIterator;
 
-use crate::ax25::wire::Path;
-use crate::config::lsockemud::Addressing;
-use crate::config::lsockemud::tests::configurations;
-use crate::config::parse_kdl_station_config;
-use crate::config::programs::{CommandLine, Programs};
-use crate::config::services::{self, Address, Bindings, GatewayCall, ServicesConfig, TcpBinding};
-use crate::config::{
+use crate::lsockemud::Addressing;
+use crate::lsockemud::tests::configurations;
+use crate::parse_kdl_station_config;
+use crate::programs::{CommandLine, Programs};
+use crate::services::{self, Address, Bindings, GatewayCall, ServicesConfig, TcpBinding};
+use crate::{
     self as cfg, AtCall, FilterResult, ForwardRemoteConfig, ForwardVia, Forwarding, MailConfig,
     Security, TimeBand, Transmit, listener, ttylink,
 };
-use crate::mail::{abtp, ha, message};
-use crate::netrom::routing::Quality;
-use crate::packet::identity;
-use crate::packet::link::{Framing, Mode, Modulation};
-use crate::packet::wire::Bounded;
-use crate::port::Ports;
-use crate::rose::MaxCalls;
-use crate::rose::testing::max_calls;
-use crate::station;
-use crate::station::wire::{NeighborOptions, PortIdentity};
-use crate::{ax25, netrom, port, rose};
+use urf::ax25::wire::Path;
+use urf::mail::{abtp, ha, message};
+use urf::netrom::routing::Quality;
+use urf::packet::identity;
+use urf::packet::link::{Framing, Mode, Modulation};
+use urf::packet::wire::Bounded;
+use urf::port::Ports;
+use urf::rose::MaxCalls;
+use urf::rose::testing::max_calls;
+use urf::station;
+use urf::station::wire::{NeighborOptions, PortIdentity};
+use urf::{ax25, netrom, port, rose};
 
 const SPAN_SECONDS: u64 = 631_107_417_600;
 
@@ -95,11 +95,11 @@ fn addresses() -> impl Strategy<Value = Vec<Address>> {
     vec(address(), 0..2)
 }
 
-fn socket_path() -> impl Strategy<Value = crate::dial::SocketPath> {
-    "(?s).{1,12}".prop_map(|path| crate::dial::SocketPath::new(path).unwrap())
+fn socket_path() -> impl Strategy<Value = urf::dial::SocketPath> {
+    "(?s).{1,12}".prop_map(|path| urf::dial::SocketPath::new(path).unwrap())
 }
 
-fn daemon_address() -> impl Strategy<Value = crate::dial::Address> {
+fn daemon_address() -> impl Strategy<Value = urf::dial::Address> {
     let host = prop_oneof![
         any::<std::net::Ipv4Addr>().prop_map(|ip| ip.to_string()),
         "[a-z][a-z0-9-]{0,10}(\\.[a-z][a-z0-9-]{0,10}){0,2}",
@@ -107,10 +107,10 @@ fn daemon_address() -> impl Strategy<Value = crate::dial::Address> {
     prop_oneof![
         (prop_oneof![Just("http"), Just("https")], host, any::<u16>()).prop_map(
             |(scheme, host, port)| format!("{scheme}://{host}:{port}")
-                .parse::<crate::dial::Address>()
+                .parse::<urf::dial::Address>()
                 .unwrap()
         ),
-        "(?s).{1,12}".prop_map(|text| crate::dial::Address::Unix(PathBuf::from(text))),
+        "(?s).{1,12}".prop_map(|text| urf::dial::Address::Unix(PathBuf::from(text))),
     ]
 }
 
@@ -607,7 +607,7 @@ fn chat() -> BoxedStrategy<cfg::ChatConfig> {
 fn convers() -> BoxedStrategy<cfg::ConversConfig> {
     let channels = vec((text().prop_map(|n| n.to_ascii_lowercase()), any::<u32>()), 0..2)
         .prop_map(|pairs| pairs.into_iter().collect::<BTreeMap<_, _>>());
-    let host = "\\S{1,10}".prop_map(|name| name.parse::<crate::convers::Name>().unwrap());
+    let host = "\\S{1,10}".prop_map(|name| name.parse::<urf::convers::Name>().unwrap());
     (addresses(), option::of(host), channels, vec(any::<station::Id>(), 0..2))
         .prop_map(|(address, host, channels, links)| cfg::ConversConfig {
             address,
@@ -791,19 +791,19 @@ fn presenting(offered: Option<&ServicesConfig>) -> Option<cfg::Tls> {
 type Identity = (
     Option<identity::Netrom>,
     Option<identity::Rose>,
-    Option<crate::arngll::Address>,
+    Option<urf::arngll::Address>,
     Vec<identity::Port>,
     identity::Reserve,
 );
 
-fn x121() -> impl Strategy<Value = crate::rose::Address> {
-    "[0-9]{10}".prop_map(|digits| crate::rose::Address::parse(&digits).unwrap())
+fn x121() -> impl Strategy<Value = urf::rose::Address> {
+    "[0-9]{10}".prop_map(|digits| urf::rose::Address::parse(&digits).unwrap())
 }
 
 fn rose_route() -> impl Strategy<Value = rose::wire::Route> {
     ("[0-9]{1,10}", 0u32..=10, any::<station::Id>(), port_name()).prop_map(
         |(prefix, digits, neighbor, port)| rose::wire::Route {
-            prefix: crate::rose::Address::parse(&format!("{prefix:0<10}")).unwrap(),
+            prefix: urf::rose::Address::parse(&format!("{prefix:0<10}")).unwrap(),
             digits: Bounded::new(digits).unwrap(),
             neighbor,
             port,
@@ -848,8 +848,7 @@ fn identity() -> BoxedStrategy<Identity> {
         .prop_map(|(id, alias, routes)| identity::Netrom { id, alias, routes });
     let rose = (rose_node(), vec(rose_route(), 0..3))
         .prop_map(|(node, routes)| identity::Rose { node, routes });
-    let arngll =
-        "[A-Z][A-Z0-9]{0,5}".prop_map(|text| crate::arngll::Address::parse(&text).unwrap());
+    let arngll = "[A-Z][A-Z0-9]{0,5}".prop_map(|text| urf::arngll::Address::parse(&text).unwrap());
     let mode = (
         prop_oneof![Just(Modulation::Afsk1200), Just(Modulation::G3ruh9600)],
         prop_oneof![Just(Framing::Hdlc), Just(Framing::Il2p), Just(Framing::Il2pc)],
@@ -891,7 +890,7 @@ fn identity() -> BoxedStrategy<Identity> {
 fn reservable(
     netrom: Option<&identity::Netrom>,
     rose: Option<&identity::Rose>,
-    (mut stations, mut numbers): (BTreeSet<station::Id>, BTreeSet<crate::rose::Address>),
+    (mut stations, mut numbers): (BTreeSet<station::Id>, BTreeSet<urf::rose::Address>),
 ) -> identity::Reserve {
     stations.retain(|address| netrom.is_some_and(|netrom| netrom.id != *address));
     numbers
@@ -899,13 +898,13 @@ fn reservable(
     identity::Reserve { netrom: stations, rose: numbers }
 }
 
-fn station_config() -> BoxedStrategy<crate::config::Config> {
+fn station_config() -> BoxedStrategy<crate::Config> {
     let tls = prop_oneof![
         (path(), path()).prop_map(|(cert, key)| cfg::Tls::Pem { cert, key }),
         Just(cfg::Tls::SelfSigned),
     ];
     let telemetry = (option::of(text()), option::of(text()), text()).prop_map(
-        |(otlp_endpoint, service_name, log_filter)| crate::telemetry::TelemetryConfig {
+        |(otlp_endpoint, service_name, log_filter)| urf::telemetry::TelemetryConfig {
             otlp_endpoint,
             service_name,
             log_filter,
@@ -951,7 +950,7 @@ fn station_config() -> BoxedStrategy<crate::config::Config> {
                 });
                 lsockemud
             });
-            crate::config::Config {
+            crate::Config {
                 station,
                 netrom,
                 rose,
@@ -984,9 +983,7 @@ fn ttylink() -> BoxedStrategy<ttylink::TtyLink> {
             let mut list = vec![Address::Ax25 { id: first, ports: Ports::Every }];
             list.extend(rest);
             list.extend(
-                tcp.map(|addr| {
-                    Address::Tcp(crate::config::services::TcpBinding { addr, tls: None })
-                }),
+                tcp.map(|addr| Address::Tcp(crate::services::TcpBinding { addr, tls: None })),
             );
             list
         });
@@ -1066,7 +1063,7 @@ fn rfmsgsfwds_stanza_describes_one_partner_and_reads_back_the_same() {
     let vk2dot = cfg::ForwardRemoteConfig::new(station::Id::parse("VK2DOT").unwrap());
     let mail =
         cfg::MailConfig { forward_remotes: vec![w1aw.clone(), vk2dot], ..Default::default() };
-    let stanza = crate::service::stanza("rfmsgsfwd", &mail.rfmsgsfwd_stanza(&w1aw)).unwrap();
+    let stanza = urf::service::stanza("rfmsgsfwd", &mail.rfmsgsfwd_stanza(&w1aw)).unwrap();
     let read = cfg::MailConfig::parse(&stanza).unwrap();
     assert_eq!(read, cfg::MailConfig { forward_remotes: vec![w1aw], ..Default::default() });
 }
@@ -1086,7 +1083,7 @@ fn a_station_block_says_how_long_a_shutdown_waits() {
 
 #[test]
 fn a_rose_nodes_far_ends_are_written_as_prefix_blocks_with_their_options_in_one_order() {
-    let address = |digits| crate::rose::Address::parse(digits).unwrap();
+    let address = |digits| urf::rose::Address::parse(digits).unwrap();
     let rose = identity::Rose {
         node: rose::wire::Node {
             ax25: station::Id::parse("KZ2X").unwrap(),
@@ -1207,11 +1204,11 @@ fn an_ssh_listeners_stanza_says_its_host_key_and_the_node_its_service_or_its_ope
 #[test]
 fn a_listeners_stanza_that_leaves_something_out_is_refused_with_what_is_wrong() {
     let telnet = |text: &str| {
-        let settings = crate::service::stanza("telnet", text).unwrap();
+        let settings = urf::service::stanza("telnet", text).unwrap();
         listener::Telnet::parse(&settings).unwrap_err().to_string()
     };
     let ssh = |text: &str| {
-        let settings = crate::service::stanza("ssh", text).unwrap();
+        let settings = urf::service::stanza("ssh", text).unwrap();
         listener::Ssh::parse(&settings).unwrap_err().to_string()
     };
     assert_eq!(telnet("telnet {\n}\n"), "missing required parameter: service");
@@ -1252,7 +1249,7 @@ proptest! {
         passive_ports in port_range(),
     ) {
         let ftp = cfg::FtpConfig { tcp, passive_ports };
-        let settings = crate::service::stanza("ftp", &ftp.stanza()).unwrap();
+        let settings = urf::service::stanza("ftp", &ftp.stanza()).unwrap();
         prop_assert_eq!(cfg::FtpConfig::parse(&settings).unwrap(), Some(ftp));
     }
 
@@ -1263,7 +1260,7 @@ proptest! {
         authenticate in any::<bool>(),
     ) {
         let relay = cfg::RelayConfig { tcp, fallback_to_relay, authenticate };
-        let settings = crate::service::stanza("relay", &relay.stanza()).unwrap();
+        let settings = urf::service::stanza("relay", &relay.stanza()).unwrap();
         prop_assert_eq!(cfg::RelayConfig::parse(&settings).unwrap(), Some(relay));
     }
 
@@ -1274,7 +1271,7 @@ proptest! {
         unproved_may_transmit in any::<bool>(),
     ) {
         let telnet = listener::Telnet { destination, srp, unproved_may_transmit };
-        let settings = crate::service::stanza("telnet", &telnet.stanza()).unwrap();
+        let settings = urf::service::stanza("telnet", &telnet.stanza()).unwrap();
         prop_assert_eq!(listener::Telnet::parse(&settings).unwrap(), telnet);
     }
 
@@ -1289,7 +1286,7 @@ proptest! {
         ],
     ) {
         let ssh = listener::Ssh { host_key, serves };
-        let settings = crate::service::stanza("ssh", &ssh.stanza()).unwrap();
+        let settings = urf::service::stanza("ssh", &ssh.stanza()).unwrap();
         prop_assert_eq!(listener::Ssh::parse(&settings).unwrap(), ssh);
     }
 

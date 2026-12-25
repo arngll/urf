@@ -22,6 +22,7 @@ messagesd-client.workspace = true
 russh-sftp.workspace = true
 tokio.workspace = true
 urf.workspace = true
+urf-config.workspace = true
 
 [dev-dependencies]
 testkit = { workspace = true, features = ["services"] }

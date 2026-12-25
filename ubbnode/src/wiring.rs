@@ -84,13 +84,13 @@ fn convers_mode_factory(
     })
 }
 
-fn greeting(config: &urf::config::Config, id: &urf::station::Id) -> String {
+fn greeting(config: &urf_config::Config, id: &urf::station::Id) -> String {
     let chat = config.services.as_ref().and_then(|s| s.chat.as_ref());
     let node = chat
         .into_iter()
         .flat_map(|c| c.address.iter())
         .find_map(|a| match a {
-            urf::config::services::Address::Ax25 { id, .. } => Some(*id),
+            urf_config::services::Address::Ax25 { id, .. } => Some(*id),
             _ => None,
         })
         .unwrap_or(config.station.id);
@@ -159,9 +159,9 @@ mod tests {
 
     #[tokio::test]
     async fn a_chat_user_joins_chat_with_the_name_and_qth_of_their_profile() {
-        let mut config = urf::config::testing::config();
+        let mut config = urf_config::testing::config();
         config.services.get_or_insert_with(Default::default).chat =
-            Some(urf::config::ChatConfig::default());
+            Some(urf_config::ChatConfig::default());
         let (ts, _cancel) = spawn_station_with_config(config);
         let change = urf::mail::user::Change {
             name: Some("Hiram".to_string()),

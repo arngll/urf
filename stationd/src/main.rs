@@ -26,19 +26,19 @@ use stationd::shutdown::{self, Shutdown};
 use stationd::sockets::Locked;
 use stationd::station_socket::Station;
 use stationd::supervisor::{Passer, Program, ServiceProgram, Services, Supervisor};
-use urf::config::programs::CommandLine;
-use urf::config::services::{Bindings, TlsConfig};
-use urf::config::{Command, ConfigError, Invocation};
 use urf::dial::Address;
 use urf::port_file::Listeners;
-use urf::session::Destinations;
 use urf::stationd::lookup::Service;
+use urf_config::destinations::Destinations;
+use urf_config::programs::CommandLine;
+use urf_config::services::{Bindings, TlsConfig};
+use urf_config::{Command, ConfigError, Invocation};
 
 const GRACE: Duration = Duration::from_secs(5);
 const PACKETD_ANSWERS: Duration = Duration::from_secs(5);
 const MONITOR: usize = 64;
 
-fn packetd_state(sc: &urf::config::Config) -> String {
+fn packetd_state(sc: &urf_config::Config) -> String {
     match &sc.tnc {
         Some(packetd) => format!("packetd at {}", packetd.address),
         None => "packetd not attached".to_owned(),
@@ -63,7 +63,7 @@ fn beside(program: impl AsRef<Path>) -> anyhow::Result<PathBuf> {
 }
 
 fn services(
-    sc: &urf::config::Config,
+    sc: &urf_config::Config,
     socket_dir: &Locked,
     config_path: &Path,
     ttylink: Option<Address>,
@@ -118,7 +118,7 @@ fn services(
 }
 
 fn lsockemud(
-    sc: &urf::config::Config,
+    sc: &urf_config::Config,
     packetd: Option<&urf::packetd::Sockets>,
     services: &Services,
 ) -> anyhow::Result<Option<Program>> {
@@ -143,7 +143,7 @@ fn chatd(services: &Services) -> Option<router::Chatd> {
 }
 
 fn packetd_sockets<T: Clone>(
-    sc: &urf::config::Config,
+    sc: &urf_config::Config,
     destinations: &Destinations<T>,
 ) -> Result<Option<urf::packetd::Sockets>, ConfigError> {
     let Some(tnc) = &sc.tnc else { return Ok(None) };
@@ -156,13 +156,13 @@ fn packetd_sockets<T: Clone>(
 }
 
 fn packetd(
-    sc: &urf::config::Config,
+    sc: &urf_config::Config,
     sockets: urf::packetd::Sockets,
     destinations: &Destinations<ttylink::Port>,
     monitor: &tokio::sync::broadcast::Sender<urf::monitor::wire::Event>,
 ) -> urf::packetd::Protocol {
-    let listeners = urf::packetd::Listeners::new(sc, destinations);
-    let identity = urf::packetd::identity(sc, &listeners);
+    let listeners = urf_config::packetd::listeners(sc, destinations);
+    let identity = urf_config::packetd::identity(sc, &listeners);
     urf::packetd::Protocol::bring_up(sockets, listeners, identity, monitor.clone())
 }
 
@@ -192,7 +192,7 @@ async fn serve_http(
 }
 
 fn stops(
-    sc: &urf::config::Config,
+    sc: &urf_config::Config,
     packetd: Option<&Arc<urf::packetd::Protocol>>,
 ) -> Option<shutdown::Packetd> {
     let started_here = sc.programs.packetd.is_some();
@@ -227,7 +227,7 @@ struct Up {
 
 struct Starting<'a> {
     invocation: &'a Invocation,
-    sc: &'a urf::config::Config,
+    sc: &'a urf_config::Config,
     config_path: PathBuf,
     mheard: urf::store::mheard::Handle,
     destinations: Destinations<ttylink::Port>,
@@ -253,7 +253,7 @@ async fn main() -> anyhow::Result<()> {
         Command::Check => return check(&invocation),
     };
     let sc = invocation.load()?;
-    let sc: &urf::config::Config = &sc;
+    let sc: &urf_config::Config = &sc;
     let config_path = std::path::absolute(&invocation.config_path)?;
     let socket_dir = Locked::open(&sc.storage.socket_dir())?;
 

@@ -28,7 +28,7 @@ const NETROM_ROUTE: Key = with(
     Args { positional: Positional::Exactly(1), properties: &["port", "quality", "inp3"] },
 );
 
-pub(crate) static ROSE: Section = Section {
+pub static ROSE: Section = Section {
     keys: &[
         key("ax25", Type::Value),
         key("address", Type::Values),
@@ -49,7 +49,7 @@ static ROSE_ROUTE: Section = Section { keys: &[key("options", Type::Table(values
 
 static PREFIX: Section = Section { keys: &[key("options", Type::Table(values(0)))] };
 
-pub(crate) static PORT: Section = Section {
+pub static PORT: Section = Section {
     keys: &[
         key("address", Type::Value),
         with("digipeat", Type::Value, some_values()),
@@ -63,16 +63,15 @@ pub(crate) static PORT: Section = Section {
 
 static NEIGHBOR: Section = Section { keys: &[key("options", Type::Table(values(0)))] };
 
-pub(crate) static NETROM: Section =
+pub static NETROM: Section =
     Section { keys: &[key("id", Type::Value), key("alias", Type::Value), NETROM_ROUTE] };
 
-pub(crate) static ARNGLL: Section = Section { keys: &[key("address", Type::Value)] };
+pub static ARNGLL: Section = Section { keys: &[key("address", Type::Value)] };
 
 static RESERVED: [Kind; 3] =
     [kind("netrom", 1), kind("rose", 1), refused("ax25", "an AX.25 address needs no reservation")];
 
-pub(crate) static RESERVE: Section =
-    Section { keys: &[key("address", Type::Addresses(&RESERVED))] };
+pub static RESERVE: Section = Section { keys: &[key("address", Type::Addresses(&RESERVED))] };
 
 static PACKETD: Section = Section { keys: &[key("address", Type::Addresses(&SOCKET_ADDRESS))] };
 
@@ -108,7 +107,7 @@ fn packetd(doc: &KdlDocument) -> Result<crate::dial::SocketPath, Refused> {
     Ok(crate::kdl::socket_path(address, ADDRESS)?)
 }
 
-pub(crate) fn netrom(doc: &KdlDocument) -> Result<Netrom, Refused> {
+pub fn netrom(doc: &KdlDocument) -> Result<Netrom, Refused> {
     const ID: &str = "netrom id";
     let id = kdl_str(doc, "id")?.ok_or_else(|| Refused::Missing(ID.into()))?;
     let alias = netrom_alias(doc)?;
@@ -122,7 +121,7 @@ fn netrom_alias(doc: &KdlDocument) -> Result<Option<Alias>, Refused> {
         .transpose()
 }
 
-pub(crate) fn reserve(doc: &KdlDocument) -> Result<Reserve, Refused> {
+pub fn reserve(doc: &KdlDocument) -> Result<Reserve, Refused> {
     let mut reserve = Reserve::default();
     for node in nodes_named(doc, "address") {
         let key = format!("reserve address {}", positional(node, "reserve address")?);
@@ -145,7 +144,7 @@ pub(crate) fn reserve(doc: &KdlDocument) -> Result<Reserve, Refused> {
     Ok(reserve)
 }
 
-pub(crate) fn arngll(doc: &KdlDocument) -> Result<arngll::Address, Refused> {
+pub fn arngll(doc: &KdlDocument) -> Result<arngll::Address, Refused> {
     const ADDRESS: &str = "arngll address";
     let text = kdl_str(doc, "address")?.ok_or_else(|| Refused::Missing(ADDRESS.into()))?;
     arngll::Address::parse(&text).map_err(|e| invalid(ADDRESS, &text, e.to_string()))
@@ -199,7 +198,7 @@ fn netrom_route(node: &KdlNode) -> Result<NetromRoute, Refused> {
     Ok(NetromRoute { neighbor, port, quality, inp3 })
 }
 
-pub(crate) fn rose(doc: &KdlDocument) -> Result<Rose, Refused> {
+pub fn rose(doc: &KdlDocument) -> Result<Rose, Refused> {
     let node = rose_node(doc)?;
     let routes = nodes_named(doc, "route").map(rose_route).collect::<Result<Vec<_>, _>>()?;
     Ok(Rose { node, routes })
@@ -333,7 +332,7 @@ fn mode(key: &str, text: &str) -> Result<Mode, Refused> {
     named.ok_or_else(|| invalid(key, text, "a mode is a modulation and a framing"))
 }
 
-pub(crate) fn port(node: &KdlNode) -> Result<Port, Refused> {
+pub fn port(node: &KdlNode) -> Result<Port, Refused> {
     let name = port_named("port", positional(node, "port")?)?;
     let key = format!("port {name}");
     let mut port = PortIdentity { port: name, digipeat: Vec::new(), address: None };

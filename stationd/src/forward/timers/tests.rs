@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: ISC
 
-use urf::config::TimeBand;
+use urf_config::TimeBand;
 
 use super::*;
 

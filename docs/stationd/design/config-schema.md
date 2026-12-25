@@ -6,7 +6,7 @@ type, serialized").
 
 ## How a file is checked
 
-**The schema is data.**  `urf/src/config/schema.rs` declares every
+**The schema is data.**  `config/src/schema.rs` declares every
 section and, for each key, what it takes: a value, a value that may
 repeat, a value with an optional block, a value or a block in its place,
 a block, repeated blocks, dash items with values, dash items with
@@ -86,7 +86,7 @@ route, APRS, ISP) and exits 0.  Otherwise it prints the errors and exits
 1.  Nothing is bound, spawned or attached.  The flag and the path may
 come in either order, and the path defaults as it does when booting.
 `summary::summary`, in stationd, renders the lines from the finalized
-`config::Config`, so what `--check` prints is what stationd would read,
+`urf_config::Config`, so what `--check` prints is what stationd would read,
 not a second reading of the file.
 
 **The reference.**  `docs/stationd/config.md` is hand-written.  It gives
@@ -147,8 +147,7 @@ named.
 
 The audit and the types a schema is written in are in
 `urf::kdl::schema`, in the `kdl` feature, which these daemons build
-with.  `urf::config::schema`, which only the `full` build has, holds the
-station's sections.  There is one station configuration, which stationd
+with.  `urf_config::schema` holds the station's sections.  There is one station configuration, which stationd
 and ubbnode both read, and talk is its `ttylink` block.  Two parts of
 the audit serve the other daemons:
 

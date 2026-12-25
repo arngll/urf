@@ -11,11 +11,11 @@ use super::*;
 use crate::handler::Protocol as Named;
 use urf::circuit::pair;
 use urf::circuit::{Close, Received};
-use urf::config::services::Name;
 use urf::dial;
 use urf::station::testing::{id, who};
 use urf::stationd::testing::serving::Listening;
 use urf::telemetry::testing::{keep_warnings, warnings_about};
+use urf_config::services::Name;
 
 const WITHIN: Duration = Duration::from_secs(20);
 const SERVICES: &str = r#"
@@ -79,7 +79,7 @@ fn station_with(userd: impl FnOnce(&Path) -> Option<Listening>) -> Station {
         stanza: String::new(),
         tls: None,
     };
-    let config = urf::config::parse_kdl_station_config(SERVICES).unwrap().into_config();
+    let config = urf_config::parse_kdl_station_config(SERVICES).unwrap().into_config();
     let directory = [(lookup::Service::Userd, address.clone())].into_iter().collect();
     let stop = CancellationToken::new();
     let programs = dir.path().to_owned();

@@ -6,10 +6,10 @@ use internet_utils::session::{Caller, Program};
 use russh_sftp::client::SftpSession;
 use testkit::stationd::Station;
 use urf::circuit::{pair, pump};
-use urf::config::services::Attach;
 use urf::mail::message::{New, Type};
 use urf::station;
 use urf::transport::Protocol;
+use urf_config::services::Attach;
 
 const WITHIN: Duration = Duration::from_secs(20);
 

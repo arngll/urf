@@ -17,9 +17,9 @@ use messages_api::v1::GetNextIdRequest;
 use messages_api::v1::control_client::ControlClient;
 use messages_api::v1::messages_client::MessagesClient;
 use urf::calls::{Calls, WITHIN};
-use urf::config::ForwardRemoteConfig;
 use urf::dial::Address;
 use urf::store::StoreError;
+use urf_config::ForwardRemoteConfig;
 
 pub const LARGEST: usize = 64 * 1024 * 1024;
 

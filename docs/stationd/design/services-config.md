@@ -188,7 +188,7 @@ services {
 
 ## The Rust types
 
-`ServicesConfig` in `urf/src/config/services.rs` is the structure that
+`ServicesConfig` in `config/src/services.rs` is the structure that
 this document describes.  These are the decisions behind its types:
 
 - **Presence is the enable flag.**  Each service is an `Option<T>` on
@@ -206,8 +206,8 @@ this document describes.  These are the decisions behind its types:
 `urf::session::Router::route` receives `urf::session::Info`, which
 names the callsign the remote called.
 
-`urf::session::Destinations` is built from the services a station
-configures: every `address` entry claims a callsign or an alias for its
+`urf_config::destinations::Destinations` is built from the services a
+station configures: every `address` entry claims a callsign or an alias for its
 service.  `Destinations::service_for` returns the service the caller
 reached: the BBS, chat or a spawn service.  If no service claimed the
 callsign, it returns the node, so a caller always reaches something.
@@ -228,7 +228,7 @@ address cannot identify it, because the address may ask for port 0, in
 which case the daemon chooses the port.  stationd therefore tells the
 program that serves a connection, `telnet` or `ssh`, what the listener is
 for: the node, or a service by its name
-(`urf::config::services::Destination`).  The program passes that to
+(`urf_config::services::Destination`).  The program passes that to
 `Destinations::service_named`, and `Destinations` holds the services that
 have TCP addresses by name.  It also lists those addresses, and stationd
 listens at each one it lists.  The station's own telnet and SSH ports are

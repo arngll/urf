@@ -1203,6 +1203,7 @@ dependencies = [
  "tokio-util",
  "tonic",
  "urf",
+ "urf-config",
  "urf-term",
  "userd-client",
  "winnow 1.0.5",
@@ -1505,6 +1506,7 @@ dependencies = [
  "tonic",
  "tonic-types",
  "urf",
+ "urf-config",
  "urf-forward",
  "userd-client",
 ]
@@ -3092,8 +3094,6 @@ checksum = "8ecb6da28b8a351d773b68d5825ac39017e680750f980f3a1a85cd8dd28a47c1"
 name = "urf"
 version = "0.1.0"
 dependencies = [
- "anyhow",
- "argon2",
  "async-trait",
  "backon",
  "bitfield-struct",
@@ -3106,7 +3106,6 @@ dependencies = [
  "jiff",
  "kdl",
  "keshvar",
- "lexopt",
  "log",
  "loom",
  "num_enum",
@@ -3142,6 +3141,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "urf-config"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "argon2",
+ "camino",
+ "jiff",
+ "kdl",
+ "lexopt",
+ "rustix 1.1.6",
+ "strum",
+ "thiserror 2.0.21",
+ "urf",
+]
+
+[[package]]
 name = "urf-forward"
 version = "0.1.0"
 dependencies = [
@@ -3164,6 +3179,7 @@ dependencies = [
  "thiserror 2.0.21",
  "tokio-util",
  "urf",
+ "urf-config",
  "userd-client",
  "winnow 1.0.5",
 ]
@@ -3190,6 +3206,7 @@ dependencies = [
  "smtp-proto",
  "tokio",
  "urf",
+ "urf-config",
  "userd-client",
  "winnow 1.0.5",
 ]

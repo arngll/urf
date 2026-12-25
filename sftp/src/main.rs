@@ -26,7 +26,7 @@ async fn main() -> anyhow::Result<()> {
     let user =
         station::Id::parse(&user).with_context(|| format!("{REMOTE_USER} is no station ID"))?;
     let config = std::env::var_os(CONFIG).with_context(|| format!("{CONFIG} is unset"))?;
-    let config = urf::config::load(&PathBuf::from(config))?;
+    let config = urf_config::load(&PathBuf::from(config))?;
     let station = Socket::inherited().await?;
     let messagesd =
         station.lookup().find(Service::Messagesd).await.context("cannot find messagesd")?;

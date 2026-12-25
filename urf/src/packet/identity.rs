@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: ISC
 
-pub(crate) mod parse;
+pub mod parse;
 
 use std::collections::BTreeSet;
 
@@ -60,34 +60,27 @@ pub struct Reserve {
 }
 
 impl Reserve {
-    pub(crate) const PLACE: &str = "the reserve stanza";
+    pub const PLACE: &str = "the reserve stanza";
 
-    #[cfg(feature = "full")]
-    pub(crate) fn netrom_free(&self, address: Id, holder: &str) -> Result<(), NamedTwice> {
+    pub fn netrom_free(&self, address: Id, holder: &str) -> Result<(), NamedTwice> {
         if self.netrom.contains(&address) {
             return Err(NamedTwice::new(address, Self::PLACE, holder));
         }
         Ok(())
     }
 
-    #[cfg(feature = "full")]
-    pub(crate) fn rose_free(&self, address: Address, holder: &str) -> Result<(), NamedTwice> {
+    pub fn rose_free(&self, address: Address, holder: &str) -> Result<(), NamedTwice> {
         if self.rose.contains(&address) {
             return Err(NamedTwice::new(address, Self::PLACE, holder));
         }
         Ok(())
     }
 
-    #[cfg(test)]
-    pub(crate) fn is_empty(&self) -> bool {
+    pub fn is_empty(&self) -> bool {
         self.netrom.is_empty() && self.rose.is_empty()
     }
 
-    pub(crate) fn beside(
-        &self,
-        netrom: Option<&Netrom>,
-        rose: Option<&Rose>,
-    ) -> Result<(), Refused> {
+    pub fn beside(&self, netrom: Option<&Netrom>, rose: Option<&Rose>) -> Result<(), Refused> {
         for address in &self.netrom {
             netrom_beside(*address, Self::PLACE, netrom)?;
         }
@@ -98,11 +91,7 @@ impl Reserve {
     }
 }
 
-pub(crate) fn netrom_beside(
-    address: Id,
-    holder: &str,
-    netrom: Option<&Netrom>,
-) -> Result<(), Refused> {
+pub fn netrom_beside(address: Id, holder: &str, netrom: Option<&Netrom>) -> Result<(), Refused> {
     let node = netrom.ok_or_else(|| needed("netrom", holder, address))?;
     if node.id == address {
         return Err(NamedTwice::new(address, "the netrom block", holder).into());
@@ -110,11 +99,7 @@ pub(crate) fn netrom_beside(
     Ok(())
 }
 
-pub(crate) fn rose_beside(
-    address: Address,
-    holder: &str,
-    rose: Option<&Rose>,
-) -> Result<(), Refused> {
+pub fn rose_beside(address: Address, holder: &str, rose: Option<&Rose>) -> Result<(), Refused> {
     let rose = rose.ok_or_else(|| needed("rose", holder, address))?;
     if rose.node.all_addresses().contains(address) {
         return Err(NamedTwice::new(address, "the rose block", holder).into());

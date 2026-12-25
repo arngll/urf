@@ -4,7 +4,7 @@ use kdl::KdlDocument;
 use urf::dial::SocketPath;
 use urf::kdl::{Error, kdl_node, required, socket_path};
 
-pub(crate) use urf::config::lsockemud::{
+pub(crate) use urf_config::lsockemud::{
     Address, Addressing, Config, Erratum, Interface, Neighbors, User,
 };
 

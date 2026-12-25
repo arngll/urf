@@ -4,19 +4,18 @@ use std::time::Duration;
 
 use kdl::{KdlDocument, KdlEntry, KdlEntryFormat, KdlNode, KdlValue};
 
-use crate::config;
-use crate::config::lsockemud::{Addressing, Interface, Neighbors, User};
-use crate::config::services::{Address, Bindings, TcpBinding};
-use crate::config::{
+use crate::lsockemud::{Addressing, Interface, Neighbors, User};
+use crate::services::{Address, Bindings, TcpBinding};
+use crate::{
     AtCall, FilterResult, ForwardRemoteConfig, ForwardVia, Forwarding, LifetimeOverride, MailConfig,
 };
-use crate::dial::SocketPath;
-use crate::mail::ha;
-use crate::port::Ports;
+use urf::dial::SocketPath;
+use urf::mail::ha;
+use urf::port::Ports;
 
 const PUBLISHER: &str = "conferences.sock";
 
-impl config::lsockemud::Config {
+impl crate::lsockemud::Config {
     pub fn stanza(&self, control: &SocketPath) -> String {
         let mut settings = vec![node("control", [entry("unix"), entry(path(control.path()))])];
         settings.extend(lsockemud(self));
@@ -24,49 +23,49 @@ impl config::lsockemud::Config {
     }
 }
 
-impl config::FingerConfig {
+impl crate::FingerConfig {
     pub fn stanza(&self) -> String {
         document(vec![finger(self)])
     }
 }
 
-impl config::SmtpConfig {
+impl crate::SmtpConfig {
     pub fn stanza(&self) -> String {
         document(vec![smtp(self)])
     }
 }
 
-impl config::Pop3Config {
+impl crate::Pop3Config {
     pub fn stanza(&self) -> String {
         document(vec![pop3(self)])
     }
 }
 
-impl config::NntpConfig {
+impl crate::NntpConfig {
     pub fn stanza(&self) -> String {
         document(vec![nntp(self)])
     }
 }
 
-impl config::ImapConfig {
+impl crate::ImapConfig {
     pub fn stanza(&self) -> String {
         document(vec![imap(self)])
     }
 }
 
-impl config::FtpConfig {
+impl crate::FtpConfig {
     pub fn stanza(&self) -> String {
         document(vec![ftp(self)])
     }
 }
 
-impl config::RelayConfig {
+impl crate::RelayConfig {
     pub fn stanza(&self) -> String {
         document(vec![relay(self)])
     }
 }
 
-impl config::Config {
+impl crate::Config {
     pub fn chatd_stanza(&self) -> Option<String> {
         let services = self.services.as_ref()?;
         let conferences: Vec<KdlNode> = services
@@ -87,7 +86,7 @@ impl config::Config {
     }
 }
 
-pub(super) fn lsockemud(lsockemud: &config::lsockemud::Config) -> Vec<KdlNode> {
+pub(super) fn lsockemud(lsockemud: &crate::lsockemud::Config) -> Vec<KdlNode> {
     let mut c = vec![
         value("socket", path(&lsockemud.socket)),
         value("allow_routing_updates", lsockemud.allow_routing_updates),
@@ -128,18 +127,18 @@ fn neighbors(neighbors: &Neighbors) -> impl Iterator<Item = KdlNode> {
     })
 }
 
-pub(super) fn finger(finger: &config::FingerConfig) -> KdlNode {
+pub(super) fn finger(finger: &crate::FingerConfig) -> KdlNode {
     block("finger", bindings(&finger.tcp))
 }
 
-pub(super) fn relay(relay: &config::RelayConfig) -> KdlNode {
+pub(super) fn relay(relay: &crate::RelayConfig) -> KdlNode {
     let mut c = bindings(&relay.tcp);
     c.push(value("fallback_to_relay", relay.fallback_to_relay));
     c.push(value("authenticate", relay.authenticate));
     block("relay", c)
 }
 
-pub(super) fn chat(chat: &config::ChatConfig) -> KdlNode {
+pub(super) fn chat(chat: &crate::ChatConfig) -> KdlNode {
     let mut c = addresses(&chat.address);
     c.push(value("welcome", chat.welcome.as_str()));
     c.extend(chat.links.iter().map(|link| {
@@ -150,7 +149,7 @@ pub(super) fn chat(chat: &config::ChatConfig) -> KdlNode {
     block("chat", c)
 }
 
-pub(super) fn convers(convers: &config::ConversConfig) -> KdlNode {
+pub(super) fn convers(convers: &crate::ConversConfig) -> KdlNode {
     let mut c = addresses(&convers.address);
     c.extend(convers.host.as_ref().map(|h| value("host", h.to_string())));
     c.extend(convers.channels.iter().map(|(name, number)| {
@@ -185,7 +184,7 @@ pub(super) fn addresses(list: &[Address]) -> Vec<KdlNode> {
         .collect()
 }
 
-impl config::Config {
+impl crate::Config {
     pub fn userd_stanza(&self) -> String {
         let storage = self.userd.storage.as_ref().unwrap_or(&self.storage.sqlite_data_dir);
         let settings =
@@ -194,7 +193,7 @@ impl config::Config {
     }
 }
 
-impl config::Config {
+impl crate::Config {
     pub fn messagesd_stanza(&self) -> String {
         let storage = self.messagesd.storage.as_ref().unwrap_or(&self.storage.sqlite_data_dir);
         let mut settings =
@@ -224,7 +223,7 @@ fn rules(bbs: &MailConfig) -> MailConfig {
         operator: None,
         beacon: None,
         address: Vec::new(),
-        listeners: config::Listeners::default(),
+        listeners: crate::Listeners::default(),
         abtp: None,
         ..bbs.clone()
     }
@@ -342,10 +341,10 @@ fn binding(binding: &TcpBinding) -> KdlNode {
     }
 }
 
-fn binding_tls(tls: &config::services::Tls) -> KdlNode {
+fn binding_tls(tls: &crate::services::Tls) -> KdlNode {
     match tls {
-        config::services::Tls::Station => block("tls", Vec::new()),
-        config::services::Tls::Own(own) => {
+        crate::services::Tls::Station => block("tls", Vec::new()),
+        crate::services::Tls::Own(own) => {
             block("tls", vec![value("cert", path(&own.cert)), value("key", path(&own.key))])
         }
     }
@@ -424,11 +423,11 @@ pub(super) fn mail(mail: &MailConfig) -> KdlNode {
     block("bbs", c)
 }
 
-fn wp_broadcast_to(wp: &config::WpConfig) -> Vec<KdlNode> {
+fn wp_broadcast_to(wp: &crate::WpConfig) -> Vec<KdlNode> {
     wp.broadcast_to.iter().map(|to| value("wp_broadcast_to", to.to_string())).collect()
 }
 
-fn listeners(listeners: &config::Listeners) -> Vec<KdlNode> {
+fn listeners(listeners: &crate::Listeners) -> Vec<KdlNode> {
     let mut c = Vec::new();
     c.extend(listeners.smtp.as_ref().map(smtp));
     c.extend(listeners.pop3.as_ref().map(pop3));
@@ -438,23 +437,23 @@ fn listeners(listeners: &config::Listeners) -> Vec<KdlNode> {
     c
 }
 
-fn smtp(smtp: &config::SmtpConfig) -> KdlNode {
+fn smtp(smtp: &crate::SmtpConfig) -> KdlNode {
     block("smtp", bindings(&smtp.tcp))
 }
 
-fn pop3(pop3: &config::Pop3Config) -> KdlNode {
+fn pop3(pop3: &crate::Pop3Config) -> KdlNode {
     block("pop3", bindings(&pop3.tcp))
 }
 
-fn nntp(nntp: &config::NntpConfig) -> KdlNode {
+fn nntp(nntp: &crate::NntpConfig) -> KdlNode {
     block("nntp", bindings(&nntp.tcp))
 }
 
-fn imap(imap: &config::ImapConfig) -> KdlNode {
+fn imap(imap: &crate::ImapConfig) -> KdlNode {
     block("imap", bindings(&imap.tcp))
 }
 
-fn ftp(ftp: &config::FtpConfig) -> KdlNode {
+fn ftp(ftp: &crate::FtpConfig) -> KdlNode {
     let mut f = bindings(&ftp.tcp);
     let ports = ftp.passive_ports;
     f.push(node(
@@ -467,13 +466,13 @@ fn ftp(ftp: &config::FtpConfig) -> KdlNode {
     block("ftp", f)
 }
 
-fn maint(maint: &config::MaintConfig) -> KdlNode {
+fn maint(maint: &crate::MaintConfig) -> KdlNode {
     let mut m = vec![duration_or_block("interval", maint.interval)];
     m.extend(maint.packet_log_days.map(|days| integer("packet_log_days", days)));
     block("maint", m)
 }
 
-fn mail_beacon(beacon: &config::MailBeaconConfig) -> KdlNode {
+fn mail_beacon(beacon: &crate::MailBeaconConfig) -> KdlNode {
     let mut b = vec![duration_or_block("every", beacon.every)];
     if !beacon.ports.is_empty() {
         b.push(node("port", beacon.ports.iter().map(|p| entry(p.to_string()))));
@@ -483,7 +482,7 @@ fn mail_beacon(beacon: &config::MailBeaconConfig) -> KdlNode {
     block("beacon", b)
 }
 
-fn filters(f: &config::MailFilterConfig) -> KdlNode {
+fn filters(f: &crate::MailFilterConfig) -> KdlNode {
     let lists = [
         ("rej_from", &f.rej_from),
         ("rej_to", &f.rej_to),
@@ -506,7 +505,7 @@ fn filters(f: &config::MailFilterConfig) -> KdlNode {
             FilterResult::Reject => "R",
             FilterResult::Hold => "H",
         };
-        let msg_type = filter.msg_type.map_or('*', crate::mail::message::Type::as_char);
+        let msg_type = filter.msg_type.map_or('*', urf::mail::message::Type::as_char);
         let mut b = vec![value("action", action), value("msg_type", msg_type.to_string())];
         for (name, pattern) in
             [("from", &filter.from), ("at", &filter.at), ("to", &filter.to), ("bid", &filter.bid)]

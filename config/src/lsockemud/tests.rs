@@ -7,14 +7,14 @@ use proptest::prelude::*;
 use rustix::process::Uid;
 
 use super::*;
-use crate::config::{parse_kdl_station_config, schema};
-use crate::dial::SocketPath;
-use crate::kdl::{Error, audited, kdl_node, socket_path};
-use crate::netrom::Alias;
-use crate::rose;
-use crate::station;
-use crate::station::testing::id;
-use crate::{interface, port};
+use crate::{parse_kdl_station_config, schema};
+use urf::dial::SocketPath;
+use urf::kdl::{Error, audited, kdl_node, socket_path};
+use urf::netrom::Alias;
+use urf::rose;
+use urf::station;
+use urf::station::testing::id;
+use urf::{interface, port};
 
 const DESIGN: &str = r#"socket "/run/lsockemud/lsockemud.sock"
 allow_routing_updates #true
@@ -443,7 +443,7 @@ fn interfaces() -> impl Strategy<Value = Vec<Interface>> {
     })
 }
 
-pub(in crate::config) fn configurations() -> impl Strategy<Value = Config> {
+pub(crate) fn configurations() -> impl Strategy<Value = Config> {
     let users = btree_map(0..u32::MAX, any::<station::Id>(), 0..4).prop_map(|users| {
         users.into_iter().map(|(uid, id)| User { uid: Uid::from_raw(uid), id }).collect::<Vec<_>>()
     });
@@ -494,7 +494,7 @@ proptest! {
         control in "/[ -~]{1,12}",
     ) {
         let control = SocketPath::new(control).unwrap();
-        let given = crate::service::stanza("lsockemud", &config.stanza(&control)).unwrap();
+        let given = urf::service::stanza("lsockemud", &config.stanza(&control)).unwrap();
         prop_assert_eq!(Config::parse(&given), Ok(config));
         let read = socket_path(kdl_node(&given, "control").unwrap(), "control");
         prop_assert_eq!(read, Ok(control));

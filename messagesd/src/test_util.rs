@@ -6,12 +6,12 @@ use std::time::Duration;
 
 use messagesd_client::delivery::Accepted;
 use messagesd_client::{Client, message};
-use urf::config::MailConfig;
 use urf::mail::message::testing::NOW;
 use urf::station;
 use urf::station::testing::id;
 use urf::stationd::testing::serving::{self, Listening};
 use urf::time::Clock;
+use urf_config::MailConfig;
 
 use crate::Station;
 use crate::store::Stores;

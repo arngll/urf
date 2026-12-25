@@ -3,9 +3,9 @@
 use std::path::PathBuf;
 
 use kdl::KdlDocument;
-use urf::config::{ConfigError, MailConfig};
 use urf::kdl::{invalid, kdl_bool, kdl_children, kdl_str};
 use urf::station;
+use urf_config::{ConfigError, MailConfig};
 
 #[cfg(test)]
 mod tests;

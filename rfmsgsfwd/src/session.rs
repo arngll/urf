@@ -20,10 +20,10 @@ use messagesd_client::forward::Handle as ForwardHandle;
 use messagesd_client::forward::session::call;
 use urf::circuit::Circuit;
 use urf::circuit::Received;
-use urf::config::ForwardRemoteConfig;
-use urf::config::Forwarding;
 use urf::station;
 use urf::transport::Endpoint;
+use urf_config::ForwardRemoteConfig;
+use urf_config::Forwarding;
 use urf_forward::fbb::take_line;
 
 use super::dial;

@@ -7,12 +7,12 @@ use tokio::sync::mpsc::{self, UnboundedReceiver, UnboundedSender};
 use tokio::sync::oneshot;
 
 use messagesd_client::forward::Command;
-use urf::config::{ForwardRemoteConfig, MailConfig};
 use urf::dial::Address;
 use urf::mail::fwd_history::Outcome;
 use urf::packetd::Protocol;
 use urf::stationd::lookup::Service;
 use urf::telemetry::TelemetryConfig;
+use urf_config::{ForwardRemoteConfig, MailConfig};
 use urf_forward::test_util::tx_entry;
 
 use super::program::{LONGEST, Rfmsgsfwd, Settings};

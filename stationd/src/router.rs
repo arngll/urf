@@ -12,11 +12,12 @@ use internet_utils::session::{Caller, Program, Refusal, Runs, Server};
 use stationd::supervisor::Passer;
 use urf::circuit::Circuit;
 use urf::circuit::tty::Terminal;
-use urf::config::services::Attach;
-use urf::session::{Destinations, Ringing, Service};
+use urf::session::Ringing;
 use urf::station;
 use urf::store::mheard;
 use urf::transport::{Address, Protocol};
+use urf_config::destinations::{Destinations, Service};
+use urf_config::services::Attach;
 use userd_client::auth::AuthService;
 
 const CHATD_ANSWERS: Duration = Duration::from_millis(250);
@@ -40,7 +41,7 @@ pub(crate) struct Chatd {
 pub(crate) struct Settings {
     pub(crate) ubbnode: PathBuf,
     pub(crate) term: PathBuf,
-    pub(crate) services: urf::config::services::ServicesConfig,
+    pub(crate) services: urf_config::services::ServicesConfig,
     pub(crate) max_data_wait: Duration,
 }
 
@@ -54,7 +55,7 @@ pub(crate) struct Router {
 }
 
 pub(crate) fn hands_calls_over<T: Clone>(
-    config: &urf::config::Config,
+    config: &urf_config::Config,
     destinations: &Destinations<T>,
 ) -> bool {
     let netrom = config.netrom.as_ref().map(|netrom| netrom.id);

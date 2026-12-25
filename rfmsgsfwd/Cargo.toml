@@ -21,6 +21,7 @@ rand.workspace = true
 thiserror.workspace = true
 tokio.workspace = true
 urf.workspace = true
+urf-config.workspace = true
 urf-forward.workspace = true
 winnow.workspace = true
 

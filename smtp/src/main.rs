@@ -15,7 +15,7 @@ struct Station {
 
 impl Station {
     async fn found(given: &Given, lookup: &Lookup) -> anyhow::Result<Self> {
-        let config = urf::config::load(&given.config)?;
+        let config = urf_config::load(&given.config)?;
         let (users, messagesd) =
             tokio::try_join!(services::userd(lookup), services::messagesd(lookup))?;
         Ok(Self { users, forward: messagesd.forward(&[]), isp_gateway: config.isp.is_some() })

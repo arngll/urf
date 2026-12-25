@@ -4,8 +4,8 @@ use anyhow::Context as _;
 
 use internet_utils::handler::{Given, Handler, Opened};
 use internet_utils::services;
-use urf::config::FtpConfig;
 use urf::stationd::lookup::Lookup;
+use urf_config::FtpConfig;
 
 async fn converse(
     opened: Opened,

@@ -35,6 +35,7 @@ tokio-stream.workspace = true
 tokio-util.workspace = true
 tonic.workspace = true
 urf.workspace = true
+urf-config.workspace = true
 urf-term.workspace = true
 userd-client.workspace = true
 winnow.workspace = true
@@ -47,4 +48,5 @@ tempfile.workspace = true
 testkit = { workspace = true, features = ["services"] }
 tokio = { workspace = true, features = ["test-util"] }
 urf = { workspace = true, features = ["test-util"] }
+urf-config = { workspace = true, features = ["test-util"] }
 userd = { workspace = true, features = ["test-util"] }

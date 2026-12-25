@@ -13,10 +13,10 @@ use rand::rngs::StdRng;
 use messagesd_client::forward::Handle;
 use messagesd_client::forward::session::Ledger;
 use urf::circuit::Circuit;
-use urf::config::{ForwardRemoteConfig, ForwardVia};
 use urf::packetd::Protocol;
 use urf::station;
 use urf::transport::{Called, Endpoint};
+use urf_config::{ForwardRemoteConfig, ForwardVia};
 use urf_forward::abtp::handshake::Caller;
 use urf_forward::session::TxEntry;
 

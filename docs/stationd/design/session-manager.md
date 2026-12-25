@@ -147,7 +147,7 @@ configuration names, and keeps them and its services running
    SMTP, POP3, IMAP, NNTP, FTP, finger and the relay.
 3. **Routes each session** by destination.  For packet radio this is the
    called address and, for AX.25, the port
-   (`urf::session::Destinations`); for TCP it is the listening socket,
+   (`urf_config::destinations::Destinations`); for TCP it is the listening socket,
    whose service stationd names to the program that serves the
    connection.  A barred caller is refused before anything is started for
    them, by stationd's router or by `telnet` or `ssh`.  The router also
@@ -227,7 +227,7 @@ configuration, which `stationd --check` reports.
 
 Each `spawn` service in the station configuration names its attachment
 beside its `command` and `address` lines
-(`urf::config::services::SpawnServiceConfig`):
+(`urf_config::services::SpawnServiceConfig`):
 
 ```kdl
 spawn "WX" {

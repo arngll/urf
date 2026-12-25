@@ -10,10 +10,12 @@
 //!
 //! Design: [services-config](/docs/stationd/design/services-config.md)
 
+pub mod destinations;
 mod kdl_parse;
 pub use kdl_parse::password_hash;
 pub mod listener;
 pub mod lsockemud;
+pub mod packetd;
 pub mod programs;
 pub mod reference;
 #[cfg(test)]
@@ -29,13 +31,13 @@ use std::num::NonZeroU16;
 use std::path::PathBuf;
 use std::time::Duration;
 
-pub(crate) use crate::geo::Position;
-use crate::mail::message;
-use crate::packet::identity;
-use crate::port;
-use crate::station;
 use kdl::KdlDocument;
 use thiserror::Error;
+pub(crate) use urf::geo::Position;
+use urf::mail::message;
+use urf::packet::identity;
+use urf::port;
+use urf::station;
 
 #[derive(Debug, Error)]
 pub enum ConfigError {
@@ -48,11 +50,11 @@ pub enum ConfigError {
     #[error("invalid value for {key}: '{value}' ({reason})")]
     InvalidValue { key: String, value: String, reason: String },
     #[error(transparent)]
-    Schema(#[from] crate::kdl::schema::Mismatches),
+    Schema(#[from] urf::kdl::schema::Mismatches),
     #[error(transparent)]
     NamedTwice(#[from] identity::NamedTwice),
     #[error("the lsockemud stanza: {0}")]
-    Lsockemud(crate::kdl::Error),
+    Lsockemud(urf::kdl::Error),
 }
 
 impl From<identity::Refused> for ConfigError {
@@ -65,8 +67,8 @@ impl From<identity::Refused> for ConfigError {
     }
 }
 
-impl From<crate::kdl::Invalid> for ConfigError {
-    fn from(invalid: crate::kdl::Invalid) -> Self {
+impl From<urf::kdl::Invalid> for ConfigError {
+    fn from(invalid: urf::kdl::Invalid) -> Self {
         Self::InvalidValue { key: invalid.key, value: invalid.value, reason: invalid.reason }
     }
 }
@@ -251,7 +253,7 @@ pub struct ChatLinkConfig {
     /// Remote station callsign.
     pub remote: station::Id,
     /// Local alias for this link.
-    pub alias: Option<crate::netrom::Alias>,
+    pub alias: Option<urf::netrom::Alias>,
 }
 
 /// Configuration for the relay port (Winlink/PAT gateway service).
@@ -325,7 +327,7 @@ pub enum ForwardVia {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AbtpPartner {
-    pub password: crate::mail::abtp::Password,
+    pub password: urf::mail::abtp::Password,
     pub id: Option<station::Id>,
 }
 
@@ -371,7 +373,7 @@ pub const DEFAULT_MAX_FBB_BLOCK_SIZE: usize = 10_000;
 /// whose name begins with a prefix (`VK*`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AtCall {
-    Named(crate::mail::message::At),
+    Named(urf::mail::message::At),
     Prefix(String),
 }
 
@@ -386,7 +388,7 @@ impl std::str::FromStr for AtCall {
     fn from_str(text: &str) -> Result<Self, Self::Err> {
         match text.split_once('*') {
             Some((start, _)) => Ok(Self::Prefix(start.to_ascii_uppercase())),
-            None => crate::mail::message::At::new(text)
+            None => urf::mail::message::At::new(text)
                 .map(Self::Named)
                 .ok_or_else(|| NotAnAtCall(text.to_owned())),
         }
@@ -413,7 +415,7 @@ pub struct ForwardRemoteConfig {
     /// Whether forwarding to this remote is enabled.
     pub enabled: bool,
     /// Callsigns to forward TO (personal messages).
-    pub to_calls: Vec<crate::mail::message::Recipient>,
+    pub to_calls: Vec<urf::mail::message::Recipient>,
     /// BBSs to forward AT, by name or by prefix.
     pub at_calls: Vec<AtCall>,
     /// Hierarchical address patterns for bulletins.
@@ -434,7 +436,7 @@ pub struct ForwardRemoteConfig {
     /// Connect timeout.
     pub con_timeout: Duration,
     /// Hierarchical address of this BBS partner (for routing decisions).
-    pub hierarchical_address: Option<crate::mail::ha::Address>,
+    pub hierarchical_address: Option<urf::mail::ha::Address>,
     /// Time windows in which forwarding occurs (empty = always forward).
     pub fwd_times: Vec<TimeBand>,
     /// Connect script lines.
@@ -516,10 +518,10 @@ impl StationConfig {
 /// are refused.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TncConfig {
-    pub control: Option<crate::dial::SocketPath>,
+    pub control: Option<urf::dial::SocketPath>,
     /// The gRPC endpoint packetd listens on, `http://host:port`.
-    pub address: crate::dial::Address,
-    pub descriptors: Option<crate::dial::SocketPath>,
+    pub address: urf::dial::Address,
+    pub descriptors: Option<urf::dial::SocketPath>,
 }
 
 // ---------------------------------------------------------------------------
@@ -564,7 +566,7 @@ pub struct ConversConfig {
     pub address: Vec<services::Address>,
     /// This host's name as sent on the wire.  `None` means the station's
     /// callsign.
-    pub host: Option<crate::convers::Name>,
+    pub host: Option<urf::convers::Name>,
     /// Channel names, and the channel number each one stands for.
     pub channels: std::collections::BTreeMap<String, u32>,
     /// The other conference hosts this one links to.
@@ -645,7 +647,7 @@ pub struct MessagesdConfig {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AprsConfig {
-    pub address: crate::dial::Address,
+    pub address: urf::dial::Address,
     /// Filesystem path to an APRS symbol icon sheet (PNG).
     pub icon_file: Option<String>,
 }
@@ -781,8 +783,8 @@ pub struct MailConfig {
     pub beacon: Option<MailBeaconConfig>,
     /// This station's own hierarchical address, which determines what
     /// area a bulletin has reached.
-    pub hierarchical_address: Option<crate::mail::ha::Address>,
-    pub continents: crate::mail::ha::Continents,
+    pub hierarchical_address: Option<urf::mail::ha::Address>,
+    pub continents: urf::mail::ha::Continents,
     /// Allow personal messages to be forwarded to multiple BBSes.
     pub forward_personal_to_many: bool,
     /// Send SYS-type messages to SYSOP callsign.
@@ -811,7 +813,7 @@ impl Default for MailConfig {
             maint: None,
             beacon: None,
             hierarchical_address: None,
-            continents: crate::mail::ha::Continents::TwoLetter,
+            continents: urf::mail::ha::Continents::TwoLetter,
             forward_personal_to_many: false,
             sys_messages_to_sysop: false,
             forward_remotes: Vec::new(),
@@ -997,15 +999,15 @@ impl PortRange {
 // Top-level station config
 // ---------------------------------------------------------------------------
 
-/// The station's configuration, parsed from KDL by `crate::config`.
+/// The station's configuration, parsed from KDL by this crate.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Config {
     /// The station: its callsigns, texts and locator.
     pub station: StationConfig,
     pub netrom: Option<identity::Netrom>,
     pub rose: Option<identity::Rose>,
-    pub arngll: Option<crate::arngll::Address>,
-    pub ports: Vec<crate::packet::identity::Port>,
+    pub arngll: Option<urf::arngll::Address>,
+    pub ports: Vec<urf::packet::identity::Port>,
     pub reserve: identity::Reserve,
     pub lsockemud: Option<lsockemud::Config>,
     pub tls: Option<Tls>,
@@ -1017,7 +1019,7 @@ pub struct Config {
     /// offers none.
     pub services: Option<services::ServicesConfig>,
     /// OpenTelemetry and logging.
-    pub telemetry: crate::telemetry::TelemetryConfig,
+    pub telemetry: urf::telemetry::TelemetryConfig,
     /// Storage paths.
     pub storage: StorageConfig,
     /// ISP gateway configuration.
@@ -1042,7 +1044,7 @@ impl Config {
             tls: None,
             tnc: None,
             services: None,
-            telemetry: crate::telemetry::TelemetryConfig::default(),
+            telemetry: urf::telemetry::TelemetryConfig::default(),
             storage: StorageConfig::default(),
             isp: None,
             ttylink: None,
@@ -1136,7 +1138,7 @@ impl Config {
     }
 
     /// The node's NET/ROM alias, when it has one.
-    pub fn node_alias(&self) -> Option<&crate::netrom::Alias> {
+    pub fn node_alias(&self) -> Option<&urf::netrom::Alias> {
         self.netrom.as_ref()?.alias.as_ref()
     }
 
@@ -1283,8 +1285,8 @@ mod config_tests {
 
     #[test]
     fn the_node_answers_over_ax25_on_the_first_address_its_service_names() {
-        use crate::port::Ports;
         use services::{Address, NodeService, ServicesConfig};
+        use urf::port::Ports;
         let id = |text: &str| station::Id::parse(text).unwrap();
         let mut sc = Config::new(StationConfig::new(id("N7LEM")));
         assert_eq!(sc.node_ax25_address(), None);
@@ -1309,8 +1311,8 @@ mod config_tests {
 #[cfg(test)]
 mod tests {
     use super::{Invocation, parse_kdl_station_config};
-    use crate::config::{services, ttylink};
-    use crate::station;
+    use crate::{services, ttylink};
+    use urf::station;
 
     const TTYLINK: &str = "station {\n    id \"KZ2X\"\n}\nttylink {\n    address ax25 \"KZ2X-4\"\n    operator {\n        address tcp \"127.0.0.1\" 9030\n        callsign \"kz2x\"\n        slots 2\n    }\n}\n";
 
@@ -1323,8 +1325,8 @@ mod tests {
     #[test]
     fn each_fuzz_seed_is_a_configuration_the_station_accepts() {
         for seed in [
-            include_str!("../../fuzz/corpus/config/stationd.kdl"),
-            include_str!("../../fuzz/corpus/config/ubbnode.kdl"),
+            include_str!("../fuzz/corpus/config/stationd.kdl"),
+            include_str!("../fuzz/corpus/config/ubbnode.kdl"),
         ] {
             let config = parse_kdl_station_config(seed).map(super::ParsedConfig::into_config);
             assert_eq!(
@@ -1341,7 +1343,7 @@ mod tests {
             Some(ttylink::TtyLink {
                 addresses: vec![services::Address::Ax25 {
                     id: station::Id::parse("KZ2X-4").unwrap(),
-                    ports: crate::port::Ports::Every,
+                    ports: urf::port::Ports::Every,
                 }],
                 operator: ttylink::Operator {
                     address: "127.0.0.1:9030".parse().unwrap(),
@@ -1365,8 +1367,8 @@ mod tests {
         assert_eq!(
             port.addresses[1],
             services::Address::Netrom {
-                alias: crate::netrom::Alias::parse("KZTALK").unwrap(),
-                quality: crate::netrom::routing::Quality::new(200).unwrap(),
+                alias: urf::netrom::Alias::parse("KZTALK").unwrap(),
+                quality: urf::netrom::routing::Quality::new(200).unwrap(),
             }
         );
         assert!(matches!(port.addresses[2], services::Address::Tcp(_)));

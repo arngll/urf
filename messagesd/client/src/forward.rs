@@ -20,12 +20,12 @@ use tokio::sync::{mpsc, oneshot};
 
 use urf::circuit;
 use urf::circuit::{Loss, Received, Reset};
-use urf::config::ForwardRemoteConfig;
 use urf::mail::Delivery;
 use urf::mail::fwd_history::Outcome;
 use urf::mail::message;
 use urf::station;
 use urf::store::StoreError;
+use urf_config::ForwardRemoteConfig;
 use urf_forward::fbb::proposal::Disposition;
 use urf_forward::fbb::proposal::Proposal;
 use urf_forward::fbb::sid::Offer;

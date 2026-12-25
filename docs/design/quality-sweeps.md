@@ -20,7 +20,7 @@ place, the list names it.
    gateway (`isp/`), forwarding, relay (`relay/`), chat and CONVERS
    (`chatd/`).
 3. Mail, stores, types, identity (`userd/src/identity/`).
-4. The station's configuration (`urf/src/config/`), TTY-Link
+4. The station's configuration (`config/`), TTY-Link
    (`stationd/src/ttylink/`), `tools/`, and the docs where they describe
    code.
 

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: ISC
 
-use urf::config::{AtCall, ForwardRemoteConfig};
+use urf_config::{AtCall, ForwardRemoteConfig};
 
 use super::*;
 use crate::test_util::{absent_users, stores};
@@ -50,7 +50,7 @@ async fn a_partner_is_offered_what_its_block_allows() {
     use urf_forward::fbb::sid;
     let Scheduled { forward, .. } = scheduling(
         vec![ForwardRemoteConfig {
-            forwarding: urf::config::Forwarding::Fbb { allow_b1: false, allow_b2: true },
+            forwarding: urf_config::Forwarding::Fbb { allow_b1: false, allow_b2: true },
             ..ForwardRemoteConfig::new(id("W1AW"))
         }],
         "N7LEM",

@@ -4,7 +4,7 @@ use anyhow::Context as _;
 
 use internet_utils::answering::Answering;
 use internet_utils::handler::Handler;
-use urf::config::listener;
+use urf_config::listener;
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {

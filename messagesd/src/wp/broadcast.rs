@@ -6,7 +6,6 @@
 
 use jiff::{SignedDuration, Timestamp};
 
-use urf::config;
 use urf::mail::{message, wp};
 use urf::station;
 use urf::store::StoreError;
@@ -65,7 +64,7 @@ pub fn create_broadcast<'a>(
 /// Build the bulletin that carries a broadcast to one address.
 pub fn broadcast_message(
     from: &station::Id,
-    to: &config::WpAddress,
+    to: &urf_config::WpAddress,
     body: &str,
     now: Timestamp,
 ) -> (message::New, String) {
@@ -219,7 +218,7 @@ mod tests {
     }
     #[test]
     fn a_broadcast_is_a_bulletin_titled_wp_update() {
-        let to: urf::config::WpAddress = "WP@W1AW".parse().unwrap();
+        let to: urf_config::WpAddress = "WP@W1AW".parse().unwrap();
         let from = station::Id::parse("N7LEM").unwrap();
         let body = "On 240115 N7LEM/U @ W1AW zip 98101 Dan Seattle\r\n".to_owned();
 

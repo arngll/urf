@@ -9,12 +9,12 @@ use messagesd::test_util::{listening, listening_as, served, station, stores};
 use messagesd_client::Client;
 use messagesd_client::forward::HousekeepingResult;
 use messagesd_client::message::Requester;
-use urf::config::{MailConfig, WpConfig};
 use urf::dial::Address;
 use urf::mail::message;
 use urf::mail::message::testing::{NOW, new_message};
 use urf::stationd::testing::serving::Listening;
 use urf::store::StoreError;
+use urf_config::{MailConfig, WpConfig};
 
 const BOUND: Duration = Duration::from_secs(10);
 

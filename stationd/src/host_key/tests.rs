@@ -6,7 +6,7 @@ use super::*;
 
 fn config(storage: &str, rest: &str) -> Config {
     let text = format!("station {{ id \"N7LEM\"; storage \"{storage}\" }}\n{rest}");
-    urf::config::parse_kdl_station_config(&text).unwrap().into_config()
+    urf_config::parse_kdl_station_config(&text).unwrap().into_config()
 }
 
 const SSH: &str = "services { ssh { address tcp \"127.0.0.1\" 22 } }";

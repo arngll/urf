@@ -126,17 +126,17 @@ fn serving_withholding(
 
 pub struct TestStation {
     pub my_id: urf::station::Id,
-    pub config: Arc<urf::config::Config>,
+    pub config: Arc<urf_config::Config>,
     pub users: Client,
     pub mheard: urf::store::mheard::Handle,
 }
 
 pub fn spawn_station() -> (TestStation, tokio_util::sync::CancellationToken) {
-    spawn_station_with_config(urf::config::testing::config())
+    spawn_station_with_config(urf_config::testing::config())
 }
 
 pub fn spawn_station_with_config(
-    config: urf::config::Config,
+    config: urf_config::Config,
 ) -> (TestStation, tokio_util::sync::CancellationToken) {
     let station = TestStation {
         my_id: config.station.id,

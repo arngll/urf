@@ -41,8 +41,8 @@ fn a_stanza_without_storage_or_with_a_hash_that_is_none_is_refused() {
 fn the_stanza_stationd_gives_userd_is_one_it_can_read() {
     let station = "station { id \"N7LEM\"; storage \"/var/lib/urf\"; \
                    password_hash { memory_kib 64; passes 1; lanes 1 } }";
-    let station = urf::config::parse_kdl_station_config(station).unwrap().into_config();
-    let read = |station: &urf::config::Config| {
+    let station = urf_config::parse_kdl_station_config(station).unwrap().into_config();
+    let read = |station: &urf_config::Config| {
         Config::parse(&urf::service::stanza("userd", &station.userd_stanza()).unwrap())
     };
     let password_hash = Params::new(64, 1, 1, None).unwrap();

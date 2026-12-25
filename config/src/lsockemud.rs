@@ -7,14 +7,14 @@ use std::path::PathBuf;
 use kdl::{KdlDocument, KdlNode};
 use rustix::process::Uid;
 
-use crate::kdl::{
+use urf::kdl::{
     Error, Invalid, argument, integer_of, invalid, kdl_bool, kdl_children, kdl_str, named_options,
     nodes_named, ranged, required, string_of,
 };
-use crate::netrom::Alias;
-use crate::rose;
-use crate::station;
-use crate::{interface, port};
+use urf::netrom::Alias;
+use urf::rose;
+use urf::station;
+use urf::{interface, port};
 
 pub const SOCKET: &str = "/run/lsockemud/lsockemud.sock";
 
@@ -254,4 +254,4 @@ impl fmt::Display for Neighbors {
 }
 
 #[cfg(test)]
-pub(in crate::config) mod tests;
+pub(crate) mod tests;

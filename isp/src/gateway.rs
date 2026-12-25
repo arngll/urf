@@ -25,13 +25,13 @@ use tokio::task::JoinHandle;
 use tokio_rustls::TlsConnector;
 use tokio_util::codec::{AnyDelimiterCodec, AnyDelimiterCodecError, Framed};
 use tokio_util::sync::CancellationToken;
-use urf::config::IspConfig;
-use urf::config::Pop3Account;
-use urf::config::Security;
-use urf::config::SmtpAccount;
 use urf::mail::message;
 use urf::station;
 use urf::store::StoreError;
+use urf_config::IspConfig;
+use urf_config::Pop3Account;
+use urf_config::Security;
+use urf_config::SmtpAccount;
 
 use super::pop3_client::{
     Action as Pop3Action, Client as Pop3Client, ReceivedEmail, ServerCopy, State as Pop3State,
@@ -552,7 +552,7 @@ mod tests {
     use futures_util::SinkExt;
     use tokio::net::TcpListener;
     use tokio_rustls::TlsAcceptor;
-    use urf::config::Credentials;
+    use urf_config::Credentials;
 
     #[tokio::test]
     async fn isp_queue_records_the_poll_time() {

@@ -20,10 +20,10 @@ fn w1aw() -> station::Id {
     station::Id::try_from("W1AW").unwrap()
 }
 
-fn partner() -> urf::config::ForwardRemoteConfig {
-    urf::config::ForwardRemoteConfig {
+fn partner() -> urf_config::ForwardRemoteConfig {
+    urf_config::ForwardRemoteConfig {
         to_calls: vec!["W1AW".into()],
-        ..urf::config::ForwardRemoteConfig::new(w1aw())
+        ..urf_config::ForwardRemoteConfig::new(w1aw())
     }
 }
 

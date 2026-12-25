@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use ssh_key::private::Ed25519Keypair;
 use ssh_key::{LineEnding, PrivateKey};
 
-use urf::config::Config;
+use urf_config::Config;
 
 const NAME: &str = "ssh_host_key";
 

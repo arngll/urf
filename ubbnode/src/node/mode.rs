@@ -270,7 +270,7 @@ mod tests {
 
     #[tokio::test]
     async fn entering_the_node_greets_with_the_connect_text_and_returning_prompts() {
-        let mut config = urf::config::testing::config();
+        let mut config = urf_config::testing::config();
         config.station.ctext = Some("Welcome to N7LEM\n".into());
         let (ts, _cancel) = crate::test_util::spawn_station_with_config(config);
         let services = ServiceHandles::default();
@@ -302,9 +302,9 @@ mod tests {
     /// prompt, as well as to other stations.
     #[tokio::test]
     async fn a_station_running_the_conference_reaches_it_from_its_own_node_prompt() {
-        let mut config = urf::config::testing::config();
+        let mut config = urf_config::testing::config();
         config.services.get_or_insert_with(Default::default).convers =
-            Some(urf::config::ConversConfig::default());
+            Some(urf_config::ConversConfig::default());
         let (ts, _cancel) = crate::test_util::spawn_station_with_config(config);
         let (conferences, _fake) = chatd_client::test_util::fake_conferences().await;
         let services = ServiceHandles { conferences: Some(conferences), ..Default::default() };

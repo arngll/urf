@@ -144,7 +144,7 @@ pub(crate) struct Conference {
 }
 
 impl Conference {
-    pub(crate) fn of(config: &urf::config::Config) -> Option<Self> {
+    pub(crate) fn of(config: &urf_config::Config) -> Option<Self> {
         let convers = config.services.as_ref()?.convers.as_ref()?;
         let host = Name::of_host(convers.host.as_ref(), &config.station.id);
         let names = convers

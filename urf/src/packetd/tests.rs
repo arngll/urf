@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: ISC
 
+use std::collections::BTreeSet;
 use std::time::Duration;
 
 use bytes::Bytes;
@@ -17,6 +18,7 @@ use crate::packet::double::example::{
 use crate::packet::double::{
     Double, Recorder, connection, serve_at, serve_control, serve_descriptors, serve_on,
 };
+use crate::packet::identity::File;
 use crate::packet::{Handed, Rung};
 use crate::rose;
 use crate::rose::Address;
@@ -82,9 +84,20 @@ async fn a_program_is_told_why_when_the_lookup_service_finds_no_packetd() {
 }
 
 fn listeners() -> Listeners {
-    let config = crate::config::testing::config();
-    let destinations = crate::session::Destinations::from_config(&config).unwrap();
-    Listeners::new(&config, &destinations)
+    listeners_of(id("N7LEM"), id("N7LEM"))
+}
+
+fn listeners_of(node: station::Id, netrom: station::Id) -> Listeners {
+    Listeners {
+        node,
+        ax25: [(node, port::Ports::Every)].into(),
+        netrom: [(netrom, Vec::new())].into(),
+        not_at: BTreeSet::new(),
+    }
+}
+
+fn stated(kdl: &str) -> Identity {
+    File::parse(kdl).unwrap().identity
 }
 
 async fn serving(double: Double) -> (tempfile::TempDir, Sockets) {
@@ -103,13 +116,10 @@ async fn brought_up(double: Double) -> (tempfile::TempDir, Protocol) {
 }
 
 fn bringing_up(sockets: Sockets) -> Protocol {
-    let kdl = "station { id \"N7LEM\" }\nnetrom { id \"N7LEM-3\"; alias \"LEMNOD\"; }\n";
-    let config = config::parse_kdl_station_config(kdl).unwrap().into_config();
-    let destinations = crate::session::Destinations::from_config(&config).unwrap();
-    let listeners = Listeners::new(&config, &destinations);
-    let identity = identity(&config, &listeners);
+    let listeners = listeners_of(id("N7LEM"), id("N7LEM-3"));
+    let identity = stated("netrom { id \"N7LEM-3\"; alias \"LEMNOD\"; }\n");
     let monitor = broadcast::channel(4).0;
-    Protocol::bring_up(sockets, listeners, identity, monitor)
+    Protocol::bring_up(sockets, listeners, Some(identity), monitor)
 }
 
 async fn stepped(packetd: &Recorder, last: &str, times: usize) -> Vec<&'static str> {
@@ -142,11 +152,9 @@ async fn a_station_whose_own_identity_names_no_netrom_node_listens_at_no_netrom_
     packetd.neighbors_as(Vec::new());
     packetd.routes_as(Routes::default());
     let (_dir, sockets) = serving(double).await;
-    let kdl = "station { id \"N7LEM\" }\nport \"vhf\" { address \"N7LEM-1\" }\n";
-    let config = config::parse_kdl_station_config(kdl).unwrap().into_config();
-    let identity = identity(&config, &listeners());
+    let identity = stated("port \"vhf\" { address \"N7LEM-1\" }\n");
     let monitor = broadcast::channel(4).0;
-    let protocol = Protocol::bring_up(sockets, listeners(), identity, monitor);
+    let protocol = Protocol::bring_up(sockets, listeners(), Some(identity), monitor);
     protocol.listen(Arc::new(NobodyHome));
     let steps = stepped(&packetd, "start_ports", 1).await;
     assert_eq!(steps, ["configure", "serve_clients", "register", "bind", "start_ports"]);

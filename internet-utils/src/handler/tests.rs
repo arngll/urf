@@ -16,7 +16,6 @@ use tonic::{Request, Response, Status};
 
 use super::*;
 use crate::tls;
-use urf::config;
 use urf::dial::Address;
 use urf::stationd::lookup::Service;
 
@@ -216,8 +215,9 @@ async fn connected() -> (TcpStream, TcpStream) {
 }
 
 fn presenting(starts: Starts, directory: &Path) -> Presented {
-    let files =
-        tls::certificate(Some(&config::Tls::SelfSigned), "localhost", directory).unwrap().unwrap();
+    let files = tls::certificate(Some(&urf_config::Tls::SelfSigned), "localhost", directory)
+        .unwrap()
+        .unwrap();
     Presented::load(&Tls { starts, files }).unwrap()
 }
 

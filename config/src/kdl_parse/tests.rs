@@ -7,7 +7,7 @@ fn a_document_without_a_station_is_refused() {
     let doc: KdlDocument = "".parse().unwrap();
     assert_eq!(
         parse_station_config(&doc).unwrap_err().to_string(),
-        crate::config::ConfigError::Missing("station.id".to_string()).to_string()
+        crate::ConfigError::Missing("station.id".to_string()).to_string()
     );
 }
 
@@ -16,7 +16,7 @@ fn a_station_without_an_id_is_refused() {
     let doc: KdlDocument = "station { ctext \"hi\" }".parse().unwrap();
     assert_eq!(
         parse_station_config(&doc).unwrap_err().to_string(),
-        crate::config::ConfigError::Missing("station.id".to_string()).to_string()
+        crate::ConfigError::Missing("station.id".to_string()).to_string()
     );
 }
 
@@ -76,10 +76,10 @@ fn the_tnc_section_says_where_packetd_is() {
     let cfg = parse_station_config(&doc).unwrap();
     assert_eq!(
         cfg.tnc,
-        Some(config::TncConfig {
+        Some(crate::TncConfig {
             control: None,
             descriptors: None,
-            address: "http://127.0.0.1:9100".parse::<crate::dial::Address>().unwrap()
+            address: "http://127.0.0.1:9100".parse::<urf::dial::Address>().unwrap()
         })
     );
     assert_eq!(value_error("tnc { }"), "missing tnc.address");
@@ -250,12 +250,12 @@ tls {
     let cfg = parse_station_config(&doc).unwrap();
     assert_eq!(
         cfg.tls,
-        Some(config::Tls::Pem {
+        Some(crate::Tls::Pem {
             cert: "/etc/ubbnode/cert.pem".into(),
             key: "/etc/ubbnode/key.pem".into()
         })
     );
-    assert_eq!(accept("tls { auto_cert #true }").tls, Some(config::Tls::SelfSigned));
+    assert_eq!(accept("tls { auto_cert #true }").tls, Some(crate::Tls::SelfSigned));
     assert_eq!(accept("station { id \"N7LEM\" }").tls, None);
     assert_eq!(
         parse("tls { cert_path \"/etc/ubbnode/cert.pem\" }").unwrap_err().to_string(),
@@ -302,7 +302,7 @@ station {
     let cfg = parse_station_config(&doc).unwrap();
     assert_eq!(
         cfg.station,
-        config::StationConfig {
+        crate::StationConfig {
             id: station::Id::parse("N7LEM").unwrap(),
             ctext: Some("Welcome\r".into()),
             info: "A node in a shed".into(),
@@ -380,8 +380,8 @@ fn the_aprs_service_is_where_the_daemon_serves_the_node() {
     );
     assert_eq!(
         cfg.aprs(),
-        Some(&config::AprsConfig {
-            address: "http://127.0.0.1:60053".parse::<crate::dial::Address>().unwrap(),
+        Some(&crate::AprsConfig {
+            address: "http://127.0.0.1:60053".parse::<urf::dial::Address>().unwrap(),
             icon_file: Some("/srv/aprs/symbols.png".into()),
         })
     );
@@ -417,9 +417,9 @@ services {
     assert_eq!(mail.forward_remotes[0].id.to_string(), "VK2DOT");
     assert_eq!(
         mail.address,
-        vec![config::services::Address::Ax25 {
+        vec![crate::services::Address::Ax25 {
             id: station::Id::parse("N7LEM-1").unwrap(),
-            ports: crate::port::Ports::Every
+            ports: urf::port::Ports::Every
         }]
     );
     assert_eq!(mail.listeners.smtp.as_ref().unwrap().tcp[0].addr.port(), 2525);
@@ -450,7 +450,7 @@ services {
     );
     assert_eq!(
         cfg.tnc.unwrap().address,
-        crate::dial::Address::Unix("/run/packetd/sessions.sock".into())
+        urf::dial::Address::Unix("/run/packetd/sessions.sock".into())
     );
     let svc = cfg.services.unwrap();
     let telnet = svc.telnet.unwrap();
@@ -458,7 +458,7 @@ services {
     assert_eq!(telnet.tcp[1].addr, "[::]:8443".parse().unwrap());
     assert_eq!(
         telnet.tcp[1].tls,
-        Some(config::services::Tls::Own(config::services::TlsConfig {
+        Some(crate::services::Tls::Own(crate::services::TlsConfig {
             cert: "c.pem".into(),
             key: "k.pem".into()
         }))
@@ -466,11 +466,11 @@ services {
     assert_eq!(
         svc.node.unwrap().address(),
         [
-            config::services::Address::Ax25 {
+            crate::services::Address::Ax25 {
                 id: station::Id::parse("N7LEM-2").unwrap(),
-                ports: crate::port::Ports::Every
+                ports: urf::port::Ports::Every
             },
-            config::services::Address::Tcp(config::services::TcpBinding {
+            crate::services::Address::Tcp(crate::services::TcpBinding {
                 addr: "127.0.0.1:8023".parse().unwrap(),
                 tls: None,
             }),
@@ -493,9 +493,9 @@ fn the_node_service_answers_where_its_address_block_says() {
     assert_eq!(
         cfg.services.as_ref().unwrap().node,
         Some(
-            config::services::NodeService::new(vec![config::services::Address::Ax25 {
+            crate::services::NodeService::new(vec![crate::services::Address::Ax25 {
                 id: station::Id::parse("N7LEM-2").unwrap(),
-                ports: crate::port::Ports::Every
+                ports: urf::port::Ports::Every
             }])
             .unwrap()
         )
@@ -518,16 +518,16 @@ fn the_node_service_names_no_alias() {
         "configuration does not match the schema:\n  \
          line 1: unknown address kind \"netrom\" in services > node; a node address is ax25 or tcp"
     );
-    let alias = crate::netrom::Alias::parse("LEMHUB").unwrap();
+    let alias = urf::netrom::Alias::parse("LEMHUB").unwrap();
     assert_eq!(
-        config::services::NodeService::new(vec![config::services::Address::Netrom {
+        crate::services::NodeService::new(vec![crate::services::Address::Netrom {
             alias,
-            quality: crate::netrom::routing::Quality::new(200).unwrap(),
+            quality: urf::netrom::routing::Quality::new(200).unwrap(),
         }]),
-        Err(config::services::NodeAlias(alias))
+        Err(crate::services::NodeAlias(alias))
     );
     assert_eq!(
-        config::services::NodeAlias(alias).to_string(),
+        crate::services::NodeAlias(alias).to_string(),
         "the node's alias is netrom's: netrom { alias \"LEMHUB\" }"
     );
 }
@@ -556,10 +556,10 @@ fn a_quoted_node_name_is_the_same_key_as_its_bare_spelling() {
 
 fn value_error(kdl: &str) -> String {
     match parse(kdl) {
-        Err(crate::config::ConfigError::InvalidValue { key, value, reason }) => {
+        Err(crate::ConfigError::InvalidValue { key, value, reason }) => {
             format!("{key} = {value:?}: {reason}")
         }
-        Err(crate::config::ConfigError::Missing(what)) => format!("missing {what}"),
+        Err(crate::ConfigError::Missing(what)) => format!("missing {what}"),
         Err(other) => panic!("not a value error: {other}"),
         Ok(_) => panic!("accepted: {kdl}"),
     }
@@ -693,7 +693,7 @@ station { id "N7LEM" }
 
 #[test]
 fn the_isp_gateway_is_secured_by_port_unless_told_otherwise() {
-    use config::Security;
+    use crate::Security;
     let parse = |isp: &str| {
         let doc: KdlDocument = format!(
             "isp {{\nsmtp_host \"s\"\npop3_host \"p\"\naccount_name \"me\"\n{isp}\n}}\nstation {{ id \"N7LEM\" }}"
@@ -758,11 +758,11 @@ fn mail_beacons_need_an_interval_and_send_both_kinds_unless_told_otherwise() {
     assert_eq!(parse("").unwrap(), None);
     assert_eq!(
         parse("beacon { every \"30m\"; port \"2m\" \"70cm\"; mail_for #false }").unwrap(),
-        Some(config::MailBeaconConfig {
+        Some(crate::MailBeaconConfig {
             every: Duration::from_secs(1800),
             ports: vec![
-                crate::port::Name::parse("2m").unwrap(),
-                crate::port::Name::parse("70cm").unwrap()
+                urf::port::Name::parse("2m").unwrap(),
+                urf::port::Name::parse("70cm").unwrap()
             ],
             headers: true,
             mail_for: false,
@@ -786,7 +786,7 @@ fn packet_logs_are_kept_for_whole_days_or_for_good() {
     };
     assert_eq!(
         parse("maint { packet_log_days 14 }").unwrap(),
-        Some(config::MaintConfig { packet_log_days: Some(14), ..config::MaintConfig::default() })
+        Some(crate::MaintConfig { packet_log_days: Some(14), ..crate::MaintConfig::default() })
     );
     assert_eq!(parse("maint { }").unwrap().unwrap().packet_log_days, None);
     assert!(parse("maint { packet_log_days 0 }").is_err());
@@ -804,7 +804,7 @@ fn maintenance_runs_only_where_a_station_asks_for_it() {
     assert_eq!(parse("").unwrap(), None, "no maint block, so no maintenance");
     assert_eq!(
         parse("maint { }").unwrap(),
-        Some(config::MaintConfig::default()),
+        Some(crate::MaintConfig::default()),
         "an empty maint block runs maintenance on the usual day"
     );
     assert_eq!(
@@ -870,7 +870,7 @@ station { id "N7LEM" }
     assert_eq!(mail.forward_remotes[0].con_timeout, Duration::from_secs(120));
     assert_eq!(
         mail.forward_remotes[0].forwarding,
-        config::Forwarding::Fbb { allow_b1: true, allow_b2: false }
+        crate::Forwarding::Fbb { allow_b1: true, allow_b2: false }
     );
 }
 
@@ -897,8 +897,8 @@ services {
     assert_eq!(
         cfg.mail().unwrap().forward_remotes[0].fwd_times,
         vec![
-            config::TimeBand { start: time(8, 0), end: time(10, 0) },
-            config::TimeBand { start: time(22, 0), end: time(2, 0) },
+            crate::TimeBand { start: time(8, 0), end: time(10, 0) },
+            crate::TimeBand { start: time(22, 0), end: time(2, 0) },
         ]
     );
 }
@@ -1019,7 +1019,7 @@ services {
 #[test]
 fn the_services_sockets_are_beside_the_configuration_unless_it_names_a_directory() {
     let finalized = |kdl: &str| {
-        crate::config::parse_kdl_station_config(kdl)
+        crate::parse_kdl_station_config(kdl)
             .unwrap()
             .finalize(std::path::Path::new("/nonexistent/station.kdl"))
     };
@@ -1035,9 +1035,8 @@ fn the_services_sockets_are_beside_the_configuration_unless_it_names_a_directory
 
 #[test]
 fn userd_is_given_where_its_files_are_and_what_a_password_costs_to_hash() {
-    let given = |kdl: &str| {
-        crate::config::parse_kdl_station_config(kdl).unwrap().into_config().userd_stanza()
-    };
+    let given =
+        |kdl: &str| crate::parse_kdl_station_config(kdl).unwrap().into_config().userd_stanza();
     let usual =
         "    password_hash {\n        memory_kib 19456\n        passes 2\n        lanes 1\n    }\n";
     assert_eq!(
@@ -1068,13 +1067,13 @@ fn userd_is_given_where_its_files_are_and_what_a_password_costs_to_hash() {
 // through `parse_kdl_station_config`, which is where the schema is
 // checked.
 
-use crate::config::parse_kdl_station_config;
-use crate::packet::wire::Bounded;
-use crate::rose;
-use crate::station::wire::PortIdentity;
+use crate::parse_kdl_station_config;
+use urf::packet::wire::Bounded;
+use urf::rose;
+use urf::station::wire::PortIdentity;
 
 /// Parse a config, with the schema check.
-fn parse(kdl: &str) -> Result<crate::config::Config, crate::config::ConfigError> {
+fn parse(kdl: &str) -> Result<crate::Config, crate::ConfigError> {
     let stationed;
     let kdl = if kdl.replace("stationd", "").contains("station") {
         kdl
@@ -1086,7 +1085,7 @@ fn parse(kdl: &str) -> Result<crate::config::Config, crate::config::ConfigError>
 }
 
 /// Parse, expecting the file to be accepted.
-fn accept(kdl: &str) -> crate::config::Config {
+fn accept(kdl: &str) -> crate::Config {
     parse(kdl).unwrap_or_else(|e| panic!("config should be accepted: {e}"))
 }
 
@@ -1119,7 +1118,7 @@ fn a_spawn_service_may_answer_on_a_tcp_port() {
     );
     assert_eq!(
         cfg.services.unwrap().spawn[0].address,
-        vec![config::services::Address::Tcp(config::services::TcpBinding {
+        vec![crate::services::Address::Tcp(crate::services::TcpBinding {
             addr: "[::]:8023".parse().unwrap(),
             tls: None,
         })]
@@ -1169,7 +1168,7 @@ fn a_binding_that_presents_the_station_certificate_needs_one() {
     .unwrap();
     assert_eq!(
         telnet.tcp.iter().map(|b| b.tls.clone()).collect::<Vec<_>>(),
-        [None, Some(config::services::Tls::Station)]
+        [None, Some(crate::services::Tls::Station)]
     );
 }
 
@@ -1235,7 +1234,7 @@ services {
     assert_eq!(
         remotes[0].via,
         ForwardVia::Ax25 {
-            port: crate::port::Name::parse("vhf0").unwrap(),
+            port: urf::port::Name::parse("vhf0").unwrap(),
             via: vec![
                 station::Id::try_from("G8BPQ-1").unwrap(),
                 station::Id::try_from("RELAY-7").unwrap(),
@@ -1276,15 +1275,15 @@ services {
     let remotes = &cfg.mail().unwrap().forward_remotes;
     assert_eq!(
         remotes[0].abtp,
-        Some(config::AbtpPartner {
-            password: crate::mail::abtp::Password::new("s3cret").unwrap(),
+        Some(crate::AbtpPartner {
+            password: urf::mail::abtp::Password::new("s3cret").unwrap(),
             id: Some(station::Id::parse("VK2DOT-3").unwrap()),
         })
     );
     assert_eq!(
         remotes[1].abtp,
-        Some(config::AbtpPartner {
-            password: crate::mail::abtp::Password::new("other").unwrap(),
+        Some(crate::AbtpPartner {
+            password: urf::mail::abtp::Password::new("other").unwrap(),
             id: None,
         })
     );
@@ -1340,13 +1339,13 @@ fn abtp_is_not_answered_over_telnet() {
          a abtp address is ax25 or netrom"
     );
     let addr = "127.0.0.1:8010".parse().unwrap();
-    let binding = config::services::TcpBinding { addr, tls: None };
+    let binding = crate::services::TcpBinding { addr, tls: None };
     assert_eq!(
-        config::services::AbtpService::new(vec![config::services::Address::Tcp(binding)]),
-        Err(config::services::AbtpOverTelnet(addr))
+        crate::services::AbtpService::new(vec![crate::services::Address::Tcp(binding)]),
+        Err(crate::services::AbtpOverTelnet(addr))
     );
     assert_eq!(
-        config::services::AbtpOverTelnet(addr).to_string(),
+        crate::services::AbtpOverTelnet(addr).to_string(),
         "telnet asks a caller to log in, which an ABTP partner cannot do: \
          abtp answers at an ax25 or a netrom address"
     );
@@ -1371,11 +1370,11 @@ services {
     assert_eq!(
         abtp.address(),
         [
-            config::services::Address::Ax25 {
+            crate::services::Address::Ax25 {
                 id: station::Id::parse("N7LEM-3").unwrap(),
-                ports: crate::port::Ports::Every
+                ports: urf::port::Ports::Every
             },
-            config::services::Address::Netrom {
+            crate::services::Address::Netrom {
                 alias: netrom::Alias::parse("LEMABT").unwrap(),
                 quality: netrom::routing::Quality::new(200).unwrap(),
             },
@@ -1529,11 +1528,11 @@ services {
     assert_eq!(partners[0].fwd_interval, None);
     assert_eq!(
         partners[0].reverse,
-        Some(config::ReverseForwarding { interval: Some(Duration::from_secs(45 * 60)) })
+        Some(crate::ReverseForwarding { interval: Some(Duration::from_secs(45 * 60)) })
     );
     assert_eq!(partners[0].con_timeout, Duration::from_secs(90));
     assert_eq!(partners[1].fwd_interval, Some(Duration::from_secs(2 * 3600)));
-    assert_eq!(partners[1].reverse, Some(config::ReverseForwarding { interval: None }));
+    assert_eq!(partners[1].reverse, Some(crate::ReverseForwarding { interval: None }));
 }
 
 #[test]
@@ -1583,10 +1582,10 @@ fn an_isp_block_names_an_smtp_or_a_pop3_server() {
     assert_eq!(
         accept("isp { smtp_host \"s\"; account_name \"me\"; account_pass \"pw\" }").isp,
         Some(IspConfig {
-            smtp: Some(config::SmtpAccount {
+            smtp: Some(crate::SmtpAccount {
                 host: "s".into(),
                 port: 25,
-                security: config::Security::StartTls,
+                security: crate::Security::StartTls,
                 login: None,
                 ehlo_name: "ubb".into(),
             }),
@@ -1636,7 +1635,7 @@ services {
 
 #[test]
 fn a_gateway_service_names_the_call_it_places_and_where_it_answers() {
-    use config::services::{Address, GatewayCall, GatewayServiceConfig, Name};
+    use crate::services::{Address, GatewayCall, GatewayServiceConfig, Name};
     let id = |s: &str| station::Id::parse(s).unwrap();
     let sc = accept(
         r#"
@@ -1658,22 +1657,16 @@ services {
             GatewayServiceConfig {
                 name: Name::parse("RMS").unwrap(),
                 call: GatewayCall::Ax25 {
-                    port: crate::port::Name::parse("hf0").unwrap(),
+                    port: urf::port::Name::parse("hf0").unwrap(),
                     dst: id("GB7XYZ-10"),
                     via: vec![id("RELAY"), id("WIDE1-1")],
                 },
-                address: vec![Address::Ax25 {
-                    id: id("N7LEM-10"),
-                    ports: crate::port::Ports::Every
-                }],
+                address: vec![Address::Ax25 { id: id("N7LEM-10"), ports: urf::port::Ports::Every }],
             },
             GatewayServiceConfig {
                 name: Name::parse("DX").unwrap(),
                 call: GatewayCall::Netrom { dst: id("DOTNOD") },
-                address: vec![Address::Ax25 {
-                    id: id("N7LEM-11"),
-                    ports: crate::port::Ports::Every
-                }],
+                address: vec![Address::Ax25 { id: id("N7LEM-11"), ports: urf::port::Ports::Every }],
             },
         ]
     );
@@ -1683,8 +1676,8 @@ services {
 
 #[test]
 fn an_ax25_address_may_answer_on_some_ports_only() {
-    use crate::port::Ports;
-    use config::services::Address;
+    use crate::services::Address;
+    use urf::port::Ports;
     let sc = accept(
         r#"services { spawn "WX" { command "/usr/local/bin/wx"; attach "pty"; address ax25 "N7LEM-3" ports="vhf0, udp0" } }"#,
     );
@@ -1693,8 +1686,8 @@ fn an_ax25_address_may_answer_on_some_ports_only() {
         vec![Address::Ax25 {
             id: station::Id::parse("N7LEM-3").unwrap(),
             ports: Ports::Only(vec![
-                crate::port::Name::parse("vhf0").unwrap(),
-                crate::port::Name::parse("udp0").unwrap()
+                urf::port::Name::parse("vhf0").unwrap(),
+                urf::port::Name::parse("udp0").unwrap()
             ]),
         }]
     );
@@ -1736,7 +1729,7 @@ fn a_misspelled_key_is_rejected_with_its_line_and_a_suggestion() {
 
 #[test]
 fn a_terminal_listener_says_who_may_transmit_without_proving_a_callsign() {
-    use config::Transmit;
+    use crate::Transmit;
     let parse = |telnet: &str| {
         let doc: KdlDocument = format!(
                 "station {{ id \"N7LEM\" }}\nservices {{\n  telnet {{\n    address tcp \"127.0.0.1\" 8010\n{telnet}\n  }}\n}}"
@@ -1766,15 +1759,15 @@ fn a_partner_that_takes_no_blocks_is_forwarded_mbl_style() {
     };
     assert_eq!(
         partner("").unwrap(),
-        config::Forwarding::Fbb { allow_b1: false, allow_b2: false },
+        crate::Forwarding::Fbb { allow_b1: false, allow_b2: false },
         "FBB unless told otherwise"
     );
     assert_eq!(
         partner("  allow_b2 #true").unwrap(),
-        config::Forwarding::Fbb { allow_b1: false, allow_b2: true }
+        crate::Forwarding::Fbb { allow_b1: false, allow_b2: true }
     );
-    assert_eq!(partner("  mbl").unwrap(), config::Forwarding::Mbl { ctrl_z: false });
-    assert_eq!(partner("  mbl ctrl_z=#true").unwrap(), config::Forwarding::Mbl { ctrl_z: true });
+    assert_eq!(partner("  mbl").unwrap(), crate::Forwarding::Mbl { ctrl_z: false });
+    assert_eq!(partner("  mbl ctrl_z=#true").unwrap(), crate::Forwarding::Mbl { ctrl_z: true });
     assert_eq!(
         partner("  mbl\n  allow_b1 #true").unwrap_err().to_string(),
         "invalid value for forward_remote > mbl: 'mbl' (a partner forwarded MBL style takes \
@@ -1787,7 +1780,7 @@ fn the_maint_block_is_parsed_on_its_own() {
     let doc: KdlDocument = "maint { interval \"12h\"; packet_log_days 14 }".parse().unwrap();
     assert_eq!(
         parse_maint(kdl_node(&doc, "maint").unwrap()).unwrap(),
-        config::MaintConfig { interval: Duration::from_secs(12 * 3600), packet_log_days: Some(14) }
+        crate::MaintConfig { interval: Duration::from_secs(12 * 3600), packet_log_days: Some(14) }
     );
     let doc: KdlDocument = "maint { packet_log_days 0 }".parse().unwrap();
     assert_eq!(
@@ -1802,11 +1795,11 @@ fn the_beacon_block_is_parsed_on_its_own() {
     let doc: KdlDocument = "every \"30m\"; port \"2m\" \"70cm\"; headers #false".parse().unwrap();
     assert_eq!(
         parse_mail_beacon(&doc).unwrap(),
-        config::MailBeaconConfig {
+        crate::MailBeaconConfig {
             every: Duration::from_secs(30 * 60),
             ports: vec![
-                crate::port::Name::parse("2m").unwrap(),
-                crate::port::Name::parse("70cm").unwrap()
+                urf::port::Name::parse("2m").unwrap(),
+                urf::port::Name::parse("70cm").unwrap()
             ],
             headers: false,
             mail_for: true,
@@ -1820,23 +1813,23 @@ fn the_beacon_block_is_parsed_on_its_own() {
     );
 }
 
-fn first_and_last(ports: config::PortRange) -> (u16, u16) {
+fn first_and_last(ports: crate::PortRange) -> (u16, u16) {
     (ports.first().get(), ports.last().get())
 }
 
 #[test]
 fn the_ftp_block_is_parsed_on_its_own() {
     let doc: KdlDocument = "address tcp \"127.0.0.1\" 8021".parse().unwrap();
-    let ftp = config::FtpConfig::parse(&doc).unwrap().unwrap();
+    let ftp = crate::FtpConfig::parse(&doc).unwrap().unwrap();
     assert_eq!(ftp.tcp[0].addr, "127.0.0.1:8021".parse().unwrap());
     assert_eq!(first_and_last(ftp.passive_ports), (49152, 65535));
     let doc: KdlDocument = "address tcp \"127.0.0.1\" 8021\npassive_ports 60000".parse().unwrap();
     assert_eq!(
-        config::FtpConfig::parse(&doc).unwrap_err().to_string(),
+        crate::FtpConfig::parse(&doc).unwrap_err().to_string(),
         "invalid value for passive_ports: '' (expected a low and a high port)"
     );
     let doc: KdlDocument = "passive_ports 60000 60100".parse().unwrap();
-    assert_eq!(config::FtpConfig::parse(&doc).unwrap(), None);
+    assert_eq!(crate::FtpConfig::parse(&doc).unwrap(), None);
 }
 
 #[test]
@@ -1844,7 +1837,7 @@ fn a_passive_port_range_whose_first_port_is_above_its_last_is_refused() {
     let doc: KdlDocument =
         "address tcp \"127.0.0.1\" 8021\npassive_ports 60100 60000".parse().unwrap();
     assert_eq!(
-        config::FtpConfig::parse(&doc).unwrap_err().to_string(),
+        crate::FtpConfig::parse(&doc).unwrap_err().to_string(),
         "invalid value for passive_ports: '60100 60000' (the first port is above the last)"
     );
 }
@@ -1853,14 +1846,14 @@ fn a_passive_port_range_whose_first_port_is_above_its_last_is_refused() {
 fn a_passive_port_range_may_be_a_single_port() {
     let doc: KdlDocument =
         "address tcp \"127.0.0.1\" 8021\npassive_ports 60000 60000".parse().unwrap();
-    let ports = config::FtpConfig::parse(&doc).unwrap().unwrap().passive_ports;
+    let ports = crate::FtpConfig::parse(&doc).unwrap().unwrap().passive_ports;
     assert_eq!(first_and_last(ports), (60000, 60000));
 }
 
 fn passive_ports(range: &str) -> Result<(u16, u16), String> {
     let doc: KdlDocument =
         format!("address tcp \"127.0.0.1\" 8021\npassive_ports {range}").parse().unwrap();
-    match config::FtpConfig::parse(&doc) {
+    match crate::FtpConfig::parse(&doc) {
         Ok(ftp) => Ok(first_and_last(ftp.unwrap().passive_ports)),
         Err(why) => Err(why.to_string()),
     }
@@ -1887,7 +1880,7 @@ fn a_passive_port_range_may_have_every_port_from_1_to_65535_and_none_above() {
 
 #[test]
 fn the_relay_block_is_parsed_on_its_own_and_both_settings_are_off_unless_set() {
-    let relay = |text: &str| config::RelayConfig::parse(&text.parse().unwrap()).unwrap();
+    let relay = |text: &str| crate::RelayConfig::parse(&text.parse().unwrap()).unwrap();
     let plain = relay("address tcp \"127.0.0.1\" 8772").unwrap();
     assert_eq!(plain.tcp[0].addr, "127.0.0.1:8772".parse().unwrap());
     assert_eq!((plain.fallback_to_relay, plain.authenticate), (false, false));
@@ -1899,8 +1892,8 @@ fn the_relay_block_is_parsed_on_its_own_and_both_settings_are_off_unless_set() {
 
 #[test]
 fn wp_broadcast_to_names_where_the_white_pages_broadcast_goes() {
-    use crate::config::{WpAddress, WpConfig};
-    use crate::mail::message::At;
+    use crate::{WpAddress, WpConfig};
+    use urf::mail::message::At;
 
     let config = parse(
         "services { bbs { wp_enabled #true; wp_broadcast_to \"WP@W1AW\"; wp_broadcast_to \"WP\" } }",
@@ -1944,10 +1937,7 @@ fn a_hierarchical_address_the_routing_tables_cannot_read_is_refused() {
             .mail()
             .unwrap()
             .hierarchical_address,
-        crate::mail::ha::Address::of_route(
-            "W1AW.CT.USA.NA",
-            crate::mail::ha::Continents::TwoLetter
-        )
+        urf::mail::ha::Address::of_route("W1AW.CT.USA.NA", urf::mail::ha::Continents::TwoLetter)
     );
     assert!(parse("services { bbs { hierarchical_address \"\" } }").is_ok());
     assert_eq!(
@@ -1960,15 +1950,15 @@ fn a_hierarchical_address_the_routing_tables_cannot_read_is_refused() {
     .unwrap();
     assert_eq!(
         remote.mail().unwrap().forward_remotes[0].hierarchical_address,
-        crate::mail::ha::Address::of_route(
+        urf::mail::ha::Address::of_route(
             "VK2DOT.NSW.AUS.OC",
-            crate::mail::ha::Continents::FourLetter
+            urf::mail::ha::Continents::FourLetter
         )
     );
-    assert_eq!(remote.mail().unwrap().continents, crate::mail::ha::Continents::FourLetter);
+    assert_eq!(remote.mail().unwrap().continents, urf::mail::ha::Continents::FourLetter);
     assert_eq!(
         parse("services { bbs { } }").unwrap().mail().unwrap().continents,
-        crate::mail::ha::Continents::TwoLetter
+        urf::mail::ha::Continents::TwoLetter
     );
     assert_eq!(
         value_error(
@@ -1993,14 +1983,11 @@ fn a_comma_list_is_trimmed_and_its_empty_items_dropped() {
 
 #[test]
 fn an_at_call_is_a_bbs_by_name_or_the_start_of_one() {
-    let at = |text: &str| text.parse::<config::AtCall>();
-    assert_eq!(
-        at("w1aw"),
-        Ok(config::AtCall::Named(crate::mail::message::At::new("W1AW").unwrap()))
-    );
-    assert_eq!(at("vk2*"), Ok(config::AtCall::Prefix("VK2".into())));
+    let at = |text: &str| text.parse::<crate::AtCall>();
+    assert_eq!(at("w1aw"), Ok(crate::AtCall::Named(urf::mail::message::At::new("W1AW").unwrap())));
+    assert_eq!(at("vk2*"), Ok(crate::AtCall::Prefix("VK2".into())));
     assert_eq!(at("vk2*").unwrap().to_string(), "VK2*");
-    assert_eq!(at("two words"), Err(config::NotAnAtCall("two words".into())));
+    assert_eq!(at("two words"), Err(crate::NotAnAtCall("two words".into())));
 }
 
 #[test]
@@ -2012,7 +1999,7 @@ fn the_oldest_r_line_date_taken_is_max_age_days_thirty_unless_said() {
 
 #[test]
 fn a_spawn_service_names_how_its_program_is_attached() {
-    use config::services::Attach;
+    use crate::services::Attach;
     let attached = |text: &str| {
         accept(&format!(r#"services {{ spawn "TIP" {{ command "/usr/local/bin/tip"; {text} }} }}"#))
             .services
@@ -2080,14 +2067,14 @@ port "hf" {}
 "#,
     );
     let id = |text: &str| station::Id::parse(text).unwrap();
-    let port = |text: &str| crate::port::Name::parse(text).unwrap();
-    let x121 = |text: &str| crate::rose::Address::parse(text).unwrap();
-    let quality = |worth| crate::netrom::routing::Quality::new(worth).unwrap();
+    let port = |text: &str| urf::port::Name::parse(text).unwrap();
+    let x121 = |text: &str| urf::rose::Address::parse(text).unwrap();
+    let quality = |worth| urf::netrom::routing::Quality::new(worth).unwrap();
     assert_eq!(
         config.netrom,
         Some(identity::Netrom {
             id: id("N7LEM-3"),
-            alias: Some(crate::netrom::Alias::parse("LEMNOD").unwrap()),
+            alias: Some(urf::netrom::Alias::parse("LEMNOD").unwrap()),
             routes: vec![
                 identity::NetromRoute {
                     neighbor: id("VK2DOT"),
@@ -2129,7 +2116,7 @@ port "hf" {}
             ],
         })
     );
-    assert_eq!(config.arngll, Some(crate::arngll::Address::parse("N7LEM").unwrap()));
+    assert_eq!(config.arngll, Some(urf::arngll::Address::parse("N7LEM").unwrap()));
     assert_eq!(
         config.reserve,
         identity::Reserve { netrom: [id("N7LEM-5")].into(), rose: [x121("3100555124")].into() }
@@ -2205,9 +2192,8 @@ fn a_route_says_what_is_wrong_with_it() {
 
 #[test]
 fn messagesd_is_given_the_station_and_where_its_files_are() {
-    let given = |kdl: &str| {
-        crate::config::parse_kdl_station_config(kdl).unwrap().into_config().messagesd_stanza()
-    };
+    let given =
+        |kdl: &str| crate::parse_kdl_station_config(kdl).unwrap().into_config().messagesd_stanza();
     assert_eq!(
         given(r#"station { id "N7LEM-1" }"#),
         "messagesd {\n    id N7LEM-1\n    storage \"./data\"\n}\n"
@@ -2230,7 +2216,7 @@ fn messagesd_is_told_that_the_station_has_an_internet_gateway() {
 station { id "N7LEM-1"; storage "/var/lib/urf" }
 isp { smtp_host "smtp.example.net"; account_name "me"; account_pass "pw" }
 "#;
-    let config = crate::config::parse_kdl_station_config(kdl).unwrap().into_config();
+    let config = crate::parse_kdl_station_config(kdl).unwrap().into_config();
     assert_eq!(
         config.messagesd_stanza(),
         "messagesd {\n    id N7LEM-1\n    storage \"/var/lib/urf\"\n    isp_gateway #true\n}\n"
@@ -2257,7 +2243,7 @@ services {
     }
 }
 "#;
-    let config = crate::config::parse_kdl_station_config(kdl).unwrap().into_config();
+    let config = crate::parse_kdl_station_config(kdl).unwrap().into_config();
     let stanza: KdlDocument = config.messagesd_stanza().parse().unwrap();
     let settings = stanza.get("messagesd").unwrap().children().unwrap();
     let logs = config.storage.data_dir.to_str().unwrap();
@@ -2271,14 +2257,14 @@ services {
     assert_eq!(given.lifetimes, configured.lifetimes);
     assert_eq!(
         (given.operator, given.address, given.listeners, given.beacon),
-        (None, Vec::new(), config::Listeners::default(), None)
+        (None, Vec::new(), crate::Listeners::default(), None)
     );
 }
 
 #[test]
 fn chatd_is_given_the_station_its_node_alias_where_to_publish_and_each_conference_configured() {
     let given = |kdl: &str| {
-        let mut config = crate::config::parse_kdl_station_config(kdl).unwrap().into_config();
+        let mut config = crate::parse_kdl_station_config(kdl).unwrap().into_config();
         config.storage.data_dir = "/var/lib/urf".into();
         config.chatd_stanza()
     };
@@ -2340,7 +2326,7 @@ services { convers { link "VK2DOT-1"; }; }"#;
 
 #[test]
 fn a_conference_links_to_the_stations_its_links_name_and_to_no_other() {
-    let config = crate::config::parse_kdl_station_config(
+    let config = crate::parse_kdl_station_config(
         r#"
 station { id "N7LEM" }
 services {
@@ -2366,9 +2352,9 @@ tnc {
 }
 "#;
 
-fn command_line(program: &str, args: &[&str]) -> config::programs::CommandLine {
-    config::programs::CommandLine {
-        program: config::services::Program::parse(program).unwrap(),
+fn command_line(program: &str, args: &[&str]) -> crate::programs::CommandLine {
+    crate::programs::CommandLine {
+        program: crate::services::Program::parse(program).unwrap(),
         args: args.iter().map(Into::into).collect(),
     }
 }
@@ -2390,7 +2376,7 @@ programs {{
     let tcp = ["--listen", "/run/axinetd/tcp.sock", "--tcp-connect", "kw1u=192.0.2.2:8772"];
     assert_eq!(
         sc.programs,
-        config::programs::Programs {
+        crate::programs::Programs {
             modem: vec![command_line("timberwolf", &["--config", "/etc/urf/timberwolf.kdl"])],
             axinetd: vec![command_line("axinetd", &udp0), command_line("axinetd", &tcp)],
             packetd: Some(command_line("/opt/urf/bin/packetd", &["/etc/urf/packetd.kdl"])),
@@ -2421,7 +2407,7 @@ programs {{
 }}
 "#
     ));
-    let names = |programs: Vec<(&'static str, &config::programs::CommandLine)>| {
+    let names = |programs: Vec<(&'static str, &crate::programs::CommandLine)>| {
         programs.into_iter().map(|(name, _)| name).collect::<Vec<_>>()
     };
     assert_eq!(names(sc.programs.packetd_and_its_modems()), ["modem", "axinetd", "packetd"]);
@@ -2430,7 +2416,7 @@ programs {{
 
 #[test]
 fn a_station_that_names_no_program_has_none_started() {
-    assert_eq!(accept("").programs, config::programs::Programs::default());
+    assert_eq!(accept("").programs, crate::programs::Programs::default());
 }
 
 #[test]

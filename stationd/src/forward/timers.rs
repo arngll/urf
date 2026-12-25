@@ -3,8 +3,8 @@
 use jiff::Timestamp;
 use tokio::time::Duration;
 
-use urf::config::ForwardRemoteConfig;
 use urf::station;
+use urf_config::ForwardRemoteConfig;
 
 #[cfg(test)]
 mod tests;

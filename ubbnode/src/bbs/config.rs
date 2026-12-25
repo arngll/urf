@@ -19,7 +19,7 @@ impl BbsConfig {
     /// Build BBS configuration from station config.
     ///
     /// Returns `None` if `mail` is `None` (BBS disabled).
-    pub fn from_station_config(config: &urf::config::Config) -> Option<Self> {
+    pub fn from_station_config(config: &urf_config::Config) -> Option<Self> {
         let mail = config.mail()?;
         Some(Self { operator: mail.operator, isp_gateway: config.isp.is_some() })
     }

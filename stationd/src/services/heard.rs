@@ -4,8 +4,8 @@
 
 use tokio_util::sync::CancellationToken;
 
-use urf::config::services::HeardConfig;
 use urf::store::mheard;
+use urf_config::services::HeardConfig;
 
 pub fn spawn(config: &HeardConfig, heard: mheard::Handle, cancel: CancellationToken) {
     let mut ticks = super::periodic::Ticks::every(config.every, cancel);

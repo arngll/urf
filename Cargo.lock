@@ -858,6 +858,7 @@ dependencies = [
  "tokio-util",
  "tonic",
  "urf",
+ "urf-config",
  "winnow 1.0.5",
  "zmq",
 ]
@@ -2758,6 +2759,7 @@ dependencies = [
  "tokio-util",
  "tonic",
  "urf",
+ "urf-config",
  "urf-term",
  "userd",
  "userd-client",
@@ -3320,6 +3322,7 @@ dependencies = [
  "tonic",
  "tracing",
  "urf",
+ "urf-config",
  "urf-protocol",
 ]
 
@@ -3501,6 +3504,7 @@ dependencies = [
  "tokio-stream",
  "tonic",
  "urf",
+ "urf-config",
  "urf-forward",
  "userd",
  "userd-client",
@@ -3528,6 +3532,7 @@ dependencies = [
  "tonic",
  "tonic-types",
  "urf",
+ "urf-config",
  "urf-forward",
  "userd",
  "userd-client",
@@ -4395,6 +4400,7 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "urf",
+ "urf-config",
  "urf-protocol",
 ]
 
@@ -5345,6 +5351,7 @@ dependencies = [
  "tokio",
  "tonic",
  "urf",
+ "urf-config",
  "urf-forward",
  "userd-client",
  "winnow 1.0.5",
@@ -6336,6 +6343,7 @@ dependencies = [
  "tokio-util",
  "tonic",
  "urf",
+ "urf-config",
  "urf-forward",
  "urf-isp",
  "urf-term",
@@ -6528,6 +6536,7 @@ dependencies = [
  "tonic",
  "tonic-health",
  "urf",
+ "urf-config",
  "userd",
  "userd-client",
 ]
@@ -7259,6 +7268,7 @@ dependencies = [
  "tonic",
  "unicode-width 0.2.3",
  "urf",
+ "urf-config",
  "urf-forward",
  "urf-protocol",
  "urf-term",
@@ -7354,8 +7364,6 @@ checksum = "8ecb6da28b8a351d773b68d5825ac39017e680750f980f3a1a85cd8dd28a47c1"
 name = "urf"
 version = "0.1.0"
 dependencies = [
- "anyhow",
- "argon2",
  "async-trait",
  "backon",
  "bitfield-struct",
@@ -7368,7 +7376,6 @@ dependencies = [
  "jiff",
  "kdl",
  "keshvar",
- "lexopt",
  "log",
  "loom",
  "num_enum",
@@ -7404,6 +7411,24 @@ dependencies = [
  "urf-protocol",
  "urf-term",
  "winnow 1.0.5",
+]
+
+[[package]]
+name = "urf-config"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "argon2",
+ "camino",
+ "jiff",
+ "kdl",
+ "lexopt",
+ "proptest",
+ "rustix 1.1.6",
+ "strsim 0.11.1",
+ "strum",
+ "thiserror 2.0.21",
+ "urf",
 ]
 
 [[package]]
@@ -7447,6 +7472,7 @@ dependencies = [
  "thiserror 2.0.21",
  "tokio-util",
  "urf",
+ "urf-config",
  "userd-client",
  "winnow 1.0.5",
 ]
@@ -7469,6 +7495,7 @@ dependencies = [
  "tokio-util",
  "unftp-core",
  "urf",
+ "urf-config",
  "userd",
  "userd-client",
 ]
@@ -7520,6 +7547,7 @@ dependencies = [
  "tokio-rustls",
  "tokio-util",
  "urf",
+ "urf-config",
  "webpki-roots",
  "winnow 1.0.5",
 ]
@@ -7586,6 +7614,7 @@ dependencies = [
  "tokio",
  "tokio-util",
  "urf",
+ "urf-config",
  "urf-forward",
  "userd",
  "userd-client",
@@ -7618,6 +7647,7 @@ dependencies = [
  "testkit",
  "tokio",
  "urf",
+ "urf-config",
 ]
 
 [[package]]
@@ -7638,6 +7668,7 @@ dependencies = [
  "testkit",
  "tokio",
  "urf",
+ "urf-config",
  "userd",
  "userd-client",
  "winnow 1.0.5",
@@ -7659,6 +7690,7 @@ dependencies = [
  "tokio",
  "tokio-util",
  "urf",
+ "urf-config",
  "userd-client",
 ]
 
@@ -7680,6 +7712,7 @@ dependencies = [
  "tokio",
  "tokio-util",
  "urf",
+ "urf-config",
  "urf-term",
  "userd-client",
 ]
@@ -7744,6 +7777,7 @@ dependencies = [
  "tokio-util",
  "tonic",
  "urf",
+ "urf-config",
  "user-api",
  "userd-client",
 ]
@@ -8006,6 +8040,7 @@ dependencies = [
  "tower",
  "tower-http 0.7.1",
  "urf",
+ "urf-config",
  "urf-term",
  "userd",
  "userd-client",

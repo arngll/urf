@@ -15,13 +15,13 @@ use internet_utils::handler::{Given, Protocol, Tls};
 use internet_utils::serve;
 use internet_utils::station_socket::Directory;
 use urf::child::terminate;
-use urf::config::listener::{self, Serves};
-use urf::config::services::{self, Bindings, Destination, ServicesConfig, TcpBinding, TlsConfig};
-use urf::config::{Config, Transmit};
 use urf::port_file::Listeners;
-use urf::session::{Destinations, Listening, Service};
 use urf::station;
 use urf::telemetry::TelemetryConfig;
+use urf_config::destinations::{Destinations, Listening, Service};
+use urf_config::listener::{self, Serves};
+use urf_config::services::{self, Bindings, Destination, ServicesConfig, TcpBinding, TlsConfig};
+use urf_config::{Config, Transmit};
 
 use crate::command::{self, Process};
 use crate::host_key;

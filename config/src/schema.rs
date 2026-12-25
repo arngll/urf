@@ -22,14 +22,12 @@
 
 use kdl::KdlDocument;
 
-use crate::config::ConfigError;
-#[cfg(test)]
-use crate::kdl::schema::block;
-use crate::kdl::schema::{
+use crate::ConfigError;
+use urf::kdl::schema::{
     Args, Elsewhere, Key, Kind, Positional, SERVICE_ADDRESS, SOCKET_ADDRESS, Section, Type,
     audit_noting, key, kind, some_values, values, with,
 };
-use crate::packet::identity::parse as identity;
+use urf::packet::identity::parse as identity;
 
 // ── Leaf sections ────────────────────────────────────────────────
 
@@ -470,6 +468,19 @@ pub(crate) fn inventory_of(root: &'static Section) -> Vec<String> {
     let mut out = Vec::new();
     walk(root, "", &mut vec![root], &mut out);
     out
+}
+
+#[cfg(test)]
+fn block(ty: Type) -> Option<&'static Section> {
+    match ty {
+        Type::ValueOrBlock(s)
+        | Type::Block(s)
+        | Type::Blocks(s)
+        | Type::Entries(s)
+        | Type::BlockItems(s) => Some(s),
+        Type::Addresses(kinds) => kinds.iter().find_map(|k| k.block),
+        Type::Value | Type::Values | Type::ValueItems | Type::Table(_) => None,
+    }
 }
 
 /// Whether `key` names a service, so one written at the top level

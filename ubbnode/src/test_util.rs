@@ -7,8 +7,8 @@ use std::sync::Arc;
 use jiff::Timestamp;
 use tokio_util::sync::CancellationToken;
 
-use urf::config::testing::config;
 use urf::monitor::MonitorLog;
+use urf_config::testing::config;
 
 /// A test station, with public fields for tests to use directly.
 pub(crate) struct TestStation {
@@ -43,7 +43,7 @@ pub(crate) fn spawn_station() -> (TestStation, CancellationToken) {
 
 /// Create a [`TestStation`] from a custom configuration.
 pub(crate) fn spawn_station_with_config(
-    config: urf::config::Config,
+    config: urf_config::Config,
 ) -> (TestStation, CancellationToken) {
     let (station, cancel) = testkit::messagesd::spawn_station_with_config(config);
     let (monitor_tx, _) = tokio::sync::broadcast::channel(16);

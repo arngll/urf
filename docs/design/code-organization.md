@@ -306,6 +306,11 @@ What the programs share is in libraries, each with one subject:
 
 - `urf` has what every program uses: station identifiers and addresses,
   the client of the session interface, circuits, KDL.
+- `urf-config` has the station's configuration: its types, its parser
+  and its schema, and what follows from it for other parts of the
+  station, such as which service each address reaches and the identity
+  that stationd gives packetd.  It depends on `urf`, and `urf` does not
+  depend on it.
 - `urf-term`, the terminal discipline, as above.
 - What the Internet protocol programs share (message headers, the line
   reader and writer, TLS and serving), in a crate called
@@ -333,7 +338,7 @@ are those of the appendix's tables, tests included.
 | `urf::identity`, `urf::auth` | | `userd`, with a client library for the programs that log a user in |
 | `urf::tty` | 2,850 | `urf-term` |
 | `urf::serve`, `urf::tls` | | The Internet library; stationd alone uses them today |
-| `urf::config` | 8,600 | stationd reads `urf.kdl`; each service's stanza is defined beside that service |
+| `urf::config` | 8,600 | `urf-config`, a crate of its own at `config`, which every program that reads `urf.kdl` uses |
 | `urf::chat`, `urf::convers` | 1,490 | With `chatd` and its interface |
 | `ubbnode` | 17,300 | As today, speaking the session interface on RF calls and calling `userd`, `messagesd` and `chatd` in place of the station socket and the shared stores |
 
@@ -383,8 +388,9 @@ What does not move as it is, because it is what the design changes:
 `session`, `router`, `internet` and `ttylink` (the session daemon and
 its relay); `http`, which refers to `session` and `chat`; `mail`,
 `forward` and `services`, which refer to each other; and `urf::mail`,
-`urf::store`, `urf::identity` and `urf::config`, which refer to one
-another and are divided among `userd` and `messagesd`.
+`urf::store` and `urf::identity`, which refer to one another and are
+divided among `userd` and `messagesd`.  They refer to `urf::config` too,
+which becomes a crate of its own.
 
 ## Other changes to the tree
 
@@ -451,14 +457,15 @@ as the attachment to packetd is `urf::packetd`.
 This is about what other crates' tests build on, and not about `urf`'s
 own tests, which stay beside the code they test.  A shared type or
 interface in `urf` has a module `testing` beside it, behind the feature
-`test-util`: `station`, `mail::message` and `config` have the values
-that tests start from, `circuit` has a circuit that reads what the test
+`test-util`: `station` and `mail::message` have the values that tests
+start from, `circuit` has a circuit that reads what the test
 sends it, `packetd` has an attachment that answers as the test chooses,
 and `stationd` serves a station socket in the test.  The
 `testing` modules of the types also hold their `Arbitrary`
 implementations, which could not be in another crate, because proptest
 owns the trait and only the crate that owns `station::Id` may implement
-it.  `packet::double`, which four crates' tests attach to, stands in for
+it.  `urf-config` has a module `testing` in the same way, with the
+station configurations that tests start from.  `packet::double`, which four crates' tests attach to, stands in for
 packetd itself.  A service's own test helpers are in the service's
 crate, and what only live tests need, such as running a test in a
 network namespace of its own, is in `testkit`.
@@ -505,6 +512,7 @@ is still open.
 | Tests that start other programs | A package of their own, kept out of the default run as Omicron does it; the tests that start our own daemons go with them |
 | The shared types' names | As they are now, moved to where they belong: `urf::station::Id`, `urf::Callsign` |
 | The helpers that tests share | Each is in a `testing` module beside the code it stands in for; a service's own are in its crate, and what only live tests need is in `testkit`.  So are the helpers that run messagesd and userd for another crate's tests (the owner, 25 December) |
+| The station's configuration | One crate, `urf-config`, and all of it leaves `urf` (the owner, 25 December) |
 | The order of the moves | Once the tree is quiet, move everything that can move in one pass; then make it compile, pass its tests, and work in the live tests |
 | Documents | Stay in `docs/` |
 | Defects by subject in the tracker | Approved |
@@ -699,7 +707,7 @@ program that has the code it governs.  Today:
 | `docs/webd/design` (2) | **webd:** `webd.md`, `http-terminal.md` |
 | `docs/ubbnode/design` (7) | **ubbnode:** `bbs-mvc.md`, `command-definitions.md`, `composable-commands.md`, `rf-calls.md`, `session-modes.md`.  **`urf-forward` and the programs that use it:** `fbb-forward-model.md`, `abtp-wiring.md` |
 | `docs/ubbnode/formal` (14) | **`urf-forward` and messagesd:** the `fbb_forward` models |
-| `docs/stationd/design` (12) | **`urf` and `urf-term`:** `tty.md`, `monitor.md`, `config-schema.md`, `config-isomorphism.md`, `services-config.md`, `email-address.md`.  **stationd:** `session-manager.md`, `session-wiring.md`, `handlers.md`, `supervision.md`, `keyboard-to-keyboard.md`, `scope.md` |
+| `docs/stationd/design` (12) | **`urf` and `urf-term`:** `tty.md`, `monitor.md`, `email-address.md`.  **`urf-config`:** `config-schema.md`, `config-isomorphism.md`, `services-config.md`.  **stationd:** `session-manager.md`, `session-wiring.md`, `handlers.md`, `supervision.md`, `keyboard-to-keyboard.md`, `scope.md` |
 | `docs/timberwolf/design` (15) | Four of them describe scripts in `tools/` as they apply to the modem (`metrics-check.md`, `decode-check.md`, `coverage-check.md`, `fuzz-check.md`) |
 | `docs/design` (8) | `layering.md`, `code-organization.md`, `bbs-controller.md`, `message-areas.md`, `tools.md`, `quality-gates.md`, `quality-sweeps.md`, `linux-ax25-errata.md` |
 | `docs/lsockemud/design` (2) | lsockemud and librax25 together |

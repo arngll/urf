@@ -13,7 +13,6 @@
 //!   dialing a tonic service, the session interface's terms, the
 //!   packet.v1 client, the wait before trying again, tracing, and
 //!   signals.
-//! - [`config`]: the station configuration and its KDL parser.
 //! - [`store`]: the SQLite actor and what every store shares, with the
 //!   MHEARD store.
 //! - [`circuit`], [`session`], [`monitor`]: a program's end of
@@ -68,9 +67,6 @@ mod sync;
 pub mod telemetry;
 #[cfg(feature = "packet-api")]
 pub mod transport;
-
-#[cfg(feature = "full")]
-pub mod config;
 
 #[cfg(feature = "full")]
 pub mod store;

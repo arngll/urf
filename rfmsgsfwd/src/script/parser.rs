@@ -8,7 +8,7 @@ use std::time::Duration;
 use crate::script::types::MsgTypeFilter;
 
 use crate::script::types::ScriptCommand;
-use urf::config::TimeBand;
+use urf_config::TimeBand;
 use winnow::ascii::{Caseless, dec_uint, space1};
 use winnow::combinator::{eof, opt, preceded};
 use winnow::error::{ContextError, ErrMode};

@@ -7,9 +7,9 @@ use tokio::sync::broadcast;
 use internet_utils::handler::{Given, Handler};
 use internet_utils::serve::Connection;
 use internet_utils::services;
-use urf::config::RelayConfig;
 use urf::packetd::Protocol;
 use urf::stationd::lookup::{Lookup, Service};
+use urf_config::RelayConfig;
 use urf_relay::Login;
 
 const MONITOR: usize = 1;
@@ -22,7 +22,7 @@ struct Station {
 
 impl Station {
     async fn found(given: &Given, checks: bool, lookup: &Lookup) -> anyhow::Result<Self> {
-        let config = urf::config::load(&given.config)?;
+        let config = urf_config::load(&given.config)?;
         let login = if checks {
             Login::Checked(Box::new(services::userd(lookup).await?.auth))
         } else {

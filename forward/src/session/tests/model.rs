@@ -167,7 +167,7 @@ impl Peer {
 
 fn partner(offers: Offers) -> ForwardRemoteConfig {
     ForwardRemoteConfig {
-        forwarding: urf::config::Forwarding::Fbb { allow_b1: offers.b1, allow_b2: offers.b2 },
+        forwarding: urf_config::Forwarding::Fbb { allow_b1: offers.b1, allow_b2: offers.b2 },
         ..w1aw()
     }
 }

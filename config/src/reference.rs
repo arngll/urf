@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: ISC
 
-pub(crate) const REFERENCE: &str = include_str!("../../../docs/stationd/config.md");
+pub(crate) const REFERENCE: &str = include_str!("../../docs/stationd/config.md");
 
 /// The fenced `kdl` examples in the reference, those whose fence is
 /// tagged `tag` (`kdl station`), or every one of them for an empty tag.
@@ -44,7 +44,7 @@ mod tests {
     use std::collections::BTreeSet;
 
     use super::*;
-    use crate::config::{parse_kdl_station_config, schema};
+    use crate::{parse_kdl_station_config, schema};
 
     fn documented() -> BTreeSet<String> {
         let roots: BTreeSet<&str> = schema::STATION.keys.iter().map(|k| k.name).collect();

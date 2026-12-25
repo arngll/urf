@@ -3,7 +3,7 @@
 use std::ffi::OsString;
 use std::fmt;
 
-use crate::config::services::Program;
+use crate::services::Program;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CommandLine {

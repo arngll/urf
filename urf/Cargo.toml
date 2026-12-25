@@ -4,7 +4,7 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
-description = "What every urf program shares: domain types, configuration, circuits, the attachment to packetd, identity, stores and plumbing"
+description = "What every urf program shares: domain types, circuits, the attachment to packetd, identity, stores and plumbing"
 
 [features]
 default = ["full"]
@@ -48,8 +48,6 @@ full = [
     "packet-api",
     "port-file",
     "kdl",
-    "dep:anyhow",
-    "dep:argon2",
     "dep:async-trait",
     "retry",
     "dep:futures-util",
@@ -58,7 +56,6 @@ full = [
     "dep:jiff",
     "dep:kdl",
     "dep:keshvar",
-    "dep:lexopt",
     "dep:log",
     "dep:opentelemetry",
     "dep:opentelemetry-appender-tracing",
@@ -87,9 +84,7 @@ test-util = ["dep:proptest", "rustix?/event"]
 fuzz = ["full"]
 
 [dependencies]
-anyhow = { workspace = true, optional = true }
 backon = { workspace = true, optional = true }
-argon2 = { workspace = true, optional = true }
 async-trait = { workspace = true, optional = true }
 bitflags.workspace = true
 bitfield-struct = "0.13"
@@ -101,7 +96,6 @@ hyper-util = { workspace = true, optional = true }
 jiff = { workspace = true, optional = true }
 kdl = { workspace = true, optional = true }
 keshvar = { workspace = true, optional = true }
-lexopt = { workspace = true, optional = true }
 log = { workspace = true, optional = true }
 num_enum.workspace = true
 opentelemetry = { workspace = true, optional = true }

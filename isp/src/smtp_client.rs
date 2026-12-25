@@ -9,9 +9,9 @@
 use jiff::Timestamp;
 use mail_builder::MessageBuilder;
 
-use urf::config::Security;
-use urf::config::SmtpAccount;
 use urf::mail::Attachment;
+use urf_config::Security;
+use urf_config::SmtpAccount;
 
 /// SMTP client states.
 #[derive(Debug, Clone, PartialEq)]
@@ -207,7 +207,7 @@ fn base64(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use urf::config::Credentials;
+    use urf_config::Credentials;
 
     fn make_smtp() -> SmtpAccount {
         SmtpAccount {

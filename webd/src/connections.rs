@@ -17,10 +17,10 @@ use tokio_util::either::Either;
 use internet_utils::serve;
 use internet_utils::tls::{self, HandshakeError, TlsError, TlsState};
 use internet_utils::web::{NotAScheme, Scheme};
-use urf::config::Config;
-use urf::config::services::Tls;
 use urf::handover::Record;
 use urf::service::passing::Passed;
+use urf_config::Config;
+use urf_config::services::Tls;
 
 pub const MOST: usize = 1024;
 

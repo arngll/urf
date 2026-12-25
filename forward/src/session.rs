@@ -34,10 +34,10 @@ use crate::didadit::block::TooLarge;
 use crate::didadit::session::Action as DidaditAction;
 use crate::didadit::session::DidaditSession;
 use crate::fbb::transfer;
-use urf::config::DEFAULT_MAX_FBB_BLOCK_SIZE;
-use urf::config::ForwardRemoteConfig;
-use urf::config::Forwarding;
 use urf::mail::message;
+use urf_config::DEFAULT_MAX_FBB_BLOCK_SIZE;
+use urf_config::ForwardRemoteConfig;
+use urf_config::Forwarding;
 
 // ---------------------------------------------------------------------------
 // Actions & TX entry

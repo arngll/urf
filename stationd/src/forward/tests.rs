@@ -9,12 +9,12 @@ use tokio_util::sync::CancellationToken;
 
 use messagesd::test_util::{served, stores};
 use messagesd_client::forward::{Called, Handle};
-use urf::config::{ForwardRemoteConfig, MailConfig};
 use urf::mail::message;
 use urf::netrom::routing::{Destination, Quality, Tables, Word};
 use urf::station;
 use urf::time::Clock;
 use urf::transport::{self, Endpoint};
+use urf_config::{ForwardRemoteConfig, MailConfig};
 
 use super::calls;
 use super::in_process::InProcess;
@@ -72,7 +72,7 @@ fn answered_task_for(partner: ForwardRemoteConfig) -> (Handle, Calls, Cancellati
 }
 
 async fn calls_on_the_first_tick(
-    reverse: Option<urf::config::ReverseForwarding>,
+    reverse: Option<urf_config::ReverseForwarding>,
 ) -> Option<Endpoint> {
     let (_forward, mut calls, cancel) = answered_task_for(ForwardRemoteConfig {
         fwd_interval: Some(Duration::from_secs(60)),
@@ -108,7 +108,7 @@ async fn a_partner_is_called_at_once_when_the_sysop_says_so_and_only_once() {
 #[tokio::test(start_paused = true)]
 async fn a_reverse_partner_is_called_with_nothing_to_send() {
     assert_eq!(
-        calls_on_the_first_tick(Some(urf::config::ReverseForwarding { interval: None })).await,
+        calls_on_the_first_tick(Some(urf_config::ReverseForwarding { interval: None })).await,
         Some(Endpoint { called: transport::Called::Netrom { dst: id("W1AW") }, src: id("N7LEM") })
     );
 }
