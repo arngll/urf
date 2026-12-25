@@ -4,8 +4,7 @@ use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::Path;
 use std::time::Duration;
 
-use messagesd_client::delivery::Accepted;
-use messagesd_client::{Client, message};
+use messagesd_client::Client;
 use urf::station;
 use urf::station::testing::id;
 use urf::stationd::testing::serving::{self, Listening};
@@ -16,8 +15,6 @@ use urf_mail::message::testing::NOW;
 use crate::service::Taking;
 use crate::store::Stores;
 use crate::{Station, forward, service};
-
-pub mod bbs;
 
 pub struct Served {
     pub client: Client,
@@ -95,30 +92,4 @@ pub fn listening(listener: UnixListener, storage: &Path) -> Listening {
 
 pub fn listening_as(listener: UnixListener, stores: Stores, station: Station) -> Listening {
     Listening::on("messagesd", listener, || crate::router(stores, station).expect("a router"))
-}
-
-pub async fn stored(
-    messages: &message::Handle,
-    delivery: urf_mail::Delivery,
-) -> Result<urf_mail::message::Id, messagesd_client::forward::Rejection> {
-    messages.submit(delivery).await.map(Accepted::id)
-}
-
-pub fn forward_for(messages: &message::Handle) -> messagesd_client::forward::Handle {
-    let (tx, mut rx) = tokio::sync::mpsc::channel(8);
-    let messages = messages.clone();
-    tokio::spawn(async move {
-        while let Some(command) = rx.recv().await {
-            match command {
-                messagesd_client::forward::Command::ReceiveMessage { delivery, reply } => {
-                    let _ = reply.send(stored(&messages, delivery).await);
-                }
-                messagesd_client::forward::Command::RoutePending { reply } => {
-                    let _ = reply.send(Ok(0));
-                }
-                _ => {}
-            }
-        }
-    });
-    messagesd_client::forward::Handle::new(tx)
 }

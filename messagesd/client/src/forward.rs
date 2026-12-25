@@ -384,37 +384,6 @@ mod tests {
         assert!(matches!(err, Error::Gone), "expected Error::Gone, got: {err:?}");
     }
 
-    fn answering(outcome: Result<message::Id, Rejection>) -> Handle {
-        let mut outcome = Some(outcome);
-        crate::test_util::recording_forward(None, move |_| outcome.take().expect("asked once")).0
-    }
-
-    fn delivery() -> Delivery {
-        Delivery {
-            msg_type: message::Type::Personal,
-            from: "N7LEM".into(),
-            dst: urf_mail::message::testing::station("VK2DOT", ""),
-            bid: message::Bid::new("BID456"),
-            subject: "Hi".into(),
-            body: bytes::Bytes::from_static(b"body"),
-            attachments: Vec::new(),
-        }
-    }
-
-    #[tokio::test]
-    async fn a_message_kept_known_or_refused_by_the_filters_is_settled_and_a_failed_store_is_not() {
-        let vk2dot = station::Id::parse("VK2DOT").unwrap();
-        let duplicate = Rejection::DuplicateBid(message::Bid::new("BID456").unwrap());
-        for outcome in [Ok(message::Id(2)), Err(duplicate), Err(Rejection::Filtered)] {
-            assert_eq!(answering(outcome).store(delivery(), &vk2dot).await.ok(), Some(()));
-        }
-        let failed = answering(Err(Rejection::Store(crate::test_util::no_reply())));
-        assert_eq!(
-            failed.store(delivery(), &vk2dot).await.unwrap_err().to_string(),
-            "forward: messagesd: no reply within 30s"
-        );
-    }
-
     #[test]
     fn what_a_circuit_says_is_data_nothing_or_the_reason_it_is_gone() {
         use urf::circuit::{Close, Loss, Received, Reset, ResetReason};

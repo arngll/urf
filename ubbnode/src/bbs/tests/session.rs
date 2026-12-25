@@ -20,7 +20,7 @@ async fn seed(
     subject: &str,
     body: &str,
 ) -> message::Id {
-    let new = new_message(kind, from, dst, subject, messagesd::test_util::bbs::NOW);
+    let new = new_message(kind, from, dst, subject, urf_mail::message::testing::NOW);
     messages.create_message(new, body).await.unwrap()
 }
 
@@ -74,7 +74,7 @@ async fn a_request_is_for_a_user_when_the_session_has_not_proved_the_sysop() {
 async fn a_held_message_is_noticed_to(noticed: &str, sys_messages_to_sysop: bool) {
     let filters = MailFilterConfig { bad_words: vec!["spam".into()], ..Default::default() };
     let mail = MailConfig { filters, sys_messages_to_sysop, ..Default::default() };
-    let t = TestBbs::over(served_with(mail).client.messages);
+    let t = TestBbs::over(served_with(mail).client);
     let bbs = t.bbs("KZ2X");
 
     let held = bbs.store(Personal, to("VK2DOT", ""), "Offer", "cheap spam").await.unwrap();
@@ -248,7 +248,7 @@ async fn a_personal_message_shown_to_its_addressee_is_marked_read() {
     let id = seed(&t.messages, Personal, "W1AW", "N7LEM", "Hello", "body").await;
     read(&t.bbs("N7LEM"), "N7LEM/1").await;
     let header = t.messages.get_header(id, Requester::Station).await.unwrap().unwrap();
-    assert_eq!(header.read_at, Some(messagesd::test_util::bbs::NOW));
+    assert_eq!(header.read_at, Some(urf_mail::message::testing::NOW));
 }
 
 #[tokio::test]
@@ -269,7 +269,7 @@ async fn a_message_that_no_filter_matches_is_saved() {
 
 fn filtered(filters: MailFilterConfig) -> Bbs {
     let mail = MailConfig { filters, ..Default::default() };
-    TestBbs::over(served_with(mail).client.messages).bbs("N7LEM")
+    TestBbs::over(served_with(mail).client).bbs("N7LEM")
 }
 
 #[tokio::test]
@@ -367,7 +367,7 @@ async fn a_message_for_a_local_user_is_queued_for_no_one() {
 #[tokio::test]
 async fn a_user_with_no_profile_is_shown_a_blank_one_and_none_is_made() {
     let t = TestBbs::new();
-    let blank = profile::Profile::new(&who("N7LEM"), messagesd::test_util::bbs::NOW);
+    let blank = profile::Profile::new(&who("N7LEM"), urf_mail::message::testing::NOW);
     let shown = t.bbs("N7LEM").profile().await.unwrap();
     assert_eq!(shown.call.as_str(), "N7LEM");
     assert_eq!(shown, blank);
@@ -467,7 +467,7 @@ async fn a_copy_goes_to_another_station_word_for_word() {
 #[tokio::test]
 async fn the_bbs_stamps_and_ages_messages_by_the_clock_it_is_given() {
     let t = TestBbs::new();
-    let now = messagesd::test_util::bbs::NOW;
+    let now = urf_mail::message::testing::NOW;
     let bbs = t.bbs("K1ABC");
     let long_ago = now - jiff::SignedDuration::from_hours(24 * 40);
     let old = new_message(Personal, "W1AW", "K1ABC", "long ago", long_ago);

@@ -704,7 +704,7 @@ mod tests {
         let (ts, _cancel) = testkit::messagesd::spawn_station();
         let operator = urf::station::testing::who("K1ABC");
         ts.users.auth.set_password(&operator, "hunter2").await.unwrap();
-        let forward = messagesd::test_util::forward_for(&ts.messagesd.messages);
+        let forward = ts.messagesd.forward(&[]);
         let long = "a".repeat(5000);
         let commands = [
             b"EHLO client.example\r\nAUTH LOGIN\r\nSzFBQkM=\r\naHVudGVyMg==\r\n".as_slice(),
@@ -749,7 +749,7 @@ mod tests {
     #[tokio::test]
     async fn smtp_stores_the_bid_at_the_connection_time() {
         let (ts, _cancel) = testkit::messagesd::spawn_station();
-        let forward = messagesd::test_util::forward_for(&ts.messagesd.messages);
+        let forward = ts.messagesd.forward(&[]);
         let (stream, _peer) = tokio::io::duplex(4096);
         let mut conn = Connection {
             lines: Lines::new(stream, SILENCE),
@@ -796,7 +796,7 @@ mod tests {
      {
         use tokio::io::AsyncReadExt;
         let (ts, _cancel) = testkit::messagesd::spawn_station();
-        let forward = messagesd::test_util::forward_for(&ts.messagesd.messages);
+        let forward = ts.messagesd.forward(&[]);
         let (stream, mut client) = tokio::io::duplex(4096);
         let mut conn = Connection {
             lines: Lines::new(stream, SILENCE),
@@ -833,18 +833,11 @@ mod tests {
     #[tokio::test]
     async fn a_message_not_stored_for_every_recipient_is_451_so_that_the_client_sends_it_again() {
         use tokio::io::AsyncReadExt;
-        let (ts, _cancel) = testkit::messagesd::spawn_station();
-        let refused = urf_mail::message::testing::station("VK2DOT", "");
-        let (forward, _recorder) =
-            messagesd_client::test_util::recording_forward(None, move |delivery| {
-                if delivery.dst == refused {
-                    Err(messagesd_client::forward::Rejection::Store(
-                        messagesd_client::test_util::no_reply(),
-                    ))
-                } else {
-                    Ok(message::Id(1))
-                }
-            });
+        let mut config = urf_config::testing::config_with_bbs();
+        let mail = config.services.as_mut().and_then(|services| services.bbs.as_mut()).unwrap();
+        mail.filters.rej_to = vec!["VK2DOT".into()];
+        let (ts, _cancel) = testkit::messagesd::spawn_station_with_config(config);
+        let forward = ts.messagesd.forward(&[]);
         let (stream, mut client) = tokio::io::duplex(4096);
         let mut conn = Connection {
             lines: Lines::new(stream, SILENCE),
@@ -875,6 +868,9 @@ mod tests {
         let mut said = String::new();
         client.read_to_string(&mut said).await.unwrap();
         assert_eq!(said, "451 Requested action aborted: local error in processing\r\n");
+        let stored = ts.messagesd.messages.all_headers().await.unwrap();
+        let stored: Vec<_> = stored.into_iter().map(|header| header.dst).collect();
+        assert_eq!(stored, [urf_mail::message::testing::station("W1AW", "")]);
     }
 
     #[test]
@@ -902,7 +898,7 @@ mod tests {
     #[tokio::test]
     async fn the_same_text_sent_twice_without_a_message_id_is_two_messages() {
         let (ts, _cancel) = testkit::messagesd::spawn_station();
-        let forward = messagesd::test_util::forward_for(&ts.messagesd.messages);
+        let forward = ts.messagesd.forward(&[]);
         let (stream, _client) = tokio::io::duplex(4096);
         let mut conn = Connection {
             lines: Lines::new(stream, SILENCE),

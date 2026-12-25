@@ -67,7 +67,7 @@ mod tests {
     use crate::session::mock_io::MockIo;
     use crate::session::mode::Leave;
     use crate::session::mode::Next;
-    use crate::test_util::test_state;
+    use crate::test_util::{config_with_w1aw, spawn_station_with_config, test_state, w1aw};
     use urf::station::testing::id;
     use urf_forward::fbb::sid;
 
@@ -78,7 +78,7 @@ mod tests {
     #[tokio::test]
     async fn factory_creates_mode_when_configured() {
         let (ts, _cancel) = crate::test_util::spawn_station();
-        let forward = messagesd::test_util::bbs::forward_for(&ts.messagesd.messages);
+        let forward = ts.messagesd.forward(&[]);
         let make = factory(&ts.users, &ts.messagesd, forward, BbsConfig::default());
         let mut state = test_state();
 
@@ -94,8 +94,8 @@ mod tests {
 
     #[tokio::test]
     async fn the_prompt_ends_its_line_for_a_forwarding_partner_and_no_one_else() {
-        let (ts, _cancel) = crate::test_util::spawn_station();
-        let forward = messagesd::test_util::bbs::forward_for(&ts.messagesd.messages);
+        let (ts, _cancel) = spawn_station_with_config(config_with_w1aw());
+        let forward = ts.messagesd.forward(&[w1aw()]);
         let make = factory(&ts.users, &ts.messagesd, forward, BbsConfig::default());
 
         for (caller, prompt) in [("W1AW", "W1AW BBS>\n"), ("KZ2X", "KZ2X BBS> ")] {
@@ -112,7 +112,7 @@ mod tests {
         let (ts, _cancel) = crate::test_util::spawn_station();
         let kz2x = urf::station::testing::who("KZ2X");
         ts.users.auth.grant(&kz2x, userd_client::auth::Role::Sysop).await.unwrap();
-        let forward = messagesd::test_util::bbs::forward_for(&ts.messagesd.messages);
+        let forward = ts.messagesd.forward(&[]);
         let make = factory(&ts.users, &ts.messagesd, forward, BbsConfig::default());
         let mut state = State::new(id("KZ2X"), proven, id("N7LEM"), userd::test_util::sessions());
         let mut mode = make(&state).await.expect("a BBS");
@@ -143,7 +143,7 @@ mod tests {
         let (ts, _cancel) = crate::test_util::spawn_station();
         let kz2x = urf::station::testing::who("KZ2X");
         ts.users.auth.grant(&kz2x, userd_client::auth::Role::Sysop).await.unwrap();
-        let forward = messagesd::test_util::bbs::forward_for(&ts.messagesd.messages);
+        let forward = ts.messagesd.forward(&[]);
         let make = factory(&ts.users, &ts.messagesd, forward, BbsConfig::default());
         let mut state =
             State::new(id("KZ2X"), Proven::Nothing, id("N7LEM"), userd::test_util::sessions());

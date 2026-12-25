@@ -209,7 +209,7 @@ mod tests {
                 )),
                 messages: ts.messagesd.messages.clone(),
                 profiles: ts.users.profiles.clone(),
-                forward: messagesd::test_util::forward_for(&ts.messagesd.messages),
+                forward: ts.messagesd.forward(&[]),
                 auth: ts.users.auth.clone(),
             },
             Transfer::Upload,
@@ -268,7 +268,7 @@ mod tests {
             clock: urf::time::Clock::fixed(NOW),
             messages: messages.clone(),
             profiles: ts.users.profiles.clone(),
-            forward: messagesd::test_util::forward_for(&messages),
+            forward: ts.messagesd.forward(&[]),
             auth: ts.users.auth.clone(),
         };
         let (wire_tx, wire) = mpsc::unbounded_channel();

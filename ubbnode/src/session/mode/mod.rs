@@ -544,7 +544,9 @@ mod tests {
     use super::*;
     use crate::session::Proven;
     use crate::session::mock_io::MockIo;
-    use crate::test_util::{spawn_station, test_state};
+    use crate::test_util::{
+        config_with_w1aw, spawn_station, spawn_station_with_config, test_state, w1aw,
+    };
     use urf::station::testing::id;
 
     #[test]
@@ -790,40 +792,30 @@ mod tests {
 
     #[tokio::test]
     async fn abtp_from_a_caller_with_no_partner_block_ends_the_session() {
-        let (ts, _cancel) = spawn_station();
-        let (tx, mut rx) = tokio::sync::mpsc::channel(4);
-        let asked = tokio::spawn(async move {
-            let mut asked = Vec::new();
-            while let Some(cmd) = rx.recv().await {
-                match cmd {
-                    messagesd_client::forward::Command::Offer { remote, reply } => {
-                        asked.push(remote.to_string());
-                        let _ = reply.send(Ok(None));
-                    }
-                    other => panic!("unexpected {other:?}"),
-                }
-            }
-            asked
-        });
+        use urf::telemetry::testing::{keep_warnings, warnings_about};
+        keep_warnings();
+        let (ts, _cancel) = spawn_station_with_config(config_with_w1aw());
         let maker = Maker::with_mail(
             ts.handles(),
             MailHandles {
                 clock: urf::time::Clock::fixed(jiff::Timestamp::constant(1_700_000_000, 0)),
                 messages: ts.messagesd.messages.clone(),
                 profiles: ts.users.profiles.clone(),
-                forward: messagesd_client::forward::Handle::new(tx),
+                forward: ts.messagesd.forward(&[w1aw()]),
                 auth: ts.users.auth.clone(),
             },
         );
         let state =
             State::new(id("VK2DOT"), Proven::Nothing, id("N7LEM"), userd::test_util::sessions());
         let mut mode: Box<dyn Mode> = maker.abtp(&state).await;
-        drop(maker);
 
         let mut io = MockIo::new();
         let mut state =
             State::new(id("VK2DOT"), Proven::Nothing, id("N7LEM"), userd::test_util::sessions());
         assert_eq!(mode.run(io.tty(), &mut state).await, None);
-        assert_eq!(asked.await.unwrap(), vec!["VK2DOT".to_owned()]);
+        assert_eq!(
+            warnings_about("ABTP from VK2DOT"),
+            ["ABTP from VK2DOT: no partner block names it"]
+        );
     }
 }

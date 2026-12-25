@@ -167,12 +167,14 @@ enum Error {
 mod tests {
     use super::*;
 
+    use messagesd::test_util::Served;
     use urf::circuit::Received;
     use urf::circuit::pair;
     use urf_forward::abtp::Inbound;
     use urf_forward::abtp::handshake;
     use urf_forward::abtp::inbound;
     use urf_mail::message;
+    use urf_mail::message::testing::{NOW, new_message};
     use userd_client::srp;
 
     fn id(s: &str) -> station::Id {
@@ -190,13 +192,19 @@ mod tests {
         }
     }
 
-    fn recording_forward() -> (
-        messagesd_client::forward::Handle,
-        tokio::task::JoinHandle<messagesd_client::test_util::Recorded>,
-    ) {
-        messagesd_client::test_util::recording_forward(None, |_| {
-            panic!("an outgoing session stores nothing")
-        })
+    fn messagesd_holding(count: usize) -> Served {
+        let served = messagesd::test_util::served();
+        for _ in 0..count {
+            let new = new_message(message::Type::Personal, "N7LEM", "VK2DOT", "Hi", NOW);
+            let queued = served.stores.messages.create_message(new, "body").unwrap();
+            let to = vec![id("VK2DOT")];
+            served.stores.messages.enqueue_for_remotes(queued, to, NOW).unwrap();
+        }
+        served
+    }
+
+    fn unconfirmed(messagesd: &Served) -> Vec<message::Id> {
+        messagesd.stores.messages.pending_for_remote(&id("VK2DOT")).unwrap()
     }
 
     async fn answer(far: &Circuit, frame: Vec<u8>) {
@@ -293,7 +301,8 @@ mod tests {
     async fn every_acknowledged_message_is_confirmed_and_the_session_ends() {
         let (mut near, far) = pair(8);
         let partner = partner(far, "s3cret", Ok(()));
-        let (fwd, confirmed) = recording_forward();
+        let messagesd = messagesd_holding(2);
+        let fwd = messagesd.client.forward(&[]);
         let queue = vec![entry(1, b"first"), entry(2, b"second")];
 
         session(
@@ -307,20 +316,17 @@ mod tests {
         .await
         .unwrap();
         near.disconnect();
-        drop(fwd);
 
         assert_eq!(partner.await.unwrap(), vec![b"first".to_vec(), b"second".to_vec()]);
-        assert_eq!(
-            confirmed.await.unwrap().confirmed,
-            vec![(message::Id(1), id("VK2DOT")), (message::Id(2), id("VK2DOT"))]
-        );
+        assert_eq!(unconfirmed(&messagesd), []);
     }
 
     #[tokio::test]
     async fn a_wrong_password_is_refused_before_any_mail_is_sent() {
         let (mut near, far) = pair(8);
         let partner = partner(far, "s3cret", Ok(()));
-        let (fwd, confirmed) = recording_forward();
+        let messagesd = messagesd_holding(1);
+        let fwd = messagesd.client.forward(&[]);
 
         let err = session(
             &fwd,
@@ -333,18 +339,18 @@ mod tests {
         .await
         .unwrap_err();
         near.disconnect();
-        drop(fwd);
 
         assert_eq!(err.to_string(), "the handshake failed: refused: the caller's proof is wrong");
         assert_eq!(partner.await.unwrap(), Vec::<Vec<u8>>::new());
-        assert_eq!(confirmed.await.unwrap().confirmed, vec![]);
+        assert_eq!(unconfirmed(&messagesd), [message::Id(1)]);
     }
 
     #[tokio::test]
     async fn a_refused_message_is_not_confirmed() {
         let (mut near, far) = pair(8);
         let partner = partner(far, "s3cret", Err("no room".into()));
-        let (fwd, confirmed) = recording_forward();
+        let messagesd = messagesd_holding(1);
+        let fwd = messagesd.client.forward(&[]);
 
         session(
             &fwd,
@@ -357,16 +363,16 @@ mod tests {
         .await
         .unwrap();
         near.disconnect();
-        drop(fwd);
 
         assert_eq!(partner.await.unwrap(), vec![b"first".to_vec()]);
-        assert_eq!(confirmed.await.unwrap().confirmed, vec![]);
+        assert_eq!(unconfirmed(&messagesd), [message::Id(1)]);
     }
 
     #[tokio::test]
     async fn a_partner_that_hangs_up_during_the_handshake_ends_the_session() {
         let (mut near, mut far) = pair(8);
-        let (fwd, confirmed) = recording_forward();
+        let messagesd = messagesd_holding(1);
+        let fwd = messagesd.client.forward(&[]);
         let hangup = tokio::spawn(async move {
             let Ok(Received::Data(_)) = far.recv().await else { panic!() };
             far.disconnect();
@@ -382,17 +388,17 @@ mod tests {
         )
         .await
         .unwrap_err();
-        drop(fwd);
 
         assert_eq!(err.to_string(), "the handshake failed: the partner hung up");
         hangup.await.unwrap();
-        assert_eq!(confirmed.await.unwrap().confirmed, vec![]);
+        assert_eq!(unconfirmed(&messagesd), [message::Id(1)]);
     }
 
     #[tokio::test]
     async fn a_partner_that_hangs_up_mid_exchange_leaves_the_rest_unanswered() {
         let (mut near, mut far) = pair(8);
-        let (fwd, confirmed) = recording_forward();
+        let messagesd = messagesd_holding(1);
+        let fwd = messagesd.client.forward(&[]);
         let reg = srp::register(&mut rand::rng(), b"N7LEM", b"s3cret");
         let hangup = tokio::spawn(async move {
             let mut frames = Frames::default();
@@ -411,17 +417,17 @@ mod tests {
         )
         .await
         .unwrap_err();
-        drop(fwd);
 
         assert_eq!(err.to_string(), "the partner hung up with 1 message(s) unanswered");
         hangup.await.unwrap();
-        assert_eq!(confirmed.await.unwrap().confirmed, vec![]);
+        assert_eq!(unconfirmed(&messagesd), [message::Id(1)]);
     }
 
     #[tokio::test(start_paused = true)]
     async fn a_silent_partner_is_given_up_on() {
         let (mut near, far) = pair(8);
-        let (fwd, _confirmed) = recording_forward();
+        let messagesd = messagesd_holding(1);
+        let fwd = messagesd.client.forward(&[]);
         let t0 = tokio::time::Instant::now();
 
         let err = session(
@@ -444,7 +450,8 @@ mod tests {
     async fn a_frame_the_partner_never_heard_is_sent_again_after_the_retransmit_wait() {
         let (mut near, far) = pair(8);
         let partner = partner_losing(far, "s3cret", Ok(()), Some(1));
-        let (fwd, confirmed) = recording_forward();
+        let messagesd = messagesd_holding(1);
+        let fwd = messagesd.client.forward(&[]);
         let t0 = tokio::time::Instant::now();
 
         session(
@@ -459,17 +466,17 @@ mod tests {
         .unwrap();
         let waited = t0.elapsed();
         near.disconnect();
-        drop(fwd);
 
         assert!(waited >= RETRANSMIT_WAIT && waited < ANSWER_WAIT, "waited {waited:?}");
         assert_eq!(partner.await.unwrap(), vec![b"first".to_vec()]);
-        assert_eq!(confirmed.await.unwrap().confirmed, vec![(message::Id(1), id("VK2DOT"))]);
+        assert_eq!(unconfirmed(&messagesd), []);
     }
 
     #[tokio::test(start_paused = true)]
     async fn a_partner_silent_after_the_handshake_is_sent_the_message_again_then_given_up_on() {
         let (mut near, mut far) = pair(8);
-        let (fwd, confirmed) = recording_forward();
+        let messagesd = messagesd_holding(1);
+        let fwd = messagesd.client.forward(&[]);
         let reg = srp::register(&mut rand::rng(), b"N7LEM", b"s3cret");
         let silent = tokio::spawn(async move {
             let mut frames = Frames::default();
@@ -494,20 +501,20 @@ mod tests {
         .unwrap_err();
         let waited = t0.elapsed();
         near.disconnect();
-        drop(fwd);
 
         assert_eq!(err.to_string(), "no answer in 300s with 1 message(s) unanswered");
         assert_eq!(waited, ANSWER_WAIT);
         let sends = (ANSWER_WAIT.as_secs() / RETRANSMIT_WAIT.as_secs()) as usize;
         assert_eq!(silent.await.unwrap(), 2 * sends);
-        assert_eq!(confirmed.await.unwrap().confirmed, vec![]);
+        assert_eq!(unconfirmed(&messagesd), [message::Id(1)]);
     }
 
     #[tokio::test]
     async fn an_empty_queue_identifies_itself_and_ends() {
         let (mut near, far) = pair(8);
         let partner = partner(far, "s3cret", Ok(()));
-        let (fwd, _confirmed) = recording_forward();
+        let messagesd = messagesd_holding(0);
+        let fwd = messagesd.client.forward(&[]);
 
         session(
             &fwd,

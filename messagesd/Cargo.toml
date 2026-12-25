@@ -10,7 +10,7 @@ description = "The service that keeps the station's messages and its forwarding 
 workspace = true
 
 [features]
-test-util = ["messagesd-client/test-util", "urf/test-util", "urf-mail/test-util"]
+test-util = ["urf/test-util", "urf-mail/test-util"]
 
 [dependencies]
 anyhow.workspace = true

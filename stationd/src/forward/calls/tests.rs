@@ -3,17 +3,14 @@
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
-use tokio::sync::mpsc::{self, UnboundedReceiver, UnboundedSender};
-use tokio::sync::oneshot;
-
-use messagesd_client::forward::Command;
-use messagesd_client::fwd_history::Outcome;
+use messagesd::test_util::{served, served_with};
+use messagesd_client::hadr;
 use urf::dial::Address;
 use urf::packetd::Protocol;
 use urf::stationd::lookup::Service;
 use urf::telemetry::TelemetryConfig;
 use urf_config::{ForwardRemoteConfig, MailConfig};
-use urf_forward::test_util::tx_entry;
+use urf_mail::message::testing::{self, NOW, new_message};
 
 use super::program::{LONGEST, Rfmsgsfwd, Settings};
 use super::*;
@@ -33,47 +30,18 @@ fn script(dir: &Path, body: &str) -> PathBuf {
 }
 
 struct Station {
-    calls: mpsc::Sender<Call>,
-    failed: UnboundedReceiver<station::Id>,
+    forward: Handle,
+    hadr: hadr::Handle,
+    failures: u32,
     placing: JoinHandle<()>,
     arriving: CancellationToken,
     stopping: CancellationToken,
 }
 
-async fn messagesd(
-    mut asked: mpsc::Receiver<Command>,
-    calls: mpsc::Receiver<Call>,
-    failed: UnboundedSender<station::Id>,
-) {
-    let mut calls = Some(calls);
-    while let Some(command) = asked.recv().await {
-        match command {
-            Command::PlaceCalls { reply } => {
-                let _ = reply.send(Ok(calls.take().expect("asked once")));
-            }
-            Command::TxQueue { reply, .. } => {
-                let _ = reply.send(Ok(vec![tx_entry(1, "BID1", "VK2DOT", b"hello")]));
-            }
-            Command::SessionEnded { remote, destinations, outcome, reply } => {
-                assert_eq!(destinations, [urf_mail::message::At::new("NOAM").unwrap()]);
-                assert!(matches!(outcome, Outcome::Failed { .. }), "{outcome:?}");
-                failed.send(remote).unwrap();
-                let _ = reply.send(Ok(()));
-            }
-            other => panic!("{other:?}"),
-        }
-    }
-}
-
 impl Station {
-    fn with(path: PathBuf, longest: Duration) -> Self {
-        let mail = MailConfig {
-            forward_remotes: vec![
-                ForwardRemoteConfig::new(id("W1AW-3")),
-                ForwardRemoteConfig::new(id("VK2DOT")),
-            ],
-            ..MailConfig::default()
-        };
+    async fn with(path: PathBuf, longest: Duration) -> Self {
+        let partners = ["W1AW-3", "VK2DOT"].map(|partner| ForwardRemoteConfig::new(id(partner)));
+        let mail = MailConfig { forward_remotes: partners.to_vec(), ..MailConfig::default() };
         let messagesd_at = (Service::Messagesd, Address::Unix("/run/urf/messagesd.sock".into()));
         let program = Rfmsgsfwd::new(Settings {
             path,
@@ -84,35 +52,60 @@ impl Station {
             telemetry: &TelemetryConfig::default(),
             longest,
         });
-        let (commands, asked) = mpsc::channel(4);
-        let (calls, placed) = mpsc::channel(4);
-        let (tell, failed) = mpsc::unbounded_channel();
-        tokio::spawn(messagesd(asked, placed, tell));
+        let messagesd = messagesd_that_also_knows_k1abc(mail);
+        let forward = messagesd.forward(&[]);
         let (arriving, stopping) = (CancellationToken::new(), CancellationToken::new());
         let placing = spawn(
             Setup {
-                forward: Handle::new(commands),
-                partners: mail.forward_remotes.iter().map(|partner| partner.id).collect(),
+                forward: forward.clone(),
+                partners: partners.iter().map(|partner| partner.id).collect(),
                 program: Arc::new(program),
             },
             arriving.clone(),
             stopping.clone(),
         );
-        Self { calls, failed, placing, arriving, stopping }
+        let station =
+            Self { forward, hadr: messagesd.hadr, failures: 0, placing, arriving, stopping };
+        station.answers_for_k1abc(Called::NotAPartner).await;
+        station
+    }
+
+    async fn answers_for_k1abc(&self, expected: Called) {
+        let answered = async {
+            while self.call("K1ABC").await != expected {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        };
+        tokio::time::timeout(WITHIN, answered).await.unwrap();
     }
 
     async fn call(&self, partner: &str) -> Called {
-        let (reply, answer) = oneshot::channel();
-        self.calls.send(Call { remote: id(partner), reply }).await.unwrap();
-        tokio::time::timeout(WITHIN, answer).await.unwrap().unwrap()
+        let partner = id(partner);
+        let called = self.forward.forward_now(&partner);
+        tokio::time::timeout(WITHIN, called).await.unwrap().unwrap()
     }
 
     async fn told_failed(&mut self) -> station::Id {
-        tokio::time::timeout(WITHIN, self.failed.recv()).await.unwrap().unwrap()
+        self.failures += 1;
+        let told = async {
+            loop {
+                let history = self.hadr.destinations().await.unwrap();
+                if let [noam] = &history[..]
+                    && let [partner] = &noam.partners[..]
+                    && partner.fail_count == self.failures
+                {
+                    assert_eq!((noam.dst.as_str(), partner.success_count), ("NOAM", 0));
+                    return partner.id;
+                }
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        };
+        tokio::time::timeout(WITHIN, told).await.unwrap()
     }
 
-    async fn is_told_of_no_failure(&mut self) -> bool {
-        tokio::time::timeout(WITHOUT_ONE, self.failed.recv()).await.is_err()
+    async fn is_told_of_no_failure(&self) -> bool {
+        tokio::time::sleep(WITHOUT_ONE).await;
+        self.hadr.destinations().await.unwrap().is_empty()
     }
 
     async fn stop(self) {
@@ -120,6 +113,18 @@ impl Station {
         self.stopping.cancel();
         tokio::time::timeout(WITHIN, self.placing).await.unwrap().unwrap();
     }
+}
+
+fn messagesd_that_also_knows_k1abc(mut mail: MailConfig) -> messagesd_client::Client {
+    mail.forward_remotes.push(ForwardRemoteConfig::new(id("K1ABC")));
+    let messagesd = served_with(mail);
+    let new = urf_mail::message::New {
+        dst: testing::station("VK2DOT", "NOAM"),
+        ..new_message(urf_mail::message::Type::Personal, "N7LEM", "VK2DOT", "Hello", NOW)
+    };
+    let queued = messagesd.stores.messages.create_message(new, "hello").unwrap();
+    messagesd.stores.messages.enqueue_for_remotes(queued, vec![id("W1AW-3")], NOW).unwrap();
+    messagesd.client
 }
 
 async fn text_of(path: &Path) -> String {
@@ -142,7 +147,7 @@ async fn a_call_starts_the_program_with_the_partner_the_station_socket_and_its_s
          env | grep '^URF_' | LC_ALL=C sort; }} > part\nmv part given",
         dir.path().display()
     );
-    let station = Station::with(script(dir.path(), &body), LONGEST);
+    let station = Station::with(script(dir.path(), &body), LONGEST).await;
     assert_eq!(station.call("W1AW-3").await, Called::Started);
     assert_eq!(
         text_of(&dir.path().join("given")).await,
@@ -183,7 +188,7 @@ fn client(descriptor: &'static [u8]) -> urf::station::wire::Client {
 async fn a_partner_has_one_program_at_a_time_and_another_partner_has_its_own() {
     let dir = tempfile::tempdir().unwrap();
     let body = format!("echo \"$1\" >> {}/started\nexec sleep 60", dir.path().display());
-    let station = Station::with(script(dir.path(), &body), LONGEST);
+    let station = Station::with(script(dir.path(), &body), LONGEST).await;
     assert_eq!(station.call("W1AW-3").await, Called::Started);
     assert_eq!(text_of(&dir.path().join("started")).await, "W1AW-3\n");
     assert_eq!(station.call("W1AW-3").await, Called::AlreadyForwarding);
@@ -195,7 +200,7 @@ async fn a_partner_has_one_program_at_a_time_and_another_partner_has_its_own() {
 #[tokio::test]
 async fn a_program_that_ends_well_has_told_its_outcome_itself() {
     let dir = tempfile::tempdir().unwrap();
-    let mut station = Station::with(script(dir.path(), "exit 0"), LONGEST);
+    let station = Station::with(script(dir.path(), "exit 0"), LONGEST).await;
     assert_eq!(station.call("W1AW-3").await, Called::Started);
     assert!(station.is_told_of_no_failure().await);
     station.stop().await;
@@ -204,7 +209,7 @@ async fn a_program_that_ends_well_has_told_its_outcome_itself() {
 #[tokio::test]
 async fn a_program_that_fails_is_a_failed_call_and_the_partner_can_be_called_again() {
     let dir = tempfile::tempdir().unwrap();
-    let mut station = Station::with(script(dir.path(), "exit 1"), LONGEST);
+    let mut station = Station::with(script(dir.path(), "exit 1"), LONGEST).await;
     for _ in 0..2 {
         while station.call("W1AW-3").await == Called::AlreadyForwarding {
             tokio::time::sleep(Duration::from_millis(20)).await;
@@ -217,7 +222,7 @@ async fn a_program_that_fails_is_a_failed_call_and_the_partner_can_be_called_aga
 #[tokio::test]
 async fn a_program_that_is_killed_is_a_failed_call() {
     let dir = tempfile::tempdir().unwrap();
-    let mut station = Station::with(script(dir.path(), "kill -KILL $$"), LONGEST);
+    let mut station = Station::with(script(dir.path(), "kill -KILL $$"), LONGEST).await;
     assert_eq!(station.call("W1AW-3").await, Called::Started);
     assert_eq!(station.told_failed().await, id("W1AW-3"));
     station.stop().await;
@@ -227,7 +232,7 @@ async fn a_program_that_is_killed_is_a_failed_call() {
 async fn a_program_that_outlives_its_bound_is_ended_and_is_a_failed_call() {
     let dir = tempfile::tempdir().unwrap();
     let program = script(dir.path(), "exec sleep 60");
-    let mut station = Station::with(program, Duration::from_millis(200));
+    let mut station = Station::with(program, Duration::from_millis(200)).await;
     assert_eq!(station.call("W1AW-3").await, Called::Started);
     assert_eq!(station.told_failed().await, id("W1AW-3"));
     station.stop().await;
@@ -235,7 +240,7 @@ async fn a_program_that_outlives_its_bound_is_ended_and_is_a_failed_call() {
 
 #[tokio::test]
 async fn a_program_that_cannot_be_started_is_a_failed_call() {
-    let mut station = Station::with("/no/such/program".into(), LONGEST);
+    let mut station = Station::with("/no/such/program".into(), LONGEST).await;
     assert_eq!(station.call("W1AW-3").await, Called::Failed);
     assert_eq!(station.told_failed().await, id("W1AW-3"));
     station.stop().await;
@@ -248,7 +253,7 @@ async fn stopping_ends_the_programs_that_run() {
         "cd {}\ntrap 'echo > stopped; exit 0' TERM\necho > up\nwhile :; do sleep 0.1; done",
         dir.path().display()
     );
-    let station = Station::with(script(dir.path(), &body), LONGEST);
+    let station = Station::with(script(dir.path(), &body), LONGEST).await;
     assert_eq!(station.call("W1AW-3").await, Called::Started);
     text_of(&dir.path().join("up")).await;
     station.stop().await;
@@ -263,12 +268,12 @@ async fn once_no_more_programs_are_started_the_one_that_runs_goes_on_until_it_is
          while :; do [ -e ask ] && echo > answered; sleep 0.1; done",
         dir.path().display()
     );
-    let station = Station::with(script(dir.path(), &body), LONGEST);
+    let station = Station::with(script(dir.path(), &body), LONGEST).await;
     assert_eq!(station.call("W1AW-3").await, Called::Started);
     text_of(&dir.path().join("started")).await;
 
     station.arriving.cancel();
-    tokio::time::timeout(WITHIN, station.calls.closed()).await.expect("no more calls are taken");
+    station.answers_for_k1abc(Called::Failed).await;
     std::fs::write(dir.path().join("ask"), "").unwrap();
     text_of(&dir.path().join("answered")).await;
     assert!(!dir.path().join("stopped").exists());
@@ -290,20 +295,17 @@ async fn whoever_places_calls_asks_again_after_messagesd_has_restarted() {
             panic!("asked to call {partner}")
         }
     }
-    let (commands, mut received) = mpsc::channel(4);
+    let forward = served().client.forward(&[]);
     let stopping = CancellationToken::new();
     spawn(
-        Setup {
-            forward: Handle::new(commands),
-            partners: HashSet::new(),
-            program: Arc::new(Nothing),
-        },
+        Setup { forward: forward.clone(), partners: HashSet::new(), program: Arc::new(Nothing) },
         stopping.clone(),
         stopping.clone(),
     );
     for _ in 0..2 {
-        let asked = tokio::time::timeout(Duration::from_secs(60), received.recv()).await.unwrap();
-        assert!(matches!(asked, Some(Command::PlaceCalls { .. })), "{asked:?}");
+        let mut calls = forward.place_calls().await.unwrap();
+        let call = tokio::time::timeout(Duration::from_secs(60), calls.recv()).await;
+        assert!(matches!(call, Ok(None)), "{call:?}");
     }
     stopping.cancel();
 }

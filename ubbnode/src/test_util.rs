@@ -9,6 +9,7 @@ use tokio_util::sync::CancellationToken;
 
 use urf::monitor::MonitorLog;
 use urf_config::testing::config;
+use urf_config::{ForwardRemoteConfig, MailConfig};
 
 /// A test station, with public fields for tests to use directly.
 pub(crate) struct TestStation {
@@ -39,6 +40,23 @@ impl std::ops::Deref for TestStation {
 /// itself.  No background tasks are started here.
 pub(crate) fn spawn_station() -> (TestStation, CancellationToken) {
     spawn_station_with_config(config())
+}
+
+pub(crate) fn w1aw() -> ForwardRemoteConfig {
+    ForwardRemoteConfig {
+        to_calls: vec!["W1AW".into()],
+        ..ForwardRemoteConfig::new(urf::station::testing::id("W1AW"))
+    }
+}
+
+pub(crate) fn mail_with_w1aw() -> MailConfig {
+    MailConfig { forward_remotes: vec![w1aw()], ..MailConfig::default() }
+}
+
+pub(crate) fn config_with_w1aw() -> urf_config::Config {
+    let mut config = config();
+    config.services.get_or_insert_with(Default::default).bbs = Some(mail_with_w1aw());
+    config
 }
 
 /// Create a [`TestStation`] from a custom configuration.

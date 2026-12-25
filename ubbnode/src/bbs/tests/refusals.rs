@@ -11,7 +11,7 @@ use crate::definitions::Value;
 
 async fn with_a_message_for_k1abc(kind: message::Type) -> TestBbs {
     let t = TestBbs::new();
-    let new = new_message(kind, "W1AW", "K1ABC", "Theirs", messagesd::test_util::bbs::NOW);
+    let new = new_message(kind, "W1AW", "K1ABC", "Theirs", urf_mail::message::testing::NOW);
     assert_eq!(t.messages.create_message(new, "secret").await.unwrap(), message::Id(1));
     t
 }

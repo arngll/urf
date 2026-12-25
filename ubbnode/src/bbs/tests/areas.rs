@@ -26,28 +26,29 @@ async fn arrives(
         from,
         to,
         subject,
-        messagesd::test_util::bbs::NOW,
+        urf_mail::message::testing::NOW,
     );
     messages.create_message(new, "text").await.unwrap();
 }
 
-async fn station_with_mail() -> messagesd_client::message::Handle {
+async fn station_with_mail() -> messagesd_client::Client {
     use messagesd::test_util::{served_as, station, stores};
     let gateway =
         messagesd::Station { isp_gateway: true, ..station(&urf::station::testing::id("N7LEM")) };
-    let messages = served_as(stores(), gateway).client.messages;
-    arrives(&messages, Bulletin, "W1AW", "WX", "Rain").await;
-    arrives(&messages, Personal, "W1AW", "N7LEM", "Hello").await;
-    arrives(&messages, Bulletin, "KZ2X", "WX", "Snow").await;
-    arrives(&messages, Personal, "KZ2X", "N7LEM", "Lunch").await;
-    arrives(&messages, Personal, "W1AW", "K1ABC", "Theirs").await;
-    arrives(&messages, Bulletin, "W1AW", "DX", "Opening").await;
-    messages
+    let messagesd = served_as(stores(), gateway).client;
+    let messages = &messagesd.messages;
+    arrives(messages, Bulletin, "W1AW", "WX", "Rain").await;
+    arrives(messages, Personal, "W1AW", "N7LEM", "Hello").await;
+    arrives(messages, Bulletin, "KZ2X", "WX", "Snow").await;
+    arrives(messages, Personal, "KZ2X", "N7LEM", "Lunch").await;
+    arrives(messages, Personal, "W1AW", "K1ABC", "Theirs").await;
+    arrives(messages, Bulletin, "W1AW", "DX", "Opening").await;
+    messagesd
 }
 
-fn ui_of(messages: &messagesd_client::message::Handle, call: &str) -> TextUi {
+fn ui_of(messagesd: &messagesd_client::Client, call: &str) -> TextUi {
     let config = BbsConfig { isp_gateway: true, ..BbsConfig::default() };
-    TestBbs { config, ..TestBbs::over(messages.clone()) }.ui(call)
+    TestBbs { config, ..TestBbs::over(messagesd.clone()) }.ui(call)
 }
 
 #[tokio::test]
@@ -111,13 +112,13 @@ async fn ones_own_area_may_be_empty() {
 
 #[tokio::test]
 async fn an_area_counts_the_messages_it_has_and_not_its_highest_number() {
-    let messages = station_with_mail().await;
-    let mut ui = ui_of(&messages, "N7LEM");
+    let messagesd = station_with_mail().await;
+    let mut ui = ui_of(&messagesd, "N7LEM");
     assert_eq!(
         say(&mut ui, "K 1-2").await,
         said("Message /N7LEM/1 killed.\nMessage /N7LEM/2 killed.\n")
     );
-    arrives(&messages, Personal, "W1AW", "N7LEM", "Again").await;
+    arrives(&messagesd.messages, Personal, "W1AW", "N7LEM", "Again").await;
     assert_eq!(say(&mut ui, "AREA").await, said("Area /N7LEM: 1 message, 1 new.\n"));
     assert_eq!(say(&mut ui, "L").await, listing(&["    3 P   N    W1AW       N7LEM      Again\n"]));
 }
@@ -188,18 +189,18 @@ async fn a_sender_may_name_the_message_in_the_area_of_whom_it_is_to() {
 
 #[tokio::test]
 async fn mail_to_the_internet_is_in_its_senders_sent_area() {
-    let messages = station_with_mail().await;
-    let mut ui = ui_of(&messages, "N7LEM");
+    let messagesd = station_with_mail().await;
+    let mut ui = ui_of(&messagesd, "N7LEM");
     assert_eq!(say(&mut ui, "AREA SENT").await, said("Area /N7LEM/SENT: 0 messages, 0 new.\n"));
     compose(&mut ui, "/N7LEM/SENT/1", "SMTP:a@b.example", "Hi", "body").await;
     assert_eq!(say(&mut ui, "AREA sent").await, said("Area /N7LEM/SENT: 1 message, 0 new.\n"));
     assert_eq!(say(&mut ui, "LR").await, listing(&["    1 P   N    N7LEM      a@b.exampl Hi\n"]));
-    let mut other = ui_of(&messages, "VK2DOT");
+    let mut other = ui_of(&messagesd, "VK2DOT");
     assert_eq!(
         say_as(&mut other, "VK2DOT", "AREA N7LEM/SENT").await,
         said("No area /N7LEM/SENT.\n")
     );
-    let mut sysop = ui_of(&messages, "KZ2X");
+    let mut sysop = ui_of(&messagesd, "KZ2X");
     assert_eq!(
         say_as_sysop(&mut sysop, "KZ2X", "AREA N7LEM/SENT").await,
         said("Area /N7LEM/SENT: 1 message, 1 new.\n")
@@ -216,8 +217,8 @@ const FOG: &str = "    2 B   N    N7LEM      WX         Fog\n";
 const NOTE: &str = "    3 P   N    N7LEM      N7LEM      Note\n";
 const HI: &str = "    4 P   N    N7LEM      a@b.exampl Hi\n";
 
-async fn n7lem_who_has_sent_four(messages: &messagesd_client::message::Handle) -> TextUi {
-    let mut ui = ui_of(messages, "N7LEM");
+async fn n7lem_who_has_sent_four(messagesd: &messagesd_client::Client) -> TextUi {
+    let mut ui = ui_of(messagesd, "N7LEM");
     compose(&mut ui, "/N7LEM/SENT/1", "K1ABC", "Yes", "At noon").await;
     compose(&mut ui, "/N7LEM/SENT/2", "/bulletin WX", "Fog", "Thick").await;
     compose(&mut ui, "/N7LEM/SENT/3", "N7LEM", "Note", "Buy solder").await;
@@ -367,9 +368,9 @@ async fn a_sequence_is_listed_within_the_area_it_was_marked_in() {
 
 #[tokio::test]
 async fn nobody_else_finds_a_message_in_a_users_sent_area() {
-    let messages = station_with_mail().await;
-    n7lem_who_has_sent_four(&messages).await;
-    let mut other = ui_of(&messages, "K1ABC");
+    let messagesd = station_with_mail().await;
+    n7lem_who_has_sent_four(&messagesd).await;
+    let mut other = ui_of(&messagesd, "K1ABC");
     for (line, answer) in [
         ("AREA N7LEM/SENT", "No area /N7LEM/SENT.\n"),
         ("R N7LEM/SENT/1", "Message not found.\n"),
@@ -382,7 +383,7 @@ async fn nobody_else_finds_a_message_in_a_users_sent_area() {
     ] {
         assert_eq!(say_as(&mut other, "K1ABC", line).await, said(answer), "{line}");
     }
-    let mut sysop = ui_of(&messages, "KZ2X");
+    let mut sysop = ui_of(&messagesd, "KZ2X");
     assert_eq!(say_as_sysop(&mut sysop, "KZ2X", "L N7LEM/SENT/1").await, listing(&[YES]));
 }
 

@@ -287,30 +287,30 @@ mod tests {
     use tokio::sync::mpsc;
     use tokio::time::sleep;
 
-    use crate::forward::Rejection;
+    use crate::fwd_history::{DestinationHistory, PartnerStats};
+    use crate::test_util::{Served, served};
     use urf::circuit::Close;
     use urf::circuit::pair;
     use urf_forward::fbb::lzhuf;
     use urf_forward::fbb::sid;
     use urf_forward::fbb::transfer;
     use urf_mail::message;
+    use urf_mail::message::testing::{NOW, new_message};
 
-    fn recording_forward() -> (ForwardHandle, tokio::task::JoinHandle<crate::test_util::Recorded>) {
-        crate::test_util::recording_forward(None, |_| Ok(message::Id(2)))
+    fn stored_bids(messagesd: &Served) -> Vec<String> {
+        let stored = messagesd.stores.messages.all_headers().unwrap();
+        stored.iter().map(|header| header.bid.to_string()).collect()
     }
 
     #[tokio::test(start_paused = true)]
     async fn an_answering_session_says_fq_to_a_partner_with_nothing_and_waits_for_it_to_hang_up() {
         let (mut ours, mut partner) = pair(4);
-        let (fwd, _stored) = recording_forward();
+        let fwd = served().client.forward(&[]);
         let remote = station::Id::parse("VK2DOT").unwrap();
         let theirs = sid::parse_sid("[FBB-7.0.10-FHB$]").unwrap();
         partner.send(Bytes::from_static(b"FF\r")).await.unwrap();
         let session = tokio::spawn(async move {
-            let end =
-                answer(&fwd, &remote, &mut ours, &SidFlags::offered_to(None), &theirs, None).await;
-            drop(fwd);
-            end
+            answer(&fwd, &remote, &mut ours, &SidFlags::offered_to(None), &theirs, None).await
         });
 
         assert_eq!(partner.recv().await, Ok(Received::Data(Bytes::from_static(b"FQ\r"))));
@@ -333,7 +333,8 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn the_partners_ff_in_the_same_chunk_as_the_last_body_is_heard() {
         let (mut ours, mut partner) = pair(8);
-        let (fwd, stored) = recording_forward();
+        let messagesd = served();
+        let fwd = messagesd.client.forward(&[]);
         let remote = station::Id::parse("VK2DOT").unwrap();
         let partner = tokio::spawn(async move {
             partner
@@ -372,15 +373,15 @@ mod tests {
         .expect("the session must not wait for a line it already has")
         .unwrap();
         hang_up(&mut ours, end).await;
-        drop(fwd);
 
         assert_eq!(end, End::PartnerDisconnects);
         assert_eq!(partner.await.unwrap(), b"FF\rFQ\r");
-        assert_eq!(stored.await.unwrap().bids(), ["BID456"]);
+        assert_eq!(stored_bids(&messagesd), ["BID456"]);
     }
     async fn a_body_in_two_pieces() -> Vec<String> {
         let (mut ours, mut partner) = pair(8);
-        let (fwd, stored) = recording_forward();
+        let messagesd = served();
+        let fwd = messagesd.client.forward(&[]);
         let remote = station::Id::parse("VK2DOT").unwrap();
         let theirs = sid::parse_sid("[FBB-7.0.10-FHB$]").unwrap();
         let session = tokio::spawn(async move {
@@ -409,7 +410,7 @@ mod tests {
         partner.send(Bytes::copy_from_slice(rest)).await.unwrap();
         partner.send(Bytes::from_static(b"FQ\r")).await.unwrap();
         session.await.unwrap().unwrap();
-        stored.await.unwrap().bids()
+        stored_bids(&messagesd)
     }
 
     #[test]
@@ -425,10 +426,11 @@ mod tests {
     }
 
     async fn after_one_body(
-        store: impl Fn() -> Result<message::Id, Rejection> + Send + 'static,
+        once_accepted: impl AsyncFnOnce(&Served),
     ) -> (Vec<u8>, bool, Result<End, String>) {
         let (mut ours, mut partner) = pair(8);
-        let (fwd, _stored) = crate::test_util::recording_forward(None, move |_| store());
+        let messagesd = served();
+        let fwd = messagesd.client.forward(&[]);
         let remote = station::Id::parse("VK2DOT").unwrap();
         let theirs = sid::parse_sid("[FBB-7.0.10-FHB$]").unwrap();
         let session = tokio::spawn(async move {
@@ -447,6 +449,7 @@ mod tests {
                 other => panic!("unexpected {other:?}"),
             }
         }
+        once_accepted(&messagesd).await;
         let body = transfer::encode(
             "Fifth try",
             &lzhuf::compress(b"body", lzhuf::Framing::B0).unwrap(),
@@ -469,18 +472,23 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn a_body_the_store_fails_to_keep_ends_the_session_without_a_receipt() {
         let (heard, closed, end) =
-            after_one_body(|| Err(Rejection::Store(crate::test_util::no_reply()))).await;
+            after_one_body(async |messagesd| messagesd.client.quiesce().await.unwrap()).await;
 
         assert_eq!(heard, b"FS +\r");
         assert!(closed);
-        assert_eq!(end, Err("forward: messagesd: no reply within 30s".to_owned()));
+        assert_eq!(end, Err("forward: messagesd: the station is shutting down".to_owned()));
     }
 
     #[tokio::test(start_paused = true)]
     async fn a_body_the_store_already_holds_is_acknowledged_with_our_turn() {
-        let (heard, closed, end) =
-            after_one_body(|| Err(Rejection::DuplicateBid(message::Bid::new("BID456").unwrap())))
-                .await;
+        let (heard, closed, end) = after_one_body(async |messagesd| {
+            let known = message::New {
+                bid: message::Bid::new("BID456"),
+                ..new_message(message::Type::Personal, "VK2DOT", "N7LEM", "Fifth try", NOW)
+            };
+            messagesd.stores.messages.create_message(known, "body").unwrap();
+        })
+        .await;
 
         assert_eq!(heard, b"FS +\rFF\r");
         assert!(!closed);
@@ -536,8 +544,17 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn a_message_the_partner_refuses_leaves_its_queue_and_is_not_counted_as_delivered() {
         let (mut ours, mut partner) = pair(8);
-        let (fwd, recorded) = recording_forward();
+        let Served { client, stores } = served();
+        let fwd = client.forward(&[]);
         let remote = station::Id::parse("VK2DOT").unwrap();
+        let new = message::New {
+            dst: urf_mail::message::testing::station("N7LEM", "GB7XYZ"),
+            ..new_message(message::Type::Personal, "K1ABC", "N7LEM", "Hello", NOW)
+        };
+        let refused = stores.messages.create_message(new, "body").unwrap();
+        stores.messages.enqueue_for_remotes(refused, vec![remote], NOW).unwrap();
+        let queue = fwd.tx_queue(&remote).await.unwrap();
+        assert_eq!(queue.iter().map(|entry| entry.msg_id).collect::<Vec<_>>(), [refused]);
         let partner = tokio::spawn(async move {
             partner.send(Bytes::from_static(b"[FBB-7.0.10-FHB$]\rVK2DOT BBS>\r")).await.unwrap();
             let mut got = Vec::new();
@@ -557,22 +574,20 @@ mod tests {
             }
             after
         });
+        let mut ledger = Ledger::open(&queue);
         let phase = LinePhase::AwaitingSid(AwaitingSid::new_outgoing(
             &ForwardRemoteConfig::new(remote),
-            vec![queued(42, "N7LEM", "GB7XYZ", 100)],
+            queue,
         ));
-        let mut ledger = Ledger::open(&[queued(42, "N7LEM", "GB7XYZ", 100)]);
 
         let end = run_phases(&fwd, phase, &remote, &mut ours, &mut ledger, Vec::new(), None)
             .await
             .unwrap();
-        drop(fwd);
 
         assert_eq!(end, End::PartnerDisconnects);
         assert_eq!(partner.await.unwrap(), b"FQ\r");
-        let recorded = recorded.await.unwrap();
-        assert_eq!(recorded.bids(), Vec::<String>::new());
-        assert_eq!(recorded.confirmed, [(message::Id(42), remote)]);
+        assert_eq!(stores.messages.all_headers().unwrap().len(), 1);
+        assert_eq!(stores.messages.pending_for_remote(&remote).unwrap(), []);
         assert_eq!(ledger.delivered, 0);
     }
 
@@ -597,7 +612,7 @@ mod tests {
     struct Called {
         end: Result<End, Error>,
         sent: Vec<u8>,
-        outcomes: Vec<Outcome>,
+        history: Vec<DestinationHistory>,
     }
 
     async fn called(
@@ -614,17 +629,36 @@ mod tests {
         }
         let _held = (!hang_up).then_some(tx);
         let mut ours = Circuit::new(sender, Box::new(urf::circuit::testing::Scripted(rx)));
-        let (fwd, recorded) = recording_forward();
+        let messagesd = served().client;
+        let fwd = messagesd.forward(&[]);
         let partner = ForwardRemoteConfig::new(station::Id::parse("VK2DOT").unwrap());
         let ledger = Ledger::open(&queue);
         let end = call(&fwd, &mut ours, &partner, queue, ledger, Vec::new(), idle).await;
         drop(ours);
-        drop(fwd);
         let mut sent = Vec::new();
         while let Ok(Received::Data(data)) = far.recv().await {
             sent.extend_from_slice(&data);
         }
-        Called { end, sent, outcomes: recorded.await.unwrap().outcomes }
+        Called { end, sent, history: messagesd.hadr.destinations().await.unwrap() }
+    }
+
+    fn never_tried() -> PartnerStats {
+        PartnerStats {
+            id: station::Id::parse("VK2DOT").unwrap(),
+            avg_rtt: Duration::ZERO,
+            success_count: 0,
+            fail_count: 0,
+            total_bytes: 0,
+            hops: 0,
+        }
+    }
+
+    fn gb7xyz_through(partner: PartnerStats) -> DestinationHistory {
+        DestinationHistory {
+            dst: "GB7XYZ".to_owned(),
+            partners: vec![partner],
+            selected_partner: None,
+        }
     }
 
     fn greeting() -> Received {
@@ -665,9 +699,10 @@ mod tests {
     async fn a_session_that_is_cut_off_is_recorded_as_failed() {
         for (ending, why) in cut_off() {
             let queue = vec![queued(42, "N7LEM", "GB7XYZ", 100)];
-            let Called { outcomes, .. } =
+            let Called { history, .. } =
                 called(queue, vec![Ok(greeting()), ending], false, None).await;
-            assert_eq!(outcomes, [Outcome::Failed { rtt: Duration::ZERO }], "{why}");
+            let failed = PartnerStats { fail_count: 1, ..never_tried() };
+            assert_eq!(history, [gb7xyz_through(failed)], "{why}");
         }
     }
 
@@ -675,18 +710,20 @@ mod tests {
     async fn a_session_that_the_partner_ends_with_fq_is_recorded_as_delivered() {
         let queue = vec![queued(42, "N7LEM", "GB7XYZ", 100)];
         let quits = Ok(Received::Data(Bytes::from_static(b"FS -\rFQ\r")));
-        let Called { end, outcomes, .. } =
+        let Called { end, history, .. } =
             called(queue, vec![Ok(greeting()), quits], false, None).await;
         assert!(matches!(end, Ok(End::Disconnect)), "{end:?}");
-        assert_eq!(outcomes, [Outcome::Delivered { rtt: Duration::ZERO, bytes: 0 }]);
+        let delivered = PartnerStats { success_count: 1, ..never_tried() };
+        assert_eq!(history, [gb7xyz_through(delivered)]);
     }
 
     #[tokio::test(start_paused = true)]
     async fn a_forward_that_hears_nothing_for_its_idle_time_hangs_up_and_is_recorded_as_failed() {
         let idle = Duration::from_secs(300);
         let queue = vec![queued(42, "N7LEM", "GB7XYZ", 100)];
-        let Called { end, outcomes, .. } = called(queue, vec![], false, Some(idle)).await;
+        let Called { end, history, .. } = called(queue, vec![], false, Some(idle)).await;
         assert!(matches!(&end, Err(Error::Gone(gone)) if *gone == Gone::Silent(idle)), "{end:?}");
-        assert_eq!(outcomes, [Outcome::Failed { rtt: idle }]);
+        let failed = PartnerStats { fail_count: 1, avg_rtt: idle, ..never_tried() };
+        assert_eq!(history, [gb7xyz_through(failed)]);
     }
 }

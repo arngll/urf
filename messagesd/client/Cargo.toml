@@ -6,9 +6,6 @@ rust-version.workspace = true
 license.workspace = true
 description = "The client of messagesd: the message store and the forwarding history"
 
-[features]
-test-util = []
-
 [lints]
 workspace = true
 

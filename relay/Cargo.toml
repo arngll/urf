@@ -28,7 +28,7 @@ urf-forward.workspace = true
 userd-client.workspace = true
 
 [dev-dependencies]
-messagesd-client = { workspace = true, features = ["test-util"] }
+messagesd = { workspace = true, features = ["test-util"] }
 testkit = { workspace = true, features = ["services"] }
 tokio = { workspace = true, features = ["test-util"] }
 urf = { workspace = true, features = ["test-util"] }

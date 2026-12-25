@@ -417,7 +417,7 @@ mod tests {
     #[tokio::test]
     async fn nntp_stores_the_bid_at_the_connection_time() {
         let (ts, _cancel) = testkit::messagesd::spawn_station();
-        let forward = messagesd::test_util::forward_for(&ts.messagesd.messages);
+        let forward = ts.messagesd.forward(&[]);
         let (stream, _peer) = tokio::io::duplex(4096);
         let mut conn = Connection {
             clock: urf::time::Clock::fixed(jiff::Timestamp::constant(1_700_000_000, 500_000_000)),
@@ -449,7 +449,7 @@ mod tests {
     async fn an_article_posted_again_with_its_message_id_is_accepted_and_stored_once_in_each_group()
     {
         let (ts, _cancel) = testkit::messagesd::spawn_station();
-        let forward = messagesd::test_util::forward_for(&ts.messagesd.messages);
+        let forward = ts.messagesd.forward(&[]);
         let (stream, mut client) = tokio::io::duplex(4096);
         let mut conn = Connection {
             clock: urf::time::Clock::system(),
@@ -612,7 +612,7 @@ mod tests {
         let (ts, _cancel) = testkit::messagesd::spawn_station();
         let operator = urf::station::testing::who("K1ABC");
         ts.users.auth.set_password(&operator, "hunter2").await.unwrap();
-        let forward = messagesd::test_util::forward_for(&ts.messagesd.messages);
+        let forward = ts.messagesd.forward(&[]);
         let long = "a".repeat(5000);
         let commands = [
             b"AUTHINFO USER K1ABC\r\nAUTHINFO PASS hunter2\r\nPOST\r\n".as_slice(),

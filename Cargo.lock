@@ -7671,6 +7671,7 @@ dependencies = [
  "futures-util",
  "internet-utils",
  "log",
+ "messagesd",
  "messagesd-client",
  "testkit",
  "tokio",

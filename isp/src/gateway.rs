@@ -572,9 +572,12 @@ pub(crate) fn parse_email_routing(to: &str, gmail_mode: bool) -> EmailRouting {
 mod tests {
     use super::*;
     use futures_util::SinkExt;
+    use messagesd::store::Stores;
+    use messagesd::test_util::{Served, served};
     use tokio::net::TcpListener;
     use tokio_rustls::TlsAcceptor;
     use urf_config::Credentials;
+    use urf_mail::message::testing::NOW;
 
     #[tokio::test]
     async fn isp_queue_records_the_poll_time() {
@@ -722,6 +725,7 @@ mod tests {
             Expect("RETR 1"),
             Say("+OK"),
             Say("From: a@example.com"),
+            Say("To: n7lem@example.org"),
             Say("Subject: over tls"),
             Say(""),
             Say("hello"),
@@ -745,8 +749,8 @@ mod tests {
         urf_mail::Delivery {
             msg_type: message::Type::Personal,
             from: message::Originator::Station("A".into()),
-            dst: message::Destination::Station { to: "".into(), at: None },
-            bid: message::Bid::new("ISP_ZEVN9875"),
+            dst: message::Destination::Station { to: "N7LEM".into(), at: None },
+            bid: message::Bid::new("ISP_96AREG55"),
             subject: "over tls".into(),
             body: bytes::Bytes::from_static(b"hello"),
             attachments: Vec::new(),
@@ -756,18 +760,32 @@ mod tests {
     async fn polled(
         script: Vec<Step>,
         security: Security,
-        answer: fn() -> Result<message::Id, Rejection>,
+        messagesd: &Served,
     ) -> (Result<(), String>, Vec<urf_mail::Delivery>) {
         let (port, served) = server(script).await;
-        let (forward, recorder) =
-            messagesd_client::test_util::recording_forward(None, move |_| answer());
+        let forward = messagesd.client.forward(&[]);
         let tls = internet_utils::tls::testing::trust_anything();
 
         let polled = poll_pop3(&pop3(port, security), &tls, &forward, false).await;
 
         served.await.unwrap();
-        drop(forward);
-        (polled.map_err(|e| e.to_string()), recorder.await.unwrap().delivered)
+        (polled.map_err(|e| e.to_string()), stored(&messagesd.stores))
+    }
+
+    fn stored(stores: &Stores) -> Vec<urf_mail::Delivery> {
+        let headers = stores.messages.all_headers().unwrap();
+        headers
+            .into_iter()
+            .map(|header| urf_mail::Delivery {
+                msg_type: header.msg_type,
+                from: header.from,
+                dst: header.dst,
+                bid: Some(header.bid),
+                subject: header.subject,
+                body: stores.messages.read_body(header.id).unwrap(),
+                attachments: Vec::new(),
+            })
+            .collect()
     }
 
     #[tokio::test]
@@ -775,7 +793,7 @@ mod tests {
         let mut script = vec![Tls, Say("+OK ready")];
         script.extend(one_message_after_login());
 
-        let (polled, delivered) = polled(script, Security::Tls, || Ok(message::Id(1))).await;
+        let (polled, delivered) = polled(script, Security::Tls, &served()).await;
 
         assert_eq!(polled, Ok(()));
         assert_eq!(delivered, [over_tls()]);
@@ -786,7 +804,7 @@ mod tests {
         let mut script = vec![Say("+OK ready"), Expect("STLS"), Say("+OK go ahead"), Tls];
         script.extend(one_message_after_login());
 
-        let (polled, delivered) = polled(script, Security::StartTls, || Ok(message::Id(1))).await;
+        let (polled, delivered) = polled(script, Security::StartTls, &served()).await;
 
         assert_eq!(polled, Ok(()));
         assert_eq!(delivered, [over_tls()]);
@@ -805,6 +823,7 @@ mod tests {
             Expect("RETR 1"),
             Say("+OK"),
             Say("From: a@example.com"),
+            Say("To: n7lem@example.org"),
             Say("Subject: over tls"),
             Say(""),
             Say("hello"),
@@ -812,13 +831,12 @@ mod tests {
             Expect("QUIT"),
         ];
 
-        let (polled, delivered) = polled(script, Security::None, || {
-            Err(Rejection::Store(messagesd_client::test_util::no_reply()))
-        })
-        .await;
+        let messagesd = served();
+        messagesd.client.quiesce().await.unwrap();
+        let (polled, delivered) = polled(script, Security::None, &messagesd).await;
 
         assert_eq!(polled, Ok(()));
-        assert_eq!(delivered, [over_tls()]);
+        assert_eq!(delivered, []);
     }
 
     #[tokio::test]
@@ -826,10 +844,9 @@ mod tests {
         let mut script = vec![Say("+OK ready")];
         script.extend(one_message_after_login());
 
-        let (polled, delivered) = polled(script, Security::None, || {
-            Err(Rejection::DuplicateBid(message::Bid::new("ISP_ZEVN9875").unwrap()))
-        })
-        .await;
+        let messagesd = served();
+        messagesd.client.messages.submit(over_tls()).await.unwrap();
+        let (polled, delivered) = polled(script, Security::None, &messagesd).await;
 
         assert_eq!(polled, Ok(()));
         assert_eq!(delivered, [over_tls()]);
@@ -848,6 +865,7 @@ mod tests {
             Expect("RETR 1"),
             Say("+OK"),
             Say("From: a@example.com"),
+            Say("To: n7lem@example.org"),
             Say("Subject: over tls"),
             Say("Content-Type: text/plain; charset=iso-8859-1"),
             Say(""),
@@ -859,13 +877,13 @@ mod tests {
             Expect("QUIT"),
         ];
 
-        let (polled, delivered) = polled(script, Security::None, || Ok(message::Id(1))).await;
+        let (polled, delivered) = polled(script, Security::None, &served()).await;
 
         assert_eq!(polled, Ok(()));
         assert_eq!(
             delivered,
             [urf_mail::Delivery {
-                bid: message::Bid::new("ISP_AKXB35RM"),
+                bid: message::Bid::new("ISP_DQVRFZSA"),
                 body: bytes::Bytes::from(format!("café\n{}", "a".repeat(5000))),
                 ..over_tls()
             }]
@@ -898,8 +916,7 @@ mod tests {
     async fn polling_a_silent_server(security: Security) -> (String, std::time::Duration) {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let account = pop3(listener.local_addr().unwrap().port(), security);
-        let (forward, _recorder) =
-            messagesd_client::test_util::recording_forward(None, |_| panic!("no mail is fetched"));
+        let forward = served().client.forward(&[]);
         let tls = internet_utils::tls::testing::trust_anything();
         let start = tokio::time::Instant::now();
         let (polled, _server) = within_an_hour(async {
@@ -939,11 +956,11 @@ mod tests {
             poll_interval: std::time::Duration::from_secs(60),
             remote_email: None,
         };
-        let messages = messagesd::test_util::served().client.messages;
-        let (forward, _recorder) =
-            messagesd_client::test_util::recording_forward(None, |_| panic!("no mail is fetched"));
+        let messagesd = served().client;
+        let forward = messagesd.forward(&[]);
         let start = tokio::time::Instant::now();
-        let gateway = start_isp_gateway(config, messages, forward, CancellationToken::new());
+        let gateway =
+            start_isp_gateway(config, messagesd.messages, forward, CancellationToken::new());
         let _silent = accepted_and_never_answered(&listener).await;
         let _again = within_an_hour(listener.accept()).await.unwrap();
         assert_eq!(start.elapsed().as_secs(), 660);
@@ -993,7 +1010,7 @@ mod tests {
             Say("-ERR bad password"),
         ];
 
-        let (polled, delivered) = polled(script, Security::None, || Ok(message::Id(1))).await;
+        let (polled, delivered) = polled(script, Security::None, &served()).await;
 
         assert_eq!(polled, Err("POP3 127.0.0.1: PASS rejected: -ERR bad password".to_owned()));
         assert!(delivered.is_empty(), "{delivered:?}");
@@ -1003,7 +1020,7 @@ mod tests {
     async fn a_pop3_connection_closed_before_quit_is_an_error() {
         let script = vec![Say("+OK ready"), Expect("USER user")];
 
-        let (polled, delivered) = polled(script, Security::None, || Ok(message::Id(1))).await;
+        let (polled, delivered) = polled(script, Security::None, &served()).await;
 
         assert_eq!(
             polled,
@@ -1013,9 +1030,9 @@ mod tests {
         assert!(delivered.is_empty(), "{delivered:?}");
     }
 
-    async fn confirmed_after(script: Vec<Step>) -> Vec<(message::Id, station::Id)> {
-        let (port, served) = server(script).await;
-        let messages = messagesd::test_util::served().client.messages;
+    async fn confirmed_after(script: Vec<Step>) -> Option<jiff::Timestamp> {
+        let (port, serving) = server(script).await;
+        let Served { client, stores } = served();
         let mut header = urf_mail::message::testing::new_message(
             message::Type::Personal,
             "W1AW",
@@ -1024,7 +1041,7 @@ mod tests {
             jiff::Timestamp::UNIX_EPOCH,
         );
         header.dst = message::Destination::Email("operator@example.net".parse().unwrap());
-        messages.create_message(header, "text").await.unwrap();
+        let sent = stores.messages.create_message(header, "text").unwrap();
         let config = IspConfig {
             smtp: Some(SmtpAccount {
                 host: "127.0.0.1".into(),
@@ -1039,16 +1056,18 @@ mod tests {
             poll_interval: std::time::Duration::from_secs(60),
             remote_email: None,
         };
-        let (forward, recorder) =
-            messagesd_client::test_util::recording_forward(None, |_| panic!("no mail is fetched"));
+        let forward = client.forward(&[]);
         let cancel = CancellationToken::new();
 
-        let gateway = start_isp_gateway(config, messages, forward, cancel.clone());
-        served.await.unwrap();
+        let gateway = start_isp_gateway(config, client.messages, forward, cancel.clone());
+        serving.await.unwrap();
         cancel.cancel();
         gateway.await.unwrap();
 
-        recorder.await.unwrap().confirmed
+        let forwarded = stores.messages.get_header(sent).unwrap().unwrap().forwarded_at;
+        let waiting = stores.messages.pending_for_remote(&isp_remote_id()).unwrap();
+        assert_eq!(waiting.is_empty(), forwarded.is_some(), "{waiting:?} {forwarded:?}");
+        forwarded
     }
 
     fn up_to_the_recipient() -> Vec<Step> {
@@ -1073,23 +1092,21 @@ mod tests {
             Say("250 queued"),
             Expect("QUIT"),
         ]);
-        assert_eq!(confirmed_after(script).await, [(message::Id(1), isp_remote_id())]);
+        assert_eq!(confirmed_after(script).await, Some(NOW));
     }
 
     #[tokio::test]
     async fn a_message_whose_recipient_the_smtp_server_refused_is_not_confirmed() {
         let mut script = up_to_the_recipient();
         script.push(Say("550 no such user"));
-        let confirmed = confirmed_after(script).await;
-        assert!(confirmed.is_empty(), "{confirmed:?}");
+        assert_eq!(confirmed_after(script).await, None);
     }
 
     #[tokio::test]
     async fn a_message_the_smtp_server_hung_up_on_is_not_confirmed() {
         let mut script = up_to_the_recipient();
         script.extend([Say("250 ok"), Expect("DATA"), Say("354 go"), Body]);
-        let confirmed = confirmed_after(script).await;
-        assert!(confirmed.is_empty(), "{confirmed:?}");
+        assert_eq!(confirmed_after(script).await, None);
     }
 
     #[tokio::test]

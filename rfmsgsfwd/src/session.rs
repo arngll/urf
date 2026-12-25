@@ -234,9 +234,7 @@ mod tests {
     async fn an_outgoing_session_hangs_up_on_a_partner_silent_for_fifteen_minutes() {
         let (calls_tx, mut calls) = mpsc::channel(1);
         let packet = Arc::new(urf::packetd::testing::Double::answering(calls_tx).protocol());
-        let (fwd, _recorded) = messagesd_client::test_util::recording_forward(None, |_| {
-            panic!("the partner sends nothing")
-        });
+        let fwd = messagesd::test_util::served().client.forward(&[]);
         let remote = station::Id::parse("VK2DOT").unwrap();
         let endpoint = Endpoint { called: Called::Netrom { dst: remote }, src: remote };
         let started = Instant::now();
@@ -278,9 +276,7 @@ mod tests {
     async fn assert_the_sid_is_answered(last_line: &str, said: &'static [u8]) {
         let (calls_tx, mut calls) = mpsc::channel(1);
         let packet = Arc::new(urf::packetd::testing::Double::answering(calls_tx).protocol());
-        let (fwd, _recorded) = messagesd_client::test_util::recording_forward(None, |_| {
-            panic!("the partner has no messages")
-        });
+        let fwd = messagesd::test_util::served().client.forward(&[]);
         let remote = station::Id::parse("W1AW").unwrap();
         let mut config = ForwardRemoteConfig::new(remote);
         config.connect_script = vec!["C RELAY".to_owned(), last_line.to_owned()];

@@ -7,8 +7,8 @@ pub mod forward;
 pub mod fwd_history;
 pub mod hadr;
 pub mod message;
-#[cfg(any(test, feature = "test-util"))]
-pub mod test_util;
+#[cfg(test)]
+mod test_util;
 pub mod wire;
 
 use std::os::unix::net::UnixStream;

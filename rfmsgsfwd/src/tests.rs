@@ -2,7 +2,6 @@
 
 use rand::SeedableRng;
 
-use messagesd_client::test_util::recording_forward;
 use urf::station::wire::Client;
 use urf_config::MailConfig;
 
@@ -79,12 +78,11 @@ fn what_is_missing_or_wrong_is_named() {
 async fn refused_first_call(line: &str) -> String {
     let mut partner = ForwardRemoteConfig::new(id("W1AW"));
     partner.connect_script = vec![line.to_owned()];
-    let (messages, _recorded) = recording_forward(None, |_| panic!("nothing is received"));
     let forward = Forward {
         station: id("N7LEM"),
         partner: Arc::new(partner),
         packet: Arc::new(Protocol::none()),
-        messages,
+        messages: messagesd::test_util::served().client.forward(&[]),
         now: Timestamp::UNIX_EPOCH,
         rng: StdRng::seed_from_u64(0),
     };

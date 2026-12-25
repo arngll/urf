@@ -330,14 +330,13 @@ async fn run_multiple_commands() {
 }
 
 use crate::bbs::BbsConfig;
-use crate::test_util::spawn_station_with_config;
+use crate::test_util::{config_with_w1aw, spawn_station_with_config, w1aw};
 
 fn make_bbs_session(io: &mut MockIo) -> Session {
-    let config = urf_config::testing::config_with_bbs();
-    let (ts, _cancel) = spawn_station_with_config(config);
+    let (ts, _cancel) = spawn_station_with_config(config_with_w1aw());
     let state = State::new(id("W1AW"), Proven::Nothing, id("N7LEM"), userd::test_util::sessions());
     let services = mode::ServiceHandles {
-        forward: Some(messagesd::test_util::bbs::forward_for(&ts.messagesd.messages)),
+        forward: Some(ts.messagesd.forward(&[w1aw()])),
         bbs_config: Some(BbsConfig::default()),
         ..Default::default()
     };

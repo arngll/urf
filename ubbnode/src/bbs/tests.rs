@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: ISC
 
+use messagesd::test_util::{served_as, stores};
 use messagesd_client::message::Requester;
 use urf::station;
 use urf_mail::message;
 
 use super::*;
 use crate::session::Proven;
+use crate::test_util::{mail_with_w1aw, w1aw};
 
 mod areas;
 mod refusals;
@@ -17,17 +19,33 @@ fn who(text: &str) -> station::Callsign {
 
 pub(super) struct TestBbs {
     messages: messagesd_client::message::Handle,
+    forward: messagesd_client::forward::Handle,
     users: userd_client::Client,
     config: BbsConfig,
 }
 
 impl TestBbs {
     pub(super) fn new() -> Self {
-        Self::over(messagesd::test_util::served().client.messages)
+        let users = userd::test_util::served().client;
+        let station = messagesd::Station {
+            mail: Some(mail_with_w1aw()),
+            users: users.clone(),
+            ..messagesd::test_util::station(&urf::station::testing::id("N7LEM"))
+        };
+        Self::with(served_as(stores(), station).client, users)
     }
 
-    fn over(messages: messagesd_client::message::Handle) -> Self {
-        Self { messages, users: userd::test_util::served().client, config: BbsConfig::default() }
+    fn over(messagesd: messagesd_client::Client) -> Self {
+        Self::with(messagesd, userd::test_util::served().client)
+    }
+
+    fn with(messagesd: messagesd_client::Client, users: userd_client::Client) -> Self {
+        Self {
+            forward: messagesd.forward(&[w1aw()]),
+            messages: messagesd.messages,
+            users,
+            config: BbsConfig::default(),
+        }
     }
 
     fn configured(config: BbsConfig) -> Self {
@@ -38,9 +56,9 @@ impl TestBbs {
         Mail {
             messages: self.messages.clone(),
             profiles: self.users.profiles.clone(),
-            forward: messagesd::test_util::bbs::forward_for(&self.messages),
+            forward: self.forward.clone(),
             config: self.config.clone(),
-            clock: urf::time::Clock::fixed(messagesd::test_util::bbs::NOW),
+            clock: urf::time::Clock::fixed(urf_mail::message::testing::NOW),
         }
     }
 
@@ -497,7 +515,7 @@ async fn a_listing_lines_its_columns_up_under_the_header() {
 #[tokio::test]
 async fn date_is_today_or_so_many_days_from_it_and_a_selection_takes_it() {
     let mut ui = make_text_ui();
-    let today = messagesd::test_util::bbs::NOW.to_zoned_datetime(jiff::tz::TimeZone::UTC).date();
+    let today = urf_mail::message::testing::NOW.to_zoned_datetime(jiff::tz::TimeZone::UTC).date();
     use jiff::ToSpan;
     let shown = |date: jiff::civil::Date| said(&format!("{}\n", date.strftime("%Y%m%d")));
     assert_eq!(say(&mut ui, "date").await, shown(today));
@@ -1028,8 +1046,16 @@ async fn a_user_who_is_not_the_sysop_has_no_hold_or_unhold() {
 
 #[tokio::test]
 async fn a_sysop_starts_forwarding_to_a_partner_now_as_linbpq_answers() {
-    let mut ui = make_text_ui();
+    let t = TestBbs::new();
+    let mut calls = t.forward.place_calls().await.unwrap();
+    let placing = tokio::spawn(async move {
+        let call = calls.recv().await.unwrap();
+        call.reply.send(messagesd_client::forward::Called::Started).unwrap();
+        call.remote
+    });
+    let mut ui = t.ui("N7LEM");
     assert_eq!(say_as_sysop(&mut ui, "N7LEM", "FWD W1AW NOW").await, said("Forwarding Started\n"));
+    assert_eq!(placing.await.unwrap(), w1aw().id);
     assert_eq!(
         say_as_sysop(&mut ui, "N7LEM", "fwd k1abc now").await,
         said("BBS K1ABC not found\n")
@@ -1106,8 +1132,7 @@ async fn a_message_sent_from_the_bbs_is_in_messagesd_and_is_listed_read_and_kill
 async fn a_command_says_so_when_messagesd_cannot_be_reached() {
     let dir = tempfile::tempdir().unwrap();
     let nowhere = urf::dial::Address::Unix(dir.path().join("messagesd.sock"));
-    let messages = messagesd_client::Client::at(&nowhere).messages;
-    let mut ui = TestBbs::over(messages).ui("N7LEM");
+    let mut ui = TestBbs::over(messagesd_client::Client::at(&nowhere)).ui("N7LEM");
 
     assert_eq!(say(&mut ui, "L 1").await, said("*** BBS: system error, please try again\n"));
 }

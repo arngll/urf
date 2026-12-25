@@ -65,7 +65,7 @@ async fn webmail_station(
         messages: ts.messagesd.messages.clone(),
         profiles: ts.users.profiles.clone(),
         auth,
-        forward: Some(messagesd::test_util::bbs::forward_for(&ts.messagesd.messages)),
+        forward: Some(ts.messagesd.forward(&[])),
         sessions,
     });
     (ts, router, format!("webmail_session={key}"))

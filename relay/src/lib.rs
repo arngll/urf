@@ -396,15 +396,22 @@ mod tests {
     use super::*;
     use urf::station::testing::who;
 
+    use messagesd_client::message::Requester;
     use std::sync::Arc;
     use tokio::net::{TcpListener, TcpStream};
     use tokio_util::codec::LinesCodec;
     use urf::packetd::Protocol;
+    use urf_config::{ForwardRemoteConfig, Forwarding, MailConfig};
     use urf_forward::fbb::transfer;
     use urf_mail::message;
 
-    fn answering_forward(offered: Option<&'static str>) -> messagesd_client::forward::Handle {
-        messagesd_client::test_util::recording_forward(offered, |_| Ok(message::Id(2))).0
+    fn forward_with_no_partner() -> messagesd_client::forward::Handle {
+        messagesd::test_util::served().client.forward(&[])
+    }
+
+    fn messagesd_forwarding_to(partner: ForwardRemoteConfig) -> messagesd_client::Client {
+        let mail = MailConfig { forward_remotes: vec![partner], ..MailConfig::default() };
+        messagesd::test_util::served_with(mail).client
     }
 
     async fn connected(
@@ -436,7 +443,7 @@ mod tests {
     }
 
     async fn forwarding_with(end: &str) -> String {
-        let forward = answering_forward(None);
+        let forward = forward_with_no_partner();
         let (mut client, _serving) =
             connected(Login::Open, Arc::new(Protocol::none()), Some(forward)).await;
         let said = format!("K1ABC{end}secret{end}[FBB-7.00-FHB$]{end}FF{end}");
@@ -642,10 +649,12 @@ mod tests {
     async fn a_b1_partners_compressed_body_is_stored_as_it_was_written() {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
         use urf_forward::fbb::lzhuf;
-        let (forward, recorder) =
-            messagesd_client::test_util::recording_forward(Some("[ubb-0.1.0-FHB1$]"), |_| {
-                Ok(message::Id(2))
-            });
+        let k1abc = ForwardRemoteConfig {
+            forwarding: Forwarding::Fbb { allow_b1: true, allow_b2: false },
+            ..ForwardRemoteConfig::new(station::Id::parse("K1ABC").unwrap())
+        };
+        let messagesd = messagesd_forwarding_to(k1abc);
+        let forward = messagesd.forward(&[]);
         let (mut client, serving) =
             connected(Login::Open, Arc::new(Protocol::none()), Some(forward)).await;
         client
@@ -674,12 +683,9 @@ mod tests {
         drop(client);
 
         serving.await.unwrap().unwrap();
-        let recorded = tokio::time::timeout(std::time::Duration::from_secs(40), recorder)
-            .await
-            .expect("the relay lets the forward handle go")
-            .unwrap();
-        let bodies: Vec<&[u8]> = recorded.delivered.iter().map(|d| &d.body[..]).collect();
-        assert_eq!(bodies, [b"body"]);
+        assert_eq!(messagesd.messages.message_count().await.unwrap(), 1);
+        let stored = messagesd.messages.read_body(message::Id(1), Requester::Station).await;
+        assert_eq!(stored.unwrap(), "body");
     }
 
     #[tokio::test(start_paused = true)]
@@ -696,7 +702,7 @@ mod tests {
 
         tokio::time::timeout(
             std::time::Duration::from_secs(600),
-            run_incoming_fbb(framed, addr, &call, Some(&answering_forward(None))),
+            run_incoming_fbb(framed, addr, &call, Some(&forward_with_no_partner())),
         )
         .await
         .expect("the relay lets a silent caller go")
@@ -710,7 +716,7 @@ mod tests {
         let (near, mut client) = tokio::io::duplex(1024);
         client.write_all(said.as_bytes()).await.unwrap();
         let addr: SocketAddr = "127.0.0.1:6300".parse().unwrap();
-        let (packet, forward) = (Protocol::none(), answering_forward(None));
+        let (packet, forward) = (Protocol::none(), forward_with_no_partner());
         let start = tokio::time::Instant::now();
         let served = serve(near, addr, false, &Login::Open, &packet, Some(&forward));
         let served = tokio::time::timeout(std::time::Duration::from_secs(3600), served)
@@ -742,7 +748,11 @@ mod tests {
 
     #[tokio::test]
     async fn the_relay_greets_a_partner_with_the_sid_its_block_allows() {
-        let forward = answering_forward(Some("[BPQ-6.0.24.1-FHB2$]"));
+        let vk2dot = ForwardRemoteConfig {
+            forwarding: Forwarding::Fbb { allow_b1: false, allow_b2: true },
+            ..ForwardRemoteConfig::new(station::Id::parse("VK2DOT").unwrap())
+        };
+        let forward = messagesd_forwarding_to(vk2dot).forward(&[]);
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let local_addr = listener.local_addr().unwrap();
         let caller = tokio::spawn(async move {
@@ -763,7 +773,7 @@ mod tests {
         .unwrap();
 
         let sid = caller.await.unwrap();
-        assert_eq!(sid, format!("[ubb-{}-FHB2$]", env!("CARGO_PKG_VERSION")));
+        assert_eq!(sid, format!("[ubb-{}-FHB2D$]", env!("CARGO_PKG_VERSION")));
     }
 
     #[test]
@@ -823,7 +833,7 @@ mod tests {
 
         tokio::time::timeout(
             std::time::Duration::from_secs(5),
-            run_incoming_fbb(framed, addr, &call, Some(&answering_forward(None))),
+            run_incoming_fbb(framed, addr, &call, Some(&forward_with_no_partner())),
         )
         .await
         .expect("the relay must not wait on a caller that is waiting on it")

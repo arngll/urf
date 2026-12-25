@@ -41,7 +41,7 @@ internet-utils = { workspace = true, features = ["test-util"] }
 rfmsgsfwd.workspace = true
 urf = { workspace = true, features = ["test-util"] }
 urf-config = { workspace = true, features = ["test-util"] }
-urf-forward = { workspace = true, features = ["test-util"] }
+urf-forward.workspace = true
 urf-mail = { workspace = true, features = ["test-util"] }
 tempfile = { workspace = true }
 tokio = { workspace = true, features = ["test-util"] }

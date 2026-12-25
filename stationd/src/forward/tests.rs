@@ -7,6 +7,7 @@ use rand::SeedableRng;
 use tokio::time::Duration;
 use tokio_util::sync::CancellationToken;
 
+use messagesd::store::Stores;
 use messagesd::test_util::{served, served_as, stores};
 use messagesd_client::forward::{Called, Handle};
 use urf::netrom::routing::{Destination, Quality, Tables, Word};
@@ -183,15 +184,19 @@ async fn a_partners_hops_are_learned_from_the_route_table_once_a_session_has_end
     cancel.cancel();
 }
 
+fn housekeeping_reports(stores: &Stores) -> usize {
+    let stored = stores.messages.all_headers().unwrap();
+    stored.iter().filter(|header| header.subject == "Housekeeping").count()
+}
+
 #[tokio::test(start_paused = true)]
 async fn housekeeping_is_asked_for_once_an_interval() {
-    use messagesd_client::forward::{Command, HousekeepingResult};
-    let (commands, mut received) = tokio::sync::mpsc::channel(4);
+    let messagesd = served();
     let cancel = CancellationToken::new();
     schedule::spawn(
         schedule::Setup {
-            forward: Handle::new(commands),
-            hadr: served().client.hadr,
+            forward: messagesd.client.forward(&[]),
+            hadr: messagesd.client.hadr,
             partners: vec![],
             maint_interval: Some(Duration::from_secs(3600)),
             packet: Arc::new(urf::packetd::testing::Double::offering().protocol()),
@@ -201,17 +206,14 @@ async fn housekeeping_is_asked_for_once_an_interval() {
     );
     let started = tokio::time::Instant::now();
     let mut asked = Vec::new();
-    while asked.len() < 2 {
-        match received.recv().await.unwrap() {
-            Command::RunHousekeeping { reply } => {
-                asked.push(started.elapsed().as_secs());
-                let _ = reply.send(Ok(HousekeepingResult::default()));
-            }
-            Command::RoutePending { reply } => {
-                let _ = reply.send(Ok(0));
-            }
-            other => panic!("{other:?}"),
+    for (run, interval) in [(1, 3600), (2, 7200)] {
+        let just_before = Duration::from_secs(interval) - Duration::from_millis(1);
+        tokio::time::sleep_until(started + just_before).await;
+        assert_eq!(housekeeping_reports(&messagesd.stores), run - 1);
+        while housekeeping_reports(&messagesd.stores) < run {
+            tokio::time::sleep(Duration::from_millis(1)).await;
         }
+        asked.push(started.elapsed().as_secs());
     }
     assert_eq!(asked, [3600, 7200]);
     cancel.cancel();

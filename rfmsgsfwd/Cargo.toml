@@ -28,7 +28,6 @@ winnow.workspace = true
 
 [dev-dependencies]
 messagesd = { workspace = true, features = ["test-util"] }
-messagesd-client = { workspace = true, features = ["test-util"] }
 packet-api.workspace = true
 station-api.workspace = true
 tempfile.workspace = true
