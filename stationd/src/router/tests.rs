@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: ISC
 
 use std::path::Path;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use super::*;
+use tokio::net::UnixStream;
 use urf::dial::SocketPath;
 use urf::packet::double::example::{
     ax25_caller, ax25_established, netrom_caller, netrom_established,
@@ -468,6 +469,69 @@ async fn a_station_only_chatd_knows_for_a_chat_node_is_passed_to_it() {
     let record = tokio::time::timeout(WITHIN, next).await.expect("passed in time").unwrap();
     assert_eq!(record.number, 1);
     assert!(!station.has_started());
+}
+
+struct Unanswering {
+    _passed: Passed,
+    _requests: UnixStream,
+}
+
+fn unanswering(station: &mut Station) -> Unanswering {
+    let _passed = connected(station);
+    let (ours, _requests) = UnixStream::pair().unwrap();
+    let chatd = station.router.chatd.as_mut().unwrap();
+    chatd.conferences = Conferences::over(urf::dial::over(ours));
+    Unanswering { _passed, _requests }
+}
+
+struct Warnings(Mutex<Vec<String>>);
+
+static WARNINGS: Warnings = Warnings(Mutex::new(Vec::new()));
+
+impl Warnings {
+    fn about(&self, caller: &str) -> Vec<String> {
+        let warnings = self.0.lock().unwrap();
+        warnings.iter().filter(|warning| warning.contains(caller)).cloned().collect()
+    }
+}
+
+impl log::Log for Warnings {
+    fn enabled(&self, metadata: &log::Metadata<'_>) -> bool {
+        metadata.level() == log::Level::Warn
+    }
+
+    fn log(&self, record: &log::Record<'_>) {
+        if self.enabled(record.metadata()) {
+            self.0.lock().unwrap().push(record.args().to_string());
+        }
+    }
+
+    fn flush(&self) {}
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_caller_is_taken_for_a_person_when_chatd_does_not_answer_within_250_ms() {
+    log::set_logger(&WARNINGS).unwrap();
+    log::set_max_level(log::LevelFilter::Warn);
+    let mut station = station(UNLINKED, Path::new("/nonexistent/station.kdl"));
+    let _chatd = unanswering(&mut station);
+    let asked = tokio::time::Instant::now();
+    let is_node = tokio::time::timeout(WITHIN, station.router.is_chat_node(&id("G4KLX-9"))).await;
+    assert_eq!((is_node, asked.elapsed()), (Ok(false), Duration::from_millis(250)));
+    assert_eq!(
+        WARNINGS.about("G4KLX-9"),
+        ["G4KLX-9 is taken for a user and not for a chat node: chatd did not answer within 250ms"]
+    );
+}
+
+#[tokio::test]
+async fn a_caller_goes_to_ubbnode_from_the_chat_address_when_chatd_does_not_answer() {
+    let mut chatd = None;
+    let station = OnTheAir::new(UNLINKED, |station| chatd = Some(unanswering(station))).await;
+    station.packetd.rings(0, ax25_caller());
+    assert_eq!(station.started().await, "chat W1AW-5 AX.25 true true 1\n");
+    assert_eq!((station.packetd.hands().len(), station.packetd.answers()), (1, vec![]));
+    drop(chatd);
 }
 
 #[tokio::test]
