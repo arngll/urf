@@ -10,14 +10,14 @@ use chatd::Conferences;
 use chatd::config::Config;
 use urf::packetd::Protocol;
 use urf::service::Service;
-use urf::stationd::lookup;
 use urf::time::Clock;
 
 const MONITOR: usize = 16;
 
 async fn packetd(station: &urf::stationd::Socket) -> Option<Arc<Protocol>> {
-    match station.lookup().find(lookup::Service::Packetd).await {
-        Ok(address) => Some(Arc::new(Protocol::attach(&address, broadcast::channel(MONITOR).0))),
+    let (monitor, _) = broadcast::channel(MONITOR);
+    match Protocol::found_by(&station.lookup(), monitor).await {
+        Ok(protocol) => Some(Arc::new(protocol)),
         Err(e) => {
             log::warn!("cannot find packetd, so the conferences are not linked: {e}");
             None

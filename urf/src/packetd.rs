@@ -29,6 +29,8 @@ use crate::retry::Backoff;
 use crate::session;
 use crate::station;
 use crate::station::wire::Client;
+use crate::stationd;
+use crate::stationd::lookup::{Lookup, Service};
 use crate::sync::RwLock;
 use crate::transport::{self, CircuitId, Endpoint};
 use crate::{ax25, netrom, port};
@@ -85,6 +87,14 @@ impl Protocol {
     pub fn attach(address: &crate::dial::Address, monitor: broadcast::Sender<Event>) -> Self {
         let channel = dial(address);
         Self(Inner::Attached(Attached::new(monitor, |attaching, _| attaching.attach(channel))))
+    }
+
+    pub async fn found_by(
+        lookup: &Lookup,
+        monitor: broadcast::Sender<Event>,
+    ) -> Result<Self, stationd::Error> {
+        let address = lookup.find(Service::Packetd).await?;
+        Ok(Self::attach(&address, monitor))
     }
 
     pub async fn over(client: Handle, monitor: broadcast::Sender<Event>) -> Self {

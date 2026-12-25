@@ -34,13 +34,11 @@ impl Station {
 }
 
 async fn packetd(lookup: &Lookup) -> Protocol {
-    match lookup.find(Service::Packetd).await {
-        Ok(address) => Protocol::attach(&address, broadcast::channel(MONITOR).0),
-        Err(e) => {
-            log::info!("cannot find packetd, so the relay places no calls: {e}");
-            Protocol::none()
-        }
-    }
+    let (monitor, _) = broadcast::channel(MONITOR);
+    Protocol::found_by(lookup, monitor).await.unwrap_or_else(|e| {
+        log::info!("cannot find packetd, so the relay places no calls: {e}");
+        Protocol::none()
+    })
 }
 
 async fn converse(

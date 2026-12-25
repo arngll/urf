@@ -11,7 +11,6 @@ use urf::monitor::wire::Event;
 use urf::packetd::{Protocol as Packetd, handed};
 use urf::retry::Backoff;
 use urf::stationd::Socket;
-use urf::stationd::lookup::Service;
 use urf::transport::Protocol;
 use urf_term::{Mode, Tty, TtyWriter};
 use userd_client::sessions::{FIRST_WAIT, LONGEST_WAIT, Seat};
@@ -61,13 +60,10 @@ pub(crate) async fn relayed(
     monitor: broadcast::Sender<Event>,
 ) -> Terminal {
     let tty = urf_term::remote::spawn(tokio::io::stdin(), tokio::io::stdout(), socket.tty(), mode);
-    let packet = match socket.lookup().find(Service::Packetd).await {
-        Ok(address) => Packetd::attach(&address, monitor),
-        Err(e) => {
-            log::info!("cannot find packetd, so this session places no calls: {e}");
-            Packetd::none()
-        }
-    };
+    let packet = Packetd::found_by(&socket.lookup(), monitor).await.unwrap_or_else(|e| {
+        log::info!("cannot find packetd, so this session places no calls: {e}");
+        Packetd::none()
+    });
     Terminal { tty, line: Line::Relayed, protocol, packet }
 }
 
