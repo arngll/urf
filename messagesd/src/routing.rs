@@ -11,7 +11,7 @@ use urf::types::ha::Address;
 use urf::types::ha::Continents;
 use urf::types::message;
 use urf::types::station;
-use userd_client::{profile, wp};
+use userd_client::profile;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Settings {
@@ -143,7 +143,6 @@ impl Routes {
     pub fn for_message(
         &self,
         msg: &message::Header,
-        wp: Option<&wp::Handle>,
         profiles: Option<&profile::Handle>,
         history: Option<&dyn History>,
     ) -> Result<Vec<station::Id>, StoreError> {
@@ -154,20 +153,11 @@ impl Routes {
             return Ok(taken);
         }
         let Ok(to_call) = station::Callsign::of(to) else { return Ok(taken) };
-        let toward = |home: Option<message::At>| {
-            let area = home.and_then(|home| Address::of_message(&home, self.continents));
-            area.map(|area| self.decide(msg.msg_type, to, Some(&area), history)).unwrap_or_default()
-        };
-        if let Some(profiles) = profiles {
-            let taken = toward(profiles.lookup_homebbs(&to_call)?);
-            if !taken.is_empty() {
-                return Ok(taken);
-            }
-        }
-        match wp {
-            Some(wp) => Ok(toward(wp.lookup_homebbs(&to_call)?)),
-            None => Ok(Vec::new()),
-        }
+        let Some(profiles) = profiles else { return Ok(taken) };
+        let home = profiles.known(&to_call)?.and_then(|known| known.homebbs);
+        let area = home.and_then(|home| Address::of_message(&home.value, self.continents));
+        let Some(area) = area else { return Ok(taken) };
+        Ok(self.decide(msg.msg_type, to, Some(&area), history))
     }
 
     fn decide(

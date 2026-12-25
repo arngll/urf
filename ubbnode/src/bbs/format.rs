@@ -110,8 +110,12 @@ pub(crate) fn format_profile(p: &user::Profile) -> String {
     )
 }
 
-pub(crate) fn format_known(found: &[urf::types::user::Known]) -> String {
-    let said = |s: &str| if s.is_empty() { "-".to_owned() } else { s.to_owned() };
+pub(crate) fn format_known(found: &[user::Known]) -> String {
+    use urf::types::user::Said;
+
+    let said = |field: &Option<Said<String>>| {
+        field.as_ref().map_or_else(|| "-".to_owned(), |said| said.value.clone())
+    };
     let mut out =
         String::from("Callsign   Name             Home BBS         QTH              Zip\n");
     for known in found {
@@ -120,7 +124,7 @@ pub(crate) fn format_known(found: &[urf::types::user::Known]) -> String {
             "{:<10} {:<16} {:<16} {:<16} {}",
             known.call,
             said(&known.name),
-            known.homebbs.as_deref().unwrap_or("-"),
+            known.homebbs.as_ref().map_or("-", |home| home.value.as_str()),
             said(&known.qth),
             said(&known.zip),
         );

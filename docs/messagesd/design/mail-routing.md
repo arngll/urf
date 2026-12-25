@@ -101,17 +101,21 @@ callsign is our own.
 **A message with no `@BBS`** names no area, so it reaches only the
 partners that a callsign selects, through `to_calls`, `at_calls` and the
 wildcards.  When a personal message or traffic has no `@BBS` and none of
-those selects a partner, its recipient is looked up first in the user
-profiles and then in the White Pages, and the message is routed again
-with the home BBS found there.  A reply is
-such a message.  The White Pages can say where its recipient is, because
+those selects a partner, `messagesd` asks `userd` what is known of the
+recipient, and routes the message again with the home BBS in the answer.
+That is the one in the recipient's own profile or, if the profile has
+none, the one in the White Pages
+([users](../../userd/design/users.md)).  If no partner takes mail for
+the home BBS that the profile gives, the White Pages are not tried
+instead, because the recipient has said where their mail goes.  A reply
+is such a message.  The White Pages can say where its recipient is, because
 they learned it from the R: lines of the message being answered
 ([r-lines](r-lines.md)).
 
 The BBS fills in that `@BBS` when the message is sent, as LinBPQ's
 `DecodeSendParams` does.  When SEND or SR names a personal recipient
-with no `@`, the BBS uses the home BBS in the local user's profile or,
-if there is none, the one in the White Pages, and tells the sender
+with no `@`, the BBS asks `userd` the same question, uses the home BBS in
+the answer, and tells the sender where the answer came from:
 "Address @X added from HomeBBS" or "from WP".  The message then travels
 with its home BBS, so every BBS on the way routes it the same way.  If
 no home BBS is known here, the message is proposed to a partner with the

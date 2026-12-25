@@ -35,7 +35,7 @@ use urf::types::message;
 use urf::types::station;
 use urf_forward::fbb::proposal::Proposal;
 use urf_forward::session::TxEntry;
-use userd_client::{profile, wp};
+use userd_client::profile;
 
 struct Scheduled {
     config: Arc<ForwardRemoteConfig>,
@@ -123,13 +123,12 @@ impl Forwarding {
     pub(crate) fn route_new_message_with_profiles(
         &self,
         msg: &message::Header,
-        wp: Option<&wp::Handle>,
         profiles: Option<&profile::Handle>,
         history: Option<&dyn routing::History>,
         store: &message_store::Handle,
         now: Timestamp,
     ) -> Result<Vec<station::Id>, StoreError> {
-        let remote_ids = self.routes.for_message(msg, wp, profiles, history)?;
+        let remote_ids = self.routes.for_message(msg, profiles, history)?;
         // We queue the message and mark it routed together, even when it
         // is for no remote.  A message found to be local is as finished
         // as a queued one, and the scan for unrouted messages must not

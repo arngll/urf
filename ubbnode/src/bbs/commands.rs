@@ -27,7 +27,7 @@ use crate::session::State;
 use crate::session::mode::Next;
 use crate::session::mode::didadit::Transfer;
 use async_trait::async_trait;
-use messagesd_client::bbs::{Bbs, DeliverResult, HomeFrom, Placed, Read, Taken, UnkillResult};
+use messagesd_client::bbs::{Bbs, DeliverResult, Placed, Read, Taken, UnkillResult};
 use messagesd_client::message::SequenceMark;
 use urf::types::message;
 use urf::types::message::Selection;
@@ -451,9 +451,10 @@ fn send(
 }
 
 fn placed_note(placed: &Placed) -> String {
+    use urf::types::user::Source;
     let from = match placed.from {
-        HomeFrom::User => "HomeBBS",
-        HomeFrom::WhitePages => "WP",
+        Source::Profile => "HomeBBS",
+        Source::WhitePages => "WP",
     };
     format!("Address @{} added from {from}\n", placed.at)
 }

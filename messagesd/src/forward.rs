@@ -425,7 +425,6 @@ impl ForwardTask {
         let history: Option<&dyn History> = self.autofwd.enabled.then_some(&history);
         let queued = self.forwarding.route_new_message_with_profiles(
             &hdr,
-            Some(&self.wp),
             Some(&self.profiles),
             history,
             &self.messages,

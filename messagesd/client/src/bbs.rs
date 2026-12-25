@@ -8,14 +8,12 @@
 //! command parsing are the responsibility of the UIs, ubbnode's `TextUi`
 //! and stationd's webmail.
 
-use jiff::Timestamp;
 use urf::mail::BbsConfig;
 use urf::store::StoreError;
 use urf::types::message;
 use urf::types::station;
 use urf::types::time::Clock;
 use urf::types::user;
-use urf::types::wp;
 use userd_client::profile;
 
 use crate::message::{Category, Scope, Sequence, SequenceMark};
@@ -47,8 +45,6 @@ pub struct Bbs {
     messages: crate::message::Handle,
     /// Profile store handle (cloned, channel-based).
     profiles: profile::Handle,
-    /// White Pages store handle (for profile cross-updates).
-    wp: userd_client::wp::Handle,
     clock: Clock,
     /// The forward task, which routes a stored message to the forward
     /// partners it is addressed for.
@@ -67,8 +63,7 @@ impl Bbs {
     /// for its medium.
     pub fn new(operator: station::Callsign, is_sysop: bool, mail: Mail) -> Self {
         let Mail { messages, profiles, forward, config, clock } = mail;
-        let wp = profiles.white_pages();
-        Self { operator, is_sysop, composing: None, messages, profiles, wp, forward, config, clock }
+        Self { operator, is_sysop, composing: None, messages, profiles, forward, config, clock }
     }
 
     /// Begin composing a message of the kind and to the destination that
@@ -110,13 +105,10 @@ impl Bbs {
         else {
             return Ok((dst, None));
         };
-        let placed = match self.profiles.lookup_homebbs(&call)? {
-            Some(at) => Some(Placed { at, from: HomeFrom::User }),
-            None => {
-                self.wp.lookup_homebbs(&call)?.map(|at| Placed { at, from: HomeFrom::WhitePages })
-            }
+        let Some(home) = self.known(&call)?.and_then(|known| known.homebbs) else {
+            return Ok((dst, None));
         };
-        let Some(placed) = placed else { return Ok((dst, None)) };
+        let placed = Placed { at: home.value, from: home.source };
         let to = to.clone();
         Ok((message::Destination::Station { to, at: Some(placed.at.clone()) }, Some(placed)))
     }
@@ -343,12 +335,7 @@ impl Bbs {
     }
 
     pub fn known(&self, operator: &station::Callsign) -> Result<Option<user::Known>, StoreError> {
-        if let Some(profile) = self.profiles.get(operator)?
-            && !profile.is_blank()
-        {
-            return Ok(Some(user::Known::from(profile)));
-        }
-        Ok(self.wp.lookup(operator)?.map(user::Known::from))
+        self.profiles.known(operator)
     }
 
     pub fn known_by(&self, query: &user::Query) -> Result<Vec<user::Known>, StoreError> {
@@ -408,51 +395,33 @@ impl Bbs {
 
     /// Retrieve the user's profile.
     pub fn view_profile(&self) -> Result<user::Profile, StoreError> {
-        let now = self.clock.now();
-        self.profiles.get_or_create(&self.operator, now)
+        let profile = self.profiles.get(&self.operator)?;
+        Ok(profile.unwrap_or_else(|| user::Profile::new(&self.operator, self.clock.now())))
     }
 
     /// Update the user's display name.
     pub fn set_name(&self, name: &str) -> Result<(), StoreError> {
-        let now = self.clock.now();
-        let mut profile = self.profiles.get_or_create(&self.operator, now)?;
-        profile.name = name.to_string();
-        self.profiles.put(&profile)?;
-        self.wp_update(&wp::UpdateInfo { name: Some(name.to_string()), ..Default::default() }, now);
-        Ok(())
+        let change = user::Change { name: Some(name.to_owned()), ..user::Change::default() };
+        self.profiles.change(&self.operator, &change)
     }
 
     /// Update the user's home BBS.
     pub fn set_homebbs(&self, homebbs: &message::At) -> Result<(), StoreError> {
-        let now = self.clock.now();
-        let mut profile = self.profiles.get_or_create(&self.operator, now)?;
-        profile.homebbs = Some(homebbs.clone());
-        self.profiles.put(&profile)?;
-        self.wp_update(
-            &wp::UpdateInfo { homebbs: Some(homebbs.clone()), ..Default::default() },
-            now,
-        );
-        Ok(())
+        let change =
+            user::Change { homebbs: Some(Some(homebbs.clone())), ..user::Change::default() };
+        self.profiles.change(&self.operator, &change)
     }
 
     /// Update the user's QTH (location).
     pub fn set_qth(&self, qth: &str) -> Result<(), StoreError> {
-        let now = self.clock.now();
-        let mut profile = self.profiles.get_or_create(&self.operator, now)?;
-        profile.qth = qth.to_string();
-        self.profiles.put(&profile)?;
-        self.wp_update(&wp::UpdateInfo { qth: Some(qth.to_string()), ..Default::default() }, now);
-        Ok(())
+        let change = user::Change { qth: Some(qth.to_owned()), ..user::Change::default() };
+        self.profiles.change(&self.operator, &change)
     }
 
     /// Update the user's ZIP/postal code.
     pub fn set_zip(&self, zip: &str) -> Result<(), StoreError> {
-        let now = self.clock.now();
-        let mut profile = self.profiles.get_or_create(&self.operator, now)?;
-        profile.zip = zip.to_string();
-        self.profiles.put(&profile)?;
-        self.wp_update(&wp::UpdateInfo { zip: Some(zip.to_string()), ..Default::default() }, now);
-        Ok(())
+        let change = user::Change { zip: Some(zip.to_owned()), ..user::Change::default() };
+        self.profiles.change(&self.operator, &change)
     }
 
     pub fn now(&self) -> jiff::Timestamp {
@@ -462,15 +431,6 @@ impl Bbs {
     /// The date at this station, in UTC, as the message dates are.
     pub fn today(&self) -> jiff::civil::Date {
         self.now().to_zoned_datetime(jiff::tz::TimeZone::UTC).date()
-    }
-
-    // ── Helpers ────────────────────────────────────────────────
-
-    /// Best-effort WP update; errors are swallowed.
-    fn wp_update(&self, info: &wp::UpdateInfo, now: Timestamp) {
-        if let Err(e) = self.wp.update(&self.operator, wp::Type::User, info, now) {
-            log::warn!("WP update for {}: {e}", self.operator);
-        }
     }
 }
 
@@ -485,13 +445,7 @@ pub struct Composition {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Placed {
     pub at: message::At,
-    pub from: HomeFrom,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum HomeFrom {
-    User,
-    WhitePages,
+    pub from: user::Source,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
