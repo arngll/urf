@@ -56,7 +56,7 @@ impl Handle {
     /// Open an MHeard store backed by SQLite at `path`, remembering
     /// `keep` stations.
     pub fn open(path: &Path, keep: usize) -> Result<Self, StoreError> {
-        let db = DbActor::open(path, schema::MHEARD_SCHEMA, "mheard-store")?;
+        let db = DbActor::open_losing_last_commits(path, schema::MHEARD_SCHEMA, "mheard-store")?;
         Ok(Self { db, keep })
     }
 

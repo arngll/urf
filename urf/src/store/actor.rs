@@ -28,8 +28,9 @@ const CHANNEL_CAPACITY: usize = 256;
 const STATEMENT_CACHE: usize = 128;
 
 /// Standard PRAGMA settings applied to every store connection.
-const PRAGMAS: &str = "PRAGMA synchronous = NORMAL;
-PRAGMA foreign_keys = ON;";
+const PRAGMAS: &str = "PRAGMA foreign_keys = ON;";
+const SYNC_EACH_COMMIT: &str = "PRAGMA synchronous = FULL;";
+const SYNC_AT_CHECKPOINTS: &str = "PRAGMA synchronous = NORMAL;";
 
 const LOCK_RETRY: Duration = Duration::from_millis(10);
 
@@ -58,11 +59,29 @@ impl DbActor {
     /// Open a SQLite database at `path`, apply standard pragmas and the
     /// given schema, then spawn the actor thread.
     pub fn open(path: &Path, schema: &'static str, thread_name: &str) -> Result<Self, StoreError> {
+        Self::open_syncing(SYNC_EACH_COMMIT, path, schema, thread_name)
+    }
+
+    pub fn open_losing_last_commits(
+        path: &Path,
+        schema: &'static str,
+        thread_name: &str,
+    ) -> Result<Self, StoreError> {
+        Self::open_syncing(SYNC_AT_CHECKPOINTS, path, schema, thread_name)
+    }
+
+    fn open_syncing(
+        synchronous: &'static str,
+        path: &Path,
+        schema: &'static str,
+        thread_name: &str,
+    ) -> Result<Self, StoreError> {
         let mut conn = Connection::open(path)?;
         conn.set_prepared_statement_cache_capacity(STATEMENT_CACHE);
         conn.busy_handler(Some(wait_for_lock(path.to_owned())))?;
         wal(&conn)?;
         conn.execute_batch(PRAGMAS)?;
+        conn.execute_batch(synchronous)?;
         immediate(&conn, |tx| tx.execute_batch(schema).map_err(StoreError::from))?;
 
         let (tx, rx) = sync_channel::<Job>(CHANNEL_CAPACITY);

@@ -108,10 +108,29 @@ other writer may have been changing the database to WAL, in which case
 nothing is left to write, or it may only have been waiting in the same
 way, so the open repeats the two steps until the change succeeds.
 
-`synchronous = NORMAL` is set after the change to WAL.  The change is a
-write in rollback mode, where SQLite says NORMAL can leave the database
-corrupt after a power failure at the wrong moment, and only WAL is safe
-with NORMAL (<https://www.sqlite.org/pragma.html#pragma_synchronous>).
+Every store but one then sets `synchronous = FULL`.  In WAL mode a power
+failure cannot corrupt the database under either NORMAL or FULL, but the
+two differ in what they keep
+(<https://www.sqlite.org/pragma.html#pragma_synchronous>).  Under NORMAL
+the WAL reaches the disk at the next checkpoint, so a power failure can
+undo the commits made since the last one.  Under FULL SQLite also syncs
+the WAL after each commit, and a commit that has returned stays.  The
+station acts on its commits: it tells a forwarding partner or an SMTP
+client that a message was accepted, deletes mail from the provider's
+POP3 server once it is stored, and tells a user that a password has
+changed.  Such a commit must not be undone.  The cost is one sync of the
+disk for each transaction that writes, some milliseconds on a solid-state
+disk and some tens of milliseconds on a memory card or a hard disk, while
+the store's other callers wait.  Mail and changes to a user come far
+less often than that.
+
+The heard list is the exception, and uses NORMAL.  It is written once
+for each frame heard, which on a busy station would sync the disk many
+times a second, and nobody is told that an entry was kept.  After a power
+failure it may lack the stations heard last.  The setting is made after
+the change to WAL, because that change is a write in rollback mode, where
+SQLite says that NORMAL can leave the database corrupt after a power
+failure at the wrong moment.
 
 Every statement a store prepares goes through the connection's statement
 cache (`prepare_cached`), which holds more statements than the message
