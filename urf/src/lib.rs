@@ -36,7 +36,7 @@ pub mod ax25;
 pub mod convers;
 #[cfg(feature = "full")]
 pub mod crypto;
-#[cfg(feature = "full")]
+#[cfg(feature = "packet-api")]
 pub mod duration;
 pub mod interface;
 pub mod ip;
