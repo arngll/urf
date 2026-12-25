@@ -1990,7 +1990,9 @@ busy (DCD reported by Timberwolf's `WatchDcd` stream), T1 countdown
 is paused — the peer cannot respond while the channel is occupied,
 so T1 expiry is not meaningful.  The T1 deadline is shifted forward by
 the DCD duration, preserving the remaining clear-channel time.  T1
-does not fire while DCD is active.
+does not fire while DCD is active.  A port whose `WatchDcd` stream has
+ended or failed has no carrier until the stream is back ("Modem state:
+reconnect, health and gauges", below), so its links' T1 runs.
 
 How long the channel has been busy is the channel's to keep, not the
 link's (urf-knn.61).  The port thread stamps each edge as it hears it,
@@ -3737,6 +3739,17 @@ follow from it (ukza-rvm, ukza-y09, ukza-y8o):
   `DisconnectRequest`, so the peers establish afresh.  Nothing happens
   on the way down: the outage may be short, and a link's own N2
   exhaustion is the honest end for one whose peer is really gone.
+
+A modem that is not there detects no carrier, and N2 is reached only if
+T1 runs.  So when a port's `WatchDcd` stream ends or fails, the adapter
+tells the port thread that no carrier is detected, over the channel that
+carries the modem's own reports, and says it again after every attempt
+to reopen the stream that comes to nothing.  A modem that last reported
+the channel busy therefore holds T1 no longer than until its stream goes
+(urf-73c.42): the time up to then counts as busy, and the links are woken
+as they are when any carrier drops.  The first message on a stream that
+is opened again is the channel's state at that moment, which the port
+follows as before.
 
 Gauges beside the counters: `packetd.links.active` (an up-down counter,
 by port) moves with `record_link_created`/`record_link_torn_down`,

@@ -372,6 +372,11 @@ async fn dcd_watch_loop(
     channel_name: String,
     tx: Sender<bool>,
 ) {
+    let tell = |detected| {
+        if let Err(e) = tx.try_send(detected) {
+            warn!(channel = %channel_name, error = %e, "DCD channel full or disconnected");
+        }
+    };
     streaming(
         DCD,
         &channel_name,
@@ -380,12 +385,12 @@ async fn dcd_watch_loop(
             let channel = channel_name.clone();
             async move { client.watch_dcd(modem_api::DcdRequest { channel }).await }
         },
-        |_| {},
-        |event| {
-            if let Err(e) = tx.try_send(event.carrier_detected) {
-                warn!(channel = %channel_name, error = %e, "DCD channel full or disconnected");
+        |connected| {
+            if !connected {
+                tell(false);
             }
         },
+        |event| tell(event.carrier_detected),
     )
     .await;
 }
