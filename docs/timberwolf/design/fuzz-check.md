@@ -4,8 +4,9 @@ Every decoder that receives input from outside the process runs under
 libFuzzer. `tools/fuzz.sh` runs each one for a fixed number of seeded
 executions, within its own time budget, and requires that none crashes,
 hangs or runs out of memory.  The check covers every crate with a
-cargo-fuzz `fuzz/` directory: `packetd`, `stationd`, `timberwolf` and
-`urf`.  This document describes the check and timberwolf's targets.
+cargo-fuzz `fuzz/` directory: `forward`, `imap`, `nntp`, `packetd`,
+`pop3`, `smtp`, `telnet`, `timberwolf` and `urf`.  This document
+describes the check and timberwolf's targets.
 
 ## Targets
 
@@ -79,7 +80,7 @@ FEC decoders, the transmit path and the configuration parser run 20 to
 330 inputs a second, so each gets about twenty minutes of runs, 25,000
 to 300,000, and a budget near twice the time that took when measured.
 The budgets are limits, and add up to about seven and a half hours for
-timberwolf and eighteen and a half for the four crates.
+timberwolf and eighteen and a half for the nine crates.
 
 A target is clean when libFuzzer exits 0 having done its R runs. It
 blocks on a crash (a panic is one), a hang (one input over ten seconds),

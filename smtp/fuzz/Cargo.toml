@@ -1,0 +1,22 @@
+[package]
+name = "urf-smtp-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2024"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+urf-smtp = { path = "..", features = ["fuzz"] }
+
+[workspace]
+members = ["."]
+
+[[bin]]
+name = "smtp"
+path = "fuzz_targets/smtp.rs"
+test = false
+doc = false
+bench = false

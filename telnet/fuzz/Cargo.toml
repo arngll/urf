@@ -1,0 +1,22 @@
+[package]
+name = "urf-telnet-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2024"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+urf-telnet = { path = "..", features = ["fuzz"] }
+
+[workspace]
+members = ["."]
+
+[[bin]]
+name = "telnet"
+path = "fuzz_targets/telnet.rs"
+test = false
+doc = false
+bench = false

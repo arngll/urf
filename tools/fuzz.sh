@@ -1,8 +1,9 @@
 #!/bin/sh
 # fuzz.sh — the fuzz check.  It runs every target of every fuzz crate in
 # the workspace once.  A crate here is a directory with a cargo-fuzz
-# fuzz/ in it: forward, packetd, stationd, timberwolf and urf.  tools/fuzz.json
-# gives each target its number of executions and its limit in seconds.
+# fuzz/ in it: forward, imap, nntp, packetd, pop3, smtp, telnet,
+# timberwolf and urf.  tools/fuzz.json gives each target its number of
+# executions and its limit in seconds.
 # A run uses a fixed seed and a scratch copy of the corpus in
 # CRATE/fuzz/corpus/, so it does not change the corpus checked in.
 #

@@ -1,0 +1,22 @@
+[package]
+name = "urf-pop3-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2024"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+urf-pop3 = { path = "..", features = ["fuzz"] }
+
+[workspace]
+members = ["."]
+
+[[bin]]
+name = "pop3"
+path = "fuzz_targets/pop3.rs"
+test = false
+doc = false
+bench = false
