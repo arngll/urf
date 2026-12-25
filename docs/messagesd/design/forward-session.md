@@ -422,6 +422,16 @@ Each state has only the transition it can take, so the runner sends what
 it is given and answers only what the script waits for.  A failure or a
 timeout aborts the session.
 
+After a `C` line the script waits for a line that says the call connected.
+The station that places the call sends that line, and it may first send a
+greeting of its own.  JNOS's mailbox, for example, greets a caller with a
+SID.  A SID that arrives during this wait is therefore not taken for the
+partner's, and the script goes on waiting.  A line sent as typed, such as
+the `BBS` that starts a node's BBS, may instead be answered by the
+partner's SID with no connected line before it, so there a SID answers the
+line as a connected line does.  If nothing is left in the script to wait
+for, the session begins with that SID.
+
 The keywords are LinBPQ's:
 
 - `TIMES hhmm hhmm` skips the session outside the band.

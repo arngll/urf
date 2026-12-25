@@ -135,6 +135,10 @@ async fn run_script_phase(
     loop {
         running = match running {
             Running::Done(flags) => return Ok(Completed { flags, unread: line_buf }),
+            Running::Greeted { flags, sid } => {
+                let unread = [sid.as_bytes(), b"\r", &line_buf].concat();
+                return Ok(Completed { flags, unread });
+            }
             Running::Failed(reason) => return Err(Error::Script(reason)),
             Running::Retry { delay, script } => {
                 log::info!("Forward[{remote}]: script starts over in {}s", delay.as_secs());

@@ -9,6 +9,7 @@
 use std::time::Duration;
 
 use jiff::Timestamp;
+use urf_forward::fbb::sid::parse_sid;
 
 use crate::script::types::ScriptCommand;
 
@@ -42,12 +43,22 @@ pub enum Running {
     Paused { delay: Duration, then: Ready },
     Interlocked { port: urf::port::Num, then: Interlock },
     Done(ScriptFlags),
+    Greeted { flags: ScriptFlags, sid: String },
     Retry { delay: Duration, script: Script },
     Failed(String),
 }
 
 #[derive(Debug, PartialEq)]
-pub struct AwaitingLine(Run);
+pub struct AwaitingLine {
+    sent: Sent,
+    run: Run,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Sent {
+    Connect,
+    Raw,
+}
 
 #[derive(Debug, PartialEq)]
 pub struct Ready(Run);
@@ -123,17 +134,26 @@ impl Script {
 impl AwaitingLine {
     /// Called when a line of text is received from the remote.
     pub fn line(self, line: &str) -> (Vec<Vec<u8>>, Running) {
+        if self.sent == Sent::Raw && parse_sid(line).is_some() {
+            let (sends, running) = self.run.advance();
+            let running = match running {
+                Running::Done(flags) => Running::Greeted { flags, sid: line.to_owned() },
+                running => running,
+            };
+            return (sends, running);
+        }
+
         let upper = line.to_ascii_uppercase();
 
         for keyword in ERROR_KEYWORDS {
             if upper.contains(keyword) {
-                return (Vec::new(), self.0.handle_error());
+                return (Vec::new(), self.run.handle_error());
             }
         }
 
         for keyword in SUCCESS_KEYWORDS {
             if upper.contains(keyword) {
-                return self.0.advance();
+                return self.run.advance();
             }
         }
 
@@ -180,7 +200,10 @@ impl Run {
                         if self.options.contains(Options::SKIP_CON) {
                             continue;
                         }
-                        return (sends, Running::AwaitingLine(AwaitingLine(self)));
+                        return (
+                            sends,
+                            Running::AwaitingLine(AwaitingLine { sent: Sent::Connect, run: self }),
+                        );
                     } else {
                         // The caller has already connected to the first
                         // station.
@@ -231,7 +254,10 @@ impl Run {
                             continue;
                         }
                         // Wait for response after sending raw text
-                        return (sends, Running::AwaitingLine(AwaitingLine(self)));
+                        return (
+                            sends,
+                            Running::AwaitingLine(AwaitingLine { sent: Sent::Raw, run: self }),
+                        );
                     }
                 }
             }
