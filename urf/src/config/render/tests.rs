@@ -443,7 +443,6 @@ type MailSettings = (
     PathBuf,
     bool,
     Option<station::Id>,
-    Option<String>,
     Option<cfg::WpConfig>,
     cfg::Lifetimes,
     Option<cfg::MaintConfig>,
@@ -456,7 +455,6 @@ fn mail_settings(continents: ha::Continents) -> impl Strategy<Value = MailSettin
         path(),
         any::<bool>(),
         option::of(any::<station::Id>()),
-        option::of(text()),
         option::of(wp()),
         lifetimes(),
         option::of(maint()),
@@ -497,17 +495,7 @@ fn mail() -> BoxedStrategy<MailConfig> {
         .prop_flat_map(|continents| {
             (mail_settings(continents), mail_rest(continents)).prop_map(
                 move |(
-                    (
-                        data_dir,
-                        srp,
-                        operator,
-                        otp_keyphrase,
-                        wp,
-                        lifetimes,
-                        maint,
-                        beacon,
-                        hierarchical_address,
-                    ),
+                    (data_dir, srp, operator, wp, lifetimes, maint, beacon, hierarchical_address),
                     (
                         forward_personal_to_many,
                         sys_messages_to_sysop,
@@ -522,7 +510,6 @@ fn mail() -> BoxedStrategy<MailConfig> {
                     data_dir,
                     srp,
                     operator,
-                    otp_keyphrase,
                     wp,
                     lifetimes,
                     maint,

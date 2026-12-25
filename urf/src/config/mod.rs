@@ -774,8 +774,6 @@ pub struct MailConfig {
     /// The address of the station's talk service, where the `O` command
     /// reaches a person.  If it is absent, `O` says the station has none.
     pub operator: Option<station::Id>,
-    /// OTP keyphrase for BBS AUTH command (`None` = OTP disabled).
-    pub otp_keyphrase: Option<String>,
     /// Enable White Pages directory.
     pub wp: Option<WpConfig>,
     pub lifetimes: Lifetimes,
@@ -808,7 +806,6 @@ impl Default for MailConfig {
             data_dir: "./mail".into(),
             srp: false,
             operator: None,
-            otp_keyphrase: None,
             wp: None,
             lifetimes: Lifetimes::default(),
             maint: None,

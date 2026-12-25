@@ -12,13 +12,7 @@ use urf::station;
 pub const NOW: Timestamp = Timestamp::constant(1_700_000_000, 0);
 
 pub fn bbs_config() -> BbsConfig {
-    BbsConfig {
-        operator: None,
-        data_dir: std::path::PathBuf::new(),
-        otp_keyphrase: None,
-        session_timeout: std::time::Duration::from_secs(300),
-        isp_gateway: false,
-    }
+    BbsConfig { operator: None, isp_gateway: false }
 }
 
 pub fn forward_for(messages: &message::Handle) -> messagesd_client::forward::Handle {

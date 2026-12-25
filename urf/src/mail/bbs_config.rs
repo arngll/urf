@@ -2,37 +2,17 @@
 
 //! BBS configuration.
 
-use std::path::PathBuf;
-use std::time::Duration;
-
 /// Configuration for the BBS subsystem.
 ///
 /// The presence of `BbsConfig` indicates the BBS is enabled; there is no
 /// separate `enabled` flag.
-#[derive(Clone)]
+#[derive(Clone, Default)]
 pub struct BbsConfig {
-    pub data_dir: PathBuf,
-    /// OTP keyphrase for AUTH command (`None` = OTP disabled).
-    pub otp_keyphrase: Option<String>,
-    /// Idle timeout for BBS sessions.
-    pub session_timeout: Duration,
     /// Address of the talk service, where the `O` command reaches a
     /// person.  `None` when the station runs no talk service; `O` then
     /// says so instead of placing a call.
     pub operator: Option<crate::station::Id>,
     pub isp_gateway: bool,
-}
-
-impl Default for BbsConfig {
-    fn default() -> Self {
-        Self {
-            data_dir: "./mail".into(),
-            otp_keyphrase: None,
-            session_timeout: Duration::from_secs(30 * 60),
-            operator: None,
-            isp_gateway: false,
-        }
-    }
 }
 
 impl BbsConfig {
@@ -41,26 +21,6 @@ impl BbsConfig {
     /// Returns `None` if `mail` is `None` (BBS disabled).
     pub fn from_station_config(config: &crate::config::Config) -> Option<Self> {
         let mail = config.mail()?;
-        Some(Self {
-            data_dir: mail.data_dir.clone(),
-            otp_keyphrase: mail.otp_keyphrase.clone(),
-            operator: mail.operator,
-            isp_gateway: config.isp.is_some(),
-            ..Self::default()
-        })
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_default_bbs_config_keeps_mail_where_the_station_does_and_times_out_in_half_an_hour() {
-        let config = BbsConfig::default();
-        assert_eq!(config.data_dir, PathBuf::from("./mail"));
-        assert_eq!(config.session_timeout, Duration::from_secs(30 * 60));
-        assert_eq!(config.otp_keyphrase, None);
-        assert_eq!(config.operator, None);
+        Some(Self { operator: mail.operator, isp_gateway: config.isp.is_some() })
     }
 }

@@ -46,7 +46,7 @@ async fn station_with_mail() -> messagesd_client::message::Handle {
 }
 
 fn ui_of(messages: &messagesd_client::message::Handle, call: &str) -> TextUi {
-    let config = BbsConfig { isp_gateway: true, ..make_bbs_config() };
+    let config = BbsConfig { isp_gateway: true, ..BbsConfig::default() };
     TestBbs { config, ..TestBbs::over(messages.clone()) }.ui(call)
 }
 

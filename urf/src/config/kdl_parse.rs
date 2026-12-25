@@ -380,7 +380,6 @@ fn parse_mail_config(doc: &KdlDocument) -> Result<MailConfig, ConfigError> {
         }
     };
     let mut cfg = MailConfig {
-        otp_keyphrase: kdl_str(doc, "otp_keyphrase")?,
         operator: kdl_station_id(doc, "operator")?,
         lifetimes: config::Lifetimes {
             personal: kdl_u32(doc, "personal_lifetime_days")?.unwrap_or(30),

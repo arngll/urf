@@ -12,10 +12,6 @@ mod areas;
 mod refusals;
 mod session;
 
-fn make_bbs_config() -> BbsConfig {
-    BbsConfig { data_dir: std::path::PathBuf::from(":memory:"), ..Default::default() }
-}
-
 fn who(text: &str) -> station::Callsign {
     station::Callsign::of(text).unwrap()
 }
@@ -32,7 +28,7 @@ impl TestBbs {
     }
 
     fn over(messages: messagesd_client::message::Handle) -> Self {
-        Self { messages, users: userd::test_util::served().client, config: make_bbs_config() }
+        Self { messages, users: userd::test_util::served().client, config: BbsConfig::default() }
     }
 
     fn configured(config: BbsConfig) -> Self {
@@ -881,7 +877,7 @@ async fn the_sid_a_forward_session_announces_is_one_we_recognize() {
 #[tokio::test]
 async fn operator_calls_the_talk_service_and_names_no_port() {
     let talk = urf::station::testing::id("N7LEM-6");
-    let config = BbsConfig { operator: Some(talk), ..make_bbs_config() };
+    let config = BbsConfig { operator: Some(talk), ..BbsConfig::default() };
     let t = TestBbs::configured(config);
     let mut ui = t.ui("N7LEM");
     assert_eq!(
@@ -919,7 +915,7 @@ async fn send_to_user_at_domain_is_a_station_at_a_bbs() {
 
 #[tokio::test]
 async fn send_to_an_email_address_composes_one_when_the_isp_gateway_runs() {
-    let t = TestBbs::configured(BbsConfig { isp_gateway: true, ..make_bbs_config() });
+    let t = TestBbs::configured(BbsConfig { isp_gateway: true, ..BbsConfig::default() });
     let mut ui = t.ui("N7LEM");
     assert!(say(&mut ui, "SP SMTP:John.Doe@Example.com").await.is_empty());
     assert_eq!(

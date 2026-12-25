@@ -220,7 +220,6 @@ fn continents(mail: &MailConfig) -> KdlNode {
 
 fn rules(bbs: &MailConfig) -> MailConfig {
     MailConfig {
-        otp_keyphrase: None,
         operator: None,
         beacon: None,
         address: Vec::new(),
@@ -390,7 +389,6 @@ fn lifetimes(name: &str, overrides: &[LifetimeOverride]) -> Option<KdlNode> {
 
 pub(super) fn mail(mail: &MailConfig) -> KdlNode {
     let mut c = vec![value("data_dir", path(&mail.data_dir))];
-    c.extend(mail.otp_keyphrase.as_deref().map(|k| value("otp_keyphrase", k)));
     c.extend(mail.operator.as_ref().map(|o| value("operator", o.to_string())));
     c.push(value("wp_enabled", mail.wp.is_some()));
     c.extend(mail.wp.iter().flat_map(wp_broadcast_to));

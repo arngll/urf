@@ -332,17 +332,13 @@ async fn run_multiple_commands() {
 use crate::test_util::spawn_station_with_config;
 use urf::mail::BbsConfig;
 
-fn make_bbs_config() -> BbsConfig {
-    BbsConfig { data_dir: std::path::PathBuf::from(":memory:"), ..Default::default() }
-}
-
 fn make_bbs_session(io: &mut MockIo) -> Session {
     let config = urf::config::testing::config_with_bbs();
     let (ts, _cancel) = spawn_station_with_config(config);
     let state = State::new(id("W1AW"), Proven::Nothing, id("N7LEM"), userd::test_util::sessions());
     let services = mode::ServiceHandles {
         forward: Some(messagesd::test_util::bbs::forward_for(&ts.messagesd.messages)),
-        bbs_config: Some(make_bbs_config()),
+        bbs_config: Some(BbsConfig::default()),
         ..Default::default()
     };
     let app_modes = ts.app_modes_with(&services);

@@ -72,10 +72,6 @@ mod tests {
     use urf::station::testing::id;
     use urf_forward::fbb::sid;
 
-    fn make_bbs_config() -> BbsConfig {
-        BbsConfig { data_dir: std::path::PathBuf::from(":memory:"), ..Default::default() }
-    }
-
     fn make_bbs_mode() -> LineMode<TextUi> {
         LineMode::new(TestBbs::new().ui("N7LEM"))
     }
@@ -84,7 +80,7 @@ mod tests {
     async fn factory_creates_mode_when_configured() {
         let (ts, _cancel) = crate::test_util::spawn_station();
         let forward = messagesd::test_util::bbs::forward_for(&ts.messagesd.messages);
-        let make = factory(&ts.users, &ts.messagesd, forward, make_bbs_config());
+        let make = factory(&ts.users, &ts.messagesd, forward, BbsConfig::default());
         let mut state = test_state();
 
         let mode = make(&state).await;
@@ -101,7 +97,7 @@ mod tests {
     async fn the_prompt_ends_its_line_for_a_forwarding_partner_and_no_one_else() {
         let (ts, _cancel) = crate::test_util::spawn_station();
         let forward = messagesd::test_util::bbs::forward_for(&ts.messagesd.messages);
-        let make = factory(&ts.users, &ts.messagesd, forward, make_bbs_config());
+        let make = factory(&ts.users, &ts.messagesd, forward, BbsConfig::default());
 
         for (caller, prompt) in [("W1AW", "W1AW BBS>\n"), ("KZ2X", "KZ2X BBS> ")] {
             let mut state =
@@ -118,7 +114,7 @@ mod tests {
         let kz2x = urf::station::testing::who("KZ2X");
         ts.users.auth.grant(&kz2x, userd_client::auth::Role::Sysop).await.unwrap();
         let forward = messagesd::test_util::bbs::forward_for(&ts.messagesd.messages);
-        let make = factory(&ts.users, &ts.messagesd, forward, make_bbs_config());
+        let make = factory(&ts.users, &ts.messagesd, forward, BbsConfig::default());
         let mut state = State::new(id("KZ2X"), proven, id("N7LEM"), userd::test_util::sessions());
         let mut mode = make(&state).await.expect("a BBS");
         let mut io = MockIo::with_input(vec!["/B"]);
@@ -149,7 +145,7 @@ mod tests {
         let kz2x = urf::station::testing::who("KZ2X");
         ts.users.auth.grant(&kz2x, userd_client::auth::Role::Sysop).await.unwrap();
         let forward = messagesd::test_util::bbs::forward_for(&ts.messagesd.messages);
-        let make = factory(&ts.users, &ts.messagesd, forward, make_bbs_config());
+        let make = factory(&ts.users, &ts.messagesd, forward, BbsConfig::default());
         let mut state =
             State::new(id("KZ2X"), Proven::Nothing, id("N7LEM"), userd::test_util::sessions());
         let mut mode = make(&state).await.expect("a BBS");
