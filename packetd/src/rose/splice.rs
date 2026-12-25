@@ -181,7 +181,7 @@ fn reason(why: session::Closed) -> Option<String> {
         Closed::Timeout => return Some("timed out".to_owned()),
         Closed::NoRoute => Cause::NotObtainable,
         Closed::LinkFailure => Cause::OutOfOrder,
-        Closed::Busy => Cause::NetworkCongestion,
+        Closed::Busy | Closed::NoRoom => Cause::NetworkCongestion,
         Closed::Cleared { cause, local, .. }
             if !local || Cause::from(cause) == Cause::OutOfOrder =>
         {

@@ -4364,6 +4364,10 @@ is up, and is cleared number busy or ship absent as a far end would be
 (`loopback::hold_for`).  With no listener and no user port there is no
 route.
 
+A call to an address of this station runs on a thread of its own.  If
+the system has no thread to give, the call ends at both ends with
+`NO_ROOM`, and packetd logs an error and keeps running.
+
 ```kdl
 rose {
     paclen 1024             // a message up to 1024 bytes goes as one DATA packet

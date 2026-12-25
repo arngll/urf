@@ -137,6 +137,7 @@ pub(crate) fn local(why: session::Closed) -> Option<Local> {
         session::Closed::Idle => Some(Local::Idle),
         session::Closed::DaemonShutdown => Some(Local::Stopping),
         session::Closed::NoRoute => Some(Local::NoRoute),
+        session::Closed::NoRoom => Some(Local::NoRoom),
         session::Closed::AlreadyLinked | session::Closed::InternodeLink => {
             Some(Local::AlreadyLinked)
         }

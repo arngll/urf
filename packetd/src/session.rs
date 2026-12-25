@@ -268,6 +268,7 @@ pub(crate) enum Closed {
     /// The far end is full: no free channel, a busy number, a
     /// congested network.
     Busy,
+    NoRoom,
     Cleared {
         cause: u8,
         diagnostic: u8,

@@ -26,7 +26,7 @@ use std::collections::VecDeque;
 
 use std::time::{Duration, Instant};
 
-use tracing::{debug, info};
+use tracing::{debug, error, info};
 use urf::packet::wire::{Bounded, Setting, Settings};
 use urf::station;
 use urf::{ax25, netrom, rose};
@@ -176,10 +176,23 @@ impl<S: Loops + Send + 'static> Ringing<S> {
     }
 
     fn start(self, called: Option<Attachment>) {
-        std::thread::Builder::new()
+        let (hand, handed) = crossbeam_channel::bounded::<(Self, Option<Attachment>)>(1);
+        let started = std::thread::Builder::new()
             .name(format!("loopback {}", self.dialled))
-            .spawn(move || self.run(called))
-            .expect("a thread for the loopback");
+            .spawn(move || handed.into_iter().for_each(|(ringing, called)| ringing.run(called)));
+        match started {
+            Ok(_) => drop(hand.send((self, called))),
+            Err(why) => self.not_started(&why, called),
+        }
+    }
+
+    fn not_started(self, why: &std::io::Error, called: Option<Attachment>) {
+        error!(dialled = %self.dialled, %why, "cannot start a thread for a loopback call");
+        self.abandoning.abandon(Closed::Normal);
+        self.caller.send_closed(Closed::NoRoom);
+        if let Some(called) = called {
+            called.send_closed(Closed::NoRoom);
+        }
     }
 
     fn run(self, called: Option<Attachment>) {
