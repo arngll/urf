@@ -24,6 +24,10 @@ fn how_a_circuit_ended_is_told_by_who_ended_it() {
     for (why, told) in by_protocol {
         assert_eq!(said(Cause::Protocol(why)), told, "{why:?}");
     }
+    assert_eq!(
+        said(Cause::Local(Local::PortDown)),
+        "link failure: the port or the link beneath it is down"
+    );
     let by_packetd = [
         (Local::Aborted, Reason::Normal),
         (Local::Idle, Reason::Normal),

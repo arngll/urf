@@ -1593,6 +1593,11 @@ fn a_reason_of_another_domain_is_not_read_as_ours() {
 }
 
 #[test]
+fn port_down_is_written_as_the_loss_of_the_port_or_the_link_beneath_it() {
+    assert_eq!(Local::PortDown.to_string(), "the port or the link beneath it is down");
+}
+
+#[test]
 fn a_rose_clear_is_written_with_its_cause_and_diagnostic() {
     let cause = rose::Cause { cause: 9, diagnostic: 0 };
     let cleared = rose::Cleared { cause, local: false, failed_at: None };
