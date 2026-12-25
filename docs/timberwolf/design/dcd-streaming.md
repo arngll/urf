@@ -99,6 +99,37 @@ For each channel, `main.rs` opens the card's input and output once, with
 the widest channel count, and spawns one reader thread and one demod
 thread per modulation.
 
+### The period of the sound card
+
+cpal gives and takes audio in callbacks of one period each, on a thread of
+its own.  A ring buffer for each direction, in
+`timberwolf/audio/src/cpal_backend.rs`, holds the samples between that
+thread and timberwolf's.  A period does not pass through a ring buffer
+that is shorter than it is: a longer period of received audio would lose
+its end, and a longer period of a burst would be filled up with silence in
+the middle of a frame.
+
+timberwolf leaves the length of the period to the device.  According to
+cpal's documentation, a sound card typically chooses 512 to 2048 frames,
+or 11 to 43 ms at 48 kHz, but nothing holds it to that.  cpal can say which period a stream was given
+once the stream is open and before its first callback, so timberwolf makes
+the ring buffer then, with room for four periods (`PERIODS_PER_RING`) and
+for at least 100 ms (`SHORTEST_RING`).  Four periods let the thread at the
+other end be late by up to three, and the 100 ms give it the same leeway
+on a card with short periods.
+
+No ring buffer is longer than 800 ms (`LONGEST_RING`), so the longest
+period that timberwolf accepts is 200 ms, or 9600 frames at 48 kHz.  A
+burst starts to sound up to two periods after the radio is keyed, because
+the callback may have just run and cpal keeps two periods in the device,
+and 400 ms is within the half second that a burst leaves for this
+(`LATENCY_ALLOWANCE`, see "LimitReached" in
+[channel-access](channel-access.md)).  A card with a longer period is
+refused when it is opened, with an error that names the card, its period
+and the longest period that would do, and at start-up timberwolf exits
+with that error.  Each time a card is opened, the period and the size of
+the ring buffer are logged for each direction.
+
 ### When the sound card stops
 
 A sound card can stop delivering samples while timberwolf runs, for
@@ -113,12 +144,10 @@ timers would stay paused for good, and if it stayed clear, timberwolf
 would transmit over stations that it could not hear.  The reader therefore
 treats a card that has delivered nothing for more than a second
 (`STALL_LIMIT`, in `timberwolf/src/stall.rs`) as stalled.  A card delivers
-samples once per period, and cpal leaves the length of the period to the
-device, which typically chooses 512 to 2048 frames, or 11 to 43 ms at 48
-kHz.  A second is more than twenty of the longest of these.  It is also
-longer than the ring buffer between cpal and the reader can hold at any
-sample rate above 4800 Hz, so it does not mistake a card with an unusually
-long period for one that has stopped.
+samples once per period, and no card is opened whose period is longer than
+200 ms (see "The period of the sound card" above).  A second is five of
+the longest periods, so a card with an unusually long period is not
+mistaken for one that has stopped.
 
 **A stalled channel reads busy.**  A station that cannot hear the channel
 has no grounds to call it clear, so when the card stalls the reader makes

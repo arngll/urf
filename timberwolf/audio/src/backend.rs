@@ -106,6 +106,10 @@ pub enum BackendError {
     DeviceNotFound(String),
     #[error("unsupported configuration: {0}")]
     UnsupportedConfig(String),
+    #[error(
+        "sound card '{card}' has a period of {period} frames, longer than the {longest} frames that timberwolf can buffer for"
+    )]
+    PeriodTooLong { card: String, period: u32, longest: u64 },
     #[error("backend error: {0}")]
     Other(String),
 }

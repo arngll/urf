@@ -6,6 +6,7 @@
 
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
+use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
@@ -22,10 +23,9 @@ use crate::backend::{
     AudioBackend, AudioInput, AudioOutput, BackendError, DeviceInfo, StreamConfig,
 };
 
-/// Size in samples of the ring buffer between the cpal callback and the
-/// processing thread. At 48 kHz this is about 100 ms of mono audio, which
-/// absorbs processing jitter without adding perceptible latency.
-const RING_BUFFER_SAMPLES: usize = 4800;
+const PERIODS_PER_RING: u64 = 4;
+const SHORTEST_RING: Duration = Duration::from_millis(100);
+const LONGEST_RING: Duration = Duration::from_millis(800);
 
 /// Real hardware audio backend via cpal.
 pub struct CpalBackend {
@@ -58,39 +58,7 @@ impl AudioBackend for CpalBackend {
             card::number,
         )?;
 
-        let stream_config = cpal::StreamConfig {
-            channels: config.channels.count(),
-            sample_rate: config.sample_rate,
-            buffer_size: cpal::BufferSize::Default,
-        };
-
-        let buf = ringbuf::HeapRb::<f32>::new(RING_BUFFER_SAMPLES);
-        let (prod, cons) = buf.split();
-
-        // The producer lives in the cpal callback (real-time thread).
-        let prod = Arc::new(std::sync::Mutex::new(prod));
-        let prod_cb = Arc::clone(&prod);
-
-        let stream = device
-            .build_input_stream(
-                stream_config,
-                move |data: &[f32], _: &cpal::InputCallbackInfo| {
-                    if let Ok(mut p) = prod_cb.try_lock() {
-                        p.push_slice(data);
-                    }
-                    // If the lock is held, drop the samples, because the
-                    // real-time thread must not block.
-                },
-                |err| {
-                    tracing::error!("cpal input stream error: {}", err);
-                },
-                None,
-            )
-            .map_err(|e| BackendError::Other(e.to_string()))?;
-
-        stream.play().map_err(|e| BackendError::Other(e.to_string()))?;
-
-        Ok(Box::new(CpalInput { cons, _stream: stream }))
+        Ok(Box::new(input_from(&device, device_id, config)?))
     }
 
     fn open_output(
@@ -106,49 +74,126 @@ impl AudioBackend for CpalBackend {
             card::number,
         )?;
 
-        let stream_config = cpal::StreamConfig {
-            channels: config.channels.count(),
-            sample_rate: config.sample_rate,
-            buffer_size: cpal::BufferSize::Default,
-        };
-
-        let buf = ringbuf::HeapRb::<f32>::new(RING_BUFFER_SAMPLES);
-        let (prod, cons) = buf.split();
-
-        // The consumer lives in the cpal callback (real-time thread).
-        let cons = Arc::new(std::sync::Mutex::new(cons));
-        let cons_cb = Arc::clone(&cons);
-        let sounding = Arc::new(Sounding::new(
-            f64::from(config.sample_rate) * f64::from(config.channels.count()),
-        ));
-        let sounding_cb = Arc::clone(&sounding);
-
-        let stream = device
-            .build_output_stream(
-                stream_config,
-                move |data: &mut [f32], info: &cpal::OutputCallbackInfo| {
-                    if let Ok(mut c) = cons_cb.try_lock() {
-                        let now = sounding_cb.started.elapsed();
-                        play(&mut *c, &sounding_cb, data, latency(info), now);
-                    } else {
-                        data.fill(0.0);
-                    }
-                },
-                |err| {
-                    tracing::error!("cpal output stream error: {}", err);
-                },
-                None,
-            )
-            .map_err(|e| BackendError::Other(e.to_string()))?;
-
-        stream.play().map_err(|e| BackendError::Other(e.to_string()))?;
-
-        Ok(Box::new(CpalOutput { prod, sounding, _stream: stream }))
+        Ok(Box::new(output_to(&device, device_id, config)?))
     }
 
     fn list_devices(&self) -> Vec<DeviceInfo> {
         listed_devices(&self.host, card::id)
     }
+}
+
+fn input_from<D: DeviceTrait>(
+    device: &D,
+    name: &str,
+    config: &StreamConfig,
+) -> Result<CpalInput<D::Stream>, BackendError> {
+    let (ring_tx, ring_rx) = mpsc::channel();
+    let mut ring: Option<ringbuf::HeapProd<f32>> = None;
+    let stream = device
+        .build_input_stream(
+            stream_config(config),
+            move |data: &[f32], _: &cpal::InputCallbackInfo| {
+                if ring.is_none() {
+                    ring = ring_rx.try_recv().ok();
+                }
+                if let Some(ring) = &mut ring {
+                    ring.push_slice(data);
+                }
+            },
+            |err| {
+                tracing::error!("cpal input stream error: {}", err);
+            },
+            None,
+        )
+        .map_err(|e| BackendError::Other(e.to_string()))?;
+
+    let (prod, cons) = ring_for(&stream, name, DeviceDirection::Input, config)?.split();
+    // The producer lives in the cpal callback (real-time thread).
+    ring_tx.send(prod).map_err(|e| BackendError::Other(e.to_string()))?;
+    stream.play().map_err(|e| BackendError::Other(e.to_string()))?;
+
+    Ok(CpalInput { cons, _stream: stream })
+}
+
+fn output_to<D: DeviceTrait>(
+    device: &D,
+    name: &str,
+    config: &StreamConfig,
+) -> Result<CpalOutput<D::Stream>, BackendError> {
+    let sounding =
+        Arc::new(Sounding::new(f64::from(config.sample_rate) * f64::from(config.channels.count())));
+    let sounding_cb = Arc::clone(&sounding);
+
+    let (ring_tx, ring_rx) = mpsc::channel();
+    let mut ring: Option<ringbuf::HeapCons<f32>> = None;
+    let stream = device
+        .build_output_stream(
+            stream_config(config),
+            move |data: &mut [f32], info: &cpal::OutputCallbackInfo| {
+                if ring.is_none() {
+                    ring = ring_rx.try_recv().ok();
+                }
+                if let Some(ring) = &mut ring {
+                    let now = sounding_cb.started.elapsed();
+                    play(ring, &sounding_cb, data, latency(info), now);
+                } else {
+                    data.fill(0.0);
+                }
+            },
+            |err| {
+                tracing::error!("cpal output stream error: {}", err);
+            },
+            None,
+        )
+        .map_err(|e| BackendError::Other(e.to_string()))?;
+
+    let (prod, cons) = ring_for(&stream, name, DeviceDirection::Output, config)?.split();
+    // The consumer lives in the cpal callback (real-time thread).
+    ring_tx.send(cons).map_err(|e| BackendError::Other(e.to_string()))?;
+    stream.play().map_err(|e| BackendError::Other(e.to_string()))?;
+
+    Ok(CpalOutput { prod, sounding, _stream: stream })
+}
+
+fn stream_config(config: &StreamConfig) -> cpal::StreamConfig {
+    cpal::StreamConfig {
+        channels: config.channels.count(),
+        sample_rate: config.sample_rate,
+        buffer_size: cpal::BufferSize::Default,
+    }
+}
+
+fn ring_for(
+    stream: &impl StreamTrait,
+    card: &str,
+    direction: DeviceDirection,
+    config: &StreamConfig,
+) -> Result<ringbuf::HeapRb<f32>, BackendError> {
+    let period = stream.buffer_size().map_err(|e| BackendError::Other(e.to_string()))?;
+    let frames =
+        ring_frames(period, config.sample_rate).ok_or_else(|| BackendError::PeriodTooLong {
+            card: card.to_owned(),
+            period,
+            longest: frames_in(LONGEST_RING, config.sample_rate) / PERIODS_PER_RING,
+        })?;
+    tracing::info!(
+        %card,
+        ?direction,
+        "the sound card has a period of {period} frames, and its ring buffer holds {frames} frames"
+    );
+    Ok(ringbuf::HeapRb::new(frames * usize::from(config.channels.count())))
+}
+
+fn ring_frames(period: cpal::FrameCount, sample_rate: u32) -> Option<usize> {
+    let periods = PERIODS_PER_RING * u64::from(period);
+    if periods > frames_in(LONGEST_RING, sample_rate) {
+        return None;
+    }
+    usize::try_from(periods.max(frames_in(SHORTEST_RING, sample_rate))).ok()
+}
+
+const fn frames_in(duration: Duration, sample_rate: u32) -> u64 {
+    duration.as_millis() as u64 * sample_rate as u64 / 1000
 }
 
 fn listed_devices<H: HostTrait>(
@@ -171,13 +216,13 @@ fn listed_devices<H: HostTrait>(
 
 /// The receive side: the cpal callback pushes samples and the processing
 /// thread pulls them.
-struct CpalInput {
+struct CpalInput<S> {
     cons: ringbuf::HeapCons<f32>,
     // Dropping the stream stops audio capture, so it is kept here.
-    _stream: cpal::Stream,
+    _stream: S,
 }
 
-impl AudioInput for CpalInput {
+impl<S: Send + 'static> AudioInput for CpalInput<S> {
     fn read(&mut self, buf: &mut [f32]) -> usize {
         self.cons.pop_slice(buf)
     }
@@ -185,13 +230,13 @@ impl AudioInput for CpalInput {
 
 /// The transmit side: the processing thread pushes samples and the cpal
 /// callback pulls them.
-struct CpalOutput {
+struct CpalOutput<S> {
     prod: ringbuf::HeapProd<f32>,
     sounding: Arc<Sounding>,
-    _stream: cpal::Stream,
+    _stream: S,
 }
 
-impl AudioOutput for CpalOutput {
+impl<S: Send + 'static> AudioOutput for CpalOutput<S> {
     fn write(&mut self, buf: &[f32]) -> usize {
         self.prod.push_slice(buf)
     }
@@ -315,7 +360,7 @@ impl Sounding {
 }
 
 /// Whether to look for an input device or an output device.
-#[derive(Clone, Copy)]
+#[derive(Debug, Clone, Copy)]
 enum DeviceDirection {
     Input,
     Output,
