@@ -194,6 +194,12 @@ synchronization only.  The model does
 not depend on which is used.  [dcd-streaming](dcd-streaming.md) explains
 the choice.
 
+Carrier detect is busy when timberwolf starts, and stays so until the
+receiver's ambient level has been measured (see "`DcdTracker`" in
+[dcd-streaming](dcd-streaming.md)), so a half-duplex channel transmits
+nothing before it has listened.  The model starts with a clear channel, which
+allows a station to key earlier than timberwolf does.
+
 A frame waits for as long as carrier detect is busy.  A receiver whose
 squelch opens on noise, or a card with a noisy input, can therefore keep a
 station from transmitting with nothing on the air to explain it.  When a frame has

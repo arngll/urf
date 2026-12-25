@@ -5,6 +5,8 @@
 //!
 //! Design: [dcd-streaming](/docs/timberwolf/design/dcd-streaming.md)
 
+pub(crate) const BUSY_AT_START: bool = true;
+
 /// Tracks DCD (Data Carrier Detect) state transitions.
 ///
 /// DCD is asserted as soon as a signal is present.  It is deasserted only
@@ -23,7 +25,7 @@ impl DcdTracker {
     /// deasserted.  It is converted to samples at `sample_rate`.
     pub fn new(hold_time_ms: f64, sample_rate: f32) -> Self {
         let hold_samples = ((hold_time_ms / 1000.0) * f64::from(sample_rate)).round() as usize;
-        Self { active: false, hold_remaining: 0, hold_samples, muted: false }
+        Self { active: BUSY_AT_START, hold_remaining: hold_samples, hold_samples, muted: false }
     }
 
     /// Feed the busy decision for one sample.

@@ -334,7 +334,17 @@ leaves the channel free in Dire Wolf and makes it busy here.
 The squelch compares the envelope with an estimate of the noise floor.
 After a cold start, the meter measures the ambient level for 100 ms
 before it compares anything with it, so that receiver noise present at
-startup does not make the channel busy.
+startup does not count as a signal.
+
+Until that measurement is done, timberwolf cannot say that the channel is
+clear, so it reads busy.  `DcdTracker` starts Active, the `dcd_active` flag
+starts with the same value (`BUSY_AT_START`, in `timberwolf/src/dcd.rs`), and
+the meter calls `deafen()` for each sample until it has its ambient level.
+The channel is then clear once the hold time has passed without a signal,
+which with the default hold times is 110 to 150 ms after the first sample.
+A frame queued before then waits, and so does one queued before the card has
+delivered anything, however long that takes.  Because this is ordinary
+carrier detect, a full-duplex channel does not wait.
 
 From then on the floor falls toward a quieter envelope within half a
 second, and rises toward a louder one over some fifty seconds.  While
@@ -599,8 +609,8 @@ events, and the client has to handle this.
   hold resets, DCD stays active, and deassert never fires.
 - **Rapid toggling:** alternating true/false faster than hold → asserts
   immediately, never deasserts.
-- **Cold start:** the initial state is Idle, and the first `true`
-  produces an assert edge.
+- **Cold start:** the initial state is Active, and the hold time without a
+  signal produces a deassert edge.
 - **Hold time parameterization:** the timing is checked for different
   hold durations.
 - **Repeated same-state edge delivered:** DCD is active, drops out
@@ -619,6 +629,9 @@ events, and the client has to handle this.
   free soon after it stops.
 - **Own transmission:** a receiver whose audio falls silent while the
   tracker is muted is not busy when its idle noise returns.
+- **Cold start:** the channel becomes clear at the sample that ends the
+  measurement of the ambient level and the hold time, in silence and in
+  receiver noise.
 - **Cold start in noise:** receiver noise that is there from the start does
   not make the channel busy beyond the first 250 ms.
 

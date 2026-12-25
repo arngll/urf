@@ -249,7 +249,7 @@ async fn main() -> Result<()> {
         // of its modulations.
         let telem = Arc::new(Mutex::new(ChannelTelemetry::since(started)));
 
-        let dcd_active = Arc::new(AtomicBool::new(false));
+        let dcd_active = Arc::new(AtomicBool::new(dcd::BUSY_AT_START));
         let dcd_muted = Arc::new(AtomicBool::new(false));
 
         let stream = ch.stream();

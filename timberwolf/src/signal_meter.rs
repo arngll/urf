@@ -104,7 +104,8 @@ impl SignalMeter {
             let level = self.envelope.push(f64::from(s));
 
             let threshold = self.noise_floor.max(1e-6) * self.squelch_ratio;
-            let signal_present = self.settling == 0 && level > threshold;
+            let settled = self.settling == 0;
+            let signal_present = settled && level > threshold;
             self.busy = if signal_present { self.busy + 1 } else { 0 };
             if !muted && !data_detected {
                 self.follow_noise();
@@ -114,7 +115,7 @@ impl SignalMeter {
             self.occupancy += self.occ_alpha * (if heard { 1.0 } else { 0.0 } - self.occupancy);
 
             if let Some(ref mut tracker) = dcd
-                && let Some(edge) = tracker.update(heard)
+                && let Some(edge) = if settled { tracker.update(heard) } else { tracker.deafen() }
             {
                 edges.push(edge);
             }
