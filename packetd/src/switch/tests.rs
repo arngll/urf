@@ -4160,3 +4160,37 @@ fn a_call_whose_link_ends_while_it_rings_is_given_a_new_link_when_accepted() {
     assert!(matches!(called.served, Served::Session(_)));
     assert_eq!(called.inbox.frames.try_recv().map(|frame| frame.encode()), Ok(sabm));
 }
+
+#[test]
+fn a_station_whose_link_management_could_not_be_asked_for_may_call_again() {
+    let (handle, mgmt_rx, _port_rx) = test_handle_with_digipeat("NJ7P", &[]);
+    let calls = listening_at(&handle, "NJ7P");
+    drop(mgmt_rx);
+    handle.route_frame(VHF, &n7lem_to_nj7p(Unnumbered::Sabm));
+    let _ended = answered(ringing(&calls));
+    assert_eq!(handle.link_count(), 0);
+    assert_eq!(handle.quiesce_links().try_recv(), Ok(()), "there is no link to wait for");
+
+    handle.route_frame(VHF, &n7lem_to_nj7p(Unnumbered::Sabm));
+    let _again = ringing(&calls);
+}
+
+#[test]
+fn a_station_may_be_called_again_once_management_has_room_for_the_request() {
+    let (mgmt_tx, mgmt_rx) = crossbeam_channel::bounded(1);
+    let (port_tx, _port_rx) = crossbeam_channel::unbounded();
+    let mac = port::Mac::station_for_tests("vhf", "NJ7P", port_tx);
+    let handle = Handle::new(Arc::new(BTreeMap::from([(VHF, Arc::new(mac))])), id("NJ7P"), mgmt_tx);
+    let w1aw = LinkKey::between(VHF, "W1AW", "NJ7P");
+    let n7lem = LinkKey::between(VHF, "N7LEM", "NJ7P");
+    let _first = handle.dial(w1aw, vec![], None, &[]).expect("a link");
+    let _unasked = handle.dial(n7lem, vec![], None, &[]);
+    assert_eq!(handle.link_count(), 1);
+
+    let first = born(&mgmt_rx);
+    assert_eq!(first.key, w1aw);
+    let _second = handle.dial(n7lem, vec![], None, &[]).expect("a link");
+    let second = born(&mgmt_rx);
+    assert_eq!(second.key, n7lem);
+    assert_eq!(handle.link_count(), 2);
+}
