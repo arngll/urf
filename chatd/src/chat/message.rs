@@ -13,8 +13,7 @@ use urf::station;
 
 /// A semantic chat message, the unit of the pub/sub interface.
 ///
-/// Produced by the chat server for local delivery and history recording,
-/// and formatted for output to local users.
+/// Produced by the chat server for local delivery and history recording.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Message {
     /// The station that originated this message.
@@ -61,35 +60,6 @@ pub enum MessageBody {
 }
 
 impl Message {
-    /// Format this message for display to a local user.
-    ///
-    /// The output includes a trailing newline.
-    pub fn format_display(&self) -> String {
-        match &self.body {
-            MessageBody::Text(text) => format!("{}: {text}\n", self.origin),
-            MessageBody::Private { text, .. } => {
-                format!("*** Private from {}: {text}\n", self.origin)
-            }
-            MessageBody::Join { .. } => {
-                if self.origin == self.node {
-                    format!("*** {} has joined the chat\n", self.origin)
-                } else {
-                    format!("*** {} ({}) has joined the chat\n", self.origin, self.node)
-                }
-            }
-            MessageBody::Leave { .. } => {
-                if self.origin == self.node {
-                    format!("*** {} has left the chat\n", self.origin)
-                } else {
-                    format!("*** {} ({}) has left the chat\n", self.origin, self.node)
-                }
-            }
-            MessageBody::TopicChange { new_topic } => {
-                format!("*** {} changed topic to {new_topic}\n", self.origin)
-            }
-        }
-    }
-
     /// Attempt to construct a `Message` from a wire protocol frame.
     ///
     /// Returns `None` for frame types that don't map to user-visible
@@ -179,72 +149,6 @@ mod tests {
 
     fn test_id(call: &str) -> station::Id {
         station::Id::parse(call).unwrap()
-    }
-
-    #[test]
-    fn format_text_message() {
-        let msg = Message {
-            origin: test_id("W1AW"),
-            node: test_id("N7LEM"),
-            topic: Topic::default(),
-            body: MessageBody::Text("Hello world".to_string()),
-        };
-        assert_eq!(msg.format_display(), "W1AW: Hello world\n");
-    }
-
-    #[test]
-    fn format_private_message() {
-        let msg = Message {
-            origin: test_id("W1AW"),
-            node: test_id("N7LEM"),
-            topic: Topic::default(),
-            body: MessageBody::Private { dst: test_id("N7LEM-2"), text: "Secret".to_string() },
-        };
-        assert_eq!(msg.format_display(), "*** Private from W1AW: Secret\n");
-    }
-
-    #[test]
-    fn format_local_join() {
-        let msg = Message {
-            origin: test_id("W1AW"),
-            node: test_id("W1AW"),
-            topic: Topic::default(),
-            body: MessageBody::Join { name: "Hiram".to_string(), qth: String::new() },
-        };
-        assert_eq!(msg.format_display(), "*** W1AW has joined the chat\n");
-    }
-
-    #[test]
-    fn format_remote_join() {
-        let msg = Message {
-            origin: test_id("W1AW"),
-            node: test_id("VK2DOT"),
-            topic: Topic::default(),
-            body: MessageBody::Join { name: "Hiram".to_string(), qth: String::new() },
-        };
-        assert_eq!(msg.format_display(), "*** W1AW (VK2DOT) has joined the chat\n");
-    }
-
-    #[test]
-    fn format_leave() {
-        let msg = Message {
-            origin: test_id("W1AW"),
-            node: test_id("W1AW"),
-            topic: Topic::default(),
-            body: MessageBody::Leave { name: "Hiram".to_string(), qth: String::new() },
-        };
-        assert_eq!(msg.format_display(), "*** W1AW has left the chat\n");
-    }
-
-    #[test]
-    fn format_topic_change() {
-        let msg = Message {
-            origin: test_id("W1AW"),
-            node: test_id("N7LEM"),
-            topic: Topic::default(),
-            body: MessageBody::TopicChange { new_topic: Topic::new("DX") },
-        };
-        assert_eq!(msg.format_display(), "*** W1AW changed topic to DX\n");
     }
 
     #[test]

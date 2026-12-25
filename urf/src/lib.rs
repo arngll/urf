@@ -20,8 +20,7 @@
 //!   a circuit, routing a circuit to a session, and showing and keeping
 //!   monitored frames.
 //! - [`aprs`], [`mail`], [`packetd`]: the client of aprsd; mail
-//!   delivery and filters, and the FBB, B1/B2, ABTP and DIDADIT
-//!   protocols; and the station's attachment to packetd.
+//!   delivery; and the station's attachment to packetd.
 //! - [`stationd`]: the client of the station socket that stationd gives
 //!   each program it spawns.
 //! - [`service`]: what every service that stationd runs does the same way.

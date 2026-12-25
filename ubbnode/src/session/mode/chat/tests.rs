@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: ISC
 
 use bytes::Bytes;
-use chatd_client::conference::{Address, Attributes, Conference, Event, Kind, Topic};
+use chatd_client::conference::{Address, Attributes, Conference, Event, Kind, Member, Node, Topic};
 use chatd_client::test_util::Asked;
 use urf::station;
 
@@ -123,6 +123,24 @@ async fn another_session_of_the_callers_address_is_shown_as_anyone_else_is() {
     assert_eq!(
         heard(departed(here("W1AW", "Hiram"))),
         Some("*** W1AW has left the chat\n".to_owned())
+    );
+}
+
+#[tokio::test]
+async fn a_user_of_another_node_is_shown_with_the_node_when_they_join_and_leave() {
+    let (conferences, _fake) = chatd_client::test_util::fake_conferences().await;
+    let joining = Joining { caller: id("KZ2X"), attributes: hiram(), greeting: String::new() };
+    let mut mode = ChatMode::join(conferences, joining).await.unwrap();
+    let member = Member { node: Node::Remote("VK2DOT".into()), ..here("W1AW", "Hiram") };
+    let arrived = Event::Arrived { topic: general(), member: member.clone() };
+    assert_eq!(
+        mode.heard(&down(arrived)),
+        Some("*** W1AW (VK2DOT) has joined the chat\n".to_owned())
+    );
+    let departed = Event::Departed { topic: general(), member };
+    assert_eq!(
+        mode.heard(&down(departed)),
+        Some("*** W1AW (VK2DOT) has left the chat\n".to_owned())
     );
 }
 
