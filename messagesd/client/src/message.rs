@@ -78,12 +78,106 @@ impl Traffic {
     }
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Requester {
+    User(station::Callsign),
+    Sysop(station::Callsign),
+    Anonymous,
+    Station,
+}
+
+impl Requester {
+    pub fn logged_in(operator: station::Callsign, sysop: bool) -> Self {
+        if sysop { Self::Sysop(operator) } else { Self::User(operator) }
+    }
+
+    pub fn callsign(&self) -> Option<&station::Callsign> {
+        match self {
+            Self::User(operator) | Self::Sysop(operator) => Some(operator),
+            Self::Anonymous | Self::Station => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Reference {
+    Id(message::Id),
+    Name(message::Name),
+}
+
+impl From<message::Id> for Reference {
+    fn from(id: message::Id) -> Self {
+        Self::Id(id)
+    }
+}
+
+impl From<message::Name> for Reference {
+    fn from(name: message::Name) -> Self {
+        Self::Name(name)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Scope {
-    pub operator: station::Callsign,
-    pub sysop: bool,
-    pub now: Timestamp,
+    pub requester: Requester,
     pub killed: bool,
+}
+
+/// Content of a read message.
+#[derive(Debug, Clone, PartialEq)]
+pub struct MessageContent {
+    pub name: message::Name,
+    pub header: message::Header,
+    /// The message body text.
+    pub body: String,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Read {
+    Message(Box<MessageContent>),
+    NotFound,
+    NotYours,
+}
+
+#[derive(Debug, Clone)]
+pub enum Attached {
+    Data { descriptor: message::Attachment, bytes: Vec<u8> },
+    NotFound,
+    NotYours,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Holding {
+    Held,
+    AlreadyHeld,
+    Released,
+    NotHeld,
+    NotFound,
+    NotYours,
+}
+
+/// Result of a kill operation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum KillResult {
+    /// Message was successfully killed.
+    Killed,
+    NotFound,
+    NotYours,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UnkillResult {
+    Unkilled,
+    NotFound,
+    NotYours,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DeliverResult {
+    Delivered,
+    NotFound,
+    NotYours,
+    NotTraffic,
 }
 
 #[derive(Clone)]
@@ -147,41 +241,106 @@ impl Handle {
         wire::replied(wire::forward::read_verdict(reply.verdict))?
     }
 
-    fn mark(&self, id: message::Id, mark: Mark) -> Result<(), StoreError> {
-        let request = v1::MarkRequest { id: id.0, mark: Some(mark) };
+    fn mark(&self, which: &Reference, mark: Mark, requester: Requester) -> Result<(), StoreError> {
+        let request = v1::MarkRequest {
+            message: Some(wire::reference(which)),
+            mark: Some(mark),
+            requester: Some(wire::requester(requester)),
+        };
         self.messages(|mut client| async move { client.mark(request).await }).map(drop)
     }
 
-    pub fn kill_message(&self, id: message::Id) -> Result<(), StoreError> {
-        self.mark(id, Mark::Killed(true))
+    pub fn kill_message(
+        &self,
+        which: impl Into<Reference>,
+        requester: Requester,
+    ) -> Result<KillResult, StoreError> {
+        match self.mark(&which.into(), Mark::Killed(true), requester) {
+            Ok(()) => Ok(KillResult::Killed),
+            Err(StoreError::NotFound(_) | StoreError::NoneAt(_)) => Ok(KillResult::NotFound),
+            Err(StoreError::NotYours(_)) => Ok(KillResult::NotYours),
+            Err(e) => Err(e),
+        }
     }
 
-    pub fn unkill_message(&self, id: message::Id) -> Result<(), StoreError> {
-        self.mark(id, Mark::Killed(false))
+    pub fn unkill_message(
+        &self,
+        which: impl Into<Reference>,
+        requester: Requester,
+    ) -> Result<UnkillResult, StoreError> {
+        match self.mark(&which.into(), Mark::Killed(false), requester) {
+            Ok(()) => Ok(UnkillResult::Unkilled),
+            Err(StoreError::NotFound(_) | StoreError::NoneAt(_)) => Ok(UnkillResult::NotFound),
+            Err(StoreError::NotYours(_)) => Ok(UnkillResult::NotYours),
+            Err(e) => Err(e),
+        }
     }
 
-    pub fn hold_message(&self, id: message::Id) -> Result<(), StoreError> {
-        self.mark(id, Mark::Held(true))
+    pub fn hold_message(
+        &self,
+        which: impl Into<Reference>,
+        requester: Requester,
+    ) -> Result<Holding, StoreError> {
+        match self.mark(&which.into(), Mark::Held(true), requester) {
+            Ok(()) => Ok(Holding::Held),
+            Err(StoreError::WrongState(_)) => Ok(Holding::AlreadyHeld),
+            Err(StoreError::NotFound(_) | StoreError::NoneAt(_)) => Ok(Holding::NotFound),
+            Err(StoreError::NotYours(_)) => Ok(Holding::NotYours),
+            Err(e) => Err(e),
+        }
     }
 
-    pub fn unhold_message(&self, id: message::Id) -> Result<(), StoreError> {
-        self.mark(id, Mark::Held(false))
+    pub fn unhold_message(
+        &self,
+        which: impl Into<Reference>,
+        requester: Requester,
+    ) -> Result<Holding, StoreError> {
+        match self.mark(&which.into(), Mark::Held(false), requester) {
+            Ok(()) => Ok(Holding::Released),
+            Err(StoreError::WrongState(_)) => Ok(Holding::NotHeld),
+            Err(StoreError::NotFound(_) | StoreError::NoneAt(_)) => Ok(Holding::NotFound),
+            Err(StoreError::NotYours(_)) => Ok(Holding::NotYours),
+            Err(e) => Err(e),
+        }
     }
 
-    pub fn mark_read(&self, id: message::Id, now: Timestamp) -> Result<(), StoreError> {
-        self.mark(id, Mark::Read(v1::ReadMark { at: Some(wire::timestamp(now)) }))
+    pub fn mark_delivered(
+        &self,
+        which: impl Into<Reference>,
+        requester: Requester,
+    ) -> Result<DeliverResult, StoreError> {
+        match self.mark(&which.into(), Mark::Delivered(v1::Delivered {}), requester) {
+            Ok(()) => Ok(DeliverResult::Delivered),
+            Err(StoreError::WrongState(_)) => Ok(DeliverResult::NotTraffic),
+            Err(StoreError::NotFound(_) | StoreError::NoneAt(_)) => Ok(DeliverResult::NotFound),
+            Err(StoreError::NotYours(_)) => Ok(DeliverResult::NotYours),
+            Err(e) => Err(e),
+        }
     }
 
-    pub fn mark_unread(&self, id: message::Id) -> Result<(), StoreError> {
-        self.mark(id, Mark::Read(v1::ReadMark { at: None }))
+    pub fn mark_read(
+        &self,
+        which: impl Into<Reference>,
+        at: Timestamp,
+        requester: Requester,
+    ) -> Result<(), StoreError> {
+        let mark = Mark::Read(v1::ReadMark { at: Some(wire::timestamp(at)) });
+        self.mark(&which.into(), mark, requester)
     }
 
-    pub fn mark_delivered(&self, id: message::Id) -> Result<(), StoreError> {
-        self.mark(id, Mark::Delivered(v1::Delivered {}))
+    pub fn mark_unread(
+        &self,
+        which: impl Into<Reference>,
+        requester: Requester,
+    ) -> Result<(), StoreError> {
+        self.mark(&which.into(), Mark::Read(v1::ReadMark { at: None }), requester)
     }
 
-    pub fn kill_by_ids(&self, ids: &[message::Id]) -> Result<(), StoreError> {
-        let request = v1::KillEachRequest { ids: wire::ids(ids) };
+    pub fn kill_by_ids(&self, ids: &[message::Id], requester: Requester) -> Result<(), StoreError> {
+        let request = v1::KillEachRequest {
+            ids: wire::ids(ids),
+            requester: Some(wire::requester(requester)),
+        };
         self.messages(|mut client| async move { client.kill_each(request).await }).map(drop)
     }
 
@@ -199,15 +358,27 @@ impl Handle {
         Ok((wire::read_ids(reply.purged), expired))
     }
 
-    pub fn get_header(&self, id: message::Id) -> Result<Option<message::Header>, StoreError> {
-        let request = v1::GetHeaderRequest { id: id.0 };
+    pub fn get_header(
+        &self,
+        id: message::Id,
+        requester: Requester,
+    ) -> Result<Option<message::Header>, StoreError> {
+        let request =
+            v1::GetHeaderRequest { id: id.0, requester: Some(wire::requester(requester)) };
         let reply = self.messages(|mut client| async move { client.get_header(request).await })?;
         wire::replied(reply.header.map(wire::read_header).transpose())
     }
 
-    pub fn get_named(&self, name: &message::Name) -> Result<Option<message::Header>, StoreError> {
-        let request =
-            v1::FindHeaderRequest { area: name.area.to_string(), number: name.number.get() };
+    pub fn get_named(
+        &self,
+        name: &message::Name,
+        requester: Requester,
+    ) -> Result<Option<message::Header>, StoreError> {
+        let request = v1::FindHeaderRequest {
+            area: name.area.to_string(),
+            number: name.number.get(),
+            requester: Some(wire::requester(requester)),
+        };
         let reply = self.messages(|mut client| async move { client.find_header(request).await })?;
         wire::replied(reply.header.map(wire::read_header).transpose())
     }
@@ -218,18 +389,76 @@ impl Handle {
         wire::replied(reply.places.iter().map(wire::read_place).collect())
     }
 
-    pub fn read_body(&self, id: message::Id) -> Result<String, StoreError> {
-        let request = v1::ReadBodyRequest { id: id.0 };
+    pub fn numbered(
+        &self,
+        numbers: &message::Numbered,
+        requester: Requester,
+    ) -> Result<Vec<message::Name>, StoreError> {
+        let request = v1::FindPlacesRequest {
+            numbers: Some(wire::numbers(numbers)),
+            requester: Some(wire::requester(requester)),
+        };
+        let reply = self.messages(|mut client| async move { client.find_places(request).await })?;
+        wire::replied(reply.places.iter().map(wire::read_place).collect())
+    }
+
+    pub fn read_body(
+        &self,
+        which: impl Into<Reference>,
+        requester: Requester,
+    ) -> Result<String, StoreError> {
+        let request = v1::ReadBodyRequest {
+            message: Some(wire::reference(&which.into())),
+            requester: Some(wire::requester(requester)),
+        };
         let reply = self.messages(|mut client| async move { client.read_body(request).await })?;
         Ok(reply.body)
     }
 
-    pub fn read_attachment(&self, id: message::Id, index: usize) -> Result<Vec<u8>, StoreError> {
-        let index = u32::try_from(index).map_err(|_| StoreError::NoAttachment { id, index })?;
-        let request = v1::ReadAttachmentRequest { id: id.0, index };
+    pub fn read_attachment(
+        &self,
+        which: impl Into<Reference>,
+        index: usize,
+        requester: Requester,
+    ) -> Result<Vec<u8>, StoreError> {
+        let request = v1::ReadAttachmentRequest {
+            message: Some(wire::reference(&which.into())),
+            index: u32::try_from(index).unwrap_or(u32::MAX),
+            requester: Some(wire::requester(requester)),
+        };
         let reply =
             self.messages(|mut client| async move { client.read_attachment(request).await })?;
         Ok(reply.data)
+    }
+
+    pub fn read(&self, name: &message::Name, requester: Requester) -> Result<Read, StoreError> {
+        let header = match self.get_named(name, requester) {
+            Ok(Some(header)) => header,
+            Ok(None) => return Ok(Read::NotFound),
+            Err(StoreError::NotYours(_)) => return Ok(Read::NotYours),
+            Err(e) => return Err(e),
+        };
+        let body = self.read_body(header.id, requester)?;
+        Ok(Read::Message(Box::new(MessageContent { name: name.clone(), header, body })))
+    }
+
+    pub fn attachment(
+        &self,
+        name: &message::Name,
+        index: usize,
+        requester: Requester,
+    ) -> Result<Attached, StoreError> {
+        let header = match self.get_named(name, requester) {
+            Ok(Some(header)) => header,
+            Ok(None) => return Ok(Attached::NotFound),
+            Err(StoreError::NotYours(_)) => return Ok(Attached::NotYours),
+            Err(e) => return Err(e),
+        };
+        let Some(descriptor) = header.attachments.get(index).cloned() else {
+            return Ok(Attached::NotFound);
+        };
+        let bytes = self.read_attachment(header.id, index, requester)?;
+        Ok(Attached::Data { descriptor, bytes })
     }
 
     fn listed<T, F>(

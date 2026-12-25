@@ -83,20 +83,20 @@ impl One {
     fn may_not_be_read_by(&self, requester: Requester) {
         let at = name("KZ2X/1");
         let messages = &self.messages;
-        not_yours(messages.get_header(ONE, requester));
-        not_yours(messages.read_body(ONE, requester));
-        not_yours(messages.read_attachment(ONE, 0, requester));
-        not_yours(messages.get_named(&at, requester));
-        not_yours(messages.read_body(at.clone(), requester));
-        not_yours(messages.read_attachment(at, 0, requester));
+        not_yours(&messages.get_header(ONE, requester));
+        not_yours(&messages.read_body(ONE, requester));
+        not_yours(&messages.read_attachment(ONE, 0, requester));
+        not_yours(&messages.get_named(&at, requester));
+        not_yours(&messages.read_body(at.clone(), requester));
+        not_yours(&messages.read_attachment(at, 0, requester));
     }
 }
 
-fn not_yours<T: std::fmt::Debug>(reply: Result<T, StoreError>) {
+fn not_yours<T: std::fmt::Debug>(reply: &Result<T, StoreError>) {
     assert!(matches!(reply, Err(StoreError::NotYours(ONE))), "{reply:?}");
 }
 
-fn in_the_wrong_state<T: std::fmt::Debug>(reply: Result<T, StoreError>) {
+fn in_the_wrong_state<T: std::fmt::Debug>(reply: &Result<T, StoreError>) {
     assert!(matches!(reply, Err(StoreError::WrongState(ONE))), "{reply:?}");
 }
 
@@ -486,10 +486,10 @@ fn a_message_is_marked_read_by_the_station() {
 
 fn a_personal_message_not_marked_read_by(requester: Requester) {
     let one = One::stored(Type::Personal);
-    not_yours(one.messages.mark_read(ONE, NOW, requester));
+    not_yours(&one.messages.mark_read(ONE, NOW, requester));
     assert_eq!(one.header(), One::untouched(Type::Personal));
     one.messages.mark_read(ONE, NOW, addressee()).unwrap();
-    not_yours(one.messages.mark_unread(ONE, requester));
+    not_yours(&one.messages.mark_unread(ONE, requester));
     assert_eq!(one.header().read_at, Some(NOW));
 }
 
@@ -516,14 +516,14 @@ fn a_personal_message_is_not_marked_read_or_unread_by_a_reader_who_has_not_logge
 #[test]
 fn a_bulletin_is_not_marked_read_by_the_station_it_is_addressed_to() {
     let one = One::stored(Type::Bulletin);
-    in_the_wrong_state(one.messages.mark_read(ONE, NOW, addressee()));
+    in_the_wrong_state(&one.messages.mark_read(ONE, NOW, addressee()));
     assert_eq!(one.header(), One::untouched(Type::Bulletin));
 }
 
 #[test]
 fn a_traffic_message_is_not_marked_read_by_its_addressee() {
     let one = One::stored(Type::Traffic);
-    in_the_wrong_state(one.messages.mark_read(ONE, NOW, addressee()));
+    in_the_wrong_state(&one.messages.mark_read(ONE, NOW, addressee()));
     assert_eq!(one.header(), One::untouched(Type::Traffic));
 }
 
@@ -710,9 +710,8 @@ fn a_request_about_a_message_that_it_does_not_name_is_refused_as_malformed() {
     let body = runtime.block_on(messages.read_body(Request::new(body)));
     assert_eq!(refused(body), "message: is absent");
     let nought = v1::Place { area: "WX".into(), number: 0 };
-    let unnumbered = v1::MessageReference {
-        reference: Some(v1::message_reference::Reference::Place(nought)),
-    };
+    let unnumbered =
+        v1::MessageReference { reference: Some(v1::message_reference::Reference::Place(nought)) };
     let body = v1::ReadBodyRequest { message: Some(unnumbered), requester };
     let body = runtime.block_on(messages.read_body(Request::new(body)));
     assert_eq!(refused(body), "message.place.number: is absent");

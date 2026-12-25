@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: ISC
 
+use messagesd_client::message::Requester;
 use urf::mail::BbsConfig;
 use urf::types::message;
 use urf::types::station;
@@ -1012,10 +1013,10 @@ async fn a_message_sent_from_the_bbs_is_in_messagesd_and_is_listed_read_and_kill
     let mut ui = TextUi::new(t.bbs, t.auth, Caller::User);
     compose(&mut ui, "SENT/1", "VK2DOT", "Net tonight", "1900 local").await;
 
-    let sent = messages.get_header(message::Id(1)).unwrap().unwrap();
+    let sent = messages.get_header(message::Id(1), Requester::Station).unwrap().unwrap();
     assert_eq!((sent.subject.as_str(), sent.killed), ("Net tonight", false));
     assert_eq!(sent.dst, urf::types::message::testing::station("VK2DOT", ""));
-    assert_eq!(messages.read_body(message::Id(1)).unwrap(), "1900 local");
+    assert_eq!(messages.read_body(message::Id(1), Requester::Station).unwrap(), "1900 local");
 
     assert_eq!(
         say(&mut ui, "L VK2DOT/1").await,
@@ -1029,7 +1030,7 @@ async fn a_message_sent_from_the_bbs_is_in_messagesd_and_is_listed_read_and_kill
     assert!(text.contains("1900 local"), "{text}");
 
     assert_eq!(say(&mut ui, "K VK2DOT/1").await, said("Message VK2DOT/1 killed.\n"));
-    assert!(messages.get_header(message::Id(1)).unwrap().unwrap().killed);
+    assert!(messages.get_header(message::Id(1), Requester::Station).unwrap().unwrap().killed);
 }
 
 #[tokio::test]

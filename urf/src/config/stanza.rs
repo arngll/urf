@@ -198,6 +198,7 @@ impl config::Config {
         let storage = self.messagesd.storage.as_ref().unwrap_or(&self.storage.sqlite_data_dir);
         let mut settings =
             vec![bare("id", self.station.id.to_string()), bare("storage", path(storage))];
+        settings.extend(self.isp.is_some().then(|| value("isp_gateway", true)));
         if let Some(bbs) = self.mail() {
             let prunes_logs = bbs.maint.as_ref().is_some_and(|m| m.packet_log_days.is_some());
             settings.extend(prunes_logs.then(|| bare("packet_logs", path(&self.storage.data_dir))));

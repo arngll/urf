@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: ISC
 
 use super::*;
+use messagesd_client::message::Requester;
 use std::fmt::Write as _;
 use tower::ServiceExt;
 use urf::types::station::testing::who;
@@ -306,7 +307,14 @@ async fn a_message_deleted_in_the_sent_area_is_killed() {
     let (ts, webmail, cookie) = webmail_station("N7LEM", false);
     let (status, _) = request(&webmail, "POST", "/delete/N7LEM.SENT/1", &cookie).await;
     assert_eq!(status, StatusCode::SEE_OTHER);
-    assert!(ts.messagesd.messages.get_header(message::Id(1)).unwrap().unwrap().killed);
+    assert!(
+        ts.messagesd
+            .messages
+            .get_header(message::Id(1), Requester::Station)
+            .unwrap()
+            .unwrap()
+            .killed
+    );
 }
 
 #[tokio::test]
@@ -315,7 +323,14 @@ async fn a_user_may_not_delete_a_bulletin_they_did_not_send() {
     let (status, body) = request(&webmail, "POST", "/delete/ALL/1", &cookie).await;
     assert_eq!(status, StatusCode::OK);
     assert!(body.contains("Not authorized to delete this message"), "{body}");
-    assert!(!ts.messagesd.messages.get_header(message::Id(2)).unwrap().unwrap().killed);
+    assert!(
+        !ts.messagesd
+            .messages
+            .get_header(message::Id(2), Requester::Station)
+            .unwrap()
+            .unwrap()
+            .killed
+    );
 }
 
 #[tokio::test]
@@ -367,7 +382,15 @@ async fn reading_a_bulletin_does_not_mark_it_read() {
     let (status, body) = request(&webmail, "GET", "/read/ALL/1", &cookie).await;
     assert_eq!(status, StatusCode::OK);
     assert!(body.contains("the public body"), "{body}");
-    assert_eq!(ts.messagesd.messages.get_header(message::Id(2)).unwrap().unwrap().read_at, None);
+    assert_eq!(
+        ts.messagesd
+            .messages
+            .get_header(message::Id(2), Requester::Station)
+            .unwrap()
+            .unwrap()
+            .read_at,
+        None
+    );
 }
 
 /// Build a raw multipart/form-data body from a list of parts.

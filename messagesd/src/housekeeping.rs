@@ -173,6 +173,8 @@ fn non_delivery_report(
 
 #[cfg(test)]
 mod tests {
+    use messagesd_client::message::Requester;
+
     use super::*;
 
     fn ts(secs: i64) -> Timestamp {
@@ -205,7 +207,7 @@ mod tests {
             assert_eq!(id, header.id, "headers are numbered from 1 in order");
             store.set_times(id, header.read_at, header.forwarded_at).unwrap();
             if header.killed {
-                store.kill_by_ids(&[id]).unwrap();
+                store.kill_by_ids(&[id], Requester::Station).unwrap();
             }
         }
         let mut expired = store.expired(&config.lifetimes(now)).unwrap();

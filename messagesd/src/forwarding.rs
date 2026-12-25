@@ -26,6 +26,7 @@ use crate::store::message as message_store;
 use crate::sysop::Hold;
 use messagesd_client::delivery::Accepted;
 use messagesd_client::forward::{HousekeepingResult, Partner, Rejection};
+use messagesd_client::message::Requester;
 use urf::config::FilterResult;
 use urf::config::ForwardRemoteConfig;
 use urf::config::MailConfig;
@@ -311,7 +312,7 @@ impl Forwarding {
                 }
                 result.expired = expiry.ids.len();
                 if !expiry.ids.is_empty()
-                    && let Err(e) = store.kill_by_ids(&expiry.ids)
+                    && let Err(e) = store.kill_by_ids(&expiry.ids, Requester::Station)
                 {
                     log::warn!("Housekeeping: kill_by_ids failed: {e}");
                 }

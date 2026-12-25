@@ -58,7 +58,7 @@ pub struct Setup {
 
 impl Setup {
     pub fn of(station: Station, stores: Stores) -> Self {
-        let Station { id, mail, packet_logs, users, clock } = station;
+        let Station { id, mail, packet_logs, users, clock, isp_gateway: _ } = station;
         Self {
             clock,
             forwarding: mail

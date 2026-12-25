@@ -45,6 +45,7 @@ pub fn station(bbs: &station::Id) -> Station {
         id: *bbs,
         mail: None,
         packet_logs: None,
+        isp_gateway: false,
         users: absent_users(),
         clock: Clock::fixed(NOW),
     }
@@ -113,6 +114,7 @@ pub fn spawn_station_with_config(
         stores_at(&station.my_id),
         Station {
             mail: station.config.mail().cloned(),
+            isp_gateway: station.config.isp.is_some(),
             users: station.users.clone(),
             ..self::station(&station.my_id)
         },

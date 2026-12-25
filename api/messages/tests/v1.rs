@@ -114,10 +114,8 @@ fn a_request_about_a_message_says_which_and_who_it_is_for() {
             requester: Some(v1::Requester { requester: Some(requester) }),
         });
     }
-    let numbers = v1::NumbersInArea {
-        area: "KZ2X".into(),
-        spans: vec![v1::Span { first: 1, last: 7 }],
-    };
+    let numbers =
+        v1::NumbersInArea { area: "KZ2X".into(), spans: vec![v1::Span { first: 1, last: 7 }] };
     round_trip(&v1::FindPlacesRequest { numbers: Some(numbers), requester: Some(kz2x()) });
 }
 

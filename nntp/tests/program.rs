@@ -2,6 +2,7 @@
 
 use internet_utils::handler::Protocol;
 use internet_utils::handler::testing::{Program, Station};
+use messagesd_client::message::Requester;
 use urf::station::lookup::Service;
 use urf::types::message::testing::{NOW, new_message};
 use urf::types::message::{Id, Type};
@@ -38,9 +39,9 @@ async fn nntp_reads_a_bulletin_and_posts_one() {
          205 Goodbye\r\n"
     );
     assert!(nntp.ended().await.success());
-    let header = messages.get_header(Id(2)).unwrap().unwrap();
+    let header = messages.get_header(Id(2), Requester::Station).unwrap().unwrap();
     assert_eq!((header.msg_type, header.subject), (Type::Bulletin, "Storm".into()));
-    assert_eq!(messages.read_body(Id(2)).unwrap(), "Windy");
+    assert_eq!(messages.read_body(Id(2), Requester::Station).unwrap(), "Windy");
 }
 
 #[tokio::test]

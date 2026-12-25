@@ -4,7 +4,7 @@ use std::path::PathBuf;
 
 use kdl::KdlDocument;
 use urf::config::{ConfigError, MailConfig};
-use urf::kdl::{invalid, kdl_children, kdl_str};
+use urf::kdl::{invalid, kdl_bool, kdl_children, kdl_str};
 use urf::types::station;
 
 #[cfg(test)]
@@ -15,6 +15,7 @@ pub struct Config {
     pub id: station::Id,
     pub storage: PathBuf,
     pub packet_logs: Option<PathBuf>,
+    pub isp_gateway: bool,
     pub mail: Option<MailConfig>,
 }
 
@@ -29,6 +30,7 @@ impl Config {
             id: station::Id::parse(&id).map_err(|e| invalid("messagesd.id", &id, e.to_string()))?,
             storage: storage.into(),
             packet_logs: kdl_str(stanza, "packet_logs")?.map(PathBuf::from),
+            isp_gateway: kdl_bool(stanza, "isp_gateway")?.unwrap_or(false),
             mail: kdl_children(stanza, "bbs").map(MailConfig::parse).transpose()?,
         })
     }

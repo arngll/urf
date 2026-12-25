@@ -77,24 +77,27 @@ pub(crate) fn format_send_result(result: &SendResult, viewer: &station::Callsign
             format!("Message {} held for review.\n", entry.name.shown_to(viewer))
         }
         SendResult::Rejected => "Message rejected by filter.\n".into(),
+        SendResult::NoGateway => "*** Internet mail is not configured on this BBS\n".into(),
     }
 }
 
 /// Format the result of a kill operation.
 pub(crate) fn format_kill_result(result: &KillResult, name: &str) -> String {
     match result {
-        KillResult::Killed(_) => format!("Message {name} killed.\n"),
+        KillResult::Killed => format!("Message {name} killed.\n"),
+        KillResult::NotFound => "Message not found.\n".to_owned(),
         KillResult::NotYours => "Not authorized to kill this message.\n".to_owned(),
     }
 }
 
 pub(crate) fn format_holding(holding: Holding, name: &str) -> String {
     match holding {
-        Holding::Held(_) => format!("Message {name} held\n"),
-        Holding::AlreadyHeld(_) => format!("Message {name} was already held\n"),
-        Holding::Released(_) => format!("Message {name} Unheld\n"),
-        Holding::NotHeld(_) => format!("Message {name} was not held\n"),
-        Holding::NotFound(_) => format!("Message {name} not found\n"),
+        Holding::Held => format!("Message {name} held\n"),
+        Holding::AlreadyHeld => format!("Message {name} was already held\n"),
+        Holding::Released => format!("Message {name} Unheld\n"),
+        Holding::NotHeld => format!("Message {name} was not held\n"),
+        Holding::NotFound => format!("Message {name} not found\n"),
+        Holding::NotYours => "Not authorized to hold this message.\n".to_owned(),
     }
 }
 
@@ -218,7 +221,7 @@ mod tests {
 
     #[test]
     fn kill_result() {
-        let result = KillResult::Killed(message::Id(1099));
+        let result = KillResult::Killed;
         assert_eq!(format_kill_result(&result, "N7LEM/99"), "Message N7LEM/99 killed.\n");
     }
 }

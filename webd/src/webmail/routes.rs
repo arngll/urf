@@ -417,10 +417,8 @@ async fn handle_attachment(
     mailbox: Mailbox,
     Path((area, number, idx)): Path<(String, message::Number, usize)>,
 ) -> Result<impl IntoResponse, Error> {
-    let Some(id) = mailbox.named(&area, number)? else {
-        return Err(Error::NotFound("attachment"));
-    };
-    let (descriptor, data) = match mailbox.bbs.attachment(id, idx)? {
+    let name = message::Name { area: message::Area::from(area.as_str()), number };
+    let (descriptor, data) = match mailbox.bbs.attachment(&name, idx)? {
         Attached::Data { descriptor, bytes } => (descriptor, bytes),
         Attached::NotFound => return Err(Error::NotFound("attachment")),
         Attached::NotYours => return Err(Error::NotYours),
@@ -650,6 +648,10 @@ async fn handle_compose_submit(
         Ok(SendResult::Rejected) => {
             Ok(pages::page_error(call, "The message was rejected by a filter").into_response())
         }
+        Ok(SendResult::NoGateway) => {
+            Ok(pages::page_error(call, "Internet mail is not configured on this BBS")
+                .into_response())
+        }
         Err(e) => Ok(pages::page_error(call, &e.to_string()).into_response()),
     }
 }
@@ -753,7 +755,7 @@ async fn handle_delete(
         return Ok(pages::page_error(call, "Message not found").into_response());
     };
     match mailbox.bbs.kill(id) {
-        Ok(KillResult::Killed(_)) => {
+        Ok(KillResult::Killed) => {
             if htmx {
                 Ok("".into_response())
             } else {
@@ -763,7 +765,7 @@ async fn handle_delete(
         Ok(KillResult::NotYours) => {
             Ok(pages::page_error(call, "Not authorized to delete this message").into_response())
         }
-        Err(StoreError::NotFound(_)) => {
+        Ok(KillResult::NotFound) => {
             Ok(pages::page_error(call, "Message not found").into_response())
         }
         Err(e) => Err(Error::Store(e)),

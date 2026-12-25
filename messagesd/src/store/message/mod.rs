@@ -6,6 +6,7 @@
 //! actor on a dedicated OS thread.
 
 pub mod handle;
+mod permission;
 mod selection;
 
-pub use handle::Handle;
+pub use handle::{Handle, Marking};

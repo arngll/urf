@@ -3,19 +3,17 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use jiff::Timestamp;
-use messagesd_client::bbs::{Bbs, Mail};
-use messagesd_client::message::{Scope, SequenceMark};
-use urf::types::time::Clock;
+use messagesd_client::message::{Requester, Scope, SequenceMark};
 use urf::types::{message, station};
 
-use crate::store::message::Handle;
-use crate::test_util::{Served, bbs as tests_support, served};
+use crate::store::message::{Handle, permission};
+use crate::test_util::{Served, served};
 use message::Selection;
 use message::sequence::Name;
 use proptest::prelude::*;
 use proptest::test_runner::{Config, TestRunner};
 
-const NOW: Timestamp = tests_support::NOW;
+const NOW: Timestamp = urf::types::message::testing::NOW;
 
 const CALLS: &[&str] = &["N7LEM", "W1AW", "VK2DOT", "WX", "ALL"];
 const BBSS: &[&str] = &["GB7XYZ", "W1AW", "VK2DOT"];
@@ -88,20 +86,18 @@ struct Shown {
     places: Vec<message::Name>,
 }
 
-fn shown(
-    stored: &[Stored],
-    which: &Selection,
-    operator: &station::Callsign,
-    sysop: bool,
-    killed: bool,
-) -> Vec<Shown> {
+fn shown(stored: &[Stored], which: &Selection, requester: &Requester, killed: bool) -> Vec<Shown> {
     let open = |place: &&message::Name| match &place.area {
         message::Area::To(_) => true,
-        message::Area::Sent(sender) => sysop || sender.is(operator.as_str()),
+        message::Area::Sent(sender) => match requester {
+            Requester::User(operator) => sender.is(operator.as_str()),
+            Requester::Sysop(_) | Requester::Station => true,
+            Requester::Anonymous => false,
+        },
     };
     stored
         .iter()
-        .filter(|m| m.header.killed == killed && m.header.readable_by(operator, sysop))
+        .filter(|m| m.header.killed == killed && permission::may_read(requester, &m.header))
         .filter_map(|m| {
             let places: Vec<message::Name> = m.places.iter().filter(open).cloned().collect();
             let listed_as =
@@ -206,13 +202,9 @@ fn mail_marked_alike() -> impl Strategy<Value = (Vec<Stored>, Sequences)> {
 }
 
 fn mark(store: &Handle, call: &str, name: &Name, which: &Selection) {
-    let scope = Scope {
-        operator: station::Callsign::of(call).unwrap(),
-        sysop: true,
-        now: NOW,
-        killed: false,
-    };
-    store.mark_sequence(name, which, SequenceMark::Add, &scope).unwrap();
+    let requester = Requester::Sysop(station::Callsign::of(call).unwrap());
+    let scope = Scope { requester, killed: false };
+    store.mark_sequence(name, which, SequenceMark::Add, &scope, NOW).unwrap();
 }
 
 fn mark_all(store: &Handle, call: &str, sequences: &Sequences) {
@@ -307,7 +299,7 @@ fn any_selection() -> impl Strategy<Value = Selection> {
 }
 
 fn scope(killed: bool) -> Scope {
-    Scope { operator: station::Callsign::of("N7LEM").unwrap(), sysop: false, now: NOW, killed }
+    Scope { requester: Requester::User(station::Callsign::of("N7LEM").unwrap()), killed }
 }
 
 fn stored(all: &[Stored], sequences: &Sequences) -> Handle {
@@ -363,12 +355,12 @@ impl Case {
     }
 
     fn picked(&self, which: &Selection) -> Vec<message::Id> {
-        let entries = self.messages.select(which, &self.scope).unwrap();
+        let entries = self.messages.select(which, &self.scope, NOW).unwrap();
         entries.into_iter().map(|entry| entry.header.id).collect()
     }
 
     fn listed(&self, which: &Selection) -> Vec<(message::Id, message::Name)> {
-        let entries = self.messages.select(which, &self.scope).unwrap();
+        let entries = self.messages.select(which, &self.scope, NOW).unwrap();
         entries.into_iter().map(|entry| (entry.header.id, entry.name)).collect()
     }
 
@@ -377,17 +369,17 @@ impl Case {
     }
 
     fn shown(&self, which: &Selection) -> Vec<Shown> {
-        shown(&self.all, which, &self.scope.operator, self.scope.sysop, self.scope.killed)
+        shown(&self.all, which, &self.scope.requester, self.scope.killed)
     }
 
     fn admits(&self, which: &Selection, m: &Shown) -> bool {
-        let now = self.scope.now;
+        let now = NOW;
         let h = &m.header;
         match which {
             Selection::All => true,
             Selection::New => !is_member(&self.sequences, &Name::seen(), m),
             Selection::Sequence(name) => is_member(&self.sequences, name, m),
-            Selection::Mine => h.dst.names(self.scope.operator.as_str()),
+            Selection::Mine => h.dst.names("N7LEM"),
             Selection::Numbered(numbered) => m.places.iter().any(|p| names(numbered, p)),
             Selection::Area(area) => m.places.iter().any(|p| p.area == *area),
             Selection::Listed(listed) => listed.iter().any(|entry| m.places.contains(&entry.name)),
@@ -612,8 +604,8 @@ fn odd_selection() -> impl Strategy<Value = Selection> {
 }
 
 struct Reader {
-    operator: station::Callsign,
-    sysop: bool,
+    call: &'static str,
+    requester: Requester,
     sequences: Sequences,
 }
 
@@ -622,7 +614,7 @@ fn reference(
     which: &Selection,
     stored: &[Stored],
 ) -> Vec<(message::Id, message::Name)> {
-    let shown = shown(stored, which, &reader.operator, reader.sysop, which.killed());
+    let shown = shown(stored, which, &reader.requester, which.killed());
     let picked = evaluate(reader, which, &shown);
     picked.into_iter().map(|m| (m.header.id, m.listed_as)).collect()
 }
@@ -640,7 +632,7 @@ fn evaluate(reader: &Reader, which: &Selection, all: &[Shown]) -> Vec<Shown> {
         Selection::All => all.to_vec(),
         Selection::New => keep_shown(&|m| !is_member(&reader.sequences, &Name::seen(), m)),
         Selection::Sequence(name) => keep_shown(&|m| is_member(&reader.sequences, name, m)),
-        Selection::Mine => keep(&|h| h.dst.names(reader.operator.as_str())),
+        Selection::Mine => keep(&|h| h.dst.names(reader.call)),
         Selection::Numbered(numbered) => {
             keep_shown(&|m| m.places.iter().any(|place| names(numbered, place)))
         }
@@ -693,28 +685,16 @@ fn evaluate(reader: &Reader, which: &Selection, all: &[Shown]) -> Vec<Shown> {
 }
 
 #[test]
-fn the_bbs_selects_in_the_store_what_a_reference_evaluator_picks_from_the_headers_it_reads() {
+fn a_listing_has_what_a_reference_evaluator_picks_from_the_headers_it_reads() {
     let messages = (prop::collection::vec((odd_header(), any::<[bool; 5]>()), 0..24), sequences());
     let reader = (prop::sample::select(OPERATORS), any::<bool>());
-    let (commands, _unattended) = tokio::sync::mpsc::channel(1);
-    let forward = messagesd_client::forward::Handle::new(commands);
     runner()
         .run(
             &(odd_selection(), messages, reader),
             |(which, (written, sequences), (call, sysop))| {
                 let Served { client, stores } = served();
                 let store = stores.messages;
-                let bbs = Bbs::new(
-                    station::Callsign::of(call).unwrap(),
-                    sysop,
-                    Mail {
-                        messages: client.messages,
-                        profiles: userd::test_util::served().client.profiles,
-                        forward: forward.clone(),
-                        config: tests_support::bbs_config(),
-                        clock: Clock::fixed(NOW),
-                    },
-                );
+                let requester = Requester::logged_in(station::Callsign::of(call).unwrap(), sysop);
                 let partner = station::Id::try_from("W1AW").unwrap();
                 let written: Vec<(message::Id, [bool; 5])> = written
                     .into_iter()
@@ -739,8 +719,7 @@ fn the_bbs_selects_in_the_store_what_a_reference_evaluator_picks_from_the_header
                         store.kill_message(id).unwrap();
                     }
                 }
-                let reader =
-                    Reader { operator: station::Callsign::of(call).unwrap(), sysop, sequences };
+                let reader = Reader { call, requester, sequences };
                 let stored: Vec<Stored> = store
                     .all_headers()
                     .unwrap()
@@ -748,8 +727,10 @@ fn the_bbs_selects_in_the_store_what_a_reference_evaluator_picks_from_the_header
                     .map(|header| Stored { places: store.places(header.id).unwrap(), header })
                     .collect();
                 let expected = reference(&reader, &which, &stored);
-                let selected: Vec<(message::Id, message::Name)> = bbs
-                    .select(&which)
+                let scope = Scope { requester, killed: which.killed() };
+                let selected: Vec<(message::Id, message::Name)> = client
+                    .messages
+                    .select(&which, &scope)
                     .unwrap()
                     .into_iter()
                     .map(|entry| (entry.header.id, entry.name))

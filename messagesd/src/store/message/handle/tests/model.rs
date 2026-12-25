@@ -10,7 +10,7 @@ use urf::types::message;
 use urf::types::station;
 
 use super::super::Handle;
-use messagesd_client::message::LIST_LIMIT;
+use messagesd_client::message::{LIST_LIMIT, Requester};
 
 const TOS: [&str; 4] = ["N7LEM", "VK2DOT", "WX", "ALL"];
 const ATS: [&str; 2] = ["", "N0ARY.CA.USA"];
@@ -157,6 +157,16 @@ impl Model {
         }
     }
 
+    fn mark(&mut self, id: u32, f: impl FnOnce(&mut Message)) -> Outcome<()> {
+        match self.messages.get_mut(&id) {
+            Some(message) => {
+                f(message);
+                Outcome::Done(())
+            }
+            None => Outcome::NotFound(id),
+        }
+    }
+
     fn create(&mut self, new: &message::New, body: &str) -> Outcome<u32> {
         let id = self.next_id();
         let bbs = urf::types::station::testing::id("N7LEM");
@@ -300,44 +310,42 @@ fn apply(op: &Op, model: &mut Model, subject: &mut Subject) -> Result<(), TestCa
             prop_assert_eq!(got, model.create(new, body));
         }
         Op::Kill(n) => {
-            let want = if model.messages.contains_key(n) {
-                model.change(*n, |m| m.header.killed = true);
-                Outcome::Done(())
-            } else {
-                Outcome::NotFound(*n)
-            };
+            let want = model.mark(*n, |m| m.header.killed = true);
             prop_assert_eq!(outcome(store.kill_message(id(*n))), want);
         }
         Op::Unkill(n) => {
-            model.change(*n, |m| m.header.killed = false);
-            prop_assert_eq!(outcome(store.unkill_message(id(*n))), Outcome::Done(()));
+            let want = model.mark(*n, |m| m.header.killed = false);
+            prop_assert_eq!(outcome(store.unkill_message(id(*n))), want);
         }
         Op::KillByIds(ns) => {
             for n in ns {
                 model.change(*n, |m| m.header.killed = true);
             }
             let ids: Vec<_> = ns.iter().map(|&n| id(n)).collect();
-            prop_assert_eq!(outcome(store.kill_by_ids(&ids)), Outcome::Done(()));
+            prop_assert_eq!(
+                outcome(store.kill_by_ids(&ids, Requester::Station)),
+                Outcome::Done(())
+            );
         }
         Op::Hold(n) => {
-            model.change(*n, |m| m.header.held = true);
-            prop_assert_eq!(outcome(store.hold_message(id(*n))), Outcome::Done(()));
+            let want = model.mark(*n, |m| m.header.held = true);
+            prop_assert_eq!(outcome(store.hold_message(id(*n))), want);
         }
         Op::Unhold(n) => {
-            model.change(*n, |m| m.header.held = false);
-            prop_assert_eq!(outcome(store.unhold_message(id(*n))), Outcome::Done(()));
+            let want = model.mark(*n, |m| m.header.held = false);
+            prop_assert_eq!(outcome(store.unhold_message(id(*n))), want);
         }
         Op::MarkRead(n, at) => {
-            model.change(*n, |m| m.header.read_at = Some(*at));
-            prop_assert_eq!(outcome(store.mark_read(id(*n), *at)), Outcome::Done(()));
+            let want = model.mark(*n, |m| m.header.read_at = Some(*at));
+            prop_assert_eq!(outcome(store.mark_read(id(*n), *at)), want);
         }
         Op::MarkUnread(n) => {
-            model.change(*n, |m| m.header.read_at = None);
-            prop_assert_eq!(outcome(store.mark_unread(id(*n))), Outcome::Done(()));
+            let want = model.mark(*n, |m| m.header.read_at = None);
+            prop_assert_eq!(outcome(store.mark_unread(id(*n))), want);
         }
         Op::MarkDelivered(n) => {
-            model.change(*n, |m| m.header.delivered |= !m.header.killed);
-            prop_assert_eq!(outcome(store.mark_delivered(id(*n))), Outcome::Done(()));
+            let want = model.mark(*n, |m| m.header.delivered |= !m.header.killed);
+            prop_assert_eq!(outcome(store.mark_delivered(id(*n))), want);
         }
         Op::Route(n, rs, at) => {
             let want = if model.enqueue(*n, rs) {

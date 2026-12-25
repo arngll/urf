@@ -6,6 +6,7 @@ use jiff::{SignedDuration, Timestamp};
 use messages_api::v1;
 use messagesd_client::wire;
 use messagesd_client::{LARGEST, message as store};
+use store::Requester;
 use tonic::{Code, Request, Status};
 use urf::store::StoreError;
 use urf::types::fwd_history::{DestinationHistory, Outcome, PartnerStats};
@@ -65,13 +66,13 @@ fn a_message_created_through_the_client_is_read_back_whole() {
     assert_eq!(names, [name("VK2DOT/1"), name("N7LEM.SENT/1")]);
     for name in names {
         assert_eq!(
-            client.messages.get_named(&name).unwrap(),
-            client.messages.get_header(id).unwrap(),
+            client.messages.get_named(&name, Requester::Station).unwrap(),
+            client.messages.get_header(id, Requester::Station).unwrap(),
             "{name}"
         );
     }
     assert_eq!(
-        client.messages.get_header(id).unwrap(),
+        client.messages.get_header(id, Requester::Station).unwrap(),
         Some(message::Header {
             id,
             msg_type: message::Type::Personal,
@@ -89,8 +90,8 @@ fn a_message_created_through_the_client_is_read_back_whole() {
             delivered: false,
         })
     );
-    assert_eq!(client.messages.read_body(id).unwrap(), "noon, caf\u{e9}\n");
-    assert_eq!(client.messages.read_attachment(id, 0).unwrap(), data);
+    assert_eq!(client.messages.read_body(id, Requester::Station).unwrap(), "noon, caf\u{e9}\n");
+    assert_eq!(client.messages.read_attachment(id, 0, Requester::Station).unwrap(), data);
 }
 
 #[test]
@@ -100,7 +101,7 @@ fn a_message_to_and_from_internet_addresses_keeps_them() {
     let from = message::Originator::from("SMTP:dan@example.net");
     let new = message::New { from: from.clone(), dst: dst.clone(), ..note("", "Lunch") };
     let id = client.messages.create_message(new, "noon").unwrap();
-    let header = client.messages.get_header(id).unwrap().unwrap();
+    let header = client.messages.get_header(id, Requester::Station).unwrap().unwrap();
     assert_eq!((header.from, header.dst), (from, dst));
     assert_eq!(client.messages.unforwarded_email(None).unwrap(), [id]);
 }
@@ -110,23 +111,23 @@ fn each_mark_is_seen_in_the_header() {
     let Served { client, .. } = served();
     let messages = &client.messages;
     let id = messages.create_message(note("VK2DOT", "Lunch"), "noon").unwrap();
-    let header = || messages.get_header(id).unwrap().unwrap();
+    let header = || messages.get_header(id, Requester::Station).unwrap().unwrap();
 
-    messages.hold_message(id).unwrap();
+    messages.hold_message(id, Requester::Station).unwrap();
     assert!(header().held);
-    messages.unhold_message(id).unwrap();
+    messages.unhold_message(id, Requester::Station).unwrap();
     assert!(!header().held);
-    messages.mark_read(id, NOW).unwrap();
+    messages.mark_read(id, NOW, Requester::Station).unwrap();
     assert_eq!(header().read_at, Some(NOW));
-    messages.mark_unread(id).unwrap();
+    messages.mark_unread(id, Requester::Station).unwrap();
     assert_eq!(header().read_at, None);
-    messages.kill_message(id).unwrap();
+    messages.kill_message(id, Requester::Station).unwrap();
     assert!(header().killed);
-    messages.unkill_message(id).unwrap();
+    messages.unkill_message(id, Requester::Station).unwrap();
     assert!(!header().killed);
-    messages.mark_delivered(id).unwrap();
+    messages.mark_delivered(id, Requester::Station).unwrap();
     assert!(header().delivered);
-    messages.kill_by_ids(&[id]).unwrap();
+    messages.kill_by_ids(&[id], Requester::Station).unwrap();
     assert!(header().killed);
 }
 
@@ -144,7 +145,7 @@ fn each_listing_returns_the_messages_it_names_and_no_others() {
     create(message::Type::Bulletin, "WX", old);
     create(message::Type::Bulletin, "WX", NOW);
     let held = create(message::Type::Bulletin, "NEWS", NOW);
-    messages.hold_message(held).unwrap();
+    messages.hold_message(held, Requester::Station).unwrap();
 
     let vk2dot = who("VK2DOT");
     let none = message::Id(0);
@@ -179,14 +180,14 @@ fn a_selection_is_made_within_its_scope() {
     for to in ["VK2DOT", "KZ2X", "VK2DOT"] {
         messages.create_message(note(to, "Test"), "text").unwrap();
     }
-    let scope = store::Scope { operator: who("VK2DOT"), sysop: false, now: NOW, killed: false };
+    let scope = store::Scope { requester: Requester::User(who("VK2DOT")), killed: false };
     let newest_first = Selection::Reversed(Box::new(Selection::All));
     assert_eq!(ids(&messages.select(&newest_first, &scope).unwrap()), [3, 1]);
     let named = |which: Selection, scope: &store::Scope| -> Vec<message::Name> {
         messages.select(&which, scope).unwrap().into_iter().map(|entry| entry.name).collect()
     };
     assert_eq!(named(Selection::All, &scope), [name("VK2DOT/1"), name("VK2DOT/2")]);
-    let sysop = store::Scope { sysop: true, ..scope };
+    let sysop = store::Scope { requester: Requester::Sysop(who("VK2DOT")), killed: false };
     assert_eq!(
         named(Selection::Area("N7LEM.SENT".into()), &sysop),
         ["N7LEM.SENT/1", "N7LEM.SENT/2", "N7LEM.SENT/3"].map(name)
@@ -204,7 +205,7 @@ fn messages_marked_through_the_client_are_selected_counted_and_listed() {
             .create_message(new_message(message::Type::Bulletin, "W1AW", to, "Test", NOW), "text")
             .unwrap();
     }
-    let scope = store::Scope { operator: who("VK2DOT"), sysop: false, now: NOW, killed: false };
+    let scope = store::Scope { requester: Requester::User(who("VK2DOT")), killed: false };
     let picked = |which: Selection| ids(&messages.select(&which, &scope).unwrap());
     let second = selected("WX/2");
     let mark = |name: &Name, which: &Selection, mark: SequenceMark| {
@@ -248,7 +249,7 @@ fn the_counts_and_the_categories_are_the_stores() {
     create(message::Type::Bulletin, "WX");
     create(message::Type::Traffic, "10601");
     let killed = create(message::Type::Personal, "VK2DOT");
-    messages.kill_message(killed).unwrap();
+    messages.kill_message(killed, Requester::Station).unwrap();
 
     assert_eq!(messages.count_new_for(&who("VK2DOT")).unwrap(), 1);
     assert_eq!(messages.who_has_unread().unwrap(), ["KZ2X", "VK2DOT"]);
@@ -293,7 +294,10 @@ fn a_message_waits_for_a_partner_until_it_is_sent() {
     assert_eq!(messages.unrouted().unwrap(), [id]);
     stores.messages.confirm_sent(id, &w1aw, NOW).unwrap();
     assert_eq!(messages.pending_for_remote(&w1aw).unwrap(), []);
-    assert_eq!(messages.get_header(id).unwrap().unwrap().forwarded_at, Some(NOW));
+    assert_eq!(
+        messages.get_header(id, Requester::Station).unwrap().unwrap().forwarded_at,
+        Some(NOW)
+    );
 }
 
 #[test]
@@ -303,13 +307,13 @@ fn housekeeping_purges_the_killed_and_forgets_old_bids() {
     let id = messages.create_message(note("VK2DOT", "Test"), "text").unwrap();
     let bid = message::Bid::assigned(id, &urf::types::station::testing::id("N7LEM"));
     assert!(messages.has_bid(&bid).unwrap());
-    messages.kill_message(id).unwrap();
+    messages.kill_message(id, Requester::Station).unwrap();
     let later = NOW + SignedDuration::from_hours(1);
     assert_eq!(
         messages.run_housekeeping(SignedDuration::from_mins(30), later).unwrap(),
         (vec![id], 1)
     );
-    assert_eq!(messages.get_header(id).unwrap(), None);
+    assert_eq!(messages.get_header(id, Requester::Station).unwrap(), None);
     assert!(!messages.has_bid(&bid).unwrap());
 }
 
@@ -350,8 +354,13 @@ fn what_the_store_refuses_the_client_reports_as_the_store_does() {
     let Served { client, .. } = served();
     let messages = &client.messages;
     let nine = message::Id(9);
-    assert!(matches!(messages.kill_message(nine), Err(StoreError::NotFound(id)) if id == nine));
-    assert!(matches!(messages.read_body(nine), Err(StoreError::NotFound(id)) if id == nine));
+    assert_eq!(
+        messages.kill_message(nine, Requester::Station).unwrap(),
+        store::KillResult::NotFound
+    );
+    assert!(
+        matches!(messages.read_body(nine, Requester::Station), Err(StoreError::NotFound(id)) if id == nine)
+    );
 
     let new = message::New { bid: message::Bid::new("SAME"), ..note("VK2DOT", "Test") };
     let id = messages.create_message(new.clone(), "text").unwrap();
@@ -360,7 +369,7 @@ fn what_the_store_refuses_the_client_reports_as_the_store_does() {
         Err(StoreError::DuplicateBid(bid)) if bid.as_str() == "SAME"
     ));
     assert!(matches!(
-        messages.read_attachment(id, 3),
+        messages.read_attachment(id, 3, Requester::Station),
         Err(StoreError::NoAttachment { id: message::Id(1), index: 3 })
     ));
     assert!(matches!(
@@ -388,7 +397,7 @@ fn a_message_of_the_largest_size_passes_and_a_larger_one_is_refused() {
     let messages = &client.messages;
     let mut body = "a".repeat(LARGEST);
     let id = messages.create_message(note("VK2DOT", "Largest"), &body).unwrap();
-    assert!(messages.read_body(id).unwrap() == body);
+    assert!(messages.read_body(id, Requester::Station).unwrap() == body);
 
     let data = vec![7u8; LARGEST];
     let new = message::New {
@@ -401,7 +410,7 @@ fn a_message_of_the_largest_size_passes_and_a_larger_one_is_refused() {
     };
     let id =
         messages.create_message_with_attachments(new, "", std::slice::from_ref(&data)).unwrap();
-    assert!(messages.read_attachment(id, 0).unwrap() == data);
+    assert!(messages.read_attachment(id, 0, Requester::Station).unwrap() == data);
 
     body.push('a');
     assert_eq!(
@@ -474,12 +483,8 @@ fn a_malformed_request_about_messages_is_refused_with_the_field_at_fault() {
     let listed = |which| v1::ListRequest { which };
     let selected =
         |selection, scope| listed(Some(Which::Selected(v1::Selected { selection, scope })));
-    let scope = wire::scope(&store::Scope {
-        operator: who("VK2DOT"),
-        sysop: false,
-        now: NOW,
-        killed: false,
-    });
+    let scope =
+        wire::scope(&store::Scope { requester: Requester::User(who("VK2DOT")), killed: false });
     let not_nothing = v1::Selection {
         selection: Some(v1::selection::Selection::Not(Box::new(v1::Selection { selection: None }))),
     };
@@ -513,10 +518,14 @@ fn a_malformed_request_about_messages_is_refused_with_the_field_at_fault() {
         assert_eq!(refused(reply.map(|_| ())), why);
     }
 
-    let nothing = v1::FindHeaderRequest { area: "WX".into(), number: 0 };
+    let nothing = v1::FindHeaderRequest { area: "WX".into(), number: 0, requester: None };
     let unnumbered = runtime.block_on(messages.find_header(Request::new(nothing)));
     assert_eq!(refused(unnumbered.map(|_| ())), "number: is absent");
-    let mark = |mark| v1::MarkRequest { id: 1, mark };
+    let mark = |mark| v1::MarkRequest {
+        message: Some(wire::reference(&message::Id(1).into())),
+        mark,
+        requester: Some(wire::requester(Requester::Station)),
+    };
     let unmarked = runtime.block_on(messages.mark(Request::new(mark(None))));
     assert_eq!(refused(unmarked), "mark: is absent");
     let year_one_billion = prost_types::Timestamp { seconds: i64::MAX, nanos: 0 };
@@ -537,7 +546,7 @@ fn a_malformed_request_about_messages_is_refused_with_the_field_at_fault() {
 fn a_malformed_request_about_sequences_is_refused_with_the_field_at_fault() {
     let Raw { runtime, channel } = raw();
     let mut messages = v1::messages_client::MessagesClient::new(channel);
-    let scope = store::Scope { operator: who("VK2DOT"), sysop: false, now: NOW, killed: false };
+    let scope = store::Scope { requester: Requester::User(who("VK2DOT")), killed: false };
     let all = v1::Selected {
         selection: Some(wire::selection(&Selection::All)),
         scope: Some(wire::scope(&scope)),

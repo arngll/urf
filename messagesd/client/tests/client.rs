@@ -8,6 +8,7 @@ use messagesd::Station;
 use messagesd::test_util::{listening, listening_as, served, station, stores};
 use messagesd_client::Client;
 use messagesd_client::forward::HousekeepingResult;
+use messagesd_client::message::Requester;
 use urf::config::{MailConfig, WpConfig};
 use urf::dial::Address;
 use urf::station::testing::serving::Listening;
@@ -123,7 +124,10 @@ fn the_calls_after_a_restart_reach_the_new_messagesd() {
     drop(first);
     let _second = listening(listener, dir.path());
 
-    let body = client.messages.read_body(id).or_else(|_| client.messages.read_body(id));
+    let body = client
+        .messages
+        .read_body(id, Requester::Station)
+        .or_else(|_| client.messages.read_body(id, Requester::Station));
     assert_eq!(body.unwrap(), "noon");
 }
 

@@ -20,6 +20,7 @@ use tower_http::trace::TraceLayer;
 use serde::{Deserialize, Serialize};
 
 use chatd_client::chat::Topic;
+use messagesd_client::message::{Requester, Scope};
 use urf::types::aprs::Station;
 use urf::types::message;
 
@@ -128,12 +129,7 @@ const MAIL_PAGE: usize = 50;
 
 async fn handle_mail(State(state): State<HttpState>) -> Result<Html, StatusCode> {
     let call = &state.station.my_id;
-    let scope = messagesd_client::message::Scope {
-        operator: call.callsign(),
-        sysop: false,
-        now: state.clock.now(),
-        killed: false,
-    };
+    let scope = Scope { requester: Requester::Anonymous, killed: false };
     let bulletins = message::Selection::Bulletins(None);
     let newest = message::Selection::Last(MAIL_PAGE, Box::new(bulletins));
     let entries = state.messagesd.messages.select(&newest, &scope).map_err(|e| {

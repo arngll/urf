@@ -5,16 +5,16 @@ use message::Selection;
 use message::Type::{Bulletin, Personal};
 use message::sequence::Name;
 use messagesd_client::message::SequenceMark::{Add, Delete};
-use messagesd_client::message::{Scope, Sequence, SequenceMark};
+use messagesd_client::message::{Requester, Scope, Sequence, SequenceMark};
 use urf::types::message::testing::{NOW, new_message, selected};
 use urf::types::station::testing::who;
 
 fn reader(call: &str) -> Scope {
-    Scope { operator: who(call), sysop: false, now: NOW, killed: false }
+    Scope { requester: Requester::User(who(call)), killed: false }
 }
 
 fn sysop(call: &str) -> Scope {
-    Scope { sysop: true, ..reader(call) }
+    Scope { requester: Requester::Sysop(who(call)), killed: false }
 }
 
 fn category(name: &str) -> Selection {
@@ -22,7 +22,7 @@ fn category(name: &str) -> Selection {
 }
 
 fn picked(store: &Handle, which: &Selection, scope: &Scope) -> Vec<u32> {
-    store.select(which, scope).unwrap().iter().map(|entry| entry.header.id.0).collect()
+    store.select(which, scope, NOW).unwrap().iter().map(|entry| entry.header.id.0).collect()
 }
 
 fn todo() -> Name {
@@ -36,7 +36,7 @@ fn mark(
     mark: SequenceMark,
     scope: &Scope,
 ) -> usize {
-    store.mark_sequence(name, which, mark, scope).unwrap()
+    store.mark_sequence(name, which, mark, scope, NOW).unwrap()
 }
 
 fn new(store: &Handle, scope: &Scope) -> Vec<u32> {

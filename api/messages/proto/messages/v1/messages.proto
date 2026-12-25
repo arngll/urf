@@ -14,6 +14,7 @@ service Messages {
   rpc GetHeader(GetHeaderRequest) returns (GetHeaderReply);
   rpc FindHeader(FindHeaderRequest) returns (FindHeaderReply);
   rpc ListPlaces(ListPlacesRequest) returns (ListPlacesReply);
+  rpc FindPlaces(FindPlacesRequest) returns (FindPlacesReply);
   rpc ReadBody(ReadBodyRequest) returns (ReadBodyReply);
   rpc ReadAttachment(ReadAttachmentRequest) returns (ReadAttachmentReply);
   rpc List(ListRequest) returns (stream Entry);
@@ -78,6 +79,8 @@ enum ErrorReason {
   ERROR_REASON_NEXT_ID_TAKEN = 3;
   ERROR_REASON_DUPLICATE_BID = 4;
   ERROR_REASON_TOO_LARGE = 5;
+  ERROR_REASON_NOT_YOURS = 6;
+  ERROR_REASON_WRONG_STATE = 7;
 }
 
 enum MessageType {
@@ -143,6 +146,26 @@ message Place {
   uint32 number = 2;
 }
 
+message Requester {
+  oneof requester {
+    string user = 1;
+    string sysop = 2;
+    Anonymous anonymous = 3;
+    Station station = 4;
+  }
+}
+
+message Anonymous {}
+
+message Station {}
+
+message MessageReference {
+  oneof reference {
+    uint32 id = 1;
+    Place place = 2;
+  }
+}
+
 message Entry {
   Place place = 1;
   Header header = 2;
@@ -180,10 +203,13 @@ message Verdict {
     uint32 held = 2;
     Filtered filtered = 3;
     string duplicate_bid = 4;
+    NoGateway no_gateway = 5;
   }
 }
 
 message Filtered {}
+
+message NoGateway {}
 
 message SubmitRequest {
   Delivery delivery = 1;
@@ -195,6 +221,7 @@ message SubmitReply {
 
 message GetHeaderRequest {
   uint32 id = 1;
+  Requester requester = 2;
 }
 
 message GetHeaderReply {
@@ -204,6 +231,7 @@ message GetHeaderReply {
 message FindHeaderRequest {
   string area = 1;
   uint32 number = 2;
+  Requester requester = 3;
 }
 
 message FindHeaderReply {
@@ -218,8 +246,18 @@ message ListPlacesReply {
   repeated Place places = 1;
 }
 
+message FindPlacesRequest {
+  NumbersInArea numbers = 1;
+  Requester requester = 2;
+}
+
+message FindPlacesReply {
+  repeated Place places = 1;
+}
+
 message ReadBodyRequest {
-  uint32 id = 1;
+  MessageReference message = 1;
+  Requester requester = 2;
 }
 
 message ReadBodyReply {
@@ -227,8 +265,9 @@ message ReadBodyReply {
 }
 
 message ReadAttachmentRequest {
-  uint32 id = 1;
+  MessageReference message = 1;
   uint32 index = 2;
+  Requester requester = 3;
 }
 
 message ReadAttachmentReply {
@@ -302,10 +341,8 @@ message Selected {
 }
 
 message Scope {
-  string operator = 1;
-  bool sysop = 2;
-  google.protobuf.Timestamp now = 3;
-  bool killed = 4;
+  Requester requester = 1;
+  bool killed = 2;
 }
 
 message Selection {
@@ -384,13 +421,14 @@ message SearchReply {
 }
 
 message MarkRequest {
-  uint32 id = 1;
+  MessageReference message = 1;
   oneof mark {
     bool killed = 2;
     bool held = 3;
     ReadMark read = 4;
     Delivered delivered = 5;
   }
+  Requester requester = 6;
 }
 
 message ReadMark {
@@ -433,6 +471,7 @@ message Sequence {
 
 message KillEachRequest {
   repeated uint32 ids = 1;
+  Requester requester = 2;
 }
 
 message KillEachReply {}

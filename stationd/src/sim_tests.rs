@@ -13,7 +13,7 @@ use rand::{RngExt, SeedableRng};
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
-use messagesd_client::message as message_store;
+use messagesd_client::message::{self as message_store, Requester};
 use urf::circuit::{self, Circuit, Sender};
 use urf::config::services::{AbtpService, Address as ServiceAddress, Ports, ServicesConfig};
 use urf::config::{AbtpPartner, AtCall, ForwardRemoteConfig, MailConfig, StationConfig};
@@ -418,6 +418,7 @@ async fn station(
             id: me,
             mail: config.mail().cloned(),
             packet_logs: None,
+            isp_gateway: config.isp.is_some(),
             users: users.client,
             clock: clock.clone(),
         },
@@ -622,7 +623,7 @@ async fn post(station: &Station, peer: &station::Id, posts: Vec<Post>) -> Vec<me
             .unwrap_or_else(|e| panic!("posting at {}: {e}", station.id));
         let header = station
             .messages
-            .get_header(msg_id)
+            .get_header(msg_id, Requester::Station)
             .ok()
             .flatten()
             .unwrap_or_else(|| panic!("#{msg_id} at {}", station.id));

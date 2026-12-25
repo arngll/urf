@@ -15,7 +15,9 @@ use urf::types::{station, time};
 use urf::wire::{Malformed, length, moment, octet, span};
 
 use crate::LARGEST;
-use crate::message::{Category, Lifetimes, Scope, Sequence, SequenceMark, Traffic};
+use crate::message::{
+    Category, Lifetimes, Reference, Requester, Scope, Sequence, SequenceMark, Traffic,
+};
 
 pub mod forward;
 
@@ -227,6 +229,48 @@ pub fn read_place(place: &v1::Place) -> Result<message::Name, Malformed> {
     })
 }
 
+pub fn reference(reference: &Reference) -> v1::MessageReference {
+    use v1::message_reference::Reference as Wire;
+    let reference = match reference {
+        Reference::Id(id) => Wire::Id(id.0),
+        Reference::Name(name) => Wire::Place(place(name)),
+    };
+    v1::MessageReference { reference: Some(reference) }
+}
+
+pub fn read_reference(message: Option<v1::MessageReference>) -> Result<Reference, Malformed> {
+    use v1::message_reference::Reference as Wire;
+    let reference = message.and_then(|message| message.reference);
+    match reference.ok_or_else(|| Malformed::absent("message"))? {
+        Wire::Id(id) => Ok(Reference::Id(message::Id(id))),
+        Wire::Place(place) => {
+            read_place(&place).map(Reference::Name).map_err(|e| e.within("message"))
+        }
+    }
+}
+
+pub fn requester(requester: Requester) -> v1::Requester {
+    use v1::requester::Requester as Wire;
+    let requester = match requester {
+        Requester::User(call) => Wire::User(call.to_string()),
+        Requester::Sysop(call) => Wire::Sysop(call.to_string()),
+        Requester::Anonymous => Wire::Anonymous(v1::Anonymous {}),
+        Requester::Station => Wire::Station(v1::Station {}),
+    };
+    v1::Requester { requester: Some(requester) }
+}
+
+pub fn read_requester(requester: Option<v1::Requester>) -> Result<Requester, Malformed> {
+    use v1::requester::Requester as Wire;
+    let requester = requester.and_then(|requester| requester.requester);
+    Ok(match requester.ok_or_else(|| Malformed::absent("requester"))? {
+        Wire::User(call) => Requester::User(read_callsign("requester.user", &call)?),
+        Wire::Sysop(call) => Requester::Sysop(read_callsign("requester.sysop", &call)?),
+        Wire::Anonymous(v1::Anonymous {}) => Requester::Anonymous,
+        Wire::Station(v1::Station {}) => Requester::Station,
+    })
+}
+
 pub fn entry(entry: &message::Entry) -> v1::Entry {
     v1::Entry { place: Some(place(&entry.name)), header: Some(header(&entry.header)) }
 }
@@ -313,17 +357,16 @@ fn pair(left: &Selection, right: &Selection) -> Box<v1::Pair> {
 }
 
 fn numbered(areas: &[message::Numbered]) -> v1::Numbered {
-    let spans = |spans: &[message::Span]| {
-        spans
-            .iter()
-            .map(|span| v1::Span { first: span.first().get(), last: span.last().get() })
-            .collect()
-    };
-    let areas = areas
+    v1::Numbered { areas: areas.iter().map(numbers).collect() }
+}
+
+pub(crate) fn numbers(numbered: &message::Numbered) -> v1::NumbersInArea {
+    let spans = numbered
+        .spans
         .iter()
-        .map(|of| v1::NumbersInArea { area: of.area.to_string(), spans: spans(&of.spans) })
+        .map(|span| v1::Span { first: span.first().get(), last: span.last().get() })
         .collect();
-    v1::Numbered { areas }
+    v1::NumbersInArea { area: numbered.area.to_string(), spans }
 }
 
 fn read_span(span: v1::Span) -> Result<message::Span, Malformed> {
@@ -334,14 +377,12 @@ fn read_span(span: v1::Span) -> Result<message::Span, Malformed> {
 }
 
 fn read_numbered(numbered: v1::Numbered) -> Result<Vec<message::Numbered>, Malformed> {
-    numbered
-        .areas
-        .into_iter()
-        .map(|v1::NumbersInArea { area, spans }| {
-            let spans = spans.into_iter().map(read_span).collect::<Result<_, _>>()?;
-            Ok(message::Numbered { area: area.as_str().into(), spans })
-        })
-        .collect()
+    numbered.areas.into_iter().map(read_numbers).collect()
+}
+
+pub fn read_numbers(numbers: v1::NumbersInArea) -> Result<message::Numbered, Malformed> {
+    let spans = numbers.spans.into_iter().map(read_span).collect::<Result<_, _>>()?;
+    Ok(message::Numbered { area: numbers.area.as_str().into(), spans })
 }
 
 pub fn selection(which: &Selection) -> v1::Selection {
@@ -442,21 +483,11 @@ pub fn read_selection(which: v1::Selection) -> Result<Selection, Malformed> {
 }
 
 pub fn scope(scope: &Scope) -> v1::Scope {
-    v1::Scope {
-        operator: scope.operator.to_string(),
-        sysop: scope.sysop,
-        now: Some(timestamp(scope.now)),
-        killed: scope.killed,
-    }
+    v1::Scope { requester: Some(requester(scope.requester)), killed: scope.killed }
 }
 
-pub fn read_scope(scope: &v1::Scope) -> Result<Scope, Malformed> {
-    Ok(Scope {
-        operator: read_callsign("operator", &scope.operator)?,
-        sysop: scope.sysop,
-        now: moment("now", scope.now)?,
-        killed: scope.killed,
-    })
+pub fn read_scope(scope: v1::Scope) -> Result<Scope, Malformed> {
+    Ok(Scope { requester: read_requester(scope.requester)?, killed: scope.killed })
 }
 
 pub(crate) fn selected(which: &Selection, within: &Scope) -> v1::Selected {
@@ -469,7 +500,7 @@ pub fn read_selected(selected: v1::Selected) -> Result<(Selection, Scope), Malfo
     let scope = scope.ok_or_else(|| Malformed::absent("scope"))?;
     Ok((
         read_selection(selection).map_err(|e| e.within("selection"))?,
-        read_scope(&scope).map_err(|e| e.within("scope"))?,
+        read_scope(scope).map_err(|e| e.within("scope"))?,
     ))
 }
 
@@ -673,6 +704,17 @@ pub fn refusal(error: &StoreError) -> Status {
         StoreError::NotFound(id) => {
             (v1::ErrorReason::NoSuchMessage, Code::NotFound, vec![("id", id.to_string())])
         }
+        StoreError::NoneAt(message::Name { area, number }) => (
+            v1::ErrorReason::NoSuchMessage,
+            Code::NotFound,
+            vec![("area", area.to_string()), ("number", number.to_string())],
+        ),
+        StoreError::NotYours(id) => {
+            (v1::ErrorReason::NotYours, Code::PermissionDenied, vec![("id", id.to_string())])
+        }
+        StoreError::WrongState(id) => {
+            (v1::ErrorReason::WrongState, Code::FailedPrecondition, vec![("id", id.to_string())])
+        }
         StoreError::NoAttachment { id, index } => (
             v1::ErrorReason::NoSuchAttachment,
             Code::NotFound,
@@ -710,7 +752,15 @@ fn refused(status: &Status) -> Option<StoreError> {
     let number = |name: &str| said(name)?.parse::<usize>().ok();
     match v1::ErrorReason::from_str_name(&info.reason)? {
         v1::ErrorReason::Unspecified => None,
-        v1::ErrorReason::NoSuchMessage => Some(StoreError::NotFound(id("id")?)),
+        v1::ErrorReason::NoSuchMessage => match said("area") {
+            Some(area) => Some(StoreError::NoneAt(message::Name {
+                area: area.as_str().into(),
+                number: said("number")?.parse().ok()?,
+            })),
+            None => Some(StoreError::NotFound(id("id")?)),
+        },
+        v1::ErrorReason::NotYours => Some(StoreError::NotYours(id("id")?)),
+        v1::ErrorReason::WrongState => Some(StoreError::WrongState(id("id")?)),
         v1::ErrorReason::NoSuchAttachment => {
             Some(StoreError::NoAttachment { id: id("id")?, index: number("index")? })
         }

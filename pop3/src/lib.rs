@@ -285,6 +285,7 @@ use urf::types::station;
 
 use internet_utils::serve::Error;
 use internet_utils::serve::Lines;
+use messagesd_client::message::Requester;
 use urf::store::StoreError;
 use userd_client::auth;
 
@@ -305,6 +306,7 @@ where
         auth,
         node_id,
         messages,
+        requester: Requester::Anonymous,
     };
     let greeting = conn.session.on_connect();
     conn.line(&greeting).await?;
@@ -342,6 +344,7 @@ struct Connection<'a, S> {
     auth: &'a auth::AuthService,
     node_id: &'a station::Id,
     messages: &'a messagesd_client::message::Handle,
+    requester: Requester,
 }
 
 impl<S: AsyncRead + AsyncWrite + Unpin> Connection<'_, S> {
@@ -355,7 +358,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Connection<'_, S> {
         password: &str,
     ) -> Result<ControlFlow<()>, Error> {
         match self.auth.log_in("POP3", &operator, password).await {
-            Ok(_) => {}
+            Ok(login) => self.requester = Requester::logged_in(operator, login.sysop),
             Err(auth::Refused::WrongPassword | auth::Refused::Disabled) => {
                 let refused = self.session.confirm_auth(None);
                 self.line(&refused).await?;
@@ -384,7 +387,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Connection<'_, S> {
             .iter()
             .zip(1..)
             .map(|(message::Entry { header, .. }, seq)| {
-                let body = self.messages.read_body(header.id).unwrap_or_else(|e| {
+                let body = self.messages.read_body(header.id, self.requester).unwrap_or_else(|e| {
                     log::error!("POP3 store error for message #{}: {e}", header.id);
                     String::new()
                 });
@@ -402,10 +405,10 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Connection<'_, S> {
         id: message::Id,
         top: Option<usize>,
     ) -> Result<(), std::io::Error> {
-        let messages = self.messages;
+        let (messages, requester) = (self.messages, self.requester);
         let stream = self.lines.stream();
-        let found = messages.get_header(id).and_then(|header| match header {
-            Some(header) => Ok(Some((header, messages.read_body(id)?))),
+        let found = messages.get_header(id, requester).and_then(|header| match header {
+            Some(header) => Ok(Some((header, messages.read_body(id, requester)?))),
             None => Ok(None),
         });
         let (header, body) = match found {
@@ -434,7 +437,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Connection<'_, S> {
 
     fn update(&self) {
         if !self.session.deleted().is_empty()
-            && let Err(e) = self.messages.kill_by_ids(self.session.deleted())
+            && let Err(e) = self.messages.kill_by_ids(self.session.deleted(), self.requester)
         {
             log::error!("POP3 kill_by_ids: {e}");
         }
@@ -669,7 +672,9 @@ mod tests {
              +OK Message 1 deleted\r\n\
              +OK Goodbye\r\n"
         );
-        assert!(station.messagesd.messages.get_header(id).unwrap().unwrap().killed);
+        assert!(
+            station.messagesd.messages.get_header(id, Requester::Station).unwrap().unwrap().killed
+        );
     }
 
     #[tokio::test]
@@ -758,7 +763,9 @@ mod tests {
         };
         let (served, ()) = tokio::join!(server, client);
         served.unwrap();
-        assert!(!station.messagesd.messages.get_header(id).unwrap().unwrap().killed);
+        assert!(
+            !station.messagesd.messages.get_header(id, Requester::Station).unwrap().unwrap().killed
+        );
     }
     #[test]
     fn a_user_that_is_not_a_callsign_is_refused_before_the_password() {

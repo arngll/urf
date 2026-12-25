@@ -647,7 +647,8 @@ impl BbsCommands {
             }),
             Self::Unkill { which } => each_chosen(bbs, &which, not_found, |bbs, entry, name| {
                 Ok(match bbs.unkill(entry.header.id).map_err(|e| store_error(&e))? {
-                    UnkillResult::Unkilled(_) => format!("Message {name} restored.\n"),
+                    UnkillResult::Unkilled => format!("Message {name} restored.\n"),
+                    UnkillResult::NotFound => not_found(name),
                     UnkillResult::NotYours => {
                         "Not authorized to restore this message.\n".to_owned()
                     }
@@ -655,7 +656,8 @@ impl BbsCommands {
             }),
             Self::Delivered { which } => each_chosen(bbs, &which, not_found, |bbs, entry, name| {
                 Ok(match bbs.deliver(entry.header.id).map_err(|e| store_error(&e))? {
-                    DeliverResult::Delivered(_) => format!("Message {name} delivered.\n"),
+                    DeliverResult::Delivered => format!("Message {name} delivered.\n"),
+                    DeliverResult::NotFound => not_found(name),
                     DeliverResult::NotYours => {
                         "Not authorized to deliver this message.\n".to_owned()
                     }

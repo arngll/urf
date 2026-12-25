@@ -16,10 +16,11 @@ use tonic::transport::server::Router;
 use urf::mail::Delivery;
 use urf::service::well_formed;
 use urf::store::StoreError;
+use urf::types::message;
 use urf::types::time::Clock;
 
 use crate::delivery::Rules;
-use crate::store::{Stores, message};
+use crate::store::{self, Stores};
 
 mod control;
 mod forward;
@@ -35,13 +36,17 @@ const LARGEST_REQUEST: usize = LARGEST + 1024 * 1024;
 
 #[derive(Clone)]
 pub(crate) struct Taking {
-    pub(crate) store: message::Handle,
+    pub(crate) store: store::message::Handle,
     pub(crate) rules: Arc<Rules>,
+    pub(crate) isp_gateway: bool,
     pub(crate) clock: Clock,
 }
 
 impl Taking {
     fn accept(&self, delivery: &Delivery) -> Result<Accepted, Rejection> {
+        if !self.isp_gateway && matches!(delivery.dst, message::Destination::Email(_)) {
+            return Err(Rejection::NoGateway);
+        }
         self.rules.accept(&self.store, delivery, None, self.clock.now())
     }
 }

@@ -23,6 +23,15 @@ pub enum StoreError {
     #[error("message {0} not found")]
     NotFound(message::Id),
 
+    #[error("there is no message {0}")]
+    NoneAt(message::Name),
+
+    #[error("message {0} is not this user's")]
+    NotYours(message::Id),
+
+    #[error("message {0} is not in a state that the request applies to")]
+    WrongState(message::Id),
+
     #[error("message {id} has no attachment {index}")]
     NoAttachment { id: message::Id, index: usize },
 

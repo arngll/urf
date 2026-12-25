@@ -66,10 +66,36 @@ the housekeeping and answers what a forwarding session asks.  It has a
 thread of its own and takes one request at a time, so two requests never
 route the same message at once.
 
-What a caller of the BBS may do is not a rule of this kind.  Who may read
-or kill a message depends on who is logged in, which only the program
-with the caller knows, so those checks are in the client library, in
-`messagesd_client::bbs`, and run in that program.
+What a user may do to a message is decided here too.  It depends on who
+the user is, which only the program with the user knows, so the program
+says it in the request.  A request is for a user, for the sysop, for a
+reader who has not logged in, or for the station itself.  A forwarding
+session, housekeeping and the Internet gateway ask for the station, and
+`messagesd` checks nothing about those requests.  It decides the others in
+the transaction that does the work, so a message cannot change between the
+decision and the act:
+
+- A message may be read, and its attachments fetched, by the sysop, by its
+  sender and by whom it is addressed to.  Anyone may read a bulletin, and
+  a reader who has not logged in may read nothing else.
+- A message may be killed, and restored, by the sysop, its sender and its
+  addressee.
+- Only a traffic message can be marked delivered, by the sysop or its
+  addressee.
+- Only the sysop holds a message or releases it.
+- Only a personal message is marked read, and only for its addressee.
+  Reading the body does not mark it.  The program asks for the mark once
+  it has shown the message, because only the program knows that it did: an
+  IMAP client may fetch a body without reading it.
+
+A user's sent area is open to that user and the sysop.  To anyone else it
+has no messages.
+
+`messagesd` takes a program at its word about who the user is.  The
+station's programs are one trust domain: stationd starts them, and the
+directory of their sockets is open only to the station.  `userd` says who
+holds the sysop's role, and the program with the session knows whether the
+user proved their callsign.
 
 `messagesd` calls nobody and has no attachment to packetd.  The sessions
 that carry forwarding are in `rfmsgsfwd`, which stationd starts to call a
@@ -102,11 +128,14 @@ services, one for each subject.
 A message has a serial number, which counts every message of the station,
 and a number in each area it is in ([message
 areas](../../design/message-areas.md)).  The store gives them when it
-stores the message, and gives none of them a second time.  A request that
-acts on one message names it by its serial number.  A person sees an area
-and the number in it.  A listing gives them with each message, `ListPlaces`
-gives all that one message has, and a selection and `FindHeader` find
-messages by them.
+stores the message, and gives none of them a second time.  A person sees
+an area and the number in it, so a request that reads or marks one message
+names it by either.  A listing gives the area and number with each
+message, and `ListPlaces` gives all that one message has.
+
+A request that reads or changes a message says who it is for: a user or
+the sysop, each by callsign, a reader who has not logged in, or the
+station.  One that does not say is malformed.
 
 **`Messages`** is about messages themselves.  `Create` stores one, with
 its body and attachments, and answers with its serial number.  It gives the
@@ -115,37 +144,46 @@ has seen.  `Submit` puts a message a user has written through the rules
 first, and answers that it was stored, stored and held, refused by a
 filter, or known by its BID.  A message addressed to a sent area is refused
 as a filter would refuse it, since a sent area holds what its user sent.
+One to an Internet address is refused, with an answer of its own, when the
+station has no gateway to an Internet provider.
 It does not route the message; the caller asks for that with
 `RoutePending`.  `GetHeader`, `ReadBody` and `ReadAttachment` read a
-message by its serial; the header lists the attachments but does not hold
-them.  `FindHeader` answers with the header of the message that has a
-number in an area, for a program such as the FTP server that was given a
-name rather than a serial.  It finds a killed message too, and the caller
-decides who may see it.
+message; the header lists the attachments but does not hold them.
+`FindHeader` answers with the header of the message that has a number in an
+area, for a program such as the FTP server that was given a name rather
+than a serial.  All of them find a killed message too.  `FindPlaces`
+answers with the numbers in use among some numbers of an area, whether or
+not the user may read the messages, so that a command given a range such as
+`K 1-5` can say of each message what became of it.
 
 `List` answers with a stream of messages, each with its header and the
-area and number it is listed under, and the request says which: those to a
-user, those of a bulletin category, those a user sent, those whose
-lifetime has passed, or those that a BBS user's selection picks out.  It
-is one request because the answer is always the same thing, a list of
-messages in order.  It is a stream because the list has no fixed bound.
-`ListHeaders` answers in the same way for a program that has no use for
-the area, such as one that goes through the bulletins to publish them:
-with the bulletins stored since a time or after a serial, or with every
-message.  `Search` is for the
-sysop's web page, which shows one page of the matches and needs to know
-how many there are in all.
+area and number it is listed under, and the request says which: those to
+a user, those of a bulletin category, those a user sent, those whose
+lifetime has passed, or those that a BBS user's selection picks out.  A
+selection has a scope, which says who it is for and whether it is of
+killed messages or of the others, and it holds only what that user may
+read.  An age in it, such as older than ten days, is measured by
+`messagesd`'s clock.  `List` is one request because the answer is always
+the same thing, a list of messages in order.  It is a stream because the
+list has no fixed bound.  `ListHeaders` answers in the same way for a
+program that has no use for the area, such as one that goes through the
+bulletins to publish them: with the bulletins stored since a time or
+after a serial, or with every message.  `Search` is for the sysop's web
+page, which shows one page of the matches and needs to know how many
+there are in all.
 
 `Mark` changes the state of one message: killed or not, held or not,
-read, or delivered.  `KillEach` kills a set of messages together, and
-`Purge` removes what was killed and the BIDs that are older than a given
-age.  `MarkSequence` adds messages to a user's sequences of one name or
-takes them out, and `ListSequences` says which sequences a user has;
-[sequences](sequences.md) describes them.  `CountUnread`,
-`ListUnreadRecipients`, `ListCategories` and `CountTraffic` answer from
-the whole store without sending the headers.  `KnowsBid` says whether a
-message offered to the station has been here before.  `GetNextId` and
-`SetNextId` read and raise the serial the next message will get.
+read or not, or delivered.  `KillEach` kills a set of messages together.
+It passes over one that is already gone, and kills none of them if one
+is not the user's to kill.  `Purge` removes what was killed and the BIDs
+that are older than a given age.  `MarkSequence` adds messages to a
+user's sequences of one name or takes them out, and `ListSequences` says
+which sequences a user has; [sequences](sequences.md) describes them.
+`CountUnread`, `ListUnreadRecipients`, `ListCategories` and
+`CountTraffic` answer from the whole store without sending the headers.
+`KnowsBid` says whether a message offered to the station has been here
+before.  `GetNextId` and `SetNextId` read and raise the serial the next
+message will get.
 
 **`Queue`** is about messages waiting to be forwarded.  `List` answers
 with the serials of the messages waiting for one partner, of every
@@ -192,10 +230,13 @@ second time does no harm.
 
 A request is parsed before the store sees it.  One that is malformed is
 refused with a text that names the field and says what is wrong with it.
-A refusal by the store itself, such as a BID already known or a message
-that is not there, carries a reason that a program can act on as well as
-a text.  The store has methods that its own tests need, to lose a body or
-to set the time a message was read, and these cannot be asked for.
+A refusal by the store itself, such as a BID already known, carries a
+reason that a program can act on as well as a text.  A request about a
+message is refused for one of three reasons: there is no such message,
+the message is not this user's, or the message is not in a state that
+the request applies to, such as one to be held that is held already.
+The store has methods that its own tests need, to lose a body or to set
+the time a message was read, and these cannot be asked for.
 
 ### The size of a message
 
@@ -218,6 +259,12 @@ configuration.  Their methods take and return the types in `urf::types`
 and `urf::mail`, and report failure as the `StoreError` that every store
 reports.  `Client::quiesce` belongs to no handle, because it concerns the
 whole service.
+
+`message::Requester` is whom a request is for, and has the four cases.  A
+program makes it once, when it knows who the user is, and gives it with
+each request.  The methods that read a message or change its state return
+what became of the request as a type of its own, such as
+`message::KillResult`, so that a program says a refusal in its own words.
 
 The methods of the forwarding handle are asynchronous, because the
 sessions that use it are.  Those of the other two are synchronous.  A

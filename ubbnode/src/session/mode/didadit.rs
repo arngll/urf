@@ -2,6 +2,7 @@
 
 use log::{info, warn};
 
+use messagesd_client::message::Requester;
 use urf::mail::Delivery;
 use urf::store::StoreError;
 use urf::types::message;
@@ -69,7 +70,9 @@ impl DidaditMode {
     async fn run_inner(&self, tty: &mut Tty, state: &State) -> Result<String, Failed> {
         match self.transfer.clone() {
             Transfer::Download { id, name } => {
-                let body = self.mail.messages.read_body(id)?.into_bytes();
+                let operator = state.id.operator();
+                let requester = Requester::logged_in(*operator, state.proven.sysop());
+                let body = self.mail.messages.read_body(id, requester)?.into_bytes();
                 let info = InfoFields::for_body(name.clone(), &body, None)
                     .map_err(|e| Failed::Protocol(e.to_string()))?;
                 let mut session = DidaditSession::new_sender(info, body);

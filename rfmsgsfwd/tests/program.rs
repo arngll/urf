@@ -6,6 +6,7 @@ use std::process::{Child, Command, ExitStatus, Stdio};
 use std::time::{Duration, Instant};
 
 use bytes::Bytes;
+use messagesd_client::message::Requester;
 use packet_api::v1::ax25::Address as Callsign;
 use packet_api::v1::netrom::dial::Destination as Called;
 use station_api::v1;
@@ -173,7 +174,8 @@ impl Running {
     }
 
     fn still_queued(&self) -> bool {
-        let header = self.messagesd.messages.get_header(self.queued).unwrap().unwrap();
+        let header =
+            self.messagesd.messages.get_header(self.queued, Requester::Station).unwrap().unwrap();
         let pending = self.messagesd.messages.pending_for_remote(&id("W1AW")).unwrap();
         header.forwarded_at.is_none() && pending == [self.queued]
     }
@@ -215,7 +217,8 @@ fn a_message_the_partner_takes_is_marked_sent_and_messagesd_learns_of_the_delive
     running.says("FQ\r");
     running.packetd.close(0);
     assert!(running.ended().success());
-    let header = running.messagesd.messages.get_header(running.queued).unwrap().unwrap();
+    let header =
+        running.messagesd.messages.get_header(running.queued, Requester::Station).unwrap().unwrap();
     assert_eq!(header.forwarded_at, Some(NOW));
     assert_eq!(running.messagesd.messages.pending_for_remote(&id("W1AW")).unwrap(), []);
     assert_eq!(running.outcomes(), [("VK2DOT".to_owned(), id("W1AW"), 1, 0)]);

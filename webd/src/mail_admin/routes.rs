@@ -14,6 +14,7 @@ use maud::{Html, html};
 use serde::Deserialize;
 
 use messagesd_client::forward::{self, Partner};
+use messagesd_client::message::Requester;
 use urf::store::StoreError;
 
 use crate::HttpState;
@@ -156,27 +157,32 @@ async fn handle_msg_list(
     ))
 }
 
-fn header(state: &HttpState, msg_id: message::Id) -> Result<message::Header, Error> {
+fn header(
+    state: &HttpState,
+    msg_id: message::Id,
+    sysop: Requester,
+) -> Result<message::Header, Error> {
     state
         .messagesd
         .messages
-        .get_header(msg_id)?
+        .get_header(msg_id, sysop)?
         .ok_or_else(|| Error::not_found(format!("Message {msg_id}"), "/mail-admin/msgs"))
 }
 
-fn msg_detail(state: &HttpState, msg_id: message::Id) -> Page {
-    let header = header(state, msg_id)?;
+fn msg_detail(state: &HttpState, msg_id: message::Id, sysop: Requester) -> Page {
+    let header = header(state, msg_id, sysop)?;
     let names = state.messagesd.messages.places(msg_id)?;
-    let body = state.messagesd.messages.read_body(msg_id)?;
+    let body = state.messagesd.messages.read_body(msg_id, sysop)?;
     Ok(pages::page_msg_detail(state.station.bbs_id(), &names, &header, &body))
 }
 
 async fn handle_msg_detail(
-    _auth: SysopAuth,
+    SysopAuth { operator, .. }: SysopAuth,
     State(state): State<HttpState>,
     Path(msg_id): Path<message::Id>,
 ) -> Page {
-    msg_detail(&state, msg_id)
+    let sysop = Requester::Sysop(operator);
+    msg_detail(&state, msg_id, sysop)
 }
 
 #[derive(Deserialize)]
@@ -193,27 +199,29 @@ struct MsgActionForm {
 }
 
 async fn handle_msg_action(
-    _auth: SysopAuth,
+    SysopAuth { operator, .. }: SysopAuth,
     State(state): State<HttpState>,
     Path(msg_id): Path<message::Id>,
     axum::Form(form): axum::Form<MsgActionForm>,
 ) -> Page {
+    let sysop = Requester::Sysop(operator);
     match form.action {
-        Action::Kill => state.messagesd.messages.kill_message(msg_id)?,
-        Action::Hold => state.messagesd.messages.hold_message(msg_id)?,
-        Action::Unhold => state.messagesd.messages.unhold_message(msg_id)?,
+        Action::Kill => state.messagesd.messages.kill_message(msg_id, sysop).map(drop)?,
+        Action::Hold => state.messagesd.messages.hold_message(msg_id, sysop).map(drop)?,
+        Action::Unhold => state.messagesd.messages.unhold_message(msg_id, sysop).map(drop)?,
     }
-    msg_detail(&state, msg_id)
+    msg_detail(&state, msg_id, sysop)
 }
 
 /// Download message as text file.
 async fn handle_msg_download(
-    _auth: SysopAuth,
+    SysopAuth { operator, .. }: SysopAuth,
     State(state): State<HttpState>,
     Path(msg_id): Path<message::Id>,
 ) -> Result<Response, Error> {
-    let header = header(&state, msg_id)?;
-    let body = state.messagesd.messages.read_body(msg_id)?;
+    let sysop = Requester::Sysop(operator);
+    let header = header(&state, msg_id, sysop)?;
+    let body = state.messagesd.messages.read_body(msg_id, sysop)?;
     let text = format!(
         "From: {}\nTo: {}\nSubject: {}\nDate: {}\nType: {}\nStatus: {}\n\n{}",
         header.from,
@@ -236,18 +244,19 @@ async fn handle_msg_download(
 
 /// Download attachment.
 async fn handle_msg_attachment(
-    _auth: SysopAuth,
+    SysopAuth { operator, .. }: SysopAuth,
     State(state): State<HttpState>,
     Path((msg_id, idx)): Path<(message::Id, usize)>,
 ) -> Result<Response, Error> {
-    let header = header(&state, msg_id)?;
+    let sysop = Requester::Sysop(operator);
+    let header = header(&state, msg_id, sysop)?;
     let Some(attachment) = header.attachments.get(idx) else {
         return Err(Error::not_found(
             format!("Attachment {idx} of message {msg_id}"),
             "/mail-admin/msgs",
         ));
     };
-    let data = state.messagesd.messages.read_attachment(msg_id, idx)?;
+    let data = state.messagesd.messages.read_attachment(msg_id, idx, sysop)?;
     Ok(Response::builder()
         .header(header::CONTENT_TYPE, "application/octet-stream")
         .header(header::CONTENT_DISPOSITION, crate::attachment_disposition(&attachment.name))

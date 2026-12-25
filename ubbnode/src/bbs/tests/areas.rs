@@ -32,7 +32,12 @@ fn arrives(
 }
 
 fn station_with_mail() -> messagesd_client::message::Handle {
-    let messages = messagesd::test_util::served().client.messages;
+    use messagesd::test_util::{served_as, station, stores};
+    let gateway = messagesd::Station {
+        isp_gateway: true,
+        ..station(&urf::types::station::testing::id("N7LEM"))
+    };
+    let messages = served_as(stores(), gateway).client.messages;
     arrives(&messages, Bulletin, "W1AW", "WX", "Rain");
     arrives(&messages, Personal, "W1AW", "N7LEM", "Hello");
     arrives(&messages, Bulletin, "KZ2X", "WX", "Snow");

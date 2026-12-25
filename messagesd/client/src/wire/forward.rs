@@ -75,6 +75,7 @@ pub fn rejected(rejection: Rejection) -> Result<v1::Verdict, urf::store::StoreEr
     let verdict = match rejection {
         Rejection::Filtered => Verdict::Filtered(v1::Filtered {}),
         Rejection::DuplicateBid(bid) => Verdict::DuplicateBid(bid.to_string()),
+        Rejection::NoGateway => Verdict::NoGateway(v1::NoGateway {}),
         Rejection::Store(e) => return Err(e),
     };
     Ok(v1::Verdict { verdict: Some(verdict) })
@@ -88,6 +89,7 @@ pub(crate) fn read_verdict(
         Verdict::Stored(id) => Ok(Accepted::Stored(message::Id(id))),
         Verdict::Held(id) => Ok(Accepted::Held(message::Id(id))),
         Verdict::Filtered(v1::Filtered {}) => Err(Rejection::Filtered),
+        Verdict::NoGateway(v1::NoGateway {}) => Err(Rejection::NoGateway),
         Verdict::DuplicateBid(bid) => Err(Rejection::DuplicateBid(read_bid(&bid)?)),
     })
 }

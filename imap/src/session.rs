@@ -20,6 +20,7 @@
 use std::collections::HashSet;
 use std::num::NonZeroU32;
 
+use messagesd_client::message::Requester;
 use urf::store::StoreError;
 use urf::types::message;
 use urf::types::station;
@@ -134,6 +135,12 @@ impl Session {
     /// Get the authenticated user's callsign.
     pub(crate) fn operator(&self) -> Option<&station::Callsign> {
         self.operator.as_ref().map(|(operator, _)| operator)
+    }
+
+    pub(crate) fn requester(&self) -> Requester {
+        self.operator.as_ref().map_or(Requester::Anonymous, |(operator, login)| {
+            Requester::logged_in(*operator, login.sysop)
+        })
     }
 
     /// Set the authenticated user.
@@ -622,7 +629,7 @@ mod tests {
         for to in ["K1ABC", "N7LEM", "K1ABC", "N7LEM", "N7LEM"] {
             store.create_message(test_message("W1AW", to, "Hello"), "body").unwrap();
         }
-        store.kill_message(message::Id(4)).unwrap();
+        store.kill_message(message::Id(4), Requester::Station).unwrap();
         let msgs = load_mailbox(&store, &who("N7LEM"), &Mailbox::Inbox).unwrap();
         let uids: Vec<(u32, message::Id)> =
             msgs.iter().map(|msg| (msg.uid.get(), msg.header.id)).collect();
@@ -647,7 +654,7 @@ mod tests {
         ] {
             store.create_message(sent, "body").unwrap();
         }
-        store.kill_message(message::Id(2)).unwrap();
+        store.kill_message(message::Id(2), Requester::Station).unwrap();
         let msgs = load_mailbox(&store, &who("N7LEM"), &Mailbox::Sent).unwrap();
         let uids: Vec<(u32, message::Id)> =
             msgs.iter().map(|msg| (msg.uid.get(), msg.header.id)).collect();
@@ -751,7 +758,7 @@ mod tests {
             hdr.msg_type = message::Type::Bulletin;
             store.create_message(hdr, "text").unwrap();
         }
-        store.kill_message(message::Id(2)).unwrap();
+        store.kill_message(message::Id(2), Requester::Station).unwrap();
 
         assert_eq!(
             list_mailboxes(&store).unwrap(),

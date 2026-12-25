@@ -17,6 +17,7 @@ use winnow::token::{rest, take_till};
 
 use futures_util::StreamExt;
 use messagesd_client::forward::{self, Rejection};
+use messagesd_client::message::Requester;
 use rustls_pki_types::ServerName;
 use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt};
 use tokio::net::TcpStream;
@@ -273,7 +274,7 @@ async fn deliver_inbound(
             ServerCopy::Delete
         }
         Err(forward::Error::Rejected(
-            refusal @ (Rejection::Filtered | Rejection::DuplicateBid(_)),
+            refusal @ (Rejection::Filtered | Rejection::NoGateway | Rejection::DuplicateBid(_)),
         )) => {
             log::warn!("ISP: inbound message rejected: {refusal}");
             ServerCopy::Delete
@@ -331,7 +332,7 @@ fn collect_queued_outbound(
         let mut entries = Vec::new();
 
         for msg_id in pending {
-            let header = match messages.get_header(msg_id) {
+            let header = match messages.get_header(msg_id, Requester::Station) {
                 Ok(Some(hdr)) => hdr,
                 Ok(None) => continue,
                 Err(e) => {
@@ -346,7 +347,7 @@ fn collect_queued_outbound(
                 continue;
             };
 
-            let body = match messages.read_body(header.id) {
+            let body = match messages.read_body(header.id, Requester::Station) {
                 Ok(b) => b,
                 Err(e) => {
                     log::error!("ISP store error reading body for message #{}: {e}", header.id);
@@ -403,7 +404,7 @@ fn attachments(
         .iter()
         .enumerate()
         .map(|(index, attachment)| {
-            let data = messages.read_attachment(header.id, index)?;
+            let data = messages.read_attachment(header.id, index, Requester::Station)?;
             Ok(urf::mail::Attachment::new(
                 attachment.name.clone(),
                 attachment.content_type.clone(),

@@ -100,6 +100,9 @@ pub(crate) fn unread(e: &StoreError) -> axum::http::StatusCode {
         StoreError::Io(_)
         | StoreError::Database(_)
         | StoreError::NotFound(_)
+        | StoreError::NoneAt(_)
+        | StoreError::NotYours(_)
+        | StoreError::WrongState(_)
         | StoreError::NoAttachment { .. }
         | StoreError::NextIdTaken { .. }
         | StoreError::DuplicateBid(_)

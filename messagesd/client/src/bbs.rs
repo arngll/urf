@@ -16,7 +16,10 @@ use urf::types::time::Clock;
 use urf::types::user;
 use userd_client::profile;
 
-use crate::message::{Category, Scope, Sequence, SequenceMark};
+pub use crate::message::{
+    Attached, DeliverResult, Holding, KillResult, MessageContent, Read, UnkillResult,
+};
+use crate::message::{Category, Requester, Scope, Sequence, SequenceMark};
 
 #[derive(Clone)]
 pub struct Mail {
@@ -175,7 +178,7 @@ impl Bbs {
             return Ok(Vec::new());
         }
         let which = message::Selection::Numbered(vec![numbered.clone()]);
-        let mut scope = Scope { sysop: true, killed: false, ..self.scope(&which) };
+        let mut scope = Scope { requester: Requester::Sysop(self.operator), killed: false };
         let mut found = self.messages.select(&which, &scope)?;
         scope.killed = true;
         found.extend(self.messages.select(&which, &scope)?);
@@ -201,23 +204,21 @@ impl Bbs {
     }
 
     fn scope(&self, which: &message::Selection) -> Scope {
-        Scope {
-            operator: self.operator,
-            sysop: self.is_sysop,
-            now: self.clock.now(),
-            killed: which.killed(),
-        }
+        Scope { requester: self.requester(), killed: which.killed() }
+    }
+
+    fn requester(&self) -> Requester {
+        Requester::logged_in(self.operator, self.is_sysop)
     }
 
     /// Read a message by its name.
     pub fn read(&self, name: &message::Name) -> Result<Read, StoreError> {
-        if !self.may_go_to(&name.area) {
-            return Ok(Read::NotFound);
+        let read = self.messages.read(name, self.requester())?;
+        if let Read::Message(content) = &read {
+            self.mark_own_read(&content.header);
+            self.mark_seen(name);
         }
-        let Some(header) = self.messages.get_named(name)? else { return Ok(Read::NotFound) };
-        let Some((header, body)) = self.opened(header)? else { return Ok(Read::NotYours) };
-        self.mark_seen(name);
-        Ok(Read::Message(Box::new(MessageContent { name: name.clone(), header, body })))
+        Ok(read)
     }
 
     fn mark_seen(&self, name: &message::Name) {
@@ -229,97 +230,47 @@ impl Bbs {
     }
 
     fn fetch(&self, id: message::Id) -> Result<Taken<(message::Header, String)>, StoreError> {
-        let Some(header) = self.messages.get_header(id)? else { return Ok(Taken::NotFound) };
-        Ok(self.opened(header)?.map_or(Taken::NotYours, Taken::Got))
+        let header = match self.messages.get_header(id, self.requester()) {
+            Ok(Some(header)) => header,
+            Ok(None) => return Ok(Taken::NotFound),
+            Err(StoreError::NotYours(_)) => return Ok(Taken::NotYours),
+            Err(e) => return Err(e),
+        };
+        let body = self.messages.read_body(id, self.requester())?;
+        self.mark_own_read(&header);
+        Ok(Taken::Got((header, body)))
     }
 
-    fn opened(
-        &self,
-        header: message::Header,
-    ) -> Result<Option<(message::Header, String)>, StoreError> {
-        if !header.readable_by(&self.operator, self.is_sysop) {
-            return Ok(None);
-        }
-        let body = self.messages.read_body(header.id)?;
-
-        // Mark personal messages as read.
+    fn mark_own_read(&self, header: &message::Header) {
         if header.msg_type == message::Type::Personal && header.dst.names(self.operator.as_str()) {
-            let _ = self.messages.mark_read(header.id, self.clock.now());
+            let _ = self.messages.mark_read(header.id, self.clock.now(), self.requester());
         }
-
-        Ok(Some((header, body)))
     }
 
-    pub fn attachment(&self, id: message::Id, index: usize) -> Result<Attached, StoreError> {
-        let Some(header) = self.messages.get_header(id)? else {
-            return Ok(Attached::NotFound);
-        };
-        if !header.readable_by(&self.operator, self.is_sysop) {
-            return Ok(Attached::NotYours);
-        }
-        let Some(descriptor) = header.attachments.get(index).cloned() else {
-            return Ok(Attached::NotFound);
-        };
-        let bytes = self.messages.read_attachment(id, index)?;
-        Ok(Attached::Data { descriptor, bytes })
+    pub fn attachment(&self, name: &message::Name, index: usize) -> Result<Attached, StoreError> {
+        self.messages.attachment(name, index, self.requester())
     }
 
     pub fn hold(&self, id: message::Id) -> Result<Holding, StoreError> {
-        Ok(match self.messages.get_header(id)? {
-            None => Holding::NotFound(id),
-            Some(header) if header.held => Holding::AlreadyHeld(id),
-            Some(_) => {
-                self.messages.hold_message(id)?;
-                Holding::Held(id)
-            }
-        })
+        self.messages.hold_message(id, self.requester())
     }
 
     pub fn unhold(&self, id: message::Id) -> Result<Holding, StoreError> {
-        Ok(match self.messages.get_header(id)? {
-            None => Holding::NotFound(id),
-            Some(header) if !header.held => Holding::NotHeld(id),
-            Some(_) => {
-                self.messages.unhold_message(id)?;
-                Holding::Released(id)
-            }
-        })
+        self.messages.unhold_message(id, self.requester())
     }
 
     /// Kill (delete) a message by ID: the sysop may kill any, an
     /// operator their own.
     pub fn kill(&self, id: message::Id) -> Result<KillResult, StoreError> {
-        let header = self.messages.get_header(id)?.ok_or(StoreError::NotFound(id))?;
-        let own =
-            header.from.is(self.operator.as_str()) || header.dst.names(self.operator.as_str());
-        if !(self.is_sysop || own) {
-            return Ok(KillResult::NotYours);
-        }
-        self.messages.kill_message(id)?;
-        Ok(KillResult::Killed(id))
+        self.messages.kill_message(id, self.requester())
     }
 
     pub fn unkill(&self, id: message::Id) -> Result<UnkillResult, StoreError> {
-        let header = self.messages.get_header(id)?.ok_or(StoreError::NotFound(id))?;
-        let own =
-            header.from.is(self.operator.as_str()) || header.dst.names(self.operator.as_str());
-        if !(self.is_sysop || own) {
-            return Ok(UnkillResult::NotYours);
-        }
-        self.messages.unkill_message(id)?;
-        Ok(UnkillResult::Unkilled(id))
+        self.messages.unkill_message(id, self.requester())
     }
 
     pub fn deliver(&self, id: message::Id) -> Result<DeliverResult, StoreError> {
-        let header = self.messages.get_header(id)?.ok_or(StoreError::NotFound(id))?;
-        if header.msg_type != message::Type::Traffic {
-            return Ok(DeliverResult::NotTraffic);
-        }
-        if !(self.is_sysop || header.dst.names(self.operator.as_str())) {
-            return Ok(DeliverResult::NotYours);
-        }
-        self.messages.mark_delivered(id)?;
-        Ok(DeliverResult::Delivered(id))
+        self.messages.mark_delivered(id, self.requester())
     }
 
     /// Count new (unread) personal messages for the current user.
@@ -367,13 +318,15 @@ impl Bbs {
             Ok(Accepted::Stored(id)) => Ok(SendResult::Saved(Box::new(self.sent(id)?))),
             Ok(Accepted::Held(id)) => Ok(SendResult::Held(Box::new(self.sent(id)?))),
             Err(Rejection::Filtered) => Ok(SendResult::Rejected),
+            Err(Rejection::NoGateway) => Ok(SendResult::NoGateway),
             Err(Rejection::DuplicateBid(bid)) => Err(StoreError::DuplicateBid(bid)),
             Err(Rejection::Store(e)) => Err(e),
         }
     }
 
     fn sent(&self, id: message::Id) -> Result<message::Entry, StoreError> {
-        let header = self.messages.get_header(id)?.ok_or(StoreError::NotFound(id))?;
+        let header =
+            self.messages.get_header(id, self.requester())?.ok_or(StoreError::NotFound(id))?;
         let places = self.messages.places(id)?;
         let own = message::Area::of_user(&self.operator);
         for place in places.iter().filter(|place| place.area != own) {
@@ -453,29 +406,6 @@ pub enum Taken<T> {
     NotYours,
 }
 
-/// Content of a read message.
-#[derive(Debug, Clone, PartialEq)]
-pub struct MessageContent {
-    pub name: message::Name,
-    pub header: message::Header,
-    /// The message body text.
-    pub body: String,
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub enum Read {
-    Message(Box<MessageContent>),
-    NotFound,
-    NotYours,
-}
-
-#[derive(Debug, Clone)]
-pub enum Attached {
-    Data { descriptor: message::Attachment, bytes: Vec<u8> },
-    NotFound,
-    NotYours,
-}
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Outgoing {
     pub kind: message::Type,
@@ -499,36 +429,6 @@ impl Outgoing {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Holding {
-    Held(message::Id),
-    AlreadyHeld(message::Id),
-    Released(message::Id),
-    NotHeld(message::Id),
-    NotFound(message::Id),
-}
-
-/// Result of a kill operation.
-#[derive(Debug, Clone)]
-pub enum KillResult {
-    /// Message was successfully killed.
-    Killed(message::Id),
-    NotYours,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum UnkillResult {
-    Unkilled(message::Id),
-    NotYours,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum DeliverResult {
-    Delivered(message::Id),
-    NotYours,
-    NotTraffic,
-}
-
 /// Result of a send (create message) operation.
 #[derive(Debug, Clone)]
 pub enum SendResult {
@@ -538,6 +438,7 @@ pub enum SendResult {
     Held(Box<message::Entry>),
     /// Message was rejected by a filter.
     Rejected,
+    NoGateway,
 }
 
 /// `subject` under `tag` (`Re:` or `FW:`), unless it already is.

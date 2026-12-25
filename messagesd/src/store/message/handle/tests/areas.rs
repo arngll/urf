@@ -4,7 +4,7 @@ use super::*;
 use message::Selection;
 use message::Type::{Bulletin, Personal};
 use message::sequence::Name;
-use messagesd_client::message::{Scope, SequenceMark};
+use messagesd_client::message::{Requester, Scope, SequenceMark};
 use urf::types::message::testing::{NOW, name, new_message, selected};
 use urf::types::station::testing::who;
 
@@ -35,11 +35,11 @@ fn purge(store: &Handle) -> Vec<message::Id> {
 }
 
 fn scope(call: &str) -> Scope {
-    Scope { operator: who(call), sysop: false, now: NOW, killed: false }
+    Scope { requester: Requester::User(who(call)), killed: false }
 }
 
 fn picked(store: &Handle, which: &Selection, scope: &Scope) -> Vec<String> {
-    store.select(which, scope).unwrap().iter().map(|entry| entry.name.to_string()).collect()
+    store.select(which, scope, NOW).unwrap().iter().map(|entry| entry.name.to_string()).collect()
 }
 
 #[test]
@@ -147,7 +147,7 @@ fn a_message_to_the_internet_is_in_its_senders_sent_area_only() {
     assert_eq!(picked(&store, &sent, &n7lem), ["N7LEM.SENT/1", "N7LEM.SENT/2"]);
     assert_eq!(picked(&store, &sent, &scope("KZ2X")), [] as [String; 0]);
 
-    store.mark_sequence(&Name::seen(), &sent, SequenceMark::Add, &n7lem).unwrap();
+    store.mark_sequence(&Name::seen(), &sent, SequenceMark::Add, &n7lem, NOW).unwrap();
     let kept: Vec<(String, usize)> = store
         .sequences(&who("N7LEM"))
         .unwrap()
@@ -172,7 +172,7 @@ fn a_selection_by_numbers_is_of_its_area_and_of_what_the_user_may_read() {
     assert_eq!(numbered("WX/2 DX/1 N7LEM/1"), ["N7LEM/1", "WX/2", "DX/1"]);
     assert_eq!(numbered("WX/5"), [] as [String; 0]);
     assert_eq!(numbered("VK2DOT/1"), [] as [String; 0]);
-    let sysop = Scope { sysop: true, ..n7lem.clone() };
+    let sysop = Scope { requester: Requester::Sysop(who("N7LEM")), killed: false };
     assert_eq!(picked(&store, &selected("VK2DOT/1"), &sysop), ["VK2DOT/1"]);
     assert_eq!(
         picked(&store, &Selection::Area("WX".into()), &n7lem),
@@ -274,7 +274,7 @@ fn a_listing_of_several_areas_gives_each_message_once_and_in_its_addressees_area
     let store = n7lems_mail();
     let all = ["N7LEM/1", "K1ABC/1", "WX/1", "N7LEM/2", "N7LEM.SENT/4", "WX/2"];
     assert_eq!(picked(&store, &Selection::All, &scope("N7LEM")), all);
-    let sysop = Scope { sysop: true, ..scope("KZ2X") };
+    let sysop = Scope { requester: Requester::Sysop(who("KZ2X")), killed: false };
     assert_eq!(picked(&store, &Selection::All, &sysop), all);
     let from = Selection::From("N7LEM".into());
     assert_eq!(
@@ -323,7 +323,7 @@ fn nobody_but_its_sender_and_the_sysop_lists_a_sent_area() {
         let bulletins = Selection::Bulletins(None);
         assert_eq!(picked(&store, &bulletins, &scope(call)), ["WX/1", "WX/2"], "{call}");
     }
-    let sysop = Scope { sysop: true, ..scope("KZ2X") };
+    let sysop = Scope { requester: Requester::Sysop(who("KZ2X")), killed: false };
     for scope in [scope("N7LEM"), sysop] {
         assert_eq!(picked(&store, &sent, &scope).len(), 5);
         assert_eq!(picked(&store, &numbers, &scope).len(), 5);

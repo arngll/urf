@@ -22,6 +22,7 @@ async fn main() -> anyhow::Result<()> {
         id: config.id,
         mail: config.mail,
         packet_logs: config.packet_logs,
+        isp_gateway: config.isp_gateway,
         users: userd_client::Client::at_within(&userd, USERD_WITHIN)?,
         clock: Clock::system(),
     };

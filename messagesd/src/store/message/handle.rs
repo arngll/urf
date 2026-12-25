@@ -9,13 +9,14 @@
 use std::path::Path;
 
 use jiff::{SignedDuration, Timestamp};
-use rusqlite::types::Value;
-use rusqlite::{Connection, OptionalExtension, Transaction, params, params_from_iter};
+use rusqlite::types::{Null, Value};
+use rusqlite::{Connection, OptionalExtension, ToSql, Transaction, params, params_from_iter};
 
+use crate::store::message::permission;
 use crate::store::message::selection::{self, EMAIL_DST, ENTRIES};
 use crate::store::schema::MESSAGE_SCHEMA;
 use messagesd_client::message::{
-    Category, Found, Lifetimes, Scope, Sequence, SequenceMark, Traffic,
+    Category, Found, Lifetimes, Reference, Requester, Scope, Sequence, SequenceMark, Traffic,
 };
 use urf::store::actor::{DbActor, Reader};
 use urf::store::error::StoreError;
@@ -40,6 +41,17 @@ const BIDS_RECORDED: i64 = 1;
 pub struct Handle {
     bbs: station::Id,
     db: DbActor,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Marking {
+    Kill,
+    Unkill,
+    Hold,
+    Release,
+    Read(Timestamp),
+    Unread,
+    Deliver,
 }
 
 impl Handle {
@@ -218,19 +230,18 @@ impl Handle {
         self.db.write(move |conn| do_create_message(conn, &bbs, new, &body, &attachment_data))
     }
 
-    /// Mark a message as killed.
-    pub fn kill_message(&self, id: message::Id) -> Result<(), StoreError> {
-        self.db.write(move |conn| do_kill_message(conn, id))
-    }
-
-    /// Place a message on hold (sysop action).
-    pub fn hold_message(&self, id: message::Id) -> Result<(), StoreError> {
-        self.db.write(move |conn| do_hold(conn, id))
-    }
-
-    /// Release a held message.
-    pub fn unhold_message(&self, id: message::Id) -> Result<(), StoreError> {
-        self.db.write(move |conn| do_unhold(conn, id))
+    pub fn mark(
+        &self,
+        which: &Reference,
+        marking: Marking,
+        requester: Requester,
+    ) -> Result<(), StoreError> {
+        let which = which.clone();
+        self.db.write(move |tx| {
+            let header = found(&Reader::of(tx), &which, &requester)?;
+            permission::allow(&requester, &marking, &header)?;
+            do_mark(tx, header.id, marking)
+        })
     }
 
     #[cfg(any(test, feature = "test-util"))]
@@ -253,44 +264,10 @@ impl Handle {
         })
     }
 
-    /// Mark a message as read by its recipient.
-    pub fn mark_read(&self, id: message::Id, now: Timestamp) -> Result<(), StoreError> {
-        self.db.write(move |conn| {
-            let now = urf::store::db_timestamp(now);
-            conn.prepare_cached("UPDATE message_headers SET read_at = ?1 WHERE id = ?2")?
-                .execute(params![now, i64::from(id.0)])
-                .map(|_| ())
-        })
-    }
-
-    pub fn mark_unread(&self, id: message::Id) -> Result<(), StoreError> {
-        self.db.write(move |conn| {
-            conn.prepare_cached("UPDATE message_headers SET read_at = NULL WHERE id = ?1")?
-                .execute(params![i64::from(id.0)])
-                .map(|_| ())
-        })
-    }
-
-    /// Mark a message as delivered (NTS confirmed delivery).
-    pub fn mark_delivered(&self, id: message::Id) -> Result<(), StoreError> {
-        self.db.write(move |conn| {
-            conn.prepare_cached(
-                "UPDATE message_headers SET delivered = 1 WHERE id = ?1 AND killed = 0",
-            )?
-            .execute(params![i64::from(id.0)])
-            .map(|_| ())
-        })
-    }
-
-    /// Reverse a kill, restoring the message to its prior state.
-    pub fn unkill_message(&self, id: message::Id) -> Result<(), StoreError> {
-        self.db.write(move |conn| do_unkill(conn, id))
-    }
-
     /// Kill multiple messages by ID.
-    pub fn kill_by_ids(&self, ids: &[message::Id]) -> Result<(), StoreError> {
+    pub fn kill_by_ids(&self, ids: &[message::Id], requester: Requester) -> Result<(), StoreError> {
         let ids = ids.to_vec();
-        self.db.write(move |conn| do_kill_by_ids(conn, &ids))
+        self.db.write(move |tx| do_kill_by_ids(tx, &ids, &requester))
     }
 
     /// Override the next message ID counter.
@@ -307,10 +284,50 @@ impl Handle {
         self.db.read(move |conn| do_get_header(conn, id))
     }
 
-    pub fn get_named(&self, name: &message::Name) -> Result<Option<message::Header>, StoreError> {
-        let area = name.area.to_string();
-        let number = name.number.get();
-        self.db.read(move |conn| do_get_named(conn, &area, number))
+    pub fn header_for(
+        &self,
+        which: &Reference,
+        requester: Requester,
+    ) -> Result<message::Header, StoreError> {
+        let which = which.clone();
+        self.db.read(move |conn| conn.snapshot(|conn| readable(conn, &which, &requester)))
+    }
+
+    pub fn body_for(&self, which: &Reference, requester: Requester) -> Result<String, StoreError> {
+        let which = which.clone();
+        self.db.read(move |conn| {
+            conn.snapshot(|conn| {
+                let header = readable(conn, &which, &requester)?;
+                do_read_body(conn, header.id)
+            })
+        })
+    }
+
+    pub fn attachment_for(
+        &self,
+        which: &Reference,
+        index: usize,
+        requester: Requester,
+    ) -> Result<Vec<u8>, StoreError> {
+        let which = which.clone();
+        self.db.read(move |conn| {
+            conn.snapshot(|conn| {
+                let header = readable(conn, &which, &requester)?;
+                do_read_attachment(conn, header.id, index)
+            })
+        })
+    }
+
+    pub fn numbered(
+        &self,
+        numbers: &message::Numbered,
+        requester: Requester,
+    ) -> Result<Vec<message::Name>, StoreError> {
+        if !permission::may_open(&requester, &numbers.area) {
+            return Ok(Vec::new());
+        }
+        let message::Numbered { area, spans } = numbers.clone();
+        self.db.read(move |conn| do_numbered(conn, &area, &spans))
     }
 
     pub fn places(&self, id: message::Id) -> Result<Vec<message::Name>, StoreError> {
@@ -320,15 +337,6 @@ impl Handle {
     /// Read the body text of a message.
     pub fn read_body(&self, id: message::Id) -> Result<String, StoreError> {
         self.db.read(move |conn| do_read_body(conn, id))
-    }
-
-    /// Read raw attachment data.
-    pub fn read_attachment(
-        &self,
-        msg_id: message::Id,
-        index: usize,
-    ) -> Result<Vec<u8>, StoreError> {
-        self.db.read(move |conn| do_read_attachment(conn, msg_id, index))
     }
 
     /// List personal messages for a user, starting after `since_id`, up to `limit`.
@@ -439,8 +447,9 @@ impl Handle {
         &self,
         which: &message::Selection,
         scope: &Scope,
+        now: Timestamp,
     ) -> Result<Vec<message::Entry>, StoreError> {
-        let query = selection::select(which, scope);
+        let query = selection::select(which, scope, now);
         self.db.read(move |conn| entries(conn, &query.sql, query.params))
     }
 
@@ -450,8 +459,9 @@ impl Handle {
         which: &message::Selection,
         mark: SequenceMark,
         scope: &Scope,
+        now: Timestamp,
     ) -> Result<usize, StoreError> {
-        let mark = selection::mark(name, which, mark, scope);
+        let mark = selection::mark(name, which, mark, scope, now);
         self.db
             .write(move |tx| tx.prepare_cached(&mark.sql)?.execute(params_from_iter(mark.params)))
     }
@@ -540,6 +550,62 @@ impl Handle {
     pub fn pending_for_remote(&self, remote: &station::Id) -> Result<Vec<message::Id>, StoreError> {
         let remote = *remote;
         self.db.read(move |conn| do_pending_for_remote(conn, &remote))
+    }
+}
+
+#[cfg(any(test, feature = "test-util"))]
+impl Handle {
+    fn mark_by_id(&self, id: message::Id, marking: Marking) -> Result<(), StoreError> {
+        self.mark(&id.into(), marking, Requester::Station)
+    }
+
+    /// Mark a message as killed.
+    pub fn kill_message(&self, id: message::Id) -> Result<(), StoreError> {
+        self.mark_by_id(id, Marking::Kill)
+    }
+
+    /// Reverse a kill, restoring the message to its prior state.
+    pub fn unkill_message(&self, id: message::Id) -> Result<(), StoreError> {
+        self.mark_by_id(id, Marking::Unkill)
+    }
+
+    /// Place a message on hold (sysop action).
+    pub fn hold_message(&self, id: message::Id) -> Result<(), StoreError> {
+        self.mark_by_id(id, Marking::Hold)
+    }
+
+    /// Release a held message.
+    pub fn unhold_message(&self, id: message::Id) -> Result<(), StoreError> {
+        self.mark_by_id(id, Marking::Release)
+    }
+
+    /// Mark a message as read by its recipient.
+    pub fn mark_read(&self, id: message::Id, now: Timestamp) -> Result<(), StoreError> {
+        self.mark_by_id(id, Marking::Read(now))
+    }
+
+    pub fn mark_unread(&self, id: message::Id) -> Result<(), StoreError> {
+        self.mark_by_id(id, Marking::Unread)
+    }
+
+    /// Mark a message as delivered (NTS confirmed delivery).
+    pub fn mark_delivered(&self, id: message::Id) -> Result<(), StoreError> {
+        self.mark_by_id(id, Marking::Deliver)
+    }
+
+    pub fn get_named(&self, name: &message::Name) -> Result<Option<message::Header>, StoreError> {
+        let area = name.area.to_string();
+        let number = name.number.get();
+        self.db.read(move |conn| do_get_named(conn, &area, number))
+    }
+
+    /// Read raw attachment data.
+    pub fn read_attachment(
+        &self,
+        msg_id: message::Id,
+        index: usize,
+    ) -> Result<Vec<u8>, StoreError> {
+        self.db.read(move |conn| do_read_attachment(conn, msg_id, index))
     }
 }
 
@@ -765,38 +831,44 @@ fn do_create_message(
     Ok(id)
 }
 
-fn do_kill_message(conn: &Transaction<'_>, id: message::Id) -> Result<(), StoreError> {
-    let changed = conn
-        .prepare_cached("UPDATE message_headers SET killed = 1 WHERE id = ?1")?
-        .execute(params![i64::from(id.0)])?;
-    if changed == 0 {
-        return Err(StoreError::NotFound(id));
+fn do_mark(tx: &Transaction<'_>, id: message::Id, marking: Marking) -> Result<(), StoreError> {
+    match marking {
+        Marking::Kill => set(tx, id, "killed", true)?,
+        Marking::Unkill => set(tx, id, "killed", false)?,
+        Marking::Hold => set(tx, id, "held", true)?,
+        Marking::Release => set(tx, id, "held", false)?,
+        Marking::Read(at) => set(tx, id, "read_at", urf::store::db_timestamp(at))?,
+        Marking::Unread => set(tx, id, "read_at", Null)?,
+        Marking::Deliver => {
+            tx.prepare_cached(
+                "UPDATE message_headers SET delivered = 1 WHERE id = ?1 AND killed = 0",
+            )?
+            .execute(params![i64::from(id.0)])?;
+        }
     }
     Ok(())
 }
 
-fn do_hold(conn: &Transaction<'_>, id: message::Id) -> Result<(), StoreError> {
-    conn.prepare_cached("UPDATE message_headers SET held = 1 WHERE id = ?1")?
-        .execute(params![i64::from(id.0)])?;
-    Ok(())
+fn set(
+    tx: &Transaction<'_>,
+    id: message::Id,
+    column: &str,
+    value: impl ToSql,
+) -> rusqlite::Result<()> {
+    tx.prepare_cached(&format!("UPDATE message_headers SET {column} = ?1 WHERE id = ?2"))?
+        .execute(params![value, i64::from(id.0)])
+        .map(drop)
 }
 
-fn do_unhold(conn: &Transaction<'_>, id: message::Id) -> Result<(), StoreError> {
-    conn.prepare_cached("UPDATE message_headers SET held = 0 WHERE id = ?1")?
-        .execute(params![i64::from(id.0)])?;
-    Ok(())
-}
-
-fn do_unkill(conn: &Transaction<'_>, id: message::Id) -> Result<(), StoreError> {
-    conn.prepare_cached("UPDATE message_headers SET killed = 0 WHERE id = ?1")?
-        .execute(params![i64::from(id.0)])?;
-    Ok(())
-}
-
-fn do_kill_by_ids(tx: &Transaction<'_>, ids: &[message::Id]) -> Result<(), StoreError> {
+fn do_kill_by_ids(
+    tx: &Transaction<'_>,
+    ids: &[message::Id],
+    requester: &Requester,
+) -> Result<(), StoreError> {
     for &id in ids {
-        tx.prepare_cached("UPDATE message_headers SET killed = 1 WHERE id = ?1")?
-            .execute(params![i64::from(id.0)])?;
+        let Some(header) = do_get_header(&Reader::of(tx), id)? else { continue };
+        permission::allow(requester, &Marking::Kill, &header)?;
+        do_mark(tx, id, Marking::Kill)?;
     }
     Ok(())
 }
@@ -894,6 +966,54 @@ fn do_get_header(
         .query_row(params![i64::from(id.0)], row_to_header)
         .optional()?;
     row.map(|header| with_attachments(conn, header)).transpose()
+}
+
+fn found(
+    conn: &Reader<'_>,
+    which: &Reference,
+    requester: &Requester,
+) -> Result<message::Header, StoreError> {
+    match which {
+        Reference::Id(id) => do_get_header(conn, *id)?.ok_or(StoreError::NotFound(*id)),
+        Reference::Name(name) => {
+            let header = if permission::may_open(requester, &name.area) {
+                do_get_named(conn, &name.area.to_string(), name.number.get())?
+            } else {
+                None
+            };
+            header.ok_or_else(|| StoreError::NoneAt(name.clone()))
+        }
+    }
+}
+
+fn readable(
+    conn: &Reader<'_>,
+    which: &Reference,
+    requester: &Requester,
+) -> Result<message::Header, StoreError> {
+    let header = found(conn, which, requester)?;
+    if !permission::may_read(requester, &header) {
+        return Err(StoreError::NotYours(header.id));
+    }
+    Ok(header)
+}
+
+fn do_numbered(
+    conn: &Reader<'_>,
+    area: &message::Area,
+    spans: &[message::Span],
+) -> Result<Vec<message::Name>, StoreError> {
+    let mut stmt = conn.prepare_cached(
+        "SELECT number FROM places WHERE area = ?1 AND number BETWEEN ?2 AND ?3 ORDER BY number",
+    )?;
+    let mut numbers = std::collections::BTreeSet::new();
+    for span in spans {
+        let within = params![area.to_string(), span.first().get(), span.last().get()];
+        for found in stmt.query_map(within, |row| row.get("number").and_then(number))? {
+            numbers.insert(found?);
+        }
+    }
+    Ok(numbers.into_iter().map(|number| message::Name { area: area.clone(), number }).collect())
 }
 
 fn do_get_named(

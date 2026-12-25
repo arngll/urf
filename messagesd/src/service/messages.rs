@@ -7,7 +7,7 @@ use messages_api::v1;
 use messages_api::v1::list_headers_request::Which as Headers;
 use messages_api::v1::list_request::Which;
 use messages_api::v1::mark_request::Mark;
-use messagesd_client::message::{Lifetimes, Scope};
+use messagesd_client::message::{Lifetimes, Reference, Scope};
 use messagesd_client::wire;
 use tokio_stream::Stream;
 use tonic::{Request, Response, Status};
@@ -17,7 +17,7 @@ use urf::types::station;
 use urf::wire::{Malformed, moment};
 
 use super::{asked, well_formed};
-use crate::store::message::Handle;
+use crate::store::message::{Handle, Marking};
 
 pub(super) struct Messages {
     pub(super) store: Handle,
@@ -61,7 +61,7 @@ impl Listing {
         })
     }
 
-    fn list(&self, store: &Handle) -> Result<Vec<Entry>, StoreError> {
+    fn list(&self, store: &Handle, now: Timestamp) -> Result<Vec<Entry>, StoreError> {
         match self {
             Self::PersonalTo { callsign, after, limit } => {
                 store.list_for_user(callsign, *after, *limit)
@@ -71,7 +71,7 @@ impl Listing {
             }
             Self::SentBy { callsign, after, limit } => store.list_sent(callsign, *after, *limit),
             Self::Expired(lifetimes) => store.expired(lifetimes),
-            Self::Selected(which, scope) => store.select(which, scope),
+            Self::Selected(which, scope) => store.select(which, scope, now),
         }
     }
 }
@@ -104,39 +104,35 @@ impl HeaderListing {
     }
 }
 
-enum Marking {
-    Kill,
-    Unkill,
-    Hold,
-    Release,
-    Read(Timestamp),
-    Unread,
-    Deliver,
+fn read_marking(mark: Option<Mark>) -> Result<Marking, Malformed> {
+    Ok(match mark.ok_or_else(|| Malformed::absent("mark"))? {
+        Mark::Killed(true) => Marking::Kill,
+        Mark::Killed(false) => Marking::Unkill,
+        Mark::Held(true) => Marking::Hold,
+        Mark::Held(false) => Marking::Release,
+        Mark::Read(v1::ReadMark { at: None }) => Marking::Unread,
+        Mark::Read(v1::ReadMark { at }) => Marking::Read(moment("read.at", at)?),
+        Mark::Delivered(v1::Delivered {}) => Marking::Deliver,
+    })
 }
 
-impl Marking {
-    fn read(mark: Option<Mark>) -> Result<Self, Malformed> {
-        Ok(match mark.ok_or_else(|| Malformed::absent("mark"))? {
-            Mark::Killed(true) => Self::Kill,
-            Mark::Killed(false) => Self::Unkill,
-            Mark::Held(true) => Self::Hold,
-            Mark::Held(false) => Self::Release,
-            Mark::Read(v1::ReadMark { at: None }) => Self::Unread,
-            Mark::Read(v1::ReadMark { at }) => Self::Read(moment("read.at", at)?),
-            Mark::Delivered(v1::Delivered {}) => Self::Deliver,
-        })
+fn read_marked(selected: Option<v1::Selected>) -> Result<(Selection, Scope), Malformed> {
+    let selected = selected.ok_or_else(|| Malformed::absent("selected"))?;
+    let (which, scope) = wire::read_selected(selected).map_err(|e| e.within("selected"))?;
+    if scope.requester.callsign().is_none() {
+        return Err(Malformed::new(
+            "selected.scope.requester",
+            "has no callsign to keep a sequence for",
+        ));
     }
+    Ok((which, scope))
+}
 
-    fn mark(&self, store: &Handle, id: message::Id) -> Result<(), StoreError> {
-        match self {
-            Self::Kill => store.kill_message(id),
-            Self::Unkill => store.unkill_message(id),
-            Self::Hold => store.hold_message(id),
-            Self::Release => store.unhold_message(id),
-            Self::Read(at) => store.mark_read(id, *at),
-            Self::Unread => store.mark_unread(id),
-            Self::Deliver => store.mark_delivered(id),
-        }
+fn if_there(found: Result<Header, StoreError>) -> Result<Option<Header>, StoreError> {
+    match found {
+        Ok(header) => Ok(Some(header)),
+        Err(StoreError::NotFound(_) | StoreError::NoneAt(_)) => Ok(None),
+        Err(e) => Err(e),
     }
 }
 
@@ -177,8 +173,11 @@ impl v1::messages_server::Messages for Messages {
         &self,
         request: Request<v1::GetHeaderRequest>,
     ) -> Result<Response<v1::GetHeaderReply>, Status> {
-        let id = message::Id(request.into_inner().id);
-        let header = asked(&self.store, move |store| store.get_header(id)).await?;
+        let v1::GetHeaderRequest { id, requester } = request.into_inner();
+        let requester = well_formed(wire::read_requester(requester))?;
+        let which = Reference::Id(message::Id(id));
+        let header =
+            asked(&self.store, move |store| if_there(store.header_for(&which, requester))).await?;
         Ok(Response::new(v1::GetHeaderReply { header: header.as_ref().map(wire::header) }))
     }
 
@@ -186,10 +185,12 @@ impl v1::messages_server::Messages for Messages {
         &self,
         request: Request<v1::FindHeaderRequest>,
     ) -> Result<Response<v1::FindHeaderReply>, Status> {
-        let v1::FindHeaderRequest { area, number } = request.into_inner();
+        let v1::FindHeaderRequest { area, number, requester } = request.into_inner();
         let number = well_formed(wire::read_number("number", number))?;
-        let name = message::Name { area: area.as_str().into(), number };
-        let header = asked(&self.store, move |store| store.get_named(&name)).await?;
+        let requester = well_formed(wire::read_requester(requester))?;
+        let which = Reference::Name(message::Name { area: area.as_str().into(), number });
+        let header =
+            asked(&self.store, move |store| if_there(store.header_for(&which, requester))).await?;
         Ok(Response::new(v1::FindHeaderReply { header: header.as_ref().map(wire::header) }))
     }
 
@@ -202,12 +203,26 @@ impl v1::messages_server::Messages for Messages {
         Ok(Response::new(v1::ListPlacesReply { places: places.iter().map(wire::place).collect() }))
     }
 
+    async fn find_places(
+        &self,
+        request: Request<v1::FindPlacesRequest>,
+    ) -> Result<Response<v1::FindPlacesReply>, Status> {
+        let v1::FindPlacesRequest { numbers, requester } = request.into_inner();
+        let numbers = numbers.ok_or_else(|| Malformed::absent("numbers"));
+        let numbers = well_formed(numbers.and_then(wire::read_numbers))?;
+        let requester = well_formed(wire::read_requester(requester))?;
+        let places = asked(&self.store, move |store| store.numbered(&numbers, requester)).await?;
+        Ok(Response::new(v1::FindPlacesReply { places: places.iter().map(wire::place).collect() }))
+    }
+
     async fn read_body(
         &self,
         request: Request<v1::ReadBodyRequest>,
     ) -> Result<Response<v1::ReadBodyReply>, Status> {
-        let id = message::Id(request.into_inner().id);
-        let body = asked(&self.store, move |store| store.read_body(id)).await?;
+        let v1::ReadBodyRequest { message, requester } = request.into_inner();
+        let which = well_formed(wire::read_reference(message))?;
+        let requester = well_formed(wire::read_requester(requester))?;
+        let body = asked(&self.store, move |store| store.body_for(&which, requester)).await?;
         Ok(Response::new(v1::ReadBodyReply { body }))
     }
 
@@ -215,10 +230,12 @@ impl v1::messages_server::Messages for Messages {
         &self,
         request: Request<v1::ReadAttachmentRequest>,
     ) -> Result<Response<v1::ReadAttachmentReply>, Status> {
-        let v1::ReadAttachmentRequest { id, index } = request.into_inner();
+        let v1::ReadAttachmentRequest { message, index, requester } = request.into_inner();
+        let which = well_formed(wire::read_reference(message))?;
         let index = well_formed(wire::read_count("index", u64::from(index)))?;
+        let requester = well_formed(wire::read_requester(requester))?;
         let data =
-            asked(&self.store, move |store| store.read_attachment(message::Id(id), index)).await?;
+            asked(&self.store, move |store| store.attachment_for(&which, index, requester)).await?;
         Ok(Response::new(v1::ReadAttachmentReply { data }))
     }
 
@@ -227,7 +244,8 @@ impl v1::messages_server::Messages for Messages {
         request: Request<v1::ListRequest>,
     ) -> Result<Response<Self::ListStream>, Status> {
         let listing = well_formed(Listing::read(request.into_inner().which))?;
-        let entries = asked(&self.store, move |store| listing.list(store)).await?;
+        let now = self.taking.clock.now();
+        let entries = asked(&self.store, move |store| listing.list(store, now)).await?;
         let entries = entries.into_iter().map(|entry| Ok(wire::entry(&entry)));
         Ok(Response::new(Box::pin(tokio_stream::iter(entries))))
     }
@@ -260,9 +278,11 @@ impl v1::messages_server::Messages for Messages {
         &self,
         request: Request<v1::MarkRequest>,
     ) -> Result<Response<v1::MarkReply>, Status> {
-        let v1::MarkRequest { id, mark } = request.into_inner();
-        let marking = well_formed(Marking::read(mark))?;
-        asked(&self.store, move |store| marking.mark(store, message::Id(id))).await?;
+        let v1::MarkRequest { message, mark, requester } = request.into_inner();
+        let which = well_formed(wire::read_reference(message))?;
+        let marking = well_formed(read_marking(mark))?;
+        let requester = well_formed(wire::read_requester(requester))?;
+        asked(&self.store, move |store| store.mark(&which, marking, requester)).await?;
         Ok(Response::new(v1::MarkReply {}))
     }
 
@@ -273,12 +293,10 @@ impl v1::messages_server::Messages for Messages {
         let request = request.into_inner();
         let mark = well_formed(wire::read_sequence_mark(request.mark()))?;
         let name = well_formed(wire::read_name("name", &request.name))?;
-        let selected = request.selected.ok_or_else(|| Malformed::absent("selected"));
-        let selected = selected
-            .and_then(|selected| wire::read_selected(selected).map_err(|e| e.within("selected")));
-        let (which, scope) = well_formed(selected)?;
+        let (which, scope) = well_formed(read_marked(request.selected))?;
+        let now = self.taking.clock.now();
         let changed =
-            asked(&self.store, move |store| store.mark_sequence(&name, &which, mark, &scope))
+            asked(&self.store, move |store| store.mark_sequence(&name, &which, mark, &scope, now))
                 .await?;
         Ok(Response::new(v1::MarkSequenceReply { changed: wire::count(changed) }))
     }
@@ -298,8 +316,10 @@ impl v1::messages_server::Messages for Messages {
         &self,
         request: Request<v1::KillEachRequest>,
     ) -> Result<Response<v1::KillEachReply>, Status> {
-        let ids = wire::read_ids(request.into_inner().ids);
-        asked(&self.store, move |store| store.kill_by_ids(&ids)).await?;
+        let v1::KillEachRequest { ids, requester } = request.into_inner();
+        let ids = wire::read_ids(ids);
+        let requester = well_formed(wire::read_requester(requester))?;
+        asked(&self.store, move |store| store.kill_by_ids(&ids, requester)).await?;
         Ok(Response::new(v1::KillEachReply {}))
     }
 

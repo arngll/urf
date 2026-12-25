@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: ISC
 
 use jiff::{SignedDuration, Timestamp};
-use messagesd_client::message::{Scope, SequenceMark};
+use messagesd_client::message::{Requester, Scope, SequenceMark};
 use rusqlite::types::Value;
 
+use crate::store::message::permission;
 use urf::types::message::sequence::Name;
 use urf::types::message::{self, Selection};
 
@@ -51,15 +52,16 @@ const FROM_STATION: &str = from_station!();
 
 const AT_STATION: &str = concat!("(NOT ", email_dst!(), " AND at_bbs = ? COLLATE NOCASE)");
 
-const READABLE: &str = concat!(
-    "((msg_type = 'B' AND NOT ",
-    email_dst!(),
-    ") OR ",
-    from_station!(),
-    " OR ",
-    to_station!(),
-    ")"
-);
+macro_rules! bulletin {
+    () => {
+        concat!("(msg_type = 'B' AND NOT ", email_dst!(), ")")
+    };
+}
+
+const BULLETIN: &str = bulletin!();
+
+const READABLE: &str =
+    concat!("(", bulletin!(), " OR ", from_station!(), " OR ", to_station!(), ")");
 
 macro_rules! entries {
     ($first:expr) => {
@@ -125,18 +127,24 @@ impl Clause {
     }
 }
 
-pub(super) fn select(which: &Selection, scope: &Scope) -> Filter {
+pub(super) fn select(which: &Selection, scope: &Scope, now: Timestamp) -> Filter {
     let listed = listed(which, scope);
-    let Clause { filter, descending } = clause(which, scope);
+    let Clause { filter, descending } = clause(which, scope, now);
     let order = if descending { "DESC" } else { "ASC" };
     let sql =
         format!("{} SELECT * FROM listed WHERE {} ORDER BY id {order}", listed.sql, filter.sql);
     Filter { sql, params: [listed.params, filter.params].concat() }
 }
 
-pub(super) fn mark(name: &Name, which: &Selection, mark: SequenceMark, scope: &Scope) -> Filter {
+pub(super) fn mark(
+    name: &Name,
+    which: &Selection,
+    mark: SequenceMark,
+    scope: &Scope,
+    now: Timestamp,
+) -> Filter {
     let listed = listed(which, scope);
-    let Filter { sql, params } = clause(which, scope).filter;
+    let Filter { sql, params } = clause(which, scope, now).filter;
     let mark = match mark {
         SequenceMark::Add => format!(
             "INSERT OR IGNORE INTO sequences (operator, name, area, msg_id) \
@@ -152,7 +160,8 @@ pub(super) fn mark(name: &Name, which: &Selection, mark: SequenceMark, scope: &S
 }
 
 fn owned(name: &Name, scope: &Scope) -> Vec<Value> {
-    vec![text(scope.operator.as_str()), text(name.as_str())]
+    let operator = scope.requester.callsign().map_or(Value::Null, |call| text(call.as_str()));
+    vec![operator, text(name.as_str())]
 }
 
 fn listed(which: &Selection, scope: &Scope) -> Filter {
@@ -194,7 +203,7 @@ fn numbered(areas: &[message::Numbered], scope: &Scope) -> Vec<serde_json::Value
 }
 
 fn span(area: &message::Area, first: u32, last: u32, scope: &Scope) -> Vec<serde_json::Value> {
-    if scope.sysop || area.open_to(&scope.operator) {
+    if permission::may_open(&scope.requester, area) {
         vec![serde_json::json!([area.to_string(), first, last])]
     } else {
         Vec::new()
@@ -207,35 +216,39 @@ fn json(spans: Vec<serde_json::Value>) -> Value {
 
 fn base(scope: &Scope) -> Filter {
     let killed = Filter::new("killed = ?", vec![Value::from(scope.killed)]);
-    if scope.sysop {
-        return killed;
-    }
-    let operator = text(scope.operator.as_str());
-    Filter::joined(killed, "AND", Filter::new(READABLE, vec![operator.clone(), operator]))
+    let readable = match &scope.requester {
+        Requester::Sysop(_) | Requester::Station => return killed,
+        Requester::User(operator) => {
+            let operator = text(operator.as_str());
+            Filter::new(READABLE, vec![operator.clone(), operator])
+        }
+        Requester::Anonymous => Filter::new(BULLETIN, Vec::new()),
+    };
+    Filter::joined(killed, "AND", readable)
 }
 
-fn clause(which: &Selection, scope: &Scope) -> Clause {
+fn clause(which: &Selection, scope: &Scope, now: Timestamp) -> Clause {
     match which {
         Selection::And(a, b) => {
-            let a = clause(a, scope);
-            let b = clause(b, scope);
+            let a = clause(a, scope, now);
+            let b = clause(b, scope, now);
             Clause { filter: Filter::joined(a.filter, "AND", b.filter), descending: a.descending }
         }
         Selection::Or(a, b) => Clause::ascending(Filter::joined(
-            clause(a, scope).filter,
+            clause(a, scope, now).filter,
             "OR",
-            clause(b, scope).filter,
+            clause(b, scope, now).filter,
         )),
         Selection::Not(a) => {
-            let a = clause(a, scope).filter;
+            let a = clause(a, scope, now).filter;
             Clause::ascending(Filter { sql: format!("NOT ({})", a.sql), params: a.params })
         }
         Selection::Reversed(a) => {
-            let a = clause(a, scope);
+            let a = clause(a, scope, now);
             Clause { filter: a.filter, descending: !a.descending }
         }
-        Selection::Last(n, a) => last(*n, clause(a, scope)),
-        leaf => Clause::ascending(filter(leaf, scope)),
+        Selection::Last(n, a) => last(*n, clause(a, scope, now)),
+        leaf => Clause::ascending(filter(leaf, scope, now)),
     }
 }
 
@@ -247,7 +260,7 @@ fn last(n: usize, of: Clause) -> Clause {
     Clause { filter: Filter { sql, params }, descending }
 }
 
-fn filter(which: &Selection, scope: &Scope) -> Filter {
+fn filter(which: &Selection, scope: &Scope, now: Timestamp) -> Filter {
     match which {
         Selection::All => Filter::new("1", Vec::new()),
         Selection::New => Filter::new(NOT_A_MEMBER, owned(&Name::seen(), scope)),
@@ -255,7 +268,7 @@ fn filter(which: &Selection, scope: &Scope) -> Filter {
         Selection::Numbered(_) | Selection::Area(_) | Selection::Listed(_) => {
             Filter::new(NAMED, vec![json(named(which, scope))])
         }
-        Selection::OlderThan(days) => older_than(*days, scope.now),
+        Selection::OlderThan(days) => older_than(*days, now),
         Selection::Since(date) => since(*date),
         Selection::Mine
         | Selection::From(_)
@@ -263,18 +276,20 @@ fn filter(which: &Selection, scope: &Scope) -> Filter {
         | Selection::At(_)
         | Selection::Bulletins(_)
         | Selection::Kind(_)
-        | Selection::Status(_) => by_header(which, scope),
+        | Selection::Status(_) => by_header(which, scope, now),
         Selection::And(..)
         | Selection::Or(..)
         | Selection::Not(_)
         | Selection::Reversed(_)
-        | Selection::Last(..) => clause(which, scope).filter,
+        | Selection::Last(..) => clause(which, scope, now).filter,
     }
 }
 
-fn by_header(which: &Selection, scope: &Scope) -> Filter {
+fn by_header(which: &Selection, scope: &Scope, now: Timestamp) -> Filter {
     match which {
-        Selection::Mine => Filter::new(TO_STATION, vec![text(scope.operator.as_str())]),
+        Selection::Mine => scope.requester.callsign().map_or_else(Filter::never, |operator| {
+            Filter::new(TO_STATION, vec![text(operator.as_str())])
+        }),
         Selection::To(call) => Filter::new(TO_STATION, vec![text(call)]),
         Selection::From(call) => Filter::new(FROM_STATION, vec![text(call)]),
         Selection::At(bbs) => Filter::new(AT_STATION, vec![text(bbs)]),
@@ -286,7 +301,7 @@ fn by_header(which: &Selection, scope: &Scope) -> Filter {
         ),
         Selection::Kind(kind) => Filter::new("msg_type = ?", vec![text(&kind.to_string())]),
         Selection::Status(status) => Filter::new(status_sql(*status), Vec::new()),
-        other => filter(other, scope),
+        other => filter(other, scope, now),
     }
 }
 

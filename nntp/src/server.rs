@@ -13,6 +13,7 @@ use urf::types::station;
 
 use internet_utils::serve::Error;
 use internet_utils::serve::Lines;
+use messagesd_client::message::Requester;
 use userd_client::auth;
 
 use super::article;
@@ -40,6 +41,7 @@ where
         node_id,
         messages,
         forward,
+        requester: Requester::Anonymous,
     };
     let greeting = conn.session.on_connect();
     send_nntp_replies(&mut conn.lines, &greeting).await?;
@@ -63,6 +65,7 @@ struct Connection<'a, S> {
     node_id: &'a station::Id,
     messages: &'a messagesd_client::message::Handle,
     forward: Option<&'a messagesd_client::forward::Handle>,
+    requester: Requester,
 }
 
 impl<S: AsyncRead + AsyncWrite + Unpin> Connection<'_, S> {
@@ -114,7 +117,10 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Connection<'_, S> {
         password: &str,
     ) -> Result<ControlFlow<()>, Error> {
         let proved = match self.auth.log_in("NNTP", operator, password).await {
-            Ok(_) => Some(operator),
+            Ok(login) => {
+                self.requester = Requester::logged_in(*operator, login.sysop);
+                Some(operator)
+            }
             Err(auth::Refused::WrongPassword | auth::Refused::Disabled) => None,
             Err(auth::Refused::Unavailable) => {
                 self.line(UNAVAILABLE).await?;
@@ -152,7 +158,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Connection<'_, S> {
     }
 
     fn header(&self, id: message::Id) -> Result<Option<(message::Header, String)>, StoreError> {
-        let Some(header) = self.messages.get_header(id)? else { return Ok(None) };
+        let Some(header) = self.messages.get_header(id, self.requester)? else { return Ok(None) };
         let group = groups::category(&header).map(|category| groups::category_to_group(category));
         Ok(group.map(|group| (header, group)))
     }
@@ -162,7 +168,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Connection<'_, S> {
         id: message::Id,
     ) -> Result<Option<(message::Header, String, String)>, StoreError> {
         let Some((header, group)) = self.header(id)? else { return Ok(None) };
-        let body = self.messages.read_body(id)?;
+        let body = self.messages.read_body(id, self.requester)?;
         Ok(Some((header, group, body)))
     }
 
@@ -410,6 +416,7 @@ mod tests {
             )),
             lines: Lines::new(stream),
             session: Session::new(ts.my_id),
+            requester: Requester::Anonymous,
             auth: &ts.users.auth,
             node_id: &ts.my_id,
             messages: &ts.messagesd.messages,
@@ -440,6 +447,7 @@ mod tests {
             clock: urf::types::time::Clock::system(),
             lines: Lines::new(stream),
             session: Session::new(ts.my_id),
+            requester: Requester::Anonymous,
             auth: &ts.users.auth,
             node_id: &ts.my_id,
             messages: &ts.messagesd.messages,
@@ -543,7 +551,10 @@ mod tests {
              240 Article posted successfully\r\n\
              205 Goodbye\r\n"
         );
-        assert_eq!(messages.read_body(message::Id(1)).unwrap(), format!("café\n{long}"));
+        assert_eq!(
+            messages.read_body(message::Id(1), Requester::Station).unwrap(),
+            format!("café\n{long}")
+        );
     }
 
     async fn transcript(commands: &str) -> String {

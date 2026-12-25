@@ -406,7 +406,9 @@ impl Connection<'_> {
     }
 
     fn body(&self, id: message::Id) -> Result<String, StoreError> {
-        self.messages.read_body(id).map(|body| internet_utils::wire::crlf(&body))
+        self.messages
+            .read_body(id, self.session.requester())
+            .map(|body| internet_utils::wire::crlf(&body))
     }
 
     fn search(
@@ -536,8 +538,8 @@ impl Connection<'_> {
             return Ok(());
         }
         match read_at {
-            Some(at) => self.messages.mark_read(header.id, at),
-            None => self.messages.mark_unread(header.id),
+            Some(at) => self.messages.mark_read(header.id, at, self.session.requester()),
+            None => self.messages.mark_unread(header.id, self.session.requester()),
         }
     }
 
@@ -546,7 +548,7 @@ impl Connection<'_> {
             return;
         }
         let killed = self.session.close();
-        if let Err(e) = self.messages.kill_by_ids(&killed) {
+        if let Err(e) = self.messages.kill_by_ids(&killed, self.session.requester()) {
             log::error!("IMAP CLOSE kill error: {e}");
         }
         enqueue_ok(&mut self.server, tag, "CLOSE completed");
@@ -561,7 +563,7 @@ impl Connection<'_> {
         for (seq, _) in &expunged {
             self.server.enqueue_data(Data::Expunge(*seq));
         }
-        if let Err(e) = self.messages.kill_by_ids(&kill_ids) {
+        if let Err(e) = self.messages.kill_by_ids(&kill_ids, self.session.requester()) {
             log::error!("IMAP EXPUNGE kill error: {e}");
         }
         enqueue_ok(&mut self.server, tag, "EXPUNGE completed");
@@ -1041,6 +1043,7 @@ mod tests {
     use super::*;
     use imap_next::imap_types::fetch::Macro as FetchMacro;
     use imap_next::{Interrupt, Io, State as _};
+    use messagesd_client::message::Requester;
     use urf::types::message;
     use userd_client::auth::Login;
 
@@ -1112,7 +1115,7 @@ mod tests {
     }
 
     fn read_at(ts: &messagesd::test_util::TestStation, id: message::Id) -> Option<jiff::Timestamp> {
-        ts.messagesd.messages.get_header(id).unwrap().unwrap().read_at
+        ts.messagesd.messages.get_header(id, Requester::Station).unwrap().unwrap().read_at
     }
 
     #[tokio::test]
@@ -1167,7 +1170,7 @@ mod tests {
     async fn store_add_seen_keeps_the_first_read_time() {
         let (ts, _cancel) = messagesd::test_util::spawn_station();
         let id = create_message(&ts);
-        ts.messagesd.messages.mark_read(id, EARLIER).unwrap();
+        ts.messagesd.messages.mark_read(id, EARLIER, Requester::Station).unwrap();
         let mut conn = connection(&ts);
         store_first(&mut conn, StoreType::Add, &[Flag::Seen]);
         assert_eq!(selected_flags(&conn), vec![FlagFetch::Flag(Flag::Seen)]);
@@ -1179,7 +1182,7 @@ mod tests {
     async fn store_remove_seen_marks_unread() {
         let (ts, _cancel) = messagesd::test_util::spawn_station();
         let id = create_message(&ts);
-        ts.messagesd.messages.mark_read(id, EARLIER).unwrap();
+        ts.messagesd.messages.mark_read(id, EARLIER, Requester::Station).unwrap();
         let mut conn = connection(&ts);
         store_first(&mut conn, StoreType::Remove, &[Flag::Seen]);
         assert_eq!(selected_flags(&conn), vec![]);
@@ -1191,7 +1194,7 @@ mod tests {
     async fn store_replace_without_seen_marks_unread() {
         let (ts, _cancel) = messagesd::test_util::spawn_station();
         let id = create_message(&ts);
-        ts.messagesd.messages.mark_read(id, EARLIER).unwrap();
+        ts.messagesd.messages.mark_read(id, EARLIER, Requester::Station).unwrap();
         let mut conn = connection(&ts);
         store_first(&mut conn, StoreType::Replace, &[Flag::Deleted]);
         assert_eq!(selected_flags(&conn), vec![FlagFetch::Flag(Flag::Deleted)]);
@@ -1271,7 +1274,7 @@ mod tests {
         );
         assert_eq!(answer(&mut conn, "A4 EXPUNGE"), "A4 NO Mailbox is read-only\r\n");
         assert_eq!(answer(&mut conn, "A5 CLOSE"), "A5 OK CLOSE completed\r\n");
-        let header = ts.messagesd.messages.get_header(id).unwrap().unwrap();
+        let header = ts.messagesd.messages.get_header(id, Requester::Station).unwrap().unwrap();
         assert_eq!((header.read_at, header.killed), (None, false));
     }
 
@@ -1345,7 +1348,7 @@ mod tests {
         answer(&mut conn, "A3 STORE 2 +FLAGS (\\Deleted)");
         create_message(&ts);
         assert_eq!(answer(&mut conn, "A4 NOOP"), "* 3 EXISTS\r\nA4 OK NOOP completed\r\n");
-        ts.messagesd.messages.kill_message(first).unwrap();
+        ts.messagesd.messages.kill_message(first, Requester::Station).unwrap();
         assert_eq!(answer(&mut conn, "A5 CHECK"), "* 1 EXPUNGE\r\nA5 OK CHECK completed\r\n");
         assert_eq!(
             answer(&mut conn, "A6 FETCH 1:* (UID FLAGS)"),
@@ -1448,7 +1451,7 @@ mod tests {
              A3 NO Only its sender, its recipient or the sysop may delete a message\r\n"
         );
         assert_eq!(answer(&mut conn, "A4 EXPUNGE"), "A4 OK EXPUNGE completed\r\n");
-        assert!(!ts.messagesd.messages.get_header(id).unwrap().unwrap().killed);
+        assert!(!ts.messagesd.messages.get_header(id, Requester::Station).unwrap().unwrap().killed);
     }
 
     #[tokio::test]
@@ -1462,7 +1465,7 @@ mod tests {
             "* 1 FETCH (FLAGS (\\Deleted))\r\nA3 OK STORE completed\r\n"
         );
         assert_eq!(answer(&mut conn, "A4 EXPUNGE"), "* 1 EXPUNGE\r\nA4 OK EXPUNGE completed\r\n");
-        assert!(ts.messagesd.messages.get_header(id).unwrap().unwrap().killed);
+        assert!(ts.messagesd.messages.get_header(id, Requester::Station).unwrap().unwrap().killed);
     }
 
     fn test_header(id: u32, from: &str, to: &str, subject: &str) -> message::Header {
@@ -1949,7 +1952,7 @@ mod tests {
     async fn a_sender_does_not_make_a_message_unread_from_the_sent_mailbox() {
         let (ts, _cancel) = messagesd::test_util::spawn_station();
         let id = create_message(&ts);
-        ts.messagesd.messages.mark_read(id, EARLIER).unwrap();
+        ts.messagesd.messages.mark_read(id, EARLIER, Requester::Station).unwrap();
         let mut conn = connection_as(&ts, "N7LEM", Login { sysop: false });
         answer(&mut conn, "A2 SELECT Sent");
         assert_eq!(
@@ -1967,7 +1970,7 @@ mod tests {
         answer(&mut conn, "A2 SELECT Sent");
         answer(&mut conn, "A3 STORE 1 +FLAGS (\\Deleted)");
         assert_eq!(answer(&mut conn, "A4 EXPUNGE"), "* 1 EXPUNGE\r\nA4 OK EXPUNGE completed\r\n");
-        assert!(ts.messagesd.messages.get_header(id).unwrap().unwrap().killed);
+        assert!(ts.messagesd.messages.get_header(id, Requester::Station).unwrap().unwrap().killed);
     }
 
     #[tokio::test]
@@ -1990,7 +1993,7 @@ mod tests {
         create(&ts, ("N7LEM", "W1AW"), "Clock", 1_700_000_000, "text");
         let seen = create(&ts, ("VK2DOT", "W1AW"), "Übung", 1_700_172_800, "Guten Morgen\nund Tag");
         create(&ts, ("N7LEM", "W1AW"), "Lunch", 1_700_518_400, "At noon");
-        ts.messagesd.messages.mark_read(seen, EARLIER).unwrap();
+        ts.messagesd.messages.mark_read(seen, EARLIER, Requester::Station).unwrap();
         let mut conn = connection(&ts);
         answer(&mut conn, "A2 STORE 3 +FLAGS (\\Deleted)");
         for (keys, found) in [

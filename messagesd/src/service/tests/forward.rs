@@ -9,6 +9,7 @@ use messages_api::v1;
 use messagesd_client::Client;
 use messagesd_client::delivery::Accepted;
 use messagesd_client::forward::{Called, Command, Handle, Rejection};
+use messagesd_client::message::Requester;
 use messagesd_client::wire::forward as codec;
 use tokio::sync::mpsc;
 use tonic::Request;
@@ -94,6 +95,7 @@ fn messagesd_with(commands: mpsc::Sender<Command>) -> UnixStream {
         store: stores.messages.clone(),
         rules: Arc::default(),
         clock: Clock::fixed(super::NOW),
+        isp_gateway: false,
     };
     serving::over_a_pair("messagesd", || {
         crate::service::router(stores, taking, Handle::new(commands))
@@ -225,7 +227,7 @@ fn a_message_submitted_is_kept_held_or_refused_by_the_rules_messagesd_was_given(
         messages.submit(to("N7LEM", "1_X", b"hi")).unwrap(),
         Accepted::Stored(message::Id(1))
     );
-    let kept = messages.get_header(message::Id(1)).unwrap().unwrap();
+    let kept = messages.get_header(message::Id(1), Requester::Station).unwrap().unwrap();
     assert_eq!((kept.created, kept.held), (urf::types::message::testing::NOW, false));
     assert_eq!(
         messages.submit(to("N7LEM", "2_X", b"spam")).unwrap(),

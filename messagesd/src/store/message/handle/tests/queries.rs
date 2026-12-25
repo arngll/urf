@@ -2,7 +2,7 @@
 
 use super::*;
 use message::Selection;
-use messagesd_client::message::{Category, Scope};
+use messagesd_client::message::{Category, Requester, Scope};
 use urf::types::message::testing::selected;
 use urf::types::station::testing::who;
 
@@ -34,7 +34,7 @@ fn ids(entries: &[message::Entry]) -> Vec<u32> {
 }
 
 fn scope(sysop: bool, killed: bool) -> Scope {
-    Scope { operator: who("N7LEM"), sysop, now: NOW, killed }
+    Scope { requester: Requester::logged_in(who("N7LEM"), sysop), killed }
 }
 
 fn boxed(which: Selection) -> Box<Selection> {
@@ -67,7 +67,7 @@ fn mailbox() -> Handle {
 #[test]
 fn a_selection_is_answered_by_the_store_of_the_messages_the_reader_may_see() {
     let store = mailbox();
-    let picked = |which: Selection| ids(&store.select(&which, &scope(false, false)).unwrap());
+    let picked = |which: Selection| ids(&store.select(&which, &scope(false, false), NOW).unwrap());
     let since =
         |days| Selection::Since(days_ago(days).to_zoned_datetime(jiff::tz::TimeZone::UTC).date());
 
@@ -90,7 +90,7 @@ fn a_selection_is_answered_by_the_store_of_the_messages_the_reader_may_see() {
     assert_eq!(picked(Selection::Numbered(Vec::new())), Vec::<u32>::new());
     assert_eq!(
         picked(Selection::Listed(
-            store.select(&selected("WX/1 VK2DOT/1"), &scope(true, false)).unwrap()
+            store.select(&selected("WX/1 VK2DOT/1"), &scope(true, false), NOW).unwrap()
         )),
         [2, 4]
     );
@@ -122,7 +122,7 @@ fn a_selection_is_answered_by_the_store_of_the_messages_the_reader_may_see() {
 #[test]
 fn the_sysop_sees_every_message_and_one_at_an_address_is_an_email() {
     let store = mailbox();
-    let picked = |which: Selection| ids(&store.select(&which, &scope(true, false)).unwrap());
+    let picked = |which: Selection| ids(&store.select(&which, &scope(true, false), NOW).unwrap());
     assert_eq!(picked(Selection::All), [1, 2, 3, 4, 5, 6]);
     assert_eq!(picked(Selection::To("N7LEM".into())), [1, 5]);
     assert_eq!(picked(Selection::Mine), [1, 5]);
@@ -140,7 +140,7 @@ fn the_sysop_sees_every_message_and_one_at_an_address_is_an_email() {
 #[test]
 fn a_killed_scope_selects_among_the_killed_messages_only() {
     let store = mailbox();
-    let picked = |which: Selection| ids(&store.select(&which, &scope(false, true)).unwrap());
+    let picked = |which: Selection| ids(&store.select(&which, &scope(false, true), NOW).unwrap());
     assert_eq!(picked(Selection::All), [7]);
     assert_eq!(picked(Selection::Status(message::Status::Killed)), [7]);
     assert_eq!(picked(Selection::Kind(message::Type::Traffic)), [7]);
@@ -169,7 +169,7 @@ fn a_message_is_in_the_one_status_it_shows() {
     store.kill_message(message::Id(6)).unwrap();
 
     let picked = |status, killed| {
-        ids(&store.select(&Selection::Status(status), &scope(false, killed)).unwrap())
+        ids(&store.select(&Selection::Status(status), &scope(false, killed), NOW).unwrap())
     };
     assert_eq!(picked(message::Status::New, false), [1]);
     assert_eq!(picked(message::Status::Read, false), [2]);
@@ -195,7 +195,7 @@ fn older_is_strictly_before_the_cutoff_and_since_is_from_midnight() {
             .create_message(new(message::Type::Bulletin, "W1AW", dst("WX", ""), created), "")
             .unwrap();
     }
-    let picked = |which: Selection| ids(&store.select(&which, &scope(false, false)).unwrap());
+    let picked = |which: Selection| ids(&store.select(&which, &scope(false, false), NOW).unwrap());
     assert_eq!(picked(Selection::OlderThan(30)), [2]);
     assert_eq!(picked(Selection::Since(midnight.date())), [3]);
     assert_eq!(picked(Selection::OlderThan(u32::MAX)), Vec::<u32>::new());

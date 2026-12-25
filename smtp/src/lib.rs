@@ -512,6 +512,7 @@ mod model;
 mod tests {
     use super::*;
     use base64::Engine;
+    use messagesd_client::message::Requester;
 
     #[tokio::test]
     async fn quit_is_answered_and_the_connection_closed() {
@@ -607,7 +608,7 @@ mod tests {
              221 N7LEM closing connection\r\n"
         );
         assert_eq!(
-            ts.messagesd.messages.read_body(message::Id(1)).unwrap(),
+            ts.messagesd.messages.read_body(message::Id(1), Requester::Station).unwrap(),
             format!("café\n{long}")
         );
     }

@@ -73,7 +73,7 @@ fn queued_for(messages: &message::Handle, ids: &[Id]) -> messagesd_client::forwa
     let now = jiff::Timestamp::constant(1_700_000_000, 0);
     let queued = ids
         .iter()
-        .map(|&id| match messages.get_header(id) {
+        .map(|&id| match messages.get_header(id, message::Requester::Station) {
             Ok(Some(header)) if !header.killed => {
                 let _ = messages.enqueue_for_remotes(id, &[w1aw()], now);
                 Queued::Queued(id)
@@ -88,7 +88,7 @@ fn routed(messages: &message::Handle) -> usize {
     let unrouted = messages.unrouted().unwrap_or_default();
     for id in &unrouted {
         let to_w1aw = messages
-            .get_header(*id)
+            .get_header(*id, message::Requester::Station)
             .ok()
             .flatten()
             .is_some_and(|header| header.dst.columns().to.eq_ignore_ascii_case("W1AW"));

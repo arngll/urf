@@ -39,6 +39,8 @@ pub enum Rejection {
     Filtered,
     #[error("duplicate BID: {0}")]
     DuplicateBid(message::Bid),
+    #[error("the station has no gateway to Internet mail")]
+    NoGateway,
     #[error("{0}")]
     Store(StoreError),
 }

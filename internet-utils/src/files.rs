@@ -2,8 +2,9 @@
 
 use std::path::Path;
 
-use messagesd_client::message;
+use messagesd_client::message::{self, Requester};
 use urf::mail;
+use urf::store::StoreError;
 use urf::types::message::{self as types, Area, Header, Id, Name};
 use urf::types::station;
 
@@ -17,7 +18,20 @@ pub enum NotServed {
     #[error("not a directory")]
     NotADirectory,
     #[error(transparent)]
-    Store(#[from] urf::store::error::StoreError),
+    Store(StoreError),
+}
+
+impl From<StoreError> for NotServed {
+    fn from(error: StoreError) -> Self {
+        match error {
+            StoreError::NotYours(_) => Self::NotYours,
+            error => Self::Store(error),
+        }
+    }
+}
+
+fn requester(operator: Option<&station::Callsign>) -> Requester {
+    operator.map_or(Requester::Anonymous, |operator| Requester::User(*operator))
 }
 
 /// The header of the message that a file path names, if the path and the
@@ -29,11 +43,16 @@ pub(crate) fn header_at(
 ) -> Result<urf::types::message::Header, NotServed> {
     let number = mail::file::number(filed.file()).ok_or(NotServed::NoSuchFile)?;
     let area = match filed {
-        Filed::Bulletin { category, .. } => Area::from(category),
+        Filed::Bulletin { category, .. } => match Area::from(category) {
+            Area::Sent(_) => return Err(NotServed::NotYours),
+            to => to,
+        },
         Filed::Personal { .. } => Area::of_user(operator.ok_or(NotServed::NotYours)?),
         Filed::Sent { .. } => sent_by(operator.ok_or(NotServed::NotYours)?),
     };
-    let hdr = messages.get_named(&Name { area, number })?.ok_or(NotServed::NoSuchFile)?;
+    let hdr = messages
+        .get_named(&Name { area, number }, requester(operator))?
+        .ok_or(NotServed::NoSuchFile)?;
     let served = match filed {
         Filed::Bulletin { category, .. } => {
             hdr.msg_type == urf::types::message::Type::Bulletin && hdr.dst.names(category)
@@ -193,7 +212,7 @@ pub fn contents(
         return Err(NotServed::NoSuchFile);
     };
     let hdr = header_at(messages, filed, operator)?;
-    let body = messages.read_body(hdr.id)?;
+    let body = messages.read_body(hdr.id, requester(operator))?;
     Ok(crate::rfc822::render(&hdr, &body, node_id).into_bytes())
 }
 
@@ -274,7 +293,7 @@ mod tests {
     #[test]
     fn a_category_whose_bulletins_are_all_killed_is_not_listed() {
         let store = seeded();
-        store.kill_by_ids(&[Id(2)]).unwrap();
+        store.kill_by_ids(&[Id(2)], Requester::Station).unwrap();
         assert_eq!(list(&store, Path::new("/bulletins/"), None).unwrap(), []);
     }
 
@@ -299,7 +318,7 @@ mod tests {
         );
         assert_eq!(sent(Some(&n7lem())).unwrap(), []);
         assert!(matches!(sent(None), Err(NotServed::NotYours)));
-        store.kill_by_ids(&[Id(2)]).unwrap();
+        store.kill_by_ids(&[Id(2)], Requester::Station).unwrap();
         assert_eq!(sent(Some(&w1aw())).unwrap(), [file("1_x.txt", 12), file("3_x.txt", 5)]);
     }
 
@@ -394,7 +413,7 @@ mod tests {
         for absent in ["/bulletins/WX/3_x.txt", "/bulletins/WX/0_x.txt", "/personal/x.txt"] {
             assert_eq!(found(absent), Err("no such message".to_owned()), "{absent}");
         }
-        store.kill_by_ids(&[Id(2)]).unwrap();
+        store.kill_by_ids(&[Id(2)], Requester::Station).unwrap();
         assert_eq!(found("/bulletins/WX/1_x.txt"), Ok(Id(2)));
     }
 

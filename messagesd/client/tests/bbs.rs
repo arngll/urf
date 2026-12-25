@@ -66,7 +66,11 @@ async fn a_held_message_is_noticed_to_sysop_or_to_the_station_callsign() {
         );
         assert_eq!(new_in(&bbs, "VK2DOT"), [] as [String; 0]);
         assert_eq!(new_in(&bbs, "KZ2X.SENT"), [] as [String; 0]);
-        let notice = t.messages.get_header(message::Id(2)).unwrap().expect("a notice");
+        let notice = t
+            .messages
+            .get_header(message::Id(2), message_store::Requester::Station)
+            .unwrap()
+            .expect("a notice");
         assert_eq!(
             (notice.from, notice.dst, notice.subject.as_str()),
             (
@@ -76,7 +80,7 @@ async fn a_held_message_is_noticed_to_sysop_or_to_the_station_callsign() {
             )
         );
         assert_eq!(
-            t.messages.read_body(message::Id(2)).unwrap(),
+            t.messages.read_body(message::Id(2), message_store::Requester::Station).unwrap(),
             "Held message VK2DOT/1: a hold filter matched\nFrom KZ2X to VK2DOT: Offer\n"
         );
     }
@@ -243,7 +247,7 @@ async fn a_message_whose_body_is_not_shown_is_not_seen() {
     let copied = seed_message(&store, message::Type::Bulletin, "W1AW", "DX", "", "Spots", "dx");
     let killed = seed_message(&store, message::Type::Bulletin, "W1AW", "ALL", "", "Gone", "gone");
     seed_message(&store, message::Type::Personal, "W1AW", "K1ABC", "", "Hi", "hi");
-    store.kill_message(killed).unwrap();
+    store.kill_message(killed, message_store::Requester::Station).unwrap();
 
     assert!(matches!(bbs.reply_to(answered).unwrap(), Taken::Got(_)));
     assert!(matches!(
@@ -252,7 +256,7 @@ async fn a_message_whose_body_is_not_shown_is_not_seen() {
     ));
     assert!(matches!(bbs.read(&name("ALL/1")).unwrap(), Read::Message(_)));
     assert_eq!(bbs.read(&name("K1ABC/1")).unwrap(), Read::NotYours);
-    store.unkill_message(killed).unwrap();
+    store.unkill_message(killed, message_store::Requester::Station).unwrap();
 
     assert_eq!(
         numbers(&bbs.select(&message::Selection::Sequence(Name::seen())).unwrap()),
@@ -461,7 +465,7 @@ async fn read_personal_marks_read() {
     let id = seed_message(&store, message::Type::Personal, "W1AW", "N7LEM", "", "Hello", "body");
 
     bbs.read(&name("N7LEM/1")).unwrap();
-    let hdr = store.get_header(id).unwrap().unwrap();
+    let hdr = store.get_header(id, message_store::Requester::Station).unwrap().unwrap();
     assert!(hdr.read());
 }
 
@@ -473,7 +477,7 @@ async fn kill_own_message() {
     let id = seed_message(&store, message::Type::Personal, "N7LEM", "W1AW", "", "Mine", "body");
 
     let result = bbs.kill(id).unwrap();
-    assert!(matches!(result, KillResult::Killed(killed_id) if killed_id == id));
+    assert!(matches!(result, KillResult::Killed));
 }
 
 #[tokio::test]
@@ -481,12 +485,12 @@ async fn another_operators_message_is_the_sysops_to_kill_and_not_ours() {
     let (bbs, store) = test_bbs("N7LEM");
     let id = seed_message(&store, message::Type::Personal, "VK2DOT", "W1AW", "", "Theirs", "body");
     assert!(matches!(bbs.kill(id).unwrap(), KillResult::NotYours));
-    assert!(!store.get_header(id).unwrap().unwrap().killed);
+    assert!(!store.get_header(id, message_store::Requester::Station).unwrap().unwrap().killed);
 
     let (sysop, store) = test_bbs_as("N7LEM", true);
     let id = seed_message(&store, message::Type::Personal, "VK2DOT", "W1AW", "", "Theirs", "body");
-    assert!(matches!(sysop.kill(id).unwrap(), KillResult::Killed(k) if k == id));
-    assert!(store.get_header(id).unwrap().unwrap().killed);
+    assert!(matches!(sysop.kill(id).unwrap(), KillResult::Killed));
+    assert!(store.get_header(id, message_store::Requester::Station).unwrap().unwrap().killed);
 }
 
 #[tokio::test]
@@ -495,7 +499,7 @@ async fn a_killed_message_is_listed_by_status_k_and_by_nothing_else() {
     let kept = seed_message(&store, message::Type::Personal, "VK2DOT", "W1AW", "", "Kept", "body");
     let killed =
         seed_message(&store, message::Type::Personal, "VK2DOT", "W1AW", "", "Killed", "body");
-    assert!(matches!(sysop.kill(killed).unwrap(), KillResult::Killed(_)));
+    assert!(matches!(sysop.kill(killed).unwrap(), KillResult::Killed));
 
     let ids = |entries: Vec<message::Entry>| {
         entries.iter().map(|entry| entry.header.id).collect::<Vec<_>>()
@@ -511,15 +515,15 @@ async fn a_killed_message_is_listed_by_status_k_and_by_nothing_else() {
 async fn a_killed_message_is_restored_by_its_owner_and_not_by_another() {
     let (bbs, store) = test_bbs("N7LEM");
     let mine = seed_message(&store, message::Type::Personal, "N7LEM", "W1AW", "", "Mine", "body");
-    store.kill_message(mine).unwrap();
-    assert!(matches!(bbs.unkill(mine).unwrap(), UnkillResult::Unkilled(k) if k == mine));
-    assert!(!store.get_header(mine).unwrap().unwrap().killed);
+    store.kill_message(mine, message_store::Requester::Station).unwrap();
+    assert!(matches!(bbs.unkill(mine).unwrap(), UnkillResult::Unkilled));
+    assert!(!store.get_header(mine, message_store::Requester::Station).unwrap().unwrap().killed);
 
     let theirs =
         seed_message(&store, message::Type::Personal, "VK2DOT", "W1AW", "", "Theirs", "body");
-    store.kill_message(theirs).unwrap();
+    store.kill_message(theirs, message_store::Requester::Station).unwrap();
     assert!(matches!(bbs.unkill(theirs).unwrap(), UnkillResult::NotYours));
-    assert!(store.get_header(theirs).unwrap().unwrap().killed);
+    assert!(store.get_header(theirs, message_store::Requester::Station).unwrap().unwrap().killed);
 }
 
 #[tokio::test]
@@ -527,8 +531,10 @@ async fn traffic_is_delivered_by_its_addressee_and_nothing_else_is() {
     let (bbs, store) = test_bbs("N7LEM");
     let traffic =
         seed_message(&store, message::Type::Traffic, "W1AW", "N7LEM", "", "QTC 1", "body");
-    assert!(matches!(bbs.deliver(traffic).unwrap(), DeliverResult::Delivered(d) if d == traffic));
-    assert!(store.get_header(traffic).unwrap().unwrap().delivered);
+    assert!(matches!(bbs.deliver(traffic).unwrap(), DeliverResult::Delivered));
+    assert!(
+        store.get_header(traffic, message_store::Requester::Station).unwrap().unwrap().delivered
+    );
 
     let personal = seed_message(&store, message::Type::Personal, "W1AW", "N7LEM", "", "Hi", "body");
     assert!(matches!(bbs.deliver(personal).unwrap(), DeliverResult::NotTraffic));
@@ -536,7 +542,9 @@ async fn traffic_is_delivered_by_its_addressee_and_nothing_else_is() {
     let others =
         seed_message(&store, message::Type::Traffic, "W1AW", "VK2DOT", "", "QTC 2", "body");
     assert!(matches!(bbs.deliver(others).unwrap(), DeliverResult::NotYours));
-    assert!(!store.get_header(others).unwrap().unwrap().delivered);
+    assert!(
+        !store.get_header(others, message_store::Requester::Station).unwrap().unwrap().delivered
+    );
 }
 // ── send ─────────────────────────────────────────────────
 
@@ -1109,7 +1117,7 @@ async fn the_bbs_stamps_and_ages_messages_by_the_clock_it_is_given() {
     assert_eq!(aged, [old]);
     assert!(matches!(bbs.read(&name("K1ABC/1")).unwrap(), Read::Message(_)));
     assert_eq!(
-        messages.get_header(old).unwrap().unwrap().read_at,
+        messages.get_header(old, message_store::Requester::Station).unwrap().unwrap().read_at,
         Some(tests_support::NOW),
         "read at the clock's moment"
     );
@@ -1132,7 +1140,7 @@ async fn the_messages_under_some_numbers_are_found_killed_or_not_whoever_they_ar
         seed_message(&store, message::Type::Bulletin, "W1AW", "WX", "", subject, "wx");
     }
     seed_message(&store, message::Type::Personal, "W1AW", "K1ABC", "", "Theirs", "secret");
-    store.kill_message(message::Id(2)).unwrap();
+    store.kill_message(message::Id(2), message_store::Requester::Station).unwrap();
     let under = |text: &str| -> Vec<String> {
         let message::Selection::Numbered(numbered) = selected(text) else { panic!("{text}") };
         let found = bbs.under(&numbered[0]).unwrap();

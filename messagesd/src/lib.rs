@@ -34,6 +34,7 @@ pub struct Station {
     pub id: station::Id,
     pub mail: Option<MailConfig>,
     pub packet_logs: Option<PathBuf>,
+    pub isp_gateway: bool,
     pub users: userd_client::Client,
     pub clock: Clock,
 }
@@ -47,6 +48,7 @@ pub fn router(stores: Stores, station: Station) -> std::io::Result<Router> {
             .map(|mail| Rules::of(mail, &station.id))
             .unwrap_or_default()
             .into(),
+        isp_gateway: station.isp_gateway,
         clock: station.clock.clone(),
     };
     let forward = forward::start(forward::Setup::of(station, stores.clone()))?;
