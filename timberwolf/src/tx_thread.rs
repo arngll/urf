@@ -56,6 +56,7 @@ impl Drop for PttGuard<'_> {
 }
 
 struct TxEncoder {
+    air: twmodem::channel::Modulation,
     modulator: Tx,
     iq_adapter: IqAdapter,
     output: Channels,
@@ -94,23 +95,23 @@ fn build_encoders(
     stream: StreamConfig,
 ) -> HashMap<Modulation, TxEncoder> {
     let sample_rate = stream.sample_rate as f32;
-    modulations
-        .iter()
-        .map(|modulation| {
+    let mut encoders = HashMap::new();
+    for modulation in modulations {
+        encoders.entry(modulation.modulation_type()).or_insert_with(|| {
             let iq_mode = match modulation {
                 ModulationConfig::Qpsk(psk) | ModulationConfig::Oqpsk(psk) => psk.baseband,
                 _ => IqMode::Direct,
             };
-            (
-                modulation.modulation_type(),
-                TxEncoder {
-                    modulator: Tx::new(modulation.modem(), sample_rate),
-                    iq_adapter: IqAdapter::new(iq_mode, sample_rate),
-                    output: stream.channels,
-                },
-            )
-        })
-        .collect()
+            let air = modulation.modem();
+            TxEncoder {
+                air,
+                modulator: Tx::new(air, sample_rate),
+                iq_adapter: IqAdapter::new(iq_mode, sample_rate),
+                output: stream.channels,
+            }
+        });
+    }
+    encoders
 }
 
 /// A channel's transmit settings: its modulations, audio stream, and how
@@ -273,24 +274,26 @@ fn wait_until_played(audio: &dyn AudioOutput, clock: &mut dyn Clock, deadline: I
 /// The frames sent in one transmission.  They all have the modulation and
 /// framing of the first request, and together they fit within the
 /// transmission limit.
-struct Burst {
+struct Burst<'a> {
     modulation: Modulation,
     framing: config::Framing,
     il2p_fec_level_bit: config::FecLevelBit,
-    air: twmodem::channel::Modulation,
+    encoder: &'a mut TxEncoder,
     preamble: Vec<bool>,
     tail: Vec<bool>,
     frames: Vec<Vec<bool>>,
     replies: Vec<tokio::sync::oneshot::Sender<TxResult>>,
 }
 
-impl Burst {
+impl<'a> Burst<'a> {
     /// Begins a burst with `request`.  If the request cannot be sent,
     /// replies with the reason and returns `None`.
-    fn begin(request: TxRequest, channel: &Transmitting) -> Option<Self> {
-        let Some(modulation) =
-            channel.modulations.iter().find(|m| m.modulation_type() == request.modulation)
-        else {
+    fn begin(
+        request: TxRequest,
+        channel: &Transmitting,
+        encoders: &'a mut HashMap<Modulation, TxEncoder>,
+    ) -> Option<Self> {
+        let Some(encoder) = encoders.get_mut(&request.modulation) else {
             let supported: Vec<Modulation> =
                 channel.modulations.iter().map(|m| m.modulation_type()).collect();
             let _ = request.reply.send(TxResult::Error(format!(
@@ -299,12 +302,12 @@ impl Burst {
             )));
             return None;
         };
-        let air = modulation.modem();
+        let air = encoder.air;
         let mut burst = Self {
             modulation: request.modulation,
             framing: request.framing,
             il2p_fec_level_bit: channel.il2p_fec_level_bit,
-            air,
+            encoder,
             preamble: framing::preamble(request.framing, air, channel.tx_delay),
             tail: framing::tail(request.framing, air, channel.tx_tail),
             frames: Vec::new(),
@@ -361,11 +364,12 @@ impl Burst {
             + self.frames.iter().map(Vec::len).sum::<usize>()
             + frame.len()
             + self.tail.len();
-        self.air.airtime(bits.next_multiple_of(8)) <= ANTI_HOGGING_LIMIT
+        self.encoder.air.airtime(bits.next_multiple_of(8)) <= ANTI_HOGGING_LIMIT
     }
 
-    fn bits(&self) -> Vec<bool> {
-        framing::burst(&self.preamble, &self.frames, &self.tail)
+    fn audio(&mut self) -> Vec<f32> {
+        let bits = framing::burst(&self.preamble, &self.frames, &self.tail);
+        self.encoder.burst(&bits, self.framing)
     }
 
     fn answer(self, result: &TxResult) {
@@ -401,7 +405,7 @@ pub fn run_tx(
     while !transmitter.is_out_of_time()
         && let Some(request) = next.take().or_else(|| next_request(rx, &transmitter.stop))
     {
-        let Some(mut burst) = Burst::begin(request, channel) else {
+        let Some(mut burst) = Burst::begin(request, channel, &mut encoders) else {
             continue;
         };
         if transmitter.wait_for_clear_channel() == Turn::Stopped {
@@ -410,10 +414,7 @@ pub fn run_tx(
             break;
         }
         next = burst.gather(rx);
-        let samples = encoders
-            .get_mut(&burst.modulation)
-            .expect("every configured modulation has an encoder")
-            .burst(&burst.bits(), burst.framing);
+        let samples = burst.audio();
         burst.answer(&transmitter.play(&samples, &channel.channel_id));
     }
 

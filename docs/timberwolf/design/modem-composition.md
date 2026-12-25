@@ -15,6 +15,14 @@ PSK pulse-shaping and stagger state before it returns.  Raw modulation
 keeps that state, so that a stream can be continued from one call to the
 next.
 
+A channel may list a modulation more than once.  It then receives with
+every entry and transmits with the first.  A transmit request names only
+the modulation, so it cannot choose between the entries.  The daemon
+therefore builds one encoder for each modulation, from its first entry.
+The encoder holds the parameters it was built from, and the preamble, the
+tail and the airtime limit of a burst are taken from them, so a burst is
+measured with the parameters it is modulated with.
+
 Receivers accept real samples for AFSK and G3RUH, and complex IQ for
 PSK.  Their demodulator, line decoder, FEC and frame decoder state
 persists between calls.
