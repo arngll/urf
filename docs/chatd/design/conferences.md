@@ -170,8 +170,15 @@ stationd and `chatd` both use.  For chat there is one more case.  A
 caller that no link is configured to, but that is known to be a chat
 node because a link has told us of it, is not a person either and must
 not be shown a prompt.  Only `chatd` knows those, so stationd asks it
-with `IsPartner`.  If `chatd` is not running or does not answer, the
-caller is taken for a person.
+with `IsPartner`.  The caller waits while it asks, so stationd gives
+`chatd` a quarter of a second (`CHATD_ANSWERS` in
+`stationd/src/router.rs`), which is long for a program on the same
+machine, and not the five seconds that `chatd-client` allows every
+request.  If `chatd` is not running, the caller is taken for a person
+and goes to `ubbnode`.  The same happens if `chatd` refuses the question
+or does not answer in time, and stationd then logs a warning that names
+the caller and says why.  A node that is taken for a person in this way
+is shown a prompt.
 
 stationd has packetd hand it the ringing call as an open descriptor, and
 passes the descriptor to `chatd`

@@ -18,6 +18,8 @@ use urf::transport::{Address, Protocol};
 use urf::types::{mheard, station};
 use userd_client::auth::AuthService;
 
+const CHATD_ANSWERS: Duration = Duration::from_millis(250);
+
 enum Serving {
     Program(Program),
     Stationd(Answerer),
@@ -108,10 +110,14 @@ impl Router {
 
     async fn is_chat_node(&self, caller: &station::Id) -> bool {
         let Some(chatd) = self.running_chatd() else { return false };
-        chatd.conferences.is_partner(caller, Conference::Chat).await.unwrap_or_else(|e| {
-            log::warn!("{caller} is taken for a user and not for a chat node: {e}");
-            false
-        })
+        let answer = chatd.conferences.is_partner(caller, Conference::Chat);
+        let why = match tokio::time::timeout(CHATD_ANSWERS, answer).await {
+            Ok(Ok(partner)) => return partner,
+            Ok(Err(e)) => e.to_string(),
+            Err(_) => format!("chatd did not answer within {CHATD_ANSWERS:?}"),
+        };
+        log::warn!("{caller} is taken for a user and not for a chat node: {why}");
+        false
     }
 
     async fn link(&self, conference: Conference, arrival: &Arrival, call: Box<dyn Ringing>) {
