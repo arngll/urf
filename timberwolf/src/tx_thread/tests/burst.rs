@@ -38,6 +38,22 @@ fn transmit(
     il2p_fec_level_bit: config::FecLevelBit,
     requests: &[(&[u8], config::Framing)],
 ) -> Sent {
+    let channel = Transmitting {
+        channel_id: "burst-test".into(),
+        modulations: vec![ModulationConfig::Afsk1200(vec![])],
+        stream: MONO,
+        tx_delay: None,
+        tx_tail: None,
+        il2p_fec_level_bit,
+    };
+    transmit_on(&channel, Modulation::Afsk1200, requests)
+}
+
+fn transmit_on(
+    channel: &Transmitting,
+    modulation: Modulation,
+    requests: &[(&[u8], config::Framing)],
+) -> Sent {
     let (output, mut input) = loopback_pair(1 << 21);
     let (sender, receiver) = std::sync::mpsc::channel();
     let mut responses = Vec::new();
@@ -47,7 +63,7 @@ fn transmit(
             .send(TxRequest {
                 payload: bytes::Bytes::copy_from_slice(payload),
                 framing,
-                modulation: Modulation::Afsk1200,
+                modulation,
                 reply,
             })
             .unwrap();
@@ -57,18 +73,7 @@ fn transmit(
     let ptt = Arc::new(Mutex::new(Vec::new()));
     let mut transmitter = on_a_clear_channel(output);
     transmitter.ptt = Box::new(Radio(ptt.clone()));
-    run_tx(
-        &Transmitting {
-            channel_id: "burst-test".into(),
-            modulations: vec![ModulationConfig::Afsk1200(vec![])],
-            stream: MONO,
-            tx_delay: None,
-            tx_tail: None,
-            il2p_fec_level_bit,
-        },
-        transmitter,
-        &receiver,
-    );
+    run_tx(channel, transmitter, &receiver);
     let mut audio = vec![0.0; 1 << 21];
     let count = input.read(&mut audio);
     audio.truncate(count);
@@ -184,4 +189,52 @@ fn a_channel_configured_to_set_the_fec_level_bit_sends_il2p_with_it_set() {
         config::FecLevelBit::Set,
         b"\xf1\x5e\x48\xe2\x22\x76\x1a\xe3\x45\x90\xed\xfd\x06\xca\xe1\x69\x84\x4a\x47\x6c\x54\x54",
     );
+}
+
+fn direct_qpsk(symbol_rate: f32, fec: twmodem::psk::coding::Code) -> ModulationConfig {
+    ModulationConfig::Qpsk(config::PskConfig {
+        symbol_rate,
+        rrc_alpha: 0.25,
+        fec,
+        baseband: twaudio::iq_adapter::IqMode::Direct,
+    })
+}
+
+fn is_sent_with_the_first_of(first: ModulationConfig, second: ModulationConfig) {
+    let hdlc = config::Framing::Hdlc;
+    let stream = stream_for(&first);
+    let bits = twmodem::framing::burst(
+        &twmodem::framing::preamble(hdlc, first.modem(), None),
+        &[twmodem::framing::frame(FIRST, hdlc, config::FecLevelBit::Clear).unwrap()],
+        &twmodem::framing::tail(hdlc, first.modem(), None),
+    );
+    let expected = build_encoders(std::slice::from_ref(&first), stream)
+        .remove(&Modulation::Qpsk)
+        .unwrap()
+        .burst(&bits, hdlc);
+
+    let channel = Transmitting {
+        channel_id: "burst-test".into(),
+        modulations: vec![first, second],
+        stream,
+        tx_delay: None,
+        tx_tail: None,
+        il2p_fec_level_bit: config::FecLevelBit::Clear,
+    };
+    let sent = transmit_on(&channel, Modulation::Qpsk, &[(FIRST, hdlc)]);
+    assert_eq!(sent.replies, vec![TxResult::Accepted]);
+    assert_eq!(sent.audio, expected);
+}
+
+#[test]
+fn a_modulation_listed_twice_is_sent_at_the_symbol_rate_of_its_first_entry() {
+    let uncoded = twmodem::psk::coding::Code::None;
+    is_sent_with_the_first_of(direct_qpsk(16000.0, uncoded), direct_qpsk(1600.0, uncoded));
+}
+
+#[test]
+fn a_modulation_listed_twice_is_sent_with_the_fec_of_its_first_entry() {
+    let ldpc = twmodem::psk::coding::Code::LdpcTc512;
+    let uncoded = twmodem::psk::coding::Code::None;
+    is_sent_with_the_first_of(direct_qpsk(16000.0, ldpc), direct_qpsk(16000.0, uncoded));
 }
