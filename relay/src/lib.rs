@@ -62,7 +62,7 @@ pub(crate) enum Mode {
 pub(crate) enum Refusal {
     /// The text between the `$`s was not a port number.
     NotAPort(String),
-    /// The text after the second `$` was not a callsign.
+    /// The text after the second `$` was not an address.
     NotAnAddress(String),
 }
 
@@ -237,7 +237,7 @@ pub async fn serve<S: AsyncRead + AsyncWrite + Unpin + Send>(
             return pat_gateway(framed, &call, port, &remote, packet).await;
         }
         Err(Refusal::NotAnAddress(text)) => {
-            framed.get_mut().write_all(format!("{text} is not a callsign\r\n").as_bytes()).await?;
+            framed.get_mut().write_all(format!("{text} is not an address\r\n").as_bytes()).await?;
             return Ok(());
         }
         Err(Refusal::NotAPort(text)) => {
@@ -506,6 +506,16 @@ mod tests {
         let mut heard = Vec::new();
         client.read_to_end(&mut heard).await.unwrap();
         assert_eq!(heard, b"");
+    }
+
+    #[tokio::test]
+    async fn a_gateway_login_whose_address_does_not_parse_is_told_which_text_is_not_an_address() {
+        let (mut client, serving) = connected(Login::Open, Arc::new(Protocol::none()), None).await;
+        client.write_all(b"N7LEM\r\nhunter2$2$W1AW-16\r\n").await.unwrap();
+        serving.await.unwrap().unwrap();
+        let mut heard = String::new();
+        client.read_to_string(&mut heard).await.unwrap();
+        assert_eq!(heard, "Password :\r\nW1AW-16 is not an address\r\n");
     }
 
     #[tokio::test]
