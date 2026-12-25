@@ -556,8 +556,8 @@ It relays the circuit to its terminal
 (`ubbnode/src/session/mode/gateway.rs`) until the user leaves.
 
 ubbnode refuses the call when that source is any of the station's own
-callsigns: the station callsign, the node's AX.25 callsign, `netrom.id`,
-or any address a service answers at.  It refuses a caller who has not
+addresses: the station's, the node's on AX.25, `netrom.id`, or any
+address a service answers at.  It refuses a caller who has not
 proved they may transmit in the same way.  The program that started
 ubbnode tells it whether the caller has, in `URF_MAY_TRANSMIT` (4.6),
 because that depends on how the caller logged in.
