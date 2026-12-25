@@ -9,6 +9,9 @@ use super::*;
 
 const WITHIN: Duration = Duration::from_secs(20);
 const S: Duration = Duration::from_secs(1);
+const CHILD: &str = "URF_SUPERVISOR_CHILD";
+const GIVEN_TEST: &str =
+    "supervisor::tests::no_program_is_given_a_urf_variable_that_stationd_was_started_with";
 
 #[test]
 fn a_service_that_keeps_failing_is_started_after_longer_and_longer_waits() {
@@ -160,6 +163,37 @@ async fn only_a_service_that_reads_the_configuration_is_told_where_it_is() {
     let written = |text: &str| text.ends_with('\n');
     assert_eq!(holds(dir.path().join("userd"), written).await, "config unset\n");
     assert_eq!(holds(dir.path().join("webd"), written).await, "config /etc/urf/station.kdl\n");
+    supervisor.stop().await;
+}
+
+#[tokio::test]
+async fn no_program_is_given_a_urf_variable_that_stationd_was_started_with() {
+    if std::env::var_os(CHILD).is_none() {
+        let status = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([GIVEN_TEST, "--exact", "--nocapture"])
+            .env(CHILD, "1")
+            .env("URF_CONFIG", "/elsewhere/station.kdl")
+            .env("URF_SESSION", "7")
+            .status()
+            .unwrap();
+        assert!(status.success(), "{status}");
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let body =
+        |name: &str| format!("env | grep '^URF_' > {name}\necho end >> {name}\n{UNTIL_KILLED}");
+    let userd = script(dir.path(), Service::Userd, &body("userd"));
+    let webd = ServiceProgram {
+        config: Some("/etc/urf/station.kdl".into()),
+        ..script(dir.path(), Service::Webd, &body("webd"))
+    };
+    let mut supervisor = supervised(dir.path(), vec![userd, webd]);
+    supervisor.start(vec![operated(dir.path(), "axinetd", &[], &body("axinetd"))]);
+    let written = |text: &str| text.ends_with("end\n");
+    let webd = "URF_CONFIG=/etc/urf/station.kdl\nend\n";
+    for (name, given) in [("userd", "end\n"), ("webd", webd), ("axinetd", "end\n")] {
+        assert_eq!(holds(dir.path().join(name), written).await, given, "{name}");
+    }
     supervisor.stop().await;
 }
 
