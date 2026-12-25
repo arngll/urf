@@ -3,7 +3,7 @@
 use std::os::unix::net::UnixListener;
 use std::time::{Duration, Instant};
 
-use jiff::SignedDuration;
+use jiff::{SignedDuration, Timestamp};
 use rand::SeedableRng;
 use rand::rngs::StdRng;
 use urf::crypto::srp;
@@ -12,9 +12,11 @@ use urf::mail::user::testing::NOW;
 use urf::mail::{message, user, wp};
 use urf::station::testing::who;
 use urf::store::StoreError;
+use urf::transport::Protocol;
 use userd::test_util::{listening, served};
 use userd_client::Client;
 use userd_client::auth::{Challenge, Flags, Login, Refused, Role};
+use userd_client::sessions::{Opened, Opening, Terminal};
 
 const BOUND: Duration = Duration::from_secs(10);
 
@@ -265,4 +267,32 @@ async fn a_challenge_is_forgotten_when_userd_restarts_and_the_password_is_not() 
         auth.log_in("TEST", &who("K1ABC"), "hunter2").await.unwrap(),
         Ok(Login { sysop: false })
     );
+}
+
+#[tokio::test]
+async fn a_session_is_shown_what_it_is_told_until_it_ends_even_after_its_terminal_has_gone() {
+    let sessions = userd::test_util::sessions();
+    let opening = Opening {
+        number: None,
+        caller: who("KZ2X").into(),
+        protocol: Protocol::Telnet,
+        service: "node".to_owned(),
+        pid: None,
+        since: Timestamp::UNIX_EPOCH,
+        remote: None,
+        port: None,
+        terminal: Terminal::Holder,
+    };
+    let Opened { seat, mut told } = sessions.open(&opening).await.unwrap();
+    sessions.tell(seat.number(), "first\n").await.unwrap();
+    sessions.tell(seat.number(), "second\n").await.unwrap();
+    seat.hang_up().await.unwrap();
+
+    let mut shown = Vec::new();
+    let showing = told.show(|text| {
+        shown.push(text);
+        std::future::ready(false)
+    });
+    tokio::time::timeout(BOUND, showing).await.expect("the session has ended");
+    assert_eq!(shown, ["first\n", "second\n"]);
 }
