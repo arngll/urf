@@ -18,6 +18,8 @@ use tokio_util::sync::CancellationToken;
 
 use aprsd::config::Passcode;
 
+use crate::silence::unless_silent;
+
 /// Build the APRS-IS login string.
 ///
 /// Format: `user CALL pass PASSCODE vers aprsd VERSION filter FILTER`
@@ -69,6 +71,7 @@ pub fn spawn_is_client(
 
 const INITIAL_BACKOFF: Duration = Duration::from_secs(5);
 const MAX_BACKOFF: Duration = Duration::from_secs(300);
+const SERVER: &str = "the server";
 const SILENCE: Duration = Duration::from_secs(120);
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 
@@ -91,7 +94,7 @@ async fn run_is_client(
     while let Some(session) = redial
         .connected(|| {
             log::info!("APRS-IS: connecting to {addr}");
-            async { unless_silent(connect(&config)).await? }
+            async { unless_silent(SERVER, SILENCE, connect(&config)).await? }
         })
         .await
     {
@@ -107,14 +110,6 @@ async fn run_is_client(
 struct Session {
     lines: Split<BufReader<OwnedReadHalf>>,
     writer: OwnedWriteHalf,
-}
-
-async fn unless_silent<T>(heard: impl Future<Output = T>) -> Result<T, std::io::Error> {
-    tokio::time::timeout(SILENCE, heard).await.map_err(|_| {
-        let silence = urf::duration::friendly(SILENCE);
-        let why = format!("the server has sent nothing for {silence}");
-        std::io::Error::new(std::io::ErrorKind::TimedOut, why)
-    })
 }
 
 async fn next_line<R: AsyncRead + Unpin>(
@@ -187,7 +182,7 @@ async fn receive<R: AsyncRead + Unpin>(
     mut lines: Split<BufReader<R>>,
     inbound: &mpsc::Sender<Bytes>,
 ) -> Result<(), std::io::Error> {
-    while let Some(line) = unless_silent(next_line(&mut lines)).await?? {
+    while let Some(line) = unless_silent(SERVER, SILENCE, next_line(&mut lines)).await?? {
         // Skip server comments (lines starting with '#').
         if !line.starts_with(b"#") && !line.is_empty() && inbound.try_send(line).is_err() {
             log::warn!("APRS-IS: channel to the igate full, line dropped");

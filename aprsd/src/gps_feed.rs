@@ -2,26 +2,26 @@
 
 use std::time::Duration;
 
+use aprsd::config::AprsGps;
+use tokio::io::{AsyncBufReadExt, AsyncRead, BufReader};
+use tokio::net::TcpStream;
 use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 
 use crate::handle::Handle;
+use crate::silence::unless_silent;
 
 const MAX_BACKOFF: Duration = Duration::from_secs(300);
 
-pub(crate) fn spawn(
-    host: String,
-    port: u16,
-    handle: Handle,
-    cancel: CancellationToken,
-) -> JoinHandle<()> {
+pub(crate) fn spawn(gps: AprsGps, handle: Handle, cancel: CancellationToken) -> JoinHandle<()> {
+    let address = format!("{}:{}", gps.host, gps.port);
+    let silence = Duration::from_secs(gps.smart.fast_rate.into());
     tokio::spawn(async move {
-        let address = format!("{host}:{port}");
         let backoff = urf::retry::Backoff::spread(Duration::from_secs(5), MAX_BACKOFF);
         let what = format!("GPS: {address}");
         let mut redial = urf::retry::Redial::new(backoff, &cancel, &what);
-        while let Some(gps) = redial.connected(|| tokio::net::TcpStream::connect(&address)).await {
-            match follow(gps, &handle).await {
+        while let Some(feed) = redial.connected(|| TcpStream::connect(&address)).await {
+            match follow(feed, silence, &handle).await {
                 Ok(()) => tracing::warn!("GPS: {address} closed the feed"),
                 Err(e) => tracing::warn!("GPS: {address}: {e}"),
             }
@@ -29,9 +29,13 @@ pub(crate) fn spawn(
     })
 }
 
-async fn follow(gps: tokio::net::TcpStream, handle: &Handle) -> std::io::Result<()> {
-    let mut lines = tokio::io::AsyncBufReadExt::split(tokio::io::BufReader::new(gps), b'\n');
-    while let Some(line) = lines.next_segment().await? {
+async fn follow(
+    feed: impl AsyncRead + Unpin,
+    silence: Duration,
+    handle: &Handle,
+) -> std::io::Result<()> {
+    let mut lines = BufReader::new(feed).split(b'\n');
+    while let Some(line) = unless_silent("the feed", silence, lines.next_segment()).await?? {
         if let Some(fix) = aprsd::gps::fix(String::from_utf8_lossy(&line).trim_end())
             && handle.fix(fix).await.is_err()
         {

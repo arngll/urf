@@ -140,6 +140,12 @@ sentences and beacons the position of the fix with its course and speed.
 With `gps`, `beacon` needs no `position`, and sends nothing until the
 first fix.
 
+The feed must send a sentence at least once every `fast_rate` (below),
+because that is how often aprsd may need a new position.  Any sentence
+counts, so a receiver that has no fix yet is not taken for a dead one.
+When nothing has arrived for that long, aprsd logs it and connects again,
+as it does when the feed closes the connection.
+
 With `gps`, aprsd also uses smart beaconing in place of
 `beacon.interval`.  At `fast_speed` (60 knots) and above it beacons
 every `fast_rate` (default `"1m"`), and at `slow_speed` (2 knots) and

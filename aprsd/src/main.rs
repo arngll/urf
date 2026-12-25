@@ -8,6 +8,7 @@ mod handle;
 mod heard;
 mod is_client;
 mod serve;
+mod silence;
 mod task;
 
 use anyhow::Context;
@@ -144,7 +145,7 @@ async fn run(mut config: Daemon, port_file: Option<&camino::Utf8Path>) -> anyhow
     .await?;
     if let Some(gps) = &config.aprs.gps {
         tracing::info!("GPS: following {}:{}", gps.host, gps.port);
-        gps_feed::spawn(gps.host.clone(), gps.port, handle.clone(), cancel.child_token());
+        gps_feed::spawn(gps.clone(), handle.clone(), cancel.child_token());
     }
     if let Some((cfg, (_, rx))) = uplink {
         tracing::info!("APRS-IS: client connecting to {}:{}", cfg.host, cfg.port);
