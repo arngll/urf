@@ -165,6 +165,11 @@ impl Circuit {
         self.sender.disconnect();
     }
 
+    pub async fn refuse(self, line: Bytes) {
+        let _ = self.send(line).await;
+        self.disconnect();
+    }
+
     pub async fn hang_up(mut self) {
         self.disconnect();
         self.reader.closed().await;

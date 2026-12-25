@@ -126,8 +126,7 @@ impl Answering {
 
     pub async fn answer(&self, destination: &Destination, visitor: Visitor, circuit: Circuit) {
         if let Some(refusal) = self.refusal(visitor.id).await {
-            let _ = circuit.send(Bytes::from(format!("{refusal}\r\n"))).await;
-            circuit.disconnect();
+            circuit.refuse(Bytes::from(format!("{refusal}\r\n"))).await;
             return;
         }
         match self.runs(destination) {
@@ -155,7 +154,6 @@ impl Answering {
 
     pub async fn sftp(&self, visitor: Visitor, circuit: Circuit) {
         if self.refusal(visitor.id).await.is_some() {
-            circuit.disconnect();
             return;
         }
         let program = Program {
@@ -178,7 +176,6 @@ impl Answering {
 
     pub async fn operate(&self, operator: station::Callsign, circuit: Circuit) -> Option<Attached> {
         if self.refusal(operator.into()).await.is_some() {
-            circuit.disconnect();
             return None;
         }
         self.attach(Party::Operator(operator), circuit).await
@@ -187,7 +184,6 @@ impl Answering {
     async fn attach(&self, party: Party, circuit: Circuit) -> Option<Attached> {
         let Some(address) = self.directory.get(lookup::Service::TtyLink) else {
             log::error!("{party:?} from {}: the station serves no TTY-Link", self.remote);
-            circuit.disconnect();
             return None;
         };
         let sender = circuit.sender();

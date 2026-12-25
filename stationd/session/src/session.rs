@@ -270,8 +270,7 @@ impl Server {
             Err(why) => {
                 let mut line = why.to_string().into_bytes();
                 line.extend_from_slice(terminal.config.line_ending.as_bytes());
-                let _ = circuit.send(line.into()).await;
-                circuit.disconnect();
+                circuit.refuse(line.into()).await;
                 return;
             }
         };
@@ -282,7 +281,6 @@ impl Server {
     pub async fn run_aside(&self, program: Program, caller: Caller, circuit: Circuit) {
         let _running = self.running.token();
         if self.ending.is_cancelled() {
-            circuit.disconnect();
             return;
         }
         let ran = Ran { listing: None, terminal: internet_terminal(true), errors: Errors::Logged };

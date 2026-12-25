@@ -38,13 +38,11 @@ async fn link(conferences: Conferences, conference: Conference, connection: Owne
         };
     let Some(caller) = info.caller() else {
         log::warn!("{} called {}: no AX.25 address to link to", info.remote, info.local);
-        circuit.disconnect();
         return;
     };
     log::info!("{caller} called {}: a {conference:?} link", info.local);
-    if let Err(circuit) = conferences.answer(conference, &caller, circuit).await {
+    if conferences.answer(conference, &caller, circuit).await.is_err() {
         log::warn!("{caller} called {}: {conference:?} has no link to it", info.local);
-        circuit.disconnect();
     }
     over.cancelled().await;
 }

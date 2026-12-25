@@ -96,8 +96,7 @@ impl Handle {
             return Err(circuit);
         }
         let refusal = format!("No chat link to {caller} is configured here; closing.\r");
-        let _ = circuit.send(Bytes::from(refusal)).await;
-        circuit.disconnect();
+        circuit.refuse(Bytes::from(refusal)).await;
         Ok(())
     }
 
@@ -447,8 +446,7 @@ impl LinkTask {
                         return Ended::Replaced(newer);
                     }
                     let refusal = format!("Link refused: {} is already calling {}.\r", self.local, self.dst);
-                    let _ = newer.send(Bytes::from(refusal)).await;
-                    newer.disconnect();
+                    newer.refuse(Bytes::from(refusal)).await;
                 }
 
                 outgoing = msg_rx.recv() => {

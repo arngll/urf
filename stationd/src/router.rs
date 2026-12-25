@@ -170,14 +170,13 @@ impl Router {
         }
     }
 
-    async fn turn_away(&self, refusal: Refusal, arrival: &Arrival, circuit: &Circuit) {
+    async fn turn_away(&self, refusal: Refusal, arrival: &Arrival, circuit: Circuit) {
         if let Refusal::Barred(caller) = refusal {
             log::info!("{caller} called {}: refused, the station is barred", arrival.called);
         }
         let mut line = refusal.to_string().into_bytes();
         line.extend_from_slice(self.terminal().config.line_ending.as_bytes());
-        let _ = circuit.send(Bytes::from(line)).await;
-        circuit.disconnect();
+        circuit.refuse(Bytes::from(line)).await;
     }
 
     fn terminal(&self) -> Terminal {
@@ -221,7 +220,7 @@ impl urf::session::Router for Router {
         };
         if let Some(refusal) = Refusal::of(arrival.caller.id, &self.auth).await {
             if let Ok(established) = call.answer().await {
-                self.turn_away(refusal, &arrival, &established.circuit).await;
+                self.turn_away(refusal, &arrival, established.circuit).await;
             }
             return;
         }
