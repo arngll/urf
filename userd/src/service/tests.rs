@@ -269,6 +269,11 @@ async fn the_service_answers_its_client() {
     client.auth.grant(&who("KZ2X"), Role::Sysop).await.unwrap();
     assert!(client.auth.describe(&who("KZ2X")).await.unwrap().is_sysop());
     assert!(!client.auth.describe(&who("K1ABC")).await.unwrap().is_sysop());
+
+    client.auth.grant(&who("K1ABC"), Role::TrafficHandler).await.unwrap();
+    let handler = client.auth.describe(&who("K1ABC")).await.unwrap();
+    assert_eq!(handler.roles, Role::TrafficHandler.into());
+    assert!(!handler.is_sysop());
 }
 
 fn at(text: &str) -> message::At {

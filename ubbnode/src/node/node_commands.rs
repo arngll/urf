@@ -326,6 +326,7 @@ mod tests {
     use urf::port;
     use urf::stationd::heard::List;
     use urf::stationd::testing::heard::{entry, list_of};
+    use userd_client::auth::{Role, Roles};
     use userd_client::sessions::Lines;
 
     fn handles_with(config: urf_config::Config) -> NodeHandles {
@@ -706,7 +707,7 @@ mod tests {
         let mut stack = CommandStack::new(vec![Box::new(parser)]);
         let mut state = State::new(
             id("N7LEM"),
-            crate::session::Proven::Sysop,
+            crate::session::Proven::Callsign(Role::Sysop.into()),
             id("N7LEM"),
             userd::test_util::sessions(),
         );
@@ -738,7 +739,7 @@ mod tests {
         let mut stack = session_stack();
         let mut state = State::new(
             station::Id::parse("K1ABC").unwrap(),
-            Proven::Callsign,
+            Proven::Callsign(Roles::default()),
             station::Id::parse("N7LEM").unwrap(),
             userd::test_util::sessions(),
         );

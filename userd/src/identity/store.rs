@@ -298,16 +298,29 @@ mod tests {
     }
 
     #[test]
+    fn a_role_revoked_leaves_the_user_the_other() {
+        let store = Handle::in_memory();
+        store.grant(&who("KZ2X"), Role::TrafficHandler).unwrap();
+        store.grant(&who("KZ2X"), Role::Sysop).unwrap();
+        assert_eq!(
+            store.roles(&who("KZ2X")).unwrap(),
+            [Role::Sysop, Role::TrafficHandler].into_iter().collect()
+        );
+        store.revoke(&who("KZ2X"), Role::Sysop).unwrap();
+        assert_eq!(store.roles(&who("KZ2X")).unwrap(), Role::TrafficHandler.into());
+    }
+
+    #[test]
     fn roles_are_granted_and_revoked_by_callsign() {
         let store = Handle::in_memory();
-        assert_eq!(store.roles(&who("KZ2X")).unwrap(), vec![]);
+        assert_eq!(store.roles(&who("KZ2X")).unwrap(), Roles::default());
         store.grant(&who("kz2x"), Role::Sysop).unwrap();
         store.grant(&who("KZ2X"), Role::Sysop).unwrap();
-        assert_eq!(store.roles(&who("KZ2X")).unwrap(), vec![Role::Sysop]);
-        assert_eq!(store.roles(&who("KZ2X-9")).unwrap(), vec![Role::Sysop]);
-        assert_eq!(store.roles(&who("N7LEM")).unwrap(), vec![]);
+        assert_eq!(store.roles(&who("KZ2X")).unwrap(), Role::Sysop.into());
+        assert_eq!(store.roles(&who("KZ2X-9")).unwrap(), Role::Sysop.into());
+        assert_eq!(store.roles(&who("N7LEM")).unwrap(), Roles::default());
         store.revoke(&who("KZ2X"), Role::Sysop).unwrap();
-        assert_eq!(store.roles(&who("KZ2X")).unwrap(), vec![]);
+        assert_eq!(store.roles(&who("KZ2X")).unwrap(), Roles::default());
     }
 
     #[test]
@@ -330,7 +343,7 @@ mod tests {
         let two = Handle::open(&path).unwrap();
         one.grant(&who("KZ2X"), Role::Sysop).unwrap();
         one.update(&who("KZ2X"), |r| r.ssh_keys = "ssh-ed25519 AAAA".into()).unwrap();
-        assert_eq!(two.roles(&who("KZ2X")).unwrap(), vec![Role::Sysop]);
+        assert_eq!(two.roles(&who("KZ2X")).unwrap(), Role::Sysop.into());
         assert_eq!(two.get(&who("KZ2X")).unwrap().unwrap().ssh_keys, "ssh-ed25519 AAAA");
         two.update(&who("KZ2X"), |r| r.flags.insert(Flags::DISABLED)).unwrap();
         assert!(one.get(&who("KZ2X")).unwrap().unwrap().flags.contains(Flags::DISABLED));

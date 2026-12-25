@@ -424,7 +424,7 @@ mod tests {
     #[test]
     fn authenticate_sets_user() {
         let mut s = Session::new();
-        s.authenticate(who("N7LEM"), Login { sysop: false });
+        s.authenticate(who("N7LEM"), Login::default());
         assert!(s.is_authenticated());
         assert_eq!(s.operator().map(urf::station::Callsign::as_str), Some("N7LEM"));
     }
@@ -432,7 +432,7 @@ mod tests {
     #[test]
     fn select_sets_mailbox() {
         let mut s = Session::new();
-        s.authenticate(who("N7LEM"), Login { sysop: false });
+        s.authenticate(who("N7LEM"), Login::default());
         s.select(area("/N7LEM"), Access::ReadWrite, vec![test_msg(10), test_msg(20)]);
         assert!(s.is_selected());
         assert_eq!(s.messages(), [test_msg(10), test_msg(20)]);
@@ -543,7 +543,7 @@ mod tests {
     #[test]
     fn close_expunges_and_deselects() {
         let mut s = Session::new();
-        s.authenticate(who("N7LEM"), Login { sysop: false });
+        s.authenticate(who("N7LEM"), Login::default());
         s.select(area("/N7LEM"), Access::ReadWrite, vec![test_msg(10), test_msg(20)]);
         s.set_deleted_at(0, true);
 

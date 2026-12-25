@@ -8,6 +8,7 @@ use urf_mail::message;
 use super::*;
 use crate::session::Proven;
 use crate::test_util::{mail_with_w1aw, w1aw};
+use userd_client::auth::Role;
 
 mod areas;
 mod filing;
@@ -108,7 +109,7 @@ async fn say_in(ui: &mut TextUi, state: &mut State, line: &str) -> Vec<Response>
 }
 
 async fn say_as_sysop(ui: &mut TextUi, caller: &str, line: &str) -> Vec<Response> {
-    say_in(ui, &mut session_of(caller, Proven::Sysop), line).await
+    say_in(ui, &mut session_of(caller, Proven::Callsign(Role::Sysop.into())), line).await
 }
 
 fn session_of(caller: &str, proven: Proven) -> State {
@@ -817,7 +818,7 @@ async fn a_password_is_the_rest_of_the_line_as_typed() {
     let operator = who("N7LEM");
     assert_eq!(
         auth.log_in("TEST", &operator, "The quick fox, 2 hops!").await.unwrap(),
-        Ok(Login { sysop: false })
+        Ok(Login::default())
     );
     assert_eq!(auth.log_in("TEST", &operator, "The").await.unwrap(), Err(Refused::WrongPassword));
     assert_eq!(
@@ -914,7 +915,7 @@ async fn the_welcome_counts_one_message_in_the_singular() {
 async fn sysop_welcome() {
     let ui = make_text_ui();
     assert_eq!(
-        ui.welcome(Proven::Sysop).await,
+        ui.welcome(Proven::Callsign(Role::Sysop.into())).await,
         format!(
             "[ubb-{}-FHB$]\nWelcome to the BBS, N7LEM [Sysop].\n0 messages, 0 new for you.\n",
             env!("CARGO_PKG_VERSION")

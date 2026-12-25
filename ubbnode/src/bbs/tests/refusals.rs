@@ -8,6 +8,7 @@ use crate::bbs::commands::each_chosen;
 use crate::bbs::sysop::BbsSysopCommands;
 use crate::command::eval::Commands as _;
 use crate::definitions::Value;
+use userd_client::auth::Roles;
 
 async fn with_a_message_for_k1abc(kind: message::Type) -> TestBbs {
     let t = TestBbs::new();
@@ -120,7 +121,7 @@ async fn sysops_command_of_a_user(
     command: fn(Vec<Selection>) -> BbsSysopCommands,
 ) -> Option<Value> {
     let mut context = t.bbs("K1ABC");
-    let mut session = session_of("K1ABC", Proven::Callsign);
+    let mut session = session_of("K1ABC", Proven::Callsign(Roles::default()));
     command(vec![selected("K1ABC/1")]).run(&mut context, &mut session).await.unwrap().value
 }
 

@@ -70,6 +70,7 @@ mod tests {
     use crate::test_util::{config_with_w1aw, spawn_station_with_config, test_state, w1aw};
     use urf::station::testing::id;
     use urf_forward::fbb::sid;
+    use userd_client::auth::Role;
 
     fn make_bbs_mode() -> LineMode<TextUi> {
         LineMode::new(TestBbs::new().ui("N7LEM"))
@@ -111,7 +112,7 @@ mod tests {
     async fn welcome_of_kz2x_who_is_sysop_in_a_session_that_has(proven: Proven) -> String {
         let (ts, _cancel) = crate::test_util::spawn_station();
         let kz2x = urf::station::testing::who("KZ2X");
-        ts.users.auth.grant(&kz2x, userd_client::auth::Role::Sysop).await.unwrap();
+        ts.users.auth.grant(&kz2x, Role::Sysop).await.unwrap();
         let forward = ts.messagesd.forward(&[]);
         let make = factory(&ts.users, &ts.messagesd, forward, BbsConfig::default());
         let mut state = State::new(id("KZ2X"), proven, id("N7LEM"), userd::test_util::sessions());
@@ -132,7 +133,10 @@ mod tests {
     #[tokio::test]
     async fn one_who_has_proved_to_be_the_sysop_is_welcomed_as_the_sysop() {
         assert_eq!(
-            welcome_of_kz2x_who_is_sysop_in_a_session_that_has(Proven::Sysop).await,
+            welcome_of_kz2x_who_is_sysop_in_a_session_that_has(Proven::Callsign(
+                Role::Sysop.into()
+            ))
+            .await,
             "[ubb-0.1.0-FHB$]\nWelcome to the BBS, KZ2X [Sysop].\n0 messages, 0 new for you.\n"
         );
     }
@@ -142,7 +146,7 @@ mod tests {
      {
         let (ts, _cancel) = crate::test_util::spawn_station();
         let kz2x = urf::station::testing::who("KZ2X");
-        ts.users.auth.grant(&kz2x, userd_client::auth::Role::Sysop).await.unwrap();
+        ts.users.auth.grant(&kz2x, Role::Sysop).await.unwrap();
         let forward = ts.messagesd.forward(&[]);
         let make = factory(&ts.users, &ts.messagesd, forward, BbsConfig::default());
         let mut state =
@@ -161,7 +165,7 @@ mod tests {
             ]
         );
 
-        state.proven = Proven::Sysop;
+        state.proven = Proven::Callsign(Role::Sysop.into());
         let mut io = MockIo::with_input(vec!["UH ALL", "/B"]);
         mode.run(io.tty(), &mut state).await;
         assert_eq!(io.take_output().await, ["KZ2X BBS> ", "No messages.\n", "KZ2X BBS> "]);

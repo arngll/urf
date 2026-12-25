@@ -7,6 +7,7 @@ use urf_mail::message::Selection;
 use urf_mail::message::Type::{Bulletin, Personal, Traffic};
 use urf_mail::message::sequence::Name;
 use urf_mail::message::testing::{self, name, new_message, station as to};
+use userd_client::auth::Roles;
 use userd_client::profile;
 
 use super::*;
@@ -61,14 +62,14 @@ async fn the_user_is_known_by_their_callsign_in_uppercase() {
 #[tokio::test]
 async fn a_request_is_for_the_sysop_when_the_session_has_proved_it() {
     let bbs = TestBbs::new().bbs("N7LEM");
-    assert_eq!(bbs.requester(Proven::Sysop), Requester::Sysop(who("N7LEM")));
+    assert_eq!(bbs.requester(Proven::Callsign(Role::Sysop.into())), Requester::Sysop(who("N7LEM")));
 }
 
 #[tokio::test]
 async fn a_request_is_for_a_user_when_the_session_has_not_proved_the_sysop() {
     let bbs = TestBbs::new().bbs("N7LEM");
     assert_eq!(bbs.requester(Proven::Nothing), Requester::User(who("N7LEM")));
-    assert_eq!(bbs.requester(Proven::Callsign), Requester::User(who("N7LEM")));
+    assert_eq!(bbs.requester(Proven::Callsign(Roles::default())), Requester::User(who("N7LEM")));
 }
 
 async fn a_held_message_is_noticed_to(noticed: &str, sys_messages_to_sysop: bool) {

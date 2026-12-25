@@ -5,15 +5,16 @@ use messagesd_client::message::{Requester, Scope};
 use std::fmt::Write as _;
 use tower::ServiceExt;
 use urf::station::testing::who;
+use userd_client::auth::{Role, Roles};
 
-async fn webmail_as(caller: &str, sysop: bool) -> (Router, String) {
-    let (_ts, router, cookie) = webmail_station(caller, sysop).await;
+async fn webmail_as(caller: &str, roles: Roles) -> (Router, String) {
+    let (_ts, router, cookie) = webmail_station(caller, roles).await;
     (router, cookie)
 }
 
 async fn webmail_station(
     caller: &str,
-    sysop: bool,
+    roles: Roles,
 ) -> (testkit::messagesd::TestStation, Router, String) {
     let (ts, _cancel) = testkit::messagesd::spawn_station();
     let header = |msg_type, to: &str, subject: &str| {
@@ -55,7 +56,7 @@ async fn webmail_station(
     assert_eq!(bulletin, message::Id(2));
 
     let sessions = Arc::new(Mutex::new(SessionStore::new(rand::make_rng::<StdRng>())));
-    let login = Login { sysop };
+    let login = Login { roles };
     let key = sessions.lock().unwrap().create(&who(caller), login);
     let auth = ts.users.auth.clone();
     let router = routes(WebMailState {
@@ -166,7 +167,7 @@ async fn a_login_sets_a_session_cookie_that_is_secure_only_over_tls() {
 
 #[tokio::test]
 async fn template_files_are_for_a_session_only() {
-    let (webmail, cookie) = webmail_as("VK2DOT", false).await;
+    let (webmail, cookie) = webmail_as("VK2DOT", Roles::default()).await;
     assert_eq!(
         request(&webmail, "GET", "/WMFile/Std/style.css", "").await.0,
         StatusCode::UNAUTHORIZED
@@ -180,7 +181,7 @@ async fn template_files_are_for_a_session_only() {
 
 #[tokio::test]
 async fn a_stranger_cannot_read_anothers_personal_message() {
-    let (webmail, cookie) = webmail_as("VK2DOT", false).await;
+    let (webmail, cookie) = webmail_as("VK2DOT", Roles::default()).await;
     for uri in ["/read/W1AW/1", "/reply/W1AW/1", "/forward/W1AW/1"] {
         let (status, body) = request(&webmail, "GET", uri, &cookie).await;
         assert_eq!(status, StatusCode::OK, "{uri}");
@@ -198,8 +199,10 @@ async fn a_stranger_cannot_read_anothers_personal_message() {
 
 #[tokio::test]
 async fn the_recipient_and_the_sysop_read_a_personal_message() {
-    for (caller, sysop) in [("W1AW", false), ("N7LEM", false), ("VK2DOT", true)] {
-        let (webmail, cookie) = webmail_as(caller, sysop).await;
+    for (caller, roles) in
+        [("W1AW", Roles::default()), ("N7LEM", Roles::default()), ("VK2DOT", Role::Sysop.into())]
+    {
+        let (webmail, cookie) = webmail_as(caller, roles).await;
         let (status, body) = request(&webmail, "GET", "/read/W1AW/1", &cookie).await;
         assert_eq!(status, StatusCode::OK);
         assert!(body.contains("the private body"), "{caller}: {body}");
@@ -214,7 +217,7 @@ async fn the_recipient_and_the_sysop_read_a_personal_message() {
 
 #[tokio::test]
 async fn anyone_reads_a_bulletin() {
-    let (webmail, cookie) = webmail_as("VK2DOT", false).await;
+    let (webmail, cookie) = webmail_as("VK2DOT", Roles::default()).await;
     let (status, body) = request(&webmail, "GET", "/read/ALL/1", &cookie).await;
     assert_eq!(status, StatusCode::OK);
     assert!(body.contains("the public body"), "{body}");
@@ -224,7 +227,7 @@ async fn anyone_reads_a_bulletin() {
 
 #[tokio::test]
 async fn a_number_that_the_area_does_not_have_is_not_found() {
-    let (webmail, cookie) = webmail_as("VK2DOT", false).await;
+    let (webmail, cookie) = webmail_as("VK2DOT", Roles::default()).await;
     for uri in ["/read/ALL/2", "/read/WX/1", "/reply/ALL/2", "/forward/WX/1"] {
         let (status, body) = request(&webmail, "GET", uri, &cookie).await;
         assert_eq!(status, StatusCode::OK, "{uri}");
@@ -242,7 +245,7 @@ async fn a_number_that_the_area_does_not_have_is_not_found() {
 
 #[tokio::test]
 async fn a_page_links_to_the_messages_before_and_after_it_by_area_and_number() {
-    let (webmail, cookie) = webmail_as("W1AW", false).await;
+    let (webmail, cookie) = webmail_as("W1AW", Roles::default()).await;
     let (_, body) = request(&webmail, "GET", "/read/ALL/1", &cookie).await;
     assert!(body.contains("<h2>Message /ALL/1</h2>"), "{body}");
     assert!(body.contains("<a href=\"/webmail/read/W1AW/1\">"), "{body}");
@@ -250,7 +253,7 @@ async fn a_page_links_to_the_messages_before_and_after_it_by_area_and_number() {
 
 #[tokio::test]
 async fn the_sent_page_lists_what_the_caller_sent_by_its_number_there() {
-    let (webmail, cookie) = webmail_as("N7LEM", false).await;
+    let (webmail, cookie) = webmail_as("N7LEM", Roles::default()).await;
     let (status, body) = request(&webmail, "GET", "/sent", &cookie).await;
     assert_eq!(status, StatusCode::OK);
     for expected in [
@@ -265,14 +268,14 @@ async fn the_sent_page_lists_what_the_caller_sent_by_its_number_there() {
     let (_, body) = request(&webmail, "GET", "/sent?type=B", &cookie).await;
     assert!(!body.contains("For W1AW only"), "{body}");
     assert!(body.contains("For everyone"), "{body}");
-    let (webmail, cookie) = webmail_as("W1AW", false).await;
+    let (webmail, cookie) = webmail_as("W1AW", Roles::default()).await;
     let (_, body) = request(&webmail, "GET", "/sent", &cookie).await;
     assert!(body.contains("(no messages)"), "{body}");
 }
 
 #[tokio::test]
 async fn the_list_names_a_message_once_under_its_addressees_area() {
-    let (webmail, cookie) = webmail_as("N7LEM", false).await;
+    let (webmail, cookie) = webmail_as("N7LEM", Roles::default()).await;
     let (_, body) = request(&webmail, "GET", "/list", &cookie).await;
     for expected in [
         "<a href=\"/webmail/read/W1AW/1\">/W1AW/1</a>",
@@ -285,7 +288,7 @@ async fn the_list_names_a_message_once_under_its_addressees_area() {
 
 #[tokio::test]
 async fn a_message_read_in_the_sent_area_links_to_those_beside_it_there() {
-    let (webmail, cookie) = webmail_as("N7LEM", false).await;
+    let (webmail, cookie) = webmail_as("N7LEM", Roles::default()).await;
     let (_, body) = request(&webmail, "GET", "/read/N7LEM/SENT/2", &cookie).await;
     for expected in [
         "<h2>Message /N7LEM/SENT/2</h2>",
@@ -303,7 +306,7 @@ async fn a_message_read_in_the_sent_area_links_to_those_beside_it_there() {
 #[tokio::test]
 async fn anothers_sent_area_has_nothing_for_anyone_but_the_sysop() {
     for caller in ["W1AW", "VK2DOT"] {
-        let (webmail, cookie) = webmail_as(caller, false).await;
+        let (webmail, cookie) = webmail_as(caller, Roles::default()).await;
         for uri in ["/read/N7LEM/SENT/1", "/read/N7LEM/SENT/2", "/reply/N7LEM/SENT/2"] {
             let (status, body) = request(&webmail, "GET", uri, &cookie).await;
             assert_eq!(status, StatusCode::OK, "{uri}");
@@ -314,7 +317,7 @@ async fn anothers_sent_area_has_nothing_for_anyone_but_the_sysop() {
             assert_eq!(status, StatusCode::NOT_FOUND, "{caller} {uri}");
         }
     }
-    let (webmail, cookie) = webmail_as("KZ2X", true).await;
+    let (webmail, cookie) = webmail_as("KZ2X", Role::Sysop.into()).await;
     let (_, body) = request(&webmail, "GET", "/read/N7LEM/SENT/1", &cookie).await;
     assert!(body.contains("<h2>Message /N7LEM/SENT/1</h2>"), "{body}");
     assert!(body.contains("the private body"), "{body}");
@@ -322,7 +325,7 @@ async fn anothers_sent_area_has_nothing_for_anyone_but_the_sysop() {
 
 #[tokio::test]
 async fn a_message_deleted_in_the_sent_area_is_killed() {
-    let (ts, webmail, cookie) = webmail_station("N7LEM", false).await;
+    let (ts, webmail, cookie) = webmail_station("N7LEM", Roles::default()).await;
     let (status, _) = request(&webmail, "POST", "/delete/N7LEM/SENT/1", &cookie).await;
     assert_eq!(status, StatusCode::SEE_OTHER);
     assert!(
@@ -338,7 +341,7 @@ async fn a_message_deleted_in_the_sent_area_is_killed() {
 
 #[tokio::test]
 async fn a_user_may_not_delete_a_bulletin_they_did_not_send() {
-    let (ts, webmail, cookie) = webmail_station("VK2DOT", false).await;
+    let (ts, webmail, cookie) = webmail_station("VK2DOT", Roles::default()).await;
     let (status, body) = request(&webmail, "POST", "/delete/ALL/1", &cookie).await;
     assert_eq!(status, StatusCode::OK);
     assert!(body.contains("Not authorized to delete this message"), "{body}");
@@ -355,7 +358,7 @@ async fn a_user_may_not_delete_a_bulletin_they_did_not_send() {
 
 #[tokio::test]
 async fn a_get_of_the_logout_path_is_refused_and_the_session_goes_on() {
-    let (webmail, cookie) = webmail_as("VK2DOT", false).await;
+    let (webmail, cookie) = webmail_as("VK2DOT", Roles::default()).await;
     let (status, _) = request(&webmail, "GET", "/logout", &cookie).await;
     assert_eq!(status, StatusCode::METHOD_NOT_ALLOWED);
     let (_, body) = request(&webmail, "GET", "/list", &cookie).await;
@@ -364,7 +367,7 @@ async fn a_get_of_the_logout_path_is_refused_and_the_session_goes_on() {
 
 #[tokio::test]
 async fn a_post_to_the_logout_path_ends_the_session() {
-    let (webmail, cookie) = webmail_as("VK2DOT", false).await;
+    let (webmail, cookie) = webmail_as("VK2DOT", Roles::default()).await;
     let (status, _) = request(&webmail, "POST", "/logout", &cookie).await;
     assert_eq!(status, StatusCode::SEE_OTHER);
     let (_, body) = request(&webmail, "GET", "/list", &cookie).await;
@@ -373,7 +376,7 @@ async fn a_post_to_the_logout_path_ends_the_session() {
 
 #[tokio::test]
 async fn every_page_of_a_session_logs_out_with_a_form_and_not_a_link() {
-    let (webmail, cookie) = webmail_as("VK2DOT", false).await;
+    let (webmail, cookie) = webmail_as("VK2DOT", Roles::default()).await;
     for uri in [
         "/list",
         "/sent",
@@ -398,7 +401,7 @@ async fn every_page_of_a_session_logs_out_with_a_form_and_not_a_link() {
 
 #[tokio::test]
 async fn reading_a_bulletin_does_not_mark_it_read() {
-    let (ts, webmail, cookie) = webmail_station("VK2DOT", false).await;
+    let (ts, webmail, cookie) = webmail_station("VK2DOT", Roles::default()).await;
     let (status, body) = request(&webmail, "GET", "/read/ALL/1", &cookie).await;
     assert_eq!(status, StatusCode::OK);
     assert!(body.contains("the public body"), "{body}");
@@ -422,7 +425,7 @@ async fn new_to(ts: &testkit::messagesd::TestStation, call: &str) -> Vec<u32> {
 
 #[tokio::test]
 async fn a_personal_message_shown_to_its_addressee_is_marked_read_and_seen() {
-    let (ts, webmail, cookie) = webmail_station("W1AW", false).await;
+    let (ts, webmail, cookie) = webmail_station("W1AW", Roles::default()).await;
     assert_eq!(new_to(&ts, "W1AW").await, [1, 2]);
     let (status, _) = request(&webmail, "GET", "/read/W1AW/1", &cookie).await;
     assert_eq!(status, StatusCode::OK);
@@ -434,7 +437,7 @@ async fn a_personal_message_shown_to_its_addressee_is_marked_read_and_seen() {
 
 #[tokio::test]
 async fn a_personal_message_shown_to_the_sysop_is_not_marked_read() {
-    let (ts, webmail, cookie) = webmail_station("KZ2X", true).await;
+    let (ts, webmail, cookie) = webmail_station("KZ2X", Role::Sysop.into()).await;
     let (_, body) = request(&webmail, "GET", "/read/W1AW/1", &cookie).await;
     assert!(body.contains("the private body"), "{body}");
     let header =
@@ -444,7 +447,7 @@ async fn a_personal_message_shown_to_the_sysop_is_not_marked_read() {
 
 #[tokio::test]
 async fn a_user_may_not_delete_a_personal_message_of_anothers() {
-    let (ts, webmail, cookie) = webmail_station("VK2DOT", false).await;
+    let (ts, webmail, cookie) = webmail_station("VK2DOT", Roles::default()).await;
     let (status, body) = request(&webmail, "POST", "/delete/W1AW/1", &cookie).await;
     assert_eq!(status, StatusCode::OK);
     assert!(body.contains("Not authorized to delete this message"), "{body}");
@@ -455,7 +458,7 @@ async fn a_user_may_not_delete_a_personal_message_of_anothers() {
 
 #[tokio::test]
 async fn a_number_that_the_area_does_not_have_is_not_deleted() {
-    let (webmail, cookie) = webmail_as("KZ2X", true).await;
+    let (webmail, cookie) = webmail_as("KZ2X", Role::Sysop.into()).await;
     for uri in ["/delete/ALL/2", "/delete/WX/1"] {
         let (status, body) = request(&webmail, "POST", uri, &cookie).await;
         assert_eq!(status, StatusCode::OK, "{uri}");
@@ -465,7 +468,7 @@ async fn a_number_that_the_area_does_not_have_is_not_deleted() {
 
 #[tokio::test]
 async fn a_message_composed_is_stored_from_its_sender_who_has_seen_it() {
-    let (ts, router, cookie) = webmail_station("KZ2X", false).await;
+    let (ts, router, cookie) = webmail_station("KZ2X", Roles::default()).await;
     let (content_type, body) = build_multipart_body(&[
         ("to", None, b"W1AW"),
         ("subject", None, b"Lunch"),
@@ -741,7 +744,7 @@ fn each_refusal_answers_with_its_status() {
 
 #[tokio::test]
 async fn webmail_refuses_an_email_address_without_an_isp_gateway() {
-    let (ts, router, cookie) = webmail_station("N7LEM", false).await;
+    let (ts, router, cookie) = webmail_station("N7LEM", Roles::default()).await;
     let (content_type, body) = build_multipart_body(&[
         ("to", None, b"SMTP:John.Doe@Example.com"),
         ("subject", None, b"Hi"),
@@ -770,7 +773,7 @@ async fn webmail_refuses_an_email_address_without_an_isp_gateway() {
 
 #[tokio::test]
 async fn webmail_refuses_a_bid_longer_than_twelve_characters() {
-    let (ts, router, cookie) = webmail_station("N7LEM", false).await;
+    let (ts, router, cookie) = webmail_station("N7LEM", Roles::default()).await;
     let (content_type, body) = build_multipart_body(&[
         ("to", None, b"ALL"),
         ("subject", None, b"Hi"),

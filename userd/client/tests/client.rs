@@ -25,10 +25,7 @@ const BOUND: Duration = Duration::from_secs(10);
 async fn a_password_logs_its_user_in_and_nobody_else() {
     let auth = served().client.auth;
     auth.set_password(&who("K1ABC"), "hunter2").await.unwrap();
-    assert_eq!(
-        auth.log_in("TEST", &who("K1ABC"), "hunter2").await.unwrap(),
-        Ok(Login { sysop: false })
-    );
+    assert_eq!(auth.log_in("TEST", &who("K1ABC"), "hunter2").await.unwrap(), Ok(Login::default()));
     assert_eq!(
         auth.log_in("TEST", &who("K1ABC"), "nope").await.unwrap(),
         Err(Refused::WrongPassword)
@@ -41,10 +38,16 @@ async fn a_password_logs_its_user_in_and_nobody_else() {
     auth.grant(&who("K1ABC"), Role::Sysop).await.unwrap();
     assert_eq!(
         auth.log_in("TEST", &who("K1ABC"), "hunter2").await.unwrap(),
-        Ok(Login { sysop: true })
+        Ok(Login { roles: Role::Sysop.into() })
     );
     auth.revoke(&who("K1ABC"), Role::Sysop).await.unwrap();
     assert!(!auth.describe(&who("K1ABC")).await.unwrap().is_sysop());
+
+    auth.grant(&who("K1ABC"), Role::TrafficHandler).await.unwrap();
+    assert_eq!(
+        auth.log_in("TEST", &who("K1ABC"), "hunter2").await.unwrap(),
+        Ok(Login { roles: Role::TrafficHandler.into() })
+    );
 
     auth.set_flags(&who("K1ABC"), Flags::DISABLED).await.unwrap();
     assert_eq!(auth.flags(&who("K1ABC")).await.unwrap(), Flags::DISABLED);
@@ -90,7 +93,7 @@ async fn an_srp_proof_says_whether_the_caller_is_sysop_and_only_a_keyed_one_has_
     let (a_pub, m1, proved) = answer(&challenge, "hunter2");
     let proven = auth.check_proof(challenge.token, &a_pub, &m1).await.unwrap().unwrap();
     proved.verify_server(&proven.server_proof).unwrap();
-    assert!(proven.sysop);
+    assert_eq!(proven.roles, Role::Sysop.into());
     assert_eq!(auth.check_proof(challenge.token, &a_pub, &m1).await.unwrap(), None);
 
     let challenge = auth.challenge(&who("K1ABC")).await.unwrap().unwrap();
@@ -115,9 +118,9 @@ async fn a_one_time_password_is_accepted_once_and_says_whether_the_caller_is_sys
     assert!(auth.describe(&who("K1ABC")).await.unwrap().has_totp);
     let checked =
         async |code: &str| auth.check_code(&who("K1ABC"), code.parse().unwrap()).await.unwrap();
-    assert_eq!(checked("276857").await, Some(Login { sysop: false }));
+    assert_eq!(checked("276857").await, Some(Login::default()));
     auth.grant(&who("K1ABC"), Role::Sysop).await.unwrap();
-    assert_eq!(checked("921300").await, Some(Login { sysop: true }));
+    assert_eq!(checked("921300").await, Some(Login { roles: Role::Sysop.into() }));
     assert_eq!(checked("921300").await, None);
 }
 
@@ -297,10 +300,7 @@ async fn a_challenge_is_forgotten_when_userd_restarts_and_the_password_is_not() 
     let challenge = auth.challenge(&who("K1ABC")).await.unwrap().unwrap();
     let (a_pub, m1, _) = answer(&challenge, "hunter2");
     assert!(auth.check_proof(challenge.token, &a_pub, &m1).await.unwrap().is_some());
-    assert_eq!(
-        auth.log_in("TEST", &who("K1ABC"), "hunter2").await.unwrap(),
-        Ok(Login { sysop: false })
-    );
+    assert_eq!(auth.log_in("TEST", &who("K1ABC"), "hunter2").await.unwrap(), Ok(Login::default()));
 }
 
 #[tokio::test]

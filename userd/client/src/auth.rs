@@ -293,11 +293,28 @@ mod tests {
 
     #[test]
     fn a_role_is_named_in_lower_case_and_read_back() {
-        assert_eq!(Role::Sysop.to_string(), "sysop");
-        assert_eq!(<&'static str>::from(Role::Sysop), "sysop");
-        assert_eq!("sysop".parse::<Role>().ok(), Some(Role::Sysop));
+        for (role, name) in [(Role::Sysop, "sysop"), (Role::TrafficHandler, "traffic-handler")] {
+            assert_eq!(role.to_string(), name);
+            assert_eq!(<&'static str>::from(role), name);
+            assert_eq!(name.parse::<Role>().ok(), Some(role));
+        }
         assert_eq!("SYSOP".parse::<Role>().ok(), None);
         assert_eq!("operator".parse::<Role>().ok(), None);
+    }
+
+    #[test]
+    fn a_user_holds_the_roles_they_were_given_and_no_other() {
+        let none = Roles::default();
+        assert!(!none.contains(Role::Sysop));
+        assert!(!none.contains(Role::TrafficHandler));
+        assert_eq!(none.iter().collect::<Vec<_>>(), []);
+
+        let handler = Roles::from(Role::TrafficHandler);
+        assert!(!handler.contains(Role::Sysop));
+        assert!(handler.contains(Role::TrafficHandler));
+
+        let both: Roles = [Role::TrafficHandler, Role::Sysop, Role::Sysop].into_iter().collect();
+        assert_eq!(both.iter().collect::<Vec<_>>(), [Role::Sysop, Role::TrafficHandler]);
     }
 
     #[test]

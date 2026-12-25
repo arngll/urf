@@ -501,6 +501,7 @@ mod tests {
     use urf::station::testing::id;
     use urf::stationd::heard::List;
     use urf::stationd::testing::heard::{entry, list_of};
+    use userd_client::auth::Role;
 
     use crate::test_util::state_for;
 
@@ -768,6 +769,27 @@ mod tests {
                 expert,
                 "{form}"
             );
+        }
+    }
+
+    #[tokio::test]
+    async fn a_role_the_sysop_ticks_is_held_until_its_box_is_cleared() {
+        const FORM: &str = "name=Hiram&homebbs=&qth=&zip=&page_len=20";
+        let (ts, _cancel) = testkit::messagesd::spawn_station();
+        add_sysop(&ts).await;
+        let app = app_for(&ts);
+        let operator = urf::station::testing::who("W1AW");
+        for (ticked, held) in [
+            ("&traffic_handler=1", vec![Role::TrafficHandler]),
+            ("&traffic_handler=1&sysop=1", vec![Role::Sysop, Role::TrafficHandler]),
+            ("&sysop=1", vec![Role::Sysop]),
+            ("", vec![]),
+        ] {
+            let form = format!("{FORM}{ticked}");
+            let status = post_as_sysop(&app, "/mail-admin/user/W1AW", "same-origin", &form).await;
+            assert_eq!(status, StatusCode::OK);
+            let roles = ts.users.auth.describe(&operator).await.unwrap().roles;
+            assert_eq!(roles, held.into_iter().collect(), "{ticked}");
         }
     }
 

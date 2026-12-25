@@ -455,7 +455,10 @@ fn what_a_user_proves_and_changes_in_a_session_is_checked_and_kept_by_userd() {
     assert_eq!(profile.name, "Hiram");
     let logged_in =
         |password| runtime.block_on(users.auth.log_in("TEST", &kz2x, password)).unwrap();
-    assert_eq!(logged_in("hunter2"), Ok(userd_client::auth::Login { sysop: true }));
+    assert_eq!(
+        logged_in("hunter2"),
+        Ok(userd_client::auth::Login { roles: userd_client::auth::Role::Sysop.into() })
+    );
     assert_eq!(logged_in("s3cret"), Err(userd_client::auth::Refused::WrongPassword));
 }
 

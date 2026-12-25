@@ -260,7 +260,7 @@ mod tests {
     #[tokio::test]
     async fn a_callsign_the_database_does_not_know_is_nobody() {
         let local = local();
-        assert!(!local.is_sysop(&who("N7LEM")).unwrap());
+        assert_eq!(local.roles(&who("N7LEM")).unwrap(), Roles::default());
         assert!(!local.has_password(&who("N7LEM")).unwrap());
         assert_eq!(local.verify(&who("N7LEM"), "anything").await.unwrap(), Verified::Failed);
         assert!(local.srp_challenge(&who("N7LEM")).unwrap().is_none());
@@ -273,11 +273,11 @@ mod tests {
         assert!(local.has_password(&who("K1ABC")).unwrap());
         assert_eq!(
             local.verify(&who("K1ABC"), "hunter2").await.unwrap(),
-            Verified::Authenticated { sysop: false }
+            Verified::Authenticated { roles: Roles::default() }
         );
         assert_eq!(
             local.verify(&who("k1abc"), "hunter2").await.unwrap(),
-            Verified::Authenticated { sysop: false }
+            Verified::Authenticated { roles: Roles::default() }
         );
         assert_eq!(local.verify(&who("K1ABC"), "hunter3").await.unwrap(), Verified::Failed);
         assert_eq!(local.verify(&who("K1ABC"), "").await.unwrap(), Verified::Failed);
@@ -292,15 +292,15 @@ mod tests {
     async fn a_callsign_with_the_sysop_role_is_one_and_a_disabled_account_is_told_so() {
         let local = local();
         local.set_password(&password_hash(), &who("K1ABC"), "hunter2").await.unwrap();
-        assert!(!local.is_sysop(&who("K1ABC")).unwrap());
+        assert_eq!(local.roles(&who("K1ABC")).unwrap(), Roles::default());
         local.grant(&who("K1ABC"), Role::Sysop).unwrap();
-        assert!(local.is_sysop(&who("K1ABC")).unwrap());
+        assert_eq!(local.roles(&who("K1ABC")).unwrap(), Role::Sysop.into());
         assert_eq!(
             local.verify(&who("K1ABC"), "hunter2").await.unwrap(),
-            Verified::Authenticated { sysop: true }
+            Verified::Authenticated { roles: Role::Sysop.into() }
         );
         local.revoke(&who("K1ABC"), Role::Sysop).unwrap();
-        assert!(!local.is_sysop(&who("K1ABC")).unwrap());
+        assert_eq!(local.roles(&who("K1ABC")).unwrap(), Roles::default());
         local.set_flags(&who("K1ABC"), Flags::DISABLED).unwrap();
         assert_eq!(local.verify(&who("K1ABC"), "hunter2").await.unwrap(), Verified::Disabled);
     }
@@ -312,10 +312,10 @@ mod tests {
             .unwrap();
 
         let node = Local::new(store.clone());
-        assert!(node.is_sysop(&who("KZ2X")).unwrap());
+        assert_eq!(node.roles(&who("KZ2X")).unwrap(), Role::Sysop.into());
         assert_eq!(
             node.verify(&who("KZ2X"), "hunter2").await.unwrap(),
-            Verified::Authenticated { sysop: true }
+            Verified::Authenticated { roles: Role::Sysop.into() }
         );
         assert!(node.has_password(&who("KZ2X")).unwrap());
         assert_eq!(
@@ -342,7 +342,7 @@ mod tests {
         let stationd = Local::new(store.clone());
         assert_eq!(
             stationd.verify(&who("N7LEM"), "s3cret").await.unwrap(),
-            Verified::Authenticated { sysop: true }
+            Verified::Authenticated { roles: Role::Sysop.into() }
         );
         assert_eq!(stationd.verify(&who("N7LEM"), "wrong").await.unwrap(), Verified::Failed);
         assert!(stationd.srp_challenge(&who("N7LEM")).unwrap().is_some());
@@ -411,13 +411,16 @@ mod tests {
         local.store.set_totp(&who("K1ABC"), &rfc_secret()).unwrap();
         assert!(local.has_totp(&who("k1abc")).unwrap());
         assert_eq!(checked(&local, "W1AW", THIS_STEP), Verified::Failed);
-        assert_eq!(checked(&local, "K1ABC", THIS_STEP), Verified::Authenticated { sysop: false });
+        assert_eq!(
+            checked(&local, "K1ABC", THIS_STEP),
+            Verified::Authenticated { roles: Roles::default() }
+        );
         assert_eq!(checked(&local, "K1ABC", THIS_STEP), Verified::Failed);
 
         local.grant(&who("K1ABC"), Role::Sysop).unwrap();
         assert_eq!(
             checked_after(&local, 30, "K1ABC", NEXT_STEP),
-            Verified::Authenticated { sysop: true }
+            Verified::Authenticated { roles: Role::Sysop.into() }
         );
         assert_eq!(checked_after(&local, 30, "K1ABC", NEXT_STEP), Verified::Failed);
     }
@@ -435,12 +438,12 @@ mod tests {
         assert_eq!(checked_after(&two, 29, "K1ABC", THIS_STEP), Verified::Failed);
         assert_eq!(
             checked_after(&two, 29, "W1AW", THIS_STEP),
-            Verified::Authenticated { sysop: false },
+            Verified::Authenticated { roles: Roles::default() },
             "another user is not refused"
         );
         assert_eq!(
             checked_after(&two, 30, "K1ABC", THIS_STEP),
-            Verified::Authenticated { sysop: false }
+            Verified::Authenticated { roles: Roles::default() }
         );
     }
 
@@ -451,7 +454,10 @@ mod tests {
         assert_eq!(checked(&local, "K1ABC", "000000"), Verified::Failed);
         assert_eq!(checked(&local, "K1ABC", THIS_STEP), Verified::Failed);
         local.store.set_totp(&who("K1ABC"), &rfc_secret()).unwrap();
-        assert_eq!(checked(&local, "K1ABC", THIS_STEP), Verified::Authenticated { sysop: false });
+        assert_eq!(
+            checked(&local, "K1ABC", THIS_STEP),
+            Verified::Authenticated { roles: Roles::default() }
+        );
     }
 
     #[tokio::test]
@@ -462,7 +468,7 @@ mod tests {
         assert_eq!(checked(&local, "K1ABC", "000000"), Verified::Failed);
         assert_eq!(
             local.verify(&who("K1ABC"), "hunter2").await.unwrap(),
-            Verified::Authenticated { sysop: false }
+            Verified::Authenticated { roles: Roles::default() }
         );
     }
 
@@ -473,7 +479,10 @@ mod tests {
         local.set_flags(&who("K1ABC"), Flags::DISABLED).unwrap();
         assert_eq!(checked(&local, "K1ABC", THIS_STEP), Verified::Disabled);
         local.set_flags(&who("K1ABC"), Flags::empty()).unwrap();
-        assert_eq!(checked(&local, "K1ABC", THIS_STEP), Verified::Authenticated { sysop: false });
+        assert_eq!(
+            checked(&local, "K1ABC", THIS_STEP),
+            Verified::Authenticated { roles: Roles::default() }
+        );
     }
 
     #[test]
@@ -482,11 +491,14 @@ mod tests {
         let replaced = Secret::random(&mut StdRng::seed_from_u64(5));
         local.store.set_totp(&who("K1ABC"), &replaced).unwrap();
         local.store.set_totp(&who("K1ABC"), &rfc_secret()).unwrap();
-        assert_eq!(checked(&local, "K1ABC", THIS_STEP), Verified::Authenticated { sysop: false });
+        assert_eq!(
+            checked(&local, "K1ABC", THIS_STEP),
+            Verified::Authenticated { roles: Roles::default() }
+        );
         local.store.set_totp(&who("K1ABC"), &rfc_secret()).unwrap();
         assert_eq!(
             checked(&local, "K1ABC", THIS_STEP),
-            Verified::Authenticated { sysop: false },
+            Verified::Authenticated { roles: Roles::default() },
             "no code of a new secret has been used"
         );
         local.store.remove_totp(&who("K1ABC")).unwrap();
@@ -510,12 +522,15 @@ mod tests {
         let path = dir.path().join("identity.db");
         let one = Local::new(store::Handle::open(&path).unwrap());
         one.store.set_totp(&who("K1ABC"), &rfc_secret()).unwrap();
-        assert_eq!(checked(&one, "K1ABC", THIS_STEP), Verified::Authenticated { sysop: false });
+        assert_eq!(
+            checked(&one, "K1ABC", THIS_STEP),
+            Verified::Authenticated { roles: Roles::default() }
+        );
         let two = Local::new(store::Handle::open(&path).unwrap());
         assert_eq!(checked(&two, "K1ABC", THIS_STEP), Verified::Failed);
         assert_eq!(
             checked_after(&two, 30, "K1ABC", NEXT_STEP),
-            Verified::Authenticated { sysop: false }
+            Verified::Authenticated { roles: Roles::default() }
         );
         assert_eq!(checked_after(&one, 30, "K1ABC", NEXT_STEP), Verified::Failed);
     }
@@ -536,11 +551,11 @@ mod tests {
         assert_eq!(factor("K1ABC"), ["", "argon2id", "v=19", "m=8,t=1,p=1"]);
         assert_eq!(
             local.verify(&who("K1ABC"), "hunter2").await.unwrap(),
-            Verified::Authenticated { sysop: false }
+            Verified::Authenticated { roles: Roles::default() }
         );
         assert_eq!(
             local.verify(&who("KZ2X"), "s3cret").await.unwrap(),
-            Verified::Authenticated { sysop: true }
+            Verified::Authenticated { roles: Role::Sysop.into() }
         );
     }
 

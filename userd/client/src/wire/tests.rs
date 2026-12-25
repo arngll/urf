@@ -227,6 +227,33 @@ fn every_set_of_flags_reads_back_as_it_was() {
 }
 
 #[test]
+fn every_set_of_roles_reads_back_as_it_was() {
+    for (sent, sent_as) in [
+        (vec![], vec![]),
+        (vec![Role::Sysop], vec![1]),
+        (vec![Role::TrafficHandler], vec![2]),
+        (vec![Role::Sysop, Role::TrafficHandler], vec![1, 2]),
+    ] {
+        let sent: Roles = sent.into_iter().collect();
+        assert_eq!(roles(sent), sent_as);
+        assert_eq!(read_roles(&sent_as), Ok(sent));
+    }
+    assert_eq!(read_roles(&[2, 9]).unwrap_err().to_string(), "role: is absent");
+}
+
+#[test]
+fn a_login_a_proof_and_a_code_each_say_which_roles_the_user_holds() {
+    let handler = Roles::from(Role::TrafficHandler);
+    let logged_in = v1::LoggedIn { callsign: "KZ2X".into(), roles: vec![2] };
+    let reply = v1::LogInReply { answer: Some(v1::log_in_reply::Answer::LoggedIn(logged_in)) };
+    assert_eq!(read_login(reply), Ok(Ok(Login { roles: handler })));
+    let proven = v1::Proven { server_proof: vec![5], roles: vec![2], session_key: None };
+    assert_eq!(read_proven(proven), Ok(Proven { server_proof: vec![5], roles: handler }));
+    let accepted = v1::Accepted { roles: vec![2] };
+    assert_eq!(read_accepted(&accepted), Ok(Login { roles: handler }));
+}
+
+#[test]
 fn a_field_known_from_nowhere_is_refused_with_its_name() {
     let known = v1::Known {
         callsign: "KZ2X".into(),

@@ -5,6 +5,7 @@ use message::Selection;
 use messagesd_client::message::{Category, Requester, Scope};
 use urf::station::testing::who;
 use urf_mail::message::testing::selected;
+use userd_client::auth::{Role, Roles};
 
 const NOW: Timestamp = Timestamp::constant(1_700_000_000, 0);
 
@@ -34,7 +35,8 @@ fn ids(entries: &[message::Entry]) -> Vec<u32> {
 }
 
 fn scope(sysop: bool, killed: bool) -> Scope {
-    Scope { requester: Requester::logged_in(who("N7LEM"), sysop), killed }
+    let roles = if sysop { Role::Sysop.into() } else { Roles::default() };
+    Scope { requester: Requester::logged_in(who("N7LEM"), roles), killed }
 }
 
 fn boxed(which: Selection) -> Box<Selection> {

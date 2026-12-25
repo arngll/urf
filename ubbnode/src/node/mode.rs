@@ -176,6 +176,7 @@ mod tests {
     use crate::session::mode::Leave;
     use crate::test_util::{spawn_station, test_state};
     use urf::station;
+    use userd_client::auth::Role;
 
     fn ui_frame(src: &str, dst: &str, text: &[u8]) -> urf::monitor::Frame {
         use urf_protocol::ax25::{ControlField, Poll, PollFinal, UnnumberedKind};
@@ -257,7 +258,8 @@ mod tests {
             &services,
         );
         let id = station::Id::parse("N7LEM").unwrap();
-        let mut state = State::new(id, Proven::Sysop, id, userd::test_util::sessions());
+        let mut state =
+            State::new(id, Proven::Callsign(Role::Sysop.into()), id, userd::test_util::sessions());
         let mut mode = make(&state).await.expect("node factory always succeeds");
         let mut io = MockIo::with_input(vec!["maint", "b"]);
 

@@ -82,6 +82,7 @@ mod tests {
     use rand::SeedableRng;
     use std::time::Duration;
     use urf::station::testing::who;
+    use userd_client::auth::Role;
 
     fn seeded() -> SessionStore {
         SessionStore::new(StdRng::seed_from_u64(1))
@@ -90,16 +91,19 @@ mod tests {
     #[test]
     fn a_session_authenticates_its_key_as_who_logged_in() {
         let mut store = seeded();
-        let key = store.create(&who("n7lem"), Login { sysop: true });
+        let key = store.create(&who("n7lem"), Login { roles: Role::Sysop.into() });
         assert_eq!(key, "61644a25da5ad31754e23bc1eca8c766");
-        assert_eq!(store.authenticate(&key), Some((who("N7LEM"), Login { sysop: true })));
+        assert_eq!(
+            store.authenticate(&key),
+            Some((who("N7LEM"), Login { roles: Role::Sysop.into() }))
+        );
         assert_eq!(store.authenticate("nonexistent_key"), None);
     }
 
     #[test]
     fn authenticating_keeps_a_session_alive() {
         let mut store = seeded();
-        let key = store.create(&who("N7LEM"), Login { sysop: false });
+        let key = store.create(&who("N7LEM"), Login::default());
         let before = store.sessions[&key].last_access;
         std::thread::sleep(Duration::from_millis(10));
         assert!(store.authenticate(&key).is_some());
@@ -109,7 +113,7 @@ mod tests {
     #[test]
     fn remove_session() {
         let mut store = seeded();
-        let key = store.create(&who("N7LEM"), Login { sysop: false });
+        let key = store.create(&who("N7LEM"), Login::default());
         assert!(store.authenticate(&key).is_some());
         store.remove(&key);
         assert_eq!(store.authenticate(&key), None);
@@ -118,7 +122,7 @@ mod tests {
     #[test]
     fn an_expired_session_is_refused_and_then_forgotten() {
         let mut store = seeded();
-        let key = store.create(&who("N7LEM"), Login { sysop: false });
+        let key = store.create(&who("N7LEM"), Login::default());
         store.sessions.get_mut(&key).unwrap().last_access =
             Instant::now() - Duration::from_secs(SESSION_TIMEOUT_SECS + 1);
         assert_eq!(store.authenticate(&key), None);
@@ -129,8 +133,8 @@ mod tests {
     #[test]
     fn unique_keys() {
         let mut store = seeded();
-        let key1 = store.create(&who("N7LEM"), Login { sysop: false });
-        let key2 = store.create(&who("VK2DOT"), Login { sysop: false });
+        let key1 = store.create(&who("N7LEM"), Login::default());
+        let key2 = store.create(&who("VK2DOT"), Login::default());
         assert_ne!(key1, key2);
         assert_eq!(store.sessions.len(), 2);
     }

@@ -1108,7 +1108,7 @@ mod tests {
     use imap_next::{Interrupt, Io, State as _};
     use messagesd_client::message::Requester;
     use urf_mail::message;
-    use userd_client::auth::Login;
+    use userd_client::auth::{Login, Role};
 
     mod filing;
 
@@ -1116,7 +1116,7 @@ mod tests {
     const EARLIER: jiff::Timestamp = jiff::Timestamp::constant(1_600_000_000, 0);
 
     async fn connection(ts: &testkit::messagesd::TestStation) -> Connection<'_> {
-        connection_as(ts, "W1AW", Login { sysop: false }).await
+        connection_as(ts, "W1AW", Login::default()).await
     }
 
     async fn connection_as<'a>(
@@ -1562,7 +1562,7 @@ mod tests {
         let (ts, _cancel) = testkit::messagesd::spawn_station();
         create_bulletin(&ts).await;
         let id = create(&ts, ("N7LEM", "WX"), "To the forecaster", 1_700_000_000, "text").await;
-        let mut conn = connection_as(&ts, "N7LEM", Login { sysop: false }).await;
+        let mut conn = connection_as(&ts, "N7LEM", Login::default()).await;
         answer(&mut conn, "A2 SELECT WX").await;
         assert_eq!(
             answer(&mut conn, "A3 STORE 2 +FLAGS (\\Seen)").await,
@@ -1790,7 +1790,7 @@ mod tests {
     async fn the_sysop_deletes_a_bulletin_another_sent() {
         let (ts, _cancel) = testkit::messagesd::spawn_station();
         let id = create_bulletin(&ts).await;
-        let mut conn = connection_as(&ts, "W1AW", Login { sysop: true }).await;
+        let mut conn = connection_as(&ts, "W1AW", Login { roles: Role::Sysop.into() }).await;
         answer(&mut conn, "A2 SELECT WX").await;
         assert_eq!(
             answer(&mut conn, "A3 STORE 1 +FLAGS (\\Deleted)").await,
@@ -2259,7 +2259,7 @@ mod tests {
         let (ts, _cancel) = testkit::messagesd::spawn_station();
         create(&ts, ("K1ABC", "W1AW"), "Another", 1_700_000_000, "other").await;
         let id = create_message(&ts).await;
-        let mut conn = connection_as(&ts, "N7LEM", Login { sysop: false }).await;
+        let mut conn = connection_as(&ts, "N7LEM", Login::default()).await;
         assert_eq!(
             answer(&mut conn, "A2 SELECT INBOX/SENT").await,
             "* 1 EXISTS\r\n\
@@ -2291,7 +2291,7 @@ mod tests {
         let (ts, _cancel) = testkit::messagesd::spawn_station();
         let id = create_message(&ts).await;
         ts.messagesd.messages.mark_read(id, EARLIER, Requester::Station).await.unwrap();
-        let mut conn = connection_as(&ts, "N7LEM", Login { sysop: false }).await;
+        let mut conn = connection_as(&ts, "N7LEM", Login::default()).await;
         answer(&mut conn, "A2 SELECT INBOX/SENT").await;
         assert_eq!(
             answer(&mut conn, "A3 STORE 1 -FLAGS (\\Seen)").await,
@@ -2304,7 +2304,7 @@ mod tests {
     async fn a_message_expunged_from_the_sent_mailbox_is_killed() {
         let (ts, _cancel) = testkit::messagesd::spawn_station();
         let id = create_message(&ts).await;
-        let mut conn = connection_as(&ts, "N7LEM", Login { sysop: false }).await;
+        let mut conn = connection_as(&ts, "N7LEM", Login::default()).await;
         answer(&mut conn, "A2 SELECT INBOX/SENT").await;
         answer(&mut conn, "A3 STORE 1 +FLAGS (\\Deleted)").await;
         assert_eq!(

@@ -652,7 +652,7 @@ mod tests {
             qth: "Portland".into(),
             zip: "97201".into(),
             page_len: 20,
-            is_sysop: true,
+            roles: Role::Sysop.into(),
             is_expert: false,
             last_connected: None,
             flags: Flags::KEY_ONLY,
@@ -660,6 +660,10 @@ mod tests {
         };
         let html = page_user_detail(&id("N7LEM"), &user).into_string();
         assert!(html.contains(r#"<input type="checkbox" name="sysop" value="1" checked>"#));
+        assert!(
+            html.contains(r#"<input type="checkbox" name="traffic_handler" value="1">"#),
+            "{html}"
+        );
         assert!(html.contains(r#"<input type="checkbox" name="expert" value="1">"#));
         assert!(html.contains(r#"<input type="checkbox" name="disabled" value="1">"#));
         assert!(html.contains(r#"<input type="checkbox" name="key_only" value="1" checked>"#));

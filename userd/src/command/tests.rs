@@ -5,7 +5,7 @@ use rand::rngs::StdRng;
 use urf::station::testing::who;
 
 use super::*;
-use crate::identity::Verified;
+use crate::identity::{Role, Roles, Verified};
 use urf::station::testing::id;
 
 #[test]
@@ -83,7 +83,7 @@ fn a_secret_set_is_in_the_file_userd_opens_until_it_is_removed() {
         let now = userd_client::profile::testing::NOW;
         identity.check_code(&who("KZ2X"), code.parse().unwrap(), now).unwrap()
     };
-    assert_eq!(checked("823542"), Verified::Authenticated { sysop: false });
+    assert_eq!(checked("823542"), Verified::Authenticated { roles: Roles::default() });
 
     assert_eq!(remove_totp(&config, &who("KZ2X")).unwrap(), written);
     assert!(!identity.has_totp(&who("KZ2X")).unwrap());
@@ -104,6 +104,6 @@ async fn an_added_sysop_is_in_the_file_userd_opens() {
     let identity = crate::identity::Local::new(stores.identity);
     assert_eq!(
         identity.verify(&who("KZ2X"), "s3cret").await.unwrap(),
-        Verified::Authenticated { sysop: true }
+        Verified::Authenticated { roles: Role::Sysop.into() }
     );
 }

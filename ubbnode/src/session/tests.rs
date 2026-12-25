@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: ISC
 
 use super::*;
+use userd_client::auth::Role;
 
 fn id(s: &str) -> station::Id {
     station::Id::parse(s).unwrap()
@@ -8,20 +9,34 @@ fn id(s: &str) -> station::Id {
 
 #[tokio::test]
 async fn prompt_format() {
-    let session = State::new(id("N7LEM"), Proven::Sysop, id("N7LEM"), userd::test_util::sessions());
+    let session = State::new(
+        id("N7LEM"),
+        Proven::Callsign(Role::Sysop.into()),
+        id("N7LEM"),
+        userd::test_util::sessions(),
+    );
     assert_eq!(session.prompt(), "N7LEM > ");
 }
 
 #[tokio::test]
 async fn idle_timeout_fresh() {
-    let session = State::new(id("N7LEM"), Proven::Sysop, id("N7LEM"), userd::test_util::sessions());
+    let session = State::new(
+        id("N7LEM"),
+        Proven::Callsign(Role::Sysop.into()),
+        id("N7LEM"),
+        userd::test_util::sessions(),
+    );
     assert!(!session.idle_timeout());
 }
 
 #[tokio::test(start_paused = true)]
 async fn a_session_goes_idle_at_its_limit_and_activity_starts_the_count_again() {
-    let mut session =
-        State::new(id("N7LEM"), Proven::Sysop, id("N7LEM"), userd::test_util::sessions());
+    let mut session = State::new(
+        id("N7LEM"),
+        Proven::Callsign(Role::Sysop.into()),
+        id("N7LEM"),
+        userd::test_util::sessions(),
+    );
     session.idle_timeout = Duration::from_secs(10);
     tokio::time::advance(Duration::from_secs(9)).await;
     assert!(!session.idle_timeout());
@@ -33,8 +48,12 @@ async fn a_session_goes_idle_at_its_limit_and_activity_starts_the_count_again() 
 
 #[tokio::test]
 async fn touch_resets_activity() {
-    let mut session =
-        State::new(id("N7LEM"), Proven::Sysop, id("N7LEM"), userd::test_util::sessions());
+    let mut session = State::new(
+        id("N7LEM"),
+        Proven::Callsign(Role::Sysop.into()),
+        id("N7LEM"),
+        userd::test_util::sessions(),
+    );
     session.touch();
     assert!(!session.idle_timeout());
 }

@@ -13,6 +13,7 @@ use message::Selection;
 use message::sequence::Name;
 use proptest::prelude::*;
 use proptest::test_runner::{Config, TestRunner};
+use userd_client::auth::{Role, Roles};
 
 const NOW: Timestamp = urf_mail::message::testing::NOW;
 
@@ -739,7 +740,8 @@ fn a_listing_has_what_a_reference_evaluator_picks_from_the_headers_it_reads() {
             |(which, (written, sequences), (call, sysop))| {
                 let Served { client, stores } = served();
                 let store = stores.messages;
-                let requester = Requester::logged_in(station::Callsign::of(call).unwrap(), sysop);
+                let roles = if sysop { Role::Sysop.into() } else { Roles::default() };
+                let requester = Requester::logged_in(station::Callsign::of(call).unwrap(), roles);
                 let partner = station::Id::try_from("W1AW").unwrap();
                 for user in OPERATORS {
                     let saved = saved_by(user).try_into().unwrap();

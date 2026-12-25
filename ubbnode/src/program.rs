@@ -310,7 +310,7 @@ services {
             session: None,
         };
         let asked = tokio::time::Instant::now();
-        assert_eq!(caller.proven(&users.auth).await, Proven::Callsign);
+        assert_eq!(caller.proven(&users.auth).await, Proven::Callsign(Roles::default()));
         assert_eq!(asked.elapsed(), std::time::Duration::from_secs(5));
         assert_eq!(
             warnings_about("G4KLX-7"),

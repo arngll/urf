@@ -20,7 +20,7 @@ use urf::station::testing::{id, who};
 use urf::telemetry::testing::{keep_warnings, warnings_about};
 use userd::identity::totp::Secret;
 use userd::test_util::Served;
-use userd_client::auth::AuthService;
+use userd_client::auth::{AuthService, Role, Roles};
 
 use urf::rose;
 use urf::transport::Called;
@@ -372,7 +372,7 @@ async fn a_caller_is_told_they_cannot_be_checked_when_the_proof_is_not_within_fi
 async fn a_proven_station_holding_the_role_becomes_sysop() {
     let (mut ui, auth) = make_ui_with_auth();
     auth.set_password(&who("N7LEM"), "hunter2").await.unwrap();
-    auth.grant(&who("N7LEM"), userd_client::auth::Role::Sysop).await.unwrap();
+    auth.grant(&who("N7LEM"), Role::Sysop).await.unwrap();
     let mut state = test_state();
 
     let challenge = said(&ui.process_line("PASSWORD", &mut state).await);
@@ -381,6 +381,21 @@ async fn a_proven_station_holding_the_role_becomes_sysop() {
 
     assert!(said.starts_with("SRP OK "), "{said:?}");
     assert!(state.proven.sysop(), "the role is held, so proving it makes a sysop");
+}
+
+#[tokio::test]
+async fn a_proven_traffic_handler_is_one_in_the_session_and_is_no_sysop() {
+    let (mut ui, auth) = make_ui_with_auth();
+    auth.set_password(&who("N7LEM"), "hunter2").await.unwrap();
+    auth.grant(&who("N7LEM"), Role::TrafficHandler).await.unwrap();
+    let mut state = test_state();
+
+    let challenge = said(&ui.process_line("PASSWORD", &mut state).await);
+    let answer = prove(&challenge, "N7LEM", "hunter2");
+    answered(&mut ui, &answer, &mut state).await;
+
+    assert_eq!(state.proven, crate::session::Proven::Callsign(Role::TrafficHandler.into()));
+    assert!(!state.proven.sysop());
 }
 
 #[tokio::test]
@@ -401,7 +416,7 @@ async fn a_proven_station_without_the_role_is_no_sysop() {
 async fn a_wrong_password_proves_nothing() {
     let (mut ui, auth) = make_ui_with_auth();
     auth.set_password(&who("N7LEM"), "hunter2").await.unwrap();
-    auth.grant(&who("N7LEM"), userd_client::auth::Role::Sysop).await.unwrap();
+    auth.grant(&who("N7LEM"), Role::Sysop).await.unwrap();
     let mut state = test_state();
 
     let challenge = said(&ui.process_line("PASSWORD", &mut state).await);
@@ -507,7 +522,7 @@ async fn told(ui: &mut TextUi, line: &str, state: &mut State) -> String {
 async fn a_sysop_with_a_secret_is_asked_for_a_code_and_gets_the_commands_a_password_gets() {
     let users = userd::test_util::served();
     let auth = users.client.auth.clone();
-    auth.grant(&who("N7LEM"), userd_client::auth::Role::Sysop).await.unwrap();
+    auth.grant(&who("N7LEM"), Role::Sysop).await.unwrap();
     auth.set_password(&who("N7LEM"), "hunter2").await.unwrap();
 
     let mut by_password = make_ui_asking(auth.clone());
@@ -527,7 +542,7 @@ async fn a_sysop_with_a_secret_is_asked_for_a_code_and_gets_the_commands_a_passw
         answered(&mut by_code, "921300", &mut state).await,
         [Response::Output("TOTP OK\n".into()), Response::Output("Ok\n".into())]
     );
-    assert_eq!(state.proven, crate::session::Proven::Sysop);
+    assert_eq!(state.proven, crate::session::Proven::Callsign(Role::Sysop.into()));
     assert_eq!(told(&mut by_code, "?", &mut state).await, sysops);
 }
 
@@ -540,7 +555,7 @@ async fn a_code_proves_the_callsign_of_a_user_who_is_not_sysop_and_grants_nothin
     assert_eq!(told(&mut ui, "PASSWORD", &mut state).await, "TOTP\n");
     let responses = answered(&mut ui, "921300", &mut state).await;
     assert_eq!(responses, [Response::Output("TOTP OK\n".into())]);
-    assert_eq!(state.proven, crate::session::Proven::Callsign);
+    assert_eq!(state.proven, crate::session::Proven::Callsign(Roles::default()));
 }
 
 #[tokio::test]
@@ -967,7 +982,7 @@ async fn proving_a_callsign_authenticates_the_session() {
     assert!(said.starts_with("SRP OK "), "{said:?}");
     assert_eq!(
         state.proven,
-        crate::session::Proven::Callsign,
+        crate::session::Proven::Callsign(Roles::default()),
         "an SRP proof proves the callsign and grants nothing on its own"
     );
 }
