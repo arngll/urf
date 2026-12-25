@@ -98,7 +98,7 @@ async fn a_partner_is_called_at_once_when_the_sysop_says_so_and_only_once() {
         tokio::time::timeout(Duration::from_secs(10), calls.recv()).await.unwrap().unwrap();
     assert_eq!(
         endpoint,
-        Endpoint { called: transport::Called::Netrom { dst: w1aw }, from: id("N7LEM") }
+        Endpoint { called: transport::Called::Netrom { dst: w1aw }, src: id("N7LEM") }
     );
     assert_eq!(forward.forward_now(&w1aw).await.unwrap(), Called::AlreadyForwarding);
     assert_eq!(forward.forward_now(&id("K1ABC")).await.unwrap(), Called::NotAPartner);
@@ -109,7 +109,7 @@ async fn a_partner_is_called_at_once_when_the_sysop_says_so_and_only_once() {
 async fn a_reverse_partner_is_called_with_nothing_to_send() {
     assert_eq!(
         calls_on_the_first_tick(Some(urf::config::ReverseForwarding { interval: None })).await,
-        Some(Endpoint { called: transport::Called::Netrom { dst: id("W1AW") }, from: id("N7LEM") })
+        Some(Endpoint { called: transport::Called::Netrom { dst: id("W1AW") }, src: id("N7LEM") })
     );
 }
 

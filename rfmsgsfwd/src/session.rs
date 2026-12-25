@@ -226,7 +226,7 @@ mod tests {
             panic!("the partner sends nothing")
         });
         let remote = station::Id::parse("VK2DOT").unwrap();
-        let endpoint = Endpoint { called: Called::Netrom { dst: remote }, from: remote };
+        let endpoint = Endpoint { called: Called::Netrom { dst: remote }, src: remote };
         let started = Instant::now();
         let session = tokio::spawn(run_forward_session(
             packet,

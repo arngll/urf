@@ -47,7 +47,7 @@ impl Double {
                 let calls = calls.clone();
                 Box::pin(async move {
                     let (near, far) = circuit::pair(16);
-                    let (protocol, port) = (endpoint.protocol(), endpoint.port());
+                    let (protocol, port) = (endpoint.called.protocol(), endpoint.called.port());
                     calls.send((endpoint, far)).await.expect("the test holds the far end");
                     Ok(session::Established {
                         id: transport::CircuitId(9),

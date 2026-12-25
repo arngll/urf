@@ -58,14 +58,6 @@ pub(crate) fn own_addresses(
     Ok(own)
 }
 
-fn called_from(called: Called, src: station::Id) -> Endpoint {
-    match called {
-        Called::Ax25 { port, dst, via } => Endpoint::Ax25 { port, dst, via, src },
-        Called::Netrom { dst } => Endpoint::Netrom { dst, user: src },
-        Called::Rose { dst, called } => Endpoint::Rose { dst, user: src, called },
-    }
-}
-
 fn protocol_and_address(called: &Called) -> (Protocol, Address) {
     match called {
         Called::Ax25 { dst, .. } => (Protocol::Ax25, Address::Station(*dst)),
@@ -96,7 +88,8 @@ impl Calls {
         let src = self.source.clone()?;
         log::info!("{} calls {to} as {src}", self.caller);
         let (protocol, called) = protocol_and_address(&to);
-        let Established { circuit, port, .. } = self.packet.connect(called_from(to, src)).await?;
+        let endpoint = Endpoint { called: to, src };
+        let Established { circuit, port, .. } = self.packet.connect(endpoint).await?;
         let listed = self.listed(&sessions::Placed { protocol, called, port }).await;
         Ok(Placed { circuit, listed })
     }

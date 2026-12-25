@@ -110,7 +110,7 @@ fn x121(digits: &str) -> X121 {
 fn kz2x_7() -> Endpoint {
     Endpoint {
         called: transport::Called::Ax25 { port: None, dst: id("KZ2X-7"), via: vec![] },
-        from: id("N7LEM"),
+        src: id("N7LEM"),
     }
 }
 
@@ -153,7 +153,7 @@ async fn text_for_a_link_that_segments_still_goes_out_in_packets_of_the_links_pa
     let vhf = port::Name::parse("vhf").unwrap();
     let endpoint = Endpoint {
         called: transport::Called::Ax25 { port: Some(vhf), dst: id("W1AW"), via: vec![] },
-        from: id("N7LEM"),
+        src: id("N7LEM"),
     };
     let answering = async {
         let asked = Frame::parse(&station.on_the_air().await).unwrap();
@@ -214,7 +214,7 @@ async fn a_program_that_acts_for_the_station_calls_from_its_address_and_ends_the
     let mut endpoint = client.bind::<Ax25>(ax25("KZ2X-7")).await.unwrap();
     let from_the_station = || Endpoint {
         called: transport::Called::Ax25 { port: None, dst: id("KZ2X-7"), via: vec![] },
-        from: id("KZ2X"),
+        src: id("KZ2X"),
     };
 
     let another = Attached::acting_for(&at.clone().into(), holder.client()).await;
@@ -246,7 +246,7 @@ async fn a_call_that_fails_says_busy_or_that_there_is_no_route() {
     let (refused, ()) = tokio::join!(soon(attached.protocol.connect(kz2x_7())), refusing);
     assert_eq!(refused.err(), Some(ProtocolError::NotConnected(NotConnected::Refused)));
     let nowhere =
-        Endpoint { called: transport::Called::Netrom { dst: id("W1AW") }, from: id("N7LEM") };
+        Endpoint { called: transport::Called::Netrom { dst: id("W1AW") }, src: id("N7LEM") };
     assert_eq!(failed(attached.protocol.connect(nowhere)).await, "no route");
     let too_far = Endpoint {
         called: transport::Called::Ax25 {
@@ -254,7 +254,7 @@ async fn a_call_that_fails_says_busy_or_that_there_is_no_route() {
             dst: id("W1AW"),
             via: vec![id("RELAY"); 9],
         },
-        from: id("N7LEM"),
+        src: id("N7LEM"),
     };
     let said = failed(attached.protocol.connect(too_far)).await;
     assert_eq!(said, "via: 9 digipeaters are too many");
@@ -282,7 +282,7 @@ async fn a_netrom_name_that_no_node_is_called_by_is_called_as_an_alias() {
     let mut other = client.bind::<Netrom>(named("KZXCHT-2", "KZXOTH")).await.unwrap();
     for (dst, endpoint) in [("KZXCHT", &mut chat), ("KZXCHT-2", &mut other)] {
         let call =
-            Endpoint { called: transport::Called::Netrom { dst: id(dst) }, from: id("N7LEM") };
+            Endpoint { called: transport::Called::Netrom { dst: id(dst) }, src: id("N7LEM") };
         let answering = async {
             let Some(Arrival::Ring(mut rung)) = soon(endpoint.next()).await else {
                 panic!("the call to {dst} rings where it is answered");
@@ -293,7 +293,7 @@ async fn a_netrom_name_that_no_node_is_called_by_is_called_as_an_alias() {
         assert!(placed.is_ok());
     }
     let nobody =
-        Endpoint { called: transport::Called::Netrom { dst: id("KZXCHT-3") }, from: id("N7LEM") };
+        Endpoint { called: transport::Called::Netrom { dst: id("KZXCHT-3") }, src: id("N7LEM") };
     assert_eq!(failed(attached.protocol.connect(nobody)).await, "no route");
 }
 

@@ -15,15 +15,23 @@ use crate::port;
 use crate::rose;
 use crate::station;
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Endpoint {
+    pub called: Called,
+    /// For AX.25, the address the call is placed from: the source address in
+    /// the frames, which is the node's callsign, or a service's own.  For
+    /// NET/ROM, the operator the circuit is opened for.  NET/ROM delivers it
+    /// to the far end, so the answering node knows who is calling.  For ROSE,
+    /// the operator the call is placed for.
+    pub src: station::Id,
+}
+
 /// An outbound call: where it goes, and over which protocol.
 ///
-/// Each protocol needs different things and names the caller differently,
-/// so each has its own variant.
+/// Each protocol needs different things, so each has its own variant.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Endpoint {
+pub enum Called {
     /// A connected-mode AX.25 link on one port, optionally digipeated.
-    /// `src` is the source address in the frames: the node's callsign, or a
-    /// service's own.
     Ax25 {
         /// The packetd port to transmit on, by name.  `None` leaves the
         /// choice to packetd.  A call to an address this station answers at
@@ -34,34 +42,19 @@ pub enum Endpoint {
         dst: station::Id,
         /// Digipeaters to route through, in order.
         via: Vec<station::Id>,
-        /// The address the call is placed from.
-        src: station::Id,
     },
     /// A NET/ROM circuit.  packetd routes it, by NET/ROM or INP3, so no
-    /// port is named.  `user` is the operator the circuit is opened for.
-    /// NET/ROM delivers it to the far end, so the answering node knows who
-    /// is calling.
+    /// port is named.
     Netrom {
         /// The node being called.
         dst: station::Id,
-        /// The operator the circuit is opened for.
-        user: station::Id,
     },
     /// A ROSE virtual call, addressed by X.121 number.
     Rose {
         /// The number being called.
         dst: rose::Address,
-        /// The operator the call is placed for.
-        user: station::Id,
         called: Option<station::Id>,
     },
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Called {
-    Ax25 { port: Option<port::Name>, dst: station::Id, via: Vec<station::Id> },
-    Netrom { dst: station::Id },
-    Rose { dst: rose::Address, called: Option<station::Id> },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -178,7 +171,7 @@ pub struct Status {
     pub circuits: Vec<CircuitStatus>,
 }
 
-impl Endpoint {
+impl Called {
     pub fn protocol(&self) -> Protocol {
         match self {
             Self::Ax25 { .. } => Protocol::Ax25,
@@ -193,21 +186,11 @@ impl Endpoint {
             Self::Netrom { .. } | Self::Rose { .. } => None,
         }
     }
-
-    pub fn called(&self) -> Called {
-        match self {
-            Self::Ax25 { port, dst, via, .. } => {
-                Called::Ax25 { port: port.clone(), dst: *dst, via: via.clone() }
-            }
-            Self::Netrom { dst, .. } => Called::Netrom { dst: *dst },
-            Self::Rose { dst, called, .. } => Called::Rose { dst: *dst, called: *called },
-        }
-    }
 }
 
 impl std::fmt::Display for Endpoint {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        std::fmt::Display::fmt(&self.called(), f)
+        std::fmt::Display::fmt(&self.called, f)
     }
 }
 
@@ -272,10 +255,11 @@ pub fn endpoint_for(
     remote: &station::Id,
 ) -> Result<Endpoint, NoSuchPort> {
     let Some(num) = port else {
-        return Ok(Endpoint::Netrom { dst: *remote, user: *local });
+        return Ok(Endpoint { called: Called::Netrom { dst: *remote }, src: *local });
     };
     let name = named(ports, num).ok_or(NoSuchPort(num))?.to_owned();
-    Ok(Endpoint::Ax25 { port: Some(name), dst: *remote, via: Vec::new(), src: *local })
+    let called = Called::Ax25 { port: Some(name), dst: *remote, via: Vec::new() };
+    Ok(Endpoint { called, src: *local })
 }
 
 #[cfg(test)]
@@ -296,48 +280,106 @@ mod tests {
 
     #[test]
     fn a_call_reads_back_as_the_operator_dialled_it() {
-        let (vk2dot, n1call, n2call) = (id("VK2DOT"), id("N1CALL"), id("N2CALL"));
-        for (called, shown) in [
-            (Called::Ax25 { port: None, dst: vk2dot, via: vec![] }, "VK2DOT"),
-            (Called::Ax25 { port: Some(udp0()), dst: vk2dot, via: vec![] }, "VK2DOT on port udp0"),
+        assert_eq!(
+            Endpoint {
+                called: Called::Ax25 { port: Some(udp0()), dst: id("VK2DOT"), via: Vec::new() },
+                src: id("N7LEM"),
+            }
+            .to_string(),
+            "VK2DOT on port udp0"
+        );
+        assert_eq!(
+            Endpoint {
+                called: Called::Ax25 {
+                    port: Some(udp0()),
+                    dst: id("VK2DOT"),
+                    via: vec![id("N1CALL"), id("N2CALL")],
+                },
+                src: id("N7LEM"),
+            }
+            .to_string(),
+            "VK2DOT on port udp0 via N1CALL, N2CALL"
+        );
+        assert_eq!(
+            Endpoint { called: Called::Netrom { dst: id("VK2DOT") }, src: id("N7LEM") }.to_string(),
+            "VK2DOT"
+        );
+        assert_eq!(
+            Endpoint { called: Called::Rose { dst: number(), called: None }, src: id("N7LEM") }
+                .to_string(),
+            "2043651001"
+        );
+        assert_eq!(
+            Endpoint {
+                called: Called::Rose { dst: number(), called: Some(id("VK2DOT-9")) },
+                src: id("N7LEM"),
+            }
+            .to_string(),
+            "VK2DOT-9 at 2043651001"
+        );
+    }
+
+    #[test]
+    fn an_endpoint_names_the_station_called_and_both_read_the_same() {
+        let (vk2dot, n7lem, via) = (id("VK2DOT"), id("N7LEM"), vec![id("N1CALL"), id("N2CALL")]);
+        for (endpoint, called, shown) in [
             (
-                Called::Ax25 { port: Some(udp0()), dst: vk2dot, via: vec![n1call, n2call] },
+                Endpoint {
+                    called: Called::Ax25 { port: Some(udp0()), dst: vk2dot, via: via.clone() },
+                    src: n7lem,
+                },
+                Called::Ax25 { port: Some(udp0()), dst: vk2dot, via },
                 "VK2DOT on port udp0 via N1CALL, N2CALL",
             ),
-            (Called::Netrom { dst: vk2dot }, "VK2DOT"),
-            (Called::Rose { dst: number(), called: None }, "2043651001"),
             (
-                Called::Rose { dst: number(), called: Some(id("VK2DOT-9")) },
-                "VK2DOT-9 at 2043651001",
+                Endpoint { called: Called::Netrom { dst: vk2dot }, src: n7lem },
+                Called::Netrom { dst: vk2dot },
+                "VK2DOT",
+            ),
+            (
+                Endpoint {
+                    called: Called::Rose { dst: number(), called: Some(vk2dot) },
+                    src: n7lem,
+                },
+                Called::Rose { dst: number(), called: Some(vk2dot) },
+                "VK2DOT at 2043651001",
             ),
         ] {
+            assert_eq!(endpoint.called, called);
             assert_eq!(called.to_string(), shown);
-            assert_eq!(Endpoint { called, from: id("N7LEM") }.to_string(), shown);
+            assert_eq!(endpoint.to_string(), shown);
         }
     }
 
     #[test]
-    fn an_endpoint_is_what_is_called_and_the_address_the_call_is_from() {
+    fn an_ax25_call_that_names_no_port_reads_as_the_station_alone() {
+        let called = Called::Ax25 { port: None, dst: id("VK2DOT"), via: Vec::new() };
+        assert_eq!(called.to_string(), "VK2DOT");
+        assert_eq!(Endpoint { called, src: id("N7LEM") }.to_string(), "VK2DOT");
+    }
+
+    #[test]
+    fn an_endpoint_is_what_is_called_and_the_source_of_the_call() {
         let ax25 = Endpoint {
             called: Called::Ax25 { port: Some(udp0()), dst: id("VK2DOT"), via: vec![id("N1CALL")] },
-            from: id("N7LEM"),
+            src: id("N7LEM"),
         };
         assert_eq!(
             ax25.called,
             Called::Ax25 { port: Some(udp0()), dst: id("VK2DOT"), via: vec![id("N1CALL")] }
         );
-        assert_eq!(ax25.from, id("N7LEM"));
+        assert_eq!(ax25.src, id("N7LEM"));
 
-        let netrom = Endpoint { called: Called::Netrom { dst: id("VK2DOT") }, from: id("N7LEM") };
+        let netrom = Endpoint { called: Called::Netrom { dst: id("VK2DOT") }, src: id("N7LEM") };
         assert_eq!(netrom.called, Called::Netrom { dst: id("VK2DOT") });
-        assert_eq!(netrom.from, id("N7LEM"));
+        assert_eq!(netrom.src, id("N7LEM"));
 
         let rose = Endpoint {
             called: Called::Rose { dst: number(), called: Some(id("VK2DOT")) },
-            from: id("N7LEM"),
+            src: id("N7LEM"),
         };
         assert_eq!(rose.called, Called::Rose { dst: number(), called: Some(id("VK2DOT")) });
-        assert_eq!(rose.from, id("N7LEM"));
+        assert_eq!(rose.src, id("N7LEM"));
     }
 
     #[test]
@@ -349,22 +391,22 @@ mod tests {
             endpoint_for(&ports, Some(num), &local, &remote),
             Ok(Endpoint {
                 called: Called::Ax25 { port: Some(udp0()), dst: remote, via: vec![] },
-                from: local,
+                src: local,
             })
         );
         assert_eq!(
             endpoint_for(&ports, None, &local, &remote),
-            Ok(Endpoint { called: Called::Netrom { dst: remote }, from: local })
+            Ok(Endpoint { called: Called::Netrom { dst: remote }, src: local })
         );
         let absent = port::Num::new(4).unwrap();
         assert_eq!(endpoint_for(&ports, Some(absent), &local, &remote), Err(NoSuchPort(absent)));
     }
 
     #[test]
-    fn a_call_names_its_protocol_and_the_port_it_goes_out_on() {
-        let ax25 = Called::Ax25 { port: Some(udp0()), dst: id("VK2DOT"), via: vec![] };
+    fn an_endpoint_names_its_protocol_and_the_port_it_goes_out_on() {
+        let ax25 = Called::Ax25 { port: Some(udp0()), dst: id("VK2DOT"), via: Vec::new() };
         assert_eq!((ax25.protocol(), ax25.port()), (Protocol::Ax25, Some(udp0())));
-        let served_here = Called::Ax25 { port: None, dst: id("VK2DOT"), via: vec![] };
+        let served_here = Called::Ax25 { port: None, dst: id("VK2DOT"), via: Vec::new() };
         assert_eq!((served_here.protocol(), served_here.port()), (Protocol::Ax25, None));
         let netrom = Called::Netrom { dst: id("VK2DOT") };
         assert_eq!((netrom.protocol(), netrom.port()), (Protocol::Netrom, None));

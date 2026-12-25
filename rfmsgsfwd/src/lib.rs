@@ -16,7 +16,7 @@ use urf::circuit::Circuit;
 use urf::config::{ForwardRemoteConfig, ForwardVia};
 use urf::packetd::Protocol;
 use urf::station;
-use urf::transport::Endpoint;
+use urf::transport::{Called, Endpoint};
 use urf_forward::abtp::handshake::Caller;
 use urf_forward::session::TxEntry;
 
@@ -71,12 +71,11 @@ fn first_call(partner: &ForwardRemoteConfig) -> Result<station::Id, Error> {
 /// link, and one that the network knows a route to is reached over a
 /// NET/ROM circuit.
 fn endpoint(via: &ForwardVia, dst: station::Id, my_id: &station::Id) -> Endpoint {
-    match via.clone() {
-        ForwardVia::Netrom => Endpoint::Netrom { dst, user: *my_id },
-        ForwardVia::Ax25 { port, via } => {
-            Endpoint::Ax25 { port: Some(port), dst, via, src: *my_id }
-        }
-    }
+    let called = match via.clone() {
+        ForwardVia::Netrom => Called::Netrom { dst },
+        ForwardVia::Ax25 { port, via } => Called::Ax25 { port: Some(port), dst, via },
+    };
+    Endpoint { called, src: *my_id }
 }
 
 async fn dial(

@@ -583,7 +583,7 @@ mod tests {
                     dst: id("W1AW"),
                     via: Vec::new(),
                 },
-                from: id("K1ABC"),
+                src: id("K1ABC"),
             }
         );
         assert_eq!(
@@ -614,7 +614,7 @@ mod tests {
                 .expect("the packet");
         assert_eq!(
             endpoint,
-            Endpoint { called: Called::Netrom { dst: id("DOTNOD") }, from: id("K1ABC") }
+            Endpoint { called: Called::Netrom { dst: id("DOTNOD") }, src: id("K1ABC") }
         );
     }
 

@@ -96,7 +96,7 @@ async fn a_call_over_each_protocol_is_placed_from_the_callers_source() {
         let (answered, mut far) = mpsc::channel(1);
         let packet = urf::packetd::testing::Double::answering(answered).protocol();
         calls(packet, Ok(src)).place(called.clone()).await.unwrap();
-        assert_eq!(far.recv().await.unwrap().0, Endpoint { called, from: src });
+        assert_eq!(far.recv().await.unwrap().0, Endpoint { called, src });
     }
 }
 

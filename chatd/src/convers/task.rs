@@ -25,7 +25,7 @@ use urf::packetd::ProtocolError;
 use urf::retry::Backoff;
 use urf::station;
 use urf::time::Clock;
-use urf::transport::Endpoint;
+use urf::transport::{Called, Endpoint};
 
 /// Capacity for the conference command channel.
 const CMD_CHANNEL_CAPACITY: usize = 64;
@@ -380,7 +380,8 @@ async fn open(
     cancel: &tokio_util::sync::CancellationToken,
 ) -> Result<(), ProtocolError> {
     let packet = packet.ok_or(ProtocolError::NotConfigured)?;
-    let established = packet.connect(Endpoint::Netrom { dst: *dst, user: *local }).await?;
+    let endpoint = Endpoint { called: Called::Netrom { dst: *dst }, src: *local };
+    let established = packet.connect(endpoint).await?;
     log::info!("the conference is linked to {dst}");
     relink.linked();
     let (to_host, outbound) = backlog::backlog(LINK);

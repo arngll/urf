@@ -10,7 +10,7 @@ use crate::packet::wire::{Local, Malformed, Settings};
 use crate::packet::{self, Calls, Closed};
 use crate::session;
 use crate::station;
-use crate::transport::{Address, Endpoint, Protocol};
+use crate::transport::{Address, Called, Endpoint, Protocol};
 use crate::{ax25, netrom, port, rose};
 
 pub(super) trait Carries: Calls {
@@ -279,8 +279,9 @@ impl TryFrom<Endpoint> for Dial {
     type Error = Malformed;
 
     fn try_from(endpoint: Endpoint) -> Result<Self, Malformed> {
-        Ok(match endpoint {
-            Endpoint::Ax25 { port, dst, via, src } => Self::Ax25 {
+        let Endpoint { called, src } = endpoint;
+        Ok(match called {
+            Called::Ax25 { port, dst, via } => Self::Ax25 {
                 from: ax25::wire::Name::new(src.into(), Vec::new()),
                 dial: ax25::wire::Dial {
                     destination: dst,
@@ -292,12 +293,12 @@ impl TryFrom<Endpoint> for Dial {
                     behalf: None,
                 },
             },
-            Endpoint::Netrom { dst, user } => Self::Netrom { name: dst, user },
-            Endpoint::Rose { dst, user, called } => {
+            Called::Netrom { dst } => Self::Netrom { name: dst, user: src },
+            Called::Rose { dst, called } => {
                 let (via, options) = (rose::wire::Digipeaters::DIRECT, Settings::default());
                 let user_data = rose::wire::UserData::default();
                 Self::Rose {
-                    user,
+                    user: src,
                     dial: rose::wire::Dial { destination: dst, called, via, options, user_data },
                 }
             }

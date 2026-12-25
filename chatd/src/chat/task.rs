@@ -31,6 +31,7 @@ use urf::circuit::Circuit;
 use urf::circuit::Received;
 use urf::circuit::lines;
 use urf::packetd::ProtocolError;
+use urf::transport::{Called, Endpoint};
 
 const HISTORY: usize = 1440;
 
@@ -533,7 +534,8 @@ async fn connect_link(
         log::debug!("Chat link {link_id:?}: no packetd attached");
         return None;
     };
-    match packet.connect(urf::transport::Endpoint::Netrom { dst: *dst, user: *local }).await {
+    let endpoint = Endpoint { called: Called::Netrom { dst: *dst }, src: *local };
+    match packet.connect(endpoint).await {
         Ok(established) => {
             log::info!("Chat link {link_id:?}: connected to {dst}");
             Some(established.circuit)
