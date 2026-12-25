@@ -125,8 +125,9 @@ notes the time of a connection and counts it.  `List` and `Count` cover
 every profile.
 
 `Change` changes one user's profile.  The request gives any of the name,
-the home BBS, the location, the postal code and the page length, and
-`userd` leaves the fields that are not given as they are.  A field given
+the home BBS, the location, the postal code, the page length and whether
+the user wants terse prompts, and `userd` leaves the fields that are not
+given as they are.  A field given
 as empty is cleared, which is not the same as a field left out.  If the
 user has no profile, `userd` makes one.  No program reads a profile,
 edits it and writes it back, so two sessions that change different
@@ -138,8 +139,8 @@ it by the rules in [white-pages](../../ubbnode/design/white-pages.md).
 What the user says replaces both copies of a field, a field given as
 empty leaves the record's field alone, and a record that is newer than
 the change refuses it and only counts the sighting.  The White Pages
-have no page length, so a change that gives nothing else is not offered
-to them.  The profile and the record are written in one transaction.  If
+have no page length and no terse prompts, so a change that gives nothing
+else is not offered to them.  The profile and the record are written in one transaction.  If
 the record cannot be read or written, the profile does not change
 either, and the request fails.
 

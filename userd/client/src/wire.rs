@@ -189,6 +189,7 @@ pub(crate) fn change(operator: &station::Callsign, change: &Change) -> v1::Chang
         qth: change.qth.clone(),
         zip: change.zip.clone(),
         page_length: change.page_len.map(u32::from),
+        expert: change.expert,
     }
 }
 
@@ -199,6 +200,7 @@ pub fn read_change(request: v1::ChangeProfileRequest) -> Result<Change, Malforme
         qth: request.qth,
         zip: request.zip,
         page_len: request.page_length.map(|n| read_u16("page_length", n)).transpose()?,
+        expert: request.expert,
     })
 }
 

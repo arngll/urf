@@ -339,6 +339,7 @@ message ChangeProfileRequest {
   optional string qth = 4;
   optional string zip = 5;
   optional uint32 page_length = 6;
+  optional bool expert = 7;
 }
 
 message ChangeProfileReply {}

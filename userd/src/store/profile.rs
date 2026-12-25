@@ -206,7 +206,7 @@ fn do_change(
     change: user::Change,
     now: Timestamp,
 ) -> Result<(), StoreError> {
-    let user::Change { name, homebbs, qth, zip, page_len } = change;
+    let user::Change { name, homebbs, qth, zip, page_len, expert } = change;
     let anything_offered = name.is_some() || homebbs.is_some() || qth.is_some() || zip.is_some();
     let offered = wp::UpdateInfo {
         name: name.clone(),
@@ -222,6 +222,7 @@ fn do_change(
         qth: qth.unwrap_or(old.qth),
         zip: zip.unwrap_or(old.zip),
         page_len: page_len.unwrap_or(old.page_len),
+        expert: expert.unwrap_or(old.expert),
         ..old
     };
     upsert_profile(conn, &new)?;

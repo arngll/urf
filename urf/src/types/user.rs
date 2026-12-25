@@ -66,6 +66,7 @@ pub struct Change {
     pub qth: Option<String>,
     pub zip: Option<String>,
     pub page_len: Option<u16>,
+    pub expert: Option<bool>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
