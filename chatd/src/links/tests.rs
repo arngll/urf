@@ -4,9 +4,14 @@ use std::os::fd::AsFd;
 use std::time::Duration;
 
 use bytes::Bytes;
-use urf::packet::double::example::{ax25_caller, ax25_established, handed_ax25, node_identity};
+use urf::packet::double::example::{
+    ax25_caller, ax25_established, handed_ax25, handed_rose, node_identity, rose_caller,
+    rose_established,
+};
 use urf::packet::double::{Double, Recorder, connection};
+use urf::rose::wire::{Caller, Party};
 use urf::service::passing::{Passer, pair};
+use urf::telemetry::testing::{keep_warnings, warnings_about};
 use urf::time::Clock;
 
 use super::*;
@@ -87,4 +92,17 @@ async fn a_call_for_a_conference_that_is_not_run_is_not_answered() {
     chatd.is_passed(1);
     chatd.sends(GREETING.as_bytes()).await;
     assert_eq!(chatd.packetd.answers().len(), 1);
+}
+
+#[tokio::test]
+async fn a_rose_caller_that_gives_no_ax25_address_is_disconnected() {
+    keep_warnings();
+    let chatd = chatd("chat {\n    link {\n        remote \"W1AW-5\"\n    }\n}\n");
+    chatd.packetd.rose_circuits_as(Some(rose_established()));
+    let remote = Party { ax25: None, ..rose_caller().remote };
+    let caller = Caller { remote, ..rose_caller() };
+    let call = connection(chatd.double.clone(), Some(handed_rose(caller)));
+    chatd.passer.pass(1, call.as_fd()).unwrap();
+    soon("the circuit is disconnected", || chatd.packetd.disconnects(0) == 1).await;
+    assert_eq!(warnings_about("2403110200"), ["2403110200 called IP: no AX.25 address to link to"]);
 }
