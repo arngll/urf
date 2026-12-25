@@ -68,9 +68,9 @@ impl Session {
     ///
     /// Enters the initial mode, then loops: each mode runs until it
     /// returns a transition ([`Some(Leave)`](mode::Leave)) or disconnect
-    /// (`None`).  On transition, the current mode is suspended and the
-    /// next mode is fetched from the cache (or created via the
-    /// [`AppModes`](mode::AppModes) registry or [`Maker`](mode::Maker)).
+    /// (`None`).  On transition, the next mode is fetched from the cache
+    /// (or created via the [`AppModes`](mode::AppModes) registry or
+    /// [`Maker`](mode::Maker)).
     pub(crate) async fn run(&mut self) {
         let mut cache = mode::Cache::new();
         let mut next = self.initial.clone();
@@ -86,7 +86,6 @@ impl Session {
                 return;
             };
             log::debug!("session loop: mode returned Some({leave:?})");
-            mode.suspend(&mut self.tty);
             next = match leave {
                 mode::Leave::To(to) => {
                     trail.went(&next, &to);

@@ -45,8 +45,4 @@ impl Mode for AbtpMode {
         tty.set_mode(urf_term::Mode::Cooked);
         result
     }
-
-    fn suspend(&mut self, _tty: &mut Tty) {
-        // Ephemeral mode — nothing to preserve.
-    }
 }

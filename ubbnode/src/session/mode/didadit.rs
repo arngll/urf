@@ -167,8 +167,6 @@ impl Mode for DidaditMode {
         let _ = tty.send(&said).await;
         Some(Leave::Back)
     }
-
-    fn suspend(&mut self, _tty: &mut Tty) {}
 }
 
 #[cfg(test)]

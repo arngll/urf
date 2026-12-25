@@ -203,8 +203,6 @@ impl<U: LineUi> Mode for LineMode<U> {
             Err(next) => next,
         }
     }
-
-    fn suspend(&mut self, _tty: &mut Tty) {}
 }
 
 #[cfg(test)]

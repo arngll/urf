@@ -156,10 +156,6 @@ impl Mode for GatewayMode {
         log::debug!("gateway run: relay returned {left:?}");
         left
     }
-
-    fn suspend(&mut self, _tty: &mut Tty) {
-        // Gateway is ephemeral — no state to preserve.
-    }
 }
 
 #[cfg(test)]
@@ -474,13 +470,6 @@ mod tests {
             ["Connected\n", "one\n", "two\n", "three\n", "Timeout\n"]
         );
         assert!(hung_up.is_cancelled());
-    }
-
-    #[tokio::test]
-    async fn suspend_is_no_op() {
-        let (mut mode, _far, _script, _collected) = scripted();
-        let mut io = MockIo::new();
-        mode.suspend(io.tty());
     }
 
     #[tokio::test]

@@ -400,14 +400,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn suspend_is_no_op() {
-        let mut mode = make_bbs_mode();
-        let mut io = MockIo::new();
-
-        mode.suspend(io.tty());
-    }
-
-    #[tokio::test]
     async fn state_preserved_across_resume() {
         let mut mode = make_bbs_mode();
         let mut state = test_state();

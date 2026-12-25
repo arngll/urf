@@ -181,22 +181,13 @@ impl Next {
 /// state.  The session caches resumable modes and resumes them on re-entry.
 ///
 /// Modes are used as `Box<dyn Mode>`, so async_trait boxes the future that
-/// `run` returns.  `suspend` is synchronous and needs no box.
+/// `run` returns.
 #[async_trait]
 pub(crate) trait Mode: Send {
     /// Run this mode until it decides to transition.
     ///
     /// Returns `Some(Leave)` to switch modes or go back, or `None` to disconnect.
     async fn run(&mut self, tty: &mut Tty, state: &mut State) -> Option<Leave>;
-
-    /// Called by the session after `run` returns `Some`.
-    ///
-    /// Implementations push unconsumed bytes back with `tty.unread()`,
-    /// release resources, and so on.
-    ///
-    /// There is no default, so that a new mode which needs to clean up does
-    /// not silently inherit an empty implementation.
-    fn suspend(&mut self, tty: &mut Tty);
 }
 
 /// A mode that sends an error message and goes back.
@@ -222,8 +213,6 @@ impl Mode for ErrorStub {
         let _ = tty.send(&self.message).await;
         Some(Leave::Back)
     }
-
-    fn suspend(&mut self, _tty: &mut Tty) {}
 }
 
 pub(crate) struct HangUp;
@@ -233,8 +222,6 @@ impl Mode for HangUp {
     async fn run(&mut self, _tty: &mut Tty, _state: &mut State) -> Option<Leave> {
         None
     }
-
-    fn suspend(&mut self, _tty: &mut Tty) {}
 }
 
 /// The boxed future returned by an [`AppModeFactory`].

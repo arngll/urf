@@ -60,10 +60,6 @@ impl Mode for FbbRelayMode {
         }
         None
     }
-
-    fn suspend(&mut self, _tty: &mut Tty) {
-        // Ephemeral mode — nothing to preserve.
-    }
 }
 
 #[cfg(test)]

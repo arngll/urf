@@ -450,8 +450,6 @@ impl Mode for ConversMode {
         }
         relay::relay(self, tty, state).await
     }
-
-    fn suspend(&mut self, _tty: &mut Tty) {}
 }
 
 #[cfg(test)]

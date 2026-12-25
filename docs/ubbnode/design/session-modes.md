@@ -56,7 +56,6 @@ let mut next = initial;
 loop {
     let current = cache.get_or_create(&next, &maker, &app_modes, &state, &mut tty).await;
     let Some(leave) = current.run(&mut tty, &mut state).await else { return };
-    current.suspend(&mut tty);
     next = match leave {
         Leave::To(to) => { trail.went(&next, &to); to }
         Leave::Back => match trail.back() { Some(back) => back, None => return },
@@ -94,29 +93,14 @@ trait Mode: Send {
         tty: &mut Tty,
         state: &mut State,
     ) -> Option<Leave>;
-
-    /// Called by the session after `run` returns `Some`.
-    /// Push unconsumed bytes back via `tty.unread`, release
-    /// resources, etc.
-    ///
-    /// No default — every mode must implement this explicitly,
-    /// even if the body is empty.  This prevents a new mode
-    /// from silently inheriting a no-op when it should have
-    /// handled cleanup.
-    fn suspend(&mut self, tty: &mut Tty);
 }
 ```
 
 A mode runs until it decides to leave.  It returns
 `Some(Leave::To(Next::*))` to go to a mode the caller asked for,
 `Some(Leave::Back)` to return to wherever the caller came from, or
-`None` to end the session.  After `run` returns `Some`, the session
-calls `suspend`, in which the mode pushes unconsumed bytes back with
-`unread` and releases its resources.
-
-`suspend` has no default implementation, so every mode has to define it
-even if the body is empty (`fn suspend(&mut self, _tty: &mut Tty) {}`).
-This makes each mode's author consider what cleanup it needs.
+`None` to end the session.  A mode finishes its own work before `run`
+returns, because nothing else is called when the session leaves it.
 
 ### Leaving a mode goes back where the caller came from
 
@@ -481,9 +465,11 @@ impl Tty {
 
 When a line-oriented mode (the BBS) sees that the remote sent a SID and
 goes to a binary mode (FbbRelay), bytes that followed the SID may
-already have been read.  Its `suspend` method pushes them back with
-`unread`, and the next mode reads them as usual, so modes do not have to
-pass buffers to each other.
+already have arrived.  `read_line` takes one line and leaves the rest in
+the terminal's input, so the next mode reads them as usual, and modes do
+not have to pass buffers to each other.  The gateway's factory reads raw
+bytes while a call is being placed, and gives back what it read with
+`unread` before it returns.
 
 ## Key design points
 
