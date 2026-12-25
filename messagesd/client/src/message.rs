@@ -19,6 +19,7 @@ use urf::station;
 use urf::time;
 use urf_mail::Delivery;
 use urf_mail::message;
+use userd_client::auth::{Role, Roles};
 
 use crate::delivery::Accepted;
 use crate::forward::Rejection;
@@ -84,8 +85,8 @@ pub enum Requester {
 }
 
 impl Requester {
-    pub fn logged_in(operator: station::Callsign, sysop: bool) -> Self {
-        if sysop { Self::Sysop(operator) } else { Self::User(operator) }
+    pub fn logged_in(operator: station::Callsign, roles: Roles) -> Self {
+        if roles.contains(Role::Sysop) { Self::Sysop(operator) } else { Self::User(operator) }
     }
 
     pub fn callsign(&self) -> Option<&station::Callsign> {

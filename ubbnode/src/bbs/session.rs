@@ -41,7 +41,7 @@ impl Bbs {
     }
 
     pub(super) fn requester(&self, proven: Proven) -> Requester {
-        Requester::logged_in(self.user, proven.sysop())
+        Requester::logged_in(self.user, proven.roles())
     }
 
     /// The messages that `which` selects from those the user may see, in

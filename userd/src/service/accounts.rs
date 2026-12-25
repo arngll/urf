@@ -9,7 +9,7 @@ use user_api::v1::log_in_reply::Answer;
 use userd_client::wire;
 
 use super::callsign;
-use crate::identity::{self, Local, Params, Proven, Role, Token, Verified};
+use crate::identity::{self, Local, Params, Proven, Roles, Token, Verified};
 
 pub(super) struct Accounts {
     pub(super) identity: Local,
@@ -20,10 +20,6 @@ pub(super) struct Accounts {
 fn failed(error: &identity::Error) -> Status {
     log::warn!("{error}");
     Status::internal(error.to_string())
-}
-
-fn roles(sysop: bool) -> Vec<i32> {
-    wire::roles(sysop.then_some(Role::Sysop))
 }
 
 impl Accounts {
@@ -44,14 +40,14 @@ fn proven_by(
     token: Token,
     a_pub: &[u8],
     m1: &[u8],
-) -> Result<Option<(Proven, bool)>, identity::Error> {
+) -> Result<Option<(Proven, Roles)>, identity::Error> {
     let Some(proven) = identity.srp_prove(token, a_pub, m1) else { return Ok(None) };
-    let sysop = identity.is_sysop(&proven.operator)?;
-    Ok(Some((proven, sysop)))
+    let roles = identity.roles(&proven.operator)?;
+    Ok(Some((proven, roles)))
 }
 
-fn logged_in(operator: &station::Callsign, sysop: bool) -> Answer {
-    Answer::LoggedIn(v1::LoggedIn { callsign: operator.to_string(), roles: roles(sysop) })
+fn logged_in(operator: &station::Callsign, roles: Roles) -> Answer {
+    Answer::LoggedIn(v1::LoggedIn { callsign: operator.to_string(), roles: wire::roles(roles) })
 }
 
 #[tonic::async_trait]
@@ -64,7 +60,7 @@ impl v1::accounts_server::Accounts for Accounts {
         let operator = callsign(&operator)?;
         let verified = self.identity.verify(&operator, &password).await.map_err(|e| failed(&e))?;
         let answer = match verified {
-            Verified::Authenticated { sysop } => logged_in(&operator, sysop),
+            Verified::Authenticated { roles } => logged_in(&operator, roles),
             Verified::Failed => Answer::Refused(v1::LogInRefusal::WrongPassword.into()),
             Verified::Disabled => Answer::Refused(v1::LogInRefusal::Disabled.into()),
         };
@@ -88,9 +84,9 @@ impl v1::accounts_server::Accounts for Accounts {
         let proven = self
             .asked(move |identity| proven_by(identity, Token(token), &public_ephemeral, &proof))
             .await?;
-        let proven = proven.map(|(proven, sysop)| v1::Proven {
+        let proven = proven.map(|(proven, roles)| v1::Proven {
             server_proof: proven.server_proof,
-            roles: roles(sysop),
+            roles: wire::roles(roles),
             session_key: session_key.then_some(proven.session_key),
         });
         Ok(Response::new(v1::ProveReply { proven }))
@@ -107,7 +103,7 @@ impl v1::accounts_server::Accounts for Accounts {
         let verified =
             self.asked(move |identity| identity.check_code(&operator, code, now)).await?;
         let accepted = match verified {
-            Verified::Authenticated { sysop } => Some(v1::Accepted { roles: roles(sysop) }),
+            Verified::Authenticated { roles } => Some(v1::Accepted { roles: wire::roles(roles) }),
             Verified::Failed | Verified::Disabled => None,
         };
         Ok(Response::new(v1::CheckCodeReply { accepted }))
@@ -123,7 +119,7 @@ impl v1::accounts_server::Accounts for Accounts {
                 Ok(v1::DescribeReply {
                     has_password: identity.has_password(&operator)?,
                     has_totp: identity.has_totp(&operator)?,
-                    roles: roles(identity.is_sysop(&operator)?),
+                    roles: wire::roles(identity.roles(&operator)?),
                     flags: wire::flags(identity.flags(&operator)?),
                 })
             })

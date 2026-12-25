@@ -20,6 +20,7 @@ use urf::stationd::variables::{
 use urf::transport::Called;
 use urf::transport::Protocol;
 use urf_config::services::{GatewayCall, Name};
+use userd_client::auth::Roles;
 use userd_client::sessions::{Number, Sessions};
 use userd_client::unless_answered;
 
@@ -109,10 +110,8 @@ impl Caller {
         if !self.authenticated {
             return Proven::Nothing;
         }
-        match unless_answered(self.id, auth.describe(self.id.operator())).await {
-            Ok(account) if account.is_sysop() => Proven::Sysop,
-            Ok(_) | Err(_) => Proven::Callsign,
-        }
+        let described = unless_answered(self.id, auth.describe(self.id.operator())).await;
+        Proven::Callsign(described.map_or(Roles::default(), |account| account.roles))
     }
 }
 

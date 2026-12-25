@@ -129,7 +129,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Connection<'_, S> {
         let login = self.auth.log_in("NNTP", operator, password);
         let proved = match unless_answered(*operator, login).await {
             Ok(Ok(login)) => {
-                self.requester = Requester::logged_in(*operator, login.sysop);
+                self.requester = Requester::logged_in(*operator, login.roles);
                 Some(operator)
             }
             Ok(Err(auth::Refused::WrongPassword | auth::Refused::Disabled)) => {

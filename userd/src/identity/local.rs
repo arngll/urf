@@ -13,7 +13,7 @@ use rand::{CryptoRng, RngExt, SeedableRng};
 use tokio::time::Instant;
 
 use super::totp::Outcome;
-use super::{Challenge, Error, Flags, Params, Proven, Role, Token, Verified, store};
+use super::{Challenge, Error, Flags, Params, Proven, Role, Roles, Token, Verified, store};
 use crate::sync::{Mutex, MutexGuard};
 use urf::station;
 use userd_client::auth::Code;
@@ -123,14 +123,14 @@ impl Local {
         let password = password.to_string();
         let matched = tokio::task::spawn_blocking(move || hash.verifies(&password)).await?;
         Ok(if matched {
-            Verified::Authenticated { sysop: self.store.roles(operator)?.contains(&Role::Sysop) }
+            Verified::Authenticated { roles: self.roles(operator)? }
         } else {
             Verified::Failed
         })
     }
 
-    pub(crate) fn is_sysop(&self, operator: &station::Callsign) -> Result<bool, Error> {
-        Ok(self.store.roles(operator)?.contains(&Role::Sysop))
+    pub(crate) fn roles(&self, operator: &station::Callsign) -> Result<Roles, Error> {
+        Ok(self.store.roles(operator)?)
     }
 
     pub(crate) fn has_password(&self, operator: &station::Callsign) -> Result<bool, Error> {
@@ -195,7 +195,7 @@ impl Local {
         }
         match self.store.check_code(operator, code, now)? {
             Some(Outcome::Accepted(_)) => {
-                Ok(Verified::Authenticated { sysop: self.is_sysop(operator)? })
+                Ok(Verified::Authenticated { roles: self.roles(operator)? })
             }
             Some(Outcome::UsedUp) => {
                 log::info!("{operator} gave a one-time password that is used up");

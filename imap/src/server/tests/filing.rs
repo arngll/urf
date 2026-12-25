@@ -60,7 +60,7 @@ async fn a_mailbox_made_under_the_inbox_is_listed_with_those_above_it_and_can_be
 #[tokio::test]
 async fn a_mailbox_is_made_only_under_the_inbox_and_only_once() {
     let (ts, _cancel) = testkit::messagesd::spawn_station();
-    let mut conn = connection_as(&ts, "W1AW", Login { sysop: true }).await;
+    let mut conn = connection_as(&ts, "W1AW", Login { roles: Role::Sysop.into() }).await;
     make(&mut conn, "INBOX/Saved").await;
     assert_eq!(
         answer(&mut conn, "A2 CREATE inbox/SAVED").await,

@@ -12,11 +12,11 @@ use urf::station;
 
 pub use argon2::Params;
 pub use local::{Argon2Hash, CHALLENGE_TTL, Credentials, Local};
-pub use userd_client::auth::{Challenge, Flags, Role, Token};
+pub use userd_client::auth::{Challenge, Flags, Role, Roles, Token};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Verified {
-    Authenticated { sysop: bool },
+    Authenticated { roles: Roles },
     Failed,
     Disabled,
 }

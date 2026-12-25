@@ -380,7 +380,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Connection<'_, S> {
     ) -> Result<ControlFlow<()>, Error> {
         let login = self.auth.log_in("POP3", &operator, password);
         match unless_answered(operator, login).await {
-            Ok(Ok(login)) => self.requester = Requester::logged_in(operator, login.sysop),
+            Ok(Ok(login)) => self.requester = Requester::logged_in(operator, login.roles),
             Ok(Err(auth::Refused::WrongPassword | auth::Refused::Disabled)) => {
                 let next = delay_refusal(&mut self.failed_logins).await;
                 let refused = self.session.confirm_auth(None);

@@ -121,7 +121,7 @@ impl Session {
 
     pub(crate) fn requester(&self) -> Requester {
         self.operator.as_ref().map_or(Requester::Anonymous, |(operator, login)| {
-            Requester::logged_in(*operator, login.sysop)
+            Requester::logged_in(*operator, login.roles)
         })
     }
 

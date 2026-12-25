@@ -9,7 +9,7 @@ use jiff::Timestamp;
 use rusqlite::{OptionalExtension, params};
 
 use super::totp::{self, Kept, Outcome, SECRET_BYTES, Secret, Step};
-use super::{Argon2Hash, Credentials, Flags, Role};
+use super::{Argon2Hash, Credentials, Flags, Role, Roles};
 use urf::station;
 use urf::store::actor::DbActor;
 use urf::store::{StoreError, parse_db_timestamp};
@@ -94,21 +94,17 @@ impl Handle {
         })
     }
 
-    pub(crate) fn roles(&self, operator: &station::Callsign) -> Result<Vec<Role>, StoreError> {
+    pub(crate) fn roles(&self, operator: &station::Callsign) -> Result<Roles, StoreError> {
         let call = operator.to_string();
         self.db.read(move |conn| {
-            let mut statement =
-                conn.prepare_cached("SELECT role FROM roles WHERE call = ?1 ORDER BY role")?;
+            let mut statement = conn.prepare_cached("SELECT role FROM roles WHERE call = ?1")?;
             let rows = statement.query_map(params![call], |row| row.get::<_, String>(0))?;
-            let mut roles = Vec::new();
-            for row in rows {
+            let roles = rows.map(|row| {
                 let name = row?;
-                roles.push(
-                    name.parse::<Role>()
-                        .map_err(|_| urf::store::error::corrupt(format!("role {name:?}")))?,
-                );
-            }
-            Ok(roles)
+                name.parse::<Role>()
+                    .map_err(|_| urf::store::error::corrupt(format!("role {name:?}")))
+            });
+            Ok(roles.collect::<Result<Roles, _>>()?)
         })
     }
 

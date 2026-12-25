@@ -2,8 +2,8 @@
 
 The station knows its users in three ways.  An identity says how a user
 proves who they are and what they may do: a password, a TOTP secret, SSH
-keys, the sysop role.  A profile is what a user has told the BBS about
-themselves, such as their name, their home BBS and how they want
+keys, the roles they hold.  A profile is what a user has told the BBS
+about themselves, such as their name, their home BBS and how they want
 listings shown.  The White Pages say where the users of other stations
 receive their mail, as learned from messages and from other BBSs.
 `userd` keeps all three.  Every other program asks it, through the
@@ -51,7 +51,10 @@ authorized keys and flags.  A user whose flag says `KEY_ONLY` cannot log
 in to the SSH server with a password.  A user who is `DISABLED` cannot
 log in at all, and the station turns their calls away.  A row with a
 hash has a password, and a row with a salt and verifier can answer SRP.
-`roles` says what a callsign may do.  The only role so far is `sysop`.
+`roles` says what a callsign may do.  A callsign may hold either role or
+both: `sysop` runs the station, and `traffic-handler` handles radiograms
+([traffic-queue](../../messagesd/design/traffic-queue.md)).  A sysop
+grants and revokes both on the web page about a user.
 `totp` holds the secrets from which users' one-time passwords are
 computed, described in "One-time passwords" below.  A user with a row
 there has a TOTP secret, and `last_step` is absent until a code of the
@@ -459,11 +462,12 @@ not send it to `userd`, so `userd` does not count it as one.  After either,
 the caller can give `PASSWORD` again.  The session counts both as failed
 logins, and so it counts a wrong proof.  After the tenth the node answers
 `TOTP FAIL` or `SRP FAIL`, says goodbye and ends the session, as `BYE`
-does.  Once a code or a proof is accepted,
-it makes no difference which of the two it was.  If the callsign holds
-the role, the session becomes the sysop's and the sysop definitions are
-pushed onto the command stack.  If it does not, the session has proved
-its callsign and nothing more.
+does.  Once a code or a proof is accepted, it makes no difference which
+of the two it was.  The session then has the roles that the callsign
+holds.  If `sysop` is one of them, the session becomes the sysop's and
+the sysop definitions are pushed onto the command stack.  If the
+callsign holds no role, the session has proved its callsign and nothing
+more.
 
 The BBS makes no exception.  LinBPQ's BBS takes a callsign flagged as
 sysop to be the sysop however it arrived, and over radio a callsign is

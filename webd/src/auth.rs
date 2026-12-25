@@ -12,7 +12,7 @@ use axum_extra::headers::Authorization;
 use axum_extra::headers::authorization::Basic;
 
 use urf::station;
-use userd_client::auth::{AuthService, Login, Refused};
+use userd_client::auth::{AuthService, Refused, Role};
 use userd_client::{Unanswered, unless_answered};
 
 pub(crate) trait HasAuthContext {
@@ -81,8 +81,8 @@ where
         };
         let login = state.auth().log_in("HTTP", &operator, basic.password());
         match unless_answered(operator, login).await {
-            Ok(Ok(Login { sysop: true })) => Ok(Self { node_id, operator }),
-            Ok(Ok(Login { sysop: false }) | Err(Refused::WrongPassword | Refused::Disabled)) => {
+            Ok(Ok(login)) if login.roles.contains(Role::Sysop) => Ok(Self { node_id, operator }),
+            Ok(Ok(_) | Err(Refused::WrongPassword | Refused::Disabled)) => {
                 Err(unauthorized_response("stationd config", &node_id))
             }
             Err(Unanswered) => Err(StatusCode::SERVICE_UNAVAILABLE.into_response()),
@@ -142,7 +142,7 @@ mod tests {
         let auth = userd::test_util::served().client.auth;
         if !password.is_empty() {
             auth.set_password(&who("N7LEM"), password).await.unwrap();
-            auth.grant(&who("N7LEM"), userd_client::auth::Role::Sysop).await.unwrap();
+            auth.grant(&who("N7LEM"), Role::Sysop).await.unwrap();
         }
         Configured { auth, id: urf::station::testing::id("N7LEM") }
     }

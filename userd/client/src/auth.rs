@@ -4,6 +4,7 @@
 
 use std::time::Duration;
 
+use strum::IntoEnumIterator;
 use tonic::transport::Channel;
 use urf::calls::{Calls, Service};
 use urf::station;
@@ -21,11 +22,46 @@ bitflags::bitflags! {
 }
 
 #[derive(
-    Debug, Clone, Copy, PartialEq, Eq, Hash, strum::Display, strum::EnumString, strum::IntoStaticStr,
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    Hash,
+    strum::Display,
+    strum::EnumIter,
+    strum::EnumString,
+    strum::IntoStaticStr,
 )]
-#[strum(serialize_all = "lowercase")]
+#[strum(serialize_all = "kebab-case")]
 pub enum Role {
     Sysop,
+    TrafficHandler,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Roles(u8);
+
+impl Roles {
+    pub fn contains(self, role: Role) -> bool {
+        self.0 & Self::from(role).0 != 0
+    }
+
+    pub fn iter(self) -> impl Iterator<Item = Role> {
+        Role::iter().filter(move |&role| self.contains(role))
+    }
+}
+
+impl From<Role> for Roles {
+    fn from(role: Role) -> Self {
+        Self(1 << role as u8)
+    }
+}
+
+impl FromIterator<Role> for Roles {
+    fn from_iter<T: IntoIterator<Item = Role>>(held: T) -> Self {
+        Self(held.into_iter().fold(0, |roles, role| roles | Self::from(role).0))
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -70,9 +106,9 @@ impl std::fmt::Display for Code {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Login {
-    pub sysop: bool,
+    pub roles: Roles,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -109,7 +145,7 @@ impl FailedLogins {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Proven {
     pub server_proof: Vec<u8>,
-    pub sysop: bool,
+    pub roles: Roles,
 }
 
 pub struct Keyed {
@@ -121,13 +157,13 @@ pub struct Keyed {
 pub struct Account {
     pub has_password: bool,
     pub has_totp: bool,
-    pub roles: Vec<Role>,
+    pub roles: Roles,
     pub flags: Flags,
 }
 
 impl Account {
     pub fn is_sysop(&self) -> bool {
-        self.roles.contains(&Role::Sysop)
+        self.roles.contains(Role::Sysop)
     }
 }
 

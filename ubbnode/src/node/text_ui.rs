@@ -23,7 +23,7 @@ use crate::session::Proven;
 use crate::session::State;
 use urf::monitor::wire::Event;
 use urf::station;
-use userd_client::auth::FailedLogins;
+use userd_client::auth::{FailedLogins, Roles};
 use userd_client::{delay_refusal, unless_answered};
 
 /// The text UI's own commands: HELP and ?, which need the whole stack,
@@ -274,7 +274,7 @@ impl TextUi {
             return refuse(session, "SRP FAIL\n").await;
         };
         let accepted = format!("SRP OK {}\n", hex::encode(&proven.server_proof));
-        self.admit(session, accepted, proven.sysop)
+        self.admit(session, accepted, proven.roles)
     }
 
     async fn verify_code(&mut self, line: &str, session: &mut State) -> Vec<Response> {
@@ -283,7 +283,7 @@ impl TextUi {
         };
         let checked = self.auth.check_code(session.id.operator(), code);
         match unless_answered(session.id, checked).await {
-            Ok(Some(login)) => self.admit(session, "TOTP OK\n".into(), login.sysop),
+            Ok(Some(login)) => self.admit(session, "TOTP OK\n".into(), login.roles),
             Ok(None) => refuse(session, "TOTP FAIL\n").await,
             Err(unanswered) => vec![Response::Output(format!("{unanswered}\n"))],
         }
@@ -292,12 +292,12 @@ impl TextUi {
     /// If the caller is the sysop, this pushes the sysop's definitions onto
     /// the front of the command stack, so that the sysop's commands are
     /// only available after authentication.
-    fn admit(&mut self, session: &mut State, accepted: String, sysop: bool) -> Vec<Response> {
+    fn admit(&mut self, session: &mut State, accepted: String, roles: Roles) -> Vec<Response> {
         let mut said = vec![Response::Output(accepted)];
         session.failed_logins = FailedLogins::default();
         let admitted = session.proven.sysop();
-        session.proven = if sysop { Proven::Sysop } else { Proven::Callsign };
-        if sysop {
+        session.proven = Proven::Callsign(roles);
+        if session.proven.sysop() {
             if !admitted {
                 self.admit_sysop();
             }

@@ -7,7 +7,7 @@ use urf::time;
 use urf_mail::message;
 use user_api::v1;
 
-use crate::auth::{Challenge, Code, Flags, Keyed, Login, Proven, Refused, Role, Token};
+use crate::auth::{Challenge, Code, Flags, Keyed, Login, Proven, Refused, Role, Roles, Token};
 use crate::profile::{Change, Known, Profile, Query, Said, Source};
 use crate::wp::{Record, Type, UpdateInfo};
 
@@ -32,6 +32,7 @@ fn read_home(text: &str) -> Result<Option<message::At>, Malformed> {
 pub(crate) fn role(role: Role) -> v1::Role {
     match role {
         Role::Sysop => v1::Role::Sysop,
+        Role::TrafficHandler => v1::Role::TrafficHandler,
     }
 }
 
@@ -39,14 +40,15 @@ pub fn read_role(role: v1::Role) -> Result<Role, Malformed> {
     match role {
         v1::Role::Unspecified => Err(Malformed::absent("role")),
         v1::Role::Sysop => Ok(Role::Sysop),
+        v1::Role::TrafficHandler => Ok(Role::TrafficHandler),
     }
 }
 
-pub fn roles(held: impl IntoIterator<Item = Role>) -> Vec<i32> {
-    held.into_iter().map(|held| role(held).into()).collect()
+pub fn roles(held: Roles) -> Vec<i32> {
+    held.iter().map(|held| role(held).into()).collect()
 }
 
-pub(crate) fn read_roles(roles: &[i32]) -> Result<Vec<Role>, Malformed> {
+pub(crate) fn read_roles(roles: &[i32]) -> Result<Roles, Malformed> {
     roles.iter().map(|&n| read_role(v1::Role::try_from(n).unwrap_or_default())).collect()
 }
 
@@ -77,7 +79,7 @@ pub(crate) fn read_login(reply: v1::LogInReply) -> Result<Result<Login, Refused>
     use v1::log_in_reply::Answer;
     match reply.answer.ok_or_else(|| Malformed::absent("answer"))? {
         Answer::LoggedIn(v1::LoggedIn { callsign: _, roles }) => {
-            Ok(Ok(Login { sysop: read_roles(&roles)?.contains(&Role::Sysop) }))
+            Ok(Ok(Login { roles: read_roles(&roles)? }))
         }
         Answer::Refused(refusal) => match v1::LogInRefusal::try_from(refusal) {
             Ok(v1::LogInRefusal::WrongPassword) => Ok(Err(Refused::WrongPassword)),
@@ -109,8 +111,8 @@ pub(crate) fn proof(Token(token): Token, a_pub: &[u8], m1: &[u8]) -> v1::ProveRe
 }
 
 pub(crate) fn read_proven(proven: v1::Proven) -> Result<Proven, Malformed> {
-    let sysop = read_roles(&proven.roles)?.contains(&Role::Sysop);
-    Ok(Proven { server_proof: proven.server_proof, sysop })
+    let roles = read_roles(&proven.roles)?;
+    Ok(Proven { server_proof: proven.server_proof, roles })
 }
 
 pub(crate) fn read_keyed(proven: v1::Proven) -> Result<Keyed, Malformed> {
@@ -123,7 +125,7 @@ pub fn read_code(text: &str) -> Result<Code, Malformed> {
 }
 
 pub(crate) fn read_accepted(accepted: &v1::Accepted) -> Result<Login, Malformed> {
-    Ok(Login { sysop: read_roles(&accepted.roles)?.contains(&Role::Sysop) })
+    Ok(Login { roles: read_roles(&accepted.roles)? })
 }
 
 pub fn profile(profile: &Profile) -> v1::Profile {

@@ -208,6 +208,7 @@ message Drained {}
 enum Role {
   ROLE_UNSPECIFIED = 0;
   ROLE_SYSOP = 1;
+  ROLE_TRAFFIC_HANDLER = 2;
 }
 
 enum Flag {

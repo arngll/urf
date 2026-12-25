@@ -71,7 +71,7 @@ impl DidaditMode {
         match self.transfer.clone() {
             Transfer::Download { message, file } => {
                 let operator = state.id.operator();
-                let requester = Requester::logged_in(*operator, state.proven.sysop());
+                let requester = Requester::logged_in(*operator, state.proven.roles());
                 let body: Vec<u8> =
                     self.mail.messages.read_body(message.clone(), requester).await?.into();
                 let info = InfoFields::for_body(file.clone(), &body, None)

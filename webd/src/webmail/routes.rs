@@ -33,7 +33,7 @@ use super::pages;
 use super::session::SessionStore;
 use crate::connections::Arrived;
 use crate::sync::Mutex;
-use userd_client::auth::Login;
+use userd_client::auth::Roles;
 
 /// Check whether the request was made by htmx (partial content expected).
 fn is_htmx(headers: &HeaderMap) -> bool {
@@ -132,14 +132,14 @@ fn routes(state: WebMailState) -> Router {
 const SESSION_COOKIE: &str = "webmail_session";
 
 /// Check that the request has a valid session. Returns the caller's callsign
-/// and sysop status, or None if not authenticated.
+/// and roles, or None if not authenticated.
 fn check_session(
     sessions: &Arc<Mutex<SessionStore>>,
     jar: &CookieJar,
-) -> Option<(station::Callsign, bool)> {
+) -> Option<(station::Callsign, Roles)> {
     let key = jar.get(SESSION_COOKIE)?.value();
     let (call, login) = sessions.lock().ok()?.authenticate(key)?;
-    Some((call, login.sysop))
+    Some((call, login.roles))
 }
 
 /// The user that the session cookie identifies.
@@ -160,8 +160,8 @@ impl FromRequestParts<WebMailState> for Caller {
     ) -> Result<Self, Self::Rejection> {
         let jar = CookieJar::from_headers(&parts.headers);
         match check_session(&state.sessions, &jar) {
-            Some((operator, sysop)) => {
-                Ok(Self { operator, requester: Requester::logged_in(operator, sysop) })
+            Some((operator, roles)) => {
+                Ok(Self { operator, requester: Requester::logged_in(operator, roles) })
             }
             None if parts.method == axum::http::Method::GET => {
                 Err(pages::page_login(&state.node_id, Some("Session expired")).into_response())
@@ -277,8 +277,7 @@ async fn handle_login_submit(
     };
     let checked = state.auth.log_in("WebMail", &operator, &password);
     match unless_answered(operator, checked).await {
-        Ok(Ok(userd_client::auth::Login { sysop })) => {
-            let login = Login { sysop };
+        Ok(Ok(login)) => {
             let _ = state.profiles.record_login(&operator, state.clock.now()).await;
             let session_key = if let Ok(mut store) = state.sessions.lock() {
                 store.expire();

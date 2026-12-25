@@ -722,14 +722,14 @@ mod tests {
         }
     }
 
-    async fn post_as_sysop(app: &Router, path: &str, site: &str, form: &'static str) -> StatusCode {
+    async fn post_as_sysop(app: &Router, path: &str, site: &str, form: &str) -> StatusCode {
         let request = Request::builder()
             .method("POST")
             .uri(path)
             .header("authorization", SYSOP)
             .header("sec-fetch-site", site)
             .header("content-type", "application/x-www-form-urlencoded")
-            .body(axum::body::Body::from(form))
+            .body(axum::body::Body::from(form.to_string()))
             .unwrap();
         app.clone().oneshot(request).await.unwrap().status()
     }

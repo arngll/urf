@@ -5,7 +5,7 @@ use messagesd_client::message::{Requester, Scope};
 use std::fmt::Write as _;
 use tower::ServiceExt;
 use urf::station::testing::who;
-use userd_client::auth::{Role, Roles};
+use userd_client::auth::{Login, Role, Roles};
 
 async fn webmail_as(caller: &str, roles: Roles) -> (Router, String) {
     let (_ts, router, cookie) = webmail_station(caller, roles).await;

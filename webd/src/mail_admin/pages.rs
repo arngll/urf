@@ -15,7 +15,7 @@ use urf::station;
 use maud::{Html, html};
 
 use crate::layout;
-use userd_client::auth::Flags;
+use userd_client::auth::{Flags, Role, Roles};
 
 /// Module-specific CSS rules for mail admin pages.
 const EXTRA_CSS: &str = r#"
@@ -288,7 +288,7 @@ pub(crate) struct UserDetail {
     pub qth: String,
     pub zip: String,
     pub page_len: u16,
-    pub is_sysop: bool,
+    pub roles: Roles,
     pub is_expert: bool,
     pub last_connected: Option<jiff::Timestamp>,
     pub flags: Flags,
@@ -311,7 +311,8 @@ pub(crate) fn page_user_detail(bbs_id: &station::Id, user: &UserDetail) -> Html 
             }
             div.section {
                 h3 { "Settings" }
-                div.field { label { "Sysop:" } input type="checkbox" name="sysop" value="1" checked[user.is_sysop]; }
+                div.field { label { "Sysop:" } input type="checkbox" name="sysop" value="1" checked[user.roles.contains(Role::Sysop)]; }
+                div.field { label { "Traffic handler:" } input type="checkbox" name="traffic_handler" value="1" checked[user.roles.contains(Role::TrafficHandler)]; }
                 div.field { label { "Expert:" } input type="checkbox" name="expert" value="1" checked[user.is_expert]; }
                 div.field { label { "Disabled:" } input type="checkbox" name="disabled" value="1" checked[user.flags.contains(Flags::DISABLED)]; }
                 div.field { label { "Key only:" } input type="checkbox" name="key_only" value="1" checked[user.flags.contains(Flags::KEY_ONLY)]; }

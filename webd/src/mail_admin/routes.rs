@@ -310,7 +310,7 @@ async fn handle_user_detail(
         qth: p.qth,
         zip: p.zip,
         page_len: p.page_len,
-        is_sysop: account.is_sysop(),
+        roles: account.roles,
         is_expert: p.expert,
         last_connected: p.last_connected,
         flags: account.flags,
@@ -330,6 +330,8 @@ struct UserSaveForm {
     password: String,
     #[serde(default)]
     sysop: Option<String>,
+    #[serde(default)]
+    traffic_handler: Option<String>,
     #[serde(default)]
     expert: Option<String>,
     #[serde(default)]
@@ -355,10 +357,13 @@ async fn handle_user_save(
         expert: Some(form.expert.is_some()),
     };
     state.users.profiles.change(&operator, &change).await?;
-    if form.sysop.is_some() {
-        state.users.auth.grant(&operator, Role::Sysop).await?;
-    } else {
-        state.users.auth.revoke(&operator, Role::Sysop).await?;
+    for (role, ticked) in [(Role::Sysop, form.sysop), (Role::TrafficHandler, form.traffic_handler)]
+    {
+        if ticked.is_some() {
+            state.users.auth.grant(&operator, role).await?;
+        } else {
+            state.users.auth.revoke(&operator, role).await?;
+        }
     }
     if !form.password.is_empty() {
         state.users.auth.set_password(&operator, &form.password).await?;

@@ -25,7 +25,7 @@ use tokio::time::Instant;
 use urf::circuit::Outbound;
 use urf::port;
 use urf::station;
-use userd_client::auth::FailedLogins;
+use userd_client::auth::{FailedLogins, Role, Roles};
 use userd_client::sessions::{Lines, Seat, Sessions};
 
 use urf_term::Tty;
@@ -125,13 +125,19 @@ impl Trail {
 pub(crate) enum Proven {
     #[default]
     Nothing,
-    Callsign,
-    Sysop,
+    Callsign(Roles),
 }
 
 impl Proven {
+    pub(crate) fn roles(self) -> Roles {
+        match self {
+            Self::Nothing => Roles::default(),
+            Self::Callsign(roles) => roles,
+        }
+    }
+
     pub(crate) fn sysop(self) -> bool {
-        self == Self::Sysop
+        self.roles().contains(Role::Sysop)
     }
 }
 
