@@ -141,6 +141,7 @@ message StartedReply {}
 message DoingRequest {
   uint64 number = 1;
   string doing = 2;
+  bool refuses_lines = 3;
 }
 
 message DoingReply {}

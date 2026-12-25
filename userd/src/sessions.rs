@@ -11,7 +11,7 @@ use user_api::v1::drain_event::Event as DrainEvent;
 use user_api::v1::session_event::Event;
 
 use crate::table::{Draining, Refused, Seat, Table, Token};
-use userd_client::sessions::{Number, Opening, Placed};
+use userd_client::sessions::{Lines, Number, Opening, Placed};
 use userd_client::wire::read_callsign;
 
 pub(crate) struct Sessions {
@@ -24,9 +24,10 @@ impl From<Refused> for Status {
         match refused {
             Refused::NoSession(_) => Status::not_found(why),
             Refused::Taken(_) => Status::already_exists(why),
-            Refused::NoTerminal | Refused::HeldElsewhere | Refused::ShuttingDown => {
-                Status::failed_precondition(why)
-            }
+            Refused::NoTerminal
+            | Refused::Transferring
+            | Refused::HeldElsewhere
+            | Refused::ShuttingDown => Status::failed_precondition(why),
             Refused::Behind => Status::resource_exhausted(why),
             Refused::Gone => Status::unavailable(why),
             Refused::NotRecorded(_) | Refused::Stopped => Status::internal(why),
@@ -107,7 +108,8 @@ impl v1::sessions_server::Sessions for Sessions {
         request: Request<v1::DoingRequest>,
     ) -> Result<Response<v1::DoingReply>, Status> {
         let request = request.into_inner();
-        self.table.doing(number(request.number)?, request.doing).await?;
+        let lines = if request.refuses_lines { Lines::Refused } else { Lines::Shown };
+        self.table.doing(number(request.number)?, request.doing, lines).await?;
         Ok(Response::new(v1::DoingReply {}))
     }
 

@@ -116,6 +116,12 @@ pub enum Terminal {
     Program,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Lines {
+    Shown,
+    Refused,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Opening {
     pub number: Option<Number>,
@@ -266,8 +272,12 @@ impl Seat {
         Ok(())
     }
 
-    pub async fn doing(&self, doing: &str) -> Result<(), Error> {
-        let request = v1::DoingRequest { number: self.number.get(), doing: doing.to_owned() };
+    pub async fn doing(&self, doing: &str, lines: Lines) -> Result<(), Error> {
+        let request = v1::DoingRequest {
+            number: self.number.get(),
+            doing: doing.to_owned(),
+            refuses_lines: lines == Lines::Refused,
+        };
         self.client().doing(request).await?;
         Ok(())
     }

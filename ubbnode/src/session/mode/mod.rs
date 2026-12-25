@@ -51,6 +51,7 @@ use messagesd_client::forward::session::Link;
 use urf::circuit;
 use urf::circuit::{Close, Received};
 use urf_term::Tty;
+use userd_client::sessions::Lines;
 
 /// Adapts a session's [`Tty`] to a [`Link`].
 ///
@@ -130,6 +131,13 @@ impl Next {
             Self::Didadit(_) => "DIDADIT",
             Self::FbbRelay { .. } => "FBB",
             Self::Call(_) => "call",
+        }
+    }
+
+    pub(crate) fn lines(&self) -> Lines {
+        match self {
+            Self::FbbRelay { .. } | Self::Abtp | Self::Didadit(_) => Lines::Refused,
+            Self::Node | Self::Bbs | Self::Chat | Self::Convers | Self::Call(_) => Lines::Shown,
         }
     }
 }

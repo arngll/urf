@@ -26,7 +26,7 @@ use urf::circuit::Outbound;
 use urf::port;
 use urf::station;
 use userd_client::auth::FailedLogins;
-use userd_client::sessions::{Seat, Sessions};
+use userd_client::sessions::{Lines, Seat, Sessions};
 
 use urf_term::Tty;
 
@@ -77,7 +77,7 @@ impl Session {
         let mut trail = Trail::default();
         loop {
             log::debug!("session loop: entering mode {next:?}");
-            self.state.doing(next.doing());
+            self.state.doing(next.doing(), next.lines());
             let mode = cache
                 .get_or_create(&next, &self.maker, &self.app_modes, &self.state, &mut self.tty)
                 .await;
@@ -258,9 +258,9 @@ impl State {
         &self.sessions
     }
 
-    pub(crate) fn doing(&self, doing: &'static str) {
+    pub(crate) fn doing(&self, doing: &'static str, lines: Lines) {
         if let Some(reported) = &self.doing {
-            reported.now(doing);
+            reported.now(doing, lines);
         }
     }
 

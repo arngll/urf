@@ -242,7 +242,11 @@ Modes receive `&mut State` and can read and modify these fields.  The
 BBS checks `proven`, for example, and the node updates `listen`.
 
 As a mode starts, the session says to `userd` what its caller is doing
-([sessions](../../userd/design/sessions.md)).  The mode does not wait for
+([sessions](../../userd/design/sessions.md)), and whether a line that
+someone tells the caller can be shown in that mode.  The FBB, ABTP and
+DIDADIT modes refuse lines, because a line written among the bytes of
+the protocol would spoil the exchange; every other mode shows them.  The
+mode does not wait for
 the answer, because a `userd` that is slow or away would then hold up the
 caller at each change of mode.  One task (`session::doing`) makes the
 requests, one after the other, and takes what to say from a channel that

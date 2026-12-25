@@ -19,7 +19,8 @@ serves them, and when they arrived.  Three things change as the session
 goes on.  The process is reported when it has started, because the
 session's number has to be in that process's environment before the
 process exists.  The program that serves the caller may say in a few
-words what the caller is doing.  A call that the caller places from the
+words what the caller is doing, and says with it whether the caller can
+be shown a line while doing it.  A call that the caller places from the
 station is recorded while it lasts.
 
 A session has a number.  `userd` gives a new session a number one higher
@@ -80,6 +81,19 @@ session has not yet taken the last sixteen lines it was told.  It also
 refuses when the program that was to show the lines has gone.  Each
 refusal has its own status and a text that says which it is, so that
 the sender learns that the line was not delivered.
+
+A session that has a terminal cannot always be shown a line.  A caller
+of the BBS becomes a forwarding partner when it sends its first line of
+FBB, well after the session was opened, and a user who starts a DIDADIT
+transfer has a terminal again when the transfer ends.  A line written
+among the bytes of either would spoil the exchange.  Only the program
+that serves the caller knows when this begins and ends, so it says so in
+the request that says what the session is doing, and `userd` refuses
+lines for the session, with a status of its own, until a later request
+says that lines are shown again.  The program does not wait for `userd`
+to answer before it goes on
+([session-modes](../../ubbnode/design/session-modes.md)), so a line that
+is told in the moment before the request arrives is still written.
 
 `TellAll` tells every session one line.  `userd` passes over the sessions
 that cannot be told, for any of the reasons above, and the reply says
@@ -151,8 +165,9 @@ The bound could have been taken from the clock instead, which needs no
 store.  Such numbers are sixteen digits long, and a clock that is set
 back would repeat them.
 
-What a session was doing, and a call that it had placed, are not
-restored.  They return the next time the program reports them.  `ubbnode`
+What a session was doing, whether it refuses lines, and a call that it
+had placed, are not restored.  They return the next time the program
+reports them.  `ubbnode`
 sends what its session is doing until `userd` has accepted it, so a
 change made while `userd` was away is not lost.  A program that hears its
 session asks for that again too, and keeps asking until the session has

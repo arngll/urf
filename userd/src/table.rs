@@ -8,7 +8,7 @@ use tokio::sync::{mpsc, oneshot};
 
 use urf::station;
 use urf::store::StoreError;
-use userd_client::sessions::{Number, Opening, Placed, Session, Terminal};
+use userd_client::sessions::{Lines, Number, Opening, Placed, Session, Terminal};
 
 use crate::store::numbers;
 
@@ -28,6 +28,8 @@ pub(crate) enum Refused {
     NotRecorded(String),
     #[error("the session has no terminal")]
     NoTerminal,
+    #[error("the session is forwarding mail or transferring a file")]
+    Transferring,
     #[error("the program that holds the session has its terminal")]
     HeldElsewhere,
     #[error("the session has not taken what it was told before")]
@@ -48,7 +50,7 @@ enum Command {
     HangUp(Number, Reply<()>),
     List(Reply<Vec<Session>>),
     Started(Number, u32, Reply<()>),
-    Doing(Number, String, Reply<()>),
+    Doing(Number, String, Lines, Reply<()>),
     Placed(Number, Placed, Reply<Token>),
     CallEnded(Number, Token, Reply<()>),
     Tell(Number, String, Reply<()>),
@@ -126,8 +128,13 @@ impl Table {
         self.ask(|reply| Command::Started(number, pid, reply)).await
     }
 
-    pub(crate) async fn doing(&self, number: Number, doing: String) -> Result<(), Refused> {
-        self.ask(|reply| Command::Doing(number, doing, reply)).await
+    pub(crate) async fn doing(
+        &self,
+        number: Number,
+        doing: String,
+        lines: Lines,
+    ) -> Result<(), Refused> {
+        self.ask(|reply| Command::Doing(number, doing, lines, reply)).await
     }
 
     pub(crate) async fn placed(&self, number: Number, placed: Placed) -> Result<Token, Refused> {
@@ -181,8 +188,8 @@ async fn keep(mut entries: Entries, mut commands: mpsc::UnboundedReceiver<Comman
             Command::Started(number, pid, reply) => {
                 let _ = reply.send(entries.started(number, pid));
             }
-            Command::Doing(number, doing, reply) => {
-                let _ = reply.send(entries.doing(number, doing));
+            Command::Doing(number, doing, lines, reply) => {
+                let _ = reply.send(entries.doing(number, doing, lines));
             }
             Command::Placed(number, placed, reply) => {
                 let _ = reply.send(entries.placed(number, placed));
@@ -251,6 +258,7 @@ struct Entry {
     session: Session,
     call: Option<Token>,
     shown: Shown,
+    lines: Lines,
     holder: mpsc::Sender<String>,
 }
 
@@ -351,6 +359,7 @@ impl Entries {
             },
             call: None,
             shown: opening.terminal.into(),
+            lines: Lines::Shown,
             holder,
         };
         let occupancy = Occupancy { number, entry: entry.id };
@@ -381,8 +390,10 @@ impl Entries {
         Ok(())
     }
 
-    fn doing(&mut self, number: Number, doing: String) -> Result<(), Refused> {
-        self.entry(number)?.session.doing = Some(doing);
+    fn doing(&mut self, number: Number, doing: String, lines: Lines) -> Result<(), Refused> {
+        let entry = self.entry(number)?;
+        entry.session.doing = Some(doing);
+        entry.lines = lines;
         Ok(())
     }
 
@@ -406,6 +417,9 @@ impl Entries {
 
     fn tell(&mut self, number: Number, text: String) -> Result<(), Refused> {
         let entry = self.entry(number)?;
+        if entry.lines == Lines::Refused {
+            return Err(Refused::Transferring);
+        }
         let tell = match &entry.shown {
             Shown::Nowhere => return Err(Refused::NoTerminal),
             Shown::ByHolder => &entry.holder,
