@@ -37,7 +37,7 @@ pub(crate) async fn spawn(
 ) -> anyhow::Result<Handle> {
     let (tx, rx) = mpsc::channel(COMMANDS);
     let handle = Handle::new(tx.clone(), killed);
-    let id = Id::parse(&igate.config().id).context("the APRS callsign")?;
+    let id = source(&igate)?;
     let dst = destination(&igate)?;
     let ports = igate.config().ports.clone();
     if !ports.is_empty() {
@@ -66,6 +66,10 @@ fn watch(ports: Vec<port::Name>) -> Watch {
         }),
         arngll: None,
     }
+}
+
+fn source(igate: &Igate) -> anyhow::Result<Id> {
+    Id::parse(&igate.config().id).context("the APRS address")
 }
 
 fn destination(igate: &Igate) -> anyhow::Result<Id> {
