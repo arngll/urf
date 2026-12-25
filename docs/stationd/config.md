@@ -187,7 +187,7 @@ so.
 | `station.password_hash.memory_kib` | integer, 8 × `lanes` or more | `19456` | The memory each hash takes, in KiB. |
 | `station.password_hash.passes` | integer, 1 or more | `2` | The passes over that memory. |
 | `station.password_hash.lanes` | integer, 1 or more | `1` | The lanes the memory is split into. |
-| `station.max_data_wait` | duration | `"20ms"` | How long output to a radio circuit is held, counted from its first byte, in case more follows, so that a burst of lines goes in as few packets as paclen allows.  Once 4096 bytes are held they are sent at once, and the session's flush or a switch to binary sends whatever is held.  Output to telnet, SSH and web sessions is not held (stationd). |
+| `station.max_data_wait` | duration | `"20ms"` | How long output to a radio circuit is held, counted from its first byte, in case more follows, so that a burst of lines goes in as few packets as paclen allows.  Once 4096 bytes are held they are sent at once, and the session's flush or a switch to binary sends whatever is held.  Output to telnet, SSH and web sessions is not held. |
 | `station.shutdown_grace` | duration | `"1m"` | How long a station that is shutting down waits for its sessions to end, counted from when they are told.  The wait is over sooner if the last session ends, and `0` waits for none (stationd). |
 
 ## `tnc` (stationd)
@@ -875,7 +875,12 @@ reached the station.  When the call ends, the caller is at the node.
 | `services.gateway.call` | `ax25 "call" port="name" [via="digi,…"]` or `netrom "node"` | required | The call placed: an AX.25 link on the port named, through the digipeaters named, or a NET/ROM circuit. |
 | `services.gateway.address` | an address kind, repeats | none | Where the gateway answers; the address kinds. |
 
-## `isp` (stationd)
+## `isp` (both)
+
+stationd runs the gateway to an Internet mail provider if this block is
+present, and only stationd uses its keys.  ubbnode uses only whether the
+block is present: without it, `SEND` at the BBS refuses a message to an
+email address ([email-address](design/email-address.md)).
 
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
