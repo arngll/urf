@@ -268,7 +268,7 @@ impl TextUi {
 impl LineUi for TextUi {
     type Collect = userd_client::auth::Token;
 
-    const PROGRAM: &'static str = "unode";
+    const PROGRAM: &'static str = "ubbnode";
 
     fn stack(&self) -> &crate::command::stack::CommandStack {
         &self.stack
@@ -280,6 +280,10 @@ impl LineUi for TextUi {
 
     fn prompt(&self, state: &State) -> String {
         state.prompt()
+    }
+
+    fn sign_off(&self, state: &State) -> String {
+        format!("73 de {}\n", state.node_id())
     }
 
     async fn process_line(&mut self, line: &str, state: &mut State) -> Vec<Response> {

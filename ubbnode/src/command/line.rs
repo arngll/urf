@@ -42,6 +42,10 @@ pub(crate) trait LineUi: Send {
 
     fn prompt(&self, state: &State) -> String;
 
+    fn sign_off(&self, _state: &State) -> String {
+        format!("73 de {}\n", Self::PROGRAM)
+    }
+
     async fn process_line(&mut self, line: &str, state: &mut State) -> Vec<Response>;
 
     fn to_collect(&mut self) -> Option<Self::Collect>;
@@ -74,7 +78,12 @@ impl<U: LineUi> LineMode<U> {
         Self { ui }
     }
 
-    async fn say(tty: &mut Tty, responses: Vec<Response>) -> Result<(), Option<Leave>> {
+    async fn say(
+        &mut self,
+        tty: &mut Tty,
+        state: &State,
+        responses: Vec<Response>,
+    ) -> Result<(), Option<Leave>> {
         for resp in responses {
             match resp {
                 Response::Output(text) => {
@@ -83,7 +92,7 @@ impl<U: LineUi> LineMode<U> {
                     }
                 }
                 Response::Disconnect => {
-                    let _ = tty.send(&format!("73 de {}\n", U::PROGRAM)).await;
+                    let _ = tty.send(&self.ui.sign_off(state)).await;
                     return Err(None);
                 }
                 Response::Transition(next) => return Err(Some(Leave::To(next))),
@@ -147,16 +156,17 @@ impl<U: LineUi> LineMode<U> {
             }
             let line = self.next_line(tty, state).await?;
             let said = self.ui.process_line(&line, state).await;
-            Self::say(tty, said).await?;
+            self.say(tty, state, said).await?;
             if let Some(mut collect) = self.ui.to_collect() {
-                Self::say(tty, self.ui.begin(&collect)).await?;
+                let said = self.ui.begin(&collect);
+                self.say(tty, state, said).await?;
                 loop {
                     let line = self.next_line(tty, state).await?;
                     match self.ui.collected(&mut collect, &line, state).await {
                         Collected::More => {}
-                        Collected::Said(said) => Self::say(tty, said).await?,
+                        Collected::Said(said) => self.say(tty, state, said).await?,
                         Collected::Done(said) => {
-                            Self::say(tty, said).await?;
+                            self.say(tty, state, said).await?;
                             break;
                         }
                     }

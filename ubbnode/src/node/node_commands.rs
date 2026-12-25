@@ -12,11 +12,13 @@ use crate::definitions::parsed_once;
 use jiff::Timestamp;
 use std::num::NonZeroU16;
 
+use super::TextUi;
 use super::connect::Target;
 use crate::command::eval::Commands;
 use crate::command::eval::Control;
 use crate::command::eval::Evaluated;
 use crate::command::format::ResponseFormat;
+use crate::command::line::LineUi;
 use crate::commands;
 use crate::definitions::Diagnostic;
 use crate::definitions::Invocation;
@@ -212,7 +214,7 @@ impl NodeCommands {
                     control: Control::Transition(Next::Call(called)),
                 })
             }
-            Self::Version => Ok(Evaluated::text(commands::cmd_version("unode"))),
+            Self::Version => Ok(Evaluated::text(commands::cmd_version(TextUi::PROGRAM))),
             Self::Date => {
                 Ok(Evaluated::text(format!("{}\n", commands::cmd_date(handles.clock.now()))))
             }
