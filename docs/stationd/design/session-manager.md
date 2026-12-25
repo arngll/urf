@@ -291,13 +291,18 @@ relaying program applies the change after it has read exactly that many
 bytes from the child, as `tcsetattr(TCSADRAIN)` does.  It answers with
 the input offset: the number of bytes it had delivered to the child's
 stdin when the change took effect.  Bytes before that offset were
-processed under the old settings, and bytes after it under the new.
+processed under the old settings, and bytes after it under the new.  The
+answer also gives the length of the partial line that cooked mode held at
+that point.
 
 If cooked mode holds a partial line when raw is set, that line is
 delivered as raw bytes at that point, as clearing `ICANON` makes pending
-input readable.  A BBS that writes its "go binary" line and sets raw
-therefore knows that its prompt went out cooked and that the first byte
-of the transfer is read raw.
+input readable.  The child knows from the length in the answer that those
+bytes have been edited, and echoed if character echo is on.
+
+A BBS that writes its "go binary" line and sets raw therefore knows that
+its prompt went out cooked and that the first byte of the transfer is
+read raw.
 
 **What the child reads.**  In cooked mode each line reaches the child's
 standard input ended by one LF, as `ICRNL` would deliver it, and the

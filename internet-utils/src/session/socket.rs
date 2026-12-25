@@ -23,8 +23,8 @@ impl Tty {
     }
 
     async fn apply(&self, change: Change, after: u64) -> Result<Response<v1::Applied>, Status> {
-        let delivered = self.discipline()?.apply(change, Written(after)).await?;
-        Ok(Response::new(v1::Applied { input: delivered.0 }))
+        let applied = self.discipline()?.apply(change, Written(after)).await?;
+        Ok(Response::new(wire::applied(applied)))
     }
 }
 

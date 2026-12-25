@@ -7,8 +7,8 @@ use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::sync::mpsc;
 
 use super::{
-    CMD_CHANNEL_CAP, Change, Charset, Cmd, Config, EchoPolicy, Edited, Error, LineEnding, Mode,
-    Read, ReadRequest, Tty, TtyReader, TtyState, TtyWriter, edit, held_raw,
+    Applied, CMD_CHANNEL_CAP, Change, Charset, Cmd, Config, EchoPolicy, Edited, Error, LineEnding,
+    Mode, Read, ReadRequest, Tty, TtyReader, TtyState, TtyWriter, edit, held_raw,
 };
 
 const CHUNK: usize = 4096;
@@ -18,7 +18,7 @@ pub trait Control: Send + 'static {
         &mut self,
         change: Change,
         written: u64,
-    ) -> impl std::future::Future<Output = Result<u64, Error>> + Send;
+    ) -> impl std::future::Future<Output = Result<Applied, Error>> + Send;
 
     fn drain(
         &mut self,
@@ -74,6 +74,7 @@ struct Remote<I, O, C> {
     control: C,
     state: TtyState,
     unechoed: Unechoed,
+    parent_edited_to: u64,
     received: u64,
     written: u64,
 }
@@ -132,7 +133,12 @@ where
                     *byte = b'\r';
                 }
             }
-            Mode::Raw => self.unechoed.add(start..self.received),
+            Mode::Raw => {
+                let start = start.max(self.parent_edited_to);
+                if start < self.received {
+                    self.unechoed.add(start..self.received);
+                }
+            }
         }
         self.state.input.extend_from_slice(received);
         Ok(())
@@ -155,12 +161,14 @@ where
 
     async fn change(&mut self, change: Change) {
         let _ = self.output.flush().await;
-        let Ok(delivered) = self.control.apply(change, self.written).await else {
+        let Ok(Applied { read, partial_line }) = self.control.apply(change, self.written).await
+        else {
             return;
         };
         match change {
             Change::Mode(mode) => {
-                let _ = self.receive_up_to(delivered).await;
+                let _ = self.receive_up_to(read).await;
+                self.parent_edited_to = read.saturating_add(partial_line);
                 self.state.mode = mode;
             }
             Change::Echo(echo) => self.state.echo = echo,
@@ -181,7 +189,7 @@ where
             }
             Cmd::Apply(change, done) => {
                 self.change(change).await;
-                let _ = done.send(self.state.read);
+                let _ = done.send(self.state.applied());
             }
             Cmd::Settings(done) => {
                 let _ = done.send(self.state.settings());
@@ -258,6 +266,7 @@ where
             charset: Charset::Ascii,
         }),
         unechoed: Unechoed::default(),
+        parent_edited_to: 0,
         received: 0,
         written: 0,
     };

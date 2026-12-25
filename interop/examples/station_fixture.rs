@@ -49,8 +49,8 @@ async fn raw() {
     out.write_all(b"prompt>\n").unwrap();
     out.flush().unwrap();
     let socket = urf::station::Socket::inherited().await.unwrap();
-    let delivered = socket.tty().set_mode(Mode::Raw, Written(8)).await.unwrap();
-    writeln!(out, "offset {}", delivered.0).unwrap();
+    let applied = socket.tty().set_mode(Mode::Raw, Written(8)).await.unwrap();
+    writeln!(out, "offset {}", applied.read).unwrap();
     out.flush().unwrap();
     let mut read = Vec::new();
     let mut byte = [0];

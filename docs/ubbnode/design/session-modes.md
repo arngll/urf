@@ -517,8 +517,8 @@ against a watch for the interrupt byte, 0x03: the first to finish
 decides.  On the interrupt the attempt is dropped, which ends the
 `Connect` call and with it the link the engine was placing, the
 operator is told `Connect canceled`, and the mode falls back to the
-node.  Anything typed before the interrupt is put back with `unread`,
-so nothing the operator sent is lost.
+node.  Anything typed before the interrupt is dropped, as a Unix terminal
+drops it, and what follows the interrupt is put back with `unread`.
 
 The watch reads raw bytes, so the terminal goes to raw for the length
 of the attempt and back afterwards.  A read that finds the stream
@@ -527,10 +527,10 @@ completes, and the connect decides alone.  The select is biased on
 the connect, so an engine that answers at once is never made to wait
 and nothing typed ahead is touched.  What the watch has read lives
 outside it, in the caller, since a future that loses a race is
-dropped where it stands: whoever wins, those bytes go back with
-`unread` and nothing the operator sent is lost.  `Tty` brings the
-terminal to the mode the session asked for at the next read *or*
-write, so the notice is written as any other line is and the line
+dropped where it stands.  If the connect wins, all of those bytes go
+back with `unread`, and nothing the operator typed is lost.  `Tty`
+brings the terminal to the mode the session asked for at the next read
+*or* write, so the notice is written as any other line is and the line
 ending is converted (usrv-5zx).
 
 The interrupt means this only while the attempt is outstanding.  Once

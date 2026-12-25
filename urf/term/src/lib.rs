@@ -131,7 +131,7 @@ enum Cmd {
     SetMode(Mode),
     SetEcho(Option<EchoPolicy>),
     Flush(oneshot::Sender<()>),
-    Apply(Change, oneshot::Sender<u64>),
+    Apply(Change, oneshot::Sender<Applied>),
     Settings(oneshot::Sender<Settings>),
 }
 
@@ -140,6 +140,12 @@ pub enum Change {
     Mode(Mode),
     Echo(Option<EchoPolicy>),
     Charset(Charset),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Applied {
+    pub read: u64,
+    pub partial_line: u64,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -256,7 +262,7 @@ impl TtyWriter {
         done.await.map_err(|_| Error::Disconnected)
     }
 
-    pub async fn apply(&self, change: Change) -> Result<u64, Error> {
+    pub async fn apply(&self, change: Change) -> Result<Applied, Error> {
         let (reply, done) = oneshot::channel();
         self.cmd_tx.send(Cmd::Apply(change, reply)).await.map_err(|_| Error::Disconnected)?;
         done.await.map_err(|_| Error::Disconnected)
@@ -423,6 +429,11 @@ impl TtyState {
             charset: self.charset,
             read: self.read,
         }
+    }
+
+    fn applied(&self) -> Applied {
+        let partial_line = u64::try_from(self.line_buf.len()).unwrap_or(u64::MAX);
+        Applied { read: self.read, partial_line }
     }
 
     fn taken(&mut self, read: &Read) {
@@ -791,7 +802,7 @@ async fn handle_inline_cmd(
             InlineResult::Continue
         }
         Cmd::Apply(change, done) => {
-            let _ = done.send(state.read);
+            let _ = done.send(state.applied());
             match change {
                 Change::Mode(m) => set_mode(state, network, m).await,
                 Change::Echo(e) => {

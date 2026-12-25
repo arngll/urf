@@ -376,6 +376,7 @@ async fn wait_for_interrupt(tty: &mut Tty, typed: &mut Vec<u8>) {
             Ok(0) | Err(_) => std::future::pending::<()>().await,
             Ok(n) => match buf[..n].iter().position(|b| *b == INTERRUPT) {
                 Some(at) => {
+                    typed.clear();
                     typed.extend_from_slice(&buf[at + 1..n]);
                     return;
                 }

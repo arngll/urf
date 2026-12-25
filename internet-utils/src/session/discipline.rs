@@ -8,7 +8,7 @@ use tokio_util::sync::CancellationToken;
 use urf::circuit::Circuit;
 use urf::circuit::tty::{Attachment, Terminal, attach};
 use urf::station::tty::{self as station_tty, Delivered, Written};
-use urf_term::{Change, Read, TtyReader, TtyWriter};
+use urf_term::{Applied, Change, Read, TtyReader, TtyWriter};
 
 const CHUNK: usize = 4096;
 const REQUESTS: usize = 4;
@@ -25,7 +25,7 @@ impl From<Ended> for tonic::Status {
 
 enum Request {
     Terminal(oneshot::Sender<station_tty::Terminal>),
-    Apply { change: Change, after: Written, reply: oneshot::Sender<Delivered> },
+    Apply { change: Change, after: Written, reply: oneshot::Sender<Applied> },
     Drain { after: Written, reply: oneshot::Sender<()> },
 }
 
@@ -62,7 +62,7 @@ impl Discipline {
         self.ask(Request::Terminal).await
     }
 
-    pub(super) async fn apply(&self, change: Change, after: Written) -> Result<Delivered, Ended> {
+    pub(super) async fn apply(&self, change: Change, after: Written) -> Result<Applied, Ended> {
         self.ask(|reply| Request::Apply { change, after, reply }).await
     }
 
@@ -162,8 +162,8 @@ impl Output {
                 }
             }
             Request::Apply { change, reply, .. } => {
-                if let Ok(read) = self.writer.apply(change).await {
-                    let _ = reply.send(Delivered(read));
+                if let Ok(applied) = self.writer.apply(change).await {
+                    let _ = reply.send(applied);
                 }
             }
             Request::Drain { reply, .. } => {
@@ -188,7 +188,7 @@ mod tests {
 
     use super::*;
     use urf::types::circuit::Received;
-    use urf_term::{Applied, Charset, EchoPolicy, LineEnding, Mode};
+    use urf_term::{Charset, EchoPolicy, LineEnding, Mode};
 
     struct Parent(Discipline);
 

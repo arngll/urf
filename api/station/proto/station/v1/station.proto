@@ -69,6 +69,7 @@ message SetCharsetRequest {
 
 message Applied {
   uint64 input = 1;
+  uint64 partial_line = 2;
 }
 
 message DrainRequest {

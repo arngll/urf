@@ -4,7 +4,7 @@ use station_api::v1;
 use tonic::transport::Channel;
 
 use super::Error;
-use urf_term::{Change, Charset, EchoPolicy, LineEnding, Mode};
+use urf_term::{Applied, Change, Charset, EchoPolicy, LineEnding, Mode};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default)]
 pub struct Written(pub u64);
@@ -50,6 +50,14 @@ pub fn charset(charset: Charset) -> v1::Charset {
         Charset::Ascii => v1::Charset::Ascii,
         Charset::Utf8 => v1::Charset::Utf8,
     }
+}
+
+pub fn applied(applied: Applied) -> v1::Applied {
+    v1::Applied { input: applied.read, partial_line: applied.partial_line }
+}
+
+pub fn read_applied(applied: v1::Applied) -> Applied {
+    Applied { read: applied.input, partial_line: applied.partial_line }
 }
 
 pub fn read_mode(mode: v1::Mode) -> Option<Mode> {
@@ -129,23 +137,23 @@ impl Tty {
         self.client.get(v1::GetRequest {}).await?.into_inner().try_into()
     }
 
-    pub async fn set_mode(&mut self, to: Mode, after: Written) -> Result<Delivered, Error> {
+    pub async fn set_mode(&mut self, to: Mode, after: Written) -> Result<Applied, Error> {
         let request = v1::SetModeRequest { mode: mode(to).into(), output: after.0 };
-        Ok(Delivered(self.client.set_mode(request).await?.into_inner().input))
+        Ok(read_applied(self.client.set_mode(request).await?.into_inner()))
     }
 
     pub async fn set_echo(
         &mut self,
         to: Option<EchoPolicy>,
         after: Written,
-    ) -> Result<Delivered, Error> {
+    ) -> Result<Applied, Error> {
         let request = v1::SetEchoRequest { echo: echo(to).into(), output: after.0 };
-        Ok(Delivered(self.client.set_echo(request).await?.into_inner().input))
+        Ok(read_applied(self.client.set_echo(request).await?.into_inner()))
     }
 
-    pub async fn set_charset(&mut self, to: Charset, after: Written) -> Result<Delivered, Error> {
+    pub async fn set_charset(&mut self, to: Charset, after: Written) -> Result<Applied, Error> {
         let request = v1::SetCharsetRequest { charset: charset(to).into(), output: after.0 };
-        Ok(Delivered(self.client.set_charset(request).await?.into_inner().input))
+        Ok(read_applied(self.client.set_charset(request).await?.into_inner()))
     }
 
     pub async fn drain(&mut self, after: Written) -> Result<(), Error> {
@@ -155,14 +163,14 @@ impl Tty {
 }
 
 impl urf_term::remote::Control for Tty {
-    async fn apply(&mut self, change: Change, written: u64) -> Result<u64, urf_term::Error> {
+    async fn apply(&mut self, change: Change, written: u64) -> Result<Applied, urf_term::Error> {
         let after = Written(written);
         let applied = match change {
             Change::Mode(to) => self.set_mode(to, after).await,
             Change::Echo(to) => self.set_echo(to, after).await,
             Change::Charset(to) => self.set_charset(to, after).await,
         };
-        applied.map(|delivered| delivered.0).map_err(|e| {
+        applied.map_err(|e| {
             log::warn!("the line discipline did not take {change:?}: {e}");
             urf_term::Error::Disconnected
         })

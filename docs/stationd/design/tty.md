@@ -44,16 +44,22 @@ output and the parent gives it the transport's line ending.
 
 The program must not echo what the parent has already echoed, even if the
 session read it raw and put it back.  It therefore remembers which parts of
-its input came raw and have not been echoed since.  A line can begin in
+its input came raw and have not been echoed since.  If the caller has typed
+part of a line when the session goes raw, the parent has already edited
+that part, and with character echo has echoed it, and then delivers it
+raw.  Its answer to the change (`Applied`) says how long that part is, and
+the program does not count those bytes among the ones that still need an
+echo.  A line can begin in
 such a part and end in what the parent edited.  With character echo each of
 the two echoes its own part.  With line echo, the one that takes the end of
 the line echoes it: the program the whole line, the parent the part it
 edited.
 
-One case is echoed twice.  If the caller has typed part of a line when the
-session goes raw, the parent has echoed that part and then delivers it as
-raw input, and `Applied` does not say that it was echoed.  The program
-echoes it again if it is put back.
+The program finds the place of what is put back by counting from the end of
+what it has received.  A session that puts back less than it read raw must
+therefore put back the end of it.  The node does so when the caller
+interrupts a call that is being placed: it drops everything up to the
+interrupt and puts back everything after it.
 
 ## Problem
 
@@ -331,8 +337,9 @@ impl TtyWriter {
         -> Result<(), Error>;
 
     /// Change the mode, the echo policy or the character set, and
-    /// return how many bytes of input had been read before the change.
-    async fn apply(&self, change: Change) -> Result<u64, Error>;
+    /// return how many bytes of input had been read before the change,
+    /// and how many the line being edited held.
+    async fn apply(&self, change: Change) -> Result<Applied, Error>;
 
     /// The mode, echo policy, line ending and character set now in
     /// force, and how many bytes of input have been read.
