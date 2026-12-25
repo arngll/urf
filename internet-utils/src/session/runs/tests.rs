@@ -13,16 +13,21 @@ station { id "N7LEM" }
 services {
     bbs {
         address ax25 "N7LEM-1"
+        address tcp "127.0.0.1" 8015
         abtp { address ax25 "N7LEM-5" }
     }
     chat {
         address ax25 "N7LEM-4"
         address tcp "127.0.0.1" 8010
     }
-    convers { address ax25 "N7LEM-6" }
+    convers {
+        address ax25 "N7LEM-6"
+        address tcp "127.0.0.1" 8016
+    }
     gateway "DX" {
         call netrom "DOTNOD"
         address ax25 "N7LEM-7"
+        address tcp "127.0.0.1" 8017
     }
     spawn "WX" {
         command "/usr/local/bin/wx" "--raw"
@@ -106,7 +111,10 @@ fn a_caller_from_the_internet_reaches_what_the_service_its_listener_names_runs()
     let destinations = destinations();
     let at = Address::Socket("127.0.0.1:8010".parse().unwrap());
     for (service, expected) in [
+        ("the BBS", "/usr/lib/urf/ubbnode bbs as bbs, Tty, Cooked"),
         ("chat", "/usr/lib/urf/ubbnode chat as chat, Tty, Cooked"),
+        ("the conference", "/usr/lib/urf/ubbnode convers as convers, Tty, Cooked"),
+        ("DX", "/usr/lib/urf/ubbnode gateway DX as gateway, Tty, Cooked"),
         ("telnet", "/usr/local/bin/menu  as telnet, Pty { signals: true }, Cooked"),
         ("ssh", "/usr/local/bin/keys  as ssh, Socket, Cooked"),
         ("WX", "/usr/local/bin/wx --raw as WX, Pty { signals: true }, Cooked"),

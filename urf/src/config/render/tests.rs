@@ -471,7 +471,7 @@ type MailRest = (
     (bool, Duration),
     Vec<Address>,
     cfg::Listeners,
-    Option<Vec<Address>>,
+    Option<services::AbtpService>,
 );
 
 fn mail_rest(continents: ha::Continents) -> impl Strategy<Value = MailRest> {
@@ -483,7 +483,10 @@ fn mail_rest(continents: ha::Continents) -> impl Strategy<Value = MailRest> {
         (any::<bool>(), duration()),
         addresses(),
         listeners(),
-        option::of(addresses()),
+        option::of(
+            vec(radio_address(), 0..2)
+                .prop_map(|address| services::AbtpService::new(address).unwrap()),
+        ),
     )
 }
 
@@ -531,7 +534,7 @@ fn mail() -> BoxedStrategy<MailConfig> {
                     autofwd: cfg::AutofwdConfig { enabled, reselect_interval },
                     address,
                     listeners,
-                    abtp: abtp.map(|address| services::AbtpService { address }),
+                    abtp,
                 },
             )
         })

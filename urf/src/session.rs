@@ -395,12 +395,11 @@ mod tests {
     fn a_caller_at_the_abtp_station_id_reaches_abtp() {
         let mut config = configured();
         let services = config.services.as_mut().unwrap();
-        services.bbs.as_mut().unwrap().abtp = Some(AbtpService {
-            address: vec![
-                Address::Ax25 { id: id("N7LEM-5"), ports: crate::config::services::Ports::Every },
-                Address::Netrom { alias: alias("LEMABT"), quality: quality(200) },
-            ],
-        });
+        services.bbs.as_mut().unwrap().abtp = AbtpService::new(vec![
+            Address::Ax25 { id: id("N7LEM-5"), ports: crate::config::services::Ports::Every },
+            Address::Netrom { alias: alias("LEMABT"), quality: quality(200) },
+        ])
+        .ok();
         let destinations = Destinations::from_config(&config).unwrap();
 
         assert_eq!(destinations.service_for(&at("N7LEM-5"), None), Service::Abtp);
@@ -590,6 +589,48 @@ mod tests {
             addr: std::net::SocketAddr::from(([127, 0, 0, 1], port)),
             tls: None,
         })
+    }
+
+    #[test]
+    fn a_caller_at_each_tcp_address_reaches_the_service_that_has_it() {
+        let mut config = configured();
+        let services = config.services.as_mut().unwrap();
+        services.node = Some(NodeService::new(vec![listening(8001)]).unwrap());
+        services.bbs.as_mut().unwrap().address.push(listening(8002));
+        services.chat.as_mut().unwrap().address.push(listening(8003));
+        services.convers = Some(crate::config::ConversConfig {
+            address: vec![listening(8004)],
+            ..Default::default()
+        });
+        services.spawn[0].address.push(listening(8005));
+        let gateway = config::services::GatewayServiceConfig {
+            name: Name::given("DX"),
+            call: config::services::GatewayCall::Netrom { dst: id("VK2DOT") },
+            address: vec![listening(8006)],
+        };
+        services.gateway = vec![gateway.clone()];
+        let spawn = services.spawn[0].clone();
+        let table = Destinations::from_config(&config).unwrap();
+        let mut reached: Vec<_> = table
+            .listening()
+            .map(|Listening { service, binding }| {
+                let at = crate::transport::Address::Socket(binding.addr);
+                let reached = table.service_for(&at, Some(&service.destination()));
+                (binding.addr.port(), reached)
+            })
+            .collect();
+        reached.sort_by_key(|(port, _)| *port);
+        assert_eq!(
+            reached,
+            [
+                (8001, Service::Node),
+                (8002, Service::Bbs),
+                (8003, Service::Chat),
+                (8004, Service::Convers),
+                (8005, Service::Spawn(Arc::new(spawn))),
+                (8006, Service::Gateway(Arc::new(gateway))),
+            ]
+        );
     }
 
     #[test]

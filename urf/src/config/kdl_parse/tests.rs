@@ -1329,6 +1329,29 @@ services {
 }
 
 #[test]
+fn abtp_is_not_answered_over_telnet() {
+    assert_eq!(
+        parse("services { bbs { abtp { address tcp \"127.0.0.1\" 8010 } } }")
+            .unwrap_err()
+            .to_string(),
+        "configuration does not match the schema:\n  \
+         line 1: unknown address kind \"tcp\" in services > bbs > abtp; \
+         a abtp address is ax25 or netrom"
+    );
+    let addr = "127.0.0.1:8010".parse().unwrap();
+    let binding = config::services::TcpBinding { addr, tls: None };
+    assert_eq!(
+        config::services::AbtpService::new(vec![config::services::Address::Tcp(binding)]),
+        Err(config::services::AbtpOverTelnet(addr))
+    );
+    assert_eq!(
+        config::services::AbtpOverTelnet(addr).to_string(),
+        "telnet asks a caller to log in, which an ABTP partner cannot do: \
+         abtp answers at an ax25 or a netrom address"
+    );
+}
+
+#[test]
 fn the_bbs_answers_abtp_at_its_own_address() {
     let cfg = parse(
         r#"
@@ -1345,8 +1368,8 @@ services {
     .unwrap();
     let abtp = cfg.services.unwrap().bbs.unwrap().abtp.unwrap();
     assert_eq!(
-        abtp.address,
-        vec![
+        abtp.address(),
+        [
             config::services::Address::Ax25 {
                 id: station::Id::parse("N7LEM-3").unwrap(),
                 ports: crate::config::services::Ports::Every

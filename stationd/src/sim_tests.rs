@@ -468,9 +468,13 @@ fn station_config(
     config.services = Some(ServicesConfig {
         bbs: Some(MailConfig {
             address: vec![ServiceAddress::Ax25 { id: me, ports: Ports::Every }],
-            abtp: Some(AbtpService {
-                address: vec![ServiceAddress::Ax25 { id: abtp_id(&me), ports: Ports::Every }],
-            }),
+            abtp: Some(
+                AbtpService::new(vec![ServiceAddress::Ax25 {
+                    id: abtp_id(&me),
+                    ports: Ports::Every,
+                }])
+                .unwrap(),
+            ),
             forward_remotes: vec![partner(&peer, forwarding)],
             ..MailConfig::default()
         }),

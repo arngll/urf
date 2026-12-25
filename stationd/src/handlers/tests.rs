@@ -23,7 +23,10 @@ fn files(name: &str) -> TlsConfig {
 }
 
 fn listening(services: &str, certificate: Option<&TlsConfig>) -> Result<Vec<Listener>, String> {
-    listeners(&config(services), Path::new("/usr/lib/urf"), certificate).map_err(|e| e.to_string())
+    let config = config(services);
+    let destinations = Destinations::from_config(&config).unwrap();
+    listeners(&config, &destinations, Path::new("/usr/lib/urf"), certificate)
+        .map_err(|e| e.to_string())
 }
 
 #[test]
@@ -188,12 +191,75 @@ ttylink {
         Ok(vec![
             telnet("telnet", "192.0.2.1:23", "node", false),
             Listener { tls: Some(secured), ..telnet("telnet", "127.0.0.1:992", "node", true) },
-            telnet("spawn.WX", "127.0.0.1:8011", "service \"WX\"", true),
             telnet("ttylink", "192.0.2.1:87", "service \"ttylink\"", false),
+            telnet("spawn.WX", "127.0.0.1:8011", "service \"WX\"", true),
             ssh("ssh", "127.0.0.1:22", "node"),
             ssh("ttylink.operator", "127.0.0.1:9030", "operator \"KZ2X\""),
         ])
     );
+}
+
+#[test]
+fn every_kind_of_service_is_answered_over_telnet_at_each_tcp_address_in_its_block() {
+    let text = r#"services {
+    node { address tcp "127.0.0.1" 8001 }
+    bbs { address tcp "127.0.0.1" 8002 }
+    chat {
+        address ax25 "N7LEM-4"
+        address tcp "127.0.0.1" 8003
+        address tcp "192.0.2.1" 8003
+    }
+    convers { address tcp "127.0.0.1" 8004 }
+    spawn "WX" {
+        command "/usr/local/bin/wx"
+        address tcp "127.0.0.1" 8005
+        attach "pty"
+    }
+    gateway "DX" {
+        call netrom "DOTNOD"
+        address tcp "127.0.0.1" 8006
+    }
+}
+ttylink {
+    address tcp "127.0.0.1" 8007
+    operator { address tcp "127.0.0.1" 9030; callsign "KZ2X"; slots 1; }
+}"#;
+    let mut listed: Vec<_> = listening(text, None)
+        .unwrap()
+        .into_iter()
+        .filter(|listener| listener.protocol == Protocol::Telnet)
+        .map(|Listener { name, addr, stanza, .. }| (addr.to_string(), name, stanza))
+        .collect();
+    listed.sort();
+    let telnet = |addr: &str, name: &str, serves: &str, unproved: bool| {
+        let stanza = format!(
+            "telnet {{\n    {serves}\n    srp #false\n    \
+             unproved_may_transmit #{unproved}\n}}\n"
+        );
+        (addr.to_owned(), name.to_owned(), stanza)
+    };
+    assert_eq!(
+        listed,
+        [
+            telnet("127.0.0.1:8001", "node", "node", true),
+            telnet("127.0.0.1:8002", "bbs", "service \"the BBS\"", true),
+            telnet("127.0.0.1:8003", "chat", "service \"chat\"", true),
+            telnet("127.0.0.1:8004", "convers", "service \"the conference\"", true),
+            telnet("127.0.0.1:8005", "spawn.WX", "service \"WX\"", true),
+            telnet("127.0.0.1:8006", "gateway.DX", "service \"DX\"", true),
+            telnet("127.0.0.1:8007", "ttylink", "service \"ttylink\"", true),
+            telnet("192.0.2.1:8003", "chat", "service \"chat\"", false),
+        ]
+    );
+}
+
+#[test]
+fn a_services_listener_with_tls_presents_the_stations_certificate() {
+    let services = r#"services { bbs { address tcp "127.0.0.1" 8002 { tls {} } } }"#;
+    let listeners = listening(services, Some(&files("station"))).unwrap();
+    let presented: Vec<_> = listeners.into_iter().map(|listener| listener.tls).collect();
+    let station = Tls { starts: Starts::Immediately, files: files("station") };
+    assert_eq!(presented, [Some(station)]);
 }
 
 #[test]
