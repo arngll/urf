@@ -7,7 +7,7 @@ use station_api::v1;
 use super::Socket;
 
 const CHILD: &str = "URF_STATION_SOCKET_CHILD";
-const TEST: &str = "station::tests::a_child_reaches_stationd_over_the_socket_it_inherits";
+const TEST: &str = "stationd::tests::a_child_reaches_stationd_over_the_socket_it_inherits";
 
 struct Discipline;
 
