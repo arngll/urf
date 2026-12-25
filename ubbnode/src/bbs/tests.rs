@@ -378,6 +378,21 @@ async fn send_without_a_station_or_with_a_route_not_after_at_is_usage() {
 }
 
 #[tokio::test]
+async fn send_refuses_a_route_that_names_no_bbs() {
+    let t = TestBbs::new();
+    let mut ui = t.ui("N7LEM");
+    for (line, refused) in [
+        ("S W1AW @", "*** SEND: \"@\" does not name a BBS\n"),
+        ("SP W1AW @ no am", "*** SEND: \"@ no am\" does not name a BBS\n"),
+        ("SB WX @NOAM USA", "*** SEND: \"@NOAM USA\" does not name a BBS\n"),
+    ] {
+        assert_eq!(say(&mut ui, line).await, said(refused), "{line}");
+        assert!(ui.to_collect().is_none(), "{line} leaves nothing to collect");
+    }
+    assert_eq!(t.messages.message_count().await.unwrap(), 0);
+}
+
+#[tokio::test]
 async fn read_and_kill_by_selection() {
     let mut ui = make_text_ui();
     assert_eq!(say(&mut ui, "R 42").await, said("Message not found.\n"));
