@@ -150,6 +150,18 @@ enum Transfer {
     Didadit,
 }
 
+impl Transfer {
+    fn agreed(ours: SidFlags, theirs: SidFlags) -> Option<Self> {
+        // Negotiate DIDADIT — both sides must advertise.
+        // DIDADIT and B2 are mutually exclusive; DIDADIT wins.
+        if ours.contains(SidFlags::DIDADIT) && theirs.contains(SidFlags::DIDADIT) {
+            Some(Self::Didadit)
+        } else {
+            ours.bodies(theirs).map(Self::Blocks)
+        }
+    }
+}
+
 #[derive(Debug)]
 struct Proposed {
     proposal: Proposal,
@@ -411,21 +423,16 @@ impl AwaitingSid {
 
     fn process_line(self, line: &str) -> (Vec<FwdAction>, Transition) {
         if let Some(flags) = sid::parse_sid(line) {
-            // Negotiate DIDADIT — both sides must advertise.
-            // DIDADIT and B2 are mutually exclusive; DIDADIT wins.
-            let agreed =
-                if flags.contains(SidFlags::DIDADIT) && self.our_sid.contains(SidFlags::DIDADIT) {
-                    Agreed::Transfer(Transfer::Didadit)
-                } else if let Some(bodies) = self.our_sid.bodies(flags) {
-                    Agreed::Transfer(Transfer::Blocks(bodies))
-                } else if let Forwarding::Mbl { ctrl_z } = self.forwarding {
-                    Agreed::Mbl { ctrl_z }
-                } else {
-                    return (
-                        vec![FwdAction::Error(Error::NoCompressedForwarding)],
-                        Transition::Done(End::Disconnect),
-                    );
-                };
+            let agreed = if let Some(transfer) = Transfer::agreed(self.our_sid, flags) {
+                Agreed::Transfer(transfer)
+            } else if let Forwarding::Mbl { ctrl_z } = self.forwarding {
+                Agreed::Mbl { ctrl_z }
+            } else {
+                return (
+                    vec![FwdAction::Error(Error::NoCompressedForwarding)],
+                    Transition::Done(End::Disconnect),
+                );
+            };
             let awaiting =
                 AwaitingPrompt { our_sid: self.our_sid, agreed, tx_queue: self.tx_queue };
             (Vec::new(), Transition::Line(LinePhase::AwaitingPrompt(awaiting)))
@@ -462,13 +469,7 @@ impl LinePhase {
         tx_queue: Vec<TxEntry>,
         partner: Option<&ForwardRemoteConfig>,
     ) -> Result<Self, Error> {
-        let transfer = if theirs.contains(SidFlags::DIDADIT) && ours.contains(SidFlags::DIDADIT) {
-            Transfer::Didadit
-        } else if let Some(bodies) = ours.bodies(theirs) {
-            Transfer::Blocks(bodies)
-        } else {
-            return Err(Error::NoCompressedForwarding);
-        };
+        let transfer = Transfer::agreed(ours, theirs).ok_or(Error::NoCompressedForwarding)?;
         let max_block = partner.map_or(DEFAULT_MAX_FBB_BLOCK_SIZE, |p| p.max_fbb_block_size);
         let queue = Queue { entries: tx_queue, max_block };
         Ok(Self::ReceivingProposals(ReceivingProposals::new(transfer, Vec::new(), queue)))
