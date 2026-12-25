@@ -350,6 +350,7 @@ fn matches(pattern: &str, name: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use urf::types::message::testing::area;
     use urf::types::station::testing::who;
     use userd_client::auth::Login;
 
@@ -429,7 +430,7 @@ mod tests {
     fn select_sets_mailbox() {
         let mut s = Session::new();
         s.authenticate(who("N7LEM"), Login { sysop: false });
-        s.select(Mailbox::Inbox, Access::ReadWrite, vec![test_msg(10), test_msg(20)]);
+        s.select(area("/N7LEM"), Access::ReadWrite, vec![test_msg(10), test_msg(20)]);
         assert!(s.is_selected());
         assert_eq!(s.messages(), [test_msg(10), test_msg(20)]);
     }
@@ -439,7 +440,7 @@ mod tests {
     #[test]
     fn resolve_set_seq_mode() {
         let mut s = Session::new();
-        s.select(Mailbox::Inbox, Access::ReadWrite, vec![test_msg(10), test_msg(20), test_msg(30)]);
+        s.select(area("/N7LEM"), Access::ReadWrite, vec![test_msg(10), test_msg(20), test_msg(30)]);
         let indices = s.resolve_set(&[(1, 2)], false);
         assert_eq!(indices, vec![0, 1]);
     }
@@ -447,7 +448,7 @@ mod tests {
     #[test]
     fn resolve_set_uid_mode() {
         let mut s = Session::new();
-        s.select(Mailbox::Inbox, Access::ReadWrite, vec![test_msg(10), test_msg(20), test_msg(30)]);
+        s.select(area("/N7LEM"), Access::ReadWrite, vec![test_msg(10), test_msg(20), test_msg(30)]);
         let indices = s.resolve_set(&[(20, 30)], true);
         assert_eq!(indices, vec![1, 2]);
     }
@@ -455,7 +456,7 @@ mod tests {
     #[test]
     fn resolve_set_reversed_range() {
         let mut s = Session::new();
-        s.select(Mailbox::Inbox, Access::ReadWrite, vec![test_msg(10), test_msg(20)]);
+        s.select(area("/N7LEM"), Access::ReadWrite, vec![test_msg(10), test_msg(20)]);
         let indices = s.resolve_set(&[(2, 1)], false);
         assert_eq!(indices, vec![0, 1]);
     }
@@ -470,7 +471,7 @@ mod tests {
     #[test]
     fn resolve_set_no_duplicates() {
         let mut s = Session::new();
-        s.select(Mailbox::Inbox, Access::ReadWrite, vec![test_msg(10), test_msg(20)]);
+        s.select(area("/N7LEM"), Access::ReadWrite, vec![test_msg(10), test_msg(20)]);
         // Overlapping ranges should not produce duplicate indices.
         let indices = s.resolve_set(&[(1, 2), (1, 1)], false);
         assert_eq!(indices, vec![0, 1]);
@@ -481,14 +482,14 @@ mod tests {
     #[test]
     fn max_value_seq_mode() {
         let mut s = Session::new();
-        s.select(Mailbox::Inbox, Access::ReadWrite, vec![test_msg(10), test_msg(20), test_msg(30)]);
+        s.select(area("/N7LEM"), Access::ReadWrite, vec![test_msg(10), test_msg(20), test_msg(30)]);
         assert_eq!(s.max_value(false), 3);
     }
 
     #[test]
     fn max_value_uid_mode() {
         let mut s = Session::new();
-        s.select(Mailbox::Inbox, Access::ReadWrite, vec![test_msg(10), test_msg(20), test_msg(30)]);
+        s.select(area("/N7LEM"), Access::ReadWrite, vec![test_msg(10), test_msg(20), test_msg(30)]);
         assert_eq!(s.max_value(true), 30);
     }
 
@@ -504,7 +505,7 @@ mod tests {
     #[test]
     fn expunge_removes_deleted_and_renumbers() {
         let mut s = Session::new();
-        s.select(Mailbox::Inbox, Access::ReadWrite, vec![test_msg(10), test_msg(20), test_msg(30)]);
+        s.select(area("/N7LEM"), Access::ReadWrite, vec![test_msg(10), test_msg(20), test_msg(30)]);
         s.set_deleted_at(1, true); // msg 20
 
         assert_eq!(s.expunge(), vec![(NonZeroU32::new(2).unwrap(), message::Id(20))]);
@@ -516,7 +517,7 @@ mod tests {
     #[test]
     fn expunge_no_deleted_is_noop() {
         let mut s = Session::new();
-        s.select(Mailbox::Inbox, Access::ReadWrite, vec![test_msg(10), test_msg(20)]);
+        s.select(area("/N7LEM"), Access::ReadWrite, vec![test_msg(10), test_msg(20)]);
         assert_eq!(s.expunge(), Vec::<(NonZeroU32, message::Id)>::new());
         assert_eq!(s.messages(), [test_msg(10), test_msg(20)]);
     }
@@ -524,7 +525,7 @@ mod tests {
     #[test]
     fn expunge_all_deleted() {
         let mut s = Session::new();
-        s.select(Mailbox::Inbox, Access::ReadWrite, vec![test_msg(10), test_msg(20)]);
+        s.select(area("/N7LEM"), Access::ReadWrite, vec![test_msg(10), test_msg(20)]);
         s.set_deleted_at(0, true);
         s.set_deleted_at(1, true);
         assert_eq!(
@@ -540,7 +541,7 @@ mod tests {
     fn close_expunges_and_deselects() {
         let mut s = Session::new();
         s.authenticate(who("N7LEM"), Login { sysop: false });
-        s.select(Mailbox::Inbox, Access::ReadWrite, vec![test_msg(10), test_msg(20)]);
+        s.select(area("/N7LEM"), Access::ReadWrite, vec![test_msg(10), test_msg(20)]);
         s.set_deleted_at(0, true);
 
         let killed = s.close();
@@ -556,7 +557,7 @@ mod tests {
     #[test]
     fn set_deleted_at_out_of_range_is_noop() {
         let mut s = Session::new();
-        s.select(Mailbox::Inbox, Access::ReadWrite, vec![test_msg(10)]);
+        s.select(area("/N7LEM"), Access::ReadWrite, vec![test_msg(10)]);
         s.set_deleted_at(99, true); // out of range
         assert!(!s.messages()[0].deleted);
     }
@@ -570,7 +571,7 @@ mod tests {
         let hdr = test_message("W1AW", "N7LEM", "Hello");
         store.create_message(hdr, "body text").unwrap();
 
-        let msgs = load_mailbox(&store, &who("N7LEM"), &Mailbox::Inbox).unwrap();
+        let msgs = load_mailbox(&store, &who("N7LEM"), &area("/N7LEM")).unwrap();
         assert_eq!(
             msgs,
             [MailboxMessage {
@@ -591,7 +592,7 @@ mod tests {
             store.create_message(test_message("W1AW", to, "Hello"), "body").unwrap();
         }
         store.kill_message(message::Id(4), Requester::Station).unwrap();
-        let msgs = load_mailbox(&store, &who("N7LEM"), &Mailbox::Inbox).unwrap();
+        let msgs = load_mailbox(&store, &who("N7LEM"), &area("/N7LEM")).unwrap();
         let uids: Vec<(u32, message::Id)> =
             msgs.iter().map(|msg| (msg.uid.get(), msg.header.id)).collect();
         assert_eq!(uids, [(1, message::Id(2)), (3, message::Id(5))]);
@@ -616,13 +617,13 @@ mod tests {
             store.create_message(sent, "body").unwrap();
         }
         store.kill_message(message::Id(2), Requester::Station).unwrap();
-        let msgs = load_mailbox(&store, &who("N7LEM"), &Mailbox::Sent).unwrap();
+        let msgs = load_mailbox(&store, &who("N7LEM"), &area("/N7LEM/SENT")).unwrap();
         let uids: Vec<(u32, message::Id)> =
             msgs.iter().map(|msg| (msg.uid.get(), msg.header.id)).collect();
         assert_eq!(uids, [(2, message::Id(3)), (3, message::Id(5)), (4, message::Id(6))]);
         assert_eq!(uid_next(&msgs).get(), 5);
         assert_eq!(unseen(&msgs), 0);
-        let inbox = load_mailbox(&store, &who("N7LEM"), &Mailbox::Inbox).unwrap();
+        let inbox = load_mailbox(&store, &who("N7LEM"), &area("/N7LEM")).unwrap();
         let uids: Vec<(u32, message::Id)> =
             inbox.iter().map(|msg| (msg.uid.get(), msg.header.id)).collect();
         assert_eq!(uids, [(1, message::Id(1)), (2, message::Id(6))]);
@@ -637,7 +638,7 @@ mod tests {
         hdr.msg_type = message::Type::Bulletin;
         store.create_message(hdr, "wx data").unwrap();
 
-        let msgs = load_mailbox(&store, &who("N7LEM"), &Mailbox::Bulletins("WX".into())).unwrap();
+        let msgs = load_mailbox(&store, &who("N7LEM"), &area("/WX")).unwrap();
         assert_eq!(
             msgs,
             [MailboxMessage {
@@ -662,44 +663,103 @@ mod tests {
         store
     }
 
-    #[test]
-    fn a_mailboxs_name_is_its_areas_path_with_inbox_for_the_users_own_area() {
-        assert_eq!(Mailbox::Inbox.to_string(), "INBOX");
-        assert_eq!(Mailbox::Sent.to_string(), "INBOX/SENT");
-        assert_eq!(Mailbox::Bulletins("WX".into()).to_string(), "WX");
+    fn uids(msgs: &[MailboxMessage]) -> Vec<(u32, message::Id)> {
+        msgs.iter().map(|msg| (msg.uid.get(), msg.header.id)).collect()
     }
 
     #[test]
-    fn a_mailbox_is_found_by_its_name_in_any_case() {
-        let store = store_with_bulletins_to(&["WX"]);
-        for (name, mailbox) in [
-            ("inbox", Mailbox::Inbox),
-            ("INBOX", Mailbox::Inbox),
-            ("INBOX/SENT", Mailbox::Sent),
-            ("Inbox/Sent", Mailbox::Sent),
-            ("WX", Mailbox::Bulletins("WX".into())),
-            ("wx", Mailbox::Bulletins("WX".into())),
+    fn the_inbox_has_every_message_of_the_users_area_whatever_its_type_by_its_number() {
+        let store = messagesd::test_util::served().client.messages;
+        for (msg_type, to) in [
+            (message::Type::Personal, "N7LEM"),
+            (message::Type::Bulletin, "N7LEM"),
+            (message::Type::Bulletin, "WX"),
+            (message::Type::Traffic, "N7LEM"),
+            (message::Type::Personal, "N7LEM"),
         ] {
-            assert_eq!(find_mailbox(&store, name).unwrap(), Some(mailbox), "{name}");
+            let mut new = test_message("W1AW", to, "Hello");
+            new.msg_type = msg_type;
+            store.create_message(new, "body").unwrap();
+        }
+        let inbox = load_mailbox(&store, &who("N7LEM"), &area("/N7LEM")).unwrap();
+        assert_eq!(
+            uids(&inbox),
+            [(1, message::Id(1)), (2, message::Id(2)), (3, message::Id(4)), (4, message::Id(5))]
+        );
+    }
+
+    #[test]
+    fn another_users_area_has_only_what_the_user_may_read() {
+        let store = store_with_bulletins_to(&["K1ABC"]);
+        store.create_message(test_message("W1AW", "K1ABC", "Private"), "body").unwrap();
+        let msgs = load_mailbox(&store, &who("N7LEM"), &area("/K1ABC")).unwrap();
+        assert_eq!(uids(&msgs), [(1, message::Id(1))]);
+    }
+
+    #[test]
+    fn a_mailboxs_name_is_its_areas_path_with_inbox_for_the_users_own_area() {
+        let name = |path| name_of(&area(path), &who("N7LEM"));
+        assert_eq!(name("/N7LEM"), "INBOX");
+        assert_eq!(name("/N7LEM/SENT"), "INBOX/SENT");
+        assert_eq!(name("/WX"), "WX");
+        assert_eq!(name("/WX/N7LEM"), "WX/N7LEM");
+        assert_eq!(name("/K1ABC/SENT"), "K1ABC/SENT");
+    }
+
+    #[test]
+    fn a_mailboxs_name_is_read_into_an_area_in_any_case() {
+        let named = |name| area_named(name, &who("N7LEM"));
+        assert_eq!(named("INBOX"), Some(area("/N7LEM")));
+        assert_eq!(named("Inbox/Sent"), Some(area("/N7LEM/SENT")));
+        assert_eq!(named("n7lem"), Some(area("/N7LEM")));
+        assert_eq!(named("wx"), Some(area("/WX")));
+        assert_eq!(named("WX/INBOX"), Some(area("/WX/INBOX")));
+        for bad in ["", "/WX", "WX/", "INBOX/", "INBOX//SENT"] {
+            assert_eq!(named(bad), None, "{bad:?}");
         }
     }
 
     #[test]
-    fn a_name_that_list_does_not_give_is_no_mailbox() {
+    fn a_mailbox_is_found_by_the_name_of_its_area() {
+        let store = store_with_bulletins_to(&["WX"]);
+        for (name, path) in [
+            ("inbox", "/N7LEM"),
+            ("N7LEM", "/N7LEM"),
+            ("Inbox/Sent", "/N7LEM/SENT"),
+            ("N7LEM/SENT", "/N7LEM/SENT"),
+            ("WX", "/WX"),
+            ("wx", "/WX"),
+        ] {
+            let found = find_mailbox(&store, &who("N7LEM"), name).unwrap();
+            assert_eq!(found, Some(area(path)), "{name}");
+        }
+    }
+
+    #[test]
+    fn an_area_that_is_not_among_the_mailboxes_is_no_mailbox() {
         let store = store_with_bulletins_to(&["WX"]);
         store.create_message(test_message("W1AW", "K1ABC", "Private"), "body").unwrap();
         for name in ["", "Drafts", "SENT", "/WX", "WX/", "WX/NE", "K1ABC", "W1AW/SENT"] {
-            assert_eq!(find_mailbox(&store, name).unwrap(), None, "{name:?}");
+            let found = find_mailbox(&store, &who("N7LEM"), name).unwrap();
+            assert_eq!(found, None, "{name:?}");
         }
     }
 
+    fn listed(store: &messagesd_client::message::Handle) -> Vec<String> {
+        let mailboxes = list_mailboxes(store, &who("N7LEM")).unwrap();
+        mailboxes.iter().map(ToString::to_string).collect()
+    }
+
     #[test]
-    fn inbox_is_the_users_own_area_even_when_a_bulletin_is_addressed_to_inbox() {
+    fn an_area_named_inbox_is_no_mailbox_because_inbox_names_the_users_own() {
         let store = store_with_bulletins_to(&["INBOX", "WX"]);
-        assert_eq!(
-            list_mailboxes(&store).unwrap(),
-            [Mailbox::Inbox, Mailbox::Sent, Mailbox::Bulletins("WX".into())]
-        );
+        assert_eq!(listed(&store), ["/N7LEM", "/N7LEM/SENT", "/WX"]);
+    }
+
+    #[test]
+    fn a_users_own_area_is_listed_once_when_it_has_bulletins_too() {
+        let store = store_with_bulletins_to(&["K1ABC", "N7LEM"]);
+        assert_eq!(listed(&store), ["/N7LEM", "/N7LEM/SENT", "/K1ABC"]);
     }
 
     #[test]
@@ -725,35 +785,21 @@ mod tests {
     // ── list_mailboxes ───────────────────────────────────────
 
     #[test]
-    fn list_mailboxes_includes_inbox_sent_and_categories() {
+    fn list_mailboxes_includes_the_users_areas_and_the_bulletin_areas() {
         let store = store_with_bulletins_to(&["WX", "DX"]);
-        let mailboxes = list_mailboxes(&store).unwrap();
-        assert_eq!(
-            mailboxes,
-            [
-                Mailbox::Inbox,
-                Mailbox::Sent,
-                Mailbox::Bulletins("DX".into()),
-                Mailbox::Bulletins("WX".into())
-            ]
-        );
+        assert_eq!(listed(&store), ["/N7LEM", "/N7LEM/SENT", "/DX", "/WX"]);
     }
 
     #[test]
     fn a_category_with_only_killed_bulletins_is_no_mailbox() {
         let store = store_with_bulletins_to(&["WX", "OLD"]);
         store.kill_message(message::Id(2), Requester::Station).unwrap();
-
-        assert_eq!(
-            list_mailboxes(&store).unwrap(),
-            [Mailbox::Inbox, Mailbox::Sent, Mailbox::Bulletins("WX".into())]
-        );
+        assert_eq!(listed(&store), ["/N7LEM", "/N7LEM/SENT", "/WX"]);
     }
 
     #[test]
     fn list_mailboxes_empty_store() {
         let store = messagesd::test_util::served().client.messages;
-        let mailboxes = list_mailboxes(&store).unwrap();
-        assert_eq!(mailboxes, vec![Mailbox::Inbox, Mailbox::Sent]);
+        assert_eq!(listed(&store), ["/N7LEM", "/N7LEM/SENT"]);
     }
 }

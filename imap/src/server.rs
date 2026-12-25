@@ -1293,10 +1293,18 @@ mod tests {
     }
 
     fn create_bulletin(ts: &messagesd::test_util::TestStation) -> message::Id {
+        create_of_type(ts, message::Type::Bulletin, "WX")
+    }
+
+    fn create_of_type(
+        ts: &messagesd::test_util::TestStation,
+        msg_type: message::Type,
+        to: &str,
+    ) -> message::Id {
         let new = urf::types::message::testing::new_message(
-            message::Type::Bulletin,
+            msg_type,
             "N7LEM",
-            "WX",
+            to,
             "Forecast",
             jiff::Timestamp::constant(1_700_000_000, 0),
         );
@@ -1337,6 +1345,71 @@ mod tests {
              * LSUB () \"/\" WX\r\n\
              A7 OK LSUB completed\r\n"
         );
+    }
+
+    #[tokio::test]
+    async fn a_bulletin_to_the_users_callsign_is_in_the_inbox_and_not_in_a_mailbox_of_its_own() {
+        let (ts, _cancel) = messagesd::test_util::spawn_station();
+        create_message(&ts);
+        create_of_type(&ts, message::Type::Bulletin, "W1AW");
+        create_message(&ts);
+        let mut conn = connection(&ts);
+        assert_eq!(
+            answer(&mut conn, "A2 LIST \"\" *"),
+            "* LIST () \"/\" INBOX\r\n\
+             * LIST () \"/\" INBOX/SENT\r\n\
+             A2 OK LIST completed\r\n"
+        );
+        let selected = "* 3 EXISTS\r\n\
+                        * 0 RECENT\r\n\
+                        * FLAGS (\\Seen \\Deleted)\r\n\
+                        * OK [UIDVALIDITY 1] UIDs valid\r\n\
+                        * OK [UIDNEXT 4] Predicted next UID\r\n\
+                        * OK [UNSEEN 1] Unseen messages\r\n\
+                        * OK [PERMANENTFLAGS (\\Seen \\Deleted)] Permanent flags\r\n";
+        for name in ["INBOX", "W1AW"] {
+            assert_eq!(
+                answer(&mut conn, &format!("A3 SELECT {name}")),
+                format!("{selected}A3 OK [READ-WRITE] SELECT completed\r\n"),
+                "{name}"
+            );
+        }
+        assert_eq!(
+            answer(&mut conn, "A4 FETCH 1:* (UID BODY.PEEK[TEXT])"),
+            "* 1 FETCH (UID 1 BODY[TEXT] {4}\r\ntext)\r\n\
+             * 2 FETCH (UID 2 BODY[TEXT] {5}\r\nSunny)\r\n\
+             * 3 FETCH (UID 3 BODY[TEXT] {4}\r\ntext)\r\n\
+             A4 OK FETCH completed\r\n"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_bulletin_or_traffic_in_the_inbox_is_seen_only_in_the_session_that_read_it() {
+        for msg_type in [message::Type::Bulletin, message::Type::Traffic] {
+            let (ts, _cancel) = messagesd::test_util::spawn_station();
+            let id = create_of_type(&ts, msg_type, "W1AW");
+            let mut conn = connection(&ts);
+            assert_eq!(
+                answer(&mut conn, "A2 STORE 1 +FLAGS (\\Seen)"),
+                "* 1 FETCH (FLAGS (\\Seen))\r\nA2 OK STORE completed\r\n",
+                "{msg_type:?}"
+            );
+            assert_eq!(read_at(&ts, id), None, "{msg_type:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn what_a_sender_reads_in_a_bulletin_area_is_not_marked_read() {
+        let (ts, _cancel) = messagesd::test_util::spawn_station();
+        create_bulletin(&ts);
+        let id = create(&ts, ("N7LEM", "WX"), "To the forecaster", 1_700_000_000, "text");
+        let mut conn = connection_as(&ts, "N7LEM", Login { sysop: false });
+        answer(&mut conn, "A2 SELECT WX");
+        assert_eq!(
+            answer(&mut conn, "A3 STORE 2 +FLAGS (\\Seen)"),
+            "* 2 FETCH (FLAGS (\\Seen))\r\nA3 OK STORE completed\r\n"
+        );
+        assert_eq!(read_at(&ts, id), None);
     }
 
     #[tokio::test]
@@ -1544,7 +1617,7 @@ mod tests {
             header: ts.messagesd.messages.get_header(id, Requester::Station).unwrap().unwrap(),
             deleted: false,
         };
-        conn.session.select(session::Mailbox::Inbox, Access::ReadWrite, vec![theirs]);
+        conn.session.select(message::testing::area("/W1AW"), Access::ReadWrite, vec![theirs]);
         assert_eq!(
             answer(&mut conn, "A2 FETCH 1 BODY[TEXT]"),
             "A2 NO Some messages could not be read\r\n"
