@@ -252,3 +252,35 @@ fn an_abort_does_not_wait_behind_what_the_session_wrote() {
     writer.abort(Some(clear));
     assert_eq!(attachment.aborts().try_recv(), Ok(Some(clear)));
 }
+
+#[test]
+fn a_link_with_no_room_for_a_write_is_asked_to_come_down_at_once_and_after_the_writes() {
+    let (attachment, session) = attach();
+    let (_reader, writer) = session.split();
+    let write = Bytes::from_static(b"x");
+    for _ in 0..DOWN_CAPACITY {
+        writer.try_send(Pid::NoLayer3, write.clone()).unwrap();
+    }
+    assert_eq!(writer.try_send(Pid::NoLayer3, write.clone()), Err(NotTaken::Full(write.clone())));
+    let asking = std::thread::spawn(move || writer.disconnect());
+    testkit::polled(std::time::Duration::from_secs(5), || asking.is_finished().then_some(()))
+        .expect("asking for a disconnect waits for no room");
+    assert_eq!(asking.join().unwrap(), Ok(()));
+
+    let mut expected: Vec<Request> = (0..DOWN_CAPACITY)
+        .map(|_| Request::Data { pid: Pid::NoLayer3, data: write.clone() })
+        .collect();
+    expected.push(Request::Disconnect(None));
+    assert_eq!(attachment.all_asked(), expected);
+}
+
+#[test]
+fn a_session_that_hangs_up_on_a_link_with_no_room_still_has_its_cause_heard() {
+    let (attachment, session) = attach();
+    for _ in 0..DOWN_CAPACITY {
+        session.writer.try_send(Pid::NoLayer3, Bytes::from_static(b"x")).unwrap();
+    }
+    let clear = Clear { cause: 0x11, diagnostic: 3 };
+    session.hang_up(Some(clear));
+    assert_eq!(attachment.all_asked().last(), Some(&Request::Disconnect(Some(clear))));
+}

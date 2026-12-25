@@ -2096,6 +2096,41 @@ fn a_user_that_hangs_up_is_cleared_after_what_it_wrote() {
     assert_eq!(r.heard(), vec![on(lci(1), clear_request(Cause::DteOriginated))]);
 }
 
+#[test]
+fn a_user_that_hangs_up_with_its_calls_queue_full_does_not_stop_the_thread_and_is_cleared_last() {
+    let (mut rose, r, link) = user_connected_through_r();
+    let pieces: [&'static [u8]; crate::session::DOWN_CAPACITY] =
+        [b"0", b"1", b"2", b"3", b"4", b"5", b"6", b"7"];
+    for piece in pieces {
+        link.say(from_the_user(urf_protocol::ax25::Pid::NoLayer3, piece));
+    }
+    rose.tend();
+    link.send_closed(crate::session::Closed::Normal);
+    let tending = std::thread::spawn(move || {
+        rose.tend();
+        rose
+    });
+    testkit::polled(HEARD_WITHIN, || tending.is_finished().then_some(()))
+        .expect("the ROSE thread does not wait for room in a queue it empties");
+    let mut rose = tending.join().unwrap();
+
+    let cleared = on(lci(1), clear_request(Cause::DteOriginated));
+    let mut heard = Vec::new();
+    for _ in 0..=pieces.len() {
+        settle(&mut rose);
+        heard.extend(r.heard());
+        if heard.last() == Some(&cleared) {
+            break;
+        }
+        let nr = urf_protocol::seq::Seq::new((heard.len() % 8) as u8, urf_protocol::seq::Mod8);
+        r.sends(&mut rose, &on(lci(1), PacketBody::Rr { nr: nr.unwrap() }));
+    }
+    let mut expected: Vec<Packet> =
+        (0..).zip(pieces).map(|(ns, piece)| on(lci(1), data(ns, 0, piece))).collect();
+    expected.push(cleared);
+    assert_eq!(heard, expected);
+}
+
 // --- calls put through to users on the user port ---
 
 /// A ROSE thread at [`HERE`], NJ7P-3 on its one port, which is its
