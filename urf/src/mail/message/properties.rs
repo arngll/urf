@@ -53,6 +53,20 @@ proptest! {
     }
 
     #[test]
+    fn any_text_of_a_message_is_a_bbs_or_is_refused(text in any::<String>()) {
+        let trimmed = text.trim();
+        let a_bbs = !trimmed.is_empty() && !trimmed.contains(char::is_whitespace);
+        match At::from_wire("at", &text) {
+            Ok(at) => {
+                prop_assert!(a_bbs);
+                prop_assert_eq!(at.as_str(), trimmed.to_ascii_uppercase());
+                prop_assert_eq!(At::from_wire("at", at.as_str()).ok(), Some(at));
+            }
+            Err(_) => prop_assert!(!a_bbs),
+        }
+    }
+
+    #[test]
     fn a_destination_typed_as_to_at_reads_back(
         to in "[^@\\s]+",
         at in proptest::option::of("[^\\s]+"),

@@ -865,6 +865,10 @@
     "round_trip": "urf interface::tests::a_name_of_the_kernels_characters_reads_back_as_written",
     "never_panics": "urf interface::tests::any_text_is_refused_or_is_a_name_written_as_it"
   },
+  "urf/src/mail/message.rs::At": {
+    "round_trip": "urf mail::message::properties::any_text_of_a_message_is_a_bbs_or_is_refused",
+    "never_panics": "urf mail::message::properties::any_text_of_a_message_is_a_bbs_or_is_refused"
+  },
   "urf/src/mail/message.rs::Destination": {
     "decode_only": "parse reads a destination as it is typed; a destination is written as its columns, not as one text",
     "never_panics": "urf mail::message::properties::any_text_is_a_destination_or_is_refused"
