@@ -63,8 +63,9 @@ stationd uses the same function for the radio calls it still answers, so
 the two cannot come to treat a caller differently.
 
 For any other session, `ubbnode` reads standard input and writes standard
-output, and stationd runs the discipline and changes it when `ubbnode`
-asks on the station socket ([tty](../../stationd/design/tty.md)).
+output.  The program that started it, `telnet`, `ssh` or `webd`, has the
+session's circuit, runs the discipline, and changes it when `ubbnode`
+asks on descriptor 3 ([tty](../../stationd/design/tty.md)).
 
 The discipline starts in cooked mode for every service.  An ABTP session
 switches to raw mode when it first reads.  Input is processed only when
