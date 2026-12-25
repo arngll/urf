@@ -41,6 +41,7 @@ use unftp_core::auth::{
 use unftp_core::storage::{self, Fileinfo, Metadata, Permissions, StorageBackend};
 
 use internet_utils::files;
+use internet_utils::serve::end_if_unread;
 use internet_utils::services;
 use messagesd_client::message::{self, Requester};
 
@@ -456,6 +457,7 @@ fn claimed(address: SocketAddr) -> io::Result<TcpSocket> {
         SocketAddr::V6(_) => TcpSocket::new_v6()?,
     };
     socket.set_reuseaddr(true)?;
+    end_if_unread(&socket)?;
     socket.bind(address)?;
     rustix::net::listen(&socket, BACKLOG)?;
     Ok(socket)

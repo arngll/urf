@@ -352,12 +352,37 @@ limit of its own, is watched by TCP.  `Handler::started` turns on
 keepalive for the connection of every handler.  After five minutes without
 traffic the kernel asks the client's host whether the connection still
 exists.  A host that is there answers by itself, however long its user is
-silent.  If none answers, the kernel ends the connection, and with Linux's
-usual settings that takes about eleven minutes more.
+silent.  If none answers, the kernel ends the connection about fifteen
+minutes after it last heard from that host.
 
 The wait is `internet_utils::serve::unless_silent`, which `Lines` applies
 to each line it reads.  `telnet` limits the time a caller has to log in,
 and after that a session is ended by the program that serves it.
+
+### When a client does not read
+
+A client can also be there and send commands, but not read the answers.
+TCP then holds back what the handler writes, and because the client's host
+still answers the probes, keepalive does not end the connection.  A
+handler would wait to write its next line for as long as the client liked.
+
+`internet_utils::serve::end_if_unread` sets the time that TCP allows for
+this, which is 15 minutes (the `TCP_USER_TIMEOUT` option of Linux).  When
+the client's host has accepted nothing for that long, although there is
+something to send, the kernel ends the connection and the handler's write
+fails.  A client that reads slowly is kept, because the time starts again
+whenever it makes room for more.  The client is told nothing, because it
+would not read that either.
+
+`Handler::started` sets the limit on the connection of every handler.  The
+limit is a property of the connection and not of a stream wrapped around
+it, because the IMAP and FTP libraries take the connection itself and do
+their own writing.  `ftp` sets it on its passive ports as well, and the
+connections that carry files and listings inherit it from them.  Fifteen
+minutes is about as long as Linux goes on sending to a host that has
+vanished.  It is also longer than the five minutes after which the node,
+unless its user sets another time, ends an idle session, so a user who
+stops the output of a terminal for a while is seldom cut off by it.
 
 ### FTP's passive ports
 
@@ -465,10 +490,11 @@ it leaves nothing behind that the next stationd would run into.
 takes the connection from descriptor 0, reads the environment into typed
 values (`Given`) and the stanza into its settings, loads the certificate,
 connects to stationd, and sets up logging on standard error.  It also
-turns on TCP keepalive.  A variable that is missing or malformed is an
-error that names it.  It points descriptors 0 and 1 at `/dev/null` once it
-has the connection, so that closing the connection closes it and nothing
-printed by accident reaches the client.
+turns on TCP keepalive and limits how long the client may leave what it is
+sent unread.  A variable that is missing or malformed is an error that
+names it.  It points descriptors 0 and 1 at `/dev/null` once it has the
+connection, so that closing the connection closes it and nothing printed
+by accident reaches the client.
 
 `Handler::serve` runs the conversation until it ends or SIGTERM arrives.
 The conversation receives the connection as `Opened`: either `Secured`,

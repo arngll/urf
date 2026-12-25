@@ -16,7 +16,7 @@ use tokio_rustls::server::TlsStream;
 use tokio_util::either::Either;
 use tokio_util::sync::CancellationToken;
 
-use crate::serve::Connection;
+use crate::serve::{self, Connection};
 use crate::tls::{self, HandshakeError, TlsError, TlsState};
 use urf::shutdown::Signals;
 use urf::station;
@@ -317,6 +317,7 @@ fn inherited_connection() -> std::io::Result<TcpStream> {
     stream.local_addr()?;
     rustix::net::sockopt::set_socket_keepalive(&stream, true)?;
     rustix::net::sockopt::set_tcp_keepidle(&stream, PROBED_AFTER)?;
+    serve::end_if_unread(&stream)?;
     stream.set_nonblocking(true)?;
     TcpStream::from_std(stream)
 }

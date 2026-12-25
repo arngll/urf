@@ -4,6 +4,7 @@
 
 use std::future::Future;
 use std::net::SocketAddr;
+use std::os::fd::AsFd;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -134,6 +135,12 @@ pub async fn unless_silent<T>(
     heard: impl Future<Output = T>,
 ) -> Result<T, Silent> {
     tokio::time::timeout(limit, heard).await.map_err(|_| Silent(limit))
+}
+
+const MOST_UNREAD_MILLIS: u32 = 15 * 60 * 1000;
+
+pub fn end_if_unread(socket: impl AsFd) -> std::io::Result<()> {
+    Ok(rustix::net::sockopt::set_tcp_user_timeout(socket, MOST_UNREAD_MILLIS)?)
 }
 
 #[derive(Debug, thiserror::Error)]
