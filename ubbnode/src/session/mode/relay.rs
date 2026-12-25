@@ -120,6 +120,7 @@ pub(super) async fn relay<M: Relay>(
     tty: &mut Tty,
     state: &mut State,
 ) -> Option<Leave> {
+    let mut output = state.output_once_quiet(tty);
     loop {
         let idle_deadline = state.idle_deadline();
         let shown = tokio::select! {
@@ -139,16 +140,21 @@ pub(super) async fn relay<M: Relay>(
                 };
                 mode.heard(&down)
             }
+            () = output.moved() => {
+                state.touch();
+                None
+            }
             () = tokio::time::sleep_until(idle_deadline) => {
                 tty.timed_out().await;
                 state.touch();
                 return Some(Leave::Back);
             }
         };
-        if let Some(text) = shown
-            && tty.send(&text).await.is_err()
-        {
-            return None;
+        if let Some(text) = shown {
+            if tty.send(&text).await.is_err() {
+                return None;
+            }
+            output = state.output_once_quiet(tty);
         }
     }
 }

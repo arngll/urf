@@ -1,10 +1,15 @@
 // SPDX-License-Identifier: ISC
 
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+
 use tokio::sync::{mpsc, oneshot};
 use tokio_util::sync::CancellationToken;
 
 use super::calls::{self, Carries};
-use crate::circuit::{self, Circuit, Close, Error, Reader, Received, Sender, Sent};
+use crate::circuit::{
+    self, Circuit, Close, Error, Outbound, Outgoing, Reader, Received, Sender, Sent,
+};
 use crate::packet;
 
 const QUEUE: usize = 4;
@@ -13,6 +18,7 @@ pub(super) struct Adapted {
     pub(super) circuit: Circuit,
     pub(super) over: CancellationToken,
     pub(super) paclen: oneshot::Receiver<u32>,
+    pub(super) outbound: Arc<dyn Outbound>,
 }
 
 pub(super) fn adapt<P: Carries>(circuit: packet::Circuit<P>) -> Adapted {
@@ -20,7 +26,8 @@ pub(super) fn adapt<P: Carries>(circuit: packet::Circuit<P>) -> Adapted {
     let (deliver, received) = mpsc::channel(QUEUE);
     let (known, paclen) = oneshot::channel();
     let closed = CancellationToken::new();
-    tokio::spawn(write(circuit.writer(), known, to_send, closed.clone()));
+    let writer = circuit.writer();
+    tokio::spawn(write(writer.clone(), known, to_send, closed.clone()));
     let over = CancellationToken::new();
     let reading = read(circuit, deliver, closed.clone());
     let ending = over.clone().drop_guard();
@@ -29,8 +36,28 @@ pub(super) fn adapt<P: Carries>(circuit: packet::Circuit<P>) -> Adapted {
         drop(ending);
     });
     let stream = Stream { received, closed: closed.clone(), ended: None };
-    let circuit = Circuit::new(Sender::new(sent, closed), Box::new(stream));
-    Adapted { circuit, over, paclen }
+    let sender = Sender::new(sent, closed);
+    let outbound = Arc::new(Observed { writer, sent: sender.sent() });
+    let circuit = Circuit::new(sender, Box::new(stream));
+    Adapted { circuit, over, paclen, outbound }
+}
+
+struct Observed<P: Carries> {
+    writer: packet::Writer<P>,
+    sent: Arc<AtomicU64>,
+}
+
+#[async_trait::async_trait]
+impl<P: Carries> Outbound for Observed<P> {
+    async fn outgoing(&self) -> Result<Outgoing, Error> {
+        let sent = self.sent.load(Ordering::Relaxed);
+        let status = self.writer.status().await.map_err(|why| {
+            log::debug!("asking how much of a circuit's output has gone: {why}");
+            Error::Disconnected
+        })?;
+        let packet::calls::Figures { bytes_sent, unsent, unacknowledged, .. } = status.figures;
+        Ok(Outgoing { sent, accepted: bytes_sent, unsent, unacknowledged })
+    }
 }
 
 async fn paclen<P: Carries>(writer: &packet::Writer<P>) -> u32 {

@@ -158,8 +158,8 @@ it connects, and removed when it ends or the user leaves it.
 
 ## Ending
 
-A session ends when its user leaves, when it has been idle too long, or
-when its circuit ends.  When the circuit ends, reading from the terminal
+A session ends when its user leaves, when it has been idle too long
+([session-modes](session-modes.md)), or when its circuit ends.  When the circuit ends, reading from the terminal
 fails and the session returns.  A session that has not returned within
 five seconds, because it is busy with something that does not read, is
 abandoned.

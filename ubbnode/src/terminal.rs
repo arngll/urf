@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: ISC
 
+use std::sync::Arc;
 use std::time::Duration;
 
 use tokio::sync::broadcast;
 use tokio::task::AbortHandle;
 use tokio_util::sync::CancellationToken;
 
-use urf::circuit::{Sender, tty};
+use urf::circuit::{Outbound, Sender, tty};
 use urf::monitor::wire::Event;
 use urf::packetd::{Protocol as Packetd, handed};
 use urf::retry::Backoff;
@@ -20,6 +21,7 @@ const GRACE: Duration = Duration::from_secs(5);
 pub(crate) struct Terminal {
     pub(crate) tty: Tty,
     pub(crate) line: Line,
+    pub(crate) outbound: Option<Arc<dyn Outbound>>,
     pub(crate) protocol: Protocol,
     pub(crate) packet: Packetd,
 }
@@ -41,13 +43,14 @@ pub(crate) async fn handed(
     monitor: broadcast::Sender<Event>,
 ) -> anyhow::Result<Terminal> {
     let connection = urf::stationd::handed_connection()?;
-    let handed::Call { info, circuit, over, protocol, .. } =
+    let handed::Call { info, circuit, over, outbound, protocol, .. } =
         handed::Call::answer(connection, monitor).await?;
     let tty::Attachment { reader, writer, sender, hung_up, hearing } =
         tty::attach(circuit, tty::Terminal::radio(hold));
     Ok(Terminal {
         tty: Tty::new(reader, writer),
         line: Line::Circuit(Carried { sender, hearing, hung_up, over }),
+        outbound: Some(outbound),
         protocol: info.protocol,
         packet: protocol,
     })
@@ -64,7 +67,7 @@ pub(crate) async fn relayed(
         log::info!("cannot find packetd, so this session places no calls: {e}");
         Packetd::none()
     });
-    Terminal { tty, line: Line::Relayed, protocol, packet }
+    Terminal { tty, line: Line::Relayed, outbound: None, protocol, packet }
 }
 
 impl Line {

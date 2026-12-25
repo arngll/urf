@@ -17,6 +17,7 @@
 //! The implementation owns the internal channels (SPSC in each
 //! direction).
 
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
@@ -52,18 +53,22 @@ pub struct Sender {
     tx: mpsc::Sender<Sent>,
     closed: CancellationToken,
     ended: Arc<OnceLock<Close>>,
+    sent: Arc<AtomicU64>,
 }
 
 impl Sender {
     pub fn new(tx: mpsc::Sender<Sent>, closed: CancellationToken) -> Self {
-        Self { tx, closed, ended: Arc::default() }
+        Self { tx, closed, ended: Arc::default(), sent: Arc::default() }
     }
 
     /// Send data toward the wire (session → transport).
     ///
     /// Blocks if the transport's input buffer is full (backpressure).
     pub async fn send(&self, data: Bytes) -> Result<(), Error> {
-        self.put(Sent::Data(data)).await
+        let length = u64::try_from(data.len()).unwrap_or(u64::MAX);
+        self.put(Sent::Data(data)).await?;
+        self.sent.fetch_add(length, Ordering::Relaxed);
+        Ok(())
     }
 
     pub async fn set_terminal(&self, terminal: Terminal) -> Result<(), Error> {
@@ -80,6 +85,11 @@ impl Sender {
         }
     }
 
+    #[cfg(feature = "full")]
+    pub(crate) fn sent(&self) -> Arc<AtomicU64> {
+        self.sent.clone()
+    }
+
     /// Tear down the connection.
     pub fn disconnect(&self) {
         self.closed.cancel();
@@ -89,6 +99,25 @@ impl Sender {
         let _ = self.ended.set(close);
         self.closed.cancel();
     }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Outgoing {
+    pub sent: u64,
+    pub accepted: u64,
+    pub unsent: u32,
+    pub unacknowledged: u32,
+}
+
+impl Outgoing {
+    pub fn is_acknowledged(&self) -> bool {
+        self.accepted >= self.sent && self.unsent == 0 && self.unacknowledged == 0
+    }
+}
+
+#[async_trait::async_trait]
+pub trait Outbound: Send + Sync {
+    async fn outgoing(&self) -> Result<Outgoing, Error>;
 }
 
 #[async_trait::async_trait]
@@ -271,7 +300,7 @@ pub fn pair(capacity: usize) -> (Circuit, Circuit) {
     let ended: Arc<OnceLock<Close>> = Arc::default();
     let end = |tx, rx| {
         Circuit::new(
-            Sender { tx, closed: closed.clone(), ended: ended.clone() },
+            Sender { tx, closed: closed.clone(), ended: ended.clone(), sent: Arc::default() },
             Box::new(ChannelReader { rx, closed: closed.clone(), ended: ended.clone() }),
         )
     };

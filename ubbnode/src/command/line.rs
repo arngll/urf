@@ -64,6 +64,7 @@ enum Got {
     Line(String),
     Gone,
     Aside(Aside),
+    Moved,
     Idle,
 }
 
@@ -101,8 +102,9 @@ impl<U: LineUi> LineMode<U> {
         tty: &mut Tty,
         state: &mut State,
     ) -> Result<String, Option<Leave>> {
-        let deadline = state.idle_deadline();
+        let mut output = state.output(tty);
         loop {
+            let deadline = state.idle_deadline();
             let got = tokio::select! {
                 line = tty.read_line() => match line {
                     Ok(line) => Got::Line(String::from_utf8_lossy(&line).into_owned()),
@@ -112,6 +114,7 @@ impl<U: LineUi> LineMode<U> {
                     }
                 },
                 aside = self.ui.aside(state) => Got::Aside(aside),
+                () = output.moved() => Got::Moved,
                 () = tokio::time::sleep_until(deadline) => Got::Idle,
             };
             match got {
@@ -124,7 +127,9 @@ impl<U: LineUi> LineMode<U> {
                     if tty.send(&text).await.is_err() {
                         return Err(None);
                     }
+                    output = state.output_once_quiet(tty);
                 }
+                Got::Moved => state.touch(),
                 Got::Idle => {
                     tty.timed_out().await;
                     log::debug!("line mode: idle timeout");

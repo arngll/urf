@@ -13,6 +13,7 @@
 
 mod doing;
 pub mod mode;
+mod output;
 
 use std::num::NonZeroU16;
 use std::sync::Arc;
@@ -21,6 +22,7 @@ use bytes::Bytes;
 use std::time::Duration;
 use tokio::time::Instant;
 
+use urf::circuit::Outbound;
 use urf::port;
 use urf::station;
 use userd_client::auth::FailedLogins;
@@ -29,6 +31,7 @@ use userd_client::sessions::{Seat, Sessions};
 use urf_term::Tty;
 
 use crate::bbs::Composition;
+pub(crate) use output::Output;
 
 /// A session on a [`Tty`], with the loop that switches between modes.
 ///
@@ -196,12 +199,13 @@ pub(crate) struct State {
     pub id: station::Id,
     pub proven: Proven,
     pub failed_logins: FailedLogins,
-    /// Time of last command activity.
+    /// Time of last activity in either direction.
     pub last_activity: Instant,
     /// The address this session reached.
     node_id: station::Id,
     sessions: Sessions,
     doing: Option<doing::Doing>,
+    outbound: Option<Arc<dyn Outbound>>,
     /// The ports that LISTEN monitors for this session.
     pub listen: PortSet,
     /// The packet length for this session, or the default if PACLEN has not
@@ -227,6 +231,7 @@ impl State {
             node_id,
             sessions,
             doing: None,
+            outbound: None,
             listen: PortSet::default(),
             paclen: Paclen::default(),
             idle_timeout: Self::DEFAULT_IDLE_TIMEOUT,
@@ -236,6 +241,18 @@ impl State {
 
     pub(crate) fn seated(self, seat: Option<Seat>) -> Self {
         Self { doing: seat.map(doing::Doing::reported_to), ..self }
+    }
+
+    pub(crate) fn carried_by(self, outbound: Option<Arc<dyn Outbound>>) -> Self {
+        Self { outbound, ..self }
+    }
+
+    pub(crate) fn output(&self, tty: &Tty) -> Output {
+        Output::new(tty, self.outbound.clone(), Duration::ZERO)
+    }
+
+    pub(crate) fn output_once_quiet(&self, tty: &Tty) -> Output {
+        Output::new(tty, self.outbound.clone(), output::QUIET)
     }
 
     pub(crate) fn sessions(&self) -> &Sessions {

@@ -45,6 +45,7 @@ impl GatewayMode {
     /// or the session is idle for too long.  Returns the transition to
     /// make.
     async fn relay(&mut self, tty: &mut Tty, state: &mut State) -> Option<Leave> {
+        let mut output = state.output_once_quiet(tty);
         loop {
             let idle_deadline = state.idle_deadline();
             tokio::select! {
@@ -85,6 +86,7 @@ impl GatewayMode {
                 received = self.placed.circuit.recv() => {
                     match received {
                         Ok(Received::Data(data)) => {
+                            state.touch();
                             if tty.send_bytes(&data).await.is_err() {
                                 log::debug!("gateway relay: tty.send error → None");
                                 return None;
@@ -114,7 +116,10 @@ impl GatewayMode {
                             return Some(Leave::Back);
                         }
                     }
+                    output = state.output_once_quiet(tty);
                 }
+
+                () = output.moved() => state.touch(),
 
                 () = tokio::time::sleep_until(idle_deadline) => {
                     self.placed.circuit.disconnect();

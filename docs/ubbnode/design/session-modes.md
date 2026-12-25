@@ -243,10 +243,11 @@ that persists across mode transitions:
 struct State {
     id: station::Id,        // who is this user
     proven: Proven,         // nothing, the callsign, or a sysop
-    last_activity: Instant,
+    last_activity: Instant, // in either direction
     node_id: station::Id,   // the station's own ID
     sessions: Sessions,
     doing: Option<Doing>,
+    outbound: Option<Arc<dyn Outbound>>, // how much output has gone
     listen: PortSet,
     paclen: Paclen,
     idle_timeout: Duration,
@@ -266,6 +267,39 @@ holds only the newest value.  What the caller did while a request was in
 progress is skipped unless it is still the newest.  A request that fails
 is made again after a wait, with whatever is newest by then, so `userd`
 ends with what the caller is doing now.
+
+### When a session is idle
+
+A session is idle when nothing has passed in either direction for
+`idle_timeout`.  A line the user types is activity, and so is text on its
+way to the user, because a listing of 40 KB takes five minutes or more at
+1200 baud and the user has nothing to type meanwhile.  Text that arrives
+from a station the user has called is activity as well.  The modes that
+read lines (the node, the BBS, a call, chat and CONVERS) all follow this
+rule.
+
+Whether text is still on its way depends on what carries the session.  When
+`ubbnode` has the circuit itself, writing and flushing say little: the
+queues between the session and the radio hold some tens of kilobytes, so a
+flush returns long before the user has the text.  `State` therefore has the
+circuit's `urf::circuit::Outbound`, which compares what the session has sent
+with the circuit's figures in packetd: how many bytes packetd has accepted,
+how many packets it has not sent yet, and how many the user's station has
+not acknowledged.  While there is output, `session::Output` asks twice a
+second, and any change in those numbers is activity.  When the user's
+station has acknowledged everything, the idle time starts from then.  When
+the numbers stop changing because the link no longer passes anything, the
+session goes idle at its limit like any other.
+
+The question is only worth asking once the terminal has passed on what it
+holds, so `Output` begins with a flush.  After a prompt it flushes at once,
+because nothing more is coming.  While text arrives in pieces, from a called
+station or a conference, it waits for half a second without any, so that the
+terminal can still gather small pieces into one packet.
+
+A session relayed by `telnet`, `ssh` or `webd` knows less.  Its flush
+returns when that program has handed the text to the caller's connection, and
+that is the moment the idle time starts from.
 
 ### Initial mode selection
 
@@ -298,7 +332,7 @@ handles IO via the session's `Tty`.
 
 The node and the BBS are the two line-oriented modes, and one driver
 runs both: `command::line::LineMode<U: LineUi>`.  The driver writes the
-prompt, reads a line with the idle timeout (on which it sends `Timeout`
+prompt, reads a line until the session is idle (when it sends `Timeout`
 and the session ends), sends each `Response`, says goodbye on
 `Response::Disconnect`, and collects further lines after a command that
 asked for them.  It says goodbye with the station ID that the node's
