@@ -117,6 +117,13 @@ impl fmt::Display for Name {
     }
 }
 
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum Ports {
+    #[default]
+    Every,
+    Only(Vec<Name>),
+}
+
 /// A validated port number in the range 1..=65535.
 ///
 /// Port numbers identify physical or virtual radio ports in the node.

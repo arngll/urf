@@ -15,7 +15,7 @@ use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 
 use crate::netrom;
-use crate::port;
+use crate::port::{self, Ports};
 use crate::station;
 
 // Re-export parent module types used in ServicesConfig.
@@ -112,7 +112,8 @@ pub enum Tls {
 /// services).
 ///
 /// ```
-/// use urf::config::services::{Address, Ports, TcpBinding};
+/// use urf::config::services::{Address, TcpBinding};
+/// use urf::port::Ports;
 /// use urf::{netrom, station};
 ///
 /// let addrs = vec![
@@ -160,13 +161,6 @@ impl std::fmt::Display for Address {
             Self::Netrom { alias, quality } => write!(f, "{alias} (quality {quality})"),
         }
     }
-}
-
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub enum Ports {
-    #[default]
-    Every,
-    Only(Vec<port::Name>),
 }
 
 /// The node's command interface, with the addresses it answers at besides
@@ -445,10 +439,8 @@ mod tests {
     #[test]
     fn address_enum_variants() {
         let tcp = Address::Tcp(TcpBinding { addr: "127.0.0.1:8010".parse().unwrap(), tls: None });
-        let ax25 = Address::Ax25 {
-            id: station::Id::parse("N7LEM-3").unwrap(),
-            ports: crate::config::services::Ports::Every,
-        };
+        let ax25 =
+            Address::Ax25 { id: station::Id::parse("N7LEM-3").unwrap(), ports: Ports::Every };
         let nr = Address::Netrom {
             alias: netrom::Alias::parse("WLNK").unwrap(),
             quality: netrom::routing::Quality::new(200).unwrap(),

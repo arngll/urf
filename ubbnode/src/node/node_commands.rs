@@ -659,7 +659,7 @@ mod tests {
                 args: Vec::new(),
                 address: vec![urf::config::services::Address::Ax25 {
                     id: id("N7LEM-4"),
-                    ports: urf::config::services::Ports::Every,
+                    ports: urf::port::Ports::Every,
                 }],
             }];
         let (ts, cancel) = crate::test_util::spawn_station_with_config(config);

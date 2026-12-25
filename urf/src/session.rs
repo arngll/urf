@@ -113,7 +113,7 @@ pub struct Listening<T = ()> {
 #[derive(Debug, Clone)]
 pub struct Destinations<T = ()> {
     by_id: HashMap<station::Id, Service<T>>,
-    ports: HashMap<station::Id, config::services::Ports>,
+    ports: HashMap<station::Id, port::Ports>,
     by_name: HashMap<config::services::Name, Service<T>>,
     listening: Vec<Listening<T>>,
     advertised: Vec<Advertised<T>>,
@@ -342,7 +342,7 @@ impl<T: Clone> Destinations<T> {
     /// not among them, since no service claims it, and
     /// [`service_for`](Self::service_for) returns the node for anything
     /// unclaimed.
-    pub fn ids(&self) -> impl Iterator<Item = (&station::Id, &config::services::Ports)> {
+    pub fn ids(&self) -> impl Iterator<Item = (&station::Id, &port::Ports)> {
         self.ports.iter()
     }
 
@@ -432,7 +432,7 @@ mod tests {
         let mut config = configured();
         let services = config.services.as_mut().unwrap();
         services.bbs.as_mut().unwrap().abtp = AbtpService::new(vec![
-            Address::Ax25 { id: id("N7LEM-5"), ports: crate::config::services::Ports::Every },
+            Address::Ax25 { id: id("N7LEM-5"), ports: port::Ports::Every },
             Address::Netrom { alias: alias("LEMABT"), quality: quality(200) },
         ])
         .ok();
@@ -451,19 +451,13 @@ mod tests {
         config.services = Some(ServicesConfig {
             bbs: Some(crate::config::MailConfig {
                 address: vec![
-                    Address::Ax25 {
-                        id: id("N7LEM-1"),
-                        ports: crate::config::services::Ports::Every,
-                    },
+                    Address::Ax25 { id: id("N7LEM-1"), ports: port::Ports::Every },
                     Address::Netrom { alias: alias("LEMBBS"), quality: quality(200) },
                 ],
                 ..Default::default()
             }),
             chat: Some(ChatConfig {
-                address: vec![Address::Ax25 {
-                    id: id("N7LEM-4"),
-                    ports: crate::config::services::Ports::Every,
-                }],
+                address: vec![Address::Ax25 { id: id("N7LEM-4"), ports: port::Ports::Every }],
                 ..ChatConfig::default()
             }),
             spawn: vec![SpawnServiceConfig {
@@ -471,10 +465,7 @@ mod tests {
                 program: Program::parse("/usr/local/bin/wx").unwrap(),
                 args: Vec::new(),
                 attach: crate::config::services::Attach::Tty,
-                address: vec![Address::Ax25 {
-                    id: id("N7LEM-3"),
-                    ports: crate::config::services::Ports::Every,
-                }],
+                address: vec![Address::Ax25 { id: id("N7LEM-3"), ports: port::Ports::Every }],
             }],
             ..ServicesConfig::default()
         });
@@ -494,11 +485,8 @@ mod tests {
             routes: Vec::new(),
         });
         config.services.as_mut().unwrap().node = Some(
-            NodeService::new(vec![Address::Ax25 {
-                id: id("N7LEM-2"),
-                ports: crate::config::services::Ports::Every,
-            }])
-            .unwrap(),
+            NodeService::new(vec![Address::Ax25 { id: id("N7LEM-2"), ports: port::Ports::Every }])
+                .unwrap(),
         );
         let table = Destinations::from_config(&config).unwrap();
         assert_eq!(table.service_for(&at("N7LEM-2")), Service::Node);
@@ -720,7 +708,7 @@ mod tests {
         let mut config = configured();
         let services = config.services.as_mut().unwrap();
         services.chat.as_mut().unwrap().address =
-            vec![Address::Ax25 { id: id("N7LEM-1"), ports: crate::config::services::Ports::Every }];
+            vec![Address::Ax25 { id: id("N7LEM-1"), ports: port::Ports::Every }];
 
         let err = Destinations::from_config(&config).unwrap_err();
         assert_eq!(
@@ -765,7 +753,7 @@ mod tests {
         let mut config = configured();
         config.ttylink = Some(crate::config::ttylink::TtyLink {
             addresses: vec![
-                Address::Ax25 { id: id("N7LEM-6"), ports: crate::config::services::Ports::Every },
+                Address::Ax25 { id: id("N7LEM-6"), ports: port::Ports::Every },
                 Address::Netrom { alias: alias("LEMTLK"), quality: quality(200) },
                 Address::Tcp(crate::config::services::TcpBinding {
                     addr: "127.0.0.1:87".parse().unwrap(),

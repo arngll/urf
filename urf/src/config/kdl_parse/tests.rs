@@ -419,7 +419,7 @@ services {
         mail.address,
         vec![config::services::Address::Ax25 {
             id: station::Id::parse("N7LEM-1").unwrap(),
-            ports: crate::config::services::Ports::Every
+            ports: crate::port::Ports::Every
         }]
     );
     assert_eq!(mail.listeners.smtp.as_ref().unwrap().tcp[0].addr.port(), 2525);
@@ -468,7 +468,7 @@ services {
         [
             config::services::Address::Ax25 {
                 id: station::Id::parse("N7LEM-2").unwrap(),
-                ports: crate::config::services::Ports::Every
+                ports: crate::port::Ports::Every
             },
             config::services::Address::Tcp(config::services::TcpBinding {
                 addr: "127.0.0.1:8023".parse().unwrap(),
@@ -495,7 +495,7 @@ fn the_node_service_answers_where_its_address_block_says() {
         Some(
             config::services::NodeService::new(vec![config::services::Address::Ax25 {
                 id: station::Id::parse("N7LEM-2").unwrap(),
-                ports: crate::config::services::Ports::Every
+                ports: crate::port::Ports::Every
             }])
             .unwrap()
         )
@@ -1373,7 +1373,7 @@ services {
         [
             config::services::Address::Ax25 {
                 id: station::Id::parse("N7LEM-3").unwrap(),
-                ports: crate::config::services::Ports::Every
+                ports: crate::port::Ports::Every
             },
             config::services::Address::Netrom {
                 alias: netrom::Alias::parse("LEMABT").unwrap(),
@@ -1664,7 +1664,7 @@ services {
                 },
                 address: vec![Address::Ax25 {
                     id: id("N7LEM-10"),
-                    ports: crate::config::services::Ports::Every
+                    ports: crate::port::Ports::Every
                 }],
             },
             GatewayServiceConfig {
@@ -1672,7 +1672,7 @@ services {
                 call: GatewayCall::Netrom { dst: id("DOTNOD") },
                 address: vec![Address::Ax25 {
                     id: id("N7LEM-11"),
-                    ports: crate::config::services::Ports::Every
+                    ports: crate::port::Ports::Every
                 }],
             },
         ]
@@ -1683,7 +1683,8 @@ services {
 
 #[test]
 fn an_ax25_address_may_answer_on_some_ports_only() {
-    use config::services::{Address, Ports};
+    use crate::port::Ports;
+    use config::services::Address;
     let sc = accept(
         r#"services { spawn "WX" { command "/usr/local/bin/wx"; attach "pty"; address ax25 "N7LEM-3" ports="vhf0, udp0" } }"#,
     );

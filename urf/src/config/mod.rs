@@ -1283,7 +1283,8 @@ mod config_tests {
 
     #[test]
     fn the_node_answers_over_ax25_on_the_first_address_its_service_names() {
-        use services::{Address, NodeService, Ports, ServicesConfig};
+        use crate::port::Ports;
+        use services::{Address, NodeService, ServicesConfig};
         let id = |text: &str| station::Id::parse(text).unwrap();
         let mut sc = Config::new(StationConfig::new(id("N7LEM")));
         assert_eq!(sc.node_ax25_address(), None);
@@ -1340,7 +1341,7 @@ mod tests {
             Some(ttylink::TtyLink {
                 addresses: vec![services::Address::Ax25 {
                     id: station::Id::parse("KZ2X-4").unwrap(),
-                    ports: services::Ports::Every,
+                    ports: crate::port::Ports::Every,
                 }],
                 operator: ttylink::Operator {
                     address: "127.0.0.1:9030".parse().unwrap(),

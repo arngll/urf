@@ -32,6 +32,7 @@ use crate::convers::{Name, NotAName};
 use crate::mail::message;
 use crate::netrom;
 use crate::packet::identity;
+use crate::port;
 use crate::station;
 
 use crate::config::ConfigError;
@@ -767,7 +768,7 @@ fn parse_address_block(doc: &KdlDocument) -> Result<Vec<config::services::Addres
                 let id = station::Id::parse(first)
                     .map_err(|e| invalid("address ax25", first, e.to_string()))?;
                 let ports = match node.get("ports").and_then(KdlValue::as_string) {
-                    None => config::services::Ports::Every,
+                    None => port::Ports::Every,
                     Some(list) => {
                         let named = port_list("address ax25 ports", list)?;
                         if named.is_empty() {
@@ -777,7 +778,7 @@ fn parse_address_block(doc: &KdlDocument) -> Result<Vec<config::services::Addres
                                 "ports are named, separated by commas",
                             ));
                         }
-                        config::services::Ports::Only(named)
+                        port::Ports::Only(named)
                     }
                 };
                 addrs.push(config::services::Address::Ax25 { id, ports });
