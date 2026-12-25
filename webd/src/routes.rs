@@ -682,6 +682,35 @@ mod tests {
         assert!(body.contains("W1AW"), "{body}");
     }
 
+    #[tokio::test]
+    async fn a_users_page_is_unavailable_when_userd_does_not_answer_within_five_seconds() {
+        use urf::telemetry::testing::{keep_warnings, warnings_about};
+        keep_warnings();
+        let (ts, _cancel) = messagesd::test_util::spawn_station();
+        let sysop = urf::station::testing::who("N7LEM");
+        let withheld: [(&str, &'static [&'static str], &str); 2] = [
+            ("G4KLX", &["Describe"], "G4KLX cannot be checked: userd did not answer within 5s"),
+            ("VK2DOT", &["SshKeys"], "VK2DOT cannot be checked: userd did not answer within 5s"),
+        ];
+        for (user, withheld, warning) in withheld {
+            let (users, mut asked) = userd::test_util::client_withholding(withheld);
+            users.auth.set_password(&sysop, "secret").await.unwrap();
+            users.auth.grant(&sysop, userd_client::auth::Role::Sysop).await.unwrap();
+            let app = app_with(HttpState { users, ..state_for(&ts) });
+            let reaches_userd = async {
+                while asked.recv().await.expect("userd is asked") != withheld[0] {}
+                tokio::time::pause();
+            };
+            let path = format!("/mail-admin/user/{user}");
+            let start = tokio::time::Instant::now();
+            let ((status, _), ()) = tokio::join!(get_as_sysop(&app, &path), reaches_userd);
+            assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{user}");
+            assert_eq!(start.elapsed().as_secs(), 5, "{user}");
+            assert_eq!(warnings_about(user), [warning]);
+            tokio::time::resume();
+        }
+    }
+
     async fn post_as_sysop(app: &Router, path: &str, site: &str, form: &'static str) -> StatusCode {
         let request = Request::builder()
             .method("POST")

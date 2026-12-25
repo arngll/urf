@@ -111,6 +111,22 @@ async fn login(
     router.oneshot(request).await.unwrap()
 }
 
+#[tokio::test(start_paused = true)]
+async fn the_login_page_says_that_nobody_can_log_in_when_userd_is_silent_for_five_seconds() {
+    let (ts, _cancel) = messagesd::test_util::spawn_station();
+    let (users, _asked) = userd::test_util::client_withholding(&["LogIn"]);
+    let asked = tokio::time::Instant::now();
+    let response = login(&ts, users.auth, false).await;
+    assert_eq!(asked.elapsed(), std::time::Duration::from_secs(5));
+    assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+    let page = axum::body::to_bytes(response.into_body(), 1 << 20).await.unwrap();
+    let page = String::from_utf8_lossy(&page);
+    assert!(
+        page.contains("<p class=\"error\">Nobody can log in now; try again later</p>"),
+        "{page}"
+    );
+}
+
 #[tokio::test]
 async fn the_login_page_says_that_nobody_can_log_in_while_userd_does_not_answer() {
     let (ts, _cancel) = messagesd::test_util::spawn_station();

@@ -199,6 +199,29 @@ mod tests {
         assert_eq!(refused.status(), StatusCode::SERVICE_UNAVAILABLE);
     }
 
+    #[tokio::test(start_paused = true)]
+    async fn a_login_that_userd_does_not_answer_within_five_seconds_is_unavailable() {
+        use urf::telemetry::testing::{keep_warnings, warnings_about};
+        const CREDENTIALS: &str = "Basic RzRLTFg6c2VjcmV0";
+        const UNCHECKED: &str = "G4KLX cannot be checked: userd did not answer within 5s";
+        keep_warnings();
+        let (users, _asked) = userd::test_util::client_withholding(&["LogIn"]);
+        let state = Configured { auth: users.auth, id: urf::station::testing::id("N7LEM") };
+        let asked = tokio::time::Instant::now();
+        let status = sysop_status(&state, Some(CREDENTIALS)).await;
+        assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(asked.elapsed(), std::time::Duration::from_secs(5));
+        assert_eq!(warnings_about("G4KLX"), [UNCHECKED]);
+
+        let request = axum::http::Request::builder().header("authorization", CREDENTIALS);
+        let (mut parts, ()) = request.body(()).unwrap().into_parts();
+        let asked = tokio::time::Instant::now();
+        let refused = UserAuth::from_request_parts(&mut parts, &state).await.err().unwrap();
+        assert_eq!(refused.status(), StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(asked.elapsed(), std::time::Duration::from_secs(5));
+        assert_eq!(warnings_about("G4KLX"), [UNCHECKED, UNCHECKED]);
+    }
+
     #[tokio::test]
     async fn a_user_who_is_not_sysop_is_refused_even_with_the_right_password() {
         let state = configured("secret").await;
