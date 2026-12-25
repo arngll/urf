@@ -36,14 +36,13 @@ pub async fn serve<S>(
 where
     S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
 {
-    let config = Arc::new(russh::server::Config {
-        methods: offered(),
-        auth_rejection_time: Duration::from_secs(1),
-        auth_rejection_time_initial: Some(Duration::from_secs(0)),
-        max_auth_attempts: MOST_ATTEMPTS,
-        keys: vec![key],
-        ..Default::default()
-    });
+    let mut config = russh::server::Config::default();
+    config.methods = offered();
+    config.auth_rejection_time = Duration::from_secs(1);
+    config.auth_rejection_time_initial = Some(Duration::from_secs(0));
+    config.max_auth_attempts = MOST_ATTEMPTS;
+    config.keys = vec![key];
+    let config = Arc::new(config);
     let running = TaskTracker::new();
     let too_many_failed = CancellationToken::new();
     let over = CancellationToken::new();

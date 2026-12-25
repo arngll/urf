@@ -155,7 +155,7 @@ rcgen = "0.14"
 retrocompressor = "1.0.1"
 rfmsgsfwd = { path = "rfmsgsfwd" }
 rusqlite = { version = "0.44", features = ["bundled"] }
-russh = "0.66"
+russh = "0.67"
 russh-sftp = "4.0"
 rustix = { version = "1", features = ["fs", "process", "pty", "termios"] }
 rustls = "0.23"

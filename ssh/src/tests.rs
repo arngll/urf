@@ -206,14 +206,18 @@ async fn carried(circuit: Circuit, window: u32) -> Carried {
         over: over.clone(),
         carried: Some(carried),
     };
-    let config = Arc::new(russh::server::Config { keys: vec![key(7)], ..Default::default() });
+    let mut config = russh::server::Config::default();
+    config.keys = vec![key(7)];
+    let config = Arc::new(config);
     tokio::spawn(async move {
         let (_handle, session) =
             russh::server::start_stream(config, server, handler).await.unwrap();
         let _ = session.await;
         over.cancel();
     });
-    let config = Arc::new(Config { window_size: window, ..Config::default() });
+    let mut config = Config::default();
+    config.window_size = window;
+    let config = Arc::new(config);
     let mut session = russh::client::connect_stream(config, client, Trusting).await.unwrap();
     assert!(session.authenticate_none("KZ2X").await.unwrap().success());
     let mut channel = session.channel_open_session().await.unwrap();
@@ -248,4 +252,36 @@ async fn a_channel_is_let_go_a_minute_after_its_client_leaves_a_program_that_rea
     done.await.unwrap();
     assert_eq!(left.elapsed().as_secs(), 60);
     assert!(theirs.send("73".into()).await.is_err());
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_client_that_sends_more_than_every_queue_holds_is_still_shown_output() {
+    let (ours, mut theirs) = pair(CIRCUIT_QUEUE);
+    let Carried { session: _session, mut channel, done: _done } = carried(ours, 2 << 20).await;
+    let pasted = [b'x'; 64 * 1024];
+    let both_ways = async {
+        channel.data(&pasted[..]).await.unwrap();
+        for _ in 0..1000 {
+            channel.data(&b"typed\r"[..]).await.unwrap();
+        }
+        theirs.send("73".into()).await.unwrap();
+        let (written, flushed) = tokio::sync::oneshot::channel();
+        theirs.sender().flush(written).await.unwrap();
+        flushed.await.unwrap();
+        loop {
+            if let russh::ChannelMsg::Data { data } = channel.wait().await.unwrap() {
+                assert_eq!(data, "73");
+                break;
+            }
+        }
+        let mut typed = 0;
+        while typed < pasted.len() + 6000 {
+            let Ok(urf::circuit::Received::Data(data)) = theirs.recv().await else {
+                panic!("after {typed}")
+            };
+            typed += data.len();
+        }
+        assert_eq!(typed, pasted.len() + 6000);
+    };
+    tokio::time::timeout(Duration::from_secs(60), both_ways).await.expect("both directions move");
 }
