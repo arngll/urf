@@ -242,10 +242,10 @@ pub(crate) fn cmd_fwdstat(
 mod tests {
     use super::*;
 
-    #[test]
-    fn the_white_pages_answer_while_they_are_not_broadcast() {
+    #[tokio::test]
+    async fn the_white_pages_answer_while_they_are_not_broadcast() {
         let wp = userd::test_util::served().client.wp;
-        assert_eq!(cmd_wp(&wp, None), WpResult::Summary { record_count: 0 });
+        assert_eq!(cmd_wp(&wp, None).await, WpResult::Summary { record_count: 0 });
     }
 
     fn session(number: u64, caller: &str, protocol: urf::transport::Protocol) -> Session {

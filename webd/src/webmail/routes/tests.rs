@@ -153,7 +153,7 @@ async fn a_login_sets_a_session_cookie_that_is_secure_only_over_tls() {
         ts.users.auth.set_password(&who("K1ABC"), "hunter2").await.unwrap();
         let response = login(&ts, ts.users.auth.clone(), secure).await;
         assert_eq!(response.status(), StatusCode::SEE_OTHER);
-        let profile = ts.users.profiles.get(&who("K1ABC")).unwrap().unwrap();
+        let profile = ts.users.profiles.get(&who("K1ABC")).await.unwrap().unwrap();
         assert_eq!(profile.last_connected, Some(jiff::Timestamp::constant(1_700_000_000, 0)));
         let cookie = response.headers().get("set-cookie").unwrap().to_str().unwrap();
         let (key, attributes) = cookie.split_once(';').unwrap();

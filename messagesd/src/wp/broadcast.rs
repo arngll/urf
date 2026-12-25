@@ -102,8 +102,8 @@ mod tests {
         }
     }
 
-    #[test]
-    fn a_broadcast_says_every_changed_record_with_a_home_bbs() {
+    #[tokio::test]
+    async fn a_broadcast_says_every_changed_record_with_a_home_bbs() {
         let wp = userd::test_util::served().client.wp;
         wp.update(
             &who("N7LEM"),
@@ -111,28 +111,31 @@ mod tests {
             &user_info("Dan", "W1AW", "Seattle", "98101"),
             ts(19737 * 86400),
         )
+        .await
         .unwrap();
         wp.update(&who("VK2DOT"), wp::Type::Guessed, &wp::UpdateInfo::default(), ts(19737 * 86400))
+            .await
             .unwrap();
         assert_eq!(
-            composed(&wp, SignedDuration::MAX, ts(19737 * 86400)).unwrap().as_deref(),
+            composed(&wp, SignedDuration::MAX, ts(19737 * 86400)).await.unwrap().as_deref(),
             Some("On 240115 N7LEM/U @ W1AW zip 98101 Dan Seattle\r\n")
         );
     }
 
-    #[test]
-    fn a_record_is_broadcast_until_the_changed_flags_are_cleared() {
+    #[tokio::test]
+    async fn a_record_is_broadcast_until_the_changed_flags_are_cleared() {
         let wp = userd::test_util::served().client.wp;
         wp.update(&who("N7LEM"), wp::Type::User, &user_info("Dan", "W1AW", "", ""), ts(1000))
+            .await
             .unwrap();
-        let broadcast = || composed(&wp, SignedDuration::MAX, ts(1000)).unwrap();
-        assert_eq!(broadcast().as_deref(), Some("On 700101 N7LEM/U @ W1AW zip ? Dan ?\r\n"));
-        wp.clear_changed().unwrap();
-        assert_eq!(broadcast(), None);
+        let broadcast = async || composed(&wp, SignedDuration::MAX, ts(1000)).await.unwrap();
+        assert_eq!(broadcast().await.as_deref(), Some("On 700101 N7LEM/U @ W1AW zip ? Dan ?\r\n"));
+        wp.clear_changed().await.unwrap();
+        assert_eq!(broadcast().await, None);
     }
 
-    #[test]
-    fn a_promotion_is_a_change_dated_now_so_a_broadcast_includes_it() {
+    #[tokio::test]
+    async fn a_promotion_is_a_change_dated_now_so_a_broadcast_includes_it() {
         let wp = userd::test_util::served().client.wp;
         let heard = ts(1_700_000_000);
         for home in ["OLD", "W1AW"] {
@@ -141,12 +144,12 @@ mod tests {
                 homebbs: message::At::new(home),
                 ..Default::default()
             };
-            wp.update(&who("N7LEM"), wp::Type::Guessed, &info, heard).unwrap();
+            wp.update(&who("N7LEM"), wp::Type::Guessed, &info, heard).await.unwrap();
         }
         let now = ts(1_705_276_800);
-        wp.housekeeping(now).unwrap();
+        wp.housekeeping(now).await.unwrap();
         assert_eq!(
-            composed(&wp, BROADCAST_AGE, now).unwrap().as_deref(),
+            composed(&wp, BROADCAST_AGE, now).await.unwrap().as_deref(),
             Some("On 240115 N7LEM/G @ W1AW zip ? Hiram ?\r\n")
         );
     }

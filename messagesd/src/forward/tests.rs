@@ -196,6 +196,7 @@ async fn a_sender_is_seen_while_the_white_pages_are_not_broadcast() {
         .unwrap();
     let seen = wp
         .lookup(&station::Callsign::new("VK2DOT").unwrap())
+        .await
         .unwrap()
         .map(|record| (record.seen_count, record.last_seen));
     assert_eq!(seen, Some((1, Some(NOW))));
@@ -215,7 +216,7 @@ async fn a_white_pages_update_is_not_taken_while_the_white_pages_are_not_broadca
         ))
         .await
         .unwrap();
-    assert_eq!(wp.lookup(&station::Callsign::new("N7LEM").unwrap()).unwrap(), None);
+    assert_eq!(wp.lookup(&station::Callsign::new("N7LEM").unwrap()).await.unwrap(), None);
 }
 
 fn forwarding_to_ab8pa() -> Scheduled {
@@ -253,6 +254,7 @@ async fn a_home_bbs_the_white_pages_know_routes_while_they_are_not_broadcast() {
         &urf::mail::wp::UpdateInfo { homebbs: message::At::new("AB8PA"), ..Default::default() },
         Timestamp::constant(1_699_000_000, 0),
     )
+    .await
     .unwrap();
 
     a_reply_is_queued_for_ab8pa(&forward, &messages, "KD8XYZ").await;
@@ -273,13 +275,14 @@ async fn the_white_pages_learn_nothing_from_r_lines_dated_too_long_ago() {
         .await
         .unwrap();
 
-    let home = |call: &str| {
+    let home = async |call: &str| {
         wp.lookup(&station::Callsign::new(call).unwrap())
+            .await
             .unwrap()
             .map(|record| (record.first_homebbs, record.second_homebbs))
     };
-    assert_eq!(home("VK2DOT"), Some((None, None)), "seen, and nothing more");
-    assert_eq!(home("AB8PA"), None);
+    assert_eq!(home("VK2DOT").await, Some((None, None)), "seen, and nothing more");
+    assert_eq!(home("AB8PA").await, None);
 }
 
 #[tokio::test]
@@ -302,17 +305,17 @@ async fn a_reply_goes_to_the_bbs_the_r_lines_say_the_sender_is_at() {
         .unwrap();
 
     let heard = Some(Timestamp::constant(1_699_999_200, 0));
-    let record = |call: &str| {
-        wp.lookup(&station::Callsign::new(call).unwrap()).unwrap().map(|record| {
+    let record = async |call: &str| {
+        wp.lookup(&station::Callsign::new(call).unwrap()).await.unwrap().map(|record| {
             (record.wp_type, record.first_homebbs, record.second_homebbs, record.last_modified)
         })
     };
     let at = message::At::new("AB8PA.MI.USA.NA");
     assert_eq!(
-        record("VK2DOT"),
+        record("VK2DOT").await,
         Some((urf::mail::wp::Type::Guessed, at.clone(), at.clone(), heard))
     );
-    assert_eq!(record("AB8PA"), Some((urf::mail::wp::Type::Inferred, at.clone(), at, heard)));
+    assert_eq!(record("AB8PA").await, Some((urf::mail::wp::Type::Inferred, at.clone(), at, heard)));
     a_reply_is_queued_for_ab8pa(&forward, &messages, "VK2DOT").await;
 }
 
@@ -398,6 +401,7 @@ async fn housekeeping_with_white_pages(wp_enabled: bool) -> Scheduled {
             },
             NOW,
         )
+        .await
         .unwrap();
 
     schedule.forward.run_housekeeping().await.unwrap();

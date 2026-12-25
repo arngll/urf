@@ -104,12 +104,15 @@ async fn an_srp_proof_says_whether_the_caller_is_sysop_and_only_a_keyed_one_has_
     assert_eq!(auth.challenge(&who("W1AW")).await.unwrap(), None);
 }
 
-#[test]
-fn a_profile_changed_is_the_profile_read_back() {
+#[tokio::test]
+async fn a_profile_changed_is_the_profile_read_back() {
     let profiles = served().client.profiles;
-    assert_eq!(profiles.get(&who("W1AW")).unwrap(), None);
-    profiles.change(&who("W1AW"), &user::Change::default()).unwrap();
-    assert_eq!(profiles.get(&who("W1AW")).unwrap(), Some(user::Profile::new(&who("W1AW"), NOW)));
+    assert_eq!(profiles.get(&who("W1AW")).await.unwrap(), None);
+    profiles.change(&who("W1AW"), &user::Change::default()).await.unwrap();
+    assert_eq!(
+        profiles.get(&who("W1AW")).await.unwrap(),
+        Some(user::Profile::new(&who("W1AW"), NOW))
+    );
 
     let change = user::Change {
         name: Some("Hiram".into()),
@@ -119,7 +122,7 @@ fn a_profile_changed_is_the_profile_read_back() {
         page_len: Some(24),
         expert: Some(true),
     };
-    profiles.change(&who("W1AW"), &change).unwrap();
+    profiles.change(&who("W1AW"), &change).await.unwrap();
     let changed = user::Profile {
         name: "Hiram".into(),
         homebbs: message::At::new("W1AW.CT.USA.NOAM"),
@@ -129,28 +132,28 @@ fn a_profile_changed_is_the_profile_read_back() {
         expert: true,
         ..user::Profile::new(&who("W1AW"), NOW)
     };
-    assert_eq!(profiles.get(&who("W1AW")).unwrap(), Some(changed.clone()));
+    assert_eq!(profiles.get(&who("W1AW")).await.unwrap(), Some(changed.clone()));
 
     let later = NOW + SignedDuration::from_secs(60);
-    profiles.record_login(&who("W1AW"), later).unwrap();
+    profiles.record_login(&who("W1AW"), later).await.unwrap();
     let seen = user::Profile { last_connected: Some(later), connects_in: 1, ..changed };
-    assert_eq!(profiles.all_profiles().unwrap(), [seen]);
-    assert_eq!(profiles.profile_count().unwrap(), 1);
+    assert_eq!(profiles.all_profiles().await.unwrap(), [seen]);
+    assert_eq!(profiles.profile_count().await.unwrap(), 1);
 }
 
-#[test]
-fn a_white_pages_entry_updated_is_found_and_is_known_of() {
+#[tokio::test]
+async fn a_white_pages_entry_updated_is_found_and_is_known_of() {
     let Client { profiles, wp, .. } = served().client;
-    assert_eq!(wp.lookup(&who("VK2DOT")).unwrap(), None);
+    assert_eq!(wp.lookup(&who("VK2DOT")).await.unwrap(), None);
     let info = wp::UpdateInfo {
         name: Some("Dot".into()),
         homebbs: message::At::new("VK2RZA.NSW.AUS.OC"),
         qth: Some("Sydney".into()),
         zip: None,
     };
-    assert!(wp.update(&who("VK2DOT"), wp::Type::User, &info, NOW).unwrap());
+    assert!(wp.update(&who("VK2DOT"), wp::Type::User, &info, NOW).await.unwrap());
     let earlier = NOW - SignedDuration::from_secs(60);
-    assert!(!wp.update(&who("VK2DOT"), wp::Type::User, &info, earlier).unwrap());
+    assert!(!wp.update(&who("VK2DOT"), wp::Type::User, &info, earlier).await.unwrap());
 
     let record = wp::Record {
         name: "Dot".into(),
@@ -165,10 +168,13 @@ fn a_white_pages_entry_updated_is_found_and_is_known_of() {
         second_qth: "Sydney".into(),
         ..wp::Record::new(who("VK2DOT"))
     };
-    assert_eq!(wp.lookup(&who("VK2DOT")).unwrap().as_ref(), Some(&record));
-    assert_eq!(wp.all_records().unwrap(), std::slice::from_ref(&record));
-    assert_eq!(wp.record_count().unwrap(), 1);
-    assert_eq!(wp.lookup_homebbs(&who("VK2DOT")).unwrap(), message::At::new("VK2RZA.NSW.AUS.OC"));
+    assert_eq!(wp.lookup(&who("VK2DOT")).await.unwrap().as_ref(), Some(&record));
+    assert_eq!(wp.all_records().await.unwrap(), std::slice::from_ref(&record));
+    assert_eq!(wp.record_count().await.unwrap(), 1);
+    assert_eq!(
+        wp.lookup_homebbs(&who("VK2DOT")).await.unwrap(),
+        message::At::new("VK2RZA.NSW.AUS.OC")
+    );
     let said =
         |value: &str| Some(user::Said { value: value.into(), source: user::Source::WhitePages });
     let dot = user::Known {
@@ -181,28 +187,28 @@ fn a_white_pages_entry_updated_is_found_and_is_known_of() {
         qth: said("Sydney"),
         zip: None,
     };
-    let known = |query| profiles.known_by(&query).unwrap();
-    assert_eq!(profiles.known(&who("VK2DOT")).unwrap(), Some(dot.clone()));
-    assert_eq!(profiles.known(&who("KZ2X")).unwrap(), None);
-    assert_eq!(profiles.home_bbs(&who("VK2DOT")).unwrap(), dot.homebbs);
-    assert_eq!(profiles.home_bbs(&who("KZ2X")).unwrap(), None);
-    assert_eq!(known(user::Query::Area("AUS.OC".into())), [dot]);
-    assert_eq!(known(user::Query::Zip("06111".into())), []);
+    let known = async |query| profiles.known_by(&query).await.unwrap();
+    assert_eq!(profiles.known(&who("VK2DOT")).await.unwrap(), Some(dot.clone()));
+    assert_eq!(profiles.known(&who("KZ2X")).await.unwrap(), None);
+    assert_eq!(profiles.home_bbs(&who("VK2DOT")).await.unwrap(), dot.homebbs);
+    assert_eq!(profiles.home_bbs(&who("KZ2X")).await.unwrap(), None);
+    assert_eq!(known(user::Query::Area("AUS.OC".into())).await, [dot]);
+    assert_eq!(known(user::Query::Zip("06111".into())).await, []);
 
-    wp.clear_changed().unwrap();
-    assert!(!wp.lookup(&who("VK2DOT")).unwrap().unwrap().changed);
+    wp.clear_changed().await.unwrap();
+    assert!(!wp.lookup(&who("VK2DOT")).await.unwrap().unwrap().changed);
 }
 
-#[test]
-fn a_home_bbs_heard_of_is_stood_by_after_a_month() {
+#[tokio::test]
+async fn a_home_bbs_heard_of_is_stood_by_after_a_month() {
     let wp = served().client.wp;
     let at = |home: &str| wp::UpdateInfo { homebbs: message::At::new(home), ..Default::default() };
-    wp.update(&who("W1AW"), wp::Type::User, &at("N7LEM"), NOW).unwrap();
-    wp.update(&who("W1AW"), wp::Type::Inferred, &at("VK2DOT"), NOW).unwrap();
-    wp.housekeeping(NOW + SignedDuration::from_hours(29 * 24)).unwrap();
-    assert_eq!(wp.lookup_homebbs(&who("W1AW")).unwrap(), message::At::new("N7LEM"));
-    wp.housekeeping(NOW + SignedDuration::from_hours(30 * 24)).unwrap();
-    assert_eq!(wp.lookup_homebbs(&who("W1AW")).unwrap(), message::At::new("VK2DOT"));
+    wp.update(&who("W1AW"), wp::Type::User, &at("N7LEM"), NOW).await.unwrap();
+    wp.update(&who("W1AW"), wp::Type::Inferred, &at("VK2DOT"), NOW).await.unwrap();
+    wp.housekeeping(NOW + SignedDuration::from_hours(29 * 24)).await.unwrap();
+    assert_eq!(wp.lookup_homebbs(&who("W1AW")).await.unwrap(), message::At::new("N7LEM"));
+    wp.housekeeping(NOW + SignedDuration::from_hours(30 * 24)).await.unwrap();
+    assert_eq!(wp.lookup_homebbs(&who("W1AW")).await.unwrap(), message::At::new("VK2DOT"));
 }
 
 async fn nobody_gets_in(client: &Client) {
@@ -215,8 +221,8 @@ async fn nobody_gets_in(client: &Client) {
         auth.flags(&who("K1ABC")).await.map(drop),
         auth.ssh_keys(&who("K1ABC")).await.map(drop),
         auth.set_password(&who("K1ABC"), "hunter2").await,
-        client.profiles.get(&who("K1ABC")).map(drop),
-        client.wp.lookup(&who("K1ABC")).map(drop),
+        client.profiles.get(&who("K1ABC")).await.map(drop),
+        client.wp.lookup(&who("K1ABC")).await.map(drop),
     ];
     for refused in refused {
         assert!(matches!(&refused, Err(StoreError::Userd(_))), "{refused:?}");
@@ -237,7 +243,7 @@ async fn nobody_is_logged_in_by_a_userd_that_does_not_answer_in_time() {
     let _silent = UnixListener::bind(&path).unwrap();
     let client = Client::at_within(&Address::Unix(path), Duration::from_millis(100)).unwrap();
     assert_eq!(
-        client.profiles.profile_count().unwrap_err().to_string(),
+        client.profiles.profile_count().await.unwrap_err().to_string(),
         "userd: no reply within 100ms"
     );
     nobody_gets_in(&client).await;

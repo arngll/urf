@@ -180,7 +180,7 @@ async fn a_message_is_seen_in_the_area_it_is_read_in_and_no_other() {
 #[tokio::test]
 async fn a_message_whose_body_is_not_shown_is_not_seen() {
     let t = TestBbs::new();
-    let mut bbs = t.bbs("N7LEM");
+    let bbs = t.bbs("N7LEM");
     let n7lem = user("N7LEM");
     seed(&t.messages, Bulletin, "W1AW", "WX", "Weather", "wx");
     seed(&t.messages, Bulletin, "W1AW", "DX", "Spots", "dx");
@@ -188,7 +188,7 @@ async fn a_message_whose_body_is_not_shown_is_not_seen() {
     seed(&t.messages, Personal, "W1AW", "K1ABC", "Hi", "hi");
     t.messages.kill_message(killed, Requester::Station).unwrap();
 
-    assert!(matches!(bbs.reply_to(&name("WX/1"), n7lem).unwrap(), Taken::Got(_)));
+    assert!(matches!(bbs.reply_to(&name("WX/1"), n7lem).await.unwrap(), Taken::Got(_)));
     let vk2dot = station::Id::parse("VK2DOT").unwrap();
     assert!(matches!(bbs.copy_to(&name("DX/1"), &vk2dot, n7lem).unwrap(), Taken::Got(_)));
     assert!(read(&bbs, "ALL/1").header.killed);
@@ -340,16 +340,16 @@ async fn a_message_for_a_local_user_is_queued_for_no_one() {
 async fn a_user_with_no_profile_is_shown_a_blank_one_and_none_is_made() {
     let t = TestBbs::new();
     let blank = user::Profile::new(&who("N7LEM"), messagesd::test_util::bbs::NOW);
-    let shown = t.bbs("N7LEM").profile().unwrap();
+    let shown = t.bbs("N7LEM").profile().await.unwrap();
     assert_eq!(shown.call.as_str(), "N7LEM");
     assert_eq!(shown, blank);
-    assert_eq!(t.users.profiles.get(&who("N7LEM")).unwrap(), None);
+    assert_eq!(t.users.profiles.get(&who("N7LEM")).await.unwrap(), None);
 }
 
 async fn profile_after(line: &str) -> user::Profile {
     let t = TestBbs::new();
     say(&mut t.ui("N7LEM"), line).await;
-    t.users.profiles.get(&who("N7LEM")).unwrap().unwrap()
+    t.users.profiles.get(&who("N7LEM")).await.unwrap().unwrap()
 }
 
 #[tokio::test]
@@ -378,14 +378,14 @@ async fn the_home_bbs_a_user_sets_is_kept_while_the_white_pages_are_not_broadcas
     let t = TestBbs::new();
     say(&mut t.ui("N7LEM"), "HOMEBBS N7LEM.#WA.USA.NOAM").await;
     assert_eq!(
-        t.users.wp.lookup_homebbs(&who("N7LEM")).unwrap(),
+        t.users.wp.lookup_homebbs(&who("N7LEM")).await.unwrap(),
         message::At::new("N7LEM.#WA.USA.NOAM")
     );
 }
 
 #[tokio::test]
 async fn a_reply_goes_back_to_whoever_sent_it_under_the_same_subject() {
-    let mut bbs = TestBbs::new().bbs("K1ABC");
+    let bbs = TestBbs::new().bbs("K1ABC");
     let k1abc = user("K1ABC");
     let answer = Composition {
         kind: Personal,
@@ -395,13 +395,13 @@ async fn a_reply_goes_back_to_whoever_sent_it_under_the_same_subject() {
     bbs.store(Personal, to("K1ABC", ""), "a question", "body").unwrap();
     let nowhere: Option<Placed> = None;
     assert_eq!(
-        bbs.reply_to(&name("K1ABC/1"), k1abc).unwrap(),
+        bbs.reply_to(&name("K1ABC/1"), k1abc).await.unwrap(),
         Taken::Got((answer.clone(), nowhere.clone()))
     );
 
     bbs.store(Personal, to("K1ABC", ""), "Re: a question", "body").unwrap();
     assert_eq!(
-        bbs.reply_to(&name("K1ABC/2"), k1abc).unwrap(),
+        bbs.reply_to(&name("K1ABC/2"), k1abc).await.unwrap(),
         Taken::Got((answer, nowhere)),
         "a reply to a reply does not stack up Re:"
     );
@@ -412,7 +412,7 @@ async fn a_reply_to_an_email_sender_goes_to_the_address_as_written() {
     let t = TestBbs::new();
     let from = "SMTP:john.wiseman@ntlworld.com";
     seed(&t.messages, Personal, from, "K1ABC", "hello", "body");
-    let reply = t.bbs("K1ABC").reply_to(&name("K1ABC/1"), user("K1ABC")).unwrap();
+    let reply = t.bbs("K1ABC").reply_to(&name("K1ABC/1"), user("K1ABC")).await.unwrap();
     let Taken::Got((composing, None)) = reply else { panic!("{reply:?}") };
     assert_eq!(composing.dst.to_string(), "SMTP:john.wiseman@ntlworld.com");
 }

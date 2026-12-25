@@ -236,8 +236,8 @@ fn users() -> Client {
     crate::test_util::served().client
 }
 
-#[test]
-fn a_change_to_the_home_bbs_leaves_the_rest_of_the_profile_as_it_was() {
+#[tokio::test]
+async fn a_change_to_the_home_bbs_leaves_the_rest_of_the_profile_as_it_was() {
     let profiles = users().profiles;
     let everything = Change {
         name: Some("Hiram".into()),
@@ -247,9 +247,9 @@ fn a_change_to_the_home_bbs_leaves_the_rest_of_the_profile_as_it_was() {
         page_len: Some(24),
         expert: Some(true),
     };
-    profiles.change(&who("KZ2X"), &everything).unwrap();
+    profiles.change(&who("KZ2X"), &everything).await.unwrap();
     let moved = Change { homebbs: Some(Some(at("N7LEM.WA.USA.NOAM"))), ..Change::default() };
-    profiles.change(&who("KZ2X"), &moved).unwrap();
+    profiles.change(&who("KZ2X"), &moved).await.unwrap();
     let expected = Profile {
         name: "Hiram".into(),
         homebbs: Some(at("N7LEM.WA.USA.NOAM")),
@@ -259,11 +259,11 @@ fn a_change_to_the_home_bbs_leaves_the_rest_of_the_profile_as_it_was() {
         expert: true,
         ..Profile::new(&who("KZ2X"), NOW)
     };
-    assert_eq!(profiles.get(&who("KZ2X")).unwrap(), Some(expected));
+    assert_eq!(profiles.get(&who("KZ2X")).await.unwrap(), Some(expected));
 }
 
-#[test]
-fn a_field_set_to_nothing_is_cleared_in_the_profile_and_kept_in_the_white_pages() {
+#[tokio::test]
+async fn a_field_set_to_nothing_is_cleared_in_the_profile_and_kept_in_the_white_pages() {
     let Client { profiles, wp, .. } = users();
     let given = Change {
         name: Some("Hiram".into()),
@@ -273,7 +273,7 @@ fn a_field_set_to_nothing_is_cleared_in_the_profile_and_kept_in_the_white_pages(
         page_len: Some(24),
         expert: Some(true),
     };
-    profiles.change(&who("KZ2X"), &given).unwrap();
+    profiles.change(&who("KZ2X"), &given).await.unwrap();
     let emptied = Change {
         name: Some(String::new()),
         homebbs: Some(None),
@@ -282,9 +282,9 @@ fn a_field_set_to_nothing_is_cleared_in_the_profile_and_kept_in_the_white_pages(
         page_len: Some(0),
         expert: Some(false),
     };
-    profiles.change(&who("KZ2X"), &emptied).unwrap();
+    profiles.change(&who("KZ2X"), &emptied).await.unwrap();
     assert_eq!(
-        profiles.get(&who("KZ2X")).unwrap(),
+        profiles.get(&who("KZ2X")).await.unwrap(),
         Some(Profile { page_len: 0, ..Profile::new(&who("KZ2X"), NOW) })
     );
     let kept = Record {
@@ -302,26 +302,26 @@ fn a_field_set_to_nothing_is_cleared_in_the_profile_and_kept_in_the_white_pages(
         second_zip: "06111".into(),
         ..Record::new(who("KZ2X"))
     };
-    assert_eq!(wp.lookup(&who("KZ2X")).unwrap(), Some(kept));
+    assert_eq!(wp.lookup(&who("KZ2X")).await.unwrap(), Some(kept));
 }
 
-#[test]
-fn a_change_for_a_callsign_with_no_profile_makes_one_at_userds_time() {
+#[tokio::test]
+async fn a_change_for_a_callsign_with_no_profile_makes_one_at_userds_time() {
     let profiles = users().profiles;
-    profiles.change(&who("KZ2X"), &Change::default()).unwrap();
-    assert_eq!(profiles.get(&who("KZ2X")).unwrap(), Some(Profile::new(&who("KZ2X"), NOW)));
+    profiles.change(&who("KZ2X"), &Change::default()).await.unwrap();
+    assert_eq!(profiles.get(&who("KZ2X")).await.unwrap(), Some(Profile::new(&who("KZ2X"), NOW)));
 }
 
-#[test]
-fn a_change_to_how_the_user_sees_the_bbs_is_no_news_to_the_white_pages() {
+#[tokio::test]
+async fn a_change_to_how_the_user_sees_the_bbs_is_no_news_to_the_white_pages() {
     let Client { profiles, wp, .. } = users();
     let longer = Change { page_len: Some(48), expert: Some(true), ..Change::default() };
-    profiles.change(&who("KZ2X"), &longer).unwrap();
+    profiles.change(&who("KZ2X"), &longer).await.unwrap();
     assert_eq!(
-        profiles.get(&who("KZ2X")).unwrap(),
+        profiles.get(&who("KZ2X")).await.unwrap(),
         Some(Profile { page_len: 48, expert: true, ..Profile::new(&who("KZ2X"), NOW) })
     );
-    assert_eq!(wp.lookup(&who("KZ2X")).unwrap(), None);
+    assert_eq!(wp.lookup(&who("KZ2X")).await.unwrap(), None);
 }
 
 fn named(name: &str) -> Change {
@@ -351,43 +351,43 @@ fn said_once(callsign: station::Callsign) -> Record {
     }
 }
 
-fn recorded_after(change: &Change) -> Option<Record> {
+async fn recorded_after(change: &Change) -> Option<Record> {
     let Client { profiles, wp, .. } = users();
-    profiles.change(&who("KZ2X"), change).unwrap();
-    wp.lookup(&who("KZ2X")).unwrap()
+    profiles.change(&who("KZ2X"), change).await.unwrap();
+    wp.lookup(&who("KZ2X")).await.unwrap()
 }
 
-#[test]
-fn the_white_pages_take_a_name_from_the_user() {
+#[tokio::test]
+async fn the_white_pages_take_a_name_from_the_user() {
     let expected = Record { name: "Hiram".into(), ..said_once(who("KZ2X")) };
-    assert_eq!(recorded_after(&named("Hiram")), Some(expected));
+    assert_eq!(recorded_after(&named("Hiram")).await, Some(expected));
 }
 
-#[test]
-fn the_white_pages_take_a_home_bbs_from_the_user_as_both_copies() {
+#[tokio::test]
+async fn the_white_pages_take_a_home_bbs_from_the_user_as_both_copies() {
     let expected = Record {
         first_homebbs: Some(at("W1AW.CT.USA.NOAM")),
         second_homebbs: Some(at("W1AW.CT.USA.NOAM")),
         ..said_once(who("KZ2X"))
     };
-    assert_eq!(recorded_after(&homed("W1AW.CT.USA.NOAM")), Some(expected));
+    assert_eq!(recorded_after(&homed("W1AW.CT.USA.NOAM")).await, Some(expected));
 }
 
-#[test]
-fn the_white_pages_take_a_location_from_the_user_as_both_copies() {
+#[tokio::test]
+async fn the_white_pages_take_a_location_from_the_user_as_both_copies() {
     let expected = Record {
         first_qth: "Newington".into(),
         second_qth: "Newington".into(),
         ..said_once(who("KZ2X"))
     };
-    assert_eq!(recorded_after(&living_in("Newington")), Some(expected));
+    assert_eq!(recorded_after(&living_in("Newington")).await, Some(expected));
 }
 
-#[test]
-fn the_white_pages_take_a_postal_code_from_the_user_as_both_copies() {
+#[tokio::test]
+async fn the_white_pages_take_a_postal_code_from_the_user_as_both_copies() {
     let expected =
         Record { first_zip: "06111".into(), second_zip: "06111".into(), ..said_once(who("KZ2X")) };
-    assert_eq!(recorded_after(&zipped("06111")), Some(expected));
+    assert_eq!(recorded_after(&zipped("06111")).await, Some(expected));
 }
 
 fn heard() -> UpdateInfo {
@@ -399,12 +399,12 @@ fn heard() -> UpdateInfo {
     }
 }
 
-#[test]
-fn what_the_user_says_replaces_only_that_field_of_what_was_inferred() {
+#[tokio::test]
+async fn what_the_user_says_replaces_only_that_field_of_what_was_inferred() {
     let Client { profiles, wp, .. } = users();
     let earlier = NOW - jiff::SignedDuration::from_secs(60);
-    wp.update(&who("KZ2X"), Type::Inferred, &heard(), earlier).unwrap();
-    profiles.change(&who("KZ2X"), &homed("W1AW")).unwrap();
+    wp.update(&who("KZ2X"), Type::Inferred, &heard(), earlier).await.unwrap();
+    profiles.change(&who("KZ2X"), &homed("W1AW")).await.unwrap();
     let expected = Record {
         name: "Percy".into(),
         wp_type: Type::User,
@@ -420,17 +420,17 @@ fn what_the_user_says_replaces_only_that_field_of_what_was_inferred() {
         second_zip: "2000".into(),
         ..Record::new(who("KZ2X"))
     };
-    assert_eq!(wp.lookup(&who("KZ2X")).unwrap(), Some(expected));
+    assert_eq!(wp.lookup(&who("KZ2X")).await.unwrap(), Some(expected));
 }
 
-#[test]
-fn a_newer_white_pages_record_refuses_a_change_that_the_profile_takes() {
+#[tokio::test]
+async fn a_newer_white_pages_record_refuses_a_change_that_the_profile_takes() {
     let Client { profiles, wp, .. } = users();
     let later = NOW + jiff::SignedDuration::from_secs(60);
-    wp.update(&who("KZ2X"), Type::User, &heard(), later).unwrap();
-    profiles.change(&who("KZ2X"), &homed("W1AW")).unwrap();
+    wp.update(&who("KZ2X"), Type::User, &heard(), later).await.unwrap();
+    profiles.change(&who("KZ2X"), &homed("W1AW")).await.unwrap();
     assert_eq!(
-        profiles.get(&who("KZ2X")).unwrap(),
+        profiles.get(&who("KZ2X")).await.unwrap(),
         Some(Profile { homebbs: Some(at("W1AW")), ..Profile::new(&who("KZ2X"), NOW) })
     );
     let expected = Record {
@@ -448,16 +448,16 @@ fn a_newer_white_pages_record_refuses_a_change_that_the_profile_takes() {
         second_zip: "2000".into(),
         ..Record::new(who("KZ2X"))
     };
-    assert_eq!(wp.lookup(&who("KZ2X")).unwrap(), Some(expected));
+    assert_eq!(wp.lookup(&who("KZ2X")).await.unwrap(), Some(expected));
 }
 
-#[test]
-fn a_callsign_is_known_by_its_profile_where_that_speaks_and_else_by_the_white_pages() {
+#[tokio::test]
+async fn a_callsign_is_known_by_its_profile_where_that_speaks_and_else_by_the_white_pages() {
     let Client { profiles, wp, .. } = users();
     let earlier = NOW - jiff::SignedDuration::from_secs(60);
-    profiles.change(&who("KZ2X"), &named("Hiram")).unwrap();
-    wp.update(&who("KZ2X"), Type::Inferred, &heard(), NOW).unwrap();
-    wp.update(&who("W1AW"), Type::Inferred, &heard(), earlier).unwrap();
+    profiles.change(&who("KZ2X"), &named("Hiram")).await.unwrap();
+    wp.update(&who("KZ2X"), Type::Inferred, &heard(), NOW).await.unwrap();
+    wp.update(&who("W1AW"), Type::Inferred, &heard(), earlier).await.unwrap();
 
     let from_white_pages =
         |value: &str| Some(Said { value: value.into(), source: Source::WhitePages });
@@ -476,67 +476,71 @@ fn a_callsign_is_known_by_its_profile_where_that_speaks_and_else_by_the_white_pa
         qth: from_white_pages("Sydney"),
         zip: from_white_pages("2000"),
     };
-    assert_eq!(profiles.known(&who("KZ2X")).unwrap(), Some(kz2x.clone()));
-    assert_eq!(profiles.known(&who("W1AW")).unwrap(), Some(w1aw.clone()));
-    assert_eq!(profiles.known(&who("K1ABC")).unwrap(), None);
-    assert_eq!(profiles.known_by(&Query::HomeBbs(at("VK2DOT"))).unwrap(), [kz2x, w1aw]);
+    assert_eq!(profiles.known(&who("KZ2X")).await.unwrap(), Some(kz2x.clone()));
+    assert_eq!(profiles.known(&who("W1AW")).await.unwrap(), Some(w1aw.clone()));
+    assert_eq!(profiles.known(&who("K1ABC")).await.unwrap(), None);
+    assert_eq!(profiles.known_by(&Query::HomeBbs(at("VK2DOT"))).await.unwrap(), [kz2x, w1aw]);
 }
 
-#[test]
-fn the_directory_answers_by_callsign_by_home_bbs_and_by_area() {
+#[tokio::test]
+async fn the_directory_answers_by_callsign_by_home_bbs_and_by_area() {
     let Client { profiles, wp, .. } = users();
-    let entered = |call: &str, homebbs: &str, zip: &str| {
+    let entered = async |call: &str, homebbs: &str, zip: &str| {
         let info = UpdateInfo {
             homebbs: message::At::new(homebbs),
             zip: Some(zip.into()),
             ..Default::default()
         };
-        wp.update(&who(call), Type::User, &info, NOW).unwrap();
+        wp.update(&who(call), Type::User, &info, NOW).await.unwrap();
     };
-    entered("K1ABC", "W1AW.CT.USA.NOAM", "06111");
-    entered("N7LEM", "W1AW.CT.USA.NOAM", "98101");
-    entered("VK2DOT", "VK2AAA.NSW.AUS.OC", "2000");
-    let calls = |query: Query| -> Vec<String> {
-        let found = profiles.known_by(&query).unwrap();
+    entered("K1ABC", "W1AW.CT.USA.NOAM", "06111").await;
+    entered("N7LEM", "W1AW.CT.USA.NOAM", "98101").await;
+    entered("VK2DOT", "VK2AAA.NSW.AUS.OC", "2000").await;
+    let calls = async |query: Query| -> Vec<String> {
+        let found = profiles.known_by(&query).await.unwrap();
         found.into_iter().map(|known| known.call.to_string()).collect()
     };
 
-    assert_eq!(wp.lookup(&who("K1ABC")).unwrap().unwrap().first_zip, "06111");
-    assert_eq!(wp.lookup(&who("K9ZZZ")).unwrap(), None);
+    assert_eq!(wp.lookup(&who("K1ABC")).await.unwrap().unwrap().first_zip, "06111");
+    assert_eq!(wp.lookup(&who("K9ZZZ")).await.unwrap(), None);
     assert_eq!(
-        calls(Query::HomeBbs(at("W1AW.CT.USA.NOAM"))),
+        calls(Query::HomeBbs(at("W1AW.CT.USA.NOAM"))).await,
         ["K1ABC", "N7LEM"],
         "the whole home BBS names the stations at it"
     );
     assert_eq!(
-        calls(Query::HomeBbs(at("W1AW"))),
+        calls(Query::HomeBbs(at("W1AW"))).await,
         ["K1ABC", "N7LEM"],
         "and so does the BBS callsign alone"
     );
     assert_eq!(
-        calls(Query::HomeBbs(at("USA.NOAM"))),
+        calls(Query::HomeBbs(at("USA.NOAM"))).await,
         [] as [String; 0],
         "an area is not a home BBS: /AT asks for one BBS"
     );
-    assert_eq!(calls(Query::Area("USA.NOAM".into())), ["K1ABC", "N7LEM"], "/HOME asks for an area");
     assert_eq!(
-        calls(Query::Area("OC".into())),
+        calls(Query::Area("USA.NOAM".into())).await,
+        ["K1ABC", "N7LEM"],
+        "/HOME asks for an area"
+    );
+    assert_eq!(
+        calls(Query::Area("OC".into())).await,
         ["VK2DOT"],
         "a continent is an area like any other"
     );
-    assert_eq!(calls(Query::Zip("2000".into())), ["VK2DOT"]);
-    assert_eq!(calls(Query::Zip("99999".into())), [] as [String; 0]);
+    assert_eq!(calls(Query::Zip("2000".into())).await, ["VK2DOT"]);
+    assert_eq!(calls(Query::Zip("99999".into())).await, [] as [String; 0]);
 }
 
-#[test]
-fn the_directory_answers_from_profiles_before_the_white_pages() {
+#[tokio::test]
+async fn the_directory_answers_from_profiles_before_the_white_pages() {
     let Client { profiles, .. } = users();
-    profiles.change(&who("K1ABC"), &homed("KZ2X")).unwrap();
-    profiles.change(&who("K1ABC"), &named("Dan")).unwrap();
+    profiles.change(&who("K1ABC"), &homed("KZ2X")).await.unwrap();
+    profiles.change(&who("K1ABC"), &named("Dan")).await.unwrap();
 
-    let found = profiles.known_by(&Query::HomeBbs(at("KZ2X"))).unwrap();
+    let found = profiles.known_by(&Query::HomeBbs(at("KZ2X"))).await.unwrap();
     assert_eq!(found.len(), 1, "the station said so itself: {found:?}");
     assert_eq!(found[0].call, who("K1ABC"));
     assert_eq!(found[0].name, Some(Said { value: "Dan".into(), source: Source::Profile }));
-    assert_eq!(profiles.known(&who("K1ABC")).unwrap().as_ref(), Some(&found[0]));
+    assert_eq!(profiles.known(&who("K1ABC")).await.unwrap().as_ref(), Some(&found[0]));
 }

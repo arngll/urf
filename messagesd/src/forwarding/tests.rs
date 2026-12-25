@@ -76,8 +76,8 @@ fn a_partner_without_reverse_flag_is_never_due_a_reverse_call() {
     assert!(!forwarding.reverse_due(&id("W1AW"), ts(1000)));
 }
 
-#[test]
-fn route_new_message_sets_needed() {
+#[tokio::test]
+async fn route_new_message_sets_needed() {
     let store = stores_at(&id("KZ2X")).messages;
 
     let mut p0 = make_partner("W1AW", 60);
@@ -92,14 +92,14 @@ fn route_new_message_sets_needed() {
     let hdr = make_message("WX", "WW", message::Type::Bulletin);
     let msg_id = store.create_message(hdr, "wx data").unwrap();
     let msg = store.get_header(msg_id).unwrap().unwrap().clone();
-    forwarding.route_new_message_with_profiles(&msg, None, None, &store, ts(0)).unwrap();
+    forwarding.route_new_message_with_profiles(&msg, None, None, &store, ts(0)).await.unwrap();
 
     assert_eq!(store.pending_for_remote(&id("W1AW")).unwrap(), vec![msg_id]);
     assert_eq!(store.pending_for_remote(&id("VK2DOT")).unwrap(), vec![msg_id]);
 }
 
-#[test]
-fn a_disabled_partner_is_neither_called_nor_routed_to_but_still_answered() {
+#[tokio::test]
+async fn a_disabled_partner_is_neither_called_nor_routed_to_but_still_answered() {
     let store = stores_at(&id("KZ2X")).messages;
     let partner = ForwardRemoteConfig {
         enabled: false,
@@ -114,7 +114,7 @@ fn a_disabled_partner_is_neither_called_nor_routed_to_but_still_answered() {
     let msg_id = store.create_message(hdr, "body").unwrap();
     let msg = store.get_header(msg_id).unwrap().unwrap();
     let queued =
-        forwarding.route_new_message_with_profiles(&msg, None, None, &store, ts(0)).unwrap();
+        forwarding.route_new_message_with_profiles(&msg, None, None, &store, ts(0)).await.unwrap();
     assert_eq!(queued, Vec::<station::Id>::new());
     assert!(
         forwarding.remote_config(&id("W1AW")).is_some(),
@@ -122,8 +122,8 @@ fn a_disabled_partner_is_neither_called_nor_routed_to_but_still_answered() {
     );
 }
 
-#[test]
-fn a_message_with_no_home_bbs_is_proposed_at_the_partner() {
+#[tokio::test]
+async fn a_message_with_no_home_bbs_is_proposed_at_the_partner() {
     let partners =
         vec![ForwardRemoteConfig { to_calls: vec!["VK2DOT".into()], ..make_partner("W1AW", 60) }];
     let forwarding = Forwarding::new(partners, id("KZ2X"));
@@ -132,7 +132,7 @@ fn a_message_with_no_home_bbs_is_proposed_at_the_partner() {
     let hdr = make_message("VK2DOT", "", message::Type::Personal);
     let msg_id = store.create_message(hdr, "body").unwrap();
     let msg = store.get_header(msg_id).unwrap().unwrap().clone();
-    forwarding.route_new_message_with_profiles(&msg, None, None, &store, ts(0)).unwrap();
+    forwarding.route_new_message_with_profiles(&msg, None, None, &store, ts(0)).await.unwrap();
 
     let queue = forwarding.build_tx_queue(&id("W1AW"), &store).unwrap();
     assert_eq!(queue.len(), 1);
@@ -145,8 +145,8 @@ fn a_message_with_no_home_bbs_is_proposed_at_the_partner() {
     );
 }
 
-#[test]
-fn a_message_with_no_home_bbs_is_proposed_at_the_partners_callsign_without_its_ssid() {
+#[tokio::test]
+async fn a_message_with_no_home_bbs_is_proposed_at_the_partners_callsign_without_its_ssid() {
     let partners =
         vec![ForwardRemoteConfig { to_calls: vec!["VK2DOT".into()], ..make_partner("W1AW-1", 60) }];
     let forwarding = Forwarding::new(partners, id("KZ2X"));
@@ -155,7 +155,7 @@ fn a_message_with_no_home_bbs_is_proposed_at_the_partners_callsign_without_its_s
     let hdr = make_message("VK2DOT", "", message::Type::Personal);
     let msg_id = store.create_message(hdr, "body").unwrap();
     let msg = store.get_header(msg_id).unwrap().unwrap().clone();
-    forwarding.route_new_message_with_profiles(&msg, None, None, &store, ts(0)).unwrap();
+    forwarding.route_new_message_with_profiles(&msg, None, None, &store, ts(0)).await.unwrap();
 
     let queue = forwarding.build_tx_queue(&id("W1AW-1"), &store).unwrap();
     assert_eq!(
@@ -166,8 +166,8 @@ fn a_message_with_no_home_bbs_is_proposed_at_the_partners_callsign_without_its_s
     );
 }
 
-#[test]
-fn build_tx_queue_reads_bodies() {
+#[tokio::test]
+async fn build_tx_queue_reads_bodies() {
     let partners = vec![make_partner("W1AW", 60)];
     let forwarding = Forwarding::new(partners, id("KZ2X"));
 
@@ -176,7 +176,7 @@ fn build_tx_queue_reads_bodies() {
     let msg_id = store.create_message(hdr, "wx data").unwrap();
 
     let msg = store.get_header(msg_id).unwrap().unwrap().clone();
-    forwarding.route_new_message_with_profiles(&msg, None, None, &store, ts(0)).unwrap();
+    forwarding.route_new_message_with_profiles(&msg, None, None, &store, ts(0)).await.unwrap();
 
     let w1aw = id("W1AW");
     let queue = forwarding.build_tx_queue(&w1aw, &store).unwrap();
@@ -212,14 +212,14 @@ fn a_forwarded_body_starts_with_this_bbss_r_line_and_its_size_counts_it() {
     assert_eq!(queue[0].proposal.size, body.len());
 }
 
-#[test]
-fn build_tx_queue_reports_a_message_whose_body_is_gone() {
+#[tokio::test]
+async fn build_tx_queue_reports_a_message_whose_body_is_gone() {
     let forwarding = Forwarding::new(vec![make_partner("W1AW", 60)], id("KZ2X"));
     let store = stores_at(&id("KZ2X")).messages;
     let hdr = make_message("WX", "WW", message::Type::Bulletin);
     let msg_id = store.create_message(hdr, "wx data").unwrap();
     let msg = store.get_header(msg_id).unwrap().unwrap().clone();
-    forwarding.route_new_message_with_profiles(&msg, None, None, &store, ts(0)).unwrap();
+    forwarding.route_new_message_with_profiles(&msg, None, None, &store, ts(0)).await.unwrap();
     store.drop_body_for_tests(msg_id).unwrap();
     assert!(matches!(
         forwarding.build_tx_queue(&id("W1AW"), &store),
@@ -227,8 +227,8 @@ fn build_tx_queue_reports_a_message_whose_body_is_gone() {
     ));
 }
 
-#[test]
-fn build_tx_queue_skips_killed() {
+#[tokio::test]
+async fn build_tx_queue_skips_killed() {
     let partners = vec![make_partner("W1AW", 60)];
     let forwarding = Forwarding::new(partners, id("KZ2X"));
 
@@ -237,7 +237,7 @@ fn build_tx_queue_skips_killed() {
     let msg_id = store.create_message(hdr, "wx data").unwrap();
 
     let msg = store.get_header(msg_id).unwrap().unwrap().clone();
-    forwarding.route_new_message_with_profiles(&msg, None, None, &store, ts(0)).unwrap();
+    forwarding.route_new_message_with_profiles(&msg, None, None, &store, ts(0)).await.unwrap();
 
     store.kill_message(msg_id).unwrap();
 
@@ -246,8 +246,8 @@ fn build_tx_queue_skips_killed() {
     assert!(queue.is_empty());
 }
 
-#[test]
-fn confirm_sent_clears_pending() {
+#[tokio::test]
+async fn confirm_sent_clears_pending() {
     let partners = vec![make_partner("W1AW", 60)];
     let forwarding = Forwarding::new(partners, id("TEST"));
 
@@ -256,7 +256,7 @@ fn confirm_sent_clears_pending() {
     let msg_id = store.create_message(hdr, "wx data").unwrap();
 
     let msg = store.get_header(msg_id).unwrap().unwrap().clone();
-    forwarding.route_new_message_with_profiles(&msg, None, None, &store, ts(0)).unwrap();
+    forwarding.route_new_message_with_profiles(&msg, None, None, &store, ts(0)).await.unwrap();
 
     let w1aw = id("W1AW");
     assert!(!store.pending_for_remote(&w1aw).unwrap().is_empty());
@@ -581,8 +581,8 @@ fn receive_message_bid_dedup() {
     }
 }
 
-#[test]
-fn routing_names_the_partners_a_message_was_queued_for() {
+#[tokio::test]
+async fn routing_names_the_partners_a_message_was_queued_for() {
     let store = stores_at(&id("KZ2X")).messages;
     let mut partner = make_partner("W1AW", 60);
     partner.to_calls = vec!["N7LEM".into()];
@@ -592,7 +592,7 @@ fn routing_names_the_partners_a_message_was_queued_for() {
     let msg = store.get_header(msg_id).unwrap().unwrap().clone();
 
     let queued: Vec<station::Id> =
-        forwarding.route_new_message_with_profiles(&msg, None, None, &store, ts(0)).unwrap();
+        forwarding.route_new_message_with_profiles(&msg, None, None, &store, ts(0)).await.unwrap();
 
     assert_eq!(queued, vec![id("W1AW")]);
     assert_eq!(store.pending_for_remote(&id("W1AW")).unwrap(), vec![msg_id]);
@@ -613,8 +613,8 @@ fn the_partners_are_listed_in_order_with_what_waits_for_them() {
     assert_eq!(forwarding.partner(&store, &id("K1ABC")).unwrap(), None);
 }
 
-#[test]
-fn route_new_message_with_wp_fallback() {
+#[tokio::test]
+async fn route_new_message_with_wp_fallback() {
     use urf::mail::wp;
 
     let store = stores_at(&id("KZ2X")).messages;
@@ -634,6 +634,7 @@ fn route_new_message_with_wp_fallback() {
         &wp::UpdateInfo { homebbs: message::At::new("RELAY"), ..Default::default() },
         jiff::Timestamp::UNIX_EPOCH,
     )
+    .await
     .unwrap();
 
     // Create a message in the store so it has a real ID
@@ -641,12 +642,15 @@ fn route_new_message_with_wp_fallback() {
     let msg_id = store.create_message(hdr, "test").unwrap();
     let msg = store.get_header(msg_id).unwrap().unwrap().clone();
 
-    forwarding.route_new_message_with_profiles(&msg, Some(&profiles), None, &store, ts(0)).unwrap();
+    forwarding
+        .route_new_message_with_profiles(&msg, Some(&profiles), None, &store, ts(0))
+        .await
+        .unwrap();
     assert_eq!(store.pending_for_remote(&id("W1AW")).unwrap(), vec![msg_id]);
 }
 
-#[test]
-fn route_new_message_without_wp_no_match() {
+#[tokio::test]
+async fn route_new_message_without_wp_no_match() {
     let store = stores_at(&id("KZ2X")).messages;
 
     let mut p0 = make_partner("W1AW", 60);
@@ -660,7 +664,7 @@ fn route_new_message_without_wp_no_match() {
     let msg_id = store.create_message(hdr, "test").unwrap();
     let msg = store.get_header(msg_id).unwrap().unwrap().clone();
 
-    forwarding.route_new_message_with_profiles(&msg, None, None, &store, ts(0)).unwrap();
+    forwarding.route_new_message_with_profiles(&msg, None, None, &store, ts(0)).await.unwrap();
     assert_eq!(store.pending_for_remote(&id("W1AW")).unwrap(), vec![]);
 }
 

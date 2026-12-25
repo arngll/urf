@@ -280,7 +280,7 @@ async fn the_send_abbreviations_choose_the_kind_and_the_route_follows_at() {
     assert_eq!(left_to_compose(&mut ui).kind, message::Type::Bulletin);
 }
 
-fn placed_by_the_white_pages(t: &TestBbs, call: &str, homebbs: &str) {
+async fn placed_by_the_white_pages(t: &TestBbs, call: &str, homebbs: &str) {
     t.users
         .wp
         .update(
@@ -289,13 +289,14 @@ fn placed_by_the_white_pages(t: &TestBbs, call: &str, homebbs: &str) {
             &urf::mail::wp::UpdateInfo { homebbs: message::At::new(homebbs), ..Default::default() },
             jiff::Timestamp::UNIX_EPOCH,
         )
+        .await
         .unwrap();
 }
 
 #[tokio::test]
 async fn send_to_a_station_the_white_pages_place_takes_their_home_bbs() {
     let t = TestBbs::new();
-    placed_by_the_white_pages(&t, "VK2DOT", "VK2AAA");
+    placed_by_the_white_pages(&t, "VK2DOT", "VK2AAA").await;
     let mut ui = t.ui("N7LEM");
     assert_eq!(say(&mut ui, "SP VK2DOT").await, said("Address @VK2AAA added from WP\n"));
     assert_eq!(
@@ -321,7 +322,7 @@ async fn send_to_a_user_here_takes_the_home_bbs_they_gave() {
 #[tokio::test]
 async fn a_reply_takes_the_home_bbs_the_white_pages_give_the_sender() {
     let t = TestBbs::new();
-    placed_by_the_white_pages(&t, "VK2DOT", "VK2AAA");
+    placed_by_the_white_pages(&t, "VK2DOT", "VK2AAA").await;
     t.messages
         .create_message(
             message::New {
@@ -698,7 +699,7 @@ async fn the_home_bbs_a_station_gave_answers_info_at() {
 #[tokio::test]
 async fn info_and_send_agree_on_a_home_bbs_that_only_the_white_pages_have() {
     let t = TestBbs::new();
-    placed_by_the_white_pages(&t, "N7LEM", "W1AW");
+    placed_by_the_white_pages(&t, "N7LEM", "W1AW").await;
     let mut ui = t.ui("N7LEM");
     assert_eq!(say(&mut ui, "NAME Dan").await, said("Name updated.\n"));
     assert_eq!(

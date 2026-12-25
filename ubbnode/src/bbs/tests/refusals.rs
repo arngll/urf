@@ -93,7 +93,7 @@ async fn sysops_command_of_a_user(
     t: &TestBbs,
     command: fn(Vec<Selection>) -> BbsSysopCommands,
 ) -> Option<Value> {
-    let mut context = Arc::new(Mutex::new(t.bbs("K1ABC")));
+    let mut context = t.bbs("K1ABC");
     let mut session = session_of("K1ABC", Proven::Callsign);
     command(vec![selected("K1ABC/1")]).run(&mut context, &mut session).await.unwrap().value
 }

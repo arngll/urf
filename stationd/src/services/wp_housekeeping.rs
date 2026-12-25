@@ -42,20 +42,21 @@ mod tests {
         }
     }
 
-    #[test]
-    fn housekeeping_promotes_by_the_time_it_is_given() {
+    #[tokio::test]
+    async fn housekeeping_promotes_by_the_time_it_is_given() {
         let store = userd::test_util::served().client.wp;
         let n7lem = station::Callsign::new("N7LEM").unwrap();
         let heard = Timestamp::from_second(2000).unwrap();
         store
             .update(&n7lem, types::Type::User, &info("W1AW"), Timestamp::from_second(1000).unwrap())
+            .await
             .unwrap();
-        store.update(&n7lem, types::Type::Inferred, &info("VK2DOT"), heard).unwrap();
+        store.update(&n7lem, types::Type::Inferred, &info("VK2DOT"), heard).await.unwrap();
 
-        run_housekeeping(&store, heard + PROMOTE_THRESHOLD - SignedDuration::from_secs(1));
-        assert_eq!(store.lookup_homebbs(&n7lem).unwrap().as_deref(), Some("W1AW"));
+        run_housekeeping(&store, heard + PROMOTE_THRESHOLD - SignedDuration::from_secs(1)).await;
+        assert_eq!(store.lookup_homebbs(&n7lem).await.unwrap().as_deref(), Some("W1AW"));
 
-        run_housekeeping(&store, heard + PROMOTE_THRESHOLD);
-        assert_eq!(store.lookup_homebbs(&n7lem).unwrap().as_deref(), Some("VK2DOT"));
+        run_housekeeping(&store, heard + PROMOTE_THRESHOLD).await;
+        assert_eq!(store.lookup_homebbs(&n7lem).await.unwrap().as_deref(), Some("VK2DOT"));
     }
 }

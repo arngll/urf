@@ -15,7 +15,6 @@ use urf::stationd::testing::serving::{self, Listening};
 use urf::time::Clock;
 use user_api::v1::accounts_server::{Accounts, AccountsServer};
 use userd_client::Client;
-use userd_client::auth::AuthService;
 use userd_client::sessions::Sessions;
 
 mod withholding;
@@ -65,23 +64,14 @@ pub fn seeded(seed: u64) -> Client {
     client_of(in_memory(), StdRng::seed_from_u64(seed))
 }
 
-pub struct Simulated {
-    pub client: Client,
-    pub auth: AuthService,
-}
-
-pub fn simulated(seed: u64) -> Simulated {
+pub fn simulated(seed: u64) -> Client {
     let stores = in_memory();
     let identity = Local::with_rng(stores.identity.clone(), StdRng::seed_from_u64(seed));
     let (ours, theirs) = tokio::net::UnixStream::pair().expect("a socket pair");
     let incoming = tokio_stream::once(Ok::<_, std::io::Error>(ours)).chain(tokio_stream::pending());
-    let router =
-        crate::service::router_over(identity.clone(), stores.clone(), password_hash(), clock());
+    let router = crate::service::router_over(identity, stores, password_hash(), clock());
     tokio::spawn(router.serve_with_incoming(incoming));
-    Simulated {
-        client: Client::over(serve(identity, stores)).expect("a client over the socket"),
-        auth: AuthService::on_this_runtime(urf::dial::over(theirs)),
-    }
+    Client::on_this_runtime(urf::dial::over(theirs))
 }
 
 fn client_of(stores: Stores, rng: StdRng) -> Client {

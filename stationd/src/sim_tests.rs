@@ -418,7 +418,7 @@ async fn station(
             mail: config.mail().cloned(),
             packet_logs: None,
             isp_gateway: config.isp.is_some(),
-            users: users.client,
+            users: users.clone(),
             clock: clock.clone(),
         },
         stores,
@@ -486,7 +486,7 @@ async fn users(
     peer: station::Id,
     forwarding: Forwarding,
     n: u64,
-) -> userd::test_util::Simulated {
+) -> userd_client::Client {
     let users = userd::test_util::simulated(air.seed.wrapping_add(n));
     if forwarding == Forwarding::Abtp {
         users

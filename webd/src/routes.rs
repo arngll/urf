@@ -543,7 +543,13 @@ mod tests {
             .unwrap();
         assert_eq!(app_for(&ts).oneshot(req).await.unwrap().status(), StatusCode::OK);
         assert_eq!(
-            ts.users.profiles.get(&urf::station::testing::who("W1AW")).unwrap().unwrap().created,
+            ts.users
+                .profiles
+                .get(&urf::station::testing::who("W1AW"))
+                .await
+                .unwrap()
+                .unwrap()
+                .created,
             jiff::Timestamp::constant(1_700_000_000, 0)
         );
         let w1aw = urf::station::testing::who("W1AW");
@@ -556,7 +562,7 @@ mod tests {
             last_seen: Some(jiff::Timestamp::constant(1_700_000_000, 0)),
             ..urf::mail::wp::Record::new(w1aw)
         };
-        assert_eq!(ts.users.wp.lookup(&w1aw).unwrap(), Some(expected));
+        assert_eq!(ts.users.wp.lookup(&w1aw).await.unwrap(), Some(expected));
     }
 
     async fn get_from(app: &Router, path: &str) -> (StatusCode, String, String) {
@@ -664,7 +670,7 @@ mod tests {
         let (ts, _cancel) = messagesd::test_util::spawn_station();
         add_sysop(&ts).await;
         let w1aw = urf::station::testing::who("W1AW");
-        ts.users.profiles.change(&w1aw, &urf::mail::user::Change::default()).unwrap();
+        ts.users.profiles.change(&w1aw, &urf::mail::user::Change::default()).await.unwrap();
         let app = app_for(&ts);
 
         for path in ["/profiles", "/mail-admin/users"] {
@@ -733,12 +739,12 @@ mod tests {
 
         let status = post_as_sysop(&app, "/mail-admin/user/W1AW", "cross-site", FORM).await;
         assert_eq!(status, StatusCode::FORBIDDEN);
-        assert_eq!(ts.users.profiles.get(&operator).unwrap(), None);
+        assert_eq!(ts.users.profiles.get(&operator).await.unwrap(), None);
         assert!(!ts.users.auth.describe(&operator).await.unwrap().is_sysop());
 
         let status = post_as_sysop(&app, "/mail-admin/user/W1AW", "same-origin", FORM).await;
         assert_eq!(status, StatusCode::OK);
-        assert_eq!(ts.users.profiles.get(&operator).unwrap().unwrap().name, "Hiram");
+        assert_eq!(ts.users.profiles.get(&operator).await.unwrap().unwrap().name, "Hiram");
         assert!(ts.users.auth.describe(&operator).await.unwrap().is_sysop());
     }
 
@@ -753,7 +759,11 @@ mod tests {
         for (form, expert) in [(TICKED, true), (CLEARED, false)] {
             let status = post_as_sysop(&app, "/mail-admin/user/W1AW", "same-origin", form).await;
             assert_eq!(status, StatusCode::OK);
-            assert_eq!(ts.users.profiles.get(&operator).unwrap().unwrap().expert, expert, "{form}");
+            assert_eq!(
+                ts.users.profiles.get(&operator).await.unwrap().unwrap().expert,
+                expert,
+                "{form}"
+            );
         }
     }
 

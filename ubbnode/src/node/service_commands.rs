@@ -573,12 +573,13 @@ mod tests {
             stack.dispatch("flmsg", &mut state).await,
             vec![Response::Output("FLMSG: not configured\n".into())]
         );
-        let summary = crate::commands::cmd_wp(&shared.users.wp, None).format();
+        let summary = crate::commands::cmd_wp(&shared.users.wp, None).await.format();
         assert_eq!(stack.dispatch("wp", &mut state).await, vec![Response::Output(summary)]);
         let looked_up = crate::commands::cmd_wp(
             &shared.users.wp,
             Some(&station::Callsign::of("K1ABC").unwrap()),
         )
+        .await
         .format();
         assert_eq!(stack.dispatch("wp k1abc", &mut state).await, vec![Response::Output(looked_up)]);
     }

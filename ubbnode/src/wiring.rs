@@ -168,7 +168,7 @@ mod tests {
             qth: Some("Hartford".to_string()),
             ..urf::mail::user::Change::default()
         };
-        ts.users.profiles.change(id("W1AW").operator(), &change).unwrap();
+        ts.users.profiles.change(id("W1AW").operator(), &change).await.unwrap();
         let (conferences, mut fake) = chatd_client::test_util::fake_conferences().await;
         let services =
             ServiceHandles { conferences: Some(conferences), ..ServiceHandles::default() };
