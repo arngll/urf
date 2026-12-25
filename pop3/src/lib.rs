@@ -285,6 +285,7 @@ impl Session {
 // --- Server wiring ---
 
 use std::ops::ControlFlow;
+use std::time::Duration;
 
 use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt};
 
@@ -295,6 +296,8 @@ use internet_utils::serve::Lines;
 use messagesd_client::message::Requester;
 use userd_client::auth::{self, FailedLogins};
 use userd_client::{Unanswered, delay_refusal, unless_answered};
+
+const SILENCE: Duration = Duration::from_secs(600);
 
 pub const UNAVAILABLE: &str = "-ERR [SYS/TEMP] Service not available";
 
@@ -308,7 +311,7 @@ where
     S: AsyncRead + AsyncWrite + Unpin,
 {
     let mut conn = Connection {
-        lines: Lines::new(stream),
+        lines: Lines::new(stream, SILENCE),
         session: Session::new(*node_id),
         auth,
         node_id,

@@ -3,6 +3,7 @@
 //! NNTP TCP server — async wiring for the NNTP state machine.
 
 use std::ops::ControlFlow;
+use std::time::Duration;
 
 use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt};
 
@@ -21,6 +22,8 @@ use super::groups::{self, Group, GroupInfo};
 use super::session::{Article, ArticleParts, GroupList, Listing, Posting, Response, Session};
 use super::wildmat::Wildmat;
 
+const SILENCE: Duration = Duration::from_secs(180);
+
 pub const UNAVAILABLE: &str = "400 Service not available";
 const TOO_MANY_FAILED: &str = "400 Too many failed logins";
 
@@ -36,7 +39,7 @@ where
 {
     let mut conn = Connection {
         clock: urf::time::Clock::system(),
-        lines: Lines::new(stream),
+        lines: Lines::new(stream, SILENCE),
         session: Session::new(*node_id),
         auth,
         node_id,

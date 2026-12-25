@@ -182,7 +182,9 @@ the session.  `msg_filter` limits which message types are sent,
 `text_forwarding` makes the session MBL text mode, and `idle_time`
 limits how long each read of the session may wait.  The default is 900
 seconds, LinBPQ's BBSIDLETIME (`BBSUtilities.c` 64, 9166), so that a
-partner that stops talking does not hold the link for ever.
+partner that stops talking does not hold the link for ever.  The relay
+port waits as long for each read of a session that it answers, and both
+take the time from `urf_forward::fbb::BBS_IDLE_TIME`.
 
 ## ForwardHandle Interface
 

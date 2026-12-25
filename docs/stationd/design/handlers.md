@@ -310,6 +310,40 @@ In both cases an SFTP client is disconnected without a word, because it
 expects only its own protocol, and so is a TTY-Link operator who logs in
 over SSH.  A station that cannot ask who is barred admits nobody.
 
+### When a client falls silent
+
+A client can vanish without closing its connection, as a laptop does when
+it is suspended, and a scanner may connect and never send anything.  A
+handler that waited for such a client would run until stationd stopped, so
+each of them ends its conversation when the client has sent nothing for a
+time.  The time starts again with each command, and with each line of a
+message that the client is sending.
+
+| Program | Limit | Where it comes from |
+|---|---|---|
+| `imap` | 30 minutes | RFC 3501 section 5.4, the least it allows |
+| `pop3` | 10 minutes | RFC 1939 section 3, the least it allows |
+| `smtp` | 5 minutes | RFC 5321 section 4.5.3.2.7, the least it recommends |
+| `nntp` | 3 minutes | RFC 3977 section 3.1, the least it allows |
+| `finger` | 1 minute | ours: RFC 1288 names no time, and a client has only one line to send |
+| `relay` | 15 minutes | the idle time of a forwarding session ([forward-session](../../messagesd/design/forward-session.md)) |
+
+What the client is told depends on the protocol.  POP3 and NNTP have the
+server close the connection without a word, and `pop3` forgets the
+deletions of a session that ends in this way, because the client never
+said `QUIT`.  `imap` sends `* BYE`, `smtp` sends `421`, and `finger` and
+`relay` just hang up.
+
+The limit of `relay` applies while the client logs in and while it
+forwards mail.  The wait for the client's SID has its own limit, the
+partner's `con_timeout`.  A gateway login has no limit once the call is
+made, because its client may have nothing to send for a long time while a
+slow radio link carries a message.
+
+The wait is `internet_utils::serve::unless_silent`, which `Lines` applies
+to each line it reads.  `telnet` limits the time a caller has to log in,
+and after that a session is ended by the program that serves it.
+
 ### FTP's passive ports
 
 A client in passive mode opens a second connection for each file or

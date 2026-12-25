@@ -25,6 +25,7 @@ use urf::station;
 use urf::transport::Endpoint;
 use urf_config::ForwardRemoteConfig;
 use urf_config::Forwarding;
+use urf_forward::fbb::BBS_IDLE_TIME;
 use urf_forward::fbb::take_line;
 
 use super::dial;
@@ -44,8 +45,6 @@ enum Error {
     #[error("{0} during the script")]
     Gone(#[from] Gone),
 }
-
-const BBS_IDLE_TIME: Duration = Duration::from_secs(900);
 
 #[derive(Debug)]
 struct Completed {

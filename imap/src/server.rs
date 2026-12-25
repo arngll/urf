@@ -6,6 +6,7 @@
 
 use std::num::NonZeroU32;
 use std::ops::ControlFlow;
+use std::time::Duration;
 
 use imap_next::imap_types::IntoStatic;
 use imap_next::imap_types::body::{BasicFields, Body, BodyStructure, SpecificFields};
@@ -33,13 +34,15 @@ use tokio_util::either::Either;
 use urf::station;
 use urf_mail::message::{self, Area};
 
-use internet_utils::serve;
+use internet_utils::serve::{self, unless_silent};
 use messagesd_client::message::KillResult;
 use userd_client::auth::{self, FailedLogins};
 use userd_client::{Unanswered, delay_refusal, unless_answered};
 
 use super::search;
 use super::session::{self, Access, MailboxMessage, Session};
+
+const SILENCE: Duration = Duration::from_secs(1800);
 
 pub const UNAVAILABLE: &str = "* BYE Service not available";
 
@@ -78,7 +81,15 @@ pub async fn serve(
     while !matches!(stream.next(&mut conn.server).await?, Event::GreetingSent { .. }) {}
 
     loop {
-        match stream.next(&mut conn.server).await? {
+        let heard = unless_silent(SILENCE, stream.next(&mut conn.server)).await;
+        let Ok(event) = heard else {
+            let silence = urf::duration::friendly(SILENCE);
+            let bye = Status::bye(None, format!("Nothing received for {silence}")).unwrap();
+            let last = conn.server.enqueue_status(bye);
+            send_through(last, &mut stream, &mut conn.server).await;
+            return Ok(());
+        };
+        match event? {
             Event::CommandReceived { command } => {
                 let tag = command.tag;
                 match command.body {

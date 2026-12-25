@@ -119,8 +119,27 @@ where
     running
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[error("the client has sent nothing for {}", urf::duration::friendly(*.0))]
+pub struct Silent(pub Duration);
+
+impl From<Silent> for std::io::Error {
+    fn from(silent: Silent) -> Self {
+        Self::new(std::io::ErrorKind::TimedOut, silent)
+    }
+}
+
+pub async fn unless_silent<T>(
+    limit: Duration,
+    heard: impl Future<Output = T>,
+) -> Result<T, Silent> {
+    tokio::time::timeout(limit, heard).await.map_err(|_| Silent(limit))
+}
+
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
+    #[error(transparent)]
+    Silent(#[from] Silent),
     #[error(transparent)]
     Io(#[from] std::io::Error),
     #[error(transparent)]
@@ -129,37 +148,47 @@ pub enum Error {
 
 pub const MAX_LINE_LEN: usize = 1 << 20;
 
-pub struct Lines<S>(Framed<S, AnyDelimiterCodec>);
+pub struct Lines<S> {
+    framed: Framed<S, AnyDelimiterCodec>,
+    silence: Duration,
+}
 
 impl<S: AsyncRead + AsyncWrite + Unpin> Lines<S> {
-    pub fn new(stream: S) -> Self {
+    pub fn new(stream: S, silence: Duration) -> Self {
         let codec =
             AnyDelimiterCodec::new_with_max_length(b"\n".to_vec(), b"\r\n".to_vec(), MAX_LINE_LEN);
-        Self(Framed::new(stream, codec))
+        Self { framed: Framed::new(stream, codec), silence }
     }
 
     pub async fn next(&mut self) -> Option<Result<Bytes, Error>> {
+        match unless_silent(self.silence, self.flushed_and_heard()).await {
+            Ok(line) => line,
+            Err(silent) => Some(Err(silent.into())),
+        }
+    }
+
+    async fn flushed_and_heard(&mut self) -> Option<Result<Bytes, Error>> {
         if let Err(e) = self.flush().await {
             return Some(Err(e.into()));
         }
-        let line = self.0.next().await?;
+        let line = self.framed.next().await?;
         Some(line.map(without_return).map_err(Error::from))
     }
 
     pub async fn flush(&mut self) -> Result<(), std::io::Error> {
-        self.0.get_mut().flush().await
+        self.framed.get_mut().flush().await
     }
 
     pub async fn line(&mut self, text: &str) -> Result<(), std::io::Error> {
-        self.0.get_mut().write_all(format!("{text}\r\n").as_bytes()).await
+        self.framed.get_mut().write_all(format!("{text}\r\n").as_bytes()).await
     }
 
     pub async fn dot(&mut self) -> Result<(), std::io::Error> {
-        self.0.get_mut().write_all(b".\r\n").await
+        self.framed.get_mut().write_all(b".\r\n").await
     }
 
     pub fn stream(&mut self) -> &mut S {
-        self.0.get_mut()
+        self.framed.get_mut()
     }
 }
 

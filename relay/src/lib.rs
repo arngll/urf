@@ -26,8 +26,10 @@ use futures_util::StreamExt;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio_util::codec::{Decoder, Framed};
 
+use internet_utils::serve::unless_silent;
 use urf::port;
 use urf::station;
+use urf_forward::fbb::BBS_IDLE_TIME;
 use urf_forward::fbb::sid;
 use urf_forward::fbb::sid::Offer;
 use urf_forward::session::End;
@@ -134,6 +136,12 @@ async fn read_line<S: AsyncRead + Unpin>(framed: &mut Framed<S, Lines>) -> Optio
     }
 }
 
+async fn login_line<S: AsyncRead + Unpin>(
+    framed: &mut Framed<S, Lines>,
+) -> io::Result<Option<String>> {
+    Ok(unless_silent(BBS_IDLE_TIME, read_line(framed)).await?)
+}
+
 struct Wire<S> {
     io: S,
     held: BytesMut,
@@ -186,7 +194,7 @@ pub async fn serve<S: AsyncRead + AsyncWrite + Unpin + Send>(
 ) -> io::Result<()> {
     let mut framed = Framed::new(stream, Lines::default());
 
-    let Some(address_str) = read_line(&mut framed).await else { return Ok(()) };
+    let Some(address_str) = login_line(&mut framed).await? else { return Ok(()) };
     let address_str = address_str.trim().to_string();
     if address_str.is_empty() {
         return Ok(());
@@ -200,7 +208,7 @@ pub async fn serve<S: AsyncRead + AsyncWrite + Unpin + Send>(
     // By default the relay port does not check the password, as in LinBPQ
     // (DataSocket_ReadRelay in TelnetV6.c).  Authentication happens in
     // the BBS forwarding protocol, not here.
-    let Some(password_line) = read_line(&mut framed).await else { return Ok(()) };
+    let Some(password_line) = login_line(&mut framed).await? else { return Ok(()) };
     let password = password_line.trim();
 
     if let Login::Checked(auth) = login {
@@ -369,7 +377,9 @@ async fn run_incoming_fbb<S: AsyncRead + AsyncWrite + Unpin + Send>(
         forward::hang_up(&mut wire, End::PartnerDisconnects).await;
         return Ok(());
     };
-    match forward::answer(forward, remote_call, &mut wire, &offer.sid, &theirs, None).await {
+    match forward::answer(forward, remote_call, &mut wire, &offer.sid, &theirs, Some(BBS_IDLE_TIME))
+        .await
+    {
         Ok(end) => log::info!("Relay {addr}: {remote_call} forwarding session ended: {end:?}"),
         Err(e) => log::warn!("Relay {addr}: {remote_call} forwarding session failed: {e}"),
     }

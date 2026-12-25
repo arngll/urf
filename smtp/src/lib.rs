@@ -332,6 +332,7 @@ pub mod fuzz;
 
 use std::borrow::Cow;
 use std::ops::ControlFlow;
+use std::time::Duration;
 
 use tokio::io::{AsyncRead, AsyncWrite};
 use winnow::ascii::Caseless;
@@ -346,12 +347,19 @@ use internet_utils::serve::Lines;
 use userd_client::auth::{self, FailedLogins};
 use userd_client::{Unanswered, delay_refusal, unless_answered};
 
+const SILENCE: Duration = Duration::from_secs(300);
+
 pub fn unavailable(node_id: &station::Id) -> String {
     format!("421 {node_id} Service not available, closing transmission channel")
 }
 
 fn too_many_failed(node_id: &station::Id) -> String {
     format!("421 {node_id} Too many failed logins, closing transmission channel")
+}
+
+fn silent_too_long(node_id: &station::Id) -> String {
+    let silence = urf::duration::friendly(SILENCE);
+    format!("421 {node_id} Nothing received for {silence}, closing transmission channel")
 }
 
 pub async fn serve<S>(
@@ -365,7 +373,7 @@ where
     S: AsyncRead + AsyncWrite + Unpin,
 {
     let mut conn = Connection {
-        lines: Lines::new(stream),
+        lines: Lines::new(stream, SILENCE),
         session: Session::new(*node_id, isp_gateway),
         auth,
         node_id,
@@ -378,7 +386,13 @@ where
     conn.lines.line(&greeting).await?;
 
     while let Some(result) = conn.lines.next().await {
-        let line = result?;
+        let line = match result {
+            Err(Error::Silent(_)) => {
+                conn.lines.line(&silent_too_long(node_id)).await?;
+                break;
+            }
+            result => result?,
+        };
         let actions = conn.session.process_line(&line);
         if conn.execute(&actions).await?.is_break() {
             break;
