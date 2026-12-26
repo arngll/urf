@@ -18,7 +18,6 @@ pub async fn serve(binding: Binding, webd: Passer) -> std::io::Result<Serving> {
         let name = format!("{scheme} on {local}");
         serve::accept(listener, &name, &cancel, |stream, browser| {
             pass(&webd, scheme, &stream, browser);
-            std::future::ready(())
         })
         .await;
     });

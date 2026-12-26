@@ -2,8 +2,9 @@
 
 //! The accept loop every TCP server runs.
 
+use std::collections::HashMap;
 use std::future::Future;
-use std::net::SocketAddr;
+use std::net::{IpAddr, SocketAddr};
 use std::os::fd::AsFd;
 use std::sync::Arc;
 use std::time::Duration;
@@ -28,6 +29,8 @@ use urf::silence::{Silent, unless_silent};
 /// A generous limit that prevents runaway resource exhaustion without
 /// meaningfully constraining normal operation on modern hardware.
 const MAX_CONNECTIONS: usize = 1024;
+
+const MAX_FROM_ONE_ADDRESS: usize = 32;
 
 const PAUSE_WITHOUT_RESOURCES: Duration = Duration::from_secs(1);
 
@@ -75,7 +78,7 @@ impl Bound {
     }
 }
 
-pub async fn accept<F, Fut>(
+pub async fn run_handlers<F, Fut>(
     listener: TcpListener,
     name: &str,
     cancel: &CancellationToken,
@@ -86,39 +89,57 @@ where
     Fut: Future<Output = ()> + Send + 'static,
 {
     let semaphore = Arc::new(Semaphore::new(MAX_CONNECTIONS));
+    let mut from_each: HashMap<IpAddr, Arc<Semaphore>> = HashMap::new();
     let running = TaskTracker::new();
+    accept(listener, name, cancel, |stream, addr| {
+        let Ok(permit) = semaphore.clone().try_acquire_owned() else {
+            log::warn!("{name}: max sessions reached, rejecting {addr}");
+            return;
+        };
+
+        from_each.retain(|_, places| places.available_permits() < MAX_FROM_ONE_ADDRESS);
+        let places = from_each
+            .entry(addr.ip())
+            .or_insert_with(|| Arc::new(Semaphore::new(MAX_FROM_ONE_ADDRESS)));
+        let Ok(address_permit) = places.clone().try_acquire_owned() else {
+            log::warn!("{name}: max sessions from one address reached, rejecting {addr}");
+            return;
+        };
+
+        let serving = serve(stream, addr);
+        running.spawn(async move {
+            let _permit = permit;
+            let _address_permit = address_permit;
+            serving.await;
+        });
+    })
+    .await;
+    running
+}
+
+pub async fn accept(
+    listener: TcpListener,
+    name: &str,
+    cancel: &CancellationToken,
+    mut take: impl FnMut(TcpStream, SocketAddr),
+) {
     loop {
         tokio::select! {
-            result = listener.accept() => {
-                let (stream, addr) = match result {
-                    Ok(conn) => conn,
-                    Err(e) => {
-                        log::warn!("{name}: accept error: {e}");
-                        if let Some(pause) = pause_after(&e) {
-                            cancel.run_until_cancelled(tokio::time::sleep(pause)).await;
-                        }
-                        continue;
+            result = listener.accept() => match result {
+                Ok((stream, addr)) => take(stream, addr),
+                Err(e) => {
+                    log::warn!("{name}: accept error: {e}");
+                    if let Some(pause) = pause_after(&e) {
+                        cancel.run_until_cancelled(tokio::time::sleep(pause)).await;
                     }
-                };
-
-                let Ok(permit) = semaphore.clone().try_acquire_owned() else {
-                    log::warn!("{name}: max sessions reached, rejecting {addr}");
-                    continue;
-                };
-
-                let serving = serve(stream, addr);
-                running.spawn(async move {
-                    let _permit = permit;
-                    serving.await;
-                });
-            }
+                }
+            },
             () = cancel.cancelled() => {
                 log::info!("{name}: shutting down accept loop");
                 break;
             }
         }
     }
-    running
 }
 
 const PROBED_AFTER: Duration = Duration::from_secs(300);
@@ -248,7 +269,8 @@ mod tests {
         let (ended, endings) = mpsc::unbounded_channel();
         tokio::spawn(async move {
             let cancel = CancellationToken::new();
-            accept(listener, "greeting", &cancel, |stream, _| greet(stream, ended.clone())).await;
+            run_handlers(listener, "greeting", &cancel, |stream, _| greet(stream, ended.clone()))
+                .await;
         });
         (local, endings)
     }

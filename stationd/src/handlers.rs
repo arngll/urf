@@ -247,7 +247,7 @@ impl Handlers {
         let listener = Arc::new(listener);
         self.accepting.push(tokio::spawn(async move {
             let name = format!("{} on {local}", listener.protocol);
-            let running = serve::accept(socket, &name, &arriving, |stream, remote| {
+            let running = serve::run_handlers(socket, &name, &arriving, |stream, remote| {
                 run(launcher.clone(), listener.clone(), stopping.clone(), stream, remote)
             })
             .await;

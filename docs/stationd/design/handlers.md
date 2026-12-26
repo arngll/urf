@@ -463,9 +463,20 @@ If the program cannot be started, stationd logs the reason and the
 connection closes.  The listener stays, so a program that is installed
 later is found by the next connection.
 
-A listener has at most 1024 handlers running.  A connection beyond that
-is closed at once and logged.  This is the bound that
-`internet_utils::serve` puts on every listener.
+A listener has at most 1024 handlers running, and at most 32 of them serve
+clients at one IP address.  A connection beyond either number is closed at
+once and logged.  Without the second bound, one host could open 1024
+connections, keep each by sending a command now and then, and so shut
+everybody else out of the protocol without knowing a password.  A limit on
+the time to log in would not prevent this, because the host would only
+connect again, and `nntp` serves readers who never log in.  Clients behind
+one NAT or proxy share the 32.
+
+`internet_utils::serve::run_handlers` puts both bounds on every listener
+that has handlers, and a place is free again when its handler has ended.
+The listeners for HTTP have no handlers.  stationd is done with one of
+their connections as soon as it has passed it to `webd`, and `webd` bounds
+the connections that it serves ([webd](../../webd/design/webd.md)).
 
 ## Stopping
 
