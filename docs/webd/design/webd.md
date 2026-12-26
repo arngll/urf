@@ -244,12 +244,11 @@ in that field is not a BBS, `webd` saves nothing and shows the page again
 with the reason and with what the sysop filled in.  Only the password has
 to be typed again.
 
-## Files that the sysop edits
+## Editing the configuration
 
-The sysop edits two files on the web: the station's configuration, and the
-welcome message in the mail administration pages.  A station whose
-configuration was cut short does not start, so a save must never leave half
-a file behind.  `webd` writes the new text to another file in the same
+The sysop edits one file on the web, the station's configuration.  A station
+whose configuration was cut short does not start, so a save must never leave
+half a file behind.  `webd` writes the new text to another file in the same
 directory, syncs it to the disk and renames it over the old one
 (`webd::file::replace`).  If the disk is full, or `webd` is killed before the
 rename, the old file is still there, whole.  The new file has the mode of the

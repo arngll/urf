@@ -25,7 +25,6 @@ use userd_client::auth::{Flags, Role, Roles};
 use userd_client::profile::{Change, Profile};
 
 use crate::auth::SysopAuth;
-use crate::file;
 
 use super::pages;
 
@@ -37,8 +36,6 @@ enum Error {
     Users(#[from] userd_client::Error),
     #[error(transparent)]
     Unanswered(#[from] Unanswered),
-    #[error("{0}")]
-    Io(#[from] std::io::Error),
     #[error("{what} not found")]
     NotFound { what: String, back: &'static str },
 }
@@ -80,10 +77,6 @@ impl IntoResponse for Error {
                 crate::users_unread(e).into_response()
             }
             Self::Unanswered(Unanswered) => StatusCode::SERVICE_UNAVAILABLE.into_response(),
-            Self::Io(_) => {
-                log::error!("mail admin: {self}");
-                StatusCode::INTERNAL_SERVER_ERROR.into_response()
-            }
         }
     }
 }
@@ -108,7 +101,6 @@ pub(crate) fn mail_admin_router(state: HttpState) -> Router {
         .route("/wp", get(handle_wp_list))
         .route("/wp/{call}", get(handle_wp_detail))
         .route("/hk", get(handle_housekeeping))
-        .route("/welcome", get(handle_welcome).post(handle_welcome_save))
         .route("/next", axum::routing::post(handle_next_save))
         .with_state(state)
 }
@@ -132,10 +124,6 @@ async fn handle_status(_auth: SysopAuth, State(state): State<HttpState>) -> Page
         partners.iter().map(|(id, partner)| (*id, partner.queued)).collect();
     let msg_count = state.messagesd.messages.message_count().await?;
     Ok(pages::page_status(state.station.bbs_id(), msg_count, partners.len(), &fwd_queues))
-}
-
-fn mail_data_dir(state: &HttpState) -> &std::path::Path {
-    state.station.config.mail().map_or_else(|| std::path::Path::new(""), |m| m.data_dir.as_path())
 }
 
 #[derive(Deserialize)]
@@ -528,33 +516,6 @@ async fn handle_housekeeping(_auth: SysopAuth, State(state): State<HttpState>) -
             a href="/mail-admin/" { "Back" }
         }
     }
-}
-
-/// Show the editor for the welcome message, which is `WelcomeMsg.txt` in
-/// the mail data directory.
-async fn handle_welcome(_auth: SysopAuth, State(state): State<HttpState>) -> Page {
-    let welcome_path = mail_data_dir(&state).join("WelcomeMsg.txt");
-    let welcome = match tokio::fs::read_to_string(&welcome_path).await {
-        Ok(welcome) => welcome,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
-        Err(e) => return Err(e.into()),
-    };
-    Ok(pages::page_welcome(state.station.bbs_id(), &welcome))
-}
-
-#[derive(Deserialize)]
-struct WelcomeSaveForm {
-    welcome: String,
-}
-
-async fn handle_welcome_save(
-    _auth: SysopAuth,
-    State(state): State<HttpState>,
-    axum::Form(form): axum::Form<WelcomeSaveForm>,
-) -> Page {
-    let welcome_path = mail_data_dir(&state).join("WelcomeMsg.txt");
-    file::replace(&welcome_path, &form.welcome).await?;
-    Ok(pages::page_saved("Welcome message", state.station.bbs_id()))
 }
 
 #[derive(Deserialize)]

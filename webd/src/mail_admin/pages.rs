@@ -51,7 +51,6 @@ fn mail_nav(bbs_id: &station::Id) -> Html {
             a href="/mail-admin/fwd" { "Forwarding" }
             a href="/mail-admin/wp" { "White Pages" }
             a href="/mail-admin/hk" { "Housekeeping" }
-            a href="/mail-admin/welcome" { "Welcome Msg" }
         }
     }
 }
@@ -92,7 +91,6 @@ pub(crate) fn page_index(
             li { a href="/mail-admin/fwd" { "Forwarding" } " — Forward partner configuration" }
             li { a href="/mail-admin/wp" { "White Pages" } " — WP record management" }
             li { a href="/mail-admin/hk" { "Housekeeping" } " — Message lifetime settings" }
-            li { a href="/mail-admin/welcome" { "Welcome Message" } " — Edit BBS welcome text" }
         }
     };
     mail_page("Index", bbs_id, &body)
@@ -539,19 +537,6 @@ pub(crate) fn page_housekeeping(bbs_id: &station::Id, hk: &HkConfig) -> Html {
         }
     };
     mail_page("Housekeeping", bbs_id, &body)
-}
-
-/// Welcome message editor page.
-pub(crate) fn page_welcome(bbs_id: &station::Id, welcome_text: &str) -> Html {
-    let body = html! {
-        h2 { "Welcome Message" }
-        form method="post" action="/mail-admin/welcome" {
-            textarea name="welcome" rows="12" cols="80" { (welcome_text) }
-            br;
-            input type="submit" value="Save Welcome Message";
-        }
-    };
-    mail_page("Welcome", bbs_id, &body)
 }
 
 /// Confirmation page after saving.
