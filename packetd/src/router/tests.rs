@@ -392,7 +392,7 @@ fn a_frame_for_an_address_not_the_stations_is_sent_on_though_a_listener_names_it
     let (mut router, small, _large, _frames) = test_router();
     let calls = listening_at(&router, "VK2BBB");
     let (to_vk2bbb, link) = session::attach();
-    router.links.adopt(link_to(Via { id: id("VK2BBB"), port: small }), link, || None);
+    router.links.adopt(link_to(Via { id: id("VK2BBB"), port: small }), link);
     let request = urf::netrom::codec::header::ConnectRequestInfo {
         window: 4,
         user: id("VK2AAA-3"),
@@ -547,7 +547,7 @@ fn what_a_link_did_not_take_goes_down_it_on_a_later_turn() {
     let (mut router, small, _large, _frames) = test_router();
     let via = Via { id: id("VK2AAA"), port: small };
     let (attachment, session) = session::attach();
-    router.links.adopt(link_to(via), session, || None);
+    router.links.adopt(link_to(via), session);
     for n in 0..10u8 {
         router.send_via(via, Bytes::from(vec![n]));
     }
@@ -575,7 +575,7 @@ fn a_neighbor_is_held_what_its_link_has_no_room_for_up_to_the_queue() {
     let (mut router, small, _large, _frames) = test_router();
     let via = Via { id: id("VK2AAA"), port: small };
     let (attachment, session) = session::attach();
-    router.links.adopt(link_to(via), session, || None);
+    router.links.adopt(link_to(via), session);
     for n in 0..73u8 {
         router.send_via(via, Bytes::from(vec![n]));
     }
@@ -603,7 +603,7 @@ fn a_frame_for_no_circuit_is_answered_with_a_reset() {
     let call = |s: &str| station::Id::try_from(s).expect("a station");
     let via = Via { id: call("VK2AAA"), port: small };
     let (attachment, session) = session::attach();
-    router.links.adopt(link_to(via), session, || None);
+    router.links.adopt(link_to(via), session);
     router.on_local(
         Via { id: call("VK2AAA"), port: small },
         &Frame::new(
@@ -640,9 +640,9 @@ fn a_transit_frame_goes_on_as_it_came_whatever_its_transport_says() {
     let policy = router.policy(small).expect("NET/ROM on the port");
     router.table.heard_nodes(to("VK2BBB"), policy, &nodes);
     let (onward, session) = session::attach();
-    router.links.adopt(link_to(to("VK2BBB")), session, || None);
+    router.links.adopt(link_to(to("VK2BBB")), session);
     let (back, session) = session::attach();
-    router.links.adopt(link_to(to("VK2AAA")), session, || None);
+    router.links.adopt(link_to(to("VK2AAA")), session);
     let heard = |router: &mut Router, destination: &str, ttl: u8| {
         let mut data = NetworkHeader::new(call("VK2AAA").into(), call(destination).into(), ttl)
             .encode()
@@ -721,7 +721,7 @@ fn with_every_circuit_name_held_a_circuit_is_not_placed_and_a_request_is_refused
     assert!(router.served.is_empty());
 
     let (attachment, session) = session::attach();
-    router.links.adopt(link_to(via), session, || None);
+    router.links.adopt(link_to(via), session);
     let request = urf::netrom::codec::header::ConnectRequestInfo {
         window: 4,
         user: call("VK2AAA-3"),
@@ -751,7 +751,7 @@ fn with_every_circuit_name_held_a_circuit_is_not_placed_and_a_request_is_refused
 /// the router a turn to hear of it.
 fn lose_link(router: &mut Router, via: Via<port::Num>) {
     let (attachment, session) = session::attach();
-    router.links.adopt(link_to(via), session, || None);
+    router.links.adopt(link_to(via), session);
     attachment.send_closed(session::Closed::Timeout);
     let now = router.now;
     assert!(router.step(Picked::Nothing, now));
@@ -835,9 +835,9 @@ fn the_inp3_neighbors_are_told_at_once_of_a_destination_that_packetd_drops() {
     );
     let (a, b) = (Via { id: id("VK2AAA"), port: small }, Via { id: id("VK2BBB"), port: small });
     let (_to_a, link) = session::attach();
-    router.links.adopt(link_to(a), link, || None);
+    router.links.adopt(link_to(a), link);
     let (to_b, link) = session::attach();
-    router.links.adopt(link_to(b), link, || None);
+    router.links.adopt(link_to(b), link);
     let policy = PortPolicy { quality: quality(200), normalize: false };
     for via in [a, b] {
         let peer = Peer::new(Duration::from_millis(100), None, None);
@@ -883,7 +883,7 @@ fn an_inp3_neighbor_on_a_port_that_broadcasts_its_own_is_told_no_learned_route()
     );
     let (a, b) = (Via { id: id("VK2AAA"), port: small }, Via { id: id("VK2BBB"), port: small });
     let (to_b, link) = session::attach();
-    router.links.adopt(link_to(b), link, || None);
+    router.links.adopt(link_to(b), link);
     let policy = PortPolicy { quality: quality(200), normalize: false };
     for via in [a, b] {
         router.table.interlink(via, Peer::new(Duration::from_millis(100), None, None), policy);
@@ -917,7 +917,7 @@ fn a_neighbor_measured_before_the_node_answers_is_told_the_node_once_it_does() {
         });
     });
     let (link, session) = session::attach();
-    router.links.adopt(link_to(via), session, || None);
+    router.links.adopt(link_to(via), session);
     router.start_probe(via);
     let ours = netrom_frames(&link);
     assert_eq!(ours.len(), 1, "our RTT message");
@@ -959,7 +959,7 @@ fn a_node_and_its_inp3_neighbor_say_their_90_second_limits_in_units_of_10_ms() {
         routes.push(StaticRoute { inp3: true, ..route_to("VK2EEE") });
     });
     let (link, session) = session::attach();
-    router.links.adopt(link_to(via), session, || None);
+    router.links.adopt(link_to(via), session);
     router.start_probe(via);
     let [ours] = &netrom_frames(&link)[..] else {
         panic!("one RTT message");
@@ -1339,7 +1339,7 @@ fn a_neighbor_whose_route_is_removed_is_let_go_after_five_quiet_minutes() {
 fn a_neighbor_whose_route_no_longer_asks_for_inp3_is_kept_up_all_the_same() {
     let mut c = inp3_node("VK3XX", "VK2DOT");
     let (vk2dot, session) = session::attach();
-    c.router.links.adopt(c.key(id("VK2DOT")), session, || None);
+    c.router.links.adopt(c.key(id("VK2DOT")), session);
     let (told, _switch_told) = crossbeam_channel::bounded(1);
     c.router.on_command(Command::Route(RouteCommand::Lock { route: route_to("VK2DOT"), told }));
     left_quiet(&mut c.router);
@@ -1354,7 +1354,7 @@ fn a_neighbor_made_an_inp3_one_while_its_link_is_up_is_measured_at_once() {
     let mut c = inp3_node("VK3XX", "VK2DOT");
     let via = Via { id: id("N0L"), port: port::num(2) };
     let (n0l, session) = session::attach();
-    c.router.links.adopt(c.key(via.id), session, || None);
+    c.router.links.adopt(c.key(via.id), session);
     let route = StaticRoute { neighbor: via.id, port: via.port, quality: None, inp3: true };
     let (told, _switch_told) = crossbeam_channel::bounded(1);
     c.router.on_command(Command::Route(RouteCommand::Lock { route, told }));
@@ -1369,7 +1369,7 @@ fn a_neighbor_made_an_inp3_one_as_its_quiet_link_ends_is_called_30_s_later() {
     let start = c.router.now;
     let via = Via { id: id("N0L"), port: port::num(2) };
     let (n0l, session) = session::attach();
-    c.router.links.adopt(c.key(via.id), session, || None);
+    c.router.links.adopt(c.key(via.id), session);
     assert!(c.router.step(Picked::Nothing, start));
     let quiet = start + Duration::from_secs(300);
     assert!(c.router.step(Picked::Nothing, quiet));
@@ -1397,7 +1397,7 @@ fn a_circuit_asked_for_where_nobody_listens_yet_is_not_answered_until_asked_for_
     );
     let (attachment, session) = session::attach();
     let neighbor = Via { id: call("VK2AAA"), port: small };
-    router.links.adopt(link_to(neighbor), session, || None);
+    router.links.adopt(link_to(neighbor), session);
     let request = urf::netrom::codec::header::ConnectRequestInfo {
         window: 4,
         user: call("VK2AAA-3"),
@@ -1424,7 +1424,7 @@ fn a_circuit_asked_for_at_an_address_only_the_identity_names_is_refused_and_not_
     let (mut router, small, _large, _frames) = test_router();
     let (attachment, session) = session::attach();
     let neighbor = Via { id: id("VK2AAA"), port: small };
-    router.links.adopt(link_to(neighbor), session, || None);
+    router.links.adopt(link_to(neighbor), session);
     router.on_command(Command::Addresses(Addresses::Further([id("NJ7P-5")].into())));
     let request = urf::netrom::codec::header::ConnectRequestInfo {
         window: 4,
@@ -1467,7 +1467,7 @@ async fn a_node_that_disconnects_a_circuit_held_abandons_it() {
     );
     let (_attachment, session) = session::attach();
     let neighbor = Via { id: call("VK2BBB"), port: small };
-    router.links.adopt(link_to(neighbor), session, || None);
+    router.links.adopt(link_to(neighbor), session);
     let request = urf::netrom::codec::header::ConnectRequestInfo {
         window: 4,
         user: call("VK2AAA-3"),
@@ -1504,7 +1504,7 @@ fn a_circuit_asked_of_us_at_an_application_callsign_is_answered_from_it() {
         crate::listener::Ports::Every,
     );
     let (attachment, session) = session::attach();
-    router.links.adopt(link_to(Via { id: call("VK2AAA"), port: small }), session, || None);
+    router.links.adopt(link_to(Via { id: call("VK2AAA"), port: small }), session);
     let request = urf::netrom::codec::header::ConnectRequestInfo {
         window: 4,
         user: call("VK2AAA-3"),
@@ -1629,7 +1629,7 @@ fn a_call_comes_from_the_address_it_is_placed_at_if_that_is_the_stations_own_els
     let via = Via { id: id("VK2AAA"), port: small };
     hears_nodes(&mut router, via, &[("W1AW", "BBS", 100)]);
     let (to_neighbor, link) = session::attach();
-    router.links.adopt(link_to(via), link, || None);
+    router.links.adopt(link_to(via), link);
     for (from, origin) in
         [(None, "NJ7P-1"), (Some(id("NJ7P-6")), "NJ7P-6"), (Some(id("NJ7P-5")), "NJ7P-1")]
     {
@@ -1669,9 +1669,9 @@ fn a_call_goes_by_the_first_neighbor_it_names_whatever_the_table_says() {
     let (a, b) = (Via { id: id("VK2AAA"), port: small }, Via { id: id("VK2BBB"), port: small });
     hears_nodes(&mut router, a, &[("W1AW", "BBS", 100)]);
     let (to_a, link_a) = session::attach();
-    router.links.adopt(link_to(a), link_a, || None);
+    router.links.adopt(link_to(a), link_a);
     let (to_b, link_b) = session::attach();
-    router.links.adopt(link_to(b), link_b, || None);
+    router.links.adopt(link_to(b), link_b);
     let through = Some(FirstHop { neighbor: b.id, port: None });
     let call = Call { through, ..calling(id("W1AW"), id("N7LEM")) };
     let (placed, mut caller) = places(&mut router, call);
@@ -1736,7 +1736,7 @@ fn a_circuit_idle_for_as_long_as_its_option_allows_is_disconnected() {
     let (mut router, small, _large, _frames) = test_router();
     let via = Via { id: id("VK2AAA"), port: small };
     let (to_a, link) = session::attach();
-    router.links.adopt(link_to(via), link, || None);
+    router.links.adopt(link_to(via), link);
     let call = Call { settings: asked_for(), ..calling(via.id, id("N7LEM")) };
     let (_, mut caller) = places(&mut router, call);
     let circuit = *router.served.keys().next().expect("the circuit is served");
@@ -1765,7 +1765,7 @@ fn a_session_that_aborts_its_circuit_is_closed_at_once_and_the_far_end_asked_to_
     let (mut router, small, _large, _frames) = test_router();
     let via = Via { id: id("VK2AAA"), port: small };
     let (to_a, link) = session::attach();
-    router.links.adopt(link_to(via), link, || None);
+    router.links.adopt(link_to(via), link);
     let (_, caller) = places(&mut router, calling(via.id, id("N7LEM")));
     let circuit = *router.served.keys().next().expect("the circuit is served");
     let says = |opcode| {
@@ -1800,7 +1800,7 @@ fn a_circuit_reads_whole_packets_and_one_the_far_end_resets_says_so() {
     let (mut router, small, _large, _frames) = test_router();
     let via = Via { id: id("VK2AAA"), port: small };
     let (_to_a, link) = session::attach();
-    router.links.adopt(link_to(via), link, || None);
+    router.links.adopt(link_to(via), link);
     let (_, mut caller) = places(&mut router, calling(via.id, id("N7LEM")));
     let circuit = *router.served.keys().next().expect("the circuit is served");
     let says = |tx, opcode, more, info: &[u8]| {
@@ -1835,7 +1835,7 @@ fn a_call_given_up_is_disconnected_if_it_is_answered_after_all() {
     let (mut router, small, _large, _frames) = test_router();
     let via = Via { id: id("VK2AAA"), port: small };
     let (to_a, link) = session::attach();
-    router.links.adopt(link_to(via), link, || None);
+    router.links.adopt(link_to(via), link);
     let through = Some(FirstHop { neighbor: via.id, port: None });
     let call = Call { through, ..calling(id("W1AW"), id("N7LEM")) };
     let (_, caller) = places(&mut router, call);
@@ -1863,7 +1863,7 @@ fn a_circuit_is_answered_as_its_answer_asks() {
     );
     let via = Via { id: id("VK2AAA"), port: small };
     let (to_a, link) = session::attach();
-    router.links.adopt(link_to(via), link, || None);
+    router.links.adopt(link_to(via), link);
     let request = urf::netrom::codec::header::ConnectRequestInfo {
         window: 100,
         user: id("VK2AAA-3"),
@@ -1899,7 +1899,7 @@ fn an_option_set_on_a_circuit_is_answered_with_what_is_in_effect() {
     let (mut router, small, _large, _frames) = test_router();
     let via = Via { id: id("VK2AAA"), port: small };
     let (to_a, link) = session::attach();
-    router.links.adopt(link_to(via), link, || None);
+    router.links.adopt(link_to(via), link);
     let (_, _caller) = places(&mut router, calling(via.id, id("N7LEM")));
     let circuit = *router.served.keys().next().expect("the circuit is served");
     let network = NetworkHeader::new(via.id.into(), id("NJ7P-1").into(), 7);
@@ -1948,7 +1948,7 @@ fn a_session_is_told_the_link_its_circuit_is_on_when_its_route_changes_and_keeps
     hears_nodes(&mut router, a, &[("W1AW", "BBS", 150)]);
     hears_nodes(&mut router, b, &[("W1AW", "BBS", 100)]);
     let (_to_a, link) = session::attach();
-    router.links.adopt(link_to(a), link, || None);
+    router.links.adopt(link_to(a), link);
     let (_, caller) = places(&mut router, calling(id("W1AW"), id("N7LEM")));
     let circuit = *router.served.keys().next().expect("the circuit is served");
     let ack = TransportHeader::new(circuit.index, circuit.id, 5, 9, Opcode::ConnectAck);
@@ -1975,7 +1975,7 @@ fn a_session_is_given_the_figures_of_its_circuit() {
     let (mut router, small, _large, _frames) = test_router();
     let via = Via { id: id("VK2AAA"), port: small };
     let (_to_a, link) = session::attach();
-    router.links.adopt(link_to(via), link, || None);
+    router.links.adopt(link_to(via), link);
     let (_, caller) = places(&mut router, calling(via.id, id("N7LEM")));
     let circuit = *router.served.keys().next().expect("the circuit is served");
     let start = router.now;
@@ -2077,7 +2077,7 @@ fn a_session_is_given_the_timers_that_run_on_its_circuit_and_the_tries_of_what_a
     let (mut router, small, _large, _frames) = test_router();
     let via = Via { id: id("VK2AAA"), port: small };
     let (_to_a, link) = session::attach();
-    router.links.adopt(link_to(via), link, || None);
+    router.links.adopt(link_to(via), link);
     let settings = Settings::new(vec![
         Setting::T1(Duration::from_secs(20)),
         Setting::Busy(Duration::from_secs(30)),
@@ -2131,7 +2131,7 @@ fn the_figures_a_session_ends_with_count_the_frames_that_ended_its_circuit() {
     let (mut router, small, _large, _frames) = test_router();
     let via = Via { id: id("VK2AAA"), port: small };
     let (_to_a, link) = session::attach();
-    router.links.adopt(link_to(via), link, || None);
+    router.links.adopt(link_to(via), link);
     let (_, mut caller) = places(&mut router, calling(via.id, id("N7LEM")));
     let circuit = *router.served.keys().next().expect("the circuit is served");
     let network = NetworkHeader::new(via.id.into(), id("NJ7P-1").into(), 7);
@@ -2163,7 +2163,7 @@ fn a_link_no_circuit_rides_is_let_go_once_quiet_and_its_neighbor_is_not_derated(
     router.table.learn(id("VK2FFF"), via, policy);
     let before = qualities(&router, via, "VK2FFF");
     let (attachment, session) = session::attach();
-    router.links.adopt(link_to(via), session, || None);
+    router.links.adopt(link_to(via), session);
 
     left_quiet(&mut router);
     assert!(let_go(&attachment));
@@ -2179,7 +2179,7 @@ fn a_frame_passed_on_for_another_node_keeps_its_link_for_five_minutes_more() {
     let (mut router, small, _large, _frames) = test_router();
     let via = Via { id: id("VK2EEE"), port: small };
     let (attachment, session) = session::attach();
-    router.links.adopt(link_to(via), session, || None);
+    router.links.adopt(link_to(via), session);
     let start = router.now;
     let at = |seconds| start + Duration::from_secs(seconds);
     assert!(router.step(Picked::Nothing, start));
@@ -2204,7 +2204,7 @@ fn a_link_a_circuit_rides_is_kept_however_quiet_it_is() {
     let policy = router.policy(small).expect("NET/ROM on the port");
     router.table.learn(via.id, via, policy);
     let (attachment, session) = session::attach();
-    router.links.adopt(link_to(via), session, || None);
+    router.links.adopt(link_to(via), session);
     let circuit = router
         .circuits
         .connect(via.id, id("N7LEM"), router.node, router.params.clone())
@@ -2224,7 +2224,7 @@ fn a_link_to_a_neighbor_a_route_names_is_kept_however_quiet_it_is() {
     let (mut router, small, _large, _frames) = test_router();
     let via = Via { id: id("VK2AAA"), port: small };
     let (attachment, session) = session::attach();
-    router.links.adopt(link_to(via), session, || None);
+    router.links.adopt(link_to(via), session);
     left_quiet(&mut router);
     assert!(!let_go(&attachment));
 }
@@ -2274,7 +2274,7 @@ fn a_datagram_whose_family_nobody_lists_is_dropped_and_no_reset_is_sent() {
     let datagrams = datagrams_at_the_node(&router);
     let via = Via { id: call("VK2AAA"), port: small };
     let (attachment, session) = session::attach();
-    router.links.adopt(link_to(via), session, || None);
+    router.links.adopt(link_to(via), session);
     let other = urf::netrom::codec::header::Family { family: 0x0D, id: 0x0D };
     router.on_local(via, &datagram_from_vk2aaa(other, b"?"));
     assert!(datagrams.try_datagram().is_none());
@@ -2293,7 +2293,7 @@ fn a_datagram_from_a_node_with_a_circuit_up_leaves_the_circuit_alone() {
     let datagrams = datagrams_at_the_node(&router);
     let (attachment, session) = session::attach();
     let via = Via { id: call("VK2AAA"), port: small };
-    router.links.adopt(link_to(via), session, || None);
+    router.links.adopt(link_to(via), session);
     let request = urf::netrom::codec::header::ConnectRequestInfo {
         window: 4,
         user: call("VK2AAA-3"),
@@ -2330,7 +2330,7 @@ fn a_connect_request_to_the_node_never_rings_a_datagram_endpoint() {
     let datagrams = datagrams_at_the_node(&router);
     let (attachment, session) = session::attach();
     let via = Via { id: call("VK2AAA"), port: small };
-    router.links.adopt(link_to(via), session, || None);
+    router.links.adopt(link_to(via), session);
     let request = urf::netrom::codec::header::ConnectRequestInfo {
         window: 4,
         user: call("VK2AAA-3"),
@@ -2356,7 +2356,7 @@ fn a_datagram_is_sent_toward_its_node_by_the_route_there_is() {
     let (mut router, small, _large, _frames) = test_router();
     let call = |s: &str| station::Id::try_from(s).expect("a station");
     let (attachment, session) = session::attach();
-    router.links.adopt(link_to(Via { id: call("VK2AAA"), port: small }), session, || None);
+    router.links.adopt(link_to(Via { id: call("VK2AAA"), port: small }), session);
     let ip = urf::netrom::wire::ClientFamily::IP;
     assert_eq!(router.send_datagram(call("VK2AAA"), ip, b"ip"), Ok(()));
     assert_eq!(
@@ -2374,7 +2374,7 @@ fn a_datagram_to_a_node_with_no_route_is_refused() {
     let (mut router, small, _large, _frames) = test_router();
     let call = |s: &str| station::Id::try_from(s).expect("a station");
     let (attachment, session) = session::attach();
-    router.links.adopt(link_to(Via { id: call("VK2AAA"), port: small }), session, || None);
+    router.links.adopt(link_to(Via { id: call("VK2AAA"), port: small }), session);
     let ip = urf::netrom::wire::ClientFamily::IP;
     let refused = router.send_datagram(call("W1AW"), ip, b"ip");
     assert_eq!(refused, Err(NotSent::NoRoute));
@@ -2392,7 +2392,7 @@ fn circuit_up_to(
     via: Via<port::Num>,
 ) -> (CircuitId, Attachment, session::Session) {
     let (link, session) = session::attach();
-    router.links.adopt(link_to(via), session, || None);
+    router.links.adopt(link_to(via), session);
     let (_, caller) = places(router, calling(via.id, id("N7LEM")));
     let circuit = *router.served.keys().next().expect("the circuit is served");
     router.on_local(via, &said_on(circuit, via, Opcode::ConnectAck, (5, 9), &[2]));
@@ -2496,7 +2496,7 @@ fn a_circuit_being_disconnected_as_idle_when_the_router_quiesces_says_it_is_stop
     let (mut router, small, _large, _frames) = test_router();
     let via = Via { id: id("VK2AAA"), port: small };
     let (link, session) = session::attach();
-    router.links.adopt(link_to(via), session, || None);
+    router.links.adopt(link_to(via), session);
     let call = Call { settings: asked_for(), ..calling(via.id, id("N7LEM")) };
     let (_, mut caller) = places(&mut router, call);
     let circuit = *router.served.keys().next().expect("the circuit is served");
@@ -2543,7 +2543,7 @@ fn a_router_that_quiesces_places_no_circuit_and_refuses_one_asked_of_it() {
     let calls = listening_at(&router, "NJ7P-1");
     let via = Via { id: id("VK2AAA"), port: small };
     let (link, session) = session::attach();
-    router.links.adopt(link_to(via), session, || None);
+    router.links.adopt(link_to(via), session);
     let _down = quiesced(&mut router);
 
     let (placed, _caller) = places(&mut router, calling(via.id, id("N7LEM")));
