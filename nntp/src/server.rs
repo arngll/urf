@@ -723,6 +723,45 @@ mod tests {
         heard
     }
 
+    async fn posted_to(ts: &testkit::messagesd::TestStation, groups: &[String]) -> String {
+        let newsgroups = groups.join(",");
+        let commands = format!(
+            "AUTHINFO USER K1ABC\r\nAUTHINFO PASS hunter2\r\nPOST\r\n\
+             Newsgroups: {newsgroups}\r\nSubject: Everywhere\r\n\r\nHello\r\n.\r\nQUIT\r\n"
+        );
+        converse(ts, &commands).await
+    }
+
+    #[tokio::test]
+    async fn a_post_to_101_groups_is_441_and_not_stored_and_one_to_100_is_stored_in_each() {
+        let (ts, _cancel) = testkit::messagesd::spawn_station();
+        let operator = urf::station::testing::who("K1ABC");
+        ts.users.auth.set_password(&operator, "hunter2").await.unwrap();
+        let groups: Vec<String> = (1..=101).map(|number| format!("bbs.wx{number}")).collect();
+
+        assert_eq!(
+            posted_to(&ts, &groups).await,
+            "200 N7LEM ubb NNTP server ready (posting ok)\r\n\
+             381 Password required\r\n\
+             281 Authentication accepted\r\n\
+             340 Send article to be posted\r\n\
+             441 Posting failed - more than 100 newsgroups of this BBS are named\r\n\
+             205 Goodbye\r\n"
+        );
+        assert_eq!(ts.store.messages.all_headers().unwrap().len(), 0);
+
+        assert_eq!(
+            posted_to(&ts, &groups[..100]).await,
+            "200 N7LEM ubb NNTP server ready (posting ok)\r\n\
+             381 Password required\r\n\
+             281 Authentication accepted\r\n\
+             340 Send article to be posted\r\n\
+             240 Article posted successfully\r\n\
+             205 Goodbye\r\n"
+        );
+        assert_eq!(ts.store.messages.all_headers().unwrap().len(), 100);
+    }
+
     #[tokio::test]
     async fn listgroup_sends_the_article_numbers_and_a_dot() {
         assert_eq!(
