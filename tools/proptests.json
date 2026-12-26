@@ -884,6 +884,10 @@
     "round_trip": "urf-mail message::properties::a_type_and_a_status_serialize_back",
     "never_panics": "urf-mail message::properties::any_json_is_a_type_and_a_status_or_is_refused"
   },
+  "mail/src/message/area/made.rs::MadeArea": {
+    "round_trip": "urf-mail message::area::tests::a_made_area_reads_back_as_it_is_written",
+    "never_panics": "urf-mail message::area::tests::any_area_is_one_a_user_makes_or_is_given_back_refused"
+  },
   "urf/src/netrom/alias.rs::Alias": {
     "round_trip": "urf netrom::alias::tests::properties::an_alias_parses_back",
     "never_panics": "urf netrom::alias::tests::properties::any_text_is_an_alias_or_is_refused"

@@ -783,5 +783,29 @@ mod tests {
                 prop_assert_eq!(placed, Numbered::from(expected));
             }
         }
+
+        #[test]
+        fn a_made_area_reads_back_as_it_is_written(
+            levels in proptest::collection::vec("[A-Za-z][A-Za-z0-9_-]{0,6}", 1..4),
+        ) {
+            prop_assume!(levels.iter().all(|level| !level.eq_ignore_ascii_case(SENT)));
+            let path = format!("/N7LEM/{}", levels.join("/"));
+            let made = MadeArea::try_from(area(&path)).unwrap();
+            let read = made.to_string().parse::<Area>().map(MadeArea::try_from);
+            prop_assert_eq!(read, Ok(Ok(made)));
+        }
+
+        #[test]
+        fn any_area_is_one_a_user_makes_or_is_given_back_refused(
+            levels in proptest::collection::vec("[ -.0-~]{1,6}", 0..4),
+        ) {
+            let path = format!("/N7LEM/{}", levels.join("/"));
+            if let Ok(named) = path.parse::<Area>() {
+                match MadeArea::try_from(named.clone()) {
+                    Ok(made) => prop_assert_eq!(Area::from(made), named),
+                    Err(NotMakeable(refused)) => prop_assert_eq!(refused, named),
+                }
+            }
+        }
     }
 }
