@@ -219,7 +219,7 @@ impl Session {
                 self.state = State::RcptTo { from, to: vec![dst] };
                 vec![Response::Reply("250 OK".into())]
             }
-            State::RcptTo { from, to } if to.len() == MOST_RECIPIENTS => {
+            State::RcptTo { from, to } if to.len() == MOST_COPIES => {
                 self.state = State::RcptTo { from, to };
                 vec![Response::Reply("452 Too many recipients".into())]
             }
@@ -346,6 +346,7 @@ use winnow::prelude::*;
 use urf::station;
 use urf_mail::message;
 
+use internet_utils::MOST_COPIES;
 use internet_utils::serve::Error;
 use internet_utils::serve::Lines;
 use internet_utils::wire::IncomingMessage;
@@ -354,7 +355,6 @@ use userd_client::auth::{self, FailedLogins};
 use userd_client::{Unanswered, delay_refusal, unless_answered};
 
 const SILENCE: Duration = Duration::from_secs(300);
-const MOST_RECIPIENTS: usize = 100;
 const TOO_LARGE: &str = "552 Message exceeds maximum size";
 
 pub fn unavailable(node_id: &station::Id) -> String {

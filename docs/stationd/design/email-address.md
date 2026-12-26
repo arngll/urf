@@ -190,7 +190,10 @@ second copy is better than a message that one recipient never gets.
 One message may have 100 recipients, the least that RFC 5321 (4.5.3.1.8)
 allows a server to take.  A further `RCPT TO` is answered 452, and the
 client sends the message to the remaining recipients in a transaction of
-its own.
+its own.  `nntp` has the same limit (`internet_utils::MOST_COPIES`), because
+an article is stored once for each newsgroup of this BBS that it names.  An
+article that names more than 100 of them is answered 441 and is not stored
+in any.
 
 A message may have 64 MiB, the largest that `messagesd` takes
 ([messages](../../messagesd/design/messages.md), "The size of a message"),

@@ -11,6 +11,7 @@
 //! XOVER, HDR, XHDR, NEWNEWS, NEWGROUPS, DATE, POST, AUTHINFO USER/PASS,
 //! CAPABILITIES, HELP, MODE READER, QUIT.
 
+use internet_utils::MOST_COPIES;
 use internet_utils::wire::{IncomingMessage, TooLarge};
 use jiff::Timestamp;
 
@@ -555,6 +556,11 @@ impl Session {
             return vec![Response::Reply(
                 "441 Posting failed - no newsgroup of this BBS is named".into(),
             )];
+        }
+        if categories.len() > MOST_COPIES {
+            return vec![Response::Reply(format!(
+                "441 Posting failed - more than {MOST_COPIES} newsgroups of this BBS are named"
+            ))];
         }
         let internet_utils::rfc822::Content { message_id, subject, body, attachments } =
             article.as_ref().map_or_else(

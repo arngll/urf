@@ -9,3 +9,5 @@ pub mod services;
 pub mod tls;
 pub mod web;
 pub mod wire;
+
+pub const MOST_COPIES: usize = 100;
