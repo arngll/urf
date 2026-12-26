@@ -203,6 +203,43 @@ async fn a_service_that_exits_is_started_again() {
     supervisor.stop().await;
 }
 
+const UNTIL_TOLD_TO_GO: &str = "echo started >> log\nwhile ! [ -e go ]; do sleep 0.1; done\nexit 3";
+
+async fn ends_after_the_stop_began(dir: &Path, supervisor: Supervisor) {
+    holds(dir.join("log"), |text| text == "started\n").await;
+    supervisor.restart_nothing();
+    std::fs::write(dir.join("go"), "").unwrap();
+    let refused = async {
+        loop {
+            match std::os::unix::net::UnixStream::connect(dir.join("sockets/userd.sock")) {
+                Ok(_) => tokio::time::sleep(Duration::from_millis(10)).await,
+                Err(refused) => return refused,
+            }
+        }
+    };
+    let refused = tokio::time::timeout(WITHIN, refused).await.expect("the socket is closed");
+    assert_eq!(refused.kind(), std::io::ErrorKind::ConnectionRefused);
+    supervisor.stop().await;
+    assert_eq!(std::fs::read_to_string(dir.join("log")).unwrap(), "started\n");
+}
+
+#[tokio::test]
+async fn a_service_that_ends_after_the_stop_began_is_not_started_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let userd = script(dir.path(), Service::Userd, UNTIL_TOLD_TO_GO);
+    let supervisor = supervised(dir.path(), vec![userd]);
+    ends_after_the_stop_began(dir.path(), supervisor).await;
+}
+
+#[tokio::test]
+async fn a_program_that_waited_for_packetd_and_ends_after_the_stop_began_is_not_started_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let userd = script(dir.path(), Service::Userd, UNTIL_TOLD_TO_GO);
+    let mut supervisor = Supervisor::default();
+    supervisor.start_when(async {}, bound(dir.path(), vec![userd]).programs);
+    ends_after_the_stop_began(dir.path(), supervisor).await;
+}
+
 #[tokio::test]
 async fn services_are_asked_to_stop_in_the_reverse_of_the_order_they_started_in() {
     let dir = tempfile::tempdir().unwrap();
@@ -368,6 +405,21 @@ async fn a_program_still_waiting_for_packetd_when_the_station_stops_is_never_sta
     let mut supervisor = Supervisor::default();
     supervisor.start_when(std::future::pending(), vec![aprsd]);
     tokio::time::timeout(WITHIN, supervisor.stop()).await.expect("nothing to wait for");
+    assert!(!dir.path().join("aprsd").exists());
+}
+
+#[tokio::test]
+async fn a_program_still_waiting_for_packetd_when_the_stop_begins_is_never_started() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut serves, served) = tokio::sync::oneshot::channel::<()>();
+    let ready = async {
+        let _ = served.await;
+    };
+    let mut supervisor = Supervisor::default();
+    supervisor.start_when(ready, vec![operated(dir.path(), "aprsd", &[], "echo up > aprsd")]);
+    supervisor.restart_nothing();
+    tokio::time::timeout(WITHIN, serves.closed()).await.expect("packetd is waited for no longer");
+    supervisor.stop().await;
     assert!(!dir.path().join("aprsd").exists());
 }
 

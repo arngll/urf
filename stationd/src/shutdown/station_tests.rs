@@ -21,6 +21,7 @@ use urf::packetd::{Protocol, ProtocolError, Scripted};
 use urf::station;
 use urf::stationd::lookup::Service;
 use urf::telemetry::TelemetryConfig;
+use urf::telemetry::testing::{keep_warnings, warnings_about};
 use urf::transport::Protocol as Over;
 use userd_client::sessions::{Error, Opened, Opening, Sessions, Terminal};
 
@@ -103,18 +104,18 @@ fn program(dir: &Path, name: &'static str) -> Program {
     Program::with_arguments(name, script(dir, name), Vec::new())
 }
 
-fn webd(dir: &Path) -> Vec<Program> {
-    let webd = ServiceProgram {
-        service: Service::Webd,
-        path: script(dir, "webd"),
-        stanza: "webd {\n}\n".to_owned(),
+fn bound(dir: &Path, service: Service, path: PathBuf) -> Services {
+    let program = ServiceProgram {
+        service,
+        path,
+        stanza: format!("{service} {{\n}}\n"),
         config: None,
         takes_descriptors: false,
     };
     let station = Station { started: jiff::Timestamp::UNIX_EPOCH };
     let telemetry = TelemetryConfig::default();
     let sockets = Locked::open(&dir.join("sockets")).unwrap();
-    Services::bind(&sockets, vec![webd], [], &telemetry, station).unwrap().programs
+    Services::bind(&sockets, vec![program], [], &telemetry, station).unwrap()
 }
 
 async fn calls(sessions: &Sessions, caller: &str) -> Result<Opened, Error> {
@@ -143,11 +144,14 @@ struct Running {
 
 impl Running {
     async fn new(grace: Duration) -> Self {
+        Self::with_programs(grace, &["packetd", "userd", "messagesd"]).await
+    }
+
+    async fn with_programs(grace: Duration, names: &[&'static str]) -> Self {
         let dir = tempfile::tempdir().unwrap();
         let journal = Journal(dir.path().join("log"));
         let mut supervisor = Supervisor::default();
-        let names = ["packetd", "userd", "messagesd"];
-        supervisor.start(names.map(|name| program(dir.path(), name)).into());
+        supervisor.start(names.iter().map(|name| program(dir.path(), name)).collect());
         for name in names {
             let up = Journal(dir.path().join(format!("{name}.up")));
             up.has("up").await;
@@ -291,6 +295,34 @@ async fn a_service_that_does_not_answer_is_passed_over_and_every_program_is_stop
 }
 
 #[tokio::test]
+async fn a_messagesd_that_is_not_running_is_passed_over_at_once() {
+    keep_warnings();
+    let mut running = Running::with_programs(HOUR, &["packetd", "userd"]).await;
+    let missing = running.dir.path().join("missing");
+    let services = bound(running.dir.path(), Service::Messagesd, missing);
+    let messagesd = messagesd_client::Client::at_within(
+        services.directory.get(Service::Messagesd).unwrap(),
+        HOUR,
+    );
+    running.supervisor.start(services.programs);
+    running.shutdown.forward = messagesd.forward(&[]);
+    running.shutdown.messagesd = messagesd;
+    running.shutdown.within = Within { answered: HOUR, callers: HOUR, messagesd: HOUR };
+    let (log, _dir) = running.shut_down(std::future::pending()).await;
+    let [callers, _, packetd, _, stopped @ ..] = STOPPED;
+    assert_eq!(log, [&[callers, packetd][..], &stopped].concat());
+    assert_eq!(
+        warnings_about("messagesd: Connection refused"),
+        [
+            "messagesd may still name partners to call: \
+             messagesd: Connection refused (os error 111)",
+            "messagesd is stopped without being quiesced: \
+             messagesd: Connection refused (os error 111)",
+        ]
+    );
+}
+
+#[tokio::test]
 async fn a_packetd_that_stationd_did_not_start_is_not_quiesced() {
     let mut running = Running::new(HOUR).await;
     let protocol = packetd(running.journal.clone());
@@ -312,7 +344,8 @@ async fn a_station_stopped_while_it_starts_quiesces_its_packetd_and_stops_its_pr
 #[tokio::test]
 async fn webd_is_stopped_with_the_callers_before_messagesd_is_quiesced() {
     let mut running = Running::new(HOUR).await;
-    running.supervisor.start(webd(running.dir.path()));
+    let path = script(running.dir.path(), "webd");
+    running.supervisor.start(bound(running.dir.path(), Service::Webd, path).programs);
     Journal(running.dir.path().join("webd.up")).has("up").await;
     let (mut log, _dir) = running.shut_down(std::future::pending()).await;
     log[1..3].sort();
