@@ -573,10 +573,10 @@ impl Router {
     /// have changed, so a link one opens to the node is taken for
     /// NET/ROM rather than greeted.
     fn tell_switch_neighbors(&mut self) {
-        let now: BTreeSet<Via<port::Num>> = self.table.neighbors().map(|n| n.via).collect();
-        if now != self.told_switch {
-            self.switch.netrom_neighbors_are(now.clone());
-            self.told_switch = now;
+        let unchanged = self.table.neighbors().map(|n| &n.via).eq(&self.told_switch);
+        if !unchanged {
+            self.told_switch = self.table.neighbors().map(|n| n.via).collect();
+            self.switch.netrom_neighbors_are(self.told_switch.clone());
         }
     }
 
@@ -1581,6 +1581,7 @@ impl Router {
                 Timer::Idle(id) => self.drive(id, Circuit::idle_expired),
                 Timer::Broadcast => {
                     self.table.age();
+                    self.table.forget_unused_neighbors(|via| self.links.own(via).is_some());
                     self.broadcast();
                     self.timers.set(Timer::Broadcast, now + self.broadcast_interval);
                 }

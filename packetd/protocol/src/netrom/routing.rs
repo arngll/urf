@@ -321,6 +321,11 @@ impl<P: Copy + Ord + fmt::Debug> Destination<P> {
         &self.inp3
     }
 
+    fn neighbors(&self) -> impl Iterator<Item = Via<P>> + '_ {
+        let netrom = self.routes.iter().map(|r| r.via);
+        netrom.chain(self.inp3.iter().map(|r| r.via))
+    }
+
     /// The fastest INP3 route, if it is a way there.
     pub fn best_inp3(&self) -> Option<&Inp3Route<P>> {
         self.inp3.first().filter(|r| !r.is_negative())
@@ -1146,6 +1151,14 @@ impl<P: Copy + Ord + fmt::Debug> Table<P> {
             });
         }
         self.destinations.retain(|_, d| d.is_kept());
+    }
+
+    pub fn forget_unused_neighbors(&mut self, has_link: impl Fn(Via<P>) -> bool) {
+        let ways: BTreeSet<Via<P>> =
+            self.destinations.values().flat_map(Destination::neighbors).collect();
+        self.neighbors.retain(|via, n| {
+            n.locked || n.inp3.is_some() || ways.contains(via) || has_link(*via)
+        });
     }
 
     pub fn age_inp3_aliases(&mut self) {

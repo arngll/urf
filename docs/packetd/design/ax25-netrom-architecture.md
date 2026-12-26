@@ -2419,6 +2419,20 @@ itself writes a locked route as one with a count of zero, and LinBPQ
 as one with a count of 128 or more; the table keeps the state apart
 from the number, and each reader writes it in its own form.
 
+A neighbor is kept for as long as something uses it: it is configured,
+a route of either kind goes through it, its interlink is measured, or
+the node has a link to it, up or being set up.
+`forget_unused_neighbors(has_link)` drops the others, and the router
+calls it at each broadcast interval, just after `age()`.  The table does
+not know the links, so the router says which neighbors have one.  A
+neighbor that falls silent therefore goes when the last route through it
+does, which is `obsolescence_init` intervals after it last said anything
+that renewed one.  The neighbors left after each interval are the
+configured ones, those with a link, and those the destinations' routes
+name, and `max_destinations` bounds the destinations.  A neighbor heard
+again later is a new one, at its port's quality, and what it thinks of
+its link to us is learned again.
+
 An address is the station's own if it is the node's, or if the identity
 lists it among the node's further addresses.  `addresses_are` replaces that
 list.  Nothing a neighbor says creates a destination at such an address,
