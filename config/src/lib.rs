@@ -291,6 +291,7 @@ pub enum Forwarding {
         allow_b1: bool,
         /// Whether B2 (binary compressed) protocol is allowed.
         allow_b2: bool,
+        allow_didadit: bool,
     },
     Mbl {
         ctrl_z: bool,
@@ -447,7 +448,7 @@ impl ForwardRemoteConfig {
         Self {
             id,
             via: ForwardVia::default(),
-            forwarding: Forwarding::Fbb { allow_b1: false, allow_b2: false },
+            forwarding: Forwarding::Fbb { allow_b1: false, allow_b2: false, allow_didadit: true },
             abtp: None,
             enabled: true,
             to_calls: Vec::new(),

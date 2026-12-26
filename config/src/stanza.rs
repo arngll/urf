@@ -539,9 +539,10 @@ fn forward_remote(r: &ForwardRemoteConfig) -> KdlNode {
     c.push(value("reverse_flag", r.reverse.is_some()));
     c.push(integer("max_fbb_block_size", u64::try_from(r.max_fbb_block_size).expect("fits")));
     match r.forwarding {
-        Forwarding::Fbb { allow_b1, allow_b2 } => {
+        Forwarding::Fbb { allow_b1, allow_b2, allow_didadit } => {
             c.push(value("allow_b1", allow_b1));
             c.push(value("allow_b2", allow_b2));
+            c.push(value("allow_didadit", allow_didadit));
         }
         Forwarding::Mbl { ctrl_z } => c.push(node("mbl", [prop("ctrl_z", ctrl_z)])),
     }

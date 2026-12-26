@@ -734,9 +734,10 @@ its listeners.  The BBS runs if this block is present.
 | `services.bbs.forward_remote.rev_fwd_interval` | duration | `0` | The least time between reverse calls, from the last call that reached the partner; `0` is every `fwd_interval`. |
 | `services.bbs.forward_remote.reverse_flag` | bool | `#false` | Call the partner for its mail even with nothing to send. |
 | `services.bbs.forward_remote.max_fbb_block_size` | integer | `10000` | The largest FBB block. |
-| `services.bbs.forward_remote.mbl` | block, `ctrl_z=#true` | absent | Forward to this partner MBL style.  A message goes as plain ASCII at its prompt, with no proposals and no compression, ended by `/EX` or, with `ctrl_z=#true`, by Ctrl-Z.  Its SID then offers neither `F` nor `B`.  A partner that sets `allow_b1` or `allow_b2` cannot also be MBL. |
+| `services.bbs.forward_remote.mbl` | block, `ctrl_z=#true` | absent | Forward to this partner MBL style.  A message goes as plain ASCII at its prompt, with no proposals and no compression, ended by `/EX` or, with `ctrl_z=#true`, by Ctrl-Z.  Its SID then offers neither `F` nor `B`.  A partner that sets `allow_b1`, `allow_b2` or `allow_didadit` cannot also be MBL. |
 | `services.bbs.forward_remote.allow_b1` | bool | `#false` | Offer FBB B1. |
 | `services.bbs.forward_remote.allow_b2` | bool | `#false` | Offer FBB B2. |
+| `services.bbs.forward_remote.allow_didadit` | bool | `#true` | Offer DIDADIT.  Two stations that both offer it use it even when both also offer B2, and it carries the body of a message without its files.  Set it to `#false`, and `allow_b2` to `#true`, for a partner that must get files.  A partner forwarded MBL style is never offered it. |
 | `services.bbs.forward_remote.personal_only` | bool | `#false` | Forward personal messages only. |
 | `services.bbs.forward_remote.send_new` | bool | `#false` | Call as soon as a message is queued. |
 | `services.bbs.forward_remote.con_timeout` | duration | `"2m"` | How long the partner has to answer our SID when it calls us, and how long a connect script may run, retries included; a caller no block names has 120 seconds. |

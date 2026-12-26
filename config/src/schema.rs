@@ -250,6 +250,7 @@ static FORWARD_REMOTE: Section = Section {
         ),
         key("allow_b1", Type::Value),
         key("allow_b2", Type::Value),
+        key("allow_didadit", Type::Value),
         key("personal_only", Type::Value),
         key("send_new", Type::Value),
         key("con_timeout", Type::Value),

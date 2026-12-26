@@ -396,6 +396,7 @@ fn partner(peer: &station::Id, forwarding: Forwarding) -> ForwardRemoteConfig {
         forwarding: urf_config::Forwarding::Fbb {
             allow_b1: forwarding == Forwarding::B1,
             allow_b2: forwarding == Forwarding::B2,
+            allow_didadit: true,
         },
         abtp: (forwarding == Forwarding::Abtp).then(|| AbtpPartner {
             password: PASSWORD.to_owned().try_into().unwrap_or_else(|e| panic!("{e:?}")),

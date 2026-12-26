@@ -1019,15 +1019,17 @@ fn parse_reverse_forwarding(
 fn parse_forwarding(doc: &KdlDocument) -> Result<crate::Forwarding, ConfigError> {
     let allow_b1 = kdl_bool(doc, "allow_b1")?.unwrap_or(false);
     let allow_b2 = kdl_bool(doc, "allow_b2")?.unwrap_or(false);
+    let allow_didadit = kdl_bool(doc, "allow_didadit")?;
     let Some(node) = kdl_node(doc, "mbl") else {
-        return Ok(crate::Forwarding::Fbb { allow_b1, allow_b2 });
+        let allow_didadit = allow_didadit.unwrap_or(true);
+        return Ok(crate::Forwarding::Fbb { allow_b1, allow_b2, allow_didadit });
     };
-    if allow_b1 || allow_b2 {
+    if allow_b1 || allow_b2 || allow_didadit == Some(true) {
         return Err(ConfigError::InvalidValue {
             key: "forward_remote > mbl".to_owned(),
             value: "mbl".to_owned(),
-            reason: "a partner forwarded MBL style takes no compressed body, \
-                     so it offers neither allow_b1 nor allow_b2"
+            reason: "a partner forwarded MBL style takes only plain text, \
+                     so it offers none of allow_b1, allow_b2 and allow_didadit"
                 .to_owned(),
         });
     }

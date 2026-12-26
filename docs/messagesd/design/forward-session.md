@@ -206,6 +206,15 @@ missing.  A message that has files is therefore not offered in such a
 session.  It stays in the partner's queue, and goes in the first session
 with that partner that speaks B2 or ABTP.
 
+Two stations that both offer DIDADIT always agree on it, even when both
+offer B2 as well, and our station offers it to every partner that it
+forwards to FBB style unless the partner's block says otherwise.  Between
+two stations that run our software a message with files would therefore
+wait until it expired.  A partner that must get files has
+`allow_didadit #false` and `allow_b2 #true` in its block.  Our SID then
+offers it no `D`, and the session agrees on B2 if the partner offers B2
+too.
+
 The rule is applied once, when the two SIDs have settled how bodies are
 sent and before anything is proposed.  The session asks what was agreed
 whether it carries files, and if it does not, takes the messages that
@@ -385,8 +394,9 @@ LinBPQ's is (BBSUtilities.c, the `BBSSID` sends).  It always has `H`.
 It has `F` and `B` for every partner except one configured for MBL,
 since the only blocked forwarding we support is compressed.  It has `1`
 when the partner's `forward_remote` block says `allow_b1`, `2` when it
-says `allow_b2`, and `D` when the block forwards FBB style, whether we
-call or answer.  A caller that no block names is offered `FHB`.
+says `allow_b2`, and `D` when the block forwards FBB style and does not
+say `allow_didadit #false`, whether we call or answer.  A caller that no
+block names is offered `FHB`.
 `ForwardHandle::offer` gives the offer for a callsign.
 
 We answer in two places: on the relay port, and when a partner responds

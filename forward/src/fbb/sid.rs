@@ -76,7 +76,10 @@ impl SidFlags {
         flags.set(Self::BLOCKED | Self::COMPRESSED, fbb);
         flags.set(Self::B1, matches!(forwarding, Some(Forwarding::Fbb { allow_b1: true, .. })));
         flags.set(Self::B2, matches!(forwarding, Some(Forwarding::Fbb { allow_b2: true, .. })));
-        flags.set(Self::DIDADIT, matches!(forwarding, Some(Forwarding::Fbb { .. })));
+        flags.set(
+            Self::DIDADIT,
+            matches!(forwarding, Some(Forwarding::Fbb { allow_didadit: true, .. })),
+        );
         flags
     }
 
