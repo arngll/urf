@@ -582,6 +582,56 @@ fn ageing_forgets_routes_at_zero_and_destinations_not_in_use() {
     assert!(t.find("W1AW").is_none());
 }
 
+fn neighbors(t: &Table<u8>) -> Vec<Via<u8>> {
+    t.neighbors().map(|n| n.via).collect()
+}
+
+#[test]
+fn a_neighbor_goes_with_the_last_route_through_it() {
+    let mut t = Table::new(Params { obsolescence_init: NonZeroU8::new(2).unwrap(), ..params() });
+    let from = via("VK2RZA", 1);
+    t.heard_nodes(from, PORT, &nodes(vec![]));
+    t.age();
+    t.forget_unused_neighbors(|_| false);
+    assert_eq!(neighbors(&t), [from]);
+    t.age();
+    t.forget_unused_neighbors(|_| false);
+    assert_eq!(neighbors(&t), []);
+}
+
+#[test]
+fn a_neighbor_no_route_goes_through_stays_if_it_is_configured_linked_or_an_inp3_one() {
+    let mut t = table();
+    let (configured, linked) = (via("K1A", 1), via("K2B", 1));
+    let (measured, unused) = (via("K3C", 1), via("K4D", 1));
+    t.lock(configured, q(200));
+    t.interlink(measured, peer(10), PORT);
+    for from in [linked, unused] {
+        t.learn(from.id, from, PORT);
+        assert!(t.forget(from.id));
+    }
+    assert_eq!(neighbors(&t), [configured, linked, measured, unused]);
+    t.forget_unused_neighbors(|via| via == linked);
+    assert_eq!(neighbors(&t), [configured, linked, measured]);
+    t.interlink_lost(measured);
+    t.forget_unused_neighbors(|_| false);
+    assert_eq!(neighbors(&t), [configured]);
+}
+
+#[test]
+fn a_neighbor_an_inp3_route_goes_through_stays_until_its_loss_is_told() {
+    let mut t = table();
+    let from = via("K1A", 1);
+    t.interlink(from, peer(10), PORT);
+    t.heard_rif(from, &rif(vec![rip("W1AW", 1, 100)]));
+    t.interlink_lost(from);
+    t.forget_unused_neighbors(|_| false);
+    assert_eq!(neighbors(&t), [from]);
+    t.forget_negative();
+    t.forget_unused_neighbors(|_| false);
+    assert_eq!(neighbors(&t), []);
+}
+
 #[test]
 fn a_lost_link_derates_the_neighbor_and_its_routes_so_another_way_wins() {
     let mut t = table();
@@ -1825,7 +1875,10 @@ mod theorems {
             Step::Heard(from, normalize, nodes) => {
                 t.heard_nodes(*from, Port { quality: q(200), normalize: *normalize }, nodes)
             }
-            Step::Age => t.age(),
+            Step::Age => {
+                t.age();
+                t.forget_unused_neighbors(|_| false);
+            }
             Step::LinkLost(via) => t.link_lost(*via),
             Step::Active(id, active) => t.set_active(*id, *active),
         }

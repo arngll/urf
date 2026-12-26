@@ -2351,6 +2351,32 @@ fn the_figures_a_session_ends_with_count_the_frames_that_ended_its_circuit() {
     assert_eq!((sent, received), (2, 2));
 }
 
+#[test]
+fn a_neighbor_no_route_goes_through_is_forgotten_at_the_next_broadcast_unless_it_has_a_link() {
+    let (mut router, small, large, _frames) = test_router();
+    let (linked, unused) =
+        (Via { id: id("VK2EEE"), port: large }, Via { id: id("VK2FFF"), port: large });
+    let policy = router.policy(large).expect("NET/ROM on the port");
+    for via in [linked, unused] {
+        router.table.learn(via.id, via, policy);
+        assert!(router.table.forget(via.id));
+    }
+    let (_attachment, session) = session::attach();
+    router.links.adopt(link_to(linked), session);
+    let start = router.now;
+    router.timers.set(Timer::Broadcast, start + Duration::from_secs(300));
+    let configured =
+        ["VK2AAA", "VK2BBB", "VK2CCC", "VK2DDD"].map(|call| Via { id: id(call), port: small });
+    let with = |learned: &[Via<port::Num>]| -> BTreeSet<Via<port::Num>> {
+        configured.iter().chain(learned).copied().collect()
+    };
+
+    assert!(router.step(Picked::Nothing, start + Duration::from_secs(299)));
+    assert_eq!(router.told_switch, with(&[linked, unused]));
+    assert!(router.step(Picked::Nothing, start + Duration::from_secs(300)));
+    assert_eq!(router.told_switch, with(&[linked]));
+}
+
 fn left_quiet(router: &mut Router) {
     let start = router.now;
     assert!(router.step(Picked::Nothing, start));
