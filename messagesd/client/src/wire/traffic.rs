@@ -155,9 +155,10 @@ fn claims(claims: &Claims) -> v1::HandlerClaims {
 }
 
 fn read_claims(claims: v1::HandlerClaims) -> Result<Claims, Malformed> {
-    let backlog = claims.backlog.ok_or_else(|| Malformed::absent("claims.backlog"))?;
+    let v1::HandlerClaims { handler, backlog } = claims;
+    let backlog = backlog.ok_or_else(|| Malformed::absent("claims.backlog"))?;
     Ok(Claims {
-        handler: read_callsign("claims.handler", &claims.handler)?,
+        handler: read_callsign("claims.handler", &handler)?,
         backlog: read_backlog(backlog).map_err(|e| e.within("claims.backlog"))?,
     })
 }
@@ -173,12 +174,13 @@ fn handled(handled: &Handled) -> v1::HandlerWork {
 }
 
 fn read_handled(work: v1::HandlerWork) -> Result<Handled, Malformed> {
+    let v1::HandlerWork { handler, claimed, unclaimed, done, noted } = work;
     Ok(Handled {
-        handler: read_callsign("handlers.handler", &work.handler)?,
-        claimed: read_count("handlers.claimed", work.claimed)?,
-        unclaimed: read_count("handlers.unclaimed", work.unclaimed)?,
-        done: read_count("handlers.done", work.done)?,
-        noted: read_tally(work.noted)?,
+        handler: read_callsign("handlers.handler", &handler)?,
+        claimed: read_count("handlers.claimed", claimed)?,
+        unclaimed: read_count("handlers.unclaimed", unclaimed)?,
+        done: read_count("handlers.done", done)?,
+        noted: read_tally(noted)?,
     })
 }
 
