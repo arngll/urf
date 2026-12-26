@@ -83,6 +83,28 @@ async fn a_caller_joins_hears_and_says_in_bpq_form() {
 }
 
 #[tokio::test]
+async fn a_line_too_long_is_not_said_and_the_caller_stays() {
+    let (conferences, mut fake) = chatd_client::test_util::fake_conferences().await;
+    let joining = Joining { caller: id("W1AW"), attributes: hiram(), greeting: String::new() };
+    let mut mode = ChatMode::join(conferences, joining).await.unwrap();
+    assert_eq!(asked(&mut fake).await, Asked::Join { topic: general(), attributes: hiram() });
+
+    let long = "x".repeat(5000);
+    let mut io = MockIo::with_input(vec![long.as_str(), "hello all", "/B"]);
+    let mut state =
+        State::new(id("W1AW"), Proven::Nothing, id("N7LEM"), userd::test_util::sessions());
+    assert_eq!(mode.run(io.tty(), &mut state).await, Some(Leave::Back));
+    assert_eq!(
+        asked(&mut fake).await,
+        Asked::Say { topic: general(), kind: Kind::Line, text: "hello all".into(), to: None }
+    );
+    assert_eq!(
+        io.take_output().await,
+        ["Users:\n", "*** That line is too long and was not taken.\n"]
+    );
+}
+
+#[tokio::test]
 async fn a_private_line_reaches_a_caller_from_any_topic_and_a_public_one_only_from_theirs() {
     let (conferences, _fake) = chatd_client::test_util::fake_conferences().await;
     let joining = Joining { caller: id("W1AW"), attributes: hiram(), greeting: String::new() };

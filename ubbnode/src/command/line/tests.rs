@@ -132,6 +132,34 @@ async fn a_session_with_no_circuit_of_its_own_goes_idle_at_its_limit() {
     assert_eq!(seconds_until_timeout(None).await, 300);
 }
 
+#[tokio::test]
+async fn a_line_too_long_is_not_taken_and_the_next_one_is() {
+    let long = "x".repeat(5000);
+    let mut io = MockIo::with_input(vec![long.as_str(), "next"]);
+    let greeter = Greeter::saying(vec![Response::Output("taken\n".to_owned())]);
+    assert_eq!(LineMode::new(greeter).run(io.tty(), &mut test_state()).await, None);
+    assert_eq!(
+        io.take_output().await,
+        ["Hello\n", "> ", "*** That line is too long and was not taken.\n", "taken\n", "> "]
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_line_too_long_is_activity() {
+    let mut io = MockIo::new();
+    let user = io.feed();
+    let mut state = test_state();
+    state.idle_timeout = Duration::from_secs(300);
+    let began = Instant::now();
+    tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_secs(200)).await;
+        user.send(Bytes::from("x".repeat(5000) + "\r")).await.unwrap();
+        std::future::pending::<()>().await;
+    });
+    assert_eq!(LineMode::new(Greeter::new()).run(io.tty(), &mut state).await, None);
+    assert_eq!(began.elapsed().as_secs(), 500);
+}
+
 struct ResetAfter {
     time: Duration,
     began: Instant,

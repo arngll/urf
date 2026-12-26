@@ -258,9 +258,42 @@ async fn line_too_long() {
         net,
     );
 
-    // Send 24 bytes, read with max_size 10.
-    feed_tx.send(Bytes::from_static(b"this line is way too long")).await.unwrap();
-    assert_eq!(reader.read(10).await, Err(Error::LineTooLong));
+    // Send 25 bytes and a short line, read with max_size 10.
+    feed_tx.send(Bytes::from_static(b"this line is ")).await.unwrap();
+    feed_tx.send(Bytes::from_static(b"way too long\rnext\r")).await.unwrap();
+    assert_eq!(reader.read(10).await, Ok(Read::TooLong(Bytes::from_static(b"this line i"))));
+    assert_eq!(reader.read(10).await, Ok(Read::Line(Bytes::from_static(b"next"))));
+}
+
+#[tokio::test]
+async fn a_line_as_long_as_the_limit_is_taken_and_one_byte_more_is_not() {
+    let (mut tty, feed_tx, _writes) = session(None);
+    let longest = Bytes::from(vec![b'x'; 4096]);
+    feed_tx.send([&longest[..], b"\r"].concat().into()).await.unwrap();
+    assert_eq!(within(tty.read_line()).await, Ok(Typed::Line(longest.clone())));
+
+    feed_tx.send([&longest[..], b"x\r"].concat().into()).await.unwrap();
+    assert_eq!(within(tty.read_line()).await, Ok(Typed::TooLong));
+}
+
+#[tokio::test]
+async fn nothing_past_the_limit_is_echoed_and_the_line_can_only_be_killed_or_ended() {
+    let (net, writes, _mode) = MockNetwork::new();
+    let config = Config {
+        echo: Some(EchoPolicy::Character),
+        line_ending: LineEnding::CrLf,
+        mode: Mode::Cooked,
+        charset: Charset::Ascii,
+    };
+    let (mut reader, _writer, feed_tx) = spawn(config, net);
+    feed_tx.send(Bytes::from_static(b"abcdef\x08\x17\r")).await.unwrap();
+    assert_eq!(read_within(&mut reader, 3).await, Ok(Read::TooLong(Bytes::from_static(b"abcd"))));
+    assert_eq!(all_writes(&writes), b"abcd\r\n");
+
+    writes.lock().unwrap().clear();
+    feed_tx.send(Bytes::from_static(b"abcdef\x15hi\r")).await.unwrap();
+    assert_eq!(read_within(&mut reader, 3).await, Ok(Read::Line(Bytes::from_static(b"hi"))));
+    assert_eq!(all_writes(&writes), b"abcd\x08 \x08\x08 \x08\x08 \x08\x08 \x08hi\r\n");
 }
 
 #[tokio::test]
@@ -724,6 +757,10 @@ async fn inline_mode_switch_cooked_to_raw() {
     assert_eq!(read_handle.await.unwrap(), Ok(Read::Raw(Bytes::from_static(b"partial"))));
 }
 
+fn typed(line: &'static str) -> Typed {
+    Typed::Line(Bytes::from_static(line.as_bytes()))
+}
+
 /// A read that does not complete in time is a failure, not a hang.
 async fn within<T>(read: impl std::future::Future<Output = T>) -> T {
     tokio::time::timeout(std::time::Duration::from_secs(5), read).await.expect("the read completes")
@@ -1050,7 +1087,7 @@ async fn a_session_reads_binary_straight_after_the_line_that_starts_it() {
     let binary: &[u8] = b"\x15\x17\x08\x0d\x0a\x00";
     feed_tx.send(Bytes::from([&b"SEND\r"[..], binary].concat())).await.unwrap();
 
-    assert_eq!(within(tty.read_line()).await.unwrap(), "SEND");
+    assert_eq!(within(tty.read_line()).await, Ok(typed("SEND")));
     let mut buf = [0u8; 64];
     let n = within(tty.read_raw_bytes(&mut buf)).await.unwrap();
     assert_eq!(&buf[..n], binary);
@@ -1080,7 +1117,7 @@ async fn an_echo_the_transport_changes_while_raw_holds_when_lines_resume() {
     transport.set_echo(None).await.unwrap();
 
     feed_tx.send(Bytes::from_static(b"hi\r")).await.unwrap();
-    assert_eq!(within(tty.read_line()).await.unwrap(), "hi");
+    assert_eq!(within(tty.read_line()).await, Ok(typed("hi")));
     assert_eq!(all_writes(&writes), b"");
 }
 
@@ -1100,8 +1137,7 @@ async fn tty_io_read_line() {
     let mut io = Tty::new(reader, writer);
 
     feed_tx.send(Bytes::from_static(b"hello\r")).await.unwrap();
-    let line = io.read_line().await.unwrap();
-    assert_eq!(&line[..], b"hello");
+    assert_eq!(io.read_line().await, Ok(typed("hello")));
 }
 
 #[tokio::test]
@@ -1213,17 +1249,14 @@ async fn tty_io_unread_cooked() {
 
     // Read a line.
     feed_tx.send(Bytes::from_static(b"first\rsecond\r")).await.unwrap();
-    let line = io.read_line().await.unwrap();
-    assert_eq!(line, "first");
+    assert_eq!(io.read_line().await, Ok(typed("first")));
 
     // Unread a complete line, terminated as input is.
     io.unread(b"pushed\r");
-    let line = io.read_line().await.unwrap();
-    assert_eq!(line, "pushed");
+    assert_eq!(io.read_line().await, Ok(typed("pushed")));
 
     // The original second line should still be available.
-    let line = io.read_line().await.unwrap();
-    assert_eq!(line, "second");
+    assert_eq!(io.read_line().await, Ok(typed("second")));
 }
 
 #[tokio::test]
@@ -1254,8 +1287,7 @@ async fn tty_io_echo_save_restore() {
     // Switch back to cooked; echo should be restored.
     io.set_mode(Mode::Cooked);
     feed_tx.send(Bytes::from_static(b"cooked\r")).await.unwrap();
-    let line = io.read_line().await.unwrap();
-    assert_eq!(line, "cooked");
+    assert_eq!(io.read_line().await, Ok(typed("cooked")));
 
     // Character echo active again: "cooked" + CRLF.
     assert_eq!(all_writes(&writes), b"cooked\r\n");
@@ -1550,7 +1582,7 @@ async fn what_a_raw_read_that_was_given_up_took_follows_what_is_put_back() {
     feed(&feed_tx, b"b\r").await;
 
     tty.unread(b"a");
-    assert_eq!(within(tty.read_line()).await, Ok(Bytes::from_static(b"ab")));
+    assert_eq!(within(tty.read_line()).await, Ok(typed("ab")));
     assert_eq!(all_writes(&writes), b"ab\r\n");
 }
 
@@ -1566,7 +1598,7 @@ async fn what_arrives_once_the_session_is_cooked_again_follows_what_is_put_back(
     tty.unread(b"a");
     tty.send("Connected\n").await.unwrap();
     feed(&feed_tx, b"b\r").await;
-    assert_eq!(within(tty.read_line()).await, Ok(Bytes::from_static(b"ab")));
+    assert_eq!(within(tty.read_line()).await, Ok(typed("ab")));
     assert_eq!(all_writes(&writes), b"Connected\r\nab\r\n");
 }
 
@@ -1574,34 +1606,34 @@ async fn what_arrives_once_the_session_is_cooked_again_follows_what_is_put_back(
 async fn a_line_put_back_comes_before_the_part_of_the_next_line_that_was_edited() {
     let (mut tty, feed_tx, _writes) = session(None);
     feed(&feed_tx, b"first\r").await;
-    assert_eq!(within(tty.read_line()).await, Ok(Bytes::from_static(b"first")));
+    assert_eq!(within(tty.read_line()).await, Ok(typed("first")));
     feed(&feed_tx, b"se").await;
     give_up_a_line(&mut tty).await;
 
     tty.unread(b"first\r");
     feed_tx.send(Bytes::from_static(b"cond\r")).await.unwrap();
-    assert_eq!(within(tty.read_line()).await, Ok(Bytes::from_static(b"first")));
-    assert_eq!(within(tty.read_line()).await, Ok(Bytes::from_static(b"second")));
+    assert_eq!(within(tty.read_line()).await, Ok(typed("first")));
+    assert_eq!(within(tty.read_line()).await, Ok(typed("second")));
 }
 
 #[tokio::test]
 async fn a_line_put_back_comes_before_the_line_of_a_read_that_was_given_up() {
     let (mut tty, feed_tx, _writes) = session(None);
     feed(&feed_tx, b"first\r").await;
-    assert_eq!(within(tty.read_line()).await, Ok(Bytes::from_static(b"first")));
+    assert_eq!(within(tty.read_line()).await, Ok(typed("first")));
     give_up_a_line(&mut tty).await;
     feed(&feed_tx, b"second\r").await;
 
     tty.unread(b"first\r");
-    assert_eq!(within(tty.read_line()).await, Ok(Bytes::from_static(b"first")));
-    assert_eq!(within(tty.read_line()).await, Ok(Bytes::from_static(b"second")));
+    assert_eq!(within(tty.read_line()).await, Ok(typed("first")));
+    assert_eq!(within(tty.read_line()).await, Ok(typed("second")));
 }
 
 #[tokio::test]
 async fn a_change_answers_how_much_of_the_line_being_edited_goes_raw() {
     let (mut tty, feed_tx, writes) = session(Some(EchoPolicy::Character));
     feed(&feed_tx, b"hi\r").await;
-    assert_eq!(within(tty.read_line()).await, Ok(Bytes::from_static(b"hi")));
+    assert_eq!(within(tty.read_line()).await, Ok(typed("hi")));
     give_up_a_line(&mut tty).await;
     feed(&feed_tx, b"helx\x08").await;
 

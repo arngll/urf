@@ -352,7 +352,10 @@ mod tests {
 
     async fn line(tty: &mut Tty) -> Bytes {
         let read = tokio::time::timeout(Duration::from_secs(5), tty.read_line());
-        read.await.expect("a line within five seconds").unwrap()
+        match read.await.expect("a line within five seconds").unwrap() {
+            Typed::Line(line) => line,
+            Typed::TooLong => panic!("the line is too long"),
+        }
     }
 
     async fn raw(tty: &mut Tty) -> Vec<u8> {
@@ -375,7 +378,7 @@ mod tests {
         let (mut caller, parent, mut tty) = session(Mode::Cooked);
 
         caller.write_all(b"hello\nab\x15").await.unwrap();
-        assert_eq!(tty.read_line().await, Ok(Bytes::from_static(b"hello")));
+        assert_eq!(line(&mut tty).await, "hello");
         tty.send("prompt>\n").await.unwrap();
         parent.has_delivered(6);
         tty.set_mode(Mode::Raw);
@@ -415,6 +418,18 @@ mod tests {
         assert_eq!(line(&mut tty).await, "a");
         assert_eq!(line(&mut tty).await, "");
         assert_eq!(line(&mut tty).await, "b");
+    }
+
+    #[tokio::test]
+    async fn a_line_too_long_from_the_parent_is_not_taken_and_the_next_one_is() {
+        let (mut caller, _parent, mut tty) = session(Mode::Cooked);
+        let feeding = tokio::spawn(async move {
+            caller.write_all(&[&[b'x'; 4097][..], b"\nnext\n"].concat()).await.unwrap();
+            caller
+        });
+        assert_eq!(tty.read_line().await, Ok(Typed::TooLong));
+        assert_eq!(line(&mut tty).await, "next");
+        feeding.await.unwrap();
     }
 
     #[tokio::test]

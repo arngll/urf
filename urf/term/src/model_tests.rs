@@ -261,6 +261,9 @@ impl Model {
             if ends_a_pair {
                 continue;
             }
+            if self.line_buf.len() > max && !matches!(byte, 0x0D | 0x0A | 0x15) {
+                continue;
+            }
             read = self.edit_byte(byte, max, &mut echo);
             if read.is_some() {
                 break;
@@ -269,7 +272,9 @@ impl Model {
         if self.echo == Some(EchoPolicy::Character) {
             record(&mut self.out, &echo);
         }
-        if let (Some(EchoPolicy::Line), Some(Ok(Read::Line(line)))) = (self.echo, &read) {
+        if let (Some(EchoPolicy::Line), Some(Ok(Read::Line(line) | Read::TooLong(line)))) =
+            (self.echo, &read)
+        {
             record(&mut self.out, line);
             record(&mut self.out, self.ending.as_bytes());
         }
@@ -293,7 +298,9 @@ impl Model {
             }
             0x0D | 0x0A => {
                 echo.extend_from_slice(self.ending.as_bytes());
-                return Some(Ok(Read::Line(std::mem::take(&mut self.line_buf).into())));
+                let line = Bytes::from(std::mem::take(&mut self.line_buf));
+                let too_long = line.len() > max;
+                return Some(Ok(if too_long { Read::TooLong(line) } else { Read::Line(line) }));
             }
             0x00 => {}
             _ => {
@@ -306,10 +313,6 @@ impl Model {
                 .checked_sub(width(&self.line_buf, self.charset))
                 .expect("an erase takes back no more columns than the line had");
             echo.extend(b"\x08 \x08".repeat(erased));
-        }
-        if self.line_buf.len() > max {
-            self.line_buf.clear();
-            return Some(Err(Error::LineTooLong));
         }
         None
     }

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: ISC
 
 use super::*;
+use urf_term::Typed;
 use userd_client::auth::Role;
 
 fn id(s: &str) -> station::Id {
@@ -251,8 +252,7 @@ async fn a_writer_clone_reaches_a_session_that_is_blocked_reading() {
 
     // And the read is still waiting for its line, undisturbed.
     feed.send(bytes::Bytes::from_static(b"yes\r")).await.unwrap();
-    let line = read.await.expect("the line the operator then typed");
-    assert_eq!(&line[..], b"yes");
+    assert_eq!(read.await, Ok(Typed::Line(Bytes::from_static(b"yes"))));
 
     let said = written.lock().unwrap().concat();
     assert_eq!(String::from_utf8_lossy(&said), "*** W1AW wants to talk\n");
@@ -351,6 +351,7 @@ async fn run_multiple_commands() {
 
 use crate::bbs::BbsConfig;
 use crate::test_util::{config_with_w1aw, spawn_station_with_config};
+use messagesd_client::message::Requester;
 
 fn make_bbs_session(io: &mut MockIo) -> Session {
     let (ts, _cancel) = spawn_station_with_config(config_with_w1aw());
@@ -478,6 +479,35 @@ async fn bbs_normal_command_after_welcome() {
             "73 de N7LEM\n".to_owned(),
         ]
     );
+}
+
+#[tokio::test]
+async fn a_message_being_composed_keeps_what_it_has_when_a_line_is_too_long() {
+    let long = "x".repeat(5000);
+    let mut io =
+        MockIo::with_input(vec!["S VK2DOT", "Hello there", "Line 1", &long, "Line 2", "/EX"]);
+    let (ts, _cancel) = spawn_station();
+    let state = State::new(id("N7LEM"), Proven::Nothing, id("N7LEM"), userd::test_util::sessions());
+    let services =
+        mode::ServiceHandles { bbs_config: Some(BbsConfig::default()), ..Default::default() };
+    let app_modes = ts.app_modes_with(&services, Entry::Node);
+    Session::new(io.take_tty(), state, ts.maker(), app_modes, mode::Next::Bbs).run().await;
+
+    let output = io.take_output().await;
+    let composing = output.iter().position(|said| said == "Subject:\n").unwrap();
+    assert_eq!(
+        output[composing..composing + 4],
+        [
+            "Subject:\n",
+            "Enter message body. /EX to send, /ABORT to cancel.\n",
+            "*** That line is too long and was not taken.\n",
+            "Message /N7LEM/SENT/1 saved.\n",
+        ]
+    );
+    let sent = urf_mail::message::testing::name("N7LEM/SENT/1");
+    let requester = Requester::User(*id("N7LEM").operator());
+    let body = ts.messagesd.messages.read_body(sent, requester).await.unwrap();
+    assert_eq!(body, "Line 1\nLine 2");
 }
 
 #[tokio::test]

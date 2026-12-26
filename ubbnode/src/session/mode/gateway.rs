@@ -234,6 +234,22 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_line_too_long_does_not_go_out_and_the_call_goes_on() {
+        let (mut mode, _far, _script, mut collected) = scripted();
+        let mut io = MockIo::new();
+        let user = io.feed();
+        user.send(Bytes::from("x".repeat(5000) + "\rnext\r/B\r")).await.unwrap();
+        let mut state = test_state();
+
+        assert_eq!(mode.run(io.tty(), &mut state).await, Some(Leave::Back));
+        assert_eq!(
+            io.take_output().await,
+            ["Connected\n", "*** That line is too long and was not taken.\n"]
+        );
+        assert_eq!(collected.recv().await.as_deref(), Some(&b"next\r"[..]));
+    }
+
+    #[tokio::test]
     async fn a_line_goes_out_to_the_called_station_in_paclen_sized_pieces() {
         let (mut mode, _far, _script, mut collected) = scripted();
         let mut io = MockIo::new();

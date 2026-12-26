@@ -135,6 +135,20 @@ async fn a_caller_and_the_operator_each_hear_the_lines_the_other_types() {
 }
 
 #[tokio::test]
+async fn a_line_too_long_is_not_relayed_and_whoever_typed_it_is_told() {
+    let port = port(1);
+    let mut operator = operator(&port).await;
+    let mut call = answered(&port, &mut operator, "N0CALL").await;
+    let long = "x".repeat(5000);
+    call.types(&format!("{long}\rhi there\r")).await;
+    call.hears(b"*** That line is too long and was not taken.\r").await;
+    operator.hears(b"hi there\r\n").await;
+    operator.types(&format!("{long}\rhello\r")).await;
+    operator.hears(b"*** That line is too long and was not taken.\r\n").await;
+    call.hears(b"hello\r").await;
+}
+
+#[tokio::test]
 async fn a_caller_hanging_up_tells_the_operator_and_frees_the_slot() {
     let port = port(1);
     let mut operator = operator(&port).await;

@@ -198,7 +198,7 @@ mod tests {
 
     use super::*;
     use urf::circuit::Received;
-    use urf_term::{Charset, EchoPolicy, LineEnding, Mode};
+    use urf_term::{Charset, EchoPolicy, LineEnding, Mode, Typed};
 
     struct Parent(Discipline);
 
@@ -243,13 +243,38 @@ mod tests {
         let mut typed = [0; 6];
         assert_eq!(tty.read_raw_bytes(&mut typed).await, Ok(6));
         tty.unread(&typed);
-        assert_eq!(tty.read_line().await, Ok(Bytes::from_static(b"hello")));
+        assert_eq!(tty.read_line().await, Ok(typed_line("hello")));
         assert_eq!(heard_during(&mut far, tty.flush()).await, (Ok(()), "hello\r\n".to_owned()));
         far.send(Bytes::from_static(b"bye\r")).await.unwrap();
-        assert_eq!(tty.read_line().await, Ok(Bytes::from_static(b"bye")));
+        assert_eq!(tty.read_line().await, Ok(typed_line("bye")));
         tty.send("73\n").await.unwrap();
 
         hears(&mut far, "bye\r\n73\r\n").await;
+    }
+
+    fn typed_line(line: &'static str) -> Typed {
+        Typed::Line(Bytes::from_static(line.as_bytes()))
+    }
+
+    #[tokio::test]
+    async fn a_program_is_told_of_a_line_that_is_too_long_and_goes_on_reading() {
+        let (near, far) = urf::circuit::pair(16);
+        let (ours, theirs) = tokio::net::UnixStream::pair().unwrap();
+        let config = urf_term::Config {
+            echo: None,
+            line_ending: LineEnding::CrLf,
+            mode: Mode::Cooked,
+            charset: Charset::Ascii,
+        };
+        let bridged = start(near, ours, Terminal { config, hold: Duration::ZERO, size: None });
+        let (input, output) = tokio::io::split(theirs);
+        let parent = Parent(bridged.discipline.clone());
+        let mut tty = urf_term::remote::spawn(input, output, parent, Mode::Cooked);
+
+        far.send(Bytes::from(vec![b'x'; 10_000])).await.unwrap();
+        far.send(Bytes::from_static(b"\rnext\r")).await.unwrap();
+        assert_eq!(tty.read_line().await, Ok(Typed::TooLong));
+        assert_eq!(tty.read_line().await, Ok(typed_line("next")));
     }
 
     async fn heard_during<T>(far: &mut Circuit, doing: impl Future<Output = T>) -> (T, String) {
@@ -383,7 +408,7 @@ mod tests {
         assert_eq!(&typed, b"hello\r");
 
         tty.unread(&typed);
-        assert_eq!(tty.read_line().await, Ok(Bytes::from_static(b"hello")));
+        assert_eq!(tty.read_line().await, Ok(typed_line("hello")));
         tty.send("73\n").await.unwrap();
         hears(&mut far, "lo\r\n73\r\n").await;
     }
