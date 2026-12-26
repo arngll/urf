@@ -90,6 +90,7 @@ pub fn broadcast_message(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::wp::message::{WpUpdateEntry, parse_wp_message};
     use urf::station::testing::who;
 
     fn ts(secs: i64) -> Timestamp {
@@ -216,6 +217,36 @@ mod tests {
         assert_eq!(
             create_broadcast([rec], SignedDuration::MAX, ts(19737 * 86400)).unwrap().body,
             "On 240115 N7LEM/U @ W1AW zip 98101 Dan Seattle\r\n"
+        );
+    }
+
+    #[test]
+    fn a_broadcast_line_has_one_word_for_the_postal_code_and_one_for_the_name() {
+        let record = wp::Record {
+            name: "Dan Cross".into(),
+            wp_type: wp::Type::User,
+            changed: true,
+            last_modified: Some(ts(19737 * 86400)),
+            first_homebbs: message::At::new("W1AW"),
+            first_zip: "SW1A 1AA".into(),
+            first_qth: "Seattle".into(),
+            ..make_record("KZ2X")
+        };
+
+        let said = create_broadcast([record], SignedDuration::MAX, ts(19737 * 86400)).unwrap();
+
+        assert_eq!(said.body, "On 240115 KZ2X/U @ W1AW zip SW1A1AA Dan Seattle\r\n");
+        assert_eq!(
+            parse_wp_message(&said.body),
+            [WpUpdateEntry {
+                callsign: who("KZ2X"),
+                wp_type: wp::Type::User,
+                homebbs: message::At::new("W1AW"),
+                zip: "SW1A1AA".into(),
+                name: "Dan".into(),
+                qth: "Seattle".into(),
+                timestamp: Some(ts(19737 * 86400)),
+            }]
         );
     }
 

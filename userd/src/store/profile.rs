@@ -445,6 +445,21 @@ mod tests {
     }
 
     #[test]
+    fn a_profile_for_a_reserved_name_makes_no_white_pages_record() {
+        let store = open_memory();
+        let change = profile::Change {
+            name: Some("Dan".to_owned()),
+            homebbs: Some(message::At::new("W1AW")),
+            ..profile::Change::default()
+        };
+        store.change(&who("SYSOP"), change, now()).unwrap();
+
+        let profile = store.get(&who("SYSOP")).unwrap().unwrap();
+        assert_eq!((profile.name.as_str(), profile.homebbs), ("Dan", message::At::new("W1AW")));
+        assert_eq!(store.white_pages().all_records().unwrap(), []);
+    }
+
+    #[test]
     fn profile_count_after_inserts() {
         let store = open_memory();
         made(&store, "N7LEM");
