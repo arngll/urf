@@ -18,12 +18,17 @@ pub(super) fn user_of(requester: &Requester, area: &Area) -> Result<Callsign, Re
 }
 
 pub(super) fn may_read(requester: &Requester, header: &Header) -> bool {
-    requester.sees_all()
-        || match header.msg_type {
-            Type::Bulletin => true,
-            Type::Traffic => matches!(requester, Requester::Handler(_)),
-            Type::Personal => sent_or_receives(requester, header),
-        }
+    if requester.sees_all() {
+        return true;
+    }
+    if header.held && !sent(requester, header) {
+        return false;
+    }
+    match header.msg_type {
+        Type::Bulletin => true,
+        Type::Traffic => matches!(requester, Requester::Handler(_)),
+        Type::Personal => sent_or_receives(requester, header),
+    }
 }
 
 pub(super) fn may_file(requester: &Requester, header: &Header) -> Result<(), Refusal> {
@@ -31,8 +36,11 @@ pub(super) fn may_file(requester: &Requester, header: &Header) -> Result<(), Ref
 }
 
 pub(super) fn sent_or_receives(requester: &Requester, header: &Header) -> bool {
+    sent(requester, header) || receives(requester, header)
+}
+
+fn sent(requester: &Requester, header: &Header) -> bool {
     requester.callsign().is_some_and(|operator| header.from.is(operator.as_str()))
-        || receives(requester, header)
 }
 
 fn receives(requester: &Requester, header: &Header) -> bool {

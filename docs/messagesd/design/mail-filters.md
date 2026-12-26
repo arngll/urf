@@ -58,7 +58,9 @@ An operator who wants a station's mail to wait for the sysop lists the
 station in `hold_to`, for mail addressed to it, or in `hold_from`, for
 mail it sends.  Both work the same way: the message is stored held
 rather than delivered, the sysop is sent a notice with its number, and
-**unhold** in the mail admin releases it.
+**unhold** in the mail admin releases it.  Until then only the sysop and
+the sender can read it or see it in a listing
+([who may read a message](../../design/bbs-controller.md)).
 
 BPQMail has a second way to do this, a per-user `F_HOLDMAIL` bit in the
 user record.  ubbnode has no such bit, because the filters cover the

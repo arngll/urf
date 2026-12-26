@@ -125,6 +125,13 @@ are in `messagesd/src/store/message/permission.rs`:
   sysop, by its sender and by whom it is addressed to, a bulletin by
   anyone, and traffic by the traffic handlers and the sysop (`may_read`).
   The rest of the rules are in `allow`.
+- A message that is held for the sysop is read and listed by the sysop and
+  by its sender, and by nobody else until the sysop releases it.  A user is
+  therefore not told of a held message as new mail, and a held bulletin is
+  not among those that NNTP and FTP list.  The listings and the count of new
+  mail take this from the same filter that says which messages a reader may
+  read (`readable_by` in `selection.rs`), which is `may_read` written in
+  SQL.
 - A personal message or a bulletin may be killed and unkilled by the
   sysop, its sender and its addressee, and traffic only by the sysop.
 - A message is held and released only by the sysop.  The commands are

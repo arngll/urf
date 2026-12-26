@@ -53,18 +53,18 @@ const FROM_STATION: &str = from_station!();
 
 const AT_STATION: &str = concat!("(NOT ", email_dst!(), " AND at_bbs = ? COLLATE NOCASE)");
 
-const BULLETIN: &str = "msg_type = 'B'";
+pub(super) const READABLE_BY_ANYONE: &str = "(msg_type = 'B' AND held = 0)";
 
-const READABLE: &str = concat!(
-    "(msg_type = 'B' OR (msg_type = 'P' AND (",
+const READABLE_BY_USER: &str = concat!(
+    "((msg_type <> 'T' AND ",
     from_station!(),
-    " OR ",
+    ") OR (held = 0 AND (msg_type = 'B' OR (msg_type = 'P' AND ",
     to_station!(),
-    ")))"
+    "))))"
 );
 
 const READABLE_BY_HANDLER: &str =
-    concat!("(msg_type <> 'P' OR ", from_station!(), " OR ", to_station!(), ")");
+    concat!("(", from_station!(), " OR (held = 0 AND (msg_type <> 'P' OR ", to_station!(), ")))");
 
 macro_rules! entries {
     ($open:expr, $first:expr) => {
@@ -241,13 +241,16 @@ fn json(spans: Vec<serde_json::Value>) -> Value {
 
 fn base(scope: &Scope) -> Filter {
     let killed = Filter::new("killed = ?", vec![Value::from(scope.killed)]);
-    let readable = match &scope.requester {
-        Requester::Sysop(_) | Requester::Station => return killed,
-        Requester::User(operator) => own_or_open(READABLE, operator),
+    Filter::joined(killed, "AND", readable_by(&scope.requester))
+}
+
+pub(super) fn readable_by(requester: &Requester) -> Filter {
+    match requester {
+        Requester::Sysop(_) | Requester::Station => Filter::new("1", Vec::new()),
+        Requester::User(operator) => own_or_open(READABLE_BY_USER, operator),
         Requester::Handler(operator) => own_or_open(READABLE_BY_HANDLER, operator),
-        Requester::Anonymous => Filter::new(BULLETIN, Vec::new()),
-    };
-    Filter::joined(killed, "AND", readable)
+        Requester::Anonymous => Filter::new(READABLE_BY_ANYONE, Vec::new()),
+    }
 }
 
 fn own_or_open(readable: &str, operator: &station::Callsign) -> Filter {
