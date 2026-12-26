@@ -184,10 +184,27 @@ fn piece(input: &mut &str) -> Result<Option<Piece>, Unread> {
     }
 }
 
+const CALL_LIMIT: usize = 64;
+
+struct Reader<'a> {
+    defined: &'a dyn Defined,
+    calls: usize,
+}
+
+impl Reader<'_> {
+    fn count(&mut self, calls: usize) -> Result<(), Diagnostic> {
+        self.calls += calls;
+        if self.calls > CALL_LIMIT {
+            return Err(Diagnostic::TooManyCalls { limit: CALL_LIMIT });
+        }
+        Ok(())
+    }
+}
+
 /// Read `line`, and any calls nested in it, as a form.
 pub(crate) fn read(line: &str, defined: &dyn Defined) -> Result<Form, Diagnostic> {
     let mut input = line;
-    read_form(&mut input, defined, false, None)
+    read_form(&mut input, &mut Reader { defined, calls: 0 }, false, None)
 }
 
 fn malformed(verb: &str, what: &str) -> Diagnostic {
@@ -307,10 +324,10 @@ fn default(
     check: &Check,
     verb: &Command,
     place: &str,
-    defined: &dyn Defined,
+    reader: &mut Reader<'_>,
 ) -> Result<Arg, Diagnostic> {
     let read = if let Some(mut inner) = text.strip_prefix('[') {
-        Read::Call(Box::new(read_form(&mut inner, defined, true, None)?))
+        Read::Call(Box::new(read_form(&mut inner, reader, true, None)?))
     } else {
         Read::Literal(text.to_owned())
     };
@@ -322,12 +339,12 @@ fn default(
 fn read_arg(
     piece: Piece,
     input: &mut &str,
-    defined: &dyn Defined,
+    reader: &mut Reader<'_>,
     verb: &str,
 ) -> Result<Read, Diagnostic> {
     match piece {
         Piece::Word(w) | Piece::Quoted(w) => Ok(Read::Literal(w)),
-        Piece::Open => read_form(input, defined, true, None)
+        Piece::Open => read_form(input, reader, true, None)
             .map(|f| Read::Call(Box::new(f)))
             .map_err(|e| match e {
                 Diagnostic::Malformed { what, .. } if what == "a [ without its ]" => {
@@ -342,14 +359,15 @@ fn read_arg(
 
 fn read_form(
     input: &mut &str,
-    defined: &dyn Defined,
+    reader: &mut Reader<'_>,
     nested: bool,
     expanded: Option<&str>,
 ) -> Result<Form, Diagnostic> {
+    reader.count(1)?;
     match next_piece(input, "")? {
-        Some(Piece::Word(word)) => read_call(word, input, defined, nested, expanded),
+        Some(Piece::Word(word)) => read_call(word, input, reader, nested, expanded),
         Some(Piece::Open) => {
-            let operator = read_form(input, defined, true, None)?;
+            let operator = read_form(input, reader, true, None)?;
             if let Form::Call(call) = &operator
                 && call.verb.returns != Some(ValueType::Command)
             {
@@ -362,6 +380,7 @@ fn read_form(
                 ));
             }
             let pieces = raw_rest(input, nested, &operator.name())?;
+            reader.count(pieces.matches('[').count())?;
             Ok(Form::Computed(Computed { operator: Box::new(operator), pieces }))
         }
         Some(Piece::Close) | None if nested => Err(malformed("", "a [ with no command in it")),
@@ -373,11 +392,11 @@ fn read_form(
 fn verb_named(
     word: String,
     input: &mut &str,
-    defined: &dyn Defined,
+    reader: &mut Reader<'_>,
     nested: bool,
     expanded: Option<&str>,
 ) -> Result<Result<Command, Form>, Diagnostic> {
-    match defined.named(&word) {
+    match reader.defined.named(&word) {
         Some(Named::Command(verb)) => Ok(Ok(verb)),
         Some(Named::Abbrev(_)) if let Some(typed) = expanded => {
             Err(malformed(&typed.to_ascii_uppercase(), "an abbreviation of an abbreviation"))
@@ -385,7 +404,7 @@ fn verb_named(
         Some(Named::Abbrev(expansion)) => {
             let spliced = format!("{expansion} {input}");
             let mut inner: &str = &spliced;
-            let form = read_form(&mut inner, defined, nested, Some(&word))?;
+            let form = read_form(&mut inner, reader, nested, Some(&word))?;
             let consumed = spliced.len() - inner.len();
             *input = &input[consumed.saturating_sub(expansion.len() + 1)..];
             Ok(Err(form))
@@ -397,7 +416,7 @@ fn verb_named(
 fn read_qual(
     spelled: &str,
     input: &mut &str,
-    defined: &dyn Defined,
+    reader: &mut Reader<'_>,
     verb: &Command,
     quals: &mut BTreeMap<String, Arg>,
     given: &mut Vec<String>,
@@ -428,7 +447,7 @@ fn read_qual(
         (ValueType::Bool, false, negated) => Some(Arg::Value(Value::Bool(!negated))),
         (_, false, false) if qual.ty != ValueType::Bool => match next_piece(input, &verb.name)? {
             Some(piece) if !matches!(piece, Piece::Qual(_) | Piece::Close) => {
-                let read = read_arg(piece, input, defined, &verb.name)?;
+                let read = read_arg(piece, input, reader, &verb.name)?;
                 Some(typed(read, qual.ty, &qual.check, verb, &place)?)
             }
             other => {
@@ -443,7 +462,7 @@ fn read_qual(
             let Some(next_piece) = next_piece(input, &verb.name)? else {
                 return Err(usage());
             };
-            let read = read_arg(next_piece, input, defined, &verb.name)?;
+            let read = read_arg(next_piece, input, reader, &verb.name)?;
             Some(typed(read, ty, &qual.check, verb, &place)?)
         }
     };
@@ -457,11 +476,11 @@ fn read_qual(
 fn read_call(
     word: String,
     input: &mut &str,
-    defined: &dyn Defined,
+    reader: &mut Reader<'_>,
     nested: bool,
     expanded: Option<&str>,
 ) -> Result<Form, Diagnostic> {
-    let verb = match verb_named(word, input, defined, nested, expanded)? {
+    let verb = match verb_named(word, input, reader, nested, expanded)? {
         Ok(verb) => verb,
         Err(expanded) => return Ok(expanded),
     };
@@ -511,14 +530,14 @@ fn read_call(
             return Err(malformed(&verb.name, "a ] without its ["));
         }
         if let Piece::Qual(spelled) = piece {
-            waiting = read_qual(&spelled, input, defined, &verb, &mut quals, &mut given)?;
+            waiting = read_qual(&spelled, input, reader, &verb, &mut quals, &mut given)?;
             continue;
         }
         let Some(param) = verb.params.get(next) else {
             return Err(usage());
         };
-        let read = read_arg(piece, input, defined, &verb.name)?;
-        params.push(in_place(read, param, &verb, defined)?);
+        let read = read_arg(piece, input, reader, &verb.name)?;
+        params.push(in_place(read, param, &verb, reader)?);
         taken += 1;
         if taken >= param.max {
             next += 1;
@@ -531,18 +550,18 @@ fn read_call(
         }
         next += 1;
     }
-    settled(verb, params, quals, given, next, defined)
+    settled(verb, params, quals, given, next, reader)
 }
 
 fn in_place(
     read: Read,
     param: &Param,
     verb: &Command,
-    defined: &dyn Defined,
+    reader: &mut Reader<'_>,
 ) -> Result<Arg, Diagnostic> {
     match &read {
         Read::Literal(word) if let Some(stands_for) = param.stands_for(word) => {
-            default(stands_for, param.ty, &param.check, verb, &param.name, defined)
+            default(stands_for, param.ty, &param.check, verb, &param.name, reader)
         }
         _ => typed(read, param.ty, &param.check, verb, &param.name),
     }
@@ -554,13 +573,13 @@ fn settled(
     mut quals: BTreeMap<String, Arg>,
     given: Vec<String>,
     next: usize,
-    defined: &dyn Defined,
+    reader: &mut Reader<'_>,
 ) -> Result<Form, Diagnostic> {
     let usage = || Diagnostic::Usage(verb.usage());
     for param in &verb.params[next.min(verb.params.len())..] {
         match &param.default {
             Some(d) => {
-                params.push(default(d, param.ty, &param.check, &verb, &param.name, defined)?);
+                params.push(default(d, param.ty, &param.check, &verb, &param.name, reader)?);
             }
             None if param.min == 0 => {}
             None => return Err(usage()),
@@ -596,7 +615,7 @@ fn settled(
             let place = format!("/{}", qual.name);
             quals.insert(
                 qual.name.clone(),
-                default(d, qual.ty, &qual.check, &verb, &place, defined)?,
+                default(d, qual.ty, &qual.check, &verb, &place, reader)?,
             );
         }
     }

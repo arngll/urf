@@ -427,6 +427,7 @@ pub(crate) enum Diagnostic {
     BadValue { verb: String, place: String, expected: String, got: String },
     Exclusive { verb: String, quals: Vec<String> },
     Malformed { verb: String, what: String },
+    TooManyCalls { limit: usize },
     Stopped { verb: String, lines: usize },
     Partway { done: Box<Value>, why: Box<Diagnostic> },
 }
@@ -457,6 +458,7 @@ impl fmt::Display for Diagnostic {
                 write!(f, "*** {verb}: only one of {}", named.join(", "))
             }
             Self::Malformed { verb, what } => write!(f, "*** {verb}: {what}"),
+            Self::TooManyCalls { limit } => write!(f, "*** Stopped reading after {limit} calls"),
             Self::Stopped { verb, lines } => write!(f, "*** {verb} stopped after {lines} lines"),
             Self::Partway { done, why } => write!(f, "{done}{why}"),
         }

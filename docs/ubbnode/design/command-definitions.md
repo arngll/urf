@@ -450,12 +450,17 @@ A `text` parameter takes the rest of its call raw, to the end of the
 line or to the `]` that closes the call, counting balanced brackets
 inside it.  It is the one thing never evaluated, so qualifiers have to
 come before a text parameter.  A default is read as if it had been
-typed, and may be a call: `default="[new]"`.
+typed, and may be a call: `default="[new]"`.  The default of a macro's
+parameter may therefore call that macro again, or call another whose own
+defaults are calls.  So that reading always ends, a line may make at most
+sixty-four calls, counting those its defaults make.  Past that, nothing is
+evaluated and the answer is `*** Stopped reading after 64 calls`.
 
 A first piece that is itself a call, as in `[[pick list] /from=[me]]`,
 is read as a computed form.  Its operator must be declared to return a
 `command`.  Its other pieces are kept as read, because they cannot be
-bound until the operator has a value.
+bound until the operator has a value.  The brackets among them count as
+calls all the same, because each will be read as one.
 
 A line that does not fit its definition is answered with the usage
 derived from it, `*** Usage: L[IST] [range] [/SI[NCE]=date]
