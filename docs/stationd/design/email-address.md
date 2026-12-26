@@ -72,20 +72,41 @@ to the end of a message.  A client that stops waiting too early there
 sends the message a second time.  RFC 1939 gives a POP3 client no time, so
 the gateway uses the same one.
 
-Mail fetched by POP3 is stored one message at a time, and a message is
-deleted from the server only once it is in the store.  A message that
-the mail filters reject, or that the store already holds, is deleted too,
-since fetching it again would change nothing.  When the store fails, the
-message stays on the server for the next poll.  A message whose From
+Mail fetched by POP3 is stored one message at a time, with a copy for
+each addressee here, and a message is deleted from the server only once
+every copy is in the store.  A copy that the mail filters reject, or that
+the store already holds, counts as stored, since fetching it again would
+change nothing.  When the store fails for any copy, the message stays on
+the server for the next poll, and the store then recognizes the copies it
+already holds.  A message whose From
 gives no email address also stays there, and each poll logs a warning
 about it, because the store has no way to hold a message without a
 sender and a deleted message would be lost.
 
 The store recognizes a message it already holds by its BID, which is
 `ISP_` and a hash of the `Message-ID`, the date, the sender, the
-recipient, the subject, the body and the attachments.  Two emails that
-differ in any of these are two messages, so neither is taken for a copy
-of the other and deleted unread.
+recipient, the subject, the body and the attachments.  The recipient is
+the address that the copy is for, so the copies of one email have
+different BIDs.  Two emails that differ in any of these are two messages,
+so neither is taken for a copy of the other and deleted unread.
+
+## Whom a fetched email is for
+
+The gateway polls one mailbox, and everything in it was sent to this
+station.  Each address in To and Cc that is one of the station's gets a
+copy of the message.  An address is the station's when its domain is
+`isp.my_domain`, in any case.  A Gmail account has no domain of its own,
+so with `isp.gmail_mode` an address is the station's when its local part
+has a `+`, as in `station+n7lem@gmail.com`, and what follows the `+` names
+the addressee.  A station that two addresses name gets one copy.
+
+A message can also reach the mailbox without naming anyone here.  One sent
+by Bcc often says `To: undisclosed-recipients:;`, or gives only the
+addresses of other people, and an address in the station's domain may have
+a local part that cannot be an addressee, which the gateway logs.  When no
+address gives a copy, the message is stored once, as personal mail for
+SYSOP, because the copy on the server is the only one and deleting it
+unread would lose it.
 
 ## The store and the list
 

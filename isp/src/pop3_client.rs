@@ -46,7 +46,7 @@ pub(crate) struct ReceivedEmail {
     pub message_id: Option<String>,
     pub date: Option<String>,
     pub from: String,
-    pub to: String,
+    pub recipients: Vec<String>,
     pub subject: message::Subject,
     pub body: String,
     pub attachments: Vec<urf_mail::Attachment>,
@@ -65,7 +65,7 @@ impl ReceivedEmail {
                 message_id: None,
                 date: None,
                 from: String::new(),
-                to: String::new(),
+                recipients: Vec::new(),
                 subject,
                 body,
                 attachments,
@@ -77,7 +77,12 @@ impl ReceivedEmail {
             message_id,
             date: message.date().map(|date| date.to_rfc3339()),
             from: first_address(message.from()),
-            to: first_address(message.to()),
+            recipients: message
+                .all_to()
+                .chain(message.all_cc())
+                .flat_map(|addresses| addresses.mailboxes())
+                .filter_map(|mailbox| mailbox.address().map(str::to_owned))
+                .collect(),
             subject,
             body,
             attachments,

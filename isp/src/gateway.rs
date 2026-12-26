@@ -74,7 +74,7 @@ pub fn start_isp_gateway(
         let interval = config.poll_interval;
         loop {
             if let Some(pop3) = &config.pop3
-                && let Err(e) = poll_pop3(pop3, &tls, &forward, config.gmail_mode).await
+                && let Err(e) = poll_pop3(pop3, &tls, &forward, &config).await
             {
                 log::warn!("ISP POP3 poll error: {e}");
             }
@@ -225,7 +225,7 @@ async fn poll_pop3(
     pop3: &Pop3Account,
     tls: &TlsConnector,
     forward: &forward::Handle,
-    gmail_mode: bool,
+    config: &IspConfig,
 ) -> Result<(), Error> {
     let mut framed = connect("POP3", &pop3.host, pop3.port, pop3.security, tls).await?;
     let mut client = Pop3Client::new(
@@ -244,7 +244,7 @@ async fn poll_pop3(
                     framed = start_tls("POP3", framed, &pop3.host, tls).await?;
                 }
                 Pop3Action::MessageReceived(email) => {
-                    let copy = deliver_inbound(forward, &email, gmail_mode).await;
+                    let copy = deliver_inbound(forward, &email, config).await;
                     actions.extend(client.settle(copy));
                 }
                 Pop3Action::Close => {
@@ -263,17 +263,13 @@ async fn poll_pop3(
 /// Deliver an inbound email to the BBS message store through the forward
 /// handle.
 ///
-/// The destination callsign and the message type come from the To:
-/// address.  `receive_message` handles BID dedup, filtering, and storage.
+/// The destination callsigns and the message types come from the To: and Cc:
+/// addresses.  `receive_message` handles BID dedup, filtering, and storage.
 async fn deliver_inbound(
     forward: &forward::Handle,
     email: &ReceivedEmail,
-    gmail_mode: bool,
+    config: &IspConfig,
 ) -> ServerCopy {
-    let Some(routing) = parse_email_routing(&email.to, gmail_mode) else {
-        log::warn!("ISP: inbound message rejected: {:?} is not an addressee", email.to);
-        return ServerCopy::Delete;
-    };
     let sender = match email.from.parse::<Address>() {
         Ok(sender) => sender,
         Err(e) => {
@@ -285,39 +281,73 @@ async fn deliver_inbound(
         }
     };
 
-    log::info!(
-        "ISP: delivering inbound from={} to={} at={} subject='{}' type={}",
-        sender,
-        routing.to,
-        routing.at.as_deref().unwrap_or_default(),
-        email.subject,
-        routing.msg_type,
-    );
+    let mut server_copy = ServerCopy::Delete;
+    for StationCopy { bid, routing } in station_copies(email, config) {
+        let message::Columns { to, at } = routing.dst.columns();
+        log::info!(
+            "ISP: delivering inbound from={sender} to={to} at={at} subject='{}' type={}",
+            email.subject,
+            routing.msg_type,
+        );
 
-    let delivery = urf_mail::Delivery {
-        msg_type: routing.msg_type,
-        from: message::Originator::Email(sender),
-        dst: message::Destination::Station { to: routing.to, at: routing.at },
-        bid: Some(isp_bid(email)),
-        subject: email.subject.clone(),
-        body: bytes::Bytes::copy_from_slice(email.body.as_bytes()),
-        attachments: email.attachments.clone(),
-    };
-    match forward.receive_message(delivery).await {
-        Ok(msg_id) => {
-            log::info!("ISP: delivered inbound message #{msg_id}");
-            ServerCopy::Delete
+        let delivery = urf_mail::Delivery {
+            msg_type: routing.msg_type,
+            from: message::Originator::Email(sender.clone()),
+            dst: routing.dst,
+            bid: Some(bid),
+            subject: email.subject.clone(),
+            body: bytes::Bytes::copy_from_slice(email.body.as_bytes()),
+            attachments: email.attachments.clone(),
+        };
+        match forward.receive_message(delivery).await {
+            Ok(msg_id) => log::info!("ISP: delivered inbound message #{msg_id}"),
+            Err(
+                refusal @ (Rejection::Filtered | Rejection::NoGateway | Rejection::DuplicateBid(_)),
+            ) => log::warn!("ISP: inbound message to {to} rejected: {refusal}"),
+            Err(e) => {
+                log::warn!("ISP: inbound message to {to} not stored, left on the POP3 server: {e}");
+                server_copy = ServerCopy::Keep;
+            }
         }
-        Err(
-            refusal @ (Rejection::Filtered | Rejection::NoGateway | Rejection::DuplicateBid(_)),
-        ) => {
-            log::warn!("ISP: inbound message rejected: {refusal}");
-            ServerCopy::Delete
+    }
+    server_copy
+}
+
+struct StationCopy {
+    bid: message::Bid,
+    routing: EmailRouting,
+}
+
+fn station_copies(email: &ReceivedEmail, config: &IspConfig) -> Vec<StationCopy> {
+    let mut copies: Vec<StationCopy> = Vec::new();
+    for address in email.recipients.iter().filter(|address| is_ours(address, config)) {
+        let Some(routing) = parse_email_routing(address, config.gmail_mode) else {
+            log::warn!("ISP: inbound message '{}': {address:?} is not an addressee", email.subject);
+            continue;
+        };
+        if copies.iter().all(|copy| copy.routing != routing) {
+            copies.push(StationCopy { bid: isp_bid(email, address), routing });
         }
-        Err(e) => {
-            log::warn!("ISP: inbound message not stored, left on the POP3 server: {e}");
-            ServerCopy::Keep
-        }
+    }
+    if copies.is_empty() {
+        let sysop = message::Recipient::sysop();
+        copies.push(StationCopy {
+            bid: isp_bid(email, &sysop),
+            routing: EmailRouting {
+                dst: message::Destination::Station { to: sysop, at: None },
+                msg_type: message::Type::Personal,
+            },
+        });
+    }
+    copies
+}
+
+fn is_ours(address: &str, config: &IspConfig) -> bool {
+    let Some((local, domain)) = address.rsplit_once('@') else { return false };
+    if config.gmail_mode {
+        local.contains('+')
+    } else {
+        domain.eq_ignore_ascii_case(&config.my_domain)
     }
 }
 
@@ -521,15 +551,16 @@ fn resolve_outbound_email(
 
 /// Generate a BID for an ISP-received message.
 ///
-/// The BID contains a hash of every field of the email, so that the
-/// same email always gets the same BID and a duplicate is recognized.
+/// The BID contains a hash of `recipient` and every other field of the
+/// email, so that the same email always gets the same BID and a duplicate
+/// is recognized.
 /// The format is `ISP_XXXXXXXX`, where the X's are the hash in base 32.
-fn isp_bid(email: &ReceivedEmail) -> message::Bid {
+fn isp_bid(email: &ReceivedEmail, recipient: &str) -> message::Bid {
     let mut parts: Vec<&[u8]> = vec![
         email.message_id.as_deref().unwrap_or_default().as_bytes(),
         email.date.as_deref().unwrap_or_default().as_bytes(),
         email.from.as_bytes(),
-        email.to.as_bytes(),
+        recipient.as_bytes(),
         email.subject.as_str().as_bytes(),
         email.body.as_bytes(),
     ];
@@ -546,12 +577,11 @@ fn isp_bid(email: &ReceivedEmail) -> message::Bid {
 /// Parsed routing information from an email address.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct EmailRouting {
-    pub to: message::Recipient,
-    pub at: Option<message::At>,
+    pub dst: message::Destination,
     pub msg_type: message::Type,
 }
 
-/// Parse email routing from the To: address.
+/// Parse email routing from a To: or Cc: address.
 ///
 /// Supports Gmail-mode `user+target|via` and prefix detection:
 /// - `bull/` prefix → bulletin
@@ -561,7 +591,8 @@ pub(crate) fn parse_email_routing(to: &str, gmail_mode: bool) -> Option<EmailRou
     let local = internet_utils::rfc822::local_part(to);
     let routed = |dst: &str, msg_type| {
         let (to, at) = message::parse_to_at(dst)?;
-        Some(EmailRouting { to, at, msg_type })
+        let dst = message::Destination::Station { to, at };
+        message::is_addressable(&dst).then_some(EmailRouting { dst, msg_type })
     };
     let mut input = local;
     if gmail_mode
