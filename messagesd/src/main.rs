@@ -21,7 +21,7 @@ async fn main() -> anyhow::Result<()> {
     let station = Station {
         id: config.id,
         mail: config.mail,
-        isp_gateway: config.isp_gateway,
+        gateway: config.gateway,
         users: userd_client::Client::at_within(&userd, USERD_WITHIN),
         sessions: userd_client::sessions::Sessions::at(&userd),
         clock: Clock::system(),

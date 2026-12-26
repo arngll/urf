@@ -18,6 +18,7 @@ use urf_forward::fbb::proposal::Disposition;
 
 use urf_forward::fbb::proposal::Kind;
 
+use crate::Gateway;
 use crate::delivery::{Rejection, Rules};
 use crate::filters::{self, what_to_do};
 use crate::housekeeping::{self, Expiry, HousekeepingConfig};
@@ -56,6 +57,7 @@ pub struct Forwarding {
 }
 
 impl Forwarding {
+    #[cfg(test)]
     pub(crate) fn new(partners: Vec<ForwardRemoteConfig>, local: station::Id) -> Self {
         Self::with_routing(partners, local, routing::Settings::default())
     }
@@ -85,11 +87,12 @@ impl Forwarding {
         }
     }
 
-    pub fn of(mail: &MailConfig, local: station::Id) -> Self {
+    pub fn of(mail: &MailConfig, local: station::Id, gateway: Option<Gateway>) -> Self {
         let settings = routing::Settings {
             hierarchical_address: mail.hierarchical_address.clone(),
             continents: mail.continents,
             forward_personal_to_many: mail.forward_personal_to_many,
+            gateway,
             ..Default::default()
         };
         Self {
@@ -262,6 +265,9 @@ impl Forwarding {
         store: &message_store::Handle,
         now: Timestamp,
     ) -> Result<Accepted, Rejection> {
+        if !self.routes.has_gateway() && matches!(delivery.dst, message::Destination::Email(_)) {
+            return Err(Rejection::NoGateway);
+        }
         self.rules.accept(store, delivery, None, now)
     }
 

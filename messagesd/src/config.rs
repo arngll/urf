@@ -2,10 +2,13 @@
 
 use std::path::PathBuf;
 
-use kdl::KdlDocument;
-use urf::kdl::{invalid, kdl_bool, kdl_children, kdl_str};
+use kdl::{KdlDocument, KdlNode};
+use urf::kdl::{invalid, kdl_children, kdl_node, kdl_str, string_of};
 use urf::station;
 use urf_config::{ConfigError, MailConfig};
+use urf_mail::message;
+
+use crate::Gateway;
 
 #[cfg(test)]
 mod tests;
@@ -14,7 +17,7 @@ mod tests;
 pub struct Config {
     pub id: station::Id,
     pub storage: PathBuf,
-    pub isp_gateway: bool,
+    pub gateway: Option<Gateway>,
     pub mail: Option<MailConfig>,
 }
 
@@ -28,8 +31,16 @@ impl Config {
         Ok(Self {
             id: station::Id::parse(&id).map_err(|e| invalid("messagesd.id", &id, e.to_string()))?,
             storage: storage.into(),
-            isp_gateway: kdl_bool(stanza, "isp_gateway")?.unwrap_or(false),
+            gateway: kdl_node(stanza, "isp_gateway").map(gateway).transpose()?,
             mail: kdl_children(stanza, "bbs").map(MailConfig::parse).transpose()?,
         })
     }
+}
+
+fn gateway(node: &KdlNode) -> Result<Gateway, ConfigError> {
+    let Some(name) = node.get(0) else { return Ok(Gateway { bbs: None }) };
+    let name = string_of("messagesd.isp_gateway", name)?;
+    let bbs = message::At::new(&name)
+        .ok_or_else(|| invalid("messagesd.isp_gateway", &name, "is not the name of a BBS"))?;
+    Ok(Gateway { bbs: Some(bbs) })
 }

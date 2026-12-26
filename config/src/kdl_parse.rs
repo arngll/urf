@@ -1146,13 +1146,19 @@ fn parse_isp_config(doc: &KdlDocument) -> Result<IspConfig, ConfigError> {
         }
         Some(interval) => interval,
     };
+    let remote_email = kdl_str(doc, "remote_email")?
+        .map(|name| {
+            urf_mail::message::At::new(&name)
+                .ok_or_else(|| invalid("remote_email", &name, "is not the name of a BBS"))
+        })
+        .transpose()?;
     Ok(IspConfig {
         smtp,
         pop3,
         gmail_mode: kdl_bool(doc, "gmail_mode")?.unwrap_or(false),
         my_domain: kdl_str(doc, "my_domain")?.unwrap_or_else(|| "ubb.local".to_owned()),
         poll_interval,
-        remote_email: kdl_str(doc, "remote_email")?,
+        remote_email,
     })
 }
 

@@ -26,6 +26,7 @@ mod wp;
 #[cfg(any(test, feature = "test-util"))]
 pub mod test_util;
 
+pub use routing::Gateway;
 use store::Stores;
 
 pub const USERD_WITHIN: Duration = Duration::from_secs(5);
@@ -33,7 +34,7 @@ pub const USERD_WITHIN: Duration = Duration::from_secs(5);
 pub struct Station {
     pub id: station::Id,
     pub mail: Option<MailConfig>,
-    pub isp_gateway: bool,
+    pub gateway: Option<Gateway>,
     pub users: userd_client::Client,
     pub sessions: userd_client::sessions::Sessions,
     pub clock: Clock,

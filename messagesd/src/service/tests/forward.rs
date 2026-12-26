@@ -27,11 +27,11 @@ use urf_mail::message;
 use urf_mail::message::testing::{originator, recipient};
 use userd_client::sessions::{Opening, Terminal};
 
-use crate::{Gateway, Station};
 use crate::store::Stores;
 use crate::test_util::{
     Served, served, served_as, served_with, socket, station, stores, stores_at,
 };
+use crate::{Gateway, Station};
 
 const WITHIN: Duration = Duration::from_secs(20);
 const STOPPING: &str = "messagesd: the station is shutting down";
@@ -324,8 +324,7 @@ fn with_a_gateway_and_a_partner() -> Served {
     };
     let mail = MailConfig { forward_remotes: vec![partner], ..Default::default() };
     let gateway = Gateway { bbs: message::At::new("ampr.org") };
-    let station =
-        Station { mail: Some(mail), gateway: Some(gateway), ..station(&id("N7LEM")) };
+    let station = Station { mail: Some(mail), gateway: Some(gateway), ..station(&id("N7LEM")) };
     served_as(stores(), station)
 }
 

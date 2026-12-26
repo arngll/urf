@@ -37,6 +37,12 @@ use crate::fwd_history::Outcome;
 use crate::wire;
 use crate::wire::forward as codec;
 
+/// Build the well-known `station::Id` used as the ISP remote in the send queue.
+pub fn internet_gateway() -> station::Id {
+    // SMTP is a valid 4-character callsign for use as a virtual remote.
+    station::Id::parse("SMTP").expect("SMTP is a valid station ID")
+}
+
 #[derive(Debug, thiserror::Error)]
 pub enum Rejection<E = Error> {
     #[error("rejected by filter")]

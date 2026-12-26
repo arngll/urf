@@ -4,6 +4,7 @@
 //!
 //! Design: [mail-routing](/docs/messagesd/design/mail-routing.md)
 
+use messagesd_client::forward::internet_gateway;
 use urf::station;
 use urf_config::AtCall;
 use urf_config::ForwardRemoteConfig;
@@ -26,6 +27,7 @@ pub struct Settings {
     pub hierarchical_address: Option<Address>,
     pub continents: Continents,
     pub forward_personal_to_many: bool,
+    pub gateway: Option<Gateway>,
 }
 
 struct Partner {
@@ -131,12 +133,27 @@ pub trait History: Sync {
     fn best_partner(&self, dst: &str, among: &[station::Id]) -> Option<station::Id>;
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Gateway {
+    pub bbs: Option<message::At>,
+}
+
+impl Gateway {
+    fn carries(&self, dst: &message::Destination) -> bool {
+        match dst {
+            message::Destination::Email(_) => true,
+            message::Destination::Station { at, .. } => at.is_some() && *at == self.bbs,
+        }
+    }
+}
+
 pub struct Routes {
     local: Option<station::Id>,
     partners: Vec<Partner>,
     here: Address,
     continents: Continents,
     to_every_best: bool,
+    gateway: Option<Gateway>,
 }
 
 impl Routes {
@@ -147,7 +164,12 @@ impl Routes {
             here: settings.hierarchical_address.clone().unwrap_or_else(Address::world),
             continents: settings.continents,
             to_every_best: settings.forward_personal_to_many,
+            gateway: settings.gateway.clone(),
         }
+    }
+
+    pub fn has_gateway(&self) -> bool {
+        self.gateway.is_some()
     }
 
     pub async fn for_message(
@@ -156,6 +178,9 @@ impl Routes {
         profiles: Option<&profile::Handle>,
         history: Option<&dyn History>,
     ) -> Result<Vec<station::Id>, userd_client::Error> {
+        if self.gateway.as_ref().is_some_and(|gateway| gateway.carries(&msg.dst)) {
+            return Ok(vec![internet_gateway()]);
+        }
         let message::Destination::Station { to, at } = &msg.dst else { return Ok(Vec::new()) };
         let destination = self.destination(to, at.as_ref());
         let taken = self.decide(msg.msg_type, to, at.as_ref(), &destination, history);
@@ -1109,6 +1134,7 @@ mod tests {
                     hierarchical_address: here.and_then(|h| Address::of_route(h, continents)),
                     continents,
                     forward_personal_to_many: many,
+                    gateway: None,
                 })
         }
 

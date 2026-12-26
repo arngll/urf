@@ -213,7 +213,7 @@ pub struct IspConfig {
     /// Interval between POP3 poll cycles.
     pub poll_interval: Duration,
     /// Remote email address for gateway.
-    pub remote_email: Option<String>,
+    pub remote_email: Option<message::At>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -21,7 +21,7 @@ use messagesd_client::fwd_history::Outcome;
 use tokio::sync::{mpsc, oneshot};
 use urf::station;
 use urf::time::Clock;
-use urf_config::{AutofwdConfig, WpConfig};
+use urf_config::{AutofwdConfig, MailConfig, WpConfig};
 use urf_forward::fbb::sid::Offer;
 use urf_mail::Delivery;
 use urf_mail::message;
@@ -65,17 +65,18 @@ pub(crate) struct Setup {
     pub(crate) autofwd: AutofwdConfig,
     pub(crate) my_id: station::Id,
     pub(crate) wp_config: Option<WpConfig>,
-    pub(crate) isp_gateway: bool,
 }
 
 impl Setup {
     pub(crate) fn of(station: Station, stores: Stores) -> Self {
-        let Station { id, mail, users, sessions, clock, isp_gateway } = station;
+        let Station { id, mail, users, sessions, clock, gateway } = station;
         Self {
             clock,
-            forwarding: mail
-                .as_ref()
-                .map_or_else(|| Forwarding::new(Vec::new(), id), |mail| Forwarding::of(mail, id)),
+            forwarding: Forwarding::of(
+                mail.as_ref().unwrap_or(&MailConfig::default()),
+                id,
+                gateway,
+            ),
             housekeeping: mail.as_ref().map(HousekeepingConfig::of).unwrap_or_default(),
             profiles: users.profiles,
             wp: users.wp,
@@ -84,7 +85,6 @@ impl Setup {
             autofwd: mail.as_ref().map(|mail| mail.autofwd.clone()).unwrap_or_default(),
             my_id: id,
             wp_config: mail.and_then(|mail| mail.wp),
-            isp_gateway,
         }
     }
 }
@@ -118,7 +118,6 @@ struct ForwardTask {
     hadr: hadr::Handle,
     autofwd: AutofwdConfig,
     my_id: station::Id,
-    isp_gateway: bool,
     placing: Placing,
 }
 
@@ -164,7 +163,6 @@ impl ForwardTask {
             hadr: setup.stores.hadr,
             autofwd: setup.autofwd,
             my_id: setup.my_id,
-            isp_gateway: setup.isp_gateway,
             placing: Placing::Nobody,
         }
     }
@@ -290,9 +288,6 @@ impl ForwardTask {
     }
 
     async fn submit(&self, delivery: &Delivery) -> Result<Accepted, Rejection> {
-        if !self.isp_gateway && matches!(delivery.dst, message::Destination::Email(_)) {
-            return Err(Rejection::NoGateway);
-        }
         let accepted = self.forwarding.submit(delivery, &self.messages, self.clock.now())?;
         let msg_id = accepted.id();
         self.mark_sent(msg_id, &delivery.from);

@@ -412,7 +412,7 @@ fn a_message_whose_first_r_line_date_cannot_be_read_is_held() {
 fn the_oldest_r_line_date_taken_is_the_shorter_of_the_bid_lifetime_and_max_age() {
     let mut config = urf_config::testing::config_with_bbs();
     config.services.as_mut().and_then(|s| s.bbs.as_mut()).unwrap().lifetimes.max_age = 10;
-    let forwarding = Forwarding::of(config.mail().unwrap(), id("AB8PA"));
+    let forwarding = Forwarding::of(config.mail().unwrap(), id("AB8PA"), None);
     let store = stores_at(&id("AB8PA")).messages;
     let received = |r_line: &str, bid: &str| {
         let id = forwarding
@@ -442,7 +442,7 @@ fn a_forwarded_message_the_mail_filters_hold_is_held() {
     let mut config = urf_config::testing::config_with_bbs();
     let mail = config.services.as_mut().and_then(|s| s.bbs.as_mut()).unwrap();
     mail.filters.bad_words = vec!["spam".into()];
-    let forwarding = Forwarding::of(config.mail().unwrap(), id("N7LEM"));
+    let forwarding = Forwarding::of(config.mail().unwrap(), id("N7LEM"), None);
     let store = stores_at(&id("KZ2X")).messages;
 
     let id = forwarding
@@ -471,7 +471,7 @@ fn a_forwarded_message_held_is_noticed_to_the_station_callsign_when_configured()
     let mail = config.services.as_mut().and_then(|s| s.bbs.as_mut()).unwrap();
     mail.filters.bad_words = vec!["spam".into()];
     mail.sys_messages_to_sysop = true;
-    let forwarding = Forwarding::of(config.mail().unwrap(), id("N7LEM"));
+    let forwarding = Forwarding::of(config.mail().unwrap(), id("N7LEM"), None);
     let store = stores_at(&id("KZ2X")).messages;
 
     let id = forwarding

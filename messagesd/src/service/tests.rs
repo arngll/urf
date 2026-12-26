@@ -136,7 +136,6 @@ async fn a_message_to_and_from_internet_addresses_keeps_them() {
     let id = stores.messages.create_message(new, "noon").unwrap();
     let header = client.messages.get_header(id, Requester::Station).await.unwrap();
     assert_eq!((header.from, header.dst), (from, dst));
-    assert_eq!(client.messages.unforwarded_email(None).await.unwrap(), [id]);
 }
 
 #[tokio::test]
@@ -324,7 +323,7 @@ async fn a_message_waits_for_a_partner_until_it_is_sent() {
     assert_eq!(messages.pending_for_remote(&w1aw).await.unwrap(), []);
     assert_eq!(stores.messages.unrouted().unwrap(), [id]);
 
-    messages.enqueue_for_remotes(id, &[w1aw], NOW).await.unwrap();
+    stores.messages.enqueue_for_remotes(id, vec![w1aw], NOW).unwrap();
     assert_eq!(stores.messages.unrouted().unwrap(), [id]);
     stores.messages.confirm_sent(id, &w1aw, NOW).unwrap();
     assert_eq!(messages.pending_for_remote(&w1aw).await.unwrap(), []);
@@ -582,17 +581,9 @@ fn a_malformed_request_to_mark_a_message_shown_is_refused_with_the_field_at_faul
 fn a_malformed_request_about_the_queue_is_refused_with_the_field_at_fault() {
     let Raw { runtime, channel } = raw(socket());
     let mut queue = v1::queue_client::QueueClient::new(channel);
-    let listed = runtime.block_on(queue.list(Request::new(v1::QueueListRequest { which: None })));
-    assert_eq!(refused(listed), "which: is absent");
-    let which = Some(v1::queue_list_request::Which::PendingFor("?".into()));
-    let listed = runtime.block_on(queue.list(Request::new(v1::QueueListRequest { which })));
+    let nobody = v1::QueueListRequest { pending_for: "?".into() };
+    let listed = runtime.block_on(queue.list(Request::new(nobody)));
     assert_eq!(refused(listed), "pending_for: \"?\" is not an address");
-    let enqueued = runtime.block_on(queue.enqueue(Request::new(v1::EnqueueRequest {
-        id: 1,
-        partners: vec!["W1AW".into(), String::new()],
-        now: Some(urf::time::wire_timestamp(NOW)),
-    })));
-    assert_eq!(refused(enqueued), "partners[1]: \"\" is not an address");
 }
 
 #[test]

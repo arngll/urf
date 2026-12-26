@@ -359,30 +359,3 @@ fn a_search_finds_the_text_in_any_case_in_the_sender_addressee_bid_or_subject_ne
         ["/W1AW/SENT/3", "/WX/1", "/VK2DOT/1", "/N7LEM/1"]
     );
 }
-
-#[test]
-fn what_awaits_email_is_unforwarded_live_mail_to_an_address_or_to_the_relay() {
-    let store = test_store();
-    for dst in [
-        email("op@example.net"),
-        dst("N7LEM", "GB7XYZ"),
-        dst("N7LEM", ""),
-        email("op@example.net"),
-        email("op@example.net"),
-        email("op@example.net"),
-    ] {
-        store.create_message(new(message::Type::Personal, "W1AW", dst, NOW), "").unwrap();
-    }
-    let partner = station::Id::try_from("W1AW").unwrap();
-    store.kill_message(message::Id(4)).unwrap();
-    store.hold_message(message::Id(5)).unwrap();
-    store.enqueue_for_remotes(message::Id(6), vec![partner], NOW).unwrap();
-    store.confirm_sent(message::Id(6), &partner, NOW).unwrap();
-
-    let awaiting = |relay: Option<&str>| -> Vec<message::Id> {
-        store.unforwarded_email(relay.and_then(message::At::new).as_ref()).unwrap()
-    };
-    assert_eq!(awaiting(None), [message::Id(1)]);
-    assert_eq!(awaiting(Some("gb7xyz")), [message::Id(1), message::Id(2)]);
-    assert_eq!(awaiting(Some("W1AW")), [message::Id(1)]);
-}

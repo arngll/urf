@@ -27,8 +27,10 @@ fn arrives(stores: &Stores, kind: message::Type, from: &str, to: &str, subject: 
 
 pub(super) fn station_with_mail() -> Served {
     use messagesd::test_util::station;
-    let gateway =
-        messagesd::Station { isp_gateway: true, ..station(&urf::station::testing::id("N7LEM")) };
+    let gateway = messagesd::Station {
+        gateway: Some(messagesd::Gateway { bbs: None }),
+        ..station(&urf::station::testing::id("N7LEM"))
+    };
     let messagesd = served_as(stores(), gateway);
     let stores = &messagesd.stores;
     arrives(stores, Bulletin, "W1AW", "WX", "Rain");

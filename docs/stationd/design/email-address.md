@@ -39,15 +39,23 @@ instead of proposing it (`BBSUtilities.c` 6856-6865), so an email
 message leaves only through the ISP gateway, which sends `RCPT TO:
 <via>` (`MailTCP.c` 3070).
 
-messagesd does the same.  `Routes::for_message` gives an email destination
-no partner, so it is never proposed in FA, FB or FC and never written
-in a B2 or ABTP header, which hold only station addresses.  The ISP
-gateway sends the message, and `resolve_outbound_email` gives SMTP the
-address as it was written.
+messagesd does the same.  Routing puts a message with an email destination
+in the gateway's queue and in no partner's, so it is never proposed in FA,
+FB or FC and never written in a B2 or ABTP header, which hold only station
+addresses.
 
 The gateway also sends packet mail for one BBS name, the one that
 `isp.remote_email` gives.  With `remote_email "ampr.org"`, a message to
-`VK2DOT @ AMPR.ORG` goes to `vk2dot@ampr.org`.
+`VK2DOT @ AMPR.ORG` goes to `vk2dot@ampr.org`.  `messagesd` is given that
+name with the rest of its configuration, and its routing decides which
+messages are for the gateway
+([mail-routing](../../messagesd/design/mail-routing.md)).
+
+The gateway decides nothing about where a message goes.  At each poll it
+lists its queue, reads each message in it and sends it, and
+`resolve_outbound_email` only writes the address: an email destination as
+it was written, and packet mail as the addressee at the name in
+`isp.remote_email`, in lower case.
 
 ## What the ISP gateway does when a transfer fails
 

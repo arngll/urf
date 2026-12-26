@@ -349,9 +349,9 @@ them out, and `ListSequences` says which sequences a user has;
 will get.
 
 **`Queue`** is about messages waiting to be forwarded.  `List` answers
-with the serials of the messages waiting for one partner, or of the email
-that has not been handed to the gateway.  `Enqueue` queues a message for
-some partners.
+with the serials of the messages waiting for one partner, or for the
+gateway to an Internet provider, which has a queue like a partner's.
+Routing is what puts a message in it ([mail-routing](mail-routing.md)).
 
 **`Forward`** is about the forwarding partners, and about the gateway to
 an Internet provider, which stores what it fetches with

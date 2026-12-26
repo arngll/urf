@@ -497,14 +497,6 @@ impl Handle {
         self.db.read(move |conn| do_search(conn, &text, skip, take))
     }
 
-    pub fn unforwarded_email(
-        &self,
-        relay: Option<&message::At>,
-    ) -> Result<Vec<message::Id>, StoreError> {
-        let relay = relay.map_or(Value::Null, |at| Value::Text(at.to_string()));
-        self.db.read(move |conn| do_unforwarded_email(conn, relay))
-    }
-
     /// Return the next message ID that will be assigned.
     pub fn next_id(&self) -> Result<message::Id, StoreError> {
         self.db.read(do_next_id)
@@ -1477,17 +1469,6 @@ fn do_search(conn: &Reader<'_>, text: &str, skip: usize, take: usize) -> Result<
         )?;
         Ok(Found { total, entries })
     })
-}
-
-fn do_unforwarded_email(conn: &Reader<'_>, relay: Value) -> Result<Vec<message::Id>, StoreError> {
-    let sql = format!(
-        "SELECT id FROM message_headers \
-         WHERE forwarded_at IS NULL AND killed = 0 AND readable_at IS NOT NULL \
-         AND ({EMAIL_DST} OR at_bbs = ? COLLATE NOCASE) ORDER BY id ASC"
-    );
-    let mut stmt = conn.prepare_cached(&sql)?;
-    let rows = stmt.query_map([relay], |row| Ok(message::Id(row.get(0)?)))?;
-    Ok(rows.collect::<Result<Vec<_>, _>>()?)
 }
 
 #[cfg(test)]

@@ -11,9 +11,9 @@ use urf_mail::message::Type;
 use urf_mail::message::testing::{NOW as STATION_NOW, area};
 
 use super::*;
-use crate::Station;
 use crate::store::Stores;
 use crate::test_util::{served_as, station, stores};
+use crate::{Gateway, Station};
 
 const ONE: message::Id = message::Id(1);
 
@@ -662,7 +662,7 @@ async fn a_message_to_an_internet_address_is_refused_when_the_station_has_no_gat
 
 #[tokio::test]
 async fn a_message_to_an_internet_address_is_stored_when_the_station_has_a_gateway() {
-    let gateway = Station { isp_gateway: true, ..station(&id("N7LEM")) };
+    let gateway = Station { gateway: Some(Gateway { bbs: None }), ..station(&id("N7LEM")) };
     let Served { client, .. } = served_as(stores(), gateway);
     assert_eq!(client.messages.submit(to_ann()).await.unwrap(), Accepted::Stored(ONE));
 }

@@ -27,8 +27,11 @@ A **partner**'s configuration says what it wants:
 The station's own configuration says what its callsign is (the callsign
 of `messagesd`'s `id`), where the station is
 (`services.bbs.hierarchical_address`), whether continents are named by
-four letters (`four_char_continents`), and whether a personal message
-may go to more than one partner (`forward_personal_to_many`).
+four letters (`four_char_continents`), whether a personal message may go
+to more than one partner (`forward_personal_to_many`), and whether the
+station has a gateway to an Internet provider.  If it has one, the
+configuration may also give the one BBS name whose mail the gateway
+carries (`isp.remote_email`).
 
 ## The hierarchical address
 
@@ -56,6 +59,24 @@ The continent of a country is found through ISO 3166.
 
 ## What routing decides
 
+**Mail for the Internet goes to the gateway.**  A message to an email
+address (`SMTP:user@domain`) is for the gateway, and so is one whose
+`@BBS` is the name in `isp.remote_email`, whatever kind of message it is.
+Such a message goes in the gateway's queue and in no partner's.  This is
+decided before any of the rules below, because a partner whose `at_calls`
+has `*` would otherwise be sent a message that also goes out by email.
+The gateway's queue is one queue among the partners' in the store, under
+the name `SMTP`.  Nothing calls the gateway: it lists its queue at each
+poll, sends what is there and confirms it
+([email-address](../../stationd/design/email-address.md)).  At a station
+without a gateway, a message to an email address goes nowhere, and one
+`@` that BBS name is routed as any other is.
+
+A message is routed once, so one that was routed before the gateway or its
+BBS name was configured stays in the queues it was given.  The sysop's
+`REROUTEMSGS` routes it again, and moves it to the gateway's queue as it
+would move it to a new partner's.
+
 **A message at this BBS stays here.**  The first element of an `@BBS` is
 the callsign of a BBS, and when that callsign is ours the message has
 arrived, so no partner is offered it.  At N7LEM, a personal message to
@@ -72,7 +93,7 @@ either.  When KZ2X is connected, they are told of the message
 ([messages](messages.md)).
 
 The rules in the rest of this section are for messages at other BBSs and
-for messages with no `@BBS`.
+for messages with no `@BBS` that are not for the gateway.
 
 **A bulletin floods** when it has reached the area it is addressed to,
 that is, when its address holds ours.  A bulletin to a local
@@ -141,10 +162,6 @@ with its home BBS, so every BBS on the way routes it the same way.  If
 no home BBS is known here, the message is proposed to a partner with the
 partner's own callsign, without its SSID, as its `@BBS`, because that is
 the name the partner's `at_calls` use.
-
-**An email destination** (`SMTP:user@domain`) goes to no partner,
-because the ISP gateway takes it.  See
-[email-address](../../stationd/design/email-address.md).
 
 ## Examples
 

@@ -9,7 +9,6 @@ use messages_api::v1::list_request::Which;
 use messages_api::v1::mark_request::Mark;
 use messages_api::v1::messages_client::MessagesClient;
 use messages_api::v1::queue_client::QueueClient;
-use messages_api::v1::queue_list_request::Which as Waiting;
 use tokio_stream::StreamExt;
 use tonic::transport::Channel;
 use tonic::{Status, Streaming};
@@ -564,38 +563,12 @@ impl Handle {
             .map(drop)
     }
 
-    async fn waiting(&self, which: Waiting) -> Result<Vec<message::Id>, Error> {
-        let request = v1::QueueListRequest { which: Some(which) };
-        let reply = self.queue.ask(|mut client| async move { client.list(request).await }).await?;
-        Ok(wire::read_ids(reply.ids))
-    }
-
     pub async fn pending_for_remote(
         &self,
         remote: &station::Id,
     ) -> Result<Vec<message::Id>, Error> {
-        self.waiting(Waiting::PendingFor(remote.to_string())).await
-    }
-
-    pub async fn unforwarded_email(
-        &self,
-        relay: Option<&message::At>,
-    ) -> Result<Vec<message::Id>, Error> {
-        let relay = relay.map(ToString::to_string);
-        self.waiting(Waiting::UnforwardedEmail(v1::UnforwardedEmail { relay })).await
-    }
-
-    pub async fn enqueue_for_remotes(
-        &self,
-        id: message::Id,
-        remotes: &[station::Id],
-        now: Timestamp,
-    ) -> Result<(), Error> {
-        let request = v1::EnqueueRequest {
-            id: id.0,
-            partners: remotes.iter().map(ToString::to_string).collect(),
-            now: Some(time::wire_timestamp(now)),
-        };
-        self.queue.ask(|mut client| async move { client.enqueue(request).await }).await.map(drop)
+        let request = v1::QueueListRequest { pending_for: remote.to_string() };
+        let reply = self.queue.ask(|mut client| async move { client.list(request).await }).await?;
+        Ok(wire::read_ids(reply.ids))
     }
 }

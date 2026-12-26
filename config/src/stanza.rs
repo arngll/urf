@@ -195,7 +195,9 @@ impl crate::Config {
         let storage = self.messagesd.storage.as_ref().unwrap_or(&self.storage.sqlite_data_dir);
         let mut settings =
             vec![bare("id", self.station.id.to_string()), bare("storage", path(storage))];
-        settings.extend(self.isp.is_some().then(|| value("isp_gateway", true)));
+        settings.extend(self.isp.as_ref().map(|isp| {
+            node("isp_gateway", isp.remote_email.iter().map(|bbs| entry(bbs.to_string())))
+        }));
         if let Some(bbs) = self.mail() {
             settings.push(mail(&rules(bbs)));
         }

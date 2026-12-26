@@ -747,7 +747,7 @@ fn isp() -> BoxedStrategy<cfg::IspConfig> {
         option::of(text()),
         nonzero(duration())
             .prop_filter("polled no oftener than 30s", |d| *d >= Duration::from_secs(30)),
-        option::of(text()),
+        option::of("[^\\s\\pC]+".prop_map(|text| message::At::new(&text).unwrap())),
     )
         .prop_filter("an ISP sends or receives", |(_, smtp, pop3, ..)| {
             smtp.is_some() || pop3.is_some()

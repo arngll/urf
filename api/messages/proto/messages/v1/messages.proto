@@ -41,7 +41,6 @@ service Messages {
 
 service Queue {
   rpc List(QueueListRequest) returns (QueueListReply);
-  rpc Enqueue(EnqueueRequest) returns (EnqueueReply);
 }
 
 service Forward {
@@ -501,27 +500,12 @@ message SetNextIdRequest {
 message SetNextIdReply {}
 
 message QueueListRequest {
-  oneof which {
-    string pending_for = 1;
-    UnforwardedEmail unforwarded_email = 2;
-  }
-}
-
-message UnforwardedEmail {
-  optional string relay = 1;
+  string pending_for = 1;
 }
 
 message QueueListReply {
   repeated uint32 ids = 1;
 }
-
-message EnqueueRequest {
-  uint32 id = 1;
-  repeated string partners = 2;
-  google.protobuf.Timestamp now = 3;
-}
-
-message EnqueueReply {}
 
 message ReceiveRequest {
   Delivery delivery = 1;

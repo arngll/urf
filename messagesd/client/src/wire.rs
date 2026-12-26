@@ -49,14 +49,6 @@ pub fn read_partner(field: &str, text: &str) -> Result<station::Id, Malformed> {
         .map_err(|_| Malformed::new(field, format!("{text:?} is not an address")))
 }
 
-pub fn read_partners(field: &str, partners: &[String]) -> Result<Vec<station::Id>, Malformed> {
-    partners
-        .iter()
-        .enumerate()
-        .map(|(at, partner)| read_partner(&format!("{field}[{at}]"), partner))
-        .collect()
-}
-
 pub fn read_bid(text: &str) -> Result<message::Bid, Malformed> {
     message::Bid::new(text).ok_or_else(|| Malformed::new("bid", format!("{text:?} is not a BID")))
 }

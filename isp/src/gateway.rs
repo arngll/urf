@@ -19,7 +19,7 @@ use winnow::token::{rest, take_till};
 use futures_util::StreamExt;
 use internet_utils::MOST_COPIES;
 use messagesd_client::Refusal;
-use messagesd_client::forward::{self, Rejection};
+use messagesd_client::forward::{self, Rejection, internet_gateway};
 use messagesd_client::message::Requester;
 use rustls_pki_types::ServerName;
 use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt};
@@ -28,7 +28,6 @@ use tokio::task::JoinHandle;
 use tokio_rustls::TlsConnector;
 use tokio_util::codec::{AnyDelimiterCodec, AnyDelimiterCodecError, Framed};
 use tokio_util::sync::CancellationToken;
-use urf::station;
 use urf_config::IspConfig;
 use urf_config::Pop3Account;
 use urf_config::Security;
@@ -91,7 +90,6 @@ struct Gateway {
     messages: messagesd_client::message::Handle,
     forward: forward::Handle,
     tls: TlsConnector,
-    clock: urf::time::Clock,
     accepted: BTreeSet<message::Id>,
 }
 
@@ -101,18 +99,11 @@ impl Gateway {
         messages: messagesd_client::message::Handle,
         forward: forward::Handle,
     ) -> Self {
-        Self {
-            config,
-            messages,
-            forward,
-            tls: client_connector(),
-            clock: urf::time::Clock::system(),
-            accepted: BTreeSet::new(),
-        }
+        Self { config, messages, forward, tls: client_connector(), accepted: BTreeSet::new() }
     }
 
     async fn poll(&mut self) {
-        let Self { config, messages, forward, tls, clock, accepted } = self;
+        let Self { config, messages, forward, tls, accepted } = self;
         if let Some(pop3) = &config.pop3
             && let Err(e) = poll_pop3(pop3, tls, forward, config).await
         {
@@ -120,10 +111,8 @@ impl Gateway {
         }
 
         if let Some(smtp) = &config.smtp {
-            let isp_id = isp_remote_id();
-            confirm_isp_sent(forward, accepted, &isp_id).await;
-            enqueue_isp_messages(messages, config, &isp_id, clock.now()).await;
-            for email in collect_queued_outbound(messages, config, &isp_id).await {
+            confirm_isp_sent(forward, accepted).await;
+            for email in collect_queued_outbound(messages, config).await {
                 if accepted.contains(&email.msg_id) {
                     continue;
                 }
@@ -131,7 +120,7 @@ impl Gateway {
                     log::warn!("ISP SMTP send error for msg {}: {}", email.msg_id, e);
                 } else {
                     accepted.insert(email.msg_id);
-                    confirm_isp_sent(forward, accepted, &isp_id).await;
+                    confirm_isp_sent(forward, accepted).await;
                 }
             }
         }
@@ -405,40 +394,6 @@ fn is_ours(address: &str, config: &IspConfig, account: &str) -> bool {
     }
 }
 
-/// Build the well-known `station::Id` used as the ISP remote in the send queue.
-fn isp_remote_id() -> station::Id {
-    // SMTP is a valid 4-character callsign for use as a virtual remote.
-    station::Id::parse("SMTP").expect("SMTP is a valid station ID")
-}
-
-/// Scan for email-routable messages and enqueue any that lack queue entries.
-///
-/// This runs once per poll cycle to discover new messages that need SMTP
-/// delivery. Messages already in the queue are skipped (INSERT OR IGNORE).
-async fn enqueue_isp_messages(
-    messages: &messagesd_client::message::Handle,
-    config: &IspConfig,
-    isp_id: &station::Id,
-    now: jiff::Timestamp,
-) {
-    let relay = config.remote_email.as_deref().and_then(message::At::new);
-    let to_enqueue = match messages.unforwarded_email(relay.as_ref()).await {
-        Ok(ids) => ids,
-        Err(e) => {
-            log::error!("ISP store error: {e}");
-            return;
-        }
-    };
-
-    for msg_id in to_enqueue {
-        if let Err(e) =
-            messages.enqueue_for_remotes(msg_id, std::slice::from_ref(isp_id), now).await
-        {
-            log::error!("ISP enqueue_for_remotes({msg_id}): {e}");
-        }
-    }
-}
-
 /// Collect queued outbound messages for SMTP delivery.
 ///
 /// Reads from the send queue for the ISP remote, then builds `IspOutbound`
@@ -446,10 +401,9 @@ async fn enqueue_isp_messages(
 async fn collect_queued_outbound(
     messages: &messagesd_client::message::Handle,
     config: &IspConfig,
-    isp_id: &station::Id,
 ) -> Vec<IspOutbound> {
     let result: Result<Vec<IspOutbound>, messagesd_client::Error> = async {
-        let pending = messages.pending_for_remote(isp_id).await?;
+        let pending = messages.pending_for_remote(&internet_gateway()).await?;
         let mut entries = Vec::new();
 
         for msg_id in pending {
@@ -462,8 +416,7 @@ async fn collect_queued_outbound(
                 }
             };
 
-            let Some(dst_email) =
-                resolve_outbound_email(&header.dst, config.remote_email.as_deref())
+            let Some(dst_email) = resolve_outbound_email(&header.dst, config.remote_email.as_ref())
             else {
                 continue;
             };
@@ -529,13 +482,9 @@ async fn attachments(
 }
 
 /// Confirm successful SMTP delivery via the send queue.
-async fn confirm_isp_sent(
-    forward: &forward::Handle,
-    accepted: &mut BTreeSet<message::Id>,
-    isp_id: &station::Id,
-) {
+async fn confirm_isp_sent(forward: &forward::Handle, accepted: &mut BTreeSet<message::Id>) {
     for msg_id in std::mem::take(accepted) {
-        match forward.confirm_sent(msg_id, *isp_id).await {
+        match forward.confirm_sent(msg_id, internet_gateway()).await {
             Ok(()) => log::info!("ISP: confirmed delivery of message #{msg_id}"),
             Err(e) => {
                 log::warn!("ISP: failed to confirm delivery of #{msg_id}: {e}");
@@ -607,20 +556,16 @@ fn from_email(from: &message::Originator, domain: &str) -> String {
     }
 }
 
-/// Resolve whether a message should be sent via ISP email.
-///
 /// Returns the destination email address, or `None` if not an email destination.
-/// Messages addressed to the `remote_email` domain or with an `@` in the AT field
-/// are candidates for ISP forwarding.
 fn resolve_outbound_email(
     dst: &message::Destination,
-    remote_email: Option<&str>,
+    remote_email: Option<&message::At>,
 ) -> Option<String> {
     match dst {
         message::Destination::Email(address) => Some(address.to_string()),
         message::Destination::Station { to, at: Some(at) } => remote_email
-            .filter(|remote| at.is_named(remote))
-            .map(|remote| format!("{}@{remote}", to.to_ascii_lowercase())),
+            .filter(|remote| *remote == at)
+            .map(|remote| format!("{to}@{remote}").to_ascii_lowercase()),
         message::Destination::Station { at: None, .. } => None,
     }
 }
@@ -699,51 +644,41 @@ mod tests {
     use urf_config::Credentials;
     use urf_mail::message::testing::{NOW, originator, station};
 
+    fn with_a_gateway(storage: &std::path::Path) -> Served {
+        let n7lem = urf::station::testing::id("N7LEM");
+        let gateway = Some(messagesd::Gateway { bbs: message::At::new("ampr.org") });
+        let station = messagesd::Station { gateway, ..messagesd::test_util::station(&n7lem) };
+        messagesd::test_util::served_as(Stores::open(storage, &n7lem).unwrap(), station)
+    }
+
+    async fn stored_and_routed(messagesd: &Served, new: message::New) -> message::Id {
+        let id = messagesd.stores.messages.create_message(new, "text").unwrap();
+        messagesd.client.forward(&[]).route_pending().await.unwrap();
+        id
+    }
+
     #[tokio::test]
-    async fn isp_queue_records_the_poll_time() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("messages.db");
-        let Served { client, stores } =
-            messagesd::test_util::served_in(dir.path(), &urf::station::testing::id("N7LEM"));
-        let messages = client.messages;
-        let mut header = urf_mail::message::testing::new_message(
-            message::Type::Personal,
-            "W1AW",
-            "N7LEM",
-            "Clock",
-            jiff::Timestamp::UNIX_EPOCH,
-        );
-        header.dst = message::Destination::Email("operator@example.net".parse().unwrap());
-        let id = stores.messages.create_message(header, "text").unwrap();
-        let config = IspConfig {
-            smtp: None,
-            pop3: None,
-            gmail_mode: false,
-            my_domain: "example.org".into(),
-            poll_interval: std::time::Duration::from_secs(60),
-            remote_email: None,
-        };
-        enqueue_isp_messages(
-            &messages,
-            &config,
-            &isp_remote_id(),
-            jiff::Timestamp::constant(1_700_000_000, 0),
-        )
-        .await;
-        assert_eq!(messages.pending_for_remote(&isp_remote_id()).await.unwrap(), vec![id]);
-        let db = rusqlite::Connection::open(&path).unwrap();
-        let created: String =
-            db.query_row("SELECT created FROM send_queue", [], |row| row.get(0)).unwrap();
-        assert_eq!(created, "2023-11-14T22:13:20.000000000Z");
+    async fn mail_for_the_bbs_that_the_gateway_carries_is_sent_to_that_domain() {
+        let messagesd = with_a_gateway(std::path::Path::new(":memory:"));
+        let new = message::New { dst: station("VK2DOT", "AMPR.ORG"), ..email_to_the_operator() };
+        stored_and_routed(&messagesd, new).await;
+        let elsewhere = message::New { dst: station("VK2DOT", ""), ..email_to_the_operator() };
+        messagesd.stores.messages.create_message(elsewhere, "text").unwrap();
+        let config = IspConfig { remote_email: message::At::new("ampr.org"), ..config() };
+
+        let to_send = collect_queued_outbound(&messagesd.client.messages, &config).await;
+
+        let to_send: Vec<(message::Id, String)> =
+            to_send.into_iter().map(|outbound| (outbound.msg_id, outbound.email.to)).collect();
+        assert_eq!(to_send, [(message::Id(1), "vk2dot@ampr.org".to_owned())]);
     }
 
     #[tokio::test]
     async fn a_message_whose_attachment_cannot_be_read_stays_queued_and_is_not_sent() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("messages.db");
-        let Served { client, stores } =
-            messagesd::test_util::served_in(dir.path(), &urf::station::testing::id("N7LEM"));
-        let messages = client.messages;
+        let messagesd = with_a_gateway(dir.path());
+        let messages = &messagesd.client.messages;
         let map = urf_mail::Attachment::new("map.png".into(), "image/png".into(), vec![1, 2, 3]);
         let notes = urf_mail::Attachment::new("notes.txt".into(), "text/plain".into(), vec![4, 5]);
         let mut new = urf_mail::message::testing::new_message(
@@ -755,19 +690,10 @@ mod tests {
         );
         new.dst = message::Destination::Email("operator@example.net".parse().unwrap());
         new.attachments = vec![map.clone(), notes.clone()];
-        let id = stores.messages.create_message(new, "text").unwrap();
-        let config = IspConfig {
-            smtp: None,
-            pop3: None,
-            gmail_mode: false,
-            my_domain: "example.org".into(),
-            poll_interval: std::time::Duration::from_secs(60),
-            remote_email: None,
-        };
-        let isp = isp_remote_id();
-        enqueue_isp_messages(&messages, &config, &isp, jiff::Timestamp::UNIX_EPOCH).await;
+        let id = stored_and_routed(&messagesd, new).await;
+        let config = config();
         let to_send = async || -> Vec<(message::Id, Vec<urf_mail::Attachment>)> {
-            collect_queued_outbound(&messages, &config, &isp)
+            collect_queued_outbound(messages, &config)
                 .await
                 .into_iter()
                 .map(|outbound| (outbound.msg_id, outbound.email.attachments))
@@ -779,7 +705,7 @@ mod tests {
         db.execute("DELETE FROM attachment_data", []).unwrap();
 
         assert!(to_send().await.is_empty());
-        assert_eq!(messages.pending_for_remote(&isp).await.unwrap(), [id]);
+        assert_eq!(messages.pending_for_remote(&internet_gateway()).await.unwrap(), [id]);
     }
 
     enum Step {
@@ -1185,8 +1111,9 @@ mod tests {
 
     async fn confirmed_after(script: Vec<Step>) -> Option<jiff::Timestamp> {
         let (port, serving) = server(script).await;
-        let Served { client, stores } = served();
-        let sent = stores.messages.create_message(email_to_the_operator(), "text").unwrap();
+        let messagesd = with_a_gateway(std::path::Path::new(":memory:"));
+        let sent = stored_and_routed(&messagesd, email_to_the_operator()).await;
+        let Served { client, stores } = messagesd;
         let config = IspConfig { smtp: Some(smtp_without_login(port)), ..config() };
         let forward = client.forward(&[]);
         let cancel = CancellationToken::new();
@@ -1197,7 +1124,7 @@ mod tests {
         gateway.await.unwrap();
 
         let forwarded = stores.messages.get_header(sent).unwrap().unwrap().forwarded_at;
-        let waiting = stores.messages.pending_for_remote(&isp_remote_id()).unwrap();
+        let waiting = stores.messages.pending_for_remote(&internet_gateway()).unwrap();
         assert_eq!(waiting.is_empty(), forwarded.is_some(), "{waiting:?} {forwarded:?}");
         forwarded
     }
@@ -1261,9 +1188,9 @@ mod tests {
     async fn a_message_whose_confirmation_failed_is_confirmed_at_the_next_poll_and_not_sent_again()
     {
         let dir = tempfile::tempdir().unwrap();
-        let Served { client, stores } =
-            messagesd::test_util::served_in(dir.path(), &urf::station::testing::id("N7LEM"));
-        let sent = stores.messages.create_message(email_to_the_operator(), "text").unwrap();
+        let messagesd = with_a_gateway(dir.path());
+        let sent = stored_and_routed(&messagesd, email_to_the_operator()).await;
+        let Served { client, stores } = messagesd;
         let db = rusqlite::Connection::open(dir.path().join("messages.db")).unwrap();
         db.execute_batch(
             "CREATE TRIGGER no_confirmation BEFORE DELETE ON send_queue \
@@ -1278,7 +1205,7 @@ mod tests {
         let mut gateway = Gateway::new(config, client.messages, forward);
         let confirmed = || {
             let forwarded = stores.messages.get_header(sent).unwrap().unwrap().forwarded_at;
-            (forwarded, stores.messages.pending_for_remote(&isp_remote_id()).unwrap())
+            (forwarded, stores.messages.pending_for_remote(&internet_gateway()).unwrap())
         };
 
         gateway.poll().await;
@@ -1782,7 +1709,7 @@ mod tests {
 
     fn resolve(to: &str, at: &str, remote_email: Option<&str>) -> Option<String> {
         let dst = message::Columns { to: to.into(), at: at.into() }.try_into().unwrap();
-        resolve_outbound_email(&dst, remote_email)
+        resolve_outbound_email(&dst, remote_email.and_then(message::At::new).as_ref())
     }
 
     #[test]

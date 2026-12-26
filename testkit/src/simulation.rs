@@ -432,7 +432,7 @@ async fn station(
         messagesd::test_util::stores_at(&me),
         messagesd::Station {
             mail: config.mail().cloned(),
-            isp_gateway: config.isp.is_some(),
+            gateway: crate::messagesd::gateway(&config),
             users: users.clone(),
             clock: clock.clone(),
             ..messagesd::test_util::station(&me)
