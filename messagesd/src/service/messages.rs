@@ -77,7 +77,6 @@ impl Listing {
 enum HeaderListing {
     BulletinsAfter(message::Id),
     BulletinsSince(Timestamp),
-    Everything,
 }
 
 impl HeaderListing {
@@ -89,7 +88,6 @@ impl HeaderListing {
             Headers::BulletinsSince(v1::BulletinsSince { created }) => {
                 Self::BulletinsSince(moment("bulletins_since.created", created)?)
             }
-            Headers::Everything(v1::Everything {}) => Self::Everything,
         })
     }
 
@@ -97,7 +95,6 @@ impl HeaderListing {
         match self {
             Self::BulletinsAfter(id) => store.bulletins_since(*id),
             Self::BulletinsSince(created) => store.bulletins_created_since(*created),
-            Self::Everything => store.all_headers(),
         }
     }
 }
@@ -161,20 +158,6 @@ fn read_made(area: &str) -> Result<message::MadeArea, Status> {
 impl v1::messages_server::Messages for Messages {
     type ListStream = Pin<Box<dyn Stream<Item = Result<v1::Entry, Status>> + Send>>;
     type ListHeadersStream = Pin<Box<dyn Stream<Item = Result<v1::Header, Status>> + Send>>;
-
-    async fn create(
-        &self,
-        request: Request<v1::CreateRequest>,
-    ) -> Result<Response<v1::CreateReply>, Status> {
-        let wire::Create { new, body, attachment_data } =
-            well_formed(wire::read_create(request.into_inner()))?;
-        wire::within_largest(&body, &attachment_data).map_err(|e| wire::refusal(&e))?;
-        let id = asked(&self.store, move |store| {
-            store.create_message_with_attachments(new, &body, &attachment_data)
-        })
-        .await?;
-        Ok(Response::new(v1::CreateReply { id: id.0 }))
-    }
 
     async fn submit(
         &self,

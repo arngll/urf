@@ -239,8 +239,8 @@ proptest! {
         if let Ok(message) = v1::Selection::decode(bytes.as_slice()) {
             let _ = read_selection(message);
         }
-        if let Ok(message) = v1::CreateRequest::decode(bytes.as_slice()) {
-            let _ = read_create(message);
+        if let Ok(message) = v1::Delivery::decode(bytes.as_slice()) {
+            let _ = forward::read_delivery(Some(message));
         }
         if let Ok(message) = v1::DestinationHistory::decode(bytes.as_slice()) {
             let _ = read_history(message);

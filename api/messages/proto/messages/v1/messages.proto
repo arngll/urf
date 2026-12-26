@@ -9,7 +9,6 @@ import "google/protobuf/duration.proto";
 import "google/protobuf/timestamp.proto";
 
 service Messages {
-  rpc Create(CreateRequest) returns (CreateReply);
   rpc Submit(SubmitRequest) returns (SubmitReply);
   rpc GetHeader(GetHeaderRequest) returns (GetHeaderReply);
   rpc FindHeader(FindHeaderRequest) returns (FindHeaderReply);
@@ -190,22 +189,6 @@ message Entry {
   Header header = 2;
 }
 
-message CreateRequest {
-  MessageType type = 1;
-  string from = 2;
-  Destination dst = 3;
-  optional string bid = 4;
-  string subject = 5;
-  google.protobuf.Timestamp created = 6;
-  bool held = 7;
-  bytes body = 8;
-  repeated NewAttachment attachments = 9;
-}
-
-message CreateReply {
-  uint32 id = 1;
-}
-
 message Delivery {
   MessageType type = 1;
   string from = 2;
@@ -324,7 +307,6 @@ message ListHeadersRequest {
   oneof which {
     BulletinsAfter bulletins_after = 1;
     BulletinsSince bulletins_since = 2;
-    Everything everything = 3;
   }
 }
 
@@ -335,8 +317,6 @@ message BulletinsAfter {
 message BulletinsSince {
   google.protobuf.Timestamp created = 1;
 }
-
-message Everything {}
 
 message Selected {
   Selection selection = 1;

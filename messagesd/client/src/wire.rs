@@ -15,7 +15,7 @@ use urf_mail::message::{self, Selection};
 use crate::fwd_history::{DestinationHistory, Outcome, PartnerStats};
 use crate::message::{Category, Reference, Requester, Scope, Sequence, SequenceMark, Traffic};
 use crate::traffic::Refused;
-use crate::{Error, LARGEST, Refusal};
+use crate::{Error, Refusal};
 
 pub use urf::packet::wire::{count, read_callsign, read_count};
 
@@ -248,73 +248,6 @@ pub fn read_entry(entry: v1::Entry) -> Result<message::Entry, Malformed> {
     let place = entry.place.ok_or_else(|| Malformed::absent("place"))?;
     let header = entry.header.ok_or_else(|| Malformed::absent("header"))?;
     Ok(message::Entry { name: read_place(&place)?, header: read_header(header)? })
-}
-
-pub fn within_largest(body: &[u8], attachments: &[Vec<u8>]) -> Result<(), Refusal> {
-    size_allowed(body.len(), attachments.iter().map(Vec::len))
-}
-
-fn size_allowed(body: usize, attachments: impl Iterator<Item = usize>) -> Result<(), Refusal> {
-    let size = attachments.fold(body, usize::saturating_add);
-    if size > LARGEST {
-        return Err(Refusal::TooLarge { size, limit: LARGEST });
-    }
-    Ok(())
-}
-
-pub fn create(new: message::New, body: &[u8], attachment_data: &[Vec<u8>]) -> v1::CreateRequest {
-    let mut named = new.attachments.into_iter();
-    let attachments = attachment_data
-        .iter()
-        .enumerate()
-        .map(|(idx, data)| {
-            let (name, content_type) = named.next().map_or_else(
-                || (format!("attachment_{idx}"), "application/octet-stream".to_owned()),
-                |attachment| (attachment.name, attachment.content_type),
-            );
-            v1::NewAttachment { name, content_type, data: data.clone() }
-        })
-        .collect();
-    v1::CreateRequest {
-        r#type: kind(new.msg_type).into(),
-        from: new.from.to_string(),
-        dst: Some(destination(&new.dst)),
-        bid: new.bid.as_ref().map(ToString::to_string),
-        subject: new.subject,
-        created: Some(time::wire_timestamp(new.created)),
-        held: new.held,
-        body: body.to_owned(),
-        attachments,
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Create {
-    pub new: message::New,
-    pub body: Vec<u8>,
-    pub attachment_data: Vec<Vec<u8>>,
-}
-
-pub fn read_create(request: v1::CreateRequest) -> Result<Create, Malformed> {
-    let msg_type = read_kind(request.r#type())?;
-    let (attachments, attachment_data) = request
-        .attachments
-        .into_iter()
-        .map(|v1::NewAttachment { name, content_type, data }| {
-            (message::Attachment { name, content_type, size: data.len() }, data)
-        })
-        .unzip();
-    let new = message::New {
-        msg_type,
-        from: request.from.into(),
-        dst: read_destination(request.dst)?,
-        bid: request.bid.as_deref().map(read_bid).transpose()?,
-        subject: request.subject,
-        created: moment("created", request.created)?,
-        attachments,
-        held: request.held,
-    };
-    Ok(Create { new, body: request.body, attachment_data })
 }
 
 fn boxed(which: &Selection) -> Box<v1::Selection> {

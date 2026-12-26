@@ -189,19 +189,18 @@ A request that reads or changes a message says who it is for: a user or
 the sysop, each by callsign, a reader who has not logged in, or the
 station.  One that does not say is malformed.
 
-**`Messages`** is about messages themselves.  `Create` stores one, with
-its body and attachments, and answers with its serial number.  It refuses a
-BID the station has seen.  A message that came without a BID gets one made
-from its serial number and the station's callsign.  If the station has seen
-that BID already, as it can have when its database was restored from a
-backup and a partner sends back a message the station wrote since, the
-message takes the next serial number whose BID is new.  `Submit` puts a
-message a user has written through the rules first, and answers that it was
-stored, stored and held, refused by a filter, or known by its BID.  A message
-to a station or a category is refused as a filter would refuse it when no
-addressee's area can have that name: when it is `SENT`, which a user types
-for their own sent area, when it has a `/` in it, which would put the
-message under another area, or when it is empty.
+**`Messages`** is about messages themselves.  `Submit` puts a message a
+user has written, with its body and attachments, through the rules, and
+answers that it was stored, or stored and held, with its serial number, or
+that it was refused by a filter or is known by its BID.  A message that
+came without a BID gets one made from its serial number and the station's
+callsign.  If the station has seen that BID already, as it can have when
+its database was restored from a backup and a partner sends back a message
+the station wrote since, the message takes the next serial number whose BID
+is new.  A message to a station or a category is refused as a filter would
+refuse it when no addressee's area can have that name: when it is `SENT`,
+which a user types for their own sent area, when it has a `/` in it, which
+would put the message under another area, or when it is empty.
 One to an Internet address is refused, with an answer of its own, when the
 station has no gateway to an Internet provider.
 It does not route the message; the caller asks for that with
@@ -225,9 +224,9 @@ because the answer is always the same thing, a list of messages in order.
 It is a stream because the list has no fixed bound.  `ListHeaders`
 answers in the same way for a program that has no use for the area, such
 as one that goes through the bulletins to publish them: with the bulletins
-stored since a time or after a serial, or with every message.  `Search`
-is for the sysop's web page, which shows one page of the matches and needs
-to know how many there are in all.
+stored since a time or after a serial.  `Search` is for the sysop's web
+page, which shows one page of the matches and needs to know how many there
+are in all.
 
 `Mark` changes the state of one message: killed or not, held or not, read
 or not.
@@ -343,7 +342,7 @@ messages whose lifetime has passed and removing those that were killed.
 ### The bytes of a body
 
 A body is bytes, from the session that received it to the row it is
-stored in, the `Create` and `ReadBody` calls, and the queue that sends it
+stored in, the `Submit` and `ReadBody` calls, and the queue that sends it
 to the next partner.  A message by radio does not say what character set
 it is in, and many are in Latin-1 or a DOS code page.  If a body had to be
 UTF-8 here, every other character in such a message would be replaced

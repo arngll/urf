@@ -20,25 +20,6 @@ fn to_vk2dot() -> v1::Destination {
 }
 
 #[test]
-fn a_new_message_goes_with_its_body_and_its_attachments() {
-    round_trip(&v1::CreateRequest {
-        r#type: v1::MessageType::Personal.into(),
-        from: "KZ2X".into(),
-        dst: Some(to_vk2dot()),
-        bid: Some("1_N7LEM".into()),
-        subject: "Lunch".into(),
-        created: Some(CREATED),
-        held: true,
-        body: "noon?\n".into(),
-        attachments: vec![v1::NewAttachment {
-            name: "map.gif".into(),
-            content_type: "image/gif".into(),
-            data: vec![0, 0xff],
-        }],
-    });
-}
-
-#[test]
 fn a_header_has_all_that_the_store_knows_of_a_message_but_its_text() {
     round_trip(&v1::Header {
         id: 7,

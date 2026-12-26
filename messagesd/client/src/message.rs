@@ -168,28 +168,6 @@ impl Handle {
         }
     }
 
-    pub async fn create_message(
-        &self,
-        new: message::New,
-        body: impl AsRef<[u8]>,
-    ) -> Result<message::Id, Error> {
-        self.create_message_with_attachments(new, body, &[]).await
-    }
-
-    pub async fn create_message_with_attachments(
-        &self,
-        new: message::New,
-        body: impl AsRef<[u8]>,
-        attachment_data: &[Vec<u8>],
-    ) -> Result<message::Id, Error> {
-        let body = body.as_ref();
-        wire::within_largest(body, attachment_data)?;
-        let request = wire::create(new, body, attachment_data);
-        let reply =
-            self.messages.ask(|mut client| async move { client.create(request).await }).await?;
-        Ok(message::Id(reply.id))
-    }
-
     pub async fn submit(&self, delivery: Delivery) -> Result<Accepted, Rejection> {
         wire::forward::within_largest(&delivery).map_err(Error::from)?;
         let request = v1::SubmitRequest { delivery: Some(wire::forward::delivery(delivery)) };
@@ -511,10 +489,6 @@ impl Handle {
             .ask(|mut client| async move { client.list_sequences(request).await })
             .await?;
         wire::replied(reply.sequences.iter().map(wire::read_sequence).collect())
-    }
-
-    pub async fn all_headers(&self) -> Result<Vec<message::Header>, Error> {
-        self.headers(Headers::Everything(v1::Everything {})).await
     }
 
     pub async fn search(&self, text: &str, skip: usize, take: usize) -> Result<Found, Error> {
