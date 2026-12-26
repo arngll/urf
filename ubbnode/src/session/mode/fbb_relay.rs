@@ -65,10 +65,18 @@ impl Mode for FbbRelayMode {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::Arc;
+    use std::time::Duration;
+
     use crate::session::mock_io::MockIo;
+    use crate::test_util::{
+        OnePacketEvery, TestStation, spawn_station, test_state, within_an_hour,
+    };
     use bytes::Bytes;
     use messagesd_client::forward::session::Link;
+    use tokio::time::Instant;
     use urf::circuit::Received;
+    use urf_forward::fbb::sid;
 
     #[tokio::test]
     async fn a_kill_character_in_a_block_is_data() {
@@ -87,5 +95,43 @@ mod tests {
             bridge.send(Bytes::from_static(b"FS Y\r")).await.unwrap();
         }
         assert_eq!(io.take_output().await, vec!["FS Y\r".to_owned()]);
+    }
+
+    fn answering(station: &TestStation) -> FbbRelayMode {
+        let theirs = sid::parse_sid("[FBB-7.0.10-FHB$]").unwrap();
+        FbbRelayMode::new(station.mail(), SidFlags::offered_to(None), theirs)
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_partner_that_has_stopped_reading_is_given_up_on_at_the_idle_limit() {
+        let (station, _cancel) = spawn_station();
+        let mut io = MockIo::stopped_reading_after(b"FF\r").await;
+        let mut state = test_state();
+        state.idle_timeout = Duration::from_secs(300);
+        let began = Instant::now();
+        let mut mode = answering(&station);
+        assert_eq!(within_an_hour(mode.run(io.tty(), &mut state)).await, None);
+        assert_eq!(began.elapsed().as_secs(), 300);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_partner_is_waited_for_while_our_output_is_still_going_out_to_it() {
+        let (station, _cancel) = spawn_station();
+        let slow = OnePacketEvery {
+            interval: Duration::from_secs(60),
+            packets: 10,
+            began: Instant::now(),
+        };
+        let mut io = MockIo::new();
+        let partner = io.feed();
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_secs(800)).await;
+            partner.send(Bytes::from_static(b"FF\r")).await.unwrap();
+        });
+        let mut state = test_state().carried_by(Some(Arc::new(slow)));
+        state.idle_timeout = Duration::from_secs(300);
+        let mut mode = answering(&station);
+        assert_eq!(within_an_hour(mode.run(io.tty(), &mut state)).await, None);
+        assert_eq!(io.take_output().await, ["FQ\r"]);
     }
 }

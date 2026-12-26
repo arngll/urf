@@ -425,6 +425,16 @@ pub(crate) mod mock_io {
             Self::taking_a_write_every(Duration::MAX)
         }
 
+        pub(crate) async fn stopped_reading_after(sent: &[u8]) -> Self {
+            let mut this = Self::taking_nothing();
+            let tty = this.tty();
+            tty.set_mode(Mode::Raw);
+            let queued = Duration::from_millis(10);
+            while tokio::time::timeout(queued, tty.send_raw(b"more")).await.is_ok() {}
+            tty.unread(sent);
+            this
+        }
+
         /// A TTY with a given transport's settings.  A terminal echoes and
         /// ends lines with CRLF, and a radio circuit does neither.
         pub(crate) fn shaped(config: Config) -> Self {

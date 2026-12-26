@@ -148,16 +148,17 @@ impl TestStation {
     /// Build a [`Maker`](crate::session::mode::Maker) from this
     /// test station.
     pub(crate) fn maker(&self) -> crate::session::mode::Maker {
-        crate::session::mode::Maker::new(
-            self.handles(),
-            crate::session::mode::MailHandles {
-                clock: urf::time::Clock::fixed(Timestamp::constant(1_700_000_000, 0)),
-                messages: self.messagesd.messages.clone(),
-                profiles: self.users.profiles.clone(),
-                forward: self.forward(),
-                auth: self.users.auth.clone(),
-            },
-        )
+        crate::session::mode::Maker::new(self.handles(), self.mail())
+    }
+
+    pub(crate) fn mail(&self) -> crate::session::mode::MailHandles {
+        crate::session::mode::MailHandles {
+            clock: urf::time::Clock::fixed(Timestamp::constant(1_700_000_000, 0)),
+            messages: self.messagesd.messages.clone(),
+            profiles: self.users.profiles.clone(),
+            forward: self.forward(),
+            auth: self.users.auth.clone(),
+        }
     }
 
     fn forward(&self) -> messagesd_client::forward::Handle {
