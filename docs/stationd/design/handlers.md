@@ -361,8 +361,8 @@ connections that stationd passes it in the same way.  Both call
 `internet_utils::serve::end_if_gone_or_unread`.
 
 The wait is `urf::silence::unless_silent`, which `Lines` applies to each
-line it reads.  `telnet` limits the time a caller has to log in, and after
-that a session is ended by the program that serves it.
+line it reads.  `telnet` and `ssh` give a caller five minutes to log in,
+and after that a session is ended by the program that serves it.
 
 ### When a client does not read
 

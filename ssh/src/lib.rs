@@ -8,6 +8,7 @@ use russh::server::{Auth, ChannelOpenHandle, Msg, Session};
 use russh::{Channel, ChannelId, Disconnect, MethodKind, MethodSet, Pty};
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::sync::watch;
+use tokio::time::{Instant, timeout_at};
 use tokio_util::sync::CancellationToken;
 use tokio_util::task::TaskTracker;
 
@@ -22,6 +23,7 @@ use userd_client::{delay_refusal, unless_answered};
 
 const CIRCUIT_QUEUE: usize = 32;
 const MOST_ATTEMPTS: usize = 20;
+const LOGIN_TIMEOUT: Duration = Duration::from_secs(300);
 const CLOSES_WITHIN: Duration = Duration::from_secs(1);
 const CARRIED_WITHIN: Duration = Duration::from_secs(60);
 
@@ -36,7 +38,9 @@ pub async fn serve<S>(
 where
     S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
 {
+    let login_ends = Instant::now() + LOGIN_TIMEOUT;
     let mut config = russh::server::Config::default();
+    config.inactivity_timeout = None;
     config.methods = offered();
     config.auth_rejection_time = Duration::from_secs(1);
     config.auth_rejection_time_initial = Some(Duration::from_secs(0));
@@ -45,6 +49,7 @@ where
     let config = Arc::new(config);
     let running = TaskTracker::new();
     let too_many_failed = CancellationToken::new();
+    let logged_in = CancellationToken::new();
     let over = CancellationToken::new();
     let caller = Caller {
         given,
@@ -54,11 +59,12 @@ where
         over: over.clone(),
         failed_logins: FailedLogins::default(),
         too_many_failed: too_many_failed.clone(),
+        logged_in: logged_in.clone(),
         user: None,
         channels: HashMap::new(),
     };
-    let starting = russh::server::start_stream(config, stream, caller);
-    let Some(started) = stop.run_until_cancelled(starting).await else { return Ok(()) };
+    let starting = timeout_at(login_ends, russh::server::start_stream(config, stream, caller));
+    let Some(Ok(started)) = stop.run_until_cancelled(starting).await else { return Ok(()) };
     let (handle, session) = started?;
     tokio::pin!(session);
     let finished = async {
@@ -68,6 +74,9 @@ where
             }
             () = too_many_failed.cancelled() => {
                 (Disconnect::NoMoreAuthMethodsAvailable, "Too many failed logins.")
+            }
+            Err(_) = timeout_at(login_ends, logged_in.cancelled()) => {
+                (Disconnect::ByApplication, "Login timeout.")
             }
         };
         running.close();
@@ -99,6 +108,7 @@ struct Caller {
     over: CancellationToken,
     failed_logins: FailedLogins,
     too_many_failed: CancellationToken,
+    logged_in: CancellationToken,
     user: Option<station::Id>,
     channels: HashMap<ChannelId, Opened>,
 }
@@ -178,6 +188,7 @@ impl Caller {
         let id = station::Id::from(operator);
         log::info!("SSH from {} on {}: logged in as {id}", self.given.remote, self.given.local);
         self.user = Some(id);
+        self.logged_in.cancel();
         Auth::Accept
     }
 
