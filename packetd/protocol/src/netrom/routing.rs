@@ -1156,9 +1156,8 @@ impl<P: Copy + Ord + fmt::Debug> Table<P> {
     pub fn forget_unused_neighbors(&mut self, has_link: impl Fn(Via<P>) -> bool) {
         let ways: BTreeSet<Via<P>> =
             self.destinations.values().flat_map(Destination::neighbors).collect();
-        self.neighbors.retain(|via, n| {
-            n.locked || n.inp3.is_some() || ways.contains(via) || has_link(*via)
-        });
+        self.neighbors
+            .retain(|via, n| n.locked || n.inp3.is_some() || ways.contains(via) || has_link(*via));
     }
 
     pub fn age_inp3_aliases(&mut self) {

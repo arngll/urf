@@ -694,11 +694,7 @@ fn assert_full_netrom(netrom: &NetromConfig) {
 fn assert_full_port_policies(vhf: &PortConfig, uhf: &PortConfig) {
     assert_eq!(
         vhf.netrom,
-        Some(PortNetrom {
-            quality: Quality::new(192),
-            normalize: true,
-            broadcast: Broadcast::Own
-        })
+        Some(PortNetrom { quality: Quality::new(192), normalize: true, broadcast: Broadcast::Own })
     );
     assert_eq!(uhf.netrom, Some(PortNetrom::default()));
     assert_eq!(

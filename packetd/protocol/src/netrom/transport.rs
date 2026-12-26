@@ -1285,9 +1285,17 @@ pub enum Demuxed {
     /// A new circuit, a node's request for it: `accept` or `refuse`
     /// answers.
     Asked(CircuitId, Asked),
-    AskedAnew { ended: Ended, circuit: CircuitId, asked: Asked },
+    AskedAnew {
+        ended: Ended,
+        circuit: CircuitId,
+        asked: Asked,
+    },
     /// The circuit named, and what the frame did.
-    On { circuit: CircuitId, local_node: station::Id, effects: Effects },
+    On {
+        circuit: CircuitId,
+        local_node: station::Id,
+        effects: Effects,
+    },
     Unknown {
         /// The circuit the frame named.
         named: CircuitId,
@@ -1374,8 +1382,11 @@ impl Circuits {
             }
             Some(forgotten) => {
                 let (circuit, local_node) = (forgotten.local(), forgotten.local_node());
-                self.drive(circuit, Circuit::on_reset)
-                    .map(|effects| Ended { circuit, local_node, effects })
+                self.drive(circuit, Circuit::on_reset).map(|effects| Ended {
+                    circuit,
+                    local_node,
+                    effects,
+                })
             }
             None => None,
         };

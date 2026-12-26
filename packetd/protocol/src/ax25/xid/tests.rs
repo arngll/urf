@@ -167,8 +167,11 @@ fn negotiate_uses_max_timer() {
 }
 
 fn t1_and_n2(ours: (u32, u8), theirs: (u32, u8)) -> (Duration, u8) {
-    let [ours, theirs] = [ours, theirs]
-        .map(|(ack_timer_ms, retries)| XidParams { ack_timer_ms, retries, ..v22_params() });
+    let [ours, theirs] = [ours, theirs].map(|(ack_timer_ms, retries)| XidParams {
+        ack_timer_ms,
+        retries,
+        ..v22_params()
+    });
     let agreed = ours.negotiate(&theirs);
     (agreed.ack_timeout, agreed.max_retries)
 }
