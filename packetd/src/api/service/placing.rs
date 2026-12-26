@@ -12,16 +12,16 @@ use urf::{ax25, netrom, rose};
 
 use super::addresses::not_configured;
 use super::{Service, not_offered, stopping};
-use crate::api::Number;
 use crate::api::dialing::{NotPlaced, Placed, Placing};
 use crate::api::names::{Lists, Name};
 use crate::api::rings::{self, Rings, pid_given};
 use crate::api::route::{NotRouted, Port, Route};
+use crate::api::{Number, Refused};
 use crate::identity::{Neighbor, RoseNode};
 use crate::listener::{Called, Kind};
 use crate::pids::Carries;
 use crate::router::{self, FirstHop};
-use crate::switch::{Beneath, CallRefused};
+use crate::switch::{Beneath, CallRefused, IfLinked};
 use crate::{port, switch};
 
 pub(super) struct From<'a, P: Protocol> {
@@ -218,12 +218,16 @@ impl Service {
         };
         let options = dial.options.clone();
         let carries = Ax25::carries(name, &caller, &options, &self.0.switch);
+        let if_linked = Ax25::may_join(&caller, &dial.options)
+            .map_or(IfLinked::Refuse(CallRefused::NotLive), |()| IfLinked::Ride);
         let placed =
-            route.place(&self.0.switch, source, dial, mode, listed).map(|session| Placed {
-                live: if session.rides() { options.clone() } else { Settings::default() },
-                session,
-                carries,
-                established: Box::new(move |up| Ax25::established(&caller, up, &options, link)),
+            route.place(&self.0.switch, source, dial, mode, listed, if_linked).map(|session| {
+                Placed {
+                    live: if session.rides() { options.clone() } else { Settings::default() },
+                    session,
+                    carries,
+                    established: Box::new(move |up| Ax25::established(&caller, up, &options, link)),
+                }
             });
         Ok(ready(placed.map_err(not_placed)))
     }
@@ -323,5 +327,6 @@ fn not_placed(refused: CallRefused) -> NotPlaced {
         CallRefused::Stopping => NotPlaced::Failed(Local::Stopping),
         CallRefused::AtCapacity => NotPlaced::Failed(Local::NoRoom),
         CallRefused::AlreadyLinked => NotPlaced::Failed(Local::AlreadyLinked),
+        CallRefused::NotLive => NotPlaced::Refused(Refused::NotLive.into()),
     }
 }

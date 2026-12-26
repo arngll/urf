@@ -59,13 +59,14 @@ pub(crate) trait Rings: Protocol<Setting: session::Tunes> + Spoken {
     }
 
     fn takes(caller: &Self::Caller, settings: &[Self::Setting]) -> Result<(), Refused> {
+        if Self::rides_layer3(caller) { Self::may_join(caller, settings) } else { Ok(()) }
+    }
+
+    fn may_join(caller: &Self::Caller, settings: &[Self::Setting]) -> Result<(), Refused> {
         let taken = |setting: &Self::Setting| {
             Self::LIVE.contains(&setting.name()) || Self::rang_with(caller, setting)
         };
-        if Self::rides_layer3(caller) && !settings.iter().all(taken) {
-            return Err(Refused::NotLive);
-        }
-        Ok(())
+        if settings.iter().all(taken) { Ok(()) } else { Err(Refused::NotLive) }
     }
 
     fn established(

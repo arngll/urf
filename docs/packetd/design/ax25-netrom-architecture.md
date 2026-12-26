@@ -6906,7 +6906,12 @@ field the peer said it takes, or less where the client asked for less,
 and the largest packet the circuit reports follows from it, so a client
 that wants shorter frames lowers paclen.  ROSE's T1 times only a CALL
 REQUEST.  Where a call rides a link already up, an `Answer` may give
-what can change and nothing else.
+what can change and nothing else.  A `Connect` that would join such a
+link is held to the same rule (`Rings::may_join`).  Only the switch can
+tell whether there is a link to join, so the service asks the rule
+first and gives the switch what it says (`IfLinked`): the call either
+joins the link or is refused with `NOT_LIVE`, and where there is no link
+the options go into setting one up (urf-knn.68.379).
 
 A request to change an option is taken from the client's writes in its
 turn, by the thread that runs the circuit, and so follows the data

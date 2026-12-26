@@ -7,7 +7,7 @@ use urf::station;
 use crate::identity::Neighbor;
 use crate::port;
 use crate::session::Session;
-use crate::switch::{self, CallRefused, LinkKey};
+use crate::switch::{self, CallRefused, IfLinked, LinkKey};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Port {
@@ -102,6 +102,7 @@ impl Route {
         dial: &Dial,
         mode: Option<Mode>,
         listed: Option<ClientPid>,
+        if_linked: IfLinked,
     ) -> Result<Session, CallRefused> {
         match self {
             Self::Loopback => {
@@ -110,7 +111,7 @@ impl Route {
             }
             Self::Port { port, via } => {
                 let key = LinkKey { port, remote: dial.destination, local: source };
-                dial_port(switch, key, (&via, mode, dial), listed)
+                dial_port(switch, key, (&via, mode, dial), listed, if_linked)
             }
         }
     }
@@ -124,9 +125,10 @@ fn dial_port(
     key: LinkKey,
     (via, mode, dial): (&Path, Option<Mode>, &Dial),
     listed: Option<ClientPid>,
+    if_linked: IfLinked,
 ) -> Result<Session, CallRefused> {
     match listed {
-        Some(pid) => switch.dial_under(key, via.to_vec(), mode, &dial.options, pid),
-        None => switch.dial(key, via.to_vec(), mode, &dial.options),
+        Some(pid) => switch.dial_under(key, via.to_vec(), mode, &dial.options, pid, if_linked),
+        None => switch.dial(key, via.to_vec(), mode, &dial.options, if_linked),
     }
 }

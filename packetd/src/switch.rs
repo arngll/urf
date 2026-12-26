@@ -249,12 +249,13 @@ pub(crate) enum CallRefused {
     /// The switch has no room for another link.
     AtCapacity,
     AlreadyLinked,
+    NotLive,
 }
 
 #[derive(Clone, Copy)]
-enum IfLinked {
+pub(crate) enum IfLinked {
     Ride,
-    Refuse,
+    Refuse(CallRefused),
 }
 
 impl IfLinked {
@@ -264,7 +265,7 @@ impl IfLinked {
                 existing.attach(served);
                 Ok(())
             }
-            Self::Refuse => Err(CallRefused::AlreadyLinked),
+            Self::Refuse(why) => Err(why),
         }
     }
 }
@@ -2211,11 +2212,12 @@ impl Handle {
         via: Vec<station::Id>,
         given: Option<Mode>,
         settings: &[Setting],
+        if_linked: IfLinked,
     ) -> Result<session::Session, CallRefused> {
         let asked = |params: LinkParams| params.dialing(settings);
         let carries = if every_pid(settings) { self.every_pid_of(&key) } else { Carries::OnePid };
         let serve = serving(carries, paclen(settings));
-        self.place_on(key, Route::through(via), given, asked, serve, IfLinked::Ride)
+        self.place_on(key, Route::through(via), given, asked, serve, if_linked)
     }
 
     pub(crate) fn dial_along(
@@ -2228,7 +2230,8 @@ impl Handle {
         let asked = |params: LinkParams| params.dialing(settings);
         let carries = if every_pid(settings) { Carries::Digipeated } else { Carries::OnePid };
         let serve = serving(carries, paclen(settings));
-        self.place_on(key, route, given, asked, serve, IfLinked::Refuse)
+        let if_linked = IfLinked::Refuse(CallRefused::AlreadyLinked);
+        self.place_on(key, route, given, asked, serve, if_linked)
     }
 
     pub(crate) fn dial_under(
@@ -2238,10 +2241,11 @@ impl Handle {
         given: Option<Mode>,
         settings: &[Setting],
         pid: urf::ax25::wire::ClientPid,
+        if_linked: IfLinked,
     ) -> Result<session::Session, CallRefused> {
         let asked = |params: LinkParams| params.dialing(settings);
         let serve = move |attachment| Served::Circuit(pid, attachment, paclen(settings));
-        self.place_on(key, Route::through(via), given, asked, serve, IfLinked::Ride)
+        self.place_on(key, Route::through(via), given, asked, serve, if_linked)
     }
 
     /// Place the link `key` on `port_id` by `route`, and hand
