@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: ISC
 
+use std::ops::ControlFlow;
 use std::os::unix::net::UnixListener;
 use std::time::{Duration, Instant};
 
@@ -12,12 +13,12 @@ use urf::station::testing::who;
 use urf::transport::Protocol;
 use urf_mail::message;
 use userd::identity::totp::Secret;
-use userd::test_util::{Served, listening, served};
+use userd::test_util::{Served, client_withholding, listening, served};
 use userd_client::auth::{Challenge, Flags, Login, Refused, Role};
 use userd_client::profile::testing::NOW;
 use userd_client::sessions::{Opened, Opening, Terminal};
 use userd_client::srp;
-use userd_client::{Client, Error, WriteError, profile, wp};
+use userd_client::{Checked, Client, Error, PasswordLogin, WriteError, profile, wp};
 
 const BOUND: Duration = Duration::from_secs(10);
 
@@ -62,6 +63,65 @@ async fn a_password_logs_its_user_in_and_nobody_else() {
     auth.set_password(&who("K1ABC"), "").await.unwrap();
     assert!(!auth.describe(&who("K1ABC")).await.unwrap().has_password);
     assert_eq!(auth.log_in("TEST", &who("K1ABC"), "").await.unwrap(), Err(Refused::WrongPassword));
+}
+
+#[tokio::test]
+async fn the_right_password_logs_a_connection_in_with_the_roles_of_the_user() {
+    let auth = served().client.auth;
+    auth.set_password(&who("K1ABC"), "hunter2").await.unwrap();
+    auth.grant(&who("K1ABC"), Role::Sysop).await.unwrap();
+    let mut login = PasswordLogin::new(auth, "TEST");
+    assert_eq!(
+        login.check(&who("K1ABC"), "hunter2").await,
+        Checked::LoggedIn(Login { roles: Role::Sysop.into() })
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_tenth_wrong_password_of_a_connection_is_refused_and_ends_it() {
+    let auth = served().client.auth;
+    auth.set_password(&who("K1ABC"), "hunter2").await.unwrap();
+    let mut login = PasswordLogin::new(auth, "TEST");
+    let start = tokio::time::Instant::now();
+    for _ in 0..9 {
+        assert_eq!(
+            login.check(&who("K1ABC"), "wrong").await,
+            Checked::Refused(ControlFlow::Continue(()))
+        );
+    }
+    assert_eq!(start.elapsed(), Duration::from_secs(105));
+    assert_eq!(login.check(&who("K1ABC"), "wrong").await, Checked::Refused(ControlFlow::Break(())));
+    assert_eq!(start.elapsed(), Duration::from_secs(105));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_disabled_user_and_a_name_that_is_no_callsign_count_as_wrong_passwords_do() {
+    let auth = served().client.auth;
+    auth.set_password(&who("K1ABC"), "hunter2").await.unwrap();
+    auth.set_password(&who("W1AW"), "hunter2").await.unwrap();
+    auth.set_flags(&who("W1AW"), Flags::DISABLED).await.unwrap();
+    let mut login = PasswordLogin::new(auth, "TEST");
+    let start = tokio::time::Instant::now();
+    let refused = Checked::Refused(ControlFlow::Continue(()));
+    assert_eq!(login.check(&who("K1ABC"), "wrong").await, refused);
+    assert_eq!(login.check(&who("W1AW"), "hunter2").await, refused);
+    assert_eq!(login.refuse().await, ControlFlow::Continue(()));
+    assert_eq!(start.elapsed(), Duration::ZERO);
+    assert_eq!(login.refuse().await, ControlFlow::Continue(()));
+    assert_eq!(start.elapsed(), Duration::from_secs(5));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_login_that_userd_does_not_answer_is_not_counted_as_a_failed_one() {
+    let (client, _asked) = client_withholding(&["LogIn"]);
+    let mut login = PasswordLogin::new(client.auth, "TEST");
+    let start = tokio::time::Instant::now();
+    for _ in 0..3 {
+        assert_eq!(login.check(&who("K1ABC"), "hunter2").await, Checked::Unanswered);
+    }
+    assert_eq!(start.elapsed(), Duration::from_secs(15));
+    assert_eq!(login.refuse().await, ControlFlow::Continue(()));
+    assert_eq!(start.elapsed(), Duration::from_secs(15));
 }
 
 #[tokio::test]
