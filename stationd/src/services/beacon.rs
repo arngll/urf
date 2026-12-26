@@ -53,13 +53,16 @@ pub(crate) async fn send(
     payload: &Bytes,
 ) {
     let ports = urf::transport::sending_ports(&packet.ports(), ui.ports);
-    if ports.is_empty() {
-        log::debug!("{what}: no port to send on");
+    if ui.ports.is_empty() && ports.is_empty() {
+        log::warn!("{what} was not sent: packetd offers no port to send on");
+    }
+    for port in ui.ports.iter().filter(|port| !ports.contains(port)) {
+        log::warn!("{what} was not sent on port {port}: packetd offers no such port");
     }
     for port in &ports {
         match packet.send_ui(port, ui.src, ui.dst, ui.via, payload.clone()).await {
             Ok(()) => log::debug!("{what} sent on port {port}"),
-            Err(e) => log::debug!("{what} on port {port}: {e}"),
+            Err(e) => log::warn!("{what} was not sent on port {port}: {e}"),
         }
     }
 }
