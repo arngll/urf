@@ -729,8 +729,12 @@ impl<P: Copy + Ord + fmt::Debug> Table<P> {
         if from.id == node {
             return;
         }
-        let neighbor_quality =
-            self.neighbors.entry(from).or_insert_with(|| Neighbor::new(from, port.quality)).quality;
+        let neighbor =
+            self.neighbors.entry(from).or_insert_with(|| Neighbor::new(from, port.quality));
+        if !neighbor.locked {
+            neighbor.quality = port.quality;
+        }
+        let neighbor_quality = neighbor.quality;
         self.sender_reachable(from, nodes.alias, neighbor_quality);
 
         for entry in &nodes.entries {

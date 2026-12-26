@@ -2389,15 +2389,18 @@ callsign, once.  An entry whose next hop is us is a loop and is a
 withdrawal; an entry for an address of the station's own is skipped; our
 own broadcast heard again is ignored.
 
-Logic (ubpq): the sender becomes a neighbor and a destination through
-itself; the minimum quality gate lets withdrawals through; a withdrawal
+Logic: the sender becomes a neighbor and a destination through
+itself, and a neighbor that is not configured is put back at the port's
+quality, which undoes what lost links took from it; the minimum quality
+gate lets withdrawals through; a withdrawal
 of what we never had is nothing; a locked destination learns its alias
 and nothing else; a full table evicts the worst unlocked, inactive
 destination (one with no routes first) or takes nothing.  `age()` steps
 every unlocked route's obsolescence down and forgets a destination with
 no routes unless it is active.  `link_lost(via)` derates the neighbor and
 every unlocked route through it to two thirds, never below 1, so another
-way is preferred until NODES restores this one.  `nodes_for(port,
+way is preferred until the neighbor's next NODES broadcast restores this
+one.  `nodes_for(port,
 paclen)` advertises each destination's best route at or above the
 minimum quality, a route on the same port at 230/256 of itself, after the
 node's own applications.  `own_nodes(paclen)` advertises the applications
