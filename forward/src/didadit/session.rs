@@ -55,10 +55,23 @@ enum Phase {
     Transferring(Incoming),
     /// Sender sent FIN; waiting for FINACK or REQ.
     AwaitFinAck(Outgoing),
+    Storing,
     /// Transfer complete.
     Complete,
     /// Aborted or errored.
     Failed,
+}
+
+impl Phase {
+    fn reads_blocks(&self) -> bool {
+        match self {
+            Self::AwaitInfo
+            | Self::AwaitStart(_)
+            | Self::Transferring(_)
+            | Self::AwaitFinAck(_) => true,
+            Self::AwaitHandshake(_) | Self::Storing | Self::Complete | Self::Failed => false,
+        }
+    }
 }
 
 /// Whether this end is sending or receiving the file.
@@ -90,10 +103,12 @@ struct Incoming {
 pub enum Action {
     /// Send raw bytes to the remote (SLIP-encoded block or handshake text).
     Send(Vec<u8>),
-    /// Transfer complete — file fully received.
-    TransferComplete { filename: String, md5: Digest, body: Vec<u8> },
-    /// Transfer complete — file fully sent and acknowledged.
-    SendComplete,
+    Store {
+        filename: String,
+        body: Vec<u8>,
+    },
+    /// Transfer complete.
+    Complete,
     /// Transfer failed.
     Error(String),
 }
@@ -169,9 +184,23 @@ impl DidaditSession {
     pub fn receive_bytes(&mut self, data: &[u8]) {
         self.phase = match std::mem::replace(&mut self.phase, Phase::Failed) {
             Phase::AwaitHandshake(role) => self.receive_handshake(role, data),
-            ended @ (Phase::Complete | Phase::Failed) => ended,
-            phase => self.receive_framed(phase, data),
+            phase if phase.reads_blocks() => self.receive_framed(phase, data),
+            phase => phase,
         };
+    }
+
+    pub fn stored(&mut self) {
+        if let Phase::Storing = self.phase {
+            self.send_block(&block::encode_fin_ack());
+            self.actions.push(Action::Complete);
+            self.phase = Phase::Complete;
+        }
+    }
+
+    pub fn not_stored(&mut self, why: &str) {
+        if let Phase::Storing = self.phase {
+            self.phase = self.refuse(why.to_owned());
+        }
     }
 
     /// Current session state.
@@ -223,13 +252,11 @@ impl DidaditSession {
         let mut dec = urf::kiss::Delimited::new(urf::kiss::FEND, |raw| {
             Ok::<_, std::convert::Infallible>(urf::kiss::unescaped(raw))
         });
-        let mut frames = Vec::new();
-        while let Ok(Some(frame)) = tokio_util::codec::Decoder::decode(&mut dec, &mut self.slip_buf)
+        while phase.reads_blocks()
+            && let Ok(Some(frame)) =
+                tokio_util::codec::Decoder::decode(&mut dec, &mut self.slip_buf)
         {
-            frames.push(frame);
-        }
-        for frame_data in frames {
-            phase = self.receive_frame(phase, &frame_data);
+            phase = self.receive_frame(phase, &frame);
         }
         phase
     }
@@ -272,7 +299,7 @@ impl DidaditSession {
             Phase::AwaitStart(file) => self.process_await_start(file, block),
             Phase::Transferring(file) => self.process_transferring(file, block),
             Phase::AwaitFinAck(file) => self.process_await_fin_ack(file, block),
-            Phase::AwaitHandshake(_) | Phase::Complete | Phase::Failed => phase,
+            Phase::AwaitHandshake(_) | Phase::Storing | Phase::Complete | Phase::Failed => phase,
         }
     }
 
@@ -354,13 +381,8 @@ impl DidaditSession {
         if md5 != expected_md5 {
             return self.refuse(format!("MD5 mismatch: expected {expected_md5}, got {md5}"));
         }
-        self.send_block(&block::encode_fin_ack());
-        self.actions.push(Action::TransferComplete {
-            filename: file.info.filename,
-            md5,
-            body: file.received,
-        });
-        Phase::Complete
+        self.actions.push(Action::Store { filename: file.info.filename, body: file.received });
+        Phase::Storing
     }
 
     // -- Sender: AwaitFinAck --
@@ -368,7 +390,7 @@ impl DidaditSession {
     fn process_await_fin_ack(&mut self, file: Outgoing, block: &Block) -> Phase {
         match block.block_type {
             BlockType::FinAck => {
-                self.actions.push(Action::SendComplete);
+                self.actions.push(Action::Complete);
                 Phase::Complete
             }
             BlockType::Req => {
@@ -951,12 +973,9 @@ mod tests {
     #[test]
     fn an_abort_behind_the_fin_does_not_undo_a_file_that_has_arrived() {
         let abort = Block { block_type: BlockType::Abort, payload: Vec::new() };
-        let blocks = [
-            collect_sends(&[data(0, b"0123456789")]),
-            fin(),
-            urf::kiss::fended(&abort.encode()),
-        ]
-        .concat();
+        let blocks =
+            [collect_sends(&[data(0, b"0123456789")]), fin(), urf::kiss::fended(&abort.encode())]
+                .concat();
         let mut receiver = receiver_sent(&blocks);
         assert_eq!(receiver.drain_actions(), vec![store(b"0123456789")]);
 

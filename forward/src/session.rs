@@ -77,16 +77,12 @@ pub enum Error {
     Didadit { side: &'static str, reason: String },
     #[error("DIDADIT send: the sender was given data")]
     SenderGivenData,
-    #[error("DIDADIT recv: the receiver was told it had sent")]
-    ReceiverSent,
     #[error("binary transfer: {0}")]
     Transfer(transfer::TransferError),
     #[error("unexpected body data")]
     UnexpectedBody,
     #[error("{0}")]
     Body(lzhuf::Error),
-    #[error("DIDADIT transfer of encapsulated {0} is not supported")]
-    EncapsulatedOverDidadit(String),
 }
 
 /// An outgoing message queued for forwarding.
@@ -665,8 +661,8 @@ fn sender_for(entry: &Proposed) -> Result<DidaditSession, TooLarge> {
 
 #[derive(Debug)]
 enum Own {
-    Sent,
-    Received(Vec<u8>),
+    Store(Vec<u8>),
+    Complete,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -697,8 +693,8 @@ fn drive(
                     fwd.push(FwdAction::Error(Error::Didadit { side, reason: e }));
                     return Some(Leave::Failed);
                 }
-                DidaditAction::SendComplete => Own::Sent,
-                DidaditAction::TransferComplete { body, .. } => Own::Received(body),
+                DidaditAction::Store { body, .. } => Own::Store(body),
+                DidaditAction::Complete => Own::Complete,
             };
             if let Some(leave) = own(action, session, fwd) {
                 return Some(leave);
@@ -744,7 +740,7 @@ impl SendingDidadit {
         let mut fwd = Vec::new();
         let Self { didadit, tx_queue, dispositions, didadit_tx_idx, sent, .. } = &mut self;
         let left = drive(didadit, "send", &mut fwd, |own, session, fwd| match own {
-            Own::Sent => {
+            Own::Complete => {
                 sent.push(tx_queue[*didadit_tx_idx].msg_id);
                 // Advance to next accepted message.
                 match find_next_accepted_tx(dispositions, *didadit_tx_idx + 1) {
@@ -765,7 +761,7 @@ impl SendingDidadit {
                     None => Some(Leave::Finished),
                 }
             }
-            Own::Received(_) => {
+            Own::Store(_) => {
                 fwd.push(FwdAction::Error(Error::SenderGivenData));
                 Some(Leave::Failed)
             }
@@ -839,34 +835,33 @@ impl ReceivingDidadit {
         self.didadit.receive_bytes(data);
         let mut fwd = Vec::new();
         let Self { didadit, receiving } = &mut self;
-        let left = drive(didadit, "recv", &mut fwd, |own, session, fwd| match own {
-            Own::Received(body) => {
-                if let Some(proposal) = receiving.proposals.get(receiving.index) {
-                    fwd.push(match proposal {
+        let left =
+            drive(didadit, "recv", &mut fwd, |own, session, fwd| match own {
+                Own::Store(body) => {
+                    match &receiving.proposals[receiving.index] {
                         Proposal::Message(prop) => {
-                            FwdAction::StoreMessage(prop.header.delivery(
+                            fwd.push(FwdAction::StoreMessage(prop.header.delivery(
                                 prop.header.bid.as_str().into(),
                                 bytes::Bytes::from(body),
-                            ))
+                            )));
+                            session.stored();
                         }
                         Proposal::Encapsulated { bid, .. } => {
-                            FwdAction::Error(Error::EncapsulatedOverDidadit(bid.to_string()))
+                            session.not_stored(&format!("encapsulated {bid} is not supported"));
                         }
-                    });
+                    }
+                    None
                 }
-                receiving.index += 1;
-                if receiving.index >= receiving.proposals.len() {
-                    return Some(Leave::Finished);
+                Own::Complete => {
+                    receiving.index += 1;
+                    if receiving.index >= receiving.proposals.len() {
+                        return Some(Leave::Finished);
+                    }
+                    // Prepare receiver for the next message.
+                    *session = DidaditSession::new_receiver();
+                    None
                 }
-                // Prepare receiver for the next message.
-                *session = DidaditSession::new_receiver();
-                None
-            }
-            Own::Sent => {
-                fwd.push(FwdAction::Error(Error::ReceiverSent));
-                Some(Leave::Failed)
-            }
-        });
+            });
         match left {
             None => (fwd, Transition::Binary(BinaryPhase::ReceivingDidadit(Box::new(self)))),
             Some(Leave::Failed) => (fwd, Transition::Done(End::Disconnect)),

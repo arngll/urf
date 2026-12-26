@@ -611,6 +611,36 @@ protocol is
 `urf_forward::abtp::Outbound` over `urf_forward::abtp::AbtpSession`.  See
 [abtp-wiring.md](../../ubbnode/design/abtp-wiring.md).
 
+## DIDADIT
+
+`urf_forward::didadit::session::DidaditSession` is one transfer of one
+file, in either direction.  Two programs drive it: the forward session,
+for the bodies of messages, and the BBS of `ubbnode`, for `DD` and `DDU`.
+
+The FINACK is the receiver's word that it has the file, and a sender may
+delete its copy when it reads one, so the receiver says it only when the
+file has been stored.  When every octet has arrived and the MD5 agrees,
+the session hands the file to its driver (`Action::Store`) and sends
+nothing.  The driver stores the file and says so (`stored`), and the
+session then sends the FINACK.  If the file cannot be stored, the driver
+gives the reason (`not_stored`), and the session sends an ERR with that
+reason.  What the sender says behind its FIN changes nothing, because the
+file has already arrived.
+
+An upload with `DDU` therefore fails, for its sender, exactly when
+`messagesd` did not take the message.  Once the message is stored the
+upload has succeeded.  The BBS then asks where the message was filed, to
+name it to the user, and if that request fails it says only that the file
+was stored.
+
+In a forward session the actions come in order and the first that fails
+ends the session, as with FBB bodies: the FINACK follows `StoreMessage`,
+and when the message cannot be stored the session ends without a FINACK.
+A message that a filter refuses, or whose BID the store already holds, is
+acknowledged, since the partner has no reason to send it again.  An
+encapsulated proposal (`FC`) cannot be received by DIDADIT and is
+answered with an ERR.
+
 ## FBB transfer headers
 
 A NUL terminates the title in the header, and a title is a subject, which

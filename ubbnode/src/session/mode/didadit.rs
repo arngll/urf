@@ -2,8 +2,8 @@
 
 use log::{info, warn};
 
+use messagesd_client::Error;
 use messagesd_client::message::Requester;
-use messagesd_client::{Error, Refusal};
 use urf_forward::didadit::block::InfoFields;
 use urf_forward::didadit::session::Action;
 use urf_forward::didadit::session::DidaditSession;
@@ -76,7 +76,7 @@ impl DidaditMode {
                     .map_err(|e| Failed::Protocol(e.to_string()))?;
                 let mut session = DidaditSession::new_sender(info, body);
                 session.on_connected();
-                let Action::SendComplete = exchange(&mut session, tty, state).await? else {
+                let Action::Complete = exchange(&mut session, tty, state).await? else {
                     return Err(Failed::Protocol("the receiver sent data".into()));
                 };
                 let now = self.mail.clock.now();
@@ -88,23 +88,35 @@ impl DidaditMode {
             Transfer::Upload => {
                 let mut session = DidaditSession::new_receiver();
                 session.on_connected();
-                let Action::TransferComplete { filename, body: received, .. } =
-                    exchange(&mut session, tty, state).await?
+                let Action::Store { filename, body } = exchange(&mut session, tty, state).await?
                 else {
                     return Err(Failed::Protocol("the receiver was told it had sent".into()));
                 };
-                let delivery = self.uploaded(state, filename.clone(), received);
-                let stored = self.mail.forward.receive_message(delivery).await?;
-                let sent = message::Area::sent_by(state.id.operator());
-                let name = self
-                    .mail
-                    .messages
-                    .places(stored)
-                    .await?
-                    .into_iter()
-                    .find(|name| name.area == sent)
-                    .ok_or(Error::Refused(Refusal::NotFound(stored)))?;
-                Ok(format!("stored {filename} as message {name}"))
+                let delivery = self.uploaded(state, filename.clone(), body);
+                let stored = self.mail.forward.receive_message(delivery).await;
+                match &stored {
+                    Ok(_) => session.stored(),
+                    Err(e) => session.not_stored(&e.to_string()),
+                }
+                exchange(&mut session, tty, state).await?;
+                Ok(match self.name_of(stored?, state).await {
+                    Some(name) => format!("stored {filename} as message {name}"),
+                    None => format!("stored {filename}"),
+                })
+            }
+        }
+    }
+
+    async fn name_of(&self, stored: message::Id, state: &State) -> Option<message::Name> {
+        let sent = message::Area::sent_by(state.id.operator());
+        match self.mail.messages.places(stored).await {
+            Ok(places) => places.into_iter().find(|name| name.area == sent),
+            Err(e) => {
+                warn!(
+                    "message {stored} from {} is stored, but its places cannot be read: {e}",
+                    state.id
+                );
+                None
             }
         }
     }
@@ -144,7 +156,7 @@ async fn exchange(
                     state.unless_idle(output, tty.send_raw(&bytes)).await?;
                 }
                 Action::Error(e) => return Err(Failed::Protocol(e)),
-                ended @ (Action::SendComplete | Action::TransferComplete { .. }) => {
+                ended @ (Action::Complete | Action::Store { .. }) => {
                     return Ok(ended);
                 }
             }
@@ -351,7 +363,7 @@ mod tests {
             Action::Error("remote error: duplicate BID: DIDAF4EGJ5QK".to_owned())
         );
         assert_eq!(upload.said, "*** DIDADIT failed: duplicate BID: DIDAF4EGJ5QK");
-        assert_eq!(upload.messagesd.stores.messages.message_count().unwrap(), 1);
+        assert_eq!(upload.messagesd.client.messages.message_count().await.unwrap(), 1);
     }
 
     #[tokio::test]

@@ -6,7 +6,7 @@ use crate::abtp::frame::{self, Frame};
 use crate::abtp::session::{AbtpSession, Transfer};
 use crate::abtp::{self, handshake};
 use crate::didadit::block::{self, Block, BlockType};
-use crate::didadit::session::DidaditSession;
+use crate::didadit::session::{self, DidaditSession};
 use crate::fbb::bodies::Bodies;
 use crate::fbb::lzhuf::{self, Framing};
 use crate::fbb::{b2, proposal, sid, transfer};
@@ -69,7 +69,11 @@ pub fn didadit(data: &[u8]) {
     receiver.on_connected();
     for chunk in chunks(data) {
         receiver.receive_bytes(chunk);
-        let _ = receiver.drain_actions();
+        for action in receiver.drain_actions() {
+            if let session::Action::Store { .. } = action {
+                receiver.stored();
+            }
+        }
     }
     let _ = urf::kiss::fended(data);
 }
