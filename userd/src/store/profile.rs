@@ -23,7 +23,7 @@ use urf_store::parse_db_timestamp;
 use crate::store::read_homebbs;
 use crate::store::schema;
 use crate::store::wp::do_update;
-use urf_store::actor::DbActor;
+use urf_store::actor::{DbActor, Syncs};
 
 /// Handle to the SQLite profile store.
 #[derive(Clone)]
@@ -34,12 +34,7 @@ pub struct Handle {
 impl Handle {
     /// Open a profile store backed by SQLite at `path`.
     pub fn open(path: &Path) -> Result<Self, StoreError> {
-        let db = DbActor::open(path, schema::PROFILE_SCHEMA, "profile-store")?;
-        db.write(|tx| {
-            tx.execute_batch(schema::WP_SCHEMA)?;
-            tx.execute_batch(schema::NUMBERS_SCHEMA)?;
-            Ok::<_, StoreError>(())
-        })?;
+        let db = DbActor::open(path, &schema::PROFILES_SCHEMA, Syncs::EachCommit, "profile-store")?;
         Ok(Self { db })
     }
 

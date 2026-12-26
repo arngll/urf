@@ -18,7 +18,7 @@ use crate::store::Error;
 use crate::store::message::permission;
 use crate::store::message::selection::{self, EMAIL_DST, ENTRIES, READABLE_BY_ANYONE};
 use crate::store::message::traffic;
-use crate::store::schema::{MESSAGE_SCHEMA, MESSAGE_SCHEMA_VERSION};
+use crate::store::schema::MESSAGE_SCHEMA;
 use messagesd_client::Refusal;
 use messagesd_client::forward::{Queued, Unsendable};
 use messagesd_client::message::{
@@ -27,7 +27,7 @@ use messagesd_client::message::{
 use urf::station;
 use urf_mail::message;
 use urf_mail::message::sequence;
-use urf_store::actor::{DbActor, Reader};
+use urf_store::actor::{DbActor, Reader, Syncs};
 use urf_store::error::StoreError;
 use urf_store::error::corrupt;
 use urf_store::{column_usize, param_usize, parse_db_timestamp};
@@ -73,8 +73,7 @@ impl Handle {
     /// Open (or create) a SQLite message store at `path` and spawn the
     /// actor thread that owns the connection.
     pub fn open(path: &Path, bbs: &station::Id) -> Result<Self, StoreError> {
-        let db =
-            DbActor::open_versioned(path, MESSAGE_SCHEMA, MESSAGE_SCHEMA_VERSION, "msg-store")?;
+        let db = DbActor::open(path, &MESSAGE_SCHEMA, Syncs::EachCommit, "msg-store")?;
         Ok(Self { db, bbs: *bbs })
     }
 

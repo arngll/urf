@@ -2,9 +2,13 @@
 
 //! Embedded SQL schema definitions for the message and HADR stores.
 
-pub const MESSAGE_SCHEMA_VERSION: i32 = 3;
+use std::num::NonZeroI32;
 
-pub const MESSAGE_SCHEMA: &str = "
+use urf_store::actor::Schema;
+
+pub const MESSAGE_SCHEMA: Schema = Schema {
+    version: NonZeroI32::new(3).unwrap(),
+    sql: "
 CREATE TABLE IF NOT EXISTS message_headers (
     id              INTEGER PRIMARY KEY,
     msg_type        TEXT    NOT NULL,
@@ -122,9 +126,12 @@ CREATE INDEX IF NOT EXISTS idx_headers_created     ON message_headers(created);
 CREATE INDEX IF NOT EXISTS idx_headers_readable    ON message_headers(readable_at, id);
 CREATE INDEX IF NOT EXISTS idx_headers_category    ON message_headers(msg_type, killed, to_call);
 CREATE INDEX IF NOT EXISTS message_headers_unrouted ON message_headers(id) WHERE routed_at IS NULL;
-";
+",
+};
 
-pub const HADR_SCHEMA: &str = "
+pub const HADR_SCHEMA: Schema = Schema {
+    version: NonZeroI32::new(1).unwrap(),
+    sql: "
 CREATE TABLE IF NOT EXISTS partner_stats (
     dst           TEXT    NOT NULL,
     partner_call  TEXT    NOT NULL,
@@ -144,4 +151,5 @@ CREATE TABLE IF NOT EXISTS destination_meta (
     selected_partner TEXT,
     last_auto_select INTEGER NOT NULL DEFAULT 0
 );
-";
+",
+};

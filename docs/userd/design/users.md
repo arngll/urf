@@ -36,7 +36,11 @@ call.
 
 `userd` keeps two SQLite files in one directory.  The directory is
 `userd.storage` in the station's configuration, or `station.storage` if
-that is not set ([config](../../stationd/config.md)).
+that is not set ([config](../../stationd/config.md)).  Each file records
+the version of its schema.  `userd` does not start if either has another
+version, or has tables and no version, and the commands that open
+`identity.db` themselves, such as `userd add-sysop`, fail for the same
+reason ([session-manager](../../stationd/design/session-manager.md)).
 
 `identity.db` holds the identities, in three tables:
 

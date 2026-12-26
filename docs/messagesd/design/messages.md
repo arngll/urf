@@ -29,8 +29,9 @@ through.
 
 `messagesd` owns two databases, `messages.db` and `hadr.db`, in the
 directory that its block of the configuration names
-([config](../../stationd/config.md)).  It refuses to start if the schema
-of `messages.db` is not of the version it needs
+([config](../../stationd/config.md)).  Each records the version of its
+schema, and `messagesd` does not start if either has another version, or
+has tables and no version
 ([session-manager](../../stationd/design/session-manager.md)).
 
 The first holds each message's header, body and attachments; the BIDs

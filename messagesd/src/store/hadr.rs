@@ -22,7 +22,7 @@ use urf::station;
 use urf_store::error::StoreError;
 
 use crate::store::schema;
-use urf_store::actor::DbActor;
+use urf_store::actor::{DbActor, Syncs};
 
 /// Minimum successes before a partner is eligible for selection.
 const MIN_SUCCESSES: u32 = 2;
@@ -40,7 +40,7 @@ pub struct Handle {
 impl Handle {
     /// Open a HADR store backed by SQLite at `path`.
     pub fn open(path: &Path) -> Result<Self, StoreError> {
-        let db = DbActor::open(path, schema::HADR_SCHEMA, "hadr-store")?;
+        let db = DbActor::open(path, &schema::HADR_SCHEMA, Syncs::EachCommit, "hadr-store")?;
         Ok(Self { db })
     }
 }

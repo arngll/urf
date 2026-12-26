@@ -2,6 +2,7 @@
 
 //! Design: [users](/docs/userd/design/users.md)
 
+use std::num::NonZeroI32;
 use std::path::Path;
 use urf_store::actor::Reader;
 
@@ -11,12 +12,14 @@ use rusqlite::{OptionalExtension, params};
 use super::totp::{self, Kept, Outcome, SECRET_BYTES, Secret, Step};
 use super::{Argon2Hash, Credentials, Flags, Role, Roles};
 use urf::station;
-use urf_store::actor::DbActor;
+use urf_store::actor::{DbActor, Schema, Syncs};
 use urf_store::{StoreError, parse_db_timestamp};
 use userd_client::auth::Code;
 use userd_client::srp;
 
-pub(crate) const SCHEMA: &str = "
+const SCHEMA: Schema = Schema {
+    version: NonZeroI32::new(1).unwrap(),
+    sql: "
 CREATE TABLE IF NOT EXISTS users (
     call          TEXT    PRIMARY KEY,
     password_hash TEXT    NOT NULL DEFAULT '',
@@ -37,7 +40,8 @@ CREATE TABLE IF NOT EXISTS totp (
     wrong_codes   INTEGER NOT NULL DEFAULT 0,
     refused_until TEXT
 );
-";
+",
+};
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Record {
@@ -66,7 +70,7 @@ pub struct Handle {
 
 impl Handle {
     pub fn open(path: &Path) -> Result<Self, StoreError> {
-        let db = DbActor::open(path, SCHEMA, "identity-store")?;
+        let db = DbActor::open(path, &SCHEMA, Syncs::EachCommit, "identity-store")?;
         Ok(Self { db })
     }
 

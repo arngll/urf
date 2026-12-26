@@ -7,7 +7,6 @@
 
 pub mod logic;
 
-use std::path::Path;
 use urf_store::actor::Reader;
 use urf_store::column_usize;
 
@@ -22,7 +21,6 @@ use urf_store::error::StoreError;
 use urf_store::error::corrupt;
 
 use crate::store::read_homebbs;
-use crate::store::schema;
 use urf_store::actor::DbActor;
 
 /// Handle to the SQLite WP store.
@@ -32,12 +30,6 @@ pub struct Handle {
 }
 
 impl Handle {
-    /// Open a WP store backed by SQLite at `path`.
-    pub fn open(path: &Path) -> Result<Self, StoreError> {
-        let db = DbActor::open(path, schema::WP_SCHEMA, "wp-store")?;
-        Ok(Self { db })
-    }
-
     pub(in crate::store) fn on(db: DbActor) -> Self {
         Self { db }
     }

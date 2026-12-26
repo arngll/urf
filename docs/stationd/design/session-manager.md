@@ -133,14 +133,30 @@ failure at the wrong moment.
 
 Every statement a store prepares goes through the connection's statement
 cache (`prepare_cached`), which holds more statements than the message
-store has.  The schema runs as a batch when the store is opened.
+store has.
 
-The message store records the version of its schema in the database, in
-SQLite's `user_version`.  A new database gets the schema and its version
-in one transaction.  A database that has any other version is refused, and
-the error names the file, the version found and the version wanted.
-Nothing changes a database from one schema to another, so the version goes
-up with every change to the schema.
+Every store records the version of its schema in the database, in
+SQLite's `user_version`.  Each names its version beside its schema, and
+`DbActor::open`, the only way to open a store, does the rest.  A database
+with nothing in it gets the schema and its version in one transaction.
+A database that has any other version is refused, and the error names the
+file, the version found and the version wanted.  One that has tables but
+no recorded version is refused in the same way, and the error gives the
+version found as 0, which is what SQLite returns when none was set.
+Without the check, a program would open a database whose tables are not
+the ones it was written for, and would fail later at some statement or
+misread what is there.
+
+Nothing changes a database from one schema to another, so the version
+goes up with every change to the schema.  The operator removes a database
+that is refused, or moves it elsewhere, and the program makes a new one
+when it next starts.  What the old one held is not carried over.
+
+A program that cannot open one of its stores exits with the error.
+`userd` and `messagesd` are then started again after a delay, as any
+program that ends is ([supervision](supervision.md)), and come up once
+the file is gone.  stationd itself does not start if it cannot open the
+heard list.
 
 ## 4. Architecture
 
@@ -547,15 +563,17 @@ link goes to `chatd`, and the user gets a ubbnode in chat or CONVERS mode
 ([conferences](../../chatd/design/conferences.md)).  Reading slash
 commands and formatting what is heard is in those modes.
 
-stationd is the only program that opens the heard list.  It records each
-station heard, trims the list, and answers for it on `heard.sock`, in the
-directory of the services' sockets.  The interface is the service `Heard`
-of `api/station`, whose one request asks for the newest entries on one
-port or on every port, up to the number that the configuration says to
-keep.  It is not on the station socket itself, because the parent that
-serves a session's station socket may be `telnet`, `ssh` or `webd`, which
-do not have the list.  `Lookup` gives its address, as it does for
-TTY-Link's socket (4.8), and ubbnode and `webd` ask stationd directly.
+stationd is the only program that opens the heard list, which is in
+`mheard.db` and records the version of its schema as every store does
+(section 3).  stationd records each station heard, trims the list, and
+answers for it on `heard.sock`, in the directory of the services'
+sockets.  The interface is the service `Heard` of `api/station`, whose
+one request asks for the newest entries on one port or on every port, up
+to the number that the configuration says to keep.  It is not on the
+station socket itself, because the parent that serves a session's station
+socket may be `telnet`, `ssh` or `webd`, which do not have the list.
+`Lookup` gives its address, as it does for TTY-Link's socket (4.8), and
+ubbnode and `webd` ask stationd directly.
 
 What both stationd and ubbnode use is in `urf`, because programs never
 depend on programs ([layering](../../design/layering.md)).  That

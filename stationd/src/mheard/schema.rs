@@ -2,7 +2,13 @@
 
 //! The embedded SQL schema of the heard-stations store.
 
-pub(super) const MHEARD_SCHEMA: &str = "
+use std::num::NonZeroI32;
+
+use urf_store::actor::Schema;
+
+pub(super) const MHEARD_SCHEMA: Schema = Schema {
+    version: NonZeroI32::new(1).unwrap(),
+    sql: "
 CREATE TABLE IF NOT EXISTS mheard (
     port        TEXT    NOT NULL,
     station     TEXT    NOT NULL,
@@ -16,4 +22,5 @@ CREATE TABLE IF NOT EXISTS mheard (
 );
 
 CREATE INDEX IF NOT EXISTS idx_mheard_last ON mheard(last_heard);
-";
+",
+};

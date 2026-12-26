@@ -26,7 +26,7 @@ use rusqlite::{Transaction, params};
 use urf::port;
 use urf::station;
 use urf::stationd::heard::{Entry, Heard, Mode};
-use urf_store::actor::{DbActor, Reader};
+use urf_store::actor::{DbActor, Reader, Syncs};
 use urf_store::error::{StoreError, corrupt};
 use urf_store::{db_path, param_usize};
 
@@ -51,7 +51,7 @@ impl Handle {
     /// Open an MHeard store backed by SQLite at `path`, remembering
     /// `keep` stations.
     pub(crate) fn open(path: &Path, keep: usize) -> Result<Self, StoreError> {
-        let db = DbActor::open_losing_last_commits(path, schema::MHEARD_SCHEMA, "mheard-store")?;
+        let db = DbActor::open(path, &schema::MHEARD_SCHEMA, Syncs::AtCheckpoints, "mheard-store")?;
         Ok(Self { db, keep })
     }
 

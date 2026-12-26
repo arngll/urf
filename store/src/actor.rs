@@ -14,6 +14,7 @@
 //! send a closure and block on a bounded(1) reply channel for the result,
 //! which carries any error.
 
+use std::num::NonZeroI32;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
 use std::time::Duration;
@@ -29,8 +30,6 @@ const STATEMENT_CACHE: usize = 128;
 
 /// Standard PRAGMA settings applied to every store connection.
 const PRAGMAS: &str = "PRAGMA foreign_keys = ON;";
-const SYNC_EACH_COMMIT: &str = "PRAGMA synchronous = FULL;";
-const SYNC_AT_CHECKPOINTS: &str = "PRAGMA synchronous = NORMAL;";
 
 const LOCK_RETRY: Duration = Duration::from_millis(10);
 
@@ -38,6 +37,44 @@ const WARN_AFTER_RETRIES: i32 = 500;
 
 const WAL: &str = "PRAGMA journal_mode = WAL;";
 const WAIT_FOR_WRITER: &str = "BEGIN IMMEDIATE; COMMIT;";
+
+pub struct Schema {
+    pub version: NonZeroI32,
+    pub sql: &'static str,
+}
+
+impl Schema {
+    fn create_or_check(&self, tx: &Transaction<'_>, database: &Path) -> Result<(), StoreError> {
+        let wanted = self.version.get();
+        let found: i32 = tx.query_row("PRAGMA user_version", [], |row| row.get(0))?;
+        let new: bool =
+            tx.query_row("SELECT NOT EXISTS (SELECT 1 FROM sqlite_schema)", [], |row| row.get(0))?;
+        if found == 0 && new {
+            tx.execute_batch(self.sql)?;
+            tx.pragma_update(None, "user_version", wanted)?;
+            return Ok(());
+        }
+        if found != wanted {
+            return Err(StoreError::SchemaVersion { database: database.to_owned(), found, wanted });
+        }
+        Ok(())
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+pub enum Syncs {
+    EachCommit,
+    AtCheckpoints,
+}
+
+impl Syncs {
+    fn pragma(self) -> &'static str {
+        match self {
+            Self::EachCommit => "PRAGMA synchronous = FULL;",
+            Self::AtCheckpoints => "PRAGMA synchronous = NORMAL;",
+        }
+    }
+}
 
 /// A boxed closure that runs on the actor thread.
 type Job = Box<dyn FnOnce(&Connection) + Send>;
@@ -58,34 +95,10 @@ pub struct DbActor {
 impl DbActor {
     /// Open a SQLite database at `path`, apply standard pragmas and the
     /// given schema, then spawn the actor thread.
-    pub fn open(path: &Path, schema: &'static str, thread_name: &str) -> Result<Self, StoreError> {
-        Self::open_syncing(SYNC_EACH_COMMIT, path, schema, thread_name)
-    }
-
-    pub fn open_versioned(
+    pub fn open(
         path: &Path,
-        schema: &'static str,
-        version: i32,
-        thread_name: &str,
-    ) -> Result<Self, StoreError> {
-        let db = Self::open(path, "", thread_name)?;
-        let database = path.to_owned();
-        db.write(move |tx| create_or_check(tx, database, schema, version))?;
-        Ok(db)
-    }
-
-    pub fn open_losing_last_commits(
-        path: &Path,
-        schema: &'static str,
-        thread_name: &str,
-    ) -> Result<Self, StoreError> {
-        Self::open_syncing(SYNC_AT_CHECKPOINTS, path, schema, thread_name)
-    }
-
-    fn open_syncing(
-        synchronous: &'static str,
-        path: &Path,
-        schema: &'static str,
+        schema: &Schema,
+        syncs: Syncs,
         thread_name: &str,
     ) -> Result<Self, StoreError> {
         let mut conn = Connection::open(path)?;
@@ -93,8 +106,8 @@ impl DbActor {
         conn.busy_handler(Some(wait_for_lock(path.to_owned())))?;
         wal(&conn)?;
         conn.execute_batch(PRAGMAS)?;
-        conn.execute_batch(synchronous)?;
-        immediate(&conn, |tx| tx.execute_batch(schema).map_err(StoreError::from))?;
+        conn.execute_batch(syncs.pragma())?;
+        immediate(&conn, |tx| schema.create_or_check(tx, path))?;
 
         let (tx, rx) = sync_channel::<Job>(CHANNEL_CAPACITY);
 
@@ -180,26 +193,6 @@ fn wal(conn: &Connection) -> Result<(), StoreError> {
             done => return done.map_err(StoreError::from),
         }
     }
-}
-
-fn create_or_check(
-    tx: &Transaction<'_>,
-    database: PathBuf,
-    schema: &str,
-    wanted: i32,
-) -> Result<(), StoreError> {
-    let found: i32 = tx.query_row("PRAGMA user_version", [], |row| row.get(0))?;
-    let new: bool =
-        tx.query_row("SELECT NOT EXISTS (SELECT 1 FROM sqlite_schema)", [], |row| row.get(0))?;
-    if found == 0 && new {
-        tx.execute_batch(schema)?;
-        tx.pragma_update(None, "user_version", wanted)?;
-        return Ok(());
-    }
-    if found != wanted {
-        return Err(StoreError::SchemaVersion { database, found, wanted });
-    }
-    Ok(())
 }
 
 fn immediate<T, E: From<StoreError>>(
