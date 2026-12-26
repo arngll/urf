@@ -1508,6 +1508,163 @@ async fn a_node_that_disconnects_a_circuit_held_abandons_it() {
     assert_eq!(held.abandoned().await, session::Closed::Normal);
 }
 
+fn asked_by(user: &str, dialled: &str) -> Frame {
+    let request = urf::netrom::codec::header::ConnectRequestInfo {
+        window: 4,
+        user: id(user),
+        node: id("VK2AAA"),
+        t1: None,
+    };
+    Frame::new(
+        NetworkHeader::new(id("VK2AAA").into(), id(dialled).into(), 7),
+        &TransportHeader::new(5, 9, 0, 0, Opcode::ConnectRequest),
+        &request.encode(),
+    )
+}
+
+fn answers(router: &mut Router, calls: &crate::listener::Arrivals) -> (station::Id, session::Session) {
+    let Some(Incoming::Circuit { user, held, .. }) = calls.try_take() else {
+        panic!("a NET/ROM call is offered held");
+    };
+    let mut answered = held.answer();
+    assert!(router.step(Picked::Nothing, router.now));
+    let mut session = answered.try_recv().expect("answered").expect("accepted");
+    assert!(matches!(session.try_recv(), Some(Received::Connected(_))));
+    (user, session)
+}
+
+fn acknowledgment_of_the_request(local: CircuitId) -> Frame {
+    Frame::new(
+        NetworkHeader::new(id("NJ7P-1").into(), id("VK2AAA").into(), 7),
+        &TransportHeader::new(5, 9, local.index, local.id, Opcode::ConnectAck),
+        &[4],
+    )
+}
+
+#[test]
+fn a_connect_request_repeated_is_acknowledged_again_and_changes_nothing() {
+    let (mut router, small, _large, _frames) = test_router();
+    let calls = listening_at(&router, "NJ7P-1");
+    let via = Via { id: id("VK2AAA"), port: small };
+    let (to_a, link) = session::attach();
+    router.links.adopt(link_to(via), link);
+    router.on_local(via, &asked_by("VK2AAA-3", "NJ7P-1"));
+    let (user, mut session) = answers(&mut router, &calls);
+    assert_eq!(user, id("VK2AAA-3"));
+    let first = CircuitId::new(1, 1);
+    let banner = Request::Data { pid: Pid::NetRom, data: Bytes::from_static(b"hello") };
+    assert!(router.step(Picked::Session(first, Ok(banner)), router.now));
+    let sent = netrom_frames_sent(&to_a);
+    assert_eq!(sent.len(), 2, "the acknowledgment and the banner");
+    assert_eq!(sent[0], acknowledgment_of_the_request(first));
+
+    router.on_local(via, &asked_by("VK2AAA-3", "NJ7P-1"));
+    assert_eq!(netrom_frames_sent(&to_a), [acknowledgment_of_the_request(first)]);
+    assert!(calls.try_take().is_none());
+    assert_eq!(session.try_recv(), None);
+    assert_eq!(router.circuits.len(), 1);
+}
+
+#[test]
+fn a_connect_request_from_another_user_ends_the_circuit_of_that_name_and_rings() {
+    let (mut router, small, _large, _frames) = test_router();
+    let calls = listening_at(&router, "NJ7P-1");
+    let via = Via { id: id("VK2AAA"), port: small };
+    let (to_a, link) = session::attach();
+    router.links.adopt(link_to(via), link);
+    router.on_local(via, &asked_by("VK2AAA-3", "NJ7P-1"));
+    let (_, mut session) = answers(&mut router, &calls);
+    let _ = netrom_frames_sent(&to_a);
+
+    router.on_local(via, &asked_by("VK2AAA-4", "NJ7P-1"));
+    assert_eq!(session.try_recv(), Some(Received::Closed(session::Closed::Reset)));
+    let (user, _second) = answers(&mut router, &calls);
+    assert_eq!(user, id("VK2AAA-4"));
+    let second = CircuitId::new(2, 2);
+    assert_eq!(netrom_frames_sent(&to_a), [acknowledgment_of_the_request(second)]);
+    assert_eq!(router.circuits.len(), 1);
+}
+
+#[test]
+fn a_connect_request_to_another_address_ends_the_circuit_of_that_name_and_rings() {
+    let (mut router, small, _large, _frames) = test_router();
+    let calls = listening_at(&router, "NJ7P-1");
+    let calls_to_another = listening_at(&router, "NJ7P-6");
+    let via = Via { id: id("VK2AAA"), port: small };
+    let (_to_a, link) = session::attach();
+    router.links.adopt(link_to(via), link);
+    router.on_local(via, &asked_by("VK2AAA-3", "NJ7P-1"));
+    let (_, mut session) = answers(&mut router, &calls);
+
+    router.on_local(via, &asked_by("VK2AAA-3", "NJ7P-6"));
+    assert_eq!(session.try_recv(), Some(Received::Closed(session::Closed::Reset)));
+    let (user, _second) = answers(&mut router, &calls_to_another);
+    assert_eq!(user, id("VK2AAA-3"));
+    assert_eq!(router.circuits.len(), 1);
+}
+
+#[test]
+fn a_connect_request_after_information_ends_the_circuit_of_that_name_and_rings() {
+    let (mut router, small, _large, _frames) = test_router();
+    let calls = listening_at(&router, "NJ7P-1");
+    let via = Via { id: id("VK2AAA"), port: small };
+    let (to_a, link) = session::attach();
+    router.links.adopt(link_to(via), link);
+    router.on_local(via, &asked_by("VK2AAA-3", "NJ7P-1"));
+    let (_, mut session) = answers(&mut router, &calls);
+    let first = CircuitId::new(1, 1);
+    router.on_local(via, &said_on(first, via, Opcode::Information, (0, 0), b"list"));
+    let typed = Received::Data { pid: Pid::NoLayer3, data: Bytes::from_static(b"list") };
+    assert_eq!(session.try_recv(), Some(typed));
+    let _ = netrom_frames_sent(&to_a);
+
+    router.on_local(via, &asked_by("VK2AAA-3", "NJ7P-1"));
+    assert_eq!(session.try_recv(), Some(Received::Closed(session::Closed::Reset)));
+    let (user, _second) = answers(&mut router, &calls);
+    assert_eq!(user, id("VK2AAA-3"));
+    let second = CircuitId::new(2, 2);
+    assert_eq!(netrom_frames_sent(&to_a), [acknowledgment_of_the_request(second)]);
+}
+
+#[test]
+fn a_connect_request_after_our_information_was_acknowledged_ends_the_circuit_and_rings() {
+    let (mut router, small, _large, _frames) = test_router();
+    let calls = listening_at(&router, "NJ7P-1");
+    let via = Via { id: id("VK2AAA"), port: small };
+    let (_to_a, link) = session::attach();
+    router.links.adopt(link_to(via), link);
+    router.on_local(via, &asked_by("VK2AAA-3", "NJ7P-1"));
+    let (_, mut session) = answers(&mut router, &calls);
+    let first = CircuitId::new(1, 1);
+    let banner = Request::Data { pid: Pid::NetRom, data: Bytes::from_static(b"hello") };
+    assert!(router.step(Picked::Session(first, Ok(banner)), router.now));
+    router.on_local(via, &said_on(first, via, Opcode::InformationAck, (0, 1), b""));
+
+    router.on_local(via, &asked_by("VK2AAA-3", "NJ7P-1"));
+    assert_eq!(session.try_recv(), Some(Received::Closed(session::Closed::Reset)));
+    let (user, _second) = answers(&mut router, &calls);
+    assert_eq!(user, id("VK2AAA-3"));
+}
+
+#[tokio::test]
+async fn a_connect_request_from_another_user_takes_the_place_of_one_not_answered_yet() {
+    let (mut router, small, _large, _frames) = test_router();
+    let calls = listening_at(&router, "NJ7P-1");
+    let via = Via { id: id("VK2AAA"), port: small };
+    let (_to_a, link) = session::attach();
+    router.links.adopt(link_to(via), link);
+    router.on_local(via, &asked_by("VK2AAA-3", "NJ7P-1"));
+    let Some(Incoming::Circuit { mut held, .. }) = calls.try_take() else {
+        panic!("a NET/ROM call is offered held");
+    };
+
+    router.on_local(via, &asked_by("VK2AAA-4", "NJ7P-1"));
+    assert_eq!(held.abandoned().await, session::Closed::Normal);
+    let (user, _second) = answers(&mut router, &calls);
+    assert_eq!(user, id("VK2AAA-4"));
+    assert_eq!(router.circuits.len(), 1);
+}
+
 #[test]
 fn a_circuit_asked_of_us_at_an_application_callsign_is_answered_from_it() {
     let (mut router, small, _large, _frames) = test_router();
