@@ -23,6 +23,7 @@ use winnow::prelude::*;
 use crate::email;
 
 mod area;
+mod subject;
 
 pub use area::{
     Area, Entry, MadeArea, Name, NotAName, NotAnArea, NotMakeable, Number, Numbered, Numbers, Span,

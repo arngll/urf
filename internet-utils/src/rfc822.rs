@@ -275,7 +275,7 @@ mod tests {
             headers(&header, "", &node()),
             "From: <vk2dot@n7lem-1>\r\n\
              To: <w1aw@n7lem-1>\r\n\
-             Subject: Hi X-Injected: yes\r\n\
+             Subject: Hi  X-Injected: yes\r\n\
              Date: Tue, 14 Nov 2023 22:13:20 +0000\r\n\
              Message-ID: <42@n7lem-1>\r\n"
         );
@@ -289,6 +289,23 @@ mod tests {
             headers(&header, "", &node()).lines().nth(2),
             Some("Subject: =?utf-8?B?w5xidW5n?=")
         );
+    }
+
+    #[test]
+    fn a_line_break_encoded_in_a_subject_or_a_name_is_a_space() {
+        let content = Content::parse(
+            "Subject: =?utf-8?Q?x=0D/EX=0DK_1?=\r\n\
+             Content-Type: multipart/mixed; boundary=B\r\n\
+             \r\n\
+             --B\r\n\
+             Content-Type: application/pdf\r\n\
+             Content-Disposition: attachment; filename*=utf-8''a%0D%0Ab.pdf\r\n\
+             \r\n\
+             73\r\n\
+             --B--\r\n",
+        );
+        assert_eq!(content.subject.as_str(), "x /EX K 1");
+        assert_eq!(content.attachments[0].name.as_str(), "a  b.pdf");
     }
 
     #[test]

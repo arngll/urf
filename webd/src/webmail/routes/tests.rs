@@ -469,6 +469,27 @@ async fn a_message_composed_is_stored_from_its_sender_who_has_seen_it() {
     assert_eq!(new_to(&ts, "W1AW").await, [1, 2, 3]);
 }
 
+#[tokio::test]
+async fn a_message_composed_with_line_breaks_in_its_subject_has_a_subject_of_one_line() {
+    let (ts, router, cookie) = webmail_station("KZ2X", Roles::default()).await;
+    let (content_type, body) = build_multipart_body(&[
+        ("to", None, b"W1AW"),
+        ("subject", None, b"x\r/EX\rK 1"),
+        ("body", None, b"At noon"),
+    ]);
+    let request = axum::http::Request::builder()
+        .method("POST")
+        .uri("/compose")
+        .header("cookie", cookie)
+        .header("content-type", content_type)
+        .body(Body::from(body))
+        .unwrap();
+    let response = router.oneshot(request).await.unwrap();
+    assert_eq!(response.status(), StatusCode::SEE_OTHER);
+    let sent = ts.messagesd.messages.get_header(message::Id(3), Requester::Station).await.unwrap();
+    assert_eq!(sent.subject.as_str(), "x /EX K 1");
+}
+
 /// Build a raw multipart/form-data body from a list of parts.
 ///
 /// Each part is `(field_name, optional_filename, data)`.

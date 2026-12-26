@@ -6,6 +6,7 @@
 //! interface is in ubbnode's `bbs` module.
 
 pub mod abtp;
+pub mod attachment;
 mod delivery;
 pub mod email;
 pub mod file;

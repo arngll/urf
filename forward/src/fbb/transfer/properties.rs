@@ -12,14 +12,6 @@ fn seven_digit_restart_is_rejected() {
     );
 }
 
-#[test]
-fn nul_title_is_rejected() {
-    assert_eq!(
-        encode("a\0b", b"", 0).map_err(|error| error.to_string()),
-        Err("transfer title contains NUL".to_owned())
-    );
-}
-
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(1024))]
 

@@ -341,6 +341,20 @@ mod tests {
     }
 
     #[test]
+    fn a_line_break_in_the_subject_or_a_files_name_adds_no_header_line() {
+        let mut em = em("CT", message::Type::Personal, b"body");
+        em.subject = "x\r\nBody: 0\r\n\r\nK 1".into();
+        em.files = vec![file("doc.txt\r\nFile: 9 b", b"ABCDE")];
+        assert_eq!(
+            String::from_utf8(em.encode()).unwrap(),
+            "MID: CT\r\nDate: 2024/01/15 14:30\r\nType: Private\r\nFrom: N7LEM\r\nTo: VK2DOT\r\n\
+             Subject: x  Body: 0    K 1\r\nMbo: RELAY\r\nContent-Type: text/plain\r\n\
+             Content-Transfer-Encoding: 8bit\r\nBody: 4\r\nFile: 5 doc.txt  File: 9 b\r\n\r\n\
+             bodyABCDE"
+        );
+    }
+
+    #[test]
     fn the_date_is_required_and_read_as_utc() {
         assert_eq!(
             Em::parse(b"MID: X\r\nType: Private\r\nBody: 0\r\n\r\n"),

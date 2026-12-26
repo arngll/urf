@@ -961,6 +961,21 @@ fn the_transfer_title_is_the_subject() {
 }
 
 #[test]
+fn a_subject_with_a_nul_goes_out_by_fbb_with_a_space_for_it() {
+    let mut entry = crate::test_util::tx_entry(5, "5_N7LEM", "VK2DOT", b"body");
+    entry.subject = "Fifth\0try".into();
+    let session = AwaitingSid::new_outgoing(&partner(), vec![entry]);
+    let (_, next) = greeted(session, "[FBB-7.0.10-FHB$]");
+
+    let (actions, _) = step_line(expect_line(next), "FS +");
+
+    let FwdAction::Send(frame) = &actions[0] else {
+        panic!("expected Send, got {:?}", actions[0]);
+    };
+    assert_eq!(frame[..19], *b"\x01\x11Fifth try\x00000000\x00");
+}
+
+#[test]
 fn a_long_subject_is_cut_to_the_title_limit_on_a_character_boundary() {
     let mut entry = crate::test_util::tx_entry(5, "5_N7LEM", "VK2DOT", b"body");
     entry.subject = "é".repeat(200);
@@ -1675,6 +1690,14 @@ fn an_mbl_message_without_a_subject_is_titled_by_its_bid() {
         FwdAction::Send(
             b"SP K1ABC @ NOAM\r1_N7LEM\rR:241226/1200Z 1@N7LEM ubb\r\nHello\r\n/EX\r".to_vec()
         )
+    );
+}
+
+#[test]
+fn an_mbl_subject_with_line_breaks_in_it_is_one_line() {
+    assert_eq!(
+        sent_as_text(false, "x\r/EX\rK 1", b"Hello"),
+        FwdAction::Send(b"SP K1ABC @ NOAM\rx /EX K 1\rHello\r/EX\r".to_vec())
     );
 }
 

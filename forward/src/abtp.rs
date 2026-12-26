@@ -382,6 +382,13 @@ mod tests {
     }
 
     #[test]
+    fn a_subject_with_line_breaks_in_an_envelope_is_read_as_one_line() {
+        let payload = br#"{"msg_type":"P","from":"N7LEM","to":"VK2DOT","at":"","bid":"1_N7LEM","subject":"x\r/EX\rK 1"}"#;
+        let (envelope, _) = Envelope::decode(&[&payload[..], b"\0"].concat()).unwrap();
+        assert_eq!(envelope.subject.as_str(), "x /EX K 1");
+    }
+
+    #[test]
     fn an_empty_body_decodes_as_empty() {
         let payload = envelope().encode(b"");
         assert_eq!(Envelope::decode(&payload), Ok((envelope(), &b""[..])));

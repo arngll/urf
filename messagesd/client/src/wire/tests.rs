@@ -463,6 +463,20 @@ fn what_became_of_queuing_messages_for_a_partner_reads_back_as_it_was() {
 }
 
 #[test]
+fn a_line_break_in_a_delivery_is_read_as_a_space() {
+    let read = forward::read_delivery(Some(v1::Delivery {
+        r#type: v1::MessageType::Personal.into(),
+        dst: Some(super::destination(&testing::station("VK2DOT", ""))),
+        subject: "x\r/EX\rK 1".into(),
+        attachments: vec![v1::NewAttachment { name: "a\nb".into(), ..Default::default() }],
+        ..Default::default()
+    }))
+    .unwrap();
+    assert_eq!(read.subject.as_str(), "x /EX K 1");
+    assert_eq!(read.attachments[0].name.as_str(), "a b");
+}
+
+#[test]
 fn an_outcome_reads_back_as_it_was() {
     let rtt = Duration::from_millis(1_250);
     let w1aw = station::Id::parse("W1AW-1").unwrap();

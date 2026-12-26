@@ -37,7 +37,15 @@ fn a_line_of_80_columns_is_whole_and_a_longer_one_is_cut_to_80() {
 fn a_subject_with_control_characters_stays_on_one_line_and_sends_none_of_them() {
     assert_eq!(
         text("VK2DOT", "Lunch\r\n\u{1b}[2Jcaf\u{e9}\u{7}"),
-        "\n*** N7LEM: new message from VK2DOT: Lunch[2Jcaf\u{e9}\n"
+        "\n*** N7LEM: new message from VK2DOT: Lunch   [2Jcaf\u{e9} \n"
+    );
+}
+
+#[test]
+fn a_sender_with_control_characters_stays_on_one_line_and_sends_none_of_them() {
+    assert_eq!(
+        text("VK2\r\n\u{1b}DOT", "Lunch"),
+        "\n*** N7LEM: new message from VK2DOT: Lunch\n"
     );
 }
 

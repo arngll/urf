@@ -697,6 +697,28 @@ fn a_stored_row_whose_bid_is_blank_is_refused_as_corrupt() {
 }
 
 #[test]
+fn a_stored_row_whose_subject_or_attachments_name_has_a_line_break_is_read_as_one_line() {
+    let dir = tempfile::tempdir().unwrap();
+    let db_path = dir.path().join("test.db");
+    let store = Handle::open(&db_path, &urf::station::testing::id("N7LEM")).unwrap();
+    let mut new = make_message("VK2DOT", message::Type::Personal);
+    new.attachments = vec![urf_mail::Attachment::octet_stream("a.txt".into(), &b"73"[..])];
+    let id = store.create_message(new, "a").unwrap();
+    Connection::open(&db_path)
+        .unwrap()
+        .execute_batch(
+            "UPDATE message_headers SET subject = 'x' || char(13) || 'K 1'; \
+             UPDATE attachments SET name = 'a' || char(10) || 'b';",
+        )
+        .unwrap();
+
+    let header = store.get_header(id).unwrap().unwrap();
+
+    assert_eq!(header.subject.as_str(), "x K 1");
+    assert_eq!(header.attachments[0].name.as_str(), "a b");
+}
+
+#[test]
 fn a_reroute_takes_back_what_was_routed_and_not_sent_and_leaves_the_rest() {
     let store = test_store();
     let old = station::Id::parse("N0OLD").unwrap();
