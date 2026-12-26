@@ -527,8 +527,7 @@ impl RelayConfig {
             return Ok(None);
         };
         let fallback_to_relay = kdl_bool(relay, "fallback_to_relay")?.unwrap_or(false);
-        let authenticate = kdl_bool(relay, "authenticate")?.unwrap_or(false);
-        Ok(Some(Self { tcp, fallback_to_relay, authenticate }))
+        Ok(Some(Self { tcp, fallback_to_relay }))
     }
 }
 

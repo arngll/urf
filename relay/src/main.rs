@@ -10,28 +10,24 @@ use internet_utils::services;
 use urf::packetd::Protocol;
 use urf::stationd::lookup::{Lookup, Service};
 use urf_config::RelayConfig;
-use urf_relay::Login;
+use userd_client::auth::AuthService;
 
 const MONITOR: usize = 1;
 
 struct Station {
-    login: Login,
+    auth: AuthService,
     packet: Protocol,
     bbs: Option<messagesd_client::forward::Handle>,
 }
 
 impl Station {
-    async fn found(given: &Given, checks: bool, lookup: &Lookup) -> anyhow::Result<Self> {
+    async fn found(given: &Given, lookup: &Lookup) -> anyhow::Result<Self> {
         let config = urf_config::load(&given.config)?;
-        let login = if checks {
-            Login::Checked(Box::new(services::userd(lookup).await?.auth))
-        } else {
-            Login::Open
-        };
+        let auth = services::userd(lookup).await?.auth;
         let messagesd = lookup.find(Service::Messagesd).await.context("cannot find messagesd")?;
         let messagesd = messagesd_client::Client::at(&messagesd);
         let bbs = config.mail().map(|mail| messagesd.forward(&mail.forward_remotes));
-        Ok(Self { login, packet: packetd(lookup).await, bbs })
+        Ok(Self { auth, packet: packetd(lookup).await, bbs })
     }
 }
 
@@ -49,10 +45,10 @@ async fn converse(
     given: Given,
     lookup: Lookup,
 ) -> anyhow::Result<()> {
-    match Station::found(&given, settings.authenticate, &lookup).await {
-        Ok(Station { login, packet, bbs }) => {
+    match Station::found(&given, &lookup).await {
+        Ok(Station { auth, packet, bbs }) => {
             let fallback = settings.fallback_to_relay;
-            urf_relay::serve(client, given.remote, fallback, &login, &packet, bbs.as_ref()).await?;
+            urf_relay::serve(client, given.remote, fallback, &auth, &packet, bbs.as_ref()).await?;
         }
         Err(why) => log::error!("Relay {}: hanging up: {why:#}", given.remote),
     }

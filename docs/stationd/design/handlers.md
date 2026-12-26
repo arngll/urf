@@ -123,7 +123,7 @@ the station socket.
 | `nntp` | the addresses | nothing | `userd`, `messagesd` |
 | `imap` | the addresses | nothing | `userd`, `messagesd` |
 | `ftp` | the addresses, and the range of passive ports | nothing | `userd`, `messagesd` |
-| `relay` | the addresses, `authenticate` and `fallback_to_relay` | whether the station has a BBS, and the forwarding partners | `messagesd`, `userd` if it checks passwords, and packetd |
+| `relay` | the addresses, and `fallback_to_relay` | whether the station has a BBS, and the forwarding partners | `userd`, `messagesd` and packetd |
 | `finger` | the addresses | nothing | `userd` |
 
 `smtp` needs to know of the gateway because it accepts mail for an
@@ -238,10 +238,10 @@ available, closes the connection, and logs the reason.  The replies are
 `smtp` does the same if it cannot read the file that `URF_CONFIG` names,
 and `relay`, which has no such reply, hangs up.
 
-`relay` asks `userd` the question if it checks passwords, and hangs up
-without a word if there is no answer.  If `messagesd` is away it hangs up
-once the client has logged in to forward mail.  A gateway login needs no
-messages and goes on.
+`relay` asks `userd` the question, and hangs up without a word if there
+is no answer.  If `messagesd` is away it hangs up once the client has
+logged in to forward mail.  A gateway login needs no messages and goes
+on.
 
 `userd` may also stop answering after the client was greeted.  A login
 that it does not answer within five seconds (`userd_client::unless_answered`)

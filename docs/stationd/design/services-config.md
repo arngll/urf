@@ -51,10 +51,9 @@ services {
         address tcp "127.0.0.1" 79
     }
 
-    // The FBB/Winlink relay port checks no password, as LinBPQ's
-    // does; bind it to loopback and put a proxy in front when the
-    // network is not trusted.  Only here: there is no top-level
-    // relay block.
+    // The FBB/Winlink relay port takes passwords in the clear; bind
+    // it to loopback and put a proxy in front when the network is
+    // not trusted.  Only here: there is no top-level relay block.
     relay {
         address tcp "127.0.0.1" 8772
         fallback_to_relay #false

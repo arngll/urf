@@ -262,7 +262,6 @@ pub struct RelayConfig {
     pub tcp: services::Bindings,
     /// Send a warning message when the CMS is unavailable.
     pub fallback_to_relay: bool,
-    pub authenticate: bool,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]

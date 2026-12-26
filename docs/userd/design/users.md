@@ -495,7 +495,13 @@ is `local`, which allows it on the loopback listener that an operator runs
 for their own machine.  SSH has no such setting, because a caller over SSH
 has always logged in.
 
-The decision is made once, by the program that starts the session's
+The relay port places a call for a client that logs in to the PAT gateway
+([config](../../stationd/config.md), `services.relay`).  It checks the
+password of every caller and has no setting that turns the check off, so
+each call it places is for a caller who proved the callsign the call is
+made from.
+
+For an interactive session the decision is made once, by the program that starts the session's
 program, and is kept with the caller as `Caller::may_transmit`.  stationd
 tells `telnet` what the listener allows a caller who has proved nothing
 ([handlers](../../stationd/design/handlers.md)).  The session's program is

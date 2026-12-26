@@ -191,7 +191,6 @@ static RELAY: Section = Section {
     keys: &[
         key("address", Type::Addresses(&LISTENER_ADDRESS)),
         key("fallback_to_relay", Type::Value),
-        key("authenticate", Type::Value),
     ],
 };
 

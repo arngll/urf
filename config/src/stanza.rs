@@ -134,7 +134,6 @@ pub(super) fn finger(finger: &crate::FingerConfig) -> KdlNode {
 pub(super) fn relay(relay: &crate::RelayConfig) -> KdlNode {
     let mut c = bindings(&relay.tcp);
     c.push(value("fallback_to_relay", relay.fallback_to_relay));
-    c.push(value("authenticate", relay.authenticate));
     block("relay", c)
 }
 

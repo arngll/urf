@@ -44,7 +44,7 @@ use urf::circuit;
 use urf::circuit::{Circuit, Close, Reason, Received};
 use urf::packetd::ProtocolError;
 use urf::transport::{NoSuchPort, endpoint_for};
-use userd_client::auth::Refused;
+use userd_client::auth::{AuthService, Refused};
 use userd_client::{Unanswered, unless_answered};
 
 /// Maximum input line length.
@@ -101,11 +101,6 @@ pub(crate) fn login_mode(password: &str) -> Result<Mode, Refusal> {
         number => Some(number.parse().map_err(|_| Refusal::NotAPort(number.to_owned()))?),
     };
     Ok(Mode::Pat { port, remote })
-}
-
-pub enum Login {
-    Open,
-    Checked(Box<userd_client::auth::AuthService>),
 }
 
 #[derive(Debug, Default)]
@@ -254,7 +249,7 @@ pub async fn serve<S: AsyncRead + AsyncWrite + Unpin + Send>(
     stream: S,
     addr: SocketAddr,
     fallback_to_relay: bool,
-    login: &Login,
+    auth: &AuthService,
     packet: &urf::packetd::Protocol,
     forward: Option<&messagesd_client::forward::Handle>,
 ) -> io::Result<()> {
@@ -271,13 +266,10 @@ pub async fn serve<S: AsyncRead + AsyncWrite + Unpin + Send>(
 
     framed.get_mut().write_all(b"Password :\r\n").await?;
 
-    // By default the relay port does not check the password, as in LinBPQ
-    // (DataSocket_ReadRelay in TelnetV6.c).  Authentication happens in
-    // the BBS forwarding protocol, not here.
     let Some(password_line) = login_line(&mut framed).await? else { return Ok(()) };
     let password = password_line.trim();
 
-    match admitted(call, password, login, packet, addr).await {
+    match admitted(call, password, auth, packet, addr).await {
         Ok(Admitted::Relay) => {}
         Ok(Admitted::Pat { remote, circuit }) => {
             send_line(framed.get_mut(), &format!("Connected to {remote}")).await?;
@@ -307,18 +299,16 @@ enum Admitted {
 async fn admitted(
     call: station::Id,
     password: &str,
-    login: &Login,
+    auth: &AuthService,
     packet: &urf::packetd::Protocol,
     addr: SocketAddr,
 ) -> Result<Admitted, Refusal> {
-    if let Login::Checked(auth) = login {
-        let secret = password.split('$').next().unwrap_or_default();
-        match unless_answered(call, auth.log_in("Relay", call.operator(), secret)).await {
-            Ok(Ok(_)) => {}
-            Ok(Err(Refused::Disabled)) => return Err(Refusal::Disabled),
-            Ok(Err(Refused::WrongPassword)) => return Err(Refusal::WrongPassword),
-            Err(Unanswered) => return Err(Refusal::PasswordUnchecked),
-        }
+    let secret = password.split('$').next().unwrap_or_default();
+    match unless_answered(call, auth.log_in("Relay", call.operator(), secret)).await {
+        Ok(Ok(_)) => {}
+        Ok(Err(Refused::Disabled)) => return Err(Refusal::Disabled),
+        Ok(Err(Refused::WrongPassword)) => return Err(Refusal::WrongPassword),
+        Err(Unanswered) => return Err(Refusal::PasswordUnchecked),
     }
     match login_mode(password)? {
         Mode::Relay => Ok(Admitted::Relay),

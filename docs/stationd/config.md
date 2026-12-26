@@ -799,12 +799,17 @@ for the web pages.
 ### `services.relay`
 
 The FBB relay port.  A caller gives a callsign and a password, and the
-port accepts the mail that the caller forwards.  A password of the form
+port accepts the mail that the caller forwards.  The password is the one
+the caller has at the station, and a caller who gives a wrong one, has
+none, or whose account is disabled is refused.  A password of the form
 `password$port$call` is a PAT gateway login, as it is in LinBPQ.  In
 that case the station calls `call` from the caller's callsign, over
 AX.25 on the port named by `port`, or by NET/ROM if that is `0`.  It
 reports `Connected to call`, or why the call failed, and joins the
-caller to the call until either end hangs up.  A station with no
+caller to the call until either end hangs up.  In a gateway login the
+part before the first `$` is the caller's password, and the station
+places no call until it has checked it
+([users](../userd/design/users.md), "Who may transmit").  A station with no
 `services.bbs` takes no mail on the port: it answers the caller's SID with
 `FQ` and disconnects.  PAT gateway logins work there as anywhere.
 
@@ -812,7 +817,6 @@ caller to the call until either end hangs up.  A station with no
 | --- | --- | --- | --- |
 | `services.relay.address` | `tcp "host" port`, repeats | none | As `services.telnet.address`. |
 | `services.relay.fallback_to_relay` | bool | `#false` | Tell a caller whose login fails that relay is available. |
-| `services.relay.authenticate` | bool | `#false` | Check the caller's password, or the part of a PAT gateway login before the first `$`, against the identity database, and refuse a wrong one or a disabled account. Unchecked, as LinBPQ's relay is, by default. |
 
 ### `services.beacons`
 
