@@ -754,6 +754,66 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn the_sysop_gives_a_first_password_to_a_callsign_that_has_no_profile() {
+        const FORM: &str = "name=&homebbs=&qth=&zip=&page_len=20&password=hunter2";
+        let (ts, _cancel) = testkit::messagesd::spawn_station();
+        add_sysop(&ts).await;
+        let app = app_for(&ts);
+        let vk2dot = urf::station::testing::who("VK2DOT");
+
+        let (status, page) = get_as_sysop(&app, "/mail-admin/user/VK2DOT").await;
+        assert_eq!(status, StatusCode::OK);
+        for field in [
+            r#"<form method="post" action="/mail-admin/user/VK2DOT">"#,
+            r#"<input type="text" name="name" value="">"#,
+            r#"<input type="password" name="password">"#,
+        ] {
+            assert!(page.contains(field), "{field} in {page}");
+        }
+        assert_eq!(ts.users.profiles.get(&vk2dot).await.unwrap(), None, "the page makes no user");
+
+        let status = post_as_sysop(&app, "/mail-admin/user/VK2DOT", "same-origin", FORM).await;
+        assert_eq!(status, StatusCode::OK);
+        let login = ts.users.auth.log_in("WebMail", &vk2dot, "hunter2").await.unwrap();
+        assert!(login.is_ok(), "VK2DOT logs in with the password the sysop gave");
+    }
+
+    #[tokio::test]
+    async fn the_list_of_users_opens_the_page_of_the_callsign_the_sysop_types() {
+        let (ts, _cancel) = testkit::messagesd::spawn_station();
+        add_sysop(&ts).await;
+        let app = app_for(&ts);
+
+        let (status, page) = get_as_sysop(&app, "/mail-admin/users").await;
+        assert_eq!(status, StatusCode::OK);
+        assert!(page.contains(r#"<form method="get" action="/mail-admin/user">"#), "{page}");
+        assert!(page.contains(r#"<input type="text" name="call" required>"#), "{page}");
+
+        let request = Request::builder()
+            .uri("/mail-admin/user?call=vk2dot")
+            .header("authorization", SYSOP)
+            .body(axum::body::Body::empty())
+            .unwrap();
+        let response = app.clone().oneshot(request).await.unwrap();
+        assert_eq!(response.status(), StatusCode::SEE_OTHER);
+        assert_eq!(response.headers()[header::LOCATION], "/mail-admin/user/VK2DOT");
+    }
+
+    #[tokio::test]
+    async fn text_that_is_not_a_callsign_opens_no_users_page() {
+        let (ts, _cancel) = testkit::messagesd::spawn_station();
+        add_sysop(&ts).await;
+        let app = app_for(&ts);
+        for path in [
+            "/mail-admin/user/not%20a%20call",
+            "/mail-admin/user?call=not+a+call",
+            "/mail-admin/user?call=",
+        ] {
+            assert_eq!(get_as_sysop(&app, path).await.0, StatusCode::BAD_REQUEST, "{path}");
+        }
+    }
+
+    #[tokio::test]
     async fn the_expert_box_a_sysop_ticks_is_kept_until_it_is_cleared() {
         const TICKED: &str = "name=Hiram&homebbs=&qth=&zip=&page_len=20&expert=1";
         const CLEARED: &str = "name=Hiram&homebbs=&qth=&zip=&page_len=20";
