@@ -117,11 +117,12 @@ async fn queue_for(
         Ok(Queuing::NotAPartner) => format!("BBS {partner} not found\n"),
         Ok(Queuing::Queued(queued)) => chosen
             .iter()
-            .map(|(message, id)| match id {
-                Some(id) if queued.contains(&Queued::Queued(*id)) => {
-                    format!("Message {message} queued for {partner}\n")
+            .map(|(message, id)| match queued.iter().find(|queued| Some(queued.id()) == *id) {
+                Some(Queued::Queued(_)) => format!("Message {message} queued for {partner}\n"),
+                Some(Queued::Unsendable { why, .. }) => {
+                    format!("Message {message} {why}, so it is not queued for {partner}\n")
                 }
-                _ => format::not_found(message),
+                Some(Queued::NotFound(_)) | None => format::not_found(message),
             })
             .collect(),
         Err(e) => format!("*** FWD: {e}\n"),

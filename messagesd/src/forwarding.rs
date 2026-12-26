@@ -154,25 +154,6 @@ impl Forwarding {
         Ok(destinations)
     }
 
-    fn sendable(
-        remote: &station::Id,
-        store: &message_store::Handle,
-    ) -> Result<Vec<message::Header>, StoreError> {
-        let mut sendable = Vec::new();
-        for msg_id in store.pending_for_remote(remote)? {
-            let Some(header) = store.get_header(msg_id)? else { continue };
-
-            // Skip killed/held messages
-            if header.killed || header.held {
-                continue;
-            }
-            if matches!(header.dst, message::Destination::Station { .. }) {
-                sendable.push(header);
-            }
-        }
-        Ok(sendable)
-    }
-
     pub(crate) fn is_due(
         &self,
         remote: &station::Id,
@@ -180,7 +161,7 @@ impl Forwarding {
         now: Timestamp,
     ) -> Result<bool, StoreError> {
         let Some(partner) = self.find(remote) else { return Ok(false) };
-        Ok(!Self::sendable(remote, store)?.is_empty()
+        Ok(!store.pending_for_partner(remote)?.is_empty()
             || (partner.config.abtp.is_none() && self.reverse_due(remote, now)))
     }
 
@@ -192,7 +173,7 @@ impl Forwarding {
     ) -> Result<Vec<TxEntry>, store::Error> {
         let mut queue = Vec::new();
 
-        for header in Self::sendable(remote, store)? {
+        for header in store.pending_for_partner(remote)? {
             let msg_id = header.id;
             let message::Destination::Station { to, at } = &header.dst else { continue };
             let body = r_line::stamp(&store.read_body(msg_id)?, header.created, msg_id, &self.bbs);
@@ -376,7 +357,7 @@ impl Forwarding {
             .iter()
             .map(|partner| {
                 let id = &partner.config.id;
-                let queued = store.pending_for_remote(id)?.len();
+                let queued = store.pending_for_partner(id)?.len();
                 Ok((*id, Partner { config: partner.config.clone(), queued }))
             })
             .collect()
@@ -388,7 +369,7 @@ impl Forwarding {
         remote: &station::Id,
     ) -> Result<Option<Partner>, StoreError> {
         let Some(partner) = self.find(remote) else { return Ok(None) };
-        let queued = store.pending_for_remote(remote)?.len();
+        let queued = store.pending_for_partner(remote)?.len();
         Ok(Some(Partner { config: partner.config.clone(), queued }))
     }
 

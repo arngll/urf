@@ -98,8 +98,11 @@ LinBPQ's (`BBSUtilities.c` 13012-13035, `MailCommands.c` 504-640).
   the configuration from the prompt.
 - `FWD <partner> SEND <msglist>` queues the messages for the partner
   regardless of what routing decided, and says `Message /AREA/N queued for
-  P` or `not found` for each.  In LinBPQ, the sysop does this by setting a
-  message's forward bits in the web editor.
+  P` or `not found` for each.  A message that would not be sent to a partner
+  is not queued, and the answer says why: it is killed or held, it is
+  traffic that a handler has claimed or done, or it is addressed to the
+  Internet and goes out through the gateway.  In LinBPQ, the sysop does this
+  by setting a message's forward bits in the web editor.
 - `REROUTEMSGS` (`REROUTE`) reroutes every message that has been routed
   but not yet sent, unless it has been killed, or is traffic that a
   handler has claimed or done.  It discards the earlier routing, empties the message's queue, and applies the

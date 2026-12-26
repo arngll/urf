@@ -720,7 +720,18 @@ message QueuedMessages {
 
 message QueuedMessage {
   uint32 id = 1;
-  bool found = 2;
+  QueuedOutcome outcome = 2;
+}
+
+enum QueuedOutcome {
+  QUEUED_OUTCOME_UNSPECIFIED = 0;
+  QUEUED_OUTCOME_QUEUED = 1;
+  QUEUED_OUTCOME_NOT_FOUND = 2;
+  QUEUED_OUTCOME_KILLED = 3;
+  QUEUED_OUTCOME_HELD = 4;
+  QUEUED_OUTCOME_DONE = 5;
+  QUEUED_OUTCOME_CLAIMED = 6;
+  QUEUED_OUTCOME_TO_INTERNET = 7;
 }
 
 enum CallOutcome {

@@ -19,6 +19,7 @@ use crate::store::message::selection::{self, EMAIL_DST, ENTRIES, READABLE_BY_ANY
 use crate::store::message::traffic;
 use crate::store::schema::{MESSAGE_SCHEMA, MESSAGE_SCHEMA_VERSION};
 use messagesd_client::Refusal;
+use messagesd_client::forward::{Queued, Unsendable};
 use messagesd_client::message::{
     Category, Found, Reference, Requester, Scope, Sequence, SequenceMark, Traffic,
 };
@@ -540,6 +541,26 @@ impl Handle {
         self.db.write(move |conn| do_enqueue_for_remotes(conn, msg_id, &remotes, now))
     }
 
+    pub fn queue_for_partner(
+        &self,
+        id: message::Id,
+        partner: &station::Id,
+        now: Timestamp,
+    ) -> Result<Queued, StoreError> {
+        let partner = *partner;
+        self.db.write(move |tx| {
+            let conn = Reader::of(tx);
+            let Some(header) = do_get_header(&conn, id)? else {
+                return Ok(Queued::NotFound(id));
+            };
+            if let Some(why) = unsendable_to_partner(&conn, &header)? {
+                return Ok(Queued::Unsendable { id, why });
+            }
+            do_enqueue_for_remotes(tx, id, &[partner], now)?;
+            Ok(Queued::Queued(id))
+        })
+    }
+
     /// Confirm successful delivery of a message to a remote.
     ///
     /// Deletes the queue entry.  If no queue entries remain for this message,
@@ -559,7 +580,15 @@ impl Handle {
     /// Excludes killed, held, and done messages.
     pub fn pending_for_remote(&self, remote: &station::Id) -> Result<Vec<message::Id>, StoreError> {
         let remote = *remote;
-        self.db.read(move |conn| do_pending_for_remote(conn, &remote))
+        self.db.read(move |conn| conn.snapshot(|conn| do_pending_for_remote(conn, &remote)))
+    }
+
+    pub fn pending_for_partner(
+        &self,
+        partner: &station::Id,
+    ) -> Result<Vec<message::Header>, StoreError> {
+        let partner = *partner;
+        self.db.read(move |conn| conn.snapshot(|conn| do_pending_for_partner(conn, &partner)))
     }
 }
 
@@ -1253,19 +1282,56 @@ fn do_pending_for_remote(
     conn: &Reader<'_>,
     remote: &station::Id,
 ) -> Result<Vec<message::Id>, StoreError> {
-    let mut stmt = conn.prepare_cached(
-        "SELECT sq.msg_id FROM send_queue sq \
-             JOIN headers mh ON sq.msg_id = mh.id \
-             WHERE sq.remote_id = ?1 \
-               AND mh.killed = 0 \
-               AND mh.held = 0 \
-               AND mh.done = 0 \
-             ORDER BY sq.msg_id",
-    )?;
+    let mut pending = Vec::new();
+    for header in queued_for(conn, remote)? {
+        if unsendable(conn, &header)?.is_none() {
+            pending.push(header.id);
+        }
+    }
+    Ok(pending)
+}
 
-    let rows = stmt.query_map(params![remote.to_string()], |row| Ok(message::Id(row.get(0)?)))?;
+fn do_pending_for_partner(
+    conn: &Reader<'_>,
+    partner: &station::Id,
+) -> Result<Vec<message::Header>, StoreError> {
+    let mut pending = Vec::new();
+    for header in queued_for(conn, partner)? {
+        if unsendable_to_partner(conn, &header)?.is_none() {
+            pending.push(with_attachments(conn, header)?);
+        }
+    }
+    Ok(pending)
+}
 
-    Ok(rows.collect::<Result<Vec<_>, _>>()?)
+fn queued_for(conn: &Reader<'_>, remote: &station::Id) -> Result<Vec<message::Header>, StoreError> {
+    let sql = "SELECT headers.* FROM send_queue JOIN headers ON headers.id = send_queue.msg_id \
+         WHERE send_queue.remote_id = ? ORDER BY headers.id";
+    headers(conn, sql, vec![Value::Text(remote.to_string())])
+}
+
+fn unsendable(
+    conn: &Reader<'_>,
+    header: &message::Header,
+) -> Result<Option<Unsendable>, StoreError> {
+    Ok(match header.status() {
+        message::Status::Killed => Some(Unsendable::Killed),
+        message::Status::Held => Some(Unsendable::Held),
+        message::Status::Done => Some(Unsendable::Done),
+        message::Status::New | message::Status::Read | message::Status::Forwarded => {
+            traffic::is_claimed(conn, header.id)?.then_some(Unsendable::Claimed)
+        }
+    })
+}
+
+fn unsendable_to_partner(
+    conn: &Reader<'_>,
+    header: &message::Header,
+) -> Result<Option<Unsendable>, StoreError> {
+    match header.dst {
+        message::Destination::Email(_) => Ok(Some(Unsendable::ToInternet)),
+        message::Destination::Station { .. } => unsendable(conn, header),
+    }
 }
 
 fn do_all_headers(conn: &Reader<'_>) -> Result<Vec<message::Header>, StoreError> {

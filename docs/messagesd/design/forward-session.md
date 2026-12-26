@@ -101,7 +101,11 @@ of these requests is a method of the handle by which a program asks
   running.  A timer tick or a new message does not start a second one
   either.
 - `queue_for`: queue messages for a partner by hand, for the sysop's `FWD
-  <partner> SEND <msglist>`.
+  <partner> SEND <msglist>`.  A message that no session would send is not
+  queued, and the answer has the reason.  The store decides this
+  (`unsendable_to_partner` in `messagesd/src/store/message/handle.rs`), and
+  uses the same function to choose what a session is given to send, so a
+  message that is accepted here is one that a session will offer.
 - `reroute`: route again every message routed and not yet sent, for the
   sysop's `REROUTEMSGS`.
 - `run_queue`: a partner's timer has run out.  A call is asked for if

@@ -15,7 +15,7 @@ use std::collections::HashSet;
 use std::time::{Duration, Instant};
 
 use jiff::{SignedDuration, Timestamp};
-use messagesd_client::forward::{Call, Called, HousekeepingResult, Queued, Queuing};
+use messagesd_client::forward::{Call, Called, HousekeepingResult, Queuing};
 use messagesd_client::fwd_history::Outcome;
 use tokio::sync::{mpsc, oneshot};
 use urf::station;
@@ -373,17 +373,9 @@ impl ForwardTask {
         if self.forwarding.remote_config(&remote).is_none() {
             return Ok(Queuing::NotAPartner);
         }
-        let mut queued = Vec::new();
-        for &id in msg_ids {
-            queued.push(match self.messages.get_header(id)? {
-                Some(header) if !header.killed => {
-                    self.messages.enqueue_for_remotes(id, vec![remote], self.clock.now())?;
-                    Queued::Queued(id)
-                }
-                _ => Queued::NotFound(id),
-            });
-        }
-        Ok(Queuing::Queued(queued))
+        let now = self.clock.now();
+        let queued = msg_ids.iter().map(|&id| self.messages.queue_for_partner(id, &remote, now));
+        Ok(Queuing::Queued(queued.collect::<Result<_, _>>()?))
     }
 
     async fn reroute(&self) -> Result<usize, routing::Error> {

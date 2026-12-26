@@ -138,6 +138,29 @@ pub enum Queuing {
 pub enum Queued {
     Queued(message::Id),
     NotFound(message::Id),
+    Unsendable { id: message::Id, why: Unsendable },
+}
+
+impl Queued {
+    pub fn id(self) -> message::Id {
+        match self {
+            Self::Queued(id) | Self::NotFound(id) | Self::Unsendable { id, .. } => id,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum Unsendable {
+    #[error("is killed")]
+    Killed,
+    #[error("is held")]
+    Held,
+    #[error("is done")]
+    Done,
+    #[error("is claimed by a traffic handler")]
+    Claimed,
+    #[error("is addressed to the Internet")]
+    ToInternet,
 }
 
 /// Cloneable handle to the forward task.

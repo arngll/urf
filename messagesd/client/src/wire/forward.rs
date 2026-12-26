@@ -16,7 +16,7 @@ use super::{
     read_destination, read_failed, read_ids, read_kind, read_partner,
 };
 use crate::delivery::Accepted;
-use crate::forward::{Called, HousekeepingResult, Queued, Queuing, Rejection};
+use crate::forward::{Called, HousekeepingResult, Queued, Queuing, Rejection, Unsendable};
 use crate::fwd_history::Outcome;
 use crate::{LARGEST, Refusal};
 
@@ -308,17 +308,28 @@ pub fn read_called(called: v1::CallOutcome) -> Result<Called, Malformed> {
 
 pub fn queuing(queuing: &Queuing) -> v1::QueueForReply {
     use v1::queue_for_reply::Outcome;
-    let message = |queued: &Queued| match queued {
-        Queued::Queued(id) => v1::QueuedMessage { id: id.0, found: true },
-        Queued::NotFound(id) => v1::QueuedMessage { id: id.0, found: false },
-    };
     let outcome = match queuing {
         Queuing::NotAPartner => Outcome::NotAPartner(v1::NotAPartner {}),
         Queuing::Queued(each) => {
-            Outcome::Queued(v1::QueuedMessages { messages: each.iter().map(message).collect() })
+            Outcome::Queued(v1::QueuedMessages { messages: each.iter().map(queued).collect() })
         }
     };
     v1::QueueForReply { outcome: Some(outcome) }
+}
+
+fn queued(queued: &Queued) -> v1::QueuedMessage {
+    let outcome = match queued {
+        Queued::Queued(_) => v1::QueuedOutcome::Queued,
+        Queued::NotFound(_) => v1::QueuedOutcome::NotFound,
+        Queued::Unsendable { why, .. } => match why {
+            Unsendable::Killed => v1::QueuedOutcome::Killed,
+            Unsendable::Held => v1::QueuedOutcome::Held,
+            Unsendable::Done => v1::QueuedOutcome::Done,
+            Unsendable::Claimed => v1::QueuedOutcome::Claimed,
+            Unsendable::ToInternet => v1::QueuedOutcome::ToInternet,
+        },
+    };
+    v1::QueuedMessage { id: queued.id().0, outcome: outcome.into() }
 }
 
 pub(crate) fn queue_for(remote: &station::Id, messages: &[message::Id]) -> v1::QueueForRequest {
@@ -333,15 +344,26 @@ pub fn read_queue_for(
 
 pub(crate) fn read_queuing(reply: v1::QueueForReply) -> Result<Queuing, Malformed> {
     use v1::queue_for_reply::Outcome;
-    let message = |queued: v1::QueuedMessage| {
-        let id = message::Id(queued.id);
-        if queued.found { Queued::Queued(id) } else { Queued::NotFound(id) }
-    };
     Ok(match reply.outcome.ok_or_else(|| Malformed::absent("outcome"))? {
         Outcome::NotAPartner(v1::NotAPartner {}) => Queuing::NotAPartner,
         Outcome::Queued(v1::QueuedMessages { messages }) => {
-            Queuing::Queued(messages.into_iter().map(message).collect())
+            Queuing::Queued(messages.iter().map(read_queued).collect::<Result<_, _>>()?)
         }
+    })
+}
+
+fn read_queued(queued: &v1::QueuedMessage) -> Result<Queued, Malformed> {
+    let id = message::Id(queued.id);
+    let unsendable = |why| Queued::Unsendable { id, why };
+    Ok(match queued.outcome() {
+        v1::QueuedOutcome::Unspecified => return Err(Malformed::absent("outcome")),
+        v1::QueuedOutcome::Queued => Queued::Queued(id),
+        v1::QueuedOutcome::NotFound => Queued::NotFound(id),
+        v1::QueuedOutcome::Killed => unsendable(Unsendable::Killed),
+        v1::QueuedOutcome::Held => unsendable(Unsendable::Held),
+        v1::QueuedOutcome::Done => unsendable(Unsendable::Done),
+        v1::QueuedOutcome::Claimed => unsendable(Unsendable::Claimed),
+        v1::QueuedOutcome::ToInternet => unsendable(Unsendable::ToInternet),
     })
 }
 
