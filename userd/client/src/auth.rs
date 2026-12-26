@@ -11,7 +11,7 @@ use urf::station;
 use user_api::v1;
 use user_api::v1::accounts_client::AccountsClient;
 
-use crate::{Error, wire};
+use crate::{Error, WriteError, wire};
 
 bitflags::bitflags! {
     #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -268,13 +268,11 @@ impl AuthService {
         &self,
         operator: &station::Callsign,
         plain: &str,
-    ) -> Result<(), Error> {
+    ) -> Result<(), WriteError> {
         let request =
             v1::SetPasswordRequest { callsign: operator.to_string(), password: plain.to_owned() };
-        self.accounts
-            .ask(|mut client| async move { client.set_password(request).await })
-            .await
-            .map(drop)
+        self.accounts.ask(|mut client| async move { client.set_password(request).await }).await?;
+        Ok(())
     }
 
     pub async fn ssh_keys(&self, operator: &station::Callsign) -> Result<String, Error> {
@@ -288,38 +286,40 @@ impl AuthService {
         &self,
         operator: &station::Callsign,
         keys: &str,
-    ) -> Result<(), Error> {
+    ) -> Result<(), WriteError> {
         let request =
             v1::SetSshKeysRequest { callsign: operator.to_string(), keys: keys.to_owned() };
-        self.accounts
-            .ask(|mut client| async move { client.set_ssh_keys(request).await })
-            .await
-            .map(drop)
+        self.accounts.ask(|mut client| async move { client.set_ssh_keys(request).await }).await?;
+        Ok(())
     }
 
     pub async fn flags(&self, operator: &station::Callsign) -> Result<Flags, Error> {
         self.describe(operator).await.map(|account| account.flags)
     }
 
-    pub async fn set_flags(&self, operator: &station::Callsign, flags: Flags) -> Result<(), Error> {
+    pub async fn set_flags(
+        &self,
+        operator: &station::Callsign,
+        flags: Flags,
+    ) -> Result<(), WriteError> {
         let request =
             v1::SetFlagsRequest { callsign: operator.to_string(), flags: wire::flags(flags) };
-        self.accounts
-            .ask(|mut client| async move { client.set_flags(request).await })
-            .await
-            .map(drop)
+        self.accounts.ask(|mut client| async move { client.set_flags(request).await }).await?;
+        Ok(())
     }
 
-    pub async fn grant(&self, operator: &station::Callsign, role: Role) -> Result<(), Error> {
+    pub async fn grant(&self, operator: &station::Callsign, role: Role) -> Result<(), WriteError> {
         let request =
             v1::GrantRequest { callsign: operator.to_string(), role: wire::role(role).into() };
-        self.accounts.ask(|mut client| async move { client.grant(request).await }).await.map(drop)
+        self.accounts.ask(|mut client| async move { client.grant(request).await }).await?;
+        Ok(())
     }
 
-    pub async fn revoke(&self, operator: &station::Callsign, role: Role) -> Result<(), Error> {
+    pub async fn revoke(&self, operator: &station::Callsign, role: Role) -> Result<(), WriteError> {
         let request =
             v1::RevokeRequest { callsign: operator.to_string(), role: wire::role(role).into() };
-        self.accounts.ask(|mut client| async move { client.revoke(request).await }).await.map(drop)
+        self.accounts.ask(|mut client| async move { client.revoke(request).await }).await?;
+        Ok(())
     }
 }
 

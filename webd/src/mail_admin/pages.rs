@@ -7,7 +7,7 @@
 //! into them.
 
 use urf_mail::message;
-use userd_client::wp;
+use userd_client::{WriteError, wp};
 
 use std::time::Duration;
 use urf::station;
@@ -547,6 +547,25 @@ pub(crate) fn page_saved(section: &str, bbs_id: &station::Id) -> Html {
         p { a href="/mail-admin/" { "Back to Mail Admin" } }
     };
     mail_page("Saved", bbs_id, &body)
+}
+
+pub(crate) fn page_user_partly_saved(
+    bbs_id: &station::Id,
+    user: &station::Callsign,
+    unanswered: &str,
+    changed: &[&str],
+) -> Html {
+    let body = html! {
+        h2 { "User: " (user) }
+        div.err { (unanswered) ": " (WriteError::Unanswered) }
+        @if changed.is_empty() {
+            p { "Nothing was changed before that." }
+        } @else {
+            p { "Changed before that: " (changed.join(", ")) "." }
+        }
+        p { a href=(format!("/mail-admin/user/{user}")) { "Back to " (user) } }
+    };
+    mail_page("User Detail", bbs_id, &body)
 }
 
 pub(crate) fn page_refused(bbs_id: &station::Id, why: &str) -> Html {

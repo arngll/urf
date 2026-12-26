@@ -13,7 +13,7 @@ pub mod wp;
 use std::os::unix::net::UnixStream;
 use std::time::Duration;
 
-pub use error::Error;
+pub use error::{Error, WriteError};
 pub use refusal::delay_refusal;
 pub use unanswered::{Unanswered, unless_answered};
 

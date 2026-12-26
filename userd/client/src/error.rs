@@ -11,3 +11,21 @@ pub enum Error {
     #[error("userd: the reply is malformed: {0}")]
     Malformed(Malformed),
 }
+
+#[derive(Debug, thiserror::Error)]
+pub enum WriteError {
+    #[error("userd did not answer; the change may still be made. Check before trying again.")]
+    Unanswered,
+
+    #[error(transparent)]
+    Failed(Error),
+}
+
+impl From<Error> for WriteError {
+    fn from(error: Error) -> Self {
+        match error {
+            Error::Call(calls::Error::NoReply(_)) => Self::Unanswered,
+            failed => Self::Failed(failed),
+        }
+    }
+}

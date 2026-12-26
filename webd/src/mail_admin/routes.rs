@@ -16,7 +16,7 @@ use serde::Deserialize;
 use messagesd_client::Refusal;
 use messagesd_client::forward::Partner;
 use messagesd_client::message::Requester;
-use userd_client::{Unanswered, unless_answered};
+use userd_client::{Unanswered, WriteError, unless_answered};
 
 use crate::HttpState;
 use urf::station;
@@ -358,6 +358,31 @@ impl UserSaveForm {
         flags
     }
 
+    fn into_writes(self, homebbs: Option<message::At>) -> Vec<UserWrite> {
+        let (roles, flags) = (self.roles(), self.flags());
+        let mut writes = vec![UserWrite::Profile(Change {
+            name: Some(self.name),
+            homebbs: Some(homebbs),
+            qth: Some(self.qth),
+            zip: Some(self.zip),
+            page_len: Some(self.page_len),
+            expert: Some(self.expert.is_some()),
+        })];
+        for role in [Role::Sysop, Role::TrafficHandler] {
+            writes.push(if roles.contains(role) {
+                UserWrite::Grant(role)
+            } else {
+                UserWrite::Revoke(role)
+            });
+        }
+        if !self.password.is_empty() {
+            writes.push(UserWrite::Password(self.password));
+        }
+        writes.push(UserWrite::Flags(flags));
+        writes.push(UserWrite::SshKeys(self.ssh_keys.trim().to_owned()));
+        writes
+    }
+
     fn into_detail(
         self,
         call: station::Callsign,
@@ -379,42 +404,73 @@ impl UserSaveForm {
     }
 }
 
+enum UserWrite {
+    Profile(Change),
+    Grant(Role),
+    Revoke(Role),
+    Password(String),
+    Flags(Flags),
+    SshKeys(String),
+}
+
+impl UserWrite {
+    fn fields(&self) -> &'static str {
+        match self {
+            Self::Profile(_) => "Profile and Expert",
+            Self::Grant(Role::Sysop) | Self::Revoke(Role::Sysop) => "Sysop",
+            Self::Grant(Role::TrafficHandler) | Self::Revoke(Role::TrafficHandler) => {
+                "Traffic handler"
+            }
+            Self::Password(_) => "Password",
+            Self::Flags(_) => "Disabled and Key only",
+            Self::SshKeys(_) => "SSH keys",
+        }
+    }
+
+    async fn make(
+        &self,
+        users: &userd_client::Client,
+        operator: &station::Callsign,
+    ) -> Result<(), WriteError> {
+        match self {
+            Self::Profile(change) => users.profiles.change(operator, change).await,
+            Self::Grant(role) => users.auth.grant(operator, *role).await,
+            Self::Revoke(role) => users.auth.revoke(operator, *role).await,
+            Self::Password(plain) => users.auth.set_password(operator, plain).await,
+            Self::Flags(flags) => users.auth.set_flags(operator, *flags).await,
+            Self::SshKeys(keys) => users.auth.set_ssh_keys(operator, keys).await,
+        }
+    }
+}
+
 async fn handle_user_save(
     _auth: SysopAuth,
     State(state): State<HttpState>,
     Path(operator): Path<station::Callsign>,
     axum::Form(form): axum::Form<UserSaveForm>,
-) -> Page {
+) -> Result<Response, Error> {
     let Ok(homebbs) = message::blank_or::parse(&form.homebbs) else {
         let why = format!("{:?} is not a BBS", form.homebbs);
         let profile = state.users.profiles.get(&operator).await?;
         let user = form.into_detail(operator, profile.and_then(|p| p.last_connected));
-        return Ok(pages::page_user_detail(state.station.bbs_id(), &user, Some(&why)));
+        let page = pages::page_user_detail(state.station.bbs_id(), &user, Some(&why));
+        return Ok(page.into_response());
     };
-    let roles = form.roles();
-    let flags = form.flags();
-    let change = Change {
-        name: Some(form.name),
-        homebbs: Some(homebbs),
-        qth: Some(form.qth),
-        zip: Some(form.zip),
-        page_len: Some(form.page_len),
-        expert: Some(form.expert.is_some()),
-    };
-    state.users.profiles.change(&operator, &change).await?;
-    for role in [Role::Sysop, Role::TrafficHandler] {
-        if roles.contains(role) {
-            state.users.auth.grant(&operator, role).await?;
-        } else {
-            state.users.auth.revoke(&operator, role).await?;
+    let mut changed = Vec::new();
+    for write in form.into_writes(homebbs) {
+        match write.make(&state.users, &operator).await {
+            Ok(()) => changed.push(write.fields()),
+            Err(unanswered @ WriteError::Unanswered) => {
+                let fields = write.fields();
+                log::warn!("mail admin: {operator}: {fields}: {unanswered}");
+                let bbs_id = state.station.bbs_id();
+                let page = pages::page_user_partly_saved(bbs_id, &operator, fields, &changed);
+                return Ok((StatusCode::SERVICE_UNAVAILABLE, page).into_response());
+            }
+            Err(WriteError::Failed(e)) => return Err(e.into()),
         }
     }
-    if !form.password.is_empty() {
-        state.users.auth.set_password(&operator, &form.password).await?;
-    }
-    state.users.auth.set_flags(&operator, flags).await?;
-    state.users.auth.set_ssh_keys(&operator, form.ssh_keys.trim()).await?;
-    Ok(pages::page_saved("User profile", state.station.bbs_id()))
+    Ok(pages::page_saved("User profile", state.station.bbs_id()).into_response())
 }
 
 async fn handle_fwd_list(_auth: SysopAuth, State(state): State<HttpState>) -> Page {

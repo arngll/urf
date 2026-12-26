@@ -358,6 +358,17 @@ socket, the request has failed.  The client reports a failed request as a
 got a status that is not success, or what was malformed in the reply.  Its
 text begins with "userd:", so a log entry says which service failed.
 
+A request that writes is different, because a request that got no reply may
+still be waiting for `userd` or be in progress there, and the change may be
+made after the client has given up.  To say that it failed could be false.
+The client therefore reports what became of a change of a password, SSH
+keys, flags, a role or a profile as a `userd_client::WriteError`, which is
+either `Unanswered` or a failure that holds the `Error`.  `Unanswered` has
+the words for the user: "userd did not answer; the change may still be made.
+Check before trying again."  The BBS says so when `PASSWORD` or a command
+that changes the profile goes unanswered, and so does the sysop's page about
+a user ([webd](../../webd/design/webd.md)).
+
 A program does not wait 30 seconds while a caller waits for it to find out
 who they are.  It passes its question to `userd_client::unless_answered`,
 which allows five seconds, writes one warning that names the caller and

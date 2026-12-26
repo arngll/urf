@@ -9,7 +9,7 @@ use urf_mail::message;
 use user_api::v1;
 use user_api::v1::profiles_client::ProfilesClient;
 
-use crate::{Error, wire, wp};
+use crate::{Error, WriteError, wire, wp};
 
 #[cfg(any(test, feature = "test-util"))]
 pub mod testing;
@@ -33,9 +33,14 @@ impl Handle {
         wp::Handle::new(self.calls.clone())
     }
 
-    pub async fn change(&self, operator: &station::Callsign, change: &Change) -> Result<(), Error> {
+    pub async fn change(
+        &self,
+        operator: &station::Callsign,
+        change: &Change,
+    ) -> Result<(), WriteError> {
         let request = wire::change(operator, change);
-        self.profiles.ask(|mut client| async move { client.change(request).await }).await.map(drop)
+        self.profiles.ask(|mut client| async move { client.change(request).await }).await?;
+        Ok(())
     }
 
     pub async fn record_login(

@@ -36,6 +36,7 @@ use messagesd_client::message::{AreaCounts, Category, Requester, Scope, Sequence
 use urf::station;
 use urf_mail::message;
 use urf_mail::message::{Selection, TypedArea, sequence};
+use userd_client::WriteError;
 use userd_client::auth::AuthService;
 use userd_client::profile;
 
@@ -658,8 +659,14 @@ async fn change_profile(
     change: &profile::Change,
     said: &str,
 ) -> Result<Evaluated, Diagnostic> {
-    bbs.mail.profiles.change(bbs.user(), change).await.map_err(|e| store_error(&e))?;
-    Ok(Evaluated::text(said.to_owned()))
+    match bbs.mail.profiles.change(bbs.user(), change).await {
+        Ok(()) => Ok(Evaluated::text(said.to_owned())),
+        Err(unanswered @ WriteError::Unanswered) => {
+            log::warn!("BBS: {}'s profile: {unanswered}", bbs.user());
+            Err(Diagnostic::Malformed { verb: "BBS".to_owned(), what: unanswered.to_string() })
+        }
+        Err(WriteError::Failed(e)) => Err(store_error(&e)),
+    }
 }
 
 async fn area(

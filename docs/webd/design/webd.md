@@ -244,6 +244,15 @@ in that field is not a BBS, `webd` saves nothing and shows the page again
 with the reason and with what the sysop filled in.  Only the password has
 to be typed again.
 
+Saving the form takes several requests of `userd`, one after another: the
+profile, each role, the password if one was typed, the flags and the SSH
+keys.  If `userd` does not answer one of them within the client's 30 seconds,
+that change may still be made
+([users](../../userd/design/users.md), "When userd does not answer").
+`webd` then asks for nothing more, and answers 503 with a page that names
+the fields whose change went unanswered and the fields that were changed
+before it, so that the sysop knows what to check.
+
 ## Editing the configuration
 
 The sysop edits one file on the web, the station's configuration.  A station
