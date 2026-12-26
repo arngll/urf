@@ -43,8 +43,8 @@ struct Link<T> {
     own: T,
 }
 
-impl<T> Link<T> {
-    fn new(local: station::Id, session: session::Session, up: bool, own: T) -> Self {
+impl<T: Default> Link<T> {
+    fn new(local: station::Id, session: session::Session, up: bool) -> Self {
         let (reader, writer) = session.split();
         let queued = VecDeque::new();
         Self {
@@ -56,7 +56,7 @@ impl<T> Link<T> {
             quiet_since: None,
             let_go: false,
             largest_unit: None,
-            own,
+            own: T::default(),
         }
     }
 
@@ -89,14 +89,14 @@ pub(crate) struct Polled {
     pub(crate) ended: Vec<Via<port::Num>>,
 }
 
-pub(crate) trait Linked<T> {
+pub(crate) trait Linked<T: Default> {
     const FIRST_TRIES: Option<NonZeroU8>;
 
     fn links(&mut self) -> &mut Links<T>;
 
-    fn now(&self) -> Instant;
+    fn switch(&self) -> &switch::Handle;
 
-    fn place_link(&mut self, via: Via<port::Num>, tries: Option<NonZeroU8>) -> bool;
+    fn now(&self) -> Instant;
 
     fn relink_after(&self) -> Duration;
 
@@ -112,11 +112,9 @@ pub(crate) trait Linked<T> {
 
     fn uses(&self, via: Via<port::Num>) -> bool;
 
-    fn ports_started(&self) -> bool;
-
     fn keep_up(&mut self, via: Via<port::Num>) {
         self.links().keep(via);
-        if self.ports_started() {
+        if self.switch().ports_started() {
             self.place_kept(via, Self::FIRST_TRIES);
         }
     }
@@ -125,6 +123,11 @@ pub(crate) trait Linked<T> {
         for via in self.links().kept().clone() {
             self.place_kept(via, Self::FIRST_TRIES);
         }
+    }
+
+    fn place_link(&mut self, via: Via<port::Num>, tries: Option<NonZeroU8>) -> bool {
+        let switch = self.switch().clone();
+        self.links().open(via, &switch, tries)
     }
 
     fn place_kept(&mut self, via: Via<port::Num>, tries: Option<NonZeroU8>) {
@@ -193,7 +196,7 @@ pub(crate) struct NeighborLink {
     pub(crate) sending: Sending,
 }
 
-impl<T> Links<T> {
+impl<T: Default> Links<T> {
     pub(crate) fn new(owner: Owner, local: station::Id) -> Self {
         Self {
             owner,
@@ -204,15 +207,13 @@ impl<T> Links<T> {
         }
     }
 
-    /// The link to `via`, placed if there is none, with `own` for what
-    /// the protocol keeps of a new one.  Whether there is one to send
-    /// on.
+    /// The link to `via`, placed if there is none.  Whether there is
+    /// one to send on.
     pub(crate) fn open(
         &mut self,
         via: Via<port::Num>,
         switch: &switch::Handle,
         tries: Option<NonZeroU8>,
-        own: impl FnOnce() -> T,
     ) -> bool {
         if self.links.contains_key(&via) {
             return true;
@@ -225,7 +226,7 @@ impl<T> Links<T> {
             Ok(session) => {
                 info!(owner = self.owner.name(), neighbor = %via.id, port = %via.port,
                     "placing a link to a neighbor");
-                self.links.insert(via, Link::new(self.local, session, false, own()));
+                self.links.insert(via, Link::new(self.local, session, false));
                 true
             }
             Err(why) => {
@@ -239,12 +240,7 @@ impl<T> Links<T> {
     /// A link the neighbor placed, up already: the owner's end came
     /// with the first frame off it.  A link already known keeps what
     /// it queued and what the protocol keeps of it.
-    pub(crate) fn adopt(
-        &mut self,
-        key: LinkKey,
-        session: session::Session,
-        own: impl FnOnce() -> T,
-    ) {
+    pub(crate) fn adopt(&mut self, key: LinkKey, session: session::Session) {
         let via = key.far_end();
         match self.links.get_mut(&via) {
             Some(link) => {
@@ -254,7 +250,7 @@ impl<T> Links<T> {
                 link.used();
             }
             None => {
-                self.links.insert(via, Link::new(key.local, session, true, own()));
+                self.links.insert(via, Link::new(key.local, session, true));
             }
         }
     }

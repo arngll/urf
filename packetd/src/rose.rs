@@ -246,21 +246,18 @@ impl Handle {
     }
 
     pub(crate) async fn neighbors(&self) -> Result<NeighborStates, NoRose> {
-        let (reply, answer) = oneshot::channel();
-        self.commands.send(Command::Report(Report::Neighbors(reply))).map_err(|_| NoRose)?;
-        answer.await.map_err(|_| NoRose)
+        let report = |reply| Command::Report(Report::Neighbors(reply));
+        served::ask(&self.commands, report).await.ok_or(NoRose)
     }
 
     pub(crate) async fn switched(&self) -> Result<Vec<SwitchedCall>, NoRose> {
-        let (reply, answer) = oneshot::channel();
-        self.commands.send(Command::Report(Report::Switched(reply))).map_err(|_| NoRose)?;
-        answer.await.map_err(|_| NoRose)
+        let report = |reply| Command::Report(Report::Switched(reply));
+        served::ask(&self.commands, report).await.ok_or(NoRose)
     }
 
     pub(crate) async fn links(&self) -> Result<Vec<NeighborLink>, NoRose> {
-        let (reply, answer) = oneshot::channel();
-        self.commands.send(Command::Report(Report::Links(reply))).map_err(|_| NoRose)?;
-        answer.await.map_err(|_| NoRose)
+        let report = |reply| Command::Report(Report::Links(reply));
+        served::ask(&self.commands, report).await.ok_or(NoRose)
     }
 }
 
@@ -915,7 +912,7 @@ impl Rose {
     fn neighbor_of(&mut self, tapped: &mut Tapped) -> Via<port::Num> {
         let via = tapped.key.far_end();
         if let Some(session) = tapped.session.take() {
-            self.links.adopt(tapped.key, session, Neighbor::default);
+            self.links.adopt(tapped.key, session);
             self.out_of_order.remove(&via);
             debug!(neighbor = %via.id, port = %via.port, "ROSE: a neighbor's link");
         }
@@ -2583,12 +2580,12 @@ fn cleared_here(lci: Lci, cause: Cause, diagnostic: u8, at: &Failed) -> Packet {
 impl Linked<Neighbor> for Rose {
     const FIRST_TRIES: Option<NonZeroU8> = None;
 
-    fn ports_started(&self) -> bool {
-        self.switch.ports_started()
-    }
-
     fn links(&mut self) -> &mut Links<Neighbor> {
         &mut self.links
+    }
+
+    fn switch(&self) -> &switch::Handle {
+        &self.switch
     }
 
     fn now(&self) -> Instant {
@@ -2617,10 +2614,6 @@ impl Linked<Neighbor> for Rose {
 
     fn link_ended(&mut self, via: Via<port::Num>) {
         self.link_lost(via);
-    }
-
-    fn place_link(&mut self, via: Via<port::Num>, tries: Option<NonZeroU8>) -> bool {
-        self.links.open(via, &self.switch, tries, Neighbor::default)
     }
 
     fn relink_after(&self) -> Duration {

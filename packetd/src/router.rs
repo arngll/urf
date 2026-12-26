@@ -267,15 +267,13 @@ impl Handle {
 
     /// The table as it stands.
     pub(crate) async fn routes(&self) -> Result<Snapshot, NoRouter> {
-        let (reply, answer) = tokio::sync::oneshot::channel();
-        self.commands.send(Command::Report(Report::Routes(reply))).map_err(|_| NoRouter)?;
-        answer.await.map_err(|_| NoRouter)
+        let report = |reply| Command::Report(Report::Routes(reply));
+        served::ask(&self.commands, report).await.ok_or(NoRouter)
     }
 
     pub(crate) async fn links(&self) -> Result<Vec<NeighborLink>, NoRouter> {
-        let (reply, answer) = tokio::sync::oneshot::channel();
-        self.commands.send(Command::Report(Report::Links(reply))).map_err(|_| NoRouter)?;
-        answer.await.map_err(|_| NoRouter)
+        let report = |reply| Command::Report(Report::Links(reply));
+        served::ask(&self.commands, report).await.ok_or(NoRouter)
     }
 
     pub(crate) fn lock(&self, route: StaticRoute) {
@@ -290,11 +288,8 @@ impl Handle {
     }
 
     pub(crate) async fn forget(&self, node: station::Id) -> Result<bool, NoRouter> {
-        let (reply, answer) = tokio::sync::oneshot::channel();
-        self.commands
-            .send(Command::Route(RouteCommand::Forget { node, reply }))
-            .map_err(|_| NoRouter)?;
-        answer.await.map_err(|_| NoRouter)
+        let forget = |reply| Command::Route(RouteCommand::Forget { node, reply });
+        served::ask(&self.commands, forget).await.ok_or(NoRouter)
     }
 
     pub(crate) async fn send_datagram(
@@ -303,10 +298,8 @@ impl Handle {
         family: netrom::wire::ClientFamily,
         info: Bytes,
     ) -> Result<Result<(), NotSent>, NoRouter> {
-        let (sent, answer) = tokio::sync::oneshot::channel();
-        let datagram = Command::Datagram { destination, family, info, sent };
-        self.commands.send(datagram).map_err(|_| NoRouter)?;
-        answer.await.map_err(|_| NoRouter)
+        let datagram = |sent| Command::Datagram { destination, family, info, sent };
+        served::ask(&self.commands, datagram).await.ok_or(NoRouter)
     }
 
     pub(crate) fn quiesce(&self) -> crossbeam_channel::Receiver<()> {
@@ -746,7 +739,7 @@ impl Router {
         debug!(from = %via.id, port = %via.port, len = tapped.data.len(),
             session = tapped.session.is_some(), "NET/ROM frame off a link");
         if let Some(session) = tapped.session {
-            self.links.adopt(tapped.key, session, || None);
+            self.links.adopt(tapped.key, session);
             self.flush(via);
             if self.measured.contains(&via) {
                 self.start_probe(via);
@@ -1736,20 +1729,16 @@ fn transport_of(
 impl Linked<Option<Probe>> for Router {
     const FIRST_TRIES: Option<NonZeroU8> = Some(RELINK_TRIES);
 
-    fn ports_started(&self) -> bool {
-        self.switch.ports_started()
-    }
-
     fn links(&mut self) -> &mut Links<Option<Probe>> {
         &mut self.links
     }
 
-    fn now(&self) -> Instant {
-        self.now
+    fn switch(&self) -> &switch::Handle {
+        &self.switch
     }
 
-    fn place_link(&mut self, via: Via<port::Num>, tries: Option<NonZeroU8>) -> bool {
-        self.links.open(via, &self.switch, tries, || None)
+    fn now(&self) -> Instant {
+        self.now
     }
 
     fn relink_after(&self) -> Duration {

@@ -578,6 +578,15 @@ pub(crate) fn spawn<H, T: Send + 'static>(
     Ok((handle, thread))
 }
 
+pub(crate) async fn ask<C, T>(
+    commands: &crossbeam_channel::Sender<C>,
+    command: impl FnOnce(tokio::sync::oneshot::Sender<T>) -> C,
+) -> Option<T> {
+    let (reply, replied) = tokio::sync::oneshot::channel();
+    commands.send(command(reply)).ok()?;
+    replied.await.ok()
+}
+
 /// Join a thread that has been told to stop, and say whether it ended
 /// on its own terms: a panic is logged here, once, and reported by
 /// the process's exit status.
