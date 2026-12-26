@@ -116,7 +116,7 @@ const NODE_HELP: &str = concat!(
     "  H[ELP]      Display available commands\n",
     "  I[NFO]      Node information\n",
     "  LINKED      Gateway sessions\n",
-    "  S[TATS]     Port statistics\n",
+    "  S[TATS]     Sessions and packetd\n",
     "  U[SERS]     Active sessions\n",
     "  V[ERSION]   Software version\n",
     "NET/ROM:\n",
