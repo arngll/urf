@@ -2323,6 +2323,30 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_nul_in_a_body_is_sent_as_a_space() {
+        let (ts, _cancel) = testkit::messagesd::spawn_station();
+        create(&ts, ("N7LEM", "W1AW"), "Clock", 1_700_000_000, "a\0b");
+        let mut conn = connection(&ts).await;
+        assert_eq!(
+            answer(&mut conn, "A2 FETCH 1 (RFC822.SIZE BODY.PEEK[])").await,
+            "* 1 FETCH (RFC822.SIZE 122 BODY[] {122}\r\n\
+             From: <n7lem@n7lem>\r\n\
+             To: <w1aw@n7lem>\r\n\
+             Subject: Clock\r\n\
+             Date: Tue, 14 Nov 2023 22:13:20 +0000\r\n\
+             Message-ID: <1@n7lem>\r\n\
+             \r\n\
+             a b)\r\n\
+             A2 OK FETCH completed\r\n"
+        );
+        assert_eq!(
+            answer(&mut conn, "A3 FETCH 1 (BODY.PEEK[TEXT] RFC822.TEXT)").await,
+            "* 1 FETCH (BODY[TEXT] {3}\r\na b RFC822.TEXT {3}\r\na b FLAGS (\\Seen))\r\n\
+             A3 OK FETCH completed\r\n"
+        );
+    }
+
+    #[tokio::test]
     async fn fetching_a_body_without_peek_sets_seen() {
         let (ts, _cancel) = testkit::messagesd::spawn_station();
         let id = create_message(&ts);
