@@ -11,7 +11,6 @@ use tonic::transport::Server;
 use tonic::transport::server::Router;
 use urf::stationd::testing::serving::{self, Listening};
 use urf::time::Clock;
-use user_api::v1::accounts_server::{Accounts, AccountsServer};
 use userd_client::Client;
 use userd_client::profile::testing::NOW;
 use userd_client::sessions::Sessions;
@@ -82,24 +81,26 @@ pub fn listening(listener: UnixListener, storage: &Path) -> Listening {
     Listening::on("userd", listener, move || crate::router(stores, password_hash(), clock()))
 }
 
-fn accounts_withholding(
-    identity: Local,
+fn router_withholding(
+    stores: Stores,
     withheld: &'static [&'static str],
-) -> (Withholding<AccountsServer<impl Accounts>>, mpsc::UnboundedReceiver<String>) {
+) -> (Router, mpsc::UnboundedReceiver<String>) {
     let (asking, asked) = mpsc::unbounded_channel();
-    let service = crate::service::accounts_over(identity, password_hash(), clock());
-    (Withholding { service, withheld, asking }, asked)
+    let identity = Local::new(stores.identity);
+    let accounts = crate::service::accounts_over(identity, password_hash(), clock());
+    let profiles = crate::service::profiles_over(stores.profiles, clock());
+    let router = Server::builder()
+        .add_service(Withholding { service: accounts, withheld, asking: asking.clone() })
+        .add_service(Withholding { service: profiles, withheld, asking });
+    (router, asked)
 }
 
 pub fn withholding(
     listener: UnixListener,
     withheld: &'static [&'static str],
 ) -> (Listening, mpsc::UnboundedReceiver<String>) {
-    let identity = Local::new(in_memory().identity);
-    let (accounts, asked) = accounts_withholding(identity, withheld);
-    let listening =
-        Listening::on("userd", listener, move || Server::builder().add_service(accounts));
-    (listening, asked)
+    let (router, asked) = router_withholding(in_memory(), withheld);
+    (Listening::on("userd", listener, move || router), asked)
 }
 
 pub fn client_withholding(
@@ -118,7 +119,6 @@ fn serving_withholding(
     withheld: &'static [&'static str],
 ) -> (Served, mpsc::UnboundedReceiver<String>) {
     let stores = in_memory();
-    let (accounts, asked) = accounts_withholding(Local::new(stores.identity.clone()), withheld);
-    let router = Server::builder().add_service(accounts);
+    let (router, asked) = router_withholding(stores.clone(), withheld);
     (Served { client: client_over(serving::on_this_runtime(router)), stores }, asked)
 }

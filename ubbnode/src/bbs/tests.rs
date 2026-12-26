@@ -837,6 +837,48 @@ async fn only_a_caller_who_has_proved_the_callsign_sets_its_password() {
     assert_eq!(asked.try_recv(), Err(TryRecvError::Empty));
 }
 
+async fn said_when_userd_withholds(
+    withheld: &'static [&'static str],
+    line: &str,
+) -> (Vec<Response>, u64) {
+    let (users, mut asked) = userd::test_util::client_withholding(withheld);
+    let mut ui = TestBbs::with(messagesd::test_util::served(), users).ui("N7LEM");
+    let typed = tokio::time::Instant::now();
+    let reaches_userd = async {
+        assert_eq!(asked.recv().await.as_deref(), Some(withheld[0]));
+        tokio::time::pause();
+    };
+    let (responses, ()) = tokio::join!(say_as_proven(&mut ui, "N7LEM", line), reaches_userd);
+    (responses, typed.elapsed().as_secs())
+}
+
+#[tokio::test]
+async fn a_password_that_userd_does_not_answer_within_thirty_seconds_may_still_be_set() {
+    let (responses, seconds) =
+        said_when_userd_withholds(&["SetPassword"], "PASSWORD secret123").await;
+    assert_eq!(
+        responses,
+        said(
+            "*** PASSWORD: userd did not answer; the change may still be made. \
+             Check before trying again.\n"
+        )
+    );
+    assert_eq!(seconds, 30);
+}
+
+#[tokio::test]
+async fn a_name_that_userd_does_not_answer_within_thirty_seconds_may_still_be_changed() {
+    let (responses, seconds) = said_when_userd_withholds(&["Change"], "NAME Hiram").await;
+    assert_eq!(
+        responses,
+        said(
+            "*** BBS: userd did not answer; the change may still be made. \
+             Check before trying again.\n"
+        )
+    );
+    assert_eq!(seconds, 30);
+}
+
 #[tokio::test]
 async fn a_password_is_the_rest_of_the_line_as_typed() {
     let t = TestBbs::new();

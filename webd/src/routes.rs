@@ -793,6 +793,61 @@ mod tests {
         assert!(login.is_ok(), "VK2DOT logs in with the password the sysop gave");
     }
 
+    async fn saved_when_userd_withholds(
+        withheld: &'static [&'static str],
+    ) -> (StatusCode, String, Vec<String>) {
+        const FORM: &str =
+            "name=Hiram&homebbs=&qth=&zip=&page_len=20&sysop=1&password=hunter2&key_only=1";
+        let (ts, _cancel) = testkit::messagesd::spawn_station();
+        let (users, mut asked) = userd::test_util::client_withholding(withheld);
+        let ts = testkit::messagesd::TestStation { users, ..ts };
+        add_sysop(&ts).await;
+        let app = app_for(&ts);
+        let start = tokio::time::Instant::now();
+        let reaches_userd = async {
+            while asked.recv().await.expect("userd is asked") != withheld[0] {}
+            tokio::time::pause();
+        };
+        let path = "/mail-admin/user/W1AW";
+        let (answer, ()) = tokio::join!(
+            answer_to_sysop(&app, path, "same-origin", FORM.to_owned()),
+            reaches_userd
+        );
+        assert_eq!(start.elapsed().as_secs(), 30);
+        let (status, page) = answer;
+        let asked_after = std::iter::from_fn(|| asked.try_recv().ok()).collect();
+        (status, page, asked_after)
+    }
+
+    #[tokio::test]
+    async fn a_users_form_stops_at_the_write_userd_does_not_answer_and_says_what_it_changed() {
+        let (status, page, asked_after) = saved_when_userd_withholds(&["SetFlags"]).await;
+        assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+        for shown in [
+            "<div class=\"err\">Disabled and Key only: userd did not answer; the change may \
+             still be made. Check before trying again.</div>",
+            "<p>Changed before that: Profile and Expert, Sysop, Traffic handler, Password.</p>",
+            "<p><a href=\"/mail-admin/user/W1AW\">Back to W1AW</a></p>",
+        ] {
+            assert!(page.contains(shown), "{shown} in {page}");
+        }
+        assert_eq!(asked_after, Vec::<String>::new());
+    }
+
+    #[tokio::test]
+    async fn a_users_form_whose_first_write_userd_does_not_answer_says_that_it_changed_nothing() {
+        let (status, page, asked_after) = saved_when_userd_withholds(&["Change"]).await;
+        assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+        for shown in [
+            "<div class=\"err\">Profile and Expert: userd did not answer; the change may \
+             still be made. Check before trying again.</div>",
+            "<p>Nothing was changed before that.</p>",
+        ] {
+            assert!(page.contains(shown), "{shown} in {page}");
+        }
+        assert_eq!(asked_after, Vec::<String>::new());
+    }
+
     #[tokio::test]
     async fn the_list_of_users_opens_the_page_of_the_callsign_the_sysop_types() {
         let (ts, _cancel) = testkit::messagesd::spawn_station();

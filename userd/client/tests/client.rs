@@ -17,7 +17,7 @@ use userd_client::auth::{Challenge, Flags, Login, Refused, Role};
 use userd_client::profile::testing::NOW;
 use userd_client::sessions::{Opened, Opening, Terminal};
 use userd_client::srp;
-use userd_client::{Client, Error, profile, wp};
+use userd_client::{Client, Error, WriteError, profile, wp};
 
 const BOUND: Duration = Duration::from_secs(10);
 
@@ -242,7 +242,6 @@ async fn nobody_gets_in(client: &Client) {
         auth.describe(&who("K1ABC")).await.map(drop),
         auth.flags(&who("K1ABC")).await.map(drop),
         auth.ssh_keys(&who("K1ABC")).await.map(drop),
-        auth.set_password(&who("K1ABC"), "hunter2").await,
         client.profiles.get(&who("K1ABC")).await.map(drop),
         client.wp.lookup(&who("K1ABC")).await.map(drop),
     ];
@@ -278,6 +277,39 @@ async fn nobody_is_logged_in_by_a_userd_that_does_not_answer_in_time() {
         "userd: no reply within 100ms"
     );
     nobody_gets_in(&client).await;
+}
+
+#[tokio::test]
+async fn a_write_that_userd_does_not_answer_in_time_may_still_be_made() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("userd");
+    let _silent = UnixListener::bind(&path).unwrap();
+    let client = Client::at_within(&Address::Unix(path), Duration::from_millis(100));
+    let (auth, k1abc) = (&client.auth, who("K1ABC"));
+    let written = [
+        auth.set_password(&k1abc, "hunter2").await,
+        auth.set_ssh_keys(&k1abc, "").await,
+        auth.set_flags(&k1abc, Flags::DISABLED).await,
+        auth.grant(&k1abc, Role::Sysop).await,
+        auth.revoke(&k1abc, Role::Sysop).await,
+        client.profiles.change(&k1abc, &profile::Change::default()).await,
+    ];
+    for written in written {
+        assert!(matches!(&written, Err(WriteError::Unanswered)), "{written:?}");
+    }
+    assert_eq!(
+        WriteError::Unanswered.to_string(),
+        "userd did not answer; the change may still be made. Check before trying again."
+    );
+}
+
+#[tokio::test]
+async fn a_write_when_nothing_is_at_the_socket_has_failed() {
+    let dir = tempfile::tempdir().unwrap();
+    let client = Client::at(&Address::Unix(dir.path().join("userd")));
+    let error = client.auth.set_password(&who("K1ABC"), "hunter2").await.unwrap_err();
+    assert!(matches!(&error, WriteError::Failed(Error::Call(_))), "{error:?}");
+    assert_eq!(error.to_string(), "userd: No such file or directory (os error 2)");
 }
 
 #[tokio::test]
