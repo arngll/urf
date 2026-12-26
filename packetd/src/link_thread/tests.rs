@@ -5617,6 +5617,23 @@ fn a_paclen_set_on_a_pid_circuit_cuts_what_it_writes_and_not_the_text() {
 }
 
 #[test]
+fn a_text_call_that_joins_a_link_has_its_own_paclen_and_not_that_of_the_text_before_it() {
+    let (mut lt, _frame_tx, port_rx, _circuit) = link_with_a_pid_circuit();
+    let (attachment, first) = session::attach();
+    lt.serve(switch::Served::Session(attachment, NonZeroU16::new(2)));
+    first.disconnect().unwrap();
+    stepped(&mut lt, Instant::now());
+
+    let (attachment, second) = session::attach();
+    lt.serve(switch::Served::Session(attachment, NonZeroU16::new(3)));
+    second.send(Pid::NoLayer3, Bytes::from_static(b"abcdefgh")).unwrap();
+    stepped(&mut lt, Instant::now());
+    let sent = [&b"abc"[..], b"def", b"gh"].map(|data| (Pid::NoLayer3, Bytes::from_static(data)));
+    assert_eq!(i_frames(&port_rx, Modulus::Mod8), sent);
+    assert_eq!(second.figures().paclen, Bounded::new(3));
+}
+
+#[test]
 fn everyone_on_a_link_has_what_the_link_has_now_when_the_peer_has_set_it_up_again() {
     let (mut lt, frame_tx, _port_rx, text) = connected_at(Modulus::Mod128, false);
     let (attachment, circuit) = session::attach();

@@ -3043,6 +3043,22 @@ fn a_text_call_to_a_station_a_link_reaches_is_handed_to_the_link() {
 }
 
 #[test]
+fn a_text_call_brings_its_paclen_to_a_link_it_makes_and_to_one_it_joins() {
+    let (handle, mgmt_rx, _port_rx) = test_handle_with_digipeat("NJ7P", &[]);
+    let key = LinkKey::between(VHF, "W1AW", "NJ7P");
+    let _first = handle.dial(key, vec![], None, &[Setting::Paclen(bounded(64))]).unwrap();
+    let link = born(&mgmt_rx);
+    let Served::Session(_, paclen) = *link.served else { panic!("a link for the first call") };
+    assert_eq!(paclen, NonZeroU16::new(64));
+
+    let _second = handle.dial(key, vec![], None, &[Setting::Paclen(bounded(100))]).unwrap();
+    let Ok(Served::Session(_, paclen)) = link.inbox.attach.try_recv() else {
+        panic!("the second call is handed to the link");
+    };
+    assert_eq!(paclen, NonZeroU16::new(100));
+}
+
+#[test]
 fn a_call_to_a_station_whose_call_is_ringing_is_refused() {
     let (handle, _mgmt_rx, _port_rx) = test_handle_with_digipeat("NJ7P", &[]);
     let calls = listening(&handle, crate::listener::Kind::Ax25, crate::listener::Ports::Every);
@@ -4176,6 +4192,18 @@ fn a_call_whose_link_ends_while_it_rings_is_given_a_new_link_when_accepted() {
     assert_eq!(called.key, key);
     assert!(matches!(*called.served, Served::Session(_)));
     assert_eq!(called.inbox.frames.try_recv().map(|frame| frame.encode()), Ok(sabm));
+}
+
+#[test]
+fn a_call_answered_with_a_paclen_brings_it_to_the_link_made_for_the_call() {
+    let (handle, mgmt_rx, _port_rx) = test_handle_with_digipeat("NJ7P", &[]);
+    let calls = listening_at(&handle, "NJ7P");
+    handle.route_frame(VHF, &n7lem_to_nj7p(Unnumbered::Sabm));
+    let options = Settings::new(vec![Setting::Paclen(bounded(64))]).unwrap();
+    let accepted = futures_util::FutureExt::now_or_never(ringing(&calls).accept(options));
+    let _session = accepted.expect("answered at once").expect("accepted");
+    let Served::Session(_, paclen) = *born(&mgmt_rx).served else { panic!("a link for the call") };
+    assert_eq!(paclen, NonZeroU16::new(64));
 }
 
 #[test]
