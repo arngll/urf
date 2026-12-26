@@ -543,7 +543,7 @@ mod tests {
                     Subject: Forecast\r\n\
                     Date: Tue, 14 Nov 2023 22:13:20 +0000\r\n\
                     Message-ID: <1@n7lem>\r\n\
-                    Lines: 1\r\n\
+                    Lines: 13\r\n\
                     MIME-Version: 1.0\r\n\
                     Content-Type: multipart/mixed; boundary=\"=_1_n7lem\"\r\n\
                     Content-Transfer-Encoding: 7bit\r\n";
@@ -573,6 +573,67 @@ mod tests {
                  {body}.\r\n\
                  205 Goodbye\r\n"
             )
+        );
+    }
+
+    #[tokio::test]
+    async fn the_bytes_and_lines_of_an_article_are_those_it_is_sent_with() {
+        let (ts, _cancel) = testkit::messagesd::spawn_station();
+        let bulletin = urf_mail::message::testing::new_message(
+            message::Type::Bulletin,
+            "N7LEM",
+            "WX",
+            "Forecast",
+            jiff::Timestamp::constant(1_700_000_000, 0),
+        );
+        ts.store.messages.create_message(bulletin.clone(), "one\n.two").unwrap();
+        let mut with_a_file = bulletin;
+        with_a_file.attachments =
+            vec![urf_mail::Attachment::octet_stream("map.bin".into(), vec![0; 100])];
+        ts.store.messages.create_message(with_a_file, "Sunny").unwrap();
+        assert_eq!(
+            converse(
+                &ts,
+                "GROUP bbs.wx\r\nOVER 1-2\r\nHDR :bytes 1-2\r\nHDR :lines 1-2\r\n\
+                 HDR Lines 1-2\r\nHDR Content-Type 1-2\r\nHEAD 2\r\nQUIT\r\n"
+            )
+            .await,
+            "200 N7LEM ubb NNTP server ready (posting ok)\r\n\
+             211 2 1 2 bbs.wx\r\n\
+             224 Overview information follows\r\n\
+             1\tForecast\t<n7lem@n7lem>\tTue, 14 Nov 2023 22:13:20 +0000\t\
+             <1@n7lem>\t\t145\t2\r\n\
+             2\tForecast\t<n7lem@n7lem>\tTue, 14 Nov 2023 22:13:20 +0000\t\
+             <2@n7lem>\t\t639\t14\r\n\
+             .\r\n\
+             225 Headers follow\r\n\
+             1 145\r\n\
+             2 639\r\n\
+             .\r\n\
+             225 Headers follow\r\n\
+             1 2\r\n\
+             2 14\r\n\
+             .\r\n\
+             225 Headers follow\r\n\
+             1 2\r\n\
+             2 14\r\n\
+             .\r\n\
+             225 Headers follow\r\n\
+             1 \r\n\
+             2 multipart/mixed; boundary=\"=_2_n7lem\"\r\n\
+             .\r\n\
+             221 2 <2@n7lem> article\r\n\
+             From: <n7lem@n7lem>\r\n\
+             Newsgroups: bbs.wx\r\n\
+             Subject: Forecast\r\n\
+             Date: Tue, 14 Nov 2023 22:13:20 +0000\r\n\
+             Message-ID: <2@n7lem>\r\n\
+             Lines: 14\r\n\
+             MIME-Version: 1.0\r\n\
+             Content-Type: multipart/mixed; boundary=\"=_2_n7lem\"\r\n\
+             Content-Transfer-Encoding: 7bit\r\n\
+             .\r\n\
+             205 Goodbye\r\n"
         );
     }
 
@@ -890,7 +951,8 @@ mod tests {
              .\r\n\
              223 2 <4@n7lem> article exists\r\n\
              224 Overview information follows\r\n\
-             2\tStorm warning\t<n7lem@n7lem>\tTue, 14 Nov 2023 22:13:20 +0000\t<4@n7lem>\t\t5\t1\r\n\
+             2\tStorm warning\t<n7lem@n7lem>\tTue, 14 Nov 2023 22:13:20 +0000\t\
+             <4@n7lem>\t\t146\t1\r\n\
              .\r\n\
              420 No article(s) selected\r\n\
              423 No such article number\r\n\
@@ -940,7 +1002,7 @@ mod tests {
              211 1 1 1 bbs.wx\r\n\
              224 Overview information follows\r\n\
              1\t=?utf-8?B?w5xidW5n?=\t<n7lem@n7lem>\tTue, 14 Nov 2023 22:13:20 +0000\t\
-             <1@n7lem>\t\t5\t1\r\n\
+             <1@n7lem>\t\t153\t1\r\n\
              .\r\n\
              221 Header follows for Subject\r\n\
              1 =?utf-8?B?w5xidW5n?=\r\n\
@@ -961,21 +1023,21 @@ mod tests {
             .await,
             "200 N7LEM ubb NNTP server ready (posting ok)\r\n\
              224 Overview information follows\r\n\
-             0\tClosing\t<n7lem@n7lem>\tTue, 14 Nov 2023 22:13:20 +0000\t<3@n7lem>\t\t5\t1\r\n\
+             0\tClosing\t<n7lem@n7lem>\tTue, 14 Nov 2023 22:13:20 +0000\t<3@n7lem>\t\t140\t1\r\n\
              .\r\n\
              225 Headers follow\r\n\
              0 Closing\r\n\
              .\r\n\
              211 2 1 2 bbs.wx\r\n\
              224 Overview information follows\r\n\
-             1\tForecast\t<n7lem@n7lem>\tTue, 14 Nov 2023 22:13:20 +0000\t<2@n7lem>\t\t5\t1\r\n\
+             1\tForecast\t<n7lem@n7lem>\tTue, 14 Nov 2023 22:13:20 +0000\t<2@n7lem>\t\t141\t1\r\n\
              .\r\n\
              225 Headers follow\r\n\
              1 Forecast\r\n\
              2 Storm warning\r\n\
              .\r\n\
              225 Headers follow\r\n\
-             1 5\r\n\
+             1 141\r\n\
              .\r\n\
              225 Headers follow\r\n\
              1 1\r\n\

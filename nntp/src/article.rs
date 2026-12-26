@@ -92,23 +92,21 @@ mod tests {
     }
 
     fn make_header(id: message::Id, category: &str) -> message::Header {
-        message::Header {
-            body_length: 120,
-            ..urf_mail::message::testing::header(
-                id.0,
-                message::Type::Bulletin,
-                "N7LEM",
-                category,
-                "Weather Report",
-                jiff::Timestamp::from_second(1_700_000_000).unwrap(),
-            )
-        }
+        urf_mail::message::testing::header(
+            id.0,
+            message::Type::Bulletin,
+            "N7LEM",
+            category,
+            "Weather Report",
+            jiff::Timestamp::from_second(1_700_000_000).unwrap(),
+        )
     }
 
     #[test]
     fn an_article_names_its_group_and_its_message_id() {
+        let header = make_header(message::Id(42), "WX");
         assert_eq!(
-            format_headers(&make_header(message::Id(42), "WX"), "bbs.wx", &node("N7LEM")),
+            Article::new(&header, "bbs.wx", &node("N7LEM"), b"Rain\nWind").headers(),
             "From: <n7lem@n7lem>\r\n\
              Newsgroups: bbs.wx\r\n\
              Subject: Weather Report\r\n\
@@ -119,10 +117,22 @@ mod tests {
     }
 
     #[test]
-    fn an_xover_line_is_tab_separated() {
+    fn an_overview_line_is_tab_separated() {
+        let header = make_header(message::Id(42), "WX");
         assert_eq!(
-            format_xover_line("42", &make_header(message::Id(42), "WX"), "bbs.wx", &node("N7LEM")),
-            "42\tWeather Report\t<n7lem@n7lem>\tTue, 14 Nov 2023 22:13:20 +0000\t<42@n7lem>\t\t120\t2"
+            Article::new(&header, "bbs.wx", &node("N7LEM"), b"Rain\nWind").overview_line("42"),
+            "42\tWeather Report\t<n7lem@n7lem>\tTue, 14 Nov 2023 22:13:20 +0000\t\
+             <42@n7lem>\t\t153\t2"
         );
+    }
+
+    #[test]
+    fn an_article_counts_the_line_break_after_its_last_line_whether_it_was_stored_or_not() {
+        let header = make_header(message::Id(42), "WX");
+        let bytes =
+            |stored: &[u8]| Article::new(&header, "bbs.wx", &node("N7LEM"), stored).field(":bytes");
+        assert_eq!(bytes(b"Rain\nWind"), "153");
+        assert_eq!(bytes(b"Rain\nWind\n"), "153");
+        assert_eq!(bytes(b""), "141");
     }
 }

@@ -446,6 +446,22 @@ mod tests {
     }
 
     #[test]
+    fn the_size_under_other_fields_counts_them_and_the_blank_line_in_place_of_the_header() {
+        let fields = "Lines: 13\r\n";
+        assert_eq!(size_with_fields(fields, &header(), "Hello world", &node()), 24);
+        let with_a_file = with_files(&[("map.bin", "application/octet-stream", 2)]);
+        assert_eq!(size_with_fields(fields, &with_a_file, "Hello world", &node()), 293);
+    }
+
+    #[test]
+    fn the_lines_of_a_message_are_those_of_its_body_or_of_all_its_parts() {
+        assert_eq!(lines(&header(), "", &node()), 0);
+        assert_eq!(lines(&header(), "one\r\ntwo", &node()), 2);
+        let with_two_files = with_files(&[("a.txt", "text/plain", 58), ("b.txt", "text/plain", 0)]);
+        assert_eq!(lines(&with_two_files, "one\r\ntwo", &node()), 21);
+    }
+
+    #[test]
     fn an_address_is_the_call_at_the_node_in_lowercase() {
         assert_eq!(address("VK2DOT", &node()), "vk2dot@n7lem-1");
     }
@@ -627,6 +643,18 @@ mod tests {
                 prop_assert_eq!(
                     size(&header, &body, &node()),
                     render(&header, &body, &data, &node()).len()
+                );
+            }
+
+            #[test]
+            fn the_lines_of_a_message_are_the_lines_of_its_text(
+                body in "([ -~ü]{0,20}(\r\n|\n)?){0,5}",
+                files in proptest::collection::vec(file(), 0..4),
+            ) {
+                let (header, data) = message_of(&files);
+                prop_assert_eq!(
+                    lines(&header, &body, &node()),
+                    text(&header, &body, &data, &node()).lines().count()
                 );
             }
 
