@@ -534,8 +534,12 @@ impl LinkThread {
         self.is_up() && !self.an_owner_uses() || matches!(self.link, Link::XidAnswered(_))
     }
 
-    fn serves_a_client(&self) -> bool {
-        self.is_up() && (self.session.is_some() || !self.circuits.is_empty())
+    fn has_client(&self) -> bool {
+        self.session.is_some() || !self.circuits.is_empty()
+    }
+
+    fn in_use(&self) -> bool {
+        self.has_client() || self.layer3_uses()
     }
 
     /// Give this link a session to serve.
@@ -930,7 +934,7 @@ impl LinkThread {
     fn idle_deadline(&self) -> Option<Instant> {
         match (self.timing.kill_timeout, self.timing.last_data) {
             (Some(kill_timeout), Some(last))
-                if self.reaped_when_idle() || self.serves_a_client() =>
+                if self.reaped_when_idle() || self.is_up() && self.has_client() =>
             {
                 Some(last + kill_timeout)
             }
@@ -1470,7 +1474,7 @@ impl LinkThread {
         if self.owed_to_the_peer() > 0 {
             return;
         }
-        if self.is_unused() {
+        if self.is_up() && self.has_owner() && !self.in_use() {
             info!(
                 port = %self.port_name, remote = %self.key.remote, local = %self.key.local,
                 "nothing uses the link; disconnecting"
@@ -1760,7 +1764,7 @@ impl LinkThread {
             return;
         }
         self.timing.held_for_a_peer = None;
-        if self.still_used() {
+        if self.in_use() {
             return;
         }
         info!(
@@ -1878,7 +1882,7 @@ impl LinkThread {
     }
 
     fn has_no_user(&self) -> bool {
-        self.session.is_none() && !self.others_use() && !self.has_owner()
+        !self.in_use() && !self.has_owner()
     }
 
     fn hang_up_if_unused(&mut self) {
@@ -2152,10 +2156,6 @@ impl LinkThread {
         }
     }
 
-    fn is_unused(&self) -> bool {
-        self.is_up() && self.session.is_none() && self.has_owner() && !self.others_use()
-    }
-
     /// Whether the router or ROSE uses this link.
     fn has_owner(&self) -> bool {
         self.owners.iter().any(Option::is_some)
@@ -2251,13 +2251,9 @@ impl LinkThread {
 
     /// An owner let go of the link.  With no session and no other
     /// owner left, the link comes down; whether it did.
-    fn still_used(&self) -> bool {
-        self.session.is_some() || self.an_owner_uses() || !self.circuits.is_empty()
-    }
-
     fn owner_gone(&mut self, owner: Owner) -> bool {
         self.owners[owner as usize] = None;
-        if self.still_used() {
+        if self.has_client() || self.an_owner_uses() {
             return false;
         }
         info!(
