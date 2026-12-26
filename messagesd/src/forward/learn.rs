@@ -21,31 +21,30 @@ pub(super) async fn update_wp_from_message(
     };
     if let Some(sender) = wp::callsign(from) {
         let (homebbs, at) = match r_line::origin(body) {
-            Some(Ok(hop)) if taken(&hop, r_line::ORIGIN_AHEAD_DAYS) => {
-                (Some(hop.bbs), hop.at.min(now))
-            }
+            Some(Ok(hop)) if taken(&hop, r_line::ORIGIN_AHEAD_DAYS) => (Some(hop.bbs), hop.at),
             _ => (None, now),
         };
-        update_home_bbs(wp, &sender, wp::Type::Guessed, homebbs, at).await?;
+        let info = wp::UpdateInfo { homebbs, ..Default::default() };
+        update(wp, &sender, wp::Type::Guessed, &info, at, now).await?;
     }
     for hop in r_line::read(body).iter().filter(|hop| taken(hop, r_line::HOP_AHEAD_DAYS)) {
         if let Some(bbs) = wp::callsign(hop.callsign()) {
-            let homebbs = Some(hop.bbs.clone());
-            update_home_bbs(wp, &bbs, wp::Type::Inferred, homebbs, hop.at.min(now)).await?;
+            let info = wp::UpdateInfo { homebbs: Some(hop.bbs.clone()), ..Default::default() };
+            update(wp, &bbs, wp::Type::Inferred, &info, hop.at, now).await?;
         }
     }
     Ok(())
 }
 
-async fn update_home_bbs(
+async fn update(
     wp: &wp::Handle,
     call: &station::Callsign,
     wp_type: wp::Type,
-    homebbs: Option<message::At>,
-    at: Timestamp,
+    info: &wp::UpdateInfo,
+    dated: Timestamp,
+    now: Timestamp,
 ) -> Result<(), Error> {
-    let info = wp::UpdateInfo { homebbs, ..Default::default() };
-    wp.update(call, wp_type, &info, at).await.map(drop)
+    wp.update(call, wp_type, info, dated.min(now)).await.map(drop)
 }
 
 pub(super) async fn take_wp_updates(
@@ -61,8 +60,8 @@ pub(super) async fn take_wp_updates(
             qth: (!entry.qth.is_empty()).then(|| entry.qth.clone()),
             zip: (!entry.zip.is_empty()).then(|| entry.zip.clone()),
         };
-        let at = entry.timestamp.unwrap_or(now);
-        wp.update(&entry.callsign, entry.wp_type, &info, at).await?;
+        let dated = entry.timestamp.unwrap_or(now);
+        update(wp, &entry.callsign, entry.wp_type, &info, dated, now).await?;
     }
     Ok(())
 }

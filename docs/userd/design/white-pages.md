@@ -58,6 +58,14 @@ WINLINK.
 An update older than the record it would change is refused.  Every
 update, refused or not, counts as having seen the station.
 
+An update that `messagesd` learns from mail has the date that the mail
+gives, and the clock of the BBS that wrote it may be wrong.  No change was
+made after now, so `messagesd` dates an update that claims to be later
+with the current time, whether it comes from an R: line or from a line
+sent to `WP`.  If a record had a date in the future, it would refuse
+every update until then, including the operator's own, and the next
+broadcast would pass the date on.
+
 ## What a broadcast says
 
 A White Pages broadcast is a message with one line for each record that
