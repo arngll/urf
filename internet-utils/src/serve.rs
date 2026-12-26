@@ -284,6 +284,27 @@ mod tests {
         assert_eq!(counted("::ffff:192.0.2.7"), "192.0.2.7");
     }
 
+    #[test]
+    fn a_slash_64_has_32_places_and_another_has_its_own() {
+        let from = |network, host| IpAddr::from([0x2001, 0xdb8, 1, network, 0, 0, 0, host]);
+        let mut places = Places::new(1024);
+        let mut held: Vec<Place> =
+            (1..=32).map(|host| places.admit(from(2, host)).unwrap()).collect();
+        assert_eq!(places.admit(from(2, 33)).unwrap_err(), Full::FromOneAddress);
+        let _elsewhere = places.admit(from(3, 1)).unwrap();
+        held.pop();
+        assert!(places.admit(from(2, 33)).is_ok());
+    }
+
+    #[test]
+    fn when_every_place_is_taken_no_address_has_one_until_one_is_free() {
+        let mut places = Places::new(1);
+        let held = places.admit([192, 0, 2, 7].into()).unwrap();
+        assert_eq!(places.admit([192, 0, 2, 8].into()).unwrap_err(), Full::InAll);
+        drop(held);
+        assert!(places.admit([192, 0, 2, 8].into()).is_ok());
+    }
+
     async fn greet(mut stream: TcpStream, ended: mpsc::UnboundedSender<()>) {
         stream.write_all(b"hello").await.unwrap();
         stream.read_to_end(&mut Vec::new()).await.unwrap();

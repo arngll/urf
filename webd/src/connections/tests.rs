@@ -18,7 +18,7 @@ use hyper::client::conn::http2::{self, SendRequest};
 use hyper_util::rt::{TokioExecutor, TokioIo, TokioTimer};
 use rustix::net::sockopt;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, DuplexStream};
-use tokio::net::{TcpListener, TcpStream};
+use tokio::net::{TcpListener, TcpSocket, TcpStream};
 use tokio::task::JoinHandle;
 use tokio::time::Instant;
 use tokio_tungstenite::tungstenite::Message;
@@ -49,7 +49,13 @@ struct Stationd {
 
 impl Stationd {
     async fn passes(&self, number: u64) -> TcpStream {
-        let browser = TcpStream::connect(self.at()).await.unwrap();
+        self.passes_from([127, 0, 0, 1], number).await
+    }
+
+    async fn passes_from(&self, address: [u8; 4], number: u64) -> TcpStream {
+        let socket = TcpSocket::new_v4().unwrap();
+        socket.bind(SocketAddr::from((address, 0))).unwrap();
+        let browser = socket.connect(self.at()).await.unwrap();
         let (accepted, _) = self.listener.accept().await.unwrap();
         self.passer.pass(number, accepted.as_fd()).unwrap();
         browser
@@ -204,6 +210,22 @@ async fn a_connection_over_the_bound_is_closed_until_one_that_is_served_ends() {
     };
     let heard = tokio::time::timeout(WITHIN, again).await.expect("a place in time");
     assert_eq!(&heard, b"HTTP/1.1 200 OK");
+}
+
+#[tokio::test]
+async fn the_33rd_connection_from_one_address_is_closed_and_another_address_is_served() {
+    let stationd = serving(1024).await;
+    let mut kept = Vec::new();
+    for _ in 0..32 {
+        let mut browser = stationd.passes_from([127, 0, 0, 1], HTTP).await;
+        browser.write_all(GET_AND_KEEP).await.unwrap();
+        let mut heard = [0; 15];
+        browser.read_exact(&mut heard).await.unwrap();
+        assert_eq!(&heard, b"HTTP/1.1 200 OK");
+        kept.push(browser);
+    }
+    is_closed(stationd.passes_from([127, 0, 0, 1], HTTP).await).await;
+    assert_is_the_index(&index(stationd.passes_from([127, 0, 0, 2], HTTP).await).await);
 }
 
 #[tokio::test]
