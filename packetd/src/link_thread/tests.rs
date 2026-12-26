@@ -1578,6 +1578,35 @@ fn a_disconnect_behind_writes_ends_the_batch_and_waits_for_it() {
 }
 
 #[test]
+fn text_waiting_with_another_circuits_write_behind_it_still_goes_out_in_one_batch() {
+    let (mut lt, frame_tx, port_rx, text) = connected_at(Modulus::Mod8, true);
+    let [ip, arp] = [0xCC, 0xCD].map(|pid| {
+        let (attachment, circuit) = session::attach();
+        let listed = ClientPid::try_from(pid).unwrap();
+        lt.serve(switch::Served::Circuit(listed, attachment, None));
+        circuit
+    });
+    deliver(&mut lt, &frame_tx, &peer_says(SupervisoryKind::Rnr, 0));
+    ip.send(Pid::from(0xCC), Bytes::from_static(b"ip")).unwrap();
+    step_now(&mut lt);
+    let data = counted_lines(400);
+    for write in writes(&data, 200) {
+        text.send(Pid::NoLayer3, write).unwrap();
+    }
+    step_now(&mut lt);
+    arp.send(Pid::from(0xCD), Bytes::from_static(b"arp")).unwrap();
+    step_now(&mut lt);
+
+    deliver(&mut lt, &frame_tx, &peer_says(SupervisoryKind::Rr, 0));
+    let sent = [
+        vec![(Pid::from(0xCC), Bytes::from_static(b"ip"))],
+        compressed_batch(&data),
+        vec![(Pid::from(0xCD), Bytes::from_static(b"arp"))],
+    ];
+    assert_eq!(i_frames(&port_rx, Modulus::Mod8), sent.concat());
+}
+
+#[test]
 fn a_batch_is_acknowledged_once_the_peer_has_all_its_frames() {
     let (mut lt, frame_tx, _port_rx, session) = connected_at(Modulus::Mod8, true);
     for write in writes(&counted_lines(600), 200) {
@@ -3146,12 +3175,83 @@ fn a_text_circuit_leaving_a_link_others_use_closes_when_its_own_data_is_acknowle
 }
 
 #[test]
+fn a_circuit_owed_nothing_closes_as_normal_at_once_while_text_waits_for_a_busy_peer() {
+    let (mut lt, frame_tx, port_rx, [mut text, mut circuit]) = beside_a_pid_circuit();
+    circuit.send(Pid::from(ip()), Bytes::from_static(b"bye")).unwrap();
+    step_now(&mut lt);
+    deliver(&mut lt, &frame_tx, &peer_says(SupervisoryKind::Rnr, 1));
+    text.send(Pid::NoLayer3, Bytes::from_static(b"hello")).unwrap();
+    step_now(&mut lt);
+    assert_eq!(rest(&mut circuit), vec![]);
+
+    circuit.disconnect().unwrap();
+    step_now(&mut lt);
+    assert_eq!(rest(&mut circuit), vec![Received::Closed(Closed::Normal)]);
+    assert_eq!(rest(&mut text), vec![]);
+    assert_not_released(&lt, &port_rx);
+}
+
+#[test]
+fn a_text_circuit_owed_nothing_closes_as_normal_at_once_while_layer3_waits_for_a_busy_peer() {
+    let (mut lt, frame_tx, port_rx, mut text, mut router) = shared_link();
+    deliver(&mut lt, &frame_tx, &peer_says(SupervisoryKind::Rnr, 0));
+    router.send(Pid::NetRom, Bytes::from_static(b"nodes")).unwrap();
+    step_now(&mut lt);
+
+    text.disconnect().unwrap();
+    step_now(&mut lt);
+    assert_eq!(rest(&mut text), vec![Received::Closed(Closed::Normal)]);
+    assert_eq!(rest(&mut router), vec![]);
+    assert_not_released(&lt, &port_rx);
+}
+
+#[test]
+fn a_circuit_leaving_behind_text_closes_once_its_own_last_write_is_acknowledged() {
+    let (mut lt, frame_tx, port_rx, [mut text, mut circuit]) = beside_a_pid_circuit();
+    deliver(&mut lt, &frame_tx, &peer_says(SupervisoryKind::Rnr, 0));
+    text.send(Pid::NoLayer3, Bytes::from_static(b"hello")).unwrap();
+    step_now(&mut lt);
+    circuit.send(Pid::from(ip()), Bytes::from_static(b"bye")).unwrap();
+    circuit.disconnect().unwrap();
+    stepped(&mut lt, Instant::now());
+    assert_eq!(rest(&mut circuit), vec![]);
+
+    deliver(&mut lt, &frame_tx, &peer_says(SupervisoryKind::Rr, 0));
+    let sent = [
+        (Pid::NoLayer3, Bytes::from_static(b"hello")),
+        (Pid::from(ip()), Bytes::from_static(b"bye")),
+    ];
+    assert_eq!(i_frames(&port_rx, Modulus::Mod8), sent);
+    stepped(&mut lt, Instant::now());
+    assert_eq!(rest(&mut circuit), vec![]);
+
+    deliver(&mut lt, &frame_tx, &peer_says(SupervisoryKind::Rr, 2));
+    assert_eq!(rest(&mut circuit), vec![Received::Closed(Closed::Normal)]);
+    assert_eq!(rest(&mut text), vec![]);
+    assert_not_released(&lt, &port_rx);
+}
+
+#[test]
+fn a_busy_peer_has_the_link_take_one_write_from_each_circuit_and_leave_the_rest() {
+    let (mut lt, frame_tx, _port_rx, [text, circuit]) = beside_a_pid_circuit();
+    deliver(&mut lt, &frame_tx, &peer_says(SupervisoryKind::Rnr, 0));
+    for _ in 0..3 {
+        text.send(Pid::NoLayer3, Bytes::from_static(b"hello")).unwrap();
+        circuit.send(Pid::from(ip()), Bytes::from_static(b"ip")).unwrap();
+    }
+    stepped(&mut lt, Instant::now());
+    let waiting = [&text, &circuit].map(|end| end.figures()).map(|f| (f.taken, f.sending.unsent));
+    assert_eq!(waiting, [(1, 1), (1, 1)]);
+}
+
+#[test]
 fn when_everyone_is_leaving_the_link_and_every_circuit_end_after_n2_polls_of_a_busy_peer() {
     let (mut lt, frame_tx, port_rx, [mut text, mut circuit]) = beside_a_pid_circuit();
     deliver(&mut lt, &frame_tx, &peer_says(SupervisoryKind::Rnr, 0));
     circuit.send(Pid::from(ip()), Bytes::from_static(b"bye")).unwrap();
     circuit.disconnect().unwrap();
     step_now(&mut lt);
+    text.send(Pid::NoLayer3, Bytes::from_static(b"goodbye")).unwrap();
     text.disconnect().unwrap();
     step_now(&mut lt);
     stays_busy_for(&mut lt, &frame_tx, 10);
