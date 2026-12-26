@@ -40,7 +40,7 @@ async fn a_user_makes_an_area_files_in_it_empties_it_and_removes_it() {
 
     messages.unfile(&[name("KZ2X/SAVED/1")], kz2x()).await.unwrap();
     messages.discard(&saved, &[message::Id(1)], kz2x()).await.unwrap();
-    let discarded = messages.get_header(message::Id(1), kz2x()).await.unwrap().unwrap();
+    let discarded = messages.get_header(message::Id(1), kz2x()).await.unwrap();
     assert!(discarded.killed);
     messages.remove_area(&saved, kz2x()).await.unwrap();
     assert_eq!(messages.made_areas(&who("KZ2X"), kz2x()).await.unwrap(), []);
@@ -50,7 +50,7 @@ async fn a_user_makes_an_area_files_in_it_empties_it_and_removes_it() {
 async fn an_area_is_listed_with_the_number_it_gives_next() {
     let messages = mail_for_kz2x().await;
     let listed = messages.list_area(&area("KZ2X"), kz2x()).await.unwrap();
-    let header = messages.get_header(message::Id(1), kz2x()).await.unwrap().unwrap();
+    let header = messages.get_header(message::Id(1), kz2x()).await.unwrap();
     assert_eq!(
         listed,
         AreaListing {

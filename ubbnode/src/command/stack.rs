@@ -702,7 +702,10 @@ mod tests {
         let name = urf_mail::message::testing::name("WX/1");
         let shown = Part { text: "rain\n".to_owned(), message: Some(name.clone()) };
         let failed = Diagnostic::Partway {
-            done: Box::new(Value::Parts(vec![shown, "Message not found.\n".to_owned().into()])),
+            done: Box::new(Value::Parts(vec![
+                shown,
+                "Message /WX/2 not found.\n".to_owned().into(),
+            ])),
             why: Box::new(Diagnostic::Malformed {
                 verb: "BBS".to_owned(),
                 what: "system error, please try again".to_owned(),
@@ -712,7 +715,7 @@ mod tests {
             print(Err(failed)),
             [
                 Response::Message(name, "rain\n".to_owned()),
-                Response::Output("Message not found.\n".to_owned()),
+                Response::Output("Message /WX/2 not found.\n".to_owned()),
                 Response::Output("*** BBS: system error, please try again\n".to_owned()),
             ]
         );

@@ -529,13 +529,44 @@ mod tests {
 
     #[tokio::test]
     async fn what_is_not_found_is_a_404_page_with_a_way_back() {
-        let response = Error::not_found("Message 7", "/mail-admin/msgs").into_response();
+        let missing: messagesd_client::Error = Refusal::NotFound(message::Id(7)).into();
+        let response = Error::from(missing).into_response();
         assert_eq!(response.status(), StatusCode::NOT_FOUND);
         let body = axum::body::to_bytes(response.into_body(), 1024).await.unwrap();
         assert_eq!(
             std::str::from_utf8(&body).unwrap(),
             "<h2>Message 7 not found</h2><a href=\"/mail-admin/msgs\">Back</a>"
         );
+    }
+
+    async fn asked_of(state: &HttpState, id: message::Id, action: Action) -> StatusCode {
+        let sysop = SysopAuth {
+            node_id: state.station.my_id,
+            operator: urf::station::testing::who("KZ2X"),
+        };
+        let form = axum::Form(MsgActionForm { action });
+        let page = handle_msg_action(sysop, State(state.clone()), Path(id), form).await;
+        page.into_response().status()
+    }
+
+    #[tokio::test]
+    async fn a_message_in_the_state_the_sysop_asks_for_is_shown_and_a_missing_one_is_a_404() {
+        let (ts, _cancel) = testkit::messagesd::spawn_station();
+        let state = crate::test_util::state_for(&ts);
+        let new = message::testing::new_message(
+            message::Type::Personal,
+            "W1AW",
+            "K1ABC",
+            "Hi",
+            message::testing::NOW,
+        );
+        let one = ts.messagesd.messages.create_message(new, "body").await.unwrap();
+        for action in [Action::Unhold, Action::Hold, Action::Hold, Action::Kill, Action::Kill] {
+            assert_eq!(asked_of(&state, one, action).await, StatusCode::OK);
+        }
+        let header = ts.messagesd.messages.get_header(one, Requester::Station).await.unwrap();
+        assert_eq!((header.held, header.killed), (true, true));
+        assert_eq!(asked_of(&state, message::Id(7), Action::Hold).await, StatusCode::NOT_FOUND);
     }
 
     #[test]

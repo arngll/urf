@@ -423,7 +423,7 @@ async fn send_refuses_a_route_that_names_no_bbs() {
 #[tokio::test]
 async fn read_and_kill_by_selection() {
     let mut ui = make_text_ui();
-    assert_eq!(say(&mut ui, "R 42").await, said("Message not found.\n"));
+    assert_eq!(say(&mut ui, "R 42").await, said("Message /N7LEM/42 not found.\n"));
     assert_eq!(say(&mut ui, "R").await, said("*** Usage: R[EAD] which...\n"));
     assert_eq!(
         say(&mut ui, "R x").await,
@@ -469,7 +469,7 @@ async fn read_gives_each_message_by_itself_and_marks_none_until_it_is_shown() {
     assert_eq!((second.to_string(), third.to_string()), ("/N7LEM/2".into(), "/N7LEM/3".into()));
     assert!(two.contains("Subject: Two\n") && !two.contains("Three"), "{two}");
     assert!(three.contains("Subject: Three\n"), "{three}");
-    assert_eq!(absent, "Message not found.\n");
+    assert_eq!(absent, "Message /N7LEM/4 not found.\n");
 
     let area = async |ui: &mut TextUi| say(ui, "AREA").await;
     assert_eq!(area(&mut ui).await, said("Area /N7LEM: 2 messages, 2 new.\n"));
@@ -841,7 +841,7 @@ async fn reading_someone_elses_message_is_refused_in_words() {
     let mut ui = t.ui("N7LEM");
 
     assert_eq!(say(&mut ui, "R K1ABC/1").await, said("Not authorized to read this message.\n"));
-    assert_eq!(say(&mut ui, "R K1ABC/2").await, said("Message not found.\n"));
+    assert_eq!(say(&mut ui, "R K1ABC/2").await, said("Message /K1ABC/2 not found.\n"));
 }
 
 #[tokio::test]
@@ -877,7 +877,7 @@ async fn a_macro_composes_the_bbs_commands() {
 async fn dd_and_ddu_hand_the_session_to_didadit() {
     use crate::session::mode::didadit::Transfer;
     let mut ui = make_text_ui();
-    assert_eq!(say(&mut ui, "DD notes.txt").await, said("No such message.\n"));
+    assert_eq!(say(&mut ui, "DD notes.txt").await, said("Message notes.txt not found.\n"));
     assert_eq!(
         say(&mut ui, "DDU").await,
         vec![
@@ -1024,7 +1024,7 @@ async fn a_sysop_holds_and_releases_messages_as_linbpq_answers() {
     );
     assert_eq!(
         say_as_sysop(&mut ui, "N7LEM", "HOLD VK2DOT/1,9").await,
-        said("Message /VK2DOT/1 was already held\nMessage /VK2DOT/9 not found\n")
+        said("Message /VK2DOT/1 was already held\nMessage /VK2DOT/9 not found.\n")
     );
     assert_eq!(
         say_as_sysop(&mut ui, "N7LEM", "UH VK2DOT/1 VK2DOT/2").await,
@@ -1072,7 +1072,7 @@ async fn a_sysop_queues_messages_for_a_partner_by_hand() {
     compose(&mut ui, "/N7LEM/SENT/1", "VK2DOT", "One", "body").await;
     assert_eq!(
         say_as_sysop(&mut ui, "N7LEM", "FWD W1AW SEND VK2DOT/1 VK2DOT/9").await,
-        said("Message /VK2DOT/1 queued for W1AW\nMessage /VK2DOT/9 not found\n")
+        said("Message /VK2DOT/1 queued for W1AW\nMessage /VK2DOT/9 not found.\n")
     );
     assert_eq!(
         say_as_sysop(&mut ui, "N7LEM", "FWD K1ABC SEND 1").await,
@@ -1117,7 +1117,7 @@ async fn a_message_sent_from_the_bbs_is_in_messagesd_and_is_listed_read_and_kill
     let mut ui = t.ui("N7LEM");
     compose(&mut ui, "/N7LEM/SENT/1", "VK2DOT", "Net tonight", "1900 local").await;
 
-    let sent = messages.get_header(message::Id(1), Requester::Station).await.unwrap().unwrap();
+    let sent = messages.get_header(message::Id(1), Requester::Station).await.unwrap();
     assert_eq!((sent.subject.as_str(), sent.killed), ("Net tonight", false));
     assert_eq!(sent.dst, urf_mail::message::testing::station("VK2DOT", ""));
     assert_eq!(messages.read_body(message::Id(1), Requester::Station).await.unwrap(), "1900 local");
@@ -1134,7 +1134,7 @@ async fn a_message_sent_from_the_bbs_is_in_messagesd_and_is_listed_read_and_kill
     assert!(text.contains("1900 local"), "{text}");
 
     assert_eq!(say(&mut ui, "K VK2DOT/1").await, said("Message /VK2DOT/1 killed.\n"));
-    assert!(messages.get_header(message::Id(1), Requester::Station).await.unwrap().unwrap().killed);
+    assert!(messages.get_header(message::Id(1), Requester::Station).await.unwrap().killed);
 }
 
 #[tokio::test]

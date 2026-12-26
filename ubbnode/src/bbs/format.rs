@@ -136,9 +136,13 @@ mod tests {
     use urf_mail::message::testing::{NOW, header, name};
 
     #[test]
-    fn message_not_found() {
-        let content = Read::NotFound;
-        assert_eq!(format_message(&content), "Message not found.\n");
+    fn a_missing_message_is_named_as_it_was_asked_for() {
+        let at = name("K1ABC/7");
+        let said = |refusal: Refusal| refused(&refusal.into(), Command::Read);
+        let by_name = said(Refusal::NoneAt(at));
+        assert_eq!(by_name, Ok("Message /K1ABC/7 not found.\n".to_owned()));
+        let by_serial = said(Refusal::NotFound(message::Id(1234)));
+        assert_eq!(by_serial, Ok("Message #1234 not found.\n".to_owned()));
     }
 
     #[test]
@@ -160,7 +164,7 @@ mod tests {
                 header,
                 body: "Hello".into(),
             };
-            format_message(&Read::Message(Box::new(content)))
+            format_message(&content)
         };
         assert_eq!(
             read(""),
@@ -180,7 +184,7 @@ mod tests {
                 header: header(1, message::Type::Personal, "N7LEM", "K1ABC", "Hi", NOW),
                 body: "Hello".into(),
             };
-            format_message(&Read::Message(Box::new(content)))
+            format_message(&content)
         };
         let rest = "P N\nFrom: N7LEM\nTo: K1ABC\nSubject: Hi\n\nHello\n";
         assert_eq!(read("K1ABC/7"), format!("Message /K1ABC/7 {rest}"));
@@ -205,12 +209,6 @@ mod tests {
     }
 
     #[test]
-    fn kill_result() {
-        let result = KillResult::Killed;
-        assert_eq!(format_kill_result(&result, &name("N7LEM/99")), "Message /N7LEM/99 killed.\n");
-    }
-
-    #[test]
     fn send_to_the_internet_without_a_gateway() {
         assert_eq!(
             format_send_result(&SendResult::NoGateway),
@@ -219,10 +217,21 @@ mod tests {
     }
 
     #[test]
-    fn a_hold_or_a_release_refused() {
+    fn a_message_in_the_wrong_state_is_said_to_be_held_or_not_by_the_command_given() {
+        let nine = name("N7LEM/9");
+        let said = |command| refused(&Refusal::WrongState(message::Id(9)).into(), command);
+        let hold = said(Command::Hold(&nine));
+        assert_eq!(hold, Ok("Message /N7LEM/9 was already held\n".to_owned()));
+        let release = said(Command::Unhold(&nine));
+        assert_eq!(release, Ok("Message /N7LEM/9 was not held\n".to_owned()));
+    }
+
+    #[test]
+    fn a_refusal_that_no_command_explains_is_a_system_error() {
+        let why = Refusal::DuplicateBid(message::Bid::new("SAME").unwrap()).into();
         assert_eq!(
-            format_holding(Holding::NotYours, &name("N7LEM/9")),
-            "Not authorized to hold or release this message.\n"
+            refused(&why, Command::Copy).unwrap_err().to_string(),
+            "*** BBS: system error, please try again"
         );
     }
 }

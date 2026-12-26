@@ -216,7 +216,7 @@ async fn a_message_submitted_is_kept_held_or_refused_by_the_rules_messagesd_was_
         messages.submit(to("N7LEM", "1_X", b"hi")).await.unwrap(),
         Accepted::Stored(message::Id(1))
     );
-    let kept = messages.get_header(message::Id(1), Requester::Station).await.unwrap().unwrap();
+    let kept = messages.get_header(message::Id(1), Requester::Station).await.unwrap();
     assert_eq!((kept.created, kept.held), (urf_mail::message::testing::NOW, false));
     assert_eq!(
         messages.submit(to("N7LEM", "2_X", b"spam")).await.unwrap(),

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: ISC
 
 use messagesd_client::message::Requester;
+use messagesd_client::{Error, Refusal};
 use station_api::v1::lookup_server::LookupServer;
 
 use super::*;
@@ -39,10 +40,8 @@ async fn messagesd_is_found_by_asking_stationd_and_is_called_there() {
     let (listener, address) = listener(&dir);
     let _running = ::messagesd::test_util::listening(listener, IN_MEMORY.as_ref());
     let messagesd = messagesd(&lookup([(Service::Messagesd, address)]).await).await.unwrap();
-    assert_eq!(
-        messagesd.messages.get_header(message::Id(1), Requester::Station).await.unwrap(),
-        None
-    );
+    let header = messagesd.messages.get_header(message::Id(1), Requester::Station).await;
+    assert!(matches!(header, Err(Error::Refused(Refusal::NotFound(message::Id(1))))), "{header:?}");
 }
 
 #[tokio::test]

@@ -336,13 +336,7 @@ async fn a_message_deleted_in_the_sent_area_is_killed() {
     let (status, _) = request(&webmail, "POST", "/delete/N7LEM/SENT/1", &cookie).await;
     assert_eq!(status, StatusCode::SEE_OTHER);
     assert!(
-        ts.messagesd
-            .messages
-            .get_header(message::Id(1), Requester::Station)
-            .await
-            .unwrap()
-            .unwrap()
-            .killed
+        ts.messagesd.messages.get_header(message::Id(1), Requester::Station).await.unwrap().killed
     );
 }
 
@@ -353,13 +347,7 @@ async fn a_user_may_not_delete_a_bulletin_they_did_not_send() {
     assert_eq!(status, StatusCode::OK);
     assert!(body.contains("Not authorized to delete this message"), "{body}");
     assert!(
-        !ts.messagesd
-            .messages
-            .get_header(message::Id(2), Requester::Station)
-            .await
-            .unwrap()
-            .unwrap()
-            .killed
+        !ts.messagesd.messages.get_header(message::Id(2), Requester::Station).await.unwrap().killed
     );
 }
 
@@ -413,13 +401,7 @@ async fn reading_a_bulletin_does_not_mark_it_read() {
     assert_eq!(status, StatusCode::OK);
     assert!(body.contains("the public body"), "{body}");
     assert_eq!(
-        ts.messagesd
-            .messages
-            .get_header(message::Id(2), Requester::Station)
-            .await
-            .unwrap()
-            .unwrap()
-            .read_at,
+        ts.messagesd.messages.get_header(message::Id(2), Requester::Station).await.unwrap().read_at,
         None
     );
 }
@@ -438,7 +420,7 @@ async fn a_personal_message_shown_to_its_addressee_is_marked_read_and_seen() {
     assert_eq!(status, StatusCode::OK);
     let header =
         ts.messagesd.messages.get_header(message::Id(1), Requester::Station).await.unwrap();
-    assert_eq!(header.unwrap().read_at, Some(jiff::Timestamp::constant(1_700_000_000, 0)));
+    assert_eq!(header.read_at, Some(jiff::Timestamp::constant(1_700_000_000, 0)));
     assert_eq!(new_to(&ts, "W1AW").await, [2]);
 }
 
@@ -449,7 +431,7 @@ async fn a_personal_message_shown_to_the_sysop_is_not_marked_read() {
     assert!(body.contains("the private body"), "{body}");
     let header =
         ts.messagesd.messages.get_header(message::Id(1), Requester::Station).await.unwrap();
-    assert_eq!(header.unwrap().read_at, None);
+    assert_eq!(header.read_at, None);
 }
 
 #[tokio::test]
@@ -460,7 +442,7 @@ async fn a_user_may_not_delete_a_personal_message_of_anothers() {
     assert!(body.contains("Not authorized to delete this message"), "{body}");
     let header =
         ts.messagesd.messages.get_header(message::Id(1), Requester::Station).await.unwrap();
-    assert!(!header.unwrap().killed);
+    assert!(!header.killed);
 }
 
 #[tokio::test]
@@ -492,7 +474,6 @@ async fn a_message_composed_is_stored_from_its_sender_who_has_seen_it() {
     let response = router.oneshot(request).await.unwrap();
     assert_eq!(response.status(), StatusCode::SEE_OTHER);
     let sent = ts.messagesd.messages.get_header(message::Id(3), Requester::Station).await.unwrap();
-    let sent = sent.unwrap();
     assert_eq!((sent.from.to_string().as_str(), sent.subject.as_str()), ("KZ2X", "Lunch"));
     assert_eq!(new_to(&ts, "KZ2X").await, [2]);
     assert_eq!(new_to(&ts, "W1AW").await, [1, 2, 3]);
@@ -740,13 +721,14 @@ async fn compose_parse_total_attachment_size_exceeded() {
 #[test]
 fn each_refusal_answers_with_its_status() {
     use axum::response::IntoResponse;
-    let status = |e: Error| e.into_response().status();
-    assert_eq!(status(Error::NotFound("message")), StatusCode::NOT_FOUND);
-    assert_eq!(status(Error::NotYours), StatusCode::FORBIDDEN);
-    assert_eq!(
-        status(Error::Messages(messagesd_client::Refusal::NotFound(message::Id(7)).into())),
-        StatusCode::INTERNAL_SERVER_ERROR
-    );
+    use messagesd_client::Refusal;
+    let seven = message::Id(7);
+    let status = |refusal: Refusal| Error::Messages(refusal.into()).into_response().status();
+    assert_eq!(status(Refusal::NotFound(seven)), StatusCode::NOT_FOUND);
+    assert_eq!(status(Refusal::NoneAt(message::testing::name("ALL/2"))), StatusCode::NOT_FOUND);
+    assert_eq!(status(Refusal::NoAttachment { id: seven, index: 1 }), StatusCode::NOT_FOUND);
+    assert_eq!(status(Refusal::NotYours(seven)), StatusCode::FORBIDDEN);
+    assert_eq!(status(Refusal::WrongState(seven)), StatusCode::INTERNAL_SERVER_ERROR);
 }
 
 #[tokio::test]

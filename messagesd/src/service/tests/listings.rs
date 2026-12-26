@@ -104,8 +104,8 @@ async fn someone_elses_personal_message_is_neither_shown_nor_listed() {
     reader.seed(message::Type::Personal, "W1AW", "N7LEM", "Mine in").await;
     reader.seed_at(message::Type::Bulletin, "W1AW", ("WX", "WW"), "Weather").await;
 
-    let read = reader.messages.read(&name("K1ABC/1"), reader.scope.requester).await.unwrap();
-    assert_eq!(read, store::Read::NotYours);
+    let read = reader.messages.read(&name("K1ABC/1"), reader.scope.requester).await;
+    assert!(matches!(read, Err(Error::Refused(Refusal::NotYours(message::Id(1))))), "{read:?}");
     assert_eq!(reader.subjects(&Selection::All).await, ["Mine out", "Mine in", "Weather"]);
     assert_eq!(reader.subjects(&Selection::To("K1ABC".into())).await, ["Mine out"]);
     assert_eq!(reader.subjects(&Selection::From("W1AW".into())).await, ["Mine in", "Weather"]);
@@ -118,8 +118,7 @@ async fn the_sysop_reads_and_lists_everything() {
     reader.seed(message::Type::Personal, "W1AW", "K1ABC", "Theirs").await;
 
     let read = reader.messages.read(&name("K1ABC/1"), reader.scope.requester).await.unwrap();
-    let store::Read::Message(content) = read else { panic!("{read:?}") };
-    assert_eq!(content.body, "body");
+    assert_eq!(read.body, "body");
     assert_eq!(reader.subjects(&Selection::All).await, ["Theirs"]);
     assert_eq!(reader.subjects(&Selection::To("K1ABC".into())).await, ["Theirs"]);
 }
@@ -129,8 +128,7 @@ async fn a_killed_message_is_listed_by_status_k_and_by_nothing_else() {
     let reader = Reader::sysop("N7LEM");
     let kept = reader.seed(message::Type::Personal, "VK2DOT", "W1AW", "Kept").await;
     let killed = reader.seed(message::Type::Personal, "VK2DOT", "W1AW", "Killed").await;
-    let answer = reader.messages.kill_message(killed, reader.scope.requester).await.unwrap();
-    assert_eq!(answer, store::KillResult::Killed);
+    reader.messages.kill_message(killed, reader.scope.requester).await.unwrap();
 
     assert_eq!((kept, killed), (message::Id(1), message::Id(2)));
     let status_k = Selection::Status(message::Status::Killed);
@@ -145,14 +143,13 @@ async fn nothing_is_found_in_the_sent_area_of_another_but_by_the_sysop() {
     let messages = &reader.messages;
     let sent = name("N7LEM/SENT/1");
     let user = reader.scope.requester;
-    assert_eq!(messages.read(&sent, user).await.unwrap(), store::Read::NotFound);
+    let read = messages.read(&sent, user).await;
+    assert!(matches!(&read, Err(Error::Refused(Refusal::NoneAt(at))) if *at == sent), "{read:?}");
     assert_eq!(messages.numbered(&sent.clone().into(), user).await.unwrap(), []);
-    let read = messages.read(&name("WX/1"), user).await.unwrap();
-    assert!(matches!(read, store::Read::Message(_)), "{read:?}");
+    assert_eq!(messages.read(&name("WX/1"), user).await.unwrap().body, "body");
 
     let sysop = Requester::Sysop(who("KZ2X"));
-    let read = messages.read(&sent, sysop).await.unwrap();
-    assert!(matches!(read, store::Read::Message(_)), "{read:?}");
+    assert_eq!(messages.read(&sent, sysop).await.unwrap().body, "body");
     assert_eq!(messages.numbered(&sent.clone().into(), sysop).await.unwrap(), [sent]);
 }
 
@@ -279,7 +276,7 @@ async fn a_message_shown_to_its_addressee_is_read_and_seen() {
     let reader = Reader::user("N7LEM");
     let id = reader.seed(message::Type::Personal, "W1AW", "N7LEM", "Hello").await;
     reader.messages.mark_shown(&name("N7LEM/1"), NOW, reader.scope.requester).await.unwrap();
-    let header = reader.messages.get_header(id, Requester::Station).await.unwrap().unwrap();
+    let header = reader.messages.get_header(id, Requester::Station).await.unwrap();
     assert_eq!(header.read_at, Some(NOW));
     assert_eq!(ids(&reader.select(&Selection::New).await), [] as [u32; 0]);
 }
@@ -289,7 +286,7 @@ async fn a_bulletin_shown_is_seen_and_not_marked_read() {
     let reader = Reader::user("N7LEM");
     let id = reader.seed(message::Type::Bulletin, "W1AW", "WX", "Rain").await;
     reader.messages.mark_shown(&name("WX/1"), NOW, reader.scope.requester).await.unwrap();
-    let header = reader.messages.get_header(id, Requester::Station).await.unwrap().unwrap();
+    let header = reader.messages.get_header(id, Requester::Station).await.unwrap();
     assert_eq!(header.read_at, None);
     assert_eq!(ids(&reader.select(&Selection::New).await), [] as [u32; 0]);
 }
@@ -299,7 +296,7 @@ async fn a_personal_message_shown_to_a_sysop_it_is_not_for_is_seen_and_stays_unr
     let reader = Reader::sysop("N7LEM");
     let id = reader.seed(message::Type::Personal, "W1AW", "K1ABC", "Theirs").await;
     reader.messages.mark_shown(&name("K1ABC/1"), NOW, reader.scope.requester).await.unwrap();
-    let header = reader.messages.get_header(id, Requester::Station).await.unwrap().unwrap();
+    let header = reader.messages.get_header(id, Requester::Station).await.unwrap();
     assert_eq!(header.read_at, None);
     assert_eq!(ids(&reader.select(&Selection::New).await), [] as [u32; 0]);
 }

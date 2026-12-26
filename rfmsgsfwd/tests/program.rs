@@ -169,7 +169,7 @@ impl Running {
 
     fn header(&self) -> message::Header {
         let header = self.messagesd.messages.get_header(self.queued, Requester::Station);
-        self.runtime.block_on(header).unwrap().unwrap()
+        self.runtime.block_on(header).unwrap()
     }
 
     fn pending(&self) -> Vec<message::Id> {

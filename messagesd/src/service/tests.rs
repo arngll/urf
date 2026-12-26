@@ -78,7 +78,7 @@ async fn a_message_created_through_the_client_is_read_back_whole() {
     }
     assert_eq!(
         client.messages.get_header(id, Requester::Station).await.unwrap(),
-        Some(message::Header {
+        message::Header {
             id,
             msg_type: message::Type::Personal,
             from: "N7LEM".into(),
@@ -93,7 +93,7 @@ async fn a_message_created_through_the_client_is_read_back_whole() {
             killed: false,
             held: true,
             done: false,
-        })
+        }
     );
     assert_eq!(
         client.messages.read_body(id, Requester::Station).await.unwrap(),
@@ -109,7 +109,7 @@ async fn a_message_to_and_from_internet_addresses_keeps_them() {
     let from = message::Originator::from("SMTP:dan@example.net");
     let new = message::New { from: from.clone(), dst: dst.clone(), ..note("", "Lunch") };
     let id = client.messages.create_message(new, "noon").await.unwrap();
-    let header = client.messages.get_header(id, Requester::Station).await.unwrap().unwrap();
+    let header = client.messages.get_header(id, Requester::Station).await.unwrap();
     assert_eq!((header.from, header.dst), (from, dst));
     assert_eq!(client.messages.unforwarded_email(None).await.unwrap(), [id]);
 }
@@ -119,7 +119,7 @@ async fn each_mark_is_seen_in_the_header() {
     let Served { client, .. } = served();
     let messages = &client.messages;
     let id = messages.create_message(note("VK2DOT", "Lunch"), "noon").await.unwrap();
-    let header = async || messages.get_header(id, Requester::Station).await.unwrap().unwrap();
+    let header = async || messages.get_header(id, Requester::Station).await.unwrap();
 
     messages.hold_message(id, Requester::Station).await.unwrap();
     assert!(header().await.held);
@@ -303,10 +303,7 @@ async fn a_message_waits_for_a_partner_until_it_is_sent() {
     assert_eq!(stores.messages.unrouted().unwrap(), [id]);
     stores.messages.confirm_sent(id, &w1aw, NOW).unwrap();
     assert_eq!(messages.pending_for_remote(&w1aw).await.unwrap(), []);
-    assert_eq!(
-        messages.get_header(id, Requester::Station).await.unwrap().unwrap().forwarded_at,
-        Some(NOW)
-    );
+    assert_eq!(messages.get_header(id, Requester::Station).await.unwrap().forwarded_at, Some(NOW));
 }
 
 #[tokio::test]
@@ -322,7 +319,11 @@ async fn housekeeping_purges_the_killed_and_forgets_old_bids() {
         stores.messages.run_housekeeping(SignedDuration::from_mins(30), later).unwrap(),
         (vec![id], 1)
     );
-    assert_eq!(messages.get_header(id, Requester::Station).await.unwrap(), None);
+    let purged = messages.get_header(id, Requester::Station).await;
+    assert!(
+        matches!(purged, Err(Error::Refused(Refusal::NotFound(absent))) if absent == id),
+        "{purged:?}"
+    );
     assert!(!stores.messages.has_bid(&bid).unwrap());
 }
 
@@ -363,10 +364,14 @@ async fn what_the_store_refuses_the_client_reports_as_the_store_does() {
     let Served { client, .. } = served();
     let messages = &client.messages;
     let nine = message::Id(9);
-    assert_eq!(
-        messages.kill_message(nine, Requester::Station).await.unwrap(),
-        store::KillResult::NotFound
-    );
+    assert!(matches!(
+        messages.kill_message(nine, Requester::Station).await,
+        Err(Error::Refused(Refusal::NotFound(id))) if id == nine
+    ));
+    assert!(matches!(
+        messages.get_header(nine, Requester::Station).await,
+        Err(Error::Refused(Refusal::NotFound(id))) if id == nine
+    ));
     assert!(matches!(
         messages.read_body(nine, Requester::Station).await,
         Err(Error::Refused(Refusal::NotFound(id))) if id == nine

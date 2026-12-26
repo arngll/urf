@@ -116,7 +116,7 @@ async fn a_message_is_taken_out_and_its_number_is_not_given_again() {
         say(&mut ui, "UNFILE 1").await,
         said("Message /N7LEM/SAVED/1 taken out of its area.\n")
     );
-    assert_eq!(say(&mut ui, "UNFILE 1").await, said("Message not found.\n"));
+    assert_eq!(say(&mut ui, "UNFILE 1").await, said("Message /N7LEM/SAVED/1 not found.\n"));
     assert_eq!(
         say(&mut ui, "FILE WX/1 N7LEM/SAVED").await,
         said("Message /WX/1 filed as /N7LEM/SAVED/2.\n")
@@ -127,7 +127,7 @@ async fn a_message_is_taken_out_and_its_number_is_not_given_again() {
 async fn what_is_not_filed_moved_or_taken_out_is_answered_with_the_reason() {
     let mut ui = n7lem_with_saved().await;
     for (line, shown) in [
-        ("FILE 9 N7LEM/SAVED", "Message not found.\n"),
+        ("FILE 9 N7LEM/SAVED", "Message /N7LEM/9 not found.\n"),
         ("FILE K1ABC/1 N7LEM/SAVED", "Not authorized to file this message.\n"),
         ("FILE 1 N7LEM/OTHER", "No area /N7LEM/OTHER.\n"),
         ("FILE 1 K1ABC/SAVED", "Area /K1ABC/SAVED is not yours.\n"),

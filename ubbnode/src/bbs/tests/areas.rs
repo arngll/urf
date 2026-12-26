@@ -169,7 +169,7 @@ async fn a_bare_number_is_a_message_of_the_current_area() {
     assert_eq!(say(&mut ui, "R wx/1").await, said(rain));
     say(&mut ui, "AREA WX").await;
     assert_eq!(say(&mut ui, "R 1").await, said(rain));
-    assert_eq!(say(&mut ui, "R 3").await, said("Message not found.\n"));
+    assert_eq!(say(&mut ui, "R 3").await, said("Message /WX/3 not found.\n"));
     assert_eq!(
         say(&mut ui, "R 1-9").await,
         said(&format!("{rain}{snow}")),
@@ -372,10 +372,10 @@ async fn nobody_else_finds_a_message_in_a_users_sent_area() {
     let mut other = ui_of(&messagesd, "K1ABC");
     for (line, answer) in [
         ("AREA N7LEM/SENT", "No area /N7LEM/SENT.\n"),
-        ("R N7LEM/SENT/1", "Message not found.\n"),
-        ("K N7LEM/SENT/1", "Message not found.\n"),
-        ("SR N7LEM/SENT/1", "No such message.\n"),
-        ("DD N7LEM/SENT/1_Yes.txt", "No such message.\n"),
+        ("R N7LEM/SENT/1", "Message /N7LEM/SENT/1 not found.\n"),
+        ("K N7LEM/SENT/1", "Message /N7LEM/SENT/1 not found.\n"),
+        ("SR N7LEM/SENT/1", "Message /N7LEM/SENT/1 not found.\n"),
+        ("DD N7LEM/SENT/1_Yes.txt", "Message /N7LEM/SENT/1 not found.\n"),
         ("L N7LEM/SENT/1-9", "No messages.\n"),
         ("L [within N7LEM/SENT]", "No messages.\n"),
         ("MARK TODO N7LEM/SENT/1-9", "0 added to todo.\n"),
@@ -414,7 +414,7 @@ async fn a_download_is_named_by_its_file_in_the_current_area() {
     assert_eq!(say(&mut ui, "DD WX/1_Rain.txt").await, sending("WX/1", "1_Rain.txt"));
     say(&mut ui, "AREA WX").await;
     assert_eq!(say(&mut ui, "DD 2").await, sending("WX/2", "2_Snow.txt"));
-    assert_eq!(say(&mut ui, "DD 3").await, said("No such message.\n"));
+    assert_eq!(say(&mut ui, "DD 3").await, said("Message /WX/3 not found.\n"));
     compose(&mut ui, "/N7LEM/SENT/1", "K1ABC", "Yes", "At noon").await;
     for file in ["SENT/1_Yes.txt", "/N7LEM/SENT/1_Yes.txt"] {
         let sent = sending("N7LEM/SENT/1", "1_Yes.txt");
@@ -443,7 +443,7 @@ async fn a_message_is_read_by_the_serial_that_the_header_beacon_gives() {
 #[tokio::test]
 async fn a_serial_that_names_no_message_or_one_of_anothers_is_refused_as_a_name_is() {
     let mut ui = ui_of(&station_with_mail().await, "N7LEM");
-    assert_eq!(say(&mut ui, "R #99").await, said("Message not found.\n"));
+    assert_eq!(say(&mut ui, "R #99").await, said("Message #99 not found.\n"));
     assert_eq!(say(&mut ui, "R K1ABC/1").await, said("Not authorized to read this message.\n"));
     assert_eq!(say(&mut ui, "R #5").await, said("Not authorized to read this message.\n"));
     assert_eq!(
@@ -457,14 +457,17 @@ async fn a_serial_is_taken_wherever_a_messages_name_is() {
     let mut ui = n7lem_who_has_sent_four(&station_with_mail().await).await;
     say(&mut ui, "MKAREA N7LEM/SAVED").await;
     for (line, answered) in [
-        ("K #99", "Message not found.\n"),
+        ("K #99", "Message #99 not found.\n"),
         ("K #5", "Not authorized to kill this message.\n"),
         ("K #2", "Message /N7LEM/1 killed.\n"),
         ("R #2", "Message /N7LEM/1 has been killed.\n"),
         ("UNK #2", "Message /N7LEM/1 restored.\n"),
         ("MARK TODO #1 #2", "2 added to todo.\n"),
         ("FILE #1 N7LEM/SAVED", "Message /WX/1 filed as /N7LEM/SAVED/1.\n"),
-        ("SR #99", "No such message.\n"),
+        ("SR #99", "Message #99 not found.
+"),
+        ("SC #99 VK2DOT", "Message #99 not found.
+"),
         ("SR #5", "That message is not yours.\n"),
         ("SC #5 VK2DOT", "That message is not yours.\n"),
     ] {
@@ -489,7 +492,7 @@ async fn a_serial_names_a_message_by_the_first_of_its_places_that_the_user_may_o
         say_as(&mut sender, "W1AW", "R #2").await,
         said(&format!("Message /W1AW/SENT/2 {read}"))
     );
-    assert_eq!(say_as(&mut sender, "W1AW", "R #10").await, said("Message not found.\n"));
+    assert_eq!(say_as(&mut sender, "W1AW", "R #10").await, said("Message #10 not found.\n"));
     let mut sysop = ui_of(&messagesd, "KZ2X");
     assert_eq!(
         say_as_sysop(&mut sysop, "KZ2X", "K #10").await,

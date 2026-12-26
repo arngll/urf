@@ -630,9 +630,7 @@ async fn post(station: &Station, peer: &station::Id, posts: Vec<Post>) -> Vec<me
             .messages
             .get_header(msg_id, Requester::Station)
             .await
-            .ok()
-            .flatten()
-            .unwrap_or_else(|| panic!("#{msg_id} at {}", station.id));
+            .unwrap_or_else(|e| panic!("#{msg_id} at {}: {e}", station.id));
         bids.push(header.bid);
         let _ = station.forward.route_pending().await;
     }

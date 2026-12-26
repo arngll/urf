@@ -1204,7 +1204,7 @@ mod tests {
         ts: &testkit::messagesd::TestStation,
         id: message::Id,
     ) -> Option<jiff::Timestamp> {
-        ts.messagesd.messages.get_header(id, Requester::Station).await.unwrap().unwrap().read_at
+        ts.messagesd.messages.get_header(id, Requester::Station).await.unwrap().read_at
     }
 
     #[tokio::test]
@@ -1465,8 +1465,7 @@ mod tests {
         );
         assert_eq!(answer(&mut conn, "A4 EXPUNGE").await, "A4 NO Mailbox is read-only\r\n");
         assert_eq!(answer(&mut conn, "A5 CLOSE").await, "A5 OK CLOSE completed\r\n");
-        let header =
-            ts.messagesd.messages.get_header(id, Requester::Station).await.unwrap().unwrap();
+        let header = ts.messagesd.messages.get_header(id, Requester::Station).await.unwrap();
         assert_eq!((header.read_at, header.killed), (None, false));
     }
 
@@ -1741,7 +1740,7 @@ mod tests {
     }
 
     async fn killed(ts: &testkit::messagesd::TestStation, id: message::Id) -> bool {
-        ts.messagesd.messages.get_header(id, Requester::Station).await.unwrap().unwrap().killed
+        ts.messagesd.messages.get_header(id, Requester::Station).await.unwrap().killed
     }
 
     async fn a_bulletin_of_anothers_and_one_of_w1aws(
@@ -1794,13 +1793,7 @@ mod tests {
         let mut conn = connection(&ts).await;
         let theirs = session::MailboxMessage {
             uid: NonZeroU32::MIN,
-            header: ts
-                .messagesd
-                .messages
-                .get_header(id, Requester::Station)
-                .await
-                .unwrap()
-                .unwrap(),
+            header: ts.messagesd.messages.get_header(id, Requester::Station).await.unwrap(),
             deleted: false,
         };
         conn.session.select(message::testing::area("/W1AW"), Access::ReadWrite, vec![theirs]);
@@ -1825,9 +1818,7 @@ mod tests {
             answer(&mut conn, "A4 EXPUNGE").await,
             "* 1 EXPUNGE\r\nA4 OK EXPUNGE completed\r\n"
         );
-        assert!(
-            ts.messagesd.messages.get_header(id, Requester::Station).await.unwrap().unwrap().killed
-        );
+        assert!(ts.messagesd.messages.get_header(id, Requester::Station).await.unwrap().killed);
     }
 
     fn test_header(id: u32, from: &str, to: &str, subject: &str) -> message::Header {
@@ -2336,9 +2327,7 @@ mod tests {
             answer(&mut conn, "A4 EXPUNGE").await,
             "* 1 EXPUNGE\r\nA4 OK EXPUNGE completed\r\n"
         );
-        assert!(
-            ts.messagesd.messages.get_header(id, Requester::Station).await.unwrap().unwrap().killed
-        );
+        assert!(ts.messagesd.messages.get_header(id, Requester::Station).await.unwrap().killed);
     }
 
     #[tokio::test]

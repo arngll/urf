@@ -3,8 +3,7 @@
 use messagesd_client::delivery::Accepted;
 use messagesd_client::forward::Rejection;
 use messagesd_client::message::{
-    Attached, Holding, KillResult, MessageContent, Read, Requester, Scope, SequenceMark,
-    UnkillResult,
+    AttachmentContent, MessageContent, Requester, Scope, SequenceMark,
 };
 use urf::station::testing::id;
 use urf_mail::Delivery;
@@ -60,7 +59,7 @@ impl One {
     }
 
     async fn header(&self) -> message::Header {
-        self.messages.get_header(ONE, Requester::Station).await.unwrap().unwrap()
+        self.messages.get_header(ONE, Requester::Station).await.unwrap()
     }
 
     fn untouched(kind: Type) -> message::Header {
@@ -76,17 +75,11 @@ impl One {
     }
 
     async fn may_be_read_by(&self, requester: Requester) {
-        assert_eq!(
-            self.messages.get_header(ONE, requester).await.unwrap(),
-            Some(self.header().await)
-        );
+        assert_eq!(self.messages.get_header(ONE, requester).await.unwrap(), self.header().await);
         assert_eq!(self.messages.read_body(ONE, requester).await.unwrap(), "noon");
         assert_eq!(self.messages.read_attachment(ONE, 0, requester).await.unwrap(), b"map");
         let at = name("KZ2X/1");
-        assert_eq!(
-            self.messages.get_named(&at, requester).await.unwrap(),
-            Some(self.header().await)
-        );
+        assert_eq!(self.messages.get_named(&at, requester).await.unwrap(), self.header().await);
         assert_eq!(self.messages.read_body(at.clone(), requester).await.unwrap(), "noon");
         assert_eq!(self.messages.read_attachment(at.clone(), 0, requester).await.unwrap(), b"map");
     }
@@ -105,6 +98,14 @@ impl One {
 
 fn not_yours<T: std::fmt::Debug>(reply: &Result<T, Error>) {
     assert!(matches!(reply, Err(Error::Refused(Refusal::NotYours(ONE)))), "{reply:?}");
+}
+
+fn absent<T: std::fmt::Debug>(reply: &Result<T, Error>, id: message::Id) {
+    assert!(matches!(reply, Err(Error::Refused(Refusal::NotFound(at))) if *at == id), "{reply:?}");
+}
+
+fn none_at<T: std::fmt::Debug>(reply: &Result<T, Error>, name: &message::Name) {
+    assert!(matches!(reply, Err(Error::Refused(Refusal::NoneAt(at))) if at == name), "{reply:?}");
 }
 
 fn in_the_wrong_state<T: std::fmt::Debug>(reply: &Result<T, Error>) {
@@ -192,39 +193,40 @@ async fn a_message_read_whole_comes_with_the_name_it_was_asked_for_by() {
     let at = name("W1AW/SENT/1");
     assert_eq!(
         one.messages.read(&at, sender()).await.unwrap(),
-        Read::Message(Box::new(MessageContent {
+        MessageContent {
             name: at.clone(),
             header: One::untouched(Type::Personal),
             body: "noon".into(),
-        }))
+        }
     );
-    assert_eq!(one.messages.read(&name("KZ2X/1"), third_user()).await.unwrap(), Read::NotYours);
-    assert_eq!(one.messages.read(&name("KZ2X/2"), addressee()).await.unwrap(), Read::NotFound);
+    not_yours(&one.messages.read(&name("KZ2X/1"), third_user()).await);
+    let two = name("KZ2X/2");
+    none_at(&one.messages.read(&two, addressee()).await, &two);
 }
 
 #[tokio::test]
 async fn an_attachment_comes_with_its_description() {
     let one = One::stored(Type::Personal).await;
     let at = name("KZ2X/1");
-    let attached =
-        async |index, requester| one.messages.attachment(&at, index, requester).await.unwrap();
-    let Attached::Data { descriptor, bytes } = attached(0, addressee()).await else {
-        panic!("the addressee is given no attachment");
-    };
+    let attached = async |index, requester| one.messages.attachment(&at, index, requester).await;
+    let AttachmentContent { descriptor, bytes } = attached(0, addressee()).await.unwrap();
     assert_eq!(descriptor, One::untouched(Type::Personal).attachments[0]);
     assert_eq!(bytes, b"map");
-    assert!(matches!(attached(1, addressee()).await, Attached::NotFound));
-    assert!(matches!(attached(0, third_user()).await, Attached::NotYours));
-    let absent = one.messages.attachment(&name("KZ2X/2"), 0, addressee()).await.unwrap();
-    assert!(matches!(absent, Attached::NotFound));
+    let second = attached(1, addressee()).await;
+    assert!(
+        matches!(second, Err(Error::Refused(Refusal::NoAttachment { id: ONE, index: 1 }))),
+        "{second:?}"
+    );
+    not_yours(&attached(0, third_user()).await);
+    let two = name("KZ2X/2");
+    none_at(&one.messages.attachment(&two, 0, addressee()).await, &two);
 }
 
 #[tokio::test]
 async fn reading_a_message_marks_nothing() {
     let one = One::stored(Type::Personal).await;
     one.may_be_read_by(addressee()).await;
-    let read = one.messages.read(&name("KZ2X/1"), addressee()).await.unwrap();
-    assert!(matches!(read, Read::Message(_)));
+    one.messages.read(&name("KZ2X/1"), addressee()).await.unwrap();
     assert_eq!(one.header().await, One::untouched(Type::Personal));
     assert_eq!(one.messages.sequences(&who("KZ2X")).await.unwrap(), []);
 }
@@ -233,13 +235,13 @@ async fn reading_a_message_marks_nothing() {
 async fn anothers_sent_area_has_no_message_but_for_the_sysop_and_the_station() {
     let one = One::stored(Type::Bulletin).await;
     let at = name("W1AW/SENT/1");
-    let named = async |requester| one.messages.get_named(&at, requester).await.unwrap();
-    assert_eq!(named(sender()).await, Some(One::untouched(Type::Bulletin)));
-    assert_eq!(named(sysop()).await, Some(One::untouched(Type::Bulletin)));
-    assert_eq!(named(Requester::Station).await, Some(One::untouched(Type::Bulletin)));
-    assert_eq!(named(addressee()).await, None);
-    assert_eq!(named(third_user()).await, None);
-    assert_eq!(named(Requester::Anonymous).await, None);
+    let named = async |requester| one.messages.get_named(&at, requester).await;
+    assert_eq!(named(sender()).await.unwrap(), One::untouched(Type::Bulletin));
+    assert_eq!(named(sysop()).await.unwrap(), One::untouched(Type::Bulletin));
+    assert_eq!(named(Requester::Station).await.unwrap(), One::untouched(Type::Bulletin));
+    none_at(&named(addressee()).await, &at);
+    none_at(&named(third_user()).await, &at);
+    none_at(&named(Requester::Anonymous).await, &at);
     let refused = one.messages.read_body(at, third_user()).await.unwrap_err();
     assert_eq!(refused.to_string(), "there is no message /W1AW/SENT/1");
 }
@@ -247,30 +249,25 @@ async fn anothers_sent_area_has_no_message_but_for_the_sysop_and_the_station() {
 #[tokio::test]
 async fn a_message_named_by_an_absent_number_is_refused_as_absent() {
     let one = One::stored(Type::Personal).await;
-    let absent = name("KZ2X/2");
-    let refused = one.messages.mark_read(absent.clone(), NOW, addressee()).await.unwrap_err();
-    assert!(matches!(refused, Error::Refused(Refusal::NoneAt(at)) if at == absent));
-    let kill = one.messages.kill_message(absent, addressee()).await.unwrap();
-    assert_eq!(kill, KillResult::NotFound);
+    let two = name("KZ2X/2");
+    none_at(&one.messages.mark_read(two.clone(), NOW, addressee()).await, &two);
+    none_at(&one.messages.kill_message(two.clone(), addressee()).await, &two);
 }
 
 async fn killed_by(kind: Type, requester: Requester) {
     let one = One::stored(kind).await;
-    assert_eq!(one.messages.kill_message(ONE, requester).await.unwrap(), KillResult::Killed);
+    one.messages.kill_message(ONE, requester).await.unwrap();
     assert!(one.header().await.killed);
-    let unkilled = one.messages.unkill_message(name("KZ2X/1"), requester).await.unwrap();
-    assert_eq!(unkilled, UnkillResult::Unkilled);
+    one.messages.unkill_message(name("KZ2X/1"), requester).await.unwrap();
     assert!(!one.header().await.killed);
 }
 
 async fn not_killed_by(kind: Type, requester: Requester) {
     let one = One::stored(kind).await;
-    let refused = one.messages.kill_message(name("KZ2X/1"), requester).await.unwrap();
-    assert_eq!(refused, KillResult::NotYours);
+    not_yours(&one.messages.kill_message(name("KZ2X/1"), requester).await);
     assert_eq!(one.header().await, One::untouched(kind));
     one.messages.kill_message(ONE, Requester::Station).await.unwrap();
-    let refused = one.messages.unkill_message(ONE, requester).await.unwrap();
-    assert_eq!(refused, UnkillResult::NotYours);
+    not_yours(&one.messages.unkill_message(ONE, requester).await);
     assert!(one.header().await.killed);
 }
 
@@ -339,26 +336,24 @@ async fn a_traffic_message_is_not_killed_or_unkilled_by_a_third_user() {
 async fn a_message_that_is_not_there_is_neither_killed_nor_unkilled() {
     let one = One::stored(Type::Personal).await;
     let nine = message::Id(9);
-    assert_eq!(one.messages.kill_message(nine, sysop()).await.unwrap(), KillResult::NotFound);
-    assert_eq!(one.messages.unkill_message(nine, sysop()).await.unwrap(), UnkillResult::NotFound);
+    absent(&one.messages.kill_message(nine, sysop()).await, nine);
+    absent(&one.messages.unkill_message(nine, sysop()).await, nine);
 }
 
 async fn held_by(kind: Type, requester: Requester) {
     let one = One::stored(kind).await;
-    assert_eq!(one.messages.hold_message(ONE, requester).await.unwrap(), Holding::Held);
+    one.messages.hold_message(ONE, requester).await.unwrap();
     assert!(one.header().await.held);
-    let released = one.messages.unhold_message(name("KZ2X/1"), requester).await.unwrap();
-    assert_eq!(released, Holding::Released);
+    one.messages.unhold_message(name("KZ2X/1"), requester).await.unwrap();
     assert!(!one.header().await.held);
 }
 
 async fn not_held_by(kind: Type, requester: Requester) {
     let one = One::stored(kind).await;
-    let refused = one.messages.hold_message(name("KZ2X/1"), requester).await.unwrap();
-    assert_eq!(refused, Holding::NotYours);
+    not_yours(&one.messages.hold_message(name("KZ2X/1"), requester).await);
     assert_eq!(one.header().await, One::untouched(kind));
     one.messages.hold_message(ONE, Requester::Station).await.unwrap();
-    assert_eq!(one.messages.unhold_message(ONE, requester).await.unwrap(), Holding::NotYours);
+    not_yours(&one.messages.unhold_message(ONE, requester).await);
     assert!(one.header().await.held);
 }
 
@@ -415,14 +410,14 @@ async fn a_traffic_message_is_not_held_or_released_by_its_addressee() {
 #[tokio::test]
 async fn the_sysop_is_told_that_a_message_is_held_already_or_is_not_held() {
     let one = One::stored(Type::Personal).await;
-    assert_eq!(one.messages.unhold_message(ONE, sysop()).await.unwrap(), Holding::NotHeld);
+    in_the_wrong_state(&one.messages.unhold_message(ONE, sysop()).await);
     assert_eq!(one.header().await, One::untouched(Type::Personal));
     one.messages.hold_message(ONE, sysop()).await.unwrap();
-    assert_eq!(one.messages.hold_message(ONE, sysop()).await.unwrap(), Holding::AlreadyHeld);
+    in_the_wrong_state(&one.messages.hold_message(ONE, sysop()).await);
     assert!(one.header().await.held);
     let nine = message::Id(9);
-    assert_eq!(one.messages.hold_message(nine, sysop()).await.unwrap(), Holding::NotFound);
-    assert_eq!(one.messages.unhold_message(nine, sysop()).await.unwrap(), Holding::NotFound);
+    absent(&one.messages.hold_message(nine, sysop()).await, nine);
+    absent(&one.messages.unhold_message(nine, sysop()).await, nine);
 }
 
 #[tokio::test]

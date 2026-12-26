@@ -324,7 +324,7 @@ mod tests {
 
     async fn marks(messages: &messagesd_client::message::Handle, name: &message::Name) -> Marks {
         let requester = Requester::User(*id("N7LEM").operator());
-        let header = messages.get_named(name, requester).await.unwrap().unwrap();
+        let header = messages.get_named(name, requester).await.unwrap();
         let scope = messagesd_client::message::Scope { requester, killed: false };
         let new = messages.select(&message::Selection::New, &scope).await.unwrap();
         Marks { read_at: header.read_at, new: new.len() }

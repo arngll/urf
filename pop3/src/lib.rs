@@ -717,14 +717,7 @@ mod tests {
              +OK Goodbye\r\n"
         );
         assert!(
-            station
-                .messagesd
-                .messages
-                .get_header(id, Requester::Station)
-                .await
-                .unwrap()
-                .unwrap()
-                .killed
+            station.messagesd.messages.get_header(id, Requester::Station).await.unwrap().killed
         );
     }
 
@@ -746,7 +739,7 @@ mod tests {
             messages.places(id).await.unwrap(),
             [name("N7LEM/SENT/1"), name("K1ABC/SAVED/1")]
         );
-        assert!(!messages.get_header(id, k1abc).await.unwrap().unwrap().killed);
+        assert!(!messages.get_header(id, k1abc).await.unwrap().killed);
     }
 
     #[tokio::test(start_paused = true)]
@@ -907,14 +900,7 @@ mod tests {
              -ERR Some deleted messages not removed\r\n"
         );
         assert!(
-            !station
-                .messagesd
-                .messages
-                .get_header(id, Requester::Station)
-                .await
-                .unwrap()
-                .unwrap()
-                .killed
+            !station.messagesd.messages.get_header(id, Requester::Station).await.unwrap().killed
         );
     }
 
@@ -979,7 +965,7 @@ mod tests {
         assert_eq!(served.unwrap_err().to_string(), "the client has sent nothing for 10m");
         tokio::time::resume();
         let header = station.messagesd.messages.get_header(id, Requester::Station).await;
-        assert!(!header.unwrap().unwrap().killed);
+        assert!(!header.unwrap().killed);
     }
 
     #[tokio::test]
@@ -999,14 +985,7 @@ mod tests {
         let (served, ()) = tokio::join!(server, client);
         served.unwrap();
         assert!(
-            !station
-                .messagesd
-                .messages
-                .get_header(id, Requester::Station)
-                .await
-                .unwrap()
-                .unwrap()
-                .killed
+            !station.messagesd.messages.get_header(id, Requester::Station).await.unwrap().killed
         );
     }
     #[test]

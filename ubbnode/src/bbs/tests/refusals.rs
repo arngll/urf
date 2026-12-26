@@ -18,7 +18,7 @@ async fn with_a_message_for_k1abc(kind: message::Type) -> TestBbs {
 }
 
 async fn header(t: &TestBbs) -> message::Header {
-    t.messages.get_header(message::Id(1), Requester::Station).await.unwrap().unwrap()
+    t.messages.get_header(message::Id(1), Requester::Station).await.unwrap()
 }
 
 #[tokio::test]
@@ -97,14 +97,13 @@ async fn a_user_may_not_reply_to_copy_or_download_a_message_of_anothers() {
 #[tokio::test]
 async fn a_message_that_is_not_there_is_said_to_be_missing_by_each_command() {
     let mut ui = make_text_ui();
-    let not_found = said("Message not found.\n");
+    let not_found = said("Message /N7LEM/1 not found.\n");
     assert_eq!(say(&mut ui, "R 1").await, not_found);
     assert_eq!(say(&mut ui, "K 1").await, not_found);
     assert_eq!(say(&mut ui, "UNK 1").await, not_found);
-    let no_such = said("No such message.\n");
-    assert_eq!(say(&mut ui, "SR 1").await, no_such);
-    assert_eq!(say(&mut ui, "SC 1 VK2DOT").await, no_such);
-    assert_eq!(say(&mut ui, "DD 1").await, no_such);
+    assert_eq!(say(&mut ui, "SR 1").await, not_found);
+    assert_eq!(say(&mut ui, "SC 1 VK2DOT").await, not_found);
+    assert_eq!(say(&mut ui, "DD 1").await, not_found);
 }
 
 async fn sysops_command_of_a_user(

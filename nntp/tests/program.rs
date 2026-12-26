@@ -39,7 +39,7 @@ async fn nntp_reads_a_bulletin_and_posts_one() {
          205 Goodbye\r\n"
     );
     assert!(nntp.ended().await.success());
-    let header = messages.get_header(Id(2), Requester::Station).await.unwrap().unwrap();
+    let header = messages.get_header(Id(2), Requester::Station).await.unwrap();
     assert_eq!((header.msg_type, header.subject), (Type::Bulletin, "Storm".into()));
     assert_eq!(messages.read_body(Id(2), Requester::Station).await.unwrap(), "Windy");
 }

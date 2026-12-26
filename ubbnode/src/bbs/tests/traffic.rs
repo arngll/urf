@@ -162,7 +162,7 @@ async fn each_refusal_says_what_is_wrong() {
     w1aw.says("REJ 19147/1 a duplicate", "Message /19147/1 noted as rejected.\n").await;
     w1aw.says("DONE 19147/1", "Message /19147/1 done.\n").await;
     k1abc.says("CLAIM 19147/1", "Message /19147/1 is done.\n").await;
-    k1abc.says("CLAIM 19147/9", "Message not found.\n").await;
+    k1abc.says("CLAIM 19147/9", "Message /19147/9 not found.\n").await;
     k1abc.says("CLAIM [traffic]", "Message /19147/1 is done.\n").await;
 }
 
