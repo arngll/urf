@@ -1415,7 +1415,7 @@ impl Router {
                 }
             }
         }
-        self.settle(id, remote);
+        self.settle(id);
     }
 
     fn report_figures(&mut self, id: CircuitId, effects: &Effects) {
@@ -1466,9 +1466,9 @@ impl Router {
         }
     }
 
-    fn settle(&mut self, id: CircuitId, remote: station::Id) {
-        let in_use = self.circuits.iter().any(|c| c.remote_node() == remote);
-        self.table.set_active(remote, in_use);
+    fn settle(&mut self, id: CircuitId) {
+        let in_use = self.circuits.iter().map(Circuit::remote_node).collect();
+        self.table.set_active(&in_use);
         if self.circuits.get(id).is_none() {
             self.first_hops.remove(&id);
         }

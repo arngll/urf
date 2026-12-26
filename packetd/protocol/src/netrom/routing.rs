@@ -661,11 +661,11 @@ impl<P: Copy + Ord + fmt::Debug> Table<P> {
         self.destinations.get(&destination)?.best()
     }
 
-    /// The router's word that a destination is, or is no longer, in
-    /// use: in use, it is kept with no routes and never evicted.
-    pub fn set_active(&mut self, destination: station::Id, active: bool) {
-        if let Some(d) = self.destinations.get_mut(&destination) {
-            d.active = active;
+    /// The router's word that these destinations, and no others, are in
+    /// use: in use, one is kept with no routes and never evicted.
+    pub fn set_active(&mut self, active: &BTreeSet<station::Id>) {
+        for d in self.destinations.values_mut() {
+            d.active = active.contains(&d.id);
         }
     }
 
