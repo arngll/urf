@@ -283,6 +283,33 @@ fn a_header_from_or_to_what_is_not_a_name_is_refused() {
 }
 
 #[test]
+fn a_destination_at_what_is_not_a_bbs_is_refused_and_a_blank_one_is_none() {
+    let at = |at: &str| {
+        let to = v1::StationDestination { to: "K1ABC".into(), at: at.into() };
+        let dst = v1::Destination { destination: Some(v1::destination::Destination::Station(to)) };
+        read_header(v1::Header { dst: Some(dst), ..header(&lunch()) }).map(|header| header.dst)
+    };
+    assert_eq!(at(""), Ok(testing::station("K1ABC", "")));
+    assert_eq!(
+        at("W1\u{1b}AW").unwrap_err().to_string(),
+        r#"dst.station.at: "W1\u{1b}AW" is not a BBS"#
+    );
+}
+
+#[test]
+fn a_proposal_at_what_is_not_a_bbs_is_refused() {
+    use v1::proposal::Proposal as Wire;
+    let sent = urf_forward::test_util::tx_entry(7, "7_N7LEM", "WX", b"rain").proposal;
+    let mut sent = forward::proposal(&urf_forward::fbb::proposal::Proposal::Message(sent));
+    let Some(Wire::Message(message)) = &mut sent.proposal else { panic!("{sent:?}") };
+    message.at = "W1\u{1b}AW".into();
+    assert_eq!(
+        forward::read_proposals(vec![sent]).unwrap_err().to_string(),
+        r#"proposals[0].at: "W1\u{1b}AW" is not a BBS"#
+    );
+}
+
+#[test]
 fn a_selection_of_what_is_not_a_name_is_refused() {
     use v1::selection::Selection as Wire;
     let refused =

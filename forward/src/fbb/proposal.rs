@@ -385,7 +385,7 @@ mod tests {
     }
 
     #[test]
-    fn a_proposal_with_a_sender_an_addressee_or_a_bid_that_is_not_one_names_it() {
+    fn a_proposal_with_a_name_that_is_not_one_names_it() {
         assert_eq!(
             parse_proposal_line("FB P N7\u{1b}LEM NOAM VK2DOT 1_N7LEM 4"),
             not_a_name("N7\u{1b}LEM")
@@ -397,6 +397,14 @@ mod tests {
         assert_eq!(
             parse_proposal_line("FB P N7LEM NOAM VK2DOT 1234567_N7LEM 4"),
             not_a_name("1234567_N7LEM")
+        );
+        assert_eq!(
+            parse_proposal_line("FB P N7LEM W1\u{1b}AW VK2DOT 1_N7LEM 4"),
+            not_a_name("W1\u{1b}AW")
+        );
+        assert_eq!(
+            parse_proposal_line("FB P N7LEM NOAM VK2DOT 1_\u{7}N7LEM 4"),
+            not_a_name("1_\u{7}N7LEM")
         );
         assert_eq!(
             parse_proposal_line("FC EM 1234567_N7LEM 5000 1234 0"),

@@ -76,17 +76,10 @@ proptest! {
     }
 
     #[test]
-    fn any_stored_text_reads_as_an_addressee_and_a_sender(text in r"[\x00-\x20a-zé\x7f-\xa0]{0,12}") {
-        let to = Recipient::from_stored(&text);
-        prop_assert_eq!(Recipient::new(&to), Some(to));
-        let from = Sender::from_stored(&text);
-        prop_assert_eq!(Sender::new(&from), Some(from));
-    }
-
-    #[test]
     fn any_text_of_a_message_is_a_bbs_or_is_refused(text in any::<String>()) {
         let trimmed = text.trim();
-        let a_bbs = !trimmed.is_empty() && !trimmed.contains(char::is_whitespace);
+        let a_bbs = !trimmed.is_empty()
+            && !trimmed.contains(|c: char| c.is_whitespace() || c.is_control());
         match At::from_wire("at", &text) {
             Ok(at) => {
                 prop_assert!(a_bbs);
@@ -100,7 +93,7 @@ proptest! {
     #[test]
     fn a_destination_typed_as_to_at_reads_back(
         to in "[^@\\s\\pC]+",
-        at in proptest::option::of("[^\\s]+"),
+        at in proptest::option::of("[^\\s\\pC]+"),
         address in "[a-z0-9]{1,8}@[a-z0-9]{1,8}\\.[a-z]{2,3}",
     ) {
         let typed = match &at {

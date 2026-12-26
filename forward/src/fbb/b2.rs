@@ -325,6 +325,10 @@ mod tests {
     fn a_container_from_or_to_what_is_not_a_name_is_refused() {
         assert_eq!(recipients("To: K1ABC W1AW\r\n"), Err(Error::BadTo("K1ABC W1AW".into())));
         assert_eq!(
+            recipients("To: K1ABC@W1\u{1b}AW\r\n"),
+            Err(Error::BadTo("K1ABC@W1\u{1b}AW".into()))
+        );
+        assert_eq!(
             recipients("From: N7 LEM\r\nTo: K1ABC\r\n"),
             Err(Error::BadFrom("N7 LEM".into()))
         );

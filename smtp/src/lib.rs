@@ -1135,6 +1135,10 @@ mod tests {
             Err(r#"553 "all\rk 1@n7lem" is not an addressee"#.to_owned())
         );
         assert_eq!(recipient("", &node, false), Err(r#"553 "" is not an addressee"#.to_owned()));
+        assert_eq!(
+            recipient("k1abc@w1\u{1b}aw", &node, false),
+            Err(r#"553 "k1abc@w1\u{1b}aw" is not an addressee"#.to_owned())
+        );
     }
 
     #[test]

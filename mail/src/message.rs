@@ -1024,20 +1024,23 @@ mod selection_tests {
         assert_eq!(to.to_string(), "VK2DOT");
     }
     #[test]
-    fn text_with_whitespace_or_a_control_character_in_it_names_nobody() {
-        for text in
-            ["", "  ", "ALL\rK 1", "K1ABC W1AW", "K1\tABC", "K1\0ABC", "K1\u{1b}ABC", "K1ABC\u{7f}"]
-        {
+    fn text_with_whitespace_or_a_control_character_in_it_is_no_word_of_any_kind() {
+        for text in [
+            "",
+            "  ",
+            "ALL\rK 1",
+            "K1ABC W1AW",
+            "K1\tABC",
+            "K1\0ABC",
+            "K1\u{1b}ABC",
+            "K1\u{7}ABC",
+            "K1ABC\u{7f}",
+        ] {
             assert_eq!(Recipient::new(text), None, "{text:?}");
             assert_eq!(Sender::new(text), None, "{text:?}");
+            assert_eq!(At::new(text), None, "{text:?}");
+            assert_eq!(Bid::new(text), None, "{text:?}");
         }
-    }
-    #[test]
-    fn a_stored_name_has_an_underscore_for_each_character_no_name_has() {
-        assert_eq!(Recipient::from_stored("ALL\rK 1"), "ALL_K_1");
-        assert_eq!(Sender::from_stored("n7\u{1b}lem"), "N7_LEM");
-        assert_eq!(Sender::from_stored(" n7lem "), "N7LEM");
-        assert_eq!(Recipient::from_stored(""), "_");
     }
     #[test]
     fn a_sender_that_is_not_one_is_refused_and_not_repaired() {
@@ -1052,7 +1055,15 @@ mod selection_tests {
     }
     #[test]
     fn a_destination_with_an_addressee_that_is_not_one_is_refused_and_not_repaired() {
-        for text in ["", "@W1AW", "ALL\rK 1", "K1ABC W1AW", "ALL\rK 1@W1AW"] {
+        for text in [
+            "",
+            "@W1AW",
+            "ALL\rK 1",
+            "K1ABC W1AW",
+            "ALL\rK 1@W1AW",
+            "K1ABC@W1\u{1b}AW",
+            "K1ABC@W1 AW",
+        ] {
             assert_eq!(
                 Destination::parse(text).unwrap_err().to_string(),
                 format!("{text:?} is not an addressee")
@@ -1108,6 +1119,16 @@ mod selection_tests {
         );
         assert_eq!(parsed(""), None);
         assert_eq!(parsed("@BBS"), None);
+    }
+
+    #[test]
+    fn nothing_after_the_sign_is_no_bbs_and_what_is_not_a_bbs_is_refused() {
+        let k1abc = Some((recipient("K1ABC"), None));
+        assert_eq!(parse_to_at("K1ABC"), k1abc);
+        assert_eq!(parse_to_at("K1ABC@"), k1abc);
+        assert_eq!(parse_to_at("K1ABC@ "), k1abc);
+        assert_eq!(parse_to_at("K1ABC@W1\u{1b}AW"), None);
+        assert_eq!(parse_to_at("K1ABC@W1 AW"), None);
     }
 
     #[test]
@@ -1224,10 +1245,37 @@ mod selection_tests {
     #[test]
     fn a_destination_is_an_address_in_either_column_or_a_station_at_a_bbs() {
         let columns =
-            |to: &str, at: &str| Destination::from(Columns { to: to.into(), at: at.into() });
-        assert_eq!(columns("WX", "ALLUS"), testing::station("WX", "ALLUS"));
-        assert_eq!(columns("", "a@b"), Destination::Email("a@b".parse().unwrap()));
-        assert_eq!(columns("a@b", ""), Destination::Email("a@b".parse().unwrap()));
+            |to: &str, at: &str| Destination::try_from(Columns { to: to.into(), at: at.into() });
+        assert_eq!(columns("WX", "ALLUS"), Ok(testing::station("WX", "ALLUS")));
+        assert_eq!(columns("WX", ""), Ok(testing::station("WX", "")));
+        assert_eq!(columns("", "a@b"), Ok(Destination::Email("a@b".parse().unwrap())));
+        assert_eq!(columns("a@b", ""), Ok(Destination::Email("a@b".parse().unwrap())));
+    }
+
+    #[test]
+    fn columns_that_are_no_destination_say_which_of_them_is_damaged() {
+        let damaged = |to: &str, at: &str| {
+            Destination::try_from(Columns { to: to.into(), at: at.into() }).unwrap_err()
+        };
+        let to = damaged("ALL\rK 1", "W1AW");
+        assert_eq!(to, DamagedColumns::To("ALL\rK 1".into()));
+        assert_eq!(to.to_string(), r#""ALL\rK 1" is not an addressee"#);
+        let at = damaged("K1ABC", "W1\u{1b}AW");
+        assert_eq!(at, DamagedColumns::At("W1\u{1b}AW".into()));
+        assert_eq!(at.to_string(), r#""W1\u{1b}AW" is not a BBS"#);
+        assert_eq!(damaged("", "a\u{1b}@b"), DamagedColumns::At("a\u{1b}@b".into()));
+        assert_eq!(damaged("", ""), DamagedColumns::To(String::new()));
+    }
+
+    #[test]
+    fn a_word_that_may_be_absent_is_blank_or_a_word_and_nothing_else() {
+        assert_eq!(blank_or::parse::<At>(""), Ok(None));
+        assert_eq!(blank_or::parse::<At>(" "), Ok(None));
+        assert_eq!(blank_or::parse("W1AW"), Ok(Some(At::new("W1AW").unwrap())));
+        assert_eq!(
+            blank_or::parse::<At>("W1\u{1b}AW").unwrap_err().to_string(),
+            r#""W1\u{1b}AW" is not a word"#
+        );
     }
 
     #[derive(Debug, PartialEq, Serialize, Deserialize)]

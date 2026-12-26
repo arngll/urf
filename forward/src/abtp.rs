@@ -408,6 +408,15 @@ mod tests {
     }
 
     #[test]
+    fn an_envelope_to_an_at_that_is_not_a_bbs_is_refused() {
+        let payload = br#"{"msg_type":"P","from":"N7LEM","to":"ALL","at":"W1\u001bAW","bid":"1_N7LEM","subject":"Hi"}"#;
+        assert_eq!(
+            Envelope::decode(&[&payload[..], b"\0"].concat()),
+            Err(EnvelopeError::Header(r#""W1\u{1b}AW" is not a word at line 1 column 91"#.into()))
+        );
+    }
+
+    #[test]
     fn an_empty_body_decodes_as_empty() {
         let payload = envelope().encode(b"");
         assert_eq!(Envelope::decode(&payload), Ok((envelope(), &b""[..])));

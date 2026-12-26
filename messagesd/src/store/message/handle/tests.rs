@@ -196,7 +196,8 @@ fn corrupt_msg_type_returns_error() {
     // get_header should return an error for corrupt data.
     assert_eq!(
         store.get_header(id).unwrap_err().to_string(),
-        "database: Conversion error from type Text at index: 1, invalid message type: \"Z\""
+        "database: Conversion error from type Text at index: 0, \
+         message 1: msg_type: \"Z\" is not a message type"
     );
 }
 
@@ -579,8 +580,7 @@ fn a_row_with_an_address_in_to_or_at_reads_as_an_email_destination() {
     );
 }
 
-#[test]
-fn a_row_with_a_line_break_in_from_or_to_is_listed_with_names_of_one_word() {
+fn stored_behind_its_back(column: &str, text: &str) -> (tempfile::TempDir, Handle) {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("messages.db");
     let store = Handle::open(&path, &urf::station::testing::id("N7LEM")).unwrap();
@@ -588,25 +588,77 @@ fn a_row_with_a_line_break_in_from_or_to_is_listed_with_names_of_one_word() {
     store.create_message(make_message("W1AW", message::Type::Personal), "two").unwrap();
     Connection::open(&path)
         .unwrap()
-        .execute(
-            "UPDATE message_headers SET from_call = ?1, to_call = ?2 WHERE id = 1",
-            params!["KZ2X\rK 1", "ALL\rK 1"],
+        .execute(&format!("UPDATE message_headers SET {column} = ?1 WHERE id = 1"), [text])
+        .unwrap();
+    (dir, store)
+}
+
+fn assert_the_first_row_is_damaged(column: &str, text: &str, why: &str) {
+    let (_dir, store) = stored_behind_its_back(column, text);
+    let expected =
+        format!("database: Conversion error from type Text at index: 0, message 1: {why}");
+    assert_eq!(store.get_header(message::Id(1)).unwrap_err().to_string(), expected);
+    assert_eq!(store.all_headers().unwrap_err().to_string(), expected);
+    assert_eq!(store.get_header(message::Id(2)).unwrap().unwrap().dst.to_string(), "W1AW");
+}
+
+#[test]
+fn a_row_whose_addressee_is_not_one_is_an_error_that_names_the_row_and_the_column() {
+    assert_the_first_row_is_damaged(
+        "to_call",
+        "ALL\rK 1",
+        r#"to_call: "ALL\rK 1" is not an addressee"#,
+    );
+}
+
+#[test]
+fn a_row_whose_sender_is_not_one_is_an_error_that_names_the_row_and_the_column() {
+    assert_the_first_row_is_damaged(
+        "from_call",
+        "KZ2X\rK 1",
+        r#"from_call: "KZ2X\rK 1" is not a sender"#,
+    );
+}
+
+#[test]
+fn a_row_whose_at_is_not_a_bbs_is_an_error_that_names_the_row_and_the_column() {
+    assert_the_first_row_is_damaged("at_bbs", "W1\u{1b}AW", r#"at_bbs: "W1\u{1b}AW" is not a BBS"#);
+}
+
+#[test]
+fn a_row_whose_bid_is_not_one_is_an_error_that_names_the_row_and_the_column() {
+    assert_the_first_row_is_damaged("bid", "1_\u{7}N7LEM", r#"bid: "1_\u{7}N7LEM" is not a BID"#);
+}
+
+#[test]
+fn a_damaged_addressee_is_named_when_the_addressees_alone_are_read() {
+    let (_dir, store) = stored_behind_its_back("to_call", "ALL\rK 1");
+    let expected = "database: Conversion error from type Text at index: 0, \
+                    message 1: to_call: \"ALL\\rK 1\" is not an addressee";
+    assert_eq!(store.who_has_unread().unwrap_err().to_string(), expected);
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("messages.db");
+    let store = Handle::open(&path, &urf::station::testing::id("N7LEM")).unwrap();
+    store.create_message(make_message("ALL", message::Type::Bulletin), "one").unwrap();
+    Connection::open(&path)
+        .unwrap()
+        .execute_batch(
+            "UPDATE message_headers SET to_call = 'ALL' || char(13) || 'K 1'; \
+             UPDATE places SET area = '/ALL' || char(13) || 'K 1' WHERE area = '/ALL';",
         )
         .unwrap();
+    assert_eq!(store.categories(None).unwrap_err().to_string(), expected);
+}
 
-    let listed: Vec<(String, String)> = store
-        .all_headers()
-        .unwrap()
-        .iter()
-        .map(|header| (header.from.to_string(), header.dst.to_string()))
-        .collect();
-    assert_eq!(
-        listed,
-        [("KZ2X_K_1".to_owned(), "ALL_K_1".to_owned()), ("N7LEM".to_owned(), "W1AW".to_owned())]
-    );
-    let unread: Vec<String> =
-        store.who_has_unread().unwrap().iter().map(ToString::to_string).collect();
-    assert_eq!(unread, ["ALL_K_1", "W1AW"]);
+#[test]
+fn an_unread_message_to_an_email_address_is_unread_by_no_station() {
+    let store = test_store();
+    let mut email = make_message("K1ABC", message::Type::Personal);
+    email.dst = message::Destination::Email("john@example.com".parse().unwrap());
+    store.create_message(email, "hi").unwrap();
+    store.create_message(make_message("W1AW", message::Type::Personal), "hi").unwrap();
+    assert_eq!(store.who_has_unread().unwrap(), ["W1AW"]);
 }
 
 #[test]
@@ -722,7 +774,7 @@ fn a_stored_row_whose_bid_is_blank_is_refused_as_corrupt() {
 
     assert_eq!(
         err.to_string(),
-        "database: Conversion error from type Text at index: 0, message 1 has no BID"
+        "database: Conversion error from type Text at index: 0, message 1: bid: \"\" is not a BID"
     );
 }
 

@@ -193,7 +193,7 @@ fn time_band() -> impl Strategy<Value = TimeBand> {
 
 fn at_call() -> impl Strategy<Value = AtCall> {
     prop_oneof![
-        "[^*\\s]+".prop_map(|text| AtCall::Named(message::At::new(&text).unwrap())),
+        "[^*\\s\\pC]+".prop_map(|text| AtCall::Named(message::At::new(&text).unwrap())),
         "[^*]*".prop_map(|start| AtCall::Prefix(start.to_ascii_uppercase())),
     ]
 }
@@ -413,7 +413,7 @@ fn listeners() -> BoxedStrategy<cfg::Listeners> {
 }
 
 fn wp_address() -> impl Strategy<Value = cfg::WpAddress> {
-    ("[^@\\s\\pC]+", option::of("[^\\s]+")).prop_map(|(to, at)| cfg::WpAddress {
+    ("[^@\\s\\pC]+", option::of("[^\\s\\pC]+")).prop_map(|(to, at)| cfg::WpAddress {
         to: message::Recipient::new(&to).unwrap(),
         at: at.map(|at| message::At::new(&at).unwrap()),
     })

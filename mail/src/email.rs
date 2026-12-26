@@ -83,7 +83,18 @@ mod tests {
 
     #[test]
     fn an_address_is_a_local_part_and_a_domain() {
-        for text in ["", "nobody", "@x", "a@", "a b@x", "a@b@c"] {
+        for text in [
+            "",
+            "nobody",
+            "@x",
+            "a@",
+            "a b@x",
+            "a@b@c",
+            "a\0@x",
+            "a\u{1b}@x",
+            "a@x\u{7}",
+            "a@x\u{7f}y",
+        ] {
             assert_eq!(text.parse::<Address>(), Err(NotAnAddress(text.to_owned())), "{text:?}");
         }
     }

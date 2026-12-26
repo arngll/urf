@@ -1194,6 +1194,11 @@ mod tests {
     }
 
     #[test]
+    fn parse_routing_gmail_with_a_via_that_is_not_a_bbs() {
+        assert_eq!(parse_email_routing("sysop+n7lem|no\u{1b}am@gmail.com", true), None);
+    }
+
+    #[test]
     fn parse_routing_bulletin_prefix() {
         assert_eq!(
             parse_email_routing("bull/allusa@ampr.org", false),
@@ -1278,7 +1283,7 @@ mod tests {
     }
 
     fn resolve(to: &str, at: &str, remote_email: Option<&str>) -> Option<String> {
-        let dst = message::Columns { to: to.into(), at: at.into() }.into();
+        let dst = message::Columns { to: to.into(), at: at.into() }.try_into().unwrap();
         resolve_outbound_email(&dst, remote_email)
     }
 

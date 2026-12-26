@@ -823,6 +823,16 @@ fn a_proposal_whose_bid_is_too_long_is_refused_and_those_beside_it_are_taken() {
 }
 
 #[test]
+fn a_proposal_whose_bbs_is_not_a_word_is_refused_and_those_beside_it_are_taken() {
+    the_second_is_refused_and_the_others_are_received(&[
+        "FB P VK2DOT NOAM N7LEM BID1 3",
+        "FB P VK2DOT W1\u{1b}AW N7LEM BID2 3",
+        "FB P VK2DOT NOAM N7LEM BID3 3",
+        "F> 8D",
+    ]);
+}
+
+#[test]
 fn what_the_shell_decides_is_answered_around_a_proposal_whose_name_is_not_one() {
     let deciding = after_the_block(&[
         "FB P VK2DOT NOAM N7LEM BID1 3",
