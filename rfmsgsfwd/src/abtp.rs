@@ -130,15 +130,23 @@ pub(crate) enum Error {
 mod tests {
     use super::*;
 
+    use std::sync::Arc;
+
     use messagesd::test_util::Served;
+    use urf::circuit::Circuit;
     use urf::circuit::Received;
     use urf::circuit::pair;
+    use urf::circuit::testing::OnePacketEvery;
     use urf_forward::abtp::Inbound;
     use urf_forward::abtp::handshake;
     use urf_forward::abtp::inbound;
     use urf_mail::message;
     use urf_mail::message::testing::{NOW, new_message};
     use userd_client::srp;
+
+    fn linked((near, far): (Circuit, Circuit)) -> (CircuitLink, CircuitLink) {
+        (CircuitLink::new(near, ANSWER_WAIT), CircuitLink::new(far, ANSWER_WAIT * 4))
+    }
 
     fn id(s: &str) -> station::Id {
         station::Id::parse(s).unwrap()
@@ -170,12 +178,12 @@ mod tests {
         messagesd.stores.messages.pending_for_remote(&id("VK2DOT")).unwrap()
     }
 
-    async fn answer(far: &Circuit, frame: Vec<u8>) {
+    async fn answer(far: &mut CircuitLink, frame: Vec<u8>) {
         far.send(framed(&frame)).await.unwrap();
     }
 
     fn partner(
-        far: Circuit,
+        far: CircuitLink,
         password: &str,
         outcome: Result<(), String>,
     ) -> tokio::task::JoinHandle<Vec<Vec<u8>>> {
@@ -183,7 +191,7 @@ mod tests {
     }
 
     fn partner_losing(
-        mut far: Circuit,
+        mut far: CircuitLink,
         password: &str,
         outcome: Result<(), String>,
         lose: Option<usize>,
@@ -199,15 +207,15 @@ mod tests {
     }
 
     async fn partner_handshake(
-        far: &mut Circuit,
+        far: &mut CircuitLink,
         frames: &mut Frames,
         reg: &srp::Registration,
     ) -> Option<Key> {
-        let hello = handshake::hello(&frames.next(far, ANSWER_WAIT).await.unwrap()).unwrap();
+        let hello = handshake::hello(&frames.next(far).await.unwrap()).unwrap();
         let session = srp::ServerSession::new(&mut rand::rng(), &reg.verifier);
         let challenge = hello.challenge(&reg.salt, session.public_ephemeral());
         answer(far, challenge).await;
-        let proof = frames.next(far, ANSWER_WAIT).await.unwrap();
+        let proof = frames.next(far).await.unwrap();
         let verified = handshake::proof(&proof).and_then(|(a_pub, m1)| {
             session.verify(&a_pub, &m1).map_err(|_| handshake::Error::BadProof)
         });
@@ -226,7 +234,7 @@ mod tests {
     }
 
     async fn partner_session(
-        far: &mut Circuit,
+        far: &mut CircuitLink,
         frames: &mut Frames,
         key: &Key,
         outcome: &Result<(), String>,
@@ -236,7 +244,7 @@ mod tests {
         let mut bodies = Vec::new();
         let mut heard = 0;
         loop {
-            let frame = match frames.next(far, ANSWER_WAIT).await {
+            let frame = match frames.next(far).await {
                 Ok(frame) => frame,
                 Err(Gone::HungUp) => return bodies,
                 Err(other) => panic!("unexpected {other:?}"),
@@ -262,7 +270,7 @@ mod tests {
 
     #[tokio::test]
     async fn every_acknowledged_message_is_confirmed_and_the_session_ends() {
-        let (mut near, far) = pair(8);
+        let (mut near, far) = linked(pair(8));
         let partner = partner(far, "s3cret", Ok(()));
         let messagesd = messagesd_holding(2);
         let fwd = messagesd.client.forward(&[]);
@@ -278,7 +286,7 @@ mod tests {
         )
         .await
         .unwrap();
-        near.disconnect();
+        near.close().await;
 
         assert_eq!(partner.await.unwrap(), vec![b"first".to_vec(), b"second".to_vec()]);
         assert_eq!(unconfirmed(&messagesd), []);
@@ -286,7 +294,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_wrong_password_is_refused_before_any_mail_is_sent() {
-        let (mut near, far) = pair(8);
+        let (mut near, far) = linked(pair(8));
         let partner = partner(far, "s3cret", Ok(()));
         let messagesd = messagesd_holding(1);
         let fwd = messagesd.client.forward(&[]);
@@ -301,7 +309,7 @@ mod tests {
         )
         .await
         .unwrap_err();
-        near.disconnect();
+        near.close().await;
 
         assert_eq!(err.to_string(), "the handshake failed: refused: the caller's proof is wrong");
         assert_eq!(partner.await.unwrap(), Vec::<Vec<u8>>::new());
@@ -310,7 +318,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_refused_message_is_not_confirmed() {
-        let (mut near, far) = pair(8);
+        let (mut near, far) = linked(pair(8));
         let partner = partner(far, "s3cret", Err("no room".into()));
         let messagesd = messagesd_holding(1);
         let fwd = messagesd.client.forward(&[]);
@@ -325,7 +333,7 @@ mod tests {
         )
         .await
         .unwrap();
-        near.disconnect();
+        near.close().await;
 
         assert_eq!(partner.await.unwrap(), vec![b"first".to_vec()]);
         assert_eq!(unconfirmed(&messagesd), [message::Id(1)]);
@@ -333,12 +341,12 @@ mod tests {
 
     #[tokio::test]
     async fn a_partner_that_hangs_up_during_the_handshake_ends_the_session() {
-        let (mut near, mut far) = pair(8);
+        let (mut near, mut far) = linked(pair(8));
         let messagesd = messagesd_holding(1);
         let fwd = messagesd.client.forward(&[]);
         let hangup = tokio::spawn(async move {
-            let Received::Data(_) = far.recv().await else { panic!() };
-            far.disconnect();
+            let Ok(Received::Data(_)) = far.recv().await else { panic!() };
+            far.close().await;
         });
 
         let err = session(
@@ -359,15 +367,15 @@ mod tests {
 
     #[tokio::test]
     async fn a_partner_that_hangs_up_mid_exchange_leaves_the_rest_unanswered() {
-        let (mut near, mut far) = pair(8);
+        let (mut near, mut far) = linked(pair(8));
         let messagesd = messagesd_holding(1);
         let fwd = messagesd.client.forward(&[]);
         let reg = srp::register(&mut rand::rng(), b"N7LEM", b"s3cret");
         let hangup = tokio::spawn(async move {
             let mut frames = Frames::default();
             partner_handshake(&mut far, &mut frames, &reg).await.unwrap();
-            let Received::Data(_) = far.recv().await else { panic!() };
-            far.disconnect();
+            let Ok(Received::Data(_)) = far.recv().await else { panic!() };
+            far.close().await;
         });
 
         let err = session(
@@ -388,7 +396,7 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn a_silent_partner_is_given_up_on() {
-        let (mut near, far) = pair(8);
+        let (mut near, far) = linked(pair(8));
         let messagesd = messagesd_holding(1);
         let fwd = messagesd.client.forward(&[]);
         let t0 = tokio::time::Instant::now();
@@ -411,7 +419,7 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn a_frame_the_partner_never_heard_is_sent_again_after_the_retransmit_wait() {
-        let (mut near, far) = pair(8);
+        let (mut near, far) = linked(pair(8));
         let partner = partner_losing(far, "s3cret", Ok(()), Some(1));
         let messagesd = messagesd_holding(1);
         let fwd = messagesd.client.forward(&[]);
@@ -428,7 +436,7 @@ mod tests {
         .await
         .unwrap();
         let waited = t0.elapsed();
-        near.disconnect();
+        near.close().await;
 
         assert!(waited >= RETRANSMIT_WAIT && waited < ANSWER_WAIT, "waited {waited:?}");
         assert_eq!(partner.await.unwrap(), vec![b"first".to_vec()]);
@@ -437,7 +445,7 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn a_partner_silent_after_the_handshake_is_sent_the_message_again_then_given_up_on() {
-        let (mut near, mut far) = pair(8);
+        let (mut near, mut far) = linked(pair(8));
         let messagesd = messagesd_holding(1);
         let fwd = messagesd.client.forward(&[]);
         let reg = srp::register(&mut rand::rng(), b"N7LEM", b"s3cret");
@@ -445,7 +453,7 @@ mod tests {
             let mut frames = Frames::default();
             partner_handshake(&mut far, &mut frames, &reg).await.unwrap();
             let mut heard = 0;
-            while frames.next(&mut far, ANSWER_WAIT * 2).await.is_ok() {
+            while frames.next(&mut far).await.is_ok() {
                 heard += 1;
             }
             heard
@@ -463,7 +471,7 @@ mod tests {
         .await
         .unwrap_err();
         let waited = t0.elapsed();
-        near.disconnect();
+        near.close().await;
 
         assert_eq!(err.to_string(), "no answer in 300s with 1 message(s) unanswered");
         assert_eq!(waited, ANSWER_WAIT);
@@ -472,9 +480,82 @@ mod tests {
         assert_eq!(unconfirmed(&messagesd), [message::Id(1)]);
     }
 
+    #[tokio::test(start_paused = true)]
+    async fn nothing_is_sent_again_while_our_output_is_still_going_out() {
+        let (near, far) = pair(8);
+        let slow = OnePacketEvery {
+            interval: Duration::from_secs(50),
+            packets: 10,
+            began: tokio::time::Instant::now(),
+        };
+        let (mut near, mut far) = linked((near.observed_by(Arc::new(slow)), far));
+        let messagesd = messagesd_holding(1);
+        let fwd = messagesd.client.forward(&[]);
+        let reg = srp::register(&mut rand::rng(), b"N7LEM", b"s3cret");
+        let t0 = tokio::time::Instant::now();
+        let silent = tokio::spawn(async move {
+            let mut frames = Frames::default();
+            partner_handshake(&mut far, &mut frames, &reg).await.unwrap();
+            let mut heard = Vec::new();
+            while frames.next(&mut far).await.is_ok() {
+                heard.push(t0.elapsed().as_secs());
+            }
+            heard
+        });
+
+        let err = session(
+            &fwd,
+            &id("VK2DOT"),
+            n7lem_with("s3cret"),
+            vec![entry(1, b"first")],
+            &mut near,
+            &mut Ledger::open(&[]),
+        )
+        .await
+        .unwrap_err();
+        near.close().await;
+
+        assert_eq!(err.to_string(), "no answer in 300s with 1 message(s) unanswered");
+        assert_eq!(silent.await.unwrap(), [0, 0, 560, 560, 620, 620, 680, 680, 740, 740]);
+        assert_eq!(t0.elapsed().as_secs(), 800);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_partner_that_stops_reading_is_given_up_on_at_the_limit() {
+        let (mut near, mut far) = linked(pair(1));
+        let messagesd = messagesd_holding(1);
+        let fwd = messagesd.client.forward(&[]);
+        let reg = srp::register(&mut rand::rng(), b"N7LEM", b"s3cret");
+        let stalled = tokio::spawn(async move {
+            partner_handshake(&mut far, &mut Frames::default(), &reg).await.unwrap();
+            far
+        });
+        let t0 = tokio::time::Instant::now();
+
+        let err = tokio::time::timeout(
+            Duration::from_secs(3600),
+            session(
+                &fwd,
+                &id("VK2DOT"),
+                n7lem_with("s3cret"),
+                vec![entry(1, b"first")],
+                &mut near,
+                &mut Ledger::open(&[]),
+            ),
+        )
+        .await
+        .expect("the partner is given up on")
+        .unwrap_err();
+
+        assert_eq!(err.to_string(), "no answer in 300s");
+        assert_eq!(t0.elapsed(), ANSWER_WAIT);
+        assert_eq!(unconfirmed(&messagesd), [message::Id(1)]);
+        drop(stalled.await.unwrap());
+    }
+
     #[tokio::test]
     async fn an_empty_queue_identifies_itself_and_ends() {
-        let (mut near, far) = pair(8);
+        let (mut near, far) = linked(pair(8));
         let partner = partner(far, "s3cret", Ok(()));
         let messagesd = messagesd_holding(0);
         let fwd = messagesd.client.forward(&[]);
@@ -489,7 +570,7 @@ mod tests {
         )
         .await
         .unwrap();
-        near.disconnect();
+        near.close().await;
 
         assert_eq!(partner.await.unwrap(), Vec::<Vec<u8>>::new());
     }

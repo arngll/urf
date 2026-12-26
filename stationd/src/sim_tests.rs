@@ -7,6 +7,7 @@ use std::time::Duration;
 use bytes::Bytes;
 
 use messagesd_client::forward::Handle;
+use messagesd_client::forward::session::CircuitLink;
 use testkit::simulation::{Forwarding, Simulated};
 use urf::circuit::{Circuit, Received};
 use urf::session::{Ringing, Router};
@@ -77,10 +78,9 @@ impl Answerer {
         let answered = messagesd_client::forward::session::answer(
             &self.forward,
             &caller,
-            &mut circuit,
+            &mut CircuitLink::new(circuit, IDLE),
             &offer.sid,
             &theirs,
-            IDLE,
         )
         .await;
         if let Err(e) = answered {

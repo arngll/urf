@@ -7,6 +7,7 @@ use rand::SeedableRng;
 use rand::rngs::StdRng;
 
 use messagesd_client::forward::Handle;
+use messagesd_client::forward::session::{CircuitLink, Link};
 use rfmsgsfwd::Forward;
 use testkit::simulation::Simulated;
 use urf::session::{Ringing, Router};
@@ -55,11 +56,11 @@ struct Answerer {
 impl Router for Answerer {
     async fn route(&self, call: Box<dyn Ringing>) {
         let Some(caller) = call.info().user else { return };
-        let mut circuit = call.answer().await.unwrap().circuit;
-        let answering =
-            Answering { forward: &self.forward, auth: &self.auth, remote: caller, idle: IDLE };
-        answer(&answering, &mut circuit).await;
-        circuit.disconnect();
+        let circuit = call.answer().await.unwrap().circuit;
+        let mut link = CircuitLink::new(circuit, IDLE);
+        let answering = Answering { forward: &self.forward, auth: &self.auth, remote: caller };
+        answer(&answering, &mut link).await;
+        link.close().await;
     }
 }
 

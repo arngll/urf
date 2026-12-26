@@ -844,6 +844,47 @@ mod tests {
         assert_eq!(heard, "Password :\r\n[ubb-0.1.0-FHB$]\r\n>\r\n");
     }
 
+    #[tokio::test(start_paused = true)]
+    async fn a_partner_that_stops_reading_while_forwarding_is_let_go_after_fifteen_minutes() {
+        let (near, mut client) = tokio::io::duplex(2);
+        let addr: SocketAddr = "127.0.0.1:6300".parse().unwrap();
+        let serving = tokio::spawn(async move {
+            let (packet, forward) = (Protocol::none(), forward_with_no_partner());
+            serve(near, addr, false, &Login::Open, &packet, Some(&forward)).await
+        });
+        client.write_all(b"K1ABC\r").await.unwrap();
+        let mut asked = [0; 12];
+        client.read_exact(&mut asked).await.unwrap();
+        assert_eq!(&asked, b"Password :\r\n");
+        client.write_all(b"secret\r").await.unwrap();
+        let mut greeted = [0; 21];
+        client.read_exact(&mut greeted).await.unwrap();
+        assert_eq!(&greeted, b"[ubb-0.1.0-FHB$]\r\n>\r\n");
+        client.write_all(b"[FBB-7.00-FHB$]\rFF\r").await.unwrap();
+        let start = tokio::time::Instant::now();
+        let served = tokio::time::timeout(std::time::Duration::from_secs(3600), serving).await;
+        served.expect("the relay gives the partner up").unwrap().unwrap();
+        assert_eq!(start.elapsed().as_secs(), 900);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_partner_that_reads_slowly_is_sent_everything() {
+        let (near, mut client) = tokio::io::duplex(1);
+        let mut wire = Wire::after_login(Framed::new(near, Lines::default()));
+        let start = tokio::time::Instant::now();
+        let reading = tokio::spawn(async move {
+            let mut heard = [0; 3];
+            for octet in &mut heard {
+                tokio::time::sleep(std::time::Duration::from_secs(600)).await;
+                *octet = client.read_u8().await.unwrap();
+            }
+            heard
+        });
+        assert_eq!(wire.send(bytes::Bytes::from_static(b"FQ\r")).await, Ok(()));
+        assert_eq!(start.elapsed().as_secs(), 1200);
+        assert_eq!(&reading.await.unwrap(), b"FQ\r");
+    }
+
     #[tokio::test]
     async fn the_relay_greets_a_partner_with_the_sid_its_block_allows() {
         let vk2dot = ForwardRemoteConfig {

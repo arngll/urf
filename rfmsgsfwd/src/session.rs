@@ -202,10 +202,15 @@ mod tests {
 
     use rand::SeedableRng;
     use rand::rngs::StdRng;
-    use tokio::sync::mpsc;
+    use tokio::sync::{broadcast, mpsc};
 
+    use messagesd::test_util::Served;
     use urf::circuit::pair;
     use urf::circuit::{Loss, Reset};
+    use urf::packet::Handle;
+    use urf::packet::calls::Figures;
+    use urf::packet::double::example::{netrom_established, node_identity};
+    use urf::packet::double::{Double, Recorder, channel};
     use urf::transport::Endpoint;
     use urf_mail::message;
     use urf_mail::message::testing::{NOW, new_message};
@@ -308,6 +313,80 @@ mod tests {
         let [partner] = &history.partners[..] else { panic!("{history:?}") };
         assert_eq!(history.dst, "VK2DOT");
         assert_eq!((partner.id, partner.success_count, partner.fail_count), (remote, 0, 1));
+    }
+
+    struct Called {
+        packetd: Recorder,
+        messagesd: Served,
+        session: tokio::task::JoinHandle<Result<(), crate::Error>>,
+    }
+
+    impl Called {
+        async fn with_mail(figures: Figures) -> Self {
+            let (double, packetd) = Double::recording();
+            packetd.identity_as(node_identity());
+            packetd.netrom_circuits_as(Some(netrom_established()));
+            packetd.figures_as(Some(figures));
+            let client = Handle::register(channel(double)).await.unwrap();
+            let packet = urf::packetd::Protocol::over(client, broadcast::channel(4).0).await;
+            let messagesd = messagesd::test_util::served();
+            let remote = station::Id::parse("W1AW").unwrap();
+            let new = new_message(message::Type::Personal, "N7LEM", "VK2DOT", "Hi", NOW);
+            let queued = messagesd.stores.messages.create_message(new, "body").unwrap();
+            messagesd.stores.messages.enqueue_for_remotes(queued, vec![remote], NOW).unwrap();
+            let forward = Forward {
+                station: station::Id::parse("N7LEM").unwrap(),
+                partner: Arc::new(ForwardRemoteConfig::new(remote)),
+                packet: Arc::new(packet),
+                messages: messagesd.client.forward(&[]),
+                now: Timestamp::UNIX_EPOCH,
+                rng: StdRng::seed_from_u64(0),
+            };
+            let session = tokio::spawn(forward.run());
+            sleep(Duration::from_secs(1)).await;
+            assert_eq!(packetd.netrom_connects().len(), 1);
+            Self { packetd, messagesd, session }
+        }
+
+        fn hears(&self, said: &'static [u8]) {
+            self.packetd.send_on(0, Bytes::from_static(said));
+        }
+
+        async fn successes_and_failures(self) -> (u32, u32) {
+            let ended = tokio::time::timeout(Duration::from_secs(3600), self.session).await;
+            ended.expect("the program ends").unwrap().unwrap();
+            let destinations = self.messagesd.client.hadr.destinations().await.unwrap();
+            let [history] = &destinations[..] else { panic!("{destinations:?}") };
+            let [partner] = &history.partners[..] else { panic!("{history:?}") };
+            (partner.success_count, partner.fail_count)
+        }
+    }
+
+    fn going_out(unsent: u32) -> Figures {
+        Figures { bytes_sent: 1_000_000, unsent, ..Figures::default() }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_partner_that_stops_acknowledging_is_given_up_on_at_the_limit_and_has_failed() {
+        let called = Called::with_mail(going_out(1)).await;
+        called.packetd.hold_writes();
+        called.hears(b"[FBB-7.0.10-FHB$]\rW1AW BBS>\r");
+        let began = Instant::now();
+        assert_eq!(called.successes_and_failures().await, (0, 1));
+        assert_eq!(began.elapsed().as_secs(), 900);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_partner_whose_output_is_still_going_out_when_the_limit_passes_is_waited_for() {
+        let called = Called::with_mail(going_out(2)).await;
+        called.hears(b"[FBB-7.0.10-FHB$]\rW1AW BBS>\r");
+        for unsent in [1, 0] {
+            sleep(Duration::from_secs(600)).await;
+            called.packetd.figures_as(Some(going_out(unsent)));
+        }
+        sleep(Duration::from_secs(800)).await;
+        called.hears(b"FS -\rFQ\r");
+        assert_eq!(called.successes_and_failures().await, (1, 0));
     }
 
     #[tokio::test(start_paused = true)]

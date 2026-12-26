@@ -5,13 +5,11 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use async_trait::async_trait;
 use jiff::Timestamp;
-use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 
 use crate::session::mode::convers::Entry;
-use urf::circuit::{self, Outbound, Outgoing};
+pub(crate) use urf::circuit::testing::OnePacketEvery;
 use urf_config::testing::config;
 use urf_config::{ForwardRemoteConfig, MailConfig};
 
@@ -36,21 +34,6 @@ impl std::ops::Deref for TestStation {
 
 pub(crate) async fn within_an_hour<T>(running: impl Future<Output = T>) -> T {
     tokio::time::timeout(Duration::from_secs(3600), running).await.expect("the mode ends")
-}
-
-pub(crate) struct OnePacketEvery {
-    pub interval: Duration,
-    pub packets: u32,
-    pub began: Instant,
-}
-
-#[async_trait]
-impl Outbound for OnePacketEvery {
-    async fn outgoing(&self) -> Result<Outgoing, circuit::Error> {
-        let gone = self.began.elapsed().as_secs() / self.interval.as_secs();
-        let unsent = self.packets.saturating_sub(u32::try_from(gone).unwrap());
-        Ok(Outgoing { sent: 8, accepted: 8, unsent, unacknowledged: 0, resets: 0 })
-    }
 }
 
 /// Create a [`TestStation`] with default test configuration.

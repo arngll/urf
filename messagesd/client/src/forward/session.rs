@@ -277,6 +277,11 @@ mod tests {
     use urf_mail::message;
     use urf_mail::message::testing::{NOW, new_message};
 
+    fn linked(capacity: usize) -> (CircuitLink, Circuit) {
+        let (near, far) = pair(capacity);
+        (CircuitLink::new(near, BBS_IDLE_TIME), far)
+    }
+
     fn stored_bids(messagesd: &Served) -> Vec<String> {
         let stored = messagesd.stores.messages.all_headers().unwrap();
         stored.iter().map(|header| header.bid.to_string()).collect()
@@ -284,14 +289,13 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn an_answering_session_says_fq_to_a_partner_with_nothing_and_waits_for_it_to_hang_up() {
-        let (mut ours, mut partner) = pair(4);
+        let (mut ours, mut partner) = linked(4);
         let fwd = served().client.forward(&[]);
         let remote = station::Id::parse("VK2DOT").unwrap();
         let theirs = sid::parse_sid("[FBB-7.0.10-FHB$]").unwrap();
         partner.send(Bytes::from_static(b"FF\r")).await.unwrap();
         let session = tokio::spawn(async move {
-            answer(&fwd, &remote, &mut ours, &SidFlags::offered_to(None), &theirs, BBS_IDLE_TIME)
-                .await
+            answer(&fwd, &remote, &mut ours, &SidFlags::offered_to(None), &theirs).await
         });
 
         assert_eq!(partner.recv().await, Received::Data(Bytes::from_static(b"FQ\r")));
@@ -313,7 +317,7 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn the_partners_ff_in_the_same_chunk_as_the_last_body_is_heard() {
-        let (mut ours, mut partner) = pair(8);
+        let (mut ours, mut partner) = linked(8);
         let messagesd = served();
         let fwd = messagesd.client.forward(&[]);
         let remote = station::Id::parse("VK2DOT").unwrap();
@@ -348,15 +352,7 @@ mod tests {
 
         let end = tokio::time::timeout(
             Duration::from_secs(60),
-            run_phases(
-                &fwd,
-                phase,
-                &remote,
-                &mut ours,
-                &mut Ledger::open(&[]),
-                Vec::new(),
-                BBS_IDLE_TIME,
-            ),
+            run_phases(&fwd, phase, &remote, &mut ours, &mut Ledger::open(&[]), Vec::new()),
         )
         .await
         .expect("the session must not wait for a line it already has")
@@ -368,14 +364,13 @@ mod tests {
         assert_eq!(stored_bids(&messagesd), ["BID456"]);
     }
     async fn a_body_in_two_pieces() -> Vec<String> {
-        let (mut ours, mut partner) = pair(8);
+        let (mut ours, mut partner) = linked(8);
         let messagesd = served();
         let fwd = messagesd.client.forward(&[]);
         let remote = station::Id::parse("VK2DOT").unwrap();
         let theirs = sid::parse_sid("[FBB-7.0.10-FHB$]").unwrap();
         let session = tokio::spawn(async move {
-            answer(&fwd, &remote, &mut ours, &SidFlags::offered_to(None), &theirs, BBS_IDLE_TIME)
-                .await
+            answer(&fwd, &remote, &mut ours, &SidFlags::offered_to(None), &theirs).await
         });
         partner
             .send(Bytes::from_static(b"FB P VK2DOT NOAM N7LEM BID456 4 0\rF> 21\r"))
@@ -418,13 +413,13 @@ mod tests {
     async fn after_one_body(
         once_accepted: impl AsyncFnOnce(&Served),
     ) -> (Vec<u8>, bool, Result<End, String>) {
-        let (mut ours, mut partner) = pair(8);
+        let (mut ours, mut partner) = linked(8);
         let messagesd = served();
         let fwd = messagesd.client.forward(&[]);
         let remote = station::Id::parse("VK2DOT").unwrap();
         let theirs = sid::parse_sid("[FBB-7.0.10-FHB$]").unwrap();
         let session = tokio::spawn(async move {
-            answer(&fwd, &remote, &mut ours, &SidFlags::offered_to(None), &theirs, BBS_IDLE_TIME)
+            answer(&fwd, &remote, &mut ours, &SidFlags::offered_to(None), &theirs)
                 .await
                 .map_err(|e| e.to_string())
         });
@@ -487,7 +482,7 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn after_saying_fq_the_session_waits_for_the_partner_to_hang_up() {
-        let (mut ours, partner) = pair(4);
+        let (mut ours, partner) = linked(4);
         let t0 = tokio::time::Instant::now();
         let partner = tokio::spawn(async move {
             partner.send(bytes::Bytes::from_static(b"FQ\r")).await.unwrap();
@@ -503,7 +498,7 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn a_partner_that_never_hangs_up_is_given_up_on_after_thirty_seconds() {
-        let (mut ours, mut partner) = pair(4);
+        let (mut ours, mut partner) = linked(4);
         let t0 = tokio::time::Instant::now();
 
         hang_up(&mut ours, End::PartnerDisconnects).await;
@@ -514,7 +509,7 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn on_the_partners_fq_the_session_hangs_up_at_once() {
-        let (mut ours, mut partner) = pair(4);
+        let (mut ours, mut partner) = linked(4);
         let t0 = tokio::time::Instant::now();
 
         hang_up(&mut ours, End::Disconnect).await;
@@ -533,7 +528,7 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn a_message_the_partner_refuses_leaves_its_queue_and_is_not_counted_as_delivered() {
-        let (mut ours, mut partner) = pair(8);
+        let (mut ours, mut partner) = linked(8);
         let Served { client, stores } = served();
         let fwd = client.forward(&[]);
         let remote = station::Id::parse("VK2DOT").unwrap();
@@ -571,9 +566,7 @@ mod tests {
         ));
 
         let end =
-            run_phases(&fwd, phase, &remote, &mut ours, &mut ledger, Vec::new(), BBS_IDLE_TIME)
-                .await
-                .unwrap();
+            run_phases(&fwd, phase, &remote, &mut ours, &mut ledger, Vec::new()).await.unwrap();
 
         assert_eq!(end, End::PartnerDisconnects);
         assert_eq!(partner.await.unwrap(), b"FQ\r");
@@ -608,14 +601,24 @@ mod tests {
         hang_up: bool,
         idle: Duration,
     ) -> Called {
-        let (near, mut far) = pair(16);
+        called_over(pair(16), queue, heard, hang_up, idle).await
+    }
+
+    async fn called_over(
+        (near, mut far): (Circuit, Circuit),
+        queue: Vec<TxEntry>,
+        heard: Vec<Received>,
+        hang_up: bool,
+        idle: Duration,
+    ) -> Called {
         let (sender, _unread) = near.split();
         let (tx, rx) = mpsc::channel(heard.len().max(1));
         for received in heard {
             tx.send(received).await.unwrap();
         }
         let _held = (!hang_up).then_some(tx);
-        let mut ours = Circuit::new(sender, Box::new(urf::circuit::testing::Scripted(rx)));
+        let near = Circuit::new(sender, Box::new(urf::circuit::testing::Scripted(rx)));
+        let mut ours = CircuitLink::new(near, idle);
         let Served { client: messagesd, stores } = served();
         for entry in &queue {
             let header = &entry.proposal.header;
@@ -630,7 +633,7 @@ mod tests {
         let fwd = messagesd.forward(&[]);
         let partner = ForwardRemoteConfig::new(station::Id::parse("VK2DOT").unwrap());
         let mut ledger = Ledger::open(&queue);
-        let outcome = call(&fwd, &mut ours, &partner, queue, &mut ledger, Vec::new(), idle).await;
+        let outcome = call(&fwd, &mut ours, &partner, queue, &mut ledger, Vec::new()).await;
         let end = finish(&fwd, &partner.id, &mut ours, ledger, outcome).await;
         drop(ours);
         let mut sent = Vec::new();
@@ -705,7 +708,7 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn an_answered_session_whose_sids_allow_no_compressed_forwarding_is_recorded_as_failed() {
-        let (mut ours, _partner) = pair(4);
+        let (mut ours, _partner) = linked(4);
         let Served { client, stores } = served();
         let fwd = client.forward(&[]);
         let remote = station::Id::parse("VK2DOT").unwrap();
@@ -717,9 +720,7 @@ mod tests {
         stores.messages.enqueue_for_remotes(queued, vec![remote], NOW).unwrap();
         let theirs = sid::parse_sid("[XYZ-1.0-H$]").unwrap();
 
-        let end =
-            answer(&fwd, &remote, &mut ours, &SidFlags::offered_to(None), &theirs, BBS_IDLE_TIME)
-                .await;
+        let end = answer(&fwd, &remote, &mut ours, &SidFlags::offered_to(None), &theirs).await;
 
         assert_eq!(
             end.unwrap_err().to_string(),
@@ -746,6 +747,21 @@ mod tests {
         let queue = vec![queued(1, "N7LEM", "GB7XYZ", 100)];
         let Called { end, history, .. } = called(queue, vec![], false, idle).await;
         assert!(matches!(&end, Err(Error::Gone(gone)) if *gone == Gone::Silent(idle)), "{end:?}");
+        let failed = PartnerStats { fail_count: 1, avg_rtt: idle, ..never_tried() };
+        assert_eq!(history, [gb7xyz_through(failed)]);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_partner_that_takes_nothing_is_given_up_on_at_the_limit_and_recorded_as_failed() {
+        let idle = Duration::from_secs(300);
+        let queue = vec![queued(1, "N7LEM", "GB7XYZ", 100)];
+        let (near, far) = pair(1);
+        near.send(Bytes::from_static(b"unread")).await.unwrap();
+        let called = called_over((near, far), queue, vec![greeting()], false, idle);
+        let Called { end, sent, history } =
+            tokio::time::timeout(Duration::from_secs(3600), called).await.expect("it gives up");
+        assert!(matches!(&end, Err(Error::Gone(gone)) if *gone == Gone::Silent(idle)), "{end:?}");
+        assert_eq!(sent, b"unread");
         let failed = PartnerStats { fail_count: 1, avg_rtt: idle, ..never_tried() };
         assert_eq!(history, [gb7xyz_through(failed)]);
     }
