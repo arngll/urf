@@ -129,9 +129,12 @@ are in `messagesd/src/store/message/permission.rs`:
 A refusal says which: there is no such message, the message is not this
 user's, or the message is not in a state the request applies to (already
 held, not held).  These are reasons a program can act on, as the store's
-other refusals are, and the methods of the client's `message::Handle`
-return them as outcome types (`Read`, `Attached`, `KillResult`,
-`UnkillResult`, `Holding`).  What a traffic handler may do
+other refusals are, and every request about a message returns them the same
+way, as a `Refusal` in its `Error`.  Each program turns a `Refusal` into
+its own text or status in one place: `ubbnode` in `bbs/format.rs`, and
+`webd` where it turns an error into a response.  A `Refusal` that a
+message is in the wrong state does not say which state that is, because
+the command that was refused tells it.  What a traffic handler may do
 with a radiogram is in `messagesd/src/traffic.rs`, and
 [traffic-queue](../messagesd/design/traffic-queue.md) describes it.
 

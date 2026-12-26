@@ -12,7 +12,8 @@ use std::fmt::Write as _;
 
 use super::filing;
 use super::format;
-use super::session::{Bbs, Composition, Placed, Taken};
+use super::format::Command;
+use super::session::{Bbs, Composition, Placed, ServiceError};
 use super::traffic::steps_taken;
 use crate::command::eval::Commands;
 use crate::command::eval::Control;
@@ -30,10 +31,7 @@ use crate::session::State;
 use crate::session::mode::Next;
 use crate::session::mode::didadit::Transfer;
 use async_trait::async_trait;
-use messagesd_client::Refusal;
-use messagesd_client::message::{
-    AreaCounts, Category, Read, Requester, Scope, SequenceMark, UnkillResult,
-};
+use messagesd_client::message::{AreaCounts, Category, Requester, Scope, SequenceMark};
 use urf::station;
 use urf_mail::message;
 use urf_mail::message::{Selection, TypedArea, sequence};
@@ -562,7 +560,7 @@ where
     for message in chosen {
         let answer = match message {
             Chosen::Placed(name) => one(name).await.map(Into::into),
-            Chosen::NoSuchSerial(_) => Ok("Message not found.\n".to_owned().into()),
+            missing @ Chosen::NoSuchSerial(_) => Ok(format::not_found(&missing).into()),
         };
         match answer {
             Ok(part) => add(&mut parts, part),
@@ -622,13 +620,13 @@ async fn reply(
 ) -> Result<Evaluated, Diagnostic> {
     let name = match chosen(bbs, which, requester).await?.into_iter().next() {
         Some(Chosen::Placed(name)) => name,
-        Some(Chosen::NoSuchSerial(_)) => {
-            return Ok(Evaluated::text("No such message.\n".to_owned()));
+        Some(missing @ Chosen::NoSuchSerial(_)) => {
+            return Ok(Evaluated::text(format::not_found(&missing)));
         }
         None => return Ok(Evaluated::text("No messages.\n".to_owned())),
     };
-    let said = match bbs.reply_to(&name, requester).await.map_err(|e| store_error(&e))? {
-        Taken::Got((composition, placed)) => {
+    let said = match bbs.reply_to(&name, requester).await {
+        Ok((composition, placed)) => {
             let said = format!(
                 "{}Reply to {} -- Subject: {}\n",
                 placed.as_ref().map(placed_note).unwrap_or_default(),
@@ -638,8 +636,8 @@ async fn reply(
             *composing = Some(composition);
             said
         }
-        Taken::NotFound => "No such message.\n".to_owned(),
-        Taken::NotYours => "That message is not yours.\n".to_owned(),
+        Err(ServiceError::Messagesd(why)) => format::refused(&why, Command::Reply)?,
+        Err(ServiceError::Userd(e)) => return Err(store_error(&e)),
     };
     Ok(Evaluated::text(said))
 }
@@ -805,15 +803,11 @@ async fn download(
     requester: Requester,
 ) -> Result<Evaluated, Diagnostic> {
     let Some(name) = filed(bbs, current, file) else {
-        return Ok(Evaluated::text("No such message.\n".to_owned()));
+        return Ok(Evaluated::text(format::not_found(&file)));
     };
     let header = match bbs.mail.messages.get_named(&name, requester).await {
-        Ok(Some(header)) => header,
-        Ok(None) => return Ok(Evaluated::text("No such message.\n".to_owned())),
-        Err(messagesd_client::Error::Refused(Refusal::NotYours(_))) => {
-            return Ok(Evaluated::text("That message is not yours.\n".to_owned()));
-        }
-        Err(e) => return Err(store_error(&e)),
+        Ok(header) => header,
+        Err(why) => return format::refused(&why, Command::Download).map(Evaluated::text),
     };
     let file = urf_mail::file::name(name.number, &header);
     Ok(Evaluated {
@@ -841,9 +835,12 @@ impl BbsCommands {
             Self::Send { kind, dst } => send(bbs, composing, kind, dst).await,
             Self::Read { which } => {
                 each_chosen(bbs, &which, requester, |name| async move {
-                    let read = bbs.read(&name, requester).await.map_err(|e| store_error(&e))?;
+                    let read = match bbs.read(&name, requester).await {
+                        Ok(read) => read,
+                        Err(why) => return Ok(format::refused(&why, Command::Read)?.into()),
+                    };
                     let mut text = format::format_message(&read);
-                    let shows_body = matches!(&read, Read::Message(read) if !read.header.killed);
+                    let shows_body = !read.header.killed;
                     if shows_body {
                         text.push_str(&steps_taken(bbs, &name, requester).await?);
                     }
@@ -853,21 +850,19 @@ impl BbsCommands {
             }
             Self::Kill { which } => {
                 each_chosen(bbs, &which, requester, |name| async move {
-                    let killed = bbs.mail.messages.kill_message(name.clone(), requester).await;
-                    Ok(format::format_kill_result(&killed.map_err(|e| store_error(&e))?, &name))
+                    match bbs.mail.messages.kill_message(name.clone(), requester).await {
+                        Ok(()) => Ok(format!("Message {name} killed.\n")),
+                        Err(why) => format::refused(&why, Command::Kill),
+                    }
                 })
                 .await
             }
             Self::Unkill { which } => {
                 each_chosen(bbs, &which, requester, |name| async move {
-                    let unkilled = bbs.mail.messages.unkill_message(name.clone(), requester).await;
-                    Ok(match unkilled.map_err(|e| store_error(&e))? {
-                        UnkillResult::Unkilled => format!("Message {name} restored.\n"),
-                        UnkillResult::NotFound => "Message not found.\n".to_owned(),
-                        UnkillResult::NotYours => {
-                            "Not authorized to restore this message.\n".to_owned()
-                        }
-                    })
+                    match bbs.mail.messages.unkill_message(name.clone(), requester).await {
+                        Ok(()) => Ok(format!("Message {name} restored.\n")),
+                        Err(why) => format::refused(&why, Command::Unkill),
+                    }
                 })
                 .await
             }
@@ -889,15 +884,10 @@ impl BbsCommands {
             Self::Reply { which } => reply(bbs, composing, &which, requester).await,
             Self::Copy { which, to } => {
                 each_chosen(bbs, std::slice::from_ref(&which), requester, |name| async move {
-                    Ok(match bbs.copy_to(&name, &to, requester).await {
-                        Ok(Taken::Got(sent)) => format::format_send_result(&sent),
-                        Ok(Taken::NotFound) => "No such message.\n".to_owned(),
-                        Ok(Taken::NotYours) => "That message is not yours.\n".to_owned(),
-                        Err(e) => {
-                            log::error!("BBS copy: {e}");
-                            "System error, please try again.\n".to_owned()
-                        }
-                    })
+                    match bbs.copy_to(&name, &to, requester).await {
+                        Ok(sent) => Ok(format::format_send_result(&sent)),
+                        Err(why) => format::refused(&why, Command::Copy),
+                    }
                 })
                 .await
             }

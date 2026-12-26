@@ -409,9 +409,9 @@ as an internal error with its text.
 
 `message::Requester` is whom a request is for, and has the five cases.  A
 program makes it once, when it knows who the user is, and gives it with
-each request.  The methods that read a message or change its state return
-what became of the request as a type of its own, such as
-`message::KillResult`, so that a program says a refusal in its own words.
+each request.  A method whose request is refused, because there is no such
+message, for example, or because it is not this user's, returns the
+`Refusal` as its error, and the program says it in its own words.
 Reading a body marks nothing.  A program calls `Handle::mark_shown` once
 it has shown a message to a user, and `Handle::mark_sent` once a user's
 message is stored.  Each is one request, `MarkShown` or `MarkSent`.

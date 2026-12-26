@@ -17,6 +17,7 @@ use winnow::prelude::*;
 use winnow::token::{rest, take_till};
 
 use futures_util::StreamExt;
+use messagesd_client::Refusal;
 use messagesd_client::forward::{self, Rejection};
 use messagesd_client::message::Requester;
 use rustls_pki_types::ServerName;
@@ -357,8 +358,8 @@ async fn collect_queued_outbound(
 
         for msg_id in pending {
             let header = match messages.get_header(msg_id, Requester::Station).await {
-                Ok(Some(hdr)) => hdr,
-                Ok(None) => continue,
+                Ok(hdr) => hdr,
+                Err(messagesd_client::Error::Refused(Refusal::NotFound(_))) => continue,
                 Err(e) => {
                     log::error!("ISP store error for message #{msg_id}: {e}");
                     continue;

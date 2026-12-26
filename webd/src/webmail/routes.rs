@@ -21,9 +21,10 @@ use rand::rngs::StdRng;
 use tower_http::services::ServeDir;
 use tower_http::set_header::SetResponseHeaderLayer;
 
+use messagesd_client::Refusal;
 use messagesd_client::delivery::Accepted;
 use messagesd_client::forward::Rejection;
-use messagesd_client::message::{Attached, KillResult, Read, Requester, Scope};
+use messagesd_client::message::{AttachmentContent, MessageContent, Requester, Scope};
 use urf::station;
 use urf_mail::message;
 use urf_mail::prefixed;
@@ -48,28 +49,32 @@ enum Error {
     Messages(#[from] messagesd_client::Error),
     #[error("store: {0}")]
     Users(#[from] userd_client::Error),
-    #[error("{0} not found")]
-    NotFound(&'static str),
-    #[error("not the caller's to read")]
-    NotYours,
 }
 
 impl IntoResponse for Error {
     fn into_response(self) -> axum::response::Response {
         let status = match &self {
-            Self::Messages(e) => {
-                log::error!("webmail: {self}");
-                crate::messages_unread(e)
-            }
-            Self::Users(e) => {
-                log::error!("webmail: {self}");
-                crate::users_unread(e)
-            }
-            Self::NotFound(_) => StatusCode::NOT_FOUND,
-            Self::NotYours => StatusCode::FORBIDDEN,
+            Self::Messages(e) => crate::messages_unread(e),
+            Self::Users(e) => crate::users_unread(e),
         };
+        if status.is_server_error() {
+            log::error!("webmail: {self}");
+        }
         status.into_response()
     }
+}
+
+fn refused(call: &station::Id, why: messagesd_client::Error, doing: &str) -> Result<Html, Error> {
+    let said = match &why {
+        messagesd_client::Error::Refused(Refusal::NotFound(_) | Refusal::NoneAt(_)) => {
+            "Message not found".to_owned()
+        }
+        messagesd_client::Error::Refused(Refusal::NotYours(_)) => {
+            format!("Not authorized to {doing} this message")
+        }
+        _ => return Err(why.into()),
+    };
+    Ok(pages::page_error(call, &said))
 }
 
 /// Shared application state for webmail routes.
@@ -215,11 +220,9 @@ impl Mailbox {
         self.messages.select(which, &scope).await
     }
 
-    async fn read(&self, name: &message::Name) -> Result<Read, messagesd_client::Error> {
+    async fn read(&self, name: &message::Name) -> Result<MessageContent, messagesd_client::Error> {
         let read = self.messages.read(name, self.requester).await?;
-        if matches!(read, Read::Message(_))
-            && let Err(e) = self.messages.mark_shown(name, self.clock.now(), self.requester).await
-        {
+        if let Err(e) = self.messages.mark_shown(name, self.clock.now(), self.requester).await {
             log::warn!("webmail: marking message {name} read by {}: {e}", self.caller);
         }
         Ok(read)
@@ -402,12 +405,9 @@ async fn handle_read(
     Path(name): Path<message::Name>,
 ) -> Result<Html, Error> {
     let call = &state.node_id;
-    let content = match mailbox.read(&name).await? {
-        Read::Message(content) => content,
-        Read::NotFound => return Ok(pages::page_error(call, "Message not found")),
-        Read::NotYours => {
-            return Ok(pages::page_error(call, "Not authorized to read this message"));
-        }
+    let content = match mailbox.read(&name).await {
+        Ok(content) => content,
+        Err(why) => return refused(call, why, "read"),
     };
     let att_names: Vec<String> =
         content.header.attachments.iter().map(|a| a.name.clone()).collect();
@@ -431,12 +431,8 @@ async fn handle_attachment(
     mailbox: Mailbox,
     Path((idx, name)): Path<(usize, message::Name)>,
 ) -> Result<impl IntoResponse, Error> {
-    let (descriptor, data) =
-        match mailbox.messages.attachment(&name, idx, mailbox.requester).await? {
-            Attached::Data { descriptor, bytes } => (descriptor, bytes),
-            Attached::NotFound => return Err(Error::NotFound("attachment")),
-            Attached::NotYours => return Err(Error::NotYours),
-        };
+    let AttachmentContent { descriptor, bytes } =
+        mailbox.messages.attachment(&name, idx, mailbox.requester).await?;
     let content_type = descriptor.content_type;
     let name = descriptor.name;
 
@@ -447,7 +443,7 @@ async fn handle_attachment(
     );
     resp_headers.insert(header::CONTENT_DISPOSITION, crate::attachment_disposition(&name));
 
-    Ok((resp_headers, Body::from(data)).into_response())
+    Ok((resp_headers, Body::from(bytes)).into_response())
 }
 
 async fn handle_compose_page(
@@ -669,12 +665,9 @@ async fn handle_reply(
     Path(name): Path<message::Name>,
 ) -> Result<Html, Error> {
     let call = &state.node_id;
-    let content = match mailbox.read(&name).await? {
-        Read::Message(content) => content,
-        Read::NotFound => return Ok(pages::page_error(call, "Message not found")),
-        Read::NotYours => {
-            return Ok(pages::page_error(call, "Not authorized to read this message"));
-        }
+    let content = match mailbox.read(&name).await {
+        Ok(content) => content,
+        Err(why) => return refused(call, why, "read"),
     };
     let header = &content.header;
     let quoted: String =
@@ -706,12 +699,9 @@ async fn handle_forward(
     Path(name): Path<message::Name>,
 ) -> Result<Html, Error> {
     let call = &state.node_id;
-    let content = match mailbox.read(&name).await? {
-        Read::Message(content) => content,
-        Read::NotFound => return Ok(pages::page_error(call, "Message not found")),
-        Read::NotYours => {
-            return Ok(pages::page_error(call, "Not authorized to read this message"));
-        }
+    let content = match mailbox.read(&name).await {
+        Ok(content) => content,
+        Err(why) => return refused(call, why, "read"),
     };
     let header = &content.header;
     let fwd_body = format!(
@@ -730,11 +720,7 @@ async fn handle_display_text(
     mailbox: Mailbox,
     Path(name): Path<message::Name>,
 ) -> Result<impl IntoResponse, Error> {
-    let content = match mailbox.read(&name).await? {
-        Read::Message(content) => content,
-        Read::NotFound => return Err(Error::NotFound("message")),
-        Read::NotYours => return Err(Error::NotYours),
-    };
+    let content = mailbox.read(&name).await?;
     let header = &content.header;
     let text = format!(
         "From: {}\r\nTo: {}\r\nSubject: {}\r\nType: {}\r\nDate: {}\r\n\r\n{}",
@@ -760,20 +746,14 @@ async fn handle_delete(
     let htmx = is_htmx(&headers);
     let call = &state.node_id;
     match mailbox.messages.kill_message(name, mailbox.requester).await {
-        Ok(KillResult::Killed) => {
+        Ok(()) => {
             if htmx {
                 Ok("".into_response())
             } else {
                 Ok(Redirect::to("/webmail/list").into_response())
             }
         }
-        Ok(KillResult::NotYours) => {
-            Ok(pages::page_error(call, "Not authorized to delete this message").into_response())
-        }
-        Ok(KillResult::NotFound) => {
-            Ok(pages::page_error(call, "Message not found").into_response())
-        }
-        Err(e) => Err(e.into()),
+        Err(why) => Ok(refused(call, why, "delete")?.into_response()),
     }
 }
 

@@ -31,7 +31,7 @@ use super::pages;
 #[derive(Debug, thiserror::Error)]
 enum Error {
     #[error("store: {0}")]
-    Messages(#[from] messagesd_client::Error),
+    Messages(messagesd_client::Error),
     #[error("store: {0}")]
     Users(#[from] userd_client::Error),
     #[error(transparent)]
@@ -45,6 +45,17 @@ enum Error {
 impl Error {
     fn not_found(what: impl std::fmt::Display, back: &'static str) -> Self {
         Self::NotFound { what: what.to_string(), back }
+    }
+}
+
+impl From<messagesd_client::Error> for Error {
+    fn from(error: messagesd_client::Error) -> Self {
+        match error {
+            messagesd_client::Error::Refused(Refusal::NotFound(id)) => {
+                Self::not_found(format!("Message {id}"), "/mail-admin/msgs")
+            }
+            error => Self::Messages(error),
+        }
     }
 }
 
@@ -158,21 +169,8 @@ async fn handle_msg_list(
     ))
 }
 
-async fn header(
-    state: &HttpState,
-    msg_id: message::Id,
-    sysop: Requester,
-) -> Result<message::Header, Error> {
-    state
-        .messagesd
-        .messages
-        .get_header(msg_id, sysop)
-        .await?
-        .ok_or_else(|| Error::not_found(format!("Message {msg_id}"), "/mail-admin/msgs"))
-}
-
 async fn msg_detail(state: &HttpState, msg_id: message::Id, sysop: Requester) -> Page {
-    let header = header(state, msg_id, sysop).await?;
+    let header = state.messagesd.messages.get_header(msg_id, sysop).await?;
     let names = state.messagesd.messages.places(msg_id).await?;
     let body = state.messagesd.messages.read_body(msg_id, sysop).await?;
     Ok(pages::page_msg_detail(
@@ -212,12 +210,18 @@ async fn handle_msg_action(
     axum::Form(form): axum::Form<MsgActionForm>,
 ) -> Page {
     let sysop = Requester::Sysop(operator);
-    match form.action {
-        Action::Kill => state.messagesd.messages.kill_message(msg_id, sysop).await.map(drop)?,
-        Action::Hold => state.messagesd.messages.hold_message(msg_id, sysop).await.map(drop)?,
-        Action::Unhold => state.messagesd.messages.unhold_message(msg_id, sysop).await.map(drop)?,
+    let messages = &state.messagesd.messages;
+    let done = match form.action {
+        Action::Kill => messages.kill_message(msg_id, sysop).await,
+        Action::Hold => messages.hold_message(msg_id, sysop).await,
+        Action::Unhold => messages.unhold_message(msg_id, sysop).await,
+    };
+    match done {
+        Ok(()) | Err(messagesd_client::Error::Refused(Refusal::WrongState(_))) => {
+            msg_detail(&state, msg_id, sysop).await
+        }
+        Err(e) => Err(e.into()),
     }
-    msg_detail(&state, msg_id, sysop).await
 }
 
 /// Download message as text file.
@@ -227,7 +231,7 @@ async fn handle_msg_download(
     Path(msg_id): Path<message::Id>,
 ) -> Result<Response, Error> {
     let sysop = Requester::Sysop(operator);
-    let header = header(&state, msg_id, sysop).await?;
+    let header = state.messagesd.messages.get_header(msg_id, sysop).await?;
     let body = state.messagesd.messages.read_body(msg_id, sysop).await?;
     let text = format!(
         "From: {}\nTo: {}\nSubject: {}\nDate: {}\nType: {}\nStatus: {}\n\n{}",
@@ -256,7 +260,7 @@ async fn handle_msg_attachment(
     Path((msg_id, idx)): Path<(message::Id, usize)>,
 ) -> Result<Response, Error> {
     let sysop = Requester::Sysop(operator);
-    let header = header(&state, msg_id, sysop).await?;
+    let header = state.messagesd.messages.get_header(msg_id, sysop).await?;
     let Some(attachment) = header.attachments.get(idx) else {
         return Err(Error::not_found(
             format!("Attachment {idx} of message {msg_id}"),

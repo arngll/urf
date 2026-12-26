@@ -428,12 +428,10 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Connection<'_, S> {
     async fn found(
         &self,
         id: message::Id,
-    ) -> Result<Option<(message::Header, String)>, messagesd_client::Error> {
-        let Some(header) = self.messages.get_header(id, self.requester).await? else {
-            return Ok(None);
-        };
+    ) -> Result<(message::Header, String), messagesd_client::Error> {
+        let header = self.messages.get_header(id, self.requester).await?;
         let body = self.messages.read_body(id, self.requester).await?;
-        Ok(Some((header, String::from_utf8_lossy(&body).into_owned())))
+        Ok((header, String::from_utf8_lossy(&body).into_owned()))
     }
 
     /// Write a message as RFC 822 text: all of it, or its headers and the
@@ -446,8 +444,8 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Connection<'_, S> {
         let found = self.found(id).await;
         let stream = self.lines.stream();
         let (header, body) = match found {
-            Ok(Some(found)) => found,
-            Ok(None) | Err(messagesd_client::Error::Refused(Refusal::NotYours(_))) => {
+            Ok(found) => found,
+            Err(messagesd_client::Error::Refused(Refusal::NotFound(_) | Refusal::NotYours(_))) => {
                 return stream.write_all(b"-ERR Message not found\r\n").await;
             }
             Err(e) => {

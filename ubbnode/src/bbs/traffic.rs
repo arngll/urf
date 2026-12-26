@@ -14,6 +14,7 @@ use urf_mail::message;
 use urf_mail::message::Selection;
 
 use super::commands::{calendar, date, each_chosen, store_error};
+use super::format::{Command, refused};
 use super::session::Bbs;
 use crate::command::eval::Commands;
 use crate::command::eval::Evaluated;
@@ -175,17 +176,7 @@ fn format_recorded(
             Act::Disposed(Disposition { kind, .. }) => format!("Message {name} noted as {kind}.\n"),
             Act::Done => format!("Message {name} done.\n"),
         },
-        Err(Error::Refused(Refusal::Radiogram { why, .. })) => format!("Message {name} {why}.\n"),
-        Err(Error::Refused(Refusal::NotAHandler)) => {
-            "Only a traffic handler can do that.\n".to_owned()
-        }
-        Err(Error::Refused(Refusal::NotFound(_) | Refusal::NoneAt(_))) => {
-            "Message not found.\n".to_owned()
-        }
-        Err(Error::Refused(Refusal::NotYours(_))) => {
-            "Not authorized to read this message.\n".to_owned()
-        }
-        Err(e) => return Err(store_error(&e)),
+        Err(why) => return refused(&why, Command::Traffic(name)),
     })
 }
 

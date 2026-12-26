@@ -176,8 +176,8 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Connection<'_, S> {
         id: message::Id,
     ) -> Result<Option<(message::Header, String)>, messagesd_client::Error> {
         let header = match self.messages.get_header(id, self.requester).await {
-            Ok(Some(header)) => header,
-            Ok(None) | Err(messagesd_client::Error::Refused(Refusal::NotYours(_))) => {
+            Ok(header) => header,
+            Err(messagesd_client::Error::Refused(Refusal::NotFound(_) | Refusal::NotYours(_))) => {
                 return Ok(None);
             }
             Err(e) => return Err(e),

@@ -27,6 +27,7 @@ pub enum NotServed {
 impl From<Error> for NotServed {
     fn from(error: Error) -> Self {
         match error {
+            Error::Refused(Refusal::NotFound(_) | Refusal::NoneAt(_)) => Self::NoSuchFile,
             Error::Refused(Refusal::NotYours(_)) => Self::NotYours,
             error => Self::Store(error),
         }
@@ -40,7 +41,7 @@ async fn header_at(
     name: &Name,
     requester: Requester,
 ) -> Result<Header, NotServed> {
-    let header = messages.get_named(name, requester).await?.ok_or(NotServed::NoSuchFile)?;
+    let header = messages.get_named(name, requester).await?;
     let user = requester.callsign();
     let in_users_area = user.is_some_and(|user| name.area.is_of(user));
     let served = match header.msg_type {

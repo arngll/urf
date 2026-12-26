@@ -144,44 +144,10 @@ impl MessageContent {
     }
 }
 
-#[derive(Debug, Clone, PartialEq)]
-pub enum Read {
-    Message(Box<MessageContent>),
-    NotFound,
-    NotYours,
-}
-
-#[derive(Debug, Clone)]
-pub enum Attached {
-    Data { descriptor: message::Attachment, bytes: Vec<u8> },
-    NotFound,
-    NotYours,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Holding {
-    Held,
-    AlreadyHeld,
-    Released,
-    NotHeld,
-    NotFound,
-    NotYours,
-}
-
-/// Result of a kill operation.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum KillResult {
-    /// Message was successfully killed.
-    Killed,
-    NotFound,
-    NotYours,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum UnkillResult {
-    Unkilled,
-    NotFound,
-    NotYours,
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AttachmentContent {
+    pub descriptor: message::Attachment,
+    pub bytes: Vec<u8>,
 }
 
 #[derive(Clone)]
@@ -245,58 +211,32 @@ impl Handle {
         &self,
         which: impl Into<Reference>,
         requester: Requester,
-    ) -> Result<KillResult, Error> {
-        match self.mark(&which.into(), Mark::Killed(true), requester).await {
-            Ok(()) => Ok(KillResult::Killed),
-            Err(Error::Refused(Refusal::NotFound(_) | Refusal::NoneAt(_))) => {
-                Ok(KillResult::NotFound)
-            }
-            Err(Error::Refused(Refusal::NotYours(_))) => Ok(KillResult::NotYours),
-            Err(e) => Err(e),
-        }
+    ) -> Result<(), Error> {
+        self.mark(&which.into(), Mark::Killed(true), requester).await
     }
 
     pub async fn unkill_message(
         &self,
         which: impl Into<Reference>,
         requester: Requester,
-    ) -> Result<UnkillResult, Error> {
-        match self.mark(&which.into(), Mark::Killed(false), requester).await {
-            Ok(()) => Ok(UnkillResult::Unkilled),
-            Err(Error::Refused(Refusal::NotFound(_) | Refusal::NoneAt(_))) => {
-                Ok(UnkillResult::NotFound)
-            }
-            Err(Error::Refused(Refusal::NotYours(_))) => Ok(UnkillResult::NotYours),
-            Err(e) => Err(e),
-        }
+    ) -> Result<(), Error> {
+        self.mark(&which.into(), Mark::Killed(false), requester).await
     }
 
     pub async fn hold_message(
         &self,
         which: impl Into<Reference>,
         requester: Requester,
-    ) -> Result<Holding, Error> {
-        match self.mark(&which.into(), Mark::Held(true), requester).await {
-            Ok(()) => Ok(Holding::Held),
-            Err(Error::Refused(Refusal::WrongState(_))) => Ok(Holding::AlreadyHeld),
-            Err(Error::Refused(Refusal::NotFound(_) | Refusal::NoneAt(_))) => Ok(Holding::NotFound),
-            Err(Error::Refused(Refusal::NotYours(_))) => Ok(Holding::NotYours),
-            Err(e) => Err(e),
-        }
+    ) -> Result<(), Error> {
+        self.mark(&which.into(), Mark::Held(true), requester).await
     }
 
     pub async fn unhold_message(
         &self,
         which: impl Into<Reference>,
         requester: Requester,
-    ) -> Result<Holding, Error> {
-        match self.mark(&which.into(), Mark::Held(false), requester).await {
-            Ok(()) => Ok(Holding::Released),
-            Err(Error::Refused(Refusal::WrongState(_))) => Ok(Holding::NotHeld),
-            Err(Error::Refused(Refusal::NotFound(_) | Refusal::NoneAt(_))) => Ok(Holding::NotFound),
-            Err(Error::Refused(Refusal::NotYours(_))) => Ok(Holding::NotYours),
-            Err(e) => Err(e),
-        }
+    ) -> Result<(), Error> {
+        self.mark(&which.into(), Mark::Held(false), requester).await
     }
 
     pub async fn mark_read(
@@ -350,19 +290,20 @@ impl Handle {
         &self,
         id: message::Id,
         requester: Requester,
-    ) -> Result<Option<message::Header>, Error> {
+    ) -> Result<message::Header, Error> {
         let request =
             v1::GetHeaderRequest { id: id.0, requester: Some(wire::requester(requester)) };
         let reply =
             self.messages.ask(|mut client| async move { client.get_header(request).await }).await?;
-        wire::replied(reply.header.map(wire::read_header).transpose())
+        let header = reply.header.ok_or(Refusal::NotFound(id))?;
+        wire::replied(wire::read_header(header))
     }
 
     pub async fn get_named(
         &self,
         name: &message::Name,
         requester: Requester,
-    ) -> Result<Option<message::Header>, Error> {
+    ) -> Result<message::Header, Error> {
         let request = v1::FindHeaderRequest {
             area: name.area.to_string(),
             number: name.number.get(),
@@ -372,7 +313,8 @@ impl Handle {
             .messages
             .ask(|mut client| async move { client.find_header(request).await })
             .await?;
-        wire::replied(reply.header.map(wire::read_header).transpose())
+        let header = reply.header.ok_or_else(|| Refusal::NoneAt(name.clone()))?;
+        wire::replied(wire::read_header(header))
     }
 
     pub async fn places(&self, id: message::Id) -> Result<Vec<message::Name>, Error> {
@@ -432,15 +374,14 @@ impl Handle {
         Ok(reply.data)
     }
 
-    pub async fn read(&self, name: &message::Name, requester: Requester) -> Result<Read, Error> {
-        let header = match self.get_named(name, requester).await {
-            Ok(Some(header)) => header,
-            Ok(None) => return Ok(Read::NotFound),
-            Err(Error::Refused(Refusal::NotYours(_))) => return Ok(Read::NotYours),
-            Err(e) => return Err(e),
-        };
+    pub async fn read(
+        &self,
+        name: &message::Name,
+        requester: Requester,
+    ) -> Result<MessageContent, Error> {
+        let header = self.get_named(name, requester).await?;
         let body = self.read_body(header.id, requester).await?;
-        Ok(Read::Message(Box::new(MessageContent { name: name.clone(), header, body })))
+        Ok(MessageContent { name: name.clone(), header, body })
     }
 
     pub async fn attachment(
@@ -448,18 +389,13 @@ impl Handle {
         name: &message::Name,
         index: usize,
         requester: Requester,
-    ) -> Result<Attached, Error> {
-        let header = match self.get_named(name, requester).await {
-            Ok(Some(header)) => header,
-            Ok(None) => return Ok(Attached::NotFound),
-            Err(Error::Refused(Refusal::NotYours(_))) => return Ok(Attached::NotYours),
-            Err(e) => return Err(e),
-        };
-        let Some(descriptor) = header.attachments.get(index).cloned() else {
-            return Ok(Attached::NotFound);
-        };
+    ) -> Result<AttachmentContent, Error> {
+        let mut header = self.get_named(name, requester).await?;
+        if index >= header.attachments.len() {
+            return Err(Refusal::NoAttachment { id: header.id, index }.into());
+        }
         let bytes = self.read_attachment(header.id, index, requester).await?;
-        Ok(Attached::Data { descriptor, bytes })
+        Ok(AttachmentContent { descriptor: header.attachments.swap_remove(index), bytes })
     }
 
     async fn listed<T, F>(

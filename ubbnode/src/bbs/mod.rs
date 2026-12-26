@@ -24,7 +24,6 @@ pub(crate) mod sysop;
 mod traffic;
 
 pub(crate) use config::BbsConfig;
-use messagesd_client::message::{Holding, KillResult, Read};
 pub(crate) use session::Composition;
 #[cfg(test)]
 use session::Mail;

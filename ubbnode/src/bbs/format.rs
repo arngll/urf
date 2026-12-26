@@ -5,20 +5,19 @@
 //! These functions render structured data from messagesd and userd
 //! into text suitable for an interactive terminal session.
 
-use messagesd_client::message::Sequence;
-use std::fmt::Write as _;
+use messagesd_client::message::{MessageContent, Sequence};
+use messagesd_client::{Error, Refusal};
+use std::fmt::{Display, Write as _};
+use urf::station;
 use urf_mail::message;
 use userd_client::profile;
 
-use super::{Holding, KillResult, Read, SendResult};
+use super::SendResult;
+use super::commands::store_error;
+use crate::definitions::Diagnostic;
 
 /// Format a read message (header + body) as text.
-pub(crate) fn format_message(read: &Read) -> String {
-    let content = match read {
-        Read::Message(content) => content,
-        Read::NotFound => return "Message not found.\n".into(),
-        Read::NotYours => return "Not authorized to read this message.\n".into(),
-    };
+pub(crate) fn format_message(content: &MessageContent) -> String {
     let header = &content.header;
     let name = &content.name;
 
@@ -76,24 +75,75 @@ pub(crate) fn format_send_result(result: &SendResult) -> String {
     }
 }
 
-/// Format the result of a kill operation.
-pub(crate) fn format_kill_result(result: &KillResult, name: &message::Name) -> String {
-    match result {
-        KillResult::Killed => format!("Message {name} killed.\n"),
-        KillResult::NotFound => "Message not found.\n".to_owned(),
-        KillResult::NotYours => "Not authorized to kill this message.\n".to_owned(),
-    }
+#[derive(Debug, Clone, Copy)]
+pub(super) enum Command<'a> {
+    Read,
+    Reply,
+    Copy,
+    Download,
+    Kill,
+    Unkill,
+    Hold(&'a message::Name),
+    Unhold(&'a message::Name),
+    File,
+    Traffic(&'a message::Name),
+    MakeArea(&'a station::Callsign),
+    RemoveArea,
 }
 
-pub(crate) fn format_holding(holding: Holding, name: &message::Name) -> String {
-    match holding {
-        Holding::Held => format!("Message {name} held\n"),
-        Holding::AlreadyHeld => format!("Message {name} was already held\n"),
-        Holding::Released => format!("Message {name} Unheld\n"),
-        Holding::NotHeld => format!("Message {name} was not held\n"),
-        Holding::NotFound => format!("Message {name} not found\n"),
-        Holding::NotYours => "Not authorized to hold or release this message.\n".to_owned(),
-    }
+pub(super) fn not_found(message: &impl Display) -> String {
+    format!("Message {message} not found.\n")
+}
+
+pub(super) fn refused(why: &Error, command: Command<'_>) -> Result<String, Diagnostic> {
+    let Error::Refused(refusal) = why else { return Err(store_error(why)) };
+    Ok(match (refusal, command) {
+        (Refusal::NotFound(id), _) => not_found(&format_args!("#{id}")),
+        (Refusal::NoneAt(name), _) => not_found(name),
+        (Refusal::NotYours(_), Command::Read | Command::Traffic(_)) => {
+            "Not authorized to read this message.\n".to_owned()
+        }
+        (Refusal::NotYours(_), Command::Reply | Command::Copy | Command::Download) => {
+            "That message is not yours.\n".to_owned()
+        }
+        (Refusal::NotYours(_), Command::Kill) => {
+            "Not authorized to kill this message.\n".to_owned()
+        }
+        (Refusal::NotYours(_), Command::Unkill) => {
+            "Not authorized to restore this message.\n".to_owned()
+        }
+        (Refusal::NotYours(_), Command::Hold(_) | Command::Unhold(_)) => {
+            "Not authorized to hold or release this message.\n".to_owned()
+        }
+        (Refusal::NotYours(_), Command::File) => {
+            "Not authorized to file this message.\n".to_owned()
+        }
+        (Refusal::WrongState(_), Command::Hold(name)) => {
+            format!("Message {name} was already held\n")
+        }
+        (Refusal::WrongState(_), Command::Unhold(name)) => format!("Message {name} was not held\n"),
+        (Refusal::Radiogram { why, .. }, Command::Traffic(name)) => {
+            format!("Message {name} {why}.\n")
+        }
+        (Refusal::NotAHandler, _) => "Only a traffic handler can do that.\n".to_owned(),
+        (Refusal::LastPlace(name), _) => {
+            format!("Message {name} is in no other area of its user's.  Move it or kill it.\n")
+        }
+        (Refusal::AreaNotYours(area), _) => format!("Area {area} is not yours.\n"),
+        (Refusal::AreaExists(area), _) => format!("There is already an area {area}.\n"),
+        (Refusal::NoSuchArea(area), _) => format!("No area {area}.\n"),
+        (Refusal::AreaNotEmpty(area), _) => format!("Area {area} is not empty.\n"),
+        (Refusal::NotFiledIn(area), _) => {
+            format!("Area {area} takes only the messages that belong in it.\n")
+        }
+        (Refusal::NotMakeable(area), Command::MakeArea(user)) => {
+            format!("No area can be made with the name {area}.  A name is like /{user}/SAVED.\n")
+        }
+        (Refusal::NotMakeable(area), Command::RemoveArea) => {
+            format!("Area {area} cannot be removed.\n")
+        }
+        _ => return Err(store_error(why)),
+    })
 }
 
 /// Format a user profile for display.

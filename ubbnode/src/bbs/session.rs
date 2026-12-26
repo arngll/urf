@@ -3,7 +3,7 @@
 use bytes::Bytes;
 use messagesd_client::delivery::Accepted;
 use messagesd_client::forward::Rejection;
-use messagesd_client::message::{Read, Requester, Scope};
+use messagesd_client::message::{MessageContent, Requester, Scope};
 use messagesd_client::{Error, Refusal};
 use urf::station;
 use urf::time::Clock;
@@ -67,7 +67,7 @@ impl Bbs {
         &self,
         name: &message::Name,
         requester: Requester,
-    ) -> Result<Read, Error> {
+    ) -> Result<MessageContent, Error> {
         self.mail.messages.read(name, requester).await
     }
 
@@ -92,19 +92,14 @@ impl Bbs {
         &self,
         name: &message::Name,
         requester: Requester,
-    ) -> Result<Taken<(Composition, Option<Placed>)>, ServiceError> {
-        let header = match self.mail.messages.get_named(name, requester).await {
-            Ok(Some(header)) => header,
-            Ok(None) => return Ok(Taken::NotFound),
-            Err(Error::Refused(Refusal::NotYours(_))) => return Ok(Taken::NotYours),
-            Err(e) => return Err(e.into()),
-        };
+    ) -> Result<(Composition, Option<Placed>), ServiceError> {
+        let header = self.mail.messages.get_named(name, requester).await?;
         self.mark_read(name, requester).await;
         let subject = prefixed(&header.subject, "Re:");
         let (dst, placed) = self.placed(message::Type::Personal, (&header.from).into()).await?;
         let composition =
             Composition { kind: message::Type::Personal, dst, subject: Some(subject) };
-        Ok(Taken::Got((composition, placed)))
+        Ok((composition, placed))
     }
 
     pub(super) async fn copy_to(
@@ -112,17 +107,11 @@ impl Bbs {
         name: &message::Name,
         to: &station::Id,
         requester: Requester,
-    ) -> Result<Taken<SendResult>, Error> {
-        let original = match self.mail.messages.read(name, requester).await? {
-            Read::Message(original) => original,
-            Read::NotFound => return Ok(Taken::NotFound),
-            Read::NotYours => return Ok(Taken::NotYours),
-        };
+    ) -> Result<SendResult, Error> {
+        let original = self.mail.messages.read(name, requester).await?;
         self.mark_read(name, requester).await;
         let dst = message::Destination::Station { to: to.into(), at: None };
-        self.store(message::Type::Personal, dst, &original.header.subject, original.body)
-            .await
-            .map(Taken::Got)
+        self.store(message::Type::Personal, dst, &original.header.subject, original.body).await
     }
 
     async fn mark_read(&self, name: &message::Name, requester: Requester) {
@@ -220,13 +209,6 @@ pub(crate) struct Composition {
 pub(super) struct Placed {
     pub(super) at: message::At,
     pub(super) from: profile::Source,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) enum Taken<T> {
-    Got(T),
-    NotFound,
-    NotYours,
 }
 
 /// Result of a send (create message) operation.

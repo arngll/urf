@@ -18,18 +18,19 @@ use crate::definitions::bind::Bound;
 use crate::definitions::bind::Reads;
 use crate::definitions::bind::Signature;
 use crate::session::State;
-use messagesd_client::Error;
 use messagesd_client::forward::Called;
 use messagesd_client::forward::Queued;
 use messagesd_client::forward::Queuing;
 use messagesd_client::message::Requester;
+use messagesd_client::{Error, Refusal};
 use urf::station;
 use urf_mail::message;
 use urf_mail::message::Selection;
 
 use super::commands::{Chosen, chosen_all, each_chosen, store_error};
+use super::format;
+use super::format::Command;
 use super::session::Bbs;
-use super::{Holding, format};
 
 pub(crate) const DEFINITIONS: &str = include_str!("definitions/sysop.kdl");
 
@@ -120,7 +121,7 @@ async fn queue_for(
                 Some(id) if queued.contains(&Queued::Queued(*id)) => {
                     format!("Message {message} queued for {partner}\n")
                 }
-                _ => format!("Message {message} not found\n"),
+                _ => format::not_found(message),
             })
             .collect(),
         Err(e) => format!("*** FWD: {e}\n"),
@@ -135,18 +136,17 @@ async fn chosen_ids(
 ) -> Result<Vec<(Chosen, Option<message::Id>)>, Diagnostic> {
     let mut identified = Vec::new();
     for message in chosen_all(bbs, which, requester).await? {
-        let header = match &message {
-            Chosen::Placed(name) => bbs.mail.messages.get_named(name, requester).await,
-            Chosen::NoSuchSerial(_) => Ok(None),
+        let id = match &message {
+            Chosen::Placed(name) => match bbs.mail.messages.get_named(name, requester).await {
+                Ok(header) => Some(header.id),
+                Err(Error::Refused(Refusal::NoneAt(_))) => None,
+                Err(e) => return Err(store_error(&e)),
+            },
+            Chosen::NoSuchSerial(_) => None,
         };
-        let header = header.map_err(|e| store_error(&e))?;
-        identified.push((message, header.map(|header| header.id)));
+        identified.push((message, id));
     }
     Ok(identified)
-}
-
-fn shown(held: Result<Holding, Error>, name: &message::Name) -> Result<String, Diagnostic> {
-    held.map(|holding| format::format_holding(holding, name)).map_err(|e| store_error(&e))
 }
 
 #[async_trait]
@@ -163,13 +163,19 @@ impl Commands for BbsSysopCommands {
         match self {
             Self::Hold(which) => {
                 each_chosen(bbs, &which, requester, |name| async move {
-                    shown(bbs.mail.messages.hold_message(name.clone(), requester).await, &name)
+                    match bbs.mail.messages.hold_message(name.clone(), requester).await {
+                        Ok(()) => Ok(format!("Message {name} held\n")),
+                        Err(why) => format::refused(&why, Command::Hold(&name)),
+                    }
                 })
                 .await
             }
             Self::Unhold(which) => {
                 each_chosen(bbs, &which, requester, |name| async move {
-                    shown(bbs.mail.messages.unhold_message(name.clone(), requester).await, &name)
+                    match bbs.mail.messages.unhold_message(name.clone(), requester).await {
+                        Ok(()) => Ok(format!("Message {name} Unheld\n")),
+                        Err(why) => format::refused(&why, Command::Unhold(&name)),
+                    }
                 })
                 .await
             }

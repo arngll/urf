@@ -99,8 +99,12 @@ pub(crate) fn users_unread(e: &userd_client::Error) -> axum::http::StatusCode {
 }
 
 pub(crate) fn messages_unread(e: &messagesd_client::Error) -> axum::http::StatusCode {
-    use messagesd_client::Error;
+    use messagesd_client::{Error, Refusal};
     match e {
+        Error::Refused(
+            Refusal::NotFound(_) | Refusal::NoneAt(_) | Refusal::NoAttachment { .. },
+        ) => axum::http::StatusCode::NOT_FOUND,
+        Error::Refused(Refusal::NotYours(_)) => axum::http::StatusCode::FORBIDDEN,
         Error::Refused(_) => axum::http::StatusCode::INTERNAL_SERVER_ERROR,
         Error::Call(_) | Error::Malformed(_) => axum::http::StatusCode::SERVICE_UNAVAILABLE,
     }
