@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 use urf::rose::wire::CallState;
 
 use super::*;
-use crate::session::{Call, Reader, RoseCall};
+use crate::session::{Ask, Call, Reader, Request, RoseCall, Tuning};
 
 const T1: Duration = Duration::from_secs(200);
 const T2: Duration = Duration::from_secs(180);
@@ -57,6 +57,30 @@ fn a_call_being_reset_is_awaiting_its_confirmation_until_t2_runs_out() {
 
     r.sends(&mut rose, &on(lci(1), PacketBody::ResetConfirmation));
     let quiet = in_state(CallState::DataTransfer, None, Some(rose.now + IDLE));
+    assert_eq!(reader.figures().call, Some(quiet));
+}
+
+#[test]
+fn a_call_whose_idle_timeout_changes_during_a_reset_is_not_idle_before_the_confirmation() {
+    let (mut rose, r, reader, _writer) = placed_with_an_idle_timeout();
+    r.sends(&mut rose, &on(lci(1), PacketBody::CallAccepted));
+    r.sends(&mut rose, &on(lci(1), data_of(3, false, bytes::Bytes::from_static(b"lost"))));
+    let resetting = in_state(CallState::AwaitingResetConfirmation, Some(rose.now + T2), None);
+    let _ = r.heard();
+
+    let minute = Duration::from_secs(60);
+    let (tuning, _replied) = Tuning::new(Ask::Set(Setting::Idle(Some(minute))));
+    let now = rose.now;
+    rose.step(Picked::Session((r.via, lci(1)), Ok(Request::Rose(tuning))), now);
+    assert_eq!(reader.figures().call, Some(resetting));
+
+    rose.now += minute + SECOND;
+    rose.fire_timers();
+    assert_eq!(r.heard(), vec![]);
+    assert_eq!(reader.figures().call, Some(resetting));
+
+    r.sends(&mut rose, &on(lci(1), PacketBody::ResetConfirmation));
+    let quiet = in_state(CallState::DataTransfer, None, Some(rose.now + minute));
     assert_eq!(reader.figures().call, Some(quiet));
 }
 

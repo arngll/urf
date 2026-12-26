@@ -1699,6 +1699,23 @@ fn an_idle_time_changed_on_a_call_runs_from_the_change_and_not_once_it_is_cleari
 }
 
 #[test]
+fn an_idle_time_changed_during_a_reset_runs_from_the_confirmation() {
+    let minute = Duration::from_secs(60);
+    let (mut a, _) = connected_with(Params { idle: Some(minute), ..Params::default() });
+    let _ = a.on_packet(&Packet { lci: lci(1), body: PacketBody::Rr { nr: seq(5) } });
+    assert_eq!(a.state(), State::AwaitingResetConfirmation);
+    let longer = Params { idle: Some(2 * minute), ..Params::default() };
+    assert_eq!(a.retune(longer), Effects::default());
+    assert_eq!(a.state(), State::AwaitingResetConfirmation);
+
+    let confirmed = a.on_packet(&Packet { lci: lci(1), body: PacketBody::ResetConfirmation });
+    let started = Some(TimerChange::Start(2 * minute));
+    let timers = Timers { timer: Some(TimerChange::Stop), idle: started, goodbye: None };
+    assert_eq!(confirmed, Effects { timers, ..Effects::default() });
+    assert_eq!(a.state(), State::DataTransfer);
+}
+
+#[test]
 fn a_call_says_what_it_is_run_as() {
     let narrow = Params { window: Window::new(1).unwrap(), ..Params::default() };
     let (mut a, _) = connected_with(narrow);
