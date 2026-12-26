@@ -96,6 +96,18 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_login_is_recorded_at_the_time_of_the_clock_that_the_mail_modes_have() {
+        let (ts, _cancel) = crate::test_util::spawn_station();
+        let make = factory(ts.mail(), ts.messagesd.traffic.clone(), BbsConfig::default());
+        make(&test_state()).await.expect("a BBS");
+        let profile = ts.users.profiles.get(id("N7LEM").operator()).await.unwrap().unwrap();
+        assert_eq!(
+            profile.last_connected,
+            Some(jiff::Timestamp::constant(1_700_000_000, 0))
+        );
+    }
+
+    #[tokio::test]
     async fn the_prompt_ends_its_line_for_a_forwarding_partner_and_no_one_else() {
         let (ts, _cancel) = spawn_station_with_config(config_with_w1aw());
         let forward = ts.messagesd.forward(&[w1aw()]);
