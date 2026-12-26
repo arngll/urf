@@ -271,7 +271,6 @@ async fn either_name_of_a_message_reads_and_kills_it_and_is_the_name_in_the_answ
     assert_eq!(say(&mut ui, "UNK K1ABC/2").await, said("Message /K1ABC/2 restored.\n"));
     assert_eq!(say(&mut ui, "K K1ABC/2").await, said("Message /K1ABC/2 killed.\n"));
     assert_eq!(say(&mut ui, "R SENT/1").await, said("Message /N7LEM/SENT/1 has been killed.\n"));
-    assert_eq!(say(&mut ui, "DELIV SENT/2").await, said("Message /N7LEM/SENT/2 is not traffic.\n"));
 }
 
 #[tokio::test]

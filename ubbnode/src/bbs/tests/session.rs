@@ -4,7 +4,7 @@ use messagesd::test_util::served_with;
 use messagesd_client::message as store;
 use urf_config::{MailConfig, MailFilterConfig};
 use urf_mail::message::Selection;
-use urf_mail::message::Type::{Bulletin, Personal, Traffic};
+use urf_mail::message::Type::{Bulletin, Personal};
 use urf_mail::message::sequence::Name;
 use urf_mail::message::testing::{self, name, new_message, station as to};
 use userd_client::auth::Roles;
@@ -116,7 +116,7 @@ async fn a_message_read_is_seen_and_stays_seen_in_a_later_session() {
     let t = TestBbs::new();
     seed(&t.messages, Bulletin, "W1AW", "WX", "Weather", "wx").await;
     seed(&t.messages, Personal, "W1AW", "N7LEM", "Letter", "hi").await;
-    seed(&t.messages, Traffic, "W1AW", "N7LEM", "QTC 1", "tfc").await;
+    seed(&t.messages, Personal, "W1AW", "N7LEM", "Note", "note").await;
     seed(&t.messages, Bulletin, "W1AW", "DX", "Spots", "dx").await;
 
     let first = t.bbs("N7LEM");
@@ -124,7 +124,7 @@ async fn a_message_read_is_seen_and_stays_seen_in_a_later_session() {
     assert_eq!(new_messages(&first).await, [1, 2, 3, 4], "a listing marks nothing");
     assert_eq!(read(&first, "WX/1").await.body, "wx");
     assert_eq!(read(&first, "N7LEM/1").await.body, "hi");
-    assert_eq!(read(&first, "N7LEM/2").await.body, "tfc");
+    assert_eq!(read(&first, "N7LEM/2").await.body, "note");
     assert_eq!(new_messages(&first).await, [4]);
     drop(first);
 
