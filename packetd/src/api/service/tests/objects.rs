@@ -199,7 +199,7 @@ async fn circuit_stat_gives_the_figures_and_the_paclen_of_a_circuit_under_a_list
     let ip = station.bind_ax25(&client, listing("KZ2X-7", &[0xCC])).await.unwrap();
     let pid = ax25::wire::Setting::Pid(ax25::wire::ClientPid::try_from(0xCC).unwrap());
     let version = ax25::wire::Setting::Version(ax25::wire::Version::V2_0);
-    let options = Settings::new(vec![version.clone(), pid, paclen(64)]).unwrap();
+    let options = Settings::new(vec![version, pid, paclen(64)]).unwrap();
     let dial = ax25::wire::Dial { options, ..to_w1aw() };
     let mut events = station.connect_ax25(&client, &ip.endpoint, dial).await.unwrap();
     let _: calls::Dialed<Ax25> = dialing(&mut events).await;
@@ -221,8 +221,7 @@ async fn circuit_stat_gives_the_figures_and_the_paclen_of_a_circuit_under_a_list
     assert_eq!(status.established.effective.paclen, 100);
 
     let text = station.bind_ax25(&client, ax25("KZ2X-7")).await.unwrap();
-    let options = Settings::new(vec![version]).unwrap();
-    let dial = ax25::wire::Dial { options, ..to_w1aw() };
+    let dial = ax25::wire::Dial { options: Settings::default(), ..to_w1aw() };
     let mut events = station.connect_ax25(&client, &text.endpoint, dial).await.unwrap();
     let _: calls::Dialed<Ax25> = dialing(&mut events).await;
     let text = connected(outcome(&mut events).await);

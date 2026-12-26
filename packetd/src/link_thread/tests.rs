@@ -1588,7 +1588,7 @@ fn a_batch_is_acknowledged_once_the_peer_has_all_its_frames() {
         lt.queued.sent.iter().map(|sent| (sent.batch.writes(), sent.pieces)).collect()
     };
     assert_eq!(unacknowledged(&lt), [(3, 2)]);
-    for (nr, left) in [(1, vec![(3, 2)]), (2, vec![])] {
+    for (nr, left) in [(1, vec![(3, 1)]), (2, vec![])] {
         deliver(&mut lt, &frame_tx, &peer_says(SupervisoryKind::Rr, nr));
         lt.handle_event(Event::Polled);
         assert_eq!(unacknowledged(&lt), left);

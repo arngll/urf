@@ -3817,7 +3817,8 @@ fn a_call_that_may_not_join_a_link_is_placed_where_there_is_none() {
     let key = LinkKey::between(VHF, "VE7APU", "W2VY");
     let alone = IfLinked::Refuse(CallRefused::NotLive);
     let _first = handle.dial(key, vec![], None, &[], alone).expect("a link for the call");
-    assert_eq!(born(&mgmt_rx).key, key);
+    let link = born(&mgmt_rx);
+    assert_eq!(link.key, key);
     let text = handle.dial(key, vec![], None, &[], alone);
     let under_a_pid = handle.dial_under(key, vec![], None, &[], ip(), alone);
     let refused = Some(CallRefused::NotLive);

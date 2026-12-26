@@ -2241,7 +2241,8 @@ async fn a_call_that_cannot_be_placed_is_refused_or_fails() {
     let dial = ax25::wire::Dial { port: None, ..to_w1aw() };
     assert_eq!(failed(dial).await, local(Local::NoRoute));
     let _ringing = station.dial_ax25(&client, "KZ2X-7", to_w1aw()).await.unwrap();
-    assert_eq!(failed(to_w1aw()).await, local(Local::AlreadyLinked));
+    let joining = ax25::wire::Dial { options: Settings::default(), ..to_w1aw() };
+    assert_eq!(failed(joining).await, local(Local::AlreadyLinked));
 }
 
 #[tokio::test]
