@@ -6278,6 +6278,17 @@ what was unacknowledged when it went down.  A circuit under a listed PID
 counts no resets and is told of none, because the new link sends again
 what the old one had not delivered for it.
 
+Why a circuit ended travels with the figures as well.  The thread that
+served it reports the reason as it lets the session go
+(`Attachment::finish`), at the same time as it gives the session all that it
+had not read.  `CircuitStat` therefore gives the reason, in the terms of the
+circuit's protocol, while `Closed` still waits behind data that the client
+has not taken, and the state it gives is closed.  packetd keeps the circuit
+until it has written `Closed` to the client's stream.  After that a request
+for the figures is refused with `ENDED`, although the last data and `Closed`
+may still be in the HTTP/2 window, where packetd cannot see whether the
+client has read them.
+
 The window and the paclen in force travel with the figures, because an
 option can change either on a live circuit and only the thread that
 serves the circuit knows what it made of the option.  `CircuitStat`

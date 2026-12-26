@@ -375,6 +375,7 @@ message CircuitStatus {
   google.protobuf.Timestamp since = 6;
   Established established = 7;
   packet.v1.Figures figures = 8;
+  optional Closed ended = 10;
 }
 
 enum OptionName {

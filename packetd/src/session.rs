@@ -336,6 +336,7 @@ pub(crate) struct Figures {
     pub(crate) call: Option<RoseCall>,
     pub(crate) through: Option<LinkKey>,
     pub(crate) resets: u64,
+    pub(crate) closed: Option<Closed>,
 }
 
 /// The link thread's end of a session.
@@ -515,6 +516,7 @@ impl Attachment {
     /// A session that has already gone hears nothing, and there is
     /// nobody left to mind.
     pub(crate) fn finish(self, mut unread: Vec<Received>, why: Closed) {
+        self.figures.send_modify(|figures| figures.closed = Some(why));
         unread.push(Received::Closed(why));
         let _ = self.last.send(unread);
     }

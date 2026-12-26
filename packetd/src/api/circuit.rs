@@ -373,10 +373,17 @@ impl<P: Rings> Task<P> {
 
     fn state(&self) -> State {
         match self.ending {
-            _ if self.over => State::Closed,
+            _ if self.closed().is_some() => State::Closed,
             Some(_) => State::Disconnecting,
             None => State::Connected,
         }
+    }
+
+    fn closed(&self) -> Option<Closed> {
+        if !self.writer.gone() {
+            return None;
+        }
+        Some(self.reader.figures().closed.unwrap_or(Closed::DaemonShutdown))
     }
 
     fn status(&self) -> CircuitStatus<P> {
@@ -392,6 +399,7 @@ impl<P: Rings> Task<P> {
             }),
             figures: self.figures(),
             call: self.call_status(),
+            ended: self.closed().map(|why| self.ended(why)),
         }
     }
 

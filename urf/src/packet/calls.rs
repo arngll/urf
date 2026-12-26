@@ -385,6 +385,7 @@ pub struct CircuitStatus<P: Protocol> {
     pub established: P::Established,
     pub figures: Figures,
     pub call: Option<P::CallStatus>,
+    pub ended: Option<Cause<P::Ended>>,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -952,6 +953,7 @@ macro_rules! calls {
                 established: required(m.established, "established")?,
                 figures: required(m.figures, "figures")?,
                 call,
+                ended: m.ended.map(|closed| required(closed.cause, "ended.cause")).transpose()?,
             })},
             |status| {
                 let $callout = status.call;
@@ -964,6 +966,7 @@ macro_rules! calls {
                 since: Some(time::wire_timestamp(status.since)),
                 established: Some(status.established.into()),
                 figures: Some(status.figures.into()),
+                ended: status.ended.map(|cause| v1::$wire::Closed { cause: Some(cause.into()) }),
                 $($calloute)*
             }});
     };

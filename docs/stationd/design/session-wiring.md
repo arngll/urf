@@ -177,10 +177,24 @@ make their writes to the caller through `Sender::unless_given_up`, which
 waits for the write and for that minute, and says which came first.  The
 minute begins when the circuit's token is canceled, so a write that is
 waiting when a station called through packetd disconnects is given up too,
-although nothing reads the circuit meanwhile.  There is one exception.  If
-the station's data has filled the circuit's queue, the task that reads from
-packetd is itself waiting for room and has not yet heard that the circuit
-closed, and the minute does not begin until it has.
+although nothing reads the circuit meanwhile.
+
+If the station's data has filled the circuit's queue, the task that reads
+from packetd is itself waiting for room and has not reached the `Closed`
+that comes after that data.  While it waits it asks for the circuit's
+figures every 30 seconds, and packetd's answer says whether the circuit has
+ended.  Once it has, no more data can arrive, so the task takes all that is
+left without waiting for room, reads `Closed`, and cancels the token with
+the reason it gives.  A program that reads again still gets everything the
+station sent, and then the close.  With the minute that follows, a program
+that reads nothing is given up at most 90 seconds after packetd reports the
+end.  The question is one unary call on a Unix-domain socket, asked only
+while a program leaves its input unread.
+
+The terminal that `tty::attach` makes for a session hands the caller's input
+to the session's line discipline in the same way, through
+`Sender::unless_given_up`.  A session that reads no input is therefore told
+that its caller has hung up a minute after the circuit's token is canceled.
 
 `ssh` also has to end when its connection is gone, although the channel does
 not tell a write that waits for window.  A minute after the connection ends
@@ -198,13 +212,13 @@ delivered to the program.
   the sender dropped, it finishes what was sent before and ends with
   `Disconnect`.  The other reads the circuit's packets, resets and
   losses into the `Reader`, and ends the circuit with packetd's reason
-  when packetd says that it has closed.  The circuit's attachment window
-  is the only queue, apart from the `QUEUE` chunks at most that a
-  `Sender` holds ahead of it, so backpressure comes from packetd's RNR or
-  choke and not from a buffer of ours.  A call handed to a program also comes with an
-  `Outbound`, which tells the program how much of what it sent packetd
-  has accepted, how much the far end has still to acknowledge, and how
-  many times the circuit has been reset.
+  when packetd says that it has closed.  While the circuit is up, its
+  attachment window is the only queue, apart from the `QUEUE` chunks at
+  most that a `Sender` holds ahead of it, so backpressure comes from
+  packetd's RNR or choke and not from a buffer of ours.  A call handed to
+  a program also comes with an `Outbound`, which tells the program how
+  much of what it sent packetd has accepted, how much the far end has
+  still to acknowledge, and how many times the circuit has been reset.
 - **The terminals.**  `telnet`, `ssh` and `webd` each have a circuit
   between the caller's connection and the program they start for the
   session, or between the connection and TTY-Link's socket.  The circuit

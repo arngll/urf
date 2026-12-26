@@ -148,6 +148,13 @@ enum Waiting {
 }
 
 #[derive(Clone)]
+enum Ended {
+    Ax25(v1::ax25::Closed),
+    Netrom(v1::netrom::Closed),
+    Rose(v1::rose::Closed),
+}
+
+#[derive(Clone)]
 enum Held {
     Ax25(ToClient<v1::ax25::ConnectEvent>),
     Netrom(ToClient<v1::netrom::ConnectEvent>),
@@ -209,10 +216,9 @@ fn rose_asked(request: v1::rose::AttachRequest) -> Asked {
     }
 }
 
-fn netrom_disconnected() -> v1::netrom::attach_event::Event {
+fn netrom_disconnected() -> v1::netrom::Closed {
     let ended = v1::netrom::Ended { reason: v1::netrom::ended::Reason::Disconnected.into() };
-    let cause = Some(v1::netrom::closed::Cause::Netrom(ended));
-    v1::netrom::attach_event::Event::Closed(v1::netrom::Closed { cause })
+    v1::netrom::Closed { cause: Some(v1::netrom::closed::Cause::Netrom(ended)) }
 }
 
 fn netrom_refused() -> v1::netrom::Failed {
@@ -318,36 +324,31 @@ impl Carriage {
         }
     }
 
-    fn ended_rose(&self, cause: v1::rose::closed::Cause) {
-        if let Self::Rose(to) = self {
-            let closed = v1::rose::Closed { cause: Some(cause) };
-            let _ = to.send(Ok(rose_event(v1::rose::attach_event::Event::Closed(closed))));
-        }
-    }
-
-    fn ended_ax25(&self, cause: v1::ax25::closed::Cause) {
-        if let Self::Ax25(to) = self {
-            let closed = v1::ax25::Closed { cause: Some(cause) };
-            let _ = to.send(Ok(attach_event(v1::ax25::attach_event::Event::Closed(closed))));
-        }
-    }
-
-    fn ended_netrom(&self, cause: v1::netrom::closed::Cause) {
-        if let Self::Netrom(to) = self {
-            let closed = v1::netrom::Closed { cause: Some(cause) };
-            let _ = to.send(Ok(netrom_event(v1::netrom::attach_event::Event::Closed(closed))));
-        }
-    }
-
-    fn closed(&self) {
+    fn disconnected(&self) -> Ended {
         match self {
-            Self::Ax25(to) => drop(to.send(Ok(attach_event(disconnected())))),
-            Self::Netrom(to) => drop(to.send(Ok(netrom_event(netrom_disconnected())))),
-            Self::Rose(to) => {
+            Self::Ax25(_) => Ended::Ax25(disconnected()),
+            Self::Netrom(_) => Ended::Netrom(netrom_disconnected()),
+            Self::Rose(_) => {
                 let cause = Some(v1::rose::closed::Cause::Rose(cleared()));
-                let closed = v1::rose::attach_event::Event::Closed(v1::rose::Closed { cause });
-                drop(to.send(Ok(rose_event(closed))));
+                Ended::Rose(v1::rose::Closed { cause })
             }
+        }
+    }
+
+    fn ends(&self, ended: Ended) {
+        match (self, ended) {
+            (Self::Ax25(to), Ended::Ax25(closed)) => {
+                drop(to.send(Ok(attach_event(v1::ax25::attach_event::Event::Closed(closed)))));
+            }
+            (Self::Netrom(to), Ended::Netrom(closed)) => {
+                drop(to.send(Ok(netrom_event(v1::netrom::attach_event::Event::Closed(closed)))));
+            }
+            (Self::Rose(to), Ended::Rose(closed)) => {
+                drop(to.send(Ok(rose_event(v1::rose::attach_event::Event::Closed(closed)))));
+            }
+            (Self::Ax25(_), Ended::Netrom(_) | Ended::Rose(_))
+            | (Self::Netrom(_), Ended::Ax25(_) | Ended::Rose(_))
+            | (Self::Rose(_), Ended::Ax25(_) | Ended::Netrom(_)) => {}
         }
     }
 }
@@ -372,9 +373,23 @@ struct Line {
     options: Vec<Setting>,
     disconnects: usize,
     clears: Vec<Option<v1::rose::Clear>>,
+    ended: Option<Ended>,
 }
 
 impl Line {
+    fn closes(&mut self) {
+        if let Some(to_client) = &self.to_client {
+            self.ends(to_client.disconnected());
+        }
+    }
+
+    fn ends(&mut self, ended: Ended) {
+        if let Some(to_client) = self.to_client.take() {
+            to_client.ends(ended.clone());
+            self.ended = Some(ended);
+        }
+    }
+
     fn interrupted(&mut self, data: Bytes) {
         self.interrupts.push(data);
         if let Some(to_client) = &self.to_client {
@@ -387,10 +402,9 @@ fn attach_event(event: v1::ax25::attach_event::Event) -> v1::ax25::AttachEvent {
     v1::ax25::AttachEvent { event: Some(event) }
 }
 
-fn disconnected() -> v1::ax25::attach_event::Event {
+fn disconnected() -> v1::ax25::Closed {
     let ended = v1::ax25::Ended { reason: v1::ax25::ended::Reason::Disconnected.into() };
-    let cause = Some(v1::ax25::closed::Cause::Ax25(ended));
-    v1::ax25::attach_event::Event::Closed(v1::ax25::Closed { cause })
+    v1::ax25::Closed { cause: Some(v1::ax25::closed::Cause::Ax25(ended)) }
 }
 
 fn refused() -> v1::ax25::Failed {
@@ -503,6 +517,7 @@ impl Recorded {
             options: Vec::new(),
             disconnects: 0,
             clears: Vec::new(),
+            ended: None,
         });
         descriptor
     }
@@ -572,6 +587,10 @@ impl Recorded {
         self.lines.iter_mut().find(|line| line.descriptor == *descriptor)
     }
 
+    fn ended(&mut self, descriptor: &Bytes) -> Option<Ended> {
+        self.line_at(descriptor)?.ended.clone()
+    }
+
     fn stat<P: Protocol>(
         &mut self,
         descriptor: Bytes,
@@ -605,6 +624,7 @@ impl Recorded {
             established,
             figures,
             call: None,
+            ended: None,
         })
     }
 
@@ -1024,11 +1044,8 @@ impl Recorder {
     }
 
     pub fn close(&self, circuit: usize) {
-        let mut recorded = self.recorded();
-        if let Some(to_client) =
-            recorded.lines.get_mut(circuit).and_then(|line| line.to_client.take())
-        {
-            to_client.closed();
+        if let Some(line) = self.recorded().lines.get_mut(circuit) {
+            line.closes();
         }
     }
 
@@ -1037,12 +1054,7 @@ impl Recorder {
         circuit: usize,
         cause: crate::packet::calls::Cause<crate::ax25::wire::Ended>,
     ) {
-        let mut recorded = self.recorded();
-        if let Some(to_client) =
-            recorded.lines.get_mut(circuit).and_then(|line| line.to_client.take())
-        {
-            to_client.ended_ax25(cause.into());
-        }
+        self.line_ends(circuit, Ended::Ax25(v1::ax25::Closed { cause: Some(cause.into()) }));
     }
 
     pub fn netrom_ends(
@@ -1050,12 +1062,7 @@ impl Recorder {
         circuit: usize,
         cause: crate::packet::calls::Cause<crate::netrom::wire::Ended>,
     ) {
-        let mut recorded = self.recorded();
-        if let Some(to_client) =
-            recorded.lines.get_mut(circuit).and_then(|line| line.to_client.take())
-        {
-            to_client.ended_netrom(cause.into());
-        }
+        self.line_ends(circuit, Ended::Netrom(v1::netrom::Closed { cause: Some(cause.into()) }));
     }
 
     pub fn rose_ends(
@@ -1063,11 +1070,18 @@ impl Recorder {
         circuit: usize,
         cause: crate::packet::calls::Cause<crate::rose::wire::Cleared>,
     ) {
-        let mut recorded = self.recorded();
-        if let Some(to_client) =
-            recorded.lines.get_mut(circuit).and_then(|line| line.to_client.take())
-        {
-            to_client.ended_rose(cause.into());
+        self.line_ends(circuit, Ended::Rose(v1::rose::Closed { cause: Some(cause.into()) }));
+    }
+
+    fn line_ends(&self, circuit: usize, ended: Ended) {
+        if let Some(line) = self.recorded().lines.get_mut(circuit) {
+            line.ends(ended);
+        }
+    }
+
+    pub fn forgets(&self, circuit: usize) {
+        if let Some(line) = self.recorded().lines.get_mut(circuit) {
+            line.descriptor.clear();
         }
     }
 
@@ -1227,9 +1241,7 @@ impl Recorder {
             Asked::Disconnect(clear) => {
                 line.disconnects += 1;
                 line.clears.push(clear);
-                if let Some(to_client) = line.to_client.take() {
-                    to_client.closed();
-                }
+                line.closes();
             }
             Asked::Other => {}
         }
@@ -1384,18 +1396,33 @@ impl Recorder {
         use v1::circuit_stat_request::Circuit as Asked;
         let mut recorded = self.recorded();
         let protocol = match asked.circuit {
-            Some(Asked::Ax25(circuit)) => {
+            Some(Asked::Ax25(v1::ax25::Circuit { descriptor })) => {
                 let established = recorded.circuits_as.clone();
-                Protocol::Ax25(recorded.stat::<Ax25>(circuit.descriptor, established)?.into())
+                let status = recorded.stat::<Ax25>(descriptor.clone(), established)?;
+                let ended = match recorded.ended(&descriptor) {
+                    Some(Ended::Ax25(closed)) => Some(closed),
+                    _ => None,
+                };
+                Protocol::Ax25(v1::ax25::CircuitStatus { ended, ..status.into() })
             }
-            Some(Asked::Rose(circuit)) => {
+            Some(Asked::Rose(v1::rose::Circuit { descriptor })) => {
                 let established = recorded.rose_circuits_as.clone();
-                let status = recorded.stat::<Rose>(circuit.descriptor, established)?;
-                Protocol::Rose(CircuitStatus { call: recorded.call, ..status }.into())
+                let status = recorded.stat::<Rose>(descriptor.clone(), established)?;
+                let ended = match recorded.ended(&descriptor) {
+                    Some(Ended::Rose(closed)) => Some(closed),
+                    _ => None,
+                };
+                let status = CircuitStatus { call: recorded.call, ..status };
+                Protocol::Rose(v1::rose::CircuitStatus { ended, ..status.into() })
             }
-            Some(Asked::Netrom(circuit)) => {
+            Some(Asked::Netrom(v1::netrom::Circuit { descriptor })) => {
                 let established = recorded.netrom_circuits_as.clone();
-                Protocol::Netrom(recorded.stat::<Netrom>(circuit.descriptor, established)?.into())
+                let status = recorded.stat::<Netrom>(descriptor.clone(), established)?;
+                let ended = match recorded.ended(&descriptor) {
+                    Some(Ended::Netrom(closed)) => Some(closed),
+                    _ => None,
+                };
+                Protocol::Netrom(v1::netrom::CircuitStatus { ended, ..status.into() })
             }
             None => return Err(Status::invalid_argument("a circuit")),
         };

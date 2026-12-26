@@ -172,4 +172,5 @@ message CircuitStatus {
   Established established = 7;
   packet.v1.Figures figures = 8;
 [plp]  optional CallStatus call = 9;
+  optional Closed ended = 10;
 }

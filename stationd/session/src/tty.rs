@@ -46,20 +46,23 @@ pub fn attach(circuit: Circuit, terminal: Terminal) -> Attachment {
     let (tty_reader, writer, feed) =
         urf_term::spawn(terminal.config, Network::new(sender.clone(), terminal.hold));
     let hung_up = CancellationToken::new();
-    let hearing = tokio::spawn(heard(reader, feed, writer.clone(), hung_up.clone())).abort_handle();
+    let hearing =
+        tokio::spawn(heard(reader, feed, sender.clone(), writer.clone(), hung_up.clone()))
+            .abort_handle();
     Attachment { reader: tty_reader, writer, sender, hung_up, hearing }
 }
 
 async fn heard(
     mut reader: Box<dyn Reader>,
     feed: mpsc::Sender<Bytes>,
+    circuit: Sender,
     writer: TtyWriter,
     hung_up: CancellationToken,
 ) {
     loop {
         match reader.recv().await {
             Ok(Received::Data(data)) => {
-                if feed.send(data).await.is_err() {
+                if !matches!(circuit.unless_given_up(feed.send(data)).await, Some(Ok(()))) {
                     break;
                 }
             }
