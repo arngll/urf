@@ -1,7 +1,5 @@
 // SPDX-License-Identifier: ISC
 
-use std::collections::HashSet;
-
 use jiff::Timestamp;
 use messagesd_client::Refusal;
 use messagesd_client::message::{Reference, Requester};
@@ -106,9 +104,8 @@ fn do_waiting(conn: &Reader<'_>) -> Result<Vec<Radiogram>, StoreError> {
         .collect()
 }
 
-pub(super) fn claimed(conn: &Reader<'_>) -> Result<HashSet<message::Id>, StoreError> {
-    let waiting = do_waiting(conn)?.into_iter();
-    Ok(waiting.filter(|r| r.claim.is_some()).map(|r| r.entry.header.id).collect())
+pub(super) fn is_claimed(conn: &Reader<'_>, id: message::Id) -> Result<bool, StoreError> {
+    Ok(State::after(&steps_of(conn, id)?).claim.is_some())
 }
 
 fn steps_of(conn: &Reader<'_>, id: message::Id) -> Result<Vec<Step>, StoreError> {

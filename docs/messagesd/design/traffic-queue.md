@@ -133,7 +133,8 @@ gateway, or that is held for the sysop, killed, or not routed yet.  A
 bulletin that was forwarded before it was tagged does wait here, because
 nobody treated it as traffic when it went.  When the sysop has the routes
 applied again, a radiogram that a handler has claimed stays where it is,
-since the station cannot send elsewhere what is in someone's hands.
+since the station cannot send elsewhere what is in someone's hands.  That
+is so while the sysop has it on hold as well.
 
 A radiogram in the queue is unclaimed or claimed.  A handler **claims**
 an unclaimed one, and from then on it is theirs: nobody else can claim

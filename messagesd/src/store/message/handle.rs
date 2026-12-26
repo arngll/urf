@@ -80,22 +80,26 @@ impl Handle {
 
     pub fn unroute_unsent(&self) -> Result<Vec<message::Id>, StoreError> {
         self.db.write(|tx| {
-            let mut ids = {
+            let unsent = {
                 let mut stmt = tx.prepare_cached(
                     "SELECT id FROM headers WHERE routed_at IS NOT NULL \
                      AND forwarded_at IS NULL AND killed = 0 AND done = 0 ORDER BY id",
                 )?;
-                stmt.query_map([], |row| row.get::<_, u32>(0))?.collect::<Result<Vec<u32>, _>>()?
+                stmt.query_map([], |row| row.get(0).map(message::Id))?
+                    .collect::<Result<Vec<_>, _>>()?
             };
-            let claimed = traffic::claimed(&Reader::of(tx))?;
-            ids.retain(|&id| !claimed.contains(&message::Id(id)));
-            for &id in &ids {
+            let mut unrouted = Vec::new();
+            for id in unsent {
+                if traffic::is_claimed(&Reader::of(tx), id)? {
+                    continue;
+                }
                 tx.prepare_cached("DELETE FROM send_queue WHERE msg_id = ?1")?
-                    .execute(params![i64::from(id)])?;
+                    .execute(params![id.0])?;
                 tx.prepare_cached("UPDATE message_headers SET routed_at = NULL WHERE id = ?1")?
-                    .execute(params![i64::from(id)])?;
+                    .execute(params![id.0])?;
+                unrouted.push(id);
             }
-            Ok(ids.into_iter().map(message::Id).collect())
+            Ok(unrouted)
         })
     }
 
