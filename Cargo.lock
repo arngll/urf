@@ -7555,6 +7555,7 @@ dependencies = [
  "log",
  "messagesd",
  "messagesd-client",
+ "proptest",
  "serde",
  "testkit",
  "thiserror 2.0.21",

@@ -29,7 +29,7 @@ async fn the_server_says_that_it_has_move() {
 }
 
 #[tokio::test]
-async fn a_mailbox_made_under_the_inbox_is_listed_with_those_above_it_and_can_be_selected() {
+async fn a_mailbox_made_under_the_inbox_is_listed_beside_it_with_those_above_and_can_be_selected() {
     let (ts, _cancel) = testkit::messagesd::spawn_station();
     create_bulletin(&ts).await;
     let mut conn = connection(&ts).await;
@@ -38,10 +38,10 @@ async fn a_mailbox_made_under_the_inbox_is_listed_with_those_above_it_and_can_be
     assert_eq!(
         answer(&mut conn, "A2 LIST \"\" *").await,
         "* LIST () \"/\" INBOX\r\n\
-         * LIST () \"/\" INBOX/SENT\r\n\
-         * LIST () \"/\" INBOX/NETS\r\n\
-         * LIST () \"/\" INBOX/NETS/HF\r\n\
-         * LIST () \"/\" INBOX/SAVED\r\n\
+         * LIST () \"/\" SENT\r\n\
+         * LIST () \"/\" NETS\r\n\
+         * LIST () \"/\" NETS/HF\r\n\
+         * LIST () \"/\" SAVED\r\n\
          * LIST () \"/\" WX\r\n\
          A2 OK LIST completed\r\n"
     );
@@ -58,29 +58,139 @@ async fn a_mailbox_made_under_the_inbox_is_listed_with_those_above_it_and_can_be
 }
 
 #[tokio::test]
-async fn a_mailbox_is_made_only_under_the_inbox_and_only_once() {
+async fn a_mailbox_made_beside_the_inbox_is_an_area_under_the_users_own() {
     let (ts, _cancel) = testkit::messagesd::spawn_station();
-    let mut conn = connection_as(&ts, "W1AW", Login { roles: Role::Sysop.into() }).await;
-    make(&mut conn, "INBOX/Saved").await;
+    create_message(&ts).await;
+    let mut conn = connection(&ts).await;
+    make(&mut conn, "Trash").await;
+    let user = urf::station::testing::who("W1AW");
+    let made = ts.messagesd.messages.made_areas(&user, Requester::User(user)).await.unwrap();
+    let paths: Vec<String> = made.iter().map(|made| made.area.to_string()).collect();
+    assert_eq!(paths, ["/W1AW/TRASH"]);
     assert_eq!(
-        answer(&mut conn, "A2 CREATE inbox/SAVED").await,
-        "A2 NO There is already such a mailbox\r\n"
+        answer(&mut conn, "A2 LIST \"\" *").await,
+        "* LIST () \"/\" INBOX\r\n\
+         * LIST () \"/\" SENT\r\n\
+         * LIST () \"/\" TRASH\r\n\
+         A2 OK LIST completed\r\n"
     );
-    for name in [
-        "Drafts",
-        "INBOX",
-        "INBOX/Sent",
-        "INBOX/2026",
-        "K1ABC/Saved",
-        "\"INBOX/Field Day\"",
-        "INBOX//Saved",
-    ] {
+    assert_eq!(
+        answer(&mut conn, "A3 LIST \"\" Trash").await,
+        "* LIST () \"/\" TRASH\r\nA3 OK LIST completed\r\n"
+    );
+    assert_eq!(answer(&mut conn, "A4 LIST \"\" INBOX/*").await, "A4 OK LIST completed\r\n");
+    assert_eq!(answer(&mut conn, "A5 SUBSCRIBE Trash").await, "A5 OK SUBSCRIBE completed\r\n");
+    assert_eq!(answer(&mut conn, "A6 COPY 1 Trash").await, "A6 OK COPY completed\r\n");
+    for name in ["Trash", "TRASH", "INBOX/Trash"] {
         assert_eq!(
-            answer(&mut conn, &format!("A3 CREATE {name}")).await,
-            "A3 NO A mailbox is made under INBOX, with a name like INBOX/Saved\r\n",
+            answer(&mut conn, &format!("A7 SELECT {name}")).await,
+            "* 1 EXISTS\r\n\
+             * 0 RECENT\r\n\
+             * FLAGS (\\Seen \\Deleted)\r\n\
+             * OK [UIDVALIDITY 1] UIDs valid\r\n\
+             * OK [UIDNEXT 2] Predicted next UID\r\n\
+             * OK [UNSEEN 1] Unseen messages\r\n\
+             * OK [PERMANENTFLAGS (\\Seen \\Deleted)] Permanent flags\r\n\
+             A7 OK [READ-WRITE] SELECT completed\r\n",
             "{name}"
         );
     }
+}
+
+#[tokio::test]
+async fn a_message_is_moved_to_and_from_a_mailbox_beside_the_inbox_and_the_mailbox_is_deleted() {
+    let (ts, _cancel) = testkit::messagesd::spawn_station();
+    create_message(&ts).await;
+    let mut conn = connection(&ts).await;
+    make(&mut conn, "Drafts").await;
+    assert_eq!(
+        answer(&mut conn, "A2 MOVE 1 Drafts").await,
+        "* 1 EXPUNGE\r\nA2 OK MOVE completed\r\n"
+    );
+    assert_eq!(answer(&mut conn, "A3 DELETE Drafts").await, "A3 NO The mailbox is not empty\r\n");
+    answer(&mut conn, "A4 SELECT Drafts").await;
+    assert_eq!(
+        answer(&mut conn, "A5 UID MOVE 1 INBOX").await,
+        "* 1 EXPUNGE\r\nA5 OK MOVE completed\r\n"
+    );
+    assert_eq!(answer(&mut conn, "A6 DELETE Drafts").await, "A6 OK DELETE completed\r\n");
+    assert_eq!(answer(&mut conn, "A7 SELECT Drafts").await, "A7 NO No such mailbox\r\n");
+}
+
+#[tokio::test]
+async fn a_name_that_is_taken_or_that_no_area_can_have_makes_no_mailbox() {
+    let (ts, _cancel) = testkit::messagesd::spawn_station();
+    create_bulletin(&ts).await;
+    let mut conn = connection_as(&ts, "W1AW", Login { roles: Role::Sysop.into() }).await;
+    make(&mut conn, "INBOX/Saved").await;
+    for name in [
+        "Saved",
+        "inbox/SAVED",
+        "INBOX",
+        "W1AW",
+        "Sent",
+        "INBOX/Sent",
+        "WX",
+        "INBOX/WX",
+        "INBOX/INBOX",
+    ] {
+        assert_eq!(
+            answer(&mut conn, &format!("A2 CREATE {name}")).await,
+            "A2 NO There is already such a mailbox\r\n",
+            "{name}"
+        );
+    }
+    for name in ["WX/Local", "INBOX/WX/Local"] {
+        assert_eq!(
+            answer(&mut conn, &format!("A3 CREATE {name}")).await,
+            "A3 NO A mailbox cannot be made under that one\r\n",
+            "{name}"
+        );
+    }
+    for name in ["2026", "INBOX/2026", "\"Sent Items\"", "Sent/Old", "Nets/Sent", "INBOX//Saved"] {
+        assert_eq!(
+            answer(&mut conn, &format!("A4 CREATE {name}")).await,
+            "A4 NO Each level of a mailbox's name is a letter and then letters, digits, - or _, \
+             and is not SENT\r\n",
+            "{name}"
+        );
+    }
+    make(&mut conn, "K1ABC/Saved").await;
+    assert_eq!(
+        answer(&mut conn, "A5 LIST \"\" *").await,
+        "* LIST () \"/\" INBOX\r\n\
+         * LIST () \"/\" SENT\r\n\
+         * LIST () \"/\" K1ABC\r\n\
+         * LIST () \"/\" K1ABC/SAVED\r\n\
+         * LIST () \"/\" SAVED\r\n\
+         * LIST () \"/\" WX\r\n\
+         A5 OK LIST completed\r\n"
+    );
+}
+
+#[tokio::test]
+async fn a_bulletin_area_is_no_mailbox_while_the_user_has_one_of_its_name() {
+    let (ts, _cancel) = testkit::messagesd::spawn_station();
+    let mut conn = connection(&ts).await;
+    make(&mut conn, "DX").await;
+    create_of_type(&ts, message::Type::Bulletin, "DX").await;
+    let listed = "* LIST () \"/\" INBOX\r\n\
+                  * LIST () \"/\" SENT\r\n\
+                  * LIST () \"/\" DX\r\n\
+                  A2 OK LIST completed\r\n";
+    let status = "A3 STATUS DX (MESSAGES UIDVALIDITY)";
+    assert_eq!(answer(&mut conn, "A2 LIST \"\" *").await, listed);
+    assert_eq!(
+        answer(&mut conn, status).await,
+        "* STATUS DX (MESSAGES 0 UIDVALIDITY 1)\r\nA3 OK STATUS completed\r\n"
+    );
+    assert_eq!(answer(&mut conn, "A4 DELETE DX").await, "A4 OK DELETE completed\r\n");
+    assert_eq!(answer(&mut conn, "A2 LIST \"\" *").await, listed);
+    assert_eq!(
+        answer(&mut conn, status).await,
+        "* STATUS DX (MESSAGES 1 UIDVALIDITY 2)\r\nA3 OK STATUS completed\r\n"
+    );
+    assert_eq!(answer(&mut conn, "A5 DELETE DX").await, "A5 NO That mailbox cannot be deleted\r\n");
 }
 
 #[tokio::test]
@@ -175,8 +285,10 @@ async fn a_copy_or_a_move_that_cannot_be_made_is_no_and_changes_nothing() {
     for (command, answered) in [
         ("COPY 1 INBOX/Trash", "[TRYCREATE] No such mailbox"),
         ("MOVE 1 INBOX/Trash", "[TRYCREATE] No such mailbox"),
-        ("COPY 1 Trash", "Messages are put only in the mailboxes under INBOX"),
-        ("MOVE 1 WX", "Messages are put only in the mailboxes under INBOX"),
+        ("COPY 1 Trash", "[TRYCREATE] No such mailbox"),
+        ("UID MOVE 1 Trash", "[TRYCREATE] No such mailbox"),
+        ("COPY 1 WX", "Messages cannot be put in a bulletin area's mailbox"),
+        ("MOVE 1 WX", "Messages cannot be put in a bulletin area's mailbox"),
         ("COPY 1 INBOX/Sent", "That mailbox takes only the messages that belong in it"),
     ] {
         assert_eq!(
@@ -190,7 +302,7 @@ async fn a_copy_or_a_move_that_cannot_be_made_is_no_and_changes_nothing() {
     answer(&mut conn, "A5 SELECT WX").await;
     assert_eq!(
         answer(&mut conn, "A6 MOVE 1 INBOX/Saved").await,
-        "A6 NO Messages are moved only from the mailboxes under INBOX\r\n"
+        "A6 NO Messages cannot be moved out of a bulletin area's mailbox\r\n"
     );
     assert_eq!(answer(&mut conn, "A7 COPY 1 INBOX/Saved").await, "A7 OK COPY completed\r\n");
     assert_eq!(

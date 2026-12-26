@@ -1478,19 +1478,20 @@ mod tests {
         assert_eq!(
             answer(&mut conn, "A2 LIST \"\" *").await,
             "* LIST () \"/\" INBOX\r\n\
-             * LIST () \"/\" INBOX/SENT\r\n\
+             * LIST () \"/\" SENT\r\n\
              * LIST () \"/\" WX\r\n\
              A2 OK LIST completed\r\n"
         );
         assert_eq!(
             answer(&mut conn, "A3 LIST \"\" %").await,
             "* LIST () \"/\" INBOX\r\n\
+             * LIST () \"/\" SENT\r\n\
              * LIST () \"/\" WX\r\n\
              A3 OK LIST completed\r\n"
         );
         assert_eq!(
-            answer(&mut conn, "A4 LIST Inbox/ %").await,
-            "* LIST () \"/\" INBOX/SENT\r\nA4 OK LIST completed\r\n"
+            answer(&mut conn, "A4 LIST Se %").await,
+            "* LIST () \"/\" SENT\r\nA4 OK LIST completed\r\n"
         );
         assert_eq!(
             answer(&mut conn, "A5 LIST \"\" inbox").await,
@@ -1500,7 +1501,7 @@ mod tests {
         assert_eq!(
             answer(&mut conn, "A7 LSUB \"\" *").await,
             "* LSUB () \"/\" INBOX\r\n\
-             * LSUB () \"/\" INBOX/SENT\r\n\
+             * LSUB () \"/\" SENT\r\n\
              * LSUB () \"/\" WX\r\n\
              A7 OK LSUB completed\r\n"
         );
@@ -1516,7 +1517,7 @@ mod tests {
         assert_eq!(
             answer(&mut conn, "A2 LIST \"\" *").await,
             "* LIST () \"/\" INBOX\r\n\
-             * LIST () \"/\" INBOX/SENT\r\n\
+             * LIST () \"/\" SENT\r\n\
              A2 OK LIST completed\r\n"
         );
         let selected = "* 3 EXISTS\r\n\
@@ -2236,7 +2237,7 @@ mod tests {
         let selected = "* 1 EXISTS\r\n\
                         * 0 RECENT\r\n\
                         * FLAGS (\\Seen \\Deleted)\r\n\
-                        * OK [UIDVALIDITY 1] UIDs valid\r\n\
+                        * OK [UIDVALIDITY 2] UIDs valid\r\n\
                         * OK [UIDNEXT 2] Predicted next UID\r\n\
                         * OK [UNSEEN 1] Unseen messages\r\n\
                         * OK [PERMANENTFLAGS (\\Deleted)] Permanent flags\r\n";

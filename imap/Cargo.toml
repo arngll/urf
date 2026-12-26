@@ -34,6 +34,7 @@ userd-client.workspace = true
 
 [dev-dependencies]
 messagesd = { workspace = true, features = ["test-util"] }
+proptest.workspace = true
 testkit = { workspace = true, features = ["services"] }
 tokio = { workspace = true, features = ["test-util"] }
 urf = { workspace = true, features = ["test-util"] }
