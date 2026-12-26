@@ -222,7 +222,9 @@ fn do_housekeeping(conn: &Transaction<'_>, now: Timestamp) -> Result<(), StoreEr
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::store::profile;
     use jiff::SignedDuration;
+    use std::path::Path;
     use userd_client::wp;
 
     fn call(text: &str) -> station::Callsign {
@@ -234,7 +236,7 @@ mod tests {
     }
 
     fn open_store() -> Handle {
-        Handle::open(Path::new(":memory:")).unwrap()
+        profile::Handle::open(Path::new(":memory:")).unwrap().white_pages()
     }
 
     fn user_info(name: &str, homebbs: &str, qth: &str, zip: &str) -> wp::UpdateInfo {
@@ -556,8 +558,8 @@ mod tests {
     #[test]
     fn a_record_whose_type_is_not_a_type_is_an_error_not_a_guess() {
         let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("wp.db");
-        let store = Handle::open(&path).unwrap();
+        let path = dir.path().join("profiles_node.db");
+        let store = profile::Handle::open(&path).unwrap().white_pages();
         store
             .update(
                 &call("N7LEM"),

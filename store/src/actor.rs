@@ -258,10 +258,15 @@ impl<'c> Reader<'c> {
 mod tests {
     use super::*;
 
+    fn open(path: &Path, sql: &'static str) -> Result<DbActor, StoreError> {
+        let schema = Schema { version: NonZeroI32::new(1).unwrap(), sql };
+        DbActor::open(path, &schema, Syncs::EachCommit, "test-store")
+    }
+
     #[test]
     fn a_write_returns_its_result() -> Result<(), StoreError> {
         let dir = tempfile::tempdir().unwrap();
-        let db = DbActor::open(&dir.path().join("test.db"), "", "test-actor")?;
+        let db = open(&dir.path().join("test.db"), "")?;
         let answer = db.write(|conn| {
             conn.execute_batch("CREATE TABLE t (x INTEGER)")?;
             conn.execute("INSERT INTO t VALUES (?1)", rusqlite::params![42])?;
@@ -274,7 +279,7 @@ mod tests {
     #[test]
     fn a_write_is_read_back() -> Result<(), StoreError> {
         let dir = tempfile::tempdir().unwrap();
-        let db = DbActor::open(&dir.path().join("test.db"), "", "test-write")?;
+        let db = open(&dir.path().join("test.db"), "")?;
         db.write(|conn| Ok::<_, StoreError>(conn.execute_batch("CREATE TABLE t (x INTEGER)")?))?;
         db.write(|conn| Ok::<_, StoreError>(conn.execute("INSERT INTO t VALUES (1)", [])?))?;
         let count = db.read(|conn| {
@@ -286,25 +291,33 @@ mod tests {
         Ok(())
     }
 
-    #[test]
-    fn a_store_syncs_every_commit_to_the_disk() {
-        const FULL: i64 = 2;
+    fn synchronous(syncs: Syncs) -> i64 {
         let dir = tempfile::tempdir().unwrap();
-        let db = DbActor::open(&dir.path().join("test.db"), "", "test-sync").unwrap();
-        let synchronous = db
-            .write(|tx| {
-                Ok::<_, StoreError>(
-                    tx.query_row("PRAGMA synchronous", [], |row| row.get::<_, i64>(0))?,
-                )
-            })
-            .unwrap();
-        assert_eq!(synchronous, FULL);
+        let schema = Schema { version: NonZeroI32::new(1).unwrap(), sql: "" };
+        let db =
+            DbActor::open(&dir.path().join("test.db"), &schema, syncs, "test-synchronous").unwrap();
+        db.write(|tx| {
+            Ok::<_, StoreError>(tx.query_row("PRAGMA synchronous", [], |row| row.get::<_, i64>(0))?)
+        })
+        .unwrap()
+    }
+
+    #[test]
+    fn a_store_that_syncs_each_commit_is_synchronous_full() {
+        const FULL: i64 = 2;
+        assert_eq!(synchronous(Syncs::EachCommit), FULL);
+    }
+
+    #[test]
+    fn a_store_that_syncs_at_checkpoints_is_synchronous_normal() {
+        const NORMAL: i64 = 1;
+        assert_eq!(synchronous(Syncs::AtCheckpoints), NORMAL);
     }
 
     #[test]
     fn clone_shares_actor() -> Result<(), StoreError> {
         let dir = tempfile::tempdir().unwrap();
-        let db1 = DbActor::open(&dir.path().join("test.db"), "", "test-clone")?;
+        let db1 = open(&dir.path().join("test.db"), "")?;
         let db2 = db1.clone();
         db1.write(|conn| Ok::<_, StoreError>(conn.execute_batch("CREATE TABLE t (x INTEGER)")?))?;
         db2.write(|conn| Ok::<_, StoreError>(conn.execute("INSERT INTO t VALUES (99)", [])?))?;
@@ -318,10 +331,9 @@ mod tests {
     #[test]
     fn schema_applied_on_open() -> Result<(), StoreError> {
         let dir = tempfile::tempdir().unwrap();
-        let db = DbActor::open(
+        let db = open(
             &dir.path().join("test.db"),
             "CREATE TABLE IF NOT EXISTS things (id INTEGER PRIMARY KEY);",
-            "test-schema",
         )?;
         db.write(|conn| {
             Ok::<_, StoreError>(conn.execute("INSERT INTO things (id) VALUES (7)", [])?)
@@ -336,7 +348,11 @@ mod tests {
     }
 
     fn open_things(path: &Path, version: i32) -> Result<DbActor, StoreError> {
-        DbActor::open_versioned(path, "CREATE TABLE things (id INTEGER);", version, "test-version")
+        let schema = Schema {
+            version: NonZeroI32::new(version).unwrap(),
+            sql: "CREATE TABLE things (id INTEGER);",
+        };
+        DbActor::open(path, &schema, Syncs::EachCommit, "test-version")
     }
 
     fn ids(db: &DbActor) -> Vec<i64> {
@@ -418,7 +434,7 @@ mod tests {
     #[test]
     fn a_database_error_is_carried_whole() {
         let dir = tempfile::tempdir().unwrap();
-        let db = DbActor::open(&dir.path().join("test.db"), "", "test-error").unwrap();
+        let db = open(&dir.path().join("test.db"), "").unwrap();
         let err = db
             .read(|conn| {
                 Ok::<_, StoreError>(conn.prepare_cached("SELECT * FROM no_such_table").map(drop)?)
@@ -433,7 +449,7 @@ mod tests {
     #[test]
     fn a_call_from_a_runtime_worker_does_not_stop_the_other_tasks() {
         let dir = tempfile::tempdir().unwrap();
-        let db = DbActor::open(&dir.path().join("test.db"), "", "test-worker").unwrap();
+        let db = open(&dir.path().join("test.db"), "").unwrap();
         let runtime =
             tokio::runtime::Builder::new_multi_thread().worker_threads(1).build().unwrap();
         let (ran, other_ran) = std::sync::mpsc::channel();
@@ -451,7 +467,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("test.db");
         for _ in 0..500 {
-            let db = DbActor::open(&path, "", "test-race").unwrap();
+            let db = open(&path, "").unwrap();
             db.write(|conn| {
                 Ok::<_, StoreError>(conn.execute_batch("CREATE TABLE IF NOT EXISTS t (x INTEGER)")?)
             })
@@ -470,9 +486,7 @@ mod tests {
     #[test]
     fn a_read_cannot_write() {
         let dir = tempfile::tempdir().unwrap();
-        let db =
-            DbActor::open(&dir.path().join("test.db"), "CREATE TABLE t (x INTEGER);", "test-ro")
-                .unwrap();
+        let db = open(&dir.path().join("test.db"), "CREATE TABLE t (x INTEGER);").unwrap();
         let err = db
             .read(|conn| {
                 Ok::<_, StoreError>(conn.prepare_cached("INSERT INTO t VALUES (1)")?.execute([])?)
@@ -495,9 +509,7 @@ mod tests {
     #[test]
     fn a_failed_write_leaves_nothing() {
         let dir = tempfile::tempdir().unwrap();
-        let db =
-            DbActor::open(&dir.path().join("test.db"), "CREATE TABLE t (x INTEGER);", "test-rb")
-                .unwrap();
+        let db = open(&dir.path().join("test.db"), "CREATE TABLE t (x INTEGER);").unwrap();
         let err = db
             .write(|tx| {
                 tx.execute("INSERT INTO t VALUES (1)", [])?;
@@ -528,8 +540,7 @@ mod tests {
     fn a_write_waits_for_another_writer_and_reads_what_it_wrote() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("test.db");
-        let db =
-            DbActor::open(&path, "CREATE TABLE IF NOT EXISTS t (x INTEGER);", "test-wait").unwrap();
+        let db = open(&path, "CREATE TABLE IF NOT EXISTS t (x INTEGER);").unwrap();
         db.write(|tx| Ok::<_, StoreError>(tx.execute("INSERT INTO t VALUES (1)", [])?)).unwrap();
         let other = Connection::open(&path).unwrap();
         other.execute_batch("BEGIN IMMEDIATE; UPDATE t SET x = x + 10;").unwrap();
@@ -567,11 +578,13 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("test.db");
         let other = Connection::open(&path).unwrap();
-        other.execute_batch("CREATE TABLE t (x INTEGER); BEGIN IMMEDIATE;").unwrap();
+        other
+            .execute_batch("CREATE TABLE t (x INTEGER); PRAGMA user_version = 1; BEGIN IMMEDIATE;")
+            .unwrap();
         let (opened_tx, opened_rx) = std::sync::mpsc::channel();
         let opening = path.clone();
         std::thread::spawn(move || {
-            let _ = opened_tx.send(DbActor::open(&opening, "", "test-wal").map(|_| ()));
+            let _ = opened_tx.send(open(&opening, "").map(|_| ()));
         });
         let early = opened_rx.recv_timeout(std::time::Duration::from_millis(200));
         assert!(matches!(early, Err(std::sync::mpsc::RecvTimeoutError::Timeout)), "{early:?}");
@@ -599,12 +612,7 @@ mod tests {
                     let together = together.clone();
                     std::thread::spawn(move || {
                         together.wait();
-                        DbActor::open(
-                            &path,
-                            "CREATE TABLE IF NOT EXISTS t (x INTEGER);",
-                            "test-new",
-                        )
-                        .map(|_| ())
+                        open(&path, "CREATE TABLE IF NOT EXISTS t (x INTEGER);").map(|_| ())
                     })
                 })
                 .collect();

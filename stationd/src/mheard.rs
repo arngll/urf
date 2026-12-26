@@ -482,6 +482,27 @@ mod tests {
     }
 
     #[test]
+    fn a_store_of_another_schema_version_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("mheard.db");
+        drop(Handle::open(&path, KEEP).unwrap());
+        rusqlite::Connection::open(&path)
+            .unwrap()
+            .execute_batch("PRAGMA user_version = 2;")
+            .unwrap();
+
+        let refused = Handle::open(&path, KEEP).map(drop).unwrap_err();
+
+        assert_eq!(
+            refused.to_string(),
+            format!(
+                "{}: the database has schema version 2, and this program needs version 1",
+                path.display()
+            )
+        );
+    }
+
+    #[test]
     fn a_heard_list_that_cannot_be_opened_fails_the_opening() {
         let dir = tempfile::tempdir().unwrap();
         std::fs::create_dir(dir.path().join("mheard.db")).unwrap();

@@ -8,7 +8,6 @@ use urf::dial::Address;
 use urf::station::testing::id;
 use urf::stationd::heard::{self, Entry, List, Mode};
 use urf::stationd::testing::heard::entry;
-use urf_store::actor::DbActor;
 
 struct Station {
     mheard: Handle,
@@ -75,7 +74,7 @@ async fn the_newest_stations_are_listed_for_every_port_or_for_one() {
 async fn a_list_that_cannot_be_read_is_an_error_and_not_an_empty_list() {
     let station = station();
     let path = station.dir.path().join("mheard.db");
-    DbActor::open(&path, "DROP TABLE mheard;", "test").unwrap();
+    rusqlite::Connection::open(&path).unwrap().execute_batch("DROP TABLE mheard;").unwrap();
     let refused = List::at(&station.address).entries(None).await.unwrap_err();
     assert_eq!(refused.to_string(), "stationd: the heard list cannot be read");
 }

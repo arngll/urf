@@ -332,6 +332,27 @@ mod tests {
     }
 
     #[test]
+    fn a_store_of_another_schema_version_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("identity.db");
+        drop(Handle::open(&path).unwrap());
+        rusqlite::Connection::open(&path)
+            .unwrap()
+            .execute_batch("PRAGMA user_version = 2;")
+            .unwrap();
+
+        let refused = Handle::open(&path).map(drop).unwrap_err();
+
+        assert_eq!(
+            refused.to_string(),
+            format!(
+                "{}: the database has schema version 2, and this program needs version 1",
+                path.display()
+            )
+        );
+    }
+
+    #[test]
     fn two_handles_on_one_file_see_each_others_writes() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("identity.db");
