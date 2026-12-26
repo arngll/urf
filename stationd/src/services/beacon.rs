@@ -68,6 +68,9 @@ pub(crate) async fn send(
 mod tests {
     use super::*;
     use std::collections::BTreeMap;
+    use urf::packetd::{Protocol, Scripted};
+    use urf::telemetry::testing::{keep_warnings, warnings_about};
+    use urf::transport::Port;
 
     fn id(s: &str) -> station::Id {
         station::Id::parse(s).unwrap()
@@ -117,5 +120,44 @@ mod tests {
             &CancellationToken::new(),
         );
         assert_eq!(started, 2);
+    }
+
+    async fn send_on(what: &str, wanted: &[&str], offered: BTreeMap<port::Num, Port>) {
+        keep_warnings();
+        let packet = Protocol::double(Scripted { ports: offered, ..Scripted::default() });
+        let wanted: Vec<port::Name> =
+            wanted.iter().map(|p| port::Name::parse(p).unwrap()).collect();
+        let ui = Ui { src: id("KZ2X-1"), dst: id("ID"), via: &[], ports: &wanted };
+        send(&packet, what, &ui, &Bytes::from("KZ2X-1/N")).await;
+    }
+
+    #[tokio::test]
+    async fn a_warning_names_each_port_of_a_beacon_that_packetd_does_not_offer() {
+        send_on("beacon MISNAMED", &["70cm", "23cm"], ports()).await;
+        assert_eq!(
+            warnings_about("beacon MISNAMED"),
+            [
+                "beacon MISNAMED was not sent on port 70cm: packetd offers no such port",
+                "beacon MISNAMED was not sent on port 23cm: packetd offers no such port",
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn a_beacon_for_every_port_is_warned_of_when_packetd_offers_none() {
+        send_on("beacon PORTLESS", &[], BTreeMap::new()).await;
+        assert_eq!(
+            warnings_about("beacon PORTLESS"),
+            ["beacon PORTLESS was not sent: packetd offers no port to send on"]
+        );
+    }
+
+    #[tokio::test]
+    async fn a_warning_gives_the_reason_a_beacon_was_refused() {
+        send_on("mail beacon to REFUSED", &["2m"], ports()).await;
+        assert_eq!(
+            warnings_about("mail beacon to REFUSED"),
+            ["mail beacon to REFUSED was not sent on port 2m: no packetd configured"]
+        );
     }
 }
