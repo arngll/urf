@@ -17,7 +17,7 @@
 
 use crate::session::State;
 use messagesd_client::forward::session as forward;
-use urf_forward::fbb::sid::SidFlags;
+use urf_forward::fbb::sid::{Offer, SidFlags};
 use urf_term::Tty;
 
 use super::{Bridge, Leave, MailHandles, Mode};
@@ -29,13 +29,13 @@ use async_trait::async_trait;
 /// partner has nothing left to propose.
 pub(super) struct FbbRelayMode {
     mail: MailHandles,
-    ours: SidFlags,
+    partner: Option<Offer>,
     theirs: SidFlags,
 }
 
 impl FbbRelayMode {
-    pub(super) fn new(mail: MailHandles, ours: SidFlags, theirs: SidFlags) -> Self {
-        Self { mail, ours, theirs }
+    pub(super) fn new(mail: MailHandles, partner: Option<Offer>, theirs: SidFlags) -> Self {
+        Self { mail, partner, theirs }
     }
 }
 
@@ -48,7 +48,7 @@ impl Mode for FbbRelayMode {
             &self.mail.forward,
             &remote,
             &mut Bridge::new(tty, state),
-            &self.ours,
+            self.partner,
             &self.theirs,
         )
         .await;

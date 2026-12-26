@@ -14,11 +14,17 @@ pub enum Caller {
 pub struct NotProved;
 
 impl Caller {
+    pub fn is_believed(self) -> bool {
+        match self {
+            Self::OverTheAir | Self::Proved => true,
+            Self::Unproved => false,
+        }
+    }
+
     pub fn may_send_to(self, dst: &Destination) -> Result<(), NotProved> {
-        match (self, dst) {
-            (Self::Unproved, Destination::Email(_)) => Err(NotProved),
-            (Self::OverTheAir | Self::Proved, Destination::Email(_))
-            | (_, Destination::Station { .. }) => Ok(()),
+        match dst {
+            Destination::Email(_) if !self.is_believed() => Err(NotProved),
+            Destination::Email(_) | Destination::Station { .. } => Ok(()),
         }
     }
 }

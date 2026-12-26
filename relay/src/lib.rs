@@ -356,8 +356,8 @@ async fn run_incoming_fbb<S: AsyncRead + AsyncWrite + Unpin + Send>(
         },
         None => None,
     };
-    let offer = offer.unwrap_or_else(|| Offer::to(None));
-    send_line(framed.get_mut(), &offer.sid.line()).await?;
+    let greeting = offer.unwrap_or_else(|| Offer::to(None));
+    send_line(framed.get_mut(), &greeting.sid.line()).await?;
     send_line(framed.get_mut(), ">").await?;
 
     // Read remote SID.  Skip empty lines and prompts.
@@ -374,7 +374,7 @@ async fn run_incoming_fbb<S: AsyncRead + AsyncWrite + Unpin + Send>(
             }
         }
     };
-    let theirs = match tokio::time::timeout(offer.open_for, their_sid).await {
+    let theirs = match tokio::time::timeout(greeting.open_for, their_sid).await {
         Ok(Some(flags)) => flags,
         Ok(None) => return Ok(()),
         Err(_) => {
@@ -390,7 +390,7 @@ async fn run_incoming_fbb<S: AsyncRead + AsyncWrite + Unpin + Send>(
         forward::hang_up(&mut wire, End::PartnerDisconnects).await;
         return Ok(());
     };
-    match forward::answer(forward, remote_call, &mut wire, &offer.sid, &theirs).await {
+    match forward::answer(forward, remote_call, &mut wire, offer, &theirs).await {
         Ok(end) => log::info!("Relay {addr}: {remote_call} forwarding session ended: {end:?}"),
         Err(e) => log::warn!("Relay {addr}: {remote_call} forwarding session failed: {e}"),
     }

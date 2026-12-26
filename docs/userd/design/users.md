@@ -510,8 +510,8 @@ told in the environment, as `URF_MAY_TRANSMIT`.  `ubbnode`
 places the calls its user asks for, so it enforces the decision, in
 `ubbnode/src/calls.rs`.  `ubbnode` is also told whether the caller
 proved the callsign, and keeps what the session has proved since as
-`session::Proven`, which decides sysop rights and who may send mail to
-the Internet, but not transmission.
+`session::Proven`, which decides sysop rights, who may send mail to the
+Internet and who is taken for a forwarding partner, but not transmission.
 
 ## Who may send mail to the Internet
 
@@ -525,8 +525,10 @@ password or SRP.  A caller over the air may send to one without proving
 anything, for the reason given above for transmission.  Anybody may send
 to a station or to a bulletin category.
 
-`urf_mail::Caller` says which of the three a caller is, and
-`Caller::may_send_to` is the rule.  A program that takes a message from a
+`urf_mail::Caller` says which of the three a caller is.
+`Caller::is_believed` says whether the station takes the caller's word for
+the callsign, and `Caller::may_send_to` applies that to an address.  A
+program that takes a message from a
 caller asks it as soon as the address is known, before it takes the body,
 and gives the caller the reason if the answer is no.  Nothing is stored.
 In `ubbnode` the answer can change during a session, because a telnet
@@ -535,11 +537,28 @@ Internet from then on.  SMTP and the web's mail form take messages only
 from a caller who has logged in.  A news article cannot be addressed to
 the Internet at all.
 
-A forwarding partner is not a caller in this sense.  What a partner
-forwards was entered at another station, and it is routed whatever its
-address.  A user's own program that speaks the FBB protocol is not
-offered B2, and the other forms of the protocol cannot name an Internet
-address.
+A forwarding partner is not held to this rule.  What a partner forwards
+was entered at another station, and it is routed whatever its address.  A
+user's own program that speaks the FBB protocol is not offered B2, and the
+other forms of the protocol cannot name an Internet address.
+
+Because a partner may do more than a user, a caller is taken for one only
+if the caller is believed.  Anybody can type a partner's callsign at the
+telnet prompt, and if the callsign has no password here they are admitted
+under it.  The BBS serves such a caller as it serves anyone who is no
+partner: they are offered what any user's program is offered, and the mail
+that waits for the partner is neither sent to them nor marked as sent.
+The BBS decides this once, when the session enters it, by asking
+`Caller::is_believed` and then `messagesd` for the offer it makes to the
+partner.  The welcome, the prompt and the forwarding session all use the
+answer, so a session that was not greeted as a partner's cannot be sent
+the partner's mail.  A caller from the Internet who proves the callsign
+with `PASSWORD` at the node must therefore do so before entering the BBS.
+
+The relay port takes a caller for a partner by callsign alone, because
+nobody gets past its login without the password.  ABTP is answered only
+over the air, and the partner proves its callsign besides, before anything
+is transferred.
 
 ## The client
 

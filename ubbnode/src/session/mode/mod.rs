@@ -40,7 +40,7 @@ use std::sync::Arc;
 use tokio::sync::broadcast;
 use urf::station;
 use urf::transport::Called;
-use urf_forward::fbb::sid::SidFlags;
+use urf_forward::fbb::sid::{Offer, SidFlags};
 
 use super::{State, Stopped};
 use async_trait::async_trait;
@@ -115,7 +115,7 @@ pub(crate) enum Next {
     Call(Called),
     /// FBB mail forwarding.
     FbbRelay {
-        ours: SidFlags,
+        partner: Option<Offer>,
         theirs: SidFlags,
     },
     /// Authenticated Block Transfer Protocol session.
@@ -408,8 +408,8 @@ impl Maker {
     /// The BBS switches to this mode when the first line a caller sends is
     /// a SID, which is how a forwarding partner announces itself.  The SIDs
     /// have already been exchanged by then.
-    pub(crate) fn fbb_relay(&self, ours: SidFlags, theirs: SidFlags) -> Box<dyn Mode> {
-        Box::new(fbb_relay::FbbRelayMode::new(self.mail.clone(), ours, theirs))
+    pub(crate) fn fbb_relay(&self, partner: Option<Offer>, theirs: SidFlags) -> Box<dyn Mode> {
+        Box::new(fbb_relay::FbbRelayMode::new(self.mail.clone(), partner, theirs))
     }
 
     pub(crate) fn didadit(&self, transfer: didadit::Transfer) -> Box<dyn Mode> {
@@ -475,8 +475,8 @@ impl Cache {
             Next::Call(called) => {
                 return self.ephemeral(maker.gateway(called.clone(), tty).await);
             }
-            Next::FbbRelay { ours, theirs } => {
-                return self.ephemeral(maker.fbb_relay(*ours, *theirs));
+            Next::FbbRelay { partner, theirs } => {
+                return self.ephemeral(maker.fbb_relay(*partner, *theirs));
             }
             Next::Abtp => return self.ephemeral(maker.abtp(state).await),
             Next::Didadit(transfer) => {

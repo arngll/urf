@@ -15,7 +15,7 @@ use crate::session::mode::AppModeFuture;
 use crate::session::mode::Mode;
 
 use super::session::{Bbs, Mail};
-use super::{BbsConfig, Caller, TextUi};
+use super::{BbsConfig, TextUi};
 
 /// Build the BBS-mode factory for the
 /// [`AppModes`](crate::session::mode::AppModes) registry.
@@ -39,20 +39,21 @@ pub(crate) fn factory(
     let auth = users.auth.clone();
     Box::new(move |state| -> AppModeFuture {
         let id = state.id;
+        let believed = state.caller().is_believed();
         let auth = auth.clone();
         let mail = mail.clone();
         Box::pin(async move {
-            let caller = match mail.forward.offer(&id).await {
-                Ok(Some(offer)) => Caller::ForwardingPartner(offer),
-                Ok(None) => Caller::User,
-                Err(e) => {
+            let partner = if believed {
+                mail.forward.offer(&id).await.unwrap_or_else(|e| {
                     log::warn!("BBS {id}: asking the forward task whether it is a partner: {e}");
-                    Caller::User
-                }
+                    None
+                })
+            } else {
+                None
             };
             let _ = mail.profiles.record_login(id.operator(), mail.clock.now()).await;
             let bbs = Bbs::new(*id.operator(), mail);
-            Ok(Box::new(LineMode::new(TextUi::new(bbs, auth, caller))) as Box<dyn Mode>)
+            Ok(Box::new(LineMode::new(TextUi::new(bbs, auth, partner))) as Box<dyn Mode>)
         })
     })
 }

@@ -394,8 +394,14 @@ We answer in two places: on the relay port, and when a partner responds
 to the BBS welcome with its SID.  Both greet with the offer and agree on
 bodies in `LinePhase::answering`.  They then run the same state machine
 from the partner's turn (`messagesd_client::forward::session::answer`), so they
-take the partner's mail and then propose what is queued for it.  The BBS
-passes both SIDs on in `Next::FbbRelay`.
+take the partner's mail and then propose what is queued for it.  The
+session is given the offer that `ForwardHandle::offer` returned, and not
+only our SID, because the offer also says that the caller is a partner.
+Without one, the session takes the caller's mail and proposes nothing,
+even if something is queued for the callsign.  The BBS passes the offer
+and the caller's SID on in `Next::FbbRelay`.  It asks for an offer only if
+the caller is believed ([users](../../userd/design/users.md), "Who may
+send mail to the Internet").
 
 The offer is open for the partner's `con_timeout` seconds, or 120 for a
 caller that no block names (`sid::Offer`).  A caller that has sent

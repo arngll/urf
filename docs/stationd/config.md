@@ -730,7 +730,7 @@ its listeners.  The BBS runs if this block is present.
 
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
-| `services.bbs.forward_remote.id` | station ID | required | The partner BBS, and the ID to call it at.  As in LinBPQ, it is recognized when it calls from any SSID of its callsign, and a message @ its callsign is for it. |
+| `services.bbs.forward_remote.id` | station ID | required | The partner BBS, and the ID to call it at.  As in LinBPQ, it is recognized when it calls from any SSID of its callsign, and a message @ its callsign is for it.  A caller from the Internet is taken for the partner only after proving the callsign. |
 | `services.bbs.forward_remote.enabled` | bool | `#true` | `#false` keeps the block: nothing is routed to the partner and the timer does not call it; the partner may still call and is answered. |
 | `services.bbs.forward_remote.to_calls` | list of strings | none | Route messages to these callsigns here. |
 | `services.bbs.forward_remote.at_calls` | list of strings | none | Route messages at these BBSs here. |

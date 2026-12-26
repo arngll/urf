@@ -73,7 +73,7 @@ enum Next {
     Chat,
     Convers,
     Call(Called),
-    FbbRelay { ours: SidFlags, theirs: SidFlags },
+    FbbRelay { partner: Option<Offer>, theirs: SidFlags },
     Abtp,
     Didadit(didadit::Transfer),
 }
@@ -630,8 +630,11 @@ when the far end is a node that has its own use for it.
 `session::mode::Initial` had no caller but its own tests: the session
 router maps each configured service to the `Next` a session starts in
 (`apps::session_router`).  It is deleted.  `Next::FbbRelay` holds the
-partner's SID flags, parsed from the line that brought the BBS there,
-so the receive loop agrees on how bodies are compressed (usrv-eb0).
+caller's SID flags, parsed from the line that brought the BBS there, so
+the receive loop agrees on how bodies are compressed (usrv-eb0).  It also
+holds the offer that the BBS made if it took the caller for a forwarding
+partner ([users](../../userd/design/users.md), "Who may send mail to the
+Internet").
 
 ## Update: one session per process (2026-10-16)
 

@@ -13,7 +13,7 @@ use urf::circuit::Received;
 use urf::station;
 use urf_config::ForwardRemoteConfig;
 use urf_forward::fbb::HANGUP_WAIT;
-use urf_forward::fbb::sid::SidFlags;
+use urf_forward::fbb::sid::{Offer, SidFlags};
 use urf_forward::fbb::take_line;
 use urf_forward::session::AwaitingSid;
 use urf_forward::session::BinaryPhase;
@@ -148,15 +148,18 @@ pub async fn answer<L: Link>(
     fwd: &ForwardHandle,
     remote: &station::Id,
     l4: &mut L,
-    ours: &SidFlags,
+    offer: Option<Offer>,
     theirs: &SidFlags,
 ) -> Result<End, Error> {
-    let tx_queue = fwd.tx_queue(remote).await?;
-    let partner = fwd.partner(remote).await?;
+    let (tx_queue, partner) = match offer {
+        Some(_) => (fwd.tx_queue(remote).await?, fwd.partner(remote).await?),
+        None => (Vec::new(), None),
+    };
+    let ours = offer.unwrap_or_else(|| Offer::to(None)).sid;
     let mut ledger = Ledger::open(&tx_queue);
     let config = partner.as_ref().map(|p| &*p.config);
     let outcome = async {
-        let (actions, phase) = LinePhase::answering(*ours, *theirs, tx_queue, config)?;
+        let (actions, phase) = LinePhase::answering(ours, *theirs, tx_queue, config)?;
         dispatch_fwd_actions(fwd, actions, remote, l4, &mut ledger).await?;
         run_phases(fwd, phase, remote, l4, &mut ledger, Vec::new()).await
     }
@@ -319,7 +322,6 @@ mod tests {
     use urf_forward::fbb::BBS_IDLE_TIME;
     use urf_forward::fbb::lzhuf;
     use urf_forward::fbb::sid;
-    use urf_forward::fbb::sid::Offer;
     use urf_forward::fbb::transfer;
     use urf_mail::Attachment;
     use urf_mail::message;

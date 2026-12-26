@@ -142,27 +142,16 @@ pub(crate) struct TextUi {
     stack: CommandStack,
     has_sysop_commands: bool,
     collect: Option<Composer>,
-    caller: Caller,
+    partner: Option<Offer>,
     stage: Stage,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Caller {
-    ForwardingPartner(Offer),
-    User,
-}
-
-impl Caller {
-    pub(crate) fn offer(self) -> Offer {
-        match self {
-            Self::ForwardingPartner(offer) => offer,
-            Self::User => Offer::to(None),
-        }
-    }
-}
-
 impl TextUi {
-    pub(crate) fn new(bbs: Bbs, auth: userd_client::auth::AuthService, caller: Caller) -> Self {
+    pub(crate) fn new(
+        bbs: Bbs,
+        auth: userd_client::auth::AuthService,
+        partner: Option<Offer>,
+    ) -> Self {
         let context = BbsContext::new(bbs.clone(), auth);
         let parser = DefinitionsParser::new(bbs_definitions().clone(), context);
         let traffic = DefinitionsParser::new(traffic::definitions().clone(), bbs.clone());
@@ -172,7 +161,7 @@ impl TextUi {
             stack: CommandStack::new(vec![Box::new(parser), Box::new(traffic)]),
             has_sysop_commands: false,
             collect: None,
-            caller,
+            partner,
             stage: Stage::Greeting,
         }
     }
@@ -186,16 +175,16 @@ impl TextUi {
     }
 
     pub(crate) fn offer(&self) -> Offer {
-        self.caller.offer()
+        self.partner.unwrap_or_else(|| Offer::to(None))
     }
 
     /// Generate the BBS prompt.  For a forwarding partner it is a whole
     /// line ending in `>`, because a LinBPQ forwarding partner waits for
     /// one before proposing.
     pub(crate) fn prompt(&self) -> String {
-        match self.caller {
-            Caller::ForwardingPartner(_) => format!("{} BBS>\n", self.bbs.user()),
-            Caller::User => format!("{} BBS> ", self.bbs.user()),
+        match self.partner {
+            Some(_) => format!("{} BBS>\n", self.bbs.user()),
+            None => format!("{} BBS> ", self.bbs.user()),
         }
     }
 
@@ -205,7 +194,7 @@ impl TextUi {
     /// FBB forwarding.  A remote that answers with its own SID starts
     /// forwarding.
     pub(crate) async fn welcome(&self, proven: Proven) -> String {
-        let sid = self.caller.offer().sid.line();
+        let sid = self.offer().sid.line();
         let bbs = &self.bbs;
         let total = bbs.mail.messages.message_count().await.unwrap_or(0);
         let new_count = bbs.mail.messages.count_new_for(bbs.user()).await.unwrap_or(0);
@@ -232,7 +221,7 @@ impl TextUi {
             if let Some(theirs) = sid::parse_sid(line) {
                 log::info!("BBS {}: remote sent SID, entering FBB relay: {line}", session.id);
                 return vec![Response::Transition(Next::FbbRelay {
-                    ours: self.offer().sid,
+                    partner: self.partner,
                     theirs,
                 })];
             }
