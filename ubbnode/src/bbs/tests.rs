@@ -877,6 +877,19 @@ async fn a_macro_composes_the_bbs_commands() {
 }
 
 #[tokio::test]
+async fn a_macro_goes_on_after_send_and_leaves_the_message_to_collect() {
+    let mut ui = make_text_ui();
+    for line in ["def beg*in", "s VK2DOT", "version", "end"] {
+        say(&mut ui, line).await;
+    }
+    assert_eq!(
+        say(&mut ui, "begin").await,
+        said(&format!("ubbnode {}\n", env!("CARGO_PKG_VERSION")))
+    );
+    assert_eq!(left_to_compose(&mut ui).dst, urf_mail::message::testing::station("VK2DOT", ""));
+}
+
+#[tokio::test]
 async fn dd_and_ddu_hand_the_session_to_didadit() {
     use crate::session::mode::didadit::Transfer;
     let mut ui = make_text_ui();
