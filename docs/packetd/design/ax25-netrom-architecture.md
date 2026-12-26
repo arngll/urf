@@ -1623,16 +1623,16 @@ ukza-831.96.43).  Taking one at its word would cut every frame to it.
 - Sizes: min(ours, theirs) — honor receiver limits
 - Capabilities: intersection — both must support
 - Timer/retries: max — use the more conservative value, but the peer's
-  T1 counts as at most `T1_MOST` (300 seconds) and its N2 as at most
-  `N2_MOST` (31)
+  T1 counts as at most `T1::MOST` (300 seconds) and its N2 as at most
+  `N2::MOST` (31)
 
 6.3.2 takes the greater T1 and N2 of the two ends, and the fields can
 hold a T1 of 49 days and an N2 of 255, with which it would take years to
 give up a link whose peer has gone.  The two limits are the ones the
-session interface holds a program's options to, and `urf::ax25` states
-them for both.  They limit what a peer can raise our values to and
-nothing else: a T1 or N2 that the port's configuration sets higher is
-kept.
+session interface holds a program's options to and packetd's
+configuration holds a port's `t1` and `n2` to.  They belong to the types
+`urf::ax25::T1` and `urf::ax25::N2`, which all three use, so whatever a
+link runs with is a value that a program can read and set again.
 
 ##### Data Compression (`ax25::compress`)
 
@@ -4154,7 +4154,10 @@ Every timer key, here and on a port, takes either a bare integer of
 seconds or a string with units as jiff reads them (urf::kdl's one
 duration grammar):
 `kill-timeout "10m"`, `t1 "2s"`, `ack-delay "250ms"`,
-`broadcast-interval "1h30m"`.  An interval whose timer starts itself again
+`broadcast-interval "1h30m"`.  A port's `t1` is 1 to 300 seconds and its
+`n2` 1 to 31, as the session interface has them, and packetd refuses to
+start with a value outside those limits, naming the key, the value and
+the limits (urf-knn.68.366).  An interval whose timer starts itself again
 must be greater than zero, or it would be due again as soon as it had
 passed, so
 `broadcast-interval`, `negative-delay`, `positive-delay`, `rif-interval`

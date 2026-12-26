@@ -8,7 +8,7 @@
 //! callers interact through typed methods on [`Handle`].
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::num::{NonZeroU8, NonZeroU16, NonZeroU32};
+use std::num::{NonZeroU16, NonZeroU32};
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
@@ -711,10 +711,8 @@ pub(crate) fn tuned(params: NegotiatedParams, settings: &[Setting]) -> Negotiate
             let n1 = u16::try_from(n1.get()).unwrap_or(u16::MAX).min(longest);
             params.with_max_info_len(NonZeroU16::new(n1).unwrap_or(NonZeroU16::MIN))
         }
-        Setting::N2(n2) => params.with_max_retries(
-            u8::try_from(n2.get()).ok().and_then(NonZeroU8::new).unwrap_or(NonZeroU8::MAX),
-        ),
-        Setting::T1(t1) => params.with_ack_timeout(t1),
+        Setting::N2(n2) => params.with_max_retries(n2.get()),
+        Setting::T1(t1) => params.with_ack_timeout(t1.get()),
         Setting::T2(t2) => params.with_resp_delay(t2),
         Setting::T3(t3) => params.with_idle_timeout(t3),
         Setting::Compression(offered) => params.offering_compression(offered),

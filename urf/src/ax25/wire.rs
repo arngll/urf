@@ -8,7 +8,7 @@ use packet_api::v1;
 use urf_protocol::ax25::{Modulus, Pid};
 use urf_protocol::seq::SequenceNumbers;
 
-use crate::ax25::{N2_MOST, T1_MOST};
+use crate::ax25::{N2, T1};
 use crate::monitor::{Frame, Hop};
 use crate::packet::link::{Attempt, Link, Mode, Reception};
 use crate::packet::wire::{
@@ -25,7 +25,6 @@ const DIGIPEATERS: usize = 8;
 
 pub type Path = Via<DIGIPEATERS>;
 
-const T1_LEAST: Duration = Duration::from_secs(1);
 pub const T2_MOST: Duration = Duration::from_secs(300);
 pub const T3_MOST: Duration = Duration::from_secs(86_400);
 pub const IDLE_MOST: Duration = Duration::from_secs(86_400);
@@ -224,8 +223,8 @@ pub enum Setting {
     Version(Version),
     Window(Bounded<1, 127>),
     N1(Bounded<1, 2048>),
-    N2(Bounded<1, { N2_MOST as u32 }>),
-    T1(Duration),
+    N2(N2),
+    T1(T1),
     T2(Duration),
     T3(Option<Duration>),
     Idle(Option<Duration>),
@@ -266,11 +265,31 @@ impl crate::packet::wire::Setting for Setting {
         if names_a_pid && settings.iter().any(|s| matches!(s, Self::EveryPid(_))) {
             return Some(Conflict("one PID and every PID".to_owned()));
         }
-        let t1 = settings.iter().find_map(|s| if let Self::T1(t) = s { Some(*t) } else { None });
+        let t1 =
+            settings.iter().find_map(|s| if let Self::T1(t) = s { Some(t.get()) } else { None });
         let t2 = settings.iter().find_map(|s| if let Self::T2(t) = s { Some(*t) } else { None });
         t1.zip(t2)
             .is_some_and(|(t1, t2)| t2 > t1)
             .then(|| Conflict("T2 is longer than T1".to_owned()))
+    }
+}
+
+impl T1 {
+    fn parse(field: &str, wire: prost_types::Duration) -> Result<Self, Malformed> {
+        let length = length(field, Some(wire))?;
+        Self::new(length).ok_or_else(|| {
+            let (least, most) = (Self::LEAST, Self::MOST);
+            Malformed::new(field, format!("{length:?} is not {least:?} to {most:?}"))
+        })
+    }
+}
+
+impl N2 {
+    fn parse(field: &str, n: u32) -> Result<Self, Malformed> {
+        u8::try_from(n)
+            .ok()
+            .and_then(Self::new)
+            .ok_or_else(|| Malformed::new(field, format!("{n} is not 1 to {}", Self::MOST)))
     }
 }
 
@@ -293,8 +312,8 @@ impl TryFrom<v1::ax25::Option> for Setting {
             V::Version(version) => Self::Version(Version::parse("version", version)?),
             V::Window(n) => Self::Window(Bounded::parse("window", n)?),
             V::N1(n) => Self::N1(Bounded::parse("n1", n)?),
-            V::N2(n) => Self::N2(Bounded::parse("n2", n)?),
-            V::T1(t) => Self::T1(duration("t1", t, T1_LEAST..=T1_MOST)?),
+            V::N2(n) => Self::N2(N2::parse("n2", n)?),
+            V::T1(t) => Self::T1(T1::parse("t1", t)?),
             V::T2(t) => Self::T2(duration("t2", t, Duration::ZERO..=T2_MOST)?),
             V::T3(t) => Self::T3(off_when_zero("t3", t, T3_MOST)?),
             V::Idle(t) => Self::Idle(off_when_zero("idle", t, IDLE_MOST)?),
@@ -313,8 +332,8 @@ impl From<Setting> for v1::ax25::Option {
             Setting::Version(version) => V::Version(version.into()),
             Setting::Window(n) => V::Window(n.get()),
             Setting::N1(n) => V::N1(n.get()),
-            Setting::N2(n) => V::N2(n.get()),
-            Setting::T1(t) => V::T1(span(t)),
+            Setting::N2(n) => V::N2(n.get().get().into()),
+            Setting::T1(t) => V::T1(span(t.get())),
             Setting::T2(t) => V::T2(span(t)),
             Setting::T3(t) => V::T3(span(t.unwrap_or_default())),
             Setting::Idle(t) => V::Idle(span(t.unwrap_or_default())),

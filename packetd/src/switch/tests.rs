@@ -6,6 +6,7 @@ use super::*;
 use crate::subscribers::Told;
 
 use crate::port;
+use std::num::NonZeroU8;
 use std::time::Duration;
 use urf::arngll::HamAddr;
 use urf::arngll::testing::ham;

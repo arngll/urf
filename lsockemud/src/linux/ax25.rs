@@ -12,10 +12,10 @@ use rax25_wire::ioctl::ax25::{
 };
 use rustix::io::Errno;
 use rustix::process::Uid;
-use urf::ax25::T1_MOST;
 use urf::ax25::wire::{
     CallStatus, Ended, IDLE_MOST, NotConnected, Path, Setting, T2_MOST, T3_MOST, Version,
 };
+use urf::ax25::{N2, T1};
 use urf::codec::Input;
 use urf::interface;
 use urf::monitor::Hop;
@@ -94,7 +94,7 @@ const DEFAULT_WINDOW: Window = Window(Bounded::new(2).unwrap());
 const DEFAULT_T1: Seconds = Seconds(NonZeroU32::new(10).unwrap());
 const DEFAULT_T2: Seconds = Seconds(NonZeroU32::new(3).unwrap());
 const DEFAULT_T3: Seconds = Seconds(NonZeroU32::new(300).unwrap());
-const DEFAULT_N2: Bounded<1, 31> = Bounded::new(10).unwrap();
+const DEFAULT_N2: N2 = N2::new(10).unwrap();
 const DEFAULT_IDLE: Minutes = Minutes(0);
 const DEFAULT_VERSION: Version = Version::V2_0;
 const DEFAULT_PACLEN: Paclen = Paclen(Bounded::new(256).unwrap());
@@ -306,7 +306,7 @@ pub(crate) enum CircuitOption {
     T1(Seconds),
     T2(Seconds),
     T3(Seconds),
-    N2(Bounded<1, 31>),
+    N2(N2),
     Idle(Minutes),
     Extseq(Version),
     Paclen(Paclen),
@@ -522,7 +522,7 @@ impl CircuitOption {
             CircuitOptionName::T1 => Seconds::new(int).map(Self::T1),
             CircuitOptionName::T2 => Seconds::new(int).map(Self::T2),
             CircuitOptionName::T3 => Seconds::new(int).map(Self::T3),
-            CircuitOptionName::N2 => Bounded::new(int).map(Self::N2),
+            CircuitOptionName::N2 => u8::try_from(int).ok().and_then(N2::new).map(Self::N2),
             CircuitOptionName::Idle => Some(Self::Idle(Minutes(int))),
             CircuitOptionName::Extseq => Some(Self::Extseq(extseq(int))),
             CircuitOptionName::Paclen => Paclen::new(int).map(Self::Paclen),
@@ -533,7 +533,7 @@ impl CircuitOption {
     pub(crate) fn setting(self) -> Setting {
         match self {
             Self::Window(window) => Setting::Window(window.0),
-            Self::T1(seconds) => Setting::T1(seconds.duration().min(T1_MOST)),
+            Self::T1(seconds) => Setting::T1(T1::nearest(seconds.duration())),
             Self::T2(seconds) => Setting::T2(seconds.duration().min(T2_MOST)),
             Self::T3(seconds) => Setting::T3(Some(seconds.duration().min(T3_MOST))),
             Self::N2(n2) => Setting::N2(n2),
@@ -549,7 +549,7 @@ impl CircuitOption {
         match self {
             Self::Window(window) => window.0.get(),
             Self::T1(seconds) | Self::T2(seconds) | Self::T3(seconds) => seconds.0.get(),
-            Self::N2(n2) => n2.get(),
+            Self::N2(n2) => n2.get().get().into(),
             Self::Idle(minutes) => minutes.0,
             Self::Extseq(Version::V2_0) => 0,
             Self::Extseq(Version::V2_2) => 1,

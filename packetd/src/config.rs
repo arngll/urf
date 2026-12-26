@@ -11,6 +11,7 @@ use std::time::Duration;
 use protocol::ax25::state::{Mod8Window, RetriesRestart};
 use protocol::netrom::transport::Window;
 use urf::arngll::HamAddr;
+use urf::ax25::{N2, T1};
 use urf::netrom::routing::Quality;
 use urf::station;
 
@@ -520,6 +521,22 @@ fn nonzero_u8(doc: &kdl::KdlDocument, field: &str) -> Result<Option<NonZeroU8>, 
     })
 }
 
+fn bounded_n2(doc: &kdl::KdlDocument, field: &str) -> Result<Option<N2>, Invalid> {
+    kdl_bounded(doc, field, &format!("an integer from 1 to {}", N2::MOST), |n| {
+        u8::try_from(n).ok().and_then(N2::new)
+    })
+}
+
+fn bounded_t1(doc: &kdl::KdlDocument, field: &str) -> Result<Option<T1>, Invalid> {
+    let bounded = |length| {
+        T1::new(length).ok_or_else(|| {
+            let expected = format!("expected {:?} to {:?}", T1::LEAST, T1::MOST);
+            invalid(field, format!("{length:?}"), expected)
+        })
+    };
+    kdl_duration(doc, field)?.map(bounded).transpose()
+}
+
 fn nonzero_u16(doc: &kdl::KdlDocument, field: &str) -> Result<Option<NonZeroU16>, Invalid> {
     kdl_bounded(doc, field, "an integer from 1 to 65535", |n| {
         u16::try_from(n).ok().and_then(NonZeroU16::new)
@@ -948,8 +965,8 @@ fn parse_ax25_params(
     let mut params = Ax25Params::default();
     params.link.retries_restart = retries_restart;
 
-    if let Some(d) = kdl_duration(doc, "t1")? {
-        params.link.t1 = d;
+    if let Some(t1) = bounded_t1(doc, "t1")? {
+        params.link.t1 = t1;
     }
     if let Some(d) = kdl_duration(doc, "t2")? {
         params.link.t2 = d;
@@ -957,7 +974,7 @@ fn parse_ax25_params(
     if let Some(d) = kdl_duration(doc, "t3")? {
         params.link.t3 = d;
     }
-    if let Some(n2) = nonzero_u8(doc, "n2")? {
+    if let Some(n2) = bounded_n2(doc, "n2")? {
         params.link.n2 = n2;
     }
     if let Some(v) = kdl_integer(doc, "xid-retries")? {
@@ -992,14 +1009,12 @@ fn parse_ax25_params(
 
 /// Domain-level validation of AX.25 parameters.
 fn validate_ax25_params(params: &Ax25Params) -> Result<(), Invalid> {
-    if params.link.t1.is_zero() {
-        return Err(invalid("t1", "0", "must be greater than zero"));
-    }
-    if params.link.t2 >= params.link.t1 {
+    let t1 = params.link.t1.get();
+    if params.link.t2 >= t1 {
         return Err(invalid(
             "t2",
             format!("{}ms", params.link.t2.as_millis()),
-            format!("must be less than t1 ({}ms)", params.link.t1.as_millis()),
+            format!("must be less than t1 ({}ms)", t1.as_millis()),
         ));
     }
     if params.frame_lifetime.is_some_and(|lifetime| lifetime.is_zero()) {

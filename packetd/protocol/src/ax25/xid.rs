@@ -13,7 +13,7 @@ use std::time::Duration;
 
 use super::state::{Compression, NegotiatedParams, RejectMode, RetriesRestart, WindowSize};
 pub(crate) use urf::ax25::codec::xid::{Classes, HdlcOptions, Order, XidParams};
-use urf::ax25::{N2_MOST, T1_MOST};
+use urf::ax25::{N2, T1};
 use urf_protocol::ax25::Modulus;
 
 /// AX.25 v2.0's I field, 256 octets: the least receive limit a peer
@@ -141,10 +141,10 @@ impl Negotiation for XidParams {
         NegotiatedParams {
             window_size,
             max_info_len: self.i_field_length_rx.min(credible_receive_limit(peer)),
-            ack_timeout: our_t1.max(peer_t1.min(T1_MOST)),
+            ack_timeout: our_t1.max(peer_t1.min(T1::MOST)),
             resp_delay: Duration::from_millis(500),
             idle_timeout: Some(Duration::from_secs(180)),
-            max_retries: self.retries.max(peer.retries.min(N2_MOST)),
+            max_retries: self.retries.max(peer.retries.min(N2::MOST)),
             retries_restart: RetriesRestart::default(),
             xid_max_retries: NegotiatedParams::DEFAULT_XID_MAX_RETRIES,
             reject_mode: self.reject_mode().min(peer.reject_mode()),

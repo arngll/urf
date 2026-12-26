@@ -225,7 +225,7 @@ fn connect_through_a_digipeater_carries_the_options_set_but_no_pid() {
     assert_eq!(decide(&mut socket, setsockopt(2, &int(5))), done(&[]));
     let path = sockaddr_ax25(N0CALL, 1, &[repeated(KZ2X_1)]);
     let mut expected = through("KZ2X-7", &[], "KZ2X-1", &[]);
-    expected.dial.options = Settings::new(vec![t1(5)]).unwrap();
+    expected.dial.options = Settings::new(vec![t1_of(5)]).unwrap();
     assert_eq!(decide(&mut socket, connect(path)), Decision::Place(expected));
 }
 
@@ -235,7 +235,7 @@ fn connect_through_a_digipeater_carries_a_timer_no_longer_than_packetd_allows() 
     assert_eq!(decide(&mut socket, setsockopt(AX25_T1, &int(301))), done(&[]));
     let path = sockaddr_ax25(N0CALL, 1, &[repeated(KZ2X_1)]);
     let mut expected = through("KZ2X-7", &[], "KZ2X-1", &[]);
-    expected.dial.options = Settings::new(vec![t1(300)]).unwrap();
+    expected.dial.options = Settings::new(vec![t1_of(300)]).unwrap();
     assert_eq!(decide(&mut socket, connect(path)), Decision::Place(expected));
 }
 

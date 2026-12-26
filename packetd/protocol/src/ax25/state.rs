@@ -16,6 +16,7 @@ use crate::timers::{Attempt, TimerChange};
 use bitflags::bitflags;
 use bytes::Bytes;
 use urf::ax25::codec::{Frame, Unnumbered};
+use urf::ax25::{N2, T1};
 use urf::station;
 use urf_protocol::ax25::{
     ControlField, Final, Modulus, Poll, Seq, SupervisoryKind, UnnumberedKind,
@@ -556,13 +557,13 @@ pub struct Configured {
     /// N1: maximum I-field length in octets.
     pub max_info_len: NonZeroU16,
     /// T1: outstanding I-frame or P-bit timeout.
-    pub t1: Duration,
+    pub t1: T1,
     /// T2: response delay timer.
     pub t2: Duration,
     /// T3: inactive link timer.
     pub t3: Duration,
     /// N2: maximum retransmission count.
-    pub n2: NonZeroU8,
+    pub n2: N2,
     pub retries_restart: RetriesRestart,
     /// How many times an unanswered XID command goes again before the
     /// station is taken for v2.0 and the connection made with SABM.
@@ -577,10 +578,10 @@ impl Default for Configured {
         Self {
             window_size: Mod8Window::new(4).expect("four is a window at modulo 8"),
             max_info_len: NonZeroU16::new(256).expect("two hundred and fifty-six"),
-            t1: Duration::from_millis(3000),
+            t1: T1::new(Duration::from_millis(3000)).expect("three seconds"),
             t2: Duration::from_millis(500),
             t3: Duration::from_secs(180),
-            n2: NonZeroU8::new(10).expect("ten"),
+            n2: N2::new(10).expect("ten"),
             retries_restart: RetriesRestart::default(),
             xid_retries: NegotiatedParams::DEFAULT_XID_MAX_RETRIES,
             compression: false,
@@ -596,10 +597,10 @@ impl From<Configured> for NegotiatedParams {
         Self {
             window_size: WindowSize::Mod8(configured.window_size),
             max_info_len: configured.max_info_len.get(),
-            ack_timeout: configured.t1,
+            ack_timeout: configured.t1.get(),
             resp_delay: configured.t2,
             idle_timeout: Some(configured.t3),
-            max_retries: configured.n2.get(),
+            max_retries: configured.n2.get().get(),
             retries_restart: configured.retries_restart,
             xid_max_retries: configured.xid_retries,
             reject_mode: RejectMode::Rej,

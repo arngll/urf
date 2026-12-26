@@ -1260,8 +1260,8 @@ impl LinkThread {
                 Bounded::new(self.link.window(&self.ctx).into()).map(Setting::Window)
             }
             OptionName::N1 => Bounded::new(self.ctx.max_info_len().into()).map(Setting::N1),
-            OptionName::N2 => Bounded::new(params.max_retries().into()).map(Setting::N2),
-            OptionName::T1 => Some(Setting::T1(params.ack_timeout())),
+            OptionName::N2 => ax25::N2::new(params.max_retries()).map(Setting::N2),
+            OptionName::T1 => ax25::T1::new(params.ack_timeout()).map(Setting::T1),
             OptionName::T2 => Some(Setting::T2(params.resp_delay())),
             OptionName::T3 => Some(Setting::T3(params.idle_timeout())),
             OptionName::Idle => Some(Setting::Idle(self.timing.kill_timeout)),

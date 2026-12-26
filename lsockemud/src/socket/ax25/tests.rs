@@ -467,7 +467,7 @@ fn a_connect_carries_the_settings_each_option_set_gives() {
     }
     let settings = vec![
         Setting::Window(Bounded::new(32).unwrap()),
-        t1(5),
+        t1_of(5),
         Setting::T2(Duration::from_secs(2)),
         Setting::T3(Some(Duration::from_secs(60))),
         Setting::N2(N2::new(12).unwrap()),
@@ -488,7 +488,7 @@ fn an_option_set_again_carries_its_last_value_backoff_carries_none_and_pidincl_a
     decide(&mut socket, setsockopt(9, &int(0)));
     decide(&mut socket, setsockopt(6, &int(2)));
     decide(&mut socket, setsockopt(8, &int(1)));
-    let settings = vec![t1(20), Setting::Idle(None)];
+    let settings = vec![t1_of(20), Setting::Idle(None)];
     assert_eq!(decide(&mut socket, connect(to_n0call())), placing_every_pid(settings));
 }
 
@@ -537,7 +537,7 @@ fn so_bindtodevice_puts_the_options_back_and_a_bind_after_it_keeps_them() {
         panic!("bind after SO_BINDTODEVICE holds a name");
     };
     socket.bound(held);
-    let options = vec![Setting::Pid(ClientPid::TEXT), t1(7)];
+    let options = vec![Setting::Pid(ClientPid::TEXT), t1_of(7)];
     let via = Path::new(vec![id("G4KLX")]).unwrap();
     let expected =
         Place { from: Origin::Held(from("G4KLX", "vhf")), dial: dial(via, "vhf", options) };
@@ -645,7 +645,7 @@ fn ax25_window_above_7_needs_extended_sequence_numbers() {
 fn a_setting_of_a_circuit_set_on_a_connected_socket_is_also_changed_at_packetd() {
     let mut socket = connected();
     let decided = decide(&mut socket, setsockopt(2, &int(5)));
-    let setting = t1(5);
+    let setting = t1_of(5);
     let reply = Reply::Done { result: 0, data: Vec::new() };
     assert_eq!(decided, Decision::ReplyAndChange { reply, setting });
     assert_eq!(decide(&mut socket, setsockopt(6, &int(0))), done(&[]));
@@ -664,14 +664,14 @@ fn a_timer_of_any_length_is_accepted_and_reads_back_as_set() {
     }
 }
 
-const fn t1(seconds: u64) -> Setting {
+const fn t1_of(seconds: u64) -> Setting {
     Setting::T1(T1::new(Duration::from_secs(seconds)).unwrap())
 }
 
 const TIMERS_AND_WHAT_PACKETD_IS_GIVEN: [(i32, u32, Setting); 12] = [
-    (AX25_T1, 299, t1(299)),
-    (AX25_T1, 300, t1(300)),
-    (AX25_T1, 301, t1(300)),
+    (AX25_T1, 299, t1_of(299)),
+    (AX25_T1, 300, t1_of(300)),
+    (AX25_T1, 301, t1_of(300)),
     (AX25_T2, 299, Setting::T2(Duration::from_secs(299))),
     (AX25_T2, 300, Setting::T2(Duration::from_secs(300))),
     (AX25_T2, 301, Setting::T2(Duration::from_secs(300))),
@@ -704,7 +704,7 @@ fn a_t2_longer_than_a_t1_that_are_both_over_five_minutes_are_equal_when_a_call_i
     assert_eq!(decide(&mut socket, setsockopt(AX25_T1, &int(350))), done(&[]));
     assert_eq!(decide(&mut socket, setsockopt(AX25_T2, &int(400))), done(&[]));
     let most = Duration::from_secs(300);
-    let given = vec![t1(300), Setting::T2(most)];
+    let given = vec![t1_of(300), Setting::T2(most)];
     assert_eq!(decide(&mut socket, connect(to_n0call())), placing(given));
 }
 
@@ -1081,7 +1081,7 @@ fn an_accepted_socket_has_the_listeners_options_and_its_call_is_answered_with_al
     let Answer { settings, mut socket, .. } = answered(&listener, "vhf");
     let answered_with = vec![
         Setting::EveryPid(true),
-        t1(5),
+        t1_of(5),
         Setting::T2(Duration::from_secs(2)),
         Setting::T3(Some(Duration::from_secs(60))),
         Setting::N2(N2::new(12).unwrap()),
@@ -1600,7 +1600,7 @@ fn a_control_that_sets_a_timer_longer_than_packetd_allows_gives_packetd_its_long
     let mut socket = connected();
     let t1 = Action::Set { name: CircuitOptionName::T1, value: 301 };
     let control = control_of("KZ2X-7", "N0CALL", &["G4KLX"], t1);
-    let setting = t1(300);
+    let setting = t1_of(300);
     assert_eq!(socket.controlled(&control, at(100)), Controlled::Change(setting));
     let read = decide(&mut socket, getsockopt(SOL_AX25_LEVEL, AX25_T1, 4));
     assert_eq!(read, done(&int(301)));
