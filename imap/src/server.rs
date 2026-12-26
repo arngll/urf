@@ -1703,6 +1703,83 @@ mod tests {
         );
     }
 
+    async fn conversation(typed: &[u8]) -> (Result<(), Error>, String) {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let (ts, _cancel) = testkit::messagesd::spawn_station();
+        let operator = urf::station::testing::who("K1ABC");
+        ts.users.auth.set_password(&operator, "hunter2").await.unwrap();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let at = listener.local_addr().unwrap();
+        let mut client = tokio::net::TcpStream::connect(at).await.unwrap();
+        let (near, _) = listener.accept().await.unwrap();
+        let served = serve(Either::Left(near), &ts.users.auth, &ts.my_id, &ts.messagesd.messages);
+        let client = async move {
+            client.write_all(typed).await.unwrap();
+            let mut said = String::new();
+            client.read_to_string(&mut said).await.unwrap();
+            said
+        };
+        tokio::join!(served, client)
+    }
+
+    #[tokio::test]
+    async fn a_login_with_a_literal_over_64_kib_is_bad_before_the_literal_is_sent() {
+        let (served, said) =
+            conversation(b"a LOGIN K1ABC {65537}\r\nb LOGIN K1ABC hunter2\r\nc LOGOUT\r\n").await;
+        served.unwrap();
+        assert_eq!(
+            said,
+            "* OK N7LEM IMAP4rev1 ready\r\n\
+             a BAD A literal has at most 65536 octets\r\n\
+             b OK LOGIN completed\r\n\
+             * BYE Server logging out\r\n\
+             c OK LOGOUT completed\r\n"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_literal_of_64_kib_is_read() {
+        let password = "x".repeat(65536);
+        let typed = format!("a LOGIN K1ABC {{65536}}\r\n{password}\r\nb LOGOUT\r\n");
+        let (served, said) = conversation(typed.as_bytes()).await;
+        served.unwrap();
+        assert_eq!(
+            said,
+            "* OK N7LEM IMAP4rev1 ready\r\n\
+             + ...\r\n\
+             a NO LOGIN failed\r\n\
+             * BYE Server logging out\r\n\
+             b OK LOGOUT completed\r\n"
+        );
+    }
+
+    #[tokio::test]
+    async fn an_append_over_64_kib_is_bad_and_the_connection_goes_on() {
+        let (served, said) = conversation(
+            b"a LOGIN K1ABC hunter2\r\nb APPEND INBOX {65537}\r\nc NOOP\r\nd LOGOUT\r\n",
+        )
+        .await;
+        served.unwrap();
+        assert_eq!(
+            said,
+            "* OK N7LEM IMAP4rev1 ready\r\n\
+             a OK LOGIN completed\r\n\
+             b BAD A literal has at most 65536 octets\r\n\
+             c OK NOOP completed\r\n\
+             * BYE Server logging out\r\n\
+             d OK LOGOUT completed\r\n"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_literal_over_64_kib_sent_without_waiting_is_not_kept_and_ends_the_connection() {
+        let message = "x".repeat(200_000);
+        let typed = format!("a APPEND INBOX {{200000+}}\r\n{message}\r\n");
+        let (served, said) = conversation(typed.as_bytes()).await;
+        assert_eq!(served.unwrap_err().to_string(), "Command is too long");
+        assert_eq!(said, "* OK N7LEM IMAP4rev1 ready\r\n");
+    }
+
     #[tokio::test]
     async fn uid_store_answers_with_the_uid() {
         let (ts, _cancel) = testkit::messagesd::spawn_station();
