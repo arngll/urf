@@ -305,6 +305,37 @@ async fn a_message_submitted_is_kept_held_or_refused_by_the_rules_messagesd_was_
     assert_eq!(known.to_string(), "duplicate BID: 1_X");
 }
 
+#[tokio::test]
+async fn a_message_submitted_is_queued_for_the_partner_that_takes_it() {
+    let (served, _forward) = with_a_partner();
+    let dst = urf_mail::message::testing::station("VK2DOT", "");
+    let letter = Delivery { dst, ..delivery("1_X") };
+    assert_eq!(
+        served.client.messages.submit(letter).await.unwrap(),
+        Accepted::Stored(message::Id(1))
+    );
+    assert_eq!(served.stores.messages.pending_for_remote(&id("W1AW-1")).unwrap(), [message::Id(1)]);
+}
+
+#[tokio::test]
+async fn what_a_user_wrote_like_an_r_line_is_their_text() {
+    let users = userd::test_util::served().client;
+    let station = Station { users: users.clone(), ..station(&id("N7LEM")) };
+    let Served { client, .. } = served_as(stores(), station);
+    let body = "R:231114/2200Z 3@N7LEM.CT.USA.NA ubb\r\n\
+                R:231114/2100Z 2@N7LEM.CT.USA.NA ubb\r\n\
+                R:231114/2000Z 1@AB8PA.MI.USA.NA ubb\r\n\r\nWhat are these?\r\n";
+    let question = Delivery { body: Bytes::from_static(body.as_bytes()), ..delivery("1_X") };
+
+    let submitted = client.messages.submit(question).await.unwrap();
+
+    assert_eq!(submitted, Accepted::Stored(message::Id(1)), "it is not held as looping");
+    for call in ["VK2DOT", "AB8PA"] {
+        let call = station::Callsign::new(call).unwrap();
+        assert_eq!(users.wp.lookup(&call).await.unwrap(), None);
+    }
+}
+
 #[test]
 fn a_malformed_message_to_submit_is_refused_with_the_field_at_fault() {
     let Raw { runtime, channel } = raw(socket());
@@ -420,7 +451,7 @@ async fn once_told_to_start_no_new_forward_no_partner_is_named_and_a_session_goe
 }
 
 #[tokio::test]
-async fn a_user_is_told_of_a_message_that_another_submits_once_it_is_routed() {
+async fn a_user_is_told_of_a_message_as_soon_as_another_submits_it() {
     let sessions = userd::test_util::sessions();
     let opening = Opening {
         number: None,
@@ -440,7 +471,6 @@ async fn a_user_is_told_of_a_message_that_another_submits_once_it_is_routed() {
     let dst = urf_mail::message::testing::station("KZ2X", "");
 
     client.messages.submit(Delivery { dst, ..delivery("1_VK2DOT") }).await.unwrap();
-    assert_eq!(client.forward(&[]).route_pending().await.unwrap(), 1);
 
     let told = tokio::time::timeout(WITHIN, kz2x.told.next()).await.expect("KZ2X is told");
     assert_eq!(told.unwrap().as_deref(), Some("\n*** N7LEM: new message from VK2DOT: Hello\n"));

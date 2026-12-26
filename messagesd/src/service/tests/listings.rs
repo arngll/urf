@@ -425,10 +425,12 @@ async fn a_message_sent_is_seen_by_its_sender_in_every_area_but_their_own() {
         let area = Box::new(Selection::Area(testing::area(area)));
         ids(&reader.select(&Selection::And(area, Box::new(Selection::New))).await)
     };
-    let letter = reader.seed(message::Type::Personal, "N7LEM", "K1ABC", "Hello");
-    let note = reader.seed(message::Type::Personal, "N7LEM", "N7LEM", "Note");
-    reader.messages.mark_sent(letter, &who("N7LEM")).await.unwrap();
-    reader.messages.mark_sent(note, &who("N7LEM")).await.unwrap();
+    let to = |to: &str| Delivery { dst: testing::station(to, ""), ..delivery("Hello", "noon") };
+    let submitted = [
+        reader.messages.submit(to("K1ABC")).await.unwrap(),
+        reader.messages.submit(to("N7LEM")).await.unwrap(),
+    ];
+    assert_eq!(submitted, [message::Id(1), message::Id(2)].map(Accepted::Stored));
     assert_eq!(new_in("K1ABC").await, [] as [u32; 0]);
     assert_eq!(new_in("N7LEM/SENT").await, [] as [u32; 0]);
     assert_eq!(new_in("N7LEM").await, [2]);

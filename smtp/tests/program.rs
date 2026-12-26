@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: ISC
 
 use internet_utils::handler::Protocol;
-use messagesd_client::message::Requester;
+use messagesd_client::message::{Requester, Scope};
 use testkit::stationd::{Program, Station};
 use urf::station::testing::who;
 use urf::stationd::lookup::Service;
@@ -54,6 +54,37 @@ async fn a_message_submitted_to_smtp_is_in_the_store() {
         messages.read_body(message::Id(1), Requester::Station).await.unwrap(),
         "Bring a generator."
     );
+}
+
+#[tokio::test]
+async fn a_message_submitted_to_smtp_is_not_new_to_its_author() {
+    let station = Station::running();
+    let mut smtp = logged_in(&station).await;
+    smtp.is_told("MAIL FROM:<k1abc@n7lem>\r\nRCPT TO:<w1aw@n7lem>\r\nDATA\r\n").await;
+    smtp.is_told("Subject: Field Day\r\n\r\nBring a generator.\r\n.\r\nQUIT\r\n").await;
+    smtp.rest().await;
+    let scope = Scope { requester: Requester::User(who("K1ABC")), killed: false };
+    let messages = &station.messagesd.messages;
+    let listed = async |which| {
+        let entries = messages.select(&which, &scope).await.unwrap();
+        entries.iter().map(|entry| entry.header.id).collect::<Vec<_>>()
+    };
+    assert_eq!(listed(message::Selection::All).await, [message::Id(1)]);
+    assert_eq!(listed(message::Selection::New).await, []);
+}
+
+#[tokio::test]
+async fn what_an_author_wrote_like_r_lines_does_not_hold_a_message_submitted_to_smtp() {
+    let station = Station::running();
+    let mut smtp = logged_in(&station).await;
+    smtp.is_told("MAIL FROM:<k1abc@n7lem>\r\nRCPT TO:<w1aw@n7lem>\r\nDATA\r\n").await;
+    smtp.is_told("Subject: R: lines\r\n\r\n").await;
+    smtp.is_told("R:231114/2200Z 2@N7LEM.CT.USA.NA ubb\r\n").await;
+    smtp.is_told("R:231114/2100Z 1@N7LEM.CT.USA.NA ubb\r\n.\r\nQUIT\r\n").await;
+    smtp.rest().await;
+    let messages = &station.messagesd.messages;
+    let header = messages.get_header(message::Id(1), Requester::Station).await.unwrap();
+    assert!(!header.held());
 }
 
 #[tokio::test]

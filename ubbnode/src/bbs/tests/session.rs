@@ -364,7 +364,6 @@ async fn a_message_sent_here_is_queued_for_its_partner() {
 
     let sent = bbs.store(Personal, to("W1AW", ""), "Hello", "body text").await.unwrap();
     assert_eq!(sent, SendResult::Saved(Some(name("N7LEM/SENT/1"))));
-    bbs.mail.forward.route_pending().await.unwrap();
 
     assert_eq!(
         t.messages.pending_for_remote(&partner).await.unwrap(),

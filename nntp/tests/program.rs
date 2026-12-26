@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: ISC
 
 use internet_utils::handler::Protocol;
-use messagesd_client::message::Requester;
+use messagesd_client::message::{Requester, Scope};
 use testkit::stationd::{Program, Station};
 use urf::station::testing::who;
 use urf::stationd::lookup::Service;
 use urf_mail::message::testing::{NOW, new_message};
-use urf_mail::message::{Id, Type};
+use urf_mail::message::{Id, Selection, Type};
 
 const STANZA: &str = "nntp {\n    address \"tcp\" \"127.0.0.1\" 119\n}\n";
 
@@ -42,6 +42,24 @@ async fn nntp_reads_a_bulletin_and_posts_one() {
     let header = messages.get_header(Id(2), Requester::Station).await.unwrap();
     assert_eq!((header.msg_type, header.subject), (Type::Bulletin, "Storm".into()));
     assert_eq!(messages.read_body(Id(2), Requester::Station).await.unwrap(), "Windy");
+}
+
+#[tokio::test]
+async fn an_article_posted_is_not_new_to_its_author() {
+    let station = Station::running();
+    station.users.auth.set_password(&who("K1ABC"), "hunter2").await.unwrap();
+    let mut nntp = nntp(&station).await;
+    nntp.is_told("AUTHINFO USER K1ABC\r\nAUTHINFO PASS hunter2\r\nPOST\r\n").await;
+    nntp.is_told("Newsgroups: bbs.wx\r\nSubject: Storm\r\n\r\nWindy\r\n.\r\nQUIT\r\n").await;
+    nntp.rest().await;
+    let scope = Scope { requester: Requester::User(who("K1ABC")), killed: false };
+    let messages = &station.messagesd.messages;
+    let listed = async |which| {
+        let entries = messages.select(&which, &scope).await.unwrap();
+        entries.iter().map(|entry| entry.header.id).collect::<Vec<_>>()
+    };
+    assert_eq!(listed(Selection::All).await, [Id(1)]);
+    assert_eq!(listed(Selection::New).await, []);
 }
 
 #[tokio::test]
