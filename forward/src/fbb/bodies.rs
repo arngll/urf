@@ -12,7 +12,7 @@ use urf_mail::Attachment;
 use urf_mail::Delivery;
 use urf_mail::message;
 
-const LIMIT: usize = 10 * 1024 * 1024;
+pub(crate) const LIMIT: usize = 10 * 1024 * 1024;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Bodies {

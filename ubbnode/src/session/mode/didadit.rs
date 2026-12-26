@@ -2,8 +2,8 @@
 
 use log::{info, warn};
 
-use messagesd_client::Error;
 use messagesd_client::message::Requester;
+use messagesd_client::{Error, LARGEST};
 use urf_forward::didadit::block::InfoFields;
 use urf_forward::didadit::session::Action;
 use urf_forward::didadit::session::DidaditSession;
@@ -86,7 +86,7 @@ impl DidaditMode {
                 Ok(format!("sent {file}"))
             }
             Transfer::Upload => {
-                let mut session = DidaditSession::new_receiver();
+                let mut session = DidaditSession::new_receiver(LARGEST);
                 session.on_connected();
                 let Action::Store { filename, body } = exchange(&mut session, tty, state).await?
                 else {

@@ -8,6 +8,7 @@
 //! [`frames`] extracts complete COBS-decoded frames from a streaming
 //! `BytesMut` buffer.
 
+use super::frame;
 use urf::kiss::Delimited;
 
 /// COBS-encode a payload and append the `0x00` delimiter.
@@ -57,7 +58,7 @@ const COBS_DELIM: u8 = 0x00;
 /// assert_eq!(frame, b"test data");
 /// ```
 pub fn frames() -> Delimited<cobs::DecodeError> {
-    Delimited::new(COBS_DELIM, cobs::decode_vec)
+    Delimited::new(COBS_DELIM, cobs::max_encoding_length(frame::LONGEST), cobs::decode_vec)
 }
 
 // ---------------------------------------------------------------------------

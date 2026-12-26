@@ -36,6 +36,8 @@ pub(crate) const HEADER_LEN: usize = 10;
 /// Maximum payload size per frame.
 pub(crate) const MAX_PAYLOAD_LEN: usize = 65535;
 
+pub(crate) const LONGEST: usize = HEADER_LEN + MAX_PAYLOAD_LEN + HMAC_TAG_LEN;
+
 type HmacSha256 = Hmac<Sha256>;
 
 // ---------------------------------------------------------------------------

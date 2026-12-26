@@ -5,12 +5,13 @@
 /// delimiter are kept until the rest of their frame arrives.
 pub struct Delimited<E> {
     delimiter: u8,
+    longest: usize,
     decode: fn(&[u8]) -> Result<Vec<u8>, E>,
 }
 
 impl<E> Delimited<E> {
-    pub fn new(delimiter: u8, decode: fn(&[u8]) -> Result<Vec<u8>, E>) -> Self {
-        Self { delimiter, decode }
+    pub fn new(delimiter: u8, longest: usize, decode: fn(&[u8]) -> Result<Vec<u8>, E>) -> Self {
+        Self { delimiter, longest, decode }
     }
 }
 
@@ -26,9 +27,12 @@ impl<E> tokio_util::codec::Decoder for Delimited<E> {
                 return Ok(None);
             };
             src.advance(start);
-            let Some(end) = src.iter().position(|&b| b == self.delimiter) else {
-                return Ok(None);
-            };
+            let end = src.iter().position(|&b| b == self.delimiter);
+            if end.unwrap_or(src.len()) > self.longest {
+                let why = format!("a frame is longer than {} octets", self.longest);
+                return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, why));
+            }
+            let Some(end) = end else { return Ok(None) };
             let raw = src.split_to(end);
             src.advance(1);
             if let Ok(frame) = (self.decode)(&raw)
@@ -58,6 +62,10 @@ pub fn escaped(bytes: &[u8]) -> Vec<u8> {
         }
     }
     out
+}
+
+pub const fn longest_escaped(octets: usize) -> usize {
+    2 * octets
 }
 
 /// Reverse [`escaped`].  An escape followed by any other byte yields that

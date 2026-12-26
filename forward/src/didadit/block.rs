@@ -33,6 +33,8 @@ use winnow::token::{take, take_till};
 /// Size of the wire header (8 bytes) plus 16-byte MD5 placeholder.
 const WIRE_HEADER_SIZE: usize = 24;
 
+pub(crate) const LONGEST: usize = WIRE_HEADER_SIZE + u16::MAX as usize;
+
 /// DIDADIT block types.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, strum::Display, num_enum::TryFromPrimitive)]
 #[strum(serialize_all = "UPPERCASE")]

@@ -627,6 +627,25 @@ gives the reason (`not_stored`), and the session sends an ERR with that
 reason.  What the sender says behind its FIN changes nothing, because the
 file has already arrived.
 
+What a receiver holds is limited, because neither `DDU` nor a partner's
+callsign proves who the sender is.  The driver says how large a file it
+takes: `DDU` takes the largest message that `messagesd` stores
+(`messagesd_client::LARGEST`), and a forward session takes the 10 MiB
+that it also allows a compressed body to become.  An INFO that announces
+more is refused with an ERR before any of the file is sent.  A DATA block
+ahead of the octets received so far is kept only for the octets that no
+other block has brought, so all that is held never exceeds the size
+announced.  Before the handshake, only as much is kept as could be the
+beginning of the token.  After it, octets that run past the length of the
+longest block, with every octet escaped, and hold no FEND are answered
+with an ERR and end the transfer.
+
+The last limit belongs to `urf::kiss::Delimited`, which reads the frames
+of a stream for DIDADIT, for ABTP and for axinetd's TCP channels.
+Whoever makes one gives it the longest frame of its protocol, and a
+longer one is an error, whether or not its delimiter has come.  An ABTP
+session ends there too.
+
 The sender keeps the spans of the file that it has yet to send, and makes
 a block when its driver asks what to do next, so it never holds more
 than one block besides the file itself.  The first sending is the span of

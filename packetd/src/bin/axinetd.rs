@@ -59,7 +59,7 @@ use tokio::time::Instant;
 use tokio_stream::{Stream, StreamExt};
 use tokio_util::codec::FramedRead;
 use tonic::{Request, Response, Status};
-use urf::kiss::{Delimited, FEND, fended, unescaped};
+use urf::kiss::{Delimited, FEND, fended, longest_escaped, unescaped};
 
 pub use modem_api as modem;
 
@@ -104,6 +104,8 @@ const GOOD: u16 = 0x0F47;
 
 /// The length of a keepalive datagram, which is not a frame.
 const KEEPALIVE: usize = 9;
+
+const LONGEST_BODY: usize = 65_535;
 
 /// KISS's command byte for a data frame on TNC port 0.
 const DATA: u8 = 0x00;
@@ -168,6 +170,7 @@ impl Framing {
 fn delimited(framing: Framing) -> Delimited<()> {
     Delimited::new(
         FEND,
+        longest_escaped(LONGEST_BODY),
         match framing {
             Framing::Trailer => |raw| read(Framing::Trailer, raw),
             Framing::Kiss => |raw| read(Framing::Kiss, raw),
@@ -542,7 +545,7 @@ impl Axinetd {
     /// Receive datagrams for as long as the socket lives, delivering
     /// each frame on the channel its peer is.
     async fn receive(self: Arc<Self>, udp: usize, socket: Arc<UdpSocket>) -> anyhow::Error {
-        let mut buf = vec![0u8; 65535];
+        let mut buf = vec![0u8; LONGEST_BODY];
         loop {
             let (len, from) = match socket.recv_from(&mut buf).await {
                 Ok(received) => received,
@@ -671,7 +674,11 @@ async fn stream(
             tokio::select! {
                 frame = frames.next() => match frame {
                     Some(Ok(frame)) => reception.heard(&frame, peer),
-                    Some(Err(_)) | None => break,
+                    Some(Err(e)) => {
+                        tracing::info!(channel = %name, error = %e, "cannot read the stream");
+                        break;
+                    }
+                    None => break,
                 },
                 out = outbox.recv() => match out {
                     Some(bytes) => {

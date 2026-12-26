@@ -48,7 +48,9 @@ enum Phase {
     /// Waiting for handshake exchange.
     AwaitHandshake(Role),
     /// Handshake complete; receiver waits for INFO block.
-    AwaitInfo,
+    AwaitInfo {
+        largest: usize,
+    },
     /// INFO sent; sender waits for START block from receiver.
     AwaitStart(Outgoing),
     Sending(Outgoing),
@@ -66,7 +68,7 @@ enum Phase {
 impl Phase {
     fn reads_blocks(&self) -> bool {
         match self {
-            Self::AwaitInfo
+            Self::AwaitInfo { .. }
             | Self::AwaitStart(_)
             | Self::Sending(_)
             | Self::Transferring(_)
@@ -82,7 +84,7 @@ enum Role {
     /// We are sending a file to the remote.
     Sender(Outgoing),
     /// We are receiving a file from the remote.
-    Receiver,
+    Receiver { largest: usize },
 }
 
 #[derive(Debug)]
@@ -160,8 +162,8 @@ impl DidaditSession {
     /// Create a new receiver session.
     ///
     /// The session waits for the sender's handshake initiation.
-    pub fn new_receiver() -> Self {
-        Self::new(Role::Receiver)
+    pub fn new_receiver(largest: usize) -> Self {
+        Self::new(Role::Receiver { largest })
     }
 
     fn new(role: Role) -> Self {
@@ -234,21 +236,28 @@ impl DidaditSession {
     fn receive_handshake(&mut self, role: Role, data: &[u8]) -> Phase {
         self.handshake_buf.extend_from_slice(data);
 
-        match role {
+        let token = match role {
             // Sender waits for `\n#OK#\n` from receiver.
-            Role::Sender(file) if find_subsequence(&self.handshake_buf, HANDSHAKE_OK).is_some() => {
-                self.handshake_buf.clear();
+            Role::Sender(_) => HANDSHAKE_OK,
+            // Receiver waits for `\n#DIDADIT#\n` from sender.
+            Role::Receiver { .. } => HANDSHAKE_INIT,
+        };
+        if find_subsequence(&self.handshake_buf, token).is_none() {
+            let passed = self.handshake_buf.len().saturating_sub(token.len() - 1);
+            self.handshake_buf.drain(..passed);
+            return Phase::AwaitHandshake(role);
+        }
+        self.handshake_buf.clear();
+        match role {
+            Role::Sender(file) => {
                 // Send INFO block.
                 self.send_block(&block::encode_info(&file.info));
                 Phase::AwaitStart(file)
             }
-            // Receiver waits for `\n#DIDADIT#\n` from sender.
-            Role::Receiver if find_subsequence(&self.handshake_buf, HANDSHAKE_INIT).is_some() => {
-                self.handshake_buf.clear();
+            Role::Receiver { largest } => {
                 self.actions.push(Action::Send(HANDSHAKE_OK.to_vec()));
-                Phase::AwaitInfo
+                Phase::AwaitInfo { largest }
             }
-            waiting => Phase::AwaitHandshake(waiting),
         }
     }
 
@@ -258,14 +267,16 @@ impl DidaditSession {
 
     fn receive_framed(&mut self, mut phase: Phase, data: &[u8]) -> Phase {
         self.slip_buf.extend_from_slice(data);
-        let mut dec = urf::kiss::Delimited::new(urf::kiss::FEND, |raw| {
+        let longest = urf::kiss::longest_escaped(block::LONGEST);
+        let mut dec = urf::kiss::Delimited::new(urf::kiss::FEND, longest, |raw| {
             Ok::<_, std::convert::Infallible>(urf::kiss::unescaped(raw))
         });
-        while phase.reads_blocks()
-            && let Ok(Some(frame)) =
-                tokio_util::codec::Decoder::decode(&mut dec, &mut self.slip_buf)
-        {
-            phase = self.receive_frame(phase, &frame);
+        while phase.reads_blocks() {
+            match tokio_util::codec::Decoder::decode(&mut dec, &mut self.slip_buf) {
+                Ok(Some(frame)) => phase = self.receive_frame(phase, &frame),
+                Ok(None) => break,
+                Err(e) => return self.refuse(e.to_string()),
+            }
         }
         phase
     }
@@ -304,7 +315,7 @@ impl DidaditSession {
         }
 
         match phase {
-            Phase::AwaitInfo => self.process_await_info(block),
+            Phase::AwaitInfo { largest } => self.process_await_info(largest, block),
             Phase::AwaitStart(file) => self.process_await_start(file, block),
             Phase::Transferring(file) => self.process_transferring(file, block),
             Phase::AwaitFinAck(file) => self.process_await_fin_ack(file, block),
@@ -318,11 +329,15 @@ impl DidaditSession {
 
     // -- Receiver: AwaitInfo --
 
-    fn process_await_info(&mut self, block: &Block) -> Phase {
+    fn process_await_info(&mut self, largest: usize, block: &Block) -> Phase {
         if block.block_type != BlockType::Info {
-            return Phase::AwaitInfo;
+            return Phase::AwaitInfo { largest };
         }
         match block::decode_info(&block.payload) {
+            Ok(info) if info.file_size as usize > largest => self.refuse(format!(
+                "FILESIZE {} is over the limit of {largest} bytes",
+                info.file_size
+            )),
             Ok(info) => {
                 // Send START with offset=0 (no resume support yet).
                 let start = block::encode_start(&StartFields { offset: 0, part_md5: None });
@@ -509,10 +524,7 @@ impl Incoming {
             return;
         }
         if offset > self.hashed() {
-            let held = self.held.entry(offset).or_default();
-            if data.len() > held.len() {
-                *held = data;
-            }
+            self.hold(offset, end, &data);
             return;
         }
         self.extend(&data[(self.hashed() - offset) as usize..]);
@@ -529,24 +541,37 @@ impl Incoming {
         }
     }
 
+    fn hold(&mut self, offset: u32, end: u32, data: &[u8]) {
+        for (at, length) in self.gaps(offset, end) {
+            let from = (at - offset) as usize;
+            self.held.insert(at, data[from..from + length as usize].to_vec());
+        }
+    }
+
     fn extend(&mut self, data: &[u8]) {
         <md5::Md5 as md5::Digest>::update(&mut self.md5_ctx, data);
         self.received.extend_from_slice(data);
     }
 
     fn missing(&self) -> Vec<(u32, u32)> {
+        let mut gaps = self.gaps(self.hashed(), self.info.file_size);
+        gaps.truncate(REQ_ENTRIES);
+        gaps
+    }
+
+    fn gaps(&self, from: u32, to: u32) -> Vec<(u32, u32)> {
+        let before = self.held.range(..from).next_back();
         let mut gaps = Vec::new();
-        let mut at = self.hashed();
-        for (&offset, data) in &self.held {
+        let mut at = from;
+        for (&offset, data) in before.into_iter().chain(self.held.range(from..to)) {
             if offset > at {
                 gaps.push((at, offset - at));
             }
             at = at.max(offset + u32::try_from(data.len()).unwrap_or(u32::MAX));
         }
-        if at < self.info.file_size {
-            gaps.push((at, self.info.file_size - at));
+        if at < to {
+            gaps.push((at, to - at));
         }
-        gaps.truncate(REQ_ENTRIES);
         gaps
     }
 }

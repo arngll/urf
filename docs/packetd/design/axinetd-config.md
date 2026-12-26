@@ -79,7 +79,10 @@ files write an address: `unix` and a path, or `tcp` with a host and a
 port.  It is required.
 
 `mtu` is the largest frame a peer reads, 500 when left out, as on the
-command line.
+command line.  It does not limit what axinetd reads.  On a TCP connection
+that limit is what a datagram could carry, 65,535 octets before escaping,
+and axinetd closes a connection on which a longer frame arrives and makes
+or accepts another.
 
 ### Sockets
 

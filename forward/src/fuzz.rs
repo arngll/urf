@@ -65,7 +65,7 @@ pub fn lzhuf(data: &[u8]) {
 pub fn didadit(data: &[u8]) {
     blocks(&urf::kiss::unescaped(data));
     blocks(data);
-    let mut receiver = DidaditSession::new_receiver();
+    let mut receiver = DidaditSession::new_receiver(LIMIT);
     receiver.on_connected();
     for chunk in chunks(data) {
         receiver.receive_bytes(chunk);

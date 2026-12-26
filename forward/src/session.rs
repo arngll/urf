@@ -18,7 +18,7 @@ use std::collections::VecDeque;
 
 use jiff::Timestamp;
 
-use crate::fbb::bodies::Bodies;
+use crate::fbb::bodies::{self, Bodies};
 use crate::fbb::lzhuf;
 use crate::fbb::proposal;
 use crate::fbb::proposal::Checksum;
@@ -279,7 +279,7 @@ impl Deciding {
                 BinaryPhase::ReceivingBlocks(ReceivingBlocks { bodies, receiving })
             }
             Transfer::Didadit => BinaryPhase::ReceivingDidadit(Box::new(ReceivingDidadit {
-                didadit: DidaditSession::new_receiver(),
+                didadit: DidaditSession::new_receiver(bodies::LIMIT),
                 receiving,
             })),
         };
@@ -858,7 +858,7 @@ impl ReceivingDidadit {
                         return Some(Leave::Finished);
                     }
                     // Prepare receiver for the next message.
-                    *session = DidaditSession::new_receiver();
+                    *session = DidaditSession::new_receiver(bodies::LIMIT);
                     None
                 }
             });
