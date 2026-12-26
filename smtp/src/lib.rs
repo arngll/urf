@@ -318,6 +318,7 @@ fn recipient(
         Err(_) => message::Destination::parse(address),
     }
     .map_err(|e| format!("553 {e}"))?;
+    Caller::Proved.may_send_to(&dst).map_err(|e| format!("550 {e}"))?;
     match dst {
         message::Destination::Email(_) if !isp_gateway => {
             Err("550 Internet mail is not configured on this BBS".to_owned())
@@ -344,6 +345,7 @@ use winnow::error::ContextError;
 use winnow::prelude::*;
 
 use urf::station;
+use urf_mail::Caller;
 use urf_mail::message;
 
 use internet_utils::MOST_COPIES;

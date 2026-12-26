@@ -628,7 +628,9 @@ fn addressed(to: &str) -> Result<message::Destination, String> {
     if to.trim().is_empty() {
         return Err("Recipient (To) is required".to_owned());
     }
-    message::Destination::parse(to).map_err(|e| e.to_string())
+    let dst = message::Destination::parse(to).map_err(|e| e.to_string())?;
+    urf_mail::Caller::Proved.may_send_to(&dst).map_err(|e| e.to_string())?;
+    Ok(dst)
 }
 
 fn given_bid(text: &str) -> Result<Option<message::Bid>, String> {

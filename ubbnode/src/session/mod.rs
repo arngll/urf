@@ -29,6 +29,7 @@ use urf::circuit::Outbound;
 use urf::monitor::wire::Observed;
 use urf::port;
 use urf::station;
+use urf::transport::Protocol;
 use userd_client::auth::{FailedLogins, Role, Roles};
 use userd_client::sessions::{Lines, Seat, Sessions};
 
@@ -213,6 +214,7 @@ pub(crate) struct State {
     pub last_activity: Instant,
     /// The address this session reached.
     node_id: station::Id,
+    over_the_air: bool,
     sessions: Sessions,
     doing: Option<doing::Doing>,
     outbound: Option<Arc<dyn Outbound>>,
@@ -239,6 +241,7 @@ impl State {
             started_at: Timestamp::now(),
             last_activity: Instant::now(),
             node_id,
+            over_the_air: false,
             sessions,
             doing: None,
             outbound: None,
@@ -246,6 +249,18 @@ impl State {
             listen: PortSet::default(),
             paclen: Paclen::default(),
             idle_timeout: Self::DEFAULT_IDLE_TIMEOUT,
+        }
+    }
+
+    pub(crate) fn called_over(self, protocol: Protocol) -> Self {
+        Self { over_the_air: protocol.is_over_the_air(), ..self }
+    }
+
+    pub(crate) fn caller(&self) -> urf_mail::Caller {
+        match self.proven {
+            Proven::Callsign(_) => urf_mail::Caller::Proved,
+            Proven::Nothing if self.over_the_air => urf_mail::Caller::OverTheAir,
+            Proven::Nothing => urf_mail::Caller::Unproved,
         }
     }
 

@@ -215,6 +215,7 @@ pub async fn run(mode: Mode, caller: Caller) -> anyhow::Result<()> {
     let calls = Calls::new(caller.id, sources, packet.clone(), seat.clone());
     let proven = caller.proven(&users.auth).await;
     let state = crate::session::State::new(caller.id, proven, my_id, sessions.clone())
+        .called_over(caller.protocol)
         .seated(seat)
         .carried_by(outbound)
         .on_link(link);

@@ -95,6 +95,13 @@ impl Protocol {
             Self::Http => "http",
         }
     }
+
+    pub fn is_over_the_air(self) -> bool {
+        match self {
+            Self::Ax25 | Self::Netrom | Self::Rose => true,
+            Self::Telnet | Self::Ssh | Self::Sftp | Self::Http => false,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]

@@ -501,15 +501,45 @@ password of every caller and has no setting that turns the check off, so
 each call it places is for a caller who proved the callsign the call is
 made from.
 
-For an interactive session the decision is made once, by the program that starts the session's
-program, and is kept with the caller as `Caller::may_transmit`.  stationd
-tells `telnet` what the listener allows a caller who has proved nothing
+For an interactive session the decision is made once, by the program
+that starts the session's program, and is kept with the caller as
+`Caller::may_transmit`.  stationd tells `telnet` what the listener allows
+a caller who has proved nothing
 ([handlers](../../stationd/design/handlers.md)).  The session's program is
 told in the environment, as `URF_MAY_TRANSMIT`.  `ubbnode`
 places the calls its user asks for, so it enforces the decision, in
 `ubbnode/src/calls.rs`.  `ubbnode` is also told whether the caller
 proved the callsign, and keeps what the session has proved since as
-`session::Proven`, which decides sysop rights and not transmission.
+`session::Proven`, which decides sysop rights and who may send mail to
+the Internet, but not transmission.
+
+## Who may send mail to the Internet
+
+Mail to an Internet address leaves through the operator's account with an
+Internet mail provider, and the provider holds the operator to account
+for it.  If any caller could send it, anybody who can reach the telnet
+port could send spam under a callsign they typed.  A caller from the
+Internet may therefore send to an Internet address only after proving who
+they are in the same session, with a password, an SSH key, a one-time
+password or SRP.  A caller over the air may send to one without proving
+anything, for the reason given above for transmission.  Anybody may send
+to a station or to a bulletin category.
+
+`urf_mail::Caller` says which of the three a caller is, and
+`Caller::may_send_to` is the rule.  A program that takes a message from a
+caller asks it as soon as the address is known, before it takes the body,
+and gives the caller the reason if the answer is no.  Nothing is stored.
+In `ubbnode` the answer can change during a session, because a telnet
+caller who proves the callsign with `PASSWORD` at the node may send to the
+Internet from then on.  SMTP and the web's mail form take messages only
+from a caller who has logged in.  A news article cannot be addressed to
+the Internet at all.
+
+A forwarding partner is not a caller in this sense.  What a partner
+forwards was entered at another station, and it is routed whatever its
+address.  A user's own program that speaks the FBB protocol is not
+offered B2, and the other forms of the protocol cannot name an Internet
+address.
 
 ## The client
 
