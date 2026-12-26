@@ -130,6 +130,7 @@ static ROSE: Section = Section {
         key("window", Type::Value),
         key("paclen", Type::Value),
         key("out-of-order", Type::Value),
+        key("user-access", Type::Value),
         key("user-port", Type::Value),
     ],
 };

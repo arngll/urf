@@ -350,7 +350,7 @@ impl Inner {
             random: rose.random,
             clock: jiff::Timestamp::now,
             coverage: node.coverage,
-            user_port: rose.config.user_port,
+            user_port: rose.config.user_access.and_then(|access| access.port),
             users: rose.users.clone(),
             tap: rose.tap.clone(),
         };

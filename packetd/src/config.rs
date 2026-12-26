@@ -413,9 +413,14 @@ pub(crate) struct RoseConfig {
     pub(crate) params: protocol::rose::state::Params,
     /// How long a neighbor that cannot be reached is passed over.
     pub(crate) out_of_order: Duration,
+    pub(crate) user_access: Option<UserAccess>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct UserAccess {
     /// The port calls for this switch that no listener takes are put
     /// through to its users on, if any.
-    pub(crate) user_port: Option<port::Num>,
+    pub(crate) port: Option<port::Num>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1101,8 +1106,8 @@ fn port_named(
 /// The `rose` block: `address`, `route "<prefix>" via="CALL" port=N`
 /// lines (the mask is the prefix's digits unless `mask=` says), the
 /// call's timers in seconds (`t1`, `t2`, `t3`, `hold-back`, `idle`)
-/// and `window`, `paclen`, `out-of-order`, `coverage` and
-/// `user-port`.
+/// and `window`, `paclen`, `out-of-order`, `coverage`,
+/// `user-access` and `user-port`.
 fn parse_rose(
     doc: &kdl::KdlDocument,
     ports: &BTreeMap<port::Name, PortConfig>,
@@ -1115,12 +1120,30 @@ fn parse_rose(
         Ok(RoseConfig {
             params: parse_rose_params(children)?,
             out_of_order: parse_out_of_order(children)?,
-            user_port: kdl_str(children, "user-port")?
-                .map(|name| port_named(&name, "user-port", ports))
-                .transpose()?,
+            user_access: parse_user_access(children, ports)?,
         })
     };
     read().map(Some).map_err(|e| e.under("rose").into())
+}
+
+fn parse_user_access(
+    children: &kdl::KdlDocument,
+    ports: &BTreeMap<port::Name, PortConfig>,
+) -> Result<Option<UserAccess>, Invalid> {
+    let port = kdl_str(children, "user-port")?;
+    if kdl_bool(children, "user-access")?.unwrap_or(true) {
+        let port = port.map(|name| port_named(&name, "user-port", ports)).transpose()?;
+        return Ok(Some(UserAccess { port }));
+    }
+    match port {
+        Some(name) => Err(invalid(
+            "user-port",
+            name,
+            "user-access #false leaves ROSE users to a client, \
+             and packetd puts no call through to one",
+        )),
+        None => Ok(None),
+    }
 }
 
 /// How long a ROSE neighbor that cannot be reached is out of order:

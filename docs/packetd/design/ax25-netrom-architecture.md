@@ -4178,7 +4178,8 @@ nodes sets it as long as the messages its calls carry, so each goes as
 one packet);
 `out-of-order`, how long a neighbor that cannot be reached is passed
 over, 60 to 600 seconds and 120 when unset, Linux's `link_fail_timeout` bounds and default;
-and `user-port`, the port a call for this switch
+`user-access`, whether packetd gives users access to the network itself,
+`#true` when unset; and `user-port`, the port a call for this switch
 that no listener takes is put through to its user on (W2VY's
 USERPORT), none when unset, when such a call is refused as before.
 
@@ -4234,7 +4235,28 @@ kernel: `rose_route_frame` (`net/rose/rose_route.c`) takes only PID
 access is in userspace.  Both directions are packetd's, applications
 first, then the user port.
 
-`docs/packetd/formal/digipeat.tla` models the decision, checked with TLC: a
+A station whose ROSE user access is a client's, such as FPAC's `fpad`
+through lsockemud, sets `user-access #false`, and packetd then does
+neither, whether the client is running or not.  A client's digipeater
+endpoint and its ROSE listeners are offered what they always are, since
+both come before packetd's own user access.  What they do not take is
+handled as by a node that has no user access.  The hop that names this
+station in a user's request is a digipeater like any other: a port that
+digipeats repeats the frame, one that does not ignores it, and either
+way nothing answers, so the user's TNC gives up after its retries.  A
+call for this node's address or coverage that no listener takes is
+cleared at once as network congestion, diagnostic 120, as it is when no
+`user-port` is set, and a call placed at this node to such an address is
+refused in the same way.  `user-access #false` with a `user-port`
+contradicts itself and is refused when the configuration is read.  The
+two keys are read into one value, `Option<UserAccess>`, which holds the
+user port; the switch is given the way to the ROSE thread for users'
+links only when there is one (`switch_over`), and the ROSE thread the
+user port (`Stack::restart_rose`), so neither looks at the setting
+again (urf-ln5.19.18).
+
+`docs/packetd/formal/digipeat.tla` models the decision of a switch that
+gives user access, checked with TLC: a
 ROSE switch takes a frame as a user's link exactly when the next hop is
 the node's address or one the switch repeats as, with an address after it
 (`TakenExactly`), such a frame is neither delivered nor retransmitted,
@@ -4283,7 +4305,8 @@ the link up (`rose_splice_leaves_link.cfg`) is found.
 
 The switch does the uplink's routing (`route_ax25`, `user_access`,
 `answer_user`), and only while a ROSE thread takes users' links, which
-is to say while the node has a `rose` block, and no client's digipeater
+is to say while the node has a `rose` block without `user-access #false`,
+and no client's digipeater
 endpoint listens at the hop, since one that does is rung instead
 (packet-api.md, DG4): the run of its hops next in line is repeated as
 usual up to the hop with an address after it, which is not.  A SABM, or
@@ -4395,6 +4418,14 @@ rose {
     paclen 1024             // a message up to 1024 bytes goes as one DATA packet
     out-of-order 120        // seconds a neighbor that cannot be reached is passed over
     user-port "vhf"         // where calls no listener takes reach their users
+}
+```
+
+A station that leaves its ROSE users to a client has this instead:
+
+```kdl
+rose {
+    user-access #false
 }
 ```
 

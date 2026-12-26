@@ -139,20 +139,34 @@ decide which of the two does each.
 
 While `fpad` is listening as a digipeater at its callsigns, it receives
 the connection requests sent through them.  While it is stopped or
-restarting, packetd handles those requests as it does when there is no
-such program.  If a request goes through one of the station's own
-callsigns followed by a ROSE address, packetd answers it and places the
-ROSE call for the user itself.  If a ROSE call is made to the station's
-address and no program is listening for it, packetd puts it through to a
-user on the port named by `user-port` in the `rose` block of its
-configuration, if that is set.  Users are therefore still served while
-`fpad` is down, but by packetd and in a different way.
+restarting, packetd, unless it is told not to, handles those requests as
+it does when there is no such program.  If a request goes through one of
+the station's own callsigns followed by a ROSE address, packetd answers
+it and places the ROSE call for the user itself.  If a ROSE call is made
+to the station's address and no program is listening for it, packetd puts
+it through to a user on the port named by `user-port` in the `rose` block
+of its configuration, if that is set.  Users are therefore still served
+while `fpad` is down, but by packetd and in a different way.
 
-To leave calls from the network to FPAC alone, leave `user-port` out of
-packetd's configuration.  packetd has no setting that stops it from
-answering a user's request through one of its own callsigns.  If a
-callsign is used only by FPAC, and packetd does not hold it on the port,
-nothing answers requests through it while `fpad` is down.
+To leave ROSE users to FPAC alone, set `user-access #false` in the `rose`
+block of packetd's configuration:
+
+```kdl
+rose {
+    user-access #false
+}
+```
+
+packetd then never answers a user's request through one of its callsigns
+and never puts a ROSE call through to a user, whether or not `fpad` is
+running.  `fpad` still receives everything it listens for.  While it is
+down, a user who connects through the station gets no answer, and the
+user's TNC gives up after its retries.  packetd may repeat the request,
+as it repeats any frame that names the station as a digipeater, if the
+port is set to digipeat.  A ROSE call to the station's address that no
+program is listening for is cleared at once, with the cause for network
+congestion (5) and diagnostic 120.  packetd refuses a configuration that
+has both `user-access #false` and a `user-port`.
 
 `fpad` sets the station's ROSE routes.  When it starts, it clears the
 ROSE routing table and then adds the routes listed in its own

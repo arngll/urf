@@ -312,12 +312,13 @@ fn switch_over(
         ports.iter().map(|p| (p.id, Arc::clone(&p.mac))).collect();
     let (switch, mgmt_rx) =
         switch::Handle::with_max_links(Arc::new(switch_ports), config.node.max_links);
+    let user_access = config.rose.as_ref().and_then(|rose| rose.user_access);
     let switch = switch
         .with_taps(switch::Taps {
             netrom: config.netrom.as_ref().map(|_| netrom_tap_tx),
             rose: config.rose.as_ref().map(|_| rose_tap_tx),
         })
-        .with_rose_users(config.rose.as_ref().map(|_| rose_users_tx));
+        .with_rose_users(user_access.map(|_| rose_users_tx));
     (switch, mgmt_rx)
 }
 
