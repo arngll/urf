@@ -167,20 +167,14 @@ impl MonitorLog {
     }
 }
 
-/// Whether a subscriber continues after a frame.
-pub enum Flow {
-    Continue,
-    Stop,
-}
-
 /// A subscriber that receives each event the monitor broadcasts.
 pub trait Sink: Send + 'static {
-    fn take(&mut self, event: Event) -> impl Future<Output = Flow> + Send;
+    fn take(&mut self, event: Event) -> impl Future<Output = ()> + Send;
 }
 
-/// Run `sink` over the monitor broadcast until the sink stops, the channel
-/// closes, or `cancel` is canceled.  A subscriber that lags loses frames,
-/// and each lag is logged once.
+/// Run `sink` over the monitor broadcast until the channel closes or
+/// `cancel` is canceled.  A subscriber that lags loses frames, and each
+/// lag is logged once.
 pub fn subscribe(
     monitor_tx: &tokio::sync::broadcast::Sender<Event>,
     name: &'static str,
@@ -194,11 +188,7 @@ pub fn subscribe(
                 biased;
                 () = cancel.cancelled() => break,
                 result = rx.recv() => match result {
-                    Ok(event) => {
-                        if matches!(sink.take(event).await, Flow::Stop) {
-                            break;
-                        }
-                    }
+                    Ok(event) => sink.take(event).await,
                     Err(tokio::sync::broadcast::error::RecvError::Lagged(n)) => {
                         log::warn!("{name} subscriber lagged, dropped {n} frames");
                     }
@@ -222,13 +212,12 @@ pub fn spawn_monitor_log(
 struct ToLog(MonitorLog);
 
 impl Sink for ToLog {
-    async fn take(&mut self, event: Event) -> Flow {
+    async fn take(&mut self, event: Event) {
         if let Event::Observed(seen) = &event
             && let Some(decoded) = DecodedFrame::read(seen)
         {
             self.0.push(decoded);
         }
-        Flow::Continue
     }
 }
 

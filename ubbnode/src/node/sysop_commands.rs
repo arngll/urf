@@ -6,15 +6,13 @@
 //!
 //! Design: [command-definitions](/docs/ubbnode/design/command-definitions.md)
 //!
-//! These commands act only on the station's sessions and stores: monitor
-//! capture, mail housekeeping, forwarding statistics, connect text, and
-//! messages to a session.  There are none for administering packetd (ports,
-//! routes, links, TNC parameters).
+//! These commands act only on the station's sessions and stores: mail
+//! housekeeping, forwarding statistics, connect text, and messages to a
+//! session.  There are none for administering packetd (ports, routes,
+//! links, TNC parameters).
 
 use crate::definitions::Binding;
 use crate::definitions::parsed_once;
-
-use tokio::sync::broadcast;
 
 use crate::definitions::Diagnostic;
 
@@ -29,7 +27,6 @@ use crate::definitions::bind::Reads;
 use crate::definitions::bind::Signature;
 use crate::session::State;
 use async_trait::async_trait;
-use urf::monitor::wire::Event;
 
 /// The definitions of the sysop's commands.
 pub(crate) const DEFINITIONS: &str = include_str!("definitions/sysop.kdl");
@@ -45,9 +42,7 @@ pub(crate) struct SysopHandles {
     pub config: std::sync::Arc<urf_config::Config>,
     pub sessions: userd_client::sessions::Sessions,
     pub hadr: messagesd_client::hadr::Handle,
-    pub monitor_tx: broadcast::Sender<Event>,
     pub forward: messagesd_client::forward::Handle,
-    pub capture: crate::capture::Capture,
     pub aprs: Option<super::service_commands::AprsHandles>,
 }
 
@@ -59,14 +54,12 @@ pub(crate) enum SysopCommands {
         which: usize,
         text: String,
     },
-    MonitorToFile,
     Maintenance,
     ForwardStats,
 }
 
 const SIGNATURES: &[Signature] = &[
     Signature { operation: "ctext", params: &[], quals: &[] },
-    Signature { operation: "monitor-to-file", params: &[], quals: &[] },
     Signature { operation: "maint", params: &[], quals: &[] },
     Signature { operation: "fwdstat", params: &[], quals: &[] },
     Signature {
@@ -79,14 +72,6 @@ const SIGNATURES: &[Signature] = &[
     },
 ];
 
-/// Toggle monitor-to-file.  Returns the new enabled state.
-fn toggle_mon_to_file(handles: &SysopHandles) -> bool {
-    let enabled =
-        handles.capture.toggle(&handles.monitor_tx, handles.config.storage.data_dir.clone());
-    log::info!("MONTOFILE: monitor-to-file {}", if enabled { "enabled" } else { "disabled" });
-    enabled
-}
-
 impl Bound for SysopCommands {
     const NAME: &'static str = "SysopCommands";
 
@@ -97,7 +82,6 @@ impl Bound for SysopCommands {
     fn bind(operation: &str, bound: &Invocation<'_>) -> Result<Self, Diagnostic> {
         match operation {
             "ctext" => Ok(Self::ConnectText),
-            "monitor-to-file" => Ok(Self::MonitorToFile),
             "maint" => Ok(Self::Maintenance),
             "fwdstat" => Ok(Self::ForwardStats),
             "send" => Ok(Self::Say {
@@ -121,13 +105,6 @@ impl Commands for SysopCommands {
         match self {
             Self::ConnectText => {
                 Ok(Evaluated::text(crate::commands::cmd_ctext(&context.config).format()))
-            }
-            Self::MonitorToFile => {
-                let enabled = toggle_mon_to_file(context);
-                Ok(Evaluated::text(format!(
-                    "Monitor to file: {}\n",
-                    if enabled { "ON" } else { "OFF" }
-                )))
             }
             Self::Maintenance => {
                 Ok(Evaluated::text(match context.forward.run_housekeeping().await {
@@ -184,15 +161,12 @@ mod tests {
         let config = urf_config::testing::config();
         let config = std::sync::Arc::new(config);
         let messagesd = messagesd::test_util::served().client;
-        let (monitor_tx, _) = tokio::sync::broadcast::channel(16);
         let handles = SysopHandles {
             aprs: None,
             config: std::sync::Arc::clone(&config),
             sessions,
             hadr: messagesd.hadr.clone(),
-            monitor_tx,
             forward: messagesd.forward(&[]),
-            capture: crate::capture::Capture::default(),
         };
         let parser =
             DefinitionsParser::<SysopCommands>::new(Binding::compiled_in(DEFINITIONS), handles);

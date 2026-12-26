@@ -15,14 +15,13 @@ pub fn spawn_mheard_updater(
 struct ToHeard(crate::mheard::Handle);
 
 impl urf::monitor::Sink for ToHeard {
-    async fn take(&mut self, event: Event) -> urf::monitor::Flow {
+    async fn take(&mut self, event: Event) {
         if let Event::Heard(station) = &event
             && let Some(heard) = heard(station)
             && let Err(e) = self.0.update(&heard)
         {
             log::warn!("heard-stations store: {e}");
         }
-        urf::monitor::Flow::Continue
     }
 }
 

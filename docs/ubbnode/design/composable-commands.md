@@ -104,7 +104,7 @@ These are the commands of each parser.  The definitions are in
 - APRS, APRSSEND
 
 **Sysop** (only for a session that has proved it is the sysop's):
-- GETPORTCTEXT, MONTOFILE, MAINT, FWDSTAT, SEND
+- GETPORTCTEXT, MAINT, FWDSTAT, SEND
 - APRS with OBJECT KILL, if APRS is configured
 
 HELP, `?` and PASSWORD are in none of these.  `TextUi` reads them before

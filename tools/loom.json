@@ -51,7 +51,6 @@
       "ubbnode_loom"
     ],
     "models": [
-      "ubbnode capture::loom_models::two_toggles_at_once_start_one_capture_and_stop_it",
       "ubbnode session::loom_models::a_write_is_cut_at_one_paclen_however_paclen_changes_during_it",
       "ubbnode session::loom_models::two_paclens_set_at_once_leave_one_of_them"
     ]

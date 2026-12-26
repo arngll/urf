@@ -222,14 +222,7 @@ pub async fn run(mode: Mode, caller: Caller) -> anyhow::Result<()> {
 
     let station =
         StationView { my_id, my_alias: config.node_alias().cloned(), config: config.clone() };
-    let handles = Handles {
-        packet,
-        sessions,
-        monitor_tx,
-        capture: crate::capture::Capture::default(),
-        calls,
-        forward: forward.clone(),
-    };
+    let handles = Handles { packet, sessions, monitor_tx, calls, forward: forward.clone() };
     let services = ServiceHandles {
         aprs: connect_aprs(&config),
         bbs_config: crate::bbs::BbsConfig::from_station_config(&config),

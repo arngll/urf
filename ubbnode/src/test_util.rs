@@ -122,7 +122,6 @@ impl TestStation {
             packet: self.packet.clone(),
             sessions: self.sessions.clone(),
             monitor_tx: self.monitor_tx.clone(),
-            capture: crate::capture::Capture::default(),
             calls: crate::calls::Calls::new(self.my_id, sources, self.packet.clone(), None),
             forward: self.forward(),
         }
