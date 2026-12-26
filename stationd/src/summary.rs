@@ -13,7 +13,7 @@ use urf_config::programs::CommandLine;
 use urf_config::services::{
     Address, GatewayCall, GatewayServiceConfig, ServicesConfig, TcpBinding,
 };
-use urf_config::{ForwardRemoteConfig, ForwardVia, MailConfig, Security, TncConfig};
+use urf_config::{ForwardRemoteConfig, ForwardVia, Forwarding, MailConfig, Security, TncConfig};
 
 pub fn summary(sc: &urf_config::Config) -> Vec<String> {
     let mut out = station_lines(sc);
@@ -252,7 +252,7 @@ fn bbs_lines(mail: &MailConfig) -> Vec<String> {
         ));
     }
     if let Some(abtp) = &mail.abtp {
-        out.push(format!("abtp: answers at {}", addresses(abtp.address())));
+        out.push(format!("abtp: answers at {}", addresses_or(abtp.address(), "no address")));
     }
     out
 }
@@ -260,15 +260,13 @@ fn bbs_lines(mail: &MailConfig) -> Vec<String> {
 fn program_lines(svc: &ServicesConfig) -> Vec<String> {
     let mut out = Vec::new();
     if let Some(chat) = &svc.chat {
-        out.push(format!("chat: answers at {}", addresses(&chat.address)));
+        out.push(format!("chat: answers at {}", addresses_or(&chat.address, "the node prompt")));
     }
     if let Some(convers) = &svc.convers {
-        let where_at = if convers.address.is_empty() {
-            "the node prompt".to_owned()
-        } else {
-            addresses(&convers.address)
-        };
-        out.push(format!("convers: answers at {where_at}"));
+        out.push(format!(
+            "convers: answers at {}",
+            addresses_or(&convers.address, "the node prompt")
+        ));
     }
     out.extend(bound("relay", svc.relay.as_ref().map(|s| &*s.tcp)));
     for spawn in &svc.spawn {
@@ -279,7 +277,7 @@ fn program_lines(svc: &ServicesConfig) -> Vec<String> {
         out.push(format!(
             "spawn {}: {command}, answers at {}",
             spawn.name,
-            addresses(&spawn.address)
+            addresses_or(&spawn.address, "no address")
         ));
     }
     out.extend(svc.gateway.iter().map(gateway));
@@ -306,7 +304,8 @@ fn gateway(gateway: &GatewayServiceConfig) -> String {
         GatewayCall::Ax25 { port, dst, via } => (dst, ax25_route(port, via)),
         GatewayCall::Netrom { dst } => (dst, "NET/ROM".to_owned()),
     };
-    format!("gateway {name}: calls {dst} over {over}, answers at {}", addresses(address))
+    let answers = addresses_or(address, "no address");
+    format!("gateway {name}: calls {dst} over {over}, answers at {answers}")
 }
 
 fn isp_line(isp: &urf_config::IspConfig) -> String {
@@ -345,14 +344,19 @@ fn addresses(address: &[Address]) -> String {
     address.iter().map(ToString::to_string).collect::<Vec<_>>().join(", ")
 }
 
+fn addresses_or(address: &[Address], none: &str) -> String {
+    if address.is_empty() { none.to_owned() } else { addresses(address) }
+}
+
 fn partner(p: &ForwardRemoteConfig) -> String {
     let id = &p.id;
-    let protocol = match &p.abtp {
-        Some(abtp) => match &abtp.id {
+    let protocol = match (&p.abtp, &p.forwarding) {
+        (Some(abtp), _) => match &abtp.id {
             Some(call) => format!("ABTP at {call}"),
             None => "ABTP".to_string(),
         },
-        None => "FBB".to_string(),
+        (None, Forwarding::Fbb { .. }) => "FBB".to_string(),
+        (None, Forwarding::Mbl { .. }) => "MBL".to_string(),
     };
     let via = match &p.via {
         ForwardVia::Netrom => "NET/ROM".to_string(),
