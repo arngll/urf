@@ -102,6 +102,21 @@ fn a_held_message_is_answered_as_held_when_the_notice_to_the_sysop_cannot_be_sto
 }
 
 #[test]
+fn a_message_from_a_name_with_a_slash_is_refused_and_not_stored_even_if_a_filter_would_hold_it() {
+    let store = store();
+    let filters = MailFilterConfig { bad_words: vec!["spam".into()], ..Default::default() };
+    let rules = Rules { filters, sysop: sysop::Address::Mailbox };
+    let to_ann = Delivery {
+        from: urf_mail::message::testing::originator("W1AW/4"),
+        dst: message::Destination::Email("ann@example.org".parse().unwrap()),
+        ..note(b"spam")
+    };
+    let refused = rules.accept(&store, &to_ann, None, NOW);
+    assert!(matches!(refused, Err(Rejection::Filtered)), "{refused:?}");
+    assert_eq!(store.message_count().unwrap(), 0);
+}
+
+#[test]
 fn a_message_addressed_to_what_names_no_addressees_area_is_refused() {
     let rules = Rules::default();
     for (msg_type, to) in [

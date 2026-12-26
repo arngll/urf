@@ -75,7 +75,10 @@ async fn a_failed_login_is_refused_and_the_user_is_asked_again() {
     let station = running().await;
     let mut telnet = telnet(&station, "HI", false).await;
     telnet.is_told("no call\r").await;
-    assert_eq!(telnet.says("user: ").await, "no call\r\nThat is not a callsign.\r\nuser: ");
+    assert_eq!(
+        telnet.says("user: ").await,
+        "no call\r\nThat is not a callsign. Type the callsign alone, such as W1AW.\r\nuser: "
+    );
     telnet.is_told("kz2x\rwrong\r").await;
     assert_eq!(telnet.says("user: ").await, "kz2x\r\npassword: \r\nInvalid password\r\nuser: ");
     station.users.auth.set_flags(&who("KZ2X"), Flags::DISABLED).await.unwrap();

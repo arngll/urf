@@ -589,6 +589,28 @@ mod tests {
     }
 
     #[test]
+    fn a_message_whose_sender_has_a_slash_in_the_name_is_not_deliverable() {
+        let to_ann = Destination::Email("ann@example.org".parse().unwrap());
+        assert!(!is_deliverable(&originator("W1AW/4"), &to_ann));
+        assert!(!is_deliverable(&originator("W1AW/4"), &station("K1ABC", "")));
+        assert!(is_deliverable(&originator("W1AW"), &to_ann));
+        assert!(is_deliverable(&originator("W1AW"), &station("K1ABC", "")));
+    }
+
+    #[test]
+    fn an_email_sender_may_have_a_slash_but_not_when_the_message_would_be_in_no_area() {
+        let slashed = originator("SMTP:a/b@example.com");
+        let to_ann = Destination::Email("ann@example.org".parse().unwrap());
+        assert!(is_deliverable(&slashed, &station("K1ABC", "")));
+        assert!(!is_deliverable(&slashed, &to_ann));
+    }
+
+    #[test]
+    fn a_message_to_what_is_not_an_addressee_is_not_deliverable() {
+        assert!(!is_deliverable(&originator("W1AW"), &station("WX/NE", "")));
+    }
+
+    #[test]
     fn a_name_is_the_path_of_an_area_and_then_a_number() {
         assert_eq!(name("N7LEM/SENT/3").to_string(), "/N7LEM/SENT/3");
         assert_eq!(name("/KZ2X/3").to_string(), "/KZ2X/3");

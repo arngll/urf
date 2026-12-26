@@ -587,6 +587,25 @@ fn a_known_bid_is_declined_and_the_rest_accepted() {
 }
 
 #[test]
+fn a_proposal_from_a_name_with_a_slash_is_declined() {
+    let forwarding = Forwarding::new(vec![], id("TEST"));
+    let store = stores_at(&id("KZ2X")).messages;
+    let slashed = Proposal::Message(proposal::Message {
+        format: Kind::Binary,
+        header: proposal::Header {
+            msg_type: message::Type::Bulletin,
+            from: originator("W1AW/4"),
+            to: recipient("WX"),
+            at_bbs: urf_mail::message::At::new("WW"),
+            bid: urf_mail::message::Bid::new("1_W1AW").unwrap(),
+        },
+        size: 4,
+    });
+
+    assert_eq!(forwarding.dispositions(&[slashed], &store), vec![Disposition::Reject]);
+}
+
+#[test]
 fn a_message_entered_here_and_proposed_back_is_declined() {
     let forwarding = Forwarding::new(vec![], id("KZ2X"));
     let store = stores_at(&id("KZ2X")).messages;
