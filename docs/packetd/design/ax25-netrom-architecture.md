@@ -2981,7 +2981,8 @@ far end that rejects as many times in a row as the modulus has
 numbers with nothing acknowledged since is not following the
 sequence at all: the call is reset (ukza-1nl.27).  T1,
 T2 and a goodbye's 180 seconds running out clear the call, to end as
-`Closed::Timeout`; T3
+`Closed::Timeout`, except that a goodbye said because packetd is stopping
+ends it as `Local`; T3
 running out ends it as what it was cleared for; the far end's CLEAR
 REQUEST is confirmed and ends it as `Refused` (in state 1) or `Peer`,
 and its confirmation of ours, or its CLEAR REQUEST crossing ours, as `Local`, or as
@@ -3111,7 +3112,13 @@ the first to run out ends the wait: T1 until the call is accepted, T2
 while a reset is unconfirmed, the idle timer where there is one, and the
 neighbor's restart.  The CLEAR REQUEST carries the goodbye's own cause
 and diagnostic, but the session is told that the call timed out, since
-some of what it wrote may not have been delivered.  The cost is that a
+some of what it wrote may not have been delivered.  A call that packetd
+clears because it is stopping (`stop`) has the same goodbye and the same
+180 seconds, and its session is told that packetd is stopping whether the
+goodbye was acknowledged or its time ran out.  The first goodbye said to a
+call is the one that counts, so a call its session had already hung up on
+when packetd was told to stop still ends as timed out, and a session that
+hangs up with a cause and then goes does not lose the cause.  The cost is that a
 far end that is RNR for longer than 180 seconds loses what it had not
 yet acknowledged (urf-ln5.19.34).
 

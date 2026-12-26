@@ -622,8 +622,7 @@ impl Rose {
             .map(|(key, _)| *key)
             .collect();
         for key in done {
-            let Clear { cause, diagnostic } = GOODBYE;
-            self.drive(key, |c| c.goodbye(Cause::from(cause), diagnostic));
+            self.drive(key, Call::stop);
         }
         for key in self.transits.keys().copied().collect::<Vec<_>>() {
             if let Some(switched) = self.forget_side(key) {
