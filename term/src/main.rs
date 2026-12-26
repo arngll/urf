@@ -93,3 +93,6 @@ async fn gone(over: &CancellationToken, hung_up: &CancellationToken) {
     over.cancelled().await;
     let _ = tokio::time::timeout(GRACE, hung_up.cancelled()).await;
 }
+
+#[cfg(test)]
+mod tests;
