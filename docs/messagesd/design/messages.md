@@ -394,6 +394,10 @@ as UTF-8 and show U+FFFD for what is not, and `MessageContent::text` does
 this for the programs that read a message whole.  The filters look for
 words in a text made in the same way, which is used for nothing else.
 
+A body may have a NUL in it, and RFC 3501 allows none in what an IMAP
+server sends.  `imap` sends a space in its place, so the size that it gives
+for a message is still the size of what it sends.
+
 The gateway to an Internet provider sends a body on, so it keeps the bytes
 too.  A body that is UTF-8 goes as such, and one that is not goes with the
 charset `unknown-8bit`, the name that RFC 1428 gives to text whose

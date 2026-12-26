@@ -916,11 +916,11 @@ fn build_body_item(
         BodyItem::Section { section, partial, .. } => {
             let headers = rfc822::headers(header, body, node_id);
             let data = section_text(section.as_ref(), &headers, body)
-                .and_then(|text| Literal::try_from(octets(text, *partial)).ok());
+                .map(|text| literal(octets(text, *partial)));
             MessageDataItem::BodyExt {
                 section: section.clone(),
                 origin: partial.map(|(origin, _)| origin),
-                data: NString(data.map(IString::Literal)),
+                data: NString(data),
             }
         }
     }
@@ -1146,8 +1146,17 @@ fn string_to_nstring(s: &str) -> NString<'static> {
         NString(Some(istr))
     } else {
         // Fall back to literal for strings that can't be quoted.
-        NString(Literal::try_from(s.as_bytes().to_vec()).ok().map(IString::Literal))
+        NString(Some(literal(s.as_bytes().to_vec())))
     }
+}
+
+fn literal(mut octets: Vec<u8>) -> IString<'static> {
+    for octet in &mut octets {
+        if *octet == b'\0' {
+            *octet = b' ';
+        }
+    }
+    IString::Literal(Literal::try_from(octets).expect("the octets have no NUL"))
 }
 
 #[cfg(test)]
