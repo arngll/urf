@@ -1708,3 +1708,63 @@ fn a_ctrl_z_in_the_body_of_an_mbl_message_is_not_sent() {
         FwdAction::Send(b"SP K1ABC @ NOAM\rHi\rHello\r\nK 1\r\n>/EX\r\nSB ALL\r\n/EX\r".to_vec())
     );
 }
+
+fn after_the_container(container: &[u8]) -> (Vec<FwdAction>, Transition) {
+    let session = AwaitingSid::new_outgoing(&partner(), vec![]);
+    let (_, next) = greeted(session, "[WL2K-4.0-B2FH$]");
+    let (_, next) = step_line(expect_line(next), "FC EM BID_RX 100 50 0");
+    let next = accept_all(step_line(expect_line(next), "F>").1);
+    let Transition::Binary(receiving) = next else { panic!("expected Binary, got {next:?}") };
+    let compressed = lzhuf::compress(container, lzhuf::Framing::B1).unwrap();
+    receiving.process_data(&mut transfer::encode("BID_RX", &compressed, 0).unwrap())
+}
+
+#[test]
+fn a_b2_message_with_a_latin_1_subject_is_stored_with_the_subject_read_lossily() {
+    let (actions, next) = after_the_container(
+        b"MID: BID_RX\r\nDate: 2024/01/15 14:30\r\nType: Private\r\nFrom: W1AW\r\nTo: N7LEM\r\n\
+          Subject: Gr\xfcsse\r\nBody: 5\r\n\r\nHello",
+    );
+    assert_eq!(
+        actions,
+        vec![
+            FwdAction::StoreMessage(Delivery {
+                msg_type: message::Type::Personal,
+                from: "W1AW".into(),
+                dst: urf_mail::message::testing::station("N7LEM", ""),
+                bid: message::Bid::new("BID_RX"),
+                subject: "Gr\u{fffd}sse".into(),
+                body: bytes::Bytes::from_static(b"Hello"),
+                attachments: Vec::new(),
+            }),
+            FwdAction::Send(b"FF\r".to_vec()),
+        ]
+    );
+    assert!(matches!(next, Transition::Line(LinePhase::ReceivingProposals(_))), "{next:?}");
+}
+
+#[test]
+fn a_b2_container_that_cannot_be_read_goes_to_the_sysop_and_the_session_goes_on() {
+    let (actions, next) = after_the_container(
+        b"MID: BID_RX\r\nType: Private\r\nFrom: W1AW\r\nTo: N7LEM\r\nBody: 5\r\n\r\nHello",
+    );
+    assert_eq!(
+        actions,
+        vec![
+            FwdAction::StoreMessage(Delivery {
+                msg_type: message::Type::Personal,
+                from: "SYSTEM".into(),
+                dst: urf_mail::message::testing::station("SYSOP", ""),
+                bid: message::Bid::new("BID_RX"),
+                subject: "Unreadable message BID_RX".into(),
+                body: bytes::Bytes::from_static(
+                    b"The B2 message BID_RX cannot be read: missing Date header\r\n\r\n\
+                      MID: BID_RX\r\nType: Private\r\nFrom: W1AW\r\nTo: N7LEM\r\nBody: 5\r\n\r\nHello"
+                ),
+                attachments: Vec::new(),
+            }),
+            FwdAction::Send(b"FF\r".to_vec()),
+        ]
+    );
+    assert!(matches!(next, Transition::Line(LinePhase::ReceivingProposals(_))), "{next:?}");
+}
