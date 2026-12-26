@@ -363,3 +363,17 @@ fn no_category_of_bulletins_is_a_sent_area() {
     let listed = store.list_bulletins("N7LEM/SENT", message::Id(0), 100).unwrap();
     assert_eq!(listed, []);
 }
+
+#[test]
+fn a_serial_selects_its_message_in_the_area_it_is_listed_in_and_only_for_who_may_read_it() {
+    let store = test_store();
+    for (kind, to) in [(Bulletin, "WX"), (Personal, "N7LEM"), (Personal, "K1ABC")] {
+        store.create_message(new_message(kind, "W1AW", to, "Test", NOW), "text").unwrap();
+    }
+    let serial = |id| Selection::Serial(message::Id(id));
+    let n7lem = scope("N7LEM");
+    assert_eq!(picked(&store, &serial(1), &n7lem), ["/WX/1"]);
+    assert_eq!(picked(&store, &serial(2), &n7lem), ["/N7LEM/1"]);
+    assert_eq!(picked(&store, &serial(3), &n7lem), [] as [String; 0]);
+    assert_eq!(picked(&store, &serial(9), &n7lem), [] as [String; 0]);
+}

@@ -249,6 +249,7 @@ fn leaf() -> impl Strategy<Value = Selection> {
         Just(Selection::Mine),
         numbered(CALLS).prop_map(Selection::Numbered),
         area(CALLS).prop_map(Selection::Area),
+        (0u32..26).prop_map(|id| Selection::Serial(message::Id(id))),
         prop::sample::select(CALLS).prop_map(|c| Selection::From(c.into())),
         prop::sample::select(CALLS).prop_map(|c| Selection::To(c.into())),
         prop::sample::select(BBSS).prop_map(|b| Selection::At(message::At::new(b).unwrap())),
@@ -388,6 +389,7 @@ impl Case {
             Selection::Mine => h.dst.names("N7LEM"),
             Selection::Numbered(numbered) => m.places.iter().any(|p| names(numbered, p)),
             Selection::Area(area) => m.places.iter().any(|p| p.area == *area),
+            Selection::Serial(id) => h.id == *id,
             Selection::Listed(listed) => listed.iter().any(|entry| m.places.contains(&entry.name)),
             Selection::From(call) => h.from.is(call),
             Selection::To(call) => h.dst.names(call),
@@ -680,6 +682,7 @@ fn evaluate(reader: &Reader, which: &Selection, all: &[Shown]) -> Vec<Shown> {
             keep_shown(&|m| m.places.iter().any(|place| names(numbered, place)))
         }
         Selection::Area(area) => keep_shown(&|m| m.places.iter().any(|p| p.area == *area)),
+        Selection::Serial(id) => keep(&|h| h.id == *id),
         Selection::From(call) => keep(&|h| h.from.is(call)),
         Selection::To(call) => keep(&|h| h.dst.names(call)),
         Selection::At(bbs) => keep(

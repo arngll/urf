@@ -414,7 +414,7 @@ async fn bbs_normal_command_after_welcome() {
                 "  MOVE         Move messages from one area of yours to another\n",
                 "  REPLY        Reply to a message\n",
                 "  RMAREA       Remove an area that you made, when it is empty\n",
-                "  R[EAD]       Read messages\n",
+                "  R[EAD]       Read messages, by number or by the #serial that the beacon gives\n",
                 "  S[END]       Send a message: personal to a station, a bulletin to a category, or traffic\n",
                 "  UNFILE       Take messages out of an area of yours\n",
                 "  UNK[ILL]     Restore killed messages\n",

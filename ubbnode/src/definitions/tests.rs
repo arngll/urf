@@ -586,3 +586,14 @@ mod laws {
         }
     }
 }
+
+#[test]
+fn a_message_list_is_numbers_or_a_serial_after_a_number_sign() {
+    let read = |text| ValueType::MsgList.parse(text);
+    let serial = Value::MsgList(message::Selection::Serial(message::Id(1234)));
+    assert_eq!(read("#1234"), Some(serial));
+    assert_eq!(read("1234"), Some(numbers("1234")));
+    for not_one in ["#", "#x", "#1-5", "#1,2", "#-1", "# 1", "##1", "WX/#1", "#4294967296"] {
+        assert_eq!(read(not_one), None, "{not_one}");
+    }
+}

@@ -429,3 +429,71 @@ async fn asking_for_a_download_does_not_mark_the_message() {
     assert_eq!(say(&mut ui, "AREA").await, said("Area /N7LEM: 2 messages, 2 new.\n"));
     assert_eq!(say(&mut ui, "L").await, listing(&[HELLO, LUNCH]));
 }
+
+#[tokio::test]
+async fn a_message_is_read_by_the_serial_that_the_header_beacon_gives() {
+    let mut ui = ui_of(&station_with_mail().await, "N7LEM");
+    let snow = "Message /WX/2 B N\nFrom: KZ2X\nTo: WX\nSubject: Snow\n\ntext\n";
+    assert_eq!(say(&mut ui, "R #3").await, said(snow));
+    assert_eq!(say(&mut ui, "AREA WX").await, said("Area /WX: 2 messages, 1 new.\n"));
+    let opening = "Message /DX/1 B N\nFrom: W1AW\nTo: DX\nSubject: Opening\n\ntext\n";
+    assert_eq!(say(&mut ui, "R #6 #3").await, said(&format!("{opening}{snow}")));
+}
+
+#[tokio::test]
+async fn a_serial_that_names_no_message_or_one_of_anothers_is_refused_as_a_name_is() {
+    let mut ui = ui_of(&station_with_mail().await, "N7LEM");
+    assert_eq!(say(&mut ui, "R #99").await, said("Message not found.\n"));
+    assert_eq!(say(&mut ui, "R K1ABC/1").await, said("Not authorized to read this message.\n"));
+    assert_eq!(say(&mut ui, "R #5").await, said("Not authorized to read this message.\n"));
+    assert_eq!(
+        say(&mut ui, "R #x").await,
+        said("*** READ: which takes a message list, not \"#x\"\n")
+    );
+}
+
+#[tokio::test]
+async fn a_serial_is_taken_wherever_a_messages_name_is() {
+    let mut ui = n7lem_who_has_sent_four(&station_with_mail().await).await;
+    say(&mut ui, "MKAREA N7LEM/SAVED").await;
+    for (line, answered) in [
+        ("K #99", "Message not found.\n"),
+        ("K #5", "Not authorized to kill this message.\n"),
+        ("K #2", "Message /N7LEM/1 killed.\n"),
+        ("R #2", "Message /N7LEM/1 has been killed.\n"),
+        ("UNK #2", "Message /N7LEM/1 restored.\n"),
+        ("MARK TODO #1 #2", "2 added to todo.\n"),
+        ("FILE #1 N7LEM/SAVED", "Message /WX/1 filed as /N7LEM/SAVED/1.\n"),
+        ("DELIV #8", "Message /WX/3 is not traffic.\n"),
+        ("SR #99", "No such message.\n"),
+        ("SR #5", "That message is not yours.\n"),
+        ("SC #5 VK2DOT", "That message is not yours.\n"),
+    ] {
+        assert_eq!(say(&mut ui, line).await, said(answered), "{line}");
+    }
+    assert_eq!(say(&mut ui, "L #1").await, listing(&[RAIN]));
+    assert_eq!(say(&mut ui, "L [and [bulletins] #3]").await, listing(&[SNOW]));
+    assert_eq!(say(&mut ui, "L #5").await, said("No messages.\n"));
+}
+
+#[tokio::test]
+async fn a_serial_names_a_message_by_the_first_of_its_places_that_the_user_may_open() {
+    let messagesd = station_with_mail().await;
+    let mut ui = n7lem_who_has_sent_four(&messagesd).await;
+    say(&mut ui, "MKAREA N7LEM/SAVED").await;
+    say(&mut ui, "MOVE 1 N7LEM/SAVED").await;
+    let hello = "P N\nFrom: W1AW\nTo: N7LEM\nSubject: Hello\n\ntext\n";
+    assert_eq!(say(&mut ui, "R #2").await, said(&format!("Message /N7LEM/SAVED/1 {hello}")));
+    let mut sender = ui_of(&messagesd, "W1AW");
+    let read = hello.replacen("P N", "P Y", 1);
+    assert_eq!(
+        say_as(&mut sender, "W1AW", "R #2").await,
+        said(&format!("Message /W1AW/SENT/2 {read}"))
+    );
+    assert_eq!(say_as(&mut sender, "W1AW", "R #10").await, said("Message not found.\n"));
+    let mut sysop = ui_of(&messagesd, "KZ2X");
+    assert_eq!(
+        say_as_sysop(&mut sysop, "KZ2X", "K #10").await,
+        said("Message /N7LEM/SENT/4 killed.\n")
+    );
+}

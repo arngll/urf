@@ -1205,6 +1205,7 @@ mod selection_tests {
         assert_eq!(Selection::From(Sender::from(&call)).to_string(), "[from W1AW]");
         assert_eq!(Selection::To(Recipient::from(&call)).to_string(), "[to W1AW]");
         assert_eq!(Selection::At(At::new("ALLUS").unwrap()).to_string(), "[at ALLUS]");
+        assert_eq!(Selection::Serial(Id(1234)).to_string(), "#1234");
         assert_eq!(Selection::Bulletins(None).to_string(), "[bulletins]");
         assert_eq!(
             Selection::Or(Box::new(Selection::New), Box::new(Selection::Mine)).to_string(),

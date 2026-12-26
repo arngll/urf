@@ -130,6 +130,7 @@ fn leaf() -> impl Strategy<Value = Selection> {
         Just(Selection::Mine),
         prop::collection::vec(numbered(), 0..3).prop_map(Selection::Numbered),
         area().prop_map(Selection::Area),
+        any::<u32>().prop_map(|id| Selection::Serial(message::Id(id))),
         "[A-Z0-9]{0,8}".prop_map(|call| Selection::From(call.as_str().into())),
         "[A-Z0-9]{0,8}".prop_map(|call| Selection::To(call.as_str().into())),
         "[A-Z0-9.]{1,8}".prop_map(|bbs| Selection::At(message::At::new(&bbs).unwrap())),
