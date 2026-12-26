@@ -55,6 +55,7 @@ impl Connected {
 
     fn shown(&self) -> String {
         let sockets = support::proc_net(&self.near, "ax25");
+        let sockets = support::ax25_time_left_as_running(&sockets);
         let Some((_, after_the_address)) = sockets.trim_end().split_once(' ') else {
             return sockets;
         };
@@ -65,11 +66,17 @@ impl Connected {
 #[test]
 fn axctl_sets_the_timers_and_retries_of_a_live_connection() {
     let connected = Connected::start();
-    assert_eq!(connected.shown(), "ax0 KZ2X-1 KZ2Y-0 3 0 0 0 0 10 0 3 0 300 0 0 0 10 5 2 255 0 0");
+    assert_eq!(
+        connected.shown(),
+        "ax0 KZ2X-1 KZ2Y-0 3 0 0 0 0 10 0 3 running 300 running 0 0 10 5 2 255 0 0"
+    );
     for setting in [["t1", "5"], ["t2", "1"], ["t3", "200"], ["idle", "10"], ["n2", "7"]] {
         assert_eq!(connected.axctl(&setting), Exited::succeeded(""), "{setting:?}");
     }
-    assert_eq!(connected.shown(), "ax0 KZ2X-1 KZ2Y-0 3 0 0 0 0 5 0 1 0 200 0 10 0 7 2 2 255 0 0");
+    assert_eq!(
+        connected.shown(),
+        "ax0 KZ2X-1 KZ2Y-0 3 0 0 0 0 5 0 1 running 200 running 10 0 7 2 2 255 0 0"
+    );
 }
 
 #[test]
@@ -77,7 +84,10 @@ fn axctl_window_and_paclen_show_in_proc_net_ax25_as_the_kernel_showed_them() {
     let connected = Connected::start();
     assert_eq!(connected.axctl(&["window", "3"]), Exited::succeeded(""));
     assert_eq!(connected.axctl(&["paclen", "100"]), Exited::succeeded(""));
-    assert_eq!(connected.shown(), "ax0 KZ2X-1 KZ2Y-0 3 0 0 0 0 10 0 3 0 300 0 0 0 10 5 3 100 0 0");
+    assert_eq!(
+        connected.shown(),
+        "ax0 KZ2X-1 KZ2Y-0 3 0 0 0 0 10 0 3 running 300 running 0 0 10 5 3 100 0 0"
+    );
 }
 
 #[test]

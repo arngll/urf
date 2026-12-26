@@ -1119,6 +1119,38 @@ pub fn proc_net(near: &Lsockemud, file: &str) -> String {
     cat.stdout
 }
 
+const T3_LEFT_AFTER_DEVICE: usize = 11;
+const IDLE_LEFT_AFTER_DEVICE: usize = 13;
+
+fn running(left: &str) -> &str {
+    if left == "0" { left } else { "running" }
+}
+
+fn line_with_time_left_as_running(line: &str) -> String {
+    let fields: Vec<&str> = line.split(' ').collect();
+    let device = fields.iter().position(|field| *field == "ax0");
+    let time_left_is_at = |at| {
+        device.is_some_and(|device| {
+            at == device + T3_LEFT_AFTER_DEVICE || at == device + IDLE_LEFT_AFTER_DEVICE
+        })
+    };
+    let shown: Vec<String> = fields
+        .iter()
+        .enumerate()
+        .map(|(at, field)| match field.split_once('=') {
+            Some((name @ ("t3timer" | "idletimer"), left)) => format!("{name}={}", running(left)),
+            None if time_left_is_at(at) => running(field).to_owned(),
+            _ => (*field).to_owned(),
+        })
+        .collect();
+    shown.join(" ")
+}
+
+pub fn ax25_time_left_as_running(sockets: &str) -> String {
+    let lines: Vec<String> = sockets.split('\n').map(line_with_time_left_as_running).collect();
+    lines.join("\n")
+}
+
 pub fn run(near: &Lsockemud, program: &Path, arguments: &[&str]) -> Exited {
     Exited::from(started(near, program, arguments).wait_exit(PATIENCE))
 }

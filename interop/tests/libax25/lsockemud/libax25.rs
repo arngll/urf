@@ -351,21 +351,18 @@ fn a_circuit_and_a_listener_are_read(linking: Linking) {
     let echo = runtime.block_on(Listener::ax25(&far.sessions.url(), "KZ2Y"));
     let echoed = runtime.spawn(echo.echo());
     let output = ran(&near, linking, "proc_ax25");
-    let common =
-        "t1timer=0 t1=10 t2timer=0 t2=3 t3timer=0 t3=300 idletimer=0 idle=0 n2count=0 n2=10";
-    let circuit = format!(
-        "magic=circuit dev=ax0 src_addr=KZ2X-1 dest_addr=KZ2Y-0 ndigi=1 digi_addr[0]=RELAY-0 \
-         st=3 vs=0 vr=0 va=0 {common} rtt=5 window=7 paclen=256 sndq=0 rcvq=0 inode=circuit"
-    );
-    let listener = format!(
-        "magic=listener dev=ax0 src_addr=KZ2X-1 dest_addr=* ndigi=0 st=0 vs=0 vr=0 va=0 \
-         {common} rtt=5 window=2 paclen=256 sndq=0 rcvq=0 inode=listener"
-    );
+    let circuit = "magic=circuit dev=ax0 src_addr=KZ2X-1 dest_addr=KZ2Y-0 ndigi=1 \
+                   digi_addr[0]=RELAY-0 st=3 vs=0 vr=0 va=0 t1timer=0 t1=10 t2timer=0 t2=3 \
+                   t3timer=running t3=300 idletimer=running idle=0 n2count=0 n2=10 rtt=5 window=7 \
+                   paclen=256 sndq=0 rcvq=0 inode=circuit";
+    let listener = "magic=listener dev=ax0 src_addr=KZ2X-1 dest_addr=* ndigi=0 st=0 vs=0 vr=0 \
+                    va=0 t1timer=0 t1=10 t2timer=0 t2=3 t3timer=0 t3=300 idletimer=0 idle=0 \
+                    n2count=0 n2=10 rtt=5 window=2 paclen=256 sndq=0 rcvq=0 inode=listener";
     assert_eq!(
-        String::from_utf8(output.stdout).unwrap(),
+        support::ax25_time_left_as_running(&String::from_utf8(output.stdout).unwrap()),
         format!(
-            "/proc/net/ax25 magic=circuit ax0 KZ2X-1 KZ2Y-0,RELAY-0 3 0 0 0 0 10 0 3 0 300 0 0 0 \
-             10 5 7 256 0 0 inode=circuit\n\
+            "/proc/net/ax25 magic=circuit ax0 KZ2X-1 KZ2Y-0,RELAY-0 3 0 0 0 0 10 0 3 running 300 \
+             running 0 0 10 5 7 256 0 0 inode=circuit\n\
              /proc/net/ax25 magic=listener ax0 KZ2X-1 * 0 0 0 0 0 10 0 3 0 300 0 0 0 10 5 2 256 \
              0 0 inode=listener\n\
              read_proc_ax25 {listener}\n\
