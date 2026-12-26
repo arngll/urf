@@ -274,7 +274,6 @@ pub fn command_and_args(line: &str) -> (String, &str) {
 mod tests {
     use rustix::io::Errno;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
-    use tokio::net::TcpSocket;
     use tokio::sync::mpsc;
 
     use super::*;
@@ -300,21 +299,50 @@ mod tests {
         assert_eq!(pause_after(&std::io::Error::other("not from the system")), None);
     }
 
-    fn counted(remote: &str) -> String {
-        counted_as(remote.parse().unwrap()).to_string()
+    fn counted(remote: &str) -> Option<String> {
+        counted_as(remote.parse().unwrap()).map(|address| address.to_string())
     }
 
     #[test]
     fn the_ipv6_addresses_of_one_slash_64_are_counted_as_one() {
-        assert_eq!(counted("2001:db8:1:2:aaaa::1"), "2001:db8:1:2::");
-        assert_eq!(counted("2001:db8:1:2:bbbb::9"), "2001:db8:1:2::");
-        assert_eq!(counted("2001:db8:1:3::1"), "2001:db8:1:3::");
+        assert_eq!(counted("2001:db8:1:2:aaaa::1").as_deref(), Some("2001:db8:1:2::"));
+        assert_eq!(counted("2001:db8:1:2:bbbb::9").as_deref(), Some("2001:db8:1:2::"));
+        assert_eq!(counted("2001:db8:1:3::1").as_deref(), Some("2001:db8:1:3::"));
     }
 
     #[test]
     fn an_ipv4_address_is_counted_as_itself_also_when_it_is_mapped_into_ipv6() {
-        assert_eq!(counted("192.0.2.7"), "192.0.2.7");
-        assert_eq!(counted("::ffff:192.0.2.7"), "192.0.2.7");
+        assert_eq!(counted("192.0.2.7").as_deref(), Some("192.0.2.7"));
+        assert_eq!(counted("::ffff:192.0.2.7").as_deref(), Some("192.0.2.7"));
+    }
+
+    #[test]
+    fn a_loopback_address_is_not_counted() {
+        assert_eq!(counted("127.0.0.1"), None);
+        assert_eq!(counted("127.0.0.2"), None);
+        assert_eq!(counted("::1"), None);
+        assert_eq!(counted("::ffff:127.0.0.1"), None);
+    }
+
+    #[test]
+    fn an_ipv4_address_has_32_places_and_another_has_its_own() {
+        let mut places = Places::new(1024);
+        let mut held: Vec<Place> =
+            (0..32).map(|_| places.admit([192, 0, 2, 7].into()).unwrap()).collect();
+        assert_eq!(places.admit([192, 0, 2, 7].into()).unwrap_err(), Full::FromOneAddress);
+        let _elsewhere = places.admit([192, 0, 2, 8].into()).unwrap();
+        held.pop();
+        let _again = places.admit([192, 0, 2, 7].into()).unwrap();
+        assert_eq!(places.admit([192, 0, 2, 7].into()).unwrap_err(), Full::FromOneAddress);
+    }
+
+    #[test]
+    fn a_loopback_client_takes_a_place_of_the_total_and_no_other_bound_holds_it() {
+        let mut places = Places::new(40);
+        let _held: Vec<Place> =
+            (0..40).map(|_| places.admit([127, 0, 0, 1].into()).unwrap()).collect();
+        assert_eq!(places.admit([127, 0, 0, 1].into()).unwrap_err(), Full::InAll);
+        assert_eq!(places.admit([192, 0, 2, 7].into()).unwrap_err(), Full::InAll);
     }
 
     #[test]
@@ -344,55 +372,49 @@ mod tests {
         ended.send(()).unwrap();
     }
 
-    async fn greeting() -> (SocketAddr, mpsc::UnboundedReceiver<()>) {
+    async fn greeting(most: usize) -> (SocketAddr, mpsc::UnboundedReceiver<()>) {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let local = listener.local_addr().unwrap();
         let (ended, endings) = mpsc::unbounded_channel();
         tokio::spawn(async move {
             let cancel = CancellationToken::new();
-            run_handlers(listener, "greeting", &cancel, |stream, _| greet(stream, ended.clone()))
-                .await;
+            run_at_most(most, listener, "greeting", &cancel, |stream, _| {
+                greet(stream, ended.clone())
+            })
+            .await;
         });
         (local, endings)
     }
 
-    async fn connected(from: [u8; 4], to: SocketAddr) -> (TcpStream, String) {
-        let socket = TcpSocket::new_v4().unwrap();
-        socket.bind(SocketAddr::from((from, 0))).unwrap();
-        let mut stream = socket.connect(to).await.unwrap();
+    async fn connected(to: SocketAddr) -> (TcpStream, String) {
+        let mut stream = TcpStream::connect(to).await.unwrap();
         let mut heard = [0u8; 5];
         let count = stream.read(&mut heard).await.unwrap();
         (stream, String::from_utf8(heard[..count].to_vec()).unwrap())
     }
 
-    async fn thirty_two_served(local: SocketAddr) -> Vec<TcpStream> {
+    #[tokio::test]
+    async fn the_33rd_connection_from_this_machine_is_served_too() {
+        let (local, _endings) = greeting(1024).await;
         let mut served = Vec::new();
-        for _ in 0..32 {
-            let (stream, heard) = connected([127, 0, 0, 1], local).await;
+        for _ in 0..33 {
+            let (stream, heard) = connected(local).await;
             assert_eq!(heard, "hello");
             served.push(stream);
         }
-        served
     }
 
     #[tokio::test]
-    async fn the_33rd_connection_from_one_address_is_closed_and_another_address_is_served() {
-        let (local, _endings) = greeting().await;
-        let _served = thirty_two_served(local).await;
-        assert_eq!(connected([127, 0, 0, 1], local).await.1, "");
-        assert_eq!(connected([127, 0, 0, 2], local).await.1, "hello");
-    }
-
-    #[tokio::test]
-    async fn an_address_with_32_connections_is_served_again_when_one_of_them_ends() {
-        let (local, mut endings) = greeting().await;
-        let mut served = thirty_two_served(local).await;
-        assert_eq!(connected([127, 0, 0, 1], local).await.1, "");
-        drop(served.pop());
-        endings.recv().await.unwrap();
-        let (_again, heard) = connected([127, 0, 0, 1], local).await;
+    async fn a_connection_beyond_the_places_is_closed_and_one_is_served_when_another_ends() {
+        let (local, mut endings) = greeting(1).await;
+        let (served, heard) = connected(local).await;
         assert_eq!(heard, "hello");
-        assert_eq!(connected([127, 0, 0, 1], local).await.1, "");
+        assert_eq!(connected(local).await.1, "");
+        drop(served);
+        endings.recv().await.unwrap();
+        let (_again, heard) = connected(local).await;
+        assert_eq!(heard, "hello");
+        assert_eq!(connected(local).await.1, "");
     }
 
     #[tokio::test]
