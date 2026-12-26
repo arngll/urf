@@ -2358,6 +2358,21 @@ fn a_master_that_stays_busy_with_nothing_out_ends_the_link_only_while_a_disconne
 }
 
 #[test]
+fn a_turn_counts_as_a_poll_when_the_master_is_busy_or_has_left_a_frame_unacknowledged() {
+    let (link, mut ctx) = under_master();
+    let (mut link, _) = link.handle(&mut ctx, Event::FrameReceived(poll(0)));
+    assert!(!link.take_polled(), "nothing sent and the master ready");
+    let (mut link, _) = link.handle(&mut ctx, Event::FrameReceived(busy_poll()));
+    assert!(link.take_polled(), "the master busy");
+    let (link, _) = link.handle(&mut ctx, Event::FrameReceived(poll(0)));
+    let (link, _) = link.handle(&mut ctx, data(b"one"));
+    let (mut link, _) = link.handle(&mut ctx, Event::FrameReceived(poll(0)));
+    assert!(!link.take_polled(), "the frame's first turn");
+    let (mut link, _) = link.handle(&mut ctx, Event::FrameReceived(poll(0)));
+    assert!(link.take_polled(), "the frame sent and not acknowledged");
+}
+
+#[test]
 fn a_master_that_is_no_longer_busy_gets_the_frame_again() {
     let (link, mut ctx) = under_master();
     let (link, _) = link.handle(&mut ctx, data(b"one"));

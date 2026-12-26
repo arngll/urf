@@ -559,6 +559,15 @@ fn counting_goes_on_past_the_modulus() {
 }
 
 #[test]
+fn an_enquiry_is_told_of_once() {
+    let mut tw = TransmitWindow::new(NonZeroU8::new(4).unwrap(), Modulus::Mod8);
+    assert!(!tw.take_polled());
+    let enquiry = Frame::command_s(remote(), local(), SupervisoryKind::Rr, mod8(0), Poll::Poll);
+    tw.enquire(enquiry);
+    assert_eq!([tw.take_polled(), tw.take_polled()], [true, false]);
+}
+
+#[test]
 fn what_is_sent_again_is_counted_across_the_wrap() {
     let mut tw = TransmitWindow::new(NonZeroU8::new(4).unwrap(), Modulus::Mod8);
     let send = |tw: &mut TransmitWindow| {

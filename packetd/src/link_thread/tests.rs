@@ -2968,28 +2968,199 @@ fn a_peer_that_stays_busy_keeps_its_link_while_a_session_uses_it() {
     assert_eq!(session.try_recv(), None);
 }
 
+fn stays_busy_for(lt: &mut LinkThread, frame_tx: &FrameTx, polls: u8) {
+    for _ in 0..polls {
+        let now = t1_runs_out(lt);
+        answered_still_busy(lt, frame_tx, now);
+    }
+}
+
+fn assert_not_released(
+    lt: &LinkThread,
+    port_rx: &crossbeam_channel::Receiver<crate::port::Leaving>,
+) {
+    let released = |control: &ControlField| {
+        matches!(control, ControlField::U { kind: UnnumberedKind::Disc | UnnumberedKind::Dm, .. })
+    };
+    assert!(!controls(port_rx).iter().any(released));
+    assert!(lt.is_up());
+}
+
 #[test]
-fn a_peer_that_stays_busy_keeps_its_link_while_one_circuit_leaves_and_until_the_last_does() {
-    let (mut lt, frame_tx, port_rx, [text, mut circuit]) = beside_a_pid_circuit();
+fn a_circuit_that_leaves_a_link_text_uses_is_given_up_after_n2_polls_of_a_busy_peer() {
+    for writes in [1, 5] {
+        let (mut lt, frame_tx, port_rx, [mut text, mut circuit]) = beside_a_pid_circuit();
+        deliver(&mut lt, &frame_tx, &peer_says(SupervisoryKind::Rnr, 0));
+        for _ in 0..writes {
+            circuit.send(Pid::from(ip()), Bytes::from_static(b"bye")).unwrap();
+        }
+        circuit.disconnect().unwrap();
+        step_now(&mut lt);
+        stays_busy_for(&mut lt, &frame_tx, 10);
+        assert_eq!(rest(&mut circuit), vec![]);
+
+        t1_runs_out(&mut lt);
+        assert_eq!(rest(&mut circuit), vec![Received::Closed(Closed::Timeout)]);
+        assert_eq!(rest(&mut text), vec![]);
+        assert_not_released(&lt, &port_rx);
+    }
+}
+
+#[test]
+fn what_a_circuit_given_up_on_had_queued_is_not_sent_when_the_peer_is_ready_again() {
+    let (mut lt, frame_tx, port_rx, [text, circuit]) = beside_a_pid_circuit();
     deliver(&mut lt, &frame_tx, &peer_says(SupervisoryKind::Rnr, 0));
     circuit.send(Pid::from(ip()), Bytes::from_static(b"bye")).unwrap();
     circuit.disconnect().unwrap();
     step_now(&mut lt);
-    for _ in 0..12 {
-        let now = t1_runs_out(&mut lt);
-        answered_still_busy(&mut lt, &frame_tx, now);
+    text.send(Pid::NoLayer3, Bytes::from_static(b"hello")).unwrap();
+    stays_busy_for(&mut lt, &frame_tx, 10);
+    let now = t1_runs_out(&mut lt);
+    let _ = controls(&port_rx);
+
+    let seq = Seq::zero(Modulus::Mod8);
+    let ready = Frame::response_s(id("NJ7P"), id("N7LEM"), SupervisoryKind::Rr, seq, Final::Final);
+    frame_tx.send(&ready).unwrap();
+    stepped(&mut lt, now);
+    let sent = [(Pid::NoLayer3, Bytes::from_static(b"hello"))];
+    assert_eq!(i_frames(&port_rx, Modulus::Mod8), sent);
+}
+
+#[test]
+fn a_text_circuit_that_leaves_a_link_others_use_is_given_up_after_n2_polls_of_a_busy_peer() {
+    let (mut lt, frame_tx, port_rx, [mut text, mut circuit]) = beside_a_pid_circuit();
+    deliver(&mut lt, &frame_tx, &peer_says(SupervisoryKind::Rnr, 0));
+    text.send(Pid::NoLayer3, Bytes::from_static(b"goodbye")).unwrap();
+    text.disconnect().unwrap();
+    step_now(&mut lt);
+    stays_busy_for(&mut lt, &frame_tx, 10);
+    assert_eq!(rest(&mut text), vec![]);
+
+    t1_runs_out(&mut lt);
+    assert_eq!(rest(&mut text), vec![Received::Closed(Closed::Timeout)]);
+    assert_eq!(rest(&mut circuit), vec![]);
+    assert_not_released(&lt, &port_rx);
+}
+
+#[test]
+fn a_text_circuit_that_leaves_a_link_layer3_uses_is_given_up_after_n2_polls_of_a_busy_peer() {
+    let (mut lt, frame_tx, port_rx, mut text, mut router) = shared_link();
+    deliver(&mut lt, &frame_tx, &peer_says(SupervisoryKind::Rnr, 0));
+    text.send(Pid::NoLayer3, Bytes::from_static(b"goodbye")).unwrap();
+    text.disconnect().unwrap();
+    step_now(&mut lt);
+    stays_busy_for(&mut lt, &frame_tx, 10);
+    assert_eq!(rest(&mut text), vec![]);
+
+    t1_runs_out(&mut lt);
+    assert_eq!(rest(&mut text), vec![Received::Closed(Closed::Timeout)]);
+    assert_eq!(rest(&mut router), vec![]);
+    assert_not_released(&lt, &port_rx);
+}
+
+#[test]
+fn a_circuit_that_has_not_asked_to_leave_is_kept_however_long_the_peer_stays_busy() {
+    let (mut lt, frame_tx, port_rx, [mut text, mut circuit]) = beside_a_pid_circuit();
+    deliver(&mut lt, &frame_tx, &peer_says(SupervisoryKind::Rnr, 0));
+    circuit.send(Pid::from(ip()), Bytes::from_static(b"ip")).unwrap();
+    step_now(&mut lt);
+    stays_busy_for(&mut lt, &frame_tx, 12);
+    assert_eq!([rest(&mut text), rest(&mut circuit)], [vec![], vec![]]);
+
+    circuit.disconnect().unwrap();
+    step_now(&mut lt);
+    stays_busy_for(&mut lt, &frame_tx, 10);
+    assert_eq!(rest(&mut circuit), vec![]);
+    t1_runs_out(&mut lt);
+    assert_eq!(rest(&mut circuit), vec![Received::Closed(Closed::Timeout)]);
+    assert_not_released(&lt, &port_rx);
+}
+
+fn acknowledged_and_busy(lt: &mut LinkThread, frame_tx: &FrameTx, nr: u8) {
+    let now = t1_runs_out(lt);
+    let nr = Seq::new(nr, Modulus::Mod8).unwrap();
+    let busy = Frame::response_s(id("NJ7P"), id("N7LEM"), SupervisoryKind::Rnr, nr, Final::Final);
+    frame_tx.send(&busy).unwrap();
+    stepped(lt, now);
+}
+
+#[test]
+fn a_leaving_circuit_is_given_n2_polls_more_when_the_peer_takes_something_of_it() {
+    let (mut lt, frame_tx, port_rx, [_text, mut circuit]) = beside_a_pid_circuit();
+    for _ in 0..5 {
+        circuit.send(Pid::from(ip()), Bytes::from_static(b"ip")).unwrap();
+    }
+    circuit.disconnect().unwrap();
+    stepped(&mut lt, Instant::now());
+    assert_eq!(lt.link.outstanding(), 4);
+    deliver(&mut lt, &frame_tx, &peer_says(SupervisoryKind::Rnr, 0));
+    stays_busy_for(&mut lt, &frame_tx, 5);
+    for _ in 0..11 {
+        acknowledged_and_busy(&mut lt, &frame_tx, 4);
     }
     assert_eq!(rest(&mut circuit), vec![]);
 
+    t1_runs_out(&mut lt);
+    assert_eq!(rest(&mut circuit), vec![Received::Closed(Closed::Timeout)]);
+    assert_not_released(&lt, &port_rx);
+}
+
+#[test]
+fn what_the_peer_takes_of_another_circuit_gives_a_leaving_one_no_more_polls() {
+    let (mut lt, frame_tx, port_rx, [text, mut circuit]) = beside_a_pid_circuit();
+    for _ in 0..4 {
+        text.send(Pid::NoLayer3, Bytes::from_static(b"hello")).unwrap();
+    }
+    stepped(&mut lt, Instant::now());
+    circuit.send(Pid::from(ip()), Bytes::from_static(b"bye")).unwrap();
+    circuit.disconnect().unwrap();
+    stepped(&mut lt, Instant::now());
+    assert_eq!(lt.link.outstanding(), 4);
+    deliver(&mut lt, &frame_tx, &peer_says(SupervisoryKind::Rnr, 0));
+    stays_busy_for(&mut lt, &frame_tx, 5);
+    for _ in 0..5 {
+        acknowledged_and_busy(&mut lt, &frame_tx, 4);
+    }
+    assert_eq!(rest(&mut circuit), vec![]);
+
+    t1_runs_out(&mut lt);
+    assert_eq!(rest(&mut circuit), vec![Received::Closed(Closed::Timeout)]);
+    assert_not_released(&lt, &port_rx);
+}
+
+#[test]
+fn a_text_circuit_leaving_a_link_others_use_closes_when_its_own_data_is_acknowledged() {
+    let (mut lt, frame_tx, port_rx, [mut text, mut circuit]) = beside_a_pid_circuit();
+    text.send(Pid::NoLayer3, Bytes::from_static(b"goodbye")).unwrap();
+    stepped(&mut lt, Instant::now());
+    circuit.send(Pid::from(ip()), Bytes::from_static(b"ip")).unwrap();
+    stepped(&mut lt, Instant::now());
+    text.disconnect().unwrap();
+    stepped(&mut lt, Instant::now());
+    assert_eq!(rest(&mut text), vec![]);
+
+    deliver(&mut lt, &frame_tx, &peer_says(SupervisoryKind::Rr, 1));
+    assert_eq!(rest(&mut text), vec![Received::Closed(Closed::Normal)]);
+    assert_eq!(rest(&mut circuit), vec![]);
+    assert_not_released(&lt, &port_rx);
+}
+
+#[test]
+fn when_everyone_is_leaving_the_link_and_every_circuit_end_after_n2_polls_of_a_busy_peer() {
+    let (mut lt, frame_tx, port_rx, [mut text, mut circuit]) = beside_a_pid_circuit();
+    deliver(&mut lt, &frame_tx, &peer_says(SupervisoryKind::Rnr, 0));
+    circuit.send(Pid::from(ip()), Bytes::from_static(b"bye")).unwrap();
+    circuit.disconnect().unwrap();
+    step_now(&mut lt);
     text.disconnect().unwrap();
     step_now(&mut lt);
-    for _ in 0..10 {
-        let now = t1_runs_out(&mut lt);
-        answered_still_busy(&mut lt, &frame_tx, now);
-    }
+    stays_busy_for(&mut lt, &frame_tx, 10);
+    assert_eq!([rest(&mut text), rest(&mut circuit)], [vec![], vec![]]);
+
     let _ = controls(&port_rx);
     given_up_on(&mut lt, &port_rx);
-    assert_eq!(rest(&mut circuit), vec![Received::Closed(Closed::Timeout)]);
+    let closed = || vec![Received::Closed(Closed::Timeout)];
+    assert_eq!([rest(&mut text), rest(&mut circuit)], [closed(), closed()]);
 }
 
 #[test]

@@ -223,3 +223,15 @@ fn a_peer_that_says_again_that_it_is_busy_does_not_put_off_its_poll() {
     let (_link, effects) = link.handle(&mut ctx, Event::FrameReceived(rnr(0, Final::NotFinal)));
     assert_eq!(effects, Effects::EMPTY);
 }
+
+#[test]
+fn a_link_tells_once_of_each_poll_it_sends() {
+    let mut ctx = counting(RetriesRestart::WhenRecovered);
+    assert!(!Link::Disconnected(Disconnected).take_polled());
+    let mut link = asked_with_one_out(&mut ctx);
+    assert_eq!([link.take_polled(), link.take_polled()], [true, false]);
+    let mut link = expires(link, &mut ctx);
+    assert_eq!([link.take_polled(), link.take_polled()], [true, false]);
+    let mut link = hears(link, &mut ctx, rnr(1, Final::Final));
+    assert!(!link.take_polled());
+}
