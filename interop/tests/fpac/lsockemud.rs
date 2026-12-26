@@ -2,9 +2,11 @@
 
 use std::time::Duration;
 
+use bytes::Bytes;
 use testkit::packetd::Packetd;
 use testkit::process::{ChildGuard, spawn_with};
 use testkit::write_file;
+use urf::ax25;
 use urf::packet::calls::Rose as RoseCalls;
 use urf::rose;
 use urf::station;
@@ -193,6 +195,35 @@ fn a_user_calls_through_fpad_to_a_station_at_the_far_rose_address() {
     assert_eq!(String::from_utf8(output.stdout).unwrap(), foreground);
     fpacwpd.sigterm();
     fpacwpd.wait_exit(PATIENCE);
+}
+
+fn under(pid: u8, data: &'static [u8]) -> ax25::wire::Under {
+    ax25::wire::Under { pid, data: Bytes::from_static(data) }
+}
+
+#[test]
+fn a_users_frame_under_pid_0xcc_crosses_fpad_as_qualified_data_and_one_comes_back_under_it() {
+    let Node { near: _near, far, fpad, fpacwpd } = Node::start();
+
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let far_end = runtime.block_on(async {
+        let listener = Listener::rose(&far.sessions.url(), "KZ2Y-7", FAR_X121).await;
+        let echoed = tokio::spawn(listener.echo_a_qualified_packet());
+        let mut caller = Caller::call_through_with_every_pid_until_answered(
+            &far, "KZ2Y-5", "KZ2Y-7", &USER_CALL,
+        )
+        .await;
+        let connecting = under(0xF0, b"*** Connecting KZ2Y-7 @ 3100,765432\r");
+        assert_eq!(caller.heard_under().await, connecting);
+        assert_eq!(caller.heard_under().await, under(0xF0, b"*** Connection done\r"));
+        caller.send_under(under(0xCC, b"not text")).await;
+        assert_eq!(caller.heard_under().await, under(0xCC, b"not text"));
+        drop(caller);
+        tokio::time::timeout(PATIENCE, echoed).await.expect("the far call ends").unwrap()
+    });
+
+    assert_eq!(far_end, &b"\x7f\xccnot text"[..]);
+    assert_eq!(stopped(fpad, fpacwpd), Vec::<String>::new());
 }
 
 #[test]

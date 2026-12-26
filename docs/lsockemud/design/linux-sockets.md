@@ -2736,8 +2736,11 @@ answers.  The far station then places a user's AX.25 call to a ROSE
 listener at the far node through the node's `L2call` and the far node's
 six-digit address, and hears `fpad`'s two progress lines and its own
 line echoed.  `fpad` logs nothing above information, and writes to its
-standard output only what it prints in the foreground.  A second test
-has the user disconnect and requires `fpad` to clear the ROSE call.
+standard output only what it prints in the foreground.  In a second test
+the user's circuit carries every PID, and its frame under PID 0xCC
+reaches the listener as Qualified data of 0x7F, the PID and the frame's
+data, and one comes back.  Another test has the user disconnect and
+requires `fpad` to clear the ROSE call.
 
 `fpad` starts FPAC's node program, `fpacnode`, by name, so the tests put
 FPAC's `sbin` directory on its `PATH`, as an installed node has it.  The

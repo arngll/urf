@@ -483,8 +483,24 @@ impl Caller {
         to: &str,
         via: &[&str],
     ) -> Self {
+        Self::placed_until_answered(far, from, dial_through(to, via)).await
+    }
+
+    pub async fn call_through_with_every_pid_until_answered(
+        far: &Packetd,
+        from: &str,
+        to: &str,
+        via: &[&str],
+    ) -> Self {
+        let options = Settings::new(vec![ax25::wire::Setting::EveryPid(true)]).unwrap();
+        let dial = ax25::wire::Dial { options, ..dial_through(to, via) };
+        Self::placed_until_answered(far, from, dial).await
+    }
+
+    async fn placed_until_answered(far: &Packetd, from: &str, dial: ax25::wire::Dial) -> Self {
+        let to = dial.destination;
         let client = client(&far.sessions.url()).await;
-        let call = async || client.call::<Ax25>(name(from), dial_through(to, via)).await;
+        let call = async || client.call::<Ax25>(name(from), dial.clone()).await;
         let circuit = tried_async(PATIENCE, async || match call().await {
             Err(NotConnected::Failed(Cause::Protocol(ax25::wire::NotConnected::Refused))) => {
                 Err(format!("{to} refuses the call"))
@@ -499,6 +515,17 @@ impl Caller {
 
     pub fn called(&self) -> station::Id {
         self.circuit.established().remote
+    }
+
+    pub async fn send_under(&self, packet: ax25::wire::Under) {
+        self.circuit.writer().send_under(packet).await.unwrap();
+    }
+
+    pub async fn heard_under(&mut self) -> ax25::wire::Under {
+        match timeout(PATIENCE, self.circuit.recv()).await.expect("the far end sends or closes") {
+            Received::Under(packet) => packet,
+            other => panic!("not a packet with its PID: {other:?}"),
+        }
     }
 }
 
@@ -899,6 +926,17 @@ impl Listener<RoseCalls> {
         let bind = Bind { name, backlog: None, answer_time: None };
         let endpoint = client.bind::<RoseCalls>(bind).await.unwrap();
         Self { _client: client, endpoint }
+    }
+
+    pub async fn echo_a_qualified_packet(mut self) -> Bytes {
+        let mut circuit = self.answered().await;
+        let heard = match circuit.recv().await {
+            Received::Qualified(data) => data,
+            other => panic!("not Qualified data: {other:?}"),
+        };
+        circuit.writer().send_qualified(heard.clone()).await.unwrap();
+        while !matches!(circuit.recv().await, Received::Closed(_)) {}
+        heard
     }
 
     pub async fn clear_after_a_packet(mut self, cause: rose::wire::Cause) -> Bytes {
