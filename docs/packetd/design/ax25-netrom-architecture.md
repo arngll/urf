@@ -2983,8 +2983,7 @@ sequence at all: the call is reset (ukza-1nl.27).  An acknowledgment
 that arrives on DATA starts the count over as one on RR, RNR or REJ
 does (`Call::acknowledge`).  T1,
 T2 and a goodbye's 180 seconds running out clear the call, to end as
-`Closed::Timeout`, except that a goodbye said because packetd is stopping
-ends it as `Local`; T3
+`Closed::Timeout`; T3
 running out ends it as what it was cleared for; the far end's CLEAR
 REQUEST is confirmed and ends it as `Refused` (in state 1) or `Peer`,
 and its confirmation of ours, or its CLEAR REQUEST crossing ours, as `Local`, or as
@@ -3115,12 +3114,11 @@ while a reset is unconfirmed, the idle timer where there is one, and the
 neighbor's restart.  The CLEAR REQUEST carries the goodbye's own cause
 and diagnostic, but the session is told that the call timed out, since
 some of what it wrote may not have been delivered.  A call that packetd
-clears because it is stopping (`stop`) has the same goodbye and the same
-180 seconds, and its session is told that packetd is stopping whether the
-goodbye was acknowledged or its time ran out.  The first goodbye said to a
-call is the one that counts, so a call its session had already hung up on
-when packetd was told to stop still ends as timed out, and a session that
-hangs up with a cause and then goes does not lose the cause.  The cost is that a
+clears because it is stopping has the same goodbye and the same 180
+seconds, and what its session is told is under Shutdown, below.  The first
+goodbye said to a call is the one that counts, so a session that hangs up
+with a cause and then goes, or whose call packetd then clears because it
+is stopping, does not lose the cause.  The cost is that a
 far end that is RNR for longer than 180 seconds loses what it had not
 yet acknowledged (urf-ln5.19.34).
 
@@ -3903,7 +3901,8 @@ unchokes it.  The link beneath a circuit is named to its session by a
 links to several of the station's addresses and each may be in a mode of
 its own; ROSE names the link beneath a call the same way.  A session
 that lets go brings its circuit down.  `Closed` ends the session with
-why: `Timeout` as such, the rest as `Normal`.  The router takes a
+why: `Timeout`, `Idle` and `Reset` as such, the rest as `Normal`, except
+while packetd is stopping (see Shutdown, below).  The router takes a
 circuit's session's writes only while the circuit has fewer than 8
 pieces waiting for its window.
 
@@ -5969,6 +5968,24 @@ the router disconnects its circuits and the ROSE switch clears its
 calls, and then each link thread sends what it was given and then DISC,
 and ends when the far end answers.  All of it has the `disconnect-within`
 of the `node` stanza, and a second signal ends it early.
+
+The session of a circuit or a call that ends in that time hears one of two
+things.  When the far end ended it first, by a disconnect, a clear or a
+reset, the session is told what the far end did.  When it ended on our
+side, the session is told that packetd is stopping, whether the disconnect
+was acknowledged, T1, N2, T2 or the goodbye's time ran out, or the circuit
+had been idle for too long: the timer says only how the disconnect ended,
+and stopping is why there was one.  The same is told of a circuit that was
+already being disconnected when packetd was asked to stop, because its
+session had hung up or because it was idle, so that nothing has to remember
+which came first.  The protocols' machines know nothing of this.
+`Rose::call_closed` and the router's handling of `Indication::Closed`, where
+the reason a machine gives becomes the reason a session is told, each apply
+it.  They are two places because each machine has a `Closed` of its own, and
+because a session is told `Normal` both of a disconnect of ours and of one
+of the far end's, so past that point the two cannot be told apart.  A link
+that fails under a ROSE call is still told as a link failure
+(urf-ln5.19.40).
 
 **Shutdown order** is what keeps the rest prompt: the router and the
 ROSE switch end, then the management thread clears the link table, so

@@ -212,13 +212,6 @@ fn pieces(mut data: Bytes, qualified: bool, paclen: NonZeroUsize) -> impl Iterat
     })
 }
 
-#[derive(Debug, Clone, Copy)]
-struct Goodbye {
-    cause: Cause,
-    diagnostic: u8,
-    expires_as: Closed,
-}
-
 fn failed_at(facilities: &[u8]) -> Option<Failed> {
     Failed::parse(facilities).ok().flatten()
 }
@@ -343,7 +336,7 @@ pub struct Call {
     sent_again: u64,
     /// The session has said goodbye and the CLEAR REQUEST is waiting
     /// on what it wrote; see `goodbye`.
-    goodbye: Option<Goodbye>,
+    goodbye: Option<(Cause, u8)>,
     /// How the call ends once the far end answers our CLEAR REQUEST:
     /// `Local`, `Timeout` when T1, T2 or `GOODBYE_WAIT` running out
     /// sent it, or `Idle` when the idle timer did.
@@ -527,26 +520,16 @@ impl Call {
     /// A call refused while the goodbye waits tells the session so, and
     /// nothing it wrote was delivered.
     pub fn goodbye(&mut self, cause: Cause, diagnostic: u8) -> Effects {
-        self.say(Goodbye { cause, diagnostic, expires_as: Closed::Timeout })
-    }
-
-    pub fn stop(&mut self) -> Effects {
-        let cause = Cause::DteOriginated;
-        let diagnostic = 0;
-        self.say(Goodbye { cause, diagnostic, expires_as: Closed::Local { cause, diagnostic } })
-    }
-
-    fn say(&mut self, goodbye: Goodbye) -> Effects {
         if !matches!(
             self.state,
             State::AwaitingCallAccepted | State::DataTransfer | State::AwaitingResetConfirmation
         ) || self.owed() == 0
         {
-            return self.clear(goodbye.cause, goodbye.diagnostic);
+            return self.clear(cause, diagnostic);
         }
         let mut out = Effects::default();
         if self.goodbye.is_none() {
-            self.goodbye = Some(goodbye);
+            self.goodbye = Some((cause, diagnostic));
             out.timers.goodbye = self.goodbye_start();
         }
         out
@@ -732,7 +715,7 @@ impl Call {
             }
         }
         self.kick(&mut out);
-        if let Some(Goodbye { cause, diagnostic, .. }) = self.goodbye
+        if let Some((cause, diagnostic)) = self.goodbye
             && self.owed() == 0
         {
             self.clear_now(cause, diagnostic, &mut out);
@@ -909,9 +892,9 @@ impl Call {
 
     pub fn goodbye_expired(&mut self) -> Effects {
         let mut out = Effects::default();
-        if let Some(Goodbye { cause, diagnostic, expires_as }) = self.goodbye {
+        if let Some((cause, diagnostic)) = self.goodbye {
             self.clear_now(cause, diagnostic, &mut out);
-            self.clearing = expires_as;
+            self.clearing = Closed::Timeout;
         }
         out
     }

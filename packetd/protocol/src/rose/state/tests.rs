@@ -551,44 +551,16 @@ fn a_goodbye_repeated_while_one_waits_does_not_start_its_timer_again() {
     assert_eq!(a.goodbye(Cause::DteOriginated, 0), Effects::default());
 }
 
-fn expired_as(a: &mut Call) -> (PacketBody, Vec<Indication>) {
-    let expired = a.goodbye_expired();
-    let confirmed = a.on_packet(&Packet { lci: lci(1), body: PacketBody::ClearConfirmation });
-    (expired.transmit[0].body.clone(), confirmed.indications)
-}
-
-#[test]
-fn a_call_stopped_here_that_is_not_acknowledged_ends_as_cleared_here_and_not_as_timed_out() {
-    let (mut a, _b) = connected();
-    let _ = a.send(Bytes::from_static(b"73"), false);
-    assert_eq!(a.stop(), waiting());
-    assert_eq!(a.stop(), Effects::default());
-
-    let cause = Cause::DteOriginated;
-    let body = PacketBody::ClearRequest { cause, diagnostic: 0, facilities: Bytes::new() };
-    assert_eq!(expired_as(&mut a), (body, vec![Indication::Closed(CLEARED)]));
-}
-
-#[test]
-fn a_call_stopped_here_with_nothing_owed_clears_at_once() {
-    let (mut a, mut b) = connected();
-    let clearing = a.stop();
-    assert_eq!(a.state(), State::AwaitingClearConfirmation);
-    let confirmed = deliver(&clearing, &mut b);
-    assert_eq!(deliver(&confirmed, &mut a).indications, vec![Indication::Closed(CLEARED)]);
-}
-
 #[test]
 fn the_first_goodbye_is_the_one_that_ends_the_call() {
     let (mut a, _b) = connected();
     let _ = a.send(Bytes::from_static(b"73"), false);
     assert_eq!(a.goodbye(Cause::NumberBusy, 7), waiting());
     assert_eq!(a.goodbye(Cause::DteOriginated, 0), Effects::default());
-    assert_eq!(a.stop(), Effects::default());
 
     let cause = Cause::NumberBusy;
     let body = PacketBody::ClearRequest { cause, diagnostic: 7, facilities: Bytes::new() };
-    assert_eq!(expired_as(&mut a), (body, vec![Indication::Closed(Closed::Timeout)]));
+    assert_eq!(a.goodbye_expired().transmit, vec![Packet { lci: lci(1), body }]);
 }
 
 #[test]

@@ -1421,12 +1421,16 @@ impl Router {
                     self.timers.cancel(Timer::Busy(id));
                     self.timers.cancel(Timer::Idle(id));
                     let why = match why {
+                        transport::Closed::Timeout
+                        | transport::Closed::Idle
+                        | transport::Closed::Local
+                            if self.quiescing.is_asked() =>
+                        {
+                            session::Closed::DaemonShutdown
+                        }
                         transport::Closed::Timeout => session::Closed::Timeout,
                         transport::Closed::Idle => session::Closed::Idle,
                         transport::Closed::Reset => session::Closed::Reset,
-                        transport::Closed::Local if self.quiescing.is_asked() => {
-                            session::Closed::DaemonShutdown
-                        }
                         transport::Closed::Refused
                         | transport::Closed::Peer
                         | transport::Closed::Local => session::Closed::Normal,

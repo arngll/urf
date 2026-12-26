@@ -621,8 +621,9 @@ impl Rose {
             .filter(|(_, served)| !served.session.has_asked())
             .map(|(key, _)| *key)
             .collect();
+        let Clear { cause, diagnostic } = GOODBYE;
         for key in done {
-            self.drive(key, Call::stop);
+            self.drive(key, |c| c.goodbye(Cause::from(cause), diagnostic));
         }
         for key in self.transits.keys().copied().collect::<Vec<_>>() {
             if let Some(switched) = self.forget_side(key) {
@@ -2237,6 +2238,9 @@ impl Rose {
     /// what that means to it.
     fn call_closed(&mut self, key: CallKey, why: Closed) {
         let to_session = match why {
+            Closed::Timeout | Closed::Idle | Closed::Local { .. } if self.quiescing.is_asked() => {
+                session::Closed::DaemonShutdown
+            }
             Closed::Timeout => session::Closed::Timeout,
             Closed::Idle => session::Closed::Idle,
             Closed::Peer { cause: Cause::DteOriginated, diagnostic: 0, .. } => {
@@ -2249,11 +2253,6 @@ impl Rose {
                 failed_at: failed,
                 local: false,
             },
-            Closed::Local { cause: Cause::DteOriginated, diagnostic: 0 }
-                if self.quiescing.is_asked() =>
-            {
-                session::Closed::DaemonShutdown
-            }
             Closed::Local { cause, diagnostic } => session::Closed::Cleared {
                 cause: u8::from(cause),
                 diagnostic,
