@@ -37,6 +37,12 @@ impl From<Number> for NonZeroU32 {
     }
 }
 
+impl From<NonZeroU32> for Number {
+    fn from(number: NonZeroU32) -> Self {
+        Self(number)
+    }
+}
+
 impl FromStr for Number {
     type Err = ParseIntError;
 

@@ -186,10 +186,7 @@ async fn a_copy_or_a_move_that_cannot_be_made_is_no_and_changes_nothing() {
         );
     }
     answer(&mut conn, "A3 EXAMINE INBOX").await;
-    assert_eq!(
-        answer(&mut conn, "A4 MOVE 1 INBOX/Saved").await,
-        "A4 NO Mailbox is read-only\r\n"
-    );
+    assert_eq!(answer(&mut conn, "A4 MOVE 1 INBOX/Saved").await, "A4 NO Mailbox is read-only\r\n");
     answer(&mut conn, "A5 SELECT WX").await;
     assert_eq!(
         answer(&mut conn, "A6 MOVE 1 INBOX/Saved").await,
@@ -231,10 +228,7 @@ async fn a_bulletin_expunged_from_a_mailbox_it_was_copied_to_stays_in_its_own() 
     answer(&mut conn, "A3 COPY 1 INBOX/Saved").await;
     answer(&mut conn, "A4 SELECT INBOX/Saved").await;
     answer(&mut conn, "A5 STORE 1 +FLAGS (\\Deleted)").await;
-    assert_eq!(
-        answer(&mut conn, "A6 EXPUNGE").await,
-        "* 1 EXPUNGE\r\nA6 OK EXPUNGE completed\r\n"
-    );
+    assert_eq!(answer(&mut conn, "A6 EXPUNGE").await, "* 1 EXPUNGE\r\nA6 OK EXPUNGE completed\r\n");
     assert!(!killed(&ts, id).await);
 }
 

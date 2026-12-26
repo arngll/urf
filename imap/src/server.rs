@@ -36,12 +36,14 @@ use urf::station;
 use urf_mail::message::{self, Area};
 
 use internet_utils::serve;
-use messagesd_client::message::KillResult;
+use messagesd_client::Refusal;
 use userd_client::auth::{self, FailedLogins};
 use userd_client::{Unanswered, delay_refusal, unless_answered};
 
 use super::search;
 use super::session::{self, Access, MailboxMessage, Session};
+
+mod filing;
 
 const SILENCE: Duration = Duration::from_secs(1800);
 
@@ -95,8 +97,9 @@ pub async fn serve(
                 let tag = command.tag;
                 match command.body {
                     CommandBody::Capability => {
+                        let capabilities = vec![Capability::Imap4Rev1, Capability::Move];
                         conn.server
-                            .enqueue_data(Data::Capability(Vec1::from(Capability::Imap4Rev1)));
+                            .enqueue_data(Data::Capability(capabilities.try_into().unwrap()));
                         enqueue_ok(&mut conn.server, tag, "CAPABILITY completed");
                     }
                     CommandBody::Logout => {
@@ -164,6 +167,8 @@ impl Connection<'_> {
                 enqueue_ok(&mut self.server, tag, "NOOP completed");
             }
             CommandBody::Subscribe { mailbox } => self.subscribe(tag, &mailbox).await,
+            CommandBody::Create { mailbox } => self.create(tag, &mailbox).await,
+            CommandBody::Delete { mailbox } => self.delete(tag, &mailbox).await,
             body => self.message_command(tag, body).await,
         }
     }
@@ -179,6 +184,12 @@ impl Connection<'_> {
             CommandBody::Store { sequence_set, kind, response, flags, uid } => {
                 self.store(tag, &sequence_set, kind, response, &flags, uid).await;
             }
+            CommandBody::Copy { sequence_set, mailbox, uid } => {
+                self.copy(tag, &sequence_set, &mailbox, uid).await;
+            }
+            CommandBody::Move { sequence_set, mailbox, uid } => {
+                self.move_to(tag, &sequence_set, &mailbox, uid).await;
+            }
             CommandBody::Check => self.check(tag).await,
             CommandBody::Close => self.close(tag).await,
             CommandBody::Expunge => self.expunge(tag).await,
@@ -191,12 +202,10 @@ impl Connection<'_> {
             return;
         }
         match body {
-            CommandBody::Create { .. }
-            | CommandBody::Delete { .. }
-            | CommandBody::Rename { .. } => {
-                enqueue_no(&mut self.server, tag, "Mailboxes cannot be made, deleted or renamed");
+            CommandBody::Rename { .. } => {
+                enqueue_no(&mut self.server, tag, "Mailboxes cannot be renamed");
             }
-            CommandBody::Append { .. } | CommandBody::Copy { .. } => {
+            CommandBody::Append { .. } => {
                 enqueue_no(&mut self.server, tag, "Messages cannot be added to a mailbox");
             }
             CommandBody::Unsubscribe { .. } => {
@@ -362,7 +371,7 @@ impl Connection<'_> {
         let count = u32::try_from(msgs.len()).unwrap_or(u32::MAX);
         let uid_next = session::uid_next(&msgs);
         let unseen = session::first_unseen(&msgs);
-        let permanent = permanent_flags(access, area == Area::of_user(&operator));
+        let permanent = permanent_flags(access, session::keeps_seen(&area, &operator));
         self.session.select(area, access, msgs);
 
         self.server.enqueue_data(Data::Exists(count));
@@ -561,9 +570,10 @@ impl Connection<'_> {
         header: &message::Header,
         read_at: Option<jiff::Timestamp>,
     ) -> Result<(), messagesd_client::Error> {
-        let selection = self.session.selection();
-        let in_own_area = selection.is_some_and(|(user, area)| *area == Area::of_user(user));
-        if !in_own_area || header.msg_type != message::Type::Personal {
+        let is_kept = self.session.selection().is_some_and(|(user, area)| {
+            session::keeps_seen(area, user) && header.dst.names(user.as_str())
+        });
+        if !is_kept || header.msg_type != message::Type::Personal {
             return Ok(());
         }
         match read_at {
@@ -576,7 +586,7 @@ impl Connection<'_> {
         if !self.selected(&tag) {
             return;
         }
-        self.kill_deleted().await;
+        self.discard_deleted().await;
         self.session.close();
         enqueue_ok(&mut self.server, tag, "CLOSE completed");
     }
@@ -585,7 +595,7 @@ impl Connection<'_> {
         if !self.writable(&tag) {
             return;
         }
-        let kept = self.kill_deleted().await;
+        let kept = self.discard_deleted().await;
         for (idx, _) in &kept {
             let flags = MessageDataItem::Flags(current_flags(&self.session.messages()[*idx]));
             let items = Vec1::from(flags);
@@ -600,16 +610,19 @@ impl Connection<'_> {
         }
     }
 
-    async fn kill_deleted(&mut self) -> Vec<(usize, &'static str)> {
+    async fn discard_deleted(&mut self) -> Vec<(usize, &'static str)> {
+        let Some((_, area)) = self.session.selection() else { return Vec::new() };
+        let area = area.clone();
+        let requester = self.session.requester();
         let mut kept = Vec::new();
         for (idx, id) in self.session.deleted() {
-            let why = match self.messages.kill_message(id, self.session.requester()).await {
-                Ok(KillResult::Killed | KillResult::NotFound) => continue,
-                Ok(KillResult::NotYours) => {
+            let why = match self.messages.discard(&area, &[id], requester).await {
+                Ok(()) => continue,
+                Err(messagesd_client::Error::Refused(Refusal::NotYours(_))) => {
                     "Only its sender, its recipient or the sysop may delete a message"
                 }
                 Err(e) => {
-                    log::error!("IMAP kill error: {e}");
+                    log::error!("IMAP discard error: {e}");
                     "Some messages could not be deleted"
                 }
             };
@@ -977,10 +990,10 @@ fn build_fetch_response(
     result
 }
 
-fn permanent_flags(access: Access, in_own_area: bool) -> Vec<FlagPerm<'static>> {
+fn permanent_flags(access: Access, keeps_seen: bool) -> Vec<FlagPerm<'static>> {
     match access {
         Access::ReadOnly => Vec::new(),
-        Access::ReadWrite if in_own_area => {
+        Access::ReadWrite if keeps_seen => {
             vec![FlagPerm::Flag(Flag::Seen), FlagPerm::Flag(Flag::Deleted)]
         }
         Access::ReadWrite => vec![FlagPerm::Flag(Flag::Deleted)],
