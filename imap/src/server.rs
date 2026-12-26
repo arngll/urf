@@ -40,6 +40,7 @@ use messagesd_client::Refusal;
 use userd_client::auth::{self, FailedLogins};
 use userd_client::{Unanswered, delay_refusal, unless_answered};
 
+use super::mailbox::{self, Mailboxes};
 use super::search;
 use super::session::{self, Access, MailboxMessage, Session};
 
@@ -228,17 +229,23 @@ impl Connection<'_> {
         operator: &station::Callsign,
         mailbox: &Mailbox<'_>,
     ) -> Option<Area> {
-        let refusal =
-            match session::find_mailbox(self.messages, operator, &mailbox_name(mailbox)).await {
-                Ok(Some(found)) => return Some(found),
-                Ok(None) => "No such mailbox",
-                Err(e) => {
-                    log::error!("IMAP could not list the mailboxes: {e}");
-                    "The mailboxes could not be read"
-                }
-            };
-        enqueue_no(&mut self.server, tag.clone(), refusal);
-        None
+        let mailboxes = self.mailboxes(tag, operator).await?;
+        let found = mailboxes.find(&mailbox_name(mailbox)).cloned();
+        if found.is_none() {
+            enqueue_no(&mut self.server, tag.clone(), "No such mailbox");
+        }
+        found
+    }
+
+    async fn mailboxes(&mut self, tag: &Tag, operator: &station::Callsign) -> Option<Mailboxes> {
+        match Mailboxes::of(self.messages, operator).await {
+            Ok(mailboxes) => Some(mailboxes),
+            Err(e) => {
+                log::error!("IMAP could not list the mailboxes: {e}");
+                enqueue_no(&mut self.server, tag.clone(), "The mailboxes could not be read");
+                None
+            }
+        }
     }
 
     fn authenticated(&mut self, tag: &Tag) -> Option<station::Callsign> {
@@ -311,15 +318,8 @@ impl Connection<'_> {
 
     async fn list(&mut self, tag: Tag, pattern: &str, listing: Listing) {
         let Some(operator) = self.authenticated(&tag) else { return };
-        let mailboxes = match session::list_mailboxes(self.messages, &operator).await {
-            Ok(mailboxes) => mailboxes,
-            Err(e) => {
-                log::error!("IMAP LIST error: {e}");
-                enqueue_no(&mut self.server, tag, "LIST failed");
-                return;
-            }
-        };
-        for name in session::matching(&mailboxes, &operator, pattern) {
+        let Some(mailboxes) = self.mailboxes(&tag, &operator).await else { return };
+        for name in mailboxes.matching(pattern) {
             if let Ok(mailbox) = Mailbox::try_from(name.text) {
                 self.server.enqueue_data(listing.data(mailbox, name.selectable));
             }
@@ -372,13 +372,14 @@ impl Connection<'_> {
         let uid_next = session::uid_next(&msgs);
         let unseen = session::first_unseen(&msgs);
         let permanent = permanent_flags(access, session::keeps_seen(&area, &operator));
+        let uid_validity = mailbox::uid_validity(&area, &operator);
         self.session.select(area, access, msgs);
 
         self.server.enqueue_data(Data::Exists(count));
         self.server.enqueue_data(Data::Recent(0));
         self.server.enqueue_data(Data::Flags(vec![Flag::Seen, Flag::Deleted]));
         let mut codes = vec![
-            (Code::UidValidity(NonZeroU32::MIN), "UIDs valid"),
+            (Code::UidValidity(uid_validity), "UIDs valid"),
             (Code::UidNext(uid_next), "Predicted next UID"),
         ];
         if let Some(unseen) = unseen {
@@ -651,6 +652,7 @@ impl Connection<'_> {
         let count = u32::try_from(msgs.len()).unwrap_or(u32::MAX);
         let uid_next = session::uid_next(&msgs);
         let unseen = session::unseen(&msgs);
+        let uid_validity = mailbox::uid_validity(&area, &operator);
         let items: Vec<StatusDataItem> = item_names
             .iter()
             .filter_map(|name| match name {
@@ -658,9 +660,7 @@ impl Connection<'_> {
                 StatusDataItemName::Recent => Some(StatusDataItem::Recent(0)),
                 StatusDataItemName::Unseen => Some(StatusDataItem::Unseen(unseen)),
                 StatusDataItemName::UidNext => Some(StatusDataItem::UidNext(uid_next)),
-                StatusDataItemName::UidValidity => {
-                    Some(StatusDataItem::UidValidity(NonZeroU32::MIN))
-                }
+                StatusDataItemName::UidValidity => Some(StatusDataItem::UidValidity(uid_validity)),
                 StatusDataItemName::Deleted | StatusDataItemName::DeletedStorage => None,
             })
             .collect();

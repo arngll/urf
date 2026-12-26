@@ -9,7 +9,7 @@
 //! ## Mailbox model
 //!
 //! - `INBOX` — messages in the authenticated user's own area
-//! - `INBOX/SENT` — messages the authenticated user sent
+//! - `SENT` — messages the authenticated user sent
 //! - `<CATEGORY>` — bulletin messages by category
 //!
 //! ## UID mapping
@@ -52,27 +52,6 @@ pub(crate) fn first_unseen(messages: &[MailboxMessage]) -> Option<NonZeroU32> {
 pub(crate) fn unseen(messages: &[MailboxMessage]) -> u32 {
     u32::try_from(messages.iter().filter(|m| m.header.read_at.is_none()).count())
         .unwrap_or(u32::MAX)
-}
-
-const INBOX: &str = "INBOX";
-
-pub(crate) fn name_of(area: &Area, user: &station::Callsign) -> String {
-    with_top_level(area, user.as_str(), INBOX)
-}
-
-pub(crate) fn area_named(name: &str, user: &station::Callsign) -> Option<Area> {
-    let area: Area = format!("/{name}").parse().ok()?;
-    with_top_level(&area, INBOX, user.as_str()).parse().ok()
-}
-
-fn with_top_level(area: &Area, from: &str, to: &str) -> String {
-    let mut levels: Vec<&str> = area.levels().collect();
-    if let Some(top) = levels.first_mut()
-        && *top == from
-    {
-        *top = to;
-    }
-    levels.join("/")
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -283,71 +262,6 @@ pub(crate) async fn load_mailbox(
             deleted: false,
         })
         .collect())
-}
-
-/// List available mailboxes (INBOX, INBOX/SENT, those the user made and bulletin categories).
-pub(crate) async fn list_mailboxes(
-    messages: &messagesd_client::message::Handle,
-    user: &station::Callsign,
-) -> Result<Vec<Area>, Error> {
-    let own = Area::of_user(user);
-    let made = messages.made_areas(user, Requester::User(*user)).await?;
-    let categories = messages.categories(None).await?;
-    let bulletin_areas: Vec<Area> = categories
-        .iter()
-        .filter_map(|category| Area::addressed_to(&category.name))
-        .filter(|area| *area != own)
-        .filter(|area| area_named(&name_of(area, user), user).as_ref() == Some(area))
-        .collect();
-    let made_areas = made.into_iter().map(|made| made.area);
-    Ok([own, Area::sent_by(user)].into_iter().chain(made_areas).chain(bulletin_areas).collect())
-}
-
-pub(crate) async fn find_mailbox(
-    messages: &messagesd_client::message::Handle,
-    user: &station::Callsign,
-    name: &str,
-) -> Result<Option<Area>, Error> {
-    let Some(area) = area_named(name, user) else { return Ok(None) };
-    let mailboxes = list_mailboxes(messages, user).await?;
-    Ok(mailboxes.contains(&area).then_some(area))
-}
-
-#[derive(Debug, PartialEq, Eq)]
-pub(crate) struct Name {
-    pub text: String,
-    pub selectable: bool,
-}
-
-pub(crate) fn matching(mailboxes: &[Area], user: &station::Callsign, pattern: &str) -> Vec<Name> {
-    if pattern.is_empty() {
-        return vec![Name { text: String::new(), selectable: false }];
-    }
-    mailboxes
-        .iter()
-        .map(|area| name_of(area, user))
-        .filter(|text| matches(pattern, text))
-        .map(|text| Name { text, selectable: true })
-        .collect()
-}
-
-fn matches(pattern: &str, name: &str) -> bool {
-    let name = name.as_bytes();
-    let mut reached = vec![false; name.len() + 1];
-    reached[0] = true;
-    for wanted in pattern.bytes() {
-        let is_wildcard = matches!(wanted, b'*' | b'%');
-        let mut next = if is_wildcard { reached.clone() } else { vec![false; reached.len()] };
-        for (at, &octet) in name.iter().enumerate() {
-            next[at + 1] |= match wanted {
-                b'*' => next[at],
-                b'%' => next[at] && octet != b'/',
-                _ => reached[at] && octet.eq_ignore_ascii_case(&wanted),
-            };
-        }
-        reached = next;
-    }
-    reached[name.len()]
 }
 
 #[cfg(test)]
@@ -694,112 +608,5 @@ mod tests {
         store.create_message(test_message("W1AW", "K1ABC", "Private"), "body").await.unwrap();
         let msgs = load_mailbox(&store, &who("N7LEM"), &area("/K1ABC")).await.unwrap();
         assert_eq!(uids(&msgs), [(1, message::Id(1))]);
-    }
-
-    #[test]
-    fn a_mailboxs_name_is_its_areas_path_with_inbox_for_the_users_own_area() {
-        let name = |path| name_of(&area(path), &who("N7LEM"));
-        assert_eq!(name("/N7LEM"), "INBOX");
-        assert_eq!(name("/N7LEM/SENT"), "INBOX/SENT");
-        assert_eq!(name("/WX"), "WX");
-        assert_eq!(name("/WX/N7LEM"), "WX/N7LEM");
-        assert_eq!(name("/K1ABC/SENT"), "K1ABC/SENT");
-    }
-
-    #[test]
-    fn a_mailboxs_name_is_read_into_an_area_in_any_case() {
-        let named = |name| area_named(name, &who("N7LEM"));
-        assert_eq!(named("INBOX"), Some(area("/N7LEM")));
-        assert_eq!(named("Inbox/Sent"), Some(area("/N7LEM/SENT")));
-        assert_eq!(named("n7lem"), Some(area("/N7LEM")));
-        assert_eq!(named("wx"), Some(area("/WX")));
-        assert_eq!(named("WX/INBOX"), Some(area("/WX/INBOX")));
-        for bad in ["", "/WX", "WX/", "INBOX/", "INBOX//SENT"] {
-            assert_eq!(named(bad), None, "{bad:?}");
-        }
-    }
-
-    #[tokio::test]
-    async fn a_mailbox_is_found_by_the_name_of_its_area() {
-        let store = store_with_bulletins_to(&["WX"]).await;
-        for (name, path) in [
-            ("inbox", "/N7LEM"),
-            ("N7LEM", "/N7LEM"),
-            ("Inbox/Sent", "/N7LEM/SENT"),
-            ("N7LEM/SENT", "/N7LEM/SENT"),
-            ("WX", "/WX"),
-            ("wx", "/WX"),
-        ] {
-            let found = find_mailbox(&store, &who("N7LEM"), name).await.unwrap();
-            assert_eq!(found, Some(area(path)), "{name}");
-        }
-    }
-
-    #[tokio::test]
-    async fn an_area_that_is_not_among_the_mailboxes_is_no_mailbox() {
-        let store = store_with_bulletins_to(&["WX"]).await;
-        store.create_message(test_message("W1AW", "K1ABC", "Private"), "body").await.unwrap();
-        for name in ["", "Drafts", "SENT", "/WX", "WX/", "WX/NE", "K1ABC", "W1AW/SENT"] {
-            let found = find_mailbox(&store, &who("N7LEM"), name).await.unwrap();
-            assert_eq!(found, None, "{name:?}");
-        }
-    }
-
-    async fn listed(store: &messagesd_client::message::Handle) -> Vec<String> {
-        let mailboxes = list_mailboxes(store, &who("N7LEM")).await.unwrap();
-        mailboxes.iter().map(ToString::to_string).collect()
-    }
-
-    #[tokio::test]
-    async fn an_area_named_inbox_is_no_mailbox_because_inbox_names_the_users_own() {
-        let store = store_with_bulletins_to(&["INBOX", "WX"]).await;
-        assert_eq!(listed(&store).await, ["/N7LEM", "/N7LEM/SENT", "/WX"]);
-    }
-
-    #[tokio::test]
-    async fn a_users_own_area_is_listed_once_when_it_has_bulletins_too() {
-        let store = store_with_bulletins_to(&["K1ABC", "N7LEM"]).await;
-        assert_eq!(listed(&store).await, ["/N7LEM", "/N7LEM/SENT", "/K1ABC"]);
-    }
-
-    #[test]
-    fn a_percent_sign_stops_at_the_hierarchy_delimiter_and_an_asterisk_does_not() {
-        assert!(matches("*", "INBOX/SENT"));
-        assert!(matches("IN*T", "INBOX/SENT"));
-        assert!(matches("%/%", "INBOX/SENT"));
-        assert!(matches("INBOX/%", "INBOX/SENT"));
-        assert!(matches("INBOX/SENT*", "INBOX/SENT"));
-        assert!(matches("%", "INBOX"));
-        assert!(matches("%", "WX"));
-        assert!(!matches("%", "INBOX/SENT"));
-        assert!(!matches("INBOX", "INBOX/SENT"));
-    }
-
-    #[test]
-    fn a_pattern_matches_a_name_in_any_case() {
-        assert!(matches("inbox", "INBOX"));
-        assert!(matches("Inbox/Sent", "INBOX/SENT"));
-        assert!(matches("w%", "WX"));
-    }
-
-    // ── list_mailboxes ───────────────────────────────────────
-
-    #[tokio::test]
-    async fn list_mailboxes_includes_the_users_areas_and_the_bulletin_areas() {
-        let store = store_with_bulletins_to(&["WX", "DX"]).await;
-        assert_eq!(listed(&store).await, ["/N7LEM", "/N7LEM/SENT", "/DX", "/WX"]);
-    }
-
-    #[tokio::test]
-    async fn a_category_with_only_killed_bulletins_is_no_mailbox() {
-        let store = store_with_bulletins_to(&["WX", "OLD"]).await;
-        store.kill_message(message::Id(2), Requester::Station).await.unwrap();
-        assert_eq!(listed(&store).await, ["/N7LEM", "/N7LEM/SENT", "/WX"]);
-    }
-
-    #[tokio::test]
-    async fn list_mailboxes_empty_store() {
-        let store = messagesd::test_util::served().client.messages;
-        assert_eq!(listed(&store).await, ["/N7LEM", "/N7LEM/SENT"]);
     }
 }

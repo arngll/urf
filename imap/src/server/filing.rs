@@ -10,11 +10,10 @@ use urf_mail::message::{Area, Name};
 use super::{
     Connection, Tag, enqueue_bad, enqueue_no, enqueue_ok, mailbox_name, sequence_set_to_ranges,
 };
-use crate::session;
+use crate::mailbox::NotCreatable;
 
-const MADE_UNDER_INBOX: &str = "A mailbox is made under INBOX, with a name like INBOX/Saved";
-
-const PUT_UNDER_INBOX: &str = "Messages are put only in the mailboxes under INBOX";
+const UNNAMEABLE: &str = "Each level of a mailbox's name is a letter and then letters, digits, \
+                          - or _, and is not SENT";
 
 struct Filing {
     user: Requester,
@@ -27,17 +26,21 @@ impl Connection<'_> {
         let Some(operator) = self.authenticated(&tag) else { return };
         let name = mailbox_name(mailbox);
         let name = name.strip_suffix('/').unwrap_or(&name);
-        let Some(area) = session::area_named(name, &operator) else {
-            enqueue_no(&mut self.server, tag, MADE_UNDER_INBOX);
-            return;
+        let Some(mailboxes) = self.mailboxes(&tag, &operator).await else { return };
+        let area = match mailboxes.creatable(name) {
+            Ok(area) => area,
+            Err(why) => {
+                enqueue_no(&mut self.server, tag, not_creatable(why));
+                return;
+            }
         };
         match self.messages.make_area(&area, Requester::User(operator)).await {
             Ok(()) => enqueue_ok(&mut self.server, tag, "CREATE completed"),
             Err(Error::Refused(Refusal::AreaExists(_))) => {
-                enqueue_no(&mut self.server, tag, "There is already such a mailbox");
+                enqueue_no(&mut self.server, tag, not_creatable(NotCreatable::Exists));
             }
-            Err(Error::Refused(Refusal::NotMakeable(_) | Refusal::AreaNotYours(_))) => {
-                enqueue_no(&mut self.server, tag, MADE_UNDER_INBOX);
+            Err(Error::Refused(Refusal::NotMakeable(_))) => {
+                enqueue_no(&mut self.server, tag, not_creatable(NotCreatable::Unnameable));
             }
             Err(e) => {
                 log::error!("IMAP CREATE error: {e}");
@@ -74,7 +77,7 @@ impl Connection<'_> {
         mailbox: &Mailbox<'_>,
         uid: bool,
     ) {
-        let Some(filing) = self.filing(&tag, sequence_set, mailbox, uid) else { return };
+        let Some(filing) = self.filing(&tag, sequence_set, mailbox, uid).await else { return };
         let Filing { user, names, into } = filing;
         match self.messages.file(&names, &into, user).await {
             Ok(_) => enqueue_ok(&mut self.server, tag, "COPY completed"),
@@ -92,7 +95,7 @@ impl Connection<'_> {
         if !self.writable(&tag) {
             return;
         }
-        let Some(filing) = self.filing(&tag, sequence_set, mailbox, uid) else { return };
+        let Some(filing) = self.filing(&tag, sequence_set, mailbox, uid).await else { return };
         let Filing { user, names, into } = filing;
         match self.messages.move_to(&names, &into, user).await {
             Ok(_) => {
@@ -103,7 +106,7 @@ impl Connection<'_> {
         }
     }
 
-    fn filing(
+    async fn filing(
         &mut self,
         tag: &Tag,
         sequence_set: &SequenceSet,
@@ -117,24 +120,30 @@ impl Connection<'_> {
         let ranges = sequence_set_to_ranges(sequence_set, self.session.max_value(uid));
         let chosen = self.session.resolve_set(&ranges, uid);
         let names = self.session.names(area, &chosen);
-        let Some(into) = session::area_named(&mailbox_name(mailbox), &operator) else {
-            enqueue_no(&mut self.server, tag.clone(), PUT_UNDER_INBOX);
+        let mailboxes = self.mailboxes(tag, &operator).await?;
+        let Some(into) = mailboxes.find(&mailbox_name(mailbox)).cloned() else {
+            self.refuse_missing(tag.clone());
             return None;
         };
         Some(Filing { user: Requester::User(operator), names, into })
     }
 
+    fn refuse_missing(&mut self, tag: Tag) {
+        let missing = Status::no(Some(tag), Some(Code::TryCreate), "No such mailbox").unwrap();
+        self.server.enqueue_status(missing);
+    }
+
     fn refuse_filing(&mut self, tag: Tag, into: &Area, why: &Error) {
         let text = match why {
             Error::Refused(Refusal::NoSuchArea(_)) => {
-                let code = Some(Code::TryCreate);
-                let missing = Status::no(Some(tag), code, "No such mailbox").unwrap();
-                self.server.enqueue_status(missing);
+                self.refuse_missing(tag);
                 return;
             }
-            Error::Refused(Refusal::AreaNotYours(area)) if area == into => PUT_UNDER_INBOX,
+            Error::Refused(Refusal::AreaNotYours(area)) if area == into => {
+                "Messages cannot be put in a bulletin area's mailbox"
+            }
             Error::Refused(Refusal::AreaNotYours(_)) => {
-                "Messages are moved only from the mailboxes under INBOX"
+                "Messages cannot be moved out of a bulletin area's mailbox"
             }
             Error::Refused(Refusal::NotFiledIn(_)) => {
                 "That mailbox takes only the messages that belong in it"
@@ -146,5 +155,13 @@ impl Connection<'_> {
             }
         };
         enqueue_no(&mut self.server, tag, text);
+    }
+}
+
+fn not_creatable(why: NotCreatable) -> &'static str {
+    match why {
+        NotCreatable::Exists => "There is already such a mailbox",
+        NotCreatable::UnderAnother => "A mailbox cannot be made under that one",
+        NotCreatable::Unnameable => UNNAMEABLE,
     }
 }

@@ -6,7 +6,8 @@ Status: the owner chose this on 2026-12-24 and 2026-12-25 (see
 sequences in each area, and so are decisions 7 and 8, of 2026-12-25
 (urf-knn.68.74), and decisions 9 and 10, of the same day (urf-knn.68.90).
 Decisions 11 to 14, of 2026-12-26, are the areas a user makes
-(urf-knn.68.93), and are built.
+(urf-knn.68.93), and are built.  So are decisions 15 to 19, of the same day,
+of which only 15 changed what was there (urf-knn.68.257).
 
 ## What there was
 
@@ -148,10 +149,11 @@ Every program shows the same name, in the form its protocol has for a
 hierarchy:
 
 - The BBS and webmail write the path, and webmail's links carry it.
-- An IMAP mailbox's name is the path without the `/` that begins it, with
-  `/` as the hierarchy delimiter.  The user's own area is `INBOX`, which
-  IMAP requires, and what is under it is under `INBOX`: `INBOX`,
-  `INBOX/SENT`, `WX`.
+- An IMAP mailbox's name has `/` as the hierarchy delimiter.  The user's own
+  area is `INBOX`, which IMAP requires, and an area under it is named by its
+  path from there, so `/N7LEM/SENT` is `SENT` to N7LEM.  A bulletin area is
+  named by its path without the `/` that begins it: `WX`.  "Mailboxes" has
+  the rule in full.
 - An FTP or SFTP directory is the path.  The root lists the areas of one
   level that the user may read, which are their own and the bulletin
   areas; `/N7LEM` holds N7LEM's mail and the directory `SENT`.
@@ -334,16 +336,15 @@ A sequence's rows are unchanged: they hold the area and refer to the
 message by its serial, as the store's other tables do.  The area of a row
 is the area the mark was made in, which is one of the message's places.
 IMAP's UID is the number in the mailbox, and the user's sent area is a
-mailbox, `INBOX/SENT`.  NNTP's article number is the number in the group,
-which is what the protocol expects.  POP3 serves the user's own area.  FTP and
+mailbox, `SENT`.  NNTP's article number is the number in the group, which
+is what the protocol expects.  POP3 serves the user's own area.  FTP and
 SFTP name a file by its number in the directory it is in, and show the
 user's sent area as a directory under the user's own.  Webmail's links carry the area and the
 number, and it has a page for the sent area.
 
-A user's made areas are IMAP mailboxes under `INBOX`, and an IMAP client
-makes and removes them with `CREATE` and `DELETE` and files with `COPY` and
-`MOVE`.  A client that tries to make a mailbox beside `INBOX`, and not under
-it, is refused.  IMAP wants UIDs in ascending order, so a mailbox is listed
+A user's made areas are IMAP mailboxes, and an IMAP client makes and
+removes them with `CREATE` and `DELETE` and files with `COPY` and `MOVE`.
+IMAP wants UIDs in ascending order, so a mailbox is listed
 by number; the station's other listings are in the order in which it
 received the messages, which in a made area is not always that of their
 numbers.  In FTP and SFTP a made area is a directory under the user's own.
@@ -357,6 +358,49 @@ for one made area and no way to make one.
 
 Forwarding is unchanged.  A partner knows a message by its BID and never
 by a number of ours.
+
+### Mailboxes
+
+Mail programs make the mailboxes they want, usually `Trash` and `Drafts`,
+beside `INBOX` and not under it.  `CREATE Trash` from KZ2X therefore makes
+`/KZ2X/TRASH`, and `LIST` gives that area as `TRASH`, a mailbox of the first
+level.  This holds for every area under the user's own, however it was made:
+its mailbox is named by its path from the user's own area.  `/KZ2X/NETS/HF`
+is `NETS/HF`, and the sent area, which nobody makes, is `SENT`.
+
+`LIST` gives each mailbox under that one name.  The same name with `INBOX/`
+before it finds the same mailbox in every command, so a client that creates
+or selects `INBOX/Trash` gets `/KZ2X/TRASH`, but `LIST` does not give that
+name.  The area's path without its first `/`, `KZ2X/TRASH`, finds it too.
+The alternative is to list each mailbox under the name it was made with,
+whether under `INBOX` or beside it.  `messagesd` would have to keep that name
+with each area, and an area made at the BBS would have none.
+
+Names are in uppercase in `LIST`, because the levels of an area's name are,
+and a name in a command or a pattern may be in any case.  A client that made
+`Trash` is given `TRASH`, and may go on calling it `Trash`.
+
+A user's area and a bulletin area can have the same name: `/KZ2X/WX` and
+`/WX` are both `WX`.  One name finds one mailbox, and the user's own is
+looked for first.  An area is a mailbox only if its name finds it, so
+while `/KZ2X/WX` exists KZ2X's IMAP client does not see the bulletins to
+`WX`, which are still at the BBS and in the station's other programs.  The
+other order would let anyone who sends a bulletin to `TRASH` put it in place
+of a user's trash.  By the same rule an area made elsewhere as `/KZ2X/INBOX`
+is no mailbox, because `INBOX` finds `/KZ2X`.
+
+`CREATE` does not make an area that would hide another mailbox or be hidden
+by one.  A name that `LIST` already gives is refused as existing, whether it
+is `INBOX`, a mailbox the user made or a bulletin area's, and so is that name
+with `INBOX/` before it.  A mailbox is not made under a bulletin area's,
+because `WX/LOCAL` would make `/KZ2X/WX` above it.  `CREATE Sent` is refused as
+existing for the same reason as the others: `SENT` is there, and it is the
+mailbox the client is looking for.
+
+A name that is a bulletin area's at one time may be a user's at another, and
+the numbers of the two areas have nothing to do with each other.  The user's
+mailboxes therefore have the UIDVALIDITY 1 and the bulletin areas' have 2,
+which tells a client that remembers UIDs under the name to forget them.
 
 ## Order of work
 
@@ -398,14 +442,24 @@ The owner, later on 2026-12-25:
 10. NNTP separates the levels with `.`.
 
 The owner, 2026-12-26, said to build the areas a user makes.  The four
-below are how they were built.  They were put to the owner as defaults, and
-are the owner's to change:
+below are how they were built, and were put to the owner as defaults:
 
 11. A user makes areas only under their own, and the sysop for anyone.
 12. A made area exists until it is removed, empty or not.
 13. The BBS has `MKAREA`, `RMAREA`, `FILE` and `MOVE`.
 14. IMAP has `CREATE`, `DELETE`, `COPY` and `MOVE`, and FTP and SFTP make
     and remove a directory and rename a file into one.
+
+The owner, later on 2026-12-26:
+
+15. A mailbox that an IMAP client makes beside `INBOX` is accepted, and is an
+    area under the user's own.
+16. `K` kills a message in every area.  An IMAP expunge or a POP3 delete
+    takes it out of that mailbox, and kills it only when it is in no other
+    area of the user's.
+17. An area that is not empty is not removed.
+18. `UNFILE` stays among the BBS's commands.
+19. Housekeeping does not spare a filed message.
 
 ## Choices made in writing this up
 
@@ -437,23 +491,19 @@ These follow from 9 and 10 the same way.
 - The station writes every name in full, so after a send the BBS says
   `/N7LEM/SENT/12` and not the short `SENT/12` the user may type.
 - A level folds to uppercase, so the sent area is `/KZ2X/SENT`.
-- In IMAP the sent area is `INBOX/SENT`, under the user's own, and not a
-  mailbox of the first level.
 - The directories of FTP and SFTP are the areas themselves, with nothing
   above them that sorts personal mail from bulletins.
 - NNTP has `bbs` before its group names and serves only the bulletin
   areas.
 
-"Areas a user makes" gives its reasons where it makes each choice.  The
-ones that 11 to 14 do not settle, and that the owner may want otherwise,
-are these.
+"Areas a user makes" and "Mailboxes" give their reasons where they make each
+choice.  The ones that 11 to 19 do not settle, and that the owner may want
+otherwise, are these.
 
-- `UNFILE` is not among the commands put to the owner.  Without it a
-  user who filed another's bulletin could not take it out again, since
-  they may not kill it, and so could not remove the area.
-- An area that is not empty is not removed, by an IMAP client either.
-- Killing a message kills it in every area, and expunging it from an IMAP
-  mailbox or deleting it over POP3 does not, if the user has it in another.
-- Housekeeping does not spare a filed message.
 - A level that a user makes begins with a letter, so no area is named for
   a year alone.
+- In IMAP every area under the user's own is a mailbox of the first level or
+  under one, the sent area with them, and `LIST` gives none under `INBOX`.
+- A user's area hides a bulletin area of the same name from that user's IMAP
+  client.
+- `LIST` gives names in uppercase, whatever case the client made them in.
