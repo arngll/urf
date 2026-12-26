@@ -9,6 +9,8 @@ use super::*;
 use crate::session::{Closed, Reader, Received, Writer};
 
 const GOODBYE_WAIT: Duration = Duration::from_secs(180);
+const HOLD_BACK: Duration = Duration::from_secs(5);
+const T3: Duration = Duration::from_secs(180);
 const SECOND: Duration = Duration::from_secs(1);
 
 fn hangs_up_after(rose: &mut Rose, writer: &Writer, pieces: &[&'static [u8]]) -> Instant {
@@ -112,6 +114,46 @@ fn a_session_that_goes_after_it_hung_up_does_not_make_its_goodbye_wait_longer() 
     drop((reader, writer));
     settle(&mut rose);
     is_cleared_at(&mut rose, &r, hung_up + GOODBYE_WAIT);
+}
+
+#[test]
+fn a_hold_back_due_with_the_goodbyes_timer_does_not_end_the_call_before_its_clear_is_confirmed() {
+    let (mut rose, r, mut reader, _writer, hung_up) = hung_up_after(&[b"73"]);
+    let expires = hung_up + GOODBYE_WAIT;
+    step_at(&mut rose, expires - HOLD_BACK);
+    r.sends(&mut rose, &on(lci(1), data(0, 0, b"CQ")));
+    let _ = told(&mut reader);
+    is_cleared_at(&mut rose, &r, expires);
+
+    step_at(&mut rose, expires + T3 - SECOND);
+    assert_eq!(told(&mut reader), vec![]);
+    step_at(&mut rose, expires + T3);
+    assert_eq!(told(&mut reader), vec![Received::Closed(Closed::Timeout)]);
+}
+
+#[test]
+fn a_hold_back_due_in_the_wake_that_finds_a_call_idle_does_not_end_it_before_its_clear_is_confirmed()
+ {
+    let (mut rose, _l, r) = switching();
+    let settings = vec![
+        Setting::Idle(Some(HOLD_BACK - SECOND)),
+        Setting::HoldBack(HOLD_BACK),
+        Setting::T3(T3),
+    ];
+    let options = urf::packet::wire::Settings::new(settings).expect("settings of a call");
+    let call = Dial { options, ..dial(THERE, id("VK2DOT")) };
+    let (mut reader, _writer) = dialed(&mut rose, call);
+    r.sends(&mut rose, &on(lci(1), PacketBody::CallAccepted));
+    r.sends(&mut rose, &on(lci(1), data(0, 0, b"CQ")));
+    let _ = (r.heard(), told(&mut reader));
+
+    let woke = rose.now + HOLD_BACK;
+    step_at(&mut rose, woke);
+    assert_eq!(r.heard(), vec![on(lci(1), clear_request(Cause::DteOriginated))]);
+    step_at(&mut rose, woke + T3 - SECOND);
+    assert_eq!(told(&mut reader), vec![]);
+    step_at(&mut rose, woke + T3);
+    assert_eq!(told(&mut reader), vec![Received::Closed(Closed::Idle)]);
 }
 
 fn quiesces_until_the_goodbye_expires(rose: &mut Rose, neighbor: &Neighbor, begun: Instant) {

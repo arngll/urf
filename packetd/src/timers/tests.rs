@@ -78,6 +78,21 @@ fn two_due_at_once_fire_in_the_order_they_were_set() {
 }
 
 #[test]
+fn a_timer_stopped_or_moved_by_the_one_taken_before_it_is_not_taken() {
+    let mut timers = Timers::default();
+    let now = Instant::now();
+    for timer in [Timer::Broadcast, Timer::T1(1), Timer::T2(1), Timer::T2(2)] {
+        timers.set(timer, now);
+    }
+    assert_eq!(timers.take_due(now), Some(Timer::Broadcast));
+    timers.set(Timer::T1(1), now + secs(3));
+    timers.cancel(Timer::T2(1));
+    assert_eq!(timers.take_due(now), Some(Timer::T2(2)));
+    assert_eq!(timers.take_due(now), None);
+    assert_eq!(timers.take_due(now + secs(3)), Some(Timer::T1(1)));
+}
+
+#[test]
 fn stopping_a_timer_that_does_not_run_is_nothing() {
     let mut timers: Timers<Timer> = Timers::default();
     timers.cancel(Timer::Broadcast);
