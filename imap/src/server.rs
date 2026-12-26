@@ -1097,6 +1097,8 @@ mod tests {
     use urf_mail::message;
     use userd_client::auth::Login;
 
+    mod filing;
+
     const NOW: jiff::Timestamp = jiff::Timestamp::constant(1_700_000_000, 500_000_000);
     const EARLIER: jiff::Timestamp = jiff::Timestamp::constant(1_600_000_000, 0);
 
@@ -1628,22 +1630,15 @@ mod tests {
         let (ts, _cancel) = testkit::messagesd::spawn_station();
         create_message(&ts).await;
         let mut conn = connection(&ts).await;
-        for command in ["CREATE Drafts", "DELETE INBOX/SENT", "RENAME INBOX/SENT Old"] {
-            assert_eq!(
-                answer(&mut conn, &format!("A2 {command}")).await,
-                "A2 NO Mailboxes cannot be made, deleted or renamed\r\n",
-                "{command}"
-            );
-        }
         assert_eq!(
-            answer(&mut conn, "A3 COPY 1 WX").await,
-            "A3 NO Messages cannot be added to a mailbox\r\n"
+            answer(&mut conn, "A2 RENAME INBOX/SENT INBOX/Old").await,
+            "A2 NO Mailboxes cannot be renamed\r\n"
         );
-        assert_eq!(answer(&mut conn, "A4 SUBSCRIBE INBOX").await, "A4 OK SUBSCRIBE completed\r\n");
-        assert_eq!(answer(&mut conn, "A5 SUBSCRIBE Drafts").await, "A5 NO No such mailbox\r\n");
+        assert_eq!(answer(&mut conn, "A3 SUBSCRIBE INBOX").await, "A3 OK SUBSCRIBE completed\r\n");
+        assert_eq!(answer(&mut conn, "A4 SUBSCRIBE Drafts").await, "A4 NO No such mailbox\r\n");
         assert_eq!(
-            answer(&mut conn, "A6 UNSUBSCRIBE INBOX").await,
-            "A6 NO Every mailbox is subscribed to\r\n"
+            answer(&mut conn, "A5 UNSUBSCRIBE INBOX").await,
+            "A5 NO Every mailbox is subscribed to\r\n"
         );
     }
 
