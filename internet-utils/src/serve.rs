@@ -13,7 +13,7 @@ use bytes::Bytes;
 use futures_util::StreamExt;
 use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
-use tokio::sync::Semaphore;
+use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use tokio::task::JoinHandle;
 use tokio_rustls::server::TlsStream;
 use tokio_util::codec::{AnyDelimiterCodec, AnyDelimiterCodecError, Framed};
@@ -24,13 +24,13 @@ use tokio_util::task::TaskTracker;
 use crate::tls;
 use urf::silence::{Silent, unless_silent};
 
-/// Maximum concurrent connections per TCP accept loop.
+/// Maximum concurrent connections in one [`Places`].
 ///
 /// A generous limit that prevents runaway resource exhaustion without
 /// meaningfully constraining normal operation on modern hardware.
-const MAX_CONNECTIONS: usize = 1024;
+pub const MAX_CONNECTIONS: usize = 1024;
 
-const MAX_FROM_ONE_ADDRESS: usize = 32;
+pub const MAX_FROM_ONE_ADDRESS: usize = 32;
 
 const PAUSE_WITHOUT_RESOURCES: Duration = Duration::from_secs(1);
 
@@ -88,33 +88,66 @@ where
     F: Fn(TcpStream, SocketAddr) -> Fut,
     Fut: Future<Output = ()> + Send + 'static,
 {
-    let semaphore = Arc::new(Semaphore::new(MAX_CONNECTIONS));
-    let mut from_each: HashMap<IpAddr, Arc<Semaphore>> = HashMap::new();
+    let mut places = Places::new(MAX_CONNECTIONS);
     let running = TaskTracker::new();
     accept(listener, name, cancel, |stream, addr| {
-        let Ok(permit) = semaphore.clone().try_acquire_owned() else {
-            log::warn!("{name}: max sessions reached, rejecting {addr}");
-            return;
-        };
-
-        from_each.retain(|_, places| places.available_permits() < MAX_FROM_ONE_ADDRESS);
-        let places = from_each
-            .entry(counted_as(addr.ip()))
-            .or_insert_with(|| Arc::new(Semaphore::new(MAX_FROM_ONE_ADDRESS)));
-        let Ok(address_permit) = places.clone().try_acquire_owned() else {
-            log::warn!("{name}: max sessions from one address reached, rejecting {addr}");
-            return;
+        let place = match places.admit(addr.ip()) {
+            Ok(place) => place,
+            Err(Full::InAll) => {
+                log::warn!("{name}: max sessions reached, rejecting {addr}");
+                return;
+            }
+            Err(Full::FromOneAddress) => {
+                log::warn!("{name}: max sessions from one address reached, rejecting {addr}");
+                return;
+            }
         };
 
         let serving = serve(stream, addr);
         running.spawn(async move {
-            let _permit = permit;
-            let _address_permit = address_permit;
+            let _place = place;
             serving.await;
         });
     })
     .await;
     running
+}
+
+pub struct Places {
+    in_all: Arc<Semaphore>,
+    from_each: HashMap<IpAddr, Arc<Semaphore>>,
+}
+
+#[derive(Debug)]
+pub struct Place {
+    _in_all: OwnedSemaphorePermit,
+    _from_one_address: OwnedSemaphorePermit,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Full {
+    InAll,
+    FromOneAddress,
+}
+
+impl Places {
+    pub fn new(most: usize) -> Self {
+        Self { in_all: Arc::new(Semaphore::new(most)), from_each: HashMap::new() }
+    }
+
+    pub fn admit(&mut self, remote: IpAddr) -> Result<Place, Full> {
+        let in_all = self.in_all.clone().try_acquire_owned().map_err(|_| Full::InAll)?;
+
+        self.from_each.retain(|_, places| places.available_permits() < MAX_FROM_ONE_ADDRESS);
+        let from_one_address = self
+            .from_each
+            .entry(counted_as(remote))
+            .or_insert_with(|| Arc::new(Semaphore::new(MAX_FROM_ONE_ADDRESS)))
+            .clone()
+            .try_acquire_owned()
+            .map_err(|_| Full::FromOneAddress)?;
+        Ok(Place { _in_all: in_all, _from_one_address: from_one_address })
+    }
 }
 
 fn counted_as(remote: IpAddr) -> IpAddr {

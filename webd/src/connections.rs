@@ -2,7 +2,6 @@
 
 use std::io::{self, IoSlice};
 use std::net::{IpAddr, SocketAddr};
-use std::os::fd::OwnedFd;
 use std::pin::{Pin, pin};
 use std::sync::Arc;
 use std::task::{Context, Poll};
@@ -16,13 +15,13 @@ use hyper_util::rt::{TokioIo, TokioTimer};
 use hyper_util::service::TowerToHyperService;
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 use tokio::net::TcpStream;
-use tokio::sync::{OwnedSemaphorePermit, Semaphore, mpsc};
+use tokio::sync::mpsc;
 use tokio_util::either::Either;
 use tokio_util::sync::CancellationToken;
 use tower::ServiceBuilder;
 use tower_http::timeout::RequestBodyTimeoutLayer;
 
-use internet_utils::serve;
+use internet_utils::serve::{self, Full, MAX_FROM_ONE_ADDRESS, Place, Places};
 use internet_utils::tls::{self, HandshakeError, NoStationCertificate, TlsError, TlsState};
 use internet_utils::web::{NotAScheme, Scheme};
 use urf::handover::Record;
@@ -32,8 +31,6 @@ use urf_config::Config;
 use in_flight::{InFlight, Limits};
 
 mod in_flight;
-
-pub const MOST: usize = 1024;
 
 const HEAD_TIMEOUT: Duration = Duration::from_secs(60);
 
@@ -116,7 +113,7 @@ enum Refused {
 
 pub(crate) struct Connection {
     stream: serve::Connection,
-    _place: OwnedSemaphorePermit,
+    _place: Place,
 }
 
 impl Connection {
@@ -258,16 +255,34 @@ async fn admit(
     most: usize,
     ready: mpsc::Sender<(Connection, Arrived)>,
 ) {
-    let places = Arc::new(Semaphore::new(most));
-    while let Some(Record { number, connection }) = passed.next().await {
-        let Ok(place) = places.clone().try_acquire_owned() else {
-            log::warn!("closing a connection, because {most} are being served");
-            continue;
+    let mut places = Places::new(most);
+    while let Some(record) = passed.next().await {
+        let (stream, arrived) = match taken(record) {
+            Ok(taken) => taken,
+            Err(e) => {
+                log::warn!("closing a connection that stationd passed: {e}");
+                continue;
+            }
+        };
+        let remote = arrived.remote;
+        let place = match places.admit(remote.ip()) {
+            Ok(place) => place,
+            Err(Full::InAll) => {
+                log::warn!("closing a connection, because {most} are being served");
+                continue;
+            }
+            Err(Full::FromOneAddress) => {
+                log::warn!(
+                    "closing a connection from {remote}, because {MAX_FROM_ONE_ADDRESS} from its \
+                     address are being served"
+                );
+                continue;
+            }
         };
         let (certificates, ready) = (certificates.clone(), ready.clone());
         tokio::spawn(async move {
-            match opened(number, connection, &certificates).await {
-                Ok((stream, arrived)) => {
+            match opened(stream, arrived, &certificates).await {
+                Ok(stream) => {
                     let _ = ready.send((Connection { stream, _place: place }, arrived)).await;
                 }
                 Err(Refused::Handshake(browser, e)) => log::debug!("HTTPS: {browser}: {e}"),
@@ -277,28 +292,34 @@ async fn admit(
     }
 }
 
-async fn opened(
-    number: u64,
-    connection: OwnedFd,
-    certificates: &Certificates,
-) -> Result<(serve::Connection, Arrived), Refused> {
-    let scheme = Scheme::try_from(number)?;
+fn taken(record: Record) -> Result<(TcpStream, Arrived), Refused> {
+    let Record { number, connection } = record;
+    let secure = match Scheme::try_from(number)? {
+        Scheme::Http => false,
+        Scheme::Https => true,
+    };
     let stream = std::net::TcpStream::from(connection);
     stream.set_nonblocking(true)?;
     let stream = TcpStream::from_std(stream)?;
     let (local, remote) = (stream.local_addr()?, stream.peer_addr()?);
     serve::end_if_gone_or_unread(&stream)?;
-    match scheme {
-        Scheme::Http => Ok((Either::Left(stream), Arrived { local, remote, secure: false })),
-        Scheme::Https => {
-            let presented =
-                presented_at(&certificates.0, local).ok_or(Refused::NoCertificate(local))?;
-            let secured = tls::accept_within(presented.acceptor(), stream, tls::HANDSHAKE_TIMEOUT)
-                .await
-                .map_err(|e| Refused::Handshake(remote, e))?;
-            Ok((Either::Right(secured), Arrived { local, remote, secure: true }))
-        }
+    Ok((stream, Arrived { local, remote, secure }))
+}
+
+async fn opened(
+    stream: TcpStream,
+    arrived: Arrived,
+    certificates: &Certificates,
+) -> Result<serve::Connection, Refused> {
+    let Arrived { local, remote, secure } = arrived;
+    if !secure {
+        return Ok(Either::Left(stream));
     }
+    let presented = presented_at(&certificates.0, local).ok_or(Refused::NoCertificate(local))?;
+    let secured = tls::accept_within(presented.acceptor(), stream, tls::HANDSHAKE_TIMEOUT)
+        .await
+        .map_err(|e| Refused::Handshake(remote, e))?;
+    Ok(Either::Right(secured))
 }
 
 #[cfg(test)]

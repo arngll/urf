@@ -9,6 +9,7 @@ use tokio::sync::broadcast;
 use tokio_util::sync::CancellationToken;
 use tonic::transport::Server;
 
+use internet_utils::serve;
 use stationd_session::programs;
 use stationd_session::session;
 use stationd_session::station_socket::Directory;
@@ -19,7 +20,7 @@ use urf::stationd::lookup;
 use urf::stationd::variables::CONFIG;
 use urf::time::Clock;
 use urf_config::Config;
-use webd::connections::{Certificates, Connections, MOST};
+use webd::connections::{Certificates, Connections};
 use webd::terminal::Node;
 use webd::{HttpState, Station};
 
@@ -103,7 +104,7 @@ async fn main() -> anyhow::Result<()> {
     let stopping = CancellationToken::new();
     let state = state(&service, config_path, config, &stopping).await?;
     let server = state.node.server.clone();
-    let connections = Connections::new(service.passed()?, certificates, MOST);
+    let connections = Connections::new(service.passed()?, certificates, serve::MAX_CONNECTIONS);
     let mut serving = tokio::spawn(webd::serve(state, connections, stopping.clone()));
     log::info!("webd is up");
     service.serve(Server::builder().add_routes(tonic::service::Routes::default())).await?;

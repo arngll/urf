@@ -68,10 +68,16 @@ TLS, and `webd` does not look for the bytes with which such a client would
 begin.  A reverse proxy must therefore speak HTTP/1 to an address of
 `services.http` that has no TLS.
 
-At most 1024 connections are served at once (`connections::MOST`).  One
-that arrives over that number is closed and logged.  A connection counts
-from the moment `webd` takes it until it closes, so handshakes in
-progress and open terminals are included.
+At most 1024 connections are served at once, and at most 32 of them come
+from one address, so that one host cannot keep everybody else from the
+pages.  One that arrives over either number is closed and logged.  A
+connection counts from the moment `webd` takes it until it closes, so
+handshakes in progress and open terminals are included.  The rule, with
+what counts as one address, is the one for the clients of a handler
+([handlers](../../stationd/design/handlers.md), "Starting"), and
+`internet_utils::serve::Places` applies it in both.  A browser opens about
+six connections to a host.  The browsers behind one NAT or reverse proxy
+share the 32.
 
 A browser can vanish without closing its connection, or stop reading what
 it is sent, and its connection must not keep a place for good.  `webd`

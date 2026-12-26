@@ -502,11 +502,12 @@ the time to log in would not prevent this, because the host would only
 connect again, and `nntp` serves readers who never log in.  Clients behind
 one NAT or proxy share the 32.
 
-`internet_utils::serve::run_handlers` puts both bounds on every listener
-that has handlers, and a place is free again when its handler has ended.
-The listeners for HTTP have no handlers.  stationd is done with one of
-their connections as soon as it has passed it to `webd`, and `webd` bounds
-the connections that it serves ([webd](../../webd/design/webd.md)).
+`internet_utils::serve::Places` applies both bounds.  `run_handlers` has one
+for every listener that has handlers, and a place is free again when its
+handler has ended.  The listeners for HTTP have no handlers.  stationd is
+done with one of their connections as soon as it has passed it to `webd`, so
+`webd` has a `Places` of its own for the connections that it serves
+([webd](../../webd/design/webd.md)).
 
 ## Stopping
 
