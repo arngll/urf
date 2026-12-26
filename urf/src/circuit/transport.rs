@@ -17,16 +17,18 @@
 //! The implementation owns the internal channels (SPSC in each
 //! direction).
 
+use std::pin::pin;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use bytes::Bytes;
 use tokio::sync::{mpsc, oneshot};
+use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 
-use super::Output;
 use super::gathering::{Gathering, Held};
+use super::{Idle, Output};
 use crate::circuit::{Close, Reason, Received, Sent, Size, Terminal};
 
 /// Why a transport operation failed.
@@ -148,6 +150,23 @@ impl Sender {
         self.ending.abort();
     }
 
+    pub async fn hang_up(
+        &self,
+        output: Output,
+        closed: impl Future<Output = ()>,
+        mut last_activity: Instant,
+        limit: Duration,
+    ) -> Result<(), Idle> {
+        self.disconnect();
+        let mut closed = pin!(closed);
+        let waited = output.unless_idle(&mut last_activity, limit, &mut closed).await;
+        if waited.is_err() {
+            self.abort();
+            closed.await;
+        }
+        waited
+    }
+
     pub fn close(&self, close: Close) {
         self.ending.end(close);
     }
@@ -213,7 +232,7 @@ impl Circuit {
     }
 
     pub fn output(&self) -> Output {
-        Output::new(std::future::ready(Ok::<(), Error>(())), self.outbound())
+        Output::of(self.outbound())
     }
 
     pub async fn send(&self, data: Bytes) -> Result<(), Error> {
@@ -237,9 +256,9 @@ impl Circuit {
         self.reader.closed().await;
     }
 
-    pub async fn hang_up(mut self) {
-        self.disconnect();
-        self.closed().await;
+    pub async fn hang_up(mut self, last_activity: Instant, limit: Duration) -> Result<(), Idle> {
+        let output = self.output();
+        self.sender.hang_up(output, self.reader.closed(), last_activity, limit).await
     }
 
     pub fn sender(&self) -> Sender {

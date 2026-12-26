@@ -174,3 +174,5 @@ limit ([session-modes](session-modes.md), "When a session is idle").
 disconnect only once the far station has acknowledged what was written, and
 that may never happen.  On an abort packetd discards what is queued and
 closes the circuit at once.  `ubbnode` waits for it to close and exits.
+The same limit applies if the caller has everything and the circuit still
+does not close.

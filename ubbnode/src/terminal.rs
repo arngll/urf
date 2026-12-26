@@ -98,17 +98,17 @@ impl Line {
     }
 
     pub(crate) async fn hang_up(self, tty: &Tty, state: &mut State) {
-        let drained = state.drain(tty).await;
-        if let Err(stopped) = &drained {
-            log::info!("hanging up on {} with output they have not taken: {stopped}", state.id);
+        let drained = state.drain(tty).await.map(drop);
+        let ended = match self {
+            Self::Relayed => drained,
+            Self::Circuit(Carried { sender, hearing, over, .. }) => {
+                hearing.abort();
+                state.hang_up(&sender, over.cancelled()).await
+            }
+        };
+        if let Err(stopped) = ended {
+            log::info!("hung up on {} with output they had not taken: {stopped}", state.id);
         }
-        let Self::Circuit(Carried { sender, hearing, over, .. }) = self else { return };
-        match drained {
-            Ok(_) => sender.disconnect(),
-            Err(_) => sender.abort(),
-        }
-        hearing.abort();
-        over.cancelled().await;
     }
 }
 

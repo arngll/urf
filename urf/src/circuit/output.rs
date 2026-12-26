@@ -46,6 +46,10 @@ impl Output {
         Self { flushing: Some(flushing), outbound, last: None, resets: None, settled: false }
     }
 
+    pub fn of(outbound: Option<Arc<dyn Outbound>>) -> Self {
+        Self::new(std::future::ready(Ok::<(), Error>(())), outbound)
+    }
+
     #[must_use]
     pub fn unless_reset_since(self, resets: Option<u64>) -> Self {
         Self { resets, ..self }

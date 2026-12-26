@@ -110,14 +110,9 @@ impl CircuitLink {
         self.last_activity = Instant::now();
     }
 
-    pub async fn hang_up(mut self) {
-        self.circuit.disconnect();
-        let output = self.circuit.output();
-        let closed = self.circuit.closed();
-        if let Err(idle) = output.unless_idle(&mut self.last_activity, self.idle, closed).await {
-            log::info!("hanging up on a partner that has not taken all we sent: {idle}");
-            self.circuit.sender().abort();
-            self.circuit.closed().await;
+    pub async fn hang_up(self) {
+        if let Err(idle) = self.circuit.hang_up(self.last_activity, self.idle).await {
+            log::info!("hung up on a partner that had not taken all we sent: {idle}");
         }
     }
 }
