@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: ISC
 
 use std::future::poll_fn;
-use std::pin::{Pin, pin};
+use std::pin::pin;
 use std::sync::Arc;
 use std::task::Poll;
 use std::time::Duration;
 
+use futures_util::future::BoxFuture;
 use tokio::time::Instant;
 
 use super::{Error, Outbound, Outgoing};
@@ -29,7 +30,7 @@ enum Step {
 }
 
 pub struct Output {
-    flushing: Option<Pin<Box<dyn Future<Output = Result<(), Error>> + Send>>>,
+    flushing: Option<BoxFuture<'static, Result<(), Error>>>,
     outbound: Option<Arc<dyn Outbound>>,
     last: Option<Outgoing>,
     resets: Option<u64>,
