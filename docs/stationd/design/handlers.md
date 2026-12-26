@@ -391,6 +391,24 @@ the node, unless its user sets another time, ends an idle session, so a
 user who stops the output of a terminal for a while is seldom cut off by
 it.
 
+### When a client sends too much
+
+A client of IMAP can send a literal, a string whose length it gives first
+as `{65536}`, and it can do so before it has logged in.  `imap` takes at
+most 64 KiB in one literal and 128 KiB in one command, because its
+commands need only names, passwords and search text.  A longer literal is
+refused with `BAD` and the limit before the client sends it, and the
+connection goes on.  That is also the answer to an `APPEND` of a larger
+message.  A smaller one is read and then answered with `NO`, since clients
+cannot add messages to a mailbox.  The answer to the longer literal is
+`BAD` and not `NO` because the IMAP library (`imap-next`) gives it, and
+lets a server choose only its text.
+
+A client can also send a literal without waiting for the server's consent
+(`{65536+}`), although `imap` does not offer this.  If the literal is too
+long, `imap` reads to the end of the command and keeps no more than 128 KiB
+of it, and then closes the connection.
+
 ### FTP's passive ports
 
 A client in passive mode opens a second connection for each file or

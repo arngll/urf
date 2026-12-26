@@ -28,8 +28,8 @@ use imap_next::imap_types::response::{Capability, Code, Data, Greeting, Status};
 use imap_next::imap_types::search::SearchKey;
 use imap_next::imap_types::sequence::{SeqOrUid, Sequence, SequenceSet};
 use imap_next::imap_types::status::{StatusDataItem, StatusDataItemName};
-use imap_next::server::{Event, Options, ResponseHandle, Server};
-use imap_next::stream::Stream;
+use imap_next::server::{self, Event, Options, ResponseHandle, Server};
+use imap_next::stream::{self, Stream};
 use internet_utils::rfc822;
 use tokio_util::either::Either;
 use urf::silence::unless_silent;
@@ -49,6 +49,9 @@ mod filing;
 
 const SILENCE: Duration = Duration::from_secs(1800);
 
+const LARGEST_LITERAL: u32 = 64 * 1024;
+const LARGEST_COMMAND: u32 = 2 * LARGEST_LITERAL;
+
 pub const UNAVAILABLE: &str = "* BYE Service not available";
 
 #[derive(Debug, thiserror::Error)]
@@ -56,9 +59,19 @@ pub enum Error {
     #[error(transparent)]
     Io(#[from] std::io::Error),
     #[error(transparent)]
-    Imap(#[from] imap_next::stream::Error<imap_next::server::Error>),
+    Imap(#[from] stream::Error<server::Error>),
     #[error("greeting: {0}")]
     Greeting(#[from] imap_next::imap_types::error::ValidationError),
+}
+
+fn options() -> Options {
+    let mut options = Options::default();
+    options.max_literal_size = LARGEST_LITERAL;
+    options.max_command_size = LARGEST_COMMAND;
+    options
+        .set_literal_reject_text(format!("A literal has at most {LARGEST_LITERAL} octets"))
+        .expect("the text is one line of ASCII");
+    options
 }
 
 pub async fn serve(
@@ -74,7 +87,7 @@ pub async fn serve(
     let greeting = Greeting::ok(None, &format!("{node_id} IMAP4rev1 ready"))?.into_static();
     let mut conn = Connection {
         clock: urf::time::Clock::system(),
-        server: Server::new(Options::default(), greeting),
+        server: Server::new(options(), greeting),
         session: Session::new(),
         auth,
         node_id,
@@ -94,7 +107,11 @@ pub async fn serve(
             send_through(last, &mut stream, &mut conn.server).await;
             return Ok(());
         };
-        match event? {
+        let event = match event {
+            Err(stream::Error::State(server::Error::LiteralTooLong { .. })) => continue,
+            event => event?,
+        };
+        match event {
             Event::CommandReceived { command } => {
                 let tag = command.tag;
                 match command.body {
@@ -1158,7 +1175,7 @@ mod tests {
     ) -> Connection<'a> {
         let mut conn = Connection {
             clock: urf::time::Clock::fixed(NOW),
-            server: Server::new(Options::default(), Greeting::ok(None, "ready").unwrap()),
+            server: Server::new(options(), Greeting::ok(None, "ready").unwrap()),
             session: Session::new(),
             auth: &ts.users.auth,
             node_id: &ts.my_id,
