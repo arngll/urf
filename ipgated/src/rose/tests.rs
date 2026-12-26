@@ -36,7 +36,7 @@ fn through() -> NeighborLinked {
         bit_rate: 1200,
         largest_frame: 256,
     };
-    NeighborLinked { neighbor: id("W1AW"), link }
+    NeighborLinked { neighbor: id("W1AW"), link, local: id("KZ2X") }
 }
 
 fn established(largest_packet: u32) -> rose::wire::Established {

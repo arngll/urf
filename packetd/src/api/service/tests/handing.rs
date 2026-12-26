@@ -293,7 +293,11 @@ async fn a_netrom_call_is_handed_over_and_answered() {
         remote: netrom::wire::Address { node: id("N7LEM"), user: id("VK2DOT-5") },
         local: id("KZ2X-7"),
         window: 4,
-        through: ax25::wire::NeighborLinked { neighbor: id("W7AAA"), link: vhf() },
+        through: ax25::wire::NeighborLinked {
+            neighbor: id("W7AAA"),
+            link: vhf(),
+            local: id("KZ2X"),
+        },
     };
     assert_eq!(rung.caller(), &expected);
     let up = session::Established::Netrom {
@@ -350,7 +354,11 @@ async fn a_rose_call_is_handed_over_with_its_user_data_and_cleared_with_the_caus
         local: rose::wire::Party { address, ax25: Some(id("KZ2X-7")) },
         via: Via::DIRECT,
         called_via: Via::DIRECT,
-        through: ax25::wire::NeighborLinked { neighbor: id("W7AAA"), link: vhf() },
+        through: ax25::wire::NeighborLinked {
+            neighbor: id("W7AAA"),
+            link: vhf(),
+            local: id("KZ2X"),
+        },
         lci: Lci::try_from(9).unwrap(),
         random_number: Some(0x01A5),
         user_data,

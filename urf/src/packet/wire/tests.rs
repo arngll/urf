@@ -855,7 +855,10 @@ fn a_rose_request_names_its_neighbor_and_channel_both_ways_and_no_channel_above_
             bit_rate: 1200,
             largest_frame: 256,
         }),
+        local: Some(id("KZ2X").into()),
     };
+    let no_local = v1::ax25::NeighborLinked { local: None, ..through.clone() };
+    assert_eq!(refused::<ax25::wire::NeighborLinked, _>(no_local), named("local", "is absent"));
     let wire = |lci| {
         let requested =
             v1::rose::Requested { through: Some(through.clone()), lci, random_number: None };
@@ -1525,6 +1528,7 @@ fn rose_caller_through(called: &[&str]) -> v1::rose::Caller {
                 bit_rate: 1200,
                 largest_frame: 256,
             }),
+            local: Some(wire_id("KZ2X", 0)),
         }),
         user_data: Bytes::new(),
         lci: 9,

@@ -22,7 +22,7 @@ fn table() -> (clients::Registration, Arc<Table<Netrom>>) {
 }
 
 fn through() -> ax25::wire::NeighborLinked {
-    ax25::wire::NeighborLinked { neighbor: id("W1AW"), link: loopback_link() }
+    ax25::wire::NeighborLinked { neighbor: id("W1AW"), link: loopback_link(), local: id("KZ2X") }
 }
 
 #[tokio::test]

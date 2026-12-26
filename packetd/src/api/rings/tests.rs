@@ -20,7 +20,7 @@ fn up_at_mod8(segments: bool) -> session::Effective {
 }
 
 fn w1aw() -> ax25::wire::NeighborLinked {
-    ax25::wire::NeighborLinked { neighbor: id("W1AW"), link: loopback_link() }
+    ax25::wire::NeighborLinked { neighbor: id("W1AW"), link: loopback_link(), local: id("KZ2X") }
 }
 
 #[test]

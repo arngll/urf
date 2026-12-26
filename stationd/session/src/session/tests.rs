@@ -133,13 +133,15 @@ fn handing_at(
     program: Program,
     connection: Option<OwnedFd>,
 ) -> tokio::task::JoinHandle<()> {
+    let kz2x_7 = station::Id::parse("KZ2X-7").unwrap();
+    let vhf = urf::port::Name::parse("vhf").unwrap();
     let call = Rung {
         info: urf::session::Info {
             remote: Address::Station(w1aw().id),
-            local: Address::Station(station::Id::parse("KZ2X-7").unwrap()),
+            local: Address::Station(kz2x_7),
             user: None,
             protocol: Protocol::Ax25,
-            port: None,
+            link: urf::session::Link { port: vhf, local: kz2x_7, remote: w1aw().id },
         },
         connection,
     };

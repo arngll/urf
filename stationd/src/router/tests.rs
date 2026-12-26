@@ -428,7 +428,8 @@ impl Ringing for Rung {
     }
 
     async fn answer(self: Box<Self>) -> Result<Established, urf::packetd::NotConnected> {
-        let Info { protocol, port, .. } = self.info;
+        let protocol = self.info.protocol;
+        let port = self.info.port().cloned();
         Ok(Established { id: CircuitId(1), protocol, port, circuit: self.circuit })
     }
 
@@ -444,7 +445,11 @@ fn ringing(caller: &str, called: &str) -> (Circuit, Box<Rung>) {
         local: Address::Station(id(called)),
         user: None,
         protocol: Protocol::Ax25,
-        port: None,
+        link: urf::session::Link {
+            port: urf::port::Name::parse("vhf").unwrap(),
+            local: id(called),
+            remote: id(caller),
+        },
     };
     (ours, Box::new(Rung { info, circuit }))
 }

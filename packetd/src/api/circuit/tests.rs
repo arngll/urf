@@ -98,7 +98,11 @@ fn over_netrom() -> netrom::wire::Established {
         local: netrom::wire::Address { node: id("KZ2X-7"), user: id("KZ2X-7") },
         window: 4,
         largest_packet: 32_639,
-        through: ax25::wire::NeighborLinked { neighbor: id("W1AW"), link: cable() },
+        through: ax25::wire::NeighborLinked {
+            neighbor: id("W1AW"),
+            link: cable(),
+            local: id("KZ2X"),
+        },
     }
 }
 
@@ -112,7 +116,11 @@ fn rose_up() -> Up<Rose> {
         local: at("2043651002", "KZ2X-7").into(),
         lci: 1,
         largest_packet: 32_639,
-        through: ax25::wire::NeighborLinked { neighbor: id("W1AW"), link: cable() },
+        through: ax25::wire::NeighborLinked {
+            neighbor: id("W1AW"),
+            link: cable(),
+            local: id("KZ2X"),
+        },
     })
 }
 
@@ -815,7 +823,11 @@ async fn a_netrom_circuits_status_has_the_first_neighbor_it_has_now() {
     let up: Up<Netrom> = up(&over_netrom());
     let through = Some(LinkKey::between(crate::port::num(1), "W7BBB", "KZ2X"));
     up.link.report_figures(session::Figures { through, ..session::Figures::default() });
-    let through = ax25::wire::NeighborLinked { neighbor: id("W7BBB"), link: loopback_link() };
+    let through = ax25::wire::NeighborLinked {
+        neighbor: id("W7BBB"),
+        link: loopback_link(),
+        local: id("KZ2X"),
+    };
     let rerouted = netrom::wire::Established { through, ..over_netrom() };
     assert_eq!(up.status().await.established, rerouted);
 }

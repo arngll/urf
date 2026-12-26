@@ -700,7 +700,7 @@ fn ip_at(digits: &str) -> urf::rose::wire::Station {
 }
 
 fn rose_through() -> ax25::wire::NeighborLinked {
-    ax25::wire::NeighborLinked { neighbor: id("W1AW"), link: established().link }
+    ax25::wire::NeighborLinked { neighbor: id("W1AW"), link: established().link, local: id("KZ2X") }
 }
 
 fn rose_established() -> urf::rose::wire::Established {

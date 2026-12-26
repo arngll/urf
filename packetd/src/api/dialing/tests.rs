@@ -58,7 +58,8 @@ fn a_call_that_no_thread_can_carry_fails_for_want_of_room_whatever_its_protocol(
 #[test]
 fn the_first_neighbors_link_coming_up_is_progress_above_ax25() {
     let through = LinkKey::between(VHF, "W7AAA", "KZ2X");
-    let linked = NeighborLinked { neighbor: id("W7AAA"), link: port::loopback_link() };
+    let linked =
+        NeighborLinked { neighbor: id("W7AAA"), link: port::loopback_link(), local: id("KZ2X") };
     let to_node = netrom::wire::Dial {
         destination: netrom::wire::Called::Node(id("W1AW")),
         user: id("N7LEM"),

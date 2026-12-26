@@ -392,17 +392,18 @@ async fn until(holds: impl Fn() -> bool) {
 }
 
 fn w1aw_5(info: &session::Info) {
-    let session::Info { remote, local, user, protocol, port } = info;
+    let session::Info { remote, local, user, protocol, link } = info;
     assert_eq!(
-        (remote, local, user, protocol, port),
+        (remote, local, user, protocol, link),
         (
             &Called::Station(id("W1AW-5")),
             &Called::Station(id("KZ2X-7")),
             &None,
             &Over::Ax25,
-            &Some(vhf())
+            &session::Link { port: vhf(), local: id("KZ2X-7"), remote: id("W1AW-5") }
         )
     );
+    assert_eq!(info.port(), Some(&vhf()));
 }
 
 #[tokio::test]
@@ -567,21 +568,29 @@ async fn a_handed_call_is_answered_and_says_who_calls_over_what() {
     let taken = took(handed_ax25(ax25_caller()), &packetd, double.clone()).await;
     w1aw_5(&taken.info);
     let info = took(handed_netrom(netrom_caller()), &packetd, double.clone()).await.info;
+    assert_eq!(info.port(), None);
     assert_eq!(
-        (info.remote, info.local, info.user, info.protocol, info.port),
+        (info.remote, info.local, info.user, info.protocol, info.link),
         (
             Called::Station(id("N0CALL")),
             Called::Station(id("KZ2X-3")),
             Some(id("G4KLX")),
             Over::Netrom,
-            None
+            session::Link { port: vhf(), local: id("KZ2X"), remote: id("N0CALL") }
         )
     );
     let info = took(handed_rose(rose_caller()), &packetd, double).await.info;
     let number = |digits| Called::X121(Address::parse(digits).unwrap());
+    assert_eq!(info.port(), None);
     assert_eq!(
-        (info.remote, info.local, info.user, info.protocol, info.port),
-        (number("2403110200"), Called::Station(id("IP")), Some(id("IP")), Over::Rose, None)
+        (info.remote, info.local, info.user, info.protocol, info.link),
+        (
+            number("2403110200"),
+            Called::Station(id("IP")),
+            Some(id("IP")),
+            Over::Rose,
+            session::Link { port: vhf(), local: id("KZ2X"), remote: id("W1AW") }
+        )
     );
     assert_eq!(packetd.answers().len(), 3);
 }

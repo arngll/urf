@@ -49,7 +49,7 @@ pub fn ax25_established() -> ax25::wire::Established {
 }
 
 fn through_n0call() -> NeighborLinked {
-    NeighborLinked { neighbor: id("N0CALL"), link: vhf() }
+    NeighborLinked { neighbor: id("N0CALL"), link: vhf(), local: id("KZ2X") }
 }
 
 pub fn netrom_caller() -> netrom::wire::Caller {
@@ -72,7 +72,7 @@ pub fn netrom_established() -> netrom::wire::Established {
 }
 
 fn through_w1aw() -> NeighborLinked {
-    NeighborLinked { neighbor: id("W1AW"), link: vhf() }
+    NeighborLinked { neighbor: id("W1AW"), link: vhf(), local: id("KZ2X") }
 }
 
 fn ip_at(digits: &str) -> rose::wire::Party {

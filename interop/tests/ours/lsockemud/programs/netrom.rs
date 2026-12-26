@@ -31,7 +31,7 @@ fn through() -> NeighborLinked {
         bit_rate: 1200,
         largest_frame: 330,
     };
-    NeighborLinked { neighbor: id("N0CALL"), link }
+    NeighborLinked { neighbor: id("N0CALL"), link, local: id("KZ2X") }
 }
 
 fn station() -> Station {

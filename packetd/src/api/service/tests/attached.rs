@@ -313,7 +313,7 @@ async fn a_call_over_each_protocol_reaches_the_station_with_who_called_whom() {
     let dial = ax25::wire::Dial { destination: id("KZ2X-2"), port: None, ..to_w1aw() };
     let dialing: Dialing<Ax25> = client.dial(client::n7lem(), dial).await.unwrap();
     let (info, Established { mut circuit, .. }) = attached.called().await;
-    assert_eq!((info.protocol, info.port), (Over::Ax25, Some(port::Name::local())));
+    assert_eq!((info.protocol, info.port()), (Over::Ax25, Some(&port::Name::local())));
     assert_eq!(info.remote, Address::Station(id("N7LEM")));
     assert_eq!((info.local, info.user), (Address::Station(id("KZ2X-2")), None));
     let far = soon(dialing.connected()).await.unwrap();
@@ -328,7 +328,7 @@ async fn a_call_over_each_protocol_reaches_the_station_with_who_called_whom() {
     };
     let _dialing: Dialing<Netrom> = client.dial(netrom::wire::Name::CallsOnly, dial).await.unwrap();
     let (info, _answered) = attached.called().await;
-    assert_eq!((info.protocol, info.port), (Over::Netrom, None));
+    assert_eq!((info.protocol, info.port()), (Over::Netrom, None));
     assert_eq!(info.remote, Address::Station(id("KZ2X-3")));
     assert_eq!((info.local, info.user), (Address::Station(id("KZ2X-2")), Some(id("N7LEM"))));
 
@@ -343,7 +343,7 @@ async fn a_call_over_each_protocol_reaches_the_station_with_who_called_whom() {
     assert_eq!(from, rose::wire::Station { address: x121("2043651001"), ax25: id("N7LEM") });
     let _dialing: Dialing<Rose> = client.dial(rose::wire::Name::new(from), dial).await.unwrap();
     let (info, _answered) = attached.called().await;
-    assert_eq!((info.protocol, info.port), (Over::Rose, None));
+    assert_eq!((info.protocol, info.port()), (Over::Rose, None));
     assert_eq!(info.remote, Address::X121(x121("2043651001")));
     assert_eq!((info.local, info.user), (Address::Station(id("KZ2X")), Some(id("N7LEM"))));
 }

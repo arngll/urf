@@ -152,8 +152,8 @@ fn attempt() -> impl Strategy<Value = Attempt> {
 }
 
 fn neighbor_linked() -> impl Strategy<Value = ax25::wire::NeighborLinked> {
-    (any::<station::Id>(), link())
-        .prop_map(|(neighbor, link)| ax25::wire::NeighborLinked { neighbor, link })
+    (any::<station::Id>(), link(), any::<station::Id>())
+        .prop_map(|(neighbor, link, local)| ax25::wire::NeighborLinked { neighbor, link, local })
 }
 
 fn version() -> impl Strategy<Value = ax25::wire::Version> {

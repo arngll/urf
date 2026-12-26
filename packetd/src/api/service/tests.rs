@@ -1250,7 +1250,11 @@ async fn a_netrom_call_says_who_calls_and_through_whom() {
         remote: netrom::wire::Address { node: id("N7LEM"), user: id("VK2DOT-5") },
         local: id("KZ2X-7"),
         window: 4,
-        through: ax25::wire::NeighborLinked { neighbor: id("W7AAA"), link: vhf() },
+        through: ax25::wire::NeighborLinked {
+            neighbor: id("W7AAA"),
+            link: vhf(),
+            local: id("KZ2X"),
+        },
     };
     assert_eq!(ring.caller, expected);
     assert_eq!(station.answers.recv().await.unwrap().0, Duration::from_secs(30));
@@ -1295,7 +1299,11 @@ async fn a_rose_call_that_is_cleared_carries_the_cause() {
         local: rose::wire::Party { address, ax25: Some(id("KZ2X-7")) },
         via: Via::new(vec![id("W7BBB")]).unwrap(),
         called_via: Via::new(vec![id("W7CCC"), id("W7DDD")]).unwrap(),
-        through: ax25::wire::NeighborLinked { neighbor: id("W7AAA"), link: vhf() },
+        through: ax25::wire::NeighborLinked {
+            neighbor: id("W7AAA"),
+            link: vhf(),
+            local: id("KZ2X"),
+        },
         lci: Lci::try_from(9).unwrap(),
         random_number: Some(0x01A5),
         user_data: Default::default(),
@@ -1354,7 +1362,11 @@ async fn a_rose_endpoint_that_names_no_callsign_rings_with_the_callsign_called()
         local: rose::wire::Party { address, ax25: Some(id("KZ2X-9")) },
         via: Via::DIRECT,
         called_via: Via::DIRECT,
-        through: ax25::wire::NeighborLinked { neighbor: id("W7AAA"), link: vhf() },
+        through: ax25::wire::NeighborLinked {
+            neighbor: id("W7AAA"),
+            link: vhf(),
+            local: id("KZ2X"),
+        },
         lci: Lci::try_from(9).unwrap(),
         random_number: None,
         user_data: Default::default(),
@@ -1528,7 +1540,11 @@ async fn a_netrom_call_answered_says_the_window_accepted_and_its_neighbor_now() 
         local: netrom::wire::Address { node: id("KZ2X-7"), user: id("KZ2X-7") },
         window: 2,
         largest_packet: 32_639,
-        through: ax25::wire::NeighborLinked { neighbor: id("W7BBB"), link: vhf() },
+        through: ax25::wire::NeighborLinked {
+            neighbor: id("W7BBB"),
+            link: vhf(),
+            local: id("KZ2X"),
+        },
     };
     assert_eq!(connected::<Netrom>(answered.try_into().unwrap()).established, expected);
     accepting.join().unwrap();
@@ -1597,7 +1613,11 @@ async fn a_rose_call_is_rejected_with_the_cause_given_or_the_stations_own() {
         local: rose::wire::Party { address, ax25: Some(id("KZ2X-7")) },
         lci: 5,
         largest_packet: 32_636,
-        through: ax25::wire::NeighborLinked { neighbor: id("W7AAA"), link: vhf() },
+        through: ax25::wire::NeighborLinked {
+            neighbor: id("W7AAA"),
+            link: vhf(),
+            local: id("KZ2X"),
+        },
     };
     assert_eq!(connected::<Rose>(answered.try_into().unwrap()).established, expected);
     accepting.join().unwrap();
@@ -2284,7 +2304,11 @@ async fn a_netrom_call_says_which_node_it_reached() {
         local: netrom::wire::Address { node, user: id("N7LEM") },
         window: 3,
         largest_packet: 32_639,
-        through: ax25::wire::NeighborLinked { neighbor: node, link: port::loopback_link() },
+        through: ax25::wire::NeighborLinked {
+            neighbor: node,
+            link: port::loopback_link(),
+            local: node,
+        },
     };
     assert_eq!(circuit.established, expected);
 

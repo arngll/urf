@@ -164,7 +164,6 @@ impl Wired {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::session::Link;
     use crate::session::Proven;
     use crate::session::State;
     use crate::session::mock_io::MockIo;
@@ -172,9 +171,9 @@ mod tests {
     use crate::test_util::{spawn_station, test_state};
     use urf::monitor::wire::{Event, Frame, How, Observed, Seen};
     use urf::port;
+    use urf::session::Link;
     use urf::station;
     use urf::station::testing::id;
-    use urf::transport::{Address, Protocol};
     use userd_client::auth::Role;
 
     fn ui_frame(src: &str, dst: &str, text: &[u8]) -> urf::monitor::Frame {
@@ -254,14 +253,12 @@ mod tests {
             &ts.mheard,
             &services,
         );
-        let link = Link::of(&urf::session::Info {
-            remote: Address::Station(id("W1AW-5")),
-            local: Address::Station(id("N7LEM")),
-            user: None,
-            protocol: Protocol::Ax25,
-            port: Some(port::Name::parse("vhf0").unwrap()),
-        });
-        let mut state = test_state().on_link(link);
+        let link = Link {
+            port: port::Name::parse("vhf0").unwrap(),
+            local: id("N7LEM"),
+            remote: id("W1AW-5"),
+        };
+        let mut state = test_state().on_link(Some(link));
         let mut mode = make(&state).await.expect("node factory always succeeds");
         let mut io = MockIo::new();
         let user = io.feed();

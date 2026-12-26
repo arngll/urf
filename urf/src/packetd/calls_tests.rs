@@ -108,7 +108,11 @@ fn a_rose_circuit_whose_caller_gave_no_callsign_has_no_user() {
         local: at("2080175503", Some(id("KZ2X-7"))),
         lci: 1,
         largest_packet: 32_639,
-        through: ax25::wire::NeighborLinked { neighbor: id("W1AW"), link: link.clone() },
+        through: ax25::wire::NeighborLinked {
+            neighbor: id("W1AW"),
+            link: link.clone(),
+            local: id("KZ2X"),
+        },
     };
     let user = |ax25| <Rose as Carries>::info(&established(ax25)).user;
     assert_eq!(user(Some(id("N7LEM"))), Some(id("N7LEM")));

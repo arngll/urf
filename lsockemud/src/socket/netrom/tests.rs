@@ -136,6 +136,7 @@ fn caller() -> Caller {
                 bit_rate: 1200,
                 largest_frame: 330,
             },
+            local: id("KZ2X"),
         },
     }
 }

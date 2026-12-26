@@ -611,10 +611,8 @@ fn observed(src: &str, dst: &str) -> wire::Event {
     }))
 }
 
-#[test]
-fn a_handed_session_that_listens_is_not_shown_the_frames_of_its_own_link() {
-    let ubbnode =
-        HandedUbbnode::started(Some(handed_ax25(ax25_caller())), Directory::default(), None);
+fn listens_and_is_not_shown_the_frames_between(call: HandedCall, local: &str, remote: &str) {
+    let ubbnode = HandedUbbnode::started(Some(call), Directory::default(), None);
     ubbnode.sends(0, "N7LEM > ");
     testkit::wait::tried(WITHIN, || match ubbnode.packetd.watching() {
         0 => Err("ubbnode does not watch the monitor"),
@@ -625,11 +623,26 @@ fn a_handed_session_that_listens_is_not_shown_the_frames_of_its_own_link() {
     let listening = "N7LEM > Listen mode ON for port(s): 1\rN7LEM > ";
     ubbnode.sends(0, listening);
     std::thread::sleep(Duration::from_millis(100));
-    ubbnode.packetd.observes(observed("W1AW-5", "KZ2X-7"));
-    ubbnode.packetd.observes(observed("KZ2X-7", "W1AW-5"));
+    ubbnode.packetd.observes(observed(remote, local));
+    ubbnode.packetd.observes(observed(local, remote));
     ubbnode.packetd.observes(observed("G4KLX", "CQ"));
     let shown = "12:34:56 rx vhf  G4KLX>CQ  UI pid=F0 len=5\r    hello\r";
     ubbnode.sends(0, &format!("{listening}{shown}"));
+}
+
+#[test]
+fn a_handed_session_that_listens_is_not_shown_the_frames_of_its_own_link() {
+    listens_and_is_not_shown_the_frames_between(handed_ax25(ax25_caller()), "KZ2X-7", "W1AW-5");
+}
+
+#[test]
+fn a_handed_netrom_session_that_listens_is_not_shown_the_frames_of_the_link_to_its_neighbor() {
+    listens_and_is_not_shown_the_frames_between(handed_netrom(netrom_caller()), "KZ2X", "N0CALL");
+}
+
+#[test]
+fn a_handed_rose_session_that_listens_is_not_shown_the_frames_of_the_link_to_its_neighbor() {
+    listens_and_is_not_shown_the_frames_between(handed_rose(rose_caller()), "KZ2X", "W1AW");
 }
 
 #[test]
