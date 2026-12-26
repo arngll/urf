@@ -306,7 +306,7 @@ mod tests {
         let destinations = messagesd.client.hadr.destinations().await.unwrap();
         let [history] = &destinations[..] else { panic!("{destinations:?}") };
         let [partner] = &history.partners[..] else { panic!("{history:?}") };
-        assert_eq!(history.dst, "W1AW");
+        assert_eq!(history.dst, "VK2DOT");
         assert_eq!((partner.id, partner.success_count, partner.fail_count), (remote, 0, 1));
     }
 

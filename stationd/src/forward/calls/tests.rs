@@ -90,11 +90,11 @@ impl Station {
         let told = async {
             loop {
                 let history = self.hadr.destinations().await.unwrap();
-                if let [noam] = &history[..]
-                    && let [partner] = &noam.partners[..]
+                if let [continent] = &history[..]
+                    && let [partner] = &continent.partners[..]
                     && partner.fail_count == self.failures
                 {
-                    assert_eq!((noam.dst.as_str(), partner.success_count), ("NOAM", 0));
+                    assert_eq!((continent.dst.as_str(), partner.success_count), ("NA", 0));
                     return partner.id;
                 }
                 tokio::time::sleep(Duration::from_millis(20)).await;

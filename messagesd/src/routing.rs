@@ -405,6 +405,24 @@ mod tests {
         assert_eq!(prefers.asked.lock().unwrap().as_slice(), ["GB7XYZ"]);
     }
 
+    #[tokio::test]
+    async fn the_history_is_asked_for_the_callsign_when_only_the_home_bbs_names_a_bbs() {
+        let profiles = make_profile_store();
+        at_home_at(&profiles, "W1AW").await;
+        let keeps = |call: &str| ForwardRemoteConfig {
+            at_calls: vec!["W1AW".parse().unwrap()],
+            ..make_partner(call)
+        };
+        let routes = Routes::new(&[keeps("N1AA"), keeps("N2BB")], &Settings::default());
+        let msg = make_header(message::Type::Personal, "VK2DOT", "N7LEM", "");
+        let prefers = Prefers { partner: id("N2BB"), asked: std::sync::Mutex::default() };
+        assert_eq!(
+            routes.for_message(&msg, Some(&profiles), Some(&prefers)).await.unwrap(),
+            vec![id("N2BB")]
+        );
+        assert_eq!(prefers.asked.lock().unwrap().as_slice(), ["N7LEM"]);
+    }
+
     // --- WP routing fallback tests ---
 
     #[tokio::test]

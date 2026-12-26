@@ -599,17 +599,13 @@ mod tests {
     }
 
     #[test]
-    fn the_ledger_names_each_destination_once_and_counts_what_the_partner_took() {
+    fn the_ledger_counts_what_the_partner_took() {
         let queue = [
             queued(1, "W1AW", "gb7xyz", 100),
             queued(2, "K1ABC", "GB7XYZ", 250),
             queued(3, "VK2DOT", "", 40),
         ];
         let mut ledger = Ledger::open(&queue);
-        assert_eq!(
-            ledger.destinations,
-            [message::At::new("GB7XYZ").unwrap(), message::At::new("VK2DOT").unwrap()]
-        );
         ledger.taken(message::Id(2));
         ledger.taken(message::Id(3));
         ledger.taken(message::Id(9));
@@ -636,7 +632,17 @@ mod tests {
         }
         let _held = (!hang_up).then_some(tx);
         let mut ours = Circuit::new(sender, Box::new(urf::circuit::testing::Scripted(rx)));
-        let messagesd = served().client;
+        let Served { client: messagesd, stores } = served();
+        for entry in &queue {
+            let header = &entry.proposal.header;
+            let dst =
+                message::Destination::Station { to: header.to.clone(), at: header.at_bbs.clone() };
+            let new = message::New {
+                dst,
+                ..new_message(header.msg_type, "K1ABC", &header.to, "Hello", NOW)
+            };
+            assert_eq!(stores.messages.create_message(new, "").unwrap(), entry.msg_id);
+        }
         let fwd = messagesd.forward(&[]);
         let partner = ForwardRemoteConfig::new(station::Id::parse("VK2DOT").unwrap());
         let mut ledger = Ledger::open(&queue);
@@ -705,7 +711,7 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn a_session_that_is_cut_off_is_recorded_as_failed() {
         for (ending, why) in cut_off() {
-            let queue = vec![queued(42, "N7LEM", "GB7XYZ", 100)];
+            let queue = vec![queued(1, "N7LEM", "GB7XYZ", 100)];
             let Called { history, .. } =
                 called(queue, vec![greeting(), ending], false, BBS_IDLE_TIME).await;
             let failed = PartnerStats { fail_count: 1, ..never_tried() };
@@ -741,7 +747,7 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn a_session_that_the_partner_ends_with_fq_is_recorded_as_delivered() {
-        let queue = vec![queued(42, "N7LEM", "GB7XYZ", 100)];
+        let queue = vec![queued(1, "N7LEM", "GB7XYZ", 100)];
         let quits = Received::Data(Bytes::from_static(b"FS -\rFQ\r"));
         let Called { end, history, .. } =
             called(queue, vec![greeting(), quits], false, BBS_IDLE_TIME).await;
@@ -753,7 +759,7 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn a_forward_that_hears_nothing_for_its_idle_time_hangs_up_and_is_recorded_as_failed() {
         let idle = Duration::from_secs(300);
-        let queue = vec![queued(42, "N7LEM", "GB7XYZ", 100)];
+        let queue = vec![queued(1, "N7LEM", "GB7XYZ", 100)];
         let Called { end, history, .. } = called(queue, vec![], false, idle).await;
         assert!(matches!(&end, Err(Error::Gone(gone)) if *gone == Gone::Silent(idle)), "{end:?}");
         let failed = PartnerStats { fail_count: 1, avg_rtt: idle, ..never_tried() };

@@ -282,7 +282,7 @@ fn what_a_session_sends_and_how_it_ended_round_trip() {
     ] {
         round_trip(&v1::EndSessionRequest {
             partner: partner(),
-            destinations: vec!["WW".into(), "VK2DOT".into()],
+            ids: vec![7, 8],
             outcome: Some(outcome),
         });
     }

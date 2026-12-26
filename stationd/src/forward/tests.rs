@@ -8,7 +8,7 @@ use tokio::time::Duration;
 use tokio_util::sync::CancellationToken;
 
 use messagesd::store::Stores;
-use messagesd::test_util::{served, served_as, stores};
+use messagesd::test_util::{Served, served, served_as, stores};
 use messagesd_client::forward::{Called, Handle};
 use urf::netrom::routing::{Destination, Quality, Tables, Word};
 use urf::station;
@@ -16,6 +16,7 @@ use urf::time::Clock;
 use urf::transport::{self, Endpoint};
 use urf_config::{ForwardRemoteConfig, MailConfig};
 use urf_mail::message;
+use urf_mail::message::testing::new_message;
 
 use super::calls;
 use super::in_process::InProcess;
@@ -144,7 +145,9 @@ async fn a_partners_hops_are_learned_from_the_route_table_once_a_session_has_end
         }],
         neighbors: Vec::new(),
     };
-    let messagesd = served().client;
+    let Served { client: messagesd, stores } = served();
+    let new = new_message(message::Type::Personal, "N7LEM", "VK2DOT", "Hello", NOW);
+    let sent = stores.messages.create_message(new, "hello").unwrap();
     let hadr = messagesd.hadr.clone();
     let forward = messagesd.forward(&[]);
     let cancel = CancellationToken::new();
@@ -162,7 +165,7 @@ async fn a_partners_hops_are_learned_from_the_route_table_once_a_session_has_end
     forward
         .session_ended(
             &w1aw,
-            vec![message::At::new("VK2DOT").unwrap()],
+            vec![sent],
             messagesd_client::fwd_history::Outcome::Delivered {
                 rtt: Duration::from_millis(500),
                 bytes: 10,

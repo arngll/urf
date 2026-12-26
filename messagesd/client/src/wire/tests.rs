@@ -443,8 +443,11 @@ fn an_outcome_reads_back_as_it_was() {
     let rtt = Duration::from_millis(1_250);
     let w1aw = station::Id::parse("W1AW-1").unwrap();
     for sent in [Outcome::Delivered { rtt, bytes: 40 }, Outcome::Failed { rtt }] {
-        let request = over_the_wire(&forward::session_ended(&w1aw, &[], sent));
-        assert_eq!(forward::read_session_ended(&request).map(|ended| ended.outcome), Ok(sent));
+        let messages = [message::Id(7), message::Id(8)];
+        let request = over_the_wire(&forward::session_ended(&w1aw, &messages, sent));
+        let ended = forward::read_session_ended(request).unwrap();
+        assert_eq!((ended.remote, ended.outcome), (w1aw, sent));
+        assert_eq!(ended.messages, messages);
     }
 }
 

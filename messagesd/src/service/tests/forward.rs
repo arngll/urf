@@ -8,6 +8,7 @@ use bytes::Bytes;
 use messages_api::v1;
 use messagesd_client::Client;
 use messagesd_client::delivery::Accepted;
+use messagesd_client::forward::session::{Completion, Ledger};
 use messagesd_client::forward::{Called, Handle, Queued, Queuing, Rejection};
 use messagesd_client::fwd_history::{DestinationHistory, Outcome, PartnerStats};
 use messagesd_client::message::Requester;
@@ -18,7 +19,7 @@ use urf::dial::Address;
 use urf::station;
 use urf::stationd::testing::serving::{self, Raw, raw, refused};
 use urf::transport::Protocol;
-use urf_config::{ForwardRemoteConfig, MailConfig, MailFilterConfig};
+use urf_config::{AutofwdConfig, ForwardRemoteConfig, MailConfig, MailFilterConfig};
 use urf_forward::fbb::proposal::{self, Disposition, Proposal};
 use urf_forward::fbb::sid::Offer;
 use urf_mail::Delivery;
@@ -27,7 +28,9 @@ use userd_client::sessions::{Opening, Terminal};
 
 use crate::Station;
 use crate::store::Stores;
-use crate::test_util::{Served, served, served_as, served_with, socket, station, stores};
+use crate::test_util::{
+    Served, served, served_as, served_with, socket, station, stores, stores_at,
+};
 
 const WITHIN: Duration = Duration::from_secs(20);
 const STOPPING: &str = "messagesd: the station is shutting down";
@@ -104,7 +107,7 @@ async fn a_session_reaches_the_schedule_through_the_socket_of_messagesd() {
     assert_eq!(messages.pending_for_remote(&vk2dot).unwrap(), []);
 
     let outcome = Outcome::Delivered { rtt: Duration::from_secs(2), bytes: 4 };
-    forward.session_ended(&vk2dot, vec![message::At::new("WW").unwrap()], outcome).await.unwrap();
+    forward.session_ended(&vk2dot, vec![rain], outcome).await.unwrap();
     assert_eq!(
         client.hadr.destinations().await.unwrap(),
         [DestinationHistory {
@@ -120,6 +123,80 @@ async fn a_session_reaches_the_schedule_through_the_socket_of_messagesd() {
             selected_partner: None,
         }]
     );
+}
+
+async fn assert_the_second_partner_is_chosen_once_it_has_carried_two(at: &str) {
+    let partners = ["N1AA", "N7LEM"].map(|partner| ForwardRemoteConfig {
+        to_calls: vec!["KZ2X".into()],
+        ..ForwardRemoteConfig::new(id(partner))
+    });
+    let mail = MailConfig {
+        forward_remotes: partners.to_vec(),
+        autofwd: AutofwdConfig { enabled: true, ..Default::default() },
+        ..Default::default()
+    };
+    let ab8pb = id("AB8PB");
+    let Served { client, stores } =
+        served_as(stores_at(&ab8pb), Station { mail: Some(mail), ..station(&ab8pb) });
+    let messages = stores.messages;
+    let forward = client.forward(&partners);
+    let [n1aa, n7lem] = partners.map(|partner| partner.id);
+    let stored = |subject| {
+        let dst = urf_mail::message::testing::station("KZ2X", at);
+        messages.create_message(message::New { dst, ..super::note("KZ2X", subject) }, "hi").unwrap()
+    };
+
+    let first = stored("First");
+    forward.route_pending().await.unwrap();
+    assert_eq!(messages.pending_for_remote(&n1aa).unwrap(), [first]);
+    messages.enqueue_for_remotes(first, vec![n7lem], super::NOW).unwrap();
+    for _ in 0..2 {
+        let queue = forward.tx_queue(&n7lem).await.unwrap();
+        Ledger::open(&queue).close(&forward, &n7lem, Completion::Complete).await;
+    }
+
+    let next = stored("Next");
+    forward.route_pending().await.unwrap();
+    assert_eq!(messages.pending_for_remote(&n1aa).unwrap(), [first]);
+    assert_eq!(messages.pending_for_remote(&n7lem).unwrap(), [first, next]);
+}
+
+#[tokio::test]
+async fn what_was_sent_for_a_hierarchical_address_is_found_when_the_next_one_is_routed() {
+    assert_the_second_partner_is_chosen_once_it_has_carried_two("W1AW.CT.USA.NA").await;
+}
+
+#[tokio::test]
+async fn what_was_sent_for_a_callsign_with_no_bbs_is_found_when_the_next_one_is_routed() {
+    assert_the_second_partner_is_chosen_once_it_has_carried_two("").await;
+}
+
+#[tokio::test]
+async fn a_session_counts_once_for_each_destination_it_carried_mail_for() {
+    let (served, forward) = with_a_partner();
+    let messages = &served.stores.messages;
+    let stored = |to: &str, at: &str| {
+        let dst = urf_mail::message::testing::station(to, at);
+        messages.create_message(message::New { dst, ..super::note(to, "Lunch") }, "noon").unwrap()
+    };
+    let sent = vec![
+        stored("K1ABC", "GB7XYZ.GBR.EU"),
+        stored("VK2DOT", "GB7XYZ"),
+        stored("KZ2X", ""),
+        message::Id(9),
+    ];
+    let outcome = Outcome::Failed { rtt: Duration::from_secs(2) };
+    forward.session_ended(&id("W1AW"), sent, outcome).await.unwrap();
+    let recorded: Vec<(String, u32)> = served
+        .client
+        .hadr
+        .destinations()
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|history| (history.dst, history.partners[0].fail_count))
+        .collect();
+    assert_eq!(recorded, [("GB7XYZ".to_owned(), 1), ("KZ2X".to_owned(), 1)]);
 }
 
 fn w1aw_1() -> ForwardRemoteConfig {
@@ -286,15 +363,11 @@ fn a_malformed_request_about_forwarding_is_refused_with_the_field_at_fault() {
     let run = v1::RunQueueRequest { partner: partner() };
     assert_eq!(refused(runtime.block_on(forward.run_queue(Request::new(run)))), not_a_partner);
 
-    let ended = |outcome, destinations| v1::EndSessionRequest {
-        partner: "W1AW".into(),
-        destinations,
-        outcome,
-    };
-    let unfinished = runtime.block_on(forward.end_session(Request::new(ended(None, vec![]))));
+    let ended = |outcome| v1::EndSessionRequest { partner: "W1AW".into(), ids: vec![1], outcome };
+    let unfinished = runtime.block_on(forward.end_session(Request::new(ended(None))));
     assert_eq!(refused(unfinished), "outcome: is absent");
     let failed = v1::end_session_request::Outcome::Failed(v1::FailedOutcome::default());
-    let untimed = runtime.block_on(forward.end_session(Request::new(ended(Some(failed), vec![]))));
+    let untimed = runtime.block_on(forward.end_session(Request::new(ended(Some(failed)))));
     assert!(refused(untimed).ends_with("round_trip: is absent"));
 }
 
