@@ -13,7 +13,7 @@ use urf::station::testing::who;
 use urf::transport::Protocol;
 use urf_mail::message;
 use userd::identity::totp::Secret;
-use userd::test_util::{Served, client_withholding, listening, served};
+use userd::test_util::{Served, client_withholding, listening, served, withholding};
 use userd_client::auth::{Challenge, Flags, Login, Refused, Role};
 use userd_client::profile::testing::NOW;
 use userd_client::sessions::{Opened, Opening, Terminal};
@@ -361,6 +361,21 @@ async fn a_write_that_userd_does_not_answer_in_time_may_still_be_made() {
         WriteError::Unanswered.to_string(),
         "userd did not answer; the change may still be made. Check before trying again."
     );
+}
+
+#[tokio::test]
+async fn a_write_whose_connection_ends_before_userd_replies_may_still_be_made() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("userd");
+    let (serving, mut asked) = withholding(UnixListener::bind(&path).unwrap(), &["SetPassword"]);
+    let auth = Client::at(&Address::Unix(path)).auth;
+    let k1abc = who("K1ABC");
+    let userd_ends = async move {
+        assert_eq!(asked.recv().await.as_deref(), Some("SetPassword"));
+        drop(serving);
+    };
+    let (written, ()) = tokio::join!(auth.set_password(&k1abc, "hunter2"), userd_ends);
+    assert!(matches!(&written, Err(WriteError::Unanswered)), "{written:?}");
 }
 
 #[tokio::test]

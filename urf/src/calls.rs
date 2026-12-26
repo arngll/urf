@@ -106,6 +106,7 @@ mod tests {
     use station_api::v1;
     use station_api::v1::station_client::StationClient;
     use station_api::v1::station_server::{Station, StationServer};
+    use tokio::sync::mpsc;
     use tonic::Request;
     use tonic::transport::Server;
     use tonic::transport::server::Router;
@@ -198,6 +199,58 @@ mod tests {
         let asked = v1::StartedRequest {};
         let reply = station.ask(|mut client| async move { client.started(asked).await }).await;
         assert_eq!(reply.unwrap_err(), "userd: the station is shutting down");
+    }
+
+    struct Silent(mpsc::UnboundedSender<()>);
+
+    #[tonic::async_trait]
+    impl Station for Silent {
+        async fn started(
+            &self,
+            _: Request<v1::StartedRequest>,
+        ) -> Result<Response<v1::StartedReply>, Status> {
+            self.0.send(()).unwrap();
+            std::future::pending().await
+        }
+    }
+
+    #[tokio::test]
+    async fn the_outcome_of_a_call_is_unknown_when_its_connection_ends_before_the_reply() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("station");
+        let (taking, mut taken) = mpsc::unbounded_channel();
+        let silent = || Server::builder().add_service(StationServer::new(Silent(taking)));
+        let serving = Listening::on("station", UnixListener::bind(&path).unwrap(), silent);
+        let calls = Calls::at(&Address::Unix(path), WITHIN);
+        let service_ends = async move {
+            taken.recv().await.unwrap();
+            drop(serving);
+        };
+        let (reply, ()) = tokio::join!(when_started(&calls), service_ends);
+        assert!(reply.unwrap_err().outcome_is_unknown());
+    }
+
+    #[tokio::test]
+    async fn the_outcome_of_a_call_is_unknown_when_no_reply_comes_in_the_time_given() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("station");
+        let _silent = UnixListener::bind(&path).unwrap();
+        let calls = Calls::at(&Address::Unix(path), Duration::from_millis(200));
+        assert!(when_started(&calls).await.unwrap_err().outcome_is_unknown());
+    }
+
+    #[tokio::test]
+    async fn the_outcome_of_a_call_is_known_when_no_connection_could_be_made() {
+        let dir = tempfile::tempdir().unwrap();
+        let calls = Calls::at(&Address::Unix(dir.path().join("station")), WITHIN);
+        assert!(!when_started(&calls).await.unwrap_err().outcome_is_unknown());
+    }
+
+    #[tokio::test]
+    async fn the_outcome_of_a_call_that_the_service_refuses_is_known() {
+        let refusing = || Server::builder().add_service(StationServer::new(Refusing));
+        let calls = Calls::over(serving::over_a_pair("station", refusing), WITHIN).unwrap();
+        assert!(!when_started(&calls).await.unwrap_err().outcome_is_unknown());
     }
 
     #[tokio::test]
