@@ -331,7 +331,7 @@ fn each_sol_ax25_option_reads_back_as_set_and_the_call_carries_the_circuits_sett
                     close: 0 EDOM\n";
     assert_eq!(program.output(), expected);
     let settings = vec![
-        option(v1::ax25::option::Value::Pid(0xf0)),
+        option(v1::ax25::option::Value::EveryPid(true)),
         option(v1::ax25::option::Value::Window(3)),
         option(v1::ax25::option::Value::T1(seconds(10))),
         option(v1::ax25::option::Value::T2(seconds(3))),

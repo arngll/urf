@@ -1066,7 +1066,7 @@ fn an_accepted_socket_has_the_listeners_options_and_its_call_is_answered_with_al
     listener.bound(self::listener(Ports::One(vhf()), Iamdigi::Off, 5));
     let Answer { settings, mut socket, .. } = answered(&listener, "vhf");
     let answered_with = vec![
-        Setting::Pid(ClientPid::TEXT),
+        Setting::EveryPid(true),
         Setting::T1(Duration::from_secs(5)),
         Setting::T2(Duration::from_secs(2)),
         Setting::T3(Some(Duration::from_secs(60))),
