@@ -1178,17 +1178,16 @@ fn do_list_sent(
     since_id: message::Id,
     limit: usize,
 ) -> Result<Vec<message::Entry>, StoreError> {
-    let mut stmt = conn.prepare_cached(
-        "SELECT headers.*, area, number FROM places \
+    let sql = "SELECT headers.*, area, number FROM places \
              JOIN headers ON id = msg_id \
              WHERE area = ?1 AND msg_type <> 'T' AND killed = 0 AND id > ?2 \
-             ORDER BY id ASC LIMIT ?3",
-    )?;
-
-    let rows =
-        stmt.query_map(params![area, i64::from(since_id.0), param_usize(limit)], row_to_entry)?;
-
-    Ok(rows.collect::<Result<Vec<_>, _>>()?)
+             ORDER BY id ASC LIMIT ?3";
+    let params = vec![
+        Value::Text(area.to_owned()),
+        Value::from(since_id.0),
+        Value::from(param_usize(limit)),
+    ];
+    entries(conn, sql, params)
 }
 
 #[cfg(test)]
@@ -1197,14 +1196,8 @@ fn do_list_all(
     since_id: message::Id,
     limit: usize,
 ) -> Result<Vec<message::Header>, StoreError> {
-    let mut stmt = conn.prepare_cached(
-        "SELECT * FROM headers \
-             WHERE killed = 0 AND id > ?1 ORDER BY id ASC LIMIT ?2",
-    )?;
-
-    let rows = stmt.query_map(params![i64::from(since_id.0), param_usize(limit)], row_to_header)?;
-
-    Ok(rows.collect::<Result<Vec<_>, _>>()?)
+    let sql = "SELECT * FROM headers WHERE killed = 0 AND id > ?1 ORDER BY id ASC LIMIT ?2";
+    headers(conn, sql, vec![Value::from(since_id.0), Value::from(param_usize(limit))])
 }
 
 fn do_count_new_for(conn: &Reader<'_>, call: &station::Callsign) -> rusqlite::Result<usize> {
@@ -1297,7 +1290,7 @@ fn do_pending_for_partner(
     let mut pending = Vec::new();
     for header in queued_for(conn, partner)? {
         if unsendable_to_partner(conn, &header)?.is_none() {
-            pending.push(with_attachments(conn, header)?);
+            pending.push(header);
         }
     }
     Ok(pending)
@@ -1334,11 +1327,7 @@ fn unsendable_to_partner(
 }
 
 fn do_all_headers(conn: &Reader<'_>) -> Result<Vec<message::Header>, StoreError> {
-    let mut stmt = conn.prepare_cached("SELECT * FROM headers ORDER BY id ASC")?;
-
-    let rows = stmt.query_map([], row_to_header)?;
-
-    Ok(rows.collect::<Result<Vec<_>, _>>()?)
+    headers(conn, "SELECT * FROM headers ORDER BY id ASC", Vec::new())
 }
 
 pub(super) fn entries(
@@ -1348,7 +1337,11 @@ pub(super) fn entries(
 ) -> Result<Vec<message::Entry>, StoreError> {
     let mut stmt = conn.prepare_cached(sql)?;
     let rows = stmt.query_map(rusqlite::params_from_iter(params), row_to_entry)?;
-    Ok(rows.collect::<Result<Vec<_>, _>>()?)
+    let listed = rows.collect::<Result<Vec<_>, _>>()?;
+    listed
+        .into_iter()
+        .map(|entry| Ok(message::Entry { header: with_attachments(conn, entry.header)?, ..entry }))
+        .collect()
 }
 
 fn headers(
@@ -1358,7 +1351,8 @@ fn headers(
 ) -> Result<Vec<message::Header>, StoreError> {
     let mut stmt = conn.prepare_cached(sql)?;
     let rows = stmt.query_map(rusqlite::params_from_iter(params), row_to_header)?;
-    Ok(rows.collect::<Result<Vec<_>, _>>()?)
+    let listed = rows.collect::<Result<Vec<_>, _>>()?;
+    listed.into_iter().map(|header| with_attachments(conn, header)).collect()
 }
 
 fn expired_query(lifetimes: &Lifetimes) -> (String, Vec<Value>) {

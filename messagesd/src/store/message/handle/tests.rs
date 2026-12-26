@@ -734,11 +734,8 @@ fn a_listed_message_has_its_attachments_as_one_looked_up_has() {
     new.attachments =
         vec![urf_mail::Attachment::new("map.gif".into(), "image/gif".into(), &b"GIF89a"[..])];
     store.create_messages(vec![(new, "rain".to_owned())]).unwrap();
-    let map = [message::Attachment {
-        name: "map.gif".into(),
-        content_type: "image/gif".into(),
-        size: 6,
-    }];
+    let map =
+        [message::Attachment { name: "map.gif".into(), content_type: "image/gif".into(), size: 6 }];
 
     let listed = store.list_bulletins("WX", message::Id(0), 10).unwrap();
     assert_eq!(listed[0].header.attachments, map);
