@@ -13,7 +13,7 @@ use super::rings::Rings;
 use super::shelf::Shelf;
 use super::{Number, Refused, clients, dialing, ringing};
 use crate::switch;
-use crate::sync::{Mutex, MutexGuard};
+use crate::sync::Mutex;
 
 pub(crate) struct Table<P: Rings> {
     clients: clients::Handle,
@@ -23,12 +23,8 @@ pub(crate) struct Table<P: Rings> {
     circuits: Mutex<Shelf<Circuit<P>, circuit::Handle<P>>>,
 }
 
-fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
-}
-
 fn all<D: Descriptor, T: Clone>(shelf: &Mutex<Shelf<D, T>>) -> Vec<(Names, T)> {
-    locked(shelf).all().map(|(names, held)| (names, held.clone())).collect()
+    shelf.lock().all().map(|(names, held)| (names, held.clone())).collect()
 }
 
 impl<P: Rings> Table<P> {
@@ -48,7 +44,7 @@ impl<P: Rings> Table<P> {
         owner: Number,
         held: T,
     ) -> Result<(D, Number), Refused> {
-        let mut shelf = locked(shelf);
+        let mut shelf = shelf.lock();
         let names = self.clients.issue(owner)?;
         shelf.put(names, held);
         Ok((self.clients.name(names), names.number))
@@ -63,11 +59,11 @@ impl<P: Rings> Table<P> {
     }
 
     pub(crate) fn ringing(&self, number: Number) -> Result<ringing::Handle<P>, Refused> {
-        locked(&self.ringing).get(number).cloned()
+        self.ringing.lock().get(number).cloned()
     }
 
     pub(crate) fn forget_ringing(&self, number: Number) {
-        let _ = locked(&self.ringing).take(number);
+        let _ = self.ringing.lock().take(number);
     }
 
     pub(crate) fn dial(
@@ -79,23 +75,23 @@ impl<P: Rings> Table<P> {
     }
 
     pub(crate) fn dialed(&self, number: Number) -> Result<dialing::Handle<P>, Refused> {
-        locked(&self.dialed).get(number).cloned()
+        self.dialed.lock().get(number).cloned()
     }
 
     pub(crate) fn forget_dialed(&self, number: Number) {
-        let _ = locked(&self.dialed).take(number);
+        let _ = self.dialed.lock().take(number);
     }
 
     pub(crate) fn circuit(&self, number: Number) -> Result<circuit::Handle<P>, Refused> {
-        locked(&self.circuits).get(number).cloned()
+        self.circuits.lock().get(number).cloned()
     }
 
     pub(crate) fn became(&self, call: Number) -> bool {
-        locked(&self.circuits).all().any(|(_, circuit)| circuit.call() == call)
+        self.circuits.lock().all().any(|(_, circuit)| circuit.call() == call)
     }
 
     pub(crate) fn forget_circuit(&self, number: Number) {
-        let _ = locked(&self.circuits).take(number);
+        let _ = self.circuits.lock().take(number);
     }
 
     pub(crate) fn let_go(&self, unread: &Outcome<P>) {
@@ -164,8 +160,8 @@ impl<P: Rings> Table<P> {
     }
 
     pub(crate) fn reap(&self, client: Number) {
-        locked(&self.dialed).reap(client);
-        locked(&self.circuits).reap(client);
+        self.dialed.lock().reap(client);
+        self.circuits.lock().reap(client);
     }
 }
 

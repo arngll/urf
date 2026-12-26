@@ -232,13 +232,13 @@ impl Default for Discarded {
 
 impl Discarded {
     pub(crate) fn text(&self, data: &Bytes) {
-        let mut discards = self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut discards = self.0.lock();
         discards.count += 1;
         discards.bytes += data.len() as u64;
     }
 
     pub(crate) fn total(&self) -> Discards {
-        *self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+        *self.0.lock()
     }
 }
 
@@ -575,19 +575,17 @@ impl Drop for Held {
 
 impl Handle {
     fn calls_ring(&self, key: &LinkKey) -> bool {
-        let table = self.shared.links.read().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let table = self.shared.links.read();
         matches!(table.get(key), Some(Entry::AwaitsCall(_) | Entry::Held(_)))
     }
 
     fn unhold(&self, key: &LinkKey, serial: u64) -> Option<Holding> {
-        let mut table =
-            self.shared.links.write().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut table = self.shared.links.write();
         table.answered(key, serial)
     }
 
     fn abandoned(&self, key: &LinkKey) {
-        let mut table =
-            self.shared.links.write().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut table = self.shared.links.write();
         let holding = table.abandoned(key);
         drop(table);
         if let Some(abandoning) = holding.and_then(|holding| holding.abandoning) {
@@ -598,8 +596,7 @@ impl Handle {
 
     pub(crate) fn take_no_more_links(&self) {
         self.shared.takes_no_more.store(true, Ordering::Release);
-        let mut table =
-            self.shared.links.write().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut table = self.shared.links.write();
         for abandoning in table.all_held_mut().filter_map(|holding| holding.abandoning.take()) {
             abandoning.abandon(crate::session::Closed::DaemonShutdown);
         }
@@ -612,7 +609,7 @@ impl Handle {
     pub(crate) fn quiesce_links(&self) -> crossbeam_channel::Receiver<()> {
         let (report, down) = crossbeam_channel::bounded(1);
         self.shared.waiting().push(report);
-        let table = self.shared.links.read().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let table = self.shared.links.read();
         table.links().for_each(|(_, link)| link.quiesce());
         drop(table);
         self.shared.report_if_down();
@@ -620,7 +617,7 @@ impl Handle {
     }
 
     pub(crate) fn links_up(&self) -> usize {
-        let table = self.shared.links.read().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let table = self.shared.links.read();
         table.links().count()
     }
 }
@@ -968,25 +965,23 @@ impl Handle {
     }
 
     pub(crate) fn rose_neighbors_are(&self, neighbors: BTreeSet<Via<port::Num>>) {
-        self.shared.neighbors.write().unwrap_or_else(std::sync::PoisonError::into_inner).rose =
-            neighbors;
+        self.shared.neighbors.write().rose = neighbors;
     }
 
     /// The NET/ROM neighbors the router knows now, as it learns and
     /// forgets them.
     pub(crate) fn netrom_neighbors_are(&self, neighbors: BTreeSet<Via<port::Num>>) {
-        self.shared.neighbors.write().unwrap_or_else(std::sync::PoisonError::into_inner).netrom =
-            neighbors;
+        self.shared.neighbors.write().netrom = neighbors;
     }
 
     /// Whether `via` is a station this node knows as a neighbor.
     fn is_neighbor(&self, via: &Via<port::Num>) -> bool {
-        let known = self.shared.neighbors.read().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let known = self.shared.neighbors.read();
         known.netrom.contains(via) || known.rose.contains(via)
     }
 
     pub(crate) fn is_rose_neighbor(&self, via: &Via<port::Num>) -> bool {
-        let known = self.shared.neighbors.read().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let known = self.shared.neighbors.read();
         known.rose.contains(via)
     }
 
@@ -1000,18 +995,17 @@ impl Handle {
     /// Acquires a read lock, clones the sender, and releases the lock
     /// before returning -- callers never hold the lock while sending.
     pub(crate) fn lookup_link(&self, key: &LinkKey) -> Option<Sender<urf::ax25::codec::Addressed>> {
-        let table = self.shared.links.read().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let table = self.shared.links.read();
         table.link(key).map(|entry| entry.tx.clone())
     }
 
     fn modulus_of(&self, key: &LinkKey) -> Option<Modulus> {
-        let table = self.shared.links.read().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let table = self.shared.links.read();
         table.link(key).map(|entry| entry.modulus)
     }
 
     pub(crate) fn numbered(&self, key: &LinkKey, modulus: Modulus) {
-        let mut table =
-            self.shared.links.write().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut table = self.shared.links.write();
         if let Some(entry) = table.link_mut(key) {
             entry.modulus = modulus;
         }
@@ -1022,14 +1016,12 @@ impl Handle {
     /// Holds a single write lock across lookup, capacity check, and insert
     /// — no TOCTOU between count and insertion.
     fn get_or_insert_link(&self, key: LinkKey, entry: Entry) -> InsertOutcome {
-        let mut table =
-            self.shared.links.write().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut table = self.shared.links.write();
         self.insert_if_vacant(&mut table, key, entry)
     }
 
     fn place_answered(&self, key: LinkKey, serial: u64, entry: LinkEntry) -> Option<InsertOutcome> {
-        let mut table =
-            self.shared.links.write().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut table = self.shared.links.write();
         table.answered(&key, serial)?;
         Some(self.insert_if_vacant(&mut table, key, Entry::Link(entry)))
     }
@@ -1056,7 +1048,7 @@ impl Handle {
     /// have their turn too, the master polling the station and not the
     /// link (ukza-aqi.23).
     pub(crate) fn polled(&self, key: &LinkKey) {
-        let table = self.shared.links.read().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let table = self.shared.links.read();
         for (other, entry) in table.links() {
             if other != key && other.port == key.port {
                 entry.polled();
@@ -1065,7 +1057,7 @@ impl Handle {
     }
 
     pub(crate) fn channel_clear(&self, port: port::Num) {
-        let table = self.shared.links.read().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let table = self.shared.links.read();
         for (_, entry) in table.links().filter(|(key, _)| key.port == port) {
             entry.channel_clear();
         }
@@ -1227,7 +1219,7 @@ impl Handle {
     }
 
     fn mode_of(&self, key: &LinkKey) -> Option<Mode> {
-        let table = self.shared.links.read().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let table = self.shared.links.read();
         let linked = table.link(key);
         linked.map_or_else(|| self.mode_to(key.port, key.remote, None), |entry| entry.mode)
     }
@@ -1478,13 +1470,13 @@ impl Handle {
         key: &LinkKey,
         hop: station::Id,
     ) -> Option<Sender<urf::ax25::codec::Addressed>> {
-        let table = self.shared.links.read().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let table = self.shared.links.read();
         let entry = table.link(key).filter(|entry| entry.last_repeated == Some(hop))?;
         Some(entry.tx.clone())
     }
 
     fn held_through(&self, key: &LinkKey, hop: station::Id) -> Option<Route> {
-        let table = self.shared.links.read().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let table = self.shared.links.read();
         let holding =
             table.held(key).filter(|holding| holding.refusal.last_repeated() == Some(hop))?;
         Some(holding.refusal.clone())
@@ -1921,7 +1913,7 @@ impl Handle {
     }
 
     fn is_held(&self, key: &LinkKey) -> bool {
-        let table = self.shared.links.read().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let table = self.shared.links.read();
         table.held(key).is_some()
     }
 
@@ -1936,8 +1928,7 @@ impl Handle {
         let Ringing { modulus, origin, via, through, refusal } = ringing;
         let key = heard.key;
         let mode = self.mode_to(key.port, via.first().copied().unwrap_or(key.remote), heard.mode);
-        let mut table =
-            self.shared.links.write().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut table = self.shared.links.write();
         let link = match table.get(&key) {
             Some(Entry::Held(_)) => return,
             Some(Entry::Link(link)) => {
@@ -2396,7 +2387,7 @@ impl Management {
 impl Shared {
     /// Tell the link at `key` to come down; nothing if it is gone.
     fn disconnect_link(&self, key: &LinkKey) {
-        let table = self.links.read().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let table = self.links.read();
         if let Some(entry) = table.link(key) {
             entry.disconnect();
         }
@@ -2404,18 +2395,18 @@ impl Shared {
 
     /// Remove a link entry from the routing table.
     fn remove_link(&self, key: &LinkKey) {
-        let mut table = self.links.write().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut table = self.links.write();
         table.remove_link(key);
         drop(table);
         self.report_if_down();
     }
 
     fn waiting(&self) -> crate::sync::MutexGuard<'_, Vec<Sender<()>>> {
-        self.down.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+        self.down.lock()
     }
 
     fn is_down(&self) -> bool {
-        self.links.read().unwrap_or_else(std::sync::PoisonError::into_inner).is_empty()
+        self.links.read().is_empty()
     }
 
     fn report_if_down(&self) {
@@ -2434,7 +2425,7 @@ impl Shared {
     /// `frame_rx` channels so they can exit gracefully.  Returns the
     /// number of entries cleared.
     fn clear_links(&self) -> usize {
-        let mut table = self.links.write().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut table = self.links.write();
         let count = table.clear_links();
         drop(table);
         self.report_if_down();

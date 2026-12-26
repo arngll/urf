@@ -32,9 +32,9 @@ fn a_subscriber_that_went_away_is_forgotten_by_the_next_publish() {
     let gone = subscribers.subscribe(Everything);
     let _here = subscribers.subscribe(Everything);
     drop(gone);
-    assert_eq!(subscribers.0.read().unwrap().len(), 2, "not yet noticed");
+    assert_eq!(subscribers.0.read().len(), 2, "not yet noticed");
     subscribers.publish(&1, "test");
-    assert_eq!(subscribers.0.read().unwrap().len(), 1);
+    assert_eq!(subscribers.0.read().len(), 1);
 }
 
 #[test]

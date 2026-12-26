@@ -91,7 +91,7 @@ impl Stack {
     }
 
     fn inner(&self) -> crate::sync::MutexGuard<'_, Inner> {
-        self.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+        self.inner.lock()
     }
 
     pub(crate) fn offers_netrom(&self) -> bool {

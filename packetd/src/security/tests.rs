@@ -13,7 +13,7 @@ use urf::arngll::testing::ham;
 impl Port {
     /// How many asks stand.
     fn outstanding(&self) -> usize {
-        self.asked.lock().unwrap_or_else(std::sync::PoisonError::into_inner).len()
+        self.asked.lock().len()
     }
 }
 

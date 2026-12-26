@@ -390,13 +390,13 @@ impl Listeners {
     /// Register a listener, returning its id.
     pub(crate) fn bind(&self, kind: Kind, address: Address, ports: Ports, takes: Takes) -> Id {
         let id = self.next();
-        let mut table = self.registered.write().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut table = self.registered.write();
         table.insert(id, Registered { kind, address, ports, takes, waiting: None });
         id
     }
 
     pub(crate) fn listen(&self, id: Id) -> Option<Arrivals> {
-        let mut table = self.registered.write().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut table = self.registered.write();
         opened(&mut table.get_mut(&id)?.waiting)
     }
 
@@ -408,20 +408,20 @@ impl Listeners {
         protocols: Option<BTreeSet<Protocol>>,
     ) -> Id {
         let id = self.next();
-        let mut table = self.addressed.write().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut table = self.addressed.write();
         table.insert(id, Addressed { port, address, groups, protocols, packets: None });
         id
     }
 
     pub(crate) fn regroup(&self, id: Id, groups: Vec<Group>) {
-        let mut table = self.addressed.write().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut table = self.addressed.write();
         if let Some(open) = table.get_mut(&id) {
             open.groups = groups;
         }
     }
 
     pub(crate) fn listen_arngll(&self, id: Id) -> Option<Arrivals<arngll::wire::Received>> {
-        let mut table = self.addressed.write().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut table = self.addressed.write();
         opened(&mut table.get_mut(&id)?.packets)
     }
 
@@ -432,14 +432,13 @@ impl Listeners {
     /// Drop a listener.  Calls already taken are unaffected; calls
     /// still waiting are refused when their queue is dropped.
     pub(crate) fn remove(&self, id: Id) -> bool {
-        let mut addressed =
-            self.addressed.write().unwrap_or_else(std::sync::PoisonError::into_inner);
-        let mut table = self.registered.write().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut addressed = self.addressed.write();
+        let mut table = self.registered.write();
         addressed.remove(&id).is_some() || table.remove(&id).is_some()
     }
 
     pub(crate) fn deliver(&self, packet: ax25::wire::Received, port: port::Num) {
-        let table = self.registered.read().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let table = self.registered.read();
         let called = Called::Station(packet.destination);
         let at =
             |takes: &dyn Fn(&Takes) -> bool| taking(&table, Kind::Ax25, called, Some(port), takes);
@@ -449,7 +448,7 @@ impl Listeners {
     }
 
     pub(crate) fn deliver_datagram(&self, datagram: netrom::wire::Received) -> bool {
-        let table = self.registered.read().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let table = self.registered.read();
         let called = Called::Station(datagram.destination);
         let family = datagram.family;
         let carries = |takes: &Takes| takes.carries(family);
@@ -459,19 +458,19 @@ impl Listeners {
     }
 
     pub(crate) fn port_changed(&self, port: port::Num, now: &Port) {
-        let table = self.registered.read().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let table = self.registered.read();
         for listener in table.values().filter(|listener| listener.ports.answer_on(port)) {
             tell(listener.waiting.as_ref(), Told::PortChanged(now.clone()));
         }
         drop(table);
-        let table = self.addressed.read().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let table = self.addressed.read();
         for open in table.values().filter(|open| open.port == port) {
             tell(open.packets.as_ref(), Told::PortChanged(now.clone()));
         }
     }
 
     pub(crate) fn answers_arngll(&self, port: port::Num, address: HamAddr) -> Result<(), NotTaken> {
-        let table = self.addressed.read().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let table = self.addressed.read();
         let mut bound = table.values().filter(|o| (o.port, o.address) == (port, address));
         let listening = bound.clone().any(|open| open.packets.is_some());
         match bound.next() {
@@ -487,7 +486,7 @@ impl Listeners {
         listed: Option<&arngll::wire::Received>,
         port: port::Num,
     ) {
-        let table = self.addressed.read().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let table = self.addressed.read();
         let protocol = listed.and_then(|listed| listed.protocol);
         let (lists, none) = hearing(&table, port, aired.destination, protocol);
         deliver_heard(&lists, &none, listed.unwrap_or(aired), aired);
@@ -499,7 +498,7 @@ impl Listeners {
     /// Asked before a link is built, so that a call nobody serves is
     /// refused while refusing still costs nothing.
     pub(crate) fn answers(&self, dialled: station::Id, port: port::Num) -> Result<(), NotTaken> {
-        let table = self.registered.read().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let table = self.registered.read();
         taking(&table, Kind::Ax25, Called::Station(dialled), Some(port), &Takes::is_rest)
             .map(|_| ())
     }
@@ -509,7 +508,7 @@ impl Listeners {
     ///
     /// Not "would this call be answered" but "is this one of ours".
     pub(crate) fn answers_at(&self, kind: Kind, dialled: Called) -> bool {
-        let table = self.registered.read().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let table = self.registered.read();
         table.values().any(|l| l.matches(kind, dialled, None))
     }
 
@@ -519,7 +518,7 @@ impl Listeners {
         port: port::Num,
         caller: station::Id,
     ) -> bool {
-        let table = self.registered.read().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let table = self.registered.read();
         let called = Called::Station(dialled);
         table.values().any(|l| l.matches(Kind::Ax25, called, Some(port)) && l.takes.expects(caller))
     }
@@ -530,14 +529,14 @@ impl Listeners {
         port: port::Num,
         pid: ax25::wire::ClientPid,
     ) -> bool {
-        let table = self.registered.read().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let table = self.registered.read();
         let called = Called::Station(dialled);
         let port = (port != port::LOCAL).then_some(port);
         table.values().any(|l| l.matches(Kind::Ax25, called, port) && l.takes.lists(pid.into()))
     }
 
     pub(crate) fn takes_calls_at(&self, dialled: station::Id, caller: station::Id) -> bool {
-        let table = self.registered.read().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let table = self.registered.read();
         let called = Called::Station(dialled);
         table.values().any(|l| {
             l.matches(Kind::Ax25, called, None) && (l.takes.is_rest() || l.takes.expects(caller))
@@ -545,13 +544,13 @@ impl Listeners {
     }
 
     pub(crate) fn listens_as_digipeater(&self, digipeater: station::Id, port: port::Num) -> bool {
-        let table = self.registered.read().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let table = self.registered.read();
         let called = Called::Digipeater(digipeater);
         taking(&table, Kind::Ax25, called, Some(port), &Takes::is_rest).is_ok()
     }
 
     pub(crate) fn listens_at(&self, kind: Kind, dialled: Called) -> bool {
-        let table = self.registered.read().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let table = self.registered.read();
         table.values().any(|l| l.is_listening() && l.matches(kind, dialled, None))
     }
 
@@ -564,7 +563,7 @@ impl Listeners {
     /// listening, so the caller can refuse it rather than leave the peer
     /// connected to nothing.
     pub(crate) fn offer(&self, call: Incoming) -> Result<(), NotTaken> {
-        let table = self.registered.read().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let table = self.registered.read();
         let at = |takes: &dyn Fn(&Takes) -> bool| {
             taking(&table, call.kind(), call.called(), call.matched_on(), takes)
         };

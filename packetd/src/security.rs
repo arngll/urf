@@ -134,7 +134,7 @@ impl Port {
     /// frame.  An ask nobody answered within [`ASK_LIFETIME`] of `now`
     /// is forgotten, this peer's or any other's.
     pub(crate) fn ask(&self, peer: HamAddr, now: Instant) -> Option<Nonce> {
-        let mut asked = self.asked.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut asked = self.asked.lock();
         asked.retain(|_, ask| now.duration_since(ask.at) < ASK_LIFETIME);
         if asked.contains_key(&peer) {
             return None;
@@ -164,7 +164,7 @@ impl Port {
         let Some(echoed) = beacon.nonce else {
             return false;
         };
-        let mut asked = self.asked.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut asked = self.asked.lock();
         if asked.get(&peer).map(|ask| &ask.nonce) != Some(&echoed) {
             return false;
         }
@@ -222,7 +222,7 @@ impl Port {
             return Err(NotHeard::ShortMic(said));
         }
         let (_, opened) = security::open(key, raw).map_err(NotHeard::Open)?;
-        let mut peers = self.peers.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut peers = self.peers.lock();
         // A beacon request is answered even from a station whose
         // counter went back, as the specification has it; what it says
         // its counter is is not taken, so that one replayed does not
@@ -244,7 +244,7 @@ impl Port {
     /// first when it needs one.  A counter whose reservation is not
     /// stored is not used.
     fn counter(&self) -> Result<u32, NotSent> {
-        let mut own = self.own.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut own = self.own.lock();
         let before = own.clone();
         let (counter, reservation) = own.next(BLOCK).map_err(|Exhausted| NotSent::Exhausted)?;
         if let Some(reservation) = reservation

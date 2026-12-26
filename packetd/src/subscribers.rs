@@ -42,7 +42,7 @@ struct Lost(Arc<Mutex<u64>>);
 
 impl Lost {
     fn held(&self) -> MutexGuard<'_, u64> {
-        self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+        self.0.lock()
     }
 
     fn take(&self) -> Option<u64> {
@@ -110,7 +110,7 @@ impl<F: Wants<T>, T: Clone> Subscribers<F, T> {
     pub(crate) fn subscribe(&self, filter: F) -> Subscription<T> {
         let (tx, rx) = tokio::sync::mpsc::channel(QUEUE);
         let lost = Lost(Arc::new(Mutex::new(0)));
-        let mut table = self.0.write().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut table = self.0.write();
         table.push(Subscriber { filter, tx, lost: lost.clone() });
         Subscription { rx, lost }
     }
@@ -118,14 +118,14 @@ impl<F: Wants<T>, T: Clone> Subscribers<F, T> {
     /// Whether anyone is subscribed at all, so a publisher can skip
     /// the work of describing what nobody wants.
     pub(crate) fn any(&self) -> bool {
-        !self.0.read().unwrap_or_else(std::sync::PoisonError::into_inner).is_empty()
+        !self.0.read().is_empty()
     }
 
     /// Hand `item` to every subscriber that wants it, waiting on none.
     /// Subscribers that have gone are forgotten here, which is the
     /// one time publishing writes the table.
     pub(crate) fn publish(&self, item: &T, dropped: &'static str) {
-        let table = self.0.read().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let table = self.0.read();
         let mut gone = false;
         for subscriber in table.iter() {
             if subscriber.tx.is_closed() {
@@ -136,10 +136,7 @@ impl<F: Wants<T>, T: Clone> Subscribers<F, T> {
         }
         drop(table);
         if gone {
-            self.0
-                .write()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .retain(|subscriber| !subscriber.tx.is_closed());
+            self.0.write().retain(|subscriber| !subscriber.tx.is_closed());
         }
     }
 }

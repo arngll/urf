@@ -63,21 +63,19 @@ impl Handle {
 
     /// Insert a link entry into the routing table.
     pub(crate) fn insert_link(&self, key: LinkKey, entry: LinkEntry) {
-        let mut table =
-            self.shared.links.write().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut table = self.shared.links.write();
         table.insert(key, Entry::Link(entry));
     }
 
     /// Remove a link entry from the routing table.
     pub(crate) fn remove_link(&self, key: &LinkKey) {
-        let mut table =
-            self.shared.links.write().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut table = self.shared.links.write();
         table.remove_link(key);
     }
 
     /// Number of active links in the routing table.
     pub(crate) fn link_count(&self) -> usize {
-        let table = self.shared.links.read().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let table = self.shared.links.read();
         table.links().count()
     }
 
@@ -464,7 +462,7 @@ fn link_down_removes_the_entry() {
     // Pre-insert a link entry so there is something to remove.
     let (link_tx, _link_rx) = crossbeam_channel::unbounded();
     handle.insert_link(key, LinkEntry::fed_by(link_tx));
-    assert!(links.read().unwrap().link(&key).is_some());
+    assert!(links.read().link(&key).is_some());
 
     // Run management in a background thread.
     let mgmt_handle = handle.clone();
@@ -479,7 +477,7 @@ fn link_down_removes_the_entry() {
     mgmt_thread.join().expect("management thread should exit cleanly");
 
     // The link entry should have been removed.
-    let table = links.read().unwrap();
+    let table = links.read();
     assert!(table.link(&key).is_none(), "link entry should be removed after LinkDown");
     assert!(table.is_empty());
 }
@@ -628,7 +626,7 @@ fn shutdown_with_active_link_completes() {
     }
 
     // Link table should be empty.
-    let table = links.read().unwrap();
+    let table = links.read();
     assert!(table.is_empty(), "link table should be cleared on shutdown");
 }
 
@@ -642,7 +640,7 @@ fn handle_survives_poisoned_link_table() {
     // Poison the RwLock by panicking while holding a write guard.
     let links = Arc::clone(&handle.shared.links);
     let _ = std::thread::spawn(move || {
-        let _guard = links.write().unwrap();
+        let _guard = links.write();
         panic!("poisoning the lock");
     })
     .join();

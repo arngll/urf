@@ -140,7 +140,7 @@ impl Beacons {
     }
 
     fn lock(&self) -> MutexGuard<'_, When> {
-        self.when.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+        self.when.lock()
     }
 }
 

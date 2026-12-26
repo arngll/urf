@@ -68,7 +68,7 @@ impl Listeners {
 
     /// How many listeners are registered.
     pub(crate) fn len(&self) -> usize {
-        let table = self.registered.read().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let table = self.registered.read();
         table.len()
     }
 }

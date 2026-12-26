@@ -86,7 +86,7 @@ pub(crate) fn start(minter: Minter) -> (Handle, mpsc::UnboundedReceiver<Number>)
 
 impl Handle {
     fn table(&self) -> MutexGuard<'_, Table> {
-        self.0.table.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+        self.0.table.lock()
     }
 
     pub(crate) fn instance(&self) -> Instance {

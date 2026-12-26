@@ -255,11 +255,11 @@ impl Mac {
     }
 
     fn answering(&self) -> Answers {
-        self.answers.read().unwrap_or_else(std::sync::PoisonError::into_inner).clone()
+        self.answers.read().clone()
     }
 
     pub(crate) fn answer(&self, answers: Answers) {
-        *self.answers.write().unwrap_or_else(std::sync::PoisonError::into_inner) = answers;
+        *self.answers.write() = answers;
     }
 
     /// Transmit raw bytes on this port.
@@ -270,12 +270,12 @@ impl Mac {
     }
 
     pub(crate) fn carrier(&self, now: Instant) -> crate::carrier::Seen {
-        self.carrier.lock().unwrap_or_else(std::sync::PoisonError::into_inner).read(now)
+        self.carrier.lock().read(now)
     }
 
     /// Set DCD state.  Called by the DCD watch loop.
     pub(crate) fn set_dcd(&self, active: bool, at: Instant) {
-        self.carrier.lock().unwrap_or_else(std::sync::PoisonError::into_inner).edge(active, at);
+        self.carrier.lock().edge(active, at);
     }
 
     /// The port's name.
@@ -384,15 +384,15 @@ impl Mac {
     }
 
     pub(crate) fn neighbors_are(&self, neighbors: BTreeMap<station::Id, Neighbor>) {
-        *self.neighbors.write().unwrap_or_else(std::sync::PoisonError::into_inner) = neighbors;
+        *self.neighbors.write() = neighbors;
     }
 
     fn heard(&self) -> crate::sync::MutexGuard<'_, heard::Stations> {
-        self.heard.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+        self.heard.lock()
     }
 
     pub(crate) fn hears(&self, path: &urf::ax25::codec::Path, arrival: heard::Arrival) {
-        let neighbors = self.neighbors.read().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let neighbors = self.neighbors.read();
         let configured = |id| neighbors.contains_key(&id);
         let (source, transmitter) = (*path.src_id(), n_n::transmitter(path));
         let mut heard = self.heard();
@@ -405,7 +405,7 @@ impl Mac {
     }
 
     pub(crate) fn sends(&self, path: &urf::ax25::codec::Path, bytes: usize, now: Instant) {
-        let neighbors = self.neighbors.read().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let neighbors = self.neighbors.read();
         let configured = |id| neighbors.contains_key(&id);
         let (destination, next) = (*path.dst_id(), path.next_hop());
         let mut heard = self.heard();
@@ -420,7 +420,7 @@ impl Mac {
     }
 
     pub(crate) fn observed(&self, now: Instant) -> BTreeMap<station::Id, heard::Observed> {
-        let neighbors = self.neighbors.read().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let neighbors = self.neighbors.read();
         self.heard().observed(|id| neighbors.contains_key(&id), now)
     }
 
@@ -437,22 +437,22 @@ impl Mac {
         neighbor: station::Id,
         option: ax25::wire::Workaround,
     ) -> bool {
-        let neighbors = self.neighbors.read().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let neighbors = self.neighbors.read();
         neighbors.get(&neighbor).is_some_and(|known| known.options.link.contains(&option))
     }
 
     pub(crate) fn call_options(&self, neighbor: station::Id) -> BTreeSet<rose::wire::Workaround> {
-        let neighbors = self.neighbors.read().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let neighbors = self.neighbors.read();
         neighbors.get(&neighbor).map(|known| known.options.call.clone()).unwrap_or_default()
     }
 
     pub(crate) fn max_calls(&self, neighbor: station::Id) -> Option<MaxCalls> {
-        let neighbors = self.neighbors.read().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let neighbors = self.neighbors.read();
         neighbors.get(&neighbor)?.max_calls
     }
 
     pub(crate) fn path_to(&self, neighbor: station::Id) -> Path {
-        let neighbors = self.neighbors.read().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let neighbors = self.neighbors.read();
         neighbors.get(&neighbor).map_or(Path::DIRECT, |known| known.via.clone())
     }
 
@@ -461,7 +461,7 @@ impl Mac {
             crate::config::Medium::Radio(mode) => mode,
             crate::config::Medium::Wire { .. } => return None,
         };
-        let neighbors = self.neighbors.read().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let neighbors = self.neighbors.read();
         let configured = next.and_then(|next| neighbors.get(&next)?.mode);
         Some(given.or(configured).unwrap_or(default))
     }
@@ -475,7 +475,7 @@ impl Mac {
 
     pub(crate) fn listed(&self, modes: Vec<Mode>) -> Option<urf::packet::link::Port> {
         self.changing(|mac| {
-            *mac.modem_lists.write().unwrap_or_else(std::sync::PoisonError::into_inner) = modes;
+            *mac.modem_lists.write() = modes;
         })
     }
 
@@ -503,7 +503,7 @@ impl Mac {
     }
 
     fn announced(&self) -> crate::sync::MutexGuard<'_, crate::announced::Mtus> {
-        self.announced.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+        self.announced.lock()
     }
 
     fn largest_frame(&self) -> u32 {
@@ -520,7 +520,7 @@ impl Mac {
             crate::config::Medium::Radio(mode) => mode,
             crate::config::Medium::Wire { .. } => return Offers::Wire,
         };
-        let listed = self.modem_lists.read().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let listed = self.modem_lists.read();
         let others = listed.iter().copied().filter(|mode| *mode != default);
         let modes = std::iter::once(default).chain(others).collect();
         Offers::Radio { default: Some(default), modes }

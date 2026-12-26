@@ -371,7 +371,7 @@ impl Service {
     }
 
     fn live(&self) -> MutexGuard<'_, Live> {
-        self.0.live.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+        self.0.live.lock()
     }
 
     fn contact<T>(&self, request: &Request<T>) -> Result<Contact, Status> {

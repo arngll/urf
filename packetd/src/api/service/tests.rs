@@ -166,12 +166,12 @@ impl Station {
         let mut registration = self.service.register(request).await.unwrap().into_inner();
         let client =
             Registered::try_from(registration.next().await.unwrap().unwrap()).unwrap().client;
-        self.registrations.lock().unwrap().push((client.clone(), registration));
+        self.registrations.lock().push((client.clone(), registration));
         client
     }
 
     fn leaves(&self, client: &Client) {
-        self.registrations.lock().unwrap().retain(|(registered, _)| registered != client);
+        self.registrations.lock().retain(|(registered, _)| registered != client);
     }
 
     async fn bind(
