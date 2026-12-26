@@ -295,12 +295,18 @@ proptest! {
                 prop_assert!(body.len() as u64 <= u64::from(size));
             }
         }
-        for action in tx.drain_actions() {
-            if let Action::Send(frame) = action
-                && let Some((offset, length)) = data_span(&frame)
-                && announced
-            {
-                prop_assert!(u64::from(offset) + u64::from(length) <= u64::from(size));
+        loop {
+            let actions = tx.drain_actions();
+            if actions.is_empty() {
+                break;
+            }
+            for action in actions {
+                if let Action::Send(frame) = action
+                    && let Some((offset, length)) = data_span(&frame)
+                    && announced
+                {
+                    prop_assert!(u64::from(offset) + u64::from(length) <= u64::from(size));
+                }
             }
         }
     }

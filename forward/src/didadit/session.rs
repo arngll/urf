@@ -560,12 +560,23 @@ mod tests {
         out
     }
 
+    fn drained(session: &mut DidaditSession) -> Vec<Action> {
+        let mut drained = Vec::new();
+        loop {
+            let mut actions = session.drain_actions();
+            if actions.is_empty() {
+                return drained;
+            }
+            drained.append(&mut actions);
+        }
+    }
+
     /// Transfer pending Send actions from `from` into `to` as raw bytes.
     ///
     /// Drains `from`'s actions but does NOT drain `to`'s — the caller
     /// can inspect `to`'s state and drain its actions separately.
     fn step(from: &mut DidaditSession, to: &mut DidaditSession) {
-        let actions = from.drain_actions();
+        let actions = drained(from);
         let bytes = collect_sends(&actions);
         if !bytes.is_empty() {
             to.receive_bytes(&bytes);
@@ -579,8 +590,8 @@ mod tests {
         step(sender, receiver); // Handshake init → receiver.
         step(receiver, sender); // OK → sender; sender queues INFO.
         step(sender, receiver); // INFO → receiver; receiver queues START.
-        step(receiver, sender); // START → sender; sender queues the blocks.
-        assert_eq!(sender.state(), State::AwaitFinAck);
+        step(receiver, sender); // START → sender; sender has the blocks to send.
+        assert_eq!(sender.state(), State::Sending);
         assert_eq!(receiver.state(), State::Transferring);
     }
 
@@ -750,13 +761,94 @@ mod tests {
         let mut sender = DidaditSession::new_sender(test_info(), b"0123456789".to_vec());
         let mut receiver = DidaditSession::new_receiver();
         run_to_transferring(&mut sender, &mut receiver);
-        sender.drain_actions();
+        drained(&mut sender);
 
-        let wire = block::encode_req(&[(4000, 2)]).encode();
-        sender.receive_bytes(&urf::kiss::fended(&wire));
+        sender.receive_bytes(&collect_sends(&[req(&[(4000, 2)])]));
+        let refusal = [
+            &b"\xc0\x03\x36\x00\xda\x30\x00\x00\x00"[..],
+            &[0; 16],
+            b"REQ at 4000 for 2 bytes is past the 10 bytes announced\xc0",
+        ]
+        .concat();
         assert_eq!(
-            sender.drain_actions(),
-            vec![Action::Error("REQ at 4000 for 2 bytes is past the 10 bytes announced".into())]
+            drained(&mut sender),
+            vec![
+                Action::Send(refusal),
+                Action::Error("REQ at 4000 for 2 bytes is past the 10 bytes announced".into()),
+            ]
+        );
+        assert_eq!(sender.state(), State::Failed);
+    }
+
+    #[test]
+    fn a_retransmit_request_for_more_than_the_whole_file_is_refused() {
+        let mut sender = DidaditSession::new_sender(test_info(), b"0123456789".to_vec());
+        let mut receiver = DidaditSession::new_receiver();
+        run_to_transferring(&mut sender, &mut receiver);
+        drained(&mut sender);
+
+        sender.receive_bytes(&collect_sends(&[req(&[(0, 10), (0, 10)])]));
+        let refusal = [
+            &b"\xc0\x03\x34\x00\xbf\x7b\x00\x00\x00"[..],
+            &[0; 16],
+            b"REQ for 20 bytes is more than the 10 bytes announced\xc0",
+        ]
+        .concat();
+        assert_eq!(
+            drained(&mut sender),
+            vec![
+                Action::Send(refusal),
+                Action::Error("REQ for 20 bytes is more than the 10 bytes announced".into()),
+            ]
+        );
+        assert_eq!(sender.state(), State::Failed);
+    }
+
+    fn sending_in_fives() -> DidaditSession {
+        let block_size = std::num::NonZeroU16::new(5).unwrap();
+        let mut sender =
+            DidaditSession::with_block_size(test_info(), b"0123456789".to_vec(), block_size);
+        run_to_transferring(&mut sender, &mut DidaditSession::new_receiver());
+        sender
+    }
+
+    #[test]
+    fn a_file_is_encoded_a_block_at_a_time_as_its_blocks_are_taken() {
+        let mut sender = sending_in_fives();
+        let first = [&b"\xc0\x04\x09\x00\x24\xd6\x00\x00\x00"[..], &[0; 20], b"01234\xc0"].concat();
+        assert_eq!(sender.actions, vec![]);
+        assert_eq!(sender.drain_actions(), vec![Action::Send(first)]);
+        assert_eq!(sender.actions, vec![]);
+        assert_eq!(sender.drain_actions(), vec![data(5, b"56789")]);
+        assert_eq!(sender.state(), State::Sending);
+        assert_eq!(sender.drain_actions(), vec![Action::Send(fin())]);
+        assert_eq!(sender.state(), State::AwaitFinAck);
+        assert_eq!(sender.drain_actions(), vec![]);
+    }
+
+    #[test]
+    fn a_retransmit_request_is_answered_a_block_at_a_time() {
+        let mut sender = sending_in_fives();
+        drained(&mut sender);
+
+        sender.receive_bytes(&collect_sends(&[req(&[(1, 7), (9, 1), (4, 0)])]));
+        assert_eq!(sender.drain_actions(), vec![data(1, b"12345")]);
+        assert_eq!(sender.drain_actions(), vec![data(6, b"67")]);
+        assert_eq!(sender.drain_actions(), vec![data(9, b"9")]);
+        assert_eq!(sender.drain_actions(), vec![Action::Send(fin())]);
+        assert_eq!(sender.drain_actions(), vec![]);
+    }
+
+    #[test]
+    fn a_retransmit_request_heard_while_another_is_being_answered_adds_nothing() {
+        let mut sender = sending_in_fives();
+        drained(&mut sender);
+
+        let whole = req(&[(0, 10)]);
+        sender.receive_bytes(&collect_sends(&[whole.clone(), whole]));
+        assert_eq!(
+            drained(&mut sender),
+            vec![data(0, b"01234"), data(5, b"56789"), Action::Send(fin())]
         );
     }
 
@@ -878,7 +970,7 @@ mod tests {
         sender.receive_bytes(&framed);
 
         assert_eq!(
-            sender.drain_actions(),
+            drained(&mut sender),
             vec![
                 Action::Send(urf::kiss::fended(&block::encode_data(5, b"56789").encode())),
                 Action::Send(urf::kiss::fended(&block::encode_fin().encode())),
@@ -900,14 +992,14 @@ mod tests {
         );
         let mut receiver = DidaditSession::new_receiver();
         run_to_transferring(&mut sender, &mut receiver);
-        let sent = sender.drain_actions();
+        let sent = drained(&mut sender);
         assert_eq!(sent, vec![data(0, b"01234"), data(5, b"56789"), Action::Send(fin())]);
 
         receiver.receive_bytes(&collect_sends(&sent[1..]));
         assert_eq!(receiver.drain_actions(), vec![req(&[(0, 5)])]);
 
         sender.receive_bytes(&urf::kiss::fended(&block::encode_req(&[(0, 5)]).encode()));
-        assert_eq!(sender.drain_actions(), vec![data(0, b"01234"), Action::Send(fin())]);
+        assert_eq!(drained(&mut sender), vec![data(0, b"01234"), Action::Send(fin())]);
         receiver.receive_bytes(&collect_sends(&[data(0, b"01234"), Action::Send(fin())]));
         assert_eq!(receiver.drain_actions(), vec![store(file_data)]);
         assert_eq!(receiver.state(), State::Storing);
@@ -1016,7 +1108,7 @@ mod tests {
         );
         let mut receiver = DidaditSession::new_receiver();
         run_to_transferring(&mut sender, &mut receiver);
-        let sent = sender.drain_actions();
+        let sent = drained(&mut sender);
 
         receiver.receive_bytes(&corrupt(&block::encode_data(0, &file_data[..5])));
         assert_eq!(receiver.drain_actions(), vec![]);
@@ -1067,7 +1159,7 @@ mod tests {
         );
         let mut receiver = DidaditSession::new_receiver();
         run_to_transferring(&mut sender, &mut receiver);
-        let sent = sender.drain_actions();
+        let sent = drained(&mut sender);
         receiver.receive_bytes(&corrupt(&block::encode_data(0, &file_data[..5])));
         receiver.receive_bytes(&collect_sends(&sent[1..]));
 
@@ -1083,7 +1175,7 @@ mod tests {
         let mut sender = DidaditSession::new_sender(info, file_data.to_vec());
         let mut receiver = DidaditSession::new_receiver();
         run_to_transferring(&mut sender, &mut receiver);
-        let sent = sender.drain_actions();
+        let sent = drained(&mut sender);
         assert_eq!(sender.state(), State::AwaitFinAck);
         let Action::Send(data) = &sent[0] else { panic!("{sent:?}") };
         receiver.receive_bytes(data);
