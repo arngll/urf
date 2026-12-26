@@ -35,6 +35,7 @@ fn setup(forwarding: Forwarding, users: userd_client::Client) -> Setup {
         autofwd: AutofwdConfig::default(),
         my_id: id("N7LEM"),
         wp_config: None,
+        isp_gateway: false,
     }
 }
 

@@ -65,11 +65,12 @@ pub(crate) struct Setup {
     pub(crate) autofwd: AutofwdConfig,
     pub(crate) my_id: station::Id,
     pub(crate) wp_config: Option<WpConfig>,
+    pub(crate) isp_gateway: bool,
 }
 
 impl Setup {
     pub(crate) fn of(station: Station, stores: Stores) -> Self {
-        let Station { id, mail, users, sessions, clock, isp_gateway: _ } = station;
+        let Station { id, mail, users, sessions, clock, isp_gateway } = station;
         Self {
             clock,
             forwarding: mail
@@ -83,6 +84,7 @@ impl Setup {
             autofwd: mail.as_ref().map(|mail| mail.autofwd.clone()).unwrap_or_default(),
             my_id: id,
             wp_config: mail.and_then(|mail| mail.wp),
+            isp_gateway,
         }
     }
 }
@@ -116,6 +118,7 @@ struct ForwardTask {
     hadr: hadr::Handle,
     autofwd: AutofwdConfig,
     my_id: station::Id,
+    isp_gateway: bool,
     placing: Placing,
 }
 
@@ -161,6 +164,7 @@ impl ForwardTask {
             hadr: setup.stores.hadr,
             autofwd: setup.autofwd,
             my_id: setup.my_id,
+            isp_gateway: setup.isp_gateway,
             placing: Placing::Nobody,
         }
     }
@@ -218,6 +222,9 @@ impl ForwardTask {
 
     async fn process(&mut self, cmd: Command) {
         match cmd {
+            Command::Submit { delivery, reply } => {
+                let _ = reply.send(self.submit(&delivery).await);
+            }
             Command::ReceiveMessage { delivery, reply } => {
                 let _ = reply.send(self.receive(&delivery).await);
             }
@@ -279,6 +286,25 @@ impl ForwardTask {
             PartnerRequest::QueueFor { msg_ids, reply } => {
                 answer(reply, self.queue_for(partner, &msg_ids));
             }
+        }
+    }
+
+    async fn submit(&self, delivery: &Delivery) -> Result<Accepted, Rejection> {
+        if !self.isp_gateway && matches!(delivery.dst, message::Destination::Email(_)) {
+            return Err(Rejection::NoGateway);
+        }
+        let accepted = self.forwarding.submit(delivery, &self.messages, self.clock.now())?;
+        let msg_id = accepted.id();
+        self.mark_sent(msg_id, &delivery.from);
+        self.route_or_leave(msg_id).await;
+        Ok(accepted)
+    }
+
+    fn mark_sent(&self, msg_id: message::Id, from: &message::Originator) {
+        let message::Originator::Station(sender) = from else { return };
+        let Ok(sender) = station::Callsign::new(sender) else { return };
+        if let Err(e) = self.messages.mark_sent(msg_id, &sender) {
+            log::warn!("Forward: marking message {msg_id} seen by {sender}, who sent it: {e}");
         }
     }
 

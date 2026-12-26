@@ -80,7 +80,7 @@ No home BBS is then learned for the sender, and the message is held (see
 
 ## What the White Pages learn
 
-When a message is received, the [White Pages](../../userd/design/white-pages.md) are
+When a message is received from a partner, the [White Pages](../../userd/design/white-pages.md) are
 updated from its R: lines.  If the message is held, they are updated when
 the sysop releases it, and "now" below is still the time it was received:
 
@@ -96,6 +96,10 @@ LinBPQ does the same: `GetWPInfoFromRLine` guesses the sender's home
 BBS from the last line (`WPRoutines.c` 848-927), and `GetWPBBSInfo`
 infers each BBS's address from its line (703-846).
 
+Nothing is learned from a message that a user of this station submits, and
+the rules below about loops and dates do not apply to it.  A line in it
+that begins with `R:` is the user's text ([messages](messages.md)).
+
 A reply (`SR`) is addressed to the sender.  If the sender's profile or
 the White Pages give a home BBS, the reply takes it as its `@BBS` when
 it is sent; otherwise it has none, and routing looks the sender up again
@@ -104,13 +108,14 @@ BBS the message came from.
 
 ## Loops
 
-If the R: lines of a received message name this BBS more than once
-(again going by the callsign before the first `.`), the message has
-passed here twice.  It is held as looping, with a notice to the sysop
-saying so, as LinBPQ does (`BBSUtilities.c` 6255-6356).  A single R:
-line naming this BBS is not treated as a loop.  A message that this BBS
+If the R: lines of a message received from a partner name this BBS more
+than once (again going by the callsign before the first `.`), the message
+has passed here twice.  It is held as looping, with a notice to the sysop
+saying so, as LinBPQ does (`BBSUtilities.c` 6255-6356).  A single R: line
+naming this BBS is not treated as a loop.  A message that this BBS
 forwarded and is then offered back is refused by its BID before it is
-received (see [fbb-forward-model](../../ubbnode/design/fbb-forward-model.md)).
+received (see
+[fbb-forward-model](../../ubbnode/design/fbb-forward-model.md)).
 
 ## Dates
 

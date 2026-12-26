@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: ISC
 
+use messagesd_client::delivery::Accepted;
 use messagesd_client::forward::{Call, Called, HousekeepingResult, Partner, Queuing};
 use messagesd_client::fwd_history::Outcome;
 use tokio::sync::{mpsc, oneshot};
@@ -20,6 +21,10 @@ pub(super) type Reply<T, E = store::Error> = oneshot::Sender<Result<T, E>>;
 /// Commands sent to the forward task.
 #[derive(Debug)]
 pub(super) enum Command {
+    Submit {
+        delivery: Delivery,
+        reply: Reply<Accepted, Rejection>,
+    },
     /// Receive a message from a forward partner and store it.
     ReceiveMessage {
         delivery: Delivery,
@@ -140,6 +145,13 @@ impl Handle {
         request: impl FnOnce(oneshot::Sender<T>) -> PartnerRequest,
     ) -> Result<T, Error> {
         self.ask(|reply| Command::Partner { remote: *remote, request: request(reply) }).await
+    }
+
+    pub(crate) async fn submit(
+        &self,
+        delivery: Delivery,
+    ) -> Result<Result<Accepted, Rejection>, Error> {
+        self.ask(|reply| Command::Submit { delivery, reply }).await
     }
 
     pub(crate) async fn receive_message(

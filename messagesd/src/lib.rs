@@ -26,7 +26,6 @@ mod wp;
 #[cfg(any(test, feature = "test-util"))]
 pub mod test_util;
 
-use service::Taking;
 use store::Stores;
 
 pub const USERD_WITHIN: Duration = Duration::from_secs(5);
@@ -41,7 +40,7 @@ pub struct Station {
 }
 
 pub fn router(stores: Stores, station: Station) -> std::io::Result<Router> {
-    let taking = Taking::of(&station, &stores);
+    let clock = station.clock.clone();
     let forward = forward::start(forward::Setup::of(station, stores.clone()))?;
-    Ok(service::router(stores, taking, forward))
+    Ok(service::router(stores, clock, forward))
 }

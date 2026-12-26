@@ -560,7 +560,7 @@ fn a_malformed_request_about_sequences_is_refused_with_the_field_at_fault() {
 }
 
 #[test]
-fn a_malformed_request_to_mark_a_message_shown_or_sent_is_refused_with_the_field_at_fault() {
+fn a_malformed_request_to_mark_a_message_shown_is_refused_with_the_field_at_fault() {
     let Raw { runtime, channel } = raw(socket());
     let mut messages = v1::messages_client::MessagesClient::new(channel);
     let shown = v1::MarkShownRequest {
@@ -576,9 +576,6 @@ fn a_malformed_request_to_mark_a_message_shown_or_sent_is_refused_with_the_field
         let reply = runtime.block_on(messages.mark_shown(Request::new(request)));
         assert_eq!(refused(reply), why);
     }
-    let nobodys = v1::MarkSentRequest { id: 1, sender: String::new() };
-    let reply = runtime.block_on(messages.mark_sent(Request::new(nobodys)));
-    assert_eq!(refused(reply), "sender: \"\" is not a callsign");
 }
 
 #[test]

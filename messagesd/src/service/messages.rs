@@ -13,18 +13,19 @@ use tokio_stream::Stream;
 use tonic::{Request, Response, Status};
 use urf::packet::wire::{Malformed, moment};
 use urf::station;
+use urf::time::Clock;
 use urf_mail::message::{self, Entry, Header, Selection};
 use urf_store::StoreError;
 
-use super::{asked, well_formed};
+use super::forward::refused;
+use super::{asked, read_delivery, verdict, well_formed};
 use crate::forward;
-use crate::status;
 use crate::store::Error;
 use crate::store::message::{Handle, Marking};
 
 pub(super) struct Messages {
     pub(super) store: Handle,
-    pub(super) taking: super::Taking,
+    pub(super) clock: Clock,
     pub(super) forward: forward::Handle,
 }
 
@@ -139,16 +140,9 @@ impl v1::messages_server::Messages for Messages {
         &self,
         request: Request<v1::SubmitRequest>,
     ) -> Result<Response<v1::SubmitReply>, Status> {
-        let delivery = well_formed(wire::forward::read_delivery(request.into_inner().delivery))?;
-        wire::forward::within_largest(&delivery).map_err(|e| wire::refusal(&e))?;
-        let verdict =
-            urf::service::asked(&self.taking, status::of_store, move |taking| {
-                match taking.accept(&delivery) {
-                    Ok(accepted) => Ok(wire::forward::accepted(accepted)),
-                    Err(rejection) => wire::forward::rejected(rejection),
-                }
-            })
-            .await?;
+        let delivery = read_delivery(request.into_inner().delivery)?;
+        let submitted = self.forward.submit(delivery).await.map_err(|e| refused(&e))?;
+        let verdict = verdict(submitted)?;
         Ok(Response::new(v1::SubmitReply { verdict: Some(verdict) }))
     }
 
@@ -228,7 +222,7 @@ impl v1::messages_server::Messages for Messages {
         request: Request<v1::ListRequest>,
     ) -> Result<Response<Self::ListStream>, Status> {
         let listing = well_formed(Listing::read(request.into_inner().which))?;
-        let now = self.taking.clock.now();
+        let now = self.clock.now();
         let entries = asked(&self.store, move |store| listing.list(store, now)).await?;
         let entries = entries.into_iter().map(|entry| Ok(wire::entry(&entry)));
         Ok(Response::new(Box::pin(tokio_stream::iter(entries))))
@@ -266,7 +260,7 @@ impl v1::messages_server::Messages for Messages {
     ) -> Result<Response<v1::MarkReply>, Status> {
         let v1::MarkRequest { message, mark, requester } = request.into_inner();
         let which = well_formed(wire::read_reference(message))?;
-        let marking = well_formed(read_marking(mark, self.taking.clock.now()))?;
+        let marking = well_formed(read_marking(mark, self.clock.now()))?;
         let requester = well_formed(wire::read_requester(requester))?;
         let before =
             asked(&self.store, move |store| store.mark(&which, marking, requester)).await?;
@@ -288,17 +282,6 @@ impl v1::messages_server::Messages for Messages {
         Ok(Response::new(v1::MarkShownReply {}))
     }
 
-    async fn mark_sent(
-        &self,
-        request: Request<v1::MarkSentRequest>,
-    ) -> Result<Response<v1::MarkSentReply>, Status> {
-        let v1::MarkSentRequest { id, sender } = request.into_inner();
-        let id = message::Id(id);
-        let sender = well_formed(wire::read_callsign("sender", &sender))?;
-        asked(&self.store, move |store| store.mark_sent(id, &sender)).await?;
-        Ok(Response::new(v1::MarkSentReply {}))
-    }
-
     async fn mark_sequence(
         &self,
         request: Request<v1::MarkSequenceRequest>,
@@ -307,7 +290,7 @@ impl v1::messages_server::Messages for Messages {
         let mark = well_formed(wire::read_sequence_mark(request.mark()))?;
         let name = well_formed(wire::read_name("name", &request.name))?;
         let (which, scope) = well_formed(read_marked(request.selected))?;
-        let now = self.taking.clock.now();
+        let now = self.clock.now();
         let changed =
             asked(&self.store, move |store| store.mark_sequence(&name, &which, mark, &scope, now))
                 .await?;
@@ -423,7 +406,7 @@ impl v1::messages_server::Messages for Messages {
         let v1::ListAreaRequest { area, requester } = request.into_inner();
         let area = well_formed(wire::read_area("area", &area))?;
         let requester = well_formed(wire::read_requester(requester))?;
-        let now = self.taking.clock.now();
+        let now = self.clock.now();
         let listing =
             asked(&self.store, move |store| store.list_area(&area, requester, now)).await?;
         Ok(Response::new(wire::filing::area_listing(&listing)))

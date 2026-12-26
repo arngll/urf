@@ -256,6 +256,15 @@ impl Forwarding {
             .collect()
     }
 
+    pub(crate) fn submit(
+        &self,
+        delivery: &Delivery,
+        store: &message_store::Handle,
+        now: Timestamp,
+    ) -> Result<Accepted, Rejection> {
+        self.rules.accept(store, delivery, None, now)
+    }
+
     /// Receive a message from a forward partner and create it in the store.
     /// Returns the new message ID, or a [`Rejection`] if, for example, its
     /// BID is a duplicate or a filter rejects it.

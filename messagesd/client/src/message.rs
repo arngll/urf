@@ -247,18 +247,6 @@ impl Handle {
             .map(drop)
     }
 
-    pub async fn mark_sent(
-        &self,
-        id: message::Id,
-        sender: &station::Callsign,
-    ) -> Result<(), Error> {
-        let request = v1::MarkSentRequest { id: id.0, sender: sender.to_string() };
-        self.messages
-            .ask(|mut client| async move { client.mark_sent(request).await })
-            .await
-            .map(drop)
-    }
-
     pub async fn mark_unread(
         &self,
         which: impl Into<Reference>,

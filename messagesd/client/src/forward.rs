@@ -188,16 +188,12 @@ impl Handle {
         }
     }
 
-    /// Tell the task that a message was put in the store, so that it
-    /// routes every message it has not yet considered.  Returns how many
-    /// it considered.
+    /// Tell the task to route every message it has not yet considered.
+    /// Returns how many it considered.
     ///
-    /// Anything that writes a message calls this, and does not have to
-    /// know how routing works or whether it succeeded.  Forgetting the
-    /// call only delays the message until the next tick: stationd also
-    /// asks on its own timer, and the store records whether each message
-    /// has been considered, so one stored while the daemon was down is
-    /// picked up when it comes back.
+    /// stationd asks on its own timer, and the store records whether each
+    /// message has been considered, so one stored while the daemon was
+    /// down is picked up when it comes back.
     pub async fn route_pending(&self) -> Result<usize, Error> {
         let request = v1::RoutePendingRequest {};
         let reply = self

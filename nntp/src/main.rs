@@ -11,8 +11,7 @@ use urf_nntp::server;
 async fn converse(client: Connection, given: Given, lookup: Lookup) -> anyhow::Result<()> {
     match tokio::try_join!(services::userd(&lookup), services::messagesd(&lookup)) {
         Ok((users, messagesd)) => {
-            let (messages, forward) = (&messagesd.messages, messagesd.forward(&[]));
-            server::serve(client, &users.auth, &given.station, messages, &forward).await?;
+            server::serve(client, &users.auth, &given.station, &messagesd.messages).await?;
         }
         Err(why) => {
             log::error!("NNTP {}: turned away: {:#}", given.remote, anyhow::Error::from(why));

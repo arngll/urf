@@ -3,14 +3,11 @@
 use urf::station;
 use urf_mail::message;
 
-pub(crate) async fn sent(
+pub(crate) async fn name_as_sent(
     messages: &messagesd_client::message::Handle,
     id: message::Id,
     sender: &station::Callsign,
 ) -> Option<message::Name> {
-    if let Err(e) = messages.mark_sent(id, sender).await {
-        log::warn!("marking message {id} seen by {sender}, who sent it: {e}");
-    }
     let area = message::Area::sent_by(sender);
     match messages.places(id).await {
         Ok(places) => places.into_iter().find(|place| place.area == area),

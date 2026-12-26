@@ -9,7 +9,7 @@ use urf::stationd::lookup::Lookup;
 
 struct Station {
     users: userd_client::Client,
-    forward: messagesd_client::forward::Handle,
+    messages: messagesd_client::message::Handle,
     isp_gateway: bool,
 }
 
@@ -18,14 +18,14 @@ impl Station {
         let config = urf_config::load(&given.config)?;
         let (users, messagesd) =
             tokio::try_join!(services::userd(lookup), services::messagesd(lookup))?;
-        Ok(Self { users, forward: messagesd.forward(&[]), isp_gateway: config.isp.is_some() })
+        Ok(Self { users, messages: messagesd.messages, isp_gateway: config.isp.is_some() })
     }
 }
 
 async fn converse(client: Connection, given: Given, lookup: Lookup) -> anyhow::Result<()> {
     match Station::found(&given, &lookup).await {
-        Ok(Station { users, forward, isp_gateway }) => {
-            urf_smtp::serve(client, &users.auth, &given.station, &forward, isp_gateway).await?;
+        Ok(Station { users, messages, isp_gateway }) => {
+            urf_smtp::serve(client, &users.auth, &given.station, &messages, isp_gateway).await?;
         }
         Err(why) => {
             log::error!("SMTP {}: turned away: {why:#}", given.remote);

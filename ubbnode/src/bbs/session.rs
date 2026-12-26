@@ -178,10 +178,10 @@ impl Bbs {
         let messages = &self.mail.messages;
         match messages.submit(delivery).await {
             Ok(Accepted::Stored(id)) => {
-                Ok(SendResult::Saved(mail::sent(messages, id, &self.user).await))
+                Ok(SendResult::Saved(mail::name_as_sent(messages, id, &self.user).await))
             }
             Ok(Accepted::Held(id)) => {
-                Ok(SendResult::Held(mail::sent(messages, id, &self.user).await))
+                Ok(SendResult::Held(mail::name_as_sent(messages, id, &self.user).await))
             }
             Err(Rejection::Filtered) => Ok(SendResult::Rejected),
             Err(Rejection::NoGateway) => Ok(SendResult::NoGateway),

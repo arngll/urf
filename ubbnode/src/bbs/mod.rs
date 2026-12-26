@@ -261,12 +261,7 @@ impl TextUi {
     ) -> Vec<Response> {
         let body = body.to_owned();
         match self.bbs.store(composition.kind, composition.dst.clone(), subject, body).await {
-            Ok(result) => {
-                if let Err(e) = self.bbs.mail.forward.route_pending().await {
-                    log::warn!("BBS: message stored but the forward task did not answer: {e}");
-                }
-                vec![Response::Output(format::format_send_result(&result))]
-            }
+            Ok(result) => vec![Response::Output(format::format_send_result(&result))],
             Err(e) => {
                 log::error!("BBS send error: {e}");
                 vec![Response::Output(NOT_STORED.into())]

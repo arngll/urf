@@ -35,7 +35,6 @@ pub async fn serve<S>(
     auth: &auth::AuthService,
     node_id: &station::Id,
     messages: &messagesd_client::message::Handle,
-    forward: &messagesd_client::forward::Handle,
 ) -> Result<(), Error>
 where
     S: AsyncRead + AsyncWrite + Unpin,
@@ -47,7 +46,6 @@ where
         password_login: PasswordLogin::new(auth.clone(), "NNTP"),
         node_id,
         messages,
-        forward,
         requester: Requester::Anonymous,
     };
     let greeting = conn.session.on_connect();
@@ -71,7 +69,6 @@ struct Connection<'a, S> {
     password_login: PasswordLogin,
     node_id: &'a station::Id,
     messages: &'a messagesd_client::message::Handle,
-    forward: &'a messagesd_client::forward::Handle,
     requester: Requester,
 }
 
@@ -367,14 +364,14 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Connection<'_, S> {
                 body: body.clone(),
                 attachments: attachments.clone(),
             };
-            match internet_utils::bid::stored(self.forward, delivery).await {
+            match internet_utils::bid::stored(self.messages, delivery).await {
                 Ok(()) => {}
                 Err(e) if e.is_too_large() => {
                     answer = TOO_LARGE;
                     break;
                 }
                 Err(e) => {
-                    log::error!("NNTP: failed to forward posted article: {e}");
+                    log::error!("NNTP: failed to store the posted article: {e}");
                     answer = "441 Posting failed - local error";
                 }
             }
@@ -456,7 +453,6 @@ mod tests {
     #[tokio::test]
     async fn nntp_stores_the_bid_at_the_connection_time() {
         let (ts, _cancel) = testkit::messagesd::spawn_station();
-        let forward = ts.messagesd.forward(&[]);
         let (stream, _peer) = tokio::io::duplex(4096);
         let mut conn = Connection {
             clock: urf::time::Clock::fixed(jiff::Timestamp::constant(1_700_000_000, 500_000_000)),
@@ -466,7 +462,6 @@ mod tests {
             password_login: PasswordLogin::new(ts.users.auth.clone(), "NNTP"),
             node_id: &ts.my_id,
             messages: &ts.messagesd.messages,
-            forward: &forward,
         };
         conn.post(Posting {
             categories: vec![recipient("WX")],
@@ -487,7 +482,6 @@ mod tests {
     async fn an_article_posted_again_with_its_message_id_is_accepted_and_stored_once_in_each_group()
     {
         let (ts, _cancel) = testkit::messagesd::spawn_station();
-        let forward = ts.messagesd.forward(&[]);
         let (stream, mut client) = tokio::io::duplex(4096);
         let mut conn = Connection {
             clock: urf::time::Clock::system(),
@@ -497,7 +491,6 @@ mod tests {
             password_login: PasswordLogin::new(ts.users.auth.clone(), "NNTP"),
             node_id: &ts.my_id,
             messages: &ts.messagesd.messages,
-            forward: &forward,
         };
         for second in [1_700_000_000, 1_700_000_060] {
             conn.clock = urf::time::Clock::fixed(jiff::Timestamp::from_second(second).unwrap());
@@ -532,7 +525,6 @@ mod tests {
     #[tokio::test]
     async fn an_article_that_messagesd_refuses_as_too_large_is_441() {
         let (ts, _cancel) = testkit::messagesd::spawn_station();
-        let forward = ts.messagesd.forward(&[]);
         let (stream, mut client) = tokio::io::duplex(4096);
         let mut conn = Connection {
             clock: urf::time::Clock::system(),
@@ -542,7 +534,6 @@ mod tests {
             password_login: PasswordLogin::new(ts.users.auth.clone(), "NNTP"),
             node_id: &ts.my_id,
             messages: &ts.messagesd.messages,
-            forward: &forward,
         };
         conn.post(Posting {
             categories: vec![recipient("WX")],
@@ -574,13 +565,12 @@ mod tests {
         );
         new.attachments = vec![urf_mail::Attachment::octet_stream("map.bin".into(), vec![1, 2])];
         ts.store.messages.create_message(new, "Sunny").unwrap();
-        let forward = ts.messagesd.forward(&[]);
         let (near, mut client) = tokio::io::duplex(4096);
         client
             .write_all(b"GROUP bbs.wx\r\nARTICLE 1\r\nHEAD 1\r\nBODY 1\r\nQUIT\r\n")
             .await
             .unwrap();
-        serve(near, &ts.users.auth, &ts.my_id, &ts.messagesd.messages, &forward).await.unwrap();
+        serve(near, &ts.users.auth, &ts.my_id, &ts.messagesd.messages).await.unwrap();
         let mut said = String::new();
         tokio::io::AsyncReadExt::read_to_string(&mut client, &mut said).await.unwrap();
         let head = "From: <n7lem@n7lem>\r\n\
@@ -688,8 +678,7 @@ mod tests {
         let (near, mut client) = tokio::io::duplex(4096);
         client.write_all(b"QUIT\r\n").await.unwrap();
         let near = tokio::io::BufWriter::new(near);
-        let forward = ts.messagesd.forward(&[]);
-        serve(near, &ts.users.auth, &ts.my_id, &ts.messagesd.messages, &forward).await.unwrap();
+        serve(near, &ts.users.auth, &ts.my_id, &ts.messagesd.messages).await.unwrap();
         let mut said = String::new();
         tokio::io::AsyncReadExt::read_to_string(&mut client, &mut said).await.unwrap();
         assert_eq!(said, "200 N7LEM ubb NNTP server ready (posting ok)\r\n205 Goodbye\r\n");
@@ -700,8 +689,7 @@ mod tests {
         let (ts, _cancel) = testkit::messagesd::spawn_station();
         let (near, mut client) = tokio::io::duplex(4096);
         let start = tokio::time::Instant::now();
-        let forward = ts.messagesd.forward(&[]);
-        let served = serve(near, &ts.users.auth, &ts.my_id, &ts.messagesd.messages, &forward);
+        let served = serve(near, &ts.users.auth, &ts.my_id, &ts.messagesd.messages);
         let served = tokio::time::timeout(std::time::Duration::from_secs(3600), served)
             .await
             .expect("the server gives the client up");
@@ -724,8 +712,7 @@ mod tests {
             .await
             .unwrap();
         let asked = tokio::time::Instant::now();
-        let forward = ts.messagesd.forward(&[]);
-        serve(near, &users.auth, &ts.my_id, &ts.messagesd.messages, &forward).await.unwrap();
+        serve(near, &users.auth, &ts.my_id, &ts.messagesd.messages).await.unwrap();
         assert_eq!(asked.elapsed(), std::time::Duration::from_secs(5));
         let mut said = String::new();
         tokio::io::AsyncReadExt::read_to_string(&mut client, &mut said).await.unwrap();
@@ -748,8 +735,7 @@ mod tests {
         let (near, mut client) = tokio::io::duplex(4096);
         client.write_all(typed.as_bytes()).await.unwrap();
         let start = tokio::time::Instant::now();
-        let forward = ts.messagesd.forward(&[]);
-        serve(near, &ts.users.auth, &ts.my_id, &ts.messagesd.messages, &forward).await.unwrap();
+        serve(near, &ts.users.auth, &ts.my_id, &ts.messagesd.messages).await.unwrap();
         let mut said = String::new();
         tokio::io::AsyncReadExt::read_to_string(&mut client, &mut said).await.unwrap();
         (said, start.elapsed())
@@ -802,8 +788,7 @@ mod tests {
         let (near, mut client) = tokio::io::duplex(4096);
         let commands = b"AUTHINFO USER K1ABC\r\nAUTHINFO PASS hunter2\r\nQUIT\r\n";
         client.write_all(commands).await.unwrap();
-        let forward = ts.messagesd.forward(&[]);
-        serve(near, &away, &ts.my_id, &ts.messagesd.messages, &forward).await.unwrap();
+        serve(near, &away, &ts.my_id, &ts.messagesd.messages).await.unwrap();
         let mut said = String::new();
         tokio::io::AsyncReadExt::read_to_string(&mut client, &mut said).await.unwrap();
         assert_eq!(
@@ -819,7 +804,6 @@ mod tests {
         let (ts, _cancel) = testkit::messagesd::spawn_station();
         let operator = urf::station::testing::who("K1ABC");
         ts.users.auth.set_password(&operator, "hunter2").await.unwrap();
-        let forward = ts.messagesd.forward(&[]);
         let long = "a".repeat(5000);
         let commands = [
             b"AUTHINFO USER K1ABC\r\nAUTHINFO PASS hunter2\r\nPOST\r\n".as_slice(),
@@ -832,7 +816,7 @@ mod tests {
         .concat();
         let (near, mut client) = tokio::io::duplex(4096);
         let messages = &ts.messagesd.messages;
-        let server = serve(near, &ts.users.auth, &ts.my_id, messages, &forward);
+        let server = serve(near, &ts.users.auth, &ts.my_id, messages);
         let client = async move {
             client.write_all(&commands).await.unwrap();
             let mut said = String::new();
@@ -878,8 +862,7 @@ mod tests {
 
     async fn converse(ts: &testkit::messagesd::TestStation, commands: &str) -> String {
         let (near, mut far) = tokio::io::duplex(4096);
-        let forward = ts.messagesd.forward(&[]);
-        let server = serve(near, &ts.users.auth, &ts.my_id, &ts.messagesd.messages, &forward);
+        let server = serve(near, &ts.users.auth, &ts.my_id, &ts.messagesd.messages);
         let client = async move {
             far.write_all(commands.as_bytes()).await.unwrap();
             let mut heard = String::new();
@@ -1307,8 +1290,7 @@ mod tests {
         );
         ts.store.messages.create_message(personal, "Secret").unwrap();
         let (near, mut far) = tokio::io::duplex(4096);
-        let forward = ts.messagesd.forward(&[]);
-        let server = serve(near, &ts.users.auth, &ts.my_id, &ts.messagesd.messages, &forward);
+        let server = serve(near, &ts.users.auth, &ts.my_id, &ts.messagesd.messages);
         let client = async move {
             let commands = "STAT <1@n7lem>\r\nHEAD <1@n7lem>\r\nBODY <1@n7lem>\r\n\
                             ARTICLE <1@n7lem>\r\nXHDR Subject <1@n7lem>\r\nQUIT\r\n";

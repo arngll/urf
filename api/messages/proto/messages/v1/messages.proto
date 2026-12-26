@@ -21,7 +21,6 @@ service Messages {
   rpc Search(SearchRequest) returns (SearchReply);
   rpc Mark(MarkRequest) returns (MarkReply);
   rpc MarkShown(MarkShownRequest) returns (MarkShownReply);
-  rpc MarkSent(MarkSentRequest) returns (MarkSentReply);
   rpc MarkSequence(MarkSequenceRequest) returns (MarkSequenceReply);
   rpc ListSequences(ListSequencesRequest) returns (ListSequencesReply);
   rpc CountUnread(CountUnreadRequest) returns (CountUnreadReply);
@@ -418,13 +417,6 @@ message MarkShownRequest {
 }
 
 message MarkShownReply {}
-
-message MarkSentRequest {
-  uint32 id = 1;
-  string sender = 2;
-}
-
-message MarkSentReply {}
 
 enum SequenceMark {
   SEQUENCE_MARK_UNSPECIFIED = 0;

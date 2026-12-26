@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: ISC
 
 use jiff::Timestamp;
-use messagesd_client::forward::{self, Rejection};
+use messagesd_client::forward::Rejection;
 use urf::station;
 use urf_mail::message;
 
@@ -29,10 +29,10 @@ pub fn of(
 }
 
 pub async fn stored(
-    forward: &forward::Handle,
+    messages: &messagesd_client::message::Handle,
     delivery: urf_mail::Delivery,
 ) -> Result<(), Rejection> {
-    match forward.receive_message(delivery).await {
+    match messages.submit(delivery).await {
         Ok(_) | Err(Rejection::DuplicateBid(_)) => Ok(()),
         Err(e) => Err(e),
     }

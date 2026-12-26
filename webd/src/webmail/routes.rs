@@ -83,11 +83,10 @@ struct WebMailState {
     clock: urf::time::Clock,
     node_id: station::Id,
     data_dir: std::path::PathBuf,
-    messages: messagesd_client::message::Handle,
+    messages: Option<messagesd_client::message::Handle>,
     traffic: messagesd_client::traffic::Handle,
     profiles: userd_client::profile::Handle,
     auth: userd_client::auth::AuthService,
-    forward: Option<messagesd_client::forward::Handle>,
     sessions: Arc<Mutex<SessionStore>>,
 }
 
@@ -103,16 +102,16 @@ const PAGE_SIZE: usize = 35;
 /// Returns a `Router` with all WebMail routes. The caller should mount this
 /// at the appropriate path prefix.
 pub(crate) fn router(http_state: crate::HttpState) -> Router {
-    let forward = http_state.bbs_forward();
+    let mail = http_state.station.config.mail();
+    let messages = mail.map(|_| http_state.messagesd.messages);
     routes(WebMailState {
         clock: http_state.clock,
         node_id: http_state.station.my_id,
         data_dir: http_state.station.config.storage.data_dir.clone(),
-        messages: http_state.messagesd.messages,
+        messages,
         traffic: http_state.messagesd.traffic,
         profiles: http_state.users.profiles,
         auth: http_state.users.auth,
-        forward,
         sessions: Arc::new(Mutex::new(SessionStore::new(rand::make_rng::<StdRng>()))),
     })
 }
@@ -224,7 +223,6 @@ struct Mailbox {
     caller: station::Callsign,
     requester: Requester,
     messages: messagesd_client::message::Handle,
-    forward: messagesd_client::forward::Handle,
     clock: urf::time::Clock,
 }
 
@@ -236,16 +234,10 @@ impl FromRequestParts<WebMailState> for Mailbox {
         state: &WebMailState,
     ) -> Result<Self, Self::Rejection> {
         let Caller { operator, requester } = Caller::from_request_parts(parts, state).await?;
-        let Some(forward) = state.forward.clone() else {
+        let Some(messages) = state.messages.clone() else {
             return Err(no_bbs(&state.node_id).into_response());
         };
-        Ok(Self {
-            caller: operator,
-            requester,
-            messages: state.messages.clone(),
-            forward,
-            clock: state.clock.clone(),
-        })
+        Ok(Self { caller: operator, requester, messages, clock: state.clock.clone() })
     }
 }
 
@@ -264,15 +256,6 @@ impl Mailbox {
             log::warn!("webmail: marking message {name} read by {}: {e}", self.caller);
         }
         Ok(read)
-    }
-
-    async fn stored(&self, id: message::Id) {
-        if let Err(e) = self.messages.mark_sent(id, &self.caller).await {
-            log::warn!("webmail: marking message {id} seen by {}, who sent it: {e}", self.caller);
-        }
-        if let Err(e) = self.forward.route_pending().await {
-            log::warn!("webmail: message stored but the forward task did not answer: {e}");
-        }
     }
 }
 
@@ -687,8 +670,7 @@ async fn handle_compose_submit(
         attachments: fields.attachments,
     };
     let why = match mailbox.messages.submit(delivery).await {
-        Ok(Accepted::Stored(id) | Accepted::Held(id)) => {
-            mailbox.stored(id).await;
+        Ok(Accepted::Stored(_) | Accepted::Held(_)) => {
             return Ok(Redirect::to("/webmail/list").into_response());
         }
         Err(Rejection::Filtered) => "The message was rejected by a filter".to_owned(),

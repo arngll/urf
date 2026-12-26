@@ -81,10 +81,6 @@ impl HttpState {
     pub(crate) fn uptime(&self, now: jiff::Timestamp) -> Duration {
         Duration::try_from(now.duration_since(self.station.started_at)).unwrap_or_default()
     }
-
-    pub(crate) fn bbs_forward(&self) -> Option<messagesd_client::forward::Handle> {
-        self.station.config.mail().map(|_| self.forward.clone())
-    }
 }
 
 pub(crate) fn no_chatd(e: &chatd_client::Error) -> axum::http::StatusCode {

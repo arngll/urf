@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: ISC
 
-use std::sync::Arc;
-
+use messages_api::v1;
 use messages_api::v1::control_server::ControlServer;
 use messages_api::v1::forward_server::ForwardServer;
 use messages_api::v1::history_server::HistoryServer;
@@ -10,16 +9,15 @@ use messages_api::v1::queue_server::QueueServer;
 use messages_api::v1::traffic_server::TrafficServer;
 use messagesd_client::LARGEST;
 use messagesd_client::delivery::Accepted;
+use messagesd_client::wire;
 use tonic::Status;
 use tonic::transport::Server;
 use tonic::transport::server::Router;
 use urf::service::well_formed;
 use urf::time::Clock;
 use urf_mail::Delivery;
-use urf_mail::message;
 
-use crate::Station;
-use crate::delivery::{Rejection, Rules};
+use crate::delivery::Rejection;
 use crate::forward::Handle;
 use crate::status;
 use crate::store::{self, Stores};
@@ -37,43 +35,12 @@ mod tests;
 
 const LARGEST_REQUEST: usize = LARGEST + 1024 * 1024;
 
-#[derive(Clone)]
-pub(crate) struct Taking {
-    store: store::message::Handle,
-    rules: Arc<Rules>,
-    isp_gateway: bool,
-    clock: Clock,
-}
-
-impl Taking {
-    pub(crate) fn of(station: &Station, stores: &Stores) -> Self {
-        Self {
-            store: stores.messages.clone(),
-            rules: station
-                .mail
-                .as_ref()
-                .map(|mail| Rules::of(mail, &station.id))
-                .unwrap_or_default()
-                .into(),
-            isp_gateway: station.isp_gateway,
-            clock: station.clock.clone(),
-        }
-    }
-
-    fn accept(&self, delivery: &Delivery) -> Result<Accepted, Rejection> {
-        if !self.isp_gateway && matches!(delivery.dst, message::Destination::Email(_)) {
-            return Err(Rejection::NoGateway);
-        }
-        self.rules.accept(&self.store, delivery, None, self.clock.now())
-    }
-}
-
-pub(crate) fn router(stores: Stores, taking: Taking, forward: Handle) -> Router {
+pub(crate) fn router(stores: Stores, clock: Clock, forward: Handle) -> Router {
     let Stores { messages, hadr } = stores;
-    let traffic = traffic::Traffic { store: messages.clone(), clock: taking.clock.clone() };
+    let traffic = traffic::Traffic { store: messages.clone(), clock: clock.clone() };
     let served = MessagesServer::new(messages::Messages {
         store: messages.clone(),
-        taking,
+        clock,
         forward: forward.clone(),
     })
     .max_decoding_message_size(LARGEST_REQUEST);
@@ -100,4 +67,17 @@ where
     E: Into<store::Error>,
 {
     urf::service::asked(store, status::of_store, |store| ask(store).map_err(Into::into)).await
+}
+
+fn read_delivery(delivery: Option<v1::Delivery>) -> Result<Delivery, Status> {
+    let delivery = well_formed(wire::forward::read_delivery(delivery))?;
+    wire::forward::within_largest(&delivery).map_err(|e| wire::refusal(&e))?;
+    Ok(delivery)
+}
+
+fn verdict(taken: Result<Accepted, Rejection>) -> Result<v1::Verdict, Status> {
+    match taken {
+        Ok(accepted) => Ok(wire::forward::accepted(accepted)),
+        Err(rejection) => wire::forward::rejected(rejection).map_err(|e| status::of_store(&e)),
+    }
 }

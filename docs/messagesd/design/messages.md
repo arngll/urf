@@ -181,15 +181,24 @@ finds it through `Lookup` on its connection to stationd.
 wanted it routed fails with an error that names `userd`, and the message
 is tried again at the next request.  Other messages are routed meanwhile,
 but a request stops once five seconds have been spent without an answer.
-A message received from a partner is stored whether or not `userd`
-answers, because the partner will not send it twice; only what the White
-Pages would have learned from it is lost, and the log says so.
+A message that a partner sends or a user submits is stored whether or not
+`userd` answers.  What the White Pages would have learned from a partner's
+message is then lost, and the log says so.
 
-The White Pages learn from a message when it becomes readable.  A filter
-holds a message because the sysop may not want what is in it, so nothing
-is learned from it while it is held.  If the sysop releases it, the White
-Pages learn from it then, and what they learn is dated as if it had been
-learned when the message arrived.
+The White Pages learn from a message that came from a partner when it
+becomes readable.  A filter holds a message because the sysop may not want
+what is in it, so nothing is learned from it while it is held.  If the
+sysop releases it, the White Pages learn from it then, and what they learn
+is dated as if it had been learned when the message arrived.
+
+They learn nothing from a message that a user submits.  The stations that
+a message passed wrote its R: lines, and a message written here has passed
+none, so a line in it that begins with `R:` is the user's own text.
+`userd` already has what this station's users say of themselves.  For the
+same reason such a message is not held for looping or for the dates of its
+R: lines.  The exception is a user's message that a filter held: the store
+does not record whether a message came from a partner, so the White Pages
+learn from any message that the sysop releases.
 
 ## Telling the addressee
 
@@ -206,16 +215,16 @@ in `...`.
 
 Routing decides who is told.  Every personal message is placed in its
 addressee's area, including one that is only passing through on its way to
-another BBS, so the area does not say whether the addressee reads it
-here.  Routing does: a message that goes to no partner stays here
+another BBS, so the area does not say whether the addressee reads it here.
+Routing does: a message that goes to no partner stays here
 ([mail-routing](mail-routing.md)).  The forward task therefore tells the
 addressee when it has routed a new personal message and no partner takes
-it.  A message that a partner sent is routed as soon as it is stored, and
-one that a user submits is routed when the program that submitted it asks
-for `RoutePending`, or at stationd's next request, which comes within a
-minute.  A message that is held, or has been killed or read by the time it
-is routed, is not told.  `Reroute` routes old messages a second time, and
-tells nobody of them.
+it.  A message is routed as soon as it is stored, whether a partner sent
+it or a user submitted it.  One that could not be routed then is routed at
+stationd's next `RoutePending`, which comes within a minute.  A message
+that is held, or has been killed or read by the time it is routed, is not
+told.  `Reroute` routes old messages a second time, and tells nobody of
+them.
 
 `messagesd` asks `userd` to tell the user, with `TellUser`
 ([sessions](../../userd/design/sessions.md)), and does not look at how
@@ -246,33 +255,37 @@ A request that reads or changes a message says who it is for: a user or
 the sysop, each by callsign, a reader who has not logged in, or the
 station.  One that does not say is malformed.
 
-**`Messages`** is about messages themselves.  `Submit` puts a message a
-user has written, with its body and attachments, through the rules, and
-answers that it was stored, or stored and held, with its serial number, or
-that it was refused by a filter or is known by its BID.  A message that
-came without a BID gets one made from its serial number and the station's
-callsign.  If the station has seen that BID already, as it can have when
-its database was restored from a backup and a partner sends back a message
-the station wrote since, the message takes the next serial number whose BID
-is new.  A message to a station or a category is refused as a filter would
-refuse it when no addressee's area can have that name: when it is `SENT`,
-which a user types for their own sent area, or when it has a `/` in it,
-which would put the message under another area.  A message from a station
-is refused in the same way when the sender's name has a `/` in it, as
-`W1AW/4` has, because no sent area can have that name.  Such a station
-sends mail under its callsign alone.  A message that is stored is
-therefore always in at least one area.  One to an Internet
+**`Messages`** is about messages themselves.  `Submit` is the one request
+for what a user has written, with its body and attachments, and the
+program that sends it has nothing to ask afterward.  `messagesd` puts the
+message through the rules, stores it, marks it seen by its sender and
+routes it.  The sender's `seen` gets the message in every area that has it
+except the sender's own, because the author of a message has seen it.  The
+request answers that it was stored, or stored and held, with its serial
+number, or that it was refused by a filter or is known by its BID.  A
+message that came without a BID gets one made from its serial number and
+the station's callsign.  If the station has seen that BID already, as it
+can have when its database was restored from a backup and a partner sends
+back a message the station wrote since, the message takes the next serial
+number whose BID is new.  A message to a station or a category is refused
+as a filter would refuse it when no addressee's area can have that name:
+when it is `SENT`, which a user types for their own sent area, or when it
+has a `/` in it, which would put the message under another area.  A
+message from a station is refused in the same way when the sender's name
+has a `/` in it, as `W1AW/4` has, because no sent area can have that name.
+Such a station sends mail under its callsign alone.  A message that is
+stored is therefore always in at least one area.  One to an Internet
 address is refused, with an answer of its own, when the station has no
 gateway to an Internet provider.
-It does not route the message; the caller asks for that with
-`RoutePending`.  `GetHeader`, `ReadBody` and `ReadAttachment` read a
-message; the header lists the attachments but does not hold them.
-`FindHeader` answers with the header of the message that has a number in an
-area, for a program such as the FTP server that was given a name rather
-than a serial.  All of them find a killed message too.  `FindPlaces`
-answers with the numbers in use among some numbers of an area, whether or
-not the user may read the messages, so that a command given a range such as
-`K 1-5` can say of each message what became of it.
+
+`GetHeader`, `ReadBody` and `ReadAttachment` read a message; the header
+lists the attachments but does not hold them.  `FindHeader` answers with
+the header of the message that has a number in an area, for a program such
+as the FTP server that was given a name rather than a serial.  All of them
+find a killed message too.  `FindPlaces` answers with the numbers in use
+among some numbers of an area, whether or not the user may read the
+messages, so that a command given a range such as `K 1-5` can say of each
+message what became of it.
 
 `List` answers with a stream of messages, each with its header and the
 area and number it is listed under, and the request says which: those to
@@ -314,21 +327,18 @@ or nothing, and each refuses a radiogram ([the traffic
 queue](traffic-queue.md)).  The rules, and the reasons for them, are in
 [message areas](../../design/message-areas.md).
 
-A program says with `MarkShown` that it has shown a message to a user, and
-with `MarkSent` that a message the user sent is stored.  Each is one
-request, and one transaction of the store, because a session can end
-between two requests.  If marking a message read and marking it seen were
-separate requests, a user who hung up between them would leave a message
-that is read and still new.
+A program says with `MarkShown` that it has shown a message to a user.  It
+is one request, and one transaction of the store, because a session can
+end between two requests.  If marking a message read and marking it seen
+were separate requests, a user who hung up between them would leave a
+message that is read and still new.
 
 `MarkShown` names the message by its area and number, because the user has
 seen it in that area and in no other.  It marks the message read if it is
 personal and the user is its addressee, and adds it to the user's `seen`
 sequence in the area.  A message that is not the user's to mark read, such
 as a bulletin, or a personal message that a sysop reads, still joins
-`seen`, provided that the user may read it.  `MarkSent` adds a message to
-its sender's `seen` in every area that has it except the sender's own, and
-does nothing for a user who did not send it.
+`seen`, provided that the user may read it.
 
 `MarkSequence` adds messages to a user's sequences of one name or takes
 them out, and `ListSequences` says which sequences a user has;
@@ -480,10 +490,9 @@ as an internal error with its text.
 program makes it once, when it knows who the user is, and gives it with
 each request.  A method whose request is refused, because there is no such
 message, for example, or because it is not this user's, returns the
-`Refusal` as its error, and the program says it in its own words.
-Reading a body marks nothing.  A program calls `Handle::mark_shown` once
-it has shown a message to a user, and `Handle::mark_sent` once a user's
-message is stored.  Each is one request, `MarkShown` or `MarkSent`.
+`Refusal` as its error, and the program says it in its own words.  Reading
+a body marks nothing.  A program calls `Handle::mark_shown` once it has
+shown a message to a user, which is one request, `MarkShown`.
 
 The methods of all four handles are asynchronous.  The programs that
 call them serve several users or do several things at once, and a caller

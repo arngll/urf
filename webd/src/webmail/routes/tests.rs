@@ -51,7 +51,7 @@ async fn webmail_station(
         ts.users.auth.grant(&who(caller), role).await.unwrap();
     }
     let state = WebMailState {
-        forward: Some(ts.messagesd.forward(&[])),
+        messages: Some(ts.messagesd.messages.clone()),
         ..webmail_state(&ts, ts.users.auth.clone())
     };
     let key = state.sessions.lock().unwrap().create(&who(caller));
@@ -66,11 +66,10 @@ fn webmail_state(
         clock: urf::time::Clock::fixed(jiff::Timestamp::constant(1_700_000_000, 0)),
         node_id: urf::station::testing::id("N7LEM"),
         data_dir: std::path::PathBuf::new(),
-        messages: ts.messagesd.messages.clone(),
+        messages: None,
         traffic: ts.messagesd.traffic.clone(),
         profiles: ts.users.profiles.clone(),
         auth,
-        forward: None,
         sessions: Arc::new(Mutex::new(SessionStore::new(rand::make_rng::<StdRng>()))),
     }
 }

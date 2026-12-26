@@ -375,7 +375,7 @@ pub async fn serve<S>(
     stream: S,
     auth: &auth::AuthService,
     node_id: &station::Id,
-    forward: &messagesd_client::forward::Handle,
+    messages: &messagesd_client::message::Handle,
     isp_gateway: bool,
 ) -> Result<(), Error>
 where
@@ -386,7 +386,7 @@ where
         session: Session::new(*node_id, isp_gateway),
         password_login: PasswordLogin::new(auth.clone(), "SMTP"),
         node_id,
-        forward,
+        messages,
         clock: urf::time::Clock::system(),
     };
 
@@ -415,7 +415,7 @@ struct Connection<'a, S> {
     session: Session,
     password_login: PasswordLogin,
     node_id: &'a station::Id,
-    forward: &'a messagesd_client::forward::Handle,
+    messages: &'a messagesd_client::message::Handle,
     clock: urf::time::Clock,
 }
 
@@ -466,7 +466,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Connection<'_, S> {
                             attachments: attachments.clone(),
                         }
                     });
-                    let answer = store_all(self.forward, deliveries.collect()).await;
+                    let answer = store_all(self.messages, deliveries.collect()).await;
                     self.lines.line(answer).await?;
                 }
                 Response::Close => {
@@ -488,17 +488,17 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Connection<'_, S> {
 }
 
 async fn store_all(
-    forward: &messagesd_client::forward::Handle,
+    messages: &messagesd_client::message::Handle,
     deliveries: Vec<urf_mail::Delivery>,
 ) -> &'static str {
     let mut answer = "250 OK Message accepted";
     for delivery in deliveries {
         let recipient = delivery.dst.to_string();
-        match internet_utils::bid::stored(forward, delivery).await {
+        match internet_utils::bid::stored(messages, delivery).await {
             Ok(()) => {}
             Err(e) if e.is_too_large() => return TOO_LARGE,
             Err(e) => {
-                log::error!("SMTP: failed to forward message to {recipient}: {e}");
+                log::error!("SMTP: failed to store the message to {recipient}: {e}");
                 answer = "451 Requested action aborted: local error in processing";
             }
         }
@@ -522,8 +522,7 @@ mod tests {
         let (server, mut client) = tokio::io::duplex(4096);
         let node_id = station::Id::parse("N7LEM").unwrap();
         let served = tokio::spawn(async move {
-            let forward = ts.messagesd.forward(&[]);
-            serve(server, &ts.users.auth, &node_id, &forward, false).await.is_ok()
+            serve(server, &ts.users.auth, &node_id, &ts.messagesd.messages, false).await.is_ok()
         });
         client.write_all(b"QUIT\r\n").await.unwrap();
         let mut said = String::new();
@@ -542,8 +541,7 @@ mod tests {
         let (near, mut client) = tokio::io::duplex(4096);
         client.write_all(b"QUIT\r\n").await.unwrap();
         let near = tokio::io::BufWriter::new(near);
-        let forward = ts.messagesd.forward(&[]);
-        serve(near, &ts.users.auth, &ts.my_id, &forward, false).await.unwrap();
+        serve(near, &ts.users.auth, &ts.my_id, &ts.messagesd.messages, false).await.unwrap();
         let mut said = String::new();
         client.read_to_string(&mut said).await.unwrap();
         assert_eq!(said, "220 N7LEM ubb SMTP Service Ready\r\n221 N7LEM closing connection\r\n");
@@ -555,8 +553,7 @@ mod tests {
         let (near, mut client) = tokio::io::duplex(4096);
         client.write_all(commands.as_bytes()).await.unwrap();
         let start = tokio::time::Instant::now();
-        let forward = ts.messagesd.forward(&[]);
-        let served = serve(near, &ts.users.auth, &ts.my_id, &forward, false);
+        let served = serve(near, &ts.users.auth, &ts.my_id, &ts.messagesd.messages, false);
         tokio::time::timeout(std::time::Duration::from_secs(3600), served)
             .await
             .expect("the server gives the client up")
@@ -587,8 +584,8 @@ mod tests {
         let (near, mut client) = tokio::io::duplex(4096);
         client.write_all(b"AUTH LOGIN\r\nRzRLTFg=\r\naHVudGVyMg==\r\nNOOP\r\n").await.unwrap();
         let asked = tokio::time::Instant::now();
-        let forward = messagesd::test_util::served().client.forward(&[]);
-        serve(near, &users.auth, &urf::station::testing::id("N7LEM"), &forward, false)
+        let messages = messagesd::test_util::served().client.messages;
+        serve(near, &users.auth, &urf::station::testing::id("N7LEM"), &messages, false)
             .await
             .unwrap();
         assert_eq!(asked.elapsed(), std::time::Duration::from_secs(5));
@@ -616,8 +613,7 @@ mod tests {
         let login = format!("AUTH LOGIN {}\r\n{}\r\n", b64(name.as_bytes()), b64(b"wrong"));
         client.write_all((login.repeat(count) + then).as_bytes()).await.unwrap();
         let start = tokio::time::Instant::now();
-        let forward = ts.messagesd.forward(&[]);
-        serve(near, &ts.users.auth, &ts.my_id, &forward, false).await.unwrap();
+        serve(near, &ts.users.auth, &ts.my_id, &ts.messagesd.messages, false).await.unwrap();
         let mut said = String::new();
         client.read_to_string(&mut said).await.unwrap();
         (said, start.elapsed())
@@ -670,8 +666,8 @@ mod tests {
         let away = userd_client::Client::at(&nowhere).auth;
         let (near, mut client) = tokio::io::duplex(4096);
         client.write_all(b"AUTH LOGIN\r\nSzFBQkM=\r\naHVudGVyMg==\r\nNOOP\r\n").await.unwrap();
-        let forward = messagesd::test_util::served().client.forward(&[]);
-        serve(near, &away, &urf::station::testing::id("N7LEM"), &forward, false).await.unwrap();
+        let messages = messagesd::test_util::served().client.messages;
+        serve(near, &away, &urf::station::testing::id("N7LEM"), &messages, false).await.unwrap();
         let mut said = String::new();
         client.read_to_string(&mut said).await.unwrap();
         assert_eq!(
@@ -689,7 +685,6 @@ mod tests {
         let (ts, _cancel) = testkit::messagesd::spawn_station();
         let operator = urf::station::testing::who("K1ABC");
         ts.users.auth.set_password(&operator, "hunter2").await.unwrap();
-        let forward = ts.messagesd.forward(&[]);
         let long = "a".repeat(5000);
         let commands = [
             b"EHLO client.example\r\nAUTH LOGIN\r\nSzFBQkM=\r\naHVudGVyMg==\r\n".as_slice(),
@@ -701,7 +696,7 @@ mod tests {
         ]
         .concat();
         let (near, mut client) = tokio::io::duplex(4096);
-        let server = serve(near, &ts.users.auth, &ts.my_id, &forward, false);
+        let server = serve(near, &ts.users.auth, &ts.my_id, &ts.messagesd.messages, false);
         let client = async move {
             client.write_all(&commands).await.unwrap();
             let mut said = String::new();
@@ -735,14 +730,13 @@ mod tests {
     #[tokio::test]
     async fn smtp_stores_the_bid_at_the_connection_time() {
         let (ts, _cancel) = testkit::messagesd::spawn_station();
-        let forward = ts.messagesd.forward(&[]);
         let (stream, _peer) = tokio::io::duplex(4096);
         let mut conn = Connection {
             lines: Lines::new(stream, SILENCE),
             session: Session::new(ts.my_id, false),
             password_login: PasswordLogin::new(ts.users.auth.clone(), "SMTP"),
             node_id: &ts.my_id,
-            forward: &forward,
+            messages: &ts.messagesd.messages,
             clock: urf::time::Clock::fixed(jiff::Timestamp::constant(1_700_000_000, 500_000_000)),
         };
         let flow = conn
@@ -781,14 +775,13 @@ mod tests {
      {
         use tokio::io::AsyncReadExt;
         let (ts, _cancel) = testkit::messagesd::spawn_station();
-        let forward = ts.messagesd.forward(&[]);
         let (stream, mut client) = tokio::io::duplex(4096);
         let mut conn = Connection {
             lines: Lines::new(stream, SILENCE),
             session: authenticated(),
             password_login: PasswordLogin::new(ts.users.auth.clone(), "SMTP"),
             node_id: &ts.my_id,
-            forward: &forward,
+            messages: &ts.messagesd.messages,
             clock: urf::time::Clock::system(),
         };
         let content = ["Message-ID: <one@client.example>", "Subject: Again"];
@@ -820,14 +813,13 @@ mod tests {
         let mail = config.services.as_mut().and_then(|services| services.bbs.as_mut()).unwrap();
         mail.filters.rej_to = vec!["VK2DOT".into()];
         let (ts, _cancel) = testkit::messagesd::spawn_station_with_config(config);
-        let forward = ts.messagesd.forward(&[]);
         let (stream, mut client) = tokio::io::duplex(4096);
         let mut conn = Connection {
             lines: Lines::new(stream, SILENCE),
             session: authenticated(),
             password_login: PasswordLogin::new(ts.users.auth.clone(), "SMTP"),
             node_id: &ts.my_id,
-            forward: &forward,
+            messages: &ts.messagesd.messages,
             clock: urf::time::Clock::system(),
         };
         let flow = conn
@@ -859,14 +851,13 @@ mod tests {
     async fn a_message_that_messagesd_refuses_as_too_large_is_552() {
         use tokio::io::AsyncReadExt;
         let (ts, _cancel) = testkit::messagesd::spawn_station();
-        let forward = ts.messagesd.forward(&[]);
         let (stream, mut client) = tokio::io::duplex(4096);
         let mut conn = Connection {
             lines: Lines::new(stream, SILENCE),
             session: authenticated(),
             password_login: PasswordLogin::new(ts.users.auth.clone(), "SMTP"),
             node_id: &ts.my_id,
-            forward: &forward,
+            messages: &ts.messagesd.messages,
             clock: urf::time::Clock::system(),
         };
         let flow = conn
@@ -914,14 +905,13 @@ mod tests {
     #[tokio::test]
     async fn the_same_text_sent_twice_without_a_message_id_is_two_messages() {
         let (ts, _cancel) = testkit::messagesd::spawn_station();
-        let forward = ts.messagesd.forward(&[]);
         let (stream, _client) = tokio::io::duplex(4096);
         let mut conn = Connection {
             lines: Lines::new(stream, SILENCE),
             session: authenticated(),
             password_login: PasswordLogin::new(ts.users.auth.clone(), "SMTP"),
             node_id: &ts.my_id,
-            forward: &forward,
+            messages: &ts.messagesd.messages,
             clock: urf::time::Clock::system(),
         };
         let content = ["Subject: Again"];
@@ -933,14 +923,13 @@ mod tests {
     #[tokio::test]
     async fn a_recipient_named_twice_gets_one_copy() {
         let (ts, _cancel) = testkit::messagesd::spawn_station();
-        let forward = ts.messagesd.forward(&[]);
         let (stream, _client) = tokio::io::duplex(4096);
         let mut conn = Connection {
             lines: Lines::new(stream, SILENCE),
             session: authenticated(),
             password_login: PasswordLogin::new(ts.users.auth.clone(), "SMTP"),
             node_id: &ts.my_id,
-            forward: &forward,
+            messages: &ts.messagesd.messages,
             clock: urf::time::Clock::fixed(jiff::Timestamp::constant(1_700_000_000, 0)),
         };
         for line in ["MAIL FROM:<sysop@n7lem>", "RCPT TO:<w1aw@n7lem>", "RCPT TO:<W1AW@n7lem>"] {

@@ -31,7 +31,7 @@ enum Failed {
     #[error(transparent)]
     Store(#[from] Error),
     #[error(transparent)]
-    Forward(#[from] messagesd_client::forward::Rejection),
+    Rejected(#[from] messagesd_client::forward::Rejection),
     #[error("{0}")]
     Protocol(String),
 }
@@ -94,14 +94,14 @@ impl DidaditMode {
                     return Err(Failed::Protocol("the receiver was told it had sent".into()));
                 };
                 let delivery = self.uploaded(state, filename.clone(), body);
-                let stored = self.mail.forward.receive_message(delivery).await;
+                let stored = self.mail.messages.submit(delivery).await;
                 match &stored {
                     Ok(_) => session.stored(),
                     Err(e) => session.not_stored(&e.to_string()),
                 }
                 let acknowledged = exchange(&mut session, tty, state).await;
                 let operator = state.id.operator();
-                let name = mail::sent(&self.mail.messages, stored?, operator).await;
+                let name = mail::name_as_sent(&self.mail.messages, stored?.id(), operator).await;
                 acknowledged?;
                 Ok(match name {
                     Some(name) => format!("stored {filename} as message {name}"),

@@ -107,7 +107,6 @@ fn the_requests_that_mark_a_message_shown_and_sent_keep_every_field() {
         at: Some(CREATED),
         requester: Some(kz2x()),
     });
-    round_trip(&v1::MarkSentRequest { id: 7, sender: "KZ2X".into() });
 }
 
 #[test]
