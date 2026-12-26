@@ -159,7 +159,7 @@ impl Handle {
     ) -> Result<message::Id, Error> {
         let body = body.as_ref().to_vec();
         let bbs = self.bbs;
-        self.db.write(move |conn| do_create_message(conn, &bbs, &new, &body, &[]))
+        self.db.write(move |conn| do_create_message(conn, &bbs, &new, &body))
     }
 
     pub fn create_messages(
@@ -168,19 +168,6 @@ impl Handle {
     ) -> Result<Vec<message::Id>, Error> {
         let bbs = self.bbs;
         self.db.write(move |tx| do_create_messages(tx, &bbs, &messages))
-    }
-
-    /// Create a new message with attachments.
-    pub fn create_message_with_attachments(
-        &self,
-        new: message::New,
-        body: impl AsRef<[u8]>,
-        attachment_data: &[Vec<u8>],
-    ) -> Result<message::Id, Error> {
-        let body = body.as_ref().to_vec();
-        let bbs = self.bbs;
-        let attachment_data = attachment_data.to_vec();
-        self.db.write(move |conn| do_create_message(conn, &bbs, &new, &body, &attachment_data))
     }
 
     pub fn mark(
@@ -789,7 +776,6 @@ fn do_create_message(
     bbs: &station::Id,
     new: &message::New,
     body: &[u8],
-    attachment_data: &[Vec<u8>],
 ) -> Result<message::Id, Error> {
     let next = do_next_id(&Reader::of(tx))?;
     let (id, bid) = match &new.bid {
@@ -797,7 +783,7 @@ fn do_create_message(
         None => first_unused_bid(&Reader::of(tx), next, bbs)?,
     };
     record_bid(tx, &bid, new.created)?;
-    insert_message(tx, id, &bid, new, body, attachment_data)?;
+    insert_message(tx, id, &bid, new, body)?;
     Ok(id)
 }
 
@@ -806,10 +792,7 @@ fn do_create_messages(
     bbs: &station::Id,
     messages: &[(message::New, String)],
 ) -> Result<Vec<message::Id>, Error> {
-    messages
-        .iter()
-        .map(|(new, text)| do_create_message(tx, bbs, new, text.as_bytes(), &[]))
-        .collect()
+    messages.iter().map(|(new, text)| do_create_message(tx, bbs, new, text.as_bytes())).collect()
 }
 
 fn first_unused_bid(
@@ -846,7 +829,6 @@ fn insert_message(
     bid: &message::Bid,
     new: &message::New,
     body: &[u8],
-    attachment_data: &[Vec<u8>],
 ) -> Result<(), StoreError> {
     let id_val = i64::from(id.0);
     let msg_type = new.msg_type.as_char().to_string();
@@ -878,12 +860,7 @@ fn insert_message(
     tx.prepare_cached("INSERT INTO message_bodies (msg_id, body) VALUES (?1, ?2)")?
         .execute(params![id_val, body])?;
 
-    for (idx, data) in attachment_data.iter().enumerate() {
-        let att = new.attachments.get(idx).cloned().unwrap_or_else(|| message::Attachment {
-            name: format!("attachment_{idx}"),
-            content_type: "application/octet-stream".to_string(),
-            size: data.len(),
-        });
+    for (idx, att) in new.attachments.iter().enumerate() {
         tx.prepare_cached(
             "INSERT INTO attachments (msg_id, idx, name, content_type, size) \
              VALUES (?1, ?2, ?3, ?4, ?5)",
@@ -893,11 +870,11 @@ fn insert_message(
             param_usize(idx),
             att.name,
             att.content_type,
-            param_usize(att.size)
+            param_usize(att.data.len())
         ])?;
 
         tx.prepare_cached("INSERT INTO attachment_data (msg_id, idx, data) VALUES (?1, ?2, ?3)")?
-            .execute(params![id_val, param_usize(idx), data.as_slice()])?;
+            .execute(params![id_val, param_usize(idx), att.data.as_ref()])?;
     }
 
     // Advance next_id.

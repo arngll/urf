@@ -4,8 +4,8 @@ use messagesd_client::Refusal;
 use messagesd_client::delivery::Accepted;
 use urf::station;
 use urf_config::{FilterResult, MailConfig, MailFilterConfig};
+use urf_mail::Delivery;
 use urf_mail::message;
-use urf_mail::{Attachment, Delivery};
 
 use crate::filters::{self, what_to_do};
 use crate::store::{self, message::Handle};
@@ -68,11 +68,10 @@ impl Rules {
             bid: bid.clone(),
             subject: subject.clone(),
             created: now,
-            attachments: attachments.iter().map(Attachment::descriptor).collect(),
+            attachments: attachments.clone(),
             held: hold.is_some(),
         };
-        let data: Vec<Vec<u8>> = attachments.iter().map(|a| a.data.to_vec()).collect();
-        let id = store.create_message_with_attachments(header, &delivery.body, &data)?;
+        let id = store.create_message(header, &delivery.body)?;
         let Some(why) = hold else { return Ok(Accepted::Stored(id)) };
         log::info!("Message from {from} to {dst} held: {why}");
         if let Err(e) = self.report_held(store, id, why, now) {

@@ -19,14 +19,6 @@ impl Attachment {
     pub fn octet_stream(name: String, data: impl Into<Bytes>) -> Self {
         Self::new(name, "application/octet-stream".to_owned(), data)
     }
-
-    pub fn descriptor(&self) -> message::Attachment {
-        message::Attachment {
-            name: self.name.clone(),
-            content_type: self.content_type.clone(),
-            size: self.data.len(),
-        }
-    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

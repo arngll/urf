@@ -633,7 +633,7 @@ pub struct New {
     pub bid: Option<Bid>,
     pub subject: String,
     pub created: Timestamp,
-    pub attachments: Vec<Attachment>,
+    pub attachments: Vec<crate::Attachment>,
     pub held: bool,
 }
 
