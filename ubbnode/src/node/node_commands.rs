@@ -467,6 +467,7 @@ mod tests {
             DefinitionsParser::<NodeCommands>::new(Binding::compiled_in(DEFINITIONS), handles);
         let mut stack = CommandStack::new(vec![Box::new(parser)]);
         let mut state = test_state();
+        state.started_at = jiff::Timestamp::constant(1_699_996_339, 0);
 
         assert_eq!(
             say(&mut stack, &mut state, "stats").await,
@@ -574,6 +575,7 @@ mod tests {
     async fn the_information_commands_are_worth_their_text() {
         let mut stack = session_stack();
         let mut state = test_state();
+        state.started_at = jiff::Timestamp::constant(1_699_996_339, 0);
         assert_eq!(
             say(&mut stack, &mut state, "version").await,
             vec![Response::Output(format!("ubbnode {}\n", env!("CARGO_PKG_VERSION")))]
