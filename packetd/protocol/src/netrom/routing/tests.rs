@@ -450,6 +450,28 @@ fn a_normalizing_port_rescales_by_the_other_end_and_caps_at_the_neighbor() {
     assert_eq!(qualities(&t, "W1AW"), vec![(from, 117)]);
 }
 
+#[test]
+fn a_nodes_broadcast_restores_a_neighbor_whose_link_was_lost_to_the_ports_quality() {
+    let mut t = table();
+    let from = via("W1AW", 1);
+    let port = port_at(200);
+    let heard = nodes(vec![entry("W3AW", "W3AW", 255)]);
+    t.heard_nodes(from, port, &heard);
+    assert_eq!(qualities(&t, "W1AW"), vec![(from, 200)]);
+    assert_eq!(qualities(&t, "W3AW"), vec![(from, 199)]);
+
+    t.link_lost(from);
+    t.link_lost(from);
+    assert_eq!(t.neighbors().next().unwrap().quality, q(88));
+    assert_eq!(qualities(&t, "W1AW"), vec![(from, 88)]);
+    assert_eq!(qualities(&t, "W3AW"), vec![(from, 88)]);
+
+    t.heard_nodes(from, port, &heard);
+    assert_eq!(t.neighbors().next().unwrap().quality, q(200));
+    assert_eq!(qualities(&t, "W1AW"), vec![(from, 200)]);
+    assert_eq!(qualities(&t, "W3AW"), vec![(from, 199)]);
+}
+
 // --- locks and eviction ---
 
 #[test]
