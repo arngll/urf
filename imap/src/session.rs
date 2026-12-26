@@ -21,7 +21,7 @@ use std::collections::HashSet;
 use std::num::NonZeroU32;
 
 use messagesd_client::Error;
-use messagesd_client::message::{Requester, Scope};
+use messagesd_client::message::{AreaListing, Requester};
 use urf::station;
 use urf_mail::message::{self, Area};
 use userd_client::auth::Login;
@@ -37,12 +37,14 @@ pub(crate) struct MailboxMessage {
     pub deleted: bool,
 }
 
-pub(crate) fn seq(index: usize) -> NonZeroU32 {
-    NonZeroU32::MIN.saturating_add(u32::try_from(index).unwrap_or(u32::MAX))
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Mailbox {
+    pub uid_next: NonZeroU32,
+    pub messages: Vec<MailboxMessage>,
 }
 
-pub(crate) fn uid_next(messages: &[MailboxMessage]) -> NonZeroU32 {
-    messages.last().map_or(NonZeroU32::MIN, |m| m.uid.saturating_add(1))
+pub(crate) fn seq(index: usize) -> NonZeroU32 {
+    NonZeroU32::MIN.saturating_add(u32::try_from(index).unwrap_or(u32::MAX))
 }
 
 pub(crate) fn first_unseen(messages: &[MailboxMessage]) -> Option<NonZeroU32> {
@@ -244,9 +246,9 @@ pub(crate) async fn load_mailbox(
     messages: &messagesd_client::message::Handle,
     user: &station::Callsign,
     area: &Area,
-) -> Result<Vec<MailboxMessage>, Error> {
-    let scope = Scope { requester: Requester::User(*user), killed: false };
-    let mut entries = messages.select(&message::Selection::Area(area.clone()), &scope).await?;
+) -> Result<Mailbox, Error> {
+    let AreaListing { next_number, mut entries } =
+        messages.list_area(area, Requester::User(*user)).await?;
     entries.sort_by_key(|entry| entry.name.number);
     for message::Entry { header, .. } in &mut entries {
         if is_seen_by_its_sender(header, area, user) {
@@ -254,14 +256,15 @@ pub(crate) async fn load_mailbox(
         }
     }
 
-    Ok(entries
+    let messages = entries
         .into_iter()
         .map(|message::Entry { name, header }| MailboxMessage {
             uid: name.number.into(),
             header,
             deleted: false,
         })
-        .collect())
+        .collect();
+    Ok(Mailbox { uid_next: next_number.into(), messages })
 }
 
 #[cfg(test)]

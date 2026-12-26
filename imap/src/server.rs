@@ -353,7 +353,7 @@ impl Connection<'_> {
     async fn refresh(&mut self) {
         let Some((operator, area)) = self.session.selection() else { return };
         let messages = match session::load_mailbox(self.messages, operator, area).await {
-            Ok(messages) => messages,
+            Ok(mailbox) => mailbox.messages,
             Err(e) => {
                 log::error!("IMAP refresh error: {e}");
                 return;
@@ -379,8 +379,9 @@ impl Connection<'_> {
         let Some(operator) = self.authenticated(&tag) else { return };
         self.session.deselect();
         let Some(area) = self.find_mailbox(&tag, &operator, mailbox).await else { return };
-        let msgs = match session::load_mailbox(self.messages, &operator, &area).await {
-            Ok(msgs) => msgs,
+        let loaded = session::load_mailbox(self.messages, &operator, &area).await;
+        let session::Mailbox { uid_next, messages: msgs } = match loaded {
+            Ok(mailbox) => mailbox,
             Err(e) => {
                 log::error!("IMAP SELECT error: {e}");
                 enqueue_no(&mut self.server, tag, "SELECT failed");
@@ -388,7 +389,6 @@ impl Connection<'_> {
             }
         };
         let count = u32::try_from(msgs.len()).unwrap_or(u32::MAX);
-        let uid_next = session::uid_next(&msgs);
         let unseen = session::first_unseen(&msgs);
         let permanent = permanent_flags(access, session::keeps_seen(&area, &operator));
         self.session.select(area, access, msgs);
@@ -659,8 +659,9 @@ impl Connection<'_> {
     ) {
         let Some(operator) = self.authenticated(&tag) else { return };
         let Some(area) = self.find_mailbox(&tag, &operator, &mailbox).await else { return };
-        let msgs = match session::load_mailbox(self.messages, &operator, &area).await {
-            Ok(msgs) => msgs,
+        let loaded = session::load_mailbox(self.messages, &operator, &area).await;
+        let session::Mailbox { uid_next, messages: msgs } = match loaded {
+            Ok(mailbox) => mailbox,
             Err(e) => {
                 log::error!("IMAP STATUS load error: {e}");
                 enqueue_no(&mut self.server, tag, "No such mailbox");
@@ -668,7 +669,6 @@ impl Connection<'_> {
             }
         };
         let count = u32::try_from(msgs.len()).unwrap_or(u32::MAX);
-        let uid_next = session::uid_next(&msgs);
         let unseen = session::unseen(&msgs);
         let items: Vec<StatusDataItem> = item_names
             .iter()

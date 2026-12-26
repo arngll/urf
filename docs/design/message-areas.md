@@ -336,11 +336,13 @@ A sequence's rows are unchanged: they hold the area and refer to the
 message by its serial, as the store's other tables do.  The area of a row
 is the area the mark was made in, which is one of the message's places.
 IMAP's UID is the number in the mailbox, and the user's sent area is a
-mailbox, `SENT`.  NNTP's article number is the number in the group, which
-is what the protocol expects.  POP3 serves the user's own area.  FTP and
-SFTP name a file by its number in the directory it is in, and show the
-user's sent area as a directory under the user's own.  Webmail's links carry the area and the
-number, and it has a page for the sent area.
+mailbox, `SENT`.  Its UIDNEXT is the number that the area will give next,
+which `messagesd` gives with the area's messages.  NNTP's article number
+is the number in the group, which is what the protocol expects.  POP3
+serves the user's own area.  FTP and SFTP name a file by its number in
+the directory it is in, and show the user's sent area as a directory
+under the user's own.  Webmail's links carry the area and the number, and
+it has a page for the sent area.
 
 A user's made areas are IMAP mailboxes, and an IMAP client makes and
 removes them with `CREATE` and `DELETE` and files with `COPY` and `MOVE`.

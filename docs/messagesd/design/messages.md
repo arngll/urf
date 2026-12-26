@@ -232,7 +232,13 @@ or not.
 
 `MakeArea` and `RemoveArea` make and remove an area under a user's own, and
 `ListMadeAreas` answers with those a user has, each with how many messages
-it has and how many are new.  `File` gives messages a place in an area as
+it has and how many are new.  `ListArea` answers with the messages of one
+area that the user may read, and with the number that the area will give
+its next message.  That number never goes down, even when the last message
+leaves the area, so it cannot be worked out from the messages that are
+there; IMAP announces it as UIDNEXT.  The two are one answer, read at one
+moment, because a message stored between two requests would be in one and
+not in the other.  `File` gives messages a place in an area as
 well as those they have, `Move` takes each out of the area it is named in
 once it has filed it, and `Unfile` only takes them out.  `Discard` is for
 the servers of mail protocols, whose clients delete a message from one

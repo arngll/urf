@@ -448,6 +448,19 @@ impl v1::messages_server::Messages for Messages {
         Ok(Response::new(v1::ListMadeAreasReply { areas }))
     }
 
+    async fn list_area(
+        &self,
+        request: Request<v1::ListAreaRequest>,
+    ) -> Result<Response<v1::ListAreaReply>, Status> {
+        let v1::ListAreaRequest { area, requester } = request.into_inner();
+        let area = well_formed(wire::read_area("area", &area))?;
+        let requester = well_formed(wire::read_requester(requester))?;
+        let now = self.taking.clock.now();
+        let listing =
+            asked(&self.store, move |store| store.list_area(&area, requester, now)).await?;
+        Ok(Response::new(wire::filing::area_listing(&listing)))
+    }
+
     async fn file(
         &self,
         request: Request<v1::FileRequest>,

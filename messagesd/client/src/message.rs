@@ -28,7 +28,7 @@ use crate::{Error, Refusal};
 
 mod filing;
 
-pub use filing::AreaCounts;
+pub use filing::{AreaCounts, AreaListing};
 
 /// The most messages one listing returns to a protocol.
 pub const LIST_LIMIT: usize = 10_000;

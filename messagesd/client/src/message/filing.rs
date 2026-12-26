@@ -14,6 +14,12 @@ pub struct AreaCounts {
     pub new: usize,
 }
 
+#[derive(Debug, Clone, PartialEq)]
+pub struct AreaListing {
+    pub next_number: message::Number,
+    pub entries: Vec<message::Entry>,
+}
+
 impl Handle {
     pub async fn make_area(&self, area: &Area, requester: Requester) -> Result<(), Error> {
         let request = v1::MakeAreaRequest {
@@ -51,6 +57,16 @@ impl Handle {
             .ask(|mut client| async move { client.list_made_areas(request).await })
             .await?;
         wire::replied(reply.areas.iter().map(wire::filing::read_area_counts).collect())
+    }
+
+    pub async fn list_area(&self, area: &Area, requester: Requester) -> Result<AreaListing, Error> {
+        let request = v1::ListAreaRequest {
+            area: area.to_string(),
+            requester: Some(wire::requester(requester)),
+        };
+        let reply =
+            self.messages.ask(|mut client| async move { client.list_area(request).await }).await?;
+        wire::replied(wire::filing::read_area_listing(reply))
     }
 
     pub async fn file(

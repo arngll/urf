@@ -34,6 +34,7 @@ service Messages {
   rpc MakeArea(MakeAreaRequest) returns (MakeAreaReply);
   rpc RemoveArea(RemoveAreaRequest) returns (RemoveAreaReply);
   rpc ListMadeAreas(ListMadeAreasRequest) returns (ListMadeAreasReply);
+  rpc ListArea(ListAreaRequest) returns (ListAreaReply);
   rpc File(FileRequest) returns (FileReply);
   rpc Move(MoveRequest) returns (MoveReply);
   rpc Unfile(UnfileRequest) returns (UnfileReply);
@@ -843,6 +844,16 @@ message AreaCounts {
   string area = 1;
   uint64 count = 2;
   uint64 new = 3;
+}
+
+message ListAreaRequest {
+  string area = 1;
+  Requester requester = 2;
+}
+
+message ListAreaReply {
+  uint32 next_number = 1;
+  repeated Entry entries = 2;
 }
 
 message FileRequest {

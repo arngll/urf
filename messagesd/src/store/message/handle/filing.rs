@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: ISC
 
+use jiff::Timestamp;
 use messagesd_client::Refusal;
-use messagesd_client::message::{AreaCounts, Reference, Requester};
+use messagesd_client::message::{AreaCounts, AreaListing, Reference, Requester, Scope};
 use rusqlite::{OptionalExtension, Transaction, params};
 use urf::station;
 use urf::store::actor::Reader;
@@ -10,10 +11,10 @@ use urf::store::error::StoreError;
 use urf_mail::message::{self, Area, MadeArea, sequence};
 
 use super::{
-    Handle, Marking, add_place, area, do_get_header, do_mark, do_places, number, readable,
+    Handle, Marking, add_place, area, do_get_header, do_mark, do_places, entries, number, readable,
 };
 use crate::store::Error;
-use crate::store::message::permission;
+use crate::store::message::{permission, selection};
 
 impl Handle {
     pub fn make_area(&self, made: &MadeArea, requester: Requester) -> Result<(), Error> {
@@ -54,6 +55,25 @@ impl Handle {
         }
         let user = *user;
         self.db.read(move |conn| do_made_areas(conn, &user, &requester))
+    }
+
+    pub fn list_area(
+        &self,
+        area: &Area,
+        requester: Requester,
+        now: Timestamp,
+    ) -> Result<AreaListing, StoreError> {
+        let area = area.clone();
+        let scope = Scope { requester, killed: false };
+        let query = selection::select(&message::Selection::Area(area.clone()), &scope, now);
+        self.db.read(move |conn| {
+            conn.snapshot(|conn| {
+                Ok(AreaListing {
+                    next_number: number_given_next(conn, &area)?,
+                    entries: entries(conn, &query.sql, query.params)?,
+                })
+            })
+        })
     }
 
     pub fn file(
@@ -163,6 +183,14 @@ fn do_made_areas(
         })
     })?;
     Ok(rows.collect::<Result<Vec<_>, _>>()?)
+}
+
+fn number_given_next(conn: &Reader<'_>, area: &Area) -> Result<message::Number, StoreError> {
+    let next = conn
+        .prepare_cached("SELECT next_number FROM areas WHERE name = ?1")?
+        .query_row(params![area.to_string()], |row| row.get(0).and_then(number))
+        .optional()?;
+    Ok(next.unwrap_or(message::Number::FIRST))
 }
 
 fn number_in(
