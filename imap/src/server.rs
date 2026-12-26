@@ -2344,6 +2344,25 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_store_whose_seen_flag_is_not_stored_is_no() {
+        let (ts, _cancel) = testkit::messagesd::spawn_station();
+        create_message(&ts);
+        create_message(&ts);
+        let nowhere = urf::dial::Address::Unix("/nonexistent/messagesd.sock".into());
+        let away = messagesd_client::Client::at(&nowhere).messages;
+        let mut conn = connection(&ts).await;
+        conn.messages = &away;
+        assert_eq!(
+            answer(&mut conn, "A2 STORE 1:2 +FLAGS.SILENT (\\Seen)").await,
+            "A2 NO Some flags could not be stored\r\n"
+        );
+        assert_eq!(
+            answer(&mut conn, "A3 STORE 1 +FLAGS (\\Seen \\Deleted)").await,
+            "* 1 FETCH (FLAGS (\\Deleted))\r\nA3 NO Some flags could not be stored\r\n"
+        );
+    }
+
+    #[tokio::test]
     async fn search_answers_with_the_messages_that_match_every_key() {
         let (ts, _cancel) = testkit::messagesd::spawn_station();
         create(&ts, ("N7LEM", "KZ2X"), "Elsewhere", 1_700_000_000, "text");
