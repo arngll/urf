@@ -37,7 +37,7 @@ pub(crate) fn state_for(ts: &testkit::messagesd::TestStation) -> HttpState {
         messagesd: ts.messagesd.clone(),
         aprs: None,
         chat: None,
-        forward: None,
+        forward: ts.messagesd.forward(&[]),
         node: Node {
             server: Server::new(
                 "/nonexistent/station.kdl".into(),

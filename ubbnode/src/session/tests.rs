@@ -350,30 +350,15 @@ async fn run_multiple_commands() {
 }
 
 use crate::bbs::BbsConfig;
-use crate::test_util::{config_with_w1aw, spawn_station_with_config, w1aw};
+use crate::test_util::{config_with_w1aw, spawn_station_with_config};
 
 fn make_bbs_session(io: &mut MockIo) -> Session {
     let (ts, _cancel) = spawn_station_with_config(config_with_w1aw());
     let state = State::new(id("W1AW"), Proven::Nothing, id("N7LEM"), userd::test_util::sessions());
-    let services = mode::ServiceHandles {
-        forward: Some(ts.messagesd.forward(&[w1aw()])),
-        bbs_config: Some(BbsConfig::default()),
-        ..Default::default()
-    };
+    let services =
+        mode::ServiceHandles { bbs_config: Some(BbsConfig::default()), ..Default::default() };
     let app_modes = ts.app_modes_with(&services, Entry::Node);
-    // With mail configured, a partner's SID starts the forwarding protocol
-    // instead of being refused.
-    let maker = mode::Maker::with_mail(
-        ts.handles(),
-        mode::MailHandles {
-            clock: urf::time::Clock::fixed(jiff::Timestamp::constant(1_700_000_000, 0)),
-            messages: ts.messagesd.messages.clone(),
-            profiles: ts.users.profiles.clone(),
-            forward: services.forward.clone().expect("just built one"),
-            auth: ts.users.auth.clone(),
-        },
-    );
-    Session::new(io.take_tty(), state, maker, app_modes, mode::Next::Node)
+    Session::new(io.take_tty(), state, ts.maker(), app_modes, mode::Next::Node)
 }
 
 #[tokio::test]

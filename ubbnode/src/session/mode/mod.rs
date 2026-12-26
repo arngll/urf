@@ -535,7 +535,7 @@ mod tests {
     use crate::session::Proven;
     use crate::session::mock_io::MockIo;
     use crate::test_util::{
-        config_with_w1aw, spawn_station, spawn_station_with_config, test_state, w1aw,
+        config_with_w1aw, spawn_station, spawn_station_with_config, test_state,
     };
     use urf::station::testing::id;
 
@@ -642,21 +642,6 @@ mod tests {
         );
         let state = test_state();
         assert!(modes.create(Kind::Chat, &state).await.is_err());
-    }
-
-    /// A station with no mail configured has no relay, and tells the caller
-    /// so.
-    #[tokio::test]
-    async fn maker_fbb_relay_without_mail_says_so_and_returns_to_the_node() {
-        let (maker, _modes) = make_station();
-        let mut mode: Box<dyn Mode> = maker.fbb_relay(SidFlags::default(), SidFlags::default());
-        let mut io = MockIo::new();
-        let mut state = test_state();
-
-        let result = mode.run(io.tty(), &mut state).await;
-        assert_eq!(result, Some(Leave::Back));
-        let output = io.take_output().await;
-        assert_eq!(output, vec!["Mail is not configured here.\n"]);
     }
 
     #[tokio::test]
@@ -798,16 +783,7 @@ mod tests {
         use urf::telemetry::testing::{keep_warnings, warnings_about};
         keep_warnings();
         let (ts, _cancel) = spawn_station_with_config(config_with_w1aw());
-        let maker = Maker::with_mail(
-            ts.handles(),
-            MailHandles {
-                clock: urf::time::Clock::fixed(jiff::Timestamp::constant(1_700_000_000, 0)),
-                messages: ts.messagesd.messages.clone(),
-                profiles: ts.users.profiles.clone(),
-                forward: ts.messagesd.forward(&[w1aw()]),
-                auth: ts.users.auth.clone(),
-            },
-        );
+        let maker = ts.maker();
         let state =
             State::new(id("VK2DOT"), Proven::Nothing, id("N7LEM"), userd::test_util::sessions());
         let mut mode: Box<dyn Mode> = maker.abtp(&state).await;

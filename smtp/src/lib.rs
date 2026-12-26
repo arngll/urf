@@ -709,7 +709,7 @@ mod tests {
         ]
         .concat();
         let (near, mut client) = tokio::io::duplex(4096);
-        let server = serve(near, &ts.users.auth, &ts.my_id, Some(&forward), false);
+        let server = serve(near, &ts.users.auth, &ts.my_id, &forward, false);
         let client = async move {
             client.write_all(&commands).await.unwrap();
             let mut said = String::new();
@@ -749,7 +749,7 @@ mod tests {
             session: Session::new(ts.my_id, false),
             auth: &ts.users.auth,
             node_id: &ts.my_id,
-            forward: Some(&forward),
+            forward: &forward,
             clock: urf::time::Clock::fixed(jiff::Timestamp::constant(1_700_000_000, 500_000_000)),
             failed_logins: FailedLogins::default(),
         };
@@ -796,7 +796,7 @@ mod tests {
             session: authenticated(),
             auth: &ts.users.auth,
             node_id: &ts.my_id,
-            forward: Some(&forward),
+            forward: &forward,
             clock: urf::time::Clock::system(),
             failed_logins: FailedLogins::default(),
         };
@@ -837,7 +837,7 @@ mod tests {
             session: authenticated(),
             auth: &ts.users.auth,
             node_id: &ts.my_id,
-            forward: Some(&forward),
+            forward: &forward,
             clock: urf::time::Clock::system(),
             failed_logins: FailedLogins::default(),
         };
@@ -898,7 +898,7 @@ mod tests {
             session: authenticated(),
             auth: &ts.users.auth,
             node_id: &ts.my_id,
-            forward: Some(&forward),
+            forward: &forward,
             clock: urf::time::Clock::system(),
             failed_logins: FailedLogins::default(),
         };

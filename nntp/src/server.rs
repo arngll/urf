@@ -427,7 +427,7 @@ mod tests {
             auth: &ts.users.auth,
             node_id: &ts.my_id,
             messages: &ts.messagesd.messages,
-            forward: Some(&forward),
+            forward: &forward,
             failed_logins: FailedLogins::default(),
         };
         conn.post(Posting {
@@ -459,7 +459,7 @@ mod tests {
             auth: &ts.users.auth,
             node_id: &ts.my_id,
             messages: &ts.messagesd.messages,
-            forward: Some(&forward),
+            forward: &forward,
             failed_logins: FailedLogins::default(),
         };
         for second in [1_700_000_000, 1_700_000_060] {

@@ -81,3 +81,24 @@ async fn the_relay_hangs_up_when_the_service_it_needs_is_away() {
     assert_eq!(open.rest().await, "Password :\r\n");
     assert!(open.ended().await.success());
 }
+
+#[tokio::test]
+async fn a_station_with_no_bbs_answers_a_partners_sid_with_fq_and_hangs_up() {
+    let station = Station::running();
+    let mut relay = relay(&station, OPEN).await;
+    relay.is_told("K1ABC\r\nsecret\r\n[FBB-7.00-FHB$]\r\n").await;
+    assert_eq!(relay.says("FQ\r").await, "Password :\r\n[ubb-0.1.0-FHB$]\r\n>\r\nFQ\r");
+    relay.client.shutdown().await.unwrap();
+    assert_eq!(relay.rest().await, "");
+    assert!(relay.ended().await.success());
+}
+
+#[tokio::test]
+async fn a_station_with_a_bbs_waits_for_the_partner_to_propose() {
+    let station = Station::running().configured("services {\n    bbs {}\n}\n");
+    let mut relay = relay(&station, OPEN).await;
+    relay.is_told("K1ABC\r\nsecret\r\n[FBB-7.00-FHB$]\r\n").await;
+    assert_eq!(relay.says(">\r\n").await, "Password :\r\n[ubb-0.1.0-FHB$]\r\n>\r\n");
+    relay.is_told("FB P K1ABC NOAM N7LEM BID456 4 0\rF> 21\r").await;
+    assert_eq!(relay.says("\r").await, "FS +\r");
+}

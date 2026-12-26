@@ -266,7 +266,12 @@ mod tests {
         assert_eq!(mode.run(io.tty(), &mut state).await, None);
         assert_eq!(
             io.take_output().await,
-            ["N7LEM > ", "Housekeeping error: Mail disabled\n", "N7LEM > ", "73 de N7LEM\n"]
+            [
+                "N7LEM > ",
+                "Housekeeping complete: expired=0, purged=0, bids_removed=0, logs_deleted=0, ndr=0\n",
+                "N7LEM > ",
+                "73 de N7LEM\n"
+            ]
         );
     }
 
@@ -341,16 +346,12 @@ mod tests {
         assert_eq!(mode.run(io.tty(), &mut state).await, Some(Leave::To(Next::Convers)));
     }
 
-    /// The node offers BBS only when the BBS mode is registered, which
-    /// takes the forward task as well as the configuration.
     #[tokio::test]
-    async fn the_node_offers_the_bbs_only_when_the_bbs_can_run() {
+    async fn the_node_offers_the_bbs_only_when_it_is_configured() {
         let (ts, _cancel) = spawn_station();
-        let config = crate::bbs::BbsConfig::default();
-        let forward = ts.messagesd.forward(&[]);
         for (services, listing) in [
             (
-                ServiceHandles { bbs_config: Some(config.clone()), ..Default::default() },
+                ServiceHandles::default(),
                 concat!(
                     "BYE CMS CONNECT DATE DUMP EXIT FLMSG HELP IDLETIME INFO LINKED LINKS LISTEN\n",
                     "MHEARD MHL MHLV MHU MHUV MHV NODES PACLEN PASSWORD PORTS QUIT ROUTES STATS\n",
@@ -359,8 +360,7 @@ mod tests {
             ),
             (
                 ServiceHandles {
-                    bbs_config: Some(config.clone()),
-                    forward: Some(forward.clone()),
+                    bbs_config: Some(crate::bbs::BbsConfig::default()),
                     ..Default::default()
                 },
                 concat!(

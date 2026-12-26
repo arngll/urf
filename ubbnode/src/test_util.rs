@@ -127,13 +127,28 @@ impl TestStation {
             monitor_tx: self.monitor_tx.clone(),
             capture: crate::capture::Capture::default(),
             calls: crate::calls::Calls::new(self.my_id, sources, self.packet.clone(), None),
+            forward: self.forward(),
         }
     }
 
     /// Build a [`Maker`](crate::session::mode::Maker) from this
     /// test station.
     pub(crate) fn maker(&self) -> crate::session::mode::Maker {
-        crate::session::mode::Maker::new(self.handles())
+        crate::session::mode::Maker::new(
+            self.handles(),
+            crate::session::mode::MailHandles {
+                clock: urf::time::Clock::fixed(Timestamp::constant(1_700_000_000, 0)),
+                messages: self.messagesd.messages.clone(),
+                profiles: self.users.profiles.clone(),
+                forward: self.forward(),
+                auth: self.users.auth.clone(),
+            },
+        )
+    }
+
+    fn forward(&self) -> messagesd_client::forward::Handle {
+        let partners = self.config.mail().map_or(&[][..], |mail| &mail.forward_remotes);
+        self.messagesd.forward(partners)
     }
 
     /// Build an [`AppModes`](crate::session::mode::AppModes) registry with

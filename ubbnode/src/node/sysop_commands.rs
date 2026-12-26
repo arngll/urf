@@ -184,15 +184,15 @@ mod tests {
     ) -> (CommandStack, std::sync::Arc<urf_config::Config>) {
         let config = urf_config::testing::config();
         let config = std::sync::Arc::new(config);
-        let hadr = messagesd::test_util::served().client.hadr;
+        let messagesd = messagesd::test_util::served().client;
         let (monitor_tx, _) = tokio::sync::broadcast::channel(16);
         let handles = SysopHandles {
             aprs: None,
             config: std::sync::Arc::clone(&config),
             sessions,
-            hadr,
+            hadr: messagesd.hadr.clone(),
             monitor_tx,
-            forward: None,
+            forward: messagesd.forward(&[]),
             capture: crate::capture::Capture::default(),
         };
         let parser =
@@ -273,7 +273,7 @@ mod tests {
         );
         assert_eq!(
             stack.dispatch("maint", &mut state).await,
-            vec![Response::Output("Housekeeping error: Mail disabled\n".into())]
+            vec![Response::Output("Housekeeping complete: expired=0, purged=0, bids_removed=0, logs_deleted=0, ndr=0\n".into())]
         );
         assert_eq!(
             stack.dispatch("fwdstat", &mut state).await,

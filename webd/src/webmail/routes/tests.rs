@@ -104,7 +104,11 @@ async fn login(
         forward: None,
         sessions: Arc::new(Mutex::new(SessionStore::new(rand::make_rng::<StdRng>()))),
     });
-    let request = axum::http::Request::builder()
+    router.oneshot(login_request(secure)).await.unwrap()
+}
+
+fn login_request(secure: bool) -> axum::http::Request<Body> {
+    axum::http::Request::builder()
         .method("POST")
         .uri("/login")
         .extension(ConnectInfo(Arrived {
@@ -114,8 +118,7 @@ async fn login(
         }))
         .header("content-type", "application/x-www-form-urlencoded")
         .body(Body::from("call=k1abc&password=hunter2"))
-        .unwrap();
-    router.oneshot(request).await.unwrap()
+        .unwrap()
 }
 
 #[tokio::test(start_paused = true)]
@@ -805,4 +808,20 @@ async fn webmail_refuses_a_bid_longer_than_twelve_characters() {
         "{page}"
     );
     assert_eq!(ts.messagesd.messages.message_count().await.unwrap(), 2, "nothing is stored");
+}
+
+#[tokio::test]
+async fn a_station_with_no_bbs_says_so_to_a_user_who_logs_in() {
+    for (bbs, says_so) in [(None, true), (Some(urf_config::MailConfig::default()), false)] {
+        let mut config = urf_config::testing::config();
+        config.services.get_or_insert_with(Default::default).bbs = bbs;
+        let (ts, _cancel) = testkit::messagesd::spawn_station_with_config(config);
+        ts.users.auth.set_password(&who("K1ABC"), "hunter2").await.unwrap();
+        let webmail = super::router(crate::test_util::state_for(&ts));
+        let response = webmail.clone().oneshot(login_request(false)).await.unwrap();
+        let cookie = response.headers().get("set-cookie").unwrap().to_str().unwrap();
+        let (status, page) = request(&webmail, "GET", "/list", cookie).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(page.contains("This station runs no BBS"), says_so, "{page}");
+    }
 }
