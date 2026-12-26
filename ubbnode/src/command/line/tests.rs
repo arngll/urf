@@ -168,13 +168,15 @@ async fn a_caller_who_takes_none_of_the_frames_listen_prints_goes_idle_at_the_li
 }
 
 #[tokio::test(start_paused = true)]
-async fn output_a_caller_takes_slowly_keeps_the_session_from_going_idle() {
+async fn a_relayed_session_is_idle_from_the_last_write_its_terminal_made_room_for() {
+    const WRITES: u64 = 43;
+    const HELD_BY_THE_TERMINAL: u64 = 33;
     let mut io = MockIo::taking_a_write_every(Duration::from_secs(10));
     io.push_input("LIST");
     let _user = io.feed();
     let lines = (0..40).map(|_| Response::Output("line\n".to_owned())).collect();
     let ended = time_to_end(Greeter::saying(lines), &mut io).await;
-    assert_eq!(ended.as_secs(), 43 * 10 + 300);
+    assert_eq!(ended.as_secs(), (WRITES - HELD_BY_THE_TERMINAL) * 10 + 300);
 }
 
 struct ResetAfter {
