@@ -4,7 +4,7 @@ use async_trait::async_trait;
 
 use crate::command::stack::CommandStack;
 use crate::session::mode::{Leave, Mode, Next};
-use crate::session::{Delivered, State, Stopped};
+use crate::session::{Delivered, State};
 use urf_mail::message;
 use urf_term::{LINE_TOO_LONG, Tty, Typed};
 
@@ -74,9 +74,15 @@ enum Got {
     Idle,
 }
 
-fn ended(stopped: Stopped) -> Option<Leave> {
-    log::debug!("line mode: {stopped}");
-    None
+async fn tell(
+    state: &mut State,
+    tty: &mut Tty,
+    text: impl AsRef<[u8]>,
+) -> Result<(), Option<Leave>> {
+    state.say(tty, text).await.map_err(|stopped| {
+        log::debug!("line mode: {stopped}");
+        None
+    })
 }
 
 impl<U: LineUi> LineMode<U> {
@@ -92,7 +98,7 @@ impl<U: LineUi> LineMode<U> {
     ) -> Result<(), Option<Leave>> {
         for resp in responses {
             match resp {
-                Response::Output(text) => state.say(tty, text).await.map_err(ended)?,
+                Response::Output(text) => tell(state, tty, text).await?,
                 Response::Message(name, text) => match state.deliver(tty, &text).await {
                     Ok(Delivered::Yes) => self.ui.shown(&name, state).await,
                     Ok(Delivered::Unknown) => {
@@ -143,12 +149,12 @@ impl<U: LineUi> LineMode<U> {
                 }
                 Got::Typed(Typed::TooLong) => {
                     state.touch();
-                    state.say(tty, LINE_TOO_LONG).await.map_err(ended)?;
+                    tell(state, tty, LINE_TOO_LONG).await?;
                     output = state.output(tty);
                 }
                 Got::Gone | Got::Aside(Aside::Hangup) => return Err(None),
                 Got::Aside(Aside::Say(text)) => {
-                    state.say(tty, text).await.map_err(ended)?;
+                    tell(state, tty, text).await?;
                     output = state.output_once_quiet(tty);
                 }
                 Got::Moved => state.touch(),
@@ -167,11 +173,12 @@ impl<U: LineUi> LineMode<U> {
         state: &mut State,
     ) -> Result<std::convert::Infallible, Option<Leave>> {
         if let Some(greeting) = self.ui.greeting(state).await {
-            state.say(tty, greeting).await.map_err(ended)?;
+            tell(state, tty, greeting).await?;
         }
         loop {
             if !self.ui.stack().defining() {
-                state.say(tty, self.ui.prompt(state)).await.map_err(ended)?;
+                let prompt = self.ui.prompt(state);
+                tell(state, tty, prompt).await?;
             }
             let line = self.next_line(tty, state).await?;
             let said = self.ui.process_line(&line, state).await;
