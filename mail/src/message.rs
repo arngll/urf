@@ -531,8 +531,8 @@ pub enum Status {
     Killed,
     /// H — held by sysop
     Held,
-    /// D — NTS traffic confirmed delivered to final recipient.
-    Delivered,
+    /// D — NTS traffic that a handler has marked done.
+    Done,
 }
 
 impl Status {
@@ -543,7 +543,7 @@ impl Status {
             Self::Forwarded => 'F',
             Self::Killed => 'K',
             Self::Held => 'H',
-            Self::Delivered => 'D',
+            Self::Done => 'D',
         }
     }
 
@@ -554,7 +554,7 @@ impl Status {
             'F' => Some(Self::Forwarded),
             'K' => Some(Self::Killed),
             'H' => Some(Self::Held),
-            'D' => Some(Self::Delivered),
+            'D' => Some(Self::Done),
             _ => None,
         }
     }
@@ -619,8 +619,8 @@ pub struct Header {
     pub killed: bool,
     /// Sysop hold (reversible via unhold).
     pub held: bool,
-    /// NTS traffic confirmed delivered to final recipient.
-    pub delivered: bool,
+    /// NTS traffic that a handler has marked done.
+    pub done: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -655,8 +655,8 @@ impl Header {
             Status::Killed
         } else if self.held {
             Status::Held
-        } else if self.delivered {
-            Status::Delivered
+        } else if self.done {
+            Status::Done
         } else if self.forwarded_at.is_some() {
             Status::Forwarded
         } else if self.read_at.is_some() {
@@ -689,7 +689,7 @@ pub enum Selection {
     /// Of one kind: personal, bulletin or traffic.
     Kind(Type),
     /// In one status, by LinBPQ's letter: N unread, Y read, F
-    /// forwarded, H held, K killed, D delivered.
+    /// forwarded, H held, K killed, D done.
     Status(Status),
     /// Bulletins, of one category when given.
     Bulletins(Option<Recipient>),

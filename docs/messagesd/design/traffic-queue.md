@@ -108,14 +108,33 @@ A radiogram is a message whose type is traffic.  That type is the tag.
 The sender sets it when the message is entered, and forwarding carries
 it, so most radiograms arrive tagged.  A handler or the sysop can tag a
 message that arrived as personal mail or as a bulletin and is in fact a
-radiogram, and can take the tag off one that is not; nothing else about
-the message changes.
+radiogram, provided that they may read it, and can take the tag off one
+that is not.  A message whose
+tag is taken off is again what it was before a handler tagged it, and one
+that arrived as traffic becomes personal mail.  Either act begins the
+radiogram's handling anew, so a claim or a disposition from before it no
+longer counts, although the steps are kept.
+
+A radiogram is in the areas that its header gives it and in no others.  A
+user files their own mail in areas they make ([message
+areas](../../design/message-areas.md)), and a radiogram is the station's
+to move and nobody's to put away.  Tagging a message therefore takes it
+out of the areas that users have filed it in, and puts it back in any area
+of its header that a user had moved it out of, where it gets a new number.
+From then on `File`, `Move`, `Unfile` and `Discard` answer that the message
+is not this user's, whoever asks, a handler and the sysop included.  Taking
+the tag off changes no area, and the message can be filed again.
 
 The queue is the traffic that waits at this station for a handler: every
 radiogram that is not queued for a partner and is not done.  Traffic
 that routing has queued for a partner is on its way elsewhere and is not
 in the queue, which is chapter 6's rule about the point nearest the
-destination, kept by construction.
+destination, kept by construction.  Nor is traffic that has gone to a
+partner, or that is held for the sysop, killed, or not routed yet.  A
+bulletin that was forwarded before it was tagged does wait here, because
+nobody treated it as traffic when it went.  When the sysop has the routes
+applied again, a radiogram that a handler has claimed stays where it is,
+since the station cannot send elsewhere what is in someone's hands.
 
 A radiogram in the queue is unclaimed or claimed.  A handler **claims**
 an unclaimed one, and from then on it is theirs: nobody else can claim
@@ -162,7 +181,10 @@ The station keeps every step: tagged, claimed, each disposition, done
 and unclaimed, each with the handler, the time and what the handler
 wrote.  The state of a radiogram is what its last step makes it, and the
 reports are counts over the steps.  There is no separate status to keep
-in step with them.
+in step with them.  The steps outlive the message.  When housekeeping
+removes a radiogram, `messagesd` keeps the steps, and with them the times
+at which the radiogram arrived and was forwarded, so a month's report
+gives the same counts whenever it is made.
 
 ## Who may claim
 
@@ -174,9 +196,14 @@ or SRP, or by a one-time code over the air.
 Anyone who has logged in may list the queue.  A listing shows the
 radiogram's number, whether it is claimed and by whom, how long it has
 waited, its last disposition, and its subject, which by convention gives
-the town and the telephone exchange.  The text of a radiogram is shown
-to handlers and to the sysop, and to nobody else.  Only a handler can
-tag, claim, note a disposition, mark done or unclaim.
+the town and the telephone exchange.  The text of a radiogram, and the
+steps with the lines that handlers wrote, are shown to handlers and to
+the sysop, and to nobody else.  That includes the radiogram's sender and
+a station it is addressed to: the station has undertaken to move the
+message, and it is in the queue like any other.  Only a handler or the
+sysop can tag, claim, note a disposition, mark done or unclaim, and only
+the sysop can kill a radiogram, because a radiogram that is killed leaves
+no record of what became of it.
 
 This is the rule that boards state and cannot keep.  It is a policy of
 this station and not of NTS, which certifies nobody for a VHF board.

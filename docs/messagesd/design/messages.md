@@ -36,7 +36,9 @@ the station has seen, which outlive the messages they came with; and the
 queue, which says which messages wait for which forwarding partner.  The
 queue is with the messages because a message is queued and marked routed
 in one transaction.  The users' sequences are there too, because they
-are sets of messages.  The second holds the forwarding history: how each
+are sets of messages.  So is every step that traffic handlers have taken
+with a radiogram, which outlives the message, because a month's report
+counts it ([traffic-queue](traffic-queue.md)).  The second holds the forwarding history: how each
 partner has done in delivering to each destination, by which the station
 chooses among partners that reach the same place.
 
@@ -68,20 +70,28 @@ route the same message at once.
 
 What a user may do to a message is decided here too.  It depends on who
 the user is, which only the program with the user knows, so the program
-says it in the request.  A request is for a user, for the sysop, for a
-reader who has not logged in, or for the station itself.  A forwarding
+says it in the request.  A request is for a user, for a traffic handler,
+for the sysop, for a reader who has not logged in, or for the station
+itself.  A forwarding
 session, housekeeping and the Internet gateway ask for the station, and
 `messagesd` checks nothing about those requests.  It decides the others in
 the transaction that does the work, so a message cannot change between the
 decision and the act:
 
-- A message may be read, and its attachments fetched, by the sysop, by its
-  sender and by whom it is addressed to.  Anyone may read a bulletin, and
-  a reader who has not logged in may read nothing else.
-- A message may be killed, and restored, by the sysop, its sender and its
-  addressee.
-- Only a traffic message can be marked delivered, by the sysop or its
-  addressee.
+- A personal message may be read, and its attachments fetched, by the
+  sysop, by its sender and by whom it is addressed to.  Anyone may read a
+  bulletin, and a reader who has not logged in may read nothing else.
+- Traffic belongs to the station, which has undertaken to move it.  It is
+  read by the traffic handlers and the sysop.  Its sender and its
+  addressee have no more right to it than anyone else, unless they are
+  handlers.
+- A personal message or a bulletin may be killed, and restored, by the
+  sysop, its sender and its addressee.  Traffic is killed and restored
+  only by the sysop, because a handler finishes a radiogram by marking it
+  done, which leaves a record.
+- Only a traffic handler or the sysop tags a message as traffic, takes the
+  tag off, or claims, disposes of and finishes a radiogram.
+  [traffic-queue](traffic-queue.md) says which of them may do each.
 - Only the sysop holds a message or releases it.
 - Only a personal message is marked read, and only for its addressee.
   Reading the body does not mark it.  The program asks for the mark once
@@ -95,7 +105,7 @@ make or remove an area there, and file messages in it or take them out.
 `messagesd` takes a program at its word about who the user is.  The
 station's programs are one trust domain: stationd starts them, and the
 directory of their sockets is open only to the station.  `userd` says who
-holds the sysop's role, and the program with the session knows whether the
+holds each role, and the program with the session knows whether the
 user proved their callsign.
 
 `messagesd` has no attachment to packetd, and the only service it calls
@@ -217,8 +227,8 @@ stored since a time or after a serial, or with every message.  `Search`
 is for the sysop's web page, which shows one page of the matches and needs
 to know how many there are in all.
 
-`Mark` changes the state of one message: killed or not, held or not,
-read or not, or delivered.
+`Mark` changes the state of one message: killed or not, held or not, read
+or not.
 
 `MakeArea` and `RemoveArea` make and remove an area under a user's own, and
 `ListMadeAreas` answers with those a user has, each with how many messages
@@ -229,8 +239,9 @@ the servers of mail protocols, whose clients delete a message from one
 mailbox: it takes messages out of an area, and kills one that is to or
 from the user and would be in no other area of theirs.  It passes over a
 message that is already gone.  Each of the four does all that it was asked
-or nothing.  The rules, and the reasons for them, are in [message
-areas](../../design/message-areas.md).
+or nothing, and each refuses a radiogram ([the traffic
+queue](traffic-queue.md)).  The rules, and the reasons for them, are in
+[message areas](../../design/message-areas.md).
 
 A program says with `MarkShown` that it has shown a message to a user, and
 with `MarkSent` that a message the user sent is stored.  Each is one
@@ -282,6 +293,16 @@ the outcome of a session when `EndSession` reports one, asks which
 partner has done best for a destination when routing finds several, and
 forgets partners not heard of lately when it does the housekeeping.
 
+**`Traffic`** is about the radiograms that wait at the station for a
+handler.  `RecordAct` records one step that a handler takes with a
+message: the tag put on or taken off, a claim made or given up, a
+disposition, or done.  `messagesd` decides whether the handler may take
+the step in the transaction that records it, so that of two handlers who
+claim a radiogram at the same moment one is refused.  `ListWaiting`
+answers with the queue, `ListSteps` with the steps taken with one message,
+and `MakeReport` with the counts of a period.  [traffic-queue](traffic-queue.md)
+describes them.
+
 **`Control`** is about `messagesd` itself, and stationd uses it when the
 station shuts down ([supervision](../../stationd/design/supervision.md)).
 `StopForwarding` says that no partner is to be called any more.  The
@@ -303,7 +324,9 @@ A refusal by the store itself, such as a BID already known, carries a
 reason that a program can act on as well as a text.  A request about a
 message is refused for one of three reasons: there is no such message,
 the message is not this user's, or the message is not in a state that
-the request applies to, such as one to be held that is held already.
+the request applies to, such as one to be held that is held already.  A
+step with a radiogram has a reason for each way in which it can be out of
+place, and the one for a radiogram that is claimed says by whom.
 The store has methods that its own tests need, to lose a body or to set
 the time a message was read, and these cannot be asked for.  Neither can
 what only the forward task does with the stores, such as finding the
@@ -351,8 +374,8 @@ would have been put together in memory before anything was stored.
 ## The client
 
 `messagesd-client` (`messagesd/client`) is the library that other
-programs use.  A `Client` has two handles, `messages` and `hadr`, and
-`Client::forward` makes a third for forwarding from the partners'
+programs use.  A `Client` has three handles, `messages`, `hadr` and
+`traffic`, and `Client::forward` makes a fourth for forwarding from the partners'
 configuration.  Their methods take and return the types in `urf-mail` and
 the library's own, such as those of the forwarding history
 (`messagesd_client::fwd_history`).  `Client::quiesce` belongs to no
@@ -380,7 +403,7 @@ text.  When routing a message needs an answer from `userd` and there is
 none, the error is a `userd_client::Error`, and the service passes it on
 as an internal error with its text.
 
-`message::Requester` is whom a request is for, and has the four cases.  A
+`message::Requester` is whom a request is for, and has the five cases.  A
 program makes it once, when it knows who the user is, and gives it with
 each request.  The methods that read a message or change its state return
 what became of the request as a type of its own, such as
@@ -389,7 +412,7 @@ Reading a body marks nothing.  A program calls `Handle::mark_shown` once
 it has shown a message to a user, and `Handle::mark_sent` once a user's
 message is stored.  Each is one request, `MarkShown` or `MarkSent`.
 
-The methods of all three handles are asynchronous.  The programs that
+The methods of all four handles are asynchronous.  The programs that
 call them serve several users or do several things at once, and a caller
 that waits for `messagesd` holds no thread while it does.  The client has
 no thread of its own.  It makes its connection and its calls on the

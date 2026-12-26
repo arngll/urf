@@ -16,6 +16,7 @@ use rusqlite::{Connection, OptionalExtension, Row, ToSql, Transaction, params, p
 use crate::store::Error;
 use crate::store::message::permission;
 use crate::store::message::selection::{self, EMAIL_DST, ENTRIES};
+use crate::store::message::traffic;
 use crate::store::schema::MESSAGE_SCHEMA;
 use messagesd_client::Refusal;
 use messagesd_client::message::{
@@ -29,7 +30,7 @@ use urf::store::{column_usize, param_usize, parse_db_timestamp};
 use urf_mail::message;
 use urf_mail::message::sequence;
 
-mod filing;
+pub(super) mod filing;
 
 const BIDS_RECORDED: i64 = 1;
 
@@ -44,8 +45,8 @@ const BIDS_RECORDED: i64 = 1;
 /// the actor thread to exit.
 #[derive(Clone)]
 pub struct Handle {
-    bbs: station::Id,
-    db: DbActor,
+    pub(super) bbs: station::Id,
+    pub(super) db: DbActor,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -56,7 +57,6 @@ pub enum Marking {
     Release,
     Read(Timestamp),
     Unread,
-    Deliver,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -152,13 +152,15 @@ impl Handle {
 
     pub fn unroute_unsent(&self) -> Result<Vec<message::Id>, StoreError> {
         self.db.write(|tx| {
-            let ids = {
+            let mut ids = {
                 let mut stmt = tx.prepare_cached(
-                    "SELECT id FROM message_headers WHERE routed_at IS NOT NULL \
-                     AND forwarded_at IS NULL AND killed = 0 AND delivered = 0 ORDER BY id",
+                    "SELECT id FROM headers WHERE routed_at IS NOT NULL \
+                     AND forwarded_at IS NULL AND killed = 0 AND done = 0 ORDER BY id",
                 )?;
                 stmt.query_map([], |row| row.get::<_, u32>(0))?.collect::<Result<Vec<u32>, _>>()?
             };
+            let claimed = traffic::claimed(&Reader::of(tx))?;
+            ids.retain(|&id| !claimed.contains(&message::Id(id)));
             for &id in &ids {
                 tx.prepare_cached("DELETE FROM send_queue WHERE msg_id = ?1")?
                     .execute(params![i64::from(id)])?;
@@ -487,7 +489,7 @@ impl Handle {
     pub fn bulletins_since(&self, id: message::Id) -> Result<Vec<message::Header>, StoreError> {
         self.db.read(move |conn| {
             let mut stmt = conn.prepare_cached(
-                "SELECT * FROM message_headers \
+                "SELECT * FROM headers \
                  WHERE id > ?1 AND msg_type = 'B' AND killed = 0 AND held = 0 ORDER BY id ASC",
             )?;
             let rows = stmt.query_map(params![i64::from(id.0)], row_to_header)?;
@@ -561,7 +563,7 @@ impl Handle {
         since: Timestamp,
     ) -> Result<Vec<message::Header>, StoreError> {
         let sql = format!(
-            "SELECT * FROM message_headers WHERE msg_type = 'B' AND killed = 0 \
+            "SELECT * FROM headers WHERE msg_type = 'B' AND killed = 0 \
              AND NOT {EMAIL_DST} AND created >= ? ORDER BY id ASC"
         );
         let since = Value::Text(urf::store::db_timestamp(since));
@@ -601,7 +603,7 @@ impl Handle {
     /// Confirm successful delivery of a message to a remote.
     ///
     /// Deletes the queue entry.  If no queue entries remain for this message,
-    /// atomically sets `forwarded_at` (unless killed or delivered).
+    /// atomically sets `forwarded_at` (unless killed or done).
     pub fn confirm_sent(
         &self,
         msg_id: message::Id,
@@ -614,7 +616,7 @@ impl Handle {
 
     /// Return message IDs pending delivery for a remote.
     ///
-    /// Excludes killed, held, and delivered messages.
+    /// Excludes killed, held, and done messages.
     pub fn pending_for_remote(&self, remote: &station::Id) -> Result<Vec<message::Id>, StoreError> {
         let remote = *remote;
         self.db.read(move |conn| do_pending_for_remote(conn, &remote))
@@ -662,11 +664,6 @@ impl Handle {
         self.mark_by_id(id, Marking::Unread)
     }
 
-    /// Mark a message as delivered (NTS confirmed delivery).
-    pub fn mark_delivered(&self, id: message::Id) -> Result<(), Error> {
-        self.mark_by_id(id, Marking::Deliver)
-    }
-
     pub fn get_named(&self, name: &message::Name) -> Result<Option<message::Header>, StoreError> {
         let area = name.area.to_string();
         let number = name.number.get();
@@ -696,7 +693,7 @@ fn row_to_header(row: &rusqlite::Row<'_>) -> rusqlite::Result<message::Header> {
     let forwarded_at_str: Option<String> = row.get("forwarded_at")?;
     let killed: bool = row.get("killed")?;
     let held: bool = row.get("held")?;
-    let delivered: bool = row.get("delivered")?;
+    let done: bool = row.get("done")?;
 
     let msg_type =
         msg_type_str.chars().next().and_then(message::Type::from_char).ok_or_else(|| {
@@ -725,7 +722,7 @@ fn row_to_header(row: &rusqlite::Row<'_>) -> rusqlite::Result<message::Header> {
         attachments: Vec::new(),
         killed,
         held,
-        delivered,
+        done,
     })
 }
 
@@ -790,7 +787,11 @@ fn do_next_id(conn: &Reader<'_>) -> Result<message::Id, StoreError> {
 
 fn highest_id(conn: &Reader<'_>) -> Result<u32, StoreError> {
     Ok(conn
-        .prepare_cached("SELECT COALESCE(MAX(id), 0) FROM message_headers")?
+        .prepare_cached(
+            "SELECT COALESCE(MAX(id), 0) FROM (SELECT id FROM message_headers \
+             UNION ALL SELECT msg_id FROM traffic_steps \
+             UNION ALL SELECT msg_id FROM past_radiograms)",
+        )?
         .query_row([], |row| row.get(0))?)
 }
 
@@ -968,12 +969,6 @@ fn do_mark(tx: &Transaction<'_>, id: message::Id, marking: Marking) -> Result<()
         Marking::Release => set(tx, id, "held", false)?,
         Marking::Read(at) => set(tx, id, "read_at", urf::store::db_timestamp(at))?,
         Marking::Unread => set(tx, id, "read_at", Null)?,
-        Marking::Deliver => {
-            tx.prepare_cached(
-                "UPDATE message_headers SET delivered = 1 WHERE id = ?1 AND killed = 0",
-            )?
-            .execute(params![i64::from(id.0)])?;
-        }
     }
     Ok(())
 }
@@ -1013,6 +1008,7 @@ fn purge_killed_within(tx: &Transaction<'_>) -> Result<Vec<message::Id>, StoreEr
         stmt.query_map([], |row| Ok(message::Id(row.get(0)?)))?.collect::<Result<Vec<_>, _>>()?
     };
 
+    traffic::keep_killed(tx)?;
     for &id in &ids {
         let id_val = i64::from(id.0);
         tx.prepare_cached("DELETE FROM send_queue WHERE msg_id = ?1")?.execute(params![id_val])?;
@@ -1096,13 +1092,13 @@ fn do_get_header(
     id: message::Id,
 ) -> Result<Option<message::Header>, StoreError> {
     let row = conn
-        .prepare_cached("SELECT * FROM message_headers WHERE id = ?1")?
+        .prepare_cached("SELECT * FROM headers WHERE id = ?1")?
         .query_row(params![i64::from(id.0)], row_to_header)
         .optional()?;
     row.map(|header| with_attachments(conn, header)).transpose()
 }
 
-fn found(
+pub(super) fn found(
     conn: &Reader<'_>,
     which: &Reference,
     requester: &Requester,
@@ -1120,7 +1116,7 @@ fn found(
     }
 }
 
-fn readable(
+pub(super) fn readable(
     conn: &Reader<'_>,
     which: &Reference,
     requester: &Requester,
@@ -1157,7 +1153,7 @@ fn do_get_named(
 ) -> Result<Option<message::Header>, StoreError> {
     let row = conn
         .prepare_cached(
-            "SELECT message_headers.* FROM places JOIN message_headers ON id = msg_id \
+            "SELECT headers.* FROM places JOIN headers ON id = msg_id \
              WHERE area = ?1 AND number = ?2",
         )?
         .query_row(params![area, number], row_to_header)
@@ -1216,7 +1212,7 @@ fn do_list_addressed(
     limit: usize,
 ) -> Result<Vec<message::Entry>, StoreError> {
     let mut stmt = conn.prepare_cached(
-        "SELECT message_headers.*, area, number FROM message_headers \
+        "SELECT headers.*, area, number FROM headers \
              JOIN places ON msg_id = id AND area = '/' || to_call \
              WHERE to_call = ?1 AND msg_type = ?2 AND killed = 0 AND id > ?3 \
              ORDER BY id ASC LIMIT ?4",
@@ -1238,9 +1234,9 @@ fn do_list_sent(
     limit: usize,
 ) -> Result<Vec<message::Entry>, StoreError> {
     let mut stmt = conn.prepare_cached(
-        "SELECT message_headers.*, area, number FROM places \
-             JOIN message_headers ON id = msg_id \
-             WHERE area = ?1 AND killed = 0 AND id > ?2 \
+        "SELECT headers.*, area, number FROM places \
+             JOIN headers ON id = msg_id \
+             WHERE area = ?1 AND msg_type <> 'T' AND killed = 0 AND id > ?2 \
              ORDER BY id ASC LIMIT ?3",
     )?;
 
@@ -1257,7 +1253,7 @@ fn do_list_all(
     limit: usize,
 ) -> Result<Vec<message::Header>, StoreError> {
     let mut stmt = conn.prepare_cached(
-        "SELECT * FROM message_headers \
+        "SELECT * FROM headers \
              WHERE killed = 0 AND id > ?1 ORDER BY id ASC LIMIT ?2",
     )?;
 
@@ -1323,7 +1319,8 @@ fn do_confirm_sent(
         let now = urf::store::db_timestamp(now);
         tx.prepare_cached(
             "UPDATE message_headers SET forwarded_at = ?1 \
-             WHERE id = ?2 AND forwarded_at IS NULL AND killed = 0 AND delivered = 0",
+             WHERE id = (SELECT id FROM headers \
+             WHERE id = ?2 AND forwarded_at IS NULL AND killed = 0 AND done = 0)",
         )?
         .execute(params![now, i64::from(msg_id.0)])?;
     }
@@ -1336,11 +1333,11 @@ fn do_pending_for_remote(
 ) -> Result<Vec<message::Id>, StoreError> {
     let mut stmt = conn.prepare_cached(
         "SELECT sq.msg_id FROM send_queue sq \
-             JOIN message_headers mh ON sq.msg_id = mh.id \
+             JOIN headers mh ON sq.msg_id = mh.id \
              WHERE sq.remote_id = ?1 \
                AND mh.killed = 0 \
                AND mh.held = 0 \
-               AND mh.delivered = 0 \
+               AND mh.done = 0 \
              ORDER BY sq.msg_id",
     )?;
 
@@ -1350,14 +1347,14 @@ fn do_pending_for_remote(
 }
 
 fn do_all_headers(conn: &Reader<'_>) -> Result<Vec<message::Header>, StoreError> {
-    let mut stmt = conn.prepare_cached("SELECT * FROM message_headers ORDER BY id ASC")?;
+    let mut stmt = conn.prepare_cached("SELECT * FROM headers ORDER BY id ASC")?;
 
     let rows = stmt.query_map([], row_to_header)?;
 
     Ok(rows.collect::<Result<Vec<_>, _>>()?)
 }
 
-fn entries(
+pub(super) fn entries(
     conn: &Reader<'_>,
     sql: &str,
     params: Vec<Value>,

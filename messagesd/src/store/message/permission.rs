@@ -22,7 +22,16 @@ pub(super) fn user_of(requester: &Requester, area: &Area) -> Result<Callsign, Re
 }
 
 pub(super) fn may_read(requester: &Requester, header: &Header) -> bool {
-    sees_all(requester) || header.msg_type == Type::Bulletin || sent_or_receives(requester, header)
+    sees_all(requester)
+        || match header.msg_type {
+            Type::Bulletin => true,
+            Type::Traffic => matches!(requester, Requester::Handler(_)),
+            Type::Personal => sent_or_receives(requester, header),
+        }
+}
+
+pub(super) fn may_file(requester: &Requester, header: &Header) -> Result<(), Refusal> {
+    yours(header.msg_type != Type::Traffic && may_read(requester, header), header)
 }
 
 pub(super) fn sent_or_receives(requester: &Requester, header: &Header) -> bool {
@@ -45,7 +54,8 @@ pub(super) fn allow(
     let sysop = sees_all(requester);
     match marking {
         Marking::Kill | Marking::Unkill => {
-            yours(sysop || sent_or_receives(requester, header), header)
+            let own = header.msg_type != Type::Traffic && sent_or_receives(requester, header);
+            yours(sysop || own, header)
         }
         Marking::Hold => {
             yours(sysop, header)?;
@@ -54,10 +64,6 @@ pub(super) fn allow(
         Marking::Release => {
             yours(sysop, header)?;
             applies(header.held, header)
-        }
-        Marking::Deliver => {
-            applies(header.msg_type == Type::Traffic, header)?;
-            yours(sysop || receives(requester, header), header)
         }
         Marking::Read(_) | Marking::Unread => {
             applies(header.msg_type == Type::Personal, header)?;

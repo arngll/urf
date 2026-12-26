@@ -90,6 +90,14 @@ enum ErrorReason {
   ERROR_REASON_AREA_NOT_EMPTY = 12;
   ERROR_REASON_NOT_FILED_IN = 13;
   ERROR_REASON_LAST_PLACE = 14;
+  ERROR_REASON_NOT_A_HANDLER = 15;
+  ERROR_REASON_TAGGED_ALREADY = 16;
+  ERROR_REASON_NOT_A_RADIOGRAM = 17;
+  ERROR_REASON_NOT_WAITING = 18;
+  ERROR_REASON_CLAIMED = 19;
+  ERROR_REASON_NOT_CLAIMED = 20;
+  ERROR_REASON_NO_DISPOSITION = 21;
+  ERROR_REASON_DONE = 22;
 }
 
 enum MessageType {
@@ -106,7 +114,7 @@ enum MessageStatus {
   MESSAGE_STATUS_FORWARDED = 3;
   MESSAGE_STATUS_KILLED = 4;
   MESSAGE_STATUS_HELD = 5;
-  MESSAGE_STATUS_DELIVERED = 6;
+  MESSAGE_STATUS_DONE = 6;
 }
 
 message Destination {
@@ -147,7 +155,7 @@ message Header {
   repeated AttachmentDescriptor attachments = 11;
   bool killed = 12;
   bool held = 13;
-  bool delivered = 14;
+  bool done = 14;
 }
 
 message Place {
@@ -161,6 +169,7 @@ message Requester {
     string sysop = 2;
     Anonymous anonymous = 3;
     Station station = 4;
+    string handler = 5;
   }
 }
 
@@ -419,7 +428,6 @@ message MarkRequest {
     bool killed = 2;
     bool held = 3;
     ReadMark read = 4;
-    Delivered delivered = 5;
   }
   Requester requester = 6;
 }
@@ -427,8 +435,6 @@ message MarkRequest {
 message ReadMark {
   google.protobuf.Timestamp at = 1;
 }
-
-message Delivered {}
 
 message MarkReply {}
 

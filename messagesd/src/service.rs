@@ -7,6 +7,7 @@ use messages_api::v1::forward_server::ForwardServer;
 use messages_api::v1::history_server::HistoryServer;
 use messages_api::v1::messages_server::MessagesServer;
 use messages_api::v1::queue_server::QueueServer;
+use messages_api::v1::traffic_server::TrafficServer;
 use messagesd_client::LARGEST;
 use messagesd_client::delivery::Accepted;
 use tonic::Status;
@@ -29,6 +30,7 @@ mod gate;
 mod history;
 mod messages;
 mod queue;
+mod traffic;
 
 #[cfg(test)]
 mod tests;
@@ -68,6 +70,7 @@ impl Taking {
 
 pub(crate) fn router(stores: Stores, taking: Taking, forward: Handle) -> Router {
     let Stores { messages, hadr } = stores;
+    let traffic = traffic::Traffic { store: messages.clone(), clock: taking.clock.clone() };
     let served = MessagesServer::new(messages::Messages { store: messages.clone(), taking })
         .max_decoding_message_size(LARGEST_REQUEST);
     let gate = gate::Gate::open();
@@ -79,6 +82,7 @@ pub(crate) fn router(stores: Stores, taking: Taking, forward: Handle) -> Router 
         .add_service(gate.guards(QueueServer::new(queue::Queue { store: messages })))
         .add_service(gate.guards(forward))
         .add_service(gate.guards(HistoryServer::new(history::History { store: hadr })))
+        .add_service(gate.guards(TrafficServer::new(traffic)))
         .add_service(ControlServer::new(control))
 }
 

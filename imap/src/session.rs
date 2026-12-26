@@ -671,7 +671,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn the_inbox_has_every_message_of_the_users_area_whatever_its_type_by_its_number() {
+    async fn the_inbox_has_the_mail_and_bulletins_of_the_users_area_by_number_and_no_radiogram() {
         let store = messagesd::test_util::served().client.messages;
         for (msg_type, to) in [
             (message::Type::Personal, "N7LEM"),
@@ -685,10 +685,7 @@ mod tests {
             store.create_message(new, "body").await.unwrap();
         }
         let inbox = load_mailbox(&store, &who("N7LEM"), &area("/N7LEM")).await.unwrap();
-        assert_eq!(
-            uids(&inbox),
-            [(1, message::Id(1)), (2, message::Id(2)), (3, message::Id(4)), (4, message::Id(5))]
-        );
+        assert_eq!(uids(&inbox), [(1, message::Id(1)), (2, message::Id(2)), (4, message::Id(5))]);
     }
 
     #[tokio::test]

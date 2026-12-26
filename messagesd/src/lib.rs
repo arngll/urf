@@ -21,6 +21,7 @@ mod routing;
 mod service;
 mod status;
 mod sysop;
+mod traffic;
 mod wp;
 
 #[cfg(any(test, feature = "test-util"))]

@@ -57,11 +57,8 @@ fn each_act_is_allowed_or_refused_by_the_state_of_the_radiogram() {
     let mine = after(&[("W1AW", Act::Claimed)]);
     let mine_noted = after(&[("W1AW", Act::Claimed), ("W1AW", noted(Kind::Delivered))]);
     let anothers = after(&[("K1ABC", Act::Claimed)]);
-    let done = after(&[
-        ("W1AW", Act::Claimed),
-        ("W1AW", noted(Kind::Delivered)),
-        ("W1AW", Act::Done),
-    ]);
+    let done =
+        after(&[("W1AW", Act::Claimed), ("W1AW", noted(Kind::Delivered)), ("W1AW", Act::Done)]);
     let k1abc = Refused::ClaimedBy(who("K1ABC"));
     let w1aw = Refused::ClaimedBy(who("W1AW"));
     let delivered = noted(Kind::Delivered);
@@ -124,13 +121,7 @@ fn a_disposition_that_an_earlier_handler_noted_is_enough_to_finish_with() {
 fn a_message_that_is_no_radiogram_can_only_be_tagged() {
     let mail = Standing { radiogram: false, waiting: false, state: State::default() };
     assert_eq!(permit(&handler("W1AW"), &Act::Tagged, &mail), Ok(()));
-    for act in [
-        Act::Untagged,
-        Act::Claimed,
-        Act::Unclaimed,
-        noted(Kind::Rejected),
-        Act::Done,
-    ] {
+    for act in [Act::Untagged, Act::Claimed, Act::Unclaimed, noted(Kind::Rejected), Act::Done] {
         assert_eq!(permit(&handler("W1AW"), &act, &mail), Err(Refused::NotARadiogram), "{act:?}");
     }
 }

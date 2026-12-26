@@ -345,6 +345,16 @@ fn what_one_user_sent_is_listed_by_number_in_their_sent_area_killed_messages_lef
 }
 
 #[test]
+fn a_radiogram_is_not_listed_among_what_its_sender_sent() {
+    let store = n7lems_mail();
+    let radiogram = new_message(message::Type::Traffic, "N7LEM", "19147", "PHILADELPHIA", NOW);
+    let id = store.create_message(radiogram, "text").unwrap();
+    let listed = store.list_sent(&who("N7LEM"), message::Id(0), 100).unwrap();
+    assert_eq!(listed.len(), 4);
+    assert!(listed.iter().all(|entry| entry.header.id != id));
+}
+
+#[test]
 fn no_category_of_bulletins_is_a_sent_area() {
     let store = n7lems_mail();
     let categories = store.categories(None).unwrap();

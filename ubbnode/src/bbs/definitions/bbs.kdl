@@ -50,11 +50,6 @@ command "unk*ill" category="Mail" help="Restore killed messages" returns="text" 
         param "which" type="msglist" max=16 help="Which messages: numbers, or a selection"
     }
 }
-command "deliv*ered" category="Mail" help="Mark traffic delivered" returns="text" {
-    args {
-        param "which" type="msglist" max=16 help="Which messages: numbers, or a selection"
-    }
-}
 command "mark" category="Mail" help="Add messages to a sequence of yours, or take them out" returns="text" {
     args {
         param "name" type="word" min=0 help="The sequence; your sequences are listed when not given"
@@ -151,7 +146,7 @@ command "at" category="Selections" help="Messages for a BBS" returns="msglist" {
 }
 command "personal" category="Selections" help="Personal messages" returns="msglist"
 command "traffic" category="Selections" help="Traffic" returns="msglist"
-command "status" category="Selections" help="Messages in a status: N unread, Y read, F forwarded, H held, K killed, D delivered" returns="msglist" {
+command "status" category="Selections" help="Messages in a status: N unread, Y read, F forwarded, H held, K killed, D done" returns="msglist" {
     args {
         param "code" type="word" {
             values "N" "Y" "F" "H" "K" "D" "n" "y" "f" "h" "k" "d"

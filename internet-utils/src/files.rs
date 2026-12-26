@@ -42,12 +42,11 @@ async fn header_at(
 ) -> Result<Header, NotServed> {
     let header = messages.get_named(name, requester).await?.ok_or(NotServed::NoSuchFile)?;
     let user = requester.callsign();
-    let in_own_area = user.is_some_and(|user| name.area == Area::of_user(user));
     let in_users_area = user.is_some_and(|user| name.area.is_of(user));
     let served = match header.msg_type {
         Type::Bulletin => true,
         Type::Personal => in_users_area,
-        Type::Traffic => in_users_area && !in_own_area,
+        Type::Traffic => false,
     };
     if served { Ok(header) } else { Err(NotServed::NotYours) }
 }

@@ -230,6 +230,10 @@ back only what they sent.  Nobody makes or removes it, or makes an area
 under it or another of that name: it is there because of what the user
 sent.
 
+A radiogram is not filed, moved or taken out of an area by anyone, because
+it is the station's to deliver ([the traffic
+queue](../messagesd/design/traffic-queue.md)).
+
 *Leaving.*  To move a message is to file it in one area and take it out of
 another, in one step.  Both are under the same callsign, so a bulletin in
 `/WX` is filed and not moved: it is everyone's.  A message can also be

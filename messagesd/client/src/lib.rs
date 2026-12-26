@@ -9,6 +9,7 @@ pub mod hadr;
 pub mod message;
 #[cfg(test)]
 mod test_util;
+pub mod traffic;
 pub mod wire;
 
 use std::os::unix::net::UnixStream;
@@ -30,6 +31,7 @@ pub const LARGEST: usize = 64 * 1024 * 1024;
 pub struct Client {
     pub messages: message::Handle,
     pub hadr: hadr::Handle,
+    pub traffic: traffic::Handle,
     calls: Calls,
 }
 
@@ -50,6 +52,7 @@ impl Client {
         Self {
             messages: message::Handle::new(calls.clone()),
             hadr: hadr::Handle::new(calls.clone()),
+            traffic: traffic::Handle::new(calls.clone()),
             calls,
         }
     }

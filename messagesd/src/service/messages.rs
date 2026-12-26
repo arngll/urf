@@ -110,7 +110,6 @@ fn read_marking(mark: Option<Mark>) -> Result<Marking, Malformed> {
         Mark::Held(false) => Marking::Release,
         Mark::Read(v1::ReadMark { at: None }) => Marking::Unread,
         Mark::Read(v1::ReadMark { at }) => Marking::Read(moment("read.at", at)?),
-        Mark::Delivered(v1::Delivered {}) => Marking::Deliver,
     })
 }
 

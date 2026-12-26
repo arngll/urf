@@ -31,7 +31,7 @@ use crate::session::mode::didadit::Transfer;
 use async_trait::async_trait;
 use messagesd_client::Refusal;
 use messagesd_client::message::{
-    AreaCounts, Category, DeliverResult, Read, Requester, Scope, SequenceMark, UnkillResult,
+    AreaCounts, Category, Read, Requester, Scope, SequenceMark, UnkillResult,
 };
 use urf::station;
 use urf_mail::message;
@@ -56,9 +56,6 @@ pub(crate) enum BbsCommands {
         which: Vec<Selection>,
     },
     Unkill {
-        which: Vec<Selection>,
-    },
-    Delivered {
         which: Vec<Selection>,
     },
     Mark {
@@ -191,7 +188,6 @@ const SIGNATURES: &[Signature] = &[
     Signature { operation: "read", params: WHICH, quals: &[] },
     Signature { operation: "kill", params: WHICH, quals: &[] },
     Signature { operation: "unkill", params: WHICH, quals: &[] },
-    Signature { operation: "delivered", params: WHICH, quals: &[] },
     Signature {
         operation: "mark",
         params: &[
@@ -825,20 +821,6 @@ impl BbsCommands {
                 })
                 .await
             }
-            Self::Delivered { which } => {
-                each_chosen(bbs, &which, requester, |name| async move {
-                    let delivered = bbs.mail.messages.mark_delivered(name.clone(), requester).await;
-                    Ok(match delivered.map_err(|e| store_error(&e))? {
-                        DeliverResult::Delivered => format!("Message {name} delivered.\n"),
-                        DeliverResult::NotFound => "Message not found.\n".to_owned(),
-                        DeliverResult::NotYours => {
-                            "Not authorized to deliver this message.\n".to_owned()
-                        }
-                        DeliverResult::NotTraffic => format!("Message {name} is not traffic.\n"),
-                    })
-                })
-                .await
-            }
             Self::Area(name) => area(bbs, here, name.as_ref(), requester).await,
             Self::List(listing) => {
                 let which = listing.within(here.clone());
@@ -975,7 +957,6 @@ impl Bound for BbsCommands {
             "read" => Self::Read { which: bound.msg_lists("which")? },
             "kill" => Self::Kill { which: bound.msg_lists("which")? },
             "unkill" => Self::Unkill { which: bound.msg_lists("which")? },
-            "delivered" => Self::Delivered { which: bound.msg_lists("which")? },
             "mark" => mark(bound)?,
             "list" => Self::List(listed(bound)?),
             "area" => Self::Area(bound.area_opt("name")?),

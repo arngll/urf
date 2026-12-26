@@ -17,7 +17,6 @@ CREATE TABLE IF NOT EXISTS message_headers (
     forwarded_at    TEXT,
     killed          INTEGER NOT NULL DEFAULT 0,
     held            INTEGER NOT NULL DEFAULT 0,
-    delivered       INTEGER NOT NULL DEFAULT 0,
     routed_at       TEXT
 );
 
@@ -84,6 +83,28 @@ CREATE TABLE IF NOT EXISTS sequences (
     PRIMARY KEY (operator, area, name, msg_id)
 ) WITHOUT ROWID;
 
+CREATE TABLE IF NOT EXISTS traffic_steps (
+    seq     INTEGER PRIMARY KEY,
+    msg_id  INTEGER NOT NULL,
+    at      TEXT    NOT NULL,
+    handler TEXT    NOT NULL,
+    act     TEXT    NOT NULL,
+    line    TEXT,
+    was     TEXT    NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS past_radiograms (
+    msg_id       INTEGER PRIMARY KEY,
+    created      TEXT    NOT NULL,
+    forwarded_at TEXT
+);
+
+CREATE VIEW IF NOT EXISTS headers AS
+    SELECT *, 'done' IS (SELECT act FROM traffic_steps WHERE msg_id = message_headers.id
+                         ORDER BY seq DESC LIMIT 1) AS done
+    FROM message_headers;
+
+CREATE INDEX IF NOT EXISTS idx_traffic_steps_msg ON traffic_steps(msg_id);
 CREATE INDEX IF NOT EXISTS idx_headers_to     ON message_headers(to_call);
 CREATE INDEX IF NOT EXISTS idx_headers_from   ON message_headers(from_call);
 CREATE INDEX IF NOT EXISTS idx_headers_killed ON message_headers(killed);

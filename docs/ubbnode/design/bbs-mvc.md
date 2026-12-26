@@ -96,8 +96,8 @@ LinBPQ's (`BBSUtilities.c` 13012-13035, `MailCommands.c` 504-640).
   P` or `not found` for each.  In LinBPQ, the sysop does this by setting a
   message's forward bits in the web editor.
 - `REROUTEMSGS` (`REROUTE`) reroutes every message that has been routed
-  but not yet sent, unless it has been killed or delivered.  It discards
-  the earlier routing, empties the message's queue, and applies the
+  but not yet sent, unless it has been killed, or is traffic that a
+  handler has claimed or done.  It discards the earlier routing, empties the message's queue, and applies the
   routes as they are now.  It then says `Ok`, as LinBPQ's `REROUTEMSGS`
   does.  A partner that already has a bulletin is offered it again, and
   refuses it by its BID.

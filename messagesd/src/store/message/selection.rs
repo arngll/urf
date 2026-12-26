@@ -3,6 +3,7 @@
 use jiff::{SignedDuration, Timestamp};
 use messagesd_client::message::{Requester, Scope, SequenceMark};
 use rusqlite::types::Value;
+use urf::station;
 
 use crate::store::message::permission;
 use urf_mail::message::sequence::Name;
@@ -54,12 +55,21 @@ const AT_STATION: &str = concat!("(NOT ", email_dst!(), " AND at_bbs = ? COLLATE
 
 const BULLETIN: &str = "msg_type = 'B'";
 
-const READABLE: &str = concat!("(msg_type = 'B' OR ", from_station!(), " OR ", to_station!(), ")");
+const READABLE: &str = concat!(
+    "(msg_type = 'B' OR (msg_type = 'P' AND (",
+    from_station!(),
+    " OR ",
+    to_station!(),
+    ")))"
+);
+
+const READABLE_BY_HANDLER: &str =
+    concat!("(msg_type <> 'P' OR ", from_station!(), " OR ", to_station!(), ")");
 
 macro_rules! entries {
     ($open:expr, $first:expr) => {
         concat!(
-            "SELECT message_headers.*, places.area, places.number FROM message_headers \
+            "SELECT message_headers.*, places.area, places.number FROM headers AS message_headers \
              JOIN places ON places.rowid = (SELECT place.rowid FROM places AS place \
              WHERE place.msg_id = message_headers.id AND ",
             $open,
@@ -177,7 +187,7 @@ fn listed(which: &Selection, scope: &Scope) -> Filter {
 fn entries_open_to(requester: &Requester) -> Filter {
     match requester {
         Requester::Sysop(_) | Requester::Station => Filter::new(ENTRIES_NAMED_FIRST, Vec::new()),
-        Requester::User(operator) => {
+        Requester::User(operator) | Requester::Handler(operator) => {
             Filter::new(OPEN_ENTRIES_NAMED_FIRST, vec![text(operator.as_str())])
         }
         Requester::Anonymous => Filter::new(OPEN_ENTRIES_NAMED_FIRST, vec![Value::Null]),
@@ -232,13 +242,16 @@ fn base(scope: &Scope) -> Filter {
     let killed = Filter::new("killed = ?", vec![Value::from(scope.killed)]);
     let readable = match &scope.requester {
         Requester::Sysop(_) | Requester::Station => return killed,
-        Requester::User(operator) => {
-            let operator = text(operator.as_str());
-            Filter::new(READABLE, vec![operator.clone(), operator])
-        }
+        Requester::User(operator) => own_or_open(READABLE, operator),
+        Requester::Handler(operator) => own_or_open(READABLE_BY_HANDLER, operator),
         Requester::Anonymous => Filter::new(BULLETIN, Vec::new()),
     };
     Filter::joined(killed, "AND", readable)
+}
+
+fn own_or_open(readable: &str, operator: &station::Callsign) -> Filter {
+    let operator = text(operator.as_str());
+    Filter::new(readable, vec![operator.clone(), operator])
 }
 
 fn clause(which: &Selection, scope: &Scope, now: Timestamp) -> Clause {
@@ -323,16 +336,16 @@ fn status_sql(status: message::Status) -> &'static str {
     match status {
         message::Status::Killed => "killed = 1",
         message::Status::Held => "killed = 0 AND held = 1",
-        message::Status::Delivered => "killed = 0 AND held = 0 AND delivered = 1",
+        message::Status::Done => "killed = 0 AND held = 0 AND done = 1",
         message::Status::Forwarded => {
-            "killed = 0 AND held = 0 AND delivered = 0 AND forwarded_at IS NOT NULL"
+            "killed = 0 AND held = 0 AND done = 0 AND forwarded_at IS NOT NULL"
         }
         message::Status::Read => {
-            "killed = 0 AND held = 0 AND delivered = 0 AND forwarded_at IS NULL \
+            "killed = 0 AND held = 0 AND done = 0 AND forwarded_at IS NULL \
              AND read_at IS NOT NULL"
         }
         message::Status::New => {
-            "killed = 0 AND held = 0 AND delivered = 0 AND forwarded_at IS NULL AND read_at IS NULL"
+            "killed = 0 AND held = 0 AND done = 0 AND forwarded_at IS NULL AND read_at IS NULL"
         }
     }
 }

@@ -1,0 +1,134 @@
+// SPDX-License-Identifier: ISC
+// Copyright (C) 2026 Dan Cross (KZ2X)
+
+syntax = "proto3";
+
+package messages.v1;
+
+import "google/protobuf/timestamp.proto";
+import "messages/v1/messages.proto";
+
+service Traffic {
+  rpc RecordAct(RecordActRequest) returns (RecordActReply);
+  rpc ListWaiting(ListWaitingRequest) returns (ListWaitingReply);
+  rpc ListSteps(ListStepsRequest) returns (ListStepsReply);
+  rpc MakeReport(MakeReportRequest) returns (MakeReportReply);
+}
+
+enum DispositionKind {
+  DISPOSITION_KIND_UNSPECIFIED = 0;
+  DISPOSITION_KIND_DELIVERED = 1;
+  DISPOSITION_KIND_FORWARDED = 2;
+  DISPOSITION_KIND_REJECTED = 3;
+  DISPOSITION_KIND_RETURNED = 4;
+}
+
+message Tagged {}
+
+message Untagged {}
+
+message Claimed {}
+
+message Unclaimed {}
+
+message Disposed {
+  DispositionKind kind = 1;
+  string line = 2;
+}
+
+message Done {}
+
+message Act {
+  oneof act {
+    Tagged tagged = 1;
+    Untagged untagged = 2;
+    Claimed claimed = 3;
+    Unclaimed unclaimed = 4;
+    Disposed disposed = 5;
+    Done done = 6;
+  }
+}
+
+message Step {
+  google.protobuf.Timestamp at = 1;
+  string handler = 2;
+  Act act = 3;
+}
+
+message RecordActRequest {
+  MessageReference message = 1;
+  Act act = 2;
+  Requester requester = 3;
+}
+
+message RecordActReply {}
+
+message ListWaitingRequest {}
+
+message ListWaitingReply {
+  repeated Radiogram radiograms = 1;
+}
+
+message Radiogram {
+  Entry entry = 1;
+  Claim claim = 2;
+  optional DispositionKind last = 3;
+}
+
+message Claim {
+  string handler = 1;
+  google.protobuf.Timestamp since = 2;
+}
+
+message ListStepsRequest {
+  MessageReference message = 1;
+  Requester requester = 2;
+}
+
+message ListStepsReply {
+  repeated Step steps = 1;
+}
+
+message Period {
+  Date first = 1;
+  Date last = 2;
+}
+
+message MakeReportRequest {
+  Period period = 1;
+}
+
+message MakeReportReply {
+  Backlog unclaimed = 1;
+  repeated HandlerClaims claims = 2;
+  Period period = 3;
+  uint64 received = 4;
+  uint64 forwarded = 5;
+  Tally done = 6;
+  repeated HandlerWork handlers = 7;
+}
+
+message Backlog {
+  uint64 count = 1;
+  google.protobuf.Timestamp oldest = 2;
+}
+
+message HandlerClaims {
+  string handler = 1;
+  Backlog backlog = 2;
+}
+
+message Tally {
+  uint64 delivered = 1;
+  uint64 forwarded = 2;
+  uint64 rejected = 3;
+  uint64 returned = 4;
+}
+
+message HandlerWork {
+  string handler = 1;
+  uint64 claimed = 2;
+  uint64 unclaimed = 3;
+  uint64 done = 4;
+  Tally noted = 5;
+}

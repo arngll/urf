@@ -4,8 +4,9 @@
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     println!("cargo:rerun-if-changed=build.rs");
     println!("cargo:rerun-if-changed=proto/messages/v1");
-    tonic_prost_build::configure()
-        .build_transport(false)
-        .compile_protos(&["proto/messages/v1/messages.proto"], &["proto"])?;
+    tonic_prost_build::configure().build_transport(false).compile_protos(
+        &["proto/messages/v1/messages.proto", "proto/messages/v1/traffic.proto"],
+        &["proto"],
+    )?;
     Ok(())
 }

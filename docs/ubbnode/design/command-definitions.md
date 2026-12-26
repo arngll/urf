@@ -311,7 +311,7 @@ that name, as [sequences](../../messagesd/design/sequences.md)
 describes), `within name` (the messages in one area), `mine`, `last n
 [of]`, `older days`, `since date`, `from call`, `to call`, `at bbs`,
 `bulletins [category]`, `personal`, `traffic`, `status N|Y|F|H|K|D`
-(LinBPQ's letters: unread, read, forwarded, held, killed, delivered), and
+(LinBPQ's letters: unread, read, forwarded, held, killed, done), and
 `and`, `or` and `not` over selections.  `[within SENT]` leaves the current
 area as it is.  `date [days]` returns a date, today or that many days from
 it, so `[since [date -7]]` is the last week's messages.

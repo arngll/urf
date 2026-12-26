@@ -14,12 +14,14 @@ use urf_mail::message::{self, Selection};
 
 use crate::fwd_history::{DestinationHistory, Outcome, PartnerStats};
 use crate::message::{Category, Reference, Requester, Scope, Sequence, SequenceMark, Traffic};
+use crate::traffic::Refused;
 use crate::{Error, LARGEST, Refusal};
 
 pub use urf::packet::wire::{count, read_callsign, read_count};
 
 pub mod filing;
 pub mod forward;
+pub mod traffic;
 
 #[cfg(test)]
 mod tests;
@@ -83,7 +85,7 @@ fn status(status: message::Status) -> v1::MessageStatus {
         message::Status::Forwarded => v1::MessageStatus::Forwarded,
         message::Status::Killed => v1::MessageStatus::Killed,
         message::Status::Held => v1::MessageStatus::Held,
-        message::Status::Delivered => v1::MessageStatus::Delivered,
+        message::Status::Done => v1::MessageStatus::Done,
     }
 }
 
@@ -95,7 +97,7 @@ fn read_status(status: v1::MessageStatus) -> Result<message::Status, Malformed> 
         v1::MessageStatus::Forwarded => Ok(message::Status::Forwarded),
         v1::MessageStatus::Killed => Ok(message::Status::Killed),
         v1::MessageStatus::Held => Ok(message::Status::Held),
-        v1::MessageStatus::Delivered => Ok(message::Status::Delivered),
+        v1::MessageStatus::Done => Ok(message::Status::Done),
     }
 }
 
@@ -140,7 +142,7 @@ pub fn header(header: &message::Header) -> v1::Header {
         attachments: header.attachments.iter().map(descriptor).collect(),
         killed: header.killed,
         held: header.held,
-        delivered: header.delivered,
+        done: header.done,
     }
 }
 
@@ -179,7 +181,7 @@ pub fn read_header(header: v1::Header) -> Result<message::Header, Malformed> {
             .collect::<Result<_, _>>()?,
         killed: header.killed,
         held: header.held,
-        delivered: header.delivered,
+        done: header.done,
     })
 }
 
@@ -218,6 +220,7 @@ pub fn requester(requester: Requester) -> v1::Requester {
     use v1::requester::Requester as Wire;
     let requester = match requester {
         Requester::User(call) => Wire::User(call.to_string()),
+        Requester::Handler(call) => Wire::Handler(call.to_string()),
         Requester::Sysop(call) => Wire::Sysop(call.to_string()),
         Requester::Anonymous => Wire::Anonymous(v1::Anonymous {}),
         Requester::Station => Wire::Station(v1::Station {}),
@@ -230,6 +233,7 @@ pub fn read_requester(requester: Option<v1::Requester>) -> Result<Requester, Mal
     let requester = requester.and_then(|requester| requester.requester);
     Ok(match requester.ok_or_else(|| Malformed::absent("requester"))? {
         Wire::User(call) => Requester::User(read_callsign("requester.user", &call)?),
+        Wire::Handler(call) => Requester::Handler(read_callsign("requester.handler", &call)?),
         Wire::Sysop(call) => Requester::Sysop(read_callsign("requester.sysop", &call)?),
         Wire::Anonymous(v1::Anonymous {}) => Requester::Anonymous,
         Wire::Station(v1::Station {}) => Requester::Station,
@@ -370,11 +374,7 @@ pub fn selection(which: &Selection) -> v1::Selection {
             Wire::Bulletins(v1::Bulletins { category: category.as_ref().map(ToString::to_string) })
         }
         Selection::OlderThan(days) => Wire::OlderThanDays(*days),
-        Selection::Since(date) => Wire::Since(v1::Date {
-            year: i32::from(date.year()),
-            month: i32::from(date.month()),
-            day: i32::from(date.day()),
-        }),
+        Selection::Since(since) => Wire::Since(date(*since)),
         Selection::Last(n, of) => {
             Wire::Last(Box::new(v1::Last { count: count(*n), of: Some(boxed(of)) }))
         }
@@ -386,9 +386,17 @@ pub fn selection(which: &Selection) -> v1::Selection {
     v1::Selection { selection: Some(selection) }
 }
 
-fn read_date(date: v1::Date) -> Result<jiff::civil::Date, Malformed> {
+fn date(date: jiff::civil::Date) -> v1::Date {
+    v1::Date {
+        year: i32::from(date.year()),
+        month: i32::from(date.month()),
+        day: i32::from(date.day()),
+    }
+}
+
+fn read_date(field: &str, date: v1::Date) -> Result<jiff::civil::Date, Malformed> {
     let v1::Date { year, month, day } = date;
-    let not_a_date = || Malformed::new("since", format!("{year}-{month}-{day} is not a date"));
+    let not_a_date = || Malformed::new(field, format!("{year}-{month}-{day} is not a date"));
     let (Ok(year), Ok(month), Ok(day)) = (year.try_into(), month.try_into(), day.try_into()) else {
         return Err(not_a_date());
     };
@@ -431,7 +439,7 @@ pub fn read_selection(which: v1::Selection) -> Result<Selection, Malformed> {
             Selection::Bulletins(category.map(Into::into))
         }
         Wire::OlderThanDays(days) => Selection::OlderThan(days),
-        Wire::Since(date) => Selection::Since(read_date(date)?),
+        Wire::Since(date) => Selection::Since(read_date("since", date)?),
         Wire::Last(last) => {
             Selection::Last(read_count("last.count", last.count)?, read_within("last.of", last.of)?)
         }
@@ -621,6 +629,14 @@ pub fn refusal(refusal: &Refusal) -> Status {
         Refusal::WrongState(id) => {
             (v1::ErrorReason::WrongState, Code::FailedPrecondition, vec![("id", id.to_string())])
         }
+        Refusal::NotAHandler => (v1::ErrorReason::NotAHandler, Code::PermissionDenied, Vec::new()),
+        Refusal::Radiogram { id, why } => {
+            let mut details = vec![("id", id.to_string())];
+            if let Refused::ClaimedBy(by) = why {
+                details.push(("handler", by.to_string()));
+            }
+            (radiogram_refused(*why), Code::FailedPrecondition, details)
+        }
         Refusal::NoAttachment { id, index } => (
             v1::ErrorReason::NoSuchAttachment,
             Code::NotFound,
@@ -675,6 +691,18 @@ pub fn refusal(refusal: &Refusal) -> Status {
     Status::with_error_details(code, refusal.to_string(), details)
 }
 
+fn radiogram_refused(why: Refused) -> v1::ErrorReason {
+    match why {
+        Refused::TaggedAlready => v1::ErrorReason::TaggedAlready,
+        Refused::NotARadiogram => v1::ErrorReason::NotARadiogram,
+        Refused::NotWaiting => v1::ErrorReason::NotWaiting,
+        Refused::ClaimedBy(_) => v1::ErrorReason::Claimed,
+        Refused::NotClaimed => v1::ErrorReason::NotClaimed,
+        Refused::NoDisposition => v1::ErrorReason::NoDisposition,
+        Refused::Done => v1::ErrorReason::Done,
+    }
+}
+
 fn refused(status: &Status) -> Option<Refusal> {
     let info = status.get_details_error_info().filter(|info| info.domain == DOMAIN)?;
     let said = |name: &str| info.metadata.get(name);
@@ -682,6 +710,7 @@ fn refused(status: &Status) -> Option<Refusal> {
     let number = |name: &str| said(name)?.parse::<usize>().ok();
     let area = || said("area")?.parse::<message::Area>().ok();
     let place = || Some(message::Name { area: area()?, number: said("number")?.parse().ok()? });
+    let radiogram = |why| Some(Refusal::Radiogram { id: id("id")?, why });
     match v1::ErrorReason::from_str_name(&info.reason)? {
         v1::ErrorReason::Unspecified => None,
         v1::ErrorReason::NoSuchMessage => match said("area") {
@@ -690,6 +719,16 @@ fn refused(status: &Status) -> Option<Refusal> {
         },
         v1::ErrorReason::NotYours => Some(Refusal::NotYours(id("id")?)),
         v1::ErrorReason::WrongState => Some(Refusal::WrongState(id("id")?)),
+        v1::ErrorReason::NotAHandler => Some(Refusal::NotAHandler),
+        v1::ErrorReason::TaggedAlready => radiogram(Refused::TaggedAlready),
+        v1::ErrorReason::NotARadiogram => radiogram(Refused::NotARadiogram),
+        v1::ErrorReason::NotWaiting => radiogram(Refused::NotWaiting),
+        v1::ErrorReason::Claimed => {
+            radiogram(Refused::ClaimedBy(station::Callsign::new(said("handler")?).ok()?))
+        }
+        v1::ErrorReason::NotClaimed => radiogram(Refused::NotClaimed),
+        v1::ErrorReason::NoDisposition => radiogram(Refused::NoDisposition),
+        v1::ErrorReason::Done => radiogram(Refused::Done),
         v1::ErrorReason::NoSuchAttachment => {
             Some(Refusal::NoAttachment { id: id("id")?, index: number("index")? })
         }

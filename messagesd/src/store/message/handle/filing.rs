@@ -9,7 +9,9 @@ use urf::store::column_usize;
 use urf::store::error::StoreError;
 use urf_mail::message::{self, Area, MadeArea, sequence};
 
-use super::{Handle, Marking, add_place, area, do_get_header, do_mark, number, readable};
+use super::{
+    Handle, Marking, add_place, area, do_get_header, do_mark, do_places, number, readable,
+};
 use crate::store::Error;
 use crate::store::message::permission;
 
@@ -184,7 +186,26 @@ fn live(
     if header.killed {
         return Err(Refusal::NoneAt(name.clone()).into());
     }
+    permission::may_file(requester, &header)?;
     Ok(header)
+}
+
+pub(in crate::store::message) fn place_by_header(
+    tx: &Transaction<'_>,
+    header: &message::Header,
+) -> Result<(), StoreError> {
+    let areas = message::areas_of(&header.from, &header.dst);
+    for place in do_places(&Reader::of(tx), header.id)? {
+        if !areas.contains(&place.area) {
+            leave(tx, &place.area, header.id)?;
+        }
+    }
+    for area in &areas {
+        if number_in(&Reader::of(tx), area, header.id)?.is_none() {
+            add_place(tx, area, header.id)?;
+        }
+    }
+    Ok(())
 }
 
 fn check_belongs(conn: &Reader<'_>, header: &message::Header, into: &Area) -> Result<(), Error> {
@@ -206,9 +227,7 @@ fn do_file(
     requester: &Requester,
 ) -> Result<message::Name, Error> {
     let header = live(&Reader::of(tx), name, requester)?;
-    if !permission::may_read(&Requester::User(*user), &header) {
-        return Err(Refusal::NotYours(header.id).into());
-    }
+    permission::may_file(&Requester::User(*user), &header)?;
     check_belongs(&Reader::of(tx), &header, into)?;
     if let Some(number) = number_in(&Reader::of(tx), into, header.id)? {
         return Ok(message::Name { area: into.clone(), number });
@@ -272,9 +291,7 @@ fn do_discard(
     requester: &Requester,
 ) -> Result<(), Error> {
     let Some(header) = do_get_header(&Reader::of(tx), id)? else { return Ok(()) };
-    if !permission::may_read(requester, &header) {
-        return Err(Refusal::NotYours(id).into());
-    }
+    permission::may_file(requester, &header)?;
     if number_in(&Reader::of(tx), area, id)?.is_none() {
         return Ok(());
     }

@@ -1543,18 +1543,15 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_bulletin_or_traffic_in_the_inbox_is_seen_only_in_the_session_that_read_it() {
-        for msg_type in [message::Type::Bulletin, message::Type::Traffic] {
-            let (ts, _cancel) = testkit::messagesd::spawn_station();
-            let id = create_of_type(&ts, msg_type, "W1AW").await;
-            let mut conn = connection(&ts).await;
-            assert_eq!(
-                answer(&mut conn, "A2 STORE 1 +FLAGS (\\Seen)").await,
-                "* 1 FETCH (FLAGS (\\Seen))\r\nA2 OK STORE completed\r\n",
-                "{msg_type:?}"
-            );
-            assert_eq!(read_at(&ts, id).await, None, "{msg_type:?}");
-        }
+    async fn a_bulletin_in_the_inbox_is_seen_only_in_the_session_that_read_it() {
+        let (ts, _cancel) = testkit::messagesd::spawn_station();
+        let id = create_of_type(&ts, message::Type::Bulletin, "W1AW").await;
+        let mut conn = connection(&ts).await;
+        assert_eq!(
+            answer(&mut conn, "A2 STORE 1 +FLAGS (\\Seen)").await,
+            "* 1 FETCH (FLAGS (\\Seen))\r\nA2 OK STORE completed\r\n"
+        );
+        assert_eq!(read_at(&ts, id).await, None);
     }
 
     #[tokio::test]

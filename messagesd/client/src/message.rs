@@ -79,6 +79,7 @@ impl Traffic {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Requester {
     User(station::Callsign),
+    Handler(station::Callsign),
     Sysop(station::Callsign),
     Anonymous,
     Station,
@@ -86,12 +87,20 @@ pub enum Requester {
 
 impl Requester {
     pub fn logged_in(operator: station::Callsign, roles: Roles) -> Self {
-        if roles.contains(Role::Sysop) { Self::Sysop(operator) } else { Self::User(operator) }
+        if roles.contains(Role::Sysop) {
+            Self::Sysop(operator)
+        } else if roles.contains(Role::TrafficHandler) {
+            Self::Handler(operator)
+        } else {
+            Self::User(operator)
+        }
     }
 
     pub fn callsign(&self) -> Option<&station::Callsign> {
         match self {
-            Self::User(operator) | Self::Sysop(operator) => Some(operator),
+            Self::User(operator) | Self::Handler(operator) | Self::Sysop(operator) => {
+                Some(operator)
+            }
             Self::Anonymous | Self::Station => None,
         }
     }
@@ -173,14 +182,6 @@ pub enum UnkillResult {
     Unkilled,
     NotFound,
     NotYours,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum DeliverResult {
-    Delivered,
-    NotFound,
-    NotYours,
-    NotTraffic,
 }
 
 #[derive(Clone)]
@@ -294,22 +295,6 @@ impl Handle {
             Err(Error::Refused(Refusal::WrongState(_))) => Ok(Holding::NotHeld),
             Err(Error::Refused(Refusal::NotFound(_) | Refusal::NoneAt(_))) => Ok(Holding::NotFound),
             Err(Error::Refused(Refusal::NotYours(_))) => Ok(Holding::NotYours),
-            Err(e) => Err(e),
-        }
-    }
-
-    pub async fn mark_delivered(
-        &self,
-        which: impl Into<Reference>,
-        requester: Requester,
-    ) -> Result<DeliverResult, Error> {
-        match self.mark(&which.into(), Mark::Delivered(v1::Delivered {}), requester).await {
-            Ok(()) => Ok(DeliverResult::Delivered),
-            Err(Error::Refused(Refusal::WrongState(_))) => Ok(DeliverResult::NotTraffic),
-            Err(Error::Refused(Refusal::NotFound(_) | Refusal::NoneAt(_))) => {
-                Ok(DeliverResult::NotFound)
-            }
-            Err(Error::Refused(Refusal::NotYours(_))) => Ok(DeliverResult::NotYours),
             Err(e) => Err(e),
         }
     }

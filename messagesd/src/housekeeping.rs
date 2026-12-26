@@ -115,7 +115,6 @@ pub(crate) fn expire(expired: &[message::Entry], now: Timestamp) -> Expiry {
         if header.msg_type == message::Type::Personal
             && header.read_at.is_none()
             && header.forwarded_at.is_none()
-            && !header.delivered
             && !header.from.is(sysop::SYSTEM)
         {
             expiry.non_delivery_reports.push(non_delivery_report(name, header, now));

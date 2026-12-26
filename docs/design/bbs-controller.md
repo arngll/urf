@@ -101,22 +101,21 @@ is how a user names one ([message areas](message-areas.md)).  A range a
 user types, as in `K 1-5`, is turned into its messages by `FindPlaces`,
 which gives the numbers in use in a range of an area whoever the messages
 are for, so that the program can answer for each of them.  A request is
-for a user, for the sysop, for a reader who has not logged in, who may
-read bulletins and nothing else, or for the station itself, as a
-forwarding session's or housekeeping's is, and is then not checked.  The
-four cases are one type in the client, `message::Requester`, parsed once,
-and not a callsign with a flag beside it.
+for a user, for a traffic handler, for the sysop, for a reader who has
+not logged in, who may read bulletins and nothing else, or for the station
+itself, as a forwarding session's or housekeeping's is, and is then not
+checked.  The five cases are one type in the client, `message::Requester`,
+parsed once, and not a callsign with a flag beside it.
 
 `messagesd` decides, in the transaction that does the work.  The rules
 are in `messagesd/src/store/message/permission.rs`:
 
-- A message may be read, and its attachments fetched, by the sysop, by
-  its sender and by whom it is addressed to, and a bulletin by anyone
-  (`may_read`).  The rest of the rules are in `allow`.
-- A message may be killed and unkilled by the sysop, its sender and its
-  addressee.
-- A traffic message may be marked delivered by the sysop or its
-  addressee, and only a traffic message can be.
+- A personal message may be read, and its attachments fetched, by the
+  sysop, by its sender and by whom it is addressed to, a bulletin by
+  anyone, and traffic by the traffic handlers and the sysop (`may_read`).
+  The rest of the rules are in `allow`.
+- A personal message or a bulletin may be killed and unkilled by the
+  sysop, its sender and its addressee, and traffic only by the sysop.
 - A message is held and released only by the sysop.  The commands are
   also absent from a user's command list, but the rule does not depend on
   that.
@@ -129,10 +128,12 @@ are in `messagesd/src/store/message/permission.rs`:
 
 A refusal says which: there is no such message, the message is not this
 user's, or the message is not in a state the request applies to (already
-held, not held, not traffic).  These are reasons a program can act on, as
-the store's other refusals are, and the methods of the client's
-`message::Handle` return them as outcome types (`Read`, `Attached`,
-`KillResult`, `UnkillResult`, `Holding`, `DeliverResult`).
+held, not held).  These are reasons a program can act on, as the store's
+other refusals are, and the methods of the client's `message::Handle`
+return them as outcome types (`Read`, `Attached`, `KillResult`,
+`UnkillResult`, `Holding`).  What a traffic handler may do
+with a radiogram is in `messagesd/src/traffic.rs`, and
+[traffic-queue](../messagesd/design/traffic-queue.md) describes it.
 
 The scope of a listing has no time in it.  `messagesd` uses its own clock
 for everything else, and "older than ten days" should not depend on the
@@ -188,8 +189,8 @@ FTP and SFTP (`internet_utils::files`), POP3, IMAP and NNTP read messages
 for a logged-in user, and say who that is in each request, so the rule
 about who may read a message is not written in them.  FTP and SFTP serve
 less than the rule allows: a personal message only from its reader's own
-areas, and a traffic message only from its sender's sent area.  That is a
-rule about which files there are, and `internet_utils::files` has it.
+areas, and no traffic.  That is a rule about which files there are, and
+`internet_utils::files` has it.
 NNTP serves bulletins only, to readers who may not have logged in, and
 asks for such a reader until one does.
 

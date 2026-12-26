@@ -15,6 +15,7 @@ cobs.workspace = true
 jiff.workspace = true
 log.workspace = true
 messages-api.workspace = true
+strum.workspace = true
 tokio.workspace = true
 tokio-stream.workspace = true
 tokio-util.workspace = true

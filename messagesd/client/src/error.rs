@@ -4,6 +4,8 @@ use urf::calls;
 use urf::packet::wire::Malformed;
 use urf_mail::message;
 
+use crate::traffic;
+
 #[derive(Debug, thiserror::Error)]
 pub enum Refusal {
     #[error("message {0} not found")]
@@ -17,6 +19,12 @@ pub enum Refusal {
 
     #[error("message {0} is not in a state that the request applies to")]
     WrongState(message::Id),
+
+    #[error("only a traffic handler can do that")]
+    NotAHandler,
+
+    #[error("message {id} {why}")]
+    Radiogram { id: message::Id, why: traffic::Refused },
 
     #[error("message {id} has no attachment {index}")]
     NoAttachment { id: message::Id, index: usize },
