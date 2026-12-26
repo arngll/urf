@@ -725,16 +725,28 @@ mod tests {
         }
     }
 
-    async fn post_as_sysop(app: &Router, path: &str, site: &str, form: &str) -> StatusCode {
+    async fn answer_to_sysop(
+        app: &Router,
+        path: &str,
+        site: &str,
+        form: String,
+    ) -> (StatusCode, String) {
         let request = Request::builder()
             .method("POST")
             .uri(path)
             .header("authorization", SYSOP)
             .header("sec-fetch-site", site)
             .header("content-type", "application/x-www-form-urlencoded")
-            .body(axum::body::Body::from(form.to_string()))
+            .body(axum::body::Body::from(form))
             .unwrap();
-        app.clone().oneshot(request).await.unwrap().status()
+        let response = app.clone().oneshot(request).await.unwrap();
+        let status = response.status();
+        let body = response.into_body().collect().await.unwrap().to_bytes();
+        (status, String::from_utf8_lossy(&body).into_owned())
+    }
+
+    async fn post_as_sysop(app: &Router, path: &str, site: &str, form: &str) -> StatusCode {
+        answer_to_sysop(app, path, site, form.to_owned()).await.0
     }
 
     #[tokio::test]
@@ -817,6 +829,53 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_home_bbs_that_is_not_one_is_refused_and_stays_in_the_form() {
+        const PATH: &str = "/mail-admin/user/K1ABC";
+        const HOMED: &str = "name=Ann&homebbs=W1AW&qth=Newington&zip=06111&page_len=24";
+        const MISTYPED: &str = "name=Percy&homebbs=W1+AW&qth=Hartford&zip=06117&page_len=30\
+                                &password=hunter2&traffic_handler=1&expert=1&key_only=1\
+                                &ssh_keys=ssh-ed25519+AAAAC3+k1abc";
+        const CLEARED: &str = "name=Ann&homebbs=&qth=Newington&zip=06111&page_len=24";
+        let (ts, _cancel) = testkit::messagesd::spawn_station();
+        add_sysop(&ts).await;
+        let app = app_for(&ts);
+        let k1abc = urf::station::testing::who("K1ABC");
+        assert_eq!(post_as_sysop(&app, PATH, "same-origin", HOMED).await, StatusCode::OK);
+        let homed = ts.users.profiles.get(&k1abc).await.unwrap().unwrap();
+        assert_eq!(homed.homebbs, urf_mail::message::At::new("W1AW"));
+
+        let (status, page) = answer_to_sysop(&app, PATH, "same-origin", MISTYPED.to_owned()).await;
+
+        assert_eq!(status, StatusCode::OK);
+        for shown in [
+            r#"<div class="err">Not saved: &quot;W1 AW&quot; is not a BBS</div>"#,
+            r#"<input type="text" name="name" value="Percy">"#,
+            r#"<input type="text" name="homebbs" value="W1 AW">"#,
+            r#"<input type="text" name="qth" value="Hartford">"#,
+            r#"<input type="text" name="zip" value="06117">"#,
+            r#"<input type="number" name="page_len" value="30">"#,
+            r#"<input type="checkbox" name="sysop" value="1">"#,
+            r#"<input type="checkbox" name="traffic_handler" value="1" checked>"#,
+            r#"<input type="checkbox" name="expert" value="1" checked>"#,
+            r#"<input type="checkbox" name="disabled" value="1">"#,
+            r#"<input type="checkbox" name="key_only" value="1" checked>"#,
+            r#"cols="72">ssh-ed25519 AAAAC3 k1abc</textarea>"#,
+            r#"<input type="password" name="password">"#,
+        ] {
+            assert!(page.contains(shown), "{shown} in {page}");
+        }
+        assert_eq!(ts.users.profiles.get(&k1abc).await.unwrap(), Some(homed));
+        assert_eq!(
+            ts.users.auth.describe(&k1abc).await.unwrap().roles,
+            userd_client::auth::Roles::default()
+        );
+        assert_eq!(ts.users.auth.ssh_keys(&k1abc).await.unwrap(), "");
+
+        assert_eq!(post_as_sysop(&app, PATH, "same-origin", CLEARED).await, StatusCode::OK);
+        assert_eq!(ts.users.profiles.get(&k1abc).await.unwrap().unwrap().homebbs, None);
+    }
+
+    #[tokio::test]
     async fn the_expert_box_a_sysop_ticks_is_kept_until_it_is_cleared() {
         const TICKED: &str = "name=Hiram&homebbs=&qth=&zip=&page_len=20&expert=1";
         const CLEARED: &str = "name=Hiram&homebbs=&qth=&zip=&page_len=20";
@@ -885,18 +944,7 @@ mod tests {
     ) -> (StatusCode, String) {
         let form =
             form_urlencoded::Serializer::new(String::new()).append_pair(field, text).finish();
-        let request = Request::builder()
-            .method("POST")
-            .uri(path)
-            .header("authorization", SYSOP)
-            .header("sec-fetch-site", "same-origin")
-            .header("content-type", "application/x-www-form-urlencoded")
-            .body(axum::body::Body::from(form))
-            .unwrap();
-        let response = app.clone().oneshot(request).await.unwrap();
-        let status = response.status();
-        let body = response.into_body().collect().await.unwrap().to_bytes();
-        (status, String::from_utf8_lossy(&body).into_owned())
+        answer_to_sysop(app, path, "same-origin", form).await
     }
 
     fn allow(path: &std::path::Path, mode: u32) {

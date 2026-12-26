@@ -561,6 +561,38 @@ mod tests {
         assert_eq!(store.lookup_homebbs(&who("N7LEM")).unwrap(), None);
     }
 
+    fn damage(store: &Handle, sql: &'static str) {
+        store.db.write(move |conn| Ok::<_, StoreError>(conn.execute(sql, [])?)).unwrap();
+    }
+
+    #[test]
+    fn a_stored_home_bbs_that_is_not_one_is_an_error_that_names_the_profile() {
+        const DAMAGED: &str = "database: Conversion error from type Text at index: 0, \
+                               N7LEM: homebbs: \"W1 AW\" is not a BBS";
+        let store = open_memory();
+        store.change(&who("N7LEM"), homed(message::At::new("W1AW")), now()).unwrap();
+        damage(&store, "UPDATE profiles SET homebbs = 'W1 AW'");
+
+        let n7lem = who("N7LEM");
+        assert_eq!(store.get(&n7lem).unwrap_err().to_string(), DAMAGED);
+        assert_eq!(store.lookup_homebbs(&n7lem).unwrap_err().to_string(), DAMAGED);
+        assert_eq!(store.all_profiles().unwrap_err().to_string(), DAMAGED);
+        assert_eq!(store.known(&n7lem).unwrap_err().to_string(), DAMAGED);
+    }
+
+    #[test]
+    fn what_is_known_from_a_white_pages_record_whose_home_bbs_is_not_one_is_an_error() {
+        let store = open_memory();
+        heard(&store, "K1ABC", "Ann", "W1AW");
+        damage(&store, "UPDATE wp_records SET first_homebbs = 'W1 AW'");
+
+        assert_eq!(
+            store.known(&who("K1ABC")).unwrap_err().to_string(),
+            "database: Conversion error from type Text at index: 0, \
+             K1ABC: homebbs: \"W1 AW\" is not a BBS"
+        );
+    }
+
     #[test]
     fn lookup_homebbs_empty_returns_none() {
         let store = open_memory();

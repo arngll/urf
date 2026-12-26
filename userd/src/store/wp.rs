@@ -577,4 +577,30 @@ mod tests {
             "the row is refused wherever it is read"
         );
     }
+
+    fn assert_a_damaged_home_bbs_is_an_error(column: &str) {
+        let store = open_store();
+        let info = user_info("Dan", "W1AW", "CT", "06117");
+        store.update(&call("N7LEM"), wp::Type::User, &info, at(1000)).unwrap();
+        let damage = format!("UPDATE wp_records SET {column} = 'W1 AW'");
+        store.db.write(move |conn| Ok::<_, StoreError>(conn.execute(&damage, [])?)).unwrap();
+
+        assert_eq!(
+            store.lookup(&call("N7LEM")).unwrap_err().to_string(),
+            format!(
+                "database: Conversion error from type Text at index: 0, \
+                 N7LEM: {column}: \"W1 AW\" is not a BBS"
+            )
+        );
+    }
+
+    #[test]
+    fn a_first_home_bbs_that_is_not_one_is_an_error_that_names_the_record() {
+        assert_a_damaged_home_bbs_is_an_error("first_homebbs");
+    }
+
+    #[test]
+    fn a_second_home_bbs_that_is_not_one_is_an_error_that_names_the_record() {
+        assert_a_damaged_home_bbs_is_an_error("second_homebbs");
+    }
 }
