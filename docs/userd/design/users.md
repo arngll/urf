@@ -209,6 +209,20 @@ rule says and reports whether to hang up after the refusal is sent.
 `userd` has no part in this and keeps nothing about it, so the count is
 gone when the connection closes.  A login that succeeds ends the count.
 
+SMTP, POP3, IMAP, NNTP and FTP log a client in the same way, by callsign
+and password, and `userd_client::PasswordLogin` does it for all of them.
+The program makes one for the connection, and it holds the count.  It asks
+`userd` about a callsign and a password and answers with a
+`userd_client::Checked`.  The user is logged in, or the login was refused,
+or `userd` did not answer.  A refusal has already been delayed when the
+program gets it, and says whether to hang up.  It does not say whether the
+password was wrong or the user is disabled, because these programs answer
+both alike.  A name that is not a callsign never reaches `userd`, so the
+program reports it to the same type as one more failure.  What is left to
+each program is the reply that its protocol has for each answer.  `telnet`,
+`ssh` and the node log callers in by other means as well, and `telnet` says
+when a user is disabled, so they count and delay the failures themselves.
+
 A login has failed when the program answers that it has, whether the
 password was wrong, the user is disabled, or the name is not a callsign.
 A question that `userd` does not answer is not a failed login ("When userd

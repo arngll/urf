@@ -16,8 +16,7 @@ use internet_utils::serve::Error;
 use internet_utils::serve::Lines;
 use messagesd_client::Refusal;
 use messagesd_client::message::Requester;
-use userd_client::auth::{self, FailedLogins};
-use userd_client::{Unanswered, delay_refusal, unless_answered};
+use userd_client::{Checked, PasswordLogin, auth};
 
 use super::article;
 use super::groups::{self, Group, GroupInfo};
@@ -45,12 +44,11 @@ where
         clock: urf::time::Clock::system(),
         lines: Lines::new(stream, SILENCE),
         session: Session::new(*node_id),
-        auth,
+        password_login: PasswordLogin::new(auth.clone(), "NNTP"),
         node_id,
         messages,
         forward,
         requester: Requester::Anonymous,
-        failed_logins: FailedLogins::default(),
     };
     let greeting = conn.session.on_connect();
     conn.line(&greeting).await?;
@@ -70,12 +68,11 @@ struct Connection<'a, S> {
     clock: urf::time::Clock,
     lines: Lines<S>,
     session: Session,
-    auth: &'a auth::AuthService,
+    password_login: PasswordLogin,
     node_id: &'a station::Id,
     messages: &'a messagesd_client::message::Handle,
     forward: &'a messagesd_client::forward::Handle,
     requester: Requester,
-    failed_logins: FailedLogins,
 }
 
 impl<S: AsyncRead + AsyncWrite + Unpin> Connection<'_, S> {
@@ -103,7 +100,10 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Connection<'_, S> {
     async fn respond(&mut self, response: Response) -> Result<ControlFlow<()>, Error> {
         match response {
             Response::Reply(text) => self.line(&text).await?,
-            Response::RefuseLogin(text) => return self.refuse_login(&text).await,
+            Response::RefuseLogin(text) => {
+                let next = self.password_login.refuse().await;
+                return self.refuse_login(&text, next).await;
+            }
             Response::VerifyAuth { call, password } => {
                 return self.verify_auth(&call, &password).await;
             }
@@ -130,26 +130,28 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Connection<'_, S> {
         operator: &station::Callsign,
         password: &str,
     ) -> Result<ControlFlow<()>, Error> {
-        let login = self.auth.log_in("NNTP", operator, password);
-        match unless_answered(*operator, login).await {
-            Ok(Ok(login)) => {
+        match self.password_login.check(operator, password).await {
+            Checked::LoggedIn(login) => {
                 self.requester = Requester::logged_in(*operator, login.roles);
                 self.lines.line(self.session.confirm_auth(Some(operator))).await?;
                 Ok(ControlFlow::Continue(()))
             }
-            Ok(Err(auth::Refused::WrongPassword | auth::Refused::Disabled)) => {
+            Checked::Refused(next) => {
                 let refused = self.session.confirm_auth(None);
-                self.refuse_login(refused).await
+                self.refuse_login(refused, next).await
             }
-            Err(Unanswered) => {
+            Checked::Unanswered => {
                 self.line(UNAVAILABLE).await?;
                 Ok(ControlFlow::Break(()))
             }
         }
     }
 
-    async fn refuse_login(&mut self, answer: &str) -> Result<ControlFlow<()>, Error> {
-        let next = delay_refusal(&mut self.failed_logins).await;
+    async fn refuse_login(
+        &mut self,
+        answer: &str,
+        next: ControlFlow<()>,
+    ) -> Result<ControlFlow<()>, Error> {
         self.line(if next.is_break() { TOO_MANY_FAILED } else { answer }).await?;
         Ok(next)
     }
@@ -461,11 +463,10 @@ mod tests {
             lines: Lines::new(stream, SILENCE),
             session: Session::new(ts.my_id),
             requester: Requester::Anonymous,
-            auth: &ts.users.auth,
+            password_login: PasswordLogin::new(ts.users.auth.clone(), "NNTP"),
             node_id: &ts.my_id,
             messages: &ts.messagesd.messages,
             forward: &forward,
-            failed_logins: FailedLogins::default(),
         };
         conn.post(Posting {
             categories: vec![recipient("WX")],
@@ -493,11 +494,10 @@ mod tests {
             lines: Lines::new(stream, SILENCE),
             session: Session::new(ts.my_id),
             requester: Requester::Anonymous,
-            auth: &ts.users.auth,
+            password_login: PasswordLogin::new(ts.users.auth.clone(), "NNTP"),
             node_id: &ts.my_id,
             messages: &ts.messagesd.messages,
             forward: &forward,
-            failed_logins: FailedLogins::default(),
         };
         for second in [1_700_000_000, 1_700_000_060] {
             conn.clock = urf::time::Clock::fixed(jiff::Timestamp::from_second(second).unwrap());
@@ -539,11 +539,10 @@ mod tests {
             lines: Lines::new(stream, SILENCE),
             session: Session::new(ts.my_id),
             requester: Requester::Anonymous,
-            auth: &ts.users.auth,
+            password_login: PasswordLogin::new(ts.users.auth.clone(), "NNTP"),
             node_id: &ts.my_id,
             messages: &ts.messagesd.messages,
             forward: &forward,
-            failed_logins: FailedLogins::default(),
         };
         conn.post(Posting {
             categories: vec![recipient("WX")],

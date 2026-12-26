@@ -49,8 +49,7 @@ use urf::station;
 use urf_config::PortRange;
 
 use internet_utils::tls::TlsState;
-use userd_client::auth::{self, FailedLogins};
-use userd_client::{Unanswered, delay_refusal, unless_answered};
+use userd_client::{Checked, PasswordLogin, auth};
 
 const BACKLOG: i32 = 1;
 
@@ -80,8 +79,7 @@ impl UserDetail for User {}
 
 /// Authenticates FTP users against the station's auth service.
 pub(crate) struct Auth {
-    auth: auth::AuthService,
-    failed_logins: Mutex<FailedLogins>,
+    password_login: Mutex<PasswordLogin>,
     farewell: mpsc::Sender<&'static str>,
 }
 
@@ -106,21 +104,18 @@ impl Authenticator for Auth {
         creds: &Credentials,
     ) -> Result<Principal, AuthenticationError> {
         let password = creds.password.as_deref().unwrap_or("");
-        let mut failed_logins = self.failed_logins.lock().await;
-        let refusal = match urf::station::Callsign::new(username) {
-            Ok(operator) => {
-                let login = self.auth.log_in("FTP", &operator, password);
-                match unless_answered(operator, login).await {
-                    Ok(Ok(_)) => return Ok(Principal { username: username.to_ascii_uppercase() }),
-                    Ok(Err(auth::Refused::WrongPassword | auth::Refused::Disabled)) => {
-                        AuthenticationError::BadPassword
-                    }
-                    Err(Unanswered) => return self.close_with(UNAVAILABLE).await,
+        let mut password_login = self.password_login.lock().await;
+        let (refusal, next) = match urf::station::Callsign::new(username) {
+            Ok(operator) => match password_login.check(&operator, password).await {
+                Checked::LoggedIn(_) => {
+                    return Ok(Principal { username: username.to_ascii_uppercase() });
                 }
-            }
-            Err(_) => AuthenticationError::BadUser,
+                Checked::Refused(next) => (AuthenticationError::BadPassword, next),
+                Checked::Unanswered => return self.close_with(UNAVAILABLE).await,
+            },
+            Err(_) => (AuthenticationError::BadUser, password_login.refuse().await),
         };
-        if delay_refusal(&mut failed_logins).await.is_break() {
+        if next.is_break() {
             return self.close_with(TOO_MANY_FAILED).await;
         }
         Err(refusal)
@@ -398,7 +393,8 @@ pub async fn serve(
     let transfers = TaskTracker::new();
     let (farewell, mut closing) = mpsc::channel(1);
     let client = duplicate(&stream)?;
-    let auth = Auth { auth, failed_logins: Mutex::default(), farewell };
+    let password_login = Mutex::new(PasswordLogin::new(auth, "FTP"));
+    let auth = Auth { password_login, farewell };
     let server = server(messages, node_id, auth, passive_ports, tls, transfers.clone())?;
     let served = tokio::select! {
         served = server.service(stream) => served.map_err(|e| io::Error::other(e.to_string())),

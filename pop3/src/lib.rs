@@ -299,8 +299,7 @@ use internet_utils::serve::Error;
 use internet_utils::serve::Lines;
 use messagesd_client::Refusal;
 use messagesd_client::message::Requester;
-use userd_client::auth::{self, FailedLogins};
-use userd_client::{Unanswered, delay_refusal, unless_answered};
+use userd_client::{Checked, PasswordLogin, auth};
 
 const SILENCE: Duration = Duration::from_secs(600);
 
@@ -318,11 +317,10 @@ where
     let mut conn = Connection {
         lines: Lines::new(stream, SILENCE),
         session: Session::new(*node_id),
-        auth,
+        password_login: PasswordLogin::new(auth.clone(), "POP3"),
         node_id,
         messages,
         requester: Requester::Anonymous,
-        failed_logins: FailedLogins::default(),
     };
     let greeting = conn.session.on_connect();
     conn.line(&greeting).await?;
@@ -333,11 +331,10 @@ where
 struct Connection<'a, S> {
     lines: Lines<S>,
     session: Session,
-    auth: &'a auth::AuthService,
+    password_login: PasswordLogin,
     node_id: &'a station::Id,
     messages: &'a messagesd_client::message::Handle,
     requester: Requester,
-    failed_logins: FailedLogins,
 }
 
 impl<S: AsyncRead + AsyncWrite + Unpin> Connection<'_, S> {
@@ -360,7 +357,11 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Connection<'_, S> {
     async fn respond(&mut self, response: Response) -> Result<ControlFlow<()>, Error> {
         match response {
             Response::Reply(text) => self.line(&text).await?,
-            Response::RefuseLogin(text) => return self.refuse_login(&text).await,
+            Response::RefuseLogin(text) => {
+                let next = self.password_login.refuse().await;
+                self.line(&text).await?;
+                return Ok(next);
+            }
             Response::MultiLine(lines) => {
                 for line in &lines {
                     self.line(line).await?;
@@ -383,14 +384,16 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Connection<'_, S> {
         operator: station::Callsign,
         password: &str,
     ) -> Result<ControlFlow<()>, Error> {
-        let login = self.auth.log_in("POP3", &operator, password);
-        match unless_answered(operator, login).await {
-            Ok(Ok(login)) => self.requester = Requester::logged_in(operator, login.roles),
-            Ok(Err(auth::Refused::WrongPassword | auth::Refused::Disabled)) => {
-                let refused = self.session.confirm_auth(None);
-                return self.refuse_login(&refused).await;
+        match self.password_login.check(&operator, password).await {
+            Checked::LoggedIn(login) => {
+                self.requester = Requester::logged_in(operator, login.roles);
             }
-            Err(Unanswered) => {
+            Checked::Refused(next) => {
+                let refused = self.session.confirm_auth(None);
+                self.line(&refused).await?;
+                return Ok(next);
+            }
+            Checked::Unanswered => {
                 self.line(UNAVAILABLE).await?;
                 return Ok(ControlFlow::Break(()));
             }
@@ -404,12 +407,6 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Connection<'_, S> {
         };
         self.line(&answer).await?;
         Ok(ControlFlow::Continue(()))
-    }
-
-    async fn refuse_login(&mut self, answer: &str) -> Result<ControlFlow<()>, Error> {
-        let next = delay_refusal(&mut self.failed_logins).await;
-        self.line(answer).await?;
-        Ok(next)
     }
 
     async fn entries(
@@ -952,11 +949,10 @@ mod tests {
         let mut conn = Connection {
             lines: Lines::new(near, SILENCE),
             session: Session::new(station.my_id),
-            auth: &station.users.auth,
+            password_login: PasswordLogin::new(station.users.auth.clone(), "POP3"),
             node_id: &station.my_id,
             messages: &station.messagesd.messages,
             requester: Requester::User(who("W1AW")),
-            failed_logins: FailedLogins::default(),
         };
         conn.session.confirm_auth(Some((
             who("W1AW"),
@@ -990,11 +986,10 @@ mod tests {
         let mut conn = Connection {
             lines: Lines::new(near, SILENCE),
             session: auth_session(),
-            auth: &station.users.auth,
+            password_login: PasswordLogin::new(station.users.auth.clone(), "POP3"),
             node_id: &station.my_id,
             messages: &away,
             requester: Requester::User(who("N7LEM")),
-            failed_logins: FailedLogins::default(),
         };
         far.write_all(b"DELE 2\r\nQUIT\r\n").await.unwrap();
         conn.converse().await.unwrap();

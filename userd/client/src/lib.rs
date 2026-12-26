@@ -2,6 +2,7 @@
 
 pub mod auth;
 mod error;
+mod password_login;
 pub mod profile;
 mod refusal;
 pub mod sessions;
@@ -14,6 +15,7 @@ use std::os::unix::net::UnixStream;
 use std::time::Duration;
 
 pub use error::{Error, WriteError};
+pub use password_login::{Checked, PasswordLogin};
 pub use refusal::delay_refusal;
 pub use unanswered::{Unanswered, unless_answered};
 

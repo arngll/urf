@@ -12,8 +12,11 @@ use axum_extra::headers::Authorization;
 use axum_extra::headers::authorization::Basic;
 
 use urf::station;
-use userd_client::auth::{AuthService, Refused, Role};
+use userd_client::auth::{AuthService, Login, Refused, Role};
 use userd_client::{Unanswered, unless_answered};
+
+const SYSOP_REALM: &str = "stationd config";
+const USER_REALM: &str = "stationd";
 
 pub(crate) trait HasAuthContext {
     fn node_id(&self) -> &station::Id;
@@ -52,6 +55,22 @@ pub(crate) fn unauthorized_response(realm: &str, node_id: &station::Id) -> Respo
     (StatusCode::UNAUTHORIZED, headers, body).into_response()
 }
 
+async fn log_in(
+    state: &impl HasAuthContext,
+    realm: &str,
+    name: &str,
+    password: &str,
+) -> Result<(station::Callsign, Login), Response> {
+    let refused = || unauthorized_response(realm, state.node_id());
+    let operator = station::Callsign::new(name).map_err(|_| refused())?;
+    let login = state.auth().log_in("HTTP", &operator, password);
+    match unless_answered(operator, login).await {
+        Ok(Ok(login)) => Ok((operator, login)),
+        Ok(Err(Refused::WrongPassword | Refused::Disabled)) => Err(refused()),
+        Err(Unanswered) => Err(StatusCode::SERVICE_UNAVAILABLE.into_response()),
+    }
+}
+
 pub(crate) struct SysopAuth {
     pub node_id: station::Id,
     /// The sysop who authenticated.
@@ -69,24 +88,17 @@ where
         state: &S,
     ) -> Result<Self, Self::Rejection> {
         let node_id = *state.node_id();
-        let Some(basic) = basic(parts).await else {
-            return Err(unauthorized_response("stationd config", &node_id));
-        };
-        let named = match basic.username() {
+        let refused = || unauthorized_response(SYSOP_REALM, &node_id);
+        let basic = basic(parts).await.ok_or_else(refused)?;
+        let name = match basic.username() {
             "" => node_id.to_string(),
             user => user.to_owned(),
         };
-        let Ok(operator) = urf::station::Callsign::new(&named) else {
-            return Err(unauthorized_response("stationd config", &node_id));
-        };
-        let login = state.auth().log_in("HTTP", &operator, basic.password());
-        match unless_answered(operator, login).await {
-            Ok(Ok(login)) if login.roles.contains(Role::Sysop) => Ok(Self { node_id, operator }),
-            Ok(Ok(_) | Err(Refused::WrongPassword | Refused::Disabled)) => {
-                Err(unauthorized_response("stationd config", &node_id))
-            }
-            Err(Unanswered) => Err(StatusCode::SERVICE_UNAVAILABLE.into_response()),
+        let (operator, login) = log_in(state, SYSOP_REALM, &name, basic.password()).await?;
+        if !login.roles.contains(Role::Sysop) {
+            return Err(refused());
         }
+        Ok(Self { node_id, operator })
     }
 }
 
@@ -104,16 +116,10 @@ where
         parts: &mut axum::http::request::Parts,
         state: &S,
     ) -> Result<Self, Self::Rejection> {
-        let node_id = *state.node_id();
-        let refused = || unauthorized_response("stationd", &node_id);
+        let refused = || unauthorized_response(USER_REALM, state.node_id());
         let basic = basic(parts).await.ok_or_else(refused)?;
-        let operator = urf::station::Callsign::new(basic.username()).map_err(|_| refused())?;
-        let login = state.auth().log_in("HTTP", &operator, basic.password());
-        match unless_answered(operator, login).await {
-            Ok(Ok(_)) => Ok(Self { operator }),
-            Ok(Err(Refused::WrongPassword | Refused::Disabled)) => Err(refused()),
-            Err(Unanswered) => Err(StatusCode::SERVICE_UNAVAILABLE.into_response()),
-        }
+        let (operator, _) = log_in(state, USER_REALM, basic.username(), basic.password()).await?;
+        Ok(Self { operator })
     }
 }
 

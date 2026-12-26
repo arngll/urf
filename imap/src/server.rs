@@ -41,8 +41,7 @@ use urf_mail::message::{self, Area};
 
 use internet_utils::serve;
 use messagesd_client::Refusal;
-use userd_client::auth::{self, FailedLogins};
-use userd_client::{Unanswered, delay_refusal, unless_answered};
+use userd_client::{Checked, PasswordLogin, auth};
 
 use super::mailbox::{self, Mailboxes};
 use super::search;
@@ -92,10 +91,9 @@ pub async fn serve(
         clock: urf::time::Clock::system(),
         server: Server::new(options(), greeting),
         session: Session::new(),
-        auth,
+        password_login: PasswordLogin::new(auth.clone(), "IMAP"),
         node_id,
         messages,
-        failed_logins: FailedLogins::default(),
     };
 
     // Drive the protocol until greeting is sent.
@@ -166,10 +164,9 @@ struct Connection<'a> {
     clock: urf::time::Clock,
     server: Server,
     session: Session,
-    auth: &'a auth::AuthService,
+    password_login: PasswordLogin,
     node_id: &'a station::Id,
     messages: &'a messagesd_client::message::Handle,
-    failed_logins: FailedLogins,
 }
 
 type Tag = imap_next::imap_types::core::Tag<'static>;
@@ -337,26 +334,24 @@ impl Connection<'_> {
         let pass = std::str::from_utf8(password).unwrap_or("");
         let Ok(operator) = station::Callsign::new(user) else {
             log::info!("IMAP: auth failed for {user}");
-            return self.refuse_login(tag).await;
+            let next = self.password_login.refuse().await;
+            return self.refuse_login(tag, next);
         };
-        match unless_answered(operator, self.auth.log_in("IMAP", &operator, pass)).await {
-            Ok(Ok(login)) => {
+        match self.password_login.check(&operator, pass).await {
+            Checked::LoggedIn(login) => {
                 self.session.authenticate(operator, login);
                 enqueue_ok(&mut self.server, tag, "LOGIN completed");
+                ControlFlow::Continue(())
             }
-            Ok(Err(auth::Refused::WrongPassword | auth::Refused::Disabled)) => {
-                return self.refuse_login(tag).await;
-            }
-            Err(Unanswered) => {
+            Checked::Refused(next) => self.refuse_login(tag, next),
+            Checked::Unanswered => {
                 let bye = Status::bye(None, "Service not available").unwrap();
-                return ControlFlow::Break(self.server.enqueue_status(bye));
+                ControlFlow::Break(self.server.enqueue_status(bye))
             }
         }
-        ControlFlow::Continue(())
     }
 
-    async fn refuse_login(&mut self, tag: Tag) -> ControlFlow<ResponseHandle> {
-        let next = delay_refusal(&mut self.failed_logins).await;
+    fn refuse_login(&mut self, tag: Tag, next: ControlFlow<()>) -> ControlFlow<ResponseHandle> {
         enqueue_no(&mut self.server, tag, "LOGIN failed");
         next.map_break(|()| {
             let bye = Status::bye(None, "Too many failed logins").unwrap();
@@ -1304,10 +1299,9 @@ mod tests {
             clock: urf::time::Clock::fixed(NOW),
             server: Server::new(options(), Greeting::ok(None, "ready").unwrap()),
             session: Session::new(),
-            auth: &ts.users.auth,
+            password_login: PasswordLogin::new(ts.users.auth.clone(), "IMAP"),
             node_id: &ts.my_id,
             messages: &ts.messagesd.messages,
-            failed_logins: FailedLogins::default(),
         };
         conn.session.authenticate(urf::station::testing::who(call), login);
         conn.select("A1".try_into().unwrap(), &Mailbox::Inbox, Access::ReadWrite).await;

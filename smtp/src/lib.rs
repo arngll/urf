@@ -353,8 +353,7 @@ use internet_utils::serve::Error;
 use internet_utils::serve::Lines;
 use internet_utils::wire::IncomingMessage;
 use messagesd_client::LARGEST;
-use userd_client::auth::{self, FailedLogins};
-use userd_client::{Unanswered, delay_refusal, unless_answered};
+use userd_client::{Checked, PasswordLogin, auth};
 
 const SILENCE: Duration = Duration::from_secs(300);
 const TOO_LARGE: &str = "552 Message exceeds maximum size";
@@ -385,11 +384,10 @@ where
     let mut conn = Connection {
         lines: Lines::new(stream, SILENCE),
         session: Session::new(*node_id, isp_gateway),
-        auth,
+        password_login: PasswordLogin::new(auth.clone(), "SMTP"),
         node_id,
         forward,
         clock: urf::time::Clock::system(),
-        failed_logins: FailedLogins::default(),
     };
 
     let greeting = conn.session.on_connect();
@@ -415,11 +413,10 @@ where
 struct Connection<'a, S> {
     lines: Lines<S>,
     session: Session,
-    auth: &'a auth::AuthService,
+    password_login: PasswordLogin,
     node_id: &'a station::Id,
     forward: &'a messagesd_client::forward::Handle,
     clock: urf::time::Clock,
-    failed_logins: FailedLogins,
 }
 
 impl<S: AsyncRead + AsyncWrite + Unpin> Connection<'_, S> {
@@ -430,21 +427,21 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Connection<'_, S> {
             match action {
                 Response::Reply(text) => self.lines.line(text).await?,
                 Response::VerifyAuth { operator, password } => {
-                    let login = self.auth.log_in("SMTP", operator, password);
-                    match unless_answered(*operator, login).await {
-                        Ok(Ok(_)) => {
+                    match self.password_login.check(operator, password).await {
+                        Checked::LoggedIn(_) => {
                             self.lines.line(self.session.confirm_auth(Some(operator))).await?;
                         }
-                        Ok(Err(auth::Refused::WrongPassword | auth::Refused::Disabled)) => {
-                            return self.refuse_login().await;
-                        }
-                        Err(Unanswered) => {
+                        Checked::Refused(next) => return self.refuse_login(next).await,
+                        Checked::Unanswered => {
                             self.lines.line(&unavailable(self.node_id)).await?;
                             return Ok(ControlFlow::Break(()));
                         }
                     }
                 }
-                Response::RefuseAuth => return self.refuse_login().await,
+                Response::RefuseAuth => {
+                    let next = self.password_login.refuse().await;
+                    return self.refuse_login(next).await;
+                }
                 Response::StoreMessage { from, to, message_id, subject, body, attachments } => {
                     log::debug!("SMTP: message from {from} to {to:?} subject={subject:?}");
                     let received_at = self.clock.now();
@@ -480,8 +477,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Connection<'_, S> {
         Ok(ControlFlow::Continue(()))
     }
 
-    async fn refuse_login(&mut self) -> Result<ControlFlow<()>, Error> {
-        let next = delay_refusal(&mut self.failed_logins).await;
+    async fn refuse_login(&mut self, next: ControlFlow<()>) -> Result<ControlFlow<()>, Error> {
         if next.is_break() {
             self.lines.line(&too_many_failed(self.node_id)).await?;
         } else {
@@ -744,11 +740,10 @@ mod tests {
         let mut conn = Connection {
             lines: Lines::new(stream, SILENCE),
             session: Session::new(ts.my_id, false),
-            auth: &ts.users.auth,
+            password_login: PasswordLogin::new(ts.users.auth.clone(), "SMTP"),
             node_id: &ts.my_id,
             forward: &forward,
             clock: urf::time::Clock::fixed(jiff::Timestamp::constant(1_700_000_000, 500_000_000)),
-            failed_logins: FailedLogins::default(),
         };
         let flow = conn
             .execute(&[Response::StoreMessage {
@@ -791,11 +786,10 @@ mod tests {
         let mut conn = Connection {
             lines: Lines::new(stream, SILENCE),
             session: authenticated(),
-            auth: &ts.users.auth,
+            password_login: PasswordLogin::new(ts.users.auth.clone(), "SMTP"),
             node_id: &ts.my_id,
             forward: &forward,
             clock: urf::time::Clock::system(),
-            failed_logins: FailedLogins::default(),
         };
         let content = ["Message-ID: <one@client.example>", "Subject: Again"];
         submit(&mut conn, 1_700_000_000, "RCPT TO:<vk2dot@n7lem>", &content).await;
@@ -831,11 +825,10 @@ mod tests {
         let mut conn = Connection {
             lines: Lines::new(stream, SILENCE),
             session: authenticated(),
-            auth: &ts.users.auth,
+            password_login: PasswordLogin::new(ts.users.auth.clone(), "SMTP"),
             node_id: &ts.my_id,
             forward: &forward,
             clock: urf::time::Clock::system(),
-            failed_logins: FailedLogins::default(),
         };
         let flow = conn
             .execute(&[Response::StoreMessage {
@@ -871,11 +864,10 @@ mod tests {
         let mut conn = Connection {
             lines: Lines::new(stream, SILENCE),
             session: authenticated(),
-            auth: &ts.users.auth,
+            password_login: PasswordLogin::new(ts.users.auth.clone(), "SMTP"),
             node_id: &ts.my_id,
             forward: &forward,
             clock: urf::time::Clock::system(),
-            failed_logins: FailedLogins::default(),
         };
         let flow = conn
             .execute(&[Response::StoreMessage {
@@ -927,11 +919,10 @@ mod tests {
         let mut conn = Connection {
             lines: Lines::new(stream, SILENCE),
             session: authenticated(),
-            auth: &ts.users.auth,
+            password_login: PasswordLogin::new(ts.users.auth.clone(), "SMTP"),
             node_id: &ts.my_id,
             forward: &forward,
             clock: urf::time::Clock::system(),
-            failed_logins: FailedLogins::default(),
         };
         let content = ["Subject: Again"];
         submit(&mut conn, 1_700_000_000, "RCPT TO:<vk2dot@n7lem>", &content).await;
@@ -947,11 +938,10 @@ mod tests {
         let mut conn = Connection {
             lines: Lines::new(stream, SILENCE),
             session: authenticated(),
-            auth: &ts.users.auth,
+            password_login: PasswordLogin::new(ts.users.auth.clone(), "SMTP"),
             node_id: &ts.my_id,
             forward: &forward,
             clock: urf::time::Clock::fixed(jiff::Timestamp::constant(1_700_000_000, 0)),
-            failed_logins: FailedLogins::default(),
         };
         for line in ["MAIL FROM:<sysop@n7lem>", "RCPT TO:<w1aw@n7lem>", "RCPT TO:<W1AW@n7lem>"] {
             assert_eq!(conn.session.process_line(line), reply("250 OK"), "{line}");
