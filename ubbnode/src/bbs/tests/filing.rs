@@ -42,7 +42,10 @@ async fn a_user_who_removes_the_current_area_is_in_their_own() {
 async fn an_area_is_made_only_under_ones_own_and_with_a_name_that_can_be_typed() {
     let mut ui = ui_of(&station_with_mail().await, "N7LEM");
     for (line, shown) in [
-        ("MKAREA SAVED", "No area can be made with the name /SAVED.  A name is like /N7LEM/SAVED.\n"),
+        (
+            "MKAREA SAVED",
+            "No area can be made with the name /SAVED.  A name is like /N7LEM/SAVED.\n",
+        ),
         (
             "MKAREA N7LEM/2026",
             "No area can be made with the name /N7LEM/2026.  A name is like /N7LEM/SAVED.\n",
@@ -71,7 +74,9 @@ async fn a_filed_message_is_in_both_areas_and_a_moved_one_in_the_second() {
     );
     assert_eq!(
         say(&mut ui, "MOVE 1-2 N7LEM/SAVED").await,
-        said("Message /N7LEM/1 moved to /N7LEM/SAVED/2.\nMessage /N7LEM/2 moved to /N7LEM/SAVED/3.\n")
+        said(
+            "Message /N7LEM/1 moved to /N7LEM/SAVED/2.\nMessage /N7LEM/2 moved to /N7LEM/SAVED/3.\n"
+        )
     );
     assert_eq!(say(&mut ui, "AREA WX").await, said("Area /WX: 2 messages, 2 new.\n"));
     assert_eq!(say(&mut ui, "AREA N7LEM").await, said("Area /N7LEM: 0 messages, 0 new.\n"));
@@ -129,10 +134,7 @@ async fn what_is_not_filed_moved_or_taken_out_is_answered_with_the_reason() {
         ("FILE 1 SENT", "Area /N7LEM/SENT takes only the messages that belong in it.\n"),
         ("MOVE WX/1 N7LEM/SAVED", "Area /WX is not yours.\n"),
         ("UNFILE WX/1", "Area /WX is not yours.\n"),
-        (
-            "UNFILE 1",
-            "Message /N7LEM/1 is in no other area of its user's.  Move it or kill it.\n",
-        ),
+        ("UNFILE 1", "Message /N7LEM/1 is in no other area of its user's.  Move it or kill it.\n"),
         ("FILE 1", "*** Usage: FILE which area\n"),
         ("MOVE 1", "*** Usage: MOVE which area\n"),
         ("UNFILE", "*** Usage: UNFILE which...\n"),

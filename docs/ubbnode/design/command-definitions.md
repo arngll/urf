@@ -317,9 +317,9 @@ area as it is.  `date [days]` returns a date, today or that many days from
 it, so `[since [date -7]]` is the last week's messages.
 
 The current area is part of the BBS's state in a session.  It starts as the
-user's own, and `AREA name` changes it to that, to the user's sent area, or
-to an area with a message the user may read; any other is `No area /NAME.`,
-and changes nothing.  With a name or without, `AREA` answers with the area,
+user's own, and `AREA name` changes it to that, to the user's sent area, to
+an area the user made, or to one with a message the user may read; any
+other is `No area /NAME.`, and changes nothing.  With a name or without, `AREA` answers with the area,
 how many messages it has that the user may read, and how many of them are
 new to the user: `Area /WX: 12 messages, 3 new.`
 
@@ -344,6 +344,15 @@ user gives one message's number, the command answers for it, so `R 42` says
 the message is not there rather than listing nothing.  A range is the
 messages there are in it, since an area's numbers have gaps where messages
 were removed.
+
+`MKAREA name` makes an area under the user's own and `RMAREA name` removes
+an empty one.  `FILE which area` and `MOVE which area` take one message list
+and then the area, and `UNFILE` takes up to sixteen lists as `KILL` does.
+None of the five has an abbreviation.  Each answers for every message with
+the name it had and the one it has now: `Message /N7LEM/3 moved to
+/N7LEM/SAVED/1.`  When the area that is removed is the current one, the
+current area is the user's own again, and `RMAREA` says so.  What they do is
+in [message areas](../../design/message-areas.md).
 
 `SEND` takes the station or category, and after an `@` the BBS that the
 message goes to.  An `@` with nothing after it, or with more than one word,

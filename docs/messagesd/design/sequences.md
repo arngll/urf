@@ -92,8 +92,8 @@ Catching up on an area is `MARK SEEN [bulletins WX]`, and `MARK SEEN
 [all]` catches up on everything.  `MARK SEEN WX/42 /DELETE` makes a
 message new again.
 
-`LC` lists the bulletin areas, and says of each how many of its messages
-are new to the user.
+`LC` lists the bulletin areas and then the areas the user made, and says of
+each how many of its messages are new to the user.
 
 ## What is kept
 

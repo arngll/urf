@@ -307,6 +307,13 @@ impl Invocation<'_> {
             .collect()
     }
 
+    pub(crate) fn area(&self, name: &str) -> Result<message::TypedArea, Diagnostic> {
+        match self.required(name)? {
+            Value::Area(area) => Ok(area.clone()),
+            other => Err(self.mistyped(name, ValueType::Area, other)),
+        }
+    }
+
     pub(crate) fn area_opt(&self, name: &str) -> Result<Option<message::TypedArea>, Diagnostic> {
         match self.param(name)? {
             None => Ok(None),

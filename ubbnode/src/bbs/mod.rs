@@ -16,6 +16,7 @@
 
 pub(crate) mod commands;
 mod config;
+mod filing;
 pub(crate) mod format;
 pub(crate) mod mode;
 mod session;

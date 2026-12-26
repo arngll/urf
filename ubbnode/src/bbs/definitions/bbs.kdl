@@ -77,7 +77,7 @@ command "l*ist" category="Mail" help="List messages" returns="msglist" {
         }
     }
 }
-command "lc" category="Mail" help="List the bulletin categories, with how many messages each has and how many are new" bind="categories" returns="text"
+command "lc" category="Mail" help="List the bulletin categories and the areas you made, with how many messages each has and how many are new" bind="categories" returns="text"
 command "ar*ea" category="Mail" help="Show or change the current area" returns="text" {
     args {
         param "name" type="area" min=0 help="The area to go to"
@@ -223,3 +223,30 @@ command "dd" category="Files" help="DIDADIT download" bind="download" returns="t
     }
 }
 command "ddu" category="Files" help="DIDADIT upload" bind="upload" returns="text"
+command "mkarea" category="Mail" help="Make an area under your own" bind="make-area" returns="text" {
+    args {
+        param "name" type="area" help="The name of the area, from your own down"
+    }
+}
+command "rmarea" category="Mail" help="Remove an area that you made, when it is empty" bind="remove-area" returns="text" {
+    args {
+        param "name" type="area" help="The area to remove"
+    }
+}
+command "file" category="Mail" help="File messages in an area of yours as well" returns="text" {
+    args {
+        param "which" type="msglist" help="Which messages: numbers, or a selection"
+        param "area" type="area" help="The area to file them in"
+    }
+}
+command "move" category="Mail" help="Move messages from one area of yours to another" returns="text" {
+    args {
+        param "which" type="msglist" help="Which messages: numbers, or a selection"
+        param "area" type="area" help="The area to move them to"
+    }
+}
+command "unfile" category="Mail" help="Take messages out of an area of yours" returns="text" {
+    args {
+        param "which" type="msglist" max=16 help="Which messages: numbers, or a selection"
+    }
+}

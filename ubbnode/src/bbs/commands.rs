@@ -10,6 +10,7 @@
 
 use std::fmt::Write as _;
 
+use super::filing;
 use super::format;
 use super::session::{Bbs, Composition, Placed, Taken};
 use crate::command::eval::Commands;
@@ -30,7 +31,7 @@ use crate::session::mode::didadit::Transfer;
 use async_trait::async_trait;
 use messagesd_client::Refusal;
 use messagesd_client::message::{
-    Category, DeliverResult, Read, Requester, Scope, SequenceMark, UnkillResult,
+    AreaCounts, Category, DeliverResult, Read, Requester, Scope, SequenceMark, UnkillResult,
 };
 use urf::station;
 use urf_mail::message;
@@ -99,6 +100,19 @@ pub(crate) enum BbsCommands {
         file: String,
     },
     Upload,
+    MakeArea(TypedArea),
+    RemoveArea(TypedArea),
+    File {
+        which: Selection,
+        into: TypedArea,
+    },
+    Move {
+        which: Selection,
+        into: TypedArea,
+    },
+    Unfile {
+        which: Vec<Selection>,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -128,6 +142,9 @@ fn both(a: Selection, b: Selection) -> Selection {
 }
 
 const WHICH: &[Reads] = &[Reads::required("which", ValueType::MsgList)];
+const NAMED_AREA: &[Reads] = &[Reads::required("name", ValueType::Area)];
+const WHICH_AND_AREA: &[Reads] =
+    &[Reads::required("which", ValueType::MsgList), Reads::required("area", ValueType::Area)];
 const CALL: &[Reads] = &[Reads::required("call", ValueType::Station)];
 const A_AND_B: &[Reads] =
     &[Reads::required("a", ValueType::MsgList), Reads::required("b", ValueType::MsgList)];
@@ -215,11 +232,7 @@ const SIGNATURES: &[Signature] = &[
         params: &[Reads::required("name", ValueType::Word)],
         quals: &[],
     },
-    Signature {
-        operation: "within",
-        params: &[Reads::required("name", ValueType::Area)],
-        quals: &[],
-    },
+    Signature { operation: "within", params: NAMED_AREA, quals: &[] },
     Signature { operation: "select-mine", params: &[], quals: &[] },
     Signature {
         operation: "last",
@@ -276,6 +289,11 @@ const SIGNATURES: &[Signature] = &[
         quals: &[],
     },
     Signature { operation: "upload", params: &[], quals: &[] },
+    Signature { operation: "make-area", params: NAMED_AREA, quals: &[] },
+    Signature { operation: "remove-area", params: NAMED_AREA, quals: &[] },
+    Signature { operation: "file", params: WHICH_AND_AREA, quals: &[] },
+    Signature { operation: "move", params: WHICH_AND_AREA, quals: &[] },
+    Signature { operation: "unfile", params: WHICH, quals: &[] },
 ];
 
 fn current(what: &str, value: &str) -> Evaluated {
@@ -615,20 +633,64 @@ async fn area(
 ) -> Result<Evaluated, Diagnostic> {
     let user = bbs.user();
     let area = name.map_or_else(|| current.clone(), |name| name.of(user));
+    let counts = area_counts(bbs, &area, requester).await?;
+    let own = [message::Area::of_user(user), message::Area::sent_by(user)];
+    let may_be_empty = own.contains(&area) || is_made(bbs, &area, requester).await?;
+    if name.is_some() && counts.count == 0 && !may_be_empty {
+        return Ok(Evaluated::text(format!("No area {area}.\n")));
+    }
+    *current = area;
+    Ok(Evaluated::text(area_line(&counts)))
+}
+
+pub(super) async fn area_counts(
+    bbs: &Bbs,
+    area: &message::Area,
+    requester: Requester,
+) -> Result<AreaCounts, Diagnostic> {
     let count = async |which: Selection| {
         bbs.select(&which, requester).await.map(|found| found.len()).map_err(|e| store_error(&e))
     };
     let within = Selection::Area(area.clone());
-    let total = count(within.clone()).await?;
-    let own = [message::Area::of_user(user), message::Area::sent_by(user)];
-    if name.is_some() && total == 0 && !own.contains(&area) {
-        return Ok(Evaluated::text(format!("No area {area}.\n")));
+    Ok(AreaCounts {
+        area: area.clone(),
+        count: count(within.clone()).await?,
+        new: count(both(within, Selection::New)).await?,
+    })
+}
+
+pub(super) fn area_line(AreaCounts { area, count, new }: &AreaCounts) -> String {
+    let messages = if *count == 1 { "message" } else { "messages" };
+    format!("Area {area}: {count} {messages}, {new} new.\n")
+}
+
+async fn is_made(
+    bbs: &Bbs,
+    area: &message::Area,
+    requester: Requester,
+) -> Result<bool, Diagnostic> {
+    let Some(user) = area.user() else { return Ok(false) };
+    let made = bbs.mail.messages.made_areas(&user, requester).await.map_err(|e| store_error(&e))?;
+    Ok(made.iter().any(|made| made.area == *area))
+}
+
+async fn categories(bbs: &Bbs, requester: Requester) -> Result<Evaluated, Diagnostic> {
+    let messages = &bbs.mail.messages;
+    let bulletins = messages.categories(Some(bbs.user())).await.map_err(|e| store_error(&e))?;
+    let made = messages.made_areas(bbs.user(), requester).await.map_err(|e| store_error(&e))?;
+    if bulletins.is_empty() && made.is_empty() {
+        return Ok(Evaluated::text("No bulletins.\n".to_owned()));
     }
-    let new = count(both(within, Selection::New)).await?;
-    let messages = if total == 1 { "message" } else { "messages" };
-    let said = format!("Area {area}: {total} {messages}, {new} new.\n");
-    *current = area;
-    Ok(Evaluated::text(said))
+    let mut out = String::new();
+    for Category { name, count, new, .. } in bulletins {
+        if let Some(area) = message::Area::addressed_to(&name) {
+            let _ = writeln!(out, "{area:<10} {count:>5} {new:>5}");
+        }
+    }
+    for AreaCounts { area, count, new } in made {
+        let _ = writeln!(out, "{area:<10} {count:>5} {new:>5}");
+    }
+    Ok(Evaluated::text(out))
 }
 
 fn ask_operator(bbs: &Bbs) -> Evaluated {
@@ -791,20 +853,7 @@ impl BbsCommands {
                     bbs.mail.messages.sequences(bbs.user()).await.map_err(|e| store_error(&e))?;
                 Ok(Evaluated::text(format::format_sequences(&sequences)))
             }
-            Self::Categories => {
-                let categories = bbs.mail.messages.categories(Some(bbs.user())).await;
-                let categories = categories.map_err(|e| store_error(&e))?;
-                if categories.is_empty() {
-                    return Ok(Evaluated::text("No bulletins.\n".to_owned()));
-                }
-                let mut out = String::new();
-                for Category { name, count, new, .. } in categories {
-                    if let Some(area) = message::Area::addressed_to(&name) {
-                        let _ = writeln!(out, "{area:<10} {count:>5} {new:>5}");
-                    }
-                }
-                Ok(Evaluated::text(out))
-            }
+            Self::Categories => categories(bbs, requester).await,
             Self::Reply { which } => reply(bbs, composing, &which, requester).await,
             Self::Copy { which, to } => {
                 each_chosen(bbs, std::slice::from_ref(&which), requester, |name| async move {
@@ -886,6 +935,17 @@ impl BbsCommands {
                 value: Some(Value::Text("Send your file over DIDADIT.\n".to_owned())),
                 control: Control::Transition(Next::Didadit(Box::new(Transfer::Upload))),
             }),
+            Self::MakeArea(name) => filing::make_area(bbs, &name.of(bbs.user()), requester).await,
+            Self::RemoveArea(name) => {
+                filing::remove_area(bbs, here, &name.of(bbs.user()), requester).await
+            }
+            Self::File { which, into } => {
+                filing::file(bbs, &which, &into.of(bbs.user()), requester).await
+            }
+            Self::Move { which, into } => {
+                filing::move_to(bbs, &which, &into.of(bbs.user()), requester).await
+            }
+            Self::Unfile { which } => filing::unfile(bbs, &which, requester).await,
         }
     }
 }
@@ -935,10 +995,7 @@ impl Bound for BbsCommands {
             "sequence" => {
                 Self::Select(Selection::Sequence(sequence_name(bound, &bound.word("name")?)?))
             }
-            "within" => {
-                let name = bound.area_opt("name")?;
-                Self::Within(name.ok_or_else(|| Diagnostic::Usage(bound.verb.usage()))?)
-            }
+            "within" => Self::Within(bound.area("name")?),
             "select-mine" => Self::Select(Selection::Mine),
             "last" => Self::Select(Selection::Last(
                 usize::try_from(bound.int("n")?).unwrap_or(usize::MAX),
@@ -972,6 +1029,11 @@ impl Bound for BbsCommands {
             "profile" => Self::Profile,
             "download" => Self::Download { file: bound.word("file")? },
             "upload" => Self::Upload,
+            "make-area" => Self::MakeArea(bound.area("name")?),
+            "remove-area" => Self::RemoveArea(bound.area("name")?),
+            "file" => Self::File { which: bound.msg_list("which")?, into: bound.area("area")? },
+            "move" => Self::Move { which: bound.msg_list("which")?, into: bound.area("area")? },
+            "unfile" => Self::Unfile { which: bound.msg_lists("which")? },
             other => return Err(Diagnostic::Unknown(other.to_owned())),
         })
     }
