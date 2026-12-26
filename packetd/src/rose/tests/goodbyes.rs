@@ -114,20 +114,34 @@ fn a_session_that_goes_after_it_hung_up_does_not_make_its_goodbye_wait_longer() 
     is_cleared_at(&mut rose, &r, hung_up + GOODBYE_WAIT);
 }
 
+fn quiesces_until_the_goodbye_expires(rose: &mut Rose, neighbor: &Neighbor, begun: Instant) {
+    let _down = quiesced(rose);
+    settle(rose);
+    for seconds in [60, 120, 170] {
+        step_at(rose, begun + Duration::from_secs(seconds));
+    }
+    is_cleared_at(rose, neighbor, begun + GOODBYE_WAIT);
+    neighbor.sends(rose, &on(lci(1), PacketBody::ClearConfirmation));
+    rose.tend();
+}
+
 #[test]
-fn a_switch_that_quiesces_waits_180_seconds_for_what_a_call_has_out() {
+fn a_switch_that_quiesces_waits_180_seconds_for_what_a_call_has_out_and_says_it_is_stopping() {
     let (mut rose, _l, r) = switching();
-    let (_reader, writer) = place_call(&mut rose);
+    let (mut reader, writer) = place_call(&mut rose);
     r.sends(&mut rose, &on(lci(1), PacketBody::CallAccepted));
     writer.try_send(Pid::NoLayer3, Bytes::from_static(b"73")).expect("room for the piece");
     settle(&mut rose);
-    let _ = r.heard();
+    let _ = (r.heard(), told(&mut reader));
 
-    let _down = quiesced(&mut rose);
-    settle(&mut rose);
-    let asked = rose.now;
-    for seconds in [60, 120, 170] {
-        step_at(&mut rose, asked + Duration::from_secs(seconds));
-    }
-    is_cleared_at(&mut rose, &r, asked + GOODBYE_WAIT);
+    let begun = rose.now;
+    quiesces_until_the_goodbye_expires(&mut rose, &r, begun);
+    assert_eq!(told(&mut reader), vec![Received::Closed(Closed::DaemonShutdown)]);
+}
+
+#[test]
+fn a_call_hung_up_on_before_the_switch_quiesced_still_times_out() {
+    let (mut rose, r, mut reader, _writer, hung_up) = hung_up_after(&[b"73"]);
+    quiesces_until_the_goodbye_expires(&mut rose, &r, hung_up);
+    assert_eq!(told(&mut reader), vec![Received::Closed(Closed::Timeout)]);
 }
