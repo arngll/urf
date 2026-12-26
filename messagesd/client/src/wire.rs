@@ -18,6 +18,7 @@ use crate::{Error, LARGEST, Refusal};
 
 pub use urf::packet::wire::{count, read_callsign, read_count};
 
+pub mod filing;
 pub mod forward;
 
 #[cfg(test)]
@@ -638,6 +639,35 @@ pub fn refusal(refusal: &Refusal) -> Status {
             Code::ResourceExhausted,
             vec![("size", size.to_string()), ("limit", limit.to_string())],
         ),
+        Refusal::AreaNotYours(area) => (
+            v1::ErrorReason::AreaNotYours,
+            Code::PermissionDenied,
+            vec![("area", area.to_string())],
+        ),
+        Refusal::NotMakeable(area) => {
+            (v1::ErrorReason::NotMakeable, Code::InvalidArgument, vec![("area", area.to_string())])
+        }
+        Refusal::AreaExists(area) => {
+            (v1::ErrorReason::AreaExists, Code::AlreadyExists, vec![("area", area.to_string())])
+        }
+        Refusal::NoSuchArea(area) => {
+            (v1::ErrorReason::NoSuchArea, Code::NotFound, vec![("area", area.to_string())])
+        }
+        Refusal::AreaNotEmpty(area) => (
+            v1::ErrorReason::AreaNotEmpty,
+            Code::FailedPrecondition,
+            vec![("area", area.to_string())],
+        ),
+        Refusal::NotFiledIn(area) => (
+            v1::ErrorReason::NotFiledIn,
+            Code::FailedPrecondition,
+            vec![("area", area.to_string())],
+        ),
+        Refusal::LastPlace(message::Name { area, number }) => (
+            v1::ErrorReason::LastPlace,
+            Code::FailedPrecondition,
+            vec![("area", area.to_string()), ("number", number.to_string())],
+        ),
     };
     let details: HashMap<String, String> =
         details.into_iter().map(|(name, value)| (name.to_owned(), value)).collect();
@@ -650,13 +680,12 @@ fn refused(status: &Status) -> Option<Refusal> {
     let said = |name: &str| info.metadata.get(name);
     let id = |name: &str| said(name)?.parse::<message::Id>().ok();
     let number = |name: &str| said(name)?.parse::<usize>().ok();
+    let area = || said("area")?.parse::<message::Area>().ok();
+    let place = || Some(message::Name { area: area()?, number: said("number")?.parse().ok()? });
     match v1::ErrorReason::from_str_name(&info.reason)? {
         v1::ErrorReason::Unspecified => None,
         v1::ErrorReason::NoSuchMessage => match said("area") {
-            Some(area) => Some(Refusal::NoneAt(message::Name {
-                area: area.parse().ok()?,
-                number: said("number")?.parse().ok()?,
-            })),
+            Some(_) => Some(Refusal::NoneAt(place()?)),
             None => Some(Refusal::NotFound(id("id")?)),
         },
         v1::ErrorReason::NotYours => Some(Refusal::NotYours(id("id")?)),
@@ -673,6 +702,13 @@ fn refused(status: &Status) -> Option<Refusal> {
         v1::ErrorReason::TooLarge => {
             Some(Refusal::TooLarge { size: number("size")?, limit: number("limit")? })
         }
+        v1::ErrorReason::AreaNotYours => Some(Refusal::AreaNotYours(area()?)),
+        v1::ErrorReason::NotMakeable => Some(Refusal::NotMakeable(area()?)),
+        v1::ErrorReason::AreaExists => Some(Refusal::AreaExists(area()?)),
+        v1::ErrorReason::NoSuchArea => Some(Refusal::NoSuchArea(area()?)),
+        v1::ErrorReason::AreaNotEmpty => Some(Refusal::AreaNotEmpty(area()?)),
+        v1::ErrorReason::NotFiledIn => Some(Refusal::NotFiledIn(area()?)),
+        v1::ErrorReason::LastPlace => Some(Refusal::LastPlace(place()?)),
     }
 }
 

@@ -17,8 +17,9 @@ a category is in the area of that name: the category of a bulletin (`/WX`,
 `/ALL`), or the station that a personal or traffic message is for.  A
 user's own mail is the area named by their callsign, such as `/N7LEM`.
 Every message is also in its sender's sent area, `/N7LEM/SENT`, and a
-message to an Internet address is in no other.  A message is in the same
-areas for as long as it exists, and has a number in each of them ([message
+message to an Internet address is in no other.  A user may make areas
+under their own as well, and file messages in them.  A message has a
+number in each area it is in ([message
 areas](../../design/message-areas.md)).
 
 ## A user's sequences in an area
@@ -72,7 +73,8 @@ user's `todo` in `/WX`.
 
 A message in two areas is judged in one of them, the one it is listed
 under.  That is the area the selection names, and otherwise its
-addressee's area, or its sender's sent area if it has no other.  So a mark
+addressee's area, or if it is not there the one it was put in first of
+those the user may open.  So a mark
 made in the sent area on a message to a station is seen by a selection
 that names the sent area, as `L [and [within SENT] [sequence todo]]` does,
 and not by `L [sequence todo]` alone.
@@ -102,7 +104,9 @@ the statement that adds the row.  Marking by a selection is one statement,
 in which `messagesd` applies the selection and the rule for
 what the user may read, so that a user cannot mark a message they could
 not list.  When housekeeping removes a message for good, its rows go with
-it.
+it, and when a message is taken out of an area, its rows for that area do.
+A message that is filed in an area gets a row there for each sequence of
+its user's that it was in where it was filed from.
 
 The message's own status is apart from this.  `N` and `Y` say whether the
 addressee has read a personal message, and belong to the message: the

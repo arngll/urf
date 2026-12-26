@@ -33,6 +33,10 @@ CREATE TABLE IF NOT EXISTS areas (
     next_number INTEGER NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS made_areas (
+    name TEXT PRIMARY KEY COLLATE NOCASE
+);
+
 CREATE TABLE IF NOT EXISTS message_bodies (
     msg_id  INTEGER PRIMARY KEY REFERENCES message_headers(id),
     body    BLOB    NOT NULL

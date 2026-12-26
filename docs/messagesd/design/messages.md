@@ -89,7 +89,8 @@ decision and the act:
   IMAP client may fetch a body without reading it.
 
 An area under a user's own, as their sent area `/N7LEM/SENT` is, is open to
-that user and the sysop.  To anyone else it has no messages.
+that user and the sysop.  To anyone else it has no messages.  Only they
+make or remove an area there, and file messages in it or take them out.
 
 `messagesd` takes a program at its word about who the user is.  The
 station's programs are one trust domain: stationd starts them, and the
@@ -166,7 +167,8 @@ and a number in each area it is in ([message
 areas](../../design/message-areas.md)).  A request or an answer names an
 area by its path from the root, and a request with a name that is no such
 path is malformed.  The store gives them when it
-stores the message, and gives none of them a second time.  A person sees
+stores the message or a user files it, and gives none of them a second
+time.  A person sees
 an area and the number in it, so a request that reads or marks one message
 names it by either.  A listing gives the area and number with each
 message, and `ListPlaces` gives all that one message has.
@@ -216,9 +218,19 @@ is for the sysop's web page, which shows one page of the matches and needs
 to know how many there are in all.
 
 `Mark` changes the state of one message: killed or not, held or not,
-read or not, or delivered.  `KillEach` kills a set of messages together.
-It passes over one that is already gone, and kills none of them if one
-is not the user's to kill.
+read or not, or delivered.
+
+`MakeArea` and `RemoveArea` make and remove an area under a user's own, and
+`ListMadeAreas` answers with those a user has, each with how many messages
+it has and how many are new.  `File` gives messages a place in an area as
+well as those they have, `Move` takes each out of the area it is named in
+once it has filed it, and `Unfile` only takes them out.  `Discard` is for
+the servers of mail protocols, whose clients delete a message from one
+mailbox: it takes messages out of an area, and kills one that is to or
+from the user and would be in no other area of theirs.  It passes over a
+message that is already gone.  Each of the four does all that it was asked
+or nothing.  The rules, and the reasons for them, are in [message
+areas](../../design/message-areas.md).
 
 A program says with `MarkShown` that it has shown a message to a user, and
 with `MarkSent` that a message the user sent is stored.  Each is one

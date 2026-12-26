@@ -423,12 +423,12 @@ fn each_refusal_reaches_the_client_as_the_error_it_was() {
         (Refusal::NextIdTaken { wanted: three, max: message::Id(9) }, Code::FailedPrecondition),
         (Refusal::DuplicateBid(bid), Code::AlreadyExists),
         (Refusal::TooLarge { size: 11, limit: 10 }, Code::ResourceExhausted),
-        (Refusal::AreaNotYours(area("KZ2X/SAVED")), Code::PermissionDenied),
-        (Refusal::NotMakeable(area("KZ2X/2026")), Code::InvalidArgument),
-        (Refusal::AreaExists(area("KZ2X/SAVED")), Code::AlreadyExists),
-        (Refusal::NoSuchArea(area("KZ2X/SAVED")), Code::NotFound),
-        (Refusal::AreaNotEmpty(area("KZ2X/SAVED")), Code::FailedPrecondition),
-        (Refusal::NotFiledIn(area("KZ2X/SENT")), Code::FailedPrecondition),
+        (Refusal::AreaNotYours(testing::area("/KZ2X/SAVED")), Code::PermissionDenied),
+        (Refusal::NotMakeable(testing::area("/KZ2X/2026")), Code::InvalidArgument),
+        (Refusal::AreaExists(testing::area("/KZ2X/SAVED")), Code::AlreadyExists),
+        (Refusal::NoSuchArea(testing::area("/KZ2X/SAVED")), Code::NotFound),
+        (Refusal::AreaNotEmpty(testing::area("/KZ2X/SAVED")), Code::FailedPrecondition),
+        (Refusal::NotFiledIn(testing::area("/KZ2X/SENT")), Code::FailedPrecondition),
         (Refusal::LastPlace(name("KZ2X/SAVED/7")), Code::FailedPrecondition),
     ] {
         let status = refusal(&refused);

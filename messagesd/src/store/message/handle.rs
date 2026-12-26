@@ -29,6 +29,8 @@ use urf::store::{column_usize, param_usize, parse_db_timestamp};
 use urf_mail::message;
 use urf_mail::message::sequence;
 
+mod filing;
+
 const BIDS_RECORDED: i64 = 1;
 
 // ---------------------------------------------------------------------------
@@ -319,12 +321,6 @@ impl Handle {
             ])?;
             Ok(())
         })
-    }
-
-    /// Kill multiple messages by ID.
-    pub fn kill_by_ids(&self, ids: &[message::Id], requester: Requester) -> Result<(), Error> {
-        let ids = ids.to_vec();
-        self.db.write(move |tx| do_kill_by_ids(tx, &ids, &requester))
     }
 
     pub fn kill_and_report(
@@ -631,6 +627,12 @@ impl Handle {
         self.mark(&id.into(), marking, Requester::Station)
     }
 
+    /// Kill multiple messages by ID.
+    pub fn kill_by_ids(&self, ids: &[message::Id], requester: Requester) -> Result<(), Error> {
+        let ids = ids.to_vec();
+        self.db.write(move |tx| do_kill_by_ids(tx, &ids, &requester))
+    }
+
     /// Mark a message as killed.
     pub fn kill_message(&self, id: message::Id) -> Result<(), Error> {
         self.mark_by_id(id, Marking::Kill)
@@ -826,6 +828,18 @@ fn next_number(tx: &Transaction<'_>, area: &str) -> Result<message::Number, Stor
     Ok(given)
 }
 
+fn add_place(
+    tx: &Transaction<'_>,
+    area: &message::Area,
+    id: message::Id,
+) -> Result<message::Number, StoreError> {
+    let area = area.to_string();
+    let number = next_number(tx, &area)?;
+    tx.prepare_cached("INSERT INTO places (area, number, msg_id) VALUES (?1, ?2, ?3)")?
+        .execute(params![area, number.get(), id.0])?;
+    Ok(number)
+}
+
 fn do_create_message(
     tx: &Transaction<'_>,
     bbs: &station::Id,
@@ -914,10 +928,7 @@ fn insert_message(
         new.held,
     ])?;
     for area in message::areas_of(&from.as_str().into(), &dst.clone().into()) {
-        let area = area.to_string();
-        let number = next_number(tx, &area)?;
-        tx.prepare_cached("INSERT INTO places (area, number, msg_id) VALUES (?1, ?2, ?3)")?
-            .execute(params![area, number.get(), id_val])?;
+        add_place(tx, &area, id)?;
     }
 
     tx.prepare_cached("INSERT INTO message_bodies (msg_id, body) VALUES (?1, ?2)")?
@@ -1157,7 +1168,7 @@ fn do_get_named(
 fn do_places(conn: &Reader<'_>, id: message::Id) -> Result<Vec<message::Name>, StoreError> {
     let mut stmt = conn.prepare_cached(
         "SELECT area, number FROM places JOIN message_headers ON id = msg_id \
-         WHERE msg_id = ?1 ORDER BY area = '/' || to_call DESC",
+         WHERE msg_id = ?1 ORDER BY area = '/' || to_call DESC, places.rowid",
     )?;
     let rows = stmt.query_map(params![i64::from(id.0)], row_to_name)?;
     Ok(rows.collect::<Result<Vec<_>, _>>()?)

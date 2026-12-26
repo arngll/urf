@@ -94,8 +94,8 @@ what a user may do to a message, given who the program says the user is.
 ### messagesd: a request about one message says who it is for
 
 The requests that read or change one message (`GetHeader`, `FindHeader`,
-`ReadBody`, `ReadAttachment`, `Mark`, `KillEach`) say whom they are made
-for, as a listing's scope does.  A request names its message by the
+`ReadBody`, `ReadAttachment`, `Mark`) say whom they are made for, as a
+listing's scope does.  A request names its message by the
 station's id for it, or by an area and the message's number there, which
 is how a user names one ([message areas](message-areas.md)).  A range a
 user types, as in `K 1-5`, is turned into its messages by `FindPlaces`,

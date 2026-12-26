@@ -30,6 +30,27 @@ pub enum Refusal {
 
     #[error("a message of {size} bytes is larger than the {limit} a message may be")]
     TooLarge { size: usize, limit: usize },
+
+    #[error("area {0} is not this user's")]
+    AreaNotYours(message::Area),
+
+    #[error("{0} cannot be the name of an area that a user makes")]
+    NotMakeable(message::Area),
+
+    #[error("there is already an area {0}")]
+    AreaExists(message::Area),
+
+    #[error("there is no area {0}")]
+    NoSuchArea(message::Area),
+
+    #[error("area {0} is not empty")]
+    AreaNotEmpty(message::Area),
+
+    #[error("area {0} takes only the messages that belong in it")]
+    NotFiledIn(message::Area),
+
+    #[error("message {0} is in no other area of its user's")]
+    LastPlace(message::Name),
 }
 
 #[derive(Debug, thiserror::Error)]

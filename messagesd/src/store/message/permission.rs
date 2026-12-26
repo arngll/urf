@@ -2,6 +2,7 @@
 
 use messagesd_client::Refusal;
 use messagesd_client::message::Requester;
+use urf::station::Callsign;
 use urf_mail::message::{Area, Header, Type};
 
 use super::Marking;
@@ -14,11 +15,17 @@ pub(super) fn may_open(requester: &Requester, area: &Area) -> bool {
     sees_all(requester) || area.open_to(requester.callsign())
 }
 
+pub(super) fn user_of(requester: &Requester, area: &Area) -> Result<Callsign, Refusal> {
+    area.user()
+        .filter(|user| sees_all(requester) || requester.callsign() == Some(user))
+        .ok_or_else(|| Refusal::AreaNotYours(area.clone()))
+}
+
 pub(super) fn may_read(requester: &Requester, header: &Header) -> bool {
     sees_all(requester) || header.msg_type == Type::Bulletin || sent_or_receives(requester, header)
 }
 
-fn sent_or_receives(requester: &Requester, header: &Header) -> bool {
+pub(super) fn sent_or_receives(requester: &Requester, header: &Header) -> bool {
     requester.callsign().is_some_and(|operator| header.from.is(operator.as_str()))
         || receives(requester, header)
 }

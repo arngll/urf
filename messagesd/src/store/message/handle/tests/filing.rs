@@ -304,12 +304,15 @@ fn the_marks_in_an_area_go_when_a_message_leaves_it() {
 #[test]
 fn a_message_of_the_users_stays_in_one_of_their_areas_and_anothers_bulletin_need_not() {
     let store = mail_for_kz2x();
-    assert_eq!(unfile(&store, "KZ2X/1").unwrap_err(), "message /KZ2X/1 is in no other area of KZ2X's");
+    assert_eq!(
+        unfile(&store, "KZ2X/1").unwrap_err(),
+        "message /KZ2X/1 is in no other area of its user's"
+    );
     file(&store, "KZ2X/1", "KZ2X/SAVED").unwrap();
     unfile(&store, "KZ2X/1").unwrap();
     assert_eq!(
         unfile(&store, "KZ2X/SAVED/1").unwrap_err(),
-        "message /KZ2X/SAVED/1 is in no other area of KZ2X's"
+        "message /KZ2X/SAVED/1 is in no other area of its user's"
     );
     file(&store, "WX/1", "KZ2X/SAVED").unwrap();
     unfile(&store, "KZ2X/SAVED/2").unwrap();
@@ -397,10 +400,16 @@ enum Step {
 fn step() -> impl Strategy<Value = Step> {
     let place = || (0..AREAS.len(), 1u32..=6);
     prop_oneof![
-        (place(), 0..AREAS.len())
-            .prop_map(|((from, message), into)| Step::File { from, message, into }),
-        (place(), 0..AREAS.len())
-            .prop_map(|((from, message), into)| Step::Move { from, message, into }),
+        (place(), 0..AREAS.len()).prop_map(|((from, message), into)| Step::File {
+            from,
+            message,
+            into
+        }),
+        (place(), 0..AREAS.len()).prop_map(|((from, message), into)| Step::Move {
+            from,
+            message,
+            into
+        }),
         place().prop_map(|(from, message)| Step::Unfile { from, message }),
         place().prop_map(|(from, message)| Step::Seen { from, message }),
     ]

@@ -25,6 +25,10 @@ use crate::forward::Rejection;
 use crate::wire;
 use crate::{Error, Refusal};
 
+mod filing;
+
+pub use filing::AreaCounts;
+
 /// The most messages one listing returns to a protocol.
 pub const LIST_LIMIT: usize = 10_000;
 
@@ -354,21 +358,6 @@ impl Handle {
         requester: Requester,
     ) -> Result<(), Error> {
         self.mark(&which.into(), Mark::Read(v1::ReadMark { at: None }), requester).await
-    }
-
-    pub async fn kill_by_ids(
-        &self,
-        ids: &[message::Id],
-        requester: Requester,
-    ) -> Result<(), Error> {
-        let request = v1::KillEachRequest {
-            ids: wire::ids(ids),
-            requester: Some(wire::requester(requester)),
-        };
-        self.messages
-            .ask(|mut client| async move { client.kill_each(request).await })
-            .await
-            .map(drop)
     }
 
     pub async fn get_header(

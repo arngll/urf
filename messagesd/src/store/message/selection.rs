@@ -52,37 +52,39 @@ const FROM_STATION: &str = from_station!();
 
 const AT_STATION: &str = concat!("(NOT ", email_dst!(), " AND at_bbs = ? COLLATE NOCASE)");
 
-macro_rules! bulletin {
-    () => {
-        concat!("(msg_type = 'B' AND NOT ", email_dst!(), " AND places.area = '/' || to_call)")
-    };
-}
+const BULLETIN: &str = "msg_type = 'B'";
 
-const BULLETIN: &str = bulletin!();
-
-const READABLE: &str =
-    concat!("(", bulletin!(), " OR ", from_station!(), " OR ", to_station!(), ")");
+const READABLE: &str = concat!("(msg_type = 'B' OR ", from_station!(), " OR ", to_station!(), ")");
 
 macro_rules! entries {
-    ($first:expr) => {
+    ($open:expr, $first:expr) => {
         concat!(
             "SELECT message_headers.*, places.area, places.number FROM message_headers \
              JOIN places ON places.rowid = (SELECT place.rowid FROM places AS place \
-             WHERE place.msg_id = message_headers.id ORDER BY ",
+             WHERE place.msg_id = message_headers.id AND ",
+            $open,
+            " ORDER BY ",
             $first,
-            "place.area = '/' || message_headers.to_call DESC LIMIT 1)"
+            "place.area = '/' || message_headers.to_call DESC, place.rowid LIMIT 1)"
         )
     };
 }
 
-pub(super) const ENTRIES: &str = entries!("");
+macro_rules! named_first {
+    () => {
+        "EXISTS (SELECT 1 FROM json_each(?) AS span \
+         WHERE place.area = json_extract(span.value, '$[0]') \
+         AND place.number BETWEEN json_extract(span.value, '$[1]') \
+         AND json_extract(span.value, '$[2]')) DESC, "
+    };
+}
 
-const ENTRIES_NAMED_FIRST: &str = entries!(
-    "EXISTS (SELECT 1 FROM json_each(?) AS span \
-     WHERE place.area = json_extract(span.value, '$[0]') \
-     AND place.number BETWEEN json_extract(span.value, '$[1]') \
-     AND json_extract(span.value, '$[2]')) DESC, "
-);
+pub(super) const ENTRIES: &str = entries!("1", "");
+
+const ENTRIES_NAMED_FIRST: &str = entries!("1", named_first!());
+
+const OPEN_ENTRIES_NAMED_FIRST: &str =
+    entries!("(place.area NOT LIKE '/%/%' OR place.area LIKE '/' || ? || '/%')", named_first!());
 
 const MEMBER: &str =
     "(area, id) IN (SELECT area, msg_id FROM sequences WHERE operator = ? AND name = ?)";
@@ -166,8 +168,20 @@ fn owned(name: &Name, scope: &Scope) -> Vec<Value> {
 
 fn listed(which: &Selection, scope: &Scope) -> Filter {
     let base = base(scope);
-    let sql = format!("WITH listed AS NOT MATERIALIZED ({ENTRIES_NAMED_FIRST} WHERE {})", base.sql);
-    Filter { sql, params: [vec![json(named(which, scope))], base.params].concat() }
+    let entries = entries_open_to(&scope.requester);
+    let sql = format!("WITH listed AS NOT MATERIALIZED ({} WHERE {})", entries.sql, base.sql);
+    let named = vec![json(named(which, scope))];
+    Filter { sql, params: [entries.params, named, base.params].concat() }
+}
+
+fn entries_open_to(requester: &Requester) -> Filter {
+    match requester {
+        Requester::Sysop(_) | Requester::Station => Filter::new(ENTRIES_NAMED_FIRST, Vec::new()),
+        Requester::User(operator) => {
+            Filter::new(OPEN_ENTRIES_NAMED_FIRST, vec![text(operator.as_str())])
+        }
+        Requester::Anonymous => Filter::new(OPEN_ENTRIES_NAMED_FIRST, vec![Value::Null]),
+    }
 }
 
 fn named(which: &Selection, scope: &Scope) -> Vec<serde_json::Value> {

@@ -641,9 +641,7 @@ fn file(store: &Handle, id: message::Id, filing: Filing) {
             let first: Vec<message::Name> = places.iter().take(1).cloned().collect();
             store.file(&first, &saved_by(user), Requester::Station)
         }
-        Filing::Moved(user) => {
-            store.move_to(&theirs(user), &saved_by(user), Requester::Station)
-        }
+        Filing::Moved(user) => store.move_to(&theirs(user), &saved_by(user), Requester::Station),
     };
 }
 

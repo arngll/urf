@@ -186,10 +186,7 @@ fn the_requests_about_the_areas_a_user_makes_and_what_is_filed_in_them_keep_ever
     let requester = Some(kz2x());
     round_trip(&v1::MakeAreaRequest { area: saved(), requester: requester.clone() });
     round_trip(&v1::RemoveAreaRequest { area: saved(), requester: requester.clone() });
-    round_trip(&v1::ListMadeAreasRequest {
-        callsign: "KZ2X".into(),
-        requester: requester.clone(),
-    });
+    round_trip(&v1::ListMadeAreasRequest { callsign: "KZ2X".into(), requester: requester.clone() });
     round_trip(&v1::ListMadeAreasReply {
         areas: vec![v1::AreaCounts { area: saved(), count: 3, new: 2 }],
     });

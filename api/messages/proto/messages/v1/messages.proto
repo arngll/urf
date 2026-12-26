@@ -25,13 +25,19 @@ service Messages {
   rpc MarkSent(MarkSentRequest) returns (MarkSentReply);
   rpc MarkSequence(MarkSequenceRequest) returns (MarkSequenceReply);
   rpc ListSequences(ListSequencesRequest) returns (ListSequencesReply);
-  rpc KillEach(KillEachRequest) returns (KillEachReply);
   rpc CountUnread(CountUnreadRequest) returns (CountUnreadReply);
   rpc ListUnreadRecipients(ListUnreadRecipientsRequest) returns (ListUnreadRecipientsReply);
   rpc ListCategories(ListCategoriesRequest) returns (ListCategoriesReply);
   rpc CountTraffic(CountTrafficRequest) returns (CountTrafficReply);
   rpc GetNextId(GetNextIdRequest) returns (GetNextIdReply);
   rpc SetNextId(SetNextIdRequest) returns (SetNextIdReply);
+  rpc MakeArea(MakeAreaRequest) returns (MakeAreaReply);
+  rpc RemoveArea(RemoveAreaRequest) returns (RemoveAreaReply);
+  rpc ListMadeAreas(ListMadeAreasRequest) returns (ListMadeAreasReply);
+  rpc File(FileRequest) returns (FileReply);
+  rpc Move(MoveRequest) returns (MoveReply);
+  rpc Unfile(UnfileRequest) returns (UnfileReply);
+  rpc Discard(DiscardRequest) returns (DiscardReply);
 }
 
 service Queue {
@@ -77,6 +83,13 @@ enum ErrorReason {
   ERROR_REASON_TOO_LARGE = 5;
   ERROR_REASON_NOT_YOURS = 6;
   ERROR_REASON_WRONG_STATE = 7;
+  ERROR_REASON_AREA_NOT_YOURS = 8;
+  ERROR_REASON_NOT_MAKEABLE = 9;
+  ERROR_REASON_AREA_EXISTS = 10;
+  ERROR_REASON_NO_SUCH_AREA = 11;
+  ERROR_REASON_AREA_NOT_EMPTY = 12;
+  ERROR_REASON_NOT_FILED_IN = 13;
+  ERROR_REASON_LAST_PLACE = 14;
 }
 
 enum MessageType {
@@ -464,13 +477,6 @@ message Sequence {
   uint64 members = 3;
 }
 
-message KillEachRequest {
-  repeated uint32 ids = 1;
-  Requester requester = 2;
-}
-
-message KillEachReply {}
-
 message CountUnreadRequest {
   string callsign = 1;
 }
@@ -803,3 +809,67 @@ message StopForwardingReply {}
 message QuiesceRequest {}
 
 message QuiesceReply {}
+
+message MakeAreaRequest {
+  string area = 1;
+  Requester requester = 2;
+}
+
+message MakeAreaReply {}
+
+message RemoveAreaRequest {
+  string area = 1;
+  Requester requester = 2;
+}
+
+message RemoveAreaReply {}
+
+message ListMadeAreasRequest {
+  string callsign = 1;
+  Requester requester = 2;
+}
+
+message ListMadeAreasReply {
+  repeated AreaCounts areas = 1;
+}
+
+message AreaCounts {
+  string area = 1;
+  uint64 count = 2;
+  uint64 new = 3;
+}
+
+message FileRequest {
+  repeated Place places = 1;
+  string into = 2;
+  Requester requester = 3;
+}
+
+message FileReply {
+  repeated Place places = 1;
+}
+
+message MoveRequest {
+  repeated Place places = 1;
+  string into = 2;
+  Requester requester = 3;
+}
+
+message MoveReply {
+  repeated Place places = 1;
+}
+
+message UnfileRequest {
+  repeated Place places = 1;
+  Requester requester = 2;
+}
+
+message UnfileReply {}
+
+message DiscardRequest {
+  string area = 1;
+  repeated uint32 ids = 2;
+  Requester requester = 3;
+}
+
+message DiscardReply {}

@@ -472,13 +472,18 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Connection<'_, S> {
     }
 
     async fn update(&self) -> &'static str {
-        if self.session.deleted().is_empty() {
+        let deleted = self.session.deleted();
+        if deleted.is_empty() {
             return "+OK Goodbye";
         }
-        match self.messages.kill_by_ids(self.session.deleted(), self.requester).await {
+        let Some(operator) = self.requester.callsign() else {
+            return "+OK Goodbye";
+        };
+        let maildrop = message::Area::of_user(operator);
+        match self.messages.discard(&maildrop, deleted, self.requester).await {
             Ok(()) => "+OK Goodbye",
             Err(e) => {
-                log::error!("POP3 kill_by_ids: {e}");
+                log::error!("POP3 deletions: {e}");
                 "-ERR Some deleted messages not removed"
             }
         }

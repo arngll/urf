@@ -9,6 +9,10 @@ use urf::station::Callsign;
 
 use super::{Destination, Header, NotAList, Originator, Recipient};
 
+mod made;
+
+pub use made::{MadeArea, NotMakeable};
+
 const SENT: &str = "SENT";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -162,6 +166,14 @@ impl Area {
 
     pub fn owner(&self) -> Option<&str> {
         (!self.under.is_empty()).then_some(self.top.0.as_str())
+    }
+
+    pub fn user(&self) -> Option<Callsign> {
+        Callsign::new(&self.top.0).ok()
+    }
+
+    pub fn is_of(&self, user: &Callsign) -> bool {
+        self.top.0 == user.as_str()
     }
 
     pub fn open_to(&self, user: Option<&Callsign>) -> bool {

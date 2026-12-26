@@ -152,6 +152,12 @@ fn if_there(found: Result<Header, Error>) -> Result<Option<Header>, Error> {
     }
 }
 
+fn read_made(area: &str) -> Result<message::MadeArea, Status> {
+    let area = well_formed(wire::read_area("area", area))?;
+    message::MadeArea::try_from(area)
+        .map_err(|message::NotMakeable(area)| wire::refusal(&Refusal::NotMakeable(area)))
+}
+
 #[tonic::async_trait]
 impl v1::messages_server::Messages for Messages {
     type ListStream = Pin<Box<dyn Stream<Item = Result<v1::Entry, Status>> + Send>>;
@@ -352,17 +358,6 @@ impl v1::messages_server::Messages for Messages {
         Ok(Response::new(v1::ListSequencesReply { sequences }))
     }
 
-    async fn kill_each(
-        &self,
-        request: Request<v1::KillEachRequest>,
-    ) -> Result<Response<v1::KillEachReply>, Status> {
-        let v1::KillEachRequest { ids, requester } = request.into_inner();
-        let ids = wire::read_ids(ids);
-        let requester = well_formed(wire::read_requester(requester))?;
-        asked(&self.store, move |store| store.kill_by_ids(&ids, requester)).await?;
-        Ok(Response::new(v1::KillEachReply {}))
-    }
-
     async fn count_unread(
         &self,
         request: Request<v1::CountUnreadRequest>,
@@ -418,5 +413,87 @@ impl v1::messages_server::Messages for Messages {
         let id = message::Id(request.into_inner().id);
         asked(&self.store, move |store| store.set_next_id(id)).await?;
         Ok(Response::new(v1::SetNextIdReply {}))
+    }
+
+    async fn make_area(
+        &self,
+        request: Request<v1::MakeAreaRequest>,
+    ) -> Result<Response<v1::MakeAreaReply>, Status> {
+        let v1::MakeAreaRequest { area, requester } = request.into_inner();
+        let made = read_made(&area)?;
+        let requester = well_formed(wire::read_requester(requester))?;
+        asked(&self.store, move |store| store.make_area(&made, requester)).await?;
+        Ok(Response::new(v1::MakeAreaReply {}))
+    }
+
+    async fn remove_area(
+        &self,
+        request: Request<v1::RemoveAreaRequest>,
+    ) -> Result<Response<v1::RemoveAreaReply>, Status> {
+        let v1::RemoveAreaRequest { area, requester } = request.into_inner();
+        let made = read_made(&area)?;
+        let requester = well_formed(wire::read_requester(requester))?;
+        asked(&self.store, move |store| store.remove_area(&made, requester)).await?;
+        Ok(Response::new(v1::RemoveAreaReply {}))
+    }
+
+    async fn list_made_areas(
+        &self,
+        request: Request<v1::ListMadeAreasRequest>,
+    ) -> Result<Response<v1::ListMadeAreasReply>, Status> {
+        let v1::ListMadeAreasRequest { callsign, requester } = request.into_inner();
+        let user = well_formed(wire::read_callsign("callsign", &callsign))?;
+        let requester = well_formed(wire::read_requester(requester))?;
+        let areas = asked(&self.store, move |store| store.made_areas(&user, requester)).await?;
+        let areas = areas.iter().map(wire::filing::area_counts).collect();
+        Ok(Response::new(v1::ListMadeAreasReply { areas }))
+    }
+
+    async fn file(
+        &self,
+        request: Request<v1::FileRequest>,
+    ) -> Result<Response<v1::FileReply>, Status> {
+        let v1::FileRequest { places, into, requester } = request.into_inner();
+        let names = well_formed(wire::filing::read_places(&places))?;
+        let into = well_formed(wire::read_area("into", &into))?;
+        let requester = well_formed(wire::read_requester(requester))?;
+        let filed = asked(&self.store, move |store| store.file(&names, &into, requester)).await?;
+        Ok(Response::new(v1::FileReply { places: filed.iter().map(wire::place).collect() }))
+    }
+
+    async fn r#move(
+        &self,
+        request: Request<v1::MoveRequest>,
+    ) -> Result<Response<v1::MoveReply>, Status> {
+        let v1::MoveRequest { places, into, requester } = request.into_inner();
+        let names = well_formed(wire::filing::read_places(&places))?;
+        let into = well_formed(wire::read_area("into", &into))?;
+        let requester = well_formed(wire::read_requester(requester))?;
+        let moved =
+            asked(&self.store, move |store| store.move_to(&names, &into, requester)).await?;
+        Ok(Response::new(v1::MoveReply { places: moved.iter().map(wire::place).collect() }))
+    }
+
+    async fn unfile(
+        &self,
+        request: Request<v1::UnfileRequest>,
+    ) -> Result<Response<v1::UnfileReply>, Status> {
+        let v1::UnfileRequest { places, requester } = request.into_inner();
+        let names = well_formed(wire::filing::read_places(&places))?;
+        let requester = well_formed(wire::read_requester(requester))?;
+        asked(&self.store, move |store| store.unfile(&names, requester)).await?;
+        Ok(Response::new(v1::UnfileReply {}))
+    }
+
+    async fn discard(
+        &self,
+        request: Request<v1::DiscardRequest>,
+    ) -> Result<Response<v1::DiscardReply>, Status> {
+        let v1::DiscardRequest { area, ids, requester } = request.into_inner();
+        let area = well_formed(wire::read_area("area", &area))?;
+        let ids = wire::read_ids(ids);
+        let requester = well_formed(wire::read_requester(requester))?;
+        asked(&self.store, move |store| store.discard(&area, &ids, requester)).await?;
+        Ok(Response::new(v1::DiscardReply {}))
     }
 }
