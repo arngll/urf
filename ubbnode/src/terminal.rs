@@ -142,9 +142,38 @@ async fn hear(seat: Seat, writer: TtyWriter) {
 
 #[cfg(test)]
 mod tests {
+    use bytes::Bytes;
+    use tokio::time::Instant;
+    use urf::circuit::{Circuit, Close, Received, pair};
     use urf_term::{Applied, Change, EchoPolicy, Error};
 
     use super::*;
+    use crate::test_util::{OnePacketEvery, test_state, within_an_hour};
+
+    const IDLE_LIMIT: Duration = Duration::from_secs(300);
+
+    struct Called {
+        tty: Tty,
+        line: Line,
+        far: Circuit,
+        over: CancellationToken,
+    }
+
+    fn called() -> Called {
+        let (ours, far) = pair(4);
+        let tty::Attachment { reader, writer, sender, hung_up, hearing } =
+            tty::attach(ours, tty::Terminal::radio(Duration::ZERO));
+        let over = CancellationToken::new();
+        let line = Line::Circuit(Carried { sender, hearing, hung_up, over: over.clone() });
+        Called { tty: Tty::new(reader, writer), line, far, over }
+    }
+
+    fn state_with(outbound: Option<OnePacketEvery>) -> State {
+        let outbound = outbound.map(|outbound| Arc::new(outbound) as Arc<dyn Outbound>);
+        let mut state = test_state().carried_by(outbound);
+        state.idle_timeout = IDLE_LIMIT;
+        state
+    }
 
     struct Stalled;
 
@@ -163,12 +192,54 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
-    async fn a_relayed_session_whose_caller_has_stalled_ends_after_the_grace_period() {
+    async fn a_relayed_session_whose_caller_has_stalled_ends_at_the_idle_limit() {
         let (_parent, ours) = tokio::io::duplex(64);
         let (input, output) = tokio::io::split(ours);
         let tty = urf_term::remote::spawn(input, output, Stalled, Mode::Cooked);
-        let began = tokio::time::Instant::now();
-        Line::Relayed.last_flush(&tty).await;
-        assert_eq!(began.elapsed(), GRACE);
+        let mut state = state_with(None);
+        let began = Instant::now();
+        within_an_hour(Line::Relayed.hang_up(&tty, &mut state)).await;
+        assert_eq!(began.elapsed().as_secs(), 300);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_caller_who_takes_nothing_is_hung_up_on_at_the_idle_limit_after_the_mode_has_ended() {
+        let Called { mut tty, line, mut far, over: _over } = called();
+        let stuck = OnePacketEvery {
+            interval: Duration::from_secs(86_400),
+            packets: 10,
+            began: Instant::now(),
+        };
+        let mut state = state_with(Some(stuck));
+        tokio::time::sleep(IDLE_LIMIT).await;
+        tty.send("Timeout\n").await.unwrap();
+        let ended = Instant::now();
+        within_an_hour(line.hang_up(&tty, &mut state)).await;
+        assert_eq!(ended.elapsed().as_secs(), 300);
+        assert_eq!(far.recv().await, Received::Data(Bytes::from_static(b"Timeout\r")));
+        assert_eq!(far.recv().await, Received::Closed(Close::normal()));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_caller_whose_output_is_still_going_out_is_hung_up_on_once_they_have_it() {
+        let Called { mut tty, line, mut far, over } = called();
+        let slow = OnePacketEvery {
+            interval: Duration::from_secs(60),
+            packets: 10,
+            began: Instant::now(),
+        };
+        let mut state = state_with(Some(slow));
+        let began = Instant::now();
+        let heard = tokio::spawn(async move {
+            let mut heard = Vec::new();
+            while let Received::Data(data) = far.recv().await {
+                heard.push(data);
+            }
+            over.cancel();
+            (heard, began.elapsed().as_secs())
+        });
+        tty.send("73 de N7LEM\n").await.unwrap();
+        within_an_hour(line.hang_up(&tty, &mut state)).await;
+        assert_eq!(heard.await.unwrap(), (vec![Bytes::from_static(b"73 de N7LEM\r")], 600));
     }
 }
