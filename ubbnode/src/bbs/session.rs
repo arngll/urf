@@ -8,7 +8,7 @@ use messagesd_client::{Error, Refusal};
 use urf::station;
 use urf::time::Clock;
 use urf_mail::message;
-use urf_mail::{Delivery, prefixed};
+use urf_mail::{Attachment, Delivery, prefixed};
 use userd_client::profile;
 
 use super::BbsConfig;
@@ -114,11 +114,25 @@ impl Bbs {
         to: &station::Id,
         requester: Requester,
     ) -> Result<SendResult, Error> {
-        let original = self.mail.messages.read(name, requester).await?;
+        let MessageContent { header, body, .. } = self.mail.messages.read(name, requester).await?;
+        let files = self.mail.messages.read_attachments(&header, requester).await?;
         self.mark_read(name, requester).await;
-        let dst = message::Destination::Station { to: to.into(), at: None };
-        self.store(message::Type::Personal, dst, original.header.subject.as_str(), original.body)
-            .await
+        let attachments = header
+            .attachments
+            .into_iter()
+            .zip(files)
+            .map(|(described, data)| Attachment::new(described.name, described.content_type, data))
+            .collect();
+        self.submit(Delivery {
+            msg_type: message::Type::Personal,
+            from: (&self.user).into(),
+            dst: message::Destination::Station { to: to.into(), at: None },
+            bid: None,
+            subject: header.subject,
+            body,
+            attachments,
+        })
+        .await
     }
 
     async fn mark_read(&self, name: &message::Name, requester: Requester) {
@@ -151,7 +165,7 @@ impl Bbs {
         subject: &str,
         body: impl Into<Bytes>,
     ) -> Result<SendResult, Error> {
-        let delivery = Delivery {
+        self.submit(Delivery {
             msg_type: kind,
             from: (&self.user).into(),
             dst,
@@ -159,7 +173,11 @@ impl Bbs {
             subject: subject.into(),
             body: body.into(),
             attachments: Vec::new(),
-        };
+        })
+        .await
+    }
+
+    async fn submit(&self, delivery: Delivery) -> Result<SendResult, Error> {
         let messages = &self.mail.messages;
         match messages.submit(delivery).await {
             Ok(Accepted::Stored(id)) => {
