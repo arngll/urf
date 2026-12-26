@@ -25,9 +25,9 @@ async fn run(attachment: Attachment, script: &str, typed: &'static [u8]) -> Vec<
         let mut heard = Vec::new();
         loop {
             match far.recv().await {
-                Ok(Received::Data(data)) => heard.extend_from_slice(&data),
+                Received::Data(data) => heard.extend_from_slice(&data),
                 closed => {
-                    assert_eq!(closed, Ok(Received::Closed(Close::normal())));
+                    assert_eq!(closed, Received::Closed(Close::normal()));
                     return heard;
                 }
             }
@@ -71,7 +71,7 @@ async fn hears(far: &mut Circuit, expected: &[u8]) {
     let mut heard = Vec::new();
     while heard.len() < expected.len() {
         match tokio::time::timeout(WITHIN, far.recv()).await.unwrap() {
-            Ok(Received::Data(data)) => heard.extend_from_slice(&data),
+            Received::Data(data) => heard.extend_from_slice(&data),
             other => panic!("{other:?} after {heard:?}"),
         }
     }

@@ -76,10 +76,7 @@ mod tests {
         io.push_bytes(b"FS Y\r\x01\x15\x17");
         let mut bridge = Bridge::new(io.tty());
 
-        assert_eq!(
-            bridge.recv().await,
-            Ok(Received::Data(Bytes::from_static(b"FS Y\r\x01\x15\x17")))
-        );
+        assert_eq!(bridge.recv().await, Received::Data(Bytes::from_static(b"FS Y\r\x01\x15\x17")));
     }
 
     #[tokio::test]

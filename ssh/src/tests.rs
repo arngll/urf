@@ -276,7 +276,7 @@ async fn a_client_that_sends_more_than_every_queue_holds_is_still_shown_output()
         }
         let mut typed = 0;
         while typed < pasted.len() + 6000 {
-            let Ok(urf::circuit::Received::Data(data)) = theirs.recv().await else {
+            let urf::circuit::Received::Data(data) = theirs.recv().await else {
                 panic!("after {typed}")
             };
             typed += data.len();

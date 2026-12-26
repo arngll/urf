@@ -337,7 +337,7 @@ mod tests {
         let messagesd = messagesd_holding(1);
         let fwd = messagesd.client.forward(&[]);
         let hangup = tokio::spawn(async move {
-            let Ok(Received::Data(_)) = far.recv().await else { panic!() };
+            let Received::Data(_) = far.recv().await else { panic!() };
             far.disconnect();
         });
 
@@ -366,7 +366,7 @@ mod tests {
         let hangup = tokio::spawn(async move {
             let mut frames = Frames::default();
             partner_handshake(&mut far, &mut frames, &reg).await.unwrap();
-            let Ok(Received::Data(_)) = far.recv().await else { panic!() };
+            let Received::Data(_) = far.recv().await else { panic!() };
             far.disconnect();
         });
 

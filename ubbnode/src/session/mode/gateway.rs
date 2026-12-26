@@ -223,7 +223,7 @@ mod tests {
     #[tokio::test]
     async fn data_goes_both_ways_and_a_line_goes_out_with_a_cr() {
         let (mut mode, _far, script, mut collected) = scripted();
-        script.send(Ok(Received::Data(Bytes::from("Hello from remote\n")))).await.unwrap();
+        script.send(Received::Data(Bytes::from("Hello from remote\n"))).await.unwrap();
         let mut io = MockIo::new();
         let user = io.feed();
         tokio::spawn(async move {
@@ -271,7 +271,7 @@ mod tests {
             after(10).await;
             user.send(Bytes::from("hello\r")).await.unwrap();
             let heard = far.recv().await;
-            assert_eq!(heard, Ok(Received::Data(Bytes::from("hello\r"))));
+            assert_eq!(heard, Received::Data(Bytes::from("hello\r")));
             far.send(Bytes::from("hi back\n")).await.unwrap();
             after(10).await;
             far.disconnect();
@@ -301,7 +301,7 @@ mod tests {
                 tokio::time::timeout(Duration::from_secs(60), sent).await.unwrap().unwrap();
             }
             for line in ["one\r", "two\r", "three\r"] {
-                assert_eq!(far.recv().await, Ok(Received::Data(Bytes::from(line))));
+                assert_eq!(far.recv().await, Received::Data(Bytes::from(line)));
             }
             user
         });
@@ -343,7 +343,7 @@ mod tests {
         let _user = io.feed();
         let close =
             Close { reason: Reason::LinkFailure, detail: "T1 retries exhausted".to_owned() };
-        script.send(Ok(Received::Closed(close))).await.unwrap();
+        script.send(Received::Closed(close)).await.unwrap();
         let mut state = test_state();
 
         assert_eq!(mode.run(io.tty(), &mut state).await, Some(Leave::Back));
@@ -361,9 +361,9 @@ mod tests {
         tokio::spawn(async move {
             after(10).await;
             let reset = Reset { reason: ResetReason::Remote, detail: String::new() };
-            script.send(Ok(Received::Reset(reset))).await.unwrap();
-            script.send(Ok(Received::Data(Bytes::from("still here\n")))).await.unwrap();
-            script.send(Ok(Received::Closed(Close::normal()))).await.unwrap();
+            script.send(Received::Reset(reset)).await.unwrap();
+            script.send(Received::Data(Bytes::from("still here\n"))).await.unwrap();
+            script.send(Received::Closed(Close::normal())).await.unwrap();
         });
         let mut state = test_state();
 
@@ -382,9 +382,9 @@ mod tests {
         tokio::spawn(async move {
             after(10).await;
             let loss = Loss::BoundExceeded;
-            script.send(Ok(Received::Lost(loss))).await.unwrap();
-            script.send(Ok(Received::Data(Bytes::from("still here\n")))).await.unwrap();
-            script.send(Ok(Received::Closed(Close::normal()))).await.unwrap();
+            script.send(Received::Lost(loss)).await.unwrap();
+            script.send(Received::Data(Bytes::from("still here\n"))).await.unwrap();
+            script.send(Received::Closed(Close::normal())).await.unwrap();
         });
         let mut state = test_state();
 
@@ -398,18 +398,6 @@ mod tests {
                 "Disconnected by remote\n"
             ]
         );
-    }
-
-    #[tokio::test]
-    async fn a_circuit_that_is_gone_says_so_and_goes_back() {
-        let (mut mode, _far, script, _collected) = scripted();
-        let mut io = MockIo::new();
-        let _user = io.feed();
-        drop(script);
-        let mut state = test_state();
-
-        assert_eq!(mode.run(io.tty(), &mut state).await, Some(Leave::Back));
-        assert_eq!(io.take_output().await, ["Connected\n", "Station gone\n"]);
     }
 
     #[tokio::test]
@@ -455,7 +443,7 @@ mod tests {
         tokio::spawn(async move {
             for line in ["one\n", "two\n", "three\n"] {
                 tokio::time::sleep(Duration::from_secs(200)).await;
-                script.send(Ok(Received::Data(Bytes::from(line)))).await.unwrap();
+                script.send(Received::Data(Bytes::from(line))).await.unwrap();
             }
             std::future::pending::<()>().await;
         });

@@ -33,7 +33,7 @@ impl Program {
     }
 
     async fn sent(&mut self) -> (Duration, Received) {
-        let received = self.caller.recv().await.unwrap();
+        let received = self.caller.recv().await;
         (self.started.elapsed(), received)
     }
 }

@@ -107,9 +107,9 @@ async fn rest(circuit: &mut Circuit) -> String {
     let mut heard = Vec::new();
     loop {
         match tokio::time::timeout(WITHIN, circuit.recv()).await.expect("it ends") {
-            Ok(Received::Data(data)) => heard.extend_from_slice(&data),
-            Ok(Received::Terminal(_)) => {}
-            Ok(Received::Closed(close)) => {
+            Received::Data(data) => heard.extend_from_slice(&data),
+            Received::Terminal(_) => {}
+            Received::Closed(close) => {
                 assert_eq!(close, Close::normal());
                 return String::from_utf8(heard).unwrap();
             }
@@ -122,8 +122,8 @@ async fn hears(circuit: &mut Circuit, expected: &str) {
     let mut heard = Vec::new();
     while heard.len() < expected.len() {
         match tokio::time::timeout(WITHIN, circuit.recv()).await.expect("it is said") {
-            Ok(Received::Data(data)) => heard.extend_from_slice(&data),
-            Ok(Received::Terminal(_)) => {}
+            Received::Data(data) => heard.extend_from_slice(&data),
+            Received::Terminal(_) => {}
             other => panic!("{other:?} before {expected:?}"),
         }
     }

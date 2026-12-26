@@ -261,8 +261,8 @@ mod tests {
                 received = far.recv() => received,
             };
             match received {
-                Ok(Received::Data(data)) => heard.extend_from_slice(&data),
-                Ok(Received::Terminal(_)) => {}
+                Received::Data(data) => heard.extend_from_slice(&data),
+                Received::Terminal(_) => {}
                 other => panic!("{other:?}"),
             }
         }
@@ -341,9 +341,9 @@ mod tests {
         assert!(tokio::time::timeout(Duration::from_secs(5), &mut bridged.done).await.is_err());
         bridged.done.abort();
         drop(bridged);
-        assert_eq!(far.recv().await, Ok(Received::Data(Bytes::from_static(b"73\r\n"))));
+        assert_eq!(far.recv().await, Received::Data(Bytes::from_static(b"73\r\n")));
         let ended = tokio::time::timeout(Duration::from_secs(5), far.recv()).await;
-        assert_eq!(ended.unwrap(), Ok(Received::Closed(urf::circuit::Close::normal())));
+        assert_eq!(ended.unwrap(), Received::Closed(urf::circuit::Close::normal()));
     }
 
     async fn hears(far: &mut Circuit, expected: &str) {
@@ -351,8 +351,8 @@ mod tests {
         while heard.len() < expected.len() {
             let received = tokio::time::timeout(Duration::from_secs(5), far.recv()).await;
             match received.expect("the output within five seconds") {
-                Ok(Received::Data(data)) => heard.extend_from_slice(&data),
-                Ok(Received::Terminal(_)) => {}
+                Received::Data(data) => heard.extend_from_slice(&data),
+                Received::Terminal(_) => {}
                 other => panic!("{other:?}"),
             }
         }

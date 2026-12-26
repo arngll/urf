@@ -115,7 +115,7 @@ async fn a_party_says_who_it_is_then_what_it_types_and_hears_the_station_until_i
     let party = Party::Caller { id: id("W1AW"), protocol: Protocol::Telnet, local_echo: true };
     let attached = attach(&Address::Unix(path), party, theirs).await.unwrap();
     let carried = tokio::spawn(attached.carry());
-    assert_eq!(ours.recv().await, Ok(Received::Data(Bytes::from_static(b"Welcome\r\n"))));
+    assert_eq!(ours.recv().await, Received::Data(Bytes::from_static(b"Welcome\r\n")));
 
     ours.send(Bytes::from_static(b"hello\r")).await.unwrap();
     let sender = ours.sender();

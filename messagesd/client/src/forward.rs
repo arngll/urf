@@ -391,15 +391,14 @@ mod tests {
         let reset = Reset { reason: ResetReason::Remote, detail: "SABM".to_owned() };
         let loss = Loss::Reassembly;
         let data = bytes::Bytes::from_static(b"FF\r");
-        assert_eq!(Gone::heard(Ok(Received::Data(data.clone()))), Ok(Some(data)));
+        assert_eq!(Gone::heard(Received::Data(data.clone())), Ok(Some(data)));
         assert_eq!(
-            Gone::heard(Ok(Received::Terminal(urf::circuit::Terminal::Binary(false)))),
+            Gone::heard(Received::Terminal(urf::circuit::Terminal::Binary(false))),
             Ok(None)
         );
-        assert_eq!(Gone::heard(Ok(Received::Reset(reset.clone()))), Err(Gone::Reset(reset)));
-        assert_eq!(Gone::heard(Ok(Received::Lost(loss))), Err(Gone::Lost(loss)));
-        assert_eq!(Gone::heard(Ok(Received::Closed(Close::normal()))), Err(Gone::HungUp));
-        assert_eq!(Gone::heard(Err(urf::circuit::Error::Disconnected)), Err(Gone::HungUp));
+        assert_eq!(Gone::heard(Received::Reset(reset.clone())), Err(Gone::Reset(reset)));
+        assert_eq!(Gone::heard(Received::Lost(loss)), Err(Gone::Lost(loss)));
+        assert_eq!(Gone::heard(Received::Closed(Close::normal())), Err(Gone::HungUp));
     }
 
     #[test]

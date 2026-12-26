@@ -319,7 +319,7 @@ async fn a_double_answers_from_a_circuit_pair_and_records_what_it_sends() {
     let (asked, far) = dialled.recv().await.unwrap();
     assert_eq!(asked, endpoint);
     far.sender().send(Bytes::from_static(b"hi")).await.unwrap();
-    assert_eq!(placed.circuit.recv().await, Ok(Received::Data(Bytes::from_static(b"hi"))));
+    assert_eq!(placed.circuit.recv().await, Received::Data(Bytes::from_static(b"hi")));
     let port = port::Name::parse("2m").unwrap();
     protocol
         .send_ui(&port, id("N7LEM"), id("ID"), &[], Bytes::from_static(b"N7LEM"))
@@ -414,7 +414,7 @@ async fn the_router_is_asked_about_a_call_before_it_is_answered() {
     assert_eq!(station.packetd.answers(), []);
     let mut circuit = soon(call.answer()).await.unwrap().circuit;
     station.packetd.send_on(0, Bytes::from_static(b"in"));
-    assert_eq!(soon(circuit.recv()).await, Ok(Received::Data(Bytes::from_static(b"in"))));
+    assert_eq!(soon(circuit.recv()).await, Received::Data(Bytes::from_static(b"in")));
     assert_eq!(station.packetd.answers().len(), 1);
 }
 
@@ -477,7 +477,7 @@ async fn a_station_that_stops_listening_keeps_its_registration_and_its_circuits(
     station.protocol.stop_listening();
     until(|| station.packetd.listening() == 0).await;
     station.packetd.send_on(0, Bytes::from_static(b"in"));
-    assert_eq!(soon(circuit.recv()).await, Ok(Received::Data(Bytes::from_static(b"in"))));
+    assert_eq!(soon(circuit.recv()).await, Received::Data(Bytes::from_static(b"in")));
     circuit.sender().send(Bytes::from_static(b"out")).await.unwrap();
     until(|| station.packetd.written(0).len() == 1).await;
     assert_eq!(station.protocol.ports().len(), 2);
@@ -619,7 +619,7 @@ async fn a_handed_calls_circuit_is_over_once_packetd_says_it_has_closed() {
     taken.circuit.disconnect();
     soon(taken.over.cancelled()).await;
     assert_eq!((packetd.written(0), packetd.disconnects(0)), (vec!["73".into()], 1));
-    assert_eq!(soon(taken.circuit.recv()).await, Ok(Received::Closed(Close::normal())));
+    assert_eq!(soon(taken.circuit.recv()).await, Received::Closed(Close::normal()));
 }
 
 #[tokio::test]
@@ -714,11 +714,11 @@ async fn what_came_before_a_circuit_closed_is_read_after_it_and_then_why_it_clos
     let late = circuit.send(Bytes::from_static(b"late")).await;
     assert_eq!(late, Err(crate::circuit::Error::Disconnected));
     for data in sent {
-        assert_eq!(circuit.recv().await, Ok(Received::Data(data.into())));
+        assert_eq!(circuit.recv().await, Received::Data(data.into()));
     }
     let timed_out = Close { reason: Reason::Timeout, detail: String::new() };
-    assert_eq!(circuit.recv().await, Ok(Received::Closed(timed_out.clone())));
-    assert_eq!(circuit.recv().await, Ok(Received::Closed(timed_out)));
+    assert_eq!(circuit.recv().await, Received::Closed(timed_out.clone()));
+    assert_eq!(circuit.recv().await, Received::Closed(timed_out));
 }
 
 #[tokio::test(start_paused = true)]
@@ -727,8 +727,8 @@ async fn what_came_before_this_side_hung_up_is_read_and_then_that_the_circuit_cl
     packetd.send_on(0, Bytes::from_static(b"one"));
     tokio::time::sleep(Duration::from_secs(1)).await;
     circuit.disconnect();
-    assert_eq!(circuit.recv().await, Ok(Received::Data(Bytes::from_static(b"one"))));
-    assert_eq!(circuit.recv().await, Ok(Received::Closed(Close::normal())));
+    assert_eq!(circuit.recv().await, Received::Data(Bytes::from_static(b"one")));
+    assert_eq!(circuit.recv().await, Received::Closed(Close::normal()));
 }
 
 const TWELVE: [&str; 12] =
@@ -754,10 +754,10 @@ async fn seconds_until_given_up(sender: &crate::circuit::Sender) -> u64 {
 async fn reads_all_twelve_and_the_timeout(circuit: &mut Circuit, between: Duration) {
     for data in TWELVE {
         tokio::time::sleep(between).await;
-        assert_eq!(circuit.recv().await, Ok(Received::Data(data.into())));
+        assert_eq!(circuit.recv().await, Received::Data(data.into()));
     }
     let timed_out = Close { reason: Reason::Timeout, detail: String::new() };
-    assert_eq!(circuit.recv().await, Ok(Received::Closed(timed_out)));
+    assert_eq!(circuit.recv().await, Received::Closed(timed_out));
 }
 
 #[tokio::test(start_paused = true)]

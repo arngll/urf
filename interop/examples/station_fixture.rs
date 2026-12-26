@@ -35,7 +35,7 @@ async fn echo_on_a_handed_call() {
     let mut call = Call::answer(connection, monitor).await.unwrap();
     call.circuit.send(environment().replace('\n', "\r").into()).await.unwrap();
     let mut held = Vec::new();
-    while let Ok(Received::Data(data)) = call.circuit.recv().await {
+    while let Received::Data(data) = call.circuit.recv().await {
         held.extend_from_slice(&data);
         for line in urf::circuit::lines(&mut held, b"\r\n") {
             let said = format!("you said: {}\r", String::from_utf8_lossy(&line));

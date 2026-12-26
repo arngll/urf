@@ -447,8 +447,8 @@ mod channel_adapter_tests {
         let (near, mut far) = pair(4);
         near.send(Bytes::from_static(b"73")).await.unwrap();
         near.hang_up().await;
-        assert_eq!(far.recv().await, Ok(Received::Data(Bytes::from_static(b"73"))));
-        assert_eq!(far.recv().await, Ok(Received::Closed(Close::normal())));
+        assert_eq!(far.recv().await, Received::Data(Bytes::from_static(b"73")));
+        assert_eq!(far.recv().await, Received::Closed(Close::normal()));
     }
 
     #[tokio::test]
@@ -456,8 +456,8 @@ mod channel_adapter_tests {
         let (a, mut b) = pair(4);
         a.send(Bytes::from_static(b"goodbye")).await.unwrap();
         a.disconnect();
-        assert_eq!(b.recv().await, Ok(Received::Data(Bytes::from_static(b"goodbye"))));
-        assert_eq!(b.recv().await, Ok(Received::Closed(Close::normal())));
+        assert_eq!(b.recv().await, Received::Data(Bytes::from_static(b"goodbye")));
+        assert_eq!(b.recv().await, Received::Closed(Close::normal()));
     }
 
     #[tokio::test]
@@ -466,27 +466,27 @@ mod channel_adapter_tests {
         a.send(Bytes::from_static(b"one")).await.unwrap();
         a.sender().set_terminal(Terminal::Binary(true)).await.unwrap();
         a.send(Bytes::from_static(b"two")).await.unwrap();
-        assert_eq!(b.recv().await, Ok(Received::Data(Bytes::from_static(b"one"))));
-        assert_eq!(b.recv().await, Ok(Received::Terminal(Terminal::Binary(true))));
-        assert_eq!(b.recv().await, Ok(Received::Data(Bytes::from_static(b"two"))));
+        assert_eq!(b.recv().await, Received::Data(Bytes::from_static(b"one")));
+        assert_eq!(b.recv().await, Received::Terminal(Terminal::Binary(true)));
+        assert_eq!(b.recv().await, Received::Data(Bytes::from_static(b"two")));
         b.sender().set_terminal(Terminal::LocalEcho(true)).await.unwrap();
-        assert_eq!(a.recv().await, Ok(Received::Terminal(Terminal::LocalEcho(true))));
+        assert_eq!(a.recv().await, Received::Terminal(Terminal::LocalEcho(true)));
     }
 
     #[tokio::test]
     async fn pair_delivers_both_directions() {
         let (mut a, mut b) = pair(4);
         a.send(Bytes::from_static(b"ping")).await.unwrap();
-        assert_eq!(b.recv().await, Ok(Received::Data(Bytes::from_static(b"ping"))));
+        assert_eq!(b.recv().await, Received::Data(Bytes::from_static(b"ping")));
         b.send(Bytes::from_static(b"pong")).await.unwrap();
-        assert_eq!(a.recv().await, Ok(Received::Data(Bytes::from_static(b"pong"))));
+        assert_eq!(a.recv().await, Received::Data(Bytes::from_static(b"pong")));
     }
 
     #[tokio::test]
     async fn disconnect_ends_conversation() {
         let (a, mut b) = pair(4);
         a.disconnect();
-        assert_eq!(b.recv().await, Ok(Received::Closed(Close::normal())));
+        assert_eq!(b.recv().await, Received::Closed(Close::normal()));
         assert_eq!(a.send(Bytes::from_static(b"x")).await, Err(Error::Disconnected));
     }
 
@@ -497,8 +497,8 @@ mod channel_adapter_tests {
         let failed = Close { reason: Reason::LinkFailure, detail: "connection reset".to_owned() };
         a.sender().close(failed.clone());
         a.sender().close(Close::normal());
-        assert_eq!(b.recv().await, Ok(Received::Data(Bytes::from_static(b"last"))));
-        assert_eq!(b.recv().await, Ok(Received::Closed(failed)));
+        assert_eq!(b.recv().await, Received::Data(Bytes::from_static(b"last")));
+        assert_eq!(b.recv().await, Received::Closed(failed));
         assert_eq!(a.send(Bytes::from_static(b"x")).await, Err(Error::Disconnected));
     }
 
@@ -514,9 +514,9 @@ mod channel_adapter_tests {
         a.send(Bytes::from_static(b"one")).await.unwrap();
         let mut flushed = asked_to_flush(&a).await;
         a.send(Bytes::from_static(b"two")).await.unwrap();
-        assert_eq!(b.recv().await, Ok(Received::Data(Bytes::from_static(b"one"))));
+        assert_eq!(b.recv().await, Received::Data(Bytes::from_static(b"one")));
         assert_eq!(flushed.try_recv(), Err(oneshot::error::TryRecvError::Empty));
-        assert_eq!(b.recv().await, Ok(Received::Data(Bytes::from_static(b"two"))));
+        assert_eq!(b.recv().await, Received::Data(Bytes::from_static(b"two")));
         assert_eq!(flushed.await, Ok(()));
     }
 
@@ -537,8 +537,8 @@ mod channel_adapter_tests {
         a.send(Bytes::from_static(b"one")).await.unwrap();
         let flushed = asked_to_flush(&a).await;
         b.disconnect();
-        assert_eq!(b.recv().await, Ok(Received::Data(Bytes::from_static(b"one"))));
-        assert_eq!(b.recv().await, Ok(Received::Closed(Close::normal())));
+        assert_eq!(b.recv().await, Received::Data(Bytes::from_static(b"one")));
+        assert_eq!(b.recv().await, Received::Closed(Close::normal()));
         assert!(flushed.await.is_err());
     }
 
@@ -584,10 +584,10 @@ mod channel_adapter_tests {
         pump(ours, Failing);
         assert_eq!(
             theirs.recv().await,
-            Ok(Received::Closed(Close {
+            Received::Closed(Close {
                 reason: Reason::LinkFailure,
                 detail: "connection reset".to_owned()
-            }))
+            })
         );
     }
 
@@ -601,13 +601,13 @@ mod channel_adapter_tests {
             delay: Duration::from_millis(250),
         };
         pump_resized(ours, output, Some(gathering), |_| {});
-        assert_eq!(theirs.recv().await, Ok(Received::Data(Bytes::from_static(b"73"))));
+        assert_eq!(theirs.recv().await, Received::Data(Bytes::from_static(b"73")));
         assert_eq!(
             theirs.recv().await,
-            Ok(Received::Closed(Close {
+            Received::Closed(Close {
                 reason: Reason::LinkFailure,
                 detail: "connection reset".to_owned()
-            }))
+            })
         );
     }
 
@@ -629,7 +629,7 @@ mod channel_adapter_tests {
         let mut heard = Vec::new();
         loop {
             tokio::time::sleep(between).await;
-            match circuit.recv().await.unwrap() {
+            match circuit.recv().await {
                 Received::Data(data) => heard.extend_from_slice(&data),
                 Received::Closed(close) => return (heard, close),
                 other => panic!("{other:?}"),
@@ -777,7 +777,7 @@ mod channel_adapter_tests {
         let mut typed = Vec::new();
         while typed.len() < 11 {
             match theirs.recv().await {
-                Ok(Received::Data(data)) => typed.extend_from_slice(&data),
+                Received::Data(data) => typed.extend_from_slice(&data),
                 other => panic!("{other:?} after {typed:?}"),
             }
         }
@@ -817,15 +817,15 @@ mod channel_adapter_tests {
         let began = tokio::time::Instant::now();
         relay(ours, gone).await;
         assert_eq!(began.elapsed().as_secs(), 60);
-        assert_eq!(theirs.recv().await, Ok(Received::Closed(Close::normal())));
+        assert_eq!(theirs.recv().await, Received::Closed(Close::normal()));
     }
 
     struct Clearing(tokio::sync::oneshot::Receiver<()>);
 
     #[async_trait::async_trait]
     impl Reader for Clearing {
-        async fn recv(&mut self) -> Result<Received, Error> {
-            Ok(Received::Closed(Close::normal()))
+        async fn recv(&mut self) -> Received {
+            Received::Closed(Close::normal())
         }
 
         async fn closed(&mut self) {
@@ -851,14 +851,14 @@ mod channel_adapter_tests {
     async fn a_pumped_stream_that_ends_ends_its_circuit_as_normal() {
         let (ours, mut theirs) = pair(4);
         pump(ours, tokio::io::join(tokio::io::empty(), tokio::io::sink()));
-        assert_eq!(theirs.recv().await, Ok(Received::Closed(Close::normal())));
+        assert_eq!(theirs.recv().await, Received::Closed(Close::normal()));
     }
 
     #[tokio::test]
     async fn dropped_peer_reads_as_clean_disconnect() {
         let (a, mut b) = pair(4);
         drop(a);
-        assert_eq!(b.recv().await, Ok(Received::Closed(Close::normal())));
+        assert_eq!(b.recv().await, Received::Closed(Close::normal()));
     }
 
     #[test]

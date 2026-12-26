@@ -312,7 +312,7 @@ mod tests {
                 .await
         });
 
-        assert_eq!(partner.recv().await, Ok(Received::Data(Bytes::from_static(b"FQ\r"))));
+        assert_eq!(partner.recv().await, Received::Data(Bytes::from_static(b"FQ\r")));
         partner.disconnect();
         assert_eq!(session.await.unwrap().unwrap(), End::PartnerDisconnects);
     }
@@ -322,8 +322,8 @@ mod tests {
         let mut got = Vec::new();
         loop {
             match partner.recv().await {
-                Ok(Received::Data(d)) => got.extend_from_slice(&d),
-                Ok(Received::Closed(_)) => return got,
+                Received::Data(d) => got.extend_from_slice(&d),
+                Received::Closed(_) => return got,
                 other => panic!("unexpected {other:?}"),
             }
         }
@@ -345,7 +345,7 @@ mod tests {
             let mut got = Vec::new();
             while !got.ends_with(b"FS +\r") {
                 match partner.recv().await {
-                    Ok(Received::Data(d)) => got.extend_from_slice(&d),
+                    Received::Data(d) => got.extend_from_slice(&d),
                     other => panic!("unexpected {other:?}"),
                 }
             }
@@ -402,7 +402,7 @@ mod tests {
         let mut got = Vec::new();
         while !got.ends_with(b"FS +\r") {
             match partner.recv().await {
-                Ok(Received::Data(d)) => got.extend_from_slice(&d),
+                Received::Data(d) => got.extend_from_slice(&d),
                 other => panic!("unexpected {other:?}"),
             }
         }
@@ -453,7 +453,7 @@ mod tests {
         let mut got = Vec::new();
         while !got.ends_with(b"FS +\r") {
             match partner.recv().await {
-                Ok(Received::Data(d)) => got.extend_from_slice(&d),
+                Received::Data(d) => got.extend_from_slice(&d),
                 other => panic!("unexpected {other:?}"),
             }
         }
@@ -467,8 +467,8 @@ mod tests {
         partner.send(Bytes::from(body)).await.unwrap();
         let closed = loop {
             match tokio::time::timeout(Duration::from_secs(60), partner.recv()).await {
-                Ok(Ok(Received::Data(d))) => got.extend_from_slice(&d),
-                Ok(Ok(Received::Closed(_))) => break true,
+                Ok(Received::Data(d)) => got.extend_from_slice(&d),
+                Ok(Received::Closed(_)) => break true,
                 Err(_) => break false,
                 Ok(other) => panic!("unexpected {other:?}"),
             }
@@ -527,7 +527,7 @@ mod tests {
         hang_up(&mut ours, End::PartnerDisconnects).await;
 
         assert_eq!(t0.elapsed(), Duration::from_secs(30));
-        assert_eq!(partner.recv().await, Ok(Received::Closed(Close::normal())));
+        assert_eq!(partner.recv().await, Received::Closed(Close::normal()));
     }
 
     #[tokio::test(start_paused = true)]
@@ -538,7 +538,7 @@ mod tests {
         hang_up(&mut ours, End::Disconnect).await;
 
         assert_eq!(t0.elapsed(), Duration::ZERO);
-        assert_eq!(partner.recv().await, Ok(Received::Closed(Close::normal())));
+        assert_eq!(partner.recv().await, Received::Closed(Close::normal()));
     }
 
     fn queued(msg_id: u32, to: &str, at_bbs: &str, size: usize) -> TxEntry {
@@ -568,7 +568,7 @@ mod tests {
             let mut got = Vec::new();
             while !got.windows(2).any(|w| w == b"F>") || !got.ends_with(b"\r") {
                 match partner.recv().await {
-                    Ok(Received::Data(d)) => got.extend_from_slice(&d),
+                    Received::Data(d) => got.extend_from_slice(&d),
                     other => panic!("unexpected {other:?}"),
                 }
             }
@@ -576,7 +576,7 @@ mod tests {
             let mut after = Vec::new();
             while !after.ends_with(b"FQ\r") {
                 match partner.recv().await {
-                    Ok(Received::Data(d)) => after.extend_from_slice(&d),
+                    Received::Data(d) => after.extend_from_slice(&d),
                     other => panic!("unexpected {other:?}"),
                 }
             }
@@ -626,7 +626,7 @@ mod tests {
 
     async fn called(
         queue: Vec<TxEntry>,
-        heard: Vec<Result<Received, urf::circuit::Error>>,
+        heard: Vec<Received>,
         hang_up: bool,
         idle: Duration,
     ) -> Called {
@@ -646,7 +646,7 @@ mod tests {
         let end = finish(&fwd, &partner.id, &mut ours, ledger, outcome).await;
         drop(ours);
         let mut sent = Vec::new();
-        while let Ok(Received::Data(data)) = far.recv().await {
+        while let Received::Data(data) = far.recv().await {
             sent.extend_from_slice(&data);
         }
         Called { end, sent, history: messagesd.hadr.destinations().await.unwrap() }
@@ -679,23 +679,22 @@ mod tests {
         urf::circuit::Reset { reason: urf::circuit::ResetReason::Remote, detail: "SABM".to_owned() }
     }
 
-    fn cut_off() -> [(Result<Received, urf::circuit::Error>, Gone); 4] {
+    fn cut_off() -> [(Received, Gone); 3] {
         [
-            (Ok(Received::Reset(reset())), Gone::Reset(reset())),
+            (Received::Reset(reset()), Gone::Reset(reset())),
             (
-                Ok(Received::Lost(urf::circuit::Loss::Reassembly)),
+                Received::Lost(urf::circuit::Loss::Reassembly),
                 Gone::Lost(urf::circuit::Loss::Reassembly),
             ),
-            (Ok(Received::Closed(Close::normal())), Gone::HungUp),
-            (Err(urf::circuit::Error::Disconnected), Gone::HungUp),
+            (Received::Closed(Close::normal()), Gone::HungUp),
         ]
     }
 
     #[tokio::test]
     async fn a_forward_ends_on_a_reset_a_loss_or_a_close_and_passes_a_terminal_setting_over() {
-        let terminal = || Ok(Received::Terminal(urf::circuit::Terminal::Binary(false)));
+        let terminal = || Received::Terminal(urf::circuit::Terminal::Binary(false));
         for (ending, why) in cut_off() {
-            let heard = vec![terminal(), Ok(greeting()), ending, Ok(greeting())];
+            let heard = vec![terminal(), greeting(), ending, greeting()];
             let Called { end, sent, .. } = called(vec![], heard, false, BBS_IDLE_TIME).await;
             assert!(matches!(&end, Err(Error::Gone(gone)) if *gone == why), "{end:?}");
             assert_eq!(
@@ -710,7 +709,7 @@ mod tests {
         for (ending, why) in cut_off() {
             let queue = vec![queued(42, "N7LEM", "GB7XYZ", 100)];
             let Called { history, .. } =
-                called(queue, vec![Ok(greeting()), ending], false, BBS_IDLE_TIME).await;
+                called(queue, vec![greeting(), ending], false, BBS_IDLE_TIME).await;
             let failed = PartnerStats { fail_count: 1, ..never_tried() };
             assert_eq!(history, [gb7xyz_through(failed)], "{why}");
         }
@@ -745,9 +744,9 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn a_session_that_the_partner_ends_with_fq_is_recorded_as_delivered() {
         let queue = vec![queued(42, "N7LEM", "GB7XYZ", 100)];
-        let quits = Ok(Received::Data(Bytes::from_static(b"FS -\rFQ\r")));
+        let quits = Received::Data(Bytes::from_static(b"FS -\rFQ\r"));
         let Called { end, history, .. } =
-            called(queue, vec![Ok(greeting()), quits], false, BBS_IDLE_TIME).await;
+            called(queue, vec![greeting(), quits], false, BBS_IDLE_TIME).await;
         assert!(matches!(end, Ok(End::Disconnect)), "{end:?}");
         let delivered = PartnerStats { success_count: 1, ..never_tried() };
         assert_eq!(history, [gb7xyz_through(delivered)]);

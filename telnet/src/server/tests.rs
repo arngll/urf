@@ -55,24 +55,24 @@ fn data(bytes: &'static [u8]) -> Received {
 #[tokio::test]
 async fn characters_and_the_negotiation_behind_them_reach_the_circuit_in_order() {
     let (mut caller, mut circuit, _bridge) = bridged(&[b'a', b'b', IAC, DONT, ECHO]).await;
-    assert_eq!(circuit.recv().await, Ok(data(b"ab")));
-    assert_eq!(circuit.recv().await, Ok(Received::Terminal(Terminal::LocalEcho(true))));
+    assert_eq!(circuit.recv().await, data(b"ab"));
+    assert_eq!(circuit.recv().await, Received::Terminal(Terminal::LocalEcho(true)));
 
     caller.write_all(&[IAC, DO, ECHO]).await.unwrap();
-    assert_eq!(circuit.recv().await, Ok(Received::Terminal(Terminal::LocalEcho(false))));
+    assert_eq!(circuit.recv().await, Received::Terminal(Terminal::LocalEcho(false)));
 
     caller.write_all(&[IAC, WILL, SGA]).await.unwrap();
     assert_eq!(heard(&mut caller, 3).await, [IAC, DONT, SGA]);
     caller.write_all(b"c").await.unwrap();
-    assert_eq!(circuit.recv().await, Ok(data(b"c")));
+    assert_eq!(circuit.recv().await, data(b"c"));
 }
 
 #[tokio::test]
 async fn each_line_end_reaches_the_circuit_as_one_carriage_return() {
     let (mut caller, mut circuit, _bridge) = bridged(b"one\r\ntwo\r").await;
-    assert_eq!(circuit.recv().await, Ok(data(b"one\rtwo\r")));
+    assert_eq!(circuit.recv().await, data(b"one\rtwo\r"));
     caller.write_all(b"\nthree\r\0").await.unwrap();
-    assert_eq!(circuit.recv().await, Ok(data(b"three\r")));
+    assert_eq!(circuit.recv().await, data(b"three\r"));
 }
 
 #[tokio::test]
@@ -82,16 +82,16 @@ async fn a_caller_is_read_octet_for_octet_from_its_agreeing_to_binary_to_its_end
     sender.set_terminal(Terminal::Binary(true)).await.unwrap();
     assert_eq!(heard(&mut caller, 6).await, [IAC, WILL, BINARY, IAC, DO, BINARY]);
     caller.write_all(b"a\r\n").await.unwrap();
-    assert_eq!(circuit.recv().await, Ok(data(b"a\r")));
+    assert_eq!(circuit.recv().await, data(b"a\r"));
     caller.write_all(&[IAC, WILL, BINARY, b'b', b'\r', b'\n', b'\r', 0]).await.unwrap();
-    assert_eq!(circuit.recv().await, Ok(data(b"b\r\n\r\0")));
+    assert_eq!(circuit.recv().await, data(b"b\r\n\r\0"));
 
     sender.set_terminal(Terminal::Binary(false)).await.unwrap();
     assert_eq!(heard(&mut caller, 6).await, [IAC, WONT, BINARY, IAC, DONT, BINARY]);
     caller.write_all(b"c\r\n").await.unwrap();
-    assert_eq!(circuit.recv().await, Ok(data(b"c\r\n")));
+    assert_eq!(circuit.recv().await, data(b"c\r\n"));
     caller.write_all(&[IAC, WONT, BINARY, b'd', b'\r', b'\n']).await.unwrap();
-    assert_eq!(circuit.recv().await, Ok(data(b"d\r")));
+    assert_eq!(circuit.recv().await, data(b"d\r"));
 }
 
 #[tokio::test]
@@ -141,10 +141,10 @@ async fn output_reaches_a_caller_who_has_typed_more_than_the_circuit_holds() {
     let hears = tokio::time::timeout(Duration::from_secs(60), heard(&mut caller, 2));
     assert_eq!(hears.await.expect("the output"), b"hi");
     for _ in 0..5 {
-        assert_eq!(circuit.recv().await, Ok(data(b"a")));
-        assert_eq!(circuit.recv().await, Ok(Received::Terminal(Terminal::LocalEcho(true))));
-        assert_eq!(circuit.recv().await, Ok(data(b"b")));
-        assert_eq!(circuit.recv().await, Ok(Received::Terminal(Terminal::LocalEcho(false))));
+        assert_eq!(circuit.recv().await, data(b"a"));
+        assert_eq!(circuit.recv().await, Received::Terminal(Terminal::LocalEcho(true)));
+        assert_eq!(circuit.recv().await, data(b"b"));
+        assert_eq!(circuit.recv().await, Received::Terminal(Terminal::LocalEcho(false)));
     }
 }
 
@@ -153,7 +153,7 @@ async fn a_caller_hanging_up_ends_its_circuit() {
     let (caller, mut circuit, bridge) = bridged(&[]).await;
     drop(caller);
     bridge.await.unwrap();
-    assert_eq!(circuit.recv().await, Ok(Received::Closed(Close::normal())));
+    assert_eq!(circuit.recv().await, Received::Closed(Close::normal()));
 }
 
 #[tokio::test(start_paused = true)]
@@ -259,7 +259,7 @@ async fn unwritable_ends_its_circuit(sent: Option<Terminal>) {
     }
     bridge(TelnetStream::new(Unwritable { typed: Vec::new() }), ours, &std::sync::OnceLock::new())
         .await;
-    assert_eq!(theirs.recv().await, Ok(Received::Closed(Close::normal())));
+    assert_eq!(theirs.recv().await, Received::Closed(Close::normal()));
 }
 
 #[tokio::test]
@@ -277,7 +277,7 @@ async fn a_negotiation_the_caller_cannot_be_answered_ends_its_circuit() {
     let (ours, mut theirs) = pair(8);
     let caller = Unwritable { typed: vec![IAC, WILL, SGA] };
     bridge(TelnetStream::new(caller), ours, &std::sync::OnceLock::new()).await;
-    assert_eq!(theirs.recv().await, Ok(Received::Closed(Close::normal())));
+    assert_eq!(theirs.recv().await, Received::Closed(Close::normal()));
 }
 
 const UNCHECKED: &str = "The station cannot check who you are right now. Call again later.\r\n";

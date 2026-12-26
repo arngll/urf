@@ -263,7 +263,7 @@ async fn a_call_placed_is_listed_on_its_session_until_it_ends() {
     let mut placed = calls.place(to_vk2dot()).await.unwrap();
     let (_, far) = far.recv().await.unwrap();
     far.send(Bytes::from_static(b"VK2DOT> ")).await.unwrap();
-    assert_eq!(placed.circuit.recv().await, Ok(Received::Data(Bytes::from_static(b"VK2DOT> "))));
+    assert_eq!(placed.circuit.recv().await, Received::Data(Bytes::from_static(b"VK2DOT> ")));
     assert_eq!(
         sessions.list().await.unwrap()[0].placed,
         Some(Listed {

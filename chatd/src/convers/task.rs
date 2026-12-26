@@ -443,7 +443,7 @@ mod tests {
                 return line;
             }
             match circuit.recv().await {
-                Ok(Received::Data(data)) => held.extend_from_slice(&data),
+                Received::Data(data) => held.extend_from_slice(&data),
                 other => panic!("the peer heard {other:?}"),
             }
         }
@@ -501,9 +501,9 @@ mod tests {
         cancel.cancel();
         drop(to_host);
 
-        assert_eq!(far.recv().await, Ok(Received::Data(Bytes::from_static(b"one\r"))));
-        assert_eq!(far.recv().await, Ok(Received::Data(Bytes::from_static(b"two\r"))));
-        assert_eq!(far.recv().await, Ok(Received::Closed(urf::circuit::Close::normal())));
+        assert_eq!(far.recv().await, Received::Data(Bytes::from_static(b"one\r")));
+        assert_eq!(far.recv().await, Received::Data(Bytes::from_static(b"two\r")));
+        assert_eq!(far.recv().await, Received::Closed(urf::circuit::Close::normal()));
     }
 
     #[tokio::test]

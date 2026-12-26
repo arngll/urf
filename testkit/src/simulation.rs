@@ -133,13 +133,13 @@ struct Reading {
 
 #[async_trait::async_trait]
 impl circuit::Reader for Reading {
-    async fn recv(&mut self) -> Result<Received, circuit::Error> {
+    async fn recv(&mut self) -> Received {
         tokio::select! {
             biased;
             event = self.events.recv() => {
-                Ok(event.unwrap_or_else(|| Received::Closed(Close::normal())))
+                event.unwrap_or_else(|| Received::Closed(Close::normal()))
             }
-            () = self.closed.cancelled() => Err(circuit::Error::Disconnected),
+            () = self.closed.cancelled() => Received::Closed(Close::normal()),
         }
     }
 }

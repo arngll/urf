@@ -452,7 +452,7 @@ fn ringing(caller: &str, called: &str) -> (Circuit, Box<Rung>) {
 async fn told(circuit: &mut Circuit) -> String {
     let mut heard = Vec::new();
     loop {
-        match circuit.recv().await.unwrap() {
+        match circuit.recv().await {
             Received::Data(data) => heard.extend_from_slice(&data),
             Received::Closed(close) => {
                 assert_eq!(close, Close::normal());

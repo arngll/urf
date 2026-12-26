@@ -98,8 +98,8 @@ async fn their_sid(circuit: &mut Circuit) -> Option<urf_forward::fbb::sid::SidFl
             }
         }
         match tokio::time::timeout(SID_WAIT, circuit.recv()).await {
-            Ok(Ok(Received::Data(data))) => heard.extend_from_slice(&data),
-            Ok(Ok(Received::Terminal(_))) => {}
+            Ok(Received::Data(data)) => heard.extend_from_slice(&data),
+            Ok(Received::Terminal(_)) => {}
             _ => return None,
         }
     }

@@ -48,9 +48,9 @@ impl End {
         let waited = tokio::time::timeout(Duration::from_secs(5), async {
             while self.heard.len() < expected.len() {
                 match self.circuit.recv().await {
-                    Ok(Received::Data(data)) => self.heard.extend_from_slice(&data),
-                    Ok(Received::Closed(_)) | Err(_) => break,
-                    Ok(_) => {}
+                    Received::Data(data) => self.heard.extend_from_slice(&data),
+                    Received::Closed(_) => break,
+                    _ => {}
                 }
             }
         })
@@ -64,9 +64,9 @@ impl End {
         let closed = tokio::time::timeout(Duration::from_secs(5), async {
             loop {
                 match self.circuit.recv().await {
-                    Ok(Received::Data(data)) => self.heard.extend_from_slice(&data),
-                    Ok(Received::Closed(_)) | Err(_) => return,
-                    Ok(_) => {}
+                    Received::Data(data) => self.heard.extend_from_slice(&data),
+                    Received::Closed(_) => return,
+                    _ => {}
                 }
             }
         })

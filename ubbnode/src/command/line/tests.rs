@@ -226,7 +226,7 @@ impl Caller {
         let mut heard = Vec::new();
         while heard.len() < expected.len() {
             match self.circuit.recv().await {
-                Ok(Received::Data(data)) => heard.extend_from_slice(&data),
+                Received::Data(data) => heard.extend_from_slice(&data),
                 other => panic!("{other:?} after {heard:?}"),
             }
         }

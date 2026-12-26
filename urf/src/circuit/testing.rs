@@ -2,16 +2,16 @@
 
 use tokio::sync::mpsc;
 
-use super::{Error, Reader};
-use crate::circuit::Received;
+use super::Reader;
+use crate::circuit::{Close, Received};
 
-pub struct Scripted(pub mpsc::Receiver<Result<Received, Error>>);
+pub struct Scripted(pub mpsc::Receiver<Received>);
 
 #[async_trait::async_trait]
 impl Reader for Scripted {
-    async fn recv(&mut self) -> Result<Received, Error> {
-        self.0.recv().await.unwrap_or(Err(Error::Disconnected))
+    async fn recv(&mut self) -> Received {
+        self.0.recv().await.unwrap_or_else(|| Received::Closed(Close::normal()))
     }
 }
 
-pub type Script = mpsc::Sender<Result<Received, Error>>;
+pub type Script = mpsc::Sender<Received>;

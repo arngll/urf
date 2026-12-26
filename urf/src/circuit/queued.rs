@@ -65,9 +65,9 @@ mod tests {
         }
         assert!(!queued.is_empty());
         let reads = async {
-            assert_eq!(theirs.recv().await, Ok(Received::Data(Bytes::from_static(b"one"))));
-            assert_eq!(theirs.recv().await, Ok(Received::Terminal(Terminal::LocalEcho(true))));
-            assert_eq!(theirs.recv().await, Ok(Received::Data(Bytes::from_static(b"two"))));
+            assert_eq!(theirs.recv().await, Received::Data(Bytes::from_static(b"one")));
+            assert_eq!(theirs.recv().await, Received::Terminal(Terminal::LocalEcho(true)));
+            assert_eq!(theirs.recv().await, Received::Data(Bytes::from_static(b"two")));
         };
         tokio::join!(queued.send(&sender), reads);
         assert!(queued.is_empty());

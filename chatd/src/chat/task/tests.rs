@@ -28,7 +28,7 @@ impl Peer {
                 return LinkMessage::parse(&line[..at]).expect("a line");
             }
             match self.circuit.recv().await {
-                Ok(Received::Data(data)) => self.held.extend_from_slice(&data),
+                Received::Data(data) => self.held.extend_from_slice(&data),
                 other => panic!(
                     "the peer heard {other:?} after {:?}",
                     String::from_utf8_lossy(&self.held)
@@ -304,5 +304,5 @@ async fn messages_queued_when_the_chat_stops_are_sent_on_a_link_before_it_closes
 
     let mut peer = Peer { circuit: far, held: Vec::new() };
     assert_eq!([peer.heard().await, peer.heard().await], [one, two]);
-    assert_eq!(peer.circuit.recv().await, Ok(Received::Closed(urf::circuit::Close::normal())));
+    assert_eq!(peer.circuit.recv().await, Received::Closed(urf::circuit::Close::normal()));
 }

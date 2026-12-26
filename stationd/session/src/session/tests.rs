@@ -72,7 +72,7 @@ async fn hears(far: &mut Circuit, expected: &str) {
     while heard.len() < expected.len() {
         let next = tokio::time::timeout(WITHIN, far.recv()).await;
         match next.unwrap_or_else(|_| panic!("only {heard:?}")) {
-            Ok(Received::Data(data)) => heard.extend_from_slice(&data),
+            Received::Data(data) => heard.extend_from_slice(&data),
             other => panic!("{other:?} after {heard:?}"),
         }
     }
@@ -241,7 +241,7 @@ async fn a_program_run_aside_is_no_session_and_its_errors_do_not_reach_the_calle
     far.send(bytes::Bytes::from_static(b"73\n")).await.unwrap();
     hears(&mut far, "73\n").await;
     tokio::time::timeout(WITHIN, running).await.expect("the program ends").unwrap();
-    assert!(matches!(far.recv().await, Ok(Received::Closed(_)) | Err(_)));
+    assert!(matches!(far.recv().await, Received::Closed(_)));
 }
 
 #[tokio::test]
@@ -261,7 +261,7 @@ async fn ending_the_callers_ends_a_program_run_aside_and_no_other_is_started() {
     running.await.unwrap();
     let (mut late, refused) = aside("echo up");
     tokio::time::timeout(WITHIN, refused).await.expect("nothing is started").unwrap();
-    assert!(matches!(late.recv().await, Ok(Received::Closed(_)) | Err(_)));
+    assert!(matches!(late.recv().await, Received::Closed(_)));
 }
 
 #[tokio::test]
@@ -323,7 +323,7 @@ async fn a_session_whose_program_cannot_be_run_is_not_left_in_userd() {
     let missing = Program { path: "/nonexistent/program".into(), ..shell("") };
     let (mut far, running) = calling(&sessions, missing);
     tokio::time::timeout(WITHIN, running).await.expect("the session ends").unwrap();
-    assert!(matches!(far.recv().await, Ok(Received::Closed(_)) | Err(_)));
+    assert!(matches!(far.recv().await, Received::Closed(_)));
     assert_eq!(sessions.list().await.unwrap(), []);
 }
 
@@ -377,7 +377,7 @@ async fn a_caller_is_told_the_station_is_shutting_down_and_no_program_is_started
     let (mut far, running) = calling(&sessions, shell(&format!("touch '{}'", started.display())));
     hears(&mut far, "The station is shutting down.\r").await;
     tokio::time::timeout(WITHIN, running).await.expect("the call ends").unwrap();
-    assert!(matches!(far.recv().await, Ok(Received::Closed(_)) | Err(_)));
+    assert!(matches!(far.recv().await, Received::Closed(_)));
     assert!(!started.exists());
 }
 
@@ -412,6 +412,6 @@ async fn ending_the_callers_ends_their_programs_and_their_connections() {
     assert!(relayed.is_finished() && over_the_air.is_finished());
     assert_eq!(packetd.read(&mut [0]).unwrap(), 0);
     let ended = tokio::time::timeout(WITHIN, far.recv()).await.expect("the circuit ends");
-    assert!(matches!(ended, Ok(Received::Closed(_)) | Err(_)), "{ended:?}");
+    assert!(matches!(ended, Received::Closed(_)), "{ended:?}");
     assert_eq!(sessions.list().await.unwrap(), []);
 }

@@ -19,7 +19,6 @@ async fn hear(far: &mut Circuit) -> Received {
     tokio::time::timeout(Duration::from_secs(3600), far.recv())
         .await
         .expect("the circuit hears something within the hour")
-        .expect("the circuit is up")
 }
 
 #[tokio::test(start_paused = true)]

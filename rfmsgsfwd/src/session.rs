@@ -240,8 +240,8 @@ mod tests {
 
         let ended = loop {
             match tokio::time::timeout(Duration::from_secs(3600), partner.recv()).await {
-                Ok(Ok(Received::Data(_))) => {}
-                Ok(Ok(Received::Closed(_))) => break Some(started.elapsed()),
+                Ok(Received::Data(_)) => {}
+                Ok(Received::Closed(_)) => break Some(started.elapsed()),
                 other => panic!("unexpected {other:?}"),
             }
         };
@@ -270,13 +270,13 @@ mod tests {
         config.connect_script = vec!["C RELAY".to_owned(), last_line.to_owned()];
         let session = tokio::spawn(forwarding(config, calls_tx).run());
         let (_, mut partner) = calls.recv().await.unwrap();
-        assert_eq!(partner.recv().await, Ok(Received::Data(format!("{last_line}\r").into())));
+        assert_eq!(partner.recv().await, Received::Data(format!("{last_line}\r").into()));
         partner.send(Bytes::from_static(said)).await.unwrap();
 
         let mut heard = Vec::new();
         while !heard.ends_with(b"FF\r") {
             match partner.recv().await {
-                Ok(Received::Data(data)) => heard.extend_from_slice(&data),
+                Received::Data(data) => heard.extend_from_slice(&data),
                 other => panic!("unexpected {other:?} after {heard:?}"),
             }
         }
@@ -342,20 +342,17 @@ mod tests {
         .await
         .unwrap();
         assert_eq!(completed.flags, ScriptFlags::default());
-        let Ok(Received::Data(sent)) = partner.recv().await else { panic!("no line") };
+        let Received::Data(sent) = partner.recv().await else { panic!("no line") };
         assert_eq!(sent, Bytes::from_static(b"C W1AW\r"));
     }
 
-    async fn scripted(
-        script: &[&str],
-        heard: Vec<Result<Received, urf::circuit::Error>>,
-    ) -> Result<ScriptFlags, Error> {
+    async fn scripted(script: &[&str], heard: Vec<Received>) -> Result<ScriptFlags, Error> {
         heard_then(script, heard, true).await
     }
 
     async fn heard_then(
         script: &[&str],
-        heard: Vec<Result<Received, urf::circuit::Error>>,
+        heard: Vec<Received>,
         hang_up: bool,
     ) -> Result<ScriptFlags, Error> {
         let (near, _far) = pair(16);
@@ -385,18 +382,18 @@ mod tests {
     #[tokio::test]
     async fn a_script_finishes_on_a_connected_line_split_across_frames() {
         let heard = vec![
-            Ok(Received::Terminal(urf::circuit::Terminal::Binary(false))),
-            Ok(Received::Data(bytes::Bytes::from_static(b"*** CONNECTED"))),
-            Ok(Received::Data(bytes::Bytes::from_static(b" to W1AW\r"))),
+            Received::Terminal(urf::circuit::Terminal::Binary(false)),
+            Received::Data(bytes::Bytes::from_static(b"*** CONNECTED")),
+            Received::Data(bytes::Bytes::from_static(b" to W1AW\r")),
         ];
         assert_eq!(scripted(&["C RELAY", "C W1AW"], heard).await.unwrap(), ScriptFlags::default());
     }
 
     #[tokio::test]
     async fn a_script_awaiting_a_line_ends_on_a_reset_a_loss_or_a_close() {
-        let ended = scripted(&["C RELAY", "C W1AW"], vec![Ok(Received::Reset(reset()))]).await;
+        let ended = scripted(&["C RELAY", "C W1AW"], vec![Received::Reset(reset())]).await;
         assert!(matches!(&ended, Err(Error::Gone(Gone::Reset(r))) if *r == reset()), "{ended:?}");
-        let ended = scripted(&["C RELAY", "C W1AW"], vec![Ok(Received::Lost(loss()))]).await;
+        let ended = scripted(&["C RELAY", "C W1AW"], vec![Received::Lost(loss())]).await;
         assert!(matches!(&ended, Err(Error::Gone(Gone::Lost(l))) if *l == loss()), "{ended:?}");
         let ended = scripted(&["C RELAY", "C W1AW"], vec![]).await;
         assert!(matches!(ended, Err(Error::Gone(Gone::HungUp))), "{ended:?}");
@@ -405,10 +402,9 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn a_script_pausing_ends_on_a_reset_a_loss_or_a_close() {
         let ended =
-            scripted(&["PAUSE 5", "C RELAY", "C W1AW"], vec![Ok(Received::Reset(reset()))]).await;
+            scripted(&["PAUSE 5", "C RELAY", "C W1AW"], vec![Received::Reset(reset())]).await;
         assert!(matches!(&ended, Err(Error::Gone(Gone::Reset(r))) if *r == reset()), "{ended:?}");
-        let ended =
-            scripted(&["PAUSE 5", "C RELAY", "C W1AW"], vec![Ok(Received::Lost(loss()))]).await;
+        let ended = scripted(&["PAUSE 5", "C RELAY", "C W1AW"], vec![Received::Lost(loss())]).await;
         assert!(matches!(&ended, Err(Error::Gone(Gone::Lost(l))) if *l == loss()), "{ended:?}");
         let ended = scripted(&["PAUSE 5", "C RELAY", "C W1AW"], vec![]).await;
         assert!(matches!(ended, Err(Error::Gone(Gone::HungUp))), "{ended:?}");
@@ -416,7 +412,7 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn what_is_heard_during_a_pause_is_read_as_the_lines_after_it() {
-        let heard = vec![Ok(Received::Data(bytes::Bytes::from_static(b"*** CONNECTED to W1AW\r")))];
+        let heard = vec![Received::Data(bytes::Bytes::from_static(b"*** CONNECTED to W1AW\r"))];
         assert_eq!(
             heard_then(&["PAUSE 5", "C RELAY", "C W1AW"], heard, false).await.unwrap(),
             ScriptFlags::default()

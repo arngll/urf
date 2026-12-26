@@ -143,7 +143,7 @@ mod tests {
         for line in ["1", "2", "3", "4"] {
             browser.send(Sent::Text(line.into())).await.unwrap();
         }
-        assert_eq!(theirs.recv().await, Ok(Received::Data(Bytes::from_static(b"1\r"))));
+        assert_eq!(theirs.recv().await, Received::Data(Bytes::from_static(b"1\r")));
         theirs.send(Bytes::from_static(b"hi")).await.unwrap();
         let (written, flushed) = oneshot::channel();
         theirs.sender().flush(written).await.unwrap();
@@ -152,7 +152,7 @@ mod tests {
         let flushed = tokio::time::timeout(WITHIN, flushed).await.expect("an answer");
         assert_eq!(flushed, Ok(()));
         for line in ["2\r", "3\r", "4\r"] {
-            assert_eq!(theirs.recv().await, Ok(Received::Data(line.into())));
+            assert_eq!(theirs.recv().await, Received::Data(line.into()));
         }
     }
 

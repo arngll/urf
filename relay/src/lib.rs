@@ -489,7 +489,7 @@ mod tests {
         assert_eq!(heard_until(&mut client, "\r\n").await, "Connected to W1AW\r\n");
         let (_endpoint, mut far) = calls.recv().await.expect("the call is placed");
         client.write_all(b"\n\nhello\r\n").await.unwrap();
-        assert_eq!(far.recv().await, Ok(Received::Data(bytes::Bytes::from_static(b"\nhello\r\n"))));
+        assert_eq!(far.recv().await, Received::Data(bytes::Bytes::from_static(b"\nhello\r\n")));
     }
 
     #[tokio::test]
@@ -666,10 +666,7 @@ mod tests {
         far.send(bytes::Bytes::from_static(b"[WL2K-5.0-B2FWIHJM$]\r")).await.unwrap();
         assert_eq!(heard_until(&mut client, "$]\r").await, "[WL2K-5.0-B2FWIHJM$]\r");
         client.write_all(b"; PQ: 1234\r").await.unwrap();
-        assert_eq!(
-            far.recv().await,
-            Ok(Received::Data(bytes::Bytes::from_static(b"; PQ: 1234\r")))
-        );
+        assert_eq!(far.recv().await, Received::Data(bytes::Bytes::from_static(b"; PQ: 1234\r")));
         far.disconnect();
         let mut rest = Vec::new();
         tokio::time::timeout(std::time::Duration::from_secs(5), client.read_to_end(&mut rest))
@@ -724,7 +721,7 @@ mod tests {
         assert_eq!(&heard, b"FF\r");
         let mut typed = 0;
         while typed < 1024 {
-            let Ok(Received::Data(data)) = far.recv().await else { panic!("after {typed}") };
+            let Received::Data(data) = far.recv().await else { panic!("after {typed}") };
             typed += data.len();
         }
         assert_eq!(typed, 1024);
