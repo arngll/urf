@@ -3897,6 +3897,18 @@ fn an_xid_crossing_ours_is_answered_with_what_the_two_offers_settle_on() {
 }
 
 #[test]
+fn a_receive_limit_not_believed_is_told_when_the_peers_xid_crosses_ours() {
+    let peer = NegotiatedParams::from(Configured {
+        max_info_len: NonZeroU16::new(128).unwrap(),
+        ..Configured::default()
+    });
+    let mut xid = remote_to_local::u_command(Unnumbered::Xid, Poll::Poll);
+    xid = xid.with_info(Bytes::from(super::super::xid::XidParams::from_params(&peer).encode()));
+    let (_, effects) = XidSent::new(Order::Figure).on_xid_command(&link_context(), &xid);
+    assert_eq!(effects.indications, vec![Indication::ReceiveLimitIgnored { octets: 128 }]);
+}
+
+#[test]
 fn a_link_runs_at_the_modulus_its_parameters_settled() {
     assert_eq!(link_context().modulus(), Modulus::Mod8);
     assert_eq!(ctx_with(NegotiatedParams::defaults_at(Modulus::Mod128)).modulus(), Modulus::Mod128);
