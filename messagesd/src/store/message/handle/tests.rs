@@ -728,6 +728,26 @@ fn messages_stored_together_keep_their_attachments() {
 }
 
 #[test]
+fn a_listed_message_has_its_attachments_as_one_looked_up_has() {
+    let store = test_store();
+    let mut new = make_message("WX", message::Type::Bulletin);
+    new.attachments =
+        vec![urf_mail::Attachment::new("map.gif".into(), "image/gif".into(), &b"GIF89a"[..])];
+    store.create_messages(vec![(new, "rain".to_owned())]).unwrap();
+    let map = [message::Attachment {
+        name: "map.gif".into(),
+        content_type: "image/gif".into(),
+        size: 6,
+    }];
+
+    let listed = store.list_bulletins("WX", message::Id(0), 10).unwrap();
+    assert_eq!(listed[0].header.attachments, map);
+    let sent = store.list_sent(&urf::station::testing::who("N7LEM"), message::Id(0), 10).unwrap();
+    assert_eq!(sent[0].header.attachments, map);
+    assert_eq!(store.all_headers().unwrap()[0].attachments, map);
+}
+
+#[test]
 fn of_messages_stored_together_none_is_stored_when_one_is_refused() {
     let store = test_store();
     let new = |bid| {
