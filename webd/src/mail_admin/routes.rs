@@ -25,6 +25,7 @@ use userd_client::auth::{Flags, Role};
 use userd_client::profile::{Change, Profile};
 
 use crate::auth::SysopAuth;
+use crate::file;
 
 use super::pages;
 
@@ -514,7 +515,7 @@ async fn handle_welcome_save(
     axum::Form(form): axum::Form<WelcomeSaveForm>,
 ) -> Page {
     let welcome_path = mail_data_dir(&state).join("WelcomeMsg.txt");
-    tokio::fs::write(&welcome_path, form.welcome.as_bytes()).await?;
+    file::replace(&welcome_path, &form.welcome).await?;
     Ok(pages::page_saved("Welcome message", state.station.bbs_id()))
 }
 

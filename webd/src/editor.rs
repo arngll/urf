@@ -6,14 +6,18 @@
 //! Uses maud compile-time templates with automatic escaping.
 //! Requires sysop authentication.
 
+use std::path::Path;
+
 use axum::extract::State;
 use axum::http::StatusCode;
 use axum::response::IntoResponse;
 use maud::{Html, html};
 use urf::station;
+use urf_config::{ConfigError, parse_kdl_station_config};
 
 use super::HttpState;
 use super::auth::SysopAuth;
+use super::file;
 use super::layout;
 
 // ---------------------------------------------------------------------------
@@ -136,24 +140,29 @@ pub(crate) async fn handle_editor_post(
         .into_response());
     };
 
-    match tokio::fs::write(&config_path, &form.content).await {
-        Ok(()) => Ok(page_editor(
-            &node_id,
-            &config_path.display().to_string(),
-            &form.content,
-            Some(Notice::Saved(
-                "Configuration saved successfully. Restart the node for changes to take effect.",
-            )),
-        )
-        .into_response()),
-        Err(e) => Ok(page_editor(
-            &node_id,
-            &config_path.display().to_string(),
-            &form.content,
-            Some(Notice::Failed(&format!("Error writing config: {e}"))),
-        )
-        .into_response()),
-    }
+    let saved = save(&config_path, &form.content).await.map_err(|e| e.to_string());
+    let notice = match &saved {
+        Ok(()) => Notice::Saved(
+            "Configuration saved successfully. Restart the node for changes to take effect.",
+        ),
+        Err(why) => Notice::Failed(why),
+    };
+    let path = config_path.display().to_string();
+    Ok(page_editor(&node_id, &path, &form.content, Some(notice)).into_response())
+}
+
+#[derive(Debug, thiserror::Error)]
+enum SaveError {
+    #[error("Not saved: {0}")]
+    Refused(#[from] ConfigError),
+    #[error("Error writing config: {0}")]
+    Write(#[from] std::io::Error),
+}
+
+async fn save(path: &Path, text: &str) -> Result<(), SaveError> {
+    parse_kdl_station_config(text)?;
+    file::replace(path, text).await?;
+    Ok(())
 }
 
 #[cfg(test)]

@@ -231,6 +231,25 @@ user when it is sent.  Opening the page makes nothing.  The list has a
 field in which the sysop types a callsign, and `webd` sends the browser on
 to that callsign's page.  Text that is not a callsign is answered with 400.
 
+## Files that the sysop edits
+
+The sysop edits two files on the web: the station's configuration, and the
+welcome message in the mail administration pages.  A station whose
+configuration was cut short does not start, so a save must never leave half
+a file behind.  `webd` writes the new text to another file in the same
+directory, syncs it to the disk and renames it over the old one
+(`webd::file::replace`).  If the disk is full, or `webd` is killed before the
+rename, the old file is still there, whole.  The new file has the mode of the
+one it replaces.  Because the file is replaced and not written to, the
+station's user needs permission to write to the directory, and a file that
+another user owned belongs to the station's user after a save.
+
+Before it saves the configuration, `webd` reads the text with the parser that
+every program uses.  Text that the parser refuses is not saved.  The page then
+shows the parser's message, and the text is still in the form to be corrected.
+The parser does not find every mistake: a file that the configuration names,
+such as a certificate, may still be missing when the station starts.
+
 ## Requests that another site sends
 
 A browser that has logged in to the sysop's pages sends the credentials
