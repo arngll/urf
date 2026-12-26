@@ -55,6 +55,7 @@ pub(super) fn allow(
     if *requester == Requester::Station {
         return Ok(());
     }
+    yours(may_read(requester, header), header)?;
     let sysop = requester.sees_all();
     match marking {
         Marking::Kill | Marking::Unkill => {

@@ -132,6 +132,11 @@ are in `messagesd/src/store/message/permission.rs`:
   mail take this from the same filter that says which messages a reader may
   read (`readable_by` in `selection.rs`), which is `may_read` written in
   SQL.
+- Nobody does anything to a message that they may not read, so `allow`
+  begins with `may_read`.  Until the sysop releases a held message, its
+  addressee can therefore not kill it or mark it read or unread, and is told
+  that the message is not theirs, as anyone else would be.  Its sender and
+  the sysop may do with it what they may do with any other.
 - A personal message or a bulletin may be killed and unkilled by the
   sysop, its sender and its addressee, and traffic only by the sysop.
 - A message is held and released only by the sysop.  The commands are
