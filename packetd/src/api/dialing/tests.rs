@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: ISC
 
 use urf::ax25::wire::NeighborLinked;
-use urf::packet::wire::Settings;
 use urf::rose::codec::packet::Lci;
 use urf::station::testing::id;
 

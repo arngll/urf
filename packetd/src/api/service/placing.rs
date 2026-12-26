@@ -5,7 +5,7 @@ use tonic::Status;
 use urf::packet::calls::{Ax25, Netrom, Protocol, Rose};
 use urf::packet::link::Link;
 use urf::packet::status;
-use urf::packet::wire::{Local, Malformed, Via};
+use urf::packet::wire::{Local, Malformed, Settings, Via};
 use urf::rose::codec::packet::Lci;
 use urf::station;
 use urf::{ax25, netrom, rose};
@@ -178,6 +178,7 @@ impl Service {
             self.0.switch.dial_along(key, route, mode, &dial.options).map(|session| Placed {
                 session,
                 carries,
+                live: Settings::default(),
                 established: Box::new(move |up| Ax25::established(&caller, up, &options, link)),
             });
         Ok(ready(placed.map_err(not_placed)))
@@ -219,6 +220,7 @@ impl Service {
         let carries = Ax25::carries(name, &caller, &options, &self.0.switch);
         let placed =
             route.place(&self.0.switch, source, dial, mode, listed).map(|session| Placed {
+                live: if session.rides() { options.clone() } else { Settings::default() },
                 session,
                 carries,
                 established: Box::new(move |up| Ax25::established(&caller, up, &options, link)),
@@ -270,7 +272,7 @@ impl Service {
                 let established = Netrom::established(&caller, up, &[], link);
                 netrom::wire::Established { local, ..established }
             });
-            Ok(Placed { session, established, carries: Carries::OnePid })
+            Ok(Placed { session, established, carries: Carries::OnePid, live: Settings::default() })
         }))
     }
 
@@ -307,7 +309,12 @@ impl Service {
         let session =
             thread.connect(local, dial.clone()).map_err(|crate::rose::NoRose| stopping())?;
         let established = Box::new(move |up: &_| Rose::established(&caller, up, &[], link));
-        Ok(ready(Ok(Placed { session, established, carries: Carries::OnePid })))
+        Ok(ready(Ok(Placed {
+            session,
+            established,
+            carries: Carries::OnePid,
+            live: Settings::default(),
+        })))
     }
 }
 

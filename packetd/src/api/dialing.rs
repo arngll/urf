@@ -9,7 +9,7 @@ use tokio::sync::{mpsc, oneshot};
 use tonic::Status;
 use urf::packet::calls::{Ax25, Cause, ConnectEvent, Netrom, Outcome, Protocol, Rose};
 use urf::packet::link::{Attempt, Link};
-use urf::packet::wire::{Local, Malformed};
+use urf::packet::wire::{Local, Malformed, Settings};
 use urf::station::{self, Pattern, Ssid};
 use urf::{ax25, netrom, rose};
 
@@ -182,6 +182,7 @@ pub(crate) struct Placed<P: Protocol> {
     pub(crate) session: Session,
     pub(crate) established: Established<P>,
     pub(crate) carries: Carries,
+    pub(crate) live: Settings<P::Setting>,
 }
 
 #[derive(Debug)]
@@ -323,13 +324,15 @@ impl<P: Dials> Call<P> {
         }
     }
 
-    async fn follow(&mut self, Placed { mut session, established, carries }: Placed<P>) -> Over<P> {
+    async fn follow(&mut self, placed: Placed<P>) -> Over<P> {
+        let Placed { mut session, established, carries, live } = placed;
         loop {
             tokio::select! {
                 biased;
                 said = session.recv() => match said {
                     Some(Received::Progress(said)) => self.report(said),
                     Some(Received::Connected(up)) => {
+                        session.set_all(&live).await;
                         let held = Up { session, heard: VecDeque::new(), inbound: false, carries };
                         let connected = self.table.connect(self.names, established(&up), held);
                         return connected

@@ -18,7 +18,7 @@ use super::{Number, Refused};
 use crate::acks::Elapsing;
 use crate::listener::Answer;
 use crate::pids::Carries;
-use crate::session::{self, Ask, Clear, Received, Tunes};
+use crate::session::{self, Clear, Received, Tunes};
 use crate::switch::{self, Discarded};
 
 const HEARD_MOST: usize = session::UP_CAPACITY;
@@ -69,9 +69,7 @@ impl<S: Tunes + Clone + Send + 'static> Waiting<S> {
             };
             match said {
                 Some(Received::Connected(established)) => {
-                    for setting in live.iter() {
-                        session.tune(Ask::Set(setting.clone())).await;
-                    }
+                    session.set_all(&live).await;
                     return Ok((established, Up { session, heard, inbound: true, carries }));
                 }
                 Some(Received::Closed(why)) => return Err(why),

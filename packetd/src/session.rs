@@ -39,7 +39,7 @@ use bytes::Bytes;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore, oneshot};
 
 use urf::packet::calls::SequenceNumbers;
-use urf::packet::wire::{Bounded, Setting};
+use urf::packet::wire::{Bounded, Setting, Settings};
 use urf::rose::codec::facility::Failed;
 use urf::rose::codec::packet::{Cause, InterruptData, Lci, ResetCause};
 use urf::station;
@@ -444,6 +444,7 @@ impl From<Asked> for Request {
 pub(crate) struct Session {
     reader: Reader,
     writer: Writer,
+    rides: bool,
 }
 
 /// The reading half of a session.
@@ -509,7 +510,7 @@ pub(crate) fn attach() -> (Attachment, Session) {
         carries: Carries::default(),
         _taking: Taking(room),
     };
-    (attachment, Session { reader, writer })
+    (attachment, Session { reader, writer, rides: false })
 }
 
 impl Attachment {
@@ -619,6 +620,20 @@ impl Session {
 
     pub(crate) async fn ended(&mut self) {
         self.reader.ended().await;
+    }
+
+    pub(crate) fn riding(self) -> Self {
+        Self { rides: true, ..self }
+    }
+
+    pub(crate) fn rides(&self) -> bool {
+        self.rides
+    }
+
+    pub(crate) async fn set_all<S: Tunes + Clone>(&self, settings: &Settings<S>) {
+        for setting in settings.iter() {
+            self.tune(Ask::Set(setting.clone())).await;
+        }
     }
 
     pub(crate) async fn tune<S: Tunes>(&self, ask: Ask<S>) -> Option<S> {

@@ -2268,7 +2268,7 @@ impl Handle {
         let registered = match self.get_or_insert_link(key, Entry::Link(entry)) {
             InsertOutcome::Inserted(registered) => registered,
             InsertOutcome::Existing(existing) => {
-                return if_linked.join(&existing, serve(attachment)).and(Ok(session));
+                return if_linked.join(&existing, serve(attachment)).and(Ok(session.riding()));
             }
             InsertOutcome::Held => return Err(CallRefused::AlreadyLinked),
             InsertOutcome::AtCapacity => return Err(CallRefused::AtCapacity),

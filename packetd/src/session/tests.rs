@@ -153,7 +153,7 @@ fn a_departed_link_is_reported_to_the_writer() {
 
 impl From<(Reader, Writer)> for Session {
     fn from((reader, writer): (Reader, Writer)) -> Self {
-        Self { reader, writer }
+        Self { reader, writer, rides: false }
     }
 }
 

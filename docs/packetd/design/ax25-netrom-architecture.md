@@ -7170,8 +7170,19 @@ a PID an endpoint lists joins the link there is
 refuses it with `Closed::AlreadyLinked` only when the link already has
 a circuit under that PID.  A text call is handed to the link there is
 in the same way, and joins it if the link has no text circuit and
-layer 3 does not use it, sending nothing.  A link is
-known by its port and the addresses at its two ends (`LinkKey`), so the
+layer 3 does not use it, sending nothing.  Such a call finds a link whose
+window, timers and idle timeout are already set, so its session says
+that it rides (`session::Session::rides`), and once the link has told it
+that it is connected its options are set on the link in turn
+(`Session::set_all`), as the options of an `Answer` to a call that rides
+a link are.  The link has one window and one set of timers for everyone
+on it, and the last value set holds for all.  An option that is settled
+only when a link is set up has no effect on a call that joins.  A call
+that makes a link brings its options to the link's birth instead,
+because setting them again after XID would undo what the two ends agreed
+there.
+
+A link is known by its port and the addresses at its two ends (`LinkKey`), so the
 same two stations may have a link on each of two ports.  A frame is for
 the link on the port it was heard on, if there is one, and otherwise for
 the port that answers to its destination.  The switch hands the
