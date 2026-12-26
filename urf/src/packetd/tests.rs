@@ -7,6 +7,7 @@ use bytes::Bytes;
 use packet_api::v1::bind_request;
 use station_api::v1::{FindReply, FindRequest, lookup_server};
 use tokio::sync::{broadcast, mpsc, oneshot};
+use tokio::time::Instant;
 use tonic::{Request, Response, Status};
 
 use super::*;
@@ -670,7 +671,8 @@ async fn hanging_up_returns_once_packetd_has_what_was_sent_and_has_closed_the_ci
         packetd.send_on(0, Bytes::from_static(b"unread"));
     }
     taken.circuit.send(Bytes::from_static(b"73")).await.unwrap();
-    soon(taken.circuit.hang_up()).await;
+    let hung_up = soon(taken.circuit.hang_up(Instant::now(), Duration::from_secs(300))).await;
+    assert_eq!(hung_up, Ok(()));
     assert_eq!((packetd.written(0), packetd.disconnects(0)), (vec!["73".into()], 1));
 }
 

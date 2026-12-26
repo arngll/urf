@@ -476,12 +476,15 @@ mod channel_adapter_tests {
     use std::time::Duration;
 
     use super::*;
+    use crate::circuit::testing::OnePacketEvery;
+
+    const LIMIT: Duration = Duration::from_secs(300);
 
     #[tokio::test]
     async fn hanging_up_an_in_memory_circuit_ends_it_for_the_far_end_after_what_was_sent() {
         let (near, mut far) = pair(4);
         near.send(Bytes::from_static(b"73")).await.unwrap();
-        near.hang_up().await;
+        assert_eq!(near.hang_up(Instant::now(), LIMIT).await, Ok(()));
         assert_eq!(far.recv().await, Received::Data(Bytes::from_static(b"73")));
         assert_eq!(far.recv().await, Received::Closed(Close::normal()));
     }
@@ -875,6 +878,52 @@ mod channel_adapter_tests {
         async fn closed(&mut self) {
             let _ = (&mut self.0).await;
         }
+    }
+
+    struct HungUp {
+        waited: Result<(), Idle>,
+        seconds: u64,
+        aborted: bool,
+    }
+
+    async fn hung_up_over(outbound: OnePacketEvery, clears_after: Option<Duration>) -> HungUp {
+        let (cleared, clearing) = oneshot::channel();
+        let (sent, _to_send) = mpsc::channel(1);
+        let ending = Ending::default();
+        let sender = Sender::ending_with(sent, ending.clone());
+        let circuit =
+            Circuit::new(sender, Box::new(Clearing(clearing))).observed_by(Arc::new(outbound));
+        let far_end = ending.clone();
+        tokio::spawn(async move {
+            far_end.closed.cancelled().await;
+            match clears_after {
+                Some(taken) => tokio::time::sleep(taken).await,
+                None => far_end.aborted.cancelled().await,
+            }
+            cleared.send(()).unwrap();
+        });
+        let began = Instant::now();
+        let waited = circuit.hang_up(began, LIMIT).await;
+        let seconds = began.elapsed().as_secs();
+        HungUp { waited, seconds, aborted: ending.aborted.is_cancelled() }
+    }
+
+    fn a_packet_every(seconds: u64) -> OnePacketEvery {
+        let interval = Duration::from_secs(seconds);
+        OnePacketEvery { interval, packets: 10, began: Instant::now() }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_circuit_whose_far_end_takes_nothing_is_aborted_at_the_limit() {
+        let HungUp { waited, seconds, aborted } = hung_up_over(a_packet_every(86_400), None).await;
+        assert_eq!((waited, seconds, aborted), (Err(Idle(LIMIT)), 300, true));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_circuit_whose_far_end_takes_everything_slowly_is_disconnected_in_order() {
+        let taken = Some(Duration::from_secs(600));
+        let HungUp { waited, seconds, aborted } = hung_up_over(a_packet_every(60), taken).await;
+        assert_eq!((waited, seconds, aborted), (Ok(()), 600, false));
     }
 
     #[tokio::test(start_paused = true)]

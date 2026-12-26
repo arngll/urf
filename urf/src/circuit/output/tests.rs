@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: ISC
 
-use std::future::{pending, ready};
+use std::future::pending;
 
 use super::*;
 use crate::circuit::testing::OnePacketEvery;
@@ -8,8 +8,7 @@ use crate::circuit::testing::OnePacketEvery;
 const LIMIT: Duration = Duration::from_secs(300);
 
 fn output(outbound: Option<OnePacketEvery>) -> Output {
-    let outbound = outbound.map(|outbound| Arc::new(outbound) as Arc<dyn Outbound>);
-    Output::new(ready(Ok::<(), Error>(())), outbound)
+    Output::of(outbound.map(|outbound| Arc::new(outbound) as Arc<dyn Outbound>))
 }
 
 async fn seconds_until_idle(outbound: Option<OnePacketEvery>) -> u64 {
