@@ -11,7 +11,7 @@
 
 pub(crate) mod answering;
 
-use super::{Bridge, Leave, MailHandles, Mode};
+use super::{Bridge, Leave, MailHandles, Mode, NO_LIMIT};
 use crate::session::State;
 use async_trait::async_trait;
 use urf_term::Tty;
@@ -25,14 +25,14 @@ impl AbtpMode {
         Self { mail }
     }
 
-    async fn run_inner(&self, tty: &mut Tty, state: &State) -> Option<Leave> {
+    async fn run_inner(&self, tty: &mut Tty, state: &mut State) -> Option<Leave> {
         let answering = answering::Answering {
             forward: &self.mail.forward,
             auth: &self.mail.auth,
             remote: state.id,
-            idle: state.idle_timeout,
+            idle: NO_LIMIT,
         };
-        answering::answer(&answering, &mut Bridge::new(tty)).await;
+        answering::answer(&answering, &mut Bridge::new(tty, state)).await;
         None
     }
 }

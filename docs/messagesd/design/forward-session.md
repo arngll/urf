@@ -398,6 +398,12 @@ circuit and dispatches to the current phase:
   nothing for the idle time, ends the session with an error that carries
   the reason, a `messagesd_client::forward::Gone`.  The connect script
   and the ABTP runners read the circuit in the same way (`Gone::heard`).
+- The runner reads and writes through a `Link`, and either may fail with
+  a `Gone` of the link's own.  `rfmsgsfwd` and `relay` give the runner an
+  idle time, which it applies to each read.  A `ubbnode` session gives it
+  no limit.  Its `Link` ends a read or a write when the session is idle,
+  because the session knows whether its output is still going out
+  ([session-modes](../../ubbnode/design/session-modes.md)).
 - On `Transition::Decide(deciding)` the runner calls
   `fwd.dispositions(...)`, then `deciding.decide(...)`, before it reads
   more.

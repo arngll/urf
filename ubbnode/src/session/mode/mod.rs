@@ -36,20 +36,23 @@ use std::future::Future;
 use std::pin::Pin;
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use tokio::sync::broadcast;
 use urf::station;
 use urf::transport::Called;
 use urf_forward::fbb::sid::SidFlags;
 
-use super::State;
+use super::{State, Stopped};
 use async_trait::async_trait;
 use bytes::Bytes;
+use messagesd_client::forward::Gone;
 use messagesd_client::forward::session::Link;
-use urf::circuit;
-use urf::circuit::{Close, Received};
+use urf::circuit::Received;
 use urf_term::Tty;
 use userd_client::sessions::Lines;
+
+const NO_LIMIT: Duration = Duration::MAX;
 
 /// Adapts a session's [`Tty`] to a [`Link`].
 ///
@@ -61,28 +64,41 @@ use userd_client::sessions::Lines;
 /// and returns whatever the line codec still held.
 pub(super) struct Bridge<'a> {
     tty: &'a mut Tty,
+    state: &'a mut State,
 }
 
 impl<'a> Bridge<'a> {
-    pub(super) fn new(tty: &'a mut Tty) -> Self {
-        Self { tty }
+    pub(super) fn new(tty: &'a mut Tty, state: &'a mut State) -> Self {
+        Self { tty, state }
     }
 }
 
 impl Link for Bridge<'_> {
-    async fn recv(&mut self) -> Received {
+    async fn recv(&mut self) -> Result<Received, Gone> {
         let mut chunk = [0u8; 4096];
-        match self.tty.read_raw_bytes(&mut chunk).await {
-            Ok(0) | Err(urf_term::Error::Disconnected) => Received::Closed(Close::normal()),
-            Ok(n) => Received::Data(Bytes::copy_from_slice(&chunk[..n])),
+        let output = self.state.output(self.tty);
+        let read = self.state.unless_idle(output, self.tty.read_raw_bytes(&mut chunk)).await;
+        let n = read.map_err(gone)?;
+        if n == 0 {
+            return Err(Gone::HungUp);
         }
+        self.state.touch();
+        Ok(Received::Data(Bytes::copy_from_slice(&chunk[..n])))
     }
 
-    async fn send(&mut self, data: Bytes) -> Result<(), circuit::Error> {
-        self.tty.send_raw(&data).await.map_err(|_| circuit::Error::Disconnected)
+    async fn send(&mut self, data: Bytes) -> Result<(), Gone> {
+        let output = self.state.output_once_quiet(self.tty);
+        self.state.unless_idle(output, self.tty.send_raw(&data)).await.map_err(gone)
     }
 
     async fn close(&mut self) {}
+}
+
+fn gone(stopped: Stopped) -> Gone {
+    match stopped {
+        Stopped::Idle(limit) => Gone::Silent(limit),
+        Stopped::Tty(urf_term::Error::Disconnected) => Gone::HungUp,
+    }
 }
 
 /// Which mode to transition to.

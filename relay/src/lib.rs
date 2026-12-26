@@ -36,6 +36,7 @@ use urf_forward::fbb::sid;
 use urf_forward::fbb::sid::Offer;
 use urf_forward::session::End;
 
+use messagesd_client::forward::Gone;
 use messagesd_client::forward::session as forward;
 
 use messagesd_client::forward::session::Link;
@@ -216,20 +217,20 @@ impl<S: AsyncWrite + Unpin> AsyncWrite for Wire<S> {
 }
 
 impl<S: AsyncRead + AsyncWrite + Unpin + Send> Link for Wire<S> {
-    async fn recv(&mut self) -> Received {
+    async fn recv(&mut self) -> Result<Received, Gone> {
         let mut data = BytesMut::with_capacity(CHUNK);
-        match self.read_buf(&mut data).await {
+        Ok(match self.read_buf(&mut data).await {
             Ok(0) => Received::Closed(Close::normal()),
             Ok(_) => Received::Data(data.freeze()),
             Err(e) => {
                 let detail = e.to_string();
                 Received::Closed(Close { reason: Reason::LinkFailure, detail })
             }
-        }
+        })
     }
 
-    async fn send(&mut self, data: bytes::Bytes) -> Result<(), circuit::Error> {
-        self.io.write_all(&data).await.map_err(|_| circuit::Error::Disconnected)
+    async fn send(&mut self, data: bytes::Bytes) -> Result<(), Gone> {
+        self.io.write_all(&data).await.map_err(|_| Gone::HungUp)
     }
 
     async fn close(&mut self) {

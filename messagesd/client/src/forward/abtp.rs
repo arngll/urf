@@ -34,7 +34,7 @@ impl Frames {
                 return Ok(frame);
             }
             let received =
-                tokio::time::timeout(wait, link.recv()).await.map_err(|_| Gone::Silent(wait))?;
+                tokio::time::timeout(wait, link.recv()).await.map_err(|_| Gone::Silent(wait))??;
             self.take(received)?;
         }
     }

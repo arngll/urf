@@ -27,8 +27,6 @@ use urf_mail::message;
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
     #[error(transparent)]
-    Transport(#[from] urf::circuit::Error),
-    #[error(transparent)]
     Forward(#[from] crate::Error),
     #[error(transparent)]
     Refused(#[from] Rejection),
@@ -87,21 +85,18 @@ impl Ledger {
 }
 
 pub trait Link: Send {
-    fn recv(&mut self) -> impl std::future::Future<Output = Received> + Send;
-    fn send(
-        &mut self,
-        data: Bytes,
-    ) -> impl std::future::Future<Output = Result<(), circuit::Error>> + Send;
+    fn recv(&mut self) -> impl std::future::Future<Output = Result<Received, Gone>> + Send;
+    fn send(&mut self, data: Bytes) -> impl std::future::Future<Output = Result<(), Gone>> + Send;
     fn close(&mut self) -> impl std::future::Future<Output = ()> + Send;
 }
 
 impl Link for Circuit {
-    async fn recv(&mut self) -> Received {
-        Self::recv(self).await
+    async fn recv(&mut self) -> Result<Received, Gone> {
+        Ok(Self::recv(self).await)
     }
 
-    async fn send(&mut self, data: Bytes) -> Result<(), circuit::Error> {
-        Self::send(self, data).await
+    async fn send(&mut self, data: Bytes) -> Result<(), Gone> {
+        Self::send(self, data).await.map_err(|circuit::Error::Disconnected| Gone::HungUp)
     }
 
     async fn close(&mut self) {
@@ -160,7 +155,7 @@ pub async fn finish<L: Link, E>(
 
 pub async fn hang_up<L: Link>(l4: &mut L, end: End) {
     if end == End::PartnerDisconnects {
-        let gone = async { while let Received::Data(_) = l4.recv().await {} };
+        let gone = async { while let Ok(Received::Data(_)) = l4.recv().await {} };
         let _ = tokio::time::timeout(HANGUP_WAIT, gone).await;
     }
     l4.close().await;
@@ -226,7 +221,7 @@ async fn run_phases<L: Link>(
 async fn next_data<L: Link>(l4: &mut L, idle: Duration) -> Result<Bytes, Gone> {
     loop {
         let received =
-            tokio::time::timeout(idle, l4.recv()).await.map_err(|_| Gone::Silent(idle))?;
+            tokio::time::timeout(idle, l4.recv()).await.map_err(|_| Gone::Silent(idle))??;
         if let Some(data) = Gone::heard(received)? {
             return Ok(data);
         }

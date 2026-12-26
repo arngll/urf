@@ -20,7 +20,7 @@ use messagesd_client::forward::session as forward;
 use urf_forward::fbb::sid::SidFlags;
 use urf_term::Tty;
 
-use super::{Bridge, Leave, MailHandles, Mode};
+use super::{Bridge, Leave, MailHandles, Mode, NO_LIMIT};
 use async_trait::async_trait;
 
 /// Inbound FBB relay mode.
@@ -43,15 +43,14 @@ impl FbbRelayMode {
 impl Mode for FbbRelayMode {
     async fn run(&mut self, tty: &mut Tty, state: &mut State) -> Option<Leave> {
         let label = format!("BBS {}", state.id);
-        let idle = state.idle_timeout;
-        let mut bridge = Bridge::new(tty);
+        let remote = state.id;
         let outcome = forward::answer(
             &self.mail.forward,
-            &state.id,
-            &mut bridge,
+            &remote,
+            &mut Bridge::new(tty, state),
             &self.ours,
             &self.theirs,
-            idle,
+            NO_LIMIT,
         )
         .await;
         match outcome {
@@ -82,16 +81,19 @@ mod tests {
     async fn a_kill_character_in_a_block_is_data() {
         let mut io = MockIo::new();
         io.push_bytes(b"FS Y\r\x01\x15\x17");
-        let mut bridge = Bridge::new(io.tty());
+        let mut state = test_state();
+        let mut bridge = Bridge::new(io.tty(), &mut state);
 
-        assert_eq!(bridge.recv().await, Received::Data(Bytes::from_static(b"FS Y\r\x01\x15\x17")));
+        let block = Bytes::from_static(b"FS Y\r\x01\x15\x17");
+        assert_eq!(bridge.recv().await, Ok(Received::Data(block)));
     }
 
     #[tokio::test]
     async fn what_is_written_reaches_the_caller_as_it_is() {
         let mut io = MockIo::new();
         {
-            let mut bridge = Bridge::new(io.tty());
+            let mut state = test_state();
+            let mut bridge = Bridge::new(io.tty(), &mut state);
             bridge.send(Bytes::from_static(b"FS Y\r")).await.unwrap();
         }
         assert_eq!(io.take_output().await, vec!["FS Y\r".to_owned()]);

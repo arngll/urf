@@ -23,7 +23,7 @@ pub enum Refusal {
     #[error("{0} has no password here")]
     NoPassword(station::Id),
     #[error(transparent)]
-    Link(#[from] urf::circuit::Error),
+    Gone(#[from] Gone),
 }
 
 pub struct Answering<'a> {
@@ -51,11 +51,7 @@ pub async fn answer(answering: &Answering<'_>, link: &mut impl Link) {
     loop {
         let frame = match frames.next(link, answering.idle).await {
             Ok(frame) => frame,
-            Err(Gone::HungUp) => return,
-            Err(gone) => {
-                log::warn!("ABTP {remote}: {gone}");
-                return;
-            }
+            Err(gone) => return ended(&remote, &gone),
         };
         let steps = match inbound.on_frame(&frame) {
             Ok(steps) => steps,
@@ -79,11 +75,17 @@ pub async fn answer(answering: &Answering<'_>, link: &mut impl Link) {
                 }
             };
             for frame in out {
-                if link.send(framed(&frame)).await.is_err() {
-                    return;
+                if let Err(gone) = link.send(framed(&frame)).await {
+                    return ended(&remote, &gone);
                 }
             }
         }
+    }
+}
+
+fn ended(remote: &station::Id, gone: &Gone) {
+    if *gone != Gone::HungUp {
+        log::warn!("ABTP {remote}: {gone}");
     }
 }
 

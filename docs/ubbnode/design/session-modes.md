@@ -264,9 +264,10 @@ way to the user, because a listing of 40 KB takes five minutes or more at
 1200 baud and the user has nothing to type meanwhile.  Text that arrives
 from a station the user has called is activity as well.  The modes that
 read lines (the node, the BBS, a call, chat and CONVERS) all follow this
-rule, and so does a DIDADIT transfer.  Whatever arrives in a
-transfer is activity, and the wait for the other side's answer is counted
-from when the last block has gone out, not from when it was queued.
+rule, and so do a DIDADIT transfer and the FBB and ABTP modes.  Whatever
+arrives in a transfer or from a forwarding partner is activity, and the wait
+for the other side's answer is counted from when the last of our output has
+gone out, not from when it was queued.
 
 Whether text is still on its way depends on what carries the session.  When
 `ubbnode` has the circuit itself, writing and flushing say little: the
@@ -288,7 +289,13 @@ the terminal has gone, or when the session has been idle for its limit.
 Output that moves during the wait is activity here as well.  A session
 whose text the terminal did not take ends, and does not go back to an
 earlier mode, because that mode could not write to the terminal either.  A
-call the user had placed is hung up with it.
+call the user had placed is hung up with it.  FBB and ABTP write to a
+partner by the same rule, so the mode ends at the limit when the partner has
+stopped reading, and the messages it had not acknowledged stay queued.  The
+protocol code they share with `rfmsgsfwd` and `relay` has a limit of its own
+for each read.  The two modes set none there, because it would count from
+when our output was queued
+([forward-session](../../messagesd/design/forward-session.md)).
 
 The question is only worth asking once the terminal has passed on what it
 holds, so `Output` begins with a flush.  After a prompt it flushes at once,
