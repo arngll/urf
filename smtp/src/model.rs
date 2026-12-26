@@ -6,6 +6,7 @@ use proptest::prelude::*;
 use super::{Response, Session};
 use urf::station;
 use urf_mail::message;
+use urf_mail::message::testing::recipient;
 
 #[derive(Debug, Clone)]
 enum Op {
@@ -87,10 +88,10 @@ fn line(op: &Op) -> String {
 
 fn destination(i: usize) -> message::Destination {
     match i {
-        0 => message::Destination::Station { to: "W1AW".into(), at: None },
-        1 => message::Destination::Station { to: "K2XYZ".into(), at: None },
+        0 => message::Destination::Station { to: recipient("W1AW"), at: None },
+        1 => message::Destination::Station { to: recipient("K2XYZ"), at: None },
         _ => message::Destination::Station {
-            to: "K3ABC".into(),
+            to: recipient("K3ABC"),
             at: Some(message::At::new("W9XYZ").unwrap()),
         },
     }

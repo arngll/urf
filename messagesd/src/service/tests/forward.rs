@@ -24,6 +24,7 @@ use urf_forward::fbb::proposal::{self, Disposition, Proposal};
 use urf_forward::fbb::sid::Offer;
 use urf_mail::Delivery;
 use urf_mail::message;
+use urf_mail::message::testing::{originator, recipient};
 use userd_client::sessions::{Opening, Terminal};
 
 use crate::Station;
@@ -42,8 +43,8 @@ fn id(text: &str) -> station::Id {
 fn delivery(bid: &str) -> Delivery {
     Delivery {
         msg_type: message::Type::Personal,
-        from: "VK2DOT".into(),
-        dst: message::Columns { to: "N7LEM".into(), at: "WW".into() }.into(),
+        from: originator("VK2DOT"),
+        dst: urf_mail::message::testing::station("N7LEM", "WW"),
         bid: message::Bid::new(bid),
         subject: "Hello".into(),
         body: Bytes::from_static(b"body"),
@@ -81,8 +82,8 @@ async fn a_session_reaches_the_schedule_through_the_socket_of_messagesd() {
         entry.proposal.header,
         proposal::Header {
             msg_type: message::Type::Bulletin,
-            from: "N7LEM".into(),
-            to: "WX".into(),
+            from: originator("N7LEM"),
+            to: recipient("WX"),
             at_bbs: message::At::new("WW"),
             bid: message::Bid::new("7_N7LEM").unwrap(),
         }
@@ -127,7 +128,7 @@ async fn a_session_reaches_the_schedule_through_the_socket_of_messagesd() {
 
 async fn assert_the_second_partner_is_chosen_once_it_has_carried_two(at: &str) {
     let partners = ["N1AA", "N7LEM"].map(|partner| ForwardRemoteConfig {
-        to_calls: vec!["KZ2X".into()],
+        to_calls: vec![recipient("KZ2X")],
         ..ForwardRemoteConfig::new(id(partner))
     });
     let mail = MailConfig {
@@ -201,7 +202,7 @@ async fn a_session_counts_once_for_each_destination_it_carried_mail_for() {
 
 fn w1aw_1() -> ForwardRemoteConfig {
     ForwardRemoteConfig {
-        to_calls: vec!["VK2DOT".into()],
+        to_calls: vec![recipient("VK2DOT")],
         ..ForwardRemoteConfig::new(id("W1AW-1"))
     }
 }

@@ -60,7 +60,7 @@ mod tests {
         let letter = header(1041, Type::Personal, "N7LEM", "K1ABC", "Hi", NOW);
         let email = Header {
             dst: Destination::Email("John.Doe@example.com".parse().unwrap()),
-            ..header(1042, Type::Personal, "N7LEM", "", "Lunch", NOW)
+            ..header(1042, Type::Personal, "N7LEM", "K1ABC", "Lunch", NOW)
         };
         let listed = [
             entry("N7LEM/SENT/11", letter.clone()),

@@ -985,8 +985,13 @@ fn parse_forward_remote_config(
         ..ForwardRemoteConfig::new(id)
     };
     set_bool!(doc, cfg, enabled);
-    cfg.to_calls =
-        kdl_string_list(doc, "to_calls")?.iter().map(|call| call.as_str().into()).collect();
+    cfg.to_calls = kdl_string_list(doc, "to_calls")?
+        .iter()
+        .map(|call| {
+            urf_mail::message::Recipient::new(call)
+                .ok_or_else(|| invalid("to_calls", call, "not an addressee"))
+        })
+        .collect::<Result<_, _>>()?;
     cfg.at_calls = kdl_string_list(doc, "at_calls")?
         .iter()
         .map(|call| {

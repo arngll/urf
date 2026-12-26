@@ -2,12 +2,27 @@
 
 use jiff::Timestamp;
 
-use super::{Area, At, Bid, Destination, Entry, Header, Id, Name, New, Numbers, Selection, Type};
+use super::{
+    Area, At, Bid, Destination, Entry, Header, Id, Name, New, Numbers, Originator, Recipient,
+    Selection, Sender, Type,
+};
 
 pub const NOW: Timestamp = Timestamp::constant(1_700_000_000, 0);
 
+pub fn recipient(text: &str) -> Recipient {
+    Recipient::new(text).expect("an addressee")
+}
+
+pub fn sender(text: &str) -> Sender {
+    Sender::new(text).expect("a sender")
+}
+
+pub fn originator(text: &str) -> Originator {
+    Originator::parse(text).expect("a sender or an address after SMTP:")
+}
+
 pub fn station(to: &str, at: &str) -> Destination {
-    Destination::Station { to: to.into(), at: At::new(at) }
+    Destination::Station { to: recipient(to), at: At::new(at) }
 }
 
 pub fn header(
@@ -22,7 +37,7 @@ pub fn header(
     Header {
         id,
         msg_type,
-        from: from.into(),
+        from: originator(from),
         dst: station(to, ""),
         bid: Bid::assigned(id, &urf::station::testing::id("N7LEM")),
         subject: subject.into(),
@@ -53,11 +68,13 @@ pub fn entry(listed_as: &str, header: Header) -> Entry {
 pub fn new_message(msg_type: Type, from: &str, to: &str, subject: &str, created: Timestamp) -> New {
     New {
         msg_type,
-        from: from.into(),
+        from: originator(from),
         dst: station(to, ""),
+        bid: None,
         subject: subject.into(),
         created,
-        ..Default::default()
+        attachments: Vec::new(),
+        held: false,
     }
 }
 

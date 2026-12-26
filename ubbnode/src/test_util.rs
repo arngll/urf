@@ -46,7 +46,7 @@ pub(crate) fn spawn_station() -> (TestStation, CancellationToken) {
 
 pub(crate) fn w1aw() -> ForwardRemoteConfig {
     ForwardRemoteConfig {
-        to_calls: vec!["W1AW".into()],
+        to_calls: vec![urf_mail::message::testing::recipient("W1AW")],
         ..ForwardRemoteConfig::new(urf::station::testing::id("W1AW"))
     }
 }

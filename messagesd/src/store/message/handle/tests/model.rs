@@ -6,7 +6,7 @@ use jiff::{SignedDuration, Timestamp};
 use proptest::prelude::*;
 use proptest::test_runner::TestCaseError;
 use urf::station;
-use urf_mail::message;
+use urf_mail::message::{self, testing};
 use urf_store::error::StoreError;
 
 use super::super::Handle;
@@ -84,9 +84,9 @@ fn new_message() -> impl Strategy<Value = message::New> {
     )
         .prop_map(|(msg_type, to, at, bid, subject, created, held)| message::New {
             msg_type,
-            from: "W1AW".into(),
+            from: testing::originator("W1AW"),
             dst: message::Destination::Station {
-                to: TOS[to].into(),
+                to: testing::recipient(TOS[to]),
                 at: message::At::new(ATS[at]),
             },
             bid: bid.and_then(|bid| message::Bid::new(BIDS[bid])),
@@ -519,7 +519,7 @@ fn views(model: &Model, store: &Handle) -> Result<(), TestCaseError> {
         .collect();
     prop_assert_eq!(
         store.who_has_unread().unwrap(),
-        unread.into_iter().map(message::Recipient::from).collect::<Vec<_>>()
+        unread.into_iter().map(|to| testing::recipient(&to)).collect::<Vec<_>>()
     );
     Ok(())
 }

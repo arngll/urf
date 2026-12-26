@@ -57,6 +57,21 @@ station, and again when it is read from the store, so that a program
 that writes a subject or a name on a line of a protocol cannot write a
 second line with it.
 
+An addressee and a sender are each one word: a callsign, a category such
+as `ALL`, or some other name with no white space and no control character
+in it.  The commands and proposals of the forwarding protocols separate
+their fields by spaces, so a name with a space or a line break in it
+would be read as two fields or as two lines.  A name is not changed to
+make it a word as a subject is made a line, because the result would be
+the name of somebody else.  It is refused where it enters the station,
+and the types `message::Recipient` and `message::Sender` can be made only
+of a word.  The web form and the BBS tell the user that it is not an
+addressee, SMTP and NNTP answer that they cannot take the recipient, a
+proposal that has such a name cannot be parsed, and a request to
+`messagesd` that has one is malformed.  The store can have older messages
+whose names are not words.  Such a name is read with `_` in place of each
+of those characters, so the message can still be listed and killed.
+
 A message entered here or received from a partner passes the operator's
 filters, which accept it, hold it for the sysop or refuse it
 ([mail-filters](mail-filters.md)).  One that is held is stored with a
@@ -210,10 +225,10 @@ its database was restored from a backup and a partner sends back a message
 the station wrote since, the message takes the next serial number whose BID
 is new.  A message to a station or a category is refused as a filter would
 refuse it when no addressee's area can have that name: when it is `SENT`,
-which a user types for their own sent area, when it has a `/` in it, which
-would put the message under another area, or when it is empty.
-One to an Internet address is refused, with an answer of its own, when the
-station has no gateway to an Internet provider.
+which a user types for their own sent area, or when it has a `/` in it,
+which would put the message under another area.  One to an Internet
+address is refused, with an answer of its own, when the station has no
+gateway to an Internet provider.
 It does not route the message; the caller asks for that with
 `RoutePending`.  `GetHeader`, `ReadBody` and `ReadAttachment` read a
 message; the header lists the attachments but does not hold them.

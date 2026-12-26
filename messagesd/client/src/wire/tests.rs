@@ -48,9 +48,9 @@ fn email() -> impl Strategy<Value = urf_mail::email::Address> {
 
 fn destination() -> impl Strategy<Value = message::Destination> {
     prop_oneof![
-        ("[A-Z0-9 ]{0,8}", prop::option::of("[A-Z0-9.#]{1,12}")).prop_map(|(to, at)| {
+        ("[A-Z0-9]{1,8}", prop::option::of("[A-Z0-9.#]{1,12}")).prop_map(|(to, at)| {
             message::Destination::Station {
-                to: to.as_str().into(),
+                to: testing::recipient(&to),
                 at: at.and_then(|at| message::At::new(&at)),
             }
         }),
@@ -60,7 +60,7 @@ fn destination() -> impl Strategy<Value = message::Destination> {
 
 fn originator() -> impl Strategy<Value = message::Originator> {
     prop_oneof![
-        "[A-Z0-9]{0,8}".prop_map(message::Originator::from),
+        "[A-Z0-9]{1,8}".prop_map(|from| testing::originator(&from)),
         email().prop_map(message::Originator::Email),
     ]
 }
@@ -134,13 +134,13 @@ fn leaf() -> impl Strategy<Value = Selection> {
         prop::collection::vec(numbered(), 0..3).prop_map(Selection::Numbered),
         area().prop_map(Selection::Area),
         any::<u32>().prop_map(|id| Selection::Serial(message::Id(id))),
-        "[A-Z0-9]{0,8}".prop_map(|call| Selection::From(call.as_str().into())),
-        "[A-Z0-9]{0,8}".prop_map(|call| Selection::To(call.as_str().into())),
+        "[A-Z0-9]{1,8}".prop_map(|call| Selection::From(testing::sender(&call))),
+        "[A-Z0-9]{1,8}".prop_map(|call| Selection::To(testing::recipient(&call))),
         "[A-Z0-9.]{1,8}".prop_map(|bbs| Selection::At(message::At::new(&bbs).unwrap())),
         kind().prop_map(Selection::Kind),
         status().prop_map(Selection::Status),
-        prop::option::of("[A-Z0-9]{0,8}")
-            .prop_map(|to| Selection::Bulletins(to.map(|to| to.as_str().into()))),
+        prop::option::of("[A-Z0-9]{1,8}")
+            .prop_map(|to| Selection::Bulletins(to.map(|to| testing::recipient(&to)))),
         any::<u32>().prop_map(Selection::OlderThan),
         (-9999i16..=9999, 1i8..=12, 1i8..=28)
             .prop_map(|(year, month, day)| Selection::Since(jiff::civil::date(year, month, day))),
@@ -272,10 +272,7 @@ fn an_entry_without_a_place_or_a_header_is_refused() {
 #[test]
 fn a_header_from_or_to_what_is_not_a_name_is_refused() {
     let from = v1::Header { from: "KZ2X\rK 1".into(), ..header(&lunch()) };
-    assert_eq!(
-        read_header(from).unwrap_err().to_string(),
-        r#"from: "KZ2X\rK 1" is not a sender"#
-    );
+    assert_eq!(read_header(from).unwrap_err().to_string(), r#"from: "KZ2X\rK 1" is not a sender"#);
     let to = v1::StationDestination { to: "ALL\rK 1".into(), at: String::new() };
     let dst = v1::Destination { destination: Some(v1::destination::Destination::Station(to)) };
     let to = v1::Header { dst: Some(dst), ..header(&lunch()) };
@@ -288,9 +285,8 @@ fn a_header_from_or_to_what_is_not_a_name_is_refused() {
 #[test]
 fn a_selection_of_what_is_not_a_name_is_refused() {
     use v1::selection::Selection as Wire;
-    let refused = |which| {
-        read_selection(v1::Selection { selection: Some(which) }).unwrap_err().to_string()
-    };
+    let refused =
+        |which| read_selection(v1::Selection { selection: Some(which) }).unwrap_err().to_string();
     assert_eq!(refused(Wire::From("K 1".into())), r#"from: "K 1" is not a sender"#);
     assert_eq!(refused(Wire::To("K 1".into())), r#"to: "K 1" is not an addressee"#);
     assert_eq!(
@@ -313,7 +309,7 @@ fn lunch() -> message::Header {
 #[test]
 fn a_category_reads_back_as_it_was() {
     let sent = Category {
-        name: "WX".into(),
+        name: testing::recipient("WX"),
         count: 3,
         new: 2,
         low: message::Number::FIRST,

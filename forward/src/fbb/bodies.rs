@@ -123,8 +123,8 @@ fn unreadable(bid: &message::Bid, why: &b2::Error, container: &[u8]) -> Delivery
     body.extend_from_slice(container);
     Delivery {
         msg_type: message::Type::Personal,
-        from: "SYSTEM".into(),
-        dst: message::Destination::Station { to: "SYSOP".into(), at: None },
+        from: message::Originator::Station(message::Sender::system()),
+        dst: message::Destination::Station { to: message::Recipient::sysop(), at: None },
         bid: Some(bid.clone()),
         subject: format!("Unreadable message {bid}").into(),
         body: Bytes::from(body),

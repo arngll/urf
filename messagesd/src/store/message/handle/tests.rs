@@ -539,7 +539,7 @@ fn an_email_destination_is_stored_with_no_to_and_the_address_at() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("messages.db");
     let store = Handle::open(&path, &urf::station::testing::id("N7LEM")).unwrap();
-    let mut header = make_message("", message::Type::Personal);
+    let mut header = make_message("K1ABC", message::Type::Personal);
     header.dst = message::Destination::Email("John.Doe@Example.com".parse().unwrap());
     let id = store.create_message(header.clone(), "hi").unwrap();
 

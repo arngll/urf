@@ -6,7 +6,7 @@ use message::Type::{Bulletin, Personal};
 use message::sequence::Name;
 use messagesd_client::message::{Requester, Scope, SequenceMark};
 use urf::station::testing::who;
-use urf_mail::message::testing::{NOW, area, name, new_message, selected};
+use urf_mail::message::testing::{NOW, area, name, new_message, selected, sender};
 
 fn send_from(store: &Handle, msg_type: message::Type, from: &str, to: &str) -> Vec<String> {
     let id = store.create_message(new_message(msg_type, from, to, "Test", NOW), "text").unwrap();
@@ -20,7 +20,7 @@ fn send(store: &Handle, msg_type: message::Type, to: &str) -> String {
 fn email_from(store: &Handle, from: &str) -> Vec<String> {
     let new = message::New {
         dst: message::Destination::Email("john@example.com".parse().unwrap()),
-        ..new_message(Personal, from, "", "Test", NOW)
+        ..new_message(Personal, from, "K1ABC", "Test", NOW)
     };
     let id = store.create_message(new, "text").unwrap();
     names(store, id)
@@ -276,7 +276,7 @@ fn a_listing_of_several_areas_gives_each_message_once_and_in_its_addressees_area
     assert_eq!(picked(&store, &Selection::All, &scope("N7LEM")), all);
     let sysop = Scope { requester: Requester::Sysop(who("KZ2X")), killed: false };
     assert_eq!(picked(&store, &Selection::All, &sysop), all);
-    let from = Selection::From("N7LEM".into());
+    let from = Selection::From(sender("N7LEM"));
     assert_eq!(
         picked(&store, &from, &scope("N7LEM")),
         ["/K1ABC/1", "/WX/1", "/N7LEM/2", "/N7LEM/SENT/4"]
@@ -312,7 +312,7 @@ fn nobody_but_its_sender_and_the_sysop_lists_a_sent_area() {
     let store = n7lems_mail();
     let to_the_net = message::New {
         dst: message::Destination::Email("list@example.com".parse().unwrap()),
-        ..new_message(Bulletin, "N7LEM", "", "Test", NOW)
+        ..new_message(Bulletin, "N7LEM", "WX", "Test", NOW)
     };
     store.create_message(to_the_net, "text").unwrap();
     let sent = Selection::Area(area("N7LEM/SENT"));

@@ -341,6 +341,13 @@ fn at_word(bound: &Invocation<'_>, word: &str) -> Result<message::At, Diagnostic
     })
 }
 
+fn category(bound: &Invocation<'_>, word: &str) -> Result<message::Recipient, Diagnostic> {
+    message::Recipient::new(word).ok_or_else(|| Diagnostic::Malformed {
+        verb: bound.verb.name.clone(),
+        what: format!("{word:?} is not a bulletin category"),
+    })
+}
+
 fn kind_listed(bound: &Invocation<'_>) -> Result<Option<Selection>, Diagnostic> {
     if bound.was_given("personal")? {
         return Ok(Some(Selection::Kind(message::Type::Personal)));
@@ -352,7 +359,7 @@ fn kind_listed(bound: &Invocation<'_>) -> Result<Option<Selection>, Diagnostic> 
         return Ok(None);
     }
     let category = match bound.qual("bulletin")? {
-        Some(Value::Word(word)) => Some(word.as_str().into()),
+        Some(Value::Word(word)) => Some(category(bound, word)?),
         _ => None,
     };
     Ok(Some(Selection::Bulletins(category)))
@@ -443,10 +450,13 @@ fn route(bound: &Invocation<'_>) -> Result<Option<message::At>, Diagnostic> {
 
 fn destination(bound: &Invocation<'_>) -> Result<message::Destination, Diagnostic> {
     let to = bound.word("to")?;
-    let dst = message::Destination::parse(&to).map_err(|_| Diagnostic::BadValue {
+    let dst = message::Destination::parse(&to).map_err(|why| Diagnostic::BadValue {
         verb: bound.verb.name.clone(),
         place: "to".to_owned(),
-        expected: "an email address after SMTP:".to_owned(),
+        expected: match why {
+            message::NotADestination::Email(_) => "an email address after SMTP:".to_owned(),
+            message::NotADestination::Station(_) => "a station or a bulletin category".to_owned(),
+        },
         got: to,
     })?;
     match (dst, route(bound)?) {
@@ -1022,7 +1032,7 @@ impl Bound for BbsCommands {
             "to" => Self::Select(Selection::To((&call(bound)?).into())),
             "at" => Self::Select(Selection::At(at_word(bound, &bound.word("bbs")?)?)),
             "bulletins" => Self::Select(Selection::Bulletins(
-                bound.word_opt("category")?.map(|category| category.as_str().into()),
+                bound.word_opt("category")?.map(|word| category(bound, &word)).transpose()?,
             )),
             "and" => Self::Select(Selection::And(
                 Box::new(bound.msg_list("a")?),
@@ -1108,7 +1118,7 @@ mod tests {
     use super::*;
     use crate::definitions::Definitions;
     use urf::station::testing::who;
-    use urf_mail::message::testing::{area, selected};
+    use urf_mail::message::testing::{area, recipient, selected, sender};
 
     const BBS: &str = include_str!("definitions/bbs.kdl");
 
@@ -1236,7 +1246,7 @@ mod tests {
             bound("since 20260901"),
             BbsCommands::Since(DateSpec { year: Some(2026), month: 9, day: 1 })
         );
-        assert_eq!(bound("from w1aw"), BbsCommands::Select(Selection::From("W1AW".into())));
+        assert_eq!(bound("from w1aw"), BbsCommands::Select(Selection::From(sender("W1AW"))));
         assert_eq!(
             bound("at noam"),
             BbsCommands::Select(Selection::At(message::At::new("NOAM").unwrap()))
@@ -1291,21 +1301,21 @@ mod tests {
         assert_eq!(listed("l"), in_ax25(Selection::New));
         assert_eq!(listed("lr"), Selection::Reversed(Box::new(Selection::Area(area("AX25")))));
         assert_eq!(listed("ll 5"), Selection::Last(5, Box::new(Selection::Area(area("AX25")))));
-        assert_eq!(listed("l< w1aw"), in_ax25(Selection::From("W1AW".into())));
-        assert_eq!(listed("l> vk2dot"), in_ax25(Selection::To("VK2DOT".into())));
+        assert_eq!(listed("l< w1aw"), in_ax25(Selection::From(sender("W1AW"))));
+        assert_eq!(listed("l> vk2dot"), in_ax25(Selection::To(recipient("VK2DOT"))));
         assert_eq!(listed("l@ noam"), in_ax25(Selection::At(message::At::new("NOAM").unwrap())));
         assert_eq!(
             listed("l /r /last=2 /from=w1aw"),
             Selection::Reversed(Box::new(Selection::Last(
                 2,
-                Box::new(in_ax25(Selection::From("W1AW".into())))
+                Box::new(in_ax25(Selection::From(sender("W1AW"))))
             )))
         );
     }
 
     #[test]
     fn a_listing_given_a_selection_or_a_kind_is_not_of_the_current_area() {
-        let bulletins = |category: Option<&str>| Selection::Bulletins(category.map(Into::into));
+        let bulletins = |category: Option<&str>| Selection::Bulletins(category.map(recipient));
         assert_eq!(listed("l 5"), selected("AX25/5"));
         assert_eq!(listed("l wx/5"), selected("WX/5"));
         assert_eq!(listed("lb"), bulletins(None));
@@ -1321,14 +1331,14 @@ mod tests {
             listed("list /personal /to w1aw"),
             Selection::And(
                 Box::new(Selection::Kind(message::Type::Personal)),
-                Box::new(Selection::To("W1AW".into()))
+                Box::new(Selection::To(recipient("W1AW")))
             )
         );
         assert_eq!(
             listed("l/p/r/f KZ2X"),
             Selection::Reversed(Box::new(Selection::And(
                 Box::new(Selection::Kind(message::Type::Personal)),
-                Box::new(Selection::From("KZ2X".into()))
+                Box::new(Selection::From(sender("KZ2X")))
             )))
         );
         assert_eq!(

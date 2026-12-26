@@ -152,7 +152,7 @@ impl Bbs {
     ) -> Result<SendResult, Error> {
         let delivery = Delivery {
             msg_type: kind,
-            from: self.user.as_str().into(),
+            from: (&self.user).into(),
             dst,
             bid: None,
             subject: subject.into(),

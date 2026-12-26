@@ -643,7 +643,7 @@ async fn a_listing_ages_messages_by_the_clock_of_messagesd() {
 fn to_ann() -> Delivery {
     Delivery {
         msg_type: Type::Personal,
-        from: "KZ2X".into(),
+        from: urf_mail::message::testing::originator("KZ2X"),
         dst: message::Destination::Email("ann@example.org".parse().unwrap()),
         bid: None,
         subject: "Lunch".into(),

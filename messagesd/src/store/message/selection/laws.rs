@@ -6,6 +6,7 @@ use jiff::Timestamp;
 use messagesd_client::message::{Requester, Scope, SequenceMark};
 use urf::station;
 use urf_mail::message;
+use urf_mail::message::testing::{originator, recipient, sender};
 
 use crate::store::message::{Handle, permission};
 use crate::test_util::{Served, served};
@@ -48,7 +49,7 @@ fn header() -> impl Strategy<Value = message::Header> {
                 killed: flags.0,
                 held: flags.1,
                 done: flags.2,
-                ..urf_mail::message::testing::header(0, msg_type, from, "", "", created)
+                ..urf_mail::message::testing::header(0, msg_type, from, "K1ABC", "", created)
             }
         })
 }
@@ -143,7 +144,14 @@ fn numbered(calls: &'static [&'static str]) -> impl Strategy<Value = Vec<message
 fn listed() -> impl Strategy<Value = Vec<message::Entry>> {
     let one = (area(CALLS), number()).prop_map(|(area, number)| message::Entry {
         name: message::Name { area, number },
-        header: urf_mail::message::testing::header(1, message::Type::Personal, "", "", "", NOW),
+        header: urf_mail::message::testing::header(
+            1,
+            message::Type::Personal,
+            "N7LEM",
+            "K1ABC",
+            "",
+            NOW,
+        ),
     });
     prop::collection::vec(one, 0..6)
 }
@@ -250,8 +258,8 @@ fn leaf() -> impl Strategy<Value = Selection> {
         numbered(CALLS).prop_map(Selection::Numbered),
         area(CALLS).prop_map(Selection::Area),
         (0u32..26).prop_map(|id| Selection::Serial(message::Id(id))),
-        prop::sample::select(CALLS).prop_map(|c| Selection::From(c.into())),
-        prop::sample::select(CALLS).prop_map(|c| Selection::To(c.into())),
+        prop::sample::select(CALLS).prop_map(|c| Selection::From(sender(c))),
+        prop::sample::select(CALLS).prop_map(|c| Selection::To(recipient(c))),
         prop::sample::select(BBSS).prop_map(|b| Selection::At(message::At::new(b).unwrap())),
         prop::sample::select(vec![
             message::Type::Personal,
@@ -269,7 +277,7 @@ fn leaf() -> impl Strategy<Value = Selection> {
         ])
         .prop_map(Selection::Status),
         prop::option::of(prop::sample::select(CALLS))
-            .prop_map(|c| Selection::Bulletins(c.map(Into::into))),
+            .prop_map(|c| Selection::Bulletins(c.map(recipient))),
         (0u32..100).prop_map(Selection::OlderThan),
         (-90i32..90).prop_map(|days| Selection::Since(
             NOW.to_zoned_datetime(jiff::tz::TimeZone::UTC).date() + jiff::Span::new().days(days)
@@ -319,8 +327,11 @@ fn stored(all: &[Stored], sequences: &Sequences) -> Handle {
             msg_type: h.msg_type,
             from: h.from.clone(),
             dst: h.dst.clone(),
+            bid: None,
+            subject: h.subject.clone(),
             created: h.created,
-            ..Default::default()
+            attachments: Vec::new(),
+            held: false,
         };
         let id = messages.create_message(new, "").unwrap();
         assert_eq!(id, h.id);
@@ -551,7 +562,7 @@ fn reversing_twice_and_negating_twice_change_nothing_but_order() {
 }
 
 const ODD_CALLS: &[&str] =
-    &["N7LEM", "W1AW", "WX", "A@B", "SMTP:X@Y", "SMTP:nobody", "", "@B", "W1AW/4"];
+    &["N7LEM", "W1AW", "WX", "A@B", "SMTP:X@Y", "SMTP:nobody", "@B", "W1AW/4"];
 const ODD_BBSS: &[&str] = &["GB7XYZ", "X@Y", "W1AW"];
 const OPERATORS: &[&str] = &["N7LEM", "W1AW", "VK2DOT"];
 
@@ -561,8 +572,8 @@ fn odd_header() -> impl Strategy<Value = message::New> {
             .prop_map(|(to, at)| urf_mail::message::testing::station(to, at.unwrap_or("")));
     let email = Just(message::Destination::Email("user@example.com".parse().unwrap()));
     let from = prop_oneof![
-        prop::sample::select(ODD_CALLS).prop_map(message::Originator::from),
-        Just(message::Originator::from("SMTP:john@example.com")),
+        prop::sample::select(ODD_CALLS).prop_map(originator),
+        Just(originator("SMTP:john@example.com")),
     ];
     let moment = (-90i64..90).prop_map(|days| {
         NOW + jiff::SignedDuration::from_hours(24 * days) - jiff::SignedDuration::from_mins(1)
@@ -581,18 +592,21 @@ fn odd_header() -> impl Strategy<Value = message::New> {
             msg_type,
             from,
             dst,
+            bid: None,
+            subject: message::Subject::default(),
             created,
-            ..Default::default()
+            attachments: Vec::new(),
+            held: false,
         })
 }
 
 fn odd_leaf() -> impl Strategy<Value = Selection> {
     prop_oneof![
         3 => leaf(),
-        1 => prop::sample::select(ODD_CALLS).prop_map(|c| Selection::From(c.into())),
-        1 => prop::sample::select(ODD_CALLS).prop_map(|c| Selection::To(c.into())),
+        1 => prop::sample::select(ODD_CALLS).prop_map(|c| Selection::From(sender(c))),
+        1 => prop::sample::select(ODD_CALLS).prop_map(|c| Selection::To(recipient(c))),
         1 => prop::sample::select(ODD_BBSS).prop_map(|b| Selection::At(message::At::new(b).unwrap())),
-        1 => prop::sample::select(ODD_CALLS).prop_map(|c| Selection::Bulletins(Some(c.into()))),
+        1 => prop::sample::select(ODD_CALLS).prop_map(|c| Selection::Bulletins(Some(recipient(c)))),
         1 => numbered(ODD_CALLS).prop_map(Selection::Numbered),
         1 => area(ODD_CALLS).prop_map(Selection::Area),
     ]

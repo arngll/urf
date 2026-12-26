@@ -12,8 +12,9 @@ use urf_mail::message;
 use urf_mail::{Attachment, Delivery};
 
 use super::{
-    count, delivered, destination, failed_after, ids, kind, read_bid, read_count, read_delivered,
-    read_destination, read_failed, read_ids, read_kind, read_partner,
+    count, delivered, destination, failed_after, ids, kind, read_addressee, read_bid, read_count,
+    read_delivered, read_destination, read_failed, read_ids, read_kind, read_originator,
+    read_partner,
 };
 use crate::delivery::Accepted;
 use crate::forward::{Called, HousekeepingResult, Queued, Queuing, Rejection, Unsendable};
@@ -64,7 +65,7 @@ pub fn read_delivery(delivery: Option<v1::Delivery>) -> Result<Delivery, Malform
     let read = || {
         Ok(Delivery {
             msg_type: read_kind(delivery.r#type())?,
-            from: delivery.from.into(),
+            from: read_originator("from", &delivery.from)?,
             dst: read_destination(delivery.dst)?,
             bid: delivery.bid.as_deref().map(read_bid).transpose()?,
             subject: delivery.subject.into(),
@@ -140,8 +141,8 @@ fn read_proposed(message: v1::ProposedMessage) -> Result<proposal::Message, Malf
         format: read_format(message.format())?,
         header: proposal::Header {
             msg_type: read_kind(message.r#type())?,
-            from: message.from.into(),
-            to: message.to.into(),
+            from: read_originator("from", &message.from)?,
+            to: read_addressee("to", &message.to)?,
             at_bbs: message::At::new(&message.at),
             bid: read_bid(&message.bid)?,
         },

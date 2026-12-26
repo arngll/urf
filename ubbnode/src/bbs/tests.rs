@@ -380,10 +380,13 @@ async fn a_reply_takes_the_home_bbs_the_white_pages_give_the_sender() {
         .create_message(
             message::New {
                 msg_type: message::Type::Personal,
-                from: "VK2DOT".into(),
+                from: urf_mail::message::testing::originator("VK2DOT"),
                 dst: urf_mail::message::testing::station("N7LEM", ""),
+                bid: None,
                 subject: "Hello".into(),
-                ..Default::default()
+                created: jiff::Timestamp::UNIX_EPOCH,
+                attachments: Vec::new(),
+                held: false,
             },
             "Hi",
         )
@@ -859,11 +862,13 @@ async fn reading_someone_elses_message_is_refused_in_words() {
     let t = TestBbs::new();
     let hdr = message::New {
         msg_type: message::Type::Personal,
-        from: "W1AW".into(),
+        from: urf_mail::message::testing::originator("W1AW"),
         dst: urf_mail::message::testing::station("K1ABC", ""),
+        bid: None,
         subject: "Theirs".into(),
         created: jiff::Timestamp::UNIX_EPOCH,
-        ..Default::default()
+        attachments: Vec::new(),
+        held: false,
     };
     t.stores.messages.create_message(hdr, "secret").unwrap();
     let mut ui = t.ui("N7LEM");
@@ -1175,7 +1180,7 @@ async fn a_sysop_is_told_why_a_message_is_not_queued_for_a_partner() {
         let now = urf_mail::message::testing::NOW;
         urf_mail::message::testing::new_message(message::Type::Personal, "N7LEM", to, subject, now)
     };
-    let to_ann = message::New { dst: ann, ..from_n7lem("", "Hello") };
+    let to_ann = message::New { dst: ann, ..from_n7lem("K1ABC", "Hello") };
     t.stores.messages.create_message(to_ann, "body").unwrap();
     let offer = message::New { held: true, ..from_n7lem("VK2DOT", "Offer") };
     t.stores.messages.create_message(offer, "body").unwrap();
@@ -1248,7 +1253,7 @@ async fn a_command_says_so_when_messagesd_cannot_be_reached() {
 }
 
 fn message_to_k1abc() -> Composition {
-    let dst = message::Destination::Station { to: "K1ABC".into(), at: None };
+    let dst = urf_mail::message::testing::station("K1ABC", "");
     Composition { kind: message::Type::Personal, dst, subject: None }
 }
 

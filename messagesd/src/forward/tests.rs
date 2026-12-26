@@ -5,6 +5,7 @@ use messagesd_client::message::Requester;
 use messagesd_client::traffic::Act;
 use urf::transport::Protocol;
 use urf_config::{AtCall, ForwardRemoteConfig};
+use urf_mail::message::testing::{originator, recipient};
 use userd_client::sessions::{Opened, Opening, Terminal};
 
 use super::*;
@@ -125,7 +126,8 @@ async fn a_message_to_an_internet_address_is_not_queued_for_a_partner_by_hand() 
     let Scheduled { forward, messages, .. } =
         scheduling(vec![ForwardRemoteConfig::new(w1aw)], "N7LEM");
     let ann = message::Destination::Email("ann@example.org".parse().unwrap());
-    let sent = messages.create_message(message::New { dst: ann, ..note("", "Hello") }, "").unwrap();
+    let sent =
+        messages.create_message(message::New { dst: ann, ..note("K1ABC", "Hello") }, "").unwrap();
 
     assert_eq!(
         forward.queue_for(&w1aw, vec![sent]).await.unwrap(),
@@ -175,7 +177,7 @@ async fn a_reroute_sends_what_waited_for_an_old_route_by_the_routes_as_they_are(
     let Scheduled { forward, messages, .. } = scheduling(
         vec![ForwardRemoteConfig {
             fwd_interval: None,
-            to_calls: vec!["VK2DOT".into()],
+            to_calls: vec![recipient("VK2DOT")],
             ..ForwardRemoteConfig::new(w1aw)
         }],
         "N7LEM",
@@ -208,7 +210,7 @@ fn delivery(
 ) -> urf_mail::Delivery {
     urf_mail::Delivery {
         msg_type,
-        from: "VK2DOT".into(),
+        from: originator("VK2DOT"),
         dst: urf_mail::message::testing::station(to, at_bbs),
         bid: urf_mail::message::Bid::new(bid),
         subject: subject.into(),
@@ -391,11 +393,13 @@ async fn fwd_confirm_sent_via_forward_handle() {
     );
     let hdr = message::New {
         msg_type: message::Type::Bulletin,
-        from: "N7LEM".into(),
+        from: originator("N7LEM"),
         dst: urf_mail::message::testing::station("WX", "WW"),
+        bid: None,
         subject: "Test".into(),
         created: Timestamp::UNIX_EPOCH,
-        ..Default::default()
+        attachments: Vec::new(),
+        held: false,
     };
     let msg_id = messages.create_message(hdr, "test").unwrap();
     let w1aw = id("W1AW");
@@ -487,19 +491,19 @@ async fn housekeeping_sends_the_white_pages_to_each_configured_address() {
         [
             (
                 message::Type::Personal,
-                "SYSTEM".into(),
+                originator("SYSTEM"),
                 urf_mail::message::testing::station("SYSOP", ""),
                 "Housekeeping"
             ),
             (
                 message::Type::Bulletin,
-                "N7LEM".into(),
+                originator("N7LEM"),
                 urf_mail::message::testing::station("WP", "W1AW"),
                 "WP Update"
             ),
             (
                 message::Type::Bulletin,
-                "N7LEM".into(),
+                originator("N7LEM"),
                 urf_mail::message::testing::station("WP", "VK2DOT"),
                 "WP Update"
             ),
@@ -576,7 +580,7 @@ async fn housekeeping_sends_no_white_pages_while_the_station_does_not_take_part(
 #[tokio::test]
 async fn a_message_waits_unrouted_until_the_users_it_depends_on_can_be_asked() {
     let partner = ForwardRemoteConfig {
-        to_calls: vec!["W1AW".into()],
+        to_calls: vec![recipient("W1AW")],
         ..ForwardRemoteConfig::new(id("W1AW"))
     };
     let forwarding = Forwarding::new(vec![partner], id("N7LEM"));
@@ -606,7 +610,7 @@ async fn a_message_is_taken_while_userd_does_not_answer() {
 
 fn w1aw_takes_vk2dots_mail(send_new: bool) -> Scheduled {
     let partner = ForwardRemoteConfig {
-        to_calls: vec!["VK2DOT".into()],
+        to_calls: vec![recipient("VK2DOT")],
         send_new,
         ..ForwardRemoteConfig::new(id("W1AW"))
     };
@@ -737,9 +741,9 @@ async fn nobody_is_told_of_a_message_that_is_not_new_personal_mail_for_a_user_he
     create(message::New { msg_type: bulletin, ..note("VK2DOT", "A bulletin") });
     let onward = urf_mail::message::testing::station("VK2DOT", "W1AW");
     let onward = create(message::New { dst: onward, ..note("VK2DOT", "For W1AW's BBS") });
-    create(message::New { from: "VK2DOT".into(), ..note("K1ABC", "The sender's copy") });
+    create(message::New { from: originator("VK2DOT"), ..note("K1ABC", "The sender's copy") });
     create(message::New { held: true, ..note("VK2DOT", "Held") });
-    create(message::New { from: "VK2DOT".into(), ..note("VK2DOT", "To myself") });
+    create(message::New { from: originator("VK2DOT"), ..note("VK2DOT", "To myself") });
 
     assert_eq!(forward.route_pending().await.unwrap(), 5);
 

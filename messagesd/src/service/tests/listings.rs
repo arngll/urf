@@ -112,8 +112,11 @@ async fn someone_elses_personal_message_is_neither_shown_nor_listed() {
     let read = reader.messages.read(&name("K1ABC/1"), reader.scope.requester).await;
     assert!(matches!(read, Err(Error::Refused(Refusal::NotYours(message::Id(1))))), "{read:?}");
     assert_eq!(reader.subjects(&Selection::All).await, ["Mine out", "Mine in", "Weather"]);
-    assert_eq!(reader.subjects(&Selection::To("K1ABC".into())).await, ["Mine out"]);
-    assert_eq!(reader.subjects(&Selection::From("W1AW".into())).await, ["Mine in", "Weather"]);
+    assert_eq!(reader.subjects(&Selection::To(testing::recipient("K1ABC"))).await, ["Mine out"]);
+    assert_eq!(
+        reader.subjects(&Selection::From(testing::sender("W1AW"))).await,
+        ["Mine in", "Weather"]
+    );
     assert_eq!(reader.subjects(&Selection::At(message::At::new("WW").unwrap())).await, ["Weather"]);
 }
 
@@ -134,7 +137,7 @@ async fn a_message_held_for_its_addressee_is_read_and_listed_by_them_once_it_is_
     let addressee = Requester::User(kz2x);
     let sender = Requester::User(who("N7LEM"));
     let sysop = Requester::Sysop(who("W1AW"));
-    let to_kz2x = Selection::To("KZ2X".into());
+    let to_kz2x = Selection::To(testing::recipient("KZ2X"));
     let listed = async |requester| {
         let scope = Scope { requester, killed: false };
         ids(&messages.select(&to_kz2x, &scope).await.unwrap())
@@ -231,7 +234,7 @@ async fn the_sysop_reads_and_lists_everything() {
     let read = reader.messages.read(&name("K1ABC/1"), reader.scope.requester).await.unwrap();
     assert_eq!(read.body, "body");
     assert_eq!(reader.subjects(&Selection::All).await, ["Theirs"]);
-    assert_eq!(reader.subjects(&Selection::To("K1ABC".into())).await, ["Theirs"]);
+    assert_eq!(reader.subjects(&Selection::To(testing::recipient("K1ABC"))).await, ["Theirs"]);
 }
 
 #[tokio::test]
@@ -269,7 +272,10 @@ async fn a_listing_of_a_category_has_its_bulletins() {
     let reader = Reader::user("N7LEM");
     reader.seed(message::Type::Bulletin, "W1AW", "WX", "Rain");
     reader.seed(message::Type::Bulletin, "W1AW", "DX", "DX spot");
-    assert_eq!(reader.subjects(&Selection::Bulletins(Some("WX".into()))).await, ["Rain"]);
+    assert_eq!(
+        reader.subjects(&Selection::Bulletins(Some(testing::recipient("WX")))).await,
+        ["Rain"]
+    );
 }
 
 #[tokio::test]
@@ -277,7 +283,7 @@ async fn a_listing_by_sender_has_what_that_sender_sent() {
     let reader = Reader::user("N7LEM");
     reader.seed(message::Type::Personal, "W1AW", "N7LEM", "From W1AW");
     reader.seed(message::Type::Personal, "K1ABC", "N7LEM", "From K1ABC");
-    let entries = reader.select(&Selection::From("W1AW".into())).await;
+    let entries = reader.select(&Selection::From(testing::sender("W1AW"))).await;
     let senders: Vec<String> = entries.iter().map(|entry| entry.header.from.to_string()).collect();
     assert_eq!(senders, ["W1AW"]);
 }
@@ -287,7 +293,7 @@ async fn a_listing_by_addressee_has_what_that_addressee_was_sent() {
     let reader = Reader::user("N7LEM");
     reader.seed(message::Type::Personal, "W1AW", "N7LEM", "To me");
     reader.seed(message::Type::Personal, "W1AW", "K1ABC", "To them");
-    assert_eq!(reader.subjects(&Selection::To("N7LEM".into())).await, ["To me"]);
+    assert_eq!(reader.subjects(&Selection::To(testing::recipient("N7LEM"))).await, ["To me"]);
 }
 
 #[tokio::test]
@@ -342,7 +348,7 @@ async fn each_bulletin_category_is_named_with_how_much_is_in_it() {
         reader.messages.categories(Some(&who("K1ABC"))).await.unwrap(),
         [("ALL", 2, 1, 1, 2), ("NOAM", 1, 1, 1, 1), ("SALE", 1, 1, 1, 1)].map(
             |(name, count, new, low, high)| Category {
-                name: name.into(),
+                name: testing::recipient(name),
                 count,
                 new,
                 low: message::Number::new(low).unwrap(),

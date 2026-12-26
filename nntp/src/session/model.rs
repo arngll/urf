@@ -6,6 +6,7 @@ use proptest::prelude::*;
 use super::{Article, ArticleParts, Group, GroupList, Listing, Response, Session, Wildmat};
 use urf::station;
 use urf_mail::message;
+use urf_mail::message::testing::recipient;
 
 #[derive(Debug, Clone)]
 enum Op {
@@ -139,7 +140,7 @@ impl Model {
         let name = name.to_ascii_lowercase();
         match name.strip_prefix("bbs.") {
             Some(category) if !category.is_empty() && !category.contains('.') => {
-                Ok(Group { category: message::Recipient::from(category), name })
+                Ok(Group { category: recipient(category), name })
             }
             _ => Err(reply("411 No such newsgroup")),
         }

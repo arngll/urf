@@ -206,13 +206,27 @@ impl Word for At {
     }
 }
 
+fn breaks_a_word(c: char) -> bool {
+    c.is_whitespace() || c.is_control()
+}
+
 macro_rules! written_word {
     ($name:ident) => {
-        #[derive(Debug, Clone, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
-        #[serde(transparent)]
+        #[derive(Debug, Clone, PartialEq, Eq, Hash)]
         pub struct $name(String);
 
         impl $name {
+            pub fn new(text: &str) -> Option<Self> {
+                let text = text.trim();
+                (!text.is_empty() && !text.contains(breaks_a_word))
+                    .then(|| Self(text.to_ascii_uppercase()))
+            }
+
+            pub fn from_stored(text: &str) -> Self {
+                let name = text.trim().replace(breaks_a_word, "_").to_ascii_uppercase();
+                Self(if name.is_empty() { "_".to_owned() } else { name })
+            }
+
             pub fn as_str(&self) -> &str {
                 &self.0
             }
@@ -222,21 +236,15 @@ macro_rules! written_word {
             }
         }
 
-        impl From<&str> for $name {
-            fn from(text: &str) -> Self {
-                Self(text.trim().to_ascii_uppercase())
-            }
-        }
-
-        impl From<String> for $name {
-            fn from(text: String) -> Self {
-                Self::from(text.as_str())
-            }
-        }
-
         impl From<&station::Id> for $name {
             fn from(id: &station::Id) -> Self {
                 Self(id.to_string())
+            }
+        }
+
+        impl From<&station::Callsign> for $name {
+            fn from(call: &station::Callsign) -> Self {
+                Self(call.to_string())
             }
         }
 
@@ -271,6 +279,28 @@ macro_rules! written_word {
 written_word!(Recipient);
 written_word!(Sender);
 
+impl Recipient {
+    pub fn sysop() -> Self {
+        Self("SYSOP".to_owned())
+    }
+}
+
+impl Sender {
+    pub fn system() -> Self {
+        Self("SYSTEM".to_owned())
+    }
+}
+
+impl Word for Recipient {
+    fn new(text: &str) -> Option<Self> {
+        Self::new(text)
+    }
+
+    fn as_str(&self) -> &str {
+        Self::as_str(self)
+    }
+}
+
 fn after_smtp(text: &str) -> Option<&str> {
     let mut input = text;
     let smtp: Result<&str, ContextError> = Caseless("SMTP:").parse_next(&mut input);
@@ -278,42 +308,53 @@ fn after_smtp(text: &str) -> Option<&str> {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(from = "String", into = "String")]
+#[serde(try_from = "String", into = "String")]
 pub enum Originator {
     Station(Sender),
     Email(email::Address),
 }
 
-impl Default for Originator {
-    fn default() -> Self {
-        Self::Station(Sender::default())
-    }
-}
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("{0:?} is not a sender")]
+pub struct NotAnOriginator(String);
 
 impl Originator {
+    pub fn parse(text: &str) -> Result<Self, NotAnOriginator> {
+        Self::email(text)
+            .or_else(|| Sender::new(text).map(Self::Station))
+            .ok_or_else(|| NotAnOriginator(text.to_owned()))
+    }
+
+    pub fn from_stored(text: &str) -> Self {
+        Self::email(text).unwrap_or_else(|| Self::Station(Sender::from_stored(text)))
+    }
+
+    fn email(text: &str) -> Option<Self> {
+        after_smtp(text)?.parse().ok().map(Self::Email)
+    }
+
     pub fn is(&self, station: &str) -> bool {
         matches!(self, Self::Station(sender) if sender.is(station))
     }
 }
 
-impl From<&str> for Originator {
-    fn from(text: &str) -> Self {
-        match after_smtp(text).map(str::parse) {
-            Some(Ok(address)) => Self::Email(address),
-            _ => Self::Station(text.into()),
-        }
-    }
-}
+impl TryFrom<String> for Originator {
+    type Error = NotAnOriginator;
 
-impl From<String> for Originator {
-    fn from(text: String) -> Self {
-        Self::from(text.as_str())
+    fn try_from(text: String) -> Result<Self, NotAnOriginator> {
+        Self::parse(&text)
     }
 }
 
 impl From<&station::Id> for Originator {
     fn from(id: &station::Id) -> Self {
         Self::Station(id.into())
+    }
+}
+
+impl From<&station::Callsign> for Originator {
+    fn from(call: &station::Callsign) -> Self {
+        Self::Station(call.into())
     }
 }
 
@@ -350,9 +391,9 @@ impl From<&Sender> for Recipient {
 
 /// Parse the `@bbs` part from a "CALL@BBS" To field.
 /// Returns (call, at_bbs).
-pub fn parse_to_at(to: &str) -> (Recipient, Option<At>) {
+pub fn parse_to_at(to: &str) -> Option<(Recipient, Option<At>)> {
     let (call, at) = to.split_once('@').unwrap_or((to, ""));
-    (call.into(), At::new(at))
+    Some((Recipient::new(call)?, At::new(at)))
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -361,18 +402,21 @@ pub enum Destination {
     Email(email::Address),
 }
 
-impl Default for Destination {
-    fn default() -> Self {
-        Self::Station { to: Recipient::default(), at: None }
-    }
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum NotADestination {
+    #[error(transparent)]
+    Email(#[from] email::NotAnAddress),
+    #[error("{0:?} is not an addressee")]
+    Station(String),
 }
 
 impl Destination {
-    pub fn parse(text: &str) -> Result<Self, email::NotAnAddress> {
+    pub fn parse(text: &str) -> Result<Self, NotADestination> {
         if let Some(address) = after_smtp(text) {
             return Ok(Self::Email(address.parse()?));
         }
-        let (to, at) = parse_to_at(text);
+        let (to, at) =
+            parse_to_at(text).ok_or_else(|| NotADestination::Station(text.to_owned()))?;
         Ok(Self::Station { to, at })
     }
 
@@ -402,7 +446,7 @@ impl From<Columns> for Destination {
         let address = |text: &str| text.parse::<email::Address>().ok();
         match address(&at).or_else(|| address(&to)) {
             Some(address) => Self::Email(address),
-            None => Self::Station { to: to.into(), at: At::new(&at) },
+            None => Self::Station { to: Recipient::from_stored(&to), at: At::new(&at) },
         }
     }
 }
@@ -463,7 +507,7 @@ pub mod word {
         deserializer: D,
     ) -> Result<W, D::Error> {
         let text: String = serde::Deserialize::deserialize(deserializer)?;
-        W::new(&text).ok_or_else(|| serde::de::Error::custom(format!("{text:?} is blank")))
+        W::new(&text).ok_or_else(|| serde::de::Error::custom(format!("{text:?} is not a word")))
     }
 }
 
@@ -628,7 +672,7 @@ pub struct Header {
     pub done: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct New {
     pub msg_type: Type,
     pub from: Originator,
@@ -915,6 +959,7 @@ mod tests {
 
 #[cfg(test)]
 mod selection_tests {
+    use super::testing::{originator, recipient, sender};
     use super::*;
 
     #[test]
@@ -926,20 +971,13 @@ mod selection_tests {
             "[and [mine] [older 30]]"
         );
         assert_eq!(Selection::Last(20, Box::new(Selection::All)).to_string(), "[last 20 [all]]");
-        assert_eq!(Selection::Bulletins(Some("WX".into())).to_string(), "[bulletins WX]");
+        assert_eq!(Selection::Bulletins(Some(recipient("WX"))).to_string(), "[bulletins WX]");
         assert_eq!(Selection::Kind(Type::Traffic).to_string(), "[kind T]");
         assert_eq!(Selection::Status(Status::New).to_string(), "[status N]");
         assert_eq!(
             Selection::Since(jiff::civil::Date::new(2026, 9, 1).unwrap()).to_string(),
             "[since 20260901]"
         );
-    }
-    #[test]
-    fn a_default_new_message_is_a_personal_message_with_nothing_filled_in() {
-        let new = New::default();
-        assert_eq!(new.msg_type, Type::Personal);
-        assert_eq!(new.created, Timestamp::UNIX_EPOCH);
-        assert_eq!(new.bid, None);
     }
     #[test]
     fn a_bid_is_the_partners_word_trimmed_or_nothing() {
@@ -979,7 +1017,7 @@ mod selection_tests {
     }
     #[test]
     fn a_recipient_is_the_word_written_in_upper_case_and_answers_to_any_case() {
-        let to = Recipient::from(" vk2dot ");
+        let to = recipient(" vk2dot ");
         assert_eq!(to, "VK2DOT");
         assert!(to.is("vk2dot"));
         assert!(!to.is("VK2DO"));
@@ -1023,12 +1061,12 @@ mod selection_tests {
     }
     #[test]
     fn a_written_word_keeps_the_width_a_column_gives_it() {
-        assert_eq!(format!("{:<6}|", Recipient::from("WX")), "WX    |");
+        assert_eq!(format!("{:<6}|", recipient("WX")), "WX    |");
         assert_eq!(format!("{:<6}|", At::new("WW").unwrap()), "WW    |");
     }
     #[test]
     fn a_sender_is_the_word_written_in_upper_case_and_answers_to_any_case() {
-        let from = Sender::from("n7lem");
+        let from = sender("n7lem");
         assert!(from.is("n7lem"));
         assert_eq!(format!("{from:<6}|"), "N7LEM |");
     }
@@ -1047,7 +1085,7 @@ mod selection_tests {
         );
         assert_eq!(
             Destination::parse("SMTP:nobody"),
-            Err("nobody".parse::<email::Address>().unwrap_err())
+            Err("nobody".parse::<email::Address>().unwrap_err().into())
         );
     }
 
@@ -1055,21 +1093,21 @@ mod selection_tests {
     fn the_to_field_is_a_recipient_and_the_bbs_after_the_sign() {
         let at = |text: &str| At::new(text);
         let parsed = |text: &str| {
-            let (call, at) = parse_to_at(text);
-            (call.to_string(), at)
+            let (call, at) = parse_to_at(text)?;
+            Some((call.to_string(), at))
         };
-        assert_eq!(parsed("VK2DOT"), ("VK2DOT".to_owned(), None));
+        assert_eq!(parsed("VK2DOT"), Some(("VK2DOT".to_owned(), None)));
         assert_eq!(
             parsed("VK2DOT@VK2RZA.#SYD.NSW.AUS.OC"),
-            ("VK2DOT".to_owned(), at("VK2RZA.#SYD.NSW.AUS.OC"))
+            Some(("VK2DOT".to_owned(), at("VK2RZA.#SYD.NSW.AUS.OC")))
         );
         assert_eq!(
             parsed("n7lem@w1aw"),
-            ("N7LEM".to_owned(), at("W1AW")),
+            Some(("N7LEM".to_owned(), at("W1AW"))),
             "upper case, as the words are"
         );
-        assert_eq!(parsed(""), (String::new(), None));
-        assert_eq!(parsed("@BBS"), (String::new(), at("BBS")));
+        assert_eq!(parsed(""), None);
+        assert_eq!(parsed("@BBS"), None);
     }
 
     #[test]
@@ -1077,11 +1115,11 @@ mod selection_tests {
         let header = |msg_type, dst| Header {
             msg_type,
             dst,
-            ..testing::header(1, Type::Personal, "N7LEM", "", "", Timestamp::UNIX_EPOCH)
+            ..testing::header(1, Type::Personal, "N7LEM", "K1ABC", "", Timestamp::UNIX_EPOCH)
         };
         let wx = testing::station("WX", "ALLUS");
         let email = Destination::parse("SMTP:a@b").unwrap();
-        assert_eq!(header(Type::Bulletin, wx.clone()).category(), Some(&Recipient::from("WX")));
+        assert_eq!(header(Type::Bulletin, wx.clone()).category(), Some(&recipient("WX")));
         assert_eq!(header(Type::Personal, wx).category(), None);
         assert_eq!(header(Type::Bulletin, email).category(), None);
     }
@@ -1158,7 +1196,7 @@ mod selection_tests {
     #[test]
     fn an_originator_is_written_as_a_station_or_as_smtp_and_an_address() {
         let station = Originator::from(&station::Id::parse("N7LEM-1").unwrap());
-        assert_eq!(station, Originator::Station(Sender::from("N7LEM-1")));
+        assert_eq!(station, Originator::Station(sender("N7LEM-1")));
         assert_eq!(station.to_string(), "N7LEM-1");
         assert_eq!(serde_json::to_string(&station).unwrap(), "\"N7LEM-1\"");
         let email: Originator = serde_json::from_str("\"smtp:John.Doe@Example.com\"").unwrap();
@@ -1169,10 +1207,10 @@ mod selection_tests {
 
     #[test]
     fn a_reply_goes_to_whoever_sent_the_message() {
-        assert_eq!(Recipient::from(&Sender::from("n7lem")), "N7LEM");
-        assert_eq!(Destination::from(&Originator::from("n7lem")), testing::station("N7LEM", ""));
+        assert_eq!(Recipient::from(&sender("n7lem")), "N7LEM");
+        assert_eq!(Destination::from(&originator("n7lem")), testing::station("N7LEM", ""));
         assert_eq!(
-            Destination::from(&Originator::from("SMTP:a@b")),
+            Destination::from(&originator("SMTP:a@b")),
             Destination::Email("a@b".parse().unwrap())
         );
     }
@@ -1229,10 +1267,10 @@ mod selection_tests {
 
     #[test]
     fn a_word_reads_as_its_text() {
-        let to = Recipient::from("k1abc");
+        let to = recipient("k1abc");
         assert_eq!(&*to, "K1ABC");
         assert!(to == *"K1ABC");
-        let from = Sender::from("w1aw");
+        let from = sender("w1aw");
         assert_eq!(&*from, "W1AW");
         assert!(from == *"W1AW");
         let call = station::Callsign::new("N7LEM").unwrap();

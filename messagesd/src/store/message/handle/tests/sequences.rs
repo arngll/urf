@@ -7,7 +7,7 @@ use message::sequence::Name;
 use messagesd_client::message::SequenceMark::{Add, Delete};
 use messagesd_client::message::{Requester, Scope, Sequence, SequenceMark};
 use urf::station::testing::who;
-use urf_mail::message::testing::{NOW, name, new_message, selected};
+use urf_mail::message::testing::{NOW, name, new_message, recipient, selected};
 
 fn reader(call: &str) -> Scope {
     Scope { requester: Requester::User(who(call)), killed: false }
@@ -18,7 +18,7 @@ fn sysop(call: &str) -> Scope {
 }
 
 fn category(name: &str) -> Selection {
-    Selection::Bulletins(Some(name.into()))
+    Selection::Bulletins(Some(recipient(name)))
 }
 
 fn picked(store: &Handle, which: &Selection, scope: &Scope) -> Vec<u32> {

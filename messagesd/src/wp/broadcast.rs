@@ -78,9 +78,11 @@ pub fn broadcast_message(
         msg_type: message::Type::Bulletin,
         from: from.into(),
         dst: message::Destination::Station { to: to.to.clone(), at: to.at.clone() },
+        bid: None,
         subject: "WP Update".into(),
         created: now,
-        ..Default::default()
+        attachments: Vec::new(),
+        held: false,
     };
     (header, body.to_owned())
 }
@@ -245,11 +247,13 @@ mod tests {
             header,
             message::New {
                 msg_type: message::Type::Bulletin,
-                from: "N7LEM".into(),
+                from: urf_mail::message::testing::originator("N7LEM"),
                 dst: urf_mail::message::testing::station("WP", "W1AW"),
+                bid: None,
                 subject: "WP Update".into(),
                 created: ts(1000),
-                ..Default::default()
+                attachments: Vec::new(),
+                held: false,
             }
         );
         assert_eq!(text, body);

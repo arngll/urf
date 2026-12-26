@@ -416,7 +416,7 @@ mod tests {
     use proptest::prelude::*;
 
     use super::*;
-    use crate::message::testing::{NOW, area, entry, header, name, station};
+    use crate::message::testing::{NOW, area, entry, header, name, originator, recipient, station};
     use crate::message::{Destination, Selection, Type};
     use urf::station::testing::who;
 
@@ -504,10 +504,9 @@ mod tests {
 
     #[test]
     fn an_addressees_area_is_the_one_level_that_names_them() {
-        assert_eq!(Area::addressed_to(&"wx".into()), Some(area("/WX")));
-        assert_eq!(Area::addressed_to(&"N7LEM/SENT".into()), None);
-        assert_eq!(Area::addressed_to(&"/WX".into()), None);
-        assert_eq!(Area::addressed_to(&"".into()), None);
+        assert_eq!(Area::addressed_to(&recipient("wx")), Some(area("/WX")));
+        assert_eq!(Area::addressed_to(&recipient("N7LEM/SENT")), None);
+        assert_eq!(Area::addressed_to(&recipient("/WX")), None);
     }
 
     #[test]
@@ -557,7 +556,6 @@ mod tests {
             ("N7LEM/SENT", false),
             ("/WX", false),
             ("WX/NE", false),
-            ("", false),
             ("N7LEM.SENT", true),
             ("SENTRY", true),
             ("WX", true),
@@ -570,7 +568,7 @@ mod tests {
     #[test]
     fn a_message_is_in_the_area_it_is_addressed_to_and_in_its_senders_sent_area() {
         let places = |to: &str| -> Vec<String> {
-            let areas = areas_of(&"N7LEM".into(), &station(to, "W1AW"));
+            let areas = areas_of(&originator("N7LEM"), &station(to, "W1AW"));
             areas.iter().map(ToString::to_string).collect()
         };
         assert_eq!(places("K1ABC"), ["/K1ABC", "/N7LEM/SENT"]);
@@ -581,14 +579,13 @@ mod tests {
     #[test]
     fn a_message_to_the_internet_is_in_its_senders_sent_area_only() {
         let to = Destination::Email("john@example.com".parse().unwrap());
-        assert_eq!(areas_of(&"N7LEM".into(), &to), [area("/N7LEM/SENT")]);
+        assert_eq!(areas_of(&originator("N7LEM"), &to), [area("/N7LEM/SENT")]);
     }
 
     #[test]
     fn a_name_that_is_not_one_level_gives_a_message_no_place() {
-        assert_eq!(areas_of(&"N7LEM".into(), &station("WX/NE", "")), [area("/N7LEM/SENT")]);
-        assert_eq!(areas_of(&"N7LEM".into(), &station("", "")), [area("/N7LEM/SENT")]);
-        assert_eq!(areas_of(&"W1AW/4".into(), &station("WX", "")), [area("/WX")]);
+        assert_eq!(areas_of(&originator("N7LEM"), &station("WX/NE", "")), [area("/N7LEM/SENT")]);
+        assert_eq!(areas_of(&originator("W1AW/4"), &station("WX", "")), [area("/WX")]);
     }
 
     #[test]

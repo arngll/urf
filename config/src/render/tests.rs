@@ -234,7 +234,7 @@ fn forward_calls() -> impl Strategy<Value = ForwardCalls> {
         forward_via(),
         option::of(abtp_partner()),
         any::<bool>(),
-        vec(text().prop_map(|t| message::Recipient::from(t.as_str())), 0..2),
+        vec("[^\\s\\pC]{1,12}".prop_map(|to| message::Recipient::new(&to).unwrap()), 0..2),
         vec(at_call(), 0..2),
         texts(),
         texts(),
@@ -413,8 +413,8 @@ fn listeners() -> BoxedStrategy<cfg::Listeners> {
 }
 
 fn wp_address() -> impl Strategy<Value = cfg::WpAddress> {
-    ("[^@\\s]+", option::of("[^\\s]+")).prop_map(|(to, at)| cfg::WpAddress {
-        to: message::Recipient::from(to.as_str()),
+    ("[^@\\s\\pC]+", option::of("[^\\s]+")).prop_map(|(to, at)| cfg::WpAddress {
+        to: message::Recipient::new(&to).unwrap(),
         at: at.map(|at| message::At::new(&at).unwrap()),
     })
 }

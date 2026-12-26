@@ -303,7 +303,7 @@ fn recipient(
     let mut input = address;
     let slash: Result<&str, ContextError> = Caseless("smtp/").parse_next(&mut input);
     let dst = match slash {
-        Ok(_) => input.parse().map(message::Destination::Email),
+        Ok(_) => input.parse().map(message::Destination::Email).map_err(Into::into),
         Err(_) => message::Destination::parse(address),
     }
     .map_err(|e| format!("553 {e}"))?;
@@ -439,7 +439,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Connection<'_, S> {
                         );
                         urf_mail::Delivery {
                             msg_type: message::Type::Personal,
-                            from: from.as_str().into(),
+                            from: from.into(),
                             dst: recipient.clone(),
                             bid: Some(bid),
                             subject: subject.clone(),

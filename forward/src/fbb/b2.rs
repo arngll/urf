@@ -71,6 +71,8 @@ pub enum Error {
     MissingType,
     #[error("missing Date header")]
     MissingDate,
+    #[error("missing From header")]
+    MissingFrom,
     #[error("missing To header")]
     MissingTo,
     #[error("bad Date header {0:?}")]
@@ -79,6 +81,8 @@ pub enum Error {
     UnknownType(String),
     #[error("bad Body header {0:?}")]
     BadBody(String),
+    #[error("bad From header {0:?}")]
+    BadFrom(String),
     #[error("bad To header {0:?}")]
     BadTo(String),
     #[error("bad File header {0:?}")]
@@ -130,25 +134,19 @@ impl Em {
     pub fn parse(data: &[u8]) -> Result<Self, Error> {
         let (headers, rest) = headers(data);
 
-        let mut em = Self {
-            mid: None,
-            date: Timestamp::UNIX_EPOCH,
-            msg_type: message::Type::Personal,
-            from: message::Originator::default(),
-            to: Vec::new(),
-            subject: message::Subject::default(),
-            mbo: String::new(),
-            body: Vec::new(),
-            files: Vec::new(),
-        };
-        let mut msg_type = None;
+        let mut mid = None;
         let mut date = None;
+        let mut msg_type = None;
+        let mut from = None;
+        let mut to = Vec::new();
+        let mut subject = message::Subject::default();
+        let mut mbo = String::new();
         let mut body_size: usize = 0;
         let mut entries = Vec::new();
         for (name, value) in headers.iter().filter_map(|line| line.split_once(": ")) {
             let value = value.trim();
             match name {
-                "MID" => em.mid = message::Bid::new(value),
+                "MID" => mid = message::Bid::new(value),
                 "Date" => {
                     date = Some(parse_date(value).ok_or_else(|| Error::BadDate(value.to_owned()))?)
                 }
@@ -156,16 +154,21 @@ impl Em {
                     msg_type =
                         Some(value.parse().map_err(|_| Error::UnknownType(value.to_owned()))?);
                 }
-                "From" => em.from = value.into(),
+                "From" => {
+                    from = Some(
+                        message::Originator::parse(value)
+                            .map_err(|_| Error::BadFrom(value.to_owned()))?,
+                    );
+                }
                 "To" | "Cc" => {
-                    let to = message::Destination::parse(value)
+                    let dst = message::Destination::parse(value)
                         .map_err(|_| Error::BadTo(value.to_owned()))?;
-                    if !em.to.contains(&to) {
-                        em.to.push(to);
+                    if !to.contains(&dst) {
+                        to.push(dst);
                     }
                 }
-                "Subject" => em.subject = value.into(),
-                "Mbo" => em.mbo = value.to_owned(),
+                "Subject" => subject = value.into(),
+                "Mbo" => mbo = value.to_owned(),
                 "Body" => {
                     body_size = value.parse().map_err(|_| Error::BadBody(value.to_owned()))?;
                 }
@@ -178,12 +181,24 @@ impl Em {
                 _ => {}
             }
         }
-        em.msg_type = msg_type.ok_or(Error::MissingType)?;
-        em.date = date.ok_or(Error::MissingDate)?;
-        if em.to.is_empty() {
+        let msg_type = msg_type.ok_or(Error::MissingType)?;
+        let date = date.ok_or(Error::MissingDate)?;
+        let from = from.ok_or(Error::MissingFrom)?;
+        if to.is_empty() {
             return Err(Error::MissingTo);
         }
 
+        let em = Self {
+            mid,
+            date,
+            msg_type,
+            from,
+            to,
+            subject,
+            mbo,
+            body: Vec::new(),
+            files: Vec::new(),
+        };
         Ok(em.read_payloads(rest, body_size, entries))
     }
 
@@ -235,7 +250,7 @@ mod tests {
     mod properties;
 
     use super::*;
-    use urf_mail::message::testing::station;
+    use urf_mail::message::testing::{originator, station};
 
     #[test]
     fn a_type_the_b2_header_does_not_name_is_refused() {
@@ -258,7 +273,7 @@ mod tests {
             mid: message::Bid::new(mid),
             date: at(2024, 1, 15, 14, 30),
             msg_type,
-            from: "N7LEM".into(),
+            from: originator("N7LEM"),
             to: vec![station("VK2DOT", "")],
             subject: "Test Message".into(),
             mbo: "RELAY".into(),
@@ -283,7 +298,7 @@ mod tests {
         );
         assert_eq!(
             Em::parse(
-                b"MID: CT\r\nDate: 2024/01/15 14:30\r\nType: Private\r\nTo: G8BPQ@GB7XXX\r\n\
+                b"MID: CT\r\nDate: 2024/01/15 14:30\r\nType: Private\r\nFrom: N7LEM\r\nTo: G8BPQ@GB7XXX\r\n\
                   Body: 0\r\n\r\n"
             )
             .map(|em| em.to),
@@ -292,8 +307,9 @@ mod tests {
     }
 
     fn recipients(lines: &str) -> Result<Vec<message::Destination>, Error> {
-        let container =
-            format!("Date: 2024/01/01 00:00\r\nType: Private\r\n{lines}Body: 0\r\n\r\n");
+        let container = format!(
+            "Date: 2024/01/01 00:00\r\nType: Private\r\nFrom: N7LEM\r\n{lines}Body: 0\r\n\r\n"
+        );
         Em::parse(container.as_bytes()).map(|em| em.to)
     }
 
@@ -410,7 +426,7 @@ mod tests {
     #[test]
     fn parse_bulletin() {
         let mut em = em("WX_W1AW", message::Type::Bulletin, b"rain");
-        em.from = "W1AW".into();
+        em.from = originator("W1AW");
         em.to = vec![station("WX", "")];
         em.subject = "Weather Report".into();
         em.mbo = "ARRL".into();
@@ -434,14 +450,14 @@ mod tests {
     #[test]
     fn a_short_body_is_what_arrived() {
         let data =
-            b"MID: SHORT\r\nDate: 2024/01/01 00:00\r\nType: Private\r\nTo: B\r\nBody: 10\r\n\r\nHello";
+            b"MID: SHORT\r\nDate: 2024/01/01 00:00\r\nType: Private\r\nFrom: A\r\nTo: B\r\nBody: 10\r\n\r\nHello";
         assert_eq!(Em::parse(data).map(|em| em.body), Ok(b"Hello".to_vec()));
     }
 
     #[test]
     fn no_separator_means_no_body() {
         let data =
-            b"MID: NOSEP\r\nDate: 2024/01/01 00:00\r\nType: Private\r\nTo: B\r\nBody: 10\r\n";
+            b"MID: NOSEP\r\nDate: 2024/01/01 00:00\r\nType: Private\r\nFrom: A\r\nTo: B\r\nBody: 10\r\n";
         assert_eq!(Em::parse(data).map(|em| em.body), Ok(Vec::new()));
     }
 
@@ -509,7 +525,7 @@ mod tests {
     #[test]
     fn file_offsets_after_body() {
         // Verify that file data starts exactly after body_size bytes
-        let data = b"MID: OFF\r\nDate: 2024/01/01 00:00\r\nType: Private\r\nTo: B\r\nBody: 10\r\nFile: 3 f.bin\r\n\r\n1234567890XYZ";
+        let data = b"MID: OFF\r\nDate: 2024/01/01 00:00\r\nType: Private\r\nFrom: A\r\nTo: B\r\nBody: 10\r\nFile: 3 f.bin\r\n\r\n1234567890XYZ";
         let em = Em::parse(data).unwrap();
         assert_eq!(em.body, b"1234567890");
         assert_eq!(em.files, vec![file("f.bin", b"XYZ")]);
@@ -518,7 +534,7 @@ mod tests {
     #[test]
     fn a_missing_file_is_empty() {
         let data =
-            b"MID: OFF\r\nDate: 2024/01/01 00:00\r\nType: Private\r\nTo: B\r\nBody: 4\r\nFile: 3 f.bin\r\nFile: 2 g.bin\r\n\r\nbodyXY";
+            b"MID: OFF\r\nDate: 2024/01/01 00:00\r\nType: Private\r\nFrom: A\r\nTo: B\r\nBody: 4\r\nFile: 3 f.bin\r\nFile: 2 g.bin\r\n\r\nbodyXY";
         let expected = (b"body".to_vec(), vec![file("f.bin", b"XY"), file("g.bin", b"")]);
         assert_eq!(Em::parse(data).map(|em| (em.body, em.files)), Ok(expected));
     }
@@ -548,7 +564,7 @@ mod tests {
                 mid: message::Bid::new("XR88I1J160EB"),
                 date: at(2009, 7, 25, 18, 17),
                 msg_type: message::Type::Personal,
-                from: "SMTP:john.wiseman@ntlworld.com".into(),
+                from: originator("SMTP:john.wiseman@ntlworld.com"),
                 to: vec![station("G8BPQ", "")],
                 subject: "RE: RMS Test Message".into(),
                 mbo: "SMTP".into(),

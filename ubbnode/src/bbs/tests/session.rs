@@ -92,7 +92,7 @@ async fn a_held_message_is_noticed_to(noticed: &str, sys_messages_to_sysop: bool
     let notice = t.messages.get_header(message::Id(2), Requester::Station).await.unwrap();
     assert_eq!(
         (notice.from, notice.dst, notice.subject.as_str()),
-        ("SYSTEM".into(), to(noticed, ""), "Held message /VK2DOT/1")
+        (testing::originator("SYSTEM"), to(noticed, ""), "Held message /VK2DOT/1")
     );
     assert_eq!(
         t.messages.read_body(message::Id(2), Requester::Station).await.unwrap(),
@@ -222,7 +222,7 @@ async fn a_copy_of_a_message_has_the_bytes_of_the_original() {
     let t = TestBbs::new();
     let original = urf_mail::Delivery {
         msg_type: Bulletin,
-        from: "W1AW".into(),
+        from: testing::originator("W1AW"),
         dst: to("WX", ""),
         bid: None,
         subject: "Weather".into(),

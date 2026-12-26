@@ -485,7 +485,7 @@ mod tests {
     fn mail_to_the_internet_is_in_the_senders_sent_area() {
         let email = message::Header {
             dst: message::Destination::Email("john@example.com".parse().unwrap()),
-            ..header(8, message::Type::Personal, "N7LEM", "", "Hi", ON)
+            ..header(8, message::Type::Personal, "N7LEM", "K1ABC", "Hi", ON)
         };
         let email = entry("N7LEM/SENT/3", email);
         let html = list_content(&listing(&[&email], 1, 1, "", ListFilter::All)).into_string();

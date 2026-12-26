@@ -24,7 +24,7 @@ impl Group {
     pub(crate) fn named(name: &str) -> Option<Self> {
         let area = area_of(name)?;
         let mut levels = area.levels();
-        let category = Recipient::from(levels.next()?);
+        let category = Recipient::new(levels.next()?)?;
         if levels.next().is_some() {
             return None;
         }
@@ -74,7 +74,7 @@ pub(crate) fn list_active_groups(categories: &[Category]) -> Vec<GroupInfo> {
 #[cfg(test)]
 mod tests {
     use proptest::prelude::*;
-    use urf_mail::message::testing::area;
+    use urf_mail::message::testing::{area, recipient};
 
     use super::*;
 
@@ -91,7 +91,7 @@ mod tests {
                 jiff::Timestamp::UNIX_EPOCH,
             )
         };
-        assert_eq!(category(&header(message::Type::Bulletin, false)), Some(&"WX".into()));
+        assert_eq!(category(&header(message::Type::Bulletin, false)), Some(&recipient("WX")));
         assert_eq!(category(&header(message::Type::Bulletin, true)), None);
         assert_eq!(category(&header(message::Type::Personal, false)), None);
         assert_eq!(category(&header(message::Type::Traffic, false)), None);
@@ -127,11 +127,11 @@ mod tests {
 
     #[test]
     fn a_group_is_a_bulletin_areas_by_either_of_its_names() {
-        let wx = Group { name: "bbs.wx".to_owned(), category: "WX".into() };
+        let wx = Group { name: "bbs.wx".to_owned(), category: recipient("WX") };
         assert_eq!(Group::named("bbs.wx"), Some(wx.clone()));
         assert_eq!(Group::named("BBS.WX"), Some(wx.clone()));
-        assert_eq!(Group::of(&"WX".into()), Some(wx));
-        assert_eq!(Group::of(&"WX.NE".into()), None);
+        assert_eq!(Group::of(&recipient("WX")), Some(wx));
+        assert_eq!(Group::of(&recipient("WX.NE")), None);
     }
 
     #[test]
@@ -142,7 +142,7 @@ mod tests {
 
     fn category_of(name: &str, low: u32, high: u32) -> Category {
         Category {
-            name: name.into(),
+            name: recipient(name),
             count: 1,
             new: 1,
             low: message::Number::new(low).unwrap(),

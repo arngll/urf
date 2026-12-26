@@ -49,8 +49,8 @@ impl DidaditMode {
         let operator = state.id.operator();
         Delivery {
             msg_type: message::Type::Personal,
-            from: operator.as_str().into(),
-            dst: message::Destination::Station { to: operator.as_str().into(), at: None },
+            from: operator.into(),
+            dst: message::Destination::Station { to: operator.into(), at: None },
             bid: Some(message::Bid::hashed(
                 message::Origin::Didadit,
                 &[
@@ -228,7 +228,7 @@ mod tests {
             mode.uploaded(&state, "notes.txt".into(), b"notes".to_vec()),
             Delivery {
                 msg_type: message::Type::Personal,
-                from: "VK2DOT".into(),
+                from: urf_mail::message::testing::originator("VK2DOT"),
                 dst: urf_mail::message::testing::station("VK2DOT", ""),
                 bid: message::Bid::new("DIDAF4EGJ5QK"),
                 subject: "notes.txt".into(),

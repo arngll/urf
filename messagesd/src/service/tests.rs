@@ -14,7 +14,7 @@ use urf::station;
 use urf::station::testing::who;
 use urf::stationd::testing::serving::{Raw, raw, refused};
 use urf_mail::message::sequence::Name;
-use urf_mail::message::testing::{area, name, new_message, selected};
+use urf_mail::message::testing::{area, name, new_message, originator, selected};
 use urf_mail::message::{self, Selection};
 use urf_mail::{Attachment, Delivery};
 
@@ -36,7 +36,7 @@ fn note(to: &str, subject: &str) -> message::New {
 fn delivery(subject: &str, body: &str) -> Delivery {
     Delivery {
         msg_type: message::Type::Personal,
-        from: "N7LEM".into(),
+        from: originator("N7LEM"),
         dst: urf_mail::message::testing::station("VK2DOT", ""),
         bid: None,
         subject: subject.into(),
@@ -86,7 +86,7 @@ async fn a_stored_message_is_read_back_whole() {
         message::Header {
             id,
             msg_type: message::Type::Personal,
-            from: "N7LEM".into(),
+            from: originator("N7LEM"),
             dst: urf_mail::message::testing::station("VK2DOT", "NOAM"),
             bid: message::Bid::new("77_KZ2X").unwrap(),
             subject: "Lunch".into(),
@@ -115,8 +115,8 @@ async fn a_stored_message_is_read_back_whole() {
 async fn a_message_to_and_from_internet_addresses_keeps_them() {
     let Served { client, stores } = served();
     let dst = message::Destination::Email("ann@example.org".parse().unwrap());
-    let from = message::Originator::from("SMTP:dan@example.net");
-    let new = message::New { from: from.clone(), dst: dst.clone(), ..note("", "Lunch") };
+    let from = originator("SMTP:dan@example.net");
+    let new = message::New { from: from.clone(), dst: dst.clone(), ..note("K1ABC", "Lunch") };
     let id = stores.messages.create_message(new, "noon").unwrap();
     let header = client.messages.get_header(id, Requester::Station).await.unwrap();
     assert_eq!((header.from, header.dst), (from, dst));
@@ -279,7 +279,7 @@ async fn the_counts_and_the_categories_are_the_stores() {
     assert_eq!(
         messages.categories(None).await.unwrap(),
         [store::Category {
-            name: "WX".into(),
+            name: urf_mail::message::testing::recipient("WX"),
             count: 2,
             new: 2,
             low: message::Number::FIRST,

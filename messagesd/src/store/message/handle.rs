@@ -431,8 +431,9 @@ impl Handle {
                 "SELECT DISTINCT to_call FROM message_headers \
                  WHERE msg_type = 'P' AND read_at IS NULL AND killed = 0 AND held = 0 ORDER BY to_call",
             )?;
-            let rows =
-                stmt.query_map([], |row| row.get::<_, String>(0).map(message::Recipient::from))?;
+            let rows = stmt.query_map([], |row| {
+                Ok(message::Recipient::from_stored(&row.get::<_, String>(0)?))
+            })?;
             Ok(rows.collect::<Result<Vec<_>, _>>()?)
         })
     }
@@ -662,7 +663,7 @@ fn row_to_header(row: &rusqlite::Row<'_>) -> rusqlite::Result<message::Header> {
     Ok(message::Header {
         id: message::Id(id),
         msg_type,
-        from: row.get::<_, String>("from_call")?.into(),
+        from: message::Originator::from_stored(&row.get::<_, String>("from_call")?),
         dst: message::Columns { to: row.get("to_call")?, at: row.get("at_bbs")? }.into(),
         bid,
         subject: row.get::<_, String>("subject")?.into(),
@@ -853,7 +854,7 @@ fn insert_message(
         urf_store::db_timestamp(new.created),
         new.held,
     ])?;
-    for area in message::areas_of(&from.as_str().into(), &dst.clone().into()) {
+    for area in message::areas_of(&new.from, &dst.clone().into()) {
         add_place(tx, &area, id)?;
     }
 
@@ -1423,7 +1424,7 @@ fn do_categories(
     let seen = sequence::Name::seen();
     let rows = stmt.query_map(params![operator, seen.as_str()], |row| {
         Ok(Category {
-            name: message::Recipient::from(row.get::<_, String>(0)?),
+            name: message::Recipient::from_stored(&row.get::<_, String>(0)?),
             count: column_usize(row.get(1)?)?,
             low: row.get(2).and_then(number)?,
             high: row.get(3).and_then(number)?,

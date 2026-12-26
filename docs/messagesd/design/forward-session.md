@@ -663,12 +663,12 @@ attachments, and LinBPQ also accepts these containers.  Transfer
 checksums and LZHUF length checks still detect transport truncation.
 
 A container may arrive whole and still not be readable, because it has
-no `Date:`, `Type:` or `To:`, or a header line that cannot be parsed.
-Ending the session then would leave the partner without a receipt, and
-it would offer the same message first in every later session, so that
-nothing behind it ever arrived.  `Bodies::unpack` therefore makes a
-personal message from SYSTEM to SYSOP of such a container, which says
-what is wrong with it and holds the container as it came.  The message is
-stored under the BID of the proposal, so the partner has its receipt and
-the BID is refused if it is offered again.  A body that does not
-decompress still ends the session.
+no `Date:`, `Type:`, `From:` or `To:`, or a header line that cannot be
+parsed.  Ending the session then would leave the partner without a
+receipt, and it would offer the same message first in every later
+session, so that nothing behind it ever arrived.  `Bodies::unpack`
+therefore makes a personal message from SYSTEM to SYSOP of such a
+container, which says what is wrong with it and holds the container as
+it came.  The message is stored under the BID of the proposal, so the
+partner has its receipt and the BID is refused if it is offered again.
+A body that does not decompress still ends the session.

@@ -29,7 +29,7 @@ fn message() -> impl Strategy<Value = Em> {
             mid: mid.and_then(|value| message::Bid::new(&value)),
             date: Timestamp::from_second(minute * 60).unwrap(),
             msg_type,
-            from: from.as_str().into(),
+            from: originator(&from),
             to: to.iter().map(|(to, at)| station(to, at)).collect(),
             subject: subject.into(),
             mbo,

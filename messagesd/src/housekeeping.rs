@@ -115,7 +115,7 @@ pub(crate) fn expire(expired: &[message::Entry], now: Timestamp) -> Expiry {
         if header.msg_type == message::Type::Personal
             && header.read_at.is_none()
             && header.forwarded_at.is_none()
-            && !header.from.is(sysop::SYSTEM)
+            && !header.from.is(message::Sender::system().as_str())
         {
             expiry.non_delivery_reports.push(non_delivery_report(name, header, now));
         }
@@ -149,6 +149,7 @@ mod tests {
     use messagesd_client::message::Requester;
 
     use super::*;
+    use urf_mail::message::testing::originator;
 
     fn ts(secs: i64) -> Timestamp {
         Timestamp::from_second(secs).unwrap()
@@ -460,12 +461,12 @@ mod tests {
 
         // Bulletin from N7LEM, 50 days old — within 90-day override, should NOT expire
         let mut h1 = make_header(message::Id(1), message::Type::Bulletin, now - days(50));
-        h1.from = "N7LEM".into();
+        h1.from = originator("N7LEM");
         h1.forwarded_at = Some(now - days(50));
 
         // Bulletin from W1AW, 50 days old — exceeds default 30 days, should expire
         let mut h2 = make_header(message::Id(2), message::Type::Bulletin, now - days(50));
-        h2.from = "W1AW".into();
+        h2.from = originator("W1AW");
         h2.forwarded_at = Some(now - days(50));
 
         let expired = expire_in_store(&[h1, h2], &config, now).ids;
@@ -540,7 +541,7 @@ mod tests {
         // Bulletin from N7LEM to WX, 15 days old
         // lifetime_from (10 days) should take priority over lifetime_to (90 days)
         let mut h = make_header(message::Id(1), message::Type::Bulletin, now - days(15));
-        h.from = "N7LEM".into();
+        h.from = originator("N7LEM");
         h.dst = urf_mail::message::testing::station("WX", "");
 
         let expired = expire_in_store(&[h], &config, now).ids;
@@ -565,7 +566,7 @@ mod tests {
         config.lifetime_from = vec![LifetimeOverride { call: "SPAM".into(), days: 3 }];
 
         let mut h = make_header(message::Id(1), message::Type::Bulletin, now - days(5));
-        h.from = "SPAM".into();
+        h.from = originator("SPAM");
 
         let expired = expire_in_store(&[h], &config, now).ids;
         assert_eq!(expired, vec![message::Id(1)], "SPAM message should expire after 3 days");

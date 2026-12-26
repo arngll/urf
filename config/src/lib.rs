@@ -744,11 +744,8 @@ impl std::str::FromStr for WpAddress {
             Some((to, at)) => (to, Some(message::At::new(at).ok_or(NotAnAddress)?)),
             None => (text, None),
         };
-        let to = to.trim();
-        if to.is_empty() || to.contains(char::is_whitespace) {
-            return Err(NotAnAddress);
-        }
-        Ok(Self { to: to.into(), at })
+        let to = message::Recipient::new(to).ok_or(NotAnAddress)?;
+        Ok(Self { to, at })
     }
 }
 

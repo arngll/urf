@@ -155,8 +155,7 @@ mod tests {
     fn a_sender_that_is_not_a_callsign_is_refused_unless_the_operator_says_not_to_check() {
         let checking = MailFilterConfig::default();
         for from in ["N7LEM@W1AW", "", "JOHN.DOE", "TOOLONGCALL"] {
-            let from: message::Sender = from.into();
-            let message = Message { from: &from, ..message() };
+            let message = Message { from, ..message() };
             assert_eq!(what_to_do(&checking, &message), FilterResult::Reject, "{from:?}");
         }
         assert_eq!(

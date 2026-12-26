@@ -216,11 +216,13 @@ async fn the_sftp_subsystem_lists_and_reads_a_file() {
     let served = Served::running().await;
     let new = New {
         msg_type: Type::Bulletin,
-        from: "W1AW".into(),
+        from: urf_mail::message::testing::originator("W1AW"),
         dst: urf_mail::message::testing::station("WX", ""),
+        bid: None,
         subject: "x".into(),
         created: jiff::Timestamp::UNIX_EPOCH,
-        ..Default::default()
+        attachments: Vec::new(),
+        held: false,
     };
     served.station.store.messages.create_message(new, "weather").unwrap();
     let (session, running) = served.logged_in("HI").await;

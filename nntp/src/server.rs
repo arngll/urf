@@ -410,6 +410,7 @@ fn bid(node: &station::Id, at: jiff::Timestamp, category: &message::Recipient) -
 #[cfg(test)]
 mod tests {
     use super::*;
+    use urf_mail::message::testing::{recipient, sender};
 
     #[tokio::test]
     async fn nntp_stores_the_bid_at_the_connection_time() {
@@ -428,12 +429,12 @@ mod tests {
             failed_logins: FailedLogins::default(),
         };
         conn.post(Posting {
-            categories: vec!["WX".into()],
+            categories: vec![recipient("WX")],
             message_id: None,
             subject: "Clock".into(),
             body: "A bulletin".into(),
             attachments: Vec::new(),
-            from: "W1AW".into(),
+            from: sender("W1AW"),
         })
         .await
         .unwrap();
@@ -462,12 +463,12 @@ mod tests {
         for second in [1_700_000_000, 1_700_000_060] {
             conn.clock = urf::time::Clock::fixed(jiff::Timestamp::from_second(second).unwrap());
             conn.post(Posting {
-                categories: vec!["WX".into(), "ALL".into()],
+                categories: vec![recipient("WX"), recipient("ALL")],
                 message_id: Some("one@client.example".into()),
                 subject: "Again".into(),
                 body: "A bulletin".into(),
                 attachments: Vec::new(),
-                from: "SYSOP".into(),
+                from: sender("SYSOP"),
             })
             .await
             .unwrap();

@@ -1914,8 +1914,9 @@ fn the_relay_block_is_parsed_on_its_own_and_both_settings_are_off_unless_set() {
 #[test]
 fn wp_broadcast_to_names_where_the_white_pages_broadcast_goes() {
     use crate::{WpAddress, WpConfig};
-    use urf_mail::message::At;
+    use urf_mail::message::{At, Recipient};
 
+    let wp = || Recipient::new("WP").unwrap();
     let config = parse(
         "services { bbs { wp_enabled #true; wp_broadcast_to \"WP@W1AW\"; wp_broadcast_to \"WP\" } }",
     )
@@ -1925,8 +1926,8 @@ fn wp_broadcast_to_names_where_the_white_pages_broadcast_goes() {
         config.mail().unwrap().wp,
         Some(WpConfig {
             broadcast_to: vec![
-                WpAddress { to: "WP".into(), at: At::new("W1AW") },
-                WpAddress { to: "WP".into(), at: None }
+                WpAddress { to: wp(), at: At::new("W1AW") },
+                WpAddress { to: wp(), at: None }
             ]
         })
     );

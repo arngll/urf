@@ -525,7 +525,8 @@ impl Handle {
             .messages
             .ask(|mut client| async move { client.list_unread_recipients(request).await })
             .await?;
-        Ok(reply.recipients.into_iter().map(message::Recipient::from).collect())
+        let recipients = reply.recipients.iter();
+        wire::replied(recipients.map(|to| wire::read_addressee("recipients", to)).collect())
     }
 
     pub async fn categories(

@@ -269,9 +269,15 @@ async fn deliver_inbound(
     email: &ReceivedEmail,
     gmail_mode: bool,
 ) -> ServerCopy {
-    let routing = parse_email_routing(&email.to, gmail_mode);
-
-    let from_call = message::Sender::from(internet_utils::rfc822::local_part(&email.from));
+    let Some(routing) = parse_email_routing(&email.to, gmail_mode) else {
+        log::warn!("ISP: inbound message rejected: {:?} is not an addressee", email.to);
+        return ServerCopy::Delete;
+    };
+    let local_part = internet_utils::rfc822::local_part(&email.from);
+    let Some(from_call) = message::Sender::new(local_part) else {
+        log::warn!("ISP: inbound message rejected: {:?} is not a sender", email.from);
+        return ServerCopy::Delete;
+    };
 
     log::info!(
         "ISP: delivering inbound from={} to={} at={} subject='{}' type={}",
@@ -545,11 +551,11 @@ pub(crate) struct EmailRouting {
 /// - `bull/` prefix → bulletin
 /// - `nts/` prefix → NTS traffic
 /// - Default → personal
-pub(crate) fn parse_email_routing(to: &str, gmail_mode: bool) -> EmailRouting {
+pub(crate) fn parse_email_routing(to: &str, gmail_mode: bool) -> Option<EmailRouting> {
     let local = internet_utils::rfc822::local_part(to);
     let routed = |dst: &str, msg_type| {
-        let (to, at) = message::parse_to_at(dst);
-        EmailRouting { to, at, msg_type }
+        let (to, at) = message::parse_to_at(dst)?;
+        Some(EmailRouting { to, at, msg_type })
     };
     let mut input = local;
     if gmail_mode
@@ -578,7 +584,7 @@ mod tests {
     use tokio::net::TcpListener;
     use tokio_rustls::TlsAcceptor;
     use urf_config::Credentials;
-    use urf_mail::message::testing::NOW;
+    use urf_mail::message::testing::{NOW, originator, recipient, station};
 
     #[tokio::test]
     async fn isp_queue_records_the_poll_time() {
@@ -744,8 +750,8 @@ mod tests {
     fn over_tls() -> urf_mail::Delivery {
         urf_mail::Delivery {
             msg_type: message::Type::Personal,
-            from: message::Originator::Station("A".into()),
-            dst: message::Destination::Station { to: "N7LEM".into(), at: None },
+            from: originator("A"),
+            dst: station("N7LEM", ""),
             bid: message::Bid::new("ISP_96AREG55"),
             subject: "over tls".into(),
             body: bytes::Bytes::from_static(b"hello"),
@@ -1159,8 +1165,8 @@ mod tests {
         served.await.unwrap();
     }
 
-    fn routed(to: &str, at: &str, msg_type: message::Type) -> EmailRouting {
-        EmailRouting { to: to.into(), at: message::At::new(at), msg_type }
+    fn routed(to: &str, at: &str, msg_type: message::Type) -> Option<EmailRouting> {
+        Some(EmailRouting { to: recipient(to), at: message::At::new(at), msg_type })
     }
 
     #[test]

@@ -4,7 +4,7 @@ use super::*;
 use message::Selection;
 use messagesd_client::message::{Category, Requester, Scope};
 use urf::station::testing::who;
-use urf_mail::message::testing::selected;
+use urf_mail::message::testing::{new_message, recipient, selected, sender};
 use userd_client::auth::{Role, Roles};
 
 const NOW: Timestamp = Timestamp::constant(1_700_000_000, 0);
@@ -19,7 +19,7 @@ fn new(
     dst: message::Destination,
     created: Timestamp,
 ) -> message::New {
-    message::New { msg_type, from: from.into(), dst, created, ..Default::default() }
+    message::New { dst, ..new_message(msg_type, from, "K1ABC", "", created) }
 }
 
 fn dst(to: &str, at: &str) -> message::Destination {
@@ -47,7 +47,7 @@ fn mailbox() -> Handle {
     use message::Type::{Bulletin, Personal, Traffic};
     let store = test_store();
     let at_an_address = message::Destination::Station {
-        to: "N7LEM".into(),
+        to: recipient("N7LEM"),
         at: message::At::new("OPERATOR@EXAMPLE.NET"),
     };
     for message in [
@@ -80,11 +80,11 @@ fn a_selection_is_answered_by_the_store_of_the_messages_the_reader_may_see() {
         [1]
     );
     assert_eq!(picked(Selection::New), [1, 2, 4, 5]);
-    assert_eq!(picked(Selection::Bulletins(Some("wx".into()))), [4]);
+    assert_eq!(picked(Selection::Bulletins(Some(recipient("wx")))), [4]);
     assert_eq!(picked(Selection::Bulletins(None)), [4]);
     assert_eq!(picked(Selection::At(message::At::new("gb7xyz").unwrap())), [5]);
-    assert_eq!(picked(Selection::From("n7lem".into())), [2]);
-    assert_eq!(picked(Selection::To("vk2dot".into())), [2]);
+    assert_eq!(picked(Selection::From(sender("n7lem"))), [2]);
+    assert_eq!(picked(Selection::To(recipient("vk2dot"))), [2]);
     assert_eq!(picked(Selection::Kind(message::Type::Personal)), [1, 2, 5]);
     assert_eq!(picked(Selection::Status(message::Status::Read)), [2]);
     assert_eq!(picked(Selection::Status(message::Status::New)), [1, 4, 5]);
@@ -113,7 +113,7 @@ fn a_selection_is_answered_by_the_store_of_the_messages_the_reader_may_see() {
     assert_eq!(
         picked(Selection::Or(
             boxed(Selection::Last(1, boxed(Selection::Mine))),
-            boxed(Selection::From("N7LEM".into()))
+            boxed(Selection::From(sender("N7LEM")))
         )),
         [2, 5]
     );
@@ -126,7 +126,7 @@ fn the_sysop_sees_every_message_and_one_at_an_address_is_an_email() {
     let store = mailbox();
     let picked = |which: Selection| ids(&store.select(&which, &scope(true, false), NOW).unwrap());
     assert_eq!(picked(Selection::All), [1, 2, 3, 4, 5, 6]);
-    assert_eq!(picked(Selection::To("N7LEM".into())), [1, 5]);
+    assert_eq!(picked(Selection::To(recipient("N7LEM"))), [1, 5]);
     assert_eq!(picked(Selection::Mine), [1, 5]);
     assert_eq!(
         picked(Selection::At(message::At::new("OPERATOR@EXAMPLE.NET").unwrap())),
@@ -244,14 +244,14 @@ fn a_category_is_a_live_bulletin_addressee_with_its_count_and_its_lowest_and_hig
         store.categories(None).unwrap(),
         [
             Category {
-                name: "ALL".into(),
+                name: recipient("ALL"),
                 count: 1,
                 new: 1,
                 low: message::Number::FIRST,
                 high: message::Number::FIRST
             },
             Category {
-                name: "WX".into(),
+                name: recipient("WX"),
                 count: 2,
                 new: 2,
                 low: message::Number::FIRST,

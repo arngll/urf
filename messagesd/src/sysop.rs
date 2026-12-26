@@ -6,8 +6,6 @@ use urf::station;
 use urf_config::MailConfig;
 use urf_mail::message;
 
-pub const SYSTEM: &str = "SYSTEM";
-
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub enum Address {
     #[default]
@@ -26,8 +24,8 @@ impl Address {
 
     fn notice(&self, subject: String, body: String, now: Timestamp) -> (message::New, String) {
         let to = match self {
-            Self::Mailbox => message::Recipient::from("SYSOP"),
-            Self::Operator(operator) => message::Recipient::from(operator.as_str()),
+            Self::Mailbox => message::Recipient::sysop(),
+            Self::Operator(operator) => operator.into(),
         };
         from_system(message::Destination::Station { to, at: None }, subject, body, now)
     }
@@ -41,11 +39,13 @@ pub fn from_system(
 ) -> (message::New, String) {
     let header = message::New {
         msg_type: message::Type::Personal,
-        from: SYSTEM.into(),
+        from: message::Originator::Station(message::Sender::system()),
         dst,
+        bid: None,
         subject: subject.into(),
         created: now,
-        ..Default::default()
+        attachments: Vec::new(),
+        held: false,
     };
     (header, body)
 }

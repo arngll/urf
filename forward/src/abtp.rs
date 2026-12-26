@@ -350,8 +350,8 @@ mod tests {
         Envelope {
             header: proposal::Header {
                 msg_type: message::Type::Personal,
-                from: "N7LEM".into(),
-                to: "VK2DOT".into(),
+                from: urf_mail::message::testing::originator("N7LEM"),
+                to: urf_mail::message::testing::recipient("VK2DOT"),
                 at_bbs: urf_mail::message::At::new("NOAM"),
                 bid: urf_mail::message::Bid::new("12345_N7LEM").unwrap(),
             },
@@ -377,7 +377,7 @@ mod tests {
         payload.push(0);
         assert_eq!(
             Envelope::decode(&payload),
-            Err(EnvelopeError::Header(r#""" is blank at line 1 column 77"#.into()))
+            Err(EnvelopeError::Header(r#""" is not a word at line 1 column 77"#.into()))
         );
     }
 
@@ -638,10 +638,7 @@ mod tests {
         fn originator() -> impl Strategy<Value = message::Originator> {
             prop_oneof![
                 any::<String>()
-                    .prop_map(|text| message::Originator::Station(text.as_str().into()))
-                    .prop_filter("a station reads back as a station", |originator| {
-                        message::Originator::from(originator.to_string()) == *originator
-                    }),
+                    .prop_filter_map("a sender", |text| message::Originator::parse(&text).ok()),
                 "[a-z0-9.]{1,10}@[a-z0-9]{1,10}\\.[a-z]{2,3}"
                     .prop_map(|address| message::Originator::Email(address.parse().unwrap())),
             ]
@@ -658,7 +655,8 @@ mod tests {
         fn envelope() -> impl Strategy<Value = Envelope> {
             (
                 originator(),
-                any::<String>(),
+                any::<String>()
+                    .prop_filter_map("an addressee", |text| message::Recipient::new(&text)),
                 proptest::option::of("[^\\s]+"),
                 "[^\\s]{1,3}|[!-~]{1,12}".prop_filter_map("a BID", |bid| message::Bid::new(&bid)),
                 any::<String>(),
@@ -668,7 +666,7 @@ mod tests {
                     header: proposal::Header {
                         msg_type,
                         from,
-                        to: to.as_str().into(),
+                        to,
                         at_bbs: at.as_deref().and_then(message::At::new),
                         bid,
                     },

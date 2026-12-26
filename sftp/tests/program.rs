@@ -36,11 +36,13 @@ fn caller(callsign: &str) -> Caller {
 fn filed(station: &Station, msg_type: Type, to: &str, body: &str) {
     let new = New {
         msg_type,
-        from: "W1AW".into(),
+        from: urf_mail::message::testing::originator("W1AW"),
         dst: urf_mail::message::testing::station(to, ""),
+        bid: None,
         subject: "x".into(),
         created: jiff::Timestamp::UNIX_EPOCH,
-        ..Default::default()
+        attachments: Vec::new(),
+        held: false,
     };
     station.store.messages.create_message(new, body).unwrap();
 }

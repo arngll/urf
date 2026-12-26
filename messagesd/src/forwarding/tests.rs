@@ -10,6 +10,7 @@ use tempfile::TempDir;
 use urf::station;
 use urf_config::MailFilterConfig;
 use urf_config::ReverseForwarding;
+use urf_mail::message::testing::{originator, recipient};
 
 fn id(s: &str) -> station::Id {
     station::Id::parse(s).unwrap()
@@ -41,7 +42,7 @@ fn delivery(
 ) -> Delivery {
     Delivery {
         msg_type,
-        from: from.into(),
+        from: originator(from),
         dst: urf_mail::message::testing::station(to, at_bbs),
         bid: urf_mail::message::Bid::new(bid),
         subject: subject.into(),
@@ -104,7 +105,7 @@ async fn a_disabled_partner_is_neither_called_nor_routed_to_but_still_answered()
     let store = stores_at(&id("KZ2X")).messages;
     let partner = ForwardRemoteConfig {
         enabled: false,
-        to_calls: vec!["VK2DOT".into()],
+        to_calls: vec![recipient("VK2DOT")],
         reverse: Some(ReverseForwarding { interval: None }),
         ..make_partner("W1AW", 60)
     };
@@ -125,8 +126,10 @@ async fn a_disabled_partner_is_neither_called_nor_routed_to_but_still_answered()
 
 #[tokio::test]
 async fn a_message_with_no_home_bbs_is_proposed_at_the_partner() {
-    let partners =
-        vec![ForwardRemoteConfig { to_calls: vec!["VK2DOT".into()], ..make_partner("W1AW", 60) }];
+    let partners = vec![ForwardRemoteConfig {
+        to_calls: vec![recipient("VK2DOT")],
+        ..make_partner("W1AW", 60)
+    }];
     let forwarding = Forwarding::new(partners, id("KZ2X"));
 
     let store = stores_at(&id("KZ2X")).messages;
@@ -148,8 +151,10 @@ async fn a_message_with_no_home_bbs_is_proposed_at_the_partner() {
 
 #[tokio::test]
 async fn a_message_with_no_home_bbs_is_proposed_at_the_partners_callsign_without_its_ssid() {
-    let partners =
-        vec![ForwardRemoteConfig { to_calls: vec!["VK2DOT".into()], ..make_partner("W1AW-1", 60) }];
+    let partners = vec![ForwardRemoteConfig {
+        to_calls: vec![recipient("VK2DOT")],
+        ..make_partner("W1AW-1", 60)
+    }];
     let forwarding = Forwarding::new(partners, id("KZ2X"));
 
     let store = stores_at(&id("KZ2X")).messages;
@@ -347,7 +352,7 @@ fn a_message_whose_r_lines_name_us_twice_is_held_as_looping() {
     assert_eq!(
         (notice.from, notice.dst, notice.subject.as_str()),
         (
-            "SYSTEM".into(),
+            originator("SYSTEM"),
             urf_mail::message::testing::station("SYSOP", ""),
             "Held message /KD8QQQ/1"
         )
@@ -486,7 +491,11 @@ fn a_forwarded_message_held_is_noticed_to_the_station_callsign_when_configured()
     let notice = store.get_header(message::Id(id.0 + 1)).unwrap().expect("a notice");
     assert_eq!(
         (notice.from, notice.dst, notice.subject.as_str()),
-        ("SYSTEM".into(), urf_mail::message::testing::station("N7LEM", ""), "Held message /KZ2X/1")
+        (
+            originator("SYSTEM"),
+            urf_mail::message::testing::station("N7LEM", ""),
+            "Held message /KZ2X/1"
+        )
     );
     assert_eq!(
         store.read_body(notice.id).unwrap(),
@@ -539,8 +548,8 @@ fn a_known_bid_is_declined_and_the_rest_accepted() {
             format: Kind::Binary,
             header: proposal::Header {
                 msg_type: message::Type::Bulletin,
-                from: "VK2DOT".into(),
-                to: "WX".into(),
+                from: originator("VK2DOT"),
+                to: recipient("WX"),
                 at_bbs: urf_mail::message::At::new("WW"),
                 bid: urf_mail::message::Bid::new(bid).unwrap(),
             },
@@ -562,8 +571,8 @@ fn a_message_entered_here_and_proposed_back_is_declined() {
         format: Kind::Binary,
         header: proposal::Header {
             msg_type: message::Type::Personal,
-            from: "N7LEM".into(),
-            to: "VK2DOT".into(),
+            from: originator("N7LEM"),
+            to: recipient("VK2DOT"),
             at_bbs: urf_mail::message::At::new("KZ2X"),
             bid: urf_mail::message::Bid::new("1_KZ2X").unwrap(),
         },
@@ -583,8 +592,8 @@ fn a_bid_the_store_cannot_check_is_deferred_not_taken() {
             format: Kind::Binary,
             header: proposal::Header {
                 msg_type: message::Type::Bulletin,
-                from: "VK2DOT".into(),
-                to: "WX".into(),
+                from: originator("VK2DOT"),
+                to: recipient("WX"),
                 at_bbs: urf_mail::message::At::new("WW"),
                 bid: urf_mail::message::Bid::new(bid).unwrap(),
             },
@@ -625,7 +634,7 @@ fn receive_message_bid_dedup() {
 async fn routing_names_the_partners_a_message_was_queued_for() {
     let store = stores_at(&id("KZ2X")).messages;
     let mut partner = make_partner("W1AW", 60);
-    partner.to_calls = vec!["N7LEM".into()];
+    partner.to_calls = vec![recipient("N7LEM")];
     let forwarding = Forwarding::new(vec![partner, make_partner("VK2DOT", 60)], id("TEST"));
     let hdr = make_message("N7LEM", "", message::Type::Personal);
     let msg_id = store.create_message(hdr, "body").unwrap();
@@ -997,7 +1006,8 @@ fn auto_generate_bid() {
 fn a_message_stored_with_a_line_break_in_its_addressee_is_proposed_on_one_line() {
     let dir = TempDir::new().unwrap();
     let store = crate::store::Stores::open(dir.path(), &id("KZ2X")).unwrap().messages;
-    let msg_id = store.create_message(make_message("ALL", "", message::Type::Bulletin), "hello").unwrap();
+    let msg_id =
+        store.create_message(make_message("ALL", "", message::Type::Bulletin), "hello").unwrap();
     store.enqueue_for_remotes(msg_id, vec![id("W1AW")], ts(0)).unwrap();
     rusqlite::Connection::open(dir.path().join("messages.db"))
         .unwrap()
@@ -1045,8 +1055,8 @@ fn a_proposal_the_filters_would_refuse_is_refused_before_its_body_comes() {
             format: Kind::Ascii,
             header: proposal::Header {
                 msg_type: kind,
-                from: from.into(),
-                to: "ALL".into(),
+                from: originator(from),
+                to: recipient("ALL"),
                 at_bbs: urf_mail::message::At::new("NOAM"),
                 bid: urf_mail::message::Bid::new(&format!("{from}_{size}")).unwrap(),
             },
@@ -1075,7 +1085,7 @@ fn a_housekeeping_run_reports_to_the_sysop_and_to_whoever_was_not_delivered_to()
     let store = stores_at(&id("KZ2X")).messages;
 
     let mut unread = make_message("VK2DOT", "NOAM", message::Type::Personal);
-    unread.from = "K1ABC".into();
+    unread.from = originator("K1ABC");
     unread.subject = "are you there".into();
     unread.created = ts(100_000);
     store.create_message(unread, "hello?").unwrap();
@@ -1150,7 +1160,7 @@ fn a_message_to_an_internet_address_is_not_sent_to_a_partner_or_counted_for_it()
     let store = stores_at(&id("KZ2X")).messages;
     let forwarding = Forwarding::new(vec![make_partner("W1AW", 60)], id("TEST"));
     let ann = message::Destination::Email("ann@example.org".parse().unwrap());
-    let new = message::New { dst: ann, ..make_message("", "", message::Type::Personal) };
+    let new = message::New { dst: ann, ..make_message("K1ABC", "", message::Type::Personal) };
     let queued = store.create_message(new, "hello").unwrap();
     let w1aw = id("W1AW");
     store.enqueue_for_remotes(queued, vec![w1aw], ts(0)).unwrap();

@@ -13,7 +13,7 @@ fn store() -> Handle {
 fn note(body: &'static [u8]) -> Delivery {
     Delivery {
         msg_type: message::Type::Personal,
-        from: "N7LEM".into(),
+        from: urf_mail::message::testing::originator("N7LEM"),
         dst: urf_mail::message::testing::station("VK2DOT", ""),
         bid: message::Bid::new("12_N7LEM"),
         subject: "Offer".into(),

@@ -22,9 +22,9 @@ fn proposal() -> impl Strategy<Value = Proposal> {
                 format: if binary { Kind::Binary } else { Kind::Ascii },
                 header: crate::fbb::proposal::Header {
                     msg_type,
-                    from: from.as_str().into(),
+                    from: message::Originator::parse(&from).unwrap(),
                     at_bbs: message::At::new(&at),
-                    to: to.as_str().into(),
+                    to: message::Recipient::new(&to).unwrap(),
                     bid: Bid::new(&bid).unwrap(),
                 },
                 size,

@@ -17,7 +17,7 @@ use urf::stationd::testing::serving::Listening;
 use urf_config::{MailConfig, MailFilterConfig, WpConfig};
 use urf_mail::Delivery;
 use urf_mail::message;
-use urf_mail::message::testing::{NOW, new_message};
+use urf_mail::message::testing::{NOW, new_message, originator};
 
 const BOUND: Duration = Duration::from_secs(10);
 
@@ -84,7 +84,7 @@ async fn a_message_kept_known_or_refused_by_the_filters_is_settled_and_a_failed_
     let vk2dot = id("VK2DOT");
     let to = |to: &str| Delivery {
         msg_type: message::Type::Personal,
-        from: "N7LEM".into(),
+        from: originator("N7LEM"),
         dst: urf_mail::message::testing::station(to, ""),
         bid: message::Bid::new("BID456"),
         subject: "Hi".into(),

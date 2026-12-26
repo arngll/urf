@@ -63,6 +63,7 @@ pub struct Header {
     pub msg_type: message::Type,
     pub from: message::Originator,
     /// Destination callsign or bulletin category.
+    #[serde(with = "message::word")]
     pub to: message::Recipient,
     /// Destination BBS hierarchical address (e.g. `NOAM`).
     #[serde(rename = "at", with = "message::blank_or")]
@@ -243,10 +244,16 @@ fn size(text: &str, what: &str) -> Result<usize, ProposalError> {
 }
 
 fn message_proposal(format: Kind, input: &mut &str) -> Result<Proposal, ProposalError> {
-    let (ty, from, at_bbs, to, bid, size_text) =
-        (field, field, field, field, field.verify_map(Bid::new), field)
-            .parse_next(input)
-            .map_err(|_| ProposalError::MissingField("expected 7 fields".into()))?;
+    let (ty, from, at_bbs, to, bid, size_text) = (
+        field,
+        field.verify_map(|text| message::Originator::parse(text).ok()),
+        field,
+        field.verify_map(message::Recipient::new),
+        field.verify_map(Bid::new),
+        field,
+    )
+        .parse_next(input)
+        .map_err(|_| ProposalError::MissingField("expected 7 fields".into()))?;
     let type_char =
         ty.chars().next().ok_or_else(|| ProposalError::MissingField("message type".into()))?;
     let msg_type =
@@ -257,13 +264,7 @@ fn message_proposal(format: Kind, input: &mut &str) -> Result<Proposal, Proposal
     }
     Ok(Proposal::Message(Message {
         format,
-        header: Header {
-            msg_type,
-            from: from.into(),
-            at_bbs: message::At::new(at_bbs),
-            to: to.into(),
-            bid,
-        },
+        header: Header { msg_type, from, at_bbs: message::At::new(at_bbs), to, bid },
         size,
     }))
 }
@@ -377,10 +378,12 @@ pub fn encode_proposals(proposals: &[Proposal]) -> (Vec<String>, String) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use urf_mail::message::testing::{originator, recipient};
 
     #[test]
     fn a_proposal_from_or_to_what_is_not_a_name_is_refused() {
-        for line in ["FB P N7\u{1b}LEM NOAM VK2DOT 1_N7LEM 4", "FB P N7LEM NOAM VK2\0DOT 1_N7LEM 4"] {
+        for line in ["FB P N7\u{1b}LEM NOAM VK2DOT 1_N7LEM 4", "FB P N7LEM NOAM VK2\0DOT 1_N7LEM 4"]
+        {
             assert_eq!(
                 parse_proposal_line(line),
                 Err(ProposalError::MissingField("expected 7 fields".into())),
@@ -408,7 +411,7 @@ mod tests {
             proposed.header.delivery("Hi".into(), bytes::Bytes::from_static(b"body")),
             urf_mail::Delivery {
                 msg_type: message::Type::Personal,
-                from: "N7LEM".into(),
+                from: originator("N7LEM"),
                 dst: urf_mail::message::testing::station("VK2DOT", "NOAM"),
                 bid: message::Bid::new("12345_N7LEM"),
                 subject: "Hi".into(),
@@ -431,8 +434,8 @@ mod tests {
             format,
             header: crate::fbb::proposal::Header {
                 msg_type,
-                from: from.into(),
-                to: to.into(),
+                from: originator(from),
+                to: recipient(to),
                 at_bbs: urf_mail::message::At::new(at_bbs),
                 bid: urf_mail::message::Bid::new(bid).unwrap(),
             },

@@ -318,6 +318,7 @@ mod tests {
     use urf::station;
     use urf::station::testing::who;
     use urf_mail::message;
+    use urf_mail::message::testing::recipient;
     use userd_client::profile::Change;
 
     fn make_header(msg_type: message::Type, from: &str, to: &str, at: &str) -> message::Header {
@@ -358,7 +359,7 @@ mod tests {
     #[tokio::test]
     async fn an_email_destination_goes_to_no_partner() {
         let partner = ForwardRemoteConfig {
-            to_calls: vec!["USER".into()],
+            to_calls: vec![recipient("USER")],
             at_calls: vec!["EXAMPLE.COM".parse().unwrap()],
             ..make_partner("N1AA")
         };
@@ -391,8 +392,10 @@ mod tests {
 
     #[tokio::test]
     async fn the_history_chooses_among_equally_good_partners() {
-        let first = ForwardRemoteConfig { to_calls: vec!["W1AW".into()], ..make_partner("N1AA") };
-        let second = ForwardRemoteConfig { to_calls: vec!["W1AW".into()], ..make_partner("N2BB") };
+        let first =
+            ForwardRemoteConfig { to_calls: vec![recipient("W1AW")], ..make_partner("N1AA") };
+        let second =
+            ForwardRemoteConfig { to_calls: vec![recipient("W1AW")], ..make_partner("N2BB") };
         let routes = Routes::new(&[first, second], &Settings::default());
         let msg = make_header(message::Type::Personal, "N7LEM", "W1AW", "");
 
@@ -792,7 +795,7 @@ mod tests {
     #[tokio::test]
     async fn a_directed_message_goes_by_the_call_then_the_bbs_then_the_deepest_route() {
         let mut by_call = make_partner("G8BPQ");
-        by_call.to_calls = vec!["N7LEM".into()];
+        by_call.to_calls = vec![recipient("N7LEM")];
         let mut by_bbs = make_partner("W1AW");
         by_bbs.at_calls = vec!["VK2DOT".parse().unwrap()];
         let mut shallow = make_partner("DB0FOO");
@@ -890,7 +893,7 @@ mod tests {
     #[tokio::test]
     async fn a_bulletin_with_no_bbs_goes_only_where_a_call_says() {
         let mut named = make_partner("G8BPQ");
-        named.to_calls = vec!["ALL".into()];
+        named.to_calls = vec![recipient("ALL")];
         let mut in_europe = at_home("DB0FOO", "DB0FOO.DEU.EU");
         in_europe.ha_patterns = vec!["WW".into()];
         let partners = vec![named, in_europe];
@@ -909,7 +912,7 @@ mod tests {
         only.personal_only = true;
         only.ha_patterns = vec!["WW".into()];
         only.ha_patterns_personal = vec!["WW".into()];
-        only.to_calls = vec!["ALL".into()];
+        only.to_calls = vec![recipient("ALL")];
         let partners = vec![only];
         let routes = Routes::new(&partners, &here("GB7XXX.GBR.EU"));
 
@@ -936,7 +939,8 @@ mod tests {
 
     #[tokio::test]
     async fn a_personal_message_at_our_bare_callsign_goes_to_no_partner() {
-        let by_call = ForwardRemoteConfig { to_calls: vec!["KZ2X".into()], ..make_partner("W1AW") };
+        let by_call =
+            ForwardRemoteConfig { to_calls: vec![recipient("KZ2X")], ..make_partner("W1AW") };
         let by_start =
             ForwardRemoteConfig { at_calls: vec!["N*".parse().unwrap()], ..make_partner("VK2DOT") };
         let routes = Routes::new(&[by_call, by_start], &at_n7lem());
@@ -973,7 +977,7 @@ mod tests {
     #[tokio::test]
     async fn a_bulletin_at_our_bbs_goes_to_no_partner() {
         let partner =
-            ForwardRemoteConfig { to_calls: vec!["ALL".into()], ..takes_the_world("VK2DOT") };
+            ForwardRemoteConfig { to_calls: vec![recipient("ALL")], ..takes_the_world("VK2DOT") };
         let routes = Routes::new(&[partner], &at_n7lem());
 
         assert!(sent(&routes, &bulletin("N7LEM")).await.is_empty());
@@ -1042,7 +1046,7 @@ mod tests {
             )
                 .prop_map(|(id, to, at, bulletin, personal, home, (enabled, only))| {
                     ForwardRemoteConfig {
-                        to_calls: to.iter().map(|&c| c.into()).collect(),
+                        to_calls: to.iter().map(|&c| recipient(c)).collect(),
                         at_calls: at.iter().map(|at| at.parse().unwrap()).collect(),
                         ha_patterns: bulletin.iter().map(|&a| a.to_owned()).collect(),
                         ha_patterns_personal: personal.iter().map(|&a| a.to_owned()).collect(),

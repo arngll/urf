@@ -227,7 +227,7 @@ async fn traffic_to_an_internet_address_waits_for_the_gateway_and_not_for_a_hand
     let store = &board.served.stores.messages;
     let new = message::New {
         dst: message::Destination::Email("bob@example.com".parse().unwrap()),
-        ..new_message(Type::Traffic, "KZ2X", "", "PHILADELPHIA 215 555", NOW)
+        ..new_message(Type::Traffic, "KZ2X", "K1ABC", "PHILADELPHIA 215 555", NOW)
     };
     let id = store.create_message(new, "GREETINGS X BOB").unwrap();
     store.enqueue_and_mark_routed(id, vec![], NOW).unwrap();
@@ -261,7 +261,7 @@ async fn a_reroute_leaves_a_radiogram_that_is_claimed_or_done_where_it_is() {
 #[tokio::test]
 async fn a_reroute_leaves_a_claimed_radiogram_that_is_on_hold_where_it_is() {
     let route = ForwardRemoteConfig {
-        to_calls: vec!["19147".into()],
+        to_calls: vec![urf_mail::message::testing::recipient("19147")],
         ..ForwardRemoteConfig::new(partner("W1AW"))
     };
     let partners = vec![route];

@@ -199,7 +199,7 @@ mod tests {
 
     #[test]
     fn mail_for_beacon_basic() {
-        let calls = vec!["G8BPQ".into(), "M0ABC".into(), "VK2DOT".into()];
+        let calls = ["G8BPQ", "M0ABC", "VK2DOT"].map(urf_mail::message::testing::recipient);
         let payload = format_mail_for_beacon(&calls);
         let text = String::from_utf8(payload).unwrap();
 
@@ -214,7 +214,7 @@ mod tests {
 
     #[test]
     fn mail_for_beacon_single() {
-        let calls = vec!["W1AW".into()];
+        let calls = [urf_mail::message::testing::recipient("W1AW")];
         let payload = format_mail_for_beacon(&calls);
         let text = String::from_utf8(payload).unwrap();
         assert_eq!(text, "Mail for: W1AW\r");

@@ -47,7 +47,7 @@ proptest! {
     #[test]
     fn any_text_is_a_destination_or_is_refused(text in any::<String>()) {
         if let Ok(Destination::Station { to, at }) = Destination::parse(&text) {
-            prop_assert_eq!(to.as_str(), to.as_str().trim().to_ascii_uppercase());
+            prop_assert_eq!(Recipient::new(&to), Some(to));
             prop_assert!(at.is_none_or(|at| !at.as_str().is_empty()));
         }
     }
@@ -86,7 +86,7 @@ proptest! {
 
     #[test]
     fn a_destination_typed_as_to_at_reads_back(
-        to in "[^@\\s]+",
+        to in "[^@\\s\\pC]+",
         at in proptest::option::of("[^\\s]+"),
         address in "[a-z0-9]{1,8}@[a-z0-9]{1,8}\\.[a-z]{2,3}",
     ) {
@@ -97,7 +97,7 @@ proptest! {
         prop_assert_eq!(
             Destination::parse(&typed),
             Ok(Destination::Station {
-                to: Recipient::from(to.as_str()),
+                to: Recipient::new(&to).unwrap(),
                 at: at.as_deref().and_then(At::new),
             })
         );

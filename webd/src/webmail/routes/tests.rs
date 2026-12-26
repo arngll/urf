@@ -508,7 +508,7 @@ async fn composed_to(to: &[u8]) -> (StatusCode, String, usize) {
     let status = response.status();
     let page = axum::body::to_bytes(response.into_body(), usize::MAX).await.unwrap();
     let page = String::from_utf8(page.to_vec()).unwrap();
-    (status, page, ts.store.messages.message_count().unwrap())
+    (status, page, ts.store.messages.all_headers().unwrap().len())
 }
 
 #[tokio::test]

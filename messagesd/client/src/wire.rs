@@ -61,6 +61,20 @@ pub fn read_bid(text: &str) -> Result<message::Bid, Malformed> {
     message::Bid::new(text).ok_or_else(|| Malformed::new("bid", format!("{text:?} is not a BID")))
 }
 
+pub(crate) fn read_originator(field: &str, text: &str) -> Result<message::Originator, Malformed> {
+    message::Originator::parse(text).map_err(|e| Malformed::new(field, e.to_string()))
+}
+
+fn read_sender(field: &str, text: &str) -> Result<message::Sender, Malformed> {
+    message::Sender::new(text)
+        .ok_or_else(|| Malformed::new(field, format!("{text:?} is not a sender")))
+}
+
+pub(crate) fn read_addressee(field: &str, text: &str) -> Result<message::Recipient, Malformed> {
+    message::Recipient::new(text)
+        .ok_or_else(|| Malformed::new(field, format!("{text:?} is not an addressee")))
+}
+
 fn kind(kind: message::Type) -> v1::MessageType {
     match kind {
         message::Type::Personal => v1::MessageType::Personal,
@@ -117,7 +131,10 @@ fn read_destination(dst: Option<v1::Destination>) -> Result<message::Destination
     use v1::destination::Destination;
     match dst.and_then(|dst| dst.destination).ok_or_else(|| Malformed::absent("dst"))? {
         Destination::Station(v1::StationDestination { to, at }) => {
-            Ok(message::Destination::Station { to: to.into(), at: message::At::new(&at) })
+            Ok(message::Destination::Station {
+                to: read_addressee("dst.station.to", &to)?,
+                at: message::At::new(&at),
+            })
         }
         Destination::Email(address) => {
             address.parse().map(message::Destination::Email).map_err(|_| {
@@ -166,7 +183,7 @@ pub fn read_header(header: v1::Header) -> Result<message::Header, Malformed> {
     Ok(message::Header {
         id: message::Id(header.id),
         msg_type: read_kind(header.r#type())?,
-        from: header.from.into(),
+        from: read_originator("from", &header.from)?,
         dst: read_destination(header.dst)?,
         bid: read_bid(&header.bid)?,
         subject: header.subject.into(),
@@ -361,8 +378,8 @@ pub fn read_selection(which: v1::Selection) -> Result<Selection, Malformed> {
         Wire::Numbered(areas) => Selection::Numbered(read_numbered(areas)?),
         Wire::Serial(id) => Selection::Serial(message::Id(id)),
         Wire::Area(area) => Selection::Area(read_area("area", &area)?),
-        Wire::From(call) => Selection::From(call.into()),
-        Wire::To(call) => Selection::To(call.into()),
+        Wire::From(call) => Selection::From(read_sender("from", &call)?),
+        Wire::To(call) => Selection::To(read_addressee("to", &call)?),
         Wire::At(bbs) => Selection::At(message::At::from_wire("at", &bbs)?),
         Wire::Type(of) => {
             Selection::Kind(read_kind(v1::MessageType::try_from(of).unwrap_or_default())?)
@@ -371,7 +388,8 @@ pub fn read_selection(which: v1::Selection) -> Result<Selection, Malformed> {
             Selection::Status(read_status(v1::MessageStatus::try_from(of).unwrap_or_default())?)
         }
         Wire::Bulletins(v1::Bulletins { category }) => {
-            Selection::Bulletins(category.map(Into::into))
+            let read = |category: &str| read_addressee("bulletins.category", category);
+            Selection::Bulletins(category.as_deref().map(read).transpose()?)
         }
         Wire::OlderThanDays(days) => Selection::OlderThan(days),
         Wire::Since(date) => Selection::Since(read_date("since", date)?),
@@ -460,7 +478,7 @@ pub fn category(category: &Category) -> v1::Category {
 
 pub(crate) fn read_category(category: v1::Category) -> Result<Category, Malformed> {
     Ok(Category {
-        name: category.name.into(),
+        name: read_addressee("categories.name", &category.name)?,
         count: read_count("categories.count", category.count)?,
         low: read_number("categories.low", category.low)?,
         high: read_number("categories.high", category.high)?,

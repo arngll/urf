@@ -591,11 +591,10 @@ async fn text_of(
 }
 
 fn addressed(to: &str) -> Result<message::Destination, String> {
-    let dst = message::Destination::parse(to).map_err(|e| e.to_string())?;
-    if matches!(&dst, message::Destination::Station { to, .. } if to.is_empty()) {
+    if to.trim().is_empty() {
         return Err("Recipient (To) is required".to_owned());
     }
-    Ok(dst)
+    message::Destination::parse(to).map_err(|e| e.to_string())
 }
 
 fn given_bid(text: &str) -> Result<Option<message::Bid>, String> {
@@ -644,7 +643,7 @@ async fn handle_compose_submit(
     let delivery = urf_mail::Delivery {
         // Use the type from the form, or guess it from the recipient.
         msg_type: fields.msg_type.unwrap_or_else(|| guessed_kind(&dst)),
-        from: mailbox.caller.as_str().into(),
+        from: (&mailbox.caller).into(),
         dst,
         bid,
         subject: fields.subject.into(),

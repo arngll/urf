@@ -562,7 +562,7 @@ impl Session {
             subject,
             body,
             attachments,
-            from: operator.as_str().into(),
+            from: operator.into(),
         }))]
     }
 
@@ -635,13 +635,14 @@ mod model;
 mod tests {
     use super::*;
     use urf::station::testing::who;
+    use urf_mail::message::testing::{recipient, sender};
 
     fn reply(text: &str) -> Vec<Response> {
         vec![Response::Reply(text.to_owned())]
     }
 
     fn group(category: &str) -> Group {
-        Group::of(&category.into()).unwrap()
+        Group::of(&recipient(category)).unwrap()
     }
 
     fn fetch_range(category: &str, low: u32, high: u32, listing: Listing) -> Vec<Response> {
@@ -939,12 +940,12 @@ mod tests {
         assert_eq!(
             session.process_line(".", NOW),
             vec![Response::PostMessage(Box::new(Posting {
-                categories: vec!["WX".into()],
+                categories: vec![recipient("WX")],
                 message_id: None,
                 subject: "Weather Report".into(),
                 body: "Sunny skies today".into(),
                 attachments: Vec::new(),
-                from: "SYSOP".into(),
+                from: sender("SYSOP"),
             }))]
         );
     }
@@ -959,12 +960,12 @@ mod tests {
         assert_eq!(
             session.process_line(".", NOW),
             vec![Response::PostMessage(Box::new(Posting {
-                categories: vec!["WX".into()],
+                categories: vec![recipient("WX")],
                 message_id: None,
                 subject: "Weather Report".into(),
                 body: "Sunny skies today".into(),
                 attachments: Vec::new(),
-                from: "SYSOP".into(),
+                from: sender("SYSOP"),
             }))]
         );
     }
@@ -999,7 +1000,7 @@ mod tests {
                 "--B--",
             ]),
             vec![Response::PostMessage(Box::new(Posting {
-                categories: vec!["WX".into(), "ALL".into()],
+                categories: vec![recipient("WX"), recipient("ALL")],
                 message_id: Some("one@client.example".into()),
                 subject: "Map".into(),
                 body: "Above\n .".into(),
@@ -1008,7 +1009,7 @@ mod tests {
                     "image/png".into(),
                     vec![1, 2, 3]
                 )],
-                from: "SYSOP".into(),
+                from: sender("SYSOP"),
             }))]
         );
     }

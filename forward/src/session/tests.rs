@@ -7,6 +7,7 @@ use crate::fbb::b2;
 use crate::fbb::lzhuf;
 use crate::fbb::proposal::Kind;
 use crate::fbb::proposal::Message;
+use urf_mail::message::testing::{originator, recipient};
 
 fn fbb() -> SidFlags {
     sid::parse_sid("[FBB-7.0.10-FHB$]").unwrap()
@@ -22,8 +23,8 @@ fn their_proposal(bid: &str, size: usize) -> Vec<String> {
         format: Kind::Binary,
         header: proposal::Header {
             msg_type: message::Type::Personal,
-            from: "VK2DOT".into(),
-            to: "N7LEM".into(),
+            from: originator("VK2DOT"),
+            to: recipient("N7LEM"),
             at_bbs: urf_mail::message::At::new("NOAM"),
             bid: urf_mail::message::Bid::new(bid).unwrap(),
         },
@@ -348,7 +349,7 @@ fn the_last_reverse_body_hands_the_turn_back_with_ff() {
         vec![
             FwdAction::StoreMessage(Delivery {
                 msg_type: message::Type::Personal,
-                from: "VK2DOT".into(),
+                from: originator("VK2DOT"),
                 dst: urf_mail::message::testing::station("N7LEM", "NOAM"),
                 bid: urf_mail::message::Bid::new("BID456"),
                 subject: "BID456".into(),
@@ -487,7 +488,7 @@ fn b2_receive_decompress_and_extract() {
         mid: message::Bid::new("BID_RX"),
         date: Timestamp::from_second(1_700_000_000).unwrap(),
         msg_type: message::Type::Personal,
-        from: "W1AW".into(),
+        from: originator("W1AW"),
         to: vec![urf_mail::message::testing::station("N7LEM", "")],
         subject: "Test B2 Message".into(),
         mbo: "RELAY".into(),
@@ -523,8 +524,8 @@ fn a_b2_message_keeps_the_bbs_it_is_addressed_to() {
         format: Kind::Binary,
         header: proposal::Header {
             msg_type: message::Type::Personal,
-            from: "KD8XYZ".into(),
-            to: "KD8QQQ".into(),
+            from: originator("KD8XYZ"),
+            to: recipient("KD8QQQ"),
             at_bbs: urf_mail::message::At::new("AB8PB"),
             bid: urf_mail::message::Bid::new("1_AB8PA").unwrap(),
         },
@@ -562,7 +563,7 @@ fn a_received_body_is_the_proposals_message_with_the_title_as_its_subject() {
         actions[0],
         FwdAction::StoreMessage(Delivery {
             msg_type: message::Type::Personal,
-            from: "VK2DOT".into(),
+            from: originator("VK2DOT"),
             dst: urf_mail::message::testing::station("N7LEM", "NOAM"),
             bid: urf_mail::message::Bid::new("BID456"),
             subject: "Fifth try".into(),
@@ -586,7 +587,7 @@ fn receiving_one(bid: &str) -> BinaryPhase {
 fn stored(bid: &str, subject: &str, body: &[u8]) -> FwdAction {
     FwdAction::StoreMessage(Delivery {
         msg_type: message::Type::Personal,
-        from: "VK2DOT".into(),
+        from: originator("VK2DOT"),
         dst: urf_mail::message::testing::station("N7LEM", "NOAM"),
         bid: urf_mail::message::Bid::new(bid),
         subject: subject.into(),
@@ -1783,7 +1784,7 @@ fn a_b2_message_with_a_latin_1_subject_is_stored_with_the_subject_read_lossily()
         vec![
             FwdAction::StoreMessage(Delivery {
                 msg_type: message::Type::Personal,
-                from: "W1AW".into(),
+                from: originator("W1AW"),
                 dst: urf_mail::message::testing::station("N7LEM", ""),
                 bid: message::Bid::new("BID_RX"),
                 subject: "Gr\u{fffd}sse".into(),
@@ -1806,7 +1807,7 @@ fn a_b2_container_that_cannot_be_read_goes_to_the_sysop_and_the_session_goes_on(
         vec![
             FwdAction::StoreMessage(Delivery {
                 msg_type: message::Type::Personal,
-                from: "SYSTEM".into(),
+                from: originator("SYSTEM"),
                 dst: urf_mail::message::testing::station("SYSOP", ""),
                 bid: message::Bid::new("BID_RX"),
                 subject: "Unreadable message BID_RX".into(),
@@ -1832,7 +1833,7 @@ fn a_b2_message_is_stored_for_each_recipient_and_for_the_last_under_its_own_bid(
     let copy = |to: &str, bid: &str| {
         FwdAction::StoreMessage(Delivery {
             msg_type: message::Type::Personal,
-            from: "W1AW".into(),
+            from: originator("W1AW"),
             dst: urf_mail::message::testing::station(to, ""),
             bid: message::Bid::new(bid),
             subject: "Hi".into(),
@@ -1874,7 +1875,7 @@ fn a_message_sent_over_b2_takes_its_attachments_with_it() {
         deliveries,
         [Delivery {
             msg_type: message::Type::Personal,
-            from: "N7LEM".into(),
+            from: originator("N7LEM"),
             dst: urf_mail::message::testing::station("VK2DOT", "NOAM"),
             bid: message::Bid::new("1_N7LEM"),
             subject: "1_N7LEM".into(),

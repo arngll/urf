@@ -115,8 +115,8 @@ fn a_message_forwarded_by_an_fbb_peer_is_read_by_its_user_over_telnet() {
             format: Kind::Binary,
             header: proposal::Header {
                 msg_type: message::Type::Personal,
-                from: "W1AW".into(),
-                to: "K1ABC".into(),
+                from: urf_mail::message::testing::originator("W1AW"),
+                to: urf_mail::message::testing::recipient("K1ABC"),
                 at_bbs: urf_mail::message::At::new("N7LEM"),
                 bid: urf_mail::message::Bid::new("1_W1AW").unwrap(),
             },

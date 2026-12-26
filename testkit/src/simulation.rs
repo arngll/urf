@@ -532,11 +532,13 @@ async fn post(station: &Station, peer: &station::Id, posts: Vec<Post>) -> Vec<me
         tokio::time::sleep_until(started + post.at).await;
         let new = message::New {
             msg_type: message::Type::Personal,
-            from: station.id.operator().as_str().into(),
+            from: station.id.operator().into(),
             dst: urf_mail::message::testing::station(&post.to, peer.operator().as_str()),
+            bid: None,
             subject: post.subject.into(),
             created: Timestamp::constant(1_700_000_000, 0),
-            ..Default::default()
+            attachments: Vec::new(),
+            held: false,
         };
         let msg_id = station
             .stores
