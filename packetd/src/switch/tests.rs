@@ -4085,7 +4085,7 @@ fn a_call_refused_on_a_link_whose_xid_was_answered_gets_dm_and_the_link_is_told(
     let dm = Frame::parse(&port_rx.try_recv().expect("a DM")).unwrap();
     assert_eq!(dm, nj7p_to_n7lem(Unnumbered::Dm));
     assert!(port_rx.try_recv().is_err(), "and nothing else");
-    assert_eq!(negotiated.inbox.control.try_recv(), Ok(Control::Uncalled));
+    assert_eq!(negotiated.inbox.control.try_recv(), Ok(Control::Disconnect));
 }
 
 #[test]
