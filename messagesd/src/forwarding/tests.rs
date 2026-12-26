@@ -514,9 +514,9 @@ fn a_bulletin_from_an_email_address_that_a_partner_forwards_is_not_held() {
     let from = "SMTP:ann@example.org";
     let bulletin = delivery(message::Type::Bulletin, from, "WX", "", "1_W1AW", "Snow", b"deep");
 
-    let id = forwarding.receive_message(&bulletin, &store, ts(100_000)).unwrap();
+    let id = forwarding.receive_message(&bulletin, &store, ts(100_000)).unwrap().id();
 
-    assert!(!store.get_header(id).unwrap().unwrap().held);
+    assert!(!store.get_header(id).unwrap().unwrap().held());
 }
 
 #[test]
@@ -528,7 +528,7 @@ fn a_bulletin_from_the_internet_is_held() {
 
     let id = forwarding.receive_from_internet(&bulletin, &store, ts(100_000)).unwrap();
 
-    assert!(store.get_header(id).unwrap().unwrap().held);
+    assert!(store.get_header(id).unwrap().unwrap().held());
 }
 
 #[test]
