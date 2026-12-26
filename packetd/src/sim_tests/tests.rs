@@ -285,8 +285,12 @@ fn ended(protocol: Protocol) -> [session::Closed; 2] {
     }
 }
 
-const CLEARED: session::Closed =
-    session::Closed::Cleared { cause: 0, diagnostic: 0, failed_at: None, local: true };
+const CLEARED: session::Closed = session::Closed::Cleared {
+    cause: urf::rose::codec::packet::Cause::DteOriginated,
+    diagnostic: 0,
+    failed_at: None,
+    local: true,
+};
 
 /// [`clean`], the call a ROSE call between the stations' switches.
 fn clean_rose(pieces: u32) -> Plan {

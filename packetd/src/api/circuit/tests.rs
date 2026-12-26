@@ -10,7 +10,7 @@ use urf::packet::calls::{Ax25, Circuit, Netrom, Protocol, Rose, SequenceNumbers}
 use urf::packet::link::{Link, Medium};
 use urf::packet::wire::{Bounded, Via};
 use urf::rose::Address;
-use urf::rose::codec::packet::InterruptData;
+use urf::rose::codec::packet::{Cause as ClearCause, InterruptData, ResetCause};
 use urf::station::testing::id;
 use urf::{ax25, netrom, port, rose};
 use urf_protocol::ax25::{Modulus, Pid};
@@ -549,13 +549,21 @@ async fn a_rose_circuit_carries_qualified_data_resets_and_the_causes_of_its_clea
     assert_eq!(up.asked().await, Request::Qualified(Bytes::from_static(b"\x01\x02")));
     up.says(Received::Qualified(Bytes::from_static(b"\x03")));
     assert_eq!(client.reads().await, AttachEvent::Qualified(Bytes::from_static(b"\x03")));
-    up.says(Received::Reset(Reset::Rose(Clear { cause: 5, diagnostic: 7 })));
+    up.says(Received::Reset(Reset::Rose { cause: ResetCause::LocalProcedure, diagnostic: 7 }));
     let reset = rose::wire::Cause { cause: 5, diagnostic: 7 };
     assert_eq!(client.reads().await, AttachEvent::Reset(reset));
     client.controls(Control::Disconnect(Some(rose::wire::Cause { cause: 0, diagnostic: 9 })));
-    assert_eq!(up.asked().await, Request::Disconnect(Some(Clear { cause: 0, diagnostic: 9 })));
+    assert_eq!(
+        up.asked().await,
+        Request::Disconnect(Some(Clear { cause: ClearCause::DteOriginated, diagnostic: 9 }))
+    );
     assert_eq!(client.reads().await, AttachEvent::Response(Response::Disconnecting));
-    up.link.send_closed(Closed::Cleared { cause: 0, diagnostic: 9, failed_at: None, local: true });
+    up.link.send_closed(Closed::Cleared {
+        cause: ClearCause::DteOriginated,
+        diagnostic: 9,
+        failed_at: None,
+        local: true,
+    });
     let cause = rose::wire::Cause { cause: 0, diagnostic: 9 };
     let cleared = rose::wire::Cleared { cause, local: true, failed_at: None };
     client.closes(Cause::Protocol(cleared)).await;
@@ -592,7 +600,7 @@ async fn a_rose_circuit_carries_interrupts_both_ways_and_answers_each_the_client
 #[tokio::test]
 async fn an_abort_of_a_rose_circuit_gives_the_cause_of_its_clear() {
     let up = rose_up();
-    let clear = Clear { cause: 0x11, diagnostic: 3 };
+    let clear = Clear { cause: ClearCause::RemoteProcedure, diagnostic: 3 };
     assert_eq!(up.circuit.abort(Some(clear)).await, Ok(Found::Live));
     assert_eq!(up.aborted().await, Some(clear));
 }
@@ -884,7 +892,12 @@ async fn an_aborted_circuits_status_says_so_while_its_client_has_data_to_read() 
 #[tokio::test]
 async fn a_rose_circuits_status_has_the_cause_it_was_cleared_with_before_its_client_attaches() {
     let up = rose_up();
-    let cleared = Closed::Cleared { cause: 0x09, diagnostic: 7, failed_at: None, local: false };
+    let cleared = Closed::Cleared {
+        cause: ClearCause::OutOfOrder,
+        diagnostic: 7,
+        failed_at: None,
+        local: false,
+    };
     let up = up.ends(vec![text("73")], cleared);
     let cause = rose::wire::Cause { cause: 0x09, diagnostic: 7 };
     let ended = Cause::Protocol(rose::wire::Cleared { cause, local: false, failed_at: None });

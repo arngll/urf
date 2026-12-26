@@ -260,7 +260,7 @@ fn an_abort_does_not_wait_behind_what_the_session_wrote() {
     for _ in 0..DOWN_CAPACITY {
         writer.send(Pid::NoLayer3, Bytes::from_static(b"x")).unwrap();
     }
-    let clear = Clear { cause: 0x11, diagnostic: 3 };
+    let clear = Clear { cause: Cause::RemoteProcedure, diagnostic: 3 };
     writer.abort(Some(clear));
     assert_eq!(attachment.aborts().try_recv(), Ok(Some(clear)));
     let written = Request::Data { pid: Pid::NoLayer3, data: Bytes::from_static(b"x") };
@@ -294,7 +294,7 @@ fn a_session_that_hangs_up_on_a_link_with_no_room_still_has_its_cause_heard() {
     for _ in 0..DOWN_CAPACITY {
         session.writer.try_send(Pid::NoLayer3, Bytes::from_static(b"x")).unwrap();
     }
-    let clear = Clear { cause: 0x11, diagnostic: 3 };
+    let clear = Clear { cause: Cause::RemoteProcedure, diagnostic: 3 };
     session.hang_up(Some(clear));
     assert_eq!(attachment.all_asked().last(), Some(&Request::Disconnect(Some(clear))));
 }

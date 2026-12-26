@@ -22,7 +22,7 @@ use urf::packet::calls::{self, Call, Cause, Connected, Outcome, Protocol, Reject
 use urf::packet::link::{Framing, Link, Medium, Mode, Modulation};
 use urf::packet::wire::{Bounded, Settings, Via};
 use urf::rose::Address as X121;
-use urf::rose::codec::packet::Lci;
+use urf::rose::codec::packet::{Cause as ClearCause, Lci};
 use urf::station;
 use urf::station::testing::id;
 use urf::station::wire as station_wire;
@@ -1302,7 +1302,7 @@ async fn a_rose_call_that_is_cleared_carries_the_cause() {
     assert_eq!(ring.caller, expected);
     assert_eq!(station.answers.recv().await.unwrap().0, Duration::from_secs(60));
     abandoning.abandon(session::Closed::Cleared {
-        cause: 0x09,
+        cause: ClearCause::OutOfOrder,
         diagnostic: 3,
         failed_at: None,
         local: false,
@@ -1569,7 +1569,7 @@ async fn a_rose_call_is_rejected_with_the_cause_given_or_the_stations_own() {
     for (clear, expected) in [
         (
             Some(rose::wire::Cause { cause: 0x01, diagnostic: 7 }),
-            Some(session::Clear { cause: 0x01, diagnostic: 7 }),
+            Some(session::Clear { cause: ClearCause::NumberBusy, diagnostic: 7 }),
         ),
         (None, None),
     ] {

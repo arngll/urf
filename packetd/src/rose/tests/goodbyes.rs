@@ -254,7 +254,7 @@ fn a_call_the_far_end_clears_while_the_switch_quiesces_says_what_the_far_end_did
     quiesces(&mut rose);
     r.sends(&mut rose, &on(lci(1), clear_request(Cause::OutOfOrder)));
     rose.tend();
-    let cause = u8::from(Cause::OutOfOrder);
+    let cause = Cause::OutOfOrder;
     let cleared = Closed::Cleared { cause, diagnostic: 0, failed_at: None, local: false };
     assert_eq!(told(&mut reader), vec![Received::Closed(cleared)]);
 }

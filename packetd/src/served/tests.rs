@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: ISC
 
 use bytes::Bytes;
+use urf::rose::codec::packet::Cause;
 use urf_protocol::ax25::Pid;
 
 use super::*;
@@ -153,7 +154,7 @@ async fn an_aborted_circuit_is_brought_down_as_its_session_asks_and_closes_at_on
     table.poll_aborts();
     assert_eq!(table.aborted, vec![]);
 
-    let clear = Clear { cause: 0x11, diagnostic: 3 };
+    let clear = Clear { cause: Cause::RemoteProcedure, diagnostic: 3 };
     writer.abort(Some(clear));
     table.poll_aborts();
     assert_eq!(table.aborted, vec![(7, Some(clear))]);
@@ -173,7 +174,7 @@ fn a_held_call_let_go_unanswered_is_refused_once() {
 
 #[test]
 fn a_held_call_refused_with_a_cause_is_refused_once_with_it() {
-    let clear = session::Clear { cause: 0x01, diagnostic: 7 };
+    let clear = session::Clear { cause: Cause::NumberBusy, diagnostic: 7 };
     let mut holding: Holding<u8, &str, ()> = Holding::default();
     holding.hold(1, "one").refuse(Some(clear));
     assert!(

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: ISC
 
 use bytes::Bytes;
+use urf::rose::codec::packet::Cause;
 use urf_protocol::ax25::Pid;
 
 use super::*;
@@ -95,7 +96,7 @@ fn an_abort_wakes_the_thread_though_the_requests_of_its_session_are_not_admitted
     let requests = [("three", three)];
     let wait = Duration::from_millis(50);
 
-    let clear = Clear { cause: 0x11, diagnostic: 3 };
+    let clear = Clear { cause: Cause::RemoteProcedure, diagnostic: 3 };
     two_tx.send(Some(clear)).unwrap();
     let picked = pick(&tap, &commands, &aborts, &requests, wait);
     assert!(matches!(picked, Picked::Aborted("two", Some(why)) if why == clear), "{picked:?}");

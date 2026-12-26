@@ -358,7 +358,7 @@ async fn a_rose_call_is_handed_over_with_its_user_data_and_cleared_with_the_caus
     assert_eq!(rung.caller(), &expected);
     soon(rung.reject(Some(rose::wire::Cause { cause: 0x01, diagnostic: 7 }))).await;
     let Ok(Decision::Refuse(cleared)) = decisions.try_recv() else { panic!("not refused") };
-    assert_eq!(cleared, Some(session::Clear { cause: 0x01, diagnostic: 7 }));
+    assert_eq!(cleared, Some(session::Clear { cause: ClearCause::NumberBusy, diagnostic: 7 }));
 }
 
 #[tokio::test]
