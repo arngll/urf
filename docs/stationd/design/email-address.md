@@ -104,9 +104,20 @@ The gateway polls one mailbox, and everything in it was sent to this
 station.  Each address in To and Cc that is one of the station's gets a
 copy of the message.  An address is the station's when its domain is
 `isp.my_domain`, in any case.  A Gmail account has no domain of its own,
-so with `isp.gmail_mode` an address is the station's when its local part
-has a `+`, as in `station+n7lem@gmail.com`, and what follows the `+` names
-the addressee.  A station that two addresses name gets one copy.
+so with `isp.gmail_mode` an address is the station's when it is the
+account's with a `+` and an addressee added to the local part, as
+`station+n7lem@gmail.com` is for the account `station@gmail.com`.  The
+account is `isp.account_name`, the name with which the gateway logs in to
+the POP3 server.  Its local part and its domain are compared without
+regard to case, and when it is written without a domain, only the local
+part is.  Other people's addresses may have a `+` too, and an email that
+also went to `bob+lists@example.com` gives no copy for LISTS.
+
+A station that two addresses name gets one copy.  One email gives at most
+100 copies (`internet_utils::MOST_COPIES`), as many as the SMTP server
+stores of one message, because each copy has a body and attachments of its
+own in the store.  When an email has more addressees here, the first 100
+get it, and the gateway logs how many addresses it left out.
 
 A message can also reach the mailbox without naming anyone here.  One sent
 by Bcc often says `To: undisclosed-recipients:;`, or gives only the

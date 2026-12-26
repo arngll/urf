@@ -897,7 +897,7 @@ email address ([email-address](design/email-address.md)).
 | `isp.account_name` | string | none | The account; required with `pop3_host`, and with `auth_needed`. |
 | `isp.account_pass` | string | `""` | Its password. |
 | `isp.auth_needed` | bool | `#false` | Authenticate to SMTP as `account_name`. |
-| `isp.gmail_mode` | bool | `#false` | Fetched mail names its addressee after a `+`, as Gmail allows: mail for `station+n7lem@gmail.com` is stored for N7LEM, and mail with no such address goes to SYSOP. |
+| `isp.gmail_mode` | bool | `#false` | Fetched mail names its addressee after a `+`, as Gmail allows: when `account_name` is `station@gmail.com` or `station`, mail for `station+n7lem@gmail.com` is stored for N7LEM.  Mail with no such address of the account goes to SYSOP. |
 | `isp.ehlo_name` | string | `"ubb"` | The name sent in EHLO. |
 | `isp.my_domain` | string | `"ubb.local"` | The station's mail domain.  Mail from VK2DOT goes out as from `vk2dot` at this domain, and fetched mail for `vk2dot` at this domain is stored for VK2DOT.  Fetched mail that names nobody at this domain goes to SYSOP.  With `gmail_mode`, fetched mail is not matched against this domain. |
 | `isp.poll_interval` | duration | `"5m"` | How often to poll, no oftener than `"30s"`. |

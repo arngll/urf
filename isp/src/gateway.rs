@@ -17,6 +17,7 @@ use winnow::prelude::*;
 use winnow::token::{rest, take_till};
 
 use futures_util::StreamExt;
+use internet_utils::MOST_COPIES;
 use messagesd_client::Refusal;
 use messagesd_client::forward::{self, Rejection};
 use messagesd_client::message::Requester;
@@ -278,7 +279,7 @@ async fn poll_pop3(
                     framed = start_tls("POP3", framed, &pop3.host, tls).await?;
                 }
                 Pop3Action::MessageReceived(email) => {
-                    let copy = deliver_inbound(forward, &email, config).await;
+                    let copy = deliver_inbound(forward, &email, config, &pop3.login.name).await;
                     actions.extend(client.settle(copy));
                 }
                 Pop3Action::Close => {
@@ -303,6 +304,7 @@ async fn deliver_inbound(
     forward: &forward::Handle,
     email: &ReceivedEmail,
     config: &IspConfig,
+    account: &str,
 ) -> ServerCopy {
     let sender = match email.from.parse::<Address>() {
         Ok(sender) => sender,
@@ -316,7 +318,7 @@ async fn deliver_inbound(
     };
 
     let mut server_copy = ServerCopy::Delete;
-    for StationCopy { bid, routing } in station_copies(email, config) {
+    for StationCopy { bid, routing } in station_copies(email, config, account) {
         let message::Columns { to, at } = routing.dst.columns();
         log::info!(
             "ISP: delivering inbound from={sender} to={to} at={at} subject='{}' type={}",
@@ -352,16 +354,29 @@ struct StationCopy {
     routing: EmailRouting,
 }
 
-fn station_copies(email: &ReceivedEmail, config: &IspConfig) -> Vec<StationCopy> {
+fn station_copies(email: &ReceivedEmail, config: &IspConfig, account: &str) -> Vec<StationCopy> {
     let mut copies: Vec<StationCopy> = Vec::new();
-    for address in email.recipients.iter().filter(|address| is_ours(address, config)) {
+    let mut left_out = 0;
+    for address in email.recipients.iter().filter(|address| is_ours(address, config, account)) {
         let Some(routing) = parse_email_routing(address, config.gmail_mode) else {
             log::warn!("ISP: inbound message '{}': {address:?} is not an addressee", email.subject);
             continue;
         };
-        if copies.iter().all(|copy| copy.routing != routing) {
-            copies.push(StationCopy { bid: isp_bid(email, address), routing });
+        if copies.iter().any(|copy| copy.routing == routing) {
+            continue;
         }
+        if copies.len() == MOST_COPIES {
+            left_out += 1;
+            continue;
+        }
+        copies.push(StationCopy { bid: isp_bid(email, address), routing });
+    }
+    if left_out > 0 {
+        log::warn!(
+            "ISP: inbound message '{}' has more than {MOST_COPIES} addressees here, the most that \
+             get a copy; addresses left out: {left_out}",
+            email.subject,
+        );
     }
     if copies.is_empty() {
         let sysop = message::Recipient::sysop();
@@ -376,12 +391,17 @@ fn station_copies(email: &ReceivedEmail, config: &IspConfig) -> Vec<StationCopy>
     copies
 }
 
-fn is_ours(address: &str, config: &IspConfig) -> bool {
+fn is_ours(address: &str, config: &IspConfig, account: &str) -> bool {
     let Some((local, domain)) = address.rsplit_once('@') else { return false };
-    if config.gmail_mode {
-        local.contains('+')
-    } else {
-        domain.eq_ignore_ascii_case(&config.my_domain)
+    if !config.gmail_mode {
+        return domain.eq_ignore_ascii_case(&config.my_domain);
+    }
+    let Some((name, _addressee)) = local.split_once('+') else { return false };
+    match account.rsplit_once('@') {
+        Some((account_name, account_domain)) => {
+            name.eq_ignore_ascii_case(account_name) && domain.eq_ignore_ascii_case(account_domain)
+        }
+        None => name.eq_ignore_ascii_case(account),
     }
 }
 
