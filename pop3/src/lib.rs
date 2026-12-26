@@ -883,6 +883,67 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_message_with_an_attachment_is_sent_and_counted_with_it() {
+        let (station, _cancel) = testkit::messagesd::spawn_station();
+        station.users.auth.set_password(&who("K1ABC"), "hunter2").await.unwrap();
+        let mut new = urf_mail::message::testing::new_message(
+            message::Type::Personal,
+            "N7LEM",
+            "K1ABC",
+            "Test",
+            jiff::Timestamp::constant(1_700_000_000, 0),
+        );
+        new.attachments = vec![urf_mail::Attachment::octet_stream("map.bin".into(), vec![1, 2])];
+        station.store.messages.create_message(new, "hello").unwrap();
+        let (near, mut far) = tokio::io::duplex(4096);
+        far.write_all(b"USER K1ABC\r\nPASS hunter2\r\nTOP 1 5\r\nRETR 1\r\nQUIT\r\n")
+            .await
+            .unwrap();
+        serve(near, &station.users.auth, &station.my_id, &station.messagesd.messages)
+            .await
+            .unwrap();
+        let mut heard = String::new();
+        tokio::io::AsyncReadExt::read_to_string(&mut far, &mut heard).await.unwrap();
+        let top = "From: <n7lem@n7lem>\r\n\
+                   To: <k1abc@n7lem>\r\n\
+                   Subject: Test\r\n\
+                   Date: Tue, 14 Nov 2023 22:13:20 +0000\r\n\
+                   Message-ID: <1@n7lem>\r\n\
+                   MIME-Version: 1.0\r\n\
+                   Content-Type: multipart/mixed; boundary=\"=_1_n7lem\"\r\n\
+                   Content-Transfer-Encoding: 7bit\r\n\
+                   \r\n\
+                   --=_1_n7lem\r\n\
+                   Content-Type: text/plain; charset=us-ascii\r\n\
+                   Content-Transfer-Encoding: 7bit\r\n\
+                   \r\n\
+                   hello\r\n";
+        let rest = "\r\n\
+                    --=_1_n7lem\r\n\
+                    Content-Type: application/octet-stream\r\n\
+                    Content-Disposition: attachment; filename=\"map.bin\"\r\n\
+                    Content-Transfer-Encoding: base64\r\n\
+                    \r\n\
+                    AQI=\r\n\
+                    \r\n\
+                    --=_1_n7lem--\r\n";
+        assert_eq!(top.len() + rest.len(), 491);
+        assert_eq!(
+            heard,
+            format!(
+                "+OK N7LEM ubb POP3 server ready\r\n\
+                 +OK User K1ABC accepted\r\n\
+                 +OK Maildrop has 1 messages (491 octets)\r\n\
+                 +OK\r\n\
+                 {top}.\r\n\
+                 +OK 491 octets\r\n\
+                 {top}{rest}.\r\n\
+                 +OK Goodbye\r\n"
+            )
+        );
+    }
+
+    #[tokio::test]
     async fn a_message_of_anothers_is_neither_sent_nor_deleted_and_quit_says_so() {
         let (station, id) = a_station_with_one_message_for_k1abc();
         let (near, mut far) = tokio::io::duplex(4096);

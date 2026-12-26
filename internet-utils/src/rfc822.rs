@@ -217,6 +217,110 @@ mod tests {
         header
     }
 
+    fn with_files(files: &[(&str, &str, usize)]) -> message::Header {
+        let mut header = header();
+        header.attachments = files
+            .iter()
+            .map(|&(name, content_type, size)| message::Attachment {
+                name: name.into(),
+                content_type: content_type.to_owned(),
+                size,
+            })
+            .collect();
+        header
+    }
+
+    #[test]
+    fn a_message_with_an_attachment_renders_as_its_text_and_then_the_file() {
+        let header = with_files(&[("map.bin", "application/octet-stream", 2)]);
+        assert_eq!(
+            render(&header, "Hello world", &[vec![1, 2]], &node()),
+            "From: <vk2dot@n7lem-1>\r\n\
+             To: <w1aw@n7lem-1>\r\n\
+             Subject: Test subject\r\n\
+             Date: Tue, 14 Nov 2023 22:13:20 +0000\r\n\
+             Message-ID: <42@n7lem-1>\r\n\
+             MIME-Version: 1.0\r\n\
+             Content-Type: multipart/mixed; boundary=\"=_42_n7lem-1\"\r\n\
+             Content-Transfer-Encoding: 7bit\r\n\
+             \r\n\
+             --=_42_n7lem-1\r\n\
+             Content-Type: text/plain; charset=us-ascii\r\n\
+             Content-Transfer-Encoding: 7bit\r\n\
+             \r\n\
+             Hello world\r\n\
+             --=_42_n7lem-1\r\n\
+             Content-Type: application/octet-stream\r\n\
+             Content-Disposition: attachment; filename=\"map.bin\"\r\n\
+             Content-Transfer-Encoding: base64\r\n\
+             \r\n\
+             AQI=\r\n\
+             \r\n\
+             --=_42_n7lem-1--\r\n"
+        );
+    }
+
+    #[test]
+    fn a_body_beyond_ascii_beside_an_attachment_is_declared_in_its_part_and_in_the_header() {
+        let header = with_files(&[("map.bin", "application/octet-stream", 2)]);
+        assert_eq!(
+            content_fields(&header, "Grüße", &node()),
+            "MIME-Version: 1.0\r\n\
+             Content-Type: multipart/mixed; boundary=\"=_42_n7lem-1\"\r\n\
+             Content-Transfer-Encoding: 8bit\r\n"
+        );
+        assert_eq!(
+            parts(&header, "Grüße")[0].fields(),
+            "Content-Type: text/plain; charset=utf-8\r\n\
+             Content-Transfer-Encoding: 8bit\r\n"
+        );
+    }
+
+    #[test]
+    fn a_file_name_beyond_ascii_is_written_as_rfc_2231_has_it() {
+        let header = with_files(&[("Grüße, 1.txt", "text/plain", 2)]);
+        assert_eq!(
+            parts(&header, "")[1].fields(),
+            "Content-Type: text/plain\r\n\
+             Content-Disposition: attachment; filename*=UTF-8''Gr%C3%BC%C3%9Fe%2C%201.txt\r\n\
+             Content-Transfer-Encoding: base64\r\n"
+        );
+        assert_eq!(extended_value("Grüße, 1.txt"), "UTF-8''Gr%C3%BC%C3%9Fe%2C%201.txt");
+    }
+
+    fn served_type(content_type: &str) -> String {
+        let header = with_files(&[("a", content_type, 0)]);
+        let part = &parts(&header, "")[1];
+        format!("{}/{}", part.media_type, part.subtype)
+    }
+
+    #[test]
+    fn a_file_keeps_the_type_it_was_stored_with_without_its_parameters() {
+        assert_eq!(served_type("image/svg+xml"), "image/svg+xml");
+        assert_eq!(served_type("text/plain; charset=utf-8"), "text/plain");
+    }
+
+    #[test]
+    fn a_file_whose_type_is_not_one_is_an_octet_stream() {
+        assert_eq!(served_type(""), "application/octet-stream");
+        assert_eq!(served_type("text"), "application/octet-stream");
+        assert_eq!(served_type("a/b\r\nX-Injected: yes"), "application/octet-stream");
+    }
+
+    #[test]
+    fn a_file_of_a_type_that_may_not_be_in_base64_is_an_octet_stream() {
+        assert_eq!(served_type("message/rfc822"), "application/octet-stream");
+        assert_eq!(served_type("multipart/mixed"), "application/octet-stream");
+    }
+
+    #[test]
+    fn a_part_has_the_size_and_the_lines_of_its_content() {
+        let header = with_files(&[("a.txt", "text/plain", 58), ("b.txt", "text/plain", 0)]);
+        let sizes: Vec<(usize, usize)> =
+            parts(&header, "one\r\ntwo").iter().map(|part| (part.size, part.lines)).collect();
+        assert_eq!(sizes, [(8, 2), (84, 2), (0, 0)]);
+    }
+
     #[test]
     fn an_address_is_the_call_at_the_node_in_lowercase() {
         assert_eq!(address("VK2DOT", &node()), "vk2dot@n7lem-1");
@@ -239,7 +343,7 @@ mod tests {
     #[test]
     fn a_message_renders_as_headers_a_blank_line_and_the_body() {
         assert_eq!(
-            render(&header(), "Hello world", &node()),
+            render(&header(), "Hello world", &[], &node()),
             "From: <vk2dot@n7lem-1>\r\n\
              To: <w1aw@n7lem-1>\r\n\
              Subject: Test subject\r\n\
@@ -253,7 +357,7 @@ mod tests {
     #[test]
     fn a_body_beyond_ascii_is_declared_to_be_utf_8() {
         assert_eq!(
-            render(&header(), "Grüße", &node()),
+            render(&header(), "Grüße", &[], &node()),
             "From: <vk2dot@n7lem-1>\r\n\
              To: <w1aw@n7lem-1>\r\n\
              Subject: Test subject\r\n\
@@ -361,6 +465,26 @@ mod tests {
         use super::*;
         use proptest::prelude::*;
 
+        fn file() -> impl Strategy<Value = urf_mail::Attachment> {
+            let types = ["application/octet-stream", "image/png", "text/plain"];
+            (
+                "[a-zü][a-zü \"\\\\.]{0,30}[a-zü]",
+                proptest::sample::select(&types[..]).prop_map(str::to_owned),
+                proptest::collection::vec(any::<u8>(), 0..200),
+            )
+                .prop_map(|(name, content_type, data)| {
+                    urf_mail::Attachment::new(name.into(), content_type, data)
+                })
+        }
+
+        fn message_of(files: &[urf_mail::Attachment]) -> (message::Header, Vec<Vec<u8>>) {
+            let described: Vec<(&str, &str, usize)> = files
+                .iter()
+                .map(|file| (file.name.as_str(), file.content_type.as_str(), file.data.len()))
+                .collect();
+            (with_files(&described), files.iter().map(|file| file.data.to_vec()).collect())
+        }
+
         proptest! {
             #![proptest_config(ProptestConfig::with_cases(1024))]
 
@@ -368,6 +492,29 @@ mod tests {
             fn a_message_id_reads_back_as_its_number(number in any::<u32>()) {
                 let written = message_id(message::Id(number), &node());
                 prop_assert_eq!(parse_message_id(&written, &node()), Some(message::Id(number)));
+            }
+
+            #[test]
+            fn the_size_of_a_message_is_the_length_of_what_is_rendered(
+                body in "([ -~ü]{0,20}(\r\n|\n)?){0,5}",
+                files in proptest::collection::vec(file(), 0..4),
+            ) {
+                let (header, data) = message_of(&files);
+                prop_assert_eq!(
+                    size(&header, &body, &node()),
+                    render(&header, &body, &data, &node()).len()
+                );
+            }
+
+            #[test]
+            fn the_attachments_of_a_rendered_message_read_back(
+                body in "[a-zü]{1,20}(\r\n[a-zü]{1,20}){0,3}",
+                files in proptest::collection::vec(file(), 0..4),
+            ) {
+                let (header, data) = message_of(&files);
+                let content = Content::parse(&render(&header, &body, &data, &node()));
+                prop_assert_eq!(content.body, body.replace("\r\n", "\n"));
+                prop_assert_eq!(content.attachments, files);
             }
 
             #[test]

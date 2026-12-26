@@ -112,6 +112,22 @@ async fn a_stored_message_is_read_back_whole() {
 }
 
 #[tokio::test]
+async fn the_attachments_of_a_message_are_read_in_the_order_of_its_header() {
+    let Served { client, stores } = served();
+    let mut new = new_message(message::Type::Personal, "N7LEM", "VK2DOT", "Maps", NOW);
+    new.attachments = vec![
+        urf_mail::Attachment::octet_stream("a.bin".into(), vec![1, 2]),
+        urf_mail::Attachment::octet_stream("b.bin".into(), vec![3]),
+    ];
+    let id = stores.messages.create_message(new, "two maps").unwrap();
+    let header = client.messages.get_header(id, Requester::Station).await.unwrap();
+    assert_eq!(
+        client.messages.read_attachments(&header, Requester::Station).await.unwrap(),
+        [vec![1, 2], vec![3]]
+    );
+}
+
+#[tokio::test]
 async fn a_message_to_and_from_internet_addresses_keeps_them() {
     let Served { client, stores } = served();
     let dst = message::Destination::Email("ann@example.org".parse().unwrap());

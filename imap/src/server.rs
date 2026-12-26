@@ -1239,6 +1239,20 @@ mod tests {
         ts.store.messages.create_message(new, body).unwrap()
     }
 
+    fn create_with_a_file(ts: &testkit::messagesd::TestStation, name: &str, content_type: &str) {
+        let created = jiff::Timestamp::constant(1_700_000_000, 0);
+        let mut new = urf_mail::message::testing::new_message(
+            message::Type::Personal,
+            "N7LEM",
+            "W1AW",
+            "Clock",
+            created,
+        );
+        new.attachments =
+            vec![urf_mail::Attachment::new(name.into(), content_type.to_owned(), vec![1, 2])];
+        ts.store.messages.create_message(new, "text").unwrap();
+    }
+
     async fn read_at(
         ts: &testkit::messagesd::TestStation,
         id: message::Id,
@@ -2181,7 +2195,25 @@ mod tests {
     async fn assert_fetched(items: &str, expected: &str) {
         let (ts, _cancel) = testkit::messagesd::spawn_station();
         create_message(&ts);
-        let mut conn = connection(&ts).await;
+        assert_first_fetched(&ts, items, expected).await;
+    }
+
+    async fn assert_fetched_with_a_file(
+        (name, content_type): (&str, &str),
+        items: &str,
+        expected: &str,
+    ) {
+        let (ts, _cancel) = testkit::messagesd::spawn_station();
+        create_with_a_file(&ts, name, content_type);
+        assert_first_fetched(&ts, items, expected).await;
+    }
+
+    async fn assert_first_fetched(
+        ts: &testkit::messagesd::TestStation,
+        items: &str,
+        expected: &str,
+    ) {
+        let mut conn = connection(ts).await;
         assert_eq!(
             answer(&mut conn, &format!("A2 FETCH 1 {items}")).await,
             format!("* 1 FETCH ({expected})\r\nA2 OK FETCH completed\r\n")
@@ -2315,6 +2347,151 @@ mod tests {
             "BODYSTRUCTURE (\"TEXT\" \"PLAIN\" (\"CHARSET\" \"US-ASCII\") NIL NIL \"7BIT\" 4 1)",
         )
         .await;
+    }
+
+    const MAP: (&str, &str) = ("map.bin", "application/octet-stream");
+
+    #[tokio::test]
+    async fn fetch_of_a_message_with_an_attachment_is_the_whole_message_with_the_file() {
+        assert_fetched_with_a_file(
+            MAP,
+            "(RFC822.SIZE BODY.PEEK[])",
+            "RFC822.SIZE 488 BODY[] {488}\r\n\
+             From: <n7lem@n7lem>\r\n\
+             To: <w1aw@n7lem>\r\n\
+             Subject: Clock\r\n\
+             Date: Tue, 14 Nov 2023 22:13:20 +0000\r\n\
+             Message-ID: <1@n7lem>\r\n\
+             MIME-Version: 1.0\r\n\
+             Content-Type: multipart/mixed; boundary=\"=_1_n7lem\"\r\n\
+             Content-Transfer-Encoding: 7bit\r\n\
+             \r\n\
+             --=_1_n7lem\r\n\
+             Content-Type: text/plain; charset=us-ascii\r\n\
+             Content-Transfer-Encoding: 7bit\r\n\
+             \r\n\
+             text\r\n\
+             --=_1_n7lem\r\n\
+             Content-Type: application/octet-stream\r\n\
+             Content-Disposition: attachment; filename=\"map.bin\"\r\n\
+             Content-Transfer-Encoding: base64\r\n\
+             \r\n\
+             AQI=\r\n\
+             \r\n\
+             --=_1_n7lem--\r\n",
+        )
+        .await;
+    }
+
+    #[tokio::test]
+    async fn fetch_body_text_of_a_message_with_an_attachment_has_both_parts() {
+        assert_fetched_with_a_file(
+            MAP,
+            "BODY.PEEK[TEXT]",
+            "BODY[TEXT] {264}\r\n\
+             --=_1_n7lem\r\n\
+             Content-Type: text/plain; charset=us-ascii\r\n\
+             Content-Transfer-Encoding: 7bit\r\n\
+             \r\n\
+             text\r\n\
+             --=_1_n7lem\r\n\
+             Content-Type: application/octet-stream\r\n\
+             Content-Disposition: attachment; filename=\"map.bin\"\r\n\
+             Content-Transfer-Encoding: base64\r\n\
+             \r\n\
+             AQI=\r\n\
+             \r\n\
+             --=_1_n7lem--\r\n",
+        )
+        .await;
+    }
+
+    #[tokio::test]
+    async fn fetch_of_a_numbered_part_is_the_text_or_the_file_in_base64() {
+        assert_fetched_with_a_file(MAP, "BODY.PEEK[1]", "BODY[1] {4}\r\ntext").await;
+        assert_fetched_with_a_file(MAP, "BODY.PEEK[2]", "BODY[2] {6}\r\nAQI=\r\n").await;
+        assert_fetched_with_a_file(MAP, "BODY.PEEK[3]", "BODY[3] NIL").await;
+        assert_fetched_with_a_file(MAP, "BODY.PEEK[2.1]", "BODY[2.1] NIL").await;
+    }
+
+    #[tokio::test]
+    async fn fetch_of_the_mime_header_of_a_part_is_its_fields_and_a_blank_line() {
+        assert_fetched_with_a_file(
+            MAP,
+            "BODY.PEEK[1.MIME]",
+            "BODY[1.MIME] {79}\r\n\
+             Content-Type: text/plain; charset=us-ascii\r\n\
+             Content-Transfer-Encoding: 7bit\r\n\
+             \r\n",
+        )
+        .await;
+        assert_fetched_with_a_file(
+            MAP,
+            "BODY.PEEK[2.MIME]",
+            "BODY[2.MIME] {130}\r\n\
+             Content-Type: application/octet-stream\r\n\
+             Content-Disposition: attachment; filename=\"map.bin\"\r\n\
+             Content-Transfer-Encoding: base64\r\n\
+             \r\n",
+        )
+        .await;
+        assert_fetched("BODY.PEEK[1.MIME]", "BODY[1.MIME] NIL").await;
+    }
+
+    #[tokio::test]
+    async fn fetch_bodystructure_of_a_message_with_an_attachment_has_both_parts() {
+        assert_fetched_with_a_file(
+            MAP,
+            "BODYSTRUCTURE",
+            "BODYSTRUCTURE (\
+             (\"TEXT\" \"PLAIN\" (\"CHARSET\" \"US-ASCII\") NIL NIL \"7BIT\" 4 1)\
+             (\"APPLICATION\" \"OCTET-STREAM\" NIL NIL NIL \"BASE64\" 6 \
+             NIL (\"ATTACHMENT\" (\"FILENAME\" \"map.bin\"))) \
+             \"MIXED\")",
+        )
+        .await;
+    }
+
+    #[tokio::test]
+    async fn fetch_body_of_a_message_with_an_attachment_is_its_structure_without_extensions() {
+        assert_fetched_with_a_file(
+            MAP,
+            "BODY",
+            "BODY (\
+             (\"TEXT\" \"PLAIN\" (\"CHARSET\" \"US-ASCII\") NIL NIL \"7BIT\" 4 1)\
+             (\"APPLICATION\" \"OCTET-STREAM\" NIL NIL NIL \"BASE64\" 6) \
+             \"MIXED\")",
+        )
+        .await;
+    }
+
+    #[tokio::test]
+    async fn the_structure_of_a_text_file_counts_its_lines_and_has_its_name_as_the_part_does() {
+        assert_fetched_with_a_file(
+            ("Grüße.txt", "text/plain"),
+            "BODYSTRUCTURE",
+            "BODYSTRUCTURE (\
+             (\"TEXT\" \"PLAIN\" (\"CHARSET\" \"US-ASCII\") NIL NIL \"7BIT\" 4 1)\
+             (\"TEXT\" \"PLAIN\" NIL NIL NIL \"BASE64\" 6 1 \
+             NIL (\"ATTACHMENT\" (\"FILENAME*\" \"UTF-8''Gr%C3%BC%C3%9Fe.txt\"))) \
+             \"MIXED\")",
+        )
+        .await;
+    }
+
+    #[tokio::test]
+    async fn search_by_size_counts_the_attachments() {
+        let (ts, _cancel) = testkit::messagesd::spawn_station();
+        create_with_a_file(&ts, "map.bin", "application/octet-stream");
+        let mut conn = connection(&ts).await;
+        assert_eq!(
+            answer(&mut conn, "A2 SEARCH LARGER 487").await,
+            "* SEARCH 1\r\nA2 OK SEARCH completed\r\n"
+        );
+        assert_eq!(
+            answer(&mut conn, "A3 SEARCH LARGER 488").await,
+            "* SEARCH\r\nA3 OK SEARCH completed\r\n"
+        );
     }
 
     #[tokio::test]

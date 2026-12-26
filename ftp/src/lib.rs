@@ -495,9 +495,13 @@ mod tests {
     }
 
     async fn seeded_for(call: &str) -> Storage {
+        storage_over(testkit::files::filed().client.messages, call)
+    }
+
+    fn storage_over(messages: message::Handle, call: &str) -> Storage {
         let opened = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_700_000_000);
         let mut storage = Storage::new(
-            testkit::files::filed().client.messages,
+            messages,
             station::Id::parse("N7LEM").unwrap(),
             opened,
             TaskTracker::new().token(),
@@ -773,6 +777,38 @@ mod tests {
         assert_eq!(deleted.unwrap_err().kind(), storage::ErrorKind::PermissionDenied);
         let put = StorageBackend::<User>::put(&storage, &user, tokio::io::empty(), sent, 0).await;
         assert_eq!(put.unwrap_err().kind(), storage::ErrorKind::PermissionDenied);
+    }
+
+    #[tokio::test]
+    async fn a_message_with_an_attachment_is_served_with_it() {
+        let served = testkit::files::filed_with_an_attachment();
+        let storage = storage_over(served.client.messages, "N7LEM");
+        assert_eq!(
+            fetched(&storage, "/WX/2_x.txt").await,
+            Ok("From: <w1aw@n7lem>\r\n\
+                To: <wx@n7lem>\r\n\
+                Subject: x\r\n\
+                Date: Thu, 1 Jan 1970 00:00:00 +0000\r\n\
+                Message-ID: <3@n7lem>\r\n\
+                MIME-Version: 1.0\r\n\
+                Content-Type: multipart/mixed; boundary=\"=_3_n7lem\"\r\n\
+                Content-Transfer-Encoding: 7bit\r\n\
+                \r\n\
+                --=_3_n7lem\r\n\
+                Content-Type: text/plain; charset=us-ascii\r\n\
+                Content-Transfer-Encoding: 7bit\r\n\
+                \r\n\
+                rain\r\n\
+                --=_3_n7lem\r\n\
+                Content-Type: application/octet-stream\r\n\
+                Content-Disposition: attachment; filename=\"map.bin\"\r\n\
+                Content-Transfer-Encoding: base64\r\n\
+                \r\n\
+                AQI=\r\n\
+                \r\n\
+                --=_3_n7lem--\r\n"
+                .to_owned())
+        );
     }
 
     #[tokio::test]

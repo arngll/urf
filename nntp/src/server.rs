@@ -515,6 +515,65 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn an_article_with_an_attachment_is_sent_with_it() {
+        let (ts, _cancel) = testkit::messagesd::spawn_station();
+        let mut new = urf_mail::message::testing::new_message(
+            message::Type::Bulletin,
+            "N7LEM",
+            "WX",
+            "Forecast",
+            jiff::Timestamp::constant(1_700_000_000, 0),
+        );
+        new.attachments = vec![urf_mail::Attachment::octet_stream("map.bin".into(), vec![1, 2])];
+        ts.store.messages.create_message(new, "Sunny").unwrap();
+        let forward = ts.messagesd.forward(&[]);
+        let (near, mut client) = tokio::io::duplex(4096);
+        client
+            .write_all(b"GROUP bbs.wx\r\nARTICLE 1\r\nHEAD 1\r\nBODY 1\r\nQUIT\r\n")
+            .await
+            .unwrap();
+        serve(near, &ts.users.auth, &ts.my_id, &ts.messagesd.messages, &forward).await.unwrap();
+        let mut said = String::new();
+        tokio::io::AsyncReadExt::read_to_string(&mut client, &mut said).await.unwrap();
+        let head = "From: <n7lem@n7lem>\r\n\
+                    Newsgroups: bbs.wx\r\n\
+                    Subject: Forecast\r\n\
+                    Date: Tue, 14 Nov 2023 22:13:20 +0000\r\n\
+                    Message-ID: <1@n7lem>\r\n\
+                    Lines: 1\r\n\
+                    MIME-Version: 1.0\r\n\
+                    Content-Type: multipart/mixed; boundary=\"=_1_n7lem\"\r\n\
+                    Content-Transfer-Encoding: 7bit\r\n";
+        let body = "--=_1_n7lem\r\n\
+                    Content-Type: text/plain; charset=us-ascii\r\n\
+                    Content-Transfer-Encoding: 7bit\r\n\
+                    \r\n\
+                    Sunny\r\n\
+                    --=_1_n7lem\r\n\
+                    Content-Type: application/octet-stream\r\n\
+                    Content-Disposition: attachment; filename=\"map.bin\"\r\n\
+                    Content-Transfer-Encoding: base64\r\n\
+                    \r\n\
+                    AQI=\r\n\
+                    \r\n\
+                    --=_1_n7lem--\r\n";
+        assert_eq!(
+            said,
+            format!(
+                "200 N7LEM ubb NNTP server ready (posting ok)\r\n\
+                 211 1 1 1 bbs.wx\r\n\
+                 220 1 <1@n7lem> article\r\n\
+                 {head}\r\n{body}.\r\n\
+                 221 1 <1@n7lem> article\r\n\
+                 {head}.\r\n\
+                 222 1 <1@n7lem> article\r\n\
+                 {body}.\r\n\
+                 205 Goodbye\r\n"
+            )
+        );
+    }
+
+    #[tokio::test]
     async fn the_goodbye_is_flushed_before_the_connection_closes() {
         let (ts, _cancel) = testkit::messagesd::spawn_station();
         let (near, mut client) = tokio::io::duplex(4096);
