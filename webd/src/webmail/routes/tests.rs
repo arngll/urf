@@ -5,7 +5,7 @@ use messagesd_client::message::{Requester, Scope};
 use std::fmt::Write as _;
 use tower::ServiceExt;
 use urf::station::testing::who;
-use userd_client::auth::{Login, Role, Roles};
+use userd_client::auth::{Flags, Role, Roles};
 
 mod traffic;
 
@@ -47,11 +47,22 @@ async fn webmail_station(
         .unwrap();
     assert_eq!(bulletin, message::Id(2));
 
-    let sessions = Arc::new(Mutex::new(SessionStore::new(rand::make_rng::<StdRng>())));
-    let login = Login { roles };
-    let key = sessions.lock().unwrap().create(&who(caller), login);
-    let auth = ts.users.auth.clone();
-    let router = routes(WebMailState {
+    for role in roles.iter() {
+        ts.users.auth.grant(&who(caller), role).await.unwrap();
+    }
+    let state = WebMailState {
+        forward: Some(ts.messagesd.forward(&[])),
+        ..webmail_state(&ts, ts.users.auth.clone())
+    };
+    let key = state.sessions.lock().unwrap().create(&who(caller));
+    (ts, routes(state), format!("webmail_session={key}"))
+}
+
+fn webmail_state(
+    ts: &testkit::messagesd::TestStation,
+    auth: userd_client::auth::AuthService,
+) -> WebMailState {
+    WebMailState {
         clock: urf::time::Clock::fixed(jiff::Timestamp::constant(1_700_000_000, 0)),
         node_id: urf::station::testing::id("N7LEM"),
         data_dir: std::path::PathBuf::new(),
@@ -59,10 +70,9 @@ async fn webmail_station(
         traffic: ts.messagesd.traffic.clone(),
         profiles: ts.users.profiles.clone(),
         auth,
-        forward: Some(ts.messagesd.forward(&[])),
-        sessions,
-    });
-    (ts, router, format!("webmail_session={key}"))
+        forward: None,
+        sessions: Arc::new(Mutex::new(SessionStore::new(rand::make_rng::<StdRng>()))),
+    }
 }
 
 async fn request(router: &Router, method: &str, uri: &str, cookie: &str) -> (StatusCode, String) {
@@ -83,18 +93,7 @@ async fn login(
     auth: userd_client::auth::AuthService,
     secure: bool,
 ) -> axum::response::Response {
-    let router = routes(WebMailState {
-        clock: urf::time::Clock::fixed(jiff::Timestamp::constant(1_700_000_000, 0)),
-        node_id: urf::station::testing::id("N7LEM"),
-        data_dir: std::path::PathBuf::new(),
-        messages: ts.messagesd.messages.clone(),
-        traffic: ts.messagesd.traffic.clone(),
-        profiles: ts.users.profiles.clone(),
-        auth,
-        forward: None,
-        sessions: Arc::new(Mutex::new(SessionStore::new(rand::make_rng::<StdRng>()))),
-    });
-    router.oneshot(login_request(secure)).await.unwrap()
+    routes(webmail_state(ts, auth)).oneshot(login_request(secure)).await.unwrap()
 }
 
 fn login_request(secure: bool) -> axum::http::Request<Body> {
@@ -357,6 +356,102 @@ async fn a_post_to_the_logout_path_ends_the_session() {
     assert_eq!(status, StatusCode::SEE_OTHER);
     let (_, body) = request(&webmail, "GET", "/list", &cookie).await;
     assert!(body.contains("WebMail Login"), "{body}");
+}
+
+#[tokio::test]
+async fn a_session_whose_user_is_no_longer_sysop_does_not_read_anothers_message() {
+    let (ts, webmail, cookie) = webmail_station("KZ2X", Role::Sysop.into()).await;
+    let (_, body) = request(&webmail, "GET", "/read/W1AW/1", &cookie).await;
+    assert!(body.contains("the private body"), "{body}");
+    ts.users.auth.revoke(&who("KZ2X"), Role::Sysop).await.unwrap();
+    let (status, body) = request(&webmail, "GET", "/read/W1AW/1", &cookie).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(body.contains("Not authorized to read this message"), "{body}");
+}
+
+#[tokio::test]
+async fn a_session_ends_when_its_user_is_disabled() {
+    let (ts, webmail, cookie) = webmail_station("KZ2X", Roles::default()).await;
+    ts.users.auth.set_flags(&who("KZ2X"), Flags::DISABLED).await.unwrap();
+    let (status, _) = request(&webmail, "GET", "/WMFile/Std/style.css", &cookie).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    ts.users.auth.set_flags(&who("KZ2X"), Flags::empty()).await.unwrap();
+    let (status, body) = request(&webmail, "GET", "/list", &cookie).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(body.contains("<p class=\"error\">Session expired</p>"), "{body}");
+}
+
+#[tokio::test]
+async fn a_session_is_unavailable_and_goes_on_while_userd_does_not_answer() {
+    let (ts, _cancel) = testkit::messagesd::spawn_station();
+    let nowhere = urf::dial::Address::Unix("/nonexistent/userd.sock".into());
+    let away = webmail_state(&ts, userd_client::Client::at(&nowhere).auth);
+    let key = away.sessions.lock().unwrap().create(&who("KZ2X"));
+    let cookie = format!("webmail_session={key}");
+    let answering = WebMailState { auth: ts.users.auth.clone(), ..away.clone() };
+    let away = routes(away);
+    for uri in ["/compose", "/WMFile/Std/style.css"] {
+        let (status, _) = request(&away, "GET", uri, &cookie).await;
+        assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{uri}");
+    }
+    let (status, body) = request(&routes(answering), "GET", "/compose", &cookie).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(body.contains("action=\"/webmail/compose\""), "{body}");
+}
+
+async fn five_minutes_pass() {
+    tokio::time::pause();
+    tokio::time::advance(std::time::Duration::from_secs(300)).await;
+    tokio::time::resume();
+}
+
+#[tokio::test]
+async fn thirty_minutes_of_the_lists_own_reloads_end_a_session() {
+    let (webmail, cookie) = webmail_as("KZ2X", Roles::default()).await;
+    for _ in 0..5 {
+        five_minutes_pass().await;
+        let (_, body) = request(&webmail, "GET", "/list?type=B&reload=1", &cookie).await;
+        assert!(body.contains("For everyone"), "{body}");
+    }
+    five_minutes_pass().await;
+    let (status, body) = request(&webmail, "GET", "/list?type=B&reload=1", &cookie).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(body.contains("<p class=\"error\">Session expired</p>"), "{body}");
+}
+
+#[tokio::test]
+async fn a_request_the_user_makes_starts_the_thirty_minutes_again() {
+    let (webmail, cookie) = webmail_as("KZ2X", Roles::default()).await;
+    for uri in ["/list?reload=1", "/list", "/list?reload=1", "/list?reload=1"] {
+        five_minutes_pass().await;
+        five_minutes_pass().await;
+        let (_, body) = request(&webmail, "GET", uri, &cookie).await;
+        assert!(body.contains("For everyone"), "{uri}: {body}");
+    }
+}
+
+#[tokio::test]
+async fn only_the_webscript_reloads_a_list_and_it_marks_the_request() {
+    let (webmail, cookie) = webmail_as("KZ2X", Roles::default()).await;
+    for uri in ["/list", "/sent"] {
+        let (_, body) = request(&webmail, "GET", uri, &cookie).await;
+        assert!(body.contains("<script src=\"/webmail/webscript.js\"></script>"), "{uri}: {body}");
+        assert!(!body.contains("http-equiv=\"refresh\""), "{uri}: {body}");
+    }
+    let (_, script) = request(&webmail, "GET", "/webscript.js", "").await;
+    assert!(
+        script.contains(
+            "    if (/^\\/webmail\\/(list|sent)$/.test(window.location.pathname)) {
+        setTimeout(function() {
+            const marked = new URL(window.location.href);
+            marked.searchParams.set('reload', '1');
+            window.location.replace(marked);
+        }, 300000);
+    }
+"
+        ),
+        "{script}"
+    );
 }
 
 #[tokio::test]
