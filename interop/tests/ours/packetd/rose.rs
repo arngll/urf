@@ -857,7 +857,7 @@ fn a_switch_with_user_access_false_answers_no_user_and_puts_no_call_through_to_o
 
     let user_sessions = user.sessions.url();
     let through_b = ["--via", "VK2DOT", "--via", "2080", "--via", "000001"];
-    let mut args = vec!["N7LEM-9", "--from", "W1AW", "--protocol", "ax25", "--port", "vhf"];
+    let mut args = vec!["N7LEM-9", "--from", "W1AW-1", "--protocol", "ax25", "--port", "vhf"];
     args.extend(through_b);
     args.extend(["--sessions", &user_sessions, "--seconds", "5"]);
     let (connected, stdout, stderr) = bins.place_call(&args);
