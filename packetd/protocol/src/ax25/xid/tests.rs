@@ -166,6 +166,25 @@ fn negotiate_uses_max_timer() {
     assert_eq!(result.ack_timeout, Duration::from_millis(5000));
 }
 
+fn t1_and_n2(ours: (u32, u8), theirs: (u32, u8)) -> (Duration, u8) {
+    let [ours, theirs] = [ours, theirs]
+        .map(|(ack_timer_ms, retries)| XidParams { ack_timer_ms, retries, ..v22_params() });
+    let agreed = ours.negotiate(&theirs);
+    (agreed.ack_timeout, agreed.max_retries)
+}
+
+#[test]
+fn a_peer_raises_t1_to_300_seconds_and_n2_to_31_at_most() {
+    assert_eq!(t1_and_n2((3_000, 10), (300_000, 31)), (Duration::from_secs(300), 31));
+    assert_eq!(t1_and_n2((3_000, 10), (300_001, 32)), (Duration::from_secs(300), 31));
+    assert_eq!(t1_and_n2((3_000, 10), (u32::MAX, 255)), (Duration::from_secs(300), 31));
+}
+
+#[test]
+fn a_t1_and_n2_configured_above_what_a_peer_may_raise_them_to_are_kept() {
+    assert_eq!(t1_and_n2((600_000, 40), (u32::MAX, 255)), (Duration::from_secs(600), 40));
+}
+
 #[test]
 fn negotiate_compression_requires_both() {
     let with = XidParams { can_compress: true, ..v22_params() };
