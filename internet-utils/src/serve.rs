@@ -257,6 +257,23 @@ mod tests {
         assert_eq!(pause_after(&std::io::Error::other("not from the system")), None);
     }
 
+    fn counted(remote: &str) -> String {
+        counted_as(remote.parse().unwrap()).to_string()
+    }
+
+    #[test]
+    fn the_ipv6_addresses_of_one_slash_64_are_counted_as_one() {
+        assert_eq!(counted("2001:db8:1:2:aaaa::1"), "2001:db8:1:2::");
+        assert_eq!(counted("2001:db8:1:2:bbbb::9"), "2001:db8:1:2::");
+        assert_eq!(counted("2001:db8:1:3::1"), "2001:db8:1:3::");
+    }
+
+    #[test]
+    fn an_ipv4_address_is_counted_as_itself_also_when_it_is_mapped_into_ipv6() {
+        assert_eq!(counted("192.0.2.7"), "192.0.2.7");
+        assert_eq!(counted("::ffff:192.0.2.7"), "192.0.2.7");
+    }
+
     async fn greet(mut stream: TcpStream, ended: mpsc::UnboundedSender<()>) {
         stream.write_all(b"hello").await.unwrap();
         stream.read_to_end(&mut Vec::new()).await.unwrap();
