@@ -504,6 +504,30 @@ fn a_forwarded_message_held_is_noticed_to_the_station_callsign_when_configured()
 }
 
 #[test]
+fn a_bulletin_from_an_email_address_that_a_partner_forwards_is_not_held() {
+    let forwarding = Forwarding::new(vec![], id("TEST"));
+    let store = stores_at(&id("KZ2X")).messages;
+    let from = "SMTP:ann@example.org";
+    let bulletin = delivery(message::Type::Bulletin, from, "WX", "", "1_W1AW", "Snow", b"deep");
+
+    let id = forwarding.receive_message(&bulletin, &store, ts(100_000)).unwrap();
+
+    assert!(!store.get_header(id).unwrap().unwrap().held);
+}
+
+#[test]
+fn a_bulletin_from_the_internet_is_held() {
+    let forwarding = Forwarding::new(vec![], id("TEST"));
+    let store = stores_at(&id("KZ2X")).messages;
+    let from = "SMTP:ann@example.org";
+    let bulletin = delivery(message::Type::Bulletin, from, "WX", "", "ISP_1", "Snow", b"deep");
+
+    let id = forwarding.receive_from_internet(&bulletin, &store, ts(100_000)).unwrap();
+
+    assert!(store.get_header(id).unwrap().unwrap().held);
+}
+
+#[test]
 fn receive_message_creates_in_store() {
     let partners = vec![make_partner("W1AW", 60)];
     let forwarding = Forwarding::new(partners, id("TEST"));

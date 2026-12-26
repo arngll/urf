@@ -1546,6 +1546,51 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn an_email_to_a_station_is_not_held() {
+        let Served { client, stores } = served();
+        let email = net_tonight(&["k1abc@example.org"]);
+        deliver_inbound(&client.forward(&[]), &email, &config(), "user").await;
+        assert!(!stores.messages.get_header(message::Id(1)).unwrap().unwrap().held);
+        assert_eq!(stores.messages.message_count().unwrap(), 1);
+    }
+
+    #[tokio::test]
+    async fn an_email_to_a_bulletin_category_is_held_and_the_sysop_is_told() {
+        let Served { client, stores } = served();
+        let email = net_tonight(&["bull/allusa@example.org"]);
+        let copy = deliver_inbound(&client.forward(&[]), &email, &config(), "user").await;
+        assert_eq!(copy, ServerCopy::Delete);
+        let bulletin = stores.messages.get_header(message::Id(1)).unwrap().unwrap();
+        assert_eq!(
+            (bulletin.msg_type, bulletin.dst, bulletin.held),
+            (message::Type::Bulletin, station("ALLUSA", ""), true)
+        );
+        assert_eq!(
+            stores.messages.read_body(message::Id(2)).unwrap(),
+            "Held message /ALLUSA/1: it is a bulletin or traffic from the Internet\n\
+             From SMTP:John.Doe@Example.com to ALLUSA: Net tonight\n"
+        );
+    }
+
+    #[tokio::test]
+    async fn an_email_of_nts_traffic_is_held_and_the_sysop_is_told() {
+        let Served { client, stores } = served();
+        let email = net_tonight(&["nts/w1aw@example.org"]);
+        let copy = deliver_inbound(&client.forward(&[]), &email, &config(), "user").await;
+        assert_eq!(copy, ServerCopy::Delete);
+        let traffic = stores.messages.get_header(message::Id(1)).unwrap().unwrap();
+        assert_eq!(
+            (traffic.msg_type, traffic.dst, traffic.held),
+            (message::Type::Traffic, station("W1AW", ""), true)
+        );
+        assert_eq!(
+            stores.messages.read_body(message::Id(2)).unwrap(),
+            "Held message /W1AW/1: it is a bulletin or traffic from the Internet\n\
+             From SMTP:John.Doe@Example.com to W1AW: Net tonight\n"
+        );
+    }
+
+    #[tokio::test]
     async fn an_email_that_names_a_station_twice_is_stored_for_it_once() {
         let email = net_tonight(&["k1abc@example.org", "K1ABC@EXAMPLE.ORG"]);
         let (copy, stored) = delivered(&email, &config(), "user").await;
