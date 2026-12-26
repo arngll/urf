@@ -139,7 +139,7 @@ fn a_link_not_yet_up_is_listed_with_no_parameters_in_force() {
 fn a_link_is_listed_with_the_timers_its_thread_reports() {
     let mut links: Links<u8> = Links::new(Owner::Rose, us());
     let (attachment, session) = session::attach();
-    adopt(&mut links, via(), session, 0);
+    adopt(&mut links, via(), session);
     let now = Instant::now();
     let running = session::Call::Ax25(session::Ax25Call {
         t1: Some(now + Duration::from_secs(4)),

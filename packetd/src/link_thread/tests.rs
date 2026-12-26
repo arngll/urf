@@ -203,7 +203,7 @@ fn born(
         inbox: Box::new(switch::Inbox::silent()),
         link_params: Box::new(link_params),
         origin,
-        served,
+        served: Box::new(served),
     }
 }
 
@@ -316,7 +316,7 @@ fn link_thread_construction() {
                 route: switch::Route::through(vec![]),
                 admitted: switch::Admitted::TextService,
             },
-            served: switch::Served::Nobody,
+            served: Box::new(switch::Served::Nobody),
         },
         switch,
         Instant::now(),

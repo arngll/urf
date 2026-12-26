@@ -114,13 +114,21 @@ fn dial(via: Path, port: &str, options: Vec<Setting>) -> Dial {
 }
 
 fn place(settings: Vec<Setting>) -> Place<Ax25> {
-    let options = [vec![Setting::Pid(ClientPid::TEXT)], settings].concat();
+    place_carrying(Setting::Pid(ClientPid::TEXT), settings)
+}
+
+fn place_carrying(carried: Setting, settings: Vec<Setting>) -> Place<Ax25> {
+    let options = [vec![carried], settings].concat();
     let via = Path::new(vec![id("G4KLX")]).unwrap();
     Place { from: Origin::Held(from("KZ2X-7", "vhf")), dial: dial(via, "vhf", options) }
 }
 
 fn placing(settings: Vec<Setting>) -> Decision<Seqpacket> {
     Decision::Place(place(settings))
+}
+
+fn placing_every_pid(settings: Vec<Setting>) -> Decision<Seqpacket> {
+    Decision::Place(place_carrying(Setting::EveryPid(true), settings))
 }
 
 fn connected() -> Seqpacket {
@@ -470,7 +478,8 @@ fn a_connect_carries_the_settings_each_option_set_gives() {
 }
 
 #[test]
-fn an_option_set_again_carries_its_last_value_and_the_sockets_own_options_carry_none() {
+fn an_option_set_again_carries_its_last_value_backoff_carries_none_and_pidincl_asks_for_every_pid()
+{
     let mut socket = bound_on_vhf();
     decide(&mut socket, setsockopt(2, &int(5)));
     decide(&mut socket, setsockopt(9, &int(1)));
@@ -479,7 +488,7 @@ fn an_option_set_again_carries_its_last_value_and_the_sockets_own_options_carry_
     decide(&mut socket, setsockopt(6, &int(2)));
     decide(&mut socket, setsockopt(8, &int(1)));
     let settings = vec![Setting::T1(Duration::from_secs(20)), Setting::Idle(None)];
-    assert_eq!(decide(&mut socket, connect(to_n0call())), placing(settings));
+    assert_eq!(decide(&mut socket, connect(to_n0call())), placing_every_pid(settings));
 }
 
 #[test]
@@ -505,7 +514,7 @@ fn a_bind_that_finds_its_port_puts_the_options_back_to_their_defaults() {
     assert_eq!(decide(&mut socket, getsockopt(SOL_AX25_LEVEL, 2, 4)), done(&[10, 0, 0, 0]));
     assert_eq!(decide(&mut socket, getsockopt(SOL_AX25_LEVEL, 6, 4)), done(&[1, 0, 0, 0]));
     assert_eq!(decide(&mut socket, getsockopt(SOL_AX25_LEVEL, 8, 4)), done(&[1, 0, 0, 0]));
-    assert_eq!(decide(&mut socket, connect(to_n0call())), placing(Vec::new()));
+    assert_eq!(decide(&mut socket, connect(to_n0call())), placing_every_pid(Vec::new()));
 }
 
 #[test]

@@ -325,7 +325,7 @@ fn inbound_born(
         inbox: Box::new(Inbox { frames, ..Inbox::silent() }),
         link_params: Box::new(test_link_params()),
         origin: Origin::Inbound { route: Route::through(vec![]), admitted: Admitted::TextService },
-        served,
+        served: Box::new(served),
     }
 }
 
@@ -1404,7 +1404,7 @@ fn a_call_to_an_alias_is_keyed_and_offered_as_the_alias() {
         Command::NewLink(Born { key, served, .. }) => {
             assert_eq!(key, LinkKey::between(VHF, "N7LEM", "RELAY"));
             assert!(
-                matches!(served, Served::Session(_)),
+                matches!(*served, Served::Session(_)),
                 "the call is the session that accepted it"
             );
         }
@@ -2301,7 +2301,7 @@ fn a_sabm_through_our_hop_to_an_address_is_answered_as_its_destination() {
         born.origin,
         Origin::Access { route: Route::along(test_ids(&["617385", "3020", "NJ7P"]), vec![]) }
     );
-    assert!(matches!(born.served, Served::Session(_)));
+    assert!(matches!(*born.served, Served::Session(_)));
     let user = users_rx.try_recv().expect("the user's link goes to ROSE");
     assert_eq!(user.key, USER_KEY());
     assert_eq!(user.access.address(rose_address("3100555001")), rose_address("3020617385"));
@@ -3237,7 +3237,7 @@ fn a_call_under_a_listed_pid_makes_a_link_where_there_is_none() {
     let key = LinkKey::between(VHF, "W1AW", "NJ7P");
     let _ip = handle.dial_under(key, vec![], None, &[], ip()).expect("the call under 0xCC");
     let link = born(&mgmt_rx);
-    assert!(matches!(link.served, Served::Circuit(pid, _, None) if pid == ip()));
+    assert!(matches!(*link.served, Served::Circuit(pid, _, None) if pid == ip()));
     assert!(matches!(link.origin, Origin::Outbound { .. }));
     assert_eq!(handle.link_count(), 1);
 }
@@ -4127,7 +4127,7 @@ fn a_call_whose_link_ends_while_it_rings_is_given_a_new_link_when_accepted() {
     let _session = answered(held);
     let called = born(&mgmt_rx);
     assert_eq!(called.key, key);
-    assert!(matches!(called.served, Served::Session(_)));
+    assert!(matches!(*called.served, Served::Session(_)));
     assert_eq!(called.inbox.frames.try_recv().map(|frame| frame.encode()), Ok(sabm));
 }
 

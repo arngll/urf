@@ -506,7 +506,7 @@ async fn chosen(
     let areas = match which {
         Selection::Numbered(areas) => areas,
         Selection::Serial(id) => {
-            let name = bbs.name_of(*id).await.map_err(|e| store_error(&e))?;
+            let name = bbs.name_of(*id, requester).await.map_err(|e| store_error(&e))?;
             return Ok(vec![name.map_or(Chosen::NoSuchSerial(*id), Chosen::Placed)]);
         }
         which => {

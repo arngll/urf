@@ -1062,7 +1062,7 @@ impl Inp3Node {
     fn placed(&mut self) {
         while let Ok(command) = self.mgmt.try_recv() {
             if let switch::Command::NewLink(born) = command
-                && let switch::Served::Router(end) = born.served
+                && let switch::Served::Router(end) = *born.served
             {
                 end.say(Received::Connected(session::Established::Loopback));
                 self.end = Some(end);

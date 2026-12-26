@@ -2208,7 +2208,7 @@ fn link_to_the_user(
     mgmt_rx: &crossbeam_channel::Receiver<crate::switch::Command>,
 ) -> (crate::switch::LinkKey, crate::switch::Origin, crate::session::Attachment) {
     match mgmt_rx.try_recv() {
-        Ok(crate::switch::Command::NewLink(born)) => match born.served {
+        Ok(crate::switch::Command::NewLink(born)) => match *born.served {
             crate::switch::Served::Session(attachment) => (born.key, born.origin, attachment),
             _ => panic!("a link for a session"),
         },
@@ -3657,7 +3657,7 @@ fn new_link(
 
 fn link_placed(mgmt_rx: &crossbeam_channel::Receiver<crate::switch::Command>) -> Option<Neighbor> {
     let born = new_link(mgmt_rx)?;
-    let crate::switch::Served::Rose(link) = born.served else {
+    let crate::switch::Served::Rose(link) = *born.served else {
         panic!("a link for ROSE");
     };
     Some(Neighbor { via: super::Via { id: born.key.remote, port: born.key.port }, link })

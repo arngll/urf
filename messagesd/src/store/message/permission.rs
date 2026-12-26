@@ -7,22 +7,18 @@ use urf_mail::message::{Area, Header, Type};
 
 use super::Marking;
 
-pub(super) fn sees_all(requester: &Requester) -> bool {
-    matches!(requester, Requester::Sysop(_) | Requester::Station)
-}
-
 pub(super) fn may_open(requester: &Requester, area: &Area) -> bool {
-    sees_all(requester) || area.open_to(requester.callsign())
+    requester.sees_all() || area.open_to(requester.callsign())
 }
 
 pub(super) fn user_of(requester: &Requester, area: &Area) -> Result<Callsign, Refusal> {
     area.user()
-        .filter(|user| sees_all(requester) || requester.callsign() == Some(user))
+        .filter(|user| requester.sees_all() || requester.callsign() == Some(user))
         .ok_or_else(|| Refusal::AreaNotYours(area.clone()))
 }
 
 pub(super) fn may_read(requester: &Requester, header: &Header) -> bool {
-    sees_all(requester)
+    requester.sees_all()
         || match header.msg_type {
             Type::Bulletin => true,
             Type::Traffic => matches!(requester, Requester::Handler(_)),
@@ -51,7 +47,7 @@ pub(super) fn allow(
     if *requester == Requester::Station {
         return Ok(());
     }
-    let sysop = sees_all(requester);
+    let sysop = requester.sees_all();
     match marking {
         Marking::Kill | Marking::Unkill => {
             let own = header.msg_type != Type::Traffic && sent_or_receives(requester, header);

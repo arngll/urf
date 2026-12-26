@@ -14,9 +14,7 @@ fn with_option(mut socket: Seqpacket, name: i32, value: u32) -> Seqpacket {
 }
 
 fn every_pid_place() -> Place<Ax25> {
-    let via = Path::new(vec![id("G4KLX")]).unwrap();
-    let dial = dial(via, "vhf", vec![Setting::EveryPid(true)]);
-    Place { from: Origin::Held(from("KZ2X-7", "vhf")), dial }
+    place_carrying(Setting::EveryPid(true), Vec::new())
 }
 
 fn connected_with(mut socket: Seqpacket, address: Vec<u8>, place: Place<Ax25>) -> Seqpacket {

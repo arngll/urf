@@ -536,7 +536,7 @@ impl Held {
                     inbox: Box::new(inbox),
                     link_params: Box::new(params.answering(&settings)),
                     origin,
-                    served: Served::Session(attachment),
+                    served: Box::new(Served::Session(attachment)),
                 });
             }
             refused @ (InsertOutcome::Held
@@ -2102,7 +2102,7 @@ impl Handle {
             inbox: Box::new(inbox),
             link_params: Box::new(params.answering(settings)),
             origin,
-            served,
+            served: Box::new(served),
         });
         None
     }
@@ -2307,7 +2307,7 @@ impl Handle {
             inbox: Box::new(inbox),
             link_params: Box::new(tune(params)),
             origin: Origin::Outbound { route },
-            served: serve(attachment),
+            served: Box::new(serve(attachment)),
         });
         Ok(session)
     }
@@ -2519,7 +2519,7 @@ pub(crate) struct Born {
     /// Whether the link answers a call or places one.
     pub(crate) origin: Origin,
     /// Who it is made for.
-    pub(crate) served: Served,
+    pub(crate) served: Box<Served>,
 }
 
 /// The link threads management has spawned, by link, with the port

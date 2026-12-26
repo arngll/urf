@@ -104,6 +104,10 @@ impl Requester {
             Self::Anonymous | Self::Station => None,
         }
     }
+
+    pub fn sees_all(&self) -> bool {
+        matches!(self, Self::Sysop(_) | Self::Station)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

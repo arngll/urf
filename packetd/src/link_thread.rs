@@ -487,7 +487,7 @@ impl LinkThread {
         lt.switch.numbered(&lt.key, lt.ctx.modulus());
         // A link not yet up owes nobody an offer: it makes its own when
         // it comes up.
-        lt.serve(born.served);
+        lt.serve(*born.served);
         if lt.placed_by_us() {
             lt.call();
         }

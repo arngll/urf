@@ -56,10 +56,15 @@ impl Bbs {
         self.mail.messages.select(which, &Scope { requester, killed: which.killed() }).await
     }
 
-    pub(super) async fn name_of(&self, id: message::Id) -> Result<Option<message::Name>, Error> {
+    pub(super) async fn name_of(
+        &self,
+        id: message::Id,
+        requester: Requester,
+    ) -> Result<Option<message::Name>, Error> {
         let places = self.mail.messages.places(id).await?;
         let open = places.iter().find(|place| place.area.open_to(Some(&self.user)));
-        Ok(open.or(places.first()).cloned())
+        let any = places.first().filter(|_| requester.sees_all());
+        Ok(open.or(any).cloned())
     }
 
     /// Read a message by its name.
