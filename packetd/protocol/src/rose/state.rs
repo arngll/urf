@@ -6,9 +6,8 @@
 //! `rose_timer.c`), which is the ARRL SDL of X.25 PLP adapted to
 //! amateur radio: six states, numbered as there.  Ready (0) is not
 //! a call.  A call we place waits in Awaiting Call Accepted (1) on
-//! T1; one placed to us is answered at once with CALL ACCEPTED into
-//! Data Transfer (3), or held in Deferred Call Acceptance (5) until
-//! the session decides.  Data Transfer is modulo 8 with a window,
+//! T1; one placed to us is held in Deferred Call Acceptance (5) until
+//! the session decides.  Data Transfer (3) is modulo 8 with a window,
 //! no resequencing: a frame out of turn is not taken, and it, or an
 //! N(R) that acknowledges nothing we sent, is answered with a reset,
 //! Awaiting Reset Confirmation (4) on T2.  A clear, ours for any
@@ -382,24 +381,9 @@ impl Call {
         out.timers.timer = Some(TimerChange::Start(self.params.t1));
     }
 
-    /// A call placed to us on `lci`: taken at once with CALL ACCEPTED
-    /// into Data Transfer, or held for `accept` or `refuse` when
-    /// `defer`.
-    pub fn incoming(
-        lci: Lci,
-        facilities: Facilities,
-        params: Params,
-        defer: bool,
-    ) -> (Self, Effects) {
-        if defer {
-            let call = Self::new(lci, facilities, params, State::DeferredCallAcceptance);
-            return (call, Effects::default());
-        }
-        let call = Self::new(lci, facilities, params, State::DataTransfer);
-        let mut out = Effects::default();
-        out.transmit.push(call.packet(PacketBody::CallAccepted));
-        out.timers.idle = call.idle_start();
-        (call, out)
+    /// A call placed to us on `lci`: held for `accept` or `clear`.
+    pub fn incoming(lci: Lci, facilities: Facilities, params: Params) -> Self {
+        Self::new(lci, facilities, params, State::DeferredCallAcceptance)
     }
 
     fn new(lci: Lci, facilities: Facilities, params: Params, state: State) -> Self {
@@ -548,18 +532,18 @@ impl Call {
     /// REQUEST goes, T3 runs, and what is queued is dropped.
     pub fn clear(&mut self, cause: Cause, diagnostic: u8) -> Effects {
         let mut out = Effects::default();
-        self.clear_now(cause, diagnostic, &mut out);
+        self.clear_now(cause, diagnostic, Closed::Local { cause, diagnostic }, &mut out);
         out
     }
 
-    fn clear_now(&mut self, cause: Cause, diagnostic: u8, out: &mut Effects) {
+    fn clear_now(&mut self, cause: Cause, diagnostic: u8, clearing: Closed, out: &mut Effects) {
         match self.state {
             State::Ready | State::AwaitingClearConfirmation => return,
             _ => {}
         }
         self.clear_queues(out);
         self.state = State::AwaitingClearConfirmation;
-        self.clearing = Closed::Local { cause, diagnostic };
+        self.clearing = clearing;
         out.transmit.push(self.packet(PacketBody::ClearRequest {
             cause,
             diagnostic,
@@ -649,37 +633,26 @@ impl Call {
     /// A packet on this call's channel.
     pub fn on_packet(&mut self, packet: &Packet) -> Effects {
         let mut out = Effects::default();
+        if let PacketBody::ClearRequest { cause, diagnostic, facilities } = &packet.body {
+            self.on_clear_request(*cause, *diagnostic, failed_at(facilities), &mut out);
+            return out;
+        }
         match self.state {
             State::Ready => return out,
-            State::AwaitingCallAccepted => match &packet.body {
-                PacketBody::CallAccepted => {
+            State::AwaitingCallAccepted => {
+                if packet.body == PacketBody::CallAccepted {
                     self.state = State::DataTransfer;
                     out.timers.timer = Some(TimerChange::Stop);
                     out.timers.idle = self.idle_start();
                     out.timers.goodbye = self.goodbye_start();
                     out.tell(Indication::Connected);
                 }
-                PacketBody::ClearRequest { cause, diagnostic, facilities } => {
-                    self.confirm_clear(&mut out);
-                    self.end(
-                        &mut out,
-                        Closed::Refused {
-                            cause: *cause,
-                            diagnostic: *diagnostic,
-                            failed: failed_at(facilities),
-                        },
-                    );
-                }
-                _ => {}
-            },
-            State::AwaitingClearConfirmation => match &packet.body {
-                PacketBody::ClearRequest { .. } => {
-                    self.confirm_clear(&mut out);
+            }
+            State::AwaitingClearConfirmation => {
+                if packet.body == PacketBody::ClearConfirmation {
                     self.end(&mut out, self.clearing);
                 }
-                PacketBody::ClearConfirmation => self.end(&mut out, self.clearing),
-                _ => {}
-            },
+            }
             State::DataTransfer => self.on_data_transfer(packet, &mut out),
             State::AwaitingResetConfirmation => match &packet.body {
                 PacketBody::ResetRequest { .. } => {
@@ -687,40 +660,36 @@ impl Call {
                     self.reset_done(&mut out);
                 }
                 PacketBody::ResetConfirmation => self.reset_done(&mut out),
-                PacketBody::ClearRequest { cause, diagnostic, facilities } => {
-                    self.confirm_clear(&mut out);
-                    self.end(
-                        &mut out,
-                        Closed::Peer {
-                            cause: *cause,
-                            diagnostic: *diagnostic,
-                            failed: failed_at(facilities),
-                        },
-                    );
-                }
                 _ => {}
             },
-            State::DeferredCallAcceptance => {
-                if let PacketBody::ClearRequest { cause, diagnostic, facilities } = &packet.body {
-                    self.confirm_clear(&mut out);
-                    self.end(
-                        &mut out,
-                        Closed::Peer {
-                            cause: *cause,
-                            diagnostic: *diagnostic,
-                            failed: failed_at(facilities),
-                        },
-                    );
-                }
-            }
+            State::DeferredCallAcceptance => {}
         }
         self.kick(&mut out);
         if let Some((cause, diagnostic)) = self.goodbye
             && self.owed() == 0
         {
-            self.clear_now(cause, diagnostic, &mut out);
+            self.clear_now(cause, diagnostic, Closed::Local { cause, diagnostic }, &mut out);
         }
         out
+    }
+
+    fn on_clear_request(
+        &mut self,
+        cause: Cause,
+        diagnostic: u8,
+        failed: Option<Failed>,
+        out: &mut Effects,
+    ) {
+        let why = match self.state {
+            State::Ready => return,
+            State::AwaitingCallAccepted => Closed::Refused { cause, diagnostic, failed },
+            State::AwaitingClearConfirmation => self.clearing,
+            State::DataTransfer
+            | State::AwaitingResetConfirmation
+            | State::DeferredCallAcceptance => Closed::Peer { cause, diagnostic, failed },
+        };
+        out.transmit.push(self.packet(PacketBody::ClearConfirmation));
+        self.end(out, why);
     }
 
     fn on_data_transfer(&mut self, packet: &Packet, out: &mut Effects) {
@@ -732,17 +701,6 @@ impl Call {
                 self.zero();
                 out.timers.timer = Some(TimerChange::Stop);
                 out.timers.idle = self.idle_start();
-            }
-            PacketBody::ClearRequest { cause, diagnostic, facilities } => {
-                self.confirm_clear(out);
-                self.end(
-                    out,
-                    Closed::Peer {
-                        cause: *cause,
-                        diagnostic: *diagnostic,
-                        failed: failed_at(facilities),
-                    },
-                );
             }
             PacketBody::Rr { nr } | PacketBody::Rnr { nr } | PacketBody::Rej { nr } => {
                 self.on_flow_control(&packet.body, *nr, out);
@@ -832,7 +790,8 @@ impl Call {
     fn on_next_data(&mut self, data: Indication, out: &mut Effects) {
         if self.own_busy {
             if self.taken_while_busy == TAKEN_WHILE_BUSY {
-                self.clear_now(Cause::NetworkCongestion, 0, out);
+                let cause = Cause::NetworkCongestion;
+                self.clear_now(cause, 0, Closed::Local { cause, diagnostic: 0 }, out);
                 return;
             }
             self.taken_while_busy += 1;
@@ -858,17 +817,9 @@ impl Call {
         let mut out = Effects::default();
         match self.state {
             State::AwaitingCallAccepted | State::AwaitingResetConfirmation => {
-                self.clear_queues(&mut out);
-                self.state = State::AwaitingClearConfirmation;
                 // The far end answering this clear does not make it
                 // ours: the call timed out, and the session is told so.
-                self.clearing = Closed::Timeout;
-                out.transmit.push(self.packet(PacketBody::ClearRequest {
-                    cause: Cause::DteOriginated,
-                    diagnostic: 0,
-                    facilities: Bytes::new(),
-                }));
-                out.timers.timer = Some(TimerChange::Start(self.params.t3));
+                self.clear_now(Cause::DteOriginated, 0, Closed::Timeout, &mut out);
             }
             State::AwaitingClearConfirmation => self.end(&mut out, self.clearing),
             State::DataTransfer => {
@@ -883,18 +834,15 @@ impl Call {
 
     /// The idle timer ran out: the call is cleared.
     pub fn idle_expired(&mut self) -> Effects {
-        let out = self.clear(Cause::DteOriginated, 0);
-        if !out.transmit.is_empty() {
-            self.clearing = Closed::Idle;
-        }
+        let mut out = Effects::default();
+        self.clear_now(Cause::DteOriginated, 0, Closed::Idle, &mut out);
         out
     }
 
     pub fn goodbye_expired(&mut self) -> Effects {
         let mut out = Effects::default();
         if let Some((cause, diagnostic)) = self.goodbye {
-            self.clear_now(cause, diagnostic, &mut out);
-            self.clearing = Closed::Timeout;
+            self.clear_now(cause, diagnostic, Closed::Timeout, &mut out);
         }
         out
     }
@@ -1003,10 +951,6 @@ impl Call {
         self.state = State::DataTransfer;
         out.timers.timer = Some(TimerChange::Stop);
         out.timers.idle = self.idle_start();
-    }
-
-    fn confirm_clear(&mut self, out: &mut Effects) {
-        out.transmit.push(self.packet(PacketBody::ClearConfirmation));
     }
 
     /// The call is over: no timers, nothing queued, the session told.

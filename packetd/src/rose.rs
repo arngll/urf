@@ -1538,7 +1538,7 @@ impl Rose {
                 info!(neighbor = %via.id, %lci, calling = %facilities.calling.address.hyphenated(),
                     user = facilities.calling.call.map(display), called_call = facilities.called.call.map(display),
                     "ROSE: call held");
-                self.take_call(key, facilities, attachment, true);
+                self.take_call(key, facilities, attachment);
             }
             Err(why) => self.not_taken(key, facilities, why),
         }
@@ -1572,18 +1572,10 @@ impl Rose {
         self.addresses.contains(address)
     }
 
-    /// Take the call on `key` for `attachment`: at once, CALL ACCEPTED
-    /// going and the session told it is up, or held unanswered when
-    /// `held`.
-    fn take_call(
-        &mut self,
-        key: CallKey,
-        facilities: Facilities,
-        attachment: Attachment,
-        held: bool,
-    ) {
+    /// Take the call on `key` for `attachment`: held unanswered.
+    fn take_call(&mut self, key: CallKey, facilities: Facilities, attachment: Attachment) {
         let params = self.params_through(key.0, &facilities.calling.address, self.params);
-        let (call, effects) = Call::incoming(key.1, facilities, params, held);
+        let call = Call::incoming(key.1, facilities, params);
         self.calls.insert(
             key,
             Served {
@@ -1592,10 +1584,6 @@ impl Rose {
                 alternatives: VecDeque::new(),
             },
         );
-        self.apply(key, effects);
-        if !held {
-            self.deliver_connected(key);
-        }
     }
 
     /// A call for this switch that no listener took, put through to the
@@ -1611,7 +1599,7 @@ impl Rose {
             Ok(link) => {
                 let (attachment, call) = session::attach();
                 self.splices.push(Splice::holding(call, link, Unanswered::Call(key)));
-                self.take_call(key, facilities, attachment, true);
+                self.take_call(key, facilities, attachment);
             }
             Err(clear) => self.refuse(key, clear),
         }
