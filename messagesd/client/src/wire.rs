@@ -75,6 +75,11 @@ pub(crate) fn read_addressee(field: &str, text: &str) -> Result<message::Recipie
         .ok_or_else(|| Malformed::new(field, format!("{text:?} is not an addressee")))
 }
 
+pub(crate) fn read_bbs(field: &str, text: &str) -> Result<Option<message::At>, Malformed> {
+    message::blank_or::parse(text)
+        .map_err(|_| Malformed::new(field, format!("{text:?} is not a BBS")))
+}
+
 fn kind(kind: message::Type) -> v1::MessageType {
     match kind {
         message::Type::Personal => v1::MessageType::Personal,
@@ -133,7 +138,7 @@ fn read_destination(dst: Option<v1::Destination>) -> Result<message::Destination
         Destination::Station(v1::StationDestination { to, at }) => {
             Ok(message::Destination::Station {
                 to: read_addressee("dst.station.to", &to)?,
-                at: message::At::new(&at),
+                at: read_bbs("dst.station.at", &at)?,
             })
         }
         Destination::Email(address) => {

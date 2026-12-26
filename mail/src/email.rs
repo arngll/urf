@@ -9,6 +9,8 @@ use winnow::error::{ContextError, ParseError};
 use winnow::prelude::*;
 use winnow::token::take_while;
 
+use crate::message::breaks_a_word;
+
 #[derive(Debug, Clone)]
 pub struct Address {
     local: String,
@@ -42,7 +44,7 @@ impl std::str::FromStr for Address {
 
     fn from_str(text: &str) -> Result<Self, NotAnAddress> {
         let part =
-            || take_while::<_, &str, ContextError>(1.., |c: char| c != '@' && !c.is_whitespace());
+            || take_while::<_, &str, ContextError>(1.., |c: char| c != '@' && !breaks_a_word(c));
         let (local, domain) = (part(), preceded('@', part()))
             .parse(text)
             .map_err(|_: ParseError<&str, ContextError>| NotAnAddress(text.to_owned()))?;

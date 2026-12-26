@@ -101,9 +101,7 @@ impl Bid {
     const DIGITS: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 
     pub fn new(text: &str) -> Option<Self> {
-        let text = text.trim();
-        ((1..=Self::MAX_LEN).contains(&text.len()) && !text.contains(char::is_whitespace))
-            .then(|| Self(text.to_owned()))
+        one_word(text).filter(|word| word.len() <= Self::MAX_LEN).map(|word| Self(word.to_owned()))
     }
 
     pub fn assigned(id: Id, bbs: &station::Id) -> Self {
@@ -150,9 +148,7 @@ pub struct At(String);
 
 impl At {
     pub fn new(text: &str) -> Option<Self> {
-        let text = text.trim();
-        (!text.is_empty() && !text.contains(char::is_whitespace))
-            .then(|| Self(text.to_ascii_uppercase()))
+        one_word(text).map(|word| Self(word.to_ascii_uppercase()))
     }
 
     pub fn from_wire(field: &str, text: &str) -> Result<Self, Malformed> {
@@ -206,8 +202,13 @@ impl Word for At {
     }
 }
 
-fn breaks_a_word(c: char) -> bool {
+pub(crate) fn breaks_a_word(c: char) -> bool {
     c.is_whitespace() || c.is_control()
+}
+
+fn one_word(text: &str) -> Option<&str> {
+    let text = text.trim();
+    (!text.is_empty() && !text.contains(breaks_a_word)).then_some(text)
 }
 
 macro_rules! written_word {
@@ -217,14 +218,7 @@ macro_rules! written_word {
 
         impl $name {
             pub fn new(text: &str) -> Option<Self> {
-                let text = text.trim();
-                (!text.is_empty() && !text.contains(breaks_a_word))
-                    .then(|| Self(text.to_ascii_uppercase()))
-            }
-
-            pub fn from_stored(text: &str) -> Self {
-                let name = text.trim().replace(breaks_a_word, "_").to_ascii_uppercase();
-                Self(if name.is_empty() { "_".to_owned() } else { name })
+                one_word(text).map(|word| Self(word.to_ascii_uppercase()))
             }
 
             pub fn as_str(&self) -> &str {
@@ -320,17 +314,11 @@ pub struct NotAnOriginator(String);
 
 impl Originator {
     pub fn parse(text: &str) -> Result<Self, NotAnOriginator> {
-        Self::email(text)
+        let email = after_smtp(text).and_then(|address| address.parse().ok());
+        email
+            .map(Self::Email)
             .or_else(|| Sender::new(text).map(Self::Station))
             .ok_or_else(|| NotAnOriginator(text.to_owned()))
-    }
-
-    pub fn from_stored(text: &str) -> Self {
-        Self::email(text).unwrap_or_else(|| Self::Station(Sender::from_stored(text)))
-    }
-
-    fn email(text: &str) -> Option<Self> {
-        after_smtp(text)?.parse().ok().map(Self::Email)
     }
 
     pub fn is(&self, station: &str) -> bool {
@@ -393,7 +381,7 @@ impl From<&Sender> for Recipient {
 /// Returns (call, at_bbs).
 pub fn parse_to_at(to: &str) -> Option<(Recipient, Option<At>)> {
     let (call, at) = to.split_once('@').unwrap_or((to, ""));
-    Some((Recipient::new(call)?, At::new(at)))
+    Some((Recipient::new(call)?, blank_or::parse(at).ok()?))
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -441,13 +429,25 @@ pub struct Columns {
     pub at: String,
 }
 
-impl From<Columns> for Destination {
-    fn from(Columns { to, at }: Columns) -> Self {
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum DamagedColumns {
+    #[error("{0:?} is not an addressee")]
+    To(String),
+    #[error("{0:?} is not a BBS")]
+    At(String),
+}
+
+impl TryFrom<Columns> for Destination {
+    type Error = DamagedColumns;
+
+    fn try_from(Columns { to, at }: Columns) -> Result<Self, DamagedColumns> {
         let address = |text: &str| text.parse::<email::Address>().ok();
-        match address(&at).or_else(|| address(&to)) {
-            Some(address) => Self::Email(address),
-            None => Self::Station { to: Recipient::from_stored(&to), at: At::new(&at) },
+        if let Some(address) = address(&at).or_else(|| address(&to)) {
+            return Ok(Self::Email(address));
         }
+        let at = blank_or::parse(&at).map_err(|_| DamagedColumns::At(at))?;
+        let to = Recipient::new(&to).ok_or(DamagedColumns::To(to))?;
+        Ok(Self::Station { to, at })
     }
 }
 
@@ -475,8 +475,19 @@ impl Word for Bid {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("{0:?} is not a word")]
+pub struct NotAWord(String);
+
 pub mod blank_or {
-    use super::Word;
+    use super::{NotAWord, Word};
+
+    pub fn parse<W: Word>(text: &str) -> Result<Option<W>, NotAWord> {
+        if text.trim().is_empty() {
+            return Ok(None);
+        }
+        W::new(text).map(Some).ok_or_else(|| NotAWord(text.to_owned()))
+    }
 
     pub fn serialize<W: Word, S: serde::Serializer>(
         word: &Option<W>,
@@ -489,12 +500,12 @@ pub mod blank_or {
         deserializer: D,
     ) -> Result<Option<W>, D::Error> {
         let text: String = serde::Deserialize::deserialize(deserializer)?;
-        Ok(W::new(&text))
+        parse(&text).map_err(serde::de::Error::custom)
     }
 }
 
 pub mod word {
-    use super::Word;
+    use super::{NotAWord, Word};
 
     pub fn serialize<W: Word, S: serde::Serializer>(
         word: &W,
@@ -507,7 +518,7 @@ pub mod word {
         deserializer: D,
     ) -> Result<W, D::Error> {
         let text: String = serde::Deserialize::deserialize(deserializer)?;
-        W::new(&text).ok_or_else(|| serde::de::Error::custom(format!("{text:?} is not a word")))
+        W::new(&text).ok_or_else(|| serde::de::Error::custom(NotAWord(text)))
     }
 }
 

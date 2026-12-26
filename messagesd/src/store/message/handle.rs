@@ -6,6 +6,7 @@
 //! OS thread owned by the [`DbActor`].  Callers interact through [`Handle`],
 //! which sends closures to the actor and returns their results and errors.
 
+use std::fmt;
 use std::path::Path;
 
 use bytes::Bytes;
@@ -427,13 +428,12 @@ impl Handle {
 
     pub fn who_has_unread(&self) -> Result<Vec<message::Recipient>, StoreError> {
         self.db.read(|conn| {
-            let mut stmt = conn.prepare_cached(
-                "SELECT DISTINCT to_call FROM message_headers \
-                 WHERE msg_type = 'P' AND read_at IS NULL AND killed = 0 AND held = 0 ORDER BY to_call",
-            )?;
-            let rows = stmt.query_map([], |row| {
-                Ok(message::Recipient::from_stored(&row.get::<_, String>(0)?))
-            })?;
+            let mut stmt = conn.prepare_cached(&format!(
+                "SELECT to_call, MIN(id) FROM message_headers \
+                 WHERE msg_type = 'P' AND read_at IS NULL AND killed = 0 AND held = 0 \
+                 AND NOT {EMAIL_DST} GROUP BY to_call ORDER BY to_call"
+            ))?;
+            let rows = stmt.query_map([], |row| stored_addressee(row.get(1)?, row.get(0)?))?;
             Ok(rows.collect::<Result<Vec<_>, _>>()?)
         })
     }
@@ -632,6 +632,28 @@ impl Handle {
 // SQL helpers
 // ---------------------------------------------------------------------------
 
+fn damaged(id: u32, column: &str, why: impl fmt::Display) -> rusqlite::Error {
+    corrupt(format!("message {id}: {column}: {why}"))
+}
+
+fn stored_addressee(id: u32, to: String) -> rusqlite::Result<message::Recipient> {
+    message::Recipient::new(&to)
+        .ok_or_else(|| damaged(id, "to_call", message::DamagedColumns::To(to)))
+}
+
+fn stored_destination(
+    id: u32,
+    columns: message::Columns,
+) -> rusqlite::Result<message::Destination> {
+    columns.try_into().map_err(|why| {
+        let column = match &why {
+            message::DamagedColumns::To(_) => "to_call",
+            message::DamagedColumns::At(_) => "at_bbs",
+        };
+        damaged(id, column, why)
+    })
+}
+
 /// Map a rusqlite row to a [`message::Header`].
 ///
 /// Attachment metadata is _not_ loaded here; callers must populate it
@@ -649,22 +671,21 @@ fn row_to_header(row: &rusqlite::Row<'_>) -> rusqlite::Result<message::Header> {
 
     let msg_type =
         msg_type_str.chars().next().and_then(message::Type::from_char).ok_or_else(|| {
-            rusqlite::Error::FromSqlConversionFailure(
-                1,
-                rusqlite::types::Type::Text,
-                format!("invalid message type: {msg_type_str:?}").into(),
-            )
+            damaged(id, "msg_type", format!("{msg_type_str:?} is not a message type"))
         })?;
 
     let bid_str: String = row.get("bid")?;
-    let bid =
-        message::Bid::new(&bid_str).ok_or_else(|| corrupt(format!("message {id} has no BID")))?;
+    let bid = message::Bid::new(&bid_str)
+        .ok_or_else(|| damaged(id, "bid", format!("{bid_str:?} is not a BID")))?;
+    let from = message::Originator::parse(&row.get::<_, String>("from_call")?)
+        .map_err(|why| damaged(id, "from_call", why))?;
+    let columns = message::Columns { to: row.get("to_call")?, at: row.get("at_bbs")? };
 
     Ok(message::Header {
         id: message::Id(id),
         msg_type,
-        from: message::Originator::from_stored(&row.get::<_, String>("from_call")?),
-        dst: message::Columns { to: row.get("to_call")?, at: row.get("at_bbs")? }.into(),
+        from,
+        dst: stored_destination(id, columns)?,
         bid,
         subject: row.get::<_, String>("subject")?.into(),
         body_length,
@@ -854,7 +875,7 @@ fn insert_message(
         urf_store::db_timestamp(new.created),
         new.held,
     ])?;
-    for area in message::areas_of(&new.from, &dst.clone().into()) {
+    for area in message::areas_of(&new.from, &stored_destination(id.0, dst)?) {
         add_place(tx, &area, id)?;
     }
 
@@ -1411,7 +1432,8 @@ fn do_categories(
     operator: Option<&station::Callsign>,
 ) -> Result<Vec<Category>, StoreError> {
     let sql = format!(
-        "SELECT to_call, COUNT(*), MIN(number), MAX(number), COUNT(*) - COUNT(sequences.msg_id) \
+        "SELECT to_call, COUNT(*), MIN(number), MAX(number), COUNT(*) - COUNT(sequences.msg_id), \
+         MIN(id) \
          FROM message_headers \
          JOIN places ON places.msg_id = id AND places.area = '/' || to_call \
          LEFT JOIN sequences ON operator = ?1 AND sequences.area = places.area \
@@ -1424,7 +1446,7 @@ fn do_categories(
     let seen = sequence::Name::seen();
     let rows = stmt.query_map(params![operator, seen.as_str()], |row| {
         Ok(Category {
-            name: message::Recipient::from_stored(&row.get::<_, String>(0)?),
+            name: stored_addressee(row.get(5)?, row.get(0)?)?,
             count: column_usize(row.get(1)?)?,
             low: row.get(2).and_then(number)?,
             high: row.get(3).and_then(number)?,

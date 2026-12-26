@@ -58,19 +58,29 @@ that writes a subject or a name on a line of a protocol cannot write a
 second line with it.
 
 An addressee and a sender are each one word: a callsign, a category such
-as `ALL`, or some other name with no white space and no control character
-in it.  The commands and proposals of the forwarding protocols separate
-their fields by spaces, so a name with a space or a line break in it
-would be read as two fields or as two lines.  A name is not changed to
-make it a word as a subject is made a line, because the result would be
-the name of somebody else.  It is refused where it enters the station,
-and the types `message::Recipient` and `message::Sender` can be made only
-of a word.  The web form and the BBS tell the user that it is not an
-addressee, SMTP and NNTP answer that they cannot take the recipient, a
-proposal that has such a name is refused, and a request to `messagesd`
-that has one is malformed.  The store can have older messages
-whose names are not words.  Such a name is read with `_` in place of each
-of those characters, so the message can still be listed and killed.
+as `ALL`, or some other name with no white space and no control
+character in it.  So are an `@BBS` and a BID, and neither part of an
+Internet address has such a character in it.  The commands and proposals
+of the forwarding protocols separate their fields by spaces, so a name
+with a space or a line break in it would be read as two fields or as two
+lines.  A name is not changed to make it a word as a subject is made a
+line, because the result would be the name of somebody else.  It is
+refused where it enters the station, and the types `message::Recipient`,
+`message::Sender`, `message::At` and `message::Bid` can be made only of
+a word.  A message may have no `@BBS`, which is written as nothing at
+all.  An `@BBS` that is written and is not one is refused with the
+addressee it follows, because a message taken without it would go to
+somebody at this BBS and not to the one it names.  The web form and the
+BBS tell the user that it is not an addressee, SMTP and NNTP answer that
+they cannot take the recipient, a proposal that has such a name is
+refused, and a request to `messagesd` that has one is malformed.
+
+The store writes each row from these types, so a stored name that is not
+a word means that the row is damaged.  Reading it is an error that names
+the message, the column and what the column holds.  A listing that would
+include the message fails as a whole, and so does building the queue of a
+partner that the message waits for.  Every other message can still be
+read by itself.
 
 A message entered here or received from a partner passes the operator's
 filters, which accept it, hold it for the sysop or refuse it

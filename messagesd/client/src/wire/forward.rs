@@ -12,9 +12,9 @@ use urf_mail::message;
 use urf_mail::{Attachment, Delivery};
 
 use super::{
-    count, delivered, destination, failed_after, ids, kind, read_addressee, read_bid, read_count,
-    read_delivered, read_destination, read_failed, read_ids, read_kind, read_originator,
-    read_partner,
+    count, delivered, destination, failed_after, ids, kind, read_addressee, read_bbs, read_bid,
+    read_count, read_delivered, read_destination, read_failed, read_ids, read_kind,
+    read_originator, read_partner,
 };
 use crate::delivery::Accepted;
 use crate::forward::{Called, HousekeepingResult, Queued, Queuing, Rejection, Unsendable};
@@ -143,7 +143,7 @@ fn read_proposed(message: &v1::ProposedMessage) -> Result<proposal::Message, Mal
             msg_type: read_kind(message.r#type())?,
             from: read_originator("from", &message.from)?,
             to: read_addressee("to", &message.to)?,
-            at_bbs: message::At::new(&message.at),
+            at_bbs: read_bbs("at", &message.at)?,
             bid: read_bid(&message.bid)?,
         },
         size: read_count("size", message.size)?,

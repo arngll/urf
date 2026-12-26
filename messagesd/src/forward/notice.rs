@@ -20,12 +20,11 @@ impl Notice {
         let Destination::Station { to, .. } = &header.dst else { return None };
         let user = station::Callsign::new(to).ok()?;
         let said = format!("*** {bbs}: new message from {}: {}", header.from, header.subject);
-        Some(Self { user, text: format!("\n{}\n", one_line(&said)) })
+        Some(Self { user, text: format!("\n{}\n", cut(said)) })
     }
 }
 
-fn one_line(said: &str) -> String {
-    let line: String = said.chars().filter(|c| !c.is_control()).collect();
+fn cut(line: String) -> String {
     if line.chars().count() <= COLUMNS {
         return line;
     }

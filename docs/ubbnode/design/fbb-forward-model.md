@@ -156,11 +156,11 @@ message 12345 at N7LEM-1 is `BBS_ENFG8KVZ`.
 The whole call, with its SSID, is in both forms, so that two BBSes of one
 operator do not give the same BID to two messages.
 
-When a store is opened, each message in it that has no BID, or one that
-is longer than twelve octets, is given a new one.  A stored message
-(`message::Header`) therefore also holds a `Bid`, not an `Option`, and a
-row read back without one is refused as corrupt.  If this BBS is offered
-a message that it once forwarded, it refuses the message by its BID.
+Every message in the store was given its BID before it was written.  A
+stored message (`message::Header`) therefore also holds a `Bid`, not an
+`Option`, and reading a row whose BID is not one is an error.  If this
+BBS is offered a message that it once forwarded, it refuses the message
+by its BID.
 
 ## Out of scope
 
