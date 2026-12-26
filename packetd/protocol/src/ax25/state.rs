@@ -1407,7 +1407,7 @@ impl Connected {
             // the peer has taken something on this link.
             self.conditions.rejects = 0;
             self.conditions.retry_count =
-                ctx.params.retries_restart.after_progress(self.conditions.retry_count);
+                ctx.retries_restart().after_progress(self.conditions.retry_count);
             self.taken = Taken::Something;
         }
         self.windows.tx.acknowledge_up_to(nr);
@@ -1657,8 +1657,9 @@ impl Connected {
     /// otherwise leave a link with nothing outstanding silent
     /// (ukza-831.51).  With frames outstanding T1 runs already.
     fn peer_busy(&mut self, ctx: &LinkContext) -> WindowEffects {
+        let was_busy = self.flow.contains(Busy::TX);
         self.enter_tx_busy();
-        let timers = if self.va() == self.vs() {
+        let timers = if self.va() == self.vs() && !was_busy {
             Timers::start(TimerId::T1, ctx.timing.t1()).and_stop(TimerId::T3)
         } else {
             Timers::NONE
@@ -2314,7 +2315,8 @@ impl TimerRecovery {
         // the SDL's "I frame pops off queue" holds what that queued
         // while the peer is busy, as Linux's ax25_kick does, and the RR
         // that says it is busy no more is what sends it again.
-        if self.inner.va() == self.inner.vs() {
+        let still_busy = ctx.disconnect_pending && self.inner.flow.contains(Busy::TX);
+        if self.inner.va() == self.inner.vs() && !still_busy {
             return self.recovered(ctx, kind, round_trip);
         }
         let indications = self.resend(ctx, frame);
@@ -2546,6 +2548,7 @@ pub struct LinkContext {
     pub(crate) negotiated: bool,
     pub(crate) xid_unanswered: bool,
     pub(crate) segment_unnegotiated: bool,
+    pub(crate) disconnect_pending: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -2590,6 +2593,7 @@ impl LinkContext {
             negotiated: false,
             xid_unanswered: false,
             segment_unnegotiated: false,
+            disconnect_pending: false,
         }
     }
 
@@ -2601,6 +2605,18 @@ impl LinkContext {
 
     pub fn set_segment_unnegotiated(&mut self, segment_unnegotiated: bool) {
         self.segment_unnegotiated = segment_unnegotiated;
+    }
+
+    pub fn set_disconnect_pending(&mut self, disconnect_pending: bool) {
+        self.disconnect_pending = disconnect_pending;
+    }
+
+    fn retries_restart(&self) -> RetriesRestart {
+        if self.disconnect_pending {
+            RetriesRestart::OnProgress
+        } else {
+            self.params.retries_restart
+        }
     }
 
     pub fn segments(&self) -> bool {

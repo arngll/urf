@@ -15,6 +15,7 @@
 \* something the model does in one step, or something that changes
 \* nothing the model holds.  The paired test sends no compressed frame,
 \* and what the outbox holds is not observed (Unseen, TraceConstraint).
+\* Neither end of it has a session, so no disconnect is ever pending.
 \*
 \* TraceComplete fails exactly when TLC finds the whole trace matched:
 \* the trace is accepted when TLC reports it violated, and rejected
@@ -108,12 +109,14 @@ TraceNext ==
        /\ l < Len(Trace)
        /\ hidden < MaxHidden
        /\ Unseen
+       /\ UNCHANGED disconnect_pending
        /\ hidden' = hidden + 1
        /\ UNCHANGED l
     \/ \* The next observation: one step, or none, leaves the link so.
        /\ l < Len(Trace)
        /\ \/ Seeable(Trace[l + 1])
           \/ UNCHANGED vars
+       /\ UNCHANGED disconnect_pending
        /\ Shows(Trace[l + 1])
        /\ l' = l + 1
        /\ hidden' = 0

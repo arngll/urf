@@ -376,7 +376,7 @@ impl End {
     }
 
     fn requests(&self, to: &Self) -> crossbeam_channel::Receiver<Asked> {
-        if to.unread.is_empty() {
+        if to.unread.is_empty() || self.attachment.leaving() {
             self.attachment.requests().clone()
         } else {
             crossbeam_channel::never()

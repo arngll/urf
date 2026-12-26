@@ -357,7 +357,7 @@ impl Link {
         }
         let acknowledged = up.windows.tx.va() == up.windows.tx.vs();
         let (turn, again) = up.dama_turn(ctx);
-        if again > 0 {
+        if again > 0 || ctx.disconnect_pending && up.flow.contains(Busy::TX) {
             let unanswered = unanswered.saturating_add(1);
             ctx.dama = Dama::UnderMaster { unanswered };
             if unanswered >= ctx.params.max_retries {

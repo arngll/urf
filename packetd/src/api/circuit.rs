@@ -489,6 +489,7 @@ impl<P: Rings> Task<P> {
     fn disconnect(&mut self, ending: Ending, clear: Option<Clear>) {
         if self.ending.is_none() && !self.writer.gone() {
             self.ending = Some(ending);
+            self.writer.leaves();
             self.input.queue.push_back(Request::Disconnect(clear));
         }
     }

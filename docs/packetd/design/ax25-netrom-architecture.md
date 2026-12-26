@@ -999,7 +999,23 @@ will cause hang"), as AX.25 2.0 §2.4.4.7 and SDL C4.7a have it.  This
 departs from 2.2 §6.4.9 and SDL C4.5b, and from Linux, which stop T1
 and start T3 there: a Linux peer clears its busy condition with one
 unpolled RR, and with that RR lost the link would wait up to T3
-(ukza-831.96.81).  A peer that answers every
+(ukza-831.96.81).
+
+A busy peer may keep a link that is in use for as long as it likes,
+but not one that is coming down.  While a disconnect is pending, which
+means that everyone using the link has asked for it to come down and
+it is up only until what they wrote is acknowledged
+(`LinkContext::set_disconnect_pending`), a final RNR does not end
+recovery, even one that leaves nothing unacknowledged.  T1 runs on,
+the retry count stands, and after N2 polls the link is given up as any
+other is.  A frame newly acknowledged starts the count over whatever
+`n2-restarts-on-progress` says, so a peer that is slow but takes what
+it is sent is given N2 polls for each step of it.  A link under a DAMA
+master is polled rather than polling, so there it is a turn in which
+the master is still busy that counts (`Link::under_dama`)
+(urf-knn.68.371).
+
+A peer that answers every
 enquiry and acknowledges nothing is given up on at N2; one whose
 N(R) names a frame never sent is error J, and recovery goes on.
 New data from the session goes during recovery too, as SDL C4.5a
@@ -2038,7 +2054,10 @@ acknowledges nothing new leaves both.  Without this an I frame
 acknowledging everything left T1 to expire into recovery for nothing.
 A busy peer's T1 runs on, and with nothing outstanding an RNR starts
 it and stops T3 (ukza-831.51, SDL C4.7a), so the link asks again if
-the peer never says otherwise; a final RNR that ends recovery does the
+the peer never says otherwise.  An RNR that only repeats the first does
+not start T1 over, as C4.7a starts it only where it is not running, so
+the poll goes when it is due however often the peer says it is busy
+(urf-knn.68.371).  A final RNR that ends recovery does the
 same (ukza-831.96.81).  A REJ that sends frames again starts T1 over and stops
 T3, as C4.4's REJ stops both and the frame that pops off the queue
 starts T1.  The first frame out starts T1 and stops T3 (C4.4, "I frame
@@ -2733,7 +2752,8 @@ indications), and the router owns the timers.  Model:
   not waited on forever, as LinBPQ runs its session timer while
   choked with data queued (ukza-831.96.59).  A circuit can be asked to
   wait on a choke for a time of its own (`Params::busy`), as Linux and
-  JNOS2 do: each choked acknowledgment starts that time over, its
+  JNOS2 do: each choked acknowledgment starts that time over, unless
+  the session has said goodbye and the far end was choking already, its
   running out clears the choke, and T1 then neither runs for a piece
   the choke holds nor clears it.  `netrom_circuit_busy.cfg` checks the
   circuit run so.
@@ -5529,7 +5549,9 @@ the reset or the close is.
 A session ends its link in one of two ways.  Disconnecting is orderly:
 it waits its turn behind what the session wrote, the link goes down
 once the far end has acknowledged all of that, and the session goes on
-reading until it does.  Aborting does not wait its turn: what is
+reading until it does.  The wait is bounded under each of the
+protocols, and a far end that takes nothing more ends it as one that
+never answers does, with `Timeout`.  Aborting does not wait its turn: what is
 queued or unacknowledged is dropped, the far end is told at once, by
 DISC, a NET/ROM disconnect request or a ROSE CLEAR REQUEST with the
 cause the session gives, and the session is closed without waiting for
@@ -5550,7 +5572,14 @@ it.  A write needs one of eight places in that queue
 (`session::DOWN_CAPACITY`), which is how a session that writes faster
 than its link sends is made to wait.  A disconnect needs no place.  It
 comes after the writes that were asked before it, but asking for it
-always succeeds at once, however many writes are waiting.  The router and
+always succeeds at once, however many writes are waiting.  That it was
+asked is known at once as well, before the writes ahead of it have been
+taken (`Attachment::leaving`), since a far end that takes nothing may be
+what keeps them waiting, and the bound on the wait has to run all the
+same.  A session that has gone counts as having asked.  NET/ROM, ROSE
+and the loopback read at once what a session that is leaving still has
+queued, instead of as the circuit has room for it, so that the goodbye
+begins (`Serving::requests`).  The router and
 the ROSE thread depend on this.  Both ask for disconnects from the loop
 that serves all their neighbors, and when a user's link is spliced to a
 ROSE call, the ROSE thread is also the one that takes requests from the
@@ -6064,7 +6093,14 @@ ack or a read may have made progress).  Nothing further is taken
 from the session meanwhile -- the goodbye was the last thing it had
 to say -- and the wait is bounded by the retry machinery: a peer
 that never acknowledges ends the link as a timeout, which is what
-LinBPQ does by waiting for the window to drain.  A session that goes
+LinBPQ does by waiting for the window to drain.  So does one that
+answers every poll with RNR, because the link thread tells the state
+machine at each step whether a disconnect is pending
+(`LinkThread::disconnect_pending`).  One is when the text session and
+every circuit under a client's PID are leaving and neither NET/ROM nor
+ROSE uses the link, or when packetd is stopping.  While anyone else uses
+the link it stays up, and a circuit that is leaving it waits with it.
+A session that goes
 while its goodbye waits keeps it: gone is the model's `SessionGone`,
 which stops delivery to the session and leaves the link to come down
 when the session's requests end, and a session whose goodbye waits
@@ -6082,8 +6118,14 @@ their acknowledgment.  Only `Connected` and `AwaitingAck` read it,
 and `send` after it is refused.  netrom_circuit.tla models it as
 `SessionGoodbye`, with `NothingOwedAtDisconnect` and
 `GoodbyeWaitsOnlyWhileOwed` (ukza-831.96.56).  T1 and N2
-bound this wait too.  ROSE clears abruptly, which is X.25's own
-semantics for an SVC; whether it should wait is ukza-5nd.6.
+bound this wait too, however long the far end chokes the circuit.  T1
+runs for a piece that a choke holds back, its running out clears the
+choke, and the piece then goes and is counted like any other.  Where the
+circuit has a busy time, that is what clears the choke, and while the
+session's goodbye waits a far end that only chokes again does not start
+it over (urf-knn.68.371).  A ROSE call's goodbye waits for at most 180
+seconds in which nothing is acknowledged (`GOODBYE_WAIT`; see
+`rose::state`).
 
 **Management thread** (`run_management`): handles `NewLink` (spawn
 link thread in named OS thread), `LinkDown` (join thread),

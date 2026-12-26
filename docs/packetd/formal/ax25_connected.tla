@@ -47,6 +47,14 @@
 \* a session that hangs up while it asks is released once the answer
 \* comes (HangUpWhileAwaiting, PeerUaWhileHungUp, ukza-831.96.33).
 \*
+\* A session that hangs up while the link is up waits for what it wrote
+\* to be acknowledged before the DISC goes, and disconnect_pending says
+\* that every user of the link has asked for that (DisconnectWaits).
+\* While it holds, an RNR with F=1 that leaves the peer busy does not
+\* end recovery, and only an acknowledgment of something new starts the
+\* retry count over, so a peer that stays busy is given up on at N2
+\* (BusyPeerIsNotWaitedOnToDisconnect, urf-knn.68.371).
+\*
 \* P and F are left out: the UA and DM that PeerUaWhileAwaiting,
 \* PeerDmWhileAwaiting and PeerResponseWhileRelease stand for answer a
 \* command sent with P set, so F is set on them.  One with F clear is
@@ -230,6 +238,7 @@ VARIABLES
     acknowledged,           \* The peer has acknowledged an I frame of ours since the link came up
     recall,                 \* AwaitingRelease asks for the link again once released, after an FRMR
     requeued,
+    disconnect_pending,     \* Everyone who uses the link has asked for it to come down once what they wrote is acknowledged
     peer_vs, peer_va,       \* Peer environment
     peer_sent,              \* The PIDs of the peer's last frames, oldest first, which it may send again
     \* Compression state
@@ -250,7 +259,7 @@ vars == <<tx_pending, tx_pid, tx_head, tx_low, tx_high,
           window_size,
           flow_state, reject_exception, rejected_at, waiting_rej,
           link_state, retry_count, rejects, disconnect_requested, disc_owed, reestablishes,
-          acknowledged, recall, requeued,
+          acknowledged, recall, requeued, disconnect_pending,
           peer_vs, peer_va, peer_sent,
           decompress_buf, compression_losses, peer_in_batch,
           delivered, total_events, up, last_consumed>>
@@ -289,6 +298,12 @@ TxAckUpTo(nr) ==
     /\ tx_low' = nr
     /\ reestablishes' = 0
     /\ acknowledged' = TRUE
+
+\* The retry count once the peer has acknowledged up to nr: only the
+\* final response that ends recovery starts it over, but while a
+\* disconnect is pending anything newly acknowledged does.
+RetriesAfter(nr) ==
+    IF disconnect_pending /\ nr # tx_low THEN 0 ELSE retry_count
 
 \* ================================================================
 \* Receive-side helpers
@@ -434,6 +449,7 @@ Init ==
     /\ acknowledged = FALSE
     /\ recall = FALSE
     /\ requeued = FALSE
+    /\ disconnect_pending = FALSE
     /\ peer_vs = 0  /\ peer_va = 0  /\ peer_sent = <<>>
     /\ decompress_buf = 0
     /\ compression_losses = 0
@@ -487,10 +503,11 @@ PeerAcks ==
                 /\ outbox_rr' = 0
            ELSE UNCHANGED <<outbox_i, outbox_rr>>
         /\ requeued' = FALSE
+        /\ retry_count' = RetriesAfter(nr)
         /\ UNCHANGED <<tx_high, outbox_other, outbox_polls,
                         recv_read, recv_buf, recv_pid, recv_head, recv_high,
                         window_size, reject_vars,
-                        link_state, retry_count,
+                        link_state,
                         peer_vs, peer_va, peer_sent,
                         decompress_buf, compression_losses, peer_in_batch,
                         delivered, up, last_consumed>>
@@ -511,6 +528,7 @@ PeerRej ==
     /\ total_events < MaxFrames
     /\ \E nr \in 0..(Modulus - 1) :
         /\ NrInWindow(nr, tx_low, tx_high)
+        /\ retry_count' = RetriesAfter(nr)
         /\ IF nr # tx_low
            THEN TxAckUpTo(nr)
            ELSE UNCHANGED <<tx_pending, tx_pid, tx_head, tx_low, reestablishes, acknowledged>>
@@ -525,7 +543,7 @@ PeerRej ==
     /\ UNCHANGED <<tx_high, outbox_other, outbox_polls,
                     recv_read, recv_buf, recv_pid, recv_head, recv_high,
                     window_size, reject_vars,
-                    link_state, retry_count,
+                    link_state,
                     peer_vs, peer_va, peer_sent,
                     decompress_buf, compression_losses, peer_in_batch,
                     delivered, up, last_consumed>>
@@ -540,6 +558,7 @@ PeerSendsRnr ==
     /\ total_events < MaxFrames
     /\ \E nr \in 0..(Modulus - 1) :
         /\ NrInWindow(nr, tx_low, tx_high)
+        /\ retry_count' = RetriesAfter(nr)
         /\ IF nr # tx_low
            THEN TxAckUpTo(nr) /\ rejects' = 0
            ELSE UNCHANGED <<tx_pending, tx_pid, tx_head, tx_low, rejects, reestablishes, acknowledged>>
@@ -549,7 +568,7 @@ PeerSendsRnr ==
                     outbox_i, outbox_rr, outbox_other, outbox_polls,
                     recv_read, recv_buf, recv_pid, recv_head, recv_high,
                     window_size, reject_vars,
-                    link_state, retry_count,
+                    link_state,
                     peer_vs, peer_va, peer_sent,
                     decompress_buf, compression_losses, peer_in_batch,
                     delivered, up, last_consumed>>
@@ -618,6 +637,7 @@ Remember(wb, pid) ==
 PiggybackedNr ==
     \E nr \in 0..(Modulus - 1) :
         /\ NrInWindow(nr, tx_low, tx_high)
+        /\ retry_count' = RetriesAfter(nr)
         /\ IF nr # tx_low
            THEN TxAckUpTo(nr) /\ rejects' = 0
            ELSE UNCHANGED <<tx_pending, tx_pid, tx_head, tx_low, rejects, reestablishes, acknowledged>>
@@ -638,7 +658,7 @@ PeerSendsIFrame(wb) ==
        /\ total_events' = total_events + 1
        /\ UNCHANGED <<tx_high, outbox_i, outbox_polls,
                        recv_read, recv_head, window_size,
-                       link_state, retry_count,
+                       link_state,
                        decompress_buf, compression_losses,
                        delivered, up, last_consumed>>
     /\ UNCHANGED <<disconnect_requested, disc_owed, recall>>
@@ -682,7 +702,7 @@ PeerResendsIFrameNs(wb, ns) ==
     /\ total_events' = total_events + 1
     /\ UNCHANGED <<tx_high, outbox_i, outbox_polls,
                     recv_read, recv_head, window_size,
-                    link_state, retry_count,
+                    link_state,
                     peer_vs, peer_sent, peer_in_batch,
                     decompress_buf, compression_losses,
                     delivered, up, last_consumed>>
@@ -928,8 +948,9 @@ T1Expired ==
 \* TxBusy.  Nothing left unacknowledged ends recovery and the retry
 \* count starts over; something left goes again from V(A), the SDL's
 \* "invoke retransmission", into the outbox, and recovery goes on
-\* (SDL C4.5b).  An N(R) outside the window is error J and changes
-\* nothing the model holds.
+\* (SDL C4.5b).  While a disconnect is pending, RNR does not end
+\* recovery either, whatever it acknowledges.  An N(R) outside the
+\* window is error J and changes nothing the model holds.
 FinalResponse ==
     /\ link_state = "TimerRecovery"
     /\ total_events < MaxFrames
@@ -946,8 +967,8 @@ FinalResponse ==
         /\ \E is_rnr \in BOOLEAN :
             /\ flow_state' = IF is_rnr THEN SetTxBusy(flow_state)
                              ELSE ClearTxBusy(flow_state)
-            /\ requeued' = (is_rnr /\ nr # tx_high)
-            /\ IF nr = tx_high
+            /\ requeued' = (is_rnr /\ (nr # tx_high \/ disconnect_pending))
+            /\ IF nr = tx_high /\ ~(is_rnr /\ disconnect_pending)
                THEN /\ link_state' = "Connected"
                     /\ retry_count' = 0
                     /\ UNCHANGED <<outbox_i, outbox_rr>>
@@ -955,7 +976,8 @@ FinalResponse ==
                        THEN UNCHANGED <<outbox_i, outbox_rr>>
                        ELSE /\ outbox_i' = outbox_i + ModSub(tx_high, nr)
                             /\ outbox_rr' = 0
-                    /\ UNCHANGED <<link_state, retry_count>>
+                    /\ retry_count' = RetriesAfter(nr)
+                    /\ UNCHANGED link_state
     /\ total_events' = total_events + 1
     /\ UNCHANGED <<tx_high, outbox_other, outbox_polls,
                     recv_read, recv_buf, recv_pid, recv_head, recv_high,
@@ -1402,11 +1424,30 @@ ReleaseT1Expired ==
                     delivered, up, last_consumed>>
     /\ UNCHANGED <<rejects, disconnect_requested, disc_owed, reestablishes, acknowledged>>
 
+\* The last user of the link to ask has asked for it to come down, and
+\* waits for what they wrote to be acknowledged; or another user has
+\* joined the link, and it stays up.
+DisconnectWaits ==
+    /\ link_state \in {"Connected", "TimerRecovery"}
+    /\ total_events < MaxFrames
+    /\ disconnect_pending' = ~disconnect_pending
+    /\ total_events' = total_events + 1
+    /\ UNCHANGED <<tx_pending, tx_pid, tx_head, tx_low, tx_high,
+                    outbox_i, outbox_rr, outbox_other, outbox_polls,
+                    recv_read, recv_buf, recv_pid, recv_head, recv_high,
+                    window_size, flow_state, reject_vars,
+                    link_state, retry_count,
+                    peer_vs, peer_va, peer_sent,
+                    decompress_buf, compression_losses, peer_in_batch,
+                    delivered, up, last_consumed>>
+    /\ UNCHANGED <<rejects, disconnect_requested, disc_owed, reestablishes,
+                    acknowledged, recall, requeued>>
+
 \* ================================================================
 \* Next
 \* ================================================================
 
-NextFor(wb) ==
+LinkStep(wb) ==
     \* Connected-mode data transfer
     \/ SendData
     \/ PeerAcks
@@ -1449,6 +1490,12 @@ NextFor(wb) ==
     \/ PeerDiscWhileRelease
     \/ ReleaseT1Expired
 
+\* A link that comes down, or starts to, has no disconnect waiting.
+NextFor(wb) ==
+    \/ /\ LinkStep(wb)
+       /\ disconnect_pending' = (disconnect_pending /\ link_state' \in {"Connected", "TimerRecovery"})
+    \/ DisconnectWaits
+
 Next == NextFor(FALSE)
 
 \* ================================================================
@@ -1486,6 +1533,7 @@ TypeOK ==
     /\ acknowledged \in BOOLEAN
     /\ recall \in BOOLEAN
     /\ requeued \in BOOLEAN
+    /\ disconnect_pending \in BOOLEAN
     /\ peer_vs \in 0..(Modulus - 1)
     /\ peer_va \in 0..(Modulus - 1)
     /\ peer_sent \in Seq(PidTypes)
@@ -1698,10 +1746,22 @@ AskedAgainOnlyWhenAcknowledged ==
 \* Only the T1 that asks again counts in recovery, and only the final
 \* response that ends it starts the count over: an acknowledgment that
 \* reset it would keep a link whose peer acknowledges and never
-\* answers in recovery for ever (ukza-831.96.18).
+\* answers in recovery for ever (ukza-831.96.18).  While a disconnect is
+\* pending nothing new is written, so there is only so much to
+\* acknowledge, and an acknowledgment that takes some of it does start
+\* the count over; nothing else does.
 RetriesOnlyGrowInRecovery ==
     [][link_state = "TimerRecovery" /\ link_state' = "TimerRecovery"
-       => retry_count' >= retry_count]_vars
+       => \/ retry_count' >= retry_count
+          \/ disconnect_pending /\ tx_low' # tx_low]_vars
+
+\* While a disconnect is pending no answer that leaves the peer busy
+\* ends recovery, which is what counts the polls: with
+\* RetriesOnlyGrowInRecovery, a peer that answers RNR to every poll and
+\* acknowledges nothing is given up on at N2 (urf-knn.68.371).
+BusyPeerIsNotWaitedOnToDisconnect ==
+    [][link_state = "TimerRecovery" /\ link_state' = "Connected"
+       /\ disconnect_pending => ~IsTxBusy(flow_state')]_vars
 
 \* A poll finds the REJ that asks for V(R) still in the outbox, and the
 \* REJ goes as the answer.

@@ -220,16 +220,17 @@ pub(crate) trait Serving<K: Copy> {
         self.served_all().filter(|(_, served)| served.waiting()).map(|(key, _)| key).collect()
     }
 
-    /// The requests of every served session `admitted` says to hear
-    /// from: what a driver's loop waits on beside its tap and its
-    /// commands.
+    /// The requests of every served session that is leaving or that
+    /// `admitted` says to hear from: what a driver's loop waits on
+    /// beside its tap and its commands.
     fn requests(
         &self,
         admitted: impl Fn(K) -> bool,
     ) -> Vec<(K, crossbeam_channel::Receiver<Asked>)> {
         self.served_all()
-            .filter(|(key, _)| admitted(*key))
-            .filter_map(|(key, served)| Some((key, served.attachment()?.requests().clone())))
+            .filter_map(|(key, served)| Some((key, served.attachment()?)))
+            .filter(|(key, attachment)| attachment.leaving() || admitted(*key))
+            .map(|(key, attachment)| (key, attachment.requests().clone()))
             .collect()
     }
 

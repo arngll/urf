@@ -1077,11 +1077,13 @@ impl Circuit {
         if count > 0 {
             self.acknowledged(now, effects, va, count);
         }
-        if let Some(busy) = self.params.busy
-            && (choke || self.peer_choked)
-        {
-            let waits = if choke { TimerChange::Start(busy) } else { TimerChange::Stop };
-            effects.timers.busy = Some(waits);
+        if let Some(busy) = self.params.busy {
+            effects.timers.busy = match (self.peer_choked, choke) {
+                (true, true) if self.goodbye => None,
+                (_, true) => Some(TimerChange::Start(busy)),
+                (true, false) => Some(TimerChange::Stop),
+                (false, false) => None,
+            };
         }
         self.peer_choked = choke;
         if nak {

@@ -32,6 +32,7 @@
 use std::collections::VecDeque;
 use std::num::NonZeroU8;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use bytes::Bytes;
@@ -385,6 +386,7 @@ pub(crate) struct Attachment {
     put_back: (crossbeam_channel::Sender<Asked>, crossbeam_channel::Receiver<Asked>),
     aborts: (crossbeam_channel::Sender<Option<Clear>>, crossbeam_channel::Receiver<Option<Clear>>),
     read: crossbeam_channel::Receiver<()>,
+    leaving: Arc<AtomicBool>,
     figures: tokio::sync::watch::Sender<Figures>,
     carries: Carries,
     _taking: Taking,
@@ -462,6 +464,7 @@ pub(crate) struct Reader {
 pub(crate) struct Writer {
     down: crossbeam_channel::Sender<Asked>,
     aborts: crossbeam_channel::Sender<Option<Clear>>,
+    leaving: Arc<AtomicBool>,
     room: Arc<Semaphore>,
 }
 
@@ -480,7 +483,13 @@ pub(crate) fn attach() -> (Attachment, Session) {
     let (reading, read) = crossbeam_channel::bounded(1);
     let (figures, reported_figures) = tokio::sync::watch::channel(Figures::default());
     let room = Arc::new(Semaphore::new(DOWN_CAPACITY));
-    let writer = Writer { down: asking, aborts: aborts.0.clone(), room: Arc::clone(&room) };
+    let leaving = Arc::new(AtomicBool::new(false));
+    let writer = Writer {
+        down: asking,
+        aborts: aborts.0.clone(),
+        leaving: Arc::clone(&leaving),
+        room: Arc::clone(&room),
+    };
     let reader = Reader {
         up: heard,
         last: rest,
@@ -495,6 +504,7 @@ pub(crate) fn attach() -> (Attachment, Session) {
         put_back,
         aborts,
         read,
+        leaving,
         figures,
         carries: Carries::default(),
         _taking: Taking(room),
@@ -538,6 +548,10 @@ impl Attachment {
     /// Whether the session has gone: nothing sent up would be read.
     pub(crate) fn gone(&self) -> bool {
         self.up.is_closed()
+    }
+
+    pub(crate) fn leaving(&self) -> bool {
+        self.leaving.load(Ordering::Relaxed) || self.gone()
     }
 
     /// Tell the session the link is gone.
@@ -616,7 +630,7 @@ impl Session {
     }
 
     pub(crate) fn hang_up(self, clear: Option<Clear>) {
-        let _ = self.writer.down.send(Request::Disconnect(clear).into());
+        let _ = self.writer.hang_up(clear);
     }
 
     pub(crate) fn read_now(&mut self) -> Option<Received> {
@@ -700,7 +714,16 @@ impl Writer {
 
     /// Ask the link to come down.
     pub(crate) fn disconnect(&self) -> Result<(), Gone> {
-        self.down.send(Request::Disconnect(None).into()).map_err(|_| Gone)
+        self.hang_up(None)
+    }
+
+    fn hang_up(&self, clear: Option<Clear>) -> Result<(), Gone> {
+        self.leaves();
+        self.down.send(Request::Disconnect(clear).into()).map_err(|_| Gone)
+    }
+
+    pub(crate) fn leaves(&self) {
+        self.leaving.store(true, Ordering::Relaxed);
     }
 
     pub(crate) async fn room(&self) -> Result<Room, Gone> {

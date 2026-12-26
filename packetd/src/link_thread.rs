@@ -905,6 +905,7 @@ impl LinkThread {
     pub(crate) fn step(&mut self, woke: Woke, now: Instant) -> bool {
         self.reckon_from(now);
         self.follow_neighbors_options();
+        self.ctx.set_disconnect_pending(self.disconnect_pending());
         if !self.on_woke(woke) {
             return false;
         }
@@ -1449,6 +1450,20 @@ impl LinkThread {
             return 0;
         }
         self.queued.unsent() + usize::from(self.link.outstanding())
+    }
+
+    fn disconnect_pending(&self) -> bool {
+        if self.quiescing != Quiescing::No {
+            return true;
+        }
+        if self.layer3_uses() {
+            return false;
+        }
+        if !self.has_client() {
+            return self.queued.disconnect_when_sent || self.has_owner();
+        }
+        let circuits = self.circuits.values().map(|circuit| &circuit.user);
+        self.session.iter().chain(circuits).all(|user| user.end.leaving())
     }
 
     /// Take the link down if that is all the session was waiting for.
