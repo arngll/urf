@@ -4042,7 +4042,11 @@ Every timer key, here and on a port, takes either a bare integer of
 seconds or a string with units as jiff reads them (urf::kdl's one
 duration grammar):
 `kill-timeout "10m"`, `t1 "2s"`, `ack-delay "250ms"`,
-`broadcast-interval "1h30m"`.  A
+`broadcast-interval "1h30m"`.  An interval that repeats must be greater
+than zero, or it would be due again as soon as it had passed, so
+`broadcast-interval`, `negative-delay`, `positive-delay`, `rif-interval`
+and a port's `beacon-interval` are refused at zero where the file is read
+(`repeat_interval`).  A
 port block's `netrom { enabled; quality; normalize; broadcast }` is the
 port's policy.  `broadcast` is `"all"`, the default, or `"own"`, and says
 what the port announces, as described under "NODES" above.

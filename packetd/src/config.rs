@@ -514,6 +514,15 @@ fn required_field<T>(
     required(read(doc, field)?, field)
 }
 
+fn repeat_interval(doc: &kdl::KdlDocument, field: &str) -> Result<Option<Duration>, Invalid> {
+    match kdl_duration(doc, field)? {
+        Some(interval) if interval.is_zero() => {
+            Err(invalid(field, "0", "must be greater than zero"))
+        }
+        interval => Ok(interval),
+    }
+}
+
 fn nonzero_u8(doc: &kdl::KdlDocument, field: &str) -> Result<Option<NonZeroU8>, Invalid> {
     kdl_bounded(doc, field, "an integer from 1 to 255", |n| {
         u8::try_from(n).ok().and_then(NonZeroU8::new)
@@ -891,10 +900,7 @@ fn parse_port_arngll(doc: &kdl::KdlDocument) -> Result<PortArngll, Error> {
         if let Some(retries) = kdl_integer(children, "retries")? {
             policy.retry.retries = ranged("retries", retries, 0, 255)?;
         }
-        if let Some(interval) = kdl_duration(children, "beacon-interval")? {
-            if interval.is_zero() {
-                return Err(invalid("beacon-interval", "0", "must be greater than zero").into());
-            }
+        if let Some(interval) = repeat_interval(children, "beacon-interval")? {
             policy.beacon_interval = Some(interval);
         }
         if let Some(protocol) =
@@ -1215,7 +1221,7 @@ fn parse_netrom(doc: &kdl::KdlDocument) -> Result<Option<NetromConfig>, Error> {
         };
         Ok(NetromConfig {
             quality: required_field(children, "quality", quality)?,
-            broadcast_interval: required_field(children, "broadcast-interval", kdl_duration)?,
+            broadcast_interval: required_field(children, "broadcast-interval", repeat_interval)?,
             ttl: u8_of("ttl")?,
             min_quality: u8_of("min-quality")?,
             max_destinations: required_field(children, "max-destinations", nonzero_u16)?,
@@ -1262,9 +1268,9 @@ fn parse_inp3(node: &kdl::KdlNode) -> Result<Inp3Config, Invalid> {
     if let Some(v) = kdl_integer(block, "rtt-retries")? {
         inp3.rtt_retries = ranged("rtt-retries", v, 0, 255)?;
     }
-    secs("negative-delay", &mut inp3.negative_delay)?;
-    secs("positive-delay", &mut inp3.positive_delay)?;
-    secs("rif-interval", &mut inp3.rif_interval)?;
+    inp3.negative_delay = repeat_interval(block, "negative-delay")?.unwrap_or(inp3.negative_delay);
+    inp3.positive_delay = repeat_interval(block, "positive-delay")?.unwrap_or(inp3.positive_delay);
+    inp3.rif_interval = repeat_interval(block, "rif-interval")?.unwrap_or(inp3.rif_interval);
     Ok(inp3)
 }
 
