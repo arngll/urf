@@ -902,6 +902,34 @@ async fn a_macro_composes_the_bbs_commands() {
 }
 
 #[tokio::test]
+async fn a_command_in_a_body_is_not_a_parameter_of_the_macro_that_called_it() {
+    let mut ui = make_text_ui();
+    for n in 1..=3 {
+        compose(&mut ui, &format!("/N7LEM/SENT/{n}"), "N7LEM", "Test", "body").await;
+    }
+    for line in ["def cl*ean which:msglist", "kill [which]", "end"] {
+        say(&mut ui, line).await;
+    }
+    for line in ["def ti*dy kill:msglist", "clean [kill]", "end"] {
+        say(&mut ui, line).await;
+    }
+    assert_eq!(
+        say(&mut ui, "tidy 1-3").await,
+        said("Message /N7LEM/1 killed.\nMessage /N7LEM/2 killed.\nMessage /N7LEM/3 killed.\n")
+    );
+}
+
+#[tokio::test]
+async fn a_truncated_command_in_a_body_is_not_the_parameter_of_the_same_name() {
+    let mut ui = make_text_ui();
+    compose(&mut ui, "/N7LEM/SENT/1", "N7LEM", "Test", "body").await;
+    for line in ["def ti*dy kill:msglist", "k [kill]", "end"] {
+        say(&mut ui, line).await;
+    }
+    assert_eq!(say(&mut ui, "tidy 1").await, said("Message /N7LEM/1 killed.\n"));
+}
+
+#[tokio::test]
 async fn a_macro_goes_on_after_send_and_leaves_the_message_to_collect() {
     let mut ui = make_text_ui();
     for line in ["def beg*in", "s VK2DOT", "version", "end"] {
