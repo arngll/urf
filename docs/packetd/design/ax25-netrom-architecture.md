@@ -840,7 +840,8 @@ asked again.  An answer, a silent or refusing peer's default set, and
 an XID on a link that is up each replace what is negotiated and
 keep those (`NegotiatedParams::settled`, ukza-buu).  What is settled
 is what the link runs: `LinkContext::settle` takes it and times the
-link afresh, T1 being the greater of the two offered (6.3.2) and N1
+link afresh, T1 being the greater of the two offered (6.3.2), as far as
+a peer may raise it (see `XidParams::negotiate`), and N1
 the longest frame the channel floor is measured from; before this a
 negotiated T1 was written down and never waited (ukza-831.96.50).
 
@@ -1603,7 +1604,17 @@ ukza-831.96.43).  Taking one at its word would cut every frame to it.
 `XidParams::negotiate(&self, peer)` produces `NegotiatedParams` using:
 - Sizes: min(ours, theirs) — honor receiver limits
 - Capabilities: intersection — both must support
-- Timer/retries: max — use the more conservative value
+- Timer/retries: max — use the more conservative value, but the peer's
+  T1 counts as at most `T1_MOST` (300 seconds) and its N2 as at most
+  `N2_MOST` (31)
+
+6.3.2 takes the greater T1 and N2 of the two ends, and the fields can
+hold a T1 of 49 days and an N2 of 255, with which it would take years to
+give up a link whose peer has gone.  The two limits are the ones the
+session interface holds a program's options to, and `urf::ax25` states
+them for both.  They limit what a peer can raise our values to and
+nothing else: a T1 or N2 that the port's configuration sets higher is
+kept.
 
 ##### Data Compression (`ax25::compress`)
 

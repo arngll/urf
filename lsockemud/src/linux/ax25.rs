@@ -12,8 +12,9 @@ use rax25_wire::ioctl::ax25::{
 };
 use rustix::io::Errno;
 use rustix::process::Uid;
+use urf::ax25::T1_MOST;
 use urf::ax25::wire::{
-    CallStatus, Ended, IDLE_MOST, NotConnected, Path, Setting, T1_MOST, T2_MOST, T3_MOST, Version,
+    CallStatus, Ended, IDLE_MOST, NotConnected, Path, Setting, T2_MOST, T3_MOST, Version,
 };
 use urf::codec::Input;
 use urf::interface;

@@ -8,6 +8,7 @@ use packet_api::v1;
 use urf_protocol::ax25::{Modulus, Pid};
 use urf_protocol::seq::SequenceNumbers;
 
+use crate::ax25::{N2_MOST, T1_MOST};
 use crate::monitor::{Frame, Hop};
 use crate::packet::link::{Attempt, Link, Mode, Reception};
 use crate::packet::wire::{
@@ -25,7 +26,6 @@ const DIGIPEATERS: usize = 8;
 pub type Path = Via<DIGIPEATERS>;
 
 const T1_LEAST: Duration = Duration::from_secs(1);
-pub const T1_MOST: Duration = Duration::from_secs(300);
 pub const T2_MOST: Duration = Duration::from_secs(300);
 pub const T3_MOST: Duration = Duration::from_secs(86_400);
 pub const IDLE_MOST: Duration = Duration::from_secs(86_400);
@@ -224,7 +224,7 @@ pub enum Setting {
     Version(Version),
     Window(Bounded<1, 127>),
     N1(Bounded<1, 2048>),
-    N2(Bounded<1, 31>),
+    N2(Bounded<1, { N2_MOST as u32 }>),
     T1(Duration),
     T2(Duration),
     T3(Option<Duration>),
