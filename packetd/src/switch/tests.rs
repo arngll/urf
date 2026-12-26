@@ -840,6 +840,32 @@ fn a_port_that_repeats_to_another_sends_the_frame_out_that_one() {
 }
 
 #[test]
+fn a_frame_repeated_as_an_address_two_ports_share_leaves_by_the_port_that_heard_it() {
+    let (vhf_tx, vhf_rx) = crossbeam_channel::unbounded();
+    let (inet_tx, inet_rx) = crossbeam_channel::unbounded();
+    let inet = port::num(2);
+    let mut ports = BTreeMap::new();
+    ports.insert(VHF, test_mac_digipeating_to("vhf", "NJ7P", &[], None, vhf_tx));
+    ports.insert(inet, test_mac_digipeating_to("inet", "NJ7P", &[], None, inet_tx));
+    let (handle, _mgmt_rx) = Handle::new(Arc::new(ports), id("NJ7P"));
+
+    let frame = Frame::command_u(
+        id("VK3XX"),
+        id("N7LEM"),
+        Unnumbered::Ui(urf_protocol::ax25::Pid::NoLayer3),
+        urf_protocol::ax25::Poll::NoPoll,
+    )
+    .with_digipeaters(&[id("NJ7P")]);
+    handle.route_frame(inet, &frame.encode());
+
+    assert!(vhf_rx.try_recv().is_err(), "not out the radio, which did not hear it");
+    let out = inet_rx.try_recv().expect("repeated on the port that heard it");
+    let retx = Frame::parse(&out).unwrap();
+    assert!(retx.path_complete(), "and marked repeated");
+    assert_eq!(retx.dst_id(), &id("VK3XX"));
+}
+
+#[test]
 fn a_digipeated_v22_frame_goes_out_byte_for_byte_with_only_the_h_bit_set() {
     let (handle, _mgmt_rx, port_rx) = test_handle_with_digipeat("NJ7P", &["RELAY"]);
 
