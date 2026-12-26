@@ -54,8 +54,8 @@ pub struct Em {
     /// Message type.
     pub msg_type: message::Type,
     pub from: message::Originator,
-    /// Destination callsign or bulletin category.
-    pub to: message::Destination,
+    /// Destination callsigns or bulletin categories.
+    pub to: Vec<message::Destination>,
     /// Message subject.
     pub subject: String,
     /// Origin BBS callsign.
@@ -71,6 +71,8 @@ pub enum Error {
     MissingType,
     #[error("missing Date header")]
     MissingDate,
+    #[error("missing To header")]
+    MissingTo,
     #[error("bad Date header {0:?}")]
     BadDate(String),
     #[error("unknown Type {0:?}")]
@@ -133,7 +135,7 @@ impl Em {
             date: Timestamp::UNIX_EPOCH,
             msg_type: message::Type::Personal,
             from: message::Originator::default(),
-            to: message::Destination::default(),
+            to: Vec::new(),
             subject: String::new(),
             mbo: String::new(),
             body: Vec::new(),
@@ -155,9 +157,12 @@ impl Em {
                         Some(value.parse().map_err(|_| Error::UnknownType(value.to_owned()))?);
                 }
                 "From" => em.from = value.into(),
-                "To" => {
-                    em.to = message::Destination::parse(value)
+                "To" | "Cc" => {
+                    let to = message::Destination::parse(value)
                         .map_err(|_| Error::BadTo(value.to_owned()))?;
+                    if !em.to.contains(&to) {
+                        em.to.push(to);
+                    }
                 }
                 "Subject" => em.subject = value.to_owned(),
                 "Mbo" => em.mbo = value.to_owned(),
@@ -175,6 +180,9 @@ impl Em {
         }
         em.msg_type = msg_type.ok_or(Error::MissingType)?;
         em.date = date.ok_or(Error::MissingDate)?;
+        if em.to.is_empty() {
+            return Err(Error::MissingTo);
+        }
 
         Ok(em.read_payloads(rest, body_size, entries))
     }
@@ -200,7 +208,9 @@ impl Em {
         let _ = write!(out, "Date: {}\r\n", urf::time::utc(self.date, DATE_LAYOUT));
         let _ = write!(out, "Type: {}\r\n", <&str>::from(self.msg_type));
         let _ = write!(out, "From: {}\r\n", self.from);
-        let _ = write!(out, "To: {}\r\n", written(&self.to));
+        for to in &self.to {
+            let _ = write!(out, "To: {}\r\n", written(to));
+        }
         let _ = write!(out, "Subject: {}\r\n", self.subject);
         let _ = write!(out, "Mbo: {}\r\n", self.mbo);
         out.push_str("Content-Type: text/plain\r\n");

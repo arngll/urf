@@ -582,6 +582,18 @@ The B2 container's `To:` names the recipient and the BBS it is addressed
 to as `CALL@BBS`, as LinBPQ writes it, and is read back the same way, so
 a message forwarded over B2 keeps its `@BBS`.
 
+A container may have several `To:` lines, and `Cc:` lines too, each of
+which names one more recipient.  The store keeps one addressee for a
+message, so `Bodies::unpack` makes a message for each recipient, as the
+SMTP server does for the recipients of one mail.  No two messages in the
+store have the same BID.  The last recipient's message therefore has the
+container's own `MID:`, or the BID of the proposal if the container gives
+none, and each of the others has a BID made by hashing the `MID:` and
+the recipient.  The order matters when the store fails part way.  The
+partner then offers the BID again, and it is accepted because the
+message that has it was to be stored last.  The messages already stored
+are known by their BIDs and are not stored twice.
+
 The B2 container's header lines are read as leniently as the title of
 the FBB transfer header.  They are taken as UTF-8, and an octet that is
 not, as in a Latin-1 subject, is replaced, so that the message still
@@ -596,7 +608,7 @@ attachments, and LinBPQ also accepts these containers.  Transfer
 checksums and LZHUF length checks still detect transport truncation.
 
 A container may arrive whole and still not be readable, because it has
-no `Date:` or no `Type:`, or a header line that cannot be parsed.
+no `Date:`, `Type:` or `To:`, or a header line that cannot be parsed.
 Ending the session then would leave the partner without a receipt, and
 it would offer the same message first in every later session, so that
 nothing behind it ever arrived.  `Bodies::unpack` therefore makes a

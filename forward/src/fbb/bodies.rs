@@ -48,7 +48,7 @@ impl Bodies {
                     date: created,
                     msg_type,
                     from,
-                    to,
+                    to: vec![to],
                     subject: title.to_owned(),
                     mbo: String::new(),
                     body: body.to_vec(),
@@ -68,34 +68,47 @@ impl Bodies {
         proposal: &Proposal,
         title: String,
         raw: &[u8],
-    ) -> Result<Delivery, lzhuf::Error> {
+    ) -> Result<Vec<Delivery>, lzhuf::Error> {
         match proposal {
             Proposal::Encapsulated { bid, .. } => {
                 let container = lzhuf::decompress(raw, Framing::B1, LIMIT)?;
-                let em = match b2::Em::parse(&container) {
-                    Ok(em) => em,
-                    Err(e) => return Ok(unreadable(bid, &e, &container)),
-                };
-                Ok(Delivery {
-                    msg_type: em.msg_type,
-                    from: em.from,
-                    dst: em.to,
-                    bid: em.mid,
-                    subject: em.subject,
-                    body: Bytes::from(em.body),
-                    attachments: em
-                        .files
-                        .into_iter()
-                        .map(|file| Attachment::octet_stream(file.name, file.data))
-                        .collect(),
+                Ok(match b2::Em::parse(&container) {
+                    Ok(em) => deliveries(em, bid),
+                    Err(e) => vec![unreadable(bid, &e, &container)],
                 })
             }
             Proposal::Message(proposal) => {
                 let body = lzhuf::decompress(raw, self.framing(), LIMIT)?;
-                Ok(proposal.header.delivery(title, Bytes::from(body)))
+                Ok(vec![proposal.header.delivery(title, Bytes::from(body))])
             }
         }
     }
+}
+
+fn deliveries(em: b2::Em, proposed: &message::Bid) -> Vec<Delivery> {
+    let bid = em.mid.unwrap_or_else(|| proposed.clone());
+    let body = Bytes::from(em.body);
+    let attachments: Vec<Attachment> =
+        em.files.into_iter().map(|file| Attachment::octet_stream(file.name, file.data)).collect();
+    let last = em.to.len().saturating_sub(1);
+    em.to
+        .into_iter()
+        .enumerate()
+        .map(|(index, dst)| Delivery {
+            msg_type: em.msg_type,
+            from: em.from.clone(),
+            bid: Some(if index == last { bid.clone() } else { copy_bid(&bid, &dst) }),
+            dst,
+            subject: em.subject.clone(),
+            body: body.clone(),
+            attachments: attachments.clone(),
+        })
+        .collect()
+}
+
+fn copy_bid(bid: &message::Bid, dst: &message::Destination) -> message::Bid {
+    let message::Columns { to, at } = dst.columns();
+    message::Bid::hashed(message::Origin::Fbb, &[bid.as_bytes(), to.as_bytes(), at.as_bytes()])
 }
 
 fn unreadable(bid: &message::Bid, why: &b2::Error, container: &[u8]) -> Delivery {

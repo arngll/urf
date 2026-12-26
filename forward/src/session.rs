@@ -797,16 +797,14 @@ impl ReceivingBlocks {
             };
             buf.drain(..consumed);
 
-            let stored = match self.receiving.proposals.get(self.receiving.index) {
-                Some(prop) => self
-                    .bodies
-                    .unpack(prop, title, &raw_body)
-                    .map(FwdAction::StoreMessage)
-                    .map_err(Error::Body),
+            let unpacked = match self.receiving.proposals.get(self.receiving.index) {
+                Some(prop) => self.bodies.unpack(prop, title, &raw_body).map_err(Error::Body),
                 None => Err(Error::UnexpectedBody),
             };
-            match stored {
-                Ok(stored) => actions.push(stored),
+            match unpacked {
+                Ok(deliveries) => {
+                    actions.extend(deliveries.into_iter().map(FwdAction::StoreMessage));
+                }
                 Err(e) => {
                     actions.push(FwdAction::Error(e));
                     return (actions, Transition::Done(End::Disconnect));

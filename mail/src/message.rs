@@ -70,6 +70,7 @@ impl std::str::FromStr for Id {
 pub enum Origin {
     Bbs,
     Didadit,
+    Fbb,
     Isp,
     Nntp,
     Smtp,
@@ -80,6 +81,7 @@ impl Origin {
         match self {
             Self::Bbs => "BBS_",
             Self::Didadit => "DIDA",
+            Self::Fbb => "FBB_",
             Self::Isp => "ISP_",
             Self::Nntp => "NNTP",
             Self::Smtp => "SMTP",
