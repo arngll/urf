@@ -51,9 +51,9 @@ fn a_challenge_answered_twice_at_once_is_proven_once() {
             let local = local.clone();
             let a_pub = a_pub.clone();
             let m1 = m1.clone();
-            roomy(move || local.srp_prove(challenge.token, &a_pub, &m1).is_some())
+            roomy(move || local.srp_prove(challenge.token, &a_pub, &m1).expect("a store").is_some())
         };
-        let mine = local.srp_prove(challenge.token, &a_pub, &m1).is_some();
+        let mine = local.srp_prove(challenge.token, &a_pub, &m1).expect("a store").is_some();
         let theirs = other.join().expect("the other thread");
         assert_eq!(u8::from(mine) + u8::from(theirs), 1);
     });

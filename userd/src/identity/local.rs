@@ -113,11 +113,10 @@ impl Local {
         operator: &station::Callsign,
         password: &str,
     ) -> Result<Verified, Error> {
-        let record = self.store.get(operator)?;
-        if record.as_ref().is_some_and(|r| r.flags.contains(Flags::DISABLED)) {
+        if self.is_disabled(operator)? {
             return Ok(Verified::Disabled);
         }
-        let Some(hash) = record.and_then(|r| r.password_hash) else {
+        let Some(hash) = self.store.get(operator)?.and_then(|r| r.password_hash) else {
             return Ok(Verified::Failed);
         };
         let password = password.to_string();
@@ -171,13 +170,23 @@ impl Local {
         Ok(Some(Challenge { salt: registration.salt, b_pub, token }))
     }
 
-    pub fn srp_prove(&self, token: Token, a_pub: &[u8], m1: &[u8]) -> Option<Proven> {
-        let Pending { operator, session, .. } = self.pending().remove(&token)?;
-        session.verify(a_pub, m1).ok().map(|verified| Proven {
+    pub fn srp_prove(
+        &self,
+        token: Token,
+        a_pub: &[u8],
+        m1: &[u8],
+    ) -> Result<Option<Proven>, Error> {
+        let Some(Pending { operator, session, .. }) = self.pending().remove(&token) else {
+            return Ok(None);
+        };
+        if self.is_disabled(&operator)? {
+            return Ok(None);
+        }
+        Ok(session.verify(a_pub, m1).ok().map(|verified| Proven {
             operator,
             server_proof: verified.server_proof,
             session_key: verified.session_key,
-        })
+        }))
     }
 
     pub(crate) fn has_totp(&self, operator: &station::Callsign) -> Result<bool, Error> {
@@ -190,7 +199,7 @@ impl Local {
         code: Code,
         now: Timestamp,
     ) -> Result<Verified, Error> {
-        if self.flags(operator)?.contains(Flags::DISABLED) {
+        if self.is_disabled(operator)? {
             return Ok(Verified::Disabled);
         }
         match self.store.check_code(operator, code, now)? {
@@ -220,6 +229,10 @@ impl Local {
 
     pub(crate) fn flags(&self, operator: &station::Callsign) -> Result<Flags, Error> {
         Ok(self.store.get(operator)?.map(|r| r.flags).unwrap_or_default())
+    }
+
+    fn is_disabled(&self, operator: &station::Callsign) -> Result<bool, Error> {
+        Ok(self.flags(operator)?.contains(Flags::DISABLED))
     }
 
     pub(crate) fn set_flags(
@@ -357,11 +370,11 @@ mod tests {
             srp::ClientSession::new(&mut StdRng::seed_from_u64(2), &who("K1ABC"), b"hunter2");
         let a_pub = client.public_ephemeral().to_vec();
         let (m1, proved) = client.process_challenge(&challenge.salt, &challenge.b_pub).unwrap();
-        let proven = local.srp_prove(challenge.token, &a_pub, &m1).unwrap();
+        let proven = local.srp_prove(challenge.token, &a_pub, &m1).unwrap().unwrap();
         proved.verify_server(&proven.server_proof).unwrap();
         assert_eq!(proved.session_key(), proven.session_key.as_slice());
         assert!(
-            local.srp_prove(challenge.token, &a_pub, &m1).is_none(),
+            local.srp_prove(challenge.token, &a_pub, &m1).unwrap().is_none(),
             "a challenge is answered once"
         );
 
@@ -370,7 +383,7 @@ mod tests {
             srp::ClientSession::new(&mut StdRng::seed_from_u64(3), &who("K1ABC"), b"wrong");
         let a_pub = client.public_ephemeral().to_vec();
         let (m1, _) = client.process_challenge(&challenge.salt, &challenge.b_pub).unwrap();
-        assert!(local.srp_prove(challenge.token, &a_pub, &m1).is_none());
+        assert!(local.srp_prove(challenge.token, &a_pub, &m1).unwrap().is_none());
         assert!(local.srp_challenge(&who("W1AW")).unwrap().is_none());
     }
 
@@ -411,7 +424,7 @@ mod tests {
         let (m1, _) = client.process_challenge(&challenge.salt, &challenge.b_pub).unwrap();
 
         tokio::time::advance(CHALLENGE_TTL).await;
-        assert!(local.srp_prove(challenge.token, &a_pub, &m1).is_none());
+        assert!(local.srp_prove(challenge.token, &a_pub, &m1).unwrap().is_none());
     }
 
     const NOW: Timestamp = Timestamp::constant(1_111_111_111, 0);

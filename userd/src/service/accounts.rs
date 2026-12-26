@@ -41,7 +41,7 @@ fn proven_by(
     a_pub: &[u8],
     m1: &[u8],
 ) -> Result<Option<(Proven, Roles)>, identity::Error> {
-    let Some(proven) = identity.srp_prove(token, a_pub, m1) else { return Ok(None) };
+    let Some(proven) = identity.srp_prove(token, a_pub, m1)? else { return Ok(None) };
     let roles = identity.roles(&proven.operator)?;
     Ok(Some((proven, roles)))
 }

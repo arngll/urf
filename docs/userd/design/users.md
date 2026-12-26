@@ -239,8 +239,9 @@ user's salt, the server's public ephemeral value and a token, or with
 nothing if the user has no verifier.  `Prove` sends the token back with
 the user's public ephemeral value and proof.  Its answer is the
 server's own proof and the user's roles, or nothing if the proof was
-wrong.  Between the two, `userd` keeps the exchange under its token.  A
-token is used once, and `userd` forgets it a minute after the challenge.
+wrong or the user is disabled.  The reply does not say which.  Between
+the two, `userd` keeps the exchange under its token.  A token is used
+once, and `userd` forgets it a minute after the challenge.
 
 `CheckCode` takes a callsign and a one-time password.  Its answer is the
 roles the user holds, or nothing if the code was not accepted: because
