@@ -582,13 +582,26 @@ The B2 container's `To:` names the recipient and the BBS it is addressed
 to as `CALL@BBS`, as LinBPQ writes it, and is read back the same way, so
 a message forwarded over B2 keeps its `@BBS`.
 
-The B2 container's header lines are parsed as UTF-8, and the body and
-file attachments are treated as bytes, so binary data in them does not
-affect header decoding.  Each payload takes up to its declared number of
-bytes from what remains of the container.  A short body or attachment
-keeps what arrived, and an attachment after the buffer is exhausted is
-empty.  This is needed because, as JNOS2's `fbbfwd.c` records, RMS
-Express and WL2K can declare a body two bytes longer than the data.
-JNOS2 accepts early EOF for both bodies and attachments, and LinBPQ also
-accepts these containers.  Transfer checksums and LZHUF length checks
-still detect transport truncation.
+The B2 container's header lines are read as leniently as the title of
+the FBB transfer header.  They are taken as UTF-8, and an octet that is
+not, as in a Latin-1 subject, is replaced, so that the message still
+arrives.  The body and file attachments are treated as bytes, so binary
+data in them does not affect header decoding.  Each payload takes up to
+its declared number of bytes from what remains of the container.  A
+short body or attachment keeps what arrived, and an attachment after the
+buffer is exhausted is empty.  This is needed because, as JNOS2's
+`fbbfwd.c` records, RMS Express and WL2K can declare a body two bytes
+longer than the data.  JNOS2 accepts early EOF for both bodies and
+attachments, and LinBPQ also accepts these containers.  Transfer
+checksums and LZHUF length checks still detect transport truncation.
+
+A container may arrive whole and still not be readable, because it has
+no `Date:` or no `Type:`, or a header line that cannot be parsed.
+Ending the session then would leave the partner without a receipt, and
+it would offer the same message first in every later session, so that
+nothing behind it ever arrived.  `Bodies::unpack` therefore makes a
+personal message from SYSTEM to SYSOP of such a container, which says
+what is wrong with it and holds the container as it came.  The message is
+stored under the BID of the proposal, so the partner has its receipt and
+the BID is refused if it is offered again.  A body that does not
+decompress still ends the session.

@@ -27,6 +27,7 @@
 //! ```
 
 use jiff::Timestamp;
+use std::borrow::Cow;
 use std::fmt::Write as _;
 use urf_mail::message;
 use winnow::ascii::line_ending;
@@ -66,8 +67,6 @@ pub struct Em {
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum Error {
-    #[error("invalid UTF-8: {0}")]
-    Utf8(#[from] std::str::Utf8Error),
     #[error("missing Type header")]
     MissingType,
     #[error("missing Date header")]
@@ -99,7 +98,7 @@ fn parse_date(text: &str) -> Option<Timestamp> {
     Some(civil.to_zoned_datetime(jiff::tz::TimeZone::UTC).ok()?.timestamp())
 }
 
-fn headers(data: &[u8]) -> Result<(Vec<&str>, &[u8]), Error> {
+fn headers(data: &[u8]) -> (Vec<Cow<'_, str>>, &[u8]) {
     let mut input = data;
     let lines: Vec<&[u8]> = repeat(
         0..,
@@ -108,8 +107,7 @@ fn headers(data: &[u8]) -> Result<(Vec<&str>, &[u8]), Error> {
     .parse_next(&mut input)
     .unwrap_or_default();
     let _ = line_ending::<_, ContextError>.parse_next(&mut input);
-    let lines = lines.into_iter().map(std::str::from_utf8).collect::<Result<_, _>>()?;
-    Ok((lines, input))
+    (lines.into_iter().map(String::from_utf8_lossy).collect(), input)
 }
 
 fn payload(input: &mut &[u8], size: usize) -> Vec<u8> {
@@ -128,7 +126,7 @@ impl Em {
     ///
     /// Handles both `\r\n` (the wire format) and `\n` (legacy) line endings.
     pub fn parse(data: &[u8]) -> Result<Self, Error> {
-        let (headers, rest) = headers(data)?;
+        let (headers, rest) = headers(data);
 
         let mut em = Self {
             mid: None,

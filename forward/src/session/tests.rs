@@ -1007,10 +1007,7 @@ fn b2_receive_bad_compression_returns_error() {
     let (actions, _) = binary_phase.process_data(&mut framed.clone());
 
     assert_eq!(actions.len(), 1);
-    assert!(
-        matches!(&actions[0], FwdAction::Error(Error::Body(bodies::Error::Lzhuf(_)))),
-        "{actions:?}"
-    );
+    assert!(matches!(&actions[0], FwdAction::Error(Error::Body(_))), "{actions:?}");
 }
 
 #[test]

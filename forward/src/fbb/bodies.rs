@@ -10,16 +10,9 @@ use crate::fbb::proposal;
 use crate::fbb::proposal::Proposal;
 use urf_mail::Attachment;
 use urf_mail::Delivery;
+use urf_mail::message;
 
 const LIMIT: usize = 10 * 1024 * 1024;
-
-#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-pub enum Error {
-    #[error("{0}")]
-    Lzhuf(#[from] lzhuf::Error),
-    #[error("B2 message: {0}")]
-    B2(#[from] b2::Error),
-}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Bodies {
@@ -70,11 +63,19 @@ impl Bodies {
         })
     }
 
-    pub fn unpack(self, proposal: &Proposal, title: String, raw: &[u8]) -> Result<Delivery, Error> {
+    pub fn unpack(
+        self,
+        proposal: &Proposal,
+        title: String,
+        raw: &[u8],
+    ) -> Result<Delivery, lzhuf::Error> {
         match proposal {
-            Proposal::Encapsulated { .. } => {
-                let em = lzhuf::decompress(raw, Framing::B1, LIMIT)?;
-                let em = b2::Em::parse(&em)?;
+            Proposal::Encapsulated { bid, .. } => {
+                let container = lzhuf::decompress(raw, Framing::B1, LIMIT)?;
+                let em = match b2::Em::parse(&container) {
+                    Ok(em) => em,
+                    Err(e) => return Ok(unreadable(bid, &e, &container)),
+                };
                 Ok(Delivery {
                     msg_type: em.msg_type,
                     from: em.from,
@@ -94,5 +95,19 @@ impl Bodies {
                 Ok(proposal.header.delivery(title, Bytes::from(body)))
             }
         }
+    }
+}
+
+fn unreadable(bid: &message::Bid, why: &b2::Error, container: &[u8]) -> Delivery {
+    let mut body = format!("The B2 message {bid} cannot be read: {why}\r\n\r\n").into_bytes();
+    body.extend_from_slice(container);
+    Delivery {
+        msg_type: message::Type::Personal,
+        from: "SYSTEM".into(),
+        dst: message::Destination::Station { to: "SYSOP".into(), at: None },
+        bid: Some(bid.clone()),
+        subject: format!("Unreadable message {bid}"),
+        body: Bytes::from(body),
+        attachments: Vec::new(),
     }
 }

@@ -18,7 +18,6 @@ use std::collections::VecDeque;
 
 use jiff::Timestamp;
 
-use crate::fbb::bodies;
 use crate::fbb::bodies::Bodies;
 use crate::fbb::lzhuf;
 use crate::fbb::proposal;
@@ -82,7 +81,7 @@ pub enum Error {
     #[error("unexpected body data")]
     UnexpectedBody,
     #[error("{0}")]
-    Body(bodies::Error),
+    Body(lzhuf::Error),
     #[error("DIDADIT transfer of encapsulated {0} is not supported")]
     EncapsulatedOverDidadit(String),
 }
