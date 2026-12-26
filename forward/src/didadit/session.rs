@@ -400,7 +400,7 @@ impl DidaditSession {
             )));
             return;
         };
-        file.accept(offset, end, data);
+        file.accept(offset, end, &data);
     }
 
     fn finish(&mut self, file: Incoming) -> Phase {
@@ -519,12 +519,12 @@ impl Incoming {
         u32::try_from(self.received.len()).expect("the data ends within the announced size")
     }
 
-    fn accept(&mut self, offset: u32, end: u32, data: Vec<u8>) {
+    fn accept(&mut self, offset: u32, end: u32, data: &[u8]) {
         if end <= self.hashed() {
             return;
         }
         if offset > self.hashed() {
-            self.hold(offset, end, &data);
+            self.hold(offset, end, data);
             return;
         }
         self.extend(&data[(self.hashed() - offset) as usize..]);
