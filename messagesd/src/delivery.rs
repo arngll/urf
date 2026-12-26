@@ -75,7 +75,9 @@ impl Rules {
         let id = store.create_message_with_attachments(header, &delivery.body, &data)?;
         let Some(why) = hold else { return Ok(Accepted::Stored(id)) };
         log::info!("Message from {from} to {dst} held: {why}");
-        self.report_held(store, id, why, now)?;
+        if let Err(e) = self.report_held(store, id, why, now) {
+            log::error!("Message {id} is held, but the notice to the sysop was not stored: {e}");
+        }
         Ok(Accepted::Held(id))
     }
 
