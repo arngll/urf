@@ -385,7 +385,7 @@ fn lifetimes(name: &str, overrides: &[LifetimeOverride]) -> Option<KdlNode> {
 }
 
 pub(super) fn mail(mail: &MailConfig) -> KdlNode {
-    let mut c = vec![value("data_dir", path(&mail.data_dir))];
+    let mut c = Vec::new();
     c.extend(mail.operator.as_ref().map(|o| value("operator", o.to_string())));
     c.push(value("wp_enabled", mail.wp.is_some()));
     c.extend(mail.wp.iter().flat_map(wp_broadcast_to));

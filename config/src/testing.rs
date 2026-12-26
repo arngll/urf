@@ -6,9 +6,7 @@ use urf::station::testing::id;
 /// Build a minimal [`Config`] with in-memory SQLite databases.
 ///
 /// SQLite stores use `:memory:` for speed and to avoid stray WAL files.
-/// Mail is disabled by default.  Tests that exercise mail file I/O should
-/// set the mail `data_dir`, which defaults to `./mail`, to a
-/// `TempDir`-backed path.
+/// Mail is disabled by default.
 pub fn config() -> Config {
     let mut sc = Config::new(StationConfig::new(id("N7LEM")));
     sc.storage.sqlite_data_dir = ":memory:".into();

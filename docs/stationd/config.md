@@ -90,7 +90,6 @@ services {
         pop3 { address tcp "127.0.0.1" 1110 }
         ftp { address tcp "127.0.0.1" 2121; passive_ports 50000 50100 }
         abtp { address ax25 "N7LEM-3" }
-        data_dir "/var/lib/ubbnode/mail"
         forward_remote {
             id "VK2DOT"
             fwd_interval 600
@@ -680,7 +679,6 @@ its listeners.  The BBS runs if this block is present.
 
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
-| `services.bbs.data_dir` | path | `"./mail"` | Where messages are kept. |
 | `services.bbs.operator` | station ID | none | Where the BBS's `O` command reaches a person: the address at which the talk service answers. |
 | `services.bbs.wp_enabled` | bool | `#false` | Take part in the White Pages: send the broadcast `wp_broadcast_to` names, and take the updates other BBSs send to `WP`.  The station keeps, looks up and shows the White Pages either way. |
 | `services.bbs.wp_broadcast_to` | `"TO@BBS"`, repeats | none | Where the white pages broadcast goes: a bulletin titled `WP Update` to each address at every housekeeping run, saying what changed in the last five days. |

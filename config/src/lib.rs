@@ -765,8 +765,6 @@ pub struct WpConfig {
 /// BBS and mail subsystem configuration.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MailConfig {
-    /// Base directory for mail data files.
-    pub data_dir: PathBuf,
     pub srp: bool,
     /// The address of the station's talk service, where the `O` command
     /// reaches a person.  If it is absent, `O` says the station has none.
@@ -800,7 +798,6 @@ pub struct MailConfig {
 impl Default for MailConfig {
     fn default() -> Self {
         Self {
-            data_dir: "./mail".into(),
             srp: false,
             operator: None,
             wp: None,

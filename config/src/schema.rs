@@ -275,7 +275,6 @@ static ABTP: Section = Section { keys: &[key("address", Type::Addresses(&ABTP_AD
 /// partners, where it answers, and its listeners.
 static SERVICES_MAIL: Section = Section {
     keys: &[
-        key("data_dir", Type::Value),
         key("operator", Type::Value),
         key("wp_enabled", Type::Value),
         key("wp_broadcast_to", Type::Values),

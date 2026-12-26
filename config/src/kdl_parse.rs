@@ -412,9 +412,6 @@ fn parse_mail_config(doc: &KdlDocument) -> Result<MailConfig, ConfigError> {
         beacon: kdl_children(doc, "beacon").map(parse_mail_beacon).transpose()?,
         ..Default::default()
     };
-    if let Some(dir) = kdl_str(doc, "data_dir")? {
-        cfg.data_dir = dir.into();
-    }
     cfg.wp = parse_wp(doc)?;
     set_bool!(doc, cfg, srp);
     cfg.hierarchical_address = hierarchical_address(doc, continents)?;

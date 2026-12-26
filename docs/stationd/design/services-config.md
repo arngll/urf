@@ -65,7 +65,6 @@ services {
     bbs {
         address ax25 "N7LEM-1"
         address netrom "LEMBBS" quality=200
-        data_dir "/var/lib/ubbnode/mail"
         maint { interval "24h" }
         smtp { address tcp "127.0.0.1" 2525 }
         pop3 { address tcp "127.0.0.1" 1110 }
