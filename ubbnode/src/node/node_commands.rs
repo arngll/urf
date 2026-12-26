@@ -474,7 +474,7 @@ mod tests {
         assert_eq!(
             say(&mut stack, &mut state, "stats").await,
             vec![Response::Output(
-                "Uptime: 1h 1m 1s\nSessions: 0\npacketd: attached: 1 listener(s), 0 circuit(s)\n"
+                "Session age: 1h 1m 1s\nSessions: 0\npacketd: attached: 1 listener(s), 0 circuit(s)\n"
                     .into()
             )]
         );
@@ -587,7 +587,9 @@ mod tests {
         );
         assert_eq!(
             say(&mut stack, &mut state, "stats").await,
-            vec![Response::Output("Uptime: 1h 1m 1s\nSessions: 0\npacketd: not attached\n".into())]
+            vec![Response::Output(
+                "Session age: 1h 1m 1s\nSessions: 0\npacketd: not attached\n".into()
+            )]
         );
         for line in ["users", "info", "dump", "linked"] {
             let responses = say(&mut stack, &mut state, line).await;

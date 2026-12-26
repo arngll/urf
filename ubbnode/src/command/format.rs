@@ -389,17 +389,17 @@ mod tests {
     use std::time::Duration;
 
     #[test]
-    fn stats_say_the_uptime_the_sessions_and_packetd() {
+    fn stats_say_the_age_of_the_session_the_sessions_and_packetd() {
         let data = command::StatsData {
             system: command::SystemStats {
-                uptime: jiff::SignedDuration::from_secs(5400),
+                session_age: jiff::SignedDuration::from_secs(5400),
                 sessions: 2,
             },
             packetd: urf::packetd::Attachment::Attached { listeners: 3, circuits: 1 },
         };
         assert_eq!(
             data.format(),
-            "Uptime: 1h 30m\nSessions: 2\npacketd: attached: 3 listener(s), 1 circuit(s)\n"
+            "Session age: 1h 30m\nSessions: 2\npacketd: attached: 3 listener(s), 1 circuit(s)\n"
         );
     }
 
