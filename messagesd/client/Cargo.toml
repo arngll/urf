@@ -37,4 +37,3 @@ tokio = { workspace = true, features = ["test-util"] }
 urf = { workspace = true, features = ["test-util"] }
 urf-forward = { workspace = true, features = ["test-util"] }
 urf-mail = { workspace = true, features = ["test-util"] }
-userd = { workspace = true, features = ["test-util"] }

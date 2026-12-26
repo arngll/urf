@@ -574,10 +574,10 @@ heard list (`stationd/src/mheard.rs`).  The rules about messages are in `message
 filters, routing, R: lines, expiry, the White Pages messages and the
 forwarding queue ([messages](../../messagesd/design/messages.md)).  The
 requests that the BBS and the web mail make of it are in
-`messagesd-client`, and so are the sessions that answer a partner in
-FBB, DIDADIT and ABTP; the last logs its caller in through
-`userd-client`.  The node, the BBS, the command language and the session
-modes are in ubbnode.
+`messagesd-client`, and so is the session that answers a partner in FBB.
+The node, the BBS, the command language and the session modes are in
+ubbnode, and so are the sessions that answer in DIDADIT and ABTP; the
+last logs its caller in through `userd-client`.
 
 ### 4.4 The station socket
 

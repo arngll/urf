@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: ISC
 
-pub mod abtp;
 pub mod delivery;
 mod error;
 pub mod forward;

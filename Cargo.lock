@@ -3541,7 +3541,6 @@ dependencies = [
  "urf-config",
  "urf-forward",
  "urf-mail",
- "userd",
  "userd-client",
 ]
 

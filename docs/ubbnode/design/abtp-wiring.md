@@ -50,8 +50,8 @@ line processing touches the caller's frames before the mode runs.
 4. On a disconnect, a frame under another key, or a protocol error, set
    the TTY back to `Mode::Cooked` and end the session.
 
-Steps 2 and 3 are `messagesd_client::forward::abtp::answer`, which the mode
-calls.
+Steps 2 and 3 are `answer` in `ubbnode/src/session/mode/abtp/answering.rs`,
+which the mode calls.
 
 ### Outbound: ABTP Forward
 

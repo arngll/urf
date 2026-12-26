@@ -21,7 +21,7 @@
 //! [`Cache::get_or_create`] returns an [`ErrorStub`], which sends an error
 //! message and goes back.
 
-mod abtp;
+pub(crate) mod abtp;
 pub(crate) mod chat;
 #[cfg(test)]
 pub(crate) mod conference_tests;

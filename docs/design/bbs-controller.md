@@ -64,9 +64,12 @@ session.  Nothing is left for a shared controller to do.
 ## Design
 
 The third.  There is no shared controller.  `messagesd-client` depends on
-`userd-client` all the same, because its ABTP module answers a forwarding
-partner and logs the caller in through userd's client.  Whether that
-module belongs in messagesd's client is urf-knn.68.91.
+`userd-client` all the same, for two things.  `Requester::logged_in`
+reads the roles that a login proved, which are `userd-client`'s types,
+and `urf-forward`, which has the forwarding protocols, uses the
+arithmetic of SRP that is in `userd-client` for the ABTP handshake.
+Where those belong is urf-knn.68.261.  Logging in an ABTP caller is not
+one of them: `ubbnode` answers the partner, and asks `userd` itself.
 
 ### Trust
 
