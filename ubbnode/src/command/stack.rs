@@ -838,7 +838,7 @@ mod tests {
                 3,
                 urf_mail::message::Type::Personal,
                 "N7LEM",
-                "",
+                "K1ABC",
                 "Hi",
                 jiff::Timestamp::UNIX_EPOCH,
             )

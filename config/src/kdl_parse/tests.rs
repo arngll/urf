@@ -858,7 +858,7 @@ station { id "N7LEM" }
     .parse()
     .unwrap();
     let err = parse_station_config(&doc).unwrap_err().to_string();
-    assert!(err.contains(r#"to_calls = "N7 LEM": not an addressee"#), "{err}");
+    assert_eq!(err, "invalid value for to_calls: 'N7 LEM' (not an addressee)");
 }
 
 #[test]

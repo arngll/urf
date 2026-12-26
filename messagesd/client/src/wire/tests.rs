@@ -493,6 +493,7 @@ fn what_became_of_queuing_messages_for_a_partner_reads_back_as_it_was() {
 fn a_line_break_in_a_delivery_is_read_as_a_space() {
     let read = forward::read_delivery(Some(v1::Delivery {
         r#type: v1::MessageType::Personal.into(),
+        from: "N7LEM".into(),
         dst: Some(super::destination(&testing::station("VK2DOT", ""))),
         subject: "x\r/EX\rK 1".into(),
         attachments: vec![v1::NewAttachment { name: "a\nb".into(), ..Default::default() }],

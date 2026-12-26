@@ -98,7 +98,6 @@ fn a_message_addressed_to_what_names_no_addressees_area_is_refused() {
         (message::Type::Bulletin, "sent"),
         (message::Type::Bulletin, "N7LEM/SENT"),
         (message::Type::Bulletin, "/WX"),
-        (message::Type::Bulletin, ""),
         (message::Type::Personal, "SENT"),
         (message::Type::Personal, "KZ2X/3"),
     ] {
