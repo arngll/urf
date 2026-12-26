@@ -521,16 +521,11 @@ async fn attachments(
     messages: &messagesd_client::message::Handle,
     header: &message::Header,
 ) -> Result<Vec<urf_mail::Attachment>, messagesd_client::Error> {
-    let mut attachments = Vec::with_capacity(header.attachments.len());
-    for (index, attachment) in header.attachments.iter().enumerate() {
-        let data = messages.read_attachment(header.id, index, Requester::Station).await?;
-        attachments.push(urf_mail::Attachment::new(
-            attachment.name.clone(),
-            attachment.content_type.clone(),
-            data,
-        ));
-    }
-    Ok(attachments)
+    let files = messages.read_attachments(header, Requester::Station).await?;
+    let attachments = header.attachments.iter().zip(files).map(|(described, data)| {
+        urf_mail::Attachment::new(described.name.clone(), described.content_type.clone(), data)
+    });
+    Ok(attachments.collect())
 }
 
 /// Confirm successful SMTP delivery via the send queue.
