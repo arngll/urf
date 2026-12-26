@@ -482,7 +482,7 @@ async fn a_bulletin_is_not_marked_read_by_the_station_it_is_addressed_to() {
 #[tokio::test]
 async fn a_traffic_message_is_not_marked_read_by_its_addressee() {
     let one = One::stored(Type::Traffic);
-    in_the_wrong_state(&one.messages.mark_read(ONE, NOW, addressee()).await);
+    not_yours(&one.messages.mark_read(ONE, NOW, addressee()).await);
     assert_eq!(one.header().await, One::untouched(Type::Traffic));
 }
 

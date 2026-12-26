@@ -117,14 +117,19 @@ async fn someone_elses_personal_message_is_neither_shown_nor_listed() {
     assert_eq!(reader.subjects(&Selection::At(message::At::new("WW").unwrap())).await, ["Weather"]);
 }
 
+async fn with_a_letter_held_for_kz2x() -> Served {
+    let filters = MailFilterConfig { hold_to: vec!["KZ2X".into()], ..Default::default() };
+    let served = served_with(MailConfig { filters, ..Default::default() });
+    let letter = Delivery { dst: testing::station("KZ2X", ""), ..delivery("Lunch", "noon") };
+    let submitted = served.client.messages.submit(letter).await.unwrap();
+    assert_eq!(submitted, Accepted::Held(message::Id(1)));
+    served
+}
+
 #[tokio::test]
 async fn a_message_held_for_its_addressee_is_read_and_listed_by_them_once_it_is_released() {
-    let filters = MailFilterConfig { hold_to: vec!["KZ2X".into()], ..Default::default() };
-    let Served { client, .. } = served_with(MailConfig { filters, ..Default::default() });
+    let Served { client, .. } = with_a_letter_held_for_kz2x().await;
     let messages = &client.messages;
-    let letter = Delivery { dst: testing::station("KZ2X", ""), ..delivery("Lunch", "noon") };
-    assert_eq!(messages.submit(letter).await.unwrap(), Accepted::Held(message::Id(1)));
-
     let kz2x = who("KZ2X");
     let addressee = Requester::User(kz2x);
     let sender = Requester::User(who("N7LEM"));
@@ -152,6 +157,38 @@ async fn a_message_held_for_its_addressee_is_read_and_listed_by_them_once_it_is_
     assert_eq!(personal().await, [1]);
     assert_eq!(messages.count_new_for(&kz2x).await.unwrap(), 1);
     assert_eq!(messages.read(&letter, addressee).await.unwrap().body, "noon");
+}
+
+#[tokio::test]
+async fn the_addressee_of_a_held_message_can_do_nothing_with_it_until_it_is_released() {
+    let Served { client, stores } = with_a_letter_held_for_kz2x().await;
+    let messages = &client.messages;
+    let addressee = Requester::User(who("KZ2X"));
+    let sender = Requester::User(who("N7LEM"));
+    let sysop = Requester::Sysop(who("W1AW"));
+    let letter = name("KZ2X/1");
+    let header = || stores.messages.get_header(message::Id(1)).unwrap().unwrap();
+    let not_theirs = |reply: Result<(), Error>| {
+        assert_eq!(reply.unwrap_err().to_string(), "message 1 is not this user's");
+    };
+    let held = header();
+
+    not_theirs(messages.kill_message(letter.clone(), addressee).await);
+    not_theirs(messages.mark_read(letter.clone(), STATION_NOW, addressee).await);
+    not_theirs(messages.mark_unread(letter.clone(), addressee).await);
+    assert_eq!(header(), held);
+
+    messages.kill_message(letter.clone(), sender).await.unwrap();
+    assert!(header().killed);
+    not_theirs(messages.unkill_message(letter.clone(), addressee).await);
+    messages.unkill_message(letter.clone(), sender).await.unwrap();
+    assert_eq!(header(), held);
+
+    messages.unhold_message(letter.clone(), sysop).await.unwrap();
+    messages.mark_read(letter.clone(), STATION_NOW, addressee).await.unwrap();
+    assert_eq!(header().read_at, Some(STATION_NOW));
+    messages.kill_message(letter, addressee).await.unwrap();
+    assert!(header().killed);
 }
 
 #[tokio::test]
