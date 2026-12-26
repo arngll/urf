@@ -243,14 +243,20 @@ mod tests {
 
     #[test]
     fn send_saved() {
-        let result = SendResult::Saved(name("N7LEM/SENT/7"));
+        let result = SendResult::Saved(Some(name("N7LEM/SENT/7")));
         assert_eq!(format_send_result(&result), "Message /N7LEM/SENT/7 saved.\n");
     }
 
     #[test]
     fn send_held() {
-        let result = SendResult::Held(name("N7LEM/SENT/7"));
+        let result = SendResult::Held(Some(name("N7LEM/SENT/7")));
         assert_eq!(format_send_result(&result), "Message /N7LEM/SENT/7 held for review.\n");
+    }
+
+    #[test]
+    fn a_message_whose_name_is_not_known_is_still_said_to_be_stored() {
+        assert_eq!(format_send_result(&SendResult::Saved(None)), "Message saved.\n");
+        assert_eq!(format_send_result(&SendResult::Held(None)), "Message held for review.\n");
     }
 
     #[test]

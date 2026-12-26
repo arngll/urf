@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: ISC
 
 use messagesd::store::Stores;
-use messagesd::test_util::{Served, served_as, stores};
+use messagesd::test_util::{Served, make_places_unreadable, served_as, served_in, stores};
 use messagesd_client::message::Requester;
 use urf::station;
 use urf_mail::message;
@@ -1196,4 +1196,37 @@ async fn a_command_says_so_when_messagesd_cannot_be_reached() {
     let mut ui = TestBbs::over(Served { client, stores: stores() }).ui("N7LEM");
 
     assert_eq!(say(&mut ui, "L 1").await, said("*** BBS: system error, please try again\n"));
+}
+
+fn message_to_k1abc() -> Composition {
+    let dst = message::Destination::Station { to: "K1ABC".into(), at: None };
+    Composition { kind: message::Type::Personal, dst, subject: None }
+}
+
+#[tokio::test]
+async fn a_message_that_is_not_stored_is_said_to_be_lost() {
+    let dir = tempfile::tempdir().unwrap();
+    let nowhere = urf::dial::Address::Unix(dir.path().join("messagesd.sock"));
+    let client = messagesd_client::Client::at(&nowhere);
+    let mut ui = TestBbs::over(Served { client, stores: stores() }).ui("N7LEM");
+
+    assert_eq!(
+        ui.store_message(&message_to_k1abc(), "Hi", "Hello").await,
+        said("*** System error: the message was not stored and must be written again.\n")
+    );
+}
+
+#[tokio::test]
+async fn a_stored_message_is_said_to_be_stored_when_its_places_cannot_be_read() {
+    let dir = tempfile::tempdir().unwrap();
+    let served = served_in(dir.path(), &urf::station::testing::id("N7LEM"));
+    make_places_unreadable(dir.path());
+    let stores = served.stores.clone();
+    let mut ui = TestBbs::over(served).ui("N7LEM");
+
+    let answer = ui.store_message(&message_to_k1abc(), "Hi", "Hello").await;
+
+    assert_eq!(answer, said("Message saved.\n"));
+    let stored = stores.messages.get_header(message::Id(1)).unwrap().unwrap();
+    assert_eq!(stored.subject, "Hi");
 }

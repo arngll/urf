@@ -72,6 +72,16 @@ pub fn served_in(storage: &Path, bbs: &station::Id) -> Served {
     served_as(opened(storage, bbs), station(bbs))
 }
 
+pub fn make_places_unreadable(storage: &Path) {
+    let db = rusqlite::Connection::open(storage.join("messages.db")).expect("the database");
+    db.execute_batch(
+        "CREATE TRIGGER no_number AFTER INSERT ON places BEGIN \
+             UPDATE places SET number = 0 WHERE rowid = NEW.rowid; \
+         END;",
+    )
+    .expect("the trigger");
+}
+
 pub fn served_with(mail: MailConfig) -> Served {
     served_as(stores(), Station { mail: Some(mail), ..station(&id("N7LEM")) })
 }
