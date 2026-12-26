@@ -1562,8 +1562,8 @@ mod tests {
         assert_eq!(copy, ServerCopy::Delete);
         let bulletin = stores.messages.get_header(message::Id(1)).unwrap().unwrap();
         assert_eq!(
-            (bulletin.msg_type, bulletin.dst, bulletin.held),
-            (message::Type::Bulletin, station("ALLUSA", ""), true)
+            (bulletin.held(), bulletin.msg_type, bulletin.dst),
+            (true, message::Type::Bulletin, station("ALLUSA", ""))
         );
         assert_eq!(
             stores.messages.read_body(message::Id(2)).unwrap(),
@@ -1580,8 +1580,8 @@ mod tests {
         assert_eq!(copy, ServerCopy::Delete);
         let traffic = stores.messages.get_header(message::Id(1)).unwrap().unwrap();
         assert_eq!(
-            (traffic.msg_type, traffic.dst, traffic.held),
-            (message::Type::Traffic, station("W1AW", ""), true)
+            (traffic.held(), traffic.msg_type, traffic.dst),
+            (true, message::Type::Traffic, station("W1AW", ""))
         );
         assert_eq!(
             stores.messages.read_body(message::Id(2)).unwrap(),
