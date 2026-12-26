@@ -10,7 +10,7 @@
 //!
 //! - `INBOX` — messages in the authenticated user's own area
 //! - `SENT` — messages the authenticated user sent
-//! - `<CATEGORY>` — bulletin messages by category
+//! - `#bbs/<CATEGORY>` — bulletin messages by category
 //!
 //! ## UID mapping
 //!

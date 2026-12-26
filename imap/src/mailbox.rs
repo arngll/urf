@@ -1,7 +1,5 @@
 // SPDX-License-Identifier: ISC
 
-use std::num::NonZeroU32;
-
 use messagesd_client::Error;
 use messagesd_client::message::Requester;
 use urf::station;
@@ -9,20 +7,12 @@ use urf_mail::message::Area;
 
 const INBOX: &str = "INBOX";
 
-const USERS_UIDS: NonZeroU32 = NonZeroU32::MIN;
-
-const BULLETIN_UIDS: NonZeroU32 = USERS_UIDS.saturating_add(1);
+const BULLETINS: &str = "#bbs";
 
 pub(crate) struct Mailboxes {
     user: station::Callsign,
-    areas: Vec<Area>,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum NotCreatable {
-    Exists,
-    UnderAnother,
-    Unnameable,
+    own: Vec<Area>,
+    bulletin_areas: Vec<Area>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -48,81 +38,57 @@ impl Mailboxes {
         made: impl IntoIterator<Item = Area>,
         bulletin_areas: impl IntoIterator<Item = Area>,
     ) -> Self {
-        let bulletin_areas = bulletin_areas.into_iter().filter(|area| !area.is_of(&user));
-        let areas = [Area::of_user(&user), Area::sent_by(&user)]
-            .into_iter()
-            .chain(made)
-            .chain(bulletin_areas)
-            .collect();
-        let mut mailboxes = Self { user, areas };
-        let named: Vec<Area> =
-            mailboxes.areas.iter().filter(|area| mailboxes.is_named(area)).cloned().collect();
-        mailboxes.areas = named;
-        mailboxes
+        let made = made.into_iter().filter(|area| area.levels().nth(1) != Some(INBOX));
+        let own = [Area::of_user(&user), Area::sent_by(&user)].into_iter().chain(made).collect();
+        let bulletin_areas = bulletin_areas.into_iter().filter(|area| !area.is_of(&user)).collect();
+        Self { user, own, bulletin_areas }
     }
 
-    fn is_named(&self, area: &Area) -> bool {
-        self.find(&name_of(area, &self.user)) == Some(area)
-    }
-
-    pub(crate) fn find(&self, name: &str) -> Option<&Area> {
-        let own = own_area(name, &self.user)?;
-        let from_the_root = path(name)?;
-        [own, from_the_root]
-            .iter()
-            .find_map(|wanted| self.areas.iter().find(|area| *area == wanted))
-    }
-
-    pub(crate) fn creatable(&self, name: &str) -> Result<Area, NotCreatable> {
-        let area = own_area(name, &self.user).ok_or(NotCreatable::Unnameable)?;
-        if self.find(&name_of(&area, &self.user)).is_some() {
-            return Err(NotCreatable::Exists);
-        }
-        let mut above = std::iter::successors(area.above(), Area::above);
-        if above.any(|above| self.is_name_of_another(&above)) {
-            return Err(NotCreatable::UnderAnother);
-        }
-        Ok(area)
-    }
-
-    fn is_name_of_another(&self, area: &Area) -> bool {
-        self.find(&name_of(area, &self.user)).is_some_and(|found| found != area)
+    pub(crate) fn find(&self, name: &str) -> Option<Area> {
+        let area = area_named(name, &self.user)?;
+        (self.own.contains(&area) || self.bulletin_areas.contains(&area)).then_some(area)
     }
 
     pub(crate) fn matching(&self, pattern: &str) -> Vec<Name> {
         if pattern.is_empty() {
             return vec![Name { text: String::new(), selectable: false }];
         }
-        self.areas
+        let mailbox = |area| Name { text: name_of(area, &self.user), selectable: true };
+        let above_the_bulletin_areas = (!self.bulletin_areas.is_empty())
+            .then(|| Name { text: BULLETINS.to_owned(), selectable: false });
+        self.own
             .iter()
-            .map(|area| name_of(area, &self.user))
-            .filter(|text| matches(pattern, text))
-            .map(|text| Name { text, selectable: true })
+            .map(mailbox)
+            .chain(above_the_bulletin_areas)
+            .chain(self.bulletin_areas.iter().map(mailbox))
+            .filter(|name| matches(pattern, &name.text))
             .collect()
     }
 }
 
-pub(crate) fn uid_validity(area: &Area, user: &station::Callsign) -> NonZeroU32 {
-    if area.is_of(user) { USERS_UIDS } else { BULLETIN_UIDS }
+pub(crate) fn bulletins_prefix() -> String {
+    format!("{BULLETINS}/")
 }
 
 fn name_of(area: &Area, user: &station::Callsign) -> String {
     if *area == Area::of_user(user) {
         return INBOX.to_owned();
     }
-    let above_the_name = usize::from(area.is_of(user));
-    area.levels().skip(above_the_name).collect::<Vec<_>>().join("/")
+    if area.is_of(user) {
+        return area.levels().skip(1).collect::<Vec<_>>().join("/");
+    }
+    format!("{BULLETINS}{area}")
 }
 
-fn own_area(name: &str, user: &station::Callsign) -> Option<Area> {
-    let path = path(name)?;
-    let is_from_the_users_own = path.levels().next() == Some(INBOX) || path.is_of(user);
-    let under = path.levels().skip(usize::from(is_from_the_users_own));
+pub(crate) fn area_named(name: &str, user: &station::Callsign) -> Option<Area> {
+    let path: Area = format!("/{name}").parse().ok()?;
+    let mut levels = path.levels().peekable();
+    if levels.next_if(|top| top.eq_ignore_ascii_case(BULLETINS)).is_some() {
+        let area: Area = levels.collect::<Vec<_>>().join("/").parse().ok()?;
+        return (!area.is_of(user)).then_some(area);
+    }
+    let under = levels.skip_while(|level| *level == INBOX);
     std::iter::once(user.as_str()).chain(under).collect::<Vec<_>>().join("/").parse().ok()
-}
-
-fn path(name: &str) -> Option<Area> {
-    format!("/{name}").parse().ok()
 }
 
 fn matches(pattern: &str, name: &str) -> bool {

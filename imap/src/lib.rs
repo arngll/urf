@@ -3,7 +3,7 @@
 //! IMAP4rev1 server for BBS message store access.
 //!
 //! Provides IMAP access to a user's own area (INBOX) and bulletin categories
-//! (`<CATEGORY>`).  A client can mark messages read or deleted
+//! (`#bbs/<CATEGORY>`).  A client can mark messages read or deleted
 //! but cannot add any.  Message UIDs are the store's
 //! `message::Number` values.
 //!

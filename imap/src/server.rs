@@ -16,6 +16,7 @@ use imap_next::imap_types::core::{
 };
 use imap_next::imap_types::datetime::DateTime;
 use imap_next::imap_types::envelope::{Address, Envelope};
+use imap_next::imap_types::extensions::namespace::Namespace;
 use imap_next::imap_types::fetch::{
     MacroOrMessageDataItemNames, MessageDataItem, MessageDataItemName, Part, Section,
 };
@@ -98,7 +99,8 @@ pub async fn serve(
                 let tag = command.tag;
                 match command.body {
                     CommandBody::Capability => {
-                        let capabilities = vec![Capability::Imap4Rev1, Capability::Move];
+                        let capabilities =
+                            vec![Capability::Imap4Rev1, Capability::Move, Capability::Namespace];
                         conn.server
                             .enqueue_data(Data::Capability(capabilities.try_into().unwrap()));
                         enqueue_ok(&mut conn.server, tag, "CAPABILITY completed");
@@ -163,6 +165,7 @@ impl Connection<'_> {
             CommandBody::Status { mailbox, item_names } => {
                 self.status(tag, mailbox, &item_names).await
             }
+            CommandBody::Namespace => self.namespace(tag),
             CommandBody::Noop => {
                 self.refresh().await;
                 enqueue_ok(&mut self.server, tag, "NOOP completed");
@@ -230,7 +233,7 @@ impl Connection<'_> {
         mailbox: &Mailbox<'_>,
     ) -> Option<Area> {
         let mailboxes = self.mailboxes(tag, operator).await?;
-        let found = mailboxes.find(&mailbox_name(mailbox)).cloned();
+        let found = mailboxes.find(&mailbox_name(mailbox));
         if found.is_none() {
             enqueue_no(&mut self.server, tag.clone(), "No such mailbox");
         }
@@ -331,6 +334,22 @@ impl Connection<'_> {
         enqueue_ok(&mut self.server, tag, completed);
     }
 
+    fn namespace(&mut self, tag: Tag) {
+        if self.authenticated(&tag).is_none() {
+            return;
+        }
+        let under = |prefix: String| {
+            let prefix = IString::try_from(prefix).unwrap();
+            vec![Namespace::new(prefix, Some(QuotedChar::try_from('/').unwrap()))]
+        };
+        self.server.enqueue_data(Data::Namespace {
+            personal: under(String::new()),
+            other: Vec::new(),
+            shared: under(mailbox::bulletins_prefix()),
+        });
+        enqueue_ok(&mut self.server, tag, "NAMESPACE completed");
+    }
+
     async fn refresh(&mut self) {
         let Some((operator, area)) = self.session.selection() else { return };
         let messages = match session::load_mailbox(self.messages, operator, area).await {
@@ -372,14 +391,13 @@ impl Connection<'_> {
         let uid_next = session::uid_next(&msgs);
         let unseen = session::first_unseen(&msgs);
         let permanent = permanent_flags(access, session::keeps_seen(&area, &operator));
-        let uid_validity = mailbox::uid_validity(&area, &operator);
         self.session.select(area, access, msgs);
 
         self.server.enqueue_data(Data::Exists(count));
         self.server.enqueue_data(Data::Recent(0));
         self.server.enqueue_data(Data::Flags(vec![Flag::Seen, Flag::Deleted]));
         let mut codes = vec![
-            (Code::UidValidity(uid_validity), "UIDs valid"),
+            (Code::UidValidity(NonZeroU32::MIN), "UIDs valid"),
             (Code::UidNext(uid_next), "Predicted next UID"),
         ];
         if let Some(unseen) = unseen {
@@ -652,7 +670,6 @@ impl Connection<'_> {
         let count = u32::try_from(msgs.len()).unwrap_or(u32::MAX);
         let uid_next = session::uid_next(&msgs);
         let unseen = session::unseen(&msgs);
-        let uid_validity = mailbox::uid_validity(&area, &operator);
         let items: Vec<StatusDataItem> = item_names
             .iter()
             .filter_map(|name| match name {
@@ -660,7 +677,9 @@ impl Connection<'_> {
                 StatusDataItemName::Recent => Some(StatusDataItem::Recent(0)),
                 StatusDataItemName::Unseen => Some(StatusDataItem::Unseen(unseen)),
                 StatusDataItemName::UidNext => Some(StatusDataItem::UidNext(uid_next)),
-                StatusDataItemName::UidValidity => Some(StatusDataItem::UidValidity(uid_validity)),
+                StatusDataItemName::UidValidity => {
+                    Some(StatusDataItem::UidValidity(NonZeroU32::MIN))
+                }
                 StatusDataItemName::Deleted | StatusDataItemName::DeletedStorage => None,
             })
             .collect();

@@ -10,7 +10,9 @@ use urf_mail::message::{Area, Name};
 use super::{
     Connection, Tag, enqueue_bad, enqueue_no, enqueue_ok, mailbox_name, sequence_set_to_ranges,
 };
-use crate::mailbox::NotCreatable;
+use crate::mailbox;
+
+const EXISTS: &str = "There is already such a mailbox";
 
 const UNNAMEABLE: &str = "Each level of a mailbox's name is a letter and then letters, digits, \
                           - or _, and is not SENT";
@@ -27,20 +29,21 @@ impl Connection<'_> {
         let name = mailbox_name(mailbox);
         let name = name.strip_suffix('/').unwrap_or(&name);
         let Some(mailboxes) = self.mailboxes(&tag, &operator).await else { return };
-        let area = match mailboxes.creatable(name) {
-            Ok(area) => area,
-            Err(why) => {
-                enqueue_no(&mut self.server, tag, not_creatable(why));
-                return;
-            }
+        if mailboxes.find(name).is_some() {
+            enqueue_no(&mut self.server, tag, EXISTS);
+            return;
+        }
+        let Some(area) = mailbox::area_named(name, &operator) else {
+            enqueue_no(&mut self.server, tag, UNNAMEABLE);
+            return;
         };
         match self.messages.make_area(&area, Requester::User(operator)).await {
             Ok(()) => enqueue_ok(&mut self.server, tag, "CREATE completed"),
             Err(Error::Refused(Refusal::AreaExists(_))) => {
-                enqueue_no(&mut self.server, tag, not_creatable(NotCreatable::Exists));
+                enqueue_no(&mut self.server, tag, EXISTS);
             }
-            Err(Error::Refused(Refusal::NotMakeable(_))) => {
-                enqueue_no(&mut self.server, tag, not_creatable(NotCreatable::Unnameable));
+            Err(Error::Refused(Refusal::NotMakeable(_) | Refusal::AreaNotYours(_))) => {
+                enqueue_no(&mut self.server, tag, UNNAMEABLE);
             }
             Err(e) => {
                 log::error!("IMAP CREATE error: {e}");
@@ -121,7 +124,7 @@ impl Connection<'_> {
         let chosen = self.session.resolve_set(&ranges, uid);
         let names = self.session.names(area, &chosen);
         let mailboxes = self.mailboxes(tag, &operator).await?;
-        let Some(into) = mailboxes.find(&mailbox_name(mailbox)).cloned() else {
+        let Some(into) = mailboxes.find(&mailbox_name(mailbox)) else {
             self.refuse_missing(tag.clone());
             return None;
         };
@@ -155,13 +158,5 @@ impl Connection<'_> {
             }
         };
         enqueue_no(&mut self.server, tag, text);
-    }
-}
-
-fn not_creatable(why: NotCreatable) -> &'static str {
-    match why {
-        NotCreatable::Exists => "There is already such a mailbox",
-        NotCreatable::UnderAnother => "A mailbox cannot be made under that one",
-        NotCreatable::Unnameable => UNNAMEABLE,
     }
 }

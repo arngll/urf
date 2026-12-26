@@ -152,8 +152,8 @@ hierarchy:
 - An IMAP mailbox's name has `/` as the hierarchy delimiter.  The user's own
   area is `INBOX`, which IMAP requires, and an area under it is named by its
   path from there, so `/N7LEM/SENT` is `SENT` to N7LEM.  A bulletin area is
-  named by its path without the `/` that begins it: `WX`.  "Mailboxes" has
-  the rule in full.
+  named by its path after `#bbs`, so `/WX` is `#bbs/WX`.  "Mailboxes" has the
+  rule in full.
 - An FTP or SFTP directory is the path.  The root lists the areas of one
   level that the user may read, which are their own and the bulletin
   areas; `/N7LEM` holds N7LEM's mail and the directory `SENT`.
@@ -368,39 +368,35 @@ level.  This holds for every area under the user's own, however it was made:
 its mailbox is named by its path from the user's own area.  `/KZ2X/NETS/HF`
 is `NETS/HF`, and the sent area, which nobody makes, is `SENT`.
 
-`LIST` gives each mailbox under that one name.  The same name with `INBOX/`
-before it finds the same mailbox in every command, so a client that creates
-or selects `INBOX/Trash` gets `/KZ2X/TRASH`, but `LIST` does not give that
-name.  The area's path without its first `/`, `KZ2X/TRASH`, finds it too.
-The alternative is to list each mailbox under the name it was made with,
-whether under `INBOX` or beside it.  `messagesd` would have to keep that name
-with each area, and an area made at the BBS would have none.
+A bulletin area is under `#bbs`: `/WX` is `#bbs/WX`.  IMAP has names that
+begin with `#` for a second namespace (RFC 3501, 5.1.2), and `bbs` is the word
+NNTP already puts before these areas.  A level that a user makes begins with
+a letter, so no mailbox of a user's can have the name of a bulletin area, and
+KZ2X can make `WX`, or `WX/LOCAL`, beside `#bbs/WX`.  `#bbs` itself holds no
+messages, and `LIST` gives it with `\Noselect` when there is a bulletin area
+under it, so that a client which asks for one level at a time finds the way
+down.  The `NAMESPACE` command (RFC 2342) says that the user's mailboxes are at
+the top and that the shared ones are under `#bbs/`.
+
+`LIST` gives each mailbox one name.  `INBOX/` before the name of a user's
+mailbox adds nothing, because some clients put every mailbox they make under
+`INBOX`: `INBOX/Trash` is `/KZ2X/TRASH` in every command, and `LIST` gives it as
+`TRASH`.  The alternative is to list each mailbox under the name it was made
+with.  `messagesd` would have to keep that name with each area, and an area
+made at the BBS would have none.
+
+One name under a user's own area is therefore not available in IMAP, and it
+is `INBOX`.  A client cannot make `/KZ2X/INBOX`, since `INBOX/INBOX` is `INBOX`
+again, and if it is made at the BBS then neither it nor what is under it is a
+mailbox.
 
 Names are in uppercase in `LIST`, because the levels of an area's name are,
 and a name in a command or a pattern may be in any case.  A client that made
 `Trash` is given `TRASH`, and may go on calling it `Trash`.
 
-A user's area and a bulletin area can have the same name: `/KZ2X/WX` and
-`/WX` are both `WX`.  One name finds one mailbox, and the user's own is
-looked for first.  An area is a mailbox only if its name finds it, so
-while `/KZ2X/WX` exists KZ2X's IMAP client does not see the bulletins to
-`WX`, which are still at the BBS and in the station's other programs.  The
-other order would let anyone who sends a bulletin to `TRASH` put it in place
-of a user's trash.  By the same rule an area made elsewhere as `/KZ2X/INBOX`
-is no mailbox, because `INBOX` finds `/KZ2X`.
-
-`CREATE` does not make an area that would hide another mailbox or be hidden
-by one.  A name that `LIST` already gives is refused as existing, whether it
-is `INBOX`, a mailbox the user made or a bulletin area's, and so is that name
-with `INBOX/` before it.  A mailbox is not made under a bulletin area's,
-because `WX/LOCAL` would make `/KZ2X/WX` above it.  `CREATE Sent` is refused as
-existing for the same reason as the others: `SENT` is there, and it is the
-mailbox the client is looking for.
-
-A name that is a bulletin area's at one time may be a user's at another, and
-the numbers of the two areas have nothing to do with each other.  The user's
-mailboxes therefore have the UIDVALIDITY 1 and the bulletin areas' have 2,
-which tells a client that remembers UIDs under the name to forget them.
+`CREATE` refuses a name that is already a mailbox's as existing, and `Sent` is
+one: `SENT` is there, and it is the mailbox the client is looking for.  It
+makes nothing under `#bbs`, because a user makes areas only under their own.
 
 ## Order of work
 
@@ -504,6 +500,6 @@ otherwise, are these.
   a year alone.
 - In IMAP every area under the user's own is a mailbox of the first level or
   under one, the sent area with them, and `LIST` gives none under `INBOX`.
-- A user's area hides a bulletin area of the same name from that user's IMAP
-  client.
+- In IMAP the bulletin areas are under `#bbs`, and not beside the user's
+  mailboxes.
 - `LIST` gives names in uppercase, whatever case the client made them in.
