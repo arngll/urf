@@ -210,6 +210,8 @@ pub fn command_and_args(line: &str) -> (String, &str) {
 mod tests {
     use rustix::io::Errno;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::TcpSocket;
+    use tokio::sync::mpsc;
 
     use super::*;
 
@@ -232,6 +234,62 @@ mod tests {
     fn accepting_goes_on_at_once_after_an_error_that_was_one_connections_own() {
         assert_eq!(pause_after_errno(Errno::CONNABORTED), None);
         assert_eq!(pause_after(&std::io::Error::other("not from the system")), None);
+    }
+
+    async fn greet(mut stream: TcpStream, ended: mpsc::UnboundedSender<()>) {
+        stream.write_all(b"hello").await.unwrap();
+        stream.read_to_end(&mut Vec::new()).await.unwrap();
+        ended.send(()).unwrap();
+    }
+
+    async fn greeting() -> (SocketAddr, mpsc::UnboundedReceiver<()>) {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let local = listener.local_addr().unwrap();
+        let (ended, endings) = mpsc::unbounded_channel();
+        tokio::spawn(async move {
+            let cancel = CancellationToken::new();
+            accept(listener, "greeting", &cancel, |stream, _| greet(stream, ended.clone())).await;
+        });
+        (local, endings)
+    }
+
+    async fn connected(from: [u8; 4], to: SocketAddr) -> (TcpStream, String) {
+        let socket = TcpSocket::new_v4().unwrap();
+        socket.bind(SocketAddr::from((from, 0))).unwrap();
+        let mut stream = socket.connect(to).await.unwrap();
+        let mut heard = [0u8; 5];
+        let count = stream.read(&mut heard).await.unwrap();
+        (stream, String::from_utf8(heard[..count].to_vec()).unwrap())
+    }
+
+    async fn thirty_two_served(local: SocketAddr) -> Vec<TcpStream> {
+        let mut served = Vec::new();
+        for _ in 0..32 {
+            let (stream, heard) = connected([127, 0, 0, 1], local).await;
+            assert_eq!(heard, "hello");
+            served.push(stream);
+        }
+        served
+    }
+
+    #[tokio::test]
+    async fn the_33rd_connection_from_one_address_is_closed_and_another_address_is_served() {
+        let (local, _endings) = greeting().await;
+        let _served = thirty_two_served(local).await;
+        assert_eq!(connected([127, 0, 0, 1], local).await.1, "");
+        assert_eq!(connected([127, 0, 0, 2], local).await.1, "hello");
+    }
+
+    #[tokio::test]
+    async fn an_address_with_32_connections_is_served_again_when_one_of_them_ends() {
+        let (local, mut endings) = greeting().await;
+        let mut served = thirty_two_served(local).await;
+        assert_eq!(connected([127, 0, 0, 1], local).await.1, "");
+        drop(served.pop());
+        endings.recv().await.unwrap();
+        let (_again, heard) = connected([127, 0, 0, 1], local).await;
+        assert_eq!(heard, "hello");
+        assert_eq!(connected([127, 0, 0, 1], local).await.1, "");
     }
 
     #[tokio::test]
