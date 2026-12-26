@@ -23,7 +23,7 @@ trap 'rm -rf "$fixture"' EXIT HUP INT TERM
 
 f=$fixture
 mkdir -p "$f/tools" "$f/.config" "$f/packetd/src" "$f/twgpu/src" \
-  "$f/twmodem/src" "$f/twmodem/tests" "$f/stubs/linbpq" "$f/stubs/empty" \
+  "$f/twmodem/src" "$f/twmodem/tests" "$f/testutil/src" "$f/testutil/tests" "$f/stubs/linbpq" "$f/stubs/empty" \
   "$f/stubs/linbpq-src" "$f/stubs/direwolf-src/src" "$f/stubs/path" "$f/stationd/src" "$f/ubbnode/src" \
   "$f/interop/src" "$f/interop/tests" || exit 1
 cp tools/interop.sh tools/test-report.jq tools/diagnostics.jq "$f/tools/" || exit 1
@@ -72,15 +72,16 @@ chmod +x "$f/tools/linux-vm.sh"
 
 cat >"$f/Cargo.toml" <<'EOF'
 [workspace]
-members = ["interop", "packetd", "stationd", "librax25", "twgpu", "twmodem", "ubbnode"]
+members = ["interop", "packetd", "stationd", "librax25", "testutil", "twgpu", "twmodem", "ubbnode"]
 resolver = "2"
 EOF
-for p in interop packetd stationd librax25 twgpu twmodem ubbnode; do
+for p in interop packetd stationd librax25 testutil twgpu twmodem ubbnode; do
   printf '[package]\nname = "%s"\nversion = "0.0.0"\nedition = "2021"\n' "$p" \
     >"$f/$p/Cargo.toml"
 done
 printf '[lib]\nname = "rax25"\ncrate-type = ["cdylib"]\n' >>"$f/librax25/Cargo.toml"
 : >"$f/twmodem/src/lib.rs"
+: >"$f/testutil/src/lib.rs"
 : >"$f/stationd/src/lib.rs"
 : >"$f/ubbnode/src/lib.rs"
 : >"$f/interop/src/lib.rs"
@@ -254,6 +255,13 @@ cat >"$f/twmodem/tests/psk_clean.rs" <<'EOF'
 #[ignore]
 fn a_known_failure() {
     panic!("known failure");
+}
+EOF
+cat >"$f/testutil/tests/coverage_gate.rs" <<'EOF'
+#[test]
+#[ignore]
+fn coverage_self_test_holds() {
+    panic!("not a live test");
 }
 EOF
 git -C "$f" init -q || exit 1
@@ -493,8 +501,8 @@ report=$(jq -nc --arg f "$f" --argjson cached "$cached" --argjson built "$built"
   def found: {packetd: .report.packetd, linbpq: .report.linbpq, jnos2: .report.jnos2,
               missing: .report.missing,
               missing_dependency: .report.tests.missing_dependency};
-  def skipped: ["packetd sim_tests::seeds", "twgpu needs_a_gpu",
-                "twmodem::psk_clean a_known_failure"];
+  def skipped: ["packetd sim_tests::seeds", "testutil::coverage_gate coverage_self_test_holds",
+                "twgpu needs_a_gpu", "twmodem::psk_clean a_known_failure"];
   def needs($binary; $test; $needs): {test: "\($binary) \($test)", needs: $needs};
   def linbpq_tests: ["ipgated", "packetd::digipeat", "packetd", "stationd"]
     | map(needs("interop::linbpq"; "\(.)::stands_linbpq_up"; "linbpq"));
