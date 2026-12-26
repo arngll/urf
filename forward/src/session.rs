@@ -367,17 +367,33 @@ impl SendingMbl {
         said.push_str(entry.title());
         said.push('\r');
         let mut bytes = said.into_bytes();
-        bytes.extend_from_slice(&entry.body);
+        bytes.extend_from_slice(&without_end_marks(&entry.body));
         if !bytes.ends_with(b"\r") && !bytes.ends_with(b"\n") {
             bytes.push(b'\r');
         }
         if self.ctrl_z {
-            bytes.push(0x1a);
+            bytes.push(CTRL_Z);
         } else {
-            bytes.extend_from_slice(b"/EX\r");
+            bytes.extend_from_slice(END_LINE);
+            bytes.push(b'\r');
         }
         bytes
     }
+}
+
+const CTRL_Z: u8 = 0x1a;
+const END_LINE: &[u8] = b"/EX";
+
+fn without_end_marks(body: &[u8]) -> Vec<u8> {
+    let body: Vec<u8> = body.iter().copied().filter(|octet| *octet != CTRL_Z).collect();
+    let mut text = Vec::with_capacity(body.len());
+    for line in body.split_inclusive(|octet| matches!(octet, b'\r' | b'\n')) {
+        if line.trim_ascii().eq_ignore_ascii_case(END_LINE) {
+            text.push(b'>');
+        }
+        text.extend_from_slice(line);
+    }
+    text
 }
 
 /// A forward session phase that processes binary (raw byte) input.

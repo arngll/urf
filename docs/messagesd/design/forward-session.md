@@ -282,8 +282,15 @@ exchange between two BBSes in TLA+.
   is the one that the FBB transfer header has, which is the subject, or
   the BID when the message has no subject.  A partner takes the end mark
   only on a line of its own, so a body that does not end with a line end
-  is given one.  At the prompt after the last message we say `B` and
-  disconnect.
+  is given one.  An end mark in the body itself would end the message
+  early, and the partner would run the rest as commands from this
+  station.  A line of the body that is `/EX` alone, in any case and with
+  or without spaces around it, is therefore sent with a `>` in front, and
+  a Ctrl-Z in the body is left out.  A space in front would not do: a
+  station that trims a line before it compares it, as our own BBS does,
+  would still take it for the end mark.  Both are done whichever
+  end mark the partner uses.  At the prompt after the last message we
+  say `B` and disconnect.
 
 The two DIDADIT phases share one driver, which turns what the DIDADIT
 session sends and how it fails into the session's actions, and hands
