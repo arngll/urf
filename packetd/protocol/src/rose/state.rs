@@ -265,6 +265,12 @@ enum Interrupts {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum InterruptIn {
+    NoneIn,
+    Unconfirmed,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Unreadable {
     Unidentifiable,
     NoType,
@@ -307,9 +313,9 @@ impl Effects {
 
 /// A virtual call.
 ///
-/// The four booleans are independent flags, each set and cleared by
+/// The three booleans are independent flags, each set and cleared by
 /// its own event (an acknowledgment owed, the peer busy, this end
-/// busy, an interrupt unconfirmed); none is a state of another,
+/// busy); none is a state of another,
 /// so they are not an enum.
 #[derive(Debug)]
 pub struct Call {
@@ -333,7 +339,7 @@ pub struct Call {
     /// Data the window has not yet taken.
     outbox: VecDeque<Piece>,
     interrupts: Interrupts,
-    interrupt_unconfirmed: bool,
+    interrupt_in: InterruptIn,
     again: usize,
     sent_again: u64,
     /// The session has said goodbye and the CLEAR REQUEST is waiting
@@ -409,7 +415,7 @@ impl Call {
             kept_without_room: None,
             outbox: VecDeque::new(),
             interrupts: Interrupts::NoneOut,
-            interrupt_unconfirmed: false,
+            interrupt_in: InterruptIn::NoneIn,
             again: 0,
             sent_again: 0,
             goodbye: None,
@@ -634,12 +640,13 @@ impl Call {
     }
 
     pub fn interrupt_unconfirmed(&self) -> bool {
-        self.interrupt_unconfirmed
+        self.interrupt_in == InterruptIn::Unconfirmed
     }
 
     pub fn confirm_interrupt(&mut self) -> Effects {
         let mut out = Effects::default();
-        if std::mem::take(&mut self.interrupt_unconfirmed) {
+        let was = std::mem::replace(&mut self.interrupt_in, InterruptIn::NoneIn);
+        if was == InterruptIn::Unconfirmed {
             out.transmit.push(self.packet(PacketBody::InterruptConfirmation));
         }
         out
@@ -726,11 +733,11 @@ impl Call {
             PacketBody::Data { ns, nr, q, more, data } => {
                 self.on_data(DataPacket { ns: *ns, nr: *nr, q: *q, more: *more, data }, out);
             }
-            PacketBody::Interrupt { .. } if self.interrupt_unconfirmed => {
+            PacketBody::Interrupt { .. } if self.interrupt_unconfirmed() => {
                 self.reset_for_error(UNAUTHORIZED_INTERRUPT, out);
             }
             PacketBody::Interrupt { data } => {
-                self.interrupt_unconfirmed = true;
+                self.interrupt_in = InterruptIn::Unconfirmed;
                 out.timers.idle = self.idle_start();
                 out.tell(Indication::Interrupt(data.clone()));
             }
@@ -997,7 +1004,7 @@ impl Call {
     fn clear_queues(&mut self, out: &mut Effects) {
         self.outbox.clear();
         self.again = 0;
-        self.interrupt_unconfirmed = false;
+        self.interrupt_in = InterruptIn::NoneIn;
         self.window.restart();
         if self.goodbye.take().is_some() {
             out.timers.goodbye = Some(TimerChange::Stop);
@@ -1006,7 +1013,7 @@ impl Call {
 
     fn zero(&mut self) {
         self.interrupts = Interrupts::NoneOut;
-        self.interrupt_unconfirmed = false;
+        self.interrupt_in = InterruptIn::NoneIn;
         self.rejects = 0;
         self.window.restart();
         self.vr = Seq::zero(Mod8);
