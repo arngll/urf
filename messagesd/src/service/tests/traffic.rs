@@ -4,10 +4,12 @@ use jiff::civil::date;
 use messagesd_client::traffic::{
     Act, Backlog, Claim, Claims, Disposition, Handled, Kind, Period, Radiogram, Report, Step, Tally,
 };
+use urf_config::{ForwardRemoteConfig, MailConfig};
 use urf_mail::message::Type;
 use urf_mail::message::testing::{NOW as STATION_NOW, entry};
 
 use super::*;
+use crate::test_util::served_with;
 
 const ONE: message::Id = message::Id(1);
 
@@ -254,6 +256,26 @@ async fn a_reroute_leaves_a_radiogram_that_is_claimed_or_done_where_it_is() {
     store.mark_done(done).unwrap();
     assert_eq!(store.unroute_unsent().unwrap(), [unclaimed]);
     assert_eq!(board.queue().await.len(), 1);
+}
+
+#[tokio::test]
+async fn a_reroute_leaves_a_claimed_radiogram_that_is_on_hold_where_it_is() {
+    let route = ForwardRemoteConfig {
+        to_calls: vec!["19147".into()],
+        ..ForwardRemoteConfig::new(partner("W1AW"))
+    };
+    let partners = vec![route];
+    let mail = MailConfig { forward_remotes: partners.clone(), ..MailConfig::default() };
+    let board = Board { served: served_with(mail) };
+    assert_eq!(board.arrives(Type::Traffic, NOW), ONE);
+    let store = &board.served.stores.messages;
+    board.does(k1abc(), Act::Claimed).await;
+    store.hold_message(ONE).unwrap();
+    assert_eq!(board.served.client.forward(&partners).reroute().await.unwrap(), 0);
+    store.unhold_message(ONE).unwrap();
+    assert_eq!(store.pending_for_remote(&partner("W1AW")).unwrap(), []);
+    let claim = Claim { by: who("K1ABC"), since: STATION_NOW };
+    assert_eq!(board.queue().await, [(1, Some(claim), None)]);
 }
 
 #[tokio::test]
