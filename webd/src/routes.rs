@@ -931,8 +931,6 @@ mod tests {
     fn station_kept_in(dir: &std::path::Path) -> testkit::messagesd::TestStation {
         let mut config = urf_config::testing::config_with_bbs();
         config.storage.config_file_path = Some(dir.join("station.kdl"));
-        let bbs = config.services.as_mut().and_then(|services| services.bbs.as_mut());
-        bbs.unwrap().data_dir = dir.to_owned();
         testkit::messagesd::spawn_station_with_config(config).0
     }
 

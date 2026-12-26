@@ -1156,7 +1156,6 @@ mod config_tests {
         assert_eq!(mail.lifetimes.traffic, 30);
         assert_eq!(mail.lifetimes.bid, 60);
         assert_eq!(mail.maint, None, "no maint stanza, so no maintenance");
-        assert_eq!(mail.data_dir, std::path::Path::new("./mail"));
     }
 
     // ── FtpConfig::default_passive_ports ─────────────────────────

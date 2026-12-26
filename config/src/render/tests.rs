@@ -439,7 +439,6 @@ fn wp() -> impl Strategy<Value = cfg::WpConfig> {
 }
 
 type MailSettings = (
-    PathBuf,
     bool,
     Option<station::Id>,
     Option<cfg::WpConfig>,
@@ -451,7 +450,6 @@ type MailSettings = (
 
 fn mail_settings(continents: ha::Continents) -> impl Strategy<Value = MailSettings> {
     (
-        path(),
         any::<bool>(),
         option::of(any::<station::Id>()),
         option::of(wp()),
@@ -494,7 +492,7 @@ fn mail() -> BoxedStrategy<MailConfig> {
         .prop_flat_map(|continents| {
             (mail_settings(continents), mail_rest(continents)).prop_map(
                 move |(
-                    (data_dir, srp, operator, wp, lifetimes, maint, beacon, hierarchical_address),
+                    (srp, operator, wp, lifetimes, maint, beacon, hierarchical_address),
                     (
                         forward_personal_to_many,
                         sys_messages_to_sysop,
@@ -506,7 +504,6 @@ fn mail() -> BoxedStrategy<MailConfig> {
                         abtp,
                     ),
                 )| MailConfig {
-                    data_dir,
                     srp,
                     operator,
                     wp,

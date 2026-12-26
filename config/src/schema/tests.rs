@@ -365,6 +365,14 @@ fn srp_is_the_bbs_s_own() {
 }
 
 #[test]
+fn a_directory_for_the_messages_of_the_bbs_is_not_accepted() {
+    assert_eq!(
+        report("services { bbs { data_dir \"/var/lib/ubbnode/mail\" } }"),
+        Some(refusal("line 1: unknown key \"data_dir\" in services > bbs"))
+    );
+}
+
+#[test]
 fn the_days_that_packet_logs_are_kept_are_not_accepted() {
     assert_eq!(
         report("services { bbs { maint { packet_log_days 14 } } }"),
