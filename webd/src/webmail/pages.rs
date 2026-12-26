@@ -366,16 +366,12 @@ pub(crate) fn page_compose(
     to: &str,
     subject: &str,
     body: &str,
-    reply_id: Option<message::Id>,
     msg_type: message::Type,
     bid: &str,
 ) -> Html {
     let content = html! {
         h2 { "Compose Message" }
         form method="POST" action="/webmail/compose" enctype="multipart/form-data" {
-            @if let Some(id) = reply_id {
-                input type="hidden" name="reply_id" value=(id);
-            }
             label { "Type:" }
             select name="msg_type" {
                 option value="P" selected[msg_type == message::Type::Personal] { "Personal" }

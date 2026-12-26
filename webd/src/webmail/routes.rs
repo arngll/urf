@@ -488,7 +488,7 @@ async fn handle_compose_page(
     State(state): State<WebMailState>,
     _caller: Caller,
 ) -> Result<Html, Error> {
-    Ok(pages::page_compose(&state.node_id, "", "", "", None, message::Type::Personal, ""))
+    Ok(pages::page_compose(&state.node_id, "", "", "", message::Type::Personal, ""))
 }
 
 /// Maximum size of a single attachment in bytes (2 MiB).
@@ -574,10 +574,6 @@ async fn parse_compose_multipart(mut multipart: Multipart) -> Result<ComposeFiel
                 };
             }
             "bid" => fields.bid = text_of(field, "bid").await?,
-            "reply_id" => {
-                // Consumed but not used for compose logic.
-                let _ = field.text().await;
-            }
             // LinBPQ's form uses myFile[] for multiple files; we accept
             // both "attachment" and "attachment[]".
             "attachment" | "attachment[]" => {
@@ -722,15 +718,7 @@ async fn handle_reply(
 
     let subject = prefixed(header.subject.as_str(), "Re:");
 
-    Ok(pages::page_compose(
-        call,
-        &reply_to,
-        &subject,
-        &quoted,
-        Some(header.id),
-        message::Type::Personal,
-        "",
-    ))
+    Ok(pages::page_compose(call, &reply_to, &subject, &quoted, message::Type::Personal, ""))
 }
 
 /// Forward a message — pre-fills compose with original body and "FW:" subject.
@@ -753,7 +741,7 @@ async fn handle_forward(
 
     let subject = prefixed(header.subject.as_str(), "FW:");
 
-    Ok(pages::page_compose(call, "", &subject, &fwd_body, None, header.msg_type, ""))
+    Ok(pages::page_compose(call, "", &subject, &fwd_body, header.msg_type, ""))
 }
 
 /// Display a message as raw text (no HTML formatting).
@@ -804,7 +792,7 @@ async fn handle_logout(State(state): State<WebMailState>, jar: CookieJar) -> imp
     (jar, Redirect::to("/webmail/login"))
 }
 
-/// Serve the WebMail JavaScript file (auto-refresh, window helpers).
+/// Serve the WebMail JavaScript file (auto-refresh).
 async fn handle_webscript_js() -> impl IntoResponse {
     let js = r"// WebMail client-side helpers
 // Auto-refresh the message list every 300 seconds.
@@ -817,17 +805,6 @@ async fn handle_webscript_js() -> impl IntoResponse {
         }, 300000);
     }
 })();
-
-// Navigate to compose page.
-function newmsg() {
-    window.location.href = '/webmail/compose';
-}
-
-// Navigate to reply page for a given message.
-function replyMsg(area, number) {
-    window.location.href =
-        '/webmail/reply' + area.split('/').map(encodeURIComponent).join('/') + '/' + number;
-}
 ";
     let mut headers = HeaderMap::new();
     headers.insert(header::CONTENT_TYPE, "application/javascript".parse().unwrap());
