@@ -287,7 +287,7 @@ pub struct StationView {
     pub started_at: Timestamp,
 }
 
-/// Handles to packetd and shared session state.
+/// Handles to packetd, the forward task and shared session state.
 #[derive(Clone)]
 pub struct Handles {
     /// The interface to packetd.
@@ -297,25 +297,18 @@ pub struct Handles {
     pub monitor_tx: broadcast::Sender<urf::monitor::wire::Event>,
     pub capture: crate::capture::Capture,
     pub calls: crate::calls::Calls,
+    pub forward: messagesd_client::forward::Handle,
 }
 
 /// Optional service handles — present when the service is configured.
 #[derive(Clone, Default)]
 pub struct ServiceHandles {
-    pub forward: Option<messagesd_client::forward::Handle>,
     pub conferences: Option<chatd_client::conference::Conferences>,
     pub aprs: Option<aprsd_client::Client>,
     pub bbs_config: Option<crate::bbs::BbsConfig>,
 }
 
 impl ServiceHandles {
-    /// The forward task and the BBS configuration, or `None` unless both
-    /// are present.  A BBS with no forward task would accept mail that it
-    /// could not route.
-    pub(crate) fn bbs(&self) -> Option<(messagesd_client::forward::Handle, crate::bbs::BbsConfig)> {
-        self.forward.clone().zip(self.bbs_config.clone())
-    }
-
     pub(crate) fn chat(
         &self,
         config: &urf_config::Config,
@@ -343,8 +336,8 @@ impl ServiceHandles {
 pub struct Maker {
     handles: Handles,
     /// The stores and the forward task, which are needed to receive mail
-    /// from a partner.  `None` if mail is not configured.
-    mail: Option<MailHandles>,
+    /// from a partner.
+    mail: MailHandles,
 }
 
 /// What a mail session needs from the station.
@@ -377,15 +370,8 @@ async fn wait_for_interrupt(tty: &mut Tty, typed: &mut Vec<u8>) {
 }
 
 impl Maker {
-    /// Create a `Maker` for a station that does not handle mail.
-    #[cfg(test)]
-    pub(crate) fn new(handles: Handles) -> Self {
-        Self { handles, mail: None }
-    }
-
-    /// Create a `Maker` for a station that handles mail.
-    pub fn with_mail(handles: Handles, mail: MailHandles) -> Self {
-        Self { handles, mail: Some(mail) }
+    pub fn new(handles: Handles, mail: MailHandles) -> Self {
+        Self { handles, mail }
     }
 
     /// Build a Gateway mode for an outbound connect, by placing the call.
@@ -418,27 +404,16 @@ impl Maker {
     /// a SID, which is how a forwarding partner announces itself.  The SIDs
     /// have already been exchanged by then.
     pub(crate) fn fbb_relay(&self, ours: SidFlags, theirs: SidFlags) -> Box<dyn Mode> {
-        match &self.mail {
-            Some(mail) => Box::new(fbb_relay::FbbRelayMode::new(mail.clone(), ours, theirs)),
-            None => Box::new(ErrorStub::new("Mail is not configured here.\n".into())),
-        }
+        Box::new(fbb_relay::FbbRelayMode::new(self.mail.clone(), ours, theirs))
     }
 
-    pub(crate) fn didadit(&self, transfer: didadit::Transfer, state: &State) -> Box<dyn Mode> {
-        let Some(mail) = &self.mail else {
-            log::warn!("DIDADIT from {}: mail is not configured here", state.id);
-            return Box::new(HangUp);
-        };
-        Box::new(didadit::DidaditMode::new(mail.clone(), transfer))
+    pub(crate) fn didadit(&self, transfer: didadit::Transfer) -> Box<dyn Mode> {
+        Box::new(didadit::DidaditMode::new(self.mail.clone(), transfer))
     }
 
     pub(crate) async fn abtp(&self, state: &State) -> Box<dyn Mode> {
-        let Some(mail) = &self.mail else {
-            log::warn!("ABTP from {}: mail is not configured here", state.id);
-            return Box::new(HangUp);
-        };
-        match mail.forward.is_partner(&state.id).await {
-            Ok(true) => Box::new(abtp::AbtpMode::new(mail.clone())),
+        match self.mail.forward.is_partner(&state.id).await {
+            Ok(true) => Box::new(abtp::AbtpMode::new(self.mail.clone())),
             Ok(false) => {
                 log::warn!("ABTP from {}: no partner block names it", state.id);
                 Box::new(HangUp)
@@ -500,7 +475,7 @@ impl Cache {
             }
             Next::Abtp => return self.ephemeral(maker.abtp(state).await),
             Next::Didadit(transfer) => {
-                return self.ephemeral(maker.didadit(transfer.as_ref().clone(), state));
+                return self.ephemeral(maker.didadit(transfer.as_ref().clone()));
             }
         };
         // The factory is async, so this can't use or_insert_with.

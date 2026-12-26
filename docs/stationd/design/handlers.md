@@ -123,7 +123,7 @@ the station socket.
 | `nntp` | the addresses | nothing | `userd`, `messagesd` |
 | `imap` | the addresses | nothing | `userd`, `messagesd` |
 | `ftp` | the addresses, and the range of passive ports | nothing | `userd`, `messagesd` |
-| `relay` | the addresses, `authenticate` and `fallback_to_relay` | the forwarding partners | `messagesd`, `userd` if it checks passwords, and packetd |
+| `relay` | the addresses, `authenticate` and `fallback_to_relay` | whether the station has a BBS, and the forwarding partners | `messagesd`, `userd` if it checks passwords, and packetd |
 | `finger` | the addresses | nothing | `userd` |
 
 `smtp` needs to know of the gateway because it accepts mail for an
@@ -131,6 +131,8 @@ Internet address only if there is one to send it.  `relay` runs a
 forwarding session with the client, and the settings of that session are
 in the partner's `forward_remote` block.  `messagesd` knows the partners
 too, and routes what `smtp` and `nntp` hand it without being told of them.
+A station with no BBS has nothing to forward with, so there `relay` answers
+the client's SID with `FQ` and hangs up.
 
 `relay` attaches to packetd as a client of its own, as `ubbnode` does,
 and places a call for a client that logs in to the PAT gateway.  When

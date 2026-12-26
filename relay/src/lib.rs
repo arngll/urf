@@ -244,7 +244,8 @@ pub async fn serve<S: AsyncRead + AsyncWrite + Unpin + Send>(
     fallback_to_relay: bool,
     login: &Login,
     packet: &urf::packetd::Protocol,
-    forward: Option<&messagesd_client::forward::Handle>,
+    forward: &messagesd_client::forward::Handle,
+    has_bbs: bool,
 ) -> io::Result<()> {
     let mut framed = Framed::new(stream, Lines::default());
 
@@ -284,7 +285,7 @@ pub async fn serve<S: AsyncRead + AsyncWrite + Unpin + Send>(
             .await?;
     }
 
-    run_incoming_fbb(framed, addr, &call, forward).await
+    run_incoming_fbb(framed, addr, &call, forward, has_bbs).await
 }
 
 enum Admitted {
@@ -342,19 +343,16 @@ async fn run_incoming_fbb<S: AsyncRead + AsyncWrite + Unpin + Send>(
     mut framed: Framed<S, Lines>,
     addr: SocketAddr,
     remote_call: &station::Id,
-    forward: Option<&messagesd_client::forward::Handle>,
+    forward: &messagesd_client::forward::Handle,
+    has_bbs: bool,
 ) -> io::Result<()> {
-    let offer = match forward {
-        Some(forward) => match forward.offer(remote_call).await {
-            Ok(offer) => offer,
-            Err(e) => {
-                log::error!("Relay {addr}: hanging up on {remote_call}: {e}");
-                return Ok(());
-            }
-        },
-        None => None,
+    let offer = match forward.offer(remote_call).await {
+        Ok(offer) => offer.unwrap_or_else(|| Offer::to(None)),
+        Err(e) => {
+            log::error!("Relay {addr}: hanging up on {remote_call}: {e}");
+            return Ok(());
+        }
     };
-    let offer = offer.unwrap_or_else(|| Offer::to(None));
     send_line(framed.get_mut(), &offer.sid.line()).await?;
     send_line(framed.get_mut(), ">").await?;
 
@@ -382,12 +380,12 @@ async fn run_incoming_fbb<S: AsyncRead + AsyncWrite + Unpin + Send>(
     };
 
     let mut wire = Wire::after_login(framed);
-    let Some(forward) = forward else {
+    if !has_bbs {
         log::info!("Relay {addr}: {remote_call}: no BBS here to forward with; saying FQ");
         wire.send(bytes::Bytes::from_static(b"FQ\r")).await.map_err(io::Error::other)?;
         forward::hang_up(&mut wire, End::PartnerDisconnects).await;
         return Ok(());
-    };
+    }
     match forward::answer(forward, remote_call, &mut wire, &offer.sid, &theirs, BBS_IDLE_TIME).await
     {
         Ok(end) => log::info!("Relay {addr}: {remote_call} forwarding session ended: {end:?}"),

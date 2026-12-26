@@ -25,8 +25,7 @@ impl Station {
 async fn converse(client: Connection, given: Given, lookup: Lookup) -> anyhow::Result<()> {
     match Station::found(&given, &lookup).await {
         Ok(Station { users, forward, isp_gateway }) => {
-            urf_smtp::serve(client, &users.auth, &given.station, Some(&forward), isp_gateway)
-                .await?;
+            urf_smtp::serve(client, &users.auth, &given.station, &forward, isp_gateway).await?;
         }
         Err(why) => {
             log::error!("SMTP {}: turned away: {why:#}", given.remote);

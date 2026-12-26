@@ -33,7 +33,7 @@ pub async fn serve<S>(
     auth: &auth::AuthService,
     node_id: &station::Id,
     messages: &messagesd_client::message::Handle,
-    forward: Option<&messagesd_client::forward::Handle>,
+    forward: &messagesd_client::forward::Handle,
 ) -> Result<(), Error>
 where
     S: AsyncRead + AsyncWrite + Unpin,
@@ -70,7 +70,7 @@ struct Connection<'a, S> {
     auth: &'a auth::AuthService,
     node_id: &'a station::Id,
     messages: &'a messagesd_client::message::Handle,
-    forward: Option<&'a messagesd_client::forward::Handle>,
+    forward: &'a messagesd_client::forward::Handle,
     requester: Requester,
     failed_logins: FailedLogins,
 }
@@ -300,9 +300,6 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Connection<'_, S> {
     async fn post(&mut self, posting: Posting) -> Result<(), Error> {
         let Posting { categories, message_id, subject, body, attachments, from } = posting;
         log::debug!("NNTP: POST to {categories:?} from {from} subject={subject:?}");
-        let Some(fwd) = self.forward else {
-            return Ok(self.line("441 Posting failed - forwarding not configured").await?);
-        };
         let posted_at = self.clock.now();
         let body = bytes::Bytes::from(body);
         let mut answer = "240 Article posted successfully";
@@ -320,7 +317,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Connection<'_, S> {
                 body: body.clone(),
                 attachments: attachments.clone(),
             };
-            if let Err(e) = internet_utils::bid::stored(fwd, delivery).await {
+            if let Err(e) = internet_utils::bid::stored(self.forward, delivery).await {
                 log::error!("NNTP: failed to forward posted article: {e}");
                 answer = "441 Posting failed - local error";
             }
@@ -499,7 +496,8 @@ mod tests {
         let (near, mut client) = tokio::io::duplex(4096);
         client.write_all(b"QUIT\r\n").await.unwrap();
         let near = tokio::io::BufWriter::new(near);
-        serve(near, &ts.users.auth, &ts.my_id, &ts.messagesd.messages, None).await.unwrap();
+        let forward = ts.messagesd.forward(&[]);
+        serve(near, &ts.users.auth, &ts.my_id, &ts.messagesd.messages, &forward).await.unwrap();
         let mut said = String::new();
         tokio::io::AsyncReadExt::read_to_string(&mut client, &mut said).await.unwrap();
         assert_eq!(said, "200 N7LEM ubb NNTP server ready (posting ok)\r\n205 Goodbye\r\n");
@@ -510,7 +508,8 @@ mod tests {
         let (ts, _cancel) = testkit::messagesd::spawn_station();
         let (near, mut client) = tokio::io::duplex(4096);
         let start = tokio::time::Instant::now();
-        let served = serve(near, &ts.users.auth, &ts.my_id, &ts.messagesd.messages, None);
+        let forward = ts.messagesd.forward(&[]);
+        let served = serve(near, &ts.users.auth, &ts.my_id, &ts.messagesd.messages, &forward);
         let served = tokio::time::timeout(std::time::Duration::from_secs(3600), served)
             .await
             .expect("the server gives the client up");
@@ -533,7 +532,8 @@ mod tests {
             .await
             .unwrap();
         let asked = tokio::time::Instant::now();
-        serve(near, &users.auth, &ts.my_id, &ts.messagesd.messages, None).await.unwrap();
+        let forward = ts.messagesd.forward(&[]);
+        serve(near, &users.auth, &ts.my_id, &ts.messagesd.messages, &forward).await.unwrap();
         assert_eq!(asked.elapsed(), std::time::Duration::from_secs(5));
         let mut said = String::new();
         tokio::io::AsyncReadExt::read_to_string(&mut client, &mut said).await.unwrap();
@@ -557,7 +557,8 @@ mod tests {
         let typed = "AUTHINFO USER K1ABC\r\nAUTHINFO PASS wrong\r\n".repeat(count) + then;
         client.write_all(typed.as_bytes()).await.unwrap();
         let start = tokio::time::Instant::now();
-        serve(near, &ts.users.auth, &ts.my_id, &ts.messagesd.messages, None).await.unwrap();
+        let forward = ts.messagesd.forward(&[]);
+        serve(near, &ts.users.auth, &ts.my_id, &ts.messagesd.messages, &forward).await.unwrap();
         let mut said = String::new();
         tokio::io::AsyncReadExt::read_to_string(&mut client, &mut said).await.unwrap();
         (said, start.elapsed())
@@ -596,7 +597,8 @@ mod tests {
         let (near, mut client) = tokio::io::duplex(4096);
         let commands = b"AUTHINFO USER K1ABC\r\nAUTHINFO PASS hunter2\r\nQUIT\r\n";
         client.write_all(commands).await.unwrap();
-        serve(near, &away, &ts.my_id, &ts.messagesd.messages, None).await.unwrap();
+        let forward = ts.messagesd.forward(&[]);
+        serve(near, &away, &ts.my_id, &ts.messagesd.messages, &forward).await.unwrap();
         let mut said = String::new();
         tokio::io::AsyncReadExt::read_to_string(&mut client, &mut said).await.unwrap();
         assert_eq!(
@@ -625,7 +627,7 @@ mod tests {
         .concat();
         let (near, mut client) = tokio::io::duplex(4096);
         let messages = &ts.messagesd.messages;
-        let server = serve(near, &ts.users.auth, &ts.my_id, messages, Some(&forward));
+        let server = serve(near, &ts.users.auth, &ts.my_id, messages, &forward);
         let client = async move {
             client.write_all(&commands).await.unwrap();
             let mut said = String::new();
@@ -671,7 +673,8 @@ mod tests {
 
     async fn converse(ts: &testkit::messagesd::TestStation, commands: &str) -> String {
         let (near, mut far) = tokio::io::duplex(4096);
-        let server = serve(near, &ts.users.auth, &ts.my_id, &ts.messagesd.messages, None);
+        let forward = ts.messagesd.forward(&[]);
+        let server = serve(near, &ts.users.auth, &ts.my_id, &ts.messagesd.messages, &forward);
         let client = async move {
             far.write_all(commands.as_bytes()).await.unwrap();
             let mut heard = String::new();
@@ -1026,7 +1029,8 @@ mod tests {
         );
         ts.messagesd.messages.create_message(personal, "Secret").await.unwrap();
         let (near, mut far) = tokio::io::duplex(4096);
-        let server = serve(near, &ts.users.auth, &ts.my_id, &ts.messagesd.messages, None);
+        let forward = ts.messagesd.forward(&[]);
+        let server = serve(near, &ts.users.auth, &ts.my_id, &ts.messagesd.messages, &forward);
         let client = async move {
             let commands = "STAT <1@n7lem>\r\nHEAD <1@n7lem>\r\nBODY <1@n7lem>\r\n\
                             ARTICLE <1@n7lem>\r\nXHDR Subject <1@n7lem>\r\nQUIT\r\n";

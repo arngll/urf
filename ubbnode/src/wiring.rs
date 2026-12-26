@@ -15,9 +15,9 @@ use session::mode::{
 
 /// Build the application mode registry.
 ///
-/// Node is always registered.  The BBS is registered when it is configured
-/// and the forward task is running, and chat and CONVERS when each is
-/// configured and the conferences are available.
+/// Node is always registered.  The BBS is registered when it is configured,
+/// and chat and CONVERS when each is configured and the conferences are
+/// available.
 pub(crate) fn app_modes(
     station: &StationView,
     handles: &Handles,
@@ -32,17 +32,9 @@ pub(crate) fn app_modes(
         Kind::Node,
         node::mode::factory(station, handles, users, messagesd, mheard, services),
     );
-    match services.bbs() {
-        Some((forward, config)) => {
-            modes.register(Kind::Bbs, bbs::mode::factory(users, messagesd, forward, config));
-        }
-        None if services.bbs_config.is_some() => {
-            log::error!(
-                "the BBS is configured but the forward task is not running, so it is not offered: \
-                 a BBS that cannot route what it is given would swallow mail"
-            );
-        }
-        None => {}
+    if let Some(config) = &services.bbs_config {
+        let forward = handles.forward.clone();
+        modes.register(Kind::Bbs, bbs::mode::factory(users, messagesd, forward, config.clone()));
     }
     if let Some(conferences) = services.chat(&station.config) {
         modes.register(Kind::Chat, chat_mode_factory(conferences, station, users.profiles.clone()));

@@ -804,7 +804,9 @@ port accepts the mail that the caller forwards.  A password of the form
 that case the station calls `call` from the caller's callsign, over
 AX.25 on the port named by `port`, or by NET/ROM if that is `0`.  It
 reports `Connected to call`, or why the call failed, and joins the
-caller to the call until either end hangs up.
+caller to the call until either end hangs up.  A station with no
+`services.bbs` takes no mail on the port: it answers the caller's SID with
+`FQ` and disconnects.  PAT gateway logins work there as anywhere.
 
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |

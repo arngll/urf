@@ -72,7 +72,7 @@ async fn state(
         sessions: sessions.clone(),
         users: userd_client::Client::at(userd),
         mheard: urf::stationd::heard::List::at(heard),
-        forward: Some(messagesd.forward(partners)),
+        forward: messagesd.forward(partners),
         messagesd,
         aprs: aprs(&config),
         chat: chat

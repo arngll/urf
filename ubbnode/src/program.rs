@@ -233,14 +233,14 @@ pub async fn run(mode: Mode, caller: Caller) -> anyhow::Result<()> {
         monitor_tx,
         capture: crate::capture::Capture::default(),
         calls,
+        forward: forward.clone(),
     };
     let services = ServiceHandles {
-        forward: Some(forward.clone()),
         aprs: connect_aprs(&config),
         bbs_config: crate::bbs::BbsConfig::from_station_config(&config),
         conferences: conferences(&config, &socket).await,
     };
-    let maker = Maker::with_mail(
+    let maker = Maker::new(
         handles.clone(),
         MailHandles {
             clock: urf::time::Clock::system(),

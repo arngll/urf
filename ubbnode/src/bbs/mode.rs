@@ -20,9 +20,8 @@ use super::{BbsConfig, Caller, TextUi};
 /// Build the BBS-mode factory for the
 /// [`AppModes`](crate::session::mode::AppModes) registry.
 ///
-/// It is registered only when the BBS is configured and the forward task is
-/// running.  Each session gets its own [`Bbs`], for the operator who is
-/// connected.
+/// It is registered only when the BBS is configured.  Each session gets its
+/// own [`Bbs`], for the operator who is connected.
 pub(crate) fn factory(
     users: &userd_client::Client,
     messagesd: &messagesd_client::Client,

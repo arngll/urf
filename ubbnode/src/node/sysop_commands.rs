@@ -46,7 +46,7 @@ pub(crate) struct SysopHandles {
     pub sessions: userd_client::sessions::Sessions,
     pub hadr: messagesd_client::hadr::Handle,
     pub monitor_tx: broadcast::Sender<Event>,
-    pub forward: Option<messagesd_client::forward::Handle>,
+    pub forward: messagesd_client::forward::Handle,
     pub capture: crate::capture::Capture,
     pub aprs: Option<super::service_commands::AprsHandles>,
 }
@@ -129,13 +129,12 @@ impl Commands for SysopCommands {
                     if enabled { "ON" } else { "OFF" }
                 )))
             }
-            Self::Maintenance => Ok(Evaluated::text(match &context.forward {
-                Some(fwd) => match fwd.run_housekeeping().await {
+            Self::Maintenance => {
+                Ok(Evaluated::text(match context.forward.run_housekeeping().await {
                     Ok(stats) => format!("Housekeeping complete: {stats}\n"),
                     Err(e) => format!("Housekeeping error: {e}\n"),
-                },
-                None => "Housekeeping error: Mail disabled\n".to_owned(),
-            })),
+                }))
+            }
             Self::ForwardStats => Ok(Evaluated::text(if context.config.mail().is_some() {
                 crate::commands::cmd_fwdstat(&context.config, &context.hadr).await.format()
             } else {

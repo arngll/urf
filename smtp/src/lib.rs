@@ -359,7 +359,7 @@ pub async fn serve<S>(
     stream: S,
     auth: &auth::AuthService,
     node_id: &station::Id,
-    forward: Option<&messagesd_client::forward::Handle>,
+    forward: &messagesd_client::forward::Handle,
     isp_gateway: bool,
 ) -> Result<(), Error>
 where
@@ -400,7 +400,7 @@ struct Connection<'a, S> {
     session: Session,
     auth: &'a auth::AuthService,
     node_id: &'a station::Id,
-    forward: Option<&'a messagesd_client::forward::Handle>,
+    forward: &'a messagesd_client::forward::Handle,
     clock: urf::time::Clock,
     failed_logins: FailedLogins,
 }
@@ -430,10 +430,6 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Connection<'_, S> {
                 Response::RefuseAuth => return self.refuse_login().await,
                 Response::StoreMessage { from, to, message_id, subject, body, attachments } => {
                     log::debug!("SMTP: message from {from} to {to:?} subject={subject:?}");
-                    let Some(fwd) = self.forward else {
-                        self.lines.line("451 Forwarding not configured").await?;
-                        continue;
-                    };
                     let received_at = self.clock.now();
                     let body = bytes::Bytes::copy_from_slice(body.as_bytes());
                     let deliveries = to.iter().enumerate().map(|(idx, recipient)| {
@@ -451,7 +447,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Connection<'_, S> {
                             attachments: attachments.clone(),
                         }
                     });
-                    let answer = if all_stored(fwd, deliveries.collect()).await {
+                    let answer = if all_stored(self.forward, deliveries.collect()).await {
                         "250 OK Message accepted"
                     } else {
                         "451 Requested action aborted: local error in processing"
@@ -538,7 +534,8 @@ mod tests {
         let (server, mut client) = tokio::io::duplex(4096);
         let node_id = station::Id::parse("N7LEM").unwrap();
         let served = tokio::spawn(async move {
-            serve(server, &ts.users.auth, &node_id, None, false).await.is_ok()
+            let forward = ts.messagesd.forward(&[]);
+            serve(server, &ts.users.auth, &node_id, &forward, false).await.is_ok()
         });
         client.write_all(b"QUIT\r\n").await.unwrap();
         let mut said = String::new();
@@ -557,7 +554,8 @@ mod tests {
         let (near, mut client) = tokio::io::duplex(4096);
         client.write_all(b"QUIT\r\n").await.unwrap();
         let near = tokio::io::BufWriter::new(near);
-        serve(near, &ts.users.auth, &ts.my_id, None, false).await.unwrap();
+        let forward = ts.messagesd.forward(&[]);
+        serve(near, &ts.users.auth, &ts.my_id, &forward, false).await.unwrap();
         let mut said = String::new();
         client.read_to_string(&mut said).await.unwrap();
         assert_eq!(said, "220 N7LEM ubb SMTP Service Ready\r\n221 N7LEM closing connection\r\n");
@@ -569,7 +567,8 @@ mod tests {
         let (near, mut client) = tokio::io::duplex(4096);
         client.write_all(commands.as_bytes()).await.unwrap();
         let start = tokio::time::Instant::now();
-        let served = serve(near, &ts.users.auth, &ts.my_id, None, false);
+        let forward = ts.messagesd.forward(&[]);
+        let served = serve(near, &ts.users.auth, &ts.my_id, &forward, false);
         tokio::time::timeout(std::time::Duration::from_secs(3600), served)
             .await
             .expect("the server gives the client up")
@@ -600,7 +599,10 @@ mod tests {
         let (near, mut client) = tokio::io::duplex(4096);
         client.write_all(b"AUTH LOGIN\r\nRzRLTFg=\r\naHVudGVyMg==\r\nNOOP\r\n").await.unwrap();
         let asked = tokio::time::Instant::now();
-        serve(near, &users.auth, &urf::station::testing::id("N7LEM"), None, false).await.unwrap();
+        let forward = messagesd::test_util::served().client.forward(&[]);
+        serve(near, &users.auth, &urf::station::testing::id("N7LEM"), &forward, false)
+            .await
+            .unwrap();
         assert_eq!(asked.elapsed(), std::time::Duration::from_secs(5));
         let mut said = String::new();
         tokio::io::AsyncReadExt::read_to_string(&mut client, &mut said).await.unwrap();
@@ -626,7 +628,8 @@ mod tests {
         let login = format!("AUTH LOGIN {}\r\n{}\r\n", b64(name.as_bytes()), b64(b"wrong"));
         client.write_all((login.repeat(count) + then).as_bytes()).await.unwrap();
         let start = tokio::time::Instant::now();
-        serve(near, &ts.users.auth, &ts.my_id, None, false).await.unwrap();
+        let forward = ts.messagesd.forward(&[]);
+        serve(near, &ts.users.auth, &ts.my_id, &forward, false).await.unwrap();
         let mut said = String::new();
         client.read_to_string(&mut said).await.unwrap();
         (said, start.elapsed())
@@ -679,7 +682,8 @@ mod tests {
         let away = userd_client::Client::at(&nowhere).auth;
         let (near, mut client) = tokio::io::duplex(4096);
         client.write_all(b"AUTH LOGIN\r\nSzFBQkM=\r\naHVudGVyMg==\r\nNOOP\r\n").await.unwrap();
-        serve(near, &away, &urf::station::testing::id("N7LEM"), None, false).await.unwrap();
+        let forward = messagesd::test_util::served().client.forward(&[]);
+        serve(near, &away, &urf::station::testing::id("N7LEM"), &forward, false).await.unwrap();
         let mut said = String::new();
         client.read_to_string(&mut said).await.unwrap();
         assert_eq!(

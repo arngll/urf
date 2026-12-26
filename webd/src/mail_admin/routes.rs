@@ -108,10 +108,7 @@ async fn handle_index(_auth: SysopAuth, State(state): State<HttpState>) -> Page 
 }
 
 async fn partners(state: &HttpState) -> Result<Vec<(station::Id, Partner)>, Error> {
-    let mut partners = match &state.forward {
-        Some(fwd) => fwd.partners().await?,
-        None => Vec::new(),
-    };
+    let mut partners = state.forward.partners().await?;
     partners.sort_by_key(|(id, _)| id.to_string());
     Ok(partners)
 }
@@ -395,10 +392,7 @@ async fn handle_fwd_detail(
     State(state): State<HttpState>,
     Path(remote): Path<station::Id>,
 ) -> Page {
-    let partner = match &state.forward {
-        Some(fwd) => fwd.partner(&remote).await?,
-        None => None,
-    };
+    let partner = state.forward.partner(&remote).await?;
     let Some(Partner { config: cfg, queued }) = partner else {
         return Err(Error::not_found(format!("Forward remote {remote}"), "/mail-admin/fwd"));
     };
