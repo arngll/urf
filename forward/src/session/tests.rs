@@ -1584,12 +1584,13 @@ fn a_partner_that_offers_no_blocks_is_sent_plain_text_at_its_prompt() {
     let (actions, next) = step_line(expect_line(next), "W1AW >");
     assert_eq!(
         said(&actions),
-        "[ubb-0.1.0-H$]\rSP K1ABC @ NOAM\rfirst\r/EX\r".replace("0.1.0", env!("CARGO_PKG_VERSION")),
+        "[ubb-0.1.0-H$]\rSP K1ABC @ NOAM\r1_N7LEM\rfirst\r/EX\r"
+            .replace("0.1.0", env!("CARGO_PKG_VERSION")),
         "our SID offers neither F nor B"
     );
 
     let (actions, next) = step_line(expect_line(next), "W1AW >");
-    assert_eq!(said(&actions), "SP VK2DOT @ NOAM\rsecond\r/EX\r");
+    assert_eq!(said(&actions), "SP VK2DOT @ NOAM\r2_N7LEM\rsecond\r/EX\r");
 
     let (actions, done) = step_line(expect_line(next), "W1AW >");
     assert_eq!(said(&actions), "B\r");
@@ -1604,7 +1605,8 @@ fn a_partner_that_asks_for_it_ends_a_body_with_ctrl_z() {
     let (actions, _) = step_line(expect_line(next), "W1AW >");
     assert_eq!(
         said(&actions),
-        "[ubb-0.1.0-H$]\rSP K1ABC @ NOAM\ronly\r\u{1a}".replace("0.1.0", env!("CARGO_PKG_VERSION"))
+        "[ubb-0.1.0-H$]\rSP K1ABC @ NOAM\r1_N7LEM\ronly\r\u{1a}"
+            .replace("0.1.0", env!("CARGO_PKG_VERSION"))
     );
 }
 
@@ -1622,7 +1624,7 @@ fn an_mbl_message_is_marked_forwarded_on_the_prompt_after_it() {
         actions,
         vec![
             FwdAction::Send(format!("[ubb-{}-H$]\r", env!("CARGO_PKG_VERSION")).into_bytes()),
-            FwdAction::Send(b"SP K1ABC @ NOAM\rfirst\r/EX\r".to_vec()),
+            FwdAction::Send(b"SP K1ABC @ NOAM\r1_N7LEM\rfirst\r/EX\r".to_vec()),
         ]
     );
 
@@ -1631,7 +1633,7 @@ fn an_mbl_message_is_marked_forwarded_on_the_prompt_after_it() {
         actions,
         vec![
             FwdAction::MarkForwarded { msg_id: message::Id(1) },
-            FwdAction::Send(b"SP VK2DOT @ NOAM\rsecond\r/EX\r".to_vec()),
+            FwdAction::Send(b"SP VK2DOT @ NOAM\r2_N7LEM\rsecond\r/EX\r".to_vec()),
         ]
     );
 
@@ -1641,4 +1643,39 @@ fn an_mbl_message_is_marked_forwarded_on_the_prompt_after_it() {
         vec![FwdAction::MarkForwarded { msg_id: message::Id(2) }, FwdAction::Send(b"B\r".to_vec())]
     );
     expect_done(&done, End::Disconnect);
+}
+
+fn sent_as_text(ctrl_z: bool, subject: &str, body: &[u8]) -> FwdAction {
+    let mut entry = crate::test_util::tx_entry(1, "1_N7LEM", "K1ABC", body);
+    entry.subject = subject.into();
+    let phase = AwaitingSid::new_outgoing(&mbl_partner(ctrl_z), vec![entry]);
+    let (mut actions, _) = greeted(phase, "[MBL-2.0-H$]");
+    assert_eq!(actions.len(), 1, "{actions:?}");
+    actions.remove(0)
+}
+
+#[test]
+fn an_mbl_body_with_no_final_line_end_is_ended_on_a_line_of_its_own() {
+    assert_eq!(
+        sent_as_text(false, "Hi", b"Hello"),
+        FwdAction::Send(b"SP K1ABC @ NOAM\rHi\rHello\r/EX\r".to_vec())
+    );
+}
+
+#[test]
+fn an_mbl_body_that_ends_in_a_line_feed_is_given_no_other_line_end() {
+    assert_eq!(
+        sent_as_text(false, "Hi", b"Hello\r\n"),
+        FwdAction::Send(b"SP K1ABC @ NOAM\rHi\rHello\r\n/EX\r".to_vec())
+    );
+}
+
+#[test]
+fn an_mbl_message_without_a_subject_is_titled_by_its_bid() {
+    assert_eq!(
+        sent_as_text(false, "", b"R:241226/1200Z 1@N7LEM ubb\r\nHello\r\n"),
+        FwdAction::Send(
+            b"SP K1ABC @ NOAM\r1_N7LEM\rR:241226/1200Z 1@N7LEM ubb\r\nHello\r\n/EX\r".to_vec()
+        )
+    );
 }
