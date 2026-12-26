@@ -398,7 +398,7 @@ impl socket::Seqpacket for Seqpacket {
         }
     }
 
-    fn written(&self, packet: Bytes) -> Written<Bytes> {
+    fn written(&self, packet: Bytes) -> Written<Rose> {
         match (self.options.qbitincl(), packet.first()) {
             (Qbitincl::Off, _) => Written::Send(packet),
             (Qbitincl::On, Some(&DATA)) => Written::Send(packet.slice(1..)),
@@ -409,6 +409,10 @@ impl socket::Seqpacket for Seqpacket {
 
     fn received(&self, packet: Bytes) -> Bytes {
         self.marked(DATA, packet)
+    }
+
+    fn received_under(&self, packet: Never) -> Option<Bytes> {
+        match packet {}
     }
 
     fn qualified(&self, data: Bytes) -> Bytes {

@@ -98,6 +98,7 @@ struct CircuitWriter<P: Calls> {
 
 enum ToCircuit<P: Calls> {
     Data(Bytes),
+    Under(P::Under),
     Qualified(P::Qualified),
     Disconnect(Option<P::Clear>),
 }
@@ -241,7 +242,11 @@ where
                 let _ = reply.send(replied);
             }
             Decision::ReplyAndWrite { reply: replied, packet } => {
-                self.carry(packet).await;
+                self.carry(ToCircuit::Data(packet)).await;
+                let _ = reply.send(replied);
+            }
+            Decision::ReplyAndWriteUnder { reply: replied, packet } => {
+                self.carry(ToCircuit::Under(packet)).await;
                 let _ = reply.send(replied);
             }
             Decision::Ask(ask) => self.ask(ask, reply).await,
@@ -369,9 +374,9 @@ where
         }
     }
 
-    async fn carry(&mut self, packet: Bytes) {
+    async fn carry(&mut self, packet: ToCircuit<S::Protocol>) {
         if let Phase::Connected(carried) = &self.phase {
-            carried.writer.reserve().await.send(ToCircuit::Data(packet));
+            carried.writer.reserve().await.send(packet);
         }
     }
 
@@ -729,6 +734,7 @@ impl<S: Seqpacket> Carried<S> {
                 from = from_program(&self.writer, incoming, reading) => match from.received {
                     Ok(Received::Message(message)) => match state.written(message.data) {
                         Written::Send(packet) => from.permit.send(ToCircuit::Data(packet)),
+                        Written::Under(packet) => from.permit.send(ToCircuit::Under(packet)),
                         Written::Qualified(data) => from.permit.send(ToCircuit::Qualified(data)),
                         Written::Dropped => {}
                     },
@@ -747,7 +753,10 @@ impl<S: Seqpacket> Carried<S> {
         match received {
             packet::Received::Packet(data) => self.undelivered = Some(state.received(data)),
             packet::Received::Under(packet) => {
-                tracing::debug!("socket {}: a packet under a PID dropped: {packet:?}", self.cookie);
+                self.undelivered = state.received_under(packet);
+                if self.undelivered.is_none() {
+                    tracing::debug!("socket {}: a packet under another PID dropped", self.cookie);
+                }
             }
             packet::Received::Closed(closed) => return Some(Event::Ended(closed)),
             packet::Received::Reset(why) => {
@@ -822,6 +831,11 @@ async fn write<P: Calls>(
                 Some(ToCircuit::Data(packet)) => {
                     if let Err(why) = writer.write(packet, u32::MAX).await {
                         tracing::debug!("socket {cookie}: writing to the circuit: {why}");
+                    }
+                }
+                Some(ToCircuit::Under(packet)) => {
+                    if let Err(why) = writer.send_under(packet).await {
+                        tracing::debug!("socket {cookie}: writing under a PID to the circuit: {why}");
                     }
                 }
                 Some(ToCircuit::Qualified(data)) => {

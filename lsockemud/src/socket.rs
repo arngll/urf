@@ -147,8 +147,9 @@ pub(crate) trait Seqpacket: Sized {
     fn name(hold: &Self::Hold) -> <Self::Protocol as names::Protocol>::Key;
     fn bound(&mut self, hold: Self::Hold) -> Reply;
     fn closed(&mut self);
-    fn written(&self, packet: Bytes) -> Written<Qualified<Self>>;
+    fn written(&self, packet: Bytes) -> Written<Self::Protocol>;
     fn received(&self, packet: Bytes) -> Bytes;
+    fn received_under(&self, packet: Under<Self>) -> Option<Bytes>;
     fn qualified(&self, data: Qualified<Self>) -> Bytes;
     fn decide_call(
         &self,
@@ -258,6 +259,7 @@ impl<'a, P: calls::Protocol> Reported<'a, P> {
     }
 }
 
+type Under<S> = <<S as Seqpacket>::Protocol as calls::Protocol>::Under;
 type Qualified<S> = <<S as Seqpacket>::Protocol as calls::Protocol>::Qualified;
 
 #[derive(Debug, Clone, PartialEq)]
@@ -277,6 +279,7 @@ pub(crate) enum Decision<S: Seqpacket> {
     ReplyAndDiscard { reply: Reply, count: u32 },
     ReplyAndListen { reply: Reply },
     ReplyAndWrite { reply: Reply, packet: Bytes },
+    ReplyAndWriteUnder { reply: Reply, packet: Under<S> },
     Ask(Ask<S>),
 }
 
@@ -351,10 +354,11 @@ pub(crate) struct SocketLevel {
     pub(crate) listening: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum Written<Q> {
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum Written<P: calls::Protocol> {
     Send(Bytes),
-    Qualified(Q),
+    Under(P::Under),
+    Qualified(P::Qualified),
     Dropped,
 }
 

@@ -6,7 +6,7 @@ use std::time::Duration;
 use bytes::Bytes;
 use rax25_wire::{Call, Monotonic, Reply};
 use rustix::io::Errno;
-use urf::ax25::wire::{self, Behalf, Caller, ClientPid, Dial, Path, Received, Setting};
+use urf::ax25::wire::{self, Behalf, Caller, ClientPid, Dial, Path, Received, Setting, Under};
 use urf::packet;
 use urf::packet::calls::{Ax25, Bind, CircuitStatus, Never};
 use urf::packet::wire::{Conflict, Settings};
@@ -29,8 +29,8 @@ use crate::pair::{Cookie, Inode};
 use crate::routes::Change;
 use crate::socket::seqpacket::{self, Filler, Mode, Restart, StillConnecting};
 use crate::socket::{
-    self, Administered, Answer, Ask, CallDecision, Controlled, Decision, Place, Privilege,
-    Reported, Seqpacket as _, Written, refuse,
+    self, AX25_P_SEGMENT, AX25_P_TEXT, Administered, Answer, Ask, CallDecision, Controlled,
+    Decision, Place, Privilege, Reported, Seqpacket as _, Written, refuse,
 };
 
 pub(crate) mod datagram;
@@ -82,8 +82,15 @@ pub(crate) enum Ports<P> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Seqpacket {
     pid: ClientPid,
+    carries: Carries,
     block: ControlBlock<State>,
     error: Option<Errno>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Carries {
+    OwnPid,
+    EveryPid(Role),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -166,6 +173,31 @@ impl From<Iamdigi> for Role {
     }
 }
 
+impl Role {
+    fn keeps(self, pid: u8) -> bool {
+        match self {
+            Self::Station => ClientPid::try_from(pid).is_err(),
+            Self::Digipeater => pid == AX25_P_SEGMENT,
+        }
+    }
+}
+
+impl Carries {
+    fn asked(pidincl: Pidincl, role: Role) -> Self {
+        match pidincl {
+            Pidincl::Off => Self::OwnPid,
+            Pidincl::On => Self::EveryPid(role),
+        }
+    }
+
+    fn setting(self, own: ClientPid) -> Setting {
+        match self {
+            Self::OwnPid => Setting::Pid(own),
+            Self::EveryPid(_) => Setting::EveryPid(true),
+        }
+    }
+}
+
 impl fmt::Display for Name {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let role = match self.role {
@@ -206,7 +238,7 @@ impl names::Protocol for Ax25 {
 
 impl Seqpacket {
     pub(crate) fn new(pid: ClientPid) -> Self {
-        Self { pid, block: ControlBlock::new(), error: None }
+        Self { pid, carries: Carries::OwnPid, block: ControlBlock::new(), error: None }
     }
 }
 
@@ -255,13 +287,15 @@ impl socket::Seqpacket for Seqpacket {
         _: &Interfaces,
     ) -> Result<Decision<Self>, Errno> {
         let given = SockaddrOctets::read(octets)?;
-        let ControlBlock { ports, binding, options, iamdigi, .. } = &mut self.block;
+        let ControlBlock { ports, binding, options, pidincl, iamdigi } = &mut self.block;
         let Binding::Bound { address, state } = binding else { return Err(Errno::INVAL) };
         if let Restart::Answered(decision) = state.restart(Self::STILL_CONNECTING) {
             return Ok(decision);
         }
         let peer = Peer::called(given, *iamdigi)?;
-        let place = place(&peer, *address, ports, self.pid, options)?;
+        let carries = Carries::asked(*pidincl, peer.placed_from());
+        let place = place(&peer, *address, ports, carries, self.pid, options)?;
+        self.carries = carries;
         Ok(state.connecting(peer, place, mode))
     }
 
@@ -385,20 +419,33 @@ impl socket::Seqpacket for Seqpacket {
         }
     }
 
-    fn written(&self, packet: Bytes) -> Written<Never> {
-        match (self.block.pidincl, packet.first()) {
-            (Pidincl::Off, _) => Written::Send(packet),
-            (Pidincl::On, Some(&pid)) if pid == u8::from(self.pid) => {
-                Written::Send(packet.slice(1..))
-            }
-            (Pidincl::On, Some(_) | None) => Written::Dropped,
+    fn written(&self, packet: Bytes) -> Written<Ax25> {
+        let own = u8::from(self.pid);
+        let (pid, data) = match (self.block.pidincl, packet.first()) {
+            (Pidincl::Off, _) => (own, packet),
+            (Pidincl::On, Some(&pid)) => (pid, packet.slice(1..)),
+            (Pidincl::On, None) => return Written::Dropped,
+        };
+        match self.carries {
+            Carries::OwnPid if pid == own => Written::Send(data),
+            Carries::OwnPid => Written::Dropped,
+            Carries::EveryPid(_) if pid == AX25_P_TEXT => Written::Send(data),
+            Carries::EveryPid(role) if role.keeps(pid) => Written::Dropped,
+            Carries::EveryPid(_) => Written::Under(Under { pid, data }),
         }
     }
 
     fn received(&self, packet: Bytes) -> Bytes {
         match self.block.pidincl {
             Pidincl::Off => packet,
-            Pidincl::On => Bytes::from([&[u8::from(self.pid)][..], &packet].concat()),
+            Pidincl::On => with_pid(self.pid.into(), &packet),
+        }
+    }
+
+    fn received_under(&self, Under { pid, data }: Under) -> Option<Bytes> {
+        match self.block.pidincl {
+            Pidincl::On => Some(with_pid(pid, &data)),
+            Pidincl::Off => (pid == u8::from(self.pid)).then_some(data),
         }
     }
 
@@ -417,7 +464,8 @@ impl socket::Seqpacket for Seqpacket {
         let Some(port) = arrived_on(&caller.link.port, interfaces) else {
             return CallDecision::Refuse;
         };
-        let Ok(settings) = self.block.options.answering(self.pid) else {
+        let carries = self.carries_when_answered();
+        let Ok(settings) = self.block.options.answering(carries.setting(self.pid)) else {
             return CallDecision::Refuse;
         };
         let Some(peer) = self.peer_of(caller) else { return CallDecision::Refuse };
@@ -510,6 +558,10 @@ impl Seqpacket {
         }
     }
 
+    fn carries_when_answered(&self) -> Carries {
+        Carries::asked(self.block.pidincl, self.block.iamdigi.into())
+    }
+
     fn accepted(&self, called: station::Id, peer: Peer, port: Port) -> Self {
         let block = ControlBlock {
             ports: Ports::One(port),
@@ -518,7 +570,7 @@ impl Seqpacket {
             pidincl: self.block.pidincl,
             iamdigi: self.block.iamdigi,
         };
-        Self { pid: self.pid, block, error: None }
+        Self { pid: self.pid, carries: self.carries_when_answered(), block, error: None }
     }
 
     fn info(&self, form: InfoForm) -> Decision<Self> {
@@ -582,6 +634,7 @@ impl Seqpacket {
             {
                 Ok(match socket::Seqpacket::written(self, Bytes::from(payload)) {
                     Written::Send(packet) => Decision::ReplyAndWrite { reply, packet },
+                    Written::Under(packet) => Decision::ReplyAndWriteUnder { reply, packet },
                     Written::Dropped => Decision::Reply(reply),
                 })
             }
@@ -781,19 +834,15 @@ impl Options {
         self.circuit.set(circuit);
     }
 
-    fn settings(&self, pid: ClientPid) -> Result<Settings<Setting>, Conflict> {
+    fn settings(&self, carries: Option<Setting>) -> Result<Settings<Setting>, Conflict> {
         let set = self.circuit.iter().map(CircuitOption::setting);
-        Settings::new([Setting::Pid(pid)].into_iter().chain(set).collect())
+        Settings::new(carries.into_iter().chain(set).collect())
     }
 
-    fn through_digipeater(&self) -> Result<Settings<Setting>, Conflict> {
-        Settings::new(self.circuit.iter().map(CircuitOption::setting).collect())
-    }
-
-    fn answering(&self, pid: ClientPid) -> Result<Settings<Setting>, Conflict> {
+    fn answering(&self, carries: Setting) -> Result<Settings<Setting>, Conflict> {
         let set = self.circuit.iter().filter(|option| !LEFT_TO_PACKETD.contains(&option.name()));
         let set = set.map(CircuitOption::setting);
-        Settings::new([Setting::Pid(pid)].into_iter().chain(set).collect())
+        Settings::new([carries].into_iter().chain(set).collect())
     }
 }
 
@@ -812,6 +861,17 @@ impl Peer {
         let sockaddr = Box::new(Sockaddr::peer(destination, &via, repeated).write());
         Self { destination, via, repeated, sockaddr }
     }
+
+    fn placed_from(&self) -> Role {
+        match self.repeated {
+            0 => Role::Station,
+            _ => Role::Digipeater,
+        }
+    }
+}
+
+fn with_pid(pid: u8, data: &[u8]) -> Bytes {
+    Bytes::from([&[pid][..], data].concat())
 }
 
 fn sending_flags(flags: i32) -> Result<(), Errno> {
@@ -825,13 +885,14 @@ fn place(
     peer: &Peer,
     source: station::Id,
     port: &Ports<Port>,
+    carries: Carries,
     pid: ClientPid,
     options: &Options,
 ) -> Result<Place<Ax25>, Errno> {
     let Ports::One(port) = port else { return Err(Errno::HOSTUNREACH) };
     let ports = Ports::One(port.name.clone());
     let Some((&digipeater, behind)) = peer.via[..peer.repeated].split_last() else {
-        let options = options.settings(pid).map_err(|_| Errno::INVAL)?;
+        let options = options.settings(Some(carries.setting(pid))).map_err(|_| Errno::INVAL)?;
         let dial = Dial {
             destination: peer.destination,
             ssid: None,
@@ -846,10 +907,12 @@ fn place(
             dial,
         });
     };
-    if pid != ClientPid::TEXT {
-        return Err(Errno::INVAL);
-    }
-    let options = options.through_digipeater().map_err(|_| Errno::INVAL)?;
+    let every_pid = match carries {
+        Carries::OwnPid if pid != ClientPid::TEXT => return Err(Errno::INVAL),
+        Carries::OwnPid => None,
+        Carries::EveryPid(_) => Some(carries.setting(pid)),
+    };
+    let options = options.settings(every_pid).map_err(|_| Errno::INVAL)?;
     let dial = Dial {
         destination: peer.destination,
         ssid: None,

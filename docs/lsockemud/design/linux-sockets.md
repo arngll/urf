@@ -1045,8 +1045,8 @@ that address, and lsockemud sorts frames by PID itself.
 | The program | lsockemud |
 |---|---|
 | `bind` to an address, with a port's address in the first digipeater slot, or to a port's own address | Applies the user's association, finds the interface as the kernel did (`EADDRNOTAVAIL` when there is none), and binds the name on that port, or on every port when the slot holds the null address |
-| `connect` to an address and digipeaters | Places a call from the endpoint by that path on the socket's port, with the options set so far. The circuit's PID is the socket's protocol. With `AX25_IAMDIGI` set and a digipeater marked as repeated, the call goes through a digipeater endpoint instead, as described below |
-| `listen`, `accept` | Listens on the endpoint, and answers each call as it rings. With `AX25_IAMDIGI` set, listens on the address as a digipeater instead, as described below |
+| `connect` to an address and digipeaters | Places a call from the endpoint by that path on the socket's port, with the options set so far. The circuit's PID is the socket's protocol, or with `AX25_PIDINCL` set the circuit carries every PID, as described below. With `AX25_IAMDIGI` set and a digipeater marked as repeated, the call goes through a digipeater endpoint instead, as described below |
+| `listen`, `accept` | Listens on the endpoint, and answers each call as it rings, for a circuit that carries every PID if the listener has `AX25_PIDINCL` set. With `AX25_IAMDIGI` set, listens on the address as a digipeater instead, as described below |
 | `write`, `read` | One packet each; with `AX25_PIDINCL` the first octet of each is the PID |
 | `connect` on a datagram or raw socket | Sets the socket's peer to the address and its digipeaters at once, placing no call |
 | `sendto` on a datagram or raw socket, or `write` on a connected one | Sends one unconnected packet from the bound address on the socket's port to the address through its digipeaters, under the socket's protocol or, with `AX25_PIDINCL`, the first octet written. Under a PID that packetd keeps for its own protocols, sends a raw UI frame |
@@ -1064,6 +1064,18 @@ that address, and lsockemud sorts frames by PID itself.
 | `SIOCADDRT`, `SIOCDELRT` | Add, with its digipeaters, or remove a neighbor on the port whose interface has the address the route names; `EINVAL` for an address that is no AX.25 interface's |
 | `SIOCAX25OPTRT` | The default IP mode is accepted and changes nothing; datagram and virtual-circuit modes fail with `EOPNOTSUPP`, and any other command or mode with `EINVAL` |
 | `SIOCAX25CTLCON` | Ends, or changes an option of, the circuit a sequenced-packet socket of lsockemud's holds on the port, from the source to the destination through the digipeaters it names. Fails with `ENODEV` when no AX.25 interface has the port's address, and with `ENOTCONN` when no socket holds such a circuit. `AX25_KILL` ends the socket's circuit at once with the pending error `ENETRESET`, as "A circuit that ends" says, and packetd then disconnects the circuit as it does after the program's close. `AX25_WINDOW`, `AX25_T1`, `AX25_T2`, `AX25_T3`, `AX25_N2`, `AX25_IDLE` and `AX25_PACLEN` set the option as `setsockopt` does, within the same bounds, and fail with `EINVAL` outside them |
+
+A sequenced-packet socket with `AX25_PIDINCL` set asks packetd for a
+circuit that carries every PID ("Every PID" in packet.v1's document), in
+the call that `connect` places or in the answer to a call that rings a
+listener.  Each packet it reads has in front the PID that packetd gave
+with it, and each packet it writes goes under the PID in front of it.  A
+packet under text is divided when it is longer than the circuit's largest,
+as any `write` is; one under another PID cannot be divided and is dropped.
+A socket that clears the option once it is connected keeps the circuit but
+has its protocol alone: it writes under that, and a packet that arrives
+under another PID is dropped, since the program could not tell it from the
+rest.
 
 lsockemud checks the arguments of `sendto`, and of a datagram socket's
 `connect`, in the kernel's order.  A flag other than `MSG_DONTWAIT` and
@@ -1150,7 +1162,9 @@ digipeater endpoint on the socket's port, in place of S, and places the
 call from it with S as its source.  The digipeaters before it are given
 as those the call has passed already, and those after it as its path.
 The call carries the options set, and no PID, since packetd accepts none
-on a call placed for another station.  The socket's own name stays S.
+on a call placed for another station.  A socket whose protocol is not
+text therefore fails with `EINVAL`, unless it has `AX25_PIDINCL`, which
+asks for every PID and names none.  The socket's own name stays S.
 With no digipeater marked, or without the option, the call is the
 ordinary one from S and the marks are ignored, as in the kernel.  In
 every case, and on a datagram or raw socket too, `getpeername` returns
@@ -1925,9 +1939,19 @@ is the same code for each.
 * A `write` longer than the interface's MTU is divided into packets no
   longer than the circuit's largest, where the kernel refused it with
   `EMSGSIZE`; one longer than 65536 octets ends the socket.
-* A circuit of packet.v1 has one PID.  With `AX25_PIDINCL`, a packet
-  written under any other PID than the circuit's is dropped, and what
-  is read always carries the circuit's.
+* `AX25_PIDINCL` makes a circuit carry every PID when it is set before
+  the socket connects, or on the listener before the call arrives.
+  Set on a socket that is already connected, it puts the PID in front of
+  each packet, but the circuit keeps the one PID it was made with: a
+  packet written under another is dropped, and every packet read has the
+  circuit's.
+* With `AX25_PIDINCL`, a packet written under a PID that packetd keeps
+  for itself, 0x01, 0x08 and 0xCF, or only 0x08 on a call through a
+  digipeater, is dropped.  One written under a PID that another client of
+  packetd lists at the socket's address ends the circuit, with the
+  pending error `ENETDOWN`.  Frames that arrive under such PIDs go to
+  packetd's own protocols or to that client, and the socket never reads
+  them.
 * An address in a `sockaddr_ax25` is a callsign and an SSID, and seven
   octets that are not one are refused with `EINVAL`, where the kernel
   accepted any seven octets as an address.  The null address in a

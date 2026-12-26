@@ -321,12 +321,16 @@ impl socket::Seqpacket for Seqpacket {
         }
     }
 
-    fn written(&self, packet: Bytes) -> Written<Never> {
+    fn written(&self, packet: Bytes) -> Written<Netrom> {
         Written::Send(packet)
     }
 
     fn received(&self, packet: Bytes) -> Bytes {
         packet
+    }
+
+    fn received_under(&self, packet: Never) -> Option<Bytes> {
+        match packet {}
     }
 
     fn qualified(&self, data: Never) -> Bytes {
