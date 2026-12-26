@@ -938,13 +938,6 @@ impl LinkThread {
     fn on_woke(&mut self, woke: Woke) -> bool {
         match woke {
             Woke::Control(Ok(switch::Control::Disconnect)) => {
-                info!(
-                    port = %self.port_name, remote = %self.key.remote, local = %self.key.local,
-                    "modem came back; disconnecting its links"
-                );
-                self.handle_event(Event::DisconnectRequest);
-            }
-            Woke::Control(Ok(switch::Control::Uncalled)) => {
                 self.handle_event(Event::DisconnectRequest);
             }
             Woke::Control(Ok(switch::Control::Quiesce)) => {

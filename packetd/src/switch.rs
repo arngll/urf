@@ -279,10 +279,8 @@ pub(crate) struct LinkEntry {
 /// What the switch tells a link thread besides frames and attachments.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Control {
-    /// Bring the link down: the modem beneath it came back and shares
-    /// none of its state.
+    /// Bring the link down.
     Disconnect,
-    Uncalled,
     Quiesce,
 }
 
@@ -325,10 +323,6 @@ impl LinkEntry {
 
     fn disconnect(&self) {
         let _ = self.control.try_send(Control::Disconnect);
-    }
-
-    fn uncalled(&self) {
-        let _ = self.control.try_send(Control::Uncalled);
     }
 
     fn quiesce(&self) {
@@ -564,7 +558,7 @@ impl Drop for Held {
         };
         self.switch.refuse_along(heard, &self.refusal);
         if let Some(negotiated) = holding.link {
-            negotiated.uncalled();
+            negotiated.disconnect();
         }
         self.switch.shared.report_if_down();
     }
