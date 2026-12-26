@@ -1438,7 +1438,7 @@ mod tests {
         let messagesd = served();
         let forward = messagesd.client.forward(&[]);
         let email = received("John.Doe@Example.com", "Hello", "hello");
-        assert_eq!(deliver_inbound(&forward, &email, &config()).await, ServerCopy::Delete);
+        assert_eq!(deliver_inbound(&forward, &email, &config(), "user").await, ServerCopy::Delete);
         let stored = stored(&messagesd.stores);
         let senders: Vec<String> = stored.iter().map(|d| d.from.to_string()).collect();
         assert_eq!(senders, ["SMTP:John.Doe@Example.com"]);
@@ -1453,7 +1453,7 @@ mod tests {
         let messagesd = served();
         let forward = messagesd.client.forward(&[]);
         let email = received("\"john doe\"@test.com", "From a name of two words", "hello");
-        assert_eq!(deliver_inbound(&forward, &email, &config()).await, ServerCopy::Keep);
+        assert_eq!(deliver_inbound(&forward, &email, &config(), "user").await, ServerCopy::Keep);
         assert_eq!(stored(&messagesd.stores), []);
         assert_eq!(
             warnings_about("From a name of two words"),
@@ -1510,17 +1510,18 @@ mod tests {
     async fn delivered(
         email: &ReceivedEmail,
         config: &IspConfig,
+        account: &str,
     ) -> (ServerCopy, Vec<urf_mail::Delivery>) {
         let messagesd = served();
         let forward = messagesd.client.forward(&[]);
-        let copy = deliver_inbound(&forward, email, config).await;
+        let copy = deliver_inbound(&forward, email, config, account).await;
         (copy, stored(&messagesd.stores))
     }
 
     #[tokio::test]
     async fn an_email_to_two_stations_here_is_stored_for_each_with_a_bid_of_its_own() {
         let email = net_tonight(&["k1abc@example.org", "n7lem@Example.ORG"]);
-        let (copy, stored) = delivered(&email, &config()).await;
+        let (copy, stored) = delivered(&email, &config(), "user").await;
         assert_eq!(copy, ServerCopy::Delete);
         assert_eq!(
             stored,
@@ -1531,7 +1532,7 @@ mod tests {
     #[tokio::test]
     async fn an_email_that_names_a_station_twice_is_stored_for_it_once() {
         let email = net_tonight(&["k1abc@example.org", "K1ABC@EXAMPLE.ORG"]);
-        let (copy, stored) = delivered(&email, &config()).await;
+        let (copy, stored) = delivered(&email, &config(), "user").await;
         assert_eq!(copy, ServerCopy::Delete);
         assert_eq!(stored, [net_tonight_for("K1ABC", "ISP_E39PVNJ0")]);
     }
@@ -1539,7 +1540,7 @@ mod tests {
     #[tokio::test]
     async fn an_address_in_another_domain_gets_no_copy() {
         let email = net_tonight(&["bob@example.com", "k1abc@example.org"]);
-        let (copy, stored) = delivered(&email, &config()).await;
+        let (copy, stored) = delivered(&email, &config(), "user").await;
         assert_eq!(copy, ServerCopy::Delete);
         assert_eq!(stored, [net_tonight_for("K1ABC", "ISP_E39PVNJ0")]);
     }
@@ -1547,7 +1548,7 @@ mod tests {
     #[tokio::test]
     async fn an_email_to_no_address_here_is_stored_for_the_sysop() {
         let email = net_tonight(&["bob@example.com"]);
-        let (copy, stored) = delivered(&email, &config()).await;
+        let (copy, stored) = delivered(&email, &config(), "user").await;
         assert_eq!(copy, ServerCopy::Delete);
         assert_eq!(stored, [net_tonight_for("SYSOP", "ISP_RRHJZ84Q")]);
     }
@@ -1557,7 +1558,7 @@ mod tests {
         use urf::telemetry::testing::{keep_warnings, warnings_about};
         keep_warnings();
         let email = net_tonight(&["\"all k\"@example.org", "wx/ne@example.org"]);
-        let (copy, stored) = delivered(&email, &config()).await;
+        let (copy, stored) = delivered(&email, &config(), "user").await;
         assert_eq!(copy, ServerCopy::Delete);
         assert_eq!(stored, [net_tonight_for("SYSOP", "ISP_RRHJZ84Q")]);
         assert_eq!(
@@ -1572,18 +1573,62 @@ mod tests {
         );
     }
 
-    #[tokio::test]
-    async fn in_gmail_mode_an_address_here_is_one_with_a_plus() {
-        let gmail = IspConfig { gmail_mode: true, ..config() };
+    fn gmail() -> IspConfig {
+        IspConfig { gmail_mode: true, ..config() }
+    }
 
-        let email = net_tonight(&["station@gmail.com", "station+n7lem@gmail.com"]);
-        let (copy, stored) = delivered(&email, &gmail).await;
+    #[tokio::test]
+    async fn in_gmail_mode_an_address_here_is_the_accounts_with_a_plus() {
+        let account = "station@gmail.com";
+
+        let email = net_tonight(&["station+n7lem@gmail.com", "bob+lists@example.com"]);
+        let (copy, stored) = delivered(&email, &gmail(), account).await;
         assert_eq!(copy, ServerCopy::Delete);
         assert_eq!(stored, [net_tonight_for("N7LEM", "ISP_58H7HK29")]);
 
-        let (copy, stored) = delivered(&net_tonight(&["station@gmail.com"]), &gmail).await;
+        let email = net_tonight(&["station@gmail.com", "bob+lists@example.com"]);
+        let (copy, stored) = delivered(&email, &gmail(), account).await;
         assert_eq!(copy, ServerCopy::Delete);
         assert_eq!(stored, [net_tonight_for("SYSOP", "ISP_RRHJZ84Q")]);
+    }
+
+    #[test]
+    fn in_gmail_mode_the_accounts_name_and_domain_are_compared_without_case() {
+        let ours = |address| is_ours(address, &gmail(), "Station@gmail.com");
+        assert!(ours("station+n7lem@gmail.com"));
+        assert!(ours("STATION+n7lem@Gmail.Com"));
+        assert!(!ours("bob+n7lem@gmail.com"));
+        assert!(!ours("station+n7lem@example.com"));
+        assert!(!ours("station@gmail.com"));
+    }
+
+    #[test]
+    fn in_gmail_mode_an_account_without_a_domain_is_compared_by_its_name() {
+        let ours = |address| is_ours(address, &gmail(), "station");
+        assert!(ours("station+n7lem@gmail.com"));
+        assert!(!ours("bob+n7lem@gmail.com"));
+    }
+
+    #[tokio::test]
+    async fn an_email_to_101_addressees_here_is_stored_for_the_first_100_and_the_rest_logged() {
+        use urf::telemetry::testing::{keep_warnings, warnings_about};
+        keep_warnings();
+        let email = ReceivedEmail {
+            recipients: (1..=101).map(|number| format!("k{number}@example.org")).collect(),
+            ..received("John.Doe@Example.com", "Net for everybody", "8 pm")
+        };
+        let (copy, stored) = delivered(&email, &config(), "user").await;
+        assert_eq!(copy, ServerCopy::Delete);
+        assert_eq!(stored.len(), 100);
+        assert_eq!(stored[0].dst, station("K1", ""));
+        assert_eq!(stored[99].dst, station("K100", ""));
+        assert_eq!(
+            warnings_about("Net for everybody"),
+            [
+                "ISP: inbound message 'Net for everybody' has more than 100 addressees here, the most \
+              that get a copy; addresses left out: 1"
+            ]
+        );
     }
 
     #[tokio::test]
@@ -1600,12 +1645,12 @@ mod tests {
         )
         .unwrap();
 
-        assert_eq!(deliver_inbound(&forward, &email, &config()).await, ServerCopy::Keep);
+        assert_eq!(deliver_inbound(&forward, &email, &config(), "user").await, ServerCopy::Keep);
         let for_k1abc = net_tonight_for("K1ABC", "ISP_E39PVNJ0");
         assert_eq!(stored(&stores), std::slice::from_ref(&for_k1abc));
 
         db.execute_batch("DROP TRIGGER none_for_n7lem;").unwrap();
-        assert_eq!(deliver_inbound(&forward, &email, &config()).await, ServerCopy::Delete);
+        assert_eq!(deliver_inbound(&forward, &email, &config(), "user").await, ServerCopy::Delete);
         assert_eq!(stored(&stores), [for_k1abc, net_tonight_for("N7LEM", "ISP_KPXYKP6J")]);
     }
 
