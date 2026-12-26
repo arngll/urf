@@ -220,6 +220,19 @@ async fn the_queue_has_the_traffic_that_waits_here_and_no_other_oldest_first() {
 }
 
 #[tokio::test]
+async fn traffic_to_an_internet_address_waits_for_the_gateway_and_not_for_a_handler() {
+    let board = Board::new();
+    let store = &board.served.stores.messages;
+    let new = message::New {
+        dst: message::Destination::Email("bob@example.com".parse().unwrap()),
+        ..new_message(Type::Traffic, "KZ2X", "", "PHILADELPHIA 215 555", NOW)
+    };
+    let id = store.create_message(new, "GREETINGS X BOB").unwrap();
+    store.enqueue_and_mark_routed(id, vec![], NOW).unwrap();
+    assert_eq!(board.queue().await, []);
+}
+
+#[tokio::test]
 async fn a_bulletin_that_was_forwarded_before_it_was_tagged_waits_here_for_a_handler() {
     let board = Board::new();
     board.arrives(Type::Bulletin, NOW);
