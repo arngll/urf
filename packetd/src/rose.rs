@@ -967,11 +967,16 @@ impl Rose {
     /// next alternative that can take it, CALL ACCEPTED or any other
     /// clear ends the trying of alternatives, and all but a refusal
     /// taken here crosses the pairing.
-    fn onward(&mut self, key: CallKey, other: CallKey, packet: Unread) {
+    fn onward(&mut self, key: CallKey, other: CallKey, mut packet: Unread) {
         if self.taken_here(key, &packet) {
             return;
         }
-        let packet = self.exhausted(key, packet);
+        if let Kind::ClearRequest { cause } = packet.kind {
+            let Some(cause) = self.cause_to_pass_on(key, cause) else {
+                return;
+            };
+            packet = packet.with_cause(cause);
+        }
         if matches!(packet.kind, Kind::CallAccepted | Kind::ClearRequest { .. }) {
             self.transits.entry(key).and_modify(|transit| transit.attempt = None);
         }
@@ -1001,7 +1006,6 @@ impl Rose {
 
     fn taken_here(&mut self, key: CallKey, packet: &Unread) -> bool {
         match packet.kind {
-            Kind::ClearRequest { cause } if tries_next(cause) => self.switch_to_next(key),
             Kind::ClearConfirmation if self.refused_here(key) => {
                 self.refusal_over(key);
                 true
@@ -1101,17 +1105,32 @@ impl Rose {
         }
     }
 
-    /// The neighbor a switched call was sent on to, `key`, refused it
-    /// for a network-level cause before accepting it: the refusal is
-    /// confirmed there when the call goes to the next alternative that
-    /// can take it (`move_to_next`).  Whether one could.
-    fn switch_to_next(&mut self, key: CallKey) -> bool {
-        let Some(next) = self.move_to_next(key) else {
+    /// When the neighbor a call was sent to, `key`, refuses it for a
+    /// network-level cause before accepting it, the refusal is
+    /// confirmed there when the call is asked again of the next
+    /// alternative that can take it (`ask_next`).
+    fn cause_to_pass_on(&mut self, key: CallKey, cause: Cause) -> Option<Cause> {
+        if !tries_next(cause) || !self.asking(key) {
+            return Some(cause);
+        }
+        if !self.ask_next(key, "refused") {
+            return Some(Cause::OutOfOrder);
+        }
+        self.send_on(key.0, &confirmation(key.1));
+        None
+    }
+
+    fn asking(&self, key: CallKey) -> bool {
+        self.calls.get(&key).is_some_and(Served::asking)
+            || self.transits.get(&key).is_some_and(|transit| transit.attempt.is_some())
+    }
+
+    fn ask_next(&mut self, key: CallKey, why: &str) -> bool {
+        let Some(next) = self.redirect_to_next(key).or_else(|| self.move_to_next(key)) else {
             return false;
         };
-        info!(neighbor = %key.0.id, lci = %key.1, next = %next.0.id, next_lci = %next.1,
-            "ROSE: switched call refused; trying the next alternative");
-        self.send_on(key.0, &confirmation(key.1));
+        info!(neighbor = %key.0.id, lci = %key.1, next = %next.0.id, next_lci = %next.1, why,
+            "ROSE: trying the next alternative for a call");
         true
     }
 
@@ -1251,7 +1270,7 @@ impl Rose {
         if let PacketBody::CallRequest { .. } = packet.body {
             return self.call_on_busy_channel(key, packet);
         }
-        self.on_call_packet(key, &packet);
+        self.on_call_packet(key, packet);
         None
     }
 
@@ -1289,18 +1308,17 @@ impl Rose {
     /// A packet for a call of ours: a network-level refusal of a call
     /// this node placed sends it to the next alternative that can take
     /// it, and the rest drives the call.
-    fn on_call_packet(&mut self, key: CallKey, packet: &Packet) {
+    fn on_call_packet(&mut self, key: CallKey, mut packet: Packet) {
         let now = self.now;
         if let Some(served) = self.served_mut(key) {
             served.heard(now);
         }
-        if let PacketBody::ClearRequest { cause, .. } = packet.body
-            && tries_next(cause)
-            && self.place_next(key)
-        {
-            return;
+        if let PacketBody::ClearRequest { cause, .. } = &mut packet.body {
+            let Some(passed_on) = self.cause_to_pass_on(key, *cause) else {
+                return;
+            };
+            *cause = passed_on;
         }
-        let packet = self.call_exhausted(key, packet);
         let crossed = matches!(packet.body, PacketBody::ClearRequest { .. })
             && self.is_in(key, state::State::AwaitingClearConfirmation);
         self.drive(key, |c| c.on_packet(&packet));
@@ -1311,31 +1329,6 @@ impl Rose {
 
     fn is_in(&self, key: CallKey, state: state::State) -> bool {
         self.calls.get(&key).is_some_and(|served| served.call.state() == state)
-    }
-
-    fn exhausted(&self, key: CallKey, packet: Unread) -> Unread {
-        let asking = self.transits.get(&key).is_some_and(|transit| transit.attempt.is_some());
-        out_of_order_if_exhausted(asking, packet)
-    }
-
-    fn call_exhausted(&self, key: CallKey, packet: &Packet) -> Packet {
-        let asking = self.is_in(key, state::State::AwaitingCallAccepted);
-        Packet { lci: packet.lci, body: out_of_order_if(asking, packet.body.clone()) }
-    }
-
-    /// The neighbor a call this node placed was sent to, `key`, refused
-    /// it for a network-level cause before accepting it: the refusal
-    /// is confirmed there when the call is asked again of the next
-    /// alternative that can take it (`redirect_to_next`).  Whether one
-    /// could.
-    fn place_next(&mut self, key: CallKey) -> bool {
-        let Some(next) = self.redirect_to_next(key) else {
-            return false;
-        };
-        info!(neighbor = %key.0.id, lci = %key.1, next = %next.0.id, next_lci = %next.1,
-            "ROSE: call refused; trying the next alternative");
-        self.send_on(key.0, &confirmation(key.1));
-        true
     }
 
     /// A call this node placed on `key`, not yet accepted, asked again
@@ -1642,7 +1635,7 @@ impl Rose {
     /// the routes name for it that can take it, the one it came from
     /// aside: a channel there, the two paired, the request sent on,
     /// and the neighbors after it kept to try should it refuse the call
-    /// (`switch_to_next`).  A call that loops back to this node is
+    /// (`ask_next`).  A call that loops back to this node is
     /// cleared not obtainable, as is one no route reaches; one no
     /// neighbor can take, with the cause the last gave (`next_leg`).
     fn switch_call(
@@ -1880,9 +1873,7 @@ impl Rose {
 
     fn dead_leg(&mut self, key: CallKey, clear: Clear) {
         self.timers.cancel(Timer::Clear(key));
-        if let Some(next) = self.move_to_next(key) {
-            info!(neighbor = %key.0.id, lci = %key.1, next = %next.0.id, next_lci = %next.1,
-                "ROSE: switched call's leg gone; trying the next alternative");
+        if self.ask_next(key, "leg gone") {
             return;
         }
         let Some(transit) = self.transits.remove(&key) else {
@@ -2358,10 +2349,7 @@ impl Rose {
     /// that can take it, as for a refusal out of order; else it ends as
     /// a link failure.
     fn call_lost(&mut self, key: CallKey) {
-        if let Some(next) = self.redirect_to_next(key) {
-            info!(neighbor = %key.0.id, lci = %key.1, next = %next.0.id, next_lci = %next.1,
-                "ROSE: call's link lost; trying the next alternative");
-        } else {
+        if !self.ask_next(key, "link lost") {
             self.end_call(key, session::Closed::LinkFailure);
         }
     }
@@ -2550,26 +2538,6 @@ fn sending(call: &Call) -> Sending {
 /// missing route are cleared with) and "Out of Order".
 fn tries_next(cause: Cause) -> bool {
     matches!(cause, Cause::NotObtainable | Cause::OutOfOrder)
-}
-
-fn out_of_order_if(exhausted: bool, body: PacketBody) -> PacketBody {
-    match body {
-        PacketBody::ClearRequest { cause, diagnostic, facilities }
-            if exhausted && tries_next(cause) =>
-        {
-            PacketBody::ClearRequest { cause: Cause::OutOfOrder, diagnostic, facilities }
-        }
-        other => other,
-    }
-}
-
-fn out_of_order_if_exhausted(exhausted: bool, packet: Unread) -> Unread {
-    match packet.kind {
-        Kind::ClearRequest { cause } if exhausted && tries_next(cause) => {
-            packet.with_cause(Cause::OutOfOrder)
-        }
-        _ => packet,
-    }
 }
 
 enum Refusal {

@@ -3201,16 +3201,16 @@ for a network-level cause -- "No Path", which is not obtainable, the
 cause a loop and a missing route are cleared with, or out of order
 -- is confirmed there, and the call is sent to the next alternative
 that can take it, the caller's pairing moved to the new channel
-(`switch_to_next`).  Only when none is left does the refusal cross
-to the caller, and then out of order, as W2VY has it ("If it runs
-out of alternatives the call will be cleared with a cause of 'Out of
+(`cause_to_pass_on`, `ask_next`).  Only when none is left does the
+refusal cross to the caller, and then out of order, as W2VY has it ("If
+it runs out of alternatives the call will be cleared with a cause of 'Out of
 Order'"), with the facility that says where it failed kept; a call
 this node placed ends the same way, its session told of the clear
 (ukza-831.96.93).  CALL ACCEPTED, or
 any other clear, ends the trying, and so does a clear out on either
 side: a refusal crossing the caller's own clear is not tried again.
 A call this node places tries its alternatives the same way, with
-the session told only how it ends (`place_next`, `Call::redirect`,
+the session told only how it ends (`redirect_to_next`, `Call::redirect`,
 which asks again on the new channel with what the session wrote
 still waiting).  A neighbor whose link goes, or which restarts its
 interface, before it accepts a call has not established network-level

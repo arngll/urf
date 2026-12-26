@@ -4,7 +4,7 @@
 \* the routes name, and the two channels are paired until the call is
 \* cleared, a link goes or a neighbor restarts.  Matches src/rose.rs:
 \* on_neighbors_frame's held, paired and free branches, switch_call,
-\* call_on_switched, onward, switch_to_next, refuse, end_transit,
+\* call_on_switched, onward, ask_next, refuse, end_transit,
 \* link_lost, on_channel_zero and calls_lost.  The neighbors are Sides,
 \* each with a few channels; any may send anything on any channel while its link is up, any link may
 \* go down and come back, and any neighbor may restart its interface
@@ -347,7 +347,7 @@ Forward(s, ch, kind) ==
 \* side of the pairing having a clear out: confirmed, and the call sent
 \* on to an alternative that can take it, the caller's pairing moved to
 \* that channel, which is given the alternatives after it
-\* (switch_to_next); with
+\* (cause_to_pass_on, ask_next); with
 \* none, or with Retry FALSE, it crosses to the caller as any clear
 \* does, and the step names the channel it came on.
 NetRefusal(s, ch) ==
@@ -440,7 +440,7 @@ Retriable(s) ==
 \* with what was held on it, and every pairing on it ends.  A call not
 \* yet accepted goes to an alternative that can take it, a channel
 \* there for each (moved, to), the caller's pairing moved to it and the
-\* CALL REQUEST sent (calls_lost, as switch_to_next); one that cannot
+\* CALL REQUEST sent (calls_lost, ask_next); one that cannot
 \* is left only when every channel its alternatives have free went to
 \* another.  The partner of each other call is held, told the call is
 \* out of order unless a clear is out to it already.
