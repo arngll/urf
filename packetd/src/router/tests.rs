@@ -1522,7 +1522,10 @@ fn asked_by(user: &str, dialled: &str) -> Frame {
     )
 }
 
-fn answers(router: &mut Router, calls: &crate::listener::Arrivals) -> (station::Id, session::Session) {
+fn answers(
+    router: &mut Router,
+    calls: &crate::listener::Arrivals,
+) -> (station::Id, session::Session) {
     let Some(Incoming::Circuit { user, held, .. }) = calls.try_take() else {
         panic!("a NET/ROM call is offered held");
     };
