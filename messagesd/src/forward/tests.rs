@@ -277,6 +277,51 @@ async fn a_white_pages_update_is_not_taken_while_the_white_pages_are_not_broadca
     assert_eq!(wp.lookup(&station::Callsign::new("N7LEM").unwrap()).await.unwrap(), None);
 }
 
+fn taking_part_in_the_white_pages() -> Scheduled {
+    let users = userd::test_util::served().client;
+    scheduled(Setup {
+        wp_config: Some(WpConfig { broadcast_to: Vec::new() }),
+        ..setup(Forwarding::new(vec![], id("N7LEM")), users)
+    })
+}
+
+async fn receive_wp_update(forward: &Handle, lines: &str) {
+    let update =
+        delivery(message::Type::Bulletin, "WP", "WW", "BID2", "WP Update", lines.as_bytes());
+    forward.receive_message(update).await.unwrap().unwrap();
+}
+
+#[tokio::test]
+async fn a_white_pages_line_dated_after_now_is_a_change_made_now() {
+    let Scheduled { forward, wp, .. } = taking_part_in_the_white_pages();
+    receive_wp_update(&forward, "On 681231 KZ2X/U @ W1AW zip ? Dan ?\r\n").await;
+
+    let kz2x = station::Callsign::new("KZ2X").unwrap();
+    let record = wp.lookup(&kz2x).await.unwrap().unwrap();
+    assert_eq!((record.last_modified, record.last_seen), (Some(NOW), Some(NOW)));
+    let said = broadcast::composed(&wp, broadcast::BROADCAST_AGE, NOW).await.unwrap().unwrap();
+    assert_eq!(said.body, "On 231114 KZ2X/U @ W1AW zip ? Dan ?\r\n");
+
+    let moved =
+        userd_client::wp::UpdateInfo { homebbs: message::At::new("N7LEM"), ..Default::default() };
+    let a_minute_later = NOW + SignedDuration::from_mins(1);
+    assert!(
+        wp.update(&kz2x, userd_client::wp::Type::User, &moved, a_minute_later).await.unwrap(),
+        "the operator's own HOMEBBS is taken"
+    );
+    assert_eq!(wp.lookup_homebbs(&kz2x).await.unwrap(), message::At::new("N7LEM"));
+}
+
+#[tokio::test]
+async fn a_white_pages_line_dated_before_now_keeps_its_date() {
+    let Scheduled { forward, wp, .. } = taking_part_in_the_white_pages();
+    receive_wp_update(&forward, "On 231101 KZ2X/U @ W1AW zip ? Dan ?\r\n").await;
+
+    let record = wp.lookup(&station::Callsign::new("KZ2X").unwrap()).await.unwrap().unwrap();
+    let the_first_of_november = Timestamp::constant(1_698_796_800, 0);
+    assert_eq!(record.last_modified, Some(the_first_of_november));
+}
+
 fn forwarding_to_ab8pa() -> Scheduled {
     let partner = ForwardRemoteConfig {
         at_calls: vec![AtCall::Named(message::At::new("AB8PA").unwrap())],
