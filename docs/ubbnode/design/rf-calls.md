@@ -176,3 +176,21 @@ that may never happen.  On an abort packetd discards what is queued and
 closes the circuit at once.  `ubbnode` waits for it to close and exits.
 The same limit applies if the caller has everything and the circuit still
 does not close.
+
+A call that the user placed ends by the same rule, `urf::circuit`'s
+`hang_up`, but the user does not wait for it.  When they leave the call,
+`Placed::leave` gives its circuit to a task and the session goes on.  The
+task asks packetd for the disconnect and waits until the called station has
+acknowledged what the user typed.  If nothing has moved for the session's
+idle limit, counted from when the user left, the task aborts the circuit.
+
+The process has to outlive that task.  If it exited first, packetd would
+end the circuit in the orderly way, as it does for any client that goes, and
+a called station that takes nothing would keep the link up.  `ubbnode`
+therefore hangs up on its user first, and then waits for the calls that are
+still ending (`Calls::hung_up`), which takes no longer than the idle limit
+unless output is still moving.  A user who called over the air has been
+disconnected by then.  For a user on `telnet`, `ssh` or `webd` it is the
+exit of `ubbnode` that ends the connection, so if they end the session while
+a call is still ending, their connection stays open until the call has ended
+or they close it themselves.

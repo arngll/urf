@@ -2,6 +2,10 @@
 
 use std::collections::BTreeSet;
 use std::sync::Arc;
+use std::time::Duration;
+
+use tokio::time::Instant;
+use tokio_util::task::TaskTracker;
 
 use urf::circuit::Circuit;
 use urf::packetd::{Protocol as Packetd, ProtocolError};
@@ -88,6 +92,7 @@ pub struct Calls {
     sources: Result<Sources, Refused>,
     packet: Arc<Packetd>,
     seat: Option<Seat>,
+    hanging_up: TaskTracker,
 }
 
 impl Calls {
@@ -97,7 +102,7 @@ impl Calls {
         packet: Arc<Packetd>,
         seat: Option<Seat>,
     ) -> Self {
-        Self { caller, sources, packet, seat }
+        Self { caller, sources, packet, seat, hanging_up: TaskTracker::new() }
     }
 
     pub(crate) async fn place(&self, to: Called) -> Result<Placed, Unplaced> {
@@ -115,7 +120,12 @@ impl Calls {
         let endpoint = Endpoint { called: to, src };
         let Established { circuit, port, .. } = self.packet.connect(endpoint).await?;
         let listed = self.listed(&sessions::Placed { protocol, called, port }).await;
-        Ok(Placed { circuit, listed })
+        Ok(Placed { circuit, listed, hanging_up: self.hanging_up.clone() })
+    }
+
+    pub(crate) async fn hung_up(&self) {
+        self.hanging_up.close();
+        self.hanging_up.wait().await;
     }
 
     async fn listed(&self, placed: &sessions::Placed) -> Option<(Seat, PlacedCall)> {
@@ -133,17 +143,24 @@ impl Calls {
 pub(crate) struct Placed {
     pub(crate) circuit: Circuit,
     listed: Option<(Seat, PlacedCall)>,
+    hanging_up: TaskTracker,
 }
 
 impl From<Circuit> for Placed {
     fn from(circuit: Circuit) -> Self {
-        Self { circuit, listed: None }
+        Self { circuit, listed: None, hanging_up: TaskTracker::new() }
     }
 }
 
 impl Placed {
-    pub(crate) async fn ended(&mut self) {
-        if let Some((seat, call)) = self.listed.take()
+    pub(crate) async fn leave(self, limit: Duration) {
+        let Self { circuit, listed, hanging_up } = self;
+        hanging_up.spawn(async move {
+            if let Err(idle) = circuit.hang_up(Instant::now(), limit).await {
+                log::info!("hung up on a called station that had not taken all we sent: {idle}");
+            }
+        });
+        if let Some((seat, call)) = listed
             && let Err(e) = seat.call_ended(call).await
         {
             log::debug!("session {}: {e}", seat.number());

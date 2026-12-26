@@ -258,6 +258,7 @@ pub async fn run(mode: Mode, caller: Caller) -> anyhow::Result<()> {
     line.carry(session.run()).await;
     ended.cancel();
     line.hang_up(&session.tty, &mut session.state).await;
+    handles.calls.hung_up().await;
     Ok(())
 }
 

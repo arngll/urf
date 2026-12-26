@@ -8,7 +8,7 @@
 //! exit commands (`/B`, `/BYE`) itself, and sends all other input to the
 //! remote station with a trailing CR.
 
-use urf::circuit::{Close, Loss, Queued, Reason, Received, Reset};
+use urf::circuit::{Circuit, Close, Loss, Queued, Reason, Received, Reset};
 
 use crate::calls::Placed;
 use crate::session::State;
@@ -24,33 +24,33 @@ use async_trait::async_trait;
 /// User input is read a line at a time with `read_line`.  The CR added to
 /// each line follows the AX.25 and NET/ROM convention.
 pub(crate) struct GatewayMode {
-    placed: Placed,
+    placed: Option<Placed>,
 }
 
 impl GatewayMode {
     pub(crate) fn new(placed: Placed) -> Self {
-        Self { placed }
+        Self { placed: Some(placed) }
     }
 
-    async fn connected(&mut self, tty: &mut Tty, state: &mut State) -> Option<Leave> {
+    async fn connected(circuit: &mut Circuit, tty: &mut Tty, state: &mut State) -> Option<Leave> {
         if state.say(tty, "Connected\n").await.is_err() {
             return None;
         }
-        self.relay(tty, state).await
+        Self::relay(circuit, tty, state).await
     }
 
     /// Relay data in both directions until the user leaves, the call ends,
     /// or the session is idle for too long.  Returns the transition to
     /// make.
-    async fn relay(&mut self, tty: &mut Tty, state: &mut State) -> Option<Leave> {
+    async fn relay(circuit: &mut Circuit, tty: &mut Tty, state: &mut State) -> Option<Leave> {
         let mut output = state.output_once_quiet(tty);
-        let circuit = self.placed.circuit.sender();
+        let sender = circuit.sender();
         let mut typed = Queued::default();
         loop {
             let idle_deadline = state.idle_deadline();
             let all_sent = typed.is_empty();
             tokio::select! {
-                () = typed.send(&circuit), if !all_sent => {}
+                () = typed.send(&sender), if !all_sent => {}
 
                 line = tty.read_line(), if all_sent => {
                     match line {
@@ -83,7 +83,7 @@ impl GatewayMode {
                     }
                 }
 
-                received = self.placed.circuit.recv() => {
+                received = circuit.recv() => {
                     let said = match received {
                         Received::Data(data) => {
                             state.touch();
@@ -140,9 +140,9 @@ fn was_lost(loss: Loss) -> String {
 #[async_trait]
 impl Mode for GatewayMode {
     async fn run(&mut self, tty: &mut Tty, state: &mut State) -> Option<Leave> {
-        let left = self.connected(tty, state).await;
-        self.placed.circuit.disconnect();
-        self.placed.ended().await;
+        let mut placed = self.placed.take()?;
+        let left = Self::connected(&mut placed.circuit, tty, state).await;
+        placed.leave(state.idle_timeout).await;
         log::debug!("gateway run: relay returned {left:?}");
         left
     }

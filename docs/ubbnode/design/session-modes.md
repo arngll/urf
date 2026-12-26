@@ -289,7 +289,9 @@ the terminal has gone, or when the session has been idle for its limit.
 Output that moves during the wait is activity here as well.  A session
 whose text the terminal did not take ends, and does not go back to an
 earlier mode, because that mode could not write to the terminal either.  A
-call the user had placed is hung up with it.  FBB and ABTP write to a
+call the user had placed is hung up with it.  The user never waits for the
+called station to take what they typed: a task of its own ends the call,
+by this rule too ([rf-calls](rf-calls.md), "Ending").  FBB and ABTP write to a
 partner by the same rule, so the mode ends at the limit when the partner has
 stopped reading, and the messages it had not acknowledged stay queued.  The
 protocol code they share with `rfmsgsfwd` and `relay` has no limit of its
