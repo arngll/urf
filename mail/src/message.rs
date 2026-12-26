@@ -951,7 +951,7 @@ mod tests {
         assert_eq!(hdr.status(), Status::Forwarded);
         hdr.done = true;
         assert_eq!(hdr.status(), Status::Done);
-        hdr.held = true;
+        hdr.readable_at = None;
         assert_eq!(hdr.status(), Status::Held);
         hdr.killed = true;
         assert_eq!(hdr.status(), Status::Killed);

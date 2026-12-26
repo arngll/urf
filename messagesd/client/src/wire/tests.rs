@@ -78,13 +78,13 @@ fn descriptor() -> impl Strategy<Value = message::Attachment> {
 fn headers() -> impl Strategy<Value = message::Header> {
     (
         (any::<u32>(), kind(), originator(), destination(), bid(), ".{0,40}", 0usize..1 << 40),
-        (moment(), prop::option::of(moment()), prop::option::of(moment())),
+        (moment(), prop::array::uniform3(prop::option::of(moment()))),
         prop::collection::vec(descriptor(), 0..3),
-        any::<[bool; 3]>(),
+        any::<[bool; 2]>(),
     )
-        .prop_map(|(named, times, attachments, [killed, held, done])| {
+        .prop_map(|(named, times, attachments, [killed, done])| {
             let (id, msg_type, from, dst, bid, subject, body_length) = named;
-            let (created, read_at, forwarded_at) = times;
+            let (created, [read_at, forwarded_at, readable_at]) = times;
             message::Header {
                 id: message::Id(id),
                 msg_type,
@@ -98,7 +98,7 @@ fn headers() -> impl Strategy<Value = message::Header> {
                 forwarded_at,
                 attachments,
                 killed,
-                held,
+                readable_at,
                 done,
             }
         })

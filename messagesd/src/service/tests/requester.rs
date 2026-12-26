@@ -337,9 +337,9 @@ async fn a_message_that_is_not_there_is_neither_killed_nor_unkilled() {
 async fn held_by(kind: Type, requester: Requester) {
     let one = One::stored(kind);
     one.messages.hold_message(ONE, requester).await.unwrap();
-    assert!(one.header().await.held);
+    assert!(one.header().await.held());
     one.messages.unhold_message(name("KZ2X/1"), requester).await.unwrap();
-    assert!(!one.header().await.held);
+    assert!(!one.header().await.held());
 }
 
 async fn not_held_by(kind: Type, requester: Requester) {
@@ -348,7 +348,7 @@ async fn not_held_by(kind: Type, requester: Requester) {
     assert_eq!(one.header().await, One::untouched(kind));
     one.messages.hold_message(ONE, Requester::Station).await.unwrap();
     not_yours(&one.messages.unhold_message(ONE, requester).await);
-    assert!(one.header().await.held);
+    assert!(one.header().await.held());
 }
 
 #[tokio::test]
@@ -408,7 +408,7 @@ async fn the_sysop_is_told_that_a_message_is_held_already_or_is_not_held() {
     assert_eq!(one.header().await, One::untouched(Type::Personal));
     one.messages.hold_message(ONE, sysop()).await.unwrap();
     in_the_wrong_state(&one.messages.hold_message(ONE, sysop()).await);
-    assert!(one.header().await.held);
+    assert!(one.header().await.held());
     let nine = message::Id(9);
     absent(&one.messages.hold_message(nine, sysop()).await, nine);
     absent(&one.messages.unhold_message(nine, sysop()).await, nine);

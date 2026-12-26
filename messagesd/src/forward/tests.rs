@@ -165,7 +165,7 @@ async fn a_message_that_no_session_would_send_is_not_queued_for_a_partner_by_han
         ])
     );
     messages.unkill_message(killed).unwrap();
-    messages.unhold_message(held).unwrap();
+    messages.unhold_message(held, NOW).unwrap();
     messages.record(&claimed.into(), Act::Unclaimed, handler, NOW).unwrap();
     assert_eq!(messages.pending_for_remote(&w1aw).unwrap(), []);
 }
@@ -384,8 +384,8 @@ async fn a_home_bbs_the_white_pages_know_routes_while_they_are_not_broadcast() {
 
 #[tokio::test]
 async fn the_white_pages_learn_nothing_from_r_lines_dated_too_long_ago() {
-    let Scheduled { forward, wp, .. } = forwarding_to_ab8pa();
-    forward
+    let Scheduled { forward, messages, wp } = forwarding_to_ab8pa();
+    let held = forward
         .receive_message(delivery(
             message::Type::Personal,
             "KD8QQQ",
@@ -404,6 +404,9 @@ async fn the_white_pages_learn_nothing_from_r_lines_dated_too_long_ago() {
             .unwrap()
             .map(|record| (record.first_homebbs, record.second_homebbs))
     };
+    assert_eq!(home("VK2DOT").await, None, "the message is held");
+    messages.unhold_message(held, NOW).unwrap();
+    forward.released(held).await.unwrap();
     assert_eq!(home("VK2DOT").await, Some((None, None)), "seen, and nothing more");
     assert_eq!(home("AB8PA").await, None);
 }

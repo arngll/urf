@@ -100,7 +100,7 @@ async fn a_stored_message_is_read_back_whole() {
                 size: 3,
             }],
             killed: false,
-            held: true,
+            readable_at: None,
             done: false,
         }
     );
@@ -147,9 +147,9 @@ async fn each_mark_is_seen_in_the_header() {
     let header = async || messages.get_header(id, Requester::Station).await.unwrap();
 
     messages.hold_message(id, Requester::Station).await.unwrap();
-    assert!(header().await.held);
+    assert_eq!(header().await.readable_at, None);
     messages.unhold_message(id, Requester::Station).await.unwrap();
-    assert!(!header().await.held);
+    assert_eq!(header().await.readable_at, Some(urf_mail::message::testing::NOW));
     messages.mark_read(id, NOW, Requester::Station).await.unwrap();
     assert_eq!(header().await.read_at, Some(NOW));
     messages.mark_unread(id, Requester::Station).await.unwrap();
@@ -186,8 +186,9 @@ async fn each_listing_returns_the_messages_it_names_and_no_others() {
     assert_eq!(ids(&messages.list_for_user(&vk2dot, message::Id(1), 100).await.unwrap()), [2]);
     assert_eq!(ids(&messages.list_bulletins("WX", none, 100).await.unwrap()), [4, 5]);
     assert_eq!(ids(&messages.list_bulletins("WX", message::Id(4), 100).await.unwrap()), [5]);
-    assert_eq!(header_ids(&messages.bulletins_since(none).await.unwrap()), [4, 5]);
-    assert_eq!(header_ids(&messages.bulletins_created_since(NOW).await.unwrap()), [5]);
+    assert_eq!(header_ids(&messages.bulletins_since(old, none).await.unwrap()), [4, 5]);
+    assert_eq!(header_ids(&messages.bulletins_since(old, message::Id(4)).await.unwrap()), [5]);
+    assert_eq!(header_ids(&messages.bulletins_since(NOW, none).await.unwrap()), [5]);
     let w1aw = who("W1AW");
     assert_eq!(ids(&messages.list_sent(&w1aw, none, 100).await.unwrap()), [1, 2, 3, 4, 5, 6]);
     assert_eq!(ids(&messages.list_sent(&w1aw, message::Id(4), 1).await.unwrap()), [5]);
@@ -448,7 +449,6 @@ async fn a_message_of_the_largest_size_passes_and_a_larger_one_is_refused() {
 
 #[test]
 fn a_malformed_request_about_messages_is_refused_with_the_field_at_fault() {
-    use v1::list_headers_request::Which as Headers;
     use v1::list_request::Which;
     let Raw { runtime, channel } = raw(socket());
     let mut messages = v1::messages_client::MessagesClient::new(channel);
@@ -485,17 +485,9 @@ fn a_malformed_request_about_messages_is_refused_with_the_field_at_fault() {
         let reply = runtime.block_on(messages.list(Request::new(request)));
         assert_eq!(refused(reply.map(|_| ())), why);
     }
-    let headers = |which| v1::ListHeadersRequest { which };
-    for (request, why) in [
-        (headers(None), "which: is absent"),
-        (
-            headers(Some(Headers::BulletinsSince(v1::BulletinsSince::default()))),
-            "bulletins_since.created: is absent",
-        ),
-    ] {
-        let reply = runtime.block_on(messages.list_headers(Request::new(request)));
-        assert_eq!(refused(reply.map(|_| ())), why);
-    }
+    let undated = v1::ListBulletinsRequest { since: None, after: 0 };
+    let undated = runtime.block_on(messages.list_bulletins(Request::new(undated)));
+    assert_eq!(refused(undated.map(|_| ())), "since: is absent");
 
     let nothing = v1::FindHeaderRequest { area: "WX".into(), number: 0, requester: None };
     let unnumbered = runtime.block_on(messages.find_header(Request::new(nothing)));

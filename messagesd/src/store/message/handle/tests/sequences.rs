@@ -170,7 +170,7 @@ fn a_message_held_or_killed_and_then_restored_is_new() {
     let store = mailbox();
     store.hold_message(message::Id(1)).unwrap();
     store.kill_message(message::Id(2)).unwrap();
-    store.unhold_message(message::Id(1)).unwrap();
+    store.unhold_message(message::Id(1), NOW).unwrap();
     store.unkill_message(message::Id(2)).unwrap();
     assert_eq!(new(&store, &reader("N7LEM")), [1, 2, 3, 5]);
 }

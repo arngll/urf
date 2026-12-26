@@ -272,7 +272,7 @@ async fn a_reroute_leaves_a_claimed_radiogram_that_is_on_hold_where_it_is() {
     board.does(k1abc(), Act::Claimed).await;
     store.hold_message(ONE).unwrap();
     assert_eq!(board.served.client.forward(&partners).reroute().await.unwrap(), 0);
-    store.unhold_message(ONE).unwrap();
+    store.unhold_message(ONE, NOW).unwrap();
     assert_eq!(store.pending_for_remote(&partner("W1AW")).unwrap(), []);
     let claim = Claim { by: who("K1ABC"), since: STATION_NOW };
     assert_eq!(board.queue().await, [(1, Some(claim), None)]);

@@ -621,7 +621,7 @@ mod tests {
             assert_eq!(asked_of(&state, one, action).await, StatusCode::OK);
         }
         let header = ts.messagesd.messages.get_header(one, Requester::Station).await.unwrap();
-        assert_eq!((header.held, header.killed), (true, true));
+        assert_eq!((header.held(), header.killed), (true, true));
         assert_eq!(asked_of(&state, message::Id(7), Action::Hold).await, StatusCode::NOT_FOUND);
     }
 

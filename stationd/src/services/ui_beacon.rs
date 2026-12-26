@@ -298,6 +298,45 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
+    async fn a_bulletin_released_from_hold_is_in_the_next_beacon() {
+        let Served { client, stores } = served();
+        let bulletin = |subject| make_message(Type::Bulletin, "N7LEM", "WX", subject);
+        let held = urf_mail::message::New { held: true, ..bulletin("Snow") };
+        let released = held.created + jiff::SignedDuration::from_mins(1);
+        let held = stores.messages.create_message(held, "snow").unwrap();
+        stores.messages.create_message(bulletin("Storm"), "rain").unwrap();
+        let (sent, mut heard) = tokio::sync::mpsc::unbounded_channel();
+        let config = MailBeaconConfig {
+            every: std::time::Duration::from_secs(600),
+            ports: Vec::new(),
+            headers: true,
+            mail_for: false,
+        };
+        let cancel = CancellationToken::new();
+        spawn(
+            &config,
+            Arc::new(recording(sent)),
+            station::Id::parse("N7LEM").unwrap(),
+            client.messages,
+            cancel.clone(),
+        );
+
+        let fbb = station::Id::parse("FBB").unwrap();
+        let on_two_meters =
+            |said: &str| (urf::port::Name::parse("2m").unwrap(), fbb, said.as_bytes().to_vec());
+        assert_eq!(
+            heard.recv().await.unwrap(),
+            on_two_meters("2      B      4 WX            N7LEM  240304 Storm\r2      !!\r")
+        );
+        stores.messages.unhold_message(held, released).unwrap();
+        assert_eq!(
+            heard.recv().await.unwrap(),
+            on_two_meters("1      B      4 WX            N7LEM  240304 Snow\r1      !!\r")
+        );
+        cancel.cancel();
+    }
+
+    #[tokio::test(start_paused = true)]
     async fn a_beacon_goes_out_on_a_port_packetd_names_after_it_starts() {
         let Served { client, stores } = served();
         stores

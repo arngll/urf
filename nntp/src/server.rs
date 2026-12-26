@@ -1158,6 +1158,39 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn newnews_lists_an_article_released_from_hold_since_the_time_whenever_it_was_written() {
+        let (ts, _cancel) = testkit::messagesd::spawn_station();
+        let written = jiff::Timestamp::constant(1_699_000_000, 0);
+        for held in [true, false] {
+            let new = urf_mail::message::testing::new_message(
+                message::Type::Bulletin,
+                "N7LEM",
+                "WX",
+                "Forecast",
+                written,
+            );
+            ts.store.messages.create_message(message::New { held, ..new }, "Sunny").unwrap();
+        }
+        let newnews = "NEWNEWS * 20231114 221320 GMT\r\nQUIT\r\n";
+        assert_eq!(
+            converse(&ts, newnews).await,
+            "200 N7LEM ubb NNTP server ready (posting ok)\r\n\
+             230 List of new articles follows\r\n\
+             .\r\n\
+             205 Goodbye\r\n"
+        );
+        ts.messagesd.messages.unhold_message(message::Id(1), Requester::Station).await.unwrap();
+        assert_eq!(
+            converse(&ts, newnews).await,
+            "200 N7LEM ubb NNTP server ready (posting ok)\r\n\
+             230 List of new articles follows\r\n\
+             <1@n7lem>\r\n\
+             .\r\n\
+             205 Goodbye\r\n"
+        );
+    }
+
+    #[tokio::test]
     async fn newnews_goes_by_the_last_pattern_of_the_wildmat_that_matches() {
         assert_eq!(
             transcript_over(

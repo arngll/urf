@@ -40,7 +40,7 @@ fn a_header_has_all_that_the_store_knows_of_a_message_but_its_text() {
             size: 2,
         }],
         killed: true,
-        held: true,
+        readable: Some(CREATED),
         done: true,
     });
 }

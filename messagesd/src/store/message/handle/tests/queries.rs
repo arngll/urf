@@ -290,7 +290,7 @@ fn the_traffic_counts_each_live_message_by_kind_and_the_held_and_killed_apart() 
 }
 
 #[test]
-fn the_bulletins_created_since_a_moment_are_the_live_ones_to_a_category() {
+fn the_bulletins_since_a_moment_are_the_live_ones_in_the_order_they_became_readable() {
     use message::Type::{Bulletin, Personal};
     let store = test_store();
     for message in [
@@ -298,14 +298,23 @@ fn the_bulletins_created_since_a_moment_are_the_live_ones_to_a_category() {
         new(Bulletin, "W1AW", dst("WX", ""), NOW),
         new(Bulletin, "W1AW", dst("DX", ""), NOW),
         new(Personal, "W1AW", dst("N7LEM", ""), NOW),
-        new(Bulletin, "W1AW", email("news@example.com"), NOW),
+        message::New { held: true, ..new(Bulletin, "W1AW", dst("WX", ""), days_ago(3)) },
         new(Bulletin, "W1AW", dst("DX", ""), days_ago(1)),
+        message::New { held: true, ..new(Bulletin, "W1AW", dst("WX", ""), NOW) },
     ] {
         store.create_message(message, "").unwrap();
     }
     store.kill_message(message::Id(3)).unwrap();
-    let created = store.bulletins_created_since(days_ago(1)).unwrap();
-    assert_eq!(created.iter().map(|header| header.id.0).collect::<Vec<_>>(), [2, 6]);
+    store.unhold_message(message::Id(5), days_ago(1)).unwrap();
+    let since = |at, after| {
+        let listed = store.bulletins_since(at, message::Id(after)).unwrap();
+        listed.iter().map(|header| header.id.0).collect::<Vec<_>>()
+    };
+    assert_eq!(since(days_ago(4), 0), [1, 5, 6, 2]);
+    assert_eq!(since(days_ago(1), 0), [5, 6, 2]);
+    assert_eq!(since(days_ago(1), 5), [6, 2]);
+    assert_eq!(since(days_ago(1), 6), [2]);
+    assert_eq!(since(NOW, 2), [] as [u32; 0]);
 }
 
 #[test]

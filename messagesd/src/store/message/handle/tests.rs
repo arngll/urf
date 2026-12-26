@@ -30,7 +30,7 @@ fn new_message_all_attrs_false() {
     let h = store.get_header(id).unwrap().unwrap();
     assert!(!h.read());
     assert!(!h.killed);
-    assert!(!h.held);
+    assert!(!h.held());
     assert!(!h.done);
     assert!(h.forwarded_at.is_none());
     assert_eq!(h.status(), message::Status::New);
@@ -105,11 +105,30 @@ fn hold_and_unhold() {
     let id =
         store.create_message(make_message("VK2DOT", message::Type::Personal), "hello").unwrap();
     store.hold_message(id).unwrap();
-    assert!(store.get_header(id).unwrap().unwrap().held);
+    assert!(store.get_header(id).unwrap().unwrap().held());
     assert_eq!(store.get_header(id).unwrap().unwrap().status(), message::Status::Held);
-    store.unhold_message(id).unwrap();
+    store.unhold_message(id, at(3000)).unwrap();
     let h = store.get_header(id).unwrap().unwrap();
-    assert!(!h.held);
+    assert!(!h.held());
+}
+
+#[test]
+fn a_message_is_readable_from_its_creation_or_from_its_release_if_it_was_held() {
+    let store = test_store();
+    let readable = |id| store.get_header(id).unwrap().unwrap().readable_at;
+    let letter = make_message("VK2DOT", message::Type::Personal);
+    let created = letter.created;
+    let taken = store.create_message(letter.clone(), "").unwrap();
+    let held = store.create_message(message::New { held: true, ..letter }, "").unwrap();
+    assert_eq!((readable(taken), readable(held)), (Some(created), None));
+
+    let released = at(1_700_000_600);
+    store.unhold_message(taken, released).unwrap();
+    store.unhold_message(held, released).unwrap();
+    assert_eq!((readable(taken), readable(held)), (Some(created), Some(released)));
+
+    store.hold_message(taken).unwrap();
+    assert_eq!(readable(taken), None);
 }
 
 #[test]
@@ -119,7 +138,7 @@ fn unhold_preserves_read() {
         store.create_message(make_message("VK2DOT", message::Type::Personal), "hello").unwrap();
     store.mark_read(id, at(1000)).unwrap();
     store.hold_message(id).unwrap();
-    store.unhold_message(id).unwrap();
+    store.unhold_message(id, at(3000)).unwrap();
     let h = store.get_header(id).unwrap().unwrap();
     assert!(h.read(), "read should be preserved through hold/unhold");
     assert_eq!(h.status(), message::Status::Read);
@@ -245,7 +264,7 @@ fn a_store_of_another_schema_version_is_refused() {
     assert_eq!(
         refused.to_string(),
         format!(
-            "{}: the database has schema version 1, and this program needs version 2",
+            "{}: the database has schema version 1, and this program needs version 3",
             path.display()
         )
     );
@@ -436,7 +455,7 @@ fn unhold_restores_pending() {
     store.hold_message(id).unwrap();
     assert!(store.pending_for_remote(&r1).unwrap().is_empty());
 
-    store.unhold_message(id).unwrap();
+    store.unhold_message(id, at(3000)).unwrap();
     assert_eq!(store.pending_for_remote(&r1).unwrap(), vec![id]);
 }
 
@@ -519,7 +538,7 @@ fn full_lifecycle() {
     assert_eq!(h.forwarded_at, Some(at(2000)));
     assert!(h.read(), "read should still be true");
     assert!(!h.killed);
-    assert!(!h.held);
+    assert!(!h.held());
     assert!(!h.done);
     assert_eq!(h.status(), message::Status::Forwarded);
 }

@@ -47,7 +47,7 @@ fn header() -> impl Strategy<Value = message::Header> {
                 read_at,
                 forwarded_at,
                 killed: flags.0,
-                held: flags.1,
+                readable_at: (!flags.1).then_some(created),
                 done: flags.2,
                 ..urf_mail::message::testing::header(0, msg_type, from, "K1ABC", "", created)
             }
@@ -350,7 +350,7 @@ fn stored(all: &[Stored], sequences: &Sequences) -> Handle {
         if h.done {
             messages.mark_done(id).unwrap();
         }
-        if h.held {
+        if h.held() {
             messages.hold_message(id).unwrap();
         }
         if h.killed {

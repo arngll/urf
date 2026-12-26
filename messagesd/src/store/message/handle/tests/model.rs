@@ -27,7 +27,7 @@ enum Op {
     Unkill(u32),
     KillByIds(Vec<u32>),
     Hold(u32),
-    Unhold(u32),
+    Unhold(u32, Timestamp),
     MarkRead(u32, Timestamp),
     MarkUnread(u32),
     MarkDone(u32),
@@ -106,7 +106,7 @@ fn op() -> impl Strategy<Value = Op> {
         1 => id.clone().prop_map(Op::Unkill),
         1 => proptest::collection::vec(id.clone(), 0..4).prop_map(Op::KillByIds),
         1 => id.clone().prop_map(Op::Hold),
-        1 => id.clone().prop_map(Op::Unhold),
+        1 => (id.clone(), timestamp()).prop_map(|(id, at)| Op::Unhold(id, at)),
         2 => (id.clone(), timestamp()).prop_map(|(id, at)| Op::MarkRead(id, at)),
         1 => id.clone().prop_map(Op::MarkUnread),
         1 => id.clone().prop_map(Op::MarkDone),
@@ -208,7 +208,7 @@ impl Model {
             forwarded_at: None,
             attachments: Vec::new(),
             killed: false,
-            held: new.held,
+            readable_at: (!new.held).then_some(new.created),
             done: false,
         };
         self.messages.insert(id, Message { header, places, body: body.to_owned(), routed: false });
@@ -340,12 +340,14 @@ fn apply(op: &Op, model: &mut Model, subject: &mut Subject) -> Result<(), TestCa
             );
         }
         Op::Hold(n) => {
-            let want = model.mark(*n, |m| m.header.held = true);
+            let want = model.mark(*n, |m| m.header.readable_at = None);
             prop_assert_eq!(outcome(store.hold_message(id(*n))), want);
         }
-        Op::Unhold(n) => {
-            let want = model.mark(*n, |m| m.header.held = false);
-            prop_assert_eq!(outcome(store.unhold_message(id(*n))), want);
+        Op::Unhold(n, at) => {
+            let want = model.mark(*n, |m| {
+                m.header.readable_at.get_or_insert(*at);
+            });
+            prop_assert_eq!(outcome(store.unhold_message(id(*n), *at)), want);
         }
         Op::MarkRead(n, at) => {
             let want = model.mark(*n, |m| m.header.read_at = Some(*at));
@@ -453,7 +455,7 @@ fn agree(model: &Model, store: &Handle) -> Result<(), TestCaseError> {
             .filter(|(at, _)| *at == remote(r).to_string())
             .filter(|(_, id)| {
                 let h = &model.messages[id].header;
-                !h.killed && !h.held && !h.done
+                !h.killed && !h.held() && !h.done
             })
             .map(|(_, id)| message::Id(*id))
             .collect();
@@ -478,7 +480,7 @@ fn views(model: &Model, store: &Handle) -> Result<(), TestCaseError> {
     }
     let live = |t: message::Type, to: &'static str| {
         move |h: &message::Header| {
-            h.msg_type == t && !h.killed && !h.held && h.dst.columns().to == to
+            h.msg_type == t && !h.killed && !h.held() && h.dst.columns().to == to
         }
     };
     for to in TOS {
@@ -504,16 +506,20 @@ fn views(model: &Model, store: &Handle) -> Result<(), TestCaseError> {
         );
     }
     prop_assert_eq!(store.list_all(since, LIST_LIMIT).unwrap(), model.headers(|h| !h.killed));
-    prop_assert_eq!(
-        store.bulletins_since(since).unwrap(),
-        model.headers(|h| h.msg_type == message::Type::Bulletin && !h.killed && !h.held)
-    );
+    let mut bulletins =
+        model.headers(|h| h.msg_type == message::Type::Bulletin && !h.killed && !h.held());
+    bulletins.sort_by_key(|h| (h.readable_at, h.id));
+    prop_assert_eq!(&store.bulletins_since(Timestamp::UNIX_EPOCH, since).unwrap(), &bulletins);
+    for (n, h) in bulletins.iter().enumerate() {
+        let later = store.bulletins_since(h.readable_at.unwrap(), h.id).unwrap();
+        prop_assert_eq!(later.as_slice(), &bulletins[n + 1..]);
+    }
     let unread: BTreeSet<String> = model
         .messages
         .values()
         .map(|m| &m.header)
         .filter(|h| {
-            h.msg_type == message::Type::Personal && h.read_at.is_none() && !h.killed && !h.held
+            h.msg_type == message::Type::Personal && h.read_at.is_none() && !h.killed && !h.held()
         })
         .map(|h| h.dst.columns().to)
         .collect();

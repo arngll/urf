@@ -122,7 +122,7 @@ async fn a_user_who_reached_the_sysops_hold_would_be_refused() {
         sysops_command_of_a_user(&t, BbsSysopCommands::Hold).await,
         Some(Value::Text("Not authorized to hold or release this message.\n".to_owned()))
     );
-    assert!(!header(&t).await.held);
+    assert!(!header(&t).await.held());
 }
 
 #[tokio::test]
@@ -133,7 +133,7 @@ async fn a_user_who_reached_the_sysops_unhold_would_be_refused() {
         sysops_command_of_a_user(&t, BbsSysopCommands::Unhold).await,
         Some(Value::Text("Not authorized to hold or release this message.\n".to_owned()))
     );
-    assert!(header(&t).await.held);
+    assert!(header(&t).await.held());
 }
 
 #[tokio::test]

@@ -295,7 +295,7 @@ async fn a_message_submitted_is_kept_held_or_refused_by_the_rules_messagesd_was_
         Accepted::Stored(message::Id(1))
     );
     let kept = messages.get_header(message::Id(1), Requester::Station).await.unwrap();
-    assert_eq!((kept.created, kept.held), (urf_mail::message::testing::NOW, false));
+    assert_eq!((kept.created, kept.held()), (urf_mail::message::testing::NOW, false));
     assert_eq!(
         messages.submit(to("N7LEM", "2_X", b"spam")).await.unwrap(),
         Accepted::Held(message::Id(2))
@@ -444,6 +444,34 @@ async fn a_user_is_told_of_a_message_that_another_submits_once_it_is_routed() {
 
     let told = tokio::time::timeout(WITHIN, kz2x.told.next()).await.expect("KZ2X is told");
     assert_eq!(told.unwrap().as_deref(), Some("\n*** N7LEM: new message from VK2DOT: Hello\n"));
+}
+
+#[tokio::test]
+async fn the_white_pages_learn_from_a_message_that_a_filter_holds_when_it_is_released() {
+    let users = userd::test_util::served().client;
+    let filters = MailFilterConfig { bad_words: vec!["spam".into()], ..Default::default() };
+    let mail = MailConfig { filters, ..Default::default() };
+    let station = Station { mail: Some(mail), users: users.clone(), ..station(&id("N7LEM")) };
+    let Served { client, .. } = served_as(stores(), station);
+    let body = "R:231114/2200Z 1@AB8PA.MI.USA.NA ubbnode0.1.0\r\n\r\nspam\r\n";
+    let offer = Delivery { body: Bytes::from_static(body.as_bytes()), ..delivery("1_AB8PA") };
+    let known = async |call: &str| {
+        let call = station::Callsign::new(call).unwrap();
+        let record = users.wp.lookup(&call).await.unwrap();
+        record.map(|record| (record.first_homebbs, record.last_seen, record.seen_count))
+    };
+
+    let held = client.forward(&[]).receive_message(offer).await.unwrap();
+    assert_eq!((known("VK2DOT").await, known("AB8PA").await), (None, None));
+
+    client.messages.unhold_message(held, Requester::Station).await.unwrap();
+    let at = message::At::new("AB8PA.MI.USA.NA");
+    let dated = Some(jiff::Timestamp::constant(1_699_999_200, 0));
+    let learned = Some((at, dated, 1));
+    assert_eq!((known("VK2DOT").await, known("AB8PA").await), (learned.clone(), learned.clone()));
+
+    client.messages.unhold_message(held, Requester::Station).await.unwrap();
+    assert_eq!(known("VK2DOT").await, learned, "it was not held");
 }
 
 fn messagesd_asking(userd: PathBuf, stores: Stores) -> UnixStream {

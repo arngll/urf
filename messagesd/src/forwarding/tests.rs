@@ -347,7 +347,7 @@ fn a_message_whose_r_lines_name_us_twice_is_held_as_looping() {
           R:260926/2100Z 9@AB8PB ubb0.1.0\r\n\
           R:260926/2059Z 7@AB8PA ubb0.1.0\r\n\r\nHello\n",
     );
-    assert!(header.held);
+    assert!(header.held());
     let (notice, text) = notice.expect("a notice");
     assert_eq!(
         (notice.from, notice.dst, notice.subject.as_str()),
@@ -366,13 +366,13 @@ fn a_message_whose_r_lines_name_us_once_is_taken() {
         b"R:260926/2102Z 2@AB8PB ubb0.1.0\r\n\
           R:260926/2101Z 1@AB8PA.MI.USA.NA ubb0.1.0\r\n\r\nHello\n",
     );
-    assert!(!header.held);
+    assert!(!header.held());
     assert_eq!(notice, None);
 }
 
 fn held_at_ab8pa(r_line: &str) -> Option<String> {
     let (header, notice) = received_at_ab8pa(format!("{r_line}\r\n\r\nHi\n").as_bytes());
-    assert_eq!(header.held, notice.is_some());
+    assert_eq!(header.held(), notice.is_some());
     notice.map(|(_, text)| text)
 }
 
@@ -430,7 +430,7 @@ fn the_oldest_r_line_date_taken_is_the_shorter_of_the_bid_lifetime_and_max_age()
                 "2026-09-26T21:05:00Z".parse().unwrap(),
             )
             .unwrap();
-        store.get_header(id).unwrap().unwrap().held
+        store.get_header(id).unwrap().unwrap().held()
     };
     assert!(received("R:260915/2105Z 1@AB8PB", "1_AB8PB"), "eleven days");
     assert!(!received("R:260916/2106Z 2@AB8PB", "2_AB8PB"), "under ten days");
@@ -460,7 +460,7 @@ fn a_forwarded_message_the_mail_filters_hold_is_held() {
         )
         .unwrap();
 
-    assert!(store.get_header(id).unwrap().unwrap().held);
+    assert!(store.get_header(id).unwrap().unwrap().held());
 }
 
 #[test]
@@ -1195,7 +1195,7 @@ fn a_partners_queue_is_due_when_a_message_can_be_sent_or_a_reverse_call_is_owed(
     store.enqueue_for_remotes(held, vec![id("W1AW")], ts(0)).unwrap();
     assert!(!due("W1AW"), "a held message waits for the sysop");
 
-    store.unhold_message(held).unwrap();
+    store.unhold_message(held, ts(1000)).unwrap();
     assert!(due("W1AW"));
 }
 
