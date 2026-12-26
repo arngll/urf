@@ -318,6 +318,11 @@ impl Handle {
         })
     }
 
+    /// Read raw attachment data.
+    pub fn read_attachment(&self, msg_id: message::Id, index: usize) -> Result<Vec<u8>, Error> {
+        self.db.read(move |conn| do_read_attachment(conn, msg_id, index))
+    }
+
     pub fn numbered(
         &self,
         numbers: &message::Numbered,
@@ -603,11 +608,6 @@ impl Handle {
         let area = name.area.to_string();
         let number = name.number.get();
         self.db.read(move |conn| do_get_named(conn, &area, number))
-    }
-
-    /// Read raw attachment data.
-    pub fn read_attachment(&self, msg_id: message::Id, index: usize) -> Result<Vec<u8>, Error> {
-        self.db.read(move |conn| do_read_attachment(conn, msg_id, index))
     }
 }
 
