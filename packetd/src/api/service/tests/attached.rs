@@ -142,9 +142,9 @@ async fn a_call_placed_is_named_by_its_ends_and_is_cut_into_packets_of_the_circu
         assert_eq!(soon(far.recv()).await, packet);
     }
     far.send(Bytes::from_static(b"hello")).await.unwrap();
-    assert_eq!(soon(placed.circuit.recv()).await, Ok(Got::Data(Bytes::from_static(b"hello"))));
+    assert_eq!(soon(placed.circuit.recv()).await, Got::Data(Bytes::from_static(b"hello")));
     drop(far);
-    assert_eq!(soon(placed.circuit.recv()).await, Ok(Got::Closed(Close::normal())));
+    assert_eq!(soon(placed.circuit.recv()).await, Got::Closed(Close::normal()));
 }
 
 #[tokio::test]
@@ -318,7 +318,7 @@ async fn a_call_over_each_protocol_reaches_the_station_with_who_called_whom() {
     assert_eq!((info.local, info.user), (Address::Station(id("KZ2X-2")), None));
     let far = soon(dialing.connected()).await.unwrap();
     far.send(Bytes::from_static(b"hello")).await.unwrap();
-    assert_eq!(soon(circuit.recv()).await, Ok(Got::Data(Bytes::from_static(b"hello"))));
+    assert_eq!(soon(circuit.recv()).await, Got::Data(Bytes::from_static(b"hello")));
 
     let dial = netrom::wire::Dial {
         destination: netrom::wire::Called::Node(id("KZ2X-2")),
