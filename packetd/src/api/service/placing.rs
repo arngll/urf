@@ -19,6 +19,7 @@ use crate::api::rings::{self, Rings, pid_given};
 use crate::api::route::{NotRouted, Port, Route};
 use crate::identity::{Neighbor, RoseNode};
 use crate::listener::{Called, Kind};
+use crate::pids::Carries;
 use crate::router::{self, FirstHop};
 use crate::switch::{Beneath, CallRefused};
 use crate::{port, switch};
@@ -172,9 +173,11 @@ impl Service {
         };
         let key = switch::LinkKey { port, remote: dial.destination, local: source };
         let options = dial.options.clone();
+        let carries = Ax25::carries(name, &caller, &options, &self.0.switch);
         let placed =
             self.0.switch.dial_along(key, route, mode, &dial.options).map(|session| Placed {
                 session,
+                carries,
                 established: Box::new(move |up| Ax25::established(&caller, up, &options, link)),
             });
         Ok(ready(placed.map_err(not_placed)))
@@ -194,6 +197,7 @@ impl Service {
         };
         let next = via.first().copied().unwrap_or(dial.destination);
         let mode = self.0.switch.mode_to(port, next, dial.mode);
+        Ax25::may_be_given(name, &dial.options).map_err(|why| why.within("dial"))?;
         let listed = listed_pid(name, &dial.options)?;
         let pid = pid_given(&dial.options).unwrap_or(ax25::wire::ClientPid::TEXT);
         self.ours(
@@ -212,9 +216,11 @@ impl Service {
             behind: Via::DIRECT,
         };
         let options = dial.options.clone();
+        let carries = Ax25::carries(name, &caller, &options, &self.0.switch);
         let placed =
             route.place(&self.0.switch, source, dial, mode, listed).map(|session| Placed {
                 session,
+                carries,
                 established: Box::new(move |up| Ax25::established(&caller, up, &options, link)),
             });
         Ok(ready(placed.map_err(not_placed)))
@@ -264,7 +270,7 @@ impl Service {
                 let established = Netrom::established(&caller, up, &[], link);
                 netrom::wire::Established { local, ..established }
             });
-            Ok(Placed { session, established })
+            Ok(Placed { session, established, carries: Carries::OnePid })
         }))
     }
 
@@ -301,7 +307,7 @@ impl Service {
         let session =
             thread.connect(local, dial.clone()).map_err(|crate::rose::NoRose| stopping())?;
         let established = Box::new(move |up: &_| Rose::established(&caller, up, &[], link));
-        Ok(ready(Ok(Placed { session, established })))
+        Ok(ready(Ok(Placed { session, established, carries: Carries::OnePid })))
     }
 }
 

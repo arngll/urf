@@ -4396,19 +4396,20 @@ the `message-per-packet` option (linux-ax25-errata.md, R4).
 
 A link gives its text session only the frames with PID 0xF0, and hands
 NET/ROM, ROSE and the PIDs that clients listen for to others.  A user's link
-is different.  Its session reads every PID
-(`Attachment::reading_every_pid`, which `Handle::open_user_link` and
-`Handle::place_for_user` ask for), except a PID that a client's circuit or
+is different.  Its session carries every PID
+(`Carries::RoseUser`, which `Handle::open_user_link` and
+`Handle::place_for_user` give it), except a PID that a client's circuit or
 the router already has on that link (`LinkThread::taker`), so a user's
 NET/ROM frames go into the call and not to this node's router.  Text too
 long for the link is cut into several frames, but a frame with another PID
 is a unit of its protocol.  If the link does not segment, one that is
 longer than N1 is dropped with a warning.
 
-This applies to users' links only.  A switched call's packets cross with
-the Q bit they came with, and a client of packetd's own interface reads and
-writes Qualified data as it is, identifier and PID included, even when the
-far end of its call is a user on this node.
+The Qualified form is that of a call between users only.  A switched
+call's packets cross with the Q bit they came with, and a client of
+packetd's own interface reads and writes Qualified data as it is,
+identifier and PID included, even when the far end of its call is a user
+on this node.
 
 The downlink is the same splice the other way.  A CALL REQUEST for this
 node's address or one it covers is offered to the listeners first, W2VY's
@@ -6277,6 +6278,26 @@ on either is 32,639 bytes, which is what an AX.25 link at modulo 128 and
 N1 256 carries in 128 segments, so that a client can write the same
 packets on any of them.
 
+**A circuit of every PID.**  A client's circuit with the `every_pid`
+option is the link's text session with a wider choice of frames, as a
+user's link is ("Every PID" in packet-api.md).  `Carries`, in
+`packetd/src/pids.rs`, says which PIDs a session is given, and the link
+thread and the circuit's task both ask it.  A station's circuit asks the
+listeners afresh for each packet whether an endpoint lists the PID at that
+address and port, so an endpoint bound while the circuit is up takes its
+PID from then on.  A circuit through a digipeater asks nobody, because no
+endpoint of this station's lists a PID at the address of the station
+called; it is refused PID 0x08 alone, which says that a frame is a segment.
+A frame under PID 0x08 that a link does not reassemble is dropped, on a
+circuit of every PID as on any other.
+
+A call that rides a link asks for every PID in its answer, so a frame under
+another PID that comes between the text that rang and the answer has nobody
+to take it and is dropped.  Between two circuits within the station there
+is no link to tell PIDs apart: a packet reaches the far end under the PID
+it was written with if that end carries every PID too, and is dropped if it
+is not text and the far end carries one.
+
 **What `Info` offers.**  AX.25 is always offered, NET/ROM and ROSE when
 the configuration runs them, whether or not the station has named a node
 yet, and ARNGLL when there is a port other than the loopback.  The
@@ -6731,9 +6752,9 @@ than paclen, so that it arrives whole.  A packet that would need more
 than the 128 segments the header can count goes in the shortest that
 carry it, up to N1, whatever paclen says.  Without segmentation a packet
 longer than paclen goes in several I frames, each a packet to the far
-end.  A packet under a listed PID is not cut in that way, because its
-protocol could not put it back together: it goes whole, whatever paclen
-says.  Each circuit on a link has a paclen of its own.
+end.  A packet under a listed PID, or under any PID but text on a circuit
+of every PID, is not cut in that way, because its protocol could not put
+it back together: it goes whole, whatever paclen says.  Each circuit on a link has a paclen of its own.
 
 **A circuit's stream.**  One task owns each circuit from the call's
 connection until the circuit is gone.  Until the client attaches, the

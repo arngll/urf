@@ -231,6 +231,7 @@ pub enum Setting {
     Idle(Option<Duration>),
     Pid(ClientPid),
     Compression(bool),
+    EveryPid(bool),
 }
 
 impl crate::packet::wire::Setting for Setting {
@@ -250,6 +251,7 @@ impl crate::packet::wire::Setting for Setting {
             Self::Idle(_) => N::Idle,
             Self::Pid(_) => N::Pid,
             Self::Compression(_) => N::Compression,
+            Self::EveryPid(_) => N::EveryPid,
         }
     }
 
@@ -259,6 +261,10 @@ impl crate::packet::wire::Setting for Setting {
             && settings.iter().any(|s| matches!(s, Self::Window(k) if k.get() > WINDOW_MOD8))
         {
             return Some(Conflict(format!("a window above {WINDOW_MOD8} with version 2.0")));
+        }
+        let names_a_pid = settings.iter().any(|s| matches!(s, Self::Pid(_)));
+        if names_a_pid && settings.iter().any(|s| matches!(s, Self::EveryPid(_))) {
+            return Some(Conflict("one PID and every PID".to_owned()));
         }
         let t1 = settings.iter().find_map(|s| if let Self::T1(t) = s { Some(*t) } else { None });
         let t2 = settings.iter().find_map(|s| if let Self::T2(t) = s { Some(*t) } else { None });
@@ -294,6 +300,7 @@ impl TryFrom<v1::ax25::Option> for Setting {
             V::Idle(t) => Self::Idle(off_when_zero("idle", t, IDLE_MOST)?),
             V::Pid(pid) => Self::Pid(ClientPid::parse("pid", pid)?),
             V::Compression(on) => Self::Compression(on),
+            V::EveryPid(on) => Self::EveryPid(on),
         })
     }
 }
@@ -313,8 +320,21 @@ impl From<Setting> for v1::ax25::Option {
             Setting::Idle(t) => V::Idle(span(t.unwrap_or_default())),
             Setting::Pid(pid) => V::Pid(u32::from(pid.0)),
             Setting::Compression(on) => V::Compression(on),
+            Setting::EveryPid(on) => V::EveryPid(on),
         };
         Self { value: Some(value) }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Under {
+    pub pid: u8,
+    pub data: Bytes,
+}
+
+impl From<Under> for v1::ax25::Data {
+    fn from(Under { pid, data }: Under) -> Self {
+        Self { data, pid: Some(pid.into()) }
     }
 }
 

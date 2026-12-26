@@ -41,6 +41,7 @@ impl<P: Calls<Ended: fmt::Display>> fmt::Display for Closed<P> {
 #[derive(Debug, Clone, PartialEq)]
 pub enum Received<P: Calls> {
     Packet(Bytes),
+    Under(P::Under),
     Qualified(P::Qualified),
     Reset(P::Reset),
     Lost(P::Lost),
@@ -390,6 +391,7 @@ impl<P: Calls> Attachment<P> {
                         }
                         AttachEvent::Closed(cause) => return Ok(cause),
                         AttachEvent::Data(data) => Received::Packet(data),
+                        AttachEvent::Under(packet) => Received::Under(packet),
                         AttachEvent::Qualified(data) => Received::Qualified(data),
                         AttachEvent::Reset(why) => {
                             self.largest.reset();

@@ -524,6 +524,18 @@ impl Listeners {
         table.values().any(|l| l.matches(Kind::Ax25, called, Some(port)) && l.takes.expects(caller))
     }
 
+    pub(crate) fn lists(
+        &self,
+        dialled: station::Id,
+        port: port::Num,
+        pid: ax25::wire::ClientPid,
+    ) -> bool {
+        let table = self.registered.read().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let called = Called::Station(dialled);
+        let port = (port != port::LOCAL).then_some(port);
+        table.values().any(|l| l.matches(Kind::Ax25, called, port) && l.takes.lists(pid.into()))
+    }
+
     pub(crate) fn takes_calls_at(&self, dialled: station::Id, caller: station::Id) -> bool {
         let table = self.registered.read().unwrap_or_else(std::sync::PoisonError::into_inner);
         let called = Called::Station(dialled);

@@ -205,7 +205,9 @@ async fn carry<P: Calls<Drops: Drops>, K: Copy>(
                     Received::Packet(packet) => {
                         Told::Packet { from: with, circuit: number, packet }
                     }
-                    Received::Qualified(_) | Received::Interrupt(_) => Told::Unreadable(with),
+                    Received::Under(_) | Received::Qualified(_) | Received::Interrupt(_) => {
+                        Told::Unreadable(with)
+                    }
                     Received::Reset(_) | Received::Lost(_) => Told::Lost(1),
                     Received::Dropped(drops) => Told::Lost(drops.packets()),
                     Received::Closed(_) => break,

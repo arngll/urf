@@ -95,6 +95,7 @@ pub trait Calls:
     const PACLEN: <Self::Setting as Setting>::Name;
 
     fn largest_packet(established: &Self::Established) -> u32;
+    fn under(packet: &Self::Under) -> &[u8];
     fn qualified(data: &Self::Qualified) -> &[u8];
     fn answer(answer: Answer<Self>) -> v1::answer_request::Protocol;
     fn answered(answered: v1::answer_reply::Protocol) -> Result<Outcome<Self>, Malformed>;
@@ -167,6 +168,7 @@ binds! {
 
 macro_rules! calls {
     ($($P:ident = $wire:ident by $Client:ident {
+        under: $packet:ident => $under:expr,
         qualified: $data:ident => $bytes:expr
     })+) => {$(
         impl Calls for $P {
@@ -174,6 +176,10 @@ macro_rules! calls {
 
             fn largest_packet(established: &$wire::wire::Established) -> u32 {
                 established.largest_packet
+            }
+
+            fn under($packet: &<$P as Protocol>::Under) -> &[u8] {
+                $under
             }
 
             fn qualified($data: &<$P as Protocol>::Qualified) -> &[u8] {
@@ -235,7 +241,16 @@ macro_rules! calls {
 }
 
 calls! {
-    Ax25 = ax25 by Ax25Client { qualified: never => match *never {} }
-    Netrom = netrom by NetromClient { qualified: never => match *never {} }
-    Rose = rose by RoseClient { qualified: data => data }
+    Ax25 = ax25 by Ax25Client {
+        under: packet => &packet.data,
+        qualified: never => match *never {}
+    }
+    Netrom = netrom by NetromClient {
+        under: never => match *never {},
+        qualified: never => match *never {}
+    }
+    Rose = rose by RoseClient {
+        under: never => match *never {},
+        qualified: data => data
+    }
 }

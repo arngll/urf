@@ -98,7 +98,7 @@ message Control {
 message AttachRequest {
   oneof message {
     Attach attach = 1;            // first, and only first (ST1)
-    bytes data = 2;
+    {Data} data = 2;
     Control control = 3;
 [qualified]    bytes qualified = 4;
   }
@@ -131,7 +131,7 @@ message Closed {
 
 message AttachEvent {
   oneof event {
-    bytes data = 1;
+    {Data} data = 1;
     ControlResponse response = 2;
 [reset]    Reset reset = 3;
     Loss loss = 4;

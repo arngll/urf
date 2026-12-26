@@ -283,7 +283,8 @@ fn closed<P: Carries>(why: Closed<P>) -> Close {
 pub(super) fn received<P: Carries>(received: packet::Received<P>) -> Option<Received> {
     Some(match received {
         packet::Received::Packet(data) => Received::Data(data),
-        packet::Received::Qualified(_)
+        packet::Received::Under(_)
+        | packet::Received::Qualified(_)
         | packet::Received::Dropped(_)
         | packet::Received::Interrupt(_) => return None,
         packet::Received::Reset(why) => {

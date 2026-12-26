@@ -18,11 +18,14 @@ use urf::packet::status;
 use urf::packet::wire::{Found, Local, Malformed, OptionRefused, Setting, State};
 use urf::rose;
 use urf::rose::codec::packet::InterruptData;
+use urf_protocol::ax25::Pid;
 
 use super::calls::Table;
+use super::names::InUse;
 use super::outbox::WAITING;
 use super::rings::Rings;
 use super::{Number, Refused};
+use crate::pids::{Carries, NotCarried};
 use crate::session::{
     self, Ask, Clear, Closed, Reader, Received, Request, Room, Session, Tunes, Writer,
 };
@@ -32,6 +35,7 @@ pub(crate) struct Up {
     pub(crate) session: Session,
     pub(crate) heard: VecDeque<Received>,
     pub(crate) inbound: bool,
+    pub(crate) carries: Carries,
 }
 
 pub(crate) type Said<P> = Result<AttachEvent<P>, Status>;
@@ -279,7 +283,8 @@ struct Task<P: Rings> {
     output: Output<P>,
     accepted: Crossed,
     delivered: Crossed,
-    own: Option<P::Setting>,
+    own: Vec<P::Setting>,
+    carries: Carries,
     number: Number,
     inbound: bool,
     since: Timestamp,
@@ -306,7 +311,8 @@ pub(crate) struct Setup<P: Rings> {
 }
 
 pub(crate) fn start<P: Rings>(setup: Setup<P>, established: &P::Established) {
-    let Setup { number, up: Up { session, heard, inbound }, mailbox, switch, table } = setup;
+    let Setup { number, up: Up { session, heard, inbound, carries }, mailbox, switch, table } =
+        setup;
     let (reader, writer) = session.split();
     let task = Task {
         reader,
@@ -316,7 +322,8 @@ pub(crate) fn start<P: Rings>(setup: Setup<P>, established: &P::Established) {
         output: Output::Awaited,
         accepted: Crossed::default(),
         delivered: Crossed::default(),
-        own: P::own(established),
+        own: P::own(established, &carries),
+        carries,
         number,
         inbound,
         since: Timestamp::now(),
@@ -510,6 +517,18 @@ impl<P: Rings> Task<P> {
         }
     }
 
+    fn packet(&mut self, pid: Pid, data: bytes::Bytes) -> Option<AttachEvent<P>> {
+        let length = data.len();
+        let event = if self.carries.every_pid() {
+            self.carries.check(pid).ok()?;
+            AttachEvent::Under(P::under(pid, data)?)
+        } else {
+            AttachEvent::Data(data)
+        };
+        self.delivered.add(length);
+        Some(event)
+    }
+
     fn qualified(&mut self, data: bytes::Bytes) -> Option<AttachEvent<P>> {
         let length = data.len();
         let qualified = P::qualify(data)?;
@@ -519,10 +538,7 @@ impl<P: Rings> Task<P> {
 
     fn heard(&mut self, received: Received) -> Option<AttachEvent<P>> {
         match received {
-            Received::Data { data, .. } => {
-                self.delivered.add(data.len());
-                Some(AttachEvent::Data(data))
-            }
+            Received::Data { pid, data } => self.packet(pid, data),
             Received::Qualified(data) => self.qualified(data),
             Received::Closed(why) => {
                 self.over = true;
@@ -593,7 +609,14 @@ impl<P: Rings> Task<P> {
             }
             AttachRequest::Data(data) => {
                 let length = data.len();
-                self.write(length, Request::Data { pid: P::pid(self.own.as_ref()), data });
+                self.write(length, Request::Data { pid: P::pid(&self.own), data });
+            }
+            AttachRequest::Under(packet) => {
+                let (pid, data) = P::named(packet);
+                match self.may_write(pid) {
+                    Ok(()) => self.write(data.len(), Request::Data { pid, data }),
+                    Err(why) => self.refuse(why),
+                }
             }
             AttachRequest::Qualified(data) => {
                 let data = P::qualified(data);
@@ -603,6 +626,23 @@ impl<P: Rings> Task<P> {
             AttachRequest::Control(Control::Get(name)) => self.tune(Ask::Get(name)),
             AttachRequest::Control(Control::Interrupt(data)) => self.interrupt(P::interrupt(data)),
         }
+    }
+
+    fn may_write(&self, pid: Pid) -> Result<(), Status> {
+        if pid == P::pid(&self.own) {
+            return Ok(());
+        }
+        let named = u8::from(pid);
+        self.carries.check(pid).map_err(|why| match why {
+            NotCarried::OnePid => {
+                let why = format!("{named:#04X} is not the circuit's PID");
+                Malformed::new("data.pid", why).into()
+            }
+            NotCarried::Providers => {
+                Malformed::new("data.pid", format!("{named:#04X} is the provider's")).into()
+            }
+            NotCarried::Listed => InUse.into(),
+        })
     }
 
     fn interrupt(&mut self, data: InterruptData) {
@@ -626,7 +666,7 @@ impl<P: Rings> Task<P> {
         if matches!(ask, Ask::Set(_)) && !P::LIVE.contains(&name) {
             return self.respond(answered(None));
         }
-        if let Some(own) = self.own.as_mut().filter(|own| own.name() == name) {
+        if let Some(own) = self.own.iter_mut().find(|own| own.name() == name) {
             if let Ask::Set(setting) = ask {
                 *own = setting;
             }

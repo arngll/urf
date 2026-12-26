@@ -732,6 +732,7 @@ impl Service {
         options: &[P::Setting],
     ) -> Result<(), Status> {
         let rang = call.rang();
+        P::may_be_given(&rang.name, options)?;
         let port = |name: &port::Name| self.0.switch.port_named(name.as_ref());
         match P::answering_as(&rang.name, &rang.caller, options, port) {
             Some(name) => {

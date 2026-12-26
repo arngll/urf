@@ -1185,7 +1185,15 @@ impl LinkThread {
             Setting::N2(_) | Setting::T1(_) | Setting::T3(_) => {
                 self.ctx.ask(|params| switch::tuned(params, std::slice::from_ref(setting)));
             }
-            Setting::Version(_) | Setting::N1(_) | Setting::Pid(_) | Setting::Compression(_) => {}
+            Setting::EveryPid(true) if by == Writer::Text => {
+                let carries = self.switch.every_pid_of(&self.key);
+                self.session = self.session.take().map(|session| session.carrying(carries));
+            }
+            Setting::Version(_)
+            | Setting::N1(_)
+            | Setting::Pid(_)
+            | Setting::Compression(_)
+            | Setting::EveryPid(_) => {}
         }
     }
 
@@ -1213,7 +1221,7 @@ impl LinkThread {
             OptionName::T3 => Some(Setting::T3(params.idle_timeout())),
             OptionName::Idle => Some(Setting::Idle(self.timing.kill_timeout)),
             OptionName::Compression => Some(Setting::Compression(self.ctx.compression())),
-            OptionName::Pid | OptionName::Unspecified => None,
+            OptionName::Pid | OptionName::EveryPid | OptionName::Unspecified => None,
         }
     }
 
@@ -1628,15 +1636,15 @@ impl LinkThread {
             Some(owner) => self.owner(owner).is_some(),
             None => self.circuits.keys().any(|&listed| Pid::from(listed) == pid),
         };
-        if pid == Pid::NoLayer3 || self.session_reads_every_pid() && !claimed {
+        if pid == Pid::NoLayer3 || !claimed && self.session_carries(pid) {
             Taker::Session
         } else {
             owner.map_or(Taker::Circuit, Taker::Owner)
         }
     }
 
-    fn session_reads_every_pid(&self) -> bool {
-        self.session.as_ref().is_some_and(session::Attachment::reads_every_pid)
+    fn session_carries(&self, pid: Pid) -> bool {
+        self.session.as_ref().is_some_and(|session| session.carries().check(pid).is_ok())
     }
 
     /// Take the next frame out of the receive window and hand it to

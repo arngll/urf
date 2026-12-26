@@ -1,0 +1,61 @@
+// SPDX-License-Identifier: ISC
+
+use urf::ax25::wire::ClientPid;
+use urf::station;
+use urf_protocol::ax25::Pid;
+
+use crate::listener::Listeners;
+use crate::port;
+
+#[derive(Clone, Default)]
+pub(crate) enum Carries {
+    #[default]
+    OnePid,
+    RoseUser,
+    Digipeated,
+    Station(Unlisted),
+}
+
+#[derive(Clone)]
+pub(crate) struct Unlisted {
+    pub(crate) listeners: Listeners,
+    pub(crate) address: station::Id,
+    pub(crate) port: port::Num,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum NotCarried {
+    OnePid,
+    Providers,
+    Listed,
+}
+
+impl Carries {
+    pub(crate) fn every_pid(&self) -> bool {
+        !matches!(self, Self::OnePid)
+    }
+
+    pub(crate) fn check(&self, pid: Pid) -> Result<(), NotCarried> {
+        match self {
+            Self::OnePid => Err(NotCarried::OnePid),
+            _ if pid == Pid::NoLayer3 => Ok(()),
+            Self::RoseUser => Ok(()),
+            Self::Digipeated if pid == Pid::SegmentationFragment => Err(NotCarried::Providers),
+            Self::Digipeated => Ok(()),
+            Self::Station(unlisted) => unlisted.check(pid),
+        }
+    }
+}
+
+impl Unlisted {
+    fn check(&self, pid: Pid) -> Result<(), NotCarried> {
+        let pid = ClientPid::try_from(u8::from(pid)).map_err(|_| NotCarried::Providers)?;
+        if self.listeners.lists(self.address, self.port, pid) {
+            return Err(NotCarried::Listed);
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests;

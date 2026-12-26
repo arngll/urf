@@ -54,7 +54,13 @@ message Option {
     google.protobuf.Duration idle = 9;  // 0 = off (Object Lifetimes)
     uint32 pid = 10;        // TY7; the circuit's PID, default 0xF0
     bool compression = 11;
+    bool every_pid = 12;
   }
+}
+
+message Data {
+  bytes data = 1;
+  optional uint32 pid = 2;
 }
 
 // The parameters in force on a link, negotiated by XID or set by default.

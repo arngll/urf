@@ -60,7 +60,8 @@ async fn first_delivery(mut taken: Taken<Rose>) -> String {
             Received::Packet(data) => break format!("packet {}", text(&data)),
             Received::Reset(_) => break "a reset".to_owned(),
             Received::Closed(_) => return "closed".to_owned(),
-            Received::Qualified(_)
+            Received::Under(_)
+            | Received::Qualified(_)
             | Received::Interrupt(_)
             | Received::Lost(_)
             | Received::Dropped(_) => {}
@@ -89,7 +90,10 @@ async fn told(mut taken: Taken<Rose>) -> Vec<String> {
                 told.push(format!("closed: {closed}"));
                 return told;
             }
-            Received::Qualified(_) | Received::Lost(_) | Received::Dropped(_) => {}
+            Received::Under(_)
+            | Received::Qualified(_)
+            | Received::Lost(_)
+            | Received::Dropped(_) => {}
         }
     }
 }

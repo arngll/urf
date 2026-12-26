@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 use bytes::Bytes;
 use urf::packet::calls::{Ax25, Cause, HandedCall, Netrom, Never, Protocol, Ring, Rose};
 use urf::packet::link::Link;
-use urf::packet::wire::{Bounded, Local, Setting, Via};
+use urf::packet::wire::{Bounded, Local, Malformed, Setting, Via};
 use urf::rose::codec::packet::InterruptData;
 use urf::station;
 use urf::{ax25, netrom, rose};
@@ -15,10 +15,11 @@ use super::Refused;
 use super::descriptor::Spoken;
 use super::names::{Lists, Name};
 use crate::listener::{Answer, Incoming, Kind, Through};
+use crate::pids::Carries;
 use crate::port;
 use crate::served::LARGEST_PACKET;
 use crate::session;
-use crate::switch::{Beneath, LinkKey};
+use crate::switch::{self, Beneath, LinkKey};
 
 pub(crate) trait Rings: Protocol<Setting: session::Tunes> + Spoken {
     const KIND: Kind;
@@ -90,12 +91,31 @@ pub(crate) trait Rings: Protocol<Setting: session::Tunes> + Spoken {
 
     fn largest_packet(established: &Self::Established, figures: &session::Figures) -> u32;
 
-    fn own(_established: &Self::Established) -> Option<Self::Setting> {
-        None
+    fn may_be_given(_endpoint: &Self::Name, _settings: &[Self::Setting]) -> Result<(), Malformed> {
+        Ok(())
     }
 
-    fn pid(_own: Option<&Self::Setting>) -> Pid {
+    fn carries(
+        _endpoint: &Self::Name,
+        _caller: &Self::Caller,
+        _settings: &[Self::Setting],
+        _switch: &switch::Handle,
+    ) -> Carries {
+        Carries::OnePid
+    }
+
+    fn own(_established: &Self::Established, _carries: &Carries) -> Vec<Self::Setting> {
+        Vec::new()
+    }
+
+    fn pid(_own: &[Self::Setting]) -> Pid {
         Pid::NoLayer3
+    }
+
+    fn named(packet: Self::Under) -> (Pid, Bytes);
+
+    fn under(_pid: Pid, _data: Bytes) -> Option<Self::Under> {
+        None
     }
 
     fn qualified(data: Self::Qualified) -> Bytes;
@@ -278,7 +298,11 @@ impl Rings for Ax25 {
     }
 
     fn rang_with(caller: &ax25::wire::Caller, setting: &ax25::wire::Setting) -> bool {
-        *setting == ax25::wire::Setting::Pid(caller.pid)
+        match setting {
+            ax25::wire::Setting::Pid(pid) => *pid == caller.pid,
+            ax25::wire::Setting::EveryPid(_) => caller.pid == ax25::wire::ClientPid::TEXT,
+            _ => false,
+        }
     }
 
     fn established(
@@ -397,17 +421,54 @@ impl Rings for Ax25 {
         Some(Name::Ax25 { port: port(&caller.link.port)?, station: station.into(), lists })
     }
 
-    fn own(established: &ax25::wire::Established) -> Option<ax25::wire::Setting> {
-        ax25::wire::ClientPid::try_from(established.effective.pid)
-            .ok()
-            .map(ax25::wire::Setting::Pid)
+    fn may_be_given(
+        endpoint: &ax25::wire::Name,
+        settings: &[ax25::wire::Setting],
+    ) -> Result<(), Malformed> {
+        let lists = matches!(endpoint.role, ax25::wire::Role::Station { lists: Some(_), .. });
+        if lists && settings.iter().any(|s| matches!(s, ax25::wire::Setting::EveryPid(_))) {
+            return Err(Malformed::new(
+                "options",
+                "each circuit of an endpoint that lists PIDs is under one of them",
+            ));
+        }
+        Ok(())
     }
 
-    fn pid(own: Option<&ax25::wire::Setting>) -> Pid {
-        match own {
-            Some(ax25::wire::Setting::Pid(pid)) => (*pid).into(),
-            _ => Pid::NoLayer3,
+    fn carries(
+        endpoint: &ax25::wire::Name,
+        caller: &ax25::wire::Caller,
+        settings: &[ax25::wire::Setting],
+        switch: &switch::Handle,
+    ) -> Carries {
+        if !switch::every_pid(settings) {
+            return Carries::OnePid;
         }
+        match endpoint.role {
+            ax25::wire::Role::Digipeater(_) => Carries::Digipeated,
+            ax25::wire::Role::Station { .. } => {
+                let port = switch.port_named(caller.link.port.as_ref()).unwrap_or(port::LOCAL);
+                switch.every_pid_of(&LinkKey { port, remote: caller.remote, local: caller.local })
+            }
+        }
+    }
+
+    fn own(established: &ax25::wire::Established, carries: &Carries) -> Vec<ax25::wire::Setting> {
+        let pid = ax25::wire::ClientPid::try_from(established.effective.pid).ok();
+        let every_pid = ax25::wire::Setting::EveryPid(carries.every_pid());
+        pid.map(ax25::wire::Setting::Pid).into_iter().chain([every_pid]).collect()
+    }
+
+    fn pid(own: &[ax25::wire::Setting]) -> Pid {
+        pid_given(own).map_or(Pid::NoLayer3, Into::into)
+    }
+
+    fn named(ax25::wire::Under { pid, data }: ax25::wire::Under) -> (Pid, Bytes) {
+        (pid.into(), data)
+    }
+
+    fn under(pid: Pid, data: Bytes) -> Option<ax25::wire::Under> {
+        Some(ax25::wire::Under { pid: pid.into(), data })
     }
 
     fn qualified(data: Never) -> Bytes {
@@ -565,6 +626,10 @@ impl Rings for Netrom {
         established.largest_packet
     }
 
+    fn named(packet: Never) -> (Pid, Bytes) {
+        match packet {}
+    }
+
     fn qualified(data: Never) -> Bytes {
         match data {}
     }
@@ -668,6 +733,10 @@ impl Rings for Rose {
 
     fn largest_packet(established: &rose::wire::Established, _figures: &session::Figures) -> u32 {
         established.largest_packet
+    }
+
+    fn named(packet: Never) -> (Pid, Bytes) {
+        match packet {}
     }
 
     fn qualified(data: Bytes) -> Bytes {

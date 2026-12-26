@@ -498,7 +498,8 @@ async fn deliver<P: Called>(mut circuit: packet::Circuit<P>, seconds: u64) -> an
                     eprintln!("\nthe call ended: {closed}");
                     break;
                 }
-                packet::Received::Qualified(_)
+                packet::Received::Under(_)
+                | packet::Received::Qualified(_)
                 | packet::Received::Interrupt(_)
                 | packet::Received::Reset(_)
                 | packet::Received::Lost(_)

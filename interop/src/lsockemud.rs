@@ -581,7 +581,8 @@ impl<P: Calls> Caller<P> {
             {
                 Received::Packet(data) => return Ok(data),
                 Received::Closed(closed) => return Err(closed),
-                Received::Qualified(_)
+                Received::Under(_)
+                | Received::Qualified(_)
                 | Received::Interrupt(_)
                 | Received::Reset(_)
                 | Received::Lost(_)
@@ -906,7 +907,8 @@ impl Listener<RoseCalls> {
             match circuit.recv().await {
                 Received::Packet(data) => break data,
                 Received::Closed(closed) => panic!("the circuit closed first: {closed:?}"),
-                Received::Qualified(_)
+                Received::Under(_)
+                | Received::Qualified(_)
                 | Received::Interrupt(_)
                 | Received::Reset(_)
                 | Received::Lost(_)
@@ -958,7 +960,8 @@ impl<P: Calls> Listener<P> {
                     circuit.send(data).await.unwrap();
                 }
                 Received::Closed(_) => return (Echoed { caller, heard }, frames),
-                Received::Qualified(_)
+                Received::Under(_)
+                | Received::Qualified(_)
                 | Received::Interrupt(_)
                 | Received::Reset(_)
                 | Received::Lost(_)

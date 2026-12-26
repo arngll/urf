@@ -30,6 +30,7 @@ use tracing::{debug, error, info};
 use urf::packet::wire::{Bounded, Setting, Settings};
 use urf::station;
 use urf::{ax25, netrom, rose};
+use urf_protocol::ax25::Pid;
 
 use crate::listener::{Incoming, Listeners, NotTaken};
 use crate::port;
@@ -53,10 +54,14 @@ pub(crate) trait Loops: Setting {
     fn paclen(&self) -> Option<Paclen>;
     fn idles(idle: Option<Duration>) -> Self;
     fn cuts(paclen: Paclen) -> Self;
+
+    fn every_pid(&self) -> bool {
+        false
+    }
 }
 
 macro_rules! loops {
-    ($($protocol:ident),*) => {$(
+    ($($protocol:ident { $($own:tt)* })*) => {$(
         impl Loops for $protocol::wire::Setting {
             const IDLE: Self::Name = $protocol::wire::OptionName::Idle;
             const PACLEN: Self::Name = $protocol::wire::OptionName::Paclen;
@@ -80,11 +85,21 @@ macro_rules! loops {
             fn cuts(paclen: Paclen) -> Self {
                 Self::Paclen(paclen.into())
             }
+
+            $($own)*
         }
     )*};
 }
 
-loops!(ax25, netrom, rose);
+loops! {
+    ax25 {
+        fn every_pid(&self) -> bool {
+            *self == Self::EveryPid(true)
+        }
+    }
+    netrom {}
+    rose {}
+}
 
 /// Serve a call to one of this station's own addresses.
 ///
@@ -252,6 +267,7 @@ struct End {
     unread: VecDeque<Received>,
     idle: Option<Duration>,
     paclen: Paclen,
+    every_pid: bool,
     used: Instant,
     figures: Figures,
 }
@@ -264,6 +280,7 @@ impl End {
             unread,
             idle: None,
             paclen: LONGEST,
+            every_pid: settings.iter().any(Loops::every_pid),
             used: Instant::now(),
             figures: Figures::default(),
         };
@@ -318,6 +335,10 @@ impl End {
     fn writes(&mut self, to: &mut Self, received: Received) {
         self.used = Instant::now();
         self.figures.taken += 1;
+        if self.every_pid && !to.every_pid && !is_text(&received) {
+            debug!(?received, "the far end carries one PID; dropped");
+            return;
+        }
         to.take(received);
     }
 
@@ -365,6 +386,10 @@ impl End {
     fn finish(self, why: Closed) {
         self.attachment.finish(self.unread.into(), why);
     }
+}
+
+fn is_text(received: &Received) -> bool {
+    matches!(received, Received::Data { pid: Pid::NoLayer3, .. })
 }
 
 /// Pass what each end writes to the other until one of them goes.

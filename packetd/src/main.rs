@@ -34,6 +34,7 @@ mod modem_adapter;
 mod monitor;
 mod mqtt;
 mod neighbor;
+mod pids;
 mod port;
 mod port_thread;
 mod rose;

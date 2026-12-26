@@ -18,6 +18,7 @@ use super::circuit::Up;
 use super::descriptor::Names;
 use super::rings::{self, Rings, neighbor_linked};
 use super::{Number, Refused};
+use crate::pids::Carries;
 use crate::session::{self, Clear, Received, Session};
 use crate::switch::{self, Beneath};
 
@@ -180,6 +181,7 @@ type Established<P> = Box<dyn FnOnce(&session::Established) -> <P as Protocol>::
 pub(crate) struct Placed<P: Protocol> {
     pub(crate) session: Session,
     pub(crate) established: Established<P>,
+    pub(crate) carries: Carries,
 }
 
 #[derive(Debug)]
@@ -321,14 +323,14 @@ impl<P: Dials> Call<P> {
         }
     }
 
-    async fn follow(&mut self, Placed { mut session, established }: Placed<P>) -> Over<P> {
+    async fn follow(&mut self, Placed { mut session, established, carries }: Placed<P>) -> Over<P> {
         loop {
             tokio::select! {
                 biased;
                 said = session.recv() => match said {
                     Some(Received::Progress(said)) => self.report(said),
                     Some(Received::Connected(up)) => {
-                        let held = Up { session, heard: VecDeque::new(), inbound: false };
+                        let held = Up { session, heard: VecDeque::new(), inbound: false, carries };
                         let connected = self.table.connect(self.names, established(&up), held);
                         return connected
                             .map_or(Local::OwnerGone.into(), |up| Outcome::Connected(up).into());

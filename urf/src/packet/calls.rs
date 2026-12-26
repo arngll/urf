@@ -35,6 +35,7 @@ pub trait Protocol: Value + Copy {
     type Lost: Value;
     type Reset: Value;
     type Clear: Value;
+    type Under: Value;
     type Qualified: Value;
     type Drops: Value;
     type Interrupt: Value;
@@ -69,6 +70,7 @@ impl Protocol for Ax25 {
     type Reset = ax25::wire::Restarted;
     type Drops = u64;
     type Clear = Never;
+    type Under = ax25::wire::Under;
     type Qualified = Never;
     type Interrupt = Never;
     type Interrupted = Never;
@@ -90,6 +92,7 @@ impl Protocol for Netrom {
     type Reset = Never;
     type Drops = Never;
     type Clear = Never;
+    type Under = Never;
     type Qualified = Never;
     type Interrupt = Never;
     type Interrupted = Never;
@@ -111,6 +114,7 @@ impl Protocol for Rose {
     type Reset = rose::wire::Cause;
     type Drops = Never;
     type Clear = rose::wire::Cause;
+    type Under = Never;
     type Qualified = Bytes;
     type Interrupt = InterruptData;
     type Interrupted = Result<(), rose::wire::InterruptRefused>;
@@ -296,6 +300,7 @@ pub enum Control<P: Protocol> {
 pub enum AttachRequest<P: Protocol> {
     Attach(Attach<P>),
     Data(Bytes),
+    Under(P::Under),
     Qualified(P::Qualified),
     Control(Control<P>),
 }
@@ -332,6 +337,7 @@ pub enum Response<P: Protocol> {
 #[derive(Debug, Clone, PartialEq)]
 pub enum AttachEvent<P: Protocol> {
     Data(Bytes),
+    Under(P::Under),
     Qualified(P::Qualified),
     Response(Response<P>),
     Reset(P::Reset),
@@ -542,6 +548,9 @@ macro_rules! cause_messages {
 macro_rules! calls {
     ($P:ident = $wire:ident :: $Arm:ident {
         received: { $($rin:pat => $rine:expr)? } $rout:pat => $route:expr;
+        data: $bin:pat => $bine:expr; $bout:pat => $boute:expr;
+        under: $uout:pat => $uoute:expr;
+        under_event: $wout:pat => $woute:expr;
         qualified: { $($qin:pat => $qine:expr)? } $qout:pat => $qoute:expr;
         qualified_event: { $($ein:pat => $eine:expr)? } $eout:pat => $eoute:expr;
         reset: { $($sin:pat => $sine:expr)? } $sout:pat => $soute:expr;
@@ -808,7 +817,7 @@ macro_rules! calls {
                 use v1::$wire::attach_request::Message as M;
                 Ok(match m.message.ok_or_else(|| Malformed::absent("message"))? {
                     M::Attach(attach) => Self::Attach(required(Some(attach), "attach")?),
-                    M::Data(data) => Self::Data(data),
+                    M::Data($bin) => $bine,
                     $($qin => $qine,)?
                     M::Control(control) => Self::Control(
                         Control::try_from(control).map_err(|unfit| unfit.within("control"))?,
@@ -819,7 +828,8 @@ macro_rules! calls {
                 use v1::$wire::attach_request::Message as M;
                 let message = match request {
                     AttachRequest::Attach(attach) => M::Attach(attach.into()),
-                    AttachRequest::Data(data) => M::Data(data),
+                    AttachRequest::Data($bout) => M::Data($boute),
+                    AttachRequest::Under($uout) => $uoute,
                     AttachRequest::Qualified($qout) => $qoute,
                     AttachRequest::Control(control) => M::Control(control.into()),
                 };
@@ -851,7 +861,7 @@ macro_rules! calls {
             |m| {
                 use v1::$wire::attach_event::Event as E;
                 Ok(match m.event.ok_or_else(|| Malformed::absent("event"))? {
-                    E::Data(data) => Self::Data(data),
+                    E::Data($bin) => $bine,
                     $($ein => $eine,)?
                     E::Response(response) => Self::Response(required(Some(response), "response")?),
                     $($sin => $sine,)?
@@ -864,7 +874,8 @@ macro_rules! calls {
             |event| {
                 use v1::$wire::attach_event::Event as E;
                 let event = match event {
-                    AttachEvent::Data(data) => E::Data(data),
+                    AttachEvent::Data($bout) => E::Data($boute),
+                    AttachEvent::Under($wout) => $woute,
                     AttachEvent::Qualified($eout) => $eoute,
                     AttachEvent::Response(response) => E::Response(response.into()),
                     $sout => $soute,
@@ -969,6 +980,13 @@ macro_rules! calls {
 calls!(Ax25 = ax25::Ax25 {
     received: { E::Received(packet) => Self::Received(required(Some(packet), "received")?) }
         packet => E::Received(packet.into());
+    data: packet => match packet.pid {
+        Some(pid) => Self::Under(ax25::wire::Under { pid: octet("data.pid", pid)?, data: packet.data }),
+        None => Self::Data(packet.data),
+    };
+        data => v1::ax25::Data { data, pid: None };
+    under: packet => M::Data(packet.into());
+    under_event: packet => E::Data(packet.into());
     qualified: {} never => match never {};
     qualified_event: {} never => match never {};
     reset: { E::Reset(reset) => Self::Reset(required(reset.cause, "reset.cause")?) }
@@ -984,6 +1002,9 @@ calls!(Ax25 = ax25::Ax25 {
 calls!(Netrom = netrom::Netrom {
     received: { E::Received(packet) => Self::Received(required(Some(packet), "received")?) }
         packet => E::Received(packet.into());
+    data: data => Self::Data(data); data => data;
+    under: never => match never {};
+    under_event: never => match never {};
     qualified: {} never => match never {};
     qualified_event: {} never => match never {};
     reset: {} AttachEvent::Reset(never) => match never {};
@@ -996,6 +1017,9 @@ calls!(Netrom = netrom::Netrom {
 
 calls!(Rose = rose::Rose {
     received: {} never => match never {};
+    data: data => Self::Data(data); data => data;
+    under: never => match never {};
+    under_event: never => match never {};
     qualified: { M::Qualified(data) => Self::Qualified(data) } data => M::Qualified(data);
     qualified_event: { E::Qualified(data) => Self::Qualified(data) } data => E::Qualified(data);
     reset: { E::Reset(reset) => Self::Reset(required(reset.cause, "reset.cause")?) }

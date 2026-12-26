@@ -35,6 +35,7 @@ use urf_protocol::ax25::UnnumberedKind;
 
 use crate::heard::Arrival;
 use crate::listener::{Listeners, NotTaken, Through};
+use crate::pids::{Carries, Unlisted};
 use crate::port;
 use crate::served::Abandoning;
 use crate::session;
@@ -509,6 +510,7 @@ struct Held {
     key: LinkKey,
     serial: u64,
     call: Option<(Heard, Origin)>,
+    every_pid: Carries,
     refusal: Route,
 }
 
@@ -520,6 +522,8 @@ impl Held {
         let frames = entry.tx.clone();
         let outcome = self.switch.place_answered(self.key, self.serial, entry)?;
         let (attachment, session) = crate::session::attach();
+        let carries = if every_pid(&settings) { self.every_pid.clone() } else { Carries::OnePid };
+        let attachment = attachment.carrying(carries);
         match outcome {
             InsertOutcome::Existing(negotiated) => {
                 negotiated.attach(Served::Called(attachment, Box::new(heard.frame), settings));
@@ -675,6 +679,10 @@ pub(crate) enum Served {
     Called(crate::session::Attachment, Box<urf::ax25::codec::Addressed>, Settings<Setting>),
 }
 
+fn serving(carries: Carries) -> impl FnOnce(session::Attachment) -> Served {
+    move |attachment| Served::Session(attachment.carrying(carries))
+}
+
 /// Parameters in [`Command::NewLink`] for link thread construction.
 pub(crate) struct LinkParams {
     pub(crate) mode: Option<Mode>,
@@ -709,7 +717,8 @@ pub(crate) fn tuned(params: NegotiatedParams, settings: &[Setting]) -> Negotiate
         | Setting::Paclen(_)
         | Setting::Version(_)
         | Setting::Idle(_)
-        | Setting::Pid(_) => params,
+        | Setting::Pid(_)
+        | Setting::EveryPid(_) => params,
     })
 }
 
@@ -721,6 +730,10 @@ pub(crate) fn idle_for(
         Setting::Idle(asked) => *asked,
         _ => idle,
     })
+}
+
+pub(crate) fn every_pid(settings: &[Setting]) -> bool {
+    settings.contains(&Setting::EveryPid(true))
 }
 
 pub(crate) fn paclen(settings: &[Setting]) -> Option<NonZeroU16> {
@@ -1581,7 +1594,7 @@ impl Handle {
             return;
         }
         let origin = Origin::Access { route: route.clone() };
-        let served = Served::Session(attachment.reading_every_pid());
+        let served = Served::Session(attachment.carrying(Carries::RoseUser));
         if let Some(heard) = self.open_inbound(heard, origin, served, &Settings::default()) {
             self.refuse_along(heard, route);
         }
@@ -1963,7 +1976,11 @@ impl Handle {
         let serial = self.shared.holds.fetch_add(1, Ordering::Relaxed);
         let call = Some((Heard { mode, ..heard }, origin));
         let refusal_back = refusal.clone();
-        let call = Held { switch: self.clone(), key, serial, call, refusal };
+        let every_pid = match through {
+            Some(_) => Carries::Digipeated,
+            None => self.every_pid_of(&key),
+        };
+        let call = Held { switch: self.clone(), key, serial, call, every_pid, refusal };
         let (held, abandoning) = crate::served::Held::new(move |decision| {
             if let crate::served::Decision::Accept(reply, settings) = decision {
                 reply.send(call.accept(settings));
@@ -2208,9 +2225,13 @@ impl Handle {
         route: Route,
     ) -> Result<session::Session, CallRefused> {
         let key = LinkKey { port, remote, local };
-        let serve =
-            |attachment: session::Attachment| Served::Session(attachment.reading_every_pid());
+        let serve = serving(Carries::RoseUser);
         self.place_on(key, route, None, |params| params, serve, IfLinked::Ride)
+    }
+
+    pub(crate) fn every_pid_of(&self, key: &LinkKey) -> Carries {
+        let (listeners, address, port) = (self.listeners().clone(), key.local, key.port);
+        Carries::Station(Unlisted { listeners, address, port })
     }
 
     pub(crate) fn dial(
@@ -2221,7 +2242,8 @@ impl Handle {
         settings: &[Setting],
     ) -> Result<session::Session, CallRefused> {
         let asked = |params: LinkParams| params.dialing(settings);
-        self.place_on(key, Route::through(via), given, asked, Served::Session, IfLinked::Ride)
+        let carries = if every_pid(settings) { self.every_pid_of(&key) } else { Carries::OnePid };
+        self.place_on(key, Route::through(via), given, asked, serving(carries), IfLinked::Ride)
     }
 
     pub(crate) fn dial_along(
@@ -2232,7 +2254,8 @@ impl Handle {
         settings: &[Setting],
     ) -> Result<session::Session, CallRefused> {
         let asked = |params: LinkParams| params.dialing(settings);
-        self.place_on(key, route, given, asked, Served::Session, IfLinked::Refuse)
+        let carries = if every_pid(settings) { Carries::Digipeated } else { Carries::OnePid };
+        self.place_on(key, route, given, asked, serving(carries), IfLinked::Refuse)
     }
 
     pub(crate) fn dial_under(

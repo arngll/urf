@@ -235,9 +235,9 @@ fn netrom_unrouted() -> v1::netrom::Failed {
 impl Carriage {
     fn data(&self, data: Bytes) {
         match self {
-            Self::Ax25(to) => {
-                drop(to.send(Ok(attach_event(v1::ax25::attach_event::Event::Data(data)))))
-            }
+            Self::Ax25(to) => drop(to.send(Ok(attach_event(v1::ax25::attach_event::Event::Data(
+                v1::ax25::Data { data, pid: None },
+            ))))),
             Self::Netrom(to) => {
                 drop(to.send(Ok(netrom_event(v1::netrom::attach_event::Event::Data(data)))))
             }
@@ -1824,7 +1824,7 @@ impl v1::ax25::ax25_server::Ax25 for Double {
         };
         recorder.carry(from_client, descriptor, |request: v1::ax25::AttachRequest| {
             match request.message {
-                Some(v1::ax25::attach_request::Message::Data(data)) => Asked::Data(data),
+                Some(v1::ax25::attach_request::Message::Data(packet)) => Asked::Data(packet.data),
                 Some(v1::ax25::attach_request::Message::Control(v1::ax25::Control {
                     request: Some(v1::ax25::control::Request::SetOption(option)),
                 })) => Asked::Set(Setting::Ax25(option)),

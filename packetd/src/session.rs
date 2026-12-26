@@ -45,6 +45,7 @@ use urf::station;
 use urf::{ax25, netrom, rose};
 use urf_protocol::ax25::{Modulus, Pid};
 
+use crate::pids::Carries;
 use crate::switch::LinkKey;
 
 /// How many messages a link may have in flight toward its session.
@@ -385,7 +386,7 @@ pub(crate) struct Attachment {
     aborts: (crossbeam_channel::Sender<Option<Clear>>, crossbeam_channel::Receiver<Option<Clear>>),
     read: crossbeam_channel::Receiver<()>,
     figures: tokio::sync::watch::Sender<Figures>,
-    reads_every_pid: bool,
+    carries: Carries,
     _taking: Taking,
 }
 
@@ -495,19 +496,19 @@ pub(crate) fn attach() -> (Attachment, Session) {
         aborts,
         read,
         figures,
-        reads_every_pid: false,
+        carries: Carries::default(),
         _taking: Taking(room),
     };
     (attachment, Session { reader, writer })
 }
 
 impl Attachment {
-    pub(crate) fn reading_every_pid(self) -> Self {
-        Self { reads_every_pid: true, ..self }
+    pub(crate) fn carrying(self, carries: Carries) -> Self {
+        Self { carries, ..self }
     }
 
-    pub(crate) fn reads_every_pid(&self) -> bool {
-        self.reads_every_pid
+    pub(crate) fn carries(&self) -> &Carries {
+        &self.carries
     }
 
     /// A slot for the next message to the session, if it has one.

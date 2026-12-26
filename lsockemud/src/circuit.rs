@@ -746,6 +746,9 @@ impl<S: Seqpacket> Carried<S> {
     ) -> Option<Event<S::Protocol>> {
         match received {
             packet::Received::Packet(data) => self.undelivered = Some(state.received(data)),
+            packet::Received::Under(packet) => {
+                tracing::debug!("socket {}: a packet under a PID dropped: {packet:?}", self.cookie);
+            }
             packet::Received::Closed(closed) => return Some(Event::Ended(closed)),
             packet::Received::Reset(why) => {
                 tracing::debug!("socket {}: the circuit was reset: {why:?}", self.cookie);

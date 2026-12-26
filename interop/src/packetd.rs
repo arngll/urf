@@ -313,7 +313,8 @@ impl<P: Spoken> Taken<P> {
             match self.circuit.recv().await {
                 Received::Packet(data) => return Some(data),
                 Received::Closed(_) => return None,
-                Received::Qualified(_)
+                Received::Under(_)
+                | Received::Qualified(_)
                 | Received::Interrupt(_)
                 | Received::Reset(_)
                 | Received::Lost(_)
