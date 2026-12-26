@@ -97,6 +97,7 @@ impl Peer {
                 FwdAction::StoreMessage(delivery) => self.stored.push(delivery),
                 FwdAction::MarkForwarded { msg_id } => self.forwarded.push(msg_id),
                 FwdAction::MarkRefused { msg_id } => self.refused.push(msg_id),
+                FwdAction::LeaveQueued { msg_id } => panic!("#{msg_id} has no files"),
                 FwdAction::Error(e) => self.errors.push(e),
             }
         }
@@ -200,16 +201,14 @@ fn exchange(
     caller.inbox.extend(format!("{}\rVK2DOT BBS>\r", answer_sid.line()).into_bytes());
     caller.hear(usize::MAX, &mut to_answerer);
     let theirs = sid::parse_sid(crate::fbb::take_line(&mut to_answerer).unwrap().text()).unwrap();
-    let answering = LinePhase::answering(
+    let (_, answering) = LinePhase::answering(
         answer_sid,
         theirs,
         queue('B', "VK2DOT", "N7LEM", incoming),
         Some(&answer_partner),
-    );
-    let mut answerer = Peer::new(
-        Phase::Line(answering.expect("both offer compressed bodies")),
-        decisions('A', outgoing),
-    );
+    )
+    .expect("both offer compressed bodies");
+    let mut answerer = Peer::new(Phase::Line(answering), decisions('A', outgoing));
     answerer.inbox = to_answerer;
     let mut rounds = 0;
     while rounds < 20_000 {

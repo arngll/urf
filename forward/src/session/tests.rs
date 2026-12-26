@@ -15,7 +15,9 @@ fn fbb() -> SidFlags {
 
 fn answering(tx_queue: Vec<TxEntry>) -> LinePhase {
     let ours = SidFlags::offered_to(Some(&partner()));
-    LinePhase::answering(ours, fbb(), tx_queue, Some(&partner())).unwrap()
+    let (left, phase) = LinePhase::answering(ours, fbb(), tx_queue, Some(&partner())).unwrap();
+    assert_eq!(left, vec![]);
+    phase
 }
 
 fn their_proposal(bid: &str, size: usize) -> Vec<String> {
@@ -2078,4 +2080,101 @@ fn a_message_sent_over_b2_takes_its_attachments_with_it() {
             attachments: vec![map],
         }]
     );
+}
+
+fn a_message_with_a_file_and_one_without() -> Vec<TxEntry> {
+    let mut with_a_file = crate::test_util::tx_entry(1, "1_N7LEM", "K1ABC", b"first\r");
+    with_a_file.attachments =
+        vec![urf_mail::Attachment::octet_stream("map.gif".into(), &b"GIF89a"[..])];
+    vec![with_a_file, crate::test_util::tx_entry(2, "2_N7LEM", "VK2DOT", b"second\r")]
+}
+
+fn left_queued(msg_id: u32) -> FwdAction {
+    FwdAction::LeaveQueued { msg_id: message::Id(msg_id) }
+}
+
+fn only_the_one_without_a_file_is_proposed(partner: &ForwardRemoteConfig, sid: &str) {
+    let session = AwaitingSid::new_outgoing(partner, a_message_with_a_file_and_one_without());
+    let (actions, next) = step_line(LinePhase::AwaitingSid(session), sid);
+    assert_eq!(actions, [left_queued(1)]);
+
+    let (actions, next) = step_line(expect_line(next), "de W1AW>");
+    let without = crate::test_util::tx_entry(2, "2_N7LEM", "VK2DOT", b"second\r");
+    assert_eq!(actions[1..], [proposed(&[without])]);
+    let (_, next) = step_line(expect_line(next), "FS =");
+    let (actions, next) = step_line(expect_line(next), "FF");
+    assert_eq!(actions, [fq()]);
+    expect_done(&next, End::PartnerDisconnects);
+}
+
+#[test]
+fn over_b0_a_message_with_a_file_stays_queued_and_the_next_is_proposed() {
+    only_the_one_without_a_file_is_proposed(&partner(), "[FBB-7.0.10-FHB$]");
+}
+
+#[test]
+fn over_b1_a_message_with_a_file_stays_queued_and_the_next_is_proposed() {
+    only_the_one_without_a_file_is_proposed(&partner(), "[FBB-7.0.10-FHB1$]");
+}
+
+#[test]
+fn over_didadit_a_message_with_a_file_stays_queued_and_the_next_is_proposed() {
+    only_the_one_without_a_file_is_proposed(&partner(), "[ubb-0.1.0-FHB2D$]");
+}
+
+#[test]
+fn over_mbl_a_message_with_a_file_stays_queued_and_the_next_is_sent() {
+    let session =
+        AwaitingSid::new_outgoing(&mbl_partner(false), a_message_with_a_file_and_one_without());
+    let (actions, next) = step_line(LinePhase::AwaitingSid(session), "[MBL-2.0-H$]");
+    assert_eq!(actions, [left_queued(1)]);
+
+    let (actions, next) = step_line(expect_line(next), "W1AW >");
+    assert_eq!(
+        actions[1..],
+        [FwdAction::Send(b"SP VK2DOT @ NOAM\r2_N7LEM\rsecond\r/EX\r".to_vec())]
+    );
+
+    let (actions, next) = step_line(expect_line(next), "W1AW >");
+    assert_eq!(
+        actions,
+        [FwdAction::MarkForwarded { msg_id: message::Id(2) }, FwdAction::Send(b"B\r".to_vec())]
+    );
+    expect_done(&next, End::Disconnect);
+}
+
+#[test]
+fn a_caller_with_nothing_but_a_message_with_a_file_for_a_b0_partner_says_ff() {
+    let mut queue = a_message_with_a_file_and_one_without();
+    queue.truncate(1);
+    let session = AwaitingSid::new_outgoing(&partner(), queue);
+    let (_, next) = step_line(LinePhase::AwaitingSid(session), "[FBB-7.0.10-FHB$]");
+    let (actions, _) = step_line(expect_line(next), "de W1AW>");
+    assert_eq!(actions[1..], [FwdAction::Send(b"FF\r".to_vec())]);
+}
+
+#[test]
+fn a_b0_caller_is_not_offered_a_message_with_a_file() {
+    let ours = SidFlags::offered_to(Some(&partner()));
+    let queue = a_message_with_a_file_and_one_without();
+    let (actions, phase) = LinePhase::answering(ours, fbb(), queue, Some(&partner())).unwrap();
+    assert_eq!(actions, [left_queued(1)]);
+
+    let (actions, _) = step_line(phase, "FF");
+    let without = crate::test_util::tx_entry(2, "2_N7LEM", "VK2DOT", b"second\r");
+    assert_eq!(actions, [proposed(&[without])]);
+}
+
+#[test]
+fn a_b2_caller_is_offered_a_message_with_a_file() {
+    let ours = SidFlags::offered_to(Some(&partner()));
+    let theirs = sid::parse_sid("[WL2K-4.0-B2FH$]").unwrap();
+    let queue = a_message_with_a_file_and_one_without();
+    let (actions, phase) = LinePhase::answering(ours, theirs, queue, Some(&partner())).unwrap();
+    assert_eq!(actions, []);
+
+    let (_, next) = step_line(phase, "FF");
+    let offered: Vec<message::Id> =
+        awaiting_fs(next).batch.iter().map(|proposed| proposed.msg_id).collect();
+    assert_eq!(offered, [message::Id(1), message::Id(2)]);
 }

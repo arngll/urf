@@ -335,8 +335,8 @@ mod tests {
     use crate::abtp::frame::Frame;
     use crate::abtp::frame::Kind as FrameKind;
     use crate::abtp::session::State;
-    use crate::fbb::proposal;
 
+    use urf_mail::Attachment;
     use urf_mail::abtp::testing::key;
 
     fn entry(id: u32, bid: &str, body: &[u8]) -> TxEntry {
@@ -344,104 +344,6 @@ mod tests {
             subject: "Test message".into(),
             ..crate::test_util::tx_entry(id, bid, "VK2DOT", body)
         }
-    }
-
-    fn envelope() -> Envelope {
-        Envelope {
-            header: proposal::Header {
-                msg_type: message::Type::Personal,
-                from: urf_mail::message::testing::originator("N7LEM"),
-                to: urf_mail::message::testing::recipient("VK2DOT"),
-                at_bbs: urf_mail::message::At::new("NOAM"),
-                bid: urf_mail::message::Bid::new("12345_N7LEM").unwrap(),
-            },
-            subject: "Test message".into(),
-        }
-    }
-
-    #[test]
-    fn the_envelope_is_json_then_nul_then_the_body() {
-        let payload = envelope().encode(b"hello world");
-        let mut expected = br#"{"msg_type":"P","from":"N7LEM","to":"VK2DOT","at":"NOAM","bid":"12345_N7LEM","subject":"Test message"}"#.to_vec();
-        expected.push(0);
-        expected.extend_from_slice(b"hello world");
-        assert_eq!(payload, expected);
-        assert_eq!(Envelope::decode(&payload), Ok((envelope(), &b"hello world"[..])));
-    }
-
-    #[test]
-    fn an_envelope_with_a_blank_bid_is_refused() {
-        let mut payload =
-            br#"{"msg_type":"P","from":"N7LEM","to":"VK2DOT","at":"","bid":"","subject":"Hi"}"#
-                .to_vec();
-        payload.push(0);
-        assert_eq!(
-            Envelope::decode(&payload),
-            Err(EnvelopeError::Header(r#""" is not a word at line 1 column 77"#.into()))
-        );
-    }
-
-    #[test]
-    fn a_subject_with_line_breaks_in_an_envelope_is_read_as_one_line() {
-        let payload = br#"{"msg_type":"P","from":"N7LEM","to":"VK2DOT","at":"","bid":"1_N7LEM","subject":"x\r/EX\rK 1"}"#;
-        let (envelope, _) = Envelope::decode(&[&payload[..], b"\0"].concat()).unwrap();
-        assert_eq!(envelope.subject.as_str(), "x /EX K 1");
-    }
-
-    #[test]
-    fn an_envelope_from_or_to_what_is_not_a_name_is_refused() {
-        let decoded = |from: &str, to: &str| {
-            let header = format!(
-                r#"{{"msg_type":"P","from":"{from}","to":"{to}","at":"","bid":"1_N7LEM","subject":"Hi"}}"#
-            );
-            Envelope::decode(&[header.as_bytes(), b"\0"].concat()).map(|(envelope, _)| envelope)
-        };
-        let refused = |why: &str| Err(EnvelopeError::Header(why.into()));
-        assert_eq!(
-            decoded("N7LEM", r"ALL\rK 1"),
-            refused(r#""ALL\rK 1" is not a word at line 1 column 86"#)
-        );
-        assert_eq!(
-            decoded("N7 LEM", "ALL"),
-            refused(r#""N7 LEM" is not a sender at line 1 column 82"#)
-        );
-    }
-
-    #[test]
-    fn an_envelope_to_an_at_that_is_not_a_bbs_is_refused() {
-        let payload = br#"{"msg_type":"P","from":"N7LEM","to":"ALL","at":"W1\u001bAW","bid":"1_N7LEM","subject":"Hi"}"#;
-        assert_eq!(
-            Envelope::decode(&[&payload[..], b"\0"].concat()),
-            Err(EnvelopeError::Header(r#""W1\u{1b}AW" is not a word at line 1 column 91"#.into()))
-        );
-    }
-
-    #[test]
-    fn an_empty_body_decodes_as_empty() {
-        let payload = envelope().encode(b"");
-        assert_eq!(Envelope::decode(&payload), Ok((envelope(), &b""[..])));
-    }
-
-    #[test]
-    fn a_payload_without_a_nul_has_no_envelope() {
-        assert_eq!(Envelope::decode(b"no separator here"), Err(EnvelopeError::NoSeparator));
-    }
-
-    #[test]
-    fn a_header_that_is_not_an_envelope_is_refused() {
-        let mut payload = b"not json".to_vec();
-        payload.push(0);
-        payload.extend_from_slice(b"body");
-        assert_eq!(
-            Envelope::decode(&payload),
-            Err(EnvelopeError::Header("expected ident at line 1 column 2".into()))
-        );
-    }
-
-    #[test]
-    fn the_envelope_of_a_queue_entry() {
-        let envelope = Envelope::of(&entry(7, "12345_N7LEM", b"hello world"));
-        assert_eq!(envelope, self::envelope());
     }
 
     fn sends(steps: &[outbound::Step]) -> Vec<Vec<u8>> {
@@ -520,6 +422,22 @@ mod tests {
     }
 
     #[test]
+    fn a_message_arrives_with_its_files() {
+        let map = Attachment::new("map.gif".into(), "image/gif".into(), &b"GIF89a\x00\xff"[..]);
+        let mut entry = entry(1, "1_N7LEM", b"Hello");
+        entry.attachments = vec![map.clone()];
+        let mut outbound = Outbound::new(&key(), vec![entry]);
+        let mut inbound = Inbound::new(&key());
+
+        let steps = outbound.start().unwrap();
+        let (kept, _) = receive(&mut inbound, &sends(&steps), &Ok(()));
+
+        assert_eq!(kept.len(), 1);
+        assert_eq!(kept[0].body, &b"Hello"[..]);
+        assert_eq!(kept[0].attachments, [map]);
+    }
+
+    #[test]
     fn an_empty_queue_is_done_at_once() {
         let mut outbound = Outbound::new(&key(), vec![]);
         assert_eq!(outbound.unanswered(), 0);
@@ -577,9 +495,7 @@ mod tests {
         assert_eq!(
             outbound.on_frame(ack),
             Err(Error::WrongCrc {
-                sent: crc32fast::hash(
-                    &Envelope::of(&entry(1, "1_N7LEM", b"first")).encode(b"first")
-                ),
+                sent: crc32fast::hash(&envelope::encode(&entry(1, "1_N7LEM", b"first"))),
                 acknowledged: 0xDEAD_BEEF
             })
         );
@@ -588,7 +504,7 @@ mod tests {
     #[test]
     fn a_transfer_whose_crc_is_not_the_one_announced_is_refused() {
         let mut sender = AbtpSession::new(&key());
-        let payload = envelope().encode(b"hello world");
+        let payload = envelope::encode(&entry(1, "12345_N7LEM", b"hello world"));
         let transfer =
             Transfer { filename: "12345_N7LEM".into(), total_size: payload.len() as u64, crc32: 1 };
         sender.send_init(&transfer).unwrap();
@@ -637,76 +553,5 @@ mod tests {
             outbound.on_frame(&sent[0]),
             Err(Error::Unexpected("an INIT frame from the receiver".into()))
         );
-    }
-
-    mod properties {
-        use super::*;
-        use proptest::collection::vec;
-        use proptest::prelude::*;
-
-        fn originator() -> impl Strategy<Value = message::Originator> {
-            prop_oneof![
-                any::<String>()
-                    .prop_filter_map("a sender", |text| message::Originator::parse(&text).ok()),
-                "[a-z0-9.]{1,10}@[a-z0-9]{1,10}\\.[a-z]{2,3}"
-                    .prop_map(|address| message::Originator::Email(address.parse().unwrap())),
-            ]
-        }
-
-        fn msg_type() -> impl Strategy<Value = message::Type> {
-            prop_oneof![
-                Just(message::Type::Personal),
-                Just(message::Type::Bulletin),
-                Just(message::Type::Traffic),
-            ]
-        }
-
-        fn envelope() -> impl Strategy<Value = Envelope> {
-            (
-                originator(),
-                any::<String>()
-                    .prop_filter_map("an addressee", |text| message::Recipient::new(&text)),
-                proptest::option::of("[^\\s]+"),
-                "[^\\s]{1,3}|[!-~]{1,12}".prop_filter_map("a BID", |bid| message::Bid::new(&bid)),
-                any::<String>(),
-                msg_type(),
-            )
-                .prop_map(|(from, to, at, bid, subject, msg_type)| Envelope {
-                    header: proposal::Header {
-                        msg_type,
-                        from,
-                        to,
-                        at_bbs: at.as_deref().and_then(message::At::new),
-                        bid,
-                    },
-                    subject: subject.into(),
-                })
-        }
-
-        proptest! {
-            #![proptest_config(ProptestConfig::with_cases(1024))]
-
-            #[test]
-            fn an_envelope_and_its_body_decode_back(
-                original in envelope(),
-                body in vec(any::<u8>(), 0..512),
-            ) {
-                let payload = original.encode(&body);
-                prop_assert_eq!(Envelope::decode(&payload), Ok((original, body.as_slice())));
-            }
-
-            #[test]
-            fn any_payload_is_an_envelope_or_is_refused(
-                payload in vec(any::<u8>(), 0..512),
-                header in any::<String>(),
-                body in vec(any::<u8>(), 0..64),
-            ) {
-                let _ = Envelope::decode(&payload);
-                let mut marked = header.into_bytes();
-                marked.push(0);
-                marked.extend_from_slice(&body);
-                let _ = Envelope::decode(&marked);
-            }
-        }
     }
 }

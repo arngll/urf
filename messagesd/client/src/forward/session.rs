@@ -302,10 +302,12 @@ mod tests {
     use crate::test_util::{Served, served};
     use urf::circuit::Close;
     use urf::circuit::pair;
+    use urf::telemetry::testing::{keep_warnings, warnings_about};
     use urf_forward::fbb::BBS_IDLE_TIME;
     use urf_forward::fbb::lzhuf;
     use urf_forward::fbb::sid;
     use urf_forward::fbb::transfer;
+    use urf_mail::Attachment;
     use urf_mail::message;
     use urf_mail::message::testing::{NOW, new_message};
 
@@ -605,6 +607,37 @@ mod tests {
         assert_eq!(stores.messages.all_headers().unwrap().len(), 1);
         assert_eq!(stores.messages.pending_for_remote(&remote).unwrap(), []);
         assert_eq!(ledger.delivered, 0);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_message_with_a_file_stays_queued_for_a_caller_that_takes_no_files() {
+        keep_warnings();
+        let (mut ours, mut partner) = linked(4);
+        let Served { client, stores } = served();
+        let fwd = client.forward(&[]);
+        let remote = station::Id::parse("VK2DOT-9").unwrap();
+        let new = message::New {
+            dst: urf_mail::message::testing::station("N7LEM", "GB7XYZ"),
+            attachments: vec![Attachment::octet_stream("map.gif".into(), &b"GIF89a"[..])],
+            ..new_message(message::Type::Personal, "K1ABC", "N7LEM", "Hello", NOW)
+        };
+        let with_a_file = stores.messages.create_message(new, "body").unwrap();
+        stores.messages.enqueue_for_remotes(with_a_file, vec![remote], NOW).unwrap();
+        let theirs = sid::parse_sid("[FBB-7.0.10-FHB$]").unwrap();
+        partner.send(Bytes::from_static(b"FF\r")).await.unwrap();
+        let session = tokio::spawn(async move {
+            answer(&fwd, &remote, &mut ours, &SidFlags::offered_to(None), &theirs).await
+        });
+
+        assert_eq!(partner.recv().await, Received::Data(Bytes::from_static(b"FQ\r")));
+        partner.disconnect();
+        assert_eq!(session.await.unwrap().unwrap(), End::PartnerDisconnects);
+        assert_eq!(stores.messages.pending_for_remote(&remote).unwrap(), [with_a_file]);
+        assert_eq!(
+            warnings_about("VK2DOT-9"),
+            ["Forward[VK2DOT-9]: message #1 stays queued: its files cannot go in this session"]
+        );
+        assert_eq!(client.hadr.destinations().await.unwrap(), []);
     }
 
     #[test]

@@ -2,6 +2,7 @@
 
 pub mod abtp;
 pub mod didadit;
+mod envelope;
 pub mod fbb;
 pub mod session;
 
