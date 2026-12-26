@@ -2382,7 +2382,7 @@ impl Rose {
     // --- timers ---
 
     fn fire_timers(&mut self) {
-        for timer in self.timers.expired(self.now) {
+        while let Some(timer) = self.timers.take_due(self.now) {
             debug!(?timer, "ROSE: timer fired");
             match timer {
                 Timer::Call(key) => self.drive(key, Call::timer_expired),

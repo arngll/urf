@@ -4161,7 +4161,11 @@ the digipeaters the client gives for that side.  Data goes to the
 session while it has room and is kept, with the far end told RNR,
 while it has none; a session that lets go clears the call.  The
 call's timer, its idle timer and its goodbye's timer, and each
-neighbor's T0, are kept here.
+neighbor's T0, are kept here.  Of those due in one wake the earliest is
+fired, and what is due is asked again before the next is
+(`Timers::take_due`), so a timer that the first one stopped or started
+again does not fire.  A hold-back due in the wake that clears a call is
+such a timer: it is the call's one timer, which the clear starts as T3.
 
 **The session interface.**  An endpoint is bound to one of the node's
 X.121 addresses and the callsign called there, or to the address alone.

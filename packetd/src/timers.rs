@@ -70,16 +70,16 @@ impl<T: Copy + Ord> Timers<T> {
 
     /// The timers due by `now`, earliest first and no longer running.
     pub(crate) fn expired(&mut self, now: Instant) -> Vec<T> {
-        let mut fired = Vec::new();
-        while let Some((&key, &timer)) = self.by_deadline.iter().next() {
-            if key.0 > now {
-                break;
-            }
-            self.by_deadline.remove(&key);
-            self.of.remove(&timer);
-            fired.push(timer);
+        std::iter::from_fn(|| self.take_due(now)).collect()
+    }
+
+    pub(crate) fn take_due(&mut self, now: Instant) -> Option<T> {
+        let (&(at, _), &timer) = self.by_deadline.first_key_value()?;
+        if at > now {
+            return None;
         }
-        fired
+        self.cancel(timer);
+        Some(timer)
     }
 }
 
