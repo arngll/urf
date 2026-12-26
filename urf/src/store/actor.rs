@@ -303,6 +303,86 @@ mod tests {
         Ok(())
     }
 
+    fn open_things(path: &Path, version: i32) -> Result<DbActor, StoreError> {
+        DbActor::open_versioned(path, "CREATE TABLE things (id INTEGER);", version, "test-version")
+    }
+
+    fn ids(db: &DbActor) -> Vec<i64> {
+        db.read(|conn| {
+            let mut statement = conn.prepare_cached("SELECT id FROM things ORDER BY id")?;
+            let ids = statement.query_map([], |row| row.get(0))?;
+            Ok::<_, StoreError>(ids.collect::<rusqlite::Result<_>>()?)
+        })
+        .unwrap()
+    }
+
+    #[test]
+    fn a_new_database_gets_the_schema_and_its_version() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("test.db");
+        let db = open_things(&path, 7).unwrap();
+        assert_eq!(ids(&db), Vec::<i64>::new());
+        let version: i32 = Connection::open(&path)
+            .unwrap()
+            .query_row("PRAGMA user_version", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(version, 7);
+    }
+
+    #[test]
+    fn a_database_of_the_wanted_version_opens_with_what_it_holds() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("test.db");
+        let db = open_things(&path, 7).unwrap();
+        db.write(|tx| Ok::<_, StoreError>(tx.execute("INSERT INTO things VALUES (42)", [])?))
+            .unwrap();
+        drop(db);
+        assert_eq!(ids(&open_things(&path, 7).unwrap()), [42]);
+    }
+
+    fn assert_refused(path: &Path, found: i32) {
+        let refused = open_things(path, 7).map(drop).unwrap_err();
+        assert_eq!(
+            refused.to_string(),
+            format!(
+                "{}: the database has schema version {found}, and this program needs version 7",
+                path.display()
+            )
+        );
+        let version: i32 = Connection::open(path)
+            .unwrap()
+            .query_row("PRAGMA user_version", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(version, found);
+    }
+
+    #[test]
+    fn a_database_of_an_older_version_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("test.db");
+        drop(open_things(&path, 6).unwrap());
+        assert_refused(&path, 6);
+    }
+
+    #[test]
+    fn a_database_of_a_newer_version_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("test.db");
+        drop(open_things(&path, 8).unwrap());
+        assert_refused(&path, 8);
+    }
+
+    #[test]
+    fn a_database_with_tables_and_no_version_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("test.db");
+        Connection::open(&path)
+            .unwrap()
+            .execute_batch("CREATE TABLE things (id INTEGER);")
+            .unwrap();
+        assert_refused(&path, 0);
+    }
+
     #[test]
     fn a_database_error_is_carried_whole() {
         let dir = tempfile::tempdir().unwrap();

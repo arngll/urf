@@ -299,6 +299,24 @@ fn a_store_from_before_bids_were_recorded_knows_its_messages_bids_once_opened() 
 }
 
 #[test]
+fn a_store_of_another_schema_version_is_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("messages.db");
+    drop(Handle::open(&path, &urf::station::testing::id("N7LEM")).unwrap());
+    Connection::open(&path).unwrap().execute_batch("PRAGMA user_version = 1;").unwrap();
+
+    let refused = Handle::open(&path, &urf::station::testing::id("N7LEM")).map(drop).unwrap_err();
+
+    assert_eq!(
+        refused.to_string(),
+        format!(
+            "{}: the database has schema version 1, and this program needs version 2",
+            path.display()
+        )
+    );
+}
+
+#[test]
 fn an_expired_bid_stays_expired_when_the_store_is_opened_again() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("messages.db");
