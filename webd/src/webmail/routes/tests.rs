@@ -27,31 +27,23 @@ async fn webmail_station(
             subject,
             jiff::Timestamp::UNIX_EPOCH,
         );
-        header.attachments = vec![message::Attachment {
-            name: "note.txt".into(),
-            content_type: "text/plain".into(),
-            size: 4,
-        }];
+        header.attachments =
+            vec![urf_mail::Attachment::new("note.txt".into(), "text/plain".into(), &b"note"[..])];
         header
     };
     let personal = ts
         .store
         .messages
-        .create_message_with_attachments(
+        .create_message(
             header(message::Type::Personal, "W1AW", "For W1AW only"),
             "the private body",
-            &[b"note".to_vec()],
         )
         .unwrap();
     assert_eq!(personal, message::Id(1));
     let bulletin = ts
         .store
         .messages
-        .create_message_with_attachments(
-            header(message::Type::Bulletin, "ALL", "For everyone"),
-            "the public body",
-            &[b"note".to_vec()],
-        )
+        .create_message(header(message::Type::Bulletin, "ALL", "For everyone"), "the public body")
         .unwrap();
     assert_eq!(bulletin, message::Id(2));
 

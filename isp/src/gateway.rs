@@ -634,11 +634,8 @@ mod tests {
             jiff::Timestamp::UNIX_EPOCH,
         );
         new.dst = message::Destination::Email("operator@example.net".parse().unwrap());
-        new.attachments = vec![map.descriptor()];
-        let id = stores
-            .messages
-            .create_message_with_attachments(new, "text", &[map.data.to_vec()])
-            .unwrap();
+        new.attachments = vec![map.clone()];
+        let id = stores.messages.create_message(new, "text").unwrap();
         let config = IspConfig {
             smtp: None,
             pop3: None,

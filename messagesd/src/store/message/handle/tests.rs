@@ -615,6 +615,37 @@ fn messages_stored_together_are_all_stored() {
 }
 
 #[test]
+fn messages_stored_together_keep_their_attachments() {
+    let store = test_store();
+    let mut new = make_message("WX", message::Type::Bulletin);
+    new.attachments = vec![
+        urf_mail::Attachment::new("map.gif".into(), "image/gif".into(), &b"GIF89a"[..]),
+        urf_mail::Attachment::new("log.txt".into(), "text/plain".into(), &b"73"[..]),
+    ];
+
+    let ids = store.create_messages(vec![(new, "rain".to_owned())]).unwrap();
+
+    assert_eq!(ids, [message::Id(1)]);
+    assert_eq!(
+        store.get_header(message::Id(1)).unwrap().unwrap().attachments,
+        [
+            message::Attachment {
+                name: "map.gif".into(),
+                content_type: "image/gif".into(),
+                size: 6,
+            },
+            message::Attachment {
+                name: "log.txt".into(),
+                content_type: "text/plain".into(),
+                size: 2,
+            },
+        ]
+    );
+    assert_eq!(store.read_attachment(message::Id(1), 0).unwrap(), b"GIF89a");
+    assert_eq!(store.read_attachment(message::Id(1), 1).unwrap(), b"73");
+}
+
+#[test]
 fn of_messages_stored_together_none_is_stored_when_one_is_refused() {
     let store = test_store();
     let new = |bid| {

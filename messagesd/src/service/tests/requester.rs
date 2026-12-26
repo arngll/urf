@@ -45,16 +45,10 @@ impl One {
     fn stored(kind: Type) -> Self {
         let Served { client, stores } = served();
         let new = message::New {
-            attachments: vec![message::Attachment {
-                name: "map.gif".into(),
-                content_type: "image/gif".into(),
-                size: 3,
-            }],
+            attachments: vec![Attachment::new("map.gif".into(), "image/gif".into(), &b"map"[..])],
             ..new_message(kind, "W1AW", "KZ2X", "Lunch", NOW)
         };
-        let stored =
-            stores.messages.create_message_with_attachments(new, "noon", &[b"map".to_vec()]);
-        assert_eq!(stored.unwrap(), ONE);
+        assert_eq!(stores.messages.create_message(new, "noon").unwrap(), ONE);
         Self { messages: client.messages }
     }
 

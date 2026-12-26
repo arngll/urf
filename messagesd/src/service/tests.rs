@@ -61,23 +61,15 @@ fn header_ids(headers: &[message::Header]) -> Vec<u32> {
 async fn a_stored_message_is_read_back_whole() {
     let Served { client, stores } = served();
     let data = vec![0u8, 1, 0xff];
-    let descriptor = message::Attachment {
-        name: "map.gif".into(),
-        content_type: "image/gif".into(),
-        size: data.len(),
-    };
     let new = message::New {
         dst: urf_mail::message::testing::station("VK2DOT", "NOAM"),
         bid: message::Bid::new("77_KZ2X"),
-        attachments: vec![descriptor.clone()],
+        attachments: vec![Attachment::new("map.gif".into(), "image/gif".into(), data.clone())],
         held: true,
         ..note("VK2DOT", "Lunch")
     };
 
-    let id = stores
-        .messages
-        .create_message_with_attachments(new, "noon, caf\u{e9}\n", std::slice::from_ref(&data))
-        .unwrap();
+    let id = stores.messages.create_message(new, "noon, caf\u{e9}\n").unwrap();
 
     assert_eq!(id, message::Id(1));
     let names = client.messages.places(id).await.unwrap();
@@ -102,7 +94,11 @@ async fn a_stored_message_is_read_back_whole() {
             created: NOW,
             read_at: None,
             forwarded_at: None,
-            attachments: vec![descriptor],
+            attachments: vec![message::Attachment {
+                name: "map.gif".into(),
+                content_type: "image/gif".into(),
+                size: 3,
+            }],
             killed: false,
             held: true,
             done: false,
