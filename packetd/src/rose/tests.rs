@@ -4076,6 +4076,87 @@ fn an_interrupt_for_a_call_through_a_neighbor_with_nointerrupts_is_confirmed_and
     ));
 }
 
+const PIECES: [&[u8]; 9] = [b"0", b"1", b"2", b"3", b"4", b"5", b"6", b"7", b"8"];
+
+fn pieces_read(pieces: &[&'static [u8]]) -> Vec<crate::session::Received> {
+    let pid = urf_protocol::ax25::Pid::NoLayer3;
+    pieces
+        .iter()
+        .map(|piece| crate::session::Received::Data { pid, data: bytes::Bytes::from_static(piece) })
+        .collect()
+}
+
+fn session_given(pieces: usize) -> (super::Rose, Neighbor, crate::session::Reader) {
+    let (mut rose, r, reader) = call_accepted_through_n0r_with(NeighborOptions::default());
+    for (n, piece) in PIECES[..pieces].iter().enumerate() {
+        r.sends(&mut rose, &on(lci(1), data((n % 8) as u8, 0, piece)));
+    }
+    let _ = r.heard();
+    (rose, r, reader)
+}
+
+#[test]
+fn an_interrupt_for_a_session_that_is_not_reading_is_confirmed_once_the_session_takes_it() {
+    let (mut rose, r, mut reader) = session_given(8);
+    r.sends_octets(&mut rose, &[0x10, 0x01, 0x23, 0x07]);
+    assert_eq!(r.heard_octets(), vec![vec![0x10, 0x01, 0x05]]);
+    let now = rose.now;
+    step_at(&mut rose, now);
+    assert_eq!(r.heard_octets(), Vec::<Vec<u8>>::new());
+
+    assert_eq!(told(&mut reader), pieces_read(&PIECES[..8]));
+    step_at(&mut rose, now);
+    assert_eq!(r.heard_octets(), vec![vec![0x10, 0x01, 0x01], vec![0x10, 0x01, 0x27]]);
+    assert_eq!(
+        told(&mut reader),
+        vec![crate::session::Received::Interrupt(interrupt_data(b"\x07"))]
+    );
+}
+
+#[test]
+fn a_second_interrupt_for_a_session_that_is_not_reading_resets_the_call_and_discards_the_first() {
+    let (mut rose, r, mut reader) = session_given(8);
+    r.sends_octets(&mut rose, &[0x10, 0x01, 0x23, 0x07]);
+    r.sends_octets(&mut rose, &[0x10, 0x01, 0x23, 0x08]);
+    assert_eq!(
+        r.heard_octets(),
+        vec![vec![0x10, 0x01, 0x05], vec![0x10, 0x01, 0x1B, 0x05, 0x2C]]
+    );
+
+    assert_eq!(told(&mut reader), pieces_read(&PIECES[..8]));
+    let now = rose.now;
+    step_at(&mut rose, now);
+    assert_eq!(r.heard_octets(), Vec::<Vec<u8>>::new());
+    assert_eq!(told(&mut reader), vec![reset_told(44, ResetCause::RemoteProcedure)]);
+}
+
+#[test]
+fn a_reset_discards_an_interrupt_not_yet_confirmed_and_keeps_the_data_acknowledged_before_it() {
+    let (mut rose, r, mut reader) = session_given(9);
+    r.sends_octets(&mut rose, &[0x10, 0x01, 0x23, 0x07]);
+    let reset = PacketBody::ResetRequest { cause: ResetCause::DteOriginated, diagnostic: 0 };
+    r.sends(&mut rose, &on(lci(1), reset));
+    assert_eq!(r.heard_octets(), vec![vec![0x10, 0x01, 0x1F], vec![0x10, 0x01, 0x05]]);
+
+    assert_eq!(told(&mut reader), pieces_read(&PIECES[..8]));
+    let now = rose.now;
+    step_at(&mut rose, now);
+    assert_eq!(r.heard_octets(), vec![vec![0x10, 0x01, 0x01]]);
+    let mut kept = pieces_read(&PIECES[8..]);
+    kept.push(reset_told(0, ResetCause::DteOriginated));
+    assert_eq!(told(&mut reader), kept);
+}
+
+#[test]
+fn an_interrupt_for_a_session_that_has_gone_is_confirmed() {
+    let (mut rose, r, reader) = call_accepted_through_n0r_with(NeighborOptions::default());
+    writes(&mut rose, &r, bytes::Bytes::from_static(b"one"));
+    drop(reader);
+    let _ = r.heard();
+    r.sends_octets(&mut rose, &[0x10, 0x01, 0x23, 0x07]);
+    assert_eq!(r.heard_octets(), vec![vec![0x10, 0x01, 0x27]]);
+}
+
 #[test]
 fn a_switched_call_forwards_interrupts_and_their_confirmations_unchanged_whatever_the_options() {
     let (mut rose, l, r) = switching_between_with(&call_option(Workaround::NoInterrupts));

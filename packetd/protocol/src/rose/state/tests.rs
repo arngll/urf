@@ -1165,7 +1165,9 @@ mod paired {
             for indication in effects.indications {
                 self.told(indication);
             }
-            effects.transmit
+            let mut transmit = effects.transmit;
+            transmit.extend(self.call.confirm_interrupt().transmit);
+            transmit
         }
 
         fn told(&mut self, indication: Indication) {
@@ -1610,6 +1612,45 @@ fn a_far_end_that_ignores_rnr_is_taken_up_to_a_limit_and_then_cleared() {
     );
 }
 
+fn cleared_for_congestion() -> Vec<Packet> {
+    let (cause, facilities) = (Cause::NetworkCongestion, Bytes::new());
+    vec![Packet {
+        lci: lci(1),
+        body: PacketBody::ClearRequest { cause, diagnostic: 0, facilities },
+    }]
+}
+
+#[test]
+fn a_far_end_that_resets_the_call_of_a_session_with_no_room_is_cleared_past_the_same_limit() {
+    let (_a, mut b) = connected();
+    let _ = b.room(false);
+    let reset = far_end_reset(ResetCause::DteOriginated, 0);
+    for n in 0..127 {
+        assert_eq!(b.on_packet(&reset).indications.len(), 1, "reset {n}");
+    }
+    let cleared = b.on_packet(&reset);
+    assert_eq!(cleared.transmit, cleared_for_congestion());
+    assert_eq!(cleared.indications, vec![]);
+}
+
+#[test]
+fn errors_that_reset_the_call_of_a_session_with_no_room_clear_it_past_the_same_limit() {
+    let (_a, mut b) = connected();
+    let _ = b.room(false);
+    let bad_nr = Packet { lci: lci(1), body: PacketBody::Rr { nr: seq(5) } };
+    let confirmed = Packet { lci: lci(1), body: PacketBody::ResetConfirmation };
+    for n in 0..127 {
+        assert_eq!(b.on_packet(&bad_nr).indications, vec![INVALID_PR], "reset {n}");
+        assert_eq!(b.on_packet(&confirmed), Effects {
+            timers: Timers { timer: Some(TimerChange::Stop), ..Timers::default() },
+            ..Effects::default()
+        });
+    }
+    let cleared = b.on_packet(&bad_nr);
+    assert_eq!(cleared.transmit, cleared_for_congestion());
+    assert_eq!(cleared.indications, vec![]);
+}
+
 #[test]
 fn room_again_starts_the_limit_over() {
     let (_a, mut b) = connected();
@@ -1956,19 +1997,77 @@ fn interrupt_confirmation() -> Packet {
 }
 
 #[test]
-fn an_interrupt_that_arrives_is_confirmed_at_once_and_handed_to_the_session() {
+fn an_interrupt_that_arrives_is_handed_to_the_session_and_confirmed_once_it_is_taken() {
     let (mut a, _b) = connected();
     let heard = a.on_packet(&interrupt_packet(b"\x03"));
     assert_eq!(
         heard,
         Effects {
-            transmit: vec![interrupt_confirmation()],
+            transmit: vec![],
             timers: Timers::default(),
             indications: vec![Indication::Interrupt(interrupt_of(b"\x03"))],
         }
     );
-    assert_eq!(heard.transmit[0].encode(), [0x10, 0x01, 0x27]);
+    assert!(a.interrupt_unconfirmed());
+    let taken = a.confirm_interrupt();
+    assert_eq!(taken, Effects { transmit: vec![interrupt_confirmation()], ..Effects::default() });
+    assert_eq!(taken.transmit[0].encode(), [0x10, 0x01, 0x27]);
+    assert!(!a.interrupt_unconfirmed());
+    assert_eq!(a.confirm_interrupt(), Effects::default());
     assert_eq!(a.state(), State::DataTransfer);
+}
+
+#[test]
+fn a_second_interrupt_before_the_first_is_confirmed_resets_the_call_with_diagnostic_44() {
+    let (mut a, _b) = connected();
+    let _ = a.on_packet(&interrupt_packet(b"\x01"));
+    let resetting = a.on_packet(&interrupt_packet(b"\x02"));
+    let (cause, diagnostic) = (ResetCause::LocalProcedure, 44);
+    assert_eq!(
+        resetting,
+        Effects {
+            transmit: vec![Packet {
+                lci: lci(1),
+                body: PacketBody::ResetRequest { cause, diagnostic },
+            }],
+            timers: Timers {
+                timer: Some(TimerChange::Start(Duration::from_secs(180))),
+                idle: Some(TimerChange::Stop),
+                goodbye: None,
+            },
+            indications: vec![Indication::Reset { cause: ResetCause::RemoteProcedure, diagnostic }],
+        }
+    );
+    assert_eq!(resetting.transmit[0].encode(), [0x10, 0x01, 0x1B, 0x05, 0x2C]);
+    assert_eq!(a.confirm_interrupt(), Effects::default());
+}
+
+#[test]
+fn an_interrupt_after_the_first_is_confirmed_is_handed_to_the_session() {
+    let (mut a, _b) = connected();
+    let _ = a.on_packet(&interrupt_packet(b"\x01"));
+    let _ = a.confirm_interrupt();
+    let heard = a.on_packet(&interrupt_packet(b"\x02"));
+    assert_eq!(heard.indications, vec![Indication::Interrupt(interrupt_of(b"\x02"))]);
+    assert_eq!(a.state(), State::DataTransfer);
+}
+
+#[test]
+fn an_interrupt_the_far_ends_reset_overtakes_is_never_confirmed() {
+    let (mut a, _b) = connected();
+    let _ = a.on_packet(&interrupt_packet(b"\x01"));
+    let _ = a.on_packet(&far_end_reset(ResetCause::DteOriginated, 0));
+    assert_eq!(a.confirm_interrupt(), Effects::default());
+    let heard = a.on_packet(&interrupt_packet(b"\x02"));
+    assert_eq!(heard.indications, vec![Indication::Interrupt(interrupt_of(b"\x02"))]);
+}
+
+#[test]
+fn an_interrupt_not_yet_taken_when_the_call_is_cleared_is_never_confirmed() {
+    let (mut a, _b) = connected();
+    let _ = a.on_packet(&interrupt_packet(b"\x01"));
+    let _ = a.clear(Cause::DteOriginated, 0);
+    assert_eq!(a.confirm_interrupt(), Effects::default());
 }
 
 #[test]
@@ -2101,8 +2200,8 @@ fn a_call_with_nointerrupts_refuses_its_sessions_interrupt_and_takes_one_that_ar
         connected_with(Params { workarounds: Workarounds::NO_INTERRUPTS, ..Params::default() });
     assert_eq!(a.interrupt(interrupt_of(b"\x01")), Err(InterruptRefused::NoInterrupts));
     let heard = a.on_packet(&interrupt_packet(b"\x02"));
-    assert_eq!(heard.transmit, vec![interrupt_confirmation()]);
     assert_eq!(heard.indications, vec![Indication::Interrupt(interrupt_of(b"\x02"))]);
+    assert_eq!(a.confirm_interrupt().transmit, vec![interrupt_confirmation()]);
 }
 
 #[test]
