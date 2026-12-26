@@ -534,6 +534,19 @@ command that takes nothing and returns a value of its type, so `[range]`
 and `[days]` are calls.  The macro itself is in that scope too, so a
 body may call it.
 
+What is kept is the text of the line, and the line is read again each time
+it runs, as a line typed at the prompt is.  A call to another macro is
+therefore bound to that macro as it is defined at that moment, and a user
+may define a macro again without defining again those that call it.  A
+change can leave a body that no longer fits, because the macro it calls now
+takes other arguments or returns another type.  When a macro is defined,
+every body is read again to find these, and the user is told of each, with
+the diagnostic: `OUTER can no longer be read:` and on the next line `***
+Usage: IN[NER]`.  Such a macro stays defined, and stops at that line when it
+runs, until it or the macro it calls is defined again.  The type that a
+macro returns is the type of its last line, so it is worked out again at the
+same time.
+
 The macros are a parser at the front of the stack, above the system's
 definitions, so a macro shadows a builtin of the same name.  A later
 definition replaces an earlier one, and two macros may not accept the

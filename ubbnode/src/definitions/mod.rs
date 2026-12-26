@@ -1144,6 +1144,12 @@ impl Definitions {
         &self.commands
     }
 
+    pub(crate) fn set_returns(&mut self, name: &str, returns: Option<ValueType>) {
+        if let Some(command) = self.commands.iter_mut().find(|c| c.name == name) {
+            command.returns = returns;
+        }
+    }
+
     /// The command that `word` names, in full or truncated.
     pub(crate) fn command(&self, word: &str) -> Option<&Command> {
         self.commands.iter().find(|c| c.answers_to(word))

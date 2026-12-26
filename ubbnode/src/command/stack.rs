@@ -20,6 +20,7 @@ use crate::command::macros::Definition;
 use crate::command::macros::Macro;
 use crate::command::macros::Macros;
 use crate::command::macros::Step;
+use crate::command::macros::Unreadable;
 use crate::definitions::Command;
 use crate::definitions::Diagnostic;
 use crate::definitions::HelpEntry;
@@ -93,8 +94,18 @@ impl CommandStack {
         self.parsers.insert(0, parser);
     }
 
-    pub(crate) fn define(&mut self, macro_: Macro) -> Result<(), crate::command::macros::Error> {
-        self.macros.define(macro_)
+    fn define(&mut self, macro_: Macro) -> Result<Vec<Unreadable>, crate::command::macros::Error> {
+        self.macros.define(macro_)?;
+        for _ in self.macros.names() {
+            let changed = self.macros.changed_returns(&*self);
+            if changed.is_empty() {
+                break;
+            }
+            for (name, returns) in changed {
+                self.macros.set_returns(&name, returns);
+            }
+        }
+        Ok(self.macros.unreadable(&*self))
     }
 
     pub(crate) fn defining(&self) -> bool {
@@ -125,7 +136,13 @@ impl CommandStack {
                 Ok(Step::Done(defined)) => {
                     let name = defined.verb.name.clone();
                     let said = match self.define(*defined) {
-                        Ok(()) => format!("{name} defined\n"),
+                        Ok(unreadable) => {
+                            let mut said = format!("{name} defined\n");
+                            for Unreadable { name, why } in unreadable {
+                                said.push_str(&format!("{name} can no longer be read:\n{why}\n"));
+                            }
+                            said
+                        }
                         Err(e) => format!("*** {e}\n"),
                     };
                     vec![Ok(Evaluated::text(said))]
@@ -325,7 +342,7 @@ impl CommandStack {
         Box::pin(async move {
             let scoped = Scoped::enter(self, expansion.scope);
             let mut steps = Vec::new();
-            for form in &expansion.body {
+            for line in &expansion.body {
                 if scoped.stack.steps >= STEP_LIMIT {
                     steps.push(Err(Diagnostic::Stopped {
                         verb: verb.to_ascii_uppercase(),
@@ -334,7 +351,14 @@ impl CommandStack {
                     break;
                 }
                 scoped.stack.steps += 1;
-                match scoped.stack.eval_form(form, state).await {
+                let form = match read::read(line, &*scoped.stack) {
+                    Ok(form) => form,
+                    Err(e) => {
+                        steps.push(Err(e));
+                        break;
+                    }
+                };
+                match scoped.stack.eval_form(&form, state).await {
                     Ok(Outcome::Expanded(inner)) => {
                         let name = form.name();
                         steps.extend(scoped.stack.expand(&name, inner, state).await);

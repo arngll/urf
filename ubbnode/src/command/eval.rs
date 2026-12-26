@@ -9,7 +9,6 @@ use std::pin::Pin;
 
 use crate::bbs::Composition;
 use crate::definitions::bind::Bound;
-use crate::definitions::read::Form;
 use crate::definitions::{Command, Diagnostic, Value};
 use crate::session::State;
 use crate::session::mode::Next;
@@ -48,7 +47,7 @@ pub(crate) enum Outcome {
 /// A fully expanded command.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Expansion {
-    pub body: Vec<Form>,
+    pub body: Vec<String>,
     pub scope: Vec<(Command, Option<Value>)>,
 }
 

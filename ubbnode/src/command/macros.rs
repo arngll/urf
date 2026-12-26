@@ -2,10 +2,10 @@
 
 //! Macros: named procedures that the user defines at the prompt.  The `def`
 //! line gives the macro's signature, and the lines after it are the body.
-//! The body is read when the macro is defined, against the stack and the
-//! macro's own parameters.  Each parameter is a command in the body's
-//! scope, called as `[name]`.  Calling a macro evaluates its body in that
-//! scope.
+//! Each line of the body is read when the macro is defined, against the
+//! stack and the macro's own parameters, and again whenever it runs.  Each
+//! parameter is a command in the body's scope, called as `[name]`.  Calling
+//! a macro evaluates its body in that scope.
 //!
 //! Design: [command-definitions](/docs/ubbnode/design/command-definitions.md)
 
@@ -13,7 +13,7 @@ use std::collections::BTreeMap;
 
 use super::eval::Expansion;
 use crate::definitions::HelpEntry;
-use crate::definitions::read::{self, Defined, Form, Named};
+use crate::definitions::read::{self, Defined, Named};
 use crate::definitions::{
     Check, Command, Definitions, Diagnostic, Invocation, Param, Qual, ValueType, is_special_form,
 };
@@ -23,7 +23,7 @@ use crate::definitions::{
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Macro {
     pub verb: Command,
-    pub body: Vec<Form>,
+    pub body: Vec<String>,
 }
 
 /// A definition in progress: the signature from the `def` line, and the
@@ -32,7 +32,7 @@ pub(crate) struct Macro {
 pub(crate) struct Definition {
     verb: Command,
     scope: Definitions,
-    body: Vec<Form>,
+    body: Vec<String>,
 }
 
 /// The result of adding a line to a definition.
@@ -51,17 +51,24 @@ pub(crate) struct Error(pub String);
 #[derive(Debug, Clone, Default)]
 pub(crate) struct Macros {
     definitions: Definitions,
-    bodies: BTreeMap<String, Vec<Form>>,
+    bodies: BTreeMap<String, Vec<String>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Unreadable {
+    pub name: String,
+    pub why: Diagnostic,
 }
 
 struct Scoped<'a> {
-    inner: &'a Definitions,
+    inner: &'a [Command],
     outer: &'a dyn Defined,
 }
 
 impl Defined for Scoped<'_> {
     fn named(&self, word: &str) -> Option<Named> {
-        self.inner.named(word).or_else(|| self.outer.named(word))
+        let inner = self.inner.iter().find(|command| command.answers_to(word));
+        inner.cloned().map(Named::Command).or_else(|| self.outer.named(word))
     }
 }
 
@@ -116,15 +123,15 @@ impl Definition {
     pub(crate) fn line(&mut self, line: &str, outer: &dyn Defined) -> Result<Step, Diagnostic> {
         let line = line.trim();
         if line.eq_ignore_ascii_case("end") {
-            let mut verb = self.verb.clone();
-            verb.returns = self.body.last().and_then(Form::returns);
-            return Ok(Step::Done(Box::new(Macro { verb, body: self.body.clone() })));
+            let defined = Macro { verb: self.verb.clone(), body: self.body.clone() };
+            return Ok(Step::Done(Box::new(defined)));
         }
         if line.is_empty() {
             return Ok(Step::More);
         }
-        let form = read::read(line, &Scoped { inner: &self.scope, outer })?;
-        self.body.push(form);
+        let form = read::read(line, &Scoped { inner: self.scope.commands(), outer })?;
+        self.verb.returns = form.returns();
+        self.body.push(line.to_owned());
         Ok(Step::More)
     }
 }
@@ -236,6 +243,43 @@ impl Macros {
         Some(Expansion { body: body.clone(), scope })
     }
 
+    fn returned(
+        &self,
+        verb: &Command,
+        stack: &dyn Defined,
+    ) -> Result<Option<ValueType>, Diagnostic> {
+        let scope = parameters(verb);
+        let mut returned = None;
+        for line in self.bodies.get(&verb.name).into_iter().flatten() {
+            returned = read::read(line, &Scoped { inner: &scope, outer: stack })?.returns();
+        }
+        Ok(returned)
+    }
+
+    pub(crate) fn unreadable(&self, stack: &dyn Defined) -> Vec<Unreadable> {
+        let commands = self.definitions.commands().iter();
+        commands
+            .filter_map(|verb| {
+                let why = self.returned(verb, stack).err()?;
+                Some(Unreadable { name: verb.name.clone(), why })
+            })
+            .collect()
+    }
+
+    pub(crate) fn changed_returns(&self, stack: &dyn Defined) -> Vec<(String, Option<ValueType>)> {
+        let commands = self.definitions.commands().iter();
+        commands
+            .filter_map(|verb| {
+                let returned = self.returned(verb, stack).ok()?;
+                (returned != verb.returns).then(|| (verb.name.clone(), returned))
+            })
+            .collect()
+    }
+
+    pub(crate) fn set_returns(&mut self, name: &str, returns: Option<ValueType>) {
+        self.definitions.set_returns(name, returns);
+    }
+
     pub(crate) fn names(&self) -> Vec<String> {
         self.definitions.commands().iter().map(|c| c.name.clone()).collect()
     }
@@ -250,7 +294,7 @@ impl Macros {
 mod tests {
     use super::*;
     use crate::definitions::Value;
-    use crate::definitions::read::Arg;
+    use crate::definitions::read::{Arg, Form};
     use urf::station;
 
     const OUTER: &str = r#"
@@ -298,6 +342,13 @@ command "p*ick" returns="command" help="Pick" {
         }
     }
 
+    fn body_read(m: &Macro) -> Vec<Form> {
+        let outer = outer();
+        let scope = parameters(&m.verb);
+        let scoped = Scoped { inner: &scope, outer: &outer };
+        m.body.iter().map(|line| read::read(line, &scoped).unwrap()).collect()
+    }
+
     fn shown(arg: &Arg) -> String {
         match arg {
             Arg::Value(v) => v.to_string(),
@@ -320,7 +371,12 @@ command "p*ick" returns="command" help="Pick" {
         assert_eq!(m.verb.name, "SWEEP");
         assert_eq!(m.verb.usage(), "SW[EEP] range [who] [/DA[YS]=int] [/MI[NE]]");
         assert_eq!(
-            shape(&m.body[0]),
+            m.body,
+            ["list [range] /days=[days] /mine=[mine]", "kill [list /days=[days]] [range]"]
+        );
+        let body = body_read(&m);
+        assert_eq!(
+            shape(&body[0]),
             (
                 "LIST".to_string(),
                 vec!["[RANGE]".to_string()],
@@ -331,16 +387,15 @@ command "p*ick" returns="command" help="Pick" {
             )
         );
         assert_eq!(
-            shape(&m.body[1]),
+            shape(&body[1]),
             ("KILL".to_string(), vec!["[LIST]".to_string(), "[RANGE]".to_string()], vec![])
         );
-        let Form::Call(first) = &m.body[0] else { panic!("a call") };
+        let Form::Call(first) = &body[0] else { panic!("a call") };
         let Arg::Call(range) = &first.params[0] else { panic!("a call") };
         let Form::Call(range) = &**range else { panic!("a call") };
         assert_eq!(range.verb.returns, Some(ValueType::MsgList));
         assert_eq!(range.verb.usage(), "RANGE");
         assert_eq!(range.verb.help, "range of SWEEP");
-        assert_eq!(m.body.len(), 2);
     }
 
     #[test]
@@ -349,7 +404,7 @@ command "p*ick" returns="command" help="Pick" {
         let mut d = Definition::start("ch*oose which:word range:msglist").unwrap();
         assert_eq!(d.line("[pick [which]] [range]", &outer).unwrap(), Step::More);
         let Step::Done(m) = d.line("end", &outer).unwrap() else { panic!("done") };
-        let Form::Computed(computed) = &m.body[0] else { panic!("computed") };
+        let Form::Computed(computed) = &body_read(&m)[0] else { panic!("computed") };
         assert_eq!(computed.operator.name(), "PICK");
         assert_eq!(computed.pieces, "[range]");
         assert_eq!(
@@ -365,7 +420,7 @@ command "p*ick" returns="command" help="Pick" {
         assert_eq!(d.line("lm [range]", &outer).unwrap(), Step::More);
         let Step::Done(m) = d.line("end", &outer).unwrap() else { panic!("done") };
         assert_eq!(
-            shape(&m.body[0]),
+            shape(&body_read(&m)[0]),
             (
                 "LIST".to_string(),
                 vec!["[RANGE]".to_string()],
@@ -472,7 +527,6 @@ command "p*ick" returns="command" help="Pick" {
             quals: BTreeMap::new(),
         };
         let body = macros.expansion(&bound).unwrap().body;
-        assert_eq!(body.len(), 1);
-        assert_eq!(body[0].name(), "BYE");
+        assert_eq!(body, ["bye"]);
     }
 }
