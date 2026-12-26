@@ -627,6 +627,15 @@ gives the reason (`not_stored`), and the session sends an ERR with that
 reason.  What the sender says behind its FIN changes nothing, because the
 file has already arrived.
 
+The sender keeps the spans of the file that it has yet to send, and makes
+a block when its driver asks what to do next, so it never holds more
+than one block besides the file itself.  The first sending is the span of
+the whole file, and a REQ gives the spans to send again.  A receiver
+cannot be missing more than the file, so a REQ whose lengths add up to
+more than the size announced is refused with an ERR, as is one that asks
+for octets past the end.  A REQ that arrives while blocks are still being
+sent is ignored: the FIN that follows them asks the receiver again.
+
 An upload with `DDU` therefore fails, for its sender, exactly when
 `messagesd` did not take the message.  Once the message is stored the
 upload has succeeded.  The BBS then asks where the message was filed, to

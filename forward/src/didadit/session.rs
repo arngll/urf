@@ -6,14 +6,14 @@
 //!
 //! 1. **AwaitHandshake**: Exchange `\n#DIDADIT#\n` / `\n#OK#\n` text.
 //! 2. **AwaitInfo** / **AwaitStart**: Negotiate file metadata and resume.
-//! 3. **Transferring**: Exchange DATA blocks.
+//! 3. **Sending** / **Transferring**: Exchange DATA blocks.
 //! 4. **AwaitFinAck**: Sender waits for FINACK or REQ after sending FIN.
 //! 5. **Complete** / **Failed**: Terminal states.
 //!
 //! The session is sans-IO: it produces [`Action`] values that the caller
 //! must execute (send bytes, read/write files, etc.).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 
 use super::block::{self, Block, BlockType, Digest, InfoFields, StartFields};
 use bytes::BytesMut;
@@ -51,6 +51,7 @@ enum Phase {
     AwaitInfo,
     /// INFO sent; sender waits for START block from receiver.
     AwaitStart(Outgoing),
+    Sending(Outgoing),
     /// Actively transferring DATA blocks.
     Transferring(Incoming),
     /// Sender sent FIN; waiting for FINACK or REQ.
@@ -67,6 +68,7 @@ impl Phase {
         match self {
             Self::AwaitInfo
             | Self::AwaitStart(_)
+            | Self::Sending(_)
             | Self::Transferring(_)
             | Self::AwaitFinAck(_) => true,
             Self::AwaitHandshake(_) | Self::Storing | Self::Complete | Self::Failed => false,
@@ -88,6 +90,7 @@ struct Outgoing {
     info: InfoFields,
     body: Vec<u8>,
     block_size: u32,
+    unsent: VecDeque<(u32, u32)>,
 }
 
 #[derive(Debug)]
@@ -142,7 +145,7 @@ impl DidaditSession {
     ///
     /// [`on_connected`]: DidaditSession::on_connected
     pub fn new_sender(info: InfoFields, body: Vec<u8>) -> Self {
-        Self::new(Role::Sender(Outgoing { info, body, block_size: DEFAULT_BLOCK_SIZE }))
+        Self::new(Role::Sender(Outgoing::new(info, body, DEFAULT_BLOCK_SIZE)))
     }
 
     #[cfg(test)]
@@ -151,7 +154,7 @@ impl DidaditSession {
         body: Vec<u8>,
         block_size: std::num::NonZeroU16,
     ) -> Self {
-        Self::new(Role::Sender(Outgoing { info, body, block_size: block_size.get().into() }))
+        Self::new(Role::Sender(Outgoing::new(info, body, block_size.get().into())))
     }
 
     /// Create a new receiver session.
@@ -211,6 +214,12 @@ impl DidaditSession {
 
     /// Drain pending actions for the caller to execute.
     pub fn drain_actions(&mut self) -> Vec<Action> {
+        if self.actions.is_empty() {
+            self.phase = match std::mem::replace(&mut self.phase, Phase::Failed) {
+                Phase::Sending(file) => self.send_next(file),
+                phase => phase,
+            };
+        }
         std::mem::take(&mut self.actions)
     }
 
@@ -299,7 +308,11 @@ impl DidaditSession {
             Phase::AwaitStart(file) => self.process_await_start(file, block),
             Phase::Transferring(file) => self.process_transferring(file, block),
             Phase::AwaitFinAck(file) => self.process_await_fin_ack(file, block),
-            Phase::AwaitHandshake(_) | Phase::Storing | Phase::Complete | Phase::Failed => phase,
+            Phase::AwaitHandshake(_)
+            | Phase::Sending(_)
+            | Phase::Storing
+            | Phase::Complete
+            | Phase::Failed => phase,
         }
     }
 
@@ -335,7 +348,7 @@ impl DidaditSession {
             let why = format!("START at {offset} is past the {announced} bytes announced");
             return self.refuse(why);
         }
-        self.send_spans(file, &[(offset, announced - offset)])
+        file.sending([(offset, announced - offset)])
     }
 
     // -- Transferring --
@@ -401,13 +414,18 @@ impl DidaditSession {
                 let announced = file.info.file_size;
                 for &(offset, length) in &entries {
                     if reach(offset, length, announced).is_none() {
-                        self.actions.push(Action::Error(format!(
+                        return self.refuse(format!(
                             "REQ at {offset} for {length} bytes is past the {announced} bytes announced"
-                        )));
-                        return Phase::AwaitFinAck(file);
+                        ));
                     }
                 }
-                self.send_spans(file, &entries)
+                let asked: u64 = entries.iter().map(|&(_, length)| u64::from(length)).sum();
+                if asked > u64::from(announced) {
+                    return self.refuse(format!(
+                        "REQ for {asked} bytes is more than the {announced} bytes announced"
+                    ));
+                }
+                file.sending(entries)
             }
             _ => Phase::AwaitFinAck(file),
         }
@@ -440,18 +458,35 @@ impl DidaditSession {
         self.actions.push(Action::Send(framed));
     }
 
-    fn send_spans(&mut self, file: Outgoing, spans: &[(u32, u32)]) -> Phase {
-        for &(offset, length) in spans {
-            let end = offset + length;
-            for at in (offset..end).step_by(file.block_size as usize) {
-                let taken = file.block_size.min(end - at);
-                let from = (at as usize).min(file.body.len());
-                let to = from.saturating_add(taken as usize).min(file.body.len());
-                self.send_block(&block::encode_data(at, &file.body[from..to]));
-            }
+    fn send_next(&mut self, mut file: Outgoing) -> Phase {
+        if let Some(block) = file.next_block() {
+            self.send_block(&block);
+            return Phase::Sending(file);
         }
         self.send_block(&block::encode_fin());
         Phase::AwaitFinAck(file)
+    }
+}
+
+impl Outgoing {
+    fn new(info: InfoFields, body: Vec<u8>, block_size: u32) -> Self {
+        Self { info, body, block_size, unsent: VecDeque::new() }
+    }
+
+    fn sending(mut self, spans: impl IntoIterator<Item = (u32, u32)>) -> Phase {
+        self.unsent = spans.into_iter().filter(|&(_, length)| length > 0).collect();
+        Phase::Sending(self)
+    }
+
+    fn next_block(&mut self) -> Option<Block> {
+        let (offset, length) = self.unsent.pop_front()?;
+        let taken = length.min(self.block_size);
+        if taken < length {
+            self.unsent.push_front((offset + taken, length - taken));
+        }
+        let from = (offset as usize).min(self.body.len());
+        let to = from.saturating_add(taken as usize).min(self.body.len());
+        Some(block::encode_data(offset, &self.body[from..to]))
     }
 }
 
