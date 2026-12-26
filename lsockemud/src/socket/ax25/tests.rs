@@ -23,8 +23,7 @@ use crate::linux::ax25::{Action, Control};
 use crate::linux::proc::NeighborNumbers;
 use crate::pair::{Cookie, Inode};
 use crate::routes::Change;
-use crate::socket::Controlled;
-use crate::socket::Seqpacket as _;
+use crate::socket::{Asker, ConnectOutcome, Controlled, Reading};
 use crate::testing::addresses::{
     G4KLX, G4KLX_WRITTEN, KZ2X_1, KZ2X_1_WRITTEN, KZ2X_2, KZ2X_2_WRITTEN, KZ2X_7, KZ2X_7_WRITTEN,
     N0CALL, N0CALL_WRITTEN, NULL,
@@ -415,6 +414,16 @@ fn filled_when_no_filler_is_awaited_is_einval() {
     let mut socket = bound_on_vhf();
     decide(&mut socket, connect(to_n0call()));
     assert_eq!(decide(&mut socket, Call::Filled { count: 1 }), refused(Errno::INVAL));
+}
+
+#[test]
+fn an_unbound_socket_has_no_connect_to_fill_to_interrupt_or_to_complete() {
+    let mut socket = text();
+    assert_eq!(decide(&mut socket, Call::Filled { count: 1 }), refused(Errno::INVAL));
+    socket.interrupted();
+    assert_eq!(socket.connected(Asker::Waiting), ConnectOutcome::Nothing);
+    assert_eq!(socket.failed(Errno::TIMEDOUT, Asker::Waiting), ConnectOutcome::Nothing);
+    assert_eq!(socket, text());
 }
 
 #[test]

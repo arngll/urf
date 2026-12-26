@@ -22,7 +22,7 @@ use crate::linux::proc::{NeighborNumbers, RoseRouting};
 use crate::names::Protocol as _;
 use crate::pair::{Cookie, Inode};
 use crate::routes::Change;
-use crate::socket::Seqpacket as _;
+use crate::socket::Reading;
 use crate::testing::addresses::{
     FAR, G4KLX, G4KLX_WRITTEN, KZ2X_1, KZ2X_1_WRITTEN, N0CALL_7, N0CALL_7_WRITTEN, NULL, ROSE0,
 };

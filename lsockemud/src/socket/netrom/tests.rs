@@ -22,8 +22,7 @@ use crate::linux::proc::NeighborNumbers;
 use crate::names::Protocol as _;
 use crate::pair::{Cookie, Inode};
 use crate::routes::Change;
-use crate::socket::Ask;
-use crate::socket::Seqpacket as _;
+use crate::socket::{Ask, Asker, ConnectOutcome, Reading};
 use crate::testing::addresses::{
     G4KLX, G4KLX_WRITTEN, KZ2X_1, KZ2X_2, KZ2X_2_WRITTEN, KZ2X_3_WRITTEN, N0CALL_7,
     N0CALL_7_WRITTEN, NOT_A_CALL,
