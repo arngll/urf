@@ -9,6 +9,7 @@ use urf_mail::message;
 
 use super::*;
 use crate::session::Proven;
+use crate::session::mode::MailHandles;
 use crate::test_util::{mail_with_w1aw, w1aw};
 use userd_client::auth::{Role, Roles};
 
@@ -61,19 +62,18 @@ impl TestBbs {
         Self { config, ..Self::new() }
     }
 
-    fn mail(&self) -> Mail {
-        Mail {
+    fn mail(&self) -> MailHandles {
+        MailHandles {
+            clock: urf::time::Clock::fixed(urf_mail::message::testing::NOW),
             messages: self.messages.clone(),
-            traffic: self.traffic.clone(),
             profiles: self.users.profiles.clone(),
             forward: self.forward.clone(),
-            config: self.config.clone(),
-            clock: urf::time::Clock::fixed(urf_mail::message::testing::NOW),
+            auth: self.users.auth.clone(),
         }
     }
 
     fn bbs(&self, call: &str) -> Bbs {
-        Bbs::new(who(call), self.mail())
+        Bbs::new(who(call), self.mail(), self.traffic.clone(), self.config.clone())
     }
 
     pub(super) fn ui(&self, call: &str) -> TextUi {
@@ -81,7 +81,7 @@ impl TestBbs {
     }
 
     fn ui_for(&self, call: &str, partner: Option<Offer>) -> TextUi {
-        TextUi::new(self.bbs(call), self.users.auth.clone(), partner)
+        TextUi::new(self.bbs(call), partner)
     }
 }
 

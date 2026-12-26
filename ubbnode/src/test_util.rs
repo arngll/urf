@@ -123,14 +123,14 @@ impl TestStation {
             sessions: self.sessions.clone(),
             monitor_tx: self.monitor_tx.clone(),
             calls: crate::calls::Calls::new(self.my_id, sources, self.packet.clone(), None),
-            forward: self.forward(),
+            mail: self.mail(),
         }
     }
 
     /// Build a [`Maker`](crate::session::mode::Maker) from this
     /// test station.
     pub(crate) fn maker(&self) -> crate::session::mode::Maker {
-        crate::session::mode::Maker::new(self.handles(), self.mail())
+        crate::session::mode::Maker::new(self.handles())
     }
 
     pub(crate) fn mail(&self) -> crate::session::mode::MailHandles {

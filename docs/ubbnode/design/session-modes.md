@@ -412,8 +412,11 @@ prompt is shown meanwhile.
 
 What the factories hold comes from independent objects, which
 `program::run` creates and hands over: `StationView`, `Handles`,
-`ServiceHandles`, `MailHandles` and the stores.  A mode receives only
-the ones it needs, so unrelated state is not coupled.
+`ServiceHandles` and the stores.  A mode receives only the ones it
+needs, so unrelated state is not coupled.  The `MailHandles` in
+`Handles` are made once.  The BBS, the FBB relay, DIDADIT and ABTP each
+get a clone of them, so all of them have the same stores, forward task
+and clock.
 
 ## Mode entry paths
 

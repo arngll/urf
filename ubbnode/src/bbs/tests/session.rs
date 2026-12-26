@@ -498,7 +498,7 @@ async fn a_reply_goes_back_to_whoever_sent_it_under_the_same_subject() {
 #[tokio::test]
 async fn send_returns_the_message_it_begins() {
     let t = TestBbs::new();
-    let mut context = BbsContext::new(t.bbs("K1ABC"), t.users.auth.clone());
+    let mut context = BbsContext::new(t.bbs("K1ABC"));
     let mut state = session_of("K1ABC", Proven::Nothing);
     let send = BbsCommands::Send { kind: Bulletin, dst: to("WX", "NOAM") };
     let begun = Composition { kind: Bulletin, dst: to("WX", "NOAM"), subject: None };
@@ -512,7 +512,7 @@ async fn send_returns_the_message_it_begins() {
 async fn reply_returns_the_message_it_begins_and_says_whom_it_answers() {
     let t = TestBbs::new();
     seed(&t.stores, Personal, "VK2DOT", "K1ABC", "a question", "body");
-    let mut context = BbsContext::new(t.bbs("K1ABC"), t.users.auth.clone());
+    let mut context = BbsContext::new(t.bbs("K1ABC"));
     let mut state = session_of("K1ABC", Proven::Nothing);
     let reply = BbsCommands::Reply { which: testing::selected("K1ABC/1") };
     let begun = Composition {

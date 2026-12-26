@@ -293,7 +293,7 @@ pub struct StationView {
     pub config: Arc<urf_config::Config>,
 }
 
-/// Handles to packetd, the forward task and shared session state.
+/// Handles to packetd, the station's mail and shared session state.
 #[derive(Clone)]
 pub struct Handles {
     /// The interface to packetd.
@@ -302,7 +302,9 @@ pub struct Handles {
     /// Monitor frame broadcast.
     pub monitor_tx: broadcast::Sender<urf::monitor::wire::Event>,
     pub calls: crate::calls::Calls,
-    pub forward: messagesd_client::forward::Handle,
+    /// The stores and the forward task, which are needed to receive mail
+    /// from a partner.
+    pub mail: MailHandles,
 }
 
 /// Optional service handles — present when the service is configured.
@@ -340,9 +342,6 @@ impl ServiceHandles {
 #[derive(Clone)]
 pub struct Maker {
     handles: Handles,
-    /// The stores and the forward task, which are needed to receive mail
-    /// from a partner.
-    mail: MailHandles,
 }
 
 /// What a mail session needs from the station.
@@ -375,8 +374,8 @@ async fn wait_for_interrupt(tty: &mut Tty, typed: &mut Vec<u8>) {
 }
 
 impl Maker {
-    pub fn new(handles: Handles, mail: MailHandles) -> Self {
-        Self { handles, mail }
+    pub fn new(handles: Handles) -> Self {
+        Self { handles }
     }
 
     /// Build a Gateway mode for an outbound connect, by placing the call.
@@ -409,16 +408,16 @@ impl Maker {
     /// a SID, which is how a forwarding partner announces itself.  The SIDs
     /// have already been exchanged by then.
     pub(crate) fn fbb_relay(&self, partner: Option<Offer>, theirs: SidFlags) -> Box<dyn Mode> {
-        Box::new(fbb_relay::FbbRelayMode::new(self.mail.clone(), partner, theirs))
+        Box::new(fbb_relay::FbbRelayMode::new(self.handles.mail.clone(), partner, theirs))
     }
 
     pub(crate) fn didadit(&self, transfer: didadit::Transfer) -> Box<dyn Mode> {
-        Box::new(didadit::DidaditMode::new(self.mail.clone(), transfer))
+        Box::new(didadit::DidaditMode::new(self.handles.mail.clone(), transfer))
     }
 
     pub(crate) async fn abtp(&self, state: &State) -> Box<dyn Mode> {
-        match self.mail.forward.is_partner(&state.id).await {
-            Ok(true) => Box::new(abtp::AbtpMode::new(self.mail.clone())),
+        match self.handles.mail.forward.is_partner(&state.id).await {
+            Ok(true) => Box::new(abtp::AbtpMode::new(self.handles.mail.clone())),
             Ok(false) => {
                 log::warn!("ABTP from {}: no partner block names it", state.id);
                 Box::new(HangUp)

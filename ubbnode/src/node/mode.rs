@@ -150,7 +150,7 @@ impl Wired {
                 config: std::sync::Arc::clone(&self.station.config),
                 sessions: self.handles.sessions.clone(),
                 hadr: self.hadr.clone(),
-                forward: self.handles.forward.clone(),
+                forward: self.handles.mail.forward.clone(),
                 aprs: self.aprs_handles(),
             },
             self.stack(),

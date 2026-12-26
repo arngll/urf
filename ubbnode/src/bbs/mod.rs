@@ -25,8 +25,6 @@ mod traffic;
 
 pub(crate) use config::BbsConfig;
 pub(crate) use session::Composition;
-#[cfg(test)]
-use session::Mail;
 use session::{Bbs, SendResult};
 
 use crate::definitions::Binding;
@@ -147,12 +145,8 @@ pub(crate) struct TextUi {
 }
 
 impl TextUi {
-    pub(crate) fn new(
-        bbs: Bbs,
-        auth: userd_client::auth::AuthService,
-        partner: Option<Offer>,
-    ) -> Self {
-        let context = BbsContext::new(bbs.clone(), auth);
+    pub(crate) fn new(bbs: Bbs, partner: Option<Offer>) -> Self {
+        let context = BbsContext::new(bbs.clone());
         let parser = DefinitionsParser::new(bbs_definitions().clone(), context);
         let traffic = DefinitionsParser::new(traffic::definitions().clone(), bbs.clone());
         Self {

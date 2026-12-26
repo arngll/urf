@@ -37,7 +37,6 @@ use urf::station;
 use urf_mail::message;
 use urf_mail::message::{Selection, TypedArea, sequence};
 use userd_client::WriteError;
-use userd_client::auth::AuthService;
 use userd_client::profile;
 
 /// The BBS's operations, one variant for each that its definitions bind.
@@ -474,7 +473,7 @@ async fn send(
     kind: message::Type,
     dst: message::Destination,
 ) -> Result<Evaluated, Diagnostic> {
-    if matches!(dst, message::Destination::Email(_)) && !bbs.mail.config.isp_gateway {
+    if matches!(dst, message::Destination::Email(_)) && !bbs.config.isp_gateway {
         return Ok(Evaluated::text("*** Internet mail is not configured on this BBS\n".to_owned()));
     }
     let (composition, placed) = bbs.compose(kind, dst).await.map_err(|e| store_error(&e))?;
@@ -738,7 +737,7 @@ async fn categories(bbs: &Bbs, requester: Requester) -> Result<Evaluated, Diagno
 }
 
 fn ask_operator(bbs: &Bbs) -> Evaluated {
-    let Some(dst) = bbs.mail.config.operator else {
+    let Some(dst) = bbs.config.operator else {
         return Evaluated::text("*** Nobody to talk to here.  Leave mail instead.\n".to_owned());
     };
     // The BBS calls the talk service as a client rather than keeping a
@@ -1072,14 +1071,13 @@ impl Bound for BbsCommands {
 
 pub(crate) struct BbsContext {
     bbs: Bbs,
-    auth: AuthService,
     area: message::Area,
 }
 
 impl BbsContext {
-    pub(crate) fn new(bbs: Bbs, auth: AuthService) -> Self {
+    pub(crate) fn new(bbs: Bbs) -> Self {
         let area = message::Area::of_user(bbs.user());
-        Self { bbs, auth, area }
+        Self { bbs, area }
     }
 }
 
@@ -1104,9 +1102,9 @@ impl Commands for BbsCommands {
                         .to_owned(),
                 });
             }
-            context.auth.set_password(context.bbs.user(), password).await.map_err(|e| {
-                Diagnostic::Malformed { verb: "PASSWORD".to_owned(), what: e.to_string() }
-            })?;
+            context.bbs.mail.auth.set_password(context.bbs.user(), password).await.map_err(
+                |e| Diagnostic::Malformed { verb: "PASSWORD".to_owned(), what: e.to_string() },
+            )?;
         }
         let listed = match &self {
             Self::Users => match state.sessions().list().await {

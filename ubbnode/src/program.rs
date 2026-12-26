@@ -222,22 +222,20 @@ pub async fn run(mode: Mode, caller: Caller) -> anyhow::Result<()> {
 
     let station =
         StationView { my_id, my_alias: config.node_alias().cloned(), config: config.clone() };
-    let handles = Handles { packet, sessions, monitor_tx, calls, forward: forward.clone() };
+    let mail = MailHandles {
+        clock: urf::time::Clock::system(),
+        messages: messagesd.messages.clone(),
+        profiles: users.profiles.clone(),
+        forward,
+        auth: users.auth.clone(),
+    };
+    let handles = Handles { packet, sessions, monitor_tx, calls, mail };
     let services = ServiceHandles {
         aprs: connect_aprs(&config),
         bbs_config: crate::bbs::BbsConfig::from_station_config(&config),
         conferences: conferences(&config, &socket).await,
     };
-    let maker = Maker::new(
-        handles.clone(),
-        MailHandles {
-            clock: urf::time::Clock::system(),
-            messages: messagesd.messages.clone(),
-            profiles: users.profiles.clone(),
-            forward,
-            auth: users.auth.clone(),
-        },
-    );
+    let maker = Maker::new(handles.clone());
     let app_modes = Arc::new(crate::wiring::app_modes(
         &station,
         &handles,

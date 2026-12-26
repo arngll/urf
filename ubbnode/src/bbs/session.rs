@@ -6,7 +6,6 @@ use messagesd_client::forward::Rejection;
 use messagesd_client::message::{MessageContent, Requester, Scope};
 use messagesd_client::{Error, Refusal};
 use urf::station;
-use urf::time::Clock;
 use urf_mail::message;
 use urf_mail::{Attachment, Delivery, prefixed};
 use userd_client::profile;
@@ -14,27 +13,25 @@ use userd_client::profile;
 use super::BbsConfig;
 use crate::mail;
 use crate::session::Proven;
-
-#[derive(Clone)]
-pub(crate) struct Mail {
-    pub(super) messages: messagesd_client::message::Handle,
-    pub(super) traffic: messagesd_client::traffic::Handle,
-    pub(super) profiles: userd_client::profile::Handle,
-    pub(super) forward: messagesd_client::forward::Handle,
-    pub(super) config: BbsConfig,
-    pub(super) clock: Clock,
-}
+use crate::session::mode::MailHandles;
 
 #[derive(Clone)]
 pub(crate) struct Bbs {
     /// Callsign of the logged-in user.
     user: station::Callsign,
-    pub(super) mail: Mail,
+    pub(super) mail: MailHandles,
+    pub(super) traffic: messagesd_client::traffic::Handle,
+    pub(super) config: BbsConfig,
 }
 
 impl Bbs {
-    pub(super) fn new(user: station::Callsign, mail: Mail) -> Self {
-        Self { user, mail }
+    pub(super) fn new(
+        user: station::Callsign,
+        mail: MailHandles,
+        traffic: messagesd_client::traffic::Handle,
+        config: BbsConfig,
+    ) -> Self {
+        Self { user, mail, traffic, config }
     }
 
     /// The callsign of the logged-in user.

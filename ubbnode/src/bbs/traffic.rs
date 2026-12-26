@@ -137,7 +137,7 @@ impl Commands for TrafficCommands {
         state: &mut State,
     ) -> Result<Evaluated, Diagnostic> {
         let bbs = &*bbs;
-        let traffic = &bbs.mail.traffic;
+        let traffic = &bbs.traffic;
         match self {
             Self::Queue => {
                 let waiting = traffic.waiting().await.map_err(|e| store_error(&e))?;
@@ -206,7 +206,7 @@ pub(super) async fn steps_taken(
     name: &message::Name,
     requester: Requester,
 ) -> Result<String, Diagnostic> {
-    match bbs.mail.traffic.steps(name.clone(), requester).await {
+    match bbs.traffic.steps(name.clone(), requester).await {
         Ok(steps) => Ok(format_steps(&steps)),
         Err(Error::Refused(Refusal::NotAHandler)) => Ok(String::new()),
         Err(e) => Err(store_error(&e)),

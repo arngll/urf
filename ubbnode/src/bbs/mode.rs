@@ -12,9 +12,10 @@
 use crate::command::line::LineMode;
 use crate::session::mode::AppModeFactory;
 use crate::session::mode::AppModeFuture;
+use crate::session::mode::MailHandles;
 use crate::session::mode::Mode;
 
-use super::session::{Bbs, Mail};
+use super::session::Bbs;
 use super::{BbsConfig, TextUi};
 
 /// Build the BBS-mode factory for the
@@ -23,37 +24,25 @@ use super::{BbsConfig, TextUi};
 /// It is registered only when the BBS is configured.  Each session gets its
 /// own [`Bbs`], for the operator who is connected.
 pub(crate) fn factory(
-    users: &userd_client::Client,
-    messagesd: &messagesd_client::Client,
-    forward: messagesd_client::forward::Handle,
+    mail: MailHandles,
+    traffic: messagesd_client::traffic::Handle,
     config: BbsConfig,
 ) -> AppModeFactory {
-    let mail = Mail {
-        messages: messagesd.messages.clone(),
-        traffic: messagesd.traffic.clone(),
-        profiles: users.profiles.clone(),
-        forward,
-        config,
-        clock: urf::time::Clock::system(),
-    };
-    let auth = users.auth.clone();
     Box::new(move |state| -> AppModeFuture {
         let id = state.id;
         let believed = state.caller().is_believed();
-        let auth = auth.clone();
-        let mail = mail.clone();
+        let bbs = Bbs::new(*id.operator(), mail.clone(), traffic.clone(), config.clone());
         Box::pin(async move {
             let partner = if believed {
-                mail.forward.offer(&id).await.unwrap_or_else(|e| {
+                bbs.mail.forward.offer(&id).await.unwrap_or_else(|e| {
                     log::warn!("BBS {id}: asking the forward task whether it is a partner: {e}");
                     None
                 })
             } else {
                 None
             };
-            let _ = mail.profiles.record_login(id.operator(), mail.clock.now()).await;
-            let bbs = Bbs::new(*id.operator(), mail);
-            Ok(Box::new(LineMode::new(TextUi::new(bbs, auth, partner))) as Box<dyn Mode>)
+            let _ = bbs.mail.profiles.record_login(id.operator(), bbs.now()).await;
+            Ok(Box::new(LineMode::new(TextUi::new(bbs, partner))) as Box<dyn Mode>)
         })
     })
 }
@@ -68,7 +57,7 @@ mod tests {
     use crate::session::mock_io::MockIo;
     use crate::session::mode::Leave;
     use crate::session::mode::Next;
-    use crate::test_util::{config_with_w1aw, spawn_station_with_config, test_state, w1aw};
+    use crate::test_util::{config_with_w1aw, spawn_station_with_config, test_state};
     use urf::station::testing::id;
     use urf::transport::Protocol;
     use urf_forward::fbb::sid;
@@ -81,8 +70,7 @@ mod tests {
     #[tokio::test]
     async fn factory_creates_mode_when_configured() {
         let (ts, _cancel) = crate::test_util::spawn_station();
-        let forward = ts.messagesd.forward(&[]);
-        let make = factory(&ts.users, &ts.messagesd, forward, BbsConfig::default());
+        let make = factory(ts.mail(), ts.messagesd.traffic.clone(), BbsConfig::default());
         let mut state = test_state();
 
         let mode = make(&state).await;
@@ -101,17 +89,13 @@ mod tests {
         let make = factory(ts.mail(), ts.messagesd.traffic.clone(), BbsConfig::default());
         make(&test_state()).await.expect("a BBS");
         let profile = ts.users.profiles.get(id("N7LEM").operator()).await.unwrap().unwrap();
-        assert_eq!(
-            profile.last_connected,
-            Some(jiff::Timestamp::constant(1_700_000_000, 0))
-        );
+        assert_eq!(profile.last_connected, Some(jiff::Timestamp::constant(1_700_000_000, 0)));
     }
 
     #[tokio::test]
     async fn the_prompt_ends_its_line_for_a_forwarding_partner_and_no_one_else() {
         let (ts, _cancel) = spawn_station_with_config(config_with_w1aw());
-        let forward = ts.messagesd.forward(&[w1aw()]);
-        let make = factory(&ts.users, &ts.messagesd, forward, BbsConfig::default());
+        let make = factory(ts.mail(), ts.messagesd.traffic.clone(), BbsConfig::default());
 
         for (caller, prompt) in [("W1AW", "W1AW BBS>\n"), ("KZ2X", "KZ2X BBS> ")] {
             let mut state =
@@ -128,8 +112,7 @@ mod tests {
         let (ts, _cancel) = crate::test_util::spawn_station();
         let kz2x = urf::station::testing::who("KZ2X");
         ts.users.auth.grant(&kz2x, Role::Sysop).await.unwrap();
-        let forward = ts.messagesd.forward(&[]);
-        let make = factory(&ts.users, &ts.messagesd, forward, BbsConfig::default());
+        let make = factory(ts.mail(), ts.messagesd.traffic.clone(), BbsConfig::default());
         let mut state = State::new(id("KZ2X"), proven, id("N7LEM"), userd::test_util::sessions());
         let mut mode = make(&state).await.expect("a BBS");
         let mut io = MockIo::with_input(vec!["/B"]);
@@ -162,8 +145,7 @@ mod tests {
         let (ts, _cancel) = crate::test_util::spawn_station();
         let kz2x = urf::station::testing::who("KZ2X");
         ts.users.auth.grant(&kz2x, Role::Sysop).await.unwrap();
-        let forward = ts.messagesd.forward(&[]);
-        let make = factory(&ts.users, &ts.messagesd, forward, BbsConfig::default());
+        let make = factory(ts.mail(), ts.messagesd.traffic.clone(), BbsConfig::default());
         let mut state =
             State::new(id("KZ2X"), Proven::Nothing, id("N7LEM"), userd::test_util::sessions());
         let mut mode = make(&state).await.expect("a BBS");

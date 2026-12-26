@@ -33,8 +33,9 @@ pub(crate) fn app_modes(
         node::mode::factory(station, handles, users, messagesd, mheard, services),
     );
     if let Some(config) = &services.bbs_config {
-        let forward = handles.forward.clone();
-        modes.register(Kind::Bbs, bbs::mode::factory(users, messagesd, forward, config.clone()));
+        let mail = handles.mail.clone();
+        let traffic = messagesd.traffic.clone();
+        modes.register(Kind::Bbs, bbs::mode::factory(mail, traffic, config.clone()));
     }
     if let Some(conferences) = services.chat(&station.config) {
         modes.register(Kind::Chat, chat_mode_factory(conferences, station, users.profiles.clone()));
