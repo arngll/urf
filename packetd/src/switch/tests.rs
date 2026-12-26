@@ -3084,6 +3084,15 @@ fn a_text_call_brings_its_paclen_to_a_link_it_makes_and_to_one_it_joins() {
 }
 
 #[test]
+fn a_call_that_joins_a_link_rides_it_and_one_that_makes_a_link_does_not() {
+    let (handle, _mgmt_rx, _port_rx) = test_handle_with_digipeat("NJ7P", &[]);
+    let key = LinkKey::between(VHF, "W1AW", "NJ7P");
+    let text = handle.dial(key, vec![], None, &[]).unwrap();
+    let under_a_pid = handle.dial_under(key, vec![], None, &[], ip()).unwrap();
+    assert_eq!((text.rides(), under_a_pid.rides()), (false, true));
+}
+
+#[test]
 fn a_call_to_a_station_whose_call_is_ringing_is_refused() {
     let (handle, _mgmt_rx, _port_rx) = test_handle_with_digipeat("NJ7P", &[]);
     let calls = listening(&handle, crate::listener::Kind::Ax25, crate::listener::Ports::Every);

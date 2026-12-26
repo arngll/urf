@@ -4,7 +4,7 @@ use tokio::net::UnixStream;
 use tokio::sync::watch;
 use urf::dial;
 use urf::listen::Socket;
-use urf::packet::wire::OptionRefused;
+use urf::packet::wire::{OptionRefused, Setting as _};
 use urf::packet::{
     Arrival, Circuit, Closed, Control, Dialing, Error, Gone, Handle, NotConnected, Received, Rung,
     Unsent,
@@ -381,6 +381,38 @@ async fn an_option_is_set_read_and_refused_in_its_place_among_the_packets() {
     assert_eq!(soon(writer.get(ax25::wire::OptionName::Paclen)).await, Ok(Ok(paclen)));
     let compression = ax25::wire::Setting::Compression(true);
     assert_eq!(soon(writer.set(compression)).await, Ok(Err(OptionRefused::NotLive)));
+}
+
+#[tokio::test]
+async fn a_call_that_joins_a_link_already_up_sets_its_options_on_the_link() {
+    use ax25::wire::Setting;
+    let station = station();
+    let client = station.client().await;
+    let dialing: Dialing<Ax25> = client.dial(n7lem(), to_w1aw()).await.unwrap();
+    assert_eq!(station.sends().await, (id("W1AW"), UnnumberedKind::Sabm));
+    station.hears(&response(Unnumbered::Ua, "N7LEM"));
+    let text = soon(dialing.connected()).await.unwrap();
+
+    let asked = [
+        Setting::Window(Bounded::new(2).unwrap()),
+        Setting::N2(Bounded::new(4).unwrap()),
+        Setting::T1(Duration::from_secs(7)),
+        Setting::T2(Duration::from_secs(1)),
+        Setting::T3(Some(Duration::from_secs(200))),
+        Setting::Idle(Some(Duration::from_secs(90))),
+    ];
+    let pid = Setting::Pid(ax25::wire::ClientPid::try_from(0xCC).unwrap());
+    let options = Settings::new([&[pid][..], &asked].concat()).unwrap();
+    let joining = ax25::wire::Dial { options, ..to_w1aw() };
+    let dialing = client.dial(listing("N7LEM", &[0xCC]).name, joining).await.unwrap();
+    let ip = soon(dialing.connected()).await.unwrap();
+    for circuit in [&text, &ip] {
+        for setting in &asked {
+            let in_effect = soon(circuit.writer().get(setting.name())).await;
+            assert_eq!(in_effect, Ok(Ok(setting.clone())));
+        }
+    }
+    assert!(station.vhf.is_empty());
 }
 
 #[tokio::test]
