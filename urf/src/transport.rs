@@ -455,6 +455,16 @@ mod tests {
     }
 
     #[test]
+    fn a_caller_is_over_the_air_by_ax25_netrom_or_rose_and_by_nothing_else() {
+        let over_the_air: Vec<Protocol> = PROTOCOLS
+            .into_iter()
+            .map(|(protocol, ..)| protocol)
+            .filter(|protocol| protocol.is_over_the_air())
+            .collect();
+        assert_eq!(over_the_air, [Protocol::Ax25, Protocol::Netrom, Protocol::Rose]);
+    }
+
+    #[test]
     fn urf_protocol_keeps_its_own_words_and_reads_them_back() {
         for (protocol, _, word) in PROTOCOLS {
             assert_eq!(protocol.env_word(), word);

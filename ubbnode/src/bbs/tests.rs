@@ -4,6 +4,7 @@ use messagesd::store::Stores;
 use messagesd::test_util::{Served, make_places_unreadable, served_as, served_in, stores};
 use messagesd_client::message::Requester;
 use urf::station;
+use urf::transport::Protocol;
 use urf_mail::message;
 
 use super::*;
@@ -124,8 +125,12 @@ async fn say_as_sysop(ui: &mut TextUi, caller: &str, line: &str) -> Vec<Response
 }
 
 fn session_of(caller: &str, proven: Proven) -> State {
+    session_over(Protocol::Ax25, caller, proven)
+}
+
+fn session_over(protocol: Protocol, caller: &str, proven: Proven) -> State {
     let id = urf::station::Id::parse(caller).unwrap();
-    State::new(id, proven, id, userd::test_util::sessions())
+    State::new(id, proven, id, userd::test_util::sessions()).called_over(protocol)
 }
 
 fn said(text: &str) -> Vec<Response> {
@@ -1095,6 +1100,55 @@ async fn send_to_an_email_address_composes_one_when_the_isp_gateway_runs() {
         left_to_compose(&mut ui).dst,
         message::Destination::Email("John.Doe@Example.com".parse().unwrap())
     );
+}
+
+const NOT_PROVED: &str =
+    "*** You have not proved who you are, so you may not send mail to the Internet\n";
+
+fn with_isp_gateway() -> TestBbs {
+    TestBbs::configured(BbsConfig { isp_gateway: true, ..BbsConfig::default() })
+}
+
+#[tokio::test]
+async fn send_to_an_email_address_is_refused_to_a_telnet_caller_who_proved_nothing() {
+    let mut ui = with_isp_gateway().ui("N7LEM");
+    let mut state = session_over(Protocol::Telnet, "N7LEM", Proven::Nothing);
+    assert_eq!(say_in(&mut ui, &mut state, "SP SMTP:ann@example.org").await, said(NOT_PROVED));
+    assert!(ui.to_collect().is_none(), "nothing is left to compose");
+}
+
+#[tokio::test]
+async fn a_telnet_caller_who_proves_the_callsign_in_the_session_may_send_to_an_email_address() {
+    let mut ui = with_isp_gateway().ui("N7LEM");
+    let mut state = session_over(Protocol::Telnet, "N7LEM", Proven::Nothing);
+    state.proven = Proven::Callsign(Roles::default());
+    assert!(say_in(&mut ui, &mut state, "SP SMTP:ann@example.org").await.is_empty());
+    assert_eq!(left_to_compose(&mut ui).dst.to_string(), "SMTP:ann@example.org");
+}
+
+#[tokio::test]
+async fn a_telnet_caller_who_proved_nothing_may_send_to_a_station() {
+    let mut ui = with_isp_gateway().ui("N7LEM");
+    let mut state = session_over(Protocol::Telnet, "N7LEM", Proven::Nothing);
+    assert!(say_in(&mut ui, &mut state, "SP VK2DOT").await.is_empty());
+    assert_eq!(left_to_compose(&mut ui).dst, urf_mail::message::testing::station("VK2DOT", ""));
+}
+
+#[tokio::test]
+async fn a_reply_to_an_email_address_is_refused_to_a_telnet_caller_who_proved_nothing() {
+    let t = with_isp_gateway();
+    let email = urf_mail::message::testing::new_message(
+        message::Type::Personal,
+        "SMTP:ann@example.org",
+        "N7LEM",
+        "Hello",
+        urf_mail::message::testing::NOW,
+    );
+    t.stores.messages.create_message(email, "body").unwrap();
+    let mut ui = t.ui("N7LEM");
+    let mut state = session_over(Protocol::Telnet, "N7LEM", Proven::Nothing);
+    assert_eq!(say_in(&mut ui, &mut state, "REPLY N7LEM/1").await, said(NOT_PROVED));
+    assert!(ui.to_collect().is_none(), "nothing is left to compose");
 }
 
 #[tokio::test]
