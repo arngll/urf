@@ -53,6 +53,19 @@ proptest! {
     }
 
     #[test]
+    fn an_originator_reads_back_as_it_is_written(
+        text in any::<String>(),
+        address in "[a-z0-9]{1,8}@[a-z0-9]{1,8}\\.[a-z]{2,3}",
+    ) {
+        if let Ok(from) = Originator::parse(&text) {
+            prop_assert_eq!(Originator::parse(&from.to_string()), Ok(from));
+        }
+        let email = Originator::Email(address.parse().unwrap());
+        prop_assert_eq!(Originator::parse(&format!("SMTP:{address}")), Ok(email.clone()));
+        prop_assert_eq!(Originator::parse(&email.to_string()), Ok(email));
+    }
+
+    #[test]
     fn any_text_is_an_addressee_and_a_sender_or_is_refused(text in r"[\x00-\x20a-zé\x7f-\xa0]{0,12}") {
         let trimmed = text.trim();
         let word = !trimmed.is_empty()

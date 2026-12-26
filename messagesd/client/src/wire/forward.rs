@@ -136,7 +136,7 @@ fn proposed(message: &proposal::Message) -> v1::ProposedMessage {
     }
 }
 
-fn read_proposed(message: v1::ProposedMessage) -> Result<proposal::Message, Malformed> {
+fn read_proposed(message: &v1::ProposedMessage) -> Result<proposal::Message, Malformed> {
     Ok(proposal::Message {
         format: read_format(message.format())?,
         header: proposal::Header {
@@ -168,7 +168,7 @@ pub(crate) fn proposal(proposal: &Proposal) -> v1::Proposal {
 fn read_proposal(proposal: v1::Proposal) -> Result<Proposal, Malformed> {
     use v1::proposal::Proposal as Wire;
     Ok(match proposal.proposal.ok_or_else(|| Malformed::absent("proposal"))? {
-        Wire::Message(message) => Proposal::Message(read_proposed(message)?),
+        Wire::Message(message) => Proposal::Message(read_proposed(&message)?),
         Wire::Encapsulated(v1::Encapsulated { bid, size, compressed_size }) => {
             Proposal::Encapsulated {
                 bid: read_bid(&bid)?,
@@ -224,7 +224,7 @@ pub fn outgoing(entry: TxEntry) -> v1::OutgoingMessage {
 pub(crate) fn read_outgoing(message: v1::OutgoingMessage) -> Result<TxEntry, Malformed> {
     let proposal = message.proposal.ok_or_else(|| Malformed::absent("proposal"))?;
     Ok(TxEntry {
-        proposal: read_proposed(proposal).map_err(|e| e.within("proposal"))?,
+        proposal: read_proposed(&proposal).map_err(|e| e.within("proposal"))?,
         msg_id: message::Id(message.id),
         body: message.body,
         created: moment("created", message.created)?,

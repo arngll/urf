@@ -315,7 +315,7 @@ fn a_category_reads_back_as_it_was() {
         low: message::Number::FIRST,
         high: message::Number::new(7).unwrap(),
     };
-    assert_eq!(read_category(over_the_wire(&category(&sent))), Ok(sent));
+    assert_eq!(read_category(&over_the_wire(&category(&sent))), Ok(sent));
 }
 
 #[test]

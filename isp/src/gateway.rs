@@ -1165,15 +1165,15 @@ mod tests {
         served.await.unwrap();
     }
 
-    fn routed(to: &str, at: &str, msg_type: message::Type) -> Option<EmailRouting> {
-        Some(EmailRouting { to: recipient(to), at: message::At::new(at), msg_type })
+    fn routed(to: &str, at: &str, msg_type: message::Type) -> EmailRouting {
+        EmailRouting { to: recipient(to), at: message::At::new(at), msg_type }
     }
 
     #[test]
     fn parse_routing_simple() {
         assert_eq!(
             parse_email_routing("n7lem@ampr.org", false),
-            routed("N7LEM", "", message::Type::Personal)
+            Some(routed("N7LEM", "", message::Type::Personal))
         );
     }
 
@@ -1181,7 +1181,7 @@ mod tests {
     fn parse_routing_gmail_mode() {
         assert_eq!(
             parse_email_routing("sysop+n7lem@gmail.com", true),
-            routed("N7LEM", "", message::Type::Personal)
+            Some(routed("N7LEM", "", message::Type::Personal))
         );
     }
 
@@ -1189,7 +1189,7 @@ mod tests {
     fn parse_routing_gmail_with_via() {
         assert_eq!(
             parse_email_routing("sysop+n7lem|noam@gmail.com", true),
-            routed("N7LEM", "NOAM", message::Type::Personal)
+            Some(routed("N7LEM", "NOAM", message::Type::Personal))
         );
     }
 
@@ -1197,7 +1197,7 @@ mod tests {
     fn parse_routing_bulletin_prefix() {
         assert_eq!(
             parse_email_routing("bull/allusa@ampr.org", false),
-            routed("ALLUSA", "", message::Type::Bulletin)
+            Some(routed("ALLUSA", "", message::Type::Bulletin))
         );
     }
 
@@ -1205,7 +1205,7 @@ mod tests {
     fn parse_routing_nts_prefix() {
         assert_eq!(
             parse_email_routing("nts/w1aw@ampr.org", false),
-            routed("W1AW", "", message::Type::Traffic)
+            Some(routed("W1AW", "", message::Type::Traffic))
         );
     }
 
@@ -1213,7 +1213,7 @@ mod tests {
     fn parse_routing_no_at() {
         assert_eq!(
             parse_email_routing("N7LEM", false),
-            routed("N7LEM", "", message::Type::Personal)
+            Some(routed("N7LEM", "", message::Type::Personal))
         );
     }
 
@@ -1221,7 +1221,7 @@ mod tests {
     fn parse_routing_gmail_no_plus() {
         assert_eq!(
             parse_email_routing("user@gmail.com", true),
-            routed("USER", "", message::Type::Personal)
+            Some(routed("USER", "", message::Type::Personal))
         );
     }
 
@@ -1229,7 +1229,7 @@ mod tests {
     fn parse_routing_bracketed_address() {
         assert_eq!(
             parse_email_routing("<n7lem@ampr.org>", false),
-            routed("N7LEM", "", message::Type::Personal)
+            Some(routed("N7LEM", "", message::Type::Personal))
         );
     }
 

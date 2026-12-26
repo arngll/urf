@@ -876,6 +876,10 @@
   "mail/src/message.rs::Header": {
     "not_a_codec": "read says whether a message has been read; it reads no bytes"
   },
+  "mail/src/message.rs::Originator": {
+    "round_trip": "urf-mail message::properties::an_originator_reads_back_as_it_is_written",
+    "never_panics": "urf-mail message::properties::an_originator_reads_back_as_it_is_written"
+  },
   "mail/src/message.rs::Status": {
     "round_trip": "urf-mail message::properties::a_type_and_a_status_serialize_back",
     "never_panics": "urf-mail message::properties::any_json_is_a_type_and_a_status_or_is_refused"

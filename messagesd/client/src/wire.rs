@@ -476,7 +476,7 @@ pub fn category(category: &Category) -> v1::Category {
     }
 }
 
-pub(crate) fn read_category(category: v1::Category) -> Result<Category, Malformed> {
+pub(crate) fn read_category(category: &v1::Category) -> Result<Category, Malformed> {
     Ok(Category {
         name: read_addressee("categories.name", &category.name)?,
         count: read_count("categories.count", category.count)?,

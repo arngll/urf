@@ -538,7 +538,7 @@ impl Handle {
             .messages
             .ask(|mut client| async move { client.list_categories(request).await })
             .await?;
-        wire::replied(reply.categories.into_iter().map(wire::read_category).collect())
+        wire::replied(reply.categories.iter().map(wire::read_category).collect())
     }
 
     pub async fn traffic(&self) -> Result<Traffic, Error> {
