@@ -36,6 +36,7 @@ fn daemon_boots_and_shuts_down_cleanly() {
         r#"
 station {
     id "N7LEM"
+    storage ":memory:"
 }
 "#,
     );
@@ -103,6 +104,7 @@ fn daemon_attaches_to_a_packetd_that_is_not_answering() {
             r#"
 station {{
     id "N7LEM"
+    storage ":memory:"
 }}
 tnc {{
     control unix "{}"

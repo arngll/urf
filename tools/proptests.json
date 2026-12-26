@@ -982,6 +982,10 @@
   "urf/src/arngll/wire.rs::Destination": {
     "covered_by": "urf/src/arngll/wire.rs::Send"
   },
+  "urf/src/ax25/wire.rs::CallStatus": {
+    "round_trip": "urf packet::wire::tests::properties::objects_reply::comes_back",
+    "never_panics": "urf packet::wire::tests::properties::objects_reply::altered_parses_or_is_refused"
+  },
   "urf/src/ax25/wire.rs::Caller": {
     "round_trip": "urf packet::wire::tests::properties::ax25_listen_event::comes_back",
     "never_panics": "urf packet::wire::tests::properties::ax25_listen_event::altered_parses_or_is_refused"
@@ -1117,6 +1121,10 @@
   "urf/src/netrom/wire.rs::Alias": {
     "round_trip": "urf packet::wire::tests::properties::netrom_connect_request::comes_back",
     "never_panics": "urf packet::wire::tests::properties::netrom_connect_request::altered_parses_or_is_refused"
+  },
+  "urf/src/netrom/wire.rs::CallStatus": {
+    "round_trip": "urf packet::wire::tests::properties::objects_reply::comes_back",
+    "never_panics": "urf packet::wire::tests::properties::objects_reply::altered_parses_or_is_refused"
   },
   "urf/src/netrom/wire.rs::Caller": {
     "round_trip": "urf packet::wire::tests::properties::netrom_listen_event::comes_back",
