@@ -539,6 +539,40 @@ fn a_neighbor_heard_on_a_port_that_broadcasts_its_own_is_learned() {
     assert_eq!(qualities(&router, via, "VK2EEE"), (quality(192), quality(192)));
 }
 
+#[test]
+fn a_nodes_broadcast_heard_on_a_port_wakes_the_router_and_is_in_its_table_after_that_step() {
+    let vhf = port::Num::new(1).expect("a port");
+    let node = id("NJ7P-1");
+    let (mac, _wire) = test_mac("vhf", 256);
+    let (tap, tapped) = crossbeam_channel::bounded(1);
+    let (switch, _mgmt_rx) =
+        switch::Handle::new(std::sync::Arc::new(BTreeMap::from([(vhf, mac)])), node);
+    let switch = switch.with_taps(switch::Taps { netrom: Some(tap), rose: None });
+    let setup = Setup {
+        switch: switch.clone(),
+        node,
+        alias: Alias::BLANK,
+        addresses: BTreeSet::new(),
+        config: test_config(),
+        routes: vec![],
+        ports: BTreeMap::from([(vhf, PortNetrom::default())]),
+        tap: tapped,
+    };
+    let now = Instant::now();
+    let (_handle, mut router) = build(setup, now);
+    let nodes = Nodes { alias: Alias::new("RAZOR").expect("an alias"), entries: vec![] }.encode();
+    let broadcast =
+        urf::ax25::codec::Frame::ui(id("NODES"), id("VK2EEE"), &[], Pid::NetRom, &nodes);
+
+    switch.route_frame(vhf, &broadcast.encode());
+    let picked = router.poll();
+    assert!(matches!(picked, Picked::Tap(_)), "the broadcast wakes the router");
+    assert!(router.step(picked, now));
+
+    let via = Via { id: id("VK2EEE"), port: vhf };
+    assert_eq!(qualities(&router, via, "VK2EEE"), (quality(192), quality(192)));
+}
+
 /// What a neighbor's link had no room for goes down it on a later
 /// turn, once the link has taken what it held, with nothing more
 /// sent to that neighbor meanwhile.
