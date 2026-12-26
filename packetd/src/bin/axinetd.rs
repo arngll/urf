@@ -54,6 +54,7 @@ use clap::Parser;
 use tokio::io::AsyncWriteExt;
 use tokio::net::{TcpStream, UdpSocket};
 use tokio::sync::{broadcast, mpsc, watch};
+use tokio::task::JoinSet;
 use tokio::time::Instant;
 use tokio_stream::{Stream, StreamExt};
 use tokio_util::codec::FramedRead;
@@ -501,12 +502,19 @@ impl Connecting {
 
 impl Axinetd {
     /// Bind what the channels need and start receiving from every peer.
-    fn start(config: &Config, names: Arc<dyn NameLookup>) -> anyhow::Result<Arc<Self>> {
+    fn start(
+        config: &Config,
+        names: Arc<dyn NameLookup>,
+    ) -> anyhow::Result<(Arc<Self>, JoinSet<anyhow::Error>)> {
         let sockets = Sockets::bind(&config.udp, &config.tcp)?;
         Ok(Self::start_on(sockets, config, names))
     }
 
-    fn start_on(sockets: Sockets, config: &Config, names: Arc<dyn NameLookup>) -> Arc<Self> {
+    fn start_on(
+        sockets: Sockets,
+        config: &Config,
+        names: Arc<dyn NameLookup>,
+    ) -> (Arc<Self>, JoinSet<anyhow::Error>) {
         let Sockets { udp, tcp, listeners } = sockets;
         let expected = tcp.iter().map(|_| Vec::new()).collect();
         let mut opening = Opening { udp: &udp, names, expected };
@@ -522,25 +530,23 @@ impl Axinetd {
             }
         }
         let this = Arc::new(Self { udp, channels, listeners, mtu: config.mtu });
+        let mut receiving = JoinSet::new();
         for (index, udp) in this.udp.iter().enumerate() {
             for socket in udp.sockets() {
-                tokio::spawn(Arc::clone(&this).receive(index, Arc::clone(socket)));
+                receiving.spawn(Arc::clone(&this).receive(index, Arc::clone(socket)));
             }
         }
-        this
+        (this, receiving)
     }
 
     /// Receive datagrams for as long as the socket lives, delivering
     /// each frame on the channel its peer is.
-    async fn receive(self: Arc<Self>, udp: usize, socket: Arc<UdpSocket>) {
+    async fn receive(self: Arc<Self>, udp: usize, socket: Arc<UdpSocket>) -> anyhow::Error {
         let mut buf = vec![0u8; 65535];
         loop {
             let (len, from) = match socket.recv_from(&mut buf).await {
                 Ok(received) => received,
-                Err(e) => {
-                    tracing::error!(error = %e, "receiving stopped");
-                    return;
-                }
+                Err(e) => return anyhow::Error::new(e).context("cannot receive datagrams"),
             };
             let peers = self.channels.values().flat_map(|channel| {
                 channel.peers_on(udp).map(move |(peer, address)| ((channel, peer), address))
@@ -762,7 +768,7 @@ async fn main() -> anyhow::Result<()> {
         return Ok(());
     }
     let _telemetry = urf::telemetry::init("axinetd", &urf::telemetry::TelemetryConfig::default())?;
-    let axinetd = Axinetd::start(&config, Arc::new(SystemResolver))?;
+    let (axinetd, mut receiving) = Axinetd::start(&config, Arc::new(SystemResolver))?;
     tracing::info!(
         listen = %config.listen,
         channels = ?config.channels,
@@ -774,7 +780,11 @@ async fn main() -> anyhow::Result<()> {
     }
     let listeners = axinetd.listeners.clone();
     let modem = ModemServer::from_arc(axinetd);
-    modems::serve("axinetd", &config.listen, modem, listeners, args.port_file.as_deref()).await
+    let port_file = args.port_file.as_deref();
+    tokio::select! {
+        served = modems::serve("axinetd", &config.listen, modem, listeners, port_file) => served,
+        Some(stopped) = receiving.join_next() => Err(stopped?),
+    }
 }
 
 #[cfg(test)]

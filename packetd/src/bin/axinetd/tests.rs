@@ -58,7 +58,15 @@ fn options(arguments: &[&str]) -> Config {
 }
 
 fn started(config: &Config, names: Arc<Answers>) -> Arc<Axinetd> {
-    Axinetd::start(config, names).unwrap()
+    let (axinetd, mut receiving) = Axinetd::start(config, names).unwrap();
+    receiving.detach_all();
+    axinetd
+}
+
+fn started_on(sockets: Sockets, config: &Config, names: Arc<Answers>) -> Arc<Axinetd> {
+    let (axinetd, mut receiving) = Axinetd::start_on(sockets, config, names);
+    receiving.detach_all();
+    axinetd
 }
 
 fn receiving_on(axinetd: &Axinetd) -> SocketAddr {
@@ -256,8 +264,8 @@ async fn a_frame_transmitted_to_a_peer_is_received_there_as_it_was() {
         options(&["--peer", &format!("link={}", sockets.listeners.at("udp").unwrap())])
     };
     let (to_a, to_b) = (peered(&sockets_a), peered(&sockets_b));
-    let a = Axinetd::start_on(sockets_a, &to_b, no_names());
-    let b = Axinetd::start_on(sockets_b, &to_a, no_names());
+    let a = started_on(sockets_a, &to_b, no_names());
+    let b = started_on(sockets_b, &to_a, no_names());
 
     let mut heard_at_b = hearing(&b).await;
     let sent = transmitted(&a, b"an AX.25 or ARNGLL frame").await;
@@ -613,7 +621,7 @@ channel "link" { route "n3hym" udp "udp" "n3hym.example.net" 10093; }
     let socket = Socket { name: "udp".into(), listed_as: "socket.udp".into(), bind: ipv4_alone };
     let sockets = Sockets::bind(&[socket], &[]).unwrap();
     let names = Answers::starting(Ok(vec![Ipv6Addr::LOCALHOST.into(), loopback(1)]));
-    let axinetd = Axinetd::start_on(sockets, &config, names);
+    let axinetd = started_on(sockets, &config, names);
 
     let mut address = peer_address(&axinetd, "link");
     let found = *address.wait_for(Option::is_some).await.unwrap();

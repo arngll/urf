@@ -4704,6 +4704,10 @@ at most 64 strangers, and a new one takes the place of the one heard least
 recently.  Strangers and learned stations are kept in the same kind of
 table (`heard::Table` in `axinetd/heard.rs`).
 
+An error in receiving on a UDP socket ends axinetd with that error, and
+stationd starts it again.  If it stayed up it could still send, but it
+would lose every frame that came to that socket.
+
 A route may instead be one TCP connection, as LinBPQ's `TCP-Master` and
 `TCP-Slave` reach a peer: axinetd makes it (`tcp connect`, or
 `--tcp-connect`) or takes it (`tcp listen`, or `--tcp-listen`).  Each
