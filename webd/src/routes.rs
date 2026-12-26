@@ -999,13 +999,10 @@ mod tests {
         add_sysop(&ts).await;
         let app = app_for(&ts);
         let config = dir.path().join("station.kdl");
-        let welcome = dir.path().join("WelcomeMsg.txt");
         std::fs::write(&config, "station { id \"W1AW\" }\n").unwrap();
-        std::fs::write(&welcome, "Hello").unwrap();
         allow(dir.path(), 0o555);
 
         let edited = save_as_sysop(&app, "/config/editor", "content", SAVED).await;
-        let welcomed = save_as_sysop(&app, "/mail-admin/welcome", "welcome", "Good day").await;
         allow(dir.path(), 0o755);
 
         let (status, page) = edited;
@@ -1013,22 +1010,36 @@ mod tests {
         let why = "<div class=\"err\">Error writing config: Permission denied (os error 13)";
         assert!(page.contains(why), "{page}");
         assert_eq!(std::fs::read_to_string(&config).unwrap(), "station { id \"W1AW\" }\n");
-        assert_eq!(welcomed.0, StatusCode::INTERNAL_SERVER_ERROR);
-        assert_eq!(std::fs::read_to_string(&welcome).unwrap(), "Hello");
     }
 
     #[tokio::test]
-    async fn the_first_welcome_message_makes_its_file() {
+    async fn a_configuration_whose_file_is_gone_is_saved_in_a_new_one() {
         let dir = tempfile::tempdir().unwrap();
         let ts = station_kept_in(dir.path());
         add_sysop(&ts).await;
 
-        let (status, _) =
-            save_as_sysop(&app_for(&ts), "/mail-admin/welcome", "welcome", "Good day").await;
+        let (status, page) = save_as_sysop(&app_for(&ts), "/config/editor", "content", SAVED).await;
 
         assert_eq!(status, StatusCode::OK);
-        let welcome = dir.path().join("WelcomeMsg.txt");
-        assert_eq!(std::fs::read_to_string(welcome).unwrap(), "Good day");
+        assert!(page.contains("Configuration saved successfully."), "{page}");
+        let file = dir.path().join("station.kdl");
+        assert_eq!(std::fs::read_to_string(file).unwrap(), SAVED);
+    }
+
+    #[tokio::test]
+    async fn mail_administration_has_no_page_for_a_welcome_message() {
+        let dir = tempfile::tempdir().unwrap();
+        let ts = station_kept_in(dir.path());
+        add_sysop(&ts).await;
+        let app = app_for(&ts);
+
+        let (status, index) = get_as_sysop(&app, "/mail-admin/").await;
+        assert_eq!(status, StatusCode::OK);
+        assert!(!index.contains("/mail-admin/welcome"), "{index}");
+        assert_eq!(get_as_sysop(&app, "/mail-admin/welcome").await.0, StatusCode::NOT_FOUND);
+        let saved = save_as_sysop(&app, "/mail-admin/welcome", "welcome", "Good day").await;
+        assert_eq!(saved.0, StatusCode::NOT_FOUND);
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
     }
 
     #[tokio::test]

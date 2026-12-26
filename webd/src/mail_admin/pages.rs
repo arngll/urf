@@ -751,13 +751,6 @@ mod tests {
     }
 
     #[test]
-    fn welcome_page() {
-        let html = page_welcome(&id("N7LEM"), "Hello & welcome!").into_string();
-        assert!(html.contains("Hello &amp; welcome!"));
-        assert!(html.contains("Save Welcome Message"));
-    }
-
-    #[test]
     fn wp_list_page() {
         let records = vec![WpListEntry {
             call: urf::station::testing::who("VK2DOT"),
@@ -805,12 +798,13 @@ mod tests {
         assert!(html.contains("/mail-admin/fwd"));
         assert!(html.contains("/mail-admin/wp"));
         assert!(html.contains("/mail-admin/hk"));
-        assert!(html.contains("/mail-admin/welcome"));
     }
 
     #[test]
     fn xss_protection() {
-        let html = page_welcome(&id("N7LEM"), "<script>alert(1)</script>").into_string();
+        let msg = header(1, message::Type::Personal, "N7LEM", "W1AW", "Hi", AT);
+        let body = "<script>alert(1)</script>";
+        let html = page_msg_detail(&id("N7LEM"), &[name("W1AW/1")], &msg, body).into_string();
         assert!(html.contains("&lt;script&gt;alert(1)&lt;/script&gt;"), "{html}");
         assert!(!html.contains("<script>"));
     }

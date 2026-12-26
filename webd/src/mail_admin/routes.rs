@@ -626,12 +626,6 @@ mod tests {
     }
 
     #[test]
-    fn a_page_that_cannot_be_saved_is_a_500() {
-        let failed = Error::Io(std::io::Error::other("disk full"));
-        assert_eq!(failed.into_response().status(), StatusCode::INTERNAL_SERVER_ERROR);
-    }
-
-    #[test]
     fn a_service_that_does_not_answer_is_a_503() {
         let no_reply = || urf::calls::Error::NoReply(urf::calls::WITHIN);
         let failed = [
