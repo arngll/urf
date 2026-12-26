@@ -332,13 +332,30 @@ mod tests {
                 message_id: Some("one@example.com".into()),
                 date: Some("2023-11-14T22:13:20Z".into()),
                 from: "sender@example.com".into(),
-                to: "bbs@local".into(),
+                recipients: vec!["bbs@local".into()],
                 subject: "Test Message".into(),
                 body: "Hello world".into(),
                 attachments: vec![],
             })]
         );
         assert_eq!(c.settle(ServerCopy::Delete), vec![Action::Send("DELE 1\r\n".into())]);
+    }
+
+    #[test]
+    fn the_recipients_are_every_address_of_to_and_cc_and_of_the_groups_in_them() {
+        let recipients = |headers: &str| {
+            ReceivedEmail::parse(format!("From: a@b.com\r\n{headers}\r\n\r\nhi").as_bytes())
+                .recipients
+        };
+        assert_eq!(
+            recipients(
+                "To: Ann <k1abc@example.org>, net: n7lem@example.org, w1aw@example.org;\r\n\
+                 Cc: Bob@Example.com"
+            ),
+            ["k1abc@example.org", "n7lem@example.org", "w1aw@example.org", "Bob@Example.com"]
+        );
+        assert_eq!(recipients("To: undisclosed-recipients:;"), [""; 0]);
+        assert_eq!(recipients("Subject: no To"), [""; 0]);
     }
 
     #[test]
@@ -360,7 +377,7 @@ mod tests {
                 message_id: None,
                 date: None,
                 from: "a@b.com".into(),
-                to: String::new(),
+                recipients: Vec::new(),
                 subject: "First".into(),
                 body: "Body 1".into(),
                 attachments: vec![],
@@ -383,7 +400,7 @@ mod tests {
                 message_id: None,
                 date: None,
                 from: "c@d.com".into(),
-                to: String::new(),
+                recipients: Vec::new(),
                 subject: "Second".into(),
                 body: "Body 2".into(),
                 attachments: vec![],
@@ -434,7 +451,7 @@ mod tests {
                 message_id: None,
                 date: None,
                 from: "a@b.com".into(),
-                to: String::new(),
+                recipients: Vec::new(),
                 subject: "dots".into(),
                 body: ".leading dot\nnormal".into(),
                 attachments: vec![],
@@ -487,7 +504,7 @@ mod tests {
                 message_id: None,
                 date: None,
                 from: "a@b.com".into(),
-                to: String::new(),
+                recipients: Vec::new(),
                 subject: "MIME test".into(),
                 body: "text body".into(),
                 attachments: vec![urf_mail::Attachment::octet_stream(
