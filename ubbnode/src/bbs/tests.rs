@@ -14,6 +14,7 @@ mod areas;
 mod filing;
 mod refusals;
 mod session;
+mod traffic;
 
 fn who(text: &str) -> station::Callsign {
     station::Callsign::of(text).unwrap()
@@ -21,6 +22,7 @@ fn who(text: &str) -> station::Callsign {
 
 pub(super) struct TestBbs {
     messages: messagesd_client::message::Handle,
+    traffic: messagesd_client::traffic::Handle,
     forward: messagesd_client::forward::Handle,
     users: userd_client::Client,
     config: BbsConfig,
@@ -45,6 +47,7 @@ impl TestBbs {
         Self {
             forward: messagesd.forward(&[w1aw()]),
             messages: messagesd.messages,
+            traffic: messagesd.traffic,
             users,
             config: BbsConfig::default(),
         }
@@ -57,6 +60,7 @@ impl TestBbs {
     fn mail(&self) -> Mail {
         Mail {
             messages: self.messages.clone(),
+            traffic: self.traffic.clone(),
             profiles: self.users.profiles.clone(),
             forward: self.forward.clone(),
             config: self.config.clone(),
@@ -204,7 +208,7 @@ fn the_definitions_name_the_fbb_set_with_its_abbreviations() {
     );
     assert_eq!(bbs.abbrev("lb"), Some("list /bulletin"));
     assert_eq!(bbs.abbrev("l>"), Some("list /to"));
-    assert_eq!(bbs.abbrev("lt"), Some("list /traffic"));
+    assert_eq!(bbs.abbrev("lp"), Some("list /personal"));
     assert_eq!(bbs.abbrev("sr"), Some("reply"));
     assert_eq!(bbs.abbrev("sc"), Some("copy"));
     assert_eq!(bbs.abbrev("rm"), Some("read [and [mine] [status N]]"));

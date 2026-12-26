@@ -1250,7 +1250,7 @@ mod tests {
         assert_eq!(listed("l wx/5"), selected("WX/5"));
         assert_eq!(listed("lb"), bulletins(None));
         assert_eq!(listed("lb wx"), bulletins(Some("WX")));
-        assert_eq!(listed("lt"), Selection::Kind(message::Type::Traffic));
+        assert_eq!(listed("l /traffic"), Selection::Kind(message::Type::Traffic));
         assert_eq!(listed("lp"), Selection::Kind(message::Type::Personal));
         assert_eq!(
             listed("list 1-3 /reverse"),
