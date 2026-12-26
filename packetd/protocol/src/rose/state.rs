@@ -807,12 +807,12 @@ impl Call {
         }
     }
 
-    fn acknowledge(&mut self, nr: Seq<Mod8>, out: &mut Effects) -> Result<u8, Unacknowledgeable> {
-        let acknowledged = self.window.acknowledge(nr)?;
-        if acknowledged > 0 {
+    fn acknowledge(&mut self, nr: Seq<Mod8>, out: &mut Effects) -> Result<(), Unacknowledgeable> {
+        if self.window.acknowledge(nr)? > 0 {
+            self.rejects = 0;
             out.timers.goodbye = self.goodbye_start();
         }
-        Ok(acknowledged)
+        Ok(())
     }
 
     fn takes(&self, ns: Seq<Mod8>) -> bool {
@@ -820,10 +820,8 @@ impl Call {
     }
 
     fn on_flow_control(&mut self, body: &PacketBody, nr: Seq<Mod8>, out: &mut Effects) {
-        match self.acknowledge(nr, out) {
-            Err(_) => return self.reset_for_error(INVALID_PR, out),
-            Ok(0) => {}
-            Ok(_) => self.rejects = 0,
+        if self.acknowledge(nr, out).is_err() {
+            return self.reset_for_error(INVALID_PR, out);
         }
         self.peer_busy = matches!(body, PacketBody::Rnr { .. });
         if !matches!(body, PacketBody::Rej { .. }) {

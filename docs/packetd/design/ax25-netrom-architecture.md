@@ -2979,7 +2979,9 @@ other.
 REJ, which Linux does not send, is taken as RR plus a resend, and a
 far end that rejects as many times in a row as the modulus has
 numbers with nothing acknowledged since is not following the
-sequence at all: the call is reset (ukza-1nl.27).  T1,
+sequence at all: the call is reset (ukza-1nl.27).  An acknowledgment
+that arrives on DATA starts the count over as one on RR, RNR or REJ
+does (`Call::acknowledge`).  T1,
 T2 and a goodbye's 180 seconds running out clear the call, to end as
 `Closed::Timeout`, except that a goodbye said because packetd is stopping
 ends it as `Local`; T3
