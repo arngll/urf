@@ -739,6 +739,58 @@ services {
     }
 
     #[test]
+    fn a_partner_forwarded_mbl_style_is_listed_as_mbl() {
+        let got = lines(
+            r#"
+station { id "N7LEM" }
+services {
+    bbs {
+        forward_remote {
+            id "W1AW"
+            mbl
+        }
+    }
+}
+"#,
+        );
+        assert_eq!(
+            got,
+            ["station: N7LEM", "tnc: not attached", "forward: W1AW every 1h by MBL over NET/ROM",]
+        );
+    }
+
+    #[test]
+    fn a_service_with_no_address_says_where_it_is_reached_if_anywhere() {
+        let got = lines(
+            r#"
+station { id "N7LEM" }
+services {
+    bbs { abtp {}; }
+    chat {}
+    spawn "WX" {
+        command "/usr/local/bin/wx"
+        attach "pty"
+    }
+    gateway "FAR" {
+        call netrom "W1AW-7"
+    }
+}
+"#,
+        );
+        assert_eq!(
+            got,
+            [
+                "station: N7LEM",
+                "tnc: not attached",
+                "abtp: answers at no address",
+                "chat: answers at the node prompt",
+                "spawn WX: /usr/local/bin/wx, answers at no address",
+                "gateway FAR: calls W1AW-7 over NET/ROM, answers at no address",
+            ]
+        );
+    }
+
+    #[test]
     fn the_summary_names_each_program_that_would_be_started_in_order() {
         let got = lines(
             r#"
