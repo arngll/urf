@@ -3,6 +3,7 @@
 use bytes::Bytes;
 
 use super::*;
+use crate::store::Stores;
 use crate::sysop;
 
 fn store() -> Handle {
@@ -74,6 +75,19 @@ fn a_hold_the_filters_or_the_caller_name_holds_it_and_tells_the_sysop_why() {
             format!("Held message /VK2DOT/1: {why}\nFrom N7LEM to VK2DOT: Offer\n")
         );
     }
+}
+
+#[test]
+fn a_held_message_is_answered_as_held_when_the_notice_to_the_sysop_cannot_be_stored() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Stores::open(dir.path(), &station::testing::id("N7LEM")).unwrap().messages;
+    crate::test_util::make_places_unreadable(dir.path());
+
+    let held = Rules::default().accept(&store, &note(b"hi"), Some(Hold::Looping), NOW).unwrap();
+
+    assert_eq!(held, Accepted::Held(message::Id(1)));
+    assert!(store.get_header(message::Id(1)).unwrap().unwrap().held);
+    assert_eq!(store.message_count().unwrap(), 1);
 }
 
 #[test]
