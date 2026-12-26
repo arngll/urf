@@ -138,7 +138,6 @@ fn test_link_params() -> LinkParams {
         dama_slave: false,
         version: Version::Auto,
         call_tries: None,
-        paclen: None,
         window: None,
         least_receive_limit: 256,
         segment_unnegotiated: false,
@@ -767,7 +766,7 @@ fn test_link_thread_with_session()
 -> (LinkThread, FrameTx, crossbeam_channel::Receiver<crate::port::Leaving>, session::Session) {
     let (mut lt, frame_tx, port_rx, _mgmt_rx) = test_link_thread();
     let (attachment, session) = session::attach();
-    lt.attach(attachment);
+    lt.attach(attachment, None);
     (lt, frame_tx, port_rx, session)
 }
 
@@ -782,7 +781,7 @@ fn connected_with_session_speaking(
 ) -> (LinkThread, FrameTx, crossbeam_channel::Receiver<crate::port::Leaving>, session::Session) {
     let (mut lt, frame_tx, port_rx, _mgmt_rx) = test_link_thread_speaking(params);
     let (attachment, session) = session::attach();
-    lt.attach(attachment);
+    lt.attach(attachment, None);
     deliver(&mut lt, &frame_tx, &sabm_frame());
     port_rx.try_recv().expect("UA for the SABM");
     (lt, frame_tx, port_rx, session)
@@ -896,7 +895,7 @@ fn a_link_that_comes_up_tells_its_session() {
 #[test]
 fn a_user_with_no_room_is_told_the_link_is_up_when_it_has_some_and_only_once() {
     let (attachment, mut session) = session::attach();
-    let mut user = User::new(attachment);
+    let mut user = User::new(attachment, None);
     for _ in 0..UP_CAPACITY {
         user.end.room().unwrap().unwrap().send(data_x());
     }
@@ -917,7 +916,7 @@ fn a_user_with_no_room_is_told_the_link_is_up_when_it_has_some_and_only_once() {
 #[test]
 fn a_user_that_has_gone_is_not_told_the_link_is_up() {
     let (attachment, session) = session::attach();
-    let mut user = User::new(attachment);
+    let mut user = User::new(attachment, None);
     drop(session);
     assert_eq!(user.tell_up(session::Established::Ax25(v20())), Err(session::Gone));
     assert!(!user.told_up);
@@ -1032,7 +1031,7 @@ fn a_session_attached_to_a_link_already_up_is_told_at_once() {
     port_rx.try_recv().expect("UA for the SABM");
 
     let (attachment, mut session) = session::attach();
-    lt.attach(attachment);
+    lt.attach(attachment, None);
     assert_eq!(session.try_recv(), Some(up()));
     assert_eq!(session.try_recv(), None);
 }
@@ -1044,7 +1043,7 @@ fn a_link_that_ends_leaves_the_link_table_before_anyone_is_told() {
     let (frames, _frames) = crossbeam_channel::unbounded();
     lt.switch.insert_link(key, switch::LinkEntry::fed_by(frames));
     let (attachment, mut session) = session::attach();
-    lt.attach(attachment);
+    lt.attach(attachment, None);
     let (router, mut routing) = session::attach();
     lt.owners[0] = Some(Owned::new(router));
     for frame in [sabm_frame(), disc_frame()] {
@@ -1315,7 +1314,7 @@ fn connected_at(
     let (mut lt, frame_tx, port_rx, _mgmt_rx) =
         test_link_thread_speaking(params_compressing(compression));
     let (attachment, mut session) = session::attach();
-    lt.attach(attachment);
+    lt.attach(attachment, None);
     let kind = match modulus {
         Modulus::Mod8 => Unnumbered::Sabm,
         Modulus::Mod128 => {
@@ -1340,7 +1339,7 @@ fn text_on_a_link_made_with_sabme_and_no_xid_goes_out_in_plain_i_frames() {
     let (mut lt, frame_tx, port_rx, _mgmt_rx) =
         test_link_thread_speaking(params_compressing(false));
     let (attachment, mut session) = session::attach();
-    lt.attach(attachment);
+    lt.attach(attachment, None);
     let sabme = Frame::command_u(id("NJ7P"), id("N7LEM"), Unnumbered::Sabme, Poll::Poll);
     deliver(&mut lt, &frame_tx, &sabme);
     port_rx.try_recv().expect("UA");
@@ -1721,7 +1720,7 @@ fn a_link_compresses_what_is_written_once_an_xid_on_it_agrees_to_and_not_where_d
         offering.params = offering.params.offering_compression(true);
         let (mut lt, frame_tx, port_rx, _mgmt_rx) = test_link_thread_speaking(offering);
         let (attachment, mut session) = session::attach();
-        lt.attach(attachment);
+        lt.attach(attachment, None);
         let sabme = Frame::command_u(id("NJ7P"), id("N7LEM"), Unnumbered::Sabme, Poll::Poll);
         deliver(&mut lt, &frame_tx, &sabme);
         port_rx.try_recv().expect("UA");
@@ -1986,7 +1985,7 @@ fn a_session_attached_to_a_link_long_quiet_is_told_it_is_up_and_has_the_whole_id
     lt.reap_if_idle_at(attached_at);
 
     let (attachment, mut later) = session::attach();
-    lt.attach(attachment);
+    lt.attach(attachment, None);
     assert_eq!(later.try_recv(), Some(up()));
     lt.reap_if_idle_at(attached_at + KILL_TIMEOUT - Duration::from_secs(1));
     assert_eq!(later.try_recv(), None);
@@ -2084,7 +2083,7 @@ fn held_across_a_reset(
     params.params = NegotiatedParams::from(configured);
     let (mut lt, frame_tx, port_rx, _mgmt_rx) = test_link_thread_speaking(params);
     let (attachment, mut session) = session::attach();
-    lt.attach(attachment);
+    lt.attach(attachment, None);
     deliver(&mut lt, &frame_tx, &xid_offering(xid));
     deliver(&mut lt, &frame_tx, &sabm_frame());
     let _ = controls(&port_rx);
@@ -2580,10 +2579,10 @@ fn a_session_served_on_a_running_link_is_told_it_is_up_and_a_second_is_told_busy
     port_rx.try_recv().expect("UA");
 
     let (first, mut first_session) = session::attach();
-    lt.serve(switch::Served::Session(first));
+    lt.serve(switch::Served::Session(first, None));
     assert_eq!(first_session.try_recv(), Some(up()));
     let (second, mut second_session) = session::attach();
-    lt.serve(switch::Served::Session(second));
+    lt.serve(switch::Served::Session(second, None));
     assert_eq!(second_session.try_recv(), Some(Received::Closed(session::Closed::AlreadyLinked)));
     // The router's end is its own slot.
     let (router, mut router_session) = session::attach();
@@ -2612,7 +2611,7 @@ fn refuses_a_session_beside(owner: fn(session::Attachment) -> switch::Served) {
     assert_eq!(owner_session.try_recv(), Some(up()));
 
     let (session, mut refused) = session::attach();
-    lt.serve(switch::Served::Session(session));
+    lt.serve(switch::Served::Session(session, None));
     assert_eq!(refused.try_recv(), Some(Received::Closed(session::Closed::InternodeLink)));
     assert_eq!(port_rx.try_recv().ok(), None, "nothing goes out");
 }
@@ -2879,7 +2878,7 @@ fn a_peer_asking_for_v22_on_a_v20_only_link_ends_it_and_the_session_hears() {
     let params = LinkParams { version: Version::V20, ..test_link_params() };
     let (mut lt, frame_tx, port_rx, _mgmt_rx) = test_link_thread_speaking(params);
     let (attachment, mut session) = session::attach();
-    lt.attach(attachment);
+    lt.attach(attachment, None);
     deliver(&mut lt, &frame_tx, &sabm_frame());
     port_rx.try_recv().expect("UA for the SABM");
     assert_eq!(session.try_recv(), Some(up()));
@@ -3025,7 +3024,7 @@ fn a_session_given_a_link_that_is_still_calling_waits_for_it_to_come_up() {
     // link is not up, and saying it is would have the session
     // write into a link that cannot take it.
     let (attachment, mut session) = session::attach();
-    lt.attach(attachment);
+    lt.attach(attachment, None);
     assert_eq!(session.try_recv(), None, "the link is not up yet");
 
     // The far end answers: now the session is told.
@@ -3050,7 +3049,7 @@ fn calling(
     let origin = switch::Origin::Outbound { route: switch::Route::through(through) };
     let key: LinkKey = LinkKey::between(port::num(1), "N7LEM", "NJ7P");
     let (lt, frame_tx, port_rx, _mgmt_rx) = link_thread_of(
-        born(key, link_params, origin, switch::Served::Session(attachment)),
+        born(key, link_params, origin, switch::Served::Session(attachment, None)),
         Instant::now(),
     );
     (lt, frame_tx, port_rx, session)
@@ -3292,7 +3291,7 @@ fn a_call_through_a_digipeater_is_addressed_through_it() {
         route: switch::Route::through(std::vec![id("VK3XX"), id("VK2DOT")]),
     };
     let (mut lt, frame_tx, port_rx, _mgmt_rx) = link_thread_of(
-        born(key, link_params, origin, switch::Served::Session(attachment)),
+        born(key, link_params, origin, switch::Served::Session(attachment, None)),
         Instant::now(),
     );
     let sabm = sent(&port_rx, "the SABM");
@@ -3710,7 +3709,7 @@ fn connected_with_every_pid(
 ) -> (LinkThread, FrameTx, crossbeam_channel::Receiver<crate::port::Leaving>, session::Session) {
     let (mut lt, frame_tx, port_rx, _mgmt_rx) = test_link_thread_speaking(params);
     let (attachment, session) = session::attach();
-    lt.attach(attachment.carrying(lt.switch.every_pid_of(&lt.key)));
+    lt.attach(attachment.carrying(lt.switch.every_pid_of(&lt.key)), None);
     deliver(&mut lt, &frame_tx, &sabm_frame());
     port_rx.try_recv().expect("UA for the SABM");
     (lt, frame_tx, port_rx, session)
@@ -3792,8 +3791,10 @@ fn a_call_placed_after_one_refused_goes_when_two_frame_lifetimes_run_out() {
     let link_params =
         LinkParams { version: Version::V20, frame_lifetime: Some(lifetime), ..test_link_params() };
     let origin = switch::Origin::Outbound { route: switch::Route::through(std::vec![]) };
-    let (mut lt, frame_tx, port_rx, _mgmt_rx) =
-        link_thread_of(born(key, link_params, origin, switch::Served::Session(attachment)), start);
+    let (mut lt, frame_tx, port_rx, _mgmt_rx) = link_thread_of(
+        born(key, link_params, origin, switch::Served::Session(attachment, None)),
+        start,
+    );
     port_rx.try_recv().expect("the first SABM");
     deliver(
         &mut lt,
@@ -3806,7 +3807,7 @@ fn a_call_placed_after_one_refused_goes_when_two_frame_lifetimes_run_out() {
     let refused_at = lt.timing.now;
 
     let (attachment, _again) = session::attach();
-    lt.serve(switch::Served::Session(attachment));
+    lt.serve(switch::Served::Session(attachment, None));
     assert_eq!(port_rx.try_recv().ok(), None, "nothing goes yet");
     lt.fire_expired_timers_at(refused_at + lifetime / 2);
     assert_eq!(port_rx.try_recv().ok(), None, "nothing goes yet");
@@ -4189,7 +4190,7 @@ fn a_packet_longer_than_paclen_is_segmented_on_a_v22_link_and_arrives_whole() {
             by: Writer::Text,
             pid: Pid::NoLayer3,
             data: data.clone(),
-            paclen: lt.paclen,
+            paclen: lt.paclen_asked(Writer::Text),
             _slot: None,
         };
         let pieces = lt.cut(&written).expect("a packet the link takes");
@@ -4480,7 +4481,7 @@ fn a_text_circuit_that_follows_another_on_a_link_has_none_of_its_resets() {
     drop(text);
     stepped(&mut lt, now);
     let (attachment, later) = session::attach();
-    lt.attach(attachment);
+    lt.attach(attachment, None);
     later.send(Pid::NoLayer3, Bytes::from_static(b"two")).unwrap();
     stepped(&mut lt, now);
     assert_eq!((later.figures().taken, later.figures().resets), (1, 0));
@@ -4522,8 +4523,10 @@ fn a_call_placed_on_a_link_that_served_another_has_figures_of_its_own() {
     let link_params =
         LinkParams { version: Version::V20, frame_lifetime: Some(lifetime), ..test_link_params() };
     let origin = switch::Origin::Outbound { route: switch::Route::through(std::vec![]) };
-    let (mut lt, frame_tx, _port_rx, _mgmt_rx) =
-        link_thread_of(born(key, link_params, origin, switch::Served::Session(attachment)), start);
+    let (mut lt, frame_tx, _port_rx, _mgmt_rx) = link_thread_of(
+        born(key, link_params, origin, switch::Served::Session(attachment, None)),
+        start,
+    );
     let refusal = Frame::response_u(id("NJ7P"), id("N7LEM"), Unnumbered::Dm, Final::Final);
     frame_tx.send(&refusal).unwrap();
     stepped(&mut lt, start);
@@ -4534,7 +4537,7 @@ fn a_call_placed_on_a_link_that_served_another_has_figures_of_its_own() {
     assert_eq!(counted(&session), (1, 1));
 
     let (attachment, again) = session::attach();
-    lt.serve(switch::Served::Session(attachment));
+    lt.serve(switch::Served::Session(attachment, None));
     assert!(lt.step(Woke::Timeout, start + lifetime * 2));
     assert_eq!(counted(&again), (1, 0));
 }
@@ -4693,7 +4696,7 @@ fn a_frame_under_a_second_listed_pid_rings_on_a_link_this_station_placed() {
     let origin = switch::Origin::Outbound { route: switch::Route::through(std::vec![]) };
     let (attachment, _first) = session::attach();
     let (mut lt, frame_tx, port_rx, _mgmt_rx) = link_thread_of(
-        born(key, link_params, origin, switch::Served::Session(attachment)),
+        born(key, link_params, origin, switch::Served::Session(attachment, None)),
         Instant::now(),
     );
     let calls = listing_at_nj7p(&lt, &[0xCC, 0xCD]);
@@ -5112,7 +5115,7 @@ fn link_placed_for_a_pid()
 fn a_text_session_joins_a_link_made_for_a_pid_and_sends_no_sabm() {
     let (mut lt, _frame_tx, port_rx, _circuit) = link_placed_for_a_pid();
     let (attachment, text) = session::attach();
-    lt.serve(switch::Served::Session(attachment));
+    lt.serve(switch::Served::Session(attachment, None));
     assert!(port_rx.try_recv().is_err(), "nothing is sent for a session that joins a link");
     let (mut reader, writer) = text.split();
     assert_eq!(reader.try_recv(), Ok(Some(up())));
@@ -5126,9 +5129,9 @@ fn a_text_session_joins_a_link_made_for_a_pid_and_sends_no_sabm() {
 fn a_second_text_session_is_told_already_linked() {
     let (mut lt, _frame_tx, _port_rx, _circuit) = link_placed_for_a_pid();
     let (first, _first_text) = session::attach();
-    lt.serve(switch::Served::Session(first));
+    lt.serve(switch::Served::Session(first, None));
     let (second, mut second_text) = session::attach();
-    lt.serve(switch::Served::Session(second));
+    lt.serve(switch::Served::Session(second, None));
     assert_eq!(rest(&mut second_text), vec![Received::Closed(Closed::AlreadyLinked)]);
 }
 
@@ -5136,7 +5139,7 @@ fn a_second_text_session_is_told_already_linked() {
 fn text_arriving_on_a_pid_link_reaches_the_text_session_that_joined_it() {
     let (mut lt, frame_tx, _port_rx, _circuit) = link_placed_for_a_pid();
     let (attachment, mut text) = session::attach();
-    lt.serve(switch::Served::Session(attachment));
+    lt.serve(switch::Served::Session(attachment, None));
     deliver(&mut lt, &frame_tx, &i_frame(0, b"hi"));
     let hi = Received::Data { pid: Pid::NoLayer3, data: Bytes::from_static(b"hi") };
     assert_eq!(rest(&mut text), vec![up(), hi]);
@@ -5411,7 +5414,7 @@ fn text_longer_than_n1_goes_out_as_text_in_two_i_frames_on_a_modulo_8_link_whose
  {
     let (mut lt, frame_tx, port_rx, _mgmt_rx) = test_link_thread_speaking(test_link_params());
     let (attachment, session) = session::attach();
-    lt.attach(attachment);
+    lt.attach(attachment, None);
     deliver(&mut lt, &frame_tx, &xid_offering(&AT_MODULO_8));
     deliver(&mut lt, &frame_tx, &sabm_frame());
     assert!(lt.ctx.segments());
@@ -5505,7 +5508,7 @@ fn redialed_with_xid(modulus: Modulus) -> Peer {
     let (mut lt, frame_tx, port_rx, _mgmt_rx) =
         test_link_thread_speaking(params_compressing(false));
     let (attachment, mut session) = session::attach();
-    lt.attach(attachment);
+    lt.attach(attachment, None);
     deliver(&mut lt, &frame_tx, &call);
     let before = peer_i_frames(&[(Pid::NoLayer3, Bytes::from_static(b"x"))], 0, modulus);
     deliver(&mut lt, &frame_tx, &before[0]);
@@ -5545,7 +5548,7 @@ fn beside_a_pid_circuit()
 -> (LinkThread, FrameTx, crossbeam_channel::Receiver<crate::port::Leaving>, [session::Session; 2]) {
     let (mut lt, frame_tx, port_rx, circuit) = link_with_a_pid_circuit();
     let (attachment, mut text) = session::attach();
-    lt.attach(attachment);
+    lt.attach(attachment, None);
     assert_eq!(rest(&mut text), vec![up()]);
     (lt, frame_tx, port_rx, [text, circuit])
 }
@@ -5579,7 +5582,7 @@ fn a_text_circuit_that_follows_another_on_a_link_counts_its_writes_from_none() {
     drop(text);
     stepped(&mut lt, Instant::now());
     let (attachment, later) = session::attach();
-    lt.attach(attachment);
+    lt.attach(attachment, None);
     later.send(Pid::NoLayer3, Bytes::from_static(b"two")).unwrap();
     stepped(&mut lt, Instant::now());
     assert_eq!(later.figures().taken, 1);
@@ -5947,7 +5950,7 @@ fn a_link_that_quiesces_does_not_wait_out_the_lifetime_of_a_call_given_up() {
     let frame_lifetime = Some(Duration::from_secs(60));
     let link_params = LinkParams { version: Version::V20, frame_lifetime, ..test_link_params() };
     let origin = switch::Origin::Outbound { route: switch::Route::through(std::vec![]) };
-    let served = switch::Served::Session(attachment);
+    let served = switch::Served::Session(attachment, None);
     let (mut lt, frame_tx, port_rx, _mgmt_rx) =
         link_thread_of(born(key, link_params, origin, served), Instant::now());
     port_rx.try_recv().expect("the SABM");

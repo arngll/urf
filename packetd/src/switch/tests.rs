@@ -304,7 +304,6 @@ fn test_link_params() -> LinkParams {
         dama_slave: false,
         version: Version::Auto,
         call_tries: None,
-        paclen: None,
         window: None,
         least_receive_limit: 256,
         segment_unnegotiated: false,
@@ -370,7 +369,7 @@ fn management_new_link_spawns_thread() {
 
     // Request link creation via typed method.
     let (attachment, _session) = session::attach();
-    handle.request_new_link(inbound_born(&handle, key, link_rx, Served::Session(attachment)));
+    handle.request_new_link(inbound_born(&handle, key, link_rx, Served::Session(attachment, None)));
 
     // The spawned link thread should process the SABM and emit UA
     // on the port channel.
@@ -412,7 +411,7 @@ fn handle_request_new_link_sends_command() {
     let (_link_tx, link_rx) = crossbeam_channel::bounded(64);
 
     let (attachment, _session) = session::attach();
-    handle.request_new_link(inbound_born(&handle, key, link_rx, Served::Session(attachment)));
+    handle.request_new_link(inbound_born(&handle, key, link_rx, Served::Session(attachment, None)));
 
     let cmd = mgmt_rx.try_recv().expect("expected NewLink on mgmt channel");
     assert!(
@@ -602,7 +601,7 @@ fn shutdown_with_active_link_completes() {
 
     // Request link creation — spawns a real link thread.
     let (attachment, _session) = session::attach();
-    handle.request_new_link(inbound_born(&handle, key, link_rx, Served::Session(attachment)));
+    handle.request_new_link(inbound_born(&handle, key, link_rx, Served::Session(attachment, None)));
 
     // Wait for the link thread to respond with UA.
     let _ua =
@@ -1402,7 +1401,7 @@ fn a_call_to_an_alias_is_keyed_and_offered_as_the_alias() {
         Command::NewLink(Born { key, served, .. }) => {
             assert_eq!(key, LinkKey::between(VHF, "N7LEM", "RELAY"));
             assert!(
-                matches!(*served, Served::Session(_)),
+                matches!(*served, Served::Session(..)),
                 "the call is the session that accepted it"
             );
         }
@@ -2351,7 +2350,7 @@ fn a_sabm_through_our_hop_to_an_address_is_answered_as_its_destination() {
         born.origin,
         Origin::Access { route: Route::along(test_ids(&["617385", "3020", "NJ7P"]), vec![]) }
     );
-    assert!(matches!(*born.served, Served::Session(_)));
+    assert!(matches!(*born.served, Served::Session(..)));
     let user = users_rx.try_recv().expect("the user's link goes to ROSE");
     assert_eq!(user.key, USER_KEY());
     assert_eq!(user.access.address(rose_address("3100555001")), rose_address("3020617385"));
@@ -3038,7 +3037,7 @@ fn a_text_call_to_a_station_a_link_reaches_is_handed_to_the_link() {
     let _text = handle.dial(key, vec![], None, &[]).expect("the text call");
     assert!(mgmt_rx.try_recv().is_err(), "one link per pair of stations");
     assert_eq!(handle.link_count(), 1);
-    assert!(matches!(link.inbox.attach.try_recv(), Ok(Served::Session(_))));
+    assert!(matches!(link.inbox.attach.try_recv(), Ok(Served::Session(..))));
     assert!(port_rx.try_recv().is_err(), "the switch sends nothing for it");
 }
 
@@ -3216,7 +3215,8 @@ fn a_link_to_a_neighbor_is_placed_along_the_path_configured_to_it() {
     handle.mac(VHF).unwrap().neighbors_are(BTreeMap::from([(id("W1AW"), through)]));
     let path = |remote: &str| {
         let local = handle.identity_on(VHF).unwrap();
-        let _session = handle.place_trying(id(remote), local, None, Served::Session).unwrap();
+        let _session =
+            handle.place_trying(id(remote), local, None, |end| Served::Session(end, None)).unwrap();
         let born = born(&mgmt_rx);
         let Origin::Outbound { route } = &born.origin else { panic!("not placed by us") };
         route.ahead()
@@ -3250,7 +3250,7 @@ fn the_same_two_stations_on_two_ports_have_a_link_on_each() {
     assert!(dialed.inbox.frames.try_recv().is_ok());
     assert_eq!(heard.inbox.frames.try_iter().count(), 1, "only the call that made it");
     let _again = handle.dial(on(UHF), vec![], None, &[]).expect("handed to the link on uhf");
-    assert!(matches!(heard.inbox.attach.try_recv(), Ok(Served::Session(_))));
+    assert!(matches!(heard.inbox.attach.try_recv(), Ok(Served::Session(..))));
     assert!(dialed.inbox.attach.try_recv().is_err());
 }
 
@@ -3732,7 +3732,8 @@ fn placing_on(
     key: LinkKey,
     if_linked: IfLinked,
 ) -> Result<crate::session::Session, CallRefused> {
-    handle.place_on(key, Route::through(vec![]), None, |params| params, Served::Session, if_linked)
+    let serve = |end| Served::Session(end, None);
+    handle.place_on(key, Route::through(vec![]), None, |params| params, serve, if_linked)
 }
 
 #[test]
@@ -3745,7 +3746,7 @@ fn placing_a_link_that_is_there_rides_it_or_is_refused_as_already_linked_as_aske
     assert_eq!(placing_on(&handle, key, IfLinked::Refuse).err(), Some(CallRefused::AlreadyLinked));
     assert!(inbox.attach.try_recv().is_err(), "nothing rides the link");
     assert!(placing_on(&handle, key, IfLinked::Ride).is_ok());
-    assert!(matches!(inbox.attach.try_recv(), Ok(Served::Session(_))));
+    assert!(matches!(inbox.attach.try_recv(), Ok(Served::Session(..))));
 }
 
 const PEER: &str = "W2VY-1";
@@ -4190,7 +4191,7 @@ fn a_call_whose_link_ends_while_it_rings_is_given_a_new_link_when_accepted() {
     let _session = answered(held);
     let called = born(&mgmt_rx);
     assert_eq!(called.key, key);
-    assert!(matches!(*called.served, Served::Session(_)));
+    assert!(matches!(*called.served, Served::Session(..)));
     assert_eq!(called.inbox.frames.try_recv().map(|frame| frame.encode()), Ok(sabm));
 }
 

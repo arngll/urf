@@ -541,7 +541,7 @@ impl Held {
                     inbox: Box::new(inbox),
                     link_params: Box::new(params.answering(&settings)),
                     origin,
-                    served: Box::new(Served::Session(attachment)),
+                    served: Box::new(Served::Session(attachment, paclen(&settings))),
                 });
             }
             refused @ (InsertOutcome::Held
@@ -672,7 +672,7 @@ impl Origin {
 pub(crate) enum Served {
     Nobody,
     /// The session that placed the call.
-    Session(crate::session::Attachment),
+    Session(crate::session::Attachment, Option<NonZeroU16>),
     /// The router, which placed the link to a neighbor node.
     Router(crate::session::Attachment),
     /// ROSE, which placed the link to a ROSE neighbor.
@@ -681,8 +681,11 @@ pub(crate) enum Served {
     Called(crate::session::Attachment, Box<urf::ax25::codec::Addressed>, Settings<Setting>),
 }
 
-fn serving(carries: Carries) -> impl FnOnce(session::Attachment) -> Served {
-    move |attachment| Served::Session(attachment.carrying(carries))
+fn serving(
+    carries: Carries,
+    paclen: Option<NonZeroU16>,
+) -> impl FnOnce(session::Attachment) -> Served {
+    move |attachment| Served::Session(attachment.carrying(carries), paclen)
 }
 
 /// Parameters in [`Command::NewLink`] for link thread construction.
@@ -695,7 +698,6 @@ pub(crate) struct LinkParams {
     pub(crate) dama_slave: bool,
     pub(crate) version: protocol::ax25::Version,
     pub(crate) call_tries: Option<std::num::NonZeroU8>,
-    pub(crate) paclen: Option<NonZeroU16>,
     pub(crate) window: Option<Window<127>>,
     pub(crate) least_receive_limit: u16,
     pub(crate) segment_unnegotiated: bool,
@@ -757,7 +759,6 @@ impl LinkParams {
         Self {
             params: tuned(self.params, settings),
             kill_timeout: idle_for(self.kill_timeout, settings),
-            paclen: paclen(settings),
             window: window(settings),
             ..self
         }
@@ -1581,7 +1582,7 @@ impl Handle {
             return;
         }
         let origin = Origin::Access { route: route.clone() };
-        let served = Served::Session(attachment.carrying(Carries::RoseUser));
+        let served = Served::Session(attachment.carrying(Carries::RoseUser), None);
         if let Some(heard) = self.open_inbound(heard, origin, served, &Settings::default()) {
             self.refuse_along(heard, route);
         }
@@ -2109,7 +2110,6 @@ impl Handle {
             // says otherwise for this peer.
             version: mac.peer_versions().get(&key.remote).copied().unwrap_or_default(),
             call_tries: None,
-            paclen: None,
             window: None,
             least_receive_limit: mac.least_receive_limit(key.remote),
             segment_unnegotiated: mac.neighbor_has(key.remote, Workaround::SegmentUnnegotiated),
@@ -2192,7 +2192,7 @@ impl Handle {
         route: Route,
     ) -> Result<session::Session, CallRefused> {
         let key = LinkKey { port, remote, local };
-        let serve = serving(Carries::RoseUser);
+        let serve = serving(Carries::RoseUser, None);
         self.place_on(key, route, None, |params| params, serve, IfLinked::Ride)
     }
 
@@ -2210,7 +2210,8 @@ impl Handle {
     ) -> Result<session::Session, CallRefused> {
         let asked = |params: LinkParams| params.dialing(settings);
         let carries = if every_pid(settings) { self.every_pid_of(&key) } else { Carries::OnePid };
-        self.place_on(key, Route::through(via), given, asked, serving(carries), IfLinked::Ride)
+        let serve = serving(carries, paclen(settings));
+        self.place_on(key, Route::through(via), given, asked, serve, IfLinked::Ride)
     }
 
     pub(crate) fn dial_along(
@@ -2222,7 +2223,8 @@ impl Handle {
     ) -> Result<session::Session, CallRefused> {
         let asked = |params: LinkParams| params.dialing(settings);
         let carries = if every_pid(settings) { Carries::Digipeated } else { Carries::OnePid };
-        self.place_on(key, route, given, asked, serving(carries), IfLinked::Refuse)
+        let serve = serving(carries, paclen(settings));
+        self.place_on(key, route, given, asked, serve, IfLinked::Refuse)
     }
 
     pub(crate) fn dial_under(
@@ -2233,7 +2235,7 @@ impl Handle {
         settings: &[Setting],
         pid: urf::ax25::wire::ClientPid,
     ) -> Result<session::Session, CallRefused> {
-        let asked = |params: LinkParams| LinkParams { paclen: None, ..params.dialing(settings) };
+        let asked = |params: LinkParams| params.dialing(settings);
         let serve = move |attachment| Served::Circuit(pid, attachment, paclen(settings));
         self.place_on(key, Route::through(via), given, asked, serve, IfLinked::Ride)
     }

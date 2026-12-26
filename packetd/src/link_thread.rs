@@ -48,11 +48,12 @@ struct User {
     end: session::Attachment,
     told_up: bool,
     taken: u64,
+    paclen: Option<NonZeroU16>,
 }
 
 impl User {
-    fn new(end: session::Attachment) -> Self {
-        Self { end, told_up: false, taken: 0 }
+    fn new(end: session::Attachment, paclen: Option<NonZeroU16>) -> Self {
+        Self { end, told_up: false, taken: 0, paclen }
     }
 
     fn tell_up(&mut self, up: session::Established) -> Result<bool, session::Gone> {
@@ -74,13 +75,12 @@ struct Owned {
 struct Circuit {
     user: User,
     dropped: u64,
-    paclen: Option<NonZeroU16>,
     leaving: bool,
 }
 
 impl Circuit {
     fn new(end: session::Attachment, paclen: Option<NonZeroU16>) -> Self {
-        Self { user: User::new(end), dropped: 0, paclen, leaving: false }
+        Self { user: User::new(end, paclen), dropped: 0, leaving: false }
     }
 
     fn take(&mut self, received: session::Received) {
@@ -118,7 +118,7 @@ impl Circuit {
 
 impl Owned {
     fn new(end: session::Attachment) -> Self {
-        Self { user: User::new(end), in_use: true }
+        Self { user: User::new(end, None), in_use: true }
     }
 }
 
@@ -140,7 +140,6 @@ pub(crate) struct LinkThread {
     timing: Timing,
     /// The session using this link, once one is attached.
     session: Option<User>,
-    paclen: Option<NonZeroU16>,
     /// The router's end of this link, for NET/ROM: made with the
     /// first NET/ROM frame tapped off the link, or given when the
     /// router placed the link.  Its writes go down the link like the
@@ -484,7 +483,6 @@ impl LinkThread {
                 carrier,
             },
             session: None,
-            paclen: born.link_params.paclen,
             owners: [None, None],
             circuits: BTreeMap::new(),
             queued: Queued::default(),
@@ -547,9 +545,9 @@ impl LinkThread {
     /// If the link is already up, the session is told so at once: it
     /// must never have to infer the connection from the first byte.
     /// A link still coming up tells the session when it does.
-    pub(crate) fn attach(&mut self, session: session::Attachment) {
+    pub(crate) fn attach(&mut self, session: session::Attachment, paclen: Option<NonZeroU16>) {
         let up = self.is_up();
-        self.session = Some(User::new(session));
+        self.session = Some(User::new(session, paclen));
         self.figures.resets = 0;
         if up {
             self.timing.last_data = Some(self.timing.now);
@@ -564,7 +562,7 @@ impl LinkThread {
     pub(crate) fn serve(&mut self, served: switch::Served) {
         match served {
             switch::Served::Nobody => {}
-            switch::Served::Session(session) => self.serve_session(session),
+            switch::Served::Session(session, paclen) => self.serve_session(session, paclen),
             switch::Served::Called(session, frame, settings) => {
                 self.serve_called(session, *frame, &settings);
             }
@@ -582,13 +580,13 @@ impl LinkThread {
         }
     }
 
-    fn serve_session(&mut self, session: session::Attachment) {
+    fn serve_session(&mut self, session: session::Attachment, paclen: Option<NonZeroU16>) {
         if self.session.is_some() {
             session.send_closed(session::Closed::AlreadyLinked);
         } else if self.has_owner() {
             session.send_closed(session::Closed::InternodeLink);
         } else {
-            self.attach(session);
+            self.attach(session, paclen);
             self.call_if_settling();
         }
     }
@@ -601,9 +599,8 @@ impl LinkThread {
     ) {
         self.ctx.ask(|params| switch::tuned(params, settings));
         self.timing.kill_timeout = switch::idle_for(self.timing.kill_timeout, settings);
-        self.paclen = switch::paclen(settings);
         self.hold_at_most(switch::window(settings));
-        self.attach(session);
+        self.attach(session, switch::paclen(settings));
         self.handle_frame(frame);
     }
 
@@ -1168,23 +1165,7 @@ impl LinkThread {
     }
 
     fn paclen_asked(&self, by: Writer) -> Option<NonZeroU16> {
-        match by {
-            Writer::Text => self.paclen,
-            Writer::Client(pid) => self.circuits.get(&pid).and_then(|circuit| circuit.paclen),
-            Writer::Layer3(_) => None,
-        }
-    }
-
-    fn set_paclen(&mut self, by: Writer, paclen: Option<NonZeroU16>) {
-        match by {
-            Writer::Text => self.paclen = paclen,
-            Writer::Client(pid) => {
-                if let Some(circuit) = self.circuits.get_mut(&pid) {
-                    circuit.paclen = paclen;
-                }
-            }
-            Writer::Layer3(_) => {}
-        }
+        self.users().find(|(writer, _)| *writer == by).and_then(|(_, user)| user.paclen)
     }
 
     fn handle_request(&mut self, request: session::Request, by: Writer) {
@@ -1214,7 +1195,9 @@ impl LinkThread {
     fn set(&mut self, setting: &Setting, by: Writer) {
         match setting {
             Setting::Paclen(_) => {
-                self.set_paclen(by, switch::paclen(std::slice::from_ref(setting)));
+                if let Some(user) = self.user_mut(by) {
+                    user.paclen = switch::paclen(std::slice::from_ref(setting));
+                }
             }
             Setting::Window(_) => self.hold_at_most(switch::window(std::slice::from_ref(setting))),
             Setting::Idle(idle) => {
@@ -1327,7 +1310,7 @@ impl LinkThread {
 
     fn asked_behind(&self, first: &Written) -> Vec<session::Asked> {
         let next_is_asked = first.by == Writer::Text
-            && first.paclen == self.paclen
+            && first.paclen == self.paclen_asked(Writer::Text)
             && self.queued.again.iter().all(|next| next.joins(first));
         match &self.session {
             Some(text) if next_is_asked => text.end.take_waiting(),
@@ -2095,9 +2078,8 @@ impl LinkThread {
                     port = %self.port_name, remote = %self.key.remote, local = %self.key.local,
                     "connection offered"
                 );
-                self.session = Some(User::new(attachment));
+                self.session = Some(User::new(attachment, None));
                 self.timing.last_data = Some(self.timing.now);
-                self.paclen = None;
                 self.figures.resets = 0;
                 true
             }

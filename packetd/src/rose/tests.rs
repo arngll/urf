@@ -2209,7 +2209,7 @@ fn link_to_the_user(
 ) -> (crate::switch::LinkKey, crate::switch::Origin, crate::session::Attachment) {
     match mgmt_rx.try_recv() {
         Ok(crate::switch::Command::NewLink(born)) => match *born.served {
-            crate::switch::Served::Session(attachment) => (born.key, born.origin, attachment),
+            crate::switch::Served::Session(attachment, _) => (born.key, born.origin, attachment),
             _ => panic!("a link for a session"),
         },
         other => panic!("expected a link to the user, got {other:?}"),
