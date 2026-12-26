@@ -96,10 +96,20 @@ some countries write a space in the postal code, so the broadcast says
 the first word of the name and leaves the spaces out of the postal code.
 Dan Cross at SW1A 1AA is thus `SW1A1AA Dan`.  If the line had the whole
 name, a reader would take the rest of it for the start of the QTH.  The
-record and the profile keep both as they were given.  A broadcast stops
-at a hundred thousand octets, and the records it did not reach are left
-for the next one.  The format of the line is fixed, because other BBSs
-read it.  Everything described in the sections above is our own choice.
+record and the profile keep both as they were given.
+
+A QTH is one line of text, but a user's command and a line that a partner
+sent can have a carriage return in it, and a reader of the broadcast that
+ends a line at a carriage return would take what follows for a line about
+another station.  `userd` therefore puts a space in place of each control
+character of a QTH (`urf_mail::one_line`, the rule for a subject) when it
+takes a change to a profile or an update to a record, and what it keeps
+can be written as it is.
+
+A broadcast stops at a hundred thousand octets, and the records it did
+not reach are left for the next one.  The format of the line is fixed,
+because other BBSs read it.  Everything described in the sections above
+is our own choice.
 
 ## Taking part
 

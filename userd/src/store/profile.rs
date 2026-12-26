@@ -215,6 +215,7 @@ fn do_change(
     now: Timestamp,
 ) -> Result<(), StoreError> {
     let profile::Change { name, homebbs, qth, zip, page_len, expert } = change;
+    let qth = qth.map(|qth| urf_mail::one_line(&qth));
     let anything_offered = name.is_some() || homebbs.is_some() || qth.is_some() || zip.is_some();
     let offered = wp::UpdateInfo {
         name: name.clone(),

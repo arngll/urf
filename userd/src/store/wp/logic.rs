@@ -75,7 +75,7 @@ pub(crate) fn apply_update(
     changed |= Copies { stated: &mut record.first_homebbs, heard: &mut record.second_homebbs }
         .take(&info.homebbs, from_the_station, Option::is_none);
     changed |= Copies { stated: &mut record.first_qth, heard: &mut record.second_qth }.take(
-        &said(&info.qth),
+        &urf_mail::one_line(&said(&info.qth)),
         from_the_station,
         String::is_empty,
     );

@@ -16,7 +16,7 @@ pub mod message;
 pub use delivery::Attachment;
 pub use delivery::Delivery;
 
-fn one_line(text: &str) -> String {
+pub fn one_line(text: &str) -> String {
     text.chars().map(|c| if c.is_control() { ' ' } else { c }).collect()
 }
 
