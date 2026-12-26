@@ -1459,14 +1459,13 @@ impl LinkThread {
             return;
         }
         self.quiescing = Quiescing::Asked;
-        if matches!(self.link, Link::AwaitingRelease(_)) || self.finished() {
+        if self.finished() {
             return;
         }
         info!(
             port = %self.port_name, remote = %self.key.remote, local = %self.key.local,
             "packetd is stopping; disconnecting"
         );
-        self.ends_as = Some(session::Closed::DaemonShutdown);
         self.handle_event(Event::DisconnectRequest);
     }
 
@@ -1521,7 +1520,7 @@ impl LinkThread {
             unread.iter().for_each(|received| self.discard(received));
         }
         self.leave_if_finished();
-        attached.finish(unread.into(), why);
+        attached.finish(unread.into(), self.ended_here(why));
     }
 
     fn take_the_window(&mut self) {
@@ -1537,7 +1536,7 @@ impl LinkThread {
         self.queued.drop_text();
         self.end_text();
         if self.session.is_some() {
-            self.close_session(session::Closed::Normal);
+            self.link_ended_here(session::Closed::Normal);
         }
     }
 
@@ -1795,7 +1794,7 @@ impl LinkThread {
             return;
         }
         if let Some(circuit) = self.circuits.remove(&pid) {
-            circuit.close(session::Closed::Normal);
+            circuit.close(self.ended_here(session::Closed::Normal));
         }
         self.hang_up_if_unused();
     }
@@ -1813,7 +1812,7 @@ impl LinkThread {
         self.queued.drop_from(by);
         self.forget_acknowledged();
         if let Some(circuit) = self.circuits.remove(&pid) {
-            circuit.close(session::Closed::Normal);
+            circuit.close(self.ended_here(session::Closed::Normal));
         }
         if self.has_no_user() && self.queued.all_from(by) {
             self.handle_event(Event::DisconnectRequest);
@@ -2483,7 +2482,7 @@ impl LinkThread {
         if self.session.is_some() {
             self.release_session(session::Closed::Idle);
         }
-        self.close_circuits(session::Closed::Idle);
+        self.close_circuits(self.ended_here(session::Closed::Idle));
     }
 }
 
@@ -2636,7 +2635,7 @@ impl LinkThread {
             }
             Indication::DisconnectConfirm => {
                 info!(port = %self.port_name, %remote, %local, "disconnect confirmed");
-                self.close_session(session::Closed::Normal);
+                self.link_ended_here(session::Closed::Normal);
             }
             Indication::Data { pid, data } => {
                 self.deliver_last(pid, data);
@@ -2685,11 +2684,10 @@ impl LinkThread {
 
     fn link_error(&mut self, code: ErrorCode) {
         if let Some(fatal) = code.fatal() {
-            let why = match fatal {
-                Fatal::RetriesExhausted => session::Closed::Timeout,
-                Fatal::NoMachine => session::Closed::LinkFailure,
-            };
-            self.close_session(why);
+            match fatal {
+                Fatal::RetriesExhausted => self.link_ended_here(session::Closed::Timeout),
+                Fatal::NoMachine => self.close_session(session::Closed::LinkFailure),
+            }
         } else if matches!(code, ErrorCode::F) {
             // The peer's SABM(E) on a link that was up: the
             // link is up again, from zero.
@@ -2697,10 +2695,21 @@ impl LinkThread {
         }
     }
 
+    fn link_ended_here(&mut self, why: session::Closed) {
+        let why = self.ends_as.take().unwrap_or(why);
+        self.close_session(self.ended_here(why));
+    }
+
+    fn ended_here(&self, why: session::Closed) -> session::Closed {
+        match self.quiescing {
+            Quiescing::No => why,
+            Quiescing::WhenSent | Quiescing::Asked => session::Closed::DaemonShutdown,
+        }
+    }
+
     /// Tell the session, and the router, the link is down, once: the
     /// session after what it has not yet read.
     fn close_session(&mut self, why: session::Closed) {
-        let why = self.ends_as.take().unwrap_or(why);
         self.session_connected = false;
         self.report_figures();
         self.figures = session::Figures::default();

@@ -5969,23 +5969,34 @@ calls, and then each link thread sends what it was given and then DISC,
 and ends when the far end answers.  All of it has the `disconnect-within`
 of the `node` stanza, and a second signal ends it early.
 
-The session of a circuit or a call that ends in that time hears one of two
-things.  When the far end ended it first, by a disconnect, a clear or a
-reset, the session is told what the far end did.  When it ended on our
-side, the session is told that packetd is stopping, whether the disconnect
-was acknowledged, T1, N2, T2 or the goodbye's time ran out, or the circuit
-had been idle for too long: the timer says only how the disconnect ended,
-and stopping is why there was one.  The same is told of a circuit that was
-already being disconnected when packetd was asked to stop, because its
-session had hung up or because it was idle, so that nothing has to remember
-which came first.  The protocols' machines know nothing of this.
-`Rose::call_closed` and the router's handling of `Indication::Closed`, where
-the reason a machine gives becomes the reason a session is told, each apply
-it.  They are two places because each machine has a `Closed` of its own, and
-because a session is told `Normal` both of a disconnect of ours and of one
-of the far end's, so past that point the two cannot be told apart.  A link
-that fails under a ROSE call is still told as a link failure
-(urf-ln5.19.40).
+The session of an AX.25 link, a NET/ROM circuit or a ROSE call that ends
+in that time hears one of two things.  When the far end ended it first, by
+a disconnect, a clear or a reset, the session is told what the far end did.
+When it ended on our side, the session is told that packetd is stopping,
+whether the disconnect was acknowledged, T1, N2, T2 or the goodbye's time
+ran out, or the circuit had been idle for too long: the timer says only how
+the disconnect ended, and stopping is why there was one.  The same is told
+of a circuit that was already being disconnected when packetd was asked to
+stop, because its session had hung up or because it was idle, so that
+nothing has to remember which came first.  It is told as well of a text or
+PID circuit that ends while others still use its link.  A link that fails,
+under a ROSE call or under its own session, is still told as a link failure
+(urf-ln5.19.40, urf-ln5.62).
+
+The protocols' machines know nothing of this.  It is applied where what a
+machine says becomes the reason a session is told: `Rose::call_closed`, the
+router's handling of `Indication::Closed`, and `LinkThread::ended_here`.
+They are three places because a session is told `Normal` both of a
+disconnect of ours and of one of the far end's, so past that point the two
+cannot be told apart, and before it each protocol says why it ended in its
+own terms.  NET/ROM and ROSE each have a `Closed`, and the AX.25 machine has
+none: its indications say how a link ended, and the link thread itself ends
+a circuit whose link stays up.
+
+A link whose DISC went because the peer sent an FRMR would be asked for
+again once the peer let it go.  When packetd is stopping it is not: the
+quiesce is a disconnect request to it as to any other link, which forgets
+that it was to be asked for again and sends no second DISC.
 
 **Shutdown order** is what keeps the rest prompt: the router and the
 ROSE switch end, then the management thread clears the link table, so
