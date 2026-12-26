@@ -9,7 +9,6 @@ mod xid;
 use urf_protocol::ax25::{ControlField, UnnumberedKind};
 
 use crate::arngll;
-use crate::monitor::layer3::Layer3;
 use crate::monitor::wire::{Direction, Event, Observed, Seen};
 use crate::monitor::{self, Frame};
 use crate::port;
@@ -119,7 +118,7 @@ fn information_lines(frame: &Frame) -> Vec<String> {
 }
 
 fn said_lines(frame: &Frame) -> Vec<String> {
-    if let Some(layer3) = frame.pid.and_then(|pid| Layer3::read(pid, &frame.info)) {
+    if let Some(layer3) = frame.layer3() {
         return layer3::lines(&layer3);
     }
     match frame.pid.map(u8::from) {

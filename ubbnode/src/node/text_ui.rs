@@ -307,15 +307,15 @@ impl TextUi {
     }
 
     /// The text LISTEN shows for a heard frame, or `None` if the session
-    /// does not listen to the port it was heard on or is on the link the
-    /// frame belongs to.
+    /// does not listen to the port it was heard on or is on the link or
+    /// the circuit the frame belongs to.
     fn listened(packet: &urf::packetd::Protocol, event: &Event, state: &State) -> Option<String> {
         let Event::Observed(seen) = event else {
             return None;
         };
         let decoded = urf::monitor::DecodedFrame::read(seen)?;
         let num = urf::transport::numbered(&packet.ports(), &seen.port)?;
-        if !state.listen.contains(num) || state.is_on_the_link_of(seen) {
+        if !state.listen.contains(num) || state.is_carried_in(seen) {
             return None;
         }
         Some(format!("{}\n", decoded.full_text))

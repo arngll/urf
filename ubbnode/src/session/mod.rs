@@ -28,7 +28,7 @@ pub(crate) use urf::circuit::Delivered;
 use urf::circuit::Outbound;
 use urf::monitor::wire::Observed;
 use urf::port;
-use urf::session::Link;
+use urf::session::Info;
 use urf::station;
 use urf::transport::Protocol;
 use userd_client::auth::{FailedLogins, Role, Roles};
@@ -218,7 +218,7 @@ pub(crate) struct State {
     sessions: Sessions,
     doing: Option<doing::Doing>,
     outbound: Option<Arc<dyn Outbound>>,
-    link: Option<Link>,
+    call: Option<Info>,
     /// The ports that LISTEN monitors for this session.
     pub listen: PortSet,
     /// The packet length for this session, or the default if PACLEN has not
@@ -245,7 +245,7 @@ impl State {
             sessions,
             doing: None,
             outbound: None,
-            link: None,
+            call: None,
             listen: PortSet::default(),
             paclen: Paclen::default(),
             idle_timeout: Self::DEFAULT_IDLE_TIMEOUT,
@@ -272,12 +272,12 @@ impl State {
         Self { outbound, ..self }
     }
 
-    pub(crate) fn on_link(self, link: Option<Link>) -> Self {
-        Self { link, ..self }
+    pub(crate) fn on_call(self, call: Option<Info>) -> Self {
+        Self { call, ..self }
     }
 
-    pub(crate) fn is_on_the_link_of(&self, seen: &Observed) -> bool {
-        self.link.as_ref().is_some_and(|link| link::carries(link, seen))
+    pub(crate) fn is_carried_in(&self, seen: &Observed) -> bool {
+        self.call.as_ref().is_some_and(|call| link::carries(call, seen))
     }
 
     pub(crate) fn sessions(&self) -> &Sessions {

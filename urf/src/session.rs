@@ -49,6 +49,15 @@ impl Info {
         (self.protocol == Protocol::Ax25).then_some(&self.link.port)
     }
 
+    pub fn nodes(&self) -> Option<[station::Id; 2]> {
+        match (self.protocol, &self.local, &self.remote) {
+            (Protocol::Netrom, Address::Station(local), Address::Station(remote)) => {
+                Some([*local, *remote])
+            }
+            _ => None,
+        }
+    }
+
     pub fn caller(&self) -> Option<station::Id> {
         self.user.or_else(|| self.remote.station())
     }

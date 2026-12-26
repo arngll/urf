@@ -5,6 +5,7 @@ use std::fmt;
 use bytes::Bytes;
 use urf_protocol::ax25::{ControlField, Pid, UnnumberedKind};
 
+use crate::monitor::layer3::Layer3;
 use crate::station;
 
 pub mod layer3;
@@ -35,6 +36,10 @@ impl Frame {
             self.control,
             ControlField::I { .. } | ControlField::U { kind: UnnumberedKind::Ui, .. }
         )
+    }
+
+    pub fn layer3(&self) -> Option<Layer3> {
+        self.pid.and_then(|pid| Layer3::read(pid, &self.info))
     }
 
     pub fn frame_type(&self) -> String {

@@ -232,7 +232,7 @@ struct State {
     sessions: Sessions,
     doing: Option<Doing>,
     outbound: Option<Arc<dyn Outbound>>, // how much output has gone
-    link: Option<Link>,     // the AX.25 link the caller is on
+    call: Option<Info>,     // the call packetd handed over
     listen: PortSet,
     paclen: Paclen,
     idle_timeout: Duration,
@@ -373,19 +373,36 @@ body after SEND.  `aside` is what the UI does while waiting for a line.
 The node prints frames heard on the ports LISTEN named, and the BBS
 hangs up when a forwarding partner never answers its SID.
 
-LISTEN leaves out the frames of the AX.25 link that carries the session,
-in both directions.  Each line printed goes out in a frame on that link,
-and printing that frame would send another, without end.  The link is a
-port, our address on it and the address at its other end, as packetd gave
-them with the call (`urf::session::Link`).  For a caller on AX.25 those
-are the address called and the caller's own.  For a caller over NET/ROM or
-ROSE they are the two ends of the link to the neighbor the call came
-through, so the frames of every other circuit on that link are left out
-too.  The session keeps the link it was given when the call came, but
-packetd sends what a NET/ROM circuit carries by its best route to the
-caller's node.  If that route goes to another neighbor, the caller is
-still shown the frames that carry their own output.  A caller who came by
-SSH, telnet or the web is on no such link and is shown everything.
+LISTEN leaves out the frames that carry the session, in both directions.
+Each line printed goes out in a frame, and printing that frame would send
+another, without end.  The session keeps the call it answered, as packetd
+described it (`urf::session::Info`), and compares each frame with that.
+
+The frames of the AX.25 link that the call came on are left out.  The
+link is a port, our address on it and the address at its other end.  For
+a caller on AX.25 those are the address called and the caller's own.  For
+a caller over NET/ROM or ROSE they are the two ends of the link to the
+neighbor the call came through, so the frames of every other circuit on
+that link are left out too.
+
+An answered ROSE call stays on its link, but packetd sends what a NET/ROM
+circuit carries by its best route to the caller's node, which can go to
+another neighbor from the first frame on.  For a caller over NET/ROM,
+LISTEN therefore also leaves out every frame whose NET/ROM network header
+is between the node address called and the caller's node, whatever port
+and link it is on.  That includes a neighbor's transmission of the frame
+to the next node, if we hear it, and the frames of any other circuit
+between the same two addresses.
+
+Only a frame that has a network header can be recognized in this way.
+When the circuit leaves by another link than the call came on, the
+supervisory frames of that link, such as the neighbor's RR for each line
+we send, are still shown, and so is a NET/ROM frame that the link sends in
+segments.  A caller who listens to that port is then still sent a line for
+each acknowledgment of the line before.
+
+A caller who came by SSH, telnet or the web has no such call and is shown
+everything.
 
 Macro definitions belong to the command stack.  `def` opens one, and
 every line until `end` goes to it, so neither UI collects them and no

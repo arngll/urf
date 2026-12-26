@@ -12,7 +12,7 @@ use urf::circuit::{Outbound, Sender};
 use urf::monitor::wire::Event;
 use urf::packetd::{Protocol as Packetd, handed};
 use urf::retry::Backoff;
-use urf::session::Link;
+use urf::session::Info;
 use urf::stationd::Socket;
 use urf::transport::Protocol;
 use urf_term::{Mode, Tty, TtyWriter};
@@ -26,7 +26,7 @@ pub(crate) struct Terminal {
     pub(crate) tty: Tty,
     pub(crate) line: Line,
     pub(crate) outbound: Option<Arc<dyn Outbound>>,
-    pub(crate) link: Option<Link>,
+    pub(crate) call: Option<Info>,
     pub(crate) protocol: Protocol,
     pub(crate) packet: Packetd,
 }
@@ -56,8 +56,8 @@ pub(crate) async fn handed(
         tty: Tty::new(reader, writer),
         line: Line::Circuit(Carried { sender, hearing, hung_up }),
         outbound,
-        link: Some(info.link),
         protocol: info.protocol,
+        call: Some(info),
         packet: protocol,
     })
 }
@@ -74,7 +74,7 @@ pub(crate) async fn relayed(
         log::info!("cannot find packetd, so this session places no calls: {e}");
         Packetd::none()
     });
-    Terminal { tty, line: Line::Relayed, outbound: None, link: None, protocol, packet }
+    Terminal { tty, line: Line::Relayed, outbound: None, call: None, protocol, packet }
 }
 
 impl Line {

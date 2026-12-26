@@ -196,7 +196,7 @@ pub async fn run(mode: Mode, caller: Caller) -> anyhow::Result<()> {
     let forward = messagesd.forward(partners);
 
     let (monitor_tx, _) = tokio::sync::broadcast::channel(urf::monitor::MONITOR_BROADCAST_CAPACITY);
-    let Terminal { tty, line, outbound, link, protocol, packet } = match caller.arrival {
+    let Terminal { tty, line, outbound, call, protocol, packet } = match caller.arrival {
         Arrival::Handed => {
             terminal::handed(config.station.max_data_wait, monitor_tx.clone()).await?
         }
@@ -218,7 +218,7 @@ pub async fn run(mode: Mode, caller: Caller) -> anyhow::Result<()> {
         .called_over(caller.protocol)
         .seated(seat)
         .carried_by(outbound)
-        .on_link(link);
+        .on_call(call);
 
     let station =
         StationView { my_id, my_alias: config.node_alias().cloned(), config: config.clone() };
