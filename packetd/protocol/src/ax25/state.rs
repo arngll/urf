@@ -900,7 +900,7 @@ impl XidAnswered {
         if modulus != ctx.modulus() {
             return accepted(ctx, frame, modulus);
         }
-        answering(accept_connection(ctx, frame, modulus), modulus)
+        accept_connection(ctx, frame, modulus)
     }
 }
 
@@ -1099,11 +1099,7 @@ impl Windows {
     /// (ukza-831.49).  `timers`, and the lifetime timer started if it
     /// must be for that.
     pub(crate) fn answered(&mut self, modulus: Modulus, timers: Timers) -> Timers {
-        let kind = match modulus {
-            Modulus::Mod128 => UnnumberedKind::Sabme,
-            Modulus::Mod8 => UnnumberedKind::Sabm,
-        };
-        match self.tx.answered(kind) {
+        match self.tx.answered(mode_setting_command(modulus).into()) {
             Some(lifetime) => timers.and_start(TimerId::Lifetime, lifetime),
             None => timers,
         }
@@ -2118,15 +2114,8 @@ impl Connected {
     /// before the peer's first I frame, one of the link's own kind
     /// sent again because the UA was lost (ukza-831.57).
     pub(crate) fn repeats(&self, kind: UnnumberedKind) -> bool {
-        self.windows.tx.repeats(kind) || (!self.conditions.heard_numbered && kind == self.made_by())
-    }
-
-    /// The SABM(E) that makes a link at this link's modulus.
-    fn made_by(&self) -> UnnumberedKind {
-        match self.modulus() {
-            Modulus::Mod128 => UnnumberedKind::Sabme,
-            Modulus::Mod8 => UnnumberedKind::Sabm,
-        }
+        let made_by: UnnumberedKind = mode_setting_command(self.modulus()).into();
+        self.windows.tx.repeats(kind) || (!self.conditions.heard_numbered && kind == made_by)
     }
 
     /// A copy of the SABM(E) this link answered: answered again, since
@@ -2148,7 +2137,7 @@ impl Connected {
     ) -> (Connected, WindowEffects) {
         let modulus = modulus_asked_by(frame);
         ctx.start_over_after(xid, modulus);
-        let made = answering(accept_connection(ctx, frame, modulus), modulus);
+        let made = accept_connection(ctx, frame, modulus);
         self.started_over(made)
     }
 
@@ -3060,18 +3049,28 @@ fn accept_connection(
     frame: &Frame,
     modulus: Modulus,
 ) -> (Connected, WindowEffects) {
-    ctx.params = ctx.params.at(modulus);
-    let ua = response_u_echoing(ctx, Unnumbered::Ua, frame);
-    let mut connected = Connected::initial(ctx.params.reject_mode, ctx.params.window_size);
-    connected.windows.tx.hold_at_most(ctx.window());
-    connected.windows.guard_lifetime(ctx);
-    connected.windows.tx.push(ua);
+    let (mut connected, timers) = connection(ctx, modulus);
+    connected.windows.tx.push(response_u_echoing(ctx, Unnumbered::Ua, frame));
     let effects = WindowEffects {
-        timers: Timers::start(TimerId::T3, ctx.params.idle_timeout),
+        timers,
         indications: vec![Indication::Connect { remote: ctx.remote_id }],
         round_trip: RoundTrip::None,
     };
     (connected, effects)
+}
+
+/// A link that answered a SABM(E) at `modulus`, or that will answer
+/// one that crossed its own, remembering it for a frame lifetime so
+/// that a copy of it is not a reset (ukza-831.49).
+fn connection(ctx: &mut LinkContext, modulus: Modulus) -> (Connected, Timers) {
+    ctx.params = ctx.params.at(modulus);
+    let mut connected = Connected::initial(ctx.params.reject_mode, ctx.params.window_size);
+    connected.windows.tx.hold_at_most(ctx.window());
+    connected.windows.guard_lifetime(ctx);
+    // T3 watches the idle link from the start, as C4.2's UA has it.
+    let idle = Timers::start(TimerId::T3, ctx.params.idle_timeout);
+    let timers = connected.windows.answered(modulus, idle);
+    (connected, timers)
 }
 
 // ---------------------------------------------------------------------------
@@ -3080,23 +3079,11 @@ fn accept_connection(
 
 /// The link is up at `modulus`.  Nothing is negotiated here: whatever
 /// was settled before the request went out stands, which is
-/// what section 6.3.2 has a station do.  `answer` is the UA, for a
-/// link that came up by the peer's request rather than its own.
-fn came_up(
-    ctx: &mut LinkContext,
-    modulus: Modulus,
-    answer: Option<Frame>,
-) -> (Connected, WindowEffects) {
-    ctx.params = ctx.params.at(modulus);
-    let mut connected = Connected::initial(ctx.params.reject_mode, ctx.params.window_size);
-    connected.windows.tx.hold_at_most(ctx.window());
-    connected.windows.guard_lifetime(ctx);
-    if let Some(answer) = answer {
-        connected.windows.tx.push(answer);
-    }
-    // T3 watches the idle link from the start, as C4.2's UA has it.
+/// what section 6.3.2 has a station do.
+fn came_up(ctx: &mut LinkContext, modulus: Modulus) -> (Connected, WindowEffects) {
+    let (connected, timers) = connection(ctx, modulus);
     let effects = WindowEffects {
-        timers: Timers::stop(TimerId::T1).and_start(TimerId::T3, ctx.params.idle_timeout),
+        timers: Timers::stop(TimerId::T1).then(timers),
         indications: vec![Indication::ConnectConfirm],
         ..WindowEffects::NONE
     };
@@ -3134,8 +3121,17 @@ fn collided_alike(
     frame: &Frame,
     modulus: Modulus,
 ) -> (Connected, WindowEffects) {
-    let ua = response_u_echoing(ctx, Unnumbered::Ua, frame);
-    answering(came_up(ctx, modulus, Some(ua)), modulus)
+    let (mut connected, effects) = came_up(ctx, modulus);
+    connected.windows.tx.push(response_u_echoing(ctx, Unnumbered::Ua, frame));
+    (connected, effects)
+}
+
+/// The SABM(E) that makes a link at `modulus`.
+fn mode_setting_command(modulus: Modulus) -> Unnumbered {
+    match modulus {
+        Modulus::Mod8 => Unnumbered::Sabm,
+        Modulus::Mod128 => Unnumbered::Sabme,
+    }
 }
 
 fn modulus_asked_by(frame: &Frame) -> Modulus {
@@ -3149,19 +3145,7 @@ fn modulus_asked_by(frame: &Frame) -> Modulus {
 /// the link remembers for a frame lifetime.
 fn accepted(ctx: &mut LinkContext, frame: &Frame, modulus: Modulus) -> (Connected, WindowEffects) {
     ctx.start_over(modulus);
-    let link = accept_connection(ctx, frame, modulus);
-    answering(link, modulus)
-}
-
-/// A link that answered a SABM(E) at `modulus`, or that will answer
-/// one that crossed its own, remembering it for a frame lifetime so
-/// that a copy of it is not a reset (ukza-831.49).
-fn answering(
-    (mut connected, mut effects): (Connected, WindowEffects),
-    modulus: Modulus,
-) -> (Connected, WindowEffects) {
-    effects.timers = connected.windows.answered(modulus, effects.timers);
-    (connected, effects)
+    accept_connection(ctx, frame, modulus)
 }
 
 /// What an unnumbered frame costs on the air beside its information:
@@ -3189,21 +3173,19 @@ fn asked_again(
     indications: Vec<Indication>,
 ) -> ConnectRequestResult {
     ctx.start_over(modulus);
-    let effects = |kind| Effects {
-        transmit: vec![command_u(ctx, kind)],
+    let effects = Effects {
+        transmit: vec![command_u(ctx, mode_setting_command(modulus))],
         timers: timers.and_start(TimerId::T1, ctx.timing.t1()),
         indications,
         round_trip: RoundTrip::None,
     };
     match modulus {
-        Modulus::Mod8 => ConnectRequestResult::Sabm(
-            SabmSent { after_frmr: true, ..SabmSent::new() },
-            effects(Unnumbered::Sabm),
-        ),
-        Modulus::Mod128 => ConnectRequestResult::Sabme(
-            SabmeSent { after_frmr: true, ..SabmeSent::new() },
-            effects(Unnumbered::Sabme),
-        ),
+        Modulus::Mod8 => {
+            ConnectRequestResult::Sabm(SabmSent { after_frmr: true, ..SabmSent::new() }, effects)
+        }
+        Modulus::Mod128 => {
+            ConnectRequestResult::Sabme(SabmeSent { after_frmr: true, ..SabmeSent::new() }, effects)
+        }
     }
 }
 
@@ -3265,14 +3247,12 @@ impl XidSent {
             return no_negotiation(ctx);
         };
         ctx.agree(ours.negotiate(&peer));
-        let told = |effects: Effects| Effects { indications: doubted(&peer), ..effects };
-        match ctx.params.modulus() {
-            Modulus::Mod128 => {
-                ConnectRequestResult::Sabme(SabmeSent::new(), told(ask(ctx, Unnumbered::Sabme)))
-            }
-            Modulus::Mod8 => {
-                ConnectRequestResult::Sabm(SabmSent::new(), told(ask(ctx, Unnumbered::Sabm)))
-            }
+        let modulus = ctx.params.modulus();
+        let effects =
+            Effects { indications: doubted(&peer), ..ask(ctx, mode_setting_command(modulus)) };
+        match modulus {
+            Modulus::Mod128 => ConnectRequestResult::Sabme(SabmeSent::new(), effects),
+            Modulus::Mod8 => ConnectRequestResult::Sabm(SabmSent::new(), effects),
         }
     }
 
@@ -3494,7 +3474,7 @@ impl<M: Asked> Asking<M> {
         if self.disconnect_requested {
             return Reply::Released(AwaitingRelease::new(), ask(ctx, Unnumbered::Disc));
         }
-        let made = answering(came_up(ctx, M::MODULUS, None), M::MODULUS);
+        let made = came_up(ctx, M::MODULUS);
         self.up(ctx, made)
     }
 
