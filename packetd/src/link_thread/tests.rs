@@ -266,6 +266,7 @@ fn frame_of(from_link: switch::FromLink) -> switch::Tapped {
     match from_link {
         switch::FromLink::Frame(tapped) => tapped,
         switch::FromLink::Up(via) => panic!("a frame, not that the link to {} is up", via.id),
+        nodes @ switch::FromLink::Nodes { .. } => panic!("a frame off a link, not {nodes:?}"),
     }
 }
 
@@ -2675,7 +2676,7 @@ fn n7lem_answers(lt: &mut LinkThread, frame_tx: &FrameTx) {
 fn next_link_up(rose_rx: &crossbeam_channel::Receiver<switch::FromLink>) -> Option<Via<port::Num>> {
     match rose_rx.try_recv().ok()? {
         switch::FromLink::Up(via) => Some(via),
-        switch::FromLink::Frame(tapped) => panic!("a link up, not {tapped:?}"),
+        other => panic!("a link up, not {other:?}"),
     }
 }
 

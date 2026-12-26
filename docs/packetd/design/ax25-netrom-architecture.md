@@ -230,9 +230,10 @@ control field is one byte under either modulus, so
 `Addressed::unnumbered` tells the switch whether a frame asks for a
 connection, and for which version, before any link exists, and
 `Addressed::ui` gives a UI frame's parts, its addresses, its PID and
-its information sliced from the frame's own bytes, for the datagram
-subscribers and the duplicate check of a digipeat by alias, without a
-parse that could fail.
+its information sliced from the frame's own bytes, for the endpoints
+that listen for UI frames, the router's NODES broadcasts and the
+duplicate check of a digipeat by alias, without a parse that could
+fail.
 
 Discrimination heuristic:
 - AX.25: the first 6 bytes of the destination address have bit 0 = 0
@@ -3846,15 +3847,20 @@ has a `netrom` block and the identity names a NET/ROM node; without
 them there is no router.
 
 **Inputs.**  NET/ROM frames come off links as `switch::Tapped`,
-through the tap every link is given at birth.  NODES broadcasts come
-from the switch, which knows them by their PID and destination.  The session server
-sends commands through `router::Handle`: a circuit to place, an
+through the tap every link is given at birth.  A NODES broadcast comes
+on no link, so the switch itself puts it in the same tap, as
+`switch::FromLink::Nodes`, with the station and port it was heard from.
+The switch knows a broadcast by its PID and destination, and passes it
+on only while the port that heard it has a NET/ROM node, so that none
+waits in the tap for a router started later.  It does not wait for room:
+a broadcast that finds the tap full is dropped and counted.  The session
+server sends commands through `router::Handle`: a circuit to place, an
 application to advertise or withdraw, the addresses that are the
 station's own, the table to read, shutdown.
 Circuit sessions' requests come on their attachments.  The router
 selects on the tap, the commands, and every served circuit's
 requests while that circuit has room; the neighbor links' readers
-and the NODES heard are polled every 200 ms.
+are polled every 200 ms.
 
 **A frame off a link** first teaches the table the way it came
 (`Table::learn`, LinBPQ's CHECKL3TABLES).  A frame for a callsign an

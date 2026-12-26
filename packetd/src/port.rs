@@ -322,6 +322,10 @@ impl Mac {
         answers.netrom == Some(id) || answers.rose == Some(id)
     }
 
+    pub(crate) fn runs_netrom(&self) -> bool {
+        self.answering().netrom.is_some()
+    }
+
     /// The port a frame this one digipeats leaves by, when the
     /// operator said it is another: a station between two radios
     /// repeats from one to the other.

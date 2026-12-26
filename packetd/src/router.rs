@@ -7,7 +7,7 @@
 //! tapped off links come in as [`switch::Tapped`]; the table says
 //! whether each is for this node, for a neighbor, or spent, and a
 //! frame for this node goes to its circuit.  NODES broadcasts heard
-//! come by the datagram table and teach the routing table; on the
+//! come by the same tap and teach the routing table; on the
 //! broadcast interval the table is aged and what it knows goes out on
 //! every port that does NET/ROM.  A frame for a neighbor, ours or
 //! forwarded, goes down the link to that neighbor: the one its NET/ROM
@@ -65,14 +65,12 @@ use urf_protocol::ax25::Pid;
 use urf_protocol::netrom::Opcode;
 
 use crate::config::{Broadcast, Inp3Config, NetromConfig, PortNetrom};
-use crate::datagram::{Addressing, Datagram};
 use crate::identity::StaticRoute;
 use crate::listener::{Called, Incoming, Kind, NotTaken};
 use crate::neighbor::{Linked, Links, NeighborLink, RELINK_TRIES};
 use crate::port;
 use crate::served::{self, Picked, Piece, Served, Serving};
 use crate::session::{self, Attachment, Clear, Established, Progress, Received, Request, Sending};
-use crate::subscribers::{Subscription, Told};
 use crate::switch::{self, FromLink, LinkKey, Owner, Tapped};
 use crate::timers::Timers;
 
@@ -342,11 +340,7 @@ pub(crate) fn start(setup: Setup) -> std::io::Result<(Handle, std::thread::JoinH
 /// The router, built at `now` and not started, and the way to it.
 pub(crate) fn build(setup: Setup, now: Instant) -> (Handle, Router) {
     let (commands, commands_rx) = crossbeam_channel::unbounded();
-    let nodes_rx = setup.switch.datagrams().subscribe(crate::datagram::Filter {
-        protocols: [crate::datagram::Protocol::Ax25Ui].into_iter().collect(),
-        ports: crate::listener::Ports::Every,
-    });
-    (Handle { commands, node: setup.node }, Router::new(setup, commands_rx, nodes_rx, now))
+    (Handle { commands, node: setup.node }, Router::new(setup, commands_rx, now))
 }
 
 fn worth(route: &StaticRoute, ports: &BTreeMap<port::Num, PortNetrom>, node: Quality) -> Quality {
@@ -488,8 +482,6 @@ pub(crate) struct Router {
     timers: Timers<Timer>,
     tap: crossbeam_channel::Receiver<FromLink>,
     commands: crossbeam_channel::Receiver<Command>,
-    nodes_heard: Subscription<Datagram>,
-    nodes_call: station::Id,
     /// The neighbors the switch was last told of.
     told_switch: BTreeSet<Via<port::Num>>,
     owed_everything: BTreeSet<Via<port::Num>>,
@@ -500,12 +492,7 @@ pub(crate) struct Router {
 }
 
 impl Router {
-    fn new(
-        setup: Setup,
-        commands: crossbeam_channel::Receiver<Command>,
-        nodes_heard: Subscription<Datagram>,
-        now: Instant,
-    ) -> Self {
+    fn new(setup: Setup, commands: crossbeam_channel::Receiver<Command>, now: Instant) -> Self {
         let config = setup.config;
         let mut table = Table::new(protocol::netrom::routing::Params {
             node: setup.node,
@@ -567,8 +554,6 @@ impl Router {
             timers,
             tap: setup.tap,
             commands,
-            nodes_heard,
-            nodes_call: station::Id::try_from("NODES").expect("a callsign"),
             told_switch: BTreeSet::new(),
             owed_everything: BTreeSet::new(),
             quiescing: served::Quiescing::default(),
@@ -615,14 +600,13 @@ impl Router {
     }
 
     /// What the router polls rather than waits on: the links' readers
-    /// and what waits to go down them, the probes, and the NODES
-    /// heard; then what is held for them.
+    /// and what waits to go down them, and the probes; then what is
+    /// held for them.
     fn tend(&mut self) {
         self.poll_links();
         self.flush_all();
         self.let_go_of_unused();
         self.poll_probes();
-        self.poll_nodes_heard();
         self.poll_answers();
         self.poll_aborts();
         self.deliver_pending();
@@ -677,6 +661,7 @@ impl served::Thread for Router {
         self.now = now;
         match picked {
             Picked::Tap(FromLink::Frame(tapped)) => self.on_tapped(tapped),
+            Picked::Tap(FromLink::Nodes { via, info }) => self.on_nodes(via, &info),
             Picked::TapGone => {
                 info!("the switch is gone; router stopping");
                 return false;
@@ -1097,25 +1082,18 @@ impl Router {
 
     /// A NODES broadcast heard: a NET/ROM UI frame to the NODES
     /// address.
-    fn on_datagram(&mut self, heard: &Datagram) {
-        let Addressing::Ax25 { src, dst, pid, .. } = &heard.addressing else {
+    fn on_nodes(&mut self, via: Via<port::Num>, info: &[u8]) {
+        let Some(policy) = self.policy(via.port) else {
             return;
         };
-        if *dst != self.nodes_call || *pid != urf_protocol::ax25::Pid::NetRom {
-            return;
-        }
-        let Some(policy) = self.policy(heard.port) else {
-            return;
-        };
-        let nodes = match Nodes::parse(&heard.payload) {
+        let nodes = match Nodes::parse(info) {
             Ok(nodes) => nodes,
             Err(e) => {
-                debug!(from = %src, error = %e, "NODES that does not parse");
+                debug!(from = %via.id, error = %e, "NODES that does not parse");
                 return;
             }
         };
-        let via = Via { id: *src, port: heard.port };
-        debug!(from = %src, port = %heard.port, entries = nodes.entries.len(), "NODES heard");
+        debug!(from = %via.id, port = %via.port, entries = nodes.entries.len(), "NODES heard");
         self.table.heard_nodes(via, policy, &nodes);
     }
 
@@ -1586,14 +1564,6 @@ impl Router {
         true
     }
 
-    fn poll_nodes_heard(&mut self) {
-        while let Some(told) = self.nodes_heard.try_recv() {
-            if let Told::Item(heard) = told {
-                self.on_datagram(&heard);
-            }
-        }
-    }
-
     // --- timers ---
 
     fn fire_timers(&mut self) {
@@ -1665,7 +1635,7 @@ impl Router {
             };
             for body in bodies {
                 let frame = urf::ax25::codec::Frame::ui(
-                    self.nodes_call,
+                    switch::nodes_address(),
                     self.node,
                     &[],
                     Pid::NetRom,

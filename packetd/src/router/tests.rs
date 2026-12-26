@@ -64,7 +64,6 @@ fn commanded_router_with(
         BTreeMap::from([(small, small_mac), (large, large_mac)]);
     let (switch, _mgmt_rx) = switch::Handle::new(std::sync::Arc::new(ports), id("NJ7P-1"));
     let (commands, commands_rx) = crossbeam_channel::unbounded();
-    let nodes_rx = no_nodes();
     let mut routes: Vec<StaticRoute> = ["VK2AAA", "VK2BBB", "VK2CCC", "VK2DDD"]
         .into_iter()
         .map(|call| StaticRoute {
@@ -86,20 +85,12 @@ fn commanded_router_with(
         ports: BTreeMap::from([(small, PortNetrom::default()), (large, PortNetrom::default())]),
         tap: crossbeam_channel::never(),
     };
-    let router = Router::new(setup, commands_rx, nodes_rx, Instant::now());
+    let router = Router::new(setup, commands_rx, Instant::now());
     Commanded { router, small, large, frames: small_rx, commands }
 }
 
 fn link_to(via: Via<port::Num>) -> LinkKey {
     LinkKey { port: via.port, remote: via.id, local: id("NJ7P-1") }
-}
-
-fn no_nodes() -> Subscription<Datagram> {
-    let nobody = crate::datagram::Subscribers::default();
-    nobody.subscribe(crate::datagram::Filter {
-        protocols: std::collections::BTreeSet::new(),
-        ports: crate::listener::Ports::Every,
-    })
 }
 
 fn calling(node: station::Id, user: station::Id) -> Call {
@@ -524,18 +515,8 @@ fn a_neighbor_heard_on_a_port_that_broadcasts_its_own_is_learned() {
     let (mut router, small, _large, _frames) = test_router();
     announces_its_own(&mut router, small);
     let nodes = Nodes { alias: Alias::new("RAZOR").expect("an alias"), entries: vec![] };
-    router.on_datagram(&Datagram {
-        port: small,
-        addressing: Addressing::Ax25 {
-            src: id("VK2EEE"),
-            dst: id("NODES"),
-            via: vec![],
-            pid: Pid::NetRom,
-        },
-        payload: Bytes::from(nodes.encode()),
-        at_unix_ms: 0,
-    });
     let via = Via { id: id("VK2EEE"), port: small };
+    router.on_nodes(via, &nodes.encode());
     assert_eq!(qualities(&router, via, "VK2EEE"), (quality(192), quality(192)));
 }
 
@@ -1056,7 +1037,6 @@ fn node_with_route_over(over: OverPorts, node: &str, route: StaticRoute) -> Inp3
     let mac = std::sync::Arc::new(port::Mac::for_tests("uhf", call(node), tx));
     let (switch, mgmt_rx) = over(std::sync::Arc::new(BTreeMap::from([(port, mac)])), call(node));
     let (_commands, commands_rx) = crossbeam_channel::unbounded();
-    let nodes_rx = no_nodes();
     let setup = Setup {
         switch,
         node: call(node),
@@ -1079,7 +1059,7 @@ fn node_with_route_over(over: OverPorts, node: &str, route: StaticRoute) -> Inp3
         ports: BTreeMap::from([(port, PortNetrom::default())]),
         tap: crossbeam_channel::never(),
     };
-    let router = Router::new(setup, commands_rx, nodes_rx, Instant::now());
+    let router = Router::new(setup, commands_rx, Instant::now());
     let listening = router.switch.listeners().open(
         crate::listener::Kind::Netrom,
         crate::listener::Address::Station(call(node)),

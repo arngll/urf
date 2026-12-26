@@ -1463,6 +1463,61 @@ fn two_ports_sharing_a_callsign_each_answer_to_it_and_a_call_arrives_on_the_port
     assert!(port_rxs[&one].try_recv().is_err(), "port one has nothing to say");
 }
 
+fn nodes_tapped(tapped: &Receiver<FromLink>) -> Vec<(Via<port::Num>, Bytes)> {
+    let nodes = |from_link| match from_link {
+        FromLink::Nodes { via, info } => (via, info),
+        other => panic!("a NODES broadcast, not {other:?}"),
+    };
+    tapped.try_iter().map(nodes).collect()
+}
+
+fn ui_from_n7lem(dst: &str, pid: urf_protocol::ax25::Pid, info: &[u8]) -> Bytes {
+    Frame::ui(id(dst), id("N7LEM"), &[], pid, info).encode()
+}
+
+#[test]
+fn only_a_ui_frame_to_nodes_under_the_netrom_pid_goes_to_the_routers_tap() {
+    use urf_protocol::ax25::Pid;
+    let (handle, _mgmt_rx, _port_rxs) = test_handle(&["NJ7P"]);
+    let (netrom_tx, netrom_rx) = crossbeam_channel::unbounded();
+    let (rose_tx, rose_rx) = crossbeam_channel::unbounded();
+    let handle = handle.with_taps(Taps { netrom: Some(netrom_tx), rose: Some(rose_tx) });
+
+    handle.route_frame(VHF, &ui_from_n7lem("QST", Pid::NetRom, b"to QST"));
+    handle.route_frame(VHF, &ui_from_n7lem("NODES", Pid::NoLayer3, b"text"));
+    handle.route_frame(VHF, &ui_from_n7lem("NODES", Pid::NetRom, b"nodes"));
+
+    let n7lem = Via { id: id("N7LEM"), port: VHF };
+    assert_eq!(nodes_tapped(&netrom_rx), [(n7lem, Bytes::from_static(b"nodes"))]);
+    assert!(rose_rx.try_recv().is_err(), "ROSE has no use for one");
+}
+
+#[test]
+fn a_nodes_broadcast_is_not_kept_for_a_node_that_does_no_netrom() {
+    let (handle, _mgmt_rx, _port_rxs) = test_handle(&["NJ7P"]);
+    let (netrom_tx, netrom_rx) = crossbeam_channel::unbounded();
+    let handle = handle.with_taps(Taps { netrom: Some(netrom_tx), rose: None });
+    handle.answer_on(VHF, port::Answers { address: Some(id("NJ7P")), ..port::Answers::default() });
+
+    handle.route_frame(VHF, &ui_from_n7lem("NODES", urf_protocol::ax25::Pid::NetRom, b"nodes"));
+
+    assert_eq!(nodes_tapped(&netrom_rx), []);
+}
+
+#[test]
+fn a_nodes_broadcast_the_routers_tap_has_no_room_for_is_lost() {
+    let (handle, _mgmt_rx, _port_rxs) = test_handle(&["NJ7P"]);
+    let (netrom_tx, netrom_rx) = crossbeam_channel::bounded(1);
+    let handle = handle.with_taps(Taps { netrom: Some(netrom_tx), rose: None });
+
+    for info in [b"first", b"later"] {
+        handle.route_frame(VHF, &ui_from_n7lem("NODES", urf_protocol::ax25::Pid::NetRom, info));
+    }
+
+    let n7lem = Via { id: id("N7LEM"), port: VHF };
+    assert_eq!(nodes_tapped(&netrom_rx), [(n7lem, Bytes::from_static(b"first"))]);
+}
+
 #[test]
 fn a_link_to_the_node_is_the_network_layers_from_a_neighbor_and_greeted_from_anyone_else() {
     let (handle, mgmt_rx, _port_rxs) = test_handle(&["NJ7P"]);
@@ -1764,13 +1819,18 @@ fn an_arngll_frame_is_acknowledged_only_when_it_was_for_us_or_through_us() {
     assert!(port_rx.try_recv().is_err());
 }
 
+fn arngll_heard_by(
+    handle: &Handle,
+    call: &str,
+) -> crate::listener::Arrivals<urf::arngll::wire::Received> {
+    let bound = handle.listeners().bind_arngll(VHF, ham(call), Vec::new(), None);
+    handle.listeners().listen_arngll(bound).expect("nobody listens on it yet")
+}
+
 #[test]
 fn a_secured_frame_on_a_port_with_no_keys_is_not_acknowledged_or_heard() {
     let (handle, _mgmt_rx, port_rx) = test_handle_with_digipeat("NJ7P", &[]);
-    let mut heard = handle.datagrams().subscribe(crate::datagram::Filter {
-        protocols: std::collections::BTreeSet::new(),
-        ports: crate::listener::Ports::Every,
-    });
+    let heard = arngll_heard_by(&handle, "NJ7P");
     let us = ham("NJ7P");
     let them = ham("N7LEM");
     let security = protocol::arngll::Security::authenticated(
@@ -1786,36 +1846,29 @@ fn a_secured_frame_on_a_port_with_no_keys_is_not_acknowledged_or_heard() {
     handle.route_frame(VHF, &raw);
 
     assert!(port_rx.try_recv().is_err(), "no ack");
-    assert!(heard.try_recv().is_none(), "not heard");
+    assert!(heard.try_arngll().is_none(), "not heard");
 }
 
 #[test]
 fn a_frame_to_all_nodes_is_heard_and_not_acknowledged() {
     let (handle, _mgmt_rx, port_rx) = test_handle_with_digipeat("NJ7P", &[]);
-    let mut heard = handle.datagrams().subscribe(crate::datagram::Filter {
-        protocols: std::collections::BTreeSet::new(),
-        ports: crate::listener::Ports::Every,
-    });
+    let heard = arngll_heard_by(&handle, "NJ7P");
     let them = ham("N7LEM");
     let raw = protocol::arngll::FrameInfo::data(HamAddr::BROADCAST, them, None)
         .with_ack_requested(true)
         .to_vec(b"cq");
     handle.route_frame(VHF, &raw);
-    let Some(Told::Item(datagram)) = heard.try_recv() else { panic!("not heard") };
-    assert_eq!(
-        datagram.addressing,
-        crate::datagram::Addressing::Arngll { src: them, dst: HamAddr::BROADCAST, relay: None }
-    );
+    let packet = heard.try_arngll().expect("heard");
+    assert_eq!(packet.source.ham_addr(), them);
+    assert_eq!(packet.destination, urf::arngll::wire::Destination::AllStations);
+    assert_eq!(packet.relayed, None);
     assert!(port_rx.try_recv().is_err(), "all nodes are acknowledged by nobody");
 }
 
 #[test]
 fn a_frame_to_us_through_a_relay_is_heard_with_the_relay_and_the_way_it_was_going() {
     let (handle, _mgmt_rx, port_rx) = test_handle_with_digipeat("NJ7P", &[]);
-    let mut heard = handle.datagrams().subscribe(crate::datagram::Filter {
-        protocols: std::collections::BTreeSet::new(),
-        ports: crate::listener::Ports::Every,
-    });
+    let heard = arngll_heard_by(&handle, "NJ7P");
     let us = ham("NJ7P");
     let them = ham("N7LEM");
     let relay = ham("W1AW");
@@ -1830,14 +1883,16 @@ fn a_frame_to_us_through_a_relay_is_heard_with_the_relay_and_the_way_it_was_goin
     .with_ack_requested(true)
     .to_vec(b"relayed");
     handle.route_frame(VHF, &raw);
-    let Some(Told::Item(datagram)) = heard.try_recv() else { panic!("not heard") };
+    let packet = heard.try_arngll().expect("heard");
+    let station = |addr| urf::arngll::Address::of(addr).expect("a station's address");
+    assert_eq!(packet.source, station(them));
+    assert_eq!(packet.destination, urf::arngll::wire::Destination::Station(station(us)));
     assert_eq!(
-        datagram.addressing,
-        crate::datagram::Addressing::Arngll {
-            src: them,
-            dst: us,
-            relay: Some((relay, protocol::arngll::Direction::Outbound)),
-        }
+        packet.relayed,
+        Some(urf::arngll::wire::Relayed {
+            relay: station(relay),
+            direction: Some(urf::arngll::wire::Direction::FromRelay),
+        })
     );
     let sent = port_rx.try_recv().expect("an ack");
     let (ack, _) = protocol::arngll::FrameInfo::parse(&sent).unwrap();
@@ -1990,13 +2045,10 @@ fn a_beacon_answering_a_station_goes_to_it_sealed_and_its_frames_are_heard_again
     );
     nj7p.route_frame(VHF, &answer);
 
-    let mut heard = nj7p.datagrams().subscribe(crate::datagram::Filter {
-        protocols: std::collections::BTreeSet::new(),
-        ports: crate::listener::Ports::Every,
-    });
+    let heard = arngll_heard_by(&nj7p, "NJ7P");
     nj7p.route_frame(VHF, &mac.arngll_frame(&to_nj7p, b"found").unwrap());
-    let Some(Told::Item(datagram)) = heard.try_recv() else { panic!("not heard") };
-    assert_eq!(datagram.payload, Bytes::from_static(b"found"));
+    let packet = heard.try_arngll().expect("heard");
+    assert_eq!(packet.payload, Bytes::from_static(b"found"));
 }
 
 #[test]
@@ -2707,23 +2759,20 @@ fn a_frame_repeated_by_an_exact_alias_is_not_held_back_as_a_copy() {
 #[test]
 fn a_ui_frame_passed_by_an_n_n_alias_is_heard_by_the_path_it_came_with() {
     let digi = aprs_digipeater(crate::config::Digipeat::On, &[], None);
-    let mut heard = digi.handle.datagrams().subscribe(crate::datagram::Filter {
-        protocols: std::collections::BTreeSet::new(),
-        ports: crate::listener::Ports::Every,
-    });
+    let mut watching = digi.handle.monitor().subscribe(crate::monitor::Filter::every_frame());
 
     digi.handle.route_frame_at(VHF, &aprs_ui("W1AW*,WIDE2-1", b"!position"), None, Instant::now());
 
-    let Some(Told::Item(datagram)) = heard.try_recv() else { panic!("not heard") };
-    assert_eq!(
-        datagram.addressing,
-        crate::datagram::Addressing::Ax25 {
-            src: id("N7LEM"),
-            dst: id("APRS"),
-            via: test_ids(&["W1AW", "WIDE2-1"]),
-            pid: urf_protocol::ax25::Pid::NoLayer3,
-        }
-    );
+    let Some(Told::Item(crate::monitor::Event::Frame(passed))) = watching.try_recv() else {
+        panic!("no frame was seen");
+    };
+    let urf::monitor::wire::Frame::Ax25(seen) = passed.observed.frame else {
+        panic!("not AX.25");
+    };
+    assert_eq!((seen.frame.src, seen.frame.dst), (id("N7LEM"), id("APRS")));
+    let via: Vec<station::Id> = seen.frame.via.iter().map(|hop| hop.id).collect();
+    assert_eq!(via, test_ids(&["W1AW", "WIDE2-1"]));
+    assert_eq!(seen.frame.pid, Some(urf_protocol::ax25::Pid::NoLayer3));
     assert_eq!(sent_via(&digi.vhf).as_deref(), Some("W1AW*,VK3XX-1*,WIDE2*"));
 }
 

@@ -140,6 +140,11 @@ impl std::fmt::Debug for Tapped {
 pub(crate) enum FromLink {
     Frame(Tapped),
     Up(Via<port::Num>),
+    Nodes { via: Via<port::Num>, info: Bytes },
+}
+
+pub(crate) fn nodes_address() -> station::Id {
+    station::Id::try_from("NODES").expect("a callsign")
 }
 
 /// Who besides its text session may own a link: the NET/ROM router,
@@ -873,8 +878,6 @@ struct Shared {
     /// Where the links of users calling a ROSE address through this
     /// node go, when it is a ROSE switch taking them.
     rose_users: Option<Sender<UserLink>>,
-    /// Who wants the datagrams heard on the air.
-    datagrams: crate::datagram::Subscribers,
     /// Who is watching frames pass and stations heard.
     monitor: crate::monitor::Subscribers,
     /// Who is waiting for an ARNGLL acknowledgment.
@@ -903,7 +906,6 @@ impl Handle {
                 max_links,
                 listeners: Listeners::new(),
                 taps: Taps::default(),
-                datagrams: crate::datagram::Subscribers::default(),
                 monitor: crate::monitor::Subscribers::default(),
                 acks: Arc::new(crate::acks::Awaited::default()),
                 neighbors: Arc::new(RwLock::new(Neighbors::default())),
@@ -939,11 +941,6 @@ impl Handle {
     /// Who is waiting for an ARNGLL acknowledgment.
     pub(crate) fn acks(&self) -> &crate::acks::Awaited {
         &self.shared.acks
-    }
-
-    /// Who wants the datagrams heard on the air.
-    pub(crate) fn datagrams(&self) -> &crate::datagram::Subscribers {
-        &self.shared.datagrams
     }
 
     pub(crate) fn discarded(&self) -> &Arc<Discarded> {
@@ -1330,9 +1327,7 @@ impl Handle {
         now: Instant,
     ) {
         let heard = frame.ui();
-        // A UI frame is a datagram, whoever it is for: what is heard
-        // on the air goes to whoever asked to hear it.
-        heard.iter().for_each(|heard| self.publish_ui(port_id, heard));
+        heard.iter().for_each(|heard| self.tap_nodes(port_id, heard));
         self.heard_repeated(port_id, &frame);
         let leaving = self.leaves_by(port_id, &mut frame, heard.as_ref(), now);
         if let Some(ui) = &heard
@@ -1676,23 +1671,21 @@ impl Handle {
         }
     }
 
-    /// Hand a UI frame heard on `port_id` to the datagram subscribers.
-    fn publish_ui(&self, port_id: port::Num, ui: &urf::ax25::codec::Ui) {
+    fn tap_nodes(&self, port: port::Num, ui: &urf::ax25::codec::Ui) {
         let path = ui.path();
-        self.shared.datagrams.publish(
-            &crate::datagram::Datagram {
-                port: port_id,
-                addressing: crate::datagram::Addressing::Ax25 {
-                    src: *path.src_id(),
-                    dst: *path.dst_id(),
-                    via: path.digipeaters(),
-                    pid: ui.pid(),
-                },
-                payload: ui.info().clone(),
-                at_unix_ms: crate::subscribers::now_unix_ms(),
-            },
-            "subscriber_behind",
-        );
+        let is_nodes = ui.pid() == Owner::Netrom.pid() && *path.dst_id() == nodes_address();
+        let mac = &self.shared.ports[&port];
+        if !is_nodes || !mac.runs_netrom() {
+            return;
+        }
+        let Some(tap) = self.shared.taps.get(Owner::Netrom) else {
+            return;
+        };
+        let via = Via { id: *path.src_id(), port };
+        if let Err(e) = tap.try_send(FromLink::Nodes { via, info: ui.info().clone() }) {
+            crate::metrics::record_frame_dropped("nodes_not_tapped");
+            warn!(port = %mac.name(), from = %via.id, error = %e, "NODES broadcast lost");
+        }
     }
 
     /// Ask a peer whose frames are refused as replays for a beacon,
@@ -1778,23 +1771,6 @@ impl Handle {
         {
             let listed = under_its_protocol(mac, &aired);
             self.shared.listeners.deliver_arngll(&aired, listed.as_ref(), port_id);
-        }
-        // A data frame for one of this port's addresses, or for all
-        // nodes, is a datagram heard.
-        if info.frame_type() == FrameType::Data && (ours || to_all) {
-            self.shared.datagrams.publish(
-                &crate::datagram::Datagram {
-                    port: port_id,
-                    addressing: crate::datagram::Addressing::Arngll {
-                        src: info.src(),
-                        dst: info.dst(),
-                        relay: info.relay(),
-                    },
-                    payload: Bytes::copy_from_slice(&payload),
-                    at_unix_ms: crate::subscribers::now_unix_ms(),
-                },
-                "subscriber_behind",
-            );
         }
         let mode = reception.and_then(|reception| reception.mode);
         self.relay_and_acknowledge((port_id, mac), info, &payload, raw, ours, mode);
@@ -2186,7 +2162,7 @@ impl Handle {
             route.address(&mut reply);
             self.transmit_on_port(key.port, reply.encode(), mode);
         }
-        // A UI frame's data was published as a datagram when it was
+        // A UI frame's data was delivered to the listeners when it was
         // heard; only the answer to its poll is the link's business.
     }
 

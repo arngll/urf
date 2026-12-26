@@ -736,7 +736,7 @@ impl served::Thread for Rose {
             }
             Picked::Session(key, Err(session::Gone)) => self.session_gone(key),
             Picked::Aborted(key, clear) => self.aborted(key, clear),
-            Picked::Nothing => {}
+            Picked::Tap(FromLink::Nodes { .. }) | Picked::Nothing => {}
         }
         self.fire_timers();
         self.tend();

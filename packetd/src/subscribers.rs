@@ -2,7 +2,7 @@
 
 //! Who asked to hear something, and the giving of it without waiting.
 //!
-//! Datagrams and the monitor are published the same way: every
+//! What the monitor sees is published this way: every
 //! subscriber whose filter admits an item gets a copy, none is waited
 //! on, and one that has fallen behind loses the item, as a receiver
 //! that is not listening loses a frame on the air.  The loss is
@@ -142,12 +142,6 @@ impl<F: Wants<T>, T: Clone> Subscribers<F, T> {
                 .retain(|subscriber| !subscriber.tx.is_closed());
         }
     }
-}
-
-/// The wall clock, in milliseconds since the epoch, as the session
-/// interface reports time.
-pub(crate) fn now_unix_ms() -> i64 {
-    jiff::Timestamp::now().as_millisecond()
 }
 
 #[cfg(all(test, packetd_loom))]

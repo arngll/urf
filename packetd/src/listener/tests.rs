@@ -41,6 +41,15 @@ impl Arrivals {
     }
 }
 
+impl Arrivals<arngll::wire::Received> {
+    pub(crate) fn try_arngll(&self) -> Option<arngll::wire::Received> {
+        match self.0.try_recv() {
+            Ok(Told::Arrived(packet)) => Some(packet),
+            Ok(Told::PortChanged(_)) | Err(_) => None,
+        }
+    }
+}
+
 impl Listeners {
     pub(crate) fn open(&self, kind: Kind, address: Address, ports: Ports) -> (Id, Arrivals) {
         self.open_taking(kind, address, ports, Takes::Rest)

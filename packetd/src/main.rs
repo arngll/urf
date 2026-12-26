@@ -20,7 +20,6 @@ mod arngll;
 mod beacon;
 mod carrier;
 mod config;
-mod datagram;
 mod deadlines;
 mod dupe;
 mod heard;
