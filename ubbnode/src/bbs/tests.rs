@@ -9,7 +9,7 @@ use urf_mail::message;
 use super::*;
 use crate::session::Proven;
 use crate::test_util::{mail_with_w1aw, w1aw};
-use userd_client::auth::Role;
+use userd_client::auth::{Role, Roles};
 
 mod areas;
 mod filing;
@@ -113,6 +113,10 @@ async fn say_in(ui: &mut TextUi, state: &mut State, line: &str) -> Vec<Response>
         }
     }
     said(&all)
+}
+
+async fn say_as_proven(ui: &mut TextUi, caller: &str, line: &str) -> Vec<Response> {
+    say_in(ui, &mut session_of(caller, Proven::Callsign(Roles::default())), line).await
 }
 
 async fn say_as_sysop(ui: &mut TextUi, caller: &str, line: &str) -> Vec<Response> {
@@ -752,7 +756,6 @@ async fn the_profile_commands_store_what_they_are_given() {
     assert_eq!(say(&mut ui, "HO W1AW").await, said("HomeBBS updated.\n"));
     assert_eq!(say(&mut ui, "QTH New York City").await, said("QTH updated.\n"));
     assert_eq!(say(&mut ui, "ZIP 10001").await, said("ZIP updated.\n"));
-    assert_eq!(say(&mut ui, "PA secret123").await, said("Password updated.\n"));
     for line in ["PR", "PROFILE"] {
         let profile = say(&mut ui, line).await;
         assert!(
@@ -808,12 +811,34 @@ async fn a_station_this_node_knows_nothing_of_is_said_to_be_unknown() {
 }
 
 #[tokio::test]
+async fn only_a_caller_who_has_proved_the_callsign_sets_its_password() {
+    use tokio::sync::mpsc::error::TryRecvError;
+    let (users, mut asked) = userd::test_util::client_withholding(&[]);
+    let mut ui = TestBbs::with(messagesd::test_util::served(), users).ui("N7LEM");
+
+    assert_eq!(
+        say(&mut ui, "PASSWORD secret123").await,
+        said(
+            "*** PASSWORD: first prove your callsign with PASSWORD at the node, or log in by SSH\n"
+        )
+    );
+    assert_eq!(asked.try_recv(), Err(TryRecvError::Empty));
+
+    assert_eq!(say_as_proven(&mut ui, "N7LEM", "PA secret123").await, said("Password updated.\n"));
+    assert_eq!(asked.try_recv(), Ok("SetPassword".to_owned()));
+    assert_eq!(asked.try_recv(), Err(TryRecvError::Empty));
+}
+
+#[tokio::test]
 async fn a_password_is_the_rest_of_the_line_as_typed() {
     let t = TestBbs::new();
     let auth = t.users.auth.clone();
     let mut ui = t.ui("N7LEM");
 
-    assert_eq!(say(&mut ui, "PASSWORD The quick fox, 2 hops!").await, said("Password updated.\n"));
+    assert_eq!(
+        say_as_proven(&mut ui, "N7LEM", "PASSWORD The quick fox, 2 hops!").await,
+        said("Password updated.\n")
+    );
     use userd_client::auth::{Login, Refused};
     let operator = who("N7LEM");
     assert_eq!(
