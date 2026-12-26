@@ -808,9 +808,8 @@ places no call until it has checked it
 `services.bbs` takes no mail on the port: it answers the caller's SID with
 `FQ` and disconnects.  PAT gateway logins work there as anywhere.
 
-| Key | Type | Default | Meaning |
-| --- | --- | --- | --- |
-| `services.relay.address` | `tcp "host" port`, repeats | none | As `services.telnet.address`. |
+The block takes the listener keys and no others: each `address` is as
+`services.finger.address`.
 
 ### `services.beacons`
 
