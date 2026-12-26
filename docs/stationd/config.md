@@ -701,7 +701,7 @@ its listeners.  The BBS runs if this block is present.
 | `services.bbs.beacon` | block | none | Send the FBB mail beacons on UI frames; below. |
 | `services.bbs.beacon.every` | duration | required | How often.  Zero is refused: to send none, leave the `beacon` block out. |
 | `services.bbs.beacon.port` | strings | every port | The ports to send on, by the names packetd gives them. |
-| `services.bbs.beacon.headers` | bool | `#true` | Send the header beacon, addressed to `FBB`: one line per bulletin stored since the last beacon, ended by a line naming the last message's serial number and `!!`.  Nothing is sent while no bulletin has arrived. |
+| `services.bbs.beacon.headers` | bool | `#true` | Send the header beacon, addressed to `FBB`: one line per bulletin stored since the last beacon, ended by a line naming the last message's serial number and `!!`.  A BBS user reads the message whose serial is 1234 with `R #1234`.  Nothing is sent while no bulletin has arrived. |
 | `services.bbs.beacon.mail_for` | bool | `#true` | Send the mail-for beacon, addressed to `MAIL`: `Mail for:` and the callsigns with unread personal mail here.  Nothing is sent while nobody has any. |
 | `services.bbs.lifetime_from` | list of blocks | none | Lifetime overrides by sender. |
 | `services.bbs.lifetime_from.call` | string | `""` | The sender. |

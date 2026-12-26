@@ -577,7 +577,10 @@ impl ValueType {
             Self::Text => Value::Text(text.to_owned()),
             Self::Station => Value::Station(station::Id::parse(text).ok()?),
             Self::Date => Value::Date(date(text)?),
-            Self::MsgList => Value::Numbers(text.parse().ok()?),
+            Self::MsgList => match text.strip_prefix('#') {
+                Some(serial) => Value::MsgList(message::Selection::Serial(serial.parse().ok()?)),
+                None => Value::Numbers(text.parse().ok()?),
+            },
             Self::Area => Value::Area(text.parse().ok()?),
             Self::Bool => Value::Bool(match text.to_ascii_lowercase().as_str() {
                 "yes" | "true" | "on" => true,

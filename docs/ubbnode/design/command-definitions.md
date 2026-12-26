@@ -202,7 +202,7 @@ is read, so an operation never checks it again:
 | `text` | the rest of the call, verbatim; never evaluated |
 | `station` | a `station::Id` |
 | `date` | `MMDD` or `YYYYMMDD`: a month and day, and a year when given |
-| `msglist` | a message selection, or numbers as typed until they are put in an area |
+| `msglist` | a message selection, a serial such as `#1234`, or numbers as typed until they are put in an area |
 | `area` | the name of an area, a path from the root, or `SENT` for the user's own sent area |
 | `bool` | `yes` or `no`; a flag |
 | `command` | the name of a command, which only the operator of a computed form returns |
@@ -298,6 +298,16 @@ was typed.  When the call that holds it is evaluated, the stack puts it in
 its area: the one it names, or the current area when it names none.  The
 BBS's command set says which area is current; a stack without one takes the
 user's own.
+
+A literal may also be one message's serial, the number that the station's
+header beacon gives it, after a number sign: `#1234`.  A serial belongs to
+the whole station, so it is a selection as soon as it is read and is never
+put in an area.  A command that acts on each message finds the message's
+places from the serial and takes the first that the user may open, or the
+first of all when there is none, and goes on as if that name had been
+typed.  A message that is not the user's is therefore refused in the same
+words whichever way it is named, and the command says of a serial that no
+message has that there is no such message.
 
 A user may leave off the slash that begins an area's name: `WX/3` is `/WX/3`.
 `SENT` alone is not taken from the root.  It is the sent area of the user who

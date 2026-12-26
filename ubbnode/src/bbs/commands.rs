@@ -485,25 +485,48 @@ fn placed_note(placed: &Placed) -> String {
     format!("Address @{} added from {from}\n", placed.at)
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum Chosen {
+    Placed(message::Name),
+    NoSuchSerial(message::Id),
+}
+
+impl std::fmt::Display for Chosen {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Placed(name) => write!(f, "{name}"),
+            Self::NoSuchSerial(id) => write!(f, "#{id}"),
+        }
+    }
+}
+
 async fn chosen(
     bbs: &Bbs,
     which: &Selection,
     requester: Requester,
-) -> Result<Vec<message::Name>, Diagnostic> {
-    let Selection::Numbered(areas) = which else {
-        let found = bbs.select(which, requester).await.map_err(|e| store_error(&e))?;
-        return Ok(found.into_iter().map(|entry| entry.name).collect());
+) -> Result<Vec<Chosen>, Diagnostic> {
+    let areas = match which {
+        Selection::Numbered(areas) => areas,
+        Selection::Serial(id) => {
+            let name = bbs.name_of(*id).await.map_err(|e| store_error(&e))?;
+            return Ok(vec![name.map_or(Chosen::NoSuchSerial(*id), Chosen::Placed)]);
+        }
+        which => {
+            let found = bbs.select(which, requester).await.map_err(|e| store_error(&e))?;
+            return Ok(found.into_iter().map(|entry| Chosen::Placed(entry.name)).collect());
+        }
     };
     let mut chosen = Vec::new();
     for message::Numbered { area, spans } in areas {
         for &span in spans {
             if span.first() == span.last() {
-                chosen.push(message::Name { area: area.clone(), number: span.first() });
+                let name = message::Name { area: area.clone(), number: span.first() };
+                chosen.push(Chosen::Placed(name));
                 continue;
             }
             let numbered = message::Numbered { area: area.clone(), spans: vec![span] };
             let found = bbs.mail.messages.numbered(&numbered, requester).await;
-            chosen.extend(found.map_err(|e| store_error(&e))?);
+            chosen.extend(found.map_err(|e| store_error(&e))?.into_iter().map(Chosen::Placed));
         }
     }
     Ok(chosen)
@@ -513,7 +536,7 @@ pub(super) async fn chosen_all(
     bbs: &Bbs,
     which: &[Selection],
     requester: Requester,
-) -> Result<Vec<message::Name>, Diagnostic> {
+) -> Result<Vec<Chosen>, Diagnostic> {
     let mut all = Vec::new();
     for selection in which {
         all.extend(chosen(bbs, selection, requester).await?);
@@ -536,9 +559,13 @@ where
         return Ok(Evaluated::text("No messages.\n".to_owned()));
     }
     let mut parts = Vec::new();
-    for name in chosen {
-        match one(name).await {
-            Ok(part) => add(&mut parts, part.into()),
+    for message in chosen {
+        let answer = match message {
+            Chosen::Placed(name) => one(name).await.map(Into::into),
+            Chosen::NoSuchSerial(_) => Ok("Message not found.\n".to_owned().into()),
+        };
+        match answer {
+            Ok(part) => add(&mut parts, part),
             Err(why) => return Err(why.after((!parts.is_empty()).then(|| answered(parts)))),
         }
     }
@@ -593,8 +620,12 @@ async fn reply(
     which: &Selection,
     requester: Requester,
 ) -> Result<Evaluated, Diagnostic> {
-    let Some(name) = chosen(bbs, which, requester).await?.into_iter().next() else {
-        return Ok(Evaluated::text("No messages.\n".to_owned()));
+    let name = match chosen(bbs, which, requester).await?.into_iter().next() {
+        Some(Chosen::Placed(name)) => name,
+        Some(Chosen::NoSuchSerial(_)) => {
+            return Ok(Evaluated::text("No such message.\n".to_owned()));
+        }
+        None => return Ok(Evaluated::text("No messages.\n".to_owned())),
     };
     let said = match bbs.reply_to(&name, requester).await.map_err(|e| store_error(&e))? {
         Taken::Got((composition, placed)) => {

@@ -682,6 +682,7 @@ pub enum Selection {
     Mine,
     /// By number: `1`, `1-5`, `1,3,7-9`.
     Numbered(Vec<Numbered>),
+    Serial(Id),
     Area(Area),
     From(Sender),
     To(Recipient),
@@ -719,6 +720,7 @@ impl Selection {
             | Self::Sequence(_)
             | Self::Mine
             | Self::Numbered(_)
+            | Self::Serial(_)
             | Self::Area(_)
             | Self::From(_)
             | Self::To(_)
@@ -746,6 +748,7 @@ impl fmt::Display for Selection {
             Self::Sequence(name) => write!(f, "[sequence {name}]"),
             Self::Mine => f.write_str("[mine]"),
             Self::Numbered(areas) => area::write_numbered(f, areas),
+            Self::Serial(id) => write!(f, "#{id}"),
             Self::Area(area) => write!(f, "[within {area}]"),
             Self::From(call) => write!(f, "[from {call}]"),
             Self::To(call) => write!(f, "[to {call}]"),

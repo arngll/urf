@@ -103,9 +103,11 @@ address is `/N7LEM/SENT/13` only; and a note N7LEM sends to N7LEM is
 addressee once it is stored, so these places are given when it is stored,
 and it keeps them until a user moves it.
 
-A person names a message by an area and a number and never sees another
-number: the BBS, webmail, the mail servers and the file names all show
-the area and the number in it.
+A person names a message by an area and a number: the BBS, webmail, the
+mail servers and the file names all show the area and the number in it.
+The one other number a person sees is the serial that the header beacon
+gives each bulletin, because the beacon is one rising count over the whole
+station, and the BBS takes that number back with a number sign before it.
 
 A header no longer carries one number, because the message has one in
 each of its areas.  A listing of an area gives each message with its
@@ -299,7 +301,9 @@ to their sent area, to any area made under their own, and to any area that
 has a message they may read; any other name is refused.
 
 A bare number is a message of the current area (`R 3`, `K 1-5`), and
-`WX/3` or `WX/1-5` names messages of another.
+`WX/3` or `WX/1-5` names messages of another.  `#1234` is the message whose
+serial is 1234, wherever it is (`R #1234`), so that a user can ask for what
+the header beacon announced.
 
 A list that names no place is of the current area.  `L` lists what is new
 there, `LR` lists all of it newest first, `LL 5` its last five, and

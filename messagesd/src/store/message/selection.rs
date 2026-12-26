@@ -205,6 +205,7 @@ fn named(which: &Selection, scope: &Scope) -> Vec<serde_json::Value> {
         | Selection::New
         | Selection::Sequence(_)
         | Selection::Mine
+        | Selection::Serial(_)
         | Selection::From(_)
         | Selection::To(_)
         | Selection::At(_)
@@ -295,6 +296,7 @@ fn filter(which: &Selection, scope: &Scope, now: Timestamp) -> Filter {
         Selection::Numbered(_) | Selection::Area(_) | Selection::Listed(_) => {
             Filter::new(NAMED, vec![json(named(which, scope))])
         }
+        Selection::Serial(id) => Filter::new("id = ?", vec![Value::from(id.0)]),
         Selection::OlderThan(days) => older_than(*days, now),
         Selection::Since(date) => since(*date),
         Selection::Mine

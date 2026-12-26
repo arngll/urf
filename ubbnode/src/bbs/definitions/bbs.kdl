@@ -35,7 +35,7 @@ command "copy" category="Mail" help="Copy messages to another station" returns="
 }
 abbrev "SR" "reply"
 abbrev "SC" "copy"
-command "r*ead" category="Mail" help="Read messages" returns="text" {
+command "r*ead" category="Mail" help="Read messages, by number or by the #serial that the beacon gives" returns="text" {
     args {
         param "which" type="msglist" max=16 help="Which messages: numbers, or a selection"
     }

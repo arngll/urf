@@ -27,7 +27,7 @@ use urf::station;
 use urf_mail::message;
 use urf_mail::message::Selection;
 
-use super::commands::{chosen_all, each_chosen, store_error};
+use super::commands::{Chosen, chosen_all, each_chosen, store_error};
 use super::session::Bbs;
 use super::{Holding, format};
 
@@ -106,7 +106,7 @@ async fn forward_now(
 async fn queue_for(
     forward: &messagesd_client::forward::Handle,
     partner: &station::Id,
-    chosen: Vec<(message::Name, Option<message::Id>)>,
+    chosen: Vec<(Chosen, Option<message::Id>)>,
 ) -> Result<Evaluated, Diagnostic> {
     if chosen.is_empty() {
         return Ok(Evaluated::text("No messages.\n".to_owned()));
@@ -116,11 +116,11 @@ async fn queue_for(
         Ok(Queuing::NotAPartner) => format!("BBS {partner} not found\n"),
         Ok(Queuing::Queued(queued)) => chosen
             .iter()
-            .map(|(name, id)| match id {
+            .map(|(message, id)| match id {
                 Some(id) if queued.contains(&Queued::Queued(*id)) => {
-                    format!("Message {name} queued for {partner}\n")
+                    format!("Message {message} queued for {partner}\n")
                 }
-                _ => format!("Message {name} not found\n"),
+                _ => format!("Message {message} not found\n"),
             })
             .collect(),
         Err(e) => format!("*** FWD: {e}\n"),
@@ -132,12 +132,15 @@ async fn chosen_ids(
     bbs: &Bbs,
     which: &[Selection],
     requester: Requester,
-) -> Result<Vec<(message::Name, Option<message::Id>)>, Diagnostic> {
+) -> Result<Vec<(Chosen, Option<message::Id>)>, Diagnostic> {
     let mut identified = Vec::new();
-    for name in chosen_all(bbs, which, requester).await? {
-        let header = bbs.mail.messages.get_named(&name, requester).await;
+    for message in chosen_all(bbs, which, requester).await? {
+        let header = match &message {
+            Chosen::Placed(name) => bbs.mail.messages.get_named(name, requester).await,
+            Chosen::NoSuchSerial(_) => Ok(None),
+        };
         let header = header.map_err(|e| store_error(&e))?;
-        identified.push((name, header.map(|header| header.id)));
+        identified.push((message, header.map(|header| header.id)));
     }
     Ok(identified)
 }

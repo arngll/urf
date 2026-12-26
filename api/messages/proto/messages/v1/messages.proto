@@ -369,6 +369,7 @@ message Selection {
     Selection reversed = 17;
     string sequence = 18;
     string area = 19;
+    uint32 serial = 20;
   }
 }
 
