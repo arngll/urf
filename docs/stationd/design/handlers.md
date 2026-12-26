@@ -406,8 +406,17 @@ lets a server choose only its text.
 
 A client can also send a literal without waiting for the server's consent
 (`{65536+}`), although `imap` does not offer this.  If the literal is too
-long, `imap` reads to the end of the command and keeps no more than 128 KiB
-of it, and then closes the connection.
+long, `imap` reads to the end of the command, keeps no more than 128 KiB of
+it, and answers `BAD`.  It cannot answer sooner, because the client may
+already be sending the literal, and lines of the literal would then be read
+as commands.
+
+A command that `imap` cannot read is answered with `BAD` as well, and the
+connection goes on with the next one.  Such a command is unknown or
+malformed, is over the 128 KiB, or has a line that ends without a CR.  The
+answer has the tag of the command, or `*` in its place if the line does not
+begin with a tag and a space.  There is no limit on how many such commands a
+client may send, because they hold a connection no longer than `NOOP` does.
 
 The other programs that take something long from a client are `smtp` and
 `nntp`, which take a message up to a final `.`.  Both read it into an

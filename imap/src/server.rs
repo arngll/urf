@@ -111,7 +111,10 @@ pub async fn serve(
             return Ok(());
         };
         let event = match event {
-            Err(stream::Error::State(server::Error::LiteralTooLong { .. })) => continue,
+            Err(stream::Error::State(error)) => {
+                conn.refuse_unreadable(&error);
+                continue;
+            }
             event => event?,
         };
         match event {
@@ -177,6 +180,23 @@ struct Content {
 }
 
 impl Connection<'_> {
+    fn refuse_unreadable(&mut self, error: &server::Error) {
+        let (command, text) = match error {
+            server::Error::LiteralTooLong { .. } => return,
+            server::Error::MalformedMessage { discarded_bytes } => {
+                (discarded_bytes, "Command is unknown or malformed".to_owned())
+            }
+            server::Error::ExpectedCrlfGotLf { discarded_bytes } => {
+                (discarded_bytes, "A line ends with CR LF".to_owned())
+            }
+            server::Error::CommandTooLong { discarded_bytes } => {
+                (discarded_bytes, format!("A command has at most {LARGEST_COMMAND} octets"))
+            }
+        };
+        let tag = tag_of(command.declassify());
+        self.server.enqueue_status(Status::bad(tag, None, text).unwrap());
+    }
+
     async fn mailbox_command(&mut self, tag: Tag, body: CommandBody<'static>) {
         match body {
             CommandBody::Select { mailbox } => self.select(tag, &mailbox, Access::ReadWrite).await,
@@ -763,6 +783,11 @@ fn enqueue_bad(
     text: &'static str,
 ) {
     server.enqueue_status(Status::bad(Some(tag), None, text).unwrap().into_static());
+}
+
+fn tag_of(command: &[u8]) -> Option<Tag> {
+    let space = command.iter().position(|octet| *octet == b' ')?;
+    Tag::try_from(command[..space].to_vec()).ok()
 }
 
 async fn send_through(last: ResponseHandle, stream: &mut Stream, server: &mut Server) {
