@@ -2434,6 +2434,70 @@ fn a_router_that_quiesces_reads_what_its_sessions_have_written_before_it_disconn
     assert_eq!(opcodes_sent(&link), [Opcode::Information]);
 }
 
+fn told(caller: &mut session::Session) -> Vec<Received> {
+    std::iter::from_fn(|| caller.try_recv()).collect()
+}
+
+fn quiescing_with_text_out(
+    router: &mut Router,
+    via: Via<port::Num>,
+) -> (CircuitId, Attachment, session::Session) {
+    let (circuit, link, mut caller) = circuit_up_to(router, via);
+    let last = Request::Data { pid: Pid::NoLayer3, data: Bytes::from_static(b"73") };
+    assert!(router.step(Picked::Session(circuit, Ok(last)), router.now));
+    let _down = quiesced(router);
+    assert!(router.step(Picked::Nothing, router.now));
+    assert_eq!(opcodes_sent(&link), [Opcode::Information]);
+    let _ = told(&mut caller);
+    (circuit, link, caller)
+}
+
+#[test]
+fn a_circuit_the_far_end_never_answers_while_the_router_quiesces_says_it_is_stopping() {
+    let (mut router, small, _large, _frames) = test_router();
+    let via = Via { id: id("VK2AAA"), port: small };
+    let (circuit, _link, mut caller) = quiescing_with_text_out(&mut router, via);
+    while let Some(at) = router.timers.deadline(Timer::T1(circuit)) {
+        assert_eq!(told(&mut caller), vec![]);
+        assert!(router.step(Picked::Nothing, at));
+    }
+    assert_eq!(told(&mut caller), vec![Received::Closed(session::Closed::DaemonShutdown)]);
+}
+
+#[test]
+fn a_circuit_being_disconnected_as_idle_when_the_router_quiesces_says_it_is_stopping() {
+    let (mut router, small, _large, _frames) = test_router();
+    let via = Via { id: id("VK2AAA"), port: small };
+    let (link, session) = session::attach();
+    router.links.adopt(link_to(via), session, || None);
+    let call = Call { settings: asked_for(), ..calling(via.id, id("N7LEM")) };
+    let (_, mut caller) = places(&mut router, call);
+    let circuit = *router.served.keys().next().expect("the circuit is served");
+    router.on_local(via, &said_on(circuit, via, Opcode::ConnectAck, (5, 9), &[2]));
+    let _ = (netrom_frames_sent(&link), told(&mut caller));
+    router.now += Duration::from_secs(60);
+    router.fire_timers();
+    assert_eq!(opcodes_sent(&link), [Opcode::DisconnectRequest]);
+
+    let _down = quiesced(&mut router);
+    router.on_local(via, &said_on(circuit, via, Opcode::DisconnectAck, (0, 0), b""));
+    assert_eq!(told(&mut caller), vec![Received::Closed(session::Closed::DaemonShutdown)]);
+}
+
+#[test]
+fn a_circuit_the_far_end_ends_while_the_router_quiesces_says_what_the_far_end_did() {
+    for (opcode, why) in [
+        (Opcode::DisconnectRequest, session::Closed::Normal),
+        (Opcode::Reset, session::Closed::Reset),
+    ] {
+        let (mut router, small, _large, _frames) = test_router();
+        let via = Via { id: id("VK2AAA"), port: small };
+        let (circuit, _link, mut caller) = quiescing_with_text_out(&mut router, via);
+        router.on_local(via, &said_on(circuit, via, opcode, (0, 0), b""));
+        assert_eq!(told(&mut caller), vec![Received::Closed(why)], "{opcode:?}");
+    }
+}
+
 #[test]
 fn a_router_with_no_circuit_answers_a_quiesce_at_once_and_again_when_asked_again() {
     let (mut router, _small, _large, _frames) = test_router();

@@ -10,6 +10,8 @@ use crate::session::{Closed, Reader, Received, Writer};
 
 const GOODBYE_WAIT: Duration = Duration::from_secs(180);
 const HOLD_BACK: Duration = Duration::from_secs(5);
+const T1: Duration = Duration::from_secs(200);
+const T2: Duration = Duration::from_secs(180);
 const T3: Duration = Duration::from_secs(180);
 const SECOND: Duration = Duration::from_secs(1);
 
@@ -156,15 +158,20 @@ fn a_hold_back_due_in_the_wake_that_finds_a_call_idle_does_not_end_it_before_its
     assert_eq!(told(&mut reader), vec![Received::Closed(Closed::Idle)]);
 }
 
-fn quiesces_until_the_goodbye_expires(rose: &mut Rose, neighbor: &Neighbor, begun: Instant) {
+fn writes(rose: &mut Rose, writer: &Writer, text: &'static [u8]) {
+    writer.try_send(Pid::NoLayer3, Bytes::from_static(text)).expect("room for the text");
+    settle(rose);
+}
+
+fn quiesces(rose: &mut Rose) {
     let _down = quiesced(rose);
     settle(rose);
-    for seconds in [60, 120, 170] {
-        step_at(rose, begun + Duration::from_secs(seconds));
-    }
-    is_cleared_at(rose, neighbor, begun + GOODBYE_WAIT);
+}
+
+fn is_told_packetd_is_stopping(rose: &mut Rose, neighbor: &Neighbor, reader: &mut Reader) {
     neighbor.sends(rose, &on(lci(1), PacketBody::ClearConfirmation));
     rose.tend();
+    assert_eq!(told(reader), vec![Received::Closed(Closed::DaemonShutdown)]);
 }
 
 #[test]
@@ -172,18 +179,82 @@ fn a_switch_that_quiesces_waits_180_seconds_for_what_a_call_has_out_and_says_it_
     let (mut rose, _l, r) = switching();
     let (mut reader, writer) = place_call(&mut rose);
     r.sends(&mut rose, &on(lci(1), PacketBody::CallAccepted));
-    writer.try_send(Pid::NoLayer3, Bytes::from_static(b"73")).expect("room for the piece");
-    settle(&mut rose);
+    writes(&mut rose, &writer, b"73");
     let _ = (r.heard(), told(&mut reader));
 
-    let begun = rose.now;
-    quiesces_until_the_goodbye_expires(&mut rose, &r, begun);
-    assert_eq!(told(&mut reader), vec![Received::Closed(Closed::DaemonShutdown)]);
+    let asked = rose.now;
+    quiesces(&mut rose);
+    is_cleared_at(&mut rose, &r, asked + GOODBYE_WAIT);
+    is_told_packetd_is_stopping(&mut rose, &r, &mut reader);
 }
 
 #[test]
-fn a_call_hung_up_on_before_the_switch_quiesced_still_times_out() {
+fn a_call_hung_up_on_before_the_switch_quiesced_says_it_is_stopping_too() {
     let (mut rose, r, mut reader, _writer, hung_up) = hung_up_after(&[b"73"]);
-    quiesces_until_the_goodbye_expires(&mut rose, &r, hung_up);
-    assert_eq!(told(&mut reader), vec![Received::Closed(Closed::Timeout)]);
+    step_at(&mut rose, hung_up + Duration::from_secs(60));
+    quiesces(&mut rose);
+    is_cleared_at(&mut rose, &r, hung_up + GOODBYE_WAIT);
+    is_told_packetd_is_stopping(&mut rose, &r, &mut reader);
+}
+
+#[test]
+fn a_call_not_accepted_before_t1_runs_out_while_the_switch_quiesces_says_it_is_stopping() {
+    let (mut rose, _l, r) = switching();
+    let placed = rose.now;
+    let (mut reader, writer) = place_call(&mut rose);
+    writes(&mut rose, &writer, b"73");
+    let _ = r.heard();
+
+    step_at(&mut rose, placed + Duration::from_secs(100));
+    quiesces(&mut rose);
+    is_cleared_at(&mut rose, &r, placed + T1);
+    is_told_packetd_is_stopping(&mut rose, &r, &mut reader);
+}
+
+#[test]
+fn a_reset_not_confirmed_before_t2_runs_out_while_the_switch_quiesces_says_it_is_stopping() {
+    let (mut rose, _l, r) = switching();
+    let (mut reader, writer) = place_call(&mut rose);
+    r.sends(&mut rose, &on(lci(1), PacketBody::CallAccepted));
+    let _ = r.heard();
+    let reset = rose.now;
+    r.sends(&mut rose, &on(lci(1), data(3, 0, b"CQ")));
+    writes(&mut rose, &writer, b"73");
+    let _ = (r.heard(), told(&mut reader));
+
+    step_at(&mut rose, reset + Duration::from_secs(100));
+    quiesces(&mut rose);
+    is_cleared_at(&mut rose, &r, reset + T2);
+    is_told_packetd_is_stopping(&mut rose, &r, &mut reader);
+}
+
+#[test]
+fn a_call_that_is_idle_for_too_long_while_the_switch_quiesces_says_it_is_stopping() {
+    let (mut rose, _l, r) = switching();
+    let call = Dial { options: asked_for(), ..dial(THERE, id("VK2DOT")) };
+    let (mut reader, writer) = dialed(&mut rose, call);
+    r.sends(&mut rose, &on(lci(1), PacketBody::CallAccepted));
+    writes(&mut rose, &writer, b"73");
+    let _ = (r.heard(), told(&mut reader));
+
+    let written = rose.now;
+    quiesces(&mut rose);
+    is_cleared_at(&mut rose, &r, written + Duration::from_secs(60));
+    is_told_packetd_is_stopping(&mut rose, &r, &mut reader);
+}
+
+#[test]
+fn a_call_the_far_end_clears_while_the_switch_quiesces_says_what_the_far_end_did() {
+    let (mut rose, _l, r) = switching();
+    let (mut reader, writer) = place_call(&mut rose);
+    r.sends(&mut rose, &on(lci(1), PacketBody::CallAccepted));
+    writes(&mut rose, &writer, b"73");
+    let _ = (r.heard(), told(&mut reader));
+
+    quiesces(&mut rose);
+    r.sends(&mut rose, &on(lci(1), clear_request(Cause::OutOfOrder)));
+    rose.tend();
+    let cause = u8::from(Cause::OutOfOrder);
+    let cleared = Closed::Cleared { cause, diagnostic: 0, failed_at: None, local: false };
+    assert_eq!(told(&mut reader), vec![Received::Closed(cleared)]);
 }
