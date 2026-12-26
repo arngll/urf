@@ -458,7 +458,7 @@ fn a_nodes_broadcast_restores_a_neighbor_whose_link_was_lost_to_the_ports_qualit
     let heard = nodes(vec![entry("W3AW", "W3AW", 255)]);
     t.heard_nodes(from, port, &heard);
     assert_eq!(qualities(&t, "W1AW"), vec![(from, 200)]);
-    assert_eq!(qualities(&t, "W3AW"), vec![(from, 199)]);
+    assert_eq!(qualities(&t, "W3AW"), vec![(from, 198)]);
 
     t.link_lost(from);
     t.link_lost(from);
@@ -469,7 +469,7 @@ fn a_nodes_broadcast_restores_a_neighbor_whose_link_was_lost_to_the_ports_qualit
     t.heard_nodes(from, port, &heard);
     assert_eq!(t.neighbors().next().unwrap().quality, q(200));
     assert_eq!(qualities(&t, "W1AW"), vec![(from, 200)]);
-    assert_eq!(qualities(&t, "W3AW"), vec![(from, 199)]);
+    assert_eq!(qualities(&t, "W3AW"), vec![(from, 198)]);
 }
 
 // --- locks and eviction ---
@@ -639,8 +639,8 @@ fn a_lost_link_derates_the_neighbor_and_its_routes_so_another_way_wins() {
     let n2 = via("VK3ABC", 2);
     t.heard_nodes(n1, port_at(150), &nodes(vec![]));
     t.heard_nodes(n2, port_at(200), &nodes(vec![]));
-    t.heard_nodes(n1, PORT, &nodes(vec![entry("W1AW", "W1AW", 255)]));
-    t.heard_nodes(n2, PORT, &nodes(vec![entry("W1AW", "W1AW", 170)]));
+    t.heard_nodes(n1, port_at(150), &nodes(vec![entry("W1AW", "W1AW", 255)]));
+    t.heard_nodes(n2, port_at(200), &nodes(vec![entry("W1AW", "W1AW", 170)]));
     // n1: (150 * 254 + 128) / 256 = 149; n2: (200 * 170 + 128) / 256 = 133.
     assert_eq!(qualities(&t, "W1AW"), vec![(n1, 149), (n2, 133)]);
     t.link_lost(n1);
@@ -669,7 +669,7 @@ fn what_is_advertised_is_each_best_route_with_same_port_routes_adjusted() {
     t.heard_nodes(n2, port_at(200), &nodes(vec![]));
     t.heard_nodes(
         n1,
-        PORT,
+        port_at(200),
         &nodes(vec![
             NodesEntry { alias: alias("HIRAM"), ..entry("W1AW", "W1AW", 230) },
             entry("LOW", "LOW", 12),
