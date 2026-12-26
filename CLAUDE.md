@@ -173,7 +173,7 @@ is and may depend on.
 | `ipgated` | IP over AX.25, NET/ROM, ROSE and ARNGLL on a TUN or TAP device |
 | `lsockemud` | Linux's AX.25, NET/ROM and ROSE sockets without the kernel, served through packetd |
 | `librax25` (+ `wire`) | The C library that gives unmodified programs those sockets by asking lsockemud |
-| `testkit` | What the live tests of every program share |
+| `testkit` | What the tests of every program share: the helpers of the live tests and, with its feature `services`, messagesd and userd run inside a test and the mail simulation |
 | `interop` | Every test that starts another program: a test binary for each peer (`linbpq`, `jnos2`, `direwolf`, `linux`, `libax25`, `fpac`, and `ours` for our own programs) and a module in it for each program of ours |
 
 Designs live in `docs/<project>/design/`, TLA+ models in
