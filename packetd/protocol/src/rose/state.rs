@@ -14,8 +14,9 @@
 //! Awaiting Reset Confirmation (4) on T2.  A clear, ours for any
 //! reason or the far end's, ends in Awaiting Clear Confirmation (2)
 //! on T3 or at once.  One timer runs at a time, the state's own (T1,
-//! T2, T3, or the acknowledgment hold-back in Data Transfer), and an
-//! idle timer clears a silent call when the operator asks for one.
+//! T2, T3, or the acknowledgment hold-back in Data Transfer), an
+//! idle timer clears a silent call when the operator asks for one, and
+//! the goodbye's timer clears a call whose goodbye still waits.
 //!
 //! Sans-IO: every input returns `Effects`, the packets to send on
 //! the neighbor's link, the timers to set, and what to tell the
@@ -32,7 +33,7 @@ use crate::timers::TimerChange;
 
 use bytes::Bytes;
 
-use crate::seq::Unacknowledged;
+use crate::seq::{Unacknowledgeable, Unacknowledged};
 use urf::rose::codec::facility::{Facilities, Failed};
 use urf::rose::codec::packet::{Cause, InterruptData, Lci, Packet, PacketBody, ResetCause};
 use urf_protocol::seq::{Mod8, Seq, SequenceNumbers};
@@ -71,6 +72,8 @@ bitflags::bitflags! {
         const RESEND_AFTER_RESET = 1 << 3;
     }
 }
+
+const GOODBYE_WAIT: Duration = Duration::from_secs(180);
 
 const PACLEN: NonZeroUsize = NonZeroUsize::new(253).unwrap();
 
@@ -150,14 +153,15 @@ pub enum State {
     DeferredCallAcceptance,
 }
 
-/// At most one change per timer: the state's own timer, and the idle
-/// timer.
+/// At most one change per timer: the state's own timer, the idle
+/// timer, and the goodbye's.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Timers {
     /// T1, T2, T3 or the hold-back, whichever the state uses.
     pub timer: Option<TimerChange>,
     /// The idle timer.
     pub idle: Option<TimerChange>,
+    pub goodbye: Option<TimerChange>,
 }
 
 /// Why a call is gone.
@@ -184,7 +188,7 @@ pub enum Closed {
         cause: Cause,
         diagnostic: u8,
     },
-    /// T1 or T2 ran out on what came before our clear.
+    /// T1, T2 or `GOODBYE_WAIT` ran out on what came before our clear.
     Timeout,
     Idle,
 }
@@ -334,8 +338,8 @@ pub struct Call {
     /// on what it wrote; see `goodbye`.
     goodbye: Option<(Cause, u8)>,
     /// How the call ends once the far end answers our CLEAR REQUEST:
-    /// `Local`, `Timeout` when T1 or T2 running out sent it, or `Idle`
-    /// when the idle timer did.
+    /// `Local`, `Timeout` when T1, T2 or `GOODBYE_WAIT` running out
+    /// sent it, or `Idle` when the idle timer did.
     clearing: Closed,
 }
 
@@ -512,18 +516,26 @@ impl Call {
     /// is what bounds the rest of the call, PLP not retransmitting
     /// data itself: T1 until the call is accepted, then the idle timer
     /// where the operator set one, and the restart when the link comes
-    /// back.  A call refused while the goodbye waits tells the session
-    /// so, and nothing it wrote was delivered.
+    /// back, and at the latest `GOODBYE_WAIT` with nothing acknowledged.
+    /// A call refused while the goodbye waits tells the session so, and
+    /// nothing it wrote was delivered.
     pub fn goodbye(&mut self, cause: Cause, diagnostic: u8) -> Effects {
         if matches!(
             self.state,
             State::AwaitingCallAccepted | State::DataTransfer | State::AwaitingResetConfirmation
         ) && self.owed() > 0
         {
-            self.goodbye = Some((cause, diagnostic));
-            return Effects::default();
+            let mut out = Effects::default();
+            if self.goodbye.replace((cause, diagnostic)).is_none() {
+                out.timers.goodbye = self.goodbye_start();
+            }
+            return out;
         }
         self.clear(cause, diagnostic)
+    }
+
+    fn goodbye_start(&self) -> Option<TimerChange> {
+        self.goodbye.map(|_| TimerChange::Start(GOODBYE_WAIT))
     }
 
     /// What the far end has yet to acknowledge, queued and sent alike.
@@ -544,7 +556,7 @@ impl Call {
             State::Ready | State::AwaitingClearConfirmation => return,
             _ => {}
         }
-        self.clear_queues();
+        self.clear_queues(out);
         self.state = State::AwaitingClearConfirmation;
         self.clearing = Closed::Local { cause, diagnostic };
         out.transmit.push(self.packet(PacketBody::ClearRequest {
@@ -643,6 +655,7 @@ impl Call {
                     self.state = State::DataTransfer;
                     out.timers.timer = Some(TimerChange::Stop);
                     out.timers.idle = self.idle_start();
+                    out.timers.goodbye = self.goodbye_start();
                     out.tell(Indication::Connected);
                 }
                 PacketBody::ClearRequest { cause, diagnostic, facilities } => {
@@ -765,7 +778,7 @@ impl Call {
         if data.len() > self.longest_taken.get() && !self.params.has(Workarounds::LONG_DATA_PACKETS)
         {
             self.reset_for_error(PACKET_TOO_LONG, out);
-        } else if self.window.acknowledge(nr).is_err() {
+        } else if self.acknowledge(nr, out).is_err() {
             self.reset_for_error(INVALID_PR, out);
         } else if !self.takes(ns) {
             self.enquiry_response(out);
@@ -776,12 +789,20 @@ impl Call {
         }
     }
 
+    fn acknowledge(&mut self, nr: Seq<Mod8>, out: &mut Effects) -> Result<u8, Unacknowledgeable> {
+        let acknowledged = self.window.acknowledge(nr)?;
+        if acknowledged > 0 {
+            out.timers.goodbye = self.goodbye_start();
+        }
+        Ok(acknowledged)
+    }
+
     fn takes(&self, ns: Seq<Mod8>) -> bool {
         ns == self.vr && ns.distance_from(self.vl) < self.params.window.get()
     }
 
     fn on_flow_control(&mut self, body: &PacketBody, nr: Seq<Mod8>, out: &mut Effects) {
-        match self.window.acknowledge(nr) {
+        match self.acknowledge(nr, out) {
             Err(_) => return self.reset_for_error(INVALID_PR, out),
             Ok(0) => {}
             Ok(_) => self.rejects = 0,
@@ -838,7 +859,7 @@ impl Call {
         let mut out = Effects::default();
         match self.state {
             State::AwaitingCallAccepted | State::AwaitingResetConfirmation => {
-                self.clear_queues();
+                self.clear_queues(&mut out);
                 self.state = State::AwaitingClearConfirmation;
                 // The far end answering this clear does not make it
                 // ours: the call timed out, and the session is told so.
@@ -866,6 +887,15 @@ impl Call {
         let out = self.clear(Cause::DteOriginated, 0);
         if !out.transmit.is_empty() {
             self.clearing = Closed::Idle;
+        }
+        out
+    }
+
+    pub fn goodbye_expired(&mut self) -> Effects {
+        let mut out = Effects::default();
+        if let Some((cause, diagnostic)) = self.goodbye {
+            self.clear_now(cause, diagnostic, &mut out);
+            self.clearing = Closed::Timeout;
         }
         out
     }
@@ -983,7 +1013,7 @@ impl Call {
     /// The call is over: no timers, nothing queued, the session told.
     fn end(&mut self, out: &mut Effects, why: Closed) {
         self.state = State::Ready;
-        self.clear_queues();
+        self.clear_queues(out);
         out.timers.timer = Some(TimerChange::Stop);
         out.timers.idle = Some(TimerChange::Stop);
         out.tell(Indication::Closed(why));
@@ -991,11 +1021,13 @@ impl Call {
 
     /// Nothing waiting, nothing out, and so no goodbye waiting on
     /// either (rose_clear_queues).
-    fn clear_queues(&mut self) {
+    fn clear_queues(&mut self, out: &mut Effects) {
         self.outbox.clear();
         self.again = 0;
         self.window.restart();
-        self.goodbye = None;
+        if self.goodbye.take().is_some() {
+            out.timers.goodbye = Some(TimerChange::Stop);
+        }
     }
 
     fn zero(&mut self) {

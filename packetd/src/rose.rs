@@ -458,6 +458,7 @@ enum Timer {
     /// The call's own timer: T1, T2, T3 or the hold-back.
     Call(CallKey),
     Idle(CallKey),
+    Goodbye(CallKey),
     Clear(CallKey),
     /// A neighbor's restart.
     T0(Via<port::Num>),
@@ -1350,6 +1351,10 @@ impl Rose {
         };
         self.timers.cancel(Timer::Call(key));
         self.timers.cancel(Timer::Idle(key));
+        if let Some(at) = self.timers.deadline(Timer::Goodbye(key)) {
+            self.timers.cancel(Timer::Goodbye(key));
+            self.timers.set(Timer::Goodbye(next), at);
+        }
         let remote = served.call.facilities().called.address;
         served.call.run_as(self.params_through(next.0, &remote, served.call.params()));
         let effects = served.call.redirect(next.1);
@@ -2106,6 +2111,7 @@ impl Rose {
     fn apply(&mut self, key: CallKey, effects: state::Effects) {
         self.timers.change(Timer::Call(key), effects.timers.timer, self.now);
         self.timers.change(Timer::Idle(key), effects.timers.idle, self.now);
+        self.timers.change(Timer::Goodbye(key), effects.timers.goodbye, self.now);
         self.report_figures(key, &effects);
         for packet in effects.transmit {
             self.send_on(key.0, &packet);
@@ -2264,6 +2270,7 @@ impl Rose {
     fn end_call(&mut self, key: CallKey, why: session::Closed) {
         self.timers.cancel(Timer::Call(key));
         self.timers.cancel(Timer::Idle(key));
+        self.timers.cancel(Timer::Goodbye(key));
         self.holding.abandon(key, why);
         self.session_closed(key, why);
     }
@@ -2381,6 +2388,7 @@ impl Rose {
             match timer {
                 Timer::Call(key) => self.drive(key, Call::timer_expired),
                 Timer::Idle(key) => self.drive(key, Call::idle_expired),
+                Timer::Goodbye(key) => self.drive(key, Call::goodbye_expired),
                 Timer::Clear(key) => self.never_confirmed(key),
                 Timer::T0(via) => self.t0_expired(via),
             }

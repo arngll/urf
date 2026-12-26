@@ -4,7 +4,7 @@
 \*
 \* Matches protocol/src/rose/state.rs: request, incoming, accept,
 \* clear, goodbye, send, room, on_packet, timer_expired, idle_expired,
-\* redirect.
+\* goodbye_expired, redirect.
 \* The states are Linux's six.  Sequence numbers are naturals
 \* here and go on the wire mod 8; the far end's frames are in order and
 \* its acknowledgments name something we sent or the next number,
@@ -20,9 +20,13 @@
 \* and nothing queued; what the session wrote is acknowledged, out,
 \* queued or discarded by a reset; and what the session wrote
 \* before its goodbye is never added to: what the CLEAR REQUEST the
-\* goodbye waits on waits for never grows.  That it is reached is not
-\* checked: a far end that stays RNR, or a stalled call with no idle
-\* timer, never gets there.  Requeue is the call's
+\* goodbye waits on waits for never grows.  A far end that stays RNR or
+\* says nothing acknowledges none of it, so the goodbye has a timer of
+\* its own, which runs exactly while the goodbye waits and clears the
+\* call when it runs out.  The model has no clock, so a timer started
+\* again looks like one left running: PeerAccept, and an acknowledgment
+\* of something, start it again (GoodbyeTimerAt), and how long it runs,
+\* 180 seconds, is checked by the code's tests alone.  Requeue is the call's
 \* resend-after-reset option (urf-ln5.24.21).  Without it, as X.25
 \* 4.4.3 has it and rose_call.cfg checks, a reset discards everything
 \* that was out (ResetDiscardsWhatWasOut), and rose_call_unrequeued.cfg
@@ -86,6 +90,7 @@ VARIABLES
     own_busy,       \* we said RNR
     ack_pending,    \* an acknowledgment waits for data to ride on
     goodbye,        \* the session has said goodbye and the clear waits
+    goodbye_timer,  \* the timer that bounds the goodbye's wait runs
     timer,          \* the state's timer runs: T1, T2, T3 or the hold-back
     rejects,        \* REJ-driven resends in a row with nothing acknowledged since
     vr,             \* V(R): the next expected from the far end
@@ -98,7 +103,7 @@ VARIABLES
     events
 
 vars == <<state, vs, va, outbox, peer_busy, own_busy, ack_pending, timer,
-          rejects, goodbye, vr, vl, written, idle, lost, refused, resets, events>>
+          rejects, goodbye, goodbye_timer, vr, vl, written, idle, lost, refused, resets, events>>
 
 Hold == vs - va
 
@@ -108,6 +113,11 @@ WaitingStates ==
     {"AwaitingCallAccepted", "DataTransfer", "AwaitingResetConfirmation"}
 \* What the far end has yet to acknowledge, queued and sent alike.
 Owed == outbox + Hold
+
+\* The goodbye's timer once the far end has acknowledged up to `nr`:
+\* started again when that acknowledges something and a goodbye waits,
+\* and otherwise as it was.
+GoodbyeTimerAt(nr) == IF nr > va THEN goodbye ELSE goodbye_timer
 
 \* What a reset puts back of `n` unacknowledged: all of it, or with
 \* Requeue FALSE none.
@@ -125,7 +135,7 @@ Init ==
     /\ vs = 0 /\ va = 0 /\ outbox = 0
     /\ peer_busy = FALSE /\ own_busy = FALSE /\ ack_pending = FALSE
     /\ timer = (state = "AwaitingCallAccepted")
-    /\ goodbye = FALSE
+    /\ goodbye = FALSE /\ goodbye_timer = FALSE
     /\ rejects = 0
     /\ vr = 0 /\ vl = 0
     /\ written = 0
@@ -141,7 +151,7 @@ End ==
     /\ state' = "Ready"
     /\ outbox' = 0 /\ vs' = va
     /\ timer' = FALSE
-    /\ goodbye' = FALSE
+    /\ goodbye' = FALSE /\ goodbye_timer' = FALSE
     /\ UNCHANGED <<ack_pending, peer_busy, own_busy>>
     /\ idle' = FALSE
 
@@ -151,7 +161,7 @@ Clearing ==
     /\ state' = "AwaitingClearConfirmation"
     /\ outbox' = 0 /\ vs' = va
     /\ timer' = TRUE
-    /\ goodbye' = FALSE
+    /\ goodbye' = FALSE /\ goodbye_timer' = FALSE
     /\ UNCHANGED <<va, peer_busy, own_busy, ack_pending, vr, vl>>
 
 \* Send from the outbox while the window has room (kick), in state
@@ -178,7 +188,7 @@ Accept ==
     /\ Tick
     /\ state' = "DataTransfer"
     /\ KickIn("DataTransfer", peer_busy, outbox, Hold)
-    /\ UNCHANGED <<va, peer_busy, own_busy, goodbye, vr>>
+    /\ UNCHANGED <<va, peer_busy, own_busy, goodbye, goodbye_timer, vr>>
     /\ UNCHANGED rejects
     /\ idle' = IdleTimeout
 
@@ -191,13 +201,15 @@ Clear ==
 
 \* The session's goodbye: the clear waits on what it wrote, before the
 \* call is accepted as after, and goes at once when the far end owes
-\* nothing.  T1 bounds the wait for CALL ACCEPTED.
+\* nothing.  The goodbye's timer starts with the wait, and bounds it
+\* with T1 before CALL ACCEPTED.  A goodbye given again while one waits
+\* leaves the timer alone, and is no step here.
 Goodbye ==
     /\ ~goodbye
     /\ state \in {"AwaitingCallAccepted", "DataTransfer", "AwaitingResetConfirmation", "DeferredCallAcceptance"}
     /\ Tick
     /\ IF state \in WaitingStates /\ Owed > 0
-       THEN /\ goodbye' = TRUE
+       THEN /\ goodbye' = TRUE /\ goodbye_timer' = TRUE
             /\ UNCHANGED <<state, vs, va, outbox, peer_busy, own_busy,
                            ack_pending, timer, vr, vl, idle>>
        ELSE Clearing /\ idle' = FALSE
@@ -221,7 +233,7 @@ SessionSend ==
     /\ Tick
     /\ KickIn(state, peer_busy, outbox + 1, Hold)
     /\ written' = written + 1
-    /\ UNCHANGED <<state, va, peer_busy, own_busy, goodbye, vr>>
+    /\ UNCHANGED <<state, va, peer_busy, own_busy, goodbye, goodbye_timer, vr>>
     /\ UNCHANGED rejects
     /\ UNCHANGED idle
 
@@ -234,18 +246,21 @@ Room ==
     /\ ack_pending' = FALSE
     /\ timer' = FALSE
     /\ vl' = vr
-    /\ UNCHANGED <<state, vs, va, outbox, peer_busy, goodbye, vr>>
+    /\ UNCHANGED <<state, vs, va, outbox, peer_busy, goodbye, goodbye_timer, vr>>
     /\ UNCHANGED rejects
     /\ UNCHANGED idle
 
 \* --- the far end ---
 
+\* CALL ACCEPTED acknowledges the CALL REQUEST, so a goodbye that waits
+\* has its timer started again.
 PeerAccept ==
     /\ state = "AwaitingCallAccepted"
     /\ Tick
     /\ state' = "DataTransfer"
     /\ KickIn("DataTransfer", peer_busy, outbox, Hold)
     /\ UNCHANGED <<va, peer_busy, own_busy, goodbye, vr>>
+    /\ goodbye_timer' = goodbye
     /\ UNCHANGED rejects
     /\ idle' = IdleTimeout
 
@@ -269,6 +284,7 @@ PeerAck ==
     /\ Tick
     /\ \E nr \in va..vs, busy \in BOOLEAN :
         /\ va' = nr
+        /\ goodbye_timer' = GoodbyeTimerAt(nr)
         /\ rejects' = IF nr > va THEN 0 ELSE rejects
         /\ peer_busy' = busy
         /\ IF ~busy
@@ -288,7 +304,10 @@ PeerData ==
     /\ state = "DataTransfer"
     /\ Tick
     /\ vr' = vr + 1
-    /\ \E nr \in va..vs : va' = nr /\ rejects' = (IF nr > va THEN 0 ELSE rejects)
+    /\ \E nr \in va..vs :
+        /\ va' = nr
+        /\ rejects' = (IF nr > va THEN 0 ELSE rejects)
+        /\ goodbye_timer' = GoodbyeTimerAt(nr)
     /\ peer_busy' = FALSE
     \* The window full since V(L) is acknowledged now; else data that
     \* goes in the same step (the tail's kick) says it, and failing
@@ -315,7 +334,7 @@ BadNr ==
     /\ timer' = TRUE
     /\ rejects' = 0
     /\ vl' = vr
-    /\ UNCHANGED <<va, goodbye, vr>>
+    /\ UNCHANGED <<va, goodbye, goodbye_timer, vr>>
     /\ idle' = FALSE
 
 OutOfTurn ==
@@ -324,6 +343,7 @@ OutOfTurn ==
     /\ state' = "AwaitingResetConfirmation"
     /\ \E nr \in va..vs :
         /\ va' = nr /\ vs' = nr
+        /\ goodbye_timer' = GoodbyeTimerAt(nr)
         /\ outbox' = outbox + Requeued(vs - nr)
         /\ OurReset(vs - nr)
     /\ ack_pending' = FALSE /\ peer_busy' = FALSE /\ own_busy' = FALSE
@@ -343,24 +363,25 @@ PeerRej ==
     /\ Tick
     /\ \E nr \in va..vs :
         LET r == IF nr > va THEN 0 ELSE rejects IN
-        IF r >= MaxRejects
-        THEN /\ state' = "AwaitingResetConfirmation"
-             /\ va' = nr /\ vs' = nr /\ outbox' = outbox + Requeued(vs - nr)
-             /\ OurReset(vs - nr)
-             /\ rejects' = 0
-             /\ ack_pending' = FALSE /\ peer_busy' = FALSE /\ own_busy' = FALSE
-             /\ timer' = TRUE
-             /\ vl' = vr
-             /\ idle' = FALSE
-        ELSE LET queued == outbox + (vs - nr) IN
-             LET n == IF queued < Window THEN queued ELSE Window IN
-             /\ va' = nr /\ vs' = nr + n /\ outbox' = queued - n
-             /\ rejects' = r + 1
-             /\ peer_busy' = FALSE
-             /\ ack_pending' = (ack_pending /\ n = 0)
-             /\ timer' = (ack_pending /\ n = 0)
-             /\ vl' = IF n > 0 THEN vr ELSE vl
-             /\ UNCHANGED <<state, own_busy, idle, lost, refused, resets>>
+        /\ goodbye_timer' = GoodbyeTimerAt(nr)
+        /\ IF r >= MaxRejects
+           THEN /\ state' = "AwaitingResetConfirmation"
+                /\ va' = nr /\ vs' = nr /\ outbox' = outbox + Requeued(vs - nr)
+                /\ OurReset(vs - nr)
+                /\ rejects' = 0
+                /\ ack_pending' = FALSE /\ peer_busy' = FALSE /\ own_busy' = FALSE
+                /\ timer' = TRUE
+                /\ vl' = vr
+                /\ idle' = FALSE
+           ELSE LET queued == outbox + (vs - nr) IN
+                LET n == IF queued < Window THEN queued ELSE Window IN
+                /\ va' = nr /\ vs' = nr + n /\ outbox' = queued - n
+                /\ rejects' = r + 1
+                /\ peer_busy' = FALSE
+                /\ ack_pending' = (ack_pending /\ n = 0)
+                /\ timer' = (ack_pending /\ n = 0)
+                /\ vl' = IF n > 0 THEN vr ELSE vl
+                /\ UNCHANGED <<state, own_busy, idle, lost, refused, resets>>
     /\ UNCHANGED <<goodbye, vr>>
 
 \* The far end's reset while we are in Data Transfer: confirmed,
@@ -383,7 +404,7 @@ PeerReset ==
     /\ timer' = FALSE
     /\ rejects' = 0
     /\ vl' = vr
-    /\ UNCHANGED <<state, va, goodbye, vr>>
+    /\ UNCHANGED <<state, va, goodbye, goodbye_timer, vr>>
     /\ idle' = IdleTimeout
 
 \* Our reset is confirmed, or the far end resets too: Data Transfer,
@@ -399,7 +420,7 @@ PeerResetConfirm ==
     /\ timer' = FALSE
     /\ rejects' = 0
     /\ vl' = vr
-    /\ UNCHANGED <<va, goodbye, vr>>
+    /\ UNCHANGED <<va, goodbye, goodbye_timer, vr>>
     /\ idle' = IdleTimeout
 
 \* The link under the call went, or the neighbor restarted its
@@ -430,13 +451,22 @@ TimerExpired ==
             /\ timer' = FALSE
             /\ vl' = vr
             /\ UNCHANGED <<state, vs, va, outbox, peer_busy, own_busy, goodbye,
-                           vr, idle>>
+                           goodbye_timer, vr, idle>>
     /\ UNCHANGED rejects
 
 \* The idle timer ran out, in Data Transfer as it runs only there: the
 \* call is cleared.
 IdleExpired ==
     /\ idle
+    /\ Tick
+    /\ Clearing
+    /\ idle' = FALSE
+    /\ UNCHANGED rejects
+
+\* The goodbye's timer ran out: the call is cleared with what the
+\* goodbye waited on unacknowledged.
+GoodbyeExpired ==
+    /\ goodbye_timer
     /\ Tick
     /\ Clearing
     /\ idle' = FALSE
@@ -463,6 +493,7 @@ Next ==
           \/ PeerResetConfirm
           \/ TimerExpired
           \/ IdleExpired
+          \/ GoodbyeExpired
        /\ UNCHANGED <<written, lost, refused, resets>>
 
 Spec == Init /\ [][Next]_vars
@@ -476,7 +507,7 @@ TypeOK ==
     /\ vr \in Nat /\ vl \in Nat /\ vl <= vr
     /\ peer_busy \in BOOLEAN /\ own_busy \in BOOLEAN
     /\ ack_pending \in BOOLEAN /\ timer \in BOOLEAN
-    /\ goodbye \in BOOLEAN
+    /\ goodbye \in BOOLEAN /\ goodbye_timer \in BOOLEAN
     /\ rejects \in Nat
     /\ written \in Nat
     /\ idle \in BOOLEAN
@@ -500,7 +531,8 @@ TimerFitsState ==
     /\ state = "DataTransfer" => (timer = ack_pending)
 
 \* What End leaves, restated: a closed call holds nothing.
-ClosedIsFinal == state = "Ready" => (outbox = 0 /\ Hold = 0 /\ ~timer)
+ClosedIsFinal ==
+    state = "Ready" => (outbox = 0 /\ Hold = 0 /\ ~timer /\ ~goodbye_timer)
 
 \* The idle timer runs exactly in Data Transfer, when there is one.
 IdleFitsState == idle = (IdleTimeout /\ state = "DataTransfer")
@@ -511,6 +543,10 @@ RejectsBounded == rejects <= MaxRejects
 \* A goodbye waits only where there is something to wait for.
 GoodbyeOnlyWhereItWaits ==
     goodbye => state \in WaitingStates
+
+\* The goodbye's timer runs exactly while a goodbye waits, so no wait is
+\* without a bound.
+GoodbyeTimerFitsGoodbye == goodbye_timer = goodbye
 
 \* Nothing the session writes after its goodbye is taken, so what the
 \* clear waits on never grows.  SessionSend's guard says as much; a
@@ -536,6 +572,7 @@ SafetyInvariant ==
     /\ TypeOK
     /\ RejectsBounded
     /\ GoodbyeOnlyWhereItWaits
+    /\ GoodbyeTimerFitsGoodbye
     /\ WindowHolds
     /\ DataOnlyInTransfer
     /\ QueueOnlyWhenBlocked

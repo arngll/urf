@@ -2979,12 +2979,13 @@ other.
 REJ, which Linux does not send, is taken as RR plus a resend, and a
 far end that rejects as many times in a row as the modulus has
 numbers with nothing acknowledged since is not following the
-sequence at all: the call is reset (ukza-1nl.27).  T1
-and T2 running out clear the call, to end as `Closed::Timeout`; T3
+sequence at all: the call is reset (ukza-1nl.27).  T1,
+T2 and a goodbye's 180 seconds running out clear the call, to end as
+`Closed::Timeout`; T3
 running out ends it as what it was cleared for; the far end's CLEAR
 REQUEST is confirmed and ends it as `Refused` (in state 1) or `Peer`,
 and its confirmation of ours, or its CLEAR REQUEST crossing ours, as `Local`, or as
-`Timeout` when ours went because T1 or T2 ran out, so that a user
+`Timeout` when ours went because one of those ran out, so that a user
 whose call through the switch was never accepted is told it timed
 out.  A call the idle timer clears ends as `Closed::Idle`.  Defaults are
 Linux's: T1 200 s, T2 and T3
@@ -3089,12 +3090,30 @@ circuit (`goodbye`), and a client cannot see which of
 the three protocols is under its session.  The interface's promise
 wins.  Every other reason to clear -- a refused call, an invalid
 N(R), a timer, the idle timeout -- is `clear` and is abrupt, as X.25
-has it.  What bounds the wait is what bounds the rest of an X.25
-call, PLP not retransmitting data itself: T1 until the call is
-accepted, then the idle timer where the operator set one, and the
-neighbor's restart when the link comes back.  A call refused while
-a goodbye waits tells the session it was refused, and nothing it
-wrote was delivered.
+has it.  A call refused while a goodbye waits tells the session it was
+refused, and nothing it wrote was delivered.
+
+The wait ends after 180 seconds in which the far end has acknowledged
+nothing (`GOODBYE_WAIT`), and the call is then cleared with whatever is
+left unacknowledged.  PLP does not retransmit data, and the ROSE
+specification gives it no timer for data and an idle timer that is off
+unless the operator sets one, so without this bound a call would stay up
+for good when its last DATA packet was lost, when the far end had lost
+the call, when the far end stayed RNR, or when a switch on the way said
+nothing.  The time is a constant and not a setting.  It starts with the
+goodbye and starts again whenever the far end acknowledges something,
+CALL ACCEPTED counting as the acknowledgment of the CALL REQUEST, so a
+far end that is slow but takes what it is sent is given all the time it
+needs.  Nothing else starts it again: not an RR or RNR that acknowledges
+nothing, not a reset, not a second goodbye, and not a refusal that sends
+the call to its next alternative.  The other bounds stand beside it, and
+the first to run out ends the wait: T1 until the call is accepted, T2
+while a reset is unconfirmed, the idle timer where there is one, and the
+neighbor's restart.  The CLEAR REQUEST carries the goodbye's own cause
+and diagnostic, but the session is told that the call timed out, since
+some of what it wrote may not have been delivered.  The cost is that a
+far end that is RNR for longer than 180 seconds loses what it had not
+yet acknowledged (urf-ln5.19.34).
 
 ##### `rose::neighbor`
 
@@ -3496,9 +3515,11 @@ a reset loses nothing but what a far end's refusal of the packet
 discards (`rose_call_resend.cfg`); a frame out
 of turn is acknowledged up to the last in turn and resets the call; and a
 goodbye waits only while a call is placed or up, taking nothing further from
-the session, so what it waits on only shrinks.  That the CLEAR REQUEST is
-reached is not checked: with no idle timer, a far end that acknowledges
-nothing keeps the goodbye waiting.
+the session, so what it waits on only shrinks, and its timer runs exactly
+while it waits, so that a far end that acknowledges nothing cannot keep the
+call up.  The model has no clock: that the timer runs for 180 seconds, and
+what starts it again, is shown by the tests of `rose::state` and
+`packetd`.
 
 ### Daemon Crate Design
 
@@ -4130,8 +4151,8 @@ own when it names none) and this node's under the operator's, each with
 the digipeaters the client gives for that side.  Data goes to the
 session while it has room and is kept, with the far end told RNR,
 while it has none; a session that lets go clears the call.  The
-call's timer and idle timer, and each neighbor's T0, are kept
-here.
+call's timer, its idle timer and its goodbye's timer, and each
+neighbor's T0, are kept here.
 
 **The session interface.**  An endpoint is bound to one of the node's
 X.121 addresses and the callsign called there, or to the address alone.
