@@ -7,7 +7,7 @@
 //!
 //! Design: [email-address](/docs/stationd/design/email-address.md)
 
-use std::collections::VecDeque;
+use std::collections::{BTreeSet, VecDeque};
 use std::sync::Arc;
 use std::time::Duration;
 use winnow::ascii::Caseless;
@@ -68,29 +68,11 @@ pub fn start_isp_gateway(
         );
     }
 
-    let tls = client_connector();
-    let clock = urf::time::Clock::system();
+    let interval = config.poll_interval;
+    let mut gateway = Gateway::new(config, messages, forward);
     tokio::spawn(async move {
-        let interval = config.poll_interval;
         loop {
-            if let Some(pop3) = &config.pop3
-                && let Err(e) = poll_pop3(pop3, &tls, &forward, &config).await
-            {
-                log::warn!("ISP POP3 poll error: {e}");
-            }
-
-            if let Some(smtp) = &config.smtp {
-                let isp_id = isp_remote_id();
-                enqueue_isp_messages(&messages, &config, &isp_id, clock.now()).await;
-                let emails = collect_queued_outbound(&messages, &config, &isp_id).await;
-                for email in &emails {
-                    if let Err(e) = send_smtp(smtp, email, &tls).await {
-                        log::warn!("ISP SMTP send error for msg {}: {}", email.msg_id, e);
-                    } else {
-                        confirm_isp_sent(&forward, email.msg_id, &isp_id).await;
-                    }
-                }
-            }
+            gateway.poll().await;
 
             tokio::select! {
                 () = cancel.cancelled() => {
@@ -101,6 +83,58 @@ pub fn start_isp_gateway(
             }
         }
     })
+}
+
+struct Gateway {
+    config: IspConfig,
+    messages: messagesd_client::message::Handle,
+    forward: forward::Handle,
+    tls: TlsConnector,
+    clock: urf::time::Clock,
+    accepted: BTreeSet<message::Id>,
+}
+
+impl Gateway {
+    fn new(
+        config: IspConfig,
+        messages: messagesd_client::message::Handle,
+        forward: forward::Handle,
+    ) -> Self {
+        Self {
+            config,
+            messages,
+            forward,
+            tls: client_connector(),
+            clock: urf::time::Clock::system(),
+            accepted: BTreeSet::new(),
+        }
+    }
+
+    async fn poll(&mut self) {
+        let Self { config, messages, forward, tls, clock, accepted } = self;
+        if let Some(pop3) = &config.pop3
+            && let Err(e) = poll_pop3(pop3, tls, forward, config).await
+        {
+            log::warn!("ISP POP3 poll error: {e}");
+        }
+
+        if let Some(smtp) = &config.smtp {
+            let isp_id = isp_remote_id();
+            confirm_isp_sent(forward, accepted, &isp_id).await;
+            enqueue_isp_messages(messages, config, &isp_id, clock.now()).await;
+            for email in collect_queued_outbound(messages, config, &isp_id).await {
+                if accepted.contains(&email.msg_id) {
+                    continue;
+                }
+                if let Err(e) = send_smtp(smtp, &email, tls).await {
+                    log::warn!("ISP SMTP send error for msg {}: {}", email.msg_id, e);
+                } else {
+                    accepted.insert(email.msg_id);
+                    confirm_isp_sent(forward, accepted, &isp_id).await;
+                }
+            }
+        }
+    }
 }
 
 fn client_connector() -> TlsConnector {
@@ -480,10 +514,19 @@ async fn attachments(
 }
 
 /// Confirm successful SMTP delivery via the send queue.
-async fn confirm_isp_sent(forward: &forward::Handle, msg_id: message::Id, isp_id: &station::Id) {
-    match forward.confirm_sent(msg_id, *isp_id).await {
-        Ok(()) => log::info!("ISP: confirmed delivery of message #{msg_id}"),
-        Err(e) => log::warn!("ISP: failed to confirm delivery of #{msg_id}: {e}"),
+async fn confirm_isp_sent(
+    forward: &forward::Handle,
+    accepted: &mut BTreeSet<message::Id>,
+    isp_id: &station::Id,
+) {
+    for msg_id in std::mem::take(accepted) {
+        match forward.confirm_sent(msg_id, *isp_id).await {
+            Ok(()) => log::info!("ISP: confirmed delivery of message #{msg_id}"),
+            Err(e) => {
+                log::warn!("ISP: failed to confirm delivery of #{msg_id}: {e}");
+                accepted.insert(msg_id);
+            }
+        }
     }
 }
 
@@ -493,7 +536,16 @@ async fn send_smtp(
     outbound: &IspOutbound,
     tls: &TlsConnector,
 ) -> Result<(), Error> {
-    let mut framed = connect("SMTP", &smtp.host, smtp.port, smtp.security, tls).await?;
+    let framed = connect("SMTP", &smtp.host, smtp.port, smtp.security, tls).await?;
+    smtp_session(framed, smtp, outbound, tls).await
+}
+
+async fn smtp_session(
+    mut framed: Lines,
+    smtp: &SmtpAccount,
+    outbound: &IspOutbound,
+    tls: &TlsConnector,
+) -> Result<(), Error> {
     let mut client = SmtpClient::new(smtp.clone(), outbound.email.clone());
 
     loop {
@@ -501,7 +553,16 @@ async fn send_smtp(
         let actions = client.process_line(&String::from_utf8_lossy(&line));
         for action in actions {
             match action {
-                SmtpAction::Send(cmd) => send(&mut framed, "SMTP", &smtp.host, &cmd).await?,
+                SmtpAction::Send(cmd) => {
+                    let sent = send(&mut framed, "SMTP", &smtp.host, &cmd).await;
+                    match sent {
+                        Err(e) if *client.state() == SmtpState::Done => log::info!(
+                            "ISP: the server accepted message #{}, but QUIT was not sent: {e}",
+                            outbound.msg_id,
+                        ),
+                        sent => sent?,
+                    }
+                }
                 SmtpAction::StartTls => {
                     framed = start_tls("SMTP", framed, &smtp.host, tls).await?;
                 }

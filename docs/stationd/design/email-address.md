@@ -60,6 +60,15 @@ the store, so mail never goes out with a part missing.  A personal
 message still queued when its lifetime ends is reported to its sender as
 undelivered by housekeeping, as it is for any other partner.
 
+The server has accepted the message when it answers the end of the message
+with 250.  Nothing that fails afterwards sends the message again.  If the
+server closes the connection before it reads `QUIT`, the message has still
+been sent.  If messagesd does not record that the message was sent, the
+gateway remembers the message and at each later poll asks messagesd to
+record it, without sending it.  The gateway keeps this only in memory, so
+a message is sent twice if stationd stops before messagesd has recorded
+it.
+
 A server can also stop answering without closing the connection, for
 example when a router between it and the station has forgotten the
 connection.  The gateway gives a server up when it has waited ten minutes
@@ -78,10 +87,9 @@ every copy is in the store.  A copy that the mail filters reject, or that
 the store already holds, counts as stored, since fetching it again would
 change nothing.  When the store fails for any copy, the message stays on
 the server for the next poll, and the store then recognizes the copies it
-already holds.  A message whose From
-gives no email address also stays there, and each poll logs a warning
-about it, because the store has no way to hold a message without a
-sender and a deleted message would be lost.
+already holds.  A message whose From gives no email address also stays
+there, and each poll logs a warning about it, because the store has no way
+to hold a message without a sender and a deleted message would be lost.
 
 The store recognizes a message it already holds by its BID, which is
 `ISP_` and a hash of the `Message-ID`, the date, the sender, the
