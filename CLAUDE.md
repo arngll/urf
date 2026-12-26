@@ -146,9 +146,10 @@ is and may depend on.
 
 | Crate | What it is |
 |---|---|
-| `urf` (+ `protocol`, `term`) | The core library every program shares, organized by modules: station types, each protocol's types and codec, circuits, stores, the client of the packet interface, the attachment to packetd; `urf-term` is the terminal line discipline |
+| `urf` (+ `protocol`, `term`) | The core library every program shares, organized by modules: station types, each protocol's types and codec, circuits, the client of the packet interface, the attachment to packetd; `urf-term` is the terminal line discipline |
 | `config` | The station's configuration: its types, its KDL parser and schema, and what it gives packetd; the package is `urf-config` |
 | `mail` | Mail's types: a message and its header, e-mail addresses, hierarchical addresses, a delivery and its attachments; the package is `urf-mail` |
+| `store` | What the services that keep a SQLite database share: the actor that owns the connection, the check of a schema's version, and the error a store returns; the package is `urf-store` |
 | `api/*` | The gRPC interfaces: `packet` (the session interface), `station`, `user`, `messages`, `chat`, `modem`, `weather`, `aprs` |
 | `packetd` (+ `protocol`) | The packet protocol stack: AX.25, NET/ROM, ROSE, ARNGLL, digipeating; and the programs `axinetd`, `call`, `ether` and `packetctl` |
 | `timberwolf` (+ `modem`, `l2`, `audio`, `gpu`, `testutil`) | The modem |
