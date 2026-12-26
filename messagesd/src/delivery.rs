@@ -101,7 +101,7 @@ impl Rules {
             &self.filters,
             &filters::Message {
                 kind: delivery.msg_type,
-                from: &delivery.from.to_string(),
+                from: &delivery.from,
                 to: &columns.to,
                 at: &columns.at,
                 bid: delivery.bid.as_ref(),

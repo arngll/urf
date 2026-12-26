@@ -227,7 +227,7 @@ impl Forwarding {
                     Proposal::Message(m) => {
                         let proposed = filters::Message {
                             kind: m.header.msg_type,
-                            from: &m.header.from.to_string(),
+                            from: &m.header.from,
                             to: m.header.to.as_str(),
                             at: m.header.at_bbs.as_ref().map_or("", message::At::as_str),
                             bid: Some(&m.header.bid),

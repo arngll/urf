@@ -15,7 +15,7 @@ use urf_mail::message;
 #[derive(Debug, Clone, Copy)]
 pub struct Message<'a> {
     pub kind: message::Type,
-    pub from: &'a str,
+    pub from: &'a message::Originator,
     pub to: &'a str,
     pub at: &'a str,
     pub bid: Option<&'a message::Bid>,
@@ -29,7 +29,7 @@ fn matches(rule: &FbbFilterConfig, message: &Message<'_>) -> bool {
         pattern.as_ref().is_none_or(|pattern| wildcard_match(pattern, text))
     };
     rule.msg_type.is_none_or(|kind| kind == message.kind)
-        && named(&rule.from, message.from)
+        && named(&rule.from, &message.from.to_string())
         && named(&rule.to, message.to)
         && named(&rule.at, message.at)
         && rule
@@ -48,14 +48,14 @@ fn any(patterns: &[String], text: &str) -> bool {
 }
 
 fn rejects(filters: &MailFilterConfig, message: &Message<'_>) -> bool {
-    any(&filters.rej_from, message.from)
+    any(&filters.rej_from, &message.from.to_string())
         || any(&filters.rej_to, message.to)
         || any(&filters.rej_at, message.at)
         || message.bid.is_some_and(|bid| any(&filters.rej_bid, bid))
 }
 
 fn holds(filters: &MailFilterConfig, message: &Message<'_>) -> bool {
-    any(&filters.hold_from, message.from)
+    any(&filters.hold_from, &message.from.to_string())
         || any(&filters.hold_to, message.to)
         || any(&filters.hold_at, message.at)
         || message.bid.is_some_and(|bid| any(&filters.hold_bid, bid))
@@ -69,7 +69,14 @@ fn says_a_bad_word(filters: &MailFilterConfig, message: &Message<'_>) -> bool {
 fn refuses(filters: &MailFilterConfig, message: &Message<'_>) -> bool {
     (filters.refuse_bulls && message.kind == message::Type::Bulletin)
         || (filters.filter_wp_bulls && message.to.eq_ignore_ascii_case("WP"))
-        || (!filters.dont_check_from_call && station::Callsign::new(message.from).is_err())
+        || (!filters.dont_check_from_call && names_no_callsign(message.from))
+}
+
+fn names_no_callsign(from: &message::Originator) -> bool {
+    match from {
+        message::Originator::Station(sender) => station::Callsign::new(sender.as_str()).is_err(),
+        message::Originator::Email(_) => false,
+    }
 }
 
 fn by_rule(filters: &MailFilterConfig, message: &Message<'_>) -> Option<FilterResult> {
@@ -100,13 +107,15 @@ mod tests {
     use super::*;
     use message::Type::{Bulletin, Personal, Traffic};
     use std::sync::LazyLock;
+    use urf_mail::message::testing::originator;
 
     static BID: LazyLock<message::Bid> = LazyLock::new(|| message::Bid::new("1234_N7LEM").unwrap());
+    static N7LEM: LazyLock<message::Originator> = LazyLock::new(|| originator("N7LEM"));
 
     fn message() -> Message<'static> {
         Message {
             kind: Personal,
-            from: "N7LEM",
+            from: &N7LEM,
             to: "W1AW",
             at: "W1AW.CT.USA.NA",
             bid: Some(&BID),
@@ -154,18 +163,33 @@ mod tests {
     #[test]
     fn a_sender_that_is_not_a_callsign_is_refused_unless_the_operator_says_not_to_check() {
         let checking = MailFilterConfig::default();
-        for from in ["N7LEM@W1AW", "", "JOHN.DOE", "TOOLONGCALL"] {
-            let message = Message { from, ..message() };
-            assert_eq!(what_to_do(&checking, &message), FilterResult::Reject, "{from:?}");
+        for from in ["N7LEM@W1AW", "JOHN.DOE", "TOOLONGCALL"] {
+            let from = originator(from);
+            let message = Message { from: &from, ..message() };
+            assert_eq!(what_to_do(&checking, &message), FilterResult::Reject, "{from}");
         }
+        let sysop = originator("SYSOP");
         assert_eq!(
-            what_to_do(&checking, &Message { from: "SYSOP", ..message() }),
+            what_to_do(&checking, &Message { from: &sysop, ..message() }),
             FilterResult::Accept
         );
         let not_checking =
             MailFilterConfig { dont_check_from_call: true, ..MailFilterConfig::default() };
-        let message = Message { from: "JOHN.DOE", ..message() };
+        let john = originator("JOHN.DOE");
+        let message = Message { from: &john, ..message() };
         assert_eq!(what_to_do(&not_checking, &message), FilterResult::Accept);
+    }
+
+    #[test]
+    fn a_sender_that_is_an_email_address_has_no_callsign_to_check_and_matches_as_it_is_written() {
+        let from = originator("SMTP:John.Doe@Example.com");
+        let message = Message { from: &from, ..message() };
+        assert_eq!(what_to_do(&MailFilterConfig::default(), &message), FilterResult::Accept);
+        let refusing = MailFilterConfig {
+            rej_from: vec!["SMTP:*@example.com".into()],
+            ..MailFilterConfig::default()
+        };
+        assert_eq!(what_to_do(&refusing, &message), FilterResult::Reject);
     }
 
     #[test]
@@ -251,7 +275,8 @@ mod tests {
             FilterResult::Accept,
             "the from does not match"
         );
-        let theirs = Message { from: "VK2DOT", ..message() };
+        let vk2dot = originator("VK2DOT");
+        let theirs = Message { from: &vk2dot, ..message() };
         assert_eq!(what_to_do(&config, &theirs), FilterResult::Reject);
     }
 

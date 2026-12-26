@@ -26,9 +26,11 @@ subject, its body and its length.
   matches rules never has to interpret an empty string.
 - **Outright refusals**, of all bulletins or of anything addressed to
   `WP`.
-- **The sender's callsign** check.  A message whose sender is not a
-  callsign (up to six letters and digits) is refused, unless the
-  operator has turned the check off with `dont_check_from_call`.
+- **The sender's callsign** check.  A message whose sender is a station
+  and not a callsign (up to six letters and digits) is refused, unless
+  the operator has turned the check off with `dont_check_from_call`.  A
+  sender that is an email address has no callsign and is not checked;
+  the patterns on from match it as it is written, `SMTP:user@domain`.
 
 ## The decision
 
@@ -36,8 +38,8 @@ These steps are tried in order, and the first that applies decides:
 
 1. A bulletin is refused if the operator refuses bulletins, and a
    message to `WP` if the operator refuses White Pages bulletins.  A
-   message whose sender is not a callsign is refused unless the operator
-   has turned that check off.
+   message whose sender is a station and not a callsign is refused unless
+   the operator has turned that check off.
 2. The first rule that matches the message decides, unless its action is
    accept.  In that case no further rule is tried, but the message still
    has to pass the steps below.
