@@ -720,7 +720,10 @@ mod tests {
 
     async fn play(acceptor: TlsAcceptor, listener: TcpListener, script: Vec<Step>) {
         let (tcp, _) = listener.accept().await.unwrap();
-        let mut framed = lines(Box::new(tcp));
+        follow(acceptor, lines(Box::new(tcp)), script).await;
+    }
+
+    async fn follow(acceptor: TlsAcceptor, mut framed: Lines, script: Vec<Step>) {
         for step in script {
             match step {
                 Say(line) => framed.send(line).await.unwrap(),
@@ -746,11 +749,11 @@ mod tests {
     async fn server(script: Vec<Step>) -> (u16, tokio::task::JoinHandle<()>) {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let port = listener.local_addr().unwrap().port();
-        let acceptor = internet_utils::tls::testing::generate_self_signed("localhost")
-            .unwrap()
-            .acceptor()
-            .clone();
-        (port, tokio::spawn(play(acceptor, listener, script)))
+        (port, tokio::spawn(play(acceptor(), listener, script)))
+    }
+
+    fn acceptor() -> TlsAcceptor {
+        internet_utils::tls::testing::generate_self_signed("localhost").unwrap().acceptor().clone()
     }
 
     fn one_message_after_login() -> Vec<Step> {
@@ -1081,9 +1084,17 @@ mod tests {
         assert!(delivered.is_empty(), "{delivered:?}");
     }
 
-    async fn confirmed_after(script: Vec<Step>) -> Option<jiff::Timestamp> {
-        let (port, serving) = server(script).await;
-        let Served { client, stores } = served();
+    fn smtp_without_login(port: u16) -> SmtpAccount {
+        SmtpAccount {
+            host: "127.0.0.1".into(),
+            port,
+            security: Security::None,
+            login: None,
+            ehlo_name: "ubbnode".into(),
+        }
+    }
+
+    fn email_to_the_operator() -> message::New {
         let mut header = urf_mail::message::testing::new_message(
             message::Type::Personal,
             "W1AW",
@@ -1092,21 +1103,14 @@ mod tests {
             jiff::Timestamp::UNIX_EPOCH,
         );
         header.dst = message::Destination::Email("operator@example.net".parse().unwrap());
-        let sent = stores.messages.create_message(header, "text").unwrap();
-        let config = IspConfig {
-            smtp: Some(SmtpAccount {
-                host: "127.0.0.1".into(),
-                port,
-                security: Security::None,
-                login: None,
-                ehlo_name: "ubbnode".into(),
-            }),
-            pop3: None,
-            gmail_mode: false,
-            my_domain: "example.org".into(),
-            poll_interval: std::time::Duration::from_secs(60),
-            remote_email: None,
-        };
+        header
+    }
+
+    async fn confirmed_after(script: Vec<Step>) -> Option<jiff::Timestamp> {
+        let (port, serving) = server(script).await;
+        let Served { client, stores } = served();
+        let sent = stores.messages.create_message(email_to_the_operator(), "text").unwrap();
+        let config = IspConfig { smtp: Some(smtp_without_login(port)), ..config() };
         let forward = client.forward(&[]);
         let cancel = CancellationToken::new();
 
@@ -1132,18 +1136,81 @@ mod tests {
         ]
     }
 
+    fn up_to_the_acceptance() -> Vec<Step> {
+        let mut script = up_to_the_recipient();
+        script.extend([Say("250 ok"), Expect("DATA"), Say("354 go"), Body, Say("250 queued")]);
+        script
+    }
+
     #[tokio::test]
     async fn a_message_the_smtp_server_took_is_confirmed() {
-        let mut script = up_to_the_recipient();
-        script.extend([
-            Say("250 ok"),
-            Expect("DATA"),
-            Say("354 go"),
-            Body,
-            Say("250 queued"),
-            Expect("QUIT"),
-        ]);
+        let mut script = up_to_the_acceptance();
+        script.push(Expect("QUIT"));
         assert_eq!(confirmed_after(script).await, Some(NOW));
+    }
+
+    #[tokio::test]
+    async fn a_message_is_confirmed_if_the_smtp_server_hangs_up_after_accepting_it() {
+        assert_eq!(confirmed_after(up_to_the_acceptance()).await, Some(NOW));
+    }
+
+    #[tokio::test]
+    async fn a_message_the_smtp_server_accepted_is_sent_though_quit_cannot_be_written() {
+        let (near, far) = tokio::io::duplex(4096);
+        let smtp = smtp_without_login(25);
+        let outbound = IspOutbound {
+            msg_id: message::Id(1),
+            email: OutboundEmail {
+                from: "w1aw@example.org".into(),
+                to: "operator@example.net".into(),
+                subject: "Hello".into(),
+                body: "text".into(),
+                attachments: Vec::new(),
+                message_id: "1.1700000000@example.org".into(),
+                date: NOW,
+            },
+        };
+        let tls = internet_utils::tls::testing::trust_anything();
+
+        let (sent, ()) = tokio::join!(
+            smtp_session(lines(Box::new(near)), &smtp, &outbound, &tls),
+            follow(acceptor(), lines(Box::new(far)), up_to_the_acceptance()),
+        );
+
+        sent.unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_message_whose_confirmation_failed_is_confirmed_at_the_next_poll_and_not_sent_again()
+    {
+        let dir = tempfile::tempdir().unwrap();
+        let Served { client, stores } =
+            messagesd::test_util::served_in(dir.path(), &urf::station::testing::id("N7LEM"));
+        let sent = stores.messages.create_message(email_to_the_operator(), "text").unwrap();
+        let db = rusqlite::Connection::open(dir.path().join("messages.db")).unwrap();
+        db.execute_batch(
+            "CREATE TRIGGER no_confirmation BEFORE DELETE ON send_queue \
+             BEGIN SELECT RAISE(ABORT, 'the disk is full'); END;",
+        )
+        .unwrap();
+        let mut script = up_to_the_acceptance();
+        script.push(Expect("QUIT"));
+        let (port, serving) = server(script).await;
+        let forward = client.forward(&[]);
+        let config = IspConfig { smtp: Some(smtp_without_login(port)), ..config() };
+        let mut gateway = Gateway::new(config, client.messages, forward);
+        let confirmed = || {
+            let forwarded = stores.messages.get_header(sent).unwrap().unwrap().forwarded_at;
+            (forwarded, stores.messages.pending_for_remote(&isp_remote_id()).unwrap())
+        };
+
+        gateway.poll().await;
+        serving.await.unwrap();
+        assert_eq!(confirmed(), (None, vec![sent]));
+
+        db.execute_batch("DROP TRIGGER no_confirmation;").unwrap();
+        gateway.poll().await;
+        assert_eq!(confirmed(), (Some(NOW), vec![]));
     }
 
     #[tokio::test]
