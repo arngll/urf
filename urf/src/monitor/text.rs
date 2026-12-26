@@ -165,14 +165,6 @@ impl MonitorLog {
         let frames = self.frames.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         frames.iter().rev().take(n).cloned().collect()
     }
-
-    pub fn len(&self) -> usize {
-        self.frames.lock().unwrap_or_else(std::sync::PoisonError::into_inner).len()
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.len() == 0
-    }
 }
 
 /// Whether a subscriber continues after a frame.

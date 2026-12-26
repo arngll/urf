@@ -36,6 +36,5 @@ fn a_reader_sees_the_newest_frames_in_order_while_the_ring_turns() {
         let expected: [&[&str]; 4] = [&[], &["1"], &["2", "1"], &["3", "2"]];
         assert!(expected.contains(&seen.as_slice()), "a reader saw {seen:?}");
         assert_eq!(bodies(&log.recent(5)), ["3", "2"]);
-        assert_eq!(log.len(), 2);
     });
 }
