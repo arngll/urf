@@ -380,16 +380,49 @@ mod tests {
     use super::*;
     use urf_mail::message::testing::{originator, recipient};
 
+    fn not_a_name(text: &str) -> Result<Proposal, ProposalError> {
+        Err(NotAName(text.into()).into())
+    }
+
     #[test]
-    fn a_proposal_from_or_to_what_is_not_a_name_is_refused() {
-        for line in ["FB P N7\u{1b}LEM NOAM VK2DOT 1_N7LEM 4", "FB P N7LEM NOAM VK2\0DOT 1_N7LEM 4"]
-        {
-            assert_eq!(
-                parse_proposal_line(line),
-                Err(ProposalError::MissingField("expected 7 fields".into())),
-                "{line:?}"
-            );
-        }
+    fn a_proposal_with_a_sender_an_addressee_or_a_bid_that_is_not_one_names_it() {
+        assert_eq!(
+            parse_proposal_line("FB P N7\u{1b}LEM NOAM VK2DOT 1_N7LEM 4"),
+            not_a_name("N7\u{1b}LEM")
+        );
+        assert_eq!(
+            parse_proposal_line("FB P N7LEM NOAM VK2\0DOT 1_N7LEM 4"),
+            not_a_name("VK2\0DOT")
+        );
+        assert_eq!(
+            parse_proposal_line("FB P N7LEM NOAM VK2DOT 1234567_N7LEM 4"),
+            not_a_name("1234567_N7LEM")
+        );
+        assert_eq!(
+            parse_proposal_line("FC EM 1234567_N7LEM 5000 1234 0"),
+            not_a_name("1234567_N7LEM")
+        );
+        assert_eq!(NotAName("N7\u{1b}LEM".into()).to_string(), r#""N7\u{1b}LEM" is not a name"#);
+    }
+
+    #[test]
+    fn a_line_of_the_wrong_shape_is_malformed_whatever_its_names_are() {
+        assert_eq!(
+            parse_proposal_line("FB P N7\u{1b}LEM NOAM VK2DOT 1_N7LEM four"),
+            Err(ProposalError::MissingField("size (not a number)".into()))
+        );
+        assert_eq!(
+            parse_proposal_line("FB P N7\u{1b}LEM NOAM VK2DOT 1_N7LEM 4 two"),
+            Err(ProposalError::MissingField("compressed_size (not a number)".into()))
+        );
+        assert_eq!(
+            parse_proposal_line("FB X N7\u{1b}LEM NOAM VK2DOT 1_N7LEM 4"),
+            Err(ProposalError::InvalidType('X'))
+        );
+        assert_eq!(
+            parse_proposal_line("FC EM 1234567_N7LEM 5000 lots 0"),
+            Err(ProposalError::MissingField("compressed_size (not a number)".into()))
+        );
     }
 
     #[test]

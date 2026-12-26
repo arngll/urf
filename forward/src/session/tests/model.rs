@@ -110,7 +110,6 @@ impl Peer {
             Transition::Decide(deciding) => {
                 let dispositions = deciding
                     .proposals()
-                    .iter()
                     .map(|p| self.decisions[&p.bid().to_string()].clone())
                     .collect();
                 let (actions, next) = deciding.decide(dispositions);

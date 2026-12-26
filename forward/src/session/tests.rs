@@ -113,7 +113,7 @@ fn step_line(phase: LinePhase, line: &str) -> (Vec<FwdAction>, Transition) {
 /// Accept every proposal the partner made.
 fn accept_all(transition: Transition) -> Transition {
     let deciding = expect_decide(transition);
-    let n = deciding.proposals().len();
+    let n = deciding.proposals().count();
     deciding.decide(vec![Disposition::Accept; n]).1
 }
 
@@ -457,14 +457,13 @@ fn b2_receive_fc_proposal() {
     assert!(actions.is_empty());
     match next {
         Transition::Line(LinePhase::ReceivingProposals(ref rp)) => {
-            assert_eq!(rp.rx_proposals.len(), 1);
             assert_eq!(
-                rp.rx_proposals[0],
-                Proposal::Encapsulated {
+                rp.rx_proposals,
+                [Ok(Proposal::Encapsulated {
                     bid: urf_mail::message::Bid::new("BID_REMOTE").unwrap(),
                     size: 5000,
                     compressed_size: 1234
-                }
+                })]
             );
         }
         _ => panic!("expected ReceivingProposals"),
@@ -652,7 +651,7 @@ fn the_partners_proposals_are_decided_by_the_shell() {
     assert!(actions.is_empty());
     let deciding = expect_decide(next);
     assert_eq!(
-        deciding.proposals().iter().map(|p| p.bid().as_str()).collect::<Vec<_>>(),
+        deciding.proposals().map(|p| p.bid().as_str()).collect::<Vec<_>>(),
         ["BID1", "BID2"]
     );
 
@@ -754,6 +753,100 @@ fn a_proposal_whose_sender_has_a_space_in_it_ends_the_session() {
         ]
     );
     expect_done(&next, End::Disconnect);
+}
+
+fn after_the_block(lines: &[&str]) -> Deciding {
+    let session = AwaitingSid::new_outgoing(&partner(), vec![]);
+    let (_, mut next) = greeted(session, "[FBB-7.0.10-FHB$]");
+    for line in lines {
+        let (actions, after) = step_line(expect_line(next), line);
+        assert_eq!(actions, vec![], "{line:?}");
+        next = after;
+    }
+    expect_decide(next)
+}
+
+fn the_second_is_refused_and_the_others_are_received(block: &[&str]) {
+    let deciding = after_the_block(block);
+    let asked: Vec<&str> = deciding.proposals().map(|p| p.bid().as_str()).collect();
+    assert_eq!(asked, ["BID1", "BID3"]);
+
+    let (actions, next) = deciding.decide(vec![Disposition::Accept, Disposition::Accept]);
+
+    assert_eq!(actions, vec![FwdAction::Send(b"FS +-+\r".to_vec())]);
+    let Transition::Binary(receiving) = next else { panic!("expected Binary, got {next:?}") };
+    let body = |title: &str, text: &[u8]| {
+        transfer::encode(&title.into(), &lzhuf::compress(text, lzhuf::Framing::B0).unwrap(), 0)
+            .unwrap()
+    };
+    let mut buf = [body("One", b"one"), body("Three", b"thr")].concat();
+    let (actions, next) = receiving.process_data(&mut buf);
+    assert_eq!(
+        actions,
+        vec![
+            stored("BID1", "One", b"one"),
+            stored("BID3", "Three", b"thr"),
+            FwdAction::Send(b"FF\r".to_vec()),
+        ]
+    );
+    assert!(matches!(next, Transition::Line(LinePhase::ReceivingProposals(_))), "{next:?}");
+}
+
+#[test]
+fn a_proposal_whose_sender_is_not_a_word_is_refused_and_those_beside_it_are_taken() {
+    the_second_is_refused_and_the_others_are_received(&[
+        "FB P VK2DOT NOAM N7LEM BID1 3",
+        "FB P N7\u{1b}LEM NOAM N7LEM BID2 3",
+        "FB P VK2DOT NOAM N7LEM BID3 3",
+        "F> D9",
+    ]);
+}
+
+#[test]
+fn a_proposal_whose_addressee_is_not_a_word_is_refused_and_those_beside_it_are_taken() {
+    the_second_is_refused_and_the_others_are_received(&[
+        "FB P VK2DOT NOAM N7LEM BID1 3",
+        "FB P VK2DOT NOAM N7\u{1b}LEM BID2 3",
+        "FB P VK2DOT NOAM N7LEM BID3 3",
+        "F> 82",
+    ]);
+}
+
+#[test]
+fn a_proposal_whose_bid_is_too_long_is_refused_and_those_beside_it_are_taken() {
+    the_second_is_refused_and_the_others_are_received(&[
+        "FB P VK2DOT NOAM N7LEM BID1 3",
+        "FB P VK2DOT NOAM N7LEM 1234567_N7LEM 3",
+        "FB P VK2DOT NOAM N7LEM BID3 3",
+        "F> 70",
+    ]);
+}
+
+#[test]
+fn what_the_shell_decides_is_answered_around_a_proposal_whose_name_is_not_one() {
+    let deciding = after_the_block(&[
+        "FB P VK2DOT NOAM N7LEM BID1 3",
+        "FB P N7\u{1b}LEM NOAM N7LEM BID2 3",
+        "FB P VK2DOT NOAM N7LEM BID3 3",
+        "F>",
+    ]);
+    let (actions, next) = deciding.decide(vec![Disposition::Defer, Disposition::Accept]);
+    assert_eq!(actions, vec![FwdAction::Send(b"FS =-+\r".to_vec())]);
+    assert!(matches!(next, Transition::Binary(BinaryPhase::ReceivingBlocks(_))), "{next:?}");
+}
+
+#[test]
+fn a_block_of_nothing_but_a_proposal_whose_name_is_not_one_hands_the_turn_back() {
+    let deciding = after_the_block(&["FC EM 1234567_N7LEM 100 50 0", "F> E4"]);
+    assert_eq!(deciding.proposals().count(), 0);
+
+    let (actions, next) = deciding.decide(vec![]);
+
+    assert_eq!(
+        actions,
+        vec![FwdAction::Send(b"FS -\r".to_vec()), FwdAction::Send(b"FF\r".to_vec())]
+    );
+    assert!(matches!(next, Transition::Line(LinePhase::ReceivingProposals(_))), "{next:?}");
 }
 
 #[test]
