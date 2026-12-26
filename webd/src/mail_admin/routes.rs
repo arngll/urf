@@ -7,7 +7,7 @@
 use axum::Router;
 use axum::extract::{Path, Query, State};
 use axum::http::{StatusCode, header};
-use axum::response::{IntoResponse, Response};
+use axum::response::{IntoResponse, Redirect, Response};
 use axum::routing::get;
 
 use maud::{Html, html};
@@ -22,7 +22,7 @@ use crate::HttpState;
 use urf::station;
 use urf_mail::message;
 use userd_client::auth::{Flags, Role};
-use userd_client::profile::Change;
+use userd_client::profile::{Change, Profile};
 
 use crate::auth::SysopAuth;
 
@@ -100,6 +100,7 @@ pub(crate) fn mail_admin_router(state: HttpState) -> Router {
         .route("/msg/{id}/download", get(handle_msg_download))
         .route("/msg/{id}/attachment/{idx}", get(handle_msg_attachment))
         .route("/users", get(handle_user_list))
+        .route("/user", get(handle_user_open))
         .route("/user/{call}", get(handle_user_detail).post(handle_user_save))
         .route("/fwd", get(handle_fwd_list))
         .route("/fwd/{call}", get(handle_fwd_detail))
@@ -293,6 +294,15 @@ async fn handle_user_list(_auth: SysopAuth, State(state): State<HttpState>) -> P
     Ok(pages::page_user_list(state.station.bbs_id(), &users))
 }
 
+#[derive(Deserialize)]
+struct UserQuery {
+    call: station::Callsign,
+}
+
+async fn handle_user_open(_auth: SysopAuth, Query(user): Query<UserQuery>) -> Redirect {
+    Redirect::to(&format!("/mail-admin/user/{}", user.call))
+}
+
 async fn handle_user_detail(
     _auth: SysopAuth,
     State(state): State<HttpState>,
@@ -306,7 +316,7 @@ async fn handle_user_detail(
         .profiles
         .get(&operator)
         .await?
-        .ok_or_else(|| Error::not_found(format!("User {operator}"), "/mail-admin/users"))?;
+        .unwrap_or_else(|| Profile::new(&operator, state.clock.now()));
     let user = pages::UserDetail {
         call: p.call,
         name: p.name,

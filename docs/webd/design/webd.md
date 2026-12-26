@@ -213,6 +213,24 @@ users have told the BBS about themselves.  The public pages link to it
 all the same, and the browser asks for the login when the link is
 followed.
 
+## The sysop's page about a user
+
+The mail administration pages have one page for each user, on which the
+sysop changes the profile, the roles, the SSH keys and the password.  The
+list of users links to the page of everyone who has a profile.  A profile
+is made when someone enters the BBS, logs in to webmail or has a field of
+the profile set, so a callsign that has done none of these is not in the
+list.  The sysop may still have to give it a password, because a caller
+over the air who has proved nothing cannot set one
+([bbs-controller](../../design/bbs-controller.md)), and a partner that
+forwards by ABTP never enters the BBS at all.
+
+The page therefore opens for any callsign.  For one that has no profile it
+shows the fields as a new profile would have them, and the form makes the
+user when it is sent.  Opening the page makes nothing.  The list has a
+field in which the sysop types a callsign, and `webd` sends the browser on
+to that callsign's page.  Text that is not a callsign is answered with 400.
+
 ## Requests that another site sends
 
 A browser that has logged in to the sysop's pages sends the credentials

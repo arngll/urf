@@ -261,6 +261,11 @@ pub(crate) struct UserListEntry {
 pub(crate) fn page_user_list(bbs_id: &station::Id, users: &[UserListEntry]) -> Html {
     let body = html! {
         h2 { "Users (" (users.len()) ")" }
+        form method="get" action="/mail-admin/user" {
+            label { "Callsign:" }
+            input type="text" name="call" required;
+            input type="submit" value="Open";
+        }
         table {
             tr { th { "Callsign" } th { "Name" } th { "HomeBBS" } th { "Last Connected" } }
             @if users.is_empty() {
