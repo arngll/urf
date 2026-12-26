@@ -132,8 +132,7 @@ fn every_protocol_with_a_program_is_listed_with_its_own_block_as_the_stanza() {
                 Protocol::Relay,
                 "relay",
                 "127.0.0.1:8772",
-                "relay {\n    address \"tcp\" \"127.0.0.1\" 8772\n    \
-                 fallback_to_relay #false\n}\n",
+                "relay {\n    address \"tcp\" \"127.0.0.1\" 8772\n}\n",
             ),
             plain(
                 Protocol::Finger,

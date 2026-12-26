@@ -646,13 +646,21 @@ fn a_relay_has_no_setting_that_lets_a_caller_in_unproved() {
 }
 
 #[test]
+fn a_relay_block_that_names_fallback_to_relay_is_refused() {
+    let relay = "services { relay { address tcp \"*\" 8772; fallback_to_relay #true } }";
+    assert_eq!(
+        parse(relay).unwrap_err().to_string(),
+        "configuration does not match the schema:\n  line 1: unknown key \"fallback_to_relay\" in services > relay"
+    );
+}
+
+#[test]
 fn the_relay_binds_where_it_is_told() {
     let cfg = parse(
         r#"
 services {
     relay {
         address tcp "127.0.0.1" 8772
-        fallback_to_relay #true
     }
 }
 "#,
@@ -660,12 +668,10 @@ services {
     .unwrap();
     let relay = cfg.services.unwrap().relay.unwrap();
     assert_eq!(relay.tcp[0].addr, "127.0.0.1:8772".parse().unwrap());
-    assert!(relay.fallback_to_relay);
 
     let cfg = parse("services { relay { address tcp \"*\" 8772 } }").unwrap();
     let relay = cfg.services.unwrap().relay.unwrap();
     assert_eq!(relay.tcp[0].addr, "[::]:8772".parse().unwrap());
-    assert!(!relay.fallback_to_relay);
 
     let err = parse("relay { address tcp \"*\" 8772 }").unwrap_err().to_string();
     assert_eq!(
@@ -1885,17 +1891,6 @@ fn a_passive_port_range_may_have_every_port_from_1_to_65535_and_none_above() {
         Err("invalid value for passive_ports: '65536' (expected an integer from 1 to 65535)"
             .to_owned())
     );
-}
-
-#[test]
-fn the_relay_block_is_parsed_on_its_own_and_its_setting_is_off_unless_set() {
-    let relay = |text: &str| crate::RelayConfig::parse(&text.parse().unwrap()).unwrap();
-    let plain = relay("address tcp \"127.0.0.1\" 8772").unwrap();
-    assert_eq!(plain.tcp[0].addr, "127.0.0.1:8772".parse().unwrap());
-    assert!(!plain.fallback_to_relay);
-    let set = relay("address tcp \"127.0.0.1\" 8772\nfallback_to_relay #true").unwrap();
-    assert!(set.fallback_to_relay);
-    assert_eq!(relay("fallback_to_relay #true"), None);
 }
 
 #[test]

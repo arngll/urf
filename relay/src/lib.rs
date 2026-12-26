@@ -440,9 +440,10 @@ mod tests {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let client = TcpStream::connect(listener.local_addr().unwrap()).await.unwrap();
         let (stream, remote) = listener.accept().await.unwrap();
-        let serving = tokio::spawn(async move {
-            serve(stream, remote, false, &auth, &packet, forward.as_ref()).await
-        });
+        let serving =
+            tokio::spawn(
+                async move { serve(stream, remote, &auth, &packet, forward.as_ref()).await },
+            );
         (client, serving)
     }
 
@@ -719,8 +720,7 @@ mod tests {
         let (near, mut client) = tokio::io::duplex(room);
         let addr: SocketAddr = "127.0.0.1:6300".parse().unwrap();
         let auth = users().await;
-        let serving =
-            tokio::spawn(async move { serve(near, addr, false, &auth, &packet, None).await });
+        let serving = tokio::spawn(async move { serve(near, addr, &auth, &packet, None).await });
         client.write_all(b"K1ABC\r\nsecret$7$W1AW\r\n").await.unwrap();
         let mut greeting = [0; 31];
         client.read_exact(&mut greeting).await.unwrap();
@@ -841,7 +841,7 @@ mod tests {
         let (packet, forward) = (Protocol::none(), forward_with_no_partner());
         let auth = users().await;
         let start = tokio::time::Instant::now();
-        let served = serve(near, addr, false, &auth, &packet, Some(&forward));
+        let served = serve(near, addr, &auth, &packet, Some(&forward));
         let served = tokio::time::timeout(std::time::Duration::from_secs(3600), served)
             .await
             .expect("the relay gives the caller up");
@@ -876,7 +876,7 @@ mod tests {
         let auth = users().await;
         let serving = tokio::spawn(async move {
             let (packet, forward) = (Protocol::none(), forward_with_no_partner());
-            serve(near, addr, false, &auth, &packet, Some(&forward)).await
+            serve(near, addr, &auth, &packet, Some(&forward)).await
         });
         client.write_all(b"K1ABC\r").await.unwrap();
         let mut asked = [0; 12];

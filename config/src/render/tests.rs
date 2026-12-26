@@ -686,10 +686,7 @@ fn internet_services() -> impl Strategy<Value = InternetServices> {
         ),
         option::of(bindings().prop_map(|tcp| cfg::HttpConfig { tcp })),
         option::of(bindings().prop_map(|tcp| cfg::FingerConfig { tcp })),
-        option::of(
-            (bindings(), any::<bool>())
-                .prop_map(|(tcp, fallback_to_relay)| cfg::RelayConfig { tcp, fallback_to_relay }),
-        ),
+        option::of(bindings().prop_map(|tcp| cfg::RelayConfig { tcp })),
     )
 }
 
@@ -1045,12 +1042,9 @@ fn ftps_stanza_has_the_passive_ports() {
 }
 
 #[test]
-fn the_relays_stanza_has_its_setting_whatever_it_is() {
-    let relay = cfg::RelayConfig { tcp: on_port(8772), fallback_to_relay: true };
-    assert_eq!(
-        relay.stanza(),
-        "relay {\n    address \"tcp\" \"127.0.0.1\" 8772\n    fallback_to_relay #true\n}\n"
-    );
+fn the_relays_stanza_is_its_block_with_its_address() {
+    let relay = cfg::RelayConfig { tcp: on_port(8772) };
+    assert_eq!(relay.stanza(), "relay {\n    address \"tcp\" \"127.0.0.1\" 8772\n}\n");
 }
 
 #[test]
@@ -1248,16 +1242,6 @@ proptest! {
         let ftp = cfg::FtpConfig { tcp, passive_ports };
         let settings = urf::service::stanza("ftp", &ftp.stanza()).unwrap();
         prop_assert_eq!(cfg::FtpConfig::parse(&settings).unwrap(), Some(ftp));
-    }
-
-    #[test]
-    fn a_relay_stanza_is_read_back_as_the_settings_it_was_written_from(
-        tcp in bindings(),
-        fallback_to_relay in any::<bool>(),
-    ) {
-        let relay = cfg::RelayConfig { tcp, fallback_to_relay };
-        let settings = urf::service::stanza("relay", &relay.stanza()).unwrap();
-        prop_assert_eq!(cfg::RelayConfig::parse(&settings).unwrap(), Some(relay));
     }
 
     #[test]
