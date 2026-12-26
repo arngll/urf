@@ -253,7 +253,7 @@ async fn a_station_without_packetd_says_so() {
 }
 
 #[tokio::test]
-async fn a_call_placed_is_listed_on_its_session_until_it_ends() {
+async fn a_call_placed_is_listed_on_its_session_until_the_user_leaves_it() {
     let (answered, mut far) = mpsc::channel(1);
     let packet = Arc::new(answering_with(answered, Status::default()));
     let sessions = userd::test_util::sessions();
@@ -272,6 +272,7 @@ async fn a_call_placed_is_listed_on_its_session_until_it_ends() {
             port: None,
         })
     );
-    tokio::time::timeout(Duration::from_secs(10), placed.ended()).await.unwrap();
+    let left = placed.leave(Duration::from_secs(300));
+    tokio::time::timeout(Duration::from_secs(10), left).await.unwrap();
     assert_eq!(sessions.list().await.unwrap()[0].placed, None);
 }

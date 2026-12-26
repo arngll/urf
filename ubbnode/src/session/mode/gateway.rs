@@ -153,7 +153,8 @@ mod tests {
     use std::time::Duration;
 
     use bytes::Bytes;
-    use tokio::sync::mpsc;
+    use tokio::sync::{broadcast, mpsc};
+    use tokio::time::Instant;
     use tokio_util::sync::CancellationToken;
 
     use super::*;
@@ -161,11 +162,14 @@ mod tests {
     use crate::calls::{Calls, Placed, Transmit, sources};
     use crate::session::mock_io::MockIo;
     use crate::test_util::{test_state, within_an_hour};
-    use urf::circuit::Circuit;
     use urf::circuit::ResetReason;
     use urf::circuit::Sender;
     use urf::circuit::pair;
     use urf::circuit::testing::{Script, Scripted};
+    use urf::packet::Handle;
+    use urf::packet::calls::Figures;
+    use urf::packet::double::example::{netrom_established, node_identity};
+    use urf::packet::double::{Double, Recorder, channel};
     use urf::station::testing::id;
 
     fn scripted() -> (GatewayMode, CancellationToken, Script, mpsc::Receiver<Bytes>) {
@@ -206,7 +210,7 @@ mod tests {
 
             assert_eq!(mode.run(io.tty(), &mut state).await, Some(Leave::Back));
             assert_eq!(io.take_output().await, ["Connected\n"]);
-            assert!(hung_up.is_cancelled());
+            within_an_hour(hung_up.cancelled()).await;
         }
     }
 
@@ -413,7 +417,7 @@ mod tests {
         let mut state = test_state();
 
         assert_eq!(mode.run(io.tty(), &mut state).await, None);
-        assert!(hung_up.is_cancelled());
+        within_an_hour(hung_up.cancelled()).await;
     }
 
     /// A State whose idle timeout has already expired: a 1-second
@@ -421,7 +425,7 @@ mod tests {
     fn expired_state() -> State {
         let mut state = test_state();
         state.idle_timeout = Duration::from_secs(1);
-        state.last_activity = tokio::time::Instant::now() - Duration::from_secs(2);
+        state.last_activity = Instant::now() - Duration::from_secs(2);
         state
     }
 
@@ -437,8 +441,8 @@ mod tests {
 
         assert_eq!(mode.run(io.tty(), &mut state).await, Some(Leave::Back));
         assert_eq!(io.take_output().await, ["Connected\n", "Timeout\n"]);
-        assert!(hung_up.is_cancelled());
-        assert!(state.idle_deadline() > tokio::time::Instant::now());
+        within_an_hour(hung_up.cancelled()).await;
+        assert!(state.idle_deadline() > Instant::now());
     }
 
     #[tokio::test(start_paused = true)]
@@ -455,7 +459,7 @@ mod tests {
         });
         let mut state = test_state();
         state.idle_timeout = Duration::from_secs(300);
-        let began = tokio::time::Instant::now();
+        let began = Instant::now();
 
         assert_eq!(mode.run(io.tty(), &mut state).await, Some(Leave::Back));
         assert_eq!(began.elapsed().as_secs(), 900);
@@ -463,7 +467,7 @@ mod tests {
             io.take_output().await,
             ["Connected\n", "one\n", "two\n", "three\n", "Timeout\n"]
         );
-        assert!(hung_up.is_cancelled());
+        within_an_hour(hung_up.cancelled()).await;
     }
 
     #[tokio::test(start_paused = true)]
@@ -476,11 +480,11 @@ mod tests {
         });
         let mut state = test_state();
         state.idle_timeout = Duration::from_secs(300);
-        let began = tokio::time::Instant::now();
+        let began = Instant::now();
 
         assert_eq!(within_an_hour(mode.run(io.tty(), &mut state)).await, None);
         assert_eq!(began.elapsed().as_secs(), 300);
-        assert!(hung_up.is_cancelled());
+        within_an_hour(hung_up.cancelled()).await;
     }
 
     #[tokio::test]
@@ -506,5 +510,74 @@ mod tests {
         io.feed().send(Bytes::from("/B\r")).await.unwrap();
         assert_eq!(mode.run(io.tty(), &mut test_state()).await, Some(Leave::Back));
         assert_eq!(sessions.list().await.unwrap()[0].placed, None);
+    }
+
+    struct Called {
+        packetd: Recorder,
+        calls: Calls,
+        mode: GatewayMode,
+    }
+
+    fn going_out(unsent: u32) -> Figures {
+        Figures { bytes_sent: 1_000_000, unsent, ..Figures::default() }
+    }
+
+    async fn called_through_packetd(figures: Figures) -> Called {
+        let (double, packetd) = Double::recording();
+        packetd.identity_as(node_identity());
+        packetd.netrom_circuits_as(Some(netrom_established()));
+        packetd.figures_as(Some(figures));
+        let client = Handle::register(channel(double)).await.unwrap();
+        let packet = urf::packetd::Protocol::over(client, broadcast::channel(4).0).await;
+        let from = id("KZ2X-7");
+        let sources = sources(from, Transmit::Proved, &std::collections::BTreeSet::new());
+        let calls = Calls::new(from, sources, std::sync::Arc::new(packet), None);
+        let to = urf::transport::Called::Netrom { dst: id("VK2DOT") };
+        let mode = GatewayMode::new(calls.place(to).await.unwrap());
+        Called { packetd, calls, mode }
+    }
+
+    async fn says_73_and_leaves(mode: &mut GatewayMode) {
+        let mut io = MockIo::new();
+        io.feed().send(Bytes::from("73\r/B\r")).await.unwrap();
+        let mut state = test_state();
+        state.idle_timeout = Duration::from_secs(300);
+        assert_eq!(mode.run(io.tty(), &mut state).await, Some(Leave::Back));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_call_whose_far_end_takes_nothing_is_aborted_at_the_limit_after_the_user_has_left() {
+        let Called { packetd, calls, mut mode } = called_through_packetd(going_out(1)).await;
+        packetd.hold_writes();
+        let began = Instant::now();
+        says_73_and_leaves(&mut mode).await;
+        assert_eq!((began.elapsed().as_secs(), packetd.aborts(0)), (0, 0));
+
+        within_an_hour(calls.hung_up()).await;
+        assert_eq!(began.elapsed().as_secs(), 300);
+        assert_eq!((packetd.aborts(0), packetd.disconnects(0)), (1, 0));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_call_whose_far_end_takes_everything_slowly_is_disconnected_after_the_user_has_left()
+    {
+        let Called { packetd, calls, mut mode } = called_through_packetd(going_out(2)).await;
+        packetd.hold_writes();
+        let began = Instant::now();
+        says_73_and_leaves(&mut mode).await;
+        assert_eq!(began.elapsed().as_secs(), 0);
+
+        let taking = packetd.clone();
+        tokio::spawn(async move {
+            for unsent in [1, 0] {
+                tokio::time::sleep(Duration::from_secs(200)).await;
+                taking.figures_as(Some(going_out(unsent)));
+            }
+            taking.take_writes();
+        });
+        within_an_hour(calls.hung_up()).await;
+        assert_eq!(began.elapsed().as_secs(), 400);
+        assert_eq!(packetd.written(0), [&b"73\r"[..]]);
+        assert_eq!((packetd.aborts(0), packetd.disconnects(0)), (0, 1));
     }
 }
