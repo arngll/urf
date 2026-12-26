@@ -1,12 +1,18 @@
 // SPDX-License-Identifier: ISC
 
+use std::borrow::Cow;
+
+use encodify::base64::MIME;
+use encodify::hex::PERCENT;
 use jiff::Timestamp;
 use mail_builder::headers::Header;
 use mail_builder::headers::address::Address;
+use mail_builder::headers::content_type::ContentType;
 use mail_builder::headers::date::Date;
 use mail_builder::headers::message_id::MessageId;
 use mail_builder::headers::text::Text;
 use mail_parser::MessageParser;
+use mime_guess::Mime;
 use winnow::combinator::terminated;
 use winnow::error::ContextError;
 use winnow::prelude::*;
@@ -153,13 +159,103 @@ pub fn date(at: Timestamp) -> String {
     Date::new(at.as_second()).to_rfc822()
 }
 
-pub fn content_fields(body: &str) -> &'static str {
-    if body.is_ascii() {
-        return "";
+#[derive(Debug, PartialEq, Eq)]
+pub struct Part<'a> {
+    pub media_type: String,
+    pub subtype: String,
+    pub charset: Option<&'static str>,
+    pub file_name: Option<&'a str>,
+    pub transfer_encoding: &'static str,
+    pub size: usize,
+    pub lines: usize,
+}
+
+impl<'a> Part<'a> {
+    fn text(body: &str) -> Self {
+        let (charset, transfer_encoding) =
+            if body.is_ascii() { ("us-ascii", "7bit") } else { ("utf-8", "8bit") };
+        Self {
+            media_type: "text".to_owned(),
+            subtype: "plain".to_owned(),
+            charset: Some(charset),
+            file_name: None,
+            transfer_encoding,
+            size: body.len(),
+            lines: body.lines().count(),
+        }
     }
-    "MIME-Version: 1.0\r\n\
-     Content-Type: text/plain; charset=utf-8\r\n\
-     Content-Transfer-Encoding: 8bit\r\n"
+
+    fn file(file: &'a message::Attachment) -> Self {
+        const OCTETS_PER_LINE: usize = 57;
+        let (media_type, subtype) = media_type(&file.content_type);
+        Self {
+            media_type,
+            subtype,
+            charset: None,
+            file_name: Some(file.name.as_str()),
+            transfer_encoding: "base64",
+            size: MIME.encoded_len(file.size),
+            lines: file.size.div_ceil(OCTETS_PER_LINE),
+        }
+    }
+
+    pub fn fields(&self) -> String {
+        let Self { media_type, subtype, transfer_encoding, .. } = self;
+        let charset = self.charset.map(|name| format!("; charset={name}")).unwrap_or_default();
+        let disposition = self.file_name.map(|name| {
+            let attachment = ContentType::new("attachment").attribute("filename", name);
+            field("Content-Disposition", &attachment)
+        });
+        format!(
+            "Content-Type: {media_type}/{subtype}{charset}\r\n\
+             {}\
+             Content-Transfer-Encoding: {transfer_encoding}\r\n",
+            disposition.unwrap_or_default(),
+        )
+    }
+}
+
+fn media_type(stored: &str) -> (String, String) {
+    let parsed = stored.parse::<Mime>().ok();
+    parsed
+        .as_ref()
+        .filter(|mime| !matches!(mime.type_().as_str(), "message" | "multipart"))
+        .and_then(|mime| mime.essence_str().split_once('/'))
+        .map_or_else(
+            || ("application".to_owned(), "octet-stream".to_owned()),
+            |(media_type, subtype)| (media_type.to_owned(), subtype.to_owned()),
+        )
+}
+
+pub fn extended_value(text: &str) -> String {
+    format!("UTF-8''{}", PERCENT.encode(text))
+}
+
+pub fn parts<'a>(header: &'a message::Header, body: &str) -> Vec<Part<'a>> {
+    std::iter::once(Part::text(body)).chain(header.attachments.iter().map(Part::file)).collect()
+}
+
+pub fn contents<'a>(body: &'a str, files: &'a [Vec<u8>]) -> impl Iterator<Item = Cow<'a, str>> {
+    std::iter::once(Cow::from(body)).chain(files.iter().map(|file| MIME.encode(file).into()))
+}
+
+fn boundary(id: message::Id, node_id: &station::Id) -> String {
+    format!("=_{id}_{}", node_id.to_string().to_ascii_lowercase())
+}
+
+pub fn content_fields(header: &message::Header, body: &str, node_id: &station::Id) -> String {
+    const VERSION: &str = "MIME-Version: 1.0\r\n";
+    let text = Part::text(body);
+    if !header.attachments.is_empty() {
+        let mixed =
+            ContentType::new("multipart/mixed").attribute("boundary", boundary(header.id, node_id));
+        return format!(
+            "{VERSION}{}Content-Transfer-Encoding: {}\r\n",
+            field("Content-Type", &mixed),
+            text.transfer_encoding,
+        );
+    }
+    if body.is_ascii() { String::new() } else { format!("{VERSION}{}", text.fields()) }
 }
 
 pub fn headers(header: &message::Header, body: &str, node_id: &station::Id) -> String {
@@ -169,13 +265,41 @@ pub fn headers(header: &message::Header, body: &str, node_id: &station::Id) -> S
         subject(header.subject.as_str()),
         field("Date", &Date::new(header.created.as_second())),
         field("Message-ID", &MessageId::new(message_id_atom(header.id, node_id))),
-        content_fields(body).to_owned(),
+        content_fields(header, body, node_id),
     ]
     .concat()
 }
 
-pub fn render(header: &message::Header, body: &str, node_id: &station::Id) -> String {
-    format!("{}\r\n{body}", headers(header, body, node_id))
+pub fn text(
+    header: &message::Header,
+    body: &str,
+    files: &[Vec<u8>],
+    node_id: &station::Id,
+) -> String {
+    if header.attachments.is_empty() {
+        return body.to_owned();
+    }
+    let boundary = boundary(header.id, node_id);
+    let mut text = String::new();
+    for (part, content) in parts(header, body).iter().zip(contents(body, files)) {
+        text += &format!("--{boundary}\r\n{}\r\n{content}\r\n", part.fields());
+    }
+    text + &format!("--{boundary}--\r\n")
+}
+
+pub fn render(
+    header: &message::Header,
+    body: &str,
+    files: &[Vec<u8>],
+    node_id: &station::Id,
+) -> String {
+    format!("{}\r\n{}", headers(header, body, node_id), text(header, body, files, node_id))
+}
+
+pub fn size(header: &message::Header, body: &str, node_id: &station::Id) -> usize {
+    let empty_files = vec![Vec::new(); header.attachments.len()];
+    let encoded: usize = header.attachments.iter().map(|file| MIME.encoded_len(file.size)).sum();
+    render(header, body, &empty_files, node_id).len() + encoded
 }
 
 #[cfg(test)]
@@ -466,10 +590,10 @@ mod tests {
         use proptest::prelude::*;
 
         fn file() -> impl Strategy<Value = urf_mail::Attachment> {
-            let types = ["application/octet-stream", "image/png", "text/plain"];
+            let types = vec!["application/octet-stream", "image/png", "text/plain"];
             (
                 "[a-zü][a-zü \"\\\\.]{0,30}[a-zü]",
-                proptest::sample::select(&types[..]).prop_map(str::to_owned),
+                proptest::sample::select(types).prop_map(str::to_owned),
                 proptest::collection::vec(any::<u8>(), 0..200),
             )
                 .prop_map(|(name, content_type, data)| {

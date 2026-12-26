@@ -7,6 +7,7 @@ use std::time::Duration;
 
 use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt};
 
+use internet_utils::rfc822;
 use internet_utils::wire;
 use urf::station;
 use urf_mail::message;
@@ -194,10 +195,14 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Connection<'_, S> {
     async fn article(
         &self,
         id: message::Id,
-    ) -> Result<Option<(message::Header, String, String)>, messagesd_client::Error> {
+    ) -> Result<Option<(String, String)>, messagesd_client::Error> {
         let Some((header, group)) = self.header(id).await? else { return Ok(None) };
         let body = self.messages.read_body(id, self.requester).await?;
-        Ok(Some((header, group, String::from_utf8_lossy(&body).into_owned())))
+        let body = String::from_utf8_lossy(&body);
+        let files = self.messages.read_attachments(&header, self.requester).await?;
+        let mut fields = article::format_headers(&header, &group, self.node_id);
+        fields.push_str(&rfc822::content_fields(&header, &body, self.node_id));
+        Ok(Some((fields, rfc822::text(&header, &body, &files, self.node_id))))
     }
 
     async fn fetch_article(
@@ -207,21 +212,19 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Connection<'_, S> {
         article_num: u32,
     ) -> Result<(), Error> {
         let found = self.article(id).await;
-        let (hdr, group, body) = match self.loaded(found).await? {
+        let (hdrs, body) = match self.loaded(found).await? {
             Some(Some(found)) => found,
             Some(None) if article_num == 0 => return Ok(self.line("430 No such article").await?),
             Some(None) => return Ok(self.line("423 No such article number").await?),
             None => return Ok(()),
         };
-        let mut hdrs = article::format_headers(&hdr, &group, self.node_id);
-        hdrs.push_str(internet_utils::rfc822::content_fields(&body));
         let (status_code, text) = match parts {
             ArticleParts::Full => (220, "article"),
             ArticleParts::Head => (221, "article"),
             ArticleParts::Body => (222, "article"),
             ArticleParts::Status => (223, "article exists"),
         };
-        let msg_id_str = internet_utils::rfc822::message_id(id, self.node_id);
+        let msg_id_str = rfc822::message_id(id, self.node_id);
         self.line(&format!("{status_code} {article_num} {msg_id_str} {text}")).await?;
         match parts {
             ArticleParts::Full => {
@@ -245,7 +248,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Connection<'_, S> {
             return Ok(self.line("430 No such article").await?);
         };
         let number = match listing {
-            Listing::Xhdr(_) => internet_utils::rfc822::message_id(id, self.node_id),
+            Listing::Xhdr(_) => rfc822::message_id(id, self.node_id),
             _ => "0".to_owned(),
         };
         let line = article::format_listing_line(&number, &header, &group, self.node_id, listing);
@@ -374,7 +377,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Connection<'_, S> {
         for hdr in headers {
             let Some(group) = groups::category(&hdr).and_then(Group::of) else { continue };
             if wildmat.matches(&group.name) {
-                self.line(&internet_utils::rfc822::message_id(hdr.id, self.node_id)).await?;
+                self.line(&rfc822::message_id(hdr.id, self.node_id)).await?;
             }
         }
         Ok(self.dot().await?)

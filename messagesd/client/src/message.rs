@@ -356,6 +356,18 @@ impl Handle {
         Ok(reply.data)
     }
 
+    pub async fn read_attachments(
+        &self,
+        header: &message::Header,
+        requester: Requester,
+    ) -> Result<Vec<Vec<u8>>, Error> {
+        let mut files = Vec::with_capacity(header.attachments.len());
+        for index in 0..header.attachments.len() {
+            files.push(self.read_attachment(header.id, index, requester).await?);
+        }
+        Ok(files)
+    }
+
     pub async fn read(
         &self,
         name: &message::Name,

@@ -4,12 +4,15 @@
 //!
 //! Design: [services-config](/docs/stationd/design/services-config.md)
 
+use std::borrow::Cow;
 use std::num::NonZeroU32;
 use std::ops::ControlFlow;
 use std::time::Duration;
 
 use imap_next::imap_types::IntoStatic;
-use imap_next::imap_types::body::{BasicFields, Body, BodyStructure, SpecificFields};
+use imap_next::imap_types::body::{
+    BasicFields, Body, BodyStructure, Disposition, SinglePartExtensionData, SpecificFields,
+};
 use imap_next::imap_types::command::CommandBody;
 use imap_next::imap_types::core::{
     AString, Atom, Charset, IString, Literal, NString, QuotedChar, Vec1,
@@ -167,6 +170,11 @@ struct Connection<'a> {
 }
 
 type Tag = imap_next::imap_types::core::Tag<'static>;
+
+struct Content {
+    body: String,
+    files: Vec<Vec<u8>>,
+}
 
 impl Connection<'_> {
     async fn mailbox_command(&mut self, tag: Tag, body: CommandBody<'static>) {
@@ -466,11 +474,7 @@ impl Connection<'_> {
         item_names: &[FetchItem],
         uid: bool,
     ) -> Result<(), messagesd_client::Error> {
-        let body = if item_names.iter().any(needs_body) {
-            Some(self.body(self.session.messages()[idx].header.id).await?)
-        } else {
-            None
-        };
+        let content = self.content(&self.session.messages()[idx].header, item_names).await?;
         let newly_seen = item_names.iter().any(sets_seen)
             && self.session.is_writable()
             && self.store_seen(idx, true).await.unwrap_or_else(|e| {
@@ -478,7 +482,7 @@ impl Connection<'_> {
                 false
             });
         let msg = &self.session.messages()[idx];
-        let mut items = build_fetch_response(msg, body.as_deref(), item_names, uid, self.node_id);
+        let mut items = build_fetch_response(msg, content.as_ref(), item_names, uid, self.node_id);
         if newly_seen && !item_names.contains(&FetchItem::Flags) {
             items.push(MessageDataItem::Flags(current_flags(msg)));
         }
@@ -486,6 +490,23 @@ impl Connection<'_> {
             self.server.enqueue_data(Data::Fetch { seq: session::seq(idx), items });
         }
         Ok(())
+    }
+
+    async fn content(
+        &self,
+        header: &message::Header,
+        item_names: &[FetchItem],
+    ) -> Result<Option<Content>, messagesd_client::Error> {
+        if !item_names.iter().any(needs_body) {
+            return Ok(None);
+        }
+        let body = self.body(header.id).await?;
+        let files = if item_names.iter().any(needs_files) {
+            self.messages.read_attachments(header, self.session.requester()).await?
+        } else {
+            Vec::new()
+        };
+        Ok(Some(Content { body, files }))
     }
 
     async fn body(&self, id: message::Id) -> Result<String, messagesd_client::Error> {
@@ -887,6 +908,18 @@ fn needs_body(item: &FetchItem) -> bool {
     matches!(item, FetchItem::Body(_) | FetchItem::Rfc822Size)
 }
 
+fn needs_files(item: &FetchItem) -> bool {
+    match item {
+        FetchItem::Body(BodyItem::Rfc822 | BodyItem::Rfc822Text) => true,
+        FetchItem::Body(BodyItem::Section { section, .. }) => match section {
+            None | Some(Section::Text(None)) => true,
+            Some(Section::Part(part)) => part_index(part) != Some(0),
+            Some(_) => false,
+        },
+        _ => false,
+    }
+}
+
 fn sets_seen(item: &FetchItem) -> bool {
     matches!(
         item,
@@ -899,23 +932,29 @@ fn sets_seen(item: &FetchItem) -> bool {
 fn build_body_item(
     item: &BodyItem,
     header: &message::Header,
-    body: &str,
+    content: &Content,
     node_id: &station::Id,
 ) -> MessageDataItem<'static> {
+    let Content { body, files } = content;
     match item {
-        BodyItem::Structure => MessageDataItem::Body(structure(body)),
-        BodyItem::ExtensibleStructure => MessageDataItem::BodyStructure(structure(body)),
+        BodyItem::Structure => MessageDataItem::Body(structure(header, body, |_| None)),
+        BodyItem::ExtensibleStructure => {
+            MessageDataItem::BodyStructure(structure(header, body, disposition))
+        }
         BodyItem::Rfc822Header => {
             let headers = format!("{}\r\n", rfc822::headers(header, body, node_id));
             MessageDataItem::Rfc822Header(string_to_nstring(&headers))
         }
         BodyItem::Rfc822 => {
-            MessageDataItem::Rfc822(string_to_nstring(&rfc822::render(header, body, node_id)))
+            let message = rfc822::render(header, body, files, node_id);
+            MessageDataItem::Rfc822(string_to_nstring(&message))
         }
-        BodyItem::Rfc822Text => MessageDataItem::Rfc822Text(string_to_nstring(body)),
+        BodyItem::Rfc822Text => {
+            let text = rfc822::text(header, body, files, node_id);
+            MessageDataItem::Rfc822Text(string_to_nstring(&text))
+        }
         BodyItem::Section { section, partial, .. } => {
-            let headers = rfc822::headers(header, body, node_id);
-            let data = section_text(section.as_ref(), &headers, body)
+            let data = section_text(section.as_ref(), header, content, node_id)
                 .map(|text| literal(octets(text, *partial)));
             MessageDataItem::BodyExt {
                 section: section.clone(),
@@ -926,34 +965,75 @@ fn build_body_item(
     }
 }
 
-fn structure(body: &str) -> BodyStructure<'static> {
-    let (charset, encoding) =
-        if body.is_ascii() { ("US-ASCII", "7BIT") } else { ("UTF-8", "8BIT") };
-    BodyStructure::Single {
-        body: Body {
-            basic: BasicFields {
-                parameter_list: vec![(istring("CHARSET"), istring(charset))],
-                id: NString(None),
-                description: NString(None),
-                content_transfer_encoding: istring(encoding),
-                size: u32::try_from(body.len()).unwrap_or(u32::MAX),
-            },
-            specific: SpecificFields::Text {
-                subtype: istring("PLAIN"),
-                number_of_lines: u32::try_from(body.lines().count()).unwrap_or(u32::MAX),
-            },
-        },
+fn structure(
+    header: &message::Header,
+    body: &str,
+    extension: impl Fn(&rfc822::Part<'_>) -> Option<SinglePartExtensionData<'static>>,
+) -> BodyStructure<'static> {
+    let parts = rfc822::parts(header, body);
+    let mut bodies: Vec<BodyStructure<'static>> =
+        parts.iter().map(|part| part_structure(part, extension(part))).collect();
+    if header.attachments.is_empty() {
+        return bodies.remove(0);
+    }
+    BodyStructure::Multi {
+        bodies: Vec1::try_from(bodies).expect("a message has a text part"),
+        subtype: istring("MIXED"),
         extension_data: None,
     }
 }
 
-fn istring(text: &'static str) -> IString<'static> {
-    IString::try_from(text).expect("the text has no NUL")
+fn part_structure(
+    part: &rfc822::Part<'_>,
+    extension_data: Option<SinglePartExtensionData<'static>>,
+) -> BodyStructure<'static> {
+    let upper = |text: &str| istring(&text.to_ascii_uppercase());
+    let charset = part.charset.map(|name| (istring("CHARSET"), upper(name)));
+    let specific = if part.media_type == "text" {
+        SpecificFields::Text {
+            subtype: upper(&part.subtype),
+            number_of_lines: u32::try_from(part.lines).unwrap_or(u32::MAX),
+        }
+    } else {
+        SpecificFields::Basic { r#type: upper(&part.media_type), subtype: upper(&part.subtype) }
+    };
+    BodyStructure::Single {
+        body: Body {
+            basic: BasicFields {
+                parameter_list: charset.into_iter().collect(),
+                id: NString(None),
+                description: NString(None),
+                content_transfer_encoding: upper(part.transfer_encoding),
+                size: u32::try_from(part.size).unwrap_or(u32::MAX),
+            },
+            specific,
+        },
+        extension_data,
+    }
 }
 
-fn section_text(section: Option<&Section<'_>>, headers: &str, body: &str) -> Option<String> {
+fn disposition(part: &rfc822::Part<'_>) -> Option<SinglePartExtensionData<'static>> {
+    let name = part.file_name?;
+    let file_name = if name.is_ascii() {
+        (istring("FILENAME"), istring(name))
+    } else {
+        (istring("FILENAME*"), istring(&rfc822::extended_value(name)))
+    };
+    let disposition = Some((istring("ATTACHMENT"), vec![file_name]));
+    let tail = Some(Disposition { disposition, tail: None });
+    Some(SinglePartExtensionData { md5: NString(None), tail })
+}
+
+fn section_text(
+    section: Option<&Section<'_>>,
+    header: &message::Header,
+    content: &Content,
+    node_id: &station::Id,
+) -> Option<String> {
+    let Content { body, files } = content;
+    let headers = &rfc822::headers(header, body, node_id);
     match section {
-        None => Some(format!("{headers}\r\n{body}")),
+        None => Some(rfc822::render(header, body, files, node_id)),
         Some(Section::Header(None)) => Some(format!("{headers}\r\n")),
         Some(Section::HeaderFields(None, names)) => {
             Some(header_fields(headers, |name| names_field(names, name)))
@@ -961,12 +1041,21 @@ fn section_text(section: Option<&Section<'_>>, headers: &str, body: &str) -> Opt
         Some(Section::HeaderFieldsNot(None, names)) => {
             Some(header_fields(headers, |name| !names_field(names, name)))
         }
-        Some(Section::Text(None)) => Some(body.to_owned()),
-        Some(Section::Part(part)) if *part == Part(Vec1::from(NonZeroU32::MIN)) => {
-            Some(body.to_owned())
+        Some(Section::Text(None)) => Some(rfc822::text(header, body, files, node_id)),
+        Some(Section::Part(part)) => {
+            rfc822::contents(body, files).nth(part_index(part)?).map(Cow::into_owned)
+        }
+        Some(Section::Mime(part)) if !header.attachments.is_empty() => {
+            let parts = rfc822::parts(header, body);
+            Some(format!("{}\r\n", parts.get(part_index(part)?)?.fields()))
         }
         Some(_) => None,
     }
+}
+
+fn part_index(part: &Part) -> Option<usize> {
+    let [number] = part.0.as_ref() else { return None };
+    usize::try_from(number.get() - 1).ok()
 }
 
 fn names_field(names: &Vec1<AString<'_>>, field: &str) -> bool {
@@ -998,7 +1087,7 @@ fn octets(text: String, partial: Option<(u32, NonZeroU32)>) -> Vec<u8> {
 
 fn build_fetch_response(
     msg: &MailboxMessage,
-    body: Option<&str>,
+    content: Option<&Content>,
     items: &[FetchItem],
     uid_mode: bool,
     node_id: &station::Id,
@@ -1020,13 +1109,15 @@ fn build_fetch_response(
                 result.extend(build_internal_date(msg));
             }
             FetchItem::Rfc822Size => {
-                result.extend(body.map(|b| {
-                    let size = rfc822::render(&msg.header, b, node_id).len();
+                result.extend(content.map(|content| {
+                    let size = rfc822::size(&msg.header, &content.body, node_id);
                     MessageDataItem::Rfc822Size(u32::try_from(size).unwrap_or(u32::MAX))
                 }));
             }
             FetchItem::Body(item) => {
-                result.extend(body.map(|b| build_body_item(item, &msg.header, b, node_id)));
+                result.extend(
+                    content.map(|content| build_body_item(item, &msg.header, content, node_id)),
+                );
             }
         }
     }
@@ -1142,12 +1233,14 @@ fn mailbox(local: &str, host: &str) -> Address<'static> {
 
 /// Convert a string into an IMAP NString.
 fn string_to_nstring(s: &str) -> NString<'static> {
-    if let Ok(istr) = IString::try_from(s.to_string()) {
-        NString(Some(istr))
-    } else {
+    NString(Some(istring(s)))
+}
+
+fn istring(text: &str) -> IString<'static> {
+    IString::try_from(text.to_owned()).unwrap_or_else(|_| {
         // Fall back to literal for strings that can't be quoted.
-        NString(Some(literal(s.as_bytes().to_vec())))
-    }
+        literal(text.as_bytes().to_vec())
+    })
 }
 
 fn literal(mut octets: Vec<u8>) -> IString<'static> {

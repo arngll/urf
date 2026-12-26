@@ -217,3 +217,35 @@ limit, the server keeps none of them, reads on to the final `.` and answers
 again.  `messagesd` can still find a message too large that the server took,
 because text in another character set may grow when it is converted to
 UTF-8, and that is answered 552 too.
+
+## A stored message as an email
+
+`imap`, `pop3`, `nntp`, `ftp` and `sftp` give a stored message as the text
+of an email.  `internet_utils::rfc822` makes that text from the message's
+header, its body and its attachments, and everything a server says about
+the message comes from the same text: its size, its header, its parts, and
+the structure that IMAP describes.  NNTP writes some header fields of its
+own (`Newsgroups` and `Lines`) and takes the rest from there.
+
+A message with no attachment is its header fields, a blank line and its
+body.  A message with attachments is `multipart/mixed`, with the body as
+the first part and each file after it in base64, under the name and the
+content type it was stored with.  A client that fetches a message and then
+deletes it therefore has the files too.
+
+A client may ask for a message in pieces, or ask for its size first and
+for the text later, so the text must be the same each time.  The boundary
+between the parts is for this reason made from the message's number and
+the node's callsign, as its `Message-ID` is, where `mail-builder` would
+make one from the clock.  The ISP gateway sends a message once, and leaves
+the boundary to `mail-builder`.
+
+A content type comes from whoever sent the file, and may be no type at
+all.  Such a file is given as `application/octet-stream`, and so is one
+whose type is `message` or `multipart`, because RFC 2046 does not allow
+base64 for these.
+
+The length of a file in base64 follows from its size, which is in the
+message's header.  `rfc822::size` uses this to give the size of the text
+without the files themselves, so that a list of a mailbox with its sizes
+reads each body but no attachment.

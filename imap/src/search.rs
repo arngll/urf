@@ -92,7 +92,7 @@ impl Candidate<'_> {
 
     fn sized(&self, key: &SearchKey<'_>) -> Option<bool> {
         let (SearchKey::Larger(limit) | SearchKey::Smaller(limit)) = key else { return None };
-        let size = rfc822::render(&self.message.header, self.body, self.node_id).len();
+        let size = rfc822::size(&self.message.header, self.body, self.node_id);
         let limit = usize::try_from(*limit).unwrap_or(usize::MAX);
         Some(if matches!(key, SearchKey::Larger(_)) { size > limit } else { size < limit })
     }

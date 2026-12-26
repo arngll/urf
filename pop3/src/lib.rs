@@ -294,6 +294,7 @@ use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt};
 
 use urf::station;
 
+use internet_utils::rfc822;
 use internet_utils::serve::Error;
 use internet_utils::serve::Lines;
 use messagesd_client::Refusal;
@@ -421,13 +422,13 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Connection<'_, S> {
         for (message::Entry { header, .. }, seq) in listed.iter().zip(1..) {
             let body = self.messages.read_body(header.id, self.requester).await;
             let text = match body {
-                Ok(body) => String::from_utf8_lossy(&body).into_owned(),
+                Ok(body) => with_crlf(&body),
                 Err(e) => {
                     log::error!("POP3 store error for message #{}: {e}", header.id);
                     String::new()
                 }
             };
-            let size = full_text(header, &text, self.node_id).len();
+            let size = rfc822::size(header, &text, self.node_id);
             entries.push(MailboxEntry { seq, msg_id: header.id, size });
         }
         Ok(entries)
@@ -436,10 +437,11 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Connection<'_, S> {
     async fn found(
         &self,
         id: message::Id,
-    ) -> Result<(message::Header, String), messagesd_client::Error> {
+    ) -> Result<(message::Header, String, Vec<Vec<u8>>), messagesd_client::Error> {
         let header = self.messages.get_header(id, self.requester).await?;
         let body = self.messages.read_body(id, self.requester).await?;
-        Ok((header, String::from_utf8_lossy(&body).into_owned()))
+        let files = self.messages.read_attachments(&header, self.requester).await?;
+        Ok((header, with_crlf(&body), files))
     }
 
     /// Write a message as RFC 822 text: all of it, or its headers and the
@@ -451,7 +453,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Connection<'_, S> {
     ) -> Result<(), std::io::Error> {
         let found = self.found(id).await;
         let stream = self.lines.stream();
-        let (header, body) = match found {
+        let (header, body, files) = match found {
             Ok(found) => found,
             Err(messagesd_client::Error::Refused(Refusal::NotFound(_) | Refusal::NotYours(_))) => {
                 return stream.write_all(b"-ERR Message not found\r\n").await;
@@ -463,14 +465,15 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Connection<'_, S> {
         };
         let text: String = match top {
             None => {
-                let full = full_text(&header, &body, self.node_id);
+                let full = rfc822::render(&header, &body, &files, self.node_id);
                 stream.write_all(format!("+OK {} octets\r\n", full.len()).as_bytes()).await?;
                 full
             }
             Some(lines) => {
                 stream.write_all(b"+OK\r\n").await?;
-                let headers = internet_utils::rfc822::headers(&header, &body, self.node_id);
-                let top: Vec<&str> = body.lines().take(lines).collect();
+                let headers = rfc822::headers(&header, &body, self.node_id);
+                let text = rfc822::text(&header, &body, &files, self.node_id);
+                let top: Vec<&str> = text.lines().take(lines).collect();
                 format!("{headers}\r\n{}", top.join("\r\n"))
             }
         };
@@ -496,9 +499,8 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Connection<'_, S> {
     }
 }
 
-fn full_text(header: &message::Header, body: &str, node_id: &station::Id) -> String {
-    let body: String = body.lines().flat_map(|line| [line, "\r\n"]).collect();
-    internet_utils::rfc822::render(header, &body, node_id)
+fn with_crlf(body: &[u8]) -> String {
+    String::from_utf8_lossy(body).lines().flat_map(|line| [line, "\r\n"]).collect()
 }
 
 #[cfg(test)]
