@@ -17,7 +17,7 @@ use urf::station;
 use urf::station::wire::{Neighbor, NeighborStatus};
 
 use crate::associations::Table;
-use crate::linux::ax25::{CircuitOptions, DataLink, Iamdigi, Info};
+use crate::linux::ax25::{CircuitOptions, DataLink, Iamdigi, Info, Running};
 use crate::linux::netrom::{self, CircuitState};
 use crate::linux::rose::{self, Sockaddr};
 
@@ -332,14 +332,16 @@ pub(crate) fn ax25_neighbor_links<'a>(
 
 fn ax25_neighbor_link(link: &NeighborLink, device: Option<&str>) -> String {
     let defaults = CircuitOptions::default();
+    let running = link.call.map(Running::from).unwrap_or_default();
     let info = match &link.effective {
         Some(effective) => Info {
             sequence: link.sequence,
             paclen: effective.paclen,
             window: effective.window,
+            running,
             ..Info::new(&defaults, DataLink::Connected)
         },
-        None => Info::new(&defaults, DataLink::AwaitingConnection),
+        None => Info { running, ..Info::new(&defaults, DataLink::AwaitingConnection) },
     };
     let block = Ax25Socket {
         magic: NO_COOKIE,

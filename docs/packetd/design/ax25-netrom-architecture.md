@@ -6406,6 +6406,9 @@ before its client has attached is listed as closed until the client
 attaches and reads the end of it, aborts it, or goes.  The circuits of a
 client that has gone are not listed while they are taken down.  The ROSE
 thread is asked for the calls it switches (`rose::Handle::switched`).
+The router and the ROSE thread are asked for the links they keep to
+neighbors, and give each with the sequence numbers and timers that its
+link thread last reported, as a circuit's figures do.
 
 **Calls arriving over AX.25.**  A SABM or SABME is dispatched by its
 destination, by the first of these rules that applies:

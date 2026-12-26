@@ -1679,10 +1679,11 @@ interface of lsockemud's, then the station the link is from, the neighbor
 and the digipeaters between them.  The first column is 0, since there is
 no socket to have a cookie.  The state is 1 while the link is being
 placed and 3 once it is up, when the window, the paclen, the round trip
-and the sequence numbers are the link's.  The timers and N2 are the
-kernel's defaults, as a new socket has them, because packetd does not
-report its own, and the time left on each timer and the count of retries
-are 0 for the same reason.
+and the sequence numbers are the link's.  T1, T2, T3, the idle timeout and
+N2 are the kernel's defaults, as a new socket has them, because packetd
+does not report its own.  The time left on each timer and the count of
+retries are the link's, in the units a socket's line has.  `Objects` gives
+them with each link, while it is being placed as well as once it is up.
 
 A NET/ROM line names the socket's user, or `*` for a socket that was set
 listening while bound, since the kernel's `listen` cleared the user and
@@ -2250,11 +2251,10 @@ is the same code for each.
 * `ax25` and `nr` report 0 for what waits to be read, and `nr` for both
   ends' circuit indices and ids, none of which packet.v1 reports.  They
   report 0 for the time left on T1 and the count of retries while a call
-  is being placed, and `ax25` for every timer and the count of retries of
-  a link that packetd keeps to a neighbor.  The three sequence numbers,
-  the time left on each timer and the count of retries are 0 for a circuit
-  between two sockets of the station, the sequence numbers in `rose` as
-  well, since packetd sends no frames for one and runs no timers.
+  is being placed.  The three sequence numbers, the time left on each
+  timer and the count of retries are 0 for a circuit between two sockets
+  of the station, the sequence numbers in `rose` as well, since packetd
+  sends no frames for one and runs no timers.
   The kernel's state 4, timer recovery, is never reported.  The socket
   made most recently comes first in either file, where the kernel put
   first the socket bound most recently.  A socket whose call failed, or

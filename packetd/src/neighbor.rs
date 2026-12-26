@@ -194,6 +194,7 @@ pub(crate) struct NeighborLink {
     pub(crate) pid: Pid,
     pub(crate) effective: Option<session::Effective>,
     pub(crate) sending: Sending,
+    pub(crate) call: Option<session::Call>,
 }
 
 impl<T: Default> Links<T> {
@@ -263,6 +264,7 @@ impl<T: Default> Links<T> {
                 pid: self.owner.pid(),
                 effective: figures.link,
                 sending: figures.sending,
+                call: figures.call,
             }
         };
         self.links.iter().map(link).collect()

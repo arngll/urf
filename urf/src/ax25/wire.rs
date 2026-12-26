@@ -603,6 +603,7 @@ pub struct NeighborLink {
     pub effective: Option<Effective>,
     pub round_trip: Option<Duration>,
     pub sequence: SequenceNumbers,
+    pub call: Option<CallStatus>,
 }
 
 impl TryFrom<v1::ax25::NeighborLink> for NeighborLink {
@@ -622,6 +623,7 @@ impl TryFrom<v1::ax25::NeighborLink> for NeighborLink {
                 receive: octet("receive_sequence", link.receive_sequence)?,
                 acknowledged: octet("acknowledged_sequence", link.acknowledged_sequence)?,
             },
+            call: optional(link.call, "call")?,
         })
     }
 }
@@ -638,6 +640,7 @@ impl From<NeighborLink> for v1::ax25::NeighborLink {
             send_sequence: link.sequence.send.into(),
             receive_sequence: link.sequence.receive.into(),
             acknowledged_sequence: link.sequence.acknowledged.into(),
+            call: link.call.map(Into::into),
         }
     }
 }

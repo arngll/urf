@@ -78,6 +78,7 @@ message NeighborLink {
   uint32 send_sequence = 7;
   uint32 receive_sequence = 8;
   uint32 acknowledged_sequence = 9;
+  optional CallStatus call = 10;
 }
 
 message Name {

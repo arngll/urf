@@ -1,15 +1,18 @@
 // SPDX-License-Identifier: ISC
 
+use std::time::Instant;
+
 use tonic::Status;
 use urf::arngll::wire::Arngll;
-use urf::packet::calls::{Circuit, CircuitStatus, Endpoint, EndpointStatus};
+use urf::packet::calls::{Ax25, Circuit, CircuitStatus, Endpoint, EndpointStatus};
 use urf::rose::wire::SwitchedCall;
 use urf::station::wire::{Objects, ProtocolObjects};
 use urf::{arngll, ax25};
 
 use super::super::clients::Contact;
 use super::super::descriptor::Descriptor;
-use super::super::{Number, Refused, rings};
+use super::super::rings::{self, Rings};
+use super::super::{Number, Refused};
 use super::{Binds, Rung, Service, stopping};
 use crate::neighbor::NeighborLink;
 use crate::rose::NoRose;
@@ -57,6 +60,7 @@ impl Service {
             effective: link.effective.map(|up| rings::effective(&up, link.pid, &[])),
             round_trip: link.sending.round_trip,
             sequence: link.sending.sequence,
+            call: link.call.and_then(|call| Ax25::call_status(call, Instant::now())),
         })
     }
 
