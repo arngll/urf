@@ -356,6 +356,44 @@ mod tests {
         }
     }
 
+    fn with_a_gateway(bbs: Option<&str>) -> Settings {
+        let gateway = Gateway { bbs: bbs.and_then(message::At::new) };
+        Settings { gateway: Some(gateway), ..Settings::default() }
+    }
+
+    fn to_ann() -> message::Header {
+        let dst = message::Destination::Email("ann@example.org".parse().unwrap());
+        message::Header { dst, ..personal("ANN", "") }
+    }
+
+    fn takes_everything() -> ForwardRemoteConfig {
+        ForwardRemoteConfig {
+            to_calls: vec![recipient("VK2DOT"), recipient("ALL")],
+            at_calls: vec!["*".parse().unwrap()],
+            ..make_partner("W1AW")
+        }
+    }
+
+    #[tokio::test]
+    async fn the_gateway_takes_email_and_the_mail_for_its_bbs_and_no_partner_does() {
+        let routes = Routes::new(&[takes_everything()], &with_a_gateway(Some("ampr.org")));
+
+        assert_eq!(sent(&routes, &to_ann()).await, ["SMTP"]);
+        assert_eq!(sent(&routes, &personal("VK2DOT", "AMPR.ORG")).await, ["SMTP"]);
+        assert_eq!(sent(&routes, &bulletin("AMPR.ORG")).await, ["SMTP"]);
+        assert_eq!(sent(&routes, &personal("VK2DOT", "GB7XYZ")).await, ["W1AW"]);
+        assert_eq!(sent(&routes, &personal("VK2DOT", "")).await, ["W1AW"]);
+    }
+
+    #[tokio::test]
+    async fn a_gateway_that_carries_no_bbs_takes_email_alone() {
+        let routes = Routes::new(&[takes_everything()], &with_a_gateway(None));
+
+        assert_eq!(sent(&routes, &to_ann()).await, ["SMTP"]);
+        assert_eq!(sent(&routes, &personal("VK2DOT", "AMPR.ORG")).await, ["W1AW"]);
+        assert_eq!(sent(&routes, &personal("VK2DOT", "")).await, ["W1AW"]);
+    }
+
     #[tokio::test]
     async fn an_email_destination_goes_to_no_partner() {
         let partner = ForwardRemoteConfig {

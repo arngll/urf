@@ -13,17 +13,29 @@ fn a_stanza_names_the_station_and_where_the_files_are() {
         Config {
             id: station::Id::parse("N7LEM-1").unwrap(),
             storage: "/var/lib/station".into(),
-            isp_gateway: false,
+            gateway: None,
             mail: None,
         }
     );
 }
 
 #[test]
-fn a_stanza_says_whether_the_station_has_an_internet_gateway() {
-    let station = "id \"N7LEM\"\nstorage \"/srv/mail\"\n";
-    assert!(parsed(&format!("{station}isp_gateway #true\n")).unwrap().isp_gateway);
-    assert!(!parsed(&format!("{station}isp_gateway #false\n")).unwrap().isp_gateway);
+fn a_stanza_says_whether_the_station_has_an_internet_gateway_and_whose_mail_it_carries() {
+    let gateway = |line: &str| {
+        let stanza = format!("id \"N7LEM\"\nstorage \"/srv/mail\"\n{line}\n");
+        parsed(&stanza).map(|config| config.gateway).map_err(|e| e.to_string())
+    };
+    assert_eq!(gateway(""), Ok(None));
+    assert_eq!(gateway("isp_gateway"), Ok(Some(Gateway { bbs: None })));
+    assert_eq!(
+        gateway("isp_gateway \"ampr.org\""),
+        Ok(Some(Gateway { bbs: message::At::new("AMPR.ORG") }))
+    );
+    assert_eq!(
+        gateway("isp_gateway \"ampr org\""),
+        Err("invalid value for messagesd.isp_gateway: 'ampr org' (is not the name of a BBS)"
+            .to_owned())
+    );
 }
 
 #[test]

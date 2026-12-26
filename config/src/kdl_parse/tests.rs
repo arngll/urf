@@ -1612,6 +1612,16 @@ fn an_isp_block_names_an_smtp_or_a_pop3_server() {
 }
 
 #[test]
+fn the_isp_carries_the_mail_of_a_bbs_whose_name_is_one_word() {
+    let isp = accept("isp { smtp_host \"s\"; remote_email \"ampr.org\" }").isp.unwrap();
+    assert_eq!(isp.remote_email, urf_mail::message::At::new("AMPR.ORG"));
+    assert_eq!(
+        value_error("isp { smtp_host \"s\"; remote_email \"ampr org\" }"),
+        "remote_email = \"ampr org\": is not the name of a BBS"
+    );
+}
+
+#[test]
 fn chat_is_read_from_services() {
     let sc = accept(
         r#"
@@ -2213,14 +2223,19 @@ fn messagesd_is_given_the_station_and_where_its_files_are() {
 
 #[test]
 fn messagesd_is_told_that_the_station_has_an_internet_gateway() {
-    let kdl = r#"
-station { id "N7LEM-1"; storage "/var/lib/urf" }
-isp { smtp_host "smtp.example.net"; account_name "me"; account_pass "pw" }
-"#;
-    let config = crate::parse_kdl_station_config(kdl).unwrap().into_config();
+    let given = |isp: &str| {
+        let station = r#"station { id "N7LEM-1"; storage "/var/lib/urf" }"#;
+        let kdl = format!("{station}\nisp {{ smtp_host \"smtp.example.net\"; {isp} }}\n");
+        crate::parse_kdl_station_config(&kdl).unwrap().into_config().messagesd_stanza()
+    };
     assert_eq!(
-        config.messagesd_stanza(),
-        "messagesd {\n    id N7LEM-1\n    storage \"/var/lib/urf\"\n    isp_gateway #true\n}\n"
+        given(""),
+        "messagesd {\n    id N7LEM-1\n    storage \"/var/lib/urf\"\n    isp_gateway\n}\n"
+    );
+    assert_eq!(
+        given("remote_email \"ampr.org\""),
+        "messagesd {\n    id N7LEM-1\n    storage \"/var/lib/urf\"\n    \
+         isp_gateway \"AMPR.ORG\"\n}\n"
     );
 }
 

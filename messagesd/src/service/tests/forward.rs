@@ -9,7 +9,7 @@ use messages_api::v1;
 use messagesd_client::Client;
 use messagesd_client::delivery::Accepted;
 use messagesd_client::forward::session::{Completion, Ledger};
-use messagesd_client::forward::{Called, Handle, Queued, Queuing, Rejection};
+use messagesd_client::forward::{Called, Handle, Queued, Queuing, Rejection, internet_gateway};
 use messagesd_client::fwd_history::{DestinationHistory, Outcome, PartnerStats};
 use messagesd_client::message::Requester;
 use messagesd_client::wire::forward as codec;
@@ -27,7 +27,7 @@ use urf_mail::message;
 use urf_mail::message::testing::{originator, recipient};
 use userd_client::sessions::{Opening, Terminal};
 
-use crate::Station;
+use crate::{Gateway, Station};
 use crate::store::Stores;
 use crate::test_util::{
     Served, served, served_as, served_with, socket, station, stores, stores_at,
@@ -315,6 +315,50 @@ async fn a_message_submitted_is_queued_for_the_partner_that_takes_it() {
         Accepted::Stored(message::Id(1))
     );
     assert_eq!(served.stores.messages.pending_for_remote(&id("W1AW-1")).unwrap(), [message::Id(1)]);
+}
+
+fn with_a_gateway_and_a_partner() -> Served {
+    let partner = ForwardRemoteConfig {
+        at_calls: vec!["*".parse().unwrap()],
+        ..ForwardRemoteConfig::new(id("W1AW-1"))
+    };
+    let mail = MailConfig { forward_remotes: vec![partner], ..Default::default() };
+    let gateway = Gateway { bbs: message::At::new("ampr.org") };
+    let station =
+        Station { mail: Some(mail), gateway: Some(gateway), ..station(&id("N7LEM")) };
+    served_as(stores(), station)
+}
+
+#[tokio::test]
+async fn mail_for_the_bbs_that_the_gateway_carries_waits_for_it_and_for_no_partner() {
+    let Served { client, .. } = with_a_gateway_and_a_partner();
+    let dst = urf_mail::message::testing::station("VK2DOT", "AMPR.ORG");
+    client.messages.submit(Delivery { dst, ..delivery("1_X") }).await.unwrap();
+
+    let waiting = client.messages.pending_for_remote(&internet_gateway()).await.unwrap();
+    assert_eq!(waiting, [message::Id(1)]);
+    assert_eq!(client.messages.pending_for_remote(&id("W1AW-1")).await.unwrap(), []);
+}
+
+#[tokio::test]
+async fn mail_routed_before_the_station_had_the_gateway_goes_to_it_when_routed_again() {
+    let Served { client, stores } = with_a_gateway_and_a_partner();
+    let stored = |dst: message::Destination, partners: Vec<station::Id>| {
+        let new = message::New { bid: None, dst, ..super::note("VK2DOT", "Lunch") };
+        let id = stores.messages.create_message(new, "noon").unwrap();
+        stores.messages.enqueue_and_mark_routed(id, partners, super::NOW).unwrap();
+        id
+    };
+    let to_the_bbs = urf_mail::message::testing::station("VK2DOT", "AMPR.ORG");
+    let to_the_bbs = stored(to_the_bbs, vec![id("W1AW-1")]);
+    let email = message::Destination::Email("ann@example.org".parse().unwrap());
+    let email = stored(email, vec![]);
+
+    assert_eq!(client.forward(&[]).reroute().await.unwrap(), 2);
+
+    let waiting = client.messages.pending_for_remote(&internet_gateway()).await.unwrap();
+    assert_eq!(waiting, [to_the_bbs, email]);
+    assert_eq!(client.messages.pending_for_remote(&id("W1AW-1")).await.unwrap(), []);
 }
 
 #[tokio::test]
