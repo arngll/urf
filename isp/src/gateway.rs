@@ -750,7 +750,7 @@ mod tests {
     fn over_tls() -> urf_mail::Delivery {
         urf_mail::Delivery {
             msg_type: message::Type::Personal,
-            from: originator("A"),
+            from: originator("SMTP:a@example.com"),
             dst: station("N7LEM", ""),
             bid: message::Bid::new("ISP_96AREG55"),
             subject: "over tls".into(),
@@ -1251,15 +1251,67 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn an_email_from_or_to_what_is_not_a_name_is_not_stored() {
+    async fn the_sender_of_an_email_is_its_address_as_written_and_a_reply_goes_to_it() {
         let messagesd = served();
         let forward = messagesd.client.forward(&[]);
-        let from = received("\"john doe\"@test.com", "Hello", "hello");
-        let to =
+        let email = received("John.Doe@Example.com", "Hello", "hello");
+        assert_eq!(deliver_inbound(&forward, &email, false).await, ServerCopy::Delete);
+        let stored = stored(&messagesd.stores);
+        let senders: Vec<String> = stored.iter().map(|d| d.from.to_string()).collect();
+        assert_eq!(senders, ["SMTP:John.Doe@Example.com"]);
+        let reply = message::Destination::from(&stored[0].from);
+        assert_eq!(reply.to_string(), "SMTP:John.Doe@Example.com");
+    }
+
+    #[tokio::test]
+    async fn an_email_whose_sender_is_not_an_address_stays_on_the_server_with_a_warning() {
+        use urf::telemetry::testing::{keep_warnings, warnings_about};
+        keep_warnings();
+        let messagesd = served();
+        let forward = messagesd.client.forward(&[]);
+        let email = received("\"john doe\"@test.com", "From a name of two words", "hello");
+        assert_eq!(deliver_inbound(&forward, &email, false).await, ServerCopy::Keep);
+        assert_eq!(stored(&messagesd.stores), []);
+        assert_eq!(
+            warnings_about("From a name of two words"),
+            ["ISP: inbound message 'From a name of two words' not stored, left on the POP3 \
+              server: its From \"\"john doe\"@test.com\" is not an email address"]
+        );
+    }
+
+    #[tokio::test]
+    async fn an_email_with_no_from_stays_on_the_pop3_server() {
+        let script = vec![
+            Say("+OK ready"),
+            Expect("USER user"),
+            Say("+OK"),
+            Expect("PASS pw"),
+            Say("+OK"),
+            Expect("STAT"),
+            Say("+OK 1 40"),
+            Expect("RETR 1"),
+            Say("+OK"),
+            Say("To: n7lem@example.org"),
+            Say("Subject: from nobody"),
+            Say(""),
+            Say("hello"),
+            Say("."),
+            Expect("QUIT"),
+        ];
+
+        let (polled, delivered) = polled(script, Security::None, &served()).await;
+
+        assert_eq!(polled, Ok(()));
+        assert_eq!(delivered, []);
+    }
+
+    #[tokio::test]
+    async fn an_email_to_what_is_not_a_name_is_not_stored() {
+        let messagesd = served();
+        let forward = messagesd.client.forward(&[]);
+        let email =
             ReceivedEmail { to: "\"all k\"@ampr.org".into(), ..received("a@test.com", "Hi", "hi") };
-        for email in [from, to] {
-            assert_eq!(deliver_inbound(&forward, &email, false).await, ServerCopy::Delete);
-        }
+        assert_eq!(deliver_inbound(&forward, &email, false).await, ServerCopy::Delete);
         assert!(stored(&messagesd.stores).is_empty());
     }
 
