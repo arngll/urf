@@ -100,6 +100,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Connection<'_, S> {
     async fn respond(&mut self, response: Response) -> Result<ControlFlow<()>, Error> {
         match response {
             Response::Reply(text) => self.line(&text).await?,
+            Response::RefuseLogin(text) => return self.refuse_login(&text).await,
             Response::VerifyAuth { call, password } => {
                 return self.verify_auth(&call, &password).await;
             }
@@ -127,25 +128,27 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Connection<'_, S> {
         password: &str,
     ) -> Result<ControlFlow<()>, Error> {
         let login = self.auth.log_in("NNTP", operator, password);
-        let proved = match unless_answered(*operator, login).await {
+        match unless_answered(*operator, login).await {
             Ok(Ok(login)) => {
                 self.requester = Requester::logged_in(*operator, login.roles);
-                Some(operator)
+                self.lines.line(self.session.confirm_auth(Some(operator))).await?;
+                Ok(ControlFlow::Continue(()))
             }
             Ok(Err(auth::Refused::WrongPassword | auth::Refused::Disabled)) => {
-                if delay_refusal(&mut self.failed_logins).await.is_break() {
-                    self.line(TOO_MANY_FAILED).await?;
-                    return Ok(ControlFlow::Break(()));
-                }
-                None
+                let refused = self.session.confirm_auth(None);
+                self.refuse_login(refused).await
             }
             Err(Unanswered) => {
                 self.line(UNAVAILABLE).await?;
-                return Ok(ControlFlow::Break(()));
+                Ok(ControlFlow::Break(()))
             }
-        };
-        self.lines.line(self.session.confirm_auth(proved)).await?;
-        Ok(ControlFlow::Continue(()))
+        }
+    }
+
+    async fn refuse_login(&mut self, answer: &str) -> Result<ControlFlow<()>, Error> {
+        let next = delay_refusal(&mut self.failed_logins).await;
+        self.line(if next.is_break() { TOO_MANY_FAILED } else { answer }).await?;
+        Ok(next)
     }
 
     async fn fetch_group(&mut self, group: &Group) -> Result<(), Error> {

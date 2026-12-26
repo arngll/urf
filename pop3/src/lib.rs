@@ -38,6 +38,7 @@ pub(crate) struct MailboxEntry {
 pub(crate) enum Response {
     /// Send a reply line to the client.
     Reply(String),
+    RefuseLogin(String),
     /// Send multiple lines (multi-line response ending with ".").
     MultiLine(Vec<String>),
     /// Request the caller to verify credentials and populate the mailbox.
@@ -101,7 +102,9 @@ impl Session {
                         return vec![Response::Reply("-ERR Missing username".into())];
                     }
                     let Ok(call) = station::Callsign::new(arg) else {
-                        return vec![Response::Reply(format!("-ERR {arg} is not a callsign"))];
+                        return vec![Response::RefuseLogin(format!(
+                            "-ERR {arg} is not a callsign"
+                        ))];
                     };
                     self.state = State::UserGiven(call);
                     vec![Response::Reply(format!("+OK User {arg} accepted"))]
@@ -356,6 +359,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Connection<'_, S> {
     async fn respond(&mut self, response: Response) -> Result<ControlFlow<()>, Error> {
         match response {
             Response::Reply(text) => self.line(&text).await?,
+            Response::RefuseLogin(text) => return self.refuse_login(&text).await,
             Response::MultiLine(lines) => {
                 for line in &lines {
                     self.line(line).await?;
@@ -382,10 +386,8 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Connection<'_, S> {
         match unless_answered(operator, login).await {
             Ok(Ok(login)) => self.requester = Requester::logged_in(operator, login.roles),
             Ok(Err(auth::Refused::WrongPassword | auth::Refused::Disabled)) => {
-                let next = delay_refusal(&mut self.failed_logins).await;
                 let refused = self.session.confirm_auth(None);
-                self.line(&refused).await?;
-                return Ok(next);
+                return self.refuse_login(&refused).await;
             }
             Err(Unanswered) => {
                 self.line(UNAVAILABLE).await?;
@@ -401,6 +403,12 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Connection<'_, S> {
         };
         self.line(&answer).await?;
         Ok(ControlFlow::Continue(()))
+    }
+
+    async fn refuse_login(&mut self, answer: &str) -> Result<ControlFlow<()>, Error> {
+        let next = delay_refusal(&mut self.failed_logins).await;
+        self.line(answer).await?;
+        Ok(next)
     }
 
     async fn entries(
@@ -999,7 +1007,7 @@ mod tests {
         let mut session = connected();
         assert_eq!(
             session.process_line("USER first.last"),
-            vec![Response::Reply("-ERR first.last is not a callsign".into())]
+            vec![Response::RefuseLogin("-ERR first.last is not a callsign".into())]
         );
         assert_eq!(*session.state(), State::Authorization);
     }

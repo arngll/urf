@@ -167,7 +167,7 @@ where
             continue;
         }
         let Ok(operator) = station::Callsign::new(typed) else {
-            telnet.write_raw(b"That is not a callsign.\r\n").await?;
+            refuse(telnet, &mut failed_logins, "That is not a callsign.").await?;
             telnet.write_raw(LOGIN_PROMPT).await?;
             continue;
         };

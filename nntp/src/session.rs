@@ -72,6 +72,7 @@ pub(crate) struct Posting {
 pub(crate) enum Response {
     /// Send a reply line to the client.
     Reply(String),
+    RefuseLogin(String),
     /// Verify credentials with the server wiring layer.
     VerifyAuth {
         call: station::Callsign,
@@ -319,7 +320,7 @@ impl Session {
         match subcmd_upper.as_str() {
             "USER" => {
                 let Ok(call) = station::Callsign::new(value) else {
-                    return vec![Response::Reply(format!("501 {value} is not a callsign"))];
+                    return vec![Response::RefuseLogin(format!("501 {value} is not a callsign"))];
                 };
                 self.pending_user = Some(call);
                 vec![Response::Reply("381 Password required".into())]
@@ -1218,7 +1219,7 @@ mod tests {
         let mut session = make_session();
         assert_eq!(
             session.process_line("AUTHINFO USER first.last", NOW),
-            reply("501 first.last is not a callsign")
+            vec![Response::RefuseLogin("501 first.last is not a callsign".into())]
         );
         assert_eq!(
             session.process_line("AUTHINFO PASS x", NOW),

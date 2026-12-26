@@ -254,7 +254,7 @@ impl Model {
                 self.pending = Some(user);
                 vec![reply("381 Password required")]
             }
-            Err(_) => vec![reply(format!("501 {call} is not a callsign"))],
+            Err(_) => vec![Response::RefuseLogin(format!("501 {call} is not a callsign"))],
         }
     }
 

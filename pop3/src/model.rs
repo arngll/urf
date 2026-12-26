@@ -129,7 +129,9 @@ impl Model {
                     self.stage = Stage::UserGiven(call_);
                     vec![reply(format!("+OK User {call} accepted"))]
                 }
-                Err(_) => vec![reply(format!("-ERR {call} is not a callsign"))],
+                Err(_) => {
+                    vec![Response::RefuseLogin(format!("-ERR {call} is not a callsign"))]
+                }
             },
             (Stage::UserGiven(_), Op::Pass("")) => vec![reply("-ERR Missing password")],
             (Stage::UserGiven(call), Op::Pass(password)) => {
