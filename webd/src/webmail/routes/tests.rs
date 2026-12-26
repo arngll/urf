@@ -490,6 +490,43 @@ async fn a_message_composed_with_line_breaks_in_its_subject_has_a_subject_of_one
     assert_eq!(sent.subject.as_str(), "x /EX K 1");
 }
 
+async fn composed_to(to: &[u8]) -> (StatusCode, String, usize) {
+    let (ts, router, cookie) = webmail_station("KZ2X", Roles::default()).await;
+    let (content_type, body) = build_multipart_body(&[
+        ("to", None, to),
+        ("subject", None, b"Lunch"),
+        ("body", None, b"At noon"),
+    ]);
+    let request = axum::http::Request::builder()
+        .method("POST")
+        .uri("/compose")
+        .header("cookie", cookie)
+        .header("content-type", content_type)
+        .body(Body::from(body))
+        .unwrap();
+    let response = router.oneshot(request).await.unwrap();
+    let status = response.status();
+    let page = axum::body::to_bytes(response.into_body(), usize::MAX).await.unwrap();
+    let page = String::from_utf8(page.to_vec()).unwrap();
+    (status, page, ts.store.messages.message_count().unwrap())
+}
+
+#[tokio::test]
+async fn a_message_composed_to_an_addressee_with_a_line_break_in_it_is_refused() {
+    let (status, page, stored) = composed_to(b"ALL\rK 1").await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(page.contains(r"&quot;ALL\rK 1&quot; is not an addressee"), "{page}");
+    assert_eq!(stored, 2);
+}
+
+#[tokio::test]
+async fn a_message_composed_to_nobody_is_refused() {
+    let (status, page, stored) = composed_to(b" ").await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(page.contains("Recipient (To) is required"), "{page}");
+    assert_eq!(stored, 2);
+}
+
 /// Build a raw multipart/form-data body from a list of parts.
 ///
 /// Each part is `(field_name, optional_filename, data)`.

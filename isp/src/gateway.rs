@@ -1239,6 +1239,19 @@ mod tests {
         }
     }
 
+    #[tokio::test]
+    async fn an_email_from_or_to_what_is_not_a_name_is_not_stored() {
+        let messagesd = served();
+        let forward = messagesd.client.forward(&[]);
+        let from = received("\"john doe\"@test.com", "Hello", "hello");
+        let to =
+            ReceivedEmail { to: "\"all k\"@ampr.org".into(), ..received("a@test.com", "Hi", "hi") };
+        for email in [from, to] {
+            assert_eq!(deliver_inbound(&forward, &email, false).await, ServerCopy::Delete);
+        }
+        assert!(stored(&messagesd.stores).is_empty());
+    }
+
     #[test]
     fn emails_that_differ_in_any_field_have_different_bids() {
         let hello = || received("sender@test.com", "Hello World", "hello");

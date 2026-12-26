@@ -986,6 +986,42 @@ mod selection_tests {
         assert_eq!(to.to_string(), "VK2DOT");
     }
     #[test]
+    fn text_with_whitespace_or_a_control_character_in_it_names_nobody() {
+        for text in
+            ["", "  ", "ALL\rK 1", "K1ABC W1AW", "K1\tABC", "K1\0ABC", "K1\u{1b}ABC", "K1ABC\u{7f}"]
+        {
+            assert_eq!(Recipient::new(text), None, "{text:?}");
+            assert_eq!(Sender::new(text), None, "{text:?}");
+        }
+    }
+    #[test]
+    fn a_stored_name_has_an_underscore_for_each_character_no_name_has() {
+        assert_eq!(Recipient::from_stored("ALL\rK 1"), "ALL_K_1");
+        assert_eq!(Sender::from_stored("n7\u{1b}lem"), "N7_LEM");
+        assert_eq!(Sender::from_stored(" n7lem "), "N7LEM");
+        assert_eq!(Recipient::from_stored(""), "_");
+    }
+    #[test]
+    fn a_sender_that_is_not_one_is_refused_and_not_repaired() {
+        assert_eq!(
+            Originator::parse("N7LEM\rK 1").unwrap_err().to_string(),
+            r#""N7LEM\rK 1" is not a sender"#
+        );
+        assert!(Originator::parse("SMTP:john doe@example.com").is_err());
+        assert_eq!(Originator::parse("").unwrap_err().to_string(), r#""" is not a sender"#);
+        let read = serde_json::from_str::<Originator>(r#""N7LEM\rK 1""#);
+        assert_eq!(read.unwrap_err().to_string(), r#""N7LEM\rK 1" is not a sender"#);
+    }
+    #[test]
+    fn a_destination_with_an_addressee_that_is_not_one_is_refused_and_not_repaired() {
+        for text in ["", "@W1AW", "ALL\rK 1", "K1ABC W1AW", "ALL\rK 1@W1AW"] {
+            assert_eq!(
+                Destination::parse(text).unwrap_err().to_string(),
+                format!("{text:?} is not an addressee")
+            );
+        }
+    }
+    #[test]
     fn a_written_word_keeps_the_width_a_column_gives_it() {
         assert_eq!(format!("{:<6}|", Recipient::from("WX")), "WX    |");
         assert_eq!(format!("{:<6}|", At::new("WW").unwrap()), "WW    |");

@@ -841,6 +841,27 @@ fn a_forward_remote_without_an_id_is_refused() {
 }
 
 #[test]
+fn a_forward_remotes_to_call_that_is_not_one_word_is_refused() {
+    let doc: KdlDocument = r#"
+services {
+    bbs {
+        forward_remote {
+            id "W1AW"
+            to_calls {
+                - "N7 LEM"
+            }
+        }
+    }
+}
+station { id "N7LEM" }
+"#
+    .parse()
+    .unwrap();
+    let err = parse_station_config(&doc).unwrap_err().to_string();
+    assert!(err.contains(r#"to_calls = "N7 LEM": not an addressee"#), "{err}");
+}
+
+#[test]
 fn parse_forward_remotes() {
     let doc: KdlDocument = r#"
 services {

@@ -1018,6 +1018,7 @@ mod tests {
         let refused = reply("441 Posting failed - no newsgroup of this BBS is named");
         assert_eq!(posted(&["Newsgroups: alt.test", "", "Hello"]), refused);
         assert_eq!(posted(&["Newsgroups: bbs.wx.ne", "", "Hello"]), refused);
+        assert_eq!(posted(&["Newsgroups: bbs.w x", "", "Hello"]), refused);
         assert_eq!(posted(&["Subject: Hello", "", "Hello"]), refused);
     }
 

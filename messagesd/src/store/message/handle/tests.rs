@@ -580,6 +580,36 @@ fn a_row_with_an_address_in_to_or_at_reads_as_an_email_destination() {
 }
 
 #[test]
+fn a_row_with_a_line_break_in_from_or_to_is_listed_with_names_of_one_word() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("messages.db");
+    let store = Handle::open(&path, &urf::station::testing::id("N7LEM")).unwrap();
+    store.create_message(make_message("K1ABC", message::Type::Personal), "one").unwrap();
+    store.create_message(make_message("W1AW", message::Type::Personal), "two").unwrap();
+    Connection::open(&path)
+        .unwrap()
+        .execute(
+            "UPDATE message_headers SET from_call = ?1, to_call = ?2 WHERE id = 1",
+            params!["KZ2X\rK 1", "ALL\rK 1"],
+        )
+        .unwrap();
+
+    let listed: Vec<(String, String)> = store
+        .all_headers()
+        .unwrap()
+        .iter()
+        .map(|header| (header.from.to_string(), header.dst.to_string()))
+        .collect();
+    assert_eq!(
+        listed,
+        [("KZ2X_K_1".to_owned(), "ALL_K_1".to_owned()), ("N7LEM".to_owned(), "W1AW".to_owned())]
+    );
+    let unread: Vec<String> =
+        store.who_has_unread().unwrap().iter().map(ToString::to_string).collect();
+    assert_eq!(unread, ["ALL_K_1", "W1AW"]);
+}
+
+#[test]
 fn a_message_stored_without_a_bid_is_given_its_number_and_our_call_and_the_bid_is_known() {
     let store = test_store();
     let id = store.create_message(make_message("VK2DOT", message::Type::Personal), "a").unwrap();

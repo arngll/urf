@@ -313,7 +313,21 @@ fn a_malformed_message_to_submit_is_refused_with_the_field_at_fault() {
     let whole = || codec::delivery(delivery("1_VK2DOT"));
     let nobody =
         v1::Destination { destination: Some(v1::destination::Destination::Email("nobody".into())) };
+    let two_lines = v1::Destination {
+        destination: Some(v1::destination::Destination::Station(v1::StationDestination {
+            to: "ALL\rK 1".into(),
+            at: String::new(),
+        })),
+    };
     let cases = [
+        (
+            v1::Delivery { from: "KZ2X\rK 1".into(), ..whole() },
+            r#"delivery.from: "KZ2X\rK 1" is not a sender"#,
+        ),
+        (
+            v1::Delivery { dst: Some(two_lines), ..whole() },
+            r#"delivery.dst.station.to: "ALL\rK 1" is not an addressee"#,
+        ),
         (v1::Delivery { r#type: 0, ..whole() }, "delivery.type: is absent"),
         (v1::Delivery { r#type: 9, ..whole() }, "delivery.type: is absent"),
         (v1::Delivery { dst: None, ..whole() }, "delivery.dst: is absent"),

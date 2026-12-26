@@ -379,6 +379,25 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_proposal_from_or_to_what_is_not_a_name_is_refused() {
+        for line in ["FB P N7\u{1b}LEM NOAM VK2DOT 1_N7LEM 4", "FB P N7LEM NOAM VK2\0DOT 1_N7LEM 4"] {
+            assert_eq!(
+                parse_proposal_line(line),
+                Err(ProposalError::MissingField("expected 7 fields".into())),
+                "{line:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_space_in_a_senders_name_moves_the_fields_and_the_proposal_is_refused() {
+        assert_eq!(
+            parse_proposal_line("FB P N7 LEM NOAM VK2DOT 1_N7LEM 4"),
+            Err(ProposalError::MissingField("size (not a number)".into()))
+        );
+    }
+
+    #[test]
     fn a_proposed_message_is_delivered_from_its_sender_to_its_address_under_its_bid() {
         let Ok(Proposal::Message(proposed)) =
             parse_proposal_line("FB P N7LEM NOAM VK2DOT 12345_N7LEM 4")

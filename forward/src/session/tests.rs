@@ -737,6 +737,25 @@ fn a_proposal_short_of_its_bid_ends_the_session() {
 }
 
 #[test]
+fn a_proposal_whose_sender_has_a_space_in_it_ends_the_session() {
+    let session = AwaitingSid::new_outgoing(&partner(), vec![]);
+    let (_, next) = greeted(session, "[FBB-7.0.10-FHB$]");
+
+    let (actions, next) = step_line(expect_line(next), "FB P N7 LEM NOAM VK2DOT BID456 4");
+
+    assert_eq!(
+        actions,
+        vec![
+            FwdAction::Send(b"*** the proposal is malformed\r".to_vec()),
+            FwdAction::Error(Error::Proposal(proposal::ProposalError::MissingField(
+                "size (not a number)".into()
+            ))),
+        ]
+    );
+    expect_done(&next, End::Disconnect);
+}
+
+#[test]
 fn bytes_after_the_last_body_are_left_for_the_line_phase() {
     let receiving = receiving_one("BID456");
     let mut buf = transfer::encode(

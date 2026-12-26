@@ -993,6 +993,25 @@ fn auto_generate_bid() {
     );
 }
 
+#[test]
+fn a_message_stored_with_a_line_break_in_its_addressee_is_proposed_on_one_line() {
+    let dir = TempDir::new().unwrap();
+    let store = crate::store::Stores::open(dir.path(), &id("KZ2X")).unwrap().messages;
+    let msg_id = store.create_message(make_message("ALL", "", message::Type::Bulletin), "hello").unwrap();
+    store.enqueue_for_remotes(msg_id, vec![id("W1AW")], ts(0)).unwrap();
+    rusqlite::Connection::open(dir.path().join("messages.db"))
+        .unwrap()
+        .execute("UPDATE message_headers SET to_call = ?1", ["ALL\rK 1"])
+        .unwrap();
+
+    let queue = Forwarding::new(vec![], id("KZ2X")).build_tx_queue(&id("W1AW"), &store).unwrap();
+
+    assert_eq!(
+        proposal::encode_proposal_line(&Proposal::Message(queue[0].proposal.clone())),
+        format!("FB B N7LEM W1AW ALL_K_1 1_KZ2X {}", r_lined("hello").len())
+    );
+}
+
 // --- Forward display command tests ---
 
 #[test]

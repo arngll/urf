@@ -53,6 +53,24 @@ proptest! {
     }
 
     #[test]
+    fn any_text_is_an_addressee_and_a_sender_or_is_refused(text in r"[\x00-\x20a-zé\x7f-\xa0]{0,12}") {
+        let trimmed = text.trim();
+        let word = !trimmed.is_empty()
+            && !trimmed.contains(|c: char| c.is_whitespace() || c.is_control());
+        let expected = word.then(|| trimmed.to_ascii_uppercase());
+        prop_assert_eq!(Recipient::new(&text).map(|to| to.to_string()), expected.clone());
+        prop_assert_eq!(Sender::new(&text).map(|from| from.to_string()), expected);
+    }
+
+    #[test]
+    fn any_stored_text_reads_as_an_addressee_and_a_sender(text in r"[\x00-\x20a-zé\x7f-\xa0]{0,12}") {
+        let to = Recipient::from_stored(&text);
+        prop_assert_eq!(Recipient::new(&to), Some(to));
+        let from = Sender::from_stored(&text);
+        prop_assert_eq!(Sender::new(&from), Some(from));
+    }
+
+    #[test]
     fn any_text_of_a_message_is_a_bbs_or_is_refused(text in any::<String>()) {
         let trimmed = text.trim();
         let a_bbs = !trimmed.is_empty() && !trimmed.contains(char::is_whitespace);

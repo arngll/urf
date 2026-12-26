@@ -1266,6 +1266,27 @@ mod tests {
     }
 
     #[test]
+    fn an_addressee_that_is_not_one_word_is_refused() {
+        let defs = Definitions::parse(BBS).unwrap();
+        let refused = |line: &str| {
+            let bound = defs.resolve(line).unwrap();
+            BbsCommands::bind(&bound.verb.bind, &bound).unwrap_err().to_string()
+        };
+        assert_eq!(
+            refused("send \"all k\""),
+            "*** SEND: to takes a station or a bulletin category, not \"all k\""
+        );
+        assert_eq!(
+            refused("send smtp:nobody"),
+            "*** SEND: to takes an email address after SMTP:, not \"smtp:nobody\""
+        );
+        assert_eq!(
+            refused("list /bulletin=\"w x\""),
+            "*** LIST: \"w x\" is not a bulletin category"
+        );
+    }
+
+    #[test]
     fn a_listing_that_names_no_place_is_of_the_current_area() {
         assert_eq!(listed("l"), in_ax25(Selection::New));
         assert_eq!(listed("lr"), Selection::Reversed(Box::new(Selection::Area(area("AX25")))));

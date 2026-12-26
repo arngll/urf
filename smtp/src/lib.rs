@@ -1128,6 +1128,16 @@ mod tests {
     }
 
     #[test]
+    fn a_recipient_that_is_not_one_word_is_553() {
+        let node = station::Id::parse("N7LEM").unwrap();
+        assert_eq!(
+            recipient("all\rk 1@n7lem", &node, false),
+            Err(r#"553 "all\rk 1@n7lem" is not an addressee"#.to_owned())
+        );
+        assert_eq!(recipient("", &node, false), Err(r#"553 "" is not an addressee"#.to_owned()));
+    }
+
+    #[test]
     fn a_bbs_named_by_this_stations_callsign_is_this_one_whatever_the_ssid() {
         let node = station::Id::parse("N7LEM-1").unwrap();
         let station = urf_mail::message::testing::station;

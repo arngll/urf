@@ -269,6 +269,36 @@ fn an_entry_without_a_place_or_a_header_is_refused() {
     assert_eq!(read_entry(unheaded).unwrap_err().to_string(), "header: is absent");
 }
 
+#[test]
+fn a_header_from_or_to_what_is_not_a_name_is_refused() {
+    let from = v1::Header { from: "KZ2X\rK 1".into(), ..header(&lunch()) };
+    assert_eq!(
+        read_header(from).unwrap_err().to_string(),
+        r#"from: "KZ2X\rK 1" is not a sender"#
+    );
+    let to = v1::StationDestination { to: "ALL\rK 1".into(), at: String::new() };
+    let dst = v1::Destination { destination: Some(v1::destination::Destination::Station(to)) };
+    let to = v1::Header { dst: Some(dst), ..header(&lunch()) };
+    assert_eq!(
+        read_header(to).unwrap_err().to_string(),
+        r#"dst.station.to: "ALL\rK 1" is not an addressee"#
+    );
+}
+
+#[test]
+fn a_selection_of_what_is_not_a_name_is_refused() {
+    use v1::selection::Selection as Wire;
+    let refused = |which| {
+        read_selection(v1::Selection { selection: Some(which) }).unwrap_err().to_string()
+    };
+    assert_eq!(refused(Wire::From("K 1".into())), r#"from: "K 1" is not a sender"#);
+    assert_eq!(refused(Wire::To("K 1".into())), r#"to: "K 1" is not an addressee"#);
+    assert_eq!(
+        refused(Wire::Bulletins(v1::Bulletins { category: Some(String::new()) })),
+        r#"bulletins.category: "" is not an addressee"#
+    );
+}
+
 fn lunch() -> message::Header {
     urf_mail::message::testing::header(
         1,

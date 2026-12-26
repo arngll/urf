@@ -306,6 +306,23 @@ mod tests {
     }
 
     #[test]
+    fn a_container_from_or_to_what_is_not_a_name_is_refused() {
+        assert_eq!(recipients("To: K1ABC W1AW\r\n"), Err(Error::BadTo("K1ABC W1AW".into())));
+        assert_eq!(
+            recipients("From: N7 LEM\r\nTo: K1ABC\r\n"),
+            Err(Error::BadFrom("N7 LEM".into()))
+        );
+    }
+
+    #[test]
+    fn a_container_from_nobody_is_refused() {
+        assert_eq!(
+            Em::parse(b"Date: 2024/01/01 00:00\r\nType: Private\r\nTo: K1ABC\r\nBody: 0\r\n\r\n"),
+            Err(Error::MissingFrom)
+        );
+    }
+
+    #[test]
     fn a_container_for_nobody_is_refused() {
         assert_eq!(recipients(""), Err(Error::MissingTo));
     }

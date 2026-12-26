@@ -389,6 +389,25 @@ mod tests {
     }
 
     #[test]
+    fn an_envelope_from_or_to_what_is_not_a_name_is_refused() {
+        let decoded = |from: &str, to: &str| {
+            let header = format!(
+                r#"{{"msg_type":"P","from":"{from}","to":"{to}","at":"","bid":"1_N7LEM","subject":"Hi"}}"#
+            );
+            Envelope::decode(&[header.as_bytes(), b"\0"].concat()).map(|(envelope, _)| envelope)
+        };
+        let refused = |why: &str| Err(EnvelopeError::Header(why.into()));
+        assert_eq!(
+            decoded("N7LEM", r"ALL\rK 1"),
+            refused(r#""ALL\rK 1" is not a word at line 1 column 86"#)
+        );
+        assert_eq!(
+            decoded("N7 LEM", "ALL"),
+            refused(r#""N7 LEM" is not a sender at line 1 column 82"#)
+        );
+    }
+
+    #[test]
     fn an_empty_body_decodes_as_empty() {
         let payload = envelope().encode(b"");
         assert_eq!(Envelope::decode(&payload), Ok((envelope(), &b""[..])));
