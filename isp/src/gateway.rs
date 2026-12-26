@@ -750,6 +750,7 @@ mod tests {
             messagesd::test_util::served_in(dir.path(), &urf::station::testing::id("N7LEM"));
         let messages = client.messages;
         let map = urf_mail::Attachment::new("map.png".into(), "image/png".into(), vec![1, 2, 3]);
+        let notes = urf_mail::Attachment::new("notes.txt".into(), "text/plain".into(), vec![4, 5]);
         let mut new = urf_mail::message::testing::new_message(
             message::Type::Personal,
             "W1AW",
@@ -758,7 +759,7 @@ mod tests {
             jiff::Timestamp::UNIX_EPOCH,
         );
         new.dst = message::Destination::Email("operator@example.net".parse().unwrap());
-        new.attachments = vec![map.clone()];
+        new.attachments = vec![map.clone(), notes.clone()];
         let id = stores.messages.create_message(new, "text").unwrap();
         let config = IspConfig {
             smtp: None,
@@ -777,7 +778,7 @@ mod tests {
                 .map(|outbound| (outbound.msg_id, outbound.email.attachments))
                 .collect()
         };
-        assert_eq!(to_send().await, [(id, vec![map])]);
+        assert_eq!(to_send().await, [(id, vec![map, notes])]);
 
         let db = rusqlite::Connection::open(&path).unwrap();
         db.execute("DELETE FROM attachment_data", []).unwrap();
