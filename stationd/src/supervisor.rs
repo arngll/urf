@@ -215,6 +215,7 @@ impl Services {
 #[derive(Default)]
 pub struct Supervisor {
     running: Vec<Running>,
+    station_stopping: CancellationToken,
 }
 
 struct Running {
@@ -225,7 +226,8 @@ struct Running {
 
 impl Supervisor {
     pub fn start(&mut self, programs: Vec<Program>) {
-        self.running.extend(programs.into_iter().map(Program::start));
+        let started = programs.into_iter().map(|program| program.start(&self.station_stopping));
+        self.running.extend(started);
     }
 
     pub fn start_when(
@@ -235,16 +237,21 @@ impl Supervisor {
     ) {
         let stopping = CancellationToken::new();
         let stopped = stopping.clone();
+        let station_stopping = self.station_stopping.child_token();
         let supervised = tokio::spawn(async move {
-            if stopped.run_until_cancelled(ready).await.is_none() {
+            if station_stopping.run_until_cancelled(ready).await.is_none() {
                 return;
             }
-            let mut started = Self::default();
+            let mut started = Self { running: Vec::new(), station_stopping };
             started.start(programs);
             stopped.cancelled().await;
             started.stop().await;
         });
         self.running.push(Running { service: None, stopping, supervised });
+    }
+
+    pub fn restart_nothing(&self) {
+        self.station_stopping.cancel();
     }
 
     pub async fn stop_service(&mut self, service: Service) {
@@ -259,6 +266,7 @@ impl Supervisor {
     }
 
     pub async fn stop(self) {
+        self.restart_nothing();
         for Running { stopping, supervised, .. } in self.running.into_iter().rev() {
             stopping.cancel();
             let _ = supervised.await;
@@ -313,18 +321,24 @@ struct Process {
 }
 
 impl Program {
-    fn start(self) -> Running {
+    fn start(self, station_stopping: &CancellationToken) -> Running {
         let service = match &self.given {
             Given::Arguments(_) => None,
             Given::Attached(attached) => attached.answering.as_ref().map(|a| a.service),
         };
         let stopping = CancellationToken::new();
         let first = self.launch();
-        let supervised = tokio::spawn(self.supervise(first, stopping.clone()));
+        let supervised =
+            tokio::spawn(self.supervise(first, stopping.clone(), station_stopping.clone()));
         Running { service, stopping, supervised }
     }
 
-    async fn supervise(self, first: std::io::Result<Process>, stopping: CancellationToken) {
+    async fn supervise(
+        self,
+        first: std::io::Result<Process>,
+        stopping: CancellationToken,
+        station_stopping: CancellationToken,
+    ) {
         let mut restarts = Restarts::default();
         let mut launched = first;
         loop {
@@ -336,11 +350,13 @@ impl Program {
                     Duration::ZERO
                 }
             };
-            let Some(wait) = restarts.after(up, stopping.is_cancelled()) else { return };
+            let left_down = stopping.is_cancelled() || station_stopping.is_cancelled();
+            let Some(wait) = restarts.after(up, left_down) else { return };
             log::info!("{}: starting again in {} s", self.name, wait.as_secs());
             tokio::select! {
                 () = tokio::time::sleep(wait) => {}
                 () = stopping.cancelled() => return,
+                () = station_stopping.cancelled() => return,
             }
             launched = self.launch();
         }

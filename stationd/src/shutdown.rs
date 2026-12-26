@@ -119,6 +119,7 @@ impl Shutdown {
         supervisor: Supervisor,
         hurry: impl Future<Output = ()>,
     ) {
+        supervisor.restart_nothing();
         let ends = Instant::now() + self.grace;
         let hurry = hurry.shared();
         let mut end_callers = Some(end_callers);
@@ -223,6 +224,7 @@ impl Shutdown {
 }
 
 pub async fn before_it_was_up(packetd: Option<Packetd>, supervisor: Supervisor) {
+    supervisor.restart_nothing();
     if let Some(packetd) = packetd {
         packetd.quiesce(Within::default().answered).await;
     }

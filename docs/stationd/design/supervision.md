@@ -127,10 +127,14 @@ first.  A connection made before the other service accepts waits in the
 socket's queue.
 
 stationd keeps its own copy of each listening socket open for as long as
-it runs.  When a service dies its socket therefore stays, and a program
-that connects while the service is being restarted waits a little and is
-answered by the new process.  If each service bound its own socket, the
-same program would be refused, and every client would need to try again.
+it will start the service again.  When a service dies its socket
+therefore stays, and a program that connects while the service is being
+restarted waits a little and is answered by the new process.  If each
+service bound its own socket, the same program would be refused, and
+every client would need to try again.  Once the station is stopping, a
+service that ends is not started again, so stationd closes its copy too.
+The requests that were waiting in the socket's queue then fail, and
+later ones are refused at once, because no process will ever answer them.
 
 The sockets are in one directory, named by `station.sockets` in the
 configuration.  Its default is `sockets` beside the configuration file.
@@ -259,6 +263,11 @@ has gone.  SIGTERM and an interrupt therefore begin a shutdown in which
 the callers are told, are given time to finish, and are then
 disconnected, before any program is stopped.
 
+From that moment stationd starts no program again.  One that ends during
+the shutdown stays down, and so does one that had ended before the signal
+and was waiting to be started again.  The clients of packetd are not
+started if packetd has not served clients yet.
+
 First stationd asks `userd` to tell every session one line, which says
 that the station is shutting down and how long there is.  This is a
 single request, and `userd` skips the sessions that have no terminal to
@@ -325,11 +334,13 @@ Last, stationd ends what is left, from the callers inward:
 
 No step can keep the station from stopping.  Each request has a limit on
 how long its answer may take, and a program that is not running, or does
-not answer in time, is passed over with a line in the log.  If `userd`
-does not answer there is no way to learn when the sessions end, so
-stationd does not wait for them.  A second signal, before the grace
-period is over, ends it at once: stationd goes on to end what is left,
-and that is done in full.
+not answer in time, is passed over with a line in the log.  A service
+that is not running does not use up that limit: stationd has closed its
+socket ("The services' sockets", above), so the request fails at once.
+If `userd` does not answer there is no way to learn when the sessions
+end, so stationd does not wait for them.  A second signal, before the
+grace period is over, ends it at once: stationd goes on to end what is
+left, and that is done in full.
 
 A signal that arrives while stationd is still starting is acted on at
 once.  There are no callers yet, so stationd only has the packetd that it
