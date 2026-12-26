@@ -340,6 +340,21 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn an_upload_is_seen_in_the_senders_sent_area_and_new_in_their_own() {
+        let upload = upload_to(served()).await;
+        let requester = Requester::User(*id("VK2DOT").operator());
+        let scope = messagesd_client::message::Scope { requester, killed: false };
+        let new_in = async |area: &str| -> Vec<String> {
+            let area = Box::new(message::Selection::Area(urf_mail::message::testing::area(area)));
+            let new = message::Selection::And(area, Box::new(message::Selection::New));
+            let entries = upload.messagesd.client.messages.select(&new, &scope).await.unwrap();
+            entries.iter().map(|entry| entry.name.to_string()).collect()
+        };
+        assert_eq!(new_in("VK2DOT/SENT").await, [] as [String; 0]);
+        assert_eq!(new_in("VK2DOT").await, ["/VK2DOT/1"]);
+    }
+
+    #[tokio::test]
     async fn an_upload_that_is_not_stored_is_answered_with_an_err_and_no_finack() {
         let messagesd = served();
         let known = message::New {
