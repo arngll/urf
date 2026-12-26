@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: ISC
 
 use messagesd_client::message::{Category, Scope, Sequence, SequenceMark};
+use urf_config::{MailConfig, MailFilterConfig};
 use urf_mail::message::testing::{self, NOW as STATION_NOW};
 
 use super::*;
 use crate::store::Stores;
+use crate::test_util::served_with;
 
 struct Reader {
     messages: store::Handle,
@@ -113,6 +115,75 @@ async fn someone_elses_personal_message_is_neither_shown_nor_listed() {
     assert_eq!(reader.subjects(&Selection::To("K1ABC".into())).await, ["Mine out"]);
     assert_eq!(reader.subjects(&Selection::From("W1AW".into())).await, ["Mine in", "Weather"]);
     assert_eq!(reader.subjects(&Selection::At(message::At::new("WW").unwrap())).await, ["Weather"]);
+}
+
+#[tokio::test]
+async fn a_message_held_for_its_addressee_is_read_and_listed_by_them_once_it_is_released() {
+    let filters = MailFilterConfig { hold_to: vec!["KZ2X".into()], ..Default::default() };
+    let Served { client, .. } = served_with(MailConfig { filters, ..Default::default() });
+    let messages = &client.messages;
+    let letter = Delivery { dst: testing::station("KZ2X", ""), ..delivery("Lunch", "noon") };
+    assert_eq!(messages.submit(letter).await.unwrap(), Accepted::Held(message::Id(1)));
+
+    let kz2x = who("KZ2X");
+    let addressee = Requester::User(kz2x);
+    let sender = Requester::User(who("N7LEM"));
+    let sysop = Requester::Sysop(who("W1AW"));
+    let to_kz2x = Selection::To("KZ2X".into());
+    let listed = async |requester| {
+        let scope = Scope { requester, killed: false };
+        ids(&messages.select(&to_kz2x, &scope).await.unwrap())
+    };
+    let personal = async || ids(&messages.list_for_user(&kz2x, message::Id(0), 100).await.unwrap());
+    let letter = name("KZ2X/1");
+
+    assert_eq!(listed(addressee).await, [] as [u32; 0]);
+    assert_eq!(personal().await, [] as [u32; 0]);
+    assert_eq!(messages.count_new_for(&kz2x).await.unwrap(), 0);
+    let read = messages.read(&letter, addressee).await;
+    assert!(matches!(read, Err(Error::Refused(Refusal::NotYours(message::Id(1))))), "{read:?}");
+    for reader in [sender, sysop] {
+        assert_eq!(listed(reader).await, [1], "{reader:?}");
+        assert_eq!(messages.read(&letter, reader).await.unwrap().body, "noon", "{reader:?}");
+    }
+
+    messages.unhold_message(letter.clone(), sysop).await.unwrap();
+    assert_eq!(listed(addressee).await, [1]);
+    assert_eq!(personal().await, [1]);
+    assert_eq!(messages.count_new_for(&kz2x).await.unwrap(), 1);
+    assert_eq!(messages.read(&letter, addressee).await.unwrap().body, "noon");
+}
+
+#[tokio::test]
+async fn a_held_bulletin_is_in_no_listing_of_its_category_until_it_is_released() {
+    let reader = Reader::new(Requester::Anonymous);
+    reader.seed(message::Type::Bulletin, "W1AW", "WX", "Rain");
+    let snow = reader.seed(message::Type::Bulletin, "W1AW", "WX", "Snow");
+    let spot = reader.seed(message::Type::Bulletin, "W1AW", "DX", "A spot");
+    let messages = &reader.messages;
+    for held in [snow, spot] {
+        messages.hold_message(held, Requester::Station).await.unwrap();
+    }
+    let in_wx = async || ids(&messages.list_bulletins("WX", message::Id(0), 100).await.unwrap());
+    let created =
+        async || header_ids(&messages.bulletins_created_since(STATION_NOW).await.unwrap());
+    let categories = async || -> Vec<(String, usize, u32)> {
+        let categories = messages.categories(None).await.unwrap();
+        categories.iter().map(|c| (c.name.to_string(), c.count, c.high.get())).collect()
+    };
+
+    assert_eq!(in_wx().await, [1]);
+    assert_eq!(created().await, [1]);
+    assert_eq!(categories().await, [("WX".to_owned(), 1, 1)]);
+    assert_eq!(reader.subjects(&Selection::All).await, ["Rain"]);
+    let read = messages.read(&name("WX/2"), Requester::Anonymous).await;
+    assert!(matches!(read, Err(Error::Refused(Refusal::NotYours(message::Id(2))))), "{read:?}");
+
+    messages.unhold_message(snow, Requester::Station).await.unwrap();
+    assert_eq!(in_wx().await, [1, 2]);
+    assert_eq!(created().await, [1, 2]);
+    assert_eq!(categories().await, [("WX".to_owned(), 2, 2)]);
+    assert_eq!(messages.read(&name("WX/2"), Requester::Anonymous).await.unwrap().body, "body");
 }
 
 #[tokio::test]

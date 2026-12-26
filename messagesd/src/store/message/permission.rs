@@ -98,4 +98,26 @@ mod tests {
         assert!(may_read(&Requester::User(who("N7LEM")), &msg));
         assert!(may_read(&Requester::Anonymous, &msg));
     }
+
+    #[test]
+    fn a_held_message_is_readable_by_its_sender_and_the_sysop_and_by_nobody_else() {
+        for kind in [Type::Personal, Type::Bulletin] {
+            let msg = Header { held: true, ..header(1, kind, "W1AW", "K1ABC", "", NOW) };
+            assert!(may_read(&Requester::User(who("W1AW")), &msg), "{kind}");
+            assert!(may_read(&Requester::Sysop(who("N7LEM")), &msg), "{kind}");
+            assert!(may_read(&Requester::Station, &msg), "{kind}");
+            assert!(!may_read(&Requester::User(who("K1ABC")), &msg), "{kind}");
+            assert!(!may_read(&Requester::Handler(who("K1ABC")), &msg), "{kind}");
+            assert!(!may_read(&Requester::Anonymous, &msg), "{kind}");
+        }
+    }
+
+    #[test]
+    fn a_held_radiogram_is_not_readable_by_a_handler_who_did_not_send_it_or_by_a_user() {
+        let msg = Header { held: true, ..header(1, Type::Traffic, "W1AW", "K1ABC", "", NOW) };
+        assert!(may_read(&Requester::Handler(who("W1AW")), &msg));
+        assert!(may_read(&Requester::Sysop(who("N7LEM")), &msg));
+        assert!(!may_read(&Requester::Handler(who("N7LEM")), &msg));
+        assert!(!may_read(&Requester::User(who("W1AW")), &msg));
+    }
 }

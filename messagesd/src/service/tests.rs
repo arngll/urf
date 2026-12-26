@@ -175,7 +175,7 @@ async fn each_listing_returns_the_messages_it_names_and_no_others() {
     assert_eq!(ids(&messages.list_bulletins("WX", none, 100).await.unwrap()), [4, 5]);
     assert_eq!(ids(&messages.list_bulletins("WX", message::Id(4), 100).await.unwrap()), [5]);
     assert_eq!(header_ids(&messages.bulletins_since(none).await.unwrap()), [4, 5]);
-    assert_eq!(header_ids(&messages.bulletins_created_since(NOW).await.unwrap()), [5, 6]);
+    assert_eq!(header_ids(&messages.bulletins_created_since(NOW).await.unwrap()), [5]);
     let w1aw = who("W1AW");
     assert_eq!(ids(&messages.list_sent(&w1aw, none, 100).await.unwrap()), [1, 2, 3, 4, 5, 6]);
     assert_eq!(ids(&messages.list_sent(&w1aw, message::Id(4), 1).await.unwrap()), [5]);

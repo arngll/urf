@@ -477,7 +477,9 @@ fn views(model: &Model, store: &Handle) -> Result<(), TestCaseError> {
         );
     }
     let live = |t: message::Type, to: &'static str| {
-        move |h: &message::Header| h.msg_type == t && !h.killed && h.dst.columns().to == to
+        move |h: &message::Header| {
+            h.msg_type == t && !h.killed && !h.held && h.dst.columns().to == to
+        }
     };
     for to in TOS {
         let entries = |kind| model.entries(live(kind, to));
