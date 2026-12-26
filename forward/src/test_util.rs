@@ -23,5 +23,6 @@ pub fn tx_entry(msg_id: u32, bid: &str, to: &str, body: &[u8]) -> TxEntry {
         body: body.to_vec(),
         created: NOW,
         subject: String::new(),
+        attachments: Vec::new(),
     }
 }

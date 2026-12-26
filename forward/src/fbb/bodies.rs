@@ -35,6 +35,7 @@ impl Bodies {
         created: Timestamp,
         title: &str,
         body: &[u8],
+        attachments: Vec<Attachment>,
     ) -> Result<(Proposal, Vec<u8>), lzhuf::Error> {
         Ok(match self {
             Self::B0 | Self::B1 => {
@@ -52,7 +53,13 @@ impl Bodies {
                     subject: title.to_owned(),
                     mbo: String::new(),
                     body: body.to_vec(),
-                    files: Vec::new(),
+                    files: attachments
+                        .into_iter()
+                        .map(|attached| b2::File {
+                            name: attached.name,
+                            data: attached.data.into(),
+                        })
+                        .collect(),
                 }
                 .encode();
                 let wire = lzhuf::compress(&em, Framing::B1)?;

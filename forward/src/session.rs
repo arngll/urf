@@ -26,6 +26,7 @@ use crate::fbb::proposal::Disposition;
 use crate::fbb::proposal::Proposal;
 use crate::fbb::sid;
 use crate::fbb::sid::SidFlags;
+use urf_mail::Attachment;
 use urf_mail::Delivery;
 
 use crate::didadit::block::InfoFields;
@@ -96,6 +97,7 @@ pub struct TxEntry {
     pub created: Timestamp,
     /// Message subject line (for B2 EM container).
     pub subject: String,
+    pub attachments: Vec<Attachment>,
 }
 
 impl TxEntry {
@@ -173,9 +175,9 @@ struct Proposed {
 impl Transfer {
     fn propose(self, entry: TxEntry) -> Result<Proposed, lzhuf::Error> {
         let title = entry.title().to_owned();
-        let TxEntry { proposal, msg_id, body, created, subject: _ } = entry;
+        let TxEntry { proposal, msg_id, body, created, subject: _, attachments } = entry;
         let (proposal, wire) = match self {
-            Self::Blocks(bodies) => bodies.pack(proposal, created, &title, &body)?,
+            Self::Blocks(bodies) => bodies.pack(proposal, created, &title, &body, attachments)?,
             Self::Didadit => (Proposal::Message(proposal), body),
         };
         Ok(Proposed { proposal, msg_id, created, title, wire })

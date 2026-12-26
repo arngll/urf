@@ -32,6 +32,7 @@ use urf_config::ForwardRemoteConfig;
 use urf_config::MailConfig;
 use urf_forward::fbb::proposal::Proposal;
 use urf_forward::session::TxEntry;
+use urf_mail::Attachment;
 use urf_mail::Delivery;
 use urf_mail::message;
 use urf_store::StoreError;
@@ -191,6 +192,15 @@ impl Forwarding {
                 },
                 size: body.len(),
             };
+            let attachments = header
+                .attachments
+                .iter()
+                .enumerate()
+                .map(|(index, attached)| {
+                    let data = store.read_attachment(msg_id, index)?;
+                    Ok(Attachment::new(attached.name.clone(), attached.content_type.clone(), data))
+                })
+                .collect::<Result<_, store::Error>>()?;
 
             queue.push(TxEntry {
                 proposal,
@@ -198,6 +208,7 @@ impl Forwarding {
                 body,
                 created: header.created,
                 subject: header.subject.clone(),
+                attachments,
             });
         }
 

@@ -179,6 +179,9 @@ for the partner from the message store and makes a `TxEntry` of each:
   ([r-lines](r-lines.md))
 - **created**: the timestamp
 - **subject**: for the B2 EM container
+- **attachments**: the message's files, which go in the B2 EM container.
+  No other way of sending a body carries them: over B0, B1, DIDADIT, ABTP
+  and MBL text the partner gets the body alone.
 
 A connect script that completes returns `ScriptFlags`, which may change
 the session.  `msg_filter` limits which message types are sent,

@@ -29,6 +29,21 @@ pub fn within_largest(delivery: &Delivery) -> Result<(), Refusal> {
     Ok(())
 }
 
+fn attached(attachments: Vec<Attachment>) -> Vec<v1::NewAttachment> {
+    attachments
+        .into_iter()
+        .map(|Attachment { name, content_type, data }| v1::NewAttachment {
+            name,
+            content_type,
+            data: data.into(),
+        })
+        .collect()
+}
+
+fn read_attached(attachments: Vec<v1::NewAttachment>) -> Vec<Attachment> {
+    attachments.into_iter().map(|a| Attachment::new(a.name, a.content_type, a.data)).collect()
+}
+
 pub fn delivery(delivery: Delivery) -> v1::Delivery {
     v1::Delivery {
         r#type: kind(delivery.msg_type).into(),
@@ -37,15 +52,7 @@ pub fn delivery(delivery: Delivery) -> v1::Delivery {
         bid: delivery.bid.as_ref().map(ToString::to_string),
         subject: delivery.subject,
         body: delivery.body.into(),
-        attachments: delivery
-            .attachments
-            .into_iter()
-            .map(|Attachment { name, content_type, data }| v1::NewAttachment {
-                name,
-                content_type,
-                data: data.into(),
-            })
-            .collect(),
+        attachments: attached(delivery.attachments),
     }
 }
 
@@ -59,11 +66,7 @@ pub fn read_delivery(delivery: Option<v1::Delivery>) -> Result<Delivery, Malform
             bid: delivery.bid.as_deref().map(read_bid).transpose()?,
             subject: delivery.subject,
             body: Bytes::from(delivery.body),
-            attachments: delivery
-                .attachments
-                .into_iter()
-                .map(|a| Attachment::new(a.name, a.content_type, a.data))
-                .collect(),
+            attachments: read_attached(delivery.attachments),
         })
     };
     read().map_err(|e: Malformed| e.within("delivery"))
@@ -210,6 +213,7 @@ pub fn outgoing(entry: TxEntry) -> v1::OutgoingMessage {
         body: entry.body,
         created: Some(time::wire_timestamp(entry.created)),
         subject: entry.subject,
+        attachments: attached(entry.attachments),
     }
 }
 
@@ -221,6 +225,7 @@ pub(crate) fn read_outgoing(message: v1::OutgoingMessage) -> Result<TxEntry, Mal
         body: message.body,
         created: moment("created", message.created)?,
         subject: message.subject,
+        attachments: read_attached(message.attachments),
     })
 }
 

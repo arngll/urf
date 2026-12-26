@@ -673,6 +673,7 @@ message OutgoingMessage {
   bytes body = 3;
   google.protobuf.Timestamp created = 4;
   string subject = 5;
+  repeated NewAttachment attachments = 6;
 }
 
 message ConfirmSentRequest {
