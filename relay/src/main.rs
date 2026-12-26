@@ -17,8 +17,7 @@ const MONITOR: usize = 1;
 struct Station {
     login: Login,
     packet: Protocol,
-    forward: messagesd_client::forward::Handle,
-    has_bbs: bool,
+    bbs: Option<messagesd_client::forward::Handle>,
 }
 
 impl Station {
@@ -31,10 +30,8 @@ impl Station {
         };
         let messagesd = lookup.find(Service::Messagesd).await.context("cannot find messagesd")?;
         let messagesd = messagesd_client::Client::at(&messagesd);
-        let bbs = config.mail();
-        let partners = bbs.map(|mail| &*mail.forward_remotes).unwrap_or_default();
-        let forward = messagesd.forward(partners);
-        Ok(Self { login, packet: packetd(lookup).await, forward, has_bbs: bbs.is_some() })
+        let bbs = config.mail().map(|mail| messagesd.forward(&mail.forward_remotes));
+        Ok(Self { login, packet: packetd(lookup).await, bbs })
     }
 }
 
@@ -53,10 +50,9 @@ async fn converse(
     lookup: Lookup,
 ) -> anyhow::Result<()> {
     match Station::found(&given, settings.authenticate, &lookup).await {
-        Ok(Station { login, packet, forward, has_bbs }) => {
+        Ok(Station { login, packet, bbs }) => {
             let fallback = settings.fallback_to_relay;
-            urf_relay::serve(client, given.remote, fallback, &login, &packet, &forward, has_bbs)
-                .await?;
+            urf_relay::serve(client, given.remote, fallback, &login, &packet, bbs.as_ref()).await?;
         }
         Err(why) => log::error!("Relay {}: hanging up: {why:#}", given.remote),
     }
