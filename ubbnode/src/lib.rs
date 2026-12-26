@@ -41,6 +41,7 @@ pub mod session;
 pub(crate) mod bbs;
 pub(crate) mod calls;
 pub(crate) mod capture;
+pub(crate) mod mail;
 pub(crate) mod node;
 pub(crate) mod terminal;
 

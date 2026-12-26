@@ -12,6 +12,7 @@ use urf_mail::{Delivery, prefixed};
 use userd_client::profile;
 
 use super::BbsConfig;
+use crate::mail;
 use crate::session::Proven;
 
 #[derive(Clone)]
@@ -159,30 +160,18 @@ impl Bbs {
             body: body.into(),
             attachments: Vec::new(),
         };
-        match self.mail.messages.submit(delivery).await {
-            Ok(Accepted::Stored(id)) => Ok(SendResult::Saved(self.sent(id).await)),
-            Ok(Accepted::Held(id)) => Ok(SendResult::Held(self.sent(id).await)),
+        let messages = &self.mail.messages;
+        match messages.submit(delivery).await {
+            Ok(Accepted::Stored(id)) => {
+                Ok(SendResult::Saved(mail::sent(messages, id, &self.user).await))
+            }
+            Ok(Accepted::Held(id)) => {
+                Ok(SendResult::Held(mail::sent(messages, id, &self.user).await))
+            }
             Err(Rejection::Filtered) => Ok(SendResult::Rejected),
             Err(Rejection::NoGateway) => Ok(SendResult::NoGateway),
             Err(Rejection::DuplicateBid(bid)) => Err(Refusal::DuplicateBid(bid).into()),
             Err(Rejection::Store(e)) => Err(e),
-        }
-    }
-
-    async fn sent(&self, id: message::Id) -> Option<message::Name> {
-        if let Err(e) = self.mail.messages.mark_sent(id, &self.user).await {
-            log::warn!("marking message {id} seen by {}, who sent it: {e}", self.user);
-        }
-        let sent = message::Area::sent_by(&self.user);
-        match self.mail.messages.places(id).await {
-            Ok(places) => places.into_iter().find(|place| place.area == sent),
-            Err(e) => {
-                log::warn!(
-                    "message {id} from {} is stored, but its places cannot be read: {e}",
-                    self.user
-                );
-                None
-            }
         }
     }
 

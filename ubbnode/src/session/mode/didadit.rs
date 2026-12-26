@@ -11,6 +11,7 @@ use urf_mail::Delivery;
 use urf_mail::message;
 
 use super::{Leave, MailHandles, Mode};
+use crate::mail;
 use crate::session::{State, Stopped};
 use async_trait::async_trait;
 use urf_term::Tty;
@@ -98,25 +99,14 @@ impl DidaditMode {
                     Ok(_) => session.stored(),
                     Err(e) => session.not_stored(&e.to_string()),
                 }
-                exchange(&mut session, tty, state).await?;
-                Ok(match self.name_of(stored?, state).await {
+                let acknowledged = exchange(&mut session, tty, state).await;
+                let operator = state.id.operator();
+                let name = mail::sent(&self.mail.messages, stored?, operator).await;
+                acknowledged?;
+                Ok(match name {
                     Some(name) => format!("stored {filename} as message {name}"),
                     None => format!("stored {filename}"),
                 })
-            }
-        }
-    }
-
-    async fn name_of(&self, stored: message::Id, state: &State) -> Option<message::Name> {
-        let sent = message::Area::sent_by(state.id.operator());
-        match self.mail.messages.places(stored).await {
-            Ok(places) => places.into_iter().find(|name| name.area == sent),
-            Err(e) => {
-                warn!(
-                    "message {stored} from {} is stored, but its places cannot be read: {e}",
-                    state.id
-                );
-                None
             }
         }
     }
