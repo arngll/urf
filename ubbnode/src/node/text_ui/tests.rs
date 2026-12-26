@@ -1010,6 +1010,66 @@ async fn a_step_that_fails_ends_every_body_around_it() {
 }
 
 #[tokio::test]
+async fn a_macro_that_calls_another_runs_it_as_it_is_defined_now() {
+    let mut ui = repl_ui();
+    let mut state = test_state();
+    define(&mut ui, &mut state, "in*ner old:int", &["show [old]"]).await;
+    define(&mut ui, &mut state, "out*er", &["inner 5"]).await;
+    assert_eq!(ui.process_line("outer", &mut state).await, vec![Response::Output("5\n".into())]);
+    define(&mut ui, &mut state, "in*ner new:int", &["show 1", "show [new]"]).await;
+    assert_eq!(
+        ui.process_line("outer", &mut state).await,
+        vec![Response::Output("1\n".into()), Response::Output("5\n".into())]
+    );
+}
+
+#[tokio::test]
+async fn a_user_who_defines_a_macro_again_is_told_of_the_macros_that_can_no_longer_call_it() {
+    let mut ui = repl_ui();
+    let mut state = test_state();
+    define(&mut ui, &mut state, "in*ner n:int", &["show [n]"]).await;
+    define(&mut ui, &mut state, "out*er", &["show 1", "inner 5"]).await;
+    define(&mut ui, &mut state, "ot*her", &["show 2"]).await;
+    ui.process_line("def in*ner", &mut state).await;
+    ui.process_line("show 3", &mut state).await;
+    assert_eq!(
+        ui.process_line("end", &mut state).await,
+        vec![Response::Output(
+            "INNER defined\nOUTER can no longer be read:\n*** Usage: IN[NER]\n".into()
+        )]
+    );
+    assert_eq!(
+        ui.process_line("outer", &mut state).await,
+        vec![Response::Output("1\n".into()), Response::Output("*** Usage: IN[NER]\n".into())]
+    );
+    define(&mut ui, &mut state, "out*er", &["inner"]).await;
+    assert_eq!(ui.process_line("outer", &mut state).await, vec![Response::Output("3\n".into())]);
+}
+
+#[tokio::test]
+async fn what_a_macro_returns_follows_the_macro_that_its_last_line_calls() {
+    let mut ui = repl_ui();
+    let mut state = test_state();
+    define(&mut ui, &mut state, "in*ner", &["show 1"]).await;
+    define(&mut ui, &mut state, "mi*ddle", &["inner"]).await;
+    define(&mut ui, &mut state, "out*er", &["show [middle]"]).await;
+    ui.process_line("def in*ner", &mut state).await;
+    ui.process_line("flag yes", &mut state).await;
+    assert_eq!(
+        ui.process_line("end", &mut state).await,
+        vec![Response::Output(
+            "INNER defined\nOUTER can no longer be read:\n\
+             *** SHOW: n takes an integer, not \"[middle]\"\n"
+                .into()
+        )]
+    );
+    assert_eq!(
+        ui.process_line("flag [middle]", &mut state).await,
+        vec![Response::Output("yes\n".into())]
+    );
+}
+
+#[tokio::test]
 async fn proving_a_callsign_authenticates_the_session() {
     let (mut ui, auth) = make_ui_with_auth();
     auth.set_password(&who("N7LEM"), "hunter2").await.unwrap();
