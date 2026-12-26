@@ -3326,15 +3326,20 @@ impl XidSent {
     /// give; ours is still out.
     pub(crate) fn on_xid_command(self, ctx: &LinkContext, frame: &Frame) -> (Self, Effects) {
         let ours = super::xid::XidParams::capabilities(&ctx.params, ctx.version.speaks_v22());
-        let answered =
-            super::xid::XidParams::parse(frame.info()).ok().map(|peer| ours.negotiate(&peer));
+        let peer = super::xid::XidParams::parse(frame.info()).ok();
+        let answered = peer.as_ref().map(|peer| ours.negotiate(peer));
         let said = match &answered {
             Some(agreed) => super::xid::XidParams::from_params(agreed),
             None => super::xid::XidParams::unsettled(&ctx.params, ctx.version.speaks_v22()),
         };
         let answer = response_u_echoing(ctx, Unnumbered::Xid, frame)
             .with_info(Bytes::from(said.encode_answer()));
-        (Self { answered, ..self }, Effects { transmit: vec![answer], ..Effects::EMPTY })
+        let effects = Effects {
+            transmit: vec![answer],
+            indications: peer.as_ref().map_or_else(Vec::new, doubted),
+            ..Effects::EMPTY
+        };
+        (Self { answered, ..self }, effects)
     }
 
     /// The peer opened a link while we were still asking.  Nothing of
