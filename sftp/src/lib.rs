@@ -409,6 +409,39 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_user_makes_and_removes_directories_and_moves_messages_and_deletes_none() {
+        use russh_sftp::server::Handler;
+        let node_id = station::Id::parse("N7LEM").unwrap();
+        let sender = station::Callsign::new("W1AW").unwrap();
+        let mut session = SftpSession::new(testkit::files::filed().await, node_id, sender);
+        for (path, answered) in [
+            ("/W1AW/Saved", Ok(StatusCode::Ok)),
+            ("/W1AW/Saved", Err(StatusCode::Failure)),
+            ("/W1AW/2026", Err(StatusCode::PermissionDenied)),
+            ("/N7LEM/Saved", Err(StatusCode::PermissionDenied)),
+        ] {
+            let made = session.mkdir(1, path.to_owned(), FileAttributes::empty()).await;
+            assert_eq!(made.map(|status| status.status_code), answered, "{path}");
+        }
+        for (src, dst, answered) in [
+            ("/W1AW/SENT/1_x.txt", "/W1AW/Saved/1_x.txt", Ok(StatusCode::Ok)),
+            ("/W1AW/SENT/1_x.txt", "/W1AW/Saved/1_x.txt", Err(StatusCode::NoSuchFile)),
+            ("/W1AW/SENT/2_x.txt", "/W1AW/Trash/2_x.txt", Err(StatusCode::NoSuchFile)),
+        ] {
+            let moved = session.rename(1, src.to_owned(), dst.to_owned()).await;
+            assert_eq!(moved.map(|status| status.status_code), answered, "{src} to {dst}");
+        }
+        let removed = session.rmdir(1, "/W1AW/Saved".to_owned()).await;
+        assert_eq!(removed.map(|status| status.status_code), Err(StatusCode::Failure));
+        let deleted = session.remove(1, "/W1AW/Saved/1_x.txt".to_owned()).await;
+        assert_eq!(deleted.map(|status| status.status_code), Err(StatusCode::PermissionDenied));
+        let back = session.rename(1, "/W1AW/Saved/1_x.txt".into(), "/W1AW/SENT/1_x.txt".into());
+        assert_eq!(back.await.map(|status| status.status_code), Ok(StatusCode::Ok));
+        let removed = session.rmdir(1, "/W1AW/Saved".to_owned()).await;
+        assert_eq!(removed.map(|status| status.status_code), Ok(StatusCode::Ok));
+    }
+
+    #[tokio::test]
     async fn the_sent_directory_has_what_the_user_sent() {
         let messages = testkit::files::filed().await;
         let node_id = station::Id::parse("N7LEM").unwrap();

@@ -710,6 +710,51 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_user_makes_and_removes_directories_and_moves_messages_and_deletes_and_puts_none() {
+        let storage = seeded_for("W1AW").await;
+        let user = User { call: station::Callsign::new("W1AW").unwrap() };
+        let made = async |path: &str| {
+            StorageBackend::<User>::mkd(&storage, &user, Path::new(path))
+                .await
+                .map_err(|e| e.kind())
+        };
+        let removed = async |path: &str| {
+            StorageBackend::<User>::rmd(&storage, &user, Path::new(path))
+                .await
+                .map_err(|e| e.kind())
+        };
+        let moved = async |src: &str, dst: &str| {
+            StorageBackend::<User>::rename(&storage, &user, Path::new(src), Path::new(dst))
+                .await
+                .map_err(|e| e.kind())
+        };
+        assert_eq!(made("/W1AW/Saved").await, Ok(()));
+        assert_eq!(made("/W1AW/2026").await, Err(storage::ErrorKind::FileNameNotAllowedError));
+        assert_eq!(made("/W1AW/Saved").await, Err(storage::ErrorKind::FileNameNotAllowedError));
+        assert_eq!(made("/N7LEM/Saved").await, Err(storage::ErrorKind::PermissionDenied));
+        assert_eq!(moved("/W1AW/SENT/1_x.txt", "/W1AW/Saved/1_x.txt").await, Ok(()));
+        assert_eq!(
+            moved("/W1AW/SENT/1_x.txt", "/W1AW/Saved/1_x.txt").await,
+            Err(storage::ErrorKind::PermanentFileNotAvailable)
+        );
+        assert_eq!(
+            moved("/W1AW/SENT/2_x.txt", "/W1AW/Trash/2_x.txt").await,
+            Err(storage::ErrorKind::PermanentDirectoryNotAvailable)
+        );
+        assert_eq!(
+            removed("/W1AW/Saved").await,
+            Err(storage::ErrorKind::PermanentDirectoryNotEmpty)
+        );
+        assert_eq!(moved("/W1AW/Saved/1_x.txt", "/W1AW/SENT/1_x.txt").await, Ok(()));
+        assert_eq!(removed("/W1AW/Saved").await, Ok(()));
+        let sent = Path::new("/W1AW/SENT/3_x.txt");
+        let deleted = StorageBackend::<User>::del(&storage, &user, sent).await;
+        assert_eq!(deleted.unwrap_err().kind(), storage::ErrorKind::PermissionDenied);
+        let put = StorageBackend::<User>::put(&storage, &user, tokio::io::empty(), sent, 0).await;
+        assert_eq!(put.unwrap_err().kind(), storage::ErrorKind::PermissionDenied);
+    }
+
+    #[tokio::test]
     async fn a_bulletin_is_served_from_its_category_only() {
         let storage = seeded().await;
         assert_eq!(
