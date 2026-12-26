@@ -239,9 +239,9 @@ fn the_partners_next_line_after_the_bodies_confirms_them() {
 #[test]
 fn a_partner_asking_for_a_restart_is_sent_the_body_from_there() {
     let entry = crate::test_util::tx_entry(42, "BID123", "VK2DOT", b"Hello world");
-    let (actions, _) = after_fs(vec![entry], "FS !3");
+    let (actions, _) = after_fs(vec![entry], "FS !8");
     let wire = lzhuf::compress(b"Hello world", lzhuf::Framing::B0).unwrap();
-    let body = transfer::encode("BID123", &wire, 3).unwrap();
+    let body = transfer::encode("BID123", &wire, 8).unwrap();
     assert_eq!(actions, vec![FwdAction::Send(body)]);
 }
 

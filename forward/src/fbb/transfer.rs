@@ -228,23 +228,22 @@ mod tests {
 
     #[test]
     fn a_restart_sends_the_body_from_the_offset_and_says_so() {
-        // LinBPQ skips RestartFrom bytes of the compressed body and the
-        // receiver appends from there (FBBRoutines.c:1446-1463), so sending
-        // the whole body after that header would corrupt the message.
-        let encoded = encode("Resume Test", b"data", 2).unwrap();
+        // LinBPQ sends a block of the first six bytes of the compressed
+        // body, which the receiver discards, then skips RestartFrom bytes of
+        // it and the receiver appends from there (FBBRoutines.c:1446-1463),
+        // so sending the whole body after that header would corrupt the
+        // message.
+        let encoded = encode("Resume Test", b"abcdefghij", 8).unwrap();
         assert_eq!(
             encoded,
             [
                 &[0x01, 19][..],
-                b"Resume Test\x00000002\x00",
-                &[0x02, 2, b't', b'a'],
-                &[0x04, b't'.wrapping_add(b'a').wrapping_neg()],
+                b"Resume Test\x00000008\x00",
+                &[0x02, 6, b'a', b'b', b'c', b'd', b'e', b'f'],
+                &[0x02, 2, b'i', b'j'],
+                &[0x04, 0xD8],
             ]
             .concat()
-        );
-        assert_eq!(
-            decoded(&encoded),
-            Body { title: "Resume Test".into(), body: b"ta".to_vec(), restart: 2 }
         );
     }
 
@@ -255,9 +254,23 @@ mod tests {
             Err(TransferError::RestartPastEnd { offset: 5, len: 4 })
         );
         assert_eq!(
-            encode("Resume Test", b"data", 4).unwrap().len(),
-            2 + 19 + 2,
-            "a restart at the end sends the header and the end marker only"
+            encode("Resume Test", b"abcdef", 6).unwrap().len(),
+            2 + 19 + (2 + 6) + 2,
+            "a restart at the end sends the header, the first six octets and the end marker"
+        );
+    }
+
+    #[test]
+    fn a_restart_inside_the_first_six_octets_is_refused() {
+        for offset in 1..=5 {
+            assert_eq!(
+                encode("Resume Test", b"abcdefghij", offset),
+                Err(TransferError::RestartTooEarly(offset))
+            );
+        }
+        assert_eq!(
+            TransferError::RestartTooEarly(5).to_string(),
+            "restart at 5 is inside the first 6 bytes, which every restart sends"
         );
     }
 
@@ -269,7 +282,7 @@ mod tests {
         let encoded = encode("Large Offset", &body, offset).unwrap();
         assert_eq!(
             decoded(&encoded),
-            Body { title: "Large Offset".into(), body: b"xxx".to_vec(), restart: offset }
+            Body { title: "Large Offset".into(), body: b"xxxxxxxxx".to_vec(), restart: offset }
         );
     }
 

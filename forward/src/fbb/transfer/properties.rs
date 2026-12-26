@@ -29,9 +29,12 @@ proptest! {
         body in prop::collection::vec(any::<u8>(), 0..4096),
         position in any::<usize>(),
     ) {
-        let offset = position % (body.len() + 1);
+        let (offset, sent) = match position % (body.len() + 1) {
+            0..6 => (0, body.clone()),
+            offset => (offset, [&body[..6], &body[offset..]].concat()),
+        };
         let encoded = encode(&title, &body, offset).unwrap();
-        let expected = Body { title, body: body[offset..].to_vec(), restart: offset };
+        let expected = Body { title, body: sent, restart: offset };
         prop_assert_eq!(decode(&encoded), Ok((expected, encoded.len())));
     }
 
