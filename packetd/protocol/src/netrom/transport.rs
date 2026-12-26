@@ -538,6 +538,10 @@ impl Circuit {
         })
     }
 
+    pub fn retries(&self) -> u8 {
+        self.retries
+    }
+
     /// Pieces waiting for the window.
     pub fn queued(&self) -> usize {
         self.outbox.len()

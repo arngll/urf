@@ -320,10 +320,39 @@ pub(crate) struct Sending {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Call {
+    Ax25(Ax25Call),
+    Netrom(NetromCall),
+    Rose(RoseCall),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) struct Ax25Call {
+    pub(crate) t1: Option<Instant>,
+    pub(crate) t2: Option<Instant>,
+    pub(crate) t3: Option<Instant>,
+    pub(crate) idle: Option<Instant>,
+    pub(crate) tries: u32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) struct NetromCall {
+    pub(crate) t1: Option<Instant>,
+    pub(crate) t2: Option<Instant>,
+    pub(crate) busy: Option<Instant>,
+    pub(crate) idle: Option<Instant>,
+    pub(crate) tries: u32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct RoseCall {
     pub(crate) state: rose::wire::CallState,
     pub(crate) timer: Option<Instant>,
     pub(crate) idle: Option<Instant>,
+}
+
+pub(crate) fn tries(t1: Option<Instant>, retries: u8) -> u32 {
+    t1.map_or(0, |_| u32::from(retries) + 1)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -333,7 +362,7 @@ pub(crate) struct Figures {
     pub(crate) sending: Sending,
     pub(crate) paclen: Option<Bounded<1, 65_535>>,
     pub(crate) link: Option<Effective>,
-    pub(crate) call: Option<RoseCall>,
+    pub(crate) call: Option<Call>,
     pub(crate) through: Option<LinkKey>,
     pub(crate) resets: u64,
     pub(crate) closed: Option<Closed>,
@@ -516,7 +545,10 @@ impl Attachment {
     /// A session that has already gone hears nothing, and there is
     /// nobody left to mind.
     pub(crate) fn finish(self, mut unread: Vec<Received>, why: Closed) {
-        self.figures.send_modify(|figures| figures.closed = Some(why));
+        self.figures.send_modify(|figures| {
+            figures.closed = Some(why);
+            figures.call = None;
+        });
         unread.push(Received::Closed(why));
         let _ = self.last.send(unread);
     }

@@ -13,7 +13,7 @@ use rax25_wire::ioctl::ax25::{
 use rustix::io::Errno;
 use rustix::process::Uid;
 use urf::ax25::wire::{
-    Ended, IDLE_MOST, NotConnected, Path, Setting, T1_MOST, T2_MOST, T3_MOST, Version,
+    CallStatus, Ended, IDLE_MOST, NotConnected, Path, Setting, T1_MOST, T2_MOST, T3_MOST, Version,
 };
 use urf::codec::Input;
 use urf::interface;
@@ -26,7 +26,8 @@ use urf::station::codec::{DecodeError, WireId};
 
 use super::option::{Named, Options};
 use super::{
-    INT, Minutes, OptionLength, Seconds, ax25_address, errno_of, errno_of_local, option_int, u32_at,
+    INT, Minutes, OptionLength, Seconds, ax25_address, errno_of, errno_of_local, minutes_left,
+    option_int, retries, seconds_left, u32_at,
 };
 use crate::associations::{Change, Policy};
 use crate::config::User;
@@ -433,6 +434,28 @@ pub(crate) struct Info {
     pub(crate) sequence: SequenceNumbers,
     pub(crate) paclen: u32,
     pub(crate) window: u32,
+    pub(crate) running: Running,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct Running {
+    pub(crate) retries: u32,
+    pub(crate) t1: u32,
+    pub(crate) t2: u32,
+    pub(crate) t3: u32,
+    pub(crate) idle: u32,
+}
+
+impl From<CallStatus> for Running {
+    fn from(status: CallStatus) -> Self {
+        Self {
+            retries: retries(status.tries),
+            t1: seconds_left(status.t1_left),
+            t2: seconds_left(status.t2_left),
+            t3: seconds_left(status.t3_left),
+            idle: minutes_left(status.idle_left),
+        }
+    }
 }
 
 impl SockoptName {
@@ -816,6 +839,7 @@ impl Info {
             sequence: SequenceNumbers::default(),
             paclen: options.get(CircuitOptionName::Paclen).int(),
             window: options.get(CircuitOptionName::Window).int(),
+            running: Running::default(),
         }
     }
 
@@ -828,17 +852,18 @@ impl Info {
 
     pub(crate) fn write(&self, form: InfoForm) -> Vec<u8> {
         let SequenceNumbers { send, receive, acknowledged } = self.sequence;
+        let Running { retries, t1, t2, t3, idle } = self.running;
         let words = [
             self.n2,
-            UNREPORTED,
+            retries,
             self.t1,
-            UNREPORTED,
+            t1,
             self.t2,
-            UNREPORTED,
+            t2,
             self.t3,
-            UNREPORTED,
+            t3,
             self.idle,
-            UNREPORTED,
+            idle,
             self.data_link as u32,
             UNREPORTED,
             self.snd_q,

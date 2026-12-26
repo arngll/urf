@@ -270,6 +270,13 @@ pub fn length(field: &str, wire: Option<prost_types::Duration>) -> Result<Durati
     duration(field, wire, Duration::ZERO..=Duration::MAX)
 }
 
+pub(crate) fn time_left(
+    field: &str,
+    left: Option<prost_types::Duration>,
+) -> Result<Option<Duration>, Malformed> {
+    left.map(|left| length(field, Some(left))).transpose()
+}
+
 pub fn moment(
     field: &str,
     at: Option<prost_types::Timestamp>,

@@ -6319,11 +6319,32 @@ session that the link was started over, so a client that has read of the
 reset finds the new values.  A link that is going down keeps the last it
 had, as it does its window.
 
-The ROSE thread reports with a call's figures the state of the call and
-the instants at which its own timer (T1, T2, T3 or the hold-back) and
-its idle timer run out.  It does so after each event has changed the
-timers, so the two always agree with the state.  `CircuitStat` turns the
-instants into the time left when it is asked.
+Each thread reports with the figures the instants at which the timers it
+runs for the circuit run out, and leaves out a timer that is not running.
+It does so after each event has changed the timers, so they always agree
+with the rest of the report.  `CircuitStat` turns the instants into the
+time left when it is asked.  A circuit within the station runs none of
+these timers and reports none, and neither does a circuit that has ended.
+
+What is reported differs with the protocol.  A ROSE call is in one of a few
+states, each with one timer (T1, T2, T3 or the hold-back), so the ROSE
+thread reports the state, the instant that timer runs out and the instant
+the idle timer does.  An AX.25 link can run T1, T2 or T3 and its idle timer
+at the same time, and a NET/ROM circuit its transport timeout, its
+acknowledgment delay, its wait after a choke and its idle timer, so the link
+thread and the router report an instant for each.  Every circuit on a link
+is given the link's timers, since the link has one of each.  While the
+channel is busy, T1 on a link is paused.  The link thread looks at least
+once a second and moves the instant back by the time the channel was busy,
+so meanwhile the time left can be up to a second short.
+
+With their timers the link thread and the router report the tries made.
+That is one when a frame first goes out and T1 starts to wait for its
+answer, one more each time T1 runs out and the link or the circuit tries
+again, and zero while T1 is not running.  An enquiry that a link sends
+because T1 ran out is another try of what is unacknowledged.  An enquiry
+sent because T3 ran out counts as a second try as well, because AX.25's own
+count of retries is one from the first enquiry on.
 
 **What `Objects` lists.**  Every endpoint bound, every dialed and ringing
 call that is still in progress, and every circuit packetd still keeps,

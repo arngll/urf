@@ -19,8 +19,8 @@ use crate::config::{self, Address};
 use crate::interfaces::{Interface, Interfaces};
 use crate::linux::ax25::Device;
 use crate::linux::netrom::{
-    self, Admin, AdminName, CircuitState, DEFAULT_WINDOW, Neighbor, Route, SOL_NETROM, Sockaddr,
-    Sockopt, SockoptName,
+    self, Admin, AdminName, CircuitState, DEFAULT_WINDOW, Neighbor, Route, Running, SOL_NETROM,
+    Sockaddr, Sockopt, SockoptName,
 };
 use crate::linux::proc::{NeighborNumbers, NetromSocket};
 use crate::linux::{self, Backlog, OptionLength, Queue};
@@ -418,6 +418,7 @@ impl socket::Seqpacket for Seqpacket {
             window: status.map_or(DEFAULT_WINDOW, |status| status.established.window),
             snd_q: status.map_or(NOTHING_UNSENT, |status| status.figures.unsent),
             sequence: status.map(|status| status.figures.sequence).unwrap_or_default(),
+            running: status.and_then(|status| status.call).map(Running::from).unwrap_or_default(),
             inode: inode.number(),
         };
         Some(socket.line())

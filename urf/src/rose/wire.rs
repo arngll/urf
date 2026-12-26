@@ -8,8 +8,8 @@ use packet_api::v1;
 
 use crate::ax25::wire::NeighborLinked;
 use crate::packet::wire::{
-    Bounded, LARGEST_PACKET, Malformed, Settings, Via, duration, length, moment, octet, optional,
-    options, port_name, reasons, required, required_pair, span,
+    Bounded, LARGEST_PACKET, Malformed, Settings, Via, duration, moment, octet, optional, options,
+    port_name, reasons, required, required_pair, span, time_left,
 };
 use crate::rose::codec::packet::{self, Lci};
 use crate::rose::{Address, Addresses, Digit, Prefix};
@@ -568,13 +568,6 @@ fn random_number(number: Option<u32>) -> Result<Option<u16>, Malformed> {
     let parsed = u16::try_from(number)
         .map_err(|_| Malformed::new("random_number", format!("{number} is not 0 to 65535")))?;
     Ok(Some(parsed))
-}
-
-fn time_left(
-    field: &str,
-    left: Option<prost_types::Duration>,
-) -> Result<Option<Duration>, Malformed> {
-    left.map(|left| length(field, Some(left))).transpose()
 }
 
 #[derive(

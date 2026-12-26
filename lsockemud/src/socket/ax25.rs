@@ -18,8 +18,8 @@ use crate::config::{self, Address};
 use crate::interfaces::{Interface, Interfaces};
 use crate::linux::ax25::{
     self, Action, Admin, AdminName, Backoff, CircuitOption, CircuitOptionName, CircuitOptions,
-    Control, DataLink, Device, FULL, Iamdigi, Info, InfoForm, Ioctl, IpMode, Pidincl, SOL_AX25,
-    Slot, Sockaddr, SockaddrOctets, SocketOption, SocketOptionName, SockoptName,
+    Control, DataLink, Device, FULL, Iamdigi, Info, InfoForm, Ioctl, IpMode, Pidincl, Running,
+    SOL_AX25, Slot, Sockaddr, SockaddrOctets, SocketOption, SocketOptionName, SockoptName,
 };
 use crate::linux::option::Named;
 use crate::linux::proc::{Ax25Socket, NeighborNumbers};
@@ -576,6 +576,7 @@ impl Seqpacket {
             sequence: status.figures.sequence,
             paclen: effective.paclen,
             window: effective.window,
+            running: status.call.map(Running::from).unwrap_or_default(),
             ..Info::new(&self.block.options.circuit, self.data_link())
         }
     }

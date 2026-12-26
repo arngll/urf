@@ -72,7 +72,7 @@ impl Protocol for Ax25 {
     type Qualified = Never;
     type Interrupt = Never;
     type Interrupted = Never;
-    type CallStatus = Never;
+    type CallStatus = ax25::wire::CallStatus;
 }
 
 impl Protocol for Netrom {
@@ -93,7 +93,7 @@ impl Protocol for Netrom {
     type Qualified = Never;
     type Interrupt = Never;
     type Interrupted = Never;
-    type CallStatus = Never;
+    type CallStatus = netrom::wire::CallStatus;
 }
 
 impl Protocol for Rose {
@@ -547,7 +547,6 @@ macro_rules! calls {
         reset: { $($sin:pat => $sine:expr)? } $sout:pat => $soute:expr;
         dropped: { $($din:pat => $dine:expr)? } $dout:pat => $doute:expr;
         clear: $cin:pat => $cine:expr; $cout:pat => { $($coute:tt)* };
-        call: $callin:pat => $callexpr:expr; $callout:pat => { $($calloute:tt)* };
         interrupt: { $($iin:pat => $iine:expr)? } $iout:pat => $ioute:expr;
         interrupted: { $($ain:pat => $aine:expr),* } $aout:pat => $aoute:expr;
         interrupt_event: { $($vin:pat => $vine:expr)? } $vout:pat => $voute:expr;
@@ -940,10 +939,7 @@ macro_rules! calls {
             });
 
         both_ways!(CircuitStatus<$P> = v1::$wire::CircuitStatus, Malformed,
-            |m| {
-                let $callin = &m;
-                let call = $callexpr;
-                Ok(Self {
+            |m| Ok(Self {
                 number: m.number,
                 circuit: optional(m.circuit, "circuit")?,
                 inbound: m.inbound,
@@ -952,12 +948,10 @@ macro_rules! calls {
                 since: moment("since", m.since)?,
                 established: required(m.established, "established")?,
                 figures: required(m.figures, "figures")?,
-                call,
+                call: optional(m.call, "call")?,
                 ended: m.ended.map(|closed| required(closed.cause, "ended.cause")).transpose()?,
-            })},
-            |status| {
-                let $callout = status.call;
-                Self {
+            }),
+            |status| Self {
                 number: status.number,
                 circuit: status.circuit.map(Into::into),
                 inbound: status.inbound,
@@ -966,9 +960,9 @@ macro_rules! calls {
                 since: Some(time::wire_timestamp(status.since)),
                 established: Some(status.established.into()),
                 figures: Some(status.figures.into()),
+                call: status.call.map(Into::into),
                 ended: status.ended.map(|cause| v1::$wire::Closed { cause: Some(cause.into()) }),
-                $($calloute)*
-            }});
+            });
     };
 }
 
@@ -982,7 +976,6 @@ calls!(Ax25 = ax25::Ax25 {
     dropped: { E::Dropped(dropped) => Self::Dropped(dropped.count) }
         AttachEvent::Dropped(count) => E::Dropped(v1::Dropped { count });
     clear: _ => None; _ => {};
-    call: _ => None; _ => {};
     interrupt: {} never => match never {};
     interrupted: {} never => match never {};
     interrupt_event: {} never => match never {};
@@ -996,7 +989,6 @@ calls!(Netrom = netrom::Netrom {
     reset: {} AttachEvent::Reset(never) => match never {};
     dropped: {} AttachEvent::Dropped(never) => match never {};
     clear: _ => None; _ => {};
-    call: _ => None; _ => {};
     interrupt: {} never => match never {};
     interrupted: {} never => match never {};
     interrupt_event: {} never => match never {};
@@ -1010,7 +1002,6 @@ calls!(Rose = rose::Rose {
         AttachEvent::Reset(cause) => E::Reset(v1::rose::Reset { cause: Some(cause.into()) });
     dropped: {} AttachEvent::Dropped(never) => match never {};
     clear: m => optional(m.clear, "clear")?; clear => { clear: clear.map(Into::into) };
-    call: m => optional(m.call, "call")?; call => { call: call.map(Into::into) };
     interrupt: { R::Interrupt(data) => Self::Interrupt(interrupt_data("interrupt", data)?) }
         data => R::Interrupt(data.into());
     interrupted: {

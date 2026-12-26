@@ -2539,12 +2539,12 @@ fn reported_call(
     state: state::State,
     key: CallKey,
     timers: &Timers<Timer>,
-) -> Option<session::RoseCall> {
-    Some(session::RoseCall {
+) -> Option<session::Call> {
+    Some(session::Call::Rose(session::RoseCall {
         state: call_state(state)?,
         timer: timers.deadline(Timer::Call(key)),
         idle: timers.deadline(Timer::Idle(key)),
-    })
+    }))
 }
 
 fn sending(call: &Call) -> Sending {

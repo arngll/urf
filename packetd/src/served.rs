@@ -17,7 +17,7 @@ use crossbeam_channel::Receiver;
 use urf::packet::wire::Settings;
 
 use crate::session::{
-    self, Asked, Attachment, Clear, Figures, Received, Request, RoseCall, Sending, Session,
+    self, Asked, Attachment, Call, Clear, Figures, Received, Request, Sending, Session,
 };
 use crate::switch::LinkKey;
 
@@ -85,7 +85,7 @@ impl Served {
         self.report_frames();
     }
 
-    pub(crate) fn report_call(&mut self, call: Option<RoseCall>) {
+    pub(crate) fn report_call(&mut self, call: Option<Call>) {
         self.figures.call = call;
     }
 

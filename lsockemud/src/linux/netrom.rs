@@ -8,7 +8,7 @@ use rax25_wire::ioctl::netrom::SIOCNRDECOBS;
 use rustix::io::Errno;
 use urf::ax25::wire::Path;
 use urf::netrom::routing::Quality;
-use urf::netrom::wire::{Ended, IDLE_MOST, NotConnected, Setting, TIMER_MOST};
+use urf::netrom::wire::{CallStatus, Ended, IDLE_MOST, NotConnected, Setting, TIMER_MOST};
 use urf::packet;
 use urf::packet::calls::{Cause, Netrom};
 use urf::packet::wire::{Bounded, Local};
@@ -17,7 +17,8 @@ use urf::station;
 use super::ax25::{self, ADDRESS, CALL, Device, FULL, NDIGIS, SOCKADDR, address_at, digipeaters};
 use super::option::Named;
 use super::{
-    INT, Minutes, OptionLength, Seconds, ax25_address, errno_of, errno_of_local, option_int, u32_at,
+    INT, Minutes, OptionLength, Seconds, ax25_address, errno_of, errno_of_local, minutes_left,
+    option_int, retries, seconds_left, u32_at,
 };
 
 pub(crate) const SOL_NETROM: i32 = 259;
@@ -52,6 +53,27 @@ const ROUTE_STRUCT: usize = size_of::<ioctl::netrom::Route>();
 pub(crate) struct Sockaddr {
     call: station::Id,
     digipeater: Option<station::Id>,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct Running {
+    pub(crate) retries: u32,
+    pub(crate) t1: u32,
+    pub(crate) t2: u32,
+    pub(crate) t4: u32,
+    pub(crate) idle: u32,
+}
+
+impl From<CallStatus> for Running {
+    fn from(status: CallStatus) -> Self {
+        Self {
+            retries: retries(status.tries),
+            t1: seconds_left(status.t1_left),
+            t2: seconds_left(status.t2_left),
+            t4: seconds_left(status.busy_left),
+            idle: minutes_left(status.idle_left),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

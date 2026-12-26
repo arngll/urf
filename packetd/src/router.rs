@@ -395,6 +395,18 @@ fn sending(circuit: &Circuit) -> Sending {
     }
 }
 
+fn reported_call(circuit: &Circuit, timers: &Timers<Timer>) -> session::Call {
+    let id = circuit.local();
+    let t1 = timers.deadline(Timer::T1(id));
+    session::Call::Netrom(session::NetromCall {
+        t1,
+        t2: timers.deadline(Timer::T2(id)),
+        busy: timers.deadline(Timer::Busy(id)),
+        idle: timers.deadline(Timer::Idle(id)),
+        tries: session::tries(t1, circuit.retries()),
+    })
+}
+
 fn value(circuit: &Circuit, name: OptionName) -> Option<Setting> {
     let params = circuit.params();
     match name {
@@ -1377,6 +1389,10 @@ impl Router {
         if !effects.transmit.is_empty() {
             self.report_asking(id);
         }
+        self.timers.change(Timer::T1(id), effects.timers.t1, now);
+        self.timers.change(Timer::T2(id), effects.timers.t2, now);
+        self.timers.change(Timer::Busy(id), effects.timers.busy, now);
+        self.timers.change(Timer::Idle(id), effects.timers.idle, now);
         self.report_figures(id, &effects);
         for out in effects.transmit {
             let frame = Frame::new(
@@ -1386,10 +1402,6 @@ impl Router {
             );
             self.send_by(self.hop(id, remote), remote, &frame);
         }
-        self.timers.change(Timer::T1(id), effects.timers.t1, now);
-        self.timers.change(Timer::T2(id), effects.timers.t2, now);
-        self.timers.change(Timer::Busy(id), effects.timers.busy, now);
-        self.timers.change(Timer::Idle(id), effects.timers.idle, now);
         for indication in effects.indications {
             match indication {
                 Indication::Connected { window } => {
@@ -1433,7 +1445,10 @@ impl Router {
         };
         effects.transmit.iter().for_each(|out| served.sent(out.header.nak()));
         match self.circuits.get(id) {
-            Some(circuit) => served.report(circuit.sent_again(), sending(circuit)),
+            Some(circuit) => {
+                served.report_call(Some(reported_call(circuit, &self.timers)));
+                served.report(circuit.sent_again(), sending(circuit));
+            }
             None => served.report_frames(),
         }
     }

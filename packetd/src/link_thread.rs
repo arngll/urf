@@ -1368,7 +1368,20 @@ impl LinkThread {
             sequence: self.link.sequence(),
         };
         self.figures.link = self.effective_while_up().or(self.figures.link);
+        self.figures.call = Some(session::Call::Ax25(self.timers_running()));
         self.give_figures();
+    }
+
+    fn timers_running(&self) -> session::Ax25Call {
+        let timers = &self.timing.timers;
+        let t1 = timers.at(TimerId::T1);
+        session::Ax25Call {
+            t1,
+            t2: timers.at(TimerId::T2),
+            t3: timers.at(TimerId::T3),
+            idle: self.idle_deadline(),
+            tries: session::tries(t1, self.link.tries()),
+        }
     }
 
     fn effective_while_up(&self) -> Option<session::Effective> {

@@ -12,7 +12,7 @@ use crate::monitor::{Frame, Hop};
 use crate::packet::link::{Attempt, Link, Mode, Reception};
 use crate::packet::wire::{
     Bounded, Conflict, Malformed, Settings, Via, duration, each, length, moment, octet, optional,
-    port_name, port_names, reasons, required, required_pair, span, wires,
+    port_name, port_names, reasons, required, required_pair, span, time_left, wires,
 };
 use crate::port;
 use crate::station;
@@ -753,6 +753,41 @@ impl From<Established> for v1::ax25::Established {
             effective: Some(established.effective.into()),
             largest_packet: established.largest_packet,
             link: Some(established.link.into()),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CallStatus {
+    pub t1_left: Option<Duration>,
+    pub t2_left: Option<Duration>,
+    pub t3_left: Option<Duration>,
+    pub idle_left: Option<Duration>,
+    pub tries: u32,
+}
+
+impl TryFrom<v1::ax25::CallStatus> for CallStatus {
+    type Error = Malformed;
+
+    fn try_from(status: v1::ax25::CallStatus) -> Result<Self, Malformed> {
+        Ok(Self {
+            t1_left: time_left("t1_left", status.t1_left)?,
+            t2_left: time_left("t2_left", status.t2_left)?,
+            t3_left: time_left("t3_left", status.t3_left)?,
+            idle_left: time_left("idle_left", status.idle_left)?,
+            tries: status.tries,
+        })
+    }
+}
+
+impl From<CallStatus> for v1::ax25::CallStatus {
+    fn from(status: CallStatus) -> Self {
+        Self {
+            t1_left: status.t1_left.map(span),
+            t2_left: status.t2_left.map(span),
+            t3_left: status.t3_left.map(span),
+            idle_left: status.idle_left.map(span),
+            tries: status.tries,
         }
     }
 }

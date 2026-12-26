@@ -13,7 +13,7 @@ use crate::netrom::{Addresses, Alias};
 use crate::packet::link::Attempt;
 use crate::packet::wire::{
     Bounded, Malformed, Settings, duration, each, length, moment, octet, optional, port_name,
-    reasons, required, span, wires,
+    reasons, required, span, time_left, wires,
 };
 use crate::station;
 use crate::{port, time};
@@ -600,6 +600,41 @@ impl From<Established> for v1::netrom::Established {
             window: established.window,
             largest_packet: established.largest_packet,
             through: Some(established.through.into()),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CallStatus {
+    pub t1_left: Option<Duration>,
+    pub t2_left: Option<Duration>,
+    pub busy_left: Option<Duration>,
+    pub idle_left: Option<Duration>,
+    pub tries: u32,
+}
+
+impl TryFrom<v1::netrom::CallStatus> for CallStatus {
+    type Error = Malformed;
+
+    fn try_from(status: v1::netrom::CallStatus) -> Result<Self, Malformed> {
+        Ok(Self {
+            t1_left: time_left("t1_left", status.t1_left)?,
+            t2_left: time_left("t2_left", status.t2_left)?,
+            busy_left: time_left("busy_left", status.busy_left)?,
+            idle_left: time_left("idle_left", status.idle_left)?,
+            tries: status.tries,
+        })
+    }
+}
+
+impl From<CallStatus> for v1::netrom::CallStatus {
+    fn from(status: CallStatus) -> Self {
+        Self {
+            t1_left: status.t1_left.map(span),
+            t2_left: status.t2_left.map(span),
+            busy_left: status.busy_left.map(span),
+            idle_left: status.idle_left.map(span),
+            tries: status.tries,
         }
     }
 }

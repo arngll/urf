@@ -246,7 +246,18 @@ impl Link {
     }
 
     pub fn tries(&self) -> u8 {
-        self.connected().map_or(0, |connected| connected.conditions.retry_count)
+        match self {
+            Self::Disconnected(_) | Self::Settling(_) | Self::XidAnswered(_) => 0,
+            Self::XidSent(asking) => asking.retry_count,
+            Self::SabmSent(asking) => asking.retry_count,
+            Self::SabmeSent(asking) => asking.retry_count,
+            Self::SabmeTried(asking) => asking.retry_count,
+            Self::SabmeRefused(asking) => asking.retry_count,
+            Self::AwaitingRelease(release) => release.retry_count,
+            Self::Connected(connected) => connected.conditions.retry_count,
+            Self::TimerRecovery(recovery) => recovery.inner.conditions.retry_count,
+            Self::Negotiating(negotiating) => negotiating.retry_count,
+        }
     }
 
     /// The windows of a link that has them, which is one that is up.

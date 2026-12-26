@@ -243,6 +243,18 @@ impl Minutes {
     }
 }
 
+fn seconds_left(timer: Option<Duration>) -> u32 {
+    timer.map_or(0, |left| u32::try_from(left.as_secs()).unwrap_or(u32::MAX))
+}
+
+fn minutes_left(timer: Option<Duration>) -> u32 {
+    timer.map_or(0, |left| u32::try_from(left.as_secs() / MINUTE).unwrap_or(u32::MAX))
+}
+
+fn retries(tries: u32) -> u32 {
+    tries.saturating_sub(1)
+}
+
 fn option_int(value: &[u8]) -> Result<u32, Errno> {
     let int = value.first_chunk::<INT>().ok_or(Errno::INVAL)?;
     Ok(u32::from_ne_bytes(*int))

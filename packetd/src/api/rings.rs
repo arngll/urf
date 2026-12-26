@@ -122,13 +122,15 @@ pub(crate) trait Rings: Protocol<Setting: session::Tunes> + Spoken {
         None
     }
 
-    fn call_status(_call: session::RoseCall, _now: Instant) -> Option<Self::CallStatus> {
-        None
-    }
+    fn call_status(call: session::Call, now: Instant) -> Option<Self::CallStatus>;
 
     fn not_connected(ended: Self::Ended) -> Cause<Self::NotConnected>;
 
     fn clear(clear: Self::Clear) -> session::Clear;
+}
+
+fn left(deadline: Option<Instant>, now: Instant) -> Option<Duration> {
+    deadline.map(|at| at.saturating_duration_since(now))
 }
 
 pub(crate) fn local(why: session::Closed) -> Option<Local> {
@@ -333,6 +335,17 @@ impl Rings for Ax25 {
         ax25::wire::Established { effective, largest_packet, ..established.clone() }
     }
 
+    fn call_status(call: session::Call, now: Instant) -> Option<ax25::wire::CallStatus> {
+        let session::Call::Ax25(call) = call else { return None };
+        Some(ax25::wire::CallStatus {
+            t1_left: left(call.t1, now),
+            t2_left: left(call.t2, now),
+            t3_left: left(call.t3, now),
+            idle_left: left(call.idle, now),
+            tries: call.tries,
+        })
+    }
+
     fn not_connected(ended: ax25::wire::Ended) -> Cause<ax25::wire::NotConnected> {
         match ended {
             ax25::wire::Ended::TimedOut => Cause::Protocol(ax25::wire::NotConnected::TimedOut),
@@ -499,6 +512,17 @@ impl Rings for Netrom {
         }
     }
 
+    fn call_status(call: session::Call, now: Instant) -> Option<netrom::wire::CallStatus> {
+        let session::Call::Netrom(call) = call else { return None };
+        Some(netrom::wire::CallStatus {
+            t1_left: left(call.t1, now),
+            t2_left: left(call.t2, now),
+            busy_left: left(call.busy, now),
+            idle_left: left(call.idle, now),
+            tries: call.tries,
+        })
+    }
+
     fn not_connected(ended: netrom::wire::Ended) -> Cause<netrom::wire::NotConnected> {
         match ended {
             netrom::wire::Ended::TimedOut => Cause::Protocol(netrom::wire::NotConnected::TimedOut),
@@ -629,12 +653,12 @@ impl Rings for Rose {
         }
     }
 
-    fn call_status(call: session::RoseCall, now: Instant) -> Option<rose::wire::CallStatus> {
-        let left = |until: Instant| until.saturating_duration_since(now);
+    fn call_status(call: session::Call, now: Instant) -> Option<rose::wire::CallStatus> {
+        let session::Call::Rose(call) = call else { return None };
         Some(rose::wire::CallStatus {
             state: call.state,
-            timer_left: call.timer.map(left),
-            idle_left: call.idle.map(left),
+            timer_left: left(call.timer, now),
+            idle_left: left(call.idle, now),
         })
     }
 

@@ -18,7 +18,7 @@ use urf::station::wire::{Neighbor, NeighborStatus};
 
 use crate::associations::Table;
 use crate::linux::ax25::{CircuitOptions, DataLink, Iamdigi, Info};
-use crate::linux::netrom::CircuitState;
+use crate::linux::netrom::{self, CircuitState};
 use crate::linux::rose::{self, Sockaddr};
 
 const NET: &[u8] = b"/proc/net/";
@@ -136,6 +136,7 @@ pub(crate) struct NetromSocket<'a> {
     pub(crate) window: u32,
     pub(crate) snd_q: u32,
     pub(crate) sequence: SequenceNumbers,
+    pub(crate) running: netrom::Running,
     pub(crate) inode: u64,
 }
 
@@ -220,7 +221,8 @@ impl Sysctl {
 
 impl Ax25Socket<'_> {
     pub(crate) fn line(&self) -> String {
-        let Info { n2, t1, t2, t3, idle, data_link, snd_q, sequence, paclen, window } = self.info;
+        let Info { n2, t1, t2, t3, idle, data_link, snd_q, sequence, paclen, window, running } =
+            self.info;
         let SequenceNumbers { send, receive, acknowledged } = sequence;
         let device = self.device.unwrap_or(NO_DEVICE);
         let source = callsign_with_ssid(self.source);
@@ -234,8 +236,9 @@ impl Ax25Socket<'_> {
         let rtt = self.round_trip;
         let _ = write!(
             text,
-            " {state} {send} {receive} {acknowledged} {UNREPORTED} {t1} {UNREPORTED} {t2} \
-             {UNREPORTED} {t3} {UNREPORTED} {idle} {UNREPORTED} {n2} {rtt} {window} {paclen} "
+            " {state} {send} {receive} {acknowledged} {} {t1} {} {t2} {} {t3} {} {idle} {} {n2} \
+             {rtt} {window} {paclen} ",
+            running.t1, running.t2, running.t3, running.idle, running.retries
         );
         let _ = match self.inode {
             Some(inode) => writeln!(text, "{snd_q} {UNREPORTED} {inode}"),
@@ -247,7 +250,7 @@ impl Ax25Socket<'_> {
 
 impl NetromSocket<'_> {
     pub(crate) fn line(&self) -> String {
-        let Self { t1, t2, t4, idle, n2, window, snd_q, inode, .. } = *self;
+        let Self { t1, t2, t4, idle, n2, window, snd_q, running, inode, .. } = *self;
         let SequenceNumbers { send, receive, acknowledged } = self.sequence;
         let user = callsign_or_star(self.user);
         let destination = callsign_or_star(self.destination);
@@ -257,9 +260,10 @@ impl NetromSocket<'_> {
         let none = UNREPORTED;
         format!(
             "{user:<9} {destination:<9} {source:<9} {device:<3}  {none:02X}/{none:02X} \
-             {none:02X}/{none:02X} {state:>2} {send:>3} {receive:>3} {acknowledged:>3} {none:>3}/{t1:03} \
-             {none:>2}/{t2:02} {none:>3}/{t4:03} {none:>3}/{idle:03} {none:>2}/{n2:02} \
-             {window:>3} {snd_q:>5} {none:>5} {inode}\n"
+             {none:02X}/{none:02X} {state:>2} {send:>3} {receive:>3} {acknowledged:>3} {:>3}/{t1:03} \
+             {:>2}/{t2:02} {:>3}/{t4:03} {:>3}/{idle:03} {:>2}/{n2:02} \
+             {window:>3} {snd_q:>5} {none:>5} {inode}\n",
+            running.t1, running.t2, running.t4, running.idle, running.retries
         )
     }
 }

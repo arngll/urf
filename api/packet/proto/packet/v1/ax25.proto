@@ -132,6 +132,14 @@ message Established {
   packet.v1.Link link = 6;
 }
 
+message CallStatus {
+  optional google.protobuf.Duration t1_left = 1;
+  optional google.protobuf.Duration t2_left = 2;
+  optional google.protobuf.Duration t3_left = 3;
+  optional google.protobuf.Duration idle_left = 4;
+  uint32 tries = 5;
+}
+
 message NotConnected {
   enum Reason {
     REASON_UNSPECIFIED = 0;
@@ -492,6 +500,7 @@ message CircuitStatus {
   google.protobuf.Timestamp since = 6;
   Established established = 7;
   packet.v1.Figures figures = 8;
+  optional CallStatus call = 9;
   optional Closed ended = 10;
 }
 
