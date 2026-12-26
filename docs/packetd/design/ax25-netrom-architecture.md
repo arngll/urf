@@ -6718,7 +6718,8 @@ acknowledgments.  Paclen goes no higher than N1, or than the node's own, ROSE's 
 packet the neighbor's link carries, and T2 no higher than T1.  A
 protocol timer already running runs out as it was started, and the new
 value times the next.  The idle timeout is the exception: it runs from
-the change.  A link that carries NET/ROM or ROSE beside a client's text
+the change, or, on a ROSE call that is being reset, from the end of the
+reset.  A link that carries NET/ROM or ROSE beside a client's text
 has one window and one set of timers, so what the client sets there
 holds for all of it, and paclen for the client's packets only.
 

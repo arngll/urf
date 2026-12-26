@@ -422,7 +422,7 @@ impl Call {
         let changed = self.params.idle != params.idle;
         self.params = params;
         self.longest_taken = self.longest_taken.max(params.paclen);
-        if changed && matches!(self.state, State::DataTransfer | State::AwaitingResetConfirmation) {
+        if changed && self.state == State::DataTransfer {
             out.timers.idle = Some(params.idle.map_or(TimerChange::Stop, TimerChange::Start));
         }
         out
