@@ -185,9 +185,9 @@ for the partner from the message store and makes a `TxEntry` of each:
 - **subject**: the title of the message, and the subject in the B2 EM
   container and the ABTP envelope.  It cannot have a line break or a NUL
   in it, and nor can an attachment's name ([messages](messages.md))
-- **attachments**: the message's files, which go in the B2 EM container.
-  No other way of sending a body carries them: over B0, B1, DIDADIT, ABTP
-  and MBL text the partner gets the body alone.
+- **attachments**: the message's files, which go in the B2 EM container
+  and in the ABTP envelope.  No other way of sending a body carries them
+  (see "Messages with Files")
 
 A connect script that completes returns `ScriptFlags`, which may change
 the session.  `msg_filter` limits which message types are sent,
@@ -197,6 +197,30 @@ The default is 900 seconds, LinBPQ's BBSIDLETIME (`BBSUtilities.c` 64,
 9166), so that a partner that stops talking does not hold the link for
 ever.  The relay port allows a partner that it answers the same time, and
 both take the time from `urf_forward::fbb::BBS_IDLE_TIME`.
+
+### Messages with Files
+
+B0, B1, DIDADIT and MBL text carry a body and nothing beside it.  A
+message sent that way without its files would be marked as forwarded, and
+neither the addressee nor the sender would learn that something was
+missing.  A message that has files is therefore not offered in such a
+session.  It stays in the partner's queue, and goes in the first session
+with that partner that speaks B2 or ABTP.
+
+The rule is applied once, when the two SIDs have settled how bodies are
+sent and before anything is proposed.  The session asks what was agreed
+whether it carries files, and if it does not, takes the messages that
+have files out of its own copy of the queue
+(`Queue::leave_what_cannot_go_by` in `forward/src/session.rs`).  What
+follows, from the size of a batch to whether there is anything left to
+propose, then needs no special case.  The runner is given a `LeaveQueued`
+for each such message.  It logs a warning that names the partner and the
+message, and leaves the message out of the `Ledger`, so that the session
+does not count for or against the partner in the history of the message's
+destination.
+
+A partner for which nothing else is queued is still called on its
+interval, because only the session can find out what the partner takes.
 
 ## ForwardHandle Interface
 
@@ -255,7 +279,8 @@ exchange between two BBSes in TLA+.
 
 - `AwaitingSid`: as the caller, we send nothing until the partner's SID
   line, which ends the phase.  Lines before it are the partner's
-  greeting.
+  greeting.  The messages that cannot go in the session leave its queue
+  here.
 - `AwaitingPrompt`: the partner's SID has settled how bodies are sent,
   and we wait for its prompt, a line that ends with `>`.  We answer the
   prompt with our SID and our first turn, as LinBPQ's caller
@@ -382,6 +407,7 @@ caller's first line, and the relay to its SID.  LinBPQ's
 
 ```rust
 AwaitingSid::new_outgoing(partner: &ForwardRemoteConfig, tx_queue: Vec<TxEntry>) -> AwaitingSid
+LinePhase::answering(ours: SidFlags, theirs: SidFlags, tx_queue: Vec<TxEntry>, partner: Option<&ForwardRemoteConfig>) -> Result<(Vec<FwdAction>, LinePhase), Error>
 LinePhase::process_line(self, line: &fbb::Line) -> (Vec<FwdAction>, Transition)
 BinaryPhase::process_data(self, buf: &mut Vec<u8>) -> (Vec<FwdAction>, Transition)
 Deciding::proposals(&self) -> impl Iterator<Item = &Proposal>
@@ -406,6 +432,7 @@ pub enum FwdAction {
     StoreMessage(Delivery),
     MarkForwarded { msg_id },
     MarkRefused { msg_id },
+    LeaveQueued { msg_id },
     Error(session::Error),
 }
 ```
@@ -459,6 +486,8 @@ It carries out each action through a handle:
 - `MarkForwarded` calls `fwd.confirm_sent(msg_id, remote)`.
 - `MarkRefused` calls `fwd.confirm_sent(msg_id, remote)` too, but is not
   counted in the session's delivered bytes.
+- `LeaveQueued` logs a warning, and the message is left out of what the
+  session reports (see "Messages with Files").
 - `Error` becomes the runner's own `Error`, and the session ends.
 
 ## When a Partner Is Quiet

@@ -1,5 +1,90 @@
 // SPDX-License-Identifier: ISC
 
+use bytes::Bytes;
+use serde::{Deserialize, Serialize};
+use urf_mail::{Attachment, Delivery, attachment, message};
+use winnow::combinator::terminated;
+use winnow::error::ContextError;
+use winnow::prelude::*;
+use winnow::token::take_till;
+
+use crate::fbb::proposal;
+use crate::session::TxEntry;
+
+#[derive(Serialize, Deserialize)]
+struct Header {
+    #[serde(flatten)]
+    proposal: proposal::Header,
+    subject: message::Subject,
+    length: usize,
+    files: Vec<File>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct File {
+    name: attachment::Name,
+    content_type: String,
+    length: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub(crate) enum Error {
+    #[error("no NUL between the envelope and the body")]
+    NoSeparator,
+    #[error("envelope: {0}")]
+    Header(String),
+    #[error("the envelope gives the body and the files {given} octets, and {arrived} arrived")]
+    Length { given: usize, arrived: usize },
+}
+
+pub(crate) fn encode(entry: &TxEntry) -> Vec<u8> {
+    let files = entry
+        .attachments
+        .iter()
+        .map(|attached| File {
+            name: attached.name.clone(),
+            content_type: attached.content_type.clone(),
+            length: attached.data.len(),
+        })
+        .collect();
+    let header = Header {
+        proposal: entry.proposal.header.clone(),
+        subject: entry.subject.clone(),
+        length: entry.body.len(),
+        files,
+    };
+    let mut payload = serde_json::to_vec(&header).expect("a header is plain strings and lengths");
+    payload.push(0);
+    payload.extend_from_slice(&entry.body);
+    for attached in &entry.attachments {
+        payload.extend_from_slice(&attached.data);
+    }
+    payload
+}
+
+pub(crate) fn decode(payload: &[u8]) -> Result<Delivery, Error> {
+    let mut input = payload;
+    let header: &[u8] = terminated(take_till::<_, _, ContextError>(0.., 0u8), 0u8)
+        .parse_next(&mut input)
+        .map_err(|_| Error::NoSeparator)?;
+    let Header { proposal, subject, length, files } =
+        serde_json::from_slice(header).map_err(|e| Error::Header(e.to_string()))?;
+    let given = files.iter().fold(length, |sum, file| sum.saturating_add(file.length));
+    if given != input.len() {
+        return Err(Error::Length { given, arrived: input.len() });
+    }
+    let mut octets = Bytes::copy_from_slice(input);
+    let body = octets.split_to(length);
+    let attachments = files
+        .into_iter()
+        .map(|file| {
+            let content_type = urf_mail::one_line(&file.content_type);
+            Attachment::new(file.name, content_type, octets.split_to(file.length))
+        })
+        .collect();
+    Ok(Delivery { attachments, ..proposal.delivery(subject, body) })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

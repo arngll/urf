@@ -60,6 +60,9 @@ pub enum FwdAction {
     MarkRefused {
         msg_id: message::Id,
     },
+    LeaveQueued {
+        msg_id: message::Id,
+    },
     /// Protocol error.
     Error(Error),
 }
@@ -138,6 +141,16 @@ impl Queue {
         }
         self.entries.drain(..taken).collect()
     }
+
+    fn leave_what_cannot_go_by(&mut self, agreed: &Agreed) -> Vec<FwdAction> {
+        if agreed.carries_files() {
+            return Vec::new();
+        }
+        self.entries
+            .extract_if(.., |entry| !entry.attachments.is_empty())
+            .map(|entry| FwdAction::LeaveQueued { msg_id: entry.msg_id })
+            .collect()
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -210,6 +223,16 @@ pub struct AwaitingPrompt {
 enum Agreed {
     Transfer(Transfer),
     Mbl { ctrl_z: bool },
+}
+
+impl Agreed {
+    fn carries_files(&self) -> bool {
+        match self {
+            Self::Transfer(Transfer::Blocks(Bodies::B2)) => true,
+            Self::Transfer(Transfer::Blocks(Bodies::B0 | Bodies::B1) | Transfer::Didadit)
+            | Self::Mbl { .. } => false,
+        }
+    }
 }
 
 /// Phase 2a: our proposals have been sent, waiting for the remote's FS
@@ -446,7 +469,7 @@ impl AwaitingSid {
         }
     }
 
-    fn process_line(self, line: &str) -> (Vec<FwdAction>, Transition) {
+    fn process_line(mut self, line: &str) -> (Vec<FwdAction>, Transition) {
         if let Some(flags) = sid::parse_sid(line) {
             let agreed = if let Some(transfer) = Transfer::agreed(self.our_sid, flags) {
                 Agreed::Transfer(transfer)
@@ -458,9 +481,10 @@ impl AwaitingSid {
                     Transition::Done(End::Disconnect),
                 );
             };
+            let left = self.tx_queue.leave_what_cannot_go_by(&agreed);
             let awaiting =
                 AwaitingPrompt { our_sid: self.our_sid, agreed, tx_queue: self.tx_queue };
-            (Vec::new(), Transition::Line(LinePhase::AwaitingPrompt(awaiting)))
+            (left, Transition::Line(LinePhase::AwaitingPrompt(awaiting)))
         } else {
             // Not a SID — a prompt, an empty line, or anything else; keep waiting for SID.
             (Vec::new(), Transition::Line(LinePhase::AwaitingSid(self)))
@@ -493,11 +517,13 @@ impl LinePhase {
         theirs: SidFlags,
         tx_queue: Vec<TxEntry>,
         partner: Option<&ForwardRemoteConfig>,
-    ) -> Result<Self, Error> {
+    ) -> Result<(Vec<FwdAction>, Self), Error> {
         let transfer = Transfer::agreed(ours, theirs).ok_or(Error::NoCompressedForwarding)?;
         let max_block = partner.map_or(DEFAULT_MAX_FBB_BLOCK_SIZE, |p| p.max_fbb_block_size);
-        let queue = Queue { entries: tx_queue, max_block };
-        Ok(Self::ReceivingProposals(ReceivingProposals::new(transfer, Vec::new(), queue)))
+        let mut queue = Queue { entries: tx_queue, max_block };
+        let left = queue.leave_what_cannot_go_by(&Agreed::Transfer(transfer));
+        let phase = ReceivingProposals::new(transfer, Vec::new(), queue);
+        Ok((left, Self::ReceivingProposals(phase)))
     }
 }
 

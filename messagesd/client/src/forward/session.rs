@@ -68,6 +68,10 @@ impl Ledger {
         self.delivered += self.sizes.get(&msg_id).copied().unwrap_or(0);
     }
 
+    fn left_queued(&mut self, msg_id: message::Id) {
+        self.sizes.remove(&msg_id);
+    }
+
     pub async fn close(self, fwd: &ForwardHandle, remote: &station::Id, completion: Completion) {
         if self.sizes.is_empty() {
             return;
@@ -151,10 +155,12 @@ pub async fn answer<L: Link>(
     let partner = fwd.partner(remote).await?;
     let mut ledger = Ledger::open(&tx_queue);
     let config = partner.as_ref().map(|p| &*p.config);
-    let outcome = match LinePhase::answering(*ours, *theirs, tx_queue, config) {
-        Ok(phase) => run_phases(fwd, phase, remote, l4, &mut ledger, Vec::new()).await,
-        Err(e) => Err(e.into()),
-    };
+    let outcome = async {
+        let (actions, phase) = LinePhase::answering(*ours, *theirs, tx_queue, config)?;
+        dispatch_fwd_actions(fwd, actions, remote, l4, &mut ledger).await?;
+        run_phases(fwd, phase, remote, l4, &mut ledger, Vec::new()).await
+    }
+    .await;
     finish(fwd, remote, l4, ledger, outcome).await
 }
 
@@ -285,6 +291,13 @@ async fn dispatch_fwd_actions<L: Link>(
             }
             FwdAction::MarkRefused { msg_id } => {
                 confirm(fwd, remote, msg_id).await;
+            }
+            FwdAction::LeaveQueued { msg_id } => {
+                log::warn!(
+                    "Forward[{remote}]: message #{msg_id} stays queued: \
+                     its files cannot go in this session"
+                );
+                ledger.left_queued(msg_id);
             }
             FwdAction::Error(e) => return Err(e.into()),
         }

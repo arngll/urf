@@ -648,9 +648,12 @@
   "webd/src/metrics.rs::Metrics": {
     "not_a_codec": "encode writes the Prometheus exposition for a scraper; nothing here reads it"
   },
-  "forward/src/abtp.rs::Envelope": {
-    "round_trip": "urf-forward abtp::tests::properties::an_envelope_and_its_body_decode_back",
-    "never_panics": "urf-forward abtp::tests::properties::any_payload_is_an_envelope_or_is_refused"
+  "forward/src/envelope.rs::decode": {
+    "round_trip": "urf-forward envelope::tests::properties::a_message_decodes_as_it_was_sent",
+    "never_panics": "urf-forward envelope::tests::properties::any_payload_is_an_envelope_or_is_refused"
+  },
+  "forward/src/envelope.rs::encode": {
+    "covered_by": "forward/src/envelope.rs::decode"
   },
   "forward/src/fbb/b2.rs::Em": {
     "round_trip": "urf-forward fbb::b2::tests::properties::container_round_trip",

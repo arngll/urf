@@ -36,63 +36,15 @@ pub mod handshake;
 pub mod session;
 
 use std::collections::VecDeque;
-use winnow::combinator::terminated;
-use winnow::error::ContextError;
-use winnow::prelude::*;
-use winnow::token::take_till;
-
-use serde::{Deserialize, Serialize};
-
-use bytes::Bytes;
 
 use crate::abtp::session::AbtpSession;
 use crate::abtp::session::Action;
 use crate::abtp::session::Transfer;
-use crate::fbb::proposal;
+use crate::envelope;
 use crate::session::TxEntry;
 use urf_mail::Delivery;
 use urf_mail::abtp::Key;
 use urf_mail::message;
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-struct Envelope {
-    #[serde(flatten)]
-    header: proposal::Header,
-    subject: message::Subject,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-pub(crate) enum EnvelopeError {
-    #[error("no NUL between the envelope and the body")]
-    NoSeparator,
-    #[error("envelope: {0}")]
-    Header(String),
-}
-
-impl Envelope {
-    pub(crate) fn of(entry: &TxEntry) -> Self {
-        Self { header: entry.proposal.header.clone(), subject: entry.subject.clone() }
-    }
-
-    pub(crate) fn encode(&self, body: &[u8]) -> Vec<u8> {
-        let header = serde_json::to_vec(self).expect("an envelope is plain strings");
-        let mut payload = Vec::with_capacity(header.len() + 1 + body.len());
-        payload.extend_from_slice(&header);
-        payload.push(0);
-        payload.extend_from_slice(body);
-        payload
-    }
-
-    pub(crate) fn decode(payload: &[u8]) -> Result<(Self, &[u8]), EnvelopeError> {
-        let mut input = payload;
-        let header: &[u8] = terminated(take_till::<_, _, ContextError>(0.., 0u8), 0u8)
-            .parse_next(&mut input)
-            .map_err(|_| EnvelopeError::NoSeparator)?;
-        let envelope =
-            serde_json::from_slice(header).map_err(|e| EnvelopeError::Header(e.to_string()))?;
-        Ok((envelope, input))
-    }
-}
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum Error {
@@ -162,7 +114,7 @@ pub mod outbound {
                 steps.push(Step::Done);
                 return Ok(());
             };
-            let payload = Envelope::of(&entry).encode(&entry.body);
+            let payload = envelope::encode(&entry);
             let crc32 = crc32fast::hash(&payload);
             let transfer = Transfer {
                 filename: entry.proposal.header.bid.to_string(),
@@ -293,11 +245,10 @@ pub mod inbound {
                 self.session.refuse(&reason)?;
                 return Ok(());
             }
-            match Envelope::decode(received) {
-                Ok((envelope, body)) => {
+            match envelope::decode(received) {
+                Ok(delivery) => {
                     self.stage = Stage::Answering { crc32 };
-                    let body = Bytes::copy_from_slice(body);
-                    steps.push(Step::Store(envelope.header.delivery(envelope.subject, body)));
+                    steps.push(Step::Store(delivery));
                 }
                 Err(e) => self.session.refuse(&e.to_string())?,
             }

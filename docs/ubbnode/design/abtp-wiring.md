@@ -89,22 +89,43 @@ An ABTP forward has the same steps as an FBB one:
 
 ### Message Framing over ABTP
 
+ABTP is the transport, and carries octets without looking at them.  What
+a mail message is written as is a format of its own, the envelope
+(`forward/src/envelope.rs`), which stands beside the transport
+(`forward/src/abtp/`) as the B2 container stands beside FBB's block
+transfer.  `Outbound` and `Inbound` join the two: they put a message in
+an envelope and give its octets to an `AbtpSession`, and read the
+envelope from the octets that a session delivers.
+
 Each mail message is one ABTP transfer, in which every frame's type byte
 is 3, for mail.  The transfer's INIT gives the BID as the filename and
-the CRC-32 of the whole payload.  The payload is a structured envelope,
-with the metadata first and then the message:
+the CRC-32 of the whole payload.  The payload is the envelope, with the
+metadata first, then the message, then its files:
 
 ```text
 [envelope header: JSON metadata]
 \0
 [message body bytes]
+[bytes of the first file]
+[bytes of the second file]
+...
 ```
 
-The envelope header fields are `from`, `to`, `at`, `bid`, `subject` and
-`msg_type` (`P`, `B` or `T`).  There is no field for the length of the
-body, because it is the length of the payload minus the header and the
-NUL.  A NUL cannot occur inside JSON, so the first NUL is the separator
-(`urf_forward::abtp::Envelope`).
+The header's fields are `from`, `to`, `at`, `bid`, `subject`, `msg_type`
+(`P`, `B` or `T`), `length` and `files`.  `length` is the number of
+octets in the body.  `files` lists the message's files in the order in
+which their octets follow the body, and gives the `name`, the
+`content_type` and the `length` of each; it is empty for a message that
+has none.  A NUL cannot occur inside JSON, so the first NUL is the
+separator.  The lengths must add up to exactly the octets that follow it,
+and a payload in which they do not is refused.
+
+A JSON string is UTF-8, so text of the header that is not UTF-8 goes with
+U+FFFD in place of what cannot be written.  The body and the files are
+octets and go as they are.  The receiver stores the files as the
+message's attachments, as it does those of a B2 container, and puts a
+space in place of a control character in a content type, as it does in a
+subject and in a file's name.
 
 ### Acknowledgment
 
