@@ -779,23 +779,6 @@ fn mail_beacons_need_an_interval_and_send_both_kinds_unless_told_otherwise() {
 }
 
 #[test]
-fn packet_logs_are_kept_for_whole_days_or_for_good() {
-    let parse = |mail: &str| {
-        let doc: KdlDocument =
-            format!("station {{ id \"N7LEM\" }}\nservices {{ bbs {{\n{mail}\n}} }}")
-                .parse()
-                .unwrap();
-        parse_station_config(&doc).map(|cfg| cfg.mail().unwrap().maint.clone())
-    };
-    assert_eq!(
-        parse("maint { packet_log_days 14 }").unwrap(),
-        Some(crate::MaintConfig { packet_log_days: Some(14), ..crate::MaintConfig::default() })
-    );
-    assert_eq!(parse("maint { }").unwrap().unwrap().packet_log_days, None);
-    assert!(parse("maint { packet_log_days 0 }").is_err());
-}
-
-#[test]
 fn maintenance_runs_only_where_a_station_asks_for_it() {
     let parse = |mail: &str| {
         let doc: KdlDocument =
@@ -1801,16 +1784,10 @@ fn a_partner_that_takes_no_blocks_is_forwarded_mbl_style() {
 
 #[test]
 fn the_maint_block_is_parsed_on_its_own() {
-    let doc: KdlDocument = "maint { interval \"12h\"; packet_log_days 14 }".parse().unwrap();
+    let doc: KdlDocument = "maint { interval \"12h\" }".parse().unwrap();
     assert_eq!(
         parse_maint(kdl_node(&doc, "maint").unwrap()).unwrap(),
-        crate::MaintConfig { interval: Duration::from_secs(12 * 3600), packet_log_days: Some(14) }
-    );
-    let doc: KdlDocument = "maint { packet_log_days 0 }".parse().unwrap();
-    assert_eq!(
-        parse_maint(kdl_node(&doc, "maint").unwrap()).unwrap_err().to_string(),
-        "invalid value for packet_log_days: '0' (packet logs are kept a whole number of days: \
-         leave the key out to keep them all)"
+        crate::MaintConfig { interval: Duration::from_secs(12 * 3600) }
     );
 }
 
@@ -2254,7 +2231,7 @@ services {
         address ax25 "N7LEM-2"
         smtp { address tcp "127.0.0.1" 2525; }
         beacon { every 600 }
-        maint { packet_log_days 14 }
+        maint { interval "12h" }
         filters { rej_to { - "SPAM"; }; }
         forward_remote {
             id "VK2DOT"
@@ -2267,8 +2244,6 @@ services {
     let config = crate::parse_kdl_station_config(kdl).unwrap().into_config();
     let stanza: KdlDocument = config.messagesd_stanza().parse().unwrap();
     let settings = stanza.get("messagesd").unwrap().children().unwrap();
-    let logs = config.storage.data_dir.to_str().unwrap();
-    assert_eq!(settings.get_arg("packet_logs").unwrap().as_string(), Some(logs));
 
     let given = MailConfig::parse(settings.get("bbs").unwrap().children().unwrap()).unwrap();
     let configured = config.mail().unwrap();

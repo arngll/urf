@@ -365,6 +365,14 @@ fn srp_is_the_bbs_s_own() {
 }
 
 #[test]
+fn the_days_that_packet_logs_are_kept_are_not_accepted() {
+    assert_eq!(
+        report("services { bbs { maint { packet_log_days 14 } } }"),
+        Some(refusal("line 1: unknown key \"packet_log_days\" in services > bbs > maint"))
+    );
+}
+
+#[test]
 fn config_the_binary_sets_itself_is_not_accepted() {
     for (kdl, problem) in [
         (

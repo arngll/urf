@@ -298,8 +298,7 @@ fn what_is_asked_and_told_of_the_partners_and_their_queues_round_trips() {
         expired: 1,
         purged: 2,
         bids_removed: 3,
-        old_logs_deleted: 4,
-        non_delivery_reports: 5,
+        non_delivery_reports: 4,
     });
     let listed = v1::Partner { partner: partner(), queued: 2 };
     round_trip(&v1::ListPartnersReply { partners: vec![listed.clone()] });

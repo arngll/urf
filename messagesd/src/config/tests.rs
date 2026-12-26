@@ -13,7 +13,6 @@ fn a_stanza_names_the_station_and_where_the_files_are() {
         Config {
             id: station::Id::parse("N7LEM-1").unwrap(),
             storage: "/var/lib/station".into(),
-            packet_logs: None,
             isp_gateway: false,
             mail: None,
         }
@@ -47,13 +46,11 @@ fn an_id_that_is_not_an_address_is_refused() {
 }
 
 #[test]
-fn a_station_with_a_bbs_gives_its_rules_and_where_the_packet_logs_are() {
-    let stanza = "id \"N7LEM\"\nstorage \"/srv/mail\"\npacket_logs \"/var/log/urf\"\nbbs {\n    \
+fn a_station_with_a_bbs_gives_its_rules() {
+    let stanza = "id \"N7LEM\"\nstorage \"/srv/mail\"\nbbs {\n    \
                   filters {\n        rej_to {\n            - \"SPAM\"\n        }\n    }\n    \
                   forward_remote {\n        id \"W1AW\"\n    }\n}\n";
-    let Config { packet_logs, mail, .. } = parsed(stanza).unwrap();
-    assert_eq!(packet_logs, Some("/var/log/urf".into()));
-    let mail = mail.expect("the rules of the BBS");
+    let mail = parsed(stanza).unwrap().mail.expect("the rules of the BBS");
     assert_eq!(mail.filters.rej_to, ["SPAM"]);
     let partners: Vec<String> = mail.forward_remotes.iter().map(|r| r.id.to_string()).collect();
     assert_eq!(partners, ["W1AW"]);

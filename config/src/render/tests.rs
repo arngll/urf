@@ -420,8 +420,7 @@ fn wp_address() -> impl Strategy<Value = cfg::WpAddress> {
 }
 
 fn maint() -> impl Strategy<Value = cfg::MaintConfig> {
-    (nonzero(any_duration()), option::of(1u32..))
-        .prop_map(|(interval, packet_log_days)| cfg::MaintConfig { interval, packet_log_days })
+    nonzero(any_duration()).prop_map(|interval| cfg::MaintConfig { interval })
 }
 
 fn mail_beacon() -> impl Strategy<Value = cfg::MailBeaconConfig> {

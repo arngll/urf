@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: ISC
 
 use super::*;
-use crate::housekeeping::PacketLogs;
 use crate::test_util::stores_at;
 use jiff::SignedDuration;
 use messagesd_client::Refusal;
@@ -795,43 +794,6 @@ fn run_housekeeping_expires_old_messages() {
 }
 
 #[test]
-fn packet_logs_past_their_days_are_pruned_and_the_rest_kept() {
-    let dir = TempDir::new().unwrap();
-    let store = stores_at(&id("KZ2X")).messages;
-    let forwarding = Forwarding::new(vec![], id("TEST"));
-    let now = ts(20 * 86_400);
-    let logs = dir.path().join("logs");
-    std::fs::create_dir(&logs).unwrap();
-    let aged = |name: &str, days_ago: i64| {
-        let path = logs.join(name);
-        std::fs::write(&path, "x").unwrap();
-        let at = std::time::SystemTime::try_from(now - SignedDuration::from_hours(24 * days_ago))
-            .unwrap();
-        std::fs::File::options().write(true).open(&path).unwrap().set_modified(at).unwrap();
-    };
-    aged("PacketLog_2024-01-01.log", 10);
-    aged("PacketLog_2024-01-09.log", 2);
-    aged("notes.log", 10);
-    let config = HousekeepingConfig {
-        packet_logs: Some(PacketLogs {
-            dir: logs.clone(),
-            keep: SignedDuration::from_hours(24 * 7),
-        }),
-        ..HousekeepingConfig::default()
-    };
-
-    let result = forwarding.run_housekeeping(&store, &config, now);
-
-    assert_eq!(result.old_logs_deleted, 1);
-    let mut left: Vec<String> = std::fs::read_dir(&logs)
-        .unwrap()
-        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
-        .collect();
-    left.sort();
-    assert_eq!(left, ["PacketLog_2024-01-09.log", "notes.log"]);
-}
-
-#[test]
 fn expired_personal_messages_nobody_read_are_reported_undelivered() {
     let forwarding = Forwarding::new(vec![make_partner("W1AW", 60)], id("TEST"));
     let store = stores_at(&id("KZ2X")).messages;
@@ -970,7 +932,6 @@ fn run_housekeeping_expires_bids() {
             expired: 1,
             purged: 1,
             bids_removed: 1,
-            old_logs_deleted: 0,
             non_delivery_reports: 0
         }
     );
@@ -1170,7 +1131,7 @@ fn a_housekeeping_run_reports_to_the_sysop_and_to_whoever_was_not_delivered_to()
     assert_eq!(report.subject.as_str(), "Housekeeping");
     assert_eq!(
         store.read_body(report.id).unwrap(),
-        "expired=1, purged=1, bids_removed=0, logs_deleted=0, ndr=1\n\n\
+        "expired=1, purged=1, bids_removed=0, ndr=1\n\n\
          Traffic Report:\n  Personal: 2\n  Bulletins: 0\n  Traffic: 0\n  Held: 0\n  Killed: 0\n  Total: 2\n"
     );
 
