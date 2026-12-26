@@ -811,7 +811,6 @@ places no call until it has checked it
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `services.relay.address` | `tcp "host" port`, repeats | none | As `services.telnet.address`. |
-| `services.relay.fallback_to_relay` | bool | `#false` | Tell a caller whose login fails that relay is available. |
 
 ### `services.beacons`
 

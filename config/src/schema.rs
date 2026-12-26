@@ -68,7 +68,7 @@ static ABTP_ADDRESS: [Kind; 2] = [AX25, NETROM];
 /// The keys every listening service accepts.
 const BINDING_KEYS: [Key; 1] = [key("address", Type::Addresses(&LISTENER_ADDRESS))];
 
-/// A service that only listens (SMTP, POP3, NNTP, IMAP, finger, telnet).
+/// A service that only listens (SMTP, POP3, NNTP, IMAP, finger, telnet, relay).
 static LISTENER: Section = Section { keys: &BINDING_KEYS };
 
 static TELNET: Section = Section {
@@ -182,13 +182,6 @@ static ISP: Section = Section {
         key("my_domain", Type::Value),
         key("poll_interval", Type::Value),
         key("remote_email", Type::Value),
-    ],
-};
-
-static RELAY: Section = Section {
-    keys: &[
-        key("address", Type::Addresses(&LISTENER_ADDRESS)),
-        key("fallback_to_relay", Type::Value),
     ],
 };
 
@@ -378,7 +371,7 @@ const SERVICE_KEYS: [Key; 14] = [
     key("convers", Type::Block(&CONVERS)),
     key("aprs", Type::Block(&APRS)),
     key("bbs", Type::Block(&SERVICES_MAIL)),
-    key("relay", Type::Block(&RELAY)),
+    key("relay", Type::Block(&LISTENER)),
     with("spawn", Type::Blocks(&SPAWN), values(1)),
     with("gateway", Type::Blocks(&GATEWAY), values(1)),
 ];

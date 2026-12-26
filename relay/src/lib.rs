@@ -248,7 +248,6 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> Link for Wire<S> {
 pub async fn serve<S: AsyncRead + AsyncWrite + Unpin + Send>(
     stream: S,
     addr: SocketAddr,
-    fallback_to_relay: bool,
     auth: &AuthService,
     packet: &urf::packetd::Protocol,
     forward: Option<&messagesd_client::forward::Handle>,
@@ -280,13 +279,6 @@ pub async fn serve<S: AsyncRead + AsyncWrite + Unpin + Send>(
     }
 
     log::info!("Relay {addr}: {call} connecting (FBB mail relay)");
-
-    if fallback_to_relay {
-        framed
-            .get_mut()
-            .write_all("No CMS connection available — using relay.\r\n".as_bytes())
-            .await?;
-    }
 
     run_incoming_fbb(framed, addr, &call, forward).await
 }

@@ -56,7 +56,6 @@ services {
     // not trusted.  Only here: there is no top-level relay block.
     relay {
         address tcp "127.0.0.1" 8772
-        fallback_to_relay #false
     }
 
     // ── Built-in services ──────────────────────────────────────

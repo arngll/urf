@@ -25,7 +25,7 @@ use kdl::{KdlDocument, KdlNode, KdlValue};
 
 use crate::{
     ChatLinkConfig, FbbFilterConfig, FilterResult, ForwardRemoteConfig, ForwardVia, IspConfig,
-    LifetimeOverride, MailConfig, RelayConfig,
+    LifetimeOverride, MailConfig,
 };
 use chatd_client::convers::{Name, NotAName};
 use urf::netrom;
@@ -504,16 +504,6 @@ impl crate::FtpConfig {
             None => Self::default_passive_ports(),
         };
         Ok(Some(Self { tcp, passive_ports }))
-    }
-}
-
-impl RelayConfig {
-    pub fn parse(relay: &KdlDocument) -> Result<Option<Self>, ConfigError> {
-        let Some(tcp) = parse_tcp_bindings(relay)? else {
-            return Ok(None);
-        };
-        let fallback_to_relay = kdl_bool(relay, "fallback_to_relay")?.unwrap_or(false);
-        Ok(Some(Self { tcp, fallback_to_relay }))
     }
 }
 
@@ -1193,8 +1183,10 @@ fn parse_services(doc: &KdlDocument) -> Result<crate::services::ServicesConfig, 
     {
         svc.finger = Some(crate::FingerConfig { tcp });
     }
-    if let Some(d) = kdl_children(doc, "relay") {
-        svc.relay = RelayConfig::parse(d)?;
+    if let Some(d) = kdl_children(doc, "relay")
+        && let Some(tcp) = parse_tcp_bindings(d)?
+    {
+        svc.relay = Some(crate::RelayConfig { tcp });
     }
     for node in nodes_named(doc, "spawn") {
         if let Some(children) = node.children() {

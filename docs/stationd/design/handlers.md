@@ -123,7 +123,7 @@ the station socket.
 | `nntp` | the addresses | nothing | `userd`, `messagesd` |
 | `imap` | the addresses | nothing | `userd`, `messagesd` |
 | `ftp` | the addresses, and the range of passive ports | nothing | `userd`, `messagesd` |
-| `relay` | the addresses, and `fallback_to_relay` | whether the station has a BBS, and the forwarding partners | `userd`, `messagesd` and packetd |
+| `relay` | the addresses | whether the station has a BBS, and the forwarding partners | `userd`, `messagesd` and packetd |
 | `finger` | the addresses | nothing | `userd` |
 
 `smtp` needs to know of the gateway because it accepts mail for an

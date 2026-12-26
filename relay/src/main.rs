@@ -9,7 +9,6 @@ use internet_utils::serve::Connection;
 use internet_utils::services;
 use urf::packetd::Protocol;
 use urf::stationd::lookup::{Lookup, Service};
-use urf_config::RelayConfig;
 use userd_client::auth::AuthService;
 
 const MONITOR: usize = 1;
@@ -39,16 +38,10 @@ async fn packetd(lookup: &Lookup) -> Protocol {
     })
 }
 
-async fn converse(
-    client: Connection,
-    settings: RelayConfig,
-    given: Given,
-    lookup: Lookup,
-) -> anyhow::Result<()> {
+async fn converse(client: Connection, given: Given, lookup: Lookup) -> anyhow::Result<()> {
     match Station::found(&given, &lookup).await {
         Ok(Station { auth, packet, bbs }) => {
-            let fallback = settings.fallback_to_relay;
-            urf_relay::serve(client, given.remote, fallback, &auth, &packet, bbs.as_ref()).await?;
+            urf_relay::serve(client, given.remote, &auth, &packet, bbs.as_ref()).await?;
         }
         Err(why) => log::error!("Relay {}: hanging up: {why:#}", given.remote),
     }
@@ -59,10 +52,8 @@ async fn converse(
 async fn main() -> anyhow::Result<()> {
     let handler =
         Handler::started().await.context("relay serves one connection, as stationd starts it")?;
-    let settings =
-        RelayConfig::parse(&handler.settings)?.context("the relay block has no address")?;
     let given = handler.given.clone();
     let lookup = handler.station.lookup();
-    handler.serve(|opened| converse(opened.into_connection(), settings, given, lookup)).await;
+    handler.serve(|opened| converse(opened.into_connection(), given, lookup)).await;
     Ok(())
 }
