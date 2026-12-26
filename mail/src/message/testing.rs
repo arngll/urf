@@ -33,7 +33,7 @@ pub fn header(
         attachments: Vec::new(),
         killed: false,
         held: false,
-        delivered: false,
+        done: false,
     }
 }
 

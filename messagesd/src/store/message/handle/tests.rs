@@ -31,7 +31,7 @@ fn new_message_all_attrs_false() {
     assert!(!h.read());
     assert!(!h.killed);
     assert!(!h.held);
-    assert!(!h.delivered);
+    assert!(!h.done);
     assert!(h.forwarded_at.is_none());
     assert_eq!(h.status(), message::Status::New);
 }
@@ -66,13 +66,13 @@ fn mark_read_sets_read() {
 }
 
 #[test]
-fn mark_delivered_sets_delivered() {
+fn a_message_whose_last_step_is_done_is_done() {
     let store = test_store();
     let id = store.create_message(make_message("VK2DOT", message::Type::Traffic), "nts").unwrap();
-    store.mark_delivered(id).unwrap();
+    store.mark_done(id).unwrap();
     let h = store.get_header(id).unwrap().unwrap();
-    assert!(h.delivered);
-    assert_eq!(h.status(), message::Status::Delivered);
+    assert!(h.done);
+    assert_eq!(h.status(), message::Status::Done);
 }
 
 #[test]
@@ -407,16 +407,16 @@ fn confirm_sent_killed_no_forwarded_at() {
 }
 
 #[test]
-fn confirm_sent_delivered_no_forwarded_at() {
+fn confirm_sent_done_no_forwarded_at() {
     let store = test_store();
     let id = store.create_message(make_message("VK2DOT", message::Type::Traffic), "nts").unwrap();
     let r1 = remote("W1AW");
     store.enqueue_for_remotes(id, vec![r1], at(500)).unwrap();
 
-    store.mark_delivered(id).unwrap();
+    store.mark_done(id).unwrap();
     store.confirm_sent(id, &r1, at(2000)).unwrap();
     let h = store.get_header(id).unwrap().unwrap();
-    assert!(h.forwarded_at.is_none(), "delivered messages should not get forwarded_at");
+    assert!(h.forwarded_at.is_none(), "done messages should not get forwarded_at");
 }
 
 #[test]
@@ -446,14 +446,14 @@ fn pending_excludes_held() {
 }
 
 #[test]
-fn pending_excludes_delivered() {
+fn pending_excludes_done() {
     let store = test_store();
     let id = store.create_message(make_message("VK2DOT", message::Type::Traffic), "nts").unwrap();
     let r1 = remote("W1AW");
     store.enqueue_for_remotes(id, vec![r1], at(500)).unwrap();
     assert_eq!(store.pending_for_remote(&r1).unwrap(), vec![id]);
 
-    store.mark_delivered(id).unwrap();
+    store.mark_done(id).unwrap();
     assert!(store.pending_for_remote(&r1).unwrap().is_empty());
 }
 
@@ -534,25 +534,6 @@ fn purge_deletes_queue_entries() {
     assert!(store.get_header(id).unwrap().is_none());
 }
 
-/// The D command marks a message as delivered (NTS traffic delivery
-/// confirmation).  Verify the full cycle: create → mark_delivered →
-/// delivered = true and status = Delivered.
-#[test]
-fn d_command_marks_delivered() {
-    let store = test_store();
-    let id = store.create_message(make_message("VK2DOT", message::Type::Traffic), "nts").unwrap();
-    let h = store.get_header(id).unwrap().unwrap();
-    assert!(!h.delivered);
-    assert_eq!(h.status(), message::Status::New);
-
-    store.mark_delivered(id).unwrap();
-    let h = store.get_header(id).unwrap().unwrap();
-    assert!(h.delivered);
-    assert_eq!(h.status(), message::Status::Delivered);
-    // Read state is independent — should still be false.
-    assert!(!h.read());
-}
-
 /// Full lifecycle: create → route to 2 remotes → confirm both →
 /// forwarded_at set → verify all attributes independent.
 #[test]
@@ -586,7 +567,7 @@ fn full_lifecycle() {
     assert!(h.read(), "read should still be true");
     assert!(!h.killed);
     assert!(!h.held);
-    assert!(!h.delivered);
+    assert!(!h.done);
     assert_eq!(h.status(), message::Status::Forwarded);
 }
 
@@ -787,17 +768,17 @@ fn a_reroute_takes_back_what_was_routed_and_not_sent_and_leaves_the_rest() {
     let old = station::Id::parse("N0OLD").unwrap();
     let create =
         || store.create_message(make_message("VK2DOT", message::Type::Personal), "a").unwrap();
-    let (queued, sent, killed, delivered, never, local) =
+    let (queued, sent, killed, done, never, local) =
         (create(), create(), create(), create(), create(), create());
     for id in [queued, sent, killed] {
         store.enqueue_and_mark_routed(id, vec![old], at(1000)).unwrap();
     }
-    for id in [delivered, local] {
+    for id in [done, local] {
         store.enqueue_and_mark_routed(id, vec![], at(1000)).unwrap();
     }
     store.confirm_sent(sent, &old, at(2000)).unwrap();
     store.kill_message(killed).unwrap();
-    store.mark_delivered(delivered).unwrap();
+    store.mark_done(done).unwrap();
 
     assert_eq!(store.unroute_unsent().unwrap(), vec![queued, local]);
     assert_eq!(store.unrouted().unwrap(), vec![queued, never, local]);

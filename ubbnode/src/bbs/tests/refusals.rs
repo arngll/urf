@@ -83,14 +83,6 @@ async fn a_user_may_not_restore_a_message_of_anothers() {
 }
 
 #[tokio::test]
-async fn a_user_may_not_mark_anothers_traffic_delivered() {
-    let t = with_a_message_for_k1abc(message::Type::Traffic).await;
-    let refused = say(&mut t.ui("N7LEM"), "DELIV K1ABC/1").await;
-    assert_eq!(refused, said("Not authorized to deliver this message.\n"));
-    assert!(!header(&t).await.delivered);
-}
-
-#[tokio::test]
 async fn a_user_may_not_reply_to_copy_or_download_a_message_of_anothers() {
     let t = with_a_message_for_k1abc(message::Type::Personal).await;
     let mut ui = t.ui("N7LEM");
@@ -109,7 +101,6 @@ async fn a_message_that_is_not_there_is_said_to_be_missing_by_each_command() {
     assert_eq!(say(&mut ui, "R 1").await, not_found);
     assert_eq!(say(&mut ui, "K 1").await, not_found);
     assert_eq!(say(&mut ui, "UNK 1").await, not_found);
-    assert_eq!(say(&mut ui, "DELIV 1").await, not_found);
     let no_such = said("No such message.\n");
     assert_eq!(say(&mut ui, "SR 1").await, no_such);
     assert_eq!(say(&mut ui, "SC 1 VK2DOT").await, no_such);

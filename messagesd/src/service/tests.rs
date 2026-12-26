@@ -23,6 +23,7 @@ mod filing;
 mod forward;
 mod listings;
 mod requester;
+mod traffic;
 
 const NOW: Timestamp = Timestamp::constant(1_700_000_000, 250_000_000);
 
@@ -91,7 +92,7 @@ async fn a_message_created_through_the_client_is_read_back_whole() {
             attachments: vec![descriptor],
             killed: false,
             held: true,
-            delivered: false,
+            done: false,
         })
     );
     assert_eq!(
@@ -132,10 +133,6 @@ async fn each_mark_is_seen_in_the_header() {
     assert!(header().await.killed);
     messages.unkill_message(id, Requester::Station).await.unwrap();
     assert!(!header().await.killed);
-    messages.mark_delivered(id, Requester::Station).await.unwrap();
-    assert!(header().await.delivered);
-    messages.kill_message(id, Requester::Station).await.unwrap();
-    assert!(header().await.killed);
 }
 
 #[tokio::test]

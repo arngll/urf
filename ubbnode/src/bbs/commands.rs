@@ -1199,7 +1199,6 @@ mod tests {
         assert_eq!(bound("mark"), BbsCommands::Sequences);
         assert_eq!(bound("area"), BbsCommands::Area(None));
         assert_eq!(bound("ar wx"), BbsCommands::Area(Some(TypedArea::Named(area("WX")))));
-        assert_eq!(bound("deliv 5"), BbsCommands::Delivered { which: vec![selected("AX25/5")] });
         assert_eq!(bound("quit"), BbsCommands::Bye);
         assert_eq!(bound("o"), BbsCommands::Operator, "O asks for a person, as JNOS has it");
         assert_eq!(bound("node"), BbsCommands::Node);

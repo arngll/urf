@@ -4,9 +4,10 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use super::*;
 use message::Selection;
-use message::Type::{Bulletin, Personal};
+use message::Type::{Bulletin, Personal, Traffic};
 use message::sequence::Name as SequenceName;
 use messagesd_client::message::{AreaCounts, Requester, Scope, SequenceMark};
+use messagesd_client::traffic::Act;
 use proptest::prelude::*;
 use urf::station::testing::who;
 use urf_mail::message::testing::{NOW, area, name, new_message, selected};
@@ -17,6 +18,14 @@ fn user(call: &str) -> Requester {
 
 fn sysop() -> Requester {
     Requester::Sysop(who("N0SYS"))
+}
+
+fn handler() -> Requester {
+    Requester::Handler(who("KZ2X"))
+}
+
+fn tag(store: &Handle, which: &str) {
+    store.record(&name(which).into(), Act::Tagged, handler(), NOW).unwrap();
 }
 
 fn made(path: &str) -> message::MadeArea {
@@ -385,6 +394,52 @@ fn a_filed_message_that_is_removed_for_good_leaves_its_made_area() {
     assert_eq!(places(&store, 2), [] as [String; 0]);
     assert_eq!(areas_under(&store, "KZ2X"), [counts("KZ2X/SAVED", 0, 0)]);
     assert_eq!(file(&store, "KZ2X/1", "KZ2X/SAVED").unwrap(), ["/KZ2X/SAVED/2"]);
+}
+
+#[test]
+fn nobody_files_moves_unfiles_or_discards_a_radiogram() {
+    let store = test_store();
+    send(&store, Traffic, "KZ2X", "KZ2X");
+    store.make_area(&made("KZ2X/SAVED"), user("KZ2X")).unwrap();
+    let (own, saved) = (area("KZ2X"), area("KZ2X/SAVED"));
+    let which = [name("KZ2X/1")];
+    for requester in [user("KZ2X"), handler(), sysop()] {
+        let answers = [
+            store.file(&which, &saved, requester).map(drop),
+            store.move_to(&which, &saved, requester).map(drop),
+            store.unfile(&which, requester),
+            store.discard(&own, &[message::Id(1)], requester),
+        ];
+        for answer in answers {
+            assert_eq!(answer.unwrap_err().to_string(), "message 1 is not this user's");
+        }
+    }
+    assert_eq!(places(&store, 1), ["/KZ2X/1", "/KZ2X/SENT/1"]);
+    assert!(!killed(&store, 1));
+}
+
+#[test]
+fn a_message_that_is_tagged_as_a_radiogram_is_left_only_in_the_areas_its_header_gives_it() {
+    let store = mail_for_kz2x();
+    move_to(&store, "KZ2X/1", "KZ2X/SAVED").unwrap();
+    file(&store, "WX/1", "KZ2X/SAVED").unwrap();
+    mark_seen(&store, "KZ2X/SAVED/1-2", user("KZ2X"));
+    tag(&store, "KZ2X/SAVED/1");
+    tag(&store, "WX/1");
+    assert_eq!(places(&store, 1), ["/KZ2X/3", "/W1AW/SENT/1"]);
+    assert_eq!(places(&store, 2), ["/WX/1", "/W1AW/SENT/2"]);
+    assert!(store.sequences(&who("KZ2X")).unwrap().is_empty());
+    store.remove_area(&made("KZ2X/SAVED"), user("KZ2X")).unwrap();
+}
+
+#[test]
+fn a_message_whose_tag_is_taken_off_can_be_filed_again() {
+    let store = mail_for_kz2x();
+    file(&store, "WX/1", "KZ2X/SAVED").unwrap();
+    tag(&store, "WX/1");
+    store.record(&name("WX/1").into(), Act::Untagged, handler(), NOW).unwrap();
+    assert_eq!(places(&store, 2), ["/WX/1", "/W1AW/SENT/2"]);
+    assert_eq!(file(&store, "WX/1", "KZ2X/SAVED").unwrap(), ["/KZ2X/SAVED/2"]);
 }
 
 const AREAS: [&str; 5] = ["/KZ2X", "/KZ2X/SENT", "/KZ2X/SAVED", "/KZ2X/SAVED/NETS", "/WX"];

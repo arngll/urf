@@ -60,7 +60,7 @@ fn a_header_has_all_that_the_store_knows_of_a_message_but_its_text() {
         }],
         killed: true,
         held: true,
-        delivered: true,
+        done: true,
     });
 }
 
@@ -89,7 +89,6 @@ fn a_mark_is_one_of_the_things_that_can_be_marked() {
     assert_eq!(mark(Mark::Killed(false)), [0x0a, 2, 0x08, 5, 0x10, 0]);
     assert_eq!(mark(Mark::Held(true)), [0x0a, 2, 0x08, 5, 0x18, 1]);
     assert_eq!(mark(Mark::Read(v1::ReadMark { at: None })), [0x0a, 2, 0x08, 5, 0x22, 0]);
-    assert_eq!(mark(Mark::Delivered(v1::Delivered {})), [0x0a, 2, 0x08, 5, 0x2a, 0]);
 }
 
 fn kz2x() -> v1::Requester {
@@ -107,6 +106,7 @@ fn a_request_about_a_message_says_which_and_who_it_is_for() {
         Requester::Sysop("KZ2X".into()),
         Requester::Anonymous(v1::Anonymous {}),
         Requester::Station(v1::Station {}),
+        Requester::Handler("KZ2X".into()),
     ] {
         round_trip(&v1::MarkRequest {
             message: Some(message.clone()),

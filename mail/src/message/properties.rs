@@ -15,7 +15,7 @@ fn status() -> impl Strategy<Value = Status> {
         Just(Status::Forwarded),
         Just(Status::Killed),
         Just(Status::Held),
-        Just(Status::Delivered),
+        Just(Status::Done),
     ]
 }
 

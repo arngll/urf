@@ -846,7 +846,7 @@ mod tests {
             Status::Forwarded,
             Status::Killed,
             Status::Held,
-            Status::Delivered,
+            Status::Done,
         ] {
             assert_eq!(Status::from_char(s.as_char()), Some(s));
         }
@@ -886,8 +886,8 @@ mod tests {
         assert_eq!(hdr.status(), Status::Read);
         hdr.forwarded_at = Some(ts(1_767_225_600));
         assert_eq!(hdr.status(), Status::Forwarded);
-        hdr.delivered = true;
-        assert_eq!(hdr.status(), Status::Delivered);
+        hdr.done = true;
+        assert_eq!(hdr.status(), Status::Done);
         hdr.held = true;
         assert_eq!(hdr.status(), Status::Held);
         hdr.killed = true;

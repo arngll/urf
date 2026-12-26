@@ -13,6 +13,7 @@ use urf_mail::message::{self, Selection};
 
 use super::*;
 use crate::fwd_history::{DestinationHistory, Outcome, PartnerStats};
+use crate::traffic::Refused;
 
 fn moment() -> impl Strategy<Value = Timestamp> {
     (-60_000_000_000i64..250_000_000_000, 0i32..1_000_000_000)
@@ -34,7 +35,7 @@ fn status() -> impl Strategy<Value = message::Status> {
         message::Status::Forwarded,
         message::Status::Killed,
         message::Status::Held,
-        message::Status::Delivered,
+        message::Status::Done,
     ])
 }
 
@@ -77,7 +78,7 @@ fn headers() -> impl Strategy<Value = message::Header> {
         prop::collection::vec(descriptor(), 0..3),
         any::<[bool; 3]>(),
     )
-        .prop_map(|(named, times, attachments, [killed, held, delivered])| {
+        .prop_map(|(named, times, attachments, [killed, held, done])| {
             let (id, msg_type, from, dst, bid, subject, body_length) = named;
             let (created, read_at, forwarded_at) = times;
             message::Header {
@@ -94,7 +95,7 @@ fn headers() -> impl Strategy<Value = message::Header> {
                 attachments,
                 killed,
                 held,
-                delivered,
+                done,
             }
         })
 }
@@ -341,9 +342,26 @@ fn a_mark_reads_back_as_it_was_and_one_left_out_is_refused() {
     );
 }
 
-fn requesters() -> [Requester; 4] {
+fn requesters() -> [Requester; 5] {
     let kz2x = station::testing::who("KZ2X");
-    [Requester::User(kz2x), Requester::Sysop(kz2x), Requester::Anonymous, Requester::Station]
+    [
+        Requester::User(kz2x),
+        Requester::Handler(kz2x),
+        Requester::Sysop(kz2x),
+        Requester::Anonymous,
+        Requester::Station,
+    ]
+}
+
+#[test]
+fn a_login_asks_as_the_sysop_or_else_as_a_traffic_handler_or_else_as_a_user() {
+    use userd_client::auth::Role::{Sysop, TrafficHandler};
+    let kz2x = station::testing::who("KZ2X");
+    let asks = |roles: &[_]| Requester::logged_in(kz2x, roles.iter().copied().collect());
+    assert_eq!(asks(&[]), Requester::User(kz2x));
+    assert_eq!(asks(&[TrafficHandler]), Requester::Handler(kz2x));
+    assert_eq!(asks(&[Sysop]), Requester::Sysop(kz2x));
+    assert_eq!(asks(&[Sysop, TrafficHandler]), Requester::Sysop(kz2x));
 }
 
 #[test]
@@ -414,11 +432,21 @@ fn an_outcome_reads_back_as_it_was() {
 fn each_refusal_reaches_the_client_as_the_error_it_was() {
     let bid = message::Bid::new("1_N7LEM").unwrap();
     let three = message::Id(3);
+    let w1aw = station::testing::who("W1AW");
+    let radiogram = |why| Refusal::Radiogram { id: three, why };
     for (refused, code) in [
         (Refusal::NotFound(three), Code::NotFound),
         (Refusal::NoneAt(name("KZ2X/SENT/7")), Code::NotFound),
         (Refusal::NotYours(three), Code::PermissionDenied),
         (Refusal::WrongState(three), Code::FailedPrecondition),
+        (Refusal::NotAHandler, Code::PermissionDenied),
+        (radiogram(Refused::TaggedAlready), Code::FailedPrecondition),
+        (radiogram(Refused::NotARadiogram), Code::FailedPrecondition),
+        (radiogram(Refused::NotWaiting), Code::FailedPrecondition),
+        (radiogram(Refused::ClaimedBy(w1aw)), Code::FailedPrecondition),
+        (radiogram(Refused::NotClaimed), Code::FailedPrecondition),
+        (radiogram(Refused::NoDisposition), Code::FailedPrecondition),
+        (radiogram(Refused::Done), Code::FailedPrecondition),
         (Refusal::NoAttachment { id: three, index: 2 }, Code::NotFound),
         (Refusal::NextIdTaken { wanted: three, max: message::Id(9) }, Code::FailedPrecondition),
         (Refusal::DuplicateBid(bid), Code::AlreadyExists),

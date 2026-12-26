@@ -30,7 +30,7 @@ enum Op {
     Unhold(u32),
     MarkRead(u32, Timestamp),
     MarkUnread(u32),
-    MarkDelivered(u32),
+    MarkDone(u32),
     Route(u32, Vec<usize>, Timestamp),
     Enqueue(u32, Vec<usize>, Timestamp),
     ConfirmSent(u32, usize, Timestamp),
@@ -109,7 +109,7 @@ fn op() -> impl Strategy<Value = Op> {
         1 => id.clone().prop_map(Op::Unhold),
         2 => (id.clone(), timestamp()).prop_map(|(id, at)| Op::MarkRead(id, at)),
         1 => id.clone().prop_map(Op::MarkUnread),
-        1 => id.clone().prop_map(Op::MarkDelivered),
+        1 => id.clone().prop_map(Op::MarkDone),
         3 => (id.clone(), remotes.clone(), timestamp())
             .prop_map(|(id, remotes, at)| Op::Route(id, remotes, at)),
         1 => (id.clone(), remotes, timestamp())
@@ -140,6 +140,7 @@ struct Model {
     bids: BTreeMap<String, Timestamp>,
     next: Option<u32>,
     queue: BTreeSet<(String, u32)>,
+    past: u32,
 }
 
 fn remote(index: usize) -> station::Id {
@@ -148,7 +149,7 @@ fn remote(index: usize) -> station::Id {
 
 impl Model {
     fn max_id(&self) -> u32 {
-        self.messages.keys().next_back().copied().unwrap_or(0)
+        self.messages.keys().next_back().copied().unwrap_or(0).max(self.past)
     }
 
     fn next_id(&self) -> u32 {
@@ -208,7 +209,7 @@ impl Model {
             attachments: Vec::new(),
             killed: false,
             held: new.held,
-            delivered: false,
+            done: false,
         };
         self.messages.insert(id, Message { header, places, body: body.to_owned(), routed: false });
         self.next = Some(id + 1);
@@ -232,7 +233,7 @@ impl Model {
         }
         self.change(id, |m| {
             let h = &mut m.header;
-            if h.forwarded_at.is_none() && !h.killed && !h.delivered {
+            if h.forwarded_at.is_none() && !h.killed && !h.done {
                 h.forwarded_at = Some(now);
             }
         });
@@ -243,10 +244,7 @@ impl Model {
             .messages
             .iter()
             .filter(|(_, m)| {
-                m.routed
-                    && m.header.forwarded_at.is_none()
-                    && !m.header.killed
-                    && !m.header.delivered
+                m.routed && m.header.forwarded_at.is_none() && !m.header.killed && !m.header.done
             })
             .map(|(&id, _)| id)
             .collect();
@@ -261,7 +259,10 @@ impl Model {
         let purged: Vec<u32> =
             self.messages.iter().filter(|(_, m)| m.header.killed).map(|(&id, _)| id).collect();
         for id in &purged {
-            self.messages.remove(id);
+            let removed = self.messages.remove(id).unwrap().header;
+            if removed.done || removed.msg_type == message::Type::Traffic {
+                self.past = self.past.max(*id);
+            }
             self.queue.retain(|(_, queued)| queued != id);
         }
         let cutoff = now - max_age;
@@ -354,9 +355,9 @@ fn apply(op: &Op, model: &mut Model, subject: &mut Subject) -> Result<(), TestCa
             let want = model.mark(*n, |m| m.header.read_at = None);
             prop_assert_eq!(outcome(store.mark_unread(id(*n))), want);
         }
-        Op::MarkDelivered(n) => {
-            let want = model.mark(*n, |m| m.header.delivered |= !m.header.killed);
-            prop_assert_eq!(outcome(store.mark_delivered(id(*n))), want);
+        Op::MarkDone(n) => {
+            let want = model.mark(*n, |m| m.header.done = true);
+            prop_assert_eq!(outcome(store.mark_done(id(*n))), want);
         }
         Op::Route(n, rs, at) => {
             let want = if model.enqueue(*n, rs) {
@@ -452,7 +453,7 @@ fn agree(model: &Model, store: &Handle) -> Result<(), TestCaseError> {
             .filter(|(at, _)| *at == remote(r).to_string())
             .filter(|(_, id)| {
                 let h = &model.messages[id].header;
-                !h.killed && !h.held && !h.delivered
+                !h.killed && !h.held && !h.done
             })
             .map(|(_, id)| message::Id(*id))
             .collect();

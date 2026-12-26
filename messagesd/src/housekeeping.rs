@@ -183,12 +183,7 @@ mod tests {
                 store.kill_by_ids(&[id], Requester::Station).unwrap();
             }
         }
-        let mut expired = store.expired(&config.lifetimes(now)).unwrap();
-        for found in &mut expired {
-            let given = headers.iter().find(|h| h.id == found.header.id).unwrap();
-            found.header.delivered = given.delivered;
-        }
-        expire(&expired, now)
+        expire(&store.expired(&config.lifetimes(now)).unwrap(), now)
     }
 
     fn secs(s: i64) -> SignedDuration {
@@ -437,16 +432,15 @@ mod tests {
     }
 
     #[test]
-    fn a_personal_message_that_was_read_forwarded_or_delivered_expires_without_a_report() {
+    fn a_personal_message_that_was_read_or_forwarded_expires_without_a_report() {
         let now = ts(100_000);
         let config = HousekeepingConfig { personal: secs(3000), ..Default::default() };
         let old = |id| make_header(message::Id(id), message::Type::Personal, ts(90_000));
         let read = message::Header { read_at: Some(ts(91_000)), ..old(1) };
         let forwarded = message::Header { forwarded_at: Some(ts(91_000)), ..old(2) };
-        let delivered = message::Header { delivered: true, ..old(3) };
 
-        let expiry = expire_in_store(&[read, forwarded, delivered], &config, now);
-        assert_eq!(expiry.ids, vec![message::Id(1), message::Id(2), message::Id(3)]);
+        let expiry = expire_in_store(&[read, forwarded], &config, now);
+        assert_eq!(expiry.ids, vec![message::Id(1), message::Id(2)]);
         assert_eq!(expiry.non_delivery_reports.len(), 0);
     }
 

@@ -3,8 +3,8 @@
 use messagesd_client::delivery::Accepted;
 use messagesd_client::forward::Rejection;
 use messagesd_client::message::{
-    Attached, DeliverResult, Holding, KillResult, MessageContent, Read, Requester, Scope,
-    SequenceMark, UnkillResult,
+    Attached, Holding, KillResult, MessageContent, Read, Requester, Scope, SequenceMark,
+    UnkillResult,
 };
 use urf::station::testing::id;
 use urf_mail::Delivery;
@@ -27,6 +27,10 @@ fn addressee() -> Requester {
 
 fn third_user() -> Requester {
     Requester::User(who("VK2DOT"))
+}
+
+fn handler() -> Requester {
+    Requester::Handler(who("K1ABC"))
 }
 
 fn sysop() -> Requester {
@@ -148,13 +152,23 @@ async fn a_bulletin_is_read_by_a_reader_who_has_not_logged_in() {
 }
 
 #[tokio::test]
-async fn a_traffic_message_is_read_by_its_sender() {
-    One::stored(Type::Traffic).await.may_be_read_by(sender()).await;
+async fn a_traffic_message_is_not_read_by_its_sender() {
+    One::stored(Type::Traffic).await.may_not_be_read_by(sender()).await;
 }
 
 #[tokio::test]
-async fn a_traffic_message_is_read_by_its_addressee() {
-    One::stored(Type::Traffic).await.may_be_read_by(addressee()).await;
+async fn a_traffic_message_is_not_read_by_its_addressee() {
+    One::stored(Type::Traffic).await.may_not_be_read_by(addressee()).await;
+}
+
+#[tokio::test]
+async fn a_traffic_message_is_read_by_a_traffic_handler() {
+    One::stored(Type::Traffic).await.may_be_read_by(handler()).await;
+}
+
+#[tokio::test]
+async fn a_personal_message_is_not_read_by_a_traffic_handler_who_neither_sent_nor_received_it() {
+    One::stored(Type::Personal).await.may_not_be_read_by(handler()).await;
 }
 
 #[tokio::test]
@@ -306,8 +320,14 @@ async fn a_bulletin_is_not_killed_or_unkilled_by_a_reader_who_has_not_logged_in(
 }
 
 #[tokio::test]
-async fn a_traffic_message_is_killed_and_unkilled_by_its_addressee() {
-    killed_by(Type::Traffic, addressee()).await;
+async fn a_traffic_message_is_killed_and_unkilled_by_the_sysop() {
+    killed_by(Type::Traffic, sysop()).await;
+}
+
+#[tokio::test]
+async fn a_traffic_message_is_not_killed_or_unkilled_by_its_addressee_or_a_traffic_handler() {
+    not_killed_by(Type::Traffic, addressee()).await;
+    not_killed_by(Type::Traffic, handler()).await;
 }
 
 #[tokio::test]
@@ -321,73 +341,6 @@ async fn a_message_that_is_not_there_is_neither_killed_nor_unkilled() {
     let nine = message::Id(9);
     assert_eq!(one.messages.kill_message(nine, sysop()).await.unwrap(), KillResult::NotFound);
     assert_eq!(one.messages.unkill_message(nine, sysop()).await.unwrap(), UnkillResult::NotFound);
-}
-
-async fn delivered_by(requester: Requester) {
-    let one = One::stored(Type::Traffic).await;
-    assert_eq!(
-        one.messages.mark_delivered(ONE, requester).await.unwrap(),
-        DeliverResult::Delivered
-    );
-    assert!(one.header().await.delivered);
-}
-
-async fn not_delivered_by(kind: Type, requester: Requester, refusal: DeliverResult) {
-    let one = One::stored(kind).await;
-    assert_eq!(one.messages.mark_delivered(name("KZ2X/1"), requester).await.unwrap(), refusal);
-    assert_eq!(one.header().await, One::untouched(kind));
-}
-
-#[tokio::test]
-async fn a_traffic_message_is_marked_delivered_by_its_addressee() {
-    delivered_by(addressee()).await;
-}
-
-#[tokio::test]
-async fn a_traffic_message_is_marked_delivered_by_the_sysop() {
-    delivered_by(sysop()).await;
-}
-
-#[tokio::test]
-async fn a_traffic_message_is_marked_delivered_by_the_station() {
-    delivered_by(Requester::Station).await;
-}
-
-#[tokio::test]
-async fn a_traffic_message_is_not_marked_delivered_by_its_sender() {
-    not_delivered_by(Type::Traffic, sender(), DeliverResult::NotYours).await;
-}
-
-#[tokio::test]
-async fn a_traffic_message_is_not_marked_delivered_by_a_third_user() {
-    not_delivered_by(Type::Traffic, third_user(), DeliverResult::NotYours).await;
-}
-
-#[tokio::test]
-async fn a_traffic_message_is_not_marked_delivered_by_a_reader_who_has_not_logged_in() {
-    not_delivered_by(Type::Traffic, Requester::Anonymous, DeliverResult::NotYours).await;
-}
-
-#[tokio::test]
-async fn a_personal_message_is_not_marked_delivered_by_its_addressee() {
-    not_delivered_by(Type::Personal, addressee(), DeliverResult::NotTraffic).await;
-}
-
-#[tokio::test]
-async fn a_personal_message_is_not_marked_delivered_by_the_sysop() {
-    not_delivered_by(Type::Personal, sysop(), DeliverResult::NotTraffic).await;
-}
-
-#[tokio::test]
-async fn a_bulletin_is_not_marked_delivered_by_the_sysop() {
-    not_delivered_by(Type::Bulletin, sysop(), DeliverResult::NotTraffic).await;
-}
-
-#[tokio::test]
-async fn a_message_that_is_not_there_is_not_marked_delivered() {
-    let one = One::stored(Type::Traffic).await;
-    let absent = one.messages.mark_delivered(message::Id(9), sysop()).await.unwrap();
-    assert_eq!(absent, DeliverResult::NotFound);
 }
 
 async fn held_by(kind: Type, requester: Requester) {

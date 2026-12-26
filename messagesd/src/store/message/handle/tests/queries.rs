@@ -142,11 +142,32 @@ fn the_sysop_sees_every_message_and_one_at_an_address_is_an_email() {
 #[test]
 fn a_killed_scope_selects_among_the_killed_messages_only() {
     let store = mailbox();
-    let picked = |which: Selection| ids(&store.select(&which, &scope(false, true), NOW).unwrap());
+    let picked = |which: Selection| ids(&store.select(&which, &scope(true, true), NOW).unwrap());
     assert_eq!(picked(Selection::All), [7]);
     assert_eq!(picked(Selection::Status(message::Status::Killed)), [7]);
     assert_eq!(picked(Selection::Kind(message::Type::Traffic)), [7]);
     assert_eq!(picked(Selection::Kind(message::Type::Personal)), Vec::<u32>::new());
+}
+
+#[test]
+fn traffic_is_selected_by_a_handler_and_by_no_other_user_not_its_sender_or_its_addressee() {
+    use message::Type::{Bulletin, Personal, Traffic};
+    let store = test_store();
+    for (kind, to) in
+        [(Traffic, "N7LEM"), (Personal, "N7LEM"), (Bulletin, "WX"), (Personal, "K1ABC")]
+    {
+        store.create_message(new(kind, "W1AW", dst(to, ""), NOW), "").unwrap();
+    }
+    let picked = |requester| {
+        let scope = Scope { requester, killed: false };
+        ids(&store.select(&Selection::All, &scope, NOW).unwrap())
+    };
+    assert_eq!(picked(Requester::User(who("N7LEM"))), [2, 3]);
+    assert_eq!(picked(Requester::User(who("W1AW"))), [2, 3, 4]);
+    assert_eq!(picked(Requester::Handler(who("KZ2X"))), [1, 3]);
+    assert_eq!(picked(Requester::Handler(who("N7LEM"))), [1, 2, 3]);
+    assert_eq!(picked(Requester::Sysop(who("KZ2X"))), [1, 2, 3, 4]);
+    assert_eq!(picked(Requester::Anonymous), [3]);
 }
 
 #[test]
@@ -165,18 +186,18 @@ fn a_message_is_in_the_one_status_it_shows() {
         store.enqueue_for_remotes(message::Id(id), vec![partner], NOW).unwrap();
         store.confirm_sent(message::Id(id), &partner, NOW).unwrap();
     }
-    store.mark_delivered(message::Id(4)).unwrap();
-    store.mark_delivered(message::Id(5)).unwrap();
+    store.mark_done(message::Id(4)).unwrap();
+    store.mark_done(message::Id(5)).unwrap();
     store.hold_message(message::Id(5)).unwrap();
     store.kill_message(message::Id(6)).unwrap();
 
     let picked = |status, killed| {
-        ids(&store.select(&Selection::Status(status), &scope(false, killed), NOW).unwrap())
+        ids(&store.select(&Selection::Status(status), &scope(true, killed), NOW).unwrap())
     };
     assert_eq!(picked(message::Status::New, false), [1]);
     assert_eq!(picked(message::Status::Read, false), [2]);
     assert_eq!(picked(message::Status::Forwarded, false), [3]);
-    assert_eq!(picked(message::Status::Delivered, false), [4]);
+    assert_eq!(picked(message::Status::Done, false), [4]);
     assert_eq!(picked(message::Status::Held, false), [5]);
     assert_eq!(picked(message::Status::Killed, true), [6]);
 }

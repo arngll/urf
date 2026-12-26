@@ -66,6 +66,13 @@ async fn a_request_is_for_the_sysop_when_the_session_has_proved_it() {
 }
 
 #[tokio::test]
+async fn a_request_is_for_a_traffic_handler_when_the_session_has_proved_one() {
+    let bbs = TestBbs::new().bbs("N7LEM");
+    let handler = Proven::Callsign(Role::TrafficHandler.into());
+    assert_eq!(bbs.requester(handler), Requester::Handler(who("N7LEM")));
+}
+
+#[tokio::test]
 async fn a_request_is_for_a_user_when_the_session_has_not_proved_the_sysop() {
     let bbs = TestBbs::new().bbs("N7LEM");
     assert_eq!(bbs.requester(Proven::Nothing), Requester::User(who("N7LEM")));

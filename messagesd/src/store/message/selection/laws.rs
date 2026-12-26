@@ -47,7 +47,7 @@ fn header() -> impl Strategy<Value = message::Header> {
                 forwarded_at,
                 killed: flags.0,
                 held: flags.1,
-                delivered: flags.2,
+                done: flags.2,
                 ..urf_mail::message::testing::header(0, msg_type, from, "", "", created)
             }
         })
@@ -92,7 +92,7 @@ fn shown(stored: &[Stored], which: &Selection, requester: &Requester, killed: bo
     let open = |place: &&message::Name| match place.area.owner() {
         None => true,
         Some(owner) => match requester {
-            Requester::User(operator) => owner == operator.as_str(),
+            Requester::User(operator) | Requester::Handler(operator) => owner == operator.as_str(),
             Requester::Sysop(_) | Requester::Station => true,
             Requester::Anonymous => false,
         },
@@ -264,7 +264,7 @@ fn leaf() -> impl Strategy<Value = Selection> {
             message::Status::Forwarded,
             message::Status::Killed,
             message::Status::Held,
-            message::Status::Delivered,
+            message::Status::Done,
         ])
         .prop_map(Selection::Status),
         prop::option::of(prop::sample::select(CALLS))
@@ -335,8 +335,8 @@ fn stored(all: &[Stored], sequences: &Sequences) -> Handle {
             messages.enqueue_for_remotes(id, vec![partner], forwarded_at).unwrap();
             messages.confirm_sent(id, &partner, forwarded_at).unwrap();
         }
-        if h.delivered {
-            messages.mark_delivered(id).unwrap();
+        if h.done {
+            messages.mark_done(id).unwrap();
         }
         if h.held {
             messages.hold_message(id).unwrap();
@@ -731,67 +731,67 @@ fn evaluate(reader: &Reader, which: &Selection, all: &[Shown]) -> Vec<Shown> {
 fn a_listing_has_what_a_reference_evaluator_picks_from_the_headers_it_reads() {
     let written = (odd_header(), any::<[bool; 5]>(), filing());
     let messages = (prop::collection::vec(written, 0..24), sequences());
-    let reader = (prop::sample::select(OPERATORS), any::<bool>());
+    let reader = (
+        prop::sample::select(OPERATORS),
+        prop::sample::select(vec![None, Some(Role::TrafficHandler), Some(Role::Sysop)]),
+    );
     let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
     let _entered = runtime.enter();
     runner()
-        .run(
-            &(odd_selection(), messages, reader),
-            |(which, (written, sequences), (call, sysop))| {
-                let Served { client, stores } = served();
-                let store = stores.messages;
-                let roles = if sysop { Role::Sysop.into() } else { Roles::default() };
-                let requester = Requester::logged_in(station::Callsign::of(call).unwrap(), roles);
-                let partner = station::Id::try_from("W1AW").unwrap();
-                for user in OPERATORS {
-                    let saved = saved_by(user).try_into().unwrap();
-                    store.make_area(&saved, Requester::Station).unwrap();
+        .run(&(odd_selection(), messages, reader), |(which, (written, sequences), (call, role))| {
+            let Served { client, stores } = served();
+            let store = stores.messages;
+            let roles: Roles = role.into_iter().collect();
+            let requester = Requester::logged_in(station::Callsign::of(call).unwrap(), roles);
+            let partner = station::Id::try_from("W1AW").unwrap();
+            for user in OPERATORS {
+                let saved = saved_by(user).try_into().unwrap();
+                store.make_area(&saved, Requester::Station).unwrap();
+            }
+            let written: Vec<(message::Id, [bool; 5])> = written
+                .into_iter()
+                .map(|(new, status, filing)| {
+                    let id = store.create_message(new, "").unwrap();
+                    file(&store, id, filing);
+                    (id, status)
+                })
+                .collect();
+            mark_all(&store, call, &sequences);
+            for (id, [read, forwarded, done, held, killed]) in written {
+                if read {
+                    store.mark_read(id, NOW).unwrap();
                 }
-                let written: Vec<(message::Id, [bool; 5])> = written
-                    .into_iter()
-                    .map(|(new, status, filing)| {
-                        let id = store.create_message(new, "").unwrap();
-                        file(&store, id, filing);
-                        (id, status)
-                    })
-                    .collect();
-                mark_all(&store, call, &sequences);
-                for (id, [read, forwarded, delivered, held, killed]) in written {
-                    if read {
-                        store.mark_read(id, NOW).unwrap();
-                    }
-                    if forwarded {
-                        store.enqueue_for_remotes(id, vec![partner], NOW).unwrap();
-                        store.confirm_sent(id, &partner, NOW).unwrap();
-                    }
-                    if delivered {
-                        store.mark_delivered(id).unwrap();
-                    }
-                    if held {
-                        store.hold_message(id).unwrap();
-                    }
-                    if killed {
-                        store.kill_message(id).unwrap();
-                    }
+                if forwarded {
+                    store.enqueue_for_remotes(id, vec![partner], NOW).unwrap();
+                    store.confirm_sent(id, &partner, NOW).unwrap();
                 }
-                let reader = Reader { call, requester, sequences };
-                let stored: Vec<Stored> = store
-                    .all_headers()
-                    .unwrap()
-                    .into_iter()
-                    .map(|header| Stored { places: store.places(header.id).unwrap(), header })
-                    .collect();
-                let expected = reference(&reader, &which, &stored);
-                let scope = Scope { requester, killed: which.killed() };
-                let selected: Vec<(message::Id, message::Name)> = runtime
-                    .block_on(client.messages.select(&which, &scope))
-                    .unwrap()
-                    .into_iter()
-                    .map(|entry| (entry.header.id, entry.name))
-                    .collect();
-                prop_assert_eq!(selected, expected, "{}", which);
-                Ok(())
-            },
-        )
+                if done {
+                    store.mark_done(id).unwrap();
+                }
+                if held {
+                    store.hold_message(id).unwrap();
+                }
+                if killed {
+                    store.kill_message(id).unwrap();
+                }
+            }
+            let reader = Reader { call, requester, sequences };
+            let stored: Vec<Stored> = store
+                .all_headers()
+                .unwrap()
+                .into_iter()
+                .map(|header| Stored { places: store.places(header.id).unwrap(), header })
+                .collect();
+            let expected = reference(&reader, &which, &stored);
+            let scope = Scope { requester, killed: which.killed() };
+            let selected: Vec<(message::Id, message::Name)> = runtime
+                .block_on(client.messages.select(&which, &scope))
+                .unwrap()
+                .into_iter()
+                .map(|entry| (entry.header.id, entry.name))
+                .collect();
+            prop_assert_eq!(selected, expected, "{}", which);
+            Ok(())
+        })
         .unwrap();
 }

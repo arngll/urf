@@ -156,7 +156,6 @@ fn the_definitions_name_the_fbb_set_with_its_abbreviations() {
             "READ",
             "KILL",
             "UNKILL",
-            "DELIVERED",
             "MARK",
             "LIST",
             "LC",
@@ -475,7 +474,7 @@ async fn read_gives_each_message_by_itself_and_marks_none_until_it_is_shown() {
 }
 
 #[tokio::test]
-async fn read_kill_unkill_and_delivered_take_numbers_apart_as_linbpq_does() {
+async fn read_kill_and_unkill_take_numbers_apart_as_linbpq_does() {
     let mut ui = make_text_ui();
     compose(&mut ui, "/N7LEM/SENT/1", "VK2DOT", "One", "a").await;
     compose(&mut ui, "/N7LEM/SENT/2", "VK2DOT", "Two", "b").await;
@@ -495,12 +494,6 @@ async fn read_kill_unkill_and_delivered_take_numbers_apart_as_linbpq_does() {
     assert_eq!(
         say(&mut ui, "UNK VK2DOT/1 VK2DOT/3").await,
         said("Message /VK2DOT/1 restored.\nMessage /VK2DOT/3 restored.\n")
-    );
-    assert_eq!(
-        say(&mut ui, "DELIV VK2DOT/1 VK2DOT/2-3").await,
-        said(
-            "Message /VK2DOT/1 is not traffic.\nMessage /VK2DOT/2 is not traffic.\nMessage /VK2DOT/3 is not traffic.\n"
-        )
     );
 }
 
