@@ -5652,6 +5652,112 @@ fn a_link_that_quiesces_disconnects_once_what_was_written_is_acknowledged_and_sa
     assert_eq!(session.try_recv(), Some(Received::Closed(Closed::DaemonShutdown)));
 }
 
+fn answers(lt: &mut LinkThread, frame_tx: &FrameTx, kind: Unnumbered) {
+    deliver(lt, frame_tx, &Frame::response_u(id("NJ7P"), id("N7LEM"), kind, Final::Final));
+}
+
+fn quiescing_with_text_out()
+-> (LinkThread, FrameTx, crossbeam_channel::Receiver<crate::port::Leaving>, session::Session) {
+    let (mut lt, frame_tx, port_rx, mut session) = connected_with_session();
+    assert_eq!(session.try_recv(), Some(up()));
+    session.send(Pid::NoLayer3, Bytes::from_static(b"73")).unwrap();
+    lt.process_requests();
+    assert_eq!(i_frame_info(&port_rx), b"73");
+    told_to_quiesce(&mut lt);
+    assert_eq!(controls(&port_rx), vec![]);
+    (lt, frame_tx, port_rx, session)
+}
+
+#[test]
+fn a_link_the_far_end_never_answers_while_it_quiesces_says_packetd_is_stopping() {
+    let (mut lt, _frame_tx, _port_rx, mut session) = quiescing_with_text_out();
+    while let Some(at) = lt.timing.timers.at(TimerId::T1) {
+        assert_eq!(rest(&mut session), vec![]);
+        lt.fire_expired_timers_at(at);
+    }
+    assert_eq!(rest(&mut session), vec![Received::Closed(Closed::DaemonShutdown)]);
+}
+
+#[test]
+fn a_link_hung_up_on_before_it_quiesced_says_packetd_is_stopping() {
+    let (mut lt, frame_tx, port_rx, mut session) = connected_with_session();
+    assert_eq!(session.try_recv(), Some(up()));
+    session.disconnect().unwrap();
+    lt.process_requests();
+    assert_eq!(controls(&port_rx), vec![disc()]);
+
+    told_to_quiesce(&mut lt);
+    assert_eq!(controls(&port_rx), vec![], "the DISC is sent once");
+    answers(&mut lt, &frame_tx, Unnumbered::Ua);
+    assert_eq!(rest(&mut session), vec![Received::Closed(Closed::DaemonShutdown)]);
+}
+
+#[test]
+fn a_link_being_disconnected_as_idle_when_it_quiesces_says_packetd_is_stopping() {
+    let (mut lt, frame_tx, port_rx, mut session) = connected_with_session();
+    assert_eq!(session.try_recv(), Some(up()));
+    let up_at = lt.timing.last_data.expect("the link came up");
+    lt.reap_if_idle_at(up_at + KILL_TIMEOUT);
+    assert_eq!(controls(&port_rx), vec![disc()]);
+
+    told_to_quiesce(&mut lt);
+    answers(&mut lt, &frame_tx, Unnumbered::Ua);
+    assert_eq!(rest(&mut session), vec![Received::Closed(Closed::DaemonShutdown)]);
+}
+
+#[test]
+fn a_text_circuit_that_ends_before_its_link_while_the_link_quiesces_says_packetd_is_stopping() {
+    let ends_as_idle = |link: &mut Layer3| link.lt.reap_if_idle_at(Instant::now() + KILL_TIMEOUT);
+    let hangs_up = |link: &mut Layer3| {
+        link.text.disconnect().unwrap();
+        link.lt.process_requests();
+        link.hears(&peer_says(SupervisoryKind::Rr, 1));
+    };
+    for ends in [ends_as_idle, hangs_up] {
+        let mut link = Layer3::beside_text();
+        link.writes(Owner::Rose, &Bytes::from_static(b"plp"));
+        told_to_quiesce(&mut link.lt);
+        ends(&mut link);
+        assert_eq!(rest(&mut link.text), vec![Received::Closed(Closed::DaemonShutdown)]);
+        assert_eq!(rest(&mut link.rose), vec![]);
+    }
+}
+
+#[test]
+fn a_link_the_far_end_ends_while_it_quiesces_says_what_the_far_end_did() {
+    for (ends, why) in [
+        (disc_frame(), Closed::Normal),
+        (
+            Frame::response_u(id("NJ7P"), id("N7LEM"), Unnumbered::Dm, Final::NotFinal),
+            Closed::Reset,
+        ),
+    ] {
+        let (mut lt, frame_tx, _port_rx, mut session) = quiescing_with_text_out();
+        deliver(&mut lt, &frame_tx, &ends);
+        assert_eq!(rest(&mut session), vec![Received::Closed(why)]);
+    }
+}
+
+#[test]
+fn a_link_that_fails_while_it_quiesces_is_a_link_failure() {
+    let (mut lt, _frame_tx, _port_rx, mut session) = quiescing_with_text_out();
+    lt.handle_indication(Indication::Error { code: ErrorCode::V });
+    assert_eq!(rest(&mut session), vec![Received::Closed(Closed::LinkFailure)]);
+}
+
+#[test]
+fn a_link_let_go_after_a_frmr_when_it_quiesces_is_not_asked_for_again() {
+    let (mut lt, frame_tx, port_rx, mut session) = connected_with_session();
+    assert_eq!(session.try_recv(), Some(up()));
+    answers(&mut lt, &frame_tx, Unnumbered::Frmr);
+    assert_eq!(controls(&port_rx), vec![disc()]);
+
+    told_to_quiesce(&mut lt);
+    answers(&mut lt, &frame_tx, Unnumbered::Ua);
+    assert_eq!(controls(&port_rx), vec![]);
+    assert_eq!(rest(&mut session), vec![Received::Closed(Closed::DaemonShutdown)]);
+}
+
 #[test]
 fn a_link_with_no_session_that_quiesces_disconnects_at_once() {
     let (mut lt, frame_tx, port_rx, _mgmt_rx) = test_link_thread();
