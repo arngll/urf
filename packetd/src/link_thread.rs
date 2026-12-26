@@ -200,7 +200,7 @@ struct Queued {
     /// window takes one piece at a time and refuses the rest until the
     /// peer acknowledges.  The session was told we have it.
     held: Option<Held>,
-    again: VecDeque<Written>,
+    waiting: VecDeque<Written>,
     sent: VecDeque<Sent>,
     /// The piece the state machine handed back, because the transmit
     /// window is full or the peer is busy.  `offer_held` puts it at
@@ -322,22 +322,23 @@ fn closed_by_dm_with_nothing_outstanding(unsent: usize) -> session::Closed {
 
 impl Queued {
     fn is_empty(&self) -> bool {
-        self.held.is_none() && self.again.is_empty()
+        self.held.is_none() && self.waiting.is_empty()
     }
 
     fn next(&mut self) -> Option<Held> {
-        self.held.take().or_else(|| self.again.pop_front().map(Held::whole))
+        self.held.take().or_else(|| self.waiting.pop_front().map(Held::whole))
     }
 
     fn unsent(&self) -> usize {
         let held = self.held.as_ref();
-        held.map_or(0, |held| held.pieces.len().max(usize::from(!held.offered))) + self.again.len()
+        held.map_or(0, |held| held.pieces.len().max(usize::from(!held.offered)))
+            + self.waiting.len()
     }
 
     fn waiting_from(&self, by: Writer) -> usize {
         let held = self.held.as_ref().map(|held| &held.batch).filter(|batch| batch.by() == by);
-        let again = self.again.iter().filter(|written| written.by == by).count();
-        held.map_or(0, Batch::writes) + again
+        let waiting = self.waiting.iter().filter(|written| written.by == by).count();
+        held.map_or(0, Batch::writes) + waiting
     }
 
     fn took_one(&mut self) {
@@ -387,8 +388,8 @@ impl Queued {
     fn for_a_new_link(&mut self) {
         let unacknowledged = self.sent.drain(..).flat_map(|sent| sent.batch.into_writes());
         let whole = self.held.take().filter(|held| !held.offered).map(|held| held.batch);
-        let waiting = std::mem::take(&mut self.again);
-        self.again = unacknowledged
+        let waiting = std::mem::take(&mut self.waiting);
+        self.waiting = unacknowledged
             .filter(|written| written.by != Writer::Text)
             .chain(whole.into_iter().flat_map(Batch::into_writes))
             .chain(waiting)
@@ -397,7 +398,7 @@ impl Queued {
 
     fn drop_from(&mut self, by: Writer) {
         self.held = self.held.take().filter(|held| held.batch.by() != by);
-        self.again.retain(|written| written.by != by);
+        self.waiting.retain(|written| written.by != by);
     }
 
     fn drop_text(&mut self) {
@@ -407,9 +408,9 @@ impl Queued {
 
     fn writers(&self) -> impl Iterator<Item = Writer> {
         let held = self.held.iter().map(|held| held.batch.by());
-        let again = self.again.iter().map(|written| written.by);
+        let waiting = self.waiting.iter().map(|written| written.by);
         let sent = self.sent.iter().map(|sent| sent.batch.by());
-        held.chain(again).chain(sent)
+        held.chain(waiting).chain(sent)
     }
 
     fn all_from(&self, by: Writer) -> bool {
@@ -422,7 +423,7 @@ impl Queued {
 
     fn drop_all(&mut self) {
         self.held = None;
-        self.again.clear();
+        self.waiting.clear();
         self.sent.clear();
         self.disconnect_when_sent = false;
     }
@@ -662,6 +663,10 @@ impl LinkThread {
         circuits.chain(owners).chain(text)
     }
 
+    fn user(&self, by: Writer) -> Option<&User> {
+        self.users().find(|(writer, _)| *writer == by).map(|(_, user)| user)
+    }
+
     fn user_mut(&mut self, by: Writer) -> Option<&mut User> {
         match by {
             Writer::Text => self.session.as_mut(),
@@ -872,24 +877,19 @@ impl LinkThread {
     fn wait_in_turn(&self, patience: Duration) -> Woke {
         // A link with no session has nothing to hear from one, so
         // that arm simply never fires.  Nor does it while the link
-        // holds a frame the window refused: the next request stays
+        // holds a write of the session's: the next request stays
         // in the session's channel until the peer acknowledges.
         // Nor after the session's goodbye, which was the last
         // thing it had to say.
         let never = crossbeam_channel::never::<session::Asked>();
-        let session = match &self.session {
-            Some(text) if self.queued.is_empty() && !self.queued.disconnect_when_sent => {
-                text.end.requests()
-            }
-            _ => &never,
-        };
+        let session = self.requests_of(Writer::Text).filter(|_| !self.queued.disconnect_when_sent);
         let unaborted = crossbeam_channel::never();
         let receivers = Receivers {
             inbox: &self.inbox,
             aborts: self.session.as_ref().map_or(&unaborted, |text| text.end.aborts()),
-            session,
-            netrom: self.owner_requests(Owner::Netrom).unwrap_or(&never),
-            rose: self.owner_requests(Owner::Rose).unwrap_or(&never),
+            session: session.unwrap_or(&never),
+            netrom: self.requests_of(Writer::Layer3(Owner::Netrom)).unwrap_or(&never),
+            rose: self.requests_of(Writer::Layer3(Owner::Rose)).unwrap_or(&never),
             circuit_aborts: self
                 .circuits
                 .iter()
@@ -905,14 +905,21 @@ impl LinkThread {
     }
 
     fn circuit_requests(&self) -> Vec<(ClientPid, &crossbeam_channel::Receiver<session::Asked>)> {
-        if !self.queued.is_empty() {
-            return Vec::new();
-        }
         self.circuits
             .iter()
             .filter(|(_, circuit)| !circuit.leaving)
-            .map(|(&pid, circuit)| (pid, circuit.user.end.requests()))
+            .filter_map(|(&pid, _)| Some((pid, self.requests_of(Writer::Client(pid))?)))
             .collect()
+    }
+
+    /// What `by` asks of the link, while it has an end and the
+    /// window has taken everything it wrote before: a request would
+    /// otherwise wait in its channel.
+    fn requests_of(&self, by: Writer) -> Option<&crossbeam_channel::Receiver<session::Asked>> {
+        if self.queued.waiting_from(by) > 0 {
+            return None;
+        }
+        self.user(by).map(|user| user.end.requests())
     }
 
     /// One wake's work, done at `now`: `Timeout` when a deadline came
@@ -1165,7 +1172,7 @@ impl LinkThread {
             Writer::Client(listed) => listed.into(),
             Writer::Text | Writer::Layer3(_) => pid,
         };
-        self.queued.held = Some(Held::whole(Written { by, pid, data, paclen, _slot: None }));
+        self.queued.waiting.push_back(Written { by, pid, data, paclen, _slot: None });
         self.count_taken(by);
     }
 
@@ -1181,7 +1188,7 @@ impl LinkThread {
     }
 
     fn paclen_asked(&self, by: Writer) -> Option<NonZeroU16> {
-        self.users().find(|(writer, _)| *writer == by).and_then(|(_, user)| user.paclen)
+        self.user(by).and_then(|user| user.paclen)
     }
 
     fn handle_request(&mut self, request: session::Request, by: Writer) {
@@ -1302,9 +1309,10 @@ impl LinkThread {
             return None;
         }
         let mut asked = self.asked_behind(first);
-        let again = self.queued.again.iter().take_while(|next| next.joins(first));
+        let waiting = self.queued.waiting.iter().take_while(|next| next.joins(first));
+        let joining = waiting.clone().count();
         let writes: Vec<&Bytes> = std::iter::once(&first.data)
-            .chain(again.map(|next| &next.data))
+            .chain(waiting.map(|next| &next.data))
             .chain(asked.iter().map_while(session::Asked::text))
             .collect();
         let longest = self.longest_piece(first).into();
@@ -1312,9 +1320,10 @@ impl LinkThread {
         let cut = self.compression.compress_outbound(first.pid, &writes, longest, window);
 
         let more = cut.as_ref().map_or(0, |cut| cut.writes - 1);
-        let from_again = more.min(self.queued.again.len());
-        gathered.extend(self.queued.again.drain(..from_again));
-        for (data, slot) in asked.drain(..more - from_again).filter_map(session::Asked::into_text) {
+        let from_waiting = more.min(joining);
+        gathered.extend(self.queued.waiting.drain(..from_waiting));
+        for (data, slot) in asked.drain(..more - from_waiting).filter_map(session::Asked::into_text)
+        {
             gathered.push(Written { data, _slot: slot, ..*first });
             self.count_taken(first.by);
         }
@@ -1325,9 +1334,10 @@ impl LinkThread {
     }
 
     fn asked_behind(&self, first: &Written) -> Vec<session::Asked> {
+        let mut behind = self.queued.waiting.iter().skip_while(|next| next.joins(first));
         let next_is_asked = first.by == Writer::Text
             && first.paclen == self.paclen_asked(Writer::Text)
-            && self.queued.again.iter().all(|next| next.joins(first));
+            && behind.all(|next| next.by != Writer::Text);
         match &self.session {
             Some(text) if next_is_asked => text.end.take_waiting(),
             _ => Vec::new(),
@@ -2228,15 +2238,6 @@ impl LinkThread {
     /// Whether the router or ROSE uses this link.
     fn has_owner(&self) -> bool {
         self.owners.iter().any(Option::is_some)
-    }
-
-    /// What `owner` asks of the link, while it has an end and the
-    /// window has taken everything before: a request would otherwise
-    /// wait in its channel.
-    fn owner_requests(&self, owner: Owner) -> Option<&crossbeam_channel::Receiver<session::Asked>> {
-        self.owner(owner)
-            .filter(|_| self.queued.is_empty())
-            .map(super::session::Attachment::requests)
     }
 
     /// Whether `owner`'s tap can take nothing more now.

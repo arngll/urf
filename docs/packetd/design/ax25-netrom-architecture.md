@@ -5652,9 +5652,10 @@ the busy condition would never arise.
 
 The transmit direction is the same chain run the other way, and it has
 the same rule: nothing between the application and the radio queues on
-the link's behalf.  The link thread holds at most one write, and of it
-the pieces the transmit window has not taken, and it takes the next
-request from the session only when it holds nothing; a full window
+the link's behalf.  The link thread holds at most one write, or one
+compressed batch, from each of the link's users, and takes the next
+request from a user only when it holds nothing that user wrote
+(`LinkThread::requests_of`); a full window
 therefore fills the session's request channel, the task pumping the
 request stream waits on that channel, the stream window the daemon
 offers (`api::service::STREAM_WINDOW`, 16 KiB per circuit) fills, and gRPC's flow
@@ -5662,7 +5663,13 @@ control stops the client.  The peer's acknowledgment opens the window,
 the held pieces go out, and the chain moves again.  A client can have
 at most the stream window, one message in the pump, the request
 channel, the held write, and the transmit window ahead of the
-radio.  The connection window stays at hyper's default: it is shared by
+radio.  The writes the link thread holds go to the transmit window in
+the order it took them.  Because each user's requests wait only for that
+user's own writes, a circuit that has nothing of its own waiting can
+still disconnect, or change a setting, while the peer is busy and
+another circuit's write is held (urf-knn.68.386).
+
+The connection window stays at hyper's default: it is shared by
 every circuit on the connection, and sizing it to one circuit's window
 would let one stalled circuit stop the rest.
 
@@ -6059,7 +6066,7 @@ master here.
   flipping to `Outbound`, the frame is not re-relayed.
 
 **Link thread** owns its state machine, context, timers, receive
-window, and the one frame the transmit window refused.  Holds a
+window, and the writes the transmit window has not taken.  Holds a
 `switch::Handle` and its `port::Num` (not the `Arc<Mac>` directly —
 all transmit routes through the switch).  Built by the management
 thread from `NewLink { key, port, frame_rx, link_params, origin,
@@ -6076,8 +6083,9 @@ crossbeam::select! {
         // drain_to_session() while the session has room
         // offer_held() now that an ack may have opened the window
     }
-    recv(session requests) -> request => {   // only while nothing is held
-                                             // and no goodbye is waiting
+    recv(session requests) -> request => {   // only while nothing the
+                                             // session wrote is held and
+                                             // no goodbye is waiting
         // Data: on_data_request; a frame the window refuses is held
         // Disconnect: Event::DisconnectRequest, once the peer has
         //   taken everything the session wrote (disconnect_if_sent)
@@ -6120,7 +6128,9 @@ for the others.  A frame of the circuit's that is already in the window
 cannot be withdrawn, and goes on being sent until it is acknowledged.
 The text circuit has the same count, and beside others it closes once
 its own data is acknowledged, whatever the peer still owes them
-(urf-knn.68.378).
+(urf-knn.68.378).  A circuit that is owed nothing when it disconnects
+closes normally at once, even while a write of another circuit's waits
+for a busy peer (urf-knn.68.386).
 
 A session that goes while its goodbye waits keeps it: gone is the
 model's `SessionGone`, which stops delivery to the session and leaves

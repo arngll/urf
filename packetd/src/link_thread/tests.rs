@@ -82,13 +82,13 @@ impl LinkThread {
             self.drain_to_session();
             self.offer_held();
             self.disconnect_if_sent();
-            if !self.queued.is_empty() || self.queued.disconnect_when_sent {
+            if self.queued.disconnect_when_sent {
                 return;
             }
-            let Some(text) = &self.session else {
+            let Some(requests) = self.requests_of(Writer::Text) else {
                 return;
             };
-            match text.end.requests().try_recv() {
+            match requests.try_recv() {
                 Ok(asked) => self.handle_request(asked.into(), Writer::Text),
                 Err(crossbeam_channel::TryRecvError::Empty) => return,
                 Err(crossbeam_channel::TryRecvError::Disconnected) => {
