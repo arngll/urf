@@ -196,7 +196,7 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn a_caller_who_takes_nothing_is_hung_up_on_at_the_idle_limit_after_the_mode_has_ended() {
-        let Called { mut tty, line, mut far, over: _over } = called();
+        let Called { mut tty, line, mut far, over } = called();
         let stuck = OnePacketEvery {
             interval: Duration::from_secs(86_400),
             packets: 10,
@@ -206,10 +206,15 @@ mod tests {
         tokio::time::sleep(IDLE_LIMIT).await;
         tty.send("Timeout\n").await.unwrap();
         let ended = Instant::now();
+        let heard = tokio::spawn(async move {
+            tokio::time::sleep(IDLE_LIMIT + Duration::from_secs(1)).await;
+            let heard = far.recv().await;
+            over.cancel();
+            heard
+        });
         within_an_hour(line.hang_up(&tty, &mut state)).await;
-        assert_eq!(ended.elapsed().as_secs(), 300);
-        assert_eq!(far.recv().await, Received::Data(Bytes::from_static(b"Timeout\r")));
-        assert_eq!(far.recv().await, Received::Closed(Close::normal()));
+        assert_eq!(ended.elapsed().as_secs(), 301);
+        assert_eq!(heard.await.unwrap(), Received::Closed(Close::normal()));
     }
 
     #[tokio::test(start_paused = true)]

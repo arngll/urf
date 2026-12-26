@@ -389,6 +389,7 @@ struct Line {
     interrupts: Vec<Bytes>,
     options: Vec<Setting>,
     disconnects: usize,
+    aborts: usize,
     clears: Vec<Option<v1::rose::Clear>>,
     ended: Option<Ended>,
 }
@@ -534,6 +535,7 @@ impl Recorded {
             interrupts: Vec::new(),
             options: Vec::new(),
             disconnects: 0,
+            aborts: 0,
             clears: Vec::new(),
             ended: None,
         });
@@ -1037,6 +1039,30 @@ impl Recorder {
 
     pub fn disconnects(&self, circuit: usize) -> usize {
         self.recorded().lines.get(circuit).map_or(0, |line| line.disconnects)
+    }
+
+    pub fn aborts(&self, circuit: usize) -> usize {
+        self.recorded().lines.get(circuit).map_or(0, |line| line.aborts)
+    }
+
+    fn abort(&self, asked: v1::AbortRequest) -> v1::AbortReply {
+        use v1::abort_request::Protocol;
+        let descriptor = match asked.protocol {
+            Some(Protocol::Ax25(v1::ax25::Abort { circuit })) => circuit.map(|c| c.descriptor),
+            Some(Protocol::Netrom(v1::netrom::Abort { circuit })) => circuit.map(|c| c.descriptor),
+            Some(Protocol::Rose(v1::rose::Abort { circuit, .. })) => circuit.map(|c| c.descriptor),
+            None => None,
+        };
+        let mut recorded = self.recorded();
+        let found = match descriptor.and_then(|descriptor| recorded.line_at(&descriptor)) {
+            Some(line) => {
+                line.aborts += 1;
+                line.closes();
+                v1::Found::Live
+            }
+            None => v1::Found::Ended,
+        };
+        v1::AbortReply { found: found.into() }
     }
 
     pub fn send_on(&self, circuit: usize, data: Bytes) {
@@ -1631,9 +1657,9 @@ impl Packet for Double {
 
     async fn abort(
         &self,
-        _: Request<v1::AbortRequest>,
+        request: Request<v1::AbortRequest>,
     ) -> Result<Response<v1::AbortReply>, Status> {
-        Err(self.refuses("abort"))
+        Ok(Response::new(self.recorder("abort")?.abort(request.into_inner())))
     }
 
     async fn set_groups(

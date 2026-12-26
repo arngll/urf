@@ -480,6 +480,15 @@ mod channel_adapter_tests {
     }
 
     #[tokio::test]
+    async fn an_abort_ends_an_in_memory_circuit_without_what_was_still_queued() {
+        let (a, mut b) = pair(4);
+        a.send(Bytes::from_static(b"unread")).await.unwrap();
+        a.sender().abort();
+        assert_eq!(b.recv().await, Received::Closed(Close::normal()));
+        assert_eq!(a.send(Bytes::from_static(b"x")).await, Err(Error::Disconnected));
+    }
+
+    #[tokio::test]
     async fn an_in_memory_peer_reads_a_terminal_change_between_the_data_around_it() {
         let (mut a, mut b) = pair(4);
         a.send(Bytes::from_static(b"one")).await.unwrap();

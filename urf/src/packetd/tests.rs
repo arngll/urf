@@ -674,6 +674,38 @@ async fn hanging_up_returns_once_packetd_has_what_was_sent_and_has_closed_the_ci
     assert_eq!((packetd.written(0), packetd.disconnects(0)), (vec!["73".into()], 1));
 }
 
+#[tokio::test]
+async fn an_abort_ends_a_circuit_at_once_though_packetd_takes_nothing_more_that_was_sent() {
+    let (double, packetd) = Double::recording();
+    let mut taken = took(handed_ax25(ax25_caller()), &packetd, double).await;
+    packetd.hold_writes();
+    let sender = taken.circuit.sender();
+    let sending = tokio::spawn({
+        let sender = sender.clone();
+        async move { while sender.send(Bytes::from_static(b"73")).await.is_ok() {} }
+    });
+    tokio::task::yield_now().await;
+    sender.abort();
+    soon(taken.over.cancelled()).await;
+    soon(sending).await.unwrap();
+    assert_eq!((packetd.aborts(0), packetd.disconnects(0)), (1, 0));
+    assert_eq!(soon(taken.circuit.recv()).await, Received::Closed(Close::normal()));
+}
+
+#[tokio::test]
+async fn an_abort_cuts_short_a_disconnect_that_waits_for_the_far_end() {
+    let (double, packetd) = Double::recording();
+    let taken = took(handed_ax25(ax25_caller()), &packetd, double).await;
+    packetd.hold_writes();
+    taken.circuit.send(Bytes::from_static(b"73")).await.unwrap();
+    taken.circuit.disconnect();
+    let waited = tokio::time::timeout(Duration::from_millis(100), taken.over.cancelled()).await;
+    assert!(waited.is_err());
+    taken.circuit.sender().abort();
+    soon(taken.over.cancelled()).await;
+    assert_eq!(packetd.aborts(0), 1);
+}
+
 async fn called_in_memory() -> (Recorder, Circuit, Protocol) {
     let (double, packetd) = Double::recording();
     packetd.identity_as(node_identity());

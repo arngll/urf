@@ -371,9 +371,11 @@ mod tests {
         let called = Called::with_mail(going_out(1)).await;
         called.packetd.hold_writes();
         called.hears(b"[FBB-7.0.10-FHB$]\rW1AW BBS>\r");
+        let packetd = called.packetd.clone();
         let began = Instant::now();
         assert_eq!(called.successes_and_failures().await, (0, 1));
         assert_eq!(began.elapsed().as_secs(), 900);
+        assert_eq!(packetd.aborts(0), 1);
     }
 
     #[tokio::test(start_paused = true)]
