@@ -79,6 +79,7 @@ pub(crate) struct TransmitWindow {
     outbox: Vec<Frame>,
     first_unsent: Seq,
     sent_again: u64,
+    polled: bool,
     selected: Vec<Seq>,
 }
 
@@ -94,6 +95,7 @@ impl TransmitWindow {
             outbox: Vec::new(),
             first_unsent: Seq::zero(modulus),
             sent_again: 0,
+            polled: false,
             selected: Vec::new(),
         }
     }
@@ -245,6 +247,7 @@ impl TransmitWindow {
 
     pub(crate) fn enquire(&mut self, enquiry: Frame) {
         self.selected.clear();
+        self.polled = true;
         self.push(enquiry);
     }
 
@@ -329,6 +332,7 @@ impl TransmitWindow {
         vr: Seq,
     ) -> (Vec<Frame>, usize) {
         let again = self.withdraw_pieces();
+        self.polled |= again > 0;
         let pieces: Vec<Frame> = self
             .unacked
             .held()
@@ -346,6 +350,7 @@ impl TransmitWindow {
     /// many pieces have gone before, which stay held for a later turn.
     pub(crate) fn answers(&mut self) -> (Vec<Frame>, usize) {
         let unacknowledged = self.withdraw_pieces();
+        self.polled = true;
         (self.take_frames(), unacknowledged)
     }
 
@@ -382,6 +387,10 @@ impl TransmitWindow {
 
     pub(crate) fn take_sent_again(&mut self) -> u64 {
         std::mem::take(&mut self.sent_again)
+    }
+
+    pub(crate) fn take_polled(&mut self) -> bool {
+        std::mem::take(&mut self.polled)
     }
 
     // -- Test helpers --

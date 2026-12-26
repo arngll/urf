@@ -1013,7 +1013,9 @@ other is.  A frame newly acknowledged starts the count over whatever
 it is sent is given N2 polls for each step of it.  A link under a DAMA
 master is polled rather than polling, so there it is a turn in which
 the master is still busy that counts (`Link::under_dama`)
-(urf-knn.68.371).
+(urf-knn.68.371).  A circuit that leaves a link others still use is
+bounded by the same number of polls, which the link thread counts for
+it.
 
 A peer that answers every
 enquiry and acknowledges nothing is given up on at N2; one whose
@@ -6098,13 +6100,30 @@ answers every poll with RNR, because the link thread tells the state
 machine at each step whether a disconnect is pending
 (`LinkThread::disconnect_pending`).  One is when the text session and
 every circuit under a client's PID are leaving and neither NET/ROM nor
-ROSE uses the link, or when packetd is stopping.  While anyone else uses
-the link it stays up, and a circuit that is leaving it waits with it.
-A session that goes
-while its goodbye waits keeps it: gone is the model's `SessionGone`,
-which stops delivery to the session and leaves the link to come down
-when the session's requests end, and a session whose goodbye waits
-has no requests left to read (ukza-831.99; see Session Boundary).
+ROSE uses the link, or when packetd is stopping.
+
+While anyone else uses the link it stays up, so the state machine's
+count cannot end the wait of a circuit that is leaving it, and the
+circuit has a count of its own.  The link thread keeps that count,
+because it alone knows which circuit wrote each frame in the window
+(`Queued::sent`).  The link says when it has sent a poll, or under a
+DAMA master had a turn while the master was busy or had left a frame
+unacknowledged (`Link::take_polled`), and each poll is one more for
+every circuit that is leaving.  An acknowledgment of anything a circuit
+wrote starts that circuit's count over, and an acknowledgment of what
+another wrote does not.  After N2 polls the next one closes the circuit
+as a timeout: what it still had queued is dropped, and the link stays up
+for the others.  A frame of the circuit's that is already in the window
+cannot be withdrawn, and goes on being sent until it is acknowledged.
+The text circuit has the same count, and beside others it closes once
+its own data is acknowledged, whatever the peer still owes them
+(urf-knn.68.378).
+
+A session that goes while its goodbye waits keeps it: gone is the
+model's `SessionGone`, which stops delivery to the session and leaves
+the link to come down when the session's requests end, and a session
+whose goodbye waits has no requests left to read (ukza-831.99; see
+Session Boundary).
 
 A NET/ROM circuit's disconnect waits the same way, one layer up.
 `Circuit::disconnect` with anything owed (`owed_to_the_far_end`: the

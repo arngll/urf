@@ -75,7 +75,12 @@ covers.
 
 For the figures that a link reports, the window counts the I-frames that
 leave the outbox for a second or later time.  `take_sent_again` returns
-the count and sets it back to zero.
+the count and sets it back to zero.  The window also remembers that the
+link has polled the peer, which `enquire` does.  Under a DAMA master a
+turn stands for a poll when the peer is busy or a piece in it has been
+sent before.  `take_polled` says whether there has been one since it was
+last asked; the link thread uses it to count the polls for a circuit
+that is leaving a link others still use.
 
 ## Suppression Rules
 
@@ -120,6 +125,7 @@ impl TransmitWindow {
     fn retransmit_one(&mut self, local, remote, vr, ns: Seq);
     fn sent_since_enquiry(&self, ns: Seq) -> bool;  // for an SREJ
     fn take_sent_again(&mut self) -> u64;           // the count, which starts over
+    fn take_polled(&mut self) -> bool;              // whether the peer has been polled since
 
     // Output queue (S/U frames + drained I-frames)
     fn push(&mut self, frame: Frame);  // sole public entry

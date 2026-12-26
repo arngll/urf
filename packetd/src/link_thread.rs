@@ -50,11 +50,12 @@ struct User {
     told_up: bool,
     taken: u64,
     paclen: Option<NonZeroU16>,
+    polls_without_progress: u8,
 }
 
 impl User {
     fn new(end: session::Attachment, paclen: Option<NonZeroU16>) -> Self {
-        Self { end, told_up: false, taken: 0, paclen }
+        Self { end, told_up: false, taken: 0, paclen, polls_without_progress: 0 }
     }
 
     fn tell_up(&mut self, up: session::Established) -> Result<bool, session::Gone> {
@@ -353,15 +354,28 @@ impl Queued {
         }
     }
 
-    fn acknowledged(&mut self, outstanding: usize) {
-        let all: usize = self.sent.iter().map(|sent| sent.pieces).sum();
-        let mut taken = all.saturating_sub(outstanding);
+    fn acknowledged(&mut self, outstanding: usize) -> Vec<Writer> {
+        let progressed = self.take_acknowledged(outstanding);
         let being_cut = usize::from(self.held.as_ref().is_some_and(|held| held.offered));
         while self.sent.len() > being_cut
-            && let Some(first) = self.sent.pop_front_if(|first| first.pieces <= taken)
-        {
-            taken -= first.pieces;
+            && self.sent.pop_front_if(|first| first.pieces == 0).is_some()
+        {}
+        progressed
+    }
+
+    fn take_acknowledged(&mut self, outstanding: usize) -> Vec<Writer> {
+        let all: usize = self.sent.iter().map(|sent| sent.pieces).sum();
+        let mut taken = all.saturating_sub(outstanding);
+        let mut writers = Vec::new();
+        for sent in &mut self.sent {
+            let pieces = sent.pieces.min(taken);
+            if pieces > 0 {
+                writers.push(sent.batch.by());
+            }
+            sent.pieces -= pieces;
+            taken -= pieces;
         }
+        writers
     }
 
     fn put_back(&mut self, piece: (Pid, Bytes)) {
@@ -1089,6 +1103,7 @@ impl LinkThread {
     /// Disconnected), calls `Link::handle`, processes effects, and
     /// stores the new link state.
     fn handle_event(&mut self, event: Event) {
+        self.forget_acknowledged();
         let link = std::mem::replace(&mut self.link, Link::Disconnected(Disconnected));
         let was_disconnected = matches!(link, Link::Disconnected(_));
         let negotiating =
@@ -1100,9 +1115,6 @@ impl LinkThread {
         );
 
         let modulus = self.ctx.modulus();
-        if link.connected().is_some() {
-            self.queued.acknowledged(link.outstanding().into());
-        }
         let (new_link, effects) = link.handle(&mut self.ctx, event);
         self.renumbered(modulus);
 
@@ -1472,6 +1484,8 @@ impl LinkThread {
     /// Take the link down if that is all the session was waiting for.
     fn disconnect_if_sent(&mut self) {
         self.end_circuits_if_sent();
+        self.end_text_beside_others_if_sent();
+        self.give_up_on_circuits();
         if self.owed_to_the_peer() > 0 {
             return;
         }
@@ -1492,6 +1506,49 @@ impl LinkThread {
         );
         self.queued.disconnect_when_sent = false;
         self.end_text();
+    }
+
+    fn end_text_beside_others_if_sent(&mut self) {
+        if self.queued.disconnect_when_sent
+            && self.others_use()
+            && !self.queued.any_from(Writer::Text)
+        {
+            self.end_text();
+        }
+    }
+
+    fn give_up_on_circuits(&mut self) {
+        if !self.link.take_polled() || self.disconnect_pending() {
+            return;
+        }
+        let n2 = self.ctx.params().max_retries();
+        let leaving: Vec<Writer> = self
+            .users()
+            .filter(|(by, user)| !matches!(by, Writer::Layer3(_)) && user.end.leaving())
+            .map(|(by, _)| by)
+            .collect();
+        for by in leaving {
+            let Some(user) = self.user_mut(by) else {
+                continue;
+            };
+            if user.polls_without_progress < n2 {
+                user.polls_without_progress += 1;
+            } else {
+                self.give_up_on(by);
+            }
+        }
+    }
+
+    fn give_up_on(&mut self, by: Writer) {
+        info!(
+            port = %self.port_name, remote = %self.key.remote, local = %self.key.local,
+            ?by, "the peer has acknowledged nothing of a circuit that is leaving; closing it"
+        );
+        match by {
+            Writer::Text => self.release_session(session::Closed::Timeout),
+            Writer::Client(pid) => self.drop_circuit(pid, session::Closed::Timeout),
+            Writer::Layer3(_) => {}
+        }
     }
 
     fn quiesce_if_sent(&mut self) {
@@ -1537,7 +1594,16 @@ impl LinkThread {
 
     fn forget_acknowledged(&mut self) {
         if self.is_up() {
-            self.queued.acknowledged(self.link.outstanding().into());
+            let writers = self.queued.acknowledged(self.link.outstanding().into());
+            self.progressed(&writers);
+        }
+    }
+
+    fn progressed(&mut self, writers: &[Writer]) {
+        for &by in writers {
+            if let Some(user) = self.user_mut(by) {
+                user.polls_without_progress = 0;
+            }
         }
     }
 
@@ -1864,16 +1930,19 @@ impl LinkThread {
             port = %self.port_name, remote = %self.key.remote, local = %self.key.local,
             ?pid, "circuit aborted"
         );
-        let by = Writer::Client(pid);
-        self.queued.drop_from(by);
-        self.forget_acknowledged();
-        if let Some(circuit) = self.circuits.remove(&pid) {
-            circuit.close(self.ended_here(session::Closed::Normal));
-        }
-        if self.has_no_user() && self.queued.all_from(by) {
+        self.drop_circuit(pid, session::Closed::Normal);
+        if self.has_no_user() && self.queued.all_from(Writer::Client(pid)) {
             self.handle_event(Event::DisconnectRequest);
         } else {
             self.hang_up_if_unused();
+        }
+    }
+
+    fn drop_circuit(&mut self, pid: ClientPid, why: session::Closed) {
+        self.queued.drop_from(Writer::Client(pid));
+        self.forget_acknowledged();
+        if let Some(circuit) = self.circuits.remove(&pid) {
+            circuit.close(self.ended_here(why));
         }
     }
 

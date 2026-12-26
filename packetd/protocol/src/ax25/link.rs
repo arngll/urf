@@ -176,6 +176,10 @@ impl Link {
         self.windows_mut().map_or(0, |w| w.tx.take_sent_again())
     }
 
+    pub fn take_polled(&mut self) -> bool {
+        self.windows_mut().is_some_and(|w| w.tx.take_polled())
+    }
+
     /// The next frame the peer sent, for the session, and what taking
     /// it puts on the air.
     ///
