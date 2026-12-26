@@ -392,8 +392,9 @@ The owner, later on 2026-12-25:
    and their sent area is under it: `/KZ2X` and `/KZ2X/SENT`.
 10. NNTP separates the levels with `.`.
 
-The owner, 2026-12-26, told of these, said to build the areas a user
-makes:
+The owner, 2026-12-26, said to build the areas a user makes.  The four
+below are how they were built.  They were put to the owner as defaults, and
+are the owner's to change:
 
 11. A user makes areas only under their own, and the sysop for anyone.
 12. A made area exists until it is removed, empty or not.
@@ -442,7 +443,7 @@ These follow from 9 and 10 the same way.
 ones that 11 to 14 do not settle, and that the owner may want otherwise,
 are these.
 
-- `UNFILE` is not among the commands the owner was told of.  Without it a
+- `UNFILE` is not among the commands put to the owner.  Without it a
   user who filed another's bulletin could not take it out again, since
   they may not kill it, and so could not remove the area.
 - An area that is not empty is not removed, by an IMAP client either.
