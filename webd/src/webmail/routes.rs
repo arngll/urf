@@ -11,7 +11,7 @@ use axum::Router;
 use axum::body::Body;
 use axum::extract::multipart::MultipartError;
 use axum::extract::{ConnectInfo, FromRequestParts, Multipart, Path, Query, State};
-use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
+use axum::http::{HeaderMap, HeaderValue, StatusCode, Uri, header};
 use axum::response::{IntoResponse, Redirect};
 use axum::routing::get;
 use axum_extra::extract::CookieJar;
@@ -31,10 +31,10 @@ use urf_mail::prefixed;
 use userd_client::{Unanswered, unless_answered};
 
 use super::pages;
-use super::session::SessionStore;
+use super::session::{Access, SessionStore};
 use crate::connections::Arrived;
 use crate::sync::Mutex;
-use userd_client::auth::Roles;
+use userd_client::auth::Flags;
 
 mod traffic;
 
@@ -141,15 +141,35 @@ fn routes(state: WebMailState) -> Router {
 
 const SESSION_COOKIE: &str = "webmail_session";
 
-/// Check that the request has a valid session. Returns the caller's callsign
-/// and roles, or None if not authenticated.
+/// Check that the request has a valid session. Returns the caller's callsign,
+/// or None if not authenticated.
 fn check_session(
-    sessions: &Arc<Mutex<SessionStore>>,
+    sessions: &Mutex<SessionStore>,
     jar: &CookieJar,
-) -> Option<(station::Callsign, Roles)> {
+    access: Access,
+) -> Option<station::Callsign> {
     let key = jar.get(SESSION_COOKIE)?.value();
-    let (call, login) = sessions.lock().ok()?.authenticate(key)?;
-    Some((call, login.roles))
+    sessions.lock().ok()?.authenticate(key, access)
+}
+
+fn end_session(sessions: &Mutex<SessionStore>, jar: &CookieJar) {
+    if let Some(key) = jar.get(SESSION_COOKIE)
+        && let Ok(mut store) = sessions.lock()
+    {
+        store.remove(key.value());
+    }
+}
+
+#[derive(serde::Deserialize)]
+struct ReloadMark {
+    reload: Option<String>,
+}
+
+fn access(uri: &Uri) -> Access {
+    match Query::<ReloadMark>::try_from_uri(uri) {
+        Ok(Query(ReloadMark { reload: Some(_) })) => Access::ByReload,
+        _ => Access::ByUser,
+    }
 }
 
 /// The user that the session cookie identifies.
@@ -161,6 +181,25 @@ struct Caller {
     requester: Requester,
 }
 
+impl Caller {
+    async fn of(
+        state: &WebMailState,
+        jar: &CookieJar,
+        uri: &Uri,
+    ) -> Result<Option<Self>, Unanswered> {
+        let Some(operator) = check_session(&state.sessions, jar, access(uri)) else {
+            return Ok(None);
+        };
+        let account = unless_answered(operator, state.auth.describe(&operator)).await?;
+        if account.flags.contains(Flags::DISABLED) {
+            end_session(&state.sessions, jar);
+            return Ok(None);
+        }
+        let requester = Requester::logged_in(operator, account.roles);
+        Ok(Some(Self { operator, requester }))
+    }
+}
+
 impl FromRequestParts<WebMailState> for Caller {
     type Rejection = axum::response::Response;
 
@@ -169,14 +208,13 @@ impl FromRequestParts<WebMailState> for Caller {
         state: &WebMailState,
     ) -> Result<Self, Self::Rejection> {
         let jar = CookieJar::from_headers(&parts.headers);
-        match check_session(&state.sessions, &jar) {
-            Some((operator, roles)) => {
-                Ok(Self { operator, requester: Requester::logged_in(operator, roles) })
-            }
-            None if parts.method == axum::http::Method::GET => {
+        match Self::of(state, &jar, &parts.uri).await {
+            Ok(Some(caller)) => Ok(caller),
+            Ok(None) if parts.method == axum::http::Method::GET => {
                 Err(pages::page_login(&state.node_id, Some("Session expired")).into_response())
             }
-            None => Err(Redirect::to("/webmail/login").into_response()),
+            Ok(None) => Err(Redirect::to("/webmail/login").into_response()),
+            Err(Unanswered) => Err(StatusCode::SERVICE_UNAVAILABLE.into_response()),
         }
     }
 }
@@ -285,11 +323,11 @@ async fn handle_login_submit(
     };
     let checked = state.auth.log_in("WebMail", &operator, &password);
     match unless_answered(operator, checked).await {
-        Ok(Ok(login)) => {
+        Ok(Ok(_)) => {
             let _ = state.profiles.record_login(&operator, state.clock.now()).await;
             let session_key = if let Ok(mut store) = state.sessions.lock() {
                 store.expire();
-                store.create(&operator, login)
+                store.create(&operator)
             } else {
                 return pages::page_login(node_id, Some("Internal server error")).into_response();
             };
@@ -761,11 +799,7 @@ async fn handle_delete(
 }
 
 async fn handle_logout(State(state): State<WebMailState>, jar: CookieJar) -> impl IntoResponse {
-    if let Some(key) = jar.get(SESSION_COOKIE)
-        && let Ok(mut store) = state.sessions.lock()
-    {
-        store.remove(key.value());
-    }
+    end_session(&state.sessions, &jar);
     let jar = jar.remove(Cookie::build(SESSION_COOKIE).path("/webmail"));
     (jar, Redirect::to("/webmail/login"))
 }
@@ -775,8 +809,12 @@ async fn handle_webscript_js() -> impl IntoResponse {
     let js = r"// WebMail client-side helpers
 // Auto-refresh the message list every 300 seconds.
 (function() {
-    if (window.location.pathname.indexOf('/webmail/list') >= 0) {
-        setTimeout(function() { window.location.reload(); }, 300000);
+    if (/^\/webmail\/(list|sent)$/.test(window.location.pathname)) {
+        setTimeout(function() {
+            const marked = new URL(window.location.href);
+            marked.searchParams.set('reload', '1');
+            window.location.replace(marked);
+        }, 300000);
     }
 })();
 
@@ -816,10 +854,11 @@ async fn require_session(
     request: axum::extract::Request,
     next: axum::middleware::Next,
 ) -> axum::response::Response {
-    if check_session(&state.sessions, &jar).is_none() {
-        return StatusCode::UNAUTHORIZED.into_response();
+    match Caller::of(&state, &jar, request.uri()).await {
+        Ok(Some(_)) => next.run(request).await,
+        Ok(None) => StatusCode::UNAUTHORIZED.into_response(),
+        Err(Unanswered) => StatusCode::SERVICE_UNAVAILABLE.into_response(),
     }
-    next.run(request).await
 }
 
 #[cfg(all(test, webd_loom))]

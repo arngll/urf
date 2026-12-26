@@ -5,25 +5,36 @@
 //! Sessions expire after 30 minutes of inactivity.
 
 use std::collections::HashMap;
-use std::time::Instant;
+use std::time::Duration;
 
 use rand::RngExt;
 use rand::rngs::StdRng;
+use tokio::time::Instant;
 
 use urf::station;
-use userd_client::auth::Login;
 
 /// Session expiry timeout: 30 minutes.
-const SESSION_TIMEOUT_SECS: u64 = 30 * 60;
+const SESSION_TIMEOUT: Duration = Duration::from_secs(30 * 60);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Access {
+    ByUser,
+    ByReload,
+}
 
 /// An authenticated WebMail session.
 #[derive(Debug)]
 pub(crate) struct WebMailSession {
     /// Callsign of the authenticated user.
     pub call: station::Callsign,
-    pub login: Login,
     /// Timestamp of last access (for expiry).
     pub last_access: Instant,
+}
+
+impl WebMailSession {
+    fn has_ended(&self) -> bool {
+        self.last_access.elapsed() >= SESSION_TIMEOUT
+    }
 }
 
 /// In-memory session store.
@@ -41,25 +52,27 @@ impl SessionStore {
     /// Create a new session for an authenticated user.
     ///
     /// Returns the generated session key.
-    pub(crate) fn create(&mut self, operator: &station::Callsign, login: Login) -> String {
+    pub(crate) fn create(&mut self, operator: &station::Callsign) -> String {
         let key = self.generate_session_key();
-        let session = WebMailSession { call: *operator, login, last_access: Instant::now() };
+        let session = WebMailSession { call: *operator, last_access: Instant::now() };
         self.sessions.insert(key.clone(), session);
         key
     }
 
-    pub(crate) fn authenticate(&mut self, key: &str) -> Option<(station::Callsign, Login)> {
+    pub(crate) fn authenticate(&mut self, key: &str, access: Access) -> Option<station::Callsign> {
         let session = self.sessions.get_mut(key)?;
-        if session.last_access.elapsed().as_secs() > SESSION_TIMEOUT_SECS {
+        if session.has_ended() {
             return None;
         }
-        session.last_access = Instant::now();
-        Some((session.call, session.login))
+        if access == Access::ByUser {
+            session.last_access = Instant::now();
+        }
+        Some(session.call)
     }
 
     /// Remove all sessions that have exceeded the timeout.
     pub(crate) fn expire(&mut self) {
-        self.sessions.retain(|_, s| s.last_access.elapsed().as_secs() <= SESSION_TIMEOUT_SECS);
+        self.sessions.retain(|_, s| !s.has_ended());
     }
 
     /// Explicitly remove a session (logout).

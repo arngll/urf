@@ -165,15 +165,7 @@ fn webmail_nav(node_id: &station::Id) -> Html {
 
 /// Wrap body content in a full WebMail HTML page.
 pub(crate) fn page(title: &str, node_id: &station::Id, body: &Html) -> Html {
-    page_with_refresh(title, node_id, body, false)
-}
-
-/// Wrap body content with optional auto-refresh meta tag (5-minute interval).
-fn page_with_refresh(title: &str, node_id: &station::Id, body: &Html, auto_refresh: bool) -> Html {
     let head = html! {
-        @if auto_refresh {
-            meta http-equiv="refresh" content="300";
-        }
         script src="https://unpkg.com/htmx.org@2.0.4"
             integrity="sha384-HGfztofotfshcF7+8n44JQL2oJmowVChPTg48S+jvZoztPfvwD79OC/LTtG6dMp+"
             crossorigin="anonymous" {}
@@ -220,7 +212,7 @@ pub(crate) fn page_list(node_id: &station::Id, listing: &Listing<'_>) -> Html {
         }
     };
 
-    page_with_refresh(listing.place.heading(), node_id, &body, true)
+    page(listing.place.heading(), node_id, &body)
 }
 
 /// The part of the message list page that changes: the type tabs, the
@@ -734,13 +726,6 @@ mod tests {
             .into_string();
         assert!(html.contains("/webmail/display-text/VK2DOT/42"));
         assert!(html.contains("Display as Text"));
-    }
-
-    #[test]
-    fn list_page_has_auto_refresh_meta() {
-        let html = page_list(&id("N7LEM"), &listing(&[], 1, 1, "", ListFilter::All)).into_string();
-        assert!(html.contains("http-equiv=\"refresh\""));
-        assert!(html.contains("content=\"300\""));
     }
 
     #[test]

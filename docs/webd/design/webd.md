@@ -169,6 +169,35 @@ cannot be read.
 Webmail marks its session cookie `Secure` when the login came over
 HTTPS.
 
+## A webmail session
+
+A user logs in to webmail with a callsign and a password.  `webd` then
+makes a session, which is a random key and the callsign it stands for,
+and gives the browser the key in a cookie.  The sessions are kept in
+memory only, so everyone has to log in again after `webd` restarts.
+
+The session says who the user is and not what they may do.  For each
+request `webd` asks `userd` for the user's flags and roles, and the
+request has the rights that `userd` gives at that moment.  A sysop who
+loses the role thus stops seeing other people's mail with the next page,
+and does not keep it for as long as the session lasts.  If the user has
+been disabled, the session ends.  If `userd` does not answer within five
+seconds, the request is answered 503 and the session goes on, because
+nothing is known against the user.
+
+A session also ends when the user logs out, or when thirty minutes have
+passed since the user's last request.  A page that lists messages reloads
+itself every five minutes to show new mail, and a page left open would keep
+its session alive for good if those reloads counted.  The page's script
+therefore adds `reload` to the query of the address it loads, and `webd` does
+not count a request with that mark as the user's.  When the time has run out,
+the next reload shows the login page in place of the list.  A browser without
+JavaScript does not reload the page.
+
+A session does not end when the user's password is changed.  An operator who
+wants to shut out someone who has learned a password disables the user, which
+ends every session the user has when it is next used.
+
 ## Who may see what
 
 Anyone who can reach the web server sees the pages about the station:
@@ -255,8 +284,9 @@ text in a page, which says that packetd is out of reach.  A login needs
 `userd` too.  If it does not answer within five seconds
 (`userd_client::unless_answered`), the pages that ask for a login answer
 503 instead of asking the browser for the password again, and webmail's
-login page says that nobody can log in now.  The sysop's page about a user
-asks for the user's account and keys under the same limit.  The clients
+login page says that nobody can log in now.  A request of a webmail session
+asks for the user's account under the same limit, and the sysop's page about
+a user asks for the account and the keys.  The clients
 connect again by themselves, so the pages work again when the service
 does.
 

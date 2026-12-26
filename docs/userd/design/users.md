@@ -361,9 +361,10 @@ the reason, and has the words to tell the caller
 ([session-manager](../../stationd/design/session-manager.md), 4.1.2).
 stationd's router, `telnet` and `ssh` do so, and so do the mail protocols,
 FTP, the relay port and `webd` when a client logs in.  `webd` also does so
-for the sysop's page about a user, and `ubbnode` when a session starts,
-for the node's `PASSWORD` command and when a partner logs in with ABTP.
-Every other request has the 30 seconds.
+for each request of a webmail session and for the sysop's page about a
+user, and `ubbnode` when a session starts, for the node's `PASSWORD`
+command and when a partner logs in with ABTP.  Every other request has the
+30 seconds.
 
 A login fails if `userd` cannot be asked, and the client library reports
 that as an error and not as a refusal (`auth::Refused`), which only
