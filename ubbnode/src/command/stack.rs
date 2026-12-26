@@ -49,32 +49,20 @@ pub(crate) trait CommandParser: Send + Sync {
 
     fn names(&self) -> Vec<String>;
 
-    /// The command this parser has for `word`, when it is built from
-    /// definitions.
-    fn command(&self, word: &str) -> Option<Command> {
-        let _ = word;
-        None
-    }
+    /// The command this parser has for `word`.
+    fn command(&self, word: &str) -> Option<Command>;
 
     /// What `word` abbreviates in this parser's definitions.
-    fn abbrev(&self, word: &str) -> Option<String> {
-        let _ = word;
-        None
-    }
+    fn abbrev(&self, word: &str) -> Option<String>;
 
-    fn area(&self) -> Option<message::Area> {
-        None
-    }
+    fn area(&self) -> Option<message::Area>;
 
     /// Evaluate a call bound to one of this parser's commands.
     async fn evaluate(
         &mut self,
         bound: &Invocation<'_>,
         state: &mut session::State,
-    ) -> Option<Result<Evaluated, Diagnostic>> {
-        let _ = (bound, state);
-        None
-    }
+    ) -> Option<Result<Evaluated, Diagnostic>>;
 }
 
 /// A composed command parser built from a stack of sub-parsers.

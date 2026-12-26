@@ -42,7 +42,9 @@ trait CommandParser: Send + Sync {
     /// What `word` abbreviates in this parser's definitions.
     fn abbrev(&self, word: &str) -> Option<String>;
 
-    /// A call bound to one of this parser's commands, evaluated.
+    fn area(&self) -> Option<message::Area>;
+
+    /// Evaluate a call bound to one of this parser's commands.
     async fn evaluate(
         &mut self,
         bound: &Invocation<'_>,
