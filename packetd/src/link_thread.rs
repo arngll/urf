@@ -1617,14 +1617,42 @@ impl LinkThread {
         {
             return false;
         }
+        self.flush_text()
+    }
+
+    fn flush_text(&mut self) -> bool {
         while let Some(received) = self.pending.text.pop_front() {
             match self.text_room() {
-                Room::Slot(slot) => self.hand_over(slot, received),
+                Room::Slot(slot) => {
+                    trace!(
+                        port = %self.port_name, remote = %self.key.remote, local = %self.key.local,
+                        "delivering to session"
+                    );
+                    if matches!(received, session::Received::Data { .. }) {
+                        self.timing.last_data = Some(self.timing.now);
+                    }
+                    slot.send(received);
+                }
                 Room::None => {
                     self.pending.text.push_front(received);
                     return false;
                 }
-                Room::Gone => return false,
+                Room::Gone if self.text_is_dropped() => {
+                    self.discard(&received);
+                    crate::metrics::record_frame_dropped("no_session");
+                    debug!(
+                        port = %self.port_name, remote = %self.key.remote, local = %self.key.local,
+                        "text nobody serves dropped; the router uses the link"
+                    );
+                }
+                Room::Gone => {
+                    crate::metrics::record_frame_dropped("session_gone");
+                    debug!(
+                        port = %self.port_name, remote = %self.key.remote, local = %self.key.local,
+                        "what the peer sent is dropped: nobody is reading"
+                    );
+                    return false;
+                }
             }
         }
         true
@@ -1659,15 +1687,11 @@ impl LinkThread {
         // Text is taken only when the session has room for it.
         // On a link the router uses, text nobody serves is taken
         // and dropped, so what follows it is not held up.
-        let mut slot = match self.taker(head) {
+        match self.taker(head) {
             Taker::Owner(owner) if self.tap_is_full(owner) => return false,
-            Taker::Session => match self.text_room() {
-                Room::Slot(slot) => Some(slot),
-                Room::Gone if self.text_is_dropped() => None,
-                Room::None | Room::Gone => return false,
-            },
-            Taker::Owner(_) | Taker::Circuit => None,
-        };
+            Taker::Session if !self.takes_text() => return false,
+            Taker::Session | Taker::Owner(_) | Taker::Circuit => {}
+        }
         // In recovery too: that is about the peer answering our
         // poll, and what it sent before is delivered as the model
         // has it (SessionConsumes in TimerRecovery).
@@ -1677,11 +1701,11 @@ impl LinkThread {
         // The drain may have cleared the busy condition, in which
         // case these effects hold the RR that says so.
         self.process_effects(effects);
-        let Some((pid, data)) = self.readable(pid, data, &mut slot) else {
+        let Some((pid, data)) = self.readable(pid, data) else {
             return true;
         };
         match self.taker(pid) {
-            Taker::Session => self.deliver_text(slot, session::Received::Data { pid, data }),
+            Taker::Session => self.deliver_text(session::Received::Data { pid, data }),
             Taker::Owner(owner) => {
                 self.tap(owner, data);
                 true
@@ -1837,47 +1861,12 @@ impl LinkThread {
         }
     }
 
-    /// Text goes into the slot reserved for it; put together from what
-    /// was not text on the wire, the room is asked for now.  What
-    /// waits for room already goes first, so this waits behind it.
+    /// What waits for room already goes first, so this waits behind it.
     /// False when the session has no room and the text waits.
-    fn deliver_text(
-        &mut self,
-        slot: Option<tokio::sync::mpsc::OwnedPermit<session::Received>>,
-        received: session::Received,
-    ) -> bool {
-        if !self.pending.text.is_empty() {
-            self.pending.text.push_back(received);
-            return false;
-        }
-        if let Some(slot) = slot {
-            self.hand_over(slot, received);
-            return true;
-        }
-        match self.text_room() {
-            Room::Slot(slot) => self.hand_over(slot, received),
-            Room::None => {
-                self.pending.text.push_back(received);
-                return false;
-            }
-            Room::Gone if self.text_is_dropped() => {
-                self.discard(&received);
-                crate::metrics::record_frame_dropped("no_session");
-                debug!(
-                    port = %self.port_name, remote = %self.key.remote, local = %self.key.local,
-                    "text nobody serves dropped; the router uses the link"
-                );
-            }
-            Room::Gone => {
-                crate::metrics::record_frame_dropped("session_gone");
-                debug!(
-                    port = %self.port_name, remote = %self.key.remote, local = %self.key.local,
-                    "what the peer sent is dropped: nobody is reading"
-                );
-                return false;
-            }
-        }
-        true
+    fn deliver_text(&mut self, received: session::Received) -> bool {
+        let waits_behind = !self.pending.text.is_empty();
+        self.pending.text.push_back(received);
+        !waits_behind && self.flush_text()
     }
 
     /// A frame off the wire as the session reads it, or `None` when
@@ -1886,25 +1875,14 @@ impl LinkThread {
     /// Segments are put back together, then what was agreed compressed
     /// is decompressed; a piece of either is not delivered.  What does
     /// not fit what came before is discarded and the session is told
-    /// it was lost, in the slot reserved for text if there is one;
-    /// the frame that cut a unit off is then read as it would have
-    /// been (AX.25 2.2 C6.3.2).
-    fn readable(
-        &mut self,
-        pid: Pid,
-        data: Bytes,
-        slot: &mut Option<tokio::sync::mpsc::OwnedPermit<session::Received>>,
-    ) -> Option<(Pid, Bytes)> {
-        let (pid, data) = self.reassembled_where_segmenting(pid, data, slot)?;
-        self.decompressed(pid, data, slot)
+    /// it was lost; the frame that cut a unit off is then read as it
+    /// would have been (AX.25 2.2 C6.3.2).
+    fn readable(&mut self, pid: Pid, data: Bytes) -> Option<(Pid, Bytes)> {
+        let (pid, data) = self.reassembled_where_segmenting(pid, data)?;
+        self.decompressed(pid, data)
     }
 
-    fn reassembled_where_segmenting(
-        &mut self,
-        pid: Pid,
-        data: Bytes,
-        slot: &mut Option<tokio::sync::mpsc::OwnedPermit<session::Received>>,
-    ) -> Option<(Pid, Bytes)> {
+    fn reassembled_where_segmenting(&mut self, pid: Pid, data: Bytes) -> Option<(Pid, Bytes)> {
         if !self.reassembles {
             if pid == Pid::SegmentationFragment && self.taker(pid) != Taker::Session {
                 warn!(
@@ -1916,28 +1894,23 @@ impl LinkThread {
             }
             return Some((pid, data));
         }
-        self.reassembled(pid, data, slot)
+        self.reassembled(pid, data)
     }
 
     /// A frame with its segments put back together, or `None` while
     /// a unit is being put together or when the frame was lost.
-    fn reassembled(
-        &mut self,
-        pid: Pid,
-        data: Bytes,
-        slot: &mut Option<tokio::sync::mpsc::OwnedPermit<session::Received>>,
-    ) -> Option<(Pid, Bytes)> {
+    fn reassembled(&mut self, pid: Pid, data: Bytes) -> Option<(Pid, Bytes)> {
         match self.segments.reassemble_inbound(pid, data) {
             ReassembleResult::Data(pid, data) | ReassembleResult::Reassembled(pid, data) => {
                 Some((pid, data))
             }
             ReassembleResult::Accumulating => None,
             ReassembleResult::Error(e) => {
-                self.lose(session::Loss::Reassembly, &e, slot);
+                self.lose(session::Loss::Reassembly, &e);
                 None
             }
             ReassembleResult::Abandoned { lost, then } => {
-                self.lose(session::Loss::Reassembly, &lost, slot);
+                self.lose(session::Loss::Reassembly, &lost);
                 then
             }
         }
@@ -1945,39 +1918,29 @@ impl LinkThread {
 
     /// A frame decompressed if it closes a compressed batch, or
     /// `None` while a batch is being put together or when it was lost.
-    fn decompressed(
-        &mut self,
-        pid: Pid,
-        data: Bytes,
-        slot: &mut Option<tokio::sync::mpsc::OwnedPermit<session::Received>>,
-    ) -> Option<(Pid, Bytes)> {
+    fn decompressed(&mut self, pid: Pid, data: Bytes) -> Option<(Pid, Bytes)> {
         match self.compression.decompress_inbound(pid, data) {
             DecompressResult::Data(data) => Some((pid, data)),
             DecompressResult::Decompressed(pid, data) => Some((pid, data)),
             DecompressResult::Accumulating => None,
             DecompressResult::Error(e) => {
-                self.lose(loss_of(&e), &e, slot);
+                self.lose(loss_of(&e), &e);
                 None
             }
             DecompressResult::Abandoned { lost, then } => {
-                self.lose(loss_of(&lost), &lost, slot);
+                self.lose(loss_of(&lost), &lost);
                 Some((pid, then))
             }
         }
     }
 
     /// Tell the session that what the peer sent was lost, and why.
-    fn lose(
-        &mut self,
-        loss: session::Loss,
-        error: &dyn std::fmt::Display,
-        slot: &mut Option<tokio::sync::mpsc::OwnedPermit<session::Received>>,
-    ) {
+    fn lose(&mut self, loss: session::Loss, error: &dyn std::fmt::Display) {
         warn!(
             port = %self.port_name, remote = %self.key.remote, local = %self.key.local,
             %error, "what the peer sent cannot be read; the session is told it is lost"
         );
-        self.deliver_text(slot.take(), session::Received::Lost(loss));
+        self.deliver_text(session::Received::Lost(loss));
     }
 
     /// Hand over what the peer sent before the link went.
@@ -1988,12 +1951,12 @@ impl LinkThread {
     /// session has no room for waits for it as any other does, and
     /// the session hears the link is gone after it (ukza-831.100).
     fn deliver_last(&mut self, pid: Pid, data: Bytes) {
-        let Some((pid, data)) = self.readable(pid, data, &mut None) else {
+        let Some((pid, data)) = self.readable(pid, data) else {
             return;
         };
         match self.taker(pid) {
             Taker::Session => {
-                self.deliver_text(None, session::Received::Data { pid, data });
+                self.deliver_text(session::Received::Data { pid, data });
             }
             Taker::Owner(owner) => self.tap(owner, data),
             Taker::Circuit => self.pass_to_circuit(pid, data),
@@ -2188,6 +2151,10 @@ impl LinkThread {
         self.taps.get(owner).is_some_and(crossbeam_channel::Sender::is_full)
     }
 
+    fn takes_text(&mut self) -> bool {
+        self.text_is_dropped() || matches!(self.text_room(), Room::Slot(_))
+    }
+
     /// A slot in the session's channel, if the session has room.
     fn text_room(&mut self) -> Room {
         if self.session.is_none() {
@@ -2204,21 +2171,6 @@ impl LinkThread {
             Ok(None) => Room::None,
             Err(session::Gone) => Room::Gone,
         }
-    }
-
-    fn hand_over(
-        &mut self,
-        slot: tokio::sync::mpsc::OwnedPermit<session::Received>,
-        received: session::Received,
-    ) {
-        trace!(
-            port = %self.port_name, remote = %self.key.remote, local = %self.key.local,
-            "delivering to session"
-        );
-        if matches!(received, session::Received::Data { .. }) {
-            self.timing.last_data = Some(self.timing.now);
-        }
-        slot.send(received);
     }
 
     /// A frame of `owner`'s to its tap.  The first one off a link the

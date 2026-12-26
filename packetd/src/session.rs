@@ -520,9 +520,8 @@ impl Attachment {
     /// that has gone, which ends the link.  Never waits.
     pub(crate) fn room(&self) -> Result<Option<tokio::sync::mpsc::OwnedPermit<Received>>, Gone> {
         use tokio::sync::mpsc::error::TrySendError;
-        // Owned, so that the link thread can hold the slot while it
-        // takes from the receive window: the clone is a reference
-        // count.
+        // Owned, so that the link thread can hold the slot: the clone
+        // is a reference count.
         match self.up.clone().try_reserve_owned() {
             Ok(permit) => Ok(Some(permit)),
             Err(TrySendError::Full(_)) => Ok(None),
