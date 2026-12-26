@@ -45,6 +45,8 @@ pub(crate) const MAX_TITLE_LEN: usize = 247;
 /// byte 0).
 const BLOCK: usize = 256;
 
+const RESTART_BLOCK: usize = 6;
+
 /// Errors that can occur during binary transfer decoding.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum TransferError {
@@ -66,6 +68,8 @@ pub enum TransferError {
     TitleContainsNul,
     #[error("restart offset {0} exceeds six decimal digits")]
     RestartTooLarge(usize),
+    #[error("restart at {0} is inside the first {RESTART_BLOCK} bytes, which every restart sends")]
+    RestartTooEarly(usize),
     /// The partner asked to restart past the end of the body.
     #[error("restart at {offset} is past the end of a {len} byte body")]
     RestartPastEnd {
@@ -89,19 +93,25 @@ pub struct Body {
 /// data blocks (each up to 256 bytes of payload), a `0x04`
 /// end-of-transfer marker, and a session-wide checksum byte.
 ///
-/// Only the body from `offset` on is sent.  The header carries `offset`, so
-/// that the receiving station can append the data to what it already has.
+/// Only the body from `offset` on is sent, and before it, when `offset` is
+/// not 0, a block of the body's first six bytes.  The header carries `offset`,
+/// so that the receiving station can append the data to what it already has.
 pub fn encode(title: &str, body: &[u8], offset: usize) -> Result<Vec<u8>, TransferError> {
     let mut out = header(title, offset)?;
     let Some(rest) = body.get(offset..) else {
         return Err(TransferError::RestartPastEnd { offset, len: body.len() });
+    };
+    let repeated: &[u8] = match offset {
+        0 => &[],
+        1..RESTART_BLOCK => return Err(TransferError::RestartTooEarly(offset)),
+        _ => &body[..RESTART_BLOCK],
     };
 
     // Running checksum across ALL data bytes in the session
     let mut session_checksum: u8 = 0;
 
     // Data blocks: [0x02] [len: u8, 0=256] [data bytes..]
-    for chunk in rest.chunks(BLOCK) {
+    for chunk in repeated.chunks(BLOCK).chain(rest.chunks(BLOCK)) {
         let len = chunk.len();
         out.push(MARKER_DATA);
         // Length byte: 0 means 256

@@ -574,6 +574,20 @@ the offset, matching LinBPQ's seven-byte field.  Titles are limited to
 happen before any header bytes are returned, so the caller gets a
 transfer error instead of a malformed frame.
 
+A partner that already has part of a body may ask for the rest with
+`!offset` in its `FS` line.  The header then carries the offset, and the
+first data block after it is exactly six octets long.  It repeats the
+first six octets of the body as it goes on the wire, which hold the
+compressed stream's own checksum and length.  The blocks from the offset
+on follow, and the checksum at the end of the transfer covers the six
+octets as well as what follows them.  The partner adds the six octets to
+its checksum and discards them.  LinBPQ closes the link with
+`*** Restart Header Missing.` if the first block has another length.  An
+offset of one to five would fall inside those six octets, so it is
+refused as an encoding error, as one past the end of the body is.  We
+never ask for a restart, and `transfer::decode` does not treat the first
+block of a restarted transfer differently from the others.
+
 LZHUF decompression checks the expanded byte count against the declared
 size, because the compression library can return a short body after
 reaching EOF, or finish a back-reference beyond the declared size.

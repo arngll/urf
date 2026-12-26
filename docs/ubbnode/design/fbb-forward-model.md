@@ -162,7 +162,9 @@ a message that it once forwarded, it refuses the message by its BID.
 The model leaves out:
 
 - restart offsets (`!offset`, `A`), which ubbnode answers but never asks
-  for;
+  for.  The answer is the header with the offset, a block of the body's
+  first six octets, and then the body from the offset on
+  ([forward-session.md](../../messagesd/design/forward-session.md));
 - the body codecs;
 - a wrong `F>` checksum and a proposal line that does not parse.  The
   partner's turn serves as the receipt first, and either error then ends
