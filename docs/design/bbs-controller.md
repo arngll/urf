@@ -174,12 +174,12 @@ callsign, and messagesd's routing asks it too, so the three agree.
 
 `ubbnode`'s BBS mode keeps a small struct of its own in `ubbnode/src/bbs`:
 the user and the handles it calls.  The message being composed is in the
-session's own state.  Whether the user is sysop is there too, as
-`session::Proven`, and the BBS reads it there when it makes a request, so
-a session that proves itself after it entered the BBS is the sysop's from
-its next command.  Replying and copying are a read followed by a submit,
-and are in `ubbnode`, since only it does them that way.  What a user has
-seen is not kept there: it is messagesd's
+BBS's text interface, `TextUi`.  Whether the user is sysop is in the
+session's own state, as `session::Proven`, and the BBS reads it there when
+it makes a request, so a session that proves itself after it entered the
+BBS is the sysop's from its next command.  Replying and copying are a read
+followed by a submit, and are in `ubbnode`, since only it does them that
+way.  What a user has seen is not kept there: it is messagesd's
 ([sequences](../messagesd/design/sequences.md)).
 
 Webmail calls the message handle directly, with the user in each request,

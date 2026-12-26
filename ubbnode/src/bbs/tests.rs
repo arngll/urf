@@ -890,6 +890,16 @@ async fn a_macro_goes_on_after_send_and_leaves_the_message_to_collect() {
 }
 
 #[tokio::test]
+async fn a_message_that_a_macro_begins_as_an_argument_is_not_collected() {
+    let mut ui = make_text_ui();
+    for line in ["def beg*in", "s VK2DOT", "mine", "end"] {
+        say(&mut ui, line).await;
+    }
+    assert_eq!(say(&mut ui, "k [begin]").await, said("No messages.\n"));
+    assert!(ui.to_collect().is_none(), "KILL took the value of the macro's last line");
+}
+
+#[tokio::test]
 async fn dd_and_ddu_hand_the_session_to_didadit() {
     use crate::session::mode::didadit::Transfer;
     let mut ui = make_text_ui();

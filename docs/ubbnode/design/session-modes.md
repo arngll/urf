@@ -234,7 +234,6 @@ struct State {
     listen: PortSet,
     paclen: Paclen,
     idle_timeout: Duration,
-    composing: Option<Composition>, // the message that SEND began
 }
 ```
 

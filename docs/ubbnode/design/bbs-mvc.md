@@ -43,10 +43,9 @@ The BBS is divided into a model and the views of it.
 A view keeps only what its own session needs.  For the interactive BBS
 that is `bbs::session::Bbs`, which has the user and the handles, and the
 message being composed between `SEND` and the end of its body.  `SEND`
-puts the message it begins in the session's state, which the session
-lends to each command as it runs it, and `TextUi` takes it from there and
-collects the subject and the body.  A command awaits the stores, so what
-it changes belongs to the session and is not behind a lock.  Whether the
+and `REPLY` return the message they begin as their outcome
+(`Control::Compose`), and `TextUi` takes it from the outcome of the line
+it has just run and collects the subject and the body.  Whether the
 user is the sysop is not kept in `Bbs` either.  It is read from the
 session's `Proven` when a request is made, so a user who proves to be the
 sysop while in the BBS is the sysop from the next command on.  Webmail

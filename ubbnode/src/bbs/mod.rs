@@ -39,6 +39,7 @@ use crate::definitions::Diagnostic;
 use crate::definitions::Invocation;
 
 use crate::command::definitions_parser::DefinitionsParser;
+use crate::command::eval::Control;
 use crate::command::line::Aside;
 use crate::command::line::Collected;
 use crate::command::line::LineUi;
@@ -249,11 +250,13 @@ impl TextUi {
                 Err(shown) => vec![Response::Output(format!("{shown}\n"))],
             },
             Err(Diagnostic::Unknown(_)) => {
-                let responses = self.stack.dispatch(line, session).await;
-                if let Some(composition) = session.composing.take() {
-                    self.collect = Some(Composer::new(composition));
+                let steps = self.stack.run(line, session).await;
+                for evaluated in steps.iter().flatten() {
+                    if let Control::Compose(composition) = &evaluated.control {
+                        self.collect = Some(Composer::new(composition.clone()));
+                    }
                 }
-                responses
+                steps.into_iter().flat_map(crate::command::stack::print).collect()
             }
             Err(shown) => vec![Response::Output(format!("{shown}\n"))],
         }

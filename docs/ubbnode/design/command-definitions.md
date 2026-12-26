@@ -470,7 +470,9 @@ found by walking the stack from the top down, and the first parser that
 has it evaluates it.  An operation is given the bound call and the
 session, and may have effects.  It returns `Result<Option<Value>,
 Diagnostic>` together with what it asks of the session: nothing, to
-exit, or to change mode.  A nested call that asks to exit ends the line.
+exit, to change mode, or to collect the message that it began, as the
+BBS's SEND and REPLY do.  A nested call that asks to exit or to change
+mode ends the line.
 
 To evaluate a computed form, Eval first evaluates the operator, which
 must return a command.  It then reads the other pieces against that
@@ -537,7 +539,8 @@ bound to the value the call gave it.
 At the prompt, each line of the body is evaluated and printed as if
 typed, with one prompt at the end, stopping where a line exits or fails.
 In argument position, the macro returns the value of its last line, so
-`[sweep]` fits wherever that type does.  One typed line can run at most
+`[sweep]` fits wherever that type does, and a message that SEND or REPLY
+began in the body is not collected.  One typed line can run at most
 sixty-four macro lines, and reaching the limit prints `*** LOOP stopped
 after 64 lines`.  `end` outside a definition is refused.
 
@@ -559,13 +562,15 @@ In the `ubbnode` crate:
   list or the stack, and answers with a `Named`: a command or an
   abbreviation.
 - `command::eval`: `Evaluated { value, control }`, `Control` (`Stay`,
-  `Exit`, `Transition`), and `Outcome` (a value, or the `Expansion` a
-  call stands for).
+  `Exit`, `Transition`, `Compose`), and `Outcome` (a value, or the
+  `Expansion` a call stands for).
 - `command::macros`: `Definition` (a `def` in progress), `Macro`,
   `Macros`, and `Expansion`'s scope.
 - `command::stack::CommandStack`: `dispatch` reads, evaluates and prints
-  a line.  The stack owns the session's macros, which are looked up
-  after the scopes and before the parsers.  A body's scope is pushed
+  a line.  `run` reads and evaluates it without printing, for the BBS,
+  which takes the message that SEND or REPLY began from the results before
+  it prints them.  The stack owns the session's macros, which are looked
+  up after the scopes and before the parsers.  A body's scope is pushed
   while it runs and popped after.  A step that fails, leaves, or reaches
   the limit ends the body and every body around it.
 - `command::definitions_parser::DefinitionsParser`: a `CommandParser`

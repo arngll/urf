@@ -13,7 +13,7 @@ use std::fmt::Write as _;
 use super::filing;
 use super::format;
 use super::format::Command;
-use super::session::{Bbs, Composition, Placed, ServiceError};
+use super::session::{Bbs, Placed, ServiceError};
 use super::traffic::steps_taken;
 use crate::command::eval::Commands;
 use crate::command::eval::Control;
@@ -459,7 +459,6 @@ fn destination(bound: &Invocation<'_>) -> Result<message::Destination, Diagnosti
 
 async fn send(
     bbs: &Bbs,
-    composing: &mut Option<Composition>,
     kind: message::Type,
     dst: message::Destination,
 ) -> Result<Evaluated, Diagnostic> {
@@ -467,10 +466,9 @@ async fn send(
         return Ok(Evaluated::text("*** Internet mail is not configured on this BBS\n".to_owned()));
     }
     let (composition, placed) = bbs.compose(kind, dst).await.map_err(|e| store_error(&e))?;
-    *composing = Some(composition);
-    Ok(match placed {
-        Some(placed) => Evaluated::text(placed_note(&placed)),
-        None => Evaluated::nothing(),
+    Ok(Evaluated {
+        value: placed.map(|placed| Value::Text(placed_note(&placed))),
+        control: Control::Compose(composition),
     })
 }
 
@@ -614,7 +612,6 @@ async fn mark_each(
 
 async fn reply(
     bbs: &Bbs,
-    composing: &mut Option<Composition>,
     which: &Selection,
     requester: Requester,
 ) -> Result<Evaluated, Diagnostic> {
@@ -625,7 +622,7 @@ async fn reply(
         }
         None => return Ok(Evaluated::text("No messages.\n".to_owned())),
     };
-    let said = match bbs.reply_to(&name, requester).await {
+    match bbs.reply_to(&name, requester).await {
         Ok((composition, placed)) => {
             let said = format!(
                 "{}Reply to {} -- Subject: {}\n",
@@ -633,13 +630,13 @@ async fn reply(
                 composition.dst,
                 composition.subject.as_deref().unwrap_or_default()
             );
-            *composing = Some(composition);
-            said
+            Ok(Evaluated { value: Some(Value::Text(said)), control: Control::Compose(composition) })
         }
-        Err(ServiceError::Messagesd(why)) => format::refused(&why, Command::Reply)?,
-        Err(ServiceError::Userd(e)) => return Err(store_error(&e)),
-    };
-    Ok(Evaluated::text(said))
+        Err(ServiceError::Messagesd(why)) => {
+            format::refused(&why, Command::Reply).map(Evaluated::text)
+        }
+        Err(ServiceError::Userd(e)) => Err(store_error(&e)),
+    }
 }
 
 async fn change_profile(
@@ -825,14 +822,13 @@ impl BbsCommands {
         bbs: &Bbs,
         requester: Requester,
         here: &mut message::Area,
-        composing: &mut Option<Composition>,
         listed: &[userd_client::sessions::Session],
     ) -> Result<Evaluated, Diagnostic> {
         match self {
             Self::SetPassword(_) => Ok(Evaluated::text("Password updated.\n".to_owned())),
             Self::Bye => Ok(Evaluated::then(Control::Exit)),
             Self::Operator => Ok(ask_operator(bbs)),
-            Self::Send { kind, dst } => send(bbs, composing, kind, dst).await,
+            Self::Send { kind, dst } => send(bbs, kind, dst).await,
             Self::Read { which } => {
                 each_chosen(bbs, &which, requester, |name| async move {
                     let read = match bbs.read(&name, requester).await {
@@ -881,7 +877,7 @@ impl BbsCommands {
                 Ok(Evaluated::text(format::format_sequences(&sequences)))
             }
             Self::Categories => categories(bbs, requester).await,
-            Self::Reply { which } => reply(bbs, composing, &which, requester).await,
+            Self::Reply { which } => reply(bbs, &which, requester).await,
             Self::Copy { which, to } => {
                 each_chosen(bbs, std::slice::from_ref(&which), requester, |name| async move {
                     match bbs.copy_to(&name, &to, requester).await {
@@ -1092,8 +1088,7 @@ impl Commands for BbsCommands {
             _ => Vec::new(),
         };
         let requester = context.bbs.requester(state.proven);
-        self.perform(&context.bbs, requester, &mut context.area, &mut state.composing, &listed)
-            .await
+        self.perform(&context.bbs, requester, &mut context.area, &listed).await
     }
 }
 

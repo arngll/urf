@@ -7,6 +7,7 @@
 use std::future::Future;
 use std::pin::Pin;
 
+use crate::bbs::Composition;
 use crate::definitions::bind::Bound;
 use crate::definitions::read::Form;
 use crate::definitions::{Command, Diagnostic, Value};
@@ -25,6 +26,16 @@ pub(crate) enum Control {
     Stay,
     Exit,
     Transition(Next),
+    Compose(Composition),
+}
+
+impl Control {
+    pub(crate) fn leaves(&self) -> bool {
+        match self {
+            Self::Stay | Self::Compose(_) => false,
+            Self::Exit | Self::Transition(_) => true,
+        }
+    }
 }
 
 /// The evaluated body of the "call".

@@ -120,6 +120,14 @@ impl CommandStack {
         line: &str,
         state: &mut session::State,
     ) -> Vec<Response> {
+        self.run(line, state).await.into_iter().flat_map(print).collect()
+    }
+
+    pub(crate) async fn run(
+        &mut self,
+        line: &str,
+        state: &mut session::State,
+    ) -> Vec<Result<Evaluated, Diagnostic>> {
         if let Some(mut definition) = self.defining.take() {
             return match definition.line(line, &*self) {
                 Ok(Step::More) => {
@@ -132,11 +140,11 @@ impl CommandStack {
                         Ok(()) => format!("{name} defined\n"),
                         Err(e) => format!("*** {e}\n"),
                     };
-                    vec![Response::Output(said)]
+                    vec![Ok(Evaluated::text(said))]
                 }
                 Err(e) => {
                     self.defining = Some(definition);
-                    vec![Response::Output(format!("{e}\n"))]
+                    vec![Err(e)]
                 }
             };
         }
@@ -147,26 +155,23 @@ impl CommandStack {
                 Ok(definition) => {
                     let name = definition.name().to_owned();
                     self.defining = Some(definition);
-                    vec![Response::Output(format!("Defining {name}; end ends it\n"))]
+                    vec![Ok(Evaluated::text(format!("Defining {name}; end ends it\n")))]
                 }
-                Err(e) => vec![Response::Output(format!("*** {e}\n"))],
+                Err(e) => vec![Ok(Evaluated::text(format!("*** {e}\n")))],
             };
         }
         if word.eq_ignore_ascii_case("end") {
-            return vec![Response::Output("*** end outside a definition\n".into())];
+            return vec![Ok(Evaluated::text("*** end outside a definition\n"))];
         }
         self.steps = 0;
         let form = match read::read(line, &*self) {
             Ok(form) => form,
-            Err(shown) => return print(Err(shown)),
+            Err(shown) => return vec![Err(shown)],
         };
         match self.eval_form(&form, state).await {
-            Ok(Outcome::Expanded(expansion)) => {
-                let steps = self.expand(&form.name(), expansion, state).await;
-                steps.into_iter().flat_map(print).collect()
-            }
-            Ok(Outcome::Value(evaluated)) => print(Ok(evaluated)),
-            Err(shown) => print(Err(shown)),
+            Ok(Outcome::Expanded(expansion)) => self.expand(&form.name(), expansion, state).await,
+            Ok(Outcome::Value(evaluated)) => vec![Ok(evaluated)],
+            Err(shown) => vec![Err(shown)],
         }
     }
 
@@ -180,7 +185,7 @@ impl CommandStack {
                 Form::Call(call) => self.eval(call, state).await,
                 Form::Computed(computed) => {
                     let got = self.evaluated(&computed.operator, state).await?;
-                    if got.control != Control::Stay {
+                    if got.control.leaves() {
                         return Ok(Outcome::Value(got));
                     }
                     let name = match got.value {
@@ -292,7 +297,7 @@ impl CommandStack {
             Arg::Value(value) => Ok(Ok(self.placed(value.clone(), state))),
             Arg::Call(form) | Arg::Widened(form, _) => {
                 let got = self.evaluated(form, state).await?;
-                if got.control != Control::Stay {
+                if got.control.leaves() {
                     return Ok(Err(got));
                 }
                 let Some(value) = got.value else {
@@ -389,10 +394,13 @@ impl Drop for Scoped<'_> {
 }
 
 fn leaves(step: &Result<Evaluated, Diagnostic>) -> bool {
-    !matches!(step, Ok(Evaluated { control: Control::Stay, .. }))
+    match step {
+        Ok(evaluated) => evaluated.control.leaves(),
+        Err(_) => true,
+    }
 }
 
-fn print(step: Result<Evaluated, Diagnostic>) -> Vec<Response> {
+pub(crate) fn print(step: Result<Evaluated, Diagnostic>) -> Vec<Response> {
     match step {
         Ok(Evaluated { value, control }) => {
             let mut out = Vec::new();
@@ -400,7 +408,7 @@ fn print(step: Result<Evaluated, Diagnostic>) -> Vec<Response> {
                 out.extend(said(value));
             }
             match control {
-                Control::Stay => {}
+                Control::Stay | Control::Compose(_) => {}
                 Control::Exit => out.push(Response::Disconnect),
                 Control::Transition(next) => out.push(Response::Transition(next)),
             }
