@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: ISC
 
+use messagesd_client::forward::{Queued, Unsendable};
+use messagesd_client::message::Requester;
+use messagesd_client::traffic::Act;
 use urf::transport::Protocol;
 use urf_config::{AtCall, ForwardRemoteConfig};
 use userd_client::sessions::{Opened, Opening, Terminal};
@@ -114,6 +117,55 @@ async fn the_sysop_queues_messages_for_a_partner_by_hand() {
     );
     assert_eq!(messages.pending_for_remote(&w1aw).unwrap(), vec![local]);
     assert_eq!(forward.queue_for(&id("K1ABC"), vec![local]).await.unwrap(), Queuing::NotAPartner);
+}
+
+#[tokio::test]
+async fn a_message_to_an_internet_address_is_not_queued_for_a_partner_by_hand() {
+    let w1aw = id("W1AW");
+    let Scheduled { forward, messages, .. } =
+        scheduling(vec![ForwardRemoteConfig::new(w1aw)], "N7LEM");
+    let ann = message::Destination::Email("ann@example.org".parse().unwrap());
+    let sent = messages.create_message(message::New { dst: ann, ..note("", "Hello") }, "").unwrap();
+
+    assert_eq!(
+        forward.queue_for(&w1aw, vec![sent]).await.unwrap(),
+        Queuing::Queued(vec![Queued::Unsendable { id: sent, why: Unsendable::ToInternet }])
+    );
+    assert_eq!(messages.pending_for_remote(&w1aw).unwrap(), []);
+}
+
+#[tokio::test]
+async fn a_message_that_no_session_would_send_is_not_queued_for_a_partner_by_hand() {
+    let w1aw = id("W1AW");
+    let Scheduled { forward, messages, .. } =
+        scheduling(vec![ForwardRemoteConfig::new(w1aw)], "N7LEM");
+    let killed = messages.create_message(note("VK2DOT", "Killed"), "").unwrap();
+    messages.kill_message(killed).unwrap();
+    let held = messages.create_message(note("VK2DOT", "Held"), "").unwrap();
+    messages.hold_message(held).unwrap();
+    let radiogram =
+        |subject| message::New { msg_type: message::Type::Traffic, ..note("19147", subject) };
+    let done = messages.create_message(radiogram("Done"), "").unwrap();
+    messages.mark_done(done).unwrap();
+    let claimed = messages.create_message(radiogram("Claimed"), "").unwrap();
+    messages.enqueue_and_mark_routed(claimed, vec![], NOW).unwrap();
+    let handler = Requester::Handler(*id("K1ABC").operator());
+    messages.record(&claimed.into(), Act::Claimed, handler, NOW).unwrap();
+
+    let unsendable = |id, why| Queued::Unsendable { id, why };
+    assert_eq!(
+        forward.queue_for(&w1aw, vec![killed, held, done, claimed]).await.unwrap(),
+        Queuing::Queued(vec![
+            unsendable(killed, Unsendable::Killed),
+            unsendable(held, Unsendable::Held),
+            unsendable(done, Unsendable::Done),
+            unsendable(claimed, Unsendable::Claimed),
+        ])
+    );
+    messages.unkill_message(killed).unwrap();
+    messages.unhold_message(held).unwrap();
+    messages.record(&claimed.into(), Act::Unclaimed, handler, NOW).unwrap();
+    assert_eq!(messages.pending_for_remote(&w1aw).unwrap(), []);
 }
 
 #[tokio::test]

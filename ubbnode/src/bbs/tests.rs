@@ -1168,6 +1168,27 @@ async fn a_sysop_queues_messages_for_a_partner_by_hand() {
 }
 
 #[tokio::test]
+async fn a_sysop_is_told_why_a_message_is_not_queued_for_a_partner() {
+    let t = TestBbs::new();
+    let ann = message::Destination::Email("ann@example.org".parse().unwrap());
+    let from_n7lem = |to, subject| {
+        let now = urf_mail::message::testing::NOW;
+        urf_mail::message::testing::new_message(message::Type::Personal, "N7LEM", to, subject, now)
+    };
+    let to_ann = message::New { dst: ann, ..from_n7lem("", "Hello") };
+    t.stores.messages.create_message(to_ann, "body").unwrap();
+    let offer = message::New { held: true, ..from_n7lem("VK2DOT", "Offer") };
+    t.stores.messages.create_message(offer, "body").unwrap();
+    assert_eq!(
+        say_as_sysop(&mut t.ui("N7LEM"), "N7LEM", "FWD W1AW SEND /N7LEM/SENT/1 /VK2DOT/1").await,
+        said(
+            "Message /N7LEM/SENT/1 is addressed to the Internet, so it is not queued for W1AW\n\
+             Message /VK2DOT/1 is held, so it is not queued for W1AW\n"
+        )
+    );
+}
+
+#[tokio::test]
 async fn a_sysop_reroutes_the_messages_not_yet_sent_as_linbpq_answers() {
     let mut ui = make_text_ui();
     assert_eq!(say_as_sysop(&mut ui, "N7LEM", "REROUTEMSGS").await, said("Ok\n"));

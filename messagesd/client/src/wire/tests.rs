@@ -13,6 +13,7 @@ use urf_mail::message::testing::{self, entry, name, selected};
 use urf_mail::message::{self, Selection};
 
 use super::*;
+use crate::forward::{Queued, Queuing, Unsendable};
 use crate::fwd_history::{DestinationHistory, Outcome, PartnerStats};
 use crate::message::AreaListing;
 use crate::traffic::Refused;
@@ -436,6 +437,29 @@ fn a_message_waiting_for_a_partner_reads_back_as_it_was() {
         vec![Attachment::new("map.gif".into(), "image/gif".into(), &b"GIF89a\x00\xff"[..])];
     let read = forward::read_outgoing(over_the_wire(&forward::outgoing(sent.clone())));
     assert_eq!(read, Ok(sent));
+}
+
+#[test]
+fn what_became_of_queuing_messages_for_a_partner_reads_back_as_it_was() {
+    let id = message::Id(7);
+    let unsendable = [
+        Unsendable::Killed,
+        Unsendable::Held,
+        Unsendable::Done,
+        Unsendable::Claimed,
+        Unsendable::ToInternet,
+    ];
+    let mut queued = vec![Queued::Queued(id), Queued::NotFound(message::Id(9))];
+    queued.extend(unsendable.map(|why| Queued::Unsendable { id, why }));
+    for sent in [Queuing::NotAPartner, Queuing::Queued(queued)] {
+        let read = forward::read_queuing(over_the_wire(&forward::queuing(&sent)));
+        assert_eq!(read, Ok(sent));
+    }
+    let unspecified = v1::QueuedMessage { id: 7, outcome: v1::QueuedOutcome::Unspecified.into() };
+    let outcome =
+        v1::queue_for_reply::Outcome::Queued(v1::QueuedMessages { messages: vec![unspecified] });
+    let reply = v1::QueueForReply { outcome: Some(outcome) };
+    assert_eq!(forward::read_queuing(reply).unwrap_err().to_string(), "outcome: is absent");
 }
 
 #[test]

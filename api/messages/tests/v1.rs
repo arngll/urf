@@ -320,7 +320,8 @@ fn what_is_asked_and_told_of_the_partners_and_their_queues_round_trips() {
         }),
     });
     round_trip(&v1::QueueForRequest { partner: partner(), ids: vec![1, 9] });
-    let queued = [(1, true), (9, false)].map(|(id, found)| v1::QueuedMessage { id, found });
+    let queued = [(1, v1::QueuedOutcome::Queued), (9, v1::QueuedOutcome::NotFound)]
+        .map(|(id, outcome)| v1::QueuedMessage { id, outcome: outcome.into() });
     for outcome in [
         Outcome::NotAPartner(v1::NotAPartner {}),
         Outcome::Queued(v1::QueuedMessages { messages: queued.into() }),

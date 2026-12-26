@@ -1125,3 +1125,19 @@ fn a_partners_queue_is_due_when_a_message_can_be_sent_or_a_reverse_call_is_owed(
     store.unhold_message(held).unwrap();
     assert!(due("W1AW"));
 }
+
+#[test]
+fn a_message_to_an_internet_address_is_not_sent_to_a_partner_or_counted_for_it() {
+    let store = stores_at(&id("KZ2X")).messages;
+    let forwarding = Forwarding::new(vec![make_partner("W1AW", 60)], id("TEST"));
+    let ann = message::Destination::Email("ann@example.org".parse().unwrap());
+    let new = message::New { dst: ann, ..make_message("", "", message::Type::Personal) };
+    let queued = store.create_message(new, "hello").unwrap();
+    let w1aw = id("W1AW");
+    store.enqueue_for_remotes(queued, vec![w1aw], ts(0)).unwrap();
+
+    assert_eq!(forwarding.build_tx_queue(&w1aw, &store).unwrap(), []);
+    assert!(!forwarding.is_due(&w1aw, &store, ts(1000)).unwrap());
+    assert_eq!(forwarding.partner(&store, &w1aw).unwrap().unwrap().queued, 0);
+    assert_eq!(forwarding.partners(&store).unwrap()[0].1.queued, 0);
+}
