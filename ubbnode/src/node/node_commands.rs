@@ -234,11 +234,11 @@ impl NodeCommands {
                     Ok(listed) => listed,
                     Err(e) => return Ok(Evaluated::text(format!("*** STATS: {e}\n"))),
                 };
-                let up = handles.clock.now().duration_since(handles.started_at);
+                let session_age = handles.clock.now().duration_since(handles.started_at);
                 let packetd =
                     urf::packetd::Attachment::from(handles.packet.status().await.as_ref());
                 Ok(shown(&commands::cmd_stats(
-                    up.max(jiff::SignedDuration::ZERO),
+                    session_age.max(jiff::SignedDuration::ZERO),
                     &listed,
                     packetd,
                 )))

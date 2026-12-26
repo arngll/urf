@@ -93,11 +93,11 @@ pub(crate) async fn cmd_wp(
 }
 
 pub(crate) fn cmd_stats(
-    uptime: SignedDuration,
+    session_age: SignedDuration,
     sessions: &[Session],
     packetd: urf::packetd::Attachment,
 ) -> StatsData {
-    StatsData { system: SystemStats { uptime, sessions: sessions.len() }, packetd }
+    StatsData { system: SystemStats { session_age, sessions: sessions.len() }, packetd }
 }
 
 pub(crate) fn users(listed: &[Session], now: jiff::Timestamp) -> crate::command::UsersData {

@@ -31,7 +31,7 @@ fn heard_at(entry: &urf::stationd::heard::Entry, tz: &jiff::tz::TimeZone) -> Str
 }
 
 /// Format a `SignedDuration` as a friendly human-readable duration (e.g. `2d 3h 15m`).
-fn format_uptime(td: jiff::SignedDuration) -> String {
+fn format_age(td: jiff::SignedDuration) -> String {
     std::time::Duration::try_from(td).ok().map(urf::duration::friendly).unwrap_or_default()
 }
 
@@ -161,7 +161,7 @@ impl ResponseFormat for command::StatsData {
     fn format(&self) -> String {
         let mut out = String::new();
         let sys = &self.system;
-        let _ = writeln!(out, "Uptime: {}", format_uptime(sys.uptime));
+        let _ = writeln!(out, "Session age: {}", format_age(sys.session_age));
         let _ = writeln!(out, "Sessions: {}", sys.sessions);
         let _ = writeln!(out, "packetd: {}", self.packetd);
         out
