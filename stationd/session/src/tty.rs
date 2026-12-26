@@ -61,17 +61,17 @@ async fn heard(
 ) {
     loop {
         match reader.recv().await {
-            Ok(Received::Data(data)) => {
+            Received::Data(data) => {
                 if !matches!(circuit.unless_given_up(feed.send(data)).await, Some(Ok(()))) {
                     break;
                 }
             }
-            Ok(Received::Terminal(circuit::Terminal::LocalEcho(local))) => {
+            Received::Terminal(circuit::Terminal::LocalEcho(local)) => {
                 let echo = (!local).then_some(EchoPolicy::Character);
                 let _ = writer.set_echo(echo).await;
             }
-            Ok(Received::Terminal(_) | Received::Reset(_) | Received::Lost(_)) => {}
-            Ok(Received::Closed(_)) | Err(_) => break,
+            Received::Terminal(_) | Received::Reset(_) | Received::Lost(_) => {}
+            Received::Closed(_) => break,
         }
     }
     hung_up.cancel();

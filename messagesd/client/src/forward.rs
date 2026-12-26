@@ -21,7 +21,6 @@ use tonic::Streaming;
 use tonic::transport::Channel;
 
 use urf::calls::{Calls, Service};
-use urf::circuit;
 use urf::circuit::{Loss, Received, Reset};
 use urf::station;
 use urf_config::ForwardRemoteConfig;
@@ -65,13 +64,13 @@ pub enum Gone {
 }
 
 impl Gone {
-    pub fn heard(received: Result<Received, circuit::Error>) -> Result<Option<Bytes>, Self> {
+    pub fn heard(received: Received) -> Result<Option<Bytes>, Self> {
         match received {
-            Ok(Received::Data(data)) => Ok(Some(data)),
-            Ok(Received::Terminal(_)) => Ok(None),
-            Ok(Received::Reset(reset)) => Err(Self::Reset(reset)),
-            Ok(Received::Lost(loss)) => Err(Self::Lost(loss)),
-            Ok(Received::Closed(_)) | Err(_) => Err(Self::HungUp),
+            Received::Data(data) => Ok(Some(data)),
+            Received::Terminal(_) => Ok(None),
+            Received::Reset(reset) => Err(Self::Reset(reset)),
+            Received::Lost(loss) => Err(Self::Lost(loss)),
+            Received::Closed(_) => Err(Self::HungUp),
         }
     }
 }

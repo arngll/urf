@@ -39,7 +39,7 @@ impl Frames {
         }
     }
 
-    fn take(&mut self, received: Result<Received, urf::circuit::Error>) -> Result<(), Gone> {
+    fn take(&mut self, received: Received) -> Result<(), Gone> {
         if let Some(data) = Gone::heard(received)? {
             self.buf.extend_from_slice(&data);
         }

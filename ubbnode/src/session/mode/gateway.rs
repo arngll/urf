@@ -8,7 +8,6 @@
 //! exit commands (`/B`, `/BYE`) itself, and sends all other input to the
 //! remote station with a trailing CR.
 
-use urf::circuit;
 use urf::circuit::{Close, Loss, Queued, Reason, Received, Reset};
 
 use crate::calls::Placed;
@@ -81,34 +80,29 @@ impl GatewayMode {
 
                 received = self.placed.circuit.recv() => {
                     match received {
-                        Ok(Received::Data(data)) => {
+                        Received::Data(data) => {
                             state.touch();
                             if tty.send_bytes(&data).await.is_err() {
                                 log::debug!("gateway relay: tty.send error → None");
                                 return None;
                             }
                         }
-                        Ok(Received::Reset(reset)) => {
+                        Received::Reset(reset) => {
                             if tty.send(&was_reset(&reset)).await.is_err() {
                                 log::debug!("gateway relay: tty.send error → None");
                                 return None;
                             }
                         }
-                        Ok(Received::Lost(loss)) => {
+                        Received::Lost(loss) => {
                             if tty.send(&was_lost(loss)).await.is_err() {
                                 log::debug!("gateway relay: tty.send error → None");
                                 return None;
                             }
                         }
-                        Ok(Received::Terminal(_)) => {}
-                        Ok(Received::Closed(close)) => {
+                        Received::Terminal(_) => {}
+                        Received::Closed(close) => {
                             let _ = tty.send(&disconnected(&close)).await;
                             log::debug!("gateway relay: Disconnected → back");
-                            return Some(Leave::Back);
-                        }
-                        Err(circuit::Error::Disconnected) => {
-                            let _ = tty.send("Station gone\n").await;
-                            log::debug!("gateway relay: the circuit is gone → back");
                             return Some(Leave::Back);
                         }
                     }

@@ -98,9 +98,7 @@ impl Ledger {
 }
 
 pub trait Link: Send {
-    fn recv(
-        &mut self,
-    ) -> impl std::future::Future<Output = Result<Received, circuit::Error>> + Send;
+    fn recv(&mut self) -> impl std::future::Future<Output = Received> + Send;
     fn send(
         &mut self,
         data: Bytes,
@@ -109,7 +107,7 @@ pub trait Link: Send {
 }
 
 impl Link for Circuit {
-    async fn recv(&mut self) -> Result<Received, circuit::Error> {
+    async fn recv(&mut self) -> Received {
         Self::recv(self).await
     }
 
@@ -173,7 +171,7 @@ pub async fn finish<L: Link, E>(
 
 pub async fn hang_up<L: Link>(l4: &mut L, end: End) {
     if end == End::PartnerDisconnects {
-        let gone = async { while let Ok(Received::Data(_)) = l4.recv().await {} };
+        let gone = async { while let Received::Data(_) = l4.recv().await {} };
         let _ = tokio::time::timeout(HANGUP_WAIT, gone).await;
     }
     l4.close().await;

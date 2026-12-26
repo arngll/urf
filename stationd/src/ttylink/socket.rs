@@ -87,11 +87,11 @@ async fn shown(
 ) -> Option<(Result<v1::AttachReply, Status>, Box<dyn Reader>)> {
     loop {
         match reader.recv().await {
-            Ok(Received::Data(data)) => {
+            Received::Data(data) => {
                 return Some((Ok(v1::AttachReply { data: data.into() }), reader));
             }
-            Ok(Received::Terminal(_) | Received::Reset(_) | Received::Lost(_)) => {}
-            Ok(Received::Closed(_)) | Err(_) => return None,
+            Received::Terminal(_) | Received::Reset(_) | Received::Lost(_) => {}
+            Received::Closed(_) => return None,
         }
     }
 }

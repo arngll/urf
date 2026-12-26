@@ -41,7 +41,7 @@ struct Ending {
 
 #[async_trait]
 pub trait Reader: Send + Sync {
-    async fn recv(&mut self) -> Result<Received, Error>;
+    async fn recv(&mut self) -> Received;
 }
 ```
 

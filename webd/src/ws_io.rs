@@ -32,9 +32,9 @@ async fn send_output(
 ) {
     loop {
         let data = match reader.recv().await {
-            Ok(Received::Data(data)) => data,
-            Ok(Received::Terminal(_) | Received::Reset(_) | Received::Lost(_)) => continue,
-            Ok(Received::Closed(_)) | Err(_) => return,
+            Received::Data(data) => data,
+            Received::Terminal(_) | Received::Reset(_) | Received::Lost(_) => continue,
+            Received::Closed(_) => return,
         };
         let text = String::from_utf8_lossy(&data).into_owned();
         let write = ws_writer.send(Message::Text(text.into()));

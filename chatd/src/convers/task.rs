@@ -312,7 +312,7 @@ async fn carry(
                 Some(Err(Overrun)) | None => break,
             },
             incoming = circuit.recv() => match incoming {
-                Ok(Received::Data(data)) => {
+                Received::Data(data) => {
                     held.extend_from_slice(&data);
                     for line in lines(&mut held, b"\r\n") {
                         if cmd_tx.send(Command::Arrival { id, line }).await.is_err() {
@@ -320,8 +320,8 @@ async fn carry(
                         }
                     }
                 }
-                Ok(Received::Terminal(_)) => {}
-                Ok(Received::Reset(_) | Received::Lost(_) | Received::Closed(_)) | Err(_) => break,
+                Received::Terminal(_) => {}
+                Received::Reset(_) | Received::Lost(_) | Received::Closed(_) => break,
             },
         }
     }

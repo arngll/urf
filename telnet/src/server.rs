@@ -254,7 +254,7 @@ where
     S: AsyncRead + AsyncWrite + Unpin,
 {
     enum Got {
-        Received(Result<Received, urf::circuit::Error>),
+        Received(Received),
         Sent,
         Event(Option<Result<TelnetEvent, nectar::error::TelnetError>>),
     }
@@ -290,24 +290,19 @@ enum Ended {
     Closed,
 }
 
-async fn deliver<S>(
-    telnet: &mut TelnetStream<S>,
-    received: Result<Received, urf::circuit::Error>,
-) -> Result<(), Ended>
+async fn deliver<S>(telnet: &mut TelnetStream<S>, received: Received) -> Result<(), Ended>
 where
     S: AsyncRead + AsyncWrite + Unpin,
 {
     match received {
-        Ok(Received::Data(data)) => telnet.write_raw(&data).await.map_err(|_| Ended::Broken),
-        Ok(Received::Terminal(Terminal::Binary(binary))) => {
+        Received::Data(data) => telnet.write_raw(&data).await.map_err(|_| Ended::Broken),
+        Received::Terminal(Terminal::Binary(binary)) => {
             telnet.set_binary(binary).await.map_err(|_| Ended::Broken)
         }
-        Ok(
-            Received::Reset(_)
-            | Received::Lost(_)
-            | Received::Terminal(Terminal::LocalEcho(_) | Terminal::Size(_)),
-        ) => Ok(()),
-        Ok(Received::Closed(_)) | Err(_) => Err(Ended::Closed),
+        Received::Reset(_)
+        | Received::Lost(_)
+        | Received::Terminal(Terminal::LocalEcho(_) | Terminal::Size(_)) => Ok(()),
+        Received::Closed(_) => Err(Ended::Closed),
     }
 }
 

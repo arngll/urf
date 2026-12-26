@@ -76,12 +76,12 @@ pub async fn attach(address: &Address, party: Party, circuit: Circuit) -> Result
 async fn typed(mut reader: Box<dyn Reader>) -> Option<(v1::attach_request::Said, Box<dyn Reader>)> {
     loop {
         let said = match reader.recv().await {
-            Ok(Received::Data(data)) => v1::attach_request::Said::Data(data.into()),
-            Ok(Received::Terminal(Terminal::LocalEcho(local))) => {
+            Received::Data(data) => v1::attach_request::Said::Data(data.into()),
+            Received::Terminal(Terminal::LocalEcho(local)) => {
                 v1::attach_request::Said::LocalEcho(local)
             }
-            Ok(Received::Terminal(_) | Received::Reset(_) | Received::Lost(_)) => continue,
-            Ok(Received::Closed(_)) | Err(_) => return None,
+            Received::Terminal(_) | Received::Reset(_) | Received::Lost(_) => continue,
+            Received::Closed(_) => return None,
         };
         return Some((said, reader));
     }

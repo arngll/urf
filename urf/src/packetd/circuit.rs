@@ -163,15 +163,15 @@ impl Drop for Stream {
 
 #[async_trait::async_trait]
 impl Reader for Stream {
-    async fn recv(&mut self) -> Result<Received, Error> {
+    async fn recv(&mut self) -> Received {
         if let Some(received) = self.ending.next(&mut self.received).await {
-            return Ok(received);
+            return received;
         }
         if let Ok(left) = self.left.try_recv() {
             self.unread = left;
         }
         let closed = || Received::Closed(self.ending.closed_as());
-        Ok(self.unread.pop_front().unwrap_or_else(closed))
+        self.unread.pop_front().unwrap_or_else(closed)
     }
 
     async fn closed(&mut self) {

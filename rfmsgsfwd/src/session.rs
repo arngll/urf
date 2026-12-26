@@ -171,10 +171,7 @@ async fn wait(l4: &mut Circuit, delay: Duration, line_buf: &mut Vec<u8>) -> Resu
     }
 }
 
-fn script_heard(
-    received: Result<Received, urf::circuit::Error>,
-    line_buf: &mut Vec<u8>,
-) -> Result<(), Error> {
+fn script_heard(received: Received, line_buf: &mut Vec<u8>) -> Result<(), Error> {
     if let Some(data) = Gone::heard(received)? {
         line_buf.extend_from_slice(&data);
     }

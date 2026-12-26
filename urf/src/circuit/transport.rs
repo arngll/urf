@@ -31,7 +31,7 @@ use crate::circuit::{Close, Reason, Received, Sent, Size, Terminal};
 /// Why a transport operation failed.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum Error {
-    /// This side called `disconnect`, so nothing further is sent or read.
+    /// This side called `disconnect`, so nothing further is sent.
     #[error("disconnected")]
     Disconnected,
 }
@@ -160,11 +160,11 @@ pub trait Outbound: Send + Sync {
 pub trait Reader: Send + Sync {
     /// Receive data from the wire (transport → session).
     ///
-    /// Returns `Ok(Received::Data)` when data arrives, `Ok(Received::Reset)`
+    /// Returns `Received::Data` when data arrives, `Received::Reset`
     /// when the link under the conversation restarted,
-    /// `Ok(Received::Closed)` when either end or the transport ended the
+    /// `Received::Closed` when either end or the transport ended the
     /// conversation.
-    async fn recv(&mut self) -> Result<Received, Error>;
+    async fn recv(&mut self) -> Received;
 
     async fn closed(&mut self) {}
 
@@ -189,7 +189,7 @@ impl Circuit {
         self.sender.send(data).await
     }
 
-    pub async fn recv(&mut self) -> Result<Received, Error> {
+    pub async fn recv(&mut self) -> Received {
         self.reader.recv().await
     }
 
@@ -335,7 +335,7 @@ async fn pump_outbound(
     let mut taking = true;
     loop {
         match reader.recv().await {
-            Ok(Received::Data(data)) if taking => {
+            Received::Data(data) if taking => {
                 let write = async {
                     to_io.write_all(&data).await?;
                     to_io.flush().await
@@ -345,10 +345,10 @@ async fn pump_outbound(
                     reader.refuse_flushes();
                 }
             }
-            Ok(Received::Data(_)) => {}
-            Ok(Received::Terminal(Terminal::Size(size))) => resize(size),
-            Ok(Received::Reset(_) | Received::Lost(_) | Received::Terminal(_)) => {}
-            Ok(Received::Closed(_)) | Err(_) => break,
+            Received::Data(_) => {}
+            Received::Terminal(Terminal::Size(size)) => resize(size),
+            Received::Reset(_) | Received::Lost(_) | Received::Terminal(_) => {}
+            Received::Closed(_) => break,
         }
     }
     let _ = tokio::time::timeout(STALLED, to_io.shutdown()).await;
@@ -385,17 +385,17 @@ pub(crate) struct ChannelReader {
 
 #[async_trait::async_trait]
 impl Reader for ChannelReader {
-    async fn recv(&mut self) -> Result<Received, Error> {
+    async fn recv(&mut self) -> Received {
         loop {
             match self.ending.next(&mut self.rx).await {
-                Some(Sent::Data(data)) => return Ok(Received::Data(data)),
-                Some(Sent::Terminal(terminal)) => return Ok(Received::Terminal(terminal)),
+                Some(Sent::Data(data)) => return Received::Data(data),
+                Some(Sent::Terminal(terminal)) => return Received::Terminal(terminal),
                 Some(Sent::Flush(written)) => {
                     if !self.refuses_flushes && !self.ending.closed.is_cancelled() {
                         let _ = written.send(());
                     }
                 }
-                None => return Ok(Received::Closed(self.ending.closed_as())),
+                None => return Received::Closed(self.ending.closed_as()),
             }
         }
     }

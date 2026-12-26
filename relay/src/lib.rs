@@ -216,16 +216,16 @@ impl<S: AsyncWrite + Unpin> AsyncWrite for Wire<S> {
 }
 
 impl<S: AsyncRead + AsyncWrite + Unpin + Send> Link for Wire<S> {
-    async fn recv(&mut self) -> Result<Received, circuit::Error> {
+    async fn recv(&mut self) -> Received {
         let mut data = BytesMut::with_capacity(CHUNK);
-        Ok(match self.read_buf(&mut data).await {
+        match self.read_buf(&mut data).await {
             Ok(0) => Received::Closed(Close::normal()),
             Ok(_) => Received::Data(data.freeze()),
             Err(e) => {
                 let detail = e.to_string();
                 Received::Closed(Close { reason: Reason::LinkFailure, detail })
             }
-        })
+        }
     }
 
     async fn send(&mut self, data: bytes::Bytes) -> Result<(), circuit::Error> {

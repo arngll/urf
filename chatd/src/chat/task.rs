@@ -473,7 +473,7 @@ impl LinkTask {
 
                 incoming = circuit.recv() => {
                     match incoming {
-                        Ok(Received::Data(data)) => {
+                        Received::Data(data) => {
                             // Reassemble \r-delimited frames.
                             reassembly_buf.extend_from_slice(&data);
                             for frame in lines(&mut reassembly_buf, b"\r") {
@@ -484,8 +484,8 @@ impl LinkTask {
                                 }
                             }
                         }
-                        Ok(Received::Terminal(_)) => {}
-                        Ok(Received::Reset(_) | Received::Lost(_) | Received::Closed(_)) | Err(_) => return Ended::Dropped,
+                        Received::Terminal(_) => {}
+                        Received::Reset(_) | Received::Lost(_) | Received::Closed(_) => return Ended::Dropped,
                     }
                 }
             }

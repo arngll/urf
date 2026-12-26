@@ -49,7 +49,7 @@ use async_trait::async_trait;
 use bytes::Bytes;
 use messagesd_client::forward::session::Link;
 use urf::circuit;
-use urf::circuit::{Close, Received};
+use urf::circuit::{Close, Reason, Received};
 use urf_term::Tty;
 use userd_client::sessions::Lines;
 
@@ -72,14 +72,14 @@ impl<'a> Bridge<'a> {
 }
 
 impl Link for Bridge<'_> {
-    async fn recv(&mut self) -> Result<Received, circuit::Error> {
+    async fn recv(&mut self) -> Received {
         let mut chunk = [0u8; 4096];
         match self.tty.read_raw_bytes(&mut chunk).await {
-            Ok(0) | Err(urf_term::Error::Disconnected) => Ok(Received::Closed(Close::normal())),
-            Ok(n) => Ok(Received::Data(Bytes::copy_from_slice(&chunk[..n]))),
+            Ok(0) | Err(urf_term::Error::Disconnected) => Received::Closed(Close::normal()),
+            Ok(n) => Received::Data(Bytes::copy_from_slice(&chunk[..n])),
             Err(e) => {
                 log::warn!("reading the session: {e}");
-                Err(circuit::Error::Disconnected)
+                Received::Closed(Close { reason: Reason::LinkFailure, detail: e.to_string() })
             }
         }
     }
