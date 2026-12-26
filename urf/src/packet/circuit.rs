@@ -65,6 +65,7 @@ enum Asker<P: Calls> {
 
 enum Packet<P: Calls> {
     Data(Bytes),
+    Under(P::Under),
     Qualified(P::Qualified),
 }
 
@@ -72,6 +73,7 @@ impl<P: Calls> Packet<P> {
     fn len(&self) -> usize {
         match self {
             Self::Data(data) => data.len(),
+            Self::Under(packet) => P::under(packet).len(),
             Self::Qualified(data) => P::qualified(data).len(),
         }
     }
@@ -81,6 +83,7 @@ impl<P: Calls> From<Packet<P>> for AttachRequest<P> {
     fn from(packet: Packet<P>) -> Self {
         match packet {
             Packet::Data(data) => Self::Data(data),
+            Packet::Under(packet) => Self::Under(packet),
             Packet::Qualified(data) => Self::Qualified(data),
         }
     }
@@ -180,6 +183,10 @@ impl<P: Calls> Writer<P> {
 
     pub async fn send(&self, data: Bytes) -> Result<(), Unsent> {
         self.packet(Packet::Data(data)).await
+    }
+
+    pub async fn send_under(&self, packet: P::Under) -> Result<(), Unsent> {
+        self.packet(Packet::Under(packet)).await
     }
 
     pub async fn write(&self, mut data: Bytes, longest: u32) -> Result<(), Unsent> {

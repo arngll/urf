@@ -232,6 +232,14 @@ fn netrom_unrouted() -> v1::netrom::Failed {
     v1::netrom::Failed { cause: Some(v1::netrom::failed::Cause::Local(local)) }
 }
 
+fn written(v1::ax25::Data { data, pid }: v1::ax25::Data) -> Asked {
+    match pid {
+        Some(pid) => u8::try_from(pid)
+            .map_or(Asked::Other, |pid| Asked::Under(ax25::wire::Under { pid, data })),
+        None => Asked::Data(data),
+    }
+}
+
 impl Carriage {
     fn data(&self, data: Bytes) {
         match self {
@@ -244,6 +252,13 @@ impl Carriage {
             Self::Rose(to) => {
                 drop(to.send(Ok(rose_event(v1::rose::attach_event::Event::Data(data)))))
             }
+        }
+    }
+
+    fn under(&self, packet: ax25::wire::Under) {
+        if let Self::Ax25(to) = self {
+            let packet = v1::ax25::attach_event::Event::Data(packet.into());
+            let _ = to.send(Ok(attach_event(packet)));
         }
     }
 
@@ -355,6 +370,7 @@ impl Carriage {
 
 enum Asked {
     Data(Bytes),
+    Under(ax25::wire::Under),
     Qualified(Bytes),
     Interrupt(Bytes),
     Set(Setting),
@@ -368,6 +384,7 @@ struct Line {
     to_client: Option<Carriage>,
     stream: Option<Waiting>,
     written: Vec<Bytes>,
+    written_under: Vec<ax25::wire::Under>,
     qualified: Vec<Bytes>,
     interrupts: Vec<Bytes>,
     options: Vec<Setting>,
@@ -512,6 +529,7 @@ impl Recorded {
             to_client: Some(to_client),
             stream: Some(stream),
             written: Vec::new(),
+            written_under: Vec::new(),
             qualified: Vec::new(),
             interrupts: Vec::new(),
             options: Vec::new(),
@@ -917,6 +935,11 @@ impl Recorder {
         self.recorded().lines.get(circuit).map(|line| line.written.clone()).unwrap_or_default()
     }
 
+    pub fn written_under(&self, circuit: usize) -> Vec<ax25::wire::Under> {
+        let lines = &self.recorded().lines;
+        lines.get(circuit).map(|line| line.written_under.clone()).unwrap_or_default()
+    }
+
     pub fn options(&self, circuit: usize) -> Vec<v1::ax25::Option> {
         self.set_on(circuit)
             .into_iter()
@@ -1022,6 +1045,15 @@ impl Recorder {
             recorded.lines.get(circuit).and_then(|line| line.to_client.as_ref())
         {
             to_client.data(data);
+        }
+    }
+
+    pub fn send_under(&self, circuit: usize, packet: ax25::wire::Under) {
+        let recorded = self.recorded();
+        if let Some(to_client) =
+            recorded.lines.get(circuit).and_then(|line| line.to_client.as_ref())
+        {
+            to_client.under(packet);
         }
     }
 
@@ -1225,6 +1257,7 @@ impl Recorder {
         let Some(line) = recorded.line_at(descriptor) else { return };
         match asked {
             Asked::Data(data) => line.written.push(data),
+            Asked::Under(packet) => line.written_under.push(packet),
             Asked::Qualified(data) => line.qualified.push(data),
             Asked::Interrupt(data) => line.interrupted(data),
             Asked::Set(option) => {
@@ -1824,7 +1857,7 @@ impl v1::ax25::ax25_server::Ax25 for Double {
         };
         recorder.carry(from_client, descriptor, |request: v1::ax25::AttachRequest| {
             match request.message {
-                Some(v1::ax25::attach_request::Message::Data(packet)) => Asked::Data(packet.data),
+                Some(v1::ax25::attach_request::Message::Data(packet)) => written(packet),
                 Some(v1::ax25::attach_request::Message::Control(v1::ax25::Control {
                     request: Some(v1::ax25::control::Request::SetOption(option)),
                 })) => Asked::Set(Setting::Ax25(option)),
