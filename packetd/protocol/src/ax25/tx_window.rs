@@ -298,19 +298,24 @@ impl TransmitWindow {
 
     /// Push a frame to the output queue, applying suppression rules.
     ///
-    /// Sole public entry point — dispatch is internal.
+    /// Sole public entry point.
     pub(crate) fn push(&mut self, frame: Frame) {
         use urf_protocol::ax25::ControlField;
         match frame.control() {
-            ControlField::I { .. } => self.push_iframe(frame),
-            ControlField::S { kind, .. } => match kind {
-                SupervisoryKind::Rr => self.push_rr(frame),
-                SupervisoryKind::Rej => self.push_rej(frame),
-                SupervisoryKind::Rnr => self.push_rnr(frame),
-                SupervisoryKind::Srej => self.push_srej(frame),
-            },
-            ControlField::U { .. } => self.push_unnumbered(frame),
+            // Every queued plain RR acknowledges no more than the I-frame:
+            // each was V(R) when it was pushed, V(R) only advances while the
+            // outbox holds anything, and an I-frame is built at the current
+            // V(R).  Comparing the two N(R)s cannot tell an RR lagging by more
+            // than half the modulus, which a DAMA hold allows, from one ahead,
+            // and there is no RR ahead to keep (ukza-831.96).
+            ControlField::I { .. }
+            | ControlField::S { kind: SupervisoryKind::Rr | SupervisoryKind::Rej, .. } => {
+                self.outbox.retain(|f| !is_plain_rr(f));
+            }
+            ControlField::S { kind: SupervisoryKind::Rnr | SupervisoryKind::Srej, .. }
+            | ControlField::U { .. } => {}
         }
+        self.outbox.push(frame);
     }
 
     /// A DAMA master's turn (ukza-aqi.23): what answers its poll, then
@@ -330,7 +335,7 @@ impl TransmitWindow {
             .map(|(ns, piece)| Self::iframe(local, remote, vr, ns, piece))
             .collect();
         for iframe in pieces {
-            self.push_iframe(iframe);
+            self.push(iframe);
         }
         (self.take_frames(), again)
     }
@@ -377,41 +382,6 @@ impl TransmitWindow {
 
     pub(crate) fn take_sent_again(&mut self) -> u64 {
         std::mem::take(&mut self.sent_again)
-    }
-
-    // -- Private suppression dispatch --
-
-    /// Every queued plain RR acknowledges no more than the I-frame:
-    /// each was V(R) when it was pushed, V(R) only advances while the
-    /// outbox holds anything, and an I-frame is built at the current
-    /// V(R).  Comparing the two N(R)s cannot tell an RR lagging by more
-    /// than half the modulus, which a DAMA hold allows, from one ahead,
-    /// and there is no RR ahead to keep (ukza-831.96).
-    fn push_iframe(&mut self, frame: Frame) {
-        self.outbox.retain(|f| !is_plain_rr(f));
-        self.outbox.push(frame);
-    }
-
-    fn push_rr(&mut self, frame: Frame) {
-        self.outbox.retain(|f| !is_plain_rr(f));
-        self.outbox.push(frame);
-    }
-
-    fn push_rej(&mut self, frame: Frame) {
-        self.outbox.retain(|f| !is_plain_rr(f));
-        self.outbox.push(frame);
-    }
-
-    fn push_srej(&mut self, frame: Frame) {
-        self.outbox.push(frame);
-    }
-
-    fn push_rnr(&mut self, frame: Frame) {
-        self.outbox.push(frame);
-    }
-
-    fn push_unnumbered(&mut self, frame: Frame) {
-        self.outbox.push(frame);
     }
 
     // -- Test helpers --

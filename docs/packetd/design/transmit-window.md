@@ -122,7 +122,7 @@ impl TransmitWindow {
     fn take_sent_again(&mut self) -> u64;           // the count, which starts over
 
     // Output queue (S/U frames + drained I-frames)
-    fn push(&mut self, frame: Frame);  // sole public entry, internal dispatch
+    fn push(&mut self, frame: Frame);  // sole public entry
     fn enquire(&mut self, enquiry: Frame);  // push it, and clear what SREJs had sent again
     fn withdraw_rej(&mut self, nr: Seq) -> bool;
     fn withdraw_srejs(&mut self, withdrawn: impl Fn(Seq) -> bool);
