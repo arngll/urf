@@ -144,6 +144,18 @@ async fn a_circuit_closed_with_data_kept_gives_its_session_all_of_it_at_once_and
     assert_eq!(read, wanted);
 }
 
+#[test]
+fn a_session_not_admitted_is_heard_from_once_it_is_leaving() {
+    let (attachment, session) = crate::session::attach();
+    let table = Table::of([(7, Served::new(attachment))]);
+    let (_reader, writer) = session.split();
+    let heard_from =
+        || table.requests(|_| false).into_iter().map(|(key, _)| key).collect::<Vec<u8>>();
+    assert_eq!(heard_from(), Vec::<u8>::new());
+    writer.disconnect().unwrap();
+    assert_eq!(heard_from(), vec![7]);
+}
+
 #[tokio::test]
 async fn an_aborted_circuit_is_brought_down_as_its_session_asks_and_closes_at_once() {
     let (attachment, session) = crate::session::attach();

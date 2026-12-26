@@ -2881,6 +2881,132 @@ fn a_peer_that_never_answers_ends_the_link_as_a_timeout() {
     assert!(lt.timing.timers.is_empty(), "and no timer is left running");
 }
 
+fn enquiry() -> ControlField {
+    ControlField::S {
+        kind: SupervisoryKind::Rr,
+        nr: Seq::zero(Modulus::Mod8),
+        poll_final: PollFinal::Poll(Poll::Poll),
+    }
+}
+
+fn t1_runs_out(lt: &mut LinkThread) -> Instant {
+    let due = lt.timing.timers.at(TimerId::T1).expect("T1 runs");
+    assert!(lt.step(Woke::Timeout, due));
+    due
+}
+
+fn answered_still_busy(lt: &mut LinkThread, frame_tx: &FrameTx, now: Instant) {
+    let seq = Seq::zero(Modulus::Mod8);
+    let busy = Frame::response_s(id("NJ7P"), id("N7LEM"), SupervisoryKind::Rnr, seq, Final::Final);
+    frame_tx.send(&busy).unwrap();
+    stepped(lt, now);
+}
+
+fn polled_and_still_busy(
+    lt: &mut LinkThread,
+    frame_tx: &FrameTx,
+    port_rx: &crossbeam_channel::Receiver<crate::port::Leaving>,
+) {
+    let now = t1_runs_out(lt);
+    assert_eq!(controls(port_rx), vec![enquiry()]);
+    answered_still_busy(lt, frame_tx, now);
+}
+
+fn given_up_on(lt: &mut LinkThread, port_rx: &crossbeam_channel::Receiver<crate::port::Leaving>) {
+    let due = lt.timing.timers.at(TimerId::T1).expect("T1 runs");
+    let _ = lt.step(Woke::Timeout, due);
+    let dm =
+        ControlField::U { kind: UnnumberedKind::Dm, poll_final: PollFinal::Final(Final::NotFinal) };
+    assert_eq!(controls(port_rx), vec![dm]);
+}
+
+#[test]
+fn a_disconnect_from_a_peer_that_stays_busy_ends_as_a_timeout_after_n2_polls() {
+    for writes in [1, 5] {
+        let (mut lt, frame_tx, port_rx, mut session) = connected_with_session();
+        assert_eq!(session.try_recv(), Some(up()));
+        deliver(&mut lt, &frame_tx, &peer_says(SupervisoryKind::Rnr, 0));
+        for _ in 0..writes {
+            session.send(Pid::NoLayer3, Bytes::from_static(b"goodbye")).unwrap();
+        }
+        session.disconnect().unwrap();
+        step_now(&mut lt);
+        for _ in 0..10 {
+            polled_and_still_busy(&mut lt, &frame_tx, &port_rx);
+            assert_eq!(session.try_recv(), None);
+        }
+        given_up_on(&mut lt, &port_rx);
+        assert_eq!(session.try_recv(), Some(Received::Closed(Closed::Timeout)));
+    }
+}
+
+#[test]
+fn a_session_that_goes_leaves_a_peer_that_stays_busy_after_n2_polls() {
+    let (mut lt, frame_tx, port_rx, session) = connected_with_session();
+    deliver(&mut lt, &frame_tx, &peer_says(SupervisoryKind::Rnr, 0));
+    for _ in 0..5 {
+        session.send(Pid::NoLayer3, Bytes::from_static(b"goodbye")).unwrap();
+    }
+    drop(session);
+    step_now(&mut lt);
+    for _ in 0..10 {
+        polled_and_still_busy(&mut lt, &frame_tx, &port_rx);
+    }
+    given_up_on(&mut lt, &port_rx);
+}
+
+#[test]
+fn a_peer_that_stays_busy_keeps_its_link_while_a_session_uses_it() {
+    let (mut lt, frame_tx, port_rx, mut session) = connected_with_session();
+    assert_eq!(session.try_recv(), Some(up()));
+    deliver(&mut lt, &frame_tx, &peer_says(SupervisoryKind::Rnr, 0));
+    session.send(Pid::NoLayer3, Bytes::from_static(b"hello")).unwrap();
+    step_now(&mut lt);
+    for _ in 0..12 {
+        polled_and_still_busy(&mut lt, &frame_tx, &port_rx);
+    }
+    assert_eq!(session.try_recv(), None);
+}
+
+#[test]
+fn a_peer_that_stays_busy_keeps_its_link_while_one_circuit_leaves_and_until_the_last_does() {
+    let (mut lt, frame_tx, port_rx, [text, mut circuit]) = beside_a_pid_circuit();
+    deliver(&mut lt, &frame_tx, &peer_says(SupervisoryKind::Rnr, 0));
+    circuit.send(Pid::from(ip()), Bytes::from_static(b"bye")).unwrap();
+    circuit.disconnect().unwrap();
+    step_now(&mut lt);
+    for _ in 0..12 {
+        let now = t1_runs_out(&mut lt);
+        answered_still_busy(&mut lt, &frame_tx, now);
+    }
+    assert_eq!(rest(&mut circuit), vec![]);
+
+    text.disconnect().unwrap();
+    step_now(&mut lt);
+    for _ in 0..10 {
+        let now = t1_runs_out(&mut lt);
+        answered_still_busy(&mut lt, &frame_tx, now);
+    }
+    let _ = controls(&port_rx);
+    given_up_on(&mut lt, &port_rx);
+    assert_eq!(rest(&mut circuit), vec![Received::Closed(Closed::Timeout)]);
+}
+
+#[test]
+fn a_link_that_quiesces_gives_up_on_a_peer_that_stays_busy_after_n2_polls() {
+    let (mut lt, frame_tx, port_rx, mut session) = connected_with_session();
+    assert_eq!(session.try_recv(), Some(up()));
+    deliver(&mut lt, &frame_tx, &peer_says(SupervisoryKind::Rnr, 0));
+    session.send(Pid::NoLayer3, Bytes::from_static(b"73")).unwrap();
+    told_to_quiesce(&mut lt);
+    step_now(&mut lt);
+    for _ in 0..10 {
+        polled_and_still_busy(&mut lt, &frame_tx, &port_rx);
+    }
+    given_up_on(&mut lt, &port_rx);
+    assert_eq!(session.try_recv(), Some(Received::Closed(Closed::DaemonShutdown)));
+}
+
 #[test]
 fn a_link_still_being_set_up_is_not_finished() {
     let (mut lt, _frame_tx, _port_rx, _session) = test_link_thread_with_session();

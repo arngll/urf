@@ -2340,6 +2340,24 @@ fn a_busy_master_gets_no_i_frames_and_n2_such_turns_end_the_link() {
 }
 
 #[test]
+fn a_master_that_stays_busy_with_nothing_out_ends_the_link_only_while_a_disconnect_is_pending() {
+    let (mut link, mut ctx) = under_master();
+    for _ in 0..2 * ctx.params.max_retries {
+        link = link.handle(&mut ctx, Event::FrameReceived(busy_poll())).0;
+        assert_eq!(ctx.dama(), Dama::UnderMaster { unanswered: 0 });
+    }
+    ctx.set_disconnect_pending(true);
+    for unanswered in 1..ctx.params.max_retries {
+        link = link.handle(&mut ctx, Event::FrameReceived(busy_poll())).0;
+        assert_eq!(ctx.dama(), Dama::UnderMaster { unanswered });
+    }
+    let (link, effects) = link.handle(&mut ctx, Event::FrameReceived(busy_poll()));
+    assert!(matches!(link, Link::Disconnected(_)), "{link}");
+    let code = super::super::state::ErrorCode::U;
+    assert_eq!(effects.indications, vec![Indication::Error { code }]);
+}
+
+#[test]
 fn a_master_that_is_no_longer_busy_gets_the_frame_again() {
     let (link, mut ctx) = under_master();
     let (link, _) = link.handle(&mut ctx, data(b"one"));

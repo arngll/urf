@@ -2042,6 +2042,24 @@ fn a_busy_time_asked_for_is_how_long_a_choke_is_waited_on() {
 }
 
 #[test]
+fn a_far_end_that_goes_on_choking_does_not_put_off_a_goodbye() {
+    let busy = Duration::from_secs(30);
+    let mut c = connected(Params { busy: Some(busy), n2: 1, ..params() });
+    let _ = choking(&mut c, 0, true);
+    let _ = c.send(t0(), Bytes::from_static(b"hello"));
+    assert_eq!(choking(&mut c, 0, true).timers.busy, Some(TimerChange::Start(busy)));
+    let _ = c.disconnect();
+    assert_eq!(choking(&mut c, 0, true).timers.busy, None);
+
+    let over = c.busy_expired(t0());
+    assert_eq!(sent(&over), vec![(0, 0, Opcode::Information, &b"hello"[..])]);
+    assert_eq!(choking(&mut c, 0, true).timers.busy, Some(TimerChange::Start(busy)));
+    let _ = c.t1_expired(t0());
+    let given_up = c.t1_expired(t0());
+    assert_eq!(given_up.indications, vec![Indication::Closed(Closed::Timeout)]);
+}
+
+#[test]
 fn a_t1_expiry_does_not_end_a_choke_with_a_busy_time_of_its_own() {
     let mut c = connected(Params { busy: Some(Duration::from_secs(30)), ..windowed(1) });
     let _ = c.send(t0(), Bytes::from_static(b"one"));

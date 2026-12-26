@@ -7,7 +7,7 @@ use urf::ax25::codec::{Frame, Unnumbered};
 use urf_protocol::ax25::{Final, Modulus, Pid, Poll, Seq, SupervisoryKind};
 
 use super::super::state::{
-    Disconnected, ErrorCode, Indication, LinkContext, NegotiatedParams, RetriesRestart,
+    Disconnected, Effects, ErrorCode, Indication, LinkContext, NegotiatedParams, RetriesRestart,
 };
 use super::{Event, Link};
 use crate::tests::fixtures::{local, remote, remote_to_local};
@@ -128,4 +128,97 @@ fn a_frame_that_is_no_answer_restarts_the_count_too_where_it_acknowledges_someth
             assert_eq!(link.tries(), tries, "{retries_restart:?} {frame:?}");
         }
     }
+}
+
+fn rnr(acknowledges: u8, f: Final) -> Frame {
+    remote_to_local::s_response(SupervisoryKind::Rnr, acknowledges, f)
+}
+
+fn hanging_up(retries_restart: RetriesRestart) -> LinkContext {
+    let mut ctx = counting(retries_restart);
+    ctx.set_disconnect_pending(true);
+    ctx
+}
+
+fn busy_with_nothing_out(ctx: &mut LinkContext) -> Link {
+    let sabm = remote_to_local::u_command(Unnumbered::Sabm, Poll::Poll);
+    let link = hears(Link::Disconnected(Disconnected), ctx, sabm);
+    hears(link, ctx, rnr(0, Final::NotFinal))
+}
+
+fn gives_up_on_a_busy_peer(link: Link, ctx: &mut LinkContext) {
+    let (link, effects) = link.handle(ctx, Event::T1Expired);
+    assert!(matches!(link, Link::Disconnected(_)), "{link}");
+    let dm = Frame::response_u(remote(), local(), Unnumbered::Dm, Final::NotFinal);
+    assert_eq!(effects.transmit, [dm]);
+    assert_eq!(effects.indications, [Indication::Error { code: ErrorCode::U }]);
+}
+
+#[test]
+fn a_peer_that_stays_busy_is_given_up_on_after_n2_polls_while_a_disconnect_is_pending() {
+    for retries_restart in [RetriesRestart::WhenRecovered, RetriesRestart::OnProgress] {
+        let mut ctx = hanging_up(retries_restart);
+        let mut link = busy_with_nothing_out(&mut ctx);
+        for _ in 0..N2 {
+            link = expires(link, &mut ctx);
+            link = hears(link, &mut ctx, rnr(0, Final::Final));
+            assert!(matches!(link, Link::TimerRecovery(_)), "{link}");
+        }
+        gives_up_on_a_busy_peer(link, &mut ctx);
+    }
+}
+
+#[test]
+fn a_peer_that_stays_busy_keeps_its_link_while_no_disconnect_is_pending() {
+    let mut ctx = counting(RetriesRestart::WhenRecovered);
+    let mut link = busy_with_nothing_out(&mut ctx);
+    for _ in 0..3 * N2 {
+        link = expires(link, &mut ctx);
+        link = hears(link, &mut ctx, rnr(0, Final::Final));
+        assert!(matches!(link, Link::Connected(_)), "{link}");
+    }
+}
+
+#[test]
+fn a_disconnect_asked_for_while_the_peer_is_polled_keeps_the_polls_already_counted() {
+    let mut ctx = counting(RetriesRestart::WhenRecovered);
+    let link = busy_with_nothing_out(&mut ctx);
+    let link = expires(link, &mut ctx);
+    ctx.set_disconnect_pending(true);
+    let link = hears(link, &mut ctx, rnr(0, Final::Final));
+    let link = expires(link, &mut ctx);
+    let link = hears(link, &mut ctx, rnr(0, Final::Final));
+    gives_up_on_a_busy_peer(link, &mut ctx);
+}
+
+#[test]
+fn a_busy_peer_that_acknowledges_something_is_polled_n2_times_more_before_a_disconnect() {
+    let mut ctx = hanging_up(RetriesRestart::WhenRecovered);
+    let link = asked_with_one_out(&mut ctx);
+    let link = expires(link, &mut ctx);
+    let mut link = hears(link, &mut ctx, rnr(1, Final::Final));
+    for _ in 0..N2 {
+        link = expires(link, &mut ctx);
+        link = hears(link, &mut ctx, rnr(1, Final::Final));
+    }
+    gives_up_on_a_busy_peer(link, &mut ctx);
+}
+
+#[test]
+fn a_peer_that_is_ready_again_ends_recovery_while_a_disconnect_is_pending() {
+    let mut ctx = hanging_up(RetriesRestart::WhenRecovered);
+    let link = busy_with_nothing_out(&mut ctx);
+    let link = expires(link, &mut ctx);
+    let link = hears(link, &mut ctx, rnr(0, Final::Final));
+    let link = expires(link, &mut ctx);
+    let link = hears(link, &mut ctx, rr(0, Final::Final));
+    assert!(matches!(link, Link::Connected(_)), "{link}");
+}
+
+#[test]
+fn a_peer_that_says_again_that_it_is_busy_does_not_put_off_its_poll() {
+    let mut ctx = counting(RetriesRestart::WhenRecovered);
+    let link = busy_with_nothing_out(&mut ctx);
+    let (_link, effects) = link.handle(&mut ctx, Event::FrameReceived(rnr(0, Final::NotFinal)));
+    assert_eq!(effects, Effects::EMPTY);
 }

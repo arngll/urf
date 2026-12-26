@@ -298,3 +298,21 @@ fn a_session_that_hangs_up_on_a_link_with_no_room_still_has_its_cause_heard() {
     session.hang_up(Some(clear));
     assert_eq!(attachment.all_asked().last(), Some(&Request::Disconnect(Some(clear))));
 }
+
+#[test]
+fn a_session_is_known_to_be_leaving_before_what_it_wrote_is_read() {
+    let (attachment, session) = attach();
+    let (_reader, writer) = session.split();
+    writer.try_send(Pid::NoLayer3, Bytes::from_static(b"unread")).unwrap();
+    assert!(!attachment.leaving());
+    writer.disconnect().unwrap();
+    assert!(attachment.leaving());
+
+    let (attachment, session) = attach();
+    session.hang_up(None);
+    assert!(attachment.leaving());
+
+    let (attachment, session) = attach();
+    drop(session);
+    assert!(attachment.leaving());
+}

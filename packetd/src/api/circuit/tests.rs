@@ -535,6 +535,24 @@ async fn a_disconnect_follows_what_was_written_and_the_client_reads_on_until_it_
     assert!(up.link.requests().is_empty(), "it is asked for once");
 }
 
+#[tokio::test]
+async fn a_link_that_reads_nothing_more_knows_that_a_circuit_whose_stream_is_lost_is_leaving() {
+    let up = ax25_up();
+    let client = up.attach().await;
+    for _ in 0..=session::DOWN_CAPACITY {
+        client.writes(write("x"));
+    }
+    until_written(&up, session::DOWN_CAPACITY as u64 + 1).await;
+    assert!(!up.link.leaving());
+    drop(client);
+    soon("leaving", async {
+        while !up.link.leaving() {
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+    })
+    .await;
+}
+
 #[tokio::test(start_paused = true)]
 async fn an_abort_passes_what_waits_and_the_control_before_it_is_answered() {
     let up = ax25_up();

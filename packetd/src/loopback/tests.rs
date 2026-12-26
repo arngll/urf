@@ -329,6 +329,18 @@ fn an_end_that_aborts_takes_the_other_down_however_little_it_reads() {
 }
 
 #[test]
+fn an_end_that_hangs_up_takes_the_other_down_however_little_it_reads() {
+    let ((mut caller, to_callee), (mut callee, _to_caller)) = connected();
+    let written = write_until_held_back(&to_callee);
+    to_callee.disconnect().unwrap();
+    assert_eq!(told(&mut caller), Some(Received::Closed(Closed::Normal)));
+    for n in 0..written {
+        assert_eq!(told(&mut callee), Some(data(vec![n])));
+    }
+    assert_eq!(told(&mut callee), Some(Received::Closed(Closed::Normal)));
+}
+
+#[test]
 fn a_caller_that_aborts_abandons_the_call_it_rings_whatever_it_has_written() {
     let (listeners, calls) = answering_at_nj7p_1();
     let (mut caller, to_callee) =
