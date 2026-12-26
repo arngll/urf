@@ -70,7 +70,7 @@ fn two_processes_writing_one_set_of_stores_lose_nothing() {
     assert_eq!(ids, (1..=u32::try_from(total).unwrap()).collect::<Vec<_>>());
     assert_eq!(stores.messages.next_id().unwrap(), message::Id(u32::try_from(total).unwrap() + 1));
     let mut subjects: Vec<String> =
-        stores.messages.all_headers().unwrap().into_iter().map(|h| h.subject).collect();
+        stores.messages.all_headers().unwrap().into_iter().map(|h| h.subject.into()).collect();
     subjects.sort();
     let mut expected: Vec<String> = (0..WRITERS)
         .flat_map(|writer| (0..rounds()).map(move |round| format!("{writer} {round}")))

@@ -29,7 +29,7 @@
 use jiff::Timestamp;
 use std::borrow::Cow;
 use std::fmt::Write as _;
-use urf_mail::message;
+use urf_mail::{attachment, message};
 use winnow::ascii::line_ending;
 use winnow::combinator::{alt, eof, repeat, terminated};
 use winnow::error::ContextError;
@@ -40,7 +40,7 @@ use winnow::token::take_till;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct File {
     /// File name.
-    pub name: String,
+    pub name: attachment::Name,
     pub data: Vec<u8>,
 }
 
@@ -57,7 +57,7 @@ pub struct Em {
     /// Destination callsigns or bulletin categories.
     pub to: Vec<message::Destination>,
     /// Message subject.
-    pub subject: String,
+    pub subject: message::Subject,
     /// Origin BBS callsign.
     pub mbo: String,
     pub body: Vec<u8>,
@@ -120,7 +120,7 @@ fn payload(input: &mut &[u8], size: usize) -> Vec<u8> {
 
 struct Entry {
     size: usize,
-    name: String,
+    name: attachment::Name,
 }
 
 impl Em {
@@ -136,7 +136,7 @@ impl Em {
             msg_type: message::Type::Personal,
             from: message::Originator::default(),
             to: Vec::new(),
-            subject: String::new(),
+            subject: message::Subject::default(),
             mbo: String::new(),
             body: Vec::new(),
             files: Vec::new(),
@@ -164,7 +164,7 @@ impl Em {
                         em.to.push(to);
                     }
                 }
-                "Subject" => em.subject = value.to_owned(),
+                "Subject" => em.subject = value.into(),
                 "Mbo" => em.mbo = value.to_owned(),
                 "Body" => {
                     body_size = value.parse().map_err(|_| Error::BadBody(value.to_owned()))?;
@@ -173,7 +173,7 @@ impl Em {
                     let (size, name) =
                         value.split_once(' ').ok_or_else(|| Error::BadFile(value.to_owned()))?;
                     let size = size.parse().map_err(|_| Error::BadFile(value.to_owned()))?;
-                    entries.push(Entry { size, name: name.trim().to_owned() });
+                    entries.push(Entry { size, name: name.trim().into() });
                 }
                 _ => {}
             }

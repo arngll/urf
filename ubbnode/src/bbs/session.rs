@@ -100,7 +100,7 @@ impl Bbs {
     ) -> Result<(Composition, Option<Placed>), ServiceError> {
         let header = self.mail.messages.get_named(name, requester).await?;
         self.mark_read(name, requester).await;
-        let subject = prefixed(&header.subject, "Re:");
+        let subject = prefixed(header.subject.as_str(), "Re:");
         let (dst, placed) = self.placed(message::Type::Personal, (&header.from).into()).await?;
         let composition =
             Composition { kind: message::Type::Personal, dst, subject: Some(subject) };
@@ -116,7 +116,8 @@ impl Bbs {
         let original = self.mail.messages.read(name, requester).await?;
         self.mark_read(name, requester).await;
         let dst = message::Destination::Station { to: to.into(), at: None };
-        self.store(message::Type::Personal, dst, &original.header.subject, original.body).await
+        self.store(message::Type::Personal, dst, original.header.subject.as_str(), original.body)
+            .await
     }
 
     async fn mark_read(&self, name: &message::Name, requester: Requester) {
@@ -154,7 +155,7 @@ impl Bbs {
             from: self.user.as_str().into(),
             dst,
             bid: None,
-            subject: subject.to_owned(),
+            subject: subject.into(),
             body: body.into(),
             attachments: Vec::new(),
         };

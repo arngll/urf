@@ -182,7 +182,9 @@ for the partner from the message store and makes a `TxEntry` of each:
 - **body**: the stored body, headed by this BBS's R: line
   ([r-lines](r-lines.md))
 - **created**: the timestamp
-- **subject**: for the B2 EM container
+- **subject**: the title of the message, and the subject in the B2 EM
+  container and the ABTP envelope.  It cannot have a line break or a NUL
+  in it, and nor can an attachment's name ([messages](messages.md))
 - **attachments**: the message's files, which go in the B2 EM container.
   No other way of sending a body carries them: over B0, B1, DIDADIT, ABTP
   and MBL text the partner gets the body alone.
@@ -601,10 +603,11 @@ protocol is
 
 ## FBB transfer headers
 
-The binary transfer codec rejects a title that contains a NUL, because a
-NUL terminates the title in the header.  It rejects a restart offset
-above 999999, because the header reserves six ASCII digits and a NUL for
-the offset, matching LinBPQ's seven-byte field.  Titles are limited to
+A NUL terminates the title in the header, and a title is a subject, which
+cannot have one in it ([messages](messages.md)).  The binary transfer
+codec rejects a restart offset above 999999, because the header reserves
+six ASCII digits and a NUL for the offset, matching LinBPQ's seven-byte
+field.  Titles are limited to
 247 bytes, and a restart cannot exceed the body length.  These checks
 happen before any header bytes are returned, so the caller gets a
 transfer error instead of a malformed frame.

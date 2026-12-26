@@ -43,10 +43,7 @@ fn a_subject_with_control_characters_stays_on_one_line_and_sends_none_of_them() 
 
 #[test]
 fn a_sender_with_control_characters_stays_on_one_line_and_sends_none_of_them() {
-    assert_eq!(
-        text("VK2\r\n\u{1b}DOT", "Lunch"),
-        "\n*** N7LEM: new message from VK2DOT: Lunch\n"
-    );
+    assert_eq!(text("VK2\r\n\u{1b}DOT", "Lunch"), "\n*** N7LEM: new message from VK2DOT: Lunch\n");
 }
 
 #[test]

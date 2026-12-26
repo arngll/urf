@@ -122,7 +122,7 @@ impl Candidate<'_> {
         match name.to_ascii_lowercase().as_str() {
             "from" => Some(rfc822::sender_address(&header.from, self.node_id)),
             "to" => Some(rfc822::recipient_address(&header.dst, self.node_id)),
-            "subject" => Some(header.subject.clone()),
+            "subject" => Some(header.subject.to_string()),
             "date" => Some(rfc822::date(header.created)),
             "message-id" => Some(rfc822::message_id(header.id, self.node_id)),
             _ => None,
@@ -131,7 +131,7 @@ impl Candidate<'_> {
 
     fn text_contains(&self, text: &AString<'_>) -> bool {
         let header = &self.message.header;
-        contains(&header.subject, text)
+        contains(header.subject.as_str(), text)
             || contains(&rfc822::headers(header, self.body, self.node_id), text)
             || contains(self.body, text)
     }

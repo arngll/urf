@@ -270,7 +270,10 @@ async fn handle_msg_attachment(
     let data = state.messagesd.messages.read_attachment(msg_id, idx, sysop).await?;
     Ok(Response::builder()
         .header(header::CONTENT_TYPE, "application/octet-stream")
-        .header(header::CONTENT_DISPOSITION, crate::attachment_disposition(&attachment.name))
+        .header(
+            header::CONTENT_DISPOSITION,
+            crate::attachment_disposition(attachment.name.as_str()),
+        )
         .body(axum::body::Body::from(data))
         .unwrap())
 }

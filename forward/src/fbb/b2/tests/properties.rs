@@ -31,10 +31,10 @@ fn message() -> impl Strategy<Value = Em> {
             msg_type,
             from: from.as_str().into(),
             to: to.iter().map(|(to, at)| station(to, at)).collect(),
-            subject,
+            subject: subject.into(),
             mbo,
             body,
-            files: files.into_iter().map(|(name, data)| File { name, data }).collect(),
+            files: files.into_iter().map(|(name, data)| File { name: name.into(), data }).collect(),
         })
 }
 

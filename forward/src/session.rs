@@ -96,22 +96,23 @@ pub struct TxEntry {
     /// Message creation timestamp.
     pub created: Timestamp,
     /// Message subject line (for B2 EM container).
-    pub subject: String,
+    pub subject: message::Subject,
     pub attachments: Vec<Attachment>,
 }
 
 impl TxEntry {
     /// The title written in the transfer header: the subject, or the BID
     /// when the message has none.
-    fn title(&self) -> &str {
+    fn title(&self) -> message::Subject {
         if self.subject.is_empty() {
-            return &self.proposal.header.bid;
+            return self.proposal.header.bid.as_str().into();
         }
-        let mut end = self.subject.len().min(transfer::MAX_TITLE_LEN);
-        while !self.subject.is_char_boundary(end) {
+        let subject = self.subject.as_str();
+        let mut end = subject.len().min(transfer::MAX_TITLE_LEN);
+        while !subject.is_char_boundary(end) {
             end -= 1;
         }
-        &self.subject[..end]
+        subject[..end].into()
     }
 }
 
@@ -168,13 +169,13 @@ struct Proposed {
     proposal: Proposal,
     msg_id: message::Id,
     created: Timestamp,
-    title: String,
+    title: message::Subject,
     wire: Vec<u8>,
 }
 
 impl Transfer {
     fn propose(self, entry: TxEntry) -> Result<Proposed, lzhuf::Error> {
-        let title = entry.title().to_owned();
+        let title = entry.title();
         let TxEntry { proposal, msg_id, body, created, subject: _, attachments } = entry;
         let (proposal, wire) = match self {
             Self::Blocks(bodies) => bodies.pack(proposal, created, &title, &body, attachments)?,
@@ -365,7 +366,7 @@ impl SendingMbl {
             said.push_str(at);
         }
         said.push('\r');
-        said.push_str(entry.title());
+        said.push_str(entry.title().as_str());
         said.push('\r');
         let mut bytes = said.into_bytes();
         bytes.extend_from_slice(&without_end_marks(&entry.body));
@@ -832,10 +833,12 @@ impl ReceivingDidadit {
             Own::Received(body) => {
                 if let Some(proposal) = receiving.proposals.get(receiving.index) {
                     fwd.push(match proposal {
-                        Proposal::Message(prop) => FwdAction::StoreMessage(
-                            prop.header
-                                .delivery(prop.header.bid.to_string(), bytes::Bytes::from(body)),
-                        ),
+                        Proposal::Message(prop) => {
+                            FwdAction::StoreMessage(prop.header.delivery(
+                                prop.header.bid.as_str().into(),
+                                bytes::Bytes::from(body),
+                            ))
+                        }
                         Proposal::Encapsulated { bid, .. } => {
                             FwdAction::Error(Error::EncapsulatedOverDidadit(bid.to_string()))
                         }

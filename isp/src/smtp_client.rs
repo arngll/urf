@@ -15,6 +15,7 @@ use mail_builder::mime::MimePart;
 use urf_config::Security;
 use urf_config::SmtpAccount;
 use urf_mail::Attachment;
+use urf_mail::message;
 
 /// SMTP client states.
 #[derive(Debug, Clone, PartialEq)]
@@ -66,7 +67,7 @@ pub(crate) enum Action {
 pub(crate) struct OutboundEmail {
     pub from: String,
     pub to: String,
-    pub subject: String,
+    pub subject: message::Subject,
     pub body: Bytes,
     pub attachments: Vec<Attachment>,
     pub message_id: String,
@@ -456,7 +457,7 @@ mod tests {
             .map(|part| {
                 let content_type = part.content_type().unwrap();
                 Attachment::new(
-                    part.attachment_name().unwrap().to_string(),
+                    part.attachment_name().unwrap().into(),
                     format!("{}/{}", content_type.ctype(), content_type.subtype().unwrap_or("")),
                     part.decoded().into_owned(),
                 )

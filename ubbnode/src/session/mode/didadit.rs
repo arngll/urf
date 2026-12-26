@@ -59,7 +59,7 @@ impl DidaditMode {
                     operator.as_str().as_bytes(),
                 ],
             )),
-            subject: filename,
+            subject: filename.into(),
             body: bytes::Bytes::from(received),
             attachments: Vec::new(),
         }

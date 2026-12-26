@@ -512,8 +512,12 @@ async fn housekeeping_sends_the_white_pages_to_each_configured_address() {
         format!("On {date} VK2DOT/U @ W1AW zip 98101 Dan Seattle\r\n")
     );
     handle.run_housekeeping().await.unwrap();
-    let broadcasts =
-        messages.all_headers().unwrap().iter().filter(|h| h.subject == "WP Update").count();
+    let broadcasts = messages
+        .all_headers()
+        .unwrap()
+        .iter()
+        .filter(|h| h.subject.as_str() == "WP Update")
+        .count();
     assert_eq!(broadcasts, 2, "nothing changed since, so nothing more is sent");
 }
 
@@ -554,7 +558,7 @@ async fn white_pages_changes_past_the_limit_of_one_broadcast_are_said_in_the_nex
     handle.run_housekeeping().await.unwrap();
     assert_eq!(still_changed().await, Vec::<String>::new());
     let headers = messages.all_headers().unwrap();
-    let last = headers.iter().rfind(|h| h.subject == "WP Update").unwrap();
+    let last = headers.iter().rfind(|h| h.subject.as_str() == "WP Update").unwrap();
     assert_eq!(
         messages.read_body(last.id).unwrap(),
         "On 231114 VK2DOT/U @ W1AW zip 98101 Dan Seattle\r\n"
@@ -565,7 +569,7 @@ async fn white_pages_changes_past_the_limit_of_one_broadcast_are_said_in_the_nex
 async fn housekeeping_sends_no_white_pages_while_the_station_does_not_take_part() {
     let Scheduled { messages, .. } = housekeeping_with_white_pages(false).await;
     let subjects: Vec<String> =
-        messages.all_headers().unwrap().into_iter().map(|h| h.subject).collect();
+        messages.all_headers().unwrap().into_iter().map(|h| h.subject.into()).collect();
     assert_eq!(subjects, ["Housekeeping"]);
 }
 

@@ -20,6 +20,7 @@ use winnow::ascii::Caseless;
 use winnow::error::ContextError;
 use winnow::prelude::*;
 
+use crate::attachment;
 use crate::email;
 
 mod area;
@@ -29,6 +30,7 @@ pub use area::{
     Area, Entry, MadeArea, Name, NotAName, NotAnArea, NotMakeable, Number, Numbered, Numbers, Span,
     TypedArea, areas_of, is_addressable, numbers_of,
 };
+pub use subject::Subject;
 
 /// Unique identifier for a message in the store.
 ///
@@ -586,7 +588,7 @@ impl<'de> Deserialize<'de> for Status {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Attachment {
     /// File name.
-    pub name: String,
+    pub name: attachment::Name,
     /// MIME content type (e.g. "application/octet-stream").
     pub content_type: String,
     /// File size in bytes.
@@ -606,7 +608,7 @@ pub struct Header {
     pub dst: Destination,
     /// Bulletin ID for dup detection.
     pub bid: Bid,
-    pub subject: String,
+    pub subject: Subject,
     pub body_length: usize,
     /// When the message was created.
     pub created: Timestamp,
@@ -632,7 +634,7 @@ pub struct New {
     pub from: Originator,
     pub dst: Destination,
     pub bid: Option<Bid>,
-    pub subject: String,
+    pub subject: Subject,
     pub created: Timestamp,
     pub attachments: Vec<crate::Attachment>,
     pub held: bool,

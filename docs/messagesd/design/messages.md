@@ -46,6 +46,17 @@ chooses among partners that reach the same place.
 
 ## The rules it applies
 
+A subject is one line of text, and so is the name of an attachment.
+What a user or a partner sends may be neither: a web form, an encoded
+word in an Internet message and an ABTP envelope can all have a line
+break in them.  Each therefore has a type in `urf-mail`,
+`message::Subject` and `attachment::Name`, which puts a space in place
+of each control character of the text it is made from and changes
+nothing else.  A message has these types from where it enters the
+station, and again when it is read from the store, so that a program
+that writes a subject or a name on a line of a protocol cannot write a
+second line with it.
+
 A message entered here or received from a partner passes the operator's
 filters, which accept it, hold it for the sysop or refuse it
 ([mail-filters](mail-filters.md)).  One that is held is stored with a
@@ -142,10 +153,10 @@ session they have open:
     *** N7LEM: new message from VK2DOT: Lunch
 
 The line names the station, as the other lines that a session is told
-do, and then the sender and the subject.  Characters that would move the
-cursor or end the line are left out, because the subject may have come
-from anywhere.  A line of more than 80 columns is cut to 80 and ends in
-`...`.
+do, and then the sender and the subject.  Control characters in the
+sender's name are left out, because it may have come from anywhere.  The
+subject has none.  A line of more than 80 columns is cut to 80 and ends
+in `...`.
 
 Routing decides who is told.  Every personal message is placed in its
 addressee's area, including one that is only passing through on its way to

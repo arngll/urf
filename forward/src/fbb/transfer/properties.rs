@@ -7,7 +7,7 @@ use proptest::prelude::*;
 fn seven_digit_restart_is_rejected() {
     let body = vec![0; 1_000_000];
     assert_eq!(
-        encode("", &body, 1_000_000).map_err(|error| error.to_string()),
+        encode(&"".into(), &body, 1_000_000).map_err(|error| error.to_string()),
         Err("restart offset 1000000 exceeds six decimal digits".to_owned())
     );
 }
@@ -25,6 +25,7 @@ proptest! {
             0..6 => (0, body.clone()),
             offset => (offset, [&body[..6], &body[offset..]].concat()),
         };
+        let title = message::Subject::from(title);
         let encoded = encode(&title, &body, offset).unwrap();
         let expected = Body { title, body: sent, restart: offset };
         prop_assert_eq!(decode(&encoded), Ok((expected, encoded.len())));

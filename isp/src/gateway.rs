@@ -518,12 +518,12 @@ fn isp_bid(email: &ReceivedEmail) -> message::Bid {
         email.date.as_deref().unwrap_or_default().as_bytes(),
         email.from.as_bytes(),
         email.to.as_bytes(),
-        email.subject.as_bytes(),
+        email.subject.as_str().as_bytes(),
         email.body.as_bytes(),
     ];
     for attachment in &email.attachments {
         parts.extend([
-            attachment.name.as_bytes(),
+            attachment.name.as_str().as_bytes(),
             attachment.content_type.as_bytes(),
             &attachment.data[..],
         ]);

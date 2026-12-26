@@ -53,7 +53,7 @@ fn queue(side: char, from: &str, to: &str, mails: &[Mail]) -> Vec<TxEntry> {
             let id = u32::try_from(i + 1).unwrap();
             let mut entry = crate::test_util::tx_entry(id, bid(side, i).as_str(), to, &m.body);
             entry.proposal.header.from = from.into();
-            entry.subject = m.subject.clone();
+            entry.subject = m.subject.as_str().into();
             entry
         })
         .collect()

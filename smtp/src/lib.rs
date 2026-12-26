@@ -44,7 +44,7 @@ pub(crate) enum Response {
         from: station::Callsign,
         to: Vec<message::Destination>,
         message_id: Option<String>,
-        subject: String,
+        subject: message::Subject,
         body: String,
         attachments: Vec<urf_mail::Attachment>,
     },

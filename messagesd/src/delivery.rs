@@ -105,7 +105,7 @@ impl Rules {
                 to: &columns.to,
                 at: &columns.at,
                 bid: delivery.bid.as_ref(),
-                subject: &delivery.subject,
+                subject: delivery.subject.as_str(),
                 body: text,
                 length: delivery.body.len(),
             },

@@ -58,7 +58,7 @@ use urf_mail::message;
 struct Envelope {
     #[serde(flatten)]
     header: proposal::Header,
-    subject: String,
+    subject: message::Subject,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -653,7 +653,7 @@ mod tests {
                         at_bbs: at.as_deref().and_then(message::At::new),
                         bid,
                     },
-                    subject,
+                    subject: subject.into(),
                 })
         }
 

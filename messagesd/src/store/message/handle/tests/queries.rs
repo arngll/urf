@@ -312,7 +312,7 @@ fn the_bulletins_created_since_a_moment_are_the_live_ones_to_a_category() {
 fn a_search_finds_the_text_in_any_case_in_the_sender_addressee_bid_or_subject_newest_first() {
     let store = test_store();
     let subjected = |mut new: message::New, subject: &str| {
-        new.subject = subject.to_owned();
+        new.subject = subject.into();
         new
     };
     let mut bulletin = subjected(new(message::Type::Bulletin, "W1AW", dst("WX", ""), NOW), "storm");

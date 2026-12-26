@@ -55,7 +55,8 @@ fn the_answering_side_takes_the_partners_mail_then_proposes_its_own() {
     let Transition::Binary(receiving) = next else { panic!("{next:?}") };
 
     let mut body =
-        transfer::encode("Hi", &lzhuf::compress(b"body", lzhuf::Framing::B0).unwrap(), 0).unwrap();
+        transfer::encode(&"Hi".into(), &lzhuf::compress(b"body", lzhuf::Framing::B0).unwrap(), 0)
+            .unwrap();
     let (actions, next) = receiving.process_data(&mut body);
     assert_eq!(actions, vec![stored("THEIRS", "Hi", b"body"), proposed(&[entry()])]);
     let af = awaiting_fs(next);
@@ -222,7 +223,7 @@ fn the_partners_next_line_after_the_bodies_confirms_them() {
     let entry = crate::test_util::tx_entry(42, "BID123", "VK2DOT", b"Hello world");
     let (actions, next) = after_fs(vec![entry], "FS +");
     let body = transfer::encode(
-        "BID123",
+        &"BID123".into(),
         &lzhuf::compress(b"Hello world", lzhuf::Framing::B0).unwrap(),
         0,
     )
@@ -241,7 +242,7 @@ fn a_partner_asking_for_a_restart_is_sent_the_body_from_there() {
     let entry = crate::test_util::tx_entry(42, "BID123", "VK2DOT", b"Hello world");
     let (actions, _) = after_fs(vec![entry], "FS !8");
     let wire = lzhuf::compress(b"Hello world", lzhuf::Framing::B0).unwrap();
-    let body = transfer::encode("BID123", &wire, 8).unwrap();
+    let body = transfer::encode(&"BID123".into(), &wire, 8).unwrap();
     assert_eq!(actions, vec![FwdAction::Send(body)]);
 }
 
@@ -292,8 +293,9 @@ fn only_the_accepted_message_goes_out_and_is_confirmed() {
     let e1 = crate::test_util::tx_entry(1, "BID1", "VK2DOT", b"msg1");
     let e2 = crate::test_util::tx_entry(2, "BID2", "W1AW", b"msg2");
     let (actions, next) = after_fs(vec![e1, e2], "FS +-");
-    let body = transfer::encode("BID1", &lzhuf::compress(b"msg1", lzhuf::Framing::B0).unwrap(), 0)
-        .unwrap();
+    let body =
+        transfer::encode(&"BID1".into(), &lzhuf::compress(b"msg1", lzhuf::Framing::B0).unwrap(), 0)
+            .unwrap();
     assert_eq!(
         actions,
         vec![FwdAction::MarkRefused { msg_id: message::Id(2) }, FwdAction::Send(body)]
@@ -335,7 +337,7 @@ fn the_last_reverse_body_hands_the_turn_back_with_ff() {
     let Transition::Binary(receiving) = next else { panic!("expected Binary, got {next:?}") };
 
     let body = transfer::encode(
-        "BID456",
+        &"BID456".into(),
         &lzhuf::compress(b"Hello world", lzhuf::Framing::B0).unwrap(),
         0,
     )
@@ -494,7 +496,7 @@ fn b2_receive_decompress_and_extract() {
     }
     .encode();
     let compressed = lzhuf::compress(&em_container, lzhuf::Framing::B1).unwrap();
-    let framed = transfer::encode("BID_RX", &compressed, 0).unwrap();
+    let framed = transfer::encode(&"BID_RX".into(), &compressed, 0).unwrap();
 
     let (actions, outcome) = binary_phase.process_data(&mut framed.clone());
 
@@ -505,7 +507,7 @@ fn b2_receive_decompress_and_extract() {
             assert_eq!(from.to_string(), "W1AW");
             assert_eq!(dst.to_string(), "N7LEM");
             assert_eq!(bid.as_deref(), Some("BID_RX"));
-            assert_eq!(subject, "Test B2 Message");
+            assert_eq!(subject.as_str(), "Test B2 Message");
             assert_eq!(body, "Hello");
         }
         other => panic!("expected StoreMessage, got {other:?}"),
@@ -529,7 +531,8 @@ fn a_b2_message_keeps_the_bbs_it_is_addressed_to() {
         size: 5,
     };
     let when = Timestamp::from_second(1_700_000_000).unwrap();
-    let (proposed, wire) = Bodies::B2.pack(sending, when, "Hi", b"Hello", Vec::new()).unwrap();
+    let (proposed, wire) =
+        Bodies::B2.pack(sending, when, &"Hi".into(), b"Hello", Vec::new()).unwrap();
     let deliveries = Bodies::B2.unpack(&proposed, "Hi".into(), &wire).unwrap();
     let to: Vec<_> = deliveries.into_iter().map(|delivery| delivery.dst).collect();
     assert_eq!(to, [urf_mail::message::testing::station("KD8QQQ", "AB8PB")]);
@@ -548,7 +551,7 @@ fn a_received_body_is_the_proposals_message_with_the_title_as_its_subject() {
     let Transition::Binary(binary_phase) = next else { panic!("expected Binary phase") };
 
     let framed = transfer::encode(
-        "Fifth try",
+        &"Fifth try".into(),
         &lzhuf::compress(b"plain body", lzhuf::Framing::B0).unwrap(),
         0,
     )
@@ -599,7 +602,7 @@ fn a_b1_partner_is_sent_the_body_compressed_behind_its_crc() {
     let (_, next) = greeted(session, "[BPQ-6.0.24.1-B1FHM$]");
     let (actions, _) = step_line(expect_line(next), "FS +");
     let compressed = lzhuf::compress(b"Hello world", lzhuf::Framing::B1).unwrap();
-    let body = transfer::encode("BID123", &compressed, 0).unwrap();
+    let body = transfer::encode(&"BID123".into(), &compressed, 0).unwrap();
     assert_eq!(actions, vec![FwdAction::Send(body)]);
 }
 
@@ -607,7 +610,7 @@ fn a_b1_partner_is_sent_the_body_compressed_behind_its_crc() {
 fn a_b0_partners_compressed_body_is_stored_as_it_was_written() {
     let receiving = receiving_one("BID9");
     let compressed = lzhuf::compress(b"body", lzhuf::Framing::B0).unwrap();
-    let framed = transfer::encode("Hi", &compressed, 0).unwrap();
+    let framed = transfer::encode(&"Hi".into(), &compressed, 0).unwrap();
     let (actions, _) = receiving.process_data(&mut framed.clone());
     assert_eq!(actions[0], stored("BID9", "Hi", b"body"));
 }
@@ -657,7 +660,8 @@ fn the_partners_proposals_are_decided_by_the_shell() {
     assert_eq!(actions, vec![FwdAction::Send(b"FS -+\r".to_vec())]);
     let Transition::Binary(receiving) = next else { panic!("expected Binary, got {next:?}") };
     let mut buf =
-        transfer::encode("Two", &lzhuf::compress(b"two", lzhuf::Framing::B0).unwrap(), 0).unwrap();
+        transfer::encode(&"Two".into(), &lzhuf::compress(b"two", lzhuf::Framing::B0).unwrap(), 0)
+            .unwrap();
     let (actions, next) = receiving.process_data(&mut buf);
     assert_eq!(actions, vec![stored("BID2", "Two", b"two"), FwdAction::Send(b"FF\r".to_vec())]);
     assert!(matches!(next, Transition::Line(LinePhase::ReceivingProposals(_))));
@@ -735,9 +739,12 @@ fn a_proposal_short_of_its_bid_ends_the_session() {
 #[test]
 fn bytes_after_the_last_body_are_left_for_the_line_phase() {
     let receiving = receiving_one("BID456");
-    let mut buf =
-        transfer::encode("Fifth try", &lzhuf::compress(b"body", lzhuf::Framing::B0).unwrap(), 0)
-            .unwrap();
+    let mut buf = transfer::encode(
+        &"Fifth try".into(),
+        &lzhuf::compress(b"body", lzhuf::Framing::B0).unwrap(),
+        0,
+    )
+    .unwrap();
     buf.extend_from_slice(b"FF\r");
 
     let (actions, next) = receiving.process_data(&mut buf);
@@ -759,9 +766,11 @@ fn two_bodies_in_one_chunk_are_both_stored() {
     let next = accept_all(step_line(expect_line(next), "F>").1);
     let Transition::Binary(receiving) = next else { panic!("expected Binary, got {next:?}") };
     let mut buf =
-        transfer::encode("One", &lzhuf::compress(b"one", lzhuf::Framing::B0).unwrap(), 0).unwrap();
+        transfer::encode(&"One".into(), &lzhuf::compress(b"one", lzhuf::Framing::B0).unwrap(), 0)
+            .unwrap();
     buf.extend(
-        transfer::encode("Two", &lzhuf::compress(b"two", lzhuf::Framing::B0).unwrap(), 0).unwrap(),
+        transfer::encode(&"Two".into(), &lzhuf::compress(b"two", lzhuf::Framing::B0).unwrap(), 0)
+            .unwrap(),
     );
 
     let (actions, next) = receiving.process_data(&mut buf);
@@ -781,9 +790,12 @@ fn two_bodies_in_one_chunk_are_both_stored() {
 #[test]
 fn a_partial_body_stays_in_the_buffer_until_the_rest_arrives() {
     let receiving = receiving_one("BID456");
-    let frame =
-        transfer::encode("Fifth try", &lzhuf::compress(b"body", lzhuf::Framing::B0).unwrap(), 0)
-            .unwrap();
+    let frame = transfer::encode(
+        &"Fifth try".into(),
+        &lzhuf::compress(b"body", lzhuf::Framing::B0).unwrap(),
+        0,
+    )
+    .unwrap();
     let (head, tail) = frame.split_at(frame.len() / 2);
     let mut buf = head.to_vec();
 
@@ -908,7 +920,8 @@ fn after_the_partners_bodies_our_turn_is_the_next_batch() {
     let (_, next) = expect_decide(next).decide(vec![Disposition::Accept]);
     let Transition::Binary(receiving) = next else { panic!("expected Binary, got {next:?}") };
     let mut buf =
-        transfer::encode("X", &lzhuf::compress(b"body", lzhuf::Framing::B0).unwrap(), 0).unwrap();
+        transfer::encode(&"X".into(), &lzhuf::compress(b"body", lzhuf::Framing::B0).unwrap(), 0)
+            .unwrap();
 
     let (actions, next) = receiving.process_data(&mut buf);
 
@@ -956,7 +969,7 @@ fn the_transfer_title_is_the_subject() {
         panic!("expected Send, got {:?}", actions[0]);
     };
     let (transfer::Body { title, body, .. }, _) = transfer::decode(frame).unwrap();
-    assert_eq!(title, "Fifth try");
+    assert_eq!(title.as_str(), "Fifth try");
     assert_eq!(lzhuf::decompress(&body, lzhuf::Framing::B0, 64).unwrap(), b"body");
 }
 
@@ -978,7 +991,7 @@ fn a_subject_with_a_nul_goes_out_by_fbb_with_a_space_for_it() {
 #[test]
 fn a_long_subject_is_cut_to_the_title_limit_on_a_character_boundary() {
     let mut entry = crate::test_util::tx_entry(5, "5_N7LEM", "VK2DOT", b"body");
-    entry.subject = "é".repeat(200);
+    entry.subject = "é".repeat(200).into();
     let session = AwaitingSid::new_outgoing(&partner(), vec![entry]);
     let (_, next) = greeted(session, "[FBB-7.0.10-FHB$]");
 
@@ -988,7 +1001,7 @@ fn a_long_subject_is_cut_to_the_title_limit_on_a_character_boundary() {
         panic!("expected Send, got {:?}", actions[0]);
     };
     let (transfer::Body { title, .. }, _) = transfer::decode(frame).unwrap();
-    assert_eq!(title, "é".repeat(123));
+    assert_eq!(title.as_str(), "é".repeat(123));
 }
 
 #[test]
@@ -1003,7 +1016,7 @@ fn a_message_without_a_subject_is_titled_by_its_bid() {
         panic!("expected Send, got {:?}", actions[0]);
     };
     let (transfer::Body { title, .. }, _) = transfer::decode(frame).unwrap();
-    assert_eq!(title, "5_N7LEM");
+    assert_eq!(title.as_str(), "5_N7LEM");
 }
 
 #[test]
@@ -1019,7 +1032,7 @@ fn b2_receive_bad_compression_returns_error() {
     let Transition::Binary(binary_phase) = next else { panic!("expected Binary phase") };
 
     let bad_data = vec![0xFF, 0xFE, 0xFD, 0xFC, 0xFB];
-    let framed = transfer::encode("BAD_BID", &bad_data, 0).unwrap();
+    let framed = transfer::encode(&"BAD_BID".into(), &bad_data, 0).unwrap();
     let (actions, _) = binary_phase.process_data(&mut framed.clone());
 
     assert_eq!(actions.len(), 1);
@@ -1555,7 +1568,7 @@ fn didadit_fallback_no_flag() {
     let entry = crate::test_util::tx_entry(1, "STD_BID", "VK2DOT", b"Standard body");
     let (actions, next) = after_fs(vec![entry], "FS +");
     let body = transfer::encode(
-        "STD_BID",
+        &"STD_BID".into(),
         &lzhuf::compress(b"Standard body", lzhuf::Framing::B0).unwrap(),
         0,
     )
@@ -1737,7 +1750,7 @@ fn after_the_container(container: &[u8]) -> (Vec<FwdAction>, Transition) {
     let next = accept_all(step_line(expect_line(next), "F>").1);
     let Transition::Binary(receiving) = next else { panic!("expected Binary, got {next:?}") };
     let compressed = lzhuf::compress(container, lzhuf::Framing::B1).unwrap();
-    receiving.process_data(&mut transfer::encode("BID_RX", &compressed, 0).unwrap())
+    receiving.process_data(&mut transfer::encode(&"BID_RX".into(), &compressed, 0).unwrap())
 }
 
 #[test]

@@ -77,7 +77,11 @@ impl Header {
         message::Destination::Station { to: self.to.clone(), at: self.at_bbs.clone() }
     }
 
-    pub(crate) fn delivery(&self, subject: String, body: bytes::Bytes) -> urf_mail::Delivery {
+    pub(crate) fn delivery(
+        &self,
+        subject: message::Subject,
+        body: bytes::Bytes,
+    ) -> urf_mail::Delivery {
         urf_mail::Delivery {
             msg_type: self.msg_type,
             from: self.from.clone(),

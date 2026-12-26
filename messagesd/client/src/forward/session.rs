@@ -372,7 +372,7 @@ mod tests {
                 }
             }
             let mut chunk = transfer::encode(
-                "Fifth try",
+                &"Fifth try".into(),
                 &lzhuf::compress(b"body", lzhuf::Framing::B0).unwrap(),
                 0,
             )
@@ -420,7 +420,7 @@ mod tests {
             }
         }
         let body = transfer::encode(
-            "Fifth try",
+            &"Fifth try".into(),
             &lzhuf::compress(b"body", lzhuf::Framing::B0).unwrap(),
             0,
         )
@@ -472,7 +472,7 @@ mod tests {
         }
         once_accepted(&messagesd).await;
         let body = transfer::encode(
-            "Fifth try",
+            &"Fifth try".into(),
             &lzhuf::compress(b"body", lzhuf::Framing::B0).unwrap(),
             0,
         )

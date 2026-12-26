@@ -53,7 +53,7 @@ impl Reader {
     }
 
     async fn subjects(&self, which: &Selection) -> Vec<String> {
-        self.select(which).await.into_iter().map(|entry| entry.header.subject).collect()
+        self.select(which).await.into_iter().map(|entry| entry.header.subject.into()).collect()
     }
 }
 

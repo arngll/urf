@@ -43,7 +43,7 @@ pub fn from_system(
         msg_type: message::Type::Personal,
         from: SYSTEM.into(),
         dst,
-        subject,
+        subject: subject.into(),
         created: now,
         ..Default::default()
     };

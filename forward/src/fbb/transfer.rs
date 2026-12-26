@@ -24,6 +24,7 @@
 //! The end-of-transfer checksum is the two's-complement negation of the running
 //! sum of ALL data bytes across ALL blocks in the session.
 
+use urf_mail::message;
 use winnow::binary::{length_take, u8 as byte};
 use winnow::combinator::terminated;
 use winnow::error::{ContextError, ErrMode};
@@ -64,8 +65,6 @@ pub enum TransferError {
     /// The title exceeds `MAX_TITLE_LEN` bytes.
     #[error("title exceeds {MAX_TITLE_LEN} bytes")]
     TitleTooLong,
-    #[error("transfer title contains NUL")]
-    TitleContainsNul,
     #[error("restart offset {0} exceeds six decimal digits")]
     RestartTooLarge(usize),
     #[error("restart at {0} is inside the first {RESTART_BLOCK} bytes, which every restart sends")]
@@ -82,7 +81,7 @@ pub enum TransferError {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Body {
-    pub title: String,
+    pub title: message::Subject,
     pub body: Vec<u8>,
     pub restart: usize,
 }
@@ -96,7 +95,11 @@ pub struct Body {
 /// Only the body from `offset` on is sent, and before it, when `offset` is
 /// not 0, a block of the body's first six bytes.  The header carries `offset`,
 /// so that the receiving station can append the data to what it already has.
-pub fn encode(title: &str, body: &[u8], offset: usize) -> Result<Vec<u8>, TransferError> {
+pub fn encode(
+    title: &message::Subject,
+    body: &[u8],
+    offset: usize,
+) -> Result<Vec<u8>, TransferError> {
     let mut out = header(title, offset)?;
     let Some(rest) = body.get(offset..) else {
         return Err(TransferError::RestartPastEnd { offset, len: body.len() });
@@ -131,13 +134,10 @@ pub fn encode(title: &str, body: &[u8], offset: usize) -> Result<Vec<u8>, Transf
     Ok(out)
 }
 
-fn header(title: &str, offset: usize) -> Result<Vec<u8>, TransferError> {
-    let title_bytes = title.as_bytes();
+fn header(title: &message::Subject, offset: usize) -> Result<Vec<u8>, TransferError> {
+    let title_bytes = title.as_str().as_bytes();
     if title_bytes.len() > MAX_TITLE_LEN {
         return Err(TransferError::TitleTooLong);
-    }
-    if title_bytes.contains(&0) {
-        return Err(TransferError::TitleContainsNul);
     }
     if offset > 999_999 {
         return Err(TransferError::RestartTooLarge(offset));
@@ -206,7 +206,7 @@ pub fn decode(data: &[u8]) -> Result<(Body, usize), TransferError> {
             other => return Err(TransferError::InvalidMarker(other)),
         }
     }
-    let title = String::from_utf8_lossy(title).into_owned();
+    let title = String::from_utf8_lossy(title).into_owned().into();
     Ok((Body { title, body, restart }, data.len() - input.len()))
 }
 
@@ -222,7 +222,7 @@ mod tests {
 
     #[test]
     fn roundtrip_small_body() {
-        let encoded = encode("Test Message", b"Hello, world!", 0).unwrap();
+        let encoded = encode(&"Test Message".into(), b"Hello, world!", 0).unwrap();
         assert_eq!(
             decoded(&encoded),
             Body { title: "Test Message".into(), body: b"Hello, world!".to_vec(), restart: 0 }
@@ -232,7 +232,7 @@ mod tests {
     #[test]
     fn roundtrip_multi_block() {
         let body: Vec<u8> = (0..1000).map(|i| (i % 256) as u8).collect();
-        let encoded = encode("Big Message", &body, 0).unwrap();
+        let encoded = encode(&"Big Message".into(), &body, 0).unwrap();
         assert_eq!(decoded(&encoded), Body { title: "Big Message".into(), body, restart: 0 });
     }
 
@@ -243,7 +243,7 @@ mod tests {
         // it and the receiver appends from there (FBBRoutines.c:1446-1463),
         // so sending the whole body after that header would corrupt the
         // message.
-        let encoded = encode("Resume Test", b"abcdefghij", 8).unwrap();
+        let encoded = encode(&"Resume Test".into(), b"abcdefghij", 8).unwrap();
         assert_eq!(
             encoded,
             [
@@ -260,11 +260,11 @@ mod tests {
     #[test]
     fn a_restart_past_the_end_is_refused() {
         assert_eq!(
-            encode("Resume Test", b"data", 5),
+            encode(&"Resume Test".into(), b"data", 5),
             Err(TransferError::RestartPastEnd { offset: 5, len: 4 })
         );
         assert_eq!(
-            encode("Resume Test", b"abcdef", 6).unwrap().len(),
+            encode(&"Resume Test".into(), b"abcdef", 6).unwrap().len(),
             2 + 19 + (2 + 6) + 2,
             "a restart at the end sends the header, the first six octets and the end marker"
         );
@@ -274,7 +274,7 @@ mod tests {
     fn a_restart_inside_the_first_six_octets_is_refused() {
         for offset in 1..=5 {
             assert_eq!(
-                encode("Resume Test", b"abcdefghij", offset),
+                encode(&"Resume Test".into(), b"abcdefghij", offset),
                 Err(TransferError::RestartTooEarly(offset))
             );
         }
@@ -289,7 +289,7 @@ mod tests {
         // 6-digit ASCII offset can hold up to 999999
         let offset = 70_000usize;
         let body = vec![b'x'; 70_003];
-        let encoded = encode("Large Offset", &body, offset).unwrap();
+        let encoded = encode(&"Large Offset".into(), &body, offset).unwrap();
         assert_eq!(
             decoded(&encoded),
             Body { title: "Large Offset".into(), body: b"xxxxxxxxx".to_vec(), restart: offset }
@@ -298,13 +298,13 @@ mod tests {
 
     #[test]
     fn empty_body() {
-        let encoded = encode("Empty", b"", 0).unwrap();
+        let encoded = encode(&"Empty".into(), b"", 0).unwrap();
         assert_eq!(decoded(&encoded), Body { title: "Empty".into(), body: vec![], restart: 0 });
     }
 
     #[test]
     fn checksum_mismatch_detected() {
-        let mut encoded = encode("Bad Checksum", b"hello", 0).unwrap();
+        let mut encoded = encode(&"Bad Checksum".into(), b"hello", 0).unwrap();
         // The last byte is the checksum byte (after 0x04 marker).
         let cksum_pos = encoded.len() - 1;
         encoded[cksum_pos] ^= 0xFF; // Corrupt the checksum.
@@ -318,14 +318,14 @@ mod tests {
     #[test]
     fn title_too_long() {
         let long_title = "A".repeat(248);
-        assert_eq!(encode(&long_title, b"x", 0), Err(TransferError::TitleTooLong));
+        assert_eq!(encode(&long_title.into(), b"x", 0), Err(TransferError::TitleTooLong));
         assert_eq!(TransferError::TitleTooLong.to_string(), "title exceeds 247 bytes");
     }
 
     #[test]
     fn a_frame_cut_at_a_block_boundary_is_truncated_not_complete() {
         let body = vec![0x42; 300];
-        let encoded = encode("Cut", &body, 0).unwrap();
+        let encoded = encode(&"Cut".into(), &body, 0).unwrap();
         let first_block_end = 2 + 3 + 1 + 7 + 2 + 256;
         assert_eq!(decode(&encoded[..first_block_end]), Err(TransferError::TruncatedFrame));
         assert_eq!(decode(&encoded[..encoded.len() - 2]), Err(TransferError::TruncatedFrame));
@@ -333,7 +333,7 @@ mod tests {
 
     #[test]
     fn the_longest_title_round_trips() {
-        let title = "A".repeat(247);
+        let title = message::Subject::from("A".repeat(247));
         let encoded = encode(&title, b"x", 0).unwrap();
         assert_eq!(encoded[1], 255);
         assert_eq!(decoded(&encoded), Body { title, body: b"x".to_vec(), restart: 0 });
@@ -385,7 +385,7 @@ mod tests {
     fn block_size_256_uses_zero_length_byte() {
         // 256-byte blocks should use length byte 0 (C convention)
         let body = vec![0x42; 256];
-        let encoded = encode("Full", &body, 0).unwrap();
+        let encoded = encode(&"Full".into(), &body, 0).unwrap();
 
         // Find the data block: after header, we should see [0x02] [0x00] [256 data bytes]
         let header_len = "Full".len() + 8;
@@ -399,7 +399,7 @@ mod tests {
     fn block_size_512_body_two_256_blocks() {
         // 512 bytes should produce two full blocks with length byte 0
         let body = vec![0xAB; 512];
-        let encoded = encode("TwoFull", &body, 0).unwrap();
+        let encoded = encode(&"TwoFull".into(), &body, 0).unwrap();
         assert_eq!(encoded.len(), 2 + 7 + 8 + 2 * (2 + 256) + 2);
         assert_eq!(decoded(&encoded).body, body);
     }
@@ -414,7 +414,7 @@ mod tests {
         // Verify the exact wire format of the header:
         // [0x01] [strlen(title)+8] [title..NUL] ["%06d" offset..NUL]
         let body = vec![b'x'; 123];
-        let encoded = encode("Hello", &body, 123).unwrap();
+        let encoded = encode(&"Hello".into(), &body, 123).unwrap();
 
         assert_eq!(encoded[0], 0x01); // MARKER_HEADER
         assert_eq!(encoded[1], 5 + 8); // title_len(5) + 8
@@ -428,7 +428,7 @@ mod tests {
     fn session_checksum_spans_multiple_blocks() {
         // Checksum must cover ALL data bytes across ALL blocks
         let body: Vec<u8> = (0..500).map(|i| (i % 256) as u8).collect();
-        let encoded = encode("Multi", &body, 0).unwrap();
+        let encoded = encode(&"Multi".into(), &body, 0).unwrap();
 
         let cksum_byte = *encoded.last().unwrap();
         let data_sum: u8 = body.iter().fold(0u8, |a, &b| a.wrapping_add(b));
@@ -438,8 +438,8 @@ mod tests {
 
     #[test]
     fn concatenated_messages_decode_one_at_a_time() {
-        let enc1 = encode("Msg1", b"first message", 0).unwrap();
-        let enc2 = encode("Msg2", b"second message", 0).unwrap();
+        let enc1 = encode(&"Msg1".into(), b"first message", 0).unwrap();
+        let enc2 = encode(&"Msg2".into(), b"second message", 0).unwrap();
         let combined = [enc1.as_slice(), enc2.as_slice()].concat();
 
         let (first, consumed1) = decode(&combined).unwrap();

@@ -30,7 +30,7 @@ pub fn local_part(addr: &str) -> &str {
 
 pub struct Content {
     pub message_id: Option<String>,
-    pub subject: String,
+    pub subject: message::Subject,
     pub body: String,
     pub attachments: Vec<urf_mail::Attachment>,
 }
@@ -50,7 +50,7 @@ impl Content {
     pub fn unparsed(raw: &(impl AsRef<[u8]> + ?Sized)) -> Self {
         Self {
             message_id: None,
-            subject: String::new(),
+            subject: message::Subject::default(),
             body: String::from_utf8_lossy(raw.as_ref()).replace("\r\n", "\n"),
             attachments: Vec::new(),
         }
@@ -59,7 +59,7 @@ impl Content {
     pub fn of(message: &mail_parser::Message<'_>) -> Self {
         Self {
             message_id: message.message_id().map(str::to_owned),
-            subject: message.subject().unwrap_or_default().to_string(),
+            subject: message.subject().unwrap_or_default().into(),
             body: message
                 .text_bodies()
                 .map(|text| text.replace("\r\n", "\n"))
@@ -82,7 +82,7 @@ fn attachment(index: usize, part: mail_parser::MessagePart<'_>) -> urf_mail::Att
         Some((kind, sub)) => format!("{kind}/{sub}"),
         None => mime_guess::from_path(&name).first_or_octet_stream().to_string(),
     };
-    urf_mail::Attachment::new(name, content_type, part.decoded().into_owned())
+    urf_mail::Attachment::new(name.into(), content_type, part.decoded().into_owned())
 }
 
 /// The operator that an address names, if its local part is a callsign.
@@ -166,7 +166,7 @@ pub fn headers(header: &message::Header, body: &str, node_id: &station::Id) -> S
     [
         from(&header.from, node_id),
         to(&header.dst, node_id),
-        subject(&header.subject),
+        subject(header.subject.as_str()),
         field("Date", &Date::new(header.created.as_second())),
         field("Message-ID", &MessageId::new(message_id_atom(header.id, node_id))),
         content_fields(body).to_owned(),

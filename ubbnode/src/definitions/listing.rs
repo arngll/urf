@@ -21,7 +21,7 @@ pub(crate) fn message_list(entries: &[Entry]) -> String {
             header.status(),
             cut(&header.from.to_string(), 10),
             cut(&to, 10),
-            cut(&header.subject, 40),
+            cut(header.subject.as_str(), 40),
         ));
     }
     out

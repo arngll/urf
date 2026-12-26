@@ -17,7 +17,7 @@ fn sanitized(s: &str) -> String {
 
 /// Build a virtual filename from a message's number and its header.
 pub fn name(number: crate::message::Number, hdr: &crate::message::Header) -> String {
-    let subj = sanitized(&hdr.subject);
+    let subj = sanitized(hdr.subject.as_str());
     format!("{number}_{}.txt", if subj.is_empty() { "untitled" } else { &subj })
 }
 
@@ -71,7 +71,7 @@ mod tests {
     fn name_empty_subject() {
         let hdr = crate::message::Header {
             id: crate::message::Id(1),
-            subject: String::new(),
+            subject: "".into(),
             ..test_header()
         };
         assert_eq!(name(message::Number::FIRST, &hdr), "1_untitled.txt");

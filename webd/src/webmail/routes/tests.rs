@@ -592,7 +592,7 @@ async fn test_parse(parts: &[(&str, Option<&str>, &[u8])]) -> Result<ComposeFiel
                 if parts.len() == 3 {
                     let size: usize = parts[2].parse().unwrap_or(0);
                     fields.attachments.push(urf_mail::Attachment::new(
-                        parts[0].to_string(),
+                        parts[0].into(),
                         parts[1].to_string(),
                         vec![0u8; size],
                     ));
@@ -646,7 +646,7 @@ async fn compose_parse_with_attachment() {
     .unwrap();
 
     assert_eq!(fields.attachments.len(), 1);
-    assert_eq!(fields.attachments[0].name, "test.txt");
+    assert_eq!(fields.attachments[0].name.as_str(), "test.txt");
     assert_eq!(fields.attachments[0].content_type, "application/octet-stream");
     assert_eq!(fields.attachments[0].data.len(), b"file contents".len());
 }

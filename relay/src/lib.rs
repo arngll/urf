@@ -782,7 +782,10 @@ mod tests {
             heard.extend_from_slice(&buf[..n]);
         }
         let compressed = lzhuf::compress(b"body", lzhuf::Framing::B1).unwrap();
-        client.write_all(&transfer::encode("Fifth try", &compressed, 0).unwrap()).await.unwrap();
+        client
+            .write_all(&transfer::encode(&"Fifth try".into(), &compressed, 0).unwrap())
+            .await
+            .unwrap();
         client.write_all(b"FQ\r").await.unwrap();
         let mut rest = Vec::new();
         let _ =
@@ -995,7 +998,7 @@ mod tests {
     fn read_binary_message_decodes_frame() {
         let body = b"Hello from the remote BBS system.";
         let title = "12345_VK2DOT";
-        let encoded = transfer::encode(title, body, 0).unwrap();
+        let encoded = transfer::encode(&title.into(), body, 0).unwrap();
 
         assert_eq!(
             transfer::decode(&encoded).unwrap(),

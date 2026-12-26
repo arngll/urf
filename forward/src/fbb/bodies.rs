@@ -33,7 +33,7 @@ impl Bodies {
         self,
         proposal: proposal::Message,
         created: Timestamp,
-        title: &str,
+        title: &message::Subject,
         body: &[u8],
         attachments: Vec<Attachment>,
     ) -> Result<(Proposal, Vec<u8>), lzhuf::Error> {
@@ -50,7 +50,7 @@ impl Bodies {
                     msg_type,
                     from,
                     to: vec![to],
-                    subject: title.to_owned(),
+                    subject: title.clone(),
                     mbo: String::new(),
                     body: body.to_vec(),
                     files: attachments
@@ -73,7 +73,7 @@ impl Bodies {
     pub fn unpack(
         self,
         proposal: &Proposal,
-        title: String,
+        title: message::Subject,
         raw: &[u8],
     ) -> Result<Vec<Delivery>, lzhuf::Error> {
         match proposal {
@@ -126,7 +126,7 @@ fn unreadable(bid: &message::Bid, why: &b2::Error, container: &[u8]) -> Delivery
         from: "SYSTEM".into(),
         dst: message::Destination::Station { to: "SYSOP".into(), at: None },
         bid: Some(bid.clone()),
-        subject: format!("Unreadable message {bid}"),
+        subject: format!("Unreadable message {bid}").into(),
         body: Bytes::from(body),
         attachments: Vec::new(),
     }

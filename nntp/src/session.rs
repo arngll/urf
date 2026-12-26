@@ -61,7 +61,7 @@ pub(crate) enum GroupList {
 pub(crate) struct Posting {
     pub categories: Vec<message::Recipient>,
     pub message_id: Option<String>,
-    pub subject: String,
+    pub subject: message::Subject,
     pub body: String,
     pub attachments: Vec<urf_mail::Attachment>,
     pub from: message::Sender,

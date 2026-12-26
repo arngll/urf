@@ -1277,5 +1277,5 @@ async fn a_stored_message_is_said_to_be_stored_when_its_places_cannot_be_read() 
 
     assert_eq!(answer, said("Message saved.\n"));
     let stored = stores.messages.get_header(message::Id(1)).unwrap().unwrap();
-    assert_eq!(stored.subject, "Hi");
+    assert_eq!(stored.subject.as_str(), "Hi");
 }

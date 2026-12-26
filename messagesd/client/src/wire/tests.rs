@@ -70,8 +70,9 @@ fn bid() -> impl Strategy<Value = message::Bid> {
 }
 
 fn descriptor() -> impl Strategy<Value = message::Attachment> {
-    (".{0,12}", ".{0,12}", 0usize..1 << 40)
-        .prop_map(|(name, content_type, size)| message::Attachment { name, content_type, size })
+    (".{0,12}", ".{0,12}", 0usize..1 << 40).prop_map(|(name, content_type, size)| {
+        message::Attachment { name: name.into(), content_type, size }
+    })
 }
 
 fn headers() -> impl Strategy<Value = message::Header> {
@@ -90,7 +91,7 @@ fn headers() -> impl Strategy<Value = message::Header> {
                 from,
                 dst,
                 bid,
-                subject,
+                subject: subject.into(),
                 body_length,
                 created,
                 read_at,

@@ -534,7 +534,7 @@ async fn post(station: &Station, peer: &station::Id, posts: Vec<Post>) -> Vec<me
             msg_type: message::Type::Personal,
             from: station.id.operator().as_str().into(),
             dst: urf_mail::message::testing::station(&post.to, peer.operator().as_str()),
-            subject: post.subject,
+            subject: post.subject.into(),
             created: Timestamp::constant(1_700_000_000, 0),
             ..Default::default()
         };

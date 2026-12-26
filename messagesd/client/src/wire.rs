@@ -134,7 +134,7 @@ pub fn header(header: &message::Header) -> v1::Header {
         from: header.from.to_string(),
         dst: Some(destination(&header.dst)),
         bid: header.bid.to_string(),
-        subject: header.subject.clone(),
+        subject: header.subject.to_string(),
         body_length: count(header.body_length),
         created: Some(time::wire_timestamp(header.created)),
         read: header.read_at.map(time::wire_timestamp),
@@ -148,7 +148,7 @@ pub fn header(header: &message::Header) -> v1::Header {
 
 fn descriptor(attachment: &message::Attachment) -> v1::AttachmentDescriptor {
     v1::AttachmentDescriptor {
-        name: attachment.name.clone(),
+        name: attachment.name.to_string(),
         content_type: attachment.content_type.clone(),
         size: count(attachment.size),
     }
@@ -157,7 +157,7 @@ fn descriptor(attachment: &message::Attachment) -> v1::AttachmentDescriptor {
 fn read_descriptor(attachment: v1::AttachmentDescriptor) -> Result<message::Attachment, Malformed> {
     Ok(message::Attachment {
         size: read_count("attachments.size", attachment.size)?,
-        name: attachment.name,
+        name: attachment.name.into(),
         content_type: attachment.content_type,
     })
 }
@@ -169,7 +169,7 @@ pub fn read_header(header: v1::Header) -> Result<message::Header, Malformed> {
         from: header.from.into(),
         dst: read_destination(header.dst)?,
         bid: read_bid(&header.bid)?,
-        subject: header.subject,
+        subject: header.subject.into(),
         body_length: read_count("body_length", header.body_length)?,
         created: moment("created", header.created)?,
         read_at: optional_moment("read", header.read)?,

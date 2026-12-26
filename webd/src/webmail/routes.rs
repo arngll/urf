@@ -410,7 +410,7 @@ async fn handle_read(
         Err(why) => return refused(call, why, "read"),
     };
     let att_names: Vec<String> =
-        content.header.attachments.iter().map(|a| a.name.clone()).collect();
+        content.header.attachments.iter().map(|a| a.name.to_string()).collect();
 
     let area = &content.name.area;
     let beside = match area.owner() {
@@ -441,7 +441,7 @@ async fn handle_attachment(
         header::CONTENT_TYPE,
         content_type.parse().unwrap_or_else(|_| "application/octet-stream".parse().unwrap()),
     );
-    resp_headers.insert(header::CONTENT_DISPOSITION, crate::attachment_disposition(&name));
+    resp_headers.insert(header::CONTENT_DISPOSITION, crate::attachment_disposition(name.as_str()));
 
     Ok((resp_headers, Body::from(bytes)).into_response())
 }
@@ -567,7 +567,11 @@ async fn parse_compose_multipart(mut multipart: Multipart) -> Result<ComposeFiel
                     return Err(ComposeError::AttachmentsTooLarge);
                 }
 
-                fields.attachments.push(urf_mail::Attachment::new(file_name, content_type, data));
+                fields.attachments.push(urf_mail::Attachment::new(
+                    file_name.into(),
+                    content_type,
+                    data,
+                ));
             }
             _ => {
                 // Drain unknown fields to advance the multipart stream.
@@ -643,7 +647,7 @@ async fn handle_compose_submit(
         from: mailbox.caller.as_str().into(),
         dst,
         bid,
-        subject: fields.subject,
+        subject: fields.subject.into(),
         body: fields.body.into(),
         attachments: fields.attachments,
     };
@@ -679,7 +683,7 @@ async fn handle_reply(
         header.from.to_string()
     };
 
-    let subject = prefixed(&header.subject, "Re:");
+    let subject = prefixed(header.subject.as_str(), "Re:");
 
     Ok(pages::page_compose(
         call,
@@ -710,7 +714,7 @@ async fn handle_forward(
         content.text(),
     );
 
-    let subject = prefixed(&header.subject, "FW:");
+    let subject = prefixed(header.subject.as_str(), "FW:");
 
     Ok(pages::page_compose(call, "", &subject, &fwd_body, None, header.msg_type, ""))
 }

@@ -195,7 +195,7 @@ fn format_queue(mut waiting: Vec<Radiogram>, user: &station::Callsign, now: Time
             claim.map_or("-".to_owned(), |claim| claim.by.to_string()),
             claim.map_or("-".to_owned(), |claim| Age::of(claim.since, now).to_string()),
             last.map_or("-".to_owned(), |last| last.to_string()),
-            cut(&entry.header.subject, 36),
+            cut(entry.header.subject.as_str(), 36),
         );
     }
     out

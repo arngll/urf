@@ -7,6 +7,7 @@
 //! process a received email, or close the socket.
 
 use mail_parser::{AddressList, MessageParser};
+use urf_mail::message;
 
 /// POP3 client states.
 #[derive(Debug, PartialEq)]
@@ -46,7 +47,7 @@ pub(crate) struct ReceivedEmail {
     pub date: Option<String>,
     pub from: String,
     pub to: String,
-    pub subject: String,
+    pub subject: message::Subject,
     pub body: String,
     pub attachments: Vec<urf_mail::Attachment>,
 }

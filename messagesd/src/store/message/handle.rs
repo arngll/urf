@@ -665,7 +665,7 @@ fn row_to_header(row: &rusqlite::Row<'_>) -> rusqlite::Result<message::Header> {
         from: row.get::<_, String>("from_call")?.into(),
         dst: message::Columns { to: row.get("to_call")?, at: row.get("at_bbs")? }.into(),
         bid,
-        subject: row.get("subject")?,
+        subject: row.get::<_, String>("subject")?.into(),
         body_length,
         created: parse_db_timestamp(&created_str)?,
         read_at: read_at_str.as_deref().map(parse_db_timestamp).transpose()?,
@@ -707,7 +707,7 @@ fn load_attachments(
 
     let rows = stmt.query_map(params![i64::from(msg_id.0)], |row| {
         Ok(message::Attachment {
-            name: row.get(0)?,
+            name: row.get::<_, String>(0)?.into(),
             content_type: row.get(1)?,
             size: column_usize(row.get(2)?)?,
         })
@@ -848,7 +848,7 @@ fn insert_message(
         dst.to,
         dst.at,
         bid.as_str(),
-        new.subject,
+        new.subject.as_str(),
         param_usize(body.len()),
         urf_store::db_timestamp(new.created),
         new.held,
@@ -868,7 +868,7 @@ fn insert_message(
         .execute(params![
             id_val,
             param_usize(idx),
-            att.name,
+            att.name.as_str(),
             att.content_type,
             param_usize(att.data.len())
         ])?;

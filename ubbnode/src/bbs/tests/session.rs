@@ -242,7 +242,7 @@ async fn a_message_is_read_by_its_name() {
     let t = TestBbs::new();
     seed(&t.stores, Personal, "W1AW", "N7LEM", "Hello", "body text");
     let content = read(&t.bbs("N7LEM"), "N7LEM/1").await;
-    assert_eq!(content.header.subject, "Hello");
+    assert_eq!(content.header.subject.as_str(), "Hello");
     assert_eq!(content.body, "body text");
 }
 
@@ -509,7 +509,7 @@ async fn a_copy_goes_to_another_station_word_for_word() {
     let all = selected(&bbs, &Selection::All).await;
     assert_eq!(all.len(), 2);
     assert_eq!(all[1].header.dst, to("VK2DOT", ""));
-    assert_eq!(all[1].header.subject, "a notice");
+    assert_eq!(all[1].header.subject.as_str(), "a notice");
     assert_eq!(all[1].header.from.to_string(), "K1ABC", "a copy is sent by whoever copied it");
     assert_eq!(all[1].name, name("VK2DOT/1"));
     assert_eq!(read(&bbs, "VK2DOT/1").await.body, "the body\nof it");

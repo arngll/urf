@@ -1056,7 +1056,7 @@ fn build_envelope(msg: &MailboxMessage, node_id: &station::Id) -> MessageDataIte
     let from_addr = envelope_from(&msg.header.from, node_id);
     let to_addr = envelope_to(&msg.header.dst, node_id);
     let date = string_to_nstring(&rfc822::date(msg.header.created));
-    let subject = rfc822::field_value(&rfc822::subject(&msg.header.subject), "Subject");
+    let subject = rfc822::field_value(&rfc822::subject(msg.header.subject.as_str()), "Subject");
     let subject = string_to_nstring(&subject);
     let message_id = string_to_nstring(&rfc822::message_id(msg.header.id, node_id));
 

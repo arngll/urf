@@ -110,7 +110,7 @@ fn a_message_forwarded_by_an_fbb_peer_is_read_by_its_user_over_telnet() {
 
         let body = b"Hello K1ABC,\r\nthe peer sends its regards.\r\n";
         let packed = lzhuf::compress(body, lzhuf::Framing::B0).unwrap();
-        let framed = transfer::encode("From the peer", &packed, 0).unwrap();
+        let framed = transfer::encode(&"From the peer".into(), &packed, 0).unwrap();
         let proposal = Proposal::Message(proposal::Message {
             format: Kind::Binary,
             header: proposal::Header {

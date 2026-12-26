@@ -90,7 +90,7 @@ fn new_message() -> impl Strategy<Value = message::New> {
                 at: message::At::new(ATS[at]),
             },
             bid: bid.and_then(|bid| message::Bid::new(BIDS[bid])),
-            subject,
+            subject: subject.into(),
             created,
             attachments: Vec::new(),
             held,

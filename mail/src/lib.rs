@@ -16,6 +16,10 @@ pub mod message;
 pub use delivery::Attachment;
 pub use delivery::Delivery;
 
+fn one_line(text: &str) -> String {
+    text.chars().map(|c| if c.is_control() { ' ' } else { c }).collect()
+}
+
 /// `subject` under `tag` (`Re:` or `FW:`), unless it already is.
 pub fn prefixed(subject: &str, tag: &str) -> String {
     if subject.get(..tag.len()).is_some_and(|head| head.eq_ignore_ascii_case(tag)) {

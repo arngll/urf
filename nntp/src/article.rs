@@ -22,7 +22,7 @@ pub(crate) fn format_headers(
          Lines: {}\r\n",
         rfc822::from(&header.from, node_id),
         group_name,
-        rfc822::subject(&header.subject),
+        rfc822::subject(header.subject.as_str()),
         rfc822::date(header.created),
         rfc822::message_id(header.id, node_id),
         body_line_count(header.body_length),
