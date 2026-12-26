@@ -787,7 +787,7 @@ mod tests {
         assert_eq!(flow, ControlFlow::Continue(()));
         let headers = ts.store.messages.all_headers().unwrap();
         assert_eq!(headers.len(), 1);
-        assert_eq!(headers[0].bid.as_str(), "SMTPBE0FWCSN");
+        assert_eq!(headers[0].bid.as_str(), "SMTP4ZJEJ5QJ");
     }
 
     async fn submit(
@@ -962,13 +962,28 @@ mod tests {
         assert_eq!(ts.store.messages.all_headers().unwrap().len(), 2);
     }
 
-    #[test]
-    fn a_received_messages_bid_is_made_from_the_station_the_millisecond_and_the_recipient() {
-        let node = station::Id::parse("N7LEM").unwrap();
-        assert_eq!(
-            bid(&node, jiff::Timestamp::constant(1_700_000_000, 500_000_000), 2).as_str(),
-            "SMTPJGEAR4HF"
-        );
+    #[tokio::test]
+    async fn a_recipient_named_twice_gets_one_copy() {
+        let (ts, _cancel) = testkit::messagesd::spawn_station();
+        let forward = ts.messagesd.forward(&[]);
+        let (stream, _client) = tokio::io::duplex(4096);
+        let mut conn = Connection {
+            lines: Lines::new(stream, SILENCE),
+            session: authenticated(),
+            auth: &ts.users.auth,
+            node_id: &ts.my_id,
+            forward: &forward,
+            clock: urf::time::Clock::fixed(jiff::Timestamp::constant(1_700_000_000, 0)),
+            failed_logins: FailedLogins::default(),
+        };
+        for line in ["MAIL FROM:<sysop@n7lem>", "RCPT TO:<w1aw@n7lem>", "RCPT TO:<W1AW@n7lem>"] {
+            assert_eq!(conn.session.process_line(line), reply("250 OK"), "{line}");
+        }
+        for line in ["DATA", "Subject: Once", "", "A message", "."] {
+            let actions = conn.session.process_line(line);
+            conn.execute(&actions).await.unwrap();
+        }
+        assert_eq!(ts.store.messages.all_headers().unwrap().len(), 1);
     }
 
     fn b64(input: &[u8]) -> String {

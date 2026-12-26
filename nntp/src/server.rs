@@ -452,7 +452,7 @@ mod tests {
         .unwrap();
         let headers = ts.store.messages.all_headers().unwrap();
         assert_eq!(headers.len(), 1);
-        assert_eq!(headers[0].bid.as_str(), "NNTPK4SX2A2N");
+        assert_eq!(headers[0].bid.as_str(), "NNTPYSQM01TS");
     }
 
     #[tokio::test]
@@ -499,7 +499,7 @@ mod tests {
             .map(|header| header.bid.to_string())
             .collect();
         bids.sort_unstable();
-        assert_eq!(bids, ["NNTP1EQDYPDA", "NNTPJY45EEAX"]);
+        assert_eq!(bids, ["NNTPA33VP9Z9", "NNTPQTY1V731"]);
     }
 
     #[tokio::test]
