@@ -511,6 +511,29 @@ fn an_acknowledgment_that_rides_on_data_starts_a_goodbyes_timer_again() {
 }
 
 #[test]
+fn a_far_end_that_acknowledges_only_on_data_and_rejects_now_and_then_is_not_reset() {
+    let (mut a, _b) = connected();
+    for round in 0..=MODULUS {
+        let n = round % MODULUS;
+        let sent = Packet {
+            lci: lci(1),
+            body: PacketBody::Data {
+                ns: seq(n),
+                nr: seq(n),
+                q: false,
+                more: false,
+                data: Bytes::from_static(b"73"),
+            },
+        };
+        assert_eq!(a.send(Bytes::from_static(b"73"), false).transmit, vec![sent.clone()]);
+        let reject = Packet { lci: lci(1), body: PacketBody::Rej { nr: seq(n) } };
+        assert_eq!(a.on_packet(&reject).transmit, vec![sent], "reject {round}");
+        assert_eq!(a.on_packet(&data_packet(n, (n + 1) % MODULUS)).transmit, vec![]);
+    }
+    assert_eq!(a.state(), State::DataTransfer);
+}
+
+#[test]
 fn an_acknowledgment_with_no_goodbye_waiting_starts_no_goodbye_timer() {
     let (mut a, _b) = connected();
     let _ = a.send(Bytes::from_static(b"73"), false);
