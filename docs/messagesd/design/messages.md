@@ -241,7 +241,11 @@ the station wrote since, the message takes the next serial number whose BID
 is new.  A message to a station or a category is refused as a filter would
 refuse it when no addressee's area can have that name: when it is `SENT`,
 which a user types for their own sent area, or when it has a `/` in it,
-which would put the message under another area.  One to an Internet
+which would put the message under another area.  A message from a station
+is refused in the same way when the sender's name has a `/` in it, as
+`W1AW/4` has, because no sent area can have that name.  Such a station
+sends mail under its callsign alone.  A message that is stored is
+therefore always in at least one area.  One to an Internet
 address is refused, with an answer of its own, when the station has no
 gateway to an Internet provider.
 It does not route the message; the caller asks for that with

@@ -151,6 +151,9 @@ fn hang_up(circuit: &Sender, broke: &OnceLock<String>) {
     }
 }
 
+const NOT_A_CALLSIGN: &str =
+    "That is not a callsign. Type the callsign alone, such as W1AW.";
+
 async fn login<S>(
     telnet: &mut TelnetStream<S>,
     auth: &AuthService,
@@ -167,7 +170,7 @@ where
             continue;
         }
         let Ok(operator) = station::Callsign::new(typed) else {
-            refuse(telnet, &mut failed_logins, "That is not a callsign.").await?;
+            refuse(telnet, &mut failed_logins, NOT_A_CALLSIGN).await?;
             telnet.write_raw(LOGIN_PROMPT).await?;
             continue;
         };

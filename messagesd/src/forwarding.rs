@@ -213,7 +213,7 @@ impl Forwarding {
     }
 
     /// Decide which of a partner's proposals to accept.  A proposal is
-    /// declined if the filters would throw the message away or the store
+    /// declined if `Rules::accept` would throw the message away or the store
     /// already knows its BID, and deferred if the store cannot be read.
     pub(crate) fn dispositions(
         &self,
@@ -235,7 +235,8 @@ impl Forwarding {
                             body: "",
                             length: m.size,
                         };
-                        what_to_do(&self.rules.filters, &proposed) == FilterResult::Reject
+                        !message::is_deliverable(&m.header.from, &m.header.dst())
+                            || what_to_do(&self.rules.filters, &proposed) == FilterResult::Reject
                     }
                     Proposal::Encapsulated { .. } => false,
                 };

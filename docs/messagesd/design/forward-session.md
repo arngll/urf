@@ -232,7 +232,9 @@ rest:
 - `dispositions(proposals)`: a BID the store knows is declined, and one
   it cannot check is deferred (`Forwarding::dispositions`).  An `FA` or
   `FB` proposal that the mail filters would reject is declined too
-  ([mail-filters](mail-filters.md)).
+  ([mail-filters](mail-filters.md)), and so is one whose sender or
+  addressee has a name that a message may not have
+  ([messages](messages.md)).
 - `forward_now(remote)`: started, already forwarding, not a partner, or
   failed.
 - `queue_for(remote, msg_ids)`: a result per message, or that there is

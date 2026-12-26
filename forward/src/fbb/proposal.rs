@@ -74,7 +74,7 @@ pub struct Header {
 }
 
 impl Header {
-    pub(crate) fn dst(&self) -> message::Destination {
+    pub fn dst(&self) -> message::Destination {
         message::Destination::Station { to: self.to.clone(), at: self.at_bbs.clone() }
     }
 

@@ -28,7 +28,7 @@ mod subject;
 
 pub use area::{
     Area, Entry, MadeArea, Name, NotAName, NotAnArea, NotMakeable, Number, Numbered, Numbers, Span,
-    TypedArea, areas_of, is_addressable, numbers_of,
+    TypedArea, areas_of, is_addressable, is_deliverable, numbers_of,
 };
 pub use subject::Subject;
 

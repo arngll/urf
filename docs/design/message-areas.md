@@ -138,7 +138,9 @@ because a message is in them, and nobody makes them.  The others are the
 ones a user makes under their own, such as `/N7LEM/SAVED`, which the next
 section describes.  So that mail cannot be put under another user's area
 by addressing it there, no message may be addressed to a name that has a
-`/` in it.
+`/` in it.  For the same reason no station may send one under such a name,
+as `W1AW/4` would be: its sent area could not be named, and a message from
+it to the Internet would be in no area at all.
 
 A person who types a name may leave off the `/` that begins it: `WX` and
 `/WX` are the same area, and `WX/3` and `/WX/3` the same message.  One

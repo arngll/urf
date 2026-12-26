@@ -237,6 +237,14 @@ pub fn is_addressable(dst: &Destination) -> bool {
     }
 }
 
+pub fn is_deliverable(from: &Originator, dst: &Destination) -> bool {
+    let is_a_sender = match from {
+        Originator::Station(sender) => Level::new(sender).is_some(),
+        Originator::Email(_) => true,
+    };
+    is_a_sender && is_addressable(dst) && !areas_of(from, dst).is_empty()
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TypedArea {
     OwnSent,

@@ -43,9 +43,10 @@ impl Rules {
         also: Option<Hold>,
         now: jiff::Timestamp,
     ) -> Result<Accepted, Rejection> {
-        if !message::is_addressable(&delivery.dst) {
+        if !message::is_deliverable(&delivery.from, &delivery.dst) {
             log::info!(
-                "Message from {} refused: {} names no addressee's area",
+                "Message from {} to {} refused: a sender or an addressee has a name that no area \
+                 can have",
                 delivery.from,
                 delivery.dst
             );
