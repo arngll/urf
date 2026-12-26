@@ -219,12 +219,8 @@ pub async fn run(mode: Mode, caller: Caller) -> anyhow::Result<()> {
         .carried_by(outbound)
         .on_link(link);
 
-    let station = StationView {
-        my_id,
-        my_alias: config.node_alias().cloned(),
-        config: config.clone(),
-        started_at: jiff::Timestamp::now(),
-    };
+    let station =
+        StationView { my_id, my_alias: config.node_alias().cloned(), config: config.clone() };
     let handles = Handles {
         packet,
         sessions,

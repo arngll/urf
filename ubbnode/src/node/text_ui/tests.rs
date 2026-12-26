@@ -54,7 +54,6 @@ fn make_ui_asking(auth: AuthService) -> TextUi {
             my_id: shared.my_id,
             my_alias: shared.my_alias,
             config: std::sync::Arc::clone(&shared.config),
-            started_at: jiff::Timestamp::constant(1_699_996_339, 0),
             sessions: shared.sessions.clone(),
             mheard: mheard.clone(),
         },

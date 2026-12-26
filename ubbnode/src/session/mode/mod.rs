@@ -37,7 +37,6 @@ use std::pin::Pin;
 
 use std::sync::Arc;
 
-use jiff::Timestamp;
 use tokio::sync::broadcast;
 use urf::station;
 use urf::transport::Called;
@@ -271,14 +270,12 @@ impl AppModes {
 
 // Design: [maker-decomposition](/docs/Archive/maker-decomposition.md)
 
-/// The station's identity and configuration, and when the session started.
-/// It is cheap to clone.
+/// The station's identity and configuration.  It is cheap to clone.
 #[derive(Clone)]
 pub struct StationView {
     pub my_id: station::Id,
     pub my_alias: Option<urf::netrom::Alias>,
     pub config: Arc<urf_config::Config>,
-    pub started_at: Timestamp,
 }
 
 /// Handles to packetd, the forward task and shared session state.

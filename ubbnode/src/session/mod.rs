@@ -20,6 +20,7 @@ use std::num::NonZeroU16;
 use std::sync::Arc;
 
 use bytes::Bytes;
+use jiff::Timestamp;
 use std::time::Duration;
 use tokio::time::Instant;
 
@@ -206,6 +207,7 @@ pub(crate) struct State {
     pub id: station::Id,
     pub proven: Proven,
     pub failed_logins: FailedLogins,
+    pub started_at: Timestamp,
     /// Time of last activity in either direction.
     pub last_activity: Instant,
     /// The address this session reached.
@@ -233,6 +235,7 @@ impl State {
             id,
             proven,
             failed_logins: FailedLogins::default(),
+            started_at: Timestamp::now(),
             last_activity: Instant::now(),
             node_id,
             sessions,

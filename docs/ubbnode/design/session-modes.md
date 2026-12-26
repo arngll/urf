@@ -41,7 +41,7 @@ A `Session` (`ubbnode/src/session/mod.rs`) owns:
 
 - **IO**: the terminal (`Tty`).
 - **State**: per-session metadata (callsign, what the caller has proved,
-  idle timeout, listen ports, paclen).
+  when the session started, idle timeout, listen ports, paclen).
 - **Mode cache**: a map of `Box<dyn Mode>` objects, indexed by mode
   kind.  Resumable modes (Node, BBS, Chat, CONVERS) stay here across
   transitions.  Ephemeral modes (Gateway, FBB, ABTP, DIDADIT) are
@@ -226,6 +226,7 @@ that persists across mode transitions:
 struct State {
     id: station::Id,        // who is this user
     proven: Proven,         // nothing, the callsign, or a sysop
+    started_at: Timestamp,  // STATS shows the session's age
     last_activity: Instant, // in either direction
     node_id: station::Id,   // the station's own ID
     sessions: Sessions,

@@ -20,8 +20,6 @@ pub(crate) struct TestStation {
     pub station: testkit::messagesd::TestStation,
     /// Node alias.
     pub my_alias: Option<urf::netrom::Alias>,
-    /// Timestamp when the station was started.
-    pub started_at: Timestamp,
     /// The interface to packetd, which is a test double.
     pub packet: Arc<urf::packetd::Protocol>,
     pub monitor_tx: tokio::sync::broadcast::Sender<urf::monitor::wire::Event>,
@@ -89,7 +87,6 @@ pub(crate) fn spawn_station_with_config(
     let bundle = TestStation {
         my_alias: station.config.node_alias().cloned(),
         station,
-        started_at: Timestamp::now(),
         packet: Arc::new(urf::packetd::testing::Double::offering().protocol()),
         monitor_tx,
         sessions: userd::test_util::sessions(),
@@ -130,7 +127,6 @@ impl TestStation {
             my_id: self.my_id,
             my_alias: self.my_alias,
             config: Arc::clone(&self.config),
-            started_at: self.started_at,
         }
     }
 

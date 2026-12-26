@@ -9,7 +9,6 @@
 
 use crate::definitions::Binding;
 use crate::definitions::parsed_once;
-use jiff::Timestamp;
 use std::num::NonZeroU16;
 
 use super::connect::Target;
@@ -50,7 +49,6 @@ pub(crate) struct NodeHandles {
     pub my_id: station::Id,
     pub my_alias: Option<urf::netrom::Alias>,
     pub config: std::sync::Arc<urf_config::Config>,
-    pub started_at: Timestamp,
     pub sessions: Sessions,
     pub mheard: urf::stationd::heard::List,
 }
@@ -233,7 +231,7 @@ impl NodeCommands {
                     Ok(listed) => listed,
                     Err(e) => return Ok(Evaluated::text(format!("*** STATS: {e}\n"))),
                 };
-                let session_age = handles.clock.now().duration_since(handles.started_at);
+                let session_age = handles.clock.now().duration_since(state.started_at);
                 let packetd =
                     urf::packetd::Attachment::from(handles.packet.status().await.as_ref());
                 Ok(shown(&commands::cmd_stats(
@@ -336,7 +334,6 @@ mod tests {
             my_id: ts.my_id,
             my_alias: ts.my_alias,
             config: std::sync::Arc::clone(&ts.config),
-            started_at: jiff::Timestamp::constant(1_699_996_339, 0),
             sessions: ts.sessions.clone(),
             mheard: crate::test_util::spawn_station().0.mheard.clone(),
         }
@@ -698,7 +695,6 @@ mod tests {
             my_id: ts.my_id,
             my_alias: ts.my_alias,
             config: std::sync::Arc::clone(&ts.config),
-            started_at: jiff::Timestamp::constant(1_699_996_339, 0),
             sessions: ts.sessions.clone(),
             mheard: crate::test_util::spawn_station().0.mheard.clone(),
         };
