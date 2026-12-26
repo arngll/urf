@@ -403,7 +403,7 @@ mod tests {
 
     async fn seeded() -> SftpSession {
         SftpSession::new(
-            testkit::files::filed().await,
+            testkit::files::filed().client.messages,
             station::Id::parse("N7LEM").unwrap(),
             station::Callsign::new("N7LEM").unwrap(),
         )
@@ -437,7 +437,8 @@ mod tests {
         use russh_sftp::server::Handler;
         let node_id = station::Id::parse("N7LEM").unwrap();
         let sender = station::Callsign::new("W1AW").unwrap();
-        let mut session = SftpSession::new(testkit::files::filed().await, node_id, sender);
+        let mut session =
+            SftpSession::new(testkit::files::filed().client.messages, node_id, sender);
         for (path, answered) in [
             ("/W1AW/Saved", Ok(StatusCode::Ok)),
             ("/W1AW/Saved", Err(StatusCode::Failure)),
@@ -467,7 +468,7 @@ mod tests {
 
     #[tokio::test]
     async fn the_sent_directory_has_what_the_user_sent() {
-        let messages = testkit::files::filed().await;
+        let messages = testkit::files::filed().client.messages;
         let node_id = station::Id::parse("N7LEM").unwrap();
         let mut sender =
             SftpSession::new(messages.clone(), node_id, station::Callsign::new("W1AW").unwrap());

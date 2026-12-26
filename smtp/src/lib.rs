@@ -769,7 +769,7 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(flow, ControlFlow::Continue(()));
-        let headers = ts.messagesd.messages.all_headers().await.unwrap();
+        let headers = ts.store.messages.all_headers().unwrap();
         assert_eq!(headers.len(), 1);
         assert_eq!(headers[0].bid.as_str(), "SMTPBE0FWCSN");
     }
@@ -815,10 +815,9 @@ mod tests {
         let accepted = "250 OK\r\n250 OK\r\n354 Start mail input; end with <CRLF>.<CRLF>\r\n250 OK Message accepted\r\n";
         assert_eq!(said, accepted.repeat(3));
         let mut bids: Vec<String> = ts
-            .messagesd
+            .store
             .messages
             .all_headers()
-            .await
             .unwrap()
             .iter()
             .map(|header| header.bid.to_string())
@@ -865,7 +864,7 @@ mod tests {
         let mut said = String::new();
         client.read_to_string(&mut said).await.unwrap();
         assert_eq!(said, "451 Requested action aborted: local error in processing\r\n");
-        let stored = ts.messagesd.messages.all_headers().await.unwrap();
+        let stored = ts.store.messages.all_headers().unwrap();
         let stored: Vec<_> = stored.into_iter().map(|header| header.dst).collect();
         assert_eq!(stored, [urf_mail::message::testing::station("W1AW", "")]);
     }
@@ -909,7 +908,7 @@ mod tests {
         let content = ["Subject: Again"];
         submit(&mut conn, 1_700_000_000, "RCPT TO:<vk2dot@n7lem>", &content).await;
         submit(&mut conn, 1_700_000_060, "RCPT TO:<vk2dot@n7lem>", &content).await;
-        assert_eq!(ts.messagesd.messages.all_headers().await.unwrap().len(), 2);
+        assert_eq!(ts.store.messages.all_headers().unwrap().len(), 2);
     }
 
     #[test]

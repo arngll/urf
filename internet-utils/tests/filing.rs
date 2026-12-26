@@ -42,7 +42,7 @@ async fn moved(store: &message::Handle, src: &str, dst: &str) -> Result<(), Stri
 
 #[tokio::test]
 async fn a_directory_made_under_the_users_own_is_listed_in_the_one_above_it() {
-    let store = filed().await;
+    let store = filed().client.messages;
     made(&store, "/N7LEM/Saved").await.unwrap();
     made(&store, "/n7lem/Nets/HF").await.unwrap();
     assert_eq!(listed(&store, "/N7LEM").await, [dir("SENT"), dir("NETS"), dir("SAVED")]);
@@ -56,7 +56,7 @@ async fn a_directory_made_under_the_users_own_is_listed_in_the_one_above_it() {
 
 #[tokio::test]
 async fn a_directory_is_made_only_under_the_users_own_and_only_once() {
-    let store = filed().await;
+    let store = filed().client.messages;
     made(&store, "/N7LEM/Saved").await.unwrap();
     assert_eq!(made(&store, "/N7LEM/SAVED").await, Err("the directory is already there".into()));
     assert_eq!(made(&store, "/KZ2X/Saved").await, Err("not yours to change".into()));
@@ -71,8 +71,9 @@ async fn a_directory_is_made_only_under_the_users_own_and_only_once() {
 
 #[tokio::test]
 async fn a_directory_that_is_empty_is_removed_and_another_is_not() {
-    let store = filed().await;
-    stored(&store, Type::Personal, "N7LEM", "hello").await;
+    let served = filed();
+    stored(&served.stores, Type::Personal, "N7LEM", "hello");
+    let store = served.client.messages;
     made(&store, "/N7LEM/Saved/Nets").await.unwrap();
     moved(&store, "/N7LEM/1_x.txt", "/N7LEM/Saved/Nets/1_x.txt").await.unwrap();
     for path in ["/N7LEM/Saved", "/N7LEM/Saved/Nets"] {
@@ -91,9 +92,10 @@ async fn a_directory_that_is_empty_is_removed_and_another_is_not() {
 
 #[tokio::test]
 async fn a_message_moved_to_another_directory_is_named_by_its_number_there() {
-    let store = filed().await;
-    stored(&store, Type::Personal, "N7LEM", "hello").await;
-    stored(&store, Type::Personal, "N7LEM", "goodbye").await;
+    let served = filed();
+    stored(&served.stores, Type::Personal, "N7LEM", "hello");
+    stored(&served.stores, Type::Personal, "N7LEM", "goodbye");
+    let store = served.client.messages;
     made(&store, "/N7LEM/Saved").await.unwrap();
     moved(&store, "/N7LEM/2_x.txt", "/N7LEM/Saved/farewell.txt").await.unwrap();
     moved(&store, "/N7LEM/1_x.txt", "/N7LEM/Saved/1_x.txt").await.unwrap();
@@ -117,8 +119,9 @@ async fn a_message_moved_to_another_directory_is_named_by_its_number_there() {
 
 #[tokio::test]
 async fn a_move_that_cannot_be_made_is_refused_and_changes_nothing() {
-    let store = filed().await;
-    stored(&store, Type::Personal, "N7LEM", "hello").await;
+    let served = filed();
+    stored(&served.stores, Type::Personal, "N7LEM", "hello");
+    let store = served.client.messages;
     made(&store, "/N7LEM/Saved").await.unwrap();
     for (src, dst, refusal) in [
         ("/N7LEM/7_x.txt", "/N7LEM/Saved/7_x.txt", "no such message"),
@@ -138,7 +141,7 @@ async fn a_move_that_cannot_be_made_is_refused_and_changes_nothing() {
 
 #[tokio::test]
 async fn a_bulletin_filed_in_a_directory_the_user_made_is_served_there_and_to_nobody_else() {
-    let store = filed().await;
+    let store = filed().client.messages;
     made(&store, "/N7LEM/Saved").await.unwrap();
     store.file(&[name("/WX/1")], &area("/N7LEM/SAVED"), user("N7LEM")).await.unwrap();
     assert_eq!(listed(&store, "/N7LEM/SAVED").await, [file("1_x.txt", 7)]);
@@ -148,7 +151,7 @@ async fn a_bulletin_filed_in_a_directory_the_user_made_is_served_there_and_to_no
 
 #[tokio::test]
 async fn nobody_makes_a_directory_without_logging_in() {
-    let store = filed().await;
+    let store = filed().client.messages;
     let refused = make_directory(&store, Path::new("/N7LEM/Saved"), Requester::Anonymous).await;
     assert!(matches!(refused, Err(NotChanged::NotYours)));
 }

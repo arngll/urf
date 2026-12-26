@@ -564,7 +564,7 @@ mod tests {
             "Hi",
             message::testing::NOW,
         );
-        let one = ts.messagesd.messages.create_message(new, "body").await.unwrap();
+        let one = ts.store.messages.create_message(new, "body").unwrap();
         for action in [Action::Unhold, Action::Hold, Action::Hold, Action::Kill, Action::Kill] {
             assert_eq!(asked_of(&state, one, action).await, StatusCode::OK);
         }

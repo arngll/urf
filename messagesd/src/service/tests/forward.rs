@@ -233,9 +233,26 @@ fn a_malformed_message_to_submit_is_refused_with_the_field_at_fault() {
     let mut messages = v1::messages_client::MessagesClient::new(channel);
     let absent = runtime.block_on(messages.submit(Request::new(v1::SubmitRequest::default())));
     assert_eq!(refused(absent), "delivery: is absent");
-    let blank = v1::SubmitRequest { delivery: Some(v1::Delivery::default()) };
-    let blank = runtime.block_on(messages.submit(Request::new(blank)));
-    assert_eq!(refused(blank), "delivery.type: is absent");
+    let whole = || codec::delivery(delivery("1_VK2DOT"));
+    let nobody =
+        v1::Destination { destination: Some(v1::destination::Destination::Email("nobody".into())) };
+    let cases = [
+        (v1::Delivery { r#type: 0, ..whole() }, "delivery.type: is absent"),
+        (v1::Delivery { r#type: 9, ..whole() }, "delivery.type: is absent"),
+        (v1::Delivery { dst: None, ..whole() }, "delivery.dst: is absent"),
+        (
+            v1::Delivery { dst: Some(nobody), ..whole() },
+            "delivery.dst.email: \"nobody\" is not an Internet address",
+        ),
+        (
+            v1::Delivery { bid: Some("much too long a BID".into()), ..whole() },
+            "delivery.bid: \"much too long a BID\" is not a BID",
+        ),
+    ];
+    for (malformed, why) in cases {
+        let request = v1::SubmitRequest { delivery: Some(malformed) };
+        assert_eq!(refused(runtime.block_on(messages.submit(Request::new(request)))), why);
+    }
 }
 
 #[test]
@@ -283,8 +300,8 @@ fn a_malformed_request_about_forwarding_is_refused_with_the_field_at_fault() {
 
 #[tokio::test]
 async fn a_message_that_needs_userd_to_be_routed_fails_naming_it_when_it_does_not_answer() {
-    let Served { client, .. } = served();
-    client.messages.create_message(super::note("VK2DOT", "Lunch"), "noon").await.unwrap();
+    let Served { client, stores } = served();
+    stores.messages.create_message(super::note("VK2DOT", "Lunch"), "noon").unwrap();
     let error = client.forward(&[]).route_pending().await.unwrap_err().to_string();
     assert!(error.starts_with("messagesd: userd: "), "{error}");
 }

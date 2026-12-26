@@ -262,10 +262,11 @@ mod tests {
 
     #[tokio::test]
     async fn a_file_is_the_message_of_its_number_in_the_directorys_area() {
-        let store = filed().await;
-        stored(&store, Type::Personal, "N7LEM", "hello").await;
-        stored(&store, Type::Bulletin, "WX", "gale warning").await;
-        stored(&store, Type::Bulletin, "N7LEM", "hi all").await;
+        let served = filed();
+        stored(&served.stores, Type::Personal, "N7LEM", "hello");
+        stored(&served.stores, Type::Bulletin, "WX", "gale warning");
+        stored(&served.stores, Type::Bulletin, "N7LEM", "hi all");
+        let store = served.client.messages;
         let reader = Requester::User(station::Callsign::new("N7LEM").unwrap());
         let found = async |path: &str| {
             let VPath::Message(name) = classify_path(Path::new(path)) else {

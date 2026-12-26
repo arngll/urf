@@ -20,7 +20,7 @@ async fn arrives(
 ) -> message::Id {
     let created = NOW - SignedDuration::from_hours(hours_ago);
     let new = new_message(message::Type::Traffic, "KZ2X", "19147", subject, created);
-    let id = ts.messagesd.messages.create_message(new, "GREETINGS X BOB").await.unwrap();
+    let id = ts.store.messages.create_message(new, "GREETINGS X BOB").unwrap();
     ts.messagesd.forward(&[]).route_pending().await.unwrap();
     id
 }

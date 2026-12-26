@@ -14,7 +14,7 @@ const LISTING: &str = "Radiogram     Age Claimed by  For Last      Subject\n";
 async fn arrives(t: &TestBbs, kind: Type, subject: &str, hours_ago: i64) {
     let created = NOW - SignedDuration::from_hours(hours_ago);
     let new = new_message(kind, "KZ2X", "19147", subject, created);
-    t.messages.create_message(new, "GREETINGS X BOB").await.unwrap();
+    t.stores.messages.create_message(new, "GREETINGS X BOB").unwrap();
     t.forward.route_pending().await.unwrap();
 }
 
@@ -170,7 +170,7 @@ async fn each_refusal_says_what_is_wrong() {
 async fn a_radiogram_that_is_queued_for_a_partner_is_not_waiting_here() {
     let t = TestBbs::new();
     let new = new_message(Type::Traffic, "KZ2X", "W1AW", "NEWINGTON 860 555", NOW);
-    t.messages.create_message(new, "GREETINGS").await.unwrap();
+    t.stores.messages.create_message(new, "GREETINGS").unwrap();
     t.forward.route_pending().await.unwrap();
     let mut k1abc = Session::handler(&t, "K1ABC");
     k1abc.says("LT", "No radiogram waits for a handler.\n").await;

@@ -4,7 +4,7 @@ use super::areas::{HEADER, RAIN, listing, station_with_mail, ui_of};
 use super::*;
 
 async fn n7lem_with_saved() -> TextUi {
-    let mut ui = ui_of(&station_with_mail().await, "N7LEM");
+    let mut ui = ui_of(&station_with_mail(), "N7LEM");
     let made = say(&mut ui, "MKAREA N7LEM/SAVED").await;
     assert_eq!(made, said("Area /N7LEM/SAVED made.\n"));
     ui
@@ -40,7 +40,7 @@ async fn a_user_who_removes_the_current_area_is_in_their_own() {
 
 #[tokio::test]
 async fn an_area_is_made_only_under_ones_own_and_with_a_name_that_can_be_typed() {
-    let mut ui = ui_of(&station_with_mail().await, "N7LEM");
+    let mut ui = ui_of(&station_with_mail(), "N7LEM");
     for (line, shown) in [
         (
             "MKAREA SAVED",
@@ -168,7 +168,7 @@ async fn a_message_killed_where_it_was_filed_is_killed_everywhere() {
 
 #[tokio::test]
 async fn the_areas_a_user_made_are_listed_after_the_bulletins() {
-    let messagesd = station_with_mail().await;
+    let messagesd = station_with_mail();
     let mut ui = ui_of(&messagesd, "N7LEM");
     say(&mut ui, "MKAREA N7LEM/SAVED").await;
     say(&mut ui, "MKAREA N7LEM/NETS").await;
@@ -200,7 +200,7 @@ async fn the_areas_are_listed_where_there_are_no_bulletins() {
 
 #[tokio::test]
 async fn the_sysop_makes_an_area_for_a_user_and_nobody_else_goes_there() {
-    let messagesd = station_with_mail().await;
+    let messagesd = station_with_mail();
     let mut sysop = ui_of(&messagesd, "KZ2X");
     let made = say_as_sysop(&mut sysop, "KZ2X", "MKAREA N7LEM/SAVED").await;
     assert_eq!(made, said("Area /N7LEM/SAVED made.\n"));

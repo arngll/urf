@@ -18,6 +18,7 @@ use crate::service::Taking;
 use crate::store::Stores;
 use crate::{Station, forward, service};
 
+#[derive(Clone)]
 pub struct Served {
     pub client: Client,
     pub stores: Stores,

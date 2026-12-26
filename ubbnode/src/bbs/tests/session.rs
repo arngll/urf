@@ -14,8 +14,8 @@ use userd_client::profile;
 use super::*;
 use crate::bbs::session::Placed;
 
-async fn seed(
-    messages: &store::Handle,
+fn seed(
+    stores: &Stores,
     kind: message::Type,
     from: &str,
     dst: &str,
@@ -23,7 +23,7 @@ async fn seed(
     body: &str,
 ) -> message::Id {
     let new = new_message(kind, from, dst, subject, urf_mail::message::testing::NOW);
-    messages.create_message(new, body).await.unwrap()
+    stores.messages.create_message(new, body).unwrap()
 }
 
 fn user(call: &str) -> Requester {
@@ -79,7 +79,7 @@ async fn a_request_is_for_a_user_when_the_session_has_not_proved_the_sysop() {
 async fn a_held_message_is_noticed_to(noticed: &str, sys_messages_to_sysop: bool) {
     let filters = MailFilterConfig { bad_words: vec!["spam".into()], ..Default::default() };
     let mail = MailConfig { filters, sys_messages_to_sysop, ..Default::default() };
-    let t = TestBbs::over(served_with(mail).client);
+    let t = TestBbs::over(served_with(mail));
     let bbs = t.bbs("KZ2X");
 
     let held = bbs.store(Personal, to("VK2DOT", ""), "Offer", "cheap spam").await.unwrap();
@@ -111,10 +111,10 @@ async fn a_held_message_is_noticed_to_the_station_callsign_when_configured() {
 #[tokio::test]
 async fn a_message_read_is_seen_and_stays_seen_in_a_later_session() {
     let t = TestBbs::new();
-    seed(&t.messages, Bulletin, "W1AW", "WX", "Weather", "wx").await;
-    seed(&t.messages, Personal, "W1AW", "N7LEM", "Letter", "hi").await;
-    seed(&t.messages, Personal, "W1AW", "N7LEM", "Note", "note").await;
-    seed(&t.messages, Bulletin, "W1AW", "DX", "Spots", "dx").await;
+    seed(&t.stores, Bulletin, "W1AW", "WX", "Weather", "wx");
+    seed(&t.stores, Personal, "W1AW", "N7LEM", "Letter", "hi");
+    seed(&t.stores, Personal, "W1AW", "N7LEM", "Note", "note");
+    seed(&t.stores, Bulletin, "W1AW", "DX", "Spots", "dx");
 
     let first = t.bbs("N7LEM");
     assert_eq!(new_messages(&first).await, [1, 2, 3, 4]);
@@ -172,8 +172,8 @@ async fn a_bulletin_one_sends_is_new_to_others_and_not_to_oneself() {
 async fn a_message_is_seen_in_the_area_it_is_read_in_and_no_other() {
     let t = TestBbs::new();
     let bbs = t.bbs("N7LEM");
-    seed(&t.messages, Personal, "N7LEM", "N7LEM", "Note", "one").await;
-    seed(&t.messages, Personal, "N7LEM", "N7LEM", "Note", "two").await;
+    seed(&t.stores, Personal, "N7LEM", "N7LEM", "Note", "one");
+    seed(&t.stores, Personal, "N7LEM", "N7LEM", "Note", "two");
 
     let first = read(&bbs, "N7LEM/SENT/1").await;
     assert_eq!(first.name, name("N7LEM/SENT/1"));
@@ -193,10 +193,10 @@ async fn a_message_whose_body_is_not_shown_is_not_seen() {
     let t = TestBbs::new();
     let bbs = t.bbs("N7LEM");
     let n7lem = user("N7LEM");
-    seed(&t.messages, Bulletin, "W1AW", "WX", "Weather", "wx").await;
-    seed(&t.messages, Bulletin, "W1AW", "DX", "Spots", "dx").await;
-    let killed = seed(&t.messages, Bulletin, "W1AW", "ALL", "Gone", "gone").await;
-    seed(&t.messages, Personal, "W1AW", "K1ABC", "Hi", "hi").await;
+    seed(&t.stores, Bulletin, "W1AW", "WX", "Weather", "wx");
+    seed(&t.stores, Bulletin, "W1AW", "DX", "Spots", "dx");
+    let killed = seed(&t.stores, Bulletin, "W1AW", "ALL", "Gone", "gone");
+    seed(&t.stores, Personal, "W1AW", "K1ABC", "Hi", "hi");
     t.messages.kill_message(killed, Requester::Station).await.unwrap();
 
     bbs.reply_to(&name("WX/1"), n7lem).await.unwrap();
@@ -238,7 +238,7 @@ async fn a_copy_of_a_message_has_the_bytes_of_the_original() {
 #[tokio::test]
 async fn a_message_is_read_by_its_name() {
     let t = TestBbs::new();
-    seed(&t.messages, Personal, "W1AW", "N7LEM", "Hello", "body text").await;
+    seed(&t.stores, Personal, "W1AW", "N7LEM", "Hello", "body text");
     let content = read(&t.bbs("N7LEM"), "N7LEM/1").await;
     assert_eq!(content.header.subject, "Hello");
     assert_eq!(content.body, "body text");
@@ -258,7 +258,7 @@ async fn a_number_that_the_area_does_not_have_is_not_found() {
 #[tokio::test]
 async fn a_personal_message_shown_to_its_addressee_is_marked_read() {
     let t = TestBbs::new();
-    let id = seed(&t.messages, Personal, "W1AW", "N7LEM", "Hello", "body").await;
+    let id = seed(&t.stores, Personal, "W1AW", "N7LEM", "Hello", "body");
     read(&t.bbs("N7LEM"), "N7LEM/1").await;
     let header = t.messages.get_header(id, Requester::Station).await.unwrap();
     assert_eq!(header.read_at, Some(urf_mail::message::testing::NOW));
@@ -267,7 +267,7 @@ async fn a_personal_message_shown_to_its_addressee_is_marked_read() {
 #[tokio::test]
 async fn a_personal_message_shown_to_its_sender_is_not_marked_read() {
     let t = TestBbs::new();
-    let id = seed(&t.messages, Personal, "N7LEM", "W1AW", "Hello", "body").await;
+    let id = seed(&t.stores, Personal, "N7LEM", "W1AW", "Hello", "body");
     read(&t.bbs("N7LEM"), "W1AW/1").await;
     let header = t.messages.get_header(id, Requester::Station).await.unwrap();
     assert_eq!(header.read_at, None);
@@ -282,7 +282,7 @@ async fn a_message_that_no_filter_matches_is_saved() {
 
 fn filtered(filters: MailFilterConfig) -> Bbs {
     let mail = MailConfig { filters, ..Default::default() };
-    TestBbs::over(served_with(mail).client).bbs("N7LEM")
+    TestBbs::over(served_with(mail)).bbs("N7LEM")
 }
 
 #[tokio::test]
@@ -346,7 +346,7 @@ async fn a_message_stored_behind_the_forward_task_is_routed_on_the_next_scan() {
 
     // Write straight to the store, as another producer might, without
     // telling the forward task.
-    let id = seed(&t.messages, Personal, "N7LEM", "W1AW", "Unannounced", "body").await;
+    let id = seed(&t.stores, Personal, "N7LEM", "W1AW", "Unannounced", "body");
     assert_eq!(
         t.messages.pending_for_remote(&partner).await.unwrap(),
         [],
@@ -452,7 +452,7 @@ async fn a_reply_goes_back_to_whoever_sent_it_under_the_same_subject() {
 async fn a_reply_to_an_email_sender_goes_to_the_address_as_written() {
     let t = TestBbs::new();
     let from = "SMTP:john.wiseman@ntlworld.com";
-    seed(&t.messages, Personal, from, "K1ABC", "hello", "body").await;
+    seed(&t.stores, Personal, from, "K1ABC", "hello", "body");
     let (composing, placed) =
         t.bbs("K1ABC").reply_to(&name("K1ABC/1"), user("K1ABC")).await.unwrap();
     assert_eq!(placed, None);
@@ -485,7 +485,7 @@ async fn the_bbs_stamps_and_ages_messages_by_the_clock_it_is_given() {
     let bbs = t.bbs("K1ABC");
     let long_ago = now - jiff::SignedDuration::from_hours(24 * 40);
     let old = new_message(Personal, "W1AW", "K1ABC", "long ago", long_ago);
-    let old = t.messages.create_message(old, "old").await.unwrap();
+    let old = t.stores.messages.create_message(old, "old").unwrap();
     bbs.store(Personal, to("K1ABC", ""), "today", "new").await.unwrap();
 
     let all = selected(&bbs, &Selection::All).await;

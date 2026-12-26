@@ -437,7 +437,7 @@ mod tests {
         })
         .await
         .unwrap();
-        let headers = ts.messagesd.messages.all_headers().await.unwrap();
+        let headers = ts.store.messages.all_headers().unwrap();
         assert_eq!(headers.len(), 1);
         assert_eq!(headers[0].bid.as_str(), "NNTPK4SX2A2N");
     }
@@ -478,10 +478,9 @@ mod tests {
         tokio::io::AsyncReadExt::read_to_string(&mut client, &mut said).await.unwrap();
         assert_eq!(said, "240 Article posted successfully\r\n".repeat(2));
         let mut bids: Vec<String> = ts
-            .messagesd
+            .store
             .messages
             .all_headers()
-            .await
             .unwrap()
             .iter()
             .map(|header| header.bid.to_string())
@@ -666,7 +665,7 @@ mod tests {
                 subject,
                 jiff::Timestamp::constant(1_700_000_000, 0),
             );
-            ts.messagesd.messages.create_message(new, "Sunny").await.unwrap();
+            ts.store.messages.create_message(new, "Sunny").unwrap();
         }
         converse(&ts, commands).await
     }
@@ -966,7 +965,7 @@ mod tests {
             "Forecast",
             jiff::Timestamp::constant(1_700_000_000, 0),
         );
-        ts.messagesd.messages.create_message(bulletin, "Grüße").await.unwrap();
+        ts.store.messages.create_message(bulletin, "Grüße").unwrap();
         assert_eq!(
             converse(&ts, "ARTICLE <1@n7lem>\r\nQUIT\r\n").await,
             "200 N7LEM ubb NNTP server ready (posting ok)\r\n\
@@ -999,7 +998,7 @@ mod tests {
                 "For your eyes",
                 jiff::Timestamp::constant(1_700_000_000, 0),
             );
-            ts.messagesd.messages.create_message(personal, "Secret").await.unwrap();
+            ts.store.messages.create_message(personal, "Secret").unwrap();
         }
         assert_eq!(
             converse(
@@ -1027,7 +1026,7 @@ mod tests {
             "For your eyes",
             jiff::Timestamp::constant(1_700_000_000, 0),
         );
-        ts.messagesd.messages.create_message(personal, "Secret").await.unwrap();
+        ts.store.messages.create_message(personal, "Secret").unwrap();
         let (near, mut far) = tokio::io::duplex(4096);
         let forward = ts.messagesd.forward(&[]);
         let server = serve(near, &ts.users.auth, &ts.my_id, &ts.messagesd.messages, &forward);

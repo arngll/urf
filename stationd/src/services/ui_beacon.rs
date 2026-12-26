@@ -147,6 +147,7 @@ async fn run(
 mod tests {
     use super::*;
     use jiff::Timestamp;
+    use messagesd::test_util::{Served, served};
     use std::collections::BTreeMap;
     use urf::port;
     use urf::transport::Port;
@@ -252,14 +253,14 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn the_beacons_say_what_arrived_and_who_has_mail_and_only_that() {
-        let store = messagesd::test_util::served().client.messages;
-        store
+        let Served { client, stores } = served();
+        stores
+            .messages
             .create_message(make_message(Type::Bulletin, "N7LEM", "WX", "Storm"), "rain")
-            .await
             .unwrap();
-        store
+        stores
+            .messages
             .create_message(make_message(Type::Personal, "N7LEM", "K1ABC", "Hi"), "hello")
-            .await
             .unwrap();
         let (sent, mut heard) = tokio::sync::mpsc::unbounded_channel();
         let config = MailBeaconConfig {
@@ -273,7 +274,7 @@ mod tests {
             &config,
             Arc::new(recording(sent)),
             station::Id::parse("N7LEM").unwrap(),
-            store,
+            client.messages,
             cancel.clone(),
         );
 
@@ -298,10 +299,10 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn a_beacon_goes_out_on_a_port_packetd_names_after_it_starts() {
-        let store = messagesd::test_util::served().client.messages;
-        store
+        let Served { client, stores } = served();
+        stores
+            .messages
             .create_message(make_message(Type::Personal, "N7LEM", "K1ABC", "Hi"), "hello")
-            .await
             .unwrap();
         let (sent, mut heard) = tokio::sync::mpsc::unbounded_channel();
         let config = MailBeaconConfig {
@@ -315,7 +316,7 @@ mod tests {
             &config,
             Arc::new(recording(sent)),
             station::Id::parse("N7LEM").unwrap(),
-            store,
+            client.messages,
             cancel.clone(),
         );
 

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: ISC
 
-use messagesd::test_util::{served_as, stores};
+use messagesd::store::Stores;
+use messagesd::test_util::{Served, served_as, stores};
 use messagesd_client::message::Requester;
 use urf::station;
 use urf_mail::message;
@@ -22,6 +23,7 @@ fn who(text: &str) -> station::Callsign {
 
 pub(super) struct TestBbs {
     messages: messagesd_client::message::Handle,
+    stores: Stores,
     traffic: messagesd_client::traffic::Handle,
     forward: messagesd_client::forward::Handle,
     users: userd_client::Client,
@@ -36,18 +38,19 @@ impl TestBbs {
             users: users.clone(),
             ..messagesd::test_util::station(&urf::station::testing::id("N7LEM"))
         };
-        Self::with(served_as(stores(), station).client, users)
+        Self::with(served_as(stores(), station), users)
     }
 
-    fn over(messagesd: messagesd_client::Client) -> Self {
+    fn over(messagesd: Served) -> Self {
         Self::with(messagesd, userd::test_util::served().client)
     }
 
-    fn with(messagesd: messagesd_client::Client, users: userd_client::Client) -> Self {
+    fn with(Served { client, stores }: Served, users: userd_client::Client) -> Self {
         Self {
-            forward: messagesd.forward(&[w1aw()]),
-            messages: messagesd.messages,
-            traffic: messagesd.traffic,
+            forward: client.forward(&[w1aw()]),
+            messages: client.messages,
+            stores,
+            traffic: client.traffic,
             users,
             config: BbsConfig::default(),
         }
@@ -368,7 +371,8 @@ async fn send_to_a_user_here_takes_the_home_bbs_they_gave() {
 async fn a_reply_takes_the_home_bbs_the_white_pages_give_the_sender() {
     let t = TestBbs::new();
     placed_by_the_white_pages(&t, "VK2DOT", "VK2AAA").await;
-    t.messages
+    t.stores
+        .messages
         .create_message(
             message::New {
                 msg_type: message::Type::Personal,
@@ -379,7 +383,6 @@ async fn a_reply_takes_the_home_bbs_the_white_pages_give_the_sender() {
             },
             "Hi",
         )
-        .await
         .unwrap();
     let mut ui = t.ui("N7LEM");
     assert_eq!(
@@ -837,7 +840,7 @@ async fn reading_someone_elses_message_is_refused_in_words() {
         created: jiff::Timestamp::UNIX_EPOCH,
         ..Default::default()
     };
-    t.messages.create_message(hdr, "secret").await.unwrap();
+    t.stores.messages.create_message(hdr, "secret").unwrap();
     let mut ui = t.ui("N7LEM");
 
     assert_eq!(say(&mut ui, "R K1ABC/1").await, said("Not authorized to read this message.\n"));
@@ -1141,7 +1144,8 @@ async fn a_message_sent_from_the_bbs_is_in_messagesd_and_is_listed_read_and_kill
 async fn a_command_says_so_when_messagesd_cannot_be_reached() {
     let dir = tempfile::tempdir().unwrap();
     let nowhere = urf::dial::Address::Unix(dir.path().join("messagesd.sock"));
-    let mut ui = TestBbs::over(messagesd_client::Client::at(&nowhere)).ui("N7LEM");
+    let client = messagesd_client::Client::at(&nowhere);
+    let mut ui = TestBbs::over(Served { client, stores: stores() }).ui("N7LEM");
 
     assert_eq!(say(&mut ui, "L 1").await, said("*** BBS: system error, please try again\n"));
 }

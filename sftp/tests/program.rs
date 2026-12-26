@@ -33,7 +33,7 @@ fn caller(callsign: &str) -> Caller {
     }
 }
 
-async fn filed(station: &Station, msg_type: Type, to: &str, body: &str) {
+fn filed(station: &Station, msg_type: Type, to: &str, body: &str) {
     let new = New {
         msg_type,
         from: "W1AW".into(),
@@ -42,7 +42,7 @@ async fn filed(station: &Station, msg_type: Type, to: &str, body: &str) {
         created: jiff::Timestamp::UNIX_EPOCH,
         ..Default::default()
     };
-    station.messagesd.messages.create_message(new, body).await.unwrap();
+    station.store.messages.create_message(new, body).unwrap();
 }
 
 async fn listed(sftp: &SftpSession, path: &str) -> Vec<String> {
@@ -52,9 +52,9 @@ async fn listed(sftp: &SftpSession, path: &str) -> Vec<String> {
 #[tokio::test]
 async fn sftp_lists_and_reads_the_callers_messages_and_ends_when_its_channel_closes() {
     let station = Station::running();
-    filed(&station, Type::Bulletin, "WX", "weather").await;
-    filed(&station, Type::Personal, "K1ABC", "their secret").await;
-    filed(&station, Type::Personal, "KZ2X", "hello").await;
+    filed(&station, Type::Bulletin, "WX", "weather");
+    filed(&station, Type::Personal, "K1ABC", "their secret");
+    filed(&station, Type::Personal, "KZ2X", "hello");
     let (ours, theirs) = pair(16);
     let server = station.server();
     let running =

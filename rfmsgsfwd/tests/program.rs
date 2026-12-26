@@ -6,6 +6,7 @@ use std::process::{Child, Command, ExitStatus, Stdio};
 use std::time::{Duration, Instant};
 
 use bytes::Bytes;
+use messagesd::store::Stores;
 use messagesd_client::message::Requester;
 use packet_api::v1::ax25::Address as Callsign;
 use packet_api::v1::netrom::dial::Destination as Called;
@@ -71,37 +72,45 @@ impl Drop for Running {
     }
 }
 
-fn queue(client: &messagesd_client::Client, runtime: &tokio::runtime::Runtime) -> message::Id {
+fn queue(
+    client: &messagesd_client::Client,
+    stores: &Stores,
+    runtime: &tokio::runtime::Runtime,
+) -> message::Id {
     let new = message::New {
         dst: urf_mail::message::testing::station("KZ2X", "VK2DOT"),
         bid: message::Bid::new("BID1"),
         ..new_message(message::Type::Personal, "N7LEM", "KZ2X", "Lunch", NOW)
     };
+    let queued = stores.messages.create_message(new, "At noon?\n").unwrap();
     runtime.block_on(async {
-        let queued = client.messages.create_message(new, "At noon?\n").await.unwrap();
         client.forward(&mail().forward_remotes).route_pending().await.unwrap();
         assert_eq!(client.messages.pending_for_remote(&id("W1AW")).await.unwrap(), [queued]);
-        queued
-    })
+    });
+    queued
 }
 
 fn started(answers: bool) -> Running {
     let runtime = tokio::runtime::Runtime::new().unwrap();
     let sockets = tempfile::tempdir().unwrap();
     let path = sockets.path().join("messagesd.sock");
-    let serving = Listening::on("messagesd", UnixListener::bind(&path).unwrap(), || {
-        let station = messagesd::Station {
-            mail: Some(mail()),
-            ..messagesd::test_util::station(&id("N7LEM"))
-        };
-        messagesd::router(messagesd::test_util::stores(), station).unwrap()
+    let stores = messagesd::test_util::stores();
+    let serving = Listening::on("messagesd", UnixListener::bind(&path).unwrap(), {
+        let stores = stores.clone();
+        move || {
+            let station = messagesd::Station {
+                mail: Some(mail()),
+                ..messagesd::test_util::station(&id("N7LEM"))
+            };
+            messagesd::router(stores, station).unwrap()
+        }
     });
     let at = Address::Unix(path);
     let messagesd = {
         let _entered = runtime.enter();
         messagesd_client::Client::at(&at)
     };
-    let queued = queue(&messagesd, &runtime);
+    let queued = queue(&messagesd, &stores, &runtime);
 
     let (double, packetd) = Double::recording();
     packetd.identity_as(node_identity());

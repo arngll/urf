@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: ISC
 
-use messagesd_client::message;
+use messagesd::store::Stores;
+use messagesd::test_util::{Served, served};
 use urf_mail::message::{New, Type};
 
-pub async fn stored(store: &message::Handle, msg_type: Type, to: &str, body: &str) {
+pub fn stored(stores: &Stores, msg_type: Type, to: &str, body: &str) {
     let new = New {
         msg_type,
         from: "W1AW".into(),
@@ -12,12 +13,12 @@ pub async fn stored(store: &message::Handle, msg_type: Type, to: &str, body: &st
         created: jiff::Timestamp::UNIX_EPOCH,
         ..Default::default()
     };
-    store.create_message(new, body).await.unwrap();
+    stores.messages.create_message(new, body).unwrap();
 }
 
-pub async fn filed() -> message::Handle {
-    let store = messagesd::test_util::served().client.messages;
-    stored(&store, Type::Personal, "K1ABC", "their secret").await;
-    stored(&store, Type::Bulletin, "WX", "weather").await;
-    store
+pub fn filed() -> Served {
+    let served = served();
+    stored(&served.stores, Type::Personal, "K1ABC", "their secret");
+    stored(&served.stores, Type::Bulletin, "WX", "weather");
+    served
 }

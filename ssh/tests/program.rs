@@ -222,7 +222,7 @@ async fn the_sftp_subsystem_lists_and_reads_a_file() {
         created: jiff::Timestamp::UNIX_EPOCH,
         ..Default::default()
     };
-    served.station.messagesd.messages.create_message(new, "weather").await.unwrap();
+    served.station.store.messages.create_message(new, "weather").unwrap();
     let (session, running) = served.logged_in("HI").await;
     let channel = session.channel_open_session().await.unwrap();
     channel.request_subsystem(true, "sftp").await.unwrap();

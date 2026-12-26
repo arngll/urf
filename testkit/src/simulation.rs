@@ -12,6 +12,8 @@ use rand::{RngExt, SeedableRng};
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
+use messagesd::store::Stores;
+use messagesd::test_util::Served;
 use messagesd_client::message::{self as message_store, Requester};
 use messagesd_client::{forward, hadr};
 use urf::circuit::{self, Circuit, Close, Received, Sender, Sent};
@@ -373,6 +375,7 @@ impl Line {
 struct Station {
     id: station::Id,
     messages: message_store::Handle,
+    stores: Stores,
     forward: forward::Handle,
     line: Arc<Line>,
     router: Arc<dyn Router>,
@@ -423,7 +426,7 @@ async fn station(
     let packet = Arc::new(line.protocol());
     let cancel = CancellationToken::new();
     let partners = vec![partner(&peer, forwarding)];
-    let messagesd = messagesd::test_util::served_as(
+    let Served { client: messagesd, stores } = messagesd::test_util::served_as(
         messagesd::test_util::stores_at(&me),
         messagesd::Station {
             mail: config.mail().cloned(),
@@ -432,8 +435,7 @@ async fn station(
             clock: clock.clone(),
             ..messagesd::test_util::station(&me)
         },
-    )
-    .client;
+    );
     let forward = messagesd.forward(&partners);
     let router = programs(Simulated {
         id: me,
@@ -446,7 +448,7 @@ async fn station(
         rng: draws(air.seed, CONNECTS, n + 100),
         cancel: cancel.clone(),
     });
-    (Station { id: me, messages: messagesd.messages, forward, line, router }, cancel)
+    (Station { id: me, messages: messagesd.messages, stores, forward, line, router }, cancel)
 }
 
 fn station_config(
@@ -537,9 +539,9 @@ async fn post(station: &Station, peer: &station::Id, posts: Vec<Post>) -> Vec<me
             ..Default::default()
         };
         let msg_id = station
+            .stores
             .messages
             .create_message(new, &post.body)
-            .await
             .unwrap_or_else(|e| panic!("posting at {}: {e}", station.id));
         let header = station
             .messages
@@ -554,8 +556,8 @@ async fn post(station: &Station, peer: &station::Id, posts: Vec<Post>) -> Vec<me
 
 async fn delivered(at: &Station, from: &Station, bids: &[message::Bid]) -> Result<(), String> {
     nothing_pending(at, from).await?;
-    one_copy_each(at, from, bids).await?;
-    counted_forwarded(at, from, bids).await
+    one_copy_each(at, from, bids)?;
+    counted_forwarded(at, from, bids)
 }
 
 async fn nothing_pending(at: &Station, from: &Station) -> Result<(), String> {
@@ -570,8 +572,9 @@ async fn nothing_pending(at: &Station, from: &Station) -> Result<(), String> {
     Ok(())
 }
 
-async fn one_copy_each(at: &Station, from: &Station, bids: &[message::Bid]) -> Result<(), String> {
-    let headers = at.messages.all_headers().await.map_err(|e| format!("{}'s store: {e}", at.id))?;
+fn one_copy_each(at: &Station, from: &Station, bids: &[message::Bid]) -> Result<(), String> {
+    let headers =
+        at.stores.messages.all_headers().map_err(|e| format!("{}'s store: {e}", at.id))?;
     for bid in bids {
         let copies = headers.iter().filter(|header| header.bid == *bid).count();
         if copies != 1 {
@@ -584,13 +587,9 @@ async fn one_copy_each(at: &Station, from: &Station, bids: &[message::Bid]) -> R
     Ok(())
 }
 
-async fn counted_forwarded(
-    at: &Station,
-    from: &Station,
-    bids: &[message::Bid],
-) -> Result<(), String> {
+fn counted_forwarded(at: &Station, from: &Station, bids: &[message::Bid]) -> Result<(), String> {
     let from_headers =
-        from.messages.all_headers().await.map_err(|e| format!("{}'s store: {e}", from.id))?;
+        from.stores.messages.all_headers().map_err(|e| format!("{}'s store: {e}", from.id))?;
     for bid in bids {
         let forwarded = from_headers
             .iter()

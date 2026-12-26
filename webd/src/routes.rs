@@ -811,11 +811,11 @@ mod tests {
         let new = |kind, from, to, subject| {
             urf_mail::message::testing::new_message(kind, from, to, subject, created)
         };
-        let messages = &ts.messagesd.messages;
+        let messages = &ts.store.messages;
         let bulletin = new(message::Type::Bulletin, "K1ABC", "ALL", "Field Day");
-        messages.create_message(bulletin, "Bring a generator.").await.unwrap();
+        messages.create_message(bulletin, "Bring a generator.").unwrap();
         let personal = new(message::Type::Personal, "W1AW", "VK2DOT", "Between us");
-        messages.create_message(personal, "Tell nobody.").await.unwrap();
+        messages.create_message(personal, "Tell nobody.").unwrap();
 
         let (status, body, _) = get_from(&app_for(&ts), "/mail").await;
         assert_eq!(status, StatusCode::OK);

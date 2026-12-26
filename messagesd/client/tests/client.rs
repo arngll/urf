@@ -5,6 +5,7 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 use messagesd::Station;
+use messagesd::store::Stores;
 use messagesd::test_util::{Served, listening, listening_as, served, served_with, station, stores};
 use messagesd_client::forward::HousekeepingResult;
 use messagesd_client::message::Requester;
@@ -150,13 +151,15 @@ async fn the_calls_after_a_restart_reach_the_new_messagesd() {
     let listener = UnixListener::bind(&path).unwrap();
     let client = Client::at(&Address::Unix(path));
 
-    let first = listening(listener.try_clone().unwrap(), dir.path());
-    let id = client.messages.create_message(note(), "noon").await.unwrap();
+    let stores = Stores::open(dir.path(), &id("N7LEM")).unwrap();
+    let noted = stores.messages.create_message(note(), "noon").unwrap();
+    let first = listening_as(listener.try_clone().unwrap(), stores, station(&id("N7LEM")));
+    assert_eq!(client.messages.message_count().await.unwrap(), 1);
     drop(first);
     let _second = listening(listener, dir.path());
 
-    let body = match client.messages.read_body(id, Requester::Station).await {
-        Err(_) => client.messages.read_body(id, Requester::Station).await,
+    let body = match client.messages.read_body(noted, Requester::Station).await {
+        Err(_) => client.messages.read_body(noted, Requester::Station).await,
         read => read,
     };
     assert_eq!(body.unwrap(), "noon");
@@ -164,8 +167,8 @@ async fn the_calls_after_a_restart_reach_the_new_messagesd() {
 
 #[tokio::test]
 async fn a_call_can_be_made_on_another_runtime_while_the_clients_own_runs() {
-    let client = served().client;
-    client.messages.create_message(note(), "noon").await.unwrap();
+    let Served { client, stores } = served();
+    stores.messages.create_message(note(), "noon").unwrap();
     let elsewhere = tokio::task::spawn_blocking(move || {
         let other = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
         other.block_on(client.messages.message_count())

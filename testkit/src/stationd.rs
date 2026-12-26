@@ -17,6 +17,7 @@ use tokio::sync::mpsc;
 use tokio_util::sync::{CancellationToken, DropGuard};
 
 use internet_utils::handler::{Given, Protocol};
+use messagesd::store::Stores;
 use stationd_session::answering::Answering;
 use stationd_session::session::Server;
 use stationd_session::station_socket;
@@ -34,6 +35,7 @@ const GRACE: Duration = Duration::from_secs(1);
 pub struct Station {
     pub users: userd_client::Client,
     pub messagesd: messagesd_client::Client,
+    pub store: Stores,
     running: BTreeMap<Service, Address>,
     config: PathBuf,
     services: Vec<Listening>,
@@ -52,9 +54,10 @@ impl Station {
         let userd = userd::test_util::listening(bound(&users_at), Path::new(":memory:"));
         let users_at = Address::Unix(users_at);
         let users = userd_client::Client::at(&users_at);
+        let store = messagesd::test_util::stores();
         let messagesd = messagesd::test_util::listening_as(
             bound(&messages_at),
-            messagesd::test_util::stores(),
+            store.clone(),
             messagesd::Station {
                 mail: Some(MailConfig::default()),
                 users: users.clone(),
@@ -67,6 +70,7 @@ impl Station {
         let station = Self {
             users,
             messagesd: messagesd_client::Client::at(&messages_at),
+            store,
             running: [(Service::Userd, users_at), (Service::Messagesd, messages_at)].into(),
             config: dir.path().join("station.kdl"),
             services: vec![userd, messagesd],

@@ -18,7 +18,7 @@ async fn pop3_reads_a_users_message() {
     let station = Station::running();
     station.users.auth.set_password(&who("K1ABC"), "hunter2").await.unwrap();
     let new = new_message(Type::Personal, "N7LEM", "K1ABC", "Test", NOW);
-    station.messagesd.messages.create_message(new, "hello").await.unwrap();
+    station.store.messages.create_message(new, "hello").unwrap();
     let mut pop3 = pop3(&station).await;
     pop3.is_told("USER K1ABC\r\nPASS hunter2\r\nRETR 1\r\nQUIT\r\n").await;
     assert_eq!(

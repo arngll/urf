@@ -18,7 +18,7 @@ async fn imap_reads_a_users_message() {
     let station = Station::running();
     station.users.auth.set_password(&who("K1ABC"), "hunter2").await.unwrap();
     let new = new_message(Type::Personal, "N7LEM", "K1ABC", "Test", NOW);
-    station.messagesd.messages.create_message(new, "hello").await.unwrap();
+    station.store.messages.create_message(new, "hello").unwrap();
     let mut imap = imap(&station).await;
     assert_eq!(imap.says("\r\n").await, "* OK N7LEM IMAP4rev1 ready\r\n");
     imap.is_told("a LOGIN K1ABC hunter2\r\n").await;

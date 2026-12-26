@@ -3,15 +3,16 @@
 use std::path::Path;
 
 use internet_utils::files::{Entry, Kind, NotServed, contents, list, stat};
+use messagesd::test_util::Served;
 use messagesd_client::message::{self, Requester};
 use testkit::files::{filed, stored};
 use urf::station;
 use urf_mail::message::{Id, Type};
 
-async fn seeded() -> message::Handle {
-    let store = filed().await;
-    stored(&store, Type::Personal, "N7LEM", "hello").await;
-    store
+fn seeded() -> Served {
+    let served = filed();
+    stored(&served.stores, Type::Personal, "N7LEM", "hello");
+    served
 }
 
 const ANYONE: Requester = Requester::Anonymous;
@@ -34,7 +35,7 @@ async fn listed(store: &message::Handle, path: &str, requester: Requester) -> Ve
 
 #[tokio::test]
 async fn the_root_lists_the_users_own_area_and_the_bulletin_areas() {
-    let store = seeded().await;
+    let store = seeded().client.messages;
     assert_eq!(listed(&store, "/", ANYONE).await, [dir("WX")]);
     assert_eq!(listed(&store, "/", user("N7LEM")).await, [dir("N7LEM"), dir("WX")]);
     assert_eq!(listed(&store, "/", user("KZ2X")).await, [dir("KZ2X"), dir("WX")]);
@@ -42,15 +43,16 @@ async fn the_root_lists_the_users_own_area_and_the_bulletin_areas() {
 
 #[tokio::test]
 async fn the_root_lists_a_users_own_area_once_when_it_has_bulletins_too() {
-    let store = seeded().await;
-    stored(&store, Type::Bulletin, "N7LEM", "hi all").await;
+    let served = seeded();
+    stored(&served.stores, Type::Bulletin, "N7LEM", "hi all");
+    let store = served.client.messages;
     assert_eq!(listed(&store, "/", user("N7LEM")).await, [dir("N7LEM"), dir("WX")]);
     assert_eq!(listed(&store, "/", ANYONE).await, [dir("N7LEM"), dir("WX")]);
 }
 
 #[tokio::test]
 async fn a_bulletin_area_lists_its_bulletins_under_its_name_in_any_case() {
-    let store = seeded().await;
+    let store = seeded().client.messages;
     for path in ["/WX", "/WX/", "/wx"] {
         assert_eq!(listed(&store, path, ANYONE).await, [file("1_x.txt", 7)], "{path}");
     }
@@ -58,7 +60,7 @@ async fn a_bulletin_area_lists_its_bulletins_under_its_name_in_any_case() {
 
 #[tokio::test]
 async fn a_bulletin_area_whose_bulletins_are_all_killed_is_no_directory() {
-    let store = seeded().await;
+    let store = seeded().client.messages;
     store.kill_message(Id(2), Requester::Station).await.unwrap();
     assert_eq!(listed(&store, "/", ANYONE).await, []);
     let wx = Path::new("/WX");
@@ -68,7 +70,7 @@ async fn a_bulletin_area_whose_bulletins_are_all_killed_is_no_directory() {
 
 #[tokio::test]
 async fn a_users_own_area_lists_the_directory_sent_and_then_their_mail() {
-    let store = seeded().await;
+    let store = seeded().client.messages;
     for path in ["/N7LEM", "/n7lem"] {
         assert_eq!(
             listed(&store, path, user("N7LEM")).await,
@@ -81,9 +83,10 @@ async fn a_users_own_area_lists_the_directory_sent_and_then_their_mail() {
 
 #[tokio::test]
 async fn a_users_own_area_lists_the_bulletins_in_it_among_their_mail_by_number() {
-    let store = seeded().await;
-    stored(&store, Type::Bulletin, "N7LEM", "hi all").await;
-    stored(&store, Type::Personal, "N7LEM", "bye").await;
+    let served = seeded();
+    stored(&served.stores, Type::Bulletin, "N7LEM", "hi all");
+    stored(&served.stores, Type::Personal, "N7LEM", "bye");
+    let store = served.client.messages;
     assert_eq!(
         listed(&store, "/N7LEM", user("N7LEM")).await,
         [dir("SENT"), file("1_x.txt", 5), file("2_x.txt", 6), file("3_x.txt", 3)]
@@ -93,7 +96,7 @@ async fn a_users_own_area_lists_the_bulletins_in_it_among_their_mail_by_number()
 
 #[tokio::test]
 async fn sent_lists_all_the_user_sent_by_its_number_there() {
-    let store = seeded().await;
+    let store = seeded().client.messages;
     assert_eq!(
         listed(&store, "/W1AW/SENT", user("W1AW")).await,
         [file("1_x.txt", 12), file("2_x.txt", 7), file("3_x.txt", 5)]
@@ -108,7 +111,7 @@ async fn sent_lists_all_the_user_sent_by_its_number_there() {
 
 #[tokio::test]
 async fn another_users_sent_area_and_what_is_in_it_do_not_exist() {
-    let store = seeded().await;
+    let store = seeded().client.messages;
     for requester in [ANYONE, user("N7LEM")] {
         let sent = Path::new("/W1AW/SENT");
         assert!(matches!(list(&store, sent, requester).await, Err(NotServed::NotADirectory)));
@@ -126,7 +129,7 @@ async fn another_users_sent_area_and_what_is_in_it_do_not_exist() {
 
 #[tokio::test]
 async fn a_sent_file_is_served_to_its_sender() {
-    let store = seeded().await;
+    let store = seeded().client.messages;
     let node = station::Id::parse("N7LEM").unwrap();
     let path = Path::new("/W1AW/SENT/3_x.txt");
     assert_eq!(
@@ -147,7 +150,7 @@ async fn a_sent_file_is_served_to_its_sender() {
 
 #[tokio::test]
 async fn a_message_or_an_unknown_path_is_not_a_directory() {
-    let store = seeded().await;
+    let store = seeded().client.messages;
     for path in ["/WX/1_x.txt", "/nonexistent", "/K1ABC", "/N7LEM", "/WX/NE", "/WX/x.txt"] {
         assert!(
             matches!(list(&store, Path::new(path), ANYONE).await, Err(NotServed::NotADirectory)),
@@ -158,7 +161,7 @@ async fn a_message_or_an_unknown_path_is_not_a_directory() {
 
 #[tokio::test]
 async fn stat_says_a_directory_a_message_file_or_no_such_file() {
-    let store = seeded().await;
+    let store = seeded().client.messages;
     for path in ["/", "/WX", "/wx", "/N7LEM", "/N7LEM/SENT"] {
         assert_eq!(
             stat(&store, Path::new(path), user("N7LEM")).await.unwrap(),
@@ -180,7 +183,10 @@ async fn stat_says_a_directory_a_message_file_or_no_such_file() {
 
 async fn refusal_of(path: &str, requester: Requester) -> String {
     let node = station::Id::parse("N7LEM").unwrap();
-    contents(&seeded().await, Path::new(path), requester, &node).await.unwrap_err().to_string()
+    contents(&seeded().client.messages, Path::new(path), requester, &node)
+        .await
+        .unwrap_err()
+        .to_string()
 }
 
 #[tokio::test]
@@ -201,7 +207,7 @@ async fn a_personal_message_is_not_served_as_a_bulletin_even_to_the_sysop() {
 
 #[tokio::test]
 async fn contents_are_the_message_rendered_for_the_station() {
-    let store = seeded().await;
+    let store = seeded().client.messages;
     let node = station::Id::parse("N7LEM").unwrap();
     let bulletin = Path::new("/WX/1_x.txt");
     assert_eq!(

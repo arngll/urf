@@ -270,6 +270,7 @@ pub(crate) async fn load_mailbox(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use messagesd::test_util::{Served, served};
     use urf::station::testing::who;
     use urf_mail::message::testing::area;
     use userd_client::auth::Login;
@@ -480,12 +481,12 @@ mod tests {
 
     #[tokio::test]
     async fn load_inbox_returns_personal_messages() {
-        let store = messagesd::test_util::served().client.messages;
+        let Served { client, stores } = served();
 
         let hdr = test_message("W1AW", "N7LEM", "Hello");
-        store.create_message(hdr, "body text").await.unwrap();
+        stores.messages.create_message(hdr, "body text").unwrap();
 
-        let mailbox = load_mailbox(&store, &who("N7LEM"), &area("/N7LEM")).await.unwrap();
+        let mailbox = load_mailbox(&client.messages, &who("N7LEM"), &area("/N7LEM")).await.unwrap();
         assert_eq!(
             mailbox.messages,
             [MailboxMessage {
@@ -501,19 +502,19 @@ mod tests {
 
     #[tokio::test]
     async fn a_uid_is_the_messages_number_in_its_mailbox() {
-        let store = messagesd::test_util::served().client.messages;
+        let Served { client, stores } = served();
         for to in ["K1ABC", "N7LEM", "K1ABC", "N7LEM", "N7LEM"] {
-            store.create_message(test_message("W1AW", to, "Hello"), "body").await.unwrap();
+            stores.messages.create_message(test_message("W1AW", to, "Hello"), "body").unwrap();
         }
-        store.kill_message(message::Id(4), Requester::Station).await.unwrap();
-        let mailbox = load_mailbox(&store, &who("N7LEM"), &area("/N7LEM")).await.unwrap();
+        client.messages.kill_message(message::Id(4), Requester::Station).await.unwrap();
+        let mailbox = load_mailbox(&client.messages, &who("N7LEM"), &area("/N7LEM")).await.unwrap();
         assert_eq!(uids(&mailbox.messages), [(1, message::Id(2)), (3, message::Id(5))]);
         assert_eq!(mailbox.uid_next.get(), 4);
     }
 
     #[tokio::test]
     async fn the_sent_mailbox_has_all_the_user_sent_seen_and_by_its_number_there() {
-        let store = messagesd::test_util::served().client.messages;
+        let Served { client, stores } = served();
         let mut bulletin = test_message("N7LEM", "WX", "Weather report");
         bulletin.msg_type = message::Type::Bulletin;
         let mut email = test_message("N7LEM", "", "To the Internet");
@@ -526,30 +527,31 @@ mod tests {
             email,
             test_message("N7LEM", "N7LEM", "To oneself"),
         ] {
-            store.create_message(sent, "body").await.unwrap();
+            stores.messages.create_message(sent, "body").unwrap();
         }
-        store.kill_message(message::Id(2), Requester::Station).await.unwrap();
-        let sent = load_mailbox(&store, &who("N7LEM"), &area("/N7LEM/SENT")).await.unwrap();
+        client.messages.kill_message(message::Id(2), Requester::Station).await.unwrap();
+        let sent =
+            load_mailbox(&client.messages, &who("N7LEM"), &area("/N7LEM/SENT")).await.unwrap();
         assert_eq!(
             uids(&sent.messages),
             [(2, message::Id(3)), (3, message::Id(5)), (4, message::Id(6))]
         );
         assert_eq!(sent.uid_next.get(), 5);
         assert_eq!(unseen(&sent.messages), 0);
-        let inbox = load_mailbox(&store, &who("N7LEM"), &area("/N7LEM")).await.unwrap();
+        let inbox = load_mailbox(&client.messages, &who("N7LEM"), &area("/N7LEM")).await.unwrap();
         assert_eq!(uids(&inbox.messages), [(1, message::Id(1)), (2, message::Id(6))]);
         assert_eq!(unseen(&inbox.messages), 2);
     }
 
     #[tokio::test]
     async fn load_mailbox_bulletin_category() {
-        let store = messagesd::test_util::served().client.messages;
+        let Served { client, stores } = served();
 
         let mut hdr = test_message("W1AW", "WX", "Weather report");
         hdr.msg_type = message::Type::Bulletin;
-        store.create_message(hdr, "wx data").await.unwrap();
+        stores.messages.create_message(hdr, "wx data").unwrap();
 
-        let mailbox = load_mailbox(&store, &who("N7LEM"), &area("/WX")).await.unwrap();
+        let mailbox = load_mailbox(&client.messages, &who("N7LEM"), &area("/WX")).await.unwrap();
         assert_eq!(
             mailbox.messages,
             [MailboxMessage {
@@ -564,14 +566,14 @@ mod tests {
         );
     }
 
-    async fn store_with_bulletins_to(categories: &[&str]) -> messagesd_client::message::Handle {
-        let store = messagesd::test_util::served().client.messages;
+    fn store_with_bulletins_to(categories: &[&str]) -> Served {
+        let served = served();
         for category in categories {
             let mut hdr = test_message("W1AW", category, "Bulletin");
             hdr.msg_type = message::Type::Bulletin;
-            store.create_message(hdr, "text").await.unwrap();
+            served.stores.messages.create_message(hdr, "text").unwrap();
         }
-        store
+        served
     }
 
     fn uids(msgs: &[MailboxMessage]) -> Vec<(u32, message::Id)> {
@@ -580,7 +582,7 @@ mod tests {
 
     #[tokio::test]
     async fn the_inbox_has_the_mail_and_bulletins_of_the_users_area_by_number_and_no_radiogram() {
-        let store = messagesd::test_util::served().client.messages;
+        let Served { client, stores } = served();
         for (msg_type, to) in [
             (message::Type::Personal, "N7LEM"),
             (message::Type::Bulletin, "N7LEM"),
@@ -590,9 +592,9 @@ mod tests {
         ] {
             let mut new = test_message("W1AW", to, "Hello");
             new.msg_type = msg_type;
-            store.create_message(new, "body").await.unwrap();
+            stores.messages.create_message(new, "body").unwrap();
         }
-        let inbox = load_mailbox(&store, &who("N7LEM"), &area("/N7LEM")).await.unwrap();
+        let inbox = load_mailbox(&client.messages, &who("N7LEM"), &area("/N7LEM")).await.unwrap();
         assert_eq!(
             uids(&inbox.messages),
             [(1, message::Id(1)), (2, message::Id(2)), (4, message::Id(5))]
@@ -601,9 +603,9 @@ mod tests {
 
     #[tokio::test]
     async fn another_users_area_has_only_what_the_user_may_read() {
-        let store = store_with_bulletins_to(&["K1ABC"]).await;
-        store.create_message(test_message("W1AW", "K1ABC", "Private"), "body").await.unwrap();
-        let mailbox = load_mailbox(&store, &who("N7LEM"), &area("/K1ABC")).await.unwrap();
+        let Served { client, stores } = store_with_bulletins_to(&["K1ABC"]);
+        stores.messages.create_message(test_message("W1AW", "K1ABC", "Private"), "body").unwrap();
+        let mailbox = load_mailbox(&client.messages, &who("N7LEM"), &area("/K1ABC")).await.unwrap();
         assert_eq!(uids(&mailbox.messages), [(1, message::Id(1))]);
     }
 }

@@ -12,6 +12,7 @@ use urf_mail::message::testing::{NOW as STATION_NOW, area};
 
 use super::*;
 use crate::Station;
+use crate::store::Stores;
 use crate::test_util::{served_as, station, stores};
 
 const ONE: message::Id = message::Id(1);
@@ -41,8 +42,8 @@ struct One {
 }
 
 impl One {
-    async fn stored(kind: Type) -> Self {
-        let Served { client, .. } = served();
+    fn stored(kind: Type) -> Self {
+        let Served { client, stores } = served();
         let new = message::New {
             attachments: vec![message::Attachment {
                 name: "map.gif".into(),
@@ -51,11 +52,10 @@ impl One {
             }],
             ..new_message(kind, "W1AW", "KZ2X", "Lunch", NOW)
         };
-        let messages = client.messages;
         let stored =
-            messages.create_message_with_attachments(new, "noon", &[b"map".to_vec()]).await;
+            stores.messages.create_message_with_attachments(new, "noon", &[b"map".to_vec()]);
         assert_eq!(stored.unwrap(), ONE);
-        Self { messages }
+        Self { messages: client.messages }
     }
 
     async fn header(&self) -> message::Header {
@@ -114,82 +114,82 @@ fn in_the_wrong_state<T: std::fmt::Debug>(reply: &Result<T, Error>) {
 
 #[tokio::test]
 async fn a_personal_message_is_read_by_its_sender() {
-    One::stored(Type::Personal).await.may_be_read_by(sender()).await;
+    One::stored(Type::Personal).may_be_read_by(sender()).await;
 }
 
 #[tokio::test]
 async fn a_personal_message_is_read_by_its_addressee() {
-    One::stored(Type::Personal).await.may_be_read_by(addressee()).await;
+    One::stored(Type::Personal).may_be_read_by(addressee()).await;
 }
 
 #[tokio::test]
 async fn a_personal_message_is_read_by_the_sysop() {
-    One::stored(Type::Personal).await.may_be_read_by(sysop()).await;
+    One::stored(Type::Personal).may_be_read_by(sysop()).await;
 }
 
 #[tokio::test]
 async fn a_personal_message_is_read_by_the_station() {
-    One::stored(Type::Personal).await.may_be_read_by(Requester::Station).await;
+    One::stored(Type::Personal).may_be_read_by(Requester::Station).await;
 }
 
 #[tokio::test]
 async fn a_personal_message_is_not_read_by_a_third_user() {
-    One::stored(Type::Personal).await.may_not_be_read_by(third_user()).await;
+    One::stored(Type::Personal).may_not_be_read_by(third_user()).await;
 }
 
 #[tokio::test]
 async fn a_personal_message_is_not_read_by_a_reader_who_has_not_logged_in() {
-    One::stored(Type::Personal).await.may_not_be_read_by(Requester::Anonymous).await;
+    One::stored(Type::Personal).may_not_be_read_by(Requester::Anonymous).await;
 }
 
 #[tokio::test]
 async fn a_bulletin_is_read_by_a_third_user() {
-    One::stored(Type::Bulletin).await.may_be_read_by(third_user()).await;
+    One::stored(Type::Bulletin).may_be_read_by(third_user()).await;
 }
 
 #[tokio::test]
 async fn a_bulletin_is_read_by_a_reader_who_has_not_logged_in() {
-    One::stored(Type::Bulletin).await.may_be_read_by(Requester::Anonymous).await;
+    One::stored(Type::Bulletin).may_be_read_by(Requester::Anonymous).await;
 }
 
 #[tokio::test]
 async fn a_traffic_message_is_not_read_by_its_sender() {
-    One::stored(Type::Traffic).await.may_not_be_read_by(sender()).await;
+    One::stored(Type::Traffic).may_not_be_read_by(sender()).await;
 }
 
 #[tokio::test]
 async fn a_traffic_message_is_not_read_by_its_addressee() {
-    One::stored(Type::Traffic).await.may_not_be_read_by(addressee()).await;
+    One::stored(Type::Traffic).may_not_be_read_by(addressee()).await;
 }
 
 #[tokio::test]
 async fn a_traffic_message_is_read_by_a_traffic_handler() {
-    One::stored(Type::Traffic).await.may_be_read_by(handler()).await;
+    One::stored(Type::Traffic).may_be_read_by(handler()).await;
 }
 
 #[tokio::test]
 async fn a_personal_message_is_not_read_by_a_traffic_handler_who_neither_sent_nor_received_it() {
-    One::stored(Type::Personal).await.may_not_be_read_by(handler()).await;
+    One::stored(Type::Personal).may_not_be_read_by(handler()).await;
 }
 
 #[tokio::test]
 async fn a_traffic_message_is_read_by_the_sysop() {
-    One::stored(Type::Traffic).await.may_be_read_by(sysop()).await;
+    One::stored(Type::Traffic).may_be_read_by(sysop()).await;
 }
 
 #[tokio::test]
 async fn a_traffic_message_is_not_read_by_a_third_user() {
-    One::stored(Type::Traffic).await.may_not_be_read_by(third_user()).await;
+    One::stored(Type::Traffic).may_not_be_read_by(third_user()).await;
 }
 
 #[tokio::test]
 async fn a_traffic_message_is_not_read_by_a_reader_who_has_not_logged_in() {
-    One::stored(Type::Traffic).await.may_not_be_read_by(Requester::Anonymous).await;
+    One::stored(Type::Traffic).may_not_be_read_by(Requester::Anonymous).await;
 }
 
 #[tokio::test]
 async fn a_message_read_whole_comes_with_the_name_it_was_asked_for_by() {
-    let one = One::stored(Type::Personal).await;
+    let one = One::stored(Type::Personal);
     let at = name("W1AW/SENT/1");
     assert_eq!(
         one.messages.read(&at, sender()).await.unwrap(),
@@ -206,7 +206,7 @@ async fn a_message_read_whole_comes_with_the_name_it_was_asked_for_by() {
 
 #[tokio::test]
 async fn an_attachment_comes_with_its_description() {
-    let one = One::stored(Type::Personal).await;
+    let one = One::stored(Type::Personal);
     let at = name("KZ2X/1");
     let attached = async |index, requester| one.messages.attachment(&at, index, requester).await;
     let AttachmentContent { descriptor, bytes } = attached(0, addressee()).await.unwrap();
@@ -224,7 +224,7 @@ async fn an_attachment_comes_with_its_description() {
 
 #[tokio::test]
 async fn reading_a_message_marks_nothing() {
-    let one = One::stored(Type::Personal).await;
+    let one = One::stored(Type::Personal);
     one.may_be_read_by(addressee()).await;
     one.messages.read(&name("KZ2X/1"), addressee()).await.unwrap();
     assert_eq!(one.header().await, One::untouched(Type::Personal));
@@ -233,7 +233,7 @@ async fn reading_a_message_marks_nothing() {
 
 #[tokio::test]
 async fn anothers_sent_area_has_no_message_but_for_the_sysop_and_the_station() {
-    let one = One::stored(Type::Bulletin).await;
+    let one = One::stored(Type::Bulletin);
     let at = name("W1AW/SENT/1");
     let named = async |requester| one.messages.get_named(&at, requester).await;
     assert_eq!(named(sender()).await.unwrap(), One::untouched(Type::Bulletin));
@@ -248,14 +248,14 @@ async fn anothers_sent_area_has_no_message_but_for_the_sysop_and_the_station() {
 
 #[tokio::test]
 async fn a_message_named_by_an_absent_number_is_refused_as_absent() {
-    let one = One::stored(Type::Personal).await;
+    let one = One::stored(Type::Personal);
     let two = name("KZ2X/2");
     none_at(&one.messages.mark_read(two.clone(), NOW, addressee()).await, &two);
     none_at(&one.messages.kill_message(two.clone(), addressee()).await, &two);
 }
 
 async fn killed_by(kind: Type, requester: Requester) {
-    let one = One::stored(kind).await;
+    let one = One::stored(kind);
     one.messages.kill_message(ONE, requester).await.unwrap();
     assert!(one.header().await.killed);
     one.messages.unkill_message(name("KZ2X/1"), requester).await.unwrap();
@@ -263,7 +263,7 @@ async fn killed_by(kind: Type, requester: Requester) {
 }
 
 async fn not_killed_by(kind: Type, requester: Requester) {
-    let one = One::stored(kind).await;
+    let one = One::stored(kind);
     not_yours(&one.messages.kill_message(name("KZ2X/1"), requester).await);
     assert_eq!(one.header().await, One::untouched(kind));
     one.messages.kill_message(ONE, Requester::Station).await.unwrap();
@@ -334,14 +334,14 @@ async fn a_traffic_message_is_not_killed_or_unkilled_by_a_third_user() {
 
 #[tokio::test]
 async fn a_message_that_is_not_there_is_neither_killed_nor_unkilled() {
-    let one = One::stored(Type::Personal).await;
+    let one = One::stored(Type::Personal);
     let nine = message::Id(9);
     absent(&one.messages.kill_message(nine, sysop()).await, nine);
     absent(&one.messages.unkill_message(nine, sysop()).await, nine);
 }
 
 async fn held_by(kind: Type, requester: Requester) {
-    let one = One::stored(kind).await;
+    let one = One::stored(kind);
     one.messages.hold_message(ONE, requester).await.unwrap();
     assert!(one.header().await.held);
     one.messages.unhold_message(name("KZ2X/1"), requester).await.unwrap();
@@ -349,7 +349,7 @@ async fn held_by(kind: Type, requester: Requester) {
 }
 
 async fn not_held_by(kind: Type, requester: Requester) {
-    let one = One::stored(kind).await;
+    let one = One::stored(kind);
     not_yours(&one.messages.hold_message(name("KZ2X/1"), requester).await);
     assert_eq!(one.header().await, One::untouched(kind));
     one.messages.hold_message(ONE, Requester::Station).await.unwrap();
@@ -409,7 +409,7 @@ async fn a_traffic_message_is_not_held_or_released_by_its_addressee() {
 
 #[tokio::test]
 async fn the_sysop_is_told_that_a_message_is_held_already_or_is_not_held() {
-    let one = One::stored(Type::Personal).await;
+    let one = One::stored(Type::Personal);
     in_the_wrong_state(&one.messages.unhold_message(ONE, sysop()).await);
     assert_eq!(one.header().await, One::untouched(Type::Personal));
     one.messages.hold_message(ONE, sysop()).await.unwrap();
@@ -422,7 +422,7 @@ async fn the_sysop_is_told_that_a_message_is_held_already_or_is_not_held() {
 
 #[tokio::test]
 async fn a_personal_message_is_marked_read_and_unread_by_its_addressee() {
-    let one = One::stored(Type::Personal).await;
+    let one = One::stored(Type::Personal);
     one.messages.mark_read(name("KZ2X/1"), NOW, addressee()).await.unwrap();
     assert_eq!(one.header().await.read_at, Some(NOW));
     one.messages.mark_unread(ONE, addressee()).await.unwrap();
@@ -431,20 +431,20 @@ async fn a_personal_message_is_marked_read_and_unread_by_its_addressee() {
 
 #[tokio::test]
 async fn a_personal_message_is_marked_read_by_the_sysop_it_is_addressed_to() {
-    let one = One::stored(Type::Personal).await;
+    let one = One::stored(Type::Personal);
     one.messages.mark_read(ONE, NOW, Requester::Sysop(who("KZ2X"))).await.unwrap();
     assert_eq!(one.header().await.read_at, Some(NOW));
 }
 
 #[tokio::test]
 async fn a_message_is_marked_read_by_the_station() {
-    let one = One::stored(Type::Bulletin).await;
+    let one = One::stored(Type::Bulletin);
     one.messages.mark_read(ONE, NOW, Requester::Station).await.unwrap();
     assert_eq!(one.header().await.read_at, Some(NOW));
 }
 
 async fn a_personal_message_not_marked_read_by(requester: Requester) {
-    let one = One::stored(Type::Personal).await;
+    let one = One::stored(Type::Personal);
     not_yours(&one.messages.mark_read(ONE, NOW, requester).await);
     assert_eq!(one.header().await, One::untouched(Type::Personal));
     one.messages.mark_read(ONE, NOW, addressee()).await.unwrap();
@@ -474,48 +474,50 @@ async fn a_personal_message_is_not_marked_read_or_unread_by_a_reader_who_has_not
 
 #[tokio::test]
 async fn a_bulletin_is_not_marked_read_by_the_station_it_is_addressed_to() {
-    let one = One::stored(Type::Bulletin).await;
+    let one = One::stored(Type::Bulletin);
     in_the_wrong_state(&one.messages.mark_read(ONE, NOW, addressee()).await);
     assert_eq!(one.header().await, One::untouched(Type::Bulletin));
 }
 
 #[tokio::test]
 async fn a_traffic_message_is_not_marked_read_by_its_addressee() {
-    let one = One::stored(Type::Traffic).await;
+    let one = One::stored(Type::Traffic);
     in_the_wrong_state(&one.messages.mark_read(ONE, NOW, addressee()).await);
     assert_eq!(one.header().await, One::untouched(Type::Traffic));
 }
 
-async fn three_notes() -> store::Handle {
-    let Served { client, .. } = served();
+fn three_notes() -> Served {
+    let served = served();
     for (from, to) in [("W1AW", "KZ2X"), ("W1AW", "VK2DOT"), ("KZ2X", "W1AW")] {
         let note = new_message(Type::Personal, from, to, "Test", NOW);
-        client.messages.create_message(note, "text").await.unwrap();
+        served.stores.messages.create_message(note, "text").unwrap();
     }
-    client.messages
+    served
 }
 
-async fn killed(messages: &store::Handle) -> Vec<u32> {
-    let headers = messages.all_headers().await.unwrap();
+fn killed(stores: &Stores) -> Vec<u32> {
+    let headers = stores.messages.all_headers().unwrap();
     headers.iter().filter(|header| header.killed).map(|header| header.id.0).collect()
 }
 
 #[tokio::test]
 async fn a_user_discards_a_set_of_their_own_messages_and_one_already_gone_is_passed_over() {
-    let messages = three_notes().await;
+    let Served { client, stores } = three_notes();
+    let messages = client.messages;
     let another = new_message(Type::Personal, "W1AW", "KZ2X", "Test", NOW);
-    messages.create_message(another, "text").await.unwrap();
+    stores.messages.create_message(another, "text").unwrap();
     let theirs = [message::Id(1), message::Id(9), message::Id(4)];
     messages.discard(&area("KZ2X"), &theirs, addressee()).await.unwrap();
-    assert_eq!(killed(&messages).await, [1, 4]);
+    assert_eq!(killed(&stores), [1, 4]);
 }
 
 #[tokio::test]
 async fn a_set_with_a_message_that_is_not_the_users_kills_none() {
-    let messages = three_notes().await;
+    let Served { client, stores } = three_notes();
+    let messages = client.messages;
     for from in ["KZ2X", "W1AW"] {
         let bulletin = new_message(Type::Bulletin, from, "WX", "Test", NOW);
-        messages.create_message(bulletin, "text").await.unwrap();
+        stores.messages.create_message(bulletin, "text").unwrap();
     }
     let both = [message::Id(4), message::Id(5)];
     let refused = messages.discard(&area("WX"), &both, addressee()).await;
@@ -523,12 +525,13 @@ async fn a_set_with_a_message_that_is_not_the_users_kills_none() {
         matches!(refused, Err(Error::Refused(Refusal::NotYours(message::Id(5))))),
         "{refused:?}"
     );
-    assert_eq!(killed(&messages).await, [] as [u32; 0]);
+    assert_eq!(killed(&stores), [] as [u32; 0]);
 }
 
 #[tokio::test]
 async fn the_sysop_and_the_station_kill_any_set_and_a_reader_who_has_not_logged_in_none() {
-    let messages = three_notes().await;
+    let Served { client, stores } = three_notes();
+    let messages = client.messages;
     let refused = messages.discard(&area("KZ2X"), &[ONE], Requester::Anonymous).await;
     assert!(
         matches!(refused, Err(Error::Refused(Refusal::NotYours(message::Id(1))))),
@@ -536,14 +539,15 @@ async fn the_sysop_and_the_station_kill_any_set_and_a_reader_who_has_not_logged_
     );
     messages.discard(&area("KZ2X"), &[ONE], sysop()).await.unwrap();
     messages.discard(&area("VK2DOT"), &[message::Id(2)], Requester::Station).await.unwrap();
-    assert_eq!(killed(&messages).await, [1, 2]);
+    assert_eq!(killed(&stores), [1, 2]);
 }
 
 #[tokio::test]
 async fn the_messages_under_some_numbers_are_named_killed_or_not_whoever_they_are_for() {
-    let messages = three_notes().await;
+    let Served { client, stores } = three_notes();
+    let messages = client.messages;
     let another = new_message(Type::Personal, "VK2DOT", "KZ2X", "Test", NOW);
-    messages.create_message(another, "text").await.unwrap();
+    stores.messages.create_message(another, "text").unwrap();
     messages.kill_message(ONE, Requester::Station).await.unwrap();
     let under = async |numbers: &str, requester| {
         let numbers: message::Numbers = numbers.parse().unwrap();
@@ -561,11 +565,11 @@ async fn the_messages_under_some_numbers_are_named_killed_or_not_whoever_they_ar
     assert_eq!(under("W1AW/SENT/2", sysop()).await, [name("W1AW/SENT/2")]);
 }
 
-async fn one_of_each() -> store::Handle {
-    let Served { client, .. } = served();
+fn one_of_each() -> store::Handle {
+    let Served { client, stores } = served();
     for kind in [Type::Personal, Type::Bulletin, Type::Traffic] {
         let new = new_message(kind, "W1AW", "KZ2X", "Test", NOW);
-        client.messages.create_message(new, "text").await.unwrap();
+        stores.messages.create_message(new, "text").unwrap();
     }
     client.messages
 }
@@ -576,7 +580,7 @@ fn within(requester: Requester) -> Scope {
 
 #[tokio::test]
 async fn a_listing_for_a_reader_who_has_not_logged_in_has_the_bulletins_and_nothing_else() {
-    let messages = one_of_each().await;
+    let messages = one_of_each();
     let anonymous = within(Requester::Anonymous);
     let listed = async |which: Selection| ids(&messages.select(&which, &anonymous).await.unwrap());
     assert_eq!(listed(Selection::All).await, [2]);
@@ -588,14 +592,14 @@ async fn a_listing_for_a_reader_who_has_not_logged_in_has_the_bulletins_and_noth
 
 #[tokio::test]
 async fn a_listing_for_the_station_has_every_message() {
-    let messages = one_of_each().await;
+    let messages = one_of_each();
     let listed = messages.select(&Selection::All, &within(Requester::Station)).await.unwrap();
     assert_eq!(ids(&listed), [1, 2, 3]);
 }
 
 #[tokio::test]
 async fn a_requester_with_no_callsign_has_no_sequence_to_mark() {
-    let messages = one_of_each().await;
+    let messages = one_of_each();
     let seen = Name::seen();
     for requester in [Requester::Anonymous, Requester::Station] {
         let scope = within(requester);
@@ -610,7 +614,7 @@ async fn a_requester_with_no_callsign_has_no_sequence_to_mark() {
 
 #[tokio::test]
 async fn a_message_is_not_marked_shown_to_a_requester_with_no_callsign() {
-    let one = One::stored(Type::Personal).await;
+    let one = One::stored(Type::Personal);
     for requester in [Requester::Anonymous, Requester::Station] {
         let shown = one.messages.mark_shown(&name("KZ2X/1"), NOW, requester).await;
         assert_eq!(
@@ -623,7 +627,7 @@ async fn a_message_is_not_marked_shown_to_a_requester_with_no_callsign() {
 
 #[tokio::test]
 async fn a_message_that_is_absent_is_not_marked_shown() {
-    let one = One::stored(Type::Personal).await;
+    let one = One::stored(Type::Personal);
     let absent = name("KZ2X/2");
     let refused = one.messages.mark_shown(&absent, NOW, addressee()).await.unwrap_err();
     assert!(matches!(refused, Error::Refused(Refusal::NoneAt(at)) if at == absent));
@@ -631,12 +635,12 @@ async fn a_message_that_is_absent_is_not_marked_shown() {
 
 #[tokio::test]
 async fn a_listing_ages_messages_by_the_clock_of_messagesd() {
-    let Served { client, .. } = served();
+    let Served { client, stores } = served();
     let messages = &client.messages;
     for days in [11, 9] {
         let created = STATION_NOW - SignedDuration::from_hours(24 * days);
         let new = new_message(Type::Bulletin, "W1AW", "WX", "Test", created);
-        messages.create_message(new, "text").await.unwrap();
+        stores.messages.create_message(new, "text").unwrap();
     }
     let older = messages.select(&Selection::OlderThan(10), &within(sysop())).await.unwrap();
     assert_eq!(ids(&older), [1]);

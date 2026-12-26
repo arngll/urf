@@ -1178,11 +1178,11 @@ mod tests {
         selected_flags(conn)
     }
 
-    async fn create_message(ts: &testkit::messagesd::TestStation) -> message::Id {
-        create(ts, ("N7LEM", "W1AW"), "Clock", 1_700_000_000, "text").await
+    fn create_message(ts: &testkit::messagesd::TestStation) -> message::Id {
+        create(ts, ("N7LEM", "W1AW"), "Clock", 1_700_000_000, "text")
     }
 
-    async fn create(
+    fn create(
         ts: &testkit::messagesd::TestStation,
         (from, to): (&str, &str),
         subject: &str,
@@ -1197,7 +1197,7 @@ mod tests {
             subject,
             created,
         );
-        ts.messagesd.messages.create_message(new, body).await.unwrap()
+        ts.store.messages.create_message(new, body).unwrap()
     }
 
     async fn read_at(
@@ -1332,7 +1332,7 @@ mod tests {
     #[tokio::test]
     async fn imap_records_read_at_the_connection_time() {
         let (ts, _cancel) = testkit::messagesd::spawn_station();
-        let id = create_message(&ts).await;
+        let id = create_message(&ts);
         let mut conn = connection(&ts).await;
         conn.store(
             "A2".try_into().unwrap(),
@@ -1349,7 +1349,7 @@ mod tests {
     #[tokio::test]
     async fn store_add_seen_reports_seen() {
         let (ts, _cancel) = testkit::messagesd::spawn_station();
-        let id = create_message(&ts).await;
+        let id = create_message(&ts);
         let mut conn = connection(&ts).await;
         store_first(&mut conn, StoreType::Add, &[Flag::Seen]).await;
         assert_eq!(selected_flags(&conn), vec![FlagFetch::Flag(Flag::Seen)]);
@@ -1360,7 +1360,7 @@ mod tests {
     #[tokio::test]
     async fn store_add_seen_keeps_the_first_read_time() {
         let (ts, _cancel) = testkit::messagesd::spawn_station();
-        let id = create_message(&ts).await;
+        let id = create_message(&ts);
         ts.messagesd.messages.mark_read(id, EARLIER, Requester::Station).await.unwrap();
         let mut conn = connection(&ts).await;
         store_first(&mut conn, StoreType::Add, &[Flag::Seen]).await;
@@ -1372,7 +1372,7 @@ mod tests {
     #[tokio::test]
     async fn store_remove_seen_marks_unread() {
         let (ts, _cancel) = testkit::messagesd::spawn_station();
-        let id = create_message(&ts).await;
+        let id = create_message(&ts);
         ts.messagesd.messages.mark_read(id, EARLIER, Requester::Station).await.unwrap();
         let mut conn = connection(&ts).await;
         store_first(&mut conn, StoreType::Remove, &[Flag::Seen]).await;
@@ -1384,7 +1384,7 @@ mod tests {
     #[tokio::test]
     async fn store_replace_without_seen_marks_unread() {
         let (ts, _cancel) = testkit::messagesd::spawn_station();
-        let id = create_message(&ts).await;
+        let id = create_message(&ts);
         ts.messagesd.messages.mark_read(id, EARLIER, Requester::Station).await.unwrap();
         let mut conn = connection(&ts).await;
         store_first(&mut conn, StoreType::Replace, &[Flag::Deleted]).await;
@@ -1396,7 +1396,7 @@ mod tests {
     #[tokio::test]
     async fn store_replace_with_seen_marks_read() {
         let (ts, _cancel) = testkit::messagesd::spawn_station();
-        let id = create_message(&ts).await;
+        let id = create_message(&ts);
         let mut conn = connection(&ts).await;
         store_first(&mut conn, StoreType::Replace, &[Flag::Seen]).await;
         assert_eq!(selected_flags(&conn), vec![FlagFetch::Flag(Flag::Seen)]);
@@ -1428,7 +1428,7 @@ mod tests {
     #[tokio::test]
     async fn select_answers_that_the_mailbox_is_read_write() {
         let (ts, _cancel) = testkit::messagesd::spawn_station();
-        create_message(&ts).await;
+        create_message(&ts);
         let mut conn = connection(&ts).await;
         assert_eq!(
             answer(&mut conn, "A2 SELECT INBOX").await,
@@ -1446,7 +1446,7 @@ mod tests {
     #[tokio::test]
     async fn a_mailbox_opened_with_examine_cannot_be_changed() {
         let (ts, _cancel) = testkit::messagesd::spawn_station();
-        let id = create_message(&ts).await;
+        let id = create_message(&ts);
         let mut conn = connection(&ts).await;
         assert_eq!(
             answer(&mut conn, "A2 EXAMINE INBOX").await,
@@ -1469,11 +1469,11 @@ mod tests {
         assert_eq!((header.read_at, header.killed), (None, false));
     }
 
-    async fn create_bulletin(ts: &testkit::messagesd::TestStation) -> message::Id {
-        create_of_type(ts, message::Type::Bulletin, "WX").await
+    fn create_bulletin(ts: &testkit::messagesd::TestStation) -> message::Id {
+        create_of_type(ts, message::Type::Bulletin, "WX")
     }
 
-    async fn create_of_type(
+    fn create_of_type(
         ts: &testkit::messagesd::TestStation,
         msg_type: message::Type,
         to: &str,
@@ -1485,13 +1485,13 @@ mod tests {
             "Forecast",
             jiff::Timestamp::constant(1_700_000_000, 0),
         );
-        ts.messagesd.messages.create_message(new, "Sunny").await.unwrap()
+        ts.store.messages.create_message(new, "Sunny").unwrap()
     }
 
     #[tokio::test]
     async fn list_and_lsub_give_the_mailboxes_that_the_pattern_matches() {
         let (ts, _cancel) = testkit::messagesd::spawn_station();
-        create_bulletin(&ts).await;
+        create_bulletin(&ts);
         let mut conn = connection(&ts).await;
         assert_eq!(
             answer(&mut conn, "A2 LIST \"\" *").await,
@@ -1537,9 +1537,9 @@ mod tests {
     #[tokio::test]
     async fn a_bulletin_to_the_users_callsign_is_in_the_inbox_and_not_in_a_mailbox_of_its_own() {
         let (ts, _cancel) = testkit::messagesd::spawn_station();
-        create_message(&ts).await;
-        create_of_type(&ts, message::Type::Bulletin, "W1AW").await;
-        create_message(&ts).await;
+        create_message(&ts);
+        create_of_type(&ts, message::Type::Bulletin, "W1AW");
+        create_message(&ts);
         let mut conn = connection(&ts).await;
         assert_eq!(
             answer(&mut conn, "A2 LIST \"\" *").await,
@@ -1570,7 +1570,7 @@ mod tests {
     #[tokio::test]
     async fn a_bulletin_in_the_inbox_is_seen_only_in_the_session_that_read_it() {
         let (ts, _cancel) = testkit::messagesd::spawn_station();
-        let id = create_of_type(&ts, message::Type::Bulletin, "W1AW").await;
+        let id = create_of_type(&ts, message::Type::Bulletin, "W1AW");
         let mut conn = connection(&ts).await;
         assert_eq!(
             answer(&mut conn, "A2 STORE 1 +FLAGS (\\Seen)").await,
@@ -1582,8 +1582,8 @@ mod tests {
     #[tokio::test]
     async fn what_a_sender_reads_in_a_bulletin_area_is_not_marked_read() {
         let (ts, _cancel) = testkit::messagesd::spawn_station();
-        create_bulletin(&ts).await;
-        let id = create(&ts, ("N7LEM", "WX"), "To the forecaster", 1_700_000_000, "text").await;
+        create_bulletin(&ts);
+        let id = create(&ts, ("N7LEM", "WX"), "To the forecaster", 1_700_000_000, "text");
         let mut conn = connection_as(&ts, "N7LEM", Login::default()).await;
         answer(&mut conn, "A2 SELECT #bbs/WX").await;
         assert_eq!(
@@ -1606,12 +1606,12 @@ mod tests {
     #[tokio::test]
     async fn noop_and_check_tell_of_mail_that_came_and_messages_that_went() {
         let (ts, _cancel) = testkit::messagesd::spawn_station();
-        let first = create_message(&ts).await;
-        create_message(&ts).await;
+        let first = create_message(&ts);
+        create_message(&ts);
         let mut conn = connection(&ts).await;
         assert_eq!(answer(&mut conn, "A2 NOOP").await, "A2 OK NOOP completed\r\n");
         answer(&mut conn, "A3 STORE 2 +FLAGS (\\Deleted)").await;
-        create_message(&ts).await;
+        create_message(&ts);
         assert_eq!(answer(&mut conn, "A4 NOOP").await, "* 3 EXISTS\r\nA4 OK NOOP completed\r\n");
         ts.messagesd.messages.kill_message(first, Requester::Station).await.unwrap();
         assert_eq!(answer(&mut conn, "A5 CHECK").await, "* 1 EXPUNGE\r\nA5 OK CHECK completed\r\n");
@@ -1636,7 +1636,7 @@ mod tests {
     #[tokio::test]
     async fn a_select_that_fails_leaves_no_mailbox_selected() {
         let (ts, _cancel) = testkit::messagesd::spawn_station();
-        create_message(&ts).await;
+        create_message(&ts);
         let mut conn = connection(&ts).await;
         assert_eq!(answer(&mut conn, "A2 SELECT Drafts").await, "A2 NO No such mailbox\r\n");
         assert_eq!(answer(&mut conn, "A3 FETCH 1 FLAGS").await, "A3 BAD No mailbox selected\r\n");
@@ -1645,7 +1645,7 @@ mod tests {
     #[tokio::test]
     async fn a_bulletin_area_with_no_message_is_no_mailbox() {
         let (ts, _cancel) = testkit::messagesd::spawn_station();
-        create_bulletin(&ts).await;
+        create_bulletin(&ts);
         let mut conn = connection(&ts).await;
         assert_eq!(
             answer(&mut conn, "A2 STATUS #bbs/wx (MESSAGES)").await,
@@ -1665,7 +1665,7 @@ mod tests {
     #[tokio::test]
     async fn what_a_client_asks_that_this_server_does_not_do_is_no() {
         let (ts, _cancel) = testkit::messagesd::spawn_station();
-        create_message(&ts).await;
+        create_message(&ts);
         let mut conn = connection(&ts).await;
         assert_eq!(
             answer(&mut conn, "A2 RENAME INBOX/SENT INBOX/Old").await,
@@ -1693,8 +1693,8 @@ mod tests {
     #[tokio::test]
     async fn uid_store_answers_with_the_uid() {
         let (ts, _cancel) = testkit::messagesd::spawn_station();
-        create(&ts, ("N7LEM", "KZ2X"), "Elsewhere", 1_700_000_000, "text").await;
-        create_message(&ts).await;
+        create(&ts, ("N7LEM", "KZ2X"), "Elsewhere", 1_700_000_000, "text");
+        create_message(&ts);
         let mut conn = connection(&ts).await;
         assert_eq!(
             answer(&mut conn, "A2 UID STORE 1 +FLAGS (\\Seen)").await,
@@ -1705,7 +1705,7 @@ mod tests {
     #[tokio::test]
     async fn an_envelope_has_the_subject_as_the_header_writes_it() {
         let (ts, _cancel) = testkit::messagesd::spawn_station();
-        create(&ts, ("N7LEM", "W1AW"), "Übung", 1_700_000_000, "text").await;
+        create(&ts, ("N7LEM", "W1AW"), "Übung", 1_700_000_000, "text");
         let mut conn = connection(&ts).await;
         assert_eq!(
             answer(&mut conn, "A2 FETCH 1 ENVELOPE").await,
@@ -1723,7 +1723,7 @@ mod tests {
     #[tokio::test]
     async fn an_operator_cannot_delete_a_bulletin_another_sent() {
         let (ts, _cancel) = testkit::messagesd::spawn_station();
-        let id = create_bulletin(&ts).await;
+        let id = create_bulletin(&ts);
         let mut conn = connection(&ts).await;
         answer(&mut conn, "A2 SELECT #bbs/WX").await;
         assert_eq!(
@@ -1743,10 +1743,10 @@ mod tests {
         ts.messagesd.messages.get_header(id, Requester::Station).await.unwrap().killed
     }
 
-    async fn a_bulletin_of_anothers_and_one_of_w1aws(
+    fn a_bulletin_of_anothers_and_one_of_w1aws(
         ts: &testkit::messagesd::TestStation,
     ) -> (message::Id, message::Id) {
-        let theirs = create_bulletin(ts).await;
+        let theirs = create_bulletin(ts);
         let own = urf_mail::message::testing::new_message(
             message::Type::Bulletin,
             "W1AW",
@@ -1754,13 +1754,13 @@ mod tests {
             "Rain",
             jiff::Timestamp::constant(1_700_000_000, 0),
         );
-        (theirs, ts.messagesd.messages.create_message(own, "Wet").await.unwrap())
+        (theirs, ts.store.messages.create_message(own, "Wet").unwrap())
     }
 
     #[tokio::test]
     async fn an_expunge_deletes_the_users_own_bulletin_and_keeps_anothers() {
         let (ts, _cancel) = testkit::messagesd::spawn_station();
-        let (theirs, own) = a_bulletin_of_anothers_and_one_of_w1aws(&ts).await;
+        let (theirs, own) = a_bulletin_of_anothers_and_one_of_w1aws(&ts);
         let mut conn = connection(&ts).await;
         answer(&mut conn, "A2 SELECT #bbs/WX").await;
         answer(&mut conn, "A3 STORE 1:2 +FLAGS (\\Deleted)").await;
@@ -1777,7 +1777,7 @@ mod tests {
     #[tokio::test]
     async fn a_close_deletes_the_users_own_bulletin_and_keeps_anothers() {
         let (ts, _cancel) = testkit::messagesd::spawn_station();
-        let (theirs, own) = a_bulletin_of_anothers_and_one_of_w1aws(&ts).await;
+        let (theirs, own) = a_bulletin_of_anothers_and_one_of_w1aws(&ts);
         let mut conn = connection(&ts).await;
         answer(&mut conn, "A2 SELECT #bbs/WX").await;
         answer(&mut conn, "A3 STORE 1:2 +FLAGS (\\Deleted)").await;
@@ -1789,7 +1789,7 @@ mod tests {
     #[tokio::test]
     async fn a_message_of_anothers_is_not_fetched_by_number() {
         let (ts, _cancel) = testkit::messagesd::spawn_station();
-        let id = create(&ts, ("N7LEM", "K1ABC"), "Theirs", 1_700_000_000, "secret").await;
+        let id = create(&ts, ("N7LEM", "K1ABC"), "Theirs", 1_700_000_000, "secret");
         let mut conn = connection(&ts).await;
         let theirs = session::MailboxMessage {
             uid: NonZeroU32::MIN,
@@ -1807,7 +1807,7 @@ mod tests {
     #[tokio::test]
     async fn the_sysop_deletes_a_bulletin_another_sent() {
         let (ts, _cancel) = testkit::messagesd::spawn_station();
-        let id = create_bulletin(&ts).await;
+        let id = create_bulletin(&ts);
         let mut conn = connection_as(&ts, "W1AW", Login { roles: Role::Sysop.into() }).await;
         answer(&mut conn, "A2 SELECT #bbs/WX").await;
         assert_eq!(
@@ -2064,7 +2064,7 @@ mod tests {
 
     async fn assert_fetched(items: &str, expected: &str) {
         let (ts, _cancel) = testkit::messagesd::spawn_station();
-        create_message(&ts).await;
+        create_message(&ts);
         let mut conn = connection(&ts).await;
         assert_eq!(
             answer(&mut conn, &format!("A2 FETCH 1 {items}")).await,
@@ -2106,7 +2106,7 @@ mod tests {
     #[tokio::test]
     async fn the_header_and_the_size_count_the_charset_of_a_body_beyond_ascii() {
         let (ts, _cancel) = testkit::messagesd::spawn_station();
-        create(&ts, ("N7LEM", "W1AW"), "Clock", 1_700_000_000, "Grüße").await;
+        create(&ts, ("N7LEM", "W1AW"), "Clock", 1_700_000_000, "Grüße");
         let mut conn = connection(&ts).await;
         assert_eq!(
             answer(&mut conn, "A2 FETCH 1 (RFC822.SIZE BODY.PEEK[HEADER])").await,
@@ -2204,7 +2204,7 @@ mod tests {
     #[tokio::test]
     async fn a_body_is_sent_and_counted_with_crlf_at_the_end_of_each_line() {
         let (ts, _cancel) = testkit::messagesd::spawn_station();
-        create(&ts, ("N7LEM", "W1AW"), "Lines", 1_700_000_000, "one\ntwo\r\n").await;
+        create(&ts, ("N7LEM", "W1AW"), "Lines", 1_700_000_000, "one\ntwo\r\n");
         let mut conn = connection(&ts).await;
         assert_eq!(
             answer(&mut conn, "A2 FETCH 1 (RFC822.SIZE BODY BODY.PEEK[TEXT])").await,
@@ -2218,7 +2218,7 @@ mod tests {
     #[tokio::test]
     async fn fetching_a_body_without_peek_sets_seen() {
         let (ts, _cancel) = testkit::messagesd::spawn_station();
-        let id = create_message(&ts).await;
+        let id = create_message(&ts);
         let mut conn = connection(&ts).await;
         answer(&mut conn, "A2 FETCH 1 (BODY.PEEK[] RFC822.HEADER RFC822.SIZE BODY BODYSTRUCTURE)")
             .await;
@@ -2237,7 +2237,7 @@ mod tests {
     #[tokio::test]
     async fn fetching_a_body_from_a_mailbox_opened_with_examine_leaves_it_unseen() {
         let (ts, _cancel) = testkit::messagesd::spawn_station();
-        let id = create_message(&ts).await;
+        let id = create_message(&ts);
         let mut conn = connection(&ts).await;
         answer(&mut conn, "A2 EXAMINE INBOX").await;
         assert_eq!(
@@ -2250,7 +2250,7 @@ mod tests {
     #[tokio::test]
     async fn a_bulletin_is_seen_only_in_the_session_that_read_it() {
         let (ts, _cancel) = testkit::messagesd::spawn_station();
-        let id = create_bulletin(&ts).await;
+        let id = create_bulletin(&ts);
         let mut conn = connection(&ts).await;
         let selected = "* 1 EXISTS\r\n\
                         * 0 RECENT\r\n\
@@ -2273,8 +2273,8 @@ mod tests {
     #[tokio::test]
     async fn what_a_sender_does_in_the_sent_mailbox_does_not_mark_the_message_read() {
         let (ts, _cancel) = testkit::messagesd::spawn_station();
-        create(&ts, ("K1ABC", "W1AW"), "Another", 1_700_000_000, "other").await;
-        let id = create_message(&ts).await;
+        create(&ts, ("K1ABC", "W1AW"), "Another", 1_700_000_000, "other");
+        let id = create_message(&ts);
         let mut conn = connection_as(&ts, "N7LEM", Login::default()).await;
         assert_eq!(
             answer(&mut conn, "A2 SELECT INBOX/SENT").await,
@@ -2305,7 +2305,7 @@ mod tests {
     #[tokio::test]
     async fn a_sender_does_not_make_a_message_unread_from_the_sent_mailbox() {
         let (ts, _cancel) = testkit::messagesd::spawn_station();
-        let id = create_message(&ts).await;
+        let id = create_message(&ts);
         ts.messagesd.messages.mark_read(id, EARLIER, Requester::Station).await.unwrap();
         let mut conn = connection_as(&ts, "N7LEM", Login::default()).await;
         answer(&mut conn, "A2 SELECT INBOX/SENT").await;
@@ -2319,7 +2319,7 @@ mod tests {
     #[tokio::test]
     async fn a_message_expunged_from_the_sent_mailbox_is_killed() {
         let (ts, _cancel) = testkit::messagesd::spawn_station();
-        let id = create_message(&ts).await;
+        let id = create_message(&ts);
         let mut conn = connection_as(&ts, "N7LEM", Login::default()).await;
         answer(&mut conn, "A2 SELECT INBOX/SENT").await;
         answer(&mut conn, "A3 STORE 1 +FLAGS (\\Deleted)").await;
@@ -2333,8 +2333,8 @@ mod tests {
     #[tokio::test]
     async fn a_fetch_that_could_not_read_a_message_is_no() {
         let (ts, _cancel) = testkit::messagesd::spawn_station();
-        let id = create_message(&ts).await;
-        create_message(&ts).await;
+        let id = create_message(&ts);
+        create_message(&ts);
         ts.store.messages.drop_body_for_tests(id).unwrap();
         let mut conn = connection(&ts).await;
         assert_eq!(
@@ -2346,11 +2346,10 @@ mod tests {
     #[tokio::test]
     async fn search_answers_with_the_messages_that_match_every_key() {
         let (ts, _cancel) = testkit::messagesd::spawn_station();
-        create(&ts, ("N7LEM", "KZ2X"), "Elsewhere", 1_700_000_000, "text").await;
-        create(&ts, ("N7LEM", "W1AW"), "Clock", 1_700_000_000, "text").await;
-        let seen =
-            create(&ts, ("VK2DOT", "W1AW"), "Übung", 1_700_172_800, "Guten Morgen\nund Tag").await;
-        create(&ts, ("N7LEM", "W1AW"), "Lunch", 1_700_518_400, "At noon").await;
+        create(&ts, ("N7LEM", "KZ2X"), "Elsewhere", 1_700_000_000, "text");
+        create(&ts, ("N7LEM", "W1AW"), "Clock", 1_700_000_000, "text");
+        let seen = create(&ts, ("VK2DOT", "W1AW"), "Übung", 1_700_172_800, "Guten Morgen\nund Tag");
+        create(&ts, ("N7LEM", "W1AW"), "Lunch", 1_700_518_400, "At noon");
         ts.messagesd.messages.mark_read(seen, EARLIER, Requester::Station).await.unwrap();
         let mut conn = connection(&ts).await;
         answer(&mut conn, "A2 STORE 3 +FLAGS (\\Deleted)").await;
@@ -2401,7 +2400,7 @@ mod tests {
     #[tokio::test]
     async fn search_in_a_charset_the_server_does_not_know_is_no() {
         let (ts, _cancel) = testkit::messagesd::spawn_station();
-        create_message(&ts).await;
+        create_message(&ts);
         let mut conn = connection(&ts).await;
         assert_eq!(
             answer(&mut conn, "A2 SEARCH CHARSET KOI8-R ALL").await,

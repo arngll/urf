@@ -261,7 +261,7 @@ mod tests {
             "Notes",
             NOW,
         );
-        messages.create_message(new, "hello over didadit").await.unwrap();
+        ts.store.messages.create_message(new, "hello over didadit").unwrap();
         let mail = MailHandles {
             clock: urf::time::Clock::fixed(NOW),
             messages: messages.clone(),

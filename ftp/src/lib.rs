@@ -497,7 +497,7 @@ mod tests {
     async fn seeded_for(call: &str) -> Storage {
         let opened = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_700_000_000);
         let mut storage = Storage::new(
-            testkit::files::filed().await,
+            testkit::files::filed().client.messages,
             station::Id::parse("N7LEM").unwrap(),
             opened,
             TaskTracker::new().token(),
@@ -573,7 +573,8 @@ mod tests {
         client.write_all(b"USER G4KLX\r\nPASS hunter2\r\n").await.unwrap();
         let node_id = station::Id::parse("N7LEM").unwrap();
         let ports = PortRange::new(NonZeroU16::MIN, NonZeroU16::MAX).unwrap();
-        let served = serve(near, None, ports, users.auth, node_id, testkit::files::filed().await);
+        let served =
+            serve(near, None, ports, users.auth, node_id, testkit::files::filed().client.messages);
         let reaches_userd = async {
             assert_eq!(logins.recv().await.as_deref(), Some("LogIn"));
             tokio::time::pause();
@@ -601,7 +602,7 @@ mod tests {
         let users = userd::test_util::served().client;
         let operator = urf::station::testing::who("K1ABC");
         users.auth.set_password(&operator, "hunter2").await.unwrap();
-        let messages = testkit::files::filed().await;
+        let messages = testkit::files::filed().client.messages;
         let listener = tokio::net::TcpListener::bind((LOCALHOST, 0)).await.unwrap();
         let client = TcpStream::connect(listener.local_addr().unwrap()).await.unwrap();
         let (near, _) = listener.accept().await.unwrap();
@@ -651,7 +652,7 @@ mod tests {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
         let nowhere = urf::dial::Address::Unix("/nonexistent/userd.sock".into());
         let away = userd_client::Client::at(&nowhere).auth;
-        let messages = testkit::files::filed().await;
+        let messages = testkit::files::filed().client.messages;
         let listener = tokio::net::TcpListener::bind((LOCALHOST, 0)).await.unwrap();
         let mut client = TcpStream::connect(listener.local_addr().unwrap()).await.unwrap();
         let (near, _) = listener.accept().await.unwrap();

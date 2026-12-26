@@ -35,25 +35,23 @@ async fn webmail_station(
         header
     };
     let personal = ts
-        .messagesd
+        .store
         .messages
         .create_message_with_attachments(
             header(message::Type::Personal, "W1AW", "For W1AW only"),
             "the private body",
             &[b"note".to_vec()],
         )
-        .await
         .unwrap();
     assert_eq!(personal, message::Id(1));
     let bulletin = ts
-        .messagesd
+        .store
         .messages
         .create_message_with_attachments(
             header(message::Type::Bulletin, "ALL", "For everyone"),
             "the public body",
             &[b"note".to_vec()],
         )
-        .await
         .unwrap();
     assert_eq!(bulletin, message::Id(2));
 

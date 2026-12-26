@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: ISC
 
 use super::*;
+use messagesd::test_util::{Served, served};
 use messagesd_client::message::Handle;
 use proptest::prelude::*;
 use urf::station::testing::who;
@@ -16,8 +17,8 @@ fn listed(mailboxes: &Mailboxes) -> Vec<String> {
     mailboxes.matching("*").into_iter().map(|name| name.text).collect()
 }
 
-async fn store_with_bulletins_to(categories: &[&str]) -> Handle {
-    let store = messagesd::test_util::served().client.messages;
+fn store_with_bulletins_to(categories: &[&str]) -> Handle {
+    let Served { client, stores } = served();
     for category in categories {
         let bulletin = urf_mail::message::testing::new_message(
             Type::Bulletin,
@@ -26,9 +27,9 @@ async fn store_with_bulletins_to(categories: &[&str]) -> Handle {
             "Bulletin",
             jiff::Timestamp::constant(1_700_000_000, 0),
         );
-        store.create_message(bulletin, "text").await.unwrap();
+        stores.messages.create_message(bulletin, "text").unwrap();
     }
-    store
+    client.messages
 }
 
 async fn listed_from(store: &Handle) -> Vec<String> {
@@ -136,20 +137,20 @@ fn a_pattern_matches_a_name_in_any_case() {
 
 #[tokio::test]
 async fn the_users_mailboxes_are_listed_before_the_bulletin_areas() {
-    let store = store_with_bulletins_to(&["WX", "DX"]).await;
+    let store = store_with_bulletins_to(&["WX", "DX"]);
     store.make_area(&area("/N7LEM/SAVED"), Requester::User(who("N7LEM"))).await.unwrap();
     assert_eq!(listed_from(&store).await, ["INBOX", "SENT", "SAVED", "#bbs", "#bbs/DX", "#bbs/WX"]);
 }
 
 #[tokio::test]
 async fn a_users_own_area_is_listed_once_when_it_has_bulletins_too() {
-    let store = store_with_bulletins_to(&["K1ABC", "N7LEM"]).await;
+    let store = store_with_bulletins_to(&["K1ABC", "N7LEM"]);
     assert_eq!(listed_from(&store).await, ["INBOX", "SENT", "#bbs", "#bbs/K1ABC"]);
 }
 
 #[tokio::test]
 async fn a_category_with_only_killed_bulletins_is_no_mailbox() {
-    let store = store_with_bulletins_to(&["WX", "OLD"]).await;
+    let store = store_with_bulletins_to(&["WX", "OLD"]);
     store.kill_message(Id(2), Requester::Station).await.unwrap();
     assert_eq!(listed_from(&store).await, ["INBOX", "SENT", "#bbs", "#bbs/WX"]);
 }

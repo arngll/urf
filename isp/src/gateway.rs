@@ -584,10 +584,9 @@ mod tests {
     async fn isp_queue_records_the_poll_time() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("messages.db");
-        let messages =
-            messagesd::test_util::served_in(dir.path(), &urf::station::testing::id("N7LEM"))
-                .client
-                .messages;
+        let Served { client, stores } =
+            messagesd::test_util::served_in(dir.path(), &urf::station::testing::id("N7LEM"));
+        let messages = client.messages;
         let mut header = urf_mail::message::testing::new_message(
             message::Type::Personal,
             "W1AW",
@@ -596,7 +595,7 @@ mod tests {
             jiff::Timestamp::UNIX_EPOCH,
         );
         header.dst = message::Destination::Email("operator@example.net".parse().unwrap());
-        let id = messages.create_message(header, "text").await.unwrap();
+        let id = stores.messages.create_message(header, "text").unwrap();
         let config = IspConfig {
             smtp: None,
             pop3: None,
@@ -623,10 +622,9 @@ mod tests {
     async fn a_message_whose_attachment_cannot_be_read_stays_queued_and_is_not_sent() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("messages.db");
-        let messages =
-            messagesd::test_util::served_in(dir.path(), &urf::station::testing::id("N7LEM"))
-                .client
-                .messages;
+        let Served { client, stores } =
+            messagesd::test_util::served_in(dir.path(), &urf::station::testing::id("N7LEM"));
+        let messages = client.messages;
         let map = urf_mail::Attachment::new("map.png".into(), "image/png".into(), vec![1, 2, 3]);
         let mut new = urf_mail::message::testing::new_message(
             message::Type::Personal,
@@ -637,9 +635,9 @@ mod tests {
         );
         new.dst = message::Destination::Email("operator@example.net".parse().unwrap());
         new.attachments = vec![map.descriptor()];
-        let id = messages
+        let id = stores
+            .messages
             .create_message_with_attachments(new, "text", &[map.data.to_vec()])
-            .await
             .unwrap();
         let config = IspConfig {
             smtp: None,

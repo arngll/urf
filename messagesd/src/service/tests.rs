@@ -4,6 +4,7 @@ use std::time::Duration;
 
 use jiff::{SignedDuration, Timestamp};
 use messages_api::v1;
+use messagesd_client::delivery::Accepted;
 use messagesd_client::fwd_history::{DestinationHistory, Outcome, PartnerStats};
 use messagesd_client::wire;
 use messagesd_client::{Error, LARGEST, Refusal, message as store};
@@ -15,6 +16,7 @@ use urf::stationd::testing::serving::{Raw, raw, refused};
 use urf_mail::message::sequence::Name;
 use urf_mail::message::testing::{area, name, new_message, selected};
 use urf_mail::message::{self, Selection};
+use urf_mail::{Attachment, Delivery};
 
 use crate::store::message::Lifetimes;
 use crate::test_util::{Served, served, socket};
@@ -31,6 +33,18 @@ fn note(to: &str, subject: &str) -> message::New {
     new_message(message::Type::Personal, "N7LEM", to, subject, NOW)
 }
 
+fn delivery(subject: &str, body: &str) -> Delivery {
+    Delivery {
+        msg_type: message::Type::Personal,
+        from: "N7LEM".into(),
+        dst: urf_mail::message::testing::station("VK2DOT", ""),
+        bid: None,
+        subject: subject.into(),
+        body: bytes::Bytes::copy_from_slice(body.as_bytes()),
+        attachments: Vec::new(),
+    }
+}
+
 fn partner(call: &str) -> station::Id {
     station::Id::parse(call).unwrap()
 }
@@ -44,8 +58,8 @@ fn header_ids(headers: &[message::Header]) -> Vec<u32> {
 }
 
 #[tokio::test]
-async fn a_message_created_through_the_client_is_read_back_whole() {
-    let Served { client, .. } = served();
+async fn a_stored_message_is_read_back_whole() {
+    let Served { client, stores } = served();
     let data = vec![0u8, 1, 0xff];
     let descriptor = message::Attachment {
         name: "map.gif".into(),
@@ -60,10 +74,9 @@ async fn a_message_created_through_the_client_is_read_back_whole() {
         ..note("VK2DOT", "Lunch")
     };
 
-    let id = client
+    let id = stores
         .messages
         .create_message_with_attachments(new, "noon, caf\u{e9}\n", std::slice::from_ref(&data))
-        .await
         .unwrap();
 
     assert_eq!(id, message::Id(1));
@@ -104,11 +117,11 @@ async fn a_message_created_through_the_client_is_read_back_whole() {
 
 #[tokio::test]
 async fn a_message_to_and_from_internet_addresses_keeps_them() {
-    let Served { client, .. } = served();
+    let Served { client, stores } = served();
     let dst = message::Destination::Email("ann@example.org".parse().unwrap());
     let from = message::Originator::from("SMTP:dan@example.net");
     let new = message::New { from: from.clone(), dst: dst.clone(), ..note("", "Lunch") };
-    let id = client.messages.create_message(new, "noon").await.unwrap();
+    let id = stores.messages.create_message(new, "noon").unwrap();
     let header = client.messages.get_header(id, Requester::Station).await.unwrap();
     assert_eq!((header.from, header.dst), (from, dst));
     assert_eq!(client.messages.unforwarded_email(None).await.unwrap(), [id]);
@@ -116,9 +129,9 @@ async fn a_message_to_and_from_internet_addresses_keeps_them() {
 
 #[tokio::test]
 async fn each_mark_is_seen_in_the_header() {
-    let Served { client, .. } = served();
+    let Served { client, stores } = served();
     let messages = &client.messages;
-    let id = messages.create_message(note("VK2DOT", "Lunch"), "noon").await.unwrap();
+    let id = stores.messages.create_message(note("VK2DOT", "Lunch"), "noon").unwrap();
     let header = async || messages.get_header(id, Requester::Station).await.unwrap();
 
     messages.hold_message(id, Requester::Station).await.unwrap();
@@ -139,19 +152,19 @@ async fn each_mark_is_seen_in_the_header() {
 async fn each_listing_returns_the_messages_it_names_and_no_others() {
     let Served { client, stores } = served();
     let messages = &client.messages;
-    let create = async |msg_type, to: &str, created| {
-        messages
+    let create = |msg_type, to: &str, created| {
+        stores
+            .messages
             .create_message(new_message(msg_type, "W1AW", to, "Test", created), "text")
-            .await
             .unwrap()
     };
     let old = Timestamp::constant(1_600_000_000, 0);
-    create(message::Type::Personal, "VK2DOT", NOW).await;
-    create(message::Type::Personal, "VK2DOT", NOW).await;
-    create(message::Type::Personal, "N7LEM", NOW).await;
-    create(message::Type::Bulletin, "WX", old).await;
-    create(message::Type::Bulletin, "WX", NOW).await;
-    let held = create(message::Type::Bulletin, "NEWS", NOW).await;
+    create(message::Type::Personal, "VK2DOT", NOW);
+    create(message::Type::Personal, "VK2DOT", NOW);
+    create(message::Type::Personal, "N7LEM", NOW);
+    create(message::Type::Bulletin, "WX", old);
+    create(message::Type::Bulletin, "WX", NOW);
+    let held = create(message::Type::Bulletin, "NEWS", NOW);
     messages.hold_message(held, Requester::Station).await.unwrap();
 
     let vk2dot = who("VK2DOT");
@@ -163,7 +176,6 @@ async fn each_listing_returns_the_messages_it_names_and_no_others() {
     assert_eq!(ids(&messages.list_bulletins("WX", message::Id(4), 100).await.unwrap()), [5]);
     assert_eq!(header_ids(&messages.bulletins_since(none).await.unwrap()), [4, 5]);
     assert_eq!(header_ids(&messages.bulletins_created_since(NOW).await.unwrap()), [5, 6]);
-    assert_eq!(header_ids(&messages.all_headers().await.unwrap()), [1, 2, 3, 4, 5, 6]);
     let w1aw = who("W1AW");
     assert_eq!(ids(&messages.list_sent(&w1aw, none, 100).await.unwrap()), [1, 2, 3, 4, 5, 6]);
     assert_eq!(ids(&messages.list_sent(&w1aw, message::Id(4), 1).await.unwrap()), [5]);
@@ -181,10 +193,10 @@ async fn each_listing_returns_the_messages_it_names_and_no_others() {
 
 #[tokio::test]
 async fn a_selection_is_made_within_its_scope() {
-    let Served { client, .. } = served();
+    let Served { client, stores } = served();
     let messages = &client.messages;
     for to in ["VK2DOT", "KZ2X", "VK2DOT"] {
-        messages.create_message(note(to, "Test"), "text").await.unwrap();
+        stores.messages.create_message(note(to, "Test"), "text").unwrap();
     }
     let scope = store::Scope { requester: Requester::User(who("VK2DOT")), killed: false };
     let newest_first = Selection::Reversed(Box::new(Selection::All));
@@ -204,12 +216,12 @@ async fn a_selection_is_made_within_its_scope() {
 #[tokio::test]
 async fn messages_marked_through_the_client_are_selected_counted_and_listed() {
     use store::{Sequence, SequenceMark};
-    let Served { client, .. } = served();
+    let Served { client, stores } = served();
     let messages = &client.messages;
     for to in ["WX", "WX", "ALL"] {
-        messages
+        stores
+            .messages
             .create_message(new_message(message::Type::Bulletin, "W1AW", to, "Test", NOW), "text")
-            .await
             .unwrap();
     }
     let scope = store::Scope { requester: Requester::User(who("VK2DOT")), killed: false };
@@ -245,20 +257,20 @@ async fn messages_marked_through_the_client_are_selected_counted_and_listed() {
 
 #[tokio::test]
 async fn the_counts_and_the_categories_are_the_stores() {
-    let Served { client, .. } = served();
+    let Served { client, stores } = served();
     let messages = &client.messages;
-    let create = async |msg_type, to: &str| {
-        messages
+    let create = |msg_type, to: &str| {
+        stores
+            .messages
             .create_message(new_message(msg_type, "W1AW", to, "Test", NOW), "text")
-            .await
             .unwrap()
     };
-    create(message::Type::Personal, "VK2DOT").await;
-    create(message::Type::Personal, "KZ2X").await;
-    create(message::Type::Bulletin, "WX").await;
-    create(message::Type::Bulletin, "WX").await;
-    create(message::Type::Traffic, "10601").await;
-    let killed = create(message::Type::Personal, "VK2DOT").await;
+    create(message::Type::Personal, "VK2DOT");
+    create(message::Type::Personal, "KZ2X");
+    create(message::Type::Bulletin, "WX");
+    create(message::Type::Bulletin, "WX");
+    create(message::Type::Traffic, "10601");
+    let killed = create(message::Type::Personal, "VK2DOT");
     messages.kill_message(killed, Requester::Station).await.unwrap();
 
     assert_eq!(messages.count_new_for(&who("VK2DOT")).await.unwrap(), 1);
@@ -287,7 +299,7 @@ async fn the_counts_and_the_categories_are_the_stores() {
 async fn a_message_waits_for_a_partner_until_it_is_sent() {
     let Served { client, stores } = served();
     let messages = &client.messages;
-    let id = messages.create_message(note("VK2DOT", "Test"), "text").await.unwrap();
+    let id = stores.messages.create_message(note("VK2DOT", "Test"), "text").unwrap();
     let w1aw = partner("W1AW");
     assert_eq!(stores.messages.unrouted().unwrap(), [id]);
 
@@ -310,7 +322,7 @@ async fn a_message_waits_for_a_partner_until_it_is_sent() {
 async fn housekeeping_purges_the_killed_and_forgets_old_bids() {
     let Served { client, stores } = served();
     let messages = &client.messages;
-    let id = messages.create_message(note("VK2DOT", "Test"), "text").await.unwrap();
+    let id = stores.messages.create_message(note("VK2DOT", "Test"), "text").unwrap();
     let bid = message::Bid::assigned(id, &urf::station::testing::id("N7LEM"));
     assert!(stores.messages.has_bid(&bid).unwrap());
     messages.kill_message(id, Requester::Station).await.unwrap();
@@ -361,7 +373,7 @@ async fn the_history_chooses_the_partner_that_has_delivered() {
 
 #[tokio::test]
 async fn what_the_store_refuses_the_client_reports_as_the_store_does() {
-    let Served { client, .. } = served();
+    let Served { client, stores } = served();
     let messages = &client.messages;
     let nine = message::Id(9);
     assert!(matches!(
@@ -377,12 +389,7 @@ async fn what_the_store_refuses_the_client_reports_as_the_store_does() {
         Err(Error::Refused(Refusal::NotFound(id))) if id == nine
     ));
 
-    let new = message::New { bid: message::Bid::new("SAME"), ..note("VK2DOT", "Test") };
-    let id = messages.create_message(new.clone(), "text").await.unwrap();
-    assert!(matches!(
-        messages.create_message(new, "text").await,
-        Err(Error::Refused(Refusal::DuplicateBid(bid))) if bid.as_str() == "SAME"
-    ));
+    let id = stores.messages.create_message(note("VK2DOT", "Test"), "text").unwrap();
     assert!(matches!(
         messages.read_attachment(id, 3, Requester::Station).await,
         Err(Error::Refused(Refusal::NoAttachment { id: message::Id(1), index: 3 }))
@@ -399,8 +406,8 @@ async fn what_the_store_refuses_the_client_reports_as_the_store_does() {
 async fn a_store_that_fails_is_an_error_that_names_the_service() {
     let Served { client, stores } = served();
     stores.messages.forget_bids_for_tests().unwrap();
-    let created = client.messages.create_message(note("VK2DOT", "Lunch"), "noon").await;
-    assert_eq!(created.unwrap_err().to_string(), "messagesd: database: no such table: msg_bids");
+    let submitted = client.messages.submit(delivery("Lunch", "noon")).await;
+    assert_eq!(submitted.unwrap_err().to_string(), "messagesd: database: no such table: msg_bids");
 }
 
 #[tokio::test]
@@ -408,63 +415,23 @@ async fn a_message_of_the_largest_size_passes_and_a_larger_one_is_refused() {
     let Served { client, .. } = served();
     let messages = &client.messages;
     let mut body = "a".repeat(LARGEST);
-    let id = messages.create_message(note("VK2DOT", "Largest"), &body).await.unwrap();
-    assert!(messages.read_body(id, Requester::Station).await.unwrap() == body);
+    let largest = messages.submit(delivery("Largest", &body)).await.unwrap();
+    assert_eq!(largest, Accepted::Stored(message::Id(1)));
+    assert!(messages.read_body(message::Id(1), Requester::Station).await.unwrap() == body);
 
     let data = vec![7u8; LARGEST];
-    let new = message::New {
-        attachments: vec![message::Attachment {
-            name: "all.bin".into(),
-            content_type: "application/octet-stream".into(),
-            size: data.len(),
-        }],
-        ..note("VK2DOT", "Attached")
-    };
-    let id = messages
-        .create_message_with_attachments(new, "", std::slice::from_ref(&data))
-        .await
-        .unwrap();
-    assert!(messages.read_attachment(id, 0, Requester::Station).await.unwrap() == data);
+    let all = Attachment::new("all.bin".into(), "application/octet-stream".into(), data.clone());
+    let attached = Delivery { attachments: vec![all], ..delivery("Attached", "") };
+    let attached = messages.submit(attached).await.unwrap();
+    assert_eq!(attached, Accepted::Stored(message::Id(2)));
+    assert!(messages.read_attachment(message::Id(2), 0, Requester::Station).await.unwrap() == data);
 
     body.push('a');
     assert_eq!(
-        messages.create_message(note("VK2DOT", "Larger"), &body).await.unwrap_err().to_string(),
+        messages.submit(delivery("Larger", &body)).await.unwrap_err().to_string(),
         "a message of 67108865 bytes is larger than the 67108864 a message may be"
     );
     assert_eq!(messages.message_count().await.unwrap(), 2);
-}
-
-fn wire_note() -> v1::CreateRequest {
-    wire::create(note("VK2DOT", "Lunch"), b"noon", &[])
-}
-
-#[test]
-fn a_malformed_message_is_refused_with_the_field_at_fault() {
-    let Raw { runtime, channel } = raw(socket());
-    let mut messages = v1::messages_client::MessagesClient::new(channel);
-    let cases: [(v1::CreateRequest, &str); 6] = [
-        (v1::CreateRequest { r#type: 0, ..wire_note() }, "type: is absent"),
-        (v1::CreateRequest { r#type: 9, ..wire_note() }, "type: is absent"),
-        (v1::CreateRequest { dst: None, ..wire_note() }, "dst: is absent"),
-        (
-            v1::CreateRequest {
-                dst: Some(v1::Destination {
-                    destination: Some(v1::destination::Destination::Email("nobody".into())),
-                }),
-                ..wire_note()
-            },
-            "dst.email: \"nobody\" is not an Internet address",
-        ),
-        (
-            v1::CreateRequest { bid: Some("much too long a BID".into()), ..wire_note() },
-            "bid: \"much too long a BID\" is not a BID",
-        ),
-        (v1::CreateRequest { created: None, ..wire_note() }, "created: is absent"),
-    ];
-    for (request, why) in cases {
-        let reply = runtime.block_on(messages.create(Request::new(request)));
-        assert_eq!(refused(reply), why);
-    }
 }
 
 #[test]

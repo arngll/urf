@@ -41,7 +41,7 @@ async fn the_users_mailboxes_and_the_bulletin_areas_are_two_namespaces() {
 #[tokio::test]
 async fn a_mailbox_made_under_the_inbox_is_listed_beside_it_with_those_above_and_can_be_selected() {
     let (ts, _cancel) = testkit::messagesd::spawn_station();
-    create_bulletin(&ts).await;
+    create_bulletin(&ts);
     let mut conn = connection(&ts).await;
     make(&mut conn, "INBOX/Saved").await;
     make(&mut conn, "INBOX/Nets/HF/").await;
@@ -71,7 +71,7 @@ async fn a_mailbox_made_under_the_inbox_is_listed_beside_it_with_those_above_and
 #[tokio::test]
 async fn a_mailbox_made_beside_the_inbox_is_an_area_under_the_users_own() {
     let (ts, _cancel) = testkit::messagesd::spawn_station();
-    create_message(&ts).await;
+    create_message(&ts);
     let mut conn = connection(&ts).await;
     make(&mut conn, "Trash").await;
     let user = urf::station::testing::who("W1AW");
@@ -111,7 +111,7 @@ async fn a_mailbox_made_beside_the_inbox_is_an_area_under_the_users_own() {
 #[tokio::test]
 async fn a_message_is_moved_to_and_from_a_mailbox_beside_the_inbox_and_the_mailbox_is_deleted() {
     let (ts, _cancel) = testkit::messagesd::spawn_station();
-    create_message(&ts).await;
+    create_message(&ts);
     let mut conn = connection(&ts).await;
     make(&mut conn, "Drafts").await;
     assert_eq!(
@@ -131,7 +131,7 @@ async fn a_message_is_moved_to_and_from_a_mailbox_beside_the_inbox_and_the_mailb
 #[tokio::test]
 async fn a_name_that_is_taken_or_that_no_area_can_have_makes_no_mailbox() {
     let (ts, _cancel) = testkit::messagesd::spawn_station();
-    create_bulletin(&ts).await;
+    create_bulletin(&ts);
     let mut conn = connection_as(&ts, "W1AW", Login { roles: Role::Sysop.into() }).await;
     make(&mut conn, "INBOX/Saved").await;
     for name in [
@@ -187,7 +187,7 @@ async fn a_name_that_is_taken_or_that_no_area_can_have_makes_no_mailbox() {
 #[tokio::test]
 async fn a_mailbox_and_a_bulletin_area_of_the_same_name_are_two_mailboxes() {
     let (ts, _cancel) = testkit::messagesd::spawn_station();
-    create_bulletin(&ts).await;
+    create_bulletin(&ts);
     let mut conn = connection(&ts).await;
     make(&mut conn, "WX").await;
     make(&mut conn, "WX/Local").await;
@@ -225,7 +225,7 @@ async fn a_mailbox_and_a_bulletin_area_of_the_same_name_are_two_mailboxes() {
 #[tokio::test]
 async fn a_mailbox_that_is_empty_is_deleted_and_another_is_not() {
     let (ts, _cancel) = testkit::messagesd::spawn_station();
-    create_message(&ts).await;
+    create_message(&ts);
     let mut conn = connection(&ts).await;
     make(&mut conn, "INBOX/Saved/Nets").await;
     assert_eq!(
@@ -259,8 +259,8 @@ async fn a_mailbox_that_is_empty_is_deleted_and_another_is_not() {
 #[tokio::test]
 async fn a_copied_message_is_in_both_mailboxes_and_a_mailbox_is_in_the_order_of_its_uids() {
     let (ts, _cancel) = testkit::messagesd::spawn_station();
-    create(&ts, ("N7LEM", "W1AW"), "First", 1_700_000_000, "one").await;
-    create(&ts, ("N7LEM", "W1AW"), "Second", 1_700_000_000, "two").await;
+    create(&ts, ("N7LEM", "W1AW"), "First", 1_700_000_000, "one");
+    create(&ts, ("N7LEM", "W1AW"), "Second", 1_700_000_000, "two");
     let mut conn = connection(&ts).await;
     make(&mut conn, "INBOX/Saved").await;
     assert_eq!(answer(&mut conn, "A2 COPY 2 INBOX/Saved").await, "A2 OK COPY completed\r\n");
@@ -282,8 +282,8 @@ async fn a_copied_message_is_in_both_mailboxes_and_a_mailbox_is_in_the_order_of_
 #[tokio::test]
 async fn a_moved_message_is_expunged_and_gets_a_new_uid_when_it_is_moved_back() {
     let (ts, _cancel) = testkit::messagesd::spawn_station();
-    create(&ts, ("N7LEM", "W1AW"), "First", 1_700_000_000, "one").await;
-    create(&ts, ("N7LEM", "W1AW"), "Second", 1_700_000_000, "two").await;
+    create(&ts, ("N7LEM", "W1AW"), "First", 1_700_000_000, "one");
+    create(&ts, ("N7LEM", "W1AW"), "Second", 1_700_000_000, "two");
     let mut conn = connection(&ts).await;
     make(&mut conn, "INBOX/Saved").await;
     assert_eq!(
@@ -307,8 +307,8 @@ async fn a_moved_message_is_expunged_and_gets_a_new_uid_when_it_is_moved_back() 
 #[tokio::test]
 async fn a_copy_or_a_move_that_cannot_be_made_is_no_and_changes_nothing() {
     let (ts, _cancel) = testkit::messagesd::spawn_station();
-    create_message(&ts).await;
-    create_bulletin(&ts).await;
+    create_message(&ts);
+    create_bulletin(&ts);
     let mut conn = connection(&ts).await;
     make(&mut conn, "INBOX/Saved").await;
     for (command, answered) in [
@@ -343,7 +343,7 @@ async fn a_copy_or_a_move_that_cannot_be_made_is_no_and_changes_nothing() {
 #[tokio::test]
 async fn a_message_expunged_after_it_was_copied_is_kept_until_its_last_mailbox_lets_it_go() {
     let (ts, _cancel) = testkit::messagesd::spawn_station();
-    let id = create_message(&ts).await;
+    let id = create_message(&ts);
     let mut conn = connection(&ts).await;
     make(&mut conn, "INBOX/Saved").await;
     answer(&mut conn, "A2 COPY 1 INBOX/Saved").await;
@@ -362,7 +362,7 @@ async fn a_message_expunged_after_it_was_copied_is_kept_until_its_last_mailbox_l
 #[tokio::test]
 async fn a_bulletin_expunged_from_a_mailbox_it_was_copied_to_stays_in_its_own() {
     let (ts, _cancel) = testkit::messagesd::spawn_station();
-    let id = create_bulletin(&ts).await;
+    let id = create_bulletin(&ts);
     let mut conn = connection(&ts).await;
     make(&mut conn, "INBOX/Saved").await;
     answer(&mut conn, "A2 SELECT #bbs/WX").await;
@@ -376,7 +376,7 @@ async fn a_bulletin_expunged_from_a_mailbox_it_was_copied_to_stays_in_its_own() 
 #[tokio::test]
 async fn mail_read_in_a_mailbox_the_user_made_is_read_in_the_inbox_too() {
     let (ts, _cancel) = testkit::messagesd::spawn_station();
-    let id = create_message(&ts).await;
+    let id = create_message(&ts);
     let mut conn = connection(&ts).await;
     make(&mut conn, "INBOX/Saved").await;
     answer(&mut conn, "A2 COPY 1 INBOX/Saved").await;
@@ -389,7 +389,7 @@ async fn mail_read_in_a_mailbox_the_user_made_is_read_in_the_inbox_too() {
 #[tokio::test]
 async fn mail_the_user_sent_is_seen_in_a_mailbox_they_made_and_not_marked_read() {
     let (ts, _cancel) = testkit::messagesd::spawn_station();
-    let id = create(&ts, ("W1AW", "N7LEM"), "Sent", 1_700_000_000, "text").await;
+    let id = create(&ts, ("W1AW", "N7LEM"), "Sent", 1_700_000_000, "text");
     let mut conn = connection(&ts).await;
     make(&mut conn, "INBOX/Saved").await;
     answer(&mut conn, "A2 SELECT INBOX/Sent").await;
@@ -419,8 +419,8 @@ fn selected_empty(uid_next: u32) -> String {
 #[tokio::test]
 async fn the_next_uid_stays_when_the_last_message_of_a_mailbox_is_expunged() {
     let (ts, _cancel) = testkit::messagesd::spawn_station();
-    create_message(&ts).await;
-    create_message(&ts).await;
+    create_message(&ts);
+    create_message(&ts);
     let mut conn = connection(&ts).await;
     assert_eq!(
         answer(&mut conn, "A2 STATUS INBOX (UIDNEXT)").await,
@@ -441,7 +441,7 @@ async fn the_next_uid_stays_when_the_last_message_of_a_mailbox_is_expunged() {
         answer(&mut conn, "A6 SELECT INBOX").await,
         format!("{}A6 OK [READ-WRITE] SELECT completed\r\n", selected_empty(3))
     );
-    create_message(&ts).await;
+    create_message(&ts);
     assert_eq!(answer(&mut conn, "A7 NOOP").await, "* 1 EXISTS\r\nA7 OK NOOP completed\r\n");
     assert_eq!(
         answer(&mut conn, "A8 FETCH 1 (UID)").await,
@@ -452,7 +452,7 @@ async fn the_next_uid_stays_when_the_last_message_of_a_mailbox_is_expunged() {
 #[tokio::test]
 async fn the_next_uid_stays_when_the_last_message_of_a_mailbox_is_moved_out() {
     let (ts, _cancel) = testkit::messagesd::spawn_station();
-    create_message(&ts).await;
+    create_message(&ts);
     let mut conn = connection(&ts).await;
     make(&mut conn, "Trash").await;
     answer(&mut conn, "A2 MOVE 1 Trash").await;
