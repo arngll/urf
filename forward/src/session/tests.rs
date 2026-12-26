@@ -1418,6 +1418,44 @@ fn didadit_receive_small_message() {
     assert_eq!(stored, vec![("DBID1".to_owned(), body.to_vec())]);
 }
 
+fn last_heard_over_didadit(proposal: &str) -> Vec<FwdAction> {
+    let (_, next) = greeted(AwaitingSid::new_outgoing(&partner(), vec![]), DIDADIT_SID);
+    let (_, next) = step_line(expect_line(next), proposal);
+    let mut next = accept_all(step_line(expect_line(next), "F>").1);
+    let info = InfoFields::for_body("DBID1".into(), b"Hello", None).unwrap();
+    let mut sender = DidaditSession::new_sender(info, b"Hello".to_vec());
+    sender.on_connected();
+    let mut actions = Vec::new();
+    while let Transition::Binary(receiving) = next {
+        let mut blocks = collect_sends_didadit(&sender.drain_actions());
+        assert!(!blocks.is_empty(), "the sender has no more to say");
+        (actions, next) = receiving.process_data(&mut blocks);
+        sender.receive_bytes(&collect_sends(&actions));
+    }
+    actions
+}
+
+#[test]
+fn a_body_received_over_didadit_is_stored_before_it_is_acknowledged() {
+    let actions = last_heard_over_didadit("FB P VK2DOT N7LEM NOAM DBID1 100 0");
+    assert_eq!(stored_bids(&actions[..1]).collect::<Vec<_>>(), ["DBID1"]);
+    let finack = urf::kiss::fended(&crate::didadit::block::encode_fin_ack().encode());
+    assert_eq!(actions[1..], [FwdAction::Send(finack), FwdAction::Send(b"FF\r".to_vec())]);
+}
+
+#[test]
+fn an_encapsulated_message_over_didadit_is_answered_with_an_err() {
+    let reason = "encapsulated DBID1 is not supported";
+    let refusal = urf::kiss::fended(&crate::didadit::block::encode_err(reason).encode());
+    assert_eq!(
+        last_heard_over_didadit("FC EM DBID1 100 50 0"),
+        [
+            FwdAction::Send(refusal),
+            FwdAction::Error(Error::Didadit { side: "recv", reason: reason.to_owned() }),
+        ]
+    );
+}
+
 #[test]
 fn didadit_receive_error() {
     let session = AwaitingSid::new_outgoing(&partner(), vec![]);

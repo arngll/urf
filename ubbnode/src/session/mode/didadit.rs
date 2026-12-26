@@ -182,6 +182,7 @@ mod tests {
     use crate::session::Proven;
     use crate::test_util::OnePacketEvery;
     use bytes::Bytes;
+    use messagesd::test_util::{Served, make_places_unreadable, served, served_in};
     use tokio::sync::{mpsc, oneshot};
     use tokio::time::Instant;
     use urf::circuit::Outbound;
@@ -238,6 +239,135 @@ mod tests {
         );
     }
 
+    fn wired() -> (Tty, mpsc::Sender<Bytes>, mpsc::UnboundedReceiver<Vec<u8>>) {
+        let (wire_tx, wire) = mpsc::unbounded_channel();
+        let (reader, writer, feed) = urf_term::spawn(
+            urf_term::Config {
+                echo: None,
+                line_ending: urf_term::LineEnding::Cr,
+                mode: urf_term::Mode::Raw,
+                charset: urf_term::Charset::Ascii,
+            },
+            Wire(wire_tx),
+        );
+        (Tty::new(reader, writer), feed, wire)
+    }
+
+    struct Uploaded {
+        messagesd: Served,
+        answer: Vec<u8>,
+        told: Action,
+        said: String,
+    }
+
+    async fn next_write(wire: &mut mpsc::UnboundedReceiver<Vec<u8>>) -> Vec<u8> {
+        tokio::time::timeout(Duration::from_secs(5), wire.recv())
+            .await
+            .expect("the receiver went quiet")
+            .expect("the receiver hung up")
+    }
+
+    async fn upload_to(messagesd: Served) -> Uploaded {
+        let users = userd::test_util::served().client;
+        let clock = jiff::Timestamp::constant(1_700_000_000, 123_000_000);
+        let mail = MailHandles {
+            clock: urf::time::Clock::fixed(clock),
+            messages: messagesd.client.messages.clone(),
+            profiles: users.profiles.clone(),
+            forward: messagesd.client.forward(&[]),
+            auth: users.auth.clone(),
+        };
+        let (mut tty, feed, mut wire) = wired();
+        let mut state =
+            State::new(id("VK2DOT-7"), Proven::Nothing, id("N7LEM"), userd::test_util::sessions());
+        let mut mode = DidaditMode::new(mail, Transfer::Upload);
+        let receiving = tokio::spawn(async move { mode.run(&mut tty, &mut state).await });
+
+        let info = InfoFields::for_body("notes.txt".into(), b"notes", None).unwrap();
+        let mut sender = DidaditSession::new_sender(info, b"notes".to_vec());
+        sender.on_connected();
+        let mut answer = Vec::new();
+        let told = loop {
+            let mut blocks = Vec::new();
+            let mut told = None;
+            for action in sender.drain_actions() {
+                match action {
+                    Action::Send(bytes) => blocks.extend(bytes),
+                    other => told = Some(other),
+                }
+            }
+            if let Some(told) = told {
+                break told;
+            }
+            if !blocks.is_empty() {
+                feed.send(Bytes::from(blocks)).await.unwrap();
+                continue;
+            }
+            answer = next_write(&mut wire).await;
+            sender.receive_bytes(&answer);
+        };
+        let said = String::from_utf8(next_write(&mut wire).await).unwrap();
+        assert_eq!(receiving.await.unwrap(), Some(Leave::Back));
+        Uploaded { messagesd, answer, told, said }
+    }
+
+    const FINACK: &[u8] = b"\xc0\x07\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\xc0";
+
+    #[tokio::test]
+    async fn an_upload_that_is_stored_is_acknowledged_and_named() {
+        let upload = upload_to(served()).await;
+        assert_eq!(upload.answer, FINACK);
+        assert_eq!(upload.told, Action::Complete);
+        assert_eq!(upload.said, "*** DIDADIT: stored notes.txt as message /VK2DOT/SENT/1");
+        let stored = upload.messagesd.stores.messages.read_body(message::Id(1)).unwrap();
+        assert_eq!(stored, "notes");
+    }
+
+    #[tokio::test]
+    async fn an_upload_that_is_not_stored_is_answered_with_an_err_and_no_finack() {
+        let messagesd = served();
+        let known = message::New {
+            bid: message::Bid::new("DIDAF4EGJ5QK"),
+            ..urf_mail::message::testing::new_message(
+                message::Type::Personal,
+                "VK2DOT",
+                "VK2DOT",
+                "Earlier",
+                NOW,
+            )
+        };
+        messagesd.stores.messages.create_message(known, "earlier").unwrap();
+
+        let upload = upload_to(messagesd).await;
+        let refusal = [
+            &b"\xc0\x03\x1b\x00\xc6\xe6\x00\x00\x00"[..],
+            &[0; 16],
+            b"duplicate BID: DIDAF4EGJ5QK\xc0",
+        ]
+        .concat();
+        assert_eq!(upload.answer, refusal);
+        assert_eq!(
+            upload.told,
+            Action::Error("remote error: duplicate BID: DIDAF4EGJ5QK".to_owned())
+        );
+        assert_eq!(upload.said, "*** DIDADIT failed: duplicate BID: DIDAF4EGJ5QK");
+        assert_eq!(upload.messagesd.stores.messages.message_count().unwrap(), 1);
+    }
+
+    #[tokio::test]
+    async fn an_upload_is_said_to_be_stored_when_its_places_cannot_be_read() {
+        let dir = tempfile::tempdir().unwrap();
+        let messagesd = served_in(dir.path(), &id("N7LEM"));
+        make_places_unreadable(dir.path());
+
+        let upload = upload_to(messagesd).await;
+        assert_eq!(upload.answer, FINACK);
+        assert_eq!(upload.told, Action::Complete);
+        assert_eq!(upload.said, "*** DIDADIT: stored notes.txt");
+        let stored = upload.messagesd.stores.messages.read_body(message::Id(1)).unwrap();
+        assert_eq!(stored, "notes");
+    }
+
     struct Downloading {
         _station: crate::test_util::TestStation,
         messages: messagesd_client::message::Handle,
@@ -284,17 +414,7 @@ mod tests {
             forward: ts.messagesd.forward(&[]),
             auth: ts.users.auth.clone(),
         };
-        let (wire_tx, wire) = mpsc::unbounded_channel();
-        let (reader, writer, feed) = urf_term::spawn(
-            urf_term::Config {
-                echo: None,
-                line_ending: urf_term::LineEnding::Cr,
-                mode: urf_term::Mode::Raw,
-                charset: urf_term::Charset::Ascii,
-            },
-            Wire(wire_tx),
-        );
-        let mut tty = urf_term::Tty::new(reader, writer);
+        let (mut tty, feed, wire) = wired();
         let mut state =
             State::new(id("N7LEM"), Proven::Nothing, id("VK2DOT"), userd::test_util::sessions())
                 .carried_by(outbound);
@@ -321,20 +441,18 @@ mod tests {
             receiver.on_connected();
             loop {
                 let mut answer = Vec::new();
-                let mut file = None;
                 for action in receiver.drain_actions() {
                     match action {
                         Action::Send(bytes) => answer.extend(bytes),
-                        Action::TransferComplete { filename, body, .. } => {
-                            file = Some((filename, body));
+                        Action::Store { filename, body } => {
+                            receiver.stored();
+                            let acknowledgment = acknowledgment(&mut receiver);
+                            return Received { filename, body, acknowledgment };
                         }
                         other => panic!("the receiver was asked {other:?}"),
                     }
                 }
                 let answer = Bytes::from(answer);
-                if let Some((filename, body)) = file {
-                    return Received { filename, body, acknowledgment: answer };
-                }
                 if !answer.is_empty() {
                     tokio::time::sleep(self.answers_after).await;
                     self.feed.send(answer).await.unwrap();
@@ -346,6 +464,13 @@ mod tests {
                 receiver.receive_bytes(&bytes);
             }
         }
+    }
+
+    fn acknowledgment(receiver: &mut DidaditSession) -> Bytes {
+        let mut actions = receiver.drain_actions();
+        assert_eq!(actions.pop(), Some(Action::Complete));
+        let Some(Action::Send(finack)) = actions.pop() else { panic!("nothing was sent") };
+        Bytes::from(finack)
     }
 
     async fn marks(messages: &messagesd_client::message::Handle, name: &message::Name) -> Marks {

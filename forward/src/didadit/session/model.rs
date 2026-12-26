@@ -6,7 +6,7 @@ use std::num::NonZeroU16;
 use proptest::prelude::*;
 
 use super::{Action, DidaditSession, State};
-use crate::didadit::block::{self, BlockType, Digest, InfoFields};
+use crate::didadit::block::{self, BlockType, InfoFields};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Fate {
@@ -62,7 +62,8 @@ struct Sender {
 
 #[derive(Debug, Default)]
 struct Receiver {
-    completed: Vec<(String, Digest, Vec<u8>)>,
+    stored: Vec<(String, Vec<u8>)>,
+    completed: usize,
     errors: Vec<String>,
 }
 
@@ -160,7 +161,7 @@ impl Run {
                 self.sender.blocks.extend(data_span(&frame));
                 self.link.carry(frame, to_rx);
             }
-            Action::SendComplete => self.sender.sent += 1,
+            Action::Complete => self.sender.sent += 1,
             Action::Error(e) => self.sender.errors.push(e),
             other => panic!("the sender acted as a receiver: {other:?}"),
         }
@@ -169,11 +170,12 @@ impl Run {
     fn receiver_acted(&mut self, action: Action, to_tx: &mut Vec<u8>) {
         match action {
             Action::Send(frame) => to_tx.extend_from_slice(&frame),
-            Action::TransferComplete { filename, md5, body } => {
-                self.receiver.completed.push((filename, md5, body));
+            Action::Store { filename, body } => {
+                self.receiver.stored.push((filename, body));
+                self.rx.stored();
             }
+            Action::Complete => self.receiver.completed += 1,
             Action::Error(e) => self.receiver.errors.push(e),
-            other => panic!("the receiver acted as a sender: {other:?}"),
         }
     }
 }
@@ -215,10 +217,8 @@ fn assert_model(t: &Transfer) {
         assert!(length > 0 && length <= u32::from(t.block_size), "sent {offset}+{length}");
         assert!(offset.checked_add(length).is_some_and(|end| end <= size), "sent {offset}");
     }
-    assert_eq!(
-        t.receiver.completed,
-        vec![("file.bin".to_owned(), Digest::of(&t.file), t.file.clone())]
-    );
+    assert_eq!(t.receiver.stored, vec![("file.bin".to_owned(), t.file.clone())]);
+    assert_eq!(t.receiver.completed, 1);
     assert_eq!(t.sender.sent, 1);
     assert_eq!(t.states, (State::Complete, State::Complete));
 }
@@ -289,7 +289,7 @@ proptest! {
         }
         let announced = lead >= 3;
         for action in rx.drain_actions() {
-            if let Action::TransferComplete { body, .. } = action
+            if let Action::Store { body, .. } = action
                 && announced
             {
                 prop_assert!(body.len() as u64 <= u64::from(size));

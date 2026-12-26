@@ -676,24 +676,13 @@ mod tests {
 
         // Relay DATA + FIN → receiver.
         step(&mut sender, &mut receiver);
+        assert_eq!(receiver.drain_actions(), vec![store(file_data)]);
+        receiver.stored();
         assert_eq!(receiver.state(), State::Complete);
-        let rx_actions = receiver.drain_actions();
-        assert_eq!(
-            rx_actions.last(),
-            Some(&Action::TransferComplete {
-                filename: "test.bin".into(),
-                md5: Digest::of(file_data),
-                body: file_data.to_vec(),
-            })
-        );
 
-        // Manually relay the FINACK bytes to sender (they were
-        // in the drained rx_actions).
-        let finack_bytes = collect_sends(&rx_actions);
-        sender.receive_bytes(&finack_bytes);
+        step(&mut receiver, &mut sender);
         assert_eq!(sender.state(), State::Complete);
-        let actions = sender.drain_actions();
-        assert!(actions.iter().any(|a| matches!(a, Action::SendComplete)));
+        assert_eq!(sender.drain_actions(), vec![Action::Complete]);
     }
 
     // -- Abort --
@@ -727,10 +716,7 @@ mod tests {
         let wire = block::encode_data(4000, b"xx").encode();
         receiver.receive_bytes(&urf::kiss::fended(&wire));
         let actions = receiver.drain_actions();
-        assert!(
-            !actions.iter().any(|a| matches!(a, Action::TransferComplete { .. })),
-            "{actions:?}"
-        );
+        assert!(!actions.iter().any(|a| matches!(a, Action::Store { .. })), "{actions:?}");
         assert!(
             actions.iter().any(|a| matches!(a, Action::Error(e) if e == "DATA at 4000 for 2 bytes is past the 10 bytes announced")),
             "{actions:?}"
@@ -901,18 +887,8 @@ mod tests {
         sender.receive_bytes(&urf::kiss::fended(&block::encode_req(&[(0, 5)]).encode()));
         assert_eq!(sender.drain_actions(), vec![data(0, b"01234"), Action::Send(fin())]);
         receiver.receive_bytes(&collect_sends(&[data(0, b"01234"), Action::Send(fin())]));
-        assert_eq!(
-            receiver.drain_actions(),
-            vec![
-                Action::Send(urf::kiss::fended(&block::encode_fin_ack().encode())),
-                Action::TransferComplete {
-                    filename: "test.bin".into(),
-                    md5: Digest::of(file_data),
-                    body: file_data.to_vec(),
-                },
-            ]
-        );
-        assert_eq!(receiver.state(), State::Complete);
+        assert_eq!(receiver.drain_actions(), vec![store(file_data)]);
+        assert_eq!(receiver.state(), State::Storing);
     }
 
     #[test]
@@ -930,14 +906,66 @@ mod tests {
             receiver.receive_bytes(&collect_sends(&[data(offset, bytes)]));
         }
         receiver.receive_bytes(&fin());
+        assert_eq!(receiver.drain_actions(), vec![store(file_data)]);
+    }
+
+    const FINACK: &[u8] = b"\xc0\x07\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\xc0";
+
+    fn receiver_sent(blocks: &[u8]) -> DidaditSession {
+        let mut sender = DidaditSession::new_sender(test_info(), b"0123456789".to_vec());
+        let mut receiver = DidaditSession::new_receiver();
+        run_to_transferring(&mut sender, &mut receiver);
+        receiver.receive_bytes(blocks);
+        receiver
+    }
+
+    #[test]
+    fn a_file_is_acknowledged_only_when_it_is_said_to_be_stored() {
+        let blocks = [collect_sends(&[data(0, b"0123456789")]), fin()].concat();
+        let mut receiver = receiver_sent(&blocks);
+        assert_eq!(receiver.drain_actions(), vec![store(b"0123456789")]);
+        assert_eq!(receiver.drain_actions(), vec![]);
+
+        receiver.stored();
+        assert_eq!(receiver.drain_actions(), vec![Action::Send(FINACK.to_vec()), Action::Complete]);
+        assert_eq!(receiver.state(), State::Complete);
+    }
+
+    #[test]
+    fn a_file_that_is_not_stored_is_answered_with_an_err_that_says_why() {
+        let blocks = [collect_sends(&[data(0, b"0123456789")]), fin()].concat();
+        let mut receiver = receiver_sent(&blocks);
+        receiver.drain_actions();
+
+        receiver.not_stored("the disk is full");
+        let refusal =
+            [&b"\xc0\x03\x10\x00\x79\x82\x00\x00\x00"[..], &[0; 16], b"the disk is full\xc0"]
+                .concat();
         assert_eq!(
-            receiver.drain_actions().last(),
-            Some(&Action::TransferComplete {
-                filename: "test.bin".into(),
-                md5: Digest::of(file_data),
-                body: file_data.to_vec(),
-            })
+            receiver.drain_actions(),
+            vec![Action::Send(refusal), Action::Error("the disk is full".to_owned())]
         );
+        assert_eq!(receiver.state(), State::Failed);
+    }
+
+    #[test]
+    fn an_abort_behind_the_fin_does_not_undo_a_file_that_has_arrived() {
+        let abort = Block { block_type: BlockType::Abort, payload: Vec::new() };
+        let blocks = [
+            collect_sends(&[data(0, b"0123456789")]),
+            fin(),
+            urf::kiss::fended(&abort.encode()),
+        ]
+        .concat();
+        let mut receiver = receiver_sent(&blocks);
+        assert_eq!(receiver.drain_actions(), vec![store(b"0123456789")]);
+
+        receiver.stored();
+        assert_eq!(receiver.drain_actions(), vec![Action::Send(FINACK.to_vec()), Action::Complete]);
+    }
+
+    fn store(body: &[u8]) -> Action {
+        Action::Store { filename: "test.bin".into(), body: body.to_vec() }
     }
 
     fn data(offset: u32, bytes: &[u8]) -> Action {
@@ -989,8 +1017,13 @@ mod tests {
                     other => heard.push(other),
                 }
             }
+            let mut answers = receiver.drain_actions();
+            if answers.iter().any(|a| matches!(a, Action::Store { .. })) {
+                receiver.stored();
+                answers.extend(receiver.drain_actions());
+            }
             let mut to_tx = Vec::new();
-            for action in receiver.drain_actions() {
+            for action in answers {
                 match action {
                     Action::Send(bytes) => to_tx.extend_from_slice(&bytes),
                     other => heard.push(other),
@@ -1020,13 +1053,7 @@ mod tests {
         receiver.receive_bytes(&collect_sends(&sent[1..]));
 
         let heard = settle(&mut sender, &mut receiver);
-        assert!(heard.iter().all(|a| !matches!(a, Action::Error(_))), "{heard:?}");
-        assert!(heard.contains(&Action::TransferComplete {
-            filename: "test.bin".into(),
-            md5: Digest::of(file_data),
-            body: file_data.to_vec(),
-        }));
-        assert!(heard.contains(&Action::SendComplete));
+        assert_eq!(heard, vec![store(file_data), Action::Complete, Action::Complete]);
         assert_eq!((sender.state(), receiver.state()), (State::Complete, State::Complete));
     }
 
@@ -1048,9 +1075,10 @@ mod tests {
 
         sender.receive_bytes(&collect_sends(&heard));
         step(&mut sender, &mut receiver);
-        assert_eq!(receiver.state(), State::Complete);
+        assert_eq!(receiver.state(), State::Storing);
+        receiver.stored();
         step(&mut receiver, &mut sender);
-        assert_eq!(sender.drain_actions(), vec![Action::SendComplete]);
+        assert_eq!(sender.drain_actions(), vec![Action::Complete]);
     }
 
     // -- End-to-end with SLIP framing --
@@ -1073,17 +1101,10 @@ mod tests {
 
         step(&mut sender, &mut receiver);
 
-        let rx_actions = receiver.drain_actions();
-        let delivered = rx_actions.iter().find_map(|a| match a {
-            Action::TransferComplete { body, .. } => Some(body.clone()),
-            _ => None,
-        });
-        assert_eq!(delivered.as_deref(), Some(&file_data[..]));
-
-        // Manually relay FINACK to sender.
-        let finack_bytes = collect_sends(&rx_actions);
-        sender.receive_bytes(&finack_bytes);
-        let actions = sender.drain_actions();
-        assert!(actions.iter().any(|a| matches!(a, Action::SendComplete)));
+        let stored = Action::Store { filename: "hello.txt".into(), body: file_data.to_vec() };
+        assert_eq!(receiver.drain_actions(), vec![stored]);
+        receiver.stored();
+        step(&mut receiver, &mut sender);
+        assert_eq!(sender.drain_actions(), vec![Action::Complete]);
     }
 }
