@@ -238,6 +238,45 @@ async fn a_copy_of_a_message_has_the_bytes_of_the_original() {
 }
 
 #[tokio::test]
+async fn a_copy_of_a_message_carries_its_files() {
+    let t = TestBbs::new();
+    let original = urf_mail::Delivery {
+        msg_type: Bulletin,
+        from: testing::originator("W1AW"),
+        dst: to("WX", ""),
+        bid: None,
+        subject: "Weather".into(),
+        body: bytes::Bytes::from_static(b"Sunny"),
+        attachments: vec![
+            urf_mail::Attachment::new("map.gif".into(), "image/gif".into(), vec![1, 2]),
+            urf_mail::Attachment::new("notes.txt".into(), "text/plain".into(), "QRV".as_bytes()),
+        ],
+    };
+    t.messages.submit(original).await.unwrap();
+
+    let vk2dot = station::Id::parse("VK2DOT").unwrap();
+    t.bbs("N7LEM").copy_to(&name("WX/1"), &vk2dot, user("N7LEM")).await.unwrap();
+    let copy = t.messages.get_header(message::Id(2), Requester::Station).await.unwrap();
+    assert_eq!(
+        copy.attachments,
+        [
+            message::Attachment {
+                name: "map.gif".into(),
+                content_type: "image/gif".into(),
+                size: 2
+            },
+            message::Attachment {
+                name: "notes.txt".into(),
+                content_type: "text/plain".into(),
+                size: 3
+            },
+        ]
+    );
+    let files = t.messages.read_attachments(&copy, Requester::Station).await.unwrap();
+    assert_eq!(files, [vec![1, 2], b"QRV".to_vec()]);
+}
+
+#[tokio::test]
 async fn a_message_is_read_by_its_name() {
     let t = TestBbs::new();
     seed(&t.stores, Personal, "W1AW", "N7LEM", "Hello", "body text");
