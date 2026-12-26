@@ -11,7 +11,7 @@ use super::Handle;
 use urf::packet::wire::Malformed;
 use urf::port;
 use urf::service::{asked, well_formed};
-use urf::store::StoreError;
+use urf_store::StoreError;
 
 pub(crate) fn serve(path: &Path, mheard: Handle) -> std::io::Result<()> {
     stationd::sockets::serve(path, Server::builder().add_service(HeardServer::new(mheard)))

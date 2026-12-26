@@ -5,11 +5,11 @@
 //! Design: [mail-routing](/docs/messagesd/design/mail-routing.md)
 
 use urf::station;
-use urf::store::StoreError;
 use urf_config::AtCall;
 use urf_config::ForwardRemoteConfig;
 use urf_mail::ha::{Address, Continents};
 use urf_mail::message;
+use urf_store::StoreError;
 use userd_client::profile;
 
 #[derive(Debug, thiserror::Error)]

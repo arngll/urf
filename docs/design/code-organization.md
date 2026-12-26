@@ -323,6 +323,11 @@ What the programs share is in libraries, each with one subject:
   hierarchical addresses, the names of the files that messages are
   served as, and ABTP's keys and passwords.  It depends on `urf`, and
   nothing in `urf` names a message.
+- `urf-store`, at `store`, has what the services that keep a SQLite
+  database share: the thread that owns the connection, the check of a
+  schema's version, and the error a store returns.  messagesd, `userd`
+  and stationd, for the heard list, depend on it, so that `urf` and the
+  programs that keep no database do not build SQLite.
 - `urf-term`, the terminal discipline, as above.
 - What the Internet protocol programs share (message headers, the line
   reader and writer, TLS and serving), in a crate called
@@ -352,7 +357,7 @@ are those of the appendix's tables, tests included.
 | stationd `http` | 8,500 with the next row | `webd` |
 | stationd `rhp`, `upnp` | | Removed, with the configuration that turns them on.  Either can be brought back later if it is wanted |
 | stationd `chat`, `convers`, `hub`, `backlog` | 6,300 | `chatd` |
-| `urf::mail`, `urf::store` | 23,000 | `messagesd` for the stores and the BBS's rules; the forwarding protocols in their library; what the mail programs share in `urf-mail`, at `mail`; profiles and White Pages to `userd` |
+| `urf::mail`, `urf::store` | 23,000 | `messagesd` for the stores and the BBS's rules; what every store is built on in `urf-store`, at `store`; the forwarding protocols in their library; what the mail programs share in `urf-mail`, at `mail`; profiles and White Pages to `userd` |
 | `urf::identity`, `urf::auth` | | `userd`, with a client library for the programs that log a user in |
 | `urf::tty` | 2,850 | `urf-term` |
 | `urf::serve`, `urf::tls` | | The Internet library; stationd alone uses them today |

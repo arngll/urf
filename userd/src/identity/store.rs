@@ -3,7 +3,7 @@
 //! Design: [users](/docs/userd/design/users.md)
 
 use std::path::Path;
-use urf::store::actor::Reader;
+use urf_store::actor::Reader;
 
 use jiff::Timestamp;
 use rusqlite::{OptionalExtension, params};
@@ -11,8 +11,8 @@ use rusqlite::{OptionalExtension, params};
 use super::totp::{self, Kept, Outcome, SECRET_BYTES, Secret, Step};
 use super::{Argon2Hash, Credentials, Flags, Role, Roles};
 use urf::station;
-use urf::store::actor::DbActor;
-use urf::store::{StoreError, parse_db_timestamp};
+use urf_store::actor::DbActor;
+use urf_store::{StoreError, parse_db_timestamp};
 use userd_client::auth::Code;
 use userd_client::srp;
 
@@ -102,7 +102,7 @@ impl Handle {
             let roles = rows.map(|row| {
                 let name = row?;
                 name.parse::<Role>()
-                    .map_err(|_| urf::store::error::corrupt(format!("role {name:?}")))
+                    .map_err(|_| urf_store::error::corrupt(format!("role {name:?}")))
             });
             Ok(roles.collect::<Result<Roles, _>>()?)
         })

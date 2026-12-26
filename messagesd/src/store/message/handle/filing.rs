@@ -5,10 +5,10 @@ use messagesd_client::Refusal;
 use messagesd_client::message::{AreaCounts, AreaListing, Reference, Requester, Scope};
 use rusqlite::{OptionalExtension, Transaction, params};
 use urf::station;
-use urf::store::actor::Reader;
-use urf::store::column_usize;
-use urf::store::error::StoreError;
 use urf_mail::message::{self, Area, MadeArea, sequence};
+use urf_store::actor::Reader;
+use urf_store::column_usize;
+use urf_store::error::StoreError;
 
 use super::{
     Handle, Marking, add_place, area, do_get_header, do_mark, do_places, entries, number, readable,

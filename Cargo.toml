@@ -48,6 +48,7 @@ members = [
   "ssh",
   "stationd",
   "stationd/session",
+  "store",
   "telnet",
   "term",
   "timberwolf",
@@ -199,6 +200,7 @@ urf-forward = { path = "forward" }
 urf-isp = { path = "isp" }
 urf-mail = { path = "mail" }
 urf-protocol = { path = "urf/protocol" }
+urf-store = { path = "store" }
 urf-term = { path = "urf/term" }
 user-api = { path = "api/user" }
 userd = { path = "userd" }

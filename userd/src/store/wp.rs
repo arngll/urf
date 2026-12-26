@@ -8,8 +8,8 @@
 pub mod logic;
 
 use std::path::Path;
-use urf::store::actor::Reader;
-use urf::store::column_usize;
+use urf_store::actor::Reader;
+use urf_store::column_usize;
 
 use jiff::Timestamp;
 
@@ -18,11 +18,11 @@ use urf::station;
 use urf_mail::message;
 use userd_client::wp;
 
-use urf::store::error::StoreError;
-use urf::store::error::corrupt;
+use urf_store::error::StoreError;
+use urf_store::error::corrupt;
 
 use crate::store::schema;
-use urf::store::actor::DbActor;
+use urf_store::actor::DbActor;
 
 /// Handle to the SQLite WP store.
 #[derive(Clone)]

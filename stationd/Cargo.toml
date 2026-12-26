@@ -24,10 +24,11 @@ chatd-client.workspace = true
 internet-utils.workspace = true
 jiff = { workspace = true }
 async-trait = { workspace = true }
-urf = { workspace = true, features = ["store"] }
+urf.workspace = true
 urf-config.workspace = true
 urf-isp.workspace = true
 urf-mail.workspace = true
+urf-store.workspace = true
 urf-term.workspace = true
 winnow.workspace = true
 userd-client.workspace = true

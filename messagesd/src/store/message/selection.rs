@@ -284,7 +284,7 @@ fn last(n: usize, of: Clause) -> Clause {
     let Clause { filter: Filter { sql, mut params }, descending } = of;
     let order = if descending { "ASC" } else { "DESC" };
     let sql = format!("id IN (SELECT id FROM listed WHERE {sql} ORDER BY id {order} LIMIT ?)");
-    params.push(Value::from(urf::store::param_usize(n)));
+    params.push(Value::from(urf_store::param_usize(n)));
     Clause { filter: Filter { sql, params }, descending }
 }
 
@@ -354,7 +354,7 @@ fn status_sql(status: message::Status) -> &'static str {
 
 fn older_than(days: u32, now: Timestamp) -> Filter {
     match now.checked_sub(SignedDuration::from_hours(24 * i64::from(days))) {
-        Ok(before) => Filter::new("created < ?", vec![text(&urf::store::db_timestamp(before))]),
+        Ok(before) => Filter::new("created < ?", vec![text(&urf_store::db_timestamp(before))]),
         Err(_) => Filter::never(),
     }
 }
@@ -362,7 +362,7 @@ fn older_than(days: u32, now: Timestamp) -> Filter {
 fn since(date: jiff::civil::Date) -> Filter {
     match date.to_zoned_datetime(jiff::tz::TimeZone::UTC) {
         Ok(midnight) => {
-            Filter::new("created >= ?", vec![text(&urf::store::db_timestamp(midnight.timestamp()))])
+            Filter::new("created >= ?", vec![text(&urf_store::db_timestamp(midnight.timestamp()))])
         }
         Err(_) => Filter::never(),
     }

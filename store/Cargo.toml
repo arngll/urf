@@ -1,0 +1,25 @@
+[package]
+name = "urf-store"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "What the services that keep a SQLite database share: the actor that owns the connection, the version of a schema, and the error a store returns"
+
+[lints]
+workspace = true
+
+[features]
+test-util = ["dep:urf"]
+
+[dependencies]
+jiff.workspace = true
+log.workspace = true
+rusqlite.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+urf = { path = "../urf", default-features = false, optional = true }
+
+[dev-dependencies]
+tempfile.workspace = true
+urf = { path = "../urf", default-features = false }

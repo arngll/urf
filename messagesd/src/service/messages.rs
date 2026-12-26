@@ -14,8 +14,8 @@ use tokio_stream::Stream;
 use tonic::{Request, Response, Status};
 use urf::packet::wire::{Malformed, moment};
 use urf::station;
-use urf::store::StoreError;
 use urf_mail::message::{self, Entry, Header, Selection};
+use urf_store::StoreError;
 
 use super::{asked, well_formed};
 use crate::status;

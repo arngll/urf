@@ -7,7 +7,7 @@ use tokio::sync::mpsc::error::TrySendError;
 use tokio::sync::{mpsc, oneshot};
 
 use urf::station;
-use urf::store::StoreError;
+use urf_store::StoreError;
 use userd_client::sessions::{Lines, Number, Opening, Placed, Session, Terminal};
 
 use crate::store::numbers;

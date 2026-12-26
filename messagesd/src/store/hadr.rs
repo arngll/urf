@@ -11,7 +11,7 @@
 
 use std::path::Path;
 use std::time::Duration;
-use urf::store::actor::Reader;
+use urf_store::actor::Reader;
 
 use messagesd_client::fwd_history::{DestinationHistory, Outcome, PartnerStats};
 
@@ -19,10 +19,10 @@ use jiff::{SignedDuration, Timestamp};
 use rusqlite::{OptionalExtension, Transaction, params};
 use urf::station;
 
-use urf::store::error::StoreError;
+use urf_store::error::StoreError;
 
 use crate::store::schema;
-use urf::store::actor::DbActor;
+use urf_store::actor::DbActor;
 
 /// Minimum successes before a partner is eligible for selection.
 const MIN_SUCCESSES: u32 = 2;
@@ -291,7 +291,7 @@ fn score(stats: &PartnerStats) -> Option<f64> {
 /// reported as a corrupt row.
 fn id_column(column: &str, text: &str) -> rusqlite::Result<station::Id> {
     station::Id::parse(text)
-        .map_err(|e| urf::store::error::corrupt(format!("{column} {text:?}: {e}")))
+        .map_err(|e| urf_store::error::corrupt(format!("{column} {text:?}: {e}")))
 }
 
 fn column_u64(n: i64) -> rusqlite::Result<u64> {

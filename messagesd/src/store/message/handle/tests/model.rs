@@ -6,8 +6,8 @@ use jiff::{SignedDuration, Timestamp};
 use proptest::prelude::*;
 use proptest::test_runner::TestCaseError;
 use urf::station;
-use urf::store::error::StoreError;
 use urf_mail::message;
+use urf_store::error::StoreError;
 
 use super::super::Handle;
 use crate::store::Error;

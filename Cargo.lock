@@ -3510,6 +3510,7 @@ dependencies = [
  "urf-config",
  "urf-forward",
  "urf-mail",
+ "urf-store",
  "userd",
  "userd-client",
  "wildmatch",
@@ -6357,6 +6358,7 @@ dependencies = [
  "urf-forward",
  "urf-isp",
  "urf-mail",
+ "urf-store",
  "urf-term",
  "user-api",
  "userd",
@@ -7429,7 +7431,6 @@ dependencies = [
  "proptest",
  "prost",
  "prost-types",
- "rusqlite",
  "rustix 1.1.6",
  "serde",
  "serde_json",
@@ -7770,6 +7771,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "urf-store"
+version = "0.1.0"
+dependencies = [
+ "jiff",
+ "log",
+ "rusqlite",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "urf",
+]
+
+[[package]]
 name = "urf-telnet"
 version = "0.1.0"
 dependencies = [
@@ -7854,6 +7868,7 @@ dependencies = [
  "urf",
  "urf-config",
  "urf-mail",
+ "urf-store",
  "user-api",
  "userd-client",
 ]

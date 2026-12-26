@@ -30,9 +30,10 @@ thiserror.workspace = true
 tokio.workspace = true
 tokio-stream.workspace = true
 tonic.workspace = true
-urf = { workspace = true, features = ["store"] }
+urf.workspace = true
 urf-config.workspace = true
 urf-mail.workspace = true
+urf-store.workspace = true
 user-api.workspace = true
 userd-client.workspace = true
 
@@ -45,4 +46,5 @@ tempfile.workspace = true
 tokio = { workspace = true, features = ["test-util"] }
 urf = { workspace = true, features = ["test-util"] }
 urf-config = { workspace = true, features = ["test-util"] }
+urf-store = { workspace = true, features = ["test-util"] }
 userd-client = { workspace = true, features = ["test-util"] }

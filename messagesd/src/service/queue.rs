@@ -6,8 +6,8 @@ use messagesd_client::wire;
 use tonic::{Request, Response, Status};
 use urf::packet::wire::{Malformed, moment};
 use urf::station;
-use urf::store::StoreError;
 use urf_mail::message;
+use urf_store::StoreError;
 
 use super::{asked, well_formed};
 use crate::store::message::Handle;

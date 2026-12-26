@@ -10,7 +10,7 @@ mod processes_tests;
 
 use std::path::Path;
 
-use urf::store::{StoreError, db_path, opened};
+use urf_store::{StoreError, db_path, opened};
 
 use crate::identity;
 

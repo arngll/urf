@@ -6,8 +6,8 @@
 //! dedicated thread.  The `do_*` helper functions contain the actual SQL logic.
 
 use std::path::Path;
-use urf::store::actor::Reader;
-use urf::store::column_usize;
+use urf_store::actor::Reader;
+use urf_store::column_usize;
 
 use urf_mail::message;
 use userd_client::profile::Query;
@@ -17,12 +17,12 @@ use jiff::Timestamp;
 use rusqlite::{OptionalExtension, Transaction, params, params_from_iter};
 use urf::station;
 
-use urf::store::error::StoreError;
-use urf::store::parse_db_timestamp;
+use urf_store::error::StoreError;
+use urf_store::parse_db_timestamp;
 
 use crate::store::schema;
 use crate::store::wp::do_update;
-use urf::store::actor::DbActor;
+use urf_store::actor::DbActor;
 
 /// Handle to the SQLite profile store.
 #[derive(Clone)]
@@ -76,7 +76,7 @@ impl Handle {
                 "UPDATE profiles SET last_connected = ?1, connects_in = MIN(connects_in + 1, ?3) \
                  WHERE call = ?2",
             )?
-            .execute(params![urf::store::db_timestamp(now), call, u32::MAX])?;
+            .execute(params![urf_store::db_timestamp(now), call, u32::MAX])?;
             Ok::<(), StoreError>(())
         })
     }
@@ -200,7 +200,7 @@ fn upsert_profile(conn: &Transaction<'_>, p: &profile::Profile) -> Result<(), St
         p.expert,
         i64::from(p.page_len),
         p.last_connected.map_or_else(String::new, |at| at.to_string()),
-        urf::store::db_timestamp(p.created),
+        urf_store::db_timestamp(p.created),
         i64::from(p.connects_in),
     ])?;
     Ok(())
@@ -287,7 +287,7 @@ fn like_literal(text: &str) -> String {
 fn row_to_known(row: &rusqlite::Row<'_>) -> rusqlite::Result<profile::Known> {
     let call: String = row.get("call")?;
     let call = station::Callsign::new(&call)
-        .map_err(|e| urf::store::error::corrupt(format!("callsign {call:?}: {e}")))?;
+        .map_err(|e| urf_store::error::corrupt(format!("callsign {call:?}: {e}")))?;
     let homebbs = said(row, "homebbs", "homebbs_heard")?.and_then(|home| {
         let value = message::At::new(&home.value)?;
         Some(profile::Said { value, source: home.source })

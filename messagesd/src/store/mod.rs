@@ -11,7 +11,7 @@ mod processes_tests;
 use std::path::Path;
 
 use urf::station;
-use urf::store::{StoreError, db_path, opened};
+use urf_store::{StoreError, db_path, opened};
 
 pub use error::Error;
 

@@ -26,9 +26,9 @@ use rusqlite::{Transaction, params};
 use urf::port;
 use urf::station;
 use urf::stationd::heard::{Entry, Heard, Mode};
-use urf::store::actor::{DbActor, Reader};
-use urf::store::error::{StoreError, corrupt};
-use urf::store::{db_path, param_usize};
+use urf_store::actor::{DbActor, Reader};
+use urf_store::error::{StoreError, corrupt};
+use urf_store::{db_path, param_usize};
 
 mod schema;
 pub(crate) mod socket;
@@ -107,7 +107,7 @@ impl Handle {
         self.db.read(|conn| {
             Ok(conn
                 .prepare_cached("SELECT COUNT(*) FROM mheard")?
-                .query_row([], |row| row.get::<_, i64>(0).and_then(urf::store::column_usize))?)
+                .query_row([], |row| row.get::<_, i64>(0).and_then(urf_store::column_usize))?)
         })
     }
 }
@@ -121,7 +121,7 @@ fn do_update(conn: &Transaction<'_>, heard: &Heard) -> Result<(), StoreError> {
     let station = heard.id.to_string();
     let digis = heard.digis.iter().map(ToString::to_string).collect::<Vec<_>>().join(" ");
     let mode = String::from(heard.mode.as_char());
-    let timestamp = urf::store::db_timestamp(heard.timestamp);
+    let timestamp = urf_store::db_timestamp(heard.timestamp);
     let (frequency, locator) =
         (heard.frequency.as_deref().unwrap_or(""), heard.locator.as_deref().unwrap_or(""));
     // Try to update existing entry first (same port, station, mode).

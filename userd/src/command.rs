@@ -4,7 +4,7 @@ use std::path::PathBuf;
 
 use rand::CryptoRng;
 use urf::station;
-use urf::store::StoreError;
+use urf_store::StoreError;
 
 use crate::config::Config;
 use crate::identity;
@@ -60,7 +60,7 @@ pub fn add_sysop(
     operator: &station::Callsign,
     password: &str,
 ) -> Result<PathBuf, identity::Error> {
-    let path = urf::store::db_path(&config.storage, IDENTITIES)?;
+    let path = urf_store::db_path(&config.storage, IDENTITIES)?;
     let store = identity::store::Handle::open(&path)?;
     identity::add_sysop(&store, rng, &config.password_hash, operator, password)?;
     Ok(path)
@@ -71,13 +71,13 @@ pub fn set_totp(
     operator: &station::Callsign,
     secret: &Secret,
 ) -> Result<PathBuf, StoreError> {
-    let path = urf::store::db_path(&config.storage, IDENTITIES)?;
+    let path = urf_store::db_path(&config.storage, IDENTITIES)?;
     identity::store::Handle::open(&path)?.set_totp(operator, secret)?;
     Ok(path)
 }
 
 pub fn remove_totp(config: &Config, operator: &station::Callsign) -> Result<PathBuf, StoreError> {
-    let path = urf::store::db_path(&config.storage, IDENTITIES)?;
+    let path = urf_store::db_path(&config.storage, IDENTITIES)?;
     identity::store::Handle::open(&path)?.remove_totp(operator)?;
     Ok(path)
 }

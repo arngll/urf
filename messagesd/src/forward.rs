@@ -19,12 +19,12 @@ use messagesd_client::forward::{Call, Called, HousekeepingResult, Queued, Queuin
 use messagesd_client::fwd_history::Outcome;
 use tokio::sync::{mpsc, oneshot};
 use urf::station;
-use urf::store::StoreError;
 use urf::time::Clock;
 use urf_config::{AutofwdConfig, WpConfig};
 use urf_forward::fbb::sid::Offer;
 use urf_mail::Delivery;
 use urf_mail::message;
+use urf_store::StoreError;
 use userd_client::sessions::Sessions;
 use userd_client::{profile, wp};
 

@@ -27,7 +27,6 @@ use crate::sysop::Hold;
 use messagesd_client::delivery::Accepted;
 use messagesd_client::forward::{HousekeepingResult, Partner};
 use urf::station;
-use urf::store::StoreError;
 use urf_config::FilterResult;
 use urf_config::ForwardRemoteConfig;
 use urf_config::MailConfig;
@@ -35,6 +34,7 @@ use urf_forward::fbb::proposal::Proposal;
 use urf_forward::session::TxEntry;
 use urf_mail::Delivery;
 use urf_mail::message;
+use urf_store::StoreError;
 use userd_client::profile;
 
 struct Scheduled {

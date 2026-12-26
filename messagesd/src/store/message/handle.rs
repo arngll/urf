@@ -23,12 +23,12 @@ use messagesd_client::message::{
     Category, Found, Reference, Requester, Scope, Sequence, SequenceMark, Traffic,
 };
 use urf::station;
-use urf::store::actor::{DbActor, Reader};
-use urf::store::error::StoreError;
-use urf::store::error::corrupt;
-use urf::store::{column_usize, param_usize, parse_db_timestamp};
 use urf_mail::message;
 use urf_mail::message::sequence;
+use urf_store::actor::{DbActor, Reader};
+use urf_store::error::StoreError;
+use urf_store::error::corrupt;
+use urf_store::{column_usize, param_usize, parse_db_timestamp};
 
 pub(super) mod filing;
 
@@ -125,7 +125,7 @@ impl Handle {
         self.db.write(move |tx| {
             do_enqueue_for_remotes(tx, msg_id, &remotes, now)?;
             tx.prepare_cached("UPDATE message_headers SET routed_at = ?1 WHERE id = ?2")?
-                .execute(params![urf::store::db_timestamp(now), i64::from(msg_id.0)])?;
+                .execute(params![urf_store::db_timestamp(now), i64::from(msg_id.0)])?;
             Ok::<(), StoreError>(())
         })
     }
@@ -245,8 +245,8 @@ impl Handle {
                 "UPDATE message_headers SET read_at = ?1, forwarded_at = ?2 WHERE id = ?3",
             )?
             .execute(params![
-                read_at.map(urf::store::db_timestamp),
-                forwarded_at.map(urf::store::db_timestamp),
+                read_at.map(urf_store::db_timestamp),
+                forwarded_at.map(urf_store::db_timestamp),
                 i64::from(id.0)
             ])?;
             Ok(())
@@ -494,7 +494,7 @@ impl Handle {
             "SELECT * FROM headers WHERE msg_type = 'B' AND killed = 0 \
              AND NOT {EMAIL_DST} AND created >= ? ORDER BY id ASC"
         );
-        let since = Value::Text(urf::store::db_timestamp(since));
+        let since = Value::Text(urf_store::db_timestamp(since));
         self.db.read(move |conn| headers(conn, &sql, vec![since]))
     }
 
@@ -792,7 +792,7 @@ fn first_unused_bid(
 
 fn record_bid(tx: &Transaction<'_>, bid: &message::Bid, created: Timestamp) -> Result<(), Error> {
     tx.prepare_cached("INSERT INTO msg_bids (bid, created) VALUES (?1, ?2)")
-        .and_then(|mut stmt| stmt.execute(params![bid.as_str(), urf::store::db_timestamp(created)]))
+        .and_then(|mut stmt| stmt.execute(params![bid.as_str(), urf_store::db_timestamp(created)]))
         .map(drop)
         .map_err(|e| match e {
             rusqlite::Error::SqliteFailure(f, _)
@@ -832,7 +832,7 @@ fn insert_message(
         bid.as_str(),
         new.subject,
         param_usize(body.len()),
-        urf::store::db_timestamp(new.created),
+        urf_store::db_timestamp(new.created),
         new.held,
     ])?;
     for area in message::areas_of(&from.as_str().into(), &dst.clone().into()) {
@@ -874,7 +874,7 @@ fn do_mark(tx: &Transaction<'_>, id: message::Id, marking: Marking) -> Result<()
         Marking::Unkill => set(tx, id, "killed", false)?,
         Marking::Hold => set(tx, id, "held", true)?,
         Marking::Release => set(tx, id, "held", false)?,
-        Marking::Read(at) => set(tx, id, "read_at", urf::store::db_timestamp(at))?,
+        Marking::Read(at) => set(tx, id, "read_at", urf_store::db_timestamp(at))?,
         Marking::Unread => set(tx, id, "read_at", Null)?,
     }
     Ok(())
@@ -1198,7 +1198,7 @@ fn do_enqueue_for_remotes(
     remotes: &[station::Id],
     now: Timestamp,
 ) -> Result<(), StoreError> {
-    let now = urf::store::db_timestamp(now);
+    let now = urf_store::db_timestamp(now);
     for remote in remotes {
         tx.prepare_cached(
             "INSERT OR IGNORE INTO send_queue (remote_id, msg_id, created) \
@@ -1223,7 +1223,7 @@ fn do_confirm_sent(
         .query_row(params![i64::from(msg_id.0)], |row| row.get(0))?;
 
     if remaining == 0 {
-        let now = urf::store::db_timestamp(now);
+        let now = urf_store::db_timestamp(now);
         tx.prepare_cached(
             "UPDATE message_headers SET forwarded_at = ?1 \
              WHERE id = (SELECT id FROM headers \
@@ -1282,7 +1282,7 @@ fn headers(
 }
 
 fn expired_query(lifetimes: &Lifetimes) -> (String, Vec<Value>) {
-    let at = |t: Timestamp| Value::Text(urf::store::db_timestamp(t));
+    let at = |t: Timestamp| Value::Text(urf_store::db_timestamp(t));
     let mut params = vec![at(lifetimes.personal), at(lifetimes.traffic)];
     let mut cases = String::new();
     for (column, named) in [

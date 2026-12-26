@@ -4,8 +4,8 @@ use std::num::NonZeroU64;
 
 use rusqlite::{Transaction, params};
 
-use urf::store::actor::{DbActor, Reader};
-use urf::store::error::{StoreError, corrupt};
+use urf_store::actor::{DbActor, Reader};
+use urf_store::error::{StoreError, corrupt};
 use userd_client::sessions::Number;
 
 #[derive(Clone)]

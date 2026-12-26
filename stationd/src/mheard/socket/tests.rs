@@ -8,7 +8,7 @@ use urf::dial::Address;
 use urf::station::testing::id;
 use urf::stationd::heard::{self, Entry, List, Mode};
 use urf::stationd::testing::heard::entry;
-use urf::store::actor::DbActor;
+use urf_store::actor::DbActor;
 
 struct Station {
     mheard: Handle,

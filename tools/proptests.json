@@ -1365,7 +1365,7 @@
     "round_trip": "stationd-session station_socket::tty::tests::a_terminal_comes_back",
     "never_panics": "stationd-session station_socket::tty::tests::any_terminal_parses_or_is_refused"
   },
-  "urf/src/store/actor.rs::DbActor": {
+  "store/src/actor.rs::DbActor": {
     "not_a_codec": "read and write run a query on the database; they parse nothing"
   }
 }

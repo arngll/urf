@@ -399,7 +399,7 @@ messages.
 
 `messagesd`'s own message store has the database, and its errors are its
 own.  A method that can refuse a request returns `store::Error`, which
-holds either a `Refusal` or a `urf::store::StoreError`, and one that can
+holds either a `Refusal` or a `urf_store::StoreError`, and one that can
 only fail returns `StoreError`.  The service turns a refusal into a status
 with a code and the details that the client needs to make the same
 `Refusal` again, and any `StoreError` into an internal error with its

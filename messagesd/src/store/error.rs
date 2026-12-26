@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: ISC
 
 use messagesd_client::Refusal;
-use urf::store::StoreError;
+use urf_store::StoreError;
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {

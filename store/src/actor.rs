@@ -20,7 +20,7 @@ use std::time::Duration;
 
 use rusqlite::{CachedStatement, Connection, Params, Row, Transaction, TransactionBehavior};
 
-use crate::store::error::StoreError;
+use crate::error::StoreError;
 
 /// Channel capacity for the actor's request queue.
 const CHANNEL_CAPACITY: usize = 256;

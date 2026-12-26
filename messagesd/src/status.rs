@@ -2,7 +2,7 @@
 
 use messagesd_client::wire;
 use tonic::Status;
-use urf::store::StoreError;
+use urf_store::StoreError;
 
 use crate::{forward, routing, store};
 

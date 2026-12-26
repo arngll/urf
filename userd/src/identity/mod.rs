@@ -44,7 +44,7 @@ pub struct Proven {
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
     #[error("identity store: {0}")]
-    Store(#[from] urf::store::StoreError),
+    Store(#[from] urf_store::StoreError),
     #[error("an empty password logs nobody in")]
     EmptyPassword,
     #[error("password hashing: {0}")]

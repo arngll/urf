@@ -13,7 +13,6 @@
 //!   serving and dialing a tonic service, the session interface's terms,
 //!   the packet.v1 client, the wait before trying again, tracing, and
 //!   signals.
-//! - [`store`]: the SQLite actor and what every store shares.
 //! - [`circuit`], [`session`], [`monitor`]: a program's end of
 //!   a circuit, routing a circuit to a session, and showing and keeping
 //!   monitored frames.
@@ -68,9 +67,6 @@ mod sync;
 pub mod telemetry;
 #[cfg(feature = "packet-api")]
 pub mod transport;
-
-#[cfg(feature = "store")]
-pub mod store;
 
 #[cfg(feature = "full")]
 pub mod calls;

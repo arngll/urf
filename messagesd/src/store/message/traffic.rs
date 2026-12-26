@@ -8,10 +8,10 @@ use messagesd_client::message::{Reference, Requester};
 use messagesd_client::traffic::{Act, Disposition, Period, Radiogram, Report, Step};
 use rusqlite::{Row, Transaction, params};
 use urf::station::Callsign;
-use urf::store::actor::Reader;
-use urf::store::error::{StoreError, corrupt};
-use urf::store::parse_db_timestamp;
 use urf_mail::message::{self, Type};
+use urf_store::actor::Reader;
+use urf_store::error::{StoreError, corrupt};
+use urf_store::parse_db_timestamp;
 
 use super::handle::filing::place_by_header;
 use super::handle::{Handle, entries, readable};
@@ -190,7 +190,7 @@ fn do_record(
     )?
     .execute(params![
         header.id.0,
-        urf::store::db_timestamp(step.at),
+        urf_store::db_timestamp(step.at),
         step.handler.as_str(),
         act,
         line,

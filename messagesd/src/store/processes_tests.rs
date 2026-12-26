@@ -5,8 +5,8 @@ use std::time::Duration;
 
 use messagesd_client::fwd_history::Outcome;
 use urf::station;
-use urf::store::testing::{STATIONS, WRITERS, Writer, at, rounds, run_writers, station};
 use urf_mail::message;
+use urf_store::testing::{STATIONS, WRITERS, Writer, at, rounds, run_writers, station};
 
 use super::Stores;
 

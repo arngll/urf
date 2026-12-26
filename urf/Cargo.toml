@@ -4,10 +4,10 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
-description = "What every urf program shares: domain types, circuits, the attachment to packetd, identity, stores and plumbing"
+description = "What every urf program shares: domain types, circuits, the attachment to packetd, identity and plumbing"
 
 [features]
-default = ["full", "store"]
+default = ["full"]
 telemetry = [
     "dep:log",
     "dep:opentelemetry",
@@ -77,7 +77,6 @@ full = [
 ]
 # Fixtures for other crates' tests.
 test-util = ["dep:proptest", "rustix?/event"]
-store = ["dep:jiff", "dep:rusqlite", "dep:tokio"]
 fuzz = ["full"]
 
 [dependencies]
@@ -103,7 +102,6 @@ port-file = { workspace = true, optional = true }
 proptest = { workspace = true, optional = true }
 prost-types = { workspace = true, optional = true }
 tonic-types = { workspace = true, optional = true }
-rusqlite = { workspace = true, optional = true }
 rustix = { workspace = true, optional = true, features = ["net", "stdio"] }
 serde.workspace = true
 serde_json = { workspace = true, optional = true }

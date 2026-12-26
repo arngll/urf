@@ -2,8 +2,8 @@
 
 use std::path::Path;
 
-use urf::store::testing::{STATIONS, WRITERS, Writer, at, rounds, run_writers, station};
 use urf_mail::message;
+use urf_store::testing::{STATIONS, WRITERS, Writer, at, rounds, run_writers, station};
 use userd_client::profile::Change;
 use userd_client::wp;
 

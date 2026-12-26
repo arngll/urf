@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use jiff::Timestamp;
 
-use crate::station;
+use urf::station;
 
 pub const STATIONS: usize = 50;
 pub const WRITERS: usize = 2;

@@ -86,7 +86,7 @@ read-modify-write runs inside one, as does the creation of the schema
 when a store is opened.  Each process has one connection per database,
 on the `DbActor` thread.
 
-`urf/src/store/actor.rs` opens every store.  It first installs a busy
+`store/src/actor.rs` opens every store.  It first installs a busy
 handler that sleeps 10 ms and asks SQLite to try again, with no limit on
 the number of tries.  The lock is held by another of the station's
 programs for the length of one transaction, and the kernel releases it
