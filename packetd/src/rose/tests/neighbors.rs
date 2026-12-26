@@ -201,3 +201,72 @@ fn a_restart_request_on_a_link_at_another_address_leaves_the_calls_with_the_neig
     assert_eq!((before, r.heard()), (1, vec![]));
     assert_eq!(state_of(&rose, r.via), Some(with_calls(1)));
 }
+
+const TAKEN_BY_THE_LINK: usize = 8;
+const KEPT_FOR_A_LINK: usize = 1024;
+
+fn given_up(rose: &super::super::Rose) -> NeighborState {
+    let until = rose.now + crate::config::OUT_OF_ORDER;
+    NeighborState { out_of_order_until: Some(until), ..NOT_ASKED }
+}
+
+#[test]
+fn a_neighbor_that_takes_none_of_the_diagnostics_it_causes_is_out_of_order_once_1025_wait() {
+    let (mut rose, l, r) = switching();
+    accepted_from_l_to_r(&mut rose, &l, &r);
+    let now = rose.now;
+    for _ in 0..TAKEN_BY_THE_LINK + KEPT_FOR_A_LINK {
+        r.sends_octets(&mut rose, &[0x30, 0x05, 0x0B]);
+    }
+    step_at(&mut rose, now);
+    assert!(!r.link.gone());
+    assert_eq!(state_of(&rose, r.via), Some(with_calls(1)));
+    assert_eq!(l.heard(), vec![]);
+
+    r.sends_octets(&mut rose, &[0x30, 0x05, 0x0B]);
+    step_at(&mut rose, now);
+    assert!(r.link.gone());
+    assert_eq!(state_of(&rose, r.via), Some(given_up(&rose)));
+    assert_eq!(l.heard(), vec![cleared_here(lci(7), Cause::OutOfOrder, 0, &here())]);
+}
+
+#[test]
+fn a_neighbor_that_takes_none_of_the_rrs_of_a_switched_call_is_out_of_order_once_1025_wait() {
+    let (mut rose, l, r) = switching();
+    accepted_from_l_to_r(&mut rose, &l, &r);
+    let now = rose.now;
+    for _ in 0..TAKEN_BY_THE_LINK + KEPT_FOR_A_LINK {
+        l.sends_octets(&mut rose, &[0x10, 0x07, 0x01]);
+    }
+    step_at(&mut rose, now);
+    assert!(!r.link.gone());
+
+    l.sends_octets(&mut rose, &[0x10, 0x07, 0x01]);
+    step_at(&mut rose, now);
+    assert!(r.link.gone());
+    assert!(!l.link.gone());
+    assert_eq!(l.heard(), vec![cleared_here(lci(7), Cause::OutOfOrder, 0, &here())]);
+}
+
+#[test]
+fn what_waits_for_a_neighbors_link_to_come_up_and_restart_is_held_to_the_same_limit() {
+    let (mut rose, mgmt_rx) = with_routes_through(&[]);
+    let l = Neighbor::linked(&mut rose, "N0L");
+    rose.routes.add(address(THERE).prefix(10), named("N0R"));
+    l.sends(&mut rose, &call_request(lci(7), "2080123456", "N7LEM"));
+    let r = link_placed(&mgmt_rx).expect("a link placed for the call");
+    let now = rose.now;
+    let restart_and_call_requests = 2;
+    for _ in 0..KEPT_FOR_A_LINK - restart_and_call_requests {
+        l.sends_octets(&mut rose, &[0x10, 0x07, 0x23, 0x01]);
+    }
+    step_at(&mut rose, now);
+    assert!(!r.link.gone());
+    assert_eq!(l.heard(), vec![]);
+
+    l.sends_octets(&mut rose, &[0x10, 0x07, 0x23, 0x01]);
+    step_at(&mut rose, now);
+    assert!(r.link.gone());
+    assert_eq!(state_of(&rose, r.via), Some(given_up(&rose)));
+    assert_eq!(l.heard(), vec![cleared_here(lci(7), Cause::OutOfOrder, 0, &here())]);
+}
