@@ -4146,6 +4146,7 @@ fn a_session_is_given_the_figures_of_its_link() {
         call: None,
         through: None,
         resets: 0,
+        closed: None,
     };
     assert_eq!(session.figures(), both_out);
 

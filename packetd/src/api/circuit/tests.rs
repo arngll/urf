@@ -643,6 +643,7 @@ async fn a_circuits_figures_are_what_crossed_the_stream_and_what_its_link_report
         call: None,
         through: None,
         resets: 1,
+        closed: None,
     });
     up.says(text("73"));
     assert_eq!(client.reads().await, read("73"));
@@ -721,4 +722,67 @@ async fn a_circuit_that_has_closed_keeps_its_figures_for_as_long_as_it_is_kept()
     link.send_closed(Closed::Normal);
     let up = Up { circuit, link: session::attach().0 };
     assert_eq!(up.status().await.figures.frames_sent, 5);
+}
+
+impl<P: Rings> Up<P> {
+    fn ends(self, unread: Vec<Received>, why: Closed) -> Self {
+        let Self { circuit, link } = self;
+        link.finish(unread, why);
+        Self { circuit, link: session::attach().0 }
+    }
+
+    async fn ended(&self) -> (State, Option<Cause<P::Ended>>) {
+        let CircuitStatus { state, ended, .. } = self.status().await;
+        (state, ended)
+    }
+}
+
+#[tokio::test]
+async fn a_circuits_status_says_why_it_ended_while_its_client_has_data_to_read() {
+    let up = ax25_up();
+    let mut client = up.attach().await;
+    for unread in ["one", "two", "three"] {
+        up.says(text(unread));
+    }
+    assert_eq!(up.ended().await, (State::Connected, None));
+
+    let up = up.ends(vec![text("four")], Closed::Timeout);
+    let timed_out = Cause::Protocol(ax25::wire::Ended::TimedOut);
+    assert_eq!(up.ended().await, (State::Closed, Some(timed_out.clone())));
+    for unread in ["one", "two", "three"] {
+        assert_eq!(client.reads().await, read(unread));
+    }
+    assert_eq!(up.ended().await, (State::Closed, Some(timed_out.clone())));
+    assert_eq!(client.reads().await, read("four"));
+    client.closes(timed_out).await;
+}
+
+#[tokio::test]
+async fn an_aborted_circuits_status_says_so_while_its_client_has_data_to_read() {
+    let up = ax25_up();
+    let mut client = up.attach().await;
+    for unread in ["one", "two", "three"] {
+        up.says(text(unread));
+    }
+    assert_eq!(up.circuit.abort(None).await, Ok(Found::Live));
+    let up = up.ends(Vec::new(), Closed::Normal);
+    let aborted = Cause::Local(Local::Aborted);
+    assert_eq!(up.ended().await, (State::Closed, Some(aborted.clone())));
+    for unread in ["one", "two", "three"] {
+        assert_eq!(client.reads().await, read(unread));
+    }
+    client.closes(aborted).await;
+}
+
+#[tokio::test]
+async fn a_rose_circuits_status_has_the_cause_it_was_cleared_with_before_its_client_attaches() {
+    let up = rose_up();
+    let cleared = Closed::Cleared { cause: 0x09, diagnostic: 7, failed_at: None, local: false };
+    let up = up.ends(vec![text("73")], cleared);
+    let cause = rose::wire::Cause { cause: 0x09, diagnostic: 7 };
+    let ended = Cause::Protocol(rose::wire::Cleared { cause, local: false, failed_at: None });
+    assert_eq!(up.ended().await, (State::Closed, Some(ended.clone())));
+    let mut client = up.attach().await;
+    assert_eq!(client.reads().await, read("73"));
+    client.closes(ended).await;
 }

@@ -731,6 +731,64 @@ async fn what_came_before_this_side_hung_up_is_read_and_then_that_the_circuit_cl
     assert_eq!(circuit.recv().await, Ok(Received::Closed(Close::normal())));
 }
 
+const TWELVE: [&str; 12] =
+    ["one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "11", "12"];
+
+async fn called_with_twelve_packets_unread() -> (Recorder, Circuit, Protocol) {
+    let (packetd, circuit, protocol) = called_in_memory().await;
+    packetd.figures_as(Some(Figures::default()));
+    for data in TWELVE {
+        packetd.send_on(0, data.into());
+    }
+    (packetd, circuit, protocol)
+}
+
+async fn seconds_until_given_up(sender: &crate::circuit::Sender) -> u64 {
+    let began = tokio::time::Instant::now();
+    let nothing = sender.unless_given_up(std::future::pending::<()>());
+    let given_up = tokio::time::timeout(Duration::from_secs(600), nothing).await;
+    assert_eq!(given_up, Ok(None));
+    began.elapsed().as_secs()
+}
+
+async fn reads_all_twelve_and_the_timeout(circuit: &mut Circuit, between: Duration) {
+    for data in TWELVE {
+        tokio::time::sleep(between).await;
+        assert_eq!(circuit.recv().await, Ok(Received::Data(data.into())));
+    }
+    let timed_out = Close { reason: Reason::Timeout, detail: String::new() };
+    assert_eq!(circuit.recv().await, Ok(Received::Closed(timed_out)));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_circuit_that_ends_is_ended_within_half_a_minute_for_a_program_that_reads_nothing() {
+    let (packetd, mut circuit, _protocol) = called_with_twelve_packets_unread().await;
+    tokio::time::sleep(Duration::from_secs(610)).await;
+    assert_eq!(circuit.send(Bytes::from_static(b"up")).await, Ok(()));
+
+    packetd.netrom_ends(0, TIMED_OUT);
+    assert_eq!(seconds_until_given_up(&circuit.sender()).await, 20 + 60);
+    let late = circuit.send(Bytes::from_static(b"late")).await;
+    assert_eq!(late, Err(crate::circuit::Error::Disconnected));
+    reads_all_twelve_and_the_timeout(&mut circuit, Duration::ZERO).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_circuit_that_packetd_no_longer_has_is_ended_for_a_program_that_reads_nothing() {
+    let (packetd, mut circuit, _protocol) = called_with_twelve_packets_unread().await;
+    packetd.netrom_ends(0, TIMED_OUT);
+    packetd.forgets(0);
+    assert_eq!(seconds_until_given_up(&circuit.sender()).await, 30 + 60);
+    reads_all_twelve_and_the_timeout(&mut circuit, Duration::ZERO).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_program_that_reads_a_packet_a_minute_is_given_all_that_came_before_the_close() {
+    let (packetd, mut circuit, _protocol) = called_with_twelve_packets_unread().await;
+    packetd.netrom_ends(0, TIMED_OUT);
+    reads_all_twelve_and_the_timeout(&mut circuit, Duration::from_secs(60)).await;
+}
+
 #[tokio::test]
 async fn a_client_that_has_just_attached_waits_until_packetds_ports_are_known() {
     let address = serve_at(Double::default()).await;

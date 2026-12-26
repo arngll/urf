@@ -149,3 +149,18 @@ async fn a_session_that_stops_hearing_lets_go_of_a_circuit_with_input_it_has_not
     attachment.hearing.abort();
     assert!(tokio::time::timeout(HOLD, &mut typing).await.is_ok());
 }
+
+#[tokio::test(start_paused = true)]
+async fn a_session_that_reads_no_input_is_hung_up_on_a_minute_after_its_circuit_ends() {
+    let (attachment, far) = attached(Duration::ZERO);
+    let typing = async { while far.send(Bytes::from_static(b"more\r")).await.is_ok() {} };
+    assert!(tokio::time::timeout(Duration::from_secs(600), typing).await.is_err());
+    assert!(!attachment.hung_up.is_cancelled());
+
+    let gone = tokio::time::Instant::now();
+    drop(far);
+    let hung_up = attachment.hung_up.cancelled();
+    let hung_up = tokio::time::timeout(Duration::from_secs(600), hung_up).await;
+    hung_up.expect("the session is hung up on");
+    assert_eq!(gone.elapsed().as_secs(), 60);
+}

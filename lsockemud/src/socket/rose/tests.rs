@@ -1223,6 +1223,7 @@ fn circuit_status() -> CircuitStatus<Rose> {
             ..Figures::default()
         },
         call: None,
+        ended: None,
     }
 }
 

@@ -3141,6 +3141,7 @@ fn a_session_is_given_the_figures_of_its_call() {
         call: Some(quiet),
         through: None,
         resets: 0,
+        closed: None,
         frames: Frames { sent: 4, again: 0, received: 1, rejects: 0, heard: Some(start) },
         sending: Sending {
             round_trip: None,

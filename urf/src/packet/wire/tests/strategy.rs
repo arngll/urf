@@ -904,9 +904,19 @@ fn protocol_objects<P: Sample>() -> impl Strategy<Value = ProtocolObjects<P>> {
         P::established(),
         figures(),
         P::call(),
+        prop::option::of(any_cause(P::ended())),
     )
         .prop_map(
-            |((number, inbound, attached), circuit, state, since, established, figures, call)| {
+            |(
+                (number, inbound, attached),
+                circuit,
+                state,
+                since,
+                established,
+                figures,
+                call,
+                ended,
+            )| {
                 CircuitStatus {
                     number,
                     circuit: circuit.map(Circuit::new),
@@ -917,6 +927,7 @@ fn protocol_objects<P: Sample>() -> impl Strategy<Value = ProtocolObjects<P>> {
                     established,
                     figures,
                     call,
+                    ended,
                 }
             },
         );

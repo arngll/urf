@@ -1157,6 +1157,7 @@ fn circuit_status() -> CircuitStatus<Ax25> {
         established,
         figures,
         call: None,
+        ended: None,
     }
 }
 

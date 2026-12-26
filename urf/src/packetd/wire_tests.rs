@@ -42,6 +42,7 @@ fn established<P: Protocol>(inbound: bool, established: P::Established) -> Circu
         established,
         figures: Figures::default(),
         call: None,
+        ended: None,
     }
 }
 

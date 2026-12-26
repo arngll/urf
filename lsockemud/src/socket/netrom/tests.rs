@@ -724,6 +724,7 @@ fn circuit_status() -> CircuitStatus<Netrom> {
             ..Figures::default()
         },
         call: None,
+        ended: None,
     }
 }
 

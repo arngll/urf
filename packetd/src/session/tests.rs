@@ -180,6 +180,18 @@ async fn a_session_knows_its_link_has_ended_before_it_has_read_that_it_has() {
     assert_eq!(session.recv().await, Some(data(b"x")));
 }
 
+#[test]
+fn the_figures_say_why_a_link_ended_while_its_session_has_data_to_read() {
+    let (attachment, mut session) = attach();
+    let figures = Figures { resets: 3, ..Figures::default() };
+    attachment.report_figures(figures);
+    fill(&attachment);
+    assert_eq!(session.figures(), figures);
+    attachment.finish(vec![data(b"kept")], Closed::Timeout);
+    assert_eq!(session.figures(), Figures { closed: Some(Closed::Timeout), ..figures });
+    assert_eq!(session.try_recv(), Some(data(b"x")));
+}
+
 #[tokio::test]
 async fn a_writer_waits_for_room_until_the_link_has_taken_something() {
     use futures_util::FutureExt;

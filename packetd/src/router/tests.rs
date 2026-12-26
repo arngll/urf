@@ -2010,6 +2010,7 @@ fn a_session_is_given_the_figures_of_its_circuit() {
         call: None,
         through: Some(link_to(via)),
         resets: 0,
+        closed: None,
     };
     assert_eq!(caller.figures(), window_full);
 
