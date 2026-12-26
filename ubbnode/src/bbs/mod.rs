@@ -253,7 +253,7 @@ impl TextUi {
                 let steps = self.stack.run(line, session).await;
                 for evaluated in steps.iter().flatten() {
                     if let Control::Compose(composition) = &evaluated.control {
-                        self.collect = Some(Composer::new(composition.clone()));
+                        self.collect = Some(Composer::new(Composition::clone(composition)));
                     }
                 }
                 steps.into_iter().flat_map(crate::command::stack::print).collect()

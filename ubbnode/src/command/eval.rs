@@ -26,7 +26,7 @@ pub(crate) enum Control {
     Stay,
     Exit,
     Transition(Next),
-    Compose(Composition),
+    Compose(Box<Composition>),
 }
 
 impl Control {

@@ -468,7 +468,7 @@ async fn send(
     let (composition, placed) = bbs.compose(kind, dst).await.map_err(|e| store_error(&e))?;
     Ok(Evaluated {
         value: placed.map(|placed| Value::Text(placed_note(&placed))),
-        control: Control::Compose(composition),
+        control: Control::Compose(Box::new(composition)),
     })
 }
 
@@ -630,7 +630,10 @@ async fn reply(
                 composition.dst,
                 composition.subject.as_deref().unwrap_or_default()
             );
-            Ok(Evaluated { value: Some(Value::Text(said)), control: Control::Compose(composition) })
+            Ok(Evaluated {
+                value: Some(Value::Text(said)),
+                control: Control::Compose(Box::new(composition)),
+            })
         }
         Err(ServiceError::Messagesd(why)) => {
             format::refused(&why, Command::Reply).map(Evaluated::text)

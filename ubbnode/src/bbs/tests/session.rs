@@ -459,7 +459,7 @@ async fn send_returns_the_message_it_begins() {
     let begun = Composition { kind: Bulletin, dst: to("WX", "NOAM"), subject: None };
     assert_eq!(
         send.run(&mut context, &mut state).await,
-        Ok(Evaluated { value: None, control: Control::Compose(begun) })
+        Ok(Evaluated { value: None, control: Control::Compose(Box::new(begun)) })
     );
 }
 
@@ -480,7 +480,7 @@ async fn reply_returns_the_message_it_begins_and_says_whom_it_answers() {
         reply.run(&mut context, &mut state).await,
         Ok(Evaluated {
             value: Some(Value::Text(said.to_owned())),
-            control: Control::Compose(begun)
+            control: Control::Compose(Box::new(begun))
         })
     );
 }
