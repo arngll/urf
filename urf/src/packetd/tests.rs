@@ -776,9 +776,10 @@ async fn a_circuit_that_ends_is_ended_within_half_a_minute_for_a_program_that_re
 #[tokio::test(start_paused = true)]
 async fn a_circuit_that_packetd_no_longer_has_is_ended_for_a_program_that_reads_nothing() {
     let (packetd, mut circuit, _protocol) = called_with_twelve_packets_unread().await;
+    tokio::time::sleep(Duration::from_secs(610)).await;
     packetd.netrom_ends(0, TIMED_OUT);
     packetd.forgets(0);
-    assert_eq!(seconds_until_given_up(&circuit.sender()).await, 30 + 60);
+    assert_eq!(seconds_until_given_up(&circuit.sender()).await, 20 + 60);
     reads_all_twelve_and_the_timeout(&mut circuit, Duration::ZERO).await;
 }
 

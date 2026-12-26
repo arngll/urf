@@ -204,6 +204,7 @@ async fn a_handler_tags_a_bulletin_and_takes_the_tag_off() {
     arrives(&t, Type::Bulletin, "PHILADELPHIA 215 555", 49).await;
     let mut w1aw = Session::handler(&t, "W1AW");
     w1aw.says("CLAIM 19147/1", "Message /19147/1 is not a radiogram.\n").await;
+    w1aw.says("CLAIM #1", "Message /19147/1 is not a radiogram.\n").await;
     w1aw.says("RADIOGRAM 19147/1", "Message /19147/1 tagged as a radiogram.\n").await;
     w1aw.says("CLAIM 19147/1", "Message /19147/1 claimed.\n").await;
     w1aw.says("UNRADIOGRAM 19147/1", "Message /19147/1 is no longer tagged as a radiogram.\n")

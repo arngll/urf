@@ -63,6 +63,11 @@ async fn circuit_stat_describes_a_circuit_from_its_answer_until_it_has_ended() {
         .await;
     assert!((before..=jiff::Timestamp::now()).contains(&status.since));
     assert!(status.figures.since_heard < SOON);
+    let call = status.call.expect("the link's timers");
+    assert_eq!((call.t1_left, call.t2_left, call.tries), (None, None, 0));
+    let nearly = |whole: Duration| whole - SOON..=whole;
+    assert!(nearly(Duration::from_secs(180)).contains(&call.t3_left.unwrap()));
+    assert!(nearly(Duration::from_secs(600)).contains(&call.idle_left.unwrap()));
     let expected = CircuitStatus {
         number: up.number,
         circuit: Some(up.circuit.clone()),
@@ -78,7 +83,7 @@ async fn circuit_stat_describes_a_circuit_from_its_answer_until_it_has_ended() {
             since_heard: status.figures.since_heard,
             ..Figures::default()
         },
-        call: None,
+        call: status.call,
         ended: None,
     };
     assert_eq!(status, expected);

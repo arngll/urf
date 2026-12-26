@@ -467,7 +467,7 @@ fn every_event_but_an_answer_leaves_the_negotiation_as_it_is() {
 
 #[test]
 fn a_link_that_asks_an_xid_counts_the_tries_of_the_xid() {
-    let mut ctx = station(Version::Auto);
+    let mut ctx = station(Version::V22Minus);
     let link = negotiating(&mut ctx);
     assert_eq!(link.tries(), 0);
     let (link, _) = link.handle(&mut ctx, Event::T1Expired);

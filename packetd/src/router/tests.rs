@@ -2486,14 +2486,15 @@ fn a_circuit_being_disconnected_as_idle_when_the_router_quiesces_says_it_is_stop
 
 #[test]
 fn a_circuit_the_far_end_ends_while_the_router_quiesces_says_what_the_far_end_did() {
-    for (opcode, why) in [
-        (Opcode::DisconnectRequest, session::Closed::Normal),
-        (Opcode::Reset, session::Closed::Reset),
+    let far_ends_circuit = (5, 9);
+    for (opcode, numbers, why) in [
+        (Opcode::DisconnectRequest, (0, 0), session::Closed::Normal),
+        (Opcode::Reset, far_ends_circuit, session::Closed::Reset),
     ] {
         let (mut router, small, _large, _frames) = test_router();
         let via = Via { id: id("VK2AAA"), port: small };
         let (circuit, _link, mut caller) = quiescing_with_text_out(&mut router, via);
-        router.on_local(via, &said_on(circuit, via, opcode, (0, 0), b""));
+        router.on_local(via, &said_on(circuit, via, opcode, numbers, b""));
         assert_eq!(told(&mut caller), vec![Received::Closed(why)], "{opcode:?}");
     }
 }

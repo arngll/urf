@@ -75,7 +75,8 @@ async fn the_relay_hangs_up_when_the_service_it_needs_is_away() {
     assert_eq!(checked.rest().await, "");
     assert!(checked.ended().await.success());
 
-    let station = Station::running().away(Service::Messagesd);
+    let with_a_bbs = Station::running().configured("services {\n    bbs {}\n}\n");
+    let station = with_a_bbs.away(Service::Messagesd);
     let mut open = relay(&station, OPEN).await;
     open.is_told("K1ABC\r\nsecret\r\n").await;
     assert_eq!(open.rest().await, "Password :\r\n");
@@ -99,6 +100,6 @@ async fn a_station_with_a_bbs_waits_for_the_partner_to_propose() {
     let mut relay = relay(&station, OPEN).await;
     relay.is_told("K1ABC\r\nsecret\r\n[FBB-7.00-FHB$]\r\n").await;
     assert_eq!(relay.says(">\r\n").await, "Password :\r\n[ubb-0.1.0-FHB$]\r\n>\r\n");
-    relay.is_told("FB P K1ABC NOAM N7LEM BID456 4 0\rF> 21\r").await;
+    relay.is_told("FB P K1ABC NOAM N7LEM BID456 4 0\rF> 99\r").await;
     assert_eq!(relay.says("\r").await, "FS +\r");
 }

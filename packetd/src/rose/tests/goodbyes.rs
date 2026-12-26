@@ -203,7 +203,7 @@ fn a_call_not_accepted_before_t1_runs_out_while_the_switch_quiesces_says_it_is_s
     let placed = rose.now;
     let (mut reader, writer) = place_call(&mut rose);
     writes(&mut rose, &writer, b"73");
-    let _ = r.heard();
+    let _ = (r.heard(), told(&mut reader));
 
     step_at(&mut rose, placed + Duration::from_secs(100));
     quiesces(&mut rose);

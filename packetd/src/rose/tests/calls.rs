@@ -65,7 +65,7 @@ fn a_call_being_cleared_is_awaiting_its_confirmation_until_t3_runs_out() {
     let (mut rose, r, reader, writer) = placed_with_an_idle_timeout();
     r.sends(&mut rose, &on(lci(1), PacketBody::CallAccepted));
     rose.now += SECOND;
-    writer.abort(None);
+    writer.disconnect().unwrap();
     settle(&mut rose);
     let clearing = in_state(CallState::AwaitingClearConfirmation, Some(rose.now + T3), None);
     assert_eq!(reader.figures().call, Some(clearing));

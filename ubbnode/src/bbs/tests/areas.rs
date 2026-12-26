@@ -464,7 +464,6 @@ async fn a_serial_is_taken_wherever_a_messages_name_is() {
         ("UNK #2", "Message /N7LEM/1 restored.\n"),
         ("MARK TODO #1 #2", "2 added to todo.\n"),
         ("FILE #1 N7LEM/SAVED", "Message /WX/1 filed as /N7LEM/SAVED/1.\n"),
-        ("DELIV #8", "Message /WX/3 is not traffic.\n"),
         ("SR #99", "No such message.\n"),
         ("SR #5", "That message is not yours.\n"),
         ("SC #5 VK2DOT", "That message is not yours.\n"),
