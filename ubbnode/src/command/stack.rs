@@ -242,7 +242,7 @@ impl CommandStack {
             };
         }
         let bound = Invocation { verb: &call.verb, params, quals, given: call.given.clone() };
-        if let Some((_, value)) = self.scoped(|(c, _)| c.name == bound.verb.name) {
+        if let Some((_, value)) = self.scoped(|(c, _)| c == bound.verb) {
             return Ok(Outcome::Value(Evaluated { value: value.clone(), control: Control::Stay }));
         }
         if let Some(expansion) = self.macros.expansion(&bound) {
@@ -260,7 +260,7 @@ impl CommandStack {
         &self,
         is: impl Fn(&&(Command, Option<Value>)) -> bool,
     ) -> Option<&(Command, Option<Value>)> {
-        self.scopes.iter().rev().find_map(|scope| scope.iter().find(&is))
+        self.scopes.last()?.iter().find(is)
     }
 
     fn placed(&self, value: Value, state: &session::State) -> Value {

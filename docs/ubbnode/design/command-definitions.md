@@ -539,7 +539,9 @@ definitions, so a macro shadows a builtin of the same name.  A later
 definition replaces an earlier one, and two macros may not accept the
 same truncation.  A call to a macro is resolved by its signature like a
 builtin's, and its body is evaluated in a scope where each parameter is
-bound to the value the call gave it.
+bound to the value the call gave it.  No other scope is looked in while
+the body runs.  If `TIDY` has a parameter `kill` and calls `CLEAN`, a
+`kill` in the body of `CLEAN` is still the command.
 
 At the prompt, each line of the body is evaluated and printed as if
 typed, with one prompt at the end, stopping where a line exits or fails.
@@ -575,9 +577,10 @@ In the `ubbnode` crate:
   a line.  `run` reads and evaluates it without printing, for the BBS,
   which takes the message that SEND or REPLY began from the results before
   it prints them.  The stack owns the session's macros, which are looked
-  up after the scopes and before the parsers.  A body's scope is pushed
-  while it runs and popped after.  A step that fails, leaves, or reaches
-  the limit ends the body and every body around it.
+  up after the scope of the body that is running and before the parsers.
+  A body's scope is pushed while it runs and popped after.  A step that
+  fails, leaves, or reaches the limit ends the body and every body around
+  it.
 - `command::definitions_parser::DefinitionsParser`: a `CommandParser`
   over a definitions list and the command set bound to it.
 
