@@ -598,6 +598,8 @@ async fn handle_next_save(
 
 #[cfg(test)]
 mod tests {
+    use urf_config::{AbtpPartner, ForwardRemoteConfig, Forwarding};
+
     use super::*;
 
     #[tokio::test]
@@ -640,6 +642,81 @@ mod tests {
         let header = ts.messagesd.messages.get_header(one, Requester::Station).await.unwrap();
         assert_eq!((header.held(), header.killed), (true, true));
         assert_eq!(asked_of(&state, message::Id(7), Action::Hold).await, StatusCode::NOT_FOUND);
+    }
+
+    async fn page_about(partner: ForwardRemoteConfig) -> String {
+        let remote = partner.id;
+        let mut config = urf_config::testing::config_with_bbs();
+        let mail = config.services.as_mut().and_then(|services| services.bbs.as_mut()).unwrap();
+        mail.forward_remotes = vec![partner.clone()];
+        let (ts, _cancel) = testkit::messagesd::spawn_station_with_config(config);
+        let forward = ts.messagesd.forward(&[partner]);
+        let state = HttpState { forward, ..crate::test_util::state_for(&ts) };
+        let sysop = SysopAuth {
+            node_id: state.station.my_id,
+            operator: urf::station::testing::who("KZ2X"),
+        };
+        handle_fwd_detail(sysop, State(state), Path(remote)).await.unwrap().into_string()
+    }
+
+    #[tokio::test]
+    async fn the_page_about_a_partner_forwarded_to_fbb_style_shows_all_that_its_sid_may_offer() {
+        let html = page_about(ForwardRemoteConfig {
+            forwarding: Forwarding::Fbb { allow_b1: false, allow_b2: true, allow_didadit: false },
+            ..ForwardRemoteConfig::new(urf::station::testing::id("W1AW"))
+        })
+        .await;
+        assert!(
+            html.contains(
+                "<div class=\"field\"><label>When We Call:</label><span>FBB</span></div>\
+                 <div class=\"field\"><label>Allow B1 (LZH):</label><span>false</span></div>\
+                 <div class=\"field\"><label>Allow B2:</label><span>true</span></div>\
+                 <div class=\"field\"><label>Allow DIDADIT:</label><span>false</span></div>\
+                 <div class=\"field\"><label>Reverse Forward:</label>"
+            ),
+            "{html}"
+        );
+    }
+
+    #[tokio::test]
+    async fn the_page_about_a_partner_forwarded_to_mbl_style_shows_how_a_message_ends() {
+        let html = page_about(ForwardRemoteConfig {
+            forwarding: Forwarding::Mbl { ctrl_z: true },
+            ..ForwardRemoteConfig::new(urf::station::testing::id("W1AW"))
+        })
+        .await;
+        assert!(
+            html.contains(
+                "<div class=\"field\"><label>When We Call:</label><span>MBL</span></div>\
+                 <div class=\"field\"><label>Message Ends With:</label><span>Ctrl-Z</span></div>\
+                 <div class=\"field\"><label>Reverse Forward:</label>"
+            ),
+            "{html}"
+        );
+    }
+
+    #[tokio::test]
+    async fn the_page_about_a_partner_called_by_abtp_shows_that_and_what_it_is_offered_when_it_calls()
+     {
+        let html = page_about(ForwardRemoteConfig {
+            abtp: Some(AbtpPartner {
+                password: urf_mail::abtp::Password::new("s3cret").unwrap(),
+                id: Some(urf::station::testing::id("VK2DOT-3")),
+            }),
+            ..ForwardRemoteConfig::new(urf::station::testing::id("VK2DOT"))
+        })
+        .await;
+        assert!(
+            html.contains(
+                "<div class=\"field\"><label>When We Call:</label><span>ABTP at VK2DOT-3</span></div>\
+                 <div class=\"field\"><label>Allow B1 (LZH):</label><span>false</span></div>\
+                 <div class=\"field\"><label>Allow B2:</label><span>false</span></div>\
+                 <div class=\"field\"><label>Allow DIDADIT:</label><span>true</span></div>\
+                 <div class=\"field\"><label>Reverse Forward:</label>"
+            ),
+            "{html}"
+        );
+        assert!(!html.contains("s3cret"), "{html}");
     }
 
     #[test]
