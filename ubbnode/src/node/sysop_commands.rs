@@ -250,9 +250,9 @@ mod tests {
         assert_eq!(defs.binds(), Some("SysopCommands"));
         assert_eq!(defs.aligned_with(SysopCommands::signatures()), Ok(()));
         let names: Vec<&str> = defs.commands().iter().map(|c| c.name.as_str()).collect();
-        assert_eq!(names, ["GETPORTCTEXT", "MONTOFILE", "MAINT", "FWDSTAT", "SEND"]);
+        assert_eq!(names, ["GETPORTCTEXT", "MAINT", "FWDSTAT", "SEND"]);
         assert_eq!(defs.command("getportc").unwrap().bind, "ctext");
-        assert_eq!(defs.command("monto").unwrap().bind, "monitor-to-file");
+        assert!(defs.command("montofile").is_none() && defs.command("monto").is_none());
         assert_eq!(defs.command("fwds").unwrap().name, "FWDSTAT");
         assert!(defs.command("maint").is_some() && defs.command("main").is_none());
         assert!(defs.help().iter().all(|e| e.category == "Sysop"));
@@ -262,14 +262,6 @@ mod tests {
     async fn the_sysop_commands_are_worth_their_text() {
         let (mut stack, config) = sysop_stack();
         let mut state = test_state();
-        assert_eq!(
-            stack.dispatch("montofile", &mut state).await,
-            vec![Response::Output("Monitor to file: ON\n".into())]
-        );
-        assert_eq!(
-            stack.dispatch("monto", &mut state).await,
-            vec![Response::Output("Monitor to file: OFF\n".into())]
-        );
         assert_eq!(
             stack.dispatch("maint", &mut state).await,
             vec![Response::Output("Housekeeping complete: expired=0, purged=0, bids_removed=0, logs_deleted=0, ndr=0\n".into())]
