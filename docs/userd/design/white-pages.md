@@ -55,8 +55,15 @@ network uses for services are never kept: AMPR, CMS, FILE, GATEWAY,
 MCAST, RELAY, RMS, SERVER, SMTP, SWITCH, SYNC, SYSOP, SYSTEM and
 WINLINK.
 
+`userd` applies this rule where it takes an update
+(`userd::store::wp::do_update`), whether the update was learned from mail
+or comes from a change to a profile.  A profile may be for any callsign,
+so SYSOP may have one, but what it says does not make a White Pages
+record.  An update about such a name is refused, and no sighting is
+counted.
+
 An update older than the record it would change is refused.  Every
-update, refused or not, counts as having seen the station.
+update about a station, refused or not, counts as having seen it.
 
 An update that `messagesd` learns from mail has the date that the mail
 gives, and the clock of the BBS that wrote it may be wrong.  No change was
@@ -78,10 +85,16 @@ On 240115 N7LEM/U @ W1AW zip 98101 Dan Seattle
 
 The date is when the record last changed, the letter after the callsign
 says how reliable the information is, and `?` stands for a field we do
-not have.  A broadcast stops at a hundred thousand octets, and the
-records it did not reach are left for the next one.  The format of the
-line is fixed, because other BBSs read it.  Everything described in the
-sections above is our own choice.
+not have.  The postal code and the name are one word each, and the rest
+of the line is the QTH.  A user may give a name of several words, and
+some countries write a space in the postal code, so the broadcast says
+the first word of the name and leaves the spaces out of the postal code.
+Dan Cross at SW1A 1AA is thus `SW1A1AA Dan`.  If the line had the whole
+name, a reader would take the rest of it for the start of the QTH.  The
+record and the profile keep both as they were given.  A broadcast stops
+at a hundred thousand octets, and the records it did not reach are left
+for the next one.  The format of the line is fixed, because other BBSs
+read it.  Everything described in the sections above is our own choice.
 
 ## Taking part
 
@@ -116,8 +129,8 @@ the specification in code, and `userd::store::wp` runs it against the
 database:
 
 - For an update, the store looks the record up, calls `apply_update`,
-  and writes the record back.  It writes even when the update was
-  refused, because a refused update still counts as a sighting.
+  and writes the record back.  It writes even when the update is refused
+  as older than the record, because the update still counts as a sighting.
 - Housekeeping goes through the records with `promote_if_stable` once a
   minute while mail is configured.
 - A record's home BBS (`wp::Record::homebbs`) is the primary copy or, if

@@ -159,6 +159,9 @@ pub(in crate::store) fn do_update(
     info: &wp::UpdateInfo,
     at: Timestamp,
 ) -> Result<bool, StoreError> {
+    let Some(call) = wp::callsign(call.as_str()) else {
+        return Ok(false);
+    };
     let mut record = do_lookup(&Reader::of(conn), &call)?.unwrap_or_else(|| wp::Record::new(call));
     let accepted = logic::apply_update(&mut record, wp_type, info, at);
     do_write(conn, &record)?;

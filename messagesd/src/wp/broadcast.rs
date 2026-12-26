@@ -34,13 +34,15 @@ fn said_or_unknown(text: &str) -> &str {
 
 fn broadcast_line(record: &wp::Record) -> String {
     let date = urf::time::utc(record.last_modified.unwrap_or(Timestamp::UNIX_EPOCH), "%y%m%d");
+    let zip: String = record.first_zip.split_whitespace().collect();
+    let first_name = record.name.split_whitespace().next().unwrap_or_default();
     format!(
         "On {date} {}/{} @ {} zip {} {} {}\r\n",
         record.callsign,
         record.wp_type,
         record.first_homebbs.as_deref().unwrap_or_default(),
-        said_or_unknown(&record.first_zip),
-        said_or_unknown(&record.name),
+        said_or_unknown(&zip),
+        said_or_unknown(first_name),
         said_or_unknown(&record.first_qth),
     )
 }
