@@ -4,6 +4,7 @@ use russh::client::{AuthResult, Config, Handle};
 use russh::keys::ssh_key::private::Ed25519Keypair;
 use russh::keys::{PrivateKey, PrivateKeyWithHashAlg, PublicKeyOrCertificate};
 use russh::{MethodKind, MethodSet};
+use tokio::io::DuplexStream;
 use tokio::task::JoinHandle;
 use tokio::time::Instant;
 
@@ -12,7 +13,7 @@ use internet_utils::handler::Protocol as Named;
 use testkit::stationd::Station;
 use urf::station::testing::who;
 use urf::telemetry::testing::{keep_warnings, warnings_about};
-use urf_config::services::Destination;
+use urf_config::services::{Destination, Name};
 
 struct Trusting;
 
@@ -28,16 +29,27 @@ fn key(seed: u8) -> PrivateKey {
     Ed25519Keypair::from_seed(&[seed; 32]).into()
 }
 
-async fn serving(station: &Station) -> (Handle<Trusting>, JoinHandle<Result<(), russh::Error>>) {
+type Served = JoinHandle<Result<(), russh::Error>>;
+
+fn serving_for(station: &Station, destination: Destination) -> (DuplexStream, Served) {
     let remote = "192.0.2.7:4711".parse().unwrap();
     let given = station.given(Named::Ssh, "", remote, "127.0.0.1:22".parse().unwrap());
     let answering = station.answering(&given);
-    let serves = Serves::Destination(Destination::Node);
+    let serves = Serves::Destination(destination);
     let (client, server) = tokio::io::duplex(64 * 1024);
     let served =
         tokio::spawn(serve(server, key(7), given, serves, answering, CancellationToken::new()));
+    (client, served)
+}
+
+async fn connected_over(client: DuplexStream) -> Handle<Trusting> {
     let config = Arc::new(Config::default());
-    (russh::client::connect_stream(config, client, Trusting).await.unwrap(), served)
+    russh::client::connect_stream(config, client, Trusting).await.unwrap()
+}
+
+async fn serving(station: &Station) -> (Handle<Trusting>, Served) {
+    let (client, served) = serving_for(station, Destination::Node);
+    (connected_over(client).await, served)
 }
 
 async fn connected(station: &Station) -> Handle<Trusting> {
@@ -148,6 +160,85 @@ async fn a_registered_key_is_refused_when_userd_does_not_give_the_keys_within_fi
         warnings_about("VK2DOT"),
         ["VK2DOT cannot be checked: userd did not answer within 5s"]
     );
+}
+
+const ECHOES: &str = r#"
+services {
+    spawn "ECHOES" {
+        command "/bin/sh" "-c" "echo up; read line; echo $line"
+        address tcp "127.0.0.1" 8011
+        attach "socket"
+    }
+}
+"#;
+
+async fn hears(channel: &mut Channel<russh::client::Msg>, expected: &str) {
+    let mut heard = Vec::new();
+    let hearing = async {
+        while heard.len() < expected.len() {
+            match channel.wait().await {
+                Some(russh::ChannelMsg::Data { data }) => heard.extend_from_slice(&data),
+                Some(_) => {}
+                None => panic!("the channel closed before {expected:?}"),
+            }
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(20), hearing).await.expect("it is said");
+    assert_eq!(String::from_utf8(heard).unwrap(), expected);
+}
+
+async fn logs_in(station: &Station, session: &mut Handle<Trusting>) {
+    station.users.auth.set_password(&who("KZ2X"), "hunter2").await.unwrap();
+    assert!(session.authenticate_password("KZ2X", "hunter2").await.unwrap().success());
+}
+
+#[tokio::test]
+async fn a_caller_who_logged_in_is_still_connected_after_an_hour_of_silence() {
+    let station = Station::running().configured(ECHOES);
+    let echoes = Destination::Service(Name::given("ECHOES"));
+    let (client, _served) = serving_for(&station, echoes);
+    let mut session = connected_over(client).await;
+    logs_in(&station, &mut session).await;
+    let mut channel = session.channel_open_session().await.unwrap();
+    channel.request_shell(true).await.unwrap();
+    hears(&mut channel, "up\n").await;
+    tokio::time::pause();
+    tokio::time::sleep(Duration::from_secs(3600)).await;
+    tokio::time::resume();
+    channel.data(&b"73\n"[..]).await.unwrap();
+    hears(&mut channel, "73\n").await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_client_that_has_not_logged_in_after_five_minutes_is_disconnected() {
+    let station = Station::running();
+    let (_session, served) = serving(&station).await;
+    let connected = Instant::now();
+    served.await.unwrap().unwrap();
+    assert_eq!(connected.elapsed().as_secs(), 300);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_client_that_sends_nothing_at_all_is_disconnected_after_five_minutes() {
+    let station = Station::running();
+    let (_client, served) = serving_for(&station, Destination::Node);
+    let connected = Instant::now();
+    served.await.unwrap().unwrap();
+    assert_eq!(connected.elapsed().as_secs(), 300);
+}
+
+#[tokio::test]
+async fn a_caller_who_logs_in_just_before_five_minutes_are_up_is_kept() {
+    let station = Station::running();
+    let (mut session, served) = serving(&station).await;
+    tokio::time::pause();
+    tokio::time::sleep(Duration::from_secs(290)).await;
+    tokio::time::resume();
+    logs_in(&station, &mut session).await;
+    tokio::time::pause();
+    tokio::time::sleep(Duration::from_secs(60)).await;
+    assert!(!served.is_finished());
+    session.channel_open_session().await.unwrap();
 }
 
 struct Shells {
