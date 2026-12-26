@@ -154,6 +154,7 @@ fn webmail_nav(node_id: &station::Id) -> Html {
             a href="/webmail/list" { "Inbox" }
             a href="/webmail/sent" { "Sent" }
             a href="/webmail/compose" { "Compose" }
+            a href="/webmail/traffic" { "Traffic" }
             a href="/" { "Back to Node" }
             form method="POST" action="/webmail/logout" style="display:inline" {
                 input type="submit" value="Logout";
@@ -163,7 +164,7 @@ fn webmail_nav(node_id: &station::Id) -> Html {
 }
 
 /// Wrap body content in a full WebMail HTML page.
-fn page(title: &str, node_id: &station::Id, body: &Html) -> Html {
+pub(crate) fn page(title: &str, node_id: &station::Id, body: &Html) -> Html {
     page_with_refresh(title, node_id, body, false)
 }
 

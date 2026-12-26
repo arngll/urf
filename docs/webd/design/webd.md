@@ -237,7 +237,7 @@ directly.
 | What | From |
 |---|---|
 | who is connected; users, profiles and the White Pages; whether a password is right | `userd` |
-| messages, for webmail and the mail administration pages; the forwarding partners and their queues; and that a message sent from webmail be routed | `messagesd` |
+| messages, for webmail and the mail administration pages; the report on the traffic queue; the forwarding partners and their queues; and that a message sent from webmail be routed | `messagesd` |
 | the chat rooms, and saying a line in one | `chatd` |
 | packetd's status, and the frames that the monitor page shows | packetd, to which `webd` attaches itself |
 | the APRS stations | `aprsd`, at `services.aprs.address` |

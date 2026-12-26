@@ -1,7 +1,9 @@
 # The traffic queue
 
-This is a draft for the owner to edit.  Nothing in it is built.  The
-last section lists the choices it makes that are the owner's to change.
+This is the design of the traffic queue: how the station keeps the NTS
+radiograms that wait for a handler, and how it counts what became of them.
+The queue described here is built.  "What could follow" is not, and the
+last section gives the choices that the design makes.
 
 ## The problem
 
@@ -88,19 +90,15 @@ received and delivered, and since NTS 2.0 those found undeliverable.  A
 board's sysop reports the counts received and forwarded to the Area
 Digital Coordinator.
 
-## What the station has
+## What it is built on
 
-`messagesd` already knows which messages are traffic: a message's type
-is personal, bulletin or traffic.  Routing sends traffic toward one
-partner, as it sends personal mail ([mail routing](mail-routing.md)).
-At the BBS, `LT` lists traffic, and `DELIVERED` marks a traffic message
-delivered, which only the sysop or its addressee may do
-([messages](messages.md)).  Housekeeping removes traffic after 30 days.
-`userd` has one role, sysop.
-
-So the station can say that a message was delivered.  It cannot say who
-has a message, since when, or what became of one that was not delivered,
-and anyone who has logged in can read any of them.
+`messagesd` knows which messages are traffic, because a message's type is
+personal, bulletin or traffic.  Routing sends traffic toward one partner,
+as it sends personal mail ([mail routing](mail-routing.md)), and
+housekeeping removes traffic after 30 days.  `userd` says which roles a
+user holds.  `messagesd` keeps the steps that handlers take and decides
+who may take them, `ubbnode` has the commands, and `webd` has the report's
+page.
 
 ## The queue
 
@@ -246,9 +244,10 @@ A report covers this month so far, or the days the caller names, and is a
 count over the steps the station kept.  Days are in UTC.  At the BBS,
 `REPORT` is this month's, `REPORT 1101` runs from 1 November to today, and
 `REPORT 1101 1130` covers November.  Anyone who has logged in can ask for
-one, at the BBS and on the station's web pages.  A report has callsigns,
-message numbers and counts, and no line of any radiogram's text, so
-nothing in it needs the handler's role.  A coordinator, who may be the
+one, at the BBS and on the webmail page "Traffic", which covers this month
+until the reader gives it other days.  A report has callsigns and counts,
+and no line of any radiogram's text, so nothing in it needs the handler's
+role.  A coordinator, who may be the
 Section Traffic Manager's net manager for the board or a handler who
 takes that part, reads it to see that the board is being cleared.
 
@@ -313,38 +312,36 @@ a radiogram's check count or correct a preamble.  It does not send a
 report to anyone.  It knows nothing of what a handler does off the air
 except what the handler tells it.
 
-## Choices that are the owner's
+## The choices it makes
 
-1. **What "returned" means.**  The draft reads it as returned to the
-   station of origin, because a radiogram that goes back to the queue is
-   unclaimed, which is a step and not a disposition.  If "returned" was
-   meant as returned to the queue, the list of dispositions loses it and
-   needs a word for a radiogram that could not be delivered.
-2. **Whether done needs a disposition.**  The draft refuses `DONE` on a
-   radiogram that has none.  The alternatives are to allow it, or to let
-   a disposition command also mark the radiogram done, so that the
-   common case is one command.
-3. **Whether the list of dispositions is closed.**  The draft has four
-   kinds and a free line with each.  The alternative is any word the
-   handler types, which the reports can then only list and not count.
-4. **Who may read the text.**  The draft shows it to every handler and
-   the sysop, so a handler reads a radiogram before claiming it.  The
-   alternative is that only the handler who claimed it reads it, and
-   handlers claim on the strength of the subject.
-5. **One new role or two.**  The draft has one, traffic handler, and
-   leaves the sysop as the only one who can unclaim another handler's
-   radiogram or grant the role.  A coordinator's role could do both
-   without being the sysop.  The report needs no role either way.
-6. **The names.**  `CLAIM`, `UNCLAIM`, `DELIVERED`, `FORWARDED`,
-   `REJECTED`, `RETURNED` and `DONE` are the draft's; the command that
-   tags has no name yet.  "Forwarded" is also the station's word for
-   what it does with a partner, and NTS's word for a handler passing
-   traffic on is "relayed".
-7. **What `KT` does.**  Handlers know it.  The draft has no `KT`.
-8. **Whether traffic that is addressed to a user of this station** (a
-   radiogram for a ham who reads their own mail here) is in the queue or
-   stays that user's mail, as it is today.
-9. **Which of "What could follow" belongs in the first version**, if
-   any.  The relay times differ between the standard's PDF (two days, 36
-   hours, one day, 12 hours) and its web page, so they would be
+1. **What "returned" means.**  It means returned to the station of origin.
+   A radiogram that goes back to the queue is unclaimed, which is a step
+   and not a disposition.
+2. **Whether done needs a disposition.**  `DONE` is refused on a radiogram
+   that has none.  The alternatives are to allow it, or to let a
+   disposition command also mark the radiogram done, so that the common
+   case is one command.
+3. **Whether the list of dispositions is closed.**  There are four kinds,
+   and a free line with each.  The alternative is any word the handler
+   types, which the reports could then only list and not count.
+4. **Who may read the text.**  Every handler and the sysop may, so a
+   handler reads a radiogram before claiming it.  The alternative is that
+   only the handler who claimed it reads it, and handlers claim on the
+   strength of the subject.
+5. **One new role or two.**  There is one, traffic handler, and the sysop
+   is the only one who can unclaim another handler's radiogram or grant
+   the role.  A coordinator's role could do both without being the sysop.
+   The report needs no role either way.
+6. **The names.**  "Forwarded" is also the station's word for what it does
+   with a partner, and NTS's word for a handler passing traffic on is
+   "relayed".  The reports therefore say "to partners" of what the station
+   forwarded.
+7. **What `KT` does.**  There is no `KT`, because killing a radiogram does
+   not say what became of it.
+8. **Traffic that is addressed to a user of this station**, such as a
+   radiogram for a ham who reads their own mail here, is in the queue like
+   any other, and a handler delivers it.
+9. **What is left for later.**  Nothing in "What could follow" is in the
+   first version.  The relay times differ between the standard's PDF (two
+   days, 36 hours, one day, 12 hours) and its web page, so they would be
    configuration.

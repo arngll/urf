@@ -35,6 +35,8 @@ use crate::connections::Arrived;
 use crate::sync::Mutex;
 use userd_client::auth::Roles;
 
+mod traffic;
+
 /// Check whether the request was made by htmx (partial content expected).
 fn is_htmx(headers: &HeaderMap) -> bool {
     headers.get("hx-request").is_some()
@@ -77,6 +79,7 @@ struct WebMailState {
     node_id: station::Id,
     data_dir: std::path::PathBuf,
     messages: messagesd_client::message::Handle,
+    traffic: messagesd_client::traffic::Handle,
     profiles: userd_client::profile::Handle,
     auth: userd_client::auth::AuthService,
     forward: Option<messagesd_client::forward::Handle>,
@@ -101,6 +104,7 @@ pub(crate) fn router(http_state: crate::HttpState) -> Router {
         node_id: http_state.station.my_id,
         data_dir: http_state.station.config.storage.data_dir.clone(),
         messages: http_state.messagesd.messages,
+        traffic: http_state.messagesd.traffic,
         profiles: http_state.users.profiles,
         auth: http_state.users.auth,
         forward,
@@ -115,6 +119,7 @@ fn routes(state: WebMailState) -> Router {
         .route("/login", get(handle_login_page).post(handle_login_submit))
         .route("/list", get(handle_list))
         .route("/sent", get(handle_sent))
+        .route("/traffic", get(traffic::handle_report))
         .route("/read/{*name}", get(handle_read))
         .route("/compose", get(handle_compose_page).post(handle_compose_submit))
         .route("/reply/{*name}", get(handle_reply))
