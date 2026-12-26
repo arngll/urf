@@ -72,6 +72,13 @@ rule:
               field: return_type
               not:
                 regex: 'u8|Bytes'
+      - all:
+          - has:
+              field: name
+              regex: '^(read|write)$'
+          - has:
+              field: return_type
+              regex: 'Guard<'
 ---
 id: codec-free-fn
 language: Rust
