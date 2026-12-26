@@ -386,8 +386,7 @@ pub(crate) struct Attachment {
     put_back: (crossbeam_channel::Sender<Asked>, crossbeam_channel::Receiver<Asked>),
     aborts: (crossbeam_channel::Sender<Option<Clear>>, crossbeam_channel::Receiver<Option<Clear>>),
     read: crossbeam_channel::Receiver<()>,
-    leaving: Arc<AtomicBool>,
-    left: (crossbeam_channel::Sender<()>, crossbeam_channel::Receiver<()>),
+    leaving: Arc<Leaving>,
     figures: tokio::sync::watch::Sender<Figures>,
     carries: Carries,
     _taking: Taking,
@@ -466,9 +465,28 @@ pub(crate) struct Reader {
 pub(crate) struct Writer {
     down: crossbeam_channel::Sender<Asked>,
     aborts: crossbeam_channel::Sender<Option<Clear>>,
-    leaving: Arc<AtomicBool>,
-    left: crossbeam_channel::Sender<()>,
+    leaving: Arc<Leaving>,
     room: Arc<Semaphore>,
+}
+
+struct Leaving {
+    asked: AtomicBool,
+    bell: (crossbeam_channel::Sender<()>, crossbeam_channel::Receiver<()>),
+}
+
+impl Leaving {
+    fn new() -> Self {
+        Self { asked: AtomicBool::new(false), bell: crossbeam_channel::bounded(1) }
+    }
+
+    fn ask(&self) {
+        self.asked.store(true, Ordering::Relaxed);
+        let _ = self.bell.0.try_send(());
+    }
+
+    fn asked(&self) -> bool {
+        self.asked.load(Ordering::Relaxed)
+    }
 }
 
 pub(crate) struct Room {
@@ -486,13 +504,11 @@ pub(crate) fn attach() -> (Attachment, Session) {
     let (reading, read) = crossbeam_channel::bounded(1);
     let (figures, reported_figures) = tokio::sync::watch::channel(Figures::default());
     let room = Arc::new(Semaphore::new(DOWN_CAPACITY));
-    let leaving = Arc::new(AtomicBool::new(false));
-    let left = crossbeam_channel::bounded(1);
+    let leaving = Arc::new(Leaving::new());
     let writer = Writer {
         down: asking,
         aborts: aborts.0.clone(),
         leaving: Arc::clone(&leaving),
-        left: left.0.clone(),
         room: Arc::clone(&room),
     };
     let reader = Reader {
@@ -510,7 +526,6 @@ pub(crate) fn attach() -> (Attachment, Session) {
         aborts,
         read,
         leaving,
-        left,
         figures,
         carries: Carries::default(),
         _taking: Taking(room),
@@ -557,7 +572,7 @@ impl Attachment {
     }
 
     pub(crate) fn leaving(&self) -> bool {
-        self.leaving.load(Ordering::Relaxed) || self.gone()
+        self.leaving.asked() || self.gone()
     }
 
     /// Tell the session the link is gone.
@@ -603,7 +618,7 @@ impl Attachment {
     }
 
     pub(crate) fn left(&self) -> &crossbeam_channel::Receiver<()> {
-        &self.left.1
+        &self.leaving.bell.1
     }
 
     pub(crate) fn read(&self) -> &crossbeam_channel::Receiver<()> {
@@ -747,8 +762,7 @@ impl Writer {
     }
 
     pub(crate) fn leaves(&self) {
-        self.leaving.store(true, Ordering::Relaxed);
-        let _ = self.left.try_send(());
+        self.leaving.ask();
     }
 
     pub(crate) async fn room(&self) -> Result<Room, Gone> {

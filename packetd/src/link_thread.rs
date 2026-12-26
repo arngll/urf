@@ -15,7 +15,8 @@ use protocol::ax25::compress::{self, CompressSession, DecompressResult};
 use protocol::ax25::link::{Event, Link};
 use protocol::ax25::segment::{self, ReassembleResult, SegmentSession};
 use protocol::ax25::state::{
-    Disconnected, Effects, ErrorCode, Fatal, Indication, LinkContext, RoundTrip, TimerId,
+    Disconnect, Disconnected, Effects, ErrorCode, Fatal, Indication, LinkContext, RoundTrip,
+    TimerId,
 };
 use protocol::seq::Window;
 use protocol::timers::{Attempt, TimerChange};
@@ -905,7 +906,9 @@ impl LinkThread {
     pub(crate) fn step(&mut self, woke: Woke, now: Instant) -> bool {
         self.reckon_from(now);
         self.follow_neighbors_options();
-        self.ctx.set_disconnect_pending(self.disconnect_pending());
+        let disconnect =
+            if self.disconnect_pending() { Disconnect::Pending } else { Disconnect::NotPending };
+        self.ctx.set_disconnect(disconnect);
         if !self.on_woke(woke) {
             return false;
         }

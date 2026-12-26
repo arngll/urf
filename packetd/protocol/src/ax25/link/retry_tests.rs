@@ -7,7 +7,8 @@ use urf::ax25::codec::{Frame, Unnumbered};
 use urf_protocol::ax25::{Final, Modulus, Pid, Poll, Seq, SupervisoryKind};
 
 use super::super::state::{
-    Disconnected, Effects, ErrorCode, Indication, LinkContext, NegotiatedParams, RetriesRestart,
+    Disconnect, Disconnected, Effects, ErrorCode, Indication, LinkContext, NegotiatedParams,
+    RetriesRestart,
 };
 use super::{Event, Link};
 use crate::tests::fixtures::{local, remote, remote_to_local};
@@ -136,7 +137,7 @@ fn rnr(acknowledges: u8, f: Final) -> Frame {
 
 fn hanging_up(retries_restart: RetriesRestart) -> LinkContext {
     let mut ctx = counting(retries_restart);
-    ctx.set_disconnect_pending(true);
+    ctx.set_disconnect(Disconnect::Pending);
     ctx
 }
 
@@ -184,7 +185,7 @@ fn a_disconnect_asked_for_while_the_peer_is_polled_keeps_the_polls_already_count
     let mut ctx = counting(RetriesRestart::WhenRecovered);
     let link = busy_with_nothing_out(&mut ctx);
     let link = expires(link, &mut ctx);
-    ctx.set_disconnect_pending(true);
+    ctx.set_disconnect(Disconnect::Pending);
     let link = hears(link, &mut ctx, rnr(0, Final::Final));
     let link = expires(link, &mut ctx);
     let link = hears(link, &mut ctx, rnr(0, Final::Final));

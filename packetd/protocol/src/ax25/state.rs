@@ -2315,7 +2315,7 @@ impl TimerRecovery {
         // the SDL's "I frame pops off queue" holds what that queued
         // while the peer is busy, as Linux's ax25_kick does, and the RR
         // that says it is busy no more is what sends it again.
-        let still_busy = ctx.disconnect_pending && self.inner.flow.contains(Busy::TX);
+        let still_busy = ctx.disconnect_pending() && self.inner.flow.contains(Busy::TX);
         if self.inner.va() == self.inner.vs() && !still_busy {
             return self.recovered(ctx, kind, round_trip);
         }
@@ -2548,7 +2548,13 @@ pub struct LinkContext {
     pub(crate) negotiated: bool,
     pub(crate) xid_unanswered: bool,
     pub(crate) segment_unnegotiated: bool,
-    pub(crate) disconnect_pending: bool,
+    pub(crate) disconnect: Disconnect,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Disconnect {
+    NotPending,
+    Pending,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -2593,7 +2599,7 @@ impl LinkContext {
             negotiated: false,
             xid_unanswered: false,
             segment_unnegotiated: false,
-            disconnect_pending: false,
+            disconnect: Disconnect::NotPending,
         }
     }
 
@@ -2607,12 +2613,16 @@ impl LinkContext {
         self.segment_unnegotiated = segment_unnegotiated;
     }
 
-    pub fn set_disconnect_pending(&mut self, disconnect_pending: bool) {
-        self.disconnect_pending = disconnect_pending;
+    pub fn set_disconnect(&mut self, disconnect: Disconnect) {
+        self.disconnect = disconnect;
+    }
+
+    pub(crate) fn disconnect_pending(&self) -> bool {
+        self.disconnect == Disconnect::Pending
     }
 
     fn retries_restart(&self) -> RetriesRestart {
-        if self.disconnect_pending {
+        if self.disconnect_pending() {
             RetriesRestart::OnProgress
         } else {
             self.params.retries_restart

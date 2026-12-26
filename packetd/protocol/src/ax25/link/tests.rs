@@ -6,8 +6,8 @@ use std::num::{NonZeroU16, NonZeroU32};
 use std::time::Duration;
 
 use super::super::state::{
-    Compression, Configured, Effects, Indication, Mod8Window, NegotiatedParams, RejectMode,
-    RetriesRestart, RoundTrip, TimerId, Timers, Version, WindowEffects, WindowSize,
+    Compression, Configured, Disconnect, Effects, Indication, Mod8Window, NegotiatedParams,
+    RejectMode, RetriesRestart, RoundTrip, TimerId, Timers, Version, WindowEffects, WindowSize,
 };
 use super::super::xid::Negotiation;
 use super::*;
@@ -2346,7 +2346,7 @@ fn a_master_that_stays_busy_with_nothing_out_ends_the_link_only_while_a_disconne
         link = link.handle(&mut ctx, Event::FrameReceived(busy_poll())).0;
         assert_eq!(ctx.dama(), Dama::UnderMaster { unanswered: 0 });
     }
-    ctx.set_disconnect_pending(true);
+    ctx.set_disconnect(Disconnect::Pending);
     for unanswered in 1..ctx.params.max_retries {
         link = link.handle(&mut ctx, Event::FrameReceived(busy_poll())).0;
         assert_eq!(ctx.dama(), Dama::UnderMaster { unanswered });

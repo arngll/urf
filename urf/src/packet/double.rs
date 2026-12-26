@@ -56,7 +56,7 @@ struct Recorded {
     circuits_as: Option<ax25::wire::Established>,
     connects: Vec<v1::ax25::ConnectRequest>,
     holds_calls: bool,
-    holds_closes: bool,
+    on_disconnect: OnDisconnect,
     held_calls: Vec<Held>,
     writes: watch::Sender<Writes>,
     rose: Vec<Feed<v1::rose::ListenEvent>>,
@@ -97,6 +97,13 @@ struct Recorded {
     hands_refused: Option<v1::ErrorReason>,
     descriptor_socket: Option<UnixStream>,
     links_left: u32,
+}
+
+#[derive(Default, Clone, Copy, PartialEq, Eq)]
+enum OnDisconnect {
+    #[default]
+    Closes,
+    StaysOpen,
 }
 
 struct Rang {
@@ -920,7 +927,7 @@ impl Recorder {
     }
 
     pub fn hold_closes(&self) {
-        self.recorded().holds_closes = true;
+        self.recorded().on_disconnect = OnDisconnect::StaysOpen;
     }
 
     pub fn hold_writes(&self) {
@@ -1311,7 +1318,7 @@ impl Recorder {
 
     fn carried(&self, descriptor: &Bytes, asked: Asked) {
         let mut recorded = self.recorded();
-        let holds_closes = recorded.holds_closes;
+        let on_disconnect = recorded.on_disconnect;
         let Some(line) = recorded.line_at(descriptor) else { return };
         match asked {
             Asked::Data(data) => line.written.push(data),
@@ -1335,7 +1342,7 @@ impl Recorder {
                 if let Some(to_client) = &line.to_client {
                     to_client.disconnecting();
                 }
-                if !holds_closes {
+                if on_disconnect == OnDisconnect::Closes {
                     line.closes();
                 }
             }
