@@ -894,6 +894,36 @@ fn a_link_that_comes_up_tells_its_session() {
 }
 
 #[test]
+fn a_user_with_no_room_is_told_the_link_is_up_when_it_has_some_and_only_once() {
+    let (attachment, mut session) = session::attach();
+    let mut user = User::new(attachment);
+    for _ in 0..UP_CAPACITY {
+        user.end.room().unwrap().unwrap().send(data_x());
+    }
+    let established = session::Established::Ax25(v20());
+    assert_eq!(user.tell_up(established), Ok(false));
+
+    assert_eq!(session.try_recv(), Some(data_x()));
+    assert_eq!(user.tell_up(established), Ok(true));
+    for _ in 1..UP_CAPACITY {
+        assert_eq!(session.try_recv(), Some(data_x()));
+    }
+    assert_eq!(session.try_recv(), Some(up()));
+
+    assert_eq!(user.tell_up(established), Ok(true));
+    assert_eq!(session.try_recv(), None);
+}
+
+#[test]
+fn a_user_that_has_gone_is_not_told_the_link_is_up() {
+    let (attachment, session) = session::attach();
+    let mut user = User::new(attachment);
+    drop(session);
+    assert_eq!(user.tell_up(session::Established::Ax25(v20())), Err(session::Gone));
+    assert!(!user.told_up);
+}
+
+#[test]
 fn data_off_the_wire_reaches_the_session() {
     let (mut lt, frame_tx, _port_rx, mut session) = connected_with_session();
     assert_eq!(session.try_recv(), Some(up()));
