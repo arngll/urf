@@ -231,6 +231,7 @@ struct State {
     sessions: Sessions,
     doing: Option<Doing>,
     outbound: Option<Arc<dyn Outbound>>, // how much output has gone
+    link: Option<Link>,     // the AX.25 link the caller is on
     listen: PortSet,
     paclen: Paclen,
     idle_timeout: Duration,
@@ -344,6 +345,15 @@ PASSWORD, an SRP proof or a one-time password, and the BBS a subject and
 body after SEND.  `aside` is what the UI does while waiting for a line.
 The node prints frames heard on the ports LISTEN named, and the BBS
 hangs up when a forwarding partner never answers its SID.
+
+LISTEN leaves out the frames of the AX.25 link that the session itself is
+on, in both directions.  Each line printed goes out in a frame on that
+link, and printing that frame would send another, without end.  The link
+is the port, the caller's address and the address called, as packetd gave
+them with the call (`session::Link`).  A caller who came by SSH, telnet
+or the web is on no such link and is shown everything.  So is a caller
+over NET/ROM or ROSE, including the frames of the link that carries their
+circuit, because the session does not know which link that is.
 
 Macro definitions belong to the command stack.  `def` opens one, and
 every line until `end` goes to it, so neither UI collects them and no

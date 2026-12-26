@@ -12,6 +12,7 @@
 //!   [`AppModes`](mode::AppModes) registry for application modes.
 
 mod doing;
+mod link;
 pub mod mode;
 mod output;
 
@@ -23,6 +24,7 @@ use std::time::Duration;
 use tokio::time::Instant;
 
 use urf::circuit::Outbound;
+use urf::monitor::wire::Observed;
 use urf::port;
 use urf::station;
 use userd_client::auth::{FailedLogins, Role, Roles};
@@ -30,6 +32,7 @@ use userd_client::sessions::{Lines, Seat, Sessions};
 
 use urf_term::Tty;
 
+pub(crate) use link::Link;
 pub(crate) use output::{Delivered, Output};
 
 /// A session on a [`Tty`], with the loop that switches between modes.
@@ -210,6 +213,7 @@ pub(crate) struct State {
     sessions: Sessions,
     doing: Option<doing::Doing>,
     outbound: Option<Arc<dyn Outbound>>,
+    link: Option<Link>,
     /// The ports that LISTEN monitors for this session.
     pub listen: PortSet,
     /// The packet length for this session, or the default if PACLEN has not
@@ -234,6 +238,7 @@ impl State {
             sessions,
             doing: None,
             outbound: None,
+            link: None,
             listen: PortSet::default(),
             paclen: Paclen::default(),
             idle_timeout: Self::DEFAULT_IDLE_TIMEOUT,
@@ -246,6 +251,14 @@ impl State {
 
     pub(crate) fn carried_by(self, outbound: Option<Arc<dyn Outbound>>) -> Self {
         Self { outbound, ..self }
+    }
+
+    pub(crate) fn on_link(self, link: Option<Link>) -> Self {
+        Self { link, ..self }
+    }
+
+    pub(crate) fn is_on_the_link_of(&self, seen: &Observed) -> bool {
+        self.link.as_ref().is_some_and(|link| link.carried(seen))
     }
 
     pub(crate) fn output(&self, tty: &Tty) -> Output {

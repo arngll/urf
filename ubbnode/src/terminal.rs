@@ -17,12 +17,15 @@ use urf::transport::Protocol;
 use urf_term::{Mode, Tty, TtyWriter};
 use userd_client::sessions::{FIRST_WAIT, LONGEST_WAIT, Seat};
 
+use crate::session::Link;
+
 const GRACE: Duration = Duration::from_secs(5);
 
 pub(crate) struct Terminal {
     pub(crate) tty: Tty,
     pub(crate) line: Line,
     pub(crate) outbound: Option<Arc<dyn Outbound>>,
+    pub(crate) link: Option<Link>,
     pub(crate) protocol: Protocol,
     pub(crate) packet: Packetd,
 }
@@ -52,6 +55,7 @@ pub(crate) async fn handed(
         tty: Tty::new(reader, writer),
         line: Line::Circuit(Carried { sender, hearing, hung_up, over }),
         outbound: Some(outbound),
+        link: Link::of(&info),
         protocol: info.protocol,
         packet: protocol,
     })
@@ -69,7 +73,7 @@ pub(crate) async fn relayed(
         log::info!("cannot find packetd, so this session places no calls: {e}");
         Packetd::none()
     });
-    Terminal { tty, line: Line::Relayed, outbound: None, protocol, packet }
+    Terminal { tty, line: Line::Relayed, outbound: None, link: None, protocol, packet }
 }
 
 impl Line {
