@@ -291,7 +291,7 @@ impl State {
     }
 
     /// Default idle timeout when no session-local override is set.
-    const DEFAULT_IDLE_TIMEOUT: Duration = Duration::from_secs(300);
+    const DEFAULT_IDLE_TIMEOUT: Duration = stationd_session::IDLE_LIMIT;
 
     /// Return the time at which the idle timeout expires.
     pub(crate) fn idle_deadline(&self) -> Instant {

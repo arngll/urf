@@ -1,16 +1,18 @@
 // SPDX-License-Identifier: ISC
 
 use std::num::{NonZeroU32, NonZeroUsize};
+use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::Context as _;
 use tokio::process::{Child, Command};
 use tokio::sync::{broadcast, oneshot};
+use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 
 use stationd_session::program::{Attached, Attachment};
-use stationd_session::pty;
-use urf::circuit::{Gathering, Pumped};
+use stationd_session::{IDLE_LIMIT, pty};
+use urf::circuit::{Gathering, Idle, Outbound, Output, Pumped, Sender};
 use urf::packetd::handed::Call;
 use urf::stationd::variables::HANDED;
 use urf_term::far_end::{FarEnd, Input};
@@ -22,6 +24,7 @@ use arguments::{Arguments, Attach};
 const TERMINAL: &str = "URF_TERMINAL";
 const GRACE: Duration = Duration::from_secs(5);
 const PACLEN_WITHIN: Duration = Duration::from_secs(2);
+const ASKED_EVERY: Duration = Duration::from_millis(500);
 const GATHER_WITHIN: Duration = Duration::from_millis(250);
 const MOST_GATHERED: NonZeroUsize = NonZeroUsize::new(16 * 1024).unwrap();
 
@@ -33,16 +36,21 @@ async fn main() -> anyhow::Result<()> {
     let Call { circuit, over, paclen, protocol: _client, .. } =
         Call::answer(connection, monitor).await?;
     let paclen = known(paclen).await;
-    let (ours, child) = match start(&arguments, paclen) {
+    let (ours, mut child) = match start(&arguments, paclen) {
         Ok(started) => started,
         Err(why) => {
-            drop(circuit);
-            over.cancelled().await;
+            let _ = circuit.hang_up(Instant::now(), IDLE_LIMIT).await;
             anyhow::bail!("cannot run {}: {why}", arguments.program.display());
         }
     };
-    let ended = carry(child, ours.pump_gathered(circuit, gathering(paclen)), &over).await;
-    over.cancelled().await;
+    let caller = Caller {
+        sender: circuit.sender(),
+        outbound: circuit.outbound(),
+        pumped: ours.pump_gathered(circuit, gathering(paclen)),
+        over,
+    };
+    let ended = caller.until_exit(&mut child).await;
+    let _ = caller.hang_up().await;
     ended.context("cannot learn how the program ended")
 }
 
@@ -71,27 +79,46 @@ fn start(arguments: &Arguments, paclen: Option<NonZeroU32>) -> std::io::Result<(
     Ok((ours, command.spawn()?))
 }
 
-async fn carry(
-    mut child: Child,
-    mut pumped: Pumped,
-    over: &CancellationToken,
-) -> std::io::Result<()> {
-    let ended = tokio::select! {
-        ended = child.wait() => ended,
-        () = gone(over, &pumped.hung_up) => {
-            pumped.hang_up();
-            stationd_session::child::wait_then_terminate(&mut child, GRACE).await
-        }
-    };
-    pumped.exited.cancel();
-    let _ = (&mut pumped.done).await;
-    pumped.hang_up();
-    ended.map(drop)
+struct Caller {
+    sender: Sender,
+    outbound: Option<Arc<dyn Outbound>>,
+    pumped: Pumped,
+    over: CancellationToken,
 }
 
-async fn gone(over: &CancellationToken, hung_up: &CancellationToken) {
-    over.cancelled().await;
-    let _ = tokio::time::timeout(GRACE, hung_up.cancelled()).await;
+impl Caller {
+    async fn until_exit(&self, child: &mut Child) -> std::io::Result<()> {
+        let ended = tokio::select! {
+            ended = child.wait() => ended,
+            () = self.gone() => {
+                self.pumped.hang_up();
+                stationd_session::child::wait_then_terminate(child, GRACE).await
+            }
+        };
+        ended.map(drop)
+    }
+
+    async fn gone(&self) {
+        self.over.cancelled().await;
+        let _ = tokio::time::timeout(GRACE, self.pumped.hung_up.cancelled()).await;
+    }
+
+    async fn hang_up(mut self) -> Result<(), Idle> {
+        self.pumped.exited.cancel();
+        let output = || Output::of(self.outbound.clone());
+        let mut last_activity = Instant::now();
+        let takes_nothing = async {
+            while output().delivered(&mut last_activity, IDLE_LIMIT).await.is_ok() {
+                tokio::time::sleep(ASKED_EVERY).await;
+            }
+        };
+        tokio::select! {
+            _ = &mut self.pumped.done => {}
+            () = takes_nothing => {}
+        }
+        self.pumped.hang_up();
+        self.sender.hang_up(output(), self.over.cancelled(), last_activity, IDLE_LIMIT).await
+    }
 }
 
 #[cfg(test)]

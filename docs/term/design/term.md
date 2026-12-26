@@ -131,6 +131,17 @@ also leave a process behind that holds its terminal or socket open.  Once
 the program has exited, `term` waits for more output for five seconds at
 a time, and disconnects when none comes.
 
+A caller's station can also stop taking what it is sent while its link
+stays up.  packetd carries out a disconnect only once that station has
+acknowledged everything, so `term` would wait for as long as it stayed
+silent.  After the program has exited, `term` therefore goes by the rule of
+a session without activity: when no output has moved for five minutes
+(`stationd_session::IDLE_LIMIT`, which is also the node's default), it
+aborts the circuit.  packetd then discards what the caller has not taken and
+closes the circuit at once, and `term` exits.  While the program is running
+there is no such limit, because how long to wait for a caller is for the
+program to say.
+
 When **the caller disconnects or the circuit fails**, `term` closes its
 end of the terminal or socket.  On a terminal the kernel sends the program
 `SIGHUP`.  On a socket the program reads the end of its input.  A program
@@ -171,6 +182,7 @@ On a socket there is no terminal, and the variable is not set.
 | attaching a program to a terminal or socket | `stationd_session::program` |
 | carrying bytes between a circuit and a program | `urf::circuit::pump` |
 | gathering a program's output into packets | `urf::circuit::Gathering` |
+| disconnecting a caller, or aborting the circuit at the limit | `urf::circuit::Sender::hang_up` |
 | ending a process that outlasts its caller | `stationd_session::child` |
 | answering a call that was handed over | `urf::packetd::handed` |
 
