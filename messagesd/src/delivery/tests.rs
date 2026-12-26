@@ -46,6 +46,17 @@ fn a_message_is_stored_as_the_bytes_that_arrived() {
 }
 
 #[test]
+fn a_message_from_an_email_address_is_not_refused_for_its_senders_callsign() {
+    let store = store();
+    let rules = Rules { filters: MailFilterConfig::default(), sysop: sysop::Address::Mailbox };
+    let from = urf_mail::message::testing::originator("SMTP:John.Doe@Example.com");
+    assert_eq!(
+        rules.accept(&store, &Delivery { from, ..note(b"hi") }, None, NOW).unwrap(),
+        Accepted::Stored(message::Id(1))
+    );
+}
+
+#[test]
 fn a_bad_word_is_found_in_a_body_that_is_not_utf_8() {
     let store = store();
     let filters = MailFilterConfig { bad_words: vec!["spam".into()], ..Default::default() };
