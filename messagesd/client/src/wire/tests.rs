@@ -8,6 +8,7 @@ use proptest::prelude::*;
 use prost::Message as _;
 use tonic::Code;
 use urf::station;
+use urf_mail::Attachment;
 use urf_mail::message::testing::{self, entry, name, selected};
 use urf_mail::message::{self, Selection};
 
@@ -431,6 +432,8 @@ fn a_message_waiting_for_a_partner_reads_back_as_it_was() {
     sent.proposal.header.msg_type = message::Type::Bulletin;
     sent.proposal.header.at_bbs = message::At::new("WW");
     sent.subject = "Rain".into();
+    sent.attachments =
+        vec![Attachment::new("map.gif".into(), "image/gif".into(), &b"GIF89a\x00\xff"[..])];
     let read = forward::read_outgoing(over_the_wire(&forward::outgoing(sent.clone())));
     assert_eq!(read, Ok(sent));
 }

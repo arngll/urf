@@ -529,7 +529,7 @@ fn a_b2_message_keeps_the_bbs_it_is_addressed_to() {
         size: 5,
     };
     let when = Timestamp::from_second(1_700_000_000).unwrap();
-    let (proposed, wire) = Bodies::B2.pack(sending, when, "Hi", b"Hello").unwrap();
+    let (proposed, wire) = Bodies::B2.pack(sending, when, "Hi", b"Hello", Vec::new()).unwrap();
     let deliveries = Bodies::B2.unpack(&proposed, "Hi".into(), &wire).unwrap();
     let to: Vec<_> = deliveries.into_iter().map(|delivery| delivery.dst).collect();
     assert_eq!(to, [urf_mail::message::testing::station("KD8QQQ", "AB8PB")]);
@@ -1803,4 +1803,28 @@ fn a_b2_message_that_gives_no_bid_is_stored_under_the_proposals() {
     );
     let FwdAction::StoreMessage(delivery) = &actions[0] else { panic!("{actions:?}") };
     assert_eq!(delivery.bid.as_deref(), Some("BID_RX"));
+}
+
+#[test]
+fn a_message_sent_over_b2_takes_its_attachments_with_it() {
+    let map = urf_mail::Attachment::octet_stream("map.gif".into(), &b"GIF89a\x00\xff"[..]);
+    let mut entry = crate::test_util::tx_entry(1, "1_N7LEM", "VK2DOT", b"Hello");
+    entry.attachments = vec![map.clone()];
+    let session = AwaitingSid::new_outgoing(&partner(), vec![entry]);
+    let (_, next) = greeted(session, "[WL2K-4.0-B2FH$]");
+    let sent = awaiting_fs(next).batch.remove(0);
+
+    let deliveries = Bodies::B2.unpack(&sent.proposal, sent.title, &sent.wire).unwrap();
+    assert_eq!(
+        deliveries,
+        [Delivery {
+            msg_type: message::Type::Personal,
+            from: "N7LEM".into(),
+            dst: urf_mail::message::testing::station("VK2DOT", "NOAM"),
+            bid: message::Bid::new("1_N7LEM"),
+            subject: "1_N7LEM".into(),
+            body: bytes::Bytes::from_static(b"Hello"),
+            attachments: vec![map],
+        }]
+    );
 }

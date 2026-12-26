@@ -267,6 +267,11 @@ fn what_a_session_sends_and_how_it_ended_round_trip() {
         body: vec![b'h', 0xe9],
         created: Some(CREATED),
         subject: "Rain".into(),
+        attachments: vec![v1::NewAttachment {
+            name: "map.gif".into(),
+            content_type: "image/gif".into(),
+            data: vec![0, 0xff],
+        }],
     });
     round_trip(&v1::ConfirmSentRequest { id: 7, partner: partner() });
     round_trip(&v1::NoteReachedRequest { partner: partner() });
