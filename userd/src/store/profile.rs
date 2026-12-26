@@ -401,6 +401,26 @@ mod tests {
     }
 
     #[test]
+    fn a_qth_is_kept_as_one_line_in_the_profile_and_in_the_white_pages() {
+        let store = open_memory();
+        let moved = || profile::Change {
+            qth: Some("Seattle\r\nWA".to_owned()),
+            ..profile::Change::default()
+        };
+        store.change(&who("N7LEM"), moved(), now()).unwrap();
+
+        assert_eq!(store.get(&who("N7LEM")).unwrap().unwrap().qth, "Seattle  WA");
+        let record = store.white_pages().lookup(&who("N7LEM")).unwrap().unwrap();
+        assert_eq!(record.first_qth, "Seattle  WA");
+        assert_eq!(record.last_modified, Some(now()));
+
+        let later = Timestamp::from_second(1_800_000_000).unwrap();
+        store.change(&who("N7LEM"), moved(), later).unwrap();
+        let record = store.white_pages().lookup(&who("N7LEM")).unwrap().unwrap();
+        assert_eq!(record.last_modified, Some(now()), "the same QTH again is no change");
+    }
+
+    #[test]
     fn a_profile_is_not_changed_when_the_white_pages_cannot_be() {
         let store = open_memory();
         let named = |name: &str| profile::Change {

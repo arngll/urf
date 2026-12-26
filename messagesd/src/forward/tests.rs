@@ -322,6 +322,25 @@ async fn a_white_pages_line_dated_before_now_keeps_its_date() {
     assert_eq!(record.last_modified, Some(the_first_of_november));
 }
 
+#[tokio::test]
+async fn a_carriage_return_in_the_qth_of_a_white_pages_line_is_kept_and_broadcast_as_a_space() {
+    let Scheduled { forward, wp, .. } = taking_part_in_the_white_pages();
+    receive_wp_update(
+        &forward,
+        "On 231113 KZ2X/U @ W1AW zip ? Dan Seattle\rOn 231113 K1ABC/U @ N7LEM zip ? Ann ?\r\n",
+    )
+    .await;
+
+    let record = wp.lookup(&station::Callsign::new("KZ2X").unwrap()).await.unwrap().unwrap();
+    assert_eq!(record.first_qth, "Seattle On 231113 K1ABC/U @ N7LEM zip ? Ann ?");
+    assert_eq!(record.second_qth, "Seattle On 231113 K1ABC/U @ N7LEM zip ? Ann ?");
+    let said = broadcast::composed(&wp, broadcast::BROADCAST_AGE, NOW).await.unwrap().unwrap();
+    assert_eq!(
+        said.body,
+        "On 231113 KZ2X/U @ W1AW zip ? Dan Seattle On 231113 K1ABC/U @ N7LEM zip ? Ann ?\r\n"
+    );
+}
+
 fn forwarding_to_ab8pa() -> Scheduled {
     let partner = ForwardRemoteConfig {
         at_calls: vec![AtCall::Named(message::At::new("AB8PA").unwrap())],

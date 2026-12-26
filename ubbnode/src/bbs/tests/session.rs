@@ -412,6 +412,12 @@ async fn qth_changes_the_location_in_the_profile() {
 }
 
 #[tokio::test]
+async fn a_carriage_return_in_a_qth_is_kept_as_a_space() {
+    let profile = profile_after("QTH Seattle\rOn 261226 K1ABC/U @ N7LEM zip ? Ann ?").await;
+    assert_eq!(profile.qth, "Seattle On 261226 K1ABC/U @ N7LEM zip ? Ann ?");
+}
+
+#[tokio::test]
 async fn zip_changes_the_postal_code_in_the_profile() {
     assert_eq!(profile_after("ZIP 98101").await.zip, "98101");
 }
