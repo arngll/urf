@@ -832,6 +832,42 @@ fn a_proposal_whose_bbs_is_not_a_word_is_refused_and_those_beside_it_are_taken()
     ]);
 }
 
+fn after_the_octets(mut block: Vec<u8>) -> Deciding {
+    let session = AwaitingSid::new_outgoing(&partner(), vec![]);
+    let (_, mut next) = greeted(session, "[FBB-7.0.10-FHB$]");
+    while let Some(line) = crate::fbb::take_line(&mut block) {
+        let (actions, after) = expect_line(next).process_line(&line);
+        assert_eq!(actions, vec![], "{line:?}");
+        next = after;
+    }
+    expect_decide(next)
+}
+
+#[test]
+fn a_name_with_an_octet_that_is_not_utf_8_is_refused_and_the_checksum_is_over_what_came() {
+    let deciding = after_the_octets(
+        b"FB P VK2DOT NOAM N7LEM BID1 3\r\
+          FB P N7L\xe9M NOAM N7LEM BID2 3\r\
+          FB P VK2DOT NOAM N7LEM BID3 3\r\
+          F> 50\r"
+            .to_vec(),
+    );
+    let asked: Vec<&str> = deciding.proposals().map(|p| p.bid().as_str()).collect();
+    assert_eq!(asked, ["BID1", "BID3"]);
+
+    let (actions, next) = deciding.decide(vec![Disposition::Accept, Disposition::Accept]);
+
+    assert_eq!(actions, vec![FwdAction::Send(b"FS +-+\r".to_vec())]);
+    assert!(matches!(next, Transition::Binary(BinaryPhase::ReceivingBlocks(_))), "{next:?}");
+}
+
+#[test]
+fn a_space_at_the_end_of_a_proposal_line_counts_in_the_checksum() {
+    let deciding = after_the_octets(b"FB P VK2DOT NOAM N7LEM BID1 3 \rF> C0\r".to_vec());
+    let asked: Vec<&str> = deciding.proposals().map(|p| p.bid().as_str()).collect();
+    assert_eq!(asked, ["BID1"]);
+}
+
 #[test]
 fn what_the_shell_decides_is_answered_around_a_proposal_whose_name_is_not_one() {
     let deciding = after_the_block(&[
