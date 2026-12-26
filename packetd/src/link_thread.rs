@@ -2657,22 +2657,17 @@ impl LinkThread {
         self.figures = session::Figures::default();
         self.cut_short();
         let unread = std::mem::take(&mut self.pending.text);
-        if let Some(text) = self.session.take() {
-            self.leave_if_finished();
+        let text = self.session.take();
+        self.leave_if_finished();
+        if let Some(text) = text {
             text.end.finish(unread.into(), why);
         }
-        self.close_owners(why);
-        // Nothing left to send it to.
-        self.queued.drop_all();
-    }
-
-    /// Tell the router, and ROSE, the link is down.
-    fn close_owners(&mut self, why: session::Closed) {
-        self.leave_if_finished();
         for owned in self.owners.iter_mut().filter_map(Option::take) {
             owned.user.end.send_closed(why);
         }
         self.close_circuits(why);
+        // Nothing left to send it to.
+        self.queued.drop_all();
     }
 
     fn close_circuits(&mut self, why: session::Closed) {
