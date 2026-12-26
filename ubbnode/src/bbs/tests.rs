@@ -1032,11 +1032,11 @@ async fn the_sid_a_forward_session_announces_is_one_we_recognize() {
             Vec::new(),
         ),
     );
-    let (_, next) = session.process_line("[FBB-7.0.10-FHB$]");
+    let (_, next) = session.process_line(&urf_forward::fbb::Line::new("[FBB-7.0.10-FHB$]"));
     let urf_forward::session::Transition::Line(prompted) = next else {
         panic!("a SID leaves the session waiting for the prompt: {next:?}");
     };
-    let (actions, _) = prompted.process_line("W1AW BBS>");
+    let (actions, _) = prompted.process_line(&urf_forward::fbb::Line::new("W1AW BBS>"));
     let urf_forward::session::FwdAction::Send(bytes) = &actions[0] else {
         panic!("the first thing a forward session does is announce itself: {actions:?}");
     };

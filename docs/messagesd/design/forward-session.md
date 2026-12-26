@@ -272,13 +272,18 @@ exchange between two BBSes in TLA+.
   `FA`/`FB`/`FC` lines and then `F>`, or else `FF` or `FQ`.  Its first
   line is the receipt for the bodies we sent (`MarkForwarded`).  The
   checksum in the `F>` trailer must cancel the byte sum of the proposal
-  lines with their CRs (`proposal::Checksum`, LinBPQ's rule).  If it
-  does not, we send `*** the proposal checksum does not match` and end
+  lines with their CRs (`proposal::Checksum`, LinBPQ's rule).  The sum
+  is over the octets that the partner sent, so an `fbb::Line` keeps those
+  beside the text that is read from them, in which an octet that is not
+  UTF-8 is U+FFFD and there is no space at either end.  If the sum does
+  not cancel, we send `*** the proposal checksum does not match` and end
   the session.  A line that does not have the fields of a proposal, or
   has a size that is not a number, ends it too, after `*** the proposal
   is malformed`, because we cannot tell what the partner meant by it.  A
   line that has the fields but names a sender, an addressee, an `@BBS` or
-  a BID that is not one is a proposal that we refuse.  Its line counts in
+  a BID that is not one is a proposal that we refuse.  A name with an
+  octet that is not UTF-8 is such a name, because we cannot say it back as
+  the partner wrote it.  The line of a refused proposal counts in
   the checksum like any other.  Ending the session for it would leave the
   partner without an answer, and it would offer the same message first in
   every later session, so that nothing behind it ever arrived.
@@ -375,7 +380,7 @@ caller's first line, and the relay to its SID.  LinBPQ's
 
 ```rust
 AwaitingSid::new_outgoing(partner: &ForwardRemoteConfig, tx_queue: Vec<TxEntry>) -> AwaitingSid
-LinePhase::process_line(self, line: &str) -> (Vec<FwdAction>, Transition)
+LinePhase::process_line(self, line: &fbb::Line) -> (Vec<FwdAction>, Transition)
 BinaryPhase::process_data(self, buf: &mut Vec<u8>) -> (Vec<FwdAction>, Transition)
 Deciding::proposals(&self) -> impl Iterator<Item = &Proposal>
 Deciding::decide(self, dispositions: Vec<Disposition>) -> (Vec<FwdAction>, Transition)

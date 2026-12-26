@@ -107,7 +107,7 @@ fn greeted(session: AwaitingSid, sid: &str) -> (Vec<FwdAction>, Transition) {
 }
 
 fn step_line(phase: LinePhase, line: &str) -> (Vec<FwdAction>, Transition) {
-    phase.process_line(line)
+    phase.process_line(&Line::new(line))
 }
 
 /// Accept every proposal the partner made.

@@ -144,8 +144,8 @@ async fn run_script_phase(
                     running = Running::AwaitingLine(waiting);
                     continue;
                 };
-                log::debug!("Forward[{remote}]: script rx: {line}");
-                let (sends, next) = waiting.line(&line);
+                log::debug!("Forward[{remote}]: script rx: {}", line.text());
+                let (sends, next) = waiting.line(line.text());
                 send_all(l4, sends).await?;
                 next
             }

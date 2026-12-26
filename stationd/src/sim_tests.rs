@@ -93,7 +93,7 @@ async fn their_sid(circuit: &mut Circuit) -> Option<urf_forward::fbb::sid::SidFl
     let mut heard = Vec::new();
     loop {
         while let Some(line) = urf_forward::fbb::take_line(&mut heard) {
-            if let Some(sid) = urf_forward::fbb::sid::parse_sid(line.trim()) {
+            if let Some(sid) = urf_forward::fbb::sid::parse_sid(line.text()) {
                 return Some(sid);
             }
         }

@@ -199,7 +199,7 @@ fn exchange(
         Peer::new(Phase::Line(LinePhase::AwaitingSid(calling)), decisions('B', incoming));
     caller.inbox.extend(format!("{}\rVK2DOT BBS>\r", answer_sid.line()).into_bytes());
     caller.hear(usize::MAX, &mut to_answerer);
-    let theirs = sid::parse_sid(&crate::fbb::take_line(&mut to_answerer).unwrap()).unwrap();
+    let theirs = sid::parse_sid(crate::fbb::take_line(&mut to_answerer).unwrap().text()).unwrap();
     let answering = LinePhase::answering(
         answer_sid,
         theirs,

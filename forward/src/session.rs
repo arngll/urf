@@ -4,7 +4,7 @@
 //!
 //! The FBB forwarding session progresses through strictly-sequential
 //! phases, each modeled as a separate type.  Line-oriented phases
-//! ([`LinePhase`]) accept text via [`LinePhase::process_line`]; binary
+//! ([`LinePhase`]) accept a line via [`LinePhase::process_line`]; binary
 //! phases ([`BinaryPhase`]) accept raw bytes via
 //! [`BinaryPhase::process_data`].  The type system enforces which
 //! input method is valid at each point — callers cannot feed binary
@@ -18,6 +18,7 @@ use std::collections::VecDeque;
 
 use jiff::Timestamp;
 
+use crate::fbb::Line;
 use crate::fbb::bodies::{self, Bodies};
 use crate::fbb::lzhuf;
 use crate::fbb::proposal;
@@ -578,11 +579,12 @@ impl ReceivingProposals {
         Self { transfer, rx_proposals: Vec::new(), checksum: Checksum::default(), sent, tx_queue }
     }
 
-    fn process_line(mut self, line: &str) -> (Vec<FwdAction>, Transition) {
-        if line.eq_ignore_ascii_case("FQ") {
+    fn process_line(mut self, line: &Line) -> (Vec<FwdAction>, Transition) {
+        let text = line.text();
+        if text.eq_ignore_ascii_case("FQ") {
             return (self.confirmed(), Transition::Done(End::Disconnect));
         }
-        if line.eq_ignore_ascii_case("FF") {
+        if text.eq_ignore_ascii_case("FF") {
             let mut actions = self.confirmed();
             if self.tx_queue.is_empty() {
                 actions.push(FwdAction::Send(b"FQ\r".to_vec()));
@@ -593,8 +595,8 @@ impl ReceivingProposals {
             return (actions, next);
         }
 
-        if line.starts_with("F>") {
-            return match self.checksum.verify(line) {
+        if text.starts_with("F>") {
+            return match self.checksum.verify(text) {
                 Ok(()) => {
                     let actions = self.confirmed();
                     let deciding = Deciding {
@@ -615,7 +617,7 @@ impl ReceivingProposals {
         }
 
         // Try to parse as a proposal.
-        let proposal = match proposal::parse_proposal_line(line) {
+        let proposal = match proposal::parse_proposal_line(text) {
             Ok(proposal) => Ok(proposal),
             Err(ProposalError::Name(not_a_name)) => Err(not_a_name),
             Err(ProposalError::InvalidFormat(_)) => return (Vec::new(), self.into()),
@@ -626,7 +628,7 @@ impl ReceivingProposals {
                 return (actions, Transition::Done(End::Disconnect));
             }
         };
-        self.checksum.add_line(line);
+        self.checksum.add_line(line.octets());
         self.rx_proposals.push(proposal);
         (self.confirmed(), self.into())
     }
@@ -883,13 +885,13 @@ impl LinePhase {
     ///
     /// Consumes the current phase and returns the produced actions
     /// together with the next phase (which may be line, binary, or done).
-    pub fn process_line(self, line: &str) -> (Vec<FwdAction>, Transition) {
+    pub fn process_line(self, line: &Line) -> (Vec<FwdAction>, Transition) {
         match self {
-            Self::AwaitingSid(s) => s.process_line(line),
-            Self::AwaitingPrompt(s) => s.process_line(line),
-            Self::AwaitingFs(s) => s.process_line(line),
+            Self::AwaitingSid(s) => s.process_line(line.text()),
+            Self::AwaitingPrompt(s) => s.process_line(line.text()),
+            Self::AwaitingFs(s) => s.process_line(line.text()),
             Self::ReceivingProposals(s) => s.process_line(line),
-            Self::SendingMbl(s) => s.process_line(line),
+            Self::SendingMbl(s) => s.process_line(line.text()),
         }
     }
 }

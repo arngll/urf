@@ -187,8 +187,8 @@ pub struct Checksum(u8);
 
 impl Checksum {
     /// Add one proposal line, as written on the wire without its CR.
-    pub fn add_line(&mut self, line: &str) {
-        self.0 = line.bytes().chain(*b"\r").fold(self.0, u8::wrapping_add);
+    pub fn add_line(&mut self, line: &[u8]) {
+        self.0 = line.iter().copied().chain(*b"\r").fold(self.0, u8::wrapping_add);
     }
 
     /// The `F> XX` line that ends the batch.
@@ -249,6 +249,13 @@ fn size(text: &str, what: &str) -> Result<usize, ProposalError> {
     text.parse().map_err(|_| ProposalError::MissingField(format!("{what} (not a number)")))
 }
 
+fn name<T>(text: &str, read: impl FnOnce(&str) -> Option<T>) -> Result<T, NotAName> {
+    if text.contains(char::REPLACEMENT_CHARACTER) {
+        return Err(NotAName(text.into()));
+    }
+    read(text).ok_or_else(|| NotAName(text.into()))
+}
+
 fn message_proposal(format: Kind, input: &mut &str) -> Result<Proposal, ProposalError> {
     let (ty, from, at_bbs, to, bid, size_text) = (field, field, field, field, field, field)
         .parse_next(input)
@@ -263,10 +270,10 @@ fn message_proposal(format: Kind, input: &mut &str) -> Result<Proposal, Proposal
     }
     let header = Header {
         msg_type,
-        from: message::Originator::parse(from).map_err(|_| NotAName(from.into()))?,
-        to: message::Recipient::new(to).ok_or_else(|| NotAName(to.into()))?,
-        at_bbs: Some(message::At::new(at_bbs).ok_or_else(|| NotAName(at_bbs.into()))?),
-        bid: Bid::new(bid).ok_or_else(|| NotAName(bid.into()))?,
+        from: name(from, |from| message::Originator::parse(from).ok())?,
+        to: name(to, message::Recipient::new)?,
+        at_bbs: Some(name(at_bbs, message::At::new)?),
+        bid: name(bid, Bid::new)?,
     };
     Ok(Proposal::Message(Message { format, header, size }))
 }
@@ -282,7 +289,7 @@ fn encapsulated_proposal(input: &mut &str) -> Result<Proposal, ProposalError> {
     }
     let size = size(size_text, "uncompressed_size")?;
     let compressed_size = self::size(compressed_text, "compressed_size")?;
-    let bid = Bid::new(bid).ok_or_else(|| NotAName(bid.into()))?;
+    let bid = name(bid, Bid::new)?;
     Ok(Proposal::Encapsulated { bid, size, compressed_size })
 }
 
@@ -370,7 +377,7 @@ pub fn encode_proposals(proposals: &[Proposal]) -> (Vec<String>, String) {
     let lines: Vec<String> = proposals.iter().map(encode_proposal_line).collect();
     let mut sum = Checksum::default();
     for line in &lines {
-        sum.add_line(line);
+        sum.add_line(line.as_bytes());
     }
     (lines, sum.trailer())
 }
@@ -570,7 +577,7 @@ mod tests {
         );
         let mut sum = Checksum::default();
         for line in &lines {
-            sum.add_line(line);
+            sum.add_line(line.as_bytes());
         }
         assert_eq!(trailer, sum.trailer());
         assert_eq!(sum.verify(&trailer), Ok(()));
@@ -713,12 +720,12 @@ mod tests {
     #[test]
     fn the_trailer_is_the_negated_sum_of_the_lines_with_their_cr() {
         let mut sum = Checksum::default();
-        sum.add_line("FB P F6FBB NOAM N7LEM BID1 100");
-        sum.add_line("FA B W1AW AMPR ARRL BID2 200");
+        sum.add_line(b"FB P F6FBB NOAM N7LEM BID1 100");
+        sum.add_line(b"FA B W1AW AMPR ARRL BID2 200");
         assert_eq!(sum.trailer(), "F> 4C");
 
         let mut one = Checksum::default();
-        one.add_line("FB P N7LEM VK2DOT VK2DOT 5_N7LEM 4");
+        one.add_line(b"FB P N7LEM VK2DOT VK2DOT 5_N7LEM 4");
         assert_eq!(one.trailer(), "F> 59");
     }
 
@@ -756,7 +763,7 @@ mod tests {
     #[test]
     fn the_partners_trailer_must_cancel_the_sum() {
         let mut sum = Checksum::default();
-        sum.add_line("FB P N7LEM VK2DOT VK2DOT 5_N7LEM 4");
+        sum.add_line(b"FB P N7LEM VK2DOT VK2DOT 5_N7LEM 4");
 
         assert_eq!(sum.verify("F> 59"), Ok(()));
         assert_eq!(sum.verify("F>"), Ok(()), "a bare prompt is not checked");

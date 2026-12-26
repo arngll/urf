@@ -51,7 +51,7 @@ fn disposition() -> impl Strategy<Value = Disposition> {
 
 fn line_sum(start: u8, line: &str) -> u32 {
     let mut sum = Checksum(start);
-    sum.add_line(line);
+    sum.add_line(line.as_bytes());
     u32::from(sum.0)
 }
 
@@ -93,7 +93,7 @@ proptest! {
             for byte in line.bytes().chain(*b"\r") {
                 expected = expected.wrapping_sub(byte);
             }
-            checksum.add_line(line);
+            checksum.add_line(line.as_bytes());
         }
         prop_assert_eq!(trailer.as_str(), format!("F> {expected:02X}"));
         prop_assert_eq!(checksum.verify(&trailer), Ok(()));

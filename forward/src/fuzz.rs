@@ -9,14 +9,15 @@ use crate::didadit::block::{self, Block, BlockType};
 use crate::didadit::session::{self, DidaditSession};
 use crate::fbb::bodies::Bodies;
 use crate::fbb::lzhuf::{self, Framing};
-use crate::fbb::{b2, proposal, sid, transfer};
+use crate::fbb::{Line, b2, proposal, sid, transfer};
 
 const LIMIT: usize = 1 << 20;
 
 pub fn fbb_proposal(data: &[u8]) {
     let mut sum = proposal::Checksum::default();
-    let text = String::from_utf8_lossy(data);
-    for line in text.split(['\r', '\n']).filter(|line| !line.is_empty()) {
+    let lines = data.split(|octet| matches!(octet, b'\r' | b'\n'));
+    for received in lines.filter(|line| !line.is_empty()).map(Line::new) {
+        let line = received.text();
         if line.starts_with("F>") {
             let _ = sum.verify(line);
             sum = proposal::Checksum::default();
@@ -26,7 +27,7 @@ pub fn fbb_proposal(data: &[u8]) {
             let _ = sid::parse_sid(line);
         } else {
             let _ = proposal::parse_proposal_line(line);
-            sum.add_line(line);
+            sum.add_line(received.octets());
         }
     }
 }
