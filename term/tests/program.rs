@@ -190,8 +190,10 @@ fn written_in(path: &Path) -> String {
 fn a_caller_that_disconnects_hangs_up_the_programs_terminal() {
     let dir = tempfile::tempdir().unwrap();
     let said = dir.path().join("said");
-    let script =
-        format!("trap 'echo hung up > {}; exit' HUP; printf ready; read line", said.display());
+    let script = format!(
+        "trap 'echo hung up > {}; exit' HUP; printf ready; read line; sleep 5",
+        said.display()
+    );
     let term = Term::running(TERMINAL, &script);
     term.sends(b"ready");
     term.packetd.close(0);
