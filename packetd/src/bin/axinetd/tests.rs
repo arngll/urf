@@ -183,6 +183,18 @@ fn only_data_frames_for_port_zero_are_read_off_a_kiss_stream() {
     assert_eq!(frames, vec![b"first".to_vec(), b"second".to_vec()]);
 }
 
+#[test]
+fn a_frame_longer_than_a_datagram_carries_ends_the_stream() {
+    let longest = Framing::Trailer.body(&[0xC0; 65_533]);
+    let mut src = BytesMut::from(&fended(&longest)[..]);
+    let frame = delimited(Framing::Trailer).decode(&mut src).unwrap();
+    assert_eq!(frame, Some(vec![0xC0; 65_533]));
+
+    let mut src = BytesMut::from(&[b'x'; 131_071][..]);
+    let refused = delimited(Framing::Trailer).decode(&mut src).unwrap_err();
+    assert_eq!(refused.to_string(), "a frame is longer than 131070 octets");
+}
+
 #[tokio::test]
 async fn a_frame_crosses_two_axudp_peered_over_tcp_each_way() {
     let slave = started(&options(&["--tcp-listen", "link=127.0.0.1:0"]), no_names());

@@ -90,4 +90,17 @@ mod tests {
         assert_eq!(frames().decode(&mut data).unwrap(), Some(b"valid".to_vec()));
         assert!(cobs::decode_vec(&[0x00]).is_err());
     }
+
+    #[test]
+    fn a_stream_with_no_delimiter_is_an_error_past_the_longest_frame() {
+        use tokio_util::codec::Decoder;
+        let longest = vec![0xFF; 65_561];
+        let mut data = bytes::BytesMut::from(&encode(&longest)[..]);
+        assert_eq!(data.len(), 65_821);
+        assert_eq!(frames().decode(&mut data).unwrap(), Some(longest));
+
+        let mut data = bytes::BytesMut::from(&[0xFF; 65_821][..]);
+        let refused = frames().decode(&mut data).unwrap_err();
+        assert_eq!(refused.to_string(), "a frame is longer than 65820 octets");
+    }
 }

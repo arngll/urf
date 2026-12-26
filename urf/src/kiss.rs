@@ -132,7 +132,7 @@ mod tests {
         let upper = |raw: &[u8]| -> Result<Vec<u8>, ()> {
             if raw.contains(&b'!') { Err(()) } else { Ok(raw.to_ascii_uppercase()) }
         };
-        let mut frames = Delimited::new(b'|', upper);
+        let mut frames = Delimited::new(b'|', 4, upper);
         let mut held = bytes::BytesMut::from(&b"||ab|bad!|cd|e"[..]);
         assert_eq!(frames.decode(&mut held).unwrap(), Some(b"AB".to_vec()));
         assert_eq!(
@@ -146,6 +146,26 @@ mod tests {
         assert_eq!(frames.decode(&mut held).unwrap(), Some(b"EF".to_vec()));
         assert_eq!(frames.decode(&mut held).unwrap(), None);
         assert!(held.is_empty());
+    }
+
+    #[test]
+    fn a_frame_longer_than_the_longest_is_an_error_whether_or_not_it_has_ended() {
+        use tokio_util::codec::Decoder;
+        let decoded = |held: &[u8]| {
+            let as_it_is = |raw: &[u8]| -> Result<Vec<u8>, ()> { Ok(raw.to_vec()) };
+            let mut held = bytes::BytesMut::from(held);
+            Delimited::new(b'|', 8, as_it_is).decode(&mut held).map_err(|e| e.to_string())
+        };
+        assert_eq!(decoded(b"|12345678|"), Ok(Some(b"12345678".to_vec())));
+        assert_eq!(decoded(b"|12345678"), Ok(None));
+        assert_eq!(decoded(b"|123456789"), Err("a frame is longer than 8 octets".to_owned()));
+        assert_eq!(decoded(b"|123456789|"), Err("a frame is longer than 8 octets".to_owned()));
+    }
+
+    #[test]
+    fn a_frame_of_nothing_but_fend_and_fesc_is_the_longest_when_escaped() {
+        assert_eq!(escaped(&[FEND, FESC, FEND]).len(), 6);
+        assert_eq!(longest_escaped(3), 6);
     }
 
     mod properties {
@@ -178,7 +198,7 @@ mod tests {
                 at.push(0);
                 at.push(wire.len());
                 at.sort_unstable();
-                let mut codec = Delimited::new(0xC0, kiss);
+                let mut codec = Delimited::new(0xC0, 40, kiss);
                 let mut buffer = bytes::BytesMut::new();
                 let mut decoded = Vec::new();
                 for pair in at.windows(2) {
@@ -196,7 +216,7 @@ mod tests {
                 chunks in vec(vec(any::<u8>(), 0..64), 0..8),
                 delimiter in any::<u8>(),
             ) {
-                let mut codec = Delimited::new(delimiter, kiss);
+                let mut codec = Delimited::new(delimiter, 512, kiss);
                 let mut buffer = bytes::BytesMut::new();
                 for chunk in chunks {
                     buffer.extend_from_slice(&chunk);

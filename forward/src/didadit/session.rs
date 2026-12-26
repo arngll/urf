@@ -574,6 +574,8 @@ mod model;
 mod tests {
     use super::*;
 
+    const LARGEST: usize = 64;
+
     fn test_info() -> InfoFields {
         InfoFields {
             filename: "test.bin".into(),
@@ -643,7 +645,7 @@ mod tests {
 
     #[test]
     fn receiver_responds_to_handshake() {
-        let mut receiver = DidaditSession::new_receiver();
+        let mut receiver = DidaditSession::new_receiver(LARGEST);
         receiver.on_connected();
         assert!(receiver.drain_actions().is_empty());
 
@@ -656,7 +658,7 @@ mod tests {
 
     #[test]
     fn handshake_split_across_feeds() {
-        let mut receiver = DidaditSession::new_receiver();
+        let mut receiver = DidaditSession::new_receiver(LARGEST);
         let mid = HANDSHAKE_INIT.len() / 2;
         receiver.receive_bytes(&HANDSHAKE_INIT[..mid]);
         assert!(receiver.drain_actions().is_empty());
@@ -670,7 +672,7 @@ mod tests {
 
     #[test]
     fn an_info_block_that_will_not_parse_is_refused_with_an_err() {
-        let mut receiver = DidaditSession::new_receiver();
+        let mut receiver = DidaditSession::new_receiver(LARGEST);
         receiver.receive_bytes(HANDSHAKE_INIT);
         receiver.drain_actions();
         let info = Block { block_type: BlockType::Info, payload: b"FILENAME=x\r".to_vec() };
@@ -685,6 +687,49 @@ mod tests {
             ]
         );
         assert_eq!(receiver.state(), State::Failed);
+    }
+
+    fn answer_to_info(file_size: u32, largest: usize) -> Vec<Action> {
+        let mut receiver = DidaditSession::new_receiver(largest);
+        receiver.receive_bytes(HANDSHAKE_INIT);
+        receiver.drain_actions();
+        let info = block::encode_info(&InfoFields { file_size, ..test_info() });
+        receiver.receive_bytes(&urf::kiss::fended(&info.encode()));
+        receiver.drain_actions()
+    }
+
+    #[test]
+    fn a_file_as_large_as_the_receiver_takes_is_started() {
+        let start =
+            [&b"\xc0\x02\x09\x00\x2b\x61\x00\x00\x00"[..], &[0; 16], b"OFFSET=0\r\xc0"].concat();
+        assert_eq!(answer_to_info(10, 10), vec![Action::Send(start)]);
+    }
+
+    #[test]
+    fn a_file_larger_than_the_receiver_takes_is_refused_with_an_err() {
+        let refusal = [
+            &b"\xc0\x03\x29\x00\xcc\xc6\x00\x00\x00"[..],
+            &[0; 16],
+            b"FILESIZE 11 is over the limit of 10 bytes\xc0",
+        ]
+        .concat();
+        assert_eq!(
+            answer_to_info(11, 10),
+            vec![
+                Action::Send(refusal),
+                Action::Error("FILESIZE 11 is over the limit of 10 bytes".to_owned()),
+            ]
+        );
+    }
+
+    #[test]
+    fn what_is_heard_before_the_handshake_is_not_kept() {
+        let mut receiver = DidaditSession::new_receiver(LARGEST);
+        receiver.receive_bytes(&[b'x'; 4096]);
+        receiver.receive_bytes(b"ready\n#DIDA");
+        assert_eq!(receiver.handshake_buf, b"eady\n#DIDA");
+        receiver.receive_bytes(b"DIT#\n");
+        assert_eq!(receiver.drain_actions(), vec![Action::Send(HANDSHAKE_OK.to_vec())]);
     }
 
     #[test]
@@ -738,7 +783,7 @@ mod tests {
     fn full_transfer_small_file() {
         let file_data = b"0123456789";
         let mut sender = DidaditSession::new_sender(test_info(), file_data.to_vec());
-        let mut receiver = DidaditSession::new_receiver();
+        let mut receiver = DidaditSession::new_receiver(LARGEST);
 
         run_to_transferring(&mut sender, &mut receiver);
 
@@ -758,7 +803,7 @@ mod tests {
     #[test]
     fn sender_abort_mid_transfer() {
         let mut sender = DidaditSession::new_sender(test_info(), b"0123456789".to_vec());
-        let mut receiver = DidaditSession::new_receiver();
+        let mut receiver = DidaditSession::new_receiver(LARGEST);
 
         run_to_transferring(&mut sender, &mut receiver);
         sender.drain_actions(); // Discard the blocks.
@@ -777,7 +822,7 @@ mod tests {
     #[test]
     fn data_beyond_the_announced_size_is_refused_not_stored() {
         let mut sender = DidaditSession::new_sender(test_info(), b"0123456789".to_vec());
-        let mut receiver = DidaditSession::new_receiver();
+        let mut receiver = DidaditSession::new_receiver(LARGEST);
         run_to_transferring(&mut sender, &mut receiver);
         receiver.drain_actions();
 
@@ -794,7 +839,7 @@ mod tests {
     #[test]
     fn a_retransmit_request_past_the_announced_size_is_refused() {
         let mut sender = DidaditSession::new_sender(test_info(), b"0123456789".to_vec());
-        let mut receiver = DidaditSession::new_receiver();
+        let mut receiver = DidaditSession::new_receiver(LARGEST);
         run_to_transferring(&mut sender, &mut receiver);
         drained(&mut sender);
 
@@ -818,7 +863,7 @@ mod tests {
     #[test]
     fn a_retransmit_request_for_more_than_the_whole_file_is_refused() {
         let mut sender = DidaditSession::new_sender(test_info(), b"0123456789".to_vec());
-        let mut receiver = DidaditSession::new_receiver();
+        let mut receiver = DidaditSession::new_receiver(LARGEST);
         run_to_transferring(&mut sender, &mut receiver);
         drained(&mut sender);
 
@@ -843,7 +888,7 @@ mod tests {
         let block_size = std::num::NonZeroU16::new(5).unwrap();
         let mut sender =
             DidaditSession::with_block_size(test_info(), b"0123456789".to_vec(), block_size);
-        run_to_transferring(&mut sender, &mut DidaditSession::new_receiver());
+        run_to_transferring(&mut sender, &mut DidaditSession::new_receiver(LARGEST));
         sender
     }
 
@@ -892,7 +937,7 @@ mod tests {
     #[test]
     fn receiver_rejects_with_err_block() {
         let mut sender = DidaditSession::new_sender(test_info(), b"0123456789".to_vec());
-        let mut receiver = DidaditSession::new_receiver();
+        let mut receiver = DidaditSession::new_receiver(LARGEST);
 
         // Handshake + sender sends INFO.
         sender.on_connected();
@@ -925,7 +970,7 @@ mod tests {
         info.file_md5 = "0000000000000000000000000000dead".parse().unwrap();
 
         let mut sender = DidaditSession::new_sender(info, b"0123456789".to_vec());
-        let mut receiver = DidaditSession::new_receiver();
+        let mut receiver = DidaditSession::new_receiver(LARGEST);
 
         run_to_transferring(&mut sender, &mut receiver);
         receiver.drain_actions();
@@ -967,7 +1012,7 @@ mod tests {
 
     #[test]
     fn receiver_state_transitions() {
-        let mut receiver = DidaditSession::new_receiver();
+        let mut receiver = DidaditSession::new_receiver(LARGEST);
         assert_eq!(receiver.state(), State::AwaitHandshake);
 
         receiver.receive_bytes(HANDSHAKE_INIT);
@@ -988,7 +1033,7 @@ mod tests {
         };
 
         let mut sender = DidaditSession::new_sender(info, file_data.to_vec());
-        let mut receiver = DidaditSession::new_receiver();
+        let mut receiver = DidaditSession::new_receiver(LARGEST);
 
         // Handshake.
         sender.on_connected();
@@ -1025,7 +1070,7 @@ mod tests {
             file_data.to_vec(),
             std::num::NonZeroU16::new(5).unwrap(),
         );
-        let mut receiver = DidaditSession::new_receiver();
+        let mut receiver = DidaditSession::new_receiver(LARGEST);
         run_to_transferring(&mut sender, &mut receiver);
         let sent = drained(&mut sender);
         assert_eq!(sent, vec![data(0, b"01234"), data(5, b"56789"), Action::Send(fin())]);
@@ -1045,7 +1090,7 @@ mod tests {
         let file_data = b"0123456789";
         let info = InfoFields::for_body("test.bin".into(), file_data, None).unwrap();
         let mut sender = DidaditSession::new_sender(info, file_data.to_vec());
-        let mut receiver = DidaditSession::new_receiver();
+        let mut receiver = DidaditSession::new_receiver(LARGEST);
         run_to_transferring(&mut sender, &mut receiver);
         sender.drain_actions();
 
@@ -1062,7 +1107,7 @@ mod tests {
 
     fn receiver_sent(blocks: &[u8]) -> DidaditSession {
         let mut sender = DidaditSession::new_sender(test_info(), b"0123456789".to_vec());
-        let mut receiver = DidaditSession::new_receiver();
+        let mut receiver = DidaditSession::new_receiver(LARGEST);
         run_to_transferring(&mut sender, &mut receiver);
         receiver.receive_bytes(blocks);
         receiver
@@ -1110,6 +1155,68 @@ mod tests {
         assert_eq!(receiver.drain_actions(), vec![Action::Send(FINACK.to_vec()), Action::Complete]);
     }
 
+    fn held(receiver: &DidaditSession) -> Vec<(u32, &[u8])> {
+        let Phase::Transferring(file) = &receiver.phase else { panic!("{receiver:?}") };
+        file.held.iter().map(|(&offset, data)| (offset, &data[..])).collect()
+    }
+
+    #[test]
+    fn blocks_that_overlap_are_held_once() {
+        let receiver = receiver_sent(&collect_sends(&[
+            data(1, b"123456789"),
+            data(2, b"23456789"),
+            data(3, b"3456789"),
+        ]));
+        assert_eq!(held(&receiver), [(1, &b"123456789"[..])]);
+    }
+
+    #[test]
+    fn a_block_is_held_for_the_octets_that_no_other_has() {
+        let mut receiver = receiver_sent(&collect_sends(&[
+            data(3, b"345"),
+            data(1, b"1234"),
+            data(5, b"567"),
+            data(5, b"56789"),
+        ]));
+        assert_eq!(held(&receiver), [(1, &b"12"[..]), (3, b"345"), (6, b"67"), (8, b"89")]);
+
+        receiver.receive_bytes(&fin());
+        assert_eq!(receiver.drain_actions(), vec![req(&[(0, 1)])]);
+        receiver.receive_bytes(&collect_sends(&[data(0, b"0"), Action::Send(fin())]));
+        assert_eq!(receiver.drain_actions(), vec![store(b"0123456789")]);
+    }
+
+    #[test]
+    fn the_longest_block_is_heard_with_every_octet_of_it_escaped() {
+        let chat = Block { block_type: BlockType::Chat, payload: vec![0xC0; 65_535] };
+        let mut receiver = receiver_sent(&urf::kiss::fended(&chat.encode()));
+        assert_eq!(receiver.drain_actions(), vec![]);
+        assert_eq!(receiver.state(), State::Transferring);
+    }
+
+    #[test]
+    fn octets_with_no_fend_past_the_longest_block_end_the_transfer() {
+        let mut receiver = receiver_sent(&vec![b'x'; 131_118]);
+        assert_eq!(receiver.drain_actions(), vec![]);
+        assert_eq!(receiver.state(), State::Transferring);
+
+        receiver.receive_bytes(b"x");
+        let refusal = [
+            &b"\xc0\x03\x24\x00\x27\x38\x00\x00\x00"[..],
+            &[0; 16],
+            b"a frame is longer than 131118 octets\xc0",
+        ]
+        .concat();
+        assert_eq!(
+            receiver.drain_actions(),
+            vec![
+                Action::Send(refusal),
+                Action::Error("a frame is longer than 131118 octets".to_owned()),
+            ]
+        );
+        assert_eq!(receiver.state(), State::Failed);
+    }
+
     fn store(body: &[u8]) -> Action {
         Action::Store { filename: "test.bin".into(), body: body.to_vec() }
     }
@@ -1141,7 +1248,7 @@ mod tests {
             file_data.to_vec(),
             std::num::NonZeroU16::new(5).unwrap(),
         );
-        let mut receiver = DidaditSession::new_receiver();
+        let mut receiver = DidaditSession::new_receiver(LARGEST);
         run_to_transferring(&mut sender, &mut receiver);
         let sent = drained(&mut sender);
 
@@ -1192,7 +1299,7 @@ mod tests {
             file_data.to_vec(),
             std::num::NonZeroU16::new(5).unwrap(),
         );
-        let mut receiver = DidaditSession::new_receiver();
+        let mut receiver = DidaditSession::new_receiver(LARGEST);
         run_to_transferring(&mut sender, &mut receiver);
         let sent = drained(&mut sender);
         receiver.receive_bytes(&corrupt(&block::encode_data(0, &file_data[..5])));
@@ -1208,7 +1315,7 @@ mod tests {
         let file_data = b"0123456789";
         let info = InfoFields::for_body("test.bin".into(), file_data, None).unwrap();
         let mut sender = DidaditSession::new_sender(info, file_data.to_vec());
-        let mut receiver = DidaditSession::new_receiver();
+        let mut receiver = DidaditSession::new_receiver(LARGEST);
         run_to_transferring(&mut sender, &mut receiver);
         let sent = drained(&mut sender);
         assert_eq!(sender.state(), State::AwaitFinAck);
@@ -1241,7 +1348,7 @@ mod tests {
         };
 
         let mut sender = DidaditSession::new_sender(info, file_data.to_vec());
-        let mut receiver = DidaditSession::new_receiver();
+        let mut receiver = DidaditSession::new_receiver(LARGEST);
 
         run_to_transferring(&mut sender, &mut receiver);
 

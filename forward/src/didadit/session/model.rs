@@ -8,6 +8,8 @@ use proptest::prelude::*;
 use super::{Action, DidaditSession, State};
 use crate::didadit::block::{self, BlockType, InfoFields};
 
+const LARGEST: usize = 2048;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Fate {
     Carried,
@@ -184,7 +186,7 @@ fn transfer(file: Vec<u8>, block_size: NonZeroU16, fates: Vec<Fate>) -> Transfer
     let info = InfoFields::for_body("file.bin".into(), &file, None).unwrap();
     let mut run = Run {
         tx: DidaditSession::with_block_size(info, file.clone(), block_size),
-        rx: DidaditSession::new_receiver(),
+        rx: DidaditSession::new_receiver(LARGEST),
         link: Link { fates: fates.into(), held: Vec::new() },
         sender: Sender::default(),
         receiver: Receiver::default(),
@@ -263,7 +265,7 @@ proptest! {
         let size = u32::try_from(file.len()).unwrap();
         let info = InfoFields::for_body("file.bin".into(), &file, None).unwrap();
         let mut tx = DidaditSession::new_sender(info, file.clone());
-        let mut rx = DidaditSession::new_receiver();
+        let mut rx = DidaditSession::new_receiver(LARGEST);
         tx.on_connected();
         for _ in 0..lead {
             let a = tx.drain_actions();

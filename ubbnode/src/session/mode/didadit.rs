@@ -280,6 +280,11 @@ mod tests {
     }
 
     async fn upload_to(messagesd: Served) -> Uploaded {
+        let info = InfoFields::for_body("notes.txt".into(), b"notes", None).unwrap();
+        upload_announced(messagesd, info).await
+    }
+
+    async fn upload_announced(messagesd: Served, info: InfoFields) -> Uploaded {
         let users = userd::test_util::served().client;
         let clock = jiff::Timestamp::constant(1_700_000_000, 123_000_000);
         let mail = MailHandles {
@@ -295,7 +300,6 @@ mod tests {
         let mut mode = DidaditMode::new(mail, Transfer::Upload);
         let receiving = tokio::spawn(async move { mode.run(&mut tty, &mut state).await });
 
-        let info = InfoFields::for_body("notes.txt".into(), b"notes", None).unwrap();
         let mut sender = DidaditSession::new_sender(info, b"notes".to_vec());
         sender.on_connected();
         let mut answer = Vec::new();
@@ -364,6 +368,23 @@ mod tests {
         );
         assert_eq!(upload.said, "*** DIDADIT failed: duplicate BID: DIDAF4EGJ5QK");
         assert_eq!(upload.messagesd.client.messages.message_count().await.unwrap(), 1);
+    }
+
+    #[tokio::test]
+    async fn an_upload_larger_than_the_station_stores_is_refused_before_it_is_sent() {
+        let notes = InfoFields::for_body("notes.txt".into(), b"notes", None).unwrap();
+        let info = InfoFields { file_size: 67_108_865, ..notes };
+        let upload = upload_announced(served(), info).await;
+        let why = "FILESIZE 67108865 is over the limit of 67108864 bytes";
+        let refusal = [
+            &b"\xc0\x03\x35\x00\x39\xac\x00\x00\x00"[..],
+            &[0; 16],
+            b"FILESIZE 67108865 is over the limit of 67108864 bytes\xc0",
+        ]
+        .concat();
+        assert_eq!(upload.answer, refusal);
+        assert_eq!(upload.told, Action::Error(format!("remote error: {why}")));
+        assert_eq!(upload.said, format!("*** DIDADIT failed: {why}"));
     }
 
     #[tokio::test]
@@ -449,7 +470,7 @@ mod tests {
         }
 
         async fn receive(&mut self) -> Received {
-            let mut receiver = DidaditSession::new_receiver();
+            let mut receiver = DidaditSession::new_receiver(LARGEST);
             receiver.on_connected();
             loop {
                 let mut answer = Vec::new();
