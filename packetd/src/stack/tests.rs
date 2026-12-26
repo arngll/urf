@@ -66,14 +66,25 @@ fn station() -> Station {
     station
 }
 
+fn station_with_netrom_off_on_vhf() -> Station {
+    let station = waiting_station_doing(|netrom| netrom.ports.clear());
+    station.stack.start_ports();
+    station
+}
+
 fn waiting_station() -> Station {
+    waiting_station_doing(|_| {})
+}
+
+fn waiting_station_doing(configure: impl FnOnce(&mut Netrom)) -> Station {
     let (wire_tx, wire) = crossbeam_channel::unbounded();
     let mac = Arc::new(port::Mac::for_tests("vhf", id("NJ7P-1"), wire_tx));
     let (tap_tx, tap) = crossbeam_channel::bounded(1024);
     let ports = Arc::new(BTreeMap::from([(VHF, mac)]));
     let (switch, management) = switch::Handle::waiting(ports, id("NJ7P"));
     let switch = switch.with_taps(switch::Taps { netrom: Some(tap_tx), rose: None });
-    let netrom = netrom(tap);
+    let mut netrom = netrom(tap);
+    configure(&mut netrom);
     Station { stack: Stack::new(switch.clone(), Some(netrom), None), switch, wire, management }
 }
 
@@ -180,6 +191,24 @@ fn a_neighbor_added_to_a_running_router_is_taken_for_netrom_at_once() {
     let from_the_node = switch::LinkKey::between(VHF, "VK2AAA", "NJ7P-1");
     assert_eq!(new_links(&station), [from_the_node], "a link for the network layer");
     station.stack.shutdown();
+}
+
+#[test]
+fn a_port_with_netrom_off_answers_at_its_own_address_and_not_at_the_nodes() {
+    let station = station_with_netrom_off_on_vhf();
+    let node = NetromNode { id: id(NODE), ..node() };
+    station.stack.configure(None, answering_on_vhf(Some(node))).expect("configured");
+    assert!(station.switch.answers_to(VHF, id("NJ7P-1")));
+    assert!(!station.switch.answers_to(VHF, id(NODE)));
+    station.stack.shutdown();
+}
+
+#[test]
+fn a_neighbor_is_given_no_netrom_settings_on_a_port_with_netrom_off() {
+    let station = station_with_netrom_off_on_vhf();
+    let refused = station.stack.add_neighbor(netrom_to_vk2aaa());
+    assert!(matches!(refused, Err(Refused::NotOffered(_))), "{refused:?}");
+    assert_eq!(station.stack.add_neighbor(Neighbor::direct(vk2aaa())), Ok(()));
 }
 
 fn call_to_vk2aaa() -> router::Call {

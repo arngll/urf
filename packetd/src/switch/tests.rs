@@ -2961,7 +2961,7 @@ fn a_port_repeats_nothing_until_it_is_configured_with_a_callsign_and_its_aliases
             framing: urf::packet::link::Framing::Hdlc,
         }),
         ax25: crate::config::Ax25Params::default(),
-        netrom: crate::config::PortNetrom::default(),
+        netrom: Some(crate::config::PortNetrom::default()),
         arngll: crate::config::PortArngll::default(),
     };
     let mac = Arc::new(port::Mac::from_config(&config, BTreeMap::new(), port_tx).unwrap());

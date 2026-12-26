@@ -24,7 +24,7 @@ impl PortConfig {
                 framing: Framing::Hdlc,
             }),
             ax25: Ax25Params::default(),
-            netrom: PortNetrom::default(),
+            netrom: Some(PortNetrom::default()),
             arngll: PortArngll::default(),
         }
     }
@@ -591,7 +591,7 @@ fn parse_minimal_config() {
     let cfg = Config::parse(MINIMAL_CONFIG).unwrap();
 
     let vhf = cfg.ports.get("vhf").unwrap();
-    assert_eq!(vhf.netrom, PortNetrom::default());
+    assert_eq!(vhf.netrom, Some(PortNetrom::default()));
 
     assert_eq!(cfg.ports.len(), 1);
     let vhf = &cfg.ports["vhf"];
@@ -694,14 +694,13 @@ fn assert_full_netrom(netrom: &NetromConfig) {
 fn assert_full_port_policies(vhf: &PortConfig, uhf: &PortConfig) {
     assert_eq!(
         vhf.netrom,
-        PortNetrom {
-            enabled: true,
+        Some(PortNetrom {
             quality: Quality::new(192),
             normalize: true,
             broadcast: Broadcast::Own
-        }
+        })
     );
-    assert_eq!(uhf.netrom, PortNetrom::default());
+    assert_eq!(uhf.netrom, Some(PortNetrom::default()));
     assert_eq!(
         vhf.arngll,
         PortArngll {
@@ -1756,7 +1755,7 @@ fn a_port_sets_its_xid_retries() {
 fn a_port_broadcasts_every_node_or_the_stations_own() {
     let broadcast = |line: &str| {
         let cfg = Config::parse(&config_with_ax25(&format!("netrom {{ {line}; }}"))).unwrap();
-        cfg.ports["vhf"].netrom.broadcast
+        cfg.ports["vhf"].netrom.as_ref().expect("NET/ROM is on").broadcast
     };
     assert_eq!(broadcast("enabled #true"), Broadcast::All);
     assert_eq!(broadcast("broadcast \"all\""), Broadcast::All);
@@ -1770,11 +1769,11 @@ fn a_port_broadcasts_every_node_or_the_stations_own() {
 #[test]
 fn a_ports_netrom_and_arngll_blocks_may_be_empty_or_turn_netrom_off() {
     let cfg = Config::parse(&config_with_ax25("netrom\n    arngll")).unwrap();
-    assert_eq!(cfg.ports["vhf"].netrom, PortNetrom::default());
+    assert_eq!(cfg.ports["vhf"].netrom, Some(PortNetrom::default()));
     assert_eq!(cfg.ports["vhf"].arngll, PortArngll::default());
 
     let cfg = Config::parse(&config_with_ax25("netrom { enabled #false; }")).unwrap();
-    assert_eq!(cfg.ports["vhf"].netrom, PortNetrom { enabled: false, ..PortNetrom::default() });
+    assert_eq!(cfg.ports["vhf"].netrom, None);
     assert_eq!(
         refusal(&config_with_ax25("arngll { network-name \"SEVENTEEN-LETTERS\"; }")),
         "port \"vhf\" arngll network-name = \"SEVENTEEN-LETTERS\": at most 16 bytes"

@@ -2254,6 +2254,22 @@ fn i_frame_with(ns: u8, pid: Pid, info: &[u8]) -> Frame {
 }
 
 #[test]
+fn a_netrom_frame_on_a_port_with_netrom_off_is_dropped_and_the_text_after_it_read() {
+    let (mut lt, frame_tx, _port_rx, mut session) = connected_with_session();
+    assert_eq!(session.try_recv(), Some(up()));
+    let (netrom_tx, netrom_rx) = crossbeam_channel::unbounded();
+    lt.taps.netrom = Some(netrom_tx);
+    let address_alone = port::Answers { address: Some(id("NJ7P")), ..port::Answers::default() };
+    assert!(lt.switch.answer_on(port::num(1), address_alone));
+
+    deliver(&mut lt, &frame_tx, &i_frame_with(0, Pid::NetRom, b"nodes"));
+    deliver(&mut lt, &frame_tx, &i_frame(1, b"x"));
+
+    assert!(netrom_rx.try_recv().is_err());
+    assert_eq!(session.try_recv(), Some(data_x()));
+}
+
+#[test]
 fn a_netrom_frame_reaches_its_tap_while_text_waits_for_the_session() {
     let (mut lt, frame_tx, port_rx, mut session) = connected_with_session();
     assert_eq!(session.try_recv(), Some(up()));

@@ -1737,6 +1737,41 @@ fn a_circuit_asked_of_us_at_an_application_callsign_is_answered_from_it() {
     );
 }
 
+#[test]
+fn a_frame_off_a_port_with_netrom_off_is_neither_passed_on_nor_offered_and_its_link_is_let_go() {
+    let (mut router, small, large, _frames) = test_router();
+    router.ports.remove(&large);
+    let calls = listening_at(&router, "NJ7P-1");
+    let (to_vk2bbb, onward) = session::attach();
+    router.links.adopt(link_to(Via { id: id("VK2BBB"), port: small }), onward);
+    let off_the_port = |frame: &Frame| {
+        let (link, session) = session::attach();
+        let key = LinkKey::between(large, "VK2AAA", "NJ7P-1");
+        (link, Tapped { key, data: Bytes::from(frame.encode()), session: Some(session) })
+    };
+
+    for dialled in ["VK2BBB", "NJ7P-1"] {
+        let (link, tapped) = off_the_port(&asked_by("VK2AAA-3", dialled));
+        router.on_tapped(tapped);
+        assert!(link.gone(), "to {dialled}");
+    }
+
+    assert_eq!(netrom_frames_sent(&to_vk2bbb), []);
+    assert!(calls.try_take().is_none());
+    assert!(router.circuits.is_empty());
+}
+
+#[test]
+fn a_call_by_a_first_neighbor_on_a_port_with_netrom_off_has_no_route() {
+    let (mut router, _small, large, _frames) = test_router();
+    router.ports.remove(&large);
+    let through = Some(FirstHop { neighbor: id("VK2AAA"), port: Some(large) });
+    let (placed, _caller) =
+        places(&mut router, Call { through, ..calling(id("VK2AAA"), id("N7LEM")) });
+    assert_eq!(placed, Err(NotPlaced::NoRoute));
+    assert!(router.circuits.is_empty());
+}
+
 fn quality(q: u8) -> Quality {
     Quality::new(q).expect("a quality")
 }
