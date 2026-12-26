@@ -215,20 +215,26 @@ mod tests {
     }
 
     #[test]
-    fn a_partner_is_offered_1_and_2_as_its_block_allows() {
+    fn a_partner_is_offered_1_2_and_d_as_its_block_allows() {
         let version = env!("CARGO_PKG_VERSION");
         let mut partner = ForwardRemoteConfig::new(urf::station::Id::parse("W1AW").unwrap());
         assert_eq!(SidFlags::offered_to(Some(&partner)).line(), format!("[ubb-{version}-FHBD$]"));
-        partner.forwarding = Forwarding::Fbb { allow_b1: true, allow_b2: false };
+        partner.forwarding =
+            Forwarding::Fbb { allow_b1: true, allow_b2: false, allow_didadit: true };
         assert_eq!(SidFlags::offered_to(Some(&partner)).line(), format!("[ubb-{version}-FHB1D$]"));
-        partner.forwarding = Forwarding::Fbb { allow_b1: false, allow_b2: true };
+        partner.forwarding =
+            Forwarding::Fbb { allow_b1: false, allow_b2: true, allow_didadit: true };
         assert_eq!(SidFlags::offered_to(Some(&partner)).line(), format!("[ubb-{version}-FHB2D$]"));
-        partner.forwarding = Forwarding::Fbb { allow_b1: true, allow_b2: true };
+        partner.forwarding =
+            Forwarding::Fbb { allow_b1: true, allow_b2: true, allow_didadit: true };
         assert_eq!(SidFlags::offered_to(Some(&partner)).line(), format!("[ubb-{version}-FHB12D$]"));
+        partner.forwarding =
+            Forwarding::Fbb { allow_b1: false, allow_b2: true, allow_didadit: false };
+        assert_eq!(SidFlags::offered_to(Some(&partner)).line(), format!("[ubb-{version}-FHB2$]"));
     }
 
     #[test]
-    fn a_partner_forwarded_fbb_style_is_offered_didadit_and_no_one_else_is() {
+    fn only_a_partner_forwarded_fbb_style_is_offered_didadit() {
         let fbb = ForwardRemoteConfig::new(urf::station::Id::parse("W1AW").unwrap());
         assert!(SidFlags::offered_to(Some(&fbb)).contains(SidFlags::DIDADIT));
         let mbl = ForwardRemoteConfig {
@@ -372,7 +378,7 @@ mod tests {
         assert!(offered.contains(SidFlags::HIERARCHICAL), "a hierarchical address is still read");
 
         let fbb = ForwardRemoteConfig {
-            forwarding: Forwarding::Fbb { allow_b1: true, allow_b2: false },
+            forwarding: Forwarding::Fbb { allow_b1: true, allow_b2: false, allow_didadit: true },
             ..ForwardRemoteConfig::new(urf::station::Id::parse("W1AW").unwrap())
         };
         let offered = SidFlags::offered_to(Some(&fbb));

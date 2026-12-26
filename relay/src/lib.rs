@@ -769,7 +769,7 @@ mod tests {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
         use urf_forward::fbb::lzhuf;
         let k1abc = ForwardRemoteConfig {
-            forwarding: Forwarding::Fbb { allow_b1: true, allow_b2: false },
+            forwarding: Forwarding::Fbb { allow_b1: true, allow_b2: false, allow_didadit: true },
             ..ForwardRemoteConfig::new(station::Id::parse("K1ABC").unwrap())
         };
         let messagesd = messagesd_forwarding_to(k1abc);
@@ -914,7 +914,7 @@ mod tests {
     #[tokio::test]
     async fn the_relay_greets_a_partner_with_the_sid_its_block_allows() {
         let vk2dot = ForwardRemoteConfig {
-            forwarding: Forwarding::Fbb { allow_b1: false, allow_b2: true },
+            forwarding: Forwarding::Fbb { allow_b1: false, allow_b2: true, allow_didadit: true },
             ..ForwardRemoteConfig::new(station::Id::parse("VK2DOT").unwrap())
         };
         let forward = messagesd_forwarding_to(vk2dot).forward(&[]);

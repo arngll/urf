@@ -155,15 +155,23 @@ fn w1aw() -> ForwardRemoteConfig {
 
 fn partner() -> ForwardRemoteConfig {
     ForwardRemoteConfig {
-        forwarding: urf_config::Forwarding::Fbb { allow_b1: true, allow_b2: true },
+        forwarding: urf_config::Forwarding::Fbb {
+            allow_b1: true,
+            allow_b2: true,
+            allow_didadit: true,
+        },
         ..w1aw()
     }
 }
 
 #[test]
-fn a_forward_session_offers_what_the_partners_block_allows_and_didadit() {
+fn a_forward_session_offers_what_the_partners_block_allows() {
     let partner = ForwardRemoteConfig {
-        forwarding: urf_config::Forwarding::Fbb { allow_b1: true, allow_b2: false },
+        forwarding: urf_config::Forwarding::Fbb {
+            allow_b1: true,
+            allow_b2: false,
+            allow_didadit: true,
+        },
         ..w1aw()
     };
     let session = LinePhase::AwaitingSid(AwaitingSid::new_outgoing(&partner, vec![]));
@@ -2176,5 +2184,28 @@ fn a_b2_caller_is_offered_a_message_with_a_file() {
     let (_, next) = step_line(phase, "FF");
     let offered: Vec<message::Id> =
         awaiting_fs(next).batch.iter().map(|proposed| proposed.msg_id).collect();
+    assert_eq!(offered, [message::Id(1), message::Id(2)]);
+}
+
+#[test]
+fn a_partner_with_didadit_off_agrees_on_b2_and_is_offered_a_message_with_a_file() {
+    let partner = ForwardRemoteConfig {
+        forwarding: urf_config::Forwarding::Fbb {
+            allow_b1: false,
+            allow_b2: true,
+            allow_didadit: false,
+        },
+        ..w1aw()
+    };
+    let ours = SidFlags::offered_to(Some(&partner));
+    let theirs = sid::parse_sid("[ubb-0.1.0-FHB2D$]").unwrap();
+    let queue = a_message_with_a_file_and_one_without();
+    let (actions, phase) = LinePhase::answering(ours, theirs, queue, Some(&partner)).unwrap();
+    assert_eq!(actions, []);
+
+    let (_, next) = step_line(phase, "FF");
+    let awaiting = awaiting_fs(next);
+    assert_eq!(awaiting.transfer, Transfer::Blocks(Bodies::B2));
+    let offered: Vec<message::Id> = awaiting.batch.iter().map(|proposed| proposed.msg_id).collect();
     assert_eq!(offered, [message::Id(1), message::Id(2)]);
 }

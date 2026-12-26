@@ -57,7 +57,11 @@ async fn a_partner_is_offered_what_its_block_allows() {
     use urf_forward::fbb::sid;
     let Scheduled { forward, .. } = scheduling(
         vec![ForwardRemoteConfig {
-            forwarding: urf_config::Forwarding::Fbb { allow_b1: false, allow_b2: true },
+            forwarding: urf_config::Forwarding::Fbb {
+                allow_b1: false,
+                allow_b2: true,
+                allow_didadit: true,
+            },
             ..ForwardRemoteConfig::new(id("W1AW"))
         }],
         "N7LEM",

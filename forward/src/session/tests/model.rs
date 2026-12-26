@@ -167,7 +167,11 @@ impl Peer {
 
 fn partner(offers: Offers) -> ForwardRemoteConfig {
     ForwardRemoteConfig {
-        forwarding: urf_config::Forwarding::Fbb { allow_b1: offers.b1, allow_b2: offers.b2 },
+        forwarding: urf_config::Forwarding::Fbb {
+            allow_b1: offers.b1,
+            allow_b2: offers.b2,
+            allow_didadit: offers.didadit,
+        },
         ..w1aw()
     }
 }
@@ -193,8 +197,7 @@ fn exchange(
     let answer_partner = partner(answer_offers);
     let calling =
         AwaitingSid::new_outgoing(&caller_partner, queue('A', "N7LEM", "VK2DOT", outgoing));
-    let mut answer_sid = SidFlags::offered_to(Some(&answer_partner));
-    answer_sid.set(SidFlags::DIDADIT, answer_offers.didadit);
+    let answer_sid = SidFlags::offered_to(Some(&answer_partner));
     let mut to_answerer = Vec::new();
     let mut caller =
         Peer::new(Phase::Line(LinePhase::AwaitingSid(calling)), decisions('B', incoming));

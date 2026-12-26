@@ -877,7 +877,7 @@ station { id "N7LEM" }
     assert_eq!(mail.forward_remotes[0].con_timeout, Duration::from_secs(120));
     assert_eq!(
         mail.forward_remotes[0].forwarding,
-        crate::Forwarding::Fbb { allow_b1: true, allow_b2: false }
+        crate::Forwarding::Fbb { allow_b1: true, allow_b2: false, allow_didadit: true }
     );
 }
 
@@ -1766,20 +1766,28 @@ fn a_partner_that_takes_no_blocks_is_forwarded_mbl_style() {
     };
     assert_eq!(
         partner("").unwrap(),
-        crate::Forwarding::Fbb { allow_b1: false, allow_b2: false },
+        crate::Forwarding::Fbb { allow_b1: false, allow_b2: false, allow_didadit: true },
         "FBB unless told otherwise"
     );
     assert_eq!(
         partner("  allow_b2 #true").unwrap(),
-        crate::Forwarding::Fbb { allow_b1: false, allow_b2: true }
+        crate::Forwarding::Fbb { allow_b1: false, allow_b2: true, allow_didadit: true }
+    );
+    assert_eq!(
+        partner("  allow_b2 #true\n  allow_didadit #false").unwrap(),
+        crate::Forwarding::Fbb { allow_b1: false, allow_b2: true, allow_didadit: false }
     );
     assert_eq!(partner("  mbl").unwrap(), crate::Forwarding::Mbl { ctrl_z: false });
     assert_eq!(partner("  mbl ctrl_z=#true").unwrap(), crate::Forwarding::Mbl { ctrl_z: true });
     assert_eq!(
-        partner("  mbl\n  allow_b1 #true").unwrap_err().to_string(),
-        "invalid value for forward_remote > mbl: 'mbl' (a partner forwarded MBL style takes \
-             no compressed body, so it offers neither allow_b1 nor allow_b2)"
+        partner("  mbl\n  allow_didadit #false").unwrap(),
+        crate::Forwarding::Mbl { ctrl_z: false }
     );
+    let refused = "invalid value for forward_remote > mbl: 'mbl' (a partner forwarded MBL style \
+                   takes only plain text, so it offers none of allow_b1, allow_b2 and \
+                   allow_didadit)";
+    assert_eq!(partner("  mbl\n  allow_b1 #true").unwrap_err().to_string(), refused);
+    assert_eq!(partner("  mbl\n  allow_didadit #true").unwrap_err().to_string(), refused);
 }
 
 #[test]

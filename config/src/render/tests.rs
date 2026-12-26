@@ -267,8 +267,13 @@ fn forward_timing(continents: ha::Continents) -> impl Strategy<Value = ForwardTi
 
 fn forward_flags() -> impl Strategy<Value = (usize, Forwarding, bool, bool)> {
     let forwarding = prop_oneof![
-        (any::<bool>(), any::<bool>())
-            .prop_map(|(allow_b1, allow_b2)| Forwarding::Fbb { allow_b1, allow_b2 }),
+        (any::<bool>(), any::<bool>(), any::<bool>()).prop_map(
+            |(allow_b1, allow_b2, allow_didadit)| Forwarding::Fbb {
+                allow_b1,
+                allow_b2,
+                allow_didadit,
+            }
+        ),
         any::<bool>().prop_map(|ctrl_z| Forwarding::Mbl { ctrl_z }),
     ];
     (any::<usize>(), forwarding, any::<bool>(), any::<bool>())
