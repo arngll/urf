@@ -40,7 +40,7 @@ use tokio::sync::{OwnedSemaphorePermit, Semaphore, oneshot};
 use urf::packet::calls::SequenceNumbers;
 use urf::packet::wire::{Bounded, Setting};
 use urf::rose::codec::facility::Failed;
-use urf::rose::codec::packet::{InterruptData, Lci};
+use urf::rose::codec::packet::{Cause, InterruptData, Lci, ResetCause};
 use urf::station;
 use urf::{ax25, netrom, rose};
 use urf_protocol::ax25::{Modulus, Pid};
@@ -226,7 +226,10 @@ pub(crate) enum Reset {
     /// The peer sent SABM(E) to a link that was up (AX.25 6.3.1).
     Remote,
     FrameReject,
-    Rose(Clear),
+    Rose {
+        cause: ResetCause,
+        diagnostic: u8,
+    },
 }
 
 /// Why what the peer sent could not be read.
@@ -270,7 +273,7 @@ pub(crate) enum Closed {
     Busy,
     NoRoom,
     Cleared {
-        cause: u8,
+        cause: Cause,
         diagnostic: u8,
         failed_at: Option<Failed>,
         local: bool,
@@ -279,7 +282,7 @@ pub(crate) enum Closed {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Clear {
-    pub(crate) cause: u8,
+    pub(crate) cause: Cause,
     pub(crate) diagnostic: u8,
 }
 

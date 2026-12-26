@@ -422,7 +422,7 @@ impl Rings for Ax25 {
         match why {
             session::Reset::Remote => Some(ax25::wire::Restarted::Remote),
             session::Reset::FrameReject => Some(ax25::wire::Restarted::FrameReject),
-            session::Reset::Rose(_) => None,
+            session::Reset::Rose { .. } => None,
         }
     }
 
@@ -694,8 +694,8 @@ impl Rings for Rose {
 
     fn reset(why: session::Reset) -> Option<rose::wire::Cause> {
         match why {
-            session::Reset::Rose(session::Clear { cause, diagnostic }) => {
-                Some(rose::wire::Cause { cause, diagnostic })
+            session::Reset::Rose { cause, diagnostic } => {
+                Some(rose::wire::Cause { cause: cause.into(), diagnostic })
             }
             session::Reset::Remote | session::Reset::FrameReject => None,
         }
@@ -706,13 +706,13 @@ impl Rings for Rose {
     }
 
     fn clear(rose::wire::Cause { cause, diagnostic }: rose::wire::Cause) -> session::Clear {
-        session::Clear { cause, diagnostic }
+        session::Clear { cause: cause.into(), diagnostic }
     }
 
     fn ended(why: session::Closed) -> Cause<rose::wire::Cleared> {
         let (cause, failed_at, ours) = match why {
             session::Closed::Cleared { cause, diagnostic, failed_at, local } => {
-                (rose::wire::Cause { cause, diagnostic }, failed_at, local)
+                (rose::wire::Cause { cause: cause.into(), diagnostic }, failed_at, local)
             }
             _ => (
                 rose::wire::Cause { cause: 0, diagnostic: 0 },

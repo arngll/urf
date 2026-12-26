@@ -93,12 +93,12 @@ const INVALID_GENERAL_FORMAT_IDENTIFIER: u8 = 40;
 
 const LONGEST_PACLEN: NonZeroUsize = NonZeroUsize::new(LARGEST_PACKET as usize).unwrap();
 
-const GOODBYE: Clear = Clear { cause: 0, diagnostic: 0 };
-const NO_ROUTE: Clear = Clear { cause: 0x0D, diagnostic: 0 };
-const LOOPED: Clear = Clear { cause: 0x0D, diagnostic: 120 };
-const OUT_OF_ORDER: Clear = Clear { cause: 0x09, diagnostic: 0 };
-const NO_CHANNEL: Clear = Clear { cause: 0x05, diagnostic: 71 };
-const BAD_FACILITIES: Clear = Clear { cause: 0x03, diagnostic: 76 };
+const GOODBYE: Clear = Clear { cause: Cause::DteOriginated, diagnostic: 0 };
+const NO_ROUTE: Clear = Clear { cause: Cause::NotObtainable, diagnostic: 0 };
+const LOOPED: Clear = Clear { cause: Cause::NotObtainable, diagnostic: 120 };
+const OUT_OF_ORDER: Clear = Clear { cause: Cause::OutOfOrder, diagnostic: 0 };
+const NO_CHANNEL: Clear = Clear { cause: Cause::NetworkCongestion, diagnostic: 71 };
+const BAD_FACILITIES: Clear = Clear { cause: Cause::InvalidFacility, diagnostic: 76 };
 
 pub(crate) fn far_ends(listed: &FarEnds) -> far_end::Table {
     listed.iter().map(|(prefix, options)| (*prefix, workarounds(options))).collect()
@@ -493,12 +493,12 @@ impl Serving<CallKey> for Rose {
         }
         served.session.let_go();
         let Clear { cause, diagnostic } = GOODBYE;
-        self.drive(key, |c| c.goodbye(Cause::from(cause), diagnostic));
+        self.drive(key, |c| c.goodbye(cause, diagnostic));
     }
 
     fn abort(&mut self, key: CallKey, clear: Option<Clear>) {
         let Clear { cause, diagnostic } = clear.unwrap_or(GOODBYE);
-        self.drive(key, |c| c.clear(Cause::from(cause), diagnostic));
+        self.drive(key, |c| c.clear(cause, diagnostic));
     }
 }
 
@@ -623,11 +623,11 @@ impl Rose {
             .collect();
         let Clear { cause, diagnostic } = GOODBYE;
         for key in done {
-            self.drive(key, |c| c.goodbye(Cause::from(cause), diagnostic));
+            self.drive(key, |c| c.goodbye(cause, diagnostic));
         }
         for key in self.transits.keys().copied().collect::<Vec<_>>() {
             if let Some(switched) = self.forget_side(key) {
-                self.send_on(key.0, &clear(key.1, Cause::DteOriginated, 0));
+                self.send_on(key.0, &clear(key.1, GOODBYE));
                 self.hold(key, Held { why: HeldFor::Clearing, switched: Some(switched) });
             }
         }
@@ -652,7 +652,7 @@ impl Rose {
                 }
                 served::Answer::Refuse(key, _, clear) => {
                     let Clear { cause, diagnostic } = clear.unwrap_or(UNWANTED);
-                    self.drive(key, |c| c.clear(Cause::from(cause), diagnostic));
+                    self.drive(key, |c| c.clear(cause, diagnostic));
                 }
             }
         }
@@ -735,7 +735,7 @@ impl served::Thread for Rose {
             }
             Picked::Session(key, Ok(Request::Disconnect(clear))) => {
                 let Clear { cause, diagnostic } = clear.unwrap_or(GOODBYE);
-                self.drive(key, |c| c.goodbye(Cause::from(cause), diagnostic));
+                self.drive(key, |c| c.goodbye(cause, diagnostic));
             }
             Picked::Session(key, Err(session::Gone)) => self.session_gone(key),
             Picked::Aborted(key, clear) => self.aborted(key, clear),
@@ -1218,8 +1218,9 @@ impl Rose {
         let Some(transit) = self.transits.remove(&key) else {
             return;
         };
-        self.refuse_switched(key, transit.switched, Cause::LocalProcedure, diagnostic);
-        self.clear_side(transit.other, Cause::RemoteProcedure, diagnostic);
+        let clear = Clear { cause: Cause::LocalProcedure, diagnostic };
+        self.refuse_switched(key, transit.switched, clear);
+        self.clear_side(transit.other, Clear { cause: Cause::RemoteProcedure, diagnostic });
     }
 
     /// Whether `body` is the CALL REQUEST the pairing on `key` was
@@ -1299,10 +1300,8 @@ impl Rose {
     fn clear_call_for(&mut self, key: CallKey, diagnostic: u8) {
         info!(neighbor = %key.0.id, lci = %key.1, diagnostic,
             "ROSE: a call on the channel of a call; that call cleared");
-        self.refuse_with(key, Cause::LocalProcedure, diagnostic);
-        let cause = u8::from(Cause::RemoteProcedure);
-        let why = session::Closed::Cleared { cause, diagnostic, failed_at: None, local: false };
-        self.end_call(key, why);
+        self.refuse(key, Clear { cause: Cause::LocalProcedure, diagnostic });
+        self.end_call(key, Clear { cause: Cause::RemoteProcedure, diagnostic }.into());
     }
 
     /// A packet for a call of ours: a network-level refusal of a call
@@ -1450,7 +1449,8 @@ impl Rose {
 
     fn clear_free_channel(&mut self, key: CallKey, diagnostic: u8) {
         if self.links.own(key.0).is_some_and(Neighbor::is_restarted) {
-            self.send_on(key.0, &clear(key.1, Cause::LocalProcedure, diagnostic));
+            let cause = Cause::LocalProcedure;
+            self.send_on(key.0, &clear(key.1, Clear { cause, diagnostic }));
             self.hold(key, HeldFor::Clearing.into());
         } else {
             self.restart(key.0);
@@ -1461,27 +1461,22 @@ impl Rose {
     /// being the one refusing it.
     fn refusal(&self, lci: Lci, clear: Clear) -> Packet {
         let at = Failed { call: self.node, address: self.addresses.node() };
-        cleared_here(lci, Cause::from(clear.cause), clear.diagnostic, &at)
+        cleared_here(lci, clear.cause, clear.diagnostic, &at)
     }
 
     /// Refuse the call on `key`, and hold the channel until the
     /// neighbor confirms.
     fn refuse(&mut self, key: CallKey, clear: Clear) {
-        self.refuse_with(key, Cause::from(clear.cause), clear.diagnostic);
+        self.clear_and_hold(key, clear, HeldFor::Clearing.into());
     }
 
-    fn refuse_with(&mut self, key: CallKey, cause: Cause, diagnostic: u8) {
-        self.clear_and_hold(key, cause, diagnostic, HeldFor::Clearing.into());
-    }
-
-    fn refuse_switched(&mut self, key: CallKey, switched: Switched, cause: Cause, diagnostic: u8) {
+    fn refuse_switched(&mut self, key: CallKey, switched: Switched, clear: Clear) {
         let held = Held { why: HeldFor::Clearing, switched: Some(switched) };
-        self.clear_and_hold(key, cause, diagnostic, held);
+        self.clear_and_hold(key, clear, held);
     }
 
-    fn clear_and_hold(&mut self, key: CallKey, cause: Cause, diagnostic: u8, held: Held) {
-        let at = Failed { call: self.node, address: self.addresses.node() };
-        self.send_on(key.0, &cleared_here(key.1, cause, diagnostic, &at));
+    fn clear_and_hold(&mut self, key: CallKey, clear: Clear, held: Held) {
+        self.send_on(key.0, &self.refusal(key.1, clear));
         self.hold(key, held);
     }
 
@@ -1508,7 +1503,8 @@ impl Rose {
         }
         let Some(user_data) = UserData::new(Bytes::copy_from_slice(user_data)) else {
             warn!(neighbor = %via.id, %lci, "ROSE: CALL REQUEST with more call user data than sixteen octets");
-            self.refuse_with(key, Cause::LocalProcedure, state::PACKET_TOO_LONG);
+            let diagnostic = state::PACKET_TOO_LONG;
+            self.refuse(key, Clear { cause: Cause::LocalProcedure, diagnostic });
             return;
         };
         let (attachment, session) = session::attach();
@@ -1607,7 +1603,7 @@ impl Rose {
         let (user, ax25) = called.call.zip(calling.call).ok_or(UNWANTED)?;
         let caller = Station { address: calling.address, ax25 };
         self.link_to_user(port, user, called.digis.clone(), caller)
-            .map_err(|cause| Clear { cause: cause.into(), diagnostic: 0 })
+            .map_err(|cause| Clear { cause, diagnostic: 0 })
     }
 
     fn link_to_user(
@@ -1879,18 +1875,17 @@ impl Rose {
         let Some(transit) = self.transits.remove(&key) else {
             return;
         };
-        let Clear { cause, diagnostic } = clear;
-        if self.clear_side(transit.other, Cause::from(cause), diagnostic) {
+        if self.clear_side(transit.other, clear) {
             info!(neighbor = %transit.other.0.id, lci = %transit.other.1,
                 "ROSE: switched call cleared; its other leg is gone");
         }
     }
 
-    fn clear_side(&mut self, key: CallKey, cause: Cause, diagnostic: u8) -> bool {
+    fn clear_side(&mut self, key: CallKey, clear: Clear) -> bool {
         let Some(switched) = self.forget_side(key) else {
             return false;
         };
-        self.refuse_switched(key, switched, cause, diagnostic);
+        self.refuse_switched(key, switched, clear);
         true
     }
 
@@ -1940,7 +1935,7 @@ impl Rose {
                 (Unanswered::Call(key), Some(cause)) => self.drive(key, |c| c.clear(cause, 0)),
                 (Unanswered::Here(held), None) => drop(held.answer()),
                 (Unanswered::Here(held), Some(cause)) => {
-                    held.refuse(Some(Clear { cause: cause.into(), diagnostic: 0 }));
+                    held.refuse(Some(Clear { cause, diagnostic: 0 }));
                 }
             }
         }
@@ -1993,7 +1988,7 @@ impl Rose {
             Ok(next) => next,
             Err(clear) => {
                 warn!(%dst, ?clear, "ROSE: no neighbor can take the call");
-                attachment.send_closed(closed_for(Cause::from(clear.cause)));
+                attachment.send_closed(closed_for(clear.cause));
                 return;
             }
         };
@@ -2107,8 +2102,7 @@ impl Rose {
                 self.hand(key, |served| served.piece(Piece { data, qualified, more }));
             }
             Indication::Reset { cause, diagnostic } => {
-                let cause = Clear { cause: u8::from(cause), diagnostic };
-                self.hand(key, |served| served.reset(session::Reset::Rose(cause)));
+                self.hand(key, |served| served.reset(session::Reset::Rose { cause, diagnostic }));
             }
             Indication::Interrupt(data) => {
                 self.hand(key, |served| served.deliver(Received::Interrupt(data)));
@@ -2226,18 +2220,12 @@ impl Rose {
                 session::Closed::Normal
             }
             Closed::Refused { cause, diagnostic, failed }
-            | Closed::Peer { cause, diagnostic, failed } => session::Closed::Cleared {
-                cause: u8::from(cause),
-                diagnostic,
-                failed_at: failed,
-                local: false,
-            },
-            Closed::Local { cause, diagnostic } => session::Closed::Cleared {
-                cause: u8::from(cause),
-                diagnostic,
-                failed_at: None,
-                local: true,
-            },
+            | Closed::Peer { cause, diagnostic, failed } => {
+                session::Closed::Cleared { cause, diagnostic, failed_at: failed, local: false }
+            }
+            Closed::Local { cause, diagnostic } => {
+                session::Closed::Cleared { cause, diagnostic, failed_at: None, local: true }
+            }
         };
         self.end_call(key, to_session);
     }
@@ -2397,12 +2385,12 @@ impl Rose {
     fn shutdown(&mut self) {
         for (key, mut served) in std::mem::take(&mut self.calls) {
             served.session.finish(session::Closed::DaemonShutdown);
-            self.send_on(key.0, &clear(key.1, Cause::DteOriginated, 0));
+            self.send_on(key.0, &clear(key.1, GOODBYE));
         }
         for (key, transit) in std::mem::take(&mut self.transits) {
             if key < transit.other {
-                self.send_on(key.0, &clear(key.1, Cause::DteOriginated, 0));
-                self.send_on(transit.other.0, &clear(transit.other.1, Cause::DteOriginated, 0));
+                self.send_on(key.0, &clear(key.1, GOODBYE));
+                self.send_on(transit.other.0, &clear(transit.other.1, GOODBYE));
             }
         }
         self.links.clear();
@@ -2446,12 +2434,9 @@ fn log_a_diagnostic(via: Via<port::Num>, body: &PacketBody) {
 /// end hanging up.
 fn closed_for(cause: Cause) -> session::Closed {
     match cause {
-        Cause::OutOfOrder => session::Closed::Cleared {
-            cause: u8::from(cause),
-            diagnostic: 0,
-            failed_at: None,
-            local: true,
-        },
+        Cause::OutOfOrder => {
+            session::Closed::Cleared { cause, diagnostic: 0, failed_at: None, local: true }
+        }
         Cause::NotObtainable => session::Closed::NoRoute,
         Cause::NumberBusy | Cause::NetworkCongestion => session::Closed::Busy,
         Cause::DteOriginated
@@ -2578,12 +2563,12 @@ fn confirmation(lci: Lci) -> Packet {
 }
 
 /// A CLEAR REQUEST on `lci` for `cause`.
-fn clear(lci: Lci, cause: Cause, diagnostic: u8) -> Packet {
+fn clear(lci: Lci, Clear { cause, diagnostic }: Clear) -> Packet {
     Packet { lci, body: PacketBody::ClearRequest { cause, diagnostic, facilities: Bytes::new() } }
 }
 
 const NOBODY_LISTENS: u8 = 120;
-const UNWANTED: Clear = Clear { cause: 0x05, diagnostic: NOBODY_LISTENS };
+const UNWANTED: Clear = Clear { cause: Cause::NetworkCongestion, diagnostic: NOBODY_LISTENS };
 
 /// A CLEAR REQUEST that says where the call failed: this node, since
 /// it is this node refusing it.  A caller that hears it knows how far
