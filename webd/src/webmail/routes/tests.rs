@@ -439,18 +439,20 @@ async fn only_the_webscript_reloads_a_list_and_it_marks_the_request() {
         assert!(!body.contains("http-equiv=\"refresh\""), "{uri}: {body}");
     }
     let (_, script) = request(&webmail, "GET", "/webscript.js", "").await;
-    assert!(
-        script.contains(
-            "    if (/^\\/webmail\\/(list|sent)$/.test(window.location.pathname)) {
+    assert_eq!(
+        script,
+        r"// WebMail client-side helpers
+// Auto-refresh the message list every 300 seconds.
+(function() {
+    if (/^\/webmail\/(list|sent)$/.test(window.location.pathname)) {
         setTimeout(function() {
             const marked = new URL(window.location.href);
             marked.searchParams.set('reload', '1');
             window.location.replace(marked);
         }, 300000);
     }
+})();
 "
-        ),
-        "{script}"
     );
 }
 

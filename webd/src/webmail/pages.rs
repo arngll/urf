@@ -549,7 +549,7 @@ mod tests {
     #[test]
     fn compose_page_empty() {
         let html =
-            page_compose(&id("N7LEM"), "", "", "", None, message::Type::Personal, "").into_string();
+            page_compose(&id("N7LEM"), "", "", "", message::Type::Personal, "").into_string();
         assert!(html.contains("Compose Message"));
         assert!(html.contains("name=\"to\""));
         assert!(html.contains("name=\"subject\""));
@@ -566,7 +566,6 @@ mod tests {
             "VK2DOT",
             "Re: Hello",
             "quoted text",
-            Some(message::Id(5)),
             message::Type::Personal,
             "",
         )
@@ -574,7 +573,6 @@ mod tests {
         assert!(html.contains("value=\"VK2DOT\""));
         assert!(html.contains("value=\"Re: Hello\""));
         assert!(html.contains("quoted text"));
-        assert!(html.contains("name=\"reply_id\" value=\"5\""));
     }
 
     #[test]
@@ -592,7 +590,6 @@ mod tests {
             "WX",
             "Bulletin",
             "",
-            None,
             message::Type::Bulletin,
             "N7LEM_WX001",
         )
@@ -704,7 +701,7 @@ mod tests {
     #[test]
     fn compose_page_has_file_input() {
         let html =
-            page_compose(&id("N7LEM"), "", "", "", None, message::Type::Personal, "").into_string();
+            page_compose(&id("N7LEM"), "", "", "", message::Type::Personal, "").into_string();
         assert!(html.contains("type=\"file\""));
         assert!(html.contains("multipart/form-data"));
         assert!(html.contains("multiple"));
