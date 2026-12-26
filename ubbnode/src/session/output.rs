@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: ISC
 
+use std::future::poll_fn;
+use std::pin::pin;
 use std::sync::Arc;
+use std::task::Poll;
 use std::time::Duration;
 
 use urf::circuit::{Outbound, Outgoing};
@@ -27,6 +30,40 @@ impl State {
         tty.send(text).await?;
         Ok(self.output(tty).unless_reset_since(resets).delivered(self).await)
     }
+
+    pub(crate) async fn unless_idle<T>(
+        &mut self,
+        mut output: Output,
+        io: impl Future<Output = Result<T, Error>>,
+    ) -> Result<T, Stopped> {
+        let mut io = pin!(io);
+        let at_once = poll_fn(|cx| Poll::Ready(io.as_mut().poll(cx))).await;
+        if let Poll::Ready(done) = at_once {
+            return Ok(done?);
+        }
+        loop {
+            let idle_deadline = self.idle_deadline();
+            tokio::select! {
+                biased;
+                done = &mut io => {
+                    self.touch();
+                    return Ok(done?);
+                }
+                () = output.moved() => self.touch(),
+                () = tokio::time::sleep_until(idle_deadline) => {
+                    return Err(Stopped::Idle(self.idle_timeout));
+                }
+            }
+        }
+    }
+}
+
+#[derive(Debug, thiserror::Error)]
+pub(crate) enum Stopped {
+    #[error("nothing has passed for {0:?}")]
+    Idle(Duration),
+    #[error(transparent)]
+    Tty(#[from] Error),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

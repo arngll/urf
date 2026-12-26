@@ -33,7 +33,7 @@ use userd_client::sessions::{Lines, Seat, Sessions};
 use urf_term::Tty;
 
 pub(crate) use link::Link;
-pub(crate) use output::{Delivered, Output};
+pub(crate) use output::{Delivered, Output, Stopped};
 
 /// A session on a [`Tty`], with the loop that switches between modes.
 ///

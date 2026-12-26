@@ -263,7 +263,9 @@ way to the user, because a listing of 40 KB takes five minutes or more at
 1200 baud and the user has nothing to type meanwhile.  Text that arrives
 from a station the user has called is activity as well.  The modes that
 read lines (the node, the BBS, a call, chat and CONVERS) all follow this
-rule.
+rule, and so does a DIDADIT transfer.  Whatever arrives in a
+transfer is activity, and the wait for the other side's answer is counted
+from when the last block has gone out, not from when it was queued.
 
 Whether text is still on its way depends on what carries the session.  When
 `ubbnode` has the circuit itself, writing and flushing say little: the

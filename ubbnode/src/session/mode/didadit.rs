@@ -11,7 +11,7 @@ use urf_mail::Delivery;
 use urf_mail::message;
 
 use super::{Leave, MailHandles, Mode};
-use crate::session::State;
+use crate::session::{State, Stopped};
 use async_trait::async_trait;
 use urf_term::Tty;
 
@@ -23,12 +23,10 @@ pub(crate) enum Transfer {
 
 #[derive(Debug, thiserror::Error)]
 enum Failed {
-    #[error("nothing heard for {0:?}")]
-    Idle(std::time::Duration),
     #[error("the other side hung up")]
     HungUp,
     #[error(transparent)]
-    Tty(#[from] urf_term::Error),
+    Stopped(#[from] Stopped),
     #[error(transparent)]
     Store(#[from] Error),
     #[error(transparent)]
@@ -67,11 +65,11 @@ impl DidaditMode {
         }
     }
 
-    async fn run_inner(&self, tty: &mut Tty, state: &State) -> Result<String, Failed> {
+    async fn run_inner(&self, tty: &mut Tty, state: &mut State) -> Result<String, Failed> {
         match self.transfer.clone() {
             Transfer::Download { message, file } => {
-                let operator = state.id.operator();
-                let requester = Requester::logged_in(*operator, state.proven.roles());
+                let operator = *state.id.operator();
+                let requester = Requester::logged_in(operator, state.proven.roles());
                 let body: Vec<u8> =
                     self.mail.messages.read_body(message.clone(), requester).await?.into();
                 let info = InfoFields::for_body(file.clone(), &body, None)
@@ -112,15 +110,18 @@ impl DidaditMode {
     }
 }
 
-async fn heard(session: &mut DidaditSession, tty: &mut Tty, state: &State) -> Result<(), Failed> {
-    let idle = state.idle_timeout;
+async fn heard(
+    session: &mut DidaditSession,
+    tty: &mut Tty,
+    state: &mut State,
+) -> Result<(), Failed> {
     let mut chunk = [0u8; 4096];
-    let n = tokio::time::timeout(idle, tty.read_raw_bytes(&mut chunk))
-        .await
-        .map_err(|_| Failed::Idle(idle))??;
+    let output = state.output(tty);
+    let n = state.unless_idle(output, tty.read_raw_bytes(&mut chunk)).await?;
     if n == 0 {
         return Err(Failed::HungUp);
     }
+    state.touch();
     session.receive_bytes(&chunk[..n]);
     Ok(())
 }
@@ -128,7 +129,7 @@ async fn heard(session: &mut DidaditSession, tty: &mut Tty, state: &State) -> Re
 async fn exchange(
     session: &mut DidaditSession,
     tty: &mut Tty,
-    state: &State,
+    state: &mut State,
 ) -> Result<Action, Failed> {
     loop {
         let actions = session.drain_actions();
@@ -138,7 +139,10 @@ async fn exchange(
         }
         for action in actions {
             match action {
-                Action::Send(bytes) => tty.send_raw(&bytes).await?,
+                Action::Send(bytes) => {
+                    let output = state.output_once_quiet(tty);
+                    state.unless_idle(output, tty.send_raw(&bytes)).await?;
+                }
                 Action::Error(e) => return Err(Failed::Protocol(e)),
                 ended @ (Action::SendComplete | Action::TransferComplete { .. }) => {
                     return Ok(ended);
