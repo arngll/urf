@@ -456,7 +456,10 @@ impl Connection<'_> {
         };
         let newly_seen = item_names.iter().any(sets_seen)
             && self.session.is_writable()
-            && self.store_seen(idx, true).await;
+            && self.store_seen(idx, true).await.unwrap_or_else(|e| {
+                log::error!("IMAP FETCH \\Seen error: {e}");
+                false
+            });
         let msg = &self.session.messages()[idx];
         let mut items = build_fetch_response(msg, body.as_deref(), item_names, uid, self.node_id);
         if newly_seen && !item_names.contains(&FetchItem::Flags) {
@@ -544,8 +547,12 @@ impl Connection<'_> {
         }
         let changes = FlagChanges::new(kind, flags);
         let ranges = sequence_set_to_ranges(sequence_set, self.session.max_value(uid));
+        let mut unstored = false;
         for idx in self.session.resolve_set(&ranges, uid) {
-            self.store_flags(idx, &changes).await;
+            if let Err(e) = self.store_flags(idx, &changes).await {
+                log::error!("IMAP STORE \\Seen error: {e}");
+                unstored = true;
+            }
             let msg = &self.session.messages()[idx];
             let items = build_fetch_response(msg, None, &[FetchItem::Flags], uid, self.node_id);
             if response == StoreResponse::Answer
@@ -554,34 +561,40 @@ impl Connection<'_> {
                 self.server.enqueue_data(Data::Fetch { seq: session::seq(idx), items });
             }
         }
-        enqueue_ok(&mut self.server, tag, "STORE completed");
+        if unstored {
+            enqueue_no(&mut self.server, tag, "Some flags could not be stored");
+        } else {
+            enqueue_ok(&mut self.server, tag, "STORE completed");
+        }
     }
 
-    async fn store_flags(&mut self, idx: usize, changes: &FlagChanges) {
-        if let Some(seen) = changes.seen {
-            self.store_seen(idx, seen).await;
-        }
+    async fn store_flags(
+        &mut self,
+        idx: usize,
+        changes: &FlagChanges,
+    ) -> Result<(), messagesd_client::Error> {
         if let Some(deleted) = changes.deleted {
             self.session.set_deleted_at(idx, deleted);
         }
+        if let Some(seen) = changes.seen {
+            self.store_seen(idx, seen).await?;
+        }
+        Ok(())
     }
 
-    async fn store_seen(&mut self, idx: usize, seen: bool) -> bool {
+    async fn store_seen(
+        &mut self,
+        idx: usize,
+        seen: bool,
+    ) -> Result<bool, messagesd_client::Error> {
         let header = &self.session.messages()[idx].header;
         if header.read() == seen {
-            return false;
+            return Ok(false);
         }
         let read_at = seen.then(|| self.clock.now());
-        match self.persist_seen(header, read_at).await {
-            Ok(()) => {
-                self.session.set_read_at(idx, read_at);
-                true
-            }
-            Err(e) => {
-                log::error!("IMAP STORE \\Seen error: {e}");
-                false
-            }
-        }
+        self.persist_seen(header, read_at).await?;
+        self.session.set_read_at(idx, read_at);
+        Ok(true)
     }
 
     async fn persist_seen(
