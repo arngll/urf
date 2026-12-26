@@ -32,6 +32,7 @@ use urf_config::IspConfig;
 use urf_config::Pop3Account;
 use urf_config::Security;
 use urf_config::SmtpAccount;
+use urf_mail::email::Address;
 use urf_mail::message;
 
 use super::pop3_client::{
@@ -273,15 +274,20 @@ async fn deliver_inbound(
         log::warn!("ISP: inbound message rejected: {:?} is not an addressee", email.to);
         return ServerCopy::Delete;
     };
-    let local_part = internet_utils::rfc822::local_part(&email.from);
-    let Some(from_call) = message::Sender::new(local_part) else {
-        log::warn!("ISP: inbound message rejected: {:?} is not a sender", email.from);
-        return ServerCopy::Delete;
+    let sender = match email.from.parse::<Address>() {
+        Ok(sender) => sender,
+        Err(e) => {
+            log::warn!(
+                "ISP: inbound message '{}' not stored, left on the POP3 server: its From {e}",
+                email.subject,
+            );
+            return ServerCopy::Keep;
+        }
     };
 
     log::info!(
         "ISP: delivering inbound from={} to={} at={} subject='{}' type={}",
-        from_call,
+        sender,
         routing.to,
         routing.at.as_deref().unwrap_or_default(),
         email.subject,
@@ -290,7 +296,7 @@ async fn deliver_inbound(
 
     let delivery = urf_mail::Delivery {
         msg_type: routing.msg_type,
-        from: message::Originator::Station(from_call),
+        from: message::Originator::Email(sender),
         dst: message::Destination::Station { to: routing.to, at: routing.at },
         bid: Some(isp_bid(email)),
         subject: email.subject.clone(),

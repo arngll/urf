@@ -76,7 +76,10 @@ Mail fetched by POP3 is stored one message at a time, and a message is
 deleted from the server only once it is in the store.  A message that
 the mail filters reject, or that the store already holds, is deleted too,
 since fetching it again would change nothing.  When the store fails, the
-message stays on the server for the next poll.
+message stays on the server for the next poll.  A message whose From
+gives no email address also stays there, and each poll logs a warning
+about it, because the store has no way to hold a message without a
+sender and a deleted message would be lost.
 
 The store recognizes a message it already holds by its BID, which is
 `ISP_` and a hash of the `Message-ID`, the date, the sender, the
@@ -104,6 +107,8 @@ or an email address.  A Winlink B2 message from the Internet names its
 sender `From: SMTP:user@domain` (`lzhuf32.c` 1030-1043).  LinBPQ keeps
 `SMTP:` as the sender and the address as written in `emailfrom`, and
 sends a reply to `SMTP:` and that address (`BBSUtilities.c` 5169-5173).
+An email that the ISP gateway fetches has the address in its From as its
+sender.
 
 Such a sender is read as an email address that keeps its case, and
 messagesd stores it as `SMTP:user@domain` in `from_call`.  A reply to it
