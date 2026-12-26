@@ -374,6 +374,32 @@ mod tests {
         assert!(local.srp_challenge(&who("W1AW")).unwrap().is_none());
     }
 
+    #[tokio::test]
+    async fn a_disabled_users_right_proof_is_refused() {
+        let local = local();
+        local.set_password(&password_hash(), &who("K1ABC"), "hunter2").await.unwrap();
+        local.set_flags(&who("K1ABC"), Flags::DISABLED).unwrap();
+        let challenge = local.srp_challenge(&who("K1ABC")).unwrap().unwrap();
+        let client =
+            srp::ClientSession::new(&mut StdRng::seed_from_u64(5), &who("K1ABC"), b"hunter2");
+        let a_pub = client.public_ephemeral().to_vec();
+        let (m1, _) = client.process_challenge(&challenge.salt, &challenge.b_pub).unwrap();
+        assert!(local.srp_prove(challenge.token, &a_pub, &m1).unwrap().is_none());
+    }
+
+    #[tokio::test]
+    async fn a_user_disabled_after_the_challenge_is_refused() {
+        let local = local();
+        local.set_password(&password_hash(), &who("K1ABC"), "hunter2").await.unwrap();
+        let challenge = local.srp_challenge(&who("K1ABC")).unwrap().unwrap();
+        let client =
+            srp::ClientSession::new(&mut StdRng::seed_from_u64(6), &who("K1ABC"), b"hunter2");
+        let a_pub = client.public_ephemeral().to_vec();
+        let (m1, _) = client.process_challenge(&challenge.salt, &challenge.b_pub).unwrap();
+        local.set_flags(&who("K1ABC"), Flags::DISABLED).unwrap();
+        assert!(local.srp_prove(challenge.token, &a_pub, &m1).unwrap().is_none());
+    }
+
     #[tokio::test(start_paused = true)]
     async fn a_challenge_not_answered_within_its_ttl_is_forgotten() {
         let local = local();
