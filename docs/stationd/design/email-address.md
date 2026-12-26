@@ -182,3 +182,20 @@ of them was stored.  If any was not, the answer is 451, and the client
 sends the message again.  The recipients who already have it get no
 second copy when it has a `Message-ID`.  When it has none they do, and a
 second copy is better than a message that one recipient never gets.
+
+One message may have 100 recipients, the least that RFC 5321 (4.5.3.1.8)
+allows a server to take.  A further `RCPT TO` is answered 452, and the
+client sends the message to the remaining recipients in a transaction of
+its own.
+
+A message may have 64 MiB, the largest that `messagesd` takes
+([messages](../../messagesd/design/messages.md), "The size of a message"),
+and the answer to `EHLO` gives this limit as `SIZE` (RFC 1870).  The server
+counts the octets as the client sends them, so an attachment in base64
+counts as a third more than its file.  A `MAIL FROM` that announces a
+larger message is answered 552.  Once the lines of a message pass the
+limit, the server keeps none of them, reads on to the final `.` and answers
+552.  This is a permanent failure, so the client does not send the message
+again.  `messagesd` can still find a message too large that the server took,
+because text in another character set may grow when it is converted to
+UTF-8, and that is answered 552 too.

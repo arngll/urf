@@ -25,7 +25,7 @@ pub(crate) enum State {
     /// At least one RCPT TO received.
     RcptTo { from: station::Callsign, to: Vec<message::Destination> },
     /// DATA mode: collecting message lines until lone ".".
-    Data { from: station::Callsign, to: Vec<message::Destination>, lines: Vec<Vec<u8>> },
+    Data { from: station::Callsign, to: Vec<message::Destination>, message: IncomingMessage },
 }
 
 /// Actions produced by the SMTP session for the caller to handle.
@@ -96,7 +96,7 @@ impl Session {
             }
             State::AuthUser => self.handle_auth_user(line),
             State::AuthPass(username) => Self::handle_auth_pass(&username, line),
-            State::Data { from, to, lines } => self.handle_data_line(from, to, lines, octets),
+            State::Data { from, to, message } => self.handle_data_line(from, to, message, octets),
         }
     }
 
@@ -134,6 +134,7 @@ impl Session {
                 self.state = State::Ready;
                 vec![
                     Response::Reply(format!("250-{} Hello", self.node_id)),
+                    Response::Reply(format!("250-SIZE {LARGEST}")),
                     Response::Reply("250-AUTH LOGIN".into()),
                     Response::Reply("250 OK".into()),
                 ]
@@ -152,7 +153,7 @@ impl Session {
                 // 334 VXNlcm5hbWU6 = base64("Username:")
                 vec![Response::Reply("334 VXNlcm5hbWU6".into())]
             }
-            Request::Mail { from } => self.mail(&from.address),
+            Request::Mail { from } => self.mail(&from.address, from.size),
             Request::Rcpt { to } => self.rcpt(&to.address),
             Request::Data => self.data(),
             Request::Rset => {
@@ -180,13 +181,16 @@ impl Session {
         }
     }
 
-    fn mail(&mut self, address: &str) -> Vec<Response> {
+    fn mail(&mut self, address: &str, size: usize) -> Vec<Response> {
         let Some(login) = &self.authenticated_call else {
             return vec![Response::Reply("530 Authentication required".into())];
         };
         if internet_utils::rfc822::operator(address).as_ref() != Ok(login) {
             let call = internet_utils::rfc822::local_part(address).to_ascii_uppercase();
             return vec![Response::Reply(format!("553 {call} is not your callsign"))];
+        }
+        if size > LARGEST {
+            return vec![Response::Reply(TOO_LARGE.into())];
         }
         self.state = State::MailFrom(*login);
         vec![Response::Reply("250 OK".into())]
@@ -195,7 +199,7 @@ impl Session {
     fn data(&mut self) -> Vec<Response> {
         match std::mem::replace(&mut self.state, State::Ready) {
             State::RcptTo { from, to } => {
-                self.state = State::Data { from, to, lines: Vec::new() };
+                self.state = State::Data { from, to, message: IncomingMessage::new(LARGEST) };
                 vec![Response::Reply("354 Start mail input; end with <CRLF>.<CRLF>".into())]
             }
             other => {
@@ -214,6 +218,10 @@ impl Session {
             State::MailFrom(from) => {
                 self.state = State::RcptTo { from, to: vec![dst] };
                 vec![Response::Reply("250 OK".into())]
+            }
+            State::RcptTo { from, to } if to.len() == MOST_RECIPIENTS => {
+                self.state = State::RcptTo { from, to };
+                vec![Response::Reply("452 Too many recipients".into())]
             }
             State::RcptTo { from, mut to } => {
                 to.push(dst);
@@ -279,17 +287,20 @@ impl Session {
         &mut self,
         from: station::Callsign,
         to: Vec<message::Destination>,
-        mut lines: Vec<Vec<u8>>,
+        mut message: IncomingMessage,
         line: &[u8],
     ) -> Vec<Response> {
         if line == b"." {
             // End of data — extract the message
+            let Ok(message) = message.finish() else {
+                return vec![Response::Reply(TOO_LARGE.into())];
+            };
             let internet_utils::rfc822::Content { message_id, subject, body, attachments } =
-                internet_utils::rfc822::Content::parse(&lines.join(&b"\r\n"[..]));
+                internet_utils::rfc822::Content::parse(&message);
             vec![Response::StoreMessage { from, to, message_id, subject, body, attachments }]
         } else {
-            lines.push(internet_utils::wire::unstuffed(line).to_owned());
-            self.state = State::Data { from, to, lines };
+            message.push(line);
+            self.state = State::Data { from, to, message };
             Vec::new()
         }
     }
@@ -337,10 +348,14 @@ use urf_mail::message;
 
 use internet_utils::serve::Error;
 use internet_utils::serve::Lines;
+use internet_utils::wire::IncomingMessage;
+use messagesd_client::LARGEST;
 use userd_client::auth::{self, FailedLogins};
 use userd_client::{Unanswered, delay_refusal, unless_answered};
 
 const SILENCE: Duration = Duration::from_secs(300);
+const MOST_RECIPIENTS: usize = 100;
+const TOO_LARGE: &str = "552 Message exceeds maximum size";
 
 pub fn unavailable(node_id: &station::Id) -> String {
     format!("421 {node_id} Service not available, closing transmission channel")
@@ -447,11 +462,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Connection<'_, S> {
                             attachments: attachments.clone(),
                         }
                     });
-                    let answer = if all_stored(self.forward, deliveries.collect()).await {
-                        "250 OK Message accepted"
-                    } else {
-                        "451 Requested action aborted: local error in processing"
-                    };
+                    let answer = store_all(self.forward, deliveries.collect()).await;
                     self.lines.line(answer).await?;
                 }
                 Response::Close => {
@@ -473,19 +484,23 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Connection<'_, S> {
     }
 }
 
-async fn all_stored(
+async fn store_all(
     forward: &messagesd_client::forward::Handle,
     deliveries: Vec<urf_mail::Delivery>,
-) -> bool {
-    let mut all = true;
+) -> &'static str {
+    let mut answer = "250 OK Message accepted";
     for delivery in deliveries {
         let recipient = delivery.dst.to_string();
-        if let Err(e) = internet_utils::bid::stored(forward, delivery).await {
-            log::error!("SMTP: failed to forward message to {recipient}: {e}");
-            all = false;
+        match internet_utils::bid::stored(forward, delivery).await {
+            Ok(()) => {}
+            Err(e) if e.is_too_large() => return TOO_LARGE,
+            Err(e) => {
+                log::error!("SMTP: failed to forward message to {recipient}: {e}");
+                answer = "451 Requested action aborted: local error in processing";
+            }
         }
     }
-    all
+    answer
 }
 
 fn resent_bid(

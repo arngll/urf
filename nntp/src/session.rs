@@ -11,6 +11,7 @@
 //! XOVER, HDR, XHDR, NEWNEWS, NEWGROUPS, DATE, POST, AUTHINFO USER/PASS,
 //! CAPABILITIES, HELP, MODE READER, QUIT.
 
+use internet_utils::wire::{IncomingMessage, TooLarge};
 use jiff::Timestamp;
 
 use urf_mail::message;
@@ -132,10 +133,12 @@ pub(crate) struct Session {
     /// Articles of the current group (set by caller after FetchGroup).
     articles: Vec<Article>,
     /// Lines collected during POST.
-    post: Option<(station::Callsign, Vec<Vec<u8>>)>,
+    post: Option<(station::Callsign, IncomingMessage)>,
     /// Username from AUTHINFO USER (waiting for PASS).
     pending_user: Option<station::Callsign>,
 }
+
+pub(crate) const TOO_LARGE: &str = "441 Posting failed - article exceeds maximum size";
 
 const COMMANDS: [&str; 22] = [
     "ARTICLE [number|<message-id>]",
@@ -230,12 +233,15 @@ impl Session {
         now: Timestamp,
     ) -> Vec<Response> {
         let line = line.as_ref();
-        if let Some((operator, mut lines)) = self.post.take() {
+        if let Some((operator, mut article)) = self.post.take() {
             if line == b"." {
-                return Self::finish_post(&operator, &lines);
+                return match article.finish() {
+                    Ok(article) => Self::finish_post(&operator, &article),
+                    Err(TooLarge) => vec![Response::Reply(TOO_LARGE.into())],
+                };
             }
-            lines.push(internet_utils::wire::unstuffed(line).to_owned());
-            self.post = Some((operator, lines));
+            article.push(line);
+            self.post = Some((operator, article));
             return Vec::new();
         }
 
@@ -484,7 +490,7 @@ impl Session {
         let State::Authenticated { operator } = &self.state else {
             return vec![Response::Reply("480 Authentication required".into())];
         };
-        self.post = Some((*operator, Vec::new()));
+        self.post = Some((*operator, IncomingMessage::new(messagesd_client::LARGEST)));
         vec![Response::Reply("340 Send article to be posted".into())]
     }
 
@@ -535,9 +541,8 @@ impl Session {
         vec![asked.unwrap_or_else(|refused| refused)]
     }
 
-    fn finish_post(operator: &station::Callsign, lines: &[Vec<u8>]) -> Vec<Response> {
-        let raw = lines.join(&b"\r\n"[..]);
-        let article = mail_parser::MessageParser::default().parse(&raw);
+    fn finish_post(operator: &station::Callsign, raw: &[u8]) -> Vec<Response> {
+        let article = mail_parser::MessageParser::default().parse(raw);
         let categories: Vec<_> = article
             .as_ref()
             .and_then(newsgroups)
@@ -553,7 +558,7 @@ impl Session {
         }
         let internet_utils::rfc822::Content { message_id, subject, body, attachments } =
             article.as_ref().map_or_else(
-                || internet_utils::rfc822::Content::unparsed(&raw),
+                || internet_utils::rfc822::Content::unparsed(raw),
                 internet_utils::rfc822::Content::of,
             );
 

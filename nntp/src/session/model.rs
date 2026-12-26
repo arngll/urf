@@ -176,7 +176,7 @@ impl Model {
     fn posting(&mut self, mut lines: Vec<Vec<u8>>, op: &Op) -> Vec<Response> {
         if matches!(op, Op::Fixed(Fixed::Dot)) {
             let operator = self.login.expect("a post is made logged in");
-            return Session::finish_post(&operator, &lines);
+            return Session::finish_post(&operator, &lines.join(&b"\r\n"[..]));
         }
         let text = line(op);
         let text = if text.starts_with("..") { text[1..].to_owned() } else { text };

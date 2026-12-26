@@ -49,6 +49,12 @@ pub enum Rejection<E = Error> {
     Store(E),
 }
 
+impl Rejection {
+    pub fn is_too_large(&self) -> bool {
+        matches!(self, Self::Store(Error::Refused(crate::Refusal::TooLarge { .. })))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum Gone {
     #[error("no answer in {}s", .0.as_secs())]

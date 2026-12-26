@@ -30,8 +30,39 @@ pub fn crlf(text: &str) -> String {
     text.replace("\r\n", "\n").replace('\n', "\r\n")
 }
 
+#[derive(Debug, PartialEq, Eq, thiserror::Error)]
+#[error("the message is too large")]
+pub struct TooLarge;
+
+#[derive(Debug, PartialEq)]
+pub struct IncomingMessage {
+    largest: usize,
+    kept: Result<Vec<u8>, TooLarge>,
+}
+
+impl IncomingMessage {
+    pub fn new(largest: usize) -> Self {
+        Self { largest, kept: Ok(Vec::new()) }
+    }
+
+    pub fn push(&mut self, line: &[u8]) {
+        let Ok(kept) = &mut self.kept else { return };
+        kept.extend_from_slice(unstuffed(line));
+        kept.extend_from_slice(b"\r\n");
+        if kept.len() > self.largest {
+            self.kept = Err(TooLarge);
+        }
+    }
+
+    pub fn finish(self) -> Result<Vec<u8>, TooLarge> {
+        let mut message = self.kept?;
+        message.truncate(message.len().saturating_sub(b"\r\n".len()));
+        Ok(message)
+    }
+}
+
 /// A received line with its leading dot taken back off.
-pub fn unstuffed(line: &[u8]) -> &[u8] {
+fn unstuffed(line: &[u8]) -> &[u8] {
     line.strip_prefix(b".").filter(|rest| !rest.is_empty()).unwrap_or(line)
 }
 

@@ -20,7 +20,9 @@ use userd_client::{Unanswered, delay_refusal, unless_answered};
 
 use super::article;
 use super::groups::{self, Group, GroupInfo};
-use super::session::{Article, ArticleParts, GroupList, Listing, Posting, Response, Session};
+use super::session::{
+    Article, ArticleParts, GroupList, Listing, Posting, Response, Session, TOO_LARGE,
+};
 use super::wildmat::Wildmat;
 
 const SILENCE: Duration = Duration::from_secs(180);
@@ -320,9 +322,16 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Connection<'_, S> {
                 body: body.clone(),
                 attachments: attachments.clone(),
             };
-            if let Err(e) = internet_utils::bid::stored(self.forward, delivery).await {
-                log::error!("NNTP: failed to forward posted article: {e}");
-                answer = "441 Posting failed - local error";
+            match internet_utils::bid::stored(self.forward, delivery).await {
+                Ok(()) => {}
+                Err(e) if e.is_too_large() => {
+                    answer = TOO_LARGE;
+                    break;
+                }
+                Err(e) => {
+                    log::error!("NNTP: failed to forward posted article: {e}");
+                    answer = "441 Posting failed - local error";
+                }
             }
         }
         Ok(self.line(answer).await?)
