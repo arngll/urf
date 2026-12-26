@@ -14,8 +14,8 @@ use urf::store::parse_db_timestamp;
 use urf_mail::message::{self, Type};
 
 use super::handle::filing::place_by_header;
-use super::handle::{Handle, entries, found, readable};
-use super::selection::ENTRIES;
+use super::handle::{Handle, entries, readable};
+use super::selection::{EMAIL_DST, ENTRIES};
 use crate::store::Error;
 use crate::traffic::{self, Arrival, Handler, Standing, State};
 
@@ -88,12 +88,15 @@ fn handler(requester: Requester) -> Result<Handler, Refusal> {
 }
 
 fn is_waiting(conn: &Reader<'_>, id: message::Id) -> Result<bool, StoreError> {
-    let sql = format!("SELECT 1 FROM headers AS message_headers WHERE id = ?1 AND {WAITING}");
+    let sql = format!(
+        "SELECT 1 FROM headers AS message_headers WHERE id = ?1 \
+         AND {WAITING} AND NOT {EMAIL_DST}"
+    );
     Ok(conn.prepare_cached(&sql)?.exists(params![id.0])?)
 }
 
 fn do_waiting(conn: &Reader<'_>) -> Result<Vec<Radiogram>, StoreError> {
-    let sql = format!("{ENTRIES} WHERE {WAITING} ORDER BY created, id");
+    let sql = format!("{ENTRIES} WHERE {WAITING} AND NOT {EMAIL_DST} ORDER BY created, id");
     entries(conn, &sql, Vec::new())?
         .into_iter()
         .map(|entry| {
@@ -227,7 +230,7 @@ impl Handle {
     pub fn mark_done(&self, id: message::Id) -> Result<(), Error> {
         let handler = *self.bbs.operator();
         self.db.write(move |tx| {
-            let header = found(&Reader::of(tx), &id.into(), &Requester::Station)?;
+            let header = super::handle::found(&Reader::of(tx), &id.into(), &Requester::Station)?;
             let step = Step { at: Timestamp::UNIX_EPOCH, handler, act: Act::Done };
             Ok(do_record(tx, &header, &step)?)
         })

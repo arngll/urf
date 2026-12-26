@@ -128,7 +128,8 @@ radiogram that is not queued for a partner and is not done.  Traffic
 that routing has queued for a partner is on its way elsewhere and is not
 in the queue, which is chapter 6's rule about the point nearest the
 destination, kept by construction.  Nor is traffic that has gone to a
-partner, or that is held for the sysop, killed, or not routed yet.  A
+partner, that is addressed to an Internet address and so goes to the
+gateway, or that is held for the sysop, killed, or not routed yet.  A
 bulletin that was forwarded before it was tagged does wait here, because
 nobody treated it as traffic when it went.  When the sysop has the routes
 applied again, a radiogram that a handler has claimed stays where it is,
