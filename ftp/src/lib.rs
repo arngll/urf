@@ -812,6 +812,41 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn the_size_of_a_file_is_the_length_of_what_is_fetched() {
+        let served = testkit::files::filed_with_an_attachment();
+        let storage = storage_over(served.client.messages, "N7LEM");
+        let user = User { call: station::Callsign::new("N7LEM").unwrap() };
+        for (path, size) in [("/WX/1_x.txt", 118), ("/WX/2_x.txt", 480)] {
+            let meta = StorageBackend::<User>::metadata(&storage, &user, Path::new(path)).await;
+            assert_eq!(meta.unwrap().len(), size, "{path}");
+            assert_eq!(fetched(&storage, path).await.unwrap().len() as u64, size, "{path}");
+        }
+        let listed = StorageBackend::<User>::list(&storage, &user, Path::new("/WX")).await.unwrap();
+        let sizes: Vec<u64> = listed.iter().map(|file| file.metadata.len()).collect();
+        assert_eq!(sizes, [118, 480]);
+    }
+
+    #[tokio::test]
+    async fn the_size_of_a_file_counts_its_body_as_it_is_sent() {
+        let served = testkit::files::filed();
+        let new = urf_mail::message::testing::new_message(
+            urf_mail::message::Type::Bulletin,
+            "W1AW",
+            "WX",
+            "x",
+            jiff::Timestamp::UNIX_EPOCH,
+        );
+        served.stores.messages.create_message(new, b"caf\xe9").unwrap();
+        let storage = storage_over(served.client.messages, "N7LEM");
+        let user = User { call: station::Callsign::new("N7LEM").unwrap() };
+        let path = Path::new("/WX/2_x.txt");
+        let meta = StorageBackend::<User>::metadata(&storage, &user, path).await.unwrap();
+        let text = fetched(&storage, "/WX/2_x.txt").await.unwrap();
+        assert!(text.ends_with("\r\n\r\ncaf\u{fffd}"), "{text:?}");
+        assert_eq!(meta.len(), text.len() as u64);
+    }
+
+    #[tokio::test]
     async fn a_bulletin_is_served_from_its_category_only() {
         let storage = seeded().await;
         assert_eq!(

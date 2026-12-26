@@ -70,6 +70,8 @@ async fn ftp_lists_and_retrieves_a_bulletin_over_passive_data_connections() {
     assert!(asked(&mut ftp, "CWD /WX").await.starts_with("250 "));
     let listed = transferred(&mut ftp, "NLST").await;
     assert_eq!(listed.lines().collect::<Vec<_>>(), ["1_Forecast.txt"]);
+    assert_eq!(asked(&mut ftp, "SIZE 1_Forecast.txt").await, "213 125\r\n");
+    assert_eq!(FORECAST.len(), 125);
     assert_eq!(transferred(&mut ftp, "RETR 1_Forecast.txt").await, FORECAST);
     assert!(asked(&mut ftp, "QUIT").await.starts_with("221 "));
     assert!(ftp.ended().await.success());

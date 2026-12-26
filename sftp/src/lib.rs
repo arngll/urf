@@ -487,6 +487,29 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn stat_and_fstat_and_a_listing_give_the_length_of_what_is_read() {
+        use russh_sftp::server::Handler;
+        let mut session = SftpSession::new(
+            testkit::files::filed_with_an_attachment().client.messages,
+            station::Id::parse("N7LEM").unwrap(),
+            station::Callsign::new("N7LEM").unwrap(),
+        );
+        for (path, size) in [("/WX/1_x.txt", 118), ("/WX/2_x.txt", 480)] {
+            let stat = session.stat(1, path.to_owned()).await.unwrap();
+            assert_eq!(stat.attrs.size, Some(size), "{path}");
+            let opened = session.open(1, path.into(), OpenFlags::READ, FileAttributes::empty());
+            let handle = opened.await.unwrap().handle;
+            let fstat = session.fstat(1, handle.clone()).await.unwrap();
+            assert_eq!(fstat.attrs.size, Some(size), "{path}");
+            let read = session.read(1, handle, 0, 4096).await.unwrap();
+            assert_eq!(read.data.len() as u64, size, "{path}");
+        }
+        let entries = session.build_dir_entries(Path::new("/WX")).await.unwrap();
+        let sizes: Vec<Option<u64>> = entries.iter().map(|entry| entry.attrs.size).collect();
+        assert_eq!(sizes, [Some(0), Some(0), Some(118), Some(480)]);
+    }
+
+    #[tokio::test]
     async fn a_bulletin_is_served_from_its_category_only() {
         let mut session = seeded().await;
         assert_eq!(opened(&mut session, "/WX/1_x.txt").await, Ok(()));

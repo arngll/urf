@@ -16,6 +16,10 @@ fn user(call: &str) -> Requester {
     Requester::User(station::Callsign::new(call).unwrap())
 }
 
+fn node() -> station::Id {
+    station::Id::parse("N7LEM").unwrap()
+}
+
 fn dir(name: &str) -> Entry {
     Entry { name: name.to_owned(), kind: Kind::Dir }
 }
@@ -25,7 +29,7 @@ fn file(name: &str, size: u64) -> Entry {
 }
 
 async fn listed(store: &message::Handle, path: &str) -> Vec<Entry> {
-    list(store, Path::new(path), user("N7LEM")).await.unwrap()
+    list(store, Path::new(path), user("N7LEM"), &node()).await.unwrap()
 }
 
 async fn made(store: &message::Handle, path: &str) -> Result<(), String> {
@@ -50,8 +54,8 @@ async fn a_directory_made_under_the_users_own_is_listed_in_the_one_above_it() {
     assert_eq!(listed(&store, "/N7LEM/NETS/HF").await, []);
     assert_eq!(listed(&store, "/").await, [dir("N7LEM"), dir("WX")]);
     let saved = Path::new("/N7LEM/SAVED");
-    assert_eq!(stat(&store, saved, user("N7LEM")).await.unwrap(), Kind::Dir);
-    assert!(matches!(stat(&store, saved, user("KZ2X")).await, Err(NotServed::NoSuchFile)));
+    assert_eq!(stat(&store, saved, user("N7LEM"), &node()).await.unwrap(), Kind::Dir);
+    assert!(matches!(stat(&store, saved, user("KZ2X"), &node()).await, Err(NotServed::NoSuchFile)));
 }
 
 #[tokio::test]
@@ -100,11 +104,10 @@ async fn a_message_moved_to_another_directory_is_named_by_its_number_there() {
     moved(&store, "/N7LEM/2_x.txt", "/N7LEM/Saved/farewell.txt").await.unwrap();
     moved(&store, "/N7LEM/1_x.txt", "/N7LEM/Saved/1_x.txt").await.unwrap();
     assert_eq!(listed(&store, "/N7LEM").await, [dir("SENT"), dir("SAVED")]);
-    assert_eq!(listed(&store, "/N7LEM/SAVED").await, [file("1_x.txt", 7), file("2_x.txt", 5)]);
-    let node = station::Id::parse("N7LEM").unwrap();
+    assert_eq!(listed(&store, "/N7LEM/SAVED").await, [file("1_x.txt", 121), file("2_x.txt", 119)]);
     let path = Path::new("/N7LEM/SAVED/2_x.txt");
     assert_eq!(
-        String::from_utf8(contents(&store, path, user("N7LEM"), &node).await.unwrap()).unwrap(),
+        String::from_utf8(contents(&store, path, user("N7LEM"), &node()).await.unwrap()).unwrap(),
         "From: <w1aw@n7lem>\r\n\
          To: <n7lem@n7lem>\r\n\
          Subject: x\r\n\
@@ -114,7 +117,7 @@ async fn a_message_moved_to_another_directory_is_named_by_its_number_there() {
          hello"
     );
     moved(&store, "/N7LEM/SAVED/2_x.txt", "/N7LEM/2_x.txt").await.unwrap();
-    assert_eq!(listed(&store, "/N7LEM").await, [dir("SENT"), dir("SAVED"), file("3_x.txt", 5)]);
+    assert_eq!(listed(&store, "/N7LEM").await, [dir("SENT"), dir("SAVED"), file("3_x.txt", 119)]);
 }
 
 #[tokio::test]
@@ -135,7 +138,7 @@ async fn a_move_that_cannot_be_made_is_refused_and_changes_nothing() {
     ] {
         assert_eq!(moved(&store, src, dst).await, Err(refusal.into()), "{src} to {dst}");
     }
-    assert_eq!(listed(&store, "/N7LEM").await, [dir("SENT"), dir("SAVED"), file("1_x.txt", 5)]);
+    assert_eq!(listed(&store, "/N7LEM").await, [dir("SENT"), dir("SAVED"), file("1_x.txt", 119)]);
     assert_eq!(listed(&store, "/N7LEM/SAVED").await, []);
 }
 
@@ -144,9 +147,9 @@ async fn a_bulletin_filed_in_a_directory_the_user_made_is_served_there_and_to_no
     let store = filed().client.messages;
     made(&store, "/N7LEM/Saved").await.unwrap();
     store.file(&[name("/WX/1")], &area("/N7LEM/SAVED"), user("N7LEM")).await.unwrap();
-    assert_eq!(listed(&store, "/N7LEM/SAVED").await, [file("1_x.txt", 7)]);
+    assert_eq!(listed(&store, "/N7LEM/SAVED").await, [file("1_x.txt", 118)]);
     let path = Path::new("/N7LEM/SAVED/1_x.txt");
-    assert!(matches!(stat(&store, path, user("KZ2X")).await, Err(NotServed::NoSuchFile)));
+    assert!(matches!(stat(&store, path, user("KZ2X"), &node()).await, Err(NotServed::NoSuchFile)));
 }
 
 #[tokio::test]
