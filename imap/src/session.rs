@@ -517,7 +517,7 @@ mod tests {
         let Served { client, stores } = served();
         let mut bulletin = test_message("N7LEM", "WX", "Weather report");
         bulletin.msg_type = message::Type::Bulletin;
-        let mut email = test_message("N7LEM", "", "To the Internet");
+        let mut email = test_message("N7LEM", "K1ABC", "To the Internet");
         email.dst = message::Destination::Email("a@b.example".parse().unwrap());
         for sent in [
             test_message("W1AW", "N7LEM", "Not sent by N7LEM"),
