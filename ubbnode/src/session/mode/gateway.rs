@@ -12,7 +12,7 @@ use urf::circuit::{Close, Loss, Queued, Reason, Received, Reset};
 
 use crate::calls::Placed;
 use crate::session::State;
-use urf_term::Tty;
+use urf_term::{LINE_TOO_LONG, Tty, Typed};
 
 use super::{Leave, Mode};
 use async_trait::async_trait;
@@ -55,7 +55,7 @@ impl GatewayMode {
 
                 line = tty.read_line(), if all_sent => {
                     match line {
-                        Ok(line) => {
+                        Ok(Typed::Line(line)) => {
                             state.touch();
                             let text = String::from_utf8_lossy(&line);
                             let trimmed = text.trim();
@@ -69,6 +69,14 @@ impl GatewayMode {
                             for piece in state.paclen.pieces(&data) {
                                 typed.push(piece);
                             }
+                        }
+                        Ok(Typed::TooLong) => {
+                            state.touch();
+                            if tty.send(LINE_TOO_LONG).await.is_err() {
+                                log::debug!("gateway relay: tty.send error → None");
+                                return None;
+                            }
+                            output = state.output_once_quiet(tty);
                         }
                         Err(e) => {
                             self.placed.circuit.disconnect();

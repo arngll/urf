@@ -9,7 +9,7 @@ use urf::circuit::Circuit;
 use urf::station;
 use urf::time::Clock;
 use urf::transport::Protocol;
-use urf_term::{Tty, TtyWriter};
+use urf_term::{LINE_TOO_LONG, Tty, TtyWriter, Typed};
 
 mod slots;
 pub(crate) mod socket;
@@ -60,9 +60,16 @@ impl Operator {
         let Self { slots, slot, attached } = self;
         let Attachment { reader, writer, sender, .. } = attached;
         let mut tty = Tty::new(reader, writer);
-        while let Ok(line) = tty.read_line().await {
-            if let Some(caller) = slots.typed(slot).await {
-                relay(line, &caller).await;
+        while let Ok(typed) = tty.read_line().await {
+            match typed {
+                Typed::Line(line) => {
+                    if let Some(caller) = slots.typed(slot).await {
+                        relay(line, &caller).await;
+                    }
+                }
+                Typed::TooLong => {
+                    let _ = tty.send(LINE_TOO_LONG).await;
+                }
             }
         }
         slots.close(slot).await;
@@ -117,8 +124,11 @@ impl Port {
         let mut tty = Tty::new(reader, writer.clone());
         loop {
             tokio::select! {
-                line = tty.read_line() => match line {
-                    Ok(line) => relay(line, &to_operator).await,
+                typed = tty.read_line() => match typed {
+                    Ok(Typed::Line(line)) => relay(line, &to_operator).await,
+                    Ok(Typed::TooLong) => {
+                        let _ = writer.write_str(LINE_TOO_LONG).await;
+                    }
                     Err(_) => break,
                 },
                 () = left.cancelled() => {

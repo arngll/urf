@@ -426,6 +426,11 @@ kill), `^U` (line kill), and line accumulation until CR/LF.  This is
 the mode complete lines.  The modes do not implement any of it
 themselves.
 
+A line of more than 4096 bytes is not taken
+([tty](../../stationd/design/tty.md), "A Line That Is Too Long").  The
+mode tells the user so in one line and goes on as it was: a message being
+composed keeps the lines it has, and a call stays up.
+
 The gateway reads its user's lines with `read_line` too, because it has
 to see `/B`, and sends each one on with a CR.  Data from the far end is
 written to the terminal as it arrives, also while the circuit has no room

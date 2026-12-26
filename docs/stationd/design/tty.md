@@ -280,13 +280,14 @@ bytes through.
 pub enum Read {
     /// Complete line, extracted in cooked mode (without terminator).
     Line(Bytes),
+    /// The start of a line longer than the read's `max_size`.
+    TooLong(Bytes),
     /// Raw bytes, returned in raw mode.
     Raw(Bytes),
 }
 
 pub enum Error {
     Disconnected,
-    LineTooLong,
 }
 
 impl TtyReader {
@@ -295,7 +296,7 @@ impl TtyReader {
     /// In cooked mode, pends until CR or LF completes a line; returns
     /// `Read::Line` with the line content (without terminator).
     /// The `max_size` parameter caps the maximum line length; if
-    /// exceeded, returns `Error::LineTooLong`.
+    /// exceeded, returns `Read::TooLong` once the line has ended.
     ///
     /// In raw mode, pends until at least one byte is available;
     /// returns `Read::Raw` with up to `max_size` bytes.
@@ -365,6 +366,26 @@ Without the split, `&mut self` on `read` would prevent all other method
 calls while a read is pending, and the inline command handling path
 (§ Inline Command Handling below) would not be reachable.
 
+### A Line That Is Too Long
+
+A line longer than the read's `max_size` is not an error, because the
+caller is still there and the TTY can go on.  Nor may a part of it be
+taken for the whole: the end of a pasted paragraph could be a command.
+The TTY therefore keeps the first `max_size` + 1 bytes, discards the rest
+as far as the CR or LF, and returns what it kept as `Read::TooLong`.
+
+`Tty::read_line`, which allows 4096 bytes, returns `Typed::Line` or
+`Typed::TooLong`, so a session cannot take a line that is too long for a
+caller who has gone.  It tells the caller, with the text in
+`LINE_TOO_LONG`, that the line was not taken, and reads the next one.
+
+The program that runs the TTY for a spawned program passes the start of
+the line on, as if it were a line.  It is one byte longer than the limit,
+so the spawned program's own `read_line` finds it too long and tells the
+caller, and the line is refused once.  A spawned program that reads its
+standard input itself gets a line that has been cut short, as it would
+from a Unix terminal.
+
 ## Network Interface
 
 ```rust
@@ -402,8 +423,10 @@ every program that runs one calls it.
       unprocessed.  Send the echo for the bytes taken (character
       mode).  If a line completed, return it (echoing it in line
       mode).
-   b. As each byte is taken, if `line_buf` exceeds `max_size`,
-      discard it and return `Error::LineTooLong`.
+   b. Once `line_buf` exceeds `max_size`, discard each further byte of
+      the line without echoing it, except the CR or LF that ends the
+      line, and ^U, which kills it.  At the CR or LF, return
+      `Read::TooLong` (§ A Line That Is Too Long).
    c. If `input` is empty and the line is not complete, `select!` on
       the command channel (biased first) and the network channel:
       - **Session command** (checked first, because it is rare

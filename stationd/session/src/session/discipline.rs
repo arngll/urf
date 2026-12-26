@@ -109,7 +109,9 @@ async fn hang_up_after(ended: CancellationToken, writer: TtyWriter, sender: circ
 async fn typed(mut reader: TtyReader, mut to_child: impl AsyncWrite + Unpin) {
     while let Ok(read) = reader.read(CHUNK).await {
         let written = match read {
-            Read::Line(line) => to_child.write_all(&[&line[..], b"\n"].concat()).await,
+            Read::Line(line) | Read::TooLong(line) => {
+                to_child.write_all(&[&line[..], b"\n"].concat()).await
+            }
             Read::Raw(bytes) => to_child.write_all(&bytes).await,
         };
         if written.is_err() {

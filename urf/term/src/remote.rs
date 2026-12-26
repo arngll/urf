@@ -7,8 +7,8 @@ use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::sync::mpsc;
 
 use super::{
-    Applied, CMD_CHANNEL_CAP, Change, Charset, Cmd, Config, EchoPolicy, Edited, Error, LineEnding,
-    Mode, Read, ReadRequest, Tty, TtyReader, TtyState, TtyWriter, edit, held_raw,
+    Applied, CMD_CHANNEL_CAP, Change, Charset, Cmd, Config, EchoPolicy, Error, LineEnding, Mode,
+    Read, ReadRequest, Tty, TtyReader, TtyState, TtyWriter, edit, held_raw,
 };
 
 const CHUNK: usize = 4096;
@@ -86,34 +86,29 @@ where
     O: AsyncWrite + Unpin + Send + 'static,
     C: Control,
 {
-    async fn take(&mut self, max_size: usize) -> Result<Option<Read>, Error> {
+    async fn take(&mut self, max_size: usize) -> Option<Read> {
         match self.state.mode {
             Mode::Cooked => self.take_cooked(max_size).await,
-            Mode::Raw => Ok(held_raw(&mut self.state, max_size).map(Read::Raw)),
+            Mode::Raw => held_raw(&mut self.state, max_size).map(Read::Raw),
         }
     }
 
-    async fn take_cooked(&mut self, max_size: usize) -> Result<Option<Read>, Error> {
+    async fn take_cooked(&mut self, max_size: usize) -> Option<Read> {
         while !self.state.input.is_empty() {
             let run = self.unechoed.run_at(self.next_offset());
             if !run.echoed {
                 self.state.echo = self.control.echo().await.unwrap_or(None);
             }
-            let (echo, edited) = edit(&mut self.state, run.length, max_size);
+            let (echo, read) = edit(&mut self.state, run.length, max_size);
             if !run.echoed {
                 self.write(&echo).await;
             }
             self.unechoed.remove_before(self.next_offset());
-            match edited {
-                Edited::Line(line) => return Ok(Some(Read::Line(line.into()))),
-                Edited::TooLong => {
-                    self.state.line_buf.clear();
-                    return Err(Error::LineTooLong);
-                }
-                Edited::Short => {}
+            if read.is_some() {
+                return read;
             }
         }
-        Ok(None)
+        None
     }
 
     fn next_offset(&self) -> u64 {
@@ -211,7 +206,7 @@ where
     ) -> Result<Read, Error> {
         let mut chunk = vec![0; CHUNK];
         while !request.reply.is_closed() {
-            if let Some(read) = self.take(request.max_size).await? {
+            if let Some(read) = self.take(request.max_size).await {
                 return Ok(read);
             }
             tokio::select! {
@@ -292,6 +287,7 @@ mod tests {
     use tokio::io::{AsyncReadExt, AsyncWriteExt, DuplexStream};
 
     use super::*;
+    use crate::Typed;
 
     #[derive(Clone, Default)]
     struct Parent {

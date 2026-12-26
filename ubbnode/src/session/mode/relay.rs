@@ -2,7 +2,7 @@
 
 use chatd_client::conference::{Attributes, Conferences, Down, Member, Node, Seated, Topic};
 use urf::station;
-use urf_term::Tty;
+use urf_term::{LINE_TOO_LONG, Tty, Typed};
 
 use super::{Kind, Leave, unavailable};
 use crate::session::State;
@@ -124,12 +124,15 @@ pub(super) async fn relay<M: Relay>(
     loop {
         let idle_deadline = state.idle_deadline();
         let shown = tokio::select! {
-            line = tty.read_line() => {
-                let Ok(line) = line else { return None };
+            typed = tty.read_line() => {
+                let Ok(typed) = typed else { return None };
                 state.touch();
-                match mode.typed(&String::from_utf8_lossy(&line)).await {
-                    Then::Show(shown) => shown,
-                    Then::Leave(leave) => return leave,
+                match typed {
+                    Typed::Line(line) => match mode.typed(&String::from_utf8_lossy(&line)).await {
+                        Then::Show(shown) => shown,
+                        Then::Leave(leave) => return leave,
+                    },
+                    Typed::TooLong => Some(LINE_TOO_LONG.to_owned()),
                 }
             }
             heard = mode.attached().heard() => {

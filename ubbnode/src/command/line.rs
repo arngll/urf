@@ -6,7 +6,7 @@ use crate::command::stack::CommandStack;
 use crate::session::mode::{Leave, Mode, Next};
 use crate::session::{Delivered, State};
 use urf_mail::message;
-use urf_term::Tty;
+use urf_term::{LINE_TOO_LONG, Tty, Typed};
 
 /// Responses produced by a text UI for the caller to handle.
 #[derive(Debug, PartialEq)]
@@ -67,7 +67,7 @@ pub(crate) struct LineMode<U> {
 }
 
 enum Got {
-    Line(String),
+    Typed(Typed),
     Gone,
     Aside(Aside),
     Moved,
@@ -126,8 +126,8 @@ impl<U: LineUi> LineMode<U> {
         loop {
             let deadline = state.idle_deadline();
             let got = tokio::select! {
-                line = tty.read_line() => match line {
-                    Ok(line) => Got::Line(String::from_utf8_lossy(&line).into_owned()),
+                typed = tty.read_line() => match typed {
+                    Ok(typed) => Got::Typed(typed),
                     Err(e) => {
                         log::debug!("line mode: {e}");
                         Got::Gone
@@ -138,9 +138,16 @@ impl<U: LineUi> LineMode<U> {
                 () = tokio::time::sleep_until(deadline) => Got::Idle,
             };
             match got {
-                Got::Line(line) => {
+                Got::Typed(Typed::Line(line)) => {
                     state.touch();
-                    return Ok(line);
+                    return Ok(String::from_utf8_lossy(&line).into_owned());
+                }
+                Got::Typed(Typed::TooLong) => {
+                    state.touch();
+                    if tty.send(LINE_TOO_LONG).await.is_err() {
+                        return Err(None);
+                    }
+                    output = state.output(tty);
                 }
                 Got::Gone | Got::Aside(Aside::Hangup) => return Err(None),
                 Got::Aside(Aside::Say(text)) => {
