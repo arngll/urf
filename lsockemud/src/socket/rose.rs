@@ -34,7 +34,7 @@ use crate::socket::ax25::route_port_named;
 use crate::socket::seqpacket::{self, Mode, Restart, StillConnecting};
 use crate::socket::{
     self, Administered, Answer, Ask, Asker, CallDecision, ConnectOutcome, Decision, Place,
-    Privilege, Reading, Reported, Ringing, Written, refuse,
+    Privilege, Reported, Ringing, Seqpacket as _, Written, refuse,
 };
 
 const QUALIFIED: u8 = 1;
@@ -42,7 +42,6 @@ const DATA: u8 = 0;
 const NO_CIRCUIT: u32 = 0;
 const NO_NEIGHBOR: usize = 0;
 const NOTHING_UNSENT: u32 = 0;
-const STILL_CONNECTING: StillConnecting = StillConnecting::Already;
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub(crate) enum Name {
@@ -178,12 +177,14 @@ impl Seqpacket {
 
 impl socket::Seqpacket for Seqpacket {
     type Protocol = Rose;
+    type Peer = Sockaddr;
     type Hold = Hold;
     type Status = Never;
     type Identity = L2Call;
 
     const LEVEL: i32 = SOL_ROSE;
     const DOMAIN: i32 = libc::AF_ROSE;
+    const STILL_CONNECTING: StillConnecting = StillConnecting::Already;
 
     fn bind(
         &mut self,
@@ -239,13 +240,6 @@ impl socket::Seqpacket for Seqpacket {
         Ok(decision)
     }
 
-    fn filled(&mut self, count: u32) -> Result<Decision<Self>, Errno> {
-        let Binding::Bound(Bound { stage: Stage::Plain(state), .. }) = &mut self.binding else {
-            return Err(Errno::INVAL);
-        };
-        Ok(state.filled(count))
-    }
-
     fn listen(&mut self, backlog: Backlog, _: &Interfaces) -> Result<Decision<Self>, Errno> {
         match &mut self.binding {
             Binding::Unbound(unbound @ Unbound::Unconnected) => {
@@ -264,11 +258,8 @@ impl socket::Seqpacket for Seqpacket {
         }
     }
 
-    fn getpeername(&self) -> Reply {
-        match self.peer() {
-            Some(peer) => Reply::done(peer.write()),
-            None => Reply::failed(Errno::NOTCONN),
-        }
+    fn getpeername(&self) -> Option<Vec<u8>> {
+        self.peer().map(|peer| peer.write())
     }
 
     fn setsockopt(
@@ -340,6 +331,22 @@ impl socket::Seqpacket for Seqpacket {
         &mut self.error
     }
 
+    fn state(&self) -> Option<&State> {
+        match &self.binding {
+            Binding::Bound(Bound { stage: Stage::Plain(state), .. }) => Some(state),
+            Binding::Bound(_) | Binding::Unbound(_) => None,
+        }
+    }
+
+    fn state_and_error(&mut self) -> Option<(&mut State, &mut Option<Errno>)> {
+        match &mut self.binding {
+            Binding::Bound(Bound { stage: Stage::Plain(state), .. }) => {
+                Some((state, &mut self.error))
+            }
+            Binding::Bound(_) | Binding::Unbound(_) => None,
+        }
+    }
+
     fn names_handle(host: &socket::Host) -> &names::Handle<Rose> {
         &host.rose
     }
@@ -379,18 +386,8 @@ impl socket::Seqpacket for Seqpacket {
 
     fn failed(&mut self, errno: Errno, asker: Asker) -> ConnectOutcome {
         self.placed = None;
-        match &mut self.binding {
-            Binding::Bound(Bound { stage: Stage::Plain(state), .. }) => {
-                state.failed(errno, asker, &mut self.error)
-            }
-            Binding::Bound(_) | Binding::Unbound(_) => ConnectOutcome::Nothing,
-        }
-    }
-
-    fn interrupted(&mut self) {
-        if let Binding::Bound(Bound { stage: Stage::Plain(state), .. }) = &mut self.binding {
-            state.interrupted(STILL_CONNECTING);
-        }
+        let Some((state, error)) = self.state_and_error() else { return ConnectOutcome::Nothing };
+        state.failed(errno, asker, error)
     }
 
     fn closed(&mut self) {
@@ -398,13 +395,6 @@ impl socket::Seqpacket for Seqpacket {
         match bound.destination().cloned() {
             Some(peer) => bound.stage = Stage::Plain(State::Closing { peer }),
             None => self.binding = Binding::Unbound(Unbound::Unconnected),
-        }
-    }
-
-    fn reading(&self) -> Reading {
-        match &self.binding {
-            Binding::Bound(Bound { stage: Stage::Plain(state), .. }) => state.reading(),
-            Binding::Bound(_) | Binding::Unbound(_) => Reading::Nothing,
         }
     }
 
@@ -610,7 +600,7 @@ impl Seqpacket {
     fn restart(&mut self) -> Restart<Self> {
         match &mut self.binding {
             Binding::Bound(Bound { stage: Stage::Plain(state), .. }) => {
-                state.restart(STILL_CONNECTING)
+                state.restart(Self::STILL_CONNECTING)
             }
             Binding::Bound(Bound {
                 stage: Stage::Ringing { .. } | Stage::Answering { .. },
@@ -641,10 +631,7 @@ impl Seqpacket {
     }
 
     fn bound_backlog(&self) -> Option<Backlog> {
-        match &self.binding {
-            Binding::Bound(Bound { stage: Stage::Plain(state), .. }) => state.backlog(),
-            Binding::Bound(_) | Binding::Unbound(_) => None,
-        }
+        self.state()?.backlog()
     }
 
     fn peer(&self) -> Option<&Sockaddr> {
@@ -656,10 +643,7 @@ impl Seqpacket {
     }
 
     fn connected_peer(&self) -> Option<&Sockaddr> {
-        match &self.binding {
-            Binding::Bound(Bound { stage: Stage::Plain(state), .. }) => state.peer(),
-            Binding::Bound(_) | Binding::Unbound(_) => None,
-        }
+        self.state()?.peer()
     }
 
     fn marked(&self, mark: u8, packet: Bytes) -> Bytes {

@@ -67,7 +67,10 @@ pub(crate) fn decide<S: socket::Seqpacket>(
         }
         Call::Filled { count } => socket.filled(count),
         Call::GetSockName => Ok(Decision::Reply(socket.getsockname())),
-        Call::GetPeerName => Ok(Decision::Reply(socket.getpeername())),
+        Call::GetPeerName => {
+            let name = socket.getpeername().ok_or(Errno::NOTCONN);
+            name.map(|name| Decision::Reply(Reply::done(name)))
+        }
         Call::SetSockOpt { level, name, value } => {
             socket.setsockopt(level, name, &value, interfaces)
         }

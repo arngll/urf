@@ -29,8 +29,8 @@ use crate::pair::{Cookie, Inode};
 use crate::routes::Change;
 use crate::socket::seqpacket::{self, Filler, Mode, Restart, StillConnecting};
 use crate::socket::{
-    self, Administered, Answer, Ask, Asker, CallDecision, ConnectOutcome, Controlled, Decision,
-    Place, Privilege, Reading, Reported, Written, refuse,
+    self, Administered, Answer, Ask, CallDecision, Controlled, Decision, Place, Privilege,
+    Reported, Seqpacket as _, Written, refuse,
 };
 
 pub(crate) mod datagram;
@@ -40,7 +40,6 @@ pub(crate) use datagram::{Datagram, Type};
 const LEFT_TO_PACKETD: [CircuitOptionName; 2] =
     [CircuitOptionName::Window, CircuitOptionName::Extseq];
 const SENDING_FLAGS: i32 = libc::MSG_DONTWAIT | libc::MSG_EOR;
-const STILL_CONNECTING: StillConnecting = StillConnecting::InProgress;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Port {
@@ -125,7 +124,7 @@ struct Sending<'a, S> {
 type State = seqpacket::State<Peer>;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-struct Peer {
+pub(crate) struct Peer {
     destination: station::Id,
     via: Path,
     repeated: usize,
@@ -213,12 +212,14 @@ impl Seqpacket {
 
 impl socket::Seqpacket for Seqpacket {
     type Protocol = Ax25;
+    type Peer = Peer;
     type Hold = Holding;
     type Status = InfoForm;
     type Identity = Never;
 
     const LEVEL: i32 = SOL_AX25;
     const DOMAIN: i32 = libc::AF_AX25;
+    const STILL_CONNECTING: StillConnecting = StillConnecting::InProgress;
 
     fn decide(
         &mut self,
@@ -256,19 +257,12 @@ impl socket::Seqpacket for Seqpacket {
         let given = SockaddrOctets::read(octets)?;
         let ControlBlock { ports, binding, options, iamdigi, .. } = &mut self.block;
         let Binding::Bound { address, state } = binding else { return Err(Errno::INVAL) };
-        if let Restart::Answered(decision) = state.restart(STILL_CONNECTING) {
+        if let Restart::Answered(decision) = state.restart(Self::STILL_CONNECTING) {
             return Ok(decision);
         }
         let peer = Peer::called(given, *iamdigi)?;
         let place = place(&peer, *address, ports, self.pid, options)?;
         Ok(state.connecting(peer, place, mode))
-    }
-
-    fn filled(&mut self, count: u32) -> Result<Decision<Self>, Errno> {
-        let Binding::Bound { state, .. } = &mut self.block.binding else {
-            return Err(Errno::INVAL);
-        };
-        Ok(state.filled(count))
     }
 
     fn listen(&mut self, backlog: Backlog, _: &Interfaces) -> Result<Decision<Self>, Errno> {
@@ -293,11 +287,8 @@ impl socket::Seqpacket for Seqpacket {
         self.block.getsockname()
     }
 
-    fn getpeername(&self) -> Reply {
-        match self.peer() {
-            Some(peer) => Reply::done(peer.sockaddr.to_vec()),
-            None => Reply::failed(Errno::NOTCONN),
-        }
+    fn getpeername(&self) -> Option<Vec<u8>> {
+        self.peer().map(|peer| peer.sockaddr.to_vec())
     }
 
     fn setsockopt(
@@ -335,10 +326,7 @@ impl socket::Seqpacket for Seqpacket {
     }
 
     fn backlog(&self) -> Option<Backlog> {
-        match &self.block.binding {
-            Binding::Bound { state, .. } => state.backlog(),
-            Binding::Unbound => None,
-        }
+        self.state()?.backlog()
     }
 
     fn option(&self, name: i32, length: u32) -> Result<Vec<u8>, Errno> {
@@ -351,6 +339,20 @@ impl socket::Seqpacket for Seqpacket {
 
     fn error(&mut self) -> &mut Option<Errno> {
         &mut self.error
+    }
+
+    fn state(&self) -> Option<&State> {
+        match &self.block.binding {
+            Binding::Bound { state, .. } => Some(state),
+            Binding::Unbound => None,
+        }
+    }
+
+    fn state_and_error(&mut self) -> Option<(&mut State, &mut Option<Errno>)> {
+        match &mut self.block.binding {
+            Binding::Bound { state, .. } => Some((state, &mut self.error)),
+            Binding::Unbound => None,
+        }
     }
 
     fn names_handle(host: &socket::Host) -> &names::Handle<Ax25> {
@@ -375,37 +377,12 @@ impl socket::Seqpacket for Seqpacket {
         Reply::done(Vec::new())
     }
 
-    fn connected(&mut self, asker: Asker) -> ConnectOutcome {
-        let Binding::Bound { state, .. } = &mut self.block.binding else {
-            return ConnectOutcome::Nothing;
-        };
-        state.connected(asker)
-    }
-
-    fn failed(&mut self, errno: Errno, asker: Asker) -> ConnectOutcome {
-        let Binding::Bound { state, .. } = &mut self.block.binding else {
-            return ConnectOutcome::Nothing;
-        };
-        state.failed(errno, asker, &mut self.error)
-    }
-
-    fn interrupted(&mut self) {
-        if let Binding::Bound { state, .. } = &mut self.block.binding {
-            state.interrupted(STILL_CONNECTING);
-        }
-    }
-
     fn closed(&mut self) {
         let Binding::Bound { state, .. } = &mut self.block.binding else { return };
         match state.peer().cloned() {
             Some(peer) => *state = State::Closing { peer },
             None => self.block.binding = Binding::Unbound,
         }
-    }
-
-    fn reading(&self) -> Reading {
-        let Binding::Bound { state, .. } = &self.block.binding else { return Reading::Nothing };
-        state.reading()
     }
 
     fn written(&self, packet: Bytes) -> Written<Never> {
@@ -483,13 +460,6 @@ impl socket::Seqpacket for Seqpacket {
 
     fn ended(&mut self, closed: &packet::Closed<Ax25>, at: Monotonic) {
         self.end(at, linux::pending_error(closed, |ended| ax25::ended(*ended)));
-    }
-
-    fn empty_read(&mut self, entered: Monotonic) -> Reply {
-        match &self.block.binding {
-            Binding::Bound { state, .. } => state.empty_read(entered, &mut self.error),
-            Binding::Unbound => Reply::failed(Errno::NOTCONN),
-        }
     }
 
     fn controlled(&mut self, control: &Control, at: Monotonic) -> Controlled<Setting> {
@@ -582,10 +552,7 @@ impl Seqpacket {
     }
 
     fn peer(&self) -> Option<&Peer> {
-        match &self.block.binding {
-            Binding::Bound { state, .. } => state.peer(),
-            Binding::Unbound => None,
-        }
+        self.state()?.peer()
     }
 
     fn set_iamdigi(&mut self, iamdigi: Iamdigi) -> Decision<Self> {

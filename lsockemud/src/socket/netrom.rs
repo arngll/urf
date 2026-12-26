@@ -30,12 +30,11 @@ use crate::routes::Change;
 use crate::socket::ax25::route_port_named;
 use crate::socket::seqpacket::{self, Mode, Restart, StillConnecting};
 use crate::socket::{
-    self, Administered, Answer, Asker, CallDecision, ConnectOutcome, Decision, Place, Privilege,
-    Reading, Reported, Written, refuse,
+    self, Administered, Answer, CallDecision, Decision, Place, Privilege, Reported, Seqpacket as _,
+    Written, refuse,
 };
 
 const NOTHING_UNSENT: u32 = 0;
-const STILL_CONNECTING: StillConnecting = StillConnecting::Already;
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub(crate) struct Name {
@@ -137,12 +136,14 @@ impl Seqpacket {
 
 impl socket::Seqpacket for Seqpacket {
     type Protocol = Netrom;
+    type Peer = station::Id;
     type Hold = Hold;
     type Status = Never;
     type Identity = Never;
 
     const LEVEL: i32 = SOL_NETROM;
     const DOMAIN: i32 = libc::AF_NETROM;
+    const STILL_CONNECTING: StillConnecting = StillConnecting::Already;
 
     fn bind(
         &mut self,
@@ -191,11 +192,6 @@ impl socket::Seqpacket for Seqpacket {
         Ok(decision)
     }
 
-    fn filled(&mut self, count: u32) -> Result<Decision<Self>, Errno> {
-        let Binding::Bound(bound) = &mut self.binding else { return Err(Errno::INVAL) };
-        Ok(bound.state.filled(count))
-    }
-
     fn listen(
         &mut self,
         backlog: Backlog,
@@ -236,11 +232,8 @@ impl socket::Seqpacket for Seqpacket {
         }
     }
 
-    fn getpeername(&self) -> Reply {
-        match self.peer() {
-            Some(peer) => Reply::done(peer.write()),
-            None => Reply::failed(Errno::NOTCONN),
-        }
+    fn getpeername(&self) -> Option<Vec<u8>> {
+        self.peer().map(|peer| peer.write())
     }
 
     fn setsockopt(
@@ -291,6 +284,20 @@ impl socket::Seqpacket for Seqpacket {
         &mut self.error
     }
 
+    fn state(&self) -> Option<&State> {
+        match &self.binding {
+            Binding::Bound(bound) => Some(&bound.state),
+            Binding::Unbound(_) => None,
+        }
+    }
+
+    fn state_and_error(&mut self) -> Option<(&mut State, &mut Option<Errno>)> {
+        match &mut self.binding {
+            Binding::Bound(bound) => Some((&mut bound.state, &mut self.error)),
+            Binding::Unbound(_) => None,
+        }
+    }
+
     fn names_handle(host: &socket::Host) -> &names::Handle<Netrom> {
         &host.netrom
     }
@@ -306,33 +313,12 @@ impl socket::Seqpacket for Seqpacket {
         Reply::done(Vec::new())
     }
 
-    fn connected(&mut self, asker: Asker) -> ConnectOutcome {
-        let Binding::Bound(bound) = &mut self.binding else { return ConnectOutcome::Nothing };
-        bound.state.connected(asker)
-    }
-
-    fn failed(&mut self, errno: Errno, asker: Asker) -> ConnectOutcome {
-        let Binding::Bound(bound) = &mut self.binding else { return ConnectOutcome::Nothing };
-        bound.state.failed(errno, asker, &mut self.error)
-    }
-
-    fn interrupted(&mut self) {
-        if let Binding::Bound(bound) = &mut self.binding {
-            bound.state.interrupted(STILL_CONNECTING);
-        }
-    }
-
     fn closed(&mut self) {
         let Binding::Bound(bound) = &mut self.binding else { return };
         match bound.state.peer().cloned() {
             Some(peer) => bound.state = State::Closing { peer },
             None => self.binding = Binding::Unbound(Unbound::Unconnected),
         }
-    }
-
-    fn reading(&self) -> Reading {
-        let Binding::Bound(bound) = &self.binding else { return Reading::Nothing };
-        bound.state.reading()
     }
 
     fn written(&self, packet: Bytes) -> Written<Never> {
@@ -384,13 +370,6 @@ impl socket::Seqpacket for Seqpacket {
         self.error = linux::pending_error(closed, |ended| netrom::ended(*ended));
     }
 
-    fn empty_read(&mut self, entered: Monotonic) -> Reply {
-        match &self.binding {
-            Binding::Bound(bound) => bound.state.empty_read(entered, &mut self.error),
-            Binding::Unbound(_) => Reply::failed(Errno::NOTCONN),
-        }
-    }
-
     fn line(
         &self,
         _: Cookie,
@@ -428,7 +407,7 @@ impl socket::Seqpacket for Seqpacket {
 impl Seqpacket {
     fn restart(&mut self) -> Restart<Self> {
         match &mut self.binding {
-            Binding::Bound(bound) => bound.state.restart(STILL_CONNECTING),
+            Binding::Bound(bound) => bound.state.restart(Self::STILL_CONNECTING),
             Binding::Unbound(Unbound::Listening { .. }) => Restart::Answered(refuse(Errno::ISCONN)),
             Binding::Unbound(Unbound::Unconnected) => Restart::Place,
         }

@@ -24,7 +24,7 @@ use crate::linux::{self, Backlog, OptionLength};
 use crate::names::{self, Origin};
 use crate::pair::{Charge, Cookie, Inode};
 use crate::routes::Change;
-use crate::socket::seqpacket::Mode;
+use crate::socket::seqpacket::{Mode, State, StillConnecting};
 
 pub(crate) mod ax25;
 mod handle;
@@ -94,12 +94,14 @@ impl Privilege {
 
 pub(crate) trait Seqpacket: Sized {
     type Protocol: names::Protocol<Ended: fmt::Display, NotConnected: fmt::Display>;
+    type Peer: Clone;
     type Hold: fmt::Debug + Clone + PartialEq;
     type Status: fmt::Debug + Clone + PartialEq;
     type Identity: fmt::Debug + Clone + PartialEq;
 
     const LEVEL: i32;
     const DOMAIN: i32;
+    const STILL_CONNECTING: StillConnecting;
 
     fn bind(
         &mut self,
@@ -115,14 +117,13 @@ pub(crate) trait Seqpacket: Sized {
         association: Association,
         interfaces: &Interfaces,
     ) -> Result<Decision<Self>, Errno>;
-    fn filled(&mut self, count: u32) -> Result<Decision<Self>, Errno>;
     fn listen(
         &mut self,
         backlog: Backlog,
         interfaces: &Interfaces,
     ) -> Result<Decision<Self>, Errno>;
     fn getsockname(&self) -> Reply;
-    fn getpeername(&self) -> Reply;
+    fn getpeername(&self) -> Option<Vec<u8>>;
     fn setsockopt(
         &mut self,
         level: i32,
@@ -140,14 +141,12 @@ pub(crate) trait Seqpacket: Sized {
     ) -> Result<Decision<Self>, Errno>;
     fn backlog(&self) -> Option<Backlog>;
     fn error(&mut self) -> &mut Option<Errno>;
+    fn state(&self) -> Option<&State<Self::Peer>>;
+    fn state_and_error(&mut self) -> Option<(&mut State<Self::Peer>, &mut Option<Errno>)>;
     fn names_handle(host: &Host) -> &names::Handle<Self::Protocol>;
     fn name(hold: &Self::Hold) -> <Self::Protocol as names::Protocol>::Key;
     fn bound(&mut self, hold: Self::Hold) -> Reply;
-    fn connected(&mut self, asker: Asker) -> ConnectOutcome;
-    fn failed(&mut self, errno: Errno, asker: Asker) -> ConnectOutcome;
-    fn interrupted(&mut self);
     fn closed(&mut self);
-    fn reading(&self) -> Reading;
     fn written(&self, packet: Bytes) -> Written<Qualified<Self>>;
     fn received(&self, packet: Bytes) -> Bytes;
     fn qualified(&self, data: Qualified<Self>) -> Bytes;
@@ -160,7 +159,6 @@ pub(crate) trait Seqpacket: Sized {
     fn circuit_info(&self, asked: Self::Status, status: &CircuitStatus<Self::Protocol>) -> Reply;
     fn identity_info(&self, asked: Self::Identity, identity: &Identity) -> Reply;
     fn ended(&mut self, closed: &Closed<Self::Protocol>, at: Monotonic);
-    fn empty_read(&mut self, entered: Monotonic) -> Reply;
     fn connect_failed(why: &NotConnected<Self::Protocol>) -> Errno;
     fn line(
         &self,
@@ -184,6 +182,38 @@ pub(crate) trait Seqpacket: Sized {
 
     fn protocol(&self) -> i32 {
         0
+    }
+
+    fn filled(&mut self, count: u32) -> Result<Decision<Self>, Errno> {
+        let (state, _) = self.state_and_error().ok_or(Errno::INVAL)?;
+        Ok(state.filled(count))
+    }
+
+    fn connected(&mut self, asker: Asker) -> ConnectOutcome {
+        let Some((state, _)) = self.state_and_error() else { return ConnectOutcome::Nothing };
+        state.connected(asker)
+    }
+
+    fn failed(&mut self, errno: Errno, asker: Asker) -> ConnectOutcome {
+        let Some((state, error)) = self.state_and_error() else { return ConnectOutcome::Nothing };
+        state.failed(errno, asker, error)
+    }
+
+    fn interrupted(&mut self) {
+        if let Some((state, _)) = self.state_and_error() {
+            state.interrupted(Self::STILL_CONNECTING);
+        }
+    }
+
+    fn reading(&self) -> Reading {
+        self.state().map_or(Reading::Nothing, State::reading)
+    }
+
+    fn empty_read(&mut self, entered: Monotonic) -> Reply {
+        match self.state_and_error() {
+            Some((state, error)) => state.empty_read(entered, error),
+            None => Reply::failed(Errno::NOTCONN),
+        }
     }
 
     fn progressed(&mut self, _: &<Self::Protocol as calls::Protocol>::Progress, _: Monotonic) {}
