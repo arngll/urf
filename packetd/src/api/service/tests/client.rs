@@ -395,8 +395,8 @@ async fn a_call_that_joins_a_link_already_up_sets_its_options_on_the_link() {
 
     let asked = [
         Setting::Window(Bounded::new(2).unwrap()),
-        Setting::N2(Bounded::new(4).unwrap()),
-        Setting::T1(Duration::from_secs(7)),
+        Setting::N2(ax25::N2::new(4).unwrap()),
+        Setting::T1(ax25::T1::new(Duration::from_secs(7)).unwrap()),
         Setting::T2(Duration::from_secs(1)),
         Setting::T3(Some(Duration::from_secs(200))),
         Setting::Idle(Some(Duration::from_secs(90))),

@@ -654,10 +654,10 @@ fn assert_full_vhf(vhf: &PortConfig) {
     assert_eq!(vhf.name, "vhf");
     assert_eq!(vhf.channel, "2m");
     assert_eq!(defaults(vhf), (Modulation::Afsk1200, Framing::Hdlc));
-    assert_eq!(vhf.ax25.link.t1, Duration::from_millis(3000));
+    assert_eq!(vhf.ax25.link.t1.get(), Duration::from_millis(3000));
     assert_eq!(vhf.ax25.link.t2, Duration::from_millis(1000));
     assert_eq!(vhf.ax25.link.t3, Duration::from_millis(30000));
-    assert_eq!(vhf.ax25.link.n2.get(), 10);
+    assert_eq!(vhf.ax25.link.n2.get().get(), 10);
     assert_eq!(vhf.ax25.link.max_info_len.get(), 256);
     assert_eq!(vhf.ax25.link.window_size.get(), 7);
 }
@@ -789,10 +789,10 @@ port "vhf" {
 #[test]
 fn ax25_params_default_values() {
     let params = Ax25Params::default();
-    assert_eq!(params.link.t1, Duration::from_millis(3000));
+    assert_eq!(params.link.t1.get(), Duration::from_millis(3000));
     assert_eq!(params.link.t2, Duration::from_millis(1000));
     assert_eq!(params.link.t3, Duration::from_secs(30));
-    assert_eq!(params.link.n2.get(), 10);
+    assert_eq!(params.link.n2.get().get(), 10);
     assert_eq!(params.link.max_info_len.get(), 256);
     assert_eq!(params.link.window_size.get(), 7);
 }
@@ -1084,9 +1084,17 @@ fn error_window_size_exceeds_mod8() {
 }
 
 #[test]
-fn error_n2_zero() {
-    let err = Config::parse(&config_with_ax25("n2 0")).unwrap_err();
-    assert_eq!(err.to_string(), "port \"vhf\" n2 = \"0\": expected an integer from 1 to 255");
+fn a_ports_n2_is_1_to_31_as_the_session_interface_has_it() {
+    let n2 = |n: u16| {
+        Config::parse(&config_with_ax25(&format!("n2 {n}")))
+            .map(|cfg| cfg.ports["vhf"].ax25.link.n2.get().get())
+            .map_err(|err| err.to_string())
+    };
+    assert_eq!([n2(1), n2(31)], [Ok(1), Ok(31)]);
+    for n in [0, 32, 255, 257] {
+        let why = format!("port \"vhf\" n2 = \"{n}\": expected an integer from 1 to 31");
+        assert_eq!(n2(n), Err(why));
+    }
 }
 
 #[test]
@@ -1109,10 +1117,24 @@ fn error_max_frame_size_zero() {
 }
 
 #[test]
-fn error_t1_zero() {
-    let err = Config::parse(&config_with_ax25("t1 0")).unwrap_err();
-    let msg = err.to_string();
-    assert!(msg.contains("t1"), "error should mention field: {msg}");
+fn a_ports_t1_is_1_to_300_seconds_as_the_session_interface_has_it() {
+    let t1 = |text: &str| {
+        Config::parse(&config_with_ax25(&format!("t1 {text}\nt2 \"250ms\"")))
+            .map(|cfg| cfg.ports["vhf"].ax25.link.t1.get())
+            .map_err(|err| err.to_string())
+    };
+    assert_eq!(t1("\"1s\""), Ok(Duration::from_secs(1)));
+    assert_eq!(t1("300"), Ok(Duration::from_secs(300)));
+    for (text, shown) in [
+        ("0", "0ns"),
+        ("\"999ms\"", "999ms"),
+        ("301", "301s"),
+        ("\"300001ms\"", "300.001s"),
+        ("\"10m\"", "600s"),
+    ] {
+        let why = format!("port \"vhf\" t1 = \"{shown}\": expected 1s to 300s");
+        assert_eq!(t1(text), Err(why));
+    }
 }
 
 #[test]
@@ -1128,7 +1150,7 @@ fn valid_ax25_boundary_values() {
     // window-size=1, n2=1, max-frame-size=1, t1=1, t2 < t1 (defaults)
     let cfg = Config::parse(&config_with_ax25("window-size 1\nn2 1\nmax-frame-size 1")).unwrap();
     assert_eq!(cfg.ports["vhf"].ax25.link.window_size.get(), 1);
-    assert_eq!(cfg.ports["vhf"].ax25.link.n2.get(), 1);
+    assert_eq!(cfg.ports["vhf"].ax25.link.n2.get().get(), 1);
     assert_eq!(cfg.ports["vhf"].ax25.link.max_info_len.get(), 1);
 }
 
@@ -1543,7 +1565,7 @@ fn a_timer_takes_a_bare_integer_in_its_unit_or_a_duration_with_units() {
     .unwrap();
     let ax25 = &cfg.ports["vhf"].ax25;
     assert_eq!(
-        (ax25.link.t1, ax25.link.t2, ax25.link.t3, ax25.kill_timeout, ax25.frame_lifetime),
+        (ax25.link.t1.get(), ax25.link.t2, ax25.link.t3, ax25.kill_timeout, ax25.frame_lifetime),
         (
             Duration::from_secs(2),
             Duration::from_millis(250),
@@ -2113,8 +2135,9 @@ fn a_value_of_the_wrong_type_is_refused_not_ignored() {
 
 #[test]
 fn a_timer_is_whole_seconds_or_a_span_with_units() {
-    let t1 =
-        |text: &str| Config::parse(&config_with_ax25(text)).map(|c| c.ports["vhf"].ax25.link.t1);
+    let t1 = |text: &str| {
+        Config::parse(&config_with_ax25(text)).map(|c| c.ports["vhf"].ax25.link.t1.get())
+    };
     assert_eq!(t1("t1 4"), Ok(Duration::from_secs(4)));
     assert_eq!(t1("t1 \"3500ms\""), Ok(Duration::from_millis(3500)));
     assert_eq!(

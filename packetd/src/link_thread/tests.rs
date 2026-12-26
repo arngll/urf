@@ -4422,14 +4422,15 @@ fn an_option_set_on_a_link_is_answered_with_what_is_in_effect() {
     let secs = Duration::from_secs;
     let window = |k| Setting::Window(Bounded::new(k).unwrap());
     let paclen = |n| Setting::Paclen(Bounded::new(n).unwrap());
-    let n2 = Setting::N2(Bounded::new(5).unwrap());
+    let n2 = Setting::N2(urf::ax25::N2::new(5).unwrap());
+    let t1 = Setting::T1(urf::ax25::T1::new(secs(20)).unwrap());
     for (asked, in_effect) in [
         (window(2), window(2)),
         (window(7), window(4)),
         (paclen(64), paclen(64)),
         (paclen(1000), paclen(256)),
         (n2.clone(), n2),
-        (Setting::T1(secs(20)), Setting::T1(secs(20))),
+        (t1.clone(), t1),
         (Setting::T2(secs(25)), Setting::T2(secs(20))),
         (Setting::T3(None), Setting::T3(None)),
         (Setting::Idle(Some(secs(9))), Setting::Idle(Some(secs(9)))),

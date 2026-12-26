@@ -10,6 +10,7 @@ use std::time::Duration;
 use urf::arngll::HamAddr;
 use urf::arngll::testing::ham;
 use urf::ax25::codec::{Frame, Unnumbered};
+use urf::ax25::{N2, T1};
 use urf::packet::link::{Framing, Modulation};
 use urf::station::testing::id;
 use urf::station::wire::{NeighborOptions, Step};
@@ -3017,8 +3018,8 @@ fn a_call_is_dialed_with_the_options_it_gives() {
         Setting::Version(ax25::wire::Version::V2_0),
         Setting::Window(bounded(2)),
         Setting::N1(bounded(128)),
-        Setting::N2(bounded(4)),
-        Setting::T1(Duration::from_secs(9)),
+        Setting::N2(N2::new(4).unwrap()),
+        Setting::T1(T1::new(Duration::from_secs(9)).unwrap()),
         Setting::T2(Duration::from_secs(1)),
         Setting::T3(None),
         Setting::Idle(Some(Duration::from_secs(600))),

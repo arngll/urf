@@ -297,10 +297,10 @@ fn configured_parameters_start_a_link_at_modulo_8_with_rej_and_no_compression() 
     let configured = Configured {
         window_size: Mod8Window::new(2).unwrap(),
         max_info_len: NonZeroU16::new(128).unwrap(),
-        t1: Duration::from_secs(7),
+        t1: T1::new(Duration::from_secs(7)).unwrap(),
         t2: Duration::from_millis(250),
         t3: Duration::from_secs(60),
-        n2: NonZeroU8::new(3).unwrap(),
+        n2: N2::new(3).unwrap(),
         retries_restart: RetriesRestart::OnProgress,
         xid_retries: 2,
         compression: false,
@@ -3802,8 +3802,10 @@ fn a_receive_limit_that_is_not_believed_is_told() {
 /// link waits that long (ukza-831.96.50).
 #[test]
 fn a_negotiated_t1_is_what_the_link_waits() {
-    let peer =
-        NegotiatedParams::from(Configured { t1: Duration::from_secs(10), ..Configured::default() });
+    let peer = NegotiatedParams::from(Configured {
+        t1: T1::new(Duration::from_secs(10)).unwrap(),
+        ..Configured::default()
+    });
     let mut ctx = link_context();
     assert_eq!(ctx.t1(), Duration::from_millis(3680));
     let _ = XidSent::new(Order::Figure).on_xid_response(&mut ctx, &xid_response_saying(&peer));
@@ -3871,8 +3873,8 @@ fn an_xid_crossing_ours_is_answered_with_what_the_two_offers_settle_on() {
     let peer = NegotiatedParams::from(Configured {
         window_size: Mod8Window::new(2).unwrap(),
         max_info_len: NonZeroU16::new(300).unwrap(),
-        t1: Duration::from_secs(10),
-        n2: NonZeroU8::new(3).unwrap(),
+        t1: T1::new(Duration::from_secs(10)).unwrap(),
+        n2: N2::new(3).unwrap(),
         ..Configured::default()
     });
     let ctx = link_context();

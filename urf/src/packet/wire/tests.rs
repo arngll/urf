@@ -18,6 +18,7 @@ use super::{
     read_callsign, read_count,
 };
 use crate::ax25::wire::{ClientPid, Path, Version};
+use crate::ax25::{N2, T1};
 use crate::monitor::Frame;
 use crate::monitor::wire::{Seen, Watch};
 use crate::netrom::Alias;
@@ -1538,12 +1539,28 @@ fn rose_caller_through(called: &[&str]) -> v1::rose::Caller {
 }
 
 #[test]
+fn ax25_n2_is_1_to_31() {
+    use v1::ax25::option::Value as V;
+    for (n, tries) in [(1, N2::new(1).unwrap()), (31, N2::new(31).unwrap())] {
+        let setting = ax25::wire::Setting::try_from(option(V::N2(n)));
+        assert_eq!(setting, Ok(ax25::wire::Setting::N2(tries)));
+    }
+    for (n, why) in
+        [(0, "0 is not 1 to 31"), (32, "32 is not 1 to 31"), (257, "257 is not 1 to 31")]
+    {
+        let refused = refused::<ax25::wire::Setting, _>(option(V::N2(n)));
+        assert_eq!(refused, named("n2", why));
+    }
+}
+
+#[test]
 fn ax25_t1_and_t2_are_five_minutes_at_most_and_t3_and_idle_a_day() {
     use v1::ax25::option::Value as V;
     let minutes = Duration::from_secs(300);
     let day = Duration::from_secs(86_400);
     for (value, setting) in [
-        (V::T1(secs(300)), ax25::wire::Setting::T1(minutes)),
+        (V::T1(secs(1)), ax25::wire::Setting::T1(T1::new(Duration::from_secs(1)).unwrap())),
+        (V::T1(secs(300)), ax25::wire::Setting::T1(T1::new(minutes).unwrap())),
         (V::T2(secs(300)), ax25::wire::Setting::T2(minutes)),
         (V::T3(secs(86_400)), ax25::wire::Setting::T3(Some(day))),
         (V::Idle(secs(86_400)), ax25::wire::Setting::Idle(Some(day))),
@@ -1551,6 +1568,7 @@ fn ax25_t1_and_t2_are_five_minutes_at_most_and_t3_and_idle_a_day() {
         assert_eq!(ax25::wire::Setting::try_from(option(value)), Ok(setting));
     }
     for (value, field, why) in [
+        (V::T1(secs(0)), "t1", "0ns is not 1s to 300s"),
         (V::T1(secs(301)), "t1", "301s is not 1s to 300s"),
         (V::T2(secs(301)), "t2", "301s is not 0ns to 300s"),
         (V::T3(secs(86_401)), "t3", "86401s is not 0ns to 86400s"),

@@ -184,11 +184,6 @@ fn a_peer_raises_t1_to_300_seconds_and_n2_to_31_at_most() {
 }
 
 #[test]
-fn a_t1_and_n2_configured_above_what_a_peer_may_raise_them_to_are_kept() {
-    assert_eq!(t1_and_n2((600_000, 40), (u32::MAX, 255)), (Duration::from_secs(600), 40));
-}
-
-#[test]
 fn negotiate_compression_requires_both() {
     let with = XidParams { can_compress: true, ..v22_params() };
     let without = v22_params();

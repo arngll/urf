@@ -273,8 +273,8 @@ fn ax25_t1_t2_and_t3_are_seconds_from_1() {
 
 #[test]
 fn ax25_n2_is_1_to_31() {
-    assert_eq!(read(3, 1), Ok(circuit(CircuitOption::N2(Bounded::new(1).unwrap()))));
-    assert_eq!(read(3, 31), Ok(circuit(CircuitOption::N2(Bounded::new(31).unwrap()))));
+    assert_eq!(read(3, 1), Ok(circuit(CircuitOption::N2(N2::new(1).unwrap()))));
+    assert_eq!(read(3, 31), Ok(circuit(CircuitOption::N2(N2::new(31).unwrap()))));
     assert_eq!(read(3, 0), Err(Errno::INVAL));
     assert_eq!(read(3, 32), Err(Errno::INVAL));
     assert_eq!(read(3, u32::MAX), Err(Errno::INVAL));
@@ -363,10 +363,10 @@ fn so_bindtodevice_reads_no_more_than_fifteen_octets_of_the_name() {
 fn an_option_that_is_a_setting_of_a_circuit_is_that_setting() {
     let cases = [
         (window(4), Setting::Window(Bounded::new(4).unwrap())),
-        (CircuitOption::T1(seconds(3)), Setting::T1(Duration::from_secs(3))),
+        (CircuitOption::T1(seconds(3)), Setting::T1(T1::new(Duration::from_secs(3)).unwrap())),
         (CircuitOption::T2(seconds(2)), Setting::T2(Duration::from_secs(2))),
         (CircuitOption::T3(seconds(300)), Setting::T3(Some(Duration::from_secs(300)))),
-        (CircuitOption::N2(Bounded::new(10).unwrap()), Setting::N2(Bounded::new(10).unwrap())),
+        (CircuitOption::N2(N2::new(10).unwrap()), Setting::N2(N2::new(10).unwrap())),
         (CircuitOption::Idle(Minutes(0)), Setting::Idle(None)),
         (CircuitOption::Idle(Minutes(5)), Setting::Idle(Some(Duration::from_secs(300)))),
         (CircuitOption::Extseq(Version::V2_0), Setting::Version(Version::V2_0)),
@@ -382,7 +382,8 @@ fn an_option_that_is_a_setting_of_a_circuit_is_that_setting() {
 fn a_t1_or_t2_longer_than_five_minutes_is_given_to_packetd_as_five_minutes() {
     for (asked, given) in [(299, 299), (300, 300), (301, 300), (u32::MAX, 300)] {
         let given = Duration::from_secs(given);
-        assert_eq!(CircuitOption::T1(seconds(asked)).setting(), Setting::T1(given), "{asked}");
+        let t1 = Setting::T1(T1::new(given).unwrap());
+        assert_eq!(CircuitOption::T1(seconds(asked)).setting(), t1, "{asked}");
         assert_eq!(CircuitOption::T2(seconds(asked)).setting(), Setting::T2(given), "{asked}");
     }
 }
@@ -468,7 +469,7 @@ fn each_option_is_written_as_the_int_the_kernel_kept() {
         (Sockopt::Circuit(window(32)), [32, 0, 0, 0]),
         (Sockopt::Circuit(CircuitOption::T2(seconds(3))), [3, 0, 0, 0]),
         (Sockopt::Circuit(CircuitOption::T3(seconds(300))), [0x2c, 0x01, 0, 0]),
-        (Sockopt::Circuit(CircuitOption::N2(Bounded::new(10).unwrap())), [10, 0, 0, 0]),
+        (Sockopt::Circuit(CircuitOption::N2(N2::new(10).unwrap())), [10, 0, 0, 0]),
         (Sockopt::Circuit(CircuitOption::Idle(Minutes(5))), [5, 0, 0, 0]),
         (Sockopt::Circuit(CircuitOption::Extseq(Version::V2_0)), [0, 0, 0, 0]),
         (Sockopt::Circuit(CircuitOption::Extseq(Version::V2_2)), [1, 0, 0, 0]),
@@ -567,7 +568,7 @@ fn any_circuit() -> impl Strategy<Value = (i32, Sockopt)> {
     prop_oneof![
         (1..=63u32).prop_map(|n| (1, circuit(window(n)))),
         (1..=u32::MAX).prop_map(|n| (2, circuit(CircuitOption::T1(seconds(n))))),
-        (1..=31u32).prop_map(|n| (3, circuit(CircuitOption::N2(Bounded::new(n).unwrap())))),
+        (1..=31u8).prop_map(|n| (3, circuit(CircuitOption::N2(N2::new(n).unwrap())))),
         (1..=u32::MAX).prop_map(|n| (4, circuit(CircuitOption::T3(seconds(n))))),
         (1..=u32::MAX).prop_map(|n| (5, circuit(CircuitOption::T2(seconds(n))))),
         prop_oneof![Just(Version::V2_0), Just(Version::V2_2)]

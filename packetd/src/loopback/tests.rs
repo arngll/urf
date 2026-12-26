@@ -383,7 +383,7 @@ fn the_loopback_has_an_idle_time_and_a_paclen_and_no_other_option() {
         (paclen(64), Some(paclen(64))),
         (paclen(65_535), Some(paclen(LARGEST_PACKET))),
         (idle.clone(), Some(idle)),
-        (ax25::wire::Setting::T1(Duration::from_secs(3)), None),
+        (ax25::wire::Setting::T1(ax25::T1::new(Duration::from_secs(3)).unwrap()), None),
     ] {
         let name = asked.name();
         assert_eq!(answered(&to_callee, Ask::Set(asked)), in_effect);
