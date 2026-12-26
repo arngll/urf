@@ -38,7 +38,7 @@ fn listing_line(
     format!("{id:>5} {kind:<3} {status:<4} {from:<10} {to:<10} {subject}\n")
 }
 
-fn cut(s: &str, max: usize) -> &str {
+pub(crate) fn cut(s: &str, max: usize) -> &str {
     let mut width = 0;
     for (i, ch) in s.char_indices() {
         width += ch.width().unwrap_or(1);

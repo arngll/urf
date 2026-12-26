@@ -31,6 +31,7 @@ pub(crate) fn factory(
 ) -> AppModeFactory {
     let mail = Mail {
         messages: messagesd.messages.clone(),
+        traffic: messagesd.traffic.clone(),
         profiles: users.profiles.clone(),
         forward,
         config,

@@ -21,6 +21,7 @@ pub(crate) mod format;
 pub(crate) mod mode;
 mod session;
 pub(crate) mod sysop;
+mod traffic;
 
 pub(crate) use config::BbsConfig;
 use messagesd_client::message::{Holding, KillResult, Read};
@@ -162,10 +163,11 @@ impl TextUi {
     pub(crate) fn new(bbs: Bbs, auth: userd_client::auth::AuthService, caller: Caller) -> Self {
         let context = BbsContext::new(bbs.clone(), auth);
         let parser = DefinitionsParser::new(bbs_definitions().clone(), context);
+        let traffic = DefinitionsParser::new(traffic::definitions().clone(), bbs.clone());
         Self {
             bbs,
             own: own_definitions().clone(),
-            stack: CommandStack::new(vec![Box::new(parser)]),
+            stack: CommandStack::new(vec![Box::new(parser), Box::new(traffic)]),
             has_sysop_commands: false,
             collect: None,
             caller,

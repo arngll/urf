@@ -33,13 +33,7 @@ impl Handle {
         requester: Requester,
         now: Timestamp,
     ) -> Result<(), Error> {
-        let handler = match requester {
-            Requester::Handler(callsign) => Handler { callsign, sysop: false },
-            Requester::Sysop(callsign) => Handler { callsign, sysop: true },
-            Requester::User(_) | Requester::Anonymous | Requester::Station => {
-                return Err(Refusal::NotAHandler.into());
-            }
-        };
+        let handler = handler(requester)?;
         let which = which.clone();
         self.db.write(move |tx| {
             let conn = Reader::of(tx);
@@ -65,6 +59,7 @@ impl Handle {
         self.db.read(move |conn| {
             conn.snapshot(|conn| {
                 let header = readable(conn, &which, &requester)?;
+                handler(requester)?;
                 Ok(steps_of(conn, header.id)?)
             })
         })
@@ -81,6 +76,14 @@ impl Handle {
                 ))
             })
         })
+    }
+}
+
+fn handler(requester: Requester) -> Result<Handler, Refusal> {
+    match requester {
+        Requester::Handler(callsign) => Ok(Handler { callsign, sysop: false }),
+        Requester::Sysop(callsign) => Ok(Handler { callsign, sysop: true }),
+        Requester::User(_) | Requester::Anonymous | Requester::Station => Err(Refusal::NotAHandler),
     }
 }
 

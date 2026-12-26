@@ -202,35 +202,50 @@ the sysop, and to nobody else.  That includes the radiogram's sender and
 a station it is addressed to: the station has undertaken to move the
 message, and it is in the queue like any other.  Only a handler or the
 sysop can tag, claim, note a disposition, mark done or unclaim, and only
-the sysop can kill a radiogram, because a radiogram that is killed leaves
-no record of what became of it.
+the sysop can kill a radiogram, because killing one does not say what
+became of it.
 
 This is the rule that boards state and cannot keep.  It is a policy of
 this station and not of NTS, which certifies nobody for a VHF board.
 
 ## At the BBS
 
-`LT` lists the queue, as it does today, with the state and age of each
-radiogram.  A handler sees the ones they have claimed at the head of the
-list.
+`LT` lists the queue, with the state and age of each radiogram, the
+oldest first.  A handler sees the ones they have claimed at the head of
+the list.  A listing at KZ2X's station, for the handler W1AW, looks like
+this:
+
+    Radiogram     Age Claimed by  For Last      Subject
+    /19147/2       5h W1AW        20m returned  PITTSBURGH 412 555
+    /19147/1       2d -             - -         PHILADELPHIA 215 555
+
+The ages are in minutes, then in hours, and from two days on in days.
+`Age` counts from the radiogram's date here, and `For` from the claim.
+`LIST /traffic` is a listing of messages like any other, of the traffic
+that the caller may read.
 
 `CLAIM` and `UNCLAIM` do what they say.  Each disposition is a command
-of its own name, as `DELIVERED` is today: `DELIVERED`, `FORWARDED`,
-`REJECTED` and `RETURNED`, each followed by the handler's line.  `DONE`
-marks the radiogram done.  One more command puts the tag on a message
-or takes it off.  Each of them names the message by its number in the
-area, as every other command does, and takes several numbers as `KILL`
-does.
+of its own name: `DELIVERED`, `FORWARDED`, `REJECTED` and `RETURNED`, each
+followed by the handler's line.  `DONE` marks the radiogram done.
+`RADIOGRAM` puts the tag on a message, and `UNRADIOGRAM` takes it off.
+Each of them names the message by its number in the area, as every other
+command does, and takes several numbers.  `CLAIM`, `UNCLAIM`, `DONE`,
+`RADIOGRAM` and `UNRADIOGRAM` take them as `KILL` does, as in `CLAIM 1 3`.
+What follows the first word after the name of a disposition is the
+handler's line, which may itself begin with a number, so there the
+numbers have commas and no spaces between them: `DELIVERED 1,3 by
+telephone`.  The command answers for each message, with what was done or
+with why it was not.
 
-`DELIVERED` changes its meaning a little.  Today it finishes a
-radiogram, and only the sysop or the addressee may give it.  It becomes
-the disposition, which the handler who claimed the radiogram gives, and
-`DONE` finishes.
+`READ` shows a handler the radiogram and under it the steps taken so far,
+so the next handler sees what was tried.
 
 ## The reports
 
-A report covers one month, or the days the caller names, and is a count
-over the steps the station kept.  Anyone who has logged in can ask for
+A report covers this month so far, or the days the caller names, and is a
+count over the steps the station kept.  Days are in UTC.  At the BBS,
+`REPORT` is this month's, `REPORT 1101` runs from 1 November to today, and
+`REPORT 1101 1130` covers November.  Anyone who has logged in can ask for
 one, at the BBS and on the station's web pages.  A report has callsigns,
 message numbers and counts, and no line of any radiogram's text, so
 nothing in it needs the handler's role.  A coordinator, who may be the

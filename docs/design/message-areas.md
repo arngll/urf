@@ -304,8 +304,9 @@ there, `LR` lists all of it newest first, `LL 5` its last five, and
 `L< W1AW` what is in it from W1AW.  A list names a place when it is given
 a selection (`L [mine]`, `L [bulletins WX]`, `L [new]`), which is taken as
 written and covers every area the user may read, or when it asks for a
-kind of message (`LB`, `LB WX`, `LP`, `LT`), which is that kind wherever
-it is.  `LC` lists the bulletin areas with how many messages of each are
+kind of message (`LB`, `LB WX`, `LP`), which is that kind wherever it is.
+`LT` lists the radiograms that wait at the station for a handler
+([traffic-queue](../messagesd/design/traffic-queue.md)).  `LC` lists the bulletin areas with how many messages of each are
 new, so a user reads by looking at `LC`, going to an area and listing it.
 After them it lists the areas the user has made, under their full names,
 with the same two counts.

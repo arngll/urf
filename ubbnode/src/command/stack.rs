@@ -453,6 +453,7 @@ const CATEGORY_ORDER: &[&str] = &[
     "Ports",
     "BBS",
     "Mail",
+    "Traffic",
     "Selections",
     "Profile",
     "Files",

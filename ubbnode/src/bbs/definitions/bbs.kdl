@@ -80,7 +80,6 @@ command "ar*ea" category="Mail" help="Show or change the current area" returns="
 }
 abbrev "LR" "list /reverse"
 abbrev "LP" "list /personal"
-abbrev "LT" "list /traffic"
 abbrev "LB" "list /bulletin"
 abbrev "LL" "list /last"
 abbrev "L>" "list /to"

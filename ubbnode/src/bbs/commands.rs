@@ -13,6 +13,7 @@ use std::fmt::Write as _;
 use super::filing;
 use super::format;
 use super::session::{Bbs, Composition, Placed, Taken};
+use super::traffic::steps_taken;
 use crate::command::eval::Commands;
 use crate::command::eval::Control;
 use crate::command::eval::Evaluated;
@@ -405,7 +406,7 @@ fn mark(bound: &Invocation<'_>) -> Result<BbsCommands, Diagnostic> {
     Ok(BbsCommands::Mark { name, which, mark })
 }
 
-fn date(bound: &Invocation<'_>, name: &str) -> Result<DateSpec, Diagnostic> {
+pub(super) fn date(bound: &Invocation<'_>, name: &str) -> Result<DateSpec, Diagnostic> {
     let bad = |got: String| Diagnostic::BadValue {
         verb: bound.verb.name.clone(),
         place: name.to_owned(),
@@ -731,6 +732,21 @@ async fn look_up(bbs: &Bbs, lookup: Lookup) -> Result<Evaluated, Diagnostic> {
     Ok(Evaluated::text(format::format_known(&found)))
 }
 
+pub(super) fn calendar(
+    bbs: &Bbs,
+    verb: &str,
+    place: &str,
+    DateSpec { year, month, day }: DateSpec,
+) -> Result<jiff::civil::Date, Diagnostic> {
+    let year = year.unwrap_or_else(|| bbs.today().year());
+    jiff::civil::Date::new(year, month, day).map_err(|_| Diagnostic::BadValue {
+        verb: verb.to_owned(),
+        place: place.to_owned(),
+        expected: ValueType::Date.expected().to_owned(),
+        got: format!("{month:02}{day:02}"),
+    })
+}
+
 fn today_plus(today: jiff::civil::Date, days: i64) -> Result<Evaluated, Diagnostic> {
     let date = today
         .checked_add(jiff::Span::new().days(days))
@@ -795,8 +811,11 @@ impl BbsCommands {
             Self::Read { which } => {
                 each_chosen(bbs, &which, requester, |name| async move {
                     let read = bbs.read(&name, requester).await.map_err(|e| store_error(&e))?;
-                    let text = format::format_message(&read);
+                    let mut text = format::format_message(&read);
                     let shows_body = matches!(&read, Read::Message(read) if !read.header.killed);
+                    if shows_body {
+                        text.push_str(&steps_taken(bbs, &name, requester).await?);
+                    }
                     Ok(Part { text, message: shows_body.then_some(name) })
                 })
                 .await
@@ -856,15 +875,8 @@ impl BbsCommands {
             Self::Within(name) => {
                 Ok(Evaluated::value(Value::MsgList(Selection::Area(name.of(bbs.user())))))
             }
-            Self::Since(DateSpec { year, month, day }) => {
-                let date =
-                    jiff::civil::Date::new(year.unwrap_or_else(|| bbs.today().year()), month, day)
-                        .map_err(|_| Diagnostic::BadValue {
-                            verb: "SINCE".to_owned(),
-                            place: "date".to_owned(),
-                            expected: ValueType::Date.expected().to_owned(),
-                            got: format!("{month:02}{day:02}"),
-                        })?;
+            Self::Since(since) => {
+                let date = calendar(bbs, "SINCE", "date", since)?;
                 Ok(Evaluated::value(Value::MsgList(Selection::Since(date))))
             }
             Self::Date { days } => today_plus(bbs.today(), days),

@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: ISC
 
-use jiff::Timestamp;
 use jiff::civil::Date;
 use jiff::tz::TimeZone;
+use jiff::{SignedDuration, Timestamp};
 use messages_api::v1;
 use messages_api::v1::traffic_client::TrafficClient;
 use tonic::transport::Channel;
@@ -173,6 +173,26 @@ impl FromIterator<Kind> for Tally {
 pub struct Backlog {
     pub count: usize,
     pub oldest: Timestamp,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Age(SignedDuration);
+
+impl Age {
+    pub fn of(since: Timestamp, now: Timestamp) -> Self {
+        Self(now.duration_since(since).max(SignedDuration::ZERO))
+    }
+}
+
+impl std::fmt::Display for Age {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let (minutes, hours) = (self.0.as_mins(), self.0.as_hours());
+        f.pad(&match hours {
+            0 => format!("{minutes}m"),
+            1..48 => format!("{hours}h"),
+            _ => format!("{}d", hours / 24),
+        })
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

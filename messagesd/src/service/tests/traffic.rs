@@ -323,6 +323,22 @@ async fn a_radiograms_text_steps_and_header_are_for_handlers_and_the_sysop() {
     }
 }
 
+#[tokio::test]
+async fn the_steps_of_a_bulletin_that_was_tagged_are_for_handlers_although_anyone_reads_it() {
+    let board = Board::new();
+    board.arrives(Type::Bulletin, NOW);
+    for act in [Act::Tagged, Act::Claimed, noted(Kind::Rejected, "not a radiogram"), Act::Untagged]
+    {
+        board.does(w1aw(), act).await;
+    }
+    let Served { client, .. } = &board.served;
+    assert_eq!(client.traffic.steps(ONE, w1aw()).await.unwrap().len(), 4);
+    let reader = Requester::User(who("W2XYZ"));
+    assert_eq!(client.messages.read_body(ONE, reader).await.unwrap(), "GREETINGS X BOB");
+    let refused = client.traffic.steps(ONE, reader).await.unwrap_err();
+    assert_eq!(refused.to_string(), "only a traffic handler can do that");
+}
+
 #[test]
 fn a_malformed_request_about_traffic_is_refused_with_the_field_at_fault() {
     let Raw { runtime, channel } = raw(socket());

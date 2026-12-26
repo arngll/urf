@@ -238,6 +238,23 @@ async fn a_radiogram_is_shown_to_a_handler_with_the_steps_taken_so_far() {
 }
 
 #[tokio::test]
+async fn a_bulletin_is_shown_to_a_user_without_the_steps_that_handlers_took_with_it() {
+    let t = TestBbs::new();
+    arrives(&t, Type::Bulletin, "Picnic", 1).await;
+    let shown = "Message /19147/1 B N\nFrom: KZ2X\nTo: 19147\nSubject: Picnic\n\nGREETINGS X BOB\n";
+    let mut w1aw = Session::handler(&t, "W1AW");
+    w1aw.says("RADIOGRAM 19147/1", "Message /19147/1 tagged as a radiogram.\n").await;
+    w1aw.says("UNRADIOGRAM 19147/1", "Message /19147/1 is no longer tagged as a radiogram.\n")
+        .await;
+    let mut n7lem = Session::new(&t, "N7LEM", Roles::default());
+    n7lem.says("R 19147/1", shown).await;
+    let steps = "\nSteps taken:\n\
+                 \x20 2023-11-14 22:13Z W1AW tagged\n\
+                 \x20 2023-11-14 22:13Z W1AW untagged\n";
+    w1aw.says("R 19147/1", &[shown, steps].concat()).await;
+}
+
+#[tokio::test]
 async fn a_report_covers_the_month_so_far_or_the_days_that_are_named() {
     let t = with_one().await;
     arrives(&t, Type::Traffic, "PITTSBURGH 412 555", 5).await;

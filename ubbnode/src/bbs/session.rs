@@ -17,6 +17,7 @@ use crate::session::Proven;
 #[derive(Clone)]
 pub(crate) struct Mail {
     pub(super) messages: messagesd_client::message::Handle,
+    pub(super) traffic: messagesd_client::traffic::Handle,
     pub(super) profiles: userd_client::profile::Handle,
     pub(super) forward: messagesd_client::forward::Handle,
     pub(super) config: BbsConfig,

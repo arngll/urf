@@ -64,3 +64,14 @@ fn each_refusal_says_what_the_radiogram_is() {
         assert_eq!(refused.to_string(), text);
     }
 }
+
+#[test]
+fn an_age_is_in_minutes_then_from_an_hour_in_hours_and_from_two_days_in_days() {
+    let now = Timestamp::constant(1_700_000_000, 0);
+    let age = |minutes| Age::of(now - SignedDuration::from_mins(minutes), now).to_string();
+    assert_eq!(
+        [-5, 0, 59, 60, 119, 47 * 60 + 59, 48 * 60, 73 * 60].map(age),
+        ["0m", "0m", "59m", "1h", "1h", "47h", "2d", "3d"]
+    );
+    assert_eq!(format!("{:>4}|", Age::of(now, now)), "  0m|");
+}

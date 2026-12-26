@@ -327,9 +327,9 @@ new to the user: `Area /WX: 12 messages, 3 new.`
 is new there when it is typed alone, and all of the area, narrowed by the
 qualifiers, when it has any.  `/personal`, `/bulletin` and `/traffic` ask
 for a kind of message, and list that kind in every area.  A list that is
-given is taken as written.  `READ`, `KILL`, `UNKILL` and `DELIVERED` take up
-to sixteen, as LinBPQ's `R`, `K` and `D` take space-separated numbers, and
-so does `MARK` after its name, so `k 1 3 7-9`, `r [list [mine]]` and `k
+given is taken as written.  `READ`, `KILL` and `UNKILL` take up to sixteen,
+as LinBPQ's `R` and `K` take space-separated numbers, and so do the traffic
+commands that have no line after the numbers, and `MARK` after its name, so `k 1 3 7-9`, `r [list [mine]]` and `k
 [older 30]` all work.  `LIST` returns the messages it showed, as a `Listed`
 selection that prints as the listing.  A message the user sent to a station
 has two names, one in its addressee's area and one in the user's sent area.
@@ -361,7 +361,7 @@ names no BBS, and `SEND` refuses the line and begins no message: `*** SEND:
 file it here, where the sender did not mean it to stay.
 
 The LinBPQ spellings are abbreviations and bound commands over these:
-`LM`, `LN` … `LK` by status, `L>`, `L<`, `L@`, `LL n`, `LP`, `LT`, `LB`,
+`LM`, `LN` … `LK` by status, `L>`, `L<`, `L@`, `LL n`, `LP`, `LB`,
 `RM` and `KM` (`docs/Archive/onair-audit.md`).
 
 ## Binding
@@ -578,7 +578,11 @@ every line the UI is given goes to it.
 
 The BBS's commands are in `ubbnode/src/bbs/definitions/bbs.kdl`, bound
 to `BbsCommands` over the session's `Bbs`, with the LinBPQ spellings
-as abbreviations.  `sysop.kdl` beside it has the sysop's commands
+as abbreviations.  `traffic.kdl` beside it has the commands of the traffic
+queue ([traffic-queue](../../messagesd/design/traffic-queue.md)), which
+`TrafficCommands` in `ubbnode/src/bbs/traffic.rs` runs.  Every caller has
+them, and `messagesd` refuses the ones that need a handler to anyone who
+is not one.  `sysop.kdl` has the sysop's commands
 (`BbsSysopCommands`, `ubbnode/src/bbs/sysop.rs`), which are put on the
 stack only for a sysop.  `ui.kdl` is the BBS text UI's own list, read
 before the stack: HELP with `?`.  The BBS has its own macros on its
