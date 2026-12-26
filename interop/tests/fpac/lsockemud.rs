@@ -202,7 +202,7 @@ fn under(pid: u8, data: &'static [u8]) -> ax25::wire::Under {
 }
 
 #[test]
-fn a_users_frame_under_pid_0xcc_crosses_fpad_as_qualified_data_and_one_comes_back_under_it() {
+fn a_users_frame_under_pid_0xcc_crosses_fpad_as_qualified_data_and_one_comes_back_under_pid_0x7f() {
     let Node { near: _near, far, fpad, fpacwpd } = Node::start();
 
     let runtime = tokio::runtime::Runtime::new().unwrap();
@@ -217,7 +217,7 @@ fn a_users_frame_under_pid_0xcc_crosses_fpad_as_qualified_data_and_one_comes_bac
         assert_eq!(caller.heard_under().await, connecting);
         assert_eq!(caller.heard_under().await, under(0xF0, b"*** Connection done\r"));
         caller.send_under(under(0xCC, b"not text")).await;
-        assert_eq!(caller.heard_under().await, under(0xCC, b"not text"));
+        assert_eq!(caller.heard_under().await, under(0x7F, b"\xccnot text"));
         drop(caller);
         tokio::time::timeout(PATIENCE, echoed).await.expect("the far call ends").unwrap()
     });
