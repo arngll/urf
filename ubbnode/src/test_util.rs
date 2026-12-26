@@ -39,6 +39,10 @@ impl std::ops::Deref for TestStation {
     }
 }
 
+pub(crate) async fn within_an_hour<T>(running: impl Future<Output = T>) -> T {
+    tokio::time::timeout(Duration::from_secs(3600), running).await.expect("the mode ends")
+}
+
 pub(crate) struct OnePacketEvery {
     pub interval: Duration,
     pub packets: u32,

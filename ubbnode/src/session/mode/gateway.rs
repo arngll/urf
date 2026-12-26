@@ -172,7 +172,7 @@ mod tests {
 
     use crate::calls::{Calls, Placed, Transmit, sources};
     use crate::session::mock_io::MockIo;
-    use crate::test_util::test_state;
+    use crate::test_util::{test_state, within_an_hour};
     use urf::circuit::Circuit;
     use urf::circuit::ResetReason;
     use urf::circuit::Sender;
@@ -475,6 +475,23 @@ mod tests {
             io.take_output().await,
             ["Connected\n", "one\n", "two\n", "three\n", "Timeout\n"]
         );
+        assert!(hung_up.is_cancelled());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_user_who_takes_nothing_goes_idle_at_the_limit_and_the_call_ends() {
+        let (mut mode, hung_up, script, _collected) = scripted();
+        let mut io = MockIo::taking_nothing();
+        let _user = io.feed();
+        tokio::spawn(async move {
+            while script.send(Received::Data(Bytes::from("line\n"))).await.is_ok() {}
+        });
+        let mut state = test_state();
+        state.idle_timeout = Duration::from_secs(300);
+        let began = tokio::time::Instant::now();
+
+        assert_eq!(within_an_hour(mode.run(io.tty(), &mut state)).await, None);
+        assert_eq!(began.elapsed().as_secs(), 300);
         assert!(hung_up.is_cancelled());
     }
 

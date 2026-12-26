@@ -161,3 +161,74 @@ pub(super) async fn relay<M: Relay>(
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use chatd_client::conference::Event;
+    use tokio::sync::oneshot;
+    use urf::station::testing::id;
+
+    use super::*;
+    use crate::session::mock_io::MockIo;
+    use crate::session::mode::conference_tests::{down, here};
+    use crate::test_util::{test_state, within_an_hour};
+
+    struct Listening {
+        attached: Attached,
+        heard: Option<oneshot::Sender<()>>,
+    }
+
+    impl Relay for Listening {
+        fn attached(&mut self) -> &mut Attached {
+            &mut self.attached
+        }
+
+        async fn rejoin(&mut self) -> Result<Option<String>, chatd_client::Error> {
+            Ok(None)
+        }
+
+        async fn typed(&mut self, _line: &str) -> Then {
+            Then::Show(None)
+        }
+
+        fn heard(&mut self, _down: &Down) -> Option<String> {
+            if let Some(heard) = self.heard.take() {
+                let _ = heard.send(());
+            }
+            Some("KZ2X: hello\n".to_owned())
+        }
+    }
+
+    #[tokio::test]
+    async fn a_caller_who_takes_nothing_leaves_the_conference_at_the_idle_limit() {
+        let (conferences, mut fake) = chatd_client::test_util::fake_conferences().await;
+        let topic = Topic::Chat(chatd_client::chat::Topic::default());
+        let caller = id("W1AW");
+        let attributes = Attributes::default();
+        let (attached, _members) =
+            Attached::join(conferences, caller, Kind::Chat, &topic, &attributes).await.unwrap();
+        let (heard, was_heard) = oneshot::channel();
+        let mut mode = Listening { attached, heard: Some(heard) };
+
+        let mut io = MockIo::taking_nothing();
+        let _user = io.feed();
+        let writer = io.tty().writer();
+        let queued = Duration::from_millis(10);
+        while tokio::time::timeout(queued, writer.write_str("line\n")).await.is_ok() {}
+
+        let mut state = test_state();
+        state.idle_timeout = Duration::from_secs(300);
+        let began = state.last_activity;
+        fake.publish(&down(Event::Arrived { topic, member: here("KZ2X", "Dan") }));
+        let clock = async {
+            was_heard.await.unwrap();
+            tokio::time::pause();
+        };
+        let (left, ()) =
+            tokio::join!(within_an_hour(relay(&mut mode, io.tty(), &mut state)), clock);
+        assert_eq!(left, None);
+        assert_eq!(began.elapsed().as_secs(), 300);
+    }
+}

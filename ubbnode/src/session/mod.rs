@@ -353,6 +353,7 @@ impl State {
 /// exercises the real line discipline.
 pub(crate) mod mock_io {
     use std::sync::{Arc, Mutex};
+    use std::time::Duration;
 
     use bytes::Bytes;
     use tokio::sync::{mpsc, oneshot};
@@ -371,11 +372,20 @@ pub(crate) mod mock_io {
     /// What the TTY wrote, as a transport would have seen it.
     pub(crate) type Written = Arc<Mutex<Vec<Vec<u8>>>>;
 
-    struct Loopback(Written);
+    struct Loopback {
+        written: Written,
+        write_takes: Duration,
+    }
 
     impl NetworkHandle for Loopback {
         async fn write(&mut self, data: &[u8]) {
-            self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push(data.to_vec());
+            if !self.write_takes.is_zero() {
+                tokio::time::sleep(self.write_takes).await;
+            }
+            self.written
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .push(data.to_vec());
         }
         async fn flush(&mut self, done: oneshot::Sender<()>) {
             let _ = done.send(());
@@ -394,19 +404,34 @@ pub(crate) mod mock_io {
     impl MockIo {
         /// A TTY with nothing fed to it yet.
         pub(crate) fn new() -> Self {
-            Self::shaped(Config {
-                echo: None,
-                line_ending: LineEnding::Lf,
-                mode: Mode::Cooked,
-                charset: Charset::Ascii,
-            })
+            Self::shaped(Self::PLAIN)
+        }
+
+        const PLAIN: Config = Config {
+            echo: None,
+            line_ending: LineEnding::Lf,
+            mode: Mode::Cooked,
+            charset: Charset::Ascii,
+        };
+
+        pub(crate) fn taking_a_write_every(write_takes: Duration) -> Self {
+            Self::over(Self::PLAIN, write_takes)
+        }
+
+        pub(crate) fn taking_nothing() -> Self {
+            Self::taking_a_write_every(Duration::MAX)
         }
 
         /// A TTY with a given transport's settings.  A terminal echoes and
         /// ends lines with CRLF, and a radio circuit does neither.
         pub(crate) fn shaped(config: Config) -> Self {
+            Self::over(config, Duration::ZERO)
+        }
+
+        fn over(config: Config, write_takes: Duration) -> Self {
             let written: Written = Arc::new(Mutex::new(Vec::new()));
-            let (reader, writer, feed) = urf_term::spawn(config, Loopback(Arc::clone(&written)));
+            let network = Loopback { written: Arc::clone(&written), write_takes };
+            let (reader, writer, feed) = urf_term::spawn(config, network);
             Self { tty: Some(Tty::new(reader, writer.clone())), feed: Some(feed), written, writer }
         }
 

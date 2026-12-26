@@ -12,13 +12,14 @@ use urf_mail::message;
 
 use super::*;
 use crate::session::mock_io::MockIo;
-use crate::test_util::{OnePacketEvery, test_state};
+use crate::test_util::{OnePacketEvery, test_state, within_an_hour};
 
 type Shown = Arc<Mutex<Vec<(String, u64)>>>;
 
 struct Greeter {
     stack: CommandStack,
     says: Vec<Response>,
+    hears: Option<String>,
     shown: Shown,
     began: Instant,
 }
@@ -32,6 +33,7 @@ impl Greeter {
         Self {
             stack: CommandStack::new(Vec::new()),
             says,
+            hears: None,
             shown: Shown::default(),
             began: Instant::now(),
         }
@@ -80,7 +82,10 @@ impl LineUi for Greeter {
     }
 
     async fn aside(&mut self, _state: &State) -> Aside {
-        std::future::pending().await
+        match &self.hears {
+            Some(frame) => Aside::Say(frame.clone()),
+            None => std::future::pending().await,
+        }
     }
 }
 
@@ -143,6 +148,33 @@ async fn a_line_too_long_is_activity() {
     });
     assert_eq!(LineMode::new(Greeter::new()).run(io.tty(), &mut state).await, None);
     assert_eq!(began.elapsed().as_secs(), 500);
+}
+
+async fn time_to_end(greeter: Greeter, io: &mut MockIo) -> Duration {
+    let mut state = test_state();
+    state.idle_timeout = Duration::from_secs(300);
+    let mut mode = LineMode::new(greeter);
+    let began = Instant::now();
+    assert_eq!(within_an_hour(mode.run(io.tty(), &mut state)).await, None);
+    began.elapsed()
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_caller_who_takes_none_of_the_frames_listen_prints_goes_idle_at_the_limit() {
+    let mut io = MockIo::taking_nothing();
+    let _user = io.feed();
+    let listening = Greeter { hears: Some("N7LEM>VK2DOT\n".to_owned()), ..Greeter::new() };
+    assert_eq!(time_to_end(listening, &mut io).await.as_secs(), 300);
+}
+
+#[tokio::test(start_paused = true)]
+async fn output_a_caller_takes_slowly_keeps_the_session_from_going_idle() {
+    let mut io = MockIo::taking_a_write_every(Duration::from_secs(10));
+    io.push_input("LIST");
+    let _user = io.feed();
+    let lines = (0..40).map(|_| Response::Output("line\n".to_owned())).collect();
+    let ended = time_to_end(Greeter::saying(lines), &mut io).await;
+    assert_eq!(ended.as_secs(), 43 * 10 + 300);
 }
 
 struct ResetAfter {
