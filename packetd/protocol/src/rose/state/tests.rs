@@ -64,14 +64,14 @@ fn connected_with(params: Params) -> (Call, Call) {
         panic!("a CALL REQUEST");
     };
     let (parsed, _) = Facilities::parse(fac).unwrap();
-    let (mut b, accepted) = Call::incoming(lci(1), parsed, params, false);
+    let mut b = Call::incoming(lci(1), parsed, params);
+    let accepted = b.accept();
     assert_eq!(b.state(), State::DataTransfer);
     assert_eq!(accepted.transmit[0].body, PacketBody::CallAccepted);
     let up = deliver(&accepted, &mut a);
     assert_eq!(up.indications, vec![Indication::Connected]);
     assert_eq!(up.timers.timer, Some(TimerChange::Stop));
     assert_eq!(a.state(), State::DataTransfer);
-    let _ = &mut b;
     (a, b)
 }
 
@@ -881,9 +881,8 @@ fn a_clear_on_t1_or_t2_ends_the_call_as_timed_out_when_answered() {
 
 #[test]
 fn a_deferred_call_is_taken_or_refused_by_the_session() {
-    let (mut b, none) = Call::incoming(lci(2), facilities(), Params::default(), true);
+    let mut b = Call::incoming(lci(2), facilities(), Params::default());
     assert_eq!(b.state(), State::DeferredCallAcceptance);
-    assert_eq!(none, Effects::default());
     let queued = b.send(Bytes::from_static(b"early"), false);
     assert!(queued.transmit.is_empty(), "nothing goes before the call is taken");
     let taken = b.accept();
@@ -894,7 +893,7 @@ fn a_deferred_call_is_taken_or_refused_by_the_session() {
     );
     assert_eq!(b.state(), State::DataTransfer);
 
-    let (mut c, _) = Call::incoming(lci(3), facilities(), Params::default(), true);
+    let mut c = Call::incoming(lci(3), facilities(), Params::default());
     let refused = c.clear(Cause::AccessBarred, 0);
     assert_eq!(
         refused.transmit[0].body,
@@ -922,7 +921,8 @@ fn a_deferred_call_is_taken_or_refused_by_the_session() {
 #[test]
 fn an_idle_call_is_cleared_when_asked_for() {
     let params = Params { idle: Some(Duration::from_secs(60)), ..Params::default() };
-    let (mut b, taken) = Call::incoming(lci(4), facilities(), params, false);
+    let mut b = Call::incoming(lci(4), facilities(), params);
+    let taken = b.accept();
     assert_eq!(taken.timers.idle, Some(TimerChange::Start(Duration::from_secs(60))));
     let cleared = b.idle_expired();
     assert_eq!(b.state(), State::AwaitingClearConfirmation);
@@ -1070,7 +1070,7 @@ fn room_speaks_only_when_it_changes_and_only_in_data_transfer() {
     assert_eq!(busy.transmit[0].encode(), [0x10, 0x01, 0x05]);
     assert_eq!(b.room(false), Effects::default());
 
-    let (mut c, _) = Call::incoming(lci(2), facilities(), Params::default(), true);
+    let mut c = Call::incoming(lci(2), facilities(), Params::default());
     assert_eq!(c.room(false), Effects::default());
 }
 
@@ -1255,9 +1255,8 @@ mod paired {
                 return Ok(());
             };
             let (facilities, _) = Facilities::parse(facilities).expect("the facilities A sent");
-            let (call, effects) = Call::incoming(request.lci, facilities, self.params, self.defer);
-            self.b = Some(End::new(call));
-            self.act(false, |_| effects)
+            self.b = Some(End::new(Call::incoming(request.lci, facilities, self.params)));
+            if self.defer { Ok(()) } else { self.act(false, Call::accept) }
         }
 
         fn step(&mut self, step: &Step) -> Result<(), TestCaseError> {
@@ -1470,7 +1469,7 @@ fn a_packet_a_state_has_no_answer_for_changes_nothing() {
 
 #[test]
 fn a_timer_on_a_call_gone_or_not_yet_taken_does_nothing() {
-    let (mut deferred, _) = Call::incoming(lci(2), facilities(), Params::default(), true);
+    let mut deferred = Call::incoming(lci(2), facilities(), Params::default());
     assert_eq!(deferred.timer_expired(), Effects::default());
     assert_eq!(deferred.state(), State::DeferredCallAcceptance);
 
@@ -1483,7 +1482,7 @@ fn a_timer_on_a_call_gone_or_not_yet_taken_does_nothing() {
 
 #[test]
 fn the_far_ends_clear_before_the_session_takes_the_call_ends_it() {
-    let (mut b, _) = Call::incoming(lci(2), facilities(), Params::default(), true);
+    let mut b = Call::incoming(lci(2), facilities(), Params::default());
     let cleared = b.on_packet(&Packet {
         lci: lci(2),
         body: PacketBody::ClearRequest {
@@ -2067,7 +2066,7 @@ fn a_session_cannot_interrupt_a_call_outside_data_transfer() {
     let (mut waiting, _) = Call::request(lci(1), facilities(), Bytes::new(), Params::default());
     assert_eq!(waiting.interrupt(interrupt_of(b"\x01")), Err(InterruptRefused::NotReady));
 
-    let (mut deferred, _) = Call::incoming(lci(2), facilities(), Params::default(), true);
+    let mut deferred = Call::incoming(lci(2), facilities(), Params::default());
     assert_eq!(deferred.interrupt(interrupt_of(b"\x01")), Err(InterruptRefused::NotReady));
 
     let (mut a, _b) = connected();
