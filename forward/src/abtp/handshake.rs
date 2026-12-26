@@ -234,6 +234,25 @@ mod tests {
     }
 
     #[test]
+    fn a_caller_whose_id_has_an_ssid_proves_the_password_of_its_callsign() {
+        let reg = srp::register(&mut rng(), b"KZ2X", b"s3cret");
+        let id = station::Id::parse("KZ2X-7").unwrap();
+        let caller = Caller::new(&mut rng(), &id, "s3cret");
+        assert_eq!(caller.hello(), b"\x01KZ2X-7");
+        let session = ServerSession::new(&mut rng(), &reg.verifier);
+
+        let challenge =
+            hello(&caller.hello()).unwrap().challenge(&reg.salt, session.public_ephemeral());
+        let (proof_frame, caller) = caller.on_challenge(&challenge).unwrap();
+        let (a_pub, m1) = proof(&proof_frame).unwrap();
+        let verified = session.verify(&a_pub, &m1).unwrap();
+        let answerer_key = key(&verified.session_key).unwrap();
+
+        let caller_key = caller.on_confirmation(&confirmation(&verified.server_proof)).unwrap();
+        assert_eq!(caller_key, answerer_key);
+    }
+
+    #[test]
     fn a_wrong_password_is_a_bad_proof_and_the_caller_hears_the_refusal() {
         let reg = registered("s3cret");
         let caller = Caller::new(&mut rng(), &n7lem(), "wrong");

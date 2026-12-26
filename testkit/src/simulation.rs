@@ -619,8 +619,8 @@ async fn simulate(
     programs: Programs,
 ) -> Result<Vec<String>, String> {
     let air = Arc::new(Air { seed, ..Air::default() });
-    let (a, a_cancel) = station(&air, "N7LEM", "NJ7P", forwarding, 0, programs).await;
-    let (b, b_cancel) = station(&air, "NJ7P", "N7LEM", forwarding, 1, programs).await;
+    let (a, a_cancel) = station(&air, "N7LEM", "NJ7P-7", forwarding, 0, programs).await;
+    let (b, b_cancel) = station(&air, "NJ7P-7", "N7LEM", forwarding, 1, programs).await;
     let _ = a.line.far.set(b.router.clone());
     let _ = b.line.far.set(a.router.clone());
     let started = tokio::time::Instant::now();
