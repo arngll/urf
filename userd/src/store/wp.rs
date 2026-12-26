@@ -21,6 +21,7 @@ use userd_client::wp;
 use urf_store::error::StoreError;
 use urf_store::error::corrupt;
 
+use crate::store::read_homebbs;
 use crate::store::schema;
 use urf_store::actor::DbActor;
 
@@ -116,6 +117,10 @@ fn row_to_record(row: &rusqlite::Row<'_>) -> rusqlite::Result<wp::Record> {
     let callsign: String = row.get("callsign")?;
     let callsign = station::Callsign::new(&callsign)
         .map_err(|e| corrupt(format!("callsign {callsign:?}: {e}")))?;
+    let homebbs = |column: &str| {
+        let text: String = row.get(column)?;
+        read_homebbs(&callsign, column, &text)
+    };
     Ok(wp::Record {
         callsign,
         name: row.get("name")?,
@@ -124,8 +129,8 @@ fn row_to_record(row: &rusqlite::Row<'_>) -> rusqlite::Result<wp::Record> {
         seen_count: row.get("seen_count")?,
         last_modified: seconds(row.get("last_modified")?)?,
         last_seen: seconds(row.get("last_seen")?)?,
-        first_homebbs: message::At::new(&row.get::<_, String>("first_homebbs")?),
-        second_homebbs: message::At::new(&row.get::<_, String>("second_homebbs")?),
+        first_homebbs: homebbs("first_homebbs")?,
+        second_homebbs: homebbs("second_homebbs")?,
         first_zip: row.get("first_zip")?,
         second_zip: row.get("second_zip")?,
         first_qth: row.get("first_qth")?,

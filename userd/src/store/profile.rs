@@ -20,6 +20,7 @@ use urf::station;
 use urf_store::error::StoreError;
 use urf_store::parse_db_timestamp;
 
+use crate::store::read_homebbs;
 use crate::store::schema;
 use crate::store::wp::do_update;
 use urf_store::actor::DbActor;
@@ -139,10 +140,11 @@ fn row_to_profile(row: &rusqlite::Row<'_>) -> rusqlite::Result<profile::Profile>
             format!("profile call {call:?}: {e}").into(),
         )
     })?;
+    let homebbs = read_homebbs(&call, "homebbs", &row.get::<_, String>("homebbs")?)?;
     Ok(profile::Profile {
         call,
         name: row.get("name")?,
-        homebbs: message::At::new(&row.get::<_, String>("homebbs")?),
+        homebbs,
         qth: row.get("qth")?,
         zip: row.get("zip")?,
         expert: row.get("expert")?,
@@ -288,10 +290,11 @@ fn row_to_known(row: &rusqlite::Row<'_>) -> rusqlite::Result<profile::Known> {
     let call: String = row.get("call")?;
     let call = station::Callsign::new(&call)
         .map_err(|e| urf_store::error::corrupt(format!("callsign {call:?}: {e}")))?;
-    let homebbs = said(row, "homebbs", "homebbs_heard")?.and_then(|home| {
-        let value = message::At::new(&home.value)?;
-        Some(profile::Said { value, source: home.source })
-    });
+    let homebbs = match said(row, "homebbs", "homebbs_heard")? {
+        Some(home) => read_homebbs(&call, "homebbs", &home.value)?
+            .map(|value| profile::Said { value, source: home.source }),
+        None => None,
+    };
     Ok(profile::Known {
         call,
         name: said(row, "name", "name_heard")?,

@@ -21,7 +21,7 @@ use userd_client::{Unanswered, unless_answered};
 use crate::HttpState;
 use urf::station;
 use urf_mail::message;
-use userd_client::auth::{Flags, Role};
+use userd_client::auth::{Flags, Role, Roles};
 use userd_client::profile::{Change, Profile};
 
 use crate::auth::SysopAuth;
@@ -321,7 +321,7 @@ async fn handle_user_detail(
     let user = pages::UserDetail {
         call: p.call,
         name: p.name,
-        homebbs: p.homebbs,
+        homebbs: p.homebbs.as_ref().map_or_else(String::new, ToString::to_string),
         qth: p.qth,
         zip: p.zip,
         page_len: p.page_len,
@@ -331,7 +331,7 @@ async fn handle_user_detail(
         flags: account.flags,
         ssh_keys,
     };
-    Ok(pages::page_user_detail(state.station.bbs_id(), &user))
+    Ok(pages::page_user_detail(state.station.bbs_id(), &user, None))
 }
 
 #[derive(Deserialize)]
@@ -357,24 +357,65 @@ struct UserSaveForm {
     ssh_keys: String,
 }
 
+impl UserSaveForm {
+    fn roles(&self) -> Roles {
+        let ticked = [(Role::Sysop, &self.sysop), (Role::TrafficHandler, &self.traffic_handler)];
+        ticked.into_iter().filter(|(_, ticked)| ticked.is_some()).map(|(role, _)| role).collect()
+    }
+
+    fn flags(&self) -> Flags {
+        let mut flags = Flags::empty();
+        flags.set(Flags::DISABLED, self.disabled.is_some());
+        flags.set(Flags::KEY_ONLY, self.key_only.is_some());
+        flags
+    }
+
+    fn into_detail(
+        self,
+        call: station::Callsign,
+        last_connected: Option<jiff::Timestamp>,
+    ) -> pages::UserDetail {
+        pages::UserDetail {
+            call,
+            roles: self.roles(),
+            flags: self.flags(),
+            is_expert: self.expert.is_some(),
+            last_connected,
+            name: self.name,
+            homebbs: self.homebbs,
+            qth: self.qth,
+            zip: self.zip,
+            page_len: self.page_len,
+            ssh_keys: self.ssh_keys,
+        }
+    }
+}
+
 async fn handle_user_save(
     _auth: SysopAuth,
     State(state): State<HttpState>,
     Path(operator): Path<station::Callsign>,
     axum::Form(form): axum::Form<UserSaveForm>,
 ) -> Page {
+    let Ok(homebbs) = message::blank_or::parse(&form.homebbs) else {
+        let why = format!("{:?} is not a BBS", form.homebbs);
+        let profile = state.users.profiles.get(&operator).await?;
+        let user = form.into_detail(operator, profile.and_then(|p| p.last_connected));
+        return Ok(pages::page_user_detail(state.station.bbs_id(), &user, Some(&why)));
+    };
+    let roles = form.roles();
+    let flags = form.flags();
     let change = Change {
         name: Some(form.name),
-        homebbs: Some(message::At::new(&form.homebbs)),
+        homebbs: Some(homebbs),
         qth: Some(form.qth),
         zip: Some(form.zip),
         page_len: Some(form.page_len),
         expert: Some(form.expert.is_some()),
     };
     state.users.profiles.change(&operator, &change).await?;
-    for (role, ticked) in [(Role::Sysop, form.sysop), (Role::TrafficHandler, form.traffic_handler)]
-    {
-        if ticked.is_some() {
+    for role in [Role::Sysop, Role::TrafficHandler] {
+        if roles.contains(role) {
             state.users.auth.grant(&operator, role).await?;
         } else {
             state.users.auth.revoke(&operator, role).await?;
@@ -383,9 +424,6 @@ async fn handle_user_save(
     if !form.password.is_empty() {
         state.users.auth.set_password(&operator, &form.password).await?;
     }
-    let mut flags = Flags::empty();
-    flags.set(Flags::DISABLED, form.disabled.is_some());
-    flags.set(Flags::KEY_ONLY, form.key_only.is_some());
     state.users.auth.set_flags(&operator, flags).await?;
     state.users.auth.set_ssh_keys(&operator, form.ssh_keys.trim()).await?;
     Ok(pages::page_saved("User profile", state.station.bbs_id()))

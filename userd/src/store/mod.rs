@@ -10,6 +10,9 @@ mod processes_tests;
 
 use std::path::Path;
 
+use urf::station;
+use urf_mail::message;
+use urf_store::error::corrupt;
 use urf_store::{StoreError, db_path, opened};
 
 use crate::identity;
@@ -37,6 +40,15 @@ impl Stores {
             Ok(Self { identity, wp: profiles.white_pages(), numbers: profiles.numbers(), profiles })
         })
     }
+}
+
+fn read_homebbs(
+    call: &station::Callsign,
+    column: &str,
+    text: &str,
+) -> rusqlite::Result<Option<message::At>> {
+    message::blank_or::parse(text)
+        .map_err(|_| corrupt(format!("{call}: {column}: {text:?} is not a BBS")))
 }
 
 #[cfg(test)]

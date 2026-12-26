@@ -231,6 +231,11 @@ user when it is sent.  Opening the page makes nothing.  The list has a
 field in which the sysop types a callsign, and `webd` sends the browser on
 to that callsign's page.  Text that is not a callsign is answered with 400.
 
+A home BBS that is left empty clears the one in the profile.  If the text
+in that field is not a BBS, `webd` saves nothing and shows the page again
+with the reason and with what the sysop filled in.  Only the password has
+to be typed again.
+
 ## Files that the sysop edits
 
 The sysop edits two files on the web: the station's configuration, and the

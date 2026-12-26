@@ -17,6 +17,11 @@ A home BBS in a profile, a White Pages record or an update is an
 an address that is present becomes a `message::At`, and a missing one
 becomes `None`.  JSON and SQLite store an empty string for a missing
 address, and the `?` in a broadcast becomes `None` when it is parsed.
+The store writes these columns from the type, so a stored home BBS that is
+neither empty nor an address means that the row is damaged.  Reading the
+row, in the profiles or in the White Pages, is then an error that names
+the callsign and the column.  It is not read as no home BBS, because the
+next change to the row would then write that back and lose what was there.
 An update with no home BBS leaves both copies of the existing one (see
 below) alone.  Lookup and routing use the typed address directly.
 

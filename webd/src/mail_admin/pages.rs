@@ -28,6 +28,7 @@ form input[type="submit"] {
     margin-top: 10px; padding: 4px 16px; font-family: monospace; cursor: pointer;
 }
 .field { margin: 4px 0; }
+.err { padding: 8px; margin: 8px 0; border: 1px solid #900; background: #fdd; }
 .section { margin: 16px 0; padding: 10px; background: #e8e8e8; border: 1px solid #ccc; }
 .section h3 { margin: 0 0 8px 0; color: #444; }
 .msg-killed { color: #999; text-decoration: line-through; }
@@ -289,7 +290,7 @@ pub(crate) fn page_user_list(bbs_id: &station::Id, users: &[UserListEntry]) -> H
 pub(crate) struct UserDetail {
     pub call: station::Callsign,
     pub name: String,
-    pub homebbs: Option<message::At>,
+    pub homebbs: String,
     pub qth: String,
     pub zip: String,
     pub page_len: u16,
@@ -301,15 +302,22 @@ pub(crate) struct UserDetail {
 }
 
 /// User detail/edit page.
-pub(crate) fn page_user_detail(bbs_id: &station::Id, user: &UserDetail) -> Html {
+pub(crate) fn page_user_detail(
+    bbs_id: &station::Id,
+    user: &UserDetail,
+    not_saved: Option<&str>,
+) -> Html {
     let body = html! {
         h2 { "User: " (user.call) }
+        @if let Some(why) = not_saved {
+            div.err { "Not saved: " (why) }
+        }
         form method="post" action=(format!("/mail-admin/user/{}", user.call)) {
             div.section {
                 h3 { "Profile" }
                 div.field { label { "Callsign:" } (user.call) " (read only)" }
                 div.field { label { "Name:" } input type="text" name="name" value=(user.name); }
-                div.field { label { "Home BBS:" } input type="text" name="homebbs" value=(user.homebbs.as_deref().unwrap_or_default()); }
+                div.field { label { "Home BBS:" } input type="text" name="homebbs" value=(user.homebbs); }
                 div.field { label { "QTH:" } input type="text" name="qth" value=(user.qth); }
                 div.field { label { "ZIP:" } input type="text" name="zip" value=(user.zip); }
                 div.field { label { "Page Length:" } input type="number" name="page_len" value=(user.page_len); }
@@ -654,7 +662,7 @@ mod tests {
         let user = UserDetail {
             call: urf::station::testing::who("N7LEM"),
             name: "John".into(),
-            homebbs: message::At::new("N7LEM.OR.USA.NOAM"),
+            homebbs: "N7LEM.OR.USA.NOAM".into(),
             qth: "Portland".into(),
             zip: "97201".into(),
             page_len: 20,
@@ -664,7 +672,7 @@ mod tests {
             flags: Flags::KEY_ONLY,
             ssh_keys: "ssh-ed25519 AAAAC3 n7lem".into(),
         };
-        let html = page_user_detail(&id("N7LEM"), &user).into_string();
+        let html = page_user_detail(&id("N7LEM"), &user, None).into_string();
         assert!(html.contains(r#"<input type="checkbox" name="sysop" value="1" checked>"#));
         assert!(
             html.contains(r#"<input type="checkbox" name="traffic_handler" value="1">"#),
