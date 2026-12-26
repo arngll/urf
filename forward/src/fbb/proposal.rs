@@ -170,7 +170,13 @@ pub enum ProposalError {
     /// The `F>` trailer is not a hex byte.
     #[error("unreadable proposal checksum: {0}")]
     BadChecksum(String),
+    #[error(transparent)]
+    Name(#[from] NotAName),
 }
+
+#[derive(Debug, PartialEq, Eq, thiserror::Error)]
+#[error("{0:?} is not a name")]
+pub struct NotAName(pub String);
 
 /// The running sum over a proposal batch, as LinBPQ keeps it: every
 /// byte of every proposal line including its CR.  The batch ends with
@@ -244,14 +250,7 @@ fn size(text: &str, what: &str) -> Result<usize, ProposalError> {
 }
 
 fn message_proposal(format: Kind, input: &mut &str) -> Result<Proposal, ProposalError> {
-    let (ty, from, at_bbs, to, bid, size_text) = (
-        field,
-        field.verify_map(|text| message::Originator::parse(text).ok()),
-        field,
-        field.verify_map(message::Recipient::new),
-        field.verify_map(Bid::new),
-        field,
-    )
+    let (ty, from, at_bbs, to, bid, size_text) = (field, field, field, field, field, field)
         .parse_next(input)
         .map_err(|_| ProposalError::MissingField("expected 7 fields".into()))?;
     let type_char =
@@ -262,28 +261,29 @@ fn message_proposal(format: Kind, input: &mut &str) -> Result<Proposal, Proposal
     if let Some(compressed) = opt(field).parse_next(input).unwrap_or(None) {
         self::size(compressed, "compressed_size")?;
     }
-    Ok(Proposal::Message(Message {
-        format,
-        header: Header { msg_type, from, at_bbs: message::At::new(at_bbs), to, bid },
-        size,
-    }))
+    let header = Header {
+        msg_type,
+        from: message::Originator::parse(from).map_err(|_| NotAName(from.into()))?,
+        to: message::Recipient::new(to).ok_or_else(|| NotAName(to.into()))?,
+        at_bbs: Some(message::At::new(at_bbs).ok_or_else(|| NotAName(at_bbs.into()))?),
+        bid: Bid::new(bid).ok_or_else(|| NotAName(bid.into()))?,
+    };
+    Ok(Proposal::Message(Message { format, header, size }))
 }
 
 fn encapsulated_proposal(input: &mut &str) -> Result<Proposal, ProposalError> {
-    let (em, bid, size_text, compressed_text, _zero) =
-        (field, field.verify_map(Bid::new), field, field, field)
-            .parse_next(input)
-            .map_err(|_| ProposalError::MissingField("FC proposal: expected 6 fields".into()))?;
+    let (em, bid, size_text, compressed_text, _zero) = (field, field, field, field, field)
+        .parse_next(input)
+        .map_err(|_| ProposalError::MissingField("FC proposal: expected 6 fields".into()))?;
     if em != "EM" {
         return Err(ProposalError::MissingField(format!(
             "FC proposal: expected 'EM' in field 2, got '{em}'"
         )));
     }
-    Ok(Proposal::Encapsulated {
-        bid,
-        size: size(size_text, "uncompressed_size")?,
-        compressed_size: size(compressed_text, "compressed_size")?,
-    })
+    let size = size(size_text, "uncompressed_size")?;
+    let compressed_size = self::size(compressed_text, "compressed_size")?;
+    let bid = Bid::new(bid).ok_or_else(|| NotAName(bid.into()))?;
+    Ok(Proposal::Encapsulated { bid, size, compressed_size })
 }
 
 /// Encode a [`Proposal`] into its wire-format line.

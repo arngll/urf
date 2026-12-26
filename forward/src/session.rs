@@ -23,7 +23,9 @@ use crate::fbb::lzhuf;
 use crate::fbb::proposal;
 use crate::fbb::proposal::Checksum;
 use crate::fbb::proposal::Disposition;
+use crate::fbb::proposal::NotAName;
 use crate::fbb::proposal::Proposal;
+use crate::fbb::proposal::ProposalError;
 use crate::fbb::sid;
 use crate::fbb::sid::SidFlags;
 use urf_mail::Attachment;
@@ -70,7 +72,7 @@ pub enum Error {
     #[error("encoding a body: {0}")]
     Encode(transfer::TransferError),
     #[error("{0}")]
-    Proposal(proposal::ProposalError),
+    Proposal(ProposalError),
     #[error("DIDADIT {side}: {reason}")]
     Didadit { side: &'static str, reason: String },
     #[error("DIDADIT send: the sender was given data")]
@@ -229,7 +231,7 @@ pub struct AwaitingFs {
 #[derive(Debug)]
 pub struct ReceivingProposals {
     transfer: Transfer,
-    rx_proposals: Vec<Proposal>,
+    rx_proposals: Vec<Result<Proposal, NotAName>>,
     checksum: Checksum,
     sent: Vec<message::Id>,
     tx_queue: Queue,
@@ -240,26 +242,34 @@ pub struct ReceivingProposals {
 #[derive(Debug)]
 pub struct Deciding {
     transfer: Transfer,
-    proposals: Vec<Proposal>,
+    proposals: Vec<Result<Proposal, NotAName>>,
     tx_queue: Queue,
 }
 
 impl Deciding {
     /// What the partner proposed, in order.
-    pub fn proposals(&self) -> &[Proposal] {
-        &self.proposals
+    pub fn proposals(&self) -> impl Iterator<Item = &Proposal> {
+        self.proposals.iter().flatten()
     }
 
     /// Answer with the `FS` line and expect bodies for what was accepted.
     pub fn decide(self, dispositions: Vec<Disposition>) -> (Vec<FwdAction>, Transition) {
         let Self { transfer, proposals, tx_queue } = self;
-        let fs_line = proposal::encode_fs_line(&dispositions);
+        let mut decided = dispositions.into_iter();
+        let answers: Vec<Disposition> = proposals
+            .iter()
+            .map(|proposal| match proposal {
+                Ok(_) => decided.next().unwrap_or(Disposition::Defer),
+                Err(NotAName(_)) => Disposition::Reject,
+            })
+            .collect();
+        let fs_line = proposal::encode_fs_line(&answers);
         let mut actions = vec![FwdAction::Send(format!("{fs_line}\r").into_bytes())];
         let accepted: Vec<Proposal> = proposals
             .into_iter()
-            .zip(dispositions)
+            .zip(answers)
             .filter(|(_, d)| matches!(d, Disposition::Accept))
-            .map(|(p, _)| p)
+            .filter_map(|(p, _)| p.ok())
             .collect();
         if accepted.is_empty() {
             let (mut more, next) = our_turn(transfer, tx_queue);
@@ -609,20 +619,20 @@ impl ReceivingProposals {
         }
 
         // Try to parse as a proposal.
-        match proposal::parse_proposal_line(line) {
-            Ok(prop) => {
-                self.checksum.add_line(line);
-                self.rx_proposals.push(prop);
-                (self.confirmed(), self.into())
-            }
-            Err(proposal::ProposalError::InvalidFormat(_)) => (Vec::new(), self.into()),
+        let proposal = match proposal::parse_proposal_line(line) {
+            Ok(proposal) => Ok(proposal),
+            Err(ProposalError::Name(not_a_name)) => Err(not_a_name),
+            Err(ProposalError::InvalidFormat(_)) => return (Vec::new(), self.into()),
             Err(e) => {
                 let mut actions = self.confirmed();
                 actions.push(FwdAction::Send(b"*** the proposal is malformed\r".to_vec()));
                 actions.push(FwdAction::Error(Error::Proposal(e)));
-                (actions, Transition::Done(End::Disconnect))
+                return (actions, Transition::Done(End::Disconnect));
             }
-        }
+        };
+        self.checksum.add_line(line);
+        self.rx_proposals.push(proposal);
+        (self.confirmed(), self.into())
     }
 
     fn confirmed(&mut self) -> Vec<FwdAction> {

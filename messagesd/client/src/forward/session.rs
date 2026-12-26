@@ -236,7 +236,8 @@ async fn run_phases<L: Link>(
                     Transition::Line(lp) => break Phase::Line(lp),
                     Transition::Binary(bp) => break Phase::Binary(bp),
                     Transition::Decide(deciding) => {
-                        let dispositions = fwd.dispositions(deciding.proposals().to_vec()).await?;
+                        let proposals = deciding.proposals().cloned().collect();
+                        let dispositions = fwd.dispositions(proposals).await?;
                         (actions, next) = deciding.decide(dispositions);
                     }
                     Transition::Done(end) => return Ok(end),

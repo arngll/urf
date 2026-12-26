@@ -67,8 +67,8 @@ the name of somebody else.  It is refused where it enters the station,
 and the types `message::Recipient` and `message::Sender` can be made only
 of a word.  The web form and the BBS tell the user that it is not an
 addressee, SMTP and NNTP answer that they cannot take the recipient, a
-proposal that has such a name cannot be parsed, and a request to
-`messagesd` that has one is malformed.  The store can have older messages
+proposal that has such a name is refused, and a request to `messagesd`
+that has one is malformed.  The store can have older messages
 whose names are not words.  Such a name is read with `_` in place of each
 of those characters, so the message can still be listed and killed.
 

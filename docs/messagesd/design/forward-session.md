@@ -274,9 +274,19 @@ exchange between two BBSes in TLA+.
   checksum in the `F>` trailer must cancel the byte sum of the proposal
   lines with their CRs (`proposal::Checksum`, LinBPQ's rule).  If it
   does not, we send `*** the proposal checksum does not match` and end
-  the session.
+  the session.  A line that does not have the fields of a proposal, or
+  has a size that is not a number, ends it too, after `*** the proposal
+  is malformed`, because we cannot tell what the partner meant by it.  A
+  line that has the fields but names a sender, an addressee, an `@BBS` or
+  a BID that is not one is a proposal that we refuse.  Its line counts in
+  the checksum like any other.  Ending the session for it would leave the
+  partner without an answer, and it would offer the same message first in
+  every later session, so that nothing behind it ever arrived.
 - `Deciding`: the proposals are in, and the session runner calls
-  `decide(dispositions)`.  This sends `FS` and expects bodies for what
+  `decide(dispositions)` with an answer to each of `proposals()`.  Those
+  are the proposals that we have not refused already, so `messagesd` is
+  never asked about the others.  `decide` sends `FS`, with a `-` in the
+  place of each proposal already refused, and expects bodies for what
   was accepted, or takes our turn when nothing was.
 - `ReceivingBlocks`: we receive the bodies for the proposals we
   accepted, in FBB binary.
@@ -367,7 +377,7 @@ caller's first line, and the relay to its SID.  LinBPQ's
 AwaitingSid::new_outgoing(partner: &ForwardRemoteConfig, tx_queue: Vec<TxEntry>) -> AwaitingSid
 LinePhase::process_line(self, line: &str) -> (Vec<FwdAction>, Transition)
 BinaryPhase::process_data(self, buf: &mut Vec<u8>) -> (Vec<FwdAction>, Transition)
-Deciding::proposals(&self) -> &[Proposal]
+Deciding::proposals(&self) -> impl Iterator<Item = &Proposal>
 Deciding::decide(self, dispositions: Vec<Disposition>) -> (Vec<FwdAction>, Transition)
 
 enum Transition { Line(LinePhase), Binary(BinaryPhase), Decide(Deciding), Done(End) }

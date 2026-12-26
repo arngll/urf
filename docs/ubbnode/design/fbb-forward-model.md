@@ -69,11 +69,13 @@ stored.
   callee waits for proposals.
 - `TakeTurn`: the side whose turn it is proposes the next batch of up to
   `Batch` messages from `pending`, or sends `FF` if nothing is left.
-- `ReadProps(b)`: `b` reads the partner's proposals, which are also the
-  receipt for the bodies in its `sent`.  It answers `-` for a message
-  whose BID it holds or that its filters refuse, and `+` or `=` for any
-  other.  When to answer `=` is the environment's choice, and the number
-  of deferrals is bounded.  If `b` accepted anything, it waits for the
+- `ReadProps(b)`: `b` reads the partner's proposals, which are also
+  the receipt for the bodies in its `sent`.  It answers `-` for a
+  message whose BID it holds or that its filters refuse, and `+` or `=`
+  for any other.  A proposal with a name that is not one is answered `-`
+  too, and the model counts it among those that the filters refuse.
+  When to answer `=` is the environment's choice, and the number of
+  deferrals is bounded.  If `b` accepted anything, it waits for the
   bodies, and otherwise it takes the turn.
 - `ReadFs(b)`: `b` reads the answers and sends the bodies that were
   accepted.  A `-` settles its message as refused, and a `=` leaves its
@@ -143,11 +145,14 @@ as LinBPQ gives its own messages one when they are made
 (`BBSUtilities.c` 6233).
 
 LinBPQ also ends the session when a proposal's BID is longer than twelve
-characters, so a `Bid` holds at most twelve octets, and the parser
-refuses a longer one as it does a missing one.  The BID a new message is
-given is `<number>_<BBS call>`, as in `1234_N7LEM-1`.  Once the number is
-too long for that to fit, it is `BBS_` and eight characters of a hash of
-the number and the BBS call: message 12345 at N7LEM-1 is `BBS_ENFG8KVZ`.
+characters, so a `Bid` holds at most twelve octets.  We do not end the
+session for a longer one.  We answer that proposal with `-`, so that the
+partner stops offering it
+([forward-session.md](../../messagesd/design/forward-session.md)).  The
+BID a new message is given is `<number>_<BBS call>`, as in
+`1234_N7LEM-1`.  Once the number is too long for that to fit, it is
+`BBS_` and eight characters of a hash of the number and the BBS call:
+message 12345 at N7LEM-1 is `BBS_ENFG8KVZ`.
 The whole call, with its SSID, is in both forms, so that two BBSes of one
 operator do not give the same BID to two messages.
 
