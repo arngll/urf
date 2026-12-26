@@ -284,7 +284,8 @@ uses most of it.  `GetOffer` says what to offer the partner, and that a
 caller is one.  `Decide` says which of its proposals to accept, `Receive`
 takes a message from it, `ListOutgoing` answers with a stream of what
 waits for it, and `ConfirmSent` takes a message out of its queue once it
-has it.  `NoteReached` and `EndSession` report how the session went.
+has it.  `NoteReached` and `EndSession` report how the session went, and
+`EndSession` names the messages that the session had for the partner.
 
 stationd's timers use `RoutePending`, which routes what has not been
 routed, `RunHousekeeping`, and `RunQueue`, which says that it is time to

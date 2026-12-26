@@ -183,9 +183,9 @@ impl v1::forward_server::Forward for Forward {
         &self,
         request: Request<v1::EndSessionRequest>,
     ) -> Result<Response<v1::EndSessionReply>, Status> {
-        let codec::Ended { remote, destinations, outcome } =
-            well_formed(codec::read_session_ended(&request.into_inner()))?;
-        self.handle.session_ended(&remote, destinations, outcome).await.map_err(|e| refused(&e))?;
+        let codec::Ended { remote, messages, outcome } =
+            well_formed(codec::read_session_ended(request.into_inner()))?;
+        self.handle.session_ended(&remote, messages, outcome).await.map_err(|e| refused(&e))?;
         Ok(Response::new(v1::EndSessionReply {}))
     }
 

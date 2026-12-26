@@ -265,8 +265,8 @@ impl ForwardTask {
                 self.forwarding.reached(&partner, self.clock.now());
                 let _ = reply.send(());
             }
-            PartnerRequest::SessionEnded { destinations, outcome, reply } => {
-                answer(reply, self.session_ended(partner, &destinations, outcome));
+            PartnerRequest::SessionEnded { msg_ids, outcome, reply } => {
+                answer(reply, self.session_ended(partner, &msg_ids, outcome));
             }
             PartnerRequest::Offer { reply } => {
                 let config = self.forwarding.remote_config(&partner);
@@ -312,12 +312,12 @@ impl ForwardTask {
     fn session_ended(
         &self,
         remote: station::Id,
-        destinations: &[message::At],
+        msg_ids: &[message::Id],
         outcome: Outcome,
     ) -> Result<(), StoreError> {
         let now = self.clock.now();
-        for dst in destinations {
-            self.hadr.record_fwd(dst, &remote, outcome, now)?;
+        for dst in self.forwarding.destinations(msg_ids, &self.messages)? {
+            self.hadr.record_fwd(&dst, &remote, outcome, now)?;
         }
         Ok(())
     }

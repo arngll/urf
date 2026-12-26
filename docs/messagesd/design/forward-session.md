@@ -219,7 +219,7 @@ tests of other programs ask a `messagesd` that is served inside the test
 `receive_message(delivery)`, `route_pending()`, `confirm_sent(msg_id,
 remote)`, `run_housekeeping()`, `run_queue(remote)`, `place_calls()`,
 `stop_forwarding()`, `reached(remote)`, `session_ended(remote,
-destinations, outcome)` and `offer(remote)` do what is said of them above.
+messages, outcome)` and `offer(remote)` do what is said of them above.
 A station is a partner (`is_partner(remote)`) if it has an offer.  Of the
 rest:
 

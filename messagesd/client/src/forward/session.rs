@@ -46,7 +46,6 @@ pub enum Completion {
 
 pub struct Ledger {
     started: tokio::time::Instant,
-    destinations: Vec<message::At>,
     sizes: std::collections::HashMap<message::Id, u64>,
     delivered: u64,
 }
@@ -57,19 +56,8 @@ impl Ledger {
     }
 
     pub fn since(started: tokio::time::Instant, tx_queue: &[TxEntry]) -> Self {
-        let mut destinations: Vec<message::At> = tx_queue
-            .iter()
-            .map(|entry| {
-                let proposal = &entry.proposal;
-                proposal.header.at_bbs.as_deref().unwrap_or(&proposal.header.to)
-            })
-            .filter_map(message::At::new)
-            .collect();
-        destinations.sort();
-        destinations.dedup();
         Self {
             started,
-            destinations,
             sizes: tx_queue
                 .iter()
                 .map(|entry| (entry.msg_id, entry.proposal.size as u64))
@@ -83,7 +71,7 @@ impl Ledger {
     }
 
     pub async fn close(self, fwd: &ForwardHandle, remote: &station::Id, completion: Completion) {
-        if self.destinations.is_empty() {
+        if self.sizes.is_empty() {
             return;
         }
         let rtt = self.started.elapsed();
@@ -91,7 +79,8 @@ impl Ledger {
             Completion::Complete => Outcome::Delivered { rtt, bytes: self.delivered },
             Completion::Incomplete => Outcome::Failed { rtt },
         };
-        if let Err(e) = fwd.session_ended(remote, self.destinations, outcome).await {
+        let messages = self.sizes.into_keys().collect();
+        if let Err(e) = fwd.session_ended(remote, messages, outcome).await {
             log::warn!("Forward[{remote}]: telling the forward task how the session ended: {e}");
         }
     }

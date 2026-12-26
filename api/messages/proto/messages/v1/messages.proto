@@ -691,7 +691,7 @@ message NoteReachedReply {}
 
 message EndSessionRequest {
   string partner = 1;
-  repeated string destinations = 2;
+  repeated uint32 ids = 2;
   oneof outcome {
     DeliveredOutcome delivered = 3;
     FailedOutcome failed = 4;

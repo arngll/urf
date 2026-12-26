@@ -73,7 +73,7 @@ pub(super) enum PartnerRequest {
         reply: oneshot::Sender<()>,
     },
     SessionEnded {
-        destinations: Vec<message::At>,
+        msg_ids: Vec<message::Id>,
         outcome: Outcome,
         reply: Reply<()>,
     },
@@ -183,10 +183,10 @@ impl Handle {
     pub(crate) async fn session_ended(
         &self,
         remote: &station::Id,
-        destinations: Vec<message::At>,
+        msg_ids: Vec<message::Id>,
         outcome: Outcome,
     ) -> Result<(), Error> {
-        let ended = |reply| PartnerRequest::SessionEnded { destinations, outcome, reply };
+        let ended = |reply| PartnerRequest::SessionEnded { msg_ids, outcome, reply };
         Ok(self.ask_about(remote, ended).await??)
     }
 

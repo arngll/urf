@@ -169,9 +169,17 @@ message for only one of them.  When `services.bbs.autofwd` is enabled,
 that one is chosen from the history of forwarding, which is kept in the
 HADR (Historical Adaptive Dynamic Routing) store.
 
-Every forwarding session reports how it ended for each destination it
-carried mail for.  The destination is the BBS the message is addressed
-at, or the callsign when the message names no BBS.  The report is either
+Every forwarding session reports which messages it had for the partner
+and how it ended, and the outcome is recorded once for each destination
+among those messages.  The destination is the BBS the message is addressed
+at, or the callsign when the message names no BBS.  A hierarchical address
+counts by its first element, so `@W1AW.CT.USA.NA` and `@W1AW` are the same
+destination, and a home BBS that routing had to look up does not change
+the destination, which is still the callsign.  `Routes::destination` works
+it out from the stored message both when an outcome is recorded and when
+the history is consulted, because the proposal sent to a partner cannot
+tell: a message that names no BBS is proposed with the partner's own
+callsign in that field.  The report is either
 delivered, with the round trip time and the number of bytes the partner
 took, or failed.  A session is delivered only when the forwarding
 protocol ended it.  One that a hang-up, a link reset or a silence cut off

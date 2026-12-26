@@ -7,6 +7,7 @@
 //! remotes, is in the message store's SQLite database (see
 //! `message::Handle::enqueue_and_mark_routed` and related methods).
 
+use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use jiff::Timestamp;
@@ -136,6 +137,21 @@ impl Forwarding {
         // consider either of them again.
         store.enqueue_and_mark_routed(msg.id, remote_ids.clone(), now)?;
         Ok(remote_ids)
+    }
+
+    pub(crate) fn destinations(
+        &self,
+        msg_ids: &[message::Id],
+        store: &message_store::Handle,
+    ) -> Result<BTreeSet<String>, StoreError> {
+        let mut destinations = BTreeSet::new();
+        for &msg_id in msg_ids {
+            let Some(header) = store.get_header(msg_id)? else { continue };
+            if let message::Destination::Station { to, at } = &header.dst {
+                destinations.insert(self.routes.destination(to, at.as_ref()));
+            }
+        }
+        Ok(destinations)
     }
 
     fn sendable(

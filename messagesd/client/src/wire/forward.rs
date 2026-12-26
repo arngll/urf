@@ -231,7 +231,7 @@ pub(crate) fn read_outgoing(message: v1::OutgoingMessage) -> Result<TxEntry, Mal
 
 pub(crate) fn session_ended(
     remote: &station::Id,
-    destinations: &[message::At],
+    messages: &[message::Id],
     outcome: Outcome,
 ) -> v1::EndSessionRequest {
     use v1::end_session_request::Outcome as Wire;
@@ -241,30 +241,28 @@ pub(crate) fn session_ended(
     };
     v1::EndSessionRequest {
         partner: remote.to_string(),
-        destinations: destinations.iter().map(ToString::to_string).collect(),
+        ids: ids(messages),
         outcome: Some(outcome),
     }
 }
 
 pub struct Ended {
     pub remote: station::Id,
-    pub destinations: Vec<message::At>,
+    pub messages: Vec<message::Id>,
     pub outcome: Outcome,
 }
 
-pub fn read_session_ended(request: &v1::EndSessionRequest) -> Result<Ended, Malformed> {
+pub fn read_session_ended(request: v1::EndSessionRequest) -> Result<Ended, Malformed> {
     use v1::end_session_request::Outcome as Wire;
     let outcome = match request.outcome.as_ref().ok_or_else(|| Malformed::absent("outcome"))? {
         Wire::Delivered(delivered) => read_delivered(delivered)?,
         Wire::Failed(failed) => read_failed(failed)?,
     };
-    let destinations = request
-        .destinations
-        .iter()
-        .enumerate()
-        .map(|(at, dst)| message::At::from_wire(&format!("destinations[{at}]"), dst))
-        .collect::<Result<_, _>>()?;
-    Ok(Ended { remote: read_partner("partner", &request.partner)?, destinations, outcome })
+    Ok(Ended {
+        remote: read_partner("partner", &request.partner)?,
+        messages: read_ids(request.ids),
+        outcome,
+    })
 }
 
 pub fn housekept(result: &HousekeepingResult) -> v1::RunHousekeepingReply {

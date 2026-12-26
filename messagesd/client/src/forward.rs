@@ -273,10 +273,10 @@ impl Handle {
     pub async fn session_ended(
         &self,
         remote: &station::Id,
-        destinations: Vec<message::At>,
+        messages: Vec<message::Id>,
         outcome: Outcome,
     ) -> Result<(), Error> {
-        let request = codec::session_ended(remote, &destinations, outcome);
+        let request = codec::session_ended(remote, &messages, outcome);
         self.forward
             .ask(|mut client| async move { client.end_session(request).await })
             .await

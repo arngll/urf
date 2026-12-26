@@ -43,6 +43,7 @@ struct Addressed<'a> {
     to: &'a message::Recipient,
     area: Option<&'a Address>,
     bbs: &'a str,
+    destination: &'a str,
     kind: message::Type,
 }
 
@@ -156,14 +157,23 @@ impl Routes {
         history: Option<&dyn History>,
     ) -> Result<Vec<station::Id>, userd_client::Error> {
         let message::Destination::Station { to, at } = &msg.dst else { return Ok(Vec::new()) };
-        let taken = self.decide(msg.msg_type, to, at.as_ref(), history);
+        let destination = self.destination(to, at.as_ref());
+        let taken = self.decide(msg.msg_type, to, at.as_ref(), &destination, history);
         if !taken.is_empty() || at.is_some() || msg.msg_type == message::Type::Bulletin {
             return Ok(taken);
         }
         let Ok(to_call) = station::Callsign::of(to) else { return Ok(taken) };
         let Some(profiles) = profiles else { return Ok(taken) };
         let Some(home) = profiles.home_bbs(&to_call).await? else { return Ok(taken) };
-        Ok(self.decide(msg.msg_type, to, Some(&home.value), history))
+        Ok(self.decide(msg.msg_type, to, Some(&home.value), &destination, history))
+    }
+
+    pub fn destination(&self, to: &message::Recipient, at: Option<&message::At>) -> String {
+        let area = at.and_then(|at| Address::of_message(at, self.continents));
+        match area.as_ref().map(Address::at_bbs) {
+            None | Some("") => to.to_string(),
+            Some(bbs) => bbs.to_owned(),
+        }
     }
 
     fn decide(
@@ -171,6 +181,7 @@ impl Routes {
         msg_type: message::Type,
         to: &message::Recipient,
         at: Option<&message::At>,
+        destination: &str,
         history: Option<&dyn History>,
     ) -> Vec<station::Id> {
         if let (Some(at), Some(local)) = (at, &self.local)
@@ -183,6 +194,7 @@ impl Routes {
             to,
             area: area.as_ref(),
             bbs: area.as_ref().map_or("", Address::at_bbs),
+            destination,
             kind: msg_type,
         };
         if self.floods(&message) {
@@ -238,9 +250,8 @@ impl Routes {
             (true, _) => None,
             (false, true) => Some(found),
             (false, false) => {
-                let dst = if message.bbs.is_empty() { message.to.as_str() } else { message.bbs };
                 let chosen = history
-                    .and_then(|history| history.best_partner(dst, &found))
+                    .and_then(|history| history.best_partner(message.destination, &found))
                     .unwrap_or_else(|| found[0]);
                 Some(vec![chosen])
             }
