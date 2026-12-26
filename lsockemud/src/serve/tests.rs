@@ -2117,6 +2117,7 @@ fn inode(socket: &OwnedFd) -> u64 {
 mod control;
 mod datagrams;
 mod digipeater;
+mod every_pid;
 mod files;
 mod netrom;
 mod packet_sockets;
