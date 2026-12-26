@@ -538,13 +538,13 @@ fn a_full_table_evicts_the_worst_idle_unlocked_destination_or_takes_nothing() {
 
     // Active and locked destinations stay; the sender itself is
     // the only idle one and goes.
-    t.set_active(id("NEW"), true);
+    t.set_active(&[id("NEW")].into());
     t.destinations.get_mut(&id("HIGH")).unwrap().locked = true;
     t.heard_nodes(from, PORT, &nodes(vec![entry("NEWER", "NEWER", 100)]));
     assert!(t.find("NEWER").is_some());
     assert!(t.find("VK2RZA").is_none());
     // Now nothing is evictable: the entry is not taken.
-    t.set_active(id("NEWER"), true);
+    t.set_active(&[id("NEW"), id("NEWER")].into());
     t.heard_nodes(from, PORT, &nodes(vec![entry("NEWEST", "NEWEST", 100)]));
     assert!(t.find("NEWEST").is_none());
     assert_eq!(t.destinations().count(), 3);
@@ -570,14 +570,14 @@ fn ageing_forgets_routes_at_zero_and_destinations_not_in_use() {
         Table::new(Params { obsolescence_init: std::num::NonZeroU8::new(2).unwrap(), ..params() });
     let from = via("VK2RZA", 1);
     t.heard_nodes(from, PORT, &nodes(vec![entry("W1AW", "W1AW", 200)]));
-    t.set_active(id("W1AW"), true);
+    t.set_active(&[id("W1AW")].into());
     t.age();
     assert_eq!(t.best(id("W1AW")).unwrap().obsolescence, count(1));
     t.age();
     assert_eq!(qualities(&t, "W1AW"), vec![]);
     assert!(t.find("W1AW").is_some(), "active: kept with no routes");
     assert!(t.find("VK2RZA").is_none(), "idle: gone");
-    t.set_active(id("W1AW"), false);
+    t.set_active(&BTreeSet::new());
     t.age();
     assert!(t.find("W1AW").is_none());
 }
@@ -989,7 +989,7 @@ fn a_frame_for_another_node_is_forwarded_one_hop_older_or_dropped() {
 #[test]
 fn a_frame_from_an_unknown_origin_makes_no_destination_when_the_table_is_full() {
     let mut t = Table::new(Params { max_destinations: NonZeroUsize::new(1).unwrap(), ..params() });
-    t.set_active(id("NONE"), true);
+    t.set_active(&[id("NONE")].into());
     t.lock(via("VK2RZA", 1), q(200));
     t.route(frame("W1AW", "NJ7P", 7));
     assert!(t.find("W1AW").is_none());
@@ -1765,7 +1765,7 @@ fn a_destination_already_learned_is_dropped_when_its_address_is_listed_even_in_u
     t.interlink(from, peer(20), PORT);
     t.heard_nodes(from, PORT, &nodes(vec![entry("NJ7P-2", "NJ7P-2", 200)]));
     t.heard_rif(from, &rif(vec![rip("NJ7P-2", 1, 100)]));
-    t.set_active(id("NJ7P-2"), true);
+    t.set_active(&[id("NJ7P-2")].into());
     t.addresses_are([id("NJ7P-2")].into());
     assert_eq!(t.find("NJ7P-2"), None);
     assert_eq!(t.hop(id("NJ7P-2")), None);
@@ -1857,7 +1857,7 @@ mod theorems {
         Heard(Via<u8>, bool, Nodes),
         Age,
         LinkLost(Via<u8>),
-        Active(station::Id, bool),
+        Active(BTreeSet<station::Id>),
     }
 
     fn any_step() -> impl Strategy<Value = Step> {
@@ -1866,7 +1866,7 @@ mod theorems {
                 .prop_map(|(v, n, nodes)| Step::Heard(v, n, nodes)),
             1 => Just(Step::Age),
             1 => any_via().prop_map(Step::LinkLost),
-            1 => (any_id(), any::<bool>()).prop_map(|(i, a)| Step::Active(i, a)),
+            1 => prop::collection::btree_set(any_id(), 0..3).prop_map(Step::Active),
         ]
     }
 
@@ -1880,7 +1880,7 @@ mod theorems {
                 t.forget_unused_neighbors(|_| false);
             }
             Step::LinkLost(via) => t.link_lost(*via),
-            Step::Active(id, active) => t.set_active(*id, *active),
+            Step::Active(active) => t.set_active(active),
         }
     }
 
@@ -2018,10 +2018,14 @@ mod theorems {
             max_destinations in 1usize..4,
         ) {
             let mut steps = steps;
-            steps.retain(|s| !matches!(s, Step::Active(i, false) if *i == id("K2B")));
+            for step in &mut steps {
+                if let Step::Active(active) = step {
+                    active.insert(id("K2B"));
+                }
+            }
             let mut t = run(&[], max_destinations, None);
             t.heard_nodes(via("K2B", 1), Port { quality: q(200), normalize: false }, &nodes(vec![]));
-            t.set_active(id("K2B"), true);
+            t.set_active(&[id("K2B")].into());
             for step in &steps {
                 take(&mut t, step);
             }

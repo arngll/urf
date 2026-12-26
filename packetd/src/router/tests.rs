@@ -190,6 +190,28 @@ fn a_destination_with_a_circuit_up_is_not_evicted_from_a_full_table() {
     assert_eq!((known("W1AW"), known("K1ABC"), known("N0NEW")), (true, false, true));
 }
 
+#[test]
+fn a_node_is_evicted_after_its_circuit_is_ended_from_another_of_its_addresses() {
+    let (mut router, small, _large, _frames) = test_router_holding(6);
+    let via = Via { id: id("VK2AAA"), port: small };
+    hears_nodes(&mut router, via, &[("W1AW-7", "BBS", 50), ("K1ABC", "CHAT", 150)]);
+    let (placed, _caller) = places(&mut router, calling(id("W1AW-7"), id("N7LEM")));
+    assert_eq!(placed, Ok(id("W1AW-7")));
+    let circuit = *router.served.keys().next().expect("the circuit is served");
+    let ack = TransportHeader::new(circuit.index, circuit.id, 5, 9, Opcode::ConnectAck);
+    let goodbye = TransportHeader::new(circuit.index, circuit.id, 0, 0, Opcode::DisconnectRequest);
+    for (origin, header, info) in [("W1AW-7", ack, &[2][..]), ("W1AW", goodbye, &[][..])] {
+        let network = NetworkHeader::new(id(origin).into(), id("NJ7P-1").into(), 7);
+        router.on_local(via, &Frame::new(network, &header, info));
+    }
+    assert!(router.circuits.is_empty());
+
+    hears_nodes(&mut router, via, &[("N0NEW", "NEW", 250)]);
+
+    let known = |node: &str| router.table.find(node).is_some();
+    assert_eq!((known("W1AW-7"), known("K1ABC"), known("N0NEW")), (false, true, true));
+}
+
 /// A session that lets go of its circuit brings the circuit down.
 /// An integration test reaches this only when its caller happens
 /// to go before its circuit does, so it is asserted here.
