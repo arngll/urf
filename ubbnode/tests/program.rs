@@ -10,6 +10,7 @@ use std::time::{Duration, Instant};
 use chatd_client::conference::{Attributes, Conference, Conferences, Event, Kind, Seated, Topic};
 use station_api::v1;
 
+use urf::monitor::wire;
 use urf::packet::calls::HandedCall;
 use urf::packet::double::example::{
     ax25_caller, ax25_established, handed_ax25, handed_netrom, handed_rose, netrom_caller,
@@ -582,6 +583,52 @@ fn a_descriptor_that_carries_no_call_is_an_error_ubbnode_reports() {
         (out.as_str(), err.as_str()),
         ("", "Error: packetd's answer does not parse: handed: is absent\n")
     );
+}
+
+fn observed(src: &str, dst: &str) -> wire::Event {
+    use urf::monitor::wire::{Frame, How, Observed, Seen};
+    use urf::station::testing::id;
+    use urf_protocol::ax25::{ControlField, Pid, Poll, PollFinal, UnnumberedKind};
+    wire::Event::Observed(Box::new(Observed {
+        port: urf::port::Name::parse("vhf").unwrap(),
+        at: jiff::Timestamp::constant(45296, 0),
+        how: How::Received(None),
+        frame: Frame::Ax25(Seen {
+            frame: urf::monitor::Frame {
+                src: id(src),
+                dst: id(dst),
+                via: Vec::new(),
+                control: ControlField::U {
+                    kind: UnnumberedKind::Ui,
+                    poll_final: PollFinal::Poll(Poll::NoPoll),
+                },
+                pid: Some(Pid::NoLayer3),
+                info: bytes::Bytes::from_static(b"hello"),
+            },
+            modulus_known: false,
+        }),
+    }))
+}
+
+#[test]
+fn a_handed_session_that_listens_is_not_shown_the_frames_of_its_own_link() {
+    let ubbnode =
+        HandedUbbnode::started(Some(handed_ax25(ax25_caller())), Directory::default(), None);
+    ubbnode.sends(0, "N7LEM > ");
+    testkit::wait::tried(WITHIN, || match ubbnode.packetd.watching() {
+        0 => Err("ubbnode does not watch the monitor"),
+        _ => Ok(()),
+    })
+    .unwrap();
+    ubbnode.hears("LISTEN 1\r");
+    let listening = "N7LEM > Listen mode ON for port(s): 1\rN7LEM > ";
+    ubbnode.sends(0, listening);
+    std::thread::sleep(Duration::from_millis(100));
+    ubbnode.packetd.observes(observed("W1AW-5", "KZ2X-7"));
+    ubbnode.packetd.observes(observed("KZ2X-7", "W1AW-5"));
+    ubbnode.packetd.observes(observed("G4KLX", "CQ"));
+    let shown = "12:34:56 rx vhf  G4KLX>CQ  UI pid=F0 len=5\r    hello\r";
+    ubbnode.sends(0, &format!("{listening}{shown}"));
 }
 
 #[test]

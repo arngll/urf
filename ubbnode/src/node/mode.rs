@@ -168,12 +168,17 @@ impl Wired {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::session::Link;
     use crate::session::Proven;
     use crate::session::State;
     use crate::session::mock_io::MockIo;
     use crate::session::mode::Leave;
     use crate::test_util::{spawn_station, test_state};
+    use urf::monitor::wire::{Event, Frame, How, Observed, Seen};
+    use urf::port;
     use urf::station;
+    use urf::station::testing::id;
+    use urf::transport::{Address, Protocol};
     use userd_client::auth::Role;
 
     fn ui_frame(src: &str, dst: &str, text: &[u8]) -> urf::monitor::Frame {
@@ -191,10 +196,17 @@ mod tests {
         }
     }
 
+    fn observed(port: &str, how: How, src: &str, dst: &str) -> Event {
+        Event::Observed(Box::new(Observed {
+            port: port::Name::parse(port).unwrap(),
+            at: jiff::Timestamp::from_second(45296).unwrap(),
+            how,
+            frame: Frame::Ax25(Seen { frame: ui_frame(src, dst, b"hello"), modulus_known: false }),
+        }))
+    }
+
     #[tokio::test]
     async fn listen_prints_frames_heard_on_the_listed_ports_between_prompts() {
-        use urf::monitor::wire::{Event, Frame, How, Observed, Seen};
-
         let (ts, _cancel) = spawn_station();
         let monitor = ts.handles().monitor_tx.clone();
         let services = ServiceHandles::default();
@@ -210,17 +222,7 @@ mod tests {
         let mut mode = make(&state).await.expect("node factory always succeeds");
         let mut io = MockIo::new();
         let user = io.feed();
-        let heard = |port: &str| {
-            Event::Observed(Box::new(Observed {
-                port: urf::port::Name::parse(port).unwrap(),
-                at: jiff::Timestamp::from_second(45296).unwrap(),
-                how: How::Received(None),
-                frame: Frame::Ax25(Seen {
-                    frame: ui_frame("W1AW", "CQ", b"hello"),
-                    modulus_known: false,
-                }),
-            }))
-        };
+        let heard = |port: &str| observed(port, How::Received(None), "W1AW", "CQ");
         tokio::spawn(async move {
             user.send(bytes::Bytes::from("listen 1\r")).await.unwrap();
             tokio::time::sleep(std::time::Duration::from_millis(100)).await;
@@ -238,6 +240,61 @@ mod tests {
                 "Listen mode ON for port(s): 1\n",
                 "N7LEM > ",
                 "12:34:56 rx vhf0  W1AW>CQ  UI pid=F0 len=5\n    hello\n",
+                "73 de N7LEM\n",
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn listen_does_not_print_the_frames_of_the_link_the_session_is_on() {
+        let (ts, _cancel) = spawn_station();
+        let monitor = ts.handles().monitor_tx.clone();
+        let services = ServiceHandles::default();
+        let make = factory(
+            &ts.station_view(),
+            &ts.handles(),
+            &ts.users,
+            &ts.messagesd,
+            &ts.mheard,
+            &services,
+        );
+        let link = Link::of(&urf::session::Info {
+            remote: Address::Station(id("W1AW-5")),
+            local: Address::Station(id("N7LEM")),
+            user: None,
+            protocol: Protocol::Ax25,
+            port: Some(port::Name::parse("vhf0").unwrap()),
+        });
+        let mut state = test_state().on_link(link);
+        let mut mode = make(&state).await.expect("node factory always succeeds");
+        let mut io = MockIo::new();
+        let user = io.feed();
+        tokio::spawn(async move {
+            user.send(bytes::Bytes::from("listen 1,2\r")).await.unwrap();
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+            for event in [
+                observed("vhf0", How::Transmitted(None), "N7LEM", "W1AW-5"),
+                observed("vhf0", How::Received(None), "W1AW-5", "N7LEM"),
+                observed("vhf0", How::Received(None), "W1AW-5", "CQ"),
+                observed("vhf0", How::Transmitted(None), "N7LEM", "K1ABC"),
+                observed("vhf1", How::Received(None), "W1AW-5", "N7LEM"),
+            ] {
+                monitor.send(event).unwrap();
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+            user.send(bytes::Bytes::from("b\r")).await.unwrap();
+        });
+
+        assert_eq!(mode.run(io.tty(), &mut state).await, None);
+        assert_eq!(
+            io.take_output().await,
+            [
+                "N7LEM > ",
+                "Listen mode ON for port(s): 1, 2\n",
+                "N7LEM > ",
+                "12:34:56 rx vhf0  W1AW-5>CQ  UI pid=F0 len=5\n    hello\n",
+                "12:34:56 tx vhf0  N7LEM>K1ABC  UI pid=F0 len=5\n    hello\n",
+                "12:34:56 rx vhf1  W1AW-5>N7LEM  UI pid=F0 len=5\n    hello\n",
                 "73 de N7LEM\n",
             ]
         );
