@@ -509,7 +509,13 @@ connections, keep each by sending a command now and then, and so shut
 everybody else out of the protocol without knowing a password.  A limit on
 the time to log in would not prevent this, because the host would only
 connect again, and `nntp` serves readers who never log in.  Clients behind
-one NAT or proxy share the 32.
+one NAT, or behind a proxy on another machine, share the 32.
+
+A client at a loopback address counts toward the 1024 and is not held to
+the 32.  It is a program on this machine, usually a reverse proxy, and
+every client of the proxy arrives from that one address.  A proxy on this
+machine must limit its own clients, because the station cannot tell them
+apart.
 
 `internet_utils::serve::Places` applies both bounds.  `run_handlers` has one
 for every listener that has handlers, and a place is free again when its

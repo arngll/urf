@@ -88,7 +88,21 @@ where
     F: Fn(TcpStream, SocketAddr) -> Fut,
     Fut: Future<Output = ()> + Send + 'static,
 {
-    let mut places = Places::new(MAX_CONNECTIONS);
+    run_at_most(MAX_CONNECTIONS, listener, name, cancel, serve).await
+}
+
+async fn run_at_most<F, Fut>(
+    most: usize,
+    listener: TcpListener,
+    name: &str,
+    cancel: &CancellationToken,
+    serve: F,
+) -> TaskTracker
+where
+    F: Fn(TcpStream, SocketAddr) -> Fut,
+    Fut: Future<Output = ()> + Send + 'static,
+{
+    let mut places = Places::new(most);
     let running = TaskTracker::new();
     accept(listener, name, cancel, |stream, addr| {
         let place = match places.admit(addr.ip()) {
@@ -121,7 +135,7 @@ pub struct Places {
 #[derive(Debug)]
 pub struct Place {
     _in_all: OwnedSemaphorePermit,
-    _from_one_address: OwnedSemaphorePermit,
+    _from_one_address: Option<OwnedSemaphorePermit>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -139,23 +153,27 @@ impl Places {
         let in_all = self.in_all.clone().try_acquire_owned().map_err(|_| Full::InAll)?;
 
         self.from_each.retain(|_, places| places.available_permits() < MAX_FROM_ONE_ADDRESS);
-        let from_one_address = self
-            .from_each
-            .entry(counted_as(remote))
-            .or_insert_with(|| Arc::new(Semaphore::new(MAX_FROM_ONE_ADDRESS)))
-            .clone()
-            .try_acquire_owned()
-            .map_err(|_| Full::FromOneAddress)?;
+        let from_one_address = counted_as(remote)
+            .map(|address| {
+                self.from_each
+                    .entry(address)
+                    .or_insert_with(|| Arc::new(Semaphore::new(MAX_FROM_ONE_ADDRESS)))
+                    .clone()
+                    .try_acquire_owned()
+                    .map_err(|_| Full::FromOneAddress)
+            })
+            .transpose()?;
         Ok(Place { _in_all: in_all, _from_one_address: from_one_address })
     }
 }
 
-fn counted_as(remote: IpAddr) -> IpAddr {
+fn counted_as(remote: IpAddr) -> Option<IpAddr> {
     match remote.to_canonical() {
-        IpAddr::V4(address) => address.into(),
+        address if address.is_loopback() => None,
+        IpAddr::V4(address) => Some(address.into()),
         IpAddr::V6(address) => {
             let [a, b, c, d, ..] = address.segments();
-            Ipv6Addr::new(a, b, c, d, 0, 0, 0, 0).into()
+            Some(Ipv6Addr::new(a, b, c, d, 0, 0, 0, 0).into())
         }
     }
 }

@@ -76,8 +76,10 @@ handshakes in progress and open terminals are included.  The rule, with
 what counts as one address, is the one for the clients of a handler
 ([handlers](../../stationd/design/handlers.md), "Starting"), and
 `internet_utils::serve::Places` applies it in both.  A browser opens about
-six connections to a host.  The browsers behind one NAT or reverse proxy
-share the 32.
+six connections to a host.  The browsers behind one NAT, or behind a
+reverse proxy on another machine, share the 32.  Those behind a reverse
+proxy on this machine do not, because a loopback address is held only to
+the 1024.
 
 A browser can vanish without closing its connection, or stop reading what
 it is sent, and its connection must not keep a place for good.  `webd`
