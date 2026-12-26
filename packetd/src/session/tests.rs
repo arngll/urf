@@ -181,14 +181,16 @@ async fn a_session_knows_its_link_has_ended_before_it_has_read_that_it_has() {
 }
 
 #[test]
-fn the_figures_say_why_a_link_ended_while_its_session_has_data_to_read() {
+fn the_figures_say_why_a_link_ended_and_give_no_timers_while_its_session_has_data_to_read() {
     let (attachment, mut session) = attach();
-    let figures = Figures { resets: 3, ..Figures::default() };
+    let ended = Figures { resets: 3, closed: Some(Closed::Timeout), ..Figures::default() };
+    let call = NetromCall { t1: Some(Instant::now()), tries: 5, ..NetromCall::default() };
+    let figures = Figures { call: Some(Call::Netrom(call)), closed: None, ..ended };
     attachment.report_figures(figures);
     fill(&attachment);
     assert_eq!(session.figures(), figures);
     attachment.finish(vec![data(b"kept")], Closed::Timeout);
-    assert_eq!(session.figures(), Figures { closed: Some(Closed::Timeout), ..figures });
+    assert_eq!(session.figures(), ended);
     assert_eq!(session.try_recv(), Some(data(b"x")));
 }
 

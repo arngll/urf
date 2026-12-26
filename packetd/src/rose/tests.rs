@@ -3129,11 +3129,11 @@ fn a_session_is_given_the_figures_of_its_call() {
     for request in written {
         assert!(rose.step(Picked::Session((r.via, lci(1)), Ok(request)), start));
     }
-    let quiet = crate::session::RoseCall {
+    let quiet = crate::session::Call::Rose(crate::session::RoseCall {
         state: urf::rose::wire::CallState::DataTransfer,
         timer: None,
         idle: None,
-    };
+    });
     let all_out = Figures {
         taken: 3,
         link: None,

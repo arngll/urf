@@ -7,7 +7,7 @@ use proptest::collection::vec;
 use proptest::prelude::*;
 use rustix::io::Errno;
 use urf::netrom::routing::Quality;
-use urf::netrom::wire::{NotConnected, Setting};
+use urf::netrom::wire::{CallStatus, NotConnected, Setting};
 use urf::packet::calls::Cause;
 use urf::packet::wire::{Bounded, Local};
 use urf::packet::{self, Gone, status};
@@ -516,5 +516,27 @@ proptest! {
         if let Err(errno) = Admin::read(name, &argument) {
             prop_assert_eq!(errno, Errno::INVAL);
         }
+    }
+}
+
+#[test]
+fn a_timer_that_runs_is_in_whole_seconds_and_the_idle_timer_in_whole_minutes() {
+    let status = CallStatus {
+        t1_left: Some(Duration::from_millis(119_900)),
+        t2_left: Some(Duration::from_millis(4100)),
+        busy_left: Some(Duration::from_secs(180)),
+        idle_left: Some(Duration::from_secs(1199)),
+        tries: 2,
+    };
+    assert_eq!(Running::from(status), Running { retries: 1, t1: 119, t2: 4, t4: 180, idle: 19 });
+}
+
+#[test]
+fn a_timer_that_does_not_run_is_0_and_the_first_try_of_a_frame_is_no_retry() {
+    for tries in [0, 1] {
+        let status =
+            CallStatus { t1_left: None, t2_left: None, busy_left: None, idle_left: None, tries };
+        let none = Running { retries: 0, t1: 0, t2: 0, t4: 0, idle: 0 };
+        assert_eq!(Running::from(status), none, "{tries}");
     }
 }

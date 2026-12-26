@@ -23,7 +23,7 @@ use crate::associations::{Policy, Table};
 use crate::config::User;
 use crate::linux::ax25::{Iamdigi, Info};
 use crate::linux::netrom::CircuitState;
-use crate::linux::rose;
+use crate::linux::{ax25, netrom, rose};
 
 const SERVED: [(&str, File); 11] = [
     ("/proc/net/dev", File::Dev),
@@ -287,6 +287,7 @@ fn info(data_link: DataLink) -> Info {
         sequence: SequenceNumbers::default(),
         paclen: 256,
         window: 2,
+        running: ax25::Running::default(),
     }
 }
 
@@ -313,7 +314,8 @@ fn an_ax25_socket_not_connected_is_its_cookie_interface_and_address_with_no_dest
 }
 
 #[test]
-fn a_connected_ax25_socket_names_its_destination_and_digipeaters_and_its_circuits_figures() {
+fn a_connected_ax25_socket_names_its_destination_and_digipeaters_and_its_circuits_figures_and_timers()
+ {
     let via = [id("G4KLX"), id("RELAY-3")];
     let socket = Ax25Socket {
         magic: 0x1f_0000_0001,
@@ -334,11 +336,12 @@ fn a_connected_ax25_socket_names_its_destination_and_digipeaters_and_its_circuit
             sequence: SequenceNumbers { send: 127, receive: 64, acknowledged: 120 },
             paclen: 128,
             window: 7,
+            running: ax25::Running { retries: 1, t1: 13, t2: 2, t3: 170, idle: 4 },
         },
         round_trip: 3,
         inode: Some(4711),
     };
-    let expected = "0000001f00000001 ax1 KZ2X-8 N0CALL-0,G4KLX-0,RELAY-3 3 127 64 120 0 20 0 2 0 180 0 5 0 4 3 7 128 512 0 4711\n";
+    let expected = "0000001f00000001 ax1 KZ2X-8 N0CALL-0,G4KLX-0,RELAY-3 3 127 64 120 13 20 2 2 170 180 4 5 1 4 3 7 128 512 0 4711\n";
     assert_eq!(socket.line(), expected);
 }
 
@@ -445,6 +448,7 @@ fn bound_to_nr0() -> NetromSocket<'static> {
         window: 4,
         snd_q: 0,
         sequence: SequenceNumbers::default(),
+        running: netrom::Running::default(),
         inode: 4711,
     }
 }
@@ -469,6 +473,7 @@ fn nr_has_its_header_then_a_line_for_each_netrom_socket_with_its_user_destinatio
         window: 7,
         snd_q: 1024,
         sequence: SequenceNumbers { send: 200, receive: 17, acknowledged: 198 },
+        running: netrom::Running { retries: 2, t1: 28, t2: 1, t4: 45, idle: 9 },
         ..bound_to_nr0()
     };
     let connecting = NetromSocket {
@@ -483,7 +488,7 @@ fn nr_has_its_header_then_a_line_for_each_netrom_socket_with_its_user_destinatio
     let expected = [
         NETROM_SOCKETS,
         "KZ2X-3    *         KZ2X-2    nr0  00/00 00/00  0   0   0   0   0/120  0/05   0/180   0/000  0/03   4     0     0 4711\n",
-        "G4KLX-0   N0CALL-0  KZ2X-2    nr0  00/00 00/00  3 200  17 198   0/030  0/03   0/060   0/010  0/05   7  1024     0 4711\n",
+        "G4KLX-0   N0CALL-0  KZ2X-2    nr0  00/00 00/00  3 200  17 198  28/030  1/03  45/060   9/010  2/05   7  1024     0 4711\n",
         "KZ2X-2    KZ2Y-0    KZ2X-9    ???  00/00 00/00  1   0   0   0   0/120  0/05   0/180   0/000  0/03   4     0     0 4711\n",
     ]
     .concat();

@@ -729,6 +729,89 @@ fn a_rose_calls_status_is_the_same_both_ways_in_every_state() {
 }
 
 #[test]
+fn an_ax25_circuits_timers_are_the_same_both_ways_and_one_not_running_is_left_out() {
+    let wire = v1::ax25::CallStatus {
+        t1_left: Some(secs(3)),
+        t2_left: Some(secs(1)),
+        t3_left: Some(secs(180)),
+        idle_left: Some(secs(600)),
+        tries: 2,
+    };
+    let status = ax25::wire::CallStatus {
+        t1_left: Some(Duration::from_secs(3)),
+        t2_left: Some(Duration::from_secs(1)),
+        t3_left: Some(Duration::from_secs(180)),
+        idle_left: Some(Duration::from_secs(600)),
+        tries: 2,
+    };
+    assert_eq!(ax25::wire::CallStatus::try_from(wire), Ok(status));
+    assert_eq!(v1::ax25::CallStatus::from(status), wire);
+
+    let none_run = ax25::wire::CallStatus {
+        t1_left: None,
+        t2_left: None,
+        t3_left: None,
+        idle_left: None,
+        tries: 0,
+    };
+    assert_eq!(ax25::wire::CallStatus::try_from(v1::ax25::CallStatus::default()), Ok(none_run));
+    assert_eq!(v1::ax25::CallStatus::from(none_run), v1::ax25::CallStatus::default());
+}
+
+#[test]
+fn a_netrom_circuits_timers_are_the_same_both_ways_and_one_not_running_is_left_out() {
+    let wire = v1::netrom::CallStatus {
+        t1_left: Some(secs(40)),
+        t2_left: Some(secs(1)),
+        busy_left: Some(secs(30)),
+        idle_left: Some(secs(900)),
+        tries: 4,
+    };
+    let status = netrom::wire::CallStatus {
+        t1_left: Some(Duration::from_secs(40)),
+        t2_left: Some(Duration::from_secs(1)),
+        busy_left: Some(Duration::from_secs(30)),
+        idle_left: Some(Duration::from_secs(900)),
+        tries: 4,
+    };
+    assert_eq!(netrom::wire::CallStatus::try_from(wire), Ok(status));
+    assert_eq!(v1::netrom::CallStatus::from(status), wire);
+
+    let none_run = netrom::wire::CallStatus {
+        t1_left: None,
+        t2_left: None,
+        busy_left: None,
+        idle_left: None,
+        tries: 0,
+    };
+    assert_eq!(netrom::wire::CallStatus::try_from(v1::netrom::CallStatus::default()), Ok(none_run));
+    assert_eq!(v1::netrom::CallStatus::from(none_run), v1::netrom::CallStatus::default());
+}
+
+#[test]
+fn a_timer_with_less_than_no_time_left_is_refused_naming_the_timer() {
+    let early = Some(secs(-1));
+    let ax25 = v1::ax25::CallStatus::default();
+    for (wire, field) in [
+        (v1::ax25::CallStatus { t1_left: early, ..ax25 }, "t1_left"),
+        (v1::ax25::CallStatus { t2_left: early, ..ax25 }, "t2_left"),
+        (v1::ax25::CallStatus { t3_left: early, ..ax25 }, "t3_left"),
+        (v1::ax25::CallStatus { idle_left: early, ..ax25 }, "idle_left"),
+    ] {
+        assert_eq!(refused::<ax25::wire::CallStatus, _>(wire).0, field);
+    }
+    let netrom = v1::netrom::CallStatus::default();
+    for (wire, field) in [
+        (v1::netrom::CallStatus { t1_left: early, ..netrom }, "t1_left"),
+        (v1::netrom::CallStatus { t2_left: early, ..netrom }, "t2_left"),
+        (v1::netrom::CallStatus { busy_left: early, ..netrom }, "busy_left"),
+        (v1::netrom::CallStatus { idle_left: early, ..netrom }, "idle_left"),
+    ] {
+        assert_eq!(refused::<netrom::wire::CallStatus, _>(wire).0, field);
+    }
+}
+
+#[test]
 fn a_rose_calls_status_out_of_range_is_refused_naming_the_field() {
     let status = v1::rose::CallStatus { state: 2, timer_left: None, idle_left: None };
     for (state, why) in [(0, "is absent"), (5, "5 is no state of a call")] {

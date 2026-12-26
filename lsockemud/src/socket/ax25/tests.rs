@@ -7,7 +7,7 @@ use rax25_wire::{Call, Monotonic, Reply};
 use rustix::io::Errno;
 use rustix::process::Uid;
 use urf::ax25::wire::{
-    Caller, ClientPid, Dial, Effective, Ended, Established, Path, Setting, Version,
+    CallStatus, Caller, ClientPid, Dial, Effective, Ended, Established, Path, Setting, Version,
 };
 use urf::packet;
 use urf::packet::calls::{Ax25, Cause, CircuitStatus, Figures, SequenceNumbers};
@@ -1221,6 +1221,33 @@ fn the_info_of_a_circuit_is_the_options_with_its_window_paclen_and_unsent_in_the
     assert_eq!(info, Reply::Done { result: 0, data: SET_CONNECTED[..52].to_vec() });
 }
 
+const TIMERS_RUNNING: CallStatus = CallStatus {
+    t1_left: Some(Duration::from_millis(4200)),
+    t2_left: Some(Duration::from_millis(1700)),
+    t3_left: Some(Duration::from_millis(258_500)),
+    idle_left: Some(Duration::from_secs(119)),
+    tries: 4,
+};
+
+const SET_CONNECTED_TIMERS_RUNNING: [u8; 76] = [
+    12, 0, 0, 0, 3, 0, 0, 0, 5, 0, 0, 0, 4, 0, 0, 0, 3, 0, 0, 0, 1, 0, 0, 0, 0x2c, 1, 0, 0, 2, 1,
+    0, 0, 2, 0, 0, 0, 1, 0, 0, 0, 3, 0, 0, 0, 0, 0, 0, 0, 9, 0, 0, 0, 5, 0, 0, 0, 3, 0, 0, 0, 2, 0,
+    0, 0, 5, 0, 0, 0, 0x80, 0, 0, 0, 4, 0, 0, 0,
+];
+
+#[test]
+fn the_info_of_a_circuit_has_the_time_left_of_its_timers_and_the_retries_from_its_status() {
+    let mut socket = with_options_set(bound_on_vhf());
+    decide(&mut socket, connect(to_n0call()));
+    socket.connected(Asker::Waiting);
+    let status = CircuitStatus { call: Some(TIMERS_RUNNING), ..circuit_status() };
+    let info = socket.circuit_info(InfoForm::Present, &status);
+    assert_eq!(info, Reply::Done { result: 0, data: SET_CONNECTED_TIMERS_RUNNING.to_vec() });
+    let info = socket.circuit_info(InfoForm::Deprecated, &status);
+    let deprecated = SET_CONNECTED_TIMERS_RUNNING[..52].to_vec();
+    assert_eq!(info, Reply::Done { result: 0, data: deprecated });
+}
+
 #[test]
 fn any_other_ioctl_on_an_ax25_socket_is_einval_in_every_state() {
     for mut socket in [text(), bound_on_vhf(), connected(), listening(Ports::Every, 5)] {
@@ -1338,6 +1365,16 @@ fn a_connected_ax25_socket_has_its_circuits_window_paclen_unsent_and_round_trip_
     assert_eq!(line_of(&socket, Some(&status)).as_deref(), Some(expected));
     status.figures.round_trip = Some(Duration::from_millis(3500));
     let expected = "000000000000002a ax0 KZ2X-7 N0CALL-0,G4KLX-0 3 5 3 2 0 5 0 3 0 300 0 2 0 12 3 4 128 9 0 4711\n";
+    assert_eq!(line_of(&socket, Some(&status)).as_deref(), Some(expected));
+}
+
+#[test]
+fn a_connected_ax25_socket_has_the_time_left_of_its_circuits_timers_and_the_retries() {
+    let mut socket = with_options_set(bound_on_vhf());
+    decide(&mut socket, connect(to_n0call()));
+    socket.connected(Asker::Waiting);
+    let status = CircuitStatus { call: Some(TIMERS_RUNNING), ..circuit_status() };
+    let expected = "000000000000002a ax0 KZ2X-7 N0CALL-0,G4KLX-0 3 5 3 2 4 5 1 3 258 300 1 2 3 12 2 4 128 9 0 4711\n";
     assert_eq!(line_of(&socket, Some(&status)).as_deref(), Some(expected));
 }
 

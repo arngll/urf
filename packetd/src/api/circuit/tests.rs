@@ -696,7 +696,7 @@ async fn a_rose_circuits_status_has_its_calls_state_and_the_time_left_of_its_tim
     let now = std::time::Instant::now();
     let run_out = now.checked_sub(Duration::from_secs(1)).unwrap();
     let reported = |state, timer, idle| {
-        let call = Some(session::RoseCall { state, timer, idle });
+        let call = Some(session::Call::Rose(session::RoseCall { state, timer, idle }));
         up.link.report_figures(session::Figures { call, ..session::Figures::default() });
     };
 
@@ -712,6 +712,113 @@ async fn a_rose_circuits_status_has_its_calls_state_and_the_time_left_of_its_tim
         idle_left: None,
     };
     assert_eq!(up.status().await.call, Some(expected));
+}
+
+#[test]
+fn an_ax25_circuits_status_has_the_time_left_of_each_timer_that_runs_and_the_tries() {
+    let now = std::time::Instant::now();
+    let after = |seconds| Some(now + Duration::from_secs(seconds));
+    let left = |seconds| Some(Duration::from_secs(seconds));
+    let none = session::Ax25Call::default();
+    let nothing_left = ax25::wire::CallStatus {
+        t1_left: None,
+        t2_left: None,
+        t3_left: None,
+        idle_left: None,
+        tries: 0,
+    };
+    let cases = [
+        (none, nothing_left),
+        (
+            session::Ax25Call { t1: after(7), tries: 3, ..none },
+            ax25::wire::CallStatus { t1_left: left(7), tries: 3, ..nothing_left },
+        ),
+        (
+            session::Ax25Call { t2: after(1), ..none },
+            ax25::wire::CallStatus { t2_left: left(1), ..nothing_left },
+        ),
+        (
+            session::Ax25Call { t3: after(180), ..none },
+            ax25::wire::CallStatus { t3_left: left(180), ..nothing_left },
+        ),
+        (
+            session::Ax25Call { idle: after(600), ..none },
+            ax25::wire::CallStatus { idle_left: left(600), ..nothing_left },
+        ),
+        (
+            session::Ax25Call { t1: now.checked_sub(Duration::from_secs(1)), tries: 1, ..none },
+            ax25::wire::CallStatus { t1_left: left(0), tries: 1, ..nothing_left },
+        ),
+    ];
+    for (call, status) in cases {
+        assert_eq!(Ax25::call_status(session::Call::Ax25(call), now), Some(status), "{call:?}");
+    }
+}
+
+#[test]
+fn a_netrom_circuits_status_has_the_time_left_of_each_timer_that_runs_and_the_tries() {
+    let now = std::time::Instant::now();
+    let after = |seconds| Some(now + Duration::from_secs(seconds));
+    let left = |seconds| Some(Duration::from_secs(seconds));
+    let none = session::NetromCall::default();
+    let nothing_left = netrom::wire::CallStatus {
+        t1_left: None,
+        t2_left: None,
+        busy_left: None,
+        idle_left: None,
+        tries: 0,
+    };
+    let cases = [
+        (none, nothing_left),
+        (
+            session::NetromCall { t1: after(40), tries: 2, ..none },
+            netrom::wire::CallStatus { t1_left: left(40), tries: 2, ..nothing_left },
+        ),
+        (
+            session::NetromCall { t2: after(1), ..none },
+            netrom::wire::CallStatus { t2_left: left(1), ..nothing_left },
+        ),
+        (
+            session::NetromCall { busy: after(30), ..none },
+            netrom::wire::CallStatus { busy_left: left(30), ..nothing_left },
+        ),
+        (
+            session::NetromCall { idle: after(900), ..none },
+            netrom::wire::CallStatus { idle_left: left(900), ..nothing_left },
+        ),
+    ];
+    for (call, status) in cases {
+        assert_eq!(Netrom::call_status(session::Call::Netrom(call), now), Some(status), "{call:?}");
+    }
+}
+
+#[tokio::test]
+async fn a_circuits_status_has_its_timers_once_its_thread_reports_them() {
+    let on_a_link = ax25_up();
+    assert_eq!(on_a_link.status().await.call, None);
+    let call = Some(session::Call::Ax25(session::Ax25Call { tries: 2, ..Default::default() }));
+    on_a_link.link.report_figures(session::Figures { call, ..session::Figures::default() });
+    let expected = ax25::wire::CallStatus {
+        t1_left: None,
+        t2_left: None,
+        t3_left: None,
+        idle_left: None,
+        tries: 2,
+    };
+    assert_eq!(on_a_link.status().await.call, Some(expected));
+
+    let over_nodes: Up<Netrom> = up(&over_netrom());
+    assert_eq!(over_nodes.status().await.call, None);
+    let call = Some(session::Call::Netrom(session::NetromCall { tries: 3, ..Default::default() }));
+    over_nodes.link.report_figures(session::Figures { call, ..session::Figures::default() });
+    let expected = netrom::wire::CallStatus {
+        t1_left: None,
+        t2_left: None,
+        busy_left: None,
+        idle_left: None,
+        tries: 3,
+    };
+    assert_eq!(over_nodes.status().await.call, Some(expected));
 }
 
 #[tokio::test]

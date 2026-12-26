@@ -62,6 +62,10 @@ fn length() -> impl Strategy<Value = Duration> {
     (0u64..1_000_000, 0u32..1_000_000_000).prop_map(|(s, n)| Duration::new(s, n))
 }
 
+fn time_left() -> impl Strategy<Value = Option<Duration>> {
+    prop::option::of(length())
+}
+
 fn at() -> impl Strategy<Value = jiff::Timestamp> {
     (0i64..4_000_000_000, 0i32..1_000_000_000)
         .prop_map(|(s, n)| jiff::Timestamp::new(s, n).unwrap())
@@ -218,9 +222,7 @@ pub(super) trait Sample: Protocol {
         Just(None).boxed()
     }
 
-    fn call() -> BoxedStrategy<Option<Self::CallStatus>> {
-        Just(None).boxed()
-    }
+    fn call() -> BoxedStrategy<Self::CallStatus>;
 
     fn packets() -> Vec<BoxedStrategy<Self::Packet>> {
         Vec::new()
@@ -248,6 +250,18 @@ pub(super) trait Sample: Protocol {
 }
 
 impl Sample for Ax25 {
+    fn call() -> BoxedStrategy<ax25::wire::CallStatus> {
+        (time_left(), time_left(), time_left(), time_left(), any::<u32>())
+            .prop_map(|(t1_left, t2_left, t3_left, idle_left, tries)| ax25::wire::CallStatus {
+                t1_left,
+                t2_left,
+                t3_left,
+                idle_left,
+                tries,
+            })
+            .boxed()
+    }
+
     fn name() -> BoxedStrategy<ax25::wire::Name> {
         let station = (pattern(), prop::option::of(listed()))
             .prop_map(|(station, lists)| ax25::wire::Role::Station { station, lists });
@@ -426,6 +440,18 @@ fn advertisement() -> impl Strategy<Value = netrom::wire::Advertisement> {
 }
 
 impl Sample for Netrom {
+    fn call() -> BoxedStrategy<netrom::wire::CallStatus> {
+        (time_left(), time_left(), time_left(), time_left(), any::<u32>())
+            .prop_map(|(t1_left, t2_left, busy_left, idle_left, tries)| netrom::wire::CallStatus {
+                t1_left,
+                t2_left,
+                busy_left,
+                idle_left,
+                tries,
+            })
+            .boxed()
+    }
+
     fn packets() -> Vec<BoxedStrategy<netrom::wire::Received>> {
         let received = (at(), any_datagram()).prop_map(|(at, sent)| netrom::wire::Received {
             at,
@@ -542,16 +568,14 @@ fn rose_digipeaters() -> impl Strategy<Value = rose::wire::Digipeaters> {
 }
 
 impl Sample for Rose {
-    fn call() -> BoxedStrategy<Option<rose::wire::CallStatus>> {
-        let left = || prop::option::of(length());
-        let status = (one_of::<rose::wire::CallState>(), left(), left()).prop_map(
-            |(state, timer_left, idle_left)| rose::wire::CallStatus {
+    fn call() -> BoxedStrategy<rose::wire::CallStatus> {
+        (one_of::<rose::wire::CallState>(), time_left(), time_left())
+            .prop_map(|(state, timer_left, idle_left)| rose::wire::CallStatus {
                 state,
                 timer_left,
                 idle_left,
-            },
-        );
-        prop::option::of(status).boxed()
+            })
+            .boxed()
     }
 
     fn name() -> BoxedStrategy<rose::wire::Name> {
@@ -903,7 +927,7 @@ fn protocol_objects<P: Sample>() -> impl Strategy<Value = ProtocolObjects<P>> {
         at(),
         P::established(),
         figures(),
-        P::call(),
+        prop::option::of(P::call()),
         prop::option::of(any_cause(P::ended())),
     )
         .prop_map(

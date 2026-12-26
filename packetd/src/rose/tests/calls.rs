@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 use urf::rose::wire::CallState;
 
 use super::*;
-use crate::session::{Reader, RoseCall};
+use crate::session::{Call, Reader, RoseCall};
 
 const T1: Duration = Duration::from_secs(200);
 const T2: Duration = Duration::from_secs(180);
@@ -20,8 +20,8 @@ fn placed_with_an_idle_timeout() -> (super::super::Rose, Neighbor, Reader, crate
     (rose, r, reader, writer)
 }
 
-fn in_state(state: CallState, timer: Option<Instant>, idle: Option<Instant>) -> RoseCall {
-    RoseCall { state, timer, idle }
+fn in_state(state: CallState, timer: Option<Instant>, idle: Option<Instant>) -> Call {
+    Call::Rose(RoseCall { state, timer, idle })
 }
 
 #[test]
@@ -77,12 +77,14 @@ fn a_session_is_told_the_neighbor_and_channel_of_each_request_and_t1_starts_agai
     let _other = place_call(&mut rose);
     let (mut reader, _writer) = place_call(&mut rose);
     assert_eq!(told(&mut reader), vec![requested_on(r.via, 2, 0x01A5), linked(r.via)]);
-    assert_eq!(reader.figures().call.and_then(|call| call.timer), Some(rose.now + T1));
+    let awaiting = in_state(CallState::AwaitingCallAccepted, Some(rose.now + T1), None);
+    assert_eq!(reader.figures().call, Some(awaiting));
 
     rose.now += SECOND;
     r.sends(&mut rose, &on(lci(2), clear_request(Cause::OutOfOrder)));
     assert_eq!(told(&mut reader), vec![requested_on(m.via, 1, 0x01A5), linked(m.via)]);
-    assert_eq!(reader.figures().call.and_then(|call| call.timer), Some(rose.now + T1));
+    let awaiting = in_state(CallState::AwaitingCallAccepted, Some(rose.now + T1), None);
+    assert_eq!(reader.figures().call, Some(awaiting));
 }
 
 #[test]

@@ -3989,6 +3989,18 @@ fn a_link_counts_its_tries_while_recovering_and_none_when_down() {
 }
 
 #[test]
+fn a_link_being_released_counts_the_tries_of_its_disc() {
+    let mut ctx = link_context();
+    let link = connected_link(&mut ctx);
+    let (link, _) = link.handle(&mut ctx, Event::T1Expired);
+    let (link, _) = link.handle(&mut ctx, Event::DisconnectRequest);
+    assert!(matches!(link, Link::AwaitingRelease(_)), "{link}");
+    assert_eq!(link.tries(), 0);
+    let (link, _) = link.handle(&mut ctx, Event::T1Expired);
+    assert_eq!(link.tries(), 1);
+}
+
+#[test]
 fn a_link_settling_hands_data_back_and_lets_a_timer_lie() {
     let (link, mut ctx, _) = refused_with_a_lifetime(Duration::from_millis(450));
     let (link, effects) = send(link, &mut ctx);

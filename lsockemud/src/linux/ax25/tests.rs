@@ -7,7 +7,7 @@ use proptest::collection::vec;
 use proptest::prelude::*;
 use rustix::io::Errno;
 use rustix::process::Uid;
-use urf::ax25::wire::{Ended, NotConnected, Path, Setting, Version};
+use urf::ax25::wire::{CallStatus, Ended, NotConnected, Path, Setting, Version};
 use urf::monitor::Hop;
 use urf::packet::calls::Cause;
 use urf::packet::wire::{Bounded, Local};
@@ -655,18 +655,43 @@ const INFO: Info = Info {
     sequence: SequenceNumbers { send: 5, receive: 3, acknowledged: 2 },
     paclen: 256,
     window: 4,
+    running: Running { retries: 6, t1: 4, t2: 1, t3: 299, idle: 2 },
 };
 
 const INFO_WRITTEN: [u8; 76] = [
-    12, 0, 0, 0, 0, 0, 0, 0, 5, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0x2c, 1, 0, 0, 0, 0,
-    0, 0, 3, 0, 0, 0, 0, 0, 0, 0, 3, 0, 0, 0, 0, 0, 0, 0, 7, 0, 0, 0, 5, 0, 0, 0, 3, 0, 0, 0, 2, 0,
-    0, 0, 5, 0, 0, 0, 0, 1, 0, 0, 4, 0, 0, 0,
+    12, 0, 0, 0, 6, 0, 0, 0, 5, 0, 0, 0, 4, 0, 0, 0, 2, 0, 0, 0, 1, 0, 0, 0, 0x2c, 1, 0, 0, 0x2b,
+    1, 0, 0, 3, 0, 0, 0, 2, 0, 0, 0, 3, 0, 0, 0, 0, 0, 0, 0, 7, 0, 0, 0, 5, 0, 0, 0, 3, 0, 0, 0, 2,
+    0, 0, 0, 5, 0, 0, 0, 0, 1, 0, 0, 4, 0, 0, 0,
 ];
 
 const INFO_DEPRECATED_WRITTEN: [u8; 52] = [
-    12, 0, 0, 0, 0, 0, 0, 0, 5, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0x2c, 1, 0, 0, 0, 0,
-    0, 0, 3, 0, 0, 0, 0, 0, 0, 0, 3, 0, 0, 0, 0, 0, 0, 0, 7, 0, 0, 0,
+    12, 0, 0, 0, 6, 0, 0, 0, 5, 0, 0, 0, 4, 0, 0, 0, 2, 0, 0, 0, 1, 0, 0, 0, 0x2c, 1, 0, 0, 0x2b,
+    1, 0, 0, 3, 0, 0, 0, 2, 0, 0, 0, 3, 0, 0, 0, 0, 0, 0, 0, 7, 0, 0, 0,
 ];
+
+const NOT_RUNNING: CallStatus =
+    CallStatus { t1_left: None, t2_left: None, t3_left: None, idle_left: None, tries: 0 };
+
+#[test]
+fn a_timer_that_runs_is_in_whole_seconds_and_the_idle_timer_in_whole_minutes() {
+    let status = CallStatus {
+        t1_left: Some(Duration::from_millis(3900)),
+        t2_left: Some(Duration::from_millis(1500)),
+        t3_left: Some(Duration::from_millis(179_999)),
+        idle_left: Some(Duration::from_secs(599)),
+        tries: 3,
+    };
+    let expected = Running { retries: 2, t1: 3, t2: 1, t3: 179, idle: 9 };
+    assert_eq!(Running::from(status), expected);
+}
+
+#[test]
+fn a_timer_that_does_not_run_is_0_and_the_first_try_of_a_frame_is_no_retry() {
+    for tries in [0, 1] {
+        let none = Running { retries: 0, t1: 0, t2: 0, t3: 0, idle: 0 };
+        assert_eq!(Running::from(CallStatus { tries, ..NOT_RUNNING }), none, "{tries}");
+    }
+}
 
 #[test]
 fn siocax25getinfo_and_the_old_number_name_the_present_form_and_the_deprecated_one() {
@@ -717,6 +742,7 @@ fn the_info_of_options_never_set_is_the_kernels_defaults() {
         sequence: SequenceNumbers::default(),
         paclen: 256,
         window: 2,
+        running: Running::default(),
     };
     assert_eq!(Info::new(&CircuitOptions::default(), DataLink::AwaitingConnection), expected);
 }
@@ -744,6 +770,7 @@ fn the_info_of_options_set_gives_t1_t2_and_t3_in_seconds_and_idle_in_minutes() {
         sequence: SequenceNumbers::default(),
         paclen: 128,
         window: 5,
+        running: Running::default(),
     };
     assert_eq!(Info::new(&values, DataLink::Disconnected), expected);
 }
@@ -761,8 +788,10 @@ fn any_info() -> impl Strategy<Value = Info> {
     let sequence = any::<(u8, u8, u8)>()
         .prop_map(|(send, receive, acknowledged)| SequenceNumbers { send, receive, acknowledged });
     let sizes = (any::<u32>(), any::<u32>(), any::<u32>());
-    (figures, any_data_link(), sizes, sequence).prop_map(
-        |((n2, t1, t2, t3, idle), data_link, (snd_q, paclen, window), sequence)| Info {
+    let running = any::<(u32, u32, u32, u32, u32)>()
+        .prop_map(|(retries, t1, t2, t3, idle)| Running { retries, t1, t2, t3, idle });
+    (figures, any_data_link(), sizes, sequence, running).prop_map(
+        |((n2, t1, t2, t3, idle), data_link, (snd_q, paclen, window), sequence, running)| Info {
             n2,
             t1,
             t2,
@@ -773,6 +802,7 @@ fn any_info() -> impl Strategy<Value = Info> {
             sequence,
             paclen,
             window,
+            running,
         },
     )
 }

@@ -757,7 +757,7 @@ fn link_lifecycle_connect_disconnect() {
 // the session stops reading rather than buffering without bound.
 // -----------------------------------------------------------------
 
-use crate::session::{self, Closed, Received, Reset};
+use crate::session::{self, Ax25Call, Call, Closed, Received, Reset};
 use urf::station::testing::id;
 use urf_protocol::ax25::Pid;
 
@@ -4115,12 +4115,70 @@ fn what_is_sent_again_is_counted_against_the_station_it_goes_to_next() {
     assert_eq!(retransmissions(&lt), 2);
 }
 
+const T2: Duration = Duration::from_millis(500);
+const T3: Duration = Duration::from_secs(180);
+
+fn with_a_t1_of_3_s() -> LinkParams {
+    LinkParams { baud_rate: NonZeroU32::new(9600).unwrap(), ..test_link_params() }
+}
+
+#[test]
+fn a_session_is_given_the_timers_that_run_on_its_link_and_the_tries_of_what_awaits_an_answer() {
+    let (mut lt, frame_tx, _port_rx, session) = connected_with_session_speaking(with_a_t1_of_3_s());
+    let start = Instant::now();
+    let after = |seconds| start + Duration::from_secs(seconds);
+    let given = || match session.figures().call {
+        Some(Call::Ax25(call)) => call,
+        other => panic!("an AX.25 link's timers, not {other:?}"),
+    };
+
+    frame_tx.send(&i_frame(0, b"hello")).unwrap();
+    stepped(&mut lt, start);
+    let idle = Some(start + KILL_TIMEOUT);
+    let heard = Ax25Call { t1: None, t2: Some(start + T2), t3: Some(start + T3), idle, tries: 0 };
+    assert_eq!(given(), heard);
+
+    assert!(lt.step(Woke::Timeout, start + T2));
+    assert_eq!(given(), Ax25Call { t2: None, ..heard });
+
+    session.send(Pid::NoLayer3, Bytes::from_static(b"one")).unwrap();
+    stepped(&mut lt, after(1));
+    let idle = Some(after(1) + KILL_TIMEOUT);
+    let sent = Ax25Call { t1: Some(after(4)), t2: None, t3: None, idle, tries: 1 };
+    assert_eq!(given(), sent);
+
+    assert!(lt.step(Woke::Timeout, after(4)));
+    assert_eq!(given(), Ax25Call { t1: Some(after(7)), tries: 2, ..sent });
+    assert!(lt.step(Woke::Timeout, after(7)));
+    assert_eq!(given(), Ax25Call { t1: Some(after(10)), tries: 3, ..sent });
+
+    let nr = Seq::new(1, Modulus::Mod8).unwrap();
+    let answer = Frame::response_s(id("NJ7P"), id("N7LEM"), SupervisoryKind::Rr, nr, Final::Final);
+    frame_tx.send(&answer).unwrap();
+    stepped(&mut lt, after(8));
+    let quiet = Ax25Call { t1: None, t2: None, t3: Some(after(8) + T3), idle, tries: 0 };
+    assert_eq!(given(), quiet);
+}
+
+#[test]
+fn a_link_with_no_idle_timeout_gives_its_session_no_idle_timer() {
+    let (mut lt, frame_tx, _port_rx, session) = connected_with_session();
+    assert_eq!(answered(&mut lt, Ask::Set(Setting::Idle(None))), Some(Setting::Idle(None)));
+    let start = Instant::now();
+    frame_tx.send(&i_frame(0, b"hello")).unwrap();
+    stepped(&mut lt, start);
+    let call =
+        Ax25Call { t1: None, t2: Some(start + T2), t3: Some(start + T3), idle: None, tries: 0 };
+    assert_eq!(session.figures().call, Some(Call::Ax25(call)));
+}
+
 #[test]
 fn a_session_is_given_the_figures_of_its_link() {
     use urf::packet::calls::SequenceNumbers;
 
     use crate::session::{Figures, Frames, Sending};
-    let (mut lt, frame_tx, _port_rx, mut session) = connected_with_session();
+    let (mut lt, frame_tx, _port_rx, mut session) =
+        connected_with_session_speaking(with_a_t1_of_3_s());
     assert_eq!(session.try_recv(), Some(up()));
     let start = Instant::now();
     let after = |seconds| start + Duration::from_secs(seconds);
@@ -4143,7 +4201,13 @@ fn a_session_is_given_the_figures_of_its_link() {
         },
         link: Some(v20()),
         paclen: Bounded::new(256),
-        call: None,
+        call: Some(Call::Ax25(Ax25Call {
+            t1: Some(after(3)),
+            t2: Some(start + T2),
+            t3: None,
+            idle: Some(start + KILL_TIMEOUT),
+            tries: 1,
+        })),
         through: None,
         resets: 0,
         closed: None,
@@ -4161,6 +4225,13 @@ fn a_session_is_given_the_figures_of_its_link() {
             sequence: SequenceNumbers { send: 2, receive: 1, acknowledged: 1 },
             ..both_out.sending
         },
+        call: Some(Call::Ax25(Ax25Call {
+            t1: Some(after(6)),
+            t2: Some(start + T2),
+            t3: None,
+            idle: Some(start + KILL_TIMEOUT),
+            tries: 1,
+        })),
         ..both_out
     };
     assert_eq!(session.figures(), one_acknowledged);
@@ -4179,7 +4250,14 @@ fn a_session_is_given_the_figures_of_its_link() {
     frame_tx.send(&ahead).unwrap();
     stepped(&mut lt, after(4));
     let frames = Frames { sent: 5, again: 1, received: 5, rejects: 1, heard: Some(after(4)) };
-    assert_eq!(session.figures(), Figures { frames, ..one_acknowledged });
+    let call = Some(Call::Ax25(Ax25Call {
+        t1: Some(after(13)),
+        t2: Some(after(4) + T2),
+        t3: None,
+        idle: Some(start + KILL_TIMEOUT),
+        tries: 1,
+    }));
+    assert_eq!(session.figures(), Figures { frames, call, ..one_acknowledged });
 
     frame_tx.send(&peer_says(SupervisoryKind::Rnr, 2)).unwrap();
     stepped(&mut lt, after(5));

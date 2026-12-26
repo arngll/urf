@@ -1971,7 +1971,7 @@ fn a_session_is_told_the_link_its_circuit_is_on_when_its_route_changes_and_keeps
 fn a_session_is_given_the_figures_of_its_circuit() {
     use urf::packet::calls::SequenceNumbers;
 
-    use session::{Figures, Frames, Sending};
+    use session::{Call, Figures, Frames, NetromCall, Sending};
     let (mut router, small, _large, _frames) = test_router();
     let via = Via { id: id("VK2AAA"), port: small };
     let (_to_a, link) = session::attach();
@@ -2007,7 +2007,11 @@ fn a_session_is_given_the_figures_of_its_circuit() {
         },
         link: None,
         paclen: None,
-        call: None,
+        call: Some(Call::Netrom(NetromCall {
+            t1: Some(start + Duration::from_secs(10)),
+            tries: 1,
+            ..NetromCall::default()
+        })),
         through: Some(link_to(via)),
         resets: 0,
         closed: None,
@@ -2025,6 +2029,7 @@ fn a_session_is_given_the_figures_of_its_circuit() {
             sequence: SequenceNumbers { send: 3, receive: 0, acknowledged: 2 },
             ..window_full.sending
         },
+        call: Some(Call::Netrom(NetromCall { t1: at(13), tries: 1, ..NetromCall::default() })),
         ..window_full
     };
     assert_eq!(caller.figures(), all_out);
@@ -2037,6 +2042,61 @@ fn a_session_is_given_the_figures_of_its_circuit() {
     hears(&mut router, 5, says(0, 3, Opcode::Information), b"next");
     let numbers = SequenceNumbers { send: 3, receive: 2, acknowledged: 3 };
     assert_eq!(caller.figures().sending.sequence, numbers);
+}
+
+#[test]
+fn a_session_is_given_the_timers_that_run_on_its_circuit_and_the_tries_of_what_awaits_an_answer() {
+    use session::{Call as Status, NetromCall};
+    let (mut router, small, _large, _frames) = test_router();
+    let via = Via { id: id("VK2AAA"), port: small };
+    let (_to_a, link) = session::attach();
+    router.links.adopt(link_to(via), link, || None);
+    let settings = Settings::new(vec![
+        Setting::T1(Duration::from_secs(20)),
+        Setting::Busy(Duration::from_secs(30)),
+        Setting::Idle(Some(Duration::from_secs(60))),
+    ])
+    .unwrap();
+    let start = router.now;
+    let at = |seconds| Some(start + Duration::from_secs(seconds));
+    let call = Call { settings, ..calling(via.id, id("N7LEM")) };
+    let (_, caller) = places(&mut router, call);
+    let circuit = *router.served.keys().next().expect("the circuit is served");
+    let given = || match caller.figures().call {
+        Some(Status::Netrom(call)) => call,
+        other => panic!("a NET/ROM circuit's timers, not {other:?}"),
+    };
+    let none = NetromCall::default();
+    assert_eq!(given(), NetromCall { t1: at(20), tries: 1, ..none });
+
+    let hears = |router: &mut Router, seconds, header: TransportHeader, info: &[u8]| {
+        router.now = start + Duration::from_secs(seconds);
+        let network = NetworkHeader::new(via.id.into(), id("NJ7P-1").into(), 7);
+        router.on_local(via, &Frame::new(network, &header, info));
+    };
+    let says = |tx, rx, opcode| TransportHeader::new(circuit.index, circuit.id, tx, rx, opcode);
+    hears(&mut router, 1, says(5, 9, Opcode::ConnectAck), &[2]);
+    assert_eq!(given(), NetromCall { idle: at(61), ..none });
+
+    let one = Request::Data { pid: Pid::NoLayer3, data: Bytes::from_static(b"one") };
+    let written = start + Duration::from_secs(2);
+    assert!(router.step(Picked::Session(circuit, Ok(one)), written));
+    assert_eq!(given(), NetromCall { t1: at(22), idle: at(62), tries: 1, ..none });
+
+    router.now = start + Duration::from_secs(22);
+    router.fire_timers();
+    assert_eq!(given(), NetromCall { t1: at(62), idle: at(62), tries: 2, ..none });
+
+    let choked = says(0, 1, Opcode::InformationAck).with_flags(false, false, true);
+    hears(&mut router, 23, choked, &[]);
+    assert_eq!(given(), NetromCall { busy: at(53), idle: at(62), ..none });
+
+    hears(&mut router, 24, says(0, 1, Opcode::Information), b"hello");
+    assert_eq!(given(), NetromCall { t2: at(25), idle: at(84), ..none });
+
+    router.now = start + Duration::from_secs(25);
+    router.fire_timers();
+    assert_eq!(given(), NetromCall { idle: at(84), ..none });
 }
 
 #[test]

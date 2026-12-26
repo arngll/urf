@@ -9,7 +9,7 @@ use urf::ax25::wire::NeighborLinked;
 use urf::netrom;
 use urf::netrom::routing::Quality;
 use urf::netrom::testing::alias;
-use urf::netrom::wire::{Address, Advertisement, Called, Caller, Dial, Ended, Setting};
+use urf::netrom::wire::{Address, Advertisement, CallStatus, Called, Caller, Dial, Ended, Setting};
 use urf::packet;
 use urf::packet::calls::{Bind, Cause, CircuitStatus, Figures, SequenceNumbers};
 use urf::packet::link::{Link as Medium, Medium as Wire};
@@ -799,6 +799,20 @@ fn a_connected_netrom_socket_has_its_circuits_window_and_unsent_from_its_status_
     assert_eq!(line_of(&socket, Some(&circuit_status())).as_deref(), Some(expected));
     let expected = "KZ2X-2    G4KLX-0   KZ2X-2    nr0  00/00 00/00  3   0   0   0   0/120  0/05   0/180   0/000  0/03   4     0     0 4711\n";
     assert_eq!(line_of(&socket, None).as_deref(), Some(expected));
+}
+
+#[test]
+fn a_connected_netrom_socket_has_the_time_left_of_its_circuits_timers_and_the_retries() {
+    let call = CallStatus {
+        t1_left: Some(Duration::from_millis(97_900)),
+        t2_left: Some(Duration::from_millis(1200)),
+        busy_left: Some(Duration::from_secs(150)),
+        idle_left: Some(Duration::from_secs(720)),
+        tries: 3,
+    };
+    let status = CircuitStatus { call: Some(call), ..circuit_status() };
+    let expected = "KZ2X-2    G4KLX-0   KZ2X-2    nr0  00/00 00/00  3 200  17 198  97/120  1/05 150/180  12/000  2/03   7   100     0 4711\n";
+    assert_eq!(line_of(&connected(), Some(&status)).as_deref(), Some(expected));
 }
 
 #[test]

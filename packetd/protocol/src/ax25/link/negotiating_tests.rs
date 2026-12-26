@@ -464,3 +464,13 @@ fn every_event_but_an_answer_leaves_the_negotiation_as_it_is() {
         assert_eq!((link.to_string().as_str(), effects), ("Negotiating", Effects::EMPTY));
     }
 }
+
+#[test]
+fn a_link_that_asks_an_xid_counts_the_tries_of_the_xid() {
+    let mut ctx = station(Version::Auto);
+    let link = negotiating(&mut ctx);
+    assert_eq!(link.tries(), 0);
+    let (link, _) = link.handle(&mut ctx, Event::T1Expired);
+    assert_eq!(link.to_string(), "Negotiating");
+    assert_eq!(link.tries(), 1);
+}
