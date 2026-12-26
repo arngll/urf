@@ -289,11 +289,10 @@ the terminal has gone, or when the session has been idle for its limit.
 Output that moves during the wait is activity here as well.  A session
 whose text the terminal did not take ends, and does not go back to an
 earlier mode, because that mode could not write to the terminal either.  A
-call the user had placed is hung up with it.  The user never waits for the
-called station to take what they typed: a task of its own ends the call,
-by this rule too ([rf-calls](rf-calls.md), "Ending").  FBB and ABTP write to a
-partner by the same rule, so the mode ends at the limit when the partner has
-stopped reading, and the messages it had not acknowledged stay queued.  The
+call the user had placed is hung up with it, and packetd sees to it that the
+called station gets what the user typed ([rf-calls](rf-calls.md), "Ending").
+FBB and ABTP write to a partner by the same rule, so the mode ends at the
+limit when the partner has stopped reading, and the messages it had not acknowledged stay queued.  The
 protocol code they share with `rfmsgsfwd` and `relay` has no limit of its
 own, and leaves it to the link that each program gives it
 ([forward-session](../../messagesd/design/forward-session.md)).
@@ -311,13 +310,15 @@ the text still queued the flush fails instead, so the session does not take
 the text for delivered, and `READ` leaves the message unread.  If the caller
 stops reading, the flush waits, and the session goes idle at its limit.
 
-When the last mode has ended, some of what it said may still be on its way,
-and the session waits for that too before it hangs up (`State::drain`).  The
-idle time starts again when the mode ends, so that a caller who has just been
-told `Timeout` is given the time to receive it.  From then on the rule is the
-same as in a mode: the wait goes on for as long as output moves, and ends when
-the caller has everything, or when nothing has moved for the limit.  A caller
-who has stopped reading therefore does not keep `ubbnode` running.
+When the last mode has ended, some of what it said may still be on its way.
+The session waits until that has left the process: until packetd has it, on a
+circuit of `ubbnode`'s own ([rf-calls](rf-calls.md), "Ending"), or until the
+program that relays the session has written it to the caller's connection
+(`State::drain`).  The idle time starts again when the mode ends, so that a
+caller who has just been told `Timeout` is given the time to receive it.  From
+then on the rule is the same as in a mode: the wait goes on for as long as
+output moves, and ends when nothing has moved for the limit.  A caller who has
+stopped reading therefore does not keep `ubbnode` running.
 
 ### Initial mode selection
 

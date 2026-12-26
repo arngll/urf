@@ -91,7 +91,7 @@ async fn write<P: Carries>(
             }
         }
     }
-    writer.disconnect(None).await;
+    writer.leave(None).await;
 }
 
 async fn abort<P: Carries>(writer: packet::Writer<P>, ending: Ending) {

@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use urf::circuit::{Delivered, Idle, Output, Sender};
+use urf::circuit::{Delivered, Idle, Output};
 use urf_term::{Error, Tty};
 
 use super::State;
@@ -42,15 +42,6 @@ impl State {
         self.delivered(self.output(tty)).await
     }
 
-    pub(crate) async fn hang_up(
-        &self,
-        circuit: &Sender,
-        closed: impl Future<Output = ()>,
-    ) -> Result<(), Stopped> {
-        let output = Output::of(self.outbound.clone());
-        Ok(circuit.hang_up(output, closed, self.last_activity, self.idle_timeout).await?)
-    }
-
     pub(crate) async fn unless_idle<T>(
         &mut self,
         output: Output,
@@ -61,6 +52,10 @@ impl State {
 
     async fn delivered(&mut self, output: Output) -> Result<Delivered, Stopped> {
         Ok(output.delivered(&mut self.last_activity, self.idle_timeout).await?)
+    }
+
+    pub(crate) fn circuit_output(&self) -> Output {
+        Output::of(self.outbound.clone())
     }
 
     pub(crate) fn output(&self, tty: &Tty) -> Output {

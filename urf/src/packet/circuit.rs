@@ -61,6 +61,7 @@ pub enum Unsent {
 enum Asker<P: Calls> {
     Option(oneshot::Sender<Result<P::Setting, OptionRefused>>),
     Interrupt(oneshot::Sender<P::Interrupted>),
+    Disconnect(oneshot::Sender<()>),
 }
 
 enum Packet<P: Calls> {
@@ -92,7 +93,7 @@ impl<P: Calls> From<Packet<P>> for AttachRequest<P> {
 enum Write<P: Calls> {
     Packet(Packet<P>),
     Control(Control<P>, Asker<P>),
-    Disconnect(Option<P::Clear>),
+    Disconnect(Option<P::Clear>, oneshot::Sender<()>),
 }
 
 struct Descriptor<P: Calls> {
@@ -247,7 +248,17 @@ impl<P: Calls> Writer<P> {
     }
 
     pub async fn disconnect(&self, clear: Option<P::Clear>) {
-        let _ = self.writes.send(Write::Disconnect(clear)).await;
+        self.disconnecting(clear).await;
+    }
+
+    pub async fn leave(&self, clear: Option<P::Clear>) {
+        let _ = self.disconnecting(clear).await.await;
+    }
+
+    async fn disconnecting(&self, clear: Option<P::Clear>) -> oneshot::Receiver<()> {
+        let (asker, answer) = oneshot::channel();
+        let _ = self.writes.send(Write::Disconnect(clear, asker)).await;
+        answer
     }
 
     pub async fn abort(&self, clear: Option<P::Clear>) {
@@ -423,7 +434,10 @@ impl<P: Calls> Attachment<P> {
                 self.asked.push_back(asker);
                 AttachRequest::Control(control)
             }
-            Some(Write::Disconnect(clear)) => self.disconnect(clear),
+            Some(Write::Disconnect(clear, asker)) => {
+                self.asked.push_back(Asker::Disconnect(asker));
+                self.disconnect(clear)
+            }
             None => self.disconnect(None),
         }
     }
@@ -451,10 +465,9 @@ impl<P: Calls> Attachment<P> {
     }
 
     fn answered(&mut self, response: Response<P>) {
-        if matches!(response, Response::Disconnecting) {
-            return;
-        }
         match (self.asked.pop_front(), response) {
+            (Some(Asker::Disconnect(asker)), Response::Disconnecting) => drop(asker.send(())),
+            (None, Response::Disconnecting) => {}
             (Some(Asker::Option(asker)), Response::Option(setting)) => {
                 drop(asker.send(Ok(setting)))
             }

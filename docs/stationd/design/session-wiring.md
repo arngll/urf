@@ -262,12 +262,16 @@ has no CTEXT.
 - **User BYE:** the session calls `circuit.disconnect()`, which cancels
   the token.  The writer sends `Disconnect`, and packetd disconnects the
   link.
-- **Abort:** a program that ends a circuit and then exits calls
-  `Circuit::hang_up`, or `Sender::hang_up` if it has split the circuit.  This
-  asks for the disconnect and waits until the circuit has closed.  When
-  nothing has moved for the idle limit that the program gives, it calls
-  `Sender::abort`, and packetd discards what is queued and closes the circuit
-  at once.
+- **Leaving:** a program that ends a circuit and then exits calls
+  `Circuit::leave`, or `Sender::leave` if it has split the circuit.  This asks
+  for the disconnect and returns once packetd has answered it, and so has
+  everything that was sent before it.  packetd then ends the circuit without
+  the program.
+- **Abort:** a program that must know that the circuit has closed before it
+  exits calls `Circuit::hang_up`, or `Sender::hang_up`.  This asks for the
+  disconnect and waits until the circuit has closed.  When nothing has moved
+  for the idle limit that the program gives, it calls `Sender::abort`, and
+  packetd discards what is queued and closes the circuit at once.
 - **packetd gone:** the circuit ends without a cause from packetd, and
   `recv()` returns `Received::Closed` with `DaemonFailure`.
 

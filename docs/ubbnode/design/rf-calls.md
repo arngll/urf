@@ -164,33 +164,26 @@ fails and the session returns.  A session that has not returned within
 five seconds, because it is busy with something that does not read, is
 abandoned.
 
-When the user leaves, the last lines may still be on their way.
-`ubbnode` waits until the caller's station has acknowledged them, asks
-packetd to disconnect the circuit, and exits when packetd reports the
-circuit closed.  A caller who has stopped reading acknowledges nothing, so
-the first wait also ends when no output has moved for the session's idle
-limit ([session-modes](session-modes.md), "When a session is idle").
-`ubbnode` then aborts the circuit instead, because packetd carries out a
-disconnect only once the far station has acknowledged what was written, and
-that may never happen.  On an abort packetd discards what is queued and
-closes the circuit at once.  `ubbnode` waits for it to close and exits.
-The same limit applies if the caller has everything and the circuit still
-does not close.
+When the user leaves, the last lines may still be on their way.  packetd
+delivers them.  Asked to disconnect a circuit, it sends what was written
+first and waits for the far station to acknowledge it, and it bounds that
+wait itself: a station that takes nothing more is given up after N2 polls
+([ax25-netrom-architecture](../../packetd/design/ax25-netrom-architecture.md)).
+So `ubbnode` asks for the disconnect and exits
+(`urf::circuit::Sender::leave`).  It waits only until packetd has the last
+of the output and the request, because what is still in the process when it
+exits is lost.  packetd accepts no more than it has room for, so for a
+caller with a great deal still to come this can take some time.  The wait
+ends when no output has moved for the session's idle limit
+([session-modes](session-modes.md), "When a session is idle").
 
-A call that the user placed ends by the same rule, `urf::circuit`'s
-`hang_up`, but the user does not wait for it.  When they leave the call,
-`Placed::leave` gives its circuit to a task and the session goes on.  The
-task asks packetd for the disconnect and waits until the called station has
-acknowledged what the user typed.  If nothing has moved for the session's
-idle limit, counted from when the user left, the task aborts the circuit.
+A call that the user placed ends in the same way (`Placed::leave`).  The
+user is back at the prompt as soon as packetd has what they typed and the
+request, which is at once unless the called station has stopped reading and
+packetd has no room for more.  After five seconds the session goes on
+without waiting for such a station, and what packetd had no room for is sent
+if the station makes room before the session ends.
 
-The process has to outlive that task.  If it exited first, packetd would
-end the circuit in the orderly way, as it does for any client that goes, and
-a called station that takes nothing would keep the link up.  `ubbnode`
-therefore hangs up on its user first, and then waits for the calls that are
-still ending (`Calls::hung_up`), which takes no longer than the idle limit
-unless output is still moving.  A user who called over the air has been
-disconnected by then.  For a user on `telnet`, `ssh` or `webd` it is the
-exit of `ubbnode` that ends the connection, so if they end the session while
-a call is still ending, their connection stays open until the call has ended
-or they close it themselves.
+A user on `telnet`, `ssh` or `webd` is disconnected when `ubbnode` exits.
+Nothing in `ubbnode` waits for a placed call to close, so their connection
+ends with their session, whatever becomes of the calls they placed.

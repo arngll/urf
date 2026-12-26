@@ -39,7 +39,6 @@ pub(crate) struct Carried {
     sender: Sender,
     hearing: AbortHandle,
     hung_up: CancellationToken,
-    over: CancellationToken,
 }
 
 pub(crate) async fn handed(
@@ -47,14 +46,14 @@ pub(crate) async fn handed(
     monitor: broadcast::Sender<Event>,
 ) -> anyhow::Result<Terminal> {
     let connection = urf::stationd::handed_connection()?;
-    let handed::Call { info, circuit, over, protocol, .. } =
+    let handed::Call { info, circuit, protocol, .. } =
         handed::Call::answer(connection, monitor).await?;
     let outbound = circuit.outbound();
     let tty::Attachment { reader, writer, sender, hung_up, hearing } =
         tty::attach(circuit, tty::Terminal::radio(hold));
     Ok(Terminal {
         tty: Tty::new(reader, writer),
-        line: Line::Circuit(Carried { sender, hearing, hung_up, over }),
+        line: Line::Circuit(Carried { sender, hearing, hung_up }),
         outbound,
         link: Link::of(&info),
         protocol: info.protocol,
@@ -98,12 +97,18 @@ impl Line {
     }
 
     pub(crate) async fn hang_up(self, tty: &Tty, state: &mut State) {
-        let drained = state.drain(tty).await.map(drop);
         let ended = match self {
-            Self::Relayed => drained,
-            Self::Circuit(Carried { sender, hearing, over, .. }) => {
-                hearing.abort();
-                state.hang_up(&sender, over.cancelled()).await
+            Self::Relayed => state.drain(tty).await.map(drop),
+            Self::Circuit(Carried { sender, hearing, .. }) => {
+                state.touch();
+                let output = state.circuit_output();
+                let leaving = async {
+                    let flushed = tty.writer().flush().await;
+                    hearing.abort();
+                    sender.leave().await;
+                    flushed
+                };
+                state.unless_idle(output, leaving).await
             }
         };
         if let Err(stopped) = ended {

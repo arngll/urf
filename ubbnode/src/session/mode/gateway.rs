@@ -142,7 +142,7 @@ impl Mode for GatewayMode {
     async fn run(&mut self, tty: &mut Tty, state: &mut State) -> Option<Leave> {
         let mut placed = self.placed.take()?;
         let left = Self::connected(&mut placed.circuit, tty, state).await;
-        placed.leave(state.idle_timeout).await;
+        placed.leave().await;
         log::debug!("gateway run: relay returned {left:?}");
         left
     }

@@ -2,7 +2,6 @@
 
 use std::collections::BTreeSet;
 use std::sync::Arc;
-use std::time::Duration;
 
 use bytes::Bytes;
 use tokio::sync::mpsc;
@@ -272,7 +271,7 @@ async fn a_call_placed_is_listed_on_its_session_until_the_user_leaves_it() {
             port: None,
         })
     );
-    let left = placed.leave(Duration::from_secs(300));
-    tokio::time::timeout(Duration::from_secs(10), left).await.unwrap();
+    drop(far);
+    placed.leave().await;
     assert_eq!(sessions.list().await.unwrap()[0].placed, None);
 }

@@ -146,6 +146,11 @@ impl Sender {
         self.ending.disconnect();
     }
 
+    pub async fn leave(&self) {
+        self.disconnect();
+        self.tx.closed().await;
+    }
+
     pub fn abort(&self) {
         self.ending.abort();
     }
@@ -254,6 +259,12 @@ impl Circuit {
 
     pub async fn closed(&mut self) {
         self.reader.closed().await;
+    }
+
+    pub async fn leave(self) {
+        let (sender, reader) = self.split();
+        drop(reader);
+        sender.leave().await;
     }
 
     pub async fn hang_up(mut self, last_activity: Instant, limit: Duration) -> Result<(), Idle> {
