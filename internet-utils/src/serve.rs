@@ -4,7 +4,7 @@
 
 use std::collections::HashMap;
 use std::future::Future;
-use std::net::{IpAddr, SocketAddr};
+use std::net::{IpAddr, Ipv6Addr, SocketAddr};
 use std::os::fd::AsFd;
 use std::sync::Arc;
 use std::time::Duration;
@@ -99,7 +99,7 @@ where
 
         from_each.retain(|_, places| places.available_permits() < MAX_FROM_ONE_ADDRESS);
         let places = from_each
-            .entry(addr.ip())
+            .entry(counted_as(addr.ip()))
             .or_insert_with(|| Arc::new(Semaphore::new(MAX_FROM_ONE_ADDRESS)));
         let Ok(address_permit) = places.clone().try_acquire_owned() else {
             log::warn!("{name}: max sessions from one address reached, rejecting {addr}");
@@ -115,6 +115,16 @@ where
     })
     .await;
     running
+}
+
+fn counted_as(remote: IpAddr) -> IpAddr {
+    match remote.to_canonical() {
+        IpAddr::V4(address) => address.into(),
+        IpAddr::V6(address) => {
+            let [a, b, c, d, ..] = address.segments();
+            Ipv6Addr::new(a, b, c, d, 0, 0, 0, 0).into()
+        }
+    }
 }
 
 pub async fn accept(

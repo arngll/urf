@@ -491,8 +491,11 @@ connection closes.  The listener stays, so a program that is installed
 later is found by the next connection.
 
 A listener has at most 1024 handlers running, and at most 32 of them serve
-clients at one IP address.  A connection beyond either number is closed at
-once and logged.  Without the second bound, one host could open 1024
+clients at one IP address.  An IPv6 address is counted by its first 64
+bits, because a host is usually given a whole /64 and could otherwise
+connect from as many addresses as it liked.  An IPv4 address mapped into
+IPv6 is counted as the IPv4 address.  A connection beyond either number is
+closed at once and logged.  Without the second bound, one host could open 1024
 connections, keep each by sending a command now and then, and so shut
 everybody else out of the protocol without knowing a password.  A limit on
 the time to log in would not prevent this, because the host would only
