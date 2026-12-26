@@ -58,7 +58,7 @@ pub fn lzhuf(data: &[u8]) {
     for (bodies, proposal) in
         [(Bodies::B0, &message), (Bodies::B1, &message), (Bodies::B2, &encapsulated)]
     {
-        let _ = bodies.unpack(proposal, String::new(), data);
+        let _ = bodies.unpack(proposal, String::new().into(), data);
     }
 }
 
