@@ -54,7 +54,7 @@ pub enum Marking {
     Kill,
     Unkill,
     Hold,
-    Release,
+    Release(Timestamp),
     Read(Timestamp),
     Unread,
 }
@@ -176,12 +176,13 @@ impl Handle {
         which: &Reference,
         marking: Marking,
         requester: Requester,
-    ) -> Result<(), Error> {
+    ) -> Result<message::Header, Error> {
         let which = which.clone();
         self.db.write(move |tx| {
-            let header = found(&Reader::of(tx), &which, &requester)?;
-            permission::allow(&requester, &marking, &header)?;
-            Ok(do_mark(tx, header.id, marking)?)
+            let before = found(&Reader::of(tx), &which, &requester)?;
+            permission::allow(&requester, &marking, &before)?;
+            do_mark(tx, before.id, marking)?;
+            Ok(before)
         })
     }
 
@@ -416,13 +417,18 @@ impl Handle {
         self.db.read(|conn| Ok(do_message_count(conn)?))
     }
 
-    pub fn bulletins_since(&self, id: message::Id) -> Result<Vec<message::Header>, StoreError> {
+    pub fn bulletins_since(
+        &self,
+        since: Timestamp,
+        after: message::Id,
+    ) -> Result<Vec<message::Header>, StoreError> {
+        let since = Value::Text(urf_store::db_timestamp(since));
         self.db.read(move |conn| {
             let sql = format!(
-                "SELECT * FROM headers \
-                 WHERE id > ? AND killed = 0 AND {READABLE_BY_ANYONE} ORDER BY id ASC"
+                "SELECT * FROM headers WHERE (readable_at, id) > (?, ?) \
+                 AND killed = 0 AND {READABLE_BY_ANYONE} ORDER BY readable_at, id"
             );
-            headers(conn, &sql, vec![Value::from(id.0)])
+            headers(conn, &sql, vec![since, Value::from(after.0)])
         })
     }
 
@@ -430,8 +436,8 @@ impl Handle {
         self.db.read(|conn| {
             let mut stmt = conn.prepare_cached(&format!(
                 "SELECT to_call, MIN(id) FROM message_headers \
-                 WHERE msg_type = 'P' AND read_at IS NULL AND killed = 0 AND held = 0 \
-                 AND NOT {EMAIL_DST} GROUP BY to_call ORDER BY to_call"
+                 WHERE msg_type = 'P' AND read_at IS NULL AND killed = 0 \
+                 AND readable_at IS NOT NULL AND NOT {EMAIL_DST} GROUP BY to_call ORDER BY to_call"
             ))?;
             let rows = stmt.query_map([], |row| stored_addressee(row.get(1)?, row.get(0)?))?;
             Ok(rows.collect::<Result<Vec<_>, _>>()?)
@@ -485,18 +491,6 @@ impl Handle {
     pub fn expired(&self, lifetimes: &Lifetimes) -> Result<Vec<message::Entry>, StoreError> {
         let (sql, params) = expired_query(lifetimes);
         self.db.read(move |conn| entries(conn, &sql, params))
-    }
-
-    pub fn bulletins_created_since(
-        &self,
-        since: Timestamp,
-    ) -> Result<Vec<message::Header>, StoreError> {
-        let sql = format!(
-            "SELECT * FROM headers WHERE killed = 0 AND {READABLE_BY_ANYONE} \
-             AND NOT {EMAIL_DST} AND created >= ? ORDER BY id ASC"
-        );
-        let since = Value::Text(urf_store::db_timestamp(since));
-        self.db.read(move |conn| headers(conn, &sql, vec![since]))
     }
 
     pub fn search(&self, text: &str, skip: usize, take: usize) -> Result<Found, StoreError> {
@@ -583,7 +577,7 @@ impl Handle {
 #[cfg(any(test, feature = "test-util"))]
 impl Handle {
     fn mark_by_id(&self, id: message::Id, marking: Marking) -> Result<(), Error> {
-        self.mark(&id.into(), marking, Requester::Station)
+        self.mark(&id.into(), marking, Requester::Station).map(drop)
     }
 
     /// Kill multiple messages by ID.
@@ -608,8 +602,8 @@ impl Handle {
     }
 
     /// Release a held message.
-    pub fn unhold_message(&self, id: message::Id) -> Result<(), Error> {
-        self.mark_by_id(id, Marking::Release)
+    pub fn unhold_message(&self, id: message::Id, now: Timestamp) -> Result<(), Error> {
+        self.mark_by_id(id, Marking::Release(now))
     }
 
     /// Mark a message as read by its recipient.
@@ -665,8 +659,8 @@ fn row_to_header(row: &rusqlite::Row<'_>) -> rusqlite::Result<message::Header> {
     let created_str: String = row.get("created")?;
     let read_at_str: Option<String> = row.get("read_at")?;
     let forwarded_at_str: Option<String> = row.get("forwarded_at")?;
+    let readable_at_str: Option<String> = row.get("readable_at")?;
     let killed: bool = row.get("killed")?;
-    let held: bool = row.get("held")?;
     let done: bool = row.get("done")?;
 
     let msg_type =
@@ -692,9 +686,9 @@ fn row_to_header(row: &rusqlite::Row<'_>) -> rusqlite::Result<message::Header> {
         created: parse_db_timestamp(&created_str)?,
         read_at: read_at_str.as_deref().map(parse_db_timestamp).transpose()?,
         forwarded_at: forwarded_at_str.as_deref().map(parse_db_timestamp).transpose()?,
+        readable_at: readable_at_str.as_deref().map(parse_db_timestamp).transpose()?,
         attachments: Vec::new(),
         killed,
-        held,
         done,
     })
 }
@@ -856,11 +850,13 @@ fn insert_message(
     let msg_type = new.msg_type.as_char().to_string();
     let from = new.from.to_string();
     let dst = new.dst.columns();
+    let created = urf_store::db_timestamp(new.created);
+    let readable_at = (!new.held).then_some(&created);
 
     tx.prepare_cached(
         "INSERT INTO message_headers \
          (id, msg_type, from_call, to_call, at_bbs, bid, subject, \
-          body_length, created, held) \
+          body_length, created, readable_at) \
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
     )?
     .execute(params![
@@ -872,8 +868,8 @@ fn insert_message(
         bid.as_str(),
         new.subject.as_str(),
         param_usize(body.len()),
-        urf_store::db_timestamp(new.created),
-        new.held,
+        created,
+        readable_at,
     ])?;
     for area in message::areas_of(&new.from, &stored_destination(id.0, dst)?) {
         add_place(tx, &area, id)?;
@@ -907,8 +903,8 @@ fn do_mark(tx: &Transaction<'_>, id: message::Id, marking: Marking) -> Result<()
     match marking {
         Marking::Kill => set(tx, id, "killed", true)?,
         Marking::Unkill => set(tx, id, "killed", false)?,
-        Marking::Hold => set(tx, id, "held", true)?,
-        Marking::Release => set(tx, id, "held", false)?,
+        Marking::Hold => set(tx, id, "readable_at", Null)?,
+        Marking::Release(at) => release(tx, id, at)?,
         Marking::Read(at) => set(tx, id, "read_at", urf_store::db_timestamp(at))?,
         Marking::Unread => set(tx, id, "read_at", Null)?,
     }
@@ -924,6 +920,14 @@ fn set(
     tx.prepare_cached(&format!("UPDATE message_headers SET {column} = ?1 WHERE id = ?2"))?
         .execute(params![value, i64::from(id.0)])
         .map(drop)
+}
+
+fn release(tx: &Transaction<'_>, id: message::Id, at: Timestamp) -> rusqlite::Result<()> {
+    tx.prepare_cached(
+        "UPDATE message_headers SET readable_at = ?1 WHERE id = ?2 AND readable_at IS NULL",
+    )?
+    .execute(params![urf_store::db_timestamp(at), i64::from(id.0)])
+    .map(drop)
 }
 
 fn do_mark_sequence(tx: &Transaction<'_>, marked: selection::Filter) -> Result<usize, StoreError> {
@@ -1384,10 +1388,10 @@ fn expired_query(lifetimes: &Lifetimes) -> (String, Vec<Value>) {
 
 fn do_traffic(conn: &Reader<'_>) -> Result<Traffic, StoreError> {
     let sql = "SELECT \
-         COALESCE(SUM(killed = 0 AND held = 0 AND msg_type = 'P'), 0), \
-         COALESCE(SUM(killed = 0 AND held = 0 AND msg_type = 'B'), 0), \
-         COALESCE(SUM(killed = 0 AND held = 0 AND msg_type = 'T'), 0), \
-         COALESCE(SUM(killed = 0 AND held = 1), 0), \
+         COALESCE(SUM(killed = 0 AND readable_at IS NOT NULL AND msg_type = 'P'), 0), \
+         COALESCE(SUM(killed = 0 AND readable_at IS NOT NULL AND msg_type = 'B'), 0), \
+         COALESCE(SUM(killed = 0 AND readable_at IS NOT NULL AND msg_type = 'T'), 0), \
+         COALESCE(SUM(killed = 0 AND readable_at IS NULL), 0), \
          COALESCE(SUM(killed = 1), 0) \
          FROM message_headers";
     let mut stmt = conn.prepare_cached(sql)?;
@@ -1479,7 +1483,7 @@ fn do_search(conn: &Reader<'_>, text: &str, skip: usize, take: usize) -> Result<
 fn do_unforwarded_email(conn: &Reader<'_>, relay: Value) -> Result<Vec<message::Id>, StoreError> {
     let sql = format!(
         "SELECT id FROM message_headers \
-         WHERE forwarded_at IS NULL AND killed = 0 AND held = 0 \
+         WHERE forwarded_at IS NULL AND killed = 0 AND readable_at IS NOT NULL \
          AND ({EMAIL_DST} OR at_bbs = ? COLLATE NOCASE) ORDER BY id ASC"
     );
     let mut stmt = conn.prepare_cached(&sql)?;

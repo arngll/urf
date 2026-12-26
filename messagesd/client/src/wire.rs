@@ -163,7 +163,7 @@ pub fn header(header: &message::Header) -> v1::Header {
         forwarded: header.forwarded_at.map(time::wire_timestamp),
         attachments: header.attachments.iter().map(descriptor).collect(),
         killed: header.killed,
-        held: header.held,
+        readable: header.readable_at.map(time::wire_timestamp),
         done: header.done,
     }
 }
@@ -202,7 +202,7 @@ pub fn read_header(header: v1::Header) -> Result<message::Header, Malformed> {
             .map(read_descriptor)
             .collect::<Result<_, _>>()?,
         killed: header.killed,
-        held: header.held,
+        readable_at: optional_moment("readable", header.readable)?,
         done: header.done,
     })
 }

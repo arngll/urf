@@ -71,8 +71,12 @@ impl Taking {
 pub(crate) fn router(stores: Stores, taking: Taking, forward: Handle) -> Router {
     let Stores { messages, hadr } = stores;
     let traffic = traffic::Traffic { store: messages.clone(), clock: taking.clock.clone() };
-    let served = MessagesServer::new(messages::Messages { store: messages.clone(), taking })
-        .max_decoding_message_size(LARGEST_REQUEST);
+    let served = MessagesServer::new(messages::Messages {
+        store: messages.clone(),
+        taking,
+        forward: forward.clone(),
+    })
+    .max_decoding_message_size(LARGEST_REQUEST);
     let gate = gate::Gate::open();
     let control = control::Control { forward: forward.clone(), gate: gate.clone() };
     let forward = ForwardServer::new(forward::Forward { handle: forward })

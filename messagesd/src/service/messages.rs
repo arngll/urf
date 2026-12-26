@@ -4,7 +4,6 @@ use std::pin::Pin;
 
 use jiff::Timestamp;
 use messages_api::v1;
-use messages_api::v1::list_headers_request::Which as Headers;
 use messages_api::v1::list_request::Which;
 use messages_api::v1::mark_request::Mark;
 use messagesd_client::Refusal;
@@ -18,6 +17,7 @@ use urf_mail::message::{self, Entry, Header, Selection};
 use urf_store::StoreError;
 
 use super::{asked, well_formed};
+use crate::forward;
 use crate::status;
 use crate::store::Error;
 use crate::store::message::{Handle, Marking};
@@ -25,6 +25,7 @@ use crate::store::message::{Handle, Marking};
 pub(super) struct Messages {
     pub(super) store: Handle,
     pub(super) taking: super::Taking,
+    pub(super) forward: forward::Handle,
 }
 
 enum Listing {
@@ -74,37 +75,12 @@ impl Listing {
     }
 }
 
-enum HeaderListing {
-    BulletinsAfter(message::Id),
-    BulletinsSince(Timestamp),
-}
-
-impl HeaderListing {
-    fn read(which: Option<Headers>) -> Result<Self, Malformed> {
-        Ok(match which.ok_or_else(|| Malformed::absent("which"))? {
-            Headers::BulletinsAfter(v1::BulletinsAfter { id }) => {
-                Self::BulletinsAfter(message::Id(id))
-            }
-            Headers::BulletinsSince(v1::BulletinsSince { created }) => {
-                Self::BulletinsSince(moment("bulletins_since.created", created)?)
-            }
-        })
-    }
-
-    fn list(&self, store: &Handle) -> Result<Vec<Header>, StoreError> {
-        match self {
-            Self::BulletinsAfter(id) => store.bulletins_since(*id),
-            Self::BulletinsSince(created) => store.bulletins_created_since(*created),
-        }
-    }
-}
-
-fn read_marking(mark: Option<Mark>) -> Result<Marking, Malformed> {
+fn read_marking(mark: Option<Mark>, now: Timestamp) -> Result<Marking, Malformed> {
     Ok(match mark.ok_or_else(|| Malformed::absent("mark"))? {
         Mark::Killed(true) => Marking::Kill,
         Mark::Killed(false) => Marking::Unkill,
         Mark::Held(true) => Marking::Hold,
-        Mark::Held(false) => Marking::Release,
+        Mark::Held(false) => Marking::Release(now),
         Mark::Read(v1::ReadMark { at: None }) => Marking::Unread,
         Mark::Read(v1::ReadMark { at }) => Marking::Read(moment("read.at", at)?),
     })
@@ -157,7 +133,7 @@ fn read_made(area: &str) -> Result<message::MadeArea, Status> {
 #[tonic::async_trait]
 impl v1::messages_server::Messages for Messages {
     type ListStream = Pin<Box<dyn Stream<Item = Result<v1::Entry, Status>> + Send>>;
-    type ListHeadersStream = Pin<Box<dyn Stream<Item = Result<v1::Header, Status>> + Send>>;
+    type ListBulletinsStream = Pin<Box<dyn Stream<Item = Result<v1::Header, Status>> + Send>>;
 
     async fn submit(
         &self,
@@ -258,12 +234,14 @@ impl v1::messages_server::Messages for Messages {
         Ok(Response::new(Box::pin(tokio_stream::iter(entries))))
     }
 
-    async fn list_headers(
+    async fn list_bulletins(
         &self,
-        request: Request<v1::ListHeadersRequest>,
-    ) -> Result<Response<Self::ListHeadersStream>, Status> {
-        let listing = well_formed(HeaderListing::read(request.into_inner().which))?;
-        let headers = asked(&self.store, move |store| listing.list(store)).await?;
+        request: Request<v1::ListBulletinsRequest>,
+    ) -> Result<Response<Self::ListBulletinsStream>, Status> {
+        let v1::ListBulletinsRequest { since, after } = request.into_inner();
+        let since = well_formed(moment("since", since))?;
+        let after = message::Id(after);
+        let headers = asked(&self.store, move |store| store.bulletins_since(since, after)).await?;
         let headers = headers.into_iter().map(|header| Ok(wire::header(&header)));
         Ok(Response::new(Box::pin(tokio_stream::iter(headers))))
     }
@@ -288,9 +266,16 @@ impl v1::messages_server::Messages for Messages {
     ) -> Result<Response<v1::MarkReply>, Status> {
         let v1::MarkRequest { message, mark, requester } = request.into_inner();
         let which = well_formed(wire::read_reference(message))?;
-        let marking = well_formed(read_marking(mark))?;
+        let marking = well_formed(read_marking(mark, self.taking.clock.now()))?;
         let requester = well_formed(wire::read_requester(requester))?;
-        asked(&self.store, move |store| store.mark(&which, marking, requester)).await?;
+        let before =
+            asked(&self.store, move |store| store.mark(&which, marking, requester)).await?;
+        if matches!(marking, Marking::Release(_))
+            && before.held()
+            && let Err(e) = self.forward.released(before.id).await
+        {
+            log::warn!("learning White Pages from message {}: {e}", before.id);
+        }
         Ok(Response::new(v1::MarkReply {}))
     }
 

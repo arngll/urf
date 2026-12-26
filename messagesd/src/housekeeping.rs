@@ -174,7 +174,7 @@ mod tests {
                 subject: header.subject.clone(),
                 created: header.created,
                 attachments: Vec::new(),
-                held: header.held,
+                held: header.held(),
             };
             let id = store.create_message(new, "").unwrap();
             assert_eq!(id, header.id, "headers are numbered from 1 in order");

@@ -95,6 +95,15 @@ sent on over the air, so it becomes a bulletin or a radiogram only when
 the sysop releases it.  `messagesd` gives the message its date, by its own
 clock.
 
+The store also keeps the time at which each message became readable.  That
+is the time it was stored, or, for a message that was held, the time it
+was released.  A message that has no such time is held, so the store needs
+no other mark for a hold, and holding a message again takes the time away.
+A program that asks for what is new since it last asked goes by this time.
+If it went by the date or the serial number, a bulletin released from hold
+would never be new to it, because later bulletins would already have
+passed both.
+
 Routing then decides which partners the message is queued for
 ([mail-routing](mail-routing.md)).  The store records whether each
 message has been routed, so one that was stored while nothing asked for
@@ -174,6 +183,12 @@ but a request stops once five seconds have been spent without an answer.
 A message received from a partner is stored whether or not `userd`
 answers, because the partner will not send it twice; only what the White
 Pages would have learned from it is lost, and the log says so.
+
+The White Pages learn from a message when it becomes readable.  A filter
+holds a message because the sysop may not want what is in it, so nothing
+is learned from it while it is held.  If the sysop releases it, the White
+Pages learn from it then, and what they learn is dated as if it had been
+learned when the message arrived.
 
 ## Telling the addressee
 
@@ -266,10 +281,13 @@ it is for and whether it is of killed messages or of the others, and it
 holds only what that user may read.  An age in it, such as older than
 ten days, is measured by `messagesd`'s clock.  `List` is one request
 because the answer is always the same thing, a list of messages in order.
-It is a stream because the list has no fixed bound.  `ListHeaders`
+It is a stream because the list has no fixed bound.  `ListBulletins`
 answers in the same way for a program that has no use for the area, such
 as one that goes through the bulletins to publish them: with the bulletins
-stored since a time or after a serial.  `Search` is for the sysop's web
+that have become readable since a time, in the order in which they did.  A
+program that goes on from the last bulletin it was given sends the time
+and the serial number of that one, because several can have the same time.
+`Search` is for the sysop's web
 page, which shows one page of the matches and needs to know how many there
 are in all.
 

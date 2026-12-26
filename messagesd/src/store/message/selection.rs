@@ -53,18 +53,23 @@ const FROM_STATION: &str = from_station!();
 
 const AT_STATION: &str = concat!("(NOT ", email_dst!(), " AND at_bbs = ? COLLATE NOCASE)");
 
-pub(super) const READABLE_BY_ANYONE: &str = "(msg_type = 'B' AND held = 0)";
+pub(super) const READABLE_BY_ANYONE: &str = "(msg_type = 'B' AND readable_at IS NOT NULL)";
 
 const READABLE_BY_USER: &str = concat!(
     "((msg_type <> 'T' AND ",
     from_station!(),
-    ") OR (held = 0 AND (msg_type = 'B' OR (msg_type = 'P' AND ",
+    ") OR (readable_at IS NOT NULL AND (msg_type = 'B' OR (msg_type = 'P' AND ",
     to_station!(),
     "))))"
 );
 
-const READABLE_BY_HANDLER: &str =
-    concat!("(", from_station!(), " OR (held = 0 AND (msg_type <> 'P' OR ", to_station!(), ")))");
+const READABLE_BY_HANDLER: &str = concat!(
+    "(",
+    from_station!(),
+    " OR (readable_at IS NOT NULL AND (msg_type <> 'P' OR ",
+    to_station!(),
+    ")))"
+);
 
 macro_rules! entries {
     ($open:expr, $first:expr) => {
@@ -340,17 +345,18 @@ fn by_header(which: &Selection, scope: &Scope, now: Timestamp) -> Filter {
 fn status_sql(status: message::Status) -> &'static str {
     match status {
         message::Status::Killed => "killed = 1",
-        message::Status::Held => "killed = 0 AND held = 1",
-        message::Status::Done => "killed = 0 AND held = 0 AND done = 1",
+        message::Status::Held => "killed = 0 AND readable_at IS NULL",
+        message::Status::Done => "killed = 0 AND readable_at IS NOT NULL AND done = 1",
         message::Status::Forwarded => {
-            "killed = 0 AND held = 0 AND done = 0 AND forwarded_at IS NOT NULL"
+            "killed = 0 AND readable_at IS NOT NULL AND done = 0 AND forwarded_at IS NOT NULL"
         }
         message::Status::Read => {
-            "killed = 0 AND held = 0 AND done = 0 AND forwarded_at IS NULL \
+            "killed = 0 AND readable_at IS NOT NULL AND done = 0 AND forwarded_at IS NULL \
              AND read_at IS NOT NULL"
         }
         message::Status::New => {
-            "killed = 0 AND held = 0 AND done = 0 AND forwarded_at IS NULL AND read_at IS NULL"
+            "killed = 0 AND readable_at IS NOT NULL AND done = 0 AND forwarded_at IS NULL \
+             AND read_at IS NULL"
         }
     }
 }

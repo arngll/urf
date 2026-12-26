@@ -671,14 +671,13 @@ pub struct Header {
     pub read_at: Option<Timestamp>,
     /// When all forward queue entries were cleared.
     pub forwarded_at: Option<Timestamp>,
+    pub readable_at: Option<Timestamp>,
     /// File attachments (empty for plain messages).
     pub attachments: Vec<Attachment>,
 
     // -- Independent boolean attributes --
     /// Marked for deletion (reversible via unkill).
     pub killed: bool,
-    /// Sysop hold (reversible via unhold).
-    pub held: bool,
     /// NTS traffic that a handler has marked done.
     pub done: bool,
 }
@@ -707,13 +706,17 @@ impl Header {
         self.read_at.is_some()
     }
 
+    pub fn held(&self) -> bool {
+        self.readable_at.is_none()
+    }
+
     /// Compute the display status from the independent boolean attributes.
     ///
     /// Priority order (highest to lowest): K > H > D > F > Y > N.
     pub fn status(&self) -> Status {
         if self.killed {
             Status::Killed
-        } else if self.held {
+        } else if self.held() {
             Status::Held
         } else if self.done {
             Status::Done

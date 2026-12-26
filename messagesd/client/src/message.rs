@@ -5,7 +5,6 @@ use std::borrow::Cow;
 use bytes::Bytes;
 use jiff::Timestamp;
 use messages_api::v1;
-use messages_api::v1::list_headers_request::Which as Headers;
 use messages_api::v1::list_request::Which;
 use messages_api::v1::mark_request::Mark;
 use messages_api::v1::messages_client::MessagesClient;
@@ -410,13 +409,6 @@ impl Handle {
         wire::replied(listed.into_iter().map(wire::read_entry).collect())
     }
 
-    async fn headers(&self, which: Headers) -> Result<Vec<message::Header>, Error> {
-        let request = v1::ListHeadersRequest { which: Some(which) };
-        let listed =
-            self.listed(|mut client| async move { client.list_headers(request).await }).await?;
-        wire::replied(listed.into_iter().map(wire::read_header).collect())
-    }
-
     pub async fn list_for_user(
         &self,
         operator: &station::Callsign,
@@ -459,16 +451,16 @@ impl Handle {
         .await
     }
 
-    pub async fn bulletins_since(&self, id: message::Id) -> Result<Vec<message::Header>, Error> {
-        self.headers(Headers::BulletinsAfter(v1::BulletinsAfter { id: id.0 })).await
-    }
-
-    pub async fn bulletins_created_since(
+    pub async fn bulletins_since(
         &self,
         since: Timestamp,
+        after: message::Id,
     ) -> Result<Vec<message::Header>, Error> {
-        let created = Some(time::wire_timestamp(since));
-        self.headers(Headers::BulletinsSince(v1::BulletinsSince { created })).await
+        let since = Some(time::wire_timestamp(since));
+        let request = v1::ListBulletinsRequest { since, after: after.0 };
+        let listed =
+            self.listed(|mut client| async move { client.list_bulletins(request).await }).await?;
+        wire::replied(listed.into_iter().map(wire::read_header).collect())
     }
 
     pub async fn select(

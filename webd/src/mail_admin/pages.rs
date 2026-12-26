@@ -172,7 +172,7 @@ pub(crate) fn page_msg_list(
                 tr { td colspan="8" { "(no messages)" } }
             } @else {
                 @for message::Entry { name, header: m } in messages {
-                    @let class = if m.killed { "msg-killed" } else if m.held { "msg-held" } else { "" };
+                    @let class = if m.killed { "msg-killed" } else if m.held() { "msg-held" } else { "" };
                     tr class=(class) {
                         td { a href=(format!("/mail-admin/msg/{}", m.id)) { (name) } }
                         td { (m.msg_type) }

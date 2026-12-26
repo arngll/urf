@@ -264,9 +264,9 @@ impl Forwarding {
         delivery: &Delivery,
         store: &message_store::Handle,
         now: Timestamp,
-    ) -> Result<message::Id, Rejection> {
+    ) -> Result<Accepted, Rejection> {
         let traveled = self.traveled(&delivery.body, now);
-        self.rules.accept(store, delivery, traveled, now).map(Accepted::id)
+        self.rules.accept(store, delivery, traveled, now)
     }
 
     pub(crate) fn receive_from_internet(

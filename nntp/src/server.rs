@@ -405,8 +405,8 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Connection<'_, S> {
     }
 
     async fn new_news(&mut self, wildmat: &Wildmat, since: jiff::Timestamp) -> Result<(), Error> {
-        let created = self.messages.bulletins_created_since(since).await;
-        let Some(headers) = self.loaded(created).await? else { return Ok(()) };
+        let listed = self.messages.bulletins_since(since, message::Id(0)).await;
+        let Some(headers) = self.loaded(listed).await? else { return Ok(()) };
         self.line("230 List of new articles follows").await?;
         for hdr in headers {
             let Some(group) = groups::category(&hdr).and_then(Group::of) else { continue };

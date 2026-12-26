@@ -17,7 +17,7 @@ service Messages {
   rpc ReadBody(ReadBodyRequest) returns (ReadBodyReply);
   rpc ReadAttachment(ReadAttachmentRequest) returns (ReadAttachmentReply);
   rpc List(ListRequest) returns (stream Entry);
-  rpc ListHeaders(ListHeadersRequest) returns (stream Header);
+  rpc ListBulletins(ListBulletinsRequest) returns (stream Header);
   rpc Search(SearchRequest) returns (SearchReply);
   rpc Mark(MarkRequest) returns (MarkReply);
   rpc MarkShown(MarkShownRequest) returns (MarkShownReply);
@@ -155,7 +155,7 @@ message Header {
   google.protobuf.Timestamp forwarded = 10;
   repeated AttachmentDescriptor attachments = 11;
   bool killed = 12;
-  bool held = 13;
+  google.protobuf.Timestamp readable = 13;
   bool done = 14;
 }
 
@@ -304,19 +304,9 @@ message SentBy {
   uint64 limit = 3;
 }
 
-message ListHeadersRequest {
-  oneof which {
-    BulletinsAfter bulletins_after = 1;
-    BulletinsSince bulletins_since = 2;
-  }
-}
-
-message BulletinsAfter {
-  uint32 id = 1;
-}
-
-message BulletinsSince {
-  google.protobuf.Timestamp created = 1;
+message ListBulletinsRequest {
+  google.protobuf.Timestamp since = 1;
+  uint32 after = 2;
 }
 
 message Selected {

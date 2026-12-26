@@ -81,7 +81,8 @@ No home BBS is then learned for the sender, and the message is held (see
 ## What the White Pages learn
 
 When a message is received, the [White Pages](../../userd/design/white-pages.md) are
-updated from its R: lines:
+updated from its R: lines.  If the message is held, they are updated when
+the sysop releases it, and "now" below is still the time it was received:
 
 - The sender is recorded as seen, with the home BBS named in the last R:
   line as a guess.  The update is dated with that line's time, or with

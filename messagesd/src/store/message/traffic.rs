@@ -17,7 +17,7 @@ use super::selection::{EMAIL_DST, ENTRIES};
 use crate::store::Error;
 use crate::traffic::{self, Arrival, Handler, Standing, State};
 
-const WAITING: &str = "msg_type = 'T' AND killed = 0 AND held = 0 AND done = 0 \
+const WAITING: &str = "msg_type = 'T' AND killed = 0 AND readable_at IS NOT NULL AND done = 0 \
      AND routed_at IS NOT NULL \
      AND NOT EXISTS (SELECT 1 FROM send_queue WHERE send_queue.msg_id = message_headers.id) \
      AND (forwarded_at IS NULL OR forwarded_at < (SELECT MAX(at) FROM traffic_steps \

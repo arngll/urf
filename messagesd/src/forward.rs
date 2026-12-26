@@ -15,6 +15,7 @@ use std::collections::HashSet;
 use std::time::{Duration, Instant};
 
 use jiff::{SignedDuration, Timestamp};
+use messagesd_client::delivery::Accepted;
 use messagesd_client::forward::{Call, Called, HousekeepingResult, Queuing};
 use messagesd_client::fwd_history::Outcome;
 use tokio::sync::{mpsc, oneshot};
@@ -226,6 +227,7 @@ impl ForwardTask {
             Command::ReceiveFromInternet { delivery, reply } => {
                 let _ = reply.send(self.receive_from_internet(&delivery).await);
             }
+            Command::Released { msg_id, reply } => answer(reply, self.released(msg_id).await),
             Command::Dispositions { proposals, reply } => {
                 let _ = reply.send(self.forwarding.dispositions(&proposals, &self.messages));
             }
@@ -285,9 +287,10 @@ impl ForwardTask {
 
     async fn receive(&mut self, delivery: &Delivery) -> Result<message::Id, Rejection> {
         let now = self.clock.now();
-        let msg_id = self.forwarding.receive_message(delivery, &self.messages, now)?;
-        if let Err(e) = self.learn(&delivery.from, &delivery.dst, &delivery.body, now).await {
-            log::warn!("learning White Pages from message {msg_id}: {e}");
+        let accepted = self.forwarding.receive_message(delivery, &self.messages, now)?;
+        let msg_id = accepted.id();
+        if let Accepted::Stored(_) = accepted {
+            self.learn(msg_id, &delivery.from, &delivery.dst, &delivery.body, now).await;
         }
         self.route_or_leave(msg_id).await;
         Ok(msg_id)
@@ -303,21 +306,42 @@ impl ForwardTask {
         Ok(msg_id)
     }
 
+    async fn released(&self, msg_id: message::Id) -> Result<(), store::Error> {
+        let Some(header) = self.messages.get_header(msg_id)? else { return Ok(()) };
+        let body = self.messages.read_body(msg_id)?;
+        self.learn(msg_id, &header.from, &header.dst, &body, header.created).await;
+        Ok(())
+    }
+
     async fn learn(
+        &self,
+        msg_id: message::Id,
+        from: &message::Originator,
+        dst: &message::Destination,
+        body: &[u8],
+        arrived: Timestamp,
+    ) {
+        if let Err(e) = self.learn_white_pages(from, dst, body, arrived).await {
+            log::warn!("learning White Pages from message {msg_id}: {e}");
+        }
+    }
+
+    async fn learn_white_pages(
         &self,
         from: &message::Originator,
         dst: &message::Destination,
         body: &[u8],
-        now: Timestamp,
+        arrived: Timestamp,
     ) -> Result<(), userd_client::Error> {
         let (message::Originator::Station(from), message::Destination::Station { to, .. }) =
             (from, dst)
         else {
             return Ok(());
         };
-        learn::update_wp_from_message(&self.wp, from, body, self.forwarding.horizon(), now).await?;
+        let horizon = self.forwarding.horizon();
+        learn::update_wp_from_message(&self.wp, from, body, horizon, arrived).await?;
         if self.wp_config.is_some() && to.is("WP") {
-            learn::take_wp_updates(&self.wp, body, now).await?;
+            learn::take_wp_updates(&self.wp, body, arrived).await?;
         }
         Ok(())
     }

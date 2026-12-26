@@ -45,9 +45,9 @@ pub fn header(
         created,
         read_at: None,
         forwarded_at: None,
+        readable_at: Some(created),
         attachments: Vec::new(),
         killed: false,
-        held: false,
         done: false,
     }
 }

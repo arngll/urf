@@ -110,15 +110,16 @@ async fn run(
 ) {
     let fbb = station::Id::parse("FBB").expect("FBB is an address");
     let mail = station::Id::parse("MAIL").expect("MAIL is an address");
-    let mut last = message::Id(0);
+    let mut last = (jiff::Timestamp::UNIX_EPOCH, message::Id(0));
     let mut ticks = super::periodic::Ticks::every(config.every, cancel);
     while ticks.next().await {
         let mut beacons: Vec<(&station::Id, Vec<u8>)> = Vec::new();
         if config.headers {
-            match messages.bulletins_since(last).await {
+            let (since, after) = last;
+            match messages.bulletins_since(since, after).await {
                 Ok(headers) => {
                     if let Some(newest) = headers.last() {
-                        last = newest.id;
+                        last = (newest.readable_at.unwrap_or(since), newest.id);
                         beacons.push((&fbb, format_header_beacon(&headers)));
                     }
                 }

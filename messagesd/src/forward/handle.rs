@@ -29,6 +29,10 @@ pub(super) enum Command {
         delivery: Delivery,
         reply: Reply<message::Id, Rejection>,
     },
+    Released {
+        msg_id: message::Id,
+        reply: Reply<()>,
+    },
     /// Decide which of a partner's proposals to accept.
     Dispositions {
         proposals: Vec<Proposal>,
@@ -150,6 +154,10 @@ impl Handle {
         delivery: Delivery,
     ) -> Result<Result<message::Id, Rejection>, Error> {
         self.ask(|reply| Command::ReceiveFromInternet { delivery, reply }).await
+    }
+
+    pub(crate) async fn released(&self, msg_id: message::Id) -> Result<(), Error> {
+        Ok(self.ask(|reply| Command::Released { msg_id, reply }).await??)
     }
 
     pub(crate) async fn dispositions(

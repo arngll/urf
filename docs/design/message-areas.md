@@ -106,7 +106,7 @@ and it keeps them until a user moves it.
 A person names a message by an area and a number: the BBS, webmail, the
 mail servers and the file names all show the area and the number in it.
 The one other number a person sees is the serial that the header beacon
-gives each bulletin, because the beacon is one rising count over the whole
+gives each bulletin, because the beacon covers the bulletins of the whole
 station, and the BBS takes that number back with a number sign before it.
 
 A header no longer carries one number, because the message has one in

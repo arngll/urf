@@ -21,7 +21,7 @@ pub(super) fn may_read(requester: &Requester, header: &Header) -> bool {
     if requester.sees_all() {
         return true;
     }
-    if header.held && !sent(requester, header) {
+    if header.held() && !sent(requester, header) {
         return false;
     }
     match header.msg_type {
@@ -64,11 +64,11 @@ pub(super) fn allow(
         }
         Marking::Hold => {
             yours(sysop, header)?;
-            applies(!header.held, header)
+            applies(!header.held(), header)
         }
-        Marking::Release => {
+        Marking::Release(_) => {
             yours(sysop, header)?;
-            applies(header.held, header)
+            applies(header.held(), header)
         }
         Marking::Read(_) | Marking::Unread => {
             applies(header.msg_type == Type::Personal, header)?;
