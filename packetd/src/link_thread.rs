@@ -47,11 +47,12 @@ const SHUTDOWN_CHECK: Duration = Duration::from_secs(1);
 struct User {
     end: session::Attachment,
     told_up: bool,
+    taken: u64,
 }
 
 impl User {
     fn new(end: session::Attachment) -> Self {
-        Self { end, told_up: false }
+        Self { end, told_up: false, taken: 0 }
     }
 
     fn tell_up(&mut self, up: session::Established) -> Result<bool, session::Gone> {
@@ -73,14 +74,13 @@ struct Owned {
 struct Circuit {
     user: User,
     dropped: u64,
-    taken: u64,
     paclen: Option<NonZeroU16>,
     leaving: bool,
 }
 
 impl Circuit {
     fn new(end: session::Attachment, paclen: Option<NonZeroU16>) -> Self {
-        Self { user: User::new(end), dropped: 0, taken: 0, paclen, leaving: false }
+        Self { user: User::new(end), dropped: 0, paclen, leaving: false }
     }
 
     fn take(&mut self, received: session::Received) {
@@ -546,7 +546,6 @@ impl LinkThread {
     pub(crate) fn attach(&mut self, session: session::Attachment) {
         let up = self.is_up();
         self.session = Some(User::new(session));
-        self.figures.taken = 0;
         self.figures.resets = 0;
         if up {
             self.timing.last_data = Some(self.timing.now);
@@ -1155,10 +1154,9 @@ impl LinkThread {
 
     fn count_taken(&mut self, by: Writer) {
         match by {
-            Writer::Text => self.figures.taken += 1,
-            Writer::Client(pid) => {
-                if let Some(circuit) = self.circuits.get_mut(&pid) {
-                    circuit.taken += 1;
+            Writer::Text | Writer::Client(_) => {
+                if let Some(user) = self.user_mut(by) {
+                    user.taken += 1;
                 }
             }
             Writer::Layer3(_) => {}
@@ -1434,16 +1432,8 @@ impl LinkThread {
     }
 
     fn give_figures(&self) {
-        if let Some(text) = &self.session {
-            text.end.report_figures(self.figures_of(Writer::Text, self.figures.taken));
-        }
-        for (&pid, circuit) in &self.circuits {
-            circuit.user.end.report_figures(self.figures_of(Writer::Client(pid), circuit.taken));
-        }
-        for owner in Owner::ALL {
-            if let Some(end) = self.owner(owner) {
-                end.report_figures(self.figures_of(Writer::Layer3(owner), 0));
-            }
+        for (by, user) in self.users() {
+            user.end.report_figures(self.figures_of(by, user.taken));
         }
     }
 
@@ -2104,7 +2094,6 @@ impl LinkThread {
                 self.session = Some(User::new(attachment));
                 self.timing.last_data = Some(self.timing.now);
                 self.paclen = None;
-                self.figures.taken = 0;
                 self.figures.resets = 0;
                 true
             }
