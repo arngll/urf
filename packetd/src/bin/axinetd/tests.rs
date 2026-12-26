@@ -586,6 +586,21 @@ channel "link" {{
     assert_eq!(received(&ipv6).await, with_trailer(&nodes));
 }
 
+#[tokio::test]
+async fn receiving_ends_with_the_error_the_socket_gives() {
+    let (unix, far) = std::os::unix::net::UnixDatagram::pair().unwrap();
+    unix.set_nonblocking(true).unwrap();
+    let socket = std::net::UdpSocket::from(std::os::fd::OwnedFd::from(unix));
+    let socket = Arc::new(UdpSocket::from_std(socket).unwrap());
+    far.send(b"from no Internet address").unwrap();
+
+    let config = options(&["--bind", "127.0.0.1:0", "--peer", "link=127.0.0.1:10093"]);
+    let receiving = started(&config, no_names()).receive(0, socket);
+    let stopped = tokio::time::timeout(Duration::from_secs(5), receiving).await;
+    let error: anyhow::Error = stopped.expect("receiving ends");
+    assert_eq!(format!("{error:#}"), "cannot receive datagrams: invalid argument");
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_name_gives_a_socket_of_every_address_the_first_address_of_a_family_it_could_bind() {
     let config = file(
