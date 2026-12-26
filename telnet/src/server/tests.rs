@@ -435,6 +435,17 @@ async fn the_tenth_wrong_password_is_answered_and_the_caller_hung_up_on() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_login_under_a_name_that_is_no_callsign_counts_as_a_failed_one() {
+    let (mut login, _station) = begun_for_kz2x(false).await;
+    let start = Instant::now();
+    for waited in [0, 0, 0, 5] {
+        login.is_told("first.last\r").await;
+        assert_eq!(login.says("user: ").await, "first.last\r\nThat is not a callsign.\r\nuser: ");
+        assert_eq!(start.elapsed(), Duration::from_secs(waited));
+    }
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_wrong_proof_counts_as_a_wrong_password_does() {
     let (mut login, _station) = begun_for_kz2x(true).await;
     let start = Instant::now();

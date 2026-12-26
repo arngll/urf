@@ -549,12 +549,11 @@ mod tests {
         );
     }
 
-    async fn wrong_passwords(count: usize, then: &str) -> (String, std::time::Duration) {
+    async fn failed_logins(typed: &str) -> (String, std::time::Duration) {
         let (ts, _cancel) = testkit::messagesd::spawn_station();
         let operator = urf::station::testing::who("K1ABC");
         ts.users.auth.set_password(&operator, "hunter2").await.unwrap();
         let (near, mut client) = tokio::io::duplex(4096);
-        let typed = "AUTHINFO USER K1ABC\r\nAUTHINFO PASS wrong\r\n".repeat(count) + then;
         client.write_all(typed.as_bytes()).await.unwrap();
         let start = tokio::time::Instant::now();
         let forward = ts.messagesd.forward(&[]);
@@ -566,7 +565,8 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn the_fourth_wrong_password_is_answered_after_five_seconds() {
-        let (said, took) = wrong_passwords(4, "QUIT\r\n").await;
+        let typed = "AUTHINFO USER K1ABC\r\nAUTHINFO PASS wrong\r\n".repeat(4) + "QUIT\r\n";
+        let (said, took) = failed_logins(&typed).await;
         let refused = "381 Password required\r\n481 Authentication rejected\r\n".repeat(4);
         assert_eq!(
             said,
@@ -577,7 +577,8 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn the_tenth_wrong_password_is_400_and_the_connection_closes() {
-        let (said, took) = wrong_passwords(10, "QUIT\r\n").await;
+        let typed = "AUTHINFO USER K1ABC\r\nAUTHINFO PASS wrong\r\n".repeat(10) + "QUIT\r\n";
+        let (said, took) = failed_logins(&typed).await;
         let refused = "381 Password required\r\n481 Authentication rejected\r\n".repeat(9);
         assert_eq!(
             said,
@@ -587,6 +588,18 @@ mod tests {
             )
         );
         assert_eq!(took, std::time::Duration::from_secs(105));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_login_under_a_name_that_is_no_callsign_counts_as_a_failed_one() {
+        let typed = "AUTHINFO USER first.last\r\n".repeat(4) + "QUIT\r\n";
+        let (said, took) = failed_logins(&typed).await;
+        let refused = "501 first.last is not a callsign\r\n".repeat(4);
+        assert_eq!(
+            said,
+            format!("200 N7LEM ubb NNTP server ready (posting ok)\r\n{refused}205 Goodbye\r\n")
+        );
+        assert_eq!(took, std::time::Duration::from_secs(5));
     }
 
     #[tokio::test]
