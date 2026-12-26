@@ -387,6 +387,7 @@ pub(crate) struct Attachment {
     aborts: (crossbeam_channel::Sender<Option<Clear>>, crossbeam_channel::Receiver<Option<Clear>>),
     read: crossbeam_channel::Receiver<()>,
     leaving: Arc<AtomicBool>,
+    left: (crossbeam_channel::Sender<()>, crossbeam_channel::Receiver<()>),
     figures: tokio::sync::watch::Sender<Figures>,
     carries: Carries,
     _taking: Taking,
@@ -466,6 +467,7 @@ pub(crate) struct Writer {
     down: crossbeam_channel::Sender<Asked>,
     aborts: crossbeam_channel::Sender<Option<Clear>>,
     leaving: Arc<AtomicBool>,
+    left: crossbeam_channel::Sender<()>,
     room: Arc<Semaphore>,
 }
 
@@ -485,10 +487,12 @@ pub(crate) fn attach() -> (Attachment, Session) {
     let (figures, reported_figures) = tokio::sync::watch::channel(Figures::default());
     let room = Arc::new(Semaphore::new(DOWN_CAPACITY));
     let leaving = Arc::new(AtomicBool::new(false));
+    let left = crossbeam_channel::bounded(1);
     let writer = Writer {
         down: asking,
         aborts: aborts.0.clone(),
         leaving: Arc::clone(&leaving),
+        left: left.0.clone(),
         room: Arc::clone(&room),
     };
     let reader = Reader {
@@ -506,6 +510,7 @@ pub(crate) fn attach() -> (Attachment, Session) {
         aborts,
         read,
         leaving,
+        left,
         figures,
         carries: Carries::default(),
         _taking: Taking(room),
@@ -595,6 +600,10 @@ impl Attachment {
 
     pub(crate) fn aborts(&self) -> &crossbeam_channel::Receiver<Option<Clear>> {
         &self.aborts.1
+    }
+
+    pub(crate) fn left(&self) -> &crossbeam_channel::Receiver<()> {
+        &self.left.1
     }
 
     pub(crate) fn read(&self) -> &crossbeam_channel::Receiver<()> {
@@ -739,6 +748,7 @@ impl Writer {
 
     pub(crate) fn leaves(&self) {
         self.leaving.store(true, Ordering::Relaxed);
+        let _ = self.left.try_send(());
     }
 
     pub(crate) async fn room(&self) -> Result<Room, Gone> {

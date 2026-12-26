@@ -429,6 +429,8 @@ fn wait(a: &mut End, b: &mut End) -> Option<(Closed, Closed)> {
         recv(from_b) -> asked => carry(asked, b, a).map(|why| (why, Closed::Normal)),
         recv(a_reads) -> _ => None,
         recv(b_reads) -> _ => None,
+        recv(a.attachment.left()) -> _ => None,
+        recv(b.attachment.left()) -> _ => None,
         default(patience) => None,
     }
 }
