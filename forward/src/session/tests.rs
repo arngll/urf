@@ -1679,3 +1679,32 @@ fn an_mbl_message_without_a_subject_is_titled_by_its_bid() {
         )
     );
 }
+
+#[test]
+fn an_end_mark_in_the_body_of_an_mbl_message_does_not_end_it() {
+    assert_eq!(
+        sent_as_text(false, "Hi", b"Hello\r\n/EX\r\nK 1\r\nSB ALL\r\n"),
+        FwdAction::Send(b"SP K1ABC @ NOAM\rHi\rHello\r\n>/EX\r\nK 1\r\nSB ALL\r\n/EX\r".to_vec())
+    );
+}
+
+#[test]
+fn an_end_mark_in_any_case_with_spaces_around_it_or_as_the_last_line_is_still_text() {
+    assert_eq!(
+        sent_as_text(false, "Hi", b"/ex  \r/EXIT\r /Ex\n/EX"),
+        FwdAction::Send(b"SP K1ABC @ NOAM\rHi\r>/ex  \r/EXIT\r> /Ex\n>/EX\r/EX\r".to_vec())
+    );
+}
+
+#[test]
+fn a_ctrl_z_in_the_body_of_an_mbl_message_is_not_sent() {
+    let body = b"Hello\r\n\x1aK 1\r\n/\x1aEX\r\nSB ALL\r\n";
+    assert_eq!(
+        sent_as_text(true, "Hi", body),
+        FwdAction::Send(b"SP K1ABC @ NOAM\rHi\rHello\r\nK 1\r\n>/EX\r\nSB ALL\r\n\x1a".to_vec())
+    );
+    assert_eq!(
+        sent_as_text(false, "Hi", body),
+        FwdAction::Send(b"SP K1ABC @ NOAM\rHi\rHello\r\nK 1\r\n>/EX\r\nSB ALL\r\n/EX\r".to_vec())
+    );
+}
