@@ -77,7 +77,7 @@ fn transfer(pieces: &[Vec<u8>], fates: Vec<Fate>, back: Vec<Fate>) -> (Transfer,
     let mut rx = AbtpSession::new(&key);
     let mut out = Outcome::default();
     tx.send_init(&announced).unwrap();
-    tx.begin_send(announced.clone()).unwrap();
+    tx.begin_send().unwrap();
     for (i, piece) in pieces.iter().enumerate() {
         let sent = tx.send_data(piece, i + 1 == pieces.len()).unwrap();
         out.sent_crc = sent.crc32.or(out.sent_crc);
@@ -177,8 +177,8 @@ proptest! {
         let mut tx = AbtpSession::new(&key);
         let mut rx = AbtpSession::new(&key);
         let mut stranger = AbtpSession::new(&Key::from([0xA5; 32]));
-        tx.begin_send(Transfer::default()).unwrap();
-        stranger.begin_send(Transfer::default()).unwrap();
+        tx.begin_send().unwrap();
+        stranger.begin_send().unwrap();
         rx.begin_receive(Transfer::default()).unwrap();
         for (i, piece) in pieces.iter().enumerate() {
             tx.send_data(piece, i + 1 == pieces.len()).unwrap();

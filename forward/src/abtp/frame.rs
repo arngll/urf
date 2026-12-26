@@ -47,7 +47,6 @@ bitflags::bitflags! {
     struct Flags: u8 {
         const INIT = 0x80;
         const EOT = 0x40;
-        const COMPRESSED = 0x20;
         const RETRANSMIT = 0x10;
         const ACK = 0x08;
         const NAK = 0x04;
@@ -61,8 +60,6 @@ pub enum Kind {
     Data {
         /// End-of-transfer marker.
         eot: bool,
-        /// Payload is deflate-compressed.
-        compressed: bool,
     },
     /// Retransmit request (payload contains missing sequence numbers).
     Retransmit,
@@ -74,12 +71,8 @@ impl Kind {
     fn flags(self) -> Flags {
         match self {
             Self::Init => Flags::INIT,
-            Self::Data { eot, compressed } => {
-                let mut flags = Flags::empty();
-                flags.set(Flags::EOT, eot);
-                flags.set(Flags::COMPRESSED, compressed);
-                flags
-            }
+            Self::Data { eot: true } => Flags::EOT,
+            Self::Data { eot: false } => Flags::empty(),
             Self::Retransmit => Flags::RETRANSMIT,
             Self::Ack => Flags::ACK,
             Self::Nak => Flags::NAK,
@@ -92,7 +85,6 @@ impl Kind {
 
     fn parse(byte: u8) -> Result<Self, FrameError> {
         let flags = Flags::from_bits(byte).ok_or(FrameError::Flags(byte))?;
-        let data = Flags::EOT | Flags::COMPRESSED;
         if flags == Flags::INIT {
             Ok(Self::Init)
         } else if flags == Flags::RETRANSMIT {
@@ -101,11 +93,10 @@ impl Kind {
             Ok(Self::Ack)
         } else if flags == Flags::NAK {
             Ok(Self::Nak)
-        } else if data.contains(flags) {
-            Ok(Self::Data {
-                eot: flags.contains(Flags::EOT),
-                compressed: flags.contains(Flags::COMPRESSED),
-            })
+        } else if flags == Flags::EOT {
+            Ok(Self::Data { eot: true })
+        } else if flags.is_empty() {
+            Ok(Self::Data { eot: false })
         } else {
             Err(FrameError::Flags(byte))
         }
@@ -241,7 +232,7 @@ impl Frame {
     ///
     /// let frame = Frame {
     ///     header: FrameHeader {
-    ///         kind: Kind::Data { eot: false, compressed: false },
+    ///         kind: Kind::Data { eot: false },
     ///         direction: Direction::Push,
     ///         seq: 0,
     ///         retx_index: 0,
@@ -424,14 +415,9 @@ mod tests {
     #[test]
     fn every_kind_of_frame_round_trips() {
         let key = test_key();
-        for kind in [
-            DATA,
-            Kind::Data { eot: true },
-            Kind::Init,
-            Kind::Retransmit,
-            Kind::Ack,
-            Kind::Nak,
-        ] {
+        for kind in
+            [DATA, Kind::Data { eot: true }, Kind::Init, Kind::Retransmit, Kind::Ack, Kind::Nak]
+        {
             let frame = make_frame(kind, 1, b"data");
             let decoded = Frame::decode(&frame.encode(&key), &key).unwrap();
             assert_eq!(decoded.header.kind, kind);

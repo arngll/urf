@@ -14,7 +14,7 @@
 //! must execute (send bytes, write to disk, etc.).
 
 use std::collections::{BTreeMap, VecDeque};
-use winnow::binary::{le_u16, le_u32, le_u64, length_take, u8 as byte};
+use winnow::binary::{le_u16, le_u32, le_u64, length_take};
 use winnow::error::ContextError;
 use winnow::prelude::*;
 
@@ -45,8 +45,6 @@ pub struct Transfer {
     pub total_size: u64,
     /// CRC-32 of the complete transfer data (for integrity verification).
     pub crc32: u32,
-    /// Whether payload compression is enabled.
-    pub compressed: bool,
 }
 
 impl Transfer {
@@ -54,14 +52,13 @@ impl Transfer {
     ///
     /// Binary format:
     /// ```text
-    /// [1B compressed][4B crc32 LE][8B total_size LE]
+    /// [4B crc32 LE][8B total_size LE]
     /// [2B filename_len LE][N filename UTF-8]
     /// ```
     pub(crate) fn encode(&self) -> Vec<u8> {
         let name_bytes = self.filename.as_bytes();
         let name_len = name_bytes.len().min(u16::MAX as usize);
-        let mut buf = Vec::with_capacity(15 + name_len);
-        buf.push(u8::from(self.compressed));
+        let mut buf = Vec::with_capacity(14 + name_len);
         buf.extend_from_slice(&self.crc32.to_le_bytes());
         buf.extend_from_slice(&self.total_size.to_le_bytes());
         buf.extend_from_slice(&u16::try_from(name_len).unwrap_or(u16::MAX).to_le_bytes());
@@ -74,25 +71,16 @@ impl Transfer {
     /// Returns `None` if the payload is too short.
     pub fn decode_init(data: &[u8]) -> Option<Self> {
         let mut input = data;
-        let (compressed, crc32, total_size, name) =
-            (byte::<_, ContextError>.map(|b| b != 0), le_u32, le_u64, length_take(le_u16))
-                .parse_next(&mut input)
-                .ok()?;
+        let (crc32, total_size, name) =
+            (le_u32::<_, ContextError>, le_u64, length_take(le_u16)).parse_next(&mut input).ok()?;
         let filename = String::from_utf8_lossy(name).into_owned();
-        Some(Self { filename, total_size, crc32, compressed })
+        Some(Self { filename, total_size, crc32 })
     }
 }
 
 // ---------------------------------------------------------------------------
 // Actions (sans-IO output)
 // ---------------------------------------------------------------------------
-
-#[derive(Debug)]
-enum Stage {
-    Ready,
-    Sending(Transfer),
-    Receiving,
-}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Sent {
@@ -180,7 +168,7 @@ pub fn frames(actions: Vec<Action>) -> Vec<Vec<u8>> {
 /// data.  The session produces [`Action`] values that the caller must
 /// execute.
 pub struct AbtpSession {
-    stage: Stage,
+    state: State,
     /// HMAC-SHA256 session key derived from SRP-6a.
     session_key: Key,
     answering: Option<Exchange>,
@@ -214,7 +202,7 @@ impl AbtpSession {
     /// have already completed externally).
     pub fn new(session_key: &Key) -> Self {
         Self {
-            stage: Stage::Ready,
+            state: State::Ready,
             session_key: session_key.clone(),
             answering: None,
             answered: None,
@@ -236,11 +224,7 @@ impl AbtpSession {
 
     /// Current session state.
     pub(crate) fn state(&self) -> State {
-        match self.stage {
-            Stage::Ready => State::Ready,
-            Stage::Sending(_) => State::Sending,
-            Stage::Receiving => State::Receiving,
-        }
+        self.state
     }
 
     /// Drain pending actions.
@@ -274,10 +258,10 @@ impl AbtpSession {
     }
 
     /// Begin a new transfer as the sender.
-    pub(crate) fn begin_send(&mut self, transfer: Transfer) -> Result<(), Error> {
+    pub(crate) fn begin_send(&mut self) -> Result<(), Error> {
         self.expect(State::Ready)?;
         self.unanswered = None;
-        self.stage = Stage::Sending(transfer);
+        self.state = State::Sending;
         self.next_seq = 0;
         self.sent_frames.clear();
         self.progress = 0;
@@ -292,10 +276,7 @@ impl AbtpSession {
     /// [`Action::SendFrame`] actions.  Returns the number of frames produced
     /// and, on the last send, the CRC-32 of everything sent.
     pub(crate) fn send_data(&mut self, data: &[u8], is_last: bool) -> Result<Sent, Error> {
-        let Stage::Sending(transfer) = &self.stage else {
-            return Err(Error::WrongState { expected: State::Sending, actual: self.state() });
-        };
-        let compressed = transfer.compressed;
+        self.expect(State::Sending)?;
 
         self.tx_crc.update(data);
         let chunks: Vec<&[u8]> =
@@ -303,7 +284,7 @@ impl AbtpSession {
         let mut last = None;
         for (index, chunk) in chunks.iter().enumerate() {
             let eot = is_last && index + 1 == chunks.len();
-            let kind = Kind::Data { eot, compressed };
+            let kind = Kind::Data { eot };
             last = Some(self.send_data_frame(kind, chunk));
         }
         let crc32 = is_last.then(|| self.finish_sending(last));
@@ -328,7 +309,7 @@ impl AbtpSession {
     }
 
     fn finish_sending(&mut self, last: Option<Vec<u8>>) -> u32 {
-        self.stage = Stage::Ready;
+        self.state = State::Ready;
         let number = self.outgoing;
         let init = self.init.take().filter(|(n, _)| *n == number).map(|(_, frame)| frame);
         self.unanswered = last.map(|last| Unanswered { number, init, last });
@@ -344,7 +325,7 @@ impl AbtpSession {
         self.expect(State::Ready)?;
         self.answering = Some(Exchange { number: self.heard_init, transfer });
         self.answered = None;
-        self.stage = Stage::Receiving;
+        self.state = State::Receiving;
         self.next_expected_seq = 0;
         self.received_frames.clear();
         self.rx_crc = crc32fast::Hasher::new();
@@ -368,7 +349,7 @@ impl AbtpSession {
                 Ok(())
             }
             Kind::Init => self.on_init(seq, &decoded.payload),
-            Kind::Data { eot, .. } => self.on_data(seq, decoded.payload, eot),
+            Kind::Data { eot } => self.on_data(seq, decoded.payload, eot),
         }
     }
 
@@ -467,7 +448,7 @@ impl AbtpSession {
         if saw_eot {
             let crc = self.rx_crc.clone().finalize();
             self.actions.push(Action::TransferComplete { crc32: crc });
-            self.stage = Stage::Ready;
+            self.state = State::Ready;
         }
     }
 
@@ -505,9 +486,9 @@ impl AbtpSession {
     }
 
     fn send_request(&mut self, missing: &[u16]) {
-        let Stage::Receiving = self.stage else {
+        if self.state() != State::Receiving {
             return;
-        };
+        }
         let frame = Frame {
             header: FrameHeader {
                 kind: Kind::Retransmit,
@@ -540,13 +521,13 @@ impl AbtpSession {
     }
 
     pub(crate) fn refuse(&mut self, reason: &str) -> Result<(), Error> {
-        match self.stage {
-            Stage::Ready => {}
-            Stage::Receiving => {
+        match self.state {
+            State::Ready => {}
+            State::Receiving => {
                 self.received_frames.clear();
-                self.stage = Stage::Ready;
+                self.state = State::Ready;
             }
-            Stage::Sending(_) => {
+            State::Sending => {
                 return Err(Error::WrongState {
                     expected: State::Receiving,
                     actual: State::Sending,

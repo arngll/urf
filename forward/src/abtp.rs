@@ -168,10 +168,9 @@ pub mod outbound {
                 filename: entry.proposal.header.bid.to_string(),
                 total_size: payload.len() as u64,
                 crc32,
-                compressed: false,
             };
             self.session.send_init(&transfer)?;
-            self.session.begin_send(transfer)?;
+            self.session.begin_send()?;
             self.session.send_data(&payload, true)?;
             self.in_flight = Some(InFlight { msg_id: entry.msg_id, crc32 });
             self.collect(steps)
@@ -555,13 +554,10 @@ mod tests {
     fn a_transfer_whose_crc_is_not_the_one_announced_is_refused() {
         let mut sender = AbtpSession::new(&key());
         let payload = envelope().encode(b"hello world");
-        let transfer = Transfer {
-            filename: "12345_N7LEM".into(),
-            total_size: payload.len() as u64,
-            crc32: 1,
-        };
+        let transfer =
+            Transfer { filename: "12345_N7LEM".into(), total_size: payload.len() as u64, crc32: 1 };
         sender.send_init(&transfer).unwrap();
-        sender.begin_send(transfer).unwrap();
+        sender.begin_send().unwrap();
         sender.send_data(&payload, true).unwrap();
         let frames = session::frames(sender.drain_actions());
 
@@ -583,13 +579,10 @@ mod tests {
     #[test]
     fn a_payload_that_is_not_an_envelope_is_refused() {
         let mut sender = AbtpSession::new(&key());
-        let transfer = Transfer {
-            filename: "x".into(),
-            total_size: 7,
-            crc32: crc32fast::hash(b"no nul!"),
-        };
+        let transfer =
+            Transfer { filename: "x".into(), total_size: 7, crc32: crc32fast::hash(b"no nul!") };
         sender.send_init(&transfer).unwrap();
-        sender.begin_send(transfer).unwrap();
+        sender.begin_send().unwrap();
         sender.send_data(b"no nul!", true).unwrap();
         let frames = session::frames(sender.drain_actions());
 
