@@ -84,11 +84,8 @@ async fn proof(accounts: &Accounts, callsign: &str, password: &str) -> Proof {
     let request = v1::ChallengeRequest { callsign: callsign.to_owned() };
     let challenge = accounts.challenge(Request::new(request)).await.unwrap().into_inner();
     let v1::Challenge { salt, public_ephemeral, token } = challenge.challenge.unwrap();
-    let client = srp::ClientSession::new(
-        &mut StdRng::seed_from_u64(2),
-        callsign.as_bytes(),
-        password.as_bytes(),
-    );
+    let client =
+        srp::ClientSession::new(&mut StdRng::seed_from_u64(2), &who(callsign), password.as_bytes());
     let a_pub = client.public_ephemeral().to_vec();
     let (proof, proved) = client.process_challenge(&salt, &public_ephemeral).unwrap();
     let request = v1::ProveRequest { token, public_ephemeral: a_pub, proof, session_key: false };

@@ -44,7 +44,7 @@ fn a_challenge_answered_twice_at_once_is_proven_once() {
     model(|| {
         let local = Local::with_rng(store(), StdRng::seed_from_u64(1));
         let challenge = local.srp_challenge(&sysop()).expect("a store").expect("a verifier");
-        let client = srp::ClientSession::new(&mut StdRng::seed_from_u64(2), b"KZ2X", b"hunter2");
+        let client = srp::ClientSession::new(&mut StdRng::seed_from_u64(2), &sysop(), b"hunter2");
         let a_pub = client.public_ephemeral().to_vec();
         let (m1, _) = client.process_challenge(&challenge.salt, &challenge.b_pub).expect("a proof");
         let other = {

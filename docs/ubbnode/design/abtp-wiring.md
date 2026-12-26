@@ -211,10 +211,12 @@ The exchange (`urf_forward::abtp::handshake`, sans-IO over
 before the first ABTP frame.  Each of its messages begins with a type
 byte:
 
-1. `0x01`: the caller's callsign.
+1. `0x01`: the caller's callsign and SSID.
 2. `0x02`: the salt and `B`.  The answerer looks up the caller's SRP
    verifier through `userd`, where the BBS `PASSWORD` command and
-   the sysop's mail admin write it.
+   the sysop's mail admin write it.  A password belongs to a callsign,
+   so a caller at `KZ2X-7` is looked up as `KZ2X`, and gives SRP that
+   callsign as its user name.
 3. `0x03`: `A` and the caller's proof `M1`.
 4. `0x04`: the answerer's proof `M2`.  At any step the answer may
    instead be `0x05`, a refusal with its reason.

@@ -67,7 +67,7 @@ impl Credentials {
         }
         Ok(Self {
             hash: Argon2Hash::of(rng, params, password)?,
-            srp: srp::register(rng, operator.as_bytes(), password.as_bytes()),
+            srp: srp::register(rng, operator, password.as_bytes()),
         })
     }
 }
@@ -353,7 +353,8 @@ mod tests {
         let local = local();
         local.set_password(&password_hash(), &who("K1ABC"), "hunter2").await.unwrap();
         let challenge = local.srp_challenge(&who("K1ABC")).unwrap().unwrap();
-        let client = srp::ClientSession::new(&mut StdRng::seed_from_u64(2), b"K1ABC", b"hunter2");
+        let client =
+            srp::ClientSession::new(&mut StdRng::seed_from_u64(2), &who("K1ABC"), b"hunter2");
         let a_pub = client.public_ephemeral().to_vec();
         let (m1, proved) = client.process_challenge(&challenge.salt, &challenge.b_pub).unwrap();
         let proven = local.srp_prove(challenge.token, &a_pub, &m1).unwrap();
@@ -365,7 +366,8 @@ mod tests {
         );
 
         let challenge = local.srp_challenge(&who("K1ABC")).unwrap().unwrap();
-        let client = srp::ClientSession::new(&mut StdRng::seed_from_u64(3), b"K1ABC", b"wrong");
+        let client =
+            srp::ClientSession::new(&mut StdRng::seed_from_u64(3), &who("K1ABC"), b"wrong");
         let a_pub = client.public_ephemeral().to_vec();
         let (m1, _) = client.process_challenge(&challenge.salt, &challenge.b_pub).unwrap();
         assert!(local.srp_prove(challenge.token, &a_pub, &m1).is_none());
@@ -377,7 +379,8 @@ mod tests {
         let local = local();
         local.set_password(&password_hash(), &who("K1ABC"), "hunter2").await.unwrap();
         let challenge = local.srp_challenge(&who("K1ABC")).unwrap().unwrap();
-        let client = srp::ClientSession::new(&mut StdRng::seed_from_u64(4), b"K1ABC", b"hunter2");
+        let client =
+            srp::ClientSession::new(&mut StdRng::seed_from_u64(4), &who("K1ABC"), b"hunter2");
         let a_pub = client.public_ephemeral().to_vec();
         let (m1, _) = client.process_challenge(&challenge.salt, &challenge.b_pub).unwrap();
 

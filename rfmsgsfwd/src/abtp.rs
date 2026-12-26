@@ -198,7 +198,7 @@ mod tests {
         outcome: Result<(), String>,
         lose: Option<usize>,
     ) -> tokio::task::JoinHandle<Vec<Vec<u8>>> {
-        let reg = srp::register(&mut rand::rng(), b"N7LEM", password.as_bytes());
+        let reg = srp::register(&mut rand::rng(), id("N7LEM").operator(), password.as_bytes());
         tokio::spawn(async move {
             let mut frames = Frames::default();
             let Some(key) = partner_handshake(&mut far, &mut frames, &reg).await else {
@@ -372,7 +372,7 @@ mod tests {
         let (mut near, mut far) = linked(pair(8));
         let messagesd = messagesd_holding(1);
         let fwd = messagesd.client.forward(&[]);
-        let reg = srp::register(&mut rand::rng(), b"N7LEM", b"s3cret");
+        let reg = srp::register(&mut rand::rng(), id("N7LEM").operator(), b"s3cret");
         let hangup = tokio::spawn(async move {
             let mut frames = Frames::default();
             partner_handshake(&mut far, &mut frames, &reg).await.unwrap();
@@ -450,7 +450,7 @@ mod tests {
         let (mut near, mut far) = linked(pair(8));
         let messagesd = messagesd_holding(1);
         let fwd = messagesd.client.forward(&[]);
-        let reg = srp::register(&mut rand::rng(), b"N7LEM", b"s3cret");
+        let reg = srp::register(&mut rand::rng(), id("N7LEM").operator(), b"s3cret");
         let silent = tokio::spawn(async move {
             let mut frames = Frames::default();
             partner_handshake(&mut far, &mut frames, &reg).await.unwrap();
@@ -493,7 +493,7 @@ mod tests {
         let (mut near, mut far) = linked((near.observed_by(Arc::new(slow)), far));
         let messagesd = messagesd_holding(1);
         let fwd = messagesd.client.forward(&[]);
-        let reg = srp::register(&mut rand::rng(), b"N7LEM", b"s3cret");
+        let reg = srp::register(&mut rand::rng(), id("N7LEM").operator(), b"s3cret");
         let t0 = tokio::time::Instant::now();
         let silent = tokio::spawn(async move {
             let mut frames = Frames::default();
@@ -527,7 +527,7 @@ mod tests {
         let (mut near, mut far) = linked(pair(1));
         let messagesd = messagesd_holding(1);
         let fwd = messagesd.client.forward(&[]);
-        let reg = srp::register(&mut rand::rng(), b"N7LEM", b"s3cret");
+        let reg = srp::register(&mut rand::rng(), id("N7LEM").operator(), b"s3cret");
         let stalled = tokio::spawn(async move {
             partner_handshake(&mut far, &mut Frames::default(), &reg).await.unwrap();
             far

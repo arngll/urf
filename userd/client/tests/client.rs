@@ -77,7 +77,7 @@ async fn the_ssh_keys_set_are_the_keys_read() {
 
 fn answer(challenge: &Challenge, password: &str) -> (Vec<u8>, Vec<u8>, srp::Proved) {
     let mut rng = StdRng::seed_from_u64(2);
-    let client = srp::ClientSession::new(&mut rng, b"K1ABC", password.as_bytes());
+    let client = srp::ClientSession::new(&mut rng, &who("K1ABC"), password.as_bytes());
     let a_pub = client.public_ephemeral().to_vec();
     let (m1, proved) = client.process_challenge(&challenge.salt, &challenge.b_pub).unwrap();
     (a_pub, m1, proved)

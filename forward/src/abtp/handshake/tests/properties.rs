@@ -15,7 +15,7 @@ proptest! {
     ) {
         let id = station::Id::parse(&format!("{name}-{ssid}")).unwrap();
         let mut rng = rand::rngs::StdRng::from_seed(seed);
-        let reg = srp::register(&mut rng, id.to_string().as_bytes(), password.as_bytes());
+        let reg = srp::register(&mut rng, id.operator(), password.as_bytes());
         let caller = Caller::new(&mut rng, &id, &password);
         let session = ServerSession::new(&mut rng, &reg.verifier);
         let greeting = hello(&caller.hello()).unwrap();

@@ -120,7 +120,7 @@ fn srp_answer(challenge: &str, password: &str) -> String {
     let mut next = || hex::decode(words.next().unwrap()).unwrap();
     let (salt, b_pub) = (next(), next());
     let mut rng = rand::rngs::StdRng::seed_from_u64(2);
-    let client = userd_client::srp::ClientSession::new(&mut rng, b"KZ2X", password.as_bytes());
+    let client = userd_client::srp::ClientSession::new(&mut rng, &who("KZ2X"), password.as_bytes());
     let a_pub = hex::encode(client.public_ephemeral());
     let (m1, _) = client.process_challenge(&salt, &b_pub).unwrap();
     format!("{a_pub} {}\r", hex::encode(m1))

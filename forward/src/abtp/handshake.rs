@@ -39,7 +39,7 @@ pub struct Proving {
 
 impl Caller {
     pub fn new(rng: &mut impl rand::CryptoRng, id: &station::Id, password: &str) -> Self {
-        let session = ClientSession::new(rng, id.to_string().as_bytes(), password.as_bytes());
+        let session = ClientSession::new(rng, id.operator(), password.as_bytes());
         Self { id: *id, session }
     }
 
@@ -188,7 +188,7 @@ mod tests {
     }
 
     fn registered(password: &str) -> srp::Registration {
-        srp::register(&mut rng(), b"N7LEM", password.as_bytes())
+        srp::register(&mut rng(), n7lem().operator(), password.as_bytes())
     }
 
     #[test]
@@ -235,7 +235,8 @@ mod tests {
 
     #[test]
     fn a_caller_whose_id_has_an_ssid_proves_the_password_of_its_callsign() {
-        let reg = srp::register(&mut rng(), b"KZ2X", b"s3cret");
+        let kz2x = station::Callsign::new("KZ2X").unwrap();
+        let reg = srp::register(&mut rng(), &kz2x, b"s3cret");
         let id = station::Id::parse("KZ2X-7").unwrap();
         let caller = Caller::new(&mut rng(), &id, "s3cret");
         assert_eq!(caller.hello(), b"\x01KZ2X-7");
