@@ -82,7 +82,7 @@ identities themselves.  SQLite is built for this:
   busy handler and then sees the latest data.
 
 Every transaction that writes is therefore `BEGIN IMMEDIATE`, and every
-read-modify-write runs inside one, as do schema creation and migration
+read-modify-write runs inside one, as does the creation of the schema
 when a store is opened.  Each process has one connection per database,
 on the `DbActor` thread.
 
@@ -133,7 +133,14 @@ failure at the wrong moment.
 
 Every statement a store prepares goes through the connection's statement
 cache (`prepare_cached`), which holds more statements than the message
-store has.  The schema and migrations at open run as batches.
+store has.  The schema runs as a batch when the store is opened.
+
+The message store records the version of its schema in the database, in
+SQLite's `user_version`.  A new database gets the schema and its version
+in one transaction.  A database that has any other version is refused, and
+the error names the file, the version found and the version wanted.
+Nothing changes a database from one schema to another, so the version goes
+up with every change to the schema.
 
 ## 4. Architecture
 

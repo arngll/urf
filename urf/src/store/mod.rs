@@ -22,9 +22,6 @@ pub fn db_path(dir: &std::path::Path, name: &str) -> Result<std::path::PathBuf, 
 }
 
 use jiff::Timestamp;
-use winnow::ascii::dec_int;
-use winnow::error::ContextError;
-use winnow::prelude::*;
 
 pub fn opened<T>(
     opening: std::thread::ScopedJoinHandle<'_, Result<T, StoreError>>,
@@ -34,24 +31,10 @@ pub fn opened<T>(
 
 /// Parse a timestamp from the database.
 ///
-/// Accepts RFC 3339 / ISO 8601 strings, and a Unix epoch integer
-/// from a database that pre-dates the string-timestamp schema.
+/// Accepts RFC 3339 / ISO 8601 strings.
 /// Anything else is a corrupt row.
 pub fn parse_db_timestamp(s: &str) -> rusqlite::Result<Timestamp> {
-    if let Ok(ts) = s.parse::<Timestamp>() {
-        return Ok(ts);
-    }
-    dec_int::<_, i64, ContextError>
-        .parse(s)
-        .ok()
-        .and_then(|secs| Timestamp::from_second(secs).ok())
-        .ok_or_else(|| {
-            rusqlite::Error::FromSqlConversionFailure(
-                0,
-                rusqlite::types::Type::Text,
-                format!("malformed timestamp in database: {s:?}").into(),
-            )
-        })
+    s.parse().map_err(|_| error::corrupt(format!("malformed timestamp in database: {s:?}")))
 }
 
 pub fn db_timestamp(at: Timestamp) -> String {

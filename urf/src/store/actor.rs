@@ -62,6 +62,18 @@ impl DbActor {
         Self::open_syncing(SYNC_EACH_COMMIT, path, schema, thread_name)
     }
 
+    pub fn open_versioned(
+        path: &Path,
+        schema: &'static str,
+        version: i32,
+        thread_name: &str,
+    ) -> Result<Self, StoreError> {
+        let db = Self::open(path, "", thread_name)?;
+        let database = path.to_owned();
+        db.write(move |tx| create_or_check(tx, database, schema, version))?;
+        Ok(db)
+    }
+
     pub fn open_losing_last_commits(
         path: &Path,
         schema: &'static str,
@@ -168,6 +180,26 @@ fn wal(conn: &Connection) -> Result<(), StoreError> {
             done => return done.map_err(StoreError::from),
         }
     }
+}
+
+fn create_or_check(
+    tx: &Transaction<'_>,
+    database: PathBuf,
+    schema: &str,
+    wanted: i32,
+) -> Result<(), StoreError> {
+    let found: i32 = tx.query_row("PRAGMA user_version", [], |row| row.get(0))?;
+    let new: bool =
+        tx.query_row("SELECT NOT EXISTS (SELECT 1 FROM sqlite_schema)", [], |row| row.get(0))?;
+    if found == 0 && new {
+        tx.execute_batch(schema)?;
+        tx.pragma_update(None, "user_version", wanted)?;
+        return Ok(());
+    }
+    if found != wanted {
+        return Err(StoreError::SchemaVersion { database, found, wanted });
+    }
+    Ok(())
 }
 
 fn immediate<T, E: From<StoreError>>(

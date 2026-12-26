@@ -29,7 +29,9 @@ through.
 
 `messagesd` owns two databases, `messages.db` and `hadr.db`, in the
 directory that its block of the configuration names
-([config](../../stationd/config.md)).
+([config](../../stationd/config.md)).  It refuses to start if the schema
+of `messages.db` is not of the version it needs
+([session-manager](../../stationd/design/session-manager.md)).
 
 The first holds each message's header, body and attachments; the BIDs
 the station has seen, which outlive the messages they came with; and the
@@ -360,10 +362,6 @@ The gateway to an Internet provider sends a body on, so it keeps the bytes
 too.  A body that is UTF-8 goes as such, and one that is not goes with the
 charset `unknown-8bit`, the name that RFC 1428 gives to text whose
 character set nobody has stated.
-
-The column is a `BLOB`.  A database made when it was `TEXT` needs no
-change, because SQLite keeps a blob unaltered in a `TEXT` column, and a
-body stored there as text is read as the bytes of that text.
 
 ### The size of a message
 

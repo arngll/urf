@@ -2,6 +2,8 @@
 
 //! Embedded SQL schema definitions for the message and HADR stores.
 
+pub const MESSAGE_SCHEMA_VERSION: i32 = 2;
+
 pub const MESSAGE_SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS message_headers (
     id              INTEGER PRIMARY KEY,
@@ -118,6 +120,7 @@ CREATE INDEX IF NOT EXISTS idx_headers_from_nocase ON message_headers(from_call 
 CREATE INDEX IF NOT EXISTS idx_headers_at_nocase   ON message_headers(at_bbs COLLATE NOCASE);
 CREATE INDEX IF NOT EXISTS idx_headers_created     ON message_headers(created);
 CREATE INDEX IF NOT EXISTS idx_headers_category    ON message_headers(msg_type, killed, to_call);
+CREATE INDEX IF NOT EXISTS message_headers_unrouted ON message_headers(id) WHERE routed_at IS NULL;
 ";
 
 pub const HADR_SCHEMA: &str = "

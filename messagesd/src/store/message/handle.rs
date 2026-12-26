@@ -17,7 +17,7 @@ use crate::store::Error;
 use crate::store::message::permission;
 use crate::store::message::selection::{self, EMAIL_DST, ENTRIES};
 use crate::store::message::traffic;
-use crate::store::schema::MESSAGE_SCHEMA;
+use crate::store::schema::{MESSAGE_SCHEMA, MESSAGE_SCHEMA_VERSION};
 use messagesd_client::Refusal;
 use messagesd_client::message::{
     Category, Found, Reference, Requester, Scope, Sequence, SequenceMark, Traffic,
@@ -31,8 +31,6 @@ use urf_mail::message;
 use urf_mail::message::sequence;
 
 pub(super) mod filing;
-
-const BIDS_RECORDED: i64 = 1;
 
 // ---------------------------------------------------------------------------
 // Handle — the public API
@@ -73,79 +71,9 @@ impl Handle {
     /// Open (or create) a SQLite message store at `path` and spawn the
     /// actor thread that owns the connection.
     pub fn open(path: &Path, bbs: &station::Id) -> Result<Self, StoreError> {
-        let db = DbActor::open(path, MESSAGE_SCHEMA, "msg-store")?;
-        let handle = Self { db, bbs: *bbs };
-        handle.add_routed_at()?;
-        handle.drop_read()?;
-        handle.give_every_message_a_bid()?;
-        Ok(handle)
-    }
-
-    /// Add the `routed_at` column to a store written before routing was
-    /// recorded, and mark every message already in it as considered.
-    ///
-    /// `CREATE TABLE IF NOT EXISTS` leaves an older table as it is, so the
-    /// column has to be added here.  Messages older than the column were
-    /// routed, or not, under the old rules.  They cannot be reconsidered
-    /// now, because their partners may already have them, so they count as
-    /// done.
-    fn add_routed_at(&self) -> Result<(), StoreError> {
-        self.db.write(|conn| {
-            let present: bool = conn
-                .prepare_cached(
-                    "SELECT 1 FROM pragma_table_info('message_headers') WHERE name = 'routed_at'",
-                )
-                .and_then(|mut stmt| stmt.exists([]))?;
-            if !present {
-                conn.execute_batch(
-                    "ALTER TABLE message_headers ADD COLUMN routed_at TEXT;\n\
-                     UPDATE message_headers SET routed_at = created WHERE routed_at IS NULL;",
-                )?;
-            }
-            // This runs whether or not the column was just added.  A
-            // partial index that names the column cannot be in the schema
-            // batch, which runs against a table that may predate it.
-            conn.execute_batch(
-                "CREATE INDEX IF NOT EXISTS message_headers_unrouted \
-                     ON message_headers (id) WHERE routed_at IS NULL;",
-            )?;
-            Ok(())
-        })
-    }
-
-    fn give_every_message_a_bid(&self) -> Result<(), StoreError> {
-        let bbs = self.bbs;
-        self.db.write(move |tx| {
-            do_give_missing_bids(tx, &bbs)?;
-            let version: i64 =
-                tx.prepare_cached("PRAGMA user_version")?.query_row([], |row| row.get(0))?;
-            if version < BIDS_RECORDED {
-                tx.prepare_cached(
-                    "INSERT OR IGNORE INTO msg_bids (bid, created) \
-                     SELECT bid, created FROM message_headers",
-                )?
-                .execute([])?;
-                tx.execute_batch(&format!("PRAGMA user_version = {BIDS_RECORDED}"))?;
-            }
-            Ok(())
-        })
-    }
-
-    fn drop_read(&self) -> Result<(), StoreError> {
-        self.db.write(|conn| {
-            let present: bool = conn
-                .prepare_cached(
-                    "SELECT 1 FROM pragma_table_info('message_headers') WHERE name = 'read'",
-                )
-                .and_then(|mut stmt| stmt.exists([]))?;
-            if present {
-                conn.execute_batch(
-                    "UPDATE message_headers SET read_at = created WHERE read = 1 AND read_at IS NULL;\n\
-                     ALTER TABLE message_headers DROP COLUMN read;",
-                )?;
-            }
-            Ok(())
-        })
+        let db =
+            DbActor::open_versioned(path, MESSAGE_SCHEMA, MESSAGE_SCHEMA_VERSION, "msg-store")?;
+        Ok(Self { db, bbs: *bbs })
     }
 
     // -- Routing -------------------------------------------------------------
@@ -797,27 +725,6 @@ fn highest_id(conn: &Reader<'_>) -> Result<u32, StoreError> {
 
 // -- Transactional write operations -----------------------------------------
 
-fn do_give_missing_bids(tx: &Transaction<'_>, bbs: &station::Id) -> rusqlite::Result<()> {
-    let without: Vec<u32> = tx
-        .prepare_cached(
-            "SELECT id FROM message_headers \
-             WHERE bid = '' OR bid IS NULL OR length(CAST(bid AS BLOB)) > ?1",
-        )?
-        .query_map(params![param_usize(message::Bid::MAX_LEN)], |row| row.get(0))?
-        .collect::<rusqlite::Result<_>>()?;
-    for id in without {
-        let bid = message::Bid::assigned(message::Id(id), bbs);
-        tx.prepare_cached("UPDATE message_headers SET bid = ?1 WHERE id = ?2")?
-            .execute(params![bid.as_str(), id])?;
-        tx.prepare_cached(
-            "INSERT OR IGNORE INTO msg_bids (bid, created) \
-             SELECT bid, created FROM message_headers WHERE id = ?1",
-        )?
-        .execute(params![id])?;
-    }
-    Ok(())
-}
-
 fn next_number(tx: &Transaction<'_>, area: &str) -> Result<message::Number, StoreError> {
     let given = tx
         .prepare_cached(
@@ -1179,7 +1086,7 @@ fn with_attachments(
 }
 
 fn stored_body(row: &Row<'_>) -> rusqlite::Result<Bytes> {
-    Ok(Bytes::copy_from_slice(row.get_ref(0)?.as_bytes()?))
+    Ok(Bytes::copy_from_slice(row.get_ref(0)?.as_blob()?))
 }
 
 fn do_read_body(conn: &Reader<'_>, id: message::Id) -> Result<Bytes, Error> {

@@ -41,37 +41,7 @@ impl Handle {
     /// Open a HADR store backed by SQLite at `path`.
     pub fn open(path: &Path) -> Result<Self, StoreError> {
         let db = DbActor::open(path, schema::HADR_SCHEMA, "hadr-store")?;
-        let store = Self { db };
-        store.nullable_selection()?;
-        Ok(store)
-    }
-
-    /// Rebuild the table of a store that predates the nullable selection.
-    /// Such a store held '' for no selection; the new column is nullable
-    /// and '' becomes NULL.
-    fn nullable_selection(&self) -> Result<(), StoreError> {
-        self.db.write(|conn| {
-            let not_null: bool = conn
-                .prepare_cached(
-                    "SELECT 1 FROM pragma_table_info('destination_meta') \
-                     WHERE name = 'selected_partner' AND \"notnull\" = 1",
-                )
-                .and_then(|mut stmt| stmt.exists([]))?;
-            if not_null {
-                conn.execute_batch(
-                    "CREATE TABLE destination_meta_nullable (\
-                         dst TEXT PRIMARY KEY, \
-                         selected_partner TEXT, \
-                         last_auto_select INTEGER NOT NULL DEFAULT 0);\n\
-                     INSERT INTO destination_meta_nullable \
-                         SELECT dst, NULLIF(selected_partner, ''), last_auto_select \
-                         FROM destination_meta;\n\
-                     DROP TABLE destination_meta;\n\
-                     ALTER TABLE destination_meta_nullable RENAME TO destination_meta;",
-                )?;
-            }
-            Ok(())
-        })
+        Ok(Self { db })
     }
 }
 
@@ -432,39 +402,6 @@ mod tests {
                 "{selected:?} {partner:?}"
             );
         }
-    }
-
-    #[test]
-    fn a_store_that_wrote_empty_selections_opens_with_none_selected() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("hadr.db");
-        let old = rusqlite::Connection::open(&path).unwrap();
-        old.execute_batch(
-            "CREATE TABLE destination_meta (dst TEXT PRIMARY KEY, \
-             selected_partner TEXT NOT NULL DEFAULT '', \
-             last_auto_select INTEGER NOT NULL DEFAULT 0);\
-             INSERT INTO destination_meta VALUES ('N7LEM', '', 0), ('VK2DOT', 'W1AW', 5);",
-        )
-        .unwrap();
-        drop(old);
-        let store = Handle::open(&path).unwrap();
-        let selected: Vec<_> = store
-            .destinations()
-            .unwrap()
-            .into_iter()
-            .map(|d| (d.dst, d.selected_partner))
-            .collect();
-        assert_eq!(selected, [("N7LEM".into(), None), ("VK2DOT".into(), Some(partner("W1AW")))]);
-        let nullable: bool = rusqlite::Connection::open(&path)
-            .unwrap()
-            .query_row(
-                "SELECT \"notnull\" = 0 FROM pragma_table_info('destination_meta') \
-                 WHERE name = 'selected_partner'",
-                [],
-                |row| row.get(0),
-            )
-            .unwrap();
-        assert!(nullable, "no selection is NULL, not ''");
     }
 
     #[test]

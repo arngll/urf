@@ -167,36 +167,6 @@ fn killed_message_excluded_from_lists() {
 }
 
 #[test]
-fn an_older_store_keeps_its_read_messages_read_when_the_flag_column_goes() {
-    let dir = tempfile::tempdir().unwrap();
-    let db_path = dir.path().join("old.db");
-    let conn = Connection::open(&db_path).unwrap();
-    conn.execute_batch(
-        "CREATE TABLE message_headers (\
-                 id INTEGER PRIMARY KEY, msg_type TEXT NOT NULL, \
-                 from_call TEXT NOT NULL, to_call TEXT NOT NULL, \
-                 at_bbs TEXT NOT NULL DEFAULT '', bid TEXT NOT NULL DEFAULT '', \
-                 subject TEXT NOT NULL DEFAULT '', body_length INTEGER NOT NULL DEFAULT 0, \
-                 created TEXT NOT NULL, read_at TEXT, forwarded_at TEXT, \
-                 read INTEGER NOT NULL DEFAULT 0, killed INTEGER NOT NULL DEFAULT 0, \
-                 held INTEGER NOT NULL DEFAULT 0, delivered INTEGER NOT NULL DEFAULT 0);\n\
-             INSERT INTO message_headers (id, msg_type, from_call, to_call, created, read) VALUES \
-                 (1, 'P', 'W1AW', 'N7LEM', '2023-11-14T22:13:20Z', 1), \
-                 (2, 'P', 'W1AW', 'N7LEM', '2023-11-14T22:13:20Z', 0);",
-    )
-    .unwrap();
-    drop(conn);
-
-    let store = Handle::open(&db_path, &urf::station::testing::id("N7LEM")).unwrap();
-    assert_eq!(
-        store.get_header(message::Id(1)).unwrap().unwrap().read_at,
-        Some(Timestamp::constant(1_700_000_000, 0))
-    );
-    assert_eq!(store.get_header(message::Id(2)).unwrap().unwrap().read_at, None);
-    assert_eq!(store.count_new_for(&urf::station::testing::who("N7LEM")).unwrap(), 1);
-}
-
-#[test]
 fn count_new_for_counts_the_unread() {
     let store = test_store();
     let id1 = store.create_message(make_message("VK2DOT", message::Type::Personal), "a").unwrap();
@@ -231,24 +201,6 @@ fn corrupt_msg_type_returns_error() {
 }
 
 #[test]
-fn a_body_that_a_store_holds_as_text_is_read_as_the_bytes_of_that_text() {
-    let dir = tempfile::tempdir().unwrap();
-    let db_path = dir.path().join("test.db");
-    let store = Handle::open(&db_path, &urf::station::testing::id("N7LEM")).unwrap();
-    let id =
-        store.create_message(make_message("VK2DOT", message::Type::Personal), "hello").unwrap();
-
-    let conn = Connection::open(&db_path).unwrap();
-    conn.execute(
-        "UPDATE message_bodies SET body = 'Gr\u{fc}\u{df}e' WHERE msg_id = ?1",
-        params![i64::from(id.0)],
-    )
-    .unwrap();
-
-    assert_eq!(store.read_body(id).unwrap(), "Gr\u{fc}\u{df}e");
-}
-
-#[test]
 fn purge_killed_removes_messages() {
     let store = test_store();
     let id =
@@ -278,24 +230,6 @@ fn a_bid_older_than_the_cutoff_within_the_same_second_expires() {
     assert_eq!(expired, 2);
     assert!(!store.has_bid(&message::Bid::new("WHOLE").unwrap()).unwrap());
     assert!(!store.has_bid(&message::Bid::new("FRACTION").unwrap()).unwrap());
-}
-
-#[test]
-fn a_store_from_before_bids_were_recorded_knows_its_messages_bids_once_opened() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("messages.db");
-    let store = Handle::open(&path, &urf::station::testing::id("N7LEM")).unwrap();
-    let mut new = make_message("WX", message::Type::Bulletin);
-    new.bid = message::Bid::new("OLDER");
-    store.create_message(new, "body").unwrap();
-    drop(store);
-    let conn = Connection::open(&path).unwrap();
-    conn.execute_batch("DROP TABLE msg_bids; PRAGMA user_version = 0;").unwrap();
-    drop(conn);
-
-    let store = Handle::open(&path, &urf::station::testing::id("N7LEM")).unwrap();
-
-    assert!(store.has_bid(&message::Bid::new("OLDER").unwrap()).unwrap());
 }
 
 #[test]
@@ -710,55 +644,6 @@ fn expired_messages_are_killed_and_reported_though_the_next_numbers_bid_is_known
     let reported = store.get_header(message::Id(3)).unwrap().unwrap();
     assert_eq!(reported.bid.as_str(), "3_N7LEM");
     assert_eq!(store.read_body(reported.id).unwrap(), "not delivered");
-}
-
-#[test]
-fn a_store_that_has_messages_without_bids_gives_each_one_when_it_opens() {
-    let dir = tempfile::tempdir().unwrap();
-    let db_path = dir.path().join("test.db");
-    let store = Handle::open(&db_path, &urf::station::testing::id("N7LEM")).unwrap();
-    let mut named = make_message("WX", message::Type::Bulletin);
-    named.bid = message::Bid::new("5_W1AW");
-    store.create_message(make_message("VK2DOT", message::Type::Personal), "a").unwrap();
-    store.create_message(named, "b").unwrap();
-    drop(store);
-    let conn = Connection::open(&db_path).unwrap();
-    conn.execute_batch(
-        "UPDATE message_headers SET bid = '' WHERE id = 1;\n\
-         DELETE FROM msg_bids WHERE bid = '1_N7LEM';",
-    )
-    .unwrap();
-
-    let store = Handle::open(&db_path, &urf::station::testing::id("N7LEM")).unwrap();
-    let bid = |id| store.get_header(message::Id(id)).unwrap().unwrap().bid;
-    assert_eq!((bid(1).as_str(), bid(2).as_str()), ("1_N7LEM", "5_W1AW"));
-    assert!(store.has_bid(&message::Bid::new("1_N7LEM").unwrap()).unwrap());
-    let without: i64 = conn
-        .query_row("SELECT COUNT(*) FROM message_headers WHERE bid = ''", [], |row| row.get(0))
-        .unwrap();
-    assert_eq!(without, 0);
-}
-
-#[test]
-fn a_store_whose_messages_have_bids_longer_than_twelve_octets_gives_each_a_new_one_when_it_opens() {
-    let dir = tempfile::tempdir().unwrap();
-    let db_path = dir.path().join("test.db");
-    let store = Handle::open(&db_path, &urf::station::testing::id("N7LEM")).unwrap();
-    drop(store);
-    Connection::open(&db_path)
-        .unwrap()
-        .execute_batch(
-            "INSERT INTO message_headers (id, msg_type, from_call, to_call, at_bbs, bid, created) VALUES \
-                 (1, 'P', 'W1AW', 'N7LEM', '', 'N7LEM_DIDADIT_1', '2023-11-14T22:13:20Z'), \
-                 (1234567, 'P', 'W1AW', 'N7LEM', '', '1234567_N7LEM', '2023-11-14T22:13:20Z');",
-        )
-        .unwrap();
-
-    let store = Handle::open(&db_path, &urf::station::testing::id("N7LEM")).unwrap();
-    let bid = |id| store.get_header(message::Id(id)).unwrap().unwrap().bid;
-    assert_eq!((bid(1).as_str(), bid(1_234_567).as_str()), ("1_N7LEM", "BBS_5DJ29NFB"));
-    assert!(store.has_bid(&bid(1)).unwrap());
-    assert!(store.has_bid(&bid(1_234_567)).unwrap());
 }
 
 #[test]
