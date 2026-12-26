@@ -52,6 +52,12 @@ sysop while in the BBS is the sysop from the next command on.  Webmail
 keeps nothing between requests: the session cookie says who is asking,
 and each request names that user.
 
+The text of a message is dropped once its body has ended, whether or not
+`messagesd` stored it.  If it was not stored, the BBS tells the user so
+and that the message must be written again.  If it was stored but
+`messagesd` cannot then say where, the BBS says that the message was
+saved, or held for review, and leaves out its name.
+
 ## Parse, Don't Validate — Applied to Arguments
 
 The UI recognizes a command by its definition, and binds the operation

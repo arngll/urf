@@ -68,8 +68,10 @@ pub(crate) fn format_sequences(sequences: &[Sequence]) -> String {
 /// Format the result of a send operation.
 pub(crate) fn format_send_result(result: &SendResult) -> String {
     match result {
-        SendResult::Saved(name) => format!("Message {name} saved.\n"),
-        SendResult::Held(name) => format!("Message {name} held for review.\n"),
+        SendResult::Saved(Some(name)) => format!("Message {name} saved.\n"),
+        SendResult::Saved(None) => "Message saved.\n".into(),
+        SendResult::Held(Some(name)) => format!("Message {name} held for review.\n"),
+        SendResult::Held(None) => "Message held for review.\n".into(),
         SendResult::Rejected => "Message rejected by filter.\n".into(),
         SendResult::NoGateway => "*** Internet mail is not configured on this BBS\n".into(),
     }

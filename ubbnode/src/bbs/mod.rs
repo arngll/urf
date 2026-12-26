@@ -121,6 +121,8 @@ impl Composer {
 }
 
 const BODY_PROMPT: &str = "Enter message body. /EX to send, /ABORT to cancel.\n";
+const NOT_STORED: &str =
+    "*** System error: the message was not stored and must be written again.\n";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Stage {
@@ -284,7 +286,7 @@ impl TextUi {
             }
             Err(e) => {
                 log::error!("BBS send error: {e}");
-                vec![Response::Output("*** System error, please try again.\n".into())]
+                vec![Response::Output(NOT_STORED.into())]
             }
         }
     }

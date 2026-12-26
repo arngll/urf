@@ -159,8 +159,8 @@ impl Bbs {
             attachments: Vec::new(),
         };
         match self.mail.messages.submit(delivery).await {
-            Ok(Accepted::Stored(id)) => self.sent(id).await.map(SendResult::Saved),
-            Ok(Accepted::Held(id)) => self.sent(id).await.map(SendResult::Held),
+            Ok(Accepted::Stored(id)) => Ok(SendResult::Saved(self.sent(id).await)),
+            Ok(Accepted::Held(id)) => Ok(SendResult::Held(self.sent(id).await)),
             Err(Rejection::Filtered) => Ok(SendResult::Rejected),
             Err(Rejection::NoGateway) => Ok(SendResult::NoGateway),
             Err(Rejection::DuplicateBid(bid)) => Err(Refusal::DuplicateBid(bid).into()),
@@ -168,14 +168,21 @@ impl Bbs {
         }
     }
 
-    async fn sent(&self, id: message::Id) -> Result<message::Name, Error> {
+    async fn sent(&self, id: message::Id) -> Option<message::Name> {
         if let Err(e) = self.mail.messages.mark_sent(id, &self.user).await {
             log::warn!("marking message {id} seen by {}, who sent it: {e}", self.user);
         }
         let sent = message::Area::sent_by(&self.user);
-        let places = self.mail.messages.places(id).await?;
-        let sent = places.into_iter().find(|place| place.area == sent);
-        Ok(sent.ok_or(Refusal::NotFound(id))?)
+        match self.mail.messages.places(id).await {
+            Ok(places) => places.into_iter().find(|place| place.area == sent),
+            Err(e) => {
+                log::warn!(
+                    "message {id} from {} is stored, but its places cannot be read: {e}",
+                    self.user
+                );
+                None
+            }
+        }
     }
 
     /// Retrieve the user's profile.
@@ -220,9 +227,9 @@ pub(super) struct Placed {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum SendResult {
     /// Message was accepted and saved.
-    Saved(message::Name),
+    Saved(Option<message::Name>),
     /// Message was held for review (filter matched).
-    Held(message::Name),
+    Held(Option<message::Name>),
     /// Message was rejected by a filter.
     Rejected,
     NoGateway,
