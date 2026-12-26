@@ -40,7 +40,7 @@ use crate::rose::{self, Rose};
 use crate::router::{self, Router};
 use crate::served::{Picked, Thread};
 use crate::session::{self, Received};
-use crate::switch::{self, Born, Command, LinkKey, Links, Management, Taps};
+use crate::switch::{self, Born, Command, IfLinked, LinkKey, Links, Management, Taps};
 use crate::{config, port};
 
 /// The one port each station has.
@@ -748,7 +748,7 @@ impl Run {
             Layer::Links => {
                 let caller = &self.stations[0].switch;
                 let key = LinkKey { port: PORT, remote: nj7p, local: n7lem };
-                caller.dial(key, vec![], None, &[]).expect("a call is placed")
+                caller.dial(key, vec![], None, &[], IfLinked::Ride).expect("a call is placed")
             }
         };
         let (reader, writer) = session.split();

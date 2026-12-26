@@ -81,7 +81,7 @@ async fn a_link_to_a_neighbor_is_described_in_the_mode_it_was_set_up_in() {
     let key = switch::LinkKey::between(VHF, "N7LEM", "KZ2X");
     let beneath = switch::Beneath::Neighbor(key);
     assert_eq!(station.switch.link_on(beneath), vhf());
-    let _session = station.switch.dial(key, vec![], Some(IL2P), &[]).unwrap();
+    let _session = station.switch.dial(key, vec![], Some(IL2P), &[], IfLinked::Ride).unwrap();
     assert_eq!(station.switch.link_on(beneath), il2p());
 }
 
@@ -91,8 +91,8 @@ async fn each_of_two_links_to_one_neighbor_is_described_in_its_own_mode() {
     let default = Mode { modulation: Modulation::Afsk1200, framing: Framing::Hdlc };
     let first = switch::LinkKey::between(VHF, "N7LEM", "KZ2X");
     let second = switch::LinkKey::between(VHF, "N7LEM", "KZ2X-7");
-    let _first = station.switch.dial(first, vec![], Some(default), &[]).unwrap();
-    let _second = station.switch.dial(second, vec![], Some(IL2P), &[]).unwrap();
+    let _first = station.switch.dial(first, vec![], Some(default), &[], IfLinked::Ride).unwrap();
+    let _second = station.switch.dial(second, vec![], Some(IL2P), &[], IfLinked::Ride).unwrap();
     assert_eq!(station.switch.link_on(switch::Beneath::Neighbor(first)), vhf());
     assert_eq!(station.switch.link_on(switch::Beneath::Neighbor(second)), il2p());
 }

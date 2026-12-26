@@ -1384,7 +1384,8 @@ fn calling_out_builds_a_link_that_places_the_call() {
     let (handle, mgmt_rx, _port_rx) = test_handle_with_digipeat("NJ7P", &[]);
     let key = LinkKey::between(VHF, "W1AW", "NJ7P");
 
-    let session = handle.dial(key, vec![], None, &[]).expect("a session for the call");
+    let session =
+        handle.dial(key, vec![], None, &[], IfLinked::Ride).expect("a session for the call");
     assert_eq!(handle.link_count(), 1);
 
     match mgmt_rx.try_recv().expect("a NewLink for the outbound call") {
@@ -1442,7 +1443,7 @@ fn the_router_rides_the_link_there_is_to_a_station() {
     let local = handle.identity(id("NJ7P"), None).unwrap();
 
     let key = LinkKey::between(VHF, "W1AW", "NJ7P");
-    let first = handle.dial(key, vec![], None, &[]).expect("the first call");
+    let first = handle.dial(key, vec![], None, &[], IfLinked::Ride).expect("the first call");
     let link = born(&mgmt_rx);
     let _router = handle.place_trying(id("W1AW"), local, None, Served::Router).expect("attached");
     assert!(mgmt_rx.try_recv().is_err(), "one link per pair of stations");
@@ -1602,7 +1603,7 @@ fn the_answers_to_a_call_placed_for_an_operator_reach_its_link() {
     assert!(port_rxs[&VHF].try_recv().is_err(), "and it is not answered");
 
     let key = LinkKey::between(VHF, "W1AW", "KZ2X");
-    let _session = handle.dial(key, vec![], None, &[]).expect("room for the link");
+    let _session = handle.dial(key, vec![], None, &[], IfLinked::Ride).expect("room for the link");
     let link = born(&mgmt_rx);
     assert_eq!(link.key, LinkKey::between(VHF, "W1AW", "KZ2X"));
 
@@ -1667,7 +1668,8 @@ fn a_call_with_no_room_for_a_link_is_refused_as_such() {
     ports.insert(VHF, Arc::new(port::Mac::station_for_tests("vhf", "NJ7P", port_tx)));
     let (handle, _mgmt_rx) = Handle::with_max_links(Arc::new(ports), 1);
     handle.start_ports();
-    let to = |call| handle.dial(LinkKey::between(VHF, call, "NJ7P"), vec![], None, &[]);
+    let to =
+        |call| handle.dial(LinkKey::between(VHF, call, "NJ7P"), vec![], None, &[], IfLinked::Ride);
 
     let _first = to("W1AW").expect("the one link there is room for");
     assert!(matches!(to("K7ABC"), Err(CallRefused::AtCapacity)));
@@ -3022,7 +3024,9 @@ fn a_call_is_dialed_with_the_options_it_gives() {
         Setting::Idle(Some(Duration::from_secs(600))),
         Setting::Compression(true),
     ];
-    let _session = handle.dial(key, vec![id("RELAY")], None, &asked).expect("a link for the call");
+    let _session = handle
+        .dial(key, vec![id("RELAY")], None, &asked, IfLinked::Ride)
+        .expect("a link for the call");
     let Ok(Command::NewLink(Born { key: called, origin, link_params, .. })) = mgmt_rx.try_recv()
     else {
         panic!("a link is built");
@@ -3046,8 +3050,9 @@ fn a_call_is_dialed_with_the_options_it_gives() {
 fn a_call_asks_for_no_longer_an_i_field_than_its_port_carries() {
     let (handle, mgmt_rx, _port_rx) = test_handle_with_digipeat("NJ7P", &[]);
     let asked = [Setting::N1(bounded(2048))];
-    let _session =
-        handle.dial(LinkKey::between(VHF, "W1AW", "KZ2X-7"), vec![], None, &asked).unwrap();
+    let _session = handle
+        .dial(LinkKey::between(VHF, "W1AW", "KZ2X-7"), vec![], None, &asked, IfLinked::Ride)
+        .unwrap();
     let Ok(Command::NewLink(Born { link_params, .. })) = mgmt_rx.try_recv() else {
         panic!("a link is built");
     };
@@ -3058,9 +3063,11 @@ fn a_call_asks_for_no_longer_an_i_field_than_its_port_carries() {
 fn a_text_call_to_a_station_a_link_reaches_is_handed_to_the_link() {
     let (handle, mgmt_rx, port_rx) = test_handle_with_digipeat("NJ7P", &[]);
     let key = LinkKey::between(VHF, "W1AW", "NJ7P");
-    let _ip = handle.dial_under(key, vec![], None, &[], ip()).expect("the call under 0xCC");
+    let _ip = handle
+        .dial_under(key, vec![], None, &[], ip(), IfLinked::Ride)
+        .expect("the call under 0xCC");
     let link = born(&mgmt_rx);
-    let _text = handle.dial(key, vec![], None, &[]).expect("the text call");
+    let _text = handle.dial(key, vec![], None, &[], IfLinked::Ride).expect("the text call");
     assert!(mgmt_rx.try_recv().is_err(), "one link per pair of stations");
     assert_eq!(handle.link_count(), 1);
     assert!(matches!(link.inbox.attach.try_recv(), Ok(Served::Session(..))));
@@ -3071,12 +3078,14 @@ fn a_text_call_to_a_station_a_link_reaches_is_handed_to_the_link() {
 fn a_text_call_brings_its_paclen_to_a_link_it_makes_and_to_one_it_joins() {
     let (handle, mgmt_rx, _port_rx) = test_handle_with_digipeat("NJ7P", &[]);
     let key = LinkKey::between(VHF, "W1AW", "NJ7P");
-    let _first = handle.dial(key, vec![], None, &[Setting::Paclen(bounded(64))]).unwrap();
+    let _first =
+        handle.dial(key, vec![], None, &[Setting::Paclen(bounded(64))], IfLinked::Ride).unwrap();
     let link = born(&mgmt_rx);
     let Served::Session(_, paclen) = *link.served else { panic!("a link for the first call") };
     assert_eq!(paclen, NonZeroU16::new(64));
 
-    let _second = handle.dial(key, vec![], None, &[Setting::Paclen(bounded(100))]).unwrap();
+    let _second =
+        handle.dial(key, vec![], None, &[Setting::Paclen(bounded(100))], IfLinked::Ride).unwrap();
     let Ok(Served::Session(_, paclen)) = link.inbox.attach.try_recv() else {
         panic!("the second call is handed to the link");
     };
@@ -3087,8 +3096,8 @@ fn a_text_call_brings_its_paclen_to_a_link_it_makes_and_to_one_it_joins() {
 fn a_call_that_joins_a_link_rides_it_and_one_that_makes_a_link_does_not() {
     let (handle, _mgmt_rx, _port_rx) = test_handle_with_digipeat("NJ7P", &[]);
     let key = LinkKey::between(VHF, "W1AW", "NJ7P");
-    let text = handle.dial(key, vec![], None, &[]).unwrap();
-    let under_a_pid = handle.dial_under(key, vec![], None, &[], ip()).unwrap();
+    let text = handle.dial(key, vec![], None, &[], IfLinked::Ride).unwrap();
+    let under_a_pid = handle.dial_under(key, vec![], None, &[], ip(), IfLinked::Ride).unwrap();
     assert_eq!((text.rides(), under_a_pid.rides()), (false, true));
 }
 
@@ -3098,7 +3107,8 @@ fn a_call_to_a_station_whose_call_is_ringing_is_refused() {
     let calls = listening(&handle, crate::listener::Kind::Ax25, crate::listener::Ports::Every);
     handle.route_frame(VHF, &from_n7lem(Unnumbered::Sabm));
     let _ringing = calls.try_take().expect("the call rings");
-    let crossing = handle.dial(LinkKey::between(VHF, "N7LEM", "NJ7P-7"), vec![], None, &[]);
+    let crossing =
+        handle.dial(LinkKey::between(VHF, "N7LEM", "NJ7P-7"), vec![], None, &[], IfLinked::Ride);
     assert_eq!(crossing.err(), Some(CallRefused::AlreadyLinked));
 }
 
@@ -3170,7 +3180,9 @@ fn a_link_placed_takes_its_first_hops_mode_and_reckons_t1_from_its_rate() {
     ]);
     handle.mac(VHF).unwrap().neighbors_are(modes);
     let placed = |local: &str, via: Vec<station::Id>, given: Option<Mode>| {
-        let _session = handle.dial(LinkKey::between(VHF, "W1AW", local), via, given, &[]).unwrap();
+        let _session = handle
+            .dial(LinkKey::between(VHF, "W1AW", local), via, given, &[], IfLinked::Ride)
+            .unwrap();
         let link_params = born(&mgmt_rx).link_params;
         (link_params.mode, link_params.baud_rate.get())
     };
@@ -3269,7 +3281,8 @@ fn the_same_two_stations_on_two_ports_have_a_link_on_each() {
         crate::listener::Address::Station(id("NJ7P")),
         crate::listener::Ports::Every,
     );
-    let _dialed = handle.dial(on(VHF), vec![], None, &[]).expect("the call goes out");
+    let _dialed =
+        handle.dial(on(VHF), vec![], None, &[], IfLinked::Ride).expect("the call goes out");
     let dialed = born(&mgmt_rx);
     assert_eq!(dialed.key, on(VHF));
 
@@ -3284,7 +3297,8 @@ fn the_same_two_stations_on_two_ports_have_a_link_on_each() {
     handle.route_frame(VHF, &sabm);
     assert!(dialed.inbox.frames.try_recv().is_ok());
     assert_eq!(heard.inbox.frames.try_iter().count(), 1, "only the call that made it");
-    let _again = handle.dial(on(UHF), vec![], None, &[]).expect("handed to the link on uhf");
+    let _again =
+        handle.dial(on(UHF), vec![], None, &[], IfLinked::Ride).expect("handed to the link on uhf");
     assert!(matches!(heard.inbox.attach.try_recv(), Ok(Served::Session(..))));
     assert!(dialed.inbox.attach.try_recv().is_err());
 }
@@ -3298,7 +3312,7 @@ fn the_answer_to_a_call_from_another_ports_address_reaches_the_link_on_the_port_
     let ports = BTreeMap::from([(VHF, port("vhf", "NJ7P-1")), (UHF, port("uhf", "NJ7P"))]);
     let (handle, mgmt_rx) = Handle::new(Arc::new(ports), id("NJ7P"));
     let key = LinkKey::between(VHF, "N7LEM", "NJ7P");
-    let _session = handle.dial(key, vec![], None, &[]).expect("the call goes out");
+    let _session = handle.dial(key, vec![], None, &[], IfLinked::Ride).expect("the call goes out");
     let dialed = born(&mgmt_rx);
     let ua = Frame::response_u(
         id("NJ7P"),
@@ -3318,9 +3332,11 @@ fn ip() -> urf::ax25::wire::ClientPid {
 fn a_call_under_a_listed_pid_joins_the_link_to_a_station() {
     let (handle, mgmt_rx, port_rx) = test_handle_with_digipeat("NJ7P", &[]);
     let key = LinkKey::between(VHF, "W1AW", "NJ7P");
-    let _text = handle.dial(key, vec![], None, &[]).expect("the text call");
+    let _text = handle.dial(key, vec![], None, &[], IfLinked::Ride).expect("the text call");
     let link = born(&mgmt_rx);
-    let _ip = handle.dial_under(key, vec![], None, &[], ip()).expect("the call under 0xCC");
+    let _ip = handle
+        .dial_under(key, vec![], None, &[], ip(), IfLinked::Ride)
+        .expect("the call under 0xCC");
     assert!(mgmt_rx.try_recv().is_err(), "one link per pair of stations");
     assert_eq!(handle.link_count(), 1);
     assert!(
@@ -3333,7 +3349,9 @@ fn a_call_under_a_listed_pid_joins_the_link_to_a_station() {
 fn a_call_under_a_listed_pid_makes_a_link_where_there_is_none() {
     let (handle, mgmt_rx, _port_rx) = test_handle_with_digipeat("NJ7P", &[]);
     let key = LinkKey::between(VHF, "W1AW", "NJ7P");
-    let _ip = handle.dial_under(key, vec![], None, &[], ip()).expect("the call under 0xCC");
+    let _ip = handle
+        .dial_under(key, vec![], None, &[], ip(), IfLinked::Ride)
+        .expect("the call under 0xCC");
     let link = born(&mgmt_rx);
     assert!(matches!(*link.served, Served::Circuit(pid, _, None) if pid == ip()));
     assert!(matches!(link.origin, Origin::Outbound { .. }));
@@ -3347,7 +3365,7 @@ fn a_call_under_a_listed_pid_to_a_station_whose_call_is_ringing_is_already_linke
     handle.route_frame(VHF, &from_n7lem(Unnumbered::Sabm));
     let _ringing = calls.try_take().expect("the call rings");
     let key = LinkKey::between(VHF, "N7LEM", "NJ7P-7");
-    let crossing = handle.dial_under(key, vec![], None, &[], ip());
+    let crossing = handle.dial_under(key, vec![], None, &[], ip(), IfLinked::Ride);
     assert_eq!(crossing.err(), Some(CallRefused::AlreadyLinked));
 }
 
@@ -3391,12 +3409,15 @@ fn a_link_to_a_neighbor_with_long_info_fields_takes_260_octets_whichever_end_pla
 
     handle.route_frame(VHF, &sabm_to("NJ7P", "KZ2X"));
     assert_eq!(least_receive_limit_of_link(&mgmt_rx), 260);
-    let _placed = handle.dial(LinkKey::between(VHF, "KZ2X", "NJ7P-3"), vec![], None, &[]).unwrap();
+    let _placed = handle
+        .dial(LinkKey::between(VHF, "KZ2X", "NJ7P-3"), vec![], None, &[], IfLinked::Ride)
+        .unwrap();
     assert_eq!(least_receive_limit_of_link(&mgmt_rx), 260);
     handle.route_frame(VHF, &sabm_to("NJ7P", "VK2DOT"));
     assert_eq!(least_receive_limit_of_link(&mgmt_rx), 256);
-    let _placed =
-        handle.dial(LinkKey::between(VHF, "VK2DOT", "NJ7P-3"), vec![], None, &[]).unwrap();
+    let _placed = handle
+        .dial(LinkKey::between(VHF, "VK2DOT", "NJ7P-3"), vec![], None, &[], IfLinked::Ride)
+        .unwrap();
     assert_eq!(least_receive_limit_of_link(&mgmt_rx), 256);
 }
 
@@ -3422,7 +3443,9 @@ fn a_link_to_a_neighbor_with_segment_unnegotiated_says_so_whichever_end_places_i
 
     handle.route_frame(VHF, &sabm_to("NJ7P", "KZ2X"));
     assert!(segments_unnegotiated_on_link(&mgmt_rx));
-    let _placed = handle.dial(LinkKey::between(VHF, "KZ2X", "NJ7P-3"), vec![], None, &[]).unwrap();
+    let _placed = handle
+        .dial(LinkKey::between(VHF, "KZ2X", "NJ7P-3"), vec![], None, &[], IfLinked::Ride)
+        .unwrap();
     assert!(segments_unnegotiated_on_link(&mgmt_rx));
     handle.route_frame(VHF, &sabm_to("NJ7P", "VK2DOT"));
     assert!(!segments_unnegotiated_on_link(&mgmt_rx));
@@ -3772,16 +3795,31 @@ fn placing_on(
 }
 
 #[test]
-fn placing_a_link_that_is_there_rides_it_or_is_refused_as_already_linked_as_asked() {
+fn placing_a_link_that_is_there_rides_it_or_is_refused_for_the_reason_given() {
     let (handle, _mgmt_rx, _port_rx) = test_handle_with_digipeat("NJ7P", &[]);
     let key = LinkKey::between(VHF, "VE7APU", "W2VY");
     let (entry, inbox) = LinkEntry::new();
     handle.insert_link(key, entry);
 
-    assert_eq!(placing_on(&handle, key, IfLinked::Refuse).err(), Some(CallRefused::AlreadyLinked));
-    assert!(inbox.attach.try_recv().is_err(), "nothing rides the link");
+    for why in [CallRefused::AlreadyLinked, CallRefused::NotLive] {
+        assert_eq!(placing_on(&handle, key, IfLinked::Refuse(why)).err(), Some(why));
+        assert!(inbox.attach.try_recv().is_err(), "nothing rides the link");
+    }
     assert!(placing_on(&handle, key, IfLinked::Ride).is_ok());
     assert!(matches!(inbox.attach.try_recv(), Ok(Served::Session(..))));
+}
+
+#[test]
+fn a_call_that_may_not_join_a_link_is_placed_where_there_is_none() {
+    let (handle, mgmt_rx, _port_rx) = test_handle_with_digipeat("NJ7P", &[]);
+    let key = LinkKey::between(VHF, "VE7APU", "W2VY");
+    let alone = IfLinked::Refuse(CallRefused::NotLive);
+    let _first = handle.dial(key, vec![], None, &[], alone).expect("a link for the call");
+    assert_eq!(born(&mgmt_rx).key, key);
+    let text = handle.dial(key, vec![], None, &[], alone);
+    let under_a_pid = handle.dial_under(key, vec![], None, &[], ip(), alone);
+    let refused = Some(CallRefused::NotLive);
+    assert_eq!([text.err(), under_a_pid.err()], [refused, refused]);
 }
 
 const PEER: &str = "W2VY-1";
@@ -3998,7 +4036,8 @@ fn a_switch_that_takes_no_more_links_refuses_a_call_with_dm_and_places_none() {
     handle.route_frame(VHF, &from_n7lem(Unnumbered::Sabm));
     assert_eq!(Frame::parse(&port_rx.try_recv().unwrap()).unwrap(), dm_to_n7lem());
     assert!(calls.try_take().is_none());
-    let placed = handle.dial(LinkKey::between(VHF, "W1AW", "NJ7P-7"), vec![], None, &[]);
+    let placed =
+        handle.dial(LinkKey::between(VHF, "W1AW", "NJ7P-7"), vec![], None, &[], IfLinked::Ride);
     assert_eq!(placed.err(), Some(CallRefused::Stopping));
     assert_eq!(handle.link_count(), 0);
     assert!(mgmt_rx.try_recv().is_err(), "no link is asked for");
@@ -4302,7 +4341,7 @@ fn a_call_placed_while_many_commands_wait_is_given_to_management() {
     let (handle, commands) = switch_behind_by_many_commands();
     let key = LinkKey::between(VHF, "N7LEM", "NJ7P");
 
-    let _session = handle.dial(key, vec![], None, &[]).expect("a link");
+    let _session = handle.dial(key, vec![], None, &[], IfLinked::Ride).expect("a link");
 
     assert_eq!(handle.link_count(), 1);
     let asked: Vec<LinkKey> = commands

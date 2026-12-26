@@ -38,7 +38,7 @@ use crate::config::Sessions;
 use crate::listener::{Incoming, Kind};
 use crate::served::{Abandoning, Decision, Held};
 use crate::session;
-use crate::switch::LinkKey;
+use crate::switch::{IfLinked, LinkKey};
 
 mod addresses;
 mod attached;
@@ -1148,7 +1148,8 @@ async fn a_call_is_placed_by_its_route_with_its_options_and_disconnected_when_gi
         described: station.switch.mac(VHF).unwrap().described(),
     }];
     let way = route::Route::of(id("KZ2X-7"), &dial, false, &ports, &[]).unwrap();
-    let session = way.place(&station.switch, id("KZ2X-7"), &dial, None, None).unwrap();
+    let session =
+        way.place(&station.switch, id("KZ2X-7"), &dial, None, None, IfLinked::Ride).unwrap();
     assert_eq!(station.sends().await, (id("W1AW"), UnnumberedKind::Sabm));
     drop(session);
     let answer = Frame::response_u(id("KZ2X-7"), id("W1AW"), Unnumbered::Ua, Final::Final);
@@ -2241,6 +2242,42 @@ async fn a_call_that_cannot_be_placed_is_refused_or_fails() {
     assert_eq!(failed(dial).await, local(Local::NoRoute));
     let _ringing = station.dial_ax25(&client, "KZ2X-7", to_w1aw()).await.unwrap();
     assert_eq!(failed(to_w1aw()).await, local(Local::AlreadyLinked));
+}
+
+#[tokio::test]
+async fn a_call_that_would_join_a_link_with_an_option_only_setup_can_settle_is_refused() {
+    use ax25::wire::{Setting, Version};
+    let station = station();
+    let client = station.registered().await;
+    let mut events = station.dial_ax25(&client, "KZ2X-7", to_w1aw()).await.unwrap();
+    let _: calls::Dialed<Ax25> = dialing(&mut events).await;
+    assert_eq!(station.sends().await, (id("W1AW"), UnnumberedKind::Sabm));
+    station.hears(&response(Unnumbered::Ua, "KZ2X-7"));
+    let _text = connected::<Ax25>(outcome(&mut events).await);
+
+    let ip = station.bind_ax25(&client, listing("KZ2X-7", &[0xCC])).await.unwrap().endpoint;
+    let under_ip = |asked: Option<Setting>| {
+        let pid = Setting::Pid(ax25::wire::ClientPid::try_from(0xCC).unwrap());
+        let options = Settings::new([pid].into_iter().chain(asked).collect()).unwrap();
+        ax25::wire::Dial { options, ..to_w1aw() }
+    };
+    for asked in [
+        Setting::N1(Bounded::new(128).unwrap()),
+        Setting::Version(Version::V2_0),
+        Setting::Compression(true),
+    ] {
+        let dial = under_ip(Some(asked.clone()));
+        let refused = station.connect_ax25(&client, &ip, dial).await.err().unwrap();
+        assert_eq!(reason(&refused), ErrorReason::NotLive, "{asked:?}");
+        assert_eq!(refused.message(), "only a link's setup can settle an option given");
+    }
+    assert_eq!(station.objects(&client).await.ax25.circuits.len(), 1);
+
+    let mut events = station.connect_ax25(&client, &ip, under_ip(None)).await.unwrap();
+    let _: calls::Dialed<Ax25> = dialing(&mut events).await;
+    let joined = connected::<Ax25>(outcome(&mut events).await);
+    assert_eq!(joined.established.effective.pid, 0xCC);
+    assert!(station.vhf.is_empty());
 }
 
 #[tokio::test]
