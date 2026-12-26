@@ -72,7 +72,6 @@ fn transfer(pieces: &[Vec<u8>], fates: Vec<Fate>, back: Vec<Fate>) -> (Transfer,
         filename: "mail".into(),
         total_size: data.len() as u64,
         crc32: crc32fast::hash(&data),
-        compressed: false,
     };
     let mut tx = AbtpSession::new(&key);
     let mut rx = AbtpSession::new(&key);

@@ -379,12 +379,12 @@ mod tests {
         frame
     }
 
-    const DATA: Kind = Kind::Data { eot: false, compressed: false };
+    const DATA: Kind = Kind::Data { eot: false };
 
     #[test]
     fn a_header_round_trips_through_its_ten_bytes() {
         let header = FrameHeader {
-            kind: Kind::Data { eot: true, compressed: false },
+            kind: Kind::Data { eot: true },
             direction: Direction::Push,
             seq: 0x0102,
             retx_index: 0x0304,
@@ -426,9 +426,7 @@ mod tests {
         let key = test_key();
         for kind in [
             DATA,
-            Kind::Data { eot: true, compressed: false },
-            Kind::Data { eot: false, compressed: true },
-            Kind::Data { eot: true, compressed: true },
+            Kind::Data { eot: true },
             Kind::Init,
             Kind::Retransmit,
             Kind::Ack,
@@ -581,10 +579,10 @@ mod tests {
     #[test]
     fn the_flag_byte_is_a_set_of_named_bits_and_only_those() {
         assert_eq!(Flags::from_bits(0x02), None);
-        assert_eq!(Flags::from_bits(0x60), Some(Flags::EOT | Flags::COMPRESSED));
         assert_eq!(Kind::parse(0x02), Err(FrameError::Flags(0x02)));
-        let data = Kind::Data { eot: true, compressed: true };
-        assert_eq!(Kind::parse(data.bits()), Ok(data));
+        assert_eq!(Kind::parse(0x20), Err(FrameError::Flags(0x20)));
+        assert_eq!(Kind::parse(0x00), Ok(Kind::Data { eot: false }));
+        assert_eq!(Kind::parse(0x40), Ok(Kind::Data { eot: true }));
         assert_eq!(Kind::Init.bits(), 0x80);
     }
 }

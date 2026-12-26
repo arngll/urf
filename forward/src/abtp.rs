@@ -559,7 +559,6 @@ mod tests {
             filename: "12345_N7LEM".into(),
             total_size: payload.len() as u64,
             crc32: 1,
-            compressed: false,
         };
         sender.send_init(&transfer).unwrap();
         sender.begin_send(transfer).unwrap();
@@ -588,7 +587,6 @@ mod tests {
             filename: "x".into(),
             total_size: 7,
             crc32: crc32fast::hash(b"no nul!"),
-            compressed: false,
         };
         sender.send_init(&transfer).unwrap();
         sender.begin_send(transfer).unwrap();

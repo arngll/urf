@@ -8,7 +8,7 @@ use super::*;
 use urf_mail::abtp::testing::key as test_key;
 
 fn make_transfer() -> Transfer {
-    Transfer { filename: "test.txt".into(), total_size: 0, crc32: 0, compressed: false }
+    Transfer { filename: "test.txt".into(), total_size: 0, crc32: 0 }
 }
 
 #[test]
@@ -324,7 +324,7 @@ fn an_empty_last_send_still_ends_the_transfer() {
     let frames = frames_of(&actions, &key);
     assert_eq!(frames.len(), 2);
     assert!(frames[1].payload.is_empty());
-    assert_eq!(frames[1].header.kind, Kind::Data { eot: true, compressed: false });
+    assert_eq!(frames[1].header.kind, Kind::Data { eot: true });
 
     let mut receiver = AbtpSession::new(&key);
     receiver.begin_receive(make_transfer()).unwrap();
@@ -531,7 +531,7 @@ fn a_frame_too_far_ahead_is_dropped_and_the_gap_requested() {
 fn data_frame(seq: u16, key: &Key) -> Vec<u8> {
     Frame {
         header: FrameHeader {
-            kind: Kind::Data { eot: false, compressed: false },
+            kind: Kind::Data { eot: false },
             direction: Direction::Push,
             seq,
             retx_index: 0,
@@ -663,7 +663,6 @@ fn transfer_round_trip() {
         filename: "msg_12345.eml".into(),
         total_size: 4096,
         crc32: 0xDEADBEEF,
-        compressed: true,
     };
 
     let encoded = transfer.encode();
@@ -673,7 +672,7 @@ fn transfer_round_trip() {
 
 #[test]
 fn transfer_decode_empty_filename() {
-    let transfer = Transfer { filename: String::new(), total_size: 0, crc32: 0, compressed: false };
+    let transfer = Transfer { filename: String::new(), total_size: 0, crc32: 0 };
 
     let encoded = transfer.encode();
     let decoded = Transfer::decode_init(&encoded).unwrap();
@@ -787,13 +786,13 @@ fn an_init_payload_decodes_and_a_short_or_overrun_one_is_refused() {
         filename: "12_N7LEM".into(),
         total_size: 512,
         crc32: 0xDEAD_BEEF,
-        compressed: true,
     };
     let payload = transfer.encode();
+    assert_eq!(payload, b"\xEF\xBE\xAD\xDE\x00\x02\0\0\0\0\0\0\x08\x0012_N7LEM");
     assert_eq!(Transfer::decode_init(&payload), Some(transfer));
-    assert_eq!(Transfer::decode_init(&payload[..14]), None);
+    assert_eq!(Transfer::decode_init(&payload[..13]), None);
     let mut overrun = payload.clone();
-    overrun[13] = 0xFF;
+    overrun[12] = 0xFF;
     assert_eq!(Transfer::decode_init(&overrun), None);
 }
 

@@ -9,7 +9,7 @@ fn header() -> impl Strategy<Value = FrameHeader> {
         Just(Kind::Retransmit),
         Just(Kind::Ack),
         Just(Kind::Nak),
-        (any::<bool>(), any::<bool>()).prop_map(|(eot, compressed)| Kind::Data { eot, compressed }),
+        any::<bool>().prop_map(|eot| Kind::Data { eot }),
     ];
     (kind, prop::sample::select(vec![Direction::Push, Direction::Pull]), any::<u16>(), any::<u16>())
         .prop_map(|(kind, direction, seq, retx_index)| FrameHeader {
