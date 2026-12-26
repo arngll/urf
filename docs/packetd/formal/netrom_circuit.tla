@@ -26,7 +26,9 @@
 \* (the smaller of the far end's and ours, from the connect request or
 \* its acknowledgment) before anything is sent, so the model has one
 \* Window; the session's data is split at paclen, and a piece here is
-\* one frame's worth; a connect request repeated while connected is
+\* one frame's worth; a connect request repeated while connected (the
+\* same user calling the same address, the far end having sent no
+\* information and no acknowledgment of ours) is
 \* answered with the connect acknowledgment again, which changes
 \* nothing; and room() outside Connected records our choke without
 \* sending it, so Room is only in Connected.
@@ -433,6 +435,17 @@ PeerReset ==
     /\ UNCHANGED <<vs, va, peer_choked, choked, retries, naks, naked,
                    vr, last_acked, peer_vs, misdelivered, goodbye>>
 
+\* Circuits::requested, a connect request with the far end's name for
+\* this circuit that is not a repeat of the one it was made for: the
+\* far end has restarted and forgotten the circuit, which is closed as
+\* on a reset.  The call the request makes is another circuit.
+PeerAsksAnew ==
+    /\ state \in {"Connected", "AwaitingAccept", "AwaitingDisconnectAck"}
+    /\ Tick
+    /\ Close
+    /\ UNCHANGED <<vs, va, peer_choked, choked, retries, naks, naked,
+                   vr, last_acked, peer_vs, misdelivered, goodbye>>
+
 \* on_frame DisconnectAck, or ConnectAck with choke, once the circuit
 \* is made: closed, whether or not we asked.
 PeerDisconnectAck ==
@@ -474,6 +487,7 @@ Next ==
     \/ Disconnect
     \/ PeerDisconnectRequest
     \/ PeerReset
+    \/ PeerAsksAnew
     \/ PeerDisconnectAck
     \/ T1Request
 

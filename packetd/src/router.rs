@@ -1035,6 +1035,11 @@ impl Router {
     ) {
         match demuxed {
             Demuxed::Asked(id, asked) => self.asked(id, via, dialled, asked),
+            Demuxed::AskedAnew { ended, circuit, asked } => {
+                info!(circuit = %ended.circuit, %origin, "the far end has forgotten the circuit");
+                self.apply(ended.circuit, ended.local_node, origin, ended.effects);
+                self.asked(circuit, via, dialled, asked);
+            }
             Demuxed::On { circuit, local_node, effects } => {
                 if let Some(served) = self.served.get_mut(&circuit) {
                     served.heard(self.now);

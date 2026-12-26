@@ -2606,7 +2606,23 @@ indications), and the router owns the timers.  Model:
   Connected, AwaitingDisconnectAck, Closed.  The circuit is gone
   exactly when `Indication::Closed` has been given, with why:
   `Refused`, `Peer`, `Local`, `Timeout`.  A retransmitted connect
-  request gets its acknowledgment again.  A connect acknowledgment
+  request gets its acknowledgment again.  A connect request that names
+  a circuit we hold and is not a repeat comes from a node that has
+  forgotten that circuit, most often because it restarted and numbers
+  its circuits from the start again.  A request is a repeat if it has
+  the user and the called address of the one the circuit was made for,
+  and if the far end has not yet acknowledged anything on the circuit.
+  Every information frame and every acknowledgment of information
+  carries the far end's V(R), and a node sends neither until it has
+  our connect acknowledgment, after which it has no reason to ask
+  again.  Information of ours that is still unacknowledged does not
+  count, since a service greets its caller at once and the connect
+  acknowledgment before the greeting may be the frame that was lost.
+  Any other request ends the old circuit as a reset would, so its
+  session hears `Reset`, and is then offered as a new call
+  (urf-knn.68.357).  A copy of the first request that a slower route
+  delivers after that acknowledgment cannot be told from a new call,
+  and is treated as one.  A connect acknowledgment
   naming no circuit here answers a call this end has given up, and the
   far end has a circuit for it.  It is answered with a disconnect
   request naming that circuit, which the acknowledgment has just told
@@ -2697,7 +2713,8 @@ indications), and the router owns the timers.  Model:
   sent or taken, and closes with `Idle`.  An acknowledgment is not
   traffic.
 - **`Circuits`** finds a frame's circuit by our index and id, a
-  connect request's by the origin node and the requester's pair, and
+  connect request's by the origin node and the requester's pair,
+  where it also decides whether the request is a repeat, and
   forgets a circuit that closed.  A datagram, the frame whose opcode is
   zero, never reaches it: the router takes one for this node to the
   NET/ROM endpoint that lists its family, or drops and counts it, and
@@ -2746,7 +2763,9 @@ indications), and the router owns the timers.  Model:
   `local_node`, since a frame that closes a circuit removes it before
   the router frames the answer.  A new request comes back as
   `Demuxed::Asked`, not as an indication, with the node, user and
-  window it asks for; the router offers it to the listeners on the
+  window it asks for, or as `Demuxed::AskedAnew`, which has the end of
+  the forgotten circuit too, when it takes the place of one; the
+  router offers it to the listeners on the
   port it was heard on, and accepts or refuses it in the same step, so
   AwaitingAccept has no timer (ukza-831.96.61).
 - **References.**  `docs/packetd/netrom1.pdf` defines the six frames and what

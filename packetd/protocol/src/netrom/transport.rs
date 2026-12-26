@@ -339,6 +339,7 @@ pub struct Circuit {
     local_node: station::Id,
     /// The node at the far end.
     far: FarNode,
+    may_ask_again: Option<station::Id>,
     state: State,
     params: Params,
     /// The window in force once connected.
@@ -412,6 +413,7 @@ impl Circuit {
             local,
             local_node,
             far,
+            may_ask_again: None,
             state,
             window: params.window,
             reseq: receiving(params.window),
@@ -480,6 +482,7 @@ impl Circuit {
             params,
         );
         circuit.unmeasured_rto = unmeasured_rto;
+        circuit.may_ask_again = Some(request.user);
         let asked = Asked { node: request.node, user: request.user, window: proposed };
         (circuit, asked)
     }
@@ -511,6 +514,10 @@ impl Circuit {
             State::AwaitingAck { .. } => self.local == pair,
             _ => self.remote() == Some(pair),
         }
+    }
+
+    fn is_asked_again(&self, dialled: station::Id, user: station::Id) -> bool {
+        self.local_node == dialled && self.may_ask_again == Some(user)
     }
 
     pub fn local_node(&self) -> station::Id {
@@ -1061,6 +1068,7 @@ impl Circuit {
         nak: bool,
         choke: bool,
     ) {
+        self.may_ask_again = None;
         let va = self.unacked.va();
         let Ok(count) = self.unacked.acknowledge(crate::seq::wire(nr)) else {
             // Not an acknowledgment of anything we sent.
@@ -1264,12 +1272,20 @@ pub struct Circuits {
     circuits: BTreeMap<CircuitId, Circuit>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Ended {
+    pub circuit: CircuitId,
+    pub local_node: station::Id,
+    pub effects: Effects,
+}
+
 /// A frame's circuit, found or made.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Demuxed {
     /// A new circuit, a node's request for it: `accept` or `refuse`
     /// answers.
     Asked(CircuitId, Asked),
+    AskedAnew { ended: Ended, circuit: CircuitId, asked: Asked },
     /// The circuit named, and what the frame did.
     On { circuit: CircuitId, local_node: station::Id, effects: Effects },
     Unknown {
@@ -1348,14 +1364,21 @@ impl Circuits {
         let Ok(request) = ConnectRequestInfo::parse(info) else {
             return ControlFlow::Break(Demuxed::Unknown { named, answer: None });
         };
-        let again = self
+        let held = self
             .circuits
             .values()
-            .find(|c| c.far.knows(origin) && c.remote() == Some(named) && !c.is_closed())
-            .map(Circuit::local);
-        if let Some(local) = again {
-            return ControlFlow::Continue(local);
-        }
+            .find(|c| c.far.knows(origin) && c.remote() == Some(named) && !c.is_closed());
+        let ended = match held {
+            Some(repeated) if repeated.is_asked_again(dialled, request.user) => {
+                return ControlFlow::Continue(repeated.local());
+            }
+            Some(forgotten) => {
+                let (circuit, local_node) = (forgotten.local(), forgotten.local_node());
+                self.drive(circuit, Circuit::on_reset)
+                    .map(|effects| Ended { circuit, local_node, effects })
+            }
+            None => None,
+        };
         let Some(vacant) = self.vacant() else {
             return ControlFlow::Break(Demuxed::Unknown { named, answer: Some(refusal(named)) });
         };
@@ -1363,7 +1386,10 @@ impl Circuits {
         let (circuit, asked) =
             Circuit::answer(local, origin, dialled, header, &request, params.clone());
         vacant.insert(circuit);
-        ControlFlow::Break(Demuxed::Asked(local, asked))
+        ControlFlow::Break(match ended {
+            Some(ended) => Demuxed::AskedAnew { ended, circuit: local, asked },
+            None => Demuxed::Asked(local, asked),
+        })
     }
 
     /// A reset from `origin`: it has no circuit by the pair the reset
