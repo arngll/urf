@@ -1594,10 +1594,14 @@ impl Handle {
     /// radios wants; else the port repeating as `hop`, the station
     /// that transmits it, which may be another.
     fn repeats_to(&self, hearing: port::Num, hop: station::Id) -> port::Num {
-        self.shared.ports[&hearing]
-            .digipeat_to()
-            .or_else(|| self.port_repeating_as(hop))
-            .unwrap_or(hearing)
+        let heard_on = &self.shared.ports[&hearing];
+        if let Some(to) = heard_on.digipeat_to() {
+            return to;
+        }
+        if heard_on.repeats_as(hop) {
+            return hearing;
+        }
+        self.port_repeating_as(hop).unwrap_or(hearing)
     }
 
     pub(crate) fn radio_ports(&self) -> Vec<port::Num> {

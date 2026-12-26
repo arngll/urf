@@ -2120,9 +2120,12 @@ hop belongs to (for cross-port digipeat tracking).
 
 The digipeat function only modifies the frame — it does not decide
 where to transmit.  The switch determines the output:
-- **Same-port**: the last hop repeated is the receiving port's.
-- **Cross-port**: transmit on the port the last hop repeated belongs
-  to (`port_repeating_as`): that is the station that transmits it.
+- **Same-port**: the last hop repeated is the receiving port's.  Ports
+  may share an address, and then the receiving port is the one of them
+  that transmits.
+- **Cross-port**: the last hop repeated is not the receiving port's:
+  transmit on the port it belongs to (`port_repeating_as`), which is
+  the station that transmits it.
 
 #### n-N aliases
 
