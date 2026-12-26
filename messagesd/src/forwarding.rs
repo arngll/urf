@@ -275,9 +275,8 @@ impl Forwarding {
         store: &message_store::Handle,
         now: Timestamp,
     ) -> Result<message::Id, Rejection> {
-        let hold = self
-            .traveled(&delivery.body, now)
-            .or_else(|| Hold::from_internet(delivery.msg_type));
+        let hold =
+            self.traveled(&delivery.body, now).or_else(|| Hold::from_internet(delivery.msg_type));
         self.rules.accept(store, delivery, hold, now).map(Accepted::id)
     }
 

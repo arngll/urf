@@ -440,7 +440,10 @@ async fn a_login_under_a_name_that_is_no_callsign_counts_as_a_failed_one() {
     let start = Instant::now();
     for waited in [0, 0, 0, 5] {
         login.is_told("first.last\r").await;
-        assert_eq!(login.says("user: ").await, "first.last\r\nThat is not a callsign. Type the callsign alone, such as W1AW.\r\nuser: ");
+        assert_eq!(
+            login.says("user: ").await,
+            "first.last\r\nThat is not a callsign. Type the callsign alone, such as W1AW.\r\nuser: "
+        );
         assert_eq!(start.elapsed(), Duration::from_secs(waited));
     }
 }

@@ -78,9 +78,7 @@ fn received(request: Request<v1::ReceiveRequest>) -> Result<Delivery, Status> {
     Ok(delivery)
 }
 
-fn verdict(
-    stored: Result<message::Id, Rejection>,
-) -> Result<Response<v1::ReceiveReply>, Status> {
+fn verdict(stored: Result<message::Id, Rejection>) -> Result<Response<v1::ReceiveReply>, Status> {
     let verdict = match stored {
         Ok(id) => codec::accepted(Accepted::Stored(id)),
         Err(rejection) => codec::rejected(rejection).map_err(|e| status::of_store(&e))?,

@@ -1109,8 +1109,7 @@ impl Commands for BbsCommands {
             _ => Vec::new(),
         };
         let requester = context.bbs.requester(state.proven);
-        let evaluated =
-            self.perform(&context.bbs, requester, &mut context.area, &listed).await?;
+        let evaluated = self.perform(&context.bbs, requester, &mut context.area, &listed).await?;
         if let Control::Compose(composition) = &evaluated.control
             && let Err(refused) = state.caller().may_send_to(&composition.dst)
         {

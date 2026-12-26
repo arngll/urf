@@ -1551,7 +1551,7 @@ mod tests {
         let email = net_tonight(&["k1abc@example.org"]);
         deliver_inbound(&client.forward(&[]), &email, &config(), "user").await;
         assert!(!stores.messages.get_header(message::Id(1)).unwrap().unwrap().held);
-        assert_eq!(stores.messages.message_count().unwrap(), 1);
+        assert_eq!(stored(&stores), [net_tonight_for("K1ABC", "ISP_E39PVNJ0")]);
     }
 
     #[tokio::test]

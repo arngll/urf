@@ -151,8 +151,7 @@ fn hang_up(circuit: &Sender, broke: &OnceLock<String>) {
     }
 }
 
-const NOT_A_CALLSIGN: &str =
-    "That is not a callsign. Type the callsign alone, such as W1AW.";
+const NOT_A_CALLSIGN: &str = "That is not a callsign. Type the callsign alone, such as W1AW.";
 
 async fn login<S>(
     telnet: &mut TelnetStream<S>,
