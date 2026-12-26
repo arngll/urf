@@ -1905,12 +1905,78 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_literal_over_64_kib_sent_without_waiting_is_not_kept_and_ends_the_connection() {
-        let message = "x".repeat(200_000);
-        let typed = format!("a APPEND INBOX {{200000+}}\r\n{message}\r\n");
+    async fn a_literal_over_64_kib_sent_without_waiting_is_bad_and_the_connection_goes_on() {
+        let password = "x".repeat(65537);
+        let typed = format!("a LOGIN K1ABC {{65537+}}\r\n{password}\r\nb NOOP\r\nc LOGOUT\r\n");
         let (served, said) = conversation(typed.as_bytes()).await;
-        assert_eq!(served.unwrap_err().to_string(), "Command is too long");
-        assert_eq!(said, "* OK N7LEM IMAP4rev1 ready\r\n");
+        served.unwrap();
+        assert_eq!(
+            said,
+            "* OK N7LEM IMAP4rev1 ready\r\n\
+             a BAD Command is unknown or malformed\r\n\
+             b OK NOOP completed\r\n\
+             * BYE Server logging out\r\n\
+             c OK LOGOUT completed\r\n"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_command_over_128_kib_is_bad_and_no_line_of_its_literal_is_a_command() {
+        let message = "x NOOP\r\n".repeat(25_000);
+        let typed = format!("a APPEND INBOX {{200000+}}\r\n{message}\r\nb NOOP\r\nc LOGOUT\r\n");
+        let (served, said) = conversation(typed.as_bytes()).await;
+        served.unwrap();
+        assert_eq!(
+            said,
+            "* OK N7LEM IMAP4rev1 ready\r\n\
+             a BAD A command has at most 131072 octets\r\n\
+             b OK NOOP completed\r\n\
+             * BYE Server logging out\r\n\
+             c OK LOGOUT completed\r\n"
+        );
+    }
+
+    #[tokio::test]
+    async fn an_unknown_command_is_bad_and_the_connection_goes_on() {
+        let (served, said) = conversation(b"a FOO\r\nb NOOP\r\nc LOGOUT\r\n").await;
+        served.unwrap();
+        assert_eq!(
+            said,
+            "* OK N7LEM IMAP4rev1 ready\r\n\
+             a BAD Command is unknown or malformed\r\n\
+             b OK NOOP completed\r\n\
+             * BYE Server logging out\r\n\
+             c OK LOGOUT completed\r\n"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_line_without_a_tag_is_answered_with_an_untagged_bad() {
+        let (served, said) = conversation(b"NOOP\r\n\r\n+ NOOP\r\na LOGOUT\r\n").await;
+        served.unwrap();
+        assert_eq!(
+            said,
+            "* OK N7LEM IMAP4rev1 ready\r\n\
+             * BAD Command is unknown or malformed\r\n\
+             * BAD Command is unknown or malformed\r\n\
+             * BAD Command is unknown or malformed\r\n\
+             * BYE Server logging out\r\n\
+             a OK LOGOUT completed\r\n"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_line_that_ends_with_a_bare_lf_is_bad_and_the_connection_goes_on() {
+        let (served, said) = conversation(b"a NOOP\nb NOOP\r\nc LOGOUT\r\n").await;
+        served.unwrap();
+        assert_eq!(
+            said,
+            "* OK N7LEM IMAP4rev1 ready\r\n\
+             a BAD A line ends with CR LF\r\n\
+             b OK NOOP completed\r\n\
+             * BYE Server logging out\r\n\
+             c OK LOGOUT completed\r\n"
+        );
     }
 
     #[tokio::test]
