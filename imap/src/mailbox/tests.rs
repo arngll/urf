@@ -36,111 +36,82 @@ async fn listed_from(store: &Handle) -> Vec<String> {
 }
 
 #[test]
-fn a_users_area_is_named_from_their_own_and_another_from_the_root() {
+fn a_users_area_is_named_from_their_own_and_a_bulletin_area_under_bbs() {
     let name = |path| name_of(&area(path), &who("N7LEM"));
     assert_eq!(name("/N7LEM"), "INBOX");
     assert_eq!(name("/N7LEM/SENT"), "SENT");
     assert_eq!(name("/N7LEM/NETS/HF"), "NETS/HF");
-    assert_eq!(name("/WX"), "WX");
-    assert_eq!(name("/WX/N7LEM"), "WX/N7LEM");
+    assert_eq!(name("/N7LEM/N7LEM"), "N7LEM");
+    assert_eq!(name("/N7LEM/WX"), "WX");
+    assert_eq!(name("/WX"), "#bbs/WX");
 }
 
 #[test]
-fn a_mailbox_is_found_by_its_name_by_its_name_under_inbox_and_by_its_path_in_any_case() {
-    let mailboxes = mailboxes(&["/N7LEM/SAVED"], &["/WX"]);
+fn a_name_is_read_into_an_area_in_any_case_and_inbox_before_it_adds_nothing() {
+    let named = |name| area_named(name, &who("N7LEM"));
     for (name, path) in [
         ("INBOX", "/N7LEM"),
         ("inbox", "/N7LEM"),
-        ("n7lem", "/N7LEM"),
         ("Sent", "/N7LEM/SENT"),
         ("Inbox/Sent", "/N7LEM/SENT"),
-        ("N7LEM/SENT", "/N7LEM/SENT"),
-        ("Saved", "/N7LEM/SAVED"),
-        ("INBOX/Saved", "/N7LEM/SAVED"),
-        ("WX", "/WX"),
-        ("wx", "/WX"),
+        ("INBOX/INBOX", "/N7LEM"),
+        ("INBOX/INBOX/Old", "/N7LEM/OLD"),
+        ("Nets/HF", "/N7LEM/NETS/HF"),
+        ("n7lem", "/N7LEM/N7LEM"),
+        ("WX", "/N7LEM/WX"),
+        ("INBOX/WX", "/N7LEM/WX"),
+        ("#bbs/WX", "/WX"),
+        ("#BBS/wx", "/WX"),
     ] {
-        assert_eq!(mailboxes.find(name), Some(&area(path)), "{name}");
+        assert_eq!(named(name), Some(area(path)), "{name}");
+    }
+    for bad in ["", "/WX", "WX/", "INBOX/", "INBOX//SENT", "#bbs", "#bbs/"] {
+        assert_eq!(named(bad), None, "{bad:?}");
     }
 }
 
 #[test]
-fn a_name_that_leads_to_no_mailbox_finds_none() {
-    let mailboxes = mailboxes(&["/N7LEM/SAVED"], &["/WX"]);
-    for name in [
-        "",
-        "Drafts",
-        "/WX",
-        "WX/",
-        "WX/NE",
-        "INBOX/",
-        "INBOX/WX",
-        "INBOX//SENT",
-        "SENT/SAVED",
-        "K1ABC",
-        "W1AW/SENT",
+fn a_mailbox_is_found_by_its_name_and_by_its_name_after_inbox() {
+    let mailboxes = mailboxes(&["/N7LEM/SAVED", "/N7LEM/WX"], &["/DX", "/WX"]);
+    for (name, path) in [
+        ("INBOX", "/N7LEM"),
+        ("INBOX/Sent", "/N7LEM/SENT"),
+        ("Saved", "/N7LEM/SAVED"),
+        ("INBOX/Saved", "/N7LEM/SAVED"),
+        ("WX", "/N7LEM/WX"),
+        ("#bbs/WX", "/WX"),
+        ("#bbs/DX", "/DX"),
     ] {
+        assert_eq!(mailboxes.find(name), Some(area(path)), "{name}");
+    }
+    for name in ["", "Drafts", "DX", "N7LEM", "N7LEM/SENT", "#bbs", "#bbs/N7LEM", "#bbs/SAVED"] {
         assert_eq!(mailboxes.find(name), None, "{name:?}");
     }
 }
 
 #[test]
-fn a_users_area_comes_before_a_bulletin_area_of_the_same_name() {
-    let mailboxes = mailboxes(&["/N7LEM/WX"], &["/DX", "/WX"]);
-    assert_eq!(listed(&mailboxes), ["INBOX", "SENT", "WX", "DX"]);
-    assert_eq!(mailboxes.find("WX"), Some(&area("/N7LEM/WX")));
-}
-
-#[test]
-fn an_area_whose_name_leads_to_another_is_no_mailbox() {
-    let mailboxes = mailboxes(
-        &["/N7LEM/INBOX", "/N7LEM/INBOX/OLD", "/N7LEM/N7LEM", "/N7LEM/OLD"],
-        &["/INBOX", "/N7LEM", "/WX"],
+fn a_users_area_and_a_bulletin_area_of_one_name_are_both_listed() {
+    let mailboxes = mailboxes(&["/N7LEM/N7LEM", "/N7LEM/WX"], &["/INBOX", "/WX"]);
+    assert_eq!(
+        listed(&mailboxes),
+        ["INBOX", "SENT", "N7LEM", "WX", "#bbs", "#bbs/INBOX", "#bbs/WX"]
     );
-    assert_eq!(listed(&mailboxes), ["INBOX", "SENT", "OLD", "WX"]);
 }
 
 #[test]
-fn a_new_mailboxs_area_is_under_the_users_own() {
-    let mailboxes = mailboxes(&["/N7LEM/SAVED"], &["/WX"]);
-    for (name, path) in [
-        ("Trash", "/N7LEM/TRASH"),
-        ("INBOX/Trash", "/N7LEM/TRASH"),
-        ("N7LEM/Trash", "/N7LEM/TRASH"),
-        ("Saved/Nets", "/N7LEM/SAVED/NETS"),
-        ("K1ABC/Saved", "/N7LEM/K1ABC/SAVED"),
-    ] {
-        assert_eq!(mailboxes.creatable(name), Ok(area(path)), "{name}");
-    }
+fn only_the_level_above_the_bulletin_areas_cannot_be_selected() {
+    let unselectable = |mailboxes: Mailboxes| {
+        let names = mailboxes.matching("*").into_iter().filter(|name| !name.selectable);
+        names.map(|name| name.text).collect::<Vec<_>>()
+    };
+    assert_eq!(unselectable(mailboxes(&["/N7LEM/SAVED"], &["/DX", "/WX"])), ["#bbs"]);
+    assert_eq!(unselectable(mailboxes(&["/N7LEM/SAVED"], &[])), Vec::<String>::new());
 }
 
 #[test]
-fn a_new_mailbox_does_not_take_the_name_of_another_or_go_under_a_bulletin_area() {
-    let mailboxes = mailboxes(&["/N7LEM/SAVED"], &["/WX"]);
-    for (name, why) in [
-        ("INBOX", NotCreatable::Exists),
-        ("N7LEM", NotCreatable::Exists),
-        ("Sent", NotCreatable::Exists),
-        ("INBOX/Saved", NotCreatable::Exists),
-        ("WX", NotCreatable::Exists),
-        ("INBOX/WX", NotCreatable::Exists),
-        ("INBOX/INBOX", NotCreatable::Exists),
-        ("WX/Local", NotCreatable::UnderAnother),
-        ("INBOX/INBOX/Old", NotCreatable::UnderAnother),
-        ("", NotCreatable::Unnameable),
-        ("INBOX//Saved", NotCreatable::Unnameable),
-    ] {
-        assert_eq!(mailboxes.creatable(name), Err(why), "{name:?}");
-    }
-}
-
-#[test]
-fn a_users_mailbox_and_a_bulletin_areas_have_different_uid_validities() {
-    let validity = |path| uid_validity(&area(path), &who("N7LEM")).get();
-    assert_eq!(validity("/N7LEM"), 1);
-    assert_eq!(validity("/N7LEM/SENT"), 1);
-    assert_eq!(validity("/N7LEM/WX"), 1);
-    assert_eq!(validity("/WX"), 2);
+fn an_area_named_inbox_under_the_users_own_is_no_mailbox_and_nor_is_what_is_under_it() {
+    let mailboxes = mailboxes(&["/N7LEM/INBOX", "/N7LEM/INBOX/OLD", "/N7LEM/OLD"], &[]);
+    assert_eq!(listed(&mailboxes), ["INBOX", "SENT", "OLD"]);
 }
 
 #[test]
@@ -167,20 +138,20 @@ fn a_pattern_matches_a_name_in_any_case() {
 async fn the_users_mailboxes_are_listed_before_the_bulletin_areas() {
     let store = store_with_bulletins_to(&["WX", "DX"]).await;
     store.make_area(&area("/N7LEM/SAVED"), Requester::User(who("N7LEM"))).await.unwrap();
-    assert_eq!(listed_from(&store).await, ["INBOX", "SENT", "SAVED", "DX", "WX"]);
+    assert_eq!(listed_from(&store).await, ["INBOX", "SENT", "SAVED", "#bbs", "#bbs/DX", "#bbs/WX"]);
 }
 
 #[tokio::test]
 async fn a_users_own_area_is_listed_once_when_it_has_bulletins_too() {
     let store = store_with_bulletins_to(&["K1ABC", "N7LEM"]).await;
-    assert_eq!(listed_from(&store).await, ["INBOX", "SENT", "K1ABC"]);
+    assert_eq!(listed_from(&store).await, ["INBOX", "SENT", "#bbs", "#bbs/K1ABC"]);
 }
 
 #[tokio::test]
 async fn a_category_with_only_killed_bulletins_is_no_mailbox() {
     let store = store_with_bulletins_to(&["WX", "OLD"]).await;
     store.kill_message(Id(2), Requester::Station).await.unwrap();
-    assert_eq!(listed_from(&store).await, ["INBOX", "SENT", "WX"]);
+    assert_eq!(listed_from(&store).await, ["INBOX", "SENT", "#bbs", "#bbs/WX"]);
 }
 
 #[tokio::test]
@@ -210,35 +181,22 @@ proptest! {
         made in prop::collection::hash_set(an_area_made(), 0..6),
         bulletins in prop::collection::hash_set(a_bulletin_area(), 0..5),
     ) {
-        let mailboxes = Mailboxes::new(who("N7LEM"), made, bulletins);
-        let names = listed(&mailboxes);
-        let found: std::collections::HashSet<_> =
-            names.iter().map(|name| mailboxes.find(name)).collect();
-        prop_assert!(!found.contains(&None));
-        prop_assert_eq!(found.len(), names.len());
+        let user = who("N7LEM");
+        let is_mailbox = |area: &&Area| area.levels().nth(1) != Some("INBOX");
+        let expected = 2
+            + made.iter().filter(is_mailbox).count()
+            + bulletins.iter().filter(|area| !area.is_of(&user)).count();
+        let mailboxes = Mailboxes::new(user, made, bulletins);
+        let names: std::collections::HashSet<String> = mailboxes
+            .matching("*")
+            .into_iter()
+            .filter(|name| name.selectable)
+            .map(|name| name.text)
+            .collect();
+        prop_assert_eq!(names.len(), expected);
         for name in &names {
-            let found = mailboxes.find(name).unwrap();
-            prop_assert_eq!(&name_of(found, &who("N7LEM")), name);
-        }
-    }
-
-    #[test]
-    fn a_mailbox_that_is_created_is_listed_and_hides_no_other(
-        made in prop::collection::hash_set(an_area_made(), 0..6),
-        bulletins in prop::collection::hash_set(a_bulletin_area(), 0..5),
-        typed in prop::collection::vec(a_level(), 1..4),
-    ) {
-        let before = Mailboxes::new(who("N7LEM"), made.clone(), bulletins.clone());
-        if let Ok(new) = before.creatable(&typed.join("/")) {
-            let above = std::iter::successors(new.above(), Area::above);
-            let with_those_above = above.filter(|above| above.owner().is_some());
-            let made = made.into_iter().chain(with_those_above).chain([new.clone()]);
-            let after = Mailboxes::new(who("N7LEM"), made, bulletins);
-            let names = listed(&after);
-            prop_assert!(names.contains(&name_of(&new, &who("N7LEM"))));
-            for name in listed(&before) {
-                prop_assert_eq!(after.find(&name), before.find(&name));
-            }
+            let found = mailboxes.find(name).map(|found| name_of(&found, &user));
+            prop_assert_eq!(found.as_ref(), Some(name));
         }
     }
 }

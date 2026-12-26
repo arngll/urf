@@ -1479,14 +1479,15 @@ mod tests {
             answer(&mut conn, "A2 LIST \"\" *").await,
             "* LIST () \"/\" INBOX\r\n\
              * LIST () \"/\" SENT\r\n\
-             * LIST () \"/\" WX\r\n\
+             * LIST (\\Noselect) \"/\" #bbs\r\n\
+             * LIST () \"/\" #bbs/WX\r\n\
              A2 OK LIST completed\r\n"
         );
         assert_eq!(
             answer(&mut conn, "A3 LIST \"\" %").await,
             "* LIST () \"/\" INBOX\r\n\
              * LIST () \"/\" SENT\r\n\
-             * LIST () \"/\" WX\r\n\
+             * LIST (\\Noselect) \"/\" #bbs\r\n\
              A3 OK LIST completed\r\n"
         );
         assert_eq!(
@@ -1498,11 +1499,19 @@ mod tests {
             "* LIST () \"/\" INBOX\r\nA5 OK LIST completed\r\n"
         );
         assert_eq!(answer(&mut conn, "A6 LIST \"\" Drafts").await, "A6 OK LIST completed\r\n");
+        for command in ["LIST #bbs/ %", "LIST \"\" #bbs/%", "LIST \"\" #bbs/*"] {
+            assert_eq!(
+                answer(&mut conn, &format!("A6 {command}")).await,
+                "* LIST () \"/\" #bbs/WX\r\nA6 OK LIST completed\r\n",
+                "{command}"
+            );
+        }
         assert_eq!(
             answer(&mut conn, "A7 LSUB \"\" *").await,
             "* LSUB () \"/\" INBOX\r\n\
              * LSUB () \"/\" SENT\r\n\
-             * LSUB () \"/\" WX\r\n\
+             * LSUB (\\Noselect) \"/\" #bbs\r\n\
+             * LSUB () \"/\" #bbs/WX\r\n\
              A7 OK LSUB completed\r\n"
         );
     }
@@ -1527,13 +1536,10 @@ mod tests {
                         * OK [UIDNEXT 4] Predicted next UID\r\n\
                         * OK [UNSEEN 1] Unseen messages\r\n\
                         * OK [PERMANENTFLAGS (\\Seen \\Deleted)] Permanent flags\r\n";
-        for name in ["INBOX", "W1AW"] {
-            assert_eq!(
-                answer(&mut conn, &format!("A3 SELECT {name}")).await,
-                format!("{selected}A3 OK [READ-WRITE] SELECT completed\r\n"),
-                "{name}"
-            );
-        }
+        assert_eq!(
+            answer(&mut conn, "A3 SELECT INBOX").await,
+            format!("{selected}A3 OK [READ-WRITE] SELECT completed\r\n")
+        );
         assert_eq!(
             answer(&mut conn, "A4 FETCH 1:* (UID BODY.PEEK[TEXT])").await,
             "* 1 FETCH (UID 1 BODY[TEXT] {4}\r\ntext)\r\n\
@@ -1561,7 +1567,7 @@ mod tests {
         create_bulletin(&ts).await;
         let id = create(&ts, ("N7LEM", "WX"), "To the forecaster", 1_700_000_000, "text").await;
         let mut conn = connection_as(&ts, "N7LEM", Login::default()).await;
-        answer(&mut conn, "A2 SELECT WX").await;
+        answer(&mut conn, "A2 SELECT #bbs/WX").await;
         assert_eq!(
             answer(&mut conn, "A3 STORE 2 +FLAGS (\\Seen)").await,
             "* 2 FETCH (FLAGS (\\Seen))\r\nA3 OK STORE completed\r\n"
@@ -1624,10 +1630,12 @@ mod tests {
         create_bulletin(&ts).await;
         let mut conn = connection(&ts).await;
         assert_eq!(
-            answer(&mut conn, "A2 STATUS wx (MESSAGES)").await,
-            "* STATUS wx (MESSAGES 1)\r\nA2 OK STATUS completed\r\n"
+            answer(&mut conn, "A2 STATUS #bbs/wx (MESSAGES)").await,
+            "* STATUS #bbs/wx (MESSAGES 1)\r\nA2 OK STATUS completed\r\n"
         );
-        for command in ["SELECT DX", "EXAMINE DX", "STATUS DX (MESSAGES)", "SUBSCRIBE DX"] {
+        for command in
+            ["SELECT #bbs/DX", "EXAMINE #bbs/DX", "STATUS #bbs/DX (MESSAGES)", "SUBSCRIBE #bbs/DX"]
+        {
             assert_eq!(
                 answer(&mut conn, &format!("A3 {command}")).await,
                 "A3 NO No such mailbox\r\n",
@@ -1699,7 +1707,7 @@ mod tests {
         let (ts, _cancel) = testkit::messagesd::spawn_station();
         let id = create_bulletin(&ts).await;
         let mut conn = connection(&ts).await;
-        answer(&mut conn, "A2 SELECT WX").await;
+        answer(&mut conn, "A2 SELECT #bbs/WX").await;
         assert_eq!(
             answer(&mut conn, "A3 STORE 1 +FLAGS (\\Deleted)").await,
             "* 1 FETCH (FLAGS (\\Deleted))\r\nA3 OK STORE completed\r\n"
@@ -1736,7 +1744,7 @@ mod tests {
         let (ts, _cancel) = testkit::messagesd::spawn_station();
         let (theirs, own) = a_bulletin_of_anothers_and_one_of_w1aws(&ts).await;
         let mut conn = connection(&ts).await;
-        answer(&mut conn, "A2 SELECT WX").await;
+        answer(&mut conn, "A2 SELECT #bbs/WX").await;
         answer(&mut conn, "A3 STORE 1:2 +FLAGS (\\Deleted)").await;
         assert_eq!(
             answer(&mut conn, "A4 EXPUNGE").await,
@@ -1753,7 +1761,7 @@ mod tests {
         let (ts, _cancel) = testkit::messagesd::spawn_station();
         let (theirs, own) = a_bulletin_of_anothers_and_one_of_w1aws(&ts).await;
         let mut conn = connection(&ts).await;
-        answer(&mut conn, "A2 SELECT WX").await;
+        answer(&mut conn, "A2 SELECT #bbs/WX").await;
         answer(&mut conn, "A3 STORE 1:2 +FLAGS (\\Deleted)").await;
         assert_eq!(answer(&mut conn, "A4 CLOSE").await, "A4 OK CLOSE completed\r\n");
         assert!(!killed(&ts, theirs).await);
@@ -1789,7 +1797,7 @@ mod tests {
         let (ts, _cancel) = testkit::messagesd::spawn_station();
         let id = create_bulletin(&ts).await;
         let mut conn = connection_as(&ts, "W1AW", Login { roles: Role::Sysop.into() }).await;
-        answer(&mut conn, "A2 SELECT WX").await;
+        answer(&mut conn, "A2 SELECT #bbs/WX").await;
         assert_eq!(
             answer(&mut conn, "A3 STORE 1 +FLAGS (\\Deleted)").await,
             "* 1 FETCH (FLAGS (\\Deleted))\r\nA3 OK STORE completed\r\n"
@@ -2237,12 +2245,12 @@ mod tests {
         let selected = "* 1 EXISTS\r\n\
                         * 0 RECENT\r\n\
                         * FLAGS (\\Seen \\Deleted)\r\n\
-                        * OK [UIDVALIDITY 2] UIDs valid\r\n\
+                        * OK [UIDVALIDITY 1] UIDs valid\r\n\
                         * OK [UIDNEXT 2] Predicted next UID\r\n\
                         * OK [UNSEEN 1] Unseen messages\r\n\
                         * OK [PERMANENTFLAGS (\\Deleted)] Permanent flags\r\n";
         assert_eq!(
-            answer(&mut conn, "A2 SELECT WX").await,
+            answer(&mut conn, "A2 SELECT #bbs/WX").await,
             format!("{selected}A2 OK [READ-WRITE] SELECT completed\r\n")
         );
         assert_eq!(
