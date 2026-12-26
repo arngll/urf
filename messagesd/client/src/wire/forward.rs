@@ -274,7 +274,6 @@ pub fn housekept(result: &HousekeepingResult) -> v1::RunHousekeepingReply {
         expired: count(result.expired),
         purged: count(result.purged),
         bids_removed: count(result.bids_removed),
-        old_logs_deleted: count(result.old_logs_deleted),
         non_delivery_reports: count(result.non_delivery_reports),
     }
 }
@@ -286,7 +285,6 @@ pub(crate) fn read_housekept(
         expired: read_count("expired", reply.expired)?,
         purged: read_count("purged", reply.purged)?,
         bids_removed: read_count("bids_removed", reply.bids_removed)?,
-        old_logs_deleted: read_count("old_logs_deleted", reply.old_logs_deleted)?,
         non_delivery_reports: read_count("non_delivery_reports", reply.non_delivery_reports)?,
     })
 }

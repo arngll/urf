@@ -5,8 +5,6 @@
 //! This module is pure logic and does no I/O.  The caller owns the message
 //! store and passes in what was read from it.
 
-use std::path::PathBuf;
-
 use jiff::{SignedDuration, Timestamp};
 use urf_config::{LifetimeOverride, MailConfig};
 use urf_mail::message;
@@ -27,13 +25,6 @@ pub struct HousekeepingConfig {
     pub lifetime_to: Vec<LifetimeOverride>,
     /// Per-BBS (via/@) lifetime overrides (bulletin only).
     pub lifetime_at: Vec<LifetimeOverride>,
-    pub packet_logs: Option<PacketLogs>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct PacketLogs {
-    pub dir: PathBuf,
-    pub keep: SignedDuration,
 }
 
 impl Default for HousekeepingConfig {
@@ -46,15 +37,13 @@ impl Default for HousekeepingConfig {
             lifetime_from: Vec::new(),
             lifetime_to: Vec::new(),
             lifetime_at: Vec::new(),
-            packet_logs: None,
         }
     }
 }
 
 impl HousekeepingConfig {
     /// Build housekeeping configuration from station config.
-    pub fn of(m: &MailConfig, packet_logs: Option<PathBuf>) -> Self {
-        let kept = m.maint.as_ref().and_then(|maint| maint.packet_log_days);
+    pub fn of(m: &MailConfig) -> Self {
         Self {
             personal: days(m.lifetimes.personal),
             bulletin: days(m.lifetimes.bulletin),
@@ -63,9 +52,6 @@ impl HousekeepingConfig {
             lifetime_from: m.lifetimes.from.clone(),
             lifetime_to: m.lifetimes.to.clone(),
             lifetime_at: m.lifetimes.at.clone(),
-            packet_logs: packet_logs
-                .zip(kept)
-                .map(|(dir, kept)| PacketLogs { dir, keep: days(kept) }),
         }
     }
 }

@@ -112,7 +112,7 @@ it to be routed is found the next time something does.
 Housekeeping kills the messages whose lifetime has passed, tells the
 sender of a personal message that was never delivered, removes what was
 killed and the BIDs that are old, forgets partners not heard of lately,
-deletes old packet logs, and sends the White Pages broadcast
+and sends the White Pages broadcast
 ([white-pages](../../userd/design/white-pages.md)).
 
 One task, the forward task (`messagesd::forward`), does the routing and

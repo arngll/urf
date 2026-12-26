@@ -928,12 +928,7 @@ fn run_housekeeping_expires_bids() {
 
     assert_eq!(
         forwarding.run_housekeeping(&store, &config, ts(100_000)),
-        HousekeepingResult {
-            expired: 1,
-            purged: 1,
-            bids_removed: 1,
-            non_delivery_reports: 0
-        }
+        HousekeepingResult { expired: 1, purged: 1, bids_removed: 1, non_delivery_reports: 0 }
     );
 }
 

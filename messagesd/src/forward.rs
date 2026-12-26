@@ -69,16 +69,13 @@ pub(crate) struct Setup {
 
 impl Setup {
     pub(crate) fn of(station: Station, stores: Stores) -> Self {
-        let Station { id, mail, packet_logs, users, sessions, clock, isp_gateway: _ } = station;
+        let Station { id, mail, users, sessions, clock, isp_gateway: _ } = station;
         Self {
             clock,
             forwarding: mail
                 .as_ref()
                 .map_or_else(|| Forwarding::new(Vec::new(), id), |mail| Forwarding::of(mail, id)),
-            housekeeping: mail
-                .as_ref()
-                .map(|mail| HousekeepingConfig::of(mail, packet_logs))
-                .unwrap_or_default(),
+            housekeeping: mail.as_ref().map(HousekeepingConfig::of).unwrap_or_default(),
             profiles: users.profiles,
             wp: users.wp,
             sessions,

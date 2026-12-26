@@ -199,8 +199,6 @@ impl crate::Config {
             vec![bare("id", self.station.id.to_string()), bare("storage", path(storage))];
         settings.extend(self.isp.is_some().then(|| value("isp_gateway", true)));
         if let Some(bbs) = self.mail() {
-            let prunes_logs = bbs.maint.as_ref().is_some_and(|m| m.packet_log_days.is_some());
-            settings.extend(prunes_logs.then(|| bare("packet_logs", path(&self.storage.data_dir))));
             settings.push(mail(&rules(bbs)));
         }
         document(vec![block("messagesd", settings)])
@@ -466,9 +464,7 @@ fn ftp(ftp: &crate::FtpConfig) -> KdlNode {
 }
 
 fn maint(maint: &crate::MaintConfig) -> KdlNode {
-    let mut m = vec![duration_or_block("interval", maint.interval)];
-    m.extend(maint.packet_log_days.map(|days| integer("packet_log_days", days)));
-    block("maint", m)
+    block("maint", vec![duration_or_block("interval", maint.interval)])
 }
 
 fn mail_beacon(beacon: &crate::MailBeaconConfig) -> KdlNode {

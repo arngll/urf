@@ -609,8 +609,7 @@ message RunHousekeepingReply {
   uint64 expired = 1;
   uint64 purged = 2;
   uint64 bids_removed = 3;
-  uint64 old_logs_deleted = 4;
-  uint64 non_delivery_reports = 5;
+  uint64 non_delivery_reports = 4;
 }
 
 message ListPartnersRequest {}

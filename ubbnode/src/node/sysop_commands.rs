@@ -238,7 +238,9 @@ mod tests {
         let mut state = test_state();
         assert_eq!(
             stack.dispatch("maint", &mut state).await,
-            vec![Response::Output("Housekeeping complete: expired=0, purged=0, bids_removed=0, ndr=0\n".into())]
+            vec![Response::Output(
+                "Housekeeping complete: expired=0, purged=0, bids_removed=0, ndr=0\n".into()
+            )]
         );
         assert_eq!(
             stack.dispatch("fwdstat", &mut state).await,

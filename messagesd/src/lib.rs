@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: ISC
 
-use std::path::PathBuf;
 use std::time::Duration;
 
 use tonic::transport::server::Router;
@@ -35,7 +34,6 @@ pub const USERD_WITHIN: Duration = Duration::from_secs(5);
 pub struct Station {
     pub id: station::Id,
     pub mail: Option<MailConfig>,
-    pub packet_logs: Option<PathBuf>,
     pub isp_gateway: bool,
     pub users: userd_client::Client,
     pub sessions: userd_client::sessions::Sessions,

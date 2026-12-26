@@ -490,11 +490,8 @@ stationd starts `messagesd`, the service that keeps the station's
 messages and its forwarding history, and gives it this block together
 with the station's address.  When the station has a BBS, `messagesd` is
 also given what `services.bbs` says about messages: the partners, the
-filters, the lifetimes and the White Pages.  When
-`services.bbs.maint.packet_log_days` is set, it is given the directory of
-the packet logs too, because housekeeping prunes them.  Only `messagesd`
-opens the two databases, `messages.db` and `hadr.db`.  The block may be
-left out.
+filters, the lifetimes and the White Pages.  Only `messagesd` opens the
+two databases, `messages.db` and `hadr.db`.  The block may be left out.
 
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
@@ -697,7 +694,6 @@ its listeners.  The BBS runs if this block is present.
 | `services.bbs.maint.interval` | duration | `"24h"` | How often maintenance runs.  Zero is refused: to run none, leave the `maint` block out. |
 | `services.bbs.maint.interval.secs` | integer | `0` | The block spelling of a duration: seconds. |
 | `services.bbs.maint.interval.nanos` | integer | `0` | The block spelling of a duration: nanoseconds. |
-| `services.bbs.maint.packet_log_days` | integer | none | Each maintenance run deletes the packet logs (`PacketLog_YYYY-MM-DD.log` in `storage.data_dir`) older than this many days.  Absent, they are kept.  Zero is refused. |
 | `services.bbs.beacon` | block | none | Send the FBB mail beacons on UI frames; below. |
 | `services.bbs.beacon.every` | duration | required | How often.  Zero is refused: to send none, leave the `beacon` block out. |
 | `services.bbs.beacon.port` | strings | every port | The ports to send on, by the names packetd gives them. |

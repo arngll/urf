@@ -46,9 +46,7 @@ static MAIL_BEACON: Section = Section {
     ],
 };
 
-static MAINT: Section = Section {
-    keys: &[key("interval", Type::ValueOrBlock(&DURATION)), key("packet_log_days", Type::Value)],
-};
+static MAINT: Section = Section { keys: &[key("interval", Type::ValueOrBlock(&DURATION))] };
 
 static TCP_BLOCK: Section = Section { keys: &[key("tls", Type::Block(&TLS_INLINE))] };
 

@@ -302,7 +302,7 @@ impl Forwarding {
     }
 
     /// Run housekeeping: expire old messages, purge killed ones, expire old
-    /// BIDs, prune the packet logs, and report to the sysop.
+    /// BIDs, and report to the sysop.
     pub(crate) fn run_housekeeping(
         &self,
         store: &message_store::Handle,
@@ -338,15 +338,6 @@ impl Forwarding {
                 result.bids_removed = expired;
             }
             Err(e) => log::warn!("Housekeeping: purge and expiry failed: {e}"),
-        }
-
-        if let Some(logs) = &config.packet_logs {
-            match prune_packet_logs(&logs.dir, logs.keep, now) {
-                Ok(deleted) => result.old_logs_deleted = deleted,
-                Err(e) => {
-                    log::warn!("Housekeeping: pruning packet logs in {}: {e}", logs.dir.display());
-                }
-            }
         }
 
         let left = store.traffic().unwrap_or_default();
@@ -399,36 +390,6 @@ impl Forwarding {
     pub(crate) fn remote_config(&self, remote: &station::Id) -> Option<&Arc<ForwardRemoteConfig>> {
         self.find(remote).map(|partner| &partner.config)
     }
-}
-
-fn last_written(path: &std::path::Path) -> std::io::Result<std::time::SystemTime> {
-    std::fs::metadata(path)?.modified()
-}
-
-fn prune_packet_logs(
-    dir: &std::path::Path,
-    keep: jiff::SignedDuration,
-    now: Timestamp,
-) -> std::io::Result<usize> {
-    let entries = match std::fs::read_dir(dir) {
-        Ok(entries) => entries,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(0),
-        Err(e) => return Err(e),
-    };
-    let cutoff = std::time::SystemTime::try_from(now - keep).map_err(std::io::Error::other)?;
-    let mut deleted = 0;
-    for entry in entries {
-        let path = entry?.path();
-        let Some(name) = path.file_name().and_then(std::ffi::OsStr::to_str) else { continue };
-        if !(name.starts_with("PacketLog_") && name.ends_with(".log")) {
-            continue;
-        }
-        if last_written(&path)? < cutoff {
-            std::fs::remove_file(&path)?;
-            deleted += 1;
-        }
-    }
-    Ok(deleted)
 }
 
 #[cfg(test)]

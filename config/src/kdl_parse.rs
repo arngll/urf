@@ -460,17 +460,6 @@ fn parse_maint(node: &KdlNode) -> Result<crate::MaintConfig, ConfigError> {
         }
         maint.interval = interval;
     }
-    if let Some(days) = kdl_u32(children, "packet_log_days")? {
-        if days == 0 {
-            return Err(invalid(
-                "packet_log_days",
-                "0",
-                "packet logs are kept a whole number of days: leave the key out \
-                 to keep them all",
-            ));
-        }
-        maint.packet_log_days = Some(days);
-    }
     Ok(maint)
 }
 

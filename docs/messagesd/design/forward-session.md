@@ -63,8 +63,7 @@ measured it and the number has changed.
 
 stationd asks `messagesd` to run housekeeping at a configurable interval
 (`maint.interval`).  `Forwarding::run_housekeeping` expires old
-messages, cleans up BIDs and, when `maint.packet_log_days` is set, deletes packet
-logs older than that.
+messages, purges killed ones and forgets old BIDs.
 
 A personal message has one lifetime, which counts from when it was read, or
 else from when it was forwarded, or else from when it was created.  Whether

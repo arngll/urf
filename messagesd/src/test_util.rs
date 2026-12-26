@@ -52,7 +52,6 @@ pub fn station(bbs: &station::Id) -> Station {
     Station {
         id: *bbs,
         mail: None,
-        packet_logs: None,
         isp_gateway: false,
         users: absent_users(),
         sessions: absent_sessions(),
