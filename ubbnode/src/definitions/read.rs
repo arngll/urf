@@ -819,6 +819,32 @@ command "status" help="By status" returns="msglist" { args { param "s" type="wor
     }
 
     #[test]
+    fn a_line_of_thousands_of_brackets_is_not_read_to_its_end() {
+        let t = commands();
+        assert_eq!(
+            read(&"[".repeat(4000), &t).unwrap_err().to_string(),
+            "*** Stopped reading after 64 calls"
+        );
+        let text = "[".repeat(4000);
+        assert_eq!(
+            rd(&format!("send k1abc {text}"), &t).unwrap().params[1],
+            Arg::Value(Value::Text(text)),
+            "a bracket in text calls nothing"
+        );
+    }
+
+    #[test]
+    fn the_calls_among_the_pieces_of_a_computed_form_are_counted() {
+        let t = commands();
+        let nested = |n| format!("list {}{}", "[[pick list] ".repeat(n), "]".repeat(n));
+        assert!(read(&nested(20), &t).is_ok());
+        assert_eq!(
+            read(&nested(40), &t).unwrap_err().to_string(),
+            "*** Stopped reading after 64 calls"
+        );
+    }
+
+    #[test]
     fn a_call_in_a_wider_place_is_a_widened_node() {
         let t = commands();
         let counted = rd("list [count]", &t).unwrap();

@@ -950,6 +950,53 @@ async fn a_macro_that_never_ends_is_stopped() {
     );
 }
 
+fn stopped_reading() -> Vec<Response> {
+    vec![Response::Output("*** Stopped reading after 64 calls\n".into())]
+}
+
+#[tokio::test]
+async fn a_macro_whose_default_calls_the_macro_itself_is_not_read_without_end() {
+    let mut ui = repl_ui();
+    let mut state = test_state();
+    define(&mut ui, &mut state, "a*a x:int=[aa]", &[]).await;
+    assert_eq!(ui.process_line("aa", &mut state).await, stopped_reading());
+    assert_eq!(ui.process_line("show 1", &mut state).await, vec![Response::Output("1\n".into())]);
+}
+
+#[tokio::test]
+async fn two_macros_whose_defaults_call_each_other_are_not_read_without_end() {
+    let mut ui = repl_ui();
+    let mut state = test_state();
+    define(&mut ui, &mut state, "mm*m x:int=[nnn]", &[]).await;
+    define(&mut ui, &mut state, "nn*n x:int=[mmm]", &[]).await;
+    assert_eq!(ui.process_line("mmm", &mut state).await, stopped_reading());
+    assert_eq!(ui.process_line("nnn", &mut state).await, stopped_reading());
+    assert_eq!(ui.process_line("show 1", &mut state).await, vec![Response::Output("1\n".into())]);
+}
+
+#[tokio::test]
+async fn the_calls_that_defaults_make_are_counted_together() {
+    let mut ui = repl_ui();
+    let mut state = test_state();
+    define(&mut ui, &mut state, "aa*a", &["show 1"]).await;
+    for signature in [
+        "bb*b x:int=[aaa] y:int=[aaa]",
+        "cc*c x:int=[bbb] y:int=[bbb]",
+        "dd*d x:int=[ccc] y:int=[ccc]",
+        "ee*e x:int=[ddd] y:int=[ddd]",
+        "ff*f x:int=[eee] y:int=[eee]",
+        "gg*g x:int=[fff] y:int=[fff]",
+    ] {
+        define(&mut ui, &mut state, signature, &["show [x]"]).await;
+    }
+    assert_eq!(
+        ui.process_line("fff", &mut state).await,
+        vec![Response::Output("1\n".into())],
+        "fff makes 63 calls"
+    );
+    assert_eq!(ui.process_line("ggg", &mut state).await, stopped_reading(), "ggg makes 127");
+}
+
 #[tokio::test]
 async fn a_step_that_fails_ends_every_body_around_it() {
     let mut ui = repl_ui();
