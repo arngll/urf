@@ -726,6 +726,7 @@ mod tests {
             said,
             "220 N7LEM ubb SMTP Service Ready\r\n\
              250-N7LEM Hello\r\n\
+             250-SIZE 67108864\r\n\
              250-AUTH LOGIN\r\n\
              250 OK\r\n\
              334 VXNlcm5hbWU6\r\n\
@@ -869,6 +870,41 @@ mod tests {
         assert_eq!(stored, [urf_mail::message::testing::station("W1AW", "")]);
     }
 
+    #[tokio::test]
+    async fn a_message_that_messagesd_refuses_as_too_large_is_552() {
+        use tokio::io::AsyncReadExt;
+        let (ts, _cancel) = testkit::messagesd::spawn_station();
+        let forward = ts.messagesd.forward(&[]);
+        let (stream, mut client) = tokio::io::duplex(4096);
+        let mut conn = Connection {
+            lines: Lines::new(stream, SILENCE),
+            session: authenticated(),
+            auth: &ts.users.auth,
+            node_id: &ts.my_id,
+            forward: &forward,
+            clock: urf::time::Clock::system(),
+            failed_logins: FailedLogins::default(),
+        };
+        let flow = conn
+            .execute(&[Response::StoreMessage {
+                from: urf::station::testing::who("N7LEM"),
+                to: vec![urf_mail::message::testing::station("W1AW", "")],
+                message_id: None,
+                subject: "Large".into(),
+                body: "a".repeat(67_108_865),
+                attachments: Vec::new(),
+            }])
+            .await
+            .unwrap();
+        assert_eq!(flow, ControlFlow::Continue(()));
+        drop(conn);
+
+        let mut said = String::new();
+        client.read_to_string(&mut said).await.unwrap();
+        assert_eq!(said, "552 Message exceeds maximum size\r\n");
+        assert_eq!(ts.store.messages.all_headers().unwrap().len(), 0);
+    }
+
     #[test]
     fn a_dot_among_blanks_is_text_and_does_not_end_the_message() {
         let mut session = authenticated();
@@ -958,7 +994,7 @@ mod tests {
     }
 
     #[test]
-    fn ehlo_offers_auth_login_in_any_case() {
+    fn ehlo_gives_the_largest_size_and_offers_auth_login_in_any_case() {
         for hello in ["EHLO client.local", "ehlo client.local", "HELO client.local"] {
             let mut session = Session::new(station::Id::parse("N7LEM").unwrap(), false);
             session.on_connect();
@@ -966,6 +1002,7 @@ mod tests {
                 session.process_line(hello),
                 vec![
                     Response::Reply("250-N7LEM Hello".into()),
+                    Response::Reply("250-SIZE 67108864".into()),
                     Response::Reply("250-AUTH LOGIN".into()),
                     Response::Reply("250 OK".into()),
                 ],
@@ -1107,6 +1144,58 @@ mod tests {
                 ]
             }
         );
+    }
+
+    #[test]
+    fn the_101st_recipient_is_452_and_the_message_goes_to_the_100_before_it() {
+        let mut session = authenticated();
+        session.process_line("MAIL FROM:<sysop@n7lem>");
+        for number in 0..100 {
+            let recipient = format!("RCPT TO:<k{number}@n7lem>");
+            assert_eq!(session.process_line(&recipient), reply("250 OK"), "{recipient}");
+        }
+        assert_eq!(session.process_line("RCPT TO:<w1aw@n7lem>"), reply("452 Too many recipients"));
+        session.process_line("DATA");
+        let stored = session.process_line(".");
+        let [Response::StoreMessage { to, .. }] = stored.as_slice() else { panic!("{stored:?}") };
+        assert_eq!(to.len(), 100);
+        assert_eq!(to[99], urf_mail::message::testing::station("K99", ""));
+    }
+
+    #[test]
+    fn a_message_one_octet_over_the_largest_size_is_552_and_the_next_is_accepted() {
+        let mut session = authenticated();
+        for line in ["MAIL FROM:<sysop@n7lem>", "RCPT TO:<w1aw@n7lem>", "DATA"] {
+            session.process_line(line);
+        }
+        assert_eq!(session.process_line(&vec![b'a'; 67_108_863]), Vec::new());
+        assert_eq!(session.process_line("more"), Vec::new());
+        assert_eq!(session.process_line("."), reply("552 Message exceeds maximum size"));
+        for line in ["MAIL FROM:<sysop@n7lem>", "RCPT TO:<w1aw@n7lem>", "DATA", "", "Short"] {
+            session.process_line(line);
+        }
+        assert_eq!(
+            session.process_line("."),
+            vec![Response::StoreMessage {
+                from: sysop(),
+                to: vec![urf_mail::message::testing::station("W1AW", "")],
+                message_id: None,
+                subject: "".into(),
+                body: "\nShort".into(),
+                attachments: Vec::new(),
+            }]
+        );
+    }
+
+    #[test]
+    fn mail_from_with_a_size_over_the_largest_is_552() {
+        let mut session = authenticated();
+        assert_eq!(
+            session.process_line("MAIL FROM:<sysop@n7lem> SIZE=67108865"),
+            reply("552 Message exceeds maximum size")
+        );
+        assert_eq!(*session.state(), State::Ready);
+        assert_eq!(session.process_line("MAIL FROM:<sysop@n7lem> SIZE=67108864"), reply("250 OK"));
     }
 
     #[test]

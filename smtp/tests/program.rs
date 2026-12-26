@@ -11,6 +11,7 @@ const STANZA: &str = "smtp {\n    address \"tcp\" \"127.0.0.1\" 25\n}\n";
 const LOGIN: &str = "EHLO client.example\r\nAUTH LOGIN\r\nSzFBQkM=\r\naHVudGVyMg==\r\n";
 const LOGGED_IN: &str = "220 N7LEM ubb SMTP Service Ready\r\n\
                          250-N7LEM Hello\r\n\
+                         250-SIZE 67108864\r\n\
                          250-AUTH LOGIN\r\n\
                          250 OK\r\n\
                          334 VXNlcm5hbWU6\r\n\

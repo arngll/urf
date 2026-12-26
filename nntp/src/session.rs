@@ -1016,6 +1016,32 @@ mod tests {
     }
 
     #[test]
+    fn an_article_one_octet_over_the_largest_size_is_441_and_the_next_is_posted() {
+        let mut session = make_auth_session();
+        session.process_line("POST", NOW);
+        assert_eq!(session.process_line(&vec![b'a'; 67_108_863], NOW), Vec::new());
+        assert_eq!(session.process_line("more", NOW), Vec::new());
+        assert_eq!(
+            session.process_line(".", NOW),
+            reply("441 Posting failed - article exceeds maximum size")
+        );
+        for line in ["POST", "Newsgroups: bbs.wx", "Subject: Short", "", "Sunny"] {
+            session.process_line(line, NOW);
+        }
+        assert_eq!(
+            session.process_line(".", NOW),
+            vec![Response::PostMessage(Box::new(Posting {
+                categories: vec![recipient("WX")],
+                message_id: None,
+                subject: "Short".into(),
+                body: "Sunny".into(),
+                attachments: Vec::new(),
+                from: sender("SYSOP"),
+            }))]
+        );
+    }
+
+    #[test]
     fn a_post_that_names_no_group_of_the_bbs_is_441() {
         let refused = reply("441 Posting failed - no newsgroup of this BBS is named");
         assert_eq!(posted(&["Newsgroups: alt.test", "", "Hello"]), refused);

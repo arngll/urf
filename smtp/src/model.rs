@@ -146,7 +146,12 @@ impl Model {
         match fixed {
             Fixed::Ehlo | Fixed::Helo => {
                 self.transaction = None;
-                vec![reply("250-N7LEM Hello"), reply("250-AUTH LOGIN"), reply("250 OK")]
+                vec![
+                    reply("250-N7LEM Hello"),
+                    reply("250-SIZE 67108864"),
+                    reply("250-AUTH LOGIN"),
+                    reply("250 OK"),
+                ]
             }
             Fixed::AuthLogin => self.auth(None),
             Fixed::Data => match &self.transaction {

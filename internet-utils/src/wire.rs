@@ -52,4 +52,36 @@ mod tests {
         assert_eq!(unstuffed(b".one"), b"one");
         assert_eq!(unstuffed(b""), b"");
     }
+
+    #[test]
+    fn a_message_is_its_lines_unstuffed_with_a_line_break_between_each_two() {
+        let mut message = IncomingMessage::new(100);
+        for line in [b"Subject: Dots".as_slice(), b"", b"..hidden", b"caf\xe9"] {
+            message.push(line);
+        }
+        assert_eq!(message.finish().unwrap(), b"Subject: Dots\r\n\r\n.hidden\r\ncaf\xe9");
+        assert_eq!(IncomingMessage::new(100).finish().unwrap(), b"");
+    }
+
+    #[test]
+    fn a_message_of_the_largest_size_is_whole_and_one_octet_more_is_too_large() {
+        let mut largest = IncomingMessage::new(11);
+        largest.push(b"one");
+        largest.push(b"..x");
+        largest.push(b"");
+        assert_eq!(largest.finish().unwrap(), b"one\r\n.x\r\n");
+        let mut larger = IncomingMessage::new(11);
+        larger.push(b"one");
+        larger.push(b"..xy");
+        larger.push(b"");
+        assert_eq!(larger.finish(), Err(TooLarge));
+    }
+
+    #[test]
+    fn a_message_that_is_too_large_stays_so_whatever_follows() {
+        let mut message = IncomingMessage::new(5);
+        message.push(b"four");
+        message.push(b"one");
+        assert_eq!(message.finish(), Err(TooLarge));
+    }
 }

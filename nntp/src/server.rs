@@ -494,6 +494,40 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn an_article_that_messagesd_refuses_as_too_large_is_441() {
+        let (ts, _cancel) = testkit::messagesd::spawn_station();
+        let forward = ts.messagesd.forward(&[]);
+        let (stream, mut client) = tokio::io::duplex(4096);
+        let mut conn = Connection {
+            clock: urf::time::Clock::system(),
+            lines: Lines::new(stream, SILENCE),
+            session: Session::new(ts.my_id),
+            requester: Requester::Anonymous,
+            auth: &ts.users.auth,
+            node_id: &ts.my_id,
+            messages: &ts.messagesd.messages,
+            forward: &forward,
+            failed_logins: FailedLogins::default(),
+        };
+        conn.post(Posting {
+            categories: vec![recipient("WX")],
+            message_id: None,
+            subject: "Large".into(),
+            body: "a".repeat(67_108_865),
+            attachments: Vec::new(),
+            from: sender("SYSOP"),
+        })
+        .await
+        .unwrap();
+        drop(conn);
+
+        let mut said = String::new();
+        tokio::io::AsyncReadExt::read_to_string(&mut client, &mut said).await.unwrap();
+        assert_eq!(said, "441 Posting failed - article exceeds maximum size\r\n");
+        assert_eq!(ts.store.messages.all_headers().unwrap().len(), 0);
+    }
+
+    #[tokio::test]
     async fn the_goodbye_is_flushed_before_the_connection_closes() {
         let (ts, _cancel) = testkit::messagesd::spawn_station();
         let (near, mut client) = tokio::io::duplex(4096);
