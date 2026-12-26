@@ -2,7 +2,7 @@
 
 use std::path::Path;
 
-use urf::store::testing::{ROUNDS, STATIONS, WRITERS, Writer, at, run_writers, station};
+use urf::store::testing::{STATIONS, WRITERS, Writer, at, rounds, run_writers, station};
 use urf_mail::message;
 use userd_client::profile::Change;
 use userd_client::wp;
@@ -11,7 +11,7 @@ const TEST: &str = "store::processes_tests::two_processes_writing_one_set_of_sto
 
 fn write_rounds(dir: &Path) {
     let stores = super::Stores::open(dir).unwrap();
-    for round in 0..ROUNDS {
+    for round in 0..rounds() {
         let call = station(round % STATIONS);
         stores.profiles.change(&call, Change::default(), at(round)).unwrap();
         stores.profiles.record_login(&call, at(round)).unwrap();
@@ -35,7 +35,7 @@ fn two_processes_writing_one_set_of_stores_lose_nothing() {
     run_writers(TEST, dir.path());
 
     let stores = super::Stores::open(dir.path()).unwrap();
-    let each = u32::try_from(WRITERS * ROUNDS / STATIONS).unwrap();
+    let each = u32::try_from(WRITERS * rounds() / STATIONS).unwrap();
 
     let profiles = stores.profiles.all_profiles().unwrap();
     assert_eq!(profiles.len(), STATIONS);

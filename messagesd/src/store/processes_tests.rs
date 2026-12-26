@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use messagesd_client::fwd_history::Outcome;
 use urf::station;
-use urf::store::testing::{ROUNDS, STATIONS, WRITERS, Writer, at, run_writers, station};
+use urf::store::testing::{STATIONS, WRITERS, Writer, at, rounds, run_writers, station};
 use urf_mail::message;
 
 use super::Stores;
@@ -23,7 +23,7 @@ fn partner(n: usize) -> station::Id {
 
 fn write_rounds(dir: &Path, writer: usize) {
     let stores = opened(dir);
-    for round in 0..ROUNDS {
+    for round in 0..rounds() {
         let call = station(round % STATIONS);
         let delivered = Outcome::Delivered { rtt: Duration::from_millis(100), bytes: 1 };
         stores.hadr.record_fwd("WW", &partner(round % PARTNERS), delivered, at(round)).unwrap();
@@ -51,7 +51,7 @@ fn two_processes_writing_one_set_of_stores_lose_nothing() {
     let destinations = stores.hadr.destinations().unwrap();
     assert_eq!(destinations.len(), 1);
     assert_eq!(destinations[0].dst, "WW");
-    let tries = u32::try_from(WRITERS * ROUNDS / PARTNERS).unwrap();
+    let tries = u32::try_from(WRITERS * rounds() / PARTNERS).unwrap();
     let mut partners: Vec<_> = destinations[0]
         .partners
         .iter()
@@ -64,7 +64,7 @@ fn two_processes_writing_one_set_of_stores_lose_nothing() {
         (0..PARTNERS).map(|n| (partner(n).to_string(), tries, 0, u64::from(tries))).collect();
     assert_eq!(partners, expected);
 
-    let total = WRITERS * ROUNDS;
+    let total = WRITERS * rounds();
     assert_eq!(stores.messages.message_count().unwrap(), total);
     let ids: Vec<u32> = stores.messages.all_headers().unwrap().iter().map(|h| h.id.0).collect();
     assert_eq!(ids, (1..=u32::try_from(total).unwrap()).collect::<Vec<_>>());
@@ -73,7 +73,7 @@ fn two_processes_writing_one_set_of_stores_lose_nothing() {
         stores.messages.all_headers().unwrap().into_iter().map(|h| h.subject).collect();
     subjects.sort();
     let mut expected: Vec<String> = (0..WRITERS)
-        .flat_map(|writer| (0..ROUNDS).map(move |round| format!("{writer} {round}")))
+        .flat_map(|writer| (0..rounds()).map(move |round| format!("{writer} {round}")))
         .collect();
     expected.sort();
     assert_eq!(subjects, expected);

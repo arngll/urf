@@ -8,10 +8,11 @@ use jiff::Timestamp;
 
 use crate::station;
 
-pub const ROUNDS: usize = 1000;
 pub const STATIONS: usize = 50;
 pub const WRITERS: usize = 2;
 
+const ROUNDS: &str = "URF_STORE_ROUNDS";
+const ROUNDS_UNLESS_SET: usize = 200;
 const WRITER: &str = "URF_STORE_WRITER";
 const GO: &str = "go";
 
@@ -30,6 +31,13 @@ impl Writer {
             std::thread::sleep(Duration::from_millis(1));
         }
         Some(Self { dir, number: number.parse().expect("the writer's number") })
+    }
+}
+
+pub fn rounds() -> usize {
+    match std::env::var(ROUNDS) {
+        Ok(rounds) => rounds.parse().expect("a number of rounds"),
+        Err(_) => ROUNDS_UNLESS_SET,
     }
 }
 

@@ -28,6 +28,7 @@
 #   QUALITY_TIMEOUT          seconds for every check without its own
 #   QUALITY_TIMEOUT_<GATE>   seconds for that check (default below)
 #   FUZZ_RUNS                executions per fuzz target (default: its time box)
+#   URF_STORE_ROUNDS         rounds of each two-process store test (default 1000)
 # Exit 0 = every check clean, exit 2 = a check not clean, exit 1 = this
 # script, or tools/quality.sh, failed.  tools/daily-test.sh specifies it.
 cd "$(dirname "$0")/.." || exit 1
@@ -70,6 +71,7 @@ done
 
 mkdir -p "$dir/$date" || exit 1
 export QUALITY_ARGS_COVERAGE="${QUALITY_ARGS_COVERAGE---check}"
+export URF_STORE_ROUNDS="${URF_STORE_ROUNDS:-1000}"
 mutated=$(jq -rn --slurpfile b tools/mutants-baseline.json --slurpfile s tools/mutants-scope.json \
   --argjson day "$(( $(date -u -d "$date" +%s) / 86400 ))" '$b[0] + $s[0] | keys | .[$day % length]')
 export QUALITY_ARGS_MUTANTS="${QUALITY_ARGS_MUTANTS---run -p $mutated}"
