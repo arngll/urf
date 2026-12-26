@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: ISC
 
-//! FTP server providing read-only access to the BBS message store.
+//! FTP server providing access to the BBS message store.
 //!
 //! Uses [libunftp](https://crates.io/crates/libunftp) for protocol
 //! handling, implementing a custom [`StorageBackend`] that presents
@@ -241,6 +241,20 @@ fn refused(e: files::NotServed) -> storage::Error {
     storage::Error::new(kind, e)
 }
 
+fn unchanged(e: files::NotChanged) -> storage::Error {
+    let kind = match e {
+        files::NotChanged::NameNotAllowed | files::NotChanged::AlreadyThere => {
+            storage::ErrorKind::FileNameNotAllowedError
+        }
+        files::NotChanged::NotEmpty => storage::ErrorKind::PermanentDirectoryNotEmpty,
+        files::NotChanged::NoSuchDirectory => storage::ErrorKind::PermanentDirectoryNotAvailable,
+        files::NotChanged::NoSuchFile => storage::ErrorKind::PermanentFileNotAvailable,
+        files::NotChanged::NotYours => storage::ErrorKind::PermissionDenied,
+        files::NotChanged::Store(_) => storage::ErrorKind::LocalError,
+    };
+    storage::Error::new(kind, e)
+}
+
 impl Meta {
     fn of(kind: files::Kind, opened: SystemTime) -> Self {
         match kind {
@@ -312,7 +326,7 @@ impl StorageBackend<User> for Storage {
         _path: P,
         _start_pos: u64,
     ) -> storage::Result<u64> {
-        Err(storage::Error::new(storage::ErrorKind::PermissionDenied, "read-only store"))
+        Err(storage::Error::new(storage::ErrorKind::PermissionDenied, "no file is put here"))
     }
 
     async fn del<P: AsRef<Path> + Send + Debug>(
@@ -320,32 +334,38 @@ impl StorageBackend<User> for Storage {
         _user: &User,
         _path: P,
     ) -> storage::Result<()> {
-        Err(storage::Error::new(storage::ErrorKind::PermissionDenied, "read-only store"))
+        Err(storage::Error::new(storage::ErrorKind::PermissionDenied, "no file is deleted here"))
     }
 
     async fn mkd<P: AsRef<Path> + Send + Debug>(
         &self,
         _user: &User,
-        _path: P,
+        path: P,
     ) -> storage::Result<()> {
-        Err(storage::Error::new(storage::ErrorKind::PermissionDenied, "read-only store"))
+        files::make_directory(&self.messages, path.as_ref(), self.requester)
+            .await
+            .map_err(unchanged)
     }
 
     async fn rename<P: AsRef<Path> + Send + Debug>(
         &self,
         _user: &User,
-        _from: P,
-        _to: P,
+        from: P,
+        to: P,
     ) -> storage::Result<()> {
-        Err(storage::Error::new(storage::ErrorKind::PermissionDenied, "read-only store"))
+        files::move_file(&self.messages, from.as_ref(), to.as_ref(), self.requester)
+            .await
+            .map_err(unchanged)
     }
 
     async fn rmd<P: AsRef<Path> + Send + Debug>(
         &self,
         _user: &User,
-        _path: P,
+        path: P,
     ) -> storage::Result<()> {
-        Err(storage::Error::new(storage::ErrorKind::PermissionDenied, "read-only store"))
+        files::remove_directory(&self.messages, path.as_ref(), self.requester)
+            .await
+            .map_err(unchanged)
     }
 
     async fn cwd<P: AsRef<Path> + Send + Debug>(

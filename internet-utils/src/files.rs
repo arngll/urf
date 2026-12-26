@@ -2,10 +2,14 @@
 
 use std::path::Path;
 
-use messagesd_client::message::{self, LIST_LIMIT, Requester};
+use messagesd_client::message::{self, LIST_LIMIT, Requester, Scope};
 use messagesd_client::{Error, Refusal};
 use urf::station;
-use urf_mail::message::{self as types, Area, Header, Id, Name, Recipient, Type};
+use urf_mail::message::{self as types, Area, Header, Id, Name, Recipient, Selection, Type};
+
+mod changes;
+
+pub use changes::{NotChanged, make_directory, move_file, remove_directory};
 
 /// Why a message file is not served at a path.
 #[derive(Debug, thiserror::Error)]
@@ -39,11 +43,11 @@ async fn header_at(
     let header = messages.get_named(name, requester).await?.ok_or(NotServed::NoSuchFile)?;
     let user = requester.callsign();
     let in_own_area = user.is_some_and(|user| name.area == Area::of_user(user));
-    let in_sent_area = user.is_some_and(|user| name.area == Area::sent_by(user));
+    let in_users_area = user.is_some_and(|user| name.area.is_of(user));
     let served = match header.msg_type {
         Type::Bulletin => true,
-        Type::Personal => in_own_area || in_sent_area,
-        Type::Traffic => in_sent_area,
+        Type::Personal => in_users_area,
+        Type::Traffic => in_users_area && !in_own_area,
     };
     if served { Ok(header) } else { Err(NotServed::NotYours) }
 }
@@ -82,6 +86,7 @@ fn classify_path(path: &Path) -> VPath {
 enum Directory<'a> {
     Own(&'a station::Callsign),
     SentBy(&'a station::Callsign),
+    Made { user: &'a station::Callsign, area: Area },
     Bulletins(Recipient),
 }
 
@@ -97,10 +102,21 @@ async fn directory_of<'a>(
         if *area == Area::sent_by(user) {
             return Ok(Some(Directory::SentBy(user)));
         }
+        if made_areas(messages, user).await?.contains(area) {
+            return Ok(Some(Directory::Made { user, area: area.clone() }));
+        }
     }
     let mut categories = messages.categories(None).await?.into_iter().map(|category| category.name);
     let category = categories.find(|name| Area::addressed_to(name).as_ref() == Some(area));
     Ok(category.map(Directory::Bulletins))
+}
+
+async fn made_areas(
+    messages: &message::Handle,
+    user: &station::Callsign,
+) -> Result<Vec<Area>, Error> {
+    let made = messages.made_areas(user, Requester::User(*user)).await?;
+    Ok(made.into_iter().map(|made| made.area).collect())
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -162,6 +178,7 @@ pub async fn list(
     match directory {
         Directory::Own(user) => list_own(messages, user).await,
         Directory::SentBy(user) => Ok(files(&messages.list_sent(user, Id(0), LIST_LIMIT).await?)),
+        Directory::Made { user, area } => list_made(messages, user, &area).await,
         Directory::Bulletins(category) => {
             Ok(files(&messages.list_bulletins(category.as_str(), Id(0), LIST_LIMIT).await?))
         }
@@ -189,8 +206,32 @@ async fn list_own(
     filed.extend(messages.list_bulletins(user.as_str(), Id(0), LIST_LIMIT).await?);
     filed.sort_by_key(|entry| entry.name.number);
     let mut entries = vec![Entry::dir(&Area::sent_by(user))];
+    entries.extend(made_in(messages, user, &Area::of_user(user)).await?);
     entries.extend(files(&filed));
     Ok(entries)
+}
+
+async fn list_made(
+    messages: &message::Handle,
+    user: &station::Callsign,
+    area: &Area,
+) -> Result<Vec<Entry>, NotServed> {
+    let scope = Scope { requester: Requester::User(*user), killed: false };
+    let mut filed = messages.select(&Selection::Area(area.clone()), &scope).await?;
+    filed.sort_by_key(|entry| entry.name.number);
+    let mut entries = made_in(messages, user, area).await?;
+    entries.extend(files(&filed));
+    Ok(entries)
+}
+
+async fn made_in(
+    messages: &message::Handle,
+    user: &station::Callsign,
+    above: &Area,
+) -> Result<Vec<Entry>, Error> {
+    let made = made_areas(messages, user).await?;
+    let directly_in = made.iter().filter(|area| area.above().as_ref() == Some(above));
+    Ok(directly_in.map(Entry::dir).collect())
 }
 
 fn files(filed: &[types::Entry]) -> Vec<Entry> {

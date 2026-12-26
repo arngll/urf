@@ -6,7 +6,7 @@ Status: the owner chose this on 2026-12-24 and 2026-12-25 (see
 sequences in each area, and so are decisions 7 and 8, of 2026-12-25
 (urf-knn.68.74), and decisions 9 and 10, of the same day (urf-knn.68.90).
 Decisions 11 to 14, of 2026-12-26, are the areas a user makes
-(urf-knn.68.93), and are being built.
+(urf-knn.68.93), and are built.
 
 ## What there was
 

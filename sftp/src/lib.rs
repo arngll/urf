@@ -2,7 +2,7 @@
 
 //! SFTP subsystem handler for the SSH server.
 //!
-//! Presents the BBS message store as a read-only virtual filesystem,
+//! Presents the BBS message store as a virtual filesystem,
 //! reusing the same directory layout as the FTP server:
 //!
 //! ```text
@@ -55,6 +55,20 @@ fn refused(e: &files::NotServed) -> StatusCode {
         files::NotServed::NoSuchFile | files::NotServed::NotADirectory => StatusCode::NoSuchFile,
         files::NotServed::NotYours => StatusCode::PermissionDenied,
         files::NotServed::Store(_) => StatusCode::Failure,
+    }
+}
+
+fn unchanged(e: &files::NotChanged) -> StatusCode {
+    match e {
+        files::NotChanged::NoSuchDirectory | files::NotChanged::NoSuchFile => {
+            StatusCode::NoSuchFile
+        }
+        files::NotChanged::NameNotAllowed | files::NotChanged::NotYours => {
+            StatusCode::PermissionDenied
+        }
+        files::NotChanged::AlreadyThere
+        | files::NotChanged::NotEmpty
+        | files::NotChanged::Store(_) => StatusCode::Failure,
     }
 }
 
@@ -248,7 +262,7 @@ impl russh_sftp::server::Handler for SftpSession {
         pflags: OpenFlags,
         _attrs: FileAttributes,
     ) -> Result<Handle, Self::Error> {
-        // Read-only store: reject write flags.
+        // Read-only files: reject write flags.
         if pflags.intersects(
             OpenFlags::WRITE | OpenFlags::APPEND | OpenFlags::CREATE | OpenFlags::TRUNCATE,
         ) {
@@ -286,6 +300,38 @@ impl russh_sftp::server::Handler for SftpSession {
         }
     }
 
+    async fn mkdir(
+        &mut self,
+        id: u32,
+        path: String,
+        _attrs: FileAttributes,
+    ) -> Result<Status, Self::Error> {
+        files::make_directory(&self.messages, Path::new(&path), self.requester)
+            .await
+            .map_err(|e| unchanged(&e))?;
+        Ok(Self::ok_status(id))
+    }
+
+    async fn rmdir(&mut self, id: u32, path: String) -> Result<Status, Self::Error> {
+        files::remove_directory(&self.messages, Path::new(&path), self.requester)
+            .await
+            .map_err(|e| unchanged(&e))?;
+        Ok(Self::ok_status(id))
+    }
+
+    async fn rename(
+        &mut self,
+        id: u32,
+        oldpath: String,
+        newpath: String,
+    ) -> Result<Status, Self::Error> {
+        let (src, dst) = (Path::new(&oldpath), Path::new(&newpath));
+        files::move_file(&self.messages, src, dst, self.requester)
+            .await
+            .map_err(|e| unchanged(&e))?;
+        Ok(Self::ok_status(id))
+    }
+
     // Write operations — all denied.
 
     async fn write(
@@ -298,29 +344,7 @@ impl russh_sftp::server::Handler for SftpSession {
         Err(StatusCode::PermissionDenied)
     }
 
-    async fn mkdir(
-        &mut self,
-        _id: u32,
-        _path: String,
-        _attrs: FileAttributes,
-    ) -> Result<Status, Self::Error> {
-        Err(StatusCode::PermissionDenied)
-    }
-
-    async fn rmdir(&mut self, _id: u32, _path: String) -> Result<Status, Self::Error> {
-        Err(StatusCode::PermissionDenied)
-    }
-
     async fn remove(&mut self, _id: u32, _filename: String) -> Result<Status, Self::Error> {
-        Err(StatusCode::PermissionDenied)
-    }
-
-    async fn rename(
-        &mut self,
-        _id: u32,
-        _oldpath: String,
-        _newpath: String,
-    ) -> Result<Status, Self::Error> {
         Err(StatusCode::PermissionDenied)
     }
 

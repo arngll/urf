@@ -178,6 +178,11 @@ impl Area {
         Callsign::new(&self.top.0).ok()
     }
 
+    pub fn above(&self) -> Option<Self> {
+        let (_, under) = self.under.split_last()?;
+        Some(Self { top: self.top.clone(), under: under.to_vec() })
+    }
+
     pub fn is_of(&self, user: &Callsign) -> bool {
         self.top.0 == user.as_str()
     }

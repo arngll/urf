@@ -112,10 +112,7 @@ async fn a_message_moved_to_another_directory_is_named_by_its_number_there() {
          hello"
     );
     moved(&store, "/N7LEM/SAVED/2_x.txt", "/N7LEM/2_x.txt").await.unwrap();
-    assert_eq!(
-        listed(&store, "/N7LEM").await,
-        [dir("SENT"), dir("SAVED"), file("3_x.txt", 5)]
-    );
+    assert_eq!(listed(&store, "/N7LEM").await, [dir("SENT"), dir("SAVED"), file("3_x.txt", 5)]);
 }
 
 #[tokio::test]
@@ -135,10 +132,7 @@ async fn a_move_that_cannot_be_made_is_refused_and_changes_nothing() {
     ] {
         assert_eq!(moved(&store, src, dst).await, Err(refusal.into()), "{src} to {dst}");
     }
-    assert_eq!(
-        listed(&store, "/N7LEM").await,
-        [dir("SENT"), dir("SAVED"), file("1_x.txt", 5)]
-    );
+    assert_eq!(listed(&store, "/N7LEM").await, [dir("SENT"), dir("SAVED"), file("1_x.txt", 5)]);
     assert_eq!(listed(&store, "/N7LEM/SAVED").await, []);
 }
 
