@@ -481,7 +481,7 @@ mod tests {
         assert_eq!(
             say(&mut stack, &mut state, "dump").await,
             vec![Response::Output(
-                "=== Node State Dump ===\nCall: N7LEM\nSessions: 0\nMonitorLog: 0\nMHeard: 0\npacketd: attached: 1 listener(s), 0 circuit(s)\n\n--- Active Sessions ---\n".into()
+                "=== Node State Dump ===\nCall: N7LEM\nSessions: 0\nMHeard: 0\npacketd: attached: 1 listener(s), 0 circuit(s)\n\n--- Active Sessions ---\n".into()
             )]
         );
     }
@@ -502,7 +502,7 @@ mod tests {
             assert_eq!(
                 say(&mut stack, &mut test_state(), "dump").await,
                 vec![Response::Output(format!(
-                    "=== Node State Dump ===\nCall: N7LEM\nSessions: 0\nMonitorLog: 0\n\
+                    "=== Node State Dump ===\nCall: N7LEM\nSessions: 0\n\
                      MHeard: {expected}\npacketd: not attached\n\n--- Active Sessions ---\n"
                 ))]
             );
