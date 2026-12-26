@@ -10,6 +10,7 @@ use crate::session::Proven;
 use crate::test_util::{mail_with_w1aw, w1aw};
 
 mod areas;
+mod filing;
 mod refusals;
 mod session;
 
@@ -186,7 +187,12 @@ fn the_definitions_name_the_fbb_set_with_its_abbreviations() {
             "PROFILE",
             "INFO",
             "DD",
-            "DDU"
+            "DDU",
+            "MKAREA",
+            "RMAREA",
+            "FILE",
+            "MOVE",
+            "UNFILE"
         ]
     );
     assert_eq!(bbs.abbrev("lm"), Some("list [mine]"));

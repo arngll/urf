@@ -3,14 +3,14 @@
 use super::*;
 use urf_mail::message::Type::{Bulletin, Personal};
 
-const HEADER: &str = "   ID Typ Stat From       To         Subject\n";
-const RAIN: &str = "    1 B   N    W1AW       WX         Rain\n";
+pub(super) const HEADER: &str = "   ID Typ Stat From       To         Subject\n";
+pub(super) const RAIN: &str = "    1 B   N    W1AW       WX         Rain\n";
 const HELLO: &str = "    1 P   N    W1AW       N7LEM      Hello\n";
 const SNOW: &str = "    2 B   N    KZ2X       WX         Snow\n";
 const LUNCH: &str = "    2 P   N    KZ2X       N7LEM      Lunch\n";
 const OPENING: &str = "    1 B   N    W1AW       DX         Opening\n";
 
-fn listing(lines: &[&str]) -> Vec<Response> {
+pub(super) fn listing(lines: &[&str]) -> Vec<Response> {
     said(&format!("{HEADER}{}", lines.concat()))
 }
 
@@ -31,7 +31,7 @@ async fn arrives(
     messages.create_message(new, "text").await.unwrap();
 }
 
-async fn station_with_mail() -> messagesd_client::Client {
+pub(super) async fn station_with_mail() -> messagesd_client::Client {
     use messagesd::test_util::{served_as, station, stores};
     let gateway =
         messagesd::Station { isp_gateway: true, ..station(&urf::station::testing::id("N7LEM")) };
@@ -46,7 +46,7 @@ async fn station_with_mail() -> messagesd_client::Client {
     messagesd
 }
 
-fn ui_of(messagesd: &messagesd_client::Client, call: &str) -> TextUi {
+pub(super) fn ui_of(messagesd: &messagesd_client::Client, call: &str) -> TextUi {
     let config = BbsConfig { isp_gateway: true, ..BbsConfig::default() };
     TestBbs { config, ..TestBbs::over(messagesd.clone()) }.ui(call)
 }
