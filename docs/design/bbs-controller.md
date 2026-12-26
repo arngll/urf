@@ -91,6 +91,14 @@ works that out once for the session, as `ubbnode` does in
 `session::Proven`.  A station that calls with the sysop's callsign and
 proves nothing is a user.
 
+Such a caller cannot set a password either.  `PASSWORD` in the BBS sets
+the password of the callsign the session is for, so `ubbnode` asks
+`userd` to set it only when the session has proved that callsign.
+Anyone else is refused and told to prove it first, with `PASSWORD` at
+the node or by logging in over SSH.  The same holds for a callsign that
+has no password yet: the sysop sets its first one, in the mail
+administration pages.
+
 What `messagesd` has is therefore the rule and not the knowledge:
 what a user may do to a message, given who the program says the user is.
 

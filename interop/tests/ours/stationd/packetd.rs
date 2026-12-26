@@ -948,6 +948,7 @@ fn a_message_posted_on_one_stationd_reaches_another_over_abtp() {
         ),
         "",
     );
+    support::add_user(&stations.dir.path().join("vk2dot-data"), "N7LEM", ABTP_PASSWORD);
     let b_telnet = stations.stationd_as(
         "VK2DOT",
         &b,
@@ -961,11 +962,6 @@ fn a_message_posted_on_one_stationd_reaches_another_over_abtp() {
 "#,
         "",
     );
-
-    let mut registrar = bbs(b_telnet, "VK2DOT", "N7LEM");
-    registrar.say(&format!("PASSWORD {ABTP_PASSWORD}"));
-    registrar.expect("Password updated.", Duration::from_secs(10));
-    drop(registrar);
 
     let mut sender = bbs(a_telnet, "N7LEM", "N7LEM");
     sender.say("SP VK2DOT");

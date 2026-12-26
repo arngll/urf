@@ -50,6 +50,7 @@ fn the_station(dir: &Path) -> (ChildGuard, Ports) {
 fn the_sysop_and_a_user_authenticate_against_the_identity_database() {
     let dir = tempfile::tempdir().unwrap();
     add_sysop(&dir.path().join("data"), "N7LEM", "s3cret");
+    add_user(&dir.path().join("data"), "K1ABC", "hunter1");
     let (stationd, ports) = the_station(dir.path());
     let (telnet_port, pop3_port) = (ports.telnet, ports.pop3);
     against(&stationd, || {
@@ -64,7 +65,8 @@ fn the_sysop_and_a_user_authenticate_against_the_identity_database() {
         sysop.say("b");
         sysop.say("b");
 
-        let mut user = login(telnet_port, "K1ABC", "N7LEM")?;
+        let mut user = with_a_password(telnet_port, "K1ABC", "hunter1")?;
+        user.hears("N7LEM > ")?;
         user.say("bbs");
         user.hears("Welcome to the BBS, K1ABC.")?;
         user.say("pa hunter2");

@@ -50,12 +50,15 @@ pub fn stationd_up(dir: &Path, config: &str, env: &[(&str, &str)]) -> ChildGuard
     child
 }
 
-pub fn add_sysop(data_dir: &Path, call: &str, password: &str) {
+fn identities(data_dir: &Path) -> userd::identity::store::Handle {
     std::fs::create_dir_all(data_dir).expect("the data directory");
-    let store = userd::identity::store::Handle::open(&data_dir.join("identity.db"))
-        .expect("open the identity database");
+    userd::identity::store::Handle::open(&data_dir.join("identity.db"))
+        .expect("open the identity database")
+}
+
+pub fn add_sysop(data_dir: &Path, call: &str, password: &str) {
     userd::identity::add_sysop(
-        &store,
+        &identities(data_dir),
         &mut rand::rng(),
         &userd::test_util::password_hash(),
         &urf::station::testing::who(call),
@@ -64,11 +67,34 @@ pub fn add_sysop(data_dir: &Path, call: &str, password: &str) {
     .expect("write the row");
 }
 
+pub fn add_user(data_dir: &Path, call: &str, password: &str) {
+    let operator = urf::station::testing::who(call);
+    let credentials = userd::identity::Credentials::new(
+        &mut rand::rng(),
+        &userd::test_util::password_hash(),
+        &operator,
+        password,
+    )
+    .expect("hash the password");
+    identities(data_dir)
+        .update(&operator, move |record| record.set(credentials))
+        .expect("write the row");
+}
+
 pub fn login(port: u16, call: &str, node: &str) -> Result<Telnet, String> {
     let mut telnet = Telnet::connect(port, WITHIN);
     telnet.hears("user: ")?;
     telnet.say(call);
     telnet.hears(&format!("{node} > "))?;
+    Ok(telnet)
+}
+
+pub fn with_a_password(port: u16, call: &str, password: &str) -> Result<Telnet, String> {
+    let mut telnet = Telnet::connect(port, WITHIN);
+    telnet.hears("user: ")?;
+    telnet.say(call);
+    telnet.hears("password: ")?;
+    telnet.say(password);
     Ok(telnet)
 }
 

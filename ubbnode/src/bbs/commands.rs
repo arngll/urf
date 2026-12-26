@@ -27,6 +27,7 @@ use crate::definitions::ValueType;
 use crate::definitions::bind::Bound;
 use crate::definitions::bind::Reads;
 use crate::definitions::bind::Signature;
+use crate::session::Proven;
 use crate::session::State;
 use crate::session::mode::Next;
 use crate::session::mode::didadit::Transfer;
@@ -1079,6 +1080,13 @@ impl Commands for BbsCommands {
         state: &mut State,
     ) -> Result<Evaluated, Diagnostic> {
         if let Self::SetPassword(password) = &self {
+            if state.proven == Proven::Nothing {
+                return Err(Diagnostic::Malformed {
+                    verb: "PASSWORD".to_owned(),
+                    what: "first prove your callsign with PASSWORD at the node, or log in by SSH"
+                        .to_owned(),
+                });
+            }
             context.auth.set_password(context.bbs.user(), password).await.map_err(|e| {
                 Diagnostic::Malformed { verb: "PASSWORD".to_owned(), what: e.to_string() }
             })?;
