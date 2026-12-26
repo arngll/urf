@@ -640,6 +640,30 @@ mod tests {
         assert_eq!(sender.state(), State::Failed);
     }
 
+    #[test]
+    fn a_start_past_the_announced_size_is_refused_with_an_err() {
+        let mut sender = DidaditSession::new_sender(test_info(), b"0123456789".to_vec());
+        sender.on_connected();
+        sender.receive_bytes(HANDSHAKE_OK);
+        sender.drain_actions();
+        let start = Block { block_type: BlockType::Start, payload: b"OFFSET=11\r".to_vec() };
+        sender.receive_bytes(&urf::kiss::fended(&start.encode()));
+        let refusal = [
+            &b"\xc0\x03\x2a\x00\xa4\xc5\x00\x00\x00"[..],
+            &[0; 16],
+            b"START at 11 is past the 10 bytes announced\xc0",
+        ]
+        .concat();
+        assert_eq!(
+            sender.drain_actions(),
+            vec![
+                Action::Send(refusal),
+                Action::Error("START at 11 is past the 10 bytes announced".to_owned()),
+            ]
+        );
+        assert_eq!(sender.state(), State::Failed);
+    }
+
     // -- Full transfer: small file --
 
     #[test]
