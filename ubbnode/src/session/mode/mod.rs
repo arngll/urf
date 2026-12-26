@@ -78,7 +78,7 @@ impl Link for Bridge<'_> {
         let mut chunk = [0u8; 4096];
         let output = self.state.output(self.tty);
         let read = self.state.unless_idle(output, self.tty.read_raw_bytes(&mut chunk)).await;
-        let n = read.map_err(gone)?;
+        let n = read?;
         if n == 0 {
             return Err(Gone::HungUp);
         }
@@ -88,16 +88,18 @@ impl Link for Bridge<'_> {
 
     async fn send(&mut self, data: Bytes) -> Result<(), Gone> {
         let output = self.state.output_once_quiet(self.tty);
-        self.state.unless_idle(output, self.tty.send_raw(&data)).await.map_err(gone)
+        self.state.unless_idle(output, self.tty.send_raw(&data)).await.map_err(Gone::from)
     }
 
     async fn close(&mut self) {}
 }
 
-fn gone(stopped: Stopped) -> Gone {
-    match stopped {
-        Stopped::Idle(limit) => Gone::Silent(limit),
-        Stopped::Tty(urf_term::Error::Disconnected) => Gone::HungUp,
+impl From<Stopped> for Gone {
+    fn from(stopped: Stopped) -> Self {
+        match stopped {
+            Stopped::Idle(limit) => Self::Silent(limit),
+            Stopped::Tty(urf_term::Error::Disconnected) => Self::HungUp,
+        }
     }
 }
 
