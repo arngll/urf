@@ -2045,6 +2045,33 @@ fn a_session_is_given_the_figures_of_its_circuit() {
 }
 
 #[test]
+fn an_acknowledgment_that_rides_on_what_t1_sends_again_does_not_go_a_second_time() {
+    let (mut router, small, _large, _frames) = test_router();
+    let via = Via { id: id("VK2AAA"), port: small };
+    let (circuit, link, _caller) = circuit_up_to(&mut router, via);
+    let start = router.now;
+    let written = Request::Data { pid: Pid::NoLayer3, data: Bytes::from_static(b"73") };
+    assert!(router.step(Picked::Session(circuit, Ok(written)), start));
+    let carrying_73 = |rx| {
+        let network = NetworkHeader::new(id("NJ7P-1").into(), via.id.into(), 7);
+        Frame::new(network, &TransportHeader::new(5, 9, 0, rx, Opcode::Information), b"73")
+    };
+    assert_eq!(netrom_frames_sent(&link), [carrying_73(0)]);
+
+    router.now = start + Duration::from_secs(9);
+    router.on_local(via, &said_on(circuit, via, Opcode::Information, (0, 0), b"hello"));
+    let due = start + Duration::from_secs(10);
+    assert_eq!(router.timers.deadline(Timer::T1(circuit)), Some(due));
+    assert_eq!(router.timers.deadline(Timer::T2(circuit)), Some(due));
+    assert_eq!(netrom_frames_sent(&link), []);
+
+    router.now = due;
+    router.fire_timers();
+    assert_eq!(netrom_frames_sent(&link), [carrying_73(1)]);
+    assert_eq!(router.timers.deadline(Timer::T2(circuit)), None);
+}
+
+#[test]
 fn a_session_is_given_the_timers_that_run_on_its_circuit_and_the_tries_of_what_awaits_an_answer() {
     use session::{Call as Status, NetromCall};
     let (mut router, small, _large, _frames) = test_router();

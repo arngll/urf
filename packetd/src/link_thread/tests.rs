@@ -2488,6 +2488,36 @@ fn a_rose_packet_above_the_i_field_goes_down_a_segmenting_v20_link_in_segments_a
 }
 
 #[test]
+fn a_call_given_up_in_the_wake_its_frame_lifetime_runs_out_still_waits_two_lifetimes_more() {
+    let lifetime = Duration::from_secs(3600);
+    let params = LinkParams {
+        version: Version::V20,
+        frame_lifetime: Some(lifetime),
+        params: NegotiatedParams::v2_0_defaults().with_max_retries(std::num::NonZeroU8::MIN),
+        ..test_link_params()
+    };
+    let (mut lt, frame_tx, port_rx, _session) = connected_with_session_speaking(params);
+    let lifetime_over = lt.timing.timers.at(TimerId::Lifetime).expect("the lifetime runs");
+    let sabm =
+        ControlField::U { kind: UnnumberedKind::Sabm, poll_final: PollFinal::Poll(Poll::Poll) };
+    for (answer, sent) in [(Unnumbered::Frmr, disc()), (Unnumbered::Ua, sabm)] {
+        let answer = Frame::response_u(id("NJ7P"), id("N7LEM"), answer, Final::Final);
+        deliver(&mut lt, &frame_tx, &answer);
+        assert_eq!(controls(&port_rx), vec![sent]);
+    }
+    let first_try_over = lt.timing.timers.at(TimerId::T1).expect("T1 runs");
+    lt.fire_expired_timers_at(first_try_over);
+    assert_eq!(controls(&port_rx), vec![sabm]);
+    let last_try_over = lt.timing.timers.at(TimerId::T1).expect("T1 runs");
+    assert!(last_try_over < lifetime_over);
+
+    lt.fire_expired_timers_at(lifetime_over);
+    assert_eq!(controls(&port_rx), vec![]);
+    assert!(matches!(lt.link, Link::Settling(_)));
+    assert_eq!(lt.timing.timers.at(TimerId::Lifetime), Some(lifetime_over + lifetime * 2));
+}
+
+#[test]
 fn a_link_let_go_after_a_frmr_and_asked_for_again_is_a_new_one_to_layer_3() {
     let mut link = Layer3::beside_text();
     link.writes(Owner::Rose, &Bytes::from_static(b"plp"));
