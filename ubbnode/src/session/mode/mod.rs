@@ -272,8 +272,8 @@ impl AppModes {
 
 // Design: [maker-decomposition](/docs/Archive/maker-decomposition.md)
 
-/// The station's identity and configuration, its monitor log, and when it
-/// started.  It is cheap to clone.
+/// The station's identity and configuration, its monitor log, and when the
+/// session started.  It is cheap to clone.
 #[derive(Clone)]
 pub struct StationView {
     pub my_id: station::Id,
