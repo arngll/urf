@@ -47,6 +47,7 @@ service Queue {
 
 service Forward {
   rpc Receive(ReceiveRequest) returns (ReceiveReply);
+  rpc ReceiveFromInternet(ReceiveRequest) returns (ReceiveReply);
   rpc Decide(DecideRequest) returns (DecideReply);
   rpc RoutePending(RoutePendingRequest) returns (RoutePendingReply);
   rpc Reroute(RerouteRequest) returns (RerouteReply);

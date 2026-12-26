@@ -299,7 +299,7 @@ async fn poll_pop3(
 /// handle.
 ///
 /// The destination callsigns and the message types come from the To: and Cc:
-/// addresses.  `receive_message` handles BID dedup, filtering, and storage.
+/// addresses.  `receive_from_internet` handles BID dedup, filtering, and storage.
 async fn deliver_inbound(
     forward: &forward::Handle,
     email: &ReceivedEmail,
@@ -335,7 +335,7 @@ async fn deliver_inbound(
             body: bytes::Bytes::copy_from_slice(email.body.as_bytes()),
             attachments: email.attachments.clone(),
         };
-        match forward.receive_message(delivery).await {
+        match forward.receive_from_internet(delivery).await {
             Ok(msg_id) => log::info!("ISP: delivered inbound message #{msg_id}"),
             Err(
                 refusal @ (Rejection::Filtered | Rejection::NoGateway | Rejection::DuplicateBid(_)),

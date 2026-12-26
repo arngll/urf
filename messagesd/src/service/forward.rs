@@ -13,9 +13,11 @@ use tokio_stream::Stream;
 use tokio_stream::wrappers::ReceiverStream;
 use tonic::{Request, Response, Status, Streaming};
 use urf::station;
+use urf_mail::Delivery;
 use urf_mail::message;
 
 use super::well_formed;
+use crate::delivery::Rejection;
 use crate::forward::{Error, Handle};
 use crate::status;
 
@@ -70,6 +72,22 @@ async fn outcome(remote: &station::Id, placed: &mut Streaming<v1::PlacedCall>) -
     }
 }
 
+fn received(request: Request<v1::ReceiveRequest>) -> Result<Delivery, Status> {
+    let delivery = well_formed(codec::read_delivery(request.into_inner().delivery))?;
+    codec::within_largest(&delivery).map_err(|e| wire::refusal(&e))?;
+    Ok(delivery)
+}
+
+fn verdict(
+    stored: Result<message::Id, Rejection>,
+) -> Result<Response<v1::ReceiveReply>, Status> {
+    let verdict = match stored {
+        Ok(id) => codec::accepted(Accepted::Stored(id)),
+        Err(rejection) => codec::rejected(rejection).map_err(|e| status::of_store(&e))?,
+    };
+    Ok(Response::new(v1::ReceiveReply { verdict: Some(verdict) }))
+}
+
 #[tonic::async_trait]
 impl v1::forward_server::Forward for Forward {
     type ListOutgoingStream =
@@ -80,13 +98,16 @@ impl v1::forward_server::Forward for Forward {
         &self,
         request: Request<v1::ReceiveRequest>,
     ) -> Result<Response<v1::ReceiveReply>, Status> {
-        let delivery = well_formed(codec::read_delivery(request.into_inner().delivery))?;
-        codec::within_largest(&delivery).map_err(|e| wire::refusal(&e))?;
-        let verdict = match self.handle.receive_message(delivery).await.map_err(|e| refused(&e))? {
-            Ok(id) => codec::accepted(Accepted::Stored(id)),
-            Err(rejection) => codec::rejected(rejection).map_err(|e| status::of_store(&e))?,
-        };
-        Ok(Response::new(v1::ReceiveReply { verdict: Some(verdict) }))
+        let delivery = received(request)?;
+        verdict(self.handle.receive_message(delivery).await.map_err(|e| refused(&e))?)
+    }
+
+    async fn receive_from_internet(
+        &self,
+        request: Request<v1::ReceiveRequest>,
+    ) -> Result<Response<v1::ReceiveReply>, Status> {
+        let delivery = received(request)?;
+        verdict(self.handle.receive_from_internet(delivery).await.map_err(|e| refused(&e))?)
     }
 
     async fn decide(

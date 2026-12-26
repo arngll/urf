@@ -221,6 +221,19 @@ impl Handle {
         wire::replied(codec::read_verdict(reply.verdict))?.map(Accepted::id)
     }
 
+    pub async fn receive_from_internet(
+        &self,
+        delivery: Delivery,
+    ) -> Result<message::Id, Rejection> {
+        codec::within_largest(&delivery).map_err(Error::from)?;
+        let request = v1::ReceiveRequest { delivery: Some(codec::delivery(delivery)) };
+        let reply = self
+            .forward
+            .ask(|mut client| async move { client.receive_from_internet(request).await })
+            .await?;
+        wire::replied(codec::read_verdict(reply.verdict))?.map(Accepted::id)
+    }
+
     pub async fn store(&self, delivery: Delivery, remote: &station::Id) -> Result<(), Rejection> {
         let (from, dst) = (delivery.from.clone(), delivery.dst.clone());
         match self.receive_message(delivery).await {

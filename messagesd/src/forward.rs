@@ -223,6 +223,9 @@ impl ForwardTask {
             Command::ReceiveMessage { delivery, reply } => {
                 let _ = reply.send(self.receive(&delivery).await);
             }
+            Command::ReceiveFromInternet { delivery, reply } => {
+                let _ = reply.send(self.receive_from_internet(&delivery).await);
+            }
             Command::Dispositions { proposals, reply } => {
                 let _ = reply.send(self.forwarding.dispositions(&proposals, &self.messages));
             }
@@ -286,6 +289,16 @@ impl ForwardTask {
         if let Err(e) = self.learn(&delivery.from, &delivery.dst, &delivery.body, now).await {
             log::warn!("learning White Pages from message {msg_id}: {e}");
         }
+        self.route_or_leave(msg_id).await;
+        Ok(msg_id)
+    }
+
+    async fn receive_from_internet(
+        &mut self,
+        delivery: &Delivery,
+    ) -> Result<message::Id, Rejection> {
+        let now = self.clock.now();
+        let msg_id = self.forwarding.receive_from_internet(delivery, &self.messages, now)?;
         self.route_or_leave(msg_id).await;
         Ok(msg_id)
     }

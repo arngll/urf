@@ -87,8 +87,13 @@ filters, which accept it, hold it for the sysop or refuse it
 ([mail-filters](mail-filters.md)).  One that is held is stored with a
 notice to the sysop that says why.  A message from a partner is also held
 when its R: lines show that it is looping or is dated implausibly
-([r-lines](r-lines.md)).  `messagesd` gives the message its date, by its
-own clock.
+([r-lines](r-lines.md)).  An email that the gateway to an Internet
+provider fetched is held in the same way when it is addressed to a
+bulletin category (`bull/...`) or as traffic (`nts/...`).  Anybody on the
+Internet can write to such an address, and what is stored under it is
+sent on over the air, so it becomes a bulletin or a radiogram only when
+the sysop releases it.  `messagesd` gives the message its date, by its own
+clock.
 
 Routing then decides which partners the message is queued for
 ([mail-routing](mail-routing.md)).  The store records whether each
@@ -315,8 +320,9 @@ with the serials of the messages waiting for one partner, or of the email
 that has not been handed to the gateway.  `Enqueue` queues a message for
 some partners.
 
-**`Forward`** is about the forwarding partners.  A session with a partner
-uses most of it.  `GetOffer` says what to offer the partner, and that a
+**`Forward`** is about the forwarding partners, and about the gateway to
+an Internet provider, which stores what it fetches with
+`ReceiveFromInternet`.  A session with a partner uses most of it.  `GetOffer` says what to offer the partner, and that a
 caller is one.  `Decide` says which of its proposals to accept, `Receive`
 takes a message from it, `ListOutgoing` answers with a stream of what
 waits for it, and `ConfirmSent` takes a message out of its queue once it

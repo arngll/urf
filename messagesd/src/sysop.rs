@@ -78,4 +78,15 @@ pub enum Hold {
     Ahead,
     #[strum(to_string = "its R: lines date it too long ago")]
     TooOld,
+    #[strum(to_string = "it is a bulletin or traffic from the Internet")]
+    FromInternet,
+}
+
+impl Hold {
+    pub(crate) fn from_internet(kind: message::Type) -> Option<Self> {
+        match kind {
+            message::Type::Bulletin | message::Type::Traffic => Some(Self::FromInternet),
+            message::Type::Personal => None,
+        }
+    }
 }

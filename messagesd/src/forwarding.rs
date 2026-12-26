@@ -268,6 +268,18 @@ impl Forwarding {
         self.rules.accept(store, delivery, traveled, now).map(Accepted::id)
     }
 
+    pub(crate) fn receive_from_internet(
+        &self,
+        delivery: &Delivery,
+        store: &message_store::Handle,
+        now: Timestamp,
+    ) -> Result<message::Id, Rejection> {
+        let hold = self
+            .traveled(&delivery.body, now)
+            .or_else(|| Hold::from_internet(delivery.msg_type));
+        self.rules.accept(store, delivery, hold, now).map(Accepted::id)
+    }
+
     fn traveled(&self, body: &[u8], now: Timestamp) -> Option<Hold> {
         let ours = self.local.callsign();
         let passed =
