@@ -19,7 +19,7 @@ use urf_protocol::ax25::UnnumberedKind;
 use urf_protocol::ax25::{ControlField, Final, Modulus, Poll, PollFinal, Seq, SupervisoryKind};
 
 use super::*;
-use crate::neighbor::tests::logged;
+use crate::neighbor::tests::{logged, logged_at};
 use crate::port;
 use crate::switch::LinkParams;
 
@@ -3865,6 +3865,26 @@ fn text_on_a_layer3_link_nobody_listens_for_is_discarded_and_counted_and_the_lin
     assert!(matches!(lt.link, Link::Connected(_)));
     assert_eq!(&next_tapped(&netrom_rx).data[..], b"nodes");
     assert_eq!(lt.switch.discarded().total(), switch::Discards { count: 2, bytes: 11 });
+}
+
+#[test]
+fn text_on_a_layer3_link_nobody_listens_for_is_offered_once() {
+    let (mut lt, frame_tx, _port_rx, _netrom_rx) = layer3_link();
+    let log = logged(|| deliver(&mut lt, &frame_tx, &i_frame(0, b"hello")));
+    let line = " WARN text arrived and nobody will take a session for it — dropped; \
+                the router uses the link port=vhf remote=N7LEM local=NJ7P\n";
+    assert_eq!(log, line);
+}
+
+#[test]
+fn text_that_waited_for_a_session_that_has_gone_is_counted_as_dropped() {
+    let (mut lt, _frame_tx, _port_rx, session) = connected_with_session();
+    lt.pending.text.push_back(data_x());
+    drop(session);
+    let log = logged_at(tracing::Level::DEBUG, || assert!(!lt.flush_pending()));
+    let line = "DEBUG what the peer sent is dropped: nobody is reading \
+                port=vhf remote=N7LEM local=NJ7P\n";
+    assert_eq!(log, line);
 }
 
 #[test]

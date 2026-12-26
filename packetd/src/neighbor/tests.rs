@@ -51,9 +51,14 @@ impl std::io::Write for Log {
 }
 
 pub(crate) fn logged(f: impl FnOnce()) -> String {
+    logged_at(tracing::Level::INFO, f)
+}
+
+pub(crate) fn logged_at(level: tracing::Level, f: impl FnOnce()) -> String {
     let log = Log::default();
     let writer = log.clone();
     let subscriber = tracing_subscriber::fmt()
+        .with_max_level(level)
         .with_writer(move || writer.clone())
         .without_time()
         .with_target(false)
