@@ -141,8 +141,6 @@ pub(crate) struct DumpData {
     pub alias: Option<urf::netrom::Alias>,
     /// Active session count.
     pub session_count: usize,
-    /// Monitor log entry count.
-    pub monitor_log: usize,
     /// MHeard entry count.
     pub mheard_count: Option<usize>,
     /// Active session summaries.

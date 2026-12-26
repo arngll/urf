@@ -86,7 +86,6 @@ impl Wired {
                 my_id: self.station.my_id,
                 my_alias: self.station.my_alias,
                 config: std::sync::Arc::clone(&self.station.config),
-                monitor_log: self.station.monitor_log.clone(),
                 started_at: self.station.started_at,
                 sessions: self.handles.sessions.clone(),
                 mheard: self.mheard.clone(),

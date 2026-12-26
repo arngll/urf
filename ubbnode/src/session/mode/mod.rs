@@ -39,7 +39,6 @@ use std::sync::Arc;
 
 use jiff::Timestamp;
 use tokio::sync::broadcast;
-use urf::monitor::MonitorLog;
 use urf::station;
 use urf::transport::Called;
 use urf_forward::fbb::sid::SidFlags;
@@ -272,14 +271,13 @@ impl AppModes {
 
 // Design: [maker-decomposition](/docs/Archive/maker-decomposition.md)
 
-/// The station's identity and configuration, its monitor log, and when the
-/// session started.  It is cheap to clone.
+/// The station's identity and configuration, and when the session started.
+/// It is cheap to clone.
 #[derive(Clone)]
 pub struct StationView {
     pub my_id: station::Id,
     pub my_alias: Option<urf::netrom::Alias>,
     pub config: Arc<urf_config::Config>,
-    pub monitor_log: MonitorLog,
     pub started_at: Timestamp,
 }
 

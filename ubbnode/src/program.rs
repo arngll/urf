@@ -205,9 +205,7 @@ pub async fn run(mode: Mode, caller: Caller) -> anyhow::Result<()> {
         }
     };
     let packet = Arc::new(packet);
-    let monitor_log = urf::monitor::MonitorLog::new(urf::monitor::MONITOR_LOG_CAPACITY);
     let ended = tokio_util::sync::CancellationToken::new();
-    urf::monitor::spawn_monitor_log(monitor_log.clone(), &monitor_tx, ended.child_token());
 
     let my_id = config.station.id;
     let seat = caller.session.map(|number| sessions.seat(number));
@@ -225,7 +223,6 @@ pub async fn run(mode: Mode, caller: Caller) -> anyhow::Result<()> {
         my_id,
         my_alias: config.node_alias().cloned(),
         config: config.clone(),
-        monitor_log,
         started_at: jiff::Timestamp::now(),
     };
     let handles = Handles {

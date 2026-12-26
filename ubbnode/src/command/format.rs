@@ -230,7 +230,6 @@ impl ResponseFormat for command::DumpData {
         let mut out = String::from("=== Node State Dump ===\n");
         let _ = writeln!(out, "Call: {}", urf::netrom::label(&self.node_id, self.alias.as_ref()));
         let _ = writeln!(out, "Sessions: {}", self.session_count);
-        let _ = writeln!(out, "MonitorLog: {}", self.monitor_log);
         let _ = match self.mheard_count {
             Some(count) => writeln!(out, "MHeard: {count}"),
             None => writeln!(out, "MHeard: not available"),

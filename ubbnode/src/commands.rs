@@ -117,7 +117,6 @@ pub(crate) fn users(listed: &[Session], now: jiff::Timestamp) -> crate::command:
 pub(crate) fn cmd_dump(
     node_id: &station::Id,
     alias: Option<&urf::netrom::Alias>,
-    monitor_log: &urf::monitor::MonitorLog,
     sessions: &[Session],
     mheard: Option<&[heard::Entry]>,
     packetd: urf::packetd::Attachment,
@@ -134,7 +133,6 @@ pub(crate) fn cmd_dump(
         node_id: *node_id,
         alias: alias.cloned(),
         session_count: sessions.len(),
-        monitor_log: monitor_log.len(),
         mheard_count: mheard.map(<[_]>::len),
         sessions: session_entries,
         packetd,

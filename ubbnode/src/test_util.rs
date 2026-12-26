@@ -12,7 +12,6 @@ use tokio_util::sync::CancellationToken;
 
 use crate::session::mode::convers::Entry;
 use urf::circuit::{self, Outbound, Outgoing};
-use urf::monitor::MonitorLog;
 use urf_config::testing::config;
 use urf_config::{ForwardRemoteConfig, MailConfig};
 
@@ -21,8 +20,6 @@ pub(crate) struct TestStation {
     pub station: testkit::messagesd::TestStation,
     /// Node alias.
     pub my_alias: Option<urf::netrom::Alias>,
-    /// Monitor log ring buffer.
-    pub monitor_log: MonitorLog,
     /// Timestamp when the station was started.
     pub started_at: Timestamp,
     /// The interface to packetd, which is a test double.
@@ -92,7 +89,6 @@ pub(crate) fn spawn_station_with_config(
     let bundle = TestStation {
         my_alias: station.config.node_alias().cloned(),
         station,
-        monitor_log: MonitorLog::new(urf::monitor::MONITOR_LOG_CAPACITY),
         started_at: Timestamp::now(),
         packet: Arc::new(urf::packetd::testing::Double::offering().protocol()),
         monitor_tx,
@@ -134,7 +130,6 @@ impl TestStation {
             my_id: self.my_id,
             my_alias: self.my_alias,
             config: Arc::clone(&self.config),
-            monitor_log: self.monitor_log.clone(),
             started_at: self.started_at,
         }
     }
