@@ -95,13 +95,14 @@ fn the_sysop_and_a_user_authenticate_against_the_identity_database() {
 #[test]
 fn a_message_forwarded_by_an_fbb_peer_is_read_by_its_user_over_telnet() {
     let dir = tempfile::tempdir().unwrap();
+    add_user(&dir.path().join("data"), "W1AW", "s3cret");
     let (stationd, ports) = the_station(dir.path());
     let (telnet_port, relay_port) = (ports.telnet, ports.relay);
     against(&stationd, || {
         let mut peer = Telnet::connect(relay_port, WITHIN);
         peer.say("W1AW");
         peer.hears("Password :")?;
-        peer.say("anything");
+        peer.say("s3cret");
         let greeting = peer.hears(">")?;
         if !greeting.contains("[ubb-") {
             return Err(format!("our SID first: {greeting:?}"));

@@ -60,7 +60,7 @@ fn each_finger_address_is_a_listener_that_starts_the_program_named_finger() {
 fn every_protocol_with_a_program_is_listed_with_its_own_block_as_the_stanza() {
     let services = r#"services {
     finger { address tcp "127.0.0.1" 79 }
-    relay { address tcp "127.0.0.1" 8772; authenticate #true }
+    relay { address tcp "127.0.0.1" 8772 }
     bbs {
         smtp { address tcp "127.0.0.1" 25 }
         pop3 { address tcp "127.0.0.1" 995 { tls {} } }
@@ -133,7 +133,7 @@ fn every_protocol_with_a_program_is_listed_with_its_own_block_as_the_stanza() {
                 "relay",
                 "127.0.0.1:8772",
                 "relay {\n    address \"tcp\" \"127.0.0.1\" 8772\n    \
-                 fallback_to_relay #false\n    authenticate #true\n}\n",
+                 fallback_to_relay #false\n}\n",
             ),
             plain(
                 Protocol::Finger,

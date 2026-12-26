@@ -685,13 +685,10 @@ fn internet_services() -> impl Strategy<Value = InternetServices> {
         ),
         option::of(bindings().prop_map(|tcp| cfg::HttpConfig { tcp })),
         option::of(bindings().prop_map(|tcp| cfg::FingerConfig { tcp })),
-        option::of((bindings(), any::<bool>(), any::<bool>()).prop_map(
-            |(tcp, fallback_to_relay, authenticate)| cfg::RelayConfig {
-                tcp,
-                fallback_to_relay,
-                authenticate,
-            },
-        )),
+        option::of(
+            (bindings(), any::<bool>())
+                .prop_map(|(tcp, fallback_to_relay)| cfg::RelayConfig { tcp, fallback_to_relay }),
+        ),
     )
 }
 
@@ -1047,13 +1044,11 @@ fn ftps_stanza_has_the_passive_ports() {
 }
 
 #[test]
-fn the_relays_stanza_has_both_of_its_settings_whatever_they_are() {
-    let relay =
-        cfg::RelayConfig { tcp: on_port(8772), fallback_to_relay: true, authenticate: false };
+fn the_relays_stanza_has_its_setting_whatever_it_is() {
+    let relay = cfg::RelayConfig { tcp: on_port(8772), fallback_to_relay: true };
     assert_eq!(
         relay.stanza(),
-        "relay {\n    address \"tcp\" \"127.0.0.1\" 8772\n    fallback_to_relay #true\n    \
-         authenticate #false\n}\n"
+        "relay {\n    address \"tcp\" \"127.0.0.1\" 8772\n    fallback_to_relay #true\n}\n"
     );
 }
 
@@ -1258,9 +1253,8 @@ proptest! {
     fn a_relay_stanza_is_read_back_as_the_settings_it_was_written_from(
         tcp in bindings(),
         fallback_to_relay in any::<bool>(),
-        authenticate in any::<bool>(),
     ) {
-        let relay = cfg::RelayConfig { tcp, fallback_to_relay, authenticate };
+        let relay = cfg::RelayConfig { tcp, fallback_to_relay };
         let settings = urf::service::stanza("relay", &relay.stanza()).unwrap();
         prop_assert_eq!(cfg::RelayConfig::parse(&settings).unwrap(), Some(relay));
     }

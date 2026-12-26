@@ -435,8 +435,15 @@ mod tests {
         messagesd::test_util::served_with(mail).client
     }
 
+    async fn users() -> AuthService {
+        let auth = userd::test_util::served().client.auth;
+        auth.set_password(&who("K1ABC"), "secret").await.unwrap();
+        auth.set_password(&who("N7LEM"), "hunter2").await.unwrap();
+        auth
+    }
+
     async fn connected(
-        login: Login,
+        auth: AuthService,
         packet: Arc<Protocol>,
         forward: Option<messagesd_client::forward::Handle>,
     ) -> (TcpStream, tokio::task::JoinHandle<io::Result<()>>) {
@@ -444,7 +451,7 @@ mod tests {
         let client = TcpStream::connect(listener.local_addr().unwrap()).await.unwrap();
         let (stream, remote) = listener.accept().await.unwrap();
         let serving = tokio::spawn(async move {
-            serve(stream, remote, false, &login, &packet, forward.as_ref()).await
+            serve(stream, remote, false, &auth, &packet, forward.as_ref()).await
         });
         (client, serving)
     }
@@ -466,7 +473,7 @@ mod tests {
     async fn forwarding_with(end: &str) -> String {
         let forward = forward_with_no_partner();
         let (mut client, _serving) =
-            connected(Login::Open, Arc::new(Protocol::none()), Some(forward)).await;
+            connected(users().await, Arc::new(Protocol::none()), Some(forward)).await;
         let said = format!("K1ABC{end}secret{end}[FBB-7.00-FHB$]{end}FF{end}");
         client.write_all(said.as_bytes()).await.unwrap();
         heard_until(&mut client, "FQ\r").await
@@ -493,7 +500,7 @@ mod tests {
     async fn the_lf_of_a_pair_that_arrives_after_its_cr_is_neither_a_line_nor_data() {
         let (calls_tx, mut calls) = tokio::sync::mpsc::channel(1);
         let packet = Arc::new(urf::packetd::testing::Double::answering(calls_tx).protocol());
-        let (mut client, _serving) = connected(Login::Open, packet, None).await;
+        let (mut client, _serving) = connected(users().await, packet, None).await;
         client.write_all(b"K1ABC\r").await.unwrap();
         assert_eq!(heard_until(&mut client, "\r\n").await, "Password :\r\n");
         client.write_all(b"\nsecret$7$W1AW\r").await.unwrap();
@@ -505,7 +512,8 @@ mod tests {
 
     #[tokio::test]
     async fn a_login_line_longer_than_512_octets_ends_the_connection() {
-        let (mut client, serving) = connected(Login::Open, Arc::new(Protocol::none()), None).await;
+        let (mut client, serving) =
+            connected(users().await, Arc::new(Protocol::none()), None).await;
         client.write_all(&[b'A'; 513]).await.unwrap();
         let ended = tokio::time::timeout(std::time::Duration::from_secs(5), serving).await;
         ended.expect("the relay hangs up").unwrap().unwrap();
@@ -516,7 +524,8 @@ mod tests {
 
     #[tokio::test]
     async fn a_caller_that_gives_a_callsign_is_asked_for_a_password() {
-        let (mut client, _serving) = connected(Login::Open, Arc::new(Protocol::none()), None).await;
+        let (mut client, _serving) =
+            connected(users().await, Arc::new(Protocol::none()), None).await;
         client.write_all(b"N7LEM\r\n").await.unwrap();
         let mut buf = [0u8; 64];
         let n = client.read(&mut buf).await.unwrap();
@@ -525,7 +534,8 @@ mod tests {
 
     #[tokio::test]
     async fn a_caller_whose_address_does_not_parse_is_refused_before_the_password() {
-        let (mut client, serving) = connected(Login::Open, Arc::new(Protocol::none()), None).await;
+        let (mut client, serving) =
+            connected(users().await, Arc::new(Protocol::none()), None).await;
         client.write_all(b"N7LEM-16\r\n").await.unwrap();
         assert_eq!(
             serving.await.unwrap().unwrap_err().to_string(),
@@ -538,7 +548,8 @@ mod tests {
 
     #[tokio::test]
     async fn a_gateway_login_whose_address_does_not_parse_is_told_which_text_is_not_an_address() {
-        let (mut client, serving) = connected(Login::Open, Arc::new(Protocol::none()), None).await;
+        let (mut client, serving) =
+            connected(users().await, Arc::new(Protocol::none()), None).await;
         client.write_all(b"N7LEM\r\nhunter2$2$W1AW-16\r\n").await.unwrap();
         serving.await.unwrap().unwrap();
         let mut heard = String::new();
@@ -548,7 +559,7 @@ mod tests {
 
     async fn heard_by_gateway_caller(password: &str) -> String {
         let packet = Arc::new(urf::packetd::testing::Double::offering().protocol());
-        let (mut client, serving) = connected(Login::Open, packet, None).await;
+        let (mut client, serving) = connected(users().await, packet, None).await;
         client.write_all(format!("N7LEM\r\n{password}\r\n").as_bytes()).await.unwrap();
         serving.await.unwrap().unwrap();
         let mut heard = String::new();
@@ -573,8 +584,7 @@ mod tests {
         let auth = userd::test_util::served().client.auth;
         auth.set_password(&who("K1ABC"), "hunter2").await.unwrap();
         auth.set_flags(&who("K1ABC"), userd_client::auth::Flags::DISABLED).await.unwrap();
-        let login = Login::Checked(Box::new(auth));
-        let (mut client, serving) = connected(login, Arc::new(Protocol::none()), None).await;
+        let (mut client, serving) = connected(auth, Arc::new(Protocol::none()), None).await;
         client.write_all(b"K1ABC\r\nhunter2\r\n").await.unwrap();
         serving.await.unwrap().unwrap();
         let mut heard = String::new();
@@ -583,13 +593,13 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_relay_that_checks_passwords_refuses_a_wrong_one_and_admits_the_right_one() {
+    async fn a_wrong_password_is_refused_and_the_right_one_admitted() {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
         let auth = userd::test_util::served().client.auth;
         auth.set_password(&who("K1ABC"), "hunter2").await.unwrap();
         let answer = async |password: &str| {
-            let login = Login::Checked(Box::new(auth.clone()));
-            let (mut client, _serving) = connected(login, Arc::new(Protocol::none()), None).await;
+            let (mut client, _serving) =
+                connected(auth.clone(), Arc::new(Protocol::none()), None).await;
             client.write_all(format!("K1ABC\r\n{password}\r\n").as_bytes()).await.unwrap();
             let mut heard = Vec::new();
             let mut buf = [0u8; 256];
@@ -611,12 +621,24 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_gateway_login_with_a_callsign_the_station_does_not_know_places_no_call() {
+        let (calls_tx, mut calls) = tokio::sync::mpsc::channel(1);
+        let packet = Arc::new(urf::packetd::testing::Double::answering(calls_tx).protocol());
+        let (mut client, serving) = connected(users().await, packet, None).await;
+        client.write_all(b"VK2DOT\r\nsecret$7$W1AW\r\n").await.unwrap();
+        serving.await.unwrap().unwrap();
+        let mut heard = String::new();
+        client.read_to_string(&mut heard).await.unwrap();
+        assert_eq!(heard, "Password :\r\nInvalid password\r\n");
+        assert!(calls.try_recv().is_err());
+    }
+
+    #[tokio::test]
     async fn a_login_that_userd_does_not_answer_within_five_seconds_is_not_a_wrong_password() {
         use urf::telemetry::testing::{keep_warnings, warnings_about};
         keep_warnings();
         let (users, mut logins) = userd::test_util::client_withholding(&["LogIn"]);
-        let login = Login::Checked(Box::new(users.auth));
-        let (mut client, serving) = connected(login, Arc::new(Protocol::none()), None).await;
+        let (mut client, serving) = connected(users.auth, Arc::new(Protocol::none()), None).await;
         let start = tokio::time::Instant::now();
         client.write_all(b"G4KLX\r\nhunter2\r\n").await.unwrap();
         assert_eq!(logins.recv().await.as_deref(), Some("LogIn"));
@@ -635,8 +657,8 @@ mod tests {
     #[tokio::test]
     async fn a_login_while_userd_does_not_answer_is_not_called_a_wrong_password() {
         let nowhere = urf::dial::Address::Unix("/nonexistent/userd.sock".into());
-        let login = Login::Checked(Box::new(userd_client::Client::at(&nowhere).auth));
-        let (mut client, _serving) = connected(login, Arc::new(Protocol::none()), None).await;
+        let auth = userd_client::Client::at(&nowhere).auth;
+        let (mut client, _serving) = connected(auth, Arc::new(Protocol::none()), None).await;
         client.write_all(b"K1ABC\r\nhunter2\r\n").await.unwrap();
         let mut heard = String::new();
         client.read_to_string(&mut heard).await.unwrap();
@@ -652,7 +674,7 @@ mod tests {
         let (calls_tx, mut calls) = tokio::sync::mpsc::channel(1);
         let packet = Arc::new(urf::packetd::testing::Double::answering(calls_tx).protocol());
 
-        let (mut client, _serving) = connected(Login::Open, packet.clone(), None).await;
+        let (mut client, _serving) = connected(users().await, packet.clone(), None).await;
         client.write_all(b"K1ABC\r\nsecret$7$W1AW\r\n").await.unwrap();
         let (endpoint, mut far) =
             tokio::time::timeout(std::time::Duration::from_secs(5), calls.recv())
@@ -686,7 +708,7 @@ mod tests {
             .unwrap();
         assert_eq!(rest, b"");
 
-        let (mut client, _serving) = connected(Login::Open, packet, None).await;
+        let (mut client, _serving) = connected(users().await, packet, None).await;
         client.write_all(b"K1ABC\r\nsecret$0$DOTNOD\r\n").await.unwrap();
         let (endpoint, _far) =
             tokio::time::timeout(std::time::Duration::from_secs(5), calls.recv())
@@ -706,10 +728,9 @@ mod tests {
         let packet = urf::packetd::testing::Double::answering(calls_tx).protocol();
         let (near, mut client) = tokio::io::duplex(room);
         let addr: SocketAddr = "127.0.0.1:6300".parse().unwrap();
+        let auth = users().await;
         let serving =
-            tokio::spawn(
-                async move { serve(near, addr, false, &Login::Open, &packet, None).await },
-            );
+            tokio::spawn(async move { serve(near, addr, false, &auth, &packet, None).await });
         client.write_all(b"K1ABC\r\nsecret$7$W1AW\r\n").await.unwrap();
         let mut greeting = [0; 31];
         client.read_exact(&mut greeting).await.unwrap();
@@ -764,7 +785,7 @@ mod tests {
         let messagesd = messagesd_forwarding_to(k1abc);
         let forward = messagesd.forward(&[]);
         let (mut client, serving) =
-            connected(Login::Open, Arc::new(Protocol::none()), Some(forward)).await;
+            connected(users().await, Arc::new(Protocol::none()), Some(forward)).await;
         client
             .write_all(
                 b"K1ABC\r\nsecret\r\n[BPQ-6.0.24.1-B1FHM$]\r\nFB P K1ABC N7LEM N7LEM 5_K1ABC 4\rF>\r",
@@ -828,8 +849,9 @@ mod tests {
         client.write_all(said.as_bytes()).await.unwrap();
         let addr: SocketAddr = "127.0.0.1:6300".parse().unwrap();
         let (packet, forward) = (Protocol::none(), forward_with_no_partner());
+        let auth = users().await;
         let start = tokio::time::Instant::now();
-        let served = serve(near, addr, false, &Login::Open, &packet, Some(&forward));
+        let served = serve(near, addr, false, &auth, &packet, Some(&forward));
         let served = tokio::time::timeout(std::time::Duration::from_secs(3600), served)
             .await
             .expect("the relay gives the caller up");
@@ -861,9 +883,10 @@ mod tests {
     async fn a_partner_that_stops_reading_while_forwarding_is_let_go_after_fifteen_minutes() {
         let (near, mut client) = tokio::io::duplex(2);
         let addr: SocketAddr = "127.0.0.1:6300".parse().unwrap();
+        let auth = users().await;
         let serving = tokio::spawn(async move {
             let (packet, forward) = (Protocol::none(), forward_with_no_partner());
-            serve(near, addr, false, &Login::Open, &packet, Some(&forward)).await
+            serve(near, addr, false, &auth, &packet, Some(&forward)).await
         });
         client.write_all(b"K1ABC\r").await.unwrap();
         let mut asked = [0; 12];

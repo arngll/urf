@@ -321,10 +321,11 @@ fn heard_until(stream: &mut std::net::TcpStream, needle: &str) {
 #[test]
 fn stationd_exits_on_sigterm_with_a_relay_session_holding_half_a_body() {
     let dir = tempfile::tempdir().unwrap();
-    let config = write_config(
-        dir.path(),
-        &in_memory("    relay {\n        address tcp \"127.0.0.1\" 0\n    }\n    bbs {\n    }\n"),
-    );
+    let data = dir.path().join("data");
+    support::add_user(&data, "VK2DOT", "secret");
+    let services =
+        "services {\n    relay {\n        address tcp \"127.0.0.1\" 0\n    }\n    bbs {\n    }\n}\n";
+    let config = write_config(dir.path(), &(support::station(&data) + services));
     let mut child = spawn_stationd(&config);
     let relay_port = child.bound("relay", Duration::from_secs(10)).port();
 

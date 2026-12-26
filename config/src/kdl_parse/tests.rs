@@ -637,9 +637,12 @@ fn a_bad_binding_is_an_error_and_a_good_one_a_listener() {
 }
 
 #[test]
-fn a_relay_may_check_passwords() {
-    let cfg = parse("services { relay { address tcp \"*\" 8772; authenticate #true } }").unwrap();
-    assert!(cfg.services.unwrap().relay.unwrap().authenticate);
+fn a_relay_has_no_setting_that_lets_a_caller_in_unproved() {
+    let relay = "services { relay { address tcp \"*\" 8772; authenticate #false } }";
+    assert_eq!(
+        parse(relay).unwrap_err().to_string(),
+        "configuration does not match the schema:\n  line 1: unknown key \"authenticate\" in services > relay"
+    );
 }
 
 #[test]
@@ -1900,15 +1903,14 @@ fn a_passive_port_range_may_have_every_port_from_1_to_65535_and_none_above() {
 }
 
 #[test]
-fn the_relay_block_is_parsed_on_its_own_and_both_settings_are_off_unless_set() {
+fn the_relay_block_is_parsed_on_its_own_and_its_setting_is_off_unless_set() {
     let relay = |text: &str| crate::RelayConfig::parse(&text.parse().unwrap()).unwrap();
     let plain = relay("address tcp \"127.0.0.1\" 8772").unwrap();
     assert_eq!(plain.tcp[0].addr, "127.0.0.1:8772".parse().unwrap());
-    assert_eq!((plain.fallback_to_relay, plain.authenticate), (false, false));
-    let set = "address tcp \"127.0.0.1\" 8772\nfallback_to_relay #true\nauthenticate #true";
-    let set = relay(set).unwrap();
-    assert_eq!((set.fallback_to_relay, set.authenticate), (true, true));
-    assert_eq!(relay("authenticate #true"), None);
+    assert!(!plain.fallback_to_relay);
+    let set = relay("address tcp \"127.0.0.1\" 8772\nfallback_to_relay #true").unwrap();
+    assert!(set.fallback_to_relay);
+    assert_eq!(relay("fallback_to_relay #true"), None);
 }
 
 #[test]
