@@ -465,9 +465,10 @@ fn established<P: Carries>(
 ) -> Result<session::Established, ProtocolError> {
     let placed = placed.map_err(calls::not_connected)?;
     let id = CircuitId(placed.number());
-    let session::Info { protocol, port, .. } = P::info(placed.established());
+    let info = P::info(placed.established());
+    let port = info.port().cloned();
     let circuit = circuit::adapt(placed).circuit;
-    Ok(session::Established { id, protocol, port, circuit })
+    Ok(session::Established { id, protocol: info.protocol, port, circuit })
 }
 
 async fn answered_within<T>(

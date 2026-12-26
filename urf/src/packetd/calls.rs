@@ -55,33 +55,49 @@ fn local(why: Local) -> Close {
     }
 }
 
+fn first_link(through: &ax25::wire::NeighborLinked) -> session::Link {
+    session::Link {
+        port: through.link.port.clone(),
+        local: through.local,
+        remote: through.neighbor,
+    }
+}
+
 fn over_ax25(remote: station::Id, local: station::Id, link: &Link) -> session::Info {
     session::Info {
         remote: Address::Station(remote),
         local: Address::Station(local),
         user: None,
         protocol: Protocol::Ax25,
-        port: Some(link.port.clone()),
+        link: session::Link { port: link.port.clone(), local, remote },
     }
 }
 
-fn over_netrom(remote: &netrom::wire::Address, local: station::Id) -> session::Info {
+fn over_netrom(
+    remote: &netrom::wire::Address,
+    local: station::Id,
+    through: &ax25::wire::NeighborLinked,
+) -> session::Info {
     session::Info {
         remote: Address::Station(remote.node),
         local: Address::Station(local),
         user: Some(remote.user),
         protocol: Protocol::Netrom,
-        port: None,
+        link: first_link(through),
     }
 }
 
-fn over_rose(remote: &rose::wire::Party, local: &rose::wire::Party) -> session::Info {
+fn over_rose(
+    remote: &rose::wire::Party,
+    local: &rose::wire::Party,
+    through: &ax25::wire::NeighborLinked,
+) -> session::Info {
     session::Info {
         remote: Address::X121(remote.address),
         local: local.ax25.map_or(Address::X121(local.address), Address::Station),
         user: remote.ax25,
         protocol: Protocol::Rose,
-        port: None,
+        link: first_link(through),
     }
 }
 
@@ -158,11 +174,11 @@ impl Carries for Ax25 {
 
 impl Carries for Netrom {
     fn calling(caller: &netrom::wire::Caller) -> session::Info {
-        over_netrom(&caller.remote, caller.local)
+        over_netrom(&caller.remote, caller.local, &caller.through)
     }
 
     fn info(established: &netrom::wire::Established) -> session::Info {
-        over_netrom(&established.remote, established.local.node)
+        over_netrom(&established.remote, established.local.node, &established.through)
     }
 
     fn user(established: &netrom::wire::Established, inbound: bool) -> Option<station::Id> {
@@ -226,11 +242,11 @@ impl Carries for Netrom {
 
 impl Carries for Rose {
     fn calling(caller: &rose::wire::Caller) -> session::Info {
-        over_rose(&caller.remote, &caller.local)
+        over_rose(&caller.remote, &caller.local, &caller.through)
     }
 
     fn info(established: &rose::wire::Established) -> session::Info {
-        over_rose(&established.remote, &established.local)
+        over_rose(&established.remote, &established.local, &established.through)
     }
 
     fn user(established: &rose::wire::Established, _: bool) -> Option<station::Id> {

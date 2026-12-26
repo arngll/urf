@@ -205,7 +205,7 @@ impl urf::session::Router for Router {
         };
         let protocol = info.protocol;
         if matches!(protocol, Protocol::Netrom | Protocol::Rose) {
-            self.heard(id, info.port.clone());
+            self.heard(id, info.port().cloned());
         }
         let arrival = Arrival {
             caller: Caller {
@@ -214,7 +214,7 @@ impl urf::session::Router for Router {
                 authenticated: false,
                 may_transmit: true,
                 remote: Some(info.remote.clone()),
-                port: info.port.clone(),
+                port: info.port().cloned(),
             },
             called: info.local,
         };

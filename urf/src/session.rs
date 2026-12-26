@@ -23,6 +23,13 @@ pub struct Established {
     pub circuit: Circuit,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Link {
+    pub port: port::Name,
+    pub local: station::Id,
+    pub remote: station::Id,
+}
+
 /// An incoming session's addressing, passed to the [`Router`].
 #[derive(Debug, Clone)]
 pub struct Info {
@@ -33,11 +40,15 @@ pub struct Info {
     pub local: Address,
     pub user: Option<station::Id>,
     pub protocol: Protocol,
-    /// The port the session arrived on, by name (`None` for circuits).
-    pub port: Option<port::Name>,
+    pub link: Link,
 }
 
 impl Info {
+    /// The port the session arrived on, by name (`None` for circuits).
+    pub fn port(&self) -> Option<&port::Name> {
+        (self.protocol == Protocol::Ax25).then_some(&self.link.port)
+    }
+
     pub fn caller(&self) -> Option<station::Id> {
         self.user.or_else(|| self.remote.station())
     }

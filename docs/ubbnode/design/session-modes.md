@@ -373,14 +373,19 @@ body after SEND.  `aside` is what the UI does while waiting for a line.
 The node prints frames heard on the ports LISTEN named, and the BBS
 hangs up when a forwarding partner never answers its SID.
 
-LISTEN leaves out the frames of the AX.25 link that the session itself is
-on, in both directions.  Each line printed goes out in a frame on that
-link, and printing that frame would send another, without end.  The link
-is the port, the caller's address and the address called, as packetd gave
-them with the call (`session::Link`).  A caller who came by SSH, telnet
-or the web is on no such link and is shown everything.  So is a caller
-over NET/ROM or ROSE, including the frames of the link that carries their
-circuit, because the session does not know which link that is.
+LISTEN leaves out the frames of the AX.25 link that carries the session,
+in both directions.  Each line printed goes out in a frame on that link,
+and printing that frame would send another, without end.  The link is a
+port, our address on it and the address at its other end, as packetd gave
+them with the call (`urf::session::Link`).  For a caller on AX.25 those
+are the address called and the caller's own.  For a caller over NET/ROM or
+ROSE they are the two ends of the link to the neighbor the call came
+through, so the frames of every other circuit on that link are left out
+too.  The session keeps the link it was given when the call came, but
+packetd sends what a NET/ROM circuit carries by its best route to the
+caller's node.  If that route goes to another neighbor, the caller is
+still shown the frames that carry their own output.  A caller who came by
+SSH, telnet or the web is on no such link and is shown everything.
 
 Macro definitions belong to the command stack.  `def` opens one, and
 every line until `end` goes to it, so neither UI collects them and no

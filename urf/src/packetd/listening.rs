@@ -237,7 +237,8 @@ impl<P: Carries> Ringing for Call<P> {
     async fn answer(mut self: Box<Self>) -> Result<Established, NotConnected> {
         let Answered { id, adapted } = answered(&mut self.rung).await?;
         let circuit = adapted.circuit;
-        Ok(Established { id, protocol: self.info.protocol, port: self.info.port, circuit })
+        let port = self.info.port().cloned();
+        Ok(Established { id, protocol: self.info.protocol, port, circuit })
     }
 
     async fn hand(mut self: Box<Self>) -> Result<OwnedFd, Error> {

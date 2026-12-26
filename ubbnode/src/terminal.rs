@@ -12,12 +12,13 @@ use urf::circuit::{Outbound, Sender};
 use urf::monitor::wire::Event;
 use urf::packetd::{Protocol as Packetd, handed};
 use urf::retry::Backoff;
+use urf::session::Link;
 use urf::stationd::Socket;
 use urf::transport::Protocol;
 use urf_term::{Mode, Tty, TtyWriter};
 use userd_client::sessions::{FIRST_WAIT, LONGEST_WAIT, Seat};
 
-use crate::session::{Link, State};
+use crate::session::State;
 
 const GRACE: Duration = Duration::from_secs(5);
 
@@ -55,7 +56,7 @@ pub(crate) async fn handed(
         tty: Tty::new(reader, writer),
         line: Line::Circuit(Carried { sender, hearing, hung_up }),
         outbound,
-        link: Link::of(&info),
+        link: Some(info.link),
         protocol: info.protocol,
         packet: protocol,
     })

@@ -117,6 +117,7 @@ message Progress {
 message NeighborLinked {
   Address neighbor = 1;
   packet.v1.Link link = 2;
+  Address local = 3;
 }
 
 message Caller {

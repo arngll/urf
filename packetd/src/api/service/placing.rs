@@ -39,7 +39,7 @@ fn several_ports(field: &str) -> Status {
 }
 
 fn through_loopback(node: station::Id) -> ax25::wire::NeighborLinked {
-    ax25::wire::NeighborLinked { neighbor: node, link: port::loopback_link() }
+    ax25::wire::NeighborLinked { neighbor: node, link: port::loopback_link(), local: node }
 }
 
 fn link_of(switch: &switch::Handle) -> impl Fn(Beneath) -> Link + Send + use<> {

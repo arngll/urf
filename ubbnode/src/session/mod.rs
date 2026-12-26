@@ -28,6 +28,7 @@ pub(crate) use urf::circuit::Delivered;
 use urf::circuit::Outbound;
 use urf::monitor::wire::Observed;
 use urf::port;
+use urf::session::Link;
 use urf::station;
 use urf::transport::Protocol;
 use userd_client::auth::{FailedLogins, Role, Roles};
@@ -35,7 +36,6 @@ use userd_client::sessions::{Lines, Seat, Sessions};
 
 use urf_term::Tty;
 
-pub(crate) use link::Link;
 pub(crate) use output::Stopped;
 
 /// A session on a [`Tty`], with the loop that switches between modes.
@@ -277,7 +277,7 @@ impl State {
     }
 
     pub(crate) fn is_on_the_link_of(&self, seen: &Observed) -> bool {
-        self.link.as_ref().is_some_and(|link| link.carried(seen))
+        self.link.as_ref().is_some_and(|link| link::carries(link, seen))
     }
 
     pub(crate) fn sessions(&self) -> &Sessions {

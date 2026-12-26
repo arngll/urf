@@ -217,7 +217,11 @@ pub(super) fn neighbor_linked(
     through: LinkKey,
     link: impl Fn(Beneath) -> Link,
 ) -> ax25::wire::NeighborLinked {
-    ax25::wire::NeighborLinked { neighbor: through.remote, link: link(Beneath::Neighbor(through)) }
+    ax25::wire::NeighborLinked {
+        neighbor: through.remote,
+        link: link(Beneath::Neighbor(through)),
+        local: through.local,
+    }
 }
 
 fn behind(through: Option<Through>) -> Vec<station::Id> {

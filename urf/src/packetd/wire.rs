@@ -40,13 +40,14 @@ pub(super) fn tables(routes: Routes, neighbors: Vec<NeighborStatus>) -> routing:
 
 fn circuit<P: Carries>(status: &CircuitStatus<P>) -> transport::CircuitStatus {
     let info = P::info(&status.established);
+    let port = info.port().cloned();
     transport::CircuitStatus {
         circuit: CircuitId(status.number),
         protocol: info.protocol,
         remote: info.remote,
         local: info.local,
         user: P::user(&status.established, status.inbound),
-        port: info.port,
+        port,
         opened: status.since,
         inbound: status.inbound,
     }

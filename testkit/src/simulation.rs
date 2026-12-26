@@ -19,7 +19,7 @@ use messagesd_client::{forward, hadr};
 use urf::circuit::{self, Circuit, Close, Received, Sender, Sent};
 use urf::packetd::ProtocolError;
 use urf::port::Ports;
-use urf::session::{Established, Info, Ringing, Router};
+use urf::session::{Established, Info, Link, Ringing, Router};
 use urf::station;
 use urf::time::Clock;
 use urf::transport::{Address, Called, CircuitId, Endpoint, Protocol};
@@ -316,7 +316,8 @@ impl Ringing for Call {
     }
 
     async fn answer(self: Box<Self>) -> Result<Established, urf::packetd::NotConnected> {
-        let Info { protocol, port, .. } = self.info;
+        let protocol = self.info.protocol;
+        let port = self.info.port().cloned();
         Ok(Established { id: self.id, protocol, port, circuit: self.far_end })
     }
 
@@ -353,7 +354,7 @@ impl Line {
             local: Address::Station(dst),
             user: Some(self.me),
             protocol,
-            port: None,
+            link: Link { port: urf::port::Name::local(), local: dst, remote: self.me },
         };
         let id = CircuitId(call);
         let far = far.clone();

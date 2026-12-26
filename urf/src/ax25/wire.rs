@@ -669,6 +669,7 @@ impl From<NeighborLink> for v1::ax25::NeighborLink {
 pub struct NeighborLinked {
     pub neighbor: station::Id,
     pub link: Link,
+    pub local: station::Id,
 }
 
 impl TryFrom<v1::ax25::NeighborLinked> for NeighborLinked {
@@ -678,13 +679,18 @@ impl TryFrom<v1::ax25::NeighborLinked> for NeighborLinked {
         Ok(Self {
             neighbor: required(linked.neighbor, "neighbor")?,
             link: required(linked.link, "link")?,
+            local: required(linked.local, "local")?,
         })
     }
 }
 
 impl From<NeighborLinked> for v1::ax25::NeighborLinked {
     fn from(linked: NeighborLinked) -> Self {
-        Self { neighbor: Some(linked.neighbor.into()), link: Some(linked.link.into()) }
+        Self {
+            neighbor: Some(linked.neighbor.into()),
+            link: Some(linked.link.into()),
+            local: Some(linked.local.into()),
+        }
     }
 }
 
