@@ -277,9 +277,13 @@ exchange between two BBSes in TLA+.
   bodies, and its next line is the receipt.  Bytes left unread after the
   last block go back to the line phase.
 - `SendingMbl`: we send our messages to an MBL partner as text, one at
-  each prompt.  Each is the `S` command, the subject and the body, ended
-  by `/EX` or a Ctrl-Z as the partner's configuration says.  At the
-  prompt after the last one we say `B` and disconnect.
+  each prompt.  Each is the `S` command, the title and the body, ended
+  by `/EX` or a Ctrl-Z as the partner's configuration says.  The title
+  is the one that the FBB transfer header has, which is the subject, or
+  the BID when the message has no subject.  A partner takes the end mark
+  only on a line of its own, so a body that does not end with a line end
+  is given one.  At the prompt after the last message we say `B` and
+  disconnect.
 
 The two DIDADIT phases share one driver, which turns what the DIDADIT
 session sends and how it fails into the session's actions, and hands

@@ -357,20 +357,20 @@ impl SendingMbl {
     }
 
     fn text(&self, entry: &TxEntry) -> Vec<u8> {
-        let mut said = format!("S{}", entry.proposal.header.msg_type);
-        said.push(' ');
-        said.push_str(&entry.proposal.header.to);
-        if let Some(at) = &entry.proposal.header.at_bbs {
+        let header = &entry.proposal.header;
+        let mut said = format!("S{} {}", header.msg_type, header.to);
+        if let Some(at) = &header.at_bbs {
             said.push_str(" @ ");
             said.push_str(at);
         }
         said.push('\r');
-        if !entry.subject.is_empty() {
-            said.push_str(&entry.subject);
-            said.push('\r');
-        }
+        said.push_str(entry.title());
+        said.push('\r');
         let mut bytes = said.into_bytes();
         bytes.extend_from_slice(&entry.body);
+        if !bytes.ends_with(b"\r") && !bytes.ends_with(b"\n") {
+            bytes.push(b'\r');
+        }
         if self.ctrl_z {
             bytes.push(0x1a);
         } else {
