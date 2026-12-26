@@ -118,9 +118,30 @@ fn an_option_is_named_by_its_own_field_number() {
     assert_eq!(paclen.encode_to_vec(), [0x08, 0x80, 1]);
     assert_eq!(ax25::OptionName::Paclen as i32, 1);
     assert_eq!(ax25::OptionName::Compression as i32, 11);
+    assert_eq!(ax25::OptionName::EveryPid as i32, 12);
     assert_eq!(netrom::OptionName::Paclen as i32, 6);
     assert_eq!(rose::OptionName::T3 as i32, 3);
     assert_eq!(rose::OptionName::HoldBack as i32, 6);
+}
+
+#[test]
+fn an_ax25_packet_may_name_its_pid_and_a_netrom_or_rose_packet_is_its_bytes() {
+    let packet = |pid| ax25::Data { data: b"x"[..].into(), pid };
+    let written = |pid| ax25::AttachRequest {
+        message: Some(ax25::attach_request::Message::Data(packet(pid))),
+    };
+    assert_eq!(written(None).encode_to_vec(), [0x12, 3, 0x0A, 1, b'x']);
+    assert_eq!(written(Some(0xCC)).encode_to_vec(), [0x12, 6, 0x0A, 1, b'x', 0x10, 0xCC, 0x01]);
+    let read =
+        ax25::AttachEvent { event: Some(ax25::attach_event::Event::Data(packet(Some(0xCC)))) };
+    assert_eq!(read.encode_to_vec(), [0x0A, 6, 0x0A, 1, b'x', 0x10, 0xCC, 0x01]);
+    let netrom = netrom::AttachRequest {
+        message: Some(netrom::attach_request::Message::Data(b"x"[..].into())),
+    };
+    assert_eq!(netrom.encode_to_vec(), [0x12, 1, b'x']);
+    let rose =
+        rose::AttachRequest { message: Some(rose::attach_request::Message::Data(b"x"[..].into())) };
+    assert_eq!(rose.encode_to_vec(), [0x12, 1, b'x']);
 }
 
 #[test]

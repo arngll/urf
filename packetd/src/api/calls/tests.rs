@@ -11,6 +11,7 @@ use urf::{ax25, netrom};
 
 use super::*;
 use crate::api::descriptor::{Key, Minter};
+use crate::pids::Carries;
 use crate::port::loopback_link;
 use crate::session::{self, Closed};
 
@@ -54,7 +55,7 @@ async fn a_circuit_that_is_over_leaves_the_table() {
         through: through(),
     };
     let (link, session) = session::attach();
-    let up = Up { session, heard: VecDeque::new(), inbound: true };
+    let up = Up { session, heard: VecDeque::new(), inbound: true, carries: Carries::OnePid };
     let connected =
         table.connect(Names { owner: Number(1), number: Number(7) }, established, up).unwrap();
     let number = Number(connected.number);

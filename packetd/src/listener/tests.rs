@@ -104,6 +104,25 @@ fn a_ui_frame_goes_to_the_endpoint_that_lists_its_pid() {
 }
 
 #[test]
+fn a_pid_is_listed_at_the_address_and_on_the_ports_of_the_endpoint_that_lists_it() {
+    let listeners = Listeners::new();
+    let seven = Address::Station(id("KZ2X-7"));
+    let first = Ports::Only([port::num(1)].into());
+    let (listed, _ip) = listeners.open_taking(Kind::Ax25, seven, first, only(&[0xCC]));
+    let (_, _text) = listeners.open(Kind::Ax25, seven, Ports::Every);
+    let lists = |call, port, pid| {
+        listeners.lists(id(call), port, ax25::wire::ClientPid::try_from(pid).unwrap())
+    };
+    assert!(lists("KZ2X-7", port::num(1), 0xCC));
+    assert!(lists("KZ2X-7", port::LOCAL, 0xCC));
+    assert!(!lists("KZ2X-7", port::num(2), 0xCC));
+    assert!(!lists("KZ2X-7", port::num(1), 0xCD));
+    assert!(!lists("KZ2X-8", port::num(1), 0xCC));
+    assert!(listeners.remove(listed));
+    assert!(!lists("KZ2X-7", port::num(1), 0xCC));
+}
+
+#[test]
 fn the_pid_is_looked_at_before_the_address() {
     let listeners = Listeners::new();
     let any = Address::Callsign(id("KZ2X").callsign());

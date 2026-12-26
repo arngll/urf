@@ -4,11 +4,11 @@ use urf_protocol::ax25::Seq;
 
 use super::*;
 
-fn digipeater(call: &str) -> Bind<Ax25> {
+pub(super) fn digipeater(call: &str) -> Bind<Ax25> {
     Bind { name: ax25::wire::Name::digipeater(id(call), vec![]), backlog: None, answer_time: None }
 }
 
-fn along(mut frame: Frame, path: &[(&str, bool)]) -> Frame {
+pub(super) fn along(mut frame: Frame, path: &[(&str, bool)]) -> Frame {
     let hops: Vec<(station::Id, bool)> =
         path.iter().map(|&(call, repeated)| (id(call), repeated)).collect();
     frame.along(&hops);
@@ -31,15 +31,17 @@ fn text(from: &str, to: &str, ns: u8, nr: u8, info: &'static [u8]) -> Frame {
     )
 }
 
-const USER_TO_SWITCH: &[(&str, bool)] = &[("NJ7P", false), ("2080", false), ("175520", false)];
-const SWITCH_TO_USER: &[(&str, bool)] = &[("175520", true), ("2080", true), ("NJ7P", true)];
+pub(super) const USER_TO_SWITCH: &[(&str, bool)] =
+    &[("NJ7P", false), ("2080", false), ("175520", false)];
+pub(super) const SWITCH_TO_USER: &[(&str, bool)] =
+    &[("175520", true), ("2080", true), ("NJ7P", true)];
 
 impl Station {
-    async fn sent_frame(&self) -> Frame {
+    pub(super) async fn sent_frame(&self) -> Frame {
         Frame::parse(&self.on_the_air().await).unwrap()
     }
 
-    async fn rung_through(
+    pub(super) async fn rung_through(
         &self,
         client: &Client,
         path: &[(&str, bool)],
@@ -137,7 +139,7 @@ async fn an_answer_through_a_digipeater_is_not_refused_for_a_pid_listed_at_the_s
     assert_eq!(connected(answered).established.effective.pid, 0xCC);
 }
 
-fn for_w2vy() -> ax25::wire::Dial {
+pub(super) fn for_w2vy() -> ax25::wire::Dial {
     let behalf = ax25::wire::Behalf { source: id("W2VY"), behind: vec![id("617385"), id("3020")] };
     ax25::wire::Dial {
         destination: id("N7LEM"),
@@ -147,9 +149,9 @@ fn for_w2vy() -> ax25::wire::Dial {
     }
 }
 
-const OUT_FOR_W2VY: &[(&str, bool)] =
+pub(super) const OUT_FOR_W2VY: &[(&str, bool)] =
     &[("617385", true), ("3020", true), ("NJ7P", true), ("K1ABC", false)];
-const BACK_TO_W2VY: &[(&str, bool)] =
+pub(super) const BACK_TO_W2VY: &[(&str, bool)] =
     &[("K1ABC", true), ("NJ7P", false), ("3020", false), ("617385", false)];
 
 #[tokio::test]
@@ -197,7 +199,7 @@ async fn a_second_call_for_the_same_source_and_destination_is_already_linked() {
     assert_eq!(outcome(&mut second).await, failed);
 }
 
-fn malformed(refused: &Status) -> (ErrorReason, &str) {
+pub(super) fn malformed(refused: &Status) -> (ErrorReason, &str) {
     (reason(refused), refused.message())
 }
 

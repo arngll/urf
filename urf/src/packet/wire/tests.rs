@@ -241,6 +241,27 @@ fn every_malformed_field_of_a_dial_is_named() {
         options(vec![V::T2(secs(11)), V::T1(secs(10))]),
         named("dial.options", "T2 is longer than T1")
     );
+    for every_pid in [true, false] {
+        assert_eq!(
+            options(vec![V::EveryPid(every_pid), V::Pid(0xCC)]),
+            named("dial.options", "one PID and every PID")
+        );
+    }
+}
+
+#[test]
+fn a_packets_pid_is_one_octet() {
+    use v1::ax25::attach_request::Message;
+    let written = |pid| v1::ax25::AttachRequest {
+        message: Some(Message::Data(v1::ax25::Data { data: Bytes::from_static(b"x"), pid })),
+    };
+    let data = Bytes::from_static(b"x");
+    let plain = AttachRequest::<Ax25>::Data(data.clone());
+    assert_eq!(AttachRequest::try_from(written(None)), Ok(plain));
+    let under = AttachRequest::<Ax25>::Under(ax25::wire::Under { pid: 0xCC, data });
+    assert_eq!(AttachRequest::try_from(written(Some(0xCC))), Ok(under));
+    let refused = AttachRequest::<Ax25>::try_from(written(Some(256))).unwrap_err();
+    assert_eq!(refused, Unfit::Malformed(Malformed::new("data.pid", "256 is not 0 to 255")));
 }
 
 #[test]

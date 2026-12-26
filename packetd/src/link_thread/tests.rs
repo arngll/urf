@@ -3674,6 +3674,81 @@ fn a_frame_of_another_pid_too_long_for_the_link_to_a_user_is_dropped_not_cut() {
     );
 }
 
+fn connected_with_every_pid(
+    params: LinkParams,
+) -> (LinkThread, FrameTx, crossbeam_channel::Receiver<crate::port::Leaving>, session::Session) {
+    let (mut lt, frame_tx, port_rx, _mgmt_rx) = test_link_thread_speaking(params);
+    let (attachment, session) = session::attach();
+    lt.attach(attachment.carrying(lt.switch.every_pid_of(&lt.key)));
+    deliver(&mut lt, &frame_tx, &sabm_frame());
+    port_rx.try_recv().expect("UA for the SABM");
+    (lt, frame_tx, port_rx, session)
+}
+
+fn under(pid: u8, data: &'static [u8]) -> Received {
+    Received::Data { pid: Pid::from(pid), data: Bytes::from_static(data) }
+}
+
+#[test]
+fn a_stations_every_pid_session_is_given_every_pid_nobody_lists_in_link_order() {
+    let (mut lt, frame_tx, _port_rx, mut session) = connected_with_every_pid(test_link_params());
+    let (netrom_tx, netrom_rx) = crossbeam_channel::unbounded();
+    lt.taps.netrom = Some(netrom_tx);
+    let calls = listing_at_nj7p(&lt, &[0xCC]);
+    let frames = [(0xCD, b"arp"), (0xCC, b"ip4"), (0xF0, b"txt"), (0xCF, b"net"), (0x42, b"etc")];
+    for (ns, (pid, data)) in (0..).zip(frames) {
+        deliver(&mut lt, &frame_tx, &i_frame_with(ns, Pid::from(pid), data));
+    }
+    let heard: Vec<_> = std::iter::from_fn(|| session.try_recv()).collect();
+    assert_eq!(heard, [up(), under(0xCD, b"arp"), under(0xF0, b"txt"), under(0x42, b"etc")]);
+    let (pid, mut circuit) = rung_under(&calls);
+    assert_eq!(pid, ip());
+    assert_eq!(circuit.try_recv(), Some(up()));
+    assert_eq!(circuit.try_recv(), Some(under(0xCC, b"ip4")));
+    assert_eq!(next_tapped(&netrom_rx).data, b"net".as_slice());
+}
+
+#[test]
+fn an_every_pid_session_that_reads_nothing_holds_the_far_end_off_whatever_the_pid() {
+    let (mut lt, frame_tx, port_rx, mut session) = connected_with_every_pid(test_link_params());
+    assert_eq!(session.try_recv(), Some(up()));
+    let fills = UP_CAPACITY + WINDOW - 1;
+    for n in 0..=fills {
+        deliver(&mut lt, &frame_tx, &i_frame_with((n % 8) as u8, Pid::from(0xCC), b"x"));
+    }
+    lt.fire_expired_timers_at(Instant::now() + Duration::from_secs(1));
+    assert_eq!(controls(&port_rx), vec![rnr(((fills + 1) % 8) as u8)]);
+    for _ in 0..UP_CAPACITY {
+        assert_eq!(session.try_recv(), Some(under(0xCC, b"x")));
+    }
+    assert_eq!(session.try_recv(), None);
+}
+
+#[test]
+fn a_long_packet_of_an_every_pid_session_goes_in_segments_that_say_its_pid() {
+    let (mut lt, _frame_tx, port_rx, session) = connected_with_every_pid(segmenting_unnegotiated());
+    let data = Bytes::from(std::vec![b'z'; 257]);
+    session.send(Pid::from(0xCC), data.clone()).unwrap();
+    lt.process_requests();
+    assert_eq!(
+        i_frames_of(&port_rx),
+        std::vec![segment(&[0x81, 0xCC], &data[..254]), segment(&[0x00], &data[254..]),]
+    );
+}
+
+#[test]
+fn a_circuit_riding_a_layer3_link_that_asks_for_every_pid_is_given_what_follows() {
+    let (mut lt, frame_tx, _port_rx, _netrom_rx) = layer3_link();
+    let calls = listening_at_nj7p(&lt);
+    deliver(&mut lt, &frame_tx, &i_frame(0, b"hello"));
+    let mut session = riding(&calls);
+    deliver(&mut lt, &frame_tx, &i_frame_with(1, Pid::from(0xCC), b"unanswered"));
+    let _ = answered(&mut lt, Ask::Set(Setting::EveryPid(true)));
+    deliver(&mut lt, &frame_tx, &i_frame_with(2, Pid::from(0xCC), b"ip"));
+    let heard: Vec<_> = std::iter::from_fn(|| session.try_recv()).collect();
+    assert_eq!(heard, [up(), under(0xF0, b"hello"), under(0xCC, b"ip")]);
+}
+
 /// A call refused on a port with a frame lifetime, and the next call
 /// placed on the same link: it goes when two lifetimes run out, not
 /// before, and the link lasts until it does (ukza-831.96.71, ukza-831.96.87).

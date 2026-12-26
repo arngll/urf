@@ -10,6 +10,7 @@ struct Protocol {
     failure: &'static str,
     ending: &'static str,
     source: &'static str,
+    data: &'static str,
     parts: &'static [&'static str],
 }
 
@@ -20,6 +21,7 @@ const PROTOCOLS: [Protocol; 4] = [
         failure: "NotConnected",
         ending: "Ended",
         source: "Address",
+        data: "Data",
         parts: &["calls", "packets", "reset", "drops"],
     },
     Protocol {
@@ -28,6 +30,7 @@ const PROTOCOLS: [Protocol; 4] = [
         failure: "NotConnected",
         ending: "Ended",
         source: "packet.v1.ax25.Address",
+        data: "bytes",
         parts: &["calls", "packets"],
     },
     Protocol {
@@ -36,6 +39,7 @@ const PROTOCOLS: [Protocol; 4] = [
         failure: "Cleared",
         ending: "Cleared",
         source: "Station",
+        data: "bytes",
         parts: &["calls", "clear", "qualified", "reset", "interrupt"],
     },
     Protocol {
@@ -44,6 +48,7 @@ const PROTOCOLS: [Protocol; 4] = [
         failure: "",
         ending: "",
         source: "",
+        data: "",
         parts: &["packets"],
     },
 ];
@@ -60,6 +65,7 @@ impl Protocol {
             .replace("{Failure}", self.failure)
             .replace("{Ending}", self.ending)
             .replace("{Source}", self.source)
+            .replace("{Data}", self.data)
     }
 
     fn keep(&self, line: &str) -> Option<String> {

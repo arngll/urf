@@ -47,6 +47,7 @@ mod client;
 mod control;
 mod dama;
 mod digipeater;
+mod every_pid;
 mod handing;
 mod info;
 mod modes;

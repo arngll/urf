@@ -232,6 +232,10 @@ pub(super) trait Sample: Protocol {
         Vec::new()
     }
 
+    fn under() -> Vec<BoxedStrategy<Self::Under>> {
+        Vec::new()
+    }
+
     fn qualified() -> Vec<BoxedStrategy<Self::Qualified>> {
         Vec::new()
     }
@@ -250,6 +254,11 @@ pub(super) trait Sample: Protocol {
 }
 
 impl Sample for Ax25 {
+    fn under() -> Vec<BoxedStrategy<ax25::wire::Under>> {
+        let packet = (any::<u8>(), data());
+        vec![packet.prop_map(|(pid, data)| ax25::wire::Under { pid, data }).boxed()]
+    }
+
     fn call() -> BoxedStrategy<ax25::wire::CallStatus> {
         (time_left(), time_left(), time_left(), time_left(), any::<u32>())
             .prop_map(|(t1_left, t2_left, t3_left, idle_left, tries)| ax25::wire::CallStatus {
@@ -284,6 +293,7 @@ impl Sample for Ax25 {
             off_or_seconds().prop_map(S::Idle),
             client_pid().prop_map(S::Pid),
             any::<bool>().prop_map(S::Compression),
+            any::<bool>().prop_map(S::EveryPid),
         ]
         .boxed()
     }
@@ -824,6 +834,7 @@ pub(super) fn any_attach_request<P: Sample>() -> impl Strategy<Value = AttachReq
         data().prop_map(AttachRequest::Data).boxed(),
         control.prop_map(AttachRequest::Control).boxed(),
     ];
+    arms.extend(P::under().into_iter().map(|u| u.prop_map(AttachRequest::Under).boxed()));
     arms.extend(P::qualified().into_iter().map(|q| q.prop_map(AttachRequest::Qualified).boxed()));
     Union::new(arms)
 }
@@ -844,6 +855,7 @@ pub(super) fn any_attach_event<P: Sample>() -> impl Strategy<Value = AttachEvent
         any_cause(P::ended()).prop_map(AttachEvent::Closed).boxed(),
     ];
     arms.extend(P::resets().into_iter().map(|r| r.prop_map(AttachEvent::Reset).boxed()));
+    arms.extend(P::under().into_iter().map(|u| u.prop_map(AttachEvent::Under).boxed()));
     arms.extend(P::qualified().into_iter().map(|q| q.prop_map(AttachEvent::Qualified).boxed()));
     arms.extend(P::drops().into_iter().map(|d| d.prop_map(AttachEvent::Dropped).boxed()));
     arms.extend(P::interrupts().into_iter().map(|i| i.prop_map(AttachEvent::Interrupt).boxed()));

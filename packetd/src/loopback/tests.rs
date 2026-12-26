@@ -80,6 +80,31 @@ fn a_caller_is_told_nothing_until_the_call_is_accepted_and_what_it_wrote_goes_fi
 }
 
 #[test]
+fn a_packet_under_another_pid_reaches_the_far_end_only_if_it_carries_every_pid() {
+    let every_pid = || Settings::new(vec![ax25::wire::Setting::EveryPid(true)]).unwrap();
+    let under = |pid, data: &'static [u8]| (Pid::from(pid), Bytes::from_static(data));
+    for (answer, arrive) in [(every_pid(), true), (Settings::default(), false)] {
+        let (listeners, calls) = answering_at_nj7p_1();
+        let (_caller, to_callee) =
+            serve(&listeners, (id("NJ7P"), id("NJ7P-1")), every_pid()).split();
+        let accepted = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .expect("a runtime to wait on")
+            .block_on(ringing(&calls).accept(answer));
+        let (mut callee, _to_caller) = accepted.expect("the call is still there").split();
+        assert_eq!(told(&mut callee), Some(Received::Connected(Established::Loopback)));
+        for (pid, data) in [under(0xCC, b"ip"), under(0xF0, b"hello")] {
+            to_callee.send(pid, data).unwrap();
+        }
+        let data = |(pid, data)| Some(Received::Data { pid, data });
+        if arrive {
+            assert_eq!(told(&mut callee), data(under(0xCC, b"ip")));
+        }
+        assert_eq!(told(&mut callee), data(under(0xF0, b"hello")));
+    }
+}
+
+#[test]
 fn a_call_refused_is_never_connected_and_carries_the_cause_given() {
     let (listeners, calls) = answering_at_nj7p_1();
     let (mut caller, _to_callee) =

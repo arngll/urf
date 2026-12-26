@@ -16,6 +16,8 @@ use urf::{ax25, netrom, port, rose};
 use urf_protocol::ax25::{Modulus, Pid};
 
 use super::*;
+use crate::listener::{self, Kind, Listeners, Listing, Ports, Takes};
+use crate::pids::Unlisted;
 use crate::port::loopback_link;
 use crate::session::{Attachment, Clear, Loss, Reset, UP_CAPACITY};
 use crate::switch::LinkKey;
@@ -37,11 +39,15 @@ async fn soon<T>(what: &str, waited: impl Future<Output = T>) -> T {
 }
 
 fn up<P: Rings>(established: &P::Established) -> Up<P> {
+    up_carrying(established, Carries::OnePid)
+}
+
+fn up_carrying<P: Rings>(established: &P::Established, carries: Carries) -> Up<P> {
     let (link, session) = session::attach();
     let (circuit, mailbox) = mailbox(Number(2));
     let setup = Setup {
         number: Number(1),
-        up: super::Up { session, heard: VecDeque::new(), inbound: true },
+        up: super::Up { session, heard: VecDeque::new(), inbound: true, carries },
         mailbox,
         switch: switch::Handle::with_no_ports(),
         table: Weak::new(),
@@ -56,7 +62,19 @@ fn cable() -> Link {
 }
 
 fn ax25_up() -> Up<Ax25> {
-    up(&ax25::wire::Established {
+    up(&over_ax25(0xF0))
+}
+
+fn every_pid_up() -> Up<Ax25> {
+    let listeners = Listeners::new();
+    let takes = Takes::Only(Listing { octets: [0xCC].into(), peers: vec![] });
+    listeners.bind(Kind::Ax25, listener::Address::Station(id("KZ2X-7")), Ports::Every, takes);
+    let unlisted = Unlisted { listeners, address: id("KZ2X-7"), port: crate::port::num(1) };
+    up_carrying(&over_ax25(0xF0), Carries::Station(unlisted))
+}
+
+fn over_ax25(pid: u8) -> ax25::wire::Established {
+    ax25::wire::Established {
         remote: id("N7LEM"),
         local: id("KZ2X-7"),
         via: Via::DIRECT,
@@ -66,12 +84,12 @@ fn ax25_up() -> Up<Ax25> {
             window: 4,
             n1: 256,
             paclen: 256,
-            pid: 0xF0,
+            pid,
             compression: false,
         },
         largest_packet: 256,
         link: cable(),
-    })
+    }
 }
 
 fn over_netrom() -> netrom::wire::Established {
@@ -282,6 +300,93 @@ async fn what_cannot_be_written_ends_the_stream_and_the_circuit_with_it() {
     refuses(again, Some(ErrorReason::Malformed), why).await;
     let broken = Err(Unreadable::Over(Status::internal("not a message")));
     refuses(broken, None, "not a message").await;
+}
+
+fn under(pid: u8, data: &'static str) -> ax25::wire::Under {
+    ax25::wire::Under { pid, data: Bytes::from_static(data.as_bytes()) }
+}
+
+fn said_under(pid: u8, data: &'static str) -> Received {
+    Received::Data { pid: Pid::from(pid), data: Bytes::from_static(data.as_bytes()) }
+}
+
+#[tokio::test]
+async fn each_packet_of_an_every_pid_circuit_says_its_pid_and_one_written_with_none_is_text() {
+    let up = every_pid_up();
+    let mut client = up.attach().await;
+    for (pid, data) in [(0xCD, "arp"), (0xF0, "text"), (0x42, "other")] {
+        up.says(said_under(pid, data));
+        assert_eq!(client.reads().await, AttachEvent::Under(under(pid, data)));
+    }
+    client.writes(AttachRequest::Under(under(0xCD, "arp")));
+    client.writes(write("text"));
+    client.writes(AttachRequest::Under(under(0xF0, "named")));
+    for (pid, data) in [(0xCD, "arp"), (0xF0, "text"), (0xF0, "named")] {
+        assert_eq!(up.asked().await, sent(pid, data));
+    }
+}
+
+#[tokio::test]
+async fn a_packet_under_a_pid_an_every_pid_circuit_does_not_carry_ends_the_stream() {
+    let malformed = Some(ErrorReason::Malformed);
+    for (pid, reason, why) in [
+        (0x01, malformed, "data.pid: 0x01 is the provider's"),
+        (0x08, malformed, "data.pid: 0x08 is the provider's"),
+        (0xCF, malformed, "data.pid: 0xCF is the provider's"),
+        (0xCC, Some(ErrorReason::InUse), "another client holds that name"),
+    ] {
+        let up = every_pid_up();
+        let mut client = up.attach().await;
+        client.writes(AttachRequest::Under(under(pid, "x")));
+        assert_eq!(client.refused().await, (reason, why.to_owned()));
+        assert_eq!(up.asked().await, Request::Disconnect(None));
+    }
+}
+
+#[tokio::test]
+async fn a_circuit_that_carries_one_pid_takes_a_packet_that_names_it_and_no_other() {
+    let up: Up<Ax25> = up(&over_ax25(0xCC));
+    let mut client = up.attach().await;
+    client.writes(AttachRequest::Under(under(0xCC, "named")));
+    client.writes(write("not named"));
+    assert_eq!(up.asked().await, sent(0xCC, "named"));
+    assert_eq!(up.asked().await, sent(0xCC, "not named"));
+    up.says(said_under(0xCC, "heard"));
+    assert_eq!(client.reads().await, read("heard"));
+    client.writes(AttachRequest::Under(under(0xF0, "text")));
+    let why = "data.pid: 0xF0 is not the circuit's PID".to_owned();
+    assert_eq!(client.refused().await, (Some(ErrorReason::Malformed), why));
+    assert_eq!(up.asked().await, Request::Disconnect(None));
+}
+
+#[tokio::test]
+async fn the_largest_packet_of_an_every_pid_circuit_is_the_same_under_any_pid() {
+    let up = every_pid_up();
+    let mut client = up.attach().await;
+    let packet = |length| {
+        let data = Bytes::from(vec![0; length]);
+        AttachRequest::Under(ax25::wire::Under { pid: 0xCD, data })
+    };
+    client.writes(packet(256));
+    let longest = Request::Data { pid: Pid::from(0xCD), data: Bytes::from(vec![0; 256]) };
+    assert_eq!(up.asked().await, longest);
+    client.writes(packet(257));
+    let why = "data: 257 bytes is more than the 256 of a packet here".to_owned();
+    assert_eq!(client.refused().await, (Some(ErrorReason::Malformed), why));
+}
+
+#[tokio::test]
+async fn whether_a_circuit_carries_every_pid_is_read_and_not_set() {
+    use ax25::wire::Setting::EveryPid;
+    for (up, every_pid) in [(every_pid_up(), true), (ax25_up(), false)] {
+        let mut client = up.attach().await;
+        client.controls(Control::Get(ax25::wire::OptionName::EveryPid));
+        assert_eq!(client.reads().await, value(EveryPid(every_pid)));
+        client.controls(Control::Set(EveryPid(!every_pid)));
+        assert_eq!(client.reads().await, no(OptionRefused::NotLive));
+        client.controls(Control::Get(ax25::wire::OptionName::EveryPid));
+        assert_eq!(client.reads().await, value(EveryPid(every_pid)));
+    }
 }
 
 #[tokio::test(start_paused = true)]
