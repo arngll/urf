@@ -29,7 +29,7 @@ use urf::handover::Record;
 use urf::service::passing::Passed;
 use urf_config::Config;
 
-use in_flight::InFlight;
+use in_flight::{InFlight, Limits};
 
 mod in_flight;
 
@@ -38,6 +38,9 @@ pub const MOST: usize = 1024;
 const HEAD_TIMEOUT: Duration = Duration::from_secs(60);
 
 const BODY_TIMEOUT: Duration = Duration::from_secs(60);
+
+const OPEN: Limits = Limits { to_ask: HEAD_TIMEOUT, to_read: serve::MOST_UNREAD };
+const GOING_AWAY: Limits = Limits { to_ask: HEAD_TIMEOUT, to_read: HEAD_TIMEOUT };
 
 const READY: usize = 16;
 
@@ -231,7 +234,7 @@ where
     let in_flight = InFlight::default();
     let answered = in_flight.clone();
     let service = ServiceBuilder::new()
-        .map_response(move |response: Response| answered.until_written(response))
+        .map_response(move |response: Response| answered.counted(response))
         .service(pages(router, arrived));
     let connection = http2::Builder::new(in_flight.clone())
         .enable_connect_protocol()
@@ -240,12 +243,12 @@ where
     tokio::select! {
         served = connection.as_mut() => return served,
         () = stopping.cancelled() => {}
-        () = in_flight.none_for(HEAD_TIMEOUT) => {}
+        () = in_flight.browser_is_late(OPEN) => {}
     }
     connection.as_mut().graceful_shutdown();
     tokio::select! {
         served = connection => served,
-        () = in_flight.none_for(HEAD_TIMEOUT) => Ok(()),
+        () = in_flight.browser_is_late(GOING_AWAY) => Ok(()),
     }
 }
 

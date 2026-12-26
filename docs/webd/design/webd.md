@@ -95,29 +95,36 @@ answer has been sent and the connection is kept for the next request.  A
 browser whose kept connection was closed opens another when it next needs
 one.
 
-Over HTTP/2 many requests share a connection, so the minute is that in which
-no request is in flight.  It starts when the connection is ready, and again
-when the last request in flight has been answered.  A request is in flight
-from the moment its whole head has arrived until its answer has been written
-to the connection, however slowly the browser reads it
-(`connections::in_flight`).  A client that sends part of a head and stops has
-no request in flight, and is treated as one that sends nothing.
+Over HTTP/2 many requests share a connection, and `webd` gives up the
+connection when it is waiting for the browser and for nothing else, and
+nothing has moved for a stated time (`connections::in_flight`).  Something
+moves when the whole head of a request arrives, when a page produces more of
+an answer, and when part of an answer is written to the connection.
 
-When the minute has passed, `webd` tells the browser that the connection is
+The time depends on what the browser has left undone.  If it has been sent
+every answer and asks for nothing more, it has a minute, as over HTTP/1.  A
+client that sends part of a head and stops has asked for nothing, and is
+treated as one that sends nothing.  If an answer is ready that the browser
+does not take, it has fifteen minutes (`internet_utils::serve::MOST_UNREAD`).
+This is the time that TCP allows, but TCP cannot apply it here.  HTTP/2 lets a
+browser refuse more of one answer while it accepts everything else on the
+connection, and TCP then sees nothing unread.  A browser that reads slowly is
+kept, because the time starts again whenever it takes more.
+
+When the time has passed, `webd` tells the browser that the connection is
 going away (GOAWAY), as HTTP/2 provides, and closes it when the browser
-acknowledges this.  A request that crosses the message on its way is still
-answered.  If the client does not acknowledge it, or never began to speak
-HTTP/2 at all, `webd` closes the connection when another minute has passed
-with no request in flight.
-
-One case has no limit.  Over HTTP/2 a browser can stop reading one answer and
-still accept everything else on the connection.  TCP then sees nothing
-unread, and the request stays in flight for as long as the browser keeps the
-connection.
+acknowledges this and has read its answers.  A request that crosses the
+message on its way is still answered.  `webd` closes the connection itself
+once a minute has passed in which it waited for the browser and nothing
+moved.  That happens if the client does not acknowledge the message, if it
+never began to speak HTTP/2 at all, or if it still does not read.  A browser
+that does not read an answer therefore loses its connection after sixteen
+minutes.  The same minute applies when `webd` is stopping, so such a browser
+does not hold it up for longer.
 
 hyper can also send an HTTP/2 client a ping at intervals and close the
 connection if no answer comes.  `webd` does not use it.  A client that asks
-for nothing still answers pings, so the limit above is needed in any case,
+for nothing still answers pings, so the limits above are needed in any case,
 and TCP already finds the browser whose host is gone.  The answer to a ping
 also waits behind everything that is queued for the browser, so on a slow
 link a ping would end a connection on which a long answer is still arriving.
@@ -134,11 +141,13 @@ closes the connection in the same way, without waiting for what is missing.
 Over HTTP/2 it ends only the stream of that request, and the other requests
 on the connection go on.
 
-Neither limit applies to the time that a page takes to answer.  Nor do they
-apply to a WebSocket, so a sysop may leave the terminal open without typing.
-Over HTTP/1 the connection is then no longer HTTP.  Over HTTP/2 the WebSocket
-is one stream of the connection, and counts as a request in flight until it
-is closed.
+None of these limits applies to the time that a page takes to answer.  Nor do
+they apply to a WebSocket, so a sysop may leave the terminal open without
+typing.  Over HTTP/1 the connection is then no longer HTTP.  Over HTTP/2 the
+WebSocket is one stream of the connection, and counts as work that `webd` has
+in hand until it is closed.  While a terminal is open, or a page is still
+working on its answer, the connection is kept even if the browser does not
+read another answer on it.
 
 ## TLS
 

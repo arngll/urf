@@ -19,7 +19,6 @@ chatd-client.workspace = true
 form_urlencoded.workspace = true
 futures-util.workspace = true
 hex.workspace = true
-http-body-util = "0.1"
 hyper = { workspace = true, features = ["http2"] }
 hyper-util = { workspace = true, features = ["service"] }
 internet-utils.workspace = true
@@ -51,6 +50,7 @@ loom = "0.7.2"
 
 [dev-dependencies]
 chatd = { workspace = true, features = ["test-util"] }
+http-body-util = "0.1"
 hyper = { workspace = true, features = ["client"] }
 internet-utils = { workspace = true, features = ["test-util"] }
 messagesd = { workspace = true, features = ["test-util"] }

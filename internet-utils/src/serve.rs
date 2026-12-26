@@ -122,7 +122,8 @@ where
 }
 
 const PROBED_AFTER: Duration = Duration::from_secs(300);
-const MOST_UNREAD_MILLIS: u32 = 15 * 60 * 1000;
+pub const MOST_UNREAD: Duration = Duration::from_secs(15 * 60);
+const MOST_UNREAD_MILLIS: u32 = MOST_UNREAD.as_millis() as u32;
 
 pub fn end_if_gone_or_unread(connection: impl AsFd) -> std::io::Result<()> {
     rustix::net::sockopt::set_socket_keepalive(&connection, true)?;
