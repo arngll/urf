@@ -447,14 +447,19 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Connection<'_, S> {
                     log::debug!("SMTP: message from {from} to {to:?} subject={subject:?}");
                     let received_at = self.clock.now();
                     let body = bytes::Bytes::copy_from_slice(body.as_bytes());
-                    let deliveries = to.iter().enumerate().map(|(idx, recipient)| {
-                        let bid = message_id.as_ref().map_or_else(
-                            || bid(self.node_id, received_at, idx),
-                            |message_id| resent_bid(self.node_id, from, recipient, message_id),
+                    let from = message::Originator::from(from);
+                    let deliveries = to.iter().map(|recipient| {
+                        let bid = internet_utils::bid::of(
+                            message::Origin::Smtp,
+                            self.node_id,
+                            &from,
+                            recipient,
+                            received_at,
+                            message_id.as_deref(),
                         );
                         urf_mail::Delivery {
                             msg_type: message::Type::Personal,
-                            from: from.into(),
+                            from: from.clone(),
                             dst: recipient.clone(),
                             bid: Some(bid),
                             subject: subject.clone(),
@@ -501,36 +506,6 @@ async fn store_all(
         }
     }
     answer
-}
-
-fn resent_bid(
-    node: &station::Id,
-    from: &station::Callsign,
-    recipient: &message::Destination,
-    message_id: &str,
-) -> message::Bid {
-    let message::Columns { to, at } = recipient.columns();
-    message::Bid::hashed(
-        message::Origin::Smtp,
-        &[
-            node.to_string().as_bytes(),
-            from.as_str().as_bytes(),
-            to.as_bytes(),
-            at.as_bytes(),
-            message_id.as_bytes(),
-        ],
-    )
-}
-
-fn bid(node: &station::Id, at: jiff::Timestamp, idx: usize) -> message::Bid {
-    message::Bid::hashed(
-        message::Origin::Smtp,
-        &[
-            node.to_string().as_bytes(),
-            at.as_millisecond().to_string().as_bytes(),
-            idx.to_string().as_bytes(),
-        ],
-    )
 }
 
 #[cfg(test)]

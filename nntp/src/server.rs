@@ -308,15 +308,21 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Connection<'_, S> {
         let posted_at = self.clock.now();
         let body = bytes::Bytes::from(body);
         let mut answer = "240 Article posted successfully";
+        let from = message::Originator::Station(from);
         for category in categories {
-            let bid = message_id.as_ref().map_or_else(
-                || bid(self.node_id, posted_at, &category),
-                |message_id| resent_bid(self.node_id, &from, &category, message_id),
+            let dst = message::Destination::Station { to: category, at: None };
+            let bid = internet_utils::bid::of(
+                message::Origin::Nntp,
+                self.node_id,
+                &from,
+                &dst,
+                posted_at,
+                message_id.as_deref(),
             );
             let delivery = urf_mail::Delivery {
                 msg_type: message::Type::Bulletin,
-                from: message::Originator::Station(from.clone()),
-                dst: message::Destination::Station { to: category, at: None },
+                from: from.clone(),
+                dst,
                 bid: Some(bid),
                 subject: subject.clone(),
                 body: body.clone(),
@@ -389,34 +395,6 @@ async fn fault<S: AsyncWrite + Unpin>(
 ) -> Result<(), std::io::Error> {
     log::error!("NNTP store error: {e}");
     stream.write_all(b"403 Internal fault\r\n").await
-}
-
-fn resent_bid(
-    node: &station::Id,
-    from: &message::Sender,
-    category: &message::Recipient,
-    message_id: &str,
-) -> message::Bid {
-    message::Bid::hashed(
-        message::Origin::Nntp,
-        &[
-            node.to_string().as_bytes(),
-            from.as_bytes(),
-            category.as_str().as_bytes(),
-            message_id.as_bytes(),
-        ],
-    )
-}
-
-fn bid(node: &station::Id, at: jiff::Timestamp, category: &message::Recipient) -> message::Bid {
-    message::Bid::hashed(
-        message::Origin::Nntp,
-        &[
-            node.to_string().as_bytes(),
-            at.as_millisecond().to_string().as_bytes(),
-            category.as_str().as_bytes(),
-        ],
-    )
 }
 
 #[cfg(test)]

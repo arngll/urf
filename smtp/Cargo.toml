@@ -21,7 +21,6 @@ anyhow.workspace = true
 base64.workspace = true
 bytes.workspace = true
 internet-utils.workspace = true
-jiff.workspace = true
 log.workspace = true
 messagesd-client.workspace = true
 smtp-proto.workspace = true
@@ -33,6 +32,7 @@ userd-client.workspace = true
 winnow.workspace = true
 
 [dev-dependencies]
+jiff.workspace = true
 messagesd = { workspace = true, features = ["test-util"] }
 proptest.workspace = true
 strum.workspace = true

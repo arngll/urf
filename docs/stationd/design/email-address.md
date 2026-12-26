@@ -172,10 +172,14 @@ A client that did not hear the answer to its message sends the message
 again.  So that the second copy is not stored beside the first, the BID
 of a message that has a `Message-ID` is made from that, the sender and
 the recipient, and the copy is answered 250 and dropped.  A message with
-no `Message-ID` gets a BID from the time it arrived, because the same
-text sent twice may be meant as two messages.  Either way the BID is
-`SMTP` and eight characters of a hash, since a LinBPQ partner refuses a
-proposal whose BID is longer than twelve characters.
+no `Message-ID` gets a BID from the time it arrived in place of that,
+because the same text sent twice may be meant as two messages.  Either way
+the BID is `SMTP` and eight characters of a hash, since a LinBPQ partner
+refuses a proposal whose BID is longer than twelve characters.  A client
+that names one recipient twice in a transaction has one copy stored for
+that recipient.  `internet_utils::bid::of` makes the BID, and makes it in
+the same way for an article posted to `nntp`, with `NNTP` in place of
+`SMTP` and the newsgroup's category as the recipient.
 
 Each recipient's copy is stored on its own, and 250 means that every one
 of them was stored.  If any was not, the answer is 451, and the client

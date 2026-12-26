@@ -1,6 +1,32 @@
 // SPDX-License-Identifier: ISC
 
+use jiff::Timestamp;
 use messagesd_client::forward::{self, Rejection};
+use urf::station;
+use urf_mail::message;
+
+pub fn of(
+    origin: message::Origin,
+    node: &station::Id,
+    from: &message::Originator,
+    dst: &message::Destination,
+    received_at: Timestamp,
+    message_id: Option<&str>,
+) -> message::Bid {
+    let message::Columns { to, at } = dst.columns();
+    let message_id_or_arrival =
+        message_id.map_or_else(|| received_at.as_millisecond().to_string(), str::to_owned);
+    message::Bid::hashed(
+        origin,
+        &[
+            node.to_string().as_bytes(),
+            from.to_string().as_bytes(),
+            to.as_bytes(),
+            at.as_bytes(),
+            message_id_or_arrival.as_bytes(),
+        ],
+    )
+}
 
 pub async fn stored(
     forward: &forward::Handle,
