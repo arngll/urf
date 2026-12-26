@@ -7,6 +7,8 @@ use messagesd_client::{Error, Refusal};
 use urf::station;
 use urf_mail::message::{self as types, Area, Header, Id, Name, Recipient, Selection, Type};
 
+use crate::rfc822;
+
 mod changes;
 
 pub use changes::{NotChanged, make_directory, move_file, remove_directory};
@@ -135,22 +137,24 @@ impl Entry {
     fn dir(area: &Area) -> Self {
         Self { name: area.levels().last().unwrap_or_default().to_owned(), kind: Kind::Dir }
     }
-
-    fn file(types::Entry { name, header }: &types::Entry) -> Self {
-        Self { name: urf_mail::file::name(name.number, header), kind: Kind::file(header) }
-    }
 }
 
-impl Kind {
-    fn file(hdr: &Header) -> Self {
-        Self::File { size: hdr.body_length as u64, created: hdr.created }
-    }
+async fn file(
+    messages: &message::Handle,
+    header: &Header,
+    requester: Requester,
+    node_id: &station::Id,
+) -> Result<Kind, NotServed> {
+    let body = messages.read_body(header.id, requester).await?;
+    let size = rfc822::size(header, &String::from_utf8_lossy(&body), node_id);
+    Ok(Kind::File { size: size as u64, created: header.created })
 }
 
 pub async fn stat(
     messages: &message::Handle,
     path: &Path,
     requester: Requester,
+    node_id: &station::Id,
 ) -> Result<Kind, NotServed> {
     match classify_path(path) {
         VPath::Root => Ok(Kind::Dir),
@@ -158,7 +162,10 @@ pub async fn stat(
             Some(_) => Ok(Kind::Dir),
             None => Err(NotServed::NoSuchFile),
         },
-        VPath::Message(name) => Ok(Kind::file(&header_at(messages, &name, requester).await?)),
+        VPath::Message(name) => {
+            let header = header_at(messages, &name, requester).await?;
+            file(messages, &header, requester, node_id).await
+        }
         VPath::NotFound => Err(NotServed::NoSuchFile),
     }
 }
@@ -167,6 +174,7 @@ pub async fn list(
     messages: &message::Handle,
     path: &Path,
     requester: Requester,
+    node_id: &station::Id,
 ) -> Result<Vec<Entry>, NotServed> {
     let area = match classify_path(path) {
         VPath::Root => return list_root(messages, requester).await,
@@ -175,14 +183,24 @@ pub async fn list(
     };
     let directory =
         directory_of(messages, &area, &requester).await?.ok_or(NotServed::NotADirectory)?;
-    match directory {
-        Directory::Own(user) => list_own(messages, user).await,
-        Directory::SentBy(user) => Ok(files(&messages.list_sent(user, Id(0), LIST_LIMIT).await?)),
-        Directory::Made { user, area } => list_made(messages, user, &area).await,
+    let (mut entries, filed) = match directory {
+        Directory::Own(user) => list_own(messages, user).await?,
+        Directory::SentBy(user) => (Vec::new(), messages.list_sent(user, Id(0), LIST_LIMIT).await?),
+        Directory::Made { user, area } => list_made(messages, user, &area).await?,
         Directory::Bulletins(category) => {
-            Ok(files(&messages.list_bulletins(category.as_str(), Id(0), LIST_LIMIT).await?))
+            (Vec::new(), messages.list_bulletins(category.as_str(), Id(0), LIST_LIMIT).await?)
+        }
+    };
+    for types::Entry { name, header } in &filed {
+        match file(messages, header, requester, node_id).await {
+            Ok(kind) => {
+                entries.push(Entry { name: urf_mail::file::name(name.number, header), kind });
+            }
+            Err(NotServed::NoSuchFile | NotServed::NotYours) => {}
+            Err(e) => return Err(e),
         }
     }
+    Ok(entries)
 }
 
 async fn list_root(
@@ -201,27 +219,24 @@ async fn list_root(
 async fn list_own(
     messages: &message::Handle,
     user: &station::Callsign,
-) -> Result<Vec<Entry>, NotServed> {
+) -> Result<(Vec<Entry>, Vec<types::Entry>), Error> {
     let mut filed = messages.list_for_user(user, Id(0), LIST_LIMIT).await?;
     filed.extend(messages.list_bulletins(user.as_str(), Id(0), LIST_LIMIT).await?);
     filed.sort_by_key(|entry| entry.name.number);
     let mut entries = vec![Entry::dir(&Area::sent_by(user))];
     entries.extend(made_in(messages, user, &Area::of_user(user)).await?);
-    entries.extend(files(&filed));
-    Ok(entries)
+    Ok((entries, filed))
 }
 
 async fn list_made(
     messages: &message::Handle,
     user: &station::Callsign,
     area: &Area,
-) -> Result<Vec<Entry>, NotServed> {
+) -> Result<(Vec<Entry>, Vec<types::Entry>), Error> {
     let scope = Scope { requester: Requester::User(*user), killed: false };
     let mut filed = messages.select(&Selection::Area(area.clone()), &scope).await?;
     filed.sort_by_key(|entry| entry.name.number);
-    let mut entries = made_in(messages, user, area).await?;
-    entries.extend(files(&filed));
-    Ok(entries)
+    Ok((made_in(messages, user, area).await?, filed))
 }
 
 async fn made_in(
@@ -232,10 +247,6 @@ async fn made_in(
     let made = made_areas(messages, user).await?;
     let directly_in = made.iter().filter(|area| area.above().as_ref() == Some(above));
     Ok(directly_in.map(Entry::dir).collect())
-}
-
-fn files(filed: &[types::Entry]) -> Vec<Entry> {
-    filed.iter().map(Entry::file).collect()
 }
 
 pub async fn contents(
@@ -251,7 +262,7 @@ pub async fn contents(
     let body = messages.read_body(hdr.id, requester).await?;
     let attached = messages.read_attachments(&hdr, requester).await?;
     let text = String::from_utf8_lossy(&body);
-    Ok(crate::rfc822::render(&hdr, &text, &attached, node_id).into_bytes())
+    Ok(rfc822::render(&hdr, &text, &attached, node_id).into_bytes())
 }
 
 #[cfg(test)]

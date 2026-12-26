@@ -134,8 +134,9 @@ impl SftpSession {
     }
 
     async fn build_dir_entries(&self, path: &Path) -> Result<Vec<File>, StatusCode> {
-        let listed =
-            files::list(&self.messages, path, self.requester).await.map_err(|e| refused(&e))?;
+        let listed = files::list(&self.messages, path, self.requester, &self.node_id)
+            .await
+            .map_err(|e| refused(&e))?;
         let here = [File::new(".", Self::dir_attrs()), File::new("..", Self::dir_attrs())];
         Ok(here
             .into_iter()
@@ -144,7 +145,7 @@ impl SftpSession {
     }
 
     async fn path_attrs(&self, path: &Path) -> Result<FileAttributes, StatusCode> {
-        files::stat(&self.messages, path, self.requester)
+        files::stat(&self.messages, path, self.requester, &self.node_id)
             .await
             .map(Self::attrs)
             .map_err(|e| refused(&e))

@@ -249,3 +249,12 @@ The length of a file in base64 follows from its size, which is in the
 message's header.  `rfc822::size` uses this to give the size of the text
 without the files themselves, so that a list of a mailbox with its sizes
 reads each body but no attachment.
+
+The body does have to be read.  Its stored length is not the length that is
+sent: a character that is not UTF-8 is sent as U+FFFD, the header declares
+a character set only for a body that is not ASCII, and IMAP and POP3 end
+each line with CR LF.  `ftp` and `sftp` therefore read the body of every
+message in a directory that a client lists, as `pop3` does at a login, and
+the size in the listing is the number of octets that reading the file
+gives.  A message that is gone by the time its body is read is left out of
+the listing.

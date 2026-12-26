@@ -6,7 +6,7 @@ use std::slice;
 use messagesd_client::message::{self, Requester};
 use messagesd_client::{Error, Refusal};
 
-use super::{Kind, VPath, classify_path, stat};
+use super::{VPath, classify_path, directory_of};
 
 #[derive(Debug, thiserror::Error)]
 pub enum NotChanged {
@@ -79,7 +79,9 @@ pub async fn move_file(
     let VPath::Area(into) = dst.parent().map_or(VPath::NotFound, classify_path) else {
         return Err(NotChanged::NoSuchDirectory);
     };
-    if let Ok(Kind::Dir) = stat(messages, dst, requester).await {
+    if let VPath::Area(area) = classify_path(dst)
+        && directory_of(messages, &area, &requester).await?.is_some()
+    {
         return Err(NotChanged::AlreadyThere);
     }
     messages.move_to(slice::from_ref(&name), &into, requester).await?;

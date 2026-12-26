@@ -282,7 +282,7 @@ impl StorageBackend<User> for Storage {
         _user: &User,
         path: P,
     ) -> storage::Result<Self::Metadata> {
-        let kind = files::stat(&self.messages, path.as_ref(), self.requester).await;
+        let kind = files::stat(&self.messages, path.as_ref(), self.requester, &self.node_id).await;
         Ok(Meta::of(kind.map_err(refused)?, self.opened))
     }
 
@@ -291,7 +291,8 @@ impl StorageBackend<User> for Storage {
         _user: &User,
         path: P,
     ) -> storage::Result<Vec<Fileinfo<PathBuf, Self::Metadata>>> {
-        let entries = files::list(&self.messages, path.as_ref(), self.requester).await;
+        let entries =
+            files::list(&self.messages, path.as_ref(), self.requester, &self.node_id).await;
         Ok(entries
             .map_err(refused)?
             .into_iter()
@@ -373,7 +374,7 @@ impl StorageBackend<User> for Storage {
         _user: &User,
         path: P,
     ) -> storage::Result<()> {
-        match files::stat(&self.messages, path.as_ref(), self.requester).await {
+        match files::stat(&self.messages, path.as_ref(), self.requester, &self.node_id).await {
             Ok(files::Kind::Dir) => Ok(()),
             Err(error @ files::NotServed::Store(_)) => Err(refused(error)),
             Ok(files::Kind::File { .. }) | Err(_) => Err(refused(files::NotServed::NotADirectory)),
