@@ -956,7 +956,7 @@ mod tests {
         }
         for line in ["DATA", "Subject: Once", "", "A message", "."] {
             let actions = conn.session.process_line(line);
-            conn.execute(&actions).await.unwrap();
+            assert_eq!(conn.execute(&actions).await.unwrap(), ControlFlow::Continue(()));
         }
         assert_eq!(ts.store.messages.all_headers().unwrap().len(), 1);
     }

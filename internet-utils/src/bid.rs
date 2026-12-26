@@ -42,8 +42,8 @@ pub async fn stored(
 mod tests {
     use jiff::Timestamp;
     use urf::station;
+    use urf_mail::message::Origin;
     use urf_mail::message::testing::{originator, station as to};
-    use urf_mail::message::{self, Origin};
 
     use super::*;
 
