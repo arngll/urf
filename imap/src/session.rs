@@ -311,12 +311,6 @@ mod tests {
     }
 
     #[test]
-    fn the_next_uid_follows_the_last_message() {
-        assert_eq!(uid_next(&[]), NonZeroU32::MIN);
-        assert_eq!(uid_next(&[test_msg(10), test_msg(30)]).get(), 31);
-    }
-
-    #[test]
     fn the_first_unseen_message_is_named_by_sequence_number() {
         assert_eq!(first_unseen(&[]), None);
         assert_eq!(first_unseen(&[read(test_msg(10)), read(test_msg(20))]), None);
@@ -488,9 +482,9 @@ mod tests {
         let hdr = test_message("W1AW", "N7LEM", "Hello");
         store.create_message(hdr, "body text").await.unwrap();
 
-        let msgs = load_mailbox(&store, &who("N7LEM"), &area("/N7LEM")).await.unwrap();
+        let mailbox = load_mailbox(&store, &who("N7LEM"), &area("/N7LEM")).await.unwrap();
         assert_eq!(
-            msgs,
+            mailbox.messages,
             [MailboxMessage {
                 uid: NonZeroU32::MIN,
                 header: message::Header {
@@ -509,11 +503,9 @@ mod tests {
             store.create_message(test_message("W1AW", to, "Hello"), "body").await.unwrap();
         }
         store.kill_message(message::Id(4), Requester::Station).await.unwrap();
-        let msgs = load_mailbox(&store, &who("N7LEM"), &area("/N7LEM")).await.unwrap();
-        let uids: Vec<(u32, message::Id)> =
-            msgs.iter().map(|msg| (msg.uid.get(), msg.header.id)).collect();
-        assert_eq!(uids, [(1, message::Id(2)), (3, message::Id(5))]);
-        assert_eq!(uid_next(&msgs).get(), 4);
+        let mailbox = load_mailbox(&store, &who("N7LEM"), &area("/N7LEM")).await.unwrap();
+        assert_eq!(uids(&mailbox.messages), [(1, message::Id(2)), (3, message::Id(5))]);
+        assert_eq!(mailbox.uid_next.get(), 4);
     }
 
     #[tokio::test]
@@ -534,17 +526,16 @@ mod tests {
             store.create_message(sent, "body").await.unwrap();
         }
         store.kill_message(message::Id(2), Requester::Station).await.unwrap();
-        let msgs = load_mailbox(&store, &who("N7LEM"), &area("/N7LEM/SENT")).await.unwrap();
-        let uids: Vec<(u32, message::Id)> =
-            msgs.iter().map(|msg| (msg.uid.get(), msg.header.id)).collect();
-        assert_eq!(uids, [(2, message::Id(3)), (3, message::Id(5)), (4, message::Id(6))]);
-        assert_eq!(uid_next(&msgs).get(), 5);
-        assert_eq!(unseen(&msgs), 0);
+        let sent = load_mailbox(&store, &who("N7LEM"), &area("/N7LEM/SENT")).await.unwrap();
+        assert_eq!(
+            uids(&sent.messages),
+            [(2, message::Id(3)), (3, message::Id(5)), (4, message::Id(6))]
+        );
+        assert_eq!(sent.uid_next.get(), 5);
+        assert_eq!(unseen(&sent.messages), 0);
         let inbox = load_mailbox(&store, &who("N7LEM"), &area("/N7LEM")).await.unwrap();
-        let uids: Vec<(u32, message::Id)> =
-            inbox.iter().map(|msg| (msg.uid.get(), msg.header.id)).collect();
-        assert_eq!(uids, [(1, message::Id(1)), (2, message::Id(6))]);
-        assert_eq!(unseen(&inbox), 2);
+        assert_eq!(uids(&inbox.messages), [(1, message::Id(1)), (2, message::Id(6))]);
+        assert_eq!(unseen(&inbox.messages), 2);
     }
 
     #[tokio::test]
@@ -555,9 +546,9 @@ mod tests {
         hdr.msg_type = message::Type::Bulletin;
         store.create_message(hdr, "wx data").await.unwrap();
 
-        let msgs = load_mailbox(&store, &who("N7LEM"), &area("/WX")).await.unwrap();
+        let mailbox = load_mailbox(&store, &who("N7LEM"), &area("/WX")).await.unwrap();
         assert_eq!(
-            msgs,
+            mailbox.messages,
             [MailboxMessage {
                 uid: NonZeroU32::MIN,
                 header: message::Header {
@@ -599,14 +590,17 @@ mod tests {
             store.create_message(new, "body").await.unwrap();
         }
         let inbox = load_mailbox(&store, &who("N7LEM"), &area("/N7LEM")).await.unwrap();
-        assert_eq!(uids(&inbox), [(1, message::Id(1)), (2, message::Id(2)), (4, message::Id(5))]);
+        assert_eq!(
+            uids(&inbox.messages),
+            [(1, message::Id(1)), (2, message::Id(2)), (4, message::Id(5))]
+        );
     }
 
     #[tokio::test]
     async fn another_users_area_has_only_what_the_user_may_read() {
         let store = store_with_bulletins_to(&["K1ABC"]).await;
         store.create_message(test_message("W1AW", "K1ABC", "Private"), "body").await.unwrap();
-        let msgs = load_mailbox(&store, &who("N7LEM"), &area("/K1ABC")).await.unwrap();
-        assert_eq!(uids(&msgs), [(1, message::Id(1))]);
+        let mailbox = load_mailbox(&store, &who("N7LEM"), &area("/K1ABC")).await.unwrap();
+        assert_eq!(uids(&mailbox.messages), [(1, message::Id(1))]);
     }
 }

@@ -13,6 +13,7 @@ use urf_mail::message::{self, Selection};
 
 use super::*;
 use crate::fwd_history::{DestinationHistory, Outcome, PartnerStats};
+use crate::message::AreaListing;
 use crate::traffic::Refused;
 
 fn moment() -> impl Strategy<Value = Timestamp> {
@@ -195,6 +196,18 @@ proptest! {
     }
 
     #[test]
+    fn every_listing_of_an_area_reads_back_as_it_was(
+        next_number in number(),
+        entries in prop::collection::vec((names(), headers()), 0..4),
+    ) {
+        let entries =
+            entries.into_iter().map(|(name, header)| message::Entry { name, header }).collect();
+        let sent = AreaListing { next_number, entries };
+        let received = over_the_wire(&filing::area_listing(&sent));
+        prop_assert_eq!(filing::read_area_listing(received), Ok(sent));
+    }
+
+    #[test]
     fn every_selection_reads_back_as_it_was(sent in selections()) {
         let received = over_the_wire(&selection(&sent));
         prop_assert_eq!(read_selection(received), Ok(sent));
@@ -218,6 +231,9 @@ proptest! {
         }
         if let Ok(message) = v1::Entry::decode(bytes.as_slice()) {
             let _ = read_entry(message);
+        }
+        if let Ok(message) = v1::ListAreaReply::decode(bytes.as_slice()) {
+            let _ = filing::read_area_listing(message);
         }
         if let Ok(message) = v1::Selection::decode(bytes.as_slice()) {
             let _ = read_selection(message);

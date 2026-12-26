@@ -404,3 +404,70 @@ async fn mail_the_user_sent_is_seen_in_a_mailbox_they_made_and_not_marked_read()
     );
     assert_eq!(read_at(&ts, id).await, None);
 }
+
+fn selected_empty(uid_next: u32) -> String {
+    format!(
+        "* 0 EXISTS\r\n\
+         * 0 RECENT\r\n\
+         * FLAGS (\\Seen \\Deleted)\r\n\
+         * OK [UIDVALIDITY 1] UIDs valid\r\n\
+         * OK [UIDNEXT {uid_next}] Predicted next UID\r\n\
+         * OK [PERMANENTFLAGS (\\Seen \\Deleted)] Permanent flags\r\n"
+    )
+}
+
+#[tokio::test]
+async fn the_next_uid_stays_when_the_last_message_of_a_mailbox_is_expunged() {
+    let (ts, _cancel) = testkit::messagesd::spawn_station();
+    create_message(&ts).await;
+    create_message(&ts).await;
+    let mut conn = connection(&ts).await;
+    assert_eq!(
+        answer(&mut conn, "A2 STATUS INBOX (UIDNEXT)").await,
+        "* STATUS INBOX (UIDNEXT 3)\r\nA2 OK STATUS completed\r\n"
+    );
+    for (seq, left) in [(2, 1), (1, 0)] {
+        answer(&mut conn, &format!("A3 STORE {seq} +FLAGS (\\Deleted)")).await;
+        assert_eq!(
+            answer(&mut conn, "A4 EXPUNGE").await,
+            format!("* {seq} EXPUNGE\r\nA4 OK EXPUNGE completed\r\n")
+        );
+        assert_eq!(
+            answer(&mut conn, "A5 STATUS INBOX (MESSAGES UIDNEXT)").await,
+            format!("* STATUS INBOX (MESSAGES {left} UIDNEXT 3)\r\nA5 OK STATUS completed\r\n")
+        );
+    }
+    assert_eq!(
+        answer(&mut conn, "A6 SELECT INBOX").await,
+        format!("{}A6 OK [READ-WRITE] SELECT completed\r\n", selected_empty(3))
+    );
+    create_message(&ts).await;
+    assert_eq!(answer(&mut conn, "A7 NOOP").await, "* 1 EXISTS\r\nA7 OK NOOP completed\r\n");
+    assert_eq!(
+        answer(&mut conn, "A8 FETCH 1 (UID)").await,
+        "* 1 FETCH (UID 3)\r\nA8 OK FETCH completed\r\n"
+    );
+}
+
+#[tokio::test]
+async fn the_next_uid_stays_when_the_last_message_of_a_mailbox_is_moved_out() {
+    let (ts, _cancel) = testkit::messagesd::spawn_station();
+    create_message(&ts).await;
+    let mut conn = connection(&ts).await;
+    make(&mut conn, "Trash").await;
+    answer(&mut conn, "A2 MOVE 1 Trash").await;
+    assert_eq!(
+        answer(&mut conn, "A3 SELECT INBOX").await,
+        format!("{}A3 OK [READ-WRITE] SELECT completed\r\n", selected_empty(2))
+    );
+    answer(&mut conn, "A4 SELECT Trash").await;
+    answer(&mut conn, "A5 MOVE 1 INBOX").await;
+    assert_eq!(
+        answer(&mut conn, "A6 SELECT Trash").await,
+        format!("{}A6 OK [READ-WRITE] SELECT completed\r\n", selected_empty(2))
+    );
+    assert_eq!(
+        answer(&mut conn, "A7 STATUS Trash (UIDNEXT)").await,
+        "* STATUS Trash (UIDNEXT 2)\r\nA7 OK STATUS completed\r\n"
+    );
+}

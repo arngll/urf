@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: ISC
 
-use messagesd_client::message::{AreaCounts, Requester};
+use messagesd_client::message::{AreaCounts, AreaListing, Requester};
 use urf_mail::message::Type;
 use urf_mail::message::testing::area;
 
@@ -44,6 +44,26 @@ async fn a_user_makes_an_area_files_in_it_empties_it_and_removes_it() {
     assert!(discarded.killed);
     messages.remove_area(&saved, kz2x()).await.unwrap();
     assert_eq!(messages.made_areas(&who("KZ2X"), kz2x()).await.unwrap(), []);
+}
+
+#[tokio::test]
+async fn an_area_is_listed_with_the_number_it_gives_next() {
+    let messages = mail_for_kz2x().await;
+    let listed = messages.list_area(&area("KZ2X"), kz2x()).await.unwrap();
+    let header = messages.get_header(message::Id(1), kz2x()).await.unwrap().unwrap();
+    assert_eq!(
+        listed,
+        AreaListing {
+            next_number: message::Number::new(2).unwrap(),
+            entries: vec![message::Entry { name: name("KZ2X/1"), header }],
+        }
+    );
+    messages.kill_message(message::Id(1), kz2x()).await.unwrap();
+    let listed = messages.list_area(&area("KZ2X"), kz2x()).await.unwrap();
+    assert_eq!(
+        listed,
+        AreaListing { next_number: message::Number::new(2).unwrap(), entries: Vec::new() }
+    );
 }
 
 #[tokio::test]

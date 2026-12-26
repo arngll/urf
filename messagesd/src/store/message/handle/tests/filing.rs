@@ -205,6 +205,39 @@ fn a_number_in_a_made_area_is_not_given_again_when_its_message_leaves_or_the_are
     assert_eq!(store.get_named(&name("KZ2X/SAVED/1")).unwrap(), None);
 }
 
+fn listed(store: &Handle, path: &str) -> (u32, Vec<String>) {
+    let listed = store.list_area(&area(path), user("KZ2X"), NOW).unwrap();
+    let names: Vec<message::Name> = listed.entries.into_iter().map(|entry| entry.name).collect();
+    (listed.next_number.get(), shown(&names))
+}
+
+#[test]
+fn an_areas_next_number_stays_when_its_last_message_leaves_or_is_killed() {
+    let store = mail_for_kz2x();
+    assert_eq!(listed(&store, "KZ2X/SAVED"), (1, vec![]));
+    assert_eq!(listed(&store, "KZ2X"), (3, vec!["/KZ2X/1".to_owned(), "/KZ2X/2".to_owned()]));
+    move_to(&store, "KZ2X/2", "KZ2X/SAVED").unwrap();
+    assert_eq!(listed(&store, "KZ2X/SAVED"), (2, vec!["/KZ2X/SAVED/1".to_owned()]));
+    assert_eq!(listed(&store, "KZ2X"), (3, vec!["/KZ2X/1".to_owned()]));
+    store.kill_message(message::Id(1)).unwrap();
+    assert_eq!(listed(&store, "KZ2X"), (3, vec![]));
+    assert_eq!(move_to(&store, "KZ2X/SAVED/1", "KZ2X").unwrap(), ["/KZ2X/3"]);
+    assert_eq!(listed(&store, "KZ2X/SAVED"), (2, vec![]));
+}
+
+#[test]
+fn an_area_that_never_had_a_message_gives_the_number_one_next() {
+    let store = mail_for_kz2x();
+    assert_eq!(listed(&store, "DX"), (1, vec![]));
+}
+
+#[test]
+fn an_area_lists_only_what_the_user_may_read_and_the_number_that_it_gives_next() {
+    let store = mail_for_kz2x();
+    send(&store, Personal, "W1AW", "K1ABC");
+    assert_eq!(listed(&store, "K1ABC"), (3, vec!["/K1ABC/1".to_owned()]));
+}
+
 #[test]
 fn a_message_that_was_moved_out_of_an_area_its_header_gives_it_can_be_moved_back() {
     let store = mail_for_kz2x();

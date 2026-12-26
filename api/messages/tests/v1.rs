@@ -190,6 +190,11 @@ fn the_requests_about_the_areas_a_user_makes_and_what_is_filed_in_them_keep_ever
     round_trip(&v1::ListMadeAreasReply {
         areas: vec![v1::AreaCounts { area: saved(), count: 3, new: 2 }],
     });
+    round_trip(&v1::ListAreaRequest { area: saved(), requester: requester.clone() });
+    round_trip(&v1::ListAreaReply {
+        next_number: 9,
+        entries: vec![v1::Entry { place: Some(place("/KZ2X/SAVED", 7)), header: None }],
+    });
     let places = vec![place("/WX", 4), place("/KZ2X", 7)];
     round_trip(&v1::FileRequest {
         places: places.clone(),
