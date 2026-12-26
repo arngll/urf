@@ -76,9 +76,9 @@ use splice::{Answer, Splice, Unanswered};
 
 /// A link with this much waiting for it is pressed: the sessions of
 /// the calls on it are not read until it drains.  What waits is never
-/// dropped; what may join it is bounded upstream, data by each call's
-/// window and control by one clear or refusal per call or channel.
+/// dropped.
 const LINK_HIGH_WATER: usize = 64;
+const LINK_LIMIT: usize = 1024;
 /// How many pieces a call holds for its window before its session's
 /// requests are left waiting.
 const CALL_QUEUE: usize = 8;
@@ -599,6 +599,7 @@ impl Rose {
     fn tend(&mut self) {
         self.poll_links();
         self.flush_all();
+        self.give_up_overfull_links();
         self.let_go_of_unused();
         self.take_users();
         self.poll_aborts();
@@ -2293,9 +2294,26 @@ impl Rose {
     /// Whether the link to `via` has more waiting for it than the
     /// high-water mark, counting what waits for its restart.
     fn pressed(&self, via: Via<port::Num>) -> bool {
-        self.links.queued(via)
-            + self.links.own(via).map_or(0, protocol::rose::neighbor::Neighbor::waiting)
-            >= LINK_HIGH_WATER
+        self.waiting_for(via) >= LINK_HIGH_WATER
+    }
+
+    fn waiting_for(&self, via: Via<port::Num>) -> usize {
+        self.links.queued(via) + self.links.own(via).map_or(0, Neighbor::waiting)
+    }
+
+    fn give_up_overfull_links(&mut self) {
+        let overfull: Vec<Via<port::Num>> = self
+            .links
+            .owns()
+            .map(|(via, _)| via)
+            .filter(|via| self.waiting_for(*via) > LINK_LIMIT)
+            .collect();
+        for via in overfull {
+            warn!(neighbor = %via.id, port = %via.port, waiting = self.waiting_for(via),
+                "ROSE: a neighbor does not take what it is sent; giving up its link");
+            self.mark_out_of_order(via);
+            self.link_lost(via);
+        }
     }
 
     /// Forget the link to `via`, and mark the neighbor out of order if

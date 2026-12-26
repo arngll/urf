@@ -4206,16 +4206,35 @@ go once it has been quiet for five minutes from then, so that a route
 removed and added again, as `packetctl apply` does to change the order
 of alternates, costs no link.  ROSE
 frames go down the link under PID 0x01; what the link has no room for
-waits for it and is never
-dropped.  What may join the wait is bounded upstream: data by each
-call's window, control by one clear or refusal per call or channel.
-While more than a high-water mark (64) waits for a link, the
-sessions of the calls on it are not read, so a slow link slows its
-callers rather than growing a queue.  The tap is bounded the same
-way from the other side: a frame the tap has no room for is held by
-the link thread, what is behind it fills that link's receive window,
-and the neighbor hears RNR (`link_thread`, `pending_tap`), so no
-ROSE frame is lost between the air and this thread.  A link that closes
+waits for it and is not dropped while the link lasts, since a CLEAR
+REQUEST that went missing would leave a call up at one end only.  While
+more than a high-water mark (64) waits for a link, the sessions of the
+calls on it are not read, so a slow link slows its callers rather than
+growing a queue.
+
+That holds back only what this node's own calls write.  A neighbor whose
+AX.25 receiver stays busy can go on sending packets that are answered,
+such as an INTERRUPT, a RESET REQUEST or a packet with an invalid
+general format identifier, and the far side of a switched call can go on
+sending RR, RNR and INTERRUPT, which are passed to a neighbor that is
+not taking them.  So at most 1024 packets may wait for a link, counting
+those that wait for its restart (`LINK_LIMIT`).  That is a full window
+for each of 146 calls, and 1024 packets of 256 octets take half an hour
+at 1200 baud.  A neighbor with more waiting is out of order, and its
+link is given up as a lost one is (`Rose::give_up_overfull_links`): ROSE
+lets go of the link, which is disconnected unless something else uses
+it, and the calls on it end or go to their next alternatives.  Routing
+passes over the neighbor for the `out-of-order` period, or until it
+opens a link itself.  The limit counts every packet that waits, whatever
+its type, so no packet that a neighbor can cause is outside it.
+
+The tap is bounded the same way from the other side: a frame the tap has
+no room for is held by the link thread, what is behind it fills that
+link's receive window, and the neighbor hears RNR (`link_thread`,
+`pending_tap`), so no ROSE frame is lost between the air and this
+thread.
+
+A link that closes
 ends every call on it as a link failure, but one not yet accepted
 with an alternative left, which is asked of that alternative.
 
