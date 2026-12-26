@@ -392,6 +392,43 @@ mod calling {
         assert_eq!(tokio::time::timeout(WAIT, sending).await.unwrap(), refused);
     }
 
+    fn under(pid: u8, data: Vec<u8>) -> ax25::wire::Under {
+        ax25::wire::Under { pid, data: data.into() }
+    }
+
+    #[tokio::test]
+    async fn a_packet_is_sent_and_received_with_its_pid() {
+        let (double, recorder) = Double::recording();
+        recorder.circuits_as(Some(taking(256)));
+        recorder.figures_as(Some(figures()));
+        let client = client(double).await;
+        let every_pid = Settings::new(vec![ax25::wire::Setting::EveryPid(true)]).unwrap();
+        let asked = ax25::wire::Dial { options: every_pid, ..dial() };
+        let mut circuit = client.call::<Ax25>(name(), asked).await.unwrap();
+        let connects = recorder.connects();
+        let options = connects[0].dial.as_ref().unwrap().options.clone();
+        assert_eq!(options, [v1::ax25::Option::from(ax25::wire::Setting::EveryPid(true))]);
+
+        recorder.send_under(0, under(0xCC, vec![1, 2]));
+        recorder.send_on(0, Bytes::from_static(b"text"));
+        for expected in
+            [Received::Under(under(0xCC, vec![1, 2])), Received::Packet(b"text"[..].into())]
+        {
+            let received = tokio::time::timeout(WAIT, circuit.recv()).await.unwrap();
+            assert_eq!(received, expected);
+        }
+
+        let writer = circuit.writer();
+        writer.send_under(under(0xCD, vec![0x55; 256])).await.unwrap();
+        writer.send(Bytes::from_static(b"text")).await.unwrap();
+        assert_eq!(sizes_written(&recorder, 1).await, [4]);
+        assert_eq!(recorder.written_under(0), [under(0xCD, vec![0x55; 256])]);
+
+        let sending = writer.send_under(under(0xCD, vec![0x55; 257]));
+        let refused = Err(Unsent::TooLarge { length: 257, largest: 256 });
+        assert_eq!(tokio::time::timeout(WAIT, sending).await.unwrap(), refused);
+    }
+
     #[tokio::test]
     async fn a_circuits_status_the_double_has_no_figures_for_is_refused() {
         let (double, recorder) = Double::recording();
