@@ -79,7 +79,7 @@ impl Answerer {
             &self.forward,
             &caller,
             &mut CircuitLink::new(circuit, IDLE),
-            &offer.sid,
+            Some(offer),
             &theirs,
         )
         .await;

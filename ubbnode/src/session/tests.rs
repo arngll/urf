@@ -350,12 +350,23 @@ async fn run_multiple_commands() {
 }
 
 use crate::bbs::BbsConfig;
-use crate::test_util::{config_with_w1aw, spawn_station_with_config};
+use crate::test_util::{TestStation, config_with_w1aw, spawn_station_with_config};
 use messagesd_client::message::Requester;
+use urf_mail::message;
 
 fn make_bbs_session(io: &mut MockIo) -> Session {
     let (ts, _cancel) = spawn_station_with_config(config_with_w1aw());
-    let state = State::new(id("W1AW"), Proven::Nothing, id("N7LEM"), userd::test_util::sessions());
+    session_of_w1aw(&ts, io, Protocol::Ax25, Proven::Nothing)
+}
+
+fn session_of_w1aw(
+    ts: &TestStation,
+    io: &mut MockIo,
+    protocol: Protocol,
+    proven: Proven,
+) -> Session {
+    let state = State::new(id("W1AW"), proven, id("N7LEM"), userd::test_util::sessions())
+        .called_over(protocol);
     let services =
         mode::ServiceHandles { bbs_config: Some(BbsConfig::default()), ..Default::default() };
     let app_modes = ts.app_modes_with(&services, Entry::Node);
@@ -537,6 +548,64 @@ async fn a_sid_at_the_bbs_enters_the_forwarding_protocol() {
             "FQ\r".to_owned(),
         ],
         "our SID, then the prompt, then nothing until the partner's FF, then FQ"
+    );
+}
+
+fn message_waiting_for_w1aw(ts: &TestStation) -> message::Id {
+    let new = message::New {
+        dst: message::testing::station("K1ABC", "GB7XYZ"),
+        ..message::testing::new_message(
+            message::Type::Personal,
+            "N7LEM",
+            "K1ABC",
+            "Hello",
+            message::testing::NOW,
+        )
+    };
+    let waiting = ts.store.messages.create_message(new, "body").unwrap();
+    let w1aw = vec![id("W1AW")];
+    ts.store.messages.enqueue_for_remotes(waiting, w1aw, message::testing::NOW).unwrap();
+    waiting
+}
+
+#[tokio::test]
+async fn a_telnet_caller_who_proved_nothing_is_served_as_no_partner_under_a_partners_callsign() {
+    let (ts, _cancel) = spawn_station_with_config(config_with_w1aw());
+    let waiting = message_waiting_for_w1aw(&ts);
+    let mut io = MockIo::with_input(vec!["BBS", "[FBB-7.00-FHB$]", "FF\r"]);
+    session_of_w1aw(&ts, &mut io, Protocol::Telnet, Proven::Nothing).run().await;
+
+    assert_eq!(
+        io.take_output().await,
+        [
+            "N7LEM > ",
+            "[ubb-0.1.0-FHB$]\nWelcome to the BBS, W1AW.\n1 message, 0 new for you.\n",
+            "W1AW BBS> ",
+            "FQ\r",
+        ]
+    );
+    assert_eq!(ts.store.messages.pending_for_remote(&id("W1AW")).unwrap(), [waiting]);
+}
+
+#[tokio::test]
+async fn a_telnet_caller_who_proved_a_partners_callsign_is_sent_what_waits_for_the_partner() {
+    let (ts, _cancel) = spawn_station_with_config(config_with_w1aw());
+    message_waiting_for_w1aw(&ts);
+    let mut io = MockIo::with_input(vec!["BBS", "[FBB-7.00-FHB$]", "FF\r", "FS -\r"]);
+    let proven = Proven::Callsign(Roles::default());
+    session_of_w1aw(&ts, &mut io, Protocol::Telnet, proven).run().await;
+
+    assert_eq!(
+        io.take_output().await[1..3],
+        [
+            "[ubb-0.1.0-FHBD$]\nWelcome to the BBS, W1AW.\n1 message, 0 new for you.\n",
+            "W1AW BBS>\n",
+        ]
+    );
+    assert_eq!(
+        ts.store.messages.pending_for_remote(&id("W1AW")).unwrap(),
+        [],
+        "the partner was offered the message and refused it"
     );
 }
 

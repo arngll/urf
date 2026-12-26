@@ -561,16 +561,13 @@ mod tests {
         assert_eq!(said(Next::Chat), "chat");
         assert_eq!(said(Next::Abtp), "ABTP");
         assert_eq!(said(Next::Didadit(Box::new(didadit::Transfer::Upload))), "DIDADIT");
-        assert_eq!(
-            said(Next::FbbRelay { ours: SidFlags::default(), theirs: SidFlags::default() }),
-            "FBB"
-        );
+        assert_eq!(said(Next::FbbRelay { partner: None, theirs: SidFlags::default() }), "FBB");
         assert_eq!(said(Next::Call(Called::Netrom { dst: id("N7LEM") })), "call");
     }
 
     #[test]
     fn a_session_is_told_nothing_while_it_forwards_mail_or_transfers_a_file() {
-        let relay = Next::FbbRelay { ours: SidFlags::default(), theirs: SidFlags::default() };
+        let relay = Next::FbbRelay { partner: None, theirs: SidFlags::default() };
         assert_eq!(relay.lines(), Lines::Refused);
         assert_eq!(Next::Abtp.lines(), Lines::Refused);
         assert_eq!(Next::Didadit(Box::new(didadit::Transfer::Upload)).lines(), Lines::Refused);
@@ -584,10 +581,7 @@ mod tests {
     #[test]
     fn next_kind_ephemeral() {
         assert_eq!(Next::Call(Called::Netrom { dst: id("N7LEM") }).kind(), None);
-        assert_eq!(
-            Next::FbbRelay { ours: SidFlags::default(), theirs: SidFlags::default() }.kind(),
-            None
-        );
+        assert_eq!(Next::FbbRelay { partner: None, theirs: SidFlags::default() }.kind(), None);
         assert_eq!(Next::Abtp.kind(), None);
     }
 
@@ -704,7 +698,7 @@ mod tests {
 
         let _mode = cache
             .get_or_create(
-                &Next::FbbRelay { ours: SidFlags::default(), theirs: SidFlags::default() },
+                &Next::FbbRelay { partner: None, theirs: SidFlags::default() },
                 &maker,
                 &modes,
                 &state,

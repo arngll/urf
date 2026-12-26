@@ -100,7 +100,7 @@ mod tests {
 
     fn answering(station: &TestStation) -> FbbRelayMode {
         let theirs = sid::parse_sid("[FBB-7.0.10-FHB$]").unwrap();
-        FbbRelayMode::new(station.mail(), SidFlags::offered_to(None), theirs)
+        FbbRelayMode::new(station.mail(), None, theirs)
     }
 
     #[tokio::test(start_paused = true)]

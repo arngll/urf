@@ -319,6 +319,7 @@ mod tests {
     use urf_forward::fbb::BBS_IDLE_TIME;
     use urf_forward::fbb::lzhuf;
     use urf_forward::fbb::sid;
+    use urf_forward::fbb::sid::Offer;
     use urf_forward::fbb::transfer;
     use urf_mail::Attachment;
     use urf_mail::message;
@@ -342,7 +343,7 @@ mod tests {
         let theirs = sid::parse_sid("[FBB-7.0.10-FHB$]").unwrap();
         partner.send(Bytes::from_static(b"FF\r")).await.unwrap();
         let session = tokio::spawn(async move {
-            answer(&fwd, &remote, &mut ours, &SidFlags::offered_to(None), &theirs).await
+            answer(&fwd, &remote, &mut ours, Some(Offer::to(None)), &theirs).await
         });
 
         assert_eq!(partner.recv().await, Received::Data(Bytes::from_static(b"FQ\r")));
@@ -417,7 +418,7 @@ mod tests {
         let remote = station::Id::parse("VK2DOT").unwrap();
         let theirs = sid::parse_sid("[FBB-7.0.10-FHB$]").unwrap();
         let session = tokio::spawn(async move {
-            answer(&fwd, &remote, &mut ours, &SidFlags::offered_to(None), &theirs).await
+            answer(&fwd, &remote, &mut ours, Some(Offer::to(None)), &theirs).await
         });
         partner
             .send(Bytes::from_static(b"FB P VK2DOT NOAM N7LEM BID456 4 0\rF> 21\r"))
@@ -466,7 +467,7 @@ mod tests {
         let remote = station::Id::parse("VK2DOT").unwrap();
         let theirs = sid::parse_sid("[FBB-7.0.10-FHB$]").unwrap();
         let session = tokio::spawn(async move {
-            answer(&fwd, &remote, &mut ours, &SidFlags::offered_to(None), &theirs)
+            answer(&fwd, &remote, &mut ours, Some(Offer::to(None)), &theirs)
                 .await
                 .map_err(|e| e.to_string())
         });
@@ -639,7 +640,7 @@ mod tests {
         let theirs = sid::parse_sid("[FBB-7.0.10-FHB$]").unwrap();
         partner.send(Bytes::from_static(b"FF\r")).await.unwrap();
         let session = tokio::spawn(async move {
-            answer(&fwd, &remote, &mut ours, &SidFlags::offered_to(None), &theirs).await
+            answer(&fwd, &remote, &mut ours, Some(Offer::to(None)), &theirs).await
         });
 
         assert_eq!(partner.recv().await, Received::Data(Bytes::from_static(b"FQ\r")));
@@ -651,6 +652,26 @@ mod tests {
             ["Forward[VK2DOT-9]: message #1 stays queued: its files cannot go in this session"]
         );
         assert_eq!(client.hadr.destinations().await.unwrap(), []);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_caller_that_is_made_no_partners_offer_is_not_sent_what_waits_for_the_callsign() {
+        let (mut ours, mut caller) = linked(4);
+        let Served { client, stores } = served();
+        let fwd = client.forward(&[]);
+        let remote = station::Id::parse("W1AW").unwrap();
+        let new = new_message(message::Type::Personal, "K1ABC", "N7LEM", "Hello", NOW);
+        let waiting = stores.messages.create_message(new, "body").unwrap();
+        stores.messages.enqueue_for_remotes(waiting, vec![remote], NOW).unwrap();
+        let theirs = sid::parse_sid("[FBB-7.0.10-FHB$]").unwrap();
+        caller.send(Bytes::from_static(b"FF\r")).await.unwrap();
+        let session =
+            tokio::spawn(async move { answer(&fwd, &remote, &mut ours, None, &theirs).await });
+
+        assert_eq!(caller.recv().await, Received::Data(Bytes::from_static(b"FQ\r")));
+        caller.disconnect();
+        assert_eq!(session.await.unwrap().unwrap(), End::PartnerDisconnects);
+        assert_eq!(stores.messages.pending_for_remote(&remote).unwrap(), [waiting]);
     }
 
     #[test]
@@ -798,7 +819,7 @@ mod tests {
         stores.messages.enqueue_for_remotes(queued, vec![remote], NOW).unwrap();
         let theirs = sid::parse_sid("[XYZ-1.0-H$]").unwrap();
 
-        let end = answer(&fwd, &remote, &mut ours, &SidFlags::offered_to(None), &theirs).await;
+        let end = answer(&fwd, &remote, &mut ours, Some(Offer::to(None)), &theirs).await;
 
         assert_eq!(
             end.unwrap_err().to_string(),

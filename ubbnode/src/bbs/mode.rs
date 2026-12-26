@@ -69,6 +69,7 @@ mod tests {
     use crate::session::mode::Next;
     use crate::test_util::{config_with_w1aw, spawn_station_with_config, test_state, w1aw};
     use urf::station::testing::id;
+    use urf::transport::Protocol;
     use urf_forward::fbb::sid;
     use userd_client::auth::Role;
 
@@ -101,7 +102,8 @@ mod tests {
 
         for (caller, prompt) in [("W1AW", "W1AW BBS>\n"), ("KZ2X", "KZ2X BBS> ")] {
             let mut state =
-                State::new(id(caller), Proven::Nothing, id("N7LEM"), userd::test_util::sessions());
+                State::new(id(caller), Proven::Nothing, id("N7LEM"), userd::test_util::sessions())
+                    .called_over(Protocol::Ax25);
             let mut mode = make(&state).await.expect("a BBS");
             let mut io = MockIo::with_input(vec!["/B"]);
             mode.run(io.tty(), &mut state).await;
@@ -363,7 +365,7 @@ mod tests {
         assert_eq!(
             result,
             Some(Leave::To(Next::FbbRelay {
-                ours: sid::SidFlags::offered_to(None),
+                partner: None,
                 theirs: sid::SidFlags::BLOCKED
                     | sid::SidFlags::HIERARCHICAL
                     | sid::SidFlags::COMPRESSED

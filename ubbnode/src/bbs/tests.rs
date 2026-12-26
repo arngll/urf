@@ -77,11 +77,11 @@ impl TestBbs {
     }
 
     pub(super) fn ui(&self, call: &str) -> TextUi {
-        self.ui_for(call, Caller::User)
+        self.ui_for(call, None)
     }
 
-    fn ui_for(&self, call: &str, caller: Caller) -> TextUi {
-        TextUi::new(self.bbs(call), self.users.auth.clone(), caller)
+    fn ui_for(&self, call: &str, partner: Option<Offer>) -> TextUi {
+        TextUi::new(self.bbs(call), self.users.auth.clone(), partner)
     }
 }
 
@@ -1013,17 +1013,14 @@ async fn sysop_welcome() {
 async fn the_prompt_is_a_line_ending_in_the_angle_bracket_linbpq_waits_for_for_a_partner() {
     let t = TestBbs::new();
     assert_eq!(t.ui("N7LEM").prompt(), "N7LEM BBS> ");
-    let partner = Caller::ForwardingPartner(Offer::to(None));
+    let partner = Some(Offer::to(None));
     assert_eq!(t.ui_for("N7LEM", partner).prompt(), "N7LEM BBS>\n");
 }
 
 #[tokio::test]
 async fn a_forwarding_partners_welcome_opens_with_the_sid_it_is_offered() {
     let offer = urf_forward::fbb::sid::parse_sid("[ubb-0.1.0-FHB12$]").unwrap();
-    let partner = Caller::ForwardingPartner(Offer {
-        sid: offer,
-        open_for: std::time::Duration::from_secs(120),
-    });
+    let partner = Some(Offer { sid: offer, open_for: std::time::Duration::from_secs(120) });
     let welcome = TestBbs::new().ui_for("N7LEM", partner).welcome(Proven::Nothing).await;
     let sid = format!("[ubb-{}-FHB12$]\n", env!("CARGO_PKG_VERSION"));
     assert!(welcome.starts_with(&sid), "got: {welcome}");
