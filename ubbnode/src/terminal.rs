@@ -103,11 +103,12 @@ impl Line {
             log::info!("hanging up on {} with output they have not taken: {stopped}", state.id);
         }
         let Self::Circuit(Carried { sender, hearing, over, .. }) = self else { return };
-        sender.disconnect();
-        hearing.abort();
-        if drained.is_ok() {
-            over.cancelled().await;
+        match drained {
+            Ok(_) => sender.disconnect(),
+            Err(_) => sender.abort(),
         }
+        hearing.abort();
+        over.cancelled().await;
     }
 }
 

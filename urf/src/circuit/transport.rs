@@ -40,12 +40,23 @@ pub enum Error {
 #[derive(Debug, Clone, Default)]
 pub(crate) struct Ending {
     closed: CancellationToken,
+    aborted: CancellationToken,
     close: Arc<OnceLock<Close>>,
 }
 
 impl Ending {
     pub(crate) fn disconnect(&self) {
         self.closed.cancel();
+    }
+
+    fn abort(&self) {
+        self.aborted.cancel();
+        self.closed.cancel();
+    }
+
+    #[cfg(feature = "full")]
+    pub(crate) async fn aborted(&self) {
+        self.aborted.cancelled().await;
     }
 
     pub(crate) fn end(&self, close: Close) {
@@ -60,6 +71,7 @@ impl Ending {
     pub(crate) async fn next<T>(&self, queue: &mut mpsc::Receiver<T>) -> Option<T> {
         tokio::select! {
             biased;
+            () = self.aborted.cancelled() => None,
             queued = queue.recv() => queued,
             () = self.closed.cancelled() => queue.try_recv().ok(),
         }
@@ -75,7 +87,7 @@ pub struct Sender {
 
 impl Sender {
     pub fn new(tx: mpsc::Sender<Sent>, closed: CancellationToken) -> Self {
-        Self::ending_with(tx, Ending { closed, close: Arc::default() })
+        Self::ending_with(tx, Ending { closed, ..Ending::default() })
     }
 
     pub(crate) fn ending_with(tx: mpsc::Sender<Sent>, ending: Ending) -> Self {
@@ -130,6 +142,10 @@ impl Sender {
     /// Tear down the connection.
     pub fn disconnect(&self) {
         self.ending.disconnect();
+    }
+
+    pub fn abort(&self) {
+        self.ending.abort();
     }
 
     pub fn close(&self, close: Close) {

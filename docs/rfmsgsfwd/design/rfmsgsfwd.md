@@ -86,7 +86,7 @@ Before it exits, the program waits until packetd has taken everything that
 was written and says that the circuit is closed.  Exiting sooner
 would cut off the last line of a session.  A partner that has stopped
 acknowledging does not keep the program waiting: once nothing has moved for
-the session's idle time, the program exits all the same
+the session's idle time, the program aborts the circuit and exits
 ([forward-session](../../messagesd/design/forward-session.md), "When a
 Partner Is Quiet").
 

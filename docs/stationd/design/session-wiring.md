@@ -206,19 +206,21 @@ delivered to the program.
 - **packetd.**  `urf::packetd::Protocol` gets each circuit from
   `urf::packet`: from `Handle::dial` for a call the station places, or
   by answering a call that rings at an `Endpoint`.  `adapt`
-  (`urf/src/packetd/circuit.rs`) makes it a `circuit::Circuit` with two
+  (`urf/src/packetd/circuit.rs`) makes it a `circuit::Circuit` with three
   tasks.  One writes what the `Sender` sends to the circuit's `Writer`,
   in packets of the circuit's paclen.  Once the token is canceled or
   the sender dropped, it finishes what was sent before and ends with
-  `Disconnect`.  The other reads the circuit's packets, resets and
-  losses into the `Reader`, and ends the circuit with packetd's reason
-  when packetd says that it has closed.  While the circuit is up, its
-  attachment window is the only queue, apart from the `QUEUE` chunks at
-  most that a `Sender` holds ahead of it, so backpressure comes from
-  packetd's RNR or choke and not from a buffer of ours.  A call handed to
-  a program also comes with an `Outbound`, which tells the program how
-  much of what it sent packetd has accepted, how much the far end has
-  still to acknowledge, and how many times the circuit has been reset.
+  `Disconnect`.  Another reads the circuit's packets, resets and losses
+  into the `Reader`, and ends the circuit with packetd's reason when packetd
+  says that it has closed.  The third passes an abort to packetd.  It is a
+  task of its own because the one that writes may be waiting for a far end
+  that takes nothing.  While the circuit is up, its attachment window is the
+  only queue, apart from the `QUEUE` chunks at most that a `Sender` holds
+  ahead of it, so backpressure comes from packetd's RNR or choke and not
+  from a buffer of ours.  The circuit also has an `Outbound`, which tells the
+  program how much of what it sent packetd has accepted, how much the far
+  end has still to acknowledge, and how many times the circuit has been
+  reset.
 - **The terminals.**  `telnet`, `ssh` and `webd` each have a circuit
   between the caller's connection and the program they start for the
   session, or between the connection and TTY-Link's socket.  The circuit
@@ -260,12 +262,15 @@ has no CTEXT.
 - **User BYE:** the session calls `circuit.disconnect()`, which cancels
   the token.  The writer sends `Disconnect`, and packetd disconnects the
   link.
+- **Abort:** when the far end has taken nothing for the idle limit, the
+  program calls `Sender::abort`.  packetd discards what is queued and closes
+  the circuit at once.
 - **packetd gone:** the circuit ends without a cause from packetd, and
   `recv()` returns `Received::Closed` with `DaemonFailure`.
 
-In every case the session sees the end through `recv()`, and what it had
-written before hanging up is delivered first (packet-api.md, orderly
-disconnect).
+In every case the session sees the end through `recv()`.  What it had
+written before calling `disconnect()` is delivered first (packet-api.md,
+orderly disconnect).
 
 ## Calls in and out
 

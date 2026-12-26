@@ -116,6 +116,8 @@ impl CircuitLink {
         let closed = self.circuit.closed();
         if let Err(idle) = output.unless_idle(&mut self.last_activity, self.idle, closed).await {
             log::info!("hanging up on a partner that has not taken all we sent: {idle}");
+            self.circuit.sender().abort();
+            self.circuit.closed().await;
         }
     }
 }

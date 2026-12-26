@@ -455,7 +455,8 @@ far as it can know what has become of our output.
   (`urf::circuit::Output`), so a read's silence is counted from when our
   output has gone out, and a write fails when nothing has moved for the idle
   time.  `CircuitLink::hang_up` waits for the circuit to close by the same
-  rule.
+  rule, and then aborts it, so that packetd discards what the partner has
+  not taken and closes the circuit at once.
 - The link of a `ubbnode` session follows the session's idle limit, which
   uses the same `Output`
   ([session-modes](../../ubbnode/design/session-modes.md)).

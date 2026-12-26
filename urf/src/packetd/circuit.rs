@@ -33,6 +33,7 @@ pub(super) fn adapt<P: Carries>(circuit: packet::Circuit<P>) -> Adapted {
     tokio::spawn(write(writer.clone(), known, to_send, ending.clone()));
     let over = CancellationToken::new();
     let reading = read(circuit, deliver, leave, ending.clone());
+    tokio::spawn(over.clone().run_until_cancelled_owned(abort(writer.clone(), ending.clone())));
     let is_over = over.clone().drop_guard();
     tokio::spawn(async move {
         reading.await;
@@ -91,6 +92,11 @@ async fn write<P: Carries>(
         }
     }
     writer.disconnect(None).await;
+}
+
+async fn abort<P: Carries>(writer: packet::Writer<P>, ending: Ending) {
+    ending.aborted().await;
+    writer.abort(None).await;
 }
 
 async fn read<P: Carries>(

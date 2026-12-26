@@ -170,6 +170,7 @@ packetd to disconnect the circuit, and exits when packetd reports the
 circuit closed.  A caller who has stopped reading acknowledges nothing, so
 the first wait also ends when no output has moved for the session's idle
 limit ([session-modes](session-modes.md), "When a session is idle").
-`ubbnode` then asks for the disconnect and exits without waiting for the
-circuit to close.  packetd disconnects a circuit only once the far station
-has acknowledged what was written to it, and that may never happen.
+`ubbnode` then aborts the circuit instead, because packetd carries out a
+disconnect only once the far station has acknowledged what was written, and
+that may never happen.  On an abort packetd discards what is queued and
+closes the circuit at once.  `ubbnode` waits for it to close and exits.
