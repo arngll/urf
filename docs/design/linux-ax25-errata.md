@@ -602,7 +602,11 @@ never gets a confirmation, and so may never send another.
 
 **packetd.**  packetd implements INTERRUPT as X.25 describes it.  When
 one arrives for a call of its own in the data transfer state, packetd
-confirms it at once and gives the data to the client.  When a client
+gives the data to the client, and confirms the interrupt once the
+client's circuit has taken it, which is at once unless the client has
+stopped reading.  A second INTERRUPT that arrives before that
+confirmation resets the call with cause local procedure error and
+diagnostic 44.  When a client
 asks to send one, packetd sends it outside the window and the flow
 control of DATA packets, and holds the client's next interrupt until the
 first is confirmed.  An INTERRUPT CONFIRMATION that does not match an

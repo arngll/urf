@@ -4118,10 +4118,7 @@ fn a_second_interrupt_for_a_session_that_is_not_reading_resets_the_call_and_disc
     let (mut rose, r, mut reader) = session_given(8);
     r.sends_octets(&mut rose, &[0x10, 0x01, 0x23, 0x07]);
     r.sends_octets(&mut rose, &[0x10, 0x01, 0x23, 0x08]);
-    assert_eq!(
-        r.heard_octets(),
-        vec![vec![0x10, 0x01, 0x05], vec![0x10, 0x01, 0x1B, 0x05, 0x2C]]
-    );
+    assert_eq!(r.heard_octets(), vec![vec![0x10, 0x01, 0x05], vec![0x10, 0x01, 0x1B, 0x05, 0x2C]]);
 
     assert_eq!(told(&mut reader), pieces_read(&PIECES[..8]));
     let now = rose.now;

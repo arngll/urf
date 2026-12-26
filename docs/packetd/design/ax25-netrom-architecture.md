@@ -2714,8 +2714,12 @@ indications), and the router owns the timers.  Model:
   once full, takes no more; what is sent past that is answered with
   V(R) and our choke, and is the far end's to send again.  A ROSE call
   has nothing to fall back on, PLP never sending a packet twice, so one
-  that has taken 127 since it said RNR is cleared for network
-  congestion (after mod-orphan's PRs 99 and 103).
+  that has taken 127 DATA packets and resets since its session was found
+  to have no room is cleared for network congestion (after mod-orphan's
+  PRs 99 and 103).  A reset counts because the session is told of each
+  one, and a reset clears the RNR condition and not what is kept, so the
+  count goes on across it (`Call::hand_over`).  An interrupt does not
+  count, since only one can wait (`rose::state`, below).
 - **T1.**  From a Jacobson/Karels estimate of the round trip
   (`ax25::timer::JacobsonKarels`), never under `min_rto` (a measured
   round trip of nothing must not make T1 a millisecond), doubled on
@@ -3004,8 +3008,21 @@ confirms nothing, and the session is told remote procedure error with
 the same diagnostic, as X.25 tells the distant DTE.  The reset after a
 reject for every resend goes as DTE originated, diagnostic 0.  Two
 that cross are one reset.
-An INTERRUPT that arrives in Data Transfer is confirmed at once and
-its data handed to the session (`Indication::Interrupt`).  The
+An INTERRUPT that arrives in Data Transfer is handed to the session
+(`Indication::Interrupt`), and confirmed when the session has taken it
+(`Call::confirm_interrupt`): at once when the session has room, and
+otherwise once it has read what came before.  The flow control of data
+does not hold back an interrupt, but in X.25 the next may not be sent
+until the last is confirmed (4.3.7), so at most one waits for each call.
+A second that arrives before the first is confirmed is an error of the
+far end's and resets the call, local procedure error and diagnostic 44.
+A reset, whichever end asks for it, removes the interrupts still in the
+network (4.4.3), and one that is not yet confirmed is still there: it is
+discarded and never confirmed (`Served::reset`).  The data kept for the
+session was acknowledged when it arrived, so it is no longer in the
+network, and the session reads it before it is told of the reset.  An
+interrupt for a session that has let go is confirmed and discarded, so
+that the far end does not wait on it while the goodbye does.  The
 session's own interrupt (`interrupt`) goes as an INTERRUPT whether or
 not the window is full or the far end busy, since X.25 keeps the
 interrupt out of the flow control of data (4.3.7), and while one is
@@ -3025,7 +3042,7 @@ call runs none.  The session's interrupt is refused
 (`InterruptRefused`), and nothing sent, outside Data Transfer, and on
 a call with the `nointerrupts` option
 (`Workarounds::NO_INTERRUPTS`, set by `Rose::params_through`); an INTERRUPT
-that arrives on such a call is confirmed and handed over as on any
+that arrives on such a call is handed over and confirmed as on any
 other.
 REJ, which Linux does not send, is taken as RR plus a resend, and a
 far end that rejects as many times in a row as the modulus has

@@ -1641,10 +1641,13 @@ fn errors_that_reset_the_call_of_a_session_with_no_room_clear_it_past_the_same_l
     let confirmed = Packet { lci: lci(1), body: PacketBody::ResetConfirmation };
     for n in 0..127 {
         assert_eq!(b.on_packet(&bad_nr).indications, vec![INVALID_PR], "reset {n}");
-        assert_eq!(b.on_packet(&confirmed), Effects {
-            timers: Timers { timer: Some(TimerChange::Stop), ..Timers::default() },
-            ..Effects::default()
-        });
+        assert_eq!(
+            b.on_packet(&confirmed),
+            Effects {
+                timers: Timers { timer: Some(TimerChange::Stop), ..Timers::default() },
+                ..Effects::default()
+            }
+        );
     }
     let cleared = b.on_packet(&bad_nr);
     assert_eq!(cleared.transmit, cleared_for_congestion());

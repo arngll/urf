@@ -137,6 +137,10 @@ impl Served {
         !self.pending.is_empty()
     }
 
+    pub(crate) fn interrupt_waits(&self) -> bool {
+        self.pending.iter().any(|what| matches!(what, Received::Interrupt(_)))
+    }
+
     pub(crate) fn progress(&self, progress: session::Progress) {
         if let Some(attachment) = &self.attachment {
             attachment.progress(progress);
@@ -160,7 +164,9 @@ impl Served {
 
     pub(crate) fn reset(&mut self, why: session::Reset) -> Handed {
         let cut_short = self.assembly.cut_short();
-        self.deliver_all(cut_short.into_iter().chain([Received::Reset(why)]))
+        let handed = self.deliver_all(cut_short.into_iter().chain([Received::Reset(why)]));
+        self.pending.retain(|what| !matches!(what, Received::Interrupt(_)));
+        handed
     }
 
     fn deliver_all(&mut self, what: impl IntoIterator<Item = Received>) -> Handed {

@@ -604,6 +604,7 @@ impl Rose {
         self.take_users();
         self.poll_aborts();
         self.deliver_pending();
+        self.confirm_interrupts();
         self.pump_splices();
         self.poll_answers();
         self.quiesce();
@@ -2104,12 +2105,25 @@ impl Rose {
             }
             Indication::Interrupt(data) => {
                 self.hand(key, |served| served.deliver(Received::Interrupt(data)));
+                self.confirm_interrupts();
             }
             Indication::Closed(why) => {
                 let (via, lci) = key;
                 info!(neighbor = %via.id, %lci, %why, "ROSE: call closed");
                 self.call_closed(key, why);
             }
+        }
+    }
+
+    fn confirm_interrupts(&mut self) {
+        let taken: Vec<CallKey> = self
+            .calls
+            .iter()
+            .filter(|(_, s)| s.call.interrupt_unconfirmed() && !s.session.interrupt_waits())
+            .map(|(key, _)| *key)
+            .collect();
+        for key in taken {
+            self.drive(key, Call::confirm_interrupt);
         }
     }
 

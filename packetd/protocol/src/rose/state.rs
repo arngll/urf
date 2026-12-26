@@ -40,7 +40,7 @@ use urf_protocol::seq::{Mod8, Seq, SequenceNumbers};
 /// Modulo-8 sequence numbers.
 const MODULUS: u8 = 8;
 
-const TAKEN_WHILE_BUSY: u8 = 127;
+const KEPT_WITHOUT_ROOM: u8 = 127;
 
 /// The call's timers, Linux's defaults: T1 200 s, T2 and T3 180 s,
 /// the hold-back 5 s, no idle timeout, a window of 7.
@@ -79,6 +79,8 @@ const PACLEN: NonZeroUsize = NonZeroUsize::new(253).unwrap();
 pub const PACKET_TOO_LONG: u8 = 39;
 
 const UNAUTHORIZED_INTERRUPT_CONFIRMATION: u8 = 43;
+
+const UNAUTHORIZED_INTERRUPT: u8 = 44;
 
 pub const INVALID_PS: u8 = 1;
 
@@ -307,7 +309,7 @@ impl Effects {
 ///
 /// The four booleans are independent flags, each set and cleared by
 /// its own event (an acknowledgment owed, the peer busy, this end
-/// busy, the session's goodbye pending); none is a state of another,
+/// busy, an interrupt unconfirmed); none is a state of another,
 /// so they are not an enum.
 #[derive(Debug)]
 pub struct Call {
@@ -325,12 +327,13 @@ pub struct Call {
     ack_pending: bool,
     peer_busy: bool,
     own_busy: bool,
-    taken_while_busy: u8,
+    kept_without_room: Option<u8>,
     /// REJ-driven resends in a row with nothing acknowledged since.
     rejects: u8,
     /// Data the window has not yet taken.
     outbox: VecDeque<Piece>,
     interrupts: Interrupts,
+    interrupt_unconfirmed: bool,
     again: usize,
     sent_again: u64,
     /// The session has said goodbye and the CLEAR REQUEST is waiting
@@ -403,9 +406,10 @@ impl Call {
             rejects: 0,
             peer_busy: false,
             own_busy: false,
-            taken_while_busy: 0,
+            kept_without_room: None,
             outbox: VecDeque::new(),
             interrupts: Interrupts::NoneOut,
+            interrupt_unconfirmed: false,
             again: 0,
             sent_again: 0,
             goodbye: None,
@@ -604,8 +608,9 @@ impl Call {
         let diagnostic = unreadable.diagnostic();
         if unreadable == Unreadable::DeliveryConfirmation {
             let cause = ResetCause::IncompatibleDestination;
-            out.tell(Indication::Reset { cause, diagnostic });
-            self.reset(cause, diagnostic, &mut out);
+            if self.hand_over(Indication::Reset { cause, diagnostic }, &mut out) {
+                self.reset(cause, diagnostic, &mut out);
+            }
         } else {
             self.reset_for_error(diagnostic, &mut out);
         }
@@ -616,17 +621,27 @@ impl Call {
     /// RNR; room again, and it is told RR.
     pub fn room(&mut self, has_room: bool) -> Effects {
         let mut out = Effects::default();
+        self.kept_without_room = if has_room { None } else { self.kept_without_room.or(Some(0)) };
         if self.state != State::DataTransfer || self.own_busy == !has_room {
             return out;
         }
         self.own_busy = !has_room;
-        if has_room {
-            self.taken_while_busy = 0;
-        }
         // Linux says RR on the heartbeat once the buffer drains, and
         // RNR only when an acknowledgment is due; we say both at once.
         self.enquiry_response(&mut out);
         out.timers.timer = Some(TimerChange::Stop);
+        out
+    }
+
+    pub fn interrupt_unconfirmed(&self) -> bool {
+        self.interrupt_unconfirmed
+    }
+
+    pub fn confirm_interrupt(&mut self) -> Effects {
+        let mut out = Effects::default();
+        if std::mem::take(&mut self.interrupt_unconfirmed) {
+            out.transmit.push(self.packet(PacketBody::InterruptConfirmation));
+        }
         out
     }
 
@@ -695,7 +710,10 @@ impl Call {
     fn on_data_transfer(&mut self, packet: &Packet, out: &mut Effects) {
         match &packet.body {
             PacketBody::ResetRequest { cause, diagnostic } => {
-                out.tell(Indication::Reset { cause: *cause, diagnostic: *diagnostic });
+                let reset = Indication::Reset { cause: *cause, diagnostic: *diagnostic };
+                if !self.hand_over(reset, out) {
+                    return;
+                }
                 out.transmit.push(self.packet(PacketBody::ResetConfirmation));
                 self.after_reset(refuses_the_packet(*diagnostic));
                 self.zero();
@@ -708,8 +726,11 @@ impl Call {
             PacketBody::Data { ns, nr, q, more, data } => {
                 self.on_data(DataPacket { ns: *ns, nr: *nr, q: *q, more: *more, data }, out);
             }
+            PacketBody::Interrupt { .. } if self.interrupt_unconfirmed => {
+                self.reset_for_error(UNAUTHORIZED_INTERRUPT, out);
+            }
             PacketBody::Interrupt { data } => {
-                out.transmit.push(self.packet(PacketBody::InterruptConfirmation));
+                self.interrupt_unconfirmed = true;
                 out.timers.idle = self.idle_start();
                 out.tell(Indication::Interrupt(data.clone()));
             }
@@ -779,8 +800,10 @@ impl Call {
         // since, the far end is not following the
         // sequence at all (ukza-1nl.27).
         if self.rejects >= MODULUS {
-            out.tell(Indication::Reset { cause: ResetCause::DteOriginated, diagnostic: 0 });
-            self.reset(ResetCause::DteOriginated, 0, out);
+            let cause = ResetCause::DteOriginated;
+            if self.hand_over(Indication::Reset { cause, diagnostic: 0 }, out) {
+                self.reset(cause, 0, out);
+            }
             return;
         }
         self.rejects += 1;
@@ -788,17 +811,11 @@ impl Call {
     }
 
     fn on_next_data(&mut self, data: Indication, out: &mut Effects) {
-        if self.own_busy {
-            if self.taken_while_busy == TAKEN_WHILE_BUSY {
-                let cause = Cause::NetworkCongestion;
-                self.clear_now(cause, 0, Closed::Local { cause, diagnostic: 0 }, out);
-                return;
-            }
-            self.taken_while_busy += 1;
+        if !self.hand_over(data, out) {
+            return;
         }
         out.timers.idle = self.idle_start();
         self.vr = self.vr.next();
-        out.tell(data);
         // The window full is acknowledged now; else the
         // acknowledgment waits for data to ride on.
         if self.vr.distance_from(self.vl) == self.params.window.get() {
@@ -808,6 +825,17 @@ impl Call {
             self.ack_pending = true;
             out.timers.timer = Some(TimerChange::Start(self.params.hold_back));
         }
+    }
+
+    fn hand_over(&mut self, what: Indication, out: &mut Effects) -> bool {
+        if self.kept_without_room == Some(KEPT_WITHOUT_ROOM) {
+            let cause = Cause::NetworkCongestion;
+            self.clear_now(cause, 0, Closed::Local { cause, diagnostic: 0 }, out);
+            return false;
+        }
+        self.kept_without_room = self.kept_without_room.map(|kept| kept + 1);
+        out.tell(what);
+        true
     }
 
     /// The state's timer ran out: T1 or T2, and the call is cleared,
@@ -932,8 +960,10 @@ impl Call {
     /// An N(R) that acknowledges nothing, or an N(S) out of sequence:
     /// RESET REQUEST, T2.
     fn reset_for_error(&mut self, diagnostic: u8, out: &mut Effects) {
-        out.tell(Indication::Reset { cause: ResetCause::RemoteProcedure, diagnostic });
-        self.reset(ResetCause::LocalProcedure, diagnostic, out);
+        let told = Indication::Reset { cause: ResetCause::RemoteProcedure, diagnostic };
+        if self.hand_over(told, out) {
+            self.reset(ResetCause::LocalProcedure, diagnostic, out);
+        }
     }
 
     fn reset(&mut self, cause: ResetCause, diagnostic: u8, out: &mut Effects) {
@@ -967,6 +997,7 @@ impl Call {
     fn clear_queues(&mut self, out: &mut Effects) {
         self.outbox.clear();
         self.again = 0;
+        self.interrupt_unconfirmed = false;
         self.window.restart();
         if self.goodbye.take().is_some() {
             out.timers.goodbye = Some(TimerChange::Stop);
@@ -975,6 +1006,7 @@ impl Call {
 
     fn zero(&mut self) {
         self.interrupts = Interrupts::NoneOut;
+        self.interrupt_unconfirmed = false;
         self.rejects = 0;
         self.window.restart();
         self.vr = Seq::zero(Mod8);
