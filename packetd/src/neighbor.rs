@@ -140,7 +140,7 @@ pub(crate) trait Linked<T> {
 
     fn relink_due(&mut self) {
         let now = self.now();
-        for via in self.links().relinks_due(now) {
+        while let Some(via) = self.links().take_relink_due(now) {
             self.place_kept(via, Some(RELINK_TRIES));
         }
     }
@@ -301,8 +301,8 @@ impl<T> Links<T> {
         self.relinks.next()
     }
 
-    fn relinks_due(&mut self, now: Instant) -> Vec<Via<port::Num>> {
-        self.relinks.expired(now)
+    fn take_relink_due(&mut self, now: Instant) -> Option<Via<port::Num>> {
+        self.relinks.take_due(now)
     }
 
     pub(crate) fn key(&self, via: Via<port::Num>) -> LinkKey {

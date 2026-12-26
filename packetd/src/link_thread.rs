@@ -2773,7 +2773,7 @@ impl LinkThread {
     }
 
     fn fire_expired_timers(&mut self) {
-        for timer_id in self.timing.timers.expired(self.timing.now, self.held()) {
+        while let Some(timer_id) = self.timing.timers.take_due(self.timing.now, self.held()) {
             crate::metrics::record_timer_fire(&self.port_name, timer_id);
             debug!(
                 port = %self.port_name, remote = %self.key.remote, local = %self.key.local,

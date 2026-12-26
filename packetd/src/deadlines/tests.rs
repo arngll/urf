@@ -12,6 +12,10 @@ impl Deadlines {
     pub(crate) fn len(&self) -> usize {
         self.0.iter().flatten().count()
     }
+
+    fn all_due(&mut self, now: Instant, held: &[TimerId]) -> Vec<TimerId> {
+        std::iter::from_fn(|| self.take_due(now, held)).collect()
+    }
 }
 
 fn ms(n: u64) -> Duration {
@@ -28,8 +32,8 @@ fn a_timer_started_again_has_the_new_deadline_and_no_other() {
     assert_eq!(deadlines.at(TimerId::T1), Some(now + ms(300)));
     assert_eq!(deadlines.next_but(&[]), Some(now + ms(300)));
 
-    assert_eq!(deadlines.expired(now + ms(150), &[]), vec![], "the old deadline is gone");
-    assert_eq!(deadlines.expired(now + ms(300), &[]), vec![TimerId::T1]);
+    assert_eq!(deadlines.all_due(now + ms(150), &[]), vec![], "the old deadline is gone");
+    assert_eq!(deadlines.all_due(now + ms(300), &[]), vec![TimerId::T1]);
     assert!(deadlines.is_empty(), "fired, so no longer running");
 }
 
@@ -42,7 +46,7 @@ fn what_is_due_fires_earliest_first_and_the_rest_keep_running() {
     deadlines.set(TimerId::T2, now + ms(500));
     assert_eq!(deadlines.next_but(&[]), Some(now + ms(50)));
     assert_eq!(
-        deadlines.expired(now + ms(100), &[]),
+        deadlines.all_due(now + ms(100), &[]),
         vec![TimerId::T3, TimerId::T1],
         "earliest first, whatever the timer"
     );
@@ -56,7 +60,7 @@ fn two_due_at_once_fire_in_a_fixed_order() {
     let mut deadlines = Deadlines::default();
     deadlines.set(TimerId::Lifetime, now);
     deadlines.set(TimerId::T1, now);
-    assert_eq!(deadlines.expired(now, &[]), vec![TimerId::T1, TimerId::Lifetime]);
+    assert_eq!(deadlines.all_due(now, &[]), vec![TimerId::T1, TimerId::Lifetime]);
 }
 
 #[test]
@@ -78,9 +82,9 @@ fn a_held_timer_stays_due_while_the_others_fire() {
     let mut deadlines = Deadlines::default();
     deadlines.set(TimerId::T1, now);
     deadlines.set(TimerId::T2, now);
-    assert_eq!(deadlines.expired(now, &[TimerId::T1]), vec![TimerId::T2]);
+    assert_eq!(deadlines.all_due(now, &[TimerId::T1]), vec![TimerId::T2]);
     assert_eq!(deadlines.at(TimerId::T1), Some(now), "held, not consumed");
-    assert_eq!(deadlines.expired(now, &[]), vec![TimerId::T1]);
+    assert_eq!(deadlines.all_due(now, &[]), vec![TimerId::T1]);
 }
 
 #[test]

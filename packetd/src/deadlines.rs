@@ -65,24 +65,21 @@ impl Deadlines {
         }
     }
 
-    /// The timers due by `now`, earliest first and no longer running
+    /// The earliest timer due by `now`, no longer running
     /// -- except those in `held`, which stay due: a timer paused while
     /// the channel is busy is not consumed by the pause.
     ///
     /// Two due at the same instant fire in the order of [`TIMERS`],
     /// which is the order the store keeps them, so it is the same
     /// every time.
-    pub(crate) fn expired(&mut self, now: Instant, held: &[TimerId]) -> Vec<TimerId> {
-        let mut due: Vec<(Instant, TimerId)> = TIMERS
+    pub(crate) fn take_due(&mut self, now: Instant, held: &[TimerId]) -> Option<TimerId> {
+        let (_, id) = TIMERS
             .into_iter()
             .filter(|id| !held.contains(id))
             .filter_map(|id| self.at(id).filter(|at| *at <= now).map(|at| (at, id)))
-            .collect();
-        due.sort_by_key(|(at, _)| *at);
-        for (_, id) in &due {
-            self.cancel(*id);
-        }
-        due.into_iter().map(|(_, id)| id).collect()
+            .min_by_key(|(at, _)| *at)?;
+        self.cancel(id);
+        Some(id)
     }
 }
 

@@ -1605,7 +1605,7 @@ impl Router {
 
     fn fire_timers(&mut self) {
         let now = self.now;
-        for timer in self.timers.expired(now) {
+        while let Some(timer) = self.timers.take_due(now) {
             debug!(?timer, "timer fired");
             match timer {
                 Timer::T1(id) => self.drive(id, |c| c.t1_expired(now)),

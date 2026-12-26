@@ -8,6 +8,10 @@ impl<T: Copy + Ord> Timers<T> {
         debug_assert_eq!(self.by_deadline.len(), self.of.len());
         self.by_deadline.len()
     }
+
+    fn all_due(&mut self, now: Instant) -> Vec<T> {
+        std::iter::from_fn(|| self.take_due(now)).collect()
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -43,7 +47,7 @@ fn a_timers_deadline_is_known_while_it_runs() {
     assert_eq!(timers.deadline(Timer::T2(1)), None);
     timers.cancel(Timer::T1(1));
     assert_eq!(timers.deadline(Timer::T1(1)), None);
-    assert_eq!(timers.expired(now + secs(7)), vec![Timer::T1(2)]);
+    assert_eq!(timers.all_due(now + secs(7)), vec![Timer::T1(2)]);
     assert_eq!(timers.deadline(Timer::T1(2)), None);
 }
 
@@ -59,7 +63,7 @@ fn timers_fire_in_deadline_order_and_one_set_again_is_moved_or_stopped() {
     assert_eq!(timers.len(), 3, "set again: moved, not doubled");
     timers.change(Timer::T2(1), Some(TimerChange::Stop), now);
     assert_eq!(timers.len(), 2);
-    assert_eq!(timers.expired(now + secs(5)), vec![Timer::T1(1)]);
+    assert_eq!(timers.all_due(now + secs(5)), vec![Timer::T1(1)]);
     assert_eq!(timers.next(), Some(now + secs(10)));
     timers.change(Timer::Broadcast, Some(TimerChange::Stop), now);
     assert_eq!(timers.next(), None);
@@ -73,8 +77,8 @@ fn two_due_at_once_fire_in_the_order_they_were_set() {
     timers.change(Timer::T2(2), Some(TimerChange::Start(secs(1))), now);
     timers.change(Timer::T1(2), Some(TimerChange::Start(secs(1))), now);
     timers.change(Timer::Broadcast, None, now);
-    assert_eq!(timers.expired(now + secs(1)), vec![Timer::T2(2), Timer::T1(2)]);
-    assert_eq!(timers.expired(now + secs(1)), vec![], "fired, so no longer running");
+    assert_eq!(timers.all_due(now + secs(1)), vec![Timer::T2(2), Timer::T1(2)]);
+    assert_eq!(timers.all_due(now + secs(1)), vec![], "fired, so no longer running");
 }
 
 #[test]

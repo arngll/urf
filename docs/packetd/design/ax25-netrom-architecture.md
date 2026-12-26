@@ -4042,8 +4042,9 @@ Every timer key, here and on a port, takes either a bare integer of
 seconds or a string with units as jiff reads them (urf::kdl's one
 duration grammar):
 `kill-timeout "10m"`, `t1 "2s"`, `ack-delay "250ms"`,
-`broadcast-interval "1h30m"`.  An interval that repeats must be greater
-than zero, or it would be due again as soon as it had passed, so
+`broadcast-interval "1h30m"`.  An interval whose timer starts itself again
+must be greater than zero, or it would be due again as soon as it had
+passed, so
 `broadcast-interval`, `negative-delay`, `positive-delay`, `rif-interval`
 and a port's `beacon-interval` are refused at zero where the file is read
 (`repeat_interval`).  A
@@ -4164,11 +4165,21 @@ the digipeaters the client gives for that side.  Data goes to the
 session while it has room and is kept, with the far end told RNR,
 while it has none; a session that lets go clears the call.  The
 call's timer, its idle timer and its goodbye's timer, and each
-neighbor's T0, are kept here.  Of those due in one wake the earliest is
-fired, and what is due is asked again before the next is
-(`Timers::take_due`), so a timer that the first one stopped or started
-again does not fire.  A hold-back due in the wake that clears a call is
-such a timer: it is the call's one timer, which the clear starts as T3.
+neighbor's T0, are kept here.
+
+**Timers due in one wake.**  Of those due in one wake the earliest is
+fired, and what is due is asked again before the next is, so a timer that
+the first one stopped or started again does not fire.  This holds for the
+ROSE switch and the router (`Timers::take_due`), for the neighbors to be
+linked to again, and for a link thread (`Deadlines::take_due`).  On ROSE a
+hold-back due in the wake that clears a call is such a timer: it is the
+call's one timer, which the clear starts as T3.  On NET/ROM it is T2, when
+what T1 sends again carries the acknowledgment that T2 would send.  On
+AX.25 it is the frame lifetime, when T1's last try gives up a link that was
+asked for again after an FRMR: the lifetime then starts over, at twice its
+length, to wait out late answers.  Each pass ends because it compares with
+one time throughout, and no timer that starts itself again runs for zero
+(urf-ln5.19.39, urf-ln5.61, urf-ln5.63).
 
 **The session interface.**  An endpoint is bound to one of the node's
 X.121 addresses and the callsign called there, or to the address alone.

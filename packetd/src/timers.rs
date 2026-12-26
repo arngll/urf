@@ -68,11 +68,6 @@ impl<T: Copy + Ord> Timers<T> {
         self.by_deadline.keys().next().map(|(at, _)| *at)
     }
 
-    /// The timers due by `now`, earliest first and no longer running.
-    pub(crate) fn expired(&mut self, now: Instant) -> Vec<T> {
-        std::iter::from_fn(|| self.take_due(now)).collect()
-    }
-
     pub(crate) fn take_due(&mut self, now: Instant) -> Option<T> {
         let (&(at, _), &timer) = self.by_deadline.first_key_value()?;
         if at > now {
