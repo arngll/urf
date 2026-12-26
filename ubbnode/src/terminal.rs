@@ -137,7 +137,7 @@ async fn hear(seat: Seat, writer: TtyWriter) {
 mod tests {
     use bytes::Bytes;
     use tokio::time::Instant;
-    use urf::circuit::{Circuit, Close, Received, pair};
+    use urf::circuit::{Circuit, Received, pair};
     use urf_term::{Applied, Change, EchoPolicy, Error};
 
     use super::*;
@@ -149,16 +149,14 @@ mod tests {
         tty: Tty,
         line: Line,
         far: Circuit,
-        over: CancellationToken,
     }
 
     fn called() -> Called {
         let (ours, far) = pair(4);
         let tty::Attachment { reader, writer, sender, hung_up, hearing } =
             tty::attach(ours, tty::Terminal::radio(Duration::ZERO));
-        let over = CancellationToken::new();
-        let line = Line::Circuit(Carried { sender, hearing, hung_up, over: over.clone() });
-        Called { tty: Tty::new(reader, writer), line, far, over }
+        let line = Line::Circuit(Carried { sender, hearing, hung_up });
+        Called { tty: Tty::new(reader, writer), line, far }
     }
 
     fn state_with(outbound: Option<OnePacketEvery>) -> State {
@@ -195,49 +193,58 @@ mod tests {
         assert_eq!(began.elapsed().as_secs(), 300);
     }
 
-    #[tokio::test(start_paused = true)]
-    async fn a_caller_who_takes_nothing_is_hung_up_on_at_the_idle_limit_after_the_mode_has_ended() {
-        let Called { mut tty, line, mut far, over } = called();
-        let stuck = OnePacketEvery {
-            interval: Duration::from_secs(86_400),
-            packets: 10,
-            began: Instant::now(),
-        };
-        let mut state = state_with(Some(stuck));
-        tokio::time::sleep(IDLE_LIMIT).await;
-        tty.send("Timeout\n").await.unwrap();
-        let ended = Instant::now();
-        let heard = tokio::spawn(async move {
-            tokio::time::sleep(IDLE_LIMIT + Duration::from_secs(1)).await;
-            let heard = far.recv().await;
-            over.cancel();
-            heard
-        });
-        within_an_hour(line.hang_up(&tty, &mut state)).await;
-        assert_eq!(ended.elapsed().as_secs(), 301);
-        assert_eq!(heard.await.unwrap(), Received::Closed(Close::normal()));
+    async fn heard_by(mut far: Circuit) -> Vec<Bytes> {
+        let mut heard = Vec::new();
+        while let Received::Data(data) = far.recv().await {
+            heard.push(data);
+        }
+        heard
+    }
+
+    fn a_packet_a_minute_for_ten_minutes() -> OnePacketEvery {
+        OnePacketEvery { interval: Duration::from_secs(60), packets: 10, began: Instant::now() }
+    }
+
+    fn stuck() -> OnePacketEvery {
+        OnePacketEvery { interval: Duration::from_secs(86_400), packets: 10, began: Instant::now() }
     }
 
     #[tokio::test(start_paused = true)]
-    async fn a_caller_whose_output_is_still_going_out_is_hung_up_on_once_they_have_it() {
-        let Called { mut tty, line, mut far, over } = called();
-        let slow = OnePacketEvery {
-            interval: Duration::from_secs(60),
-            packets: 10,
-            began: Instant::now(),
-        };
-        let mut state = state_with(Some(slow));
+    async fn a_caller_who_has_acknowledged_nothing_is_left_to_packetd_at_once() {
+        let Called { mut tty, line, far } = called();
+        let mut state = state_with(Some(stuck()));
+        let heard = tokio::spawn(heard_by(far));
+        tty.send("73 de N7LEM\n").await.unwrap();
         let began = Instant::now();
+        within_an_hour(line.hang_up(&tty, &mut state)).await;
+        assert_eq!(began.elapsed().as_secs(), 0);
+        assert_eq!(heard.await.unwrap(), [&b"73 de N7LEM\r"[..]]);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn output_that_packetd_has_yet_to_take_is_waited_for_while_the_caller_takes_what_it_has()
+    {
+        let Called { mut tty, line, far } = called();
+        let mut state = state_with(Some(a_packet_a_minute_for_ten_minutes()));
         let heard = tokio::spawn(async move {
-            let mut heard = Vec::new();
-            while let Received::Data(data) = far.recv().await {
-                heard.push(data);
-            }
-            over.cancel();
-            (heard, began.elapsed().as_secs())
+            tokio::time::sleep(Duration::from_secs(600)).await;
+            heard_by(far).await
         });
         tty.send("73 de N7LEM\n").await.unwrap();
+        let began = Instant::now();
         within_an_hour(line.hang_up(&tty, &mut state)).await;
-        assert_eq!(heard.await.unwrap(), (vec![Bytes::from_static(b"73 de N7LEM\r")], 600));
+        assert_eq!(began.elapsed().as_secs(), 600);
+        assert_eq!(heard.await.unwrap(), [&b"73 de N7LEM\r"[..]]);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn output_that_packetd_does_not_take_is_waited_for_until_the_idle_limit() {
+        let Called { mut tty, line, far: _far } = called();
+        let mut state = state_with(Some(stuck()));
+        tokio::time::sleep(IDLE_LIMIT).await;
+        tty.send("Timeout\n").await.unwrap();
+        let began = Instant::now();
+        within_an_hour(line.hang_up(&tty, &mut state)).await;
+        assert_eq!(began.elapsed().as_secs(), 300);
     }
 }

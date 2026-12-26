@@ -56,6 +56,7 @@ struct Recorded {
     circuits_as: Option<ax25::wire::Established>,
     connects: Vec<v1::ax25::ConnectRequest>,
     holds_calls: bool,
+    holds_closes: bool,
     held_calls: Vec<Held>,
     writes: watch::Sender<Writes>,
     rose: Vec<Feed<v1::rose::ListenEvent>>,
@@ -336,6 +337,32 @@ impl Carriage {
                 v1::rose::control_response::Response::Interrupting(v1::rose::Interrupting {});
             let response = v1::rose::ControlResponse { response: Some(interrupting) };
             let _ = to.send(Ok(rose_event(v1::rose::attach_event::Event::Response(response))));
+        }
+    }
+
+    fn disconnecting(&self) {
+        match self {
+            Self::Ax25(to) => {
+                let response =
+                    v1::ax25::control_response::Response::Disconnecting(v1::ax25::Disconnecting {});
+                let response = v1::ax25::ControlResponse { response: Some(response) };
+                let _ =
+                    to.send(Ok(attach_event(v1::ax25::attach_event::Event::Response(response))));
+            }
+            Self::Netrom(to) => {
+                let response = v1::netrom::control_response::Response::Disconnecting(
+                    v1::netrom::Disconnecting {},
+                );
+                let response = v1::netrom::ControlResponse { response: Some(response) };
+                let _ =
+                    to.send(Ok(netrom_event(v1::netrom::attach_event::Event::Response(response))));
+            }
+            Self::Rose(to) => {
+                let response =
+                    v1::rose::control_response::Response::Disconnecting(v1::rose::Disconnecting {});
+                let response = v1::rose::ControlResponse { response: Some(response) };
+                let _ = to.send(Ok(rose_event(v1::rose::attach_event::Event::Response(response))));
+            }
         }
     }
 
@@ -892,6 +919,10 @@ impl Recorder {
         self.recorded().holds_calls = true;
     }
 
+    pub fn hold_closes(&self) {
+        self.recorded().holds_closes = true;
+    }
+
     pub fn hold_writes(&self) {
         self.recorded().writes.send_replace(Writes::Held);
     }
@@ -1280,6 +1311,7 @@ impl Recorder {
 
     fn carried(&self, descriptor: &Bytes, asked: Asked) {
         let mut recorded = self.recorded();
+        let holds_closes = recorded.holds_closes;
         let Some(line) = recorded.line_at(descriptor) else { return };
         match asked {
             Asked::Data(data) => line.written.push(data),
@@ -1300,7 +1332,12 @@ impl Recorder {
             Asked::Disconnect(clear) => {
                 line.disconnects += 1;
                 line.clears.push(clear);
-                line.closes();
+                if let Some(to_client) = &line.to_client {
+                    to_client.disconnecting();
+                }
+                if !holds_closes {
+                    line.closes();
+                }
             }
             Asked::Other => {}
         }

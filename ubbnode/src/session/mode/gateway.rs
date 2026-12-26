@@ -176,8 +176,8 @@ mod tests {
         let (script, received) = mpsc::channel(16);
         let (sent, put) = mpsc::channel(16);
         let (data, collected) = mpsc::channel(16);
-        tokio::spawn(collect_data(put, data));
         let hung_up = CancellationToken::new();
+        tokio::spawn(hung_up.clone().run_until_cancelled_owned(collect_data(put, data)));
         let far = Circuit::new(Sender::new(sent, hung_up.clone()), Box::new(Scripted(received)));
         (GatewayMode::new(Placed::from(far)), hung_up, script, collected)
     }
@@ -503,7 +503,8 @@ mod tests {
         let calling = Calls::new(from, sources, std::sync::Arc::new(packet), seat);
         let to = urf::transport::Called::Netrom { dst: id("VK2DOT") };
         let mut mode = GatewayMode::new(calling.place(to).await.unwrap());
-        let _far = calls.recv().await.unwrap();
+        let (_, mut far) = calls.recv().await.unwrap();
+        tokio::spawn(async move { while !matches!(far.recv().await, Received::Closed(_)) {} });
         assert!(sessions.list().await.unwrap()[0].placed.is_some());
 
         let mut io = MockIo::new();
@@ -514,7 +515,7 @@ mod tests {
 
     struct Called {
         packetd: Recorder,
-        calls: Calls,
+        _calls: Calls,
         mode: GatewayMode,
     }
 
@@ -534,7 +535,7 @@ mod tests {
         let calls = Calls::new(from, sources, std::sync::Arc::new(packet), None);
         let to = urf::transport::Called::Netrom { dst: id("VK2DOT") };
         let mode = GatewayMode::new(calls.place(to).await.unwrap());
-        Called { packetd, calls, mode }
+        Called { packetd, _calls: calls, mode }
     }
 
     async fn says_73_and_leaves(mode: &mut GatewayMode) {
@@ -546,37 +547,27 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
-    async fn a_call_whose_far_end_takes_nothing_is_aborted_at_the_limit_after_the_user_has_left() {
-        let Called { packetd, calls, mut mode } = called_through_packetd(going_out(1)).await;
-        packetd.hold_writes();
-        let began = Instant::now();
-        says_73_and_leaves(&mut mode).await;
-        assert_eq!((began.elapsed().as_secs(), packetd.aborts(0)), (0, 0));
-
-        within_an_hour(calls.hung_up()).await;
-        assert_eq!(began.elapsed().as_secs(), 300);
-        assert_eq!((packetd.aborts(0), packetd.disconnects(0)), (1, 0));
-    }
-
-    #[tokio::test(start_paused = true)]
-    async fn a_call_whose_far_end_takes_everything_slowly_is_disconnected_after_the_user_has_left()
-    {
-        let Called { packetd, calls, mut mode } = called_through_packetd(going_out(2)).await;
-        packetd.hold_writes();
+    async fn a_call_whose_far_end_has_acknowledged_nothing_is_left_to_packetd_at_once() {
+        let Called { packetd, mut mode, _calls } = called_through_packetd(going_out(1)).await;
+        packetd.hold_closes();
         let began = Instant::now();
         says_73_and_leaves(&mut mode).await;
         assert_eq!(began.elapsed().as_secs(), 0);
+        assert_eq!(packetd.written(0), [&b"73\r"[..]]);
+        assert_eq!((packetd.aborts(0), packetd.disconnects(0)), (0, 1));
+    }
 
-        let taking = packetd.clone();
-        tokio::spawn(async move {
-            for unsent in [1, 0] {
-                tokio::time::sleep(Duration::from_secs(200)).await;
-                taking.figures_as(Some(going_out(unsent)));
-            }
-            taking.take_writes();
-        });
-        within_an_hour(calls.hung_up()).await;
-        assert_eq!(began.elapsed().as_secs(), 400);
+    #[tokio::test(start_paused = true)]
+    async fn a_user_waits_five_seconds_for_packetd_to_take_what_was_typed_to_a_call_they_leave() {
+        let Called { packetd, mut mode, _calls } = called_through_packetd(going_out(1)).await;
+        packetd.hold_writes();
+        let began = Instant::now();
+        says_73_and_leaves(&mut mode).await;
+        assert_eq!(began.elapsed().as_secs(), 5);
+        assert_eq!((packetd.aborts(0), packetd.disconnects(0)), (0, 0));
+
+        packetd.take_writes();
+        after(1000).await;
         assert_eq!(packetd.written(0), [&b"73\r"[..]]);
         assert_eq!((packetd.aborts(0), packetd.disconnects(0)), (0, 1));
     }

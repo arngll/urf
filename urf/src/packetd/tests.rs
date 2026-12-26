@@ -677,6 +677,34 @@ async fn hanging_up_returns_once_packetd_has_what_was_sent_and_has_closed_the_ci
 }
 
 #[tokio::test]
+async fn leaving_returns_once_packetd_has_the_disconnect_though_the_circuit_is_still_open() {
+    let (double, packetd) = Double::recording();
+    let taken = took(handed_ax25(ax25_caller()), &packetd, double).await;
+    packetd.hold_closes();
+    for _ in 0..12 {
+        packetd.send_on(0, Bytes::from_static(b"unread"));
+    }
+    taken.circuit.send(Bytes::from_static(b"73")).await.unwrap();
+    soon(taken.circuit.leave()).await;
+    assert_eq!((packetd.written(0), packetd.disconnects(0)), (vec!["73".into()], 1));
+    assert!(!taken.over.is_cancelled());
+}
+
+#[tokio::test]
+async fn leaving_waits_for_packetd_to_take_what_was_sent() {
+    let (double, packetd) = Double::recording();
+    let taken = took(handed_ax25(ax25_caller()), &packetd, double).await;
+    packetd.hold_writes();
+    taken.circuit.send(Bytes::from_static(b"73")).await.unwrap();
+    let mut leaving = std::pin::pin!(taken.circuit.leave());
+    let waited = tokio::time::timeout(Duration::from_millis(50), &mut leaving).await;
+    assert!(waited.is_err());
+    packetd.take_writes();
+    soon(leaving).await;
+    assert_eq!((packetd.written(0), packetd.disconnects(0)), (vec!["73".into()], 1));
+}
+
+#[tokio::test]
 async fn an_abort_ends_a_circuit_at_once_though_packetd_takes_nothing_more_that_was_sent() {
     let (double, packetd) = Double::recording();
     let mut taken = took(handed_ax25(ax25_caller()), &packetd, double).await;
