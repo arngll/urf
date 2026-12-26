@@ -11,6 +11,7 @@ use userd_client::{WriteError, wp};
 
 use std::time::Duration;
 use urf::station;
+use urf_config::Forwarding;
 
 use maud::{Html, html};
 
@@ -396,7 +397,8 @@ pub(crate) struct FwdPartnerDetail {
     pub ha_patterns: String,
     pub fwd_interval: Option<Duration>,
     pub max_block_size: usize,
-    pub allow_b1: bool,
+    pub protocol: String,
+    pub forwarding: Forwarding,
     pub reverse: bool,
     pub personal_only: bool,
     pub connect_script: String,
@@ -417,7 +419,20 @@ pub(crate) fn page_fwd_detail(bbs_id: &station::Id, p: &FwdPartnerDetail) -> Htm
             h3 { "Settings" }
             div.field { label { "Interval:" } span { (timer(p.fwd_interval)) } }
             div.field { label { "Max Block Size:" } span { (p.max_block_size) } }
-            div.field { label { "Allow B1 (LZH):" } span { (p.allow_b1) } }
+            div.field { label { "When We Call:" } span { (p.protocol) } }
+            @match p.forwarding {
+                Forwarding::Fbb { allow_b1, allow_b2, allow_didadit } => {
+                    div.field { label { "Allow B1 (LZH):" } span { (allow_b1) } }
+                    div.field { label { "Allow B2:" } span { (allow_b2) } }
+                    div.field { label { "Allow DIDADIT:" } span { (allow_didadit) } }
+                }
+                Forwarding::Mbl { ctrl_z } => {
+                    div.field {
+                        label { "Message Ends With:" }
+                        span { @if ctrl_z { "Ctrl-Z" } @else { "/EX" } }
+                    }
+                }
+            }
             div.field { label { "Reverse Forward:" } span { (p.reverse) } }
             div.field { label { "Personal Only:" } span { (p.personal_only) } }
         }

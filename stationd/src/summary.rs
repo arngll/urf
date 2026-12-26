@@ -13,7 +13,7 @@ use urf_config::programs::CommandLine;
 use urf_config::services::{
     Address, GatewayCall, GatewayServiceConfig, ServicesConfig, TcpBinding,
 };
-use urf_config::{ForwardRemoteConfig, ForwardVia, Forwarding, MailConfig, Security, TncConfig};
+use urf_config::{ForwardRemoteConfig, ForwardVia, MailConfig, Security, TncConfig};
 
 pub fn summary(sc: &urf_config::Config) -> Vec<String> {
     let mut out = station_lines(sc);
@@ -350,14 +350,7 @@ fn addresses_or(address: &[Address], none: &str) -> String {
 
 fn partner(p: &ForwardRemoteConfig) -> String {
     let id = &p.id;
-    let protocol = match (&p.abtp, &p.forwarding) {
-        (Some(abtp), _) => match &abtp.id {
-            Some(call) => format!("ABTP at {call}"),
-            None => "ABTP".to_string(),
-        },
-        (None, Forwarding::Fbb { .. }) => "FBB".to_string(),
-        (None, Forwarding::Mbl { .. }) => "MBL".to_string(),
-    };
+    let protocol = p.protocol();
     let via = match &p.via {
         ForwardVia::Netrom => "NET/ROM".to_string(),
         ForwardVia::Ax25 { port, via } => ax25_route(port, via),

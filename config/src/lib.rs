@@ -464,6 +464,17 @@ impl ForwardRemoteConfig {
             connect_script: Vec::new(),
         }
     }
+
+    pub fn protocol(&self) -> String {
+        match (&self.abtp, &self.forwarding) {
+            (Some(abtp), _) => match &abtp.id {
+                Some(call) => format!("ABTP at {call}"),
+                None => "ABTP".to_string(),
+            },
+            (None, Forwarding::Fbb { .. }) => "FBB".to_string(),
+            (None, Forwarding::Mbl { .. }) => "MBL".to_string(),
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------
