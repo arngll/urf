@@ -99,7 +99,7 @@ a baseline behind, the check stays blocked until it is recorded again.
 | `mutants.sh` | The tests catch the mutants of the lines that the working change touches.  With `--run`, the proportion caught in each crate does not fall below its baseline. |
 | `proptests.sh` | Every codec that the rules in `proptests-codecs.yml` find is registered in `proptests.json` with the property tests that cover it, those tests exist, and every property runs at least 1024 cases.  It does not run them; `test.sh` does. |
 | `gpu.sh` | Every shader in `gpu.json` agrees with its CPU implementation.  On a machine with no GPU, each is reported as skipped, not as passed. |
-| `sim.sh` | The deterministic simulations pass on their seeds.  There are two: packetd's stations, and stationd's two stations forwarding mail. |
+| `sim.sh` | The deterministic simulations pass on their seeds.  There are three: packetd's stations, stationd's two stations forwarding mail by FBB, and ubbnode's two stations forwarding it by ABTP. |
 | `quality.sh` | Runs the checks one after another and combines their reports.  `daily.sh` runs them through it. |
 | `decode.sh`, `channel.sh`, `il2p.sh`, `rs.sh` | The modem decodes its corpora and holds its channel minimums, and IL2P and RS agree with their references. |
 | `channel-every-phase.sh` | Runs `channel.sh --every-phase`, which has a baseline and an allow-list of its own, so that the daily run has it as a check of its own. |

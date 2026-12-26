@@ -36,7 +36,7 @@ unknown=$(run 0 '' -p timberwolf)
 
 report=$(jq -nc --argjson silent "$silent" --argjson clean "$clean" --argjson failed "$failed" \
   --argjson alone "$alone" --argjson unknown "$unknown" '
-  def both($each): {simulations: {packetd: $each, stationd: $each}, blocked: $each.blocked};
+  def both($each): {simulations: {packetd: $each, stationd: $each, ubbnode: $each}, blocked: $each.blocked};
   {first: 0, seeds: 500, errors: [], nextest: {status: 0}, failure: null, ran: 1,
    blocked: false} as $held
   | [
@@ -63,7 +63,7 @@ report=$(jq -nc --argjson silent "$silent" --argjson clean "$clean" --argjson fa
      got: $unknown,
      want: {status: 2,
             report: {blocked: true,
-                     error: "no simulation timberwolf; usage: tools/sim.sh [-p packetd|stationd]..."}}}
+                     error: "no simulation timberwolf; usage: tools/sim.sh [-p packetd|stationd|ubbnode]..."}}}
   ]
   | map(select(.got != .want) | {name, got, want}) as $failures
   | {cases: length, failed: ($failures | length), failures: $failures,

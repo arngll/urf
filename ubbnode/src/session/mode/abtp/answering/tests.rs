@@ -7,7 +7,7 @@ use urf::station::testing::{id, who};
 use urf::telemetry::testing::{keep_warnings, warnings_about};
 
 use super::*;
-use crate::test_util::served;
+use messagesd::test_util::served;
 
 const IDLE: Duration = Duration::from_secs(60);
 const REFUSAL: &[u8] = b"\x05The station cannot check who you are right now. Call again later.";

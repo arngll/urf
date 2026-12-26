@@ -696,7 +696,7 @@ every program of the station that sets or reads them uses.
 | the message store, routing, filters, housekeeping and the forwarding queue | `messagesd` (`messagesd/`), and its client `messagesd/client` |
 | `urf::packet`, `urf::packetd` | stationd's attachment, and ubbnode's: the calls it is handed, the calls it places, and its reads of the monitor and routing tables |
 | aprsd | a packet.v1 client of its own that watches and sends UI frames, with no sessions |
-| `sim_tests` | in stationd; it drives `rfmsgsfwd`'s library, `messagesd`'s forward task, stationd's timers and the answering side's protocol in one process over simulated circuits, and process boundaries are tested by the live tests |
+| `sim_tests` | in stationd and in ubbnode, over the simulated circuits of `testkit::simulation`; stationd's drives `rfmsgsfwd`'s library, `messagesd`'s forward task, stationd's timers and the answering side's FBB in one process, and ubbnode's drives `rfmsgsfwd`'s library, the forward task and ubbnode's answering of ABTP; process boundaries are tested by the live tests |
 
 ### 4.8 The ttylink operator port
 

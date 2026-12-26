@@ -26,9 +26,9 @@
 # test in the workspace, not a list of binaries to keep in sync.  A list
 # is the thing that rots.  What is left out is named in $skip below, and
 # each skipped test is listed under `tests.skipped`:
-#   - packetd's and stationd's simulation modules: their ignored tests
-#     are their seeds and the properties they do not yet hold, and
-#     tools/sim.sh runs them;
+#   - packetd's, stationd's and ubbnode's simulation modules: their
+#     ignored tests are their seeds and the properties they do not yet
+#     hold, and tools/sim.sh runs them;
 #   - twgpu: its ignored tests need a real GPU, not a live daemon;
 #   - twmodem's psk_clean and testutil's coverage_self_test_holds:
 #     ignored as known failures, not as live tests.
@@ -68,7 +68,7 @@ cd "$(jj root 2>/dev/null || git rev-parse --show-toplevel)" || exit 1
 unset OTEL_EXPORTER_OTLP_ENDPOINT OTEL_SERVICE_NAME PROGRAMS_BUILT_WITH
 export NEXTEST_EXPERIMENTAL_LIBTEST_JSON=1
 
-skip='((package(packetd) | package(stationd)) & test(/^sim_tests::/)) | package(twgpu) | binary_id(twmodem::psk_clean) | (binary_id(testutil::coverage_gate) & test(=coverage_self_test_holds))'
+skip='((package(packetd) | package(stationd) | package(ubbnode)) & test(/^sim_tests::/)) | package(twgpu) | binary_id(twmodem::psk_clean) | (binary_id(testutil::coverage_gate) & test(=coverage_self_test_holds))'
 needs_linbpq='binary_id(interop::linbpq)'
 needs_jnos2='binary_id(interop::jnos2)'
 over_audio='(binary_id(interop::direwolf) & test(/^packetd::audio::/))'

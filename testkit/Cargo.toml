@@ -5,14 +5,17 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 publish = false
-description = "What the tests of several programs share: guarded processes, ports, logs, a telnet client and the packetd fixtures for the live tests, and a station whose messagesd and userd run in the test"
+description = "What the tests of several programs share: guarded processes, ports, logs, a telnet client and the packetd fixtures for the live tests, a station whose messagesd and userd run in the test, and a simulation of two stations forwarding mail to each other"
 
 [features]
 services = [
+    "dep:async-trait",
+    "dep:bytes",
     "dep:internet-utils",
     "dep:jiff",
     "dep:messagesd",
     "dep:messagesd-client",
+    "dep:rand",
     "dep:station-api",
     "dep:stationd-session",
     "dep:tokio-util",
@@ -21,6 +24,7 @@ services = [
     "dep:urf-mail",
     "dep:userd",
     "dep:userd-client",
+    "tokio/test-util",
     "urf/full",
     "urf/test-util",
     "urf-config/test-util",
@@ -36,10 +40,13 @@ rustix = { workspace = true, features = ["fs", "process", "pty", "termios"] }
 anstream.workspace = true
 tokio = { workspace = true, features = ["rt", "time"] }
 tonic-health.workspace = true
+async-trait = { workspace = true, optional = true }
+bytes = { workspace = true, optional = true }
 internet-utils = { workspace = true, optional = true }
 jiff = { workspace = true, optional = true }
 messagesd = { workspace = true, features = ["test-util"], optional = true }
 messagesd-client = { workspace = true, optional = true }
+rand = { workspace = true, optional = true }
 station-api = { workspace = true, optional = true }
 stationd-session = { workspace = true, optional = true }
 tokio-util = { workspace = true, optional = true }

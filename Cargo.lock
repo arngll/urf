@@ -6562,12 +6562,15 @@ name = "testkit"
 version = "0.1.0"
 dependencies = [
  "anstream",
+ "async-trait",
+ "bytes",
  "camino",
  "internet-utils",
  "jiff",
  "messagesd",
  "messagesd-client",
  "port-file",
+ "rand 0.10.5",
  "rustix 1.1.6",
  "station-api",
  "stationd-session",
@@ -7299,6 +7302,7 @@ dependencies = [
  "messagesd-client",
  "proptest",
  "rand 0.10.5",
+ "rfmsgsfwd",
  "station-api",
  "stationd-session",
  "strum",

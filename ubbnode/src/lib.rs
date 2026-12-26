@@ -48,4 +48,6 @@ pub mod program;
 pub(crate) mod wiring;
 
 #[cfg(test)]
+mod sim_tests;
+#[cfg(test)]
 pub(crate) mod test_util;

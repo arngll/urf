@@ -24,7 +24,7 @@ trap 'rm -rf "$fixture"' EXIT HUP INT TERM
 f=$fixture
 mkdir -p "$f/tools" "$f/.config" "$f/packetd/src" "$f/twgpu/src" \
   "$f/twmodem/src" "$f/twmodem/tests" "$f/stubs/linbpq" "$f/stubs/empty" \
-  "$f/stubs/linbpq-src" "$f/stubs/direwolf-src/src" "$f/stubs/path" "$f/stationd/src" \
+  "$f/stubs/linbpq-src" "$f/stubs/direwolf-src/src" "$f/stubs/path" "$f/stationd/src" "$f/ubbnode/src" \
   "$f/interop/src" "$f/interop/tests" || exit 1
 cp tools/interop.sh tools/test-report.jq tools/diagnostics.jq "$f/tools/" || exit 1
 cp .config/nextest.toml "$f/.config/" || exit 1
@@ -72,16 +72,17 @@ chmod +x "$f/tools/linux-vm.sh"
 
 cat >"$f/Cargo.toml" <<'EOF'
 [workspace]
-members = ["interop", "packetd", "stationd", "librax25", "twgpu", "twmodem"]
+members = ["interop", "packetd", "stationd", "librax25", "twgpu", "twmodem", "ubbnode"]
 resolver = "2"
 EOF
-for p in interop packetd stationd librax25 twgpu twmodem; do
+for p in interop packetd stationd librax25 twgpu twmodem ubbnode; do
   printf '[package]\nname = "%s"\nversion = "0.0.0"\nedition = "2021"\n' "$p" \
     >"$f/$p/Cargo.toml"
 done
 printf '[lib]\nname = "rax25"\ncrate-type = ["cdylib"]\n' >>"$f/librax25/Cargo.toml"
 : >"$f/twmodem/src/lib.rs"
 : >"$f/stationd/src/lib.rs"
+: >"$f/ubbnode/src/lib.rs"
 : >"$f/interop/src/lib.rs"
 echo 'fn main() {}' >"$f/packetd/src/main.rs"
 cat >"$f/packetd/src/lib.rs" <<'EOF'

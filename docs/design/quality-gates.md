@@ -199,12 +199,20 @@ in its design document. `tools/verify-build.sh` runs
 
 ## Mail simulation
 
-`stationd/src/sim_tests.rs` is a deterministic simulation of two
+`testkit/src/simulation.rs` is a deterministic simulation of two
 stations, N7LEM and NJ7P, forwarding mail to each other in one process.
-Each has in-memory stores, `messagesd`'s forward task, stationd's timers
-and the task that starts a forward for each call, and the answering
-side's FBB and ABTP protocols (`messagesd_client::forward`) that answer
-the other's calls. In the station `messagesd` and each `rfmsgsfwd` are
+Each has in-memory stores and `messagesd`'s forward task. The test that
+runs the simulation gives it what places a station's calls and what
+answers the other's. There are two such tests, because the code that
+answers a partner by ABTP is ubbnode's, and stationd does not depend on
+ubbnode. In stationd's (`stationd/src/sim_tests.rs`), stationd's timers
+and the task that starts a forward for each call place the calls, and
+the answering side's FBB protocol (`messagesd_client::forward::session`)
+answers them. In ubbnode's (`ubbnode/src/sim_tests.rs`), a loop runs a
+forward each minute while anything is queued, and ubbnode's answering of
+ABTP (`ubbnode/src/session/mode/abtp/answering.rs`) answers.
+
+In the station `messagesd` and each `rfmsgsfwd` are
 processes of their own; here the forward task and `rfmsgsfwd`'s library
 are on the same runtime, and the handle's commands are read directly,
 because a socket between them would let the order of a run vary.
@@ -223,11 +231,12 @@ thread of its own, the caller's 300 s limit on the handshake passed
 before the arithmetic was done. Every choice is drawn
 from the seed: what each station posts and when (one to four personal
 messages of up to 3,000 bytes in the first twenty minutes), whether a
-call is answered, and what becomes of each piece. The seed also picks
-the protocol both stations forward by: FBB with LZHUF bodies (B0), B1,
-B2, or ABTP. DIDADIT is not among them, because our BBS never offers it,
+call is answered, and what becomes of each piece. In stationd's
+simulation the seed also picks the protocol both stations forward by:
+FBB with LZHUF bodies (B0), B1 or B2. In ubbnode's it is always ABTP.
+DIDADIT is not among them, because our BBS never offers it,
 so two of our stations never use it. The ABTP caller's ephemeral is
-drawn from the generator of the task that places calls and the answering station's
+drawn from the generator of what places the calls and the answering station's
 challenge from `userd`'s. Both generators are seeded from the
 run, so a handshake's bytes are the same each time too.
 
@@ -239,8 +248,9 @@ loss reported (`Lost` at the far end, 2%), or with the link (`Closed`
 with `LinkFailure` at both ends, 3%). AX.25 and NET/ROM repair loss,
 corruption and reordering on the air beneath the circuit, and only these
 four faults reach a session. After thirty minutes the link is clean, and
-the stations run on until four hours have passed, so that the forward
-timer (every five minutes) retries whatever was left.
+the stations run on until four hours have passed, so that whatever was
+left is tried again, by stationd's forward timer every five minutes and
+by ubbnode's loop every minute.
 
 At the end, for each station's posts, the station holds none still
 queued for the other, the other holds exactly one message with each
@@ -250,12 +260,13 @@ each piece's fate with its virtual time, length and digest. Every seed
 that is a multiple of 50 runs twice and must trace the same way. A
 violation panics with `seed N: why`.
 
-The ordinary test runs seeds 1 to 4, one of each protocol. The ignored
-`seeds` test runs `SIM_SEEDS` from `SIM_FIRST`, and `tools/sim.sh` runs
-it beside packetd's. It builds stationd's optimized, with debug
+stationd's ordinary test runs seeds 1 to 4, which include each of its
+protocols, and ubbnode's runs seed 3. The ignored `seeds` test of each
+runs `SIM_SEEDS` from `SIM_FIRST`, and `tools/sim.sh` runs both beside
+packetd's. It builds them optimized, with debug
 assertions and overflow checks, because the ABTP handshake's arithmetic
 is slow unoptimized. It also builds with `--cfg tokio_unstable`, under
-which the simulation seeds the runtime's own random choices (which
+which a simulation seeds the runtime's own random choices (which
 `select!` branch it polls first).
 
 ## Installed tools

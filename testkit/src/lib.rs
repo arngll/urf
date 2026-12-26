@@ -21,6 +21,8 @@ pub mod ports;
 pub mod process;
 pub mod pty;
 #[cfg(feature = "services")]
+pub mod simulation;
+#[cfg(feature = "services")]
 pub mod stationd;
 pub mod telnet;
 pub mod wait;
