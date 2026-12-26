@@ -4,7 +4,7 @@ use std::os::unix::net::UnixStream;
 use std::time::Duration;
 
 use tonic::transport::Channel;
-use tonic::{Response, Status};
+use tonic::{ConnectError, Response, Status};
 
 use crate::dial::{self, Address};
 
@@ -18,9 +18,25 @@ pub enum Error {
     NoReply(Duration),
 }
 
+impl Error {
+    pub fn outcome_is_unknown(&self) -> bool {
+        match self {
+            Self::NoReply(_) => true,
+            Self::Refused(status) => {
+                let connected = !causes(status).any(|cause| cause.is::<ConnectError>());
+                let sent_by_the_service = causes(status).next().is_none();
+                connected && !sent_by_the_service
+            }
+        }
+    }
+}
+
+fn causes(status: &Status) -> impl Iterator<Item = &(dyn std::error::Error + 'static)> {
+    std::iter::successors(std::error::Error::source(status), |cause| cause.source())
+}
+
 fn said(status: &Status) -> String {
-    let causes = std::iter::successors(std::error::Error::source(status), |cause| cause.source());
-    match causes.last().map(ToString::to_string) {
+    match causes(status).last().map(ToString::to_string) {
         Some(cause) if cause != status.message() => format!("{}: {cause}", status.message()),
         Some(_) | None => status.message().to_owned(),
     }

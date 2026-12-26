@@ -247,7 +247,7 @@ to be typed again.
 Saving the form takes several requests of `userd`, one after another: the
 profile, each role, the password if one was typed, the flags and the SSH
 keys.  If `userd` does not answer one of them within the client's 30 seconds,
-that change may still be made
+or its connection ends before the answer, that change may still be made
 ([users](../../userd/design/users.md), "When userd does not answer").
 `webd` then asks for nothing more, and answers 503 with a page that names
 the fields whose change went unanswered and the fields that were changed

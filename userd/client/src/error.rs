@@ -24,7 +24,7 @@ pub enum WriteError {
 impl From<Error> for WriteError {
     fn from(error: Error) -> Self {
         match error {
-            Error::Call(calls::Error::NoReply(_)) => Self::Unanswered,
+            Error::Call(call) if call.outcome_is_unknown() => Self::Unanswered,
             failed => Self::Failed(failed),
         }
     }

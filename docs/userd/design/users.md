@@ -374,11 +374,15 @@ text begins with "userd:", so a log entry says which service failed.
 
 A request that writes is different, because a request that got no reply may
 still be waiting for `userd` or be in progress there, and the change may be
-made after the client has given up.  To say that it failed could be false.
-The client therefore reports what became of a change of a password, SSH
-keys, flags, a role or a profile as a `userd_client::WriteError`, which is
-either `Unanswered` or a failure that holds the `Error`.  `Unanswered` has
-the words for the user: "userd did not answer; the change may still be made.
+made after the client has given up.  If `userd` is killed or restarted, the
+connection ends before the reply, and `userd` may have made the change
+before it stopped.  To say in either case that the request failed could be
+false.  It has certainly failed only if `userd` refused it, or if there was
+no connection to send it on (`urf::calls::Error::outcome_is_unknown`).  The
+client therefore reports what became of a change of a password, SSH keys,
+flags, a role or a profile as a `userd_client::WriteError`, which is either
+`Unanswered` or a failure that holds the `Error`.  `Unanswered` has the
+words for the user: "userd did not answer; the change may still be made.
 Check before trying again."  The BBS says so when `PASSWORD` or a command
 that changes the profile goes unanswered, and so does the sysop's page about
 a user ([webd](../../webd/design/webd.md)).
