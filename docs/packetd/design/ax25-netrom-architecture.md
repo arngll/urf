@@ -3871,6 +3871,23 @@ neighbors, and the timers.  The node does NET/ROM when the config
 has a `netrom` block and the identity names a NET/ROM node; without
 them there is no router.
 
+**Ports.**  NET/ROM runs on every port unless the port's own `netrom`
+block says `enabled #false`, and where it is off it is off altogether.
+The stack holds the ports that do NET/ROM, each with its policy
+(`stack::Netrom::ports`), and everything else learns from there whether
+a port is one of them.  The router is given that map.  A port that is
+not in it is told of no NET/ROM address when the stack tells each port
+what it answers at.  It answers at the node's address only if that is
+also ROSE's address or the port's own, as it is where the identity gives
+the port none, and a link on it is never taken for a NET/ROM
+neighbor's.  NET/ROM that arrives there all the
+same, on a link that a text service or ROSE accepted, or in a NODES
+broadcast, is dropped and counted, and the link stays up for what else
+it carries.  Nothing is announced or learned on such a port, a call
+cannot name a first neighbor on it, and `NeighborAdd` refuses NET/ROM
+settings for a neighbor there with `PROTOCOL_NOT_OFFERED`, since a
+static route by that port could carry nothing (urf-knn.68.359).
+
 **Inputs.**  NET/ROM frames come off links as `switch::Tapped`,
 through the tap every link is given at birth.  A NODES broadcast comes
 on no link, so the switch itself puts it in the same tap, as
@@ -3939,7 +3956,7 @@ pieces waiting for its window.
 
 **NODES.**  Two seconds after start and every `broadcast-interval`
 after, the table is aged and `Table::nodes_for` goes out on every
-port whose `netrom` policy is enabled, as UI frames from the node's
+port that does NET/ROM, as UI frames from the node's
 address to NODES under PID 0xCF.  A broadcast, NODES or RIF alike,
 is split at the smaller of what the port holds in one frame and the
 `netrom` `paclen`, since it is neither's to overrun: an operator who
@@ -4058,8 +4075,8 @@ the callsign that sent it, and LinBPQ takes a link from a station it
 knows as a node to be an inter-node link and expects NET/ROM on it, so
 a node that is also to be reachable as a plain station keeps the two
 apart.  A neighbor reaches the node by placing a link to the address it
-was advertised at, so every port answers at the node's address, whatever
-the port's own is, and the links packetd places to its NET/ROM neighbors
+was advertised at, so every port that does NET/ROM answers at the node's
+address, whatever the port's own is, and the links packetd places to its NET/ROM neighbors
 are from it on every port.  A neighbor therefore knows the node by one
 address however many ports it hears the node on.  The `netrom` block holds `quality`, `broadcast-interval`, `ttl`, `min-quality`,
 `max-destinations`, `obsolescence-init` (1 to 255), `window-size` (1 to 127),
@@ -4080,7 +4097,8 @@ passed, so
 and a port's `beacon-interval` are refused at zero where the file is read
 (`repeat_interval`).  A
 port block's `netrom { enabled; quality; normalize; broadcast }` is the
-port's policy.  `broadcast` is `"all"`, the default, or `"own"`, and says
+port's policy, and `enabled` is whether NET/ROM runs on the port, as
+described under "Ports" above.  `broadcast` is `"all"`, the default, or `"own"`, and says
 what the port announces, as described under "NODES" above.
 
 **The station's own addresses.**  The identity's further addresses come

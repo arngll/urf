@@ -2182,7 +2182,7 @@ impl LinkThread {
     /// A frame of `owner`'s to its tap.  The first one off a link the
     /// owner did not place brings the owner its end of the link.
     fn tap(&mut self, owner: Owner, data: Bytes) {
-        if self.taps.get(owner).is_none() {
+        if !self.is_tapped(owner) {
             self.no_tap(owner, data.len());
             return;
         }
@@ -2198,6 +2198,14 @@ impl LinkThread {
         };
         let tapped = switch::Tapped { key: self.key, data, session };
         self.offer_tap(owner, switch::FromLink::Frame(tapped));
+    }
+
+    fn is_tapped(&self, owner: Owner) -> bool {
+        let runs_here = match owner {
+            Owner::Netrom => self.switch.mac(self.key.port).is_some_and(|mac| mac.runs_netrom()),
+            Owner::Rose => true,
+        };
+        runs_here && self.taps.get(owner).is_some()
     }
 
     fn no_tap(&self, owner: Owner, len: usize) {

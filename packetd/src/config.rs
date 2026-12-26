@@ -249,8 +249,8 @@ pub(crate) struct PortConfig {
     pub(crate) digipeat: Digipeat,
     pub(crate) digipeat_n_n: Vec<protocol::ax25::n_n::Alias>,
     pub(crate) digipeat_preempt: Option<protocol::ax25::preempt::Preempt>,
-    /// How the port does NET/ROM.
-    pub(crate) netrom: PortNetrom,
+    /// How the port does NET/ROM, where it does.
+    pub(crate) netrom: Option<PortNetrom>,
     /// How the port acknowledges ARNGLL.
     pub(crate) arngll: PortArngll,
 }
@@ -313,11 +313,8 @@ pub(crate) struct ArngllSecurity {
 }
 
 /// A port's NET/ROM policy: the `netrom` block in a port block.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct PortNetrom {
-    /// Whether NODES broadcasts go out on this port and neighbors are
-    /// learned on it.  Default true where the node does NET/ROM.
-    pub(crate) enabled: bool,
     /// What a neighbor first heard on this port is worth; the node's
     /// `quality` when unset.
     pub(crate) quality: Option<Quality>,
@@ -333,12 +330,6 @@ pub(crate) enum Broadcast {
     #[default]
     All,
     Own,
-}
-
-impl Default for PortNetrom {
-    fn default() -> Self {
-        Self { enabled: true, quality: None, normalize: false, broadcast: Broadcast::default() }
-    }
 }
 
 /// How the node does INP3: the `inp3` block in the `netrom` block.
@@ -926,18 +917,16 @@ fn parse_port_arngll(doc: &kdl::KdlDocument) -> Result<PortArngll, Error> {
     read().map_err(|e| e.under("arngll"))
 }
 
-fn parse_port_netrom(doc: &kdl::KdlDocument) -> Result<PortNetrom, Error> {
+fn parse_port_netrom(doc: &kdl::KdlDocument) -> Result<Option<PortNetrom>, Error> {
     let Some(node) = kdl_node(doc, "netrom") else {
-        return Ok(PortNetrom::default());
+        return Ok(Some(PortNetrom::default()));
     };
-    let read = || -> Result<PortNetrom, Invalid> {
+    let read = || -> Result<Option<PortNetrom>, Invalid> {
         let mut policy = PortNetrom::default();
         let Some(children) = node.children() else {
-            return Ok(policy);
+            return Ok(Some(policy));
         };
-        if let Some(enabled) = kdl_bool(children, "enabled")? {
-            policy.enabled = enabled;
-        }
+        let enabled = kdl_bool(children, "enabled")?.unwrap_or(true);
         policy.quality = quality(children, "quality")?;
         if let Some(normalize) = kdl_bool(children, "normalize")? {
             policy.normalize = normalize;
@@ -947,7 +936,7 @@ fn parse_port_netrom(doc: &kdl::KdlDocument) -> Result<PortNetrom, Error> {
                 .parse()
                 .map_err(|_| invalid("broadcast", &word, "expected \"all\" or \"own\""))?;
         }
-        Ok(policy)
+        Ok(enabled.then_some(policy))
     };
     read().map_err(|e| e.under("netrom").into())
 }

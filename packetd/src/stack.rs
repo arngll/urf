@@ -34,6 +34,7 @@ pub(crate) struct Rose {
 }
 
 const NO_NETROM: &str = "this node does no NET/ROM";
+const NO_NETROM_ON_PORT: &str = "the port does no NET/ROM";
 const NO_ROSE: &str = "this node does no ROSE";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -146,7 +147,7 @@ impl Stack {
         let new = inner.configured.identity().clone();
         inner.switch.rose_neighbors_are(inner.rose_neighbors());
         for port in inner.switch.radio_ports() {
-            inner.switch.answer_on(port, new.answers_on(port));
+            inner.switch.answer_on(port, inner.answers_on(port));
         }
         let netrom_restarted = inner.netrom_changed(old.netrom.as_ref(), new.netrom.as_ref());
         inner.rose_changed(old.rose.as_ref(), new.rose.as_ref());
@@ -266,6 +267,16 @@ impl Inner {
         self.rose.as_ref()?.1.as_ref().map(|(handle, _)| handle.clone())
     }
 
+    fn runs_netrom_on(&self, port: port::Num) -> bool {
+        self.netrom.as_ref().is_some_and(|(netrom, _)| netrom.ports.contains_key(&port))
+    }
+
+    fn answers_on(&self, port: port::Num) -> port::Answers {
+        let answers = self.configured.identity().answers_on(port);
+        let netrom = answers.netrom.filter(|_| self.runs_netrom_on(port));
+        port::Answers { netrom, ..answers }
+    }
+
     fn neighbors_changed(&self, on: port::Num) {
         let here = self.routes.neighbors().filter(|neighbor| neighbor.at.port == on);
         let known = here.map(|neighbor| {
@@ -284,8 +295,14 @@ impl Inner {
     }
 
     fn admits_neighbor(&self, neighbor: &Neighbor) -> Result<(), Refused> {
-        if neighbor.netrom.is_some() && self.netrom.is_none() {
+        if neighbor.netrom.is_none() {
+            return Ok(());
+        }
+        if self.netrom.is_none() {
             return Err(Refused::NotOffered(NO_NETROM));
+        }
+        if !self.runs_netrom_on(neighbor.at.port) {
+            return Err(Refused::NotOffered(NO_NETROM_ON_PORT));
         }
         Ok(())
     }

@@ -331,7 +331,7 @@ fn stack_of(
 ) -> stack::Stack {
     let netrom = config.netrom.clone().map(|netrom| stack::Netrom {
         config: netrom,
-        ports: config.ports.values().map(|p| (p.number, p.netrom.clone())).collect(),
+        ports: config.ports.values().filter_map(|p| Some((p.number, p.netrom.clone()?))).collect(),
         tap: netrom_tap,
     });
     let rose = config.rose.clone().map(|rose| stack::Rose {

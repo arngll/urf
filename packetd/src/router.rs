@@ -326,7 +326,7 @@ pub(crate) struct Setup {
     pub(crate) addresses: BTreeSet<station::Id>,
     pub(crate) config: NetromConfig,
     pub(crate) routes: Vec<StaticRoute>,
-    /// Each port's NET/ROM policy.
+    /// The NET/ROM policy of each port that does NET/ROM.
     pub(crate) ports: BTreeMap<port::Num, PortNetrom>,
     /// Where links send NET/ROM.
     pub(crate) tap: crossbeam_channel::Receiver<FromLink>,
@@ -566,9 +566,6 @@ impl Router {
     /// A port's policy, for a port that does NET/ROM.
     fn policy(&self, port: port::Num) -> Option<PortPolicy> {
         let p = self.ports.get(&port)?;
-        if !p.enabled {
-            return None;
-        }
         Some(PortPolicy { quality: p.quality.unwrap_or(self.node_quality), normalize: p.normalize })
     }
 
@@ -723,6 +720,10 @@ impl Router {
         let via = tapped.key.far_end();
         debug!(from = %via.id, port = %via.port, len = tapped.data.len(),
             session = tapped.session.is_some(), "NET/ROM frame off a link");
+        let Some(policy) = self.policy(via.port) else {
+            crate::metrics::record_frame_dropped("netrom_off");
+            return;
+        };
         if let Some(session) = tapped.session {
             self.links.adopt(tapped.key, session);
             self.flush(via);
@@ -753,10 +754,7 @@ impl Router {
             self.on_rtt(via, frame);
             return;
         }
-        let origin = frame.network.origin().id();
-        if let Some(policy) = self.policy(via.port) {
-            self.table.learn(origin, via, policy);
-        }
+        self.table.learn(frame.network.origin().id(), via, policy);
         self.route(via, frame);
     }
 
@@ -1202,7 +1200,8 @@ impl Router {
 
     fn first_hop(&self, hop: FirstHop) -> Result<Via<port::Num>, NotPlaced> {
         if let Some(port) = hop.port {
-            return Ok(Via { id: hop.neighbor, port });
+            let via = Via { id: hop.neighbor, port };
+            return if self.ports.contains_key(&port) { Ok(via) } else { Err(NotPlaced::NoRoute) };
         }
         let mut known = self.table.neighbors().map(|n| n.via).filter(|via| via.id == hop.neighbor);
         let via = known.next().ok_or(NotPlaced::NoRoute)?;
@@ -1632,7 +1631,7 @@ impl Router {
             debug!(node = %self.node, "nothing answers at the node; no NODES");
             return;
         }
-        for (&port, policy) in self.ports.iter().filter(|(_, p)| p.enabled) {
+        for (&port, policy) in &self.ports {
             let paclen = self.broadcast_paclen(port);
             let bodies = match policy.broadcast {
                 Broadcast::All => self.table.nodes_for(port, paclen),
