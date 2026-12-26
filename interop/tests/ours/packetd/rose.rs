@@ -815,3 +815,67 @@ fn a_call_for_a_user_at_a_switch_is_put_through_on_its_user_port() {
         logs()
     );
 }
+
+#[test]
+fn a_switch_with_user_access_false_answers_no_user_and_puts_no_call_through_to_one() {
+    let dir = log_dir();
+    let bins = bins();
+    let ether = Ether::start(&bins, &dir, &["2m"]);
+    let port = "t1 \"2s\"\nt2 \"500ms\"\nt3 \"2s\"\nn2 3";
+    let a = Packetd::start(
+        &bins,
+        &dir,
+        "a",
+        &paired("N7LEM", &ether.at, "2080000001", "VK2DOT", "2080000002"),
+    );
+    let b = Packetd::start(
+        &bins,
+        &dir,
+        "b",
+        &Station::new("VK2DOT", &ether.at)
+            .port_with("vhf", "2m", port)
+            .block("rose {\n    user-access #false\n}\n")
+            .rose("2080000002", r#"route "2080000001" via="N7LEM" port="vhf""#),
+    );
+    let user = Packetd::start(
+        &bins,
+        &dir,
+        "user",
+        &Station::new("W1AW", &ether.at).port_with("vhf", "2m", port),
+    );
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    runtime.block_on(every_link_restarted(&[&a, &b]));
+    let _listener = runtime.block_on(listening(&user.sessions.url(), ax25_listen("W1AW")));
+    let logs = || {
+        format!(
+            "A:\n{}\nB:\n{}\nuser:\n{}",
+            tail(&dir.join("a.log")),
+            tail(&dir.join("b.log")),
+            tail(&dir.join("user.log"))
+        )
+    };
+
+    let user_sessions = user.sessions.url();
+    let through_b = ["--via", "VK2DOT", "--via", "2080", "--via", "000001"];
+    let mut args = vec!["N7LEM-9", "--from", "W1AW", "--protocol", "ax25", "--port", "vhf"];
+    args.extend(through_b);
+    args.extend(["--sessions", &user_sessions, "--seconds", "5"]);
+    let (connected, stdout, stderr) = bins.place_call(&args);
+    assert_eq!(
+        (connected, stdout.as_str(), stderr.as_str()),
+        (false, "", "call failed: timed out\n"),
+        "{}",
+        logs()
+    );
+
+    let a_sessions = a.sessions.url();
+    let args = ["2080000002", "--from", "N7LEM-5", "--protocol", "rose", "--to-call", "W1AW"];
+    let (connected, stdout, stderr) =
+        bins.place_call(&[&args[..], &["--sessions", &a_sessions, "--seconds", "5"]].concat());
+    assert!(!connected && stdout.is_empty(), "stdout: {stdout}\nstderr: {stderr}\n{}", logs());
+    assert!(
+        stderr.contains("call failed: cleared, cause 5 diagnostic 120"),
+        "stderr: {stderr}\n{}",
+        logs()
+    );
+}

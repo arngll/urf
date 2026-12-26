@@ -55,7 +55,7 @@ pub(crate) fn rose(tap: crossbeam_channel::Receiver<switch::FromLink>) -> Rose {
     let config = RoseConfig {
         params: protocol::rose::state::Params::default(),
         out_of_order: Duration::from_secs(60),
-        user_port: None,
+        user_access: None,
     };
     Rose { config, tap, users: crossbeam_channel::never(), random: || 0 }
 }

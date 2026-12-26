@@ -1,0 +1,107 @@
+// SPDX-License-Identifier: ISC
+
+use std::sync::Arc;
+
+use crossbeam_channel::{Receiver, TryRecvError};
+use urf::ax25::codec::{Frame, Unnumbered};
+use urf::station::testing::id;
+use urf_protocol::ax25::Poll;
+
+use crate::{PortSetup, config, modem_adapter, port, switch, switch_over};
+
+const CONFIG: &str = r#"
+control {
+    address unix "/run/packetd-control/control.sock"
+}
+modem "tw" {
+    address url "http://127.0.0.1:50051"
+}
+port "vhf" {
+    modem "tw"
+    channel "2m"
+    modulation "AFSK1200"
+    framing "HDLC"
+}
+"#;
+
+struct Started {
+    switch: switch::Handle,
+    commands: Receiver<switch::Command>,
+    sent: Receiver<port::Leaving>,
+    users: Receiver<switch::UserLink>,
+}
+
+fn started_with(rose: &str, digipeat: config::Digipeat) -> Started {
+    let config = config::Config::parse(&format!("{CONFIG}{rose}")).expect("a configuration");
+    let (sending, sent) = crossbeam_channel::unbounded();
+    let mac = port::Mac::for_tests("vhf", id("NJ7P"), sending).with_digipeating(digipeat);
+    let port = PortSetup {
+        name: port::name("vhf"),
+        id: port::num(1),
+        mac: Arc::new(mac),
+        rx: sent.clone(),
+        handle: modem_adapter::PortHandle {
+            rx: crossbeam_channel::never(),
+            tx: tokio::sync::mpsc::channel(1).0,
+            dcd_rx: crossbeam_channel::never(),
+            modes_rx: crossbeam_channel::never(),
+        },
+    };
+    let tap = || crossbeam_channel::bounded(1).0;
+    let (users_tx, users) = crossbeam_channel::bounded(1);
+    let (switch, commands) = switch_over(&config, &[port], tap(), tap(), users_tx);
+    switch.start_ports();
+    Started { switch, commands, sent, users }
+}
+
+fn a_users_sabm() -> Frame {
+    Frame::command_u(id("VE7APU"), id("W1AW"), Unnumbered::Sabm, Poll::Poll)
+        .with_digipeaters(&["NJ7P", "3020", "617385"].map(id))
+}
+
+fn answers_the_user(rose: &str) {
+    let Started { switch, commands, sent, users } = started_with(rose, config::Digipeat::On);
+    switch.route_frame(port::num(1), &a_users_sabm().encode());
+    let asked = users.try_recv().expect("the user's link goes to ROSE");
+    let own = urf::rose::Address::parse_str("3100555001").unwrap();
+    let called = urf::rose::Address::parse_str("3020617385").unwrap();
+    assert_eq!(asked.access.address(own), called);
+    assert!(matches!(commands.try_recv(), Ok(switch::Command::NewLink(_))));
+    assert!(sent.try_recv().is_err(), "the frame is not repeated");
+}
+
+#[test]
+fn a_rose_switch_answers_a_users_request_through_its_callsign() {
+    answers_the_user("rose {\n}\n");
+}
+
+#[test]
+fn a_rose_switch_with_user_access_true_answers_a_users_request_through_its_callsign() {
+    answers_the_user("rose {\n    user-access #true\n}\n");
+}
+
+#[test]
+fn a_rose_switch_with_user_access_false_repeats_a_users_request_and_does_not_answer_it() {
+    let Started { switch, commands, sent, users } =
+        started_with("rose {\n    user-access #false\n}\n", config::Digipeat::On);
+    switch.route_frame(port::num(1), &a_users_sabm().encode());
+
+    let mut repeated = a_users_sabm();
+    repeated.along(&[(id("NJ7P"), true), (id("3020"), false), (id("617385"), false)]);
+    let frame = sent.try_recv().expect("the frame, repeated").frame;
+    assert_eq!(Frame::parse(&frame).unwrap(), repeated);
+    assert!(sent.try_recv().is_err(), "and nothing more");
+    assert_eq!(users.try_recv().err(), Some(TryRecvError::Disconnected));
+    assert!(commands.try_recv().is_err(), "no link");
+}
+
+#[test]
+fn a_port_that_does_not_digipeat_sends_nothing_for_a_users_request_with_user_access_false() {
+    let Started { switch, commands, sent, users } =
+        started_with("rose {\n    user-access #false\n}\n", config::Digipeat::Off);
+    switch.route_frame(port::num(1), &a_users_sabm().encode());
+
+    assert!(sent.try_recv().is_err(), "nothing sent");
+    assert_eq!(users.try_recv().err(), Some(TryRecvError::Disconnected));
+    assert!(commands.try_recv().is_err(), "no link");
+}

@@ -1935,12 +1935,42 @@ mod properties {
 #[test]
 fn a_rose_switch_puts_calls_through_to_users_on_the_port_it_names() {
     let rose = |lines: &str| format!("{MINIMAL_CONFIG}rose {{\n{lines}}}\n");
-    let user_port = |lines: &str| Config::parse(&rose(lines)).unwrap().rose.unwrap().user_port;
-    assert_eq!(user_port(""), None);
-    assert_eq!(user_port("    user-port \"vhf\"\n"), Some(port::Num::new(1).unwrap()));
+    let user_access = |lines: &str| Config::parse(&rose(lines)).unwrap().rose.unwrap().user_access;
+    assert_eq!(user_access(""), Some(UserAccess { port: None }));
+    assert_eq!(
+        user_access("    user-port \"vhf\"\n"),
+        Some(UserAccess { port: Some(port::Num::new(1).unwrap()) })
+    );
     assert_eq!(
         Config::parse(&rose("    user-port \"uhf\"\n")).unwrap_err().to_string(),
         "rose user-port = \"uhf\": no such port; the ports are \"vhf\""
+    );
+}
+
+#[test]
+fn a_rose_switch_gives_users_access_unless_its_configuration_leaves_that_to_a_client() {
+    let rose = |lines: &str| format!("{MINIMAL_CONFIG}rose {{\n{lines}}}\n");
+    let user_access = |lines: &str| Config::parse(&rose(lines)).unwrap().rose.unwrap().user_access;
+    assert_eq!(user_access(""), Some(UserAccess { port: None }));
+    assert_eq!(user_access("    user-access #true\n"), Some(UserAccess { port: None }));
+    assert_eq!(user_access("    user-access #false\n"), None);
+}
+
+#[test]
+fn a_user_access_that_is_not_true_or_false_is_refused() {
+    assert_eq!(
+        refusal(&format!("{MINIMAL_CONFIG}rose {{\n    user-access \"no\"\n}}\n")),
+        "rose user-access = \"no\": expected #true or #false"
+    );
+}
+
+#[test]
+fn a_user_port_with_user_access_left_to_a_client_is_refused() {
+    let both = "rose {\n    user-access #false\n    user-port \"vhf\"\n}\n";
+    assert_eq!(
+        refusal(&format!("{MINIMAL_CONFIG}{both}")),
+        "rose user-port = \"vhf\": user-access #false leaves ROSE users to a client, \
+         and packetd puts no call through to one"
     );
 }
 

@@ -44,6 +44,8 @@ mod session;
 #[cfg(test)]
 mod sim_tests;
 mod stack;
+#[cfg(test)]
+mod startup_tests;
 mod subscribers;
 mod switch;
 mod sync;
