@@ -312,8 +312,8 @@ The line ending is fixed by the origin, and `Get` reports it.
 `Drain` waits as long as the caller's connection takes no more.  The wait
 ends when the caller reads, or when the connection ends, which TCP brings
 about in time if the caller's machine has gone.  A program that cannot wait
-so long must set a limit of its own.  ubbnode goes by its idle time, and
-gives its last flush five seconds.  Once the program has exited, the
+so long must set a limit of its own.  ubbnode goes by its idle time, also
+for its last flush.  Once the program has exited, the
 relaying program likewise waits no longer than its grace period for the
 caller to take what is left, and then counts the session as ended.  The
 text stays queued for as long as the connection is up, and the caller is

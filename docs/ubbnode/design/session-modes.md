@@ -301,9 +301,15 @@ returns when that program has written the text to the caller's connection, and
 that is the moment the idle time starts from.  If the connection ends with
 the text still queued the flush fails instead, so the session does not take
 the text for delivered, and `READ` leaves the message unread.  If the caller
-stops reading, the flush waits, and the session goes idle at its limit.  The
-flush with which a relayed session ends waits five seconds at most, so that
-such a caller does not keep `ubbnode` running.
+stops reading, the flush waits, and the session goes idle at its limit.
+
+When the last mode has ended, some of what it said may still be on its way,
+and the session waits for that too before it hangs up (`State::drain`).  The
+idle time starts again when the mode ends, so that a caller who has just been
+told `Timeout` is given the time to receive it.  From then on the rule is the
+same as in a mode: the wait goes on for as long as output moves, and ends when
+the caller has everything, or when nothing has moved for the limit.  A caller
+who has stopped reading therefore does not keep `ubbnode` running.
 
 ### Initial mode selection
 

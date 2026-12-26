@@ -256,10 +256,8 @@ pub async fn run(mode: Mode, caller: Caller) -> anyhow::Result<()> {
     log::info!("{} by {protocol}: {mode:?}", caller.id);
     let mut session = crate::session::Session::new(tty, state, maker, app_modes, next);
     line.carry(session.run()).await;
-    line.last_flush(&session.tty).await;
     ended.cancel();
-    drop(session);
-    line.hang_up().await;
+    line.hang_up(&session.tty, &mut session.state).await;
     Ok(())
 }
 

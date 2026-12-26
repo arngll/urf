@@ -48,6 +48,11 @@ impl State {
         self.say(tty, "Timeout\n").await
     }
 
+    pub(crate) async fn drain(&mut self, tty: &Tty) -> Result<Delivered, Stopped> {
+        self.touch();
+        self.output(tty).delivered(self).await
+    }
+
     pub(crate) async fn unless_idle<T>(
         &mut self,
         mut output: Output,

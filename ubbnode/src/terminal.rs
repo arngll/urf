@@ -17,7 +17,7 @@ use urf::transport::Protocol;
 use urf_term::{Mode, Tty, TtyWriter};
 use userd_client::sessions::{FIRST_WAIT, LONGEST_WAIT, Seat};
 
-use crate::session::Link;
+use crate::session::{Link, State};
 
 const GRACE: Duration = Duration::from_secs(5);
 
@@ -96,25 +96,16 @@ impl Line {
         }
     }
 
-    pub(crate) async fn last_flush(&self, tty: &Tty) {
-        match self {
-            Self::Relayed => {
-                let _ = tokio::time::timeout(GRACE, tty.flush()).await;
-            }
-            Self::Circuit(_) => {
-                let _ = tty.flush().await;
-            }
+    pub(crate) async fn hang_up(self, tty: &Tty, state: &mut State) {
+        let drained = state.drain(tty).await;
+        if let Err(stopped) = &drained {
+            log::info!("hanging up on {} with output they have not taken: {stopped}", state.id);
         }
-    }
-
-    pub(crate) async fn hang_up(self) {
-        match self {
-            Self::Relayed => {}
-            Self::Circuit(Carried { sender, hearing, over, .. }) => {
-                sender.disconnect();
-                hearing.abort();
-                over.cancelled().await;
-            }
+        let Self::Circuit(Carried { sender, hearing, over, .. }) = self else { return };
+        sender.disconnect();
+        hearing.abort();
+        if drained.is_ok() {
+            over.cancelled().await;
         }
     }
 }

@@ -165,8 +165,11 @@ five seconds, because it is busy with something that does not read, is
 abandoned.
 
 When the user leaves, the last lines may still be on their way.
-`ubbnode` flushes the discipline, asks packetd to disconnect the circuit,
-and exits only when packetd reports the circuit closed.  packetd sends
-what it was given before it disconnects, so the caller receives the
-farewell.  Exiting sooner would close the connection, and packetd clears
-the circuits of a client that has gone.
+`ubbnode` waits until the caller's station has acknowledged them, asks
+packetd to disconnect the circuit, and exits when packetd reports the
+circuit closed.  A caller who has stopped reading acknowledges nothing, so
+the first wait also ends when no output has moved for the session's idle
+limit ([session-modes](session-modes.md), "When a session is idle").
+`ubbnode` then asks for the disconnect and exits without waiting for the
+circuit to close.  packetd disconnects a circuit only once the far station
+has acknowledged what was written to it, and that may never happen.
