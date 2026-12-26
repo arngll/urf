@@ -13,7 +13,7 @@
 //! The session is sans-IO: it produces [`Action`] values that the caller
 //! must execute (send bytes, read/write files, etc.).
 
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::BTreeMap;
 
 use super::block::{self, Block, BlockType, Digest, InfoFields, StartFields};
 use bytes::BytesMut;
@@ -34,22 +34,27 @@ const DEFAULT_BLOCK_SIZE: u32 = 256;
 const REQ_ENTRIES: usize = u16::MAX as usize / 8;
 
 // ---------------------------------------------------------------------------
-// State, Role, Action
+// Phase, Role, Action
 // ---------------------------------------------------------------------------
 
 /// DIDADIT session state.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum State {
+#[derive(Debug)]
+#[cfg_attr(
+    test,
+    derive(strum::EnumDiscriminants),
+    strum_discriminants(name(State), vis(pub(crate)))
+)]
+enum Phase {
     /// Waiting for handshake exchange.
-    AwaitHandshake,
+    AwaitHandshake(Role),
     /// Handshake complete; receiver waits for INFO block.
     AwaitInfo,
     /// INFO sent; sender waits for START block from receiver.
-    AwaitStart,
+    AwaitStart(Outgoing),
     /// Actively transferring DATA blocks.
-    Transferring,
+    Transferring(Incoming),
     /// Sender sent FIN; waiting for FINACK or REQ.
-    AwaitFinAck,
+    AwaitFinAck(Outgoing),
     /// Transfer complete.
     Complete,
     /// Aborted or errored.
@@ -57,12 +62,27 @@ pub(crate) enum State {
 }
 
 /// Whether this end is sending or receiving the file.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Role {
+#[derive(Debug)]
+enum Role {
     /// We are sending a file to the remote.
-    Sender,
+    Sender(Outgoing),
     /// We are receiving a file from the remote.
     Receiver,
+}
+
+#[derive(Debug)]
+struct Outgoing {
+    info: InfoFields,
+    body: Vec<u8>,
+    block_size: u32,
+}
+
+#[derive(Debug)]
+struct Incoming {
+    info: InfoFields,
+    received: Vec<u8>,
+    md5_ctx: md5::Md5,
+    held: BTreeMap<u32, Vec<u8>>,
 }
 
 /// An action the session wants the caller to perform.
@@ -91,23 +111,11 @@ pub enum Action {
 /// [`drain_actions`]: DidaditSession::drain_actions
 #[derive(Debug)]
 pub struct DidaditSession {
-    state: State,
-    role: Role,
-    info: Option<InfoFields>,
+    phase: Phase,
     slip_buf: BytesMut,
 
     // Handshake buffering: raw text before SLIP framing begins.
     handshake_buf: Vec<u8>,
-
-    // Sender state.
-    body: Vec<u8>,
-    unsent: VecDeque<(u32, u32)>,
-    block_size: u32,
-
-    // Receiver state.
-    received: Vec<u8>,
-    md5_ctx: md5::Md5,
-    held: BTreeMap<u32, Vec<u8>>,
 
     actions: Vec<Action>,
 }
@@ -119,20 +127,7 @@ impl DidaditSession {
     ///
     /// [`on_connected`]: DidaditSession::on_connected
     pub fn new_sender(info: InfoFields, body: Vec<u8>) -> Self {
-        Self {
-            state: State::AwaitHandshake,
-            role: Role::Sender,
-            info: Some(info),
-            slip_buf: BytesMut::new(),
-            handshake_buf: Vec::new(),
-            body,
-            unsent: VecDeque::new(),
-            block_size: DEFAULT_BLOCK_SIZE,
-            received: Vec::new(),
-            md5_ctx: <md5::Md5 as md5::Digest>::new(),
-            held: BTreeMap::new(),
-            actions: Vec::new(),
-        }
+        Self::new(Role::Sender(Outgoing { info, body, block_size: DEFAULT_BLOCK_SIZE }))
     }
 
     #[cfg(test)]
@@ -141,25 +136,21 @@ impl DidaditSession {
         body: Vec<u8>,
         block_size: std::num::NonZeroU16,
     ) -> Self {
-        Self { block_size: block_size.get().into(), ..Self::new_sender(info, body) }
+        Self::new(Role::Sender(Outgoing { info, body, block_size: block_size.get().into() }))
     }
 
     /// Create a new receiver session.
     ///
     /// The session waits for the sender's handshake initiation.
     pub fn new_receiver() -> Self {
+        Self::new(Role::Receiver)
+    }
+
+    fn new(role: Role) -> Self {
         Self {
-            state: State::AwaitHandshake,
-            role: Role::Receiver,
-            info: None,
+            phase: Phase::AwaitHandshake(role),
             slip_buf: BytesMut::new(),
             handshake_buf: Vec::new(),
-            body: Vec::new(),
-            unsent: VecDeque::new(),
-            block_size: DEFAULT_BLOCK_SIZE,
-            received: Vec::new(),
-            md5_ctx: <md5::Md5 as md5::Digest>::new(),
-            held: BTreeMap::new(),
             actions: Vec::new(),
         }
     }
@@ -169,24 +160,24 @@ impl DidaditSession {
     /// For a sender, this transmits the `\n#DIDADIT#\n` handshake.
     /// For a receiver, this is a no-op (we wait for the sender).
     pub fn on_connected(&mut self) {
-        if self.role == Role::Sender {
+        if let Phase::AwaitHandshake(Role::Sender(_)) = self.phase {
             self.actions.push(Action::Send(HANDSHAKE_INIT.to_vec()));
         }
     }
 
     /// Feed raw bytes received from the transport layer.
     pub fn receive_bytes(&mut self, data: &[u8]) {
-        match self.state {
-            State::AwaitHandshake => self.receive_handshake(data),
-            State::Complete | State::Failed => {}
-            _ => self.receive_framed(data),
-        }
+        self.phase = match std::mem::replace(&mut self.phase, Phase::Failed) {
+            Phase::AwaitHandshake(role) => self.receive_handshake(role, data),
+            ended @ (Phase::Complete | Phase::Failed) => ended,
+            phase => self.receive_framed(phase, data),
+        };
     }
 
     /// Current session state.
     #[cfg(test)]
     pub(crate) fn state(&self) -> State {
-        self.state
+        State::from(&self.phase)
     }
 
     /// Drain pending actions for the caller to execute.
@@ -202,30 +193,24 @@ impl DidaditSession {
     // Handshake
     // -----------------------------------------------------------------------
 
-    fn receive_handshake(&mut self, data: &[u8]) {
+    fn receive_handshake(&mut self, role: Role, data: &[u8]) -> Phase {
         self.handshake_buf.extend_from_slice(data);
 
-        match self.role {
-            Role::Sender => {
-                // Sender waits for `\n#OK#\n` from receiver.
-                if let Some(_pos) = find_subsequence(&self.handshake_buf, HANDSHAKE_OK) {
-                    self.handshake_buf.clear();
-                    // Send INFO block.
-                    if let Some(ref info) = self.info {
-                        let info_block = block::encode_info(info);
-                        self.send_block(&info_block);
-                        self.state = State::AwaitStart;
-                    }
-                }
+        match role {
+            // Sender waits for `\n#OK#\n` from receiver.
+            Role::Sender(file) if find_subsequence(&self.handshake_buf, HANDSHAKE_OK).is_some() => {
+                self.handshake_buf.clear();
+                // Send INFO block.
+                self.send_block(&block::encode_info(&file.info));
+                Phase::AwaitStart(file)
             }
-            Role::Receiver => {
-                // Receiver waits for `\n#DIDADIT#\n` from sender.
-                if let Some(_pos) = find_subsequence(&self.handshake_buf, HANDSHAKE_INIT) {
-                    self.handshake_buf.clear();
-                    self.actions.push(Action::Send(HANDSHAKE_OK.to_vec()));
-                    self.state = State::AwaitInfo;
-                }
+            // Receiver waits for `\n#DIDADIT#\n` from sender.
+            Role::Receiver if find_subsequence(&self.handshake_buf, HANDSHAKE_INIT).is_some() => {
+                self.handshake_buf.clear();
+                self.actions.push(Action::Send(HANDSHAKE_OK.to_vec()));
+                Phase::AwaitInfo
             }
+            waiting => Phase::AwaitHandshake(waiting),
         }
     }
 
@@ -233,7 +218,7 @@ impl DidaditSession {
     // Framed data processing
     // -----------------------------------------------------------------------
 
-    fn receive_framed(&mut self, data: &[u8]) {
+    fn receive_framed(&mut self, mut phase: Phase, data: &[u8]) -> Phase {
         self.slip_buf.extend_from_slice(data);
         let mut dec = urf::kiss::Delimited::new(urf::kiss::FEND, |raw| {
             Ok::<_, std::convert::Infallible>(urf::kiss::unescaped(raw))
@@ -244,66 +229,65 @@ impl DidaditSession {
             frames.push(frame);
         }
         for frame_data in frames {
-            self.receive_frame(&frame_data);
+            phase = self.receive_frame(phase, &frame_data);
         }
+        phase
     }
 
-    fn receive_frame(&mut self, frame_data: &[u8]) {
+    fn receive_frame(&mut self, phase: Phase, frame_data: &[u8]) -> Phase {
         match Block::decode(frame_data) {
-            Ok(block) => self.process_block(&block),
+            Ok(block) => return self.process_block(phase, &block),
             Err(block::BlockError::CrcMismatch { .. })
-                if self.role == Role::Receiver && self.state == State::Transferring =>
+                if let Phase::Transferring(file) = &phase =>
             {
                 if frame_data.first().and_then(|&b| BlockType::try_from(b).ok())
                     == Some(BlockType::Fin)
                 {
-                    self.ask_for_missing(self.info.as_ref().map_or(0, |info| info.file_size));
+                    self.ask_for_missing(file);
                 }
             }
             Err(e) => {
                 self.actions.push(Action::Error(format!("block decode error: {e}")));
             }
         }
+        phase
     }
 
-    fn process_block(&mut self, block: &Block) {
+    fn process_block(&mut self, phase: Phase, block: &Block) -> Phase {
         // Handle ABORT in any state.
         if block.block_type == BlockType::Abort {
-            self.state = State::Failed;
             self.actions.push(Action::Error("remote aborted transfer".into()));
-            return;
+            return Phase::Failed;
         }
 
         // Handle ERR in any state.
         if block.block_type == BlockType::Err {
             let msg = block::decode_err(&block.payload);
-            self.state = State::Failed;
             self.actions.push(Action::Error(format!("remote error: {msg}")));
-            return;
+            return Phase::Failed;
         }
 
-        match self.state {
-            State::AwaitInfo => self.process_await_info(block),
-            State::AwaitStart => self.process_await_start(block),
-            State::Transferring => self.process_transferring(block),
-            State::AwaitFinAck => self.process_await_fin_ack(block),
-            _ => {}
+        match phase {
+            Phase::AwaitInfo => self.process_await_info(block),
+            Phase::AwaitStart(file) => self.process_await_start(file, block),
+            Phase::Transferring(file) => self.process_transferring(file, block),
+            Phase::AwaitFinAck(file) => self.process_await_fin_ack(file, block),
+            Phase::AwaitHandshake(_) | Phase::Complete | Phase::Failed => phase,
         }
     }
 
     // -- Receiver: AwaitInfo --
 
-    fn process_await_info(&mut self, block: &Block) {
+    fn process_await_info(&mut self, block: &Block) -> Phase {
         if block.block_type != BlockType::Info {
-            return;
+            return Phase::AwaitInfo;
         }
         match block::decode_info(&block.payload) {
             Ok(info) => {
-                self.info = Some(info);
                 // Send START with offset=0 (no resume support yet).
                 let start = block::encode_start(&StartFields { offset: 0, part_md5: None });
                 self.send_block(&start);
-                self.state = State::Transferring;
+                Phase::Transferring(Incoming::new(info))
             }
             Err(e) => self.refuse_malformed("INFO", &e),
         }
@@ -311,117 +295,99 @@ impl DidaditSession {
 
     // -- Sender: AwaitStart --
 
-    fn process_await_start(&mut self, block: &Block) {
+    fn process_await_start(&mut self, file: Outgoing, block: &Block) -> Phase {
         if block.block_type != BlockType::Start {
-            return;
+            return Phase::AwaitStart(file);
         }
-        let start = match block::decode_start(&block.payload) {
-            Ok(start) => start,
+        let offset = match block::decode_start(&block.payload) {
+            Ok(start) => start.offset,
             Err(e) => return self.refuse_malformed("START", &e),
         };
-        self.start_at(start.offset);
-    }
-
-    fn start_at(&mut self, offset: u32) {
-        let announced = self.info.as_ref().map_or(0, |info| info.file_size);
+        let announced = file.info.file_size;
         if offset > announced {
-            self.refuse(format!("START at {offset} is past the {announced} bytes announced"));
-            return;
+            let why = format!("START at {offset} is past the {announced} bytes announced");
+            return self.refuse(why);
         }
-        self.unsent =
-            [(offset, announced - offset)].into_iter().filter(|&(_, length)| length > 0).collect();
-        self.state = State::Transferring;
-        self.send_next();
+        self.send_spans(file, &[(offset, announced - offset)])
     }
 
     // -- Transferring --
 
-    fn process_transferring(&mut self, block: &Block) {
-        match self.role {
-            Role::Receiver => self.receive_data_block(block),
-            Role::Sender => {
-                // Sender might receive an ABORT or ERR (handled above).
+    fn process_transferring(&mut self, mut file: Incoming, block: &Block) -> Phase {
+        match block.block_type {
+            BlockType::Data => {
+                self.receive_data(&mut file, &block.payload);
+                Phase::Transferring(file)
             }
+            // Sender says all data sent. Check completeness.
+            BlockType::Fin if file.hashed() == file.info.file_size => self.finish(file),
+            BlockType::Fin => {
+                self.ask_for_missing(&file);
+                Phase::Transferring(file)
+            }
+            _ => Phase::Transferring(file),
         }
     }
 
-    fn receive_data_block(&mut self, block: &Block) {
-        match block.block_type {
-            BlockType::Data => {
-                let (offset, data) = match block::decode_data(&block.payload) {
-                    Ok(result) => result,
-                    Err(e) => {
-                        self.actions.push(Action::Error(format!("bad DATA block: {e}")));
-                        return;
-                    }
-                };
-                let announced = self.info.as_ref().map_or(0, |info| info.file_size);
-                let Some(end) = reach(offset, data.len(), announced) else {
-                    self.actions.push(Action::Error(format!(
-                        "DATA at {offset} for {} bytes is past the {announced} bytes announced",
-                        data.len()
-                    )));
-                    return;
-                };
-                self.accept(offset, end, data);
+    fn receive_data(&mut self, file: &mut Incoming, payload: &[u8]) {
+        let (offset, data) = match block::decode_data(payload) {
+            Ok(result) => result,
+            Err(e) => {
+                self.actions.push(Action::Error(format!("bad DATA block: {e}")));
+                return;
             }
-            BlockType::Fin => {
-                // Sender says all data sent. Check completeness.
-                // Clone fields from `self.info` upfront to avoid
-                // holding an immutable borrow across mutable calls.
-                let fin_info =
-                    self.info.as_ref().map(|i| (i.file_size, i.filename.clone(), i.file_md5));
-                if let Some((file_size, filename, expected_md5)) = fin_info {
-                    if self.hashed() == file_size {
-                        let md5_digest = Digest::finish(self.md5_ctx.clone());
-                        if md5_digest == expected_md5 {
-                            self.send_block(&block::encode_fin_ack());
-                            self.state = State::Complete;
-                            self.actions.push(Action::TransferComplete {
-                                filename,
-                                md5: md5_digest,
-                                body: std::mem::take(&mut self.received),
-                            });
-                        } else {
-                            self.refuse(format!(
-                                "MD5 mismatch: expected {expected_md5}, got {md5_digest}"
-                            ));
-                        }
-                    } else {
-                        self.ask_for_missing(file_size);
-                    }
-                }
-            }
-            _ => {}
+        };
+        let announced = file.info.file_size;
+        let Some(end) = reach(offset, data.len(), announced) else {
+            self.actions.push(Action::Error(format!(
+                "DATA at {offset} for {} bytes is past the {announced} bytes announced",
+                data.len()
+            )));
+            return;
+        };
+        file.accept(offset, end, data);
+    }
+
+    fn finish(&mut self, file: Incoming) -> Phase {
+        let expected_md5 = file.info.file_md5;
+        let md5 = Digest::finish(file.md5_ctx);
+        if md5 != expected_md5 {
+            return self.refuse(format!("MD5 mismatch: expected {expected_md5}, got {md5}"));
         }
+        self.send_block(&block::encode_fin_ack());
+        self.actions.push(Action::TransferComplete {
+            filename: file.info.filename,
+            md5,
+            body: file.received,
+        });
+        Phase::Complete
     }
 
     // -- Sender: AwaitFinAck --
 
-    fn process_await_fin_ack(&mut self, block: &Block) {
+    fn process_await_fin_ack(&mut self, file: Outgoing, block: &Block) -> Phase {
         match block.block_type {
             BlockType::FinAck => {
-                self.state = State::Complete;
                 self.actions.push(Action::SendComplete);
+                Phase::Complete
             }
             BlockType::Req => {
                 // Retransmit requested blocks.
-                if let Ok(entries) = block::decode_req(&block.payload) {
-                    let announced = self.info.as_ref().map_or(0, |info| info.file_size);
-                    for &(offset, length) in &entries {
-                        if reach(offset, length, announced).is_none() {
-                            self.actions.push(Action::Error(format!(
-                                "REQ at {offset} for {length} bytes is past the {announced} bytes announced"
-                            )));
-                            return;
-                        }
+                let Ok(entries) = block::decode_req(&block.payload) else {
+                    return Phase::AwaitFinAck(file);
+                };
+                let announced = file.info.file_size;
+                for &(offset, length) in &entries {
+                    if reach(offset, length, announced).is_none() {
+                        self.actions.push(Action::Error(format!(
+                            "REQ at {offset} for {length} bytes is past the {announced} bytes announced"
+                        )));
+                        return Phase::AwaitFinAck(file);
                     }
-                    self.unsent = entries.into_iter().filter(|&(_, length)| length > 0).collect();
-                    self.state = State::Transferring;
-                    self.send_next();
                 }
+                self.send_spans(file, &entries)
             }
-            _ => {}
+            _ => Phase::AwaitFinAck(file),
         }
     }
 
@@ -429,21 +395,21 @@ impl DidaditSession {
     // Helpers
     // -----------------------------------------------------------------------
 
-    fn ask_for_missing(&mut self, file_size: u32) {
-        let req = block::encode_req(&self.missing(file_size));
+    fn ask_for_missing(&mut self, file: &Incoming) {
+        let req = block::encode_req(&file.missing());
         self.send_block(&req);
     }
 
-    fn refuse_malformed(&mut self, what: &str, e: &block::BlockError) {
+    fn refuse_malformed(&mut self, what: &str, e: &block::BlockError) -> Phase {
         self.send_block(&block::encode_err(&format!("bad {what}: {e}")));
-        self.state = State::Failed;
         self.actions.push(Action::Error(format!("bad {what} block: {e}")));
+        Phase::Failed
     }
 
-    fn refuse(&mut self, why: String) {
+    fn refuse(&mut self, why: String) -> Phase {
         self.send_block(&block::encode_err(&why));
-        self.state = State::Failed;
         self.actions.push(Action::Error(why));
+        Phase::Failed
     }
 
     fn send_block(&mut self, block: &Block) {
@@ -452,19 +418,29 @@ impl DidaditSession {
         self.actions.push(Action::Send(framed));
     }
 
-    fn send_next(&mut self) {
-        while let Some((offset, length)) = self.unsent.pop_front() {
-            let taken = length.min(self.block_size);
-            if taken < length {
-                self.unsent.push_front((offset + taken, length - taken));
+    fn send_spans(&mut self, file: Outgoing, spans: &[(u32, u32)]) -> Phase {
+        for &(offset, length) in spans {
+            let end = offset + length;
+            for at in (offset..end).step_by(file.block_size as usize) {
+                let taken = file.block_size.min(end - at);
+                let from = (at as usize).min(file.body.len());
+                let to = from.saturating_add(taken as usize).min(file.body.len());
+                self.send_block(&block::encode_data(at, &file.body[from..to]));
             }
-            let start = usize::try_from(offset).unwrap_or(usize::MAX).min(self.body.len());
-            let end = start.saturating_add(taken as usize).min(self.body.len());
-            let data_block = block::encode_data(offset, &self.body[start..end]);
-            self.send_block(&data_block);
         }
         self.send_block(&block::encode_fin());
-        self.state = State::AwaitFinAck;
+        Phase::AwaitFinAck(file)
+    }
+}
+
+impl Incoming {
+    fn new(info: InfoFields) -> Self {
+        Self {
+            info,
+            received: Vec::new(),
+            md5_ctx: <md5::Md5 as md5::Digest>::new(),
+            held: BTreeMap::new(),
+        }
     }
 
     fn hashed(&self) -> u32 {
@@ -501,7 +477,7 @@ impl DidaditSession {
         self.received.extend_from_slice(data);
     }
 
-    fn missing(&self, file_size: u32) -> Vec<(u32, u32)> {
+    fn missing(&self) -> Vec<(u32, u32)> {
         let mut gaps = Vec::new();
         let mut at = self.hashed();
         for (&offset, data) in &self.held {
@@ -510,8 +486,8 @@ impl DidaditSession {
             }
             at = at.max(offset + u32::try_from(data.len()).unwrap_or(u32::MAX));
         }
-        if at < file_size {
-            gaps.push((at, file_size - at));
+        if at < self.info.file_size {
+            gaps.push((at, self.info.file_size - at));
         }
         gaps.truncate(REQ_ENTRIES);
         gaps
