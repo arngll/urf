@@ -171,10 +171,16 @@ impl Mode for DidaditMode {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
+    use std::time::Duration;
+
     use super::*;
     use crate::session::Proven;
+    use crate::test_util::OnePacketEvery;
     use bytes::Bytes;
     use tokio::sync::{mpsc, oneshot};
+    use tokio::time::Instant;
+    use urf::circuit::Outbound;
     use urf::station;
     use urf_forward::didadit::session::Action;
     use urf_mail::message;
@@ -234,7 +240,8 @@ mod tests {
         name: message::Name,
         feed: mpsc::Sender<Bytes>,
         wire: mpsc::UnboundedReceiver<Vec<u8>>,
-        sending: tokio::task::JoinHandle<Option<Leave>>,
+        sending: tokio::task::JoinHandle<(Option<Leave>, State)>,
+        answers_after: Duration,
     }
 
     struct Received {
@@ -252,6 +259,10 @@ mod tests {
     const NOW: jiff::Timestamp = jiff::Timestamp::constant(1_700_000_000, 0);
 
     async fn downloading() -> Downloading {
+        downloading_over(None).await
+    }
+
+    async fn downloading_over(outbound: Option<Arc<dyn Outbound>>) -> Downloading {
         let (ts, _cancel) = crate::test_util::spawn_station();
         let messages = ts.messagesd.messages.clone();
         let new = urf_mail::message::testing::new_message(
@@ -281,15 +292,26 @@ mod tests {
         );
         let mut tty = urf_term::Tty::new(reader, writer);
         let mut state =
-            State::new(id("N7LEM"), Proven::Nothing, id("VK2DOT"), userd::test_util::sessions());
+            State::new(id("N7LEM"), Proven::Nothing, id("VK2DOT"), userd::test_util::sessions())
+                .carried_by(outbound);
         let name = urf_mail::message::testing::name("N7LEM/1");
         let transfer = Transfer::Download { message: name.clone(), file: "1_Notes.txt".to_owned() };
         let mut mode = DidaditMode::new(mail, transfer);
-        let sending = tokio::spawn(async move { mode.run(&mut tty, &mut state).await });
-        Downloading { _station: ts, messages, name, feed, wire, sending }
+        let sending = tokio::spawn(async move {
+            let left = mode.run(&mut tty, &mut state).await;
+            (left, state)
+        });
+        let answers_after = Duration::ZERO;
+        Downloading { _station: ts, messages, name, feed, wire, sending, answers_after }
     }
 
     impl Downloading {
+        async fn has_begun(&self) {
+            while self.wire.is_empty() {
+                tokio::time::sleep(Duration::from_millis(1)).await;
+            }
+        }
+
         async fn receive(&mut self) -> Received {
             let mut receiver = DidaditSession::new_receiver();
             receiver.on_connected();
@@ -310,13 +332,13 @@ mod tests {
                     return Received { filename, body, acknowledgment: answer };
                 }
                 if !answer.is_empty() {
+                    tokio::time::sleep(self.answers_after).await;
                     self.feed.send(answer).await.unwrap();
                 }
-                let bytes =
-                    tokio::time::timeout(std::time::Duration::from_secs(5), self.wire.recv())
-                        .await
-                        .expect("the sender went quiet")
-                        .expect("the sender hung up");
+                let bytes = tokio::time::timeout(Duration::from_secs(5), self.wire.recv())
+                    .await
+                    .expect("the sender went quiet")
+                    .expect("the sender hung up");
                 receiver.receive_bytes(&bytes);
             }
         }
@@ -337,7 +359,7 @@ mod tests {
         assert_eq!(received.filename, "1_Notes.txt");
         assert_eq!(received.body, b"hello over didadit");
         download.feed.send(received.acknowledgment).await.unwrap();
-        assert_eq!(download.sending.await.unwrap(), Some(Leave::Back));
+        assert_eq!(download.sending.await.unwrap().0, Some(Leave::Back));
     }
 
     #[tokio::test]
@@ -349,10 +371,68 @@ mod tests {
             Marks { read_at: None, new: 1 }
         );
         download.feed.send(received.acknowledgment).await.unwrap();
-        assert_eq!(download.sending.await.unwrap(), Some(Leave::Back));
+        assert_eq!(download.sending.await.unwrap().0, Some(Leave::Back));
         assert_eq!(
             marks(&download.messages, &download.name).await,
             Marks { read_at: Some(NOW), new: 0 }
+        );
+    }
+
+    #[tokio::test]
+    async fn a_transfer_longer_than_the_idle_limit_leaves_the_session_up() {
+        let mut download = downloading().await;
+        download.answers_after = Duration::from_secs(200);
+        download.has_begun().await;
+        tokio::time::pause();
+        let received = download.receive().await;
+        tokio::time::sleep(Duration::from_secs(200)).await;
+        download.feed.send(received.acknowledgment).await.unwrap();
+        tokio::time::resume();
+
+        let (left, state) = download.sending.await.unwrap();
+        assert_eq!(left, Some(Leave::Back));
+        assert_eq!(
+            marks(&download.messages, &download.name).await,
+            Marks { read_at: Some(NOW), new: 0 }
+        );
+        assert!(!state.idle_timeout());
+    }
+
+    #[tokio::test]
+    async fn a_download_waits_for_its_acknowledgment_while_its_blocks_are_still_going_out() {
+        let slow = OnePacketEvery {
+            interval: Duration::from_secs(60),
+            packets: 10,
+            began: Instant::now(),
+        };
+        let mut download = downloading_over(Some(Arc::new(slow))).await;
+        let received = download.receive().await;
+        tokio::time::pause();
+        tokio::time::sleep(Duration::from_secs(800)).await;
+        download.feed.send(received.acknowledgment).await.unwrap();
+        tokio::time::resume();
+
+        assert_eq!(download.sending.await.unwrap().0, Some(Leave::Back));
+        assert_eq!(
+            marks(&download.messages, &download.name).await,
+            Marks { read_at: Some(NOW), new: 0 }
+        );
+    }
+
+    #[tokio::test]
+    async fn a_download_whose_blocks_no_longer_go_out_fails_at_the_idle_limit() {
+        let stuck = OnePacketEvery {
+            interval: Duration::from_secs(86_400),
+            packets: 10,
+            began: Instant::now(),
+        };
+        let mut download = downloading_over(Some(Arc::new(stuck))).await;
+        download.receive().await;
+        tokio::time::pause();
+        assert_eq!(download.sending.await.unwrap().0, Some(Leave::Back));
+        assert_eq!(
+            download.wire.recv().await.as_deref(),
+            Some(&b"*** DIDADIT failed: nothing has passed for 300s"[..])
         );
     }
 
@@ -361,7 +441,7 @@ mod tests {
         let mut download = downloading().await;
         download.receive().await;
         drop(download.feed);
-        assert_eq!(download.sending.await.unwrap(), Some(Leave::Back));
+        assert_eq!(download.sending.await.unwrap().0, Some(Leave::Back));
         assert_eq!(
             marks(&download.messages, &download.name).await,
             Marks { read_at: None, new: 1 }

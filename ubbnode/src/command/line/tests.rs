@@ -12,7 +12,7 @@ use urf_mail::message;
 
 use super::*;
 use crate::session::mock_io::MockIo;
-use crate::test_util::test_state;
+use crate::test_util::{OnePacketEvery, test_state};
 
 type Shown = Arc<Mutex<Vec<(String, u64)>>>;
 
@@ -81,21 +81,6 @@ impl LineUi for Greeter {
 
     async fn aside(&mut self, _state: &State) -> Aside {
         std::future::pending().await
-    }
-}
-
-struct OnePacketEvery {
-    interval: Duration,
-    packets: u32,
-    began: Instant,
-}
-
-#[async_trait]
-impl Outbound for OnePacketEvery {
-    async fn outgoing(&self) -> Result<Outgoing, circuit::Error> {
-        let gone = self.began.elapsed().as_secs() / self.interval.as_secs();
-        let unsent = self.packets.saturating_sub(u32::try_from(gone).unwrap());
-        Ok(Outgoing { sent: 8, accepted: 8, unsent, unacknowledged: 0, resets: 0 })
     }
 }
 

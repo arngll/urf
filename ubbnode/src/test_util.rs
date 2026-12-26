@@ -3,11 +3,15 @@
 #![allow(dead_code)] // Not all helpers are used by every test module.
 
 use std::sync::Arc;
+use std::time::Duration;
 
+use async_trait::async_trait;
 use jiff::Timestamp;
+use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 
 use crate::session::mode::convers::Entry;
+use urf::circuit::{self, Outbound, Outgoing};
 use urf::monitor::MonitorLog;
 use urf_config::testing::config;
 use urf_config::{ForwardRemoteConfig, MailConfig};
@@ -32,6 +36,21 @@ impl std::ops::Deref for TestStation {
 
     fn deref(&self) -> &Self::Target {
         &self.station
+    }
+}
+
+pub(crate) struct OnePacketEvery {
+    pub interval: Duration,
+    pub packets: u32,
+    pub began: Instant,
+}
+
+#[async_trait]
+impl Outbound for OnePacketEvery {
+    async fn outgoing(&self) -> Result<Outgoing, circuit::Error> {
+        let gone = self.began.elapsed().as_secs() / self.interval.as_secs();
+        let unsent = self.packets.saturating_sub(u32::try_from(gone).unwrap());
+        Ok(Outgoing { sent: 8, accepted: 8, unsent, unacknowledged: 0, resets: 0 })
     }
 }
 
