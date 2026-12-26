@@ -851,12 +851,6 @@ impl Tty {
         self.writer.write_str(text).await
     }
 
-    /// Tell the caller the session timed out.  An error is ignored, because
-    /// the caller may already be gone.
-    pub async fn timed_out(&mut self) {
-        let _ = self.send("Timeout\n").await;
-    }
-
     pub async fn send_bytes(&mut self, bytes: &[u8]) -> Result<(), Error> {
         self.sync_mode().await?;
         self.writer.write_text(Bytes::copy_from_slice(bytes)).await

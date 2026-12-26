@@ -445,11 +445,11 @@ impl Relay for ConversMode {
 #[async_trait]
 impl Mode for ConversMode {
     async fn run(&mut self, tty: &mut Tty, state: &mut State) -> Option<Leave> {
-        if let Err(left) = relay::renew(self, tty).await {
-            return Some(left);
+        if let Err(left) = relay::renew(self, tty, state).await {
+            return left;
         }
         if let Some(greeting) = self.greeting.take()
-            && tty.send(&greeting).await.is_err()
+            && state.say(tty, greeting).await.is_err()
         {
             return None;
         }

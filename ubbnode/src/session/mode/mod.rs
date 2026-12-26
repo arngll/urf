@@ -209,9 +209,9 @@ impl ErrorStub {
 
 #[async_trait]
 impl Mode for ErrorStub {
-    async fn run(&mut self, tty: &mut Tty, _state: &mut State) -> Option<Leave> {
-        let _ = tty.send(&self.message).await;
-        Some(Leave::Back)
+    async fn run(&mut self, tty: &mut Tty, state: &mut State) -> Option<Leave> {
+        let told = state.say(tty, &self.message).await;
+        told.is_ok().then_some(Leave::Back)
     }
 }
 

@@ -168,8 +168,8 @@ impl Mode for DidaditMode {
                 format!("*** DIDADIT failed: {e}")
             }
         };
-        let _ = tty.send(&said).await;
-        Some(Leave::Back)
+        let told = state.say(tty, said).await;
+        told.is_ok().then_some(Leave::Back)
     }
 }
 

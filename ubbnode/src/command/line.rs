@@ -4,7 +4,7 @@ use async_trait::async_trait;
 
 use crate::command::stack::CommandStack;
 use crate::session::mode::{Leave, Mode, Next};
-use crate::session::{Delivered, State};
+use crate::session::{Delivered, State, Stopped};
 use urf_mail::message;
 use urf_term::{LINE_TOO_LONG, Tty, Typed};
 
@@ -74,6 +74,11 @@ enum Got {
     Idle,
 }
 
+fn ended(stopped: Stopped) -> Option<Leave> {
+    log::debug!("line mode: {stopped}");
+    None
+}
+
 impl<U: LineUi> LineMode<U> {
     pub(crate) fn new(ui: U) -> Self {
         Self { ui }
@@ -87,27 +92,21 @@ impl<U: LineUi> LineMode<U> {
     ) -> Result<(), Option<Leave>> {
         for resp in responses {
             match resp {
-                Response::Output(text) => {
-                    if tty.send(&text).await.is_err() {
+                Response::Output(text) => state.say(tty, text).await.map_err(ended)?,
+                Response::Message(name, text) => match state.deliver(tty, &text).await {
+                    Ok(Delivered::Yes) => self.ui.shown(&name, state).await,
+                    Ok(Delivered::Unknown) => {
+                        log::debug!("line mode: {name} may not have arrived");
+                    }
+                    Err(stopped) => {
+                        let _ = state.timed_out(tty).await;
+                        log::debug!("line mode: sending {name}: {stopped}");
                         return Err(None);
                     }
-                }
-                Response::Message(name, text) => {
-                    let Ok(delivered) = state.deliver(tty, &text).await else {
-                        return Err(None);
-                    };
-                    match delivered {
-                        Delivered::Yes => self.ui.shown(&name, state).await,
-                        Delivered::Unknown => log::debug!("line mode: {name} may not have arrived"),
-                        Delivered::Idle => {
-                            tty.timed_out().await;
-                            log::debug!("line mode: idle timeout while sending {name}");
-                            return Err(None);
-                        }
-                    }
-                }
+                },
                 Response::Disconnect => {
-                    let _ = tty.send(&format!("73 de {}\n", state.node_id())).await;
+                    let goodbye = format!("73 de {}\n", state.node_id());
+                    let _ = state.say(tty, goodbye).await;
                     return Err(None);
                 }
                 Response::Transition(next) => return Err(Some(Leave::To(next))),
@@ -144,21 +143,17 @@ impl<U: LineUi> LineMode<U> {
                 }
                 Got::Typed(Typed::TooLong) => {
                     state.touch();
-                    if tty.send(LINE_TOO_LONG).await.is_err() {
-                        return Err(None);
-                    }
+                    state.say(tty, LINE_TOO_LONG).await.map_err(ended)?;
                     output = state.output(tty);
                 }
                 Got::Gone | Got::Aside(Aside::Hangup) => return Err(None),
                 Got::Aside(Aside::Say(text)) => {
-                    if tty.send(&text).await.is_err() {
-                        return Err(None);
-                    }
+                    state.say(tty, text).await.map_err(ended)?;
                     output = state.output_once_quiet(tty);
                 }
                 Got::Moved => state.touch(),
                 Got::Idle => {
-                    tty.timed_out().await;
+                    let _ = state.timed_out(tty).await;
                     log::debug!("line mode: idle timeout");
                     return Err(None);
                 }
@@ -171,14 +166,12 @@ impl<U: LineUi> LineMode<U> {
         tty: &mut Tty,
         state: &mut State,
     ) -> Result<std::convert::Infallible, Option<Leave>> {
-        if let Some(greeting) = self.ui.greeting(state).await
-            && tty.send(&greeting).await.is_err()
-        {
-            return Err(None);
+        if let Some(greeting) = self.ui.greeting(state).await {
+            state.say(tty, greeting).await.map_err(ended)?;
         }
         loop {
-            if !self.ui.stack().defining() && tty.send(&self.ui.prompt(state)).await.is_err() {
-                return Err(None);
+            if !self.ui.stack().defining() {
+                state.say(tty, self.ui.prompt(state)).await.map_err(ended)?;
             }
             let line = self.next_line(tty, state).await?;
             let said = self.ui.process_line(&line, state).await;

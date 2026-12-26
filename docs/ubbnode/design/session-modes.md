@@ -280,6 +280,15 @@ station has acknowledged everything, the idle time starts from then.  When
 the numbers stop changing because the link no longer passes anything, the
 session goes idle at its limit like any other.
 
+A mode that has text for the user waits until the terminal has room for
+it, and a caller who has stopped reading leaves none.  So a mode writes
+with `State::say`, whose wait ends when the terminal takes the text, when
+the terminal has gone, or when the session has been idle for its limit.
+Output that moves during the wait is activity here as well.  A session
+whose text the terminal did not take ends, and does not go back to an
+earlier mode, because that mode could not write to the terminal either.  A
+call the user had placed is hung up with it.
+
 The question is only worth asking once the terminal has passed on what it
 holds, so `Output` begins with a flush.  After a prompt it flushes at once,
 because nothing more is coming.  While text arrives in pieces, from a called

@@ -95,7 +95,11 @@ pub(super) trait Relay: Send {
     fn heard(&mut self, down: &Down) -> Option<String>;
 }
 
-pub(super) async fn renew<M: Relay>(mode: &mut M, tty: &mut Tty) -> Result<(), Leave> {
+pub(super) async fn renew<M: Relay>(
+    mode: &mut M,
+    tty: &mut Tty,
+    state: &mut State,
+) -> Result<(), Option<Leave>> {
     let attached = mode.attached();
     if attached.joined {
         return Ok(());
@@ -104,13 +108,13 @@ pub(super) async fn renew<M: Relay>(mode: &mut M, tty: &mut Tty) -> Result<(), L
     match mode.rejoin().await {
         Ok(shown) => {
             if let Some(shown) = shown {
-                let _ = tty.send(&shown).await;
+                state.say(tty, shown).await.map_err(|_| None)?;
             }
             Ok(())
         }
         Err(e) => {
-            let _ = tty.send(&unavailable(kind)(e)).await;
-            Err(Leave::Back)
+            let told = state.say(tty, unavailable(kind)(e)).await;
+            Err(told.is_ok().then_some(Leave::Back))
         }
     }
 }
@@ -138,8 +142,9 @@ pub(super) async fn relay<M: Relay>(
             heard = mode.attached().heard() => {
                 let Some(down) = heard else {
                     let kind = mode.attached().kind;
-                    let _ = tty.send(&format!("*** {kind} has closed, so you have left it.\n")).await;
-                    return Some(Leave::Back);
+                    let closed = format!("*** {kind} has closed, so you have left it.\n");
+                    let told = state.say(tty, closed).await;
+                    return told.is_ok().then_some(Leave::Back);
                 };
                 mode.heard(&down)
             }
@@ -148,13 +153,14 @@ pub(super) async fn relay<M: Relay>(
                 None
             }
             () = tokio::time::sleep_until(idle_deadline) => {
-                tty.timed_out().await;
+                let told = state.timed_out(tty).await;
                 state.touch();
-                return Some(Leave::Back);
+                return told.is_ok().then_some(Leave::Back);
             }
         };
         if let Some(text) = shown {
-            if tty.send(&text).await.is_err() {
+            if let Err(stopped) = state.say(tty, text).await {
+                log::debug!("{}: {stopped}", mode.attached().kind);
                 return None;
             }
             output = state.output_once_quiet(tty);

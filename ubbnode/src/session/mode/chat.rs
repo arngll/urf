@@ -444,12 +444,12 @@ fn active_topics(topics: &[(Topic, Vec<Member>)]) -> String {
 impl Mode for ChatMode {
     async fn run(&mut self, tty: &mut Tty, state: &mut State) -> Option<Leave> {
         if let Some(greeting) = self.greeting.take()
-            && tty.send(&greeting).await.is_err()
+            && state.say(tty, greeting).await.is_err()
         {
             return None;
         }
-        if let Err(left) = relay::renew(self, tty).await {
-            return Some(left);
+        if let Err(left) = relay::renew(self, tty, state).await {
+            return left;
         }
         relay::relay(self, tty, state).await
     }

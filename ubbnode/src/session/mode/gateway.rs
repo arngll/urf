@@ -33,8 +33,7 @@ impl GatewayMode {
     }
 
     async fn connected(&mut self, tty: &mut Tty, state: &mut State) -> Option<Leave> {
-        if tty.send("Connected\n").await.is_err() {
-            self.placed.circuit.disconnect();
+        if state.say(tty, "Connected\n").await.is_err() {
             return None;
         }
         self.relay(tty, state).await
@@ -60,7 +59,6 @@ impl GatewayMode {
                             let text = String::from_utf8_lossy(&line);
                             let trimmed = text.trim();
                             if super::is_bye(trimmed) {
-                                self.placed.circuit.disconnect();
                                 log::debug!("gateway relay: user /B → back");
                                 return Some(Leave::Back);
                             }
@@ -72,14 +70,13 @@ impl GatewayMode {
                         }
                         Ok(Typed::TooLong) => {
                             state.touch();
-                            if tty.send(LINE_TOO_LONG).await.is_err() {
-                                log::debug!("gateway relay: tty.send error → None");
+                            if let Err(stopped) = state.say(tty, LINE_TOO_LONG).await {
+                                log::debug!("gateway relay: {stopped} → None");
                                 return None;
                             }
                             output = state.output_once_quiet(tty);
                         }
                         Err(e) => {
-                            self.placed.circuit.disconnect();
                             log::debug!("gateway relay: tty.read_line error: {e} → None");
                             return None;
                         }
@@ -87,32 +84,23 @@ impl GatewayMode {
                 }
 
                 received = self.placed.circuit.recv() => {
-                    match received {
+                    let said = match received {
                         Received::Data(data) => {
                             state.touch();
-                            if tty.send_bytes(&data).await.is_err() {
-                                log::debug!("gateway relay: tty.send error → None");
-                                return None;
-                            }
+                            state.say(tty, data).await
                         }
-                        Received::Reset(reset) => {
-                            if tty.send(&was_reset(&reset)).await.is_err() {
-                                log::debug!("gateway relay: tty.send error → None");
-                                return None;
-                            }
-                        }
-                        Received::Lost(loss) => {
-                            if tty.send(&was_lost(loss)).await.is_err() {
-                                log::debug!("gateway relay: tty.send error → None");
-                                return None;
-                            }
-                        }
-                        Received::Terminal(_) => {}
+                        Received::Reset(reset) => state.say(tty, was_reset(&reset)).await,
+                        Received::Lost(loss) => state.say(tty, was_lost(loss)).await,
+                        Received::Terminal(_) => Ok(()),
                         Received::Closed(close) => {
-                            let _ = tty.send(&disconnected(&close)).await;
+                            let told = state.say(tty, disconnected(&close)).await;
                             log::debug!("gateway relay: Disconnected → back");
-                            return Some(Leave::Back);
+                            return told.is_ok().then_some(Leave::Back);
                         }
+                    };
+                    if let Err(stopped) = said {
+                        log::debug!("gateway relay: {stopped} → None");
+                        return None;
                     }
                     output = state.output_once_quiet(tty);
                 }
@@ -120,11 +108,10 @@ impl GatewayMode {
                 () = output.moved() => state.touch(),
 
                 () = tokio::time::sleep_until(idle_deadline) => {
-                    self.placed.circuit.disconnect();
-                    tty.timed_out().await;
+                    let told = state.timed_out(tty).await;
                     state.touch();
                     log::debug!("gateway relay: idle timeout → back");
-                    return Some(Leave::Back);
+                    return told.is_ok().then_some(Leave::Back);
                 }
             }
         }
@@ -154,6 +141,7 @@ fn was_lost(loss: Loss) -> String {
 impl Mode for GatewayMode {
     async fn run(&mut self, tty: &mut Tty, state: &mut State) -> Option<Leave> {
         let left = self.connected(tty, state).await;
+        self.placed.circuit.disconnect();
         self.placed.ended().await;
         log::debug!("gateway run: relay returned {left:?}");
         left

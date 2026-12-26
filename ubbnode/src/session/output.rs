@@ -22,13 +22,30 @@ enum Step {
 }
 
 impl State {
-    pub(crate) async fn deliver(&mut self, tty: &mut Tty, text: &str) -> Result<Delivered, Error> {
+    pub(crate) async fn deliver(
+        &mut self,
+        tty: &mut Tty,
+        text: &str,
+    ) -> Result<Delivered, Stopped> {
         let resets = match &self.outbound {
             Some(outbound) => outbound.outgoing().await.ok().map(|before| before.resets),
             None => None,
         };
-        tty.send(text).await?;
-        Ok(self.output(tty).unless_reset_since(resets).delivered(self).await)
+        self.say(tty, text).await?;
+        self.output(tty).unless_reset_since(resets).delivered(self).await
+    }
+
+    pub(crate) async fn say(
+        &mut self,
+        tty: &mut Tty,
+        text: impl AsRef<[u8]>,
+    ) -> Result<(), Stopped> {
+        let output = self.output_once_quiet(tty);
+        self.unless_idle(output, tty.send_bytes(text.as_ref())).await
+    }
+
+    pub(crate) async fn timed_out(&mut self, tty: &mut Tty) -> Result<(), Stopped> {
+        self.say(tty, "Timeout\n").await
     }
 
     pub(crate) async fn unless_idle<T>(
@@ -70,7 +87,6 @@ pub(crate) enum Stopped {
 pub(crate) enum Delivered {
     Yes,
     Unknown,
-    Idle,
 }
 
 pub(crate) struct Output {
@@ -111,7 +127,7 @@ impl Output {
         }
     }
 
-    async fn delivered(mut self, state: &mut State) -> Delivered {
+    async fn delivered(mut self, state: &mut State) -> Result<Delivered, Stopped> {
         loop {
             let idle_deadline = state.idle_deadline();
             tokio::select! {
@@ -119,11 +135,13 @@ impl Output {
                     Step::Moved => state.touch(),
                     Step::Taken => {
                         state.touch();
-                        return Delivered::Yes;
+                        return Ok(Delivered::Yes);
                     }
-                    Step::Unknown => return Delivered::Unknown,
+                    Step::Unknown => return Ok(Delivered::Unknown),
                 },
-                () = tokio::time::sleep_until(idle_deadline) => return Delivered::Idle,
+                () = tokio::time::sleep_until(idle_deadline) => {
+                    return Err(Stopped::Idle(state.idle_timeout));
+                }
             }
         }
     }
