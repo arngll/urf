@@ -1877,6 +1877,44 @@ fn an_inp3_block_may_be_empty_and_sets_its_rtt_retries() {
     );
 }
 
+fn with_interval(key: &str, value: &str) -> String {
+    let (line, stated) = match key {
+        "broadcast-interval" => ("    broadcast-interval 3600\n", format!("    {key} {value}\n")),
+        _ => ("        max-hops 3\n", format!("        max-hops 3\n        {key} {value}\n")),
+    };
+    assert!(FULL_CONFIG.contains(line));
+    FULL_CONFIG.replace(line, &stated)
+}
+
+#[test]
+fn a_netrom_or_inp3_interval_of_zero_is_refused() {
+    for (key, refused) in [
+        ("broadcast-interval", "netrom broadcast-interval = \"0\": must be greater than zero"),
+        ("negative-delay", "netrom inp3 negative-delay = \"0\": must be greater than zero"),
+        ("positive-delay", "netrom inp3 positive-delay = \"0\": must be greater than zero"),
+        ("rif-interval", "netrom inp3 rif-interval = \"0\": must be greater than zero"),
+    ] {
+        for zero in ["0", "\"0s\""] {
+            assert_eq!(refusal(&with_interval(key, zero)), refused);
+        }
+    }
+}
+
+#[test]
+fn a_netrom_or_inp3_interval_may_be_as_short_as_a_nanosecond() {
+    let intervals = |key| {
+        let netrom = Config::parse(&with_interval(key, "\"1ns\"")).unwrap().netrom.unwrap();
+        let inp3 = netrom.inp3.unwrap();
+        [netrom.broadcast_interval, inp3.negative_delay, inp3.positive_delay, inp3.rif_interval]
+    };
+    let shortest = Duration::from_nanos(1);
+    let [hour, ten, five_minutes] = [3600, 10, 300].map(Duration::from_secs);
+    assert_eq!(intervals("broadcast-interval"), [shortest, ten, five_minutes, hour]);
+    assert_eq!(intervals("negative-delay"), [hour, shortest, five_minutes, hour]);
+    assert_eq!(intervals("positive-delay"), [hour, ten, shortest, hour]);
+    assert_eq!(intervals("rif-interval"), [hour, ten, five_minutes, shortest]);
+}
+
 #[test]
 fn a_refused_node_is_quoted_as_written_without_the_text_around_it() {
     assert_eq!(
