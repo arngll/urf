@@ -2,85 +2,83 @@
 
 //! NNTP article formatting — converts BBS messages to RFC 3977 articles.
 
-use super::session::Listing;
 use internet_utils::rfc822;
+use internet_utils::wire;
 use urf::station;
 use urf_mail::message;
 
-/// Format article headers only.
-pub(crate) fn format_headers(
-    header: &message::Header,
-    group_name: &str,
-    node_id: &station::Id,
-) -> String {
-    format!(
-        "{}\
-         Newsgroups: {}\r\n\
-         {}\
-         Date: {}\r\n\
-         Message-ID: {}\r\n\
-         Lines: {}\r\n",
-        rfc822::from(&header.from, node_id),
-        group_name,
-        rfc822::subject(header.subject.as_str()),
-        rfc822::date(header.created),
-        rfc822::message_id(header.id, node_id),
-        body_line_count(header.body_length),
-    )
+pub(crate) struct Article<'a> {
+    header: &'a message::Header,
+    group_name: &'a str,
+    node_id: &'a station::Id,
+    body: String,
 }
 
-/// Format an XOVER line for a message.
-///
-/// TAB-separated: article_num, subject, from, date, message-id, references, bytes, lines.
-pub(crate) fn format_xover_line(
-    number: &str,
-    header: &message::Header,
-    group_name: &str,
-    node_id: &station::Id,
-) -> String {
-    let headers = format_headers(header, group_name, node_id);
-    let fields = ["Subject", "From", "Date", "Message-ID", "References"]
-        .map(|name| rfc822::field_value(&headers, name));
-    format!(
-        "{number}\t{}\t{}\t{}",
-        fields.join("\t"),
-        header.body_length,
-        body_line_count(header.body_length),
-    )
-}
+impl<'a> Article<'a> {
+    pub(crate) fn new(
+        header: &'a message::Header,
+        group_name: &'a str,
+        node_id: &'a station::Id,
+        stored_body: &[u8],
+    ) -> Self {
+        let mut body = wire::crlf(&String::from_utf8_lossy(stored_body));
+        let ends_the_article = header.attachments.is_empty();
+        if ends_the_article && !body.is_empty() && !body.ends_with("\r\n") {
+            body.push_str("\r\n");
+        }
+        Self { header, group_name, node_id, body }
+    }
 
-pub(crate) fn format_listing_line(
-    number: &str,
-    header: &message::Header,
-    group_name: &str,
-    node_id: &station::Id,
-    listing: &Listing,
-) -> String {
-    match listing {
-        Listing::Numbers => number.to_owned(),
-        Listing::Over | Listing::Xover => format_xover_line(number, header, group_name, node_id),
-        Listing::Hdr(name) | Listing::Xhdr(name) => {
-            format!("{number} {}", format_field(header, group_name, node_id, name))
+    /// Format article headers only.
+    pub(crate) fn headers(&self) -> String {
+        let Self { header, group_name, node_id, body } = self;
+        format!(
+            "{}\
+             Newsgroups: {}\r\n\
+             {}\
+             Date: {}\r\n\
+             Message-ID: {}\r\n\
+             Lines: {}\r\n\
+             {}",
+            rfc822::from(&header.from, node_id),
+            group_name,
+            rfc822::subject(header.subject.as_str()),
+            rfc822::date(header.created),
+            rfc822::message_id(header.id, node_id),
+            self.lines(),
+            rfc822::content_fields(header, body, node_id),
+        )
+    }
+
+    pub(crate) fn text(&self, files: &[Vec<u8>]) -> String {
+        rfc822::text(self.header, &self.body, files, self.node_id)
+    }
+
+    /// Format an XOVER line for a message.
+    ///
+    /// TAB-separated: article_num, subject, from, date, message-id, references, bytes, lines.
+    pub(crate) fn overview_line(&self, number: &str) -> String {
+        let headers = self.headers();
+        let fields = ["Subject", "From", "Date", "Message-ID", "References"]
+            .map(|name| rfc822::field_value(&headers, name));
+        format!("{number}\t{}\t{}\t{}", fields.join("\t"), self.size(), self.lines())
+    }
+
+    pub(crate) fn field(&self, name: &str) -> String {
+        match name.to_ascii_lowercase().as_str() {
+            ":bytes" => self.size().to_string(),
+            ":lines" => self.lines().to_string(),
+            _ => rfc822::field_value(&self.headers(), name),
         }
     }
-}
 
-fn format_field(
-    header: &message::Header,
-    group_name: &str,
-    node_id: &station::Id,
-    name: &str,
-) -> String {
-    match name.to_ascii_lowercase().as_str() {
-        ":bytes" => header.body_length.to_string(),
-        ":lines" => body_line_count(header.body_length).to_string(),
-        _ => rfc822::field_value(&format_headers(header, group_name, node_id), name),
+    fn size(&self) -> usize {
+        rfc822::size_with_fields(&self.headers(), self.header, &self.body, self.node_id)
     }
-}
 
-fn body_line_count(body_length: usize) -> usize {
-    // Estimate lines (assume ~60 chars per line)
-    if body_length == 0 { 0 } else { (body_length / 60).max(1) }
+    fn lines(&self) -> usize {
+        rfc822::lines(self.header, &self.body, self.node_id)
+    }
 }
 
 #[cfg(test)]

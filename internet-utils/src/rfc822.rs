@@ -297,9 +297,27 @@ pub fn render(
 }
 
 pub fn size(header: &message::Header, body: &str, node_id: &station::Id) -> usize {
-    let empty_files = vec![Vec::new(); header.attachments.len()];
-    let encoded: usize = header.attachments.iter().map(|file| MIME.encoded_len(file.size)).sum();
-    render(header, body, &empty_files, node_id).len() + encoded
+    size_with_fields(&headers(header, body, node_id), header, body, node_id)
+}
+
+pub fn size_with_fields(
+    fields: &str,
+    header: &message::Header,
+    body: &str,
+    node_id: &station::Id,
+) -> usize {
+    let encoded: usize = header.attachments.iter().map(|file| Part::file(file).size).sum();
+    let text = text_with_empty_files(header, body, node_id);
+    fields.len() + "\r\n".len() + text.len() + encoded
+}
+
+pub fn lines(header: &message::Header, body: &str, node_id: &station::Id) -> usize {
+    let encoded: usize = header.attachments.iter().map(|file| Part::file(file).lines).sum();
+    text_with_empty_files(header, body, node_id).lines().count() + encoded
+}
+
+fn text_with_empty_files(header: &message::Header, body: &str, node_id: &station::Id) -> String {
+    text(header, body, &vec![Vec::new(); header.attachments.len()], node_id)
 }
 
 #[cfg(test)]

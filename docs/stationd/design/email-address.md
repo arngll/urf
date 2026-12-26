@@ -225,7 +225,10 @@ of an email.  `internet_utils::rfc822` makes that text from the message's
 header, its body and its attachments, and everything a server says about
 the message comes from the same text: its size, its header, its parts, and
 the structure that IMAP describes.  NNTP writes some header fields of its
-own (`Newsgroups` and `Lines`) and takes the rest from there.
+own (`Newsgroups` and `Lines`) and takes the rest from there.  Its header is
+therefore not the one an email has, so `nntp` gives its own fields to
+`rfc822::size_with_fields` for the size of an article.  `rfc822::size` calls
+the same function with the fields of an email.
 
 A message with no attachment is its header fields, a blank line and its
 body.  A message with attachments is `multipart/mixed`, with the body as
@@ -258,3 +261,12 @@ message in a directory that a client lists, as `pop3` does at a login, and
 the size in the listing is the number of octets that reading the file
 gives.  A message that is gone by the time its body is read is left out of
 the listing.
+
+`nntp` reads the body of each article in the range of an `OVER`, `XOVER`,
+`HDR` or `XHDR`, for the same reason.  The size and the number of lines that
+it gives are those of the article as `ARTICLE` sends it, without the dots
+that are doubled for the transfer, and `rfc822::lines` counts the lines of a
+file from its size.  A range has at most the 10,000 articles that
+`messagesd` lists of a group at once (`LIST_LIMIT`).  A client that opens a
+group asks for its overview, so this is a common request, but it reads no
+attachment.

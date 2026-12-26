@@ -181,15 +181,19 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Connection<'_, S> {
         &self,
         id: message::Id,
     ) -> Result<Option<(message::Header, String)>, messagesd_client::Error> {
-        let header = match self.messages.get_header(id, self.requester).await {
-            Ok(header) => header,
-            Err(messagesd_client::Error::Refused(Refusal::NotFound(_) | Refusal::NotYours(_))) => {
-                return Ok(None);
-            }
-            Err(e) => return Err(e),
-        };
+        let found = unless_absent(self.messages.get_header(id, self.requester).await)?;
+        let Some(header) = found else { return Ok(None) };
         let group = groups::category(&header).and_then(Group::of);
         Ok(group.map(|group| (header, group.name)))
+    }
+
+    async fn read_article<'a>(
+        &'a self,
+        header: &'a message::Header,
+        group: &'a str,
+    ) -> Result<Option<article::Article<'a>>, messagesd_client::Error> {
+        let found = unless_absent(self.messages.read_body(header.id, self.requester).await)?;
+        Ok(found.map(|body| article::Article::new(header, group, self.node_id, &body)))
     }
 
     async fn article(
@@ -197,12 +201,43 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Connection<'_, S> {
         id: message::Id,
     ) -> Result<Option<(String, String)>, messagesd_client::Error> {
         let Some((header, group)) = self.header(id).await? else { return Ok(None) };
-        let body = self.messages.read_body(id, self.requester).await?;
-        let body = String::from_utf8_lossy(&body);
+        let Some(article) = self.read_article(&header, &group).await? else { return Ok(None) };
         let files = self.messages.read_attachments(&header, self.requester).await?;
-        let mut fields = article::format_headers(&header, &group, self.node_id);
-        fields.push_str(&rfc822::content_fields(&header, &body, self.node_id));
-        Ok(Some((fields, rfc822::text(&header, &body, &files, self.node_id))))
+        Ok(Some((article.headers(), article.text(&files))))
+    }
+
+    async fn listing_line(
+        &self,
+        number: &str,
+        header: &message::Header,
+        group: &str,
+        listing: &Listing,
+    ) -> Result<Option<String>, messagesd_client::Error> {
+        match listing {
+            Listing::Numbers => Ok(Some(number.to_owned())),
+            Listing::Over | Listing::Xover => {
+                let article = self.read_article(header, group).await?;
+                Ok(article.map(|article| article.overview_line(number)))
+            }
+            Listing::Hdr(name) | Listing::Xhdr(name) => {
+                let article = self.read_article(header, group).await?;
+                Ok(article.map(|article| format!("{number} {}", article.field(name))))
+            }
+        }
+    }
+
+    async fn listing_lines(
+        &self,
+        entries: &[message::Entry],
+        group: &str,
+        listing: &Listing,
+    ) -> Result<Vec<String>, messagesd_client::Error> {
+        let mut lines = Vec::new();
+        for entry in entries {
+            let number = entry.name.number.to_string();
+            lines.extend(self.listing_line(&number, &entry.header, group, listing).await?);
+        }
+        Ok(lines)
     }
 
     async fn fetch_article(
@@ -251,7 +286,11 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Connection<'_, S> {
             Listing::Xhdr(_) => rfc822::message_id(id, self.node_id),
             _ => "0".to_owned(),
         };
-        let line = article::format_listing_line(&number, &header, &group, self.node_id, listing);
+        let line = self.listing_line(&number, &header, &group, listing).await;
+        let Some(line) = self.loaded(line).await? else { return Ok(()) };
+        let Some(line) = line else {
+            return Ok(self.line("430 No such article").await?);
+        };
         let status = self.listing_status(listing, &group, &[]);
         self.line(&status).await?;
         self.line(&line).await?;
@@ -284,15 +323,10 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Connection<'_, S> {
             .await;
         let Some(entries) = self.loaded(listed).await? else { return Ok(()) };
         let status = self.listing_status(listing, &group.name, &entries);
-        let lines: Vec<String> = entries
-            .iter()
-            .filter(|entry| range.contains(&entry.name.number.get()))
-            .map(|entry| {
-                let number = entry.name.number.to_string();
-                let header = &entry.header;
-                article::format_listing_line(&number, header, &group.name, self.node_id, listing)
-            })
-            .collect();
+        let mut in_range = entries;
+        in_range.retain(|entry| range.contains(&entry.name.number.get()));
+        let lines = self.listing_lines(&in_range, &group.name, listing).await;
+        let Some(lines) = self.loaded(lines).await? else { return Ok(()) };
         if lines.is_empty()
             && let Some(refusal) = none_listed(listing)
         {
@@ -381,6 +415,18 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Connection<'_, S> {
             }
         }
         Ok(self.dot().await?)
+    }
+}
+
+fn unless_absent<T>(
+    found: Result<T, messagesd_client::Error>,
+) -> Result<Option<T>, messagesd_client::Error> {
+    match found {
+        Ok(found) => Ok(Some(found)),
+        Err(messagesd_client::Error::Refused(Refusal::NotFound(_) | Refusal::NotYours(_))) => {
+            Ok(None)
+        }
+        Err(e) => Err(e),
     }
 }
 
