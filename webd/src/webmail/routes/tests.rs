@@ -7,6 +7,8 @@ use tower::ServiceExt;
 use urf::station::testing::who;
 use userd_client::auth::{Login, Role, Roles};
 
+mod traffic;
+
 async fn webmail_as(caller: &str, roles: Roles) -> (Router, String) {
     let (_ts, router, cookie) = webmail_station(caller, roles).await;
     (router, cookie)
@@ -64,6 +66,7 @@ async fn webmail_station(
         node_id: urf::station::testing::id("N7LEM"),
         data_dir: std::path::PathBuf::new(),
         messages: ts.messagesd.messages.clone(),
+        traffic: ts.messagesd.traffic.clone(),
         profiles: ts.users.profiles.clone(),
         auth,
         forward: Some(ts.messagesd.forward(&[])),
@@ -95,6 +98,7 @@ async fn login(
         node_id: urf::station::testing::id("N7LEM"),
         data_dir: std::path::PathBuf::new(),
         messages: ts.messagesd.messages.clone(),
+        traffic: ts.messagesd.traffic.clone(),
         profiles: ts.users.profiles.clone(),
         auth,
         forward: None,
