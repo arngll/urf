@@ -276,7 +276,7 @@ flush returns long before the user has the text.  `State` therefore has the
 circuit's `urf::circuit::Outbound`, which compares what the session has sent
 with the circuit's figures in packetd: how many bytes packetd has accepted,
 how many packets it has not sent yet, and how many the user's station has
-not acknowledged.  While there is output, `session::Output` asks twice a
+not acknowledged.  While there is output, `urf::circuit::Output` asks twice a
 second, and any change in those numbers is activity.  When the user's
 station has acknowledged everything, the idle time starts from then.  When
 the numbers stop changing because the link no longer passes anything, the
@@ -292,9 +292,8 @@ earlier mode, because that mode could not write to the terminal either.  A
 call the user had placed is hung up with it.  FBB and ABTP write to a
 partner by the same rule, so the mode ends at the limit when the partner has
 stopped reading, and the messages it had not acknowledged stay queued.  The
-protocol code they share with `rfmsgsfwd` and `relay` has a limit of its own
-for each read.  The two modes set none there, because it would count from
-when our output was queued
+protocol code they share with `rfmsgsfwd` and `relay` has no limit of its
+own, and leaves it to the link that each program gives it
 ([forward-session](../../messagesd/design/forward-session.md)).
 
 The question is only worth asking once the terminal has passed on what it

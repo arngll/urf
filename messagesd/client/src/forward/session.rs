@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: ISC
 
 use bytes::Bytes;
-use tokio::time::Duration;
+use tokio::time::{Duration, Instant};
 
 use crate::forward::Gone;
 use crate::forward::Handle as ForwardHandle;
@@ -90,17 +90,56 @@ pub trait Link: Send {
     fn close(&mut self) -> impl std::future::Future<Output = ()> + Send;
 }
 
-impl Link for Circuit {
+pub struct CircuitLink {
+    circuit: Circuit,
+    idle: Duration,
+    last_activity: Instant,
+}
+
+impl CircuitLink {
+    pub fn new(circuit: Circuit, idle: Duration) -> Self {
+        Self { circuit, idle, last_activity: Instant::now() }
+    }
+
+    pub fn circuit(&mut self) -> &mut Circuit {
+        &mut self.circuit
+    }
+
+    pub fn restart_idle(&mut self, idle: Duration) {
+        self.idle = idle;
+        self.last_activity = Instant::now();
+    }
+
+    pub async fn hang_up(mut self) {
+        self.circuit.disconnect();
+        let output = self.circuit.output();
+        let closed = self.circuit.closed();
+        if let Err(idle) = output.unless_idle(&mut self.last_activity, self.idle, closed).await {
+            log::info!("hanging up on a partner that has not taken all we sent: {idle}");
+        }
+    }
+}
+
+impl Link for CircuitLink {
     async fn recv(&mut self) -> Result<Received, Gone> {
-        Ok(Self::recv(self).await)
+        let output = self.circuit.output();
+        let heard = self.circuit.recv();
+        let received = output.unless_idle(&mut self.last_activity, self.idle, heard).await?;
+        self.last_activity = Instant::now();
+        Ok(received)
     }
 
     async fn send(&mut self, data: Bytes) -> Result<(), Gone> {
-        Self::send(self, data).await.map_err(|circuit::Error::Disconnected| Gone::HungUp)
+        let output = self.circuit.output();
+        let sent = self.circuit.send(data);
+        output
+            .unless_idle(&mut self.last_activity, self.idle, sent)
+            .await?
+            .map_err(|circuit::Error::Disconnected| Gone::HungUp)
     }
 
     async fn close(&mut self) {
-        self.disconnect();
+        self.circuit.disconnect();
     }
 }
 
@@ -110,14 +149,13 @@ pub async fn answer<L: Link>(
     l4: &mut L,
     ours: &SidFlags,
     theirs: &SidFlags,
-    idle: Duration,
 ) -> Result<End, Error> {
     let tx_queue = fwd.tx_queue(remote).await?;
     let partner = fwd.partner(remote).await?;
     let mut ledger = Ledger::open(&tx_queue);
     let config = partner.as_ref().map(|p| &*p.config);
     let outcome = match LinePhase::answering(*ours, *theirs, tx_queue, config) {
-        Ok(phase) => run_phases(fwd, phase, remote, l4, &mut ledger, Vec::new(), idle).await,
+        Ok(phase) => run_phases(fwd, phase, remote, l4, &mut ledger, Vec::new()).await,
         Err(e) => Err(e.into()),
     };
     finish(fwd, remote, l4, ledger, outcome).await
@@ -130,11 +168,10 @@ pub async fn call<L: Link>(
     tx_queue: Vec<TxEntry>,
     ledger: &mut Ledger,
     heard: Vec<u8>,
-    idle: Duration,
 ) -> Result<End, Error> {
     // Create and start the forward session state machine.
     let phase = LinePhase::AwaitingSid(AwaitingSid::new_outgoing(partner, tx_queue));
-    run_phases(fwd, phase, &partner.id, l4, ledger, heard, idle).await
+    run_phases(fwd, phase, &partner.id, l4, ledger, heard).await
 }
 
 pub async fn finish<L: Link, E>(
@@ -173,7 +210,6 @@ async fn run_phases<L: Link>(
     l4: &mut L,
     ledger: &mut Ledger,
     mut buf: Vec<u8>,
-    idle: Duration,
 ) -> Result<End, Error> {
     let mut phase = Phase::Line(phase);
 
@@ -214,15 +250,13 @@ async fn run_phases<L: Link>(
             }
         }
 
-        buf.extend_from_slice(&next_data(l4, idle).await?);
+        buf.extend_from_slice(&next_data(l4).await?);
     }
 }
 
-async fn next_data<L: Link>(l4: &mut L, idle: Duration) -> Result<Bytes, Gone> {
+async fn next_data<L: Link>(l4: &mut L) -> Result<Bytes, Gone> {
     loop {
-        let received =
-            tokio::time::timeout(idle, l4.recv()).await.map_err(|_| Gone::Silent(idle))??;
-        if let Some(data) = Gone::heard(received)? {
+        if let Some(data) = Gone::heard(l4.recv().await?)? {
             return Ok(data);
         }
     }

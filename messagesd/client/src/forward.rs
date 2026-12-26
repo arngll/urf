@@ -21,7 +21,7 @@ use tonic::Streaming;
 use tonic::transport::Channel;
 
 use urf::calls::{Calls, Service};
-use urf::circuit::{Loss, Received, Reset};
+use urf::circuit::{Idle, Loss, Received, Reset};
 use urf::station;
 use urf_config::ForwardRemoteConfig;
 use urf_forward::fbb::proposal::Disposition;
@@ -61,6 +61,12 @@ pub enum Gone {
     HungUp,
     #[error("{0}")]
     Malformed(String),
+}
+
+impl From<Idle> for Gone {
+    fn from(Idle(limit): Idle) -> Self {
+        Self::Silent(limit)
+    }
 }
 
 impl Gone {

@@ -11,6 +11,7 @@ use jiff::Timestamp;
 use rand::rngs::StdRng;
 
 use messagesd_client::forward::Handle;
+use messagesd_client::forward::session::CircuitLink;
 use messagesd_client::forward::session::Completion;
 use messagesd_client::forward::session::Ledger;
 use messagesd_client::forward::session::finish;
@@ -19,6 +20,7 @@ use urf::station;
 use urf::transport::{Called, Endpoint};
 use urf_config::{ForwardRemoteConfig, ForwardVia};
 use urf_forward::abtp::handshake::Caller;
+use urf_forward::fbb::BBS_IDLE_TIME;
 
 use script::{Script, parse_script};
 
@@ -52,7 +54,7 @@ impl Forward {
         let tx_queue = messages.tx_queue(remote).await?;
         let mut ledger = Ledger::open(&tx_queue);
         log::info!("Forward[{remote}]: connecting to {dst} ({} messages queued)", tx_queue.len());
-        let mut circuit = match packet.connect(endpoint).await {
+        let circuit = match packet.connect(endpoint).await {
             Ok(established) => established.circuit,
             Err(e) => {
                 log::warn!("Forward[{remote}]: connect to {dst} failed: {e}");
@@ -62,10 +64,12 @@ impl Forward {
         };
         log::info!("Forward[{remote}]: connected to {dst}");
 
+        let idle = if partner.abtp.is_some() { abtp::ANSWER_WAIT } else { BBS_IDLE_TIME };
+        let mut link = CircuitLink::new(circuit, idle);
         let outcome = match &partner.abtp {
             Some(abtp) => {
                 let caller = Caller::new(&mut rng, &station, abtp.password.as_str());
-                abtp::session(&messages, remote, caller, tx_queue, &mut circuit, &mut ledger)
+                abtp::session(&messages, remote, caller, tx_queue, &mut link, &mut ledger)
                     .await
                     .map_err(anyhow::Error::from)
             }
@@ -73,7 +77,7 @@ impl Forward {
                 &messages,
                 &partner,
                 tx_queue,
-                &mut circuit,
+                &mut link,
                 &mut ledger,
                 &packet,
                 now,
@@ -81,11 +85,11 @@ impl Forward {
             .await
             .map_err(anyhow::Error::from),
         };
-        match finish(&messages, remote, &mut circuit, ledger, outcome).await {
+        match finish(&messages, remote, &mut link, ledger, outcome).await {
             Ok(_) => log::info!("Forward[{remote}]: session with {dst} complete"),
             Err(e) => log::warn!("Forward[{remote}]: session with {dst} failed: {e}"),
         }
-        circuit.hang_up().await;
+        link.hang_up().await;
         Ok(())
     }
 }

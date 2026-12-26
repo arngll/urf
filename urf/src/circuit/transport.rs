@@ -25,6 +25,7 @@ use bytes::Bytes;
 use tokio::sync::{mpsc, oneshot};
 use tokio_util::sync::CancellationToken;
 
+use super::Output;
 use super::gathering::{Gathering, Held};
 use crate::circuit::{Close, Reason, Received, Sent, Size, Terminal};
 
@@ -178,11 +179,25 @@ pub trait Reader: Send + Sync {
 pub struct Circuit {
     sender: Sender,
     reader: Box<dyn Reader>,
+    outbound: Option<Arc<dyn Outbound>>,
 }
 
 impl Circuit {
     pub fn new(sender: Sender, reader: Box<dyn Reader>) -> Self {
-        Self { sender, reader }
+        Self { sender, reader, outbound: None }
+    }
+
+    #[must_use]
+    pub fn observed_by(self, outbound: Arc<dyn Outbound>) -> Self {
+        Self { outbound: Some(outbound), ..self }
+    }
+
+    pub fn outbound(&self) -> Option<Arc<dyn Outbound>> {
+        self.outbound.clone()
+    }
+
+    pub fn output(&self) -> Output {
+        Output::new(std::future::ready(Ok::<(), Error>(())), self.outbound())
     }
 
     pub async fn send(&self, data: Bytes) -> Result<(), Error> {
@@ -202,9 +217,13 @@ impl Circuit {
         self.disconnect();
     }
 
+    pub async fn closed(&mut self) {
+        self.reader.closed().await;
+    }
+
     pub async fn hang_up(mut self) {
         self.disconnect();
-        self.reader.closed().await;
+        self.closed().await;
     }
 
     pub fn sender(&self) -> Sender {

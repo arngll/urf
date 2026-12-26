@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: ISC
 
-use tokio::time::Duration;
+use tokio::time::{Duration, Instant};
 
 use messagesd_client::forward::Gone;
 use messagesd_client::forward::abtp::Frames;
 use messagesd_client::forward::abtp::framed;
-use messagesd_client::forward::session::Ledger;
-use urf::circuit::Circuit;
+use messagesd_client::forward::session::{CircuitLink, Ledger, Link};
+use urf::circuit::Idle;
 use urf::station;
 use urf_forward::abtp::Outbound;
 use urf_forward::abtp::handshake;
@@ -25,7 +25,7 @@ pub(crate) async fn session(
     remote: &station::Id,
     caller: Caller,
     tx_queue: Vec<TxEntry>,
-    l4: &mut Circuit,
+    l4: &mut CircuitLink,
     ledger: &mut Ledger,
 ) -> Result<End, Error> {
     let mut frames = Frames::default();
@@ -34,12 +34,12 @@ pub(crate) async fn session(
     Ok(End::Disconnect)
 }
 
-async fn identify(caller: Caller, frames: &mut Frames, l4: &mut Circuit) -> Result<Key, Error> {
+async fn identify(caller: Caller, frames: &mut Frames, l4: &mut CircuitLink) -> Result<Key, Error> {
     send(l4, caller.hello()).await?;
-    let challenge = frames.next(l4, ANSWER_WAIT).await.map_err(Error::NoHandshake)?;
+    let challenge = frames.next(l4).await.map_err(Error::NoHandshake)?;
     let (proof, caller) = caller.on_challenge(&challenge).map_err(Error::Handshake)?;
     send(l4, proof).await?;
-    let confirmation = frames.next(l4, ANSWER_WAIT).await.map_err(Error::NoHandshake)?;
+    let confirmation = frames.next(l4).await.map_err(Error::NoHandshake)?;
     caller.on_confirmation(&confirmation).map_err(Error::Handshake)
 }
 
@@ -48,7 +48,7 @@ async fn exchange(
     remote: &station::Id,
     mut outbound: Outbound,
     frames: &mut Frames,
-    l4: &mut Circuit,
+    l4: &mut CircuitLink,
     ledger: &mut Ledger,
 ) -> Result<(), Error> {
     let mut steps = outbound.start()?;
@@ -62,34 +62,36 @@ async fn exchange(
 async fn heard(
     outbound: &mut Outbound,
     frames: &mut Frames,
-    l4: &mut Circuit,
+    l4: &mut CircuitLink,
     silent: &mut Duration,
 ) -> Result<Vec<Step>, Error> {
-    let gone = match frames.next(l4, RETRANSMIT_WAIT).await {
-        Ok(frame) => {
+    let output = l4.circuit().output();
+    let heard = output.unless_idle(&mut Instant::now(), RETRANSMIT_WAIT, frames.next(l4)).await;
+    let gone = match heard {
+        Ok(Ok(frame)) => {
             *silent = Duration::ZERO;
             return Ok(outbound.on_frame(&frame)?);
         }
-        Err(Gone::Silent(waited)) => {
+        Ok(Err(gone)) => gone,
+        Err(Idle(waited)) => {
             *silent += waited;
             if *silent < ANSWER_WAIT {
                 return Ok(outbound.on_timeout()?);
             }
             Gone::Silent(ANSWER_WAIT)
         }
-        Err(gone) => gone,
     };
     Err(Error::Unanswered { gone, unanswered: outbound.unanswered() })
 }
 
-async fn send(l4: &Circuit, frame: Vec<u8>) -> Result<(), Error> {
+async fn send(l4: &mut CircuitLink, frame: Vec<u8>) -> Result<(), Error> {
     Ok(l4.send(framed(&frame)).await?)
 }
 
 async fn perform(
     fwd: &messagesd_client::forward::Handle,
     remote: &station::Id,
-    l4: &Circuit,
+    l4: &mut CircuitLink,
     steps: Vec<Step>,
     ledger: &mut Ledger,
 ) -> Result<bool, Error> {
@@ -121,7 +123,7 @@ pub(crate) enum Error {
     #[error(transparent)]
     Outbound(#[from] urf_forward::abtp::Error),
     #[error(transparent)]
-    Transport(#[from] urf::circuit::Error),
+    Gone(#[from] Gone),
     #[error(transparent)]
     Forward(#[from] messagesd_client::Error),
 }

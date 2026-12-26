@@ -216,10 +216,15 @@ impl<S: AsyncWrite + Unpin> AsyncWrite for Wire<S> {
     }
 }
 
+async fn unless_partner_idle<T>(io: impl Future<Output = T>) -> Result<T, Gone> {
+    tokio::time::timeout(BBS_IDLE_TIME, io).await.map_err(|_| Gone::Silent(BBS_IDLE_TIME))
+}
+
 impl<S: AsyncRead + AsyncWrite + Unpin + Send> Link for Wire<S> {
     async fn recv(&mut self) -> Result<Received, Gone> {
         let mut data = BytesMut::with_capacity(CHUNK);
-        Ok(match self.read_buf(&mut data).await {
+        let read = unless_partner_idle(self.read_buf(&mut data)).await?;
+        Ok(match read {
             Ok(0) => Received::Closed(Close::normal()),
             Ok(_) => Received::Data(data.freeze()),
             Err(e) => {
@@ -229,8 +234,14 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> Link for Wire<S> {
         })
     }
 
-    async fn send(&mut self, data: bytes::Bytes) -> Result<(), Gone> {
-        self.io.write_all(&data).await.map_err(|_| Gone::HungUp)
+    async fn send(&mut self, mut data: bytes::Bytes) -> Result<(), Gone> {
+        while data.has_remaining() {
+            match unless_partner_idle(self.io.write_buf(&mut data)).await? {
+                Ok(0) | Err(_) => return Err(Gone::HungUp),
+                Ok(_) => {}
+            }
+        }
+        Ok(())
     }
 
     async fn close(&mut self) {
@@ -389,8 +400,7 @@ async fn run_incoming_fbb<S: AsyncRead + AsyncWrite + Unpin + Send>(
         forward::hang_up(&mut wire, End::PartnerDisconnects).await;
         return Ok(());
     };
-    match forward::answer(forward, remote_call, &mut wire, &offer.sid, &theirs, BBS_IDLE_TIME).await
-    {
+    match forward::answer(forward, remote_call, &mut wire, &offer.sid, &theirs).await {
         Ok(end) => log::info!("Relay {addr}: {remote_call} forwarding session ended: {end:?}"),
         Err(e) => log::warn!("Relay {addr}: {remote_call} forwarding session failed: {e}"),
     }

@@ -36,7 +36,6 @@ use std::future::Future;
 use std::pin::Pin;
 
 use std::sync::Arc;
-use std::time::Duration;
 
 use tokio::sync::broadcast;
 use urf::station;
@@ -51,8 +50,6 @@ use messagesd_client::forward::session::Link;
 use urf::circuit::Received;
 use urf_term::Tty;
 use userd_client::sessions::Lines;
-
-const NO_LIMIT: Duration = Duration::MAX;
 
 /// Adapts a session's [`Tty`] to a [`Link`].
 ///
@@ -97,7 +94,7 @@ impl Link for Bridge<'_> {
 impl From<Stopped> for Gone {
     fn from(stopped: Stopped) -> Self {
         match stopped {
-            Stopped::Idle(limit) => Self::Silent(limit),
+            Stopped::Idle(idle) => idle.into(),
             Stopped::Tty(urf_term::Error::Disconnected) => Self::HungUp,
         }
     }

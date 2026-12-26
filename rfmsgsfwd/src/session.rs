@@ -16,6 +16,7 @@ use std::borrow::Cow;
 use messagesd_client::forward::Gone;
 use messagesd_client::forward::Handle as ForwardHandle;
 use messagesd_client::forward::session as forward;
+use messagesd_client::forward::session::CircuitLink;
 use urf::circuit::Circuit;
 use urf::circuit::Received;
 use urf::station;
@@ -59,17 +60,16 @@ pub(crate) async fn session(
     fwd: &ForwardHandle,
     partner: &ForwardRemoteConfig,
     mut tx_queue: Vec<TxEntry>,
-    l4: &mut Circuit,
+    l4: &mut CircuitLink,
     ledger: &mut forward::Ledger,
     packet: &urf::packetd::Protocol,
     now: Timestamp,
 ) -> Result<End, Error> {
     let remote = &partner.id;
     let mut partner = Cow::Borrowed(partner);
-    let mut idle = BBS_IDLE_TIME;
     let mut heard = Vec::new();
     if !partner.connect_script.is_empty() {
-        let script = run_script_phase(remote, &partner.connect_script, l4, packet, now);
+        let script = run_script_phase(remote, &partner.connect_script, l4.circuit(), packet, now);
         let Completed { flags, unread } = tokio::time::timeout(partner.con_timeout, script)
             .await
             .map_err(|_| Gone::Silent(partner.con_timeout))??;
@@ -77,7 +77,7 @@ pub(crate) async fn session(
         if flags.text_forwarding {
             partner.to_mut().forwarding = Forwarding::Mbl { ctrl_z: false };
         }
-        idle = flags.idle_time.unwrap_or(idle);
+        l4.restart_idle(flags.idle_time.unwrap_or(BBS_IDLE_TIME));
         heard = unread;
         if let Some(filter) = &flags.msg_filter {
             tx_queue.retain(|entry| filter.allows(entry.proposal.header.msg_type));
@@ -88,7 +88,7 @@ pub(crate) async fn session(
         log::warn!("Forward[{remote}]: telling messagesd the partner was reached: {e}");
     }
 
-    Ok(forward::call(fwd, l4, &partner, tx_queue, ledger, heard, idle).await?)
+    Ok(forward::call(fwd, l4, &partner, tx_queue, ledger, heard).await?)
 }
 
 /// Run the connect script, sending its lines and waiting for the

@@ -1,13 +1,12 @@
 // SPDX-License-Identifier: ISC
 
 use std::os::fd::OwnedFd;
-use std::sync::Arc;
 
 use tokio::sync::{broadcast, oneshot};
 use tokio_util::sync::CancellationToken;
 
 use super::{NotConnected, Protocol, circuit::Adapted, listening};
-use crate::circuit::{Circuit, Outbound};
+use crate::circuit::Circuit;
 use crate::monitor::wire::Event;
 use crate::packet::{self, Handed, Handle};
 use crate::session::Info;
@@ -25,7 +24,6 @@ pub struct Call {
     pub circuit: Circuit,
     pub over: CancellationToken,
     pub paclen: oneshot::Receiver<u32>,
-    pub outbound: Arc<dyn Outbound>,
     pub protocol: Protocol,
 }
 
@@ -40,8 +38,8 @@ impl Call {
             Handed::Netrom(rung) => (listening::calling(rung), listening::answered(rung).await),
             Handed::Rose(rung) => (listening::calling(rung), listening::answered(rung).await),
         };
-        let Adapted { circuit, over, paclen, outbound } = answered?.adapted;
+        let Adapted { circuit, over, paclen } = answered?.adapted;
         let protocol = Protocol::over(client, monitor).await;
-        Ok(Self { info, circuit, over, paclen, outbound, protocol })
+        Ok(Self { info, circuit, over, paclen, protocol })
     }
 }

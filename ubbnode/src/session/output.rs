@@ -1,25 +1,13 @@
 // SPDX-License-Identifier: ISC
 
-use std::future::poll_fn;
-use std::pin::pin;
-use std::sync::Arc;
-use std::task::Poll;
 use std::time::Duration;
 
-use urf::circuit::{Outbound, Outgoing};
+use urf::circuit::{Delivered, Idle, Output};
 use urf_term::{Error, Tty};
 
 use super::State;
-use crate::command::eval::BoxFuture;
 
-const POLL: Duration = Duration::from_millis(500);
-pub(super) const QUIET: Duration = Duration::from_millis(500);
-
-enum Step {
-    Moved,
-    Taken,
-    Unknown,
-}
+const QUIET: Duration = Duration::from_millis(500);
 
 impl State {
     pub(crate) async fn deliver(
@@ -32,7 +20,8 @@ impl State {
             None => None,
         };
         self.say(tty, text).await?;
-        self.output(tty).unless_reset_since(resets).delivered(self).await
+        let output = self.output(tty).unless_reset_since(resets);
+        self.delivered(output).await
     }
 
     pub(crate) async fn say(
@@ -50,133 +39,40 @@ impl State {
 
     pub(crate) async fn drain(&mut self, tty: &Tty) -> Result<Delivered, Stopped> {
         self.touch();
-        self.output(tty).delivered(self).await
+        self.delivered(self.output(tty)).await
     }
 
     pub(crate) async fn unless_idle<T>(
         &mut self,
-        mut output: Output,
+        output: Output,
         io: impl Future<Output = Result<T, Error>>,
     ) -> Result<T, Stopped> {
-        let mut io = pin!(io);
-        let at_once = poll_fn(|cx| Poll::Ready(io.as_mut().poll(cx))).await;
-        if let Poll::Ready(done) = at_once {
-            return Ok(done?);
-        }
-        loop {
-            let idle_deadline = self.idle_deadline();
-            tokio::select! {
-                biased;
-                done = &mut io => {
-                    self.touch();
-                    return Ok(done?);
-                }
-                () = output.moved() => self.touch(),
-                () = tokio::time::sleep_until(idle_deadline) => {
-                    return Err(Stopped::Idle(self.idle_timeout));
-                }
-            }
-        }
+        Ok(output.unless_idle(&mut self.last_activity, self.idle_timeout, io).await??)
+    }
+
+    async fn delivered(&mut self, output: Output) -> Result<Delivered, Stopped> {
+        Ok(output.delivered(&mut self.last_activity, self.idle_timeout).await?)
+    }
+
+    pub(crate) fn output(&self, tty: &Tty) -> Output {
+        let writer = tty.writer();
+        Output::new(async move { writer.flush().await }, self.outbound.clone())
+    }
+
+    pub(crate) fn output_once_quiet(&self, tty: &Tty) -> Output {
+        let writer = tty.writer();
+        let flush = async move {
+            tokio::time::sleep(QUIET).await;
+            writer.flush().await
+        };
+        Output::new(flush, self.outbound.clone())
     }
 }
 
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum Stopped {
-    #[error("nothing has passed for {0:?}")]
-    Idle(Duration),
+    #[error(transparent)]
+    Idle(#[from] Idle),
     #[error(transparent)]
     Tty(#[from] Error),
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Delivered {
-    Yes,
-    Unknown,
-}
-
-pub(crate) struct Output {
-    flushing: Option<BoxFuture<'static, Result<(), Error>>>,
-    outbound: Option<Arc<dyn Outbound>>,
-    last: Option<Outgoing>,
-    resets: Option<u64>,
-    settled: bool,
-}
-
-impl Output {
-    pub(super) fn new(tty: &Tty, outbound: Option<Arc<dyn Outbound>>, flush_in: Duration) -> Self {
-        let writer = tty.writer();
-        let flushing = Box::pin(async move {
-            if !flush_in.is_zero() {
-                tokio::time::sleep(flush_in).await;
-            }
-            writer.flush().await
-        });
-        Self { flushing: Some(flushing), outbound, last: None, resets: None, settled: false }
-    }
-
-    fn unless_reset_since(self, resets: Option<u64>) -> Self {
-        Self { resets, ..self }
-    }
-
-    pub(crate) async fn moved(&mut self) {
-        if self.settled {
-            return std::future::pending().await;
-        }
-        match self.step().await {
-            Step::Moved => {}
-            Step::Taken => self.settled = true,
-            Step::Unknown => {
-                self.settled = true;
-                std::future::pending().await
-            }
-        }
-    }
-
-    async fn delivered(mut self, state: &mut State) -> Result<Delivered, Stopped> {
-        loop {
-            let idle_deadline = state.idle_deadline();
-            tokio::select! {
-                step = self.step() => match step {
-                    Step::Moved => state.touch(),
-                    Step::Taken => {
-                        state.touch();
-                        return Ok(Delivered::Yes);
-                    }
-                    Step::Unknown => return Ok(Delivered::Unknown),
-                },
-                () = tokio::time::sleep_until(idle_deadline) => {
-                    return Err(Stopped::Idle(state.idle_timeout));
-                }
-            }
-        }
-    }
-
-    async fn step(&mut self) -> Step {
-        loop {
-            if let Some(flushing) = &mut self.flushing {
-                let flushed = match self.outbound {
-                    Some(_) => tokio::time::timeout(POLL, flushing).await.ok(),
-                    None => Some(flushing.await),
-                };
-                match flushed {
-                    Some(Ok(())) => self.flushing = None,
-                    Some(Err(_)) => return Step::Unknown,
-                    None => {}
-                }
-            } else {
-                tokio::time::sleep(POLL).await;
-            }
-            let Some(outbound) = &self.outbound else { return Step::Taken };
-            let Ok(now) = outbound.outgoing().await else { return Step::Unknown };
-            if self.resets.is_some_and(|resets| resets != now.resets) {
-                return Step::Unknown;
-            }
-            if self.flushing.is_none() && now.is_acknowledged() {
-                return Step::Taken;
-            }
-            if self.last.replace(now).is_some_and(|last| last != now) {
-                return Step::Moved;
-            }
-        }
-    }
 }

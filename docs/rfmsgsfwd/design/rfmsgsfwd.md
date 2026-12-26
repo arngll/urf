@@ -84,7 +84,11 @@ call fails at once and is reported like any other call that fails.
 
 Before it exits, the program waits until packetd has taken everything that
 was written and says that the circuit is closed.  Exiting sooner
-would cut off the last line of a session.
+would cut off the last line of a session.  A partner that has stopped
+acknowledging does not keep the program waiting: once nothing has moved for
+the session's idle time, the program exits all the same
+([forward-session](../../messagesd/design/forward-session.md), "When a
+Partner Is Quiet").
 
 ## How the outcome reaches `messagesd`
 

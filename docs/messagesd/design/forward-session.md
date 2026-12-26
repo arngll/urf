@@ -190,11 +190,11 @@ for the partner from the message store and makes a `TxEntry` of each:
 A connect script that completes returns `ScriptFlags`, which may change
 the session.  `msg_filter` limits which message types are sent,
 `text_forwarding` makes the session MBL text mode, and `idle_time`
-limits how long each read of the session may wait.  The default is 900
-seconds, LinBPQ's BBSIDLETIME (`BBSUtilities.c` 64, 9166), so that a
-partner that stops talking does not hold the link for ever.  The relay
-port waits as long for each read of a session that it answers, and both
-take the time from `urf_forward::fbb::BBS_IDLE_TIME`.
+limits how long the partner may be quiet (see "When a Partner Is Quiet").
+The default is 900 seconds, LinBPQ's BBSIDLETIME (`BBSUtilities.c` 64,
+9166), so that a partner that stops talking does not hold the link for
+ever.  The relay port allows a partner that it answers the same time, and
+both take the time from `urf_forward::fbb::BBS_IDLE_TIME`.
 
 ## ForwardHandle Interface
 
@@ -403,11 +403,10 @@ circuit and dispatches to the current phase:
   the reason, a `messagesd_client::forward::Gone`.  The connect script
   and the ABTP runners read the circuit in the same way (`Gone::heard`).
 - The runner reads and writes through a `Link`, and either may fail with
-  a `Gone` of the link's own.  `rfmsgsfwd` and `relay` give the runner an
-  idle time, which it applies to each read.  A `ubbnode` session gives it
-  no limit.  Its `Link` ends a read or a write when the session is idle,
-  because the session knows whether its output is still going out
-  ([session-modes](../../ubbnode/design/session-modes.md)).
+  a `Gone` of the link's own.  The runner itself has no time limit.  The
+  link says when the partner has gone quiet, because it knows what carries
+  the session and so whether our output is still going out (see "When a
+  Partner Is Quiet").
 - On `Transition::Decide(deciding)` the runner calls
   `fwd.dispositions(...)`, then `deciding.decide(...)`, before it reads
   more.
@@ -442,6 +441,31 @@ It carries out each action through a handle:
 - `MarkRefused` calls `fwd.confirm_sent(msg_id, remote)` too, but is not
   counted in the session's delivered bytes.
 - `Error` becomes the runner's own `Error`, and the session ends.
+
+## When a Partner Is Quiet
+
+A partner may stop talking, and it may also stop reading, as a station does
+that answers RNR for ever.  Neither may hold the session for good, but a
+partner that is still receiving a long message over a slow link must be
+waited for.  Each `Link` applies this rule to its reads and its writes, as
+far as it can know what has become of our output.
+
+- `CircuitLink` is the link of `rfmsgsfwd`, over a circuit from packetd.
+  The circuit's figures show whether output is moving
+  (`urf::circuit::Output`), so a read's silence is counted from when our
+  output has gone out, and a write fails when nothing has moved for the idle
+  time.  `CircuitLink::hang_up` waits for the circuit to close by the same
+  rule.
+- The link of a `ubbnode` session follows the session's idle limit, which
+  uses the same `Output`
+  ([session-modes](../../ubbnode/design/session-modes.md)).
+- The link of `relay` is a TCP connection, which tells nothing about what
+  the partner has received.  A read may wait for the idle time, and it
+  begins after our last write has ended.  A write fails when the connection
+  has taken nothing more for that time.
+
+A session that a link ends in this way is recorded as failed, and the
+messages the partner had not acknowledged stay queued.
 
 ## Message Confirmation Flow
 

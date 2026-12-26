@@ -24,6 +24,7 @@ use jiff::Timestamp;
 use std::time::Duration;
 use tokio::time::Instant;
 
+pub(crate) use urf::circuit::Delivered;
 use urf::circuit::Outbound;
 use urf::monitor::wire::Observed;
 use urf::port;
@@ -34,7 +35,7 @@ use userd_client::sessions::{Lines, Seat, Sessions};
 use urf_term::Tty;
 
 pub(crate) use link::Link;
-pub(crate) use output::{Delivered, Output, Stopped};
+pub(crate) use output::Stopped;
 
 /// A session on a [`Tty`], with the loop that switches between modes.
 ///
@@ -262,14 +263,6 @@ impl State {
 
     pub(crate) fn is_on_the_link_of(&self, seen: &Observed) -> bool {
         self.link.as_ref().is_some_and(|link| link.carried(seen))
-    }
-
-    pub(crate) fn output(&self, tty: &Tty) -> Output {
-        Output::new(tty, self.outbound.clone(), Duration::ZERO)
-    }
-
-    pub(crate) fn output_once_quiet(&self, tty: &Tty) -> Output {
-        Output::new(tty, self.outbound.clone(), output::QUIET)
     }
 
     pub(crate) fn sessions(&self) -> &Sessions {

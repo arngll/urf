@@ -80,7 +80,10 @@ An ABTP forward has the same steps as an FBB one:
    retransmits part of the transfer in flight (see Retransmission).  If
    the partner is silent for `ANSWER_WAIT` (five minutes), resets the
    circuit or hangs up, the session ends and the number of messages
-   still unanswered is logged.  Those messages stay queued.
+   still unanswered is logged.  Those messages stay queued.  Both times
+   are counted from when our output has gone out
+   ([forward-session](../../messagesd/design/forward-session.md), "When a
+   Partner Is Quiet").
 5. `messagesd_client::forward::session::finish` hangs up and closes the
    `Ledger`.
 
@@ -144,6 +147,10 @@ sends the INIT and the last frame again (`AbtpSession::on_timeout`):
   repeated INIT.  One that has the whole transfer but has not answered
   yet ignores the INIT.  A data frame that arrives when no transfer has
   begun is dropped.
+
+The timer starts when the frames have gone out and not when they were
+queued, since otherwise a long transfer over a slow link would be followed by
+copies of frames that the partner has yet to receive.
 
 The timer is a minute so that the sender retransmits four times before
 it gives up on a partner that has been silent for `ANSWER_WAIT`.  Over a

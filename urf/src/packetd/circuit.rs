@@ -21,7 +21,6 @@ pub(super) struct Adapted {
     pub(super) circuit: Circuit,
     pub(super) over: CancellationToken,
     pub(super) paclen: oneshot::Receiver<u32>,
-    pub(super) outbound: Arc<dyn Outbound>,
 }
 
 pub(super) fn adapt<P: Carries>(circuit: packet::Circuit<P>) -> Adapted {
@@ -42,8 +41,8 @@ pub(super) fn adapt<P: Carries>(circuit: packet::Circuit<P>) -> Adapted {
     let stream = Stream { received, left, unread: VecDeque::new(), ending: ending.clone() };
     let sender = Sender::ending_with(sent, ending);
     let outbound = Arc::new(Observed { writer, sent: sender.sent() });
-    let circuit = Circuit::new(sender, Box::new(stream));
-    Adapted { circuit, over, paclen, outbound }
+    let circuit = Circuit::new(sender, Box::new(stream)).observed_by(outbound);
+    Adapted { circuit, over, paclen }
 }
 
 struct Observed<P: Carries> {

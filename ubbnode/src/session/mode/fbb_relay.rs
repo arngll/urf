@@ -20,7 +20,7 @@ use messagesd_client::forward::session as forward;
 use urf_forward::fbb::sid::SidFlags;
 use urf_term::Tty;
 
-use super::{Bridge, Leave, MailHandles, Mode, NO_LIMIT};
+use super::{Bridge, Leave, MailHandles, Mode};
 use async_trait::async_trait;
 
 /// Inbound FBB relay mode.
@@ -50,7 +50,6 @@ impl Mode for FbbRelayMode {
             &mut Bridge::new(tty, state),
             &self.ours,
             &self.theirs,
-            NO_LIMIT,
         )
         .await;
         match outcome {

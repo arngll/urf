@@ -3,7 +3,6 @@
 use messagesd_client::forward::Gone;
 use messagesd_client::forward::abtp::{Frames, framed};
 use messagesd_client::forward::session::Link;
-use tokio::time::Duration;
 use urf::station;
 use urf_forward::abtp::{Inbound, handshake, inbound};
 use urf_mail::abtp::Key;
@@ -30,7 +29,6 @@ pub struct Answering<'a> {
     pub forward: &'a messagesd_client::forward::Handle,
     pub auth: &'a AuthService,
     pub remote: station::Id,
-    pub idle: Duration,
 }
 
 pub async fn answer(answering: &Answering<'_>, link: &mut impl Link) {
@@ -49,7 +47,7 @@ pub async fn answer(answering: &Answering<'_>, link: &mut impl Link) {
     log::info!("ABTP {remote}: authenticated");
     let mut inbound = Inbound::new(&key);
     loop {
-        let frame = match frames.next(link, answering.idle).await {
+        let frame = match frames.next(link).await {
             Ok(frame) => frame,
             Err(gone) => return ended(&remote, &gone),
         };
@@ -95,8 +93,7 @@ async fn identify_caller(
     frames: &mut Frames,
 ) -> Result<Key, Refusal> {
     let remote = &answering.remote;
-    let frame =
-        frames.next(link, answering.idle).await.map_err(|gone| Refusal::Missing("hello", gone))?;
+    let frame = frames.next(link).await.map_err(|gone| Refusal::Missing("hello", gone))?;
     let hello = handshake::hello(&frame)?;
     if hello.id() != remote {
         return Err(Refusal::WrongCaller { named: *hello.id(), caller: *remote });
@@ -106,8 +103,7 @@ async fn identify_caller(
         .ok_or(Refusal::NoPassword(*remote))?;
     let frame = hello.challenge(&challenge.salt, &challenge.b_pub);
     link.send(framed(&frame)).await?;
-    let frame =
-        frames.next(link, answering.idle).await.map_err(|gone| Refusal::Missing("proof", gone))?;
+    let frame = frames.next(link).await.map_err(|gone| Refusal::Missing("proof", gone))?;
     let (a_pub, m1) = handshake::proof(&frame)?;
     let checked = answering.auth.finish_srp_keyed(challenge.token, &a_pub, &m1);
     let proven = unless_answered(*remote, checked).await?.ok_or(handshake::Error::BadProof)?;

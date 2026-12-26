@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: ISC
 
 use bytes::{Bytes, BytesMut};
-use tokio::time::Duration;
 use tokio_util::codec::Decoder;
 
 use crate::forward::Gone;
@@ -26,16 +25,14 @@ impl Default for Frames {
 }
 
 impl Frames {
-    pub async fn next(&mut self, link: &mut impl Link, wait: Duration) -> Result<Vec<u8>, Gone> {
+    pub async fn next(&mut self, link: &mut impl Link) -> Result<Vec<u8>, Gone> {
         loop {
             if let Some(frame) =
                 self.decoder.decode(&mut self.buf).map_err(|e| Gone::Malformed(e.to_string()))?
             {
                 return Ok(frame);
             }
-            let received =
-                tokio::time::timeout(wait, link.recv()).await.map_err(|_| Gone::Silent(wait))??;
-            self.take(received)?;
+            self.take(link.recv().await?)?;
         }
     }
 
