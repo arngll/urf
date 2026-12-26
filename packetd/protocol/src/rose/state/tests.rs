@@ -44,6 +44,9 @@ fn deliver(effects: &Effects, to: &mut Call) -> Effects {
         if out.timers.idle.is_some() {
             all.timers.idle = out.timers.idle;
         }
+        if out.timers.goodbye.is_some() {
+            all.timers.goodbye = out.timers.goodbye;
+        }
     }
     all
 }
@@ -132,6 +135,13 @@ fn cleared_by_a(a: &mut Call, b: &mut Call) {
     assert_eq!(done.indications, vec![Indication::Closed(CLEARED)]);
     assert_eq!(done.timers.timer, Some(TimerChange::Stop));
     assert!(a.is_closed());
+}
+
+const GOODBYE_STARTS: Option<TimerChange> = Some(TimerChange::Start(Duration::from_secs(180)));
+
+fn waiting() -> Effects {
+    let timers = Timers { goodbye: GOODBYE_STARTS, ..Timers::default() };
+    Effects { timers, ..Effects::default() }
 }
 
 const CLEARED: Closed = Closed::Local { cause: Cause::DteOriginated, diagnostic: 0 };
@@ -321,7 +331,7 @@ fn a_goodbye_during_a_reset_waits_for_what_the_session_wrote() {
     let _ = a.on_packet(&Packet { lci: lci(1), body: PacketBody::Rr { nr: seq(5) } });
     assert_eq!(a.state(), State::AwaitingResetConfirmation);
 
-    assert_eq!(a.goodbye(Cause::DteOriginated, 0), Effects::default());
+    assert_eq!(a.goodbye(Cause::DteOriginated, 0), waiting());
     assert_eq!(a.state(), State::AwaitingResetConfirmation);
 
     let again = a.on_packet(&Packet { lci: lci(1), body: PacketBody::ResetConfirmation });
@@ -338,6 +348,7 @@ fn a_goodbye_during_a_reset_waits_for_what_the_session_wrote() {
             }
         }]
     );
+    assert_eq!(again.timers.goodbye, None, "the reset acknowledges nothing");
     let clearing = a.on_packet(&Packet { lci: lci(1), body: PacketBody::Rr { nr: seq(1) } });
     assert_eq!(
         clearing.transmit,
@@ -362,7 +373,7 @@ fn a_goodbye_before_the_call_is_accepted_waits_for_what_the_session_wrote() {
     let written = a.send(Bytes::from_static(b"73"), false);
     assert_eq!(written, Effects::default(), "queued until the call is up");
     let goodbye = a.goodbye(Cause::DteOriginated, 0);
-    assert_eq!(goodbye, Effects::default(), "the CLEAR REQUEST waits");
+    assert_eq!(goodbye, waiting(), "the CLEAR REQUEST waits");
     assert_eq!(a.state(), State::AwaitingCallAccepted);
 
     let accepted = a.on_packet(&Packet { lci: lci(1), body: PacketBody::CallAccepted });
@@ -380,6 +391,7 @@ fn a_goodbye_before_the_call_is_accepted_waits_for_what_the_session_wrote() {
         }]
     );
     assert_eq!(accepted.indications, vec![Indication::Connected]);
+    assert_eq!(accepted.timers.goodbye, GOODBYE_STARTS);
 
     let acknowledged = a.on_packet(&Packet { lci: lci(1), body: PacketBody::Rr { nr: seq(1) } });
     assert_eq!(
@@ -441,16 +453,98 @@ fn a_goodbye_waiting_for_call_accepted_ends_on_t1_or_a_refusal() {
 }
 
 #[test]
-fn a_goodbye_to_a_far_end_that_acknowledges_nothing_waits_with_no_timer_running() {
+fn a_goodbye_to_a_far_end_that_acknowledges_nothing_clears_the_call_when_its_timer_runs_out() {
     let (mut a, _b) = connected();
     let sent = a.send(Bytes::from_static(b"73"), false);
     assert_eq!(sent.timers, Timers::default());
-    assert_eq!(a.goodbye(Cause::DteOriginated, 0), Effects::default());
+    assert_eq!(a.goodbye(Cause::NumberBusy, 7), waiting());
 
     for body in [PacketBody::Rr { nr: seq(0) }, PacketBody::Rnr { nr: seq(0) }] {
         assert_eq!(a.on_packet(&Packet { lci: lci(1), body }), Effects::default());
     }
     assert_eq!(a.state(), State::DataTransfer);
+
+    let cause = Cause::NumberBusy;
+    let body = PacketBody::ClearRequest { cause, diagnostic: 7, facilities: Bytes::new() };
+    assert_eq!(
+        a.goodbye_expired(),
+        Effects {
+            transmit: vec![Packet { lci: lci(1), body }],
+            timers: Timers {
+                timer: Some(TimerChange::Start(Duration::from_secs(180))),
+                idle: Some(TimerChange::Stop),
+                goodbye: Some(TimerChange::Stop),
+            },
+            indications: vec![],
+        }
+    );
+    assert_eq!(a.state(), State::AwaitingClearConfirmation);
+    let confirmed = a.on_packet(&Packet { lci: lci(1), body: PacketBody::ClearConfirmation });
+    assert_eq!(confirmed.indications, vec![Indication::Closed(Closed::Timeout)]);
+}
+
+#[test]
+fn an_acknowledgment_of_part_of_what_a_goodbye_waits_on_starts_its_timer_again() {
+    let (mut a, _b) = connected();
+    for piece in [b"one", b"two"] {
+        let _ = a.send(Bytes::from_static(piece), false);
+    }
+    assert_eq!(a.goodbye(Cause::DteOriginated, 0), waiting());
+
+    let first = a.on_packet(&Packet { lci: lci(1), body: PacketBody::Rr { nr: seq(1) } });
+    assert_eq!(first, waiting());
+    let last = a.on_packet(&Packet { lci: lci(1), body: PacketBody::Rr { nr: seq(2) } });
+    assert_eq!(last.timers.goodbye, Some(TimerChange::Stop));
+    assert_eq!(a.state(), State::AwaitingClearConfirmation);
+}
+
+#[test]
+fn an_acknowledgment_that_rides_on_data_starts_a_goodbyes_timer_again() {
+    let (mut a, _b) = connected();
+    for piece in [b"one", b"two"] {
+        let _ = a.send(Bytes::from_static(piece), false);
+    }
+    assert_eq!(a.goodbye(Cause::DteOriginated, 0), waiting());
+
+    assert_eq!(a.on_packet(&data_packet(0, 0)).timers.goodbye, None);
+    assert_eq!(a.on_packet(&data_packet(1, 1)).timers.goodbye, GOODBYE_STARTS);
+}
+
+#[test]
+fn an_acknowledgment_with_no_goodbye_waiting_starts_no_goodbye_timer() {
+    let (mut a, _b) = connected();
+    let _ = a.send(Bytes::from_static(b"73"), false);
+    let acknowledged = a.on_packet(&Packet { lci: lci(1), body: PacketBody::Rr { nr: seq(1) } });
+    assert_eq!(acknowledged, Effects::default());
+    assert_eq!(a.goodbye_expired(), Effects::default());
+    assert_eq!(a.state(), State::DataTransfer);
+}
+
+#[test]
+fn a_goodbye_repeated_while_one_waits_does_not_start_its_timer_again() {
+    let (mut a, _b) = connected();
+    let _ = a.send(Bytes::from_static(b"73"), false);
+    assert_eq!(a.goodbye(Cause::DteOriginated, 0), waiting());
+    assert_eq!(a.goodbye(Cause::DteOriginated, 0), Effects::default());
+}
+
+#[test]
+fn a_reset_that_sends_again_what_a_goodbye_waits_on_does_not_start_its_timer_again() {
+    let (mut a, _b) = connected_with(resending());
+    let _ = a.send(Bytes::from_static(b"73"), false);
+    assert_eq!(a.goodbye(Cause::DteOriginated, 0), waiting());
+    let reset = a.on_packet(&far_end_reset(ResetCause::DteOriginated, 0));
+    assert_eq!(reset.timers.goodbye, None);
+    assert_eq!(a.state(), State::DataTransfer);
+}
+
+#[test]
+fn a_call_cleared_while_a_goodbye_waits_stops_the_goodbyes_timer() {
+    let (mut a, _b) = connected();
+    let _ = a.send(Bytes::from_static(b"73"), false);
+    assert_eq!(a.goodbye(Cause::DteOriginated, 0), waiting());
+    assert_eq!(a.clear(Cause::DteOriginated, 0).timers.goodbye, Some(TimerChange::Stop));
+    assert_eq!(a.goodbye_expired(), Effects::default());
 }
 
 #[test]
@@ -458,8 +552,11 @@ fn a_goodbye_to_a_far_end_that_acknowledges_nothing_ends_on_the_idle_timer_where
     let idle = Duration::from_secs(600);
     let (mut a, _b) = connected_with(Params { idle: Some(idle), ..Params::default() });
     let sent = a.send(Bytes::from_static(b"73"), false);
-    assert_eq!(sent.timers, Timers { timer: None, idle: Some(TimerChange::Start(idle)) });
-    assert_eq!(a.goodbye(Cause::DteOriginated, 0), Effects::default());
+    assert_eq!(
+        sent.timers,
+        Timers { timer: None, idle: Some(TimerChange::Start(idle)), goodbye: None }
+    );
+    assert_eq!(a.goodbye(Cause::DteOriginated, 0), waiting());
 
     let cause = Cause::DteOriginated;
     let body = PacketBody::ClearRequest { cause, diagnostic: 0, facilities: Bytes::new() };
@@ -608,7 +705,8 @@ fn the_far_ends_reset_sends_again_from_zero_what_was_not_acknowledged() {
             ],
             timers: Timers {
                 timer: Some(TimerChange::Stop),
-                idle: Some(TimerChange::Start(Duration::from_secs(60)))
+                idle: Some(TimerChange::Start(Duration::from_secs(60))),
+                goodbye: None,
             },
             indications: vec![Indication::Reset {
                 cause: ResetCause::NetworkCongestion,
@@ -686,7 +784,8 @@ fn a_call_redirected_asks_again_on_the_new_channel() {
             transmit: vec![Packet { lci: lci(4), body: asked.transmit[0].body.clone() }],
             timers: Timers {
                 timer: Some(TimerChange::Start(Duration::from_secs(200))),
-                idle: None
+                idle: None,
+                goodbye: None,
             },
             indications: vec![],
         }
@@ -812,7 +911,11 @@ fn a_clear_crossing_ours_is_confirmed_and_ends_the_call() {
         crossed,
         Effects {
             transmit: vec![Packet { lci: lci(1), body: PacketBody::ClearConfirmation }],
-            timers: Timers { timer: Some(TimerChange::Stop), idle: Some(TimerChange::Stop) },
+            timers: Timers {
+                timer: Some(TimerChange::Stop),
+                idle: Some(TimerChange::Stop),
+                goodbye: None
+            },
             indications: vec![Indication::Closed(CLEARED)],
         }
     );
@@ -839,7 +942,11 @@ fn the_far_ends_clear_during_our_reset_ends_the_call() {
         cleared,
         Effects {
             transmit: vec![Packet { lci: lci(1), body: PacketBody::ClearConfirmation }],
-            timers: Timers { timer: Some(TimerChange::Stop), idle: Some(TimerChange::Stop) },
+            timers: Timers {
+                timer: Some(TimerChange::Stop),
+                idle: Some(TimerChange::Stop),
+                goodbye: None
+            },
             indications: vec![Indication::Closed(Closed::Peer {
                 cause: Cause::NetworkCongestion,
                 diagnostic: 0x21,
@@ -869,7 +976,8 @@ fn a_reset_crossing_ours_is_confirmed_into_data_transfer() {
             transmit: vec![Packet { lci: lci(1), body: PacketBody::ResetConfirmation }],
             timers: Timers {
                 timer: Some(TimerChange::Stop),
-                idle: Some(TimerChange::Start(Duration::from_secs(60)))
+                idle: Some(TimerChange::Start(Duration::from_secs(60))),
+                goodbye: None,
             },
             indications: vec![],
         }
@@ -920,7 +1028,7 @@ fn room_speaks_only_when_it_changes_and_only_in_data_transfer() {
         busy,
         Effects {
             transmit: vec![Packet { lci: lci(1), body: PacketBody::Rnr { nr: seq(0) } }],
-            timers: Timers { timer: Some(TimerChange::Stop), idle: None },
+            timers: Timers { timer: Some(TimerChange::Stop), idle: None, goodbye: None },
             indications: vec![],
         }
     );
@@ -1290,7 +1398,8 @@ fn data_whose_n_r_acknowledges_nothing_sent_resets_the_call() {
             transmit: vec![Packet { lci: lci(1), body: RESET_FOR_PR }],
             timers: Timers {
                 timer: Some(TimerChange::Start(Duration::from_secs(180))),
-                idle: Some(TimerChange::Stop)
+                idle: Some(TimerChange::Stop),
+                goodbye: None,
             },
             indications: vec![INVALID_PR],
         }
@@ -1352,7 +1461,11 @@ fn the_far_ends_clear_before_the_session_takes_the_call_ends_it() {
         cleared,
         Effects {
             transmit: vec![Packet { lci: lci(2), body: PacketBody::ClearConfirmation }],
-            timers: Timers { timer: Some(TimerChange::Stop), idle: Some(TimerChange::Stop) },
+            timers: Timers {
+                timer: Some(TimerChange::Stop),
+                idle: Some(TimerChange::Stop),
+                goodbye: None
+            },
             indications: vec![Indication::Closed(Closed::Peer {
                 cause: Cause::NetworkCongestion,
                 diagnostic: 0x21,
@@ -1378,7 +1491,8 @@ fn data_out_of_sequence_is_acknowledged_and_resets_the_call() {
             ],
             timers: Timers {
                 timer: Some(TimerChange::Start(Duration::from_secs(180))),
-                idle: Some(TimerChange::Stop)
+                idle: Some(TimerChange::Stop),
+                goodbye: None,
             },
             indications: vec![INVALID_PS],
         }
@@ -1454,7 +1568,8 @@ fn a_far_end_that_ignores_rnr_is_taken_up_to_a_limit_and_then_cleared() {
             }],
             timers: Timers {
                 timer: Some(TimerChange::Start(Duration::from_secs(180))),
-                idle: Some(TimerChange::Stop)
+                idle: Some(TimerChange::Stop),
+                goodbye: None,
             },
             indications: vec![],
         }
@@ -1500,7 +1615,7 @@ fn a_write_longer_than_paclen_goes_in_pieces_marked_m_but_for_the_last() {
 fn a_goodbye_that_waits_goes_with_its_own_cause() {
     let (mut a, mut b) = connected();
     let sent = a.send(Bytes::from_static(b"73"), false);
-    assert_eq!(a.goodbye(Cause::NumberBusy, 7), Effects::default());
+    assert_eq!(a.goodbye(Cause::NumberBusy, 7), waiting());
     let _ = deliver(&sent, &mut b);
     let acknowledged = b.timer_expired();
     let cleared = deliver(&acknowledged, &mut a);
@@ -1538,10 +1653,13 @@ fn an_idle_time_changed_on_a_call_runs_from_the_change_and_not_once_it_is_cleari
     let minute = Duration::from_secs(60);
     let idle = |idle| Params { idle, ..Params::default() };
     let started = Some(TimerChange::Start(minute));
-    assert_eq!(a.retune(idle(Some(minute))).timers, Timers { timer: None, idle: started });
+    assert_eq!(
+        a.retune(idle(Some(minute))).timers,
+        Timers { timer: None, idle: started, goodbye: None }
+    );
     assert_eq!(a.retune(idle(Some(minute))), Effects::default(), "nothing changed");
     let stopped = Some(TimerChange::Stop);
-    assert_eq!(a.retune(idle(None)).timers, Timers { timer: None, idle: stopped });
+    assert_eq!(a.retune(idle(None)).timers, Timers { timer: None, idle: stopped, goodbye: None });
     let _ = a.clear(Cause::NumberBusy, 7);
     assert_eq!(a.retune(idle(Some(minute))), Effects::default());
 }
@@ -1674,7 +1792,8 @@ fn a_data_packet_longer_than_the_calls_paclen_resets_it_for_a_local_procedure_er
             }],
             timers: Timers {
                 timer: Some(TimerChange::Start(Duration::from_secs(180))),
-                idle: Some(TimerChange::Stop)
+                idle: Some(TimerChange::Stop),
+                goodbye: None,
             },
             indications: vec![Indication::Reset { cause: ResetCause::RemoteProcedure, diagnostic }],
         }
@@ -1858,7 +1977,8 @@ fn an_interrupt_confirmation_with_no_interrupt_out_resets_the_call_with_diagnost
             }],
             timers: Timers {
                 timer: Some(TimerChange::Start(Duration::from_secs(180))),
-                idle: Some(TimerChange::Stop)
+                idle: Some(TimerChange::Stop),
+                goodbye: None,
             },
             indications: vec![Indication::Reset { cause: ResetCause::RemoteProcedure, diagnostic }],
         }

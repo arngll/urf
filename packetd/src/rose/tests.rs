@@ -23,6 +23,7 @@ use crate::served::Thread as _;
 
 mod calls;
 mod channels;
+mod goodbyes;
 mod neighbors;
 mod switched;
 
