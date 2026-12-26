@@ -205,15 +205,15 @@ async fn a_held_bulletin_is_in_no_listing_of_its_category_until_it_is_released()
         messages.hold_message(held, Requester::Station).await.unwrap();
     }
     let in_wx = async || ids(&messages.list_bulletins("WX", message::Id(0), 100).await.unwrap());
-    let created =
-        async || header_ids(&messages.bulletins_created_since(STATION_NOW).await.unwrap());
+    let listed =
+        async || header_ids(&messages.bulletins_since(STATION_NOW, message::Id(0)).await.unwrap());
     let categories = async || -> Vec<(String, usize, u32)> {
         let categories = messages.categories(None).await.unwrap();
         categories.iter().map(|c| (c.name.to_string(), c.count, c.high.get())).collect()
     };
 
     assert_eq!(in_wx().await, [1]);
-    assert_eq!(created().await, [1]);
+    assert_eq!(listed().await, [1]);
     assert_eq!(categories().await, [("WX".to_owned(), 1, 1)]);
     assert_eq!(reader.subjects(&Selection::All).await, ["Rain"]);
     let read = messages.read(&name("WX/2"), Requester::Anonymous).await;
@@ -221,7 +221,7 @@ async fn a_held_bulletin_is_in_no_listing_of_its_category_until_it_is_released()
 
     messages.unhold_message(snow, Requester::Station).await.unwrap();
     assert_eq!(in_wx().await, [1, 2]);
-    assert_eq!(created().await, [1, 2]);
+    assert_eq!(listed().await, [1, 2]);
     assert_eq!(categories().await, [("WX".to_owned(), 2, 2)]);
     assert_eq!(messages.read(&name("WX/2"), Requester::Anonymous).await.unwrap().body, "body");
 }
