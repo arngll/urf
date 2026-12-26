@@ -225,6 +225,7 @@ mod tests {
     mod properties;
 
     use super::*;
+    use urf_mail::message::testing::station;
 
     #[test]
     fn a_type_the_b2_header_does_not_name_is_refused() {
@@ -248,7 +249,7 @@ mod tests {
             date: at(2024, 1, 15, 14, 30),
             msg_type,
             from: "N7LEM".into(),
-            to: urf_mail::message::testing::station("VK2DOT", ""),
+            to: vec![station("VK2DOT", "")],
             subject: "Test Message".into(),
             mbo: "RELAY".into(),
             body: body.to_vec(),
@@ -263,7 +264,7 @@ mod tests {
     #[test]
     fn a_to_with_a_bbs_is_written_and_read_as_call_at_bbs() {
         let mut em = em("CT", message::Type::Personal, b"body");
-        em.to = urf_mail::message::testing::station("VK2DOT", "KZ2X.NY.USA.NA");
+        em.to = vec![station("VK2DOT", "KZ2X.NY.USA.NA")];
         assert_eq!(
             String::from_utf8(em.encode()).unwrap(),
             "MID: CT\r\nDate: 2024/01/15 14:30\r\nType: Private\r\nFrom: N7LEM\r\n\
@@ -276,7 +277,38 @@ mod tests {
                   Body: 0\r\n\r\n"
             )
             .map(|em| em.to),
-            Ok(urf_mail::message::testing::station("G8BPQ", "GB7XXX"))
+            Ok(vec![station("G8BPQ", "GB7XXX")])
+        );
+    }
+
+    fn recipients(lines: &str) -> Result<Vec<message::Destination>, Error> {
+        let container =
+            format!("Date: 2024/01/01 00:00\r\nType: Private\r\n{lines}Body: 0\r\n\r\n");
+        Em::parse(container.as_bytes()).map(|em| em.to)
+    }
+
+    #[test]
+    fn each_to_and_cc_names_a_recipient_once() {
+        assert_eq!(
+            recipients("To: KZ2X\r\nTo: N7LEM@W1AW\r\nCc: VK2DOT\r\nCc: kz2x\r\n"),
+            Ok(vec![station("KZ2X", ""), station("N7LEM", "W1AW"), station("VK2DOT", "")])
+        );
+    }
+
+    #[test]
+    fn a_container_for_nobody_is_refused() {
+        assert_eq!(recipients(""), Err(Error::MissingTo));
+    }
+
+    #[test]
+    fn each_recipient_is_written_on_a_to_line() {
+        let mut em = em("CT", message::Type::Personal, b"body");
+        em.to = vec![station("KZ2X", ""), station("N7LEM", "W1AW")];
+        assert_eq!(
+            String::from_utf8(em.encode()).unwrap(),
+            "MID: CT\r\nDate: 2024/01/15 14:30\r\nType: Private\r\nFrom: N7LEM\r\n\
+             To: KZ2X\r\nTo: N7LEM@W1AW\r\nSubject: Test Message\r\nMbo: RELAY\r\n\
+             Content-Type: text/plain\r\nContent-Transfer-Encoding: 8bit\r\nBody: 4\r\n\r\nbody"
         );
     }
 
@@ -338,7 +370,7 @@ mod tests {
     fn parse_bulletin() {
         let mut em = em("WX_W1AW", message::Type::Bulletin, b"rain");
         em.from = "W1AW".into();
-        em.to = urf_mail::message::testing::station("WX", "");
+        em.to = vec![station("WX", "")];
         em.subject = "Weather Report".into();
         em.mbo = "ARRL".into();
         assert_eq!(Em::parse(&em.encode()), Ok(em));
@@ -361,13 +393,14 @@ mod tests {
     #[test]
     fn a_short_body_is_what_arrived() {
         let data =
-            b"MID: SHORT\r\nDate: 2024/01/01 00:00\r\nType: Private\r\nBody: 10\r\n\r\nHello";
+            b"MID: SHORT\r\nDate: 2024/01/01 00:00\r\nType: Private\r\nTo: B\r\nBody: 10\r\n\r\nHello";
         assert_eq!(Em::parse(data).map(|em| em.body), Ok(b"Hello".to_vec()));
     }
 
     #[test]
     fn no_separator_means_no_body() {
-        let data = b"MID: NOSEP\r\nDate: 2024/01/01 00:00\r\nType: Private\r\nBody: 10\r\n";
+        let data =
+            b"MID: NOSEP\r\nDate: 2024/01/01 00:00\r\nType: Private\r\nTo: B\r\nBody: 10\r\n";
         assert_eq!(Em::parse(data).map(|em| em.body), Ok(Vec::new()));
     }
 
@@ -435,7 +468,7 @@ mod tests {
     #[test]
     fn file_offsets_after_body() {
         // Verify that file data starts exactly after body_size bytes
-        let data = b"MID: OFF\r\nDate: 2024/01/01 00:00\r\nType: Private\r\nBody: 10\r\nFile: 3 f.bin\r\n\r\n1234567890XYZ";
+        let data = b"MID: OFF\r\nDate: 2024/01/01 00:00\r\nType: Private\r\nTo: B\r\nBody: 10\r\nFile: 3 f.bin\r\n\r\n1234567890XYZ";
         let em = Em::parse(data).unwrap();
         assert_eq!(em.body, b"1234567890");
         assert_eq!(em.files, vec![file("f.bin", b"XYZ")]);
@@ -444,7 +477,7 @@ mod tests {
     #[test]
     fn a_missing_file_is_empty() {
         let data =
-            b"MID: OFF\r\nDate: 2024/01/01 00:00\r\nType: Private\r\nBody: 4\r\nFile: 3 f.bin\r\nFile: 2 g.bin\r\n\r\nbodyXY";
+            b"MID: OFF\r\nDate: 2024/01/01 00:00\r\nType: Private\r\nTo: B\r\nBody: 4\r\nFile: 3 f.bin\r\nFile: 2 g.bin\r\n\r\nbodyXY";
         let expected = (b"body".to_vec(), vec![file("f.bin", b"XY"), file("g.bin", b"")]);
         assert_eq!(Em::parse(data).map(|em| (em.body, em.files)), Ok(expected));
     }
@@ -475,7 +508,7 @@ mod tests {
                 date: at(2009, 7, 25, 18, 17),
                 msg_type: message::Type::Personal,
                 from: "SMTP:john.wiseman@ntlworld.com".into(),
-                to: urf_mail::message::testing::station("G8BPQ", ""),
+                to: vec![station("G8BPQ", "")],
                 subject: "RE: RMS Test Message".into(),
                 mbo: "SMTP".into(),
                 body: b"Hello, World!".to_vec(),

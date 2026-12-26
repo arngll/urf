@@ -486,7 +486,7 @@ fn b2_receive_decompress_and_extract() {
         date: Timestamp::from_second(1_700_000_000).unwrap(),
         msg_type: message::Type::Personal,
         from: "W1AW".into(),
-        to: urf_mail::message::testing::station("N7LEM", ""),
+        to: vec![urf_mail::message::testing::station("N7LEM", "")],
         subject: "Test B2 Message".into(),
         mbo: "RELAY".into(),
         body: b"Hello".to_vec(),
@@ -530,8 +530,9 @@ fn a_b2_message_keeps_the_bbs_it_is_addressed_to() {
     };
     let when = Timestamp::from_second(1_700_000_000).unwrap();
     let (proposed, wire) = Bodies::B2.pack(sending, when, "Hi", b"Hello").unwrap();
-    let delivery = Bodies::B2.unpack(&proposed, "Hi".into(), &wire).unwrap();
-    assert_eq!(delivery.dst, urf_mail::message::testing::station("KD8QQQ", "AB8PB"));
+    let deliveries = Bodies::B2.unpack(&proposed, "Hi".into(), &wire).unwrap();
+    let to: Vec<_> = deliveries.into_iter().map(|delivery| delivery.dst).collect();
+    assert_eq!(to, [urf_mail::message::testing::station("KD8QQQ", "AB8PB")]);
 }
 
 #[test]
@@ -1764,4 +1765,42 @@ fn a_b2_container_that_cannot_be_read_goes_to_the_sysop_and_the_session_goes_on(
         ]
     );
     assert!(matches!(next, Transition::Line(LinePhase::ReceivingProposals(_))), "{next:?}");
+}
+
+#[test]
+fn a_b2_message_is_stored_for_each_recipient_and_for_the_last_under_its_own_bid() {
+    let (actions, _) = after_the_container(
+        b"MID: BID_RX\r\nDate: 2024/01/15 14:30\r\nType: Private\r\nFrom: W1AW\r\n\
+          To: KZ2X\r\nTo: N7LEM\r\nCc: VK2DOT\r\nSubject: Hi\r\nBody: 5\r\nFile: 3 a.txt\r\n\r\n\
+          Helloabc",
+    );
+    let copy = |to: &str, bid: &str| {
+        FwdAction::StoreMessage(Delivery {
+            msg_type: message::Type::Personal,
+            from: "W1AW".into(),
+            dst: urf_mail::message::testing::station(to, ""),
+            bid: message::Bid::new(bid),
+            subject: "Hi".into(),
+            body: bytes::Bytes::from_static(b"Hello"),
+            attachments: vec![urf_mail::Attachment::octet_stream("a.txt".into(), &b"abc"[..])],
+        })
+    };
+    assert_eq!(
+        actions,
+        vec![
+            copy("KZ2X", "FBB_S1K7H1FX"),
+            copy("N7LEM", "FBB_BBC7RQH8"),
+            copy("VK2DOT", "BID_RX"),
+            FwdAction::Send(b"FF\r".to_vec()),
+        ]
+    );
+}
+
+#[test]
+fn a_b2_message_that_gives_no_bid_is_stored_under_the_proposals() {
+    let (actions, _) = after_the_container(
+        b"Date: 2024/01/15 14:30\r\nType: Private\r\nTo: KZ2X\r\nBody: 5\r\n\r\nHello",
+    );
+    let FwdAction::StoreMessage(delivery) = &actions[0] else { panic!("{actions:?}") };
+    assert_eq!(delivery.bid.as_deref(), Some("BID_RX"));
 }
