@@ -1502,7 +1502,10 @@ impl Router {
         self.holding.release(id);
         match why {
             NotTaken::Refused => self.drive(id, Circuit::refuse),
-            NotTaken::Dropped => self.circuits.forget(id),
+            NotTaken::Dropped => {
+                self.circuits.forget(id);
+                self.settle(id);
+            }
         }
     }
 
