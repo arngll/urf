@@ -404,6 +404,7 @@ fn w1aw_5(info: &session::Info) {
         )
     );
     assert_eq!(info.port(), Some(&vhf()));
+    assert_eq!(info.nodes(), None);
 }
 
 #[tokio::test]
@@ -569,6 +570,7 @@ async fn a_handed_call_is_answered_and_says_who_calls_over_what() {
     w1aw_5(&taken.info);
     let info = took(handed_netrom(netrom_caller()), &packetd, double.clone()).await.info;
     assert_eq!(info.port(), None);
+    assert_eq!(info.nodes(), Some([id("KZ2X-3"), id("N0CALL")]));
     assert_eq!(
         (info.remote, info.local, info.user, info.protocol, info.link),
         (
@@ -582,6 +584,7 @@ async fn a_handed_call_is_answered_and_says_who_calls_over_what() {
     let info = took(handed_rose(rose_caller()), &packetd, double).await.info;
     let number = |digits| Called::X121(Address::parse(digits).unwrap());
     assert_eq!(info.port(), None);
+    assert_eq!(info.nodes(), None);
     assert_eq!(
         (info.remote, info.local, info.user, info.protocol, info.link),
         (
