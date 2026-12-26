@@ -130,8 +130,28 @@ fn a_link_not_yet_up_is_listed_with_no_parameters_in_force() {
         pid: Pid::X25Plp,
         effective: None,
         sending: Sending::default(),
+        call: None,
     };
     assert_eq!(links.listed(), [expected]);
+}
+
+#[test]
+fn a_link_is_listed_with_the_timers_its_thread_reports() {
+    let mut links: Links<u8> = Links::new(Owner::Rose, us());
+    let (attachment, session) = session::attach();
+    adopt(&mut links, via(), session, 0);
+    let now = Instant::now();
+    let running = session::Call::Ax25(session::Ax25Call {
+        t1: Some(now + Duration::from_secs(4)),
+        t2: None,
+        t3: Some(now + Duration::from_secs(180)),
+        idle: None,
+        tries: 2,
+    });
+    attachment
+        .report_figures(session::Figures { call: Some(running), ..session::Figures::default() });
+    let calls: Vec<Option<session::Call>> = links.listed().iter().map(|link| link.call).collect();
+    assert_eq!(calls, [Some(running)]);
 }
 
 #[test]

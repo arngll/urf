@@ -992,6 +992,13 @@ fn wire_neighbor_link() -> v1::ax25::NeighborLink {
         send_sequence: 5,
         receive_sequence: 3,
         acknowledged_sequence: 2,
+        call: Some(v1::ax25::CallStatus {
+            t1_left: Some(prost_types::Duration { seconds: 4, nanos: 0 }),
+            t2_left: None,
+            t3_left: Some(prost_types::Duration { seconds: 180, nanos: 0 }),
+            idle_left: None,
+            tries: 2,
+        }),
     }
 }
 
@@ -1013,6 +1020,13 @@ fn a_link_to_a_neighbor_is_the_same_both_ways() {
         }),
         round_trip: Some(Duration::from_secs(6)),
         sequence: SequenceNumbers { send: 5, receive: 3, acknowledged: 2 },
+        call: Some(ax25::wire::CallStatus {
+            t1_left: Some(Duration::from_secs(4)),
+            t2_left: None,
+            t3_left: Some(Duration::from_secs(180)),
+            idle_left: None,
+            tries: 2,
+        }),
     };
     assert_eq!(ax25::wire::NeighborLink::try_from(wire_neighbor_link()), Ok(link.clone()));
     assert_eq!(v1::ax25::NeighborLink::from(link), wire_neighbor_link());

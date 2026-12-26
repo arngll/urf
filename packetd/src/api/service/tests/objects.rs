@@ -529,6 +529,10 @@ async fn objects_lists_a_link_to_a_netrom_neighbor() {
             links.iter().any(|link| link.sequence.send == 1).then_some(links)
         })
         .await;
+    let [ax25::wire::NeighborLink { call: Some(call), .. }] = links[..] else {
+        panic!("one link, with its timers: {links:?}");
+    };
+    assert_eq!((call.t1_left.is_some(), call.t2_left, call.tries), (true, None, 1));
     let expected = ax25::wire::NeighborLink {
         neighbor: id("W1AW"),
         port: port::Name::parse("vhf").unwrap(),
@@ -545,6 +549,7 @@ async fn objects_lists_a_link_to_a_netrom_neighbor() {
         }),
         round_trip: None,
         sequence: SequenceNumbers { send: 1, receive: 0, acknowledged: 0 },
+        call: Some(call),
     };
     assert_eq!(links, [expected]);
 }

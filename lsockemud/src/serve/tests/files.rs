@@ -91,6 +91,7 @@ async fn proc_net_ax25_lists_packetds_links_to_its_neighbors_after_the_sockets()
         effective: None,
         round_trip: None,
         sequence: SequenceNumbers::default(),
+        call: None,
     }]);
     let listener = lsockemud.listening(5).await;
     let expected = format!(

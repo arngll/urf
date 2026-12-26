@@ -6,7 +6,7 @@ use proptest::collection::vec;
 use proptest::prelude::*;
 use proptest::sample::select;
 use rustix::process::Uid;
-use urf::ax25::wire::{Effective, NeighborLink, Version};
+use urf::ax25::wire::{CallStatus, Effective, NeighborLink, Version};
 use urf::netrom::Alias;
 use urf::netrom::routing::{Obsolescence, Quality, Word};
 use urf::netrom::wire::NeighborSettings;
@@ -380,13 +380,20 @@ fn link_to_a_neighbor() -> NeighborLink {
         }),
         round_trip: Some(Duration::from_millis(6_700)),
         sequence: SequenceNumbers { send: 5, receive: 3, acknowledged: 2 },
+        call: Some(CallStatus {
+            t1_left: Some(Duration::from_millis(4_200)),
+            t2_left: Some(Duration::from_secs(1)),
+            t3_left: Some(Duration::from_secs(170)),
+            idle_left: None,
+            tries: 3,
+        }),
     }
 }
 
 #[test]
-fn a_link_to_a_neighbor_that_is_up_is_in_state_3_with_no_queues_or_inode() {
+fn a_link_to_a_neighbor_that_is_up_is_in_state_3_with_its_timers_and_no_queues_or_inode() {
     let expected =
-        "0000000000000000 ax0 NJ7P-2 W1AW-0 3 5 3 2 0 10 0 3 0 300 0 0 0 10 6 4 128 * * *\n";
+        "0000000000000000 ax0 NJ7P-2 W1AW-0 3 5 3 2 4 10 1 3 170 300 0 0 2 10 6 4 128 * * *\n";
     assert_eq!(ax25_neighbor_links(&[link_to_a_neighbor()], device), expected);
 }
 
@@ -396,18 +403,33 @@ fn a_link_to_a_neighbor_not_yet_up_is_in_state_1_with_the_kernels_defaults() {
         effective: None,
         round_trip: None,
         sequence: SequenceNumbers::default(),
+        call: Some(CallStatus {
+            t1_left: Some(Duration::from_secs(7)),
+            t2_left: None,
+            t3_left: None,
+            idle_left: None,
+            tries: 2,
+        }),
         ..link_to_a_neighbor()
     };
     let expected =
-        "0000000000000000 ax0 NJ7P-2 W1AW-0 1 0 0 0 0 10 0 3 0 300 0 0 0 10 5 2 256 * * *\n";
+        "0000000000000000 ax0 NJ7P-2 W1AW-0 1 0 0 0 7 10 0 3 0 300 0 0 1 10 5 2 256 * * *\n";
     assert_eq!(ax25_neighbor_links(&[placed], device), expected);
+}
+
+#[test]
+fn a_link_to_a_neighbor_with_no_timers_reported_has_0_for_each_and_for_the_retries() {
+    let unreported = NeighborLink { call: None, ..link_to_a_neighbor() };
+    let expected =
+        "0000000000000000 ax0 NJ7P-2 W1AW-0 3 5 3 2 0 10 0 3 0 300 0 0 0 10 6 4 128 * * *\n";
+    assert_eq!(ax25_neighbor_links(&[unreported], device), expected);
 }
 
 #[test]
 fn a_link_to_a_neighbor_names_the_digipeaters_it_goes_through() {
     let via = Via::new(vec![id("RELAY"), id("G4KLX-15")]).unwrap();
     let through = NeighborLink { via, ..link_to_a_neighbor() };
-    let expected = "0000000000000000 ax0 NJ7P-2 W1AW-0,RELAY-0,G4KLX-15 3 5 3 2 0 10 0 3 0 300 0 0 0 10 6 4 128 * * *\n";
+    let expected = "0000000000000000 ax0 NJ7P-2 W1AW-0,RELAY-0,G4KLX-15 3 5 3 2 4 10 1 3 170 300 0 0 2 10 6 4 128 * * *\n";
     assert_eq!(ax25_neighbor_links(&[through], device), expected);
 }
 
@@ -415,7 +437,7 @@ fn a_link_to_a_neighbor_names_the_digipeaters_it_goes_through() {
 fn a_link_to_a_neighbor_on_a_port_that_is_no_interface_has_no_device() {
     let elsewhere = NeighborLink { port: port("uhf"), ..link_to_a_neighbor() };
     let expected =
-        "0000000000000000 ??? NJ7P-2 W1AW-0 3 5 3 2 0 10 0 3 0 300 0 0 0 10 6 4 128 * * *\n";
+        "0000000000000000 ??? NJ7P-2 W1AW-0 3 5 3 2 4 10 1 3 170 300 0 0 2 10 6 4 128 * * *\n";
     assert_eq!(ax25_neighbor_links(&[elsewhere], device), expected);
 }
 

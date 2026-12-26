@@ -1422,8 +1422,10 @@ fn neighbor_link() -> impl Strategy<Value = ax25::wire::NeighborLink> {
     let ends = (any::<station::Id>(), port_name(), any::<station::Id>(), via());
     let round_trip = prop::option::of(any::<u32>().prop_map(|ms| Duration::from_millis(ms.into())));
     let sequence = any::<(u8, u8, u8)>();
-    (ends, prop::option::of(effective()), round_trip, sequence).prop_map(
-        |((neighbor, port, local, via), effective, round_trip, (send, receive, acknowledged))| {
+    let call = prop::option::of(<Ax25 as Sample>::call());
+    (ends, prop::option::of(effective()), round_trip, sequence, call).prop_map(
+        |(ends, effective, round_trip, (send, receive, acknowledged), call)| {
+            let (neighbor, port, local, via) = ends;
             ax25::wire::NeighborLink {
                 neighbor,
                 port,
@@ -1432,6 +1434,7 @@ fn neighbor_link() -> impl Strategy<Value = ax25::wire::NeighborLink> {
                 effective,
                 round_trip,
                 sequence: SequenceNumbers { send, receive, acknowledged },
+                call,
             }
         },
     )
