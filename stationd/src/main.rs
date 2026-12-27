@@ -281,7 +281,7 @@ async fn main() -> anyhow::Result<()> {
     let station = Station::started_at(jiff::Timestamp::now());
     let ttylink_at = ttylink.as_ref().map(|(_, path)| Address::Unix(path.clone()));
     let services =
-        services(sc, &socket_dir, &config_path, Address::Unix(heard), ttylink_at, station.clone())?;
+        services(sc, &socket_dir, &config_path, Address::Unix(heard), ttylink_at, station)?;
     clients_of_packetd.extend(lsockemud(sc, sockets.as_ref(), &services)?);
     if let Some((port, path)) = &ttylink {
         ttylink::socket::serve(path, (*port).clone())
@@ -297,9 +297,6 @@ async fn main() -> anyhow::Result<()> {
     let mut supervisor = Supervisor::default();
     supervisor.start(packetd_and_its_modems);
     let packetd = sockets.map(|sockets| Arc::new(packetd(sc, sockets, &destinations, &monitor)));
-    if let Some(packetd) = &packetd {
-        station.reaches_packetd_by(packetd);
-    }
     let refused = packetd
         .as_ref()
         .map_or_else(|| urf::packetd::Protocol::none().refused(), |packetd| packetd.refused());

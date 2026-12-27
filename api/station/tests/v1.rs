@@ -49,17 +49,6 @@ fn the_station_says_when_it_started() {
 }
 
 #[test]
-fn the_station_says_which_packetd_client_it_has_or_that_it_has_none() {
-    round_trip(&v1::PacketdClientRequest {});
-    let registered = v1::PacketdClientReply { descriptor: Some(vec![0x0a, 0xb1]) };
-    assert_eq!(registered.encode_to_vec(), [0x0a, 2, 0x0a, 0xb1]);
-    round_trip(&registered);
-    let none = v1::PacketdClientReply { descriptor: None };
-    assert_eq!(none.encode_to_vec(), Vec::<u8>::new());
-    round_trip(&none);
-}
-
-#[test]
 fn a_request_for_the_heard_list_names_a_port_or_asks_for_every_port() {
     let on_vhf0 = v1::ListHeardRequest { port: Some("vhf0".into()) };
     assert_eq!(on_vhf0.encode_to_vec(), [0x0a, 4, b'v', b'h', b'f', b'0']);

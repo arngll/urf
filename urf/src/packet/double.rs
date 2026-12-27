@@ -97,7 +97,6 @@ struct Recorded {
     hands_refused: Option<v1::ErrorReason>,
     descriptor_socket: Option<UnixStream>,
     links_left: u32,
-    registers_as: Option<crate::station::wire::Client>,
 }
 
 #[derive(Default, Clone, Copy, PartialEq, Eq)]
@@ -1383,10 +1382,6 @@ impl Recorder {
         self.recorded().unroutable = nodes;
     }
 
-    pub fn registers_as(&self, client: crate::station::wire::Client) {
-        self.recorded().registers_as = Some(client);
-    }
-
     pub fn end_registration(&self) {
         let mut recorded = self.recorded();
         recorded.registrations.clear();
@@ -1630,14 +1625,6 @@ impl Double {
         (Self { called: None, recording: Some(recorder.clone()) }, recorder)
     }
 
-    fn registered(&self) -> v1::RegisterReply {
-        let client = self.recording.as_ref().and_then(|r| r.recorded().registers_as.clone());
-        client.map_or_else(registered, |client| v1::RegisterReply {
-            client: Some(client.into()),
-            ..registered()
-        })
-    }
-
     fn step(&self, what: &'static str) {
         if let Some(recorder) = &self.recording {
             recorder.recorded().steps.push(what);
@@ -1677,7 +1664,7 @@ impl Packet for Double {
                 let refusal = "the connection has registered its client";
                 crate::packet::status::refused(v1::ErrorReason::AlreadyOpen, refusal)
             })?,
-            None => self.registered(),
+            None => registered(),
         };
         Ok(Response::new(registering(self.recording.as_ref(), registered)))
     }

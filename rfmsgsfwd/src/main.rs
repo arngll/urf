@@ -3,6 +3,7 @@
 use std::sync::Arc;
 
 use anyhow::Context as _;
+use tokio::sync::broadcast;
 use tokio_util::sync::CancellationToken;
 
 use rfmsgsfwd::Forward;
@@ -22,11 +23,11 @@ async fn main() -> anyhow::Result<()> {
     let until = Until::attached(signals).await.context("cannot reach messagesd")?;
     let lookup = until.station.lookup();
     let stopping = stopping(until);
-    let Given { station, client, partner } = given;
+    let Given { station, partner } = given;
     let messagesd = lookup.find(Service::Messagesd).await.context("cannot find messagesd")?;
     let messages = messagesd_client::Client::at(&messagesd).forward();
-    let packetd = lookup.find(Service::Packetd).await.context("cannot find packetd")?;
-    let packet = Protocol::acting_for(&packetd, client).await;
+    let (monitor, _) = broadcast::channel(1);
+    let packet = Protocol::found_by(&lookup, monitor).await.context("cannot find packetd")?;
     let forward = Forward {
         station,
         partner: Arc::new(partner),

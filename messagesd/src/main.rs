@@ -31,7 +31,6 @@ async fn main() -> anyhow::Result<()> {
         directory: Directory::of([Found::Messagesd, Found::Packetd], &lookup)
             .await
             .context("cannot find what rfmsgsfwd needs")?,
-        stationd: service.station.clone(),
         longest: LONGEST,
     });
     let station = Station {

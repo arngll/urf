@@ -55,8 +55,8 @@ depends on which program happened to start first.
 
 - **Descriptor 3 is a connection to stationd**, the station socket
   ([session-manager](session-manager.md) 4.4).  On it a service can ask
-  for the address of another service (`Lookup`), for when the station
-  started, and for stationd's client at packetd (`Station`).
+  for the address of another service (`Lookup`) and for when the station
+  started (`Station`).
 - **Descriptor 4 is the service's listening socket.**  The service
   accepts connections on it and does not bind an address for itself.
   `chatd` also publishes, on a second socket that it does bind.

@@ -4,7 +4,6 @@ pub(crate) mod descriptors;
 pub mod heard;
 pub mod lookup;
 pub mod open_files;
-pub mod packetd_client;
 pub mod started;
 pub mod variables;
 
@@ -16,8 +15,6 @@ use jiff::Timestamp;
 use station_api::v1;
 use tokio::net::UnixStream;
 use tonic::transport::{Channel, Endpoint};
-
-use crate::station::wire::Client;
 
 static TAKEN: AtomicBool = AtomicBool::new(false);
 
@@ -67,12 +64,6 @@ impl Socket {
     pub async fn started(&self) -> Result<Timestamp, Error> {
         let mut client = v1::station_client::StationClient::new(self.channel.clone());
         started::read(&client.started(v1::StartedRequest {}).await?.into_inner())
-    }
-
-    pub async fn packetd_client(&self) -> Result<Option<Client>, Error> {
-        let mut client = v1::station_client::StationClient::new(self.channel.clone());
-        let reply = client.packetd_client(v1::PacketdClientRequest {}).await?;
-        packetd_client::read(reply.into_inner())
     }
 
     pub fn channel(&self) -> Channel {

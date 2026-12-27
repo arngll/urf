@@ -34,13 +34,12 @@ The argument is the partner's address.  Descriptor 3 is a station socket,
 on which `Lookup` says where `messagesd` and packetd are.  Standard input
 is `/dev/null`, and the log goes to standard error, which `messagesd` has
 from stationd, with the settings that stationd gave `messagesd` for its
-own.  Three variables describe the forward:
+own.  Two variables describe the forward:
 
 | Variable | What it is |
 |---|---|
 | `URF_STATION` | the station's address, from which the call is placed |
 | `URF_STANZA` | an `rfmsgsfwd` block that has the partner's `forward_remote` block, and the setting that says how hierarchical addresses in it are written |
-| `URF_PACKETD_CLIENT` | the descriptor, in hexadecimal, of the packetd client for which the program acts |
 
 stationd, `messagesd` and `rfmsgsfwd` all take these names from
 `urf::stationd::variables`.
@@ -52,47 +51,42 @@ environment, and that user can read the configuration file as well.
 
 ## How it calls
 
-The call goes out from the station's own address, and packetd lets only
-one client use an address at a time.  stationd's client has that address,
-because calls for the station are listened for there.  A second client
-that called from it would be refused.
-
-A client of packetd is known by its descriptor and not by its connection
-([packet-api](../../packetd/design/packet-api.md), "Clients").
-`messagesd` therefore asks stationd for the descriptor of stationd's own
-client each time it starts an `rfmsgsfwd`, and gives it to the program.
-`rfmsgsfwd` makes its own connection to packetd and places the call on it
-as that client (`Protocol::acting_for`).  It does not register, and it
-does not end the client's registration when it exits.  What the program
-gets by acting for stationd's client is this:
+The program is a client of packetd in its own right.  It finds packetd
+with `Lookup` on its station socket, registers, and places the call from
+the station's own address.  stationd's client answers calls to that
+address at the same time.  The two do not conflict, because the program's
+AX.25 endpoint is one that only places calls: it holds no address and
+hears no calls, so any number of clients may have one for the same
+address ([packet-api](../../packetd/design/packet-api.md), "Endpoints").
+A NET/ROM call is placed from an endpoint of the same kind.  What this
+gives is the following:
 
 - The partner hears the same address, whichever process calls.
-- `INTERLOCK` in a connect script asks for the client's circuits, and so
-  sees those that stationd and the other forwards have up.
-- The circuit belongs to the stream that carries it, which is on
-  `rfmsgsfwd`'s connection.  When `rfmsgsfwd` dies, packetd ends the call.
+- `INTERLOCK` in a connect script finds a port busy when any client of
+  packetd has a circuit up on it.  It therefore sees the circuits of
+  stationd, of the other forwards and of every session.
+- Everything the program has at packetd belongs to its own client.  When
+  the program dies, its registration ends, and packetd ends the call and
+  closes the endpoint, also if the program was killed after it had bound
+  the endpoint and before it closed it.
 
-The call also ends when stationd's registration ends, since the
-client is then gone.  A forward does not outlive stationd in any case,
-because `messagesd` stops when stationd has gone and ends its programs
-first.  When packetd restarts, stationd registers anew and its client has
-another descriptor.  The forwards that were running then have lost their
-calls, and the next program is given the new descriptor.
-
-An endpoint is a different matter from a circuit.  It belongs to the
-client that bound it, and the program binds one for each call and closes
-it afterwards.  If the program is killed in between, the endpoint stays
-until stationd's client ends.
+packetd still allows only one link between two stations on a port.  If
+such a link to the partner is up already, the call fails, and the failure
+is our own.
 
 Giving the program an address of its own was considered.  A partner's BBS
 knows the station by the address that calls it, so that would have
-changed what every partner has configured.
+changed what every partner has configured.  Having the program act for
+stationd's client was considered too.  packetd could not then have told
+an endpoint left by a program that was killed from one still in use, and
+stationd and `messagesd` would both have had to pass that client's
+descriptor on.
 
-While stationd is not registered with packetd, which is so when packetd is
-down, no call can be placed.  `messagesd` then starts no program, and the
-call fails for that reason
-([forward-session](../../messagesd/design/forward-session.md),
-"Connection Flow").
+When packetd is down, no call can be placed.  The program waits for
+packetd for five seconds (`CONNECT_TIMEOUT` in `urf/src/packetd.rs`), and
+then the call fails for a reason of our own, which is not counted against
+the partner ([forward-session](../../messagesd/design/forward-session.md),
+"Whose Failure It Is").
 
 Before it exits, the program waits until packetd has taken everything that
 was written and says that the circuit is closed.  Exiting sooner

@@ -75,7 +75,7 @@ async fn a_program_attaches_to_the_packetd_that_the_lookup_service_finds() {
     let lookup = lookup(Some(serve_at(Double::default()).await)).await;
     let protocol = Protocol::found_by(&lookup, broadcast::channel(4).0).await.unwrap();
     soon(protocol.until_attached()).await;
-    assert!(protocol.client().is_some());
+    assert!(protocol.status().await.is_ok());
 }
 
 #[tokio::test]
@@ -927,26 +927,6 @@ async fn a_station_with_no_packetd_is_not_waited_for() {
     let none = Protocol::none();
     let waited = tokio::time::timeout(Duration::from_millis(50), none.until_attached());
     assert_eq!(waited.await, Ok(()));
-}
-
-#[tokio::test]
-async fn a_program_that_acts_for_a_client_calls_as_that_client_and_does_not_register() {
-    let (double, packetd) = Double::recording();
-    packetd.identity_as(node_identity());
-    packetd.netrom_circuits_as(Some(netrom_established()));
-    let address = serve_at(double).await;
-    let registered = Protocol::attach(&address, broadcast::channel(4).0);
-    soon(registered.serving_clients()).await;
-    let client = registered.client().unwrap();
-
-    let acting = Protocol::acting_for(&address, client.clone()).await;
-    let endpoint =
-        Endpoint { called: transport::Called::Netrom { dst: id("N0CALL") }, src: id("N7LEM") };
-    let placed = soon(acting.connect(endpoint)).await.unwrap();
-    assert_eq!(placed.protocol, Over::Netrom);
-    assert_eq!(acting.client(), Some(client));
-    assert_eq!(packetd.steps(), ["register", "bind"]);
-    assert_eq!(packetd.netrom_connects().len(), 1);
 }
 
 #[tokio::test]

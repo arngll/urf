@@ -5230,7 +5230,6 @@ dependencies = [
  "anyhow",
  "bitflags 2.13.2",
  "bytes",
- "hex",
  "jiff",
  "log",
  "messagesd",

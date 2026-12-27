@@ -143,13 +143,6 @@ mod tests {
         ) -> Result<Response<v1::StartedReply>, Status> {
             Ok(Response::new(STARTED))
         }
-
-        async fn packetd_client(
-            &self,
-            _: Request<v1::PacketdClientRequest>,
-        ) -> Result<Response<v1::PacketdClientReply>, Status> {
-            Err(Status::unimplemented("the station says only when it started"))
-        }
     }
 
     struct Refusing;
@@ -161,13 +154,6 @@ mod tests {
             _: Request<v1::StartedRequest>,
         ) -> Result<Response<v1::StartedReply>, Status> {
             Err(Status::unavailable("the station is shutting down"))
-        }
-
-        async fn packetd_client(
-            &self,
-            _: Request<v1::PacketdClientRequest>,
-        ) -> Result<Response<v1::PacketdClientReply>, Status> {
-            Err(Status::unimplemented("the station says only when it started"))
         }
     }
 
@@ -241,13 +227,6 @@ mod tests {
         ) -> Result<Response<v1::StartedReply>, Status> {
             self.0.send(()).unwrap();
             std::future::pending().await
-        }
-
-        async fn packetd_client(
-            &self,
-            _: Request<v1::PacketdClientRequest>,
-        ) -> Result<Response<v1::PacketdClientReply>, Status> {
-            Err(Status::unimplemented("the station says only when it started"))
         }
     }
 

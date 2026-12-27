@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: ISC
 
 use urf::station;
-use urf::station::wire::Client;
-use urf::stationd::variables::{PACKETD_CLIENT, STANZA, STATION};
+use urf::stationd::variables::{STANZA, STATION};
 use urf_config::{ConfigError, ForwardRemoteConfig, MailConfig};
 
 #[derive(Debug, thiserror::Error)]
@@ -13,8 +12,6 @@ pub enum Error {
     Missing(&'static str),
     #[error("{name} is {text:?}: {why}")]
     Station { name: &'static str, text: String, why: station::Error },
-    #[error("{PACKETD_CLIENT} is not a client's descriptor in hexadecimal")]
-    Client,
     #[error("{STANZA} is not KDL: {0}")]
     NotKdl(#[from] urf::kdl::Error),
     #[error("{STANZA}: {0}")]
@@ -26,17 +23,11 @@ pub enum Error {
 #[derive(Debug, PartialEq)]
 pub struct Given {
     pub station: station::Id,
-    pub client: Client,
     pub partner: ForwardRemoteConfig,
 }
 
 fn parsed(name: &'static str, text: String) -> Result<station::Id, Error> {
     text.parse::<station::Id>().map_err(|why| Error::Station { name, text, why })
-}
-
-fn client(text: &str) -> Result<Client, Error> {
-    let descriptor = hex::decode(text).map_err(|_| Error::Client)?;
-    Client::new(descriptor.into()).ok_or(Error::Client)
 }
 
 impl Given {
@@ -50,13 +41,12 @@ impl Given {
         let partner = parsed("PARTNER", partner)?;
         let given = |name| variable(name).ok_or(Error::Missing(name));
         let station = parsed(STATION, given(STATION)?)?;
-        let client = client(&given(PACKETD_CLIENT)?)?;
         let stanza = urf::service::stanza("rfmsgsfwd", &given(STANZA)?)?;
         let partner = MailConfig::parse(&stanza)?
             .forward_remotes
             .into_iter()
             .find(|described| described.id == partner)
             .ok_or(Error::NotDescribed(partner))?;
-        Ok(Self { station, client, partner })
+        Ok(Self { station, partner })
     }
 }

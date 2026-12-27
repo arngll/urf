@@ -13,7 +13,6 @@ workspace = true
 anyhow.workspace = true
 bitflags.workspace = true
 bytes.workspace = true
-hex.workspace = true
 jiff.workspace = true
 log.workspace = true
 messagesd-client.workspace = true

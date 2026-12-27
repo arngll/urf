@@ -27,7 +27,6 @@ use crate::packet::{Control, Error, Handle, calls as protocols};
 use crate::retry::Backoff;
 use crate::session;
 use crate::station;
-use crate::station::wire::Client;
 use crate::stationd;
 use crate::stationd::lookup::{Lookup, Service};
 use crate::sync::RwLock;
@@ -102,23 +101,6 @@ impl Protocol {
         let attached = Attached::new(monitor, |attaching, _| attaching.keep(client));
         attached.until_registered().await;
         Self(Inner::Attached(attached))
-    }
-
-    pub async fn acting_for(address: &crate::dial::Address, client: Client) -> Self {
-        let handle = Handle::acting_for(dial(address), client);
-        let (monitor, _) = broadcast::channel(1);
-        let attached = Attached::new(monitor, |attaching, _| attaching.act(handle));
-        attached.until_registered().await;
-        Self(Inner::Attached(attached))
-    }
-
-    pub fn client(&self) -> Option<Client> {
-        match &self.0 {
-            Inner::Attached(attached) => attached.handle().ok().map(|handle| handle.client()),
-            Inner::NotConfigured => None,
-            #[cfg(any(test, feature = "test-util"))]
-            Inner::Scripted(_) => None,
-        }
     }
 
     pub fn bring_up(
@@ -570,11 +552,6 @@ impl Attaching {
         over.run_until_cancelled(keeping).await;
         over.cancelled().await;
         let _ = self.registered.send(None);
-    }
-
-    async fn act(self, client: Handle) {
-        self.offer(&client).await;
-        let _ = self.registered.send(Some(client));
     }
 
     async fn bring_up(self, station: Station, router: Routing) {

@@ -275,7 +275,6 @@ async fn a_program_is_given_the_urf_variables_of_its_session_and_no_other() {
             .env("URF_AUTHENTICATED", "true")
             .env("URF_HANDED", "true")
             .env("URF_MAY_TRANSMIT", "true")
-            .env("URF_PACKETD_CLIENT", "01")
             .env("URF_PROTOCOL", "ssh")
             .env("URF_SESSION", "7")
             .env("URF_STANZA", "telnet")

@@ -136,8 +136,6 @@ messagesd: nothing queued and no reverse call due → skip
            otherwise → call the partner
   ├─ the station is stopping → failed, for that reason
   ├─ a program for the partner is still running → already forwarding
-  ├─ stationd is not registered with packetd, or does not answer
-  │    → failed, for that reason
   └─ else start `rfmsgsfwd <partner>`
        ├─ it runs → started
        └─ it cannot be started → failed, with the reason
@@ -158,8 +156,8 @@ The history of a partner has only what a session reports about it (see
 killed, `messagesd` logs that and records nothing.  The messages are still
 queued, and the partner can be called again.
 
-`rfmsgsfwd` needs three things that a program which stationd starts is
-given, and `messagesd` passes each of them on
+`rfmsgsfwd` needs two things that a program which stationd starts is
+given, and `messagesd` passes both of them on
 ([rfmsgsfwd](../../rfmsgsfwd/design/rfmsgsfwd.md)):
 
 - The station's address and the partner's block of the configuration.
@@ -168,19 +166,11 @@ given, and `messagesd` passes each of them on
   `messagesd` makes one for each program and answers `Lookup` on it for
   those two services, with the code by which stationd does the same
   (`stationd_session::command`).
-- The descriptor of stationd's packetd client, because the address that
-  the program calls from belongs to that client, and an address belongs to
-  one client at a time.  stationd has a new client after packetd restarts,
-  so `messagesd` asks for the descriptor on its own station socket each
-  time it starts a program
-  ([session-manager](../../stationd/design/session-manager.md) 4.4).  When
-  stationd has no client, because packetd is down, no program is started.
-  The call fails, and that is the reason given.
-  The forward task waits for stationd's answer, and answers nobody in the
-  meantime, so it waits no longer than five seconds.  That is the limit
-  `messagesd` has for `userd` too (`ANSWER_WITHIN` in
-  `messagesd/src/lib.rs`).  When stationd has not answered by then, the
-  call fails like any other for which no program could be started.
+
+The program finds packetd itself and has a client of its own there.
+`messagesd` does not ask whether packetd is up before it starts one.  A
+program that does not reach packetd ends without having called, and that
+is a failure of our own (see "Whose Failure It Is").
 
 After `stop_forwarding`, which is not undone while `messagesd` runs, no
 program is started.  A partner's queue is run without a call, and `FWD
@@ -711,8 +701,8 @@ These are ours:
 
 - `messagesd` does not answer, or its store refuses or fails.
 - packetd is not configured or is out of reach, or it does not place the
-  call for a reason of its own, such as an address that another client
-  holds or a link to the partner that is up already.
+  call for a reason of its own, such as a link to the partner that is
+  up already.
 - packetd ends the circuit because it is stopping or has failed.
 - The connect script does not run because of a `TIMES` band or because
   `INTERLOCK` finds the port busy.

@@ -103,19 +103,12 @@ message FindReply {
 
 service Station {
   rpc Started(StartedRequest) returns (StartedReply);
-  rpc PacketdClient(PacketdClientRequest) returns (PacketdClientReply);
 }
 
 message StartedRequest {}
 
 message StartedReply {
   google.protobuf.Timestamp at = 1;
-}
-
-message PacketdClientRequest {}
-
-message PacketdClientReply {
-  optional bytes descriptor = 1;
 }
 
 service Heard {
