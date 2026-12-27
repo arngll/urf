@@ -521,7 +521,8 @@ The offer is open for the partner's `con_timeout` seconds, or 120 for a
 caller that no block names (`sid::Offer`).  A caller that has sent
 nothing by then is disconnected.  The BBS applies the limit to the
 caller's first line, and the relay to its SID.  LinBPQ's
-`SIDResponseTimer` does the same from `ConTimeout`.
+`SIDResponseTimer` does the same from `ConTimeout`.  The relay passes over
+the lines that come before the SID, whatever octets are in them.
 
 ### Receiving Text
 

@@ -121,10 +121,10 @@ impl Lines {
 }
 
 impl Decoder for Lines {
-    type Item = String;
+    type Item = Vec<u8>;
     type Error = io::Error;
 
-    fn decode(&mut self, buf: &mut BytesMut) -> io::Result<Option<String>> {
+    fn decode(&mut self, buf: &mut BytesMut) -> io::Result<Option<Vec<u8>>> {
         self.drop_lf_of_pair(buf);
         let end = buf.iter().position(|octet| matches!(octet, b'\r' | b'\n'));
         if end.unwrap_or(buf.len()) > MAX_LINE_LEN {
@@ -135,14 +135,12 @@ impl Decoder for Lines {
         };
         let line = buf.split_to(end);
         self.after_cr = buf.get_u8() == b'\r';
-        let line = String::from_utf8(line.to_vec())
-            .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
-        Ok(Some(line))
+        Ok(Some(line.to_vec()))
     }
 }
 
 /// Read one line from the framed stream, returning `None` on EOF or error.
-async fn read_line<S: AsyncRead + Unpin>(framed: &mut Framed<S, Lines>) -> Option<String> {
+async fn read_line<S: AsyncRead + Unpin>(framed: &mut Framed<S, Lines>) -> Option<Vec<u8>> {
     match framed.next().await {
         Some(Ok(line)) => Some(line),
         _ => None,
@@ -152,7 +150,8 @@ async fn read_line<S: AsyncRead + Unpin>(framed: &mut Framed<S, Lines>) -> Optio
 async fn login_line<S: AsyncRead + Unpin>(
     framed: &mut Framed<S, Lines>,
 ) -> io::Result<Option<String>> {
-    Ok(unless_silent("the client", BBS_IDLE_TIME, read_line(framed)).await?)
+    let line = unless_silent("the client", BBS_IDLE_TIME, read_line(framed)).await?;
+    Ok(line.and_then(|line| String::from_utf8(line).ok()))
 }
 
 struct Wire<S> {
@@ -355,16 +354,12 @@ async fn run_incoming_fbb<S: AsyncRead + AsyncWrite + Unpin + Send>(
     send_line(framed.get_mut(), &greeting.sid.line()).await?;
     send_line(framed.get_mut(), ">").await?;
 
-    // Read remote SID.  Skip empty lines and prompts.
+    // Read remote SID.
     let their_sid = async {
         loop {
             let line = read_line(&mut framed).await?;
-            let line = line.trim().to_string();
-            if line.is_empty() || line.starts_with('>') {
-                continue;
-            }
             if let Some(flags) = sid::parse_sid(&line) {
-                log::info!("Relay {addr}: {remote_call} SID: {line}");
+                log::info!("Relay {addr}: {remote_call} SID: {}", line.escape_ascii());
                 return Some(flags);
             }
         }
