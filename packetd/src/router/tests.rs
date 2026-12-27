@@ -2917,6 +2917,11 @@ fn hears(
     assert!(router.step(Picked::Tap(FromLink::Frame(tapped)), now));
 }
 
+fn comes_up(router: &mut Router, via: Via<port::Num>) {
+    let now = router.now;
+    assert!(router.step(Picked::Tap(FromLink::Up(via)), now));
+}
+
 fn rtt_from(via: Via<port::Num>, flags: &str) -> Vec<u8> {
     let text = format!(
         "L3RTT:        100          0          0          7 RAZOR  LEVEL3_V2.1 BPQ32004 {flags}"
@@ -3007,9 +3012,7 @@ fn what_an_inp3_neighbor_said_is_forgotten_when_its_link_starts_over_and_it_is_m
     assert_eq!(told_within_10_s(&mut router, &to_b), [way_to_w1aw(2, 101)]);
     assert!(goes_by(&mut router, "W1AW", &to_a));
 
-    to_a.say(Received::Reset(session::Reset::Remote));
-    let now = router.now;
-    assert!(router.step(Picked::Nothing, now));
+    comes_up(&mut router, a);
     let measures: Vec<station::Id> =
         netrom_frames_sent(&to_a).iter().map(|frame| frame.network.destination().id()).collect();
     assert_eq!(measures, [inp3::l3rtt()]);
@@ -3024,9 +3027,8 @@ fn an_inp3_neighbor_that_asks_after_its_link_started_over_is_told_again_what_it_
     let (b, _to_b) = asks_for_inp3(&mut router, "K7ABC", "$N");
     hears(&mut router, b, way_to_w1aw(1, 100).encode(), None);
     assert_eq!(told_within_10_s(&mut router, &to_a), [way_to_w1aw(2, 101)]);
-    assert_eq!(told_within_10_s(&mut router, &to_a), []);
 
-    to_a.say(Received::Reset(session::Reset::Remote));
+    comes_up(&mut router, a);
     hears(&mut router, a, rtt_from(a, "$N"), None);
     assert_eq!(told_within_10_s(&mut router, &to_a), [way_to_w1aw(2, 101)]);
 }

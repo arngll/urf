@@ -2525,8 +2525,7 @@ fn what_layer_3_wrote_and_the_peer_had_not_acknowledged_goes_again_when_the_link
     link.hears(&sabm_frame());
     assert_eq!(link.sent(), again);
     assert_eq!(link.text.try_recv(), Some(Received::Reset(Reset::Remote)));
-    assert_eq!(rest(&mut link.netrom), [Received::Reset(Reset::Remote)]);
-    assert_eq!(rest(&mut link.rose), [Received::Reset(Reset::Remote)]);
+    assert_eq!((link.netrom.try_recv(), link.rose.try_recv()), (None, None));
     link.hears(&peer_says(SupervisoryKind::Rr, 2));
     link.hears(&sabm_frame());
     assert_eq!(link.sent(), vec![], "acknowledged on the new link");
@@ -2536,8 +2535,7 @@ fn what_layer_3_wrote_and_the_peer_had_not_acknowledged_goes_again_when_the_link
     assert_eq!(link.sent(), vec![]);
     link.hears_response(Unnumbered::Ua);
     assert_eq!(link.sent(), again);
-    assert_eq!(rest(&mut link.netrom), [Received::Reset(Reset::FrameReject)]);
-    assert_eq!(rest(&mut link.rose), [Received::Reset(Reset::FrameReject)]);
+    assert_eq!((link.netrom.try_recv(), link.rose.try_recv()), (None, None));
 }
 
 fn segment(header: &[u8], data: &[u8]) -> (Pid, Bytes) {
@@ -2879,6 +2877,54 @@ fn rose_is_not_told_of_a_link_to_a_station_that_is_no_rose_neighbor() {
     n7lem_answers(&mut lt, &frame_tx);
     assert!(lt.is_up());
     assert_eq!(next_link_up(&rose_rx), None);
+}
+
+#[test]
+fn the_router_is_told_that_the_link_to_a_neighbor_started_over() {
+    let ways: [fn(&mut Layer3); 3] = [
+        |link| link.hears(&sabm_frame()),
+        |link| {
+            link.writes(Owner::Netrom, &Bytes::from_static(b"taken"));
+            link.hears(&peer_says(SupervisoryKind::Rr, 1));
+            link.hears_response(Unnumbered::Frmr);
+            link.hears_response(Unnumbered::Ua);
+        },
+        |link| {
+            link.hears_response(Unnumbered::Frmr);
+            link.hears_response(Unnumbered::Ua);
+            link.hears_response(Unnumbered::Ua);
+        },
+    ];
+    for start_over in ways {
+        let mut link = Layer3::beside_text();
+        let (netrom_tx, netrom_rx) = crossbeam_channel::unbounded();
+        link.lt.taps.netrom = Some(netrom_tx);
+        link.lt.switch.netrom_neighbors_are([n7lem()].into());
+        start_over(&mut link);
+        assert!(link.lt.is_up());
+        assert_eq!(next_link_up(&netrom_rx), Some(n7lem()));
+        assert_eq!(next_link_up(&netrom_rx), None);
+    }
+}
+
+#[test]
+fn the_router_is_told_that_a_link_started_over_between_the_frames_before_and_after() {
+    let (mut lt, frame_tx, _port_rx, _netrom_rx) = layer3_link();
+    let (netrom_tx, netrom_rx) = crossbeam_channel::bounded(1);
+    lt.taps.netrom = Some(netrom_tx);
+    lt.switch.netrom_neighbors_are([n7lem()].into());
+    deliver(&mut lt, &frame_tx, &i_frame_with(0, Pid::NetRom, b"fills the tap"));
+    deliver(&mut lt, &frame_tx, &i_frame_with(1, Pid::NetRom, b"before"));
+    deliver(&mut lt, &frame_tx, &sabm_frame());
+    deliver(&mut lt, &frame_tx, &i_frame_with(0, Pid::NetRom, b"after"));
+
+    assert_eq!(&next_tapped(&netrom_rx).data[..], b"fills the tap");
+    lt.drain_to_session();
+    assert_eq!(&next_tapped(&netrom_rx).data[..], b"before");
+    lt.drain_to_session();
+    assert_eq!(next_link_up(&netrom_rx), Some(n7lem()));
+    lt.drain_to_session();
+    assert_eq!(&next_tapped(&netrom_rx).data[..], b"after");
 }
 
 #[test]
