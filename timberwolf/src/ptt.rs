@@ -4,13 +4,14 @@
 //! receive and transmit.  Multiple backends support different hardware:
 //!
 //! - **NoOp**: no PTT control (receive-only or radio handles VOX).
-//! - **SerialRts**: assert RTS on a serial port via `serialport` crate.
-//! - **SerialDtr**: assert DTR on a serial port via `serialport` crate.
+//! - **Serial**: assert RTS or DTR on a serial port via `serialport` crate.
 //! - **Gpio**: assert a GPIO pin via `embedded-hal` OutputPin trait.
 
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
+
+use crate::config::SerialLine;
 
 /// PTT backend trait.
 pub trait Ptt: Send + 'static {
@@ -101,51 +102,35 @@ impl Ptt for SerialPtt {
     }
 }
 
-/// Serial RTS PTT: asserts RTS on a serial port to key the transmitter.
-pub struct SerialRtsPtt {
+/// Serial PTT: asserts RTS or DTR on a serial port to key the transmitter.
+pub struct SerialLinePtt {
     port: Box<dyn serialport::SerialPort>,
+    line: SerialLine,
 }
 
-impl SerialRtsPtt {
-    pub fn new(path: &Path) -> Result<Self> {
+impl SerialLinePtt {
+    pub fn new(path: &Path, line: SerialLine) -> Result<Self> {
         let port = serialport::new(path.to_string_lossy(), 9600)
             .open()
             .with_context(|| format!("opening serial port for PTT: {}", path.display()))?;
-        Ok(Self { port })
+        Ok(Self { port, line })
+    }
+
+    fn set(&mut self, asserted: bool) -> serialport::Result<()> {
+        match self.line {
+            SerialLine::Rts => self.port.write_request_to_send(asserted),
+            SerialLine::Dtr => self.port.write_data_terminal_ready(asserted),
+        }
     }
 }
 
-impl Ptt for SerialRtsPtt {
+impl Ptt for SerialLinePtt {
     fn key(&mut self) -> Result<()> {
-        self.port.write_request_to_send(true).context("RTS assert failed")
+        self.set(true).with_context(|| format!("{} assert failed", self.line))
     }
 
     fn unkey(&mut self) -> Result<()> {
-        self.port.write_request_to_send(false).context("RTS deassert failed")
-    }
-}
-
-/// Serial DTR PTT: asserts DTR on a serial port to key the transmitter.
-pub struct SerialDtrPtt {
-    port: Box<dyn serialport::SerialPort>,
-}
-
-impl SerialDtrPtt {
-    pub fn new(path: &Path) -> Result<Self> {
-        let port = serialport::new(path.to_string_lossy(), 9600)
-            .open()
-            .with_context(|| format!("opening serial port for PTT: {}", path.display()))?;
-        Ok(Self { port })
-    }
-}
-
-impl Ptt for SerialDtrPtt {
-    fn key(&mut self) -> Result<()> {
-        self.port.write_data_terminal_ready(true).context("DTR assert failed")
-    }
-
-    fn unkey(&mut self) -> Result<()> {
-        self.port.write_data_terminal_ready(false).context("DTR deassert failed")
+        self.set(false).with_context(|| format!("{} deassert failed", self.line))
     }
 }
 

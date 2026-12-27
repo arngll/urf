@@ -2,6 +2,7 @@
 
 use super::{
     ChannelConfig, DaemonConfig, ListenAddr, ModulationConfig, Port, PskConfig, PttConfig,
+    SerialLine,
 };
 
 impl DaemonConfig {
@@ -50,8 +51,12 @@ fn psk(psk: &PskConfig) -> String {
 fn ptt(ptt: &PttConfig) -> String {
     match ptt {
         PttConfig::NoOp => "noop".to_owned(),
-        PttConfig::SerialRts(path) => format!("serial-rts {}", path.display()),
-        PttConfig::SerialDtr(path) => format!("serial-dtr {}", path.display()),
+        PttConfig::Serial { line: SerialLine::Rts, path } => {
+            format!("serial-rts {}", path.display())
+        }
+        PttConfig::Serial { line: SerialLine::Dtr, path } => {
+            format!("serial-dtr {}", path.display())
+        }
         PttConfig::Gpio(pin) => format!("gpio {pin}"),
     }
 }

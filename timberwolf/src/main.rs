@@ -21,6 +21,7 @@ pub(crate) mod tx;
 mod tx_thread;
 
 use std::collections::HashMap;
+use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
@@ -146,14 +147,16 @@ fn resolve_tcp(host: &str, port: &str) -> Result<std::net::SocketAddr> {
 fn ptt_for(ch: &config::ChannelConfig) -> Result<Box<dyn ptt::Ptt>> {
     Ok(match &ch.ptt {
         config::PttConfig::NoOp => Box::new(ptt::NoOpPtt),
-        config::PttConfig::SerialRts(path) => Box::new(
-            ptt::SerialPtt::open(&ch.id, path, |path| Ok(Box::new(ptt::SerialRtsPtt::new(path)?)))
-                .with_context(|| format!("channel '{}': RTS PTT", ch.id))?,
-        ),
-        config::PttConfig::SerialDtr(path) => Box::new(
-            ptt::SerialPtt::open(&ch.id, path, |path| Ok(Box::new(ptt::SerialDtrPtt::new(path)?)))
-                .with_context(|| format!("channel '{}': DTR PTT", ch.id))?,
-        ),
+        config::PttConfig::Serial { line, path } => {
+            let line = *line;
+            let open = move |path: &Path| -> Result<Box<dyn ptt::Ptt>> {
+                Ok(Box::new(ptt::SerialLinePtt::new(path, line)?))
+            };
+            Box::new(
+                ptt::SerialPtt::open(&ch.id, path, open)
+                    .with_context(|| format!("channel '{}': {line} PTT", ch.id))?,
+            )
+        }
         config::PttConfig::Gpio(pin) => Box::new(
             ptt::GpioPtt::new(*pin).with_context(|| format!("channel '{}': GPIO PTT", ch.id))?,
         ),

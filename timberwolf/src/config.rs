@@ -15,8 +15,8 @@ use twaudio::backend::{Channels, StreamConfig};
 use twaudio::iq_adapter::IqMode;
 use twmodem::psk::coding::Code;
 use urf::kdl::{
-    Invalid, duration_of, invalid, kdl_bool, kdl_bounded, kdl_integer, kdl_str, number_of, ranged,
-    shown,
+    Invalid, argument, duration_of, invalid, kdl_bool, kdl_bounded, kdl_integer, kdl_str,
+    number_of, ranged, shown,
 };
 
 use crate::channel_access::{Access, Duplex, Persistence, SlotTime};
@@ -127,12 +127,17 @@ impl ChannelConfig {
 pub enum PttConfig {
     /// No PTT control (receive-only or VOX).
     NoOp,
-    /// Assert RTS on a serial port.
-    SerialRts(PathBuf),
-    /// Assert DTR on a serial port.
-    SerialDtr(PathBuf),
+    /// Assert RTS or DTR on a serial port.
+    Serial { line: SerialLine, path: PathBuf },
     /// Assert a GPIO pin (Linux sysfs).
     Gpio(u32),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, strum::Display)]
+#[strum(serialize_all = "UPPERCASE")]
+pub enum SerialLine {
+    Rts,
+    Dtr,
 }
 
 /// The type of a modulation, without its parameters.  It is used for
@@ -615,20 +620,8 @@ fn parse_ptt(channel_children: &KdlDocument) -> Result<PttConfig> {
 
     match child.name().value() {
         "noop" => Ok(PttConfig::NoOp),
-        "serial-rts" => {
-            let path = child
-                .get(0)
-                .and_then(|v| v.as_string())
-                .context("'serial-rts' requires a device path")?;
-            Ok(PttConfig::SerialRts(PathBuf::from(path)))
-        }
-        "serial-dtr" => {
-            let path = child
-                .get(0)
-                .and_then(|v| v.as_string())
-                .context("'serial-dtr' requires a device path")?;
-            Ok(PttConfig::SerialDtr(PathBuf::from(path)))
-        }
+        "serial-rts" => serial_ptt(child, "serial-rts", SerialLine::Rts),
+        "serial-dtr" => serial_ptt(child, "serial-dtr", SerialLine::Dtr),
         "gpio" => {
             let pin = child
                 .get(0)
@@ -639,6 +632,11 @@ fn parse_ptt(channel_children: &KdlDocument) -> Result<PttConfig> {
         }
         other => bail!("unknown PTT type: '{}'", other),
     }
+}
+
+fn serial_ptt(node: &kdl::KdlNode, key: &str, line: SerialLine) -> Result<PttConfig> {
+    let path = argument(node, key).map_err(|e| e.under("ptt"))?;
+    Ok(PttConfig::Serial { line, path: PathBuf::from(path) })
 }
 
 /// Returns whether `framings` has IL2P both with and without the trailing
