@@ -3982,17 +3982,49 @@ fn a_poll_on_a_port_with_no_dama_leaves_the_link_be() {
 }
 
 #[test]
-fn a_connect_request_on_a_link_that_is_up_is_no_news() {
-    let mut ctx = link_context();
-    let link = connected_link(&mut ctx);
-    let (link, effects) = link.handle(&mut ctx, Event::ConnectRequest);
-    assert!(matches!(link, Link::Connected(_)));
-    assert_eq!(effects, Effects::EMPTY);
+fn a_connect_request_after_the_peer_has_acknowledged_ours_starts_the_link_over_from_zero() {
+    for expiries in [0, 1] {
+        let mut ctx = link_context();
+        let (link, _) = send(connected_link(&mut ctx), &mut ctx);
+        let rr = remote_to_local::s_response(SupervisoryKind::Rr, 1, Final::NotFinal);
+        let (link, _) = link.handle(&mut ctx, Event::FrameReceived(rr));
+        let (link, _) = send(link, &mut ctx);
+        let link = (0..expiries).fold(link, |link, _| link.handle(&mut ctx, Event::T1Expired).0);
 
-    let (link, _) = link.handle(&mut ctx, Event::T1Expired);
-    let (link, effects) = link.handle(&mut ctx, Event::ConnectRequest);
-    assert!(matches!(link, Link::TimerRecovery(_)));
-    assert_eq!(effects, Effects::EMPTY);
+        let (link, effects) = link.handle(&mut ctx, Event::ConnectRequest);
+        let expected = Effects {
+            transmit: vec![sabm_out()],
+            timers: Timers::stop(TimerId::T3).and_start(TimerId::T1, ctx.t1()),
+            ..Effects::EMPTY
+        };
+        assert_eq!((link.to_string(), effects), ("SabmSent".to_string(), expected));
+
+        let (link, effects) = link.handle(&mut ctx, Event::FrameReceived(ua_response()));
+        assert_eq!(effects.indications, [Indication::ConnectConfirm]);
+        assert_eq!((link.to_string(), link.outstanding()), ("Connected".to_string(), 0));
+    }
+}
+
+#[test]
+fn a_connect_request_before_the_peer_has_acknowledged_ours_releases_the_link_to_ask_for_it_again() {
+    for up in [connected_link as Ask, timer_recovery_link, connected_v22_link] {
+        let mut ctx = link_context();
+        let link = up(&mut ctx);
+        let (link, effects) = link.handle(&mut ctx, Event::ConnectRequest);
+        let expected = Effects {
+            transmit: vec![disc_out()],
+            timers: Timers::stop(TimerId::T3).and_start(TimerId::T1, ctx.t1()),
+            ..Effects::EMPTY
+        };
+        assert_eq!((link.to_string(), effects), ("AwaitingRelease".to_string(), expected));
+        let (link, effects) = link.handle(&mut ctx, Event::FrameReceived(ua_response()));
+        let asked = if ctx.params.modulus() == Modulus::Mod128 {
+            UnnumberedKind::Sabme
+        } else {
+            UnnumberedKind::Sabm
+        };
+        assert_eq!(unnumbered_sent(&effects), [asked], "{link}");
+    }
 }
 
 #[test]
@@ -4149,19 +4181,6 @@ fn a_recovering_link_asking_again_stays_up_with_the_enquiry_in_its_window() {
     };
     assert_eq!(effects.round_trip, RoundTrip::Discard);
     assert_eq!(tr.inner.windows.tx.take_frames().len(), 1);
-}
-
-#[test]
-fn a_recovering_link_asked_to_connect_stays_up_and_does_nothing() {
-    let mut ctx = link_context();
-    let tr = recovering(&mut ctx);
-
-    let Transition::Up(Up::TimerRecovery(_), effects) =
-        tr.dispatch(&mut ctx, Event::ConnectRequest)
-    else {
-        panic!("the link stays in recovery");
-    };
-    assert_eq!(effects, WindowEffects::NONE);
 }
 
 fn peers_xid(ctx: &LinkContext) -> Frame {

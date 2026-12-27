@@ -457,12 +457,24 @@ fn a_second_call_asks_its_own_xid_though_the_first_was_answered() {
 
 #[test]
 fn every_event_but_an_answer_leaves_the_negotiation_as_it_is() {
-    for event in [Event::ConnectRequest, Event::T3Expired, Event::Polled] {
+    for event in [Event::T3Expired, Event::Polled] {
         let mut ctx = station(Version::V22Minus);
         let link = negotiating(&mut ctx);
         let (link, effects) = link.handle(&mut ctx, event);
         assert_eq!((link.to_string().as_str(), effects), ("Negotiating", Effects::EMPTY));
     }
+}
+
+#[test]
+fn a_connect_request_on_a_link_that_negotiates_starts_it_over_with_no_second_xid() {
+    let mut ctx = station(Version::V22Minus);
+    let link = negotiating(&mut ctx);
+    let (link, effects) = link.handle(&mut ctx, Event::ConnectRequest);
+    assert_eq!(commands(&effects), [UnnumberedKind::Disc]);
+    let (link, effects) = answered(&mut ctx, link, Unnumbered::Ua);
+    assert_eq!(commands(&effects), [UnnumberedKind::Sabme]);
+    let (link, _) = answered(&mut ctx, link, Unnumbered::Ua);
+    assert_eq!(link.to_string(), "Connected");
 }
 
 #[test]
