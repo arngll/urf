@@ -2349,6 +2349,25 @@ fn a_call_with_message_per_packet_sends_each_message_as_one_data_packet_with_m_c
     assert_eq!(data_sent(&sent), vec![(Bytes::from_static(b"two"), true, false)]);
 }
 
+#[test]
+fn a_message_longer_than_the_link_carries_is_cut_with_the_m_bit_whatever_the_options() {
+    for workarounds in [Workarounds::empty(), Workarounds::MESSAGE_PER_PACKET] {
+        let params = Params {
+            paclen: NonZeroUsize::new(9).unwrap(),
+            link_carries: NonZeroUsize::new(4).unwrap(),
+            workarounds,
+            ..Params::default()
+        };
+        let (mut a, _b) = connected_with(params);
+        let sent = a.send(Bytes::from_static(b"one message"), false);
+        let piece = |data: &'static [u8], more| (Bytes::from_static(data), false, more);
+        assert_eq!(
+            data_sent(&sent),
+            vec![piece(b"one ", true), piece(b"mess", true), piece(b"age", false)]
+        );
+    }
+}
+
 fn interrupt_of(octets: &'static [u8]) -> InterruptData {
     InterruptData::new(Bytes::from_static(octets)).unwrap()
 }

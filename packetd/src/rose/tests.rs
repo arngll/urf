@@ -4144,14 +4144,72 @@ fn data_packets_heard(neighbor: &Neighbor) -> Vec<(usize, bool)> {
         .collect()
 }
 
-#[test]
-fn a_call_through_a_neighbor_with_message_per_packet_sends_each_message_as_one_data_packet() {
-    let options = NeighborOptions {
+fn segmenting_with_message_per_packet() -> NeighborOptions {
+    NeighborOptions {
         link: BTreeSet::from([ax25::wire::Workaround::SegmentUnnegotiated]),
         call: BTreeSet::from([Workaround::MessagePerPacket]),
         ..NeighborOptions::default()
+    }
+}
+
+fn long_data_packets_and_message_per_packet() -> NeighborOptions {
+    NeighborOptions {
+        call: BTreeSet::from([Workaround::LongDataPackets, Workaround::MessagePerPacket]),
+        ..NeighborOptions::default()
+    }
+}
+
+#[test]
+fn a_switched_call_with_message_per_packet_cuts_what_a_link_that_does_not_segment_cannot_carry() {
+    let (mut rose, l, r) = switched_and_accepted(&long_data_packets_and_message_per_packet());
+    cuts_a_long_data_packet(&mut rose, (&l, lci(7)), (&r, lci(1)));
+}
+
+#[test]
+fn a_switched_call_with_message_per_packet_sends_what_a_link_that_segments_carries_as_one_packet() {
+    let options = NeighborOptions {
+        link: BTreeSet::from([ax25::wire::Workaround::SegmentUnnegotiated]),
+        ..long_data_packets_and_message_per_packet()
     };
-    let (mut rose, _l, r) = switching_through_n0r_with(options);
+    let (mut rose, l, r) = switched_and_accepted(&options);
+    let message = counted(700);
+    l.sends(&mut rose, &on(lci(7), data_of(0, false, message.clone())));
+    assert_eq!(r.heard(), vec![on(lci(1), data_of(0, false, message))]);
+}
+
+#[test]
+fn a_call_with_message_per_packet_cuts_a_message_its_link_no_longer_carries_in_one_packet() {
+    let (mut rose, r, _reader) =
+        call_accepted_through_n0r_with(segmenting_with_message_per_packet());
+    stops_segmenting(&r);
+    let message = counted(700);
+    writes(&mut rose, &r, message.clone());
+    assert_eq!(r.heard(), in_pieces_of_253(&message));
+}
+
+#[test]
+fn what_waits_for_the_window_is_cut_for_what_the_link_carries_when_it_goes() {
+    let (mut rose, r, _reader) =
+        call_accepted_through_n0r_with(segmenting_with_message_per_packet());
+    for _ in 0..7 {
+        writes(&mut rose, &r, counted(1));
+    }
+    let message = counted(400);
+    writes(&mut rose, &r, message.clone());
+    let _ = r.heard();
+    stops_segmenting(&r);
+    let nr = urf_protocol::seq::Seq::new(7, urf_protocol::seq::Mod8).expect("a number");
+    r.sends(&mut rose, &on(lci(1), PacketBody::Rr { nr }));
+    let pieces = vec![
+        on(lci(1), data_of(7, true, message.slice(..253))),
+        on(lci(1), data_of(0, false, message.slice(253..))),
+    ];
+    assert_eq!(r.heard(), pieces);
+}
+
+#[test]
+fn a_call_through_a_neighbor_with_message_per_packet_sends_each_message_as_one_data_packet() {
+    let (mut rose, _l, r) = switching_through_n0r_with(segmenting_with_message_per_packet());
     let (mut reader, _writer) = place_call(&mut rose);
     r.sends(&mut rose, &on(lci(1), PacketBody::CallAccepted));
     let up = crate::session::Received::Connected(crate::session::Established::Rose {
@@ -4624,8 +4682,7 @@ fn data_written_before_a_call_goes_to_its_next_alternative_is_cut_for_the_neighb
 
 #[test]
 fn a_call_held_and_answered_through_a_neighbor_with_message_per_packet_sends_one_data_packet() {
-    let (neighbored, session) =
-        answered_through_vk2dot_with(call_option(Workaround::MessagePerPacket));
+    let (neighbored, session) = answered_through_vk2dot_with(segmenting_with_message_per_packet());
     let (_reader, writer) = session.split();
     let message = bytes::Bytes::from(vec![b'w'; 600]);
     writer.send(urf_protocol::ax25::Pid::NoLayer3, message.clone()).unwrap();
@@ -4711,10 +4768,7 @@ fn a_paclen_set_on_a_call_over_a_link_that_does_not_segment_goes_no_higher_than_
     assert_eq!(tune_call_on_channel_1(&mut rose, &r, raised), paclen(253));
 }
 
-#[test]
-fn a_call_up_when_its_link_stops_segmenting_sends_its_next_message_in_pieces_one_frame_carries() {
-    let (mut rose, r) = over_vhf();
-    accepted_call_with(&mut rose, &r, vec![paclen(1000)]);
+fn stops_segmenting(r: &Neighbor) {
     let unsegmented = crate::session::Effective {
         modulus: urf_protocol::ax25::Modulus::Mod8,
         window: 4,
@@ -4725,6 +4779,13 @@ fn a_call_up_when_its_link_stops_segmenting_sends_its_next_message_in_pieces_one
     };
     let figures = crate::session::Figures { link: Some(unsegmented), ..Default::default() };
     r.link.report_figures(figures);
+}
+
+#[test]
+fn a_call_up_when_its_link_stops_segmenting_sends_its_next_message_in_pieces_one_frame_carries() {
+    let (mut rose, r) = over_vhf();
+    accepted_call_with(&mut rose, &r, vec![paclen(1000)]);
+    stops_segmenting(&r);
     let message = counted(700);
     writes(&mut rose, &r, message.clone());
     assert_eq!(r.heard(), in_pieces_of_253(&message));
