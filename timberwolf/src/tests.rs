@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use serialport::{SerialPort, TTYPort};
+use rustix::pty::{OpenptFlags, grantpt, openpt, ptsname, unlockpt};
 use twaudio::backend::{AudioInput, AudioOutput, BackendError, Channels, DeviceInfo, StreamConfig};
 
 use super::*;
@@ -177,7 +177,7 @@ fn a_ptt_port_that_cannot_be_opened_is_refused_with_the_systems_reason() {
             ptt_refusal(line, "/nonexistent/ttyVHF0"),
             format!(
                 "channel 'vhf': {name} PTT: opening serial port for PTT: /nonexistent/ttyVHF0: \
-                 No such file or directory"
+                 No such file or directory (os error 2)"
             )
         );
     }
@@ -186,12 +186,15 @@ fn a_ptt_port_that_cannot_be_opened_is_refused_with_the_systems_reason() {
 #[test]
 fn a_ptt_port_whose_line_cannot_be_set_is_refused_with_the_systems_reason() {
     for (line, name) in [("serial-rts", "RTS"), ("serial-dtr", "DTR")] {
-        let (_controller, terminal) = TTYPort::pair().unwrap();
-        let without_modem_lines = terminal.name().unwrap();
-        drop(terminal);
+        let controller = openpt(OpenptFlags::RDWR | OpenptFlags::NOCTTY).unwrap();
+        grantpt(&controller).unwrap();
+        unlockpt(&controller).unwrap();
+        let without_modem_lines =
+            ptsname(&controller, Vec::new()).unwrap().into_string().unwrap();
         assert_eq!(
             ptt_refusal(line, &without_modem_lines),
-            format!("channel 'vhf': {name} PTT: {name} deassert failed: Not a typewriter")
+            format!("channel 'vhf': {name} PTT: {name} deassert failed: \
+                 Inappropriate ioctl for device (os error 25)")
         );
     }
 }

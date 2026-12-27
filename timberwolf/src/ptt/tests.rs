@@ -15,12 +15,27 @@ fn noop_ptt_does_nothing() {
     ptt.unkey().unwrap();
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Call {
+    Opened,
+    Raised,
+    Lowered,
+    Claimed(PortSettings),
+    ReadBack,
+    Closed,
+}
+
 #[derive(Default)]
 struct Usb {
     unplugged: bool,
     times_unplugged: usize,
     keyed: bool,
+    refuses_to_lower: bool,
+    refuses_to_close: bool,
+    settings: Option<PortSettings>,
+    reads_back: Option<PortSettings>,
     opened: Vec<PathBuf>,
+    calls: Vec<Call>,
 }
 
 #[derive(Clone, Default)]
@@ -51,36 +66,64 @@ impl Interface {
         self.0.lock().unwrap()
     }
 
-    fn open(&self, path: &Path) -> Result<Box<dyn Ptt>> {
+    fn open(&self, path: &Path) -> Result<Box<dyn SerialPort>> {
         let mut usb = self.usb();
         usb.opened.push(path.to_owned());
         anyhow::ensure!(!usb.unplugged, "no such file");
         usb.keyed = true;
-        Ok(Box::new(Port { interface: self.clone(), times_unplugged: usb.times_unplugged }))
+        usb.calls.push(Call::Opened);
+        Ok(Box::new(FakePort { interface: self.clone(), times_unplugged: usb.times_unplugged }))
     }
 }
 
-struct Port {
+struct FakePort {
     interface: Interface,
     times_unplugged: usize,
 }
 
-impl Port {
-    fn set(&self, keyed: bool) -> Result<()> {
+impl FakePort {
+    fn call(&self, call: Call) -> Result<MutexGuard<'_, Usb>> {
         let mut usb = self.interface.usb();
+        usb.calls.push(call);
         anyhow::ensure!(usb.times_unplugged == self.times_unplugged, "no such device");
-        usb.keyed = keyed;
+        Ok(usb)
+    }
+}
+
+impl Ptt for FakePort {
+    fn key(&mut self) -> Result<()> {
+        self.call(Call::Raised)?.keyed = true;
+        Ok(())
+    }
+
+    fn unkey(&mut self) -> Result<()> {
+        let mut usb = self.call(Call::Lowered)?;
+        anyhow::ensure!(!usb.refuses_to_lower, "the device does not answer");
+        usb.keyed = false;
         Ok(())
     }
 }
 
-impl Ptt for Port {
-    fn key(&mut self) -> Result<()> {
-        self.set(true)
+impl SerialPort for FakePort {
+    fn claim(&mut self, settings: PortSettings) -> Result<()> {
+        self.call(Call::Claimed(settings))?.settings = Some(settings);
+        Ok(())
     }
 
-    fn unkey(&mut self) -> Result<()> {
-        self.set(false)
+    fn settings(&mut self) -> Result<PortSettings> {
+        let usb = self.call(Call::ReadBack)?;
+        Ok(usb.reads_back.or(usb.settings).unwrap())
+    }
+
+    fn close(self: Box<Self>) -> Result<()> {
+        let Ok(mut usb) = self.call(Call::Closed) else {
+            return Ok(());
+        };
+        anyhow::ensure!(!usb.refuses_to_close, "input/output error");
+        if usb.settings.is_some_and(|settings| settings.lowers_lines_on_close) {
+            usb.keyed = false;
+        }
+        Ok(())
     }
 }
 
@@ -138,6 +181,96 @@ fn a_port_that_cannot_be_unkeyed_at_start_up_is_not_used() {
         port
     });
     assert_eq!(opened.err().unwrap().to_string(), "no such device");
+}
+
+#[test]
+fn a_port_that_does_not_lower_its_lines_on_close_is_refused_and_left_unkeyed() {
+    let interface = Interface::default();
+    interface.usb().reads_back =
+        Some(PortSettings { lowers_lines_on_close: false, ..PTT_SETTINGS });
+    let opened_by = interface.clone();
+    let opened = SerialPtt::open("vhf", Path::new("/dev/ttyVHF0"), move |path| opened_by.open(path));
+    assert_eq!(
+        opened.err().unwrap().to_string(),
+        "the serial port did not take the settings that PTT needs: it has PortSettings { \
+         lowers_lines_on_close: false, ignores_modem_lines: true, hardware_flow_control: false }"
+    );
+    assert!(!interface.is_keyed());
+}
+
+#[test]
+fn a_line_that_refuses_to_be_lowered_is_unkeyed_by_closing_its_port() {
+    let interface = Interface::default();
+    let mut ptt = interface.ptt();
+    ptt.key().unwrap();
+    interface.usb().calls.clear();
+    interface.usb().refuses_to_lower = true;
+    ptt.unkey().unwrap();
+    assert!(!interface.is_keyed());
+    assert_eq!(interface.usb().calls, [Call::Lowered, Call::Closed]);
+}
+
+#[test]
+fn a_port_that_neither_lowers_its_line_nor_closes_is_still_keyed_and_is_not_used_again() {
+    let interface = Interface::default();
+    let mut ptt = interface.ptt();
+    ptt.key().unwrap();
+    interface.usb().refuses_to_lower = true;
+    interface.usb().refuses_to_close = true;
+    let still_keyed = "the serial port that keys PTT did not close: input/output error";
+    assert_eq!(ptt.unkey().unwrap_err().to_string(), still_keyed);
+    assert!(interface.is_keyed());
+    interface.usb().calls.clear();
+    assert_eq!(ptt.key().unwrap_err().to_string(), still_keyed);
+    assert_eq!(ptt.unkey().unwrap_err().to_string(), still_keyed);
+    assert_eq!(interface.usb().calls, []);
+}
+
+#[test]
+fn a_port_opened_again_that_can_be_neither_unkeyed_nor_claimed_is_still_keyed() {
+    let interface = Interface::default();
+    let opened_by = interface.clone();
+    let mut goes_once_open = false;
+    let mut ptt = SerialPtt::open("vhf", Path::new("/dev/ttyVHF0"), move |path| {
+        let port = opened_by.open(path)?;
+        if std::mem::replace(&mut goes_once_open, true) {
+            opened_by.unplug();
+        }
+        Ok(port)
+    })
+    .unwrap();
+    interface.unplug();
+    interface.plug_in();
+    assert_eq!(ptt.key().unwrap_err().to_string(), "no such device");
+    ptt.unkey().unwrap();
+    assert_eq!(ptt.key().unwrap_err().to_string(), "no such device");
+    assert_eq!(
+        ptt.unkey().unwrap_err().to_string(),
+        "the serial port that keys PTT was opened and could not be unkeyed: no such device"
+    );
+}
+
+#[test]
+fn a_claimed_terminal_lowers_its_lines_on_close_whatever_it_did_before() {
+    use rustix::pty::{OpenptFlags, grantpt, openpt, ptsname, unlockpt};
+    use std::os::unix::ffi::OsStrExt;
+
+    let controller = openpt(OpenptFlags::RDWR | OpenptFlags::NOCTTY).unwrap();
+    grantpt(&controller).unwrap();
+    unlockpt(&controller).unwrap();
+    let name = ptsname(&controller, Vec::new()).unwrap();
+    let path = Path::new(std::ffi::OsStr::from_bytes(name.to_bytes()));
+
+    let mut port = SerialLinePtt::new(path, SerialLine::Rts).unwrap();
+    let mut before = tcgetattr(&port.port).unwrap();
+    before.control_modes.remove(ControlModes::HUPCL);
+    before.control_modes.insert(ControlModes::CRTSCTS);
+    tcsetattr(&port.port, OptionalActions::Now, &before).unwrap();
+    assert!(!port.settings().unwrap().lowers_lines_on_close);
+
+    port.claim(PTT_SETTINGS).unwrap();
+    assert_eq!(port.settings().unwrap(), PTT_SETTINGS);
+    Box::new(port).close().unwrap();
 }
 
 #[test]
