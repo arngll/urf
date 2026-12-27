@@ -46,6 +46,7 @@ async fn a_service_is_told_the_packetd_client_that_stationd_has_when_it_asks() {
     packetd.end_registration();
     let anew = async {
         while socket.packetd_client().await.unwrap() != Some(Client::made([0x0C])) {
+            let _ = protocol.status().await;
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
     };
