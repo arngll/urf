@@ -16,7 +16,8 @@ packetd reads the DCD stream only to pause its link timers.
 ## Decision
 
 Channel access is the responsibility of the channel's TX thread, which
-is the only one to key the channel's PTT and to play audio.  The
+is the only one to key the channel's PTT and to play audio.  The key timer
+can unkey it too (see "Failing closed" below).  The
 standards and the other implementations also put it in the modem:
 
 * KISS section 4: with the AX.25 protocol moved to the host, "the TNC
@@ -291,6 +292,62 @@ the radio was keyed, so it reads clear at first even if another station has
 begun to transmit, and the reader needs samples from after the unkeying to
 find that out.
 
+## Failing closed
+
+A radio that stays keyed blocks its frequency for every station that hears
+it, and may be damaged.  A radio that stays unkeyed only fails to send.
+Whatever goes wrong, timberwolf therefore leaves the radio unkeyed, and it
+treats a radio that may be keyed as one that is.
+
+A channel transmits only when nothing speaks against it.  Carrier detect
+reads busy at start-up, while the signal meter settles, and while the sound
+card delivers no samples or is being opened again, and a frame waits for a
+clear channel for as long as that takes.  Nothing is keyed while the output
+is closed.  Once the radio is keyed, `PttGuard` unkeys it however the TX
+thread leaves the transmission: at its end, at the transmission limit, when
+the card stops playing, or in a panic.  The guard exists before the radio is
+keyed, so a call to key that fails is followed by one to unkey, because a
+failed call does not show that the line stayed low.
+
+All of this is done by the TX thread, and that thread could block: in the
+sound card's driver, on a lock, or while it writes to the log.  Each channel
+therefore has a second thread, its key timer (`timberwolf/src/key_timer.rs`).
+The two threads share the PTT line, and neither owns it alone.  The TX thread
+reaches it through `TimedPtt`, which notes, before the line is raised, the
+time by which it must be low again, and drops the note once the line has been
+lowered.  The key timer looks at the note ten times a second.  The time
+allowed is `KEY_LIMIT`, one second more than `ANTI_HOGGING_LIMIT`, so that a
+TX thread that is still running ends its transmission first.  It counts from
+before the line is raised, so a call to key that itself takes longer than that
+second uses up some of the time for the transmission.
+
+When the time has passed, the key timer first bars the channel from keying
+again and then lowers the line itself.  timberwolf then stops as it does after
+a panic and exits with an error that names the channel, and stationd starts it
+again.  A TX thread that comes back to life in the meantime can only unkey.
+Until timberwolf has exited, PTT is reported on and carrier detect stays muted
+on that channel, although the radio is unkeyed, because the blocked TX thread
+is the one that sets those flags.
+
+The key timer may be unable to lower the line.  The call can fail, or the TX
+thread can be blocked inside a call to the PTT device, in which case the key
+timer waits half a second for that call to return.  timberwolf then ends at
+once by aborting, without waiting for the other channels, because the end of
+the process is the last thing that can still release the line.  It logs the
+reason first, but waits no longer than a second for the log.
+
+If a radio does not unkey at the end of a transmission, the channel refuses to
+key it again, and PTT stays reported on.  Each frame that is refused makes the
+TX thread try once more to unkey.  If none of these attempts works, the key
+timer acts when the time from the original keying has passed.
+
+Some faults are outside the program.  If the machine freezes, or a call to a
+device never returns from the kernel, nothing in timberwolf can run or end,
+and only the radio's own time-out timer unkeys it.  Every station should have
+that timer set.  A channel that is configured as full duplex keys without
+listening, by design, so none of what is said here about carrier detect
+applies to it.
+
 ## When the serial port that keys PTT is opened
 
 Linux raises RTS and DTR when a serial port is opened, so an interface
@@ -376,8 +433,10 @@ sent.  It waits for at most `TRANSMITTERS_LIMIT` (15 s) and then
 call to a device.  timberwolf logs its name and exits without it, so it
 always exits within 20 s.  `TRANSMITTERS_LIMIT` is longer than the last
 transmission can take, so that timberwolf does not exit with the radio
-keyed unless a call to a device never returns.  stationd gives a modem
-longer than these 20 s before it kills it (see "Stopping" in
+keyed unless a call to a device never returns.  The key timers run until the
+process ends, and unkey the radio in that case too if the call was to the
+sound card.  stationd gives a modem longer than these 20 s before it kills it
+(see "Stopping" in
 [supervision](../../stationd/design/supervision.md)).
 
 ## When a thread panics
@@ -391,9 +450,9 @@ timberwolf with a failure status.
 
 The radio must be unkeyed first.  Linux lowers RTS and DTR when the process
 ends, but a GPIO pin stays as it was, so timberwolf cannot leave this to the
-kernel.  Only a channel's TX thread has its PTT, and nothing else can lower
-it.  If that thread is the one that panics while the radio is keyed,
-`PttGuard` unkeys as the panic unwinds the thread.  The TX threads of the
+kernel.  If a channel's TX thread is the one that panics while the radio is
+keyed, `PttGuard` unkeys as the panic unwinds the thread.  A panic does not
+stop the key timers, which run until the process ends.  The TX threads of the
 other channels know nothing of the panic, and unkey when their transmissions
 end.
 
@@ -436,6 +495,9 @@ is full-duplex, which transmits without regard to carrier detect anyway.
   station key where the model does not, but the frames still queued when
   timberwolf gives the card up are not sent.
 * The request to stop, after which not every queued frame is sent.
+* The key timer.  In the model the TX thread always takes the step
+  LimitReached when it is due, and the key timer exists for the case in which
+  the thread does not.
 * PTT backend errors, audio underruns, scheduling jitter, and the gRPC
   reply.
 

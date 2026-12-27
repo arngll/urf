@@ -1,6 +1,6 @@
 //! Per-channel TX thread.
 //!
-//! The thread owns PTT and the TX encoders for all of the channel's
+//! The thread keys PTT and owns the TX encoders for all of the channel's
 //! configured modulations, and plays through the output of the channel's
 //! sound card, which the reader replaces when it reopens the card.  It
 //! receives TxRequests, encodes their frames and waits for a clear channel.
@@ -151,7 +151,7 @@ pub struct Transmitting {
 
 /// The longest time that PTT stays keyed for one transmission.  This is the
 /// anti-hogging limit, T107, of AX.25 2.2, which does not specify a value.
-const ANTI_HOGGING_LIMIT: Duration = Duration::from_secs(5);
+pub(crate) const ANTI_HOGGING_LIMIT: Duration = Duration::from_secs(5);
 
 const LATENCY_ALLOWANCE: Duration = Duration::from_millis(500);
 const LONGEST_BURST: Duration = ANTI_HOGGING_LIMIT.saturating_sub(LATENCY_ALLOWANCE);
@@ -271,19 +271,18 @@ impl Transmitter {
             return TxResult::Error("the sound card is not open".into());
         };
         self.dcd_muted.store(true, Ordering::Release);
-        if let Err(e) = self.ptt.key() {
-            self.dcd_muted.store(false, Ordering::Release);
-            return TxResult::Error(format!("PTT key: {e:#}"));
-        }
-        // Release ordering ensures that a thread that sees the flag set
-        // also sees that the radio is keyed.
-        self.ptt_active.store(true, Ordering::Release);
         let guard = PttGuard {
             ptt: self.ptt.as_mut(),
             ptt_active: &self.ptt_active,
             dcd_muted: &self.dcd_muted,
             channel_id,
         };
+        if let Err(e) = guard.ptt.key() {
+            return TxResult::Error(format!("PTT key: {e:#}"));
+        }
+        // Release ordering ensures that a thread that sees the flag set
+        // also sees that the radio is keyed.
+        self.ptt_active.store(true, Ordering::Release);
 
         let deadline = self.clock.now() + ANTI_HOGGING_LIMIT;
         let mut keyed = Keyed { audio: open.stream.as_mut(), clock: self.clock.as_mut(), deadline };

@@ -8,6 +8,7 @@ mod card;
 mod clock;
 mod collision;
 pub(crate) mod dcd;
+mod key_timer;
 mod metrics;
 mod ptt;
 mod rx_thread;
@@ -31,6 +32,7 @@ use tokio::sync::broadcast;
 
 use card::{AudioStreams, Card};
 use config::{DaemonConfig, ListenAddr, Port, TlsConfig};
+use key_timer::Expired;
 use sync::{AtomicBool, Mutex};
 use telemetry::ChannelTelemetry;
 use timberwolf::{channel_access, config};
@@ -262,11 +264,18 @@ async fn main() -> Result<()> {
             })?
         };
 
-        // Each channel has one TX thread, which owns PTT and all of the TX
-        // encoders.
+        // Each channel has one TX thread, which keys PTT and owns all of the
+        // TX encoders.
         let (tx_send, ptt_active) = {
             let (tx_send, tx_recv) = std::sync::mpsc::channel::<tx::TxRequest>();
-            let ptt_impl = ptt_for(ch)?;
+            let (ptt, key_timer) = key_timer::timed(&ch.id, ptt_for(ch)?, clock::SystemClock);
+            stop::spawn(format!("{}-key-timer", ch.id), failed.clone(), move || {
+                match key_timer.run() {
+                    Expired::Unkeyed(failure) => Err(failure),
+                    Expired::StillKeyed(failure) => stop::end_at_once(failure),
+                }
+            })
+            .with_context(|| format!("spawning the key timer for channel '{}'", ch.id))?;
 
             let ptt_active = Arc::new(AtomicBool::new(false));
 
@@ -280,7 +289,7 @@ async fn main() -> Result<()> {
                 dcd_active.clone(),
                 dcd_muted.clone(),
                 card.output(),
-                ptt_impl,
+                Box::new(ptt),
                 ptt_active.clone(),
                 tx_stop.clone(),
             );

@@ -11,6 +11,7 @@ use tokio::sync::mpsc;
 
 pub(crate) const SENDING_LIMIT: Duration = Duration::from_secs(5);
 pub(crate) const TRANSMITTERS_LIMIT: Duration = Duration::from_secs(15);
+const LOG_LIMIT: Duration = Duration::from_secs(1);
 pub(crate) const RECEIVERS_LIMIT: Duration = Duration::from_secs(5);
 
 const JOIN_POLL: Duration = Duration::from_millis(10);
@@ -57,6 +58,16 @@ fn panic_message(panic: &(dyn Any + Send)) -> &str {
         .copied()
         .or_else(|| panic.downcast_ref::<String>().map(String::as_str))
         .unwrap_or("no message")
+}
+
+pub(crate) fn end_at_once(failure: anyhow::Error) -> ! {
+    let (logged, is_logged) = std::sync::mpsc::channel();
+    let _ = std::thread::Builder::new().spawn(move || {
+        tracing::error!("{failure:#}; timberwolf ends at once");
+        let _ = logged.send(());
+    });
+    let _ = is_logged.recv_timeout(LOG_LIMIT);
+    std::process::abort()
 }
 
 pub(crate) fn outcome(

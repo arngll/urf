@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: ISC
 
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use super::*;
+use crate::clock::Clock as _;
 
 #[derive(Clone)]
 struct Clock {

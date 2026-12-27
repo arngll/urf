@@ -9,6 +9,7 @@ pub trait Clock: Send {
 }
 
 /// The host's clock.
+#[derive(Clone, Copy)]
 pub struct SystemClock;
 
 impl Clock for SystemClock {
