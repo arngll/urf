@@ -967,9 +967,9 @@ impl<P: Copy + Ord + fmt::Debug> Table<P> {
     }
 
     fn move_routes_through(&mut self, via: Via<P>, before: Duration, after: Duration) {
-        if before == after {
+        let Some(inp3) = self.params.inp3.filter(|_| before != after) else {
             return;
-        }
+        };
         for d in self.destinations.values_mut() {
             let mut moved = false;
             for r in d.inp3.iter_mut().filter(|r| r.via == via) {
@@ -977,7 +977,7 @@ impl<P: Copy + Ord + fmt::Debug> Table<P> {
                     continue;
                 };
                 let said = time.duration().saturating_sub(before);
-                r.metric = Metric::new(said + after, hops.get());
+                r.metric = inp3.limited(Metric::new(said + after, hops.get()));
                 moved = true;
             }
             if moved {

@@ -2577,7 +2577,8 @@ is unreachable, unless the table has learned a new INP3 way there or the
 address is advertised here by then.  An address advertised here is told
 as this node's own, one hop away, whatever is known of another way to it.
 `transport_changed` moves every route through a neighbor with its
-transport time.  A NODES broadcast says an INP3-only destination at
+transport time, and a route that this puts past our limits is
+unreachable, as one heard past them is.  A NODES broadcast says an INP3-only destination at
 `inp3_quality` (LinBPQ's inp3_tt2qual: 254 less a twentieth of the
 time, and never more than 254 less the hops).
 
