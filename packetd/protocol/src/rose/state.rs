@@ -32,6 +32,7 @@ use crate::timers::TimerChange;
 
 use bytes::Bytes;
 
+use super::annex_c::{PACKET_TOO_SHORT, UNIDENTIFIABLE};
 use crate::seq::{Unacknowledgeable, Unacknowledged};
 use urf::rose::codec::facility::{Facilities, Failed};
 use urf::rose::codec::packet::{Cause, InterruptData, Lci, Packet, PacketBody, ResetCause};
@@ -85,10 +86,6 @@ const UNAUTHORIZED_INTERRUPT: u8 = 44;
 pub const INVALID_PS: u8 = 1;
 
 pub const INVALID_PR: u8 = 2;
-
-const UNIDENTIFIABLE: u8 = 33;
-
-const PACKET_TOO_SHORT: u8 = 38;
 
 const INVALID_GENERAL_FORMAT_IDENTIFIER: u8 = 40;
 

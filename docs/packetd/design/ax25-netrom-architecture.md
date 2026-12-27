@@ -3009,6 +3009,16 @@ an address at each end; with no endpoint to ring, such a call is
 cleared as one that nobody listens for.  A call switched onward carries its user data
 unchanged.
 
+##### `rose::annex_c`
+
+What a packet from a neighbor does to a logical channel, given the
+state the channel is in: Tables C.3 and C.4 of X.25 (10/96), as
+[rose-x25-interfaces.md](rose-x25-interfaces.md) sets them out for the
+six states below.  `Received` is the kind of the packet, and `action`
+gives what is done with it: the packet is taken, or discarded, or
+discarded and answered by clearing the call or by resetting it with the
+diagnostic the table names.
+
 ##### `rose::state`
 
 One virtual call, `Call`, sans-IO in the shape of the NET/ROM
