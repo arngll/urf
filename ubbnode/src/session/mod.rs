@@ -283,7 +283,7 @@ impl State {
     }
 
     pub(crate) fn callers_circuit(&self) -> Option<CallersCircuit> {
-        self.circuit.as_ref().map(CallersCircuit::from_now)
+        self.circuit.as_ref().map(CallersCircuit::with_resets_seen)
     }
 
     pub(crate) fn is_carried_in(&self, seen: &Observed) -> bool {

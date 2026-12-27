@@ -830,15 +830,15 @@ fn a_message_is_kept_for_as_many_days_as_the_configuration_says() {
     store.create_message(hdr, "are you there").unwrap();
 
     assert_eq!(forwarding.run_housekeeping(&store, ts(172_800)).expired, Ok(Expired::default()));
-    assert_eq!(forwarding.run_housekeeping(&store, ts(172_801)).expired, expired(1, 1));
+    assert_eq!(forwarding.run_housekeeping(&store, ts(172_801)).expired, Ok(expired(1, 1)));
 }
 
-fn expired(messages: usize, non_delivery_reports: usize) -> Result<Expired, String> {
-    Ok(Expired { messages, non_delivery_reports })
+fn expired(messages: usize, non_delivery_reports: usize) -> Expired {
+    Expired { messages, non_delivery_reports }
 }
 
-fn removed(messages: usize, bids: usize) -> Result<Removed, String> {
-    Ok(Removed { messages, bids })
+fn removed(messages: usize, bids: usize) -> Removed {
+    Removed { messages, bids }
 }
 
 fn report_to_the_sysop(store: &message_store::Handle) -> Bytes {
@@ -862,7 +862,10 @@ fn run_housekeeping_expires_old_messages() {
     let now = ts(100_000);
 
     let result = forwarding.run_housekeeping(&store, now);
-    assert_eq!(result, HousekeepingResult { expired: expired(1, 1), removed: removed(1, 0) });
+    assert_eq!(
+        result,
+        HousekeepingResult { expired: Ok(expired(1, 1)), removed: Ok(removed(1, 0)) }
+    );
     // Housekeeping also removes a purged message from the send queue.
     assert!(store.pending_for_remote(&id("W1AW")).unwrap().is_empty());
 }
@@ -881,7 +884,7 @@ fn expired_personal_messages_nobody_read_are_reported_undelivered() {
 
     assert_eq!(
         result,
-        HousekeepingResult { expired: expired(2, 2), removed: removed(2, 0) },
+        HousekeepingResult { expired: Ok(expired(2, 2)), removed: Ok(removed(2, 0)) },
         "both are over their life and neither was delivered"
     );
     assert!(store.get_header(queued).unwrap().is_none());
@@ -902,7 +905,7 @@ fn messages_expire_and_are_reported_when_the_forwarding_queue_cannot_be_read() {
 
     let result = forwarding.run_housekeeping(&store, ts(100_000));
 
-    assert_eq!(result.expired, expired(1, 1));
+    assert_eq!(result.expired, Ok(expired(1, 1)));
     assert!(store.get_header(unread).unwrap().unwrap().killed);
     assert!(result.removed.is_err());
     assert!(report_to_the_sysop(&store).starts_with(format!("{result}\n\n").as_bytes()));
@@ -940,8 +943,8 @@ fn an_expired_message_that_cannot_be_killed_is_reported_once_and_only_when_it_is
     assert_eq!(reports(), Vec::<String>::new());
 
     other.execute_batch("DROP TRIGGER fail_kill;").unwrap();
-    assert_eq!(run(100_200), expired(1, 1));
-    assert_eq!(run(100_300), expired(0, 0));
+    assert_eq!(run(100_200), Ok(expired(1, 1)));
+    assert_eq!(run(100_300), Ok(expired(0, 0)));
     assert_eq!(reports(), ["NDR: Message /VK2DOT/1 to VK2DOT undelivered"]);
 }
 
@@ -986,7 +989,7 @@ fn run_housekeeping_expires_bids() {
 
     assert_eq!(
         forwarding.run_housekeeping(&store, ts(100_000)),
-        HousekeepingResult { expired: expired(1, 0), removed: removed(1, 1) }
+        HousekeepingResult { expired: Ok(expired(1, 0)), removed: Ok(removed(1, 1)) }
     );
 }
 
@@ -1021,8 +1024,8 @@ fn run_housekeeping_mixed_types() {
     store.create_message(hdr, "old traffic").unwrap();
 
     let result = forwarding.run_housekeeping(&store, ts(100_000));
-    assert_eq!(result.expired, expired(2, 0)); // bulletin + traffic
-    assert_eq!(result.removed, removed(2, 0));
+    assert_eq!(result.expired, Ok(expired(2, 0))); // bulletin + traffic
+    assert_eq!(result.removed, Ok(removed(2, 0)));
     let left = store.all_headers().unwrap();
     assert!(left.iter().any(|h| h.msg_type == message::Type::Personal && h.dst.names("VK2DOT")));
     assert!(
@@ -1149,10 +1152,10 @@ fn a_housekeeping_run_reports_to_the_sysop_and_to_whoever_was_not_delivered_to()
     store.create_message(unread, "hello?").unwrap();
 
     let result = forwarding.run_housekeeping(&store, ts(100_000 + 23 * 3600));
-    assert_eq!(result.expired, expired(0, 0));
+    assert_eq!(result.expired, Ok(expired(0, 0)));
 
     let result = forwarding.run_housekeeping(&store, ts(100_000 + 25 * 3600));
-    assert_eq!(result.expired, expired(1, 1));
+    assert_eq!(result.expired, Ok(expired(1, 1)));
     let all = store.all_headers().unwrap();
     let ndr =
         all.iter().find(|h| h.dst.names("K1ABC")).expect("its sender is told it was not delivered");
@@ -1177,12 +1180,12 @@ fn a_housekeeping_run_reports_to_the_sysop_and_to_whoever_was_not_delivered_to()
     );
 
     let result = forwarding.run_housekeeping(&store, ts(100_000 + 26 * 3600));
-    assert_eq!(result.expired, expired(0, 0));
+    assert_eq!(result.expired, Ok(expired(0, 0)));
 
     let result = forwarding.run_housekeeping(&store, ts(100_000 + 200 * 3600));
     assert_eq!(
         result.expired,
-        expired(4, 0),
+        Ok(expired(4, 0)),
         "SYSTEM's own notices expire without being reported on"
     );
 }

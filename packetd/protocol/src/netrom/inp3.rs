@@ -254,7 +254,7 @@ impl Rip {
     }
 
     pub(super) fn fits(&self, paclen: usize) -> bool {
-        1 + self.encoded_len() <= paclen
+        self.encoded_len() < paclen
     }
 
     fn encode(&self, out: &mut Vec<u8>) {

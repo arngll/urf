@@ -1064,11 +1064,11 @@ impl<P: Copy> Neighbor<P> {
 /// The destination for `id`, making one when there is room, or room
 /// can be made: the worst unlocked, inactive destination goes, one
 /// with no routes before any with.
-fn reach<'a, P: Copy + Ord + fmt::Debug>(
-    destinations: &'a mut BTreeMap<station::Id, Destination<P>>,
+fn reach<P: Copy + Ord + fmt::Debug>(
+    destinations: &mut BTreeMap<station::Id, Destination<P>>,
     id: station::Id,
     max_destinations: NonZeroUsize,
-) -> Option<&'a mut Destination<P>> {
+) -> Option<&mut Destination<P>> {
     if !destinations.contains_key(&id) {
         if destinations.len() >= max_destinations.get() {
             let victim = destinations

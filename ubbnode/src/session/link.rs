@@ -48,10 +48,10 @@ impl CallersCircuit {
         Self { sender, resets }
     }
 
-    pub(crate) fn from_now(&self) -> Self {
-        let mut from_now = self.clone();
-        from_now.resets.mark_unchanged();
-        from_now
+    pub(crate) fn with_resets_seen(&self) -> Self {
+        let mut circuit = self.clone();
+        circuit.resets.mark_unchanged();
+        circuit
     }
 
     pub(crate) async fn reset(&self) {

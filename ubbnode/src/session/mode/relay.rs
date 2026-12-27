@@ -119,12 +119,11 @@ impl<M: Relay> FarEnd for M {
     }
 
     fn heard(&mut self, heard: Option<Down>) -> Then {
-        match heard {
-            Some(down) => Then::Show(Relay::heard(self, &down)),
-            None => {
-                let kind = self.attached().kind;
-                Then::End(format!("*** {kind} has closed, so you have left it.\n").into())
-            }
+        if let Some(down) = heard {
+            Then::Show(Relay::heard(self, &down))
+        } else {
+            let kind = self.attached().kind;
+            Then::End(format!("*** {kind} has closed, so you have left it.\n").into())
         }
     }
 
