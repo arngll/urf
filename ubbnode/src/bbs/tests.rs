@@ -1179,9 +1179,7 @@ async fn a_telnet_caller_who_proved_nothing_may_send_to_a_station() {
     assert_eq!(left_to_compose(&mut ui).dst, urf_mail::message::testing::station("VK2DOT", ""));
 }
 
-#[tokio::test]
-async fn a_reply_to_an_email_address_is_refused_to_a_telnet_caller_who_proved_nothing() {
-    let t = with_isp_gateway();
+fn email_arrives_for_n7lem(t: &TestBbs) {
     let email = urf_mail::message::testing::new_message(
         message::Type::Personal,
         "SMTP:ann@example.org",
@@ -1190,6 +1188,24 @@ async fn a_reply_to_an_email_address_is_refused_to_a_telnet_caller_who_proved_no
         urf_mail::message::testing::NOW,
     );
     t.stores.messages.create_message(email, "body").unwrap();
+}
+
+#[tokio::test]
+async fn a_reply_to_an_email_address_is_refused_without_an_isp_gateway() {
+    let t = TestBbs::new();
+    email_arrives_for_n7lem(&t);
+    let mut ui = t.ui("N7LEM");
+    assert_eq!(
+        say(&mut ui, "REPLY 1").await,
+        said("*** Internet mail is not configured on this BBS\n")
+    );
+    assert!(ui.to_collect().is_none(), "nothing is left to compose");
+}
+
+#[tokio::test]
+async fn a_reply_to_an_email_address_is_refused_to_a_telnet_caller_who_proved_nothing() {
+    let t = with_isp_gateway();
+    email_arrives_for_n7lem(&t);
     let mut ui = t.ui("N7LEM");
     let mut state = session_over(Protocol::Telnet, "N7LEM", Proven::Nothing);
     assert_eq!(say_in(&mut ui, &mut state, "REPLY N7LEM/1").await, said(NOT_PROVED));
