@@ -7586,6 +7586,7 @@ dependencies = [
  "base64 0.23.1",
  "bstr",
  "bytes",
+ "encodify",
  "futures-util",
  "internet-utils",
  "jiff",

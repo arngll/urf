@@ -6,16 +6,22 @@
 //! executes the [`Action`] values it returns: send data, start TLS, or
 //! close the socket.
 
+use bstr::{BString, ByteSlice};
 use bytes::Bytes;
+use encodify::base64::MIME;
 use jiff::Timestamp;
 use mail_builder::MessageBuilder;
 use mail_builder::headers::content_type::ContentType;
 use mail_builder::mime::MimePart;
 
+use internet_utils::rfc822::{self, FileName};
 use urf_config::Security;
 use urf_config::SmtpAccount;
 use urf_mail::Attachment;
-use urf_mail::{message, octets};
+use urf_mail::charset::Charset;
+use urf_mail::message;
+
+const LONGEST_LINE: usize = 998;
 
 /// SMTP client states.
 #[derive(Debug, Clone, PartialEq)]
@@ -57,7 +63,7 @@ impl Wait {
 /// Actions produced by the SMTP client for the caller to execute.
 #[derive(Debug, PartialEq)]
 pub(crate) enum Action {
-    Send(String),
+    Send(BString),
     StartTls,
     Close,
 }
@@ -72,6 +78,16 @@ pub(crate) struct OutboundEmail {
     pub attachments: Vec<Attachment>,
     pub message_id: String,
     pub date: Timestamp,
+    pub charset: Charset,
+}
+
+impl OutboundEmail {
+    fn needs_8bit(&self) -> bool {
+        !self.body.is_utf8()
+            && self.body.lines().all(|line| {
+                line.len() <= LONGEST_LINE && !line.contains(&b'\r') && !line.contains(&b'\0')
+            })
+    }
 }
 
 /// SMTP client state machine.
@@ -80,6 +96,7 @@ pub(crate) struct Client {
     smtp: SmtpAccount,
     email: OutboundEmail,
     secured: bool,
+    takes_8bit: bool,
     /// The reply being read, which may have several lines.
     reply: smtp_proto::response::parser::ResponseReceiver,
 }
@@ -91,6 +108,7 @@ impl Client {
             smtp,
             email,
             secured: false,
+            takes_8bit: false,
             reply: smtp_proto::response::parser::ResponseReceiver::default(),
         }
     }
@@ -106,10 +124,10 @@ impl Client {
             return Vec::new();
         };
         let wire = format!("{line}\r\n");
-        let code = match self.reply.parse(&mut wire.as_bytes().iter()) {
+        let reply = match self.reply.parse(&mut wire.as_bytes().iter()) {
             Ok(reply) => {
                 self.reply = smtp_proto::response::parser::ResponseReceiver::default();
-                Some(reply.code)
+                Some(reply)
             }
             Err(smtp_proto::Error::NeedsMoreData { .. }) => return Vec::new(),
             Err(_) => {
@@ -117,6 +135,10 @@ impl Client {
                 None
             }
         };
+        if wait == Wait::Ehlo {
+            self.takes_8bit = reply.as_ref().is_some_and(|reply| offers_8bitmime(&reply.message));
+        }
+        let code = reply.map(|reply| reply.code);
         let starttls_next = self.smtp.security == Security::StartTls && !self.secured;
         match (wait, code, self.smtp.login.clone()) {
             (Wait::Greeting, Some(220), _) => {
@@ -137,21 +159,21 @@ impl Client {
                 let user = base64(&login.name);
                 self.advance(
                     State::Waiting(Wait::AuthPass),
-                    vec![Action::Send(format!("{user}\r\n"))],
+                    vec![Action::Send(format!("{user}\r\n").into())],
                 )
             }
             (Wait::AuthPass, Some(334), Some(login)) => {
                 let pass = base64(&login.password);
                 self.advance(
                     State::Waiting(Wait::MailFrom),
-                    vec![Action::Send(format!("{pass}\r\n"))],
+                    vec![Action::Send(format!("{pass}\r\n").into())],
                 )
             }
             (Wait::AuthPass | Wait::MailFrom, Some(235), _) => self.send_mail_from(),
             (Wait::MailFrom, Some(250), _) => {
                 let to = &self.email.to;
                 let rcpt = format!("RCPT TO:<{to}>\r\n");
-                self.advance(State::Waiting(Wait::RcptTo), vec![Action::Send(rcpt)])
+                self.advance(State::Waiting(Wait::RcptTo), vec![Action::Send(rcpt.into())])
             }
             (Wait::RcptTo, Some(250 | 251), _) => {
                 self.advance(State::Waiting(Wait::Data), vec![Action::Send("DATA\r\n".into())])
@@ -174,46 +196,66 @@ impl Client {
     }
 
     fn ehlo(&self) -> Action {
-        Action::Send(format!("EHLO {}\r\n", self.smtp.ehlo_name))
+        Action::Send(format!("EHLO {}\r\n", self.smtp.ehlo_name).into())
     }
 
     /// Build a MAIL FROM command and transition to Wait::MailFrom.
     fn send_mail_from(&mut self) -> Vec<Action> {
         let from = &self.email.from;
+        let body = if self.sends_8bit() { " BODY=8BITMIME" } else { "" };
         self.state = State::Waiting(Wait::MailFrom);
-        vec![Action::Send(format!("MAIL FROM:<{from}>\r\n"))]
+        vec![Action::Send(format!("MAIL FROM:<{from}>{body}\r\n").into())]
+    }
+
+    fn sends_8bit(&self) -> bool {
+        self.takes_8bit && self.email.needs_8bit()
     }
 
     /// Build the full RFC 822 message body with dot-stuffing and final dot.
-    fn build_message_body(&self) -> String {
+    fn build_message_body(&self) -> BString {
         let email = &self.email;
-        let mut message = MessageBuilder::new()
+        let headers = MessageBuilder::new()
             .message_id(email.message_id.as_str())
             .date(email.date.as_second())
             .from(email.from.as_str())
             .to(email.to.as_str())
-            .subject(octets::lossy(&email.subject));
-        message.text_body = Some(text_part(&email.body));
-        for att in &email.attachments {
-            message = message.attachment(
-                att.content_type.as_str(),
-                octets::lossy(&att.name),
-                att.data.as_ref(),
-            );
-        }
-        let body = message.write_to_string().expect("mail-builder writes UTF-8");
-        let stuffed = internet_utils::wire::dot_stuffed(body.as_bytes());
-        String::from_utf8(stuffed).expect("the dots are ASCII")
+            .header("Subject", rfc822::subject_value(&email.subject, &email.charset));
+        let names: Vec<FileName> = email
+            .attachments
+            .iter()
+            .map(|file| FileName::new(&file.name, &email.charset))
+            .collect();
+        let text = self.with_8bit(text_part(&email.body, &email.charset));
+        let body = if email.attachments.is_empty() {
+            text
+        } else {
+            let files =
+                email.attachments.iter().zip(&names).map(|(file, name)| file_part(file, name));
+            let parts: Vec<MimePart<'_>> = std::iter::once(text).chain(files).collect();
+            self.with_8bit(MimePart::new("multipart/mixed", parts))
+        };
+        let message = headers.body(body).write_to_vec().expect("a Vec takes every write");
+        internet_utils::wire::dot_stuffed(&message).into()
+    }
+
+    fn with_8bit<'a>(&self, part: MimePart<'a>) -> MimePart<'a> {
+        if self.sends_8bit() { part.transfer_encoding("8bit") } else { part }
     }
 }
 
-fn text_part(body: &[u8]) -> MimePart<'_> {
-    if let Ok(text) = std::str::from_utf8(body) {
-        MimePart::new("text/plain", text)
-    } else {
-        let unknown = ContentType::new("text/plain").attribute("charset", "unknown-8bit");
-        MimePart::new(unknown, body)
-    }
+fn offers_8bitmime(ehlo: &str) -> bool {
+    ehlo.lines().skip(1).any(|keyword| keyword.trim().eq_ignore_ascii_case("8BITMIME"))
+}
+
+fn text_part<'a>(body: &'a [u8], charset: &'a Charset) -> MimePart<'a> {
+    let content_type = ContentType::new("text/plain").attribute("charset", charset.label(body));
+    MimePart::new(content_type, body)
+}
+
+fn file_part<'a>(file: &'a Attachment, name: &'a FileName) -> MimePart<'a> {
+    MimePart::new(file.content_type.as_str(), MIME.encode(&file.data).into_bytes())
+        .header("Content-Disposition", name.disposition())
+        .transfer_encoding("base64")
 }
 
 fn base64(text: &str) -> String {
@@ -224,7 +266,6 @@ fn base64(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use bstr::ByteSlice as _;
     use urf_config::Credentials;
 
     fn make_smtp() -> SmtpAccount {

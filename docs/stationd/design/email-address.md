@@ -268,7 +268,8 @@ character set that `services.bbs.charset` names, with its octets unchanged
 ([octets](../../design/octets.md)).  A subject in that character set is
 written as encoded words (RFC 2047), and the name of a file as RFC 2231 has
 it.  `imap` searches the text as those character sets decode it, so that a
-word matches in whichever of them it was written.
+word matches in whichever of them it was written.  The ISP gateway writes
+the text, a subject and the name of a file in the same way.
 
 The length of a file in base64 follows from its size, which is in the
 message's header.  `rfc822::size` uses this to give the size of the text

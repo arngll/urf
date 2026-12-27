@@ -32,6 +32,7 @@ use urf_config::IspConfig;
 use urf_config::Pop3Account;
 use urf_config::Security;
 use urf_config::SmtpAccount;
+use urf_mail::charset::Charset;
 use urf_mail::email::Address;
 use urf_mail::{message, octets};
 
@@ -52,6 +53,7 @@ const BLOCK: usize = 64 * 1024;
 /// is triggered.
 pub fn start_isp_gateway(
     config: IspConfig,
+    charset: Charset,
     messages: messagesd_client::message::Handle,
     forward: forward::Handle,
     cancel: CancellationToken,
@@ -69,7 +71,7 @@ pub fn start_isp_gateway(
     }
 
     let interval = config.poll_interval;
-    let mut gateway = Gateway::new(config, messages, forward);
+    let mut gateway = Gateway::new(config, charset, messages, forward);
     tokio::spawn(async move {
         loop {
             gateway.poll().await;
@@ -87,6 +89,7 @@ pub fn start_isp_gateway(
 
 struct Gateway {
     config: IspConfig,
+    charset: Charset,
     messages: messagesd_client::message::Handle,
     forward: forward::Handle,
     tls: TlsConnector,
@@ -96,14 +99,22 @@ struct Gateway {
 impl Gateway {
     fn new(
         config: IspConfig,
+        charset: Charset,
         messages: messagesd_client::message::Handle,
         forward: forward::Handle,
     ) -> Self {
-        Self { config, messages, forward, tls: client_connector(), accepted: BTreeSet::new() }
+        Self {
+            config,
+            charset,
+            messages,
+            forward,
+            tls: client_connector(),
+            accepted: BTreeSet::new(),
+        }
     }
 
     async fn poll(&mut self) {
-        let Self { config, messages, forward, tls, accepted } = self;
+        let Self { config, charset, messages, forward, tls, accepted } = self;
         if let Some(pop3) = &config.pop3
             && let Err(e) = poll_pop3(pop3, tls, forward, config).await
         {
@@ -112,7 +123,7 @@ impl Gateway {
 
         if let Some(smtp) = &config.smtp {
             confirm_isp_sent(forward, accepted).await;
-            for email in collect_queued_outbound(messages, config).await {
+            for email in collect_queued_outbound(messages, config, charset).await {
                 if accepted.contains(&email.msg_id) {
                     continue;
                 }
@@ -170,10 +181,10 @@ async fn send(
     framed: &mut Lines,
     what: &'static str,
     host: &str,
-    command: &str,
+    command: &[u8],
 ) -> Result<(), Error> {
     let stream = framed.get_mut();
-    for block in command.as_bytes().chunks(BLOCK) {
+    for block in command.chunks(BLOCK) {
         unless_silent(what, host, stream.write_all(block))
             .await?
             .map_err(|source| Error::Write { what, source })?;
@@ -263,7 +274,9 @@ async fn poll_pop3(
         let mut actions = VecDeque::from(client.process_line(&line));
         while let Some(action) = actions.pop_front() {
             match action {
-                Pop3Action::Send(cmd) => send(&mut framed, "POP3", &pop3.host, &cmd).await?,
+                Pop3Action::Send(cmd) => {
+                    send(&mut framed, "POP3", &pop3.host, cmd.as_bytes()).await?;
+                }
                 Pop3Action::StartTls => {
                     framed = start_tls("POP3", framed, &pop3.host, tls).await?;
                 }
@@ -403,6 +416,7 @@ fn is_ours(address: &str, config: &IspConfig, account: &str) -> bool {
 async fn collect_queued_outbound(
     messages: &messagesd_client::message::Handle,
     config: &IspConfig,
+    charset: &Charset,
 ) -> Vec<IspOutbound> {
     let result: Result<Vec<IspOutbound>, messagesd_client::Error> = async {
         let pending = messages.pending_for_remote(&internet_gateway()).await?;
@@ -455,6 +469,7 @@ async fn collect_queued_outbound(
                     attachments,
                     message_id: format!("{}.{}@{domain}", header.id, header.created.as_second()),
                     date: header.created,
+                    charset: charset.clone(),
                 },
             });
         }
@@ -946,7 +961,7 @@ mod tests {
     async fn a_command_is_flushed_to_the_server() {
         let (near, mut far) = tokio::io::duplex(64);
         let mut framed = lines(Box::new(tokio::io::BufStream::new(near)));
-        send(&mut framed, "POP3", "client", "STAT\r\n").await.unwrap();
+        send(&mut framed, "POP3", "client", b"STAT\r\n").await.unwrap();
         drop(framed);
         let mut heard = String::new();
         tokio::io::AsyncReadExt::read_to_string(&mut far, &mut heard).await.unwrap();
@@ -1034,7 +1049,7 @@ mod tests {
         let (near, _far) = tokio::io::duplex(64);
         let mut framed = lines(Box::new(near));
         let start = tokio::time::Instant::now();
-        let sent = within_an_hour(send(&mut framed, "SMTP", "mail", &"a".repeat(65))).await;
+        let sent = within_an_hour(send(&mut framed, "SMTP", "mail", &[b'a'; 65])).await;
         assert_eq!(sent.unwrap_err().to_string(), "SMTP mail: no answer within 10m");
         assert_eq!(start.elapsed(), std::time::Duration::from_secs(600));
     }
@@ -1053,7 +1068,8 @@ mod tests {
                 tokio::io::AsyncReadExt::read_exact(&mut far, &mut taken).await.unwrap();
             }
         };
-        let (sent, ()) = tokio::join!(send(&mut framed, "SMTP", "mail", &message), server);
+        let (sent, ()) =
+            tokio::join!(send(&mut framed, "SMTP", "mail", message.as_bytes()), server);
         sent.unwrap();
         assert_eq!(start.elapsed(), std::time::Duration::from_secs(2160));
     }

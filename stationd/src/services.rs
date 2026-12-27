@@ -88,6 +88,7 @@ pub(crate) fn start(
         log::info!("ISP gateway started");
         urf_isp::gateway::start_isp_gateway(
             isp.clone(),
+            sc.mail_charset(),
             station.messagesd.messages.clone(),
             forward,
             cancel.clone(),

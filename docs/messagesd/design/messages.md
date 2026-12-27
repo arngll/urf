@@ -445,9 +445,7 @@ server sends.  `imap` sends a space in its place, so the size that it gives
 for a message is still the size of what it sends.
 
 The gateway to an Internet provider sends a body on, so it keeps the bytes
-too.  A body that is UTF-8 goes as such, and one that is not goes with the
-charset `unknown-8bit`, the name that RFC 1428 gives to text whose
-character set nobody has stated.
+too, and names their character set as those servers do.
 
 ### The size of a message
 

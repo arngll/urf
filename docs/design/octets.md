@@ -1,7 +1,7 @@
 # Text from the air is octets
 
-**Status: approved on 2026-12-27.  Steps 1 and 3 of the order below
-are built.**
+**Status: approved on 2026-12-27.  Steps 1, 3 and 4 of the order
+below are built.**
 
 ## The problem
 
@@ -166,12 +166,15 @@ character set, so it says what it knows:
 - Text that is all ASCII is `us-ascii`.  Text that is valid UTF-8 is
   labeled `utf-8`.
 - Any other text is labeled with the station's configured character set
-  for mail from the air, `mail.charset`, whose default is `iso-8859-1`:
-  every octet is a character in it, so no client refuses the text, and
-  an operator in a region that uses another one names that instead.  The
-  octets themselves are sent unchanged with `Content-Transfer-Encoding:
-  8bit`.  A header field with such text is written as an RFC 2047
-  encoded word in the same character set.
+  for mail from the air, `services.bbs.charset` (called `mail.charset`
+  below), whose default is `iso-8859-1`: every octet is a character in
+  it, so no client refuses the text, and an operator in a region that
+  uses another one names that instead.  The octets themselves are sent
+  unchanged with `Content-Transfer-Encoding: 8bit`.  The ISP gateway can
+  do that only when the provider's server offers 8BITMIME (RFC 6152) and
+  no line is longer than SMTP allows, and otherwise sends the same octets
+  as quoted-printable or base64.  A header field with such text is
+  written as an RFC 2047 encoded word in the same character set.
 - The web pages are UTF-8, so webd decodes text for display by the same
   three steps (ASCII, valid UTF-8, else `mail.charset`).  What a form
   sends back is UTF-8 and is stored as those octets.
