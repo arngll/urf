@@ -713,6 +713,10 @@ impl Reader {
         *self.figures.borrow()
     }
 
+    pub(crate) fn watch_figures(&self) -> tokio::sync::watch::Receiver<Figures> {
+        self.figures.clone()
+    }
+
     /// Whatever the link has already said, without waiting: `Ok(None)`
     /// is nothing yet.  For a reader on a thread of its own, which
     /// polls between the things it waits on.

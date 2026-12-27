@@ -139,6 +139,7 @@ message AttachEvent {
 [qualified]    bytes qualified = 6;
 [drops]    packet.v1.Dropped dropped = 7;
 [interrupt]    bytes interrupt = 7;
+[through]    packet.v1.ax25.NeighborLinked through = 8;
   }
 }
 

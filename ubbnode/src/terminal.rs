@@ -12,13 +12,12 @@ use urf::circuit::{Outbound, Sender};
 use urf::monitor::wire::Event;
 use urf::packetd::{Protocol as Packetd, handed};
 use urf::retry::Backoff;
-use urf::session::Info;
 use urf::stationd::Socket;
 use urf::transport::Protocol;
 use urf_term::{Mode, Tty, TtyWriter};
 use userd_client::sessions::{FIRST_WAIT, LONGEST_WAIT, Seat};
 
-use crate::session::State;
+use crate::session::{Call, State};
 
 const GRACE: Duration = Duration::from_secs(5);
 
@@ -26,7 +25,7 @@ pub(crate) struct Terminal {
     pub(crate) tty: Tty,
     pub(crate) line: Line,
     pub(crate) outbound: Option<Arc<dyn Outbound>>,
-    pub(crate) call: Option<Info>,
+    pub(crate) call: Option<Call>,
     pub(crate) protocol: Protocol,
     pub(crate) packet: Packetd,
 }
@@ -47,7 +46,7 @@ pub(crate) async fn handed(
     monitor: broadcast::Sender<Event>,
 ) -> anyhow::Result<Terminal> {
     let connection = urf::stationd::handed_connection()?;
-    let handed::Call { info, circuit, protocol, .. } =
+    let handed::Call { info, circuit, link, protocol, .. } =
         handed::Call::answer(connection, monitor).await?;
     let outbound = circuit.outbound();
     let tty::Attachment { reader, writer, sender, hung_up, hearing } =
@@ -57,7 +56,7 @@ pub(crate) async fn handed(
         line: Line::Circuit(Carried { sender, hearing, hung_up }),
         outbound,
         protocol: info.protocol,
-        call: Some(info),
+        call: Some(Call::new(&info, link)),
         packet: protocol,
     })
 }

@@ -503,7 +503,8 @@ async fn deliver<P: Called>(mut circuit: packet::Circuit<P>, seconds: u64) -> an
                 | packet::Received::Interrupt(_)
                 | packet::Received::Reset(_)
                 | packet::Received::Lost(_)
-                | packet::Received::Dropped(_) => {}
+                | packet::Received::Dropped(_)
+                | packet::Received::Through(_) => {}
             }
         }
     }

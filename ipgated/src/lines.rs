@@ -210,6 +210,7 @@ async fn carry<P: Calls<Drops: Drops>, K: Copy>(
                     }
                     Received::Reset(_) | Received::Lost(_) => Told::Lost(1),
                     Received::Dropped(drops) => Told::Lost(drops.packets()),
+                    Received::Through(_) => continue,
                     Received::Closed(_) => break,
                 };
                 let _ = told.send(heard);

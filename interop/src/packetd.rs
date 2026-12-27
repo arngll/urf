@@ -318,7 +318,8 @@ impl<P: Spoken> Taken<P> {
                 | Received::Interrupt(_)
                 | Received::Reset(_)
                 | Received::Lost(_)
-                | Received::Dropped(_) => {}
+                | Received::Dropped(_)
+                | Received::Through(_) => {}
             }
         }
     }

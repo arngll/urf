@@ -64,7 +64,8 @@ async fn first_delivery(mut taken: Taken<Rose>) -> String {
             | Received::Qualified(_)
             | Received::Interrupt(_)
             | Received::Lost(_)
-            | Received::Dropped(_) => {}
+            | Received::Dropped(_)
+            | Received::Through(_) => {}
         }
     };
     taken.hang_up().await;
@@ -93,7 +94,8 @@ async fn told(mut taken: Taken<Rose>) -> Vec<String> {
             Received::Under(_)
             | Received::Qualified(_)
             | Received::Lost(_)
-            | Received::Dropped(_) => {}
+            | Received::Dropped(_)
+            | Received::Through(_) => {}
         }
     }
 }

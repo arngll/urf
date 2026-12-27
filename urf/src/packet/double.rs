@@ -326,6 +326,13 @@ impl Carriage {
         }
     }
 
+    fn goes_through(&self, through: ax25::wire::NeighborLinked) {
+        if let Self::Netrom(to) = self {
+            let through = v1::netrom::attach_event::Event::Through(through.into());
+            let _ = to.send(Ok(netrom_event(through)));
+        }
+    }
+
     fn qualified(&self, data: Bytes) {
         if let Self::Rose(to) = self {
             let _ = to.send(Ok(rose_event(v1::rose::attach_event::Event::Qualified(data))));
@@ -1118,6 +1125,15 @@ impl Recorder {
             recorded.lines.get(circuit).and_then(|line| line.to_client.as_ref())
         {
             to_client.under(packet);
+        }
+    }
+
+    pub fn netrom_goes_through(&self, circuit: usize, through: ax25::wire::NeighborLinked) {
+        let recorded = self.recorded();
+        if let Some(to_client) =
+            recorded.lines.get(circuit).and_then(|line| line.to_client.as_ref())
+        {
+            to_client.goes_through(through);
         }
     }
 

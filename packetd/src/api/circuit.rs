@@ -8,7 +8,7 @@ use std::time::Instant;
 
 use jiff::Timestamp;
 use packet_api::v1::ErrorReason;
-use tokio::sync::{mpsc, oneshot};
+use tokio::sync::{mpsc, oneshot, watch};
 use tokio_stream::{Stream, StreamExt};
 use tonic::Status;
 use urf::packet::calls::{
@@ -29,7 +29,7 @@ use crate::pids::{Carries, NotCarried};
 use crate::session::{
     self, Ask, Clear, Closed, Reader, Received, Request, Room, Session, Tunes, Writer,
 };
-use crate::switch;
+use crate::switch::{self, LinkKey};
 
 pub(crate) struct Up {
     pub(crate) session: Session,
@@ -152,13 +152,34 @@ impl<P: Rings> Asked<P> {
     }
 }
 
+struct Beneath {
+    figures: watch::Receiver<session::Figures>,
+    seen: Option<LinkKey>,
+}
+
+impl Beneath {
+    async fn changed(&mut self) {
+        let seen = self.seen;
+        let changed = self.figures.wait_for(|figures| figures.through != seen).await;
+        let Ok(through) = changed.map(|figures| figures.through) else {
+            return std::future::pending().await;
+        };
+        self.seen = through;
+    }
+}
+
 struct Open<P: Rings> {
     events: mpsc::Sender<Said<P>>,
     saying: VecDeque<Said<P>>,
 }
 
 impl<P: Rings> Open<P> {
-    async fn next(&mut self, heard: &mut VecDeque<Received>, reader: &mut Reader) -> Out<P> {
+    async fn next(
+        &mut self,
+        heard: &mut VecDeque<Received>,
+        reader: &mut Reader,
+        beneath: &mut Beneath,
+    ) -> Out<P> {
         let Ok(room) = self.events.clone().reserve_owned().await else {
             return Out::Lost;
         };
@@ -168,6 +189,7 @@ impl<P: Rings> Open<P> {
         tokio::select! {
             biased;
             () = self.events.closed() => Out::Lost,
+            () = beneath.changed() => Out::Moved(room),
             received = hear(heard, reader) => Out::Heard(room, received),
         }
     }
@@ -194,10 +216,11 @@ impl<P: Rings> Output<P> {
         &mut self,
         heard: &mut VecDeque<Received>,
         reader: &mut Reader,
+        beneath: &mut Beneath,
         over: bool,
     ) -> Out<P> {
         match self {
-            Self::Open(open) => return open.next(heard, reader).await,
+            Self::Open(open) => return open.next(heard, reader, beneath).await,
             Self::Awaited if over => std::future::pending().await,
             Self::Awaited => reader.ended().await,
             Self::Over => while reader.recv().await.is_some() {},
@@ -209,6 +232,7 @@ impl<P: Rings> Output<P> {
 enum Out<P: Rings> {
     Say(mpsc::OwnedPermit<Said<P>>, Said<P>),
     Heard(mpsc::OwnedPermit<Said<P>>, Received),
+    Moved(mpsc::OwnedPermit<Said<P>>),
     Lost,
     Ended,
 }
@@ -277,6 +301,7 @@ impl Crossed {
 
 struct Task<P: Rings> {
     reader: Reader,
+    beneath: Beneath,
     writer: Writer,
     heard: VecDeque<Received>,
     input: Input<P>,
@@ -315,6 +340,7 @@ pub(crate) fn start<P: Rings>(setup: Setup<P>, established: &P::Established) {
         setup;
     let (reader, writer) = session.split();
     let task = Task {
+        beneath: Beneath { figures: reader.watch_figures(), seen: None },
         reader,
         writer,
         heard,
@@ -346,13 +372,13 @@ impl<P: Rings> Task<P> {
         let mut reaped = false;
         while !self.finished() {
             let answerable = self.output.has_room();
-            let Self { reader, writer, heard, input, output, over, .. } = &mut self;
+            let Self { reader, beneath, writer, heard, input, output, over, .. } = &mut self;
             tokio::select! {
                 message = mailbox.0.recv(), if !reaped => {
                     reaped = message.is_none();
                     self.told(message);
                 }
-                out = output.next(heard, reader, *over) => self.out(out),
+                out = output.next(heard, reader, beneath, *over) => self.out(out),
                 read = input.next(writer, answerable) => self.read(read),
             }
         }
@@ -401,13 +427,24 @@ impl<P: Rings> Task<P> {
             attached: matches!(self.output, Output::Open(_)),
             state: self.state(),
             since: self.since,
-            established: P::current(&self.established, &self.reader.figures(), |beneath| {
-                self.switch.link_on(beneath)
-            }),
+            established: self.current(),
             figures: self.figures(),
             call: self.call_status(),
             ended: self.closed().map(|why| self.ended(why)),
         }
+    }
+
+    fn current(&self) -> P::Established {
+        P::current(&self.established, &self.reader.figures(), |beneath| {
+            self.switch.link_on(beneath)
+        })
+    }
+
+    fn moved(&mut self) -> Option<AttachEvent<P>> {
+        let now = self.current();
+        let through = P::moved(&self.established, &now)?;
+        self.established = now;
+        Some(AttachEvent::Through(through))
     }
 
     fn call_status(&self) -> Option<P::CallStatus> {
@@ -499,6 +536,11 @@ impl<P: Rings> Task<P> {
             Out::Say(room, said) => self.say(room, said),
             Out::Heard(room, received) => {
                 if let Some(event) = self.heard(received) {
+                    self.say(room, Ok(event));
+                }
+            }
+            Out::Moved(room) => {
+                if let Some(event) = self.moved() {
                     self.say(room, Ok(event));
                 }
             }

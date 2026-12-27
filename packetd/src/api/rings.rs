@@ -90,6 +90,10 @@ pub(crate) trait Rings: Protocol<Setting: session::Tunes> + Spoken {
         established.clone()
     }
 
+    fn moved(_told: &Self::Established, _now: &Self::Established) -> Option<Self::Through> {
+        None
+    }
+
     fn largest_packet(established: &Self::Established, figures: &session::Figures) -> u32;
 
     fn may_be_given(_endpoint: &Self::Name, _settings: &[Self::Setting]) -> Result<(), Malformed> {
@@ -576,6 +580,13 @@ impl Rings for Netrom {
             through: through.unwrap_or_else(|| established.through.clone()),
             ..established.clone()
         }
+    }
+
+    fn moved(
+        told: &netrom::wire::Established,
+        now: &netrom::wire::Established,
+    ) -> Option<ax25::wire::NeighborLinked> {
+        (told.through != now.through).then(|| now.through.clone())
     }
 
     fn call_status(call: session::Call, now: Instant) -> Option<netrom::wire::CallStatus> {

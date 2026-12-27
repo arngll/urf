@@ -375,31 +375,44 @@ hangs up when a forwarding partner never answers its SID.
 
 LISTEN leaves out the frames that carry the session, in both directions.
 Each line printed goes out in a frame, and printing that frame would send
-another, without end.  The session keeps the call it answered, as packetd
-described it (`urf::session::Info`), and compares each frame with that.
+another, without end.  The session keeps what it needs of the call it
+answered (`session::Call`) and compares each frame with that: the link
+beneath the circuit, and for a caller over NET/ROM the two node addresses.
 
-The frames of the AX.25 link that the call came on are left out.  The
+The frames of the AX.25 link that the circuit is on now are left out.  The
 link is a port, our address on it and the address at its other end.  For
 a caller on AX.25 those are the address called and the caller's own.  For
 a caller over NET/ROM or ROSE they are the two ends of the link to the
-neighbor the call came through, so the frames of every other circuit on
-that link are left out too.
+first neighbor, so the frames of every other circuit on that link are left
+out too.
 
-An answered ROSE call stays on its link, but packetd sends what a NET/ROM
-circuit carries by its best route to the caller's node, which can go to
-another neighbor from the first frame on.  For a caller over NET/ROM,
-LISTEN therefore also leaves out every frame whose NET/ROM network header
-is between the node address called and the caller's node, whatever port
-and link it is on.  That includes a neighbor's transmission of the frame
-to the next node, if we hear it, and the frames of any other circuit
-between the same two addresses.
+The link of an AX.25 or a ROSE caller stays the same for the whole call.
+packetd sends what a NET/ROM circuit carries by its best route to the
+caller's node, so its link changes when that route goes to another
+neighbor, or when the neighbor makes its link to another of our addresses.
+The link can also differ from the one the call came on from the first
+frame.  The session therefore starts with the link that packetd reports
+when the call is answered, and packetd reports each later one on the
+circuit's stream.  `urf::packetd` keeps the latest in a watch channel,
+the `link` of `handed::Call`, which LISTEN reads for each frame.  Once the
+circuit has moved, LISTEN shows the frames of the link it left.  The
+monitor's frames come on a stream of their own, so a frame or two of the
+new link may be shown before the session learns of the move.
 
-Only a frame that has a network header can be recognized in this way.
-When the circuit leaves by another link than the call came on, the
-supervisory frames of that link, such as the neighbor's RR for each line
-we send, are still shown, and so is a NET/ROM frame that the link sends in
-segments.  A caller who listens to that port is then still sent a line for
-each acknowledgment of the line before.
+A NET/ROM circuit can also be on links that packetd does not send it by.
+The caller's node chooses its own route to us, so its frames can come in
+by another neighbor, and we may hear a neighbor pass our frames on to the
+next node.  For a caller over NET/ROM, LISTEN therefore also leaves out
+every frame whose NET/ROM network header is between the node address called
+and the caller's node, whatever port and link it is on.  That includes the
+frames of any other circuit between the same two addresses.
+
+On those other links only a frame that has a network header can be
+recognized.  Their supervisory frames are still shown, such as our RR for
+a frame that came in by another neighbor, and so is a NET/ROM frame that
+such a link sends in segments.  A caller whose node answers by another
+neighbor than the one we send by, and who listens to that neighbor's port,
+is then still sent a line for each acknowledgment of the line before.
 
 A caller who came by SSH, telnet or the web has no such call and is shown
 everything.

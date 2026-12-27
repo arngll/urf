@@ -38,6 +38,7 @@ pub trait Protocol: Value + Copy {
     type Under: Value;
     type Qualified: Value;
     type Drops: Value;
+    type Through: Value;
     type Interrupt: Value;
     type Interrupted: Value;
     type CallStatus: Value + Copy;
@@ -69,6 +70,7 @@ impl Protocol for Ax25 {
     type Lost = ax25::wire::Lost;
     type Reset = ax25::wire::Restarted;
     type Drops = u64;
+    type Through = Never;
     type Clear = Never;
     type Under = ax25::wire::Under;
     type Qualified = Never;
@@ -91,6 +93,7 @@ impl Protocol for Netrom {
     type Lost = netrom::wire::Lost;
     type Reset = Never;
     type Drops = Never;
+    type Through = ax25::wire::NeighborLinked;
     type Clear = Never;
     type Under = Never;
     type Qualified = Never;
@@ -113,6 +116,7 @@ impl Protocol for Rose {
     type Lost = rose::wire::Lost;
     type Reset = rose::wire::Cause;
     type Drops = Never;
+    type Through = Never;
     type Clear = rose::wire::Cause;
     type Under = Never;
     type Qualified = Bytes;
@@ -343,6 +347,7 @@ pub enum AttachEvent<P: Protocol> {
     Reset(P::Reset),
     Lost(P::Lost),
     Dropped(P::Drops),
+    Through(P::Through),
     Closed(Cause<P::Ended>),
     Interrupt(P::Interrupt),
 }
@@ -555,6 +560,7 @@ macro_rules! calls {
         qualified_event: { $($ein:pat => $eine:expr)? } $eout:pat => $eoute:expr;
         reset: { $($sin:pat => $sine:expr)? } $sout:pat => $soute:expr;
         dropped: { $($din:pat => $dine:expr)? } $dout:pat => $doute:expr;
+        through: { $($tin:pat => $tine:expr)? } $tout:pat => $toute:expr;
         clear: $cin:pat => $cine:expr; $cout:pat => { $($coute:tt)* };
         interrupt: { $($iin:pat => $iine:expr)? } $iout:pat => $ioute:expr;
         interrupted: { $($ain:pat => $aine:expr),* } $aout:pat => $aoute:expr;
@@ -866,6 +872,7 @@ macro_rules! calls {
                     E::Response(response) => Self::Response(required(Some(response), "response")?),
                     $($sin => $sine,)?
                     $($din => $dine,)?
+                    $($tin => $tine,)?
                     E::Loss(loss) => Self::Lost(required(loss.cause, "loss.cause")?),
                     E::Closed(closed) => Self::Closed(required(closed.cause, "closed.cause")?),
                     $($vin => $vine,)?
@@ -880,6 +887,7 @@ macro_rules! calls {
                     AttachEvent::Response(response) => E::Response(response.into()),
                     $sout => $soute,
                     $dout => $doute,
+                    $tout => $toute,
                     AttachEvent::Lost(cause) => {
                         E::Loss(v1::$wire::Loss { cause: Some(cause.into()) })
                     }
@@ -993,6 +1001,7 @@ calls!(Ax25 = ax25::Ax25 {
         AttachEvent::Reset(cause) => E::Reset(v1::ax25::Reset { cause: Some(cause.into()) });
     dropped: { E::Dropped(dropped) => Self::Dropped(dropped.count) }
         AttachEvent::Dropped(count) => E::Dropped(v1::Dropped { count });
+    through: {} AttachEvent::Through(never) => match never {};
     clear: _ => None; _ => {};
     interrupt: {} never => match never {};
     interrupted: {} never => match never {};
@@ -1009,6 +1018,8 @@ calls!(Netrom = netrom::Netrom {
     qualified_event: {} never => match never {};
     reset: {} AttachEvent::Reset(never) => match never {};
     dropped: {} AttachEvent::Dropped(never) => match never {};
+    through: { E::Through(through) => Self::Through(required(Some(through), "through")?) }
+        AttachEvent::Through(through) => E::Through(through.into());
     clear: _ => None; _ => {};
     interrupt: {} never => match never {};
     interrupted: {} never => match never {};
@@ -1025,6 +1036,7 @@ calls!(Rose = rose::Rose {
     reset: { E::Reset(reset) => Self::Reset(required(reset.cause, "reset.cause")?) }
         AttachEvent::Reset(cause) => E::Reset(v1::rose::Reset { cause: Some(cause.into()) });
     dropped: {} AttachEvent::Dropped(never) => match never {};
+    through: {} AttachEvent::Through(never) => match never {};
     clear: m => optional(m.clear, "clear")?; clear => { clear: clear.map(Into::into) };
     interrupt: { R::Interrupt(data) => Self::Interrupt(interrupt_data("interrupt", data)?) }
         data => R::Interrupt(data.into());

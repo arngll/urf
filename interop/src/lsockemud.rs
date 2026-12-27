@@ -613,7 +613,8 @@ impl<P: Calls> Caller<P> {
                 | Received::Interrupt(_)
                 | Received::Reset(_)
                 | Received::Lost(_)
-                | Received::Dropped(_) => {}
+                | Received::Dropped(_)
+                | Received::Through(_) => {}
             }
         }
     }
@@ -950,7 +951,8 @@ impl Listener<RoseCalls> {
                 | Received::Interrupt(_)
                 | Received::Reset(_)
                 | Received::Lost(_)
-                | Received::Dropped(_) => {}
+                | Received::Dropped(_)
+                | Received::Through(_) => {}
             }
         };
         circuit.disconnect(Some(cause)).await;
@@ -1003,7 +1005,8 @@ impl<P: Calls> Listener<P> {
                 | Received::Interrupt(_)
                 | Received::Reset(_)
                 | Received::Lost(_)
-                | Received::Dropped(_) => {}
+                | Received::Dropped(_)
+                | Received::Through(_) => {}
             }
         }
     }

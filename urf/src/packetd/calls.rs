@@ -4,7 +4,7 @@ use std::fmt::Display;
 
 use super::NotConnected;
 use crate::circuit::{Close, Loss, Reason, Received, Reset, ResetReason};
-use crate::packet::calls::{Ax25, Cause, Netrom, Rose};
+use crate::packet::calls::{Ax25, Cause, Netrom, Never, Rose};
 use crate::packet::link::Link;
 use crate::packet::wire::{Local, Malformed, Settings};
 use crate::packet::{self, Calls, Closed};
@@ -16,6 +16,7 @@ use crate::{ax25, netrom, rose};
 pub(super) trait Carries: Calls {
     fn calling(caller: &Self::Caller) -> session::Info;
     fn info(established: &Self::Established) -> session::Info;
+    fn link(through: Self::Through) -> session::Link;
     fn user(established: &Self::Established, inbound: bool) -> Option<station::Id>;
     fn named(name: &Self::Name) -> Option<station::Id>;
     fn dialed(source: &Self::Source, dial: &Self::Dial) -> Vec<station::Id>;
@@ -110,6 +111,10 @@ impl Carries for Ax25 {
         over_ax25(established.remote, established.local, &established.link)
     }
 
+    fn link(through: Never) -> session::Link {
+        match through {}
+    }
+
     fn user(_: &ax25::wire::Established, _: bool) -> Option<station::Id> {
         None
     }
@@ -181,6 +186,10 @@ impl Carries for Netrom {
         over_netrom(&established.remote, established.local.node, &established.through)
     }
 
+    fn link(through: ax25::wire::NeighborLinked) -> session::Link {
+        first_link(&through)
+    }
+
     fn user(established: &netrom::wire::Established, inbound: bool) -> Option<station::Id> {
         let caller = if inbound { &established.remote } else { &established.local };
         Some(caller.user)
@@ -249,6 +258,10 @@ impl Carries for Rose {
         over_rose(&established.remote, &established.local, &established.through)
     }
 
+    fn link(through: Never) -> session::Link {
+        match through {}
+    }
+
     fn user(established: &rose::wire::Established, _: bool) -> Option<station::Id> {
         established.remote.ax25
     }
@@ -302,6 +315,7 @@ pub(super) fn received<P: Carries>(received: packet::Received<P>) -> Option<Rece
         packet::Received::Under(_)
         | packet::Received::Qualified(_)
         | packet::Received::Dropped(_)
+        | packet::Received::Through(_)
         | packet::Received::Interrupt(_) => return None,
         packet::Received::Reset(why) => {
             Received::Reset(Reset { reason: ResetReason::Remote, detail: P::reset(why) })

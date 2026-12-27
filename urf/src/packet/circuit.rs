@@ -46,6 +46,7 @@ pub enum Received<P: Calls> {
     Reset(P::Reset),
     Lost(P::Lost),
     Dropped(P::Drops),
+    Through(P::Through),
     Closed(Closed<P>),
     Interrupt(P::Interrupt),
 }
@@ -416,6 +417,7 @@ impl<P: Calls> Attachment<P> {
                             Received::Reset(why)
                         }
                         AttachEvent::Dropped(count) => Received::Dropped(count),
+                        AttachEvent::Through(through) => Received::Through(through),
                         AttachEvent::Lost(why) => Received::Lost(why),
                         AttachEvent::Interrupt(data) => Received::Interrupt(data),
                     };

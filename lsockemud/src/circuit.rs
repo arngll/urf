@@ -768,6 +768,9 @@ impl<S: Seqpacket> Carried<S> {
             packet::Received::Dropped(count) => {
                 tracing::debug!("socket {}: the circuit dropped {count:?}", self.cookie);
             }
+            packet::Received::Through(through) => {
+                tracing::debug!("socket {}: the circuit now goes {through:?}", self.cookie);
+            }
             packet::Received::Qualified(data) => self.undelivered = Some(state.qualified(data)),
             packet::Received::Interrupt(data) => {
                 tracing::debug!("socket {}: an interrupt dropped: {data:?}", self.cookie);

@@ -28,7 +28,6 @@ pub(crate) use urf::circuit::Delivered;
 use urf::circuit::Outbound;
 use urf::monitor::wire::Observed;
 use urf::port;
-use urf::session::Info;
 use urf::station;
 use urf::transport::Protocol;
 use userd_client::auth::{FailedLogins, Role, Roles};
@@ -36,6 +35,7 @@ use userd_client::sessions::{Lines, Seat, Sessions};
 
 use urf_term::Tty;
 
+pub(crate) use link::Call;
 pub(crate) use output::Stopped;
 
 /// A session on a [`Tty`], with the loop that switches between modes.
@@ -218,7 +218,7 @@ pub(crate) struct State {
     sessions: Sessions,
     doing: Option<doing::Doing>,
     outbound: Option<Arc<dyn Outbound>>,
-    call: Option<Info>,
+    call: Option<Call>,
     /// The ports that LISTEN monitors for this session.
     pub listen: PortSet,
     /// The packet length for this session, or the default if PACLEN has not
@@ -272,12 +272,12 @@ impl State {
         Self { outbound, ..self }
     }
 
-    pub(crate) fn on_call(self, call: Option<Info>) -> Self {
+    pub(crate) fn on_call(self, call: Option<Call>) -> Self {
         Self { call, ..self }
     }
 
     pub(crate) fn is_carried_in(&self, seen: &Observed) -> bool {
-        self.call.as_ref().is_some_and(|call| link::carries(call, seen))
+        self.call.as_ref().is_some_and(|call| call.carries(seen))
     }
 
     pub(crate) fn sessions(&self) -> &Sessions {

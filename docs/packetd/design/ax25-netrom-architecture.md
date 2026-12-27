@@ -6612,6 +6612,13 @@ that neighbor and its link in place of the ones the circuit had when it
 connected.  While a circuit has no route, the link it was last on stays.
 A ROSE call keeps the neighbor and channel it was set up on.
 
+The circuit's task also tells the client of each such change with a
+`Through` event on the `Attach` stream (`api::circuit`).  It compares the
+link in the figures with the one the client was last told, which at first
+is the one in `Connected`, and sends the event only when they differ.  A
+client that is not reading is told only the latest link once it reads
+again, and the event goes ahead of data that is still waiting in packetd.
+
 What an AX.25 link itself is made of travels with them too: its version
 and modulus, its N1, whether it compresses, and the largest packet each
 circuit on it may write.  An XID exchange on a live link can change

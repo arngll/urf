@@ -351,6 +351,7 @@ message AttachEvent {
     ControlResponse response = 2;
     Loss loss = 4;
     Closed closed = 5;            // last (LC8)
+    packet.v1.ax25.NeighborLinked through = 8;
   }
 }
 
