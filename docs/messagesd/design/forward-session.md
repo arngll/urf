@@ -136,7 +136,8 @@ messagesd: nothing queued and no reverse call due → skip
            otherwise → call the partner
   ├─ the station is stopping → failed, for that reason
   ├─ a program for the partner is still running → already forwarding
-  ├─ stationd is not registered with packetd → failed, for that reason
+  ├─ stationd is not registered with packetd, or does not answer
+  │    → failed, for that reason
   └─ else start `rfmsgsfwd <partner>`
        ├─ it runs → started
        └─ it cannot be started → failed, with the reason
@@ -176,6 +177,11 @@ given, and `messagesd` passes each of them on
   ([session-manager](../../stationd/design/session-manager.md) 4.4).  When
   stationd has no client, because packetd is down, no program is started.
   The call fails, and that is the reason given.
+  The forward task waits for stationd's answer, and answers nobody in the
+  meantime, so it waits no longer than five seconds.  That is the limit
+  `messagesd` has for `userd` too (`ANSWER_WITHIN` in
+  `messagesd/src/lib.rs`).  When stationd has not answered by then, the
+  call fails like any other for which no program could be started.
 
 After `stop_forwarding`, which is not undone while `messagesd` runs, no
 program is started.  A partner's queue is run without a call, and `FWD

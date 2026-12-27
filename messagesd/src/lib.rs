@@ -31,7 +31,7 @@ pub mod test_util;
 pub use routing::Gateway;
 use store::Stores;
 
-pub const USERD_WITHIN: Duration = Duration::from_secs(5);
+pub const ANSWER_WITHIN: Duration = Duration::from_secs(5);
 
 pub struct Station {
     pub id: station::Id,

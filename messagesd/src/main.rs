@@ -7,7 +7,7 @@ use anyhow::Context as _;
 use messagesd::calls::program::{LONGEST, Rfmsgsfwd, Settings};
 use messagesd::config::Config;
 use messagesd::store::Stores;
-use messagesd::{Started, Station, USERD_WITHIN};
+use messagesd::{ANSWER_WITHIN, Started, Station};
 use stationd_session::programs;
 use stationd_session::station_socket::Directory;
 use urf::service::Service;
@@ -38,7 +38,7 @@ async fn main() -> anyhow::Result<()> {
         id: config.id,
         mail: config.mail,
         gateway: config.gateway,
-        users: userd_client::Client::at_within(&userd, USERD_WITHIN),
+        users: userd_client::Client::at_within(&userd, ANSWER_WITHIN),
         sessions: userd_client::sessions::Sessions::at(&userd),
         clock: Clock::system(),
         program: Arc::new(program),

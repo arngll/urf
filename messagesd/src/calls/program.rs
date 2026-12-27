@@ -12,11 +12,13 @@ use tokio_util::sync::CancellationToken;
 use stationd_session::child::terminate;
 use stationd_session::command::{self, Process};
 use stationd_session::station_socket::Directory;
+use urf::calls;
 use urf::station;
 use urf::stationd::{Socket, variables};
 use urf_config::MailConfig;
 
 use super::{Ended, Program};
+use crate::ANSWER_WITHIN;
 
 pub const LONGEST: Duration = Duration::from_secs(6 * 60 * 60);
 const STOP: Duration = Duration::from_secs(5);
@@ -55,10 +57,10 @@ impl Rfmsgsfwd {
             .stanzas
             .get(partner)
             .ok_or_else(|| io::Error::other(format!("{partner} is not configured")))?;
-        let client = self
-            .stationd
-            .packetd_client()
+        let asked = tokio::time::timeout(ANSWER_WITHIN, self.stationd.packetd_client());
+        let client = asked
             .await
+            .unwrap_or_else(|_| Err(calls::Error::NoReply(ANSWER_WITHIN).into()))
             .map_err(io::Error::other)?
             .ok_or_else(|| io::Error::other("stationd is not registered with packetd"))?;
         let mut command = command::new(&self.path, &[]);

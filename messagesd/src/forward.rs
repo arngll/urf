@@ -38,7 +38,7 @@ use crate::forwarding::Forwarding;
 use crate::routing::{self, History};
 use crate::store::{self, Stores, hadr, message as message_store};
 use crate::wp::broadcast;
-use crate::{Station, USERD_WITHIN};
+use crate::{ANSWER_WITHIN, Station};
 
 mod handle;
 mod learn;
@@ -452,7 +452,7 @@ impl ForwardTask {
             match self.route(*msg_id).await {
                 Err(routing::Error::Userd(e)) => {
                     unanswered.get_or_insert(e);
-                    if started.elapsed() >= USERD_WITHIN {
+                    if started.elapsed() >= ANSWER_WITHIN {
                         break;
                     }
                 }
