@@ -384,18 +384,21 @@ fn parse_channels(doc: &KdlDocument) -> Result<Vec<ChannelConfig>> {
         });
     }
 
-    // Reject duplicate audio devices.
-    let mut seen_devices: HashSet<&str> = HashSet::new();
-    for ch in &channels {
-        if !seen_devices.insert(&ch.device) {
-            anyhow::bail!(
-                "duplicate audio device '{}' — each channel must use a separate device",
-                ch.device
-            );
-        }
-    }
+    refuse_repeated("name", channels.iter().map(|channel| channel.id.as_str()))?;
+    refuse_repeated("device", channels.iter().map(|channel| channel.device.as_str()))?;
 
     Ok(channels)
+}
+
+fn refuse_repeated<'a>(key: &str, values: impl Iterator<Item = &'a str>) -> Result<()> {
+    let mut seen = HashSet::new();
+    for value in values {
+        ensure!(
+            seen.insert(value),
+            "two channels have the {key} '{value}': expected a different one for each"
+        );
+    }
+    Ok(())
 }
 
 /// Parse the `modulation { ... }` block.
