@@ -515,14 +515,22 @@ mod tests {
     }
 
     async fn fetched(storage: &Storage, path: &str) -> Result<String, storage::ErrorKind> {
+        let octets = fetched_in_octets(storage, path).await?;
+        Ok(String::from_utf8(octets).unwrap())
+    }
+
+    async fn fetched_in_octets(
+        storage: &Storage,
+        path: &str,
+    ) -> Result<Vec<u8>, storage::ErrorKind> {
         use tokio::io::AsyncReadExt;
         let user = User { call: "N7LEM".parse::<station::Callsign>().unwrap() };
         let mut reader = StorageBackend::<User>::get(storage, &user, Path::new(path), 0)
             .await
             .map_err(|e| e.kind())?;
-        let mut text = String::new();
-        reader.read_to_string(&mut text).await.unwrap();
-        Ok(text)
+        let mut octets = Vec::new();
+        reader.read_to_end(&mut octets).await.unwrap();
+        Ok(octets)
     }
 
     const LOCALHOST: IpAddr = IpAddr::V4(Ipv4Addr::LOCALHOST);
@@ -841,9 +849,19 @@ mod tests {
         let user = User { call: "N7LEM".parse::<station::Callsign>().unwrap() };
         let path = Path::new("/WX/2_x.txt");
         let meta = StorageBackend::<User>::metadata(&storage, &user, path).await.unwrap();
-        let text = fetched(&storage, "/WX/2_x.txt").await.unwrap();
-        assert!(text.ends_with("\r\n\r\ncaf\u{fffd}"), "{text:?}");
-        assert_eq!(meta.len(), text.len() as u64);
+        let sent = fetched_in_octets(&storage, "/WX/2_x.txt").await.unwrap();
+        let expected = b"From: <w1aw@n7lem>\r\n\
+            To: <wx@n7lem>\r\n\
+            Subject: x\r\n\
+            Date: Thu, 1 Jan 1970 00:00:00 +0000\r\n\
+            Message-ID: <3@n7lem>\r\n\
+            MIME-Version: 1.0\r\n\
+            Content-Type: text/plain; charset=iso-8859-1\r\n\
+            Content-Transfer-Encoding: 8bit\r\n\
+            \r\n\
+            caf\xe9";
+        assert_eq!(sent.escape_ascii().to_string(), expected.escape_ascii().to_string());
+        assert_eq!(meta.len(), sent.len() as u64);
     }
 
     #[tokio::test]

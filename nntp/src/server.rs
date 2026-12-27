@@ -457,6 +457,8 @@ async fn fault<S: AsyncWrite + Unpin>(
 
 #[cfg(test)]
 mod tests {
+    use bstr::{BString, ByteSlice as _};
+
     use super::*;
     use urf_mail::message::testing::{recipient, sender};
 
@@ -846,7 +848,7 @@ mod tests {
         );
         assert_eq!(
             messages.read_body(message::Id(1), Requester::Station).await.unwrap(),
-            format!("café\n{long}")
+            [b"caf\xe9\n", long.as_bytes()].concat()
         );
     }
 
@@ -871,13 +873,17 @@ mod tests {
     }
 
     async fn converse(ts: &testkit::messagesd::TestStation, commands: &str) -> String {
+        String::from_utf8(converse_in_octets(ts, commands.as_bytes()).await.into()).unwrap()
+    }
+
+    async fn converse_in_octets(ts: &testkit::messagesd::TestStation, commands: &[u8]) -> BString {
         let (near, mut far) = tokio::io::duplex(4096);
-        let server = serve(near, &ts.users.auth, &ts.my_id, &ts.messagesd.messages);
+        let server = serve(near, &ts.users.auth, &ts.home, &ts.messagesd.messages);
         let client = async move {
-            far.write_all(commands.as_bytes()).await.unwrap();
-            let mut heard = String::new();
-            tokio::io::AsyncReadExt::read_to_string(&mut far, &mut heard).await.unwrap();
-            heard
+            far.write_all(commands).await.unwrap();
+            let mut heard = Vec::new();
+            tokio::io::AsyncReadExt::read_to_end(&mut far, &mut heard).await.unwrap();
+            heard.into()
         };
         let (served, heard) = tokio::join!(server, client);
         served.unwrap();
@@ -1248,6 +1254,52 @@ mod tests {
              .\r\n\
              430 No such article\r\n\
              430 No such article\r\n\
+             205 Goodbye\r\n"
+        );
+    }
+
+    #[tokio::test]
+    async fn an_article_that_is_not_utf_8_is_sent_as_its_octets_in_the_configured_character_set() {
+        let (ts, _cancel) = testkit::messagesd::spawn_station();
+        let mut bulletin = urf_mail::message::testing::new_message(
+            message::Type::Bulletin,
+            "N7LEM",
+            "WX",
+            "",
+            jiff::Timestamp::constant(1_700_000_000, 0),
+        );
+        bulletin.subject = b"Tr\xE8s bien".into();
+        ts.store.messages.create_message(bulletin, b"\xC7a va ?").unwrap();
+        let commands = b"GROUP bbs.wx\r\nARTICLE 1\r\nXHDR Subject 1\r\nQUIT\r\n";
+        let expected = b"200 N7LEM ubb NNTP server ready (posting ok)\r\n\
+             211 1 1 1 bbs.wx\r\n\
+             220 1 <1@n7lem> article\r\n\
+             From: <n7lem@n7lem>\r\n\
+             Newsgroups: bbs.wx\r\n\
+             Subject: =?iso-8859-1?Q?Tr=E8s_bien?=\r\n\
+             Date: Tue, 14 Nov 2023 22:13:20 +0000\r\n\
+             Message-ID: <1@n7lem>\r\n\
+             Lines: 1\r\n\
+             MIME-Version: 1.0\r\n\
+             Content-Type: text/plain; charset=iso-8859-1\r\n\
+             Content-Transfer-Encoding: 8bit\r\n\
+             \r\n\
+             \xC7a va ?\r\n\
+             .\r\n\
+             221 Header follows for Subject\r\n\
+             1 =?iso-8859-1?Q?Tr=E8s_bien?=\r\n\
+             .\r\n\
+             205 Goodbye\r\n";
+        assert_eq!(converse_in_octets(&ts, commands).await, expected.as_bstr());
+    }
+
+    #[tokio::test]
+    async fn a_command_that_is_not_utf_8_is_a_syntax_error() {
+        let (ts, _cancel) = testkit::messagesd::spawn_station();
+        assert_eq!(
+            converse_in_octets(&ts, b"GROUP bbs.m\xFCller\r\nQUIT\r\n").await,
+            "200 N7LEM ubb NNTP server ready (posting ok)\r\n\
+             501 Syntax error: a command is ASCII\r\n\
              205 Goodbye\r\n"
         );
     }

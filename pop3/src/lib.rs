@@ -505,6 +505,8 @@ mod model;
 
 #[cfg(test)]
 mod tests {
+    use bstr::ByteSlice as _;
+
     use super::*;
     use urf::station::testing::who;
     use urf_mail::message::testing::{area, name};
@@ -940,6 +942,54 @@ mod tests {
                  +OK Goodbye\r\n"
             )
         );
+    }
+
+    #[tokio::test]
+    async fn a_message_that_is_not_utf_8_is_sent_as_its_octets_in_the_configured_character_set() {
+        let (station, _cancel) = testkit::messagesd::spawn_station();
+        station.users.auth.set_password(&who("K1ABC"), "hunter2").await.unwrap();
+        let mut new = urf_mail::message::testing::new_message(
+            message::Type::Personal,
+            "N7LEM",
+            "K1ABC",
+            "",
+            jiff::Timestamp::constant(1_700_000_000, 0),
+        );
+        new.subject = b"Tr\xE8s bien".into();
+        station.store.messages.create_message(new, b"\xC7a va ?\nOui").unwrap();
+        let (near, mut far) = tokio::io::duplex(4096);
+        far.write_all(b"USER K1ABC\r\nPASS hunter2\r\nTOP 1 1\r\nRETR 1\r\nRETR \xB9\r\nQUIT\r\n")
+            .await
+            .unwrap();
+        serve(near, &station.users.auth, &station.home, &station.messagesd.messages).await.unwrap();
+        let mut heard = Vec::new();
+        tokio::io::AsyncReadExt::read_to_end(&mut far, &mut heard).await.unwrap();
+        let top = b"From: <n7lem@n7lem>\r\n\
+             To: <k1abc@n7lem>\r\n\
+             Subject: =?iso-8859-1?Q?Tr=E8s_bien?=\r\n\
+             Date: Tue, 14 Nov 2023 22:13:20 +0000\r\n\
+             Message-ID: <1@n7lem>\r\n\
+             MIME-Version: 1.0\r\n\
+             Content-Type: text/plain; charset=iso-8859-1\r\n\
+             Content-Transfer-Encoding: 8bit\r\n\
+             \r\n\
+             \xC7a va ?\r\n";
+        let size = top.len() + "Oui\r\n".len();
+        let expected = [
+            format!(
+                "+OK N7LEM ubb POP3 server ready\r\n\
+                 +OK User K1ABC accepted\r\n\
+                 +OK Maildrop has 1 messages ({size} octets)\r\n\
+                 +OK\r\n"
+            )
+            .as_bytes(),
+            top,
+            format!(".\r\n+OK {size} octets\r\n").as_bytes(),
+            top,
+            b"Oui\r\n.\r\n-ERR A command is ASCII\r\n+OK Goodbye\r\n",
+        ]
+        .concat();
+        assert_eq!(heard.as_bstr(), expected.as_bstr());
     }
 
     #[tokio::test]

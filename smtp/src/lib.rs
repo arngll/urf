@@ -732,8 +732,42 @@ mod tests {
         );
         assert_eq!(
             ts.messagesd.messages.read_body(message::Id(1), Requester::Station).await.unwrap(),
-            format!("café\n{long}")
+            [b"caf\xe9\n", long.as_bytes()].concat()
         );
+    }
+
+    #[test]
+    fn a_subject_is_stored_as_it_was_written() {
+        for (written, stored) in [
+            (&b"Tr\xE8s bien"[..], &b"Tr\xE8s bien"[..]),
+            (b"=?iso-8859-1?Q?Tr=E8s_bien?=", b"=?iso-8859-1?Q?Tr=E8s_bien?="),
+            ("Très bien".as_bytes(), b"Tr\xC3\xA8s bien"),
+        ] {
+            let mut session = authenticated();
+            for line in ["MAIL FROM:<sysop@n7lem>", "RCPT TO:<w1aw@n7lem>", "DATA"] {
+                session.process_line(line);
+            }
+            session.process_line(&[b"Subject: ", written].concat());
+            session.process_line("");
+            session.process_line("Hello");
+            let actions = session.process_line(".");
+            let [Response::StoreMessage { subject, body, .. }] = actions.as_slice() else {
+                panic!("{actions:?}")
+            };
+            assert_eq!(subject.as_bstr(), stored);
+            assert_eq!(body, "Hello");
+        }
+    }
+
+    #[test]
+    fn a_command_that_is_not_utf_8_is_a_syntax_error_and_a_login_that_is_not_is_no_base64() {
+        let mut session = connected();
+        assert_eq!(
+            session.process_line(b"RCPT TO:<m\xFCller@n7lem>"),
+            reply("501 Syntax error in parameters or arguments")
+        );
+        assert_eq!(session.process_line("AUTH LOGIN"), reply("334 VXNlcm5hbWU6"));
+        assert_eq!(session.process_line(b"\xFC"), reply("501 Invalid base64"));
     }
 
     #[tokio::test]

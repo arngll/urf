@@ -358,6 +358,10 @@ mod tests {
         "N7LEM-1".parse().unwrap()
     }
 
+    fn home() -> Station {
+        Station { id: node(), charset: Charset::default() }
+    }
+
     fn header() -> message::Header {
         let mut header = urf_mail::message::testing::header(
             42,
@@ -587,7 +591,149 @@ mod tests {
     }
 
     #[test]
-    fn a_line_break_encoded_in_a_subject_or_a_name_is_a_space() {
+    fn a_subject_that_is_not_utf_8_is_an_encoded_word_in_the_configured_character_set() {
+        let latin_1 = Charset::default();
+        let koi8_r = "koi8-r".parse().unwrap();
+        assert_eq!(subject(b"Tr\xE8s bien", &latin_1), "Subject: =?iso-8859-1?Q?Tr=E8s_bien?=\r\n");
+        assert_eq!(subject(b"\xF0\xD2_=?", &koi8_r), "Subject: =?koi8-r?Q?=F0=D2=5F=3D=3F?=\r\n");
+        assert_eq!(subject("é".as_bytes(), &latin_1), "Subject: =?utf-8?B?w6k=?=\r\n");
+    }
+
+    #[test]
+    fn a_long_subject_that_is_not_utf_8_is_folded_between_encoded_words() {
+        let first = "=E8".repeat(16);
+        let second = "=E8".repeat(4);
+        assert_eq!(
+            subject(&[0xE8; 20], &Charset::default()),
+            format!(
+                "Subject: =?iso-8859-1?Q?{first}?=\r\n \
+                 =?iso-8859-1?Q?{second}?=\r\n"
+            )
+        );
+    }
+
+    #[test]
+    fn a_body_that_is_not_utf_8_is_declared_in_the_configured_character_set() {
+        let declared = |body: &[u8], charset: &str| {
+            let home = Station { id: node(), charset: charset.parse().unwrap() };
+            content_fields(&header(), body, &home)
+        };
+        assert_eq!(
+            declared(b"Tr\xE8s bien", "iso-8859-1"),
+            "MIME-Version: 1.0\r\n\
+             Content-Type: text/plain; charset=iso-8859-1\r\n\
+             Content-Transfer-Encoding: 8bit\r\n"
+        );
+        assert_eq!(
+            declared(b"\xF0\xD2", "koi8-r"),
+            "MIME-Version: 1.0\r\n\
+             Content-Type: text/plain; charset=koi8-r\r\n\
+             Content-Transfer-Encoding: 8bit\r\n"
+        );
+        assert_eq!(
+            declared(b"\xC3\xA9", "koi8-r"),
+            "MIME-Version: 1.0\r\n\
+             Content-Type: text/plain; charset=utf-8\r\n\
+             Content-Transfer-Encoding: 8bit\r\n"
+        );
+    }
+
+    #[test]
+    fn a_message_that_is_not_utf_8_is_rendered_with_its_octets_unchanged() {
+        let mut header = header();
+        header.subject = b"Tr\xE8s bien".into();
+        let rendered = render(&header, b"\xC7a va ?", &[], &home());
+        let expected = b"From: <vk2dot@n7lem-1>\r\n\
+             To: <w1aw@n7lem-1>\r\n\
+             Subject: =?iso-8859-1?Q?Tr=E8s_bien?=\r\n\
+             Date: Tue, 14 Nov 2023 22:13:20 +0000\r\n\
+             Message-ID: <42@n7lem-1>\r\n\
+             MIME-Version: 1.0\r\n\
+             Content-Type: text/plain; charset=iso-8859-1\r\n\
+             Content-Transfer-Encoding: 8bit\r\n\
+             \r\n\
+             \xC7a va ?";
+        assert_eq!(rendered.as_bstr(), expected.as_bstr());
+    }
+
+    #[test]
+    fn a_file_name_that_is_not_utf_8_is_written_in_the_configured_character_set() {
+        let mut header = with_files(&[("a", "text/plain", 2)]);
+        header.attachments[0].name = b"Tr\xE8s, 1.txt".into();
+        assert_eq!(
+            parts(&header, b"", &home())[1].fields(),
+            "Content-Type: text/plain\r\n\
+             Content-Disposition: attachment; filename*=iso-8859-1''Tr%E8s%2C%201.txt\r\n\
+             Content-Transfer-Encoding: base64\r\n"
+        );
+    }
+
+    #[test]
+    fn a_subject_is_read_as_it_was_written_with_its_folds_undone() {
+        let subject =
+            |field: &[u8]| Content::parse(&[field, b"\r\nFrom: <a@b>\r\n\r\nx"].concat()).subject;
+        assert_eq!(
+            subject(b"Subject: =?iso-8859-1?Q?Tr=E8s_bien?=").as_bstr(),
+            "=?iso-8859-1?Q?Tr=E8s_bien?="
+        );
+        assert_eq!(subject(b"Subject: Tr\xE8s bien").as_bstr(), b"Tr\xE8s bien".as_bstr());
+        assert_eq!(subject(b"Subject: one\r\n two\r\n\tthree ").as_bstr(), "one two three");
+        assert_eq!(subject(b"X-Mailer: y").as_bstr(), "");
+    }
+
+    #[test]
+    fn a_body_is_the_octets_that_were_sent_whatever_character_set_they_are_said_to_be_in() {
+        let body = |fields: &str, body: &[u8]| {
+            Content::parse(&[fields.as_bytes(), b"\r\n", body].concat()).body
+        };
+        assert_eq!(body("Subject: x\r\n", b"caf\xE9\r\nbar"), b"caf\xE9\nbar".as_bstr());
+        let latin_1 = "Content-Type: text/plain; charset=iso-8859-1\r\n";
+        assert_eq!(body(latin_1, b"caf\xE9"), b"caf\xE9".as_bstr());
+        let quoted = format!("{latin_1}Content-Transfer-Encoding: quoted-printable\r\n");
+        assert_eq!(body(&quoted, b"caf=E9"), b"caf\xE9".as_bstr());
+        let encoded = format!("{latin_1}Content-Transfer-Encoding: base64\r\n");
+        assert_eq!(body(&encoded, b"Y2Fm6Q=="), b"caf\xE9".as_bstr());
+        assert_eq!(Content::unparsed(b"caf\xE9\r\nbar").body, b"caf\xE9\nbar".as_bstr());
+    }
+
+    #[test]
+    fn a_file_name_written_in_octets_that_are_not_utf_8_keeps_them() {
+        let name = |fields: &[u8]| {
+            let parts = [
+                b"Content-Type: multipart/mixed; boundary=B\r\n\r\n--B\r\n".as_slice(),
+                fields,
+                b"\r\n\r\n73\r\n--B--\r\n",
+            ];
+            Content::parse(&parts.concat()).attachments.remove(0).name
+        };
+        assert_eq!(
+            name(b"Content-Disposition: attachment; size=2; FileName=\"Tr\xE8s; \\\"1\\\".pdf\"")
+                .as_bstr(),
+            b"Tr\xE8s; \"1\".pdf".as_bstr()
+        );
+        assert_eq!(
+            name(b"Content-Type: application/pdf; name=Tr\xE8s.pdf").as_bstr(),
+            b"Tr\xE8s.pdf".as_bstr()
+        );
+        assert_eq!(
+            name(b"Content-Disposition: attachment;\r\n filename*=iso-8859-1''Tr%E8s.pdf")
+                .as_bstr(),
+            "Très.pdf"
+        );
+    }
+
+    #[test]
+    fn text_is_decoded_in_the_character_set_it_would_be_labeled_with() {
+        let latin_1 = Charset::default();
+        assert_eq!(decoded(b"Tr\xE8s bien", &latin_1), "Très bien");
+        assert_eq!(decoded(b"\xC3\xA9", &latin_1), "é");
+        assert_eq!(decoded(b"\xF0\xD2", &"koi8-r".parse().unwrap()), "Пр");
+        assert_eq!(decoded_field(b"Tr\xE8s bien", &latin_1), "Très bien");
+        assert_eq!(decoded_field(b"=?koi8-r?Q?=F0=D2?= x", &latin_1), "Пр x");
+    }
+
+    #[test]
+    fn a_line_break_encoded_in_a_name_is_a_space_and_in_a_subject_stays_encoded() {
         let content = Content::parse(
             "Subject: =?utf-8?Q?x=0D/EX=0DK_1?=\r\n\
              Content-Type: multipart/mixed; boundary=B\r\n\
@@ -599,7 +745,7 @@ mod tests {
              73\r\n\
              --B--\r\n",
         );
-        assert_eq!(content.subject.as_bstr(), "x /EX K 1");
+        assert_eq!(content.subject.as_bstr(), "=?utf-8?Q?x=0D/EX=0DK_1?=");
         assert_eq!(content.attachments[0].name.as_bstr(), "a  b.pdf");
     }
 
@@ -734,6 +880,30 @@ mod tests {
                 let content = Content::parse(&render(&header, &body, &data, &node()));
                 prop_assert_eq!(content.body, body.replace("\r\n", "\n"));
                 prop_assert_eq!(content.attachments, files);
+            }
+
+            #[test]
+            fn a_body_of_any_octets_is_declared_and_reads_back(
+                lines in proptest::collection::vec(proptest::collection::vec(any::<u8>(), 0..20), 0..5),
+            ) {
+                let mut body = lines.join(&b'\n');
+                body.retain(|octet| *octet != b'\r');
+                let content = Content::parse(&render(&header(), &body, &[], &home()));
+                prop_assert_eq!(content.body, body.as_bstr());
+            }
+
+            #[test]
+            fn the_encoded_words_of_a_subject_decode_to_the_text_and_no_line_is_longer_than_76(
+                before in "[!-~]([ -~]{0,60}[!-~])?",
+                after in proptest::collection::vec(0x80u8.., 1..60),
+            ) {
+                let charset = Charset::default();
+                let text = [before.as_bytes(), b"\xFF", &after, b"\xFF"].concat();
+                prop_assume!(text.to_str().is_err());
+                let written = subject(&text, &charset);
+                prop_assert!(written.lines().all(|line| line.len() <= 76));
+                let value = field_value(&written, "Subject");
+                prop_assert_eq!(decoded_field(value.as_bytes(), &charset), decoded(&text, &charset));
             }
 
             #[test]

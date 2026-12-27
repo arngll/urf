@@ -1277,6 +1277,7 @@ fn literal(mut octets: Vec<u8>) -> IString<'static> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use bstr::{BString, ByteSlice as _};
     use imap_next::imap_types::fetch::Macro as FetchMacro;
     use imap_next::{Interrupt, Io, State as _};
     use messagesd_client::message::Requester;
@@ -1572,6 +1573,10 @@ mod tests {
     }
 
     async fn sent(conn: &mut Connection<'_>) -> String {
+        String::from_utf8(sent_in_octets(conn).await.into()).unwrap()
+    }
+
+    async fn sent_in_octets(conn: &mut Connection<'_>) -> BString {
         let mut sent = Vec::new();
         loop {
             match conn.server.next() {
@@ -1580,7 +1585,7 @@ mod tests {
                 }
                 Ok(_) => {}
                 Err(Interrupt::Io(Io::Output(bytes))) => sent.extend(bytes),
-                Err(Interrupt::Io(Io::NeedMoreInput)) => return String::from_utf8(sent).unwrap(),
+                Err(Interrupt::Io(Io::NeedMoreInput)) => return sent.into(),
                 Err(Interrupt::Error(e)) => panic!("{e}"),
             }
         }
@@ -1590,6 +1595,12 @@ mod tests {
         sent(conn).await;
         conn.server.enqueue_input(format!("{command}\r\n").as_bytes());
         sent(conn).await
+    }
+
+    async fn answer_in_octets(conn: &mut Connection<'_>, command: &str) -> BString {
+        sent(conn).await;
+        conn.server.enqueue_input(format!("{command}\r\n").as_bytes());
+        sent_in_octets(conn).await
     }
 
     #[tokio::test]
@@ -2450,6 +2461,77 @@ mod tests {
              \r\n)\r\n\
              A2 OK FETCH completed\r\n"
         );
+    }
+
+    fn create_in_latin_1(ts: &testkit::messagesd::TestStation) {
+        let mut new = urf_mail::message::testing::new_message(
+            message::Type::Personal,
+            "N7LEM",
+            "W1AW",
+            "",
+            jiff::Timestamp::constant(1_700_000_000, 0),
+        );
+        new.from = urf_mail::message::testing::originator(b"M\xDCLLER");
+        new.subject = b"Tr\xE8s bien".into();
+        new.attachments =
+            vec![urf_mail::Attachment::octet_stream(b"\xE9t\xE9.bin".into(), vec![1, 2])];
+        ts.store.messages.create_message(new, b"\xC7a va ?").unwrap();
+    }
+
+    #[tokio::test]
+    async fn text_that_is_not_utf_8_is_sent_as_its_octets_in_the_configured_character_set() {
+        let (ts, _cancel) = testkit::messagesd::spawn_station();
+        create_in_latin_1(&ts);
+        let mut conn = connection(&ts).await;
+        assert_eq!(
+            answer(&mut conn, "A2 FETCH 1 (ENVELOPE BODY.PEEK[HEADER.FIELDS (SUBJECT)])").await,
+            "* 1 FETCH (ENVELOPE (\"Tue, 14 Nov 2023 22:13:20 +0000\" \
+             \"=?iso-8859-1?Q?Tr=E8s_bien?=\" \
+             ((NIL NIL \"m%DCller\" \"n7lem\")) ((NIL NIL \"m%DCller\" \"n7lem\")) \
+             ((NIL NIL \"m%DCller\" \"n7lem\")) ((NIL NIL \"w1aw\" \"n7lem\")) \
+             NIL NIL NIL \"<1@n7lem>\") BODY[HEADER.FIELDS (SUBJECT)] {41}\r\n\
+             Subject: =?iso-8859-1?Q?Tr=E8s_bien?=\r\n\r\n)\r\n\
+             A2 OK FETCH completed\r\n"
+        );
+        assert_eq!(
+            answer(&mut conn, "A3 FETCH 1 BODYSTRUCTURE").await,
+            "* 1 FETCH (BODYSTRUCTURE (\
+             (\"TEXT\" \"PLAIN\" (\"CHARSET\" \"ISO-8859-1\") NIL NIL \"8BIT\" 7 1)\
+             (\"APPLICATION\" \"OCTET-STREAM\" NIL NIL NIL \"BASE64\" 6 NIL \
+             (\"ATTACHMENT\" (\"FILENAME*\" \"iso-8859-1''%E9t%E9.bin\"))) \"MIXED\"))\r\n\
+             A3 OK FETCH completed\r\n"
+        );
+        assert_eq!(
+            answer_in_octets(&mut conn, "A4 FETCH 1 BODY.PEEK[1]").await,
+            b"* 1 FETCH (BODY[1] {7}\r\n\xC7a va ?)\r\nA4 OK FETCH completed\r\n".as_bstr()
+        );
+    }
+
+    #[tokio::test]
+    async fn search_finds_text_in_the_character_set_it_is_shown_in() {
+        let (ts, _cancel) = testkit::messagesd::spawn_station();
+        create_in_latin_1(&ts);
+        let encoded = "=?utf-8?B?VHLDqHMgYmllbg==?=";
+        create(&ts, ("N7LEM", "W1AW"), encoded, 1_700_000_000, "Ça va ?");
+        create(&ts, ("N7LEM", "W1AW"), "Tres bien", 1_700_000_000, "Ca va ?");
+        let mut conn = connection(&ts).await;
+        for (key, wanted, found) in [
+            ("SUBJECT", "TRÈS", " 1 2"),
+            ("BODY", "ça", " 1 2"),
+            ("TEXT", "très", " 1 2"),
+            ("SUBJECT", "\u{fffd}", ""),
+        ] {
+            let command = format!("A2 SEARCH CHARSET UTF-8 {key} {{{}+}}", wanted.len());
+            sent(&mut conn).await;
+            conn.server.enqueue_input(format!("{command}\r\n{wanted}\r\n").as_bytes());
+            assert_eq!(
+                sent(&mut conn).await,
+                format!("* SEARCH{found}\r\nA2 OK SEARCH completed\r\n"),
+                "{key} {wanted}"
+            );
+        }
+        conn.server.enqueue_input(b"A3 SEARCH BODY {1+}\r\n\xC7\r\n");
+        assert_eq!(sent(&mut conn).await, "* SEARCH\r\nA3 OK SEARCH completed\r\n");
     }
 
     #[tokio::test]

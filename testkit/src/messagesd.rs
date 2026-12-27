@@ -10,6 +10,7 @@ use tokio_util::sync::CancellationToken;
 
 pub struct TestStation {
     pub my_id: urf::station::Id,
+    pub home: internet_utils::rfc822::Station,
     pub config: Arc<urf_config::Config>,
     pub users: userd_client::Client,
     pub mheard: urf::stationd::heard::List,
@@ -39,6 +40,7 @@ pub fn spawn_station_with_config(config: urf_config::Config) -> (TestStation, Ca
     );
     let station = TestStation {
         my_id,
+        home: internet_utils::rfc822::Station { id: my_id, charset: config.mail_charset() },
         mheard: urf::stationd::testing::heard::list_of(Vec::new()),
         users,
         config: Arc::new(config),

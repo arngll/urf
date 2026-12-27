@@ -77,6 +77,12 @@ mod tests {
     }
 
     #[test]
+    fn a_reply_keeps_the_octets_that_are_not_utf_8() {
+        assert_eq!(dot_stuffed(b"Tr\xE8s\n.bien"), b"Tr\xE8s\r\n..bien\r\n.\r\n");
+        assert_eq!(crlf(b"Tr\xE8s\nbien\r\n"), b"Tr\xE8s\r\nbien\r\n");
+    }
+
+    #[test]
     fn a_leading_dot_on_a_line_with_more_is_taken_off() {
         assert_eq!(unstuffed(b"..hidden"), b".hidden");
         assert_eq!(unstuffed(b"plain"), b"plain");
