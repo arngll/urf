@@ -1460,6 +1460,48 @@ fn the_router_rides_the_link_there_is_to_a_station() {
 }
 
 #[test]
+fn a_call_whose_link_no_thread_can_run_ends_for_want_of_room_for_everyone_on_it() {
+    let (handle, mgmt_rx, _port_rx) = test_handle_with_digipeat("NJ7P", &[]);
+    let local = handle.identity(id("NJ7P"), None).unwrap();
+    let key = LinkKey::between(VHF, "W1AW", "NJ7P");
+    let mut caller = handle.dial(key, vec![], None, &[], IfLinked::Ride).expect("the first call");
+    let mut router = handle.place_trying(id("W1AW"), local, None, Served::Router).expect("joined");
+
+    let no_thread = std::io::Error::from(std::io::ErrorKind::WouldBlock);
+    born(&mgmt_rx).not_started(&no_thread, &handle);
+
+    assert_eq!(caller.read_now(), Some(session::Received::Closed(session::Closed::NoRoom)));
+    assert_eq!(router.read_now(), Some(session::Received::Closed(session::Closed::NoRoom)));
+    assert_eq!(handle.link_count(), 0);
+}
+
+#[test]
+fn a_peer_whose_link_no_thread_can_run_is_answered_with_a_dm() {
+    let (handle, mgmt_rx, port_rx) = test_handle_with_digipeat("NJ7P", &[]);
+    let (rose, _rose) = crossbeam_channel::bounded(1);
+    let handle = handle.with_taps(Taps { netrom: None, rose: Some(rose) });
+    handle.rose_neighbors_are(BTreeSet::from([Via { id: id("KZ2X"), port: VHF }]));
+    let sabm = Frame::command_u(
+        id("NJ7P"),
+        id("KZ2X"),
+        urf::ax25::codec::Unnumbered::Sabm,
+        urf_protocol::ax25::Poll::Poll,
+    );
+    handle.route_frame(VHF, &sabm.encode());
+    assert!(port_rx.try_recv().is_err());
+
+    let no_thread = std::io::Error::from(std::io::ErrorKind::WouldBlock);
+    born(&mgmt_rx).not_started(&no_thread, &handle);
+
+    let raw = port_rx.try_recv().expect("a DM refusing the call");
+    assert_eq!(
+        Frame::parse(&raw).expect("valid AX.25 frame"),
+        Frame::response_u(id("KZ2X"), id("NJ7P"), Unnumbered::Dm, Final::Final)
+    );
+    assert_eq!(handle.link_count(), 0);
+}
+
+#[test]
 fn two_ports_sharing_a_callsign_each_answer_to_it_and_a_call_arrives_on_the_port_that_heard_it() {
     let (handle, mgmt_rx, port_rxs) = test_handle(&["NJ7P", "NJ7P"]);
     let one = port::num(1);

@@ -135,7 +135,7 @@ fn a_caller_that_hangs_up_or_goes_abandons_the_call_it_rings() {
 }
 
 #[test]
-fn a_call_that_no_thread_can_carry_ends_for_want_of_room_at_both_ends() {
+fn a_call_that_no_thread_can_carry_ends_for_want_of_room_at_both_ends_and_for_the_listener() {
     let (ours, caller) = session::attach();
     let (theirs, called) = session::attach();
     let (mut held, ringing) =
@@ -145,7 +145,7 @@ fn a_call_that_no_thread_can_carry_ends_for_want_of_room_at_both_ends() {
     let (mut called, _to_caller) = called.split();
     assert_eq!(told(&mut caller), Some(Received::Closed(Closed::NoRoom)));
     assert_eq!(told(&mut called), Some(Received::Closed(Closed::NoRoom)));
-    assert_eq!(gives_up(&mut held), Closed::Normal);
+    assert_eq!(gives_up(&mut held), Closed::NoRoom);
 }
 
 #[test]
