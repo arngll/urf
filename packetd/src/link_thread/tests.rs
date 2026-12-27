@@ -5561,6 +5561,147 @@ fn a_pid_circuit_whose_client_has_gone_is_noticed_and_the_link_ends_when_it_was_
 }
 
 #[test]
+fn a_text_session_that_goes_has_disc_wait_until_what_it_wrote_is_acknowledged() {
+    let (mut lt, frame_tx, port_rx, session) = connected_with_session();
+    session.send(Pid::NoLayer3, Bytes::from_static(b"73")).unwrap();
+    drop(session);
+    stepped(&mut lt, Instant::now());
+    assert_eq!(i_frame_info(&port_rx), b"73");
+    assert_eq!(controls(&port_rx), vec![]);
+
+    frame_tx.send(&peer_says(SupervisoryKind::Rr, 1)).unwrap();
+    stepped(&mut lt, Instant::now());
+    assert_eq!(controls(&port_rx), vec![disc()]);
+}
+
+#[test]
+fn a_network_layer_that_goes_has_disc_wait_until_what_it_wrote_is_acknowledged() {
+    let (mut on_a_text_link, frames, port_rx, text, router) = shared_link();
+    drop(text);
+    stepped(&mut on_a_text_link, Instant::now());
+    let _ = controls(&port_rx);
+    let (mut accepted, accepted_frames, accepted_port_rx, netrom_rx) = layer3_link();
+    deliver(&mut accepted, &accepted_frames, &i_frame_with(0, Pid::NetRom, b"nodes"));
+    let accepted_router = next_tapped(&netrom_rx).session.expect("the router's end");
+    let _ = controls(&accepted_port_rx);
+    for (mut lt, frame_tx, port_rx, router) in [
+        (on_a_text_link, frames, port_rx, router),
+        (accepted, accepted_frames, accepted_port_rx, accepted_router),
+    ] {
+        router.send(Pid::NetRom, Bytes::from_static(b"last")).unwrap();
+        drop(router);
+        stepped(&mut lt, Instant::now());
+        assert_eq!(i_frame_info(&port_rx), b"last");
+        assert_eq!(controls(&port_rx), vec![]);
+
+        frame_tx.send(&peer_says(SupervisoryKind::Rr, 1)).unwrap();
+        stepped(&mut lt, Instant::now());
+        assert_eq!(controls(&port_rx), vec![disc()]);
+    }
+}
+
+#[test]
+fn a_pid_circuit_that_goes_has_all_it_wrote_sent_before_the_disc() {
+    let (mut lt, frame_tx, port_rx, circuit) = link_with_a_pid_circuit();
+    deliver(&mut lt, &frame_tx, &peer_says(SupervisoryKind::Rnr, 0));
+    for write in [&b"first"[..], b"second"] {
+        circuit.send(Pid::from(ip()), Bytes::from_static(write)).unwrap();
+    }
+    drop(circuit);
+    stepped(&mut lt, Instant::now());
+    assert_eq!(controls(&port_rx), vec![]);
+
+    frame_tx.send(&peer_says(SupervisoryKind::Rr, 0)).unwrap();
+    stepped(&mut lt, Instant::now());
+    let sent = [&b"first"[..], b"second"].map(|write| (ip().into(), Bytes::from_static(write)));
+    assert_eq!(i_frames(&port_rx, Modulus::Mod8), sent);
+
+    frame_tx.send(&peer_says(SupervisoryKind::Rr, 2)).unwrap();
+    stepped(&mut lt, Instant::now());
+    assert_eq!(controls(&port_rx), vec![disc()]);
+}
+
+#[test]
+fn a_text_session_that_has_gone_with_writes_waiting_holds_up_nobody_else_on_its_link() {
+    let (mut lt, frame_tx, _port_rx, [text, mut circuit]) = beside_a_pid_circuit();
+    deliver(&mut lt, &frame_tx, &peer_says(SupervisoryKind::Rnr, 0));
+    for _ in 0..2 {
+        text.send(Pid::NoLayer3, Bytes::from_static(b"goodbye")).unwrap();
+    }
+    drop(text);
+    stepped(&mut lt, Instant::now());
+
+    deliver(&mut lt, &frame_tx, &i_frame(1, b"unread"));
+    deliver(&mut lt, &frame_tx, &i_frame_with(2, Pid::from(0xCC), b"more"));
+    assert_eq!(rest(&mut circuit), vec![ip_data(b"more")]);
+}
+
+#[test]
+fn an_abort_of_the_text_circuit_leaves_a_network_layer_that_has_finished_to_hear_the_link_end() {
+    let (mut lt, frame_tx, port_rx, text, mut router) = shared_link();
+    router.disconnect().unwrap();
+    stepped(&mut lt, Instant::now());
+    let _ = controls(&port_rx);
+
+    let (mut reader, writer) = text.split();
+    writer.abort(None);
+    step_now(&mut lt);
+    assert_eq!(controls(&port_rx), vec![disc()]);
+    assert_eq!(reader.try_recv(), Ok(Some(Received::Closed(Closed::Normal))));
+    assert_eq!(rest(&mut router), vec![]);
+
+    answers(&mut lt, &frame_tx, Unnumbered::Ua);
+    assert_eq!(rest(&mut router), vec![Received::Closed(Closed::Normal)]);
+}
+
+#[test]
+fn a_network_layer_that_aborts_the_link_it_alone_uses_has_disc_sent_at_once() {
+    let (mut lt, frame_tx, port_rx, netrom_rx) = layer3_link();
+    deliver(&mut lt, &frame_tx, &i_frame_with(0, Pid::NetRom, b"nodes"));
+    let router = next_tapped(&netrom_rx).session.expect("the router's end");
+    let _ = controls(&port_rx);
+    let (mut reader, writer) = router.split();
+    writer.try_send(Pid::NetRom, Bytes::from_static(b"unacknowledged")).unwrap();
+    step_now(&mut lt);
+    assert_eq!(i_frame_info(&port_rx), b"unacknowledged");
+    assert_eq!(reader.try_recv(), Ok(Some(up())));
+
+    writer.abort(None);
+    step_now(&mut lt);
+    assert_eq!(controls(&port_rx), vec![disc()]);
+    assert_eq!(reader.try_recv(), Ok(Some(Received::Closed(Closed::Normal))));
+}
+
+#[test]
+fn a_network_layer_that_aborts_a_link_text_uses_leaves_it_up() {
+    let (mut lt, _frame_tx, port_rx, mut text, router) = shared_link();
+    let (mut reader, writer) = router.split();
+    writer.abort(None);
+    step_now(&mut lt);
+    assert_eq!(reader.try_recv(), Ok(Some(Received::Closed(Closed::Normal))));
+    assert_eq!(rest(&mut text), vec![]);
+    assert_not_released(&lt, &port_rx);
+}
+
+#[test]
+fn a_text_circuit_that_is_last_to_disconnect_is_closed_when_the_far_end_answers_the_disc() {
+    let (mut lt, frame_tx, port_rx, mut text, router) = shared_link();
+    router.send(Pid::NetRom, Bytes::from_static(b"last")).unwrap();
+    router.disconnect().unwrap();
+    text.disconnect().unwrap();
+    stepped(&mut lt, Instant::now());
+    assert_eq!(i_frame_info(&port_rx), b"last");
+    assert_eq!(rest(&mut text), vec![]);
+
+    frame_tx.send(&peer_says(SupervisoryKind::Rr, 1)).unwrap();
+    stepped(&mut lt, Instant::now());
+    assert_eq!(controls(&port_rx), vec![disc()]);
+    assert_eq!(rest(&mut text), vec![]);
+    answers(&mut lt, &frame_tx, Unnumbered::Ua);
+    assert_eq!(rest(&mut text), vec![Received::Closed(Closed::Normal)]);
+}
+
+#[test]
 fn a_far_ends_disc_ends_every_circuit_on_the_link() {
     let (mut lt, frame_tx, _port_rx, mut text) = connected_with_session();
     let calls = listing_at_nj7p(&lt, &[0xCC]);

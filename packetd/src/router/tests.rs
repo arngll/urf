@@ -1161,6 +1161,10 @@ impl Inp3Node {
         LinkKey { port: port::num(2), remote, local: self.call() }
     }
 
+    fn aborted(&self) -> bool {
+        self.end.as_ref().is_some_and(|end| end.aborts().try_recv().is_ok())
+    }
+
     fn link_gone(&mut self) {
         self.linked = None;
         if let Some(end) = self.end.take() {
@@ -1204,6 +1208,11 @@ fn carry(
                 to.link_gone();
             }
         }
+    }
+    if from.aborted() {
+        moved = true;
+        from.link_gone();
+        to.link_gone();
     }
     moved
 }
@@ -1304,8 +1313,8 @@ fn an_inp3_neighbor_that_takes_and_answers_nothing_is_given_up_without_stopping_
     let (mut c, lost) = probing.join().unwrap();
     assert_eq!(lost, Some(180), "three RTT messages, each given 60 s");
     let written = c.written();
-    assert_eq!(written.len(), session::DOWN_CAPACITY + 1);
-    assert_eq!(written.last(), Some(&Request::Disconnect(None)));
+    assert_eq!(written.len(), session::DOWN_CAPACITY);
+    assert!(c.aborted());
 }
 
 #[test]
@@ -3278,5 +3287,5 @@ fn an_interlink_too_full_to_take_word_of_a_lost_node_is_taken_down_to_start_over
     let now = router.now + Duration::from_secs(10);
     assert!(router.step(Picked::Nothing, now));
     assert!(!router.links.is_up(b));
-    assert!(let_go(&to_b));
+    assert_eq!(to_b.aborts().try_recv(), Ok(None));
 }

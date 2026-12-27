@@ -326,15 +326,13 @@ fn flushing_every_link_finds_those_gone() {
 }
 
 #[test]
-fn closing_a_link_asks_it_to_come_down_and_forgets_it() {
+fn forgetting_a_link_aborts_it() {
     let mut links: Links<u8> = Links::new(Owner::Netrom, us());
     let (attachment, session) = session::attach();
     adopt(&mut links, via(), session);
-    links.close(via());
-    assert_eq!(attachment.asked(), Ok(Request::Disconnect(None)));
+    assert!(links.forget(via()));
+    assert_eq!(attachment.aborts().try_recv(), Ok(None));
     assert_eq!(links.own(via()), None);
-    links.close(via());
-    assert_eq!(attachment.asked().ok(), None);
 }
 
 #[test]
