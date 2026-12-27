@@ -391,9 +391,8 @@ impl<P: Copy + Ord + fmt::Debug> Destination<P> {
     /// Take a route: refresh the one through the same neighbor, fill
     /// a free slot, or replace the worst unlocked route when better.
     fn offer(&mut self, route: Route<P>) {
-        if let Some(existing) = self.routes.iter_mut().find(|r| r.via == route.via) {
+        if let Some(existing) = self.renew(route.via, route.obsolescence) {
             existing.quality = route.quality;
-            existing.obsolescence = existing.obsolescence.refreshed(route.obsolescence);
         } else if self.routes.len() < ROUTES_PER_DESTINATION {
             self.routes.push(route);
         } else if let Some(worst) = self
@@ -408,6 +407,12 @@ impl<P: Copy + Ord + fmt::Debug> Destination<P> {
             return;
         }
         self.sort();
+    }
+
+    fn renew(&mut self, via: Via<P>, obsolescence: Obsolescence) -> Option<&mut Route<P>> {
+        let route = self.routes.iter_mut().find(|r| r.via == via)?;
+        route.obsolescence = route.obsolescence.refreshed(obsolescence);
+        Some(route)
     }
 
     /// Forget the unlocked route through a neighbor.
@@ -722,8 +727,13 @@ impl<P: Copy + Ord + fmt::Debug> Table<P> {
     /// makes sure a node that spoke to us can be answered.  A locked
     /// destination is left as configured.
     pub fn learn(&mut self, node: station::Id, via: Via<P>, port: Port) {
-        if let Some(neighbor) = self.neighbor(via, port) {
-            let quality = neighbor.quality;
+        let Some(neighbor) = self.neighbor(via, port) else {
+            return;
+        };
+        let quality = neighbor.quality;
+        let obsolescence = Obsolescence::Count(self.params.obsolescence_init);
+        let known = self.destinations.get_mut(&node);
+        if known.and_then(|d| d.renew(via, obsolescence)).is_none() {
             self.hear_netrom(node, via, Some(quality));
         }
     }

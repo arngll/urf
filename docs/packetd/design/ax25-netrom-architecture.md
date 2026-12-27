@@ -2448,7 +2448,11 @@ so that a rule for what may be held is written once.  `hear_netrom` takes
 what a neighbor is worth as a way to a node, whether an entry of a NODES
 broadcast says so, the broadcast itself or a frame the neighbor passed
 on.  A way worth less than the minimum quality, or one withdrawn, is not
-held, and one already held through that neighbor goes.  `hear_inp3`
+held, and one already held through that neighbor goes.  A frame passed
+on says only that the way works, so where the table holds a way through
+that neighbor the frame renews its obsolescence count and leaves it the
+quality NODES gave it; only a node with no way through that neighbor is
+given one, at the neighbor's own quality.  `hear_inp3`
 takes the time and hops of a way, from a RIP or from a change in the
 transport time, and holds none past our limits.  The minimum does not
 apply to a configured route, which is the operator's word, nor to a
