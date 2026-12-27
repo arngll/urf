@@ -10,6 +10,7 @@ pub mod logic;
 use urf_store::actor::Reader;
 use urf_store::column_usize;
 
+use bstr::ByteSlice;
 use jiff::Timestamp;
 
 use rusqlite::{OptionalExtension, Transaction, params};
@@ -20,7 +21,7 @@ use userd_client::wp;
 use urf_store::error::StoreError;
 use urf_store::error::corrupt;
 
-use crate::store::{read_homebbs, written_homebbs};
+use crate::store::{octets, read_homebbs, written_homebbs};
 use urf_store::actor::DbActor;
 
 /// Handle to the SQLite WP store.
@@ -110,13 +111,10 @@ fn row_to_record(row: &rusqlite::Row<'_>) -> rusqlite::Result<wp::Record> {
     let callsign = callsign
         .parse::<station::Callsign>()
         .map_err(|e| corrupt(format!("callsign {callsign:?}: {e}")))?;
-    let homebbs = |column: &str| {
-        let text: String = row.get(column)?;
-        read_homebbs(&callsign, column, &text)
-    };
+    let homebbs = |column: &str| read_homebbs(&callsign, column, octets(row, column)?.as_bstr());
     Ok(wp::Record {
         callsign,
-        name: row.get("name")?,
+        name: octets(row, "name")?,
         wp_type,
         changed: row.get::<_, i64>("changed")? != 0,
         seen_count: row.get("seen_count")?,
@@ -124,10 +122,10 @@ fn row_to_record(row: &rusqlite::Row<'_>) -> rusqlite::Result<wp::Record> {
         last_seen: seconds(row.get("last_seen")?)?,
         first_homebbs: homebbs("first_homebbs")?,
         second_homebbs: homebbs("second_homebbs")?,
-        first_zip: row.get("first_zip")?,
-        second_zip: row.get("second_zip")?,
-        first_qth: row.get("first_qth")?,
-        second_qth: row.get("second_qth")?,
+        first_zip: octets(row, "first_zip")?,
+        second_zip: octets(row, "second_zip")?,
+        first_qth: octets(row, "first_qth")?,
+        second_qth: octets(row, "second_qth")?,
     })
 }
 
@@ -175,7 +173,7 @@ fn do_write(conn: &Transaction<'_>, record: &wp::Record) -> Result<(), StoreErro
     )?
     .execute(params![
         record.callsign.as_str(),
-        record.name,
+        record.name.as_slice(),
         record.wp_type.as_char().to_string(),
         record.changed,
         record.seen_count,
@@ -183,10 +181,10 @@ fn do_write(conn: &Transaction<'_>, record: &wp::Record) -> Result<(), StoreErro
         record.last_seen.map_or(0, jiff::Timestamp::as_second),
         written_homebbs(record.first_homebbs.as_ref()),
         written_homebbs(record.second_homebbs.as_ref()),
-        record.first_zip,
-        record.second_zip,
-        record.first_qth,
-        record.second_qth,
+        record.first_zip.as_slice(),
+        record.second_zip.as_slice(),
+        record.first_qth.as_slice(),
+        record.second_qth.as_slice(),
     ])?;
     Ok(())
 }

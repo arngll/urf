@@ -6,6 +6,7 @@
 //! [`Html`] value.  The pages are maud templates, which escape what is put
 //! into them.
 
+use bstr::BString;
 use internet_utils::rfc822::decoded;
 use urf_mail::charset::Charset;
 use urf_mail::message;
@@ -257,7 +258,7 @@ pub(crate) fn page_msg_detail(
 /// User list entry.
 pub(crate) struct UserListEntry {
     pub call: station::Callsign,
-    pub name: String,
+    pub name: BString,
     pub homebbs: Option<message::At>,
     pub last_connected: Option<jiff::Timestamp>,
 }
@@ -283,7 +284,7 @@ pub(crate) fn page_user_list(
                 @for u in users {
                     tr {
                         td { a href=(format!("/mail-admin/user/{}", u.call)) { (u.call) } }
-                        td { (u.name) }
+                        td { (decoded(&u.name, charset)) }
                         td { (decoded(u.homebbs.as_deref().unwrap_or_default(), charset)) }
                         td { (date_or_never(u.last_connected)) }
                     }
@@ -463,8 +464,8 @@ pub(crate) struct WpListEntry {
     pub call: station::Callsign,
     pub wp_type: wp::Type,
     pub homebbs: Option<message::At>,
-    pub name: String,
-    pub qth: String,
+    pub name: BString,
+    pub qth: BString,
     pub seen_count: u16,
 }
 
@@ -486,8 +487,8 @@ pub(crate) fn page_wp_list(
                         td { a href=(format!("/mail-admin/wp/{}", r.call)) { (r.call) } }
                         td { (<&str>::from(r.wp_type)) }
                         td { (decoded(r.homebbs.as_deref().unwrap_or_default(), charset)) }
-                        td { (r.name) }
-                        td { (r.qth) }
+                        td { (decoded(&r.name, charset)) }
+                        td { (decoded(&r.qth, charset)) }
                         td { (r.seen_count) }
                     }
                 }
@@ -503,11 +504,11 @@ pub(crate) struct WpDetail {
     pub wp_type: wp::Type,
     pub first_homebbs: Option<message::At>,
     pub second_homebbs: Option<message::At>,
-    pub name: String,
-    pub first_qth: String,
-    pub second_qth: String,
-    pub first_zip: String,
-    pub second_zip: String,
+    pub name: BString,
+    pub first_qth: BString,
+    pub second_qth: BString,
+    pub first_zip: BString,
+    pub second_zip: BString,
     pub seen_count: u16,
     pub last_modified: Option<jiff::Timestamp>,
     pub last_seen: Option<jiff::Timestamp>,
@@ -520,13 +521,13 @@ pub(crate) fn page_wp_detail(bbs_id: &station::Id, charset: &Charset, wp: &WpDet
         table {
             tr { td { "Callsign" } td { (wp.call) } }
             tr { td { "Type" } td { (<&str>::from(wp.wp_type)) } }
-            tr { td { "Name" } td { (wp.name) } }
+            tr { td { "Name" } td { (decoded(&wp.name, charset)) } }
             tr { td { "Primary HomeBBS" } td { (decoded(wp.first_homebbs.as_deref().unwrap_or_default(), charset)) } }
             tr { td { "Secondary HomeBBS" } td { (decoded(wp.second_homebbs.as_deref().unwrap_or_default(), charset)) } }
-            tr { td { "Primary QTH" } td { (wp.first_qth) } }
-            tr { td { "Secondary QTH" } td { (wp.second_qth) } }
-            tr { td { "Primary ZIP" } td { (wp.first_zip) } }
-            tr { td { "Secondary ZIP" } td { (wp.second_zip) } }
+            tr { td { "Primary QTH" } td { (decoded(&wp.first_qth, charset)) } }
+            tr { td { "Secondary QTH" } td { (decoded(&wp.second_qth, charset)) } }
+            tr { td { "Primary ZIP" } td { (decoded(&wp.first_zip, charset)) } }
+            tr { td { "Secondary ZIP" } td { (decoded(&wp.second_zip, charset)) } }
             tr { td { "Seen Count" } td { (wp.seen_count) } }
             tr { td { "Last Modified" } td { (date_or_never(wp.last_modified)) } }
             tr { td { "Last Seen" } td { (date_or_never(wp.last_seen)) } }

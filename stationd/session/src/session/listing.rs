@@ -65,7 +65,7 @@ async fn hold(
     loop {
         told.show(|text| async move {
             match terminal {
-                Some(terminal) => terminal.tell(&text).await,
+                Some(terminal) => terminal.tell(text).await,
                 None => true,
             }
         })

@@ -1,6 +1,6 @@
 # Text from the air is octets
 
-**Status: approved on 2026-12-27.  Steps 1, 3, 4 and 5 of the order
+**Status: approved on 2026-12-27.  Steps 1, 3, 4, 5 and 6 of the order
 below are built.**
 
 ## The problem
@@ -77,7 +77,7 @@ them:
 - `attachment::Name` holds the name's octets as one line, by the same
   rule as a subject.
 - A White Pages line's name and QTH, which are learned from messages,
-  are one line of octets each.
+  are one line of octets each, and its postal code is octets too.
 
 ### The message store
 
@@ -87,9 +87,9 @@ the names of areas and of the destinations in the forwarding history,
 which are made from the words of an address) are BLOB columns, written
 and compared as octets.  The folding of
 ASCII letters is done when the value is parsed, so the store compares
-octets and needs no collation.  userd's columns for a name and a QTH
-change in the same way.  There are no stores to convert: the schema is
-replaced, as it has been before.
+octets and needs no collation.  userd's columns for a name, a QTH, a
+postal code and a home BBS change in the same way.  There are no stores
+to convert: the schema is replaced, as it has been before.
 
 ### Areas
 
@@ -111,12 +111,12 @@ which one is not, so a field that carries station text cannot be a
 `string`.  In the messages interface the fields for a sender, a
 recipient, an at-BBS, a BID, a subject, an attachment's name, an area's
 name, a destination of the forwarding history and the line of a traffic
-step are `bytes`; in the chat interface the text of a message, a name, a QTH and
-a topic; in the user interface the name, the QTH, the text of a
-profile line and the line that is shown to a session, as the notice of
-new mail is.  Fields for callsigns, addresses, areas' kinds and the
-like stay strings.  (`api/messages`, `api/chat` and `api/user` have the
-definitions.)
+step are `bytes`; in the chat interface the text of a message, a name, a
+QTH and a topic; in the user interface the name, the QTH, the postal
+code, the home BBS and the line that is shown to a session, as the
+notice of new mail is.  Fields for callsigns, addresses, areas' kinds
+and the like stay strings.  (`api/messages`, `api/chat` and `api/user`
+have the definitions.)
 
 ### What is read from a partner or a caller
 

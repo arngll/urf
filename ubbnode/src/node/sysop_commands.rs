@@ -133,7 +133,6 @@ impl Commands for SysopCommands {
                 // the station, so that they know who is talking to them.
                 let notice =
                     octets::between(&format!("\n*** {}: ", context.config.station.id), said, "\n");
-                let notice = octets::lossy(&notice);
                 Ok(Evaluated::text(match context.sessions.tell(session.number, &notice).await {
                     Ok(()) => format!("Told {user}.\n"),
                     Err(e) => format!("*** SEND: {user}: {e}\n"),

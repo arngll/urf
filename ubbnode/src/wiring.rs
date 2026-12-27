@@ -4,6 +4,7 @@
 //! services.
 
 use crate::{bbs, node, session};
+use bstr::BString;
 use urf::stationd::heard;
 
 use session::mode::{
@@ -104,8 +105,8 @@ fn chat_mode_factory(
         Box::pin(async move {
             let (name, qth) = name_and_qth(&profiles, &id).await;
             let attributes = chatd_client::conference::Attributes {
-                name: name.into(),
-                qth: qth.into(),
+                name,
+                qth,
                 ..chatd_client::conference::Attributes::default()
             };
             let mode = ChatMode::join(conferences, Joining { caller: id, attributes, greeting })
@@ -119,13 +120,13 @@ fn chat_mode_factory(
 async fn name_and_qth(
     profiles: &userd_client::profile::Handle,
     id: &urf::station::Id,
-) -> (String, String) {
+) -> (BString, BString) {
     let profile = profiles.get(id.operator()).await.unwrap_or_else(|e| {
         log::warn!("Chat {id}: reading the caller's profile: {e}");
         None
     });
     let (name, qth) = profile.map(|profile| (profile.name, profile.qth)).unwrap_or_default();
-    if name.is_empty() { (id.to_string(), qth) } else { (name, qth) }
+    if name.is_empty() { (id.to_string().into(), qth) } else { (name, qth) }
 }
 
 #[cfg(test)]

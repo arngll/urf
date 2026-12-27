@@ -154,10 +154,10 @@ pub(crate) fn format_profile(p: &profile::Profile) -> BString {
     };
     bstr::concat([
         line("Call", p.call.as_str().as_bytes()),
-        line("Name", p.name.as_bytes()),
+        line("Name", &p.name),
         line("HomeBBS", p.homebbs.as_deref().unwrap_or_default()),
-        line("QTH", p.qth.as_bytes()),
-        line("ZIP", p.zip.as_bytes()),
+        line("QTH", &p.qth),
+        line("ZIP", &p.zip),
     ])
     .into()
 }

@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: ISC
 
+use bstr::BString;
 use jiff::Timestamp;
 use urf::packet::wire::{Malformed, moment, optional_moment};
 use urf::station;
 use urf::time;
-use urf_mail::{message, octets};
+use urf_mail::message;
 use user_api::v1;
 
 use crate::auth::{Challenge, Code, Flags, Keyed, Login, Proven, Refused, Role, Roles, Token};
@@ -21,11 +22,11 @@ fn read_u16(field: &str, n: u32) -> Result<u16, Malformed> {
     u16::try_from(n).map_err(|_| Malformed::new(field, format!("{n} is more than {}", u16::MAX)))
 }
 
-fn at(at: Option<&message::At>) -> String {
-    at.map(|at| octets::lossy(at)).unwrap_or_default()
+fn at(at: Option<&message::At>) -> Vec<u8> {
+    at.map(|at| at.to_vec()).unwrap_or_default()
 }
 
-fn read_home(text: &str) -> Result<Option<message::At>, Malformed> {
+fn read_home(text: &[u8]) -> Result<Option<message::At>, Malformed> {
     if text.is_empty() { Ok(None) } else { message::At::from_wire("homebbs", text).map(Some) }
 }
 
@@ -131,10 +132,10 @@ pub(crate) fn read_accepted(accepted: &v1::Accepted) -> Result<Login, Malformed>
 pub fn profile(profile: &Profile) -> v1::Profile {
     v1::Profile {
         callsign: profile.call.to_string(),
-        name: profile.name.clone(),
+        name: profile.name.to_vec(),
         homebbs: at(profile.homebbs.as_ref()),
-        qth: profile.qth.clone(),
-        zip: profile.zip.clone(),
+        qth: profile.qth.to_vec(),
+        zip: profile.zip.to_vec(),
         expert: profile.expert,
         page_length: profile.page_len.into(),
         last_connected: profile.last_connected.map(time::wire_timestamp),
@@ -146,10 +147,10 @@ pub fn profile(profile: &Profile) -> v1::Profile {
 pub(crate) fn read_profile(profile: v1::Profile) -> Result<Profile, Malformed> {
     Ok(Profile {
         call: read_callsign("callsign", &profile.callsign)?,
-        name: profile.name,
+        name: profile.name.into(),
         homebbs: read_home(&profile.homebbs)?,
-        qth: profile.qth,
-        zip: profile.zip,
+        qth: profile.qth.into(),
+        zip: profile.zip.into(),
         expert: profile.expert,
         page_len: read_u16("page_length", profile.page_length)?,
         last_connected: optional_moment("last_connected", profile.last_connected)?,
@@ -161,10 +162,10 @@ pub(crate) fn read_profile(profile: v1::Profile) -> Result<Profile, Malformed> {
 pub(crate) fn change(operator: &station::Callsign, change: &Change) -> v1::ChangeProfileRequest {
     v1::ChangeProfileRequest {
         callsign: operator.to_string(),
-        name: change.name.clone(),
+        name: change.name.clone().map(Vec::from),
         homebbs: change.homebbs.as_ref().map(|home| at(home.as_ref())),
-        qth: change.qth.clone(),
-        zip: change.zip.clone(),
+        qth: change.qth.clone().map(Vec::from),
+        zip: change.zip.clone().map(Vec::from),
         page_length: change.page_len.map(u32::from),
         expert: change.expert,
     }
@@ -172,10 +173,10 @@ pub(crate) fn change(operator: &station::Callsign, change: &Change) -> v1::Chang
 
 pub fn read_change(request: v1::ChangeProfileRequest) -> Result<Change, Malformed> {
     Ok(Change {
-        name: request.name,
+        name: request.name.map(BString::from),
         homebbs: request.homebbs.map(|text| read_home(&text)).transpose()?,
-        qth: request.qth,
-        zip: request.zip,
+        qth: request.qth.map(BString::from),
+        zip: request.zip.map(BString::from),
         page_len: request.page_length.map(|n| read_u16("page_length", n)).transpose()?,
         expert: request.expert,
     })
@@ -184,9 +185,9 @@ pub fn read_change(request: v1::ChangeProfileRequest) -> Result<Change, Malforme
 pub(crate) fn query(query: &Query) -> v1::known_by_request::Query {
     use v1::known_by_request::Query as Asked;
     match query {
-        Query::HomeBbs(at) => Asked::Homebbs(octets::lossy(at)),
-        Query::Area(area) => Asked::Area(area.clone()),
-        Query::Zip(zip) => Asked::Zip(zip.clone()),
+        Query::HomeBbs(at) => Asked::Homebbs(at.to_vec()),
+        Query::Area(area) => Asked::Area(area.to_vec()),
+        Query::Zip(zip) => Asked::Zip(zip.to_vec()),
     }
 }
 
@@ -194,34 +195,34 @@ pub fn read_query(query: Option<v1::known_by_request::Query>) -> Result<Query, M
     use v1::known_by_request::Query as Asked;
     match query.ok_or_else(|| Malformed::absent("query"))? {
         Asked::Homebbs(at) => message::At::from_wire("homebbs", &at).map(Query::HomeBbs),
-        Asked::Area(area) => Ok(Query::Area(area)),
-        Asked::Zip(zip) => Ok(Query::Zip(zip)),
+        Asked::Area(area) => Ok(Query::Area(area.into())),
+        Asked::Zip(zip) => Ok(Query::Zip(zip.into())),
     }
 }
 
-fn said(said: &Said<String>) -> v1::Said {
+fn said<T: AsRef<[u8]>>(said: &Said<T>) -> v1::Said {
     let source = match said.source {
         Source::Profile => v1::Source::Profile,
         Source::WhitePages => v1::Source::WhitePages,
     };
-    v1::Said { value: said.value.clone(), source: source.into() }
+    v1::Said { value: said.value.as_ref().to_vec(), source: source.into() }
 }
 
-fn read_said(field: &str, said: Option<v1::Said>) -> Result<Option<Said<String>>, Malformed> {
+fn read_said(field: &str, said: Option<v1::Said>) -> Result<Option<Said<BString>>, Malformed> {
     let Some(said) = said else { return Ok(None) };
     let source = match said.source() {
         v1::Source::Unspecified => return Err(Malformed::absent("source").within(field)),
         v1::Source::Profile => Source::Profile,
         v1::Source::WhitePages => Source::WhitePages,
     };
-    Ok(Some(Said { value: said.value, source }))
+    Ok(Some(Said { value: said.value.into(), source }))
 }
 
 pub fn known(known: &Known) -> v1::Known {
     let homebbs = known
         .homebbs
         .as_ref()
-        .map(|home| Said { value: home.value.to_string(), source: home.source });
+        .map(|home| Said { value: home.value.as_bstr(), source: home.source });
     v1::Known {
         callsign: known.call.to_string(),
         name: known.name.as_ref().map(said),
@@ -274,29 +275,29 @@ pub(crate) fn update(
         callsign: call.to_string(),
         authority: authority(by).into(),
         at: Some(time::wire_timestamp(at)),
-        name: info.name.clone(),
-        homebbs: info.homebbs.as_ref().map(|at| octets::lossy(at)),
-        qth: info.qth.clone(),
-        zip: info.zip.clone(),
+        name: info.name.clone().map(Vec::from),
+        homebbs: info.homebbs.as_ref().map(|at| at.to_vec()),
+        qth: info.qth.clone().map(Vec::from),
+        zip: info.zip.clone().map(Vec::from),
     }
 }
 
 pub fn read_update(request: v1::UpdateRequest) -> Result<UpdateInfo, Malformed> {
     Ok(UpdateInfo {
-        name: request.name,
+        name: request.name.map(BString::from),
         homebbs: request
             .homebbs
             .map(|text| message::At::from_wire("homebbs", &text))
             .transpose()?,
-        qth: request.qth,
-        zip: request.zip,
+        qth: request.qth.map(BString::from),
+        zip: request.zip.map(BString::from),
     })
 }
 
 pub fn record(record: &Record) -> v1::Record {
     v1::Record {
         callsign: record.callsign.to_string(),
-        name: record.name.clone(),
+        name: record.name.to_vec(),
         authority: authority(record.wp_type).into(),
         changed: record.changed,
         seen: record.seen_count.into(),
@@ -304,13 +305,13 @@ pub fn record(record: &Record) -> v1::Record {
         last_seen: record.last_seen.map(time::wire_timestamp),
         stated: Some(v1::Whereabouts {
             homebbs: at(record.first_homebbs.as_ref()),
-            qth: record.first_qth.clone(),
-            zip: record.first_zip.clone(),
+            qth: record.first_qth.to_vec(),
+            zip: record.first_zip.to_vec(),
         }),
         heard: Some(v1::Whereabouts {
             homebbs: at(record.second_homebbs.as_ref()),
-            qth: record.second_qth.clone(),
-            zip: record.second_zip.clone(),
+            qth: record.second_qth.to_vec(),
+            zip: record.second_zip.to_vec(),
         }),
     }
 }
@@ -321,7 +322,7 @@ pub fn read_record(record: v1::Record) -> Result<Record, Malformed> {
     let heard = record.heard.unwrap_or_default();
     Ok(Record {
         callsign: read_callsign("callsign", &record.callsign)?,
-        name: record.name,
+        name: record.name.into(),
         wp_type,
         changed: record.changed,
         seen_count: read_u16("seen", record.seen)?,
@@ -329,9 +330,9 @@ pub fn read_record(record: v1::Record) -> Result<Record, Malformed> {
         last_seen: optional_moment("last_seen", record.last_seen)?,
         first_homebbs: read_home(&stated.homebbs).map_err(|e| e.within("stated"))?,
         second_homebbs: read_home(&heard.homebbs).map_err(|e| e.within("heard"))?,
-        first_zip: stated.zip,
-        second_zip: heard.zip,
-        first_qth: stated.qth,
-        second_qth: heard.qth,
+        first_zip: stated.zip.into(),
+        second_zip: heard.zip.into(),
+        first_qth: stated.qth.into(),
+        second_qth: heard.qth.into(),
     })
 }

@@ -758,14 +758,12 @@ async fn look_up(bbs: &Bbs, lookup: Lookup) -> Result<Evaluated, Diagnostic> {
             profiles.known_by(&Query::HomeBbs(bbs_call)).await,
             "Nobody here whose home BBS is that",
         ),
-        Lookup::Zip(zip) => (
-            profiles.known_by(&Query::Zip(octets::lossy(&zip))).await,
-            "Nobody here in that postal code",
-        ),
-        Lookup::Home(area) => (
-            profiles.known_by(&Query::Area(octets::lossy(&area))).await,
-            "Nobody here in that area",
-        ),
+        Lookup::Zip(zip) => {
+            (profiles.known_by(&Query::Zip(zip)).await, "Nobody here in that postal code")
+        }
+        Lookup::Home(area) => {
+            (profiles.known_by(&Query::Area(area)).await, "Nobody here in that area")
+        }
     };
     let found: Vec<profile::Known> = found.map_err(|e| store_error(&e))?;
     if found.is_empty() {
@@ -920,10 +918,7 @@ impl BbsCommands {
                 &crate::commands::users(listed, bbs.now()),
             ))),
             Self::Name(Some(name)) => {
-                let change = profile::Change {
-                    name: Some(octets::lossy(&name)),
-                    ..profile::Change::default()
-                };
+                let change = profile::Change { name: Some(name), ..profile::Change::default() };
                 change_profile(bbs, &change, "Name updated.\n").await
             }
             Self::Name(None) => {
@@ -939,20 +934,14 @@ impl BbsCommands {
                 Ok(current("HomeBBS", homebbs.as_deref().unwrap_or_default()))
             }
             Self::Qth(Some(qth)) => {
-                let change = profile::Change {
-                    qth: Some(octets::lossy(&qth)),
-                    ..profile::Change::default()
-                };
+                let change = profile::Change { qth: Some(qth), ..profile::Change::default() };
                 change_profile(bbs, &change, "QTH updated.\n").await
             }
             Self::Qth(None) => {
                 Ok(current("QTH", &bbs.profile().await.map_err(|e| store_error(&e))?.qth))
             }
             Self::Zip(Some(zip)) => {
-                let change = profile::Change {
-                    zip: Some(octets::lossy(&zip)),
-                    ..profile::Change::default()
-                };
+                let change = profile::Change { zip: Some(zip), ..profile::Change::default() };
                 change_profile(bbs, &change, "ZIP updated.\n").await
             }
             Self::Zip(None) => {

@@ -4,7 +4,7 @@
 //!
 //! Design: [white-pages](/docs/userd/design/white-pages.md)
 
-use bstr::BString;
+use bstr::{BStr, BString};
 use jiff::{SignedDuration, Timestamp};
 
 use urf::station;
@@ -17,7 +17,7 @@ pub const BROADCAST_AGE: SignedDuration = SignedDuration::from_hours(5 * 24);
 
 #[derive(Debug, PartialEq, Eq)]
 pub struct Broadcast {
-    pub body: String,
+    pub body: BString,
     pub records: Vec<wp::Record>,
 }
 
@@ -29,23 +29,29 @@ pub async fn composed(
     Ok(create_broadcast(wp.all_records().await?, max_age, now))
 }
 
-fn said_or_unknown(text: &str) -> &str {
-    if text.is_empty() { "?" } else { text }
+fn said_or_unknown(text: &[u8]) -> &[u8] {
+    if text.is_empty() { b"?" } else { text }
 }
 
-fn broadcast_line(record: &wp::Record) -> String {
+fn broadcast_line(record: &wp::Record) -> BString {
     let date = urf::time::utc(record.last_modified.unwrap_or(Timestamp::UNIX_EPOCH), "%y%m%d");
-    let zip: String = record.first_zip.split_whitespace().collect();
-    let first_name = record.name.split_whitespace().next().unwrap_or_default();
-    format!(
-        "On {date} {}/{} @ {} zip {} {} {}\r\n",
-        record.callsign,
-        record.wp_type,
-        record.first_homebbs.as_deref().unwrap_or_default(),
+    let mut zip = record.first_zip.clone();
+    zip.retain(|octet| !octet.is_ascii_whitespace());
+    let mut names = record.name.split(u8::is_ascii_whitespace);
+    let first_name = names.find(|name| !name.is_empty()).unwrap_or_default();
+    let home = record.first_homebbs.as_deref().unwrap_or_default();
+    bstr::concat([
+        format!("On {date} {}/{} @ ", record.callsign, record.wp_type).as_bytes(),
+        home,
+        b" zip ",
         said_or_unknown(&zip),
+        b" ",
         said_or_unknown(first_name),
+        b" ",
         said_or_unknown(&record.first_qth),
-    )
+        b"\r\n",
+    ])
+    .into()
 }
 
 pub fn create_broadcast(
@@ -54,14 +60,14 @@ pub fn create_broadcast(
     now: Timestamp,
 ) -> Option<Broadcast> {
     let oldest = now.checked_sub(max_age).unwrap_or(Timestamp::MIN);
-    let mut said = Broadcast { body: String::new(), records: Vec::new() };
+    let mut said = Broadcast { body: BString::default(), records: Vec::new() };
     let worth_saying = |record: &wp::Record| {
         record.changed
             && record.last_modified.is_some_and(|modified| modified >= oldest)
             && record.first_homebbs.is_some()
     };
     for record in records.into_iter().filter(worth_saying) {
-        said.body.push_str(&broadcast_line(&record));
+        said.body.extend_from_slice(&broadcast_line(&record));
         said.records.push(record);
         if said.body.len() > BROADCAST_LIMIT {
             break;
@@ -74,7 +80,7 @@ pub fn create_broadcast(
 pub fn broadcast_message(
     from: &station::Id,
     to: &urf_config::WpAddress,
-    body: &str,
+    body: &BStr,
     now: Timestamp,
 ) -> (message::New, BString) {
     let header = message::New {

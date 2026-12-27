@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: ISC
 
+use bstr::BString;
 use bytes::Bytes;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::sync::{mpsc, oneshot};
@@ -45,8 +46,9 @@ pub(super) struct Discipline {
 }
 
 impl Discipline {
-    pub(super) async fn tell(&self, text: &str) -> bool {
-        self.writer.write_str(text).await.is_ok() && self.writer.flush().await.is_ok()
+    pub(super) async fn tell(&self, text: BString) -> bool {
+        let text = Vec::from(text).into();
+        self.writer.write_text(text).await.is_ok() && self.writer.flush().await.is_ok()
     }
 
     async fn ask<T>(

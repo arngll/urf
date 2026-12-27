@@ -130,7 +130,7 @@ async fn hear(seat: Seat, writer: TtyWriter) {
         let mut told = backoff.until_ok(&what, || seat.hear()).await;
         backoff.reset();
         told.show(|text| async move {
-            writer.write_str(&text).await.is_ok() && writer.flush().await.is_ok()
+            writer.write_text(Vec::from(text).into()).await.is_ok() && writer.flush().await.is_ok()
         })
         .await;
         drop(told);

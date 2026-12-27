@@ -3,6 +3,7 @@
 use std::num::NonZeroU64;
 use std::time::Duration;
 
+use bstr::BString;
 use jiff::Timestamp;
 use tonic::transport::Channel;
 use user_api::v1;
@@ -169,19 +170,24 @@ impl Sessions {
         reply.sessions.into_iter().map(Session::try_from).collect()
     }
 
-    pub async fn tell(&self, number: Number, text: &str) -> Result<(), Error> {
-        let request = v1::TellRequest { number: number.get(), text: text.to_owned() };
+    pub async fn tell(&self, number: Number, text: impl AsRef<[u8]>) -> Result<(), Error> {
+        let request = v1::TellRequest { number: number.get(), text: text.as_ref().to_vec() };
         self.client.clone().tell(request).await?;
         Ok(())
     }
 
-    pub async fn tell_all(&self, text: &str) -> Result<u64, Error> {
-        let request = v1::TellAllRequest { text: text.to_owned() };
+    pub async fn tell_all(&self, text: impl AsRef<[u8]>) -> Result<u64, Error> {
+        let request = v1::TellAllRequest { text: text.as_ref().to_vec() };
         Ok(self.client.clone().tell_all(request).await?.into_inner().told)
     }
 
-    pub async fn tell_user(&self, user: &station::Callsign, text: &str) -> Result<u64, Error> {
-        let request = v1::TellUserRequest { callsign: user.to_string(), text: text.to_owned() };
+    pub async fn tell_user(
+        &self,
+        user: &station::Callsign,
+        text: impl AsRef<[u8]>,
+    ) -> Result<u64, Error> {
+        let callsign = user.to_string();
+        let request = v1::TellUserRequest { callsign, text: text.as_ref().to_vec() };
         Ok(self.client.clone().tell_user(request).await?.into_inner().told)
     }
 
@@ -220,17 +226,17 @@ pub struct Told {
 }
 
 impl Told {
-    pub async fn next(&mut self) -> Result<Option<String>, Error> {
+    pub async fn next(&mut self) -> Result<Option<BString>, Error> {
         match self.events.message().await? {
             None => Ok(None),
             Some(v1::SessionEvent { event: Some(v1::session_event::Event::Told(told)) }) => {
-                Ok(Some(told.text))
+                Ok(Some(told.text.into()))
             }
             Some(_) => Err(Error::Malformed("session event")),
         }
     }
 
-    pub async fn show<F: Future<Output = bool>>(&mut self, mut write: impl FnMut(String) -> F) {
+    pub async fn show<F: Future<Output = bool>>(&mut self, mut write: impl FnMut(BString) -> F) {
         loop {
             match self.next().await {
                 Ok(Some(text)) => {

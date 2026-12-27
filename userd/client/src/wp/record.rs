@@ -8,8 +8,8 @@
 //! Inferred/Guessed updates only modify the secondary copy.
 //! The secondary is promoted to primary after 30 days of stability.
 
+use bstr::BString;
 use jiff::Timestamp;
-use serde::{Deserialize, Serialize};
 
 use urf_mail::{message, octets};
 
@@ -19,9 +19,7 @@ use urf::station;
 ///
 /// Type hierarchy: User > Inferred > Guessed.
 /// Derived order matters: Guessed < Inferred < User.
-#[derive(
-    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, strum::IntoStaticStr,
-)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, strum::IntoStaticStr)]
 pub enum Type {
     /// Guessed from context (lowest authority).
     Guessed,
@@ -77,10 +75,10 @@ pub fn callsign(text: impl AsRef<[u8]>) -> Option<station::Callsign> {
 /// Uses dual-copy semantics: User-type updates overwrite both copies,
 /// while Inferred/Guessed updates only modify the secondary copy.
 /// The secondary is promoted to primary after 30 days of stability.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Record {
     pub callsign: station::Callsign,
-    pub name: String,
+    pub name: BString,
     pub wp_type: Type,
     /// Whether this record has changed and needs propagation.
     pub changed: bool,
@@ -91,19 +89,17 @@ pub struct Record {
     /// Last time this call was seen active.
     pub last_seen: Option<Timestamp>,
     /// Primary home BBS (stable, promoted from secondary).
-    #[serde(with = "message::blank_or")]
     pub first_homebbs: Option<message::At>,
     /// Secondary home BBS (updated by I/G, promoted after 30 days).
-    #[serde(with = "message::blank_or")]
     pub second_homebbs: Option<message::At>,
     /// Primary ZIP code.
-    pub first_zip: String,
+    pub first_zip: BString,
     /// Secondary ZIP code.
-    pub second_zip: String,
+    pub second_zip: BString,
     /// Primary QTH (location).
-    pub first_qth: String,
+    pub first_qth: BString,
     /// Secondary QTH.
-    pub second_qth: String,
+    pub second_qth: BString,
 }
 
 impl Record {
@@ -111,7 +107,7 @@ impl Record {
     pub fn new(callsign: station::Callsign) -> Self {
         Self {
             callsign,
-            name: String::new(),
+            name: BString::default(),
             wp_type: Type::Guessed,
             changed: false,
             seen_count: 0,
@@ -119,10 +115,10 @@ impl Record {
             last_seen: None,
             first_homebbs: None,
             second_homebbs: None,
-            first_zip: String::new(),
-            second_zip: String::new(),
-            first_qth: String::new(),
-            second_qth: String::new(),
+            first_zip: BString::default(),
+            second_zip: BString::default(),
+            first_qth: BString::default(),
+            second_qth: BString::default(),
         }
     }
 
@@ -134,10 +130,10 @@ impl Record {
 /// Information in a WP update (partial — only non-None fields applied).
 #[derive(Debug, Clone, Default)]
 pub struct UpdateInfo {
-    pub name: Option<String>,
+    pub name: Option<BString>,
     pub homebbs: Option<message::At>,
-    pub qth: Option<String>,
-    pub zip: Option<String>,
+    pub qth: Option<BString>,
+    pub zip: Option<BString>,
 }
 
 #[cfg(test)]

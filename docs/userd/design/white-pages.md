@@ -15,15 +15,16 @@ information is.
 A home BBS in a profile, a White Pages record or an update is an
 `Option<message::At>`.  Input is normalized where it enters the program:
 an address that is present becomes a `message::At`, and a missing one
-becomes `None`.  JSON and SQLite store an empty string for a missing
-address, and the `?` in a broadcast becomes `None` when it is parsed.
-The store writes these columns from the type, so a stored home BBS that is
-neither empty nor an address means that the row is damaged.  Reading the
-row, in the profiles or in the White Pages, is then an error that names
-the callsign and the column.  It is not read as no home BBS, because the
-next change to the row would then write that back and lose what was there.
-An update with no home BBS leaves both copies of the existing one (see
-below) alone.  Lookup and routing use the typed address directly.
+becomes `None`.  The store writes an empty value for a missing address,
+and the `?` in a broadcast becomes `None` when it is parsed.  The store
+writes these columns from the type, so a stored home BBS that is neither
+empty nor an address means that the row is damaged.  Reading the row, in
+the profiles or in the White Pages, is then an error that names the
+callsign and the column.  It is not read as no home BBS, because the
+next change to the row would then write that back and lose what was
+there.  An update with no home BBS leaves both copies of the existing
+one (see below) alone.  Lookup and routing use the typed address
+directly.
 
 Deserializing a standalone `message::At` uses the same constructor,
 which trims and uppercases an address and rejects a blank value or one
@@ -98,13 +99,17 @@ Dan Cross at SW1A 1AA is thus `SW1A1AA Dan`.  If the line had the whole
 name, a reader would take the rest of it for the start of the QTH.  The
 record and the profile keep both as they were given.
 
-A QTH is one line of text, but a user's command and a line that a partner
-sent can have a carriage return in it, and a reader of the broadcast that
-ends a line at a carriage return would take what follows for a line about
-another station.  `userd` therefore puts a space in place of each control
-character of a QTH (`urf_mail::one_line`, the rule for a subject) when it
-takes a change to a profile or an update to a record, and what it keeps
-can be written as it is.
+The name, the QTH, the postal code and the home BBS are kept, compared
+and passed on as the octets a station or a user gave them
+([octets](../../design/octets.md)), and a broadcast has them as they
+are.  A name and a QTH are each one line of text, but a user's command
+and a line that a partner sent can have a carriage return in it, and a
+reader of the broadcast that ends a line at a carriage return would take
+what follows for a line about another station.  `userd` therefore puts a
+space in place of each control character of either
+(`urf_mail::octets::one_line`, the rule for a subject) when it takes a
+change to a profile or an update to a record, and what it keeps can be
+written as it is.
 
 A broadcast stops at a hundred thousand octets, and the records it did
 not reach are left for the next one.  The format of the line is fixed,
@@ -172,10 +177,12 @@ The White Pages records are in the profile database, in the table
 `userd::store::profile::Handle::white_pages` returns the White Pages
 handle on it.  An `I` lookup, whether of a callsign
 (`userd_client::profile::Handle::known`) or by home BBS, area or ZIP
-(`known_by`), can therefore be one query over both tables.  The query makes one row for each station that has a
-profile or a record, and takes each field from the profile if the
-profile has it, and otherwise from the record's primary copy.  What a
-station said about itself in its profile is thus used in preference to
-what was heard about it, one field at a time.  A lookup of a callsign
-picks that station's row, and the other lookups pick the rows whose home
-BBS or postal code matches, in callsign order.
+(`known_by`), can therefore be one query over both tables.  The query
+makes one row for each station that has a profile or a record, and takes
+each field from the profile if the profile has it, and otherwise from
+the record's primary copy.  What a station said about itself in its
+profile is thus used in preference to what was heard about it, one field
+at a time.  A lookup of a callsign picks that station's row, and the
+other lookups pick the rows whose home BBS or postal code matches, in
+callsign order.  Upper and lower case of an ASCII letter are the same
+there, and any other octet matches only itself.

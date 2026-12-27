@@ -73,11 +73,12 @@ is known of a callsign is read from both.  How a White Pages record is
 updated and promoted is described in
 [white-pages](white-pages.md).
 
-A profile has the user's name, home BBS, location and postal code,
-whether they want terse prompts, how many lines make a page, when they
-first and last connected, and how many times they have.  Which messages a
-user has seen is not in it.  That is a fact about messages, and
-`messagesd` keeps it ([sequences](../../messagesd/design/sequences.md)).
+A profile has the user's name, home BBS, location and postal code, which
+are the octets the user gave ([octets](../../design/octets.md)), whether
+they want terse prompts, how many lines make a page, when they first and
+last connected, and how many times they have.  Which messages a user has
+seen is not in it.  That is a fact about messages, and `messagesd` keeps
+it ([sequences](../../messagesd/design/sequences.md)).
 
 ## Passwords
 

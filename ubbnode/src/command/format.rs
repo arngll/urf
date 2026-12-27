@@ -186,10 +186,10 @@ impl ResponseFormat for command::WpResult {
                 };
                 bstr::concat([
                     format!("WP Record for {}:\n  Type: {}\n", rec.id, rec.wp_type).into(),
-                    known("Name", rec.name.as_bytes()),
+                    known("Name", &rec.name),
                     known("Home BBS", rec.homebbs.as_deref().unwrap_or_default()),
-                    known("QTH", rec.qth.as_bytes()),
-                    known("ZIP", rec.zip.as_bytes()),
+                    known("QTH", &rec.qth),
+                    known("ZIP", &rec.zip),
                     format!("  Seen: {} times\n", rec.seen_count).into(),
                 ])
                 .into()

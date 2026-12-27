@@ -9,12 +9,14 @@ use std::path::Path;
 use urf_store::actor::Reader;
 use urf_store::column_usize;
 
+use bstr::{BString, ByteSlice};
 use urf_mail::message;
+use urf_mail::octets::one_line;
 use userd_client::profile::Query;
 use userd_client::{profile, wp};
 
 use jiff::Timestamp;
-use rusqlite::{OptionalExtension, Transaction, params, params_from_iter};
+use rusqlite::{OptionalExtension, Transaction, params};
 use urf::station;
 
 use urf_store::error::StoreError;
@@ -22,7 +24,7 @@ use urf_store::parse_db_timestamp;
 
 use crate::store::schema;
 use crate::store::wp::do_update;
-use crate::store::{read_homebbs, written_homebbs};
+use crate::store::{octets, read_homebbs, written_homebbs};
 use urf_store::actor::{DbActor, Syncs};
 
 /// Handle to the SQLite profile store.
@@ -135,13 +137,13 @@ fn row_to_profile(row: &rusqlite::Row<'_>) -> rusqlite::Result<profile::Profile>
             format!("profile call {call:?}: {e}").into(),
         )
     })?;
-    let homebbs = read_homebbs(&call, "homebbs", &row.get::<_, String>("homebbs")?)?;
+    let homebbs = read_homebbs(&call, "homebbs", octets(row, "homebbs")?.as_bstr())?;
     Ok(profile::Profile {
         call,
-        name: row.get("name")?,
+        name: octets(row, "name")?,
         homebbs,
-        qth: row.get("qth")?,
-        zip: row.get("zip")?,
+        qth: octets(row, "qth")?,
+        zip: octets(row, "zip")?,
         expert: row.get("expert")?,
         page_len: row.get("page_len")?,
         last_connected: match row.get::<_, String>("last_connected")?.as_str() {
@@ -190,10 +192,10 @@ fn upsert_profile(conn: &Transaction<'_>, p: &profile::Profile) -> Result<(), St
     )?
     .execute(params![
         p.call.as_str(),
-        p.name,
+        p.name.as_slice(),
         written_homebbs(p.homebbs.as_ref()),
-        p.qth,
-        p.zip,
+        p.qth.as_slice(),
+        p.zip.as_slice(),
         p.expert,
         i64::from(p.page_len),
         p.last_connected.map_or_else(String::new, |at| at.to_string()),
@@ -210,7 +212,8 @@ fn do_change(
     now: Timestamp,
 ) -> Result<(), StoreError> {
     let profile::Change { name, homebbs, qth, zip, page_len, expert } = change;
-    let qth = qth.map(|qth| urf_mail::octets::one_line(&qth).to_string());
+    let name = name.map(one_line);
+    let qth = qth.map(one_line);
     let anything_offered = name.is_some() || homebbs.is_some() || qth.is_some() || zip.is_some();
     let offered = wp::UpdateInfo {
         name: name.clone(),
@@ -238,19 +241,19 @@ fn do_change(
 
 const KNOWN: &str = "\
     SELECT p.call AS call, \
-        iif(p.name = '', ifnull(w.name, ''), p.name) AS name, \
-        p.name = '' AS name_heard, \
-        iif(p.homebbs = '', \
-            ifnull(iif(w.first_homebbs = '', w.second_homebbs, w.first_homebbs), ''), \
+        iif(p.name = x'', ifnull(w.name, x''), p.name) AS name, \
+        p.name = x'' AS name_heard, \
+        iif(p.homebbs = x'', \
+            ifnull(iif(w.first_homebbs = x'', w.second_homebbs, w.first_homebbs), x''), \
             p.homebbs) AS homebbs, \
-        p.homebbs = '' AS homebbs_heard, \
-        iif(p.qth = '', ifnull(w.first_qth, ''), p.qth) AS qth, \
-        p.qth = '' AS qth_heard, \
-        iif(p.zip = '', ifnull(w.first_zip, ''), p.zip) AS zip, \
-        p.zip = '' AS zip_heard \
+        p.homebbs = x'' AS homebbs_heard, \
+        iif(p.qth = x'', ifnull(w.first_qth, x''), p.qth) AS qth, \
+        p.qth = x'' AS qth_heard, \
+        iif(p.zip = x'', ifnull(w.first_zip, x''), p.zip) AS zip, \
+        p.zip = x'' AS zip_heard \
     FROM profiles p LEFT JOIN wp_records w ON w.callsign = p.call \
     UNION ALL \
-    SELECT callsign, name, 1, iif(first_homebbs = '', second_homebbs, first_homebbs), 1, \
+    SELECT callsign, name, 1, iif(first_homebbs = x'', second_homebbs, first_homebbs), 1, \
         first_qth, 1, first_zip, 1 \
     FROM wp_records WHERE callsign NOT IN (SELECT call FROM profiles)";
 
@@ -264,24 +267,21 @@ fn do_known(
 }
 
 fn do_known_by(conn: &Reader<'_>, query: &Query) -> Result<Vec<profile::Known>, StoreError> {
-    const HOME_BBS: &str = r"(homebbs = ?1 COLLATE NOCASE OR homebbs LIKE ?2 ESCAPE '\')";
-    let (matches, values) = match query {
-        Query::HomeBbs(at) => {
-            let at = written_homebbs(Some(at));
-            let under = format!("{}.%", like_literal(&at));
-            (HOME_BBS, vec![at, under])
-        }
-        Query::Area(area) => (HOME_BBS, vec![area.clone(), format!("%.{}", like_literal(area))]),
-        Query::Zip(code) => ("zip = ?1 COLLATE NOCASE", vec![code.clone()]),
+    let (matches, value) = match query {
+        Query::HomeBbs(at) => (
+            "homebbs = ?1 OR substr(homebbs, 1, length(?1) + 1) = CAST(?1 || '.' AS BLOB)",
+            at.to_vec(),
+        ),
+        Query::Area(area) => (
+            "homebbs = ?1 OR substr(homebbs, -(length(?1) + 1)) = CAST('.' || ?1 AS BLOB)",
+            area.to_ascii_uppercase(),
+        ),
+        Query::Zip(code) => ("CAST(upper(zip) AS BLOB) = ?1", code.to_ascii_uppercase()),
     };
     let sql = format!("SELECT * FROM ({KNOWN}) WHERE {matches} ORDER BY call");
     let mut stmt = conn.prepare_cached(&sql)?;
-    let rows = stmt.query_map(params_from_iter(values), row_to_known)?;
+    let rows = stmt.query_map(params![value], row_to_known)?;
     Ok(rows.collect::<Result<Vec<_>, _>>()?)
-}
-
-fn like_literal(text: &str) -> String {
-    text.replace('\\', r"\\").replace('%', r"\%").replace('_', r"\_")
 }
 
 fn row_to_known(row: &rusqlite::Row<'_>) -> rusqlite::Result<profile::Known> {
@@ -290,7 +290,7 @@ fn row_to_known(row: &rusqlite::Row<'_>) -> rusqlite::Result<profile::Known> {
         .parse::<station::Callsign>()
         .map_err(|e| urf_store::error::corrupt(format!("callsign {call:?}: {e}")))?;
     let homebbs = match said(row, "homebbs", "homebbs_heard")? {
-        Some(home) => read_homebbs(&call, "homebbs", &home.value)?
+        Some(home) => read_homebbs(&call, "homebbs", home.value.as_bstr())?
             .map(|value| profile::Said { value, source: home.source }),
         None => None,
     };
@@ -307,8 +307,8 @@ fn said(
     row: &rusqlite::Row<'_>,
     field: &str,
     heard: &str,
-) -> rusqlite::Result<Option<profile::Said<String>>> {
-    let value: String = row.get(field)?;
+) -> rusqlite::Result<Option<profile::Said<BString>>> {
+    let value = octets(row, field)?;
     if value.is_empty() {
         return Ok(None);
     }

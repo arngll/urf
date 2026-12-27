@@ -3,6 +3,7 @@
 use std::collections::BTreeMap;
 use std::num::NonZeroU64;
 
+use bstr::{BStr, BString, ByteSlice};
 use tokio::sync::mpsc::error::TrySendError;
 use tokio::sync::{mpsc, oneshot};
 
@@ -53,10 +54,10 @@ enum Command {
     Doing(Number, String, Lines, Reply<()>),
     Placed(Number, Placed, Reply<Token>),
     CallEnded(Number, Token, Reply<()>),
-    Tell(Number, String, Reply<()>),
-    Hear(Number, Reply<mpsc::Receiver<String>>),
-    TellAll(String, Reply<usize>),
-    TellUser(station::Callsign, String, Reply<usize>),
+    Tell(Number, BString, Reply<()>),
+    Hear(Number, Reply<mpsc::Receiver<BString>>),
+    TellAll(BString, Reply<usize>),
+    TellUser(station::Callsign, BString, Reply<usize>),
     Drain(Reply<Draining>),
 }
 
@@ -80,7 +81,7 @@ struct Occupancy {
 pub(crate) struct Seat {
     table: Table,
     occupancy: Occupancy,
-    told: mpsc::Receiver<String>,
+    told: mpsc::Receiver<BString>,
 }
 
 impl Seat {
@@ -88,7 +89,7 @@ impl Seat {
         self.occupancy.number
     }
 
-    pub(crate) async fn told(&mut self) -> Option<String> {
+    pub(crate) async fn told(&mut self) -> Option<BString> {
         self.told.recv().await
     }
 }
@@ -145,22 +146,22 @@ impl Table {
         self.ask(|reply| Command::CallEnded(number, token, reply)).await
     }
 
-    pub(crate) async fn tell(&self, number: Number, text: String) -> Result<(), Refused> {
+    pub(crate) async fn tell(&self, number: Number, text: BString) -> Result<(), Refused> {
         self.ask(|reply| Command::Tell(number, text, reply)).await
     }
 
-    pub(crate) async fn hear(&self, number: Number) -> Result<mpsc::Receiver<String>, Refused> {
+    pub(crate) async fn hear(&self, number: Number) -> Result<mpsc::Receiver<BString>, Refused> {
         self.ask(|reply| Command::Hear(number, reply)).await
     }
 
-    pub(crate) async fn tell_all(&self, text: String) -> Result<usize, Refused> {
+    pub(crate) async fn tell_all(&self, text: BString) -> Result<usize, Refused> {
         self.ask(|reply| Command::TellAll(text, reply)).await
     }
 
     pub(crate) async fn tell_user(
         &self,
         user: station::Callsign,
-        text: String,
+        text: BString,
     ) -> Result<usize, Refused> {
         self.ask(|reply| Command::TellUser(user, text, reply)).await
     }
@@ -204,10 +205,10 @@ async fn keep(mut entries: Entries, mut commands: mpsc::UnboundedReceiver<Comman
                 let _ = reply.send(entries.hear(number));
             }
             Command::TellAll(text, reply) => {
-                let _ = reply.send(Ok(entries.tell_all(&text)));
+                let _ = reply.send(Ok(entries.tell_all(text.as_bstr())));
             }
             Command::TellUser(user, text, reply) => {
-                let _ = reply.send(Ok(entries.tell_user(user, &text)));
+                let _ = reply.send(Ok(entries.tell_user(user, text.as_bstr())));
             }
             Command::Drain(reply) => {
                 let _ = reply.send(Ok(entries.drain()));
@@ -218,8 +219,8 @@ async fn keep(mut entries: Entries, mut commands: mpsc::UnboundedReceiver<Comman
 }
 
 struct Hearing {
-    tell: mpsc::Sender<String>,
-    unheard: Option<mpsc::Receiver<String>>,
+    tell: mpsc::Sender<BString>,
+    unheard: Option<mpsc::Receiver<BString>>,
 }
 
 impl Hearing {
@@ -228,7 +229,7 @@ impl Hearing {
         Self { tell, unheard: Some(told) }
     }
 
-    fn hear(&mut self) -> mpsc::Receiver<String> {
+    fn hear(&mut self) -> mpsc::Receiver<BString> {
         self.unheard.take().unwrap_or_else(|| {
             let (tell, told) = mpsc::channel(TOLD);
             self.tell = tell;
@@ -259,7 +260,7 @@ struct Entry {
     call: Option<Token>,
     shown: Shown,
     lines: Lines,
-    holder: mpsc::Sender<String>,
+    holder: mpsc::Sender<BString>,
 }
 
 struct Numbers {
@@ -327,7 +328,7 @@ impl Entries {
     async fn enter(
         &mut self,
         opening: Opening,
-    ) -> Result<(Occupancy, mpsc::Receiver<String>), Refused> {
+    ) -> Result<(Occupancy, mpsc::Receiver<BString>), Refused> {
         if self.draining.is_some() {
             return Err(Refused::ShuttingDown);
         }
@@ -415,7 +416,7 @@ impl Entries {
         Ok(())
     }
 
-    fn tell(&mut self, number: Number, text: String) -> Result<(), Refused> {
+    fn tell(&mut self, number: Number, text: BString) -> Result<(), Refused> {
         let entry = self.entry(number)?;
         if entry.lines == Lines::Refused {
             return Err(Refused::Transferring);
@@ -431,15 +432,15 @@ impl Entries {
         })
     }
 
-    fn tell_all(&mut self, text: &str) -> usize {
+    fn tell_all(&mut self, text: &BStr) -> usize {
         self.tell_each(|_| true, text)
     }
 
-    fn tell_user(&mut self, user: station::Callsign, text: &str) -> usize {
+    fn tell_user(&mut self, user: station::Callsign, text: &BStr) -> usize {
         self.tell_each(|session| session.caller.callsign() == user, text)
     }
 
-    fn tell_each(&mut self, which: impl Fn(&Session) -> bool, text: &str) -> usize {
+    fn tell_each(&mut self, which: impl Fn(&Session) -> bool, text: &BStr) -> usize {
         let sessions = self.sessions.values().map(|entry| &entry.session);
         let numbers: Vec<Number> =
             sessions.filter(|session| which(session)).map(|session| session.number).collect();
@@ -467,7 +468,7 @@ impl Entries {
         }
     }
 
-    fn hear(&mut self, number: Number) -> Result<mpsc::Receiver<String>, Refused> {
+    fn hear(&mut self, number: Number) -> Result<mpsc::Receiver<BString>, Refused> {
         match &mut self.entry(number)?.shown {
             Shown::Nowhere => Err(Refused::NoTerminal),
             Shown::ByHolder => Err(Refused::HeldElsewhere),

@@ -316,10 +316,10 @@ async fn handle_user_detail(
     let charset = &state.station.config.mail_charset();
     let user = pages::UserDetail {
         call: p.call,
-        name: p.name,
+        name: decoded(&p.name, charset).into_owned(),
         homebbs: decoded(p.homebbs.as_deref().unwrap_or_default(), charset).into_owned(),
-        qth: p.qth,
-        zip: p.zip,
+        qth: decoded(&p.qth, charset).into_owned(),
+        zip: decoded(&p.zip, charset).into_owned(),
         page_len: p.page_len,
         roles: account.roles,
         is_expert: p.expert,
@@ -369,10 +369,10 @@ impl UserSaveForm {
     fn into_writes(self, homebbs: Option<message::At>) -> Vec<UserWrite> {
         let (roles, flags) = (self.roles(), self.flags());
         let mut writes = vec![UserWrite::Profile(Change {
-            name: Some(self.name),
+            name: Some(self.name.into()),
             homebbs: Some(homebbs),
-            qth: Some(self.qth),
-            zip: Some(self.zip),
+            qth: Some(self.qth.into()),
+            zip: Some(self.zip.into()),
             page_len: Some(self.page_len),
             expert: Some(self.expert.is_some()),
         })];

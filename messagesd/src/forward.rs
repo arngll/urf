@@ -210,7 +210,7 @@ impl ForwardTask {
         let bulletins = wp_config
             .broadcast_to
             .iter()
-            .map(|to| broadcast::broadcast_message(&self.my_id, to, &said.body, now))
+            .map(|to| broadcast::broadcast_message(&self.my_id, to, said.body.as_ref(), now))
             .collect();
         let created = match self.messages.create_messages(bulletins) {
             Ok(created) => created,
@@ -485,7 +485,7 @@ impl ForwardTask {
         let id = local.id;
         let sessions = self.sessions.clone();
         tokio::spawn(async move {
-            if let Err(e) = sessions.tell_user(&user, &octets::lossy(&text)).await {
+            if let Err(e) = sessions.tell_user(&user, &text).await {
                 log::info!("Forward: {user} is not told of message {id}: {e}");
             }
         });

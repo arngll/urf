@@ -6,29 +6,27 @@
 //! These are pure data types: password hashing and verification live
 //! in `userd`.
 
+use bstr::BString;
 use jiff::Timestamp;
-use serde::{Deserialize, Serialize};
 
 use urf_mail::message;
 
 use urf::station;
 
 /// A user profile stored in the profile database.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Profile {
     /// Callsign of the user.
     pub call: station::Callsign,
     /// User's real name.
-    pub name: String,
+    pub name: BString,
     /// Home BBS hierarchical address (e.g. "VK2RZA.NSW.AUS.OC").
-    #[serde(with = "message::blank_or")]
     pub homebbs: Option<message::At>,
     /// Location (QTH).
-    pub qth: String,
+    pub qth: BString,
     /// ZIP/postal code.
-    pub zip: String,
+    pub zip: BString,
     /// Whether this user wants terse prompts.
-    #[serde(default)]
     pub expert: bool,
     /// Lines per page for output (0 = no paging).
     pub page_len: u16,
@@ -37,7 +35,6 @@ pub struct Profile {
     /// Account creation time.
     pub created: Timestamp,
     /// Inbound connection count.
-    #[serde(default)]
     pub connects_in: u32,
 }
 
@@ -46,10 +43,10 @@ impl Profile {
     pub fn new(operator: &station::Callsign, now: Timestamp) -> Self {
         Self {
             call: *operator,
-            name: String::new(),
+            name: BString::default(),
             homebbs: None,
-            qth: String::new(),
-            zip: String::new(),
+            qth: BString::default(),
+            zip: BString::default(),
             expert: false,
             page_len: 20,
             last_connected: None,
@@ -61,10 +58,10 @@ impl Profile {
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Change {
-    pub name: Option<String>,
+    pub name: Option<BString>,
     pub homebbs: Option<Option<message::At>>,
-    pub qth: Option<String>,
-    pub zip: Option<String>,
+    pub qth: Option<BString>,
+    pub zip: Option<BString>,
     pub page_len: Option<u16>,
     pub expert: Option<bool>,
 }
@@ -72,17 +69,17 @@ pub struct Change {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Query {
     HomeBbs(message::At),
-    Area(String),
-    Zip(String),
+    Area(BString),
+    Zip(BString),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Known {
     pub call: station::Callsign,
-    pub name: Option<Said<String>>,
+    pub name: Option<Said<BString>>,
     pub homebbs: Option<Said<message::At>>,
-    pub qth: Option<Said<String>>,
-    pub zip: Option<Said<String>>,
+    pub qth: Option<Said<BString>>,
+    pub zip: Option<Said<BString>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

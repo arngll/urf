@@ -2,6 +2,7 @@
 
 use std::pin::Pin;
 
+use bstr::BString;
 use futures_util::{Stream, StreamExt};
 use tokio::sync::mpsc;
 use tonic::{Request, Response, Status};
@@ -45,14 +46,14 @@ fn event(event: Event) -> v1::SessionEvent {
 
 async fn told(mut seat: Seat) -> Option<(v1::SessionEvent, Seat)> {
     let text = seat.told().await?;
-    Some((event(Event::Told(v1::Told { text })), seat))
+    Some((event(Event::Told(v1::Told { text: text.into() })), seat))
 }
 
 async fn heard(
-    mut lines: mpsc::Receiver<String>,
-) -> Option<(v1::SessionEvent, mpsc::Receiver<String>)> {
+    mut lines: mpsc::Receiver<BString>,
+) -> Option<(v1::SessionEvent, mpsc::Receiver<BString>)> {
     let text = lines.recv().await?;
-    Some((event(Event::Told(v1::Told { text })), lines))
+    Some((event(Event::Told(v1::Told { text: text.into() })), lines))
 }
 
 type Streamed<T> = Pin<Box<dyn Stream<Item = Result<T, Status>> + Send>>;
@@ -118,7 +119,7 @@ impl v1::sessions_server::Sessions for Sessions {
         request: Request<v1::TellRequest>,
     ) -> Result<Response<v1::TellReply>, Status> {
         let request = request.into_inner();
-        self.table.tell(number(request.number)?, request.text).await?;
+        self.table.tell(number(request.number)?, request.text.into()).await?;
         Ok(Response::new(v1::TellReply {}))
     }
 
@@ -160,7 +161,7 @@ impl v1::sessions_server::Sessions for Sessions {
         &self,
         request: Request<v1::TellAllRequest>,
     ) -> Result<Response<v1::TellAllReply>, Status> {
-        let told = self.table.tell_all(request.into_inner().text).await?;
+        let told = self.table.tell_all(request.into_inner().text.into()).await?;
         Ok(Response::new(v1::TellAllReply { told: told as u64 }))
     }
 
@@ -170,7 +171,7 @@ impl v1::sessions_server::Sessions for Sessions {
     ) -> Result<Response<v1::TellUserReply>, Status> {
         let v1::TellUserRequest { callsign, text } = request.into_inner();
         let user = well_formed(read_callsign("callsign", &callsign))?;
-        let told = self.table.tell_user(user, text).await?;
+        let told = self.table.tell_user(user, text.into()).await?;
         Ok(Response::new(v1::TellUserReply { told: told as u64 }))
     }
 

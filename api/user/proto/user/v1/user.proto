@@ -97,7 +97,7 @@ message Opened {
 }
 
 message Told {
-  string text = 1;
+  bytes text = 1;
 }
 
 message HangUpRequest {
@@ -148,7 +148,7 @@ message DoingReply {}
 
 message TellRequest {
   uint64 number = 1;
-  string text = 2;
+  bytes text = 2;
 }
 
 message TellReply {}
@@ -174,7 +174,7 @@ message CallEndedRequest {
 message CallEndedReply {}
 
 message TellAllRequest {
-  string text = 1;
+  bytes text = 1;
 }
 
 message TellAllReply {
@@ -183,7 +183,7 @@ message TellAllReply {
 
 message TellUserRequest {
   string callsign = 1;
-  string text = 2;
+  bytes text = 2;
 }
 
 message TellUserReply {
@@ -340,10 +340,10 @@ message SetSshKeysReply {}
 
 message Profile {
   string callsign = 1;
-  string name = 2;
-  string homebbs = 3;
-  string qth = 4;
-  string zip = 5;
+  bytes name = 2;
+  bytes homebbs = 3;
+  bytes qth = 4;
+  bytes zip = 5;
   bool expert = 6;
   uint32 page_length = 7;
   google.protobuf.Timestamp last_connected = 8;
@@ -361,10 +361,10 @@ message GetProfileReply {
 
 message ChangeProfileRequest {
   string callsign = 1;
-  optional string name = 2;
-  optional string homebbs = 3;
-  optional string qth = 4;
-  optional string zip = 5;
+  optional bytes name = 2;
+  optional bytes homebbs = 3;
+  optional bytes qth = 4;
+  optional bytes zip = 5;
   optional uint32 page_length = 6;
   optional bool expert = 7;
 }
@@ -400,9 +400,9 @@ message FindKnownReply {
 
 message KnownByRequest {
   oneof query {
-    string homebbs = 1;
-    string area = 2;
-    string zip = 3;
+    bytes homebbs = 1;
+    bytes area = 2;
+    bytes zip = 3;
   }
 }
 
@@ -417,7 +417,7 @@ enum Source {
 }
 
 message Said {
-  string value = 1;
+  bytes value = 1;
   Source source = 2;
 }
 
@@ -437,14 +437,14 @@ enum Authority {
 }
 
 message Whereabouts {
-  string homebbs = 1;
-  string qth = 2;
-  string zip = 3;
+  bytes homebbs = 1;
+  bytes qth = 2;
+  bytes zip = 3;
 }
 
 message Record {
   string callsign = 1;
-  string name = 2;
+  bytes name = 2;
   Authority authority = 3;
   bool changed = 4;
   uint32 seen = 5;
@@ -466,10 +466,10 @@ message UpdateRequest {
   string callsign = 1;
   Authority authority = 2;
   google.protobuf.Timestamp at = 3;
-  optional string name = 4;
-  optional string homebbs = 5;
-  optional string qth = 6;
-  optional string zip = 7;
+  optional bytes name = 4;
+  optional bytes homebbs = 5;
+  optional bytes qth = 6;
+  optional bytes zip = 7;
 }
 
 message UpdateReply {

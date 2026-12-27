@@ -15,6 +15,7 @@ test-util = ["urf/test-util", "userd-client/test-util"]
 [dependencies]
 anyhow.workspace = true
 argon2.workspace = true
+bstr.workspace = true
 data-encoding.workspace = true
 futures-util.workspace = true
 hmac.workspace = true

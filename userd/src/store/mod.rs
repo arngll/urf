@@ -10,8 +10,9 @@ mod processes_tests;
 
 use std::path::Path;
 
+use bstr::{BStr, BString};
 use urf::station;
-use urf_mail::{message, octets};
+use urf_mail::message;
 use urf_store::error::corrupt;
 use urf_store::{StoreError, db_path, opened};
 
@@ -42,14 +43,18 @@ impl Stores {
     }
 }
 
-fn written_homebbs(at: Option<&message::At>) -> String {
-    at.map(|at| octets::lossy(at)).unwrap_or_default()
+fn written_homebbs(at: Option<&message::At>) -> &[u8] {
+    at.map_or(b"", |at| at.as_bstr())
+}
+
+fn octets(row: &rusqlite::Row<'_>, column: &str) -> rusqlite::Result<BString> {
+    row.get::<_, Vec<u8>>(column).map(BString::from)
 }
 
 fn read_homebbs(
     call: &station::Callsign,
     column: &str,
-    text: &str,
+    text: &BStr,
 ) -> rusqlite::Result<Option<message::At>> {
     message::blank_or::parse(text)
         .map_err(|_| corrupt(format!("{call}: {column}: {text:?} is not a BBS")))

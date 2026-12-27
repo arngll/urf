@@ -19,6 +19,7 @@ use winnow::error::ContextError;
 use winnow::prelude::*;
 use winnow::token::rest;
 
+use bstr::BString;
 use futures_util::StreamExt;
 use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt};
 use tokio_util::codec::{Framed, LinesCodec};
@@ -64,9 +65,12 @@ struct OnlineUser {
 
 /// Format the Finger response for a user: their profile and whether they
 /// are online, or a line that says there is no such user.
-fn format_user_response(node_id: &station::Id, found: Option<(&profile::Profile, bool)>) -> String {
+fn format_user_response(
+    node_id: &station::Id,
+    found: Option<(&profile::Profile, bool)>,
+) -> BString {
     let Some((profile, online)) = found else {
-        return "User not found.\r\n".to_string();
+        return "User not found.\r\n".into();
     };
 
     let last_on = match profile.last_connected {
@@ -76,22 +80,17 @@ fn format_user_response(node_id: &station::Id, found: Option<(&profile::Profile,
 
     let status = if online { "Online" } else { "Offline" };
 
-    let mut out = String::new();
-    let _ = writeln!(out, "[{call}] at {node_id}", call = profile.call);
-    if !profile.name.is_empty() {
-        let _ = writeln!(out, "Name:     {}", profile.name);
-    }
-    if !profile.qth.is_empty() {
-        let _ = writeln!(out, "QTH:      {}", profile.qth);
-    }
-    if let Some(homebbs) = &profile.homebbs {
-        let _ = writeln!(out, "Home BBS: {}", octets::lossy(homebbs));
-    }
-    let _ = writeln!(out, "Last on:  {last_on}");
-    let _ = writeln!(out, "Status:   {status}");
-
-    // Convert to CRLF for the wire.
-    out.replace('\n', "\r\n")
+    let known = |label: &str, text: &[u8]| {
+        if text.is_empty() { BString::default() } else { octets::between(label, text, "\r\n") }
+    };
+    bstr::concat([
+        format!("[{call}] at {node_id}\r\n", call = profile.call).into(),
+        known("Name:     ", &profile.name),
+        known("QTH:      ", &profile.qth),
+        known("Home BBS: ", profile.homebbs.as_deref().unwrap_or_default()),
+        format!("Last on:  {last_on}\r\nStatus:   {status}\r\n").into(),
+    ])
+    .into()
 }
 
 /// Format a Finger response listing all online users.
@@ -117,7 +116,7 @@ pub struct State {
     pub profiles: profile::Handle,
 }
 
-async fn answer(query: &Query, addr: SocketAddr, state: &State) -> Option<String> {
+async fn answer(query: &Query, addr: SocketAddr, state: &State) -> Option<BString> {
     let sessions =
         state.sessions.list().await.inspect_err(|e| log::error!("Finger {addr}: {e}")).ok()?;
     match query {
@@ -131,7 +130,7 @@ async fn answer(query: &Query, addr: SocketAddr, state: &State) -> Option<String
                     ),
                 })
                 .collect();
-            Some(format_users_response(&state.node_id, &users))
+            Some(format_users_response(&state.node_id, &users).into())
         }
         Query::User(operator) => {
             let profile = state
@@ -181,7 +180,7 @@ pub async fn serve<S: AsyncRead + AsyncWrite + Unpin>(
     let response = answer(&query, addr, state).await.unwrap_or_else(|| "Server error.\r\n".into());
 
     let writer = framed.get_mut();
-    writer.write_all(response.as_bytes()).await?;
+    writer.write_all(&response).await?;
     writer.shutdown().await?;
     Ok(())
 }

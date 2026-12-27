@@ -6380,6 +6380,7 @@ name = "stationd-session"
 version = "0.1.0"
 dependencies = [
  "async-trait",
+ "bstr",
  "bytes",
  "futures-util",
  "jiff",
@@ -7492,6 +7493,7 @@ name = "urf-finger"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bstr",
  "futures-util",
  "internet-utils",
  "jiff",
@@ -7870,6 +7872,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "argon2",
+ "bstr",
  "data-encoding",
  "futures-util",
  "hmac",
@@ -7901,14 +7904,13 @@ name = "userd-client"
 version = "0.1.0"
 dependencies = [
  "bitflags 2.13.2",
+ "bstr",
  "jiff",
  "log",
  "proptest",
  "prost",
  "prost-types",
  "rand 0.10.5",
- "serde",
- "serde_json",
  "sha2 0.10.9",
  "srp",
  "strum",

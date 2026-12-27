@@ -7,6 +7,7 @@
 //! On YYMMDD CALL/TYPE @ HOMEBBS zip ZIP NAME QTH
 //! ```
 
+use bstr::{BString, ByteSlice};
 use jiff::Timestamp;
 use winnow::ascii::Caseless;
 use winnow::combinator::{opt, preceded};
@@ -24,9 +25,9 @@ pub struct WpUpdateEntry {
     pub callsign: station::Callsign,
     pub wp_type: wp::Type,
     pub homebbs: Option<message::At>,
-    pub zip: String,
-    pub name: String,
-    pub qth: String,
+    pub zip: BString,
+    pub name: BString,
+    pub qth: BString,
     pub timestamp: Option<Timestamp>,
 }
 
@@ -38,19 +39,19 @@ pub(crate) fn parse_date_yymmdd(s: &str) -> Option<Timestamp> {
     Some(day.to_zoned_datetime(jiff::tz::TimeZone::UTC).ok()?.timestamp())
 }
 
-pub fn parse_wp_message(body: &str) -> Vec<WpUpdateEntry> {
-    body.lines().filter_map(|line| parse_line(line.trim())).collect()
+pub fn parse_wp_message(body: &[u8]) -> Vec<WpUpdateEntry> {
+    body.lines().filter_map(|line| parse_line(line.trim_ascii())).collect()
 }
 
-fn word<'a>(input: &mut &'a str) -> ModalResult<&'a str> {
-    take_while(1.., |c: char| c != ' ').parse_next(input)
+fn word<'a>(input: &mut &'a [u8]) -> ModalResult<&'a [u8]> {
+    take_while(1.., |octet| octet != b' ').parse_next(input)
 }
 
-fn spaces<'a>(input: &mut &'a str) -> ModalResult<&'a str> {
-    take_while(1.., ' ').parse_next(input)
+fn spaces<'a>(input: &mut &'a [u8]) -> ModalResult<&'a [u8]> {
+    take_while(1.., b' ').parse_next(input)
 }
 
-fn parse_line(line: &str) -> Option<WpUpdateEntry> {
+fn parse_line(line: &[u8]) -> Option<WpUpdateEntry> {
     let mut input = line;
     let (date, said, homebbs, zip, name, qth) = (
         preceded(("On", spaces), word),
@@ -62,7 +63,7 @@ fn parse_line(line: &str) -> Option<WpUpdateEntry> {
     )
         .parse_next(&mut input)
         .ok()?;
-    let timestamp = parse_date_yymmdd(date);
+    let timestamp = date.to_str().ok().and_then(parse_date_yymmdd);
     let (callsign, wp_type) = station(said)?;
     Some(WpUpdateEntry {
         callsign,
@@ -75,17 +76,20 @@ fn parse_line(line: &str) -> Option<WpUpdateEntry> {
     })
 }
 
-fn station(said: &str) -> Option<(station::Callsign, wp::Type)> {
-    let (call, kind) = said.split_once('/').unwrap_or((said, ""));
-    let wp_type = kind.chars().next().and_then(wp::Type::from_char).unwrap_or(wp::Type::Guessed);
+fn station(said: &[u8]) -> Option<(station::Callsign, wp::Type)> {
+    let (call, kind) = said.split_once_str("/").unwrap_or((said, b""));
+    let wp_type = kind
+        .first()
+        .and_then(|&kind| wp::Type::from_char(kind.into()))
+        .unwrap_or(wp::Type::Guessed);
     Some((wp::callsign(call)?, wp_type))
 }
 
 /// Clean a WP field value — "?" maps to empty string.
-fn stated(said: &str) -> String {
+fn stated(said: &[u8]) -> BString {
     match said {
-        "?" => String::new(),
-        text => text.to_owned(),
+        b"?" => BString::default(),
+        text => text.into(),
     }
 }
 

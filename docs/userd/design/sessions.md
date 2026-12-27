@@ -47,17 +47,18 @@ and `Listen` work the same way for the same reason
 
 ## Telling a session something
 
-A line that another user tells a session has to be written to the
+A line that another user tells a session is octets
+([octets](../../design/octets.md)), and has to be written to the
 terminal of the session's user, between the lines the user is typing.
 Only the program that runs the terminal's line discipline can do that,
 and that may be one of two programs.  For a session that arrived by
 telnet it is `telnet`, which opened the session and holds its stream.
-For a call that arrived by radio it is `ubbnode`, the program that serves
-the caller, which knows the session only by the number stationd gave it
-([rf-calls](../../ubbnode/design/rf-calls.md)).  The program that opens a
-session therefore says who has the terminal: itself, the program that
-serves the session, or nobody, when the caller is a program or is
-forwarding mail.
+For a call that arrived by radio it is `ubbnode`, the program that
+serves the caller, which knows the session only by the number stationd
+gave it ([rf-calls](../../ubbnode/design/rf-calls.md)).  The program
+that opens a session therefore says who has the terminal: itself, the
+program that serves the session, or nobody, when the caller is a program
+or is forwarding mail.
 
 When the holder has the terminal, the lines are the later messages on
 the stream that opened the session.  When the serving program has it,

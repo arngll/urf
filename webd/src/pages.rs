@@ -192,8 +192,8 @@ pub(crate) fn page_wp(node_id: &station::Id, charset: &Charset, records: &[wp::R
                         td { (rec.callsign) }
                         td { (rec.wp_type) }
                         td { (decoded(rec.first_homebbs.as_deref().unwrap_or_default(), charset)) }
-                        td { (rec.name) }
-                        td { (rec.first_qth) }
+                        td { (decoded(&rec.name, charset)) }
+                        td { (decoded(&rec.first_qth, charset)) }
                         td { (rec.seen_count) }
                     }
                 }
@@ -219,10 +219,10 @@ pub(crate) fn page_profiles(
                 @for p in profiles {
                     tr {
                         td { (p.call) }
-                        td { (p.name) }
+                        td { (decoded(&p.name, charset)) }
                         td { (decoded(p.homebbs.as_deref().unwrap_or_default(), charset)) }
-                        td { (p.qth) }
-                        td { (p.zip) }
+                        td { (decoded(&p.qth, charset)) }
+                        td { (decoded(&p.zip, charset)) }
                     }
                 }
             }

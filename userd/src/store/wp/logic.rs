@@ -4,8 +4,10 @@
 //!
 //! Design: [white-pages](/docs/userd/design/white-pages.md)
 
+use bstr::BString;
 use jiff::{SignedDuration, Timestamp};
 
+use urf_mail::octets::one_line;
 use userd_client::wp;
 
 pub const PROMOTE_THRESHOLD: SignedDuration = SignedDuration::from_hours(30 * 24);
@@ -61,10 +63,10 @@ pub(crate) fn apply_update(
         return false;
     }
     let from_the_station = wp_type == wp::Type::User;
-    let said = |text: &Option<String>| text.clone().unwrap_or_default();
+    let said = |text: &Option<BString>| text.clone().unwrap_or_default();
 
     let mut changed = false;
-    let name = said(&info.name);
+    let name = one_line(said(&info.name));
     if !name.is_empty()
         && (record.name.is_empty() || wp_type >= record.wp_type)
         && record.name != name
@@ -75,14 +77,14 @@ pub(crate) fn apply_update(
     changed |= Copies { stated: &mut record.first_homebbs, heard: &mut record.second_homebbs }
         .take(&info.homebbs, from_the_station, Option::is_none);
     changed |= Copies { stated: &mut record.first_qth, heard: &mut record.second_qth }.take(
-        &urf_mail::octets::one_line(said(&info.qth)).to_string(),
+        &one_line(said(&info.qth)),
         from_the_station,
-        String::is_empty,
+        |qth| qth.is_empty(),
     );
     changed |= Copies { stated: &mut record.first_zip, heard: &mut record.second_zip }.take(
         &said(&info.zip),
         from_the_station,
-        String::is_empty,
+        |zip| zip.is_empty(),
     );
 
     if changed {
@@ -109,9 +111,9 @@ pub(crate) fn promote_if_stable(record: &mut wp::Record, now: Timestamp) -> bool
     let homebbs = Copies { stated: &mut record.first_homebbs, heard: &mut record.second_homebbs }
         .promote(Option::is_none);
     let qth = Copies { stated: &mut record.first_qth, heard: &mut record.second_qth }
-        .promote(String::is_empty);
+        .promote(|qth| qth.is_empty());
     let zip = Copies { stated: &mut record.first_zip, heard: &mut record.second_zip }
-        .promote(String::is_empty);
+        .promote(|zip| zip.is_empty());
     let promoted = homebbs || qth || zip;
     if promoted {
         record.changed = true;

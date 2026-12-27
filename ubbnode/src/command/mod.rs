@@ -16,6 +16,7 @@ pub(crate) mod stack;
 use urf::netrom;
 use urf::netrom::routing;
 
+use bstr::BString;
 use jiff::Timestamp;
 use messagesd_client::fwd_history;
 use urf::port;
@@ -79,13 +80,13 @@ pub(crate) struct WpRecord {
     /// WP record type.
     pub wp_type: userd_client::wp::Type,
     /// Operator name.
-    pub name: String,
+    pub name: BString,
     /// Home BBS.
     pub homebbs: Option<message::At>,
     /// QTH (location).
-    pub qth: String,
+    pub qth: BString,
     /// Postal/ZIP code.
-    pub zip: String,
+    pub zip: BString,
     /// Number of times seen.
     pub seen_count: u32,
 }

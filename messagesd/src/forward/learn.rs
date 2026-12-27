@@ -52,8 +52,7 @@ pub(super) async fn take_wp_updates(
     body: &[u8],
     now: Timestamp,
 ) -> Result<(), Error> {
-    let body_str = String::from_utf8_lossy(body);
-    for entry in &parse_wp_message(&body_str) {
+    for entry in &parse_wp_message(body) {
         let info = wp::UpdateInfo {
             name: (!entry.name.is_empty()).then(|| entry.name.clone()),
             homebbs: entry.homebbs.clone(),
