@@ -1,8 +1,5 @@
 // SPDX-License-Identifier: ISC
 
-//! A loom model of a channel's TX thread and its key timer, which share the
-//! PTT line.
-
 use std::sync::atomic::Ordering;
 
 use super::*;
@@ -36,10 +33,6 @@ impl Clock for Stopped {
     }
 }
 
-/// The timer looks at the line once, when the limit of any keying has
-/// passed, while the TX thread keys, unkeys and keys again.  If it finds the
-/// line keyed, the radio ends up unkeyed.  If it does not, the TX thread's
-/// last keying stands.
 #[test]
 fn a_line_that_the_key_timer_cuts_off_stays_unkeyed() {
     loom::model(|| {

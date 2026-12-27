@@ -363,16 +363,18 @@ was in.
 The port is then set to a baud rate of 0.  Linux raises the lines at an open
 only if the baud rate is not 0, and a USB serial port keeps its settings across
 closes for as long as the device exists.  A port that timberwolf has used once
-therefore opens with its lines down, whether timberwolf opens it again after a
-serial failure or is started again.  PTT sends no data, so the port needs no
-other rate, and RTS and DTR can be set at any rate.  timberwolf never sets
-another rate on this port, because some drivers raise both lines when the rate
-changes from 0.  It reads the settings back and refuses the port if the rate
-is not 0 in both directions.
+therefore opens with its lines down until the adapter is unplugged, whether
+timberwolf opens it again after a serial failure or is started again.  PTT
+sends no data, so the port needs no other rate, and RTS and DTR can be set at
+any rate.  timberwolf never sets another rate on this port, because some
+drivers raise both lines when the rate changes from 0.  It reads the settings
+back and refuses the port if the rate is not 0 in both directions.
 
 One pulse remains: the first open after the adapter has been plugged in, or
-after the machine has booted, happens before the port is at 0.  Another program
-that uses the port and sets a rate brings the pulse back for the next open.
+after the machine has booted, happens before the port is at 0.  An adapter that
+was unplugged while timberwolf ran counts as plugged in anew, but timberwolf
+opens its port only when a transmission is about to key.  Another program that
+uses the port and sets a rate brings the pulse back for the next open.
 timberwolf opens the port once each time it runs, and again only after a serial
 failure.
 
@@ -426,20 +428,19 @@ raised and DTR is not.
 An interface that has the sound card and the PTT serial port on one USB
 plug loses both when it is unplugged.  The reader opens the card again
 (see "When the sound card stops" in [dcd-streaming](dcd-streaming.md)).
-The serial port belongs to the TX thread, whose `SerialPtt`, in
+The serial port is behind the channel's PTT line, and `SerialPtt`, in
 `timberwolf/src/ptt.rs`, opens it again.
 
-A port that was unplugged reports an error the next time its RTS or DTR
-line is set, and keeps failing after the interface is back, because the
-open port still refers to the device that went away.  `SerialPtt` closes a
-port as soon as keying or unkeying fails, whatever the error was: the
-serialport crate does not say which error means that the device is gone.
-Before the next transmission it opens the configured path again.  It does
-this when the transmission is about to key, so there are no attempts while
-nothing is to be sent.  A transmission that could not key is refused with
-the reason, and it is not tried again by itself.  An interface that was
-unplugged and plugged in while the channel was idle therefore costs one
-transmission, the one that finds the failure.
+A port that was unplugged reports an error the next time its RTS or DTR line is
+set, and keeps failing after the interface is back, because the open port still
+refers to the device that went away.  `SerialPtt` closes a port as soon as
+keying or unkeying fails, whatever the error was, because no error says for
+certain that the device is gone. Before the next transmission it opens the
+configured path again.  It does this when the transmission is about to key, so
+there are no attempts while nothing is to be sent.  A transmission that could
+not key is refused with the reason, and it is not tried again by itself.  An
+interface that was unplugged and plugged in while the channel was idle
+therefore costs one transmission, the one that finds the failure.
 
 The path should be one that still names the port when it comes back.
 Until timberwolf closes the failed port, the kernel may keep its name in

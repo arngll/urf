@@ -189,12 +189,13 @@ fn a_ptt_port_whose_line_cannot_be_set_is_refused_with_the_systems_reason() {
         let controller = openpt(OpenptFlags::RDWR | OpenptFlags::NOCTTY).unwrap();
         grantpt(&controller).unwrap();
         unlockpt(&controller).unwrap();
-        let without_modem_lines =
-            ptsname(&controller, Vec::new()).unwrap().into_string().unwrap();
+        let without_modem_lines = ptsname(&controller, Vec::new()).unwrap().into_string().unwrap();
         assert_eq!(
             ptt_refusal(line, &without_modem_lines),
-            format!("channel 'vhf': {name} PTT: clearing RTS and DTR: \
-                 Inappropriate ioctl for device (os error 25)")
+            format!(
+                "channel 'vhf': {name} PTT: clearing RTS and DTR: \
+                 Inappropriate ioctl for device (os error 25)"
+            )
         );
     }
 }
