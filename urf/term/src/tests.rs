@@ -246,7 +246,7 @@ async fn nul_stripped() {
 }
 
 #[tokio::test]
-async fn line_too_long() {
+async fn a_line_longer_than_the_read_comes_in_parts_and_none_of_it_is_lost() {
     let (net, _writes, _mode) = MockNetwork::new();
     let (mut reader, _writer, feed_tx) = spawn(
         Config {
@@ -258,10 +258,11 @@ async fn line_too_long() {
         net,
     );
 
-    // Send 25 bytes and a short line, read with max_size 10.
     feed_tx.send(Bytes::from_static(b"this line is ")).await.unwrap();
     feed_tx.send(Bytes::from_static(b"way too long\rnext\r")).await.unwrap();
-    assert_eq!(reader.read(10).await, Ok(Read::TooLong(Bytes::from_static(b"this line i"))));
+    assert_eq!(reader.read(10).await, Ok(Read::Part(Bytes::from_static(b"this line "))));
+    assert_eq!(reader.read(10).await, Ok(Read::Part(Bytes::from_static(b"is way too"))));
+    assert_eq!(reader.read(10).await, Ok(Read::Line(Bytes::from_static(b" long"))));
     assert_eq!(reader.read(10).await, Ok(Read::Line(Bytes::from_static(b"next"))));
 }
 
@@ -277,7 +278,60 @@ async fn a_line_as_long_as_the_limit_is_taken_and_one_byte_more_is_not() {
 }
 
 #[tokio::test]
-async fn nothing_past_the_limit_is_echoed_and_the_line_can_only_be_killed_or_ended() {
+async fn a_session_that_allows_a_longer_line_is_given_it_whole_up_to_the_length_it_allows() {
+    let (mut tty, feed_tx, _writes) = session(None);
+    let longest = Bytes::from(vec![b'x'; 10_000]);
+    feed_tx.send([&longest[..], b"\r"].concat().into()).await.unwrap();
+    assert_eq!(within(tty.read_line_within(10_000)).await, Ok(Typed::Line(longest.clone())));
+
+    feed_tx.send([&longest[..], b"x\rnext\r"].concat().into()).await.unwrap();
+    assert_eq!(within(tty.read_line_within(10_000)).await, Ok(Typed::TooLong));
+    assert_eq!(within(tty.read_line_within(10_000)).await, Ok(typed("next")));
+}
+
+async fn a_session_that_gave_up_a_long_line_after(typed: Vec<u8>) -> (Tty, mpsc::Sender<Bytes>) {
+    let (mut tty, feed_tx, _writes) = session(None);
+    feed_tx.send(typed.into()).await.unwrap();
+    let given_up =
+        tokio::time::timeout(std::time::Duration::from_secs(1), tty.read_line_within(10_000));
+    assert!(given_up.await.is_err());
+    (tty, feed_tx)
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_long_line_whose_read_was_given_up_is_taken_whole_by_the_next() {
+    let begun = vec![b'x'; 5000];
+    let (mut tty, feed_tx) = a_session_that_gave_up_a_long_line_after(begun.clone()).await;
+    feed_tx.send(Bytes::from_static(b"yz\r")).await.unwrap();
+    let whole = Bytes::from([&begun[..], b"yz"].concat());
+    assert_eq!(within(tty.read_line_within(10_000)).await, Ok(Typed::Line(whole)));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_long_line_whose_read_was_given_up_is_taken_from_its_start_by_a_raw_read() {
+    let begun: Vec<u8> = (b'a'..=b'y').cycle().take(5000).collect();
+    let (mut tty, _feed_tx) = a_session_that_gave_up_a_long_line_after(begun.clone()).await;
+    let mut taken = Vec::new();
+    while taken.len() < begun.len() {
+        let mut buf = [0; 64];
+        let n = within(tty.read_raw_bytes(&mut buf)).await.unwrap();
+        taken.extend_from_slice(&buf[..n]);
+    }
+    assert_eq!(taken, begun);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_line_put_back_comes_before_a_long_line_whose_read_was_given_up() {
+    let begun = vec![b'x'; 5000];
+    let (mut tty, feed_tx) = a_session_that_gave_up_a_long_line_after(begun.clone()).await;
+    tty.unread(b"first\r");
+    feed_tx.send(Bytes::from_static(b"\r")).await.unwrap();
+    assert_eq!(within(tty.read_line_within(10_000)).await, Ok(typed("first")));
+    assert_eq!(within(tty.read_line_within(10_000)).await, Ok(Typed::Line(begun.into())));
+}
+
+#[tokio::test]
+async fn a_long_line_is_echoed_as_it_is_typed_and_only_the_part_being_typed_can_be_edited() {
     let (net, writes, _mode) = MockNetwork::new();
     let config = Config {
         echo: Some(EchoPolicy::Character),
@@ -287,13 +341,15 @@ async fn nothing_past_the_limit_is_echoed_and_the_line_can_only_be_killed_or_end
     };
     let (mut reader, _writer, feed_tx) = spawn(config, net);
     feed_tx.send(Bytes::from_static(b"abcdef\x08\x17\r")).await.unwrap();
-    assert_eq!(read_within(&mut reader, 3).await, Ok(Read::TooLong(Bytes::from_static(b"abcd"))));
-    assert_eq!(all_writes(&writes), b"abcd\r\n");
+    assert_eq!(read_within(&mut reader, 3).await, Ok(Read::Part(Bytes::from_static(b"abc"))));
+    assert_eq!(read_within(&mut reader, 3).await, Ok(Read::Line(Bytes::new())));
+    assert_eq!(all_writes(&writes), b"abcdef\x08 \x08\x08 \x08\x08 \x08\r\n");
 
     writes.lock().unwrap().clear();
     feed_tx.send(Bytes::from_static(b"abcdef\x15hi\r")).await.unwrap();
+    assert_eq!(read_within(&mut reader, 3).await, Ok(Read::Part(Bytes::from_static(b"abc"))));
     assert_eq!(read_within(&mut reader, 3).await, Ok(Read::Line(Bytes::from_static(b"hi"))));
-    assert_eq!(all_writes(&writes), b"abcd\x08 \x08\x08 \x08\x08 \x08\x08 \x08hi\r\n");
+    assert_eq!(all_writes(&writes), b"abcdef\x08 \x08\x08 \x08\x08 \x08hi\r\n");
 }
 
 #[tokio::test]

@@ -492,33 +492,68 @@ async fn bbs_normal_command_after_welcome() {
     );
 }
 
-#[tokio::test]
-async fn a_message_being_composed_keeps_what_it_has_when_a_line_is_too_long() {
-    let long = "x".repeat(5000);
-    let mut io =
-        MockIo::with_input(vec!["S VK2DOT", "Hello there", "Line 1", &long, "Line 2", "/EX"]);
+async fn composing(lines: Vec<&str>) -> (Vec<String>, TestStation) {
+    let mut io = MockIo::with_input(lines);
     let (ts, _cancel) = spawn_station();
     let state = State::new(id("N7LEM"), Proven::Nothing, id("N7LEM"), userd::test_util::sessions());
     let services =
         mode::ServiceHandles { bbs_config: Some(BbsConfig::default()), ..Default::default() };
     let app_modes = ts.app_modes_with(&services, Entry::Node);
     Session::new(io.take_tty(), state, ts.maker(), app_modes, mode::Next::Bbs).run().await;
-
     let output = io.take_output().await;
     let composing = output.iter().position(|said| said == "Subject:\n").unwrap();
+    (output[composing + 1..].to_vec(), ts)
+}
+
+async fn sent(ts: &TestStation) -> (message::Header, Bytes) {
+    let sent = urf_mail::message::testing::name("N7LEM/SENT/1");
+    let requester = || Requester::User(*id("N7LEM").operator());
+    let header = ts.messagesd.messages.get_named(&sent, requester()).await.unwrap();
+    let body = ts.messagesd.messages.read_body(sent, requester()).await.unwrap();
+    (header, body)
+}
+
+#[tokio::test]
+async fn a_message_being_composed_keeps_a_line_longer_than_a_command_may_be() {
+    let long = "x".repeat(5000);
+    let (output, ts) =
+        composing(vec!["S VK2DOT", "Hello there", "Line 1", &long, "Line 2", "/EX"]).await;
     assert_eq!(
-        output[composing..composing + 4],
+        output[..2],
+        ["Enter message body. /EX to send, /ABORT to cancel.\n", "Message /N7LEM/SENT/1 saved.\n",]
+    );
+    assert_eq!(sent(&ts).await.1, format!("Line 1\n{long}\nLine 2"));
+}
+
+#[tokio::test]
+async fn a_message_with_a_line_longer_than_a_body_may_be_is_aborted() {
+    let long = "x".repeat(crate::bbs::MAX_BODY_BYTES + 1);
+    let (output, ts) = composing(vec!["S VK2DOT", "Hello there", "Line 1", &long]).await;
+    assert_eq!(
+        output[..3],
         [
-            "Subject:\n",
             "Enter message body. /EX to send, /ABORT to cancel.\n",
+            "Message too large — aborted.\n",
+            "N7LEM BBS> ",
+        ]
+    );
+    assert_eq!(ts.messagesd.messages.message_count().await.unwrap(), 0);
+}
+
+#[tokio::test]
+async fn a_subject_longer_than_a_command_may_be_is_not_taken_and_the_next_one_is() {
+    let long = "x".repeat(5000);
+    let (output, ts) = composing(vec!["S VK2DOT", &long, "Hello there", "Line 1", "/EX"]).await;
+    assert_eq!(
+        output[..3],
+        [
             "*** That line is too long and was not taken.\n",
+            "Enter message body. /EX to send, /ABORT to cancel.\n",
             "Message /N7LEM/SENT/1 saved.\n",
         ]
     );
-    let sent = urf_mail::message::testing::name("N7LEM/SENT/1");
-    let requester = Requester::User(*id("N7LEM").operator());
-    let body = ts.messagesd.messages.read_body(sent, requester).await.unwrap();
-    assert_eq!(body, "Line 1\nLine 2");
+    let (header, body) = sent(&ts).await;
+    assert_eq!((header.subject, body), ("Hello there".into(), Bytes::from_static(b"Line 1")));
 }
 
 #[tokio::test]

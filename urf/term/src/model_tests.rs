@@ -255,16 +255,19 @@ impl Model {
     fn edit(&mut self, max: usize) -> Option<Result<Read, Error>> {
         let mut echo = Vec::new();
         let mut read = None;
-        while let Some(byte) = self.input.pop_front() {
+        while let Some(&byte) = self.input.front() {
+            let edits = matches!(byte, 0x00 | 0x08 | 0x0A | 0x0D | 0x15 | 0x17 | 0x7F);
+            if self.line_buf.len() > max || (self.line_buf.len() == max && !edits) {
+                read = Some(Ok(Read::Part(self.line_buf.drain(..max).collect())));
+                break;
+            }
+            self.input.pop_front();
             let ends_a_pair = byte == 0x0A && self.taken.last() == Some(&(Mode::Cooked, 0x0D));
             self.taken.push((Mode::Cooked, byte));
             if ends_a_pair {
                 continue;
             }
-            if self.line_buf.len() > max && !matches!(byte, 0x0D | 0x0A | 0x15) {
-                continue;
-            }
-            read = self.edit_byte(byte, max, &mut echo);
+            read = self.edit_byte(byte, &mut echo);
             if read.is_some() {
                 break;
             }
@@ -272,21 +275,20 @@ impl Model {
         if self.echo == Some(EchoPolicy::Character) {
             record(&mut self.out, &echo);
         }
-        if let (Some(EchoPolicy::Line), Some(Ok(Read::Line(line) | Read::TooLong(line)))) =
-            (self.echo, &read)
-        {
-            record(&mut self.out, line);
-            record(&mut self.out, self.ending.as_bytes());
+        if self.echo == Some(EchoPolicy::Line) {
+            match &read {
+                Some(Ok(Read::Line(line))) => {
+                    record(&mut self.out, line);
+                    record(&mut self.out, self.ending.as_bytes());
+                }
+                Some(Ok(Read::Part(part))) => record(&mut self.out, part),
+                _ => {}
+            }
         }
         read
     }
 
-    fn edit_byte(
-        &mut self,
-        byte: u8,
-        max: usize,
-        echo: &mut Vec<u8>,
-    ) -> Option<Result<Read, Error>> {
+    fn edit_byte(&mut self, byte: u8, echo: &mut Vec<u8>) -> Option<Result<Read, Error>> {
         let before = width(&self.line_buf, self.charset);
         match byte {
             0x08 | 0x7F => erase_character(&mut self.line_buf, self.charset),
@@ -298,9 +300,7 @@ impl Model {
             }
             0x0D | 0x0A => {
                 echo.extend_from_slice(self.ending.as_bytes());
-                let line = Bytes::from(std::mem::take(&mut self.line_buf));
-                let too_long = line.len() > max;
-                return Some(Ok(if too_long { Read::TooLong(line) } else { Read::Line(line) }));
+                return Some(Ok(Read::Line(std::mem::take(&mut self.line_buf).into())));
             }
             0x00 => {}
             _ => {

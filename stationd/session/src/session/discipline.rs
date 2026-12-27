@@ -198,6 +198,8 @@ async fn next(asked: &mut Option<mpsc::Receiver<Request>>) -> Option<Request> {
 mod tests {
     use std::time::Duration;
 
+    use tokio::io::AsyncBufReadExt;
+
     use super::*;
     use urf::circuit::Received;
     use urf_term::{Charset, EchoPolicy, LineEnding, Mode, Typed};
@@ -277,6 +279,16 @@ mod tests {
         far.send(Bytes::from_static(b"\rnext\r")).await.unwrap();
         assert_eq!(tty.read_line().await, Ok(Typed::TooLong));
         assert_eq!(tty.read_line().await, Ok(typed_line("next")));
+    }
+
+    #[tokio::test]
+    async fn a_line_longer_than_the_relay_reads_at_a_time_reaches_the_program_whole() {
+        let (_bridged, theirs, far) = relayed();
+        let long = vec![b'x'; 10_000];
+        far.send(Bytes::from([&long[..], b"\rnext\r"].concat())).await.unwrap();
+        let mut lines = tokio::io::BufReader::new(theirs).lines();
+        assert_eq!(lines.next_line().await.unwrap(), Some(String::from_utf8(long).unwrap()));
+        assert_eq!(lines.next_line().await.unwrap(), Some("next".to_owned()));
     }
 
     async fn heard_during<T>(far: &mut Circuit, doing: impl Future<Output = T>) -> (T, String) {

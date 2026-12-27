@@ -144,3 +144,31 @@ async fn a_partner_whose_message_is_too_large_is_disconnected_and_not_prompted()
     assert_eq!(answer, [Response::Disconnect]);
     assert_eq!(t.messages.message_count().await.unwrap(), 0);
 }
+
+async fn after_the_answer_ok(lines: &[&str]) -> (Vec<String>, TestBbs) {
+    let t = a_bbs_that_refuses_mail_to_spam();
+    let lines = [&["SP VK2DOT @ N7LEM < K1ABC $7_W1AW"][..], lines].concat();
+    let said = answers(&t, Some(text_offer()), lines).await;
+    assert_eq!(said[..3], [WELCOME, PROMPT, "OK\n"]);
+    (said[3..].to_vec(), t)
+}
+
+#[tokio::test]
+async fn a_partners_line_longer_than_a_command_may_be_is_stored_with_the_rest() {
+    let long = "x".repeat(5000);
+    let (said, t) = after_the_answer_ok(&["Long", "Line 1", &long, "Line 3", "/EX"]).await;
+    assert_eq!(said, [PROMPT]);
+    let body = t.stores.messages.read_body(message::Id(1)).unwrap();
+    assert_eq!(body, format!("Line 1\n{long}\nLine 3"));
+}
+
+#[tokio::test]
+async fn a_partner_is_disconnected_at_a_line_or_a_title_that_is_longer_than_we_take() {
+    let too_long_a_line = "x".repeat(MAX_BODY_BYTES + 1);
+    let too_long_a_title = "x".repeat(5000);
+    for (title, line) in [("Long", too_long_a_line.as_str()), (&too_long_a_title, "Line 1")] {
+        let (said, t) = after_the_answer_ok(&[title, line, "/EX"]).await;
+        assert_eq!(said, [GOODBYE], "a title of {} bytes", title.len());
+        assert_eq!(t.messages.message_count().await.unwrap(), 0);
+    }
+}
