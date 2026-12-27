@@ -613,7 +613,9 @@ asks to send one, packetd sends it outside the window and the flow
 control of DATA packets, and holds the client's next interrupt until the
 first is confirmed.  An INTERRUPT CONFIRMATION that does not match an
 interrupt packetd sent resets the call with cause local procedure error
-and diagnostic 43, as table C.4 specifies.  A reset discards the
+and diagnostic 43, as table C.4 specifies.  An INTERRUPT with no user
+data resets it with diagnostic 38, and one with more than 32 octets with
+39.  A reset discards the
 outstanding interrupt and any that are waiting, and while packetd waits
 for the confirmation of its own reset it discards both packet types.
 Annex D sets no time limit for an interrupt, so packetd runs no timer

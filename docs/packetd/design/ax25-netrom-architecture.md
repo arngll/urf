@@ -3118,7 +3118,10 @@ packet that names the call's channel and cannot be read (`Unreadable`):
 one of an unknown type and one with no type have rows of their own in the
 table, and a DATA packet with the D bit is DATA to it, which in Data
 Transfer resets the call with the cause incompatible destination and
-diagnostic 40 (table C.4, item g).  A reset
+diagnostic 40 (table C.4, item g).  An INTERRUPT with no user data or
+with more than 32 octets is an INTERRUPT to the table, and in Data
+Transfer resets the call as a packet too short, diagnostic 38, or too
+long, 39.  A reset
 either way discards the interrupt out and those waiting, and Awaiting
 Reset Confirmation discards both packet types, as a DCE in X.25's
 state d3 does.  X.25's annex D gives the interrupt no timer, and the
@@ -3605,7 +3608,8 @@ answered with a DIAGNOSTIC packet on channel zero, diagnostic 38, 40 or
 unknown type, or with no type, that names a channel is given to the
 call there (`Call::on_unreadable`), clears a free channel with diagnostic
 33 or 38, and is dropped on a channel held for a clear.  A DATA packet
-with the D bit is cleared on a free channel as any DATA packet is.  None of
+with the D bit, and an INTERRUPT with too little or too much user data,
+is cleared on a free channel as any other of its type is.  None of
 this applies to a switched call, whose packets are forwarded unread.  A DIAGNOSTIC packet from a neighbor is logged with
 its code and explanation, and not answered.
 

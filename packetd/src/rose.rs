@@ -2546,26 +2546,32 @@ enum Refusal {
 }
 
 fn refusal(refused: &Refused) -> Refusal {
-    let channel = refused.lci().filter(|lci| *lci != Lci::ZERO);
-    match (&refused.error, channel) {
-        (Error::BadGfi(_) | Error::Modulo128, _) => {
-            Refusal::Diagnostic(INVALID_GENERAL_FORMAT_IDENTIFIER)
+    let error = &refused.error;
+    if matches!(error, Error::BadGfi(_) | Error::Modulo128) {
+        return Refusal::Diagnostic(INVALID_GENERAL_FORMAT_IDENTIFIER);
+    }
+    match refused.lci().filter(|lci| *lci != Lci::ZERO) {
+        Some(lci) => {
+            unreadable(error).map_or(Refusal::Unanswered, |why| Refusal::OnChannel(lci, why))
         }
-        (Error::TooShort, Some(lci)) => Refusal::OnChannel(lci, Unreadable::NoType),
-        (Error::TooShort, None) => Refusal::Diagnostic(PACKET_TOO_SHORT),
-        (Error::UnknownType(_), Some(lci)) => Refusal::OnChannel(lci, Unreadable::Unidentifiable),
-        (Error::UnknownType(_), None) => Refusal::Diagnostic(UNIDENTIFIABLE),
-        (Error::DeliveryConfirmation, Some(lci)) => {
-            Refusal::OnChannel(lci, Unreadable::DeliveryConfirmation)
-        }
-        (
-            Error::DeliveryConfirmation
-            | Error::CallRequestTruncated
-            | Error::AddressLengths(_)
-            | Error::BadAddress
-            | Error::InterruptLength(_),
-            _,
-        ) => Refusal::Unanswered,
+        None if *error == Error::TooShort => Refusal::Diagnostic(PACKET_TOO_SHORT),
+        None if matches!(error, Error::UnknownType(_)) => Refusal::Diagnostic(UNIDENTIFIABLE),
+        None => Refusal::Unanswered,
+    }
+}
+
+fn unreadable(error: &Error) -> Option<Unreadable> {
+    match error {
+        Error::TooShort => Some(Unreadable::NoType),
+        Error::UnknownType(_) => Some(Unreadable::Unidentifiable),
+        Error::DeliveryConfirmation => Some(Unreadable::DeliveryConfirmation),
+        Error::InterruptLength(0) => Some(Unreadable::InterruptTooShort),
+        Error::InterruptLength(_) => Some(Unreadable::InterruptTooLong),
+        Error::BadGfi(_)
+        | Error::Modulo128
+        | Error::CallRequestTruncated
+        | Error::AddressLengths(_)
+        | Error::BadAddress => None,
     }
 }
 
