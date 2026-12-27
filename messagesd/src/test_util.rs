@@ -17,6 +17,7 @@ use urf::time::Clock;
 #[cfg(test)]
 use urf_config::ForwardRemoteConfig;
 use urf_config::MailConfig;
+use urf_mail::message;
 use urf_mail::message::testing::NOW;
 use userd_client::sessions::Sessions;
 
@@ -135,6 +136,15 @@ pub fn make_places_unreadable(storage: &Path) {
              UPDATE places SET number = 0 WHERE rowid = NEW.rowid; \
          END;",
     )
+    .expect("the trigger");
+}
+
+pub fn fail_to_confirm(storage: &Path, id: message::Id) {
+    let db = rusqlite::Connection::open(storage.join("messages.db")).expect("the database");
+    db.execute_batch(&format!(
+        "CREATE TRIGGER no_confirmation BEFORE DELETE ON send_queue WHEN OLD.msg_id = {id} \
+         BEGIN SELECT RAISE(ABORT, 'the disk is full'); END;",
+    ))
     .expect("the trigger");
 }
 

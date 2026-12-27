@@ -336,7 +336,10 @@ mod tests {
     use tokio::time::sleep;
 
     use crate::fwd_history::{DestinationHistory, PartnerStats};
-    use crate::test_util::{Served, served};
+    use crate::Client;
+    use crate::test_util::{Served, served, served_in};
+    use messagesd::store::Stores;
+    use messagesd::test_util::fail_to_confirm;
     use urf::circuit::Close;
     use urf::circuit::pair;
     use urf::telemetry::testing::{keep_warnings, warnings_about};
@@ -780,29 +783,108 @@ mod tests {
         assert_eq!(ledger.delivered, 290);
     }
 
-    #[tokio::test(start_paused = true)]
-    async fn closing_a_ledger_confirms_what_the_partner_took_and_records_how_the_session_ended() {
-        let Served { client, stores } = served();
-        let fwd = client.forward();
-        let remote = "VK2DOT".parse::<station::Id>().unwrap();
-        let [taken, left] = ["1_K1ABC", "2_K1ABC"].map(|bid| {
+    fn queue_messages(stores: &Stores, remote: station::Id, count: usize) -> Vec<message::Id> {
+        let queue_one = |_| {
             let new = message::New {
                 dst: urf_mail::message::testing::station("N7LEM", "GB7XYZ"),
-                bid: message::Bid::new(bid),
                 ..new_message(message::Type::Personal, "K1ABC", "N7LEM", "Hello", NOW)
             };
             let queued = stores.messages.create_message(new, "body").unwrap();
             stores.messages.enqueue_for_remotes(queued, vec![remote], NOW).unwrap();
             queued
-        });
+        };
+        (0..count).map(queue_one).collect()
+    }
+
+    async fn successes_and_failures(client: &Client) -> (u32, u32) {
+        let destinations = client.hadr.destinations().await.unwrap();
+        let [history] = &destinations[..] else { panic!("{destinations:?}") };
+        let [partner] = &history.partners[..] else { panic!("{history:?}") };
+        (partner.success_count, partner.fail_count)
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn closing_a_ledger_confirms_what_the_partner_took_and_records_how_the_session_ended() {
+        let Served { client, stores } = served();
+        let fwd = client.forward();
+        let remote = "VK2DOT".parse::<station::Id>().unwrap();
+        let queued = queue_messages(&stores, remote, 2);
         let mut ledger = Ledger::open(&fwd.tx_queue(&remote).await.unwrap());
-        ledger.taken(taken);
+        ledger.taken(queued[0]);
 
         ledger.close(&fwd, &remote, Completion::Incomplete).await.unwrap();
 
-        assert_eq!(stores.messages.pending_for_remote(&remote).unwrap(), [left]);
-        let failed = PartnerStats { fail_count: 1, ..never_tried() };
-        assert_eq!(client.hadr.destinations().await.unwrap(), [gb7xyz_through(failed)]);
+        assert_eq!(stores.messages.pending_for_remote(&remote).unwrap(), queued[1..]);
+        assert_eq!(successes_and_failures(&client).await, (0, 1));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_receipt_that_cannot_be_confirmed_does_not_hold_back_the_others_of_its_line() {
+        keep_warnings();
+        let storage = tempfile::tempdir().unwrap();
+        let (mut ours, mut partner) = linked(16);
+        let Served { client, stores } = served_in(storage.path());
+        let fwd = client.forward();
+        let remote = "VK2DOT-11".parse::<station::Id>().unwrap();
+        let queued = queue_messages(&stores, remote, 3);
+        fail_to_confirm(storage.path(), queued[1]);
+        let theirs = sid::parse_sid("[FBB-7.0.10-FHB$]").unwrap();
+        partner.send(Bytes::from_static(b"FF\rFS +++\rFF\r")).await.unwrap();
+        let session = tokio::spawn(async move {
+            answer(&fwd, &remote, &mut ours, Some(Offer::to(None)), &theirs).await
+        });
+
+        let mut heard = Vec::new();
+        while !heard.ends_with(b"FQ\r") {
+            match partner.recv().await {
+                Received::Data(d) => heard.extend_from_slice(&d),
+                other => panic!("unexpected {other:?}"),
+            }
+        }
+        let unconfirmed = "Forward[VK2DOT-11]: confirming that #2 was sent: \
+                           messagesd: database: the disk is full";
+        assert_eq!(stores.messages.pending_for_remote(&remote).unwrap(), [queued[1]]);
+        assert_eq!(warnings_about("VK2DOT-11"), [unconfirmed]);
+
+        partner.disconnect();
+        assert_eq!(session.await.unwrap().unwrap(), End::PartnerDisconnects);
+        assert_eq!(stores.messages.pending_for_remote(&remote).unwrap(), [queued[1]]);
+        assert_eq!(
+            warnings_about("VK2DOT-11"),
+            [
+                unconfirmed,
+                unconfirmed,
+                "Forward[VK2DOT-11]: telling messagesd how the session ended: \
+                 1 message(s) are not confirmed"
+            ]
+        );
+        assert_eq!(successes_and_failures(&client).await, (1, 0));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn closing_a_ledger_confirms_what_it_can_and_records_how_the_session_ended() {
+        keep_warnings();
+        let storage = tempfile::tempdir().unwrap();
+        let Served { client, stores } = served_in(storage.path());
+        let fwd = client.forward();
+        let remote = "VK2DOT-12".parse::<station::Id>().unwrap();
+        let queued = queue_messages(&stores, remote, 3);
+        fail_to_confirm(storage.path(), queued[1]);
+        let mut ledger = Ledger::open(&fwd.tx_queue(&remote).await.unwrap());
+        for &msg_id in &queued {
+            ledger.taken(msg_id);
+        }
+
+        let closed = ledger.close(&fwd, &remote, Completion::Incomplete).await;
+
+        assert_eq!(closed.unwrap_err().to_string(), "1 message(s) are not confirmed");
+        assert_eq!(stores.messages.pending_for_remote(&remote).unwrap(), [queued[1]]);
+        assert_eq!(
+            warnings_about("VK2DOT-12"),
+            ["Forward[VK2DOT-12]: confirming that #2 was sent: \
+              messagesd: database: the disk is full"]
+        );
+        assert_eq!(successes_and_failures(&client).await, (0, 1));
     }
 
     struct Called {
