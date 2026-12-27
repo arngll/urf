@@ -14,7 +14,7 @@ use bstr::{BStr, BString};
 use urf::station;
 use urf_mail::message;
 use urf_store::error::corrupt;
-use urf_store::{StoreError, db_path, opened};
+use urf_store::{Octets, StoreError, db_path, opened};
 
 use crate::identity;
 
@@ -43,12 +43,12 @@ impl Stores {
     }
 }
 
-fn written_homebbs(at: Option<&message::At>) -> &[u8] {
-    at.map_or(b"", |at| at.as_bstr())
+fn written_homebbs(at: Option<&message::At>) -> Octets<&[u8]> {
+    Octets(at.map_or(b"", |at| at.as_bstr()))
 }
 
 fn octets(row: &rusqlite::Row<'_>, column: &str) -> rusqlite::Result<BString> {
-    row.get::<_, Vec<u8>>(column).map(BString::from)
+    row.get(column).map(|Octets(text)| text)
 }
 
 fn read_homebbs(

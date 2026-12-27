@@ -87,9 +87,15 @@ the names of areas and of the destinations in the forwarding history,
 which are made from the words of an address) are BLOB columns, written
 and compared as octets.  The folding of
 ASCII letters is done when the value is parsed, so the store compares
-octets and needs no collation.  userd's columns for a name, a QTH, a
-postal code and a home BBS change in the same way.  There are no stores
+octets and needs no collation.  There are no stores
 to convert: the schema is replaced, as it has been before.
+
+userd's columns for a name, a QTH, a postal code and a home BBS are TEXT
+columns.  They hold the octets as they were sent, and SQLite compares
+them as text.  SQLite does not check that the text it is given is UTF-8,
+and `urf_store::Octets` passes a value to a TEXT column and reads it back
+without checking either.  A BLOB in such a column is an error when the
+row is read.
 
 ### Areas
 

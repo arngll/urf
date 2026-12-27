@@ -12,10 +12,10 @@ pub const PROFILES_SCHEMA: Schema = Schema {
     sql: "
 CREATE TABLE IF NOT EXISTS profiles (
     call                TEXT    PRIMARY KEY,
-    name                BLOB    NOT NULL DEFAULT x'',
-    homebbs             BLOB    NOT NULL DEFAULT x'',
-    qth                 BLOB    NOT NULL DEFAULT x'',
-    zip                 BLOB    NOT NULL DEFAULT x'',
+    name                TEXT    NOT NULL DEFAULT '',
+    homebbs             TEXT    NOT NULL DEFAULT '',
+    qth                 TEXT    NOT NULL DEFAULT '',
+    zip                 TEXT    NOT NULL DEFAULT '',
     expert              INTEGER NOT NULL DEFAULT 0,
     page_len            INTEGER NOT NULL DEFAULT 0,
     last_connected      TEXT    NOT NULL DEFAULT '',
@@ -25,18 +25,18 @@ CREATE TABLE IF NOT EXISTS profiles (
 
 CREATE TABLE IF NOT EXISTS wp_records (
     callsign        TEXT    PRIMARY KEY,
-    name            BLOB    NOT NULL DEFAULT x'',
+    name            TEXT    NOT NULL DEFAULT '',
     wp_type         TEXT    NOT NULL DEFAULT 'G',
     changed         INTEGER NOT NULL DEFAULT 0,
     seen_count      INTEGER NOT NULL DEFAULT 0,
     last_modified   INTEGER NOT NULL DEFAULT 0,
     last_seen       INTEGER NOT NULL DEFAULT 0,
-    first_homebbs   BLOB    NOT NULL DEFAULT x'',
-    second_homebbs  BLOB    NOT NULL DEFAULT x'',
-    first_zip       BLOB    NOT NULL DEFAULT x'',
-    second_zip      BLOB    NOT NULL DEFAULT x'',
-    first_qth       BLOB    NOT NULL DEFAULT x'',
-    second_qth      BLOB    NOT NULL DEFAULT x''
+    first_homebbs   TEXT    NOT NULL DEFAULT '',
+    second_homebbs  TEXT    NOT NULL DEFAULT '',
+    first_zip       TEXT    NOT NULL DEFAULT '',
+    second_zip      TEXT    NOT NULL DEFAULT '',
+    first_qth       TEXT    NOT NULL DEFAULT '',
+    second_qth      TEXT    NOT NULL DEFAULT ''
 );
 
 CREATE TABLE IF NOT EXISTS session_numbers (

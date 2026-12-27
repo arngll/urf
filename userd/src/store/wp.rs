@@ -8,7 +8,7 @@
 pub mod logic;
 
 use urf_store::actor::Reader;
-use urf_store::column_usize;
+use urf_store::{Octets, column_usize};
 
 use bstr::ByteSlice;
 use jiff::Timestamp;
@@ -173,7 +173,7 @@ fn do_write(conn: &Transaction<'_>, record: &wp::Record) -> Result<(), StoreErro
     )?
     .execute(params![
         record.callsign.as_str(),
-        record.name.as_slice(),
+        Octets(&record.name),
         record.wp_type.as_char().to_string(),
         record.changed,
         record.seen_count,
@@ -181,10 +181,10 @@ fn do_write(conn: &Transaction<'_>, record: &wp::Record) -> Result<(), StoreErro
         record.last_seen.map_or(0, jiff::Timestamp::as_second),
         written_homebbs(record.first_homebbs.as_ref()),
         written_homebbs(record.second_homebbs.as_ref()),
-        record.first_zip.as_slice(),
-        record.second_zip.as_slice(),
-        record.first_qth.as_slice(),
-        record.second_qth.as_slice(),
+        Octets(&record.first_zip),
+        Octets(&record.second_zip),
+        Octets(&record.first_qth),
+        Octets(&record.second_qth),
     ])?;
     Ok(())
 }

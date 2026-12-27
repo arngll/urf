@@ -7,7 +7,7 @@
 
 use std::path::Path;
 use urf_store::actor::Reader;
-use urf_store::column_usize;
+use urf_store::{Octets, column_usize};
 
 use bstr::{BString, ByteSlice};
 use urf_mail::message;
@@ -16,7 +16,7 @@ use userd_client::profile::Query;
 use userd_client::{profile, wp};
 
 use jiff::Timestamp;
-use rusqlite::{OptionalExtension, Transaction, params};
+use rusqlite::{OptionalExtension, Transaction, params, params_from_iter};
 use urf::station;
 
 use urf_store::error::StoreError;
@@ -192,10 +192,10 @@ fn upsert_profile(conn: &Transaction<'_>, p: &profile::Profile) -> Result<(), St
     )?
     .execute(params![
         p.call.as_str(),
-        p.name.as_slice(),
+        Octets(&p.name),
         written_homebbs(p.homebbs.as_ref()),
-        p.qth.as_slice(),
-        p.zip.as_slice(),
+        Octets(&p.qth),
+        Octets(&p.zip),
         p.expert,
         i64::from(p.page_len),
         p.last_connected.map_or_else(String::new, |at| at.to_string()),
@@ -241,19 +241,19 @@ fn do_change(
 
 const KNOWN: &str = "\
     SELECT p.call AS call, \
-        iif(p.name = x'', ifnull(w.name, x''), p.name) AS name, \
-        p.name = x'' AS name_heard, \
-        iif(p.homebbs = x'', \
-            ifnull(iif(w.first_homebbs = x'', w.second_homebbs, w.first_homebbs), x''), \
+        iif(p.name = '', ifnull(w.name, ''), p.name) AS name, \
+        p.name = '' AS name_heard, \
+        iif(p.homebbs = '', \
+            ifnull(iif(w.first_homebbs = '', w.second_homebbs, w.first_homebbs), ''), \
             p.homebbs) AS homebbs, \
-        p.homebbs = x'' AS homebbs_heard, \
-        iif(p.qth = x'', ifnull(w.first_qth, x''), p.qth) AS qth, \
-        p.qth = x'' AS qth_heard, \
-        iif(p.zip = x'', ifnull(w.first_zip, x''), p.zip) AS zip, \
-        p.zip = x'' AS zip_heard \
+        p.homebbs = '' AS homebbs_heard, \
+        iif(p.qth = '', ifnull(w.first_qth, ''), p.qth) AS qth, \
+        p.qth = '' AS qth_heard, \
+        iif(p.zip = '', ifnull(w.first_zip, ''), p.zip) AS zip, \
+        p.zip = '' AS zip_heard \
     FROM profiles p LEFT JOIN wp_records w ON w.callsign = p.call \
     UNION ALL \
-    SELECT callsign, name, 1, iif(first_homebbs = x'', second_homebbs, first_homebbs), 1, \
+    SELECT callsign, name, 1, iif(first_homebbs = '', second_homebbs, first_homebbs), 1, \
         first_qth, 1, first_zip, 1 \
     FROM wp_records WHERE callsign NOT IN (SELECT call FROM profiles)";
 
@@ -267,21 +267,24 @@ fn do_known(
 }
 
 fn do_known_by(conn: &Reader<'_>, query: &Query) -> Result<Vec<profile::Known>, StoreError> {
-    let (matches, value) = match query {
-        Query::HomeBbs(at) => (
-            "homebbs = ?1 OR substr(homebbs, 1, length(?1) + 1) = CAST(?1 || '.' AS BLOB)",
-            at.to_vec(),
-        ),
-        Query::Area(area) => (
-            "homebbs = ?1 OR substr(homebbs, -(length(?1) + 1)) = CAST('.' || ?1 AS BLOB)",
-            area.to_ascii_uppercase(),
-        ),
-        Query::Zip(code) => ("CAST(upper(zip) AS BLOB) = ?1", code.to_ascii_uppercase()),
+    const HOME_BBS: &str = r"(homebbs = ?1 COLLATE NOCASE OR homebbs LIKE ?2 ESCAPE '\')";
+    let (matches, values) = match query {
+        Query::HomeBbs(at) => {
+            (HOME_BBS, vec![at.to_vec(), [like_literal(at).as_slice(), b".%"].concat()])
+        }
+        Query::Area(area) => {
+            (HOME_BBS, vec![area.to_vec(), [b"%.", like_literal(area).as_slice()].concat()])
+        }
+        Query::Zip(code) => ("zip = ?1 COLLATE NOCASE", vec![code.to_vec()]),
     };
     let sql = format!("SELECT * FROM ({KNOWN}) WHERE {matches} ORDER BY call");
     let mut stmt = conn.prepare_cached(&sql)?;
-    let rows = stmt.query_map(params![value], row_to_known)?;
+    let rows = stmt.query_map(params_from_iter(values.into_iter().map(Octets)), row_to_known)?;
     Ok(rows.collect::<Result<Vec<_>, _>>()?)
+}
+
+fn like_literal(text: &[u8]) -> Vec<u8> {
+    text.replace(b"\\", br"\\").replace(b"%", br"\%").replace(b"_", br"\_")
 }
 
 fn row_to_known(row: &rusqlite::Row<'_>) -> rusqlite::Result<profile::Known> {

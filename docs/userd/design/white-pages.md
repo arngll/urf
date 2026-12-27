@@ -99,8 +99,8 @@ Dan Cross at SW1A 1AA is thus `SW1A1AA Dan`.  If the line had the whole
 name, a reader would take the rest of it for the start of the QTH.  The
 record and the profile keep both as they were given.
 
-The name, the QTH, the postal code and the home BBS are kept, compared
-and passed on as the octets a station or a user gave them
+The name, the QTH, the postal code and the home BBS are kept and
+passed on as the octets a station or a user gave them
 ([octets](../../design/octets.md)), and a broadcast has them as they
 are.  A name and a QTH are each one line of text, but a user's command
 and a line that a partner sent can have a carriage return in it, and a
@@ -185,4 +185,6 @@ profile is thus used in preference to what was heard about it, one field
 at a time.  A lookup of a callsign picks that station's row, and the
 other lookups pick the rows whose home BBS or postal code matches, in
 callsign order.  Upper and lower case of an ASCII letter are the same
-there, and any other octet matches only itself.
+there.  A lookup by home BBS or by area compares the beginning or the
+end of an address with SQLite's `LIKE`, which reads text as UTF-8, and to
+which every octet that is not part of a UTF-8 character is the same.
