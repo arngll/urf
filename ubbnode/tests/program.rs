@@ -611,7 +611,9 @@ fn observed(src: &str, dst: &str) -> wire::Event {
     }))
 }
 
-fn listens_and_is_not_shown_the_frames_between(call: HandedCall, local: &str, remote: &str) {
+const LISTENING: &str = "N7LEM > Listen mode ON for port(s): 1\rN7LEM > ";
+
+fn listening(call: HandedCall) -> HandedUbbnode {
     let ubbnode = HandedUbbnode::started(Some(call), Directory::default(), None);
     ubbnode.sends(0, "N7LEM > ");
     testkit::wait::tried(WITHIN, || match ubbnode.packetd.watching() {
@@ -620,14 +622,18 @@ fn listens_and_is_not_shown_the_frames_between(call: HandedCall, local: &str, re
     })
     .unwrap();
     ubbnode.hears("LISTEN 1\r");
-    let listening = "N7LEM > Listen mode ON for port(s): 1\rN7LEM > ";
-    ubbnode.sends(0, listening);
+    ubbnode.sends(0, LISTENING);
     std::thread::sleep(Duration::from_millis(100));
+    ubbnode
+}
+
+fn listens_and_is_not_shown_the_frames_between(call: HandedCall, local: &str, remote: &str) {
+    let ubbnode = listening(call);
     ubbnode.packetd.observes(observed(remote, local));
     ubbnode.packetd.observes(observed(local, remote));
     ubbnode.packetd.observes(observed("G4KLX", "CQ"));
     let shown = "12:34:56 rx vhf  G4KLX>CQ  UI pid=F0 len=5\r    hello\r";
-    ubbnode.sends(0, &format!("{listening}{shown}"));
+    ubbnode.sends(0, &format!("{LISTENING}{shown}"));
 }
 
 #[test]
@@ -638,6 +644,26 @@ fn a_handed_session_that_listens_is_not_shown_the_frames_of_its_own_link() {
 #[test]
 fn a_handed_netrom_session_that_listens_is_not_shown_the_frames_of_the_link_to_its_neighbor() {
     listens_and_is_not_shown_the_frames_between(handed_netrom(netrom_caller()), "KZ2X", "N0CALL");
+}
+
+#[test]
+fn a_handed_netrom_session_that_listens_is_not_shown_the_link_its_circuit_moves_to() {
+    let ubbnode = listening(handed_netrom(netrom_caller()));
+    let through = urf::ax25::wire::NeighborLinked {
+        neighbor: urf::station::testing::id("W7BBB"),
+        ..netrom_established().through
+    };
+    ubbnode.packetd.netrom_goes_through(0, through);
+    ubbnode.hears("LISTEN 1\r");
+    let again = format!("{LISTENING}Listen mode ON for port(s): 1\rN7LEM > ");
+    ubbnode.sends(0, &again);
+    ubbnode.packetd.observes(observed("W7BBB", "KZ2X"));
+    ubbnode.packetd.observes(observed("KZ2X", "W7BBB"));
+    ubbnode.packetd.observes(observed("N0CALL", "KZ2X"));
+    ubbnode.packetd.observes(observed("KZ2X", "N0CALL"));
+    let shown = "12:34:56 rx vhf  N0CALL>KZ2X  UI pid=F0 len=5\r    hello\r\
+                 12:34:56 rx vhf  KZ2X>N0CALL  UI pid=F0 len=5\r    hello\r";
+    ubbnode.sends(0, &format!("{again}{shown}"));
 }
 
 #[test]

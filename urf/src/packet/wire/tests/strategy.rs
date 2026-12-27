@@ -245,6 +245,10 @@ pub(super) trait Sample: Protocol {
         Vec::new()
     }
 
+    fn through() -> Vec<BoxedStrategy<Self::Through>> {
+        Vec::new()
+    }
+
     fn interrupts() -> Vec<BoxedStrategy<Self::Interrupt>> {
         Vec::new()
     }
@@ -562,6 +566,10 @@ impl Sample for Netrom {
     fn lost() -> BoxedStrategy<netrom::wire::Lost> {
         one_of()
     }
+
+    fn through() -> Vec<BoxedStrategy<ax25::wire::NeighborLinked>> {
+        vec![neighbor_linked().boxed()]
+    }
 }
 
 fn user_data() -> impl Strategy<Value = rose::wire::UserData> {
@@ -859,6 +867,7 @@ pub(super) fn any_attach_event<P: Sample>() -> impl Strategy<Value = AttachEvent
     arms.extend(P::under().into_iter().map(|u| u.prop_map(AttachEvent::Under).boxed()));
     arms.extend(P::qualified().into_iter().map(|q| q.prop_map(AttachEvent::Qualified).boxed()));
     arms.extend(P::drops().into_iter().map(|d| d.prop_map(AttachEvent::Dropped).boxed()));
+    arms.extend(P::through().into_iter().map(|t| t.prop_map(AttachEvent::Through).boxed()));
     arms.extend(P::interrupts().into_iter().map(|i| i.prop_map(AttachEvent::Interrupt).boxed()));
     Union::new(arms)
 }

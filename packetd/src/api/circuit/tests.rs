@@ -832,6 +832,52 @@ async fn a_netrom_circuits_status_has_the_first_neighbor_it_has_now() {
     assert_eq!(up.status().await.established, rerouted);
 }
 
+fn loopback_through(neighbor: &str, local: &str) -> ax25::wire::NeighborLinked {
+    ax25::wire::NeighborLinked { neighbor: id(neighbor), link: loopback_link(), local: id(local) }
+}
+
+fn netrom_up_through_w1aw() -> Up<Netrom> {
+    let through = loopback_through("W1AW", "KZ2X");
+    up(&netrom::wire::Established { through, ..over_netrom() })
+}
+
+fn reports_through(up: &Up<Netrom>, neighbor: &str, local: &str, taken: u64) {
+    let through = Some(LinkKey::between(crate::port::num(1), neighbor, local));
+    up.link.report_figures(session::Figures { through, taken, ..session::Figures::default() });
+}
+
+#[tokio::test]
+async fn a_netrom_circuits_client_is_told_the_link_beneath_it_each_time_it_changes() {
+    let up = netrom_up_through_w1aw();
+    let mut client = up.attach().await;
+    reports_through(&up, "W1AW", "KZ2X", 0);
+    up.says(text("one"));
+    assert_eq!(client.reads().await, read("one"));
+
+    reports_through(&up, "W7BBB", "KZ2X", 0);
+    let to_w7bbb = loopback_through("W7BBB", "KZ2X");
+    assert_eq!(client.reads().await, AttachEvent::Through(to_w7bbb));
+    reports_through(&up, "W7BBB", "KZ2X", 1);
+    up.says(text("two"));
+    assert_eq!(client.reads().await, read("two"));
+
+    reports_through(&up, "W7BBB", "KZ2X-7", 1);
+    let from_kz2x_7 = loopback_through("W7BBB", "KZ2X-7");
+    assert_eq!(client.reads().await, AttachEvent::Through(from_kz2x_7));
+}
+
+#[tokio::test]
+async fn a_client_that_attaches_after_the_link_changed_is_told_the_link_there_is_now_first() {
+    let up = netrom_up_through_w1aw();
+    up.says(text("one"));
+    reports_through(&up, "W7AAA", "KZ2X", 0);
+    reports_through(&up, "W7BBB", "KZ2X", 0);
+    let mut client = up.attach().await;
+    let to_w7bbb = loopback_through("W7BBB", "KZ2X");
+    assert_eq!(client.reads().await, AttachEvent::Through(to_w7bbb));
+    assert_eq!(client.reads().await, read("one"));
+}
+
 #[tokio::test]
 async fn a_rose_circuits_status_has_its_calls_state_and_the_time_left_of_its_timers() {
     let up = rose_up();

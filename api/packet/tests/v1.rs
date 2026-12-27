@@ -177,6 +177,17 @@ fn only_rose_carries_interrupts() {
 }
 
 #[test]
+fn only_a_netrom_circuit_says_that_the_link_beneath_it_changed() {
+    let through = ax25::NeighborLinked::default();
+    let told = netrom::AttachEvent { event: Some(netrom::attach_event::Event::Through(through)) };
+    assert_eq!(told.encode_to_vec(), [0x42, 0]);
+    assert_eq!(
+        rose::AttachEvent::decode([0x42, 0].as_slice()),
+        Ok(rose::AttachEvent { event: None })
+    );
+}
+
+#[test]
 fn an_error_reason_is_named_as_error_info_names_it() {
     assert_eq!(v1::ErrorReason::StaleInstance.as_str_name(), "ERROR_REASON_STALE_INSTANCE");
     assert_eq!(v1::ErrorReason::NeighborInUse.as_str_name(), "ERROR_REASON_NEIGHBOR_IN_USE");

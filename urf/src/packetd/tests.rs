@@ -633,6 +633,30 @@ async fn a_rose_call_that_names_no_station_says_the_number_it_called() {
 }
 
 #[tokio::test]
+async fn a_handed_call_has_the_link_its_circuit_connected_over_and_each_one_after_it() {
+    let (double, packetd) = Double::recording();
+    let through = |neighbor: &str, local: &str| ax25::wire::NeighborLinked {
+        neighbor: id(neighbor),
+        local: id(local),
+        ..netrom_established().through
+    };
+    let over = |remote: &str, local: &str| session::Link {
+        port: vhf(),
+        local: id(local),
+        remote: id(remote),
+    };
+    let caller = netrom::wire::Caller { through: through("W7AAA", "KZ2X"), ..netrom_caller() };
+    let mut taken = took(handed_netrom(caller), &packetd, double).await;
+    assert_eq!(*taken.link.borrow(), over("N0CALL", "KZ2X"));
+
+    packetd.netrom_goes_through(0, through("W7BBB", "KZ2X-3"));
+    soon(taken.link.changed()).await.unwrap();
+    assert_eq!(*taken.link.borrow(), over("W7BBB", "KZ2X-3"));
+    packetd.send_on(0, Bytes::from_static(b"in"));
+    assert_eq!(soon(taken.circuit.recv()).await, Received::Data(Bytes::from_static(b"in")));
+}
+
+#[tokio::test]
 async fn the_client_a_call_came_on_places_calls_and_lists_packetds_ports() {
     let (double, packetd) = Double::recording();
     let taken = took(handed_ax25(ax25_caller()), &packetd, double).await;

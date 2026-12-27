@@ -31,7 +31,7 @@ const PROTOCOLS: [Protocol; 4] = [
         ending: "Ended",
         source: "packet.v1.ax25.Address",
         data: "bytes",
-        parts: &["calls", "packets"],
+        parts: &["calls", "packets", "through"],
     },
     Protocol {
         name: "rose",

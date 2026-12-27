@@ -164,11 +164,13 @@ impl Wired {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::session::Call;
     use crate::session::Proven;
     use crate::session::State;
     use crate::session::mock_io::MockIo;
     use crate::session::mode::Leave;
     use crate::test_util::{spawn_station, test_state};
+    use tokio::sync::watch;
     use urf::monitor::wire::{Event, Frame, How, Observed, Seen};
     use urf::netrom::codec::frame::Frame as Netrom;
     use urf::netrom::codec::header::{NetworkHeader, TransportHeader};
@@ -270,7 +272,7 @@ mod tests {
         passed(port, how, Seen { frame: netrom_frame(link, nodes), modulus_known: true })
     }
 
-    async fn listening(call: Info, events: Vec<Event>) -> Vec<String> {
+    async fn listening(call: Call, events: Vec<Event>) -> Vec<String> {
         let (ts, _cancel) = spawn_station();
         let monitor = ts.handles().monitor_tx.clone();
         let services = ServiceHandles::default();
@@ -300,18 +302,23 @@ mod tests {
         io.take_output().await
     }
 
-    fn call_from_w1aw_5(protocol: Protocol, neighbor: &str) -> Info {
-        Info {
+    fn link_to(port: &str, neighbor: &str) -> Link {
+        Link { port: port::Name::parse(port).unwrap(), local: id("N7LEM"), remote: id(neighbor) }
+    }
+
+    fn call_on(protocol: Protocol, link: watch::Receiver<Link>) -> Call {
+        let info = Info {
             remote: Address::Station(id("W1AW-5")),
             local: Address::Station(id("N7LEM")),
             user: None,
             protocol,
-            link: Link {
-                port: port::Name::parse("vhf0").unwrap(),
-                local: id("N7LEM"),
-                remote: id(neighbor),
-            },
-        }
+            link: link.borrow().clone(),
+        };
+        Call::new(&info, link)
+    }
+
+    fn call_from_w1aw_5(protocol: Protocol, neighbor: &str) -> Call {
+        call_on(protocol, watch::channel(link_to("vhf0", neighbor)).1)
     }
 
     #[tokio::test]
@@ -364,6 +371,31 @@ mod tests {
                  NET/ROM N7LEM>VK2DOT ttl 7\n    info s3 r5 circuit 01:02 len 5\n",
                 "12:34:56 rx vhf1  W7BBB>N7LEM  I s3 r5 pid=CF len=25\n    \
                  NET/ROM W1AW-5>VK2DOT ttl 7\n    info s3 r5 circuit 01:02 len 5\n",
+                "73 de N7LEM\n",
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn listen_follows_a_net_rom_callers_circuit_to_another_link() {
+        let (moved, link) = watch::channel(link_to("vhf0", "W7AAA"));
+        let call = call_on(Protocol::Netrom, link);
+        moved.send_replace(link_to("vhf1", "W7BBB"));
+        let events = vec![
+            observed("vhf1", How::Transmitted(None), "N7LEM", "W7BBB"),
+            observed("vhf1", How::Received(None), "W7BBB", "N7LEM"),
+            observed("vhf0", How::Transmitted(None), "N7LEM", "W7AAA"),
+            observed("vhf0", How::Received(None), "W7AAA", "N7LEM"),
+            observed_netrom("vhf0", How::Received(None), ["W7AAA", "N7LEM"], ["W1AW-5", "N7LEM"]),
+        ];
+        assert_eq!(
+            listening(call, events).await,
+            [
+                "N7LEM > ",
+                "Listen mode ON for port(s): 1, 2\n",
+                "N7LEM > ",
+                "12:34:56 tx vhf0  N7LEM>W7AAA  UI pid=F0 len=5\n    hello\n",
+                "12:34:56 rx vhf0  W7AAA>N7LEM  UI pid=F0 len=5\n    hello\n",
                 "73 de N7LEM\n",
             ]
         );

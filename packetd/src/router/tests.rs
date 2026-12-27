@@ -2232,6 +2232,23 @@ fn a_session_is_told_the_link_its_circuit_is_on_when_its_route_changes_and_keeps
 }
 
 #[test]
+fn a_session_is_told_the_link_its_circuit_is_on_when_the_neighbor_links_to_another_address() {
+    let (mut router, small, _large, _frames) = test_router();
+    let via = Via { id: id("VK2AAA"), port: small };
+    let (_first, link) = session::attach();
+    router.links.adopt(link_to(via), link);
+    let (_, caller) = places(&mut router, calling(via.id, id("N7LEM")));
+    assert!(router.step(Picked::Nothing, router.now));
+    assert_eq!(caller.figures().through, Some(link_to(via)));
+
+    let at_the_other = LinkKey { local: id("NJ7P-6"), ..link_to(via) };
+    let (_second, link) = session::attach();
+    router.links.adopt(at_the_other, link);
+    assert!(router.step(Picked::Nothing, router.now));
+    assert_eq!(caller.figures().through, Some(at_the_other));
+}
+
+#[test]
 fn a_session_is_given_the_figures_of_its_circuit() {
     use urf::packet::calls::SequenceNumbers;
 
