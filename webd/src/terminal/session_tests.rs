@@ -103,7 +103,9 @@ async fn assert_is_the_terminal(mut browser: WebSocketStream<impl AsyncRead + As
     while heard.len() < whole.len() {
         let next = tokio::time::timeout(WITHIN, browser.next()).await;
         match next.unwrap_or_else(|_| panic!("only {heard:?}")) {
-            Some(Ok(message)) => heard.push_str(&message.into_text().unwrap()),
+            Some(Ok(Message::Binary(output))) => {
+                heard.push_str(std::str::from_utf8(&output).unwrap());
+            }
             other => panic!("{other:?} after {heard:?}"),
         }
         if !said && heard == greeting {

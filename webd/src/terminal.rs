@@ -256,13 +256,44 @@ mod tests {
 
     #[test]
     fn client_html_contains_websocket_elements() {
-        let markup = client_html(&urf::station::testing::id("N7LEM")).into_string();
+        let markup = client_html(&urf::station::testing::id("N7LEM"), &charset::Charset::default())
+            .into_string();
         assert!(markup.contains("N7LEM - Web Terminal"), "title should contain node ID");
         assert!(markup.contains("id=\"output\""), "should have output div");
         assert!(markup.contains("id=\"cmd\""), "should have command input");
         assert!(markup.contains("id=\"status\""), "should have status indicator");
         assert!(markup.contains("new WebSocket"), "should contain WS connection JS");
         assert!(markup.contains("Connecting..."), "should show initial status");
+    }
+
+    #[test]
+    fn the_page_offers_utf_8_and_the_character_set_of_mail_from_the_air() {
+        let page = |charset: &str| {
+            let charset = charset.parse().unwrap();
+            client_html(&urf::station::testing::id("N7LEM"), &charset).into_string()
+        };
+        let latin_1 = page("iso-8859-1");
+        assert!(
+            latin_1.contains(
+                "<select id=\"charset\" autocomplete=\"off\"><option>utf-8</option><option>iso-8859-1</option></select>"
+            ),
+            "{latin_1}"
+        );
+        let utf_8 = page("UTF-8");
+        assert!(
+            utf_8.contains(
+                "<select id=\"charset\" autocomplete=\"off\"><option>utf-8</option></select>"
+            ),
+            "{utf_8}"
+        );
+    }
+
+    #[test]
+    fn terminal_js_decodes_binary_output_in_the_chosen_character_set() {
+        let js = client_js();
+        assert!(js.contains("ws.binaryType = 'arraybuffer';"));
+        assert!(js.contains("new TextDecoder(charset.value)"));
+        assert!(js.contains("decoder.decode(e.data, { stream: true })"));
     }
 
     #[test]

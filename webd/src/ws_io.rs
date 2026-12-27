@@ -168,11 +168,22 @@ mod tests {
         let (written, flushed) = oneshot::channel();
         theirs.sender().flush(written).await.unwrap();
         let shown = tokio::time::timeout(WITHIN, browser.next()).await.expect("the output");
-        assert_eq!(shown.unwrap().unwrap(), Sent::Text("hi".into()));
+        assert_eq!(shown.unwrap().unwrap(), Sent::Binary("hi".into()));
         let flushed = tokio::time::timeout(WITHIN, flushed).await.expect("an answer");
         assert_eq!(flushed, Ok(()));
         for line in ["2\r", "3\r", "4\r"] {
             assert_eq!(theirs.recv().await, Received::Data(line.into()));
+        }
+    }
+
+    #[tokio::test]
+    async fn output_reaches_the_browser_as_the_octets_that_the_session_wrote() {
+        let (ours, theirs) = urf::circuit::pair(4);
+        let (mut browser, _over) = bridged(ours, 4096, pending()).await;
+        for written in [&b"Tr\xE8s bien\n"[..], b"Tr\xC3", b"\xA8s bien\n"] {
+            theirs.send(Bytes::from_static(written)).await.unwrap();
+            let shown = tokio::time::timeout(WITHIN, browser.next()).await.expect("the output");
+            assert_eq!(shown.unwrap().unwrap(), Sent::Binary(Bytes::from_static(written)));
         }
     }
 
