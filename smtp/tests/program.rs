@@ -74,7 +74,7 @@ async fn a_message_submitted_to_smtp_is_not_new_to_its_author() {
 }
 
 #[tokio::test]
-async fn what_an_author_wrote_like_r_lines_does_not_hold_a_message_submitted_to_smtp() {
+async fn a_message_submitted_to_smtp_is_held_when_its_r_lines_name_the_station_twice() {
     let station = Station::running();
     let mut smtp = logged_in(&station).await;
     smtp.is_told("MAIL FROM:<k1abc@n7lem>\r\nRCPT TO:<w1aw@n7lem>\r\nDATA\r\n").await;
@@ -84,7 +84,7 @@ async fn what_an_author_wrote_like_r_lines_does_not_hold_a_message_submitted_to_
     smtp.rest().await;
     let messages = &station.messagesd.messages;
     let header = messages.get_header(message::Id(1), Requester::Station).await.unwrap();
-    assert!(!header.held());
+    assert!(header.held());
 }
 
 #[tokio::test]

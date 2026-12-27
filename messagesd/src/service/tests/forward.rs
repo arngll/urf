@@ -28,6 +28,7 @@ use urf_mail::Delivery;
 use urf_mail::message;
 use urf_mail::message::testing::{originator, recipient};
 use userd_client::sessions::{Opening, Terminal};
+use userd_client::wp;
 
 use crate::store::Stores;
 use crate::test_util::{
@@ -369,8 +370,65 @@ async fn mail_routed_before_the_station_had_the_gateway_goes_to_it_when_routed_a
     assert_eq!(client.messages.pending_for_remote(&id("W1AW-1")).await.unwrap(), []);
 }
 
+fn placed_at_ab8pa(call: &str, wp_type: wp::Type) -> Option<wp::Record> {
+    let dated = Some(jiff::Timestamp::constant(1_699_992_000, 0));
+    let at = message::At::new("AB8PA.MI.USA.NA");
+    Some(wp::Record {
+        wp_type,
+        changed: true,
+        seen_count: 1,
+        last_modified: dated,
+        last_seen: dated,
+        first_homebbs: at.clone(),
+        second_homebbs: at,
+        ..wp::Record::new(call.parse().unwrap())
+    })
+}
+
 #[tokio::test]
-async fn what_a_user_wrote_like_an_r_line_is_their_text() {
+async fn the_white_pages_learn_from_the_r_lines_of_a_message_a_user_submits() {
+    let users = userd::test_util::served().client;
+    let station = Station { users: users.clone(), ..station(&id("N7LEM")) };
+    let Served { client, .. } = served_as(stores(), station);
+    let body = "R:231114/2000Z 1@AB8PA.MI.USA.NA ubb\r\n\r\nWhat is this?\r\n";
+    let question = Delivery { body: Bytes::from_static(body.as_bytes()), ..delivery("1_X") };
+
+    let submitted = client.messages.submit(question).await.unwrap();
+
+    assert_eq!(submitted, Accepted::Stored(message::Id(1)));
+    let known = async |call: &str| {
+        let call = call.parse::<station::Callsign>().unwrap();
+        users.wp.lookup(&call).await.unwrap()
+    };
+    assert_eq!(known("VK2DOT").await, placed_at_ab8pa("VK2DOT", wp::Type::Guessed));
+    assert_eq!(known("AB8PA").await, placed_at_ab8pa("AB8PA", wp::Type::Inferred));
+}
+
+#[tokio::test]
+async fn the_white_pages_learn_from_a_users_message_that_a_filter_held_once_it_is_released() {
+    let users = userd::test_util::served().client;
+    let filters = MailFilterConfig { bad_words: vec!["spam".into()], ..Default::default() };
+    let mail = MailConfig { filters, ..Default::default() };
+    let station = Station { mail, users: users.clone(), ..station(&id("N7LEM")) };
+    let Served { client, .. } = served_as(stores(), station);
+    let body = "R:231114/2000Z 1@AB8PA.MI.USA.NA ubb\r\n\r\nspam\r\n";
+    let offer = Delivery { body: Bytes::from_static(body.as_bytes()), ..delivery("1_X") };
+
+    let submitted = client.messages.submit(offer).await.unwrap();
+
+    assert_eq!(submitted, Accepted::Held(message::Id(1)));
+    let known = async |call: &str| {
+        let call = call.parse::<station::Callsign>().unwrap();
+        users.wp.lookup(&call).await.unwrap()
+    };
+    assert_eq!((known("VK2DOT").await, known("AB8PA").await), (None, None));
+    client.messages.unhold_message(message::Id(1), Requester::Station).await.unwrap();
+    assert_eq!(known("VK2DOT").await, placed_at_ab8pa("VK2DOT", wp::Type::Guessed));
+    assert_eq!(known("AB8PA").await, placed_at_ab8pa("AB8PA", wp::Type::Inferred));
+}
+
+#[tokio::test]
+async fn a_message_a_user_submits_is_held_when_its_r_lines_name_this_station_twice() {
     let users = userd::test_util::served().client;
     let station = Station { users: users.clone(), ..station(&id("N7LEM")) };
     let Served { client, .. } = served_as(stores(), station);
@@ -381,7 +439,9 @@ async fn what_a_user_wrote_like_an_r_line_is_their_text() {
 
     let submitted = client.messages.submit(question).await.unwrap();
 
-    assert_eq!(submitted, Accepted::Stored(message::Id(1)), "it is not held as looping");
+    assert_eq!(submitted, Accepted::Held(message::Id(1)));
+    let notice = client.messages.read_body(message::Id(2), Requester::Station).await.unwrap();
+    assert_eq!(notice, "Held message /N7LEM/1: it may be looping\nFrom VK2DOT to N7LEM: Hello\n");
     for call in ["VK2DOT", "AB8PA"] {
         let call = call.parse::<station::Callsign>().unwrap();
         assert_eq!(users.wp.lookup(&call).await.unwrap(), None);
