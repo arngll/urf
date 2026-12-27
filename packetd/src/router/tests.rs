@@ -2997,3 +2997,38 @@ fn a_frame_goes_by_the_next_inp3_neighbor_as_soon_as_the_fastest_says_the_node_i
     hears(&mut router, a, way_to_w1aw(31, 60_000).encode(), None);
     assert!(goes_by(&mut router, "W1AW", &to_b));
 }
+
+fn hears_a_broadcast(router: &mut Router, from: Via<port::Num>, nodes: &[(&str, u8)]) {
+    let entries = nodes.iter().map(|&(node, q)| urf::netrom::codec::nodes::NodesEntry {
+        destination: id(node),
+        alias: Alias::BLANK,
+        best_neighbor: id("W7XYZ"),
+        quality: Quality::new(q),
+    });
+    let nodes = Nodes { alias: Alias::BLANK, entries: entries.collect() };
+    let heard = FromLink::Nodes { via: from, info: Bytes::from(nodes.encode()) };
+    let now = router.now;
+    assert!(router.step(Picked::Tap(heard), now));
+}
+
+#[test]
+fn a_neighbor_still_configured_on_one_port_after_the_other_is_removed_is_reached_as_configured() {
+    let (small, large) = (port::num(1), port::num(2));
+    let neighbor = id("VK2EEE");
+    let Commanded { mut router, frames: _frames, commands: _commands, .. } =
+        commanded_router_with(|_, routes| {
+            routes.extend([(small, 200), (large, 50)].map(|(port, q)| StaticRoute {
+                neighbor,
+                port,
+                quality: Some(quality(q)),
+                inp3: false,
+            }));
+        });
+    let (to_it, link) = session::attach();
+    router.links.adopt(link_to(Via { id: neighbor, port: large }), link);
+    let removed = RouteCommand::Unlock(Via { id: neighbor, port: small });
+    let now = router.now;
+    assert!(router.step(Picked::Command(Command::Route(removed)), now));
+    hears_a_broadcast(&mut router, Via { id: id("VK2BBB"), port: small }, &[("VK2EEE", 200)]);
+    assert!(goes_by(&mut router, "VK2EEE", &to_it));
+}

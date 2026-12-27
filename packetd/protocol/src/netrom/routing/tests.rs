@@ -2168,6 +2168,20 @@ fn an_unlocked_route_goes_and_its_neighbor_ages_like_any_other() {
 }
 
 #[test]
+fn a_station_configured_on_two_ports_stays_locked_when_one_of_its_routes_is_unlocked() {
+    let mut t = table();
+    let (one, two) = (via("VK2RZA", 1), via("VK2RZA", 2));
+    t.lock(one, q(200));
+    t.lock(two, q(50));
+    assert!(t.unlock(one));
+    t.heard_nodes(via("N0X", 1), PORT, &nodes(vec![entry("VK2RZA", "K1A", 200)]));
+    assert_eq!(qualities(&t, "VK2RZA"), [(two, 50)]);
+    assert!(!t.forget(id("VK2RZA")));
+    assert!(t.unlock(two));
+    assert_eq!(t.find("VK2RZA"), None);
+}
+
+#[test]
 fn a_learned_destination_forgotten_goes_and_a_locked_one_stays() {
     let mut t = table();
     let from = via("VK2RZA", 1);
