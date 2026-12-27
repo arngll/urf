@@ -2,6 +2,7 @@
 
 //! Design: [r-lines](/docs/messagesd/design/r-lines.md)
 
+use bstr::{BStr, ByteSlice};
 use jiff::Timestamp;
 use winnow::ascii::digit1;
 use winnow::combinator::{alt, eof, opt, preceded, repeat, terminated};
@@ -38,9 +39,9 @@ pub struct Hop {
 }
 
 impl Hop {
-    pub fn callsign(&self) -> &str {
-        let bbs = self.bbs.as_str();
-        bbs.split_once('.').map_or(bbs, |(call, _)| call)
+    pub fn callsign(&self) -> &BStr {
+        let bbs = self.bbs.as_bstr();
+        bbs.split_once_str(".").map_or(bbs, |(call, _)| call.as_bstr())
     }
 }
 
@@ -111,10 +112,9 @@ fn hop(mut line: &[u8]) -> Option<Hop> {
         .parse_next(&mut line)
         .ok()?;
     let at = when(date, hhmm)?;
-    let word =
-        std::str::from_utf8(line).ok()?.split_ascii_whitespace().find(|w| w.contains('@'))?;
-    let (_, address) = word.split_once('@')?;
-    let bbs = message::At::new(address.strip_prefix(':').unwrap_or(address))?;
+    let (_, address) =
+        line.split(u8::is_ascii_whitespace).find_map(|word| word.split_once_str("@"))?;
+    let bbs = message::At::new(address.strip_prefix(b":").unwrap_or(address))?;
     Some(Hop { at, bbs })
 }
 

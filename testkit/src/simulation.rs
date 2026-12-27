@@ -591,7 +591,7 @@ fn one_copy_each(at: &Station, from: &Station, bids: &[message::Bid]) -> Result<
         let copies = headers.iter().filter(|header| header.bid == *bid).count();
         if copies != 1 {
             return Err(format!(
-                "{} holds {copies} copies of {bid}, which {} sent",
+                "{} holds {copies} copies of {bid:?}, which {} sent",
                 at.id, from.id
             ));
         }
@@ -608,7 +608,10 @@ fn counted_forwarded(at: &Station, from: &Station, bids: &[message::Bid]) -> Res
             .find(|header| header.bid == *bid)
             .is_some_and(|header| header.forwarded_at.is_some());
         if !forwarded {
-            return Err(format!("{} has {bid} but {} does not count it forwarded", at.id, from.id));
+            return Err(format!(
+                "{} has {bid:?} but {} does not count it forwarded",
+                at.id, from.id
+            ));
         }
     }
     Ok(())

@@ -2,6 +2,8 @@
 
 use std::fmt;
 
+use bstr::BStr;
+
 use super::{Area, SENT};
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -19,10 +21,10 @@ impl MadeArea {
     }
 }
 
-fn may_be_made(level: &str) -> bool {
-    let in_a_name = |c: char| c.is_ascii_alphanumeric() || c == '-' || c == '_';
-    level.starts_with(|c: char| c.is_ascii_alphabetic())
-        && level.chars().all(in_a_name)
+fn may_be_made(level: &BStr) -> bool {
+    let in_a_name = |octet: &u8| octet.is_ascii_alphanumeric() || matches!(octet, b'-' | b'_');
+    level.first().is_some_and(u8::is_ascii_alphabetic)
+        && level.iter().all(in_a_name)
         && level != SENT
 }
 

@@ -9,7 +9,7 @@ use crate::message::{AreaCounts, AreaListing};
 
 pub fn area_counts(counts: &AreaCounts) -> v1::AreaCounts {
     v1::AreaCounts {
-        area: counts.area.to_string(),
+        area: counts.area.path().into(),
         count: count(counts.count),
         new: count(counts.new),
     }

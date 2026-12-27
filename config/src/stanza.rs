@@ -373,7 +373,7 @@ pub(super) fn duration_text(d: Duration) -> String {
 }
 
 fn route(address: &ha::Address) -> String {
-    address.elements().iter().rev().map(String::as_str).collect::<Vec<_>>().join(".")
+    address.elements().iter().rev().map(ToString::to_string).collect::<Vec<_>>().join(".")
 }
 
 fn lifetimes(name: &str, overrides: &[LifetimeOverride]) -> Option<KdlNode> {
@@ -528,7 +528,7 @@ fn forward_remote(r: &ForwardRemoteConfig) -> KdlNode {
         node("abtp", entries)
     }));
     c.push(value("enabled", r.enabled));
-    c.extend(items("to_calls", r.to_calls.iter().map(ToString::to_string)));
+    c.extend(items("to_calls", r.to_calls.iter().map(|to| to.as_bstr().to_string())));
     c.extend(items("at_calls", r.at_calls.iter().map(AtCall::to_string)));
     c.extend(items("ha_patterns", r.ha_patterns.iter().cloned()));
     c.extend(items("ha_patterns_personal", r.ha_patterns_personal.iter().cloned()));

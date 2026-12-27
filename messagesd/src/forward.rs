@@ -15,6 +15,7 @@ use std::collections::HashSet;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use bstr::BStr;
 use jiff::{SignedDuration, Timestamp};
 use messagesd_client::delivery::Accepted;
 use messagesd_client::forward::{Called, HousekeepingResult, Queuing};
@@ -26,6 +27,7 @@ use urf_config::{AutofwdConfig, WpConfig};
 use urf_forward::fbb::sid::Offer;
 use urf_mail::Delivery;
 use urf_mail::message;
+use urf_mail::octets;
 use urf_store::StoreError;
 use userd_client::sessions::Sessions;
 use userd_client::{profile, wp};
@@ -123,11 +125,11 @@ struct Learned<'a> {
 }
 
 impl History for Learned<'_> {
-    fn best_partner(&self, dst: &str, among: &[station::Id]) -> Option<station::Id> {
+    fn best_partner(&self, dst: &BStr, among: &[station::Id]) -> Option<station::Id> {
         match self.hadr.select_partner(dst, self.now, self.reselect) {
             Ok(chosen) => chosen.filter(|partner| among.contains(partner)),
             Err(e) => {
-                log::error!("Forward: choosing a partner for {dst} from history: {e}");
+                log::error!("Forward: choosing a partner for {dst:?} from history: {e}");
                 None
             }
         }
@@ -309,7 +311,7 @@ impl ForwardTask {
 
     fn mark_sent(&self, msg_id: message::Id, from: &message::Originator) {
         let message::Originator::Station(sender) = from else { return };
-        let Ok(sender) = sender.parse::<station::Callsign>() else { return };
+        let Some(sender) = octets::parse::<station::Callsign>(sender) else { return };
         if let Err(e) = self.messages.mark_sent(msg_id, &sender) {
             log::warn!("Forward: marking message {msg_id} seen by {sender}, who sent it: {e}");
         }

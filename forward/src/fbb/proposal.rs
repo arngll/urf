@@ -22,8 +22,10 @@
 //! is the negated byte sum of the proposal lines, each with its CR
 //! ([`Checksum`]).
 
+use bstr::{BStr, BString, ByteSlice};
 use urf_mail::message;
 use urf_mail::message::Bid;
+use urf_mail::octets;
 use winnow::ascii::{digit0, multispace0};
 use winnow::combinator::{alt, opt, preceded, repeat, terminated};
 use winnow::error::ContextError;
@@ -156,8 +158,8 @@ impl Disposition {
 #[derive(Debug, PartialEq, Eq, thiserror::Error)]
 pub enum ProposalError {
     /// The format prefix is not `FA`, `FB` or `FC`.
-    #[error("invalid proposal format: {0}")]
-    InvalidFormat(String),
+    #[error("invalid proposal format: {0:?}")]
+    InvalidFormat(BString),
     /// A required field is missing or cannot be parsed.
     #[error("missing field: {0}")]
     MissingField(String),
@@ -168,15 +170,15 @@ pub enum ProposalError {
     #[error("proposal checksum mismatch: lines sum to {sum:02X}, trailer {trailer:02X}")]
     ChecksumMismatch { sum: u8, trailer: u8 },
     /// The `F>` trailer is not a hex byte.
-    #[error("unreadable proposal checksum: {0}")]
-    BadChecksum(String),
+    #[error("unreadable proposal checksum: {0:?}")]
+    BadChecksum(BString),
     #[error(transparent)]
     Name(#[from] NotAName),
 }
 
 #[derive(Debug, PartialEq, Eq, thiserror::Error)]
 #[error("{0:?} is not a name")]
-pub struct NotAName(pub String);
+pub struct NotAName(pub BString);
 
 /// The running sum over a proposal batch, as LinBPQ keeps it: every
 /// byte of every proposal line including its CR.  The batch ends with
@@ -197,13 +199,17 @@ impl Checksum {
     }
 
     /// Check the partner's `F>` line.  A bare `F>` is not checked.
-    pub fn verify(self, trailer: &str) -> Result<(), ProposalError> {
-        let value = trailer.trim().strip_prefix("F>").unwrap_or(trailer).trim();
+    pub fn verify(self, trailer: impl AsRef<[u8]>) -> Result<(), ProposalError> {
+        let trailer = trailer.as_ref();
+        let value = trailer.trim_ascii().strip_prefix(b"F>").unwrap_or(trailer).trim_ascii();
         if value.is_empty() {
             return Ok(());
         }
-        let trailer =
-            u8::from_str_radix(value, 16).map_err(|_| ProposalError::BadChecksum(value.into()))?;
+        let trailer = value
+            .to_str()
+            .ok()
+            .and_then(|digits| u8::from_str_radix(digits, 16).ok())
+            .ok_or_else(|| ProposalError::BadChecksum(value.into()))?;
         if self.0.wrapping_add(trailer) == 0 {
             Ok(())
         } else {
@@ -224,39 +230,37 @@ impl Checksum {
 ///
 /// Returns [`ProposalError`] if the line has too few fields, an unknown format
 /// prefix, an invalid message type, or unparseable size fields.
-pub fn parse_proposal_line(line: &str) -> Result<Proposal, ProposalError> {
-    let mut input = line.trim_start();
-    let prefix = take_while::<_, _, ContextError>(0.., |c: char| !c.is_whitespace())
-        .parse_next(&mut input)
-        .unwrap_or_default();
+pub fn parse_proposal_line(line: impl AsRef<[u8]>) -> Result<Proposal, ProposalError> {
+    let mut input = line.as_ref().trim_ascii_start();
+    let prefix =
+        take_while::<_, &[u8], ContextError>(0.., |octet: u8| !octet.is_ascii_whitespace())
+            .parse_next(&mut input)
+            .unwrap_or_default();
     match prefix {
-        "FA" => message_proposal(Kind::Ascii, &mut input),
-        "FB" => message_proposal(Kind::Binary, &mut input),
-        "FC" => encapsulated_proposal(&mut input),
+        b"FA" => message_proposal(Kind::Ascii, &mut input),
+        b"FB" => message_proposal(Kind::Binary, &mut input),
+        b"FC" => encapsulated_proposal(&mut input),
         other => Err(ProposalError::InvalidFormat(other.into())),
     }
 }
 
-fn field<'a>(input: &mut &'a str) -> ModalResult<&'a str> {
+fn field<'a>(input: &mut &'a [u8]) -> ModalResult<&'a [u8]> {
     preceded(
-        take_while(1.., |c: char| c.is_whitespace()),
-        take_while(1.., |c: char| !c.is_whitespace()),
+        take_while(1.., |octet: u8| octet.is_ascii_whitespace()),
+        take_while(1.., |octet: u8| !octet.is_ascii_whitespace()),
     )
     .parse_next(input)
 }
 
-fn size(text: &str, what: &str) -> Result<usize, ProposalError> {
-    text.parse().map_err(|_| ProposalError::MissingField(format!("{what} (not a number)")))
+fn size(text: &[u8], what: &str) -> Result<usize, ProposalError> {
+    octets::parse(text).ok_or_else(|| ProposalError::MissingField(format!("{what} (not a number)")))
 }
 
-fn name<T>(text: &str, read: impl FnOnce(&str) -> Option<T>) -> Result<T, NotAName> {
-    if text.contains(char::REPLACEMENT_CHARACTER) {
-        return Err(NotAName(text.into()));
-    }
-    read(text).ok_or_else(|| NotAName(text.into()))
+fn name<T>(text: &[u8], read: Option<T>) -> Result<T, NotAName> {
+    read.ok_or_else(|| NotAName(text.into()))
 }
 
-fn message_proposal(format: Kind, input: &mut &str) -> Result<Proposal, ProposalError> {
+fn message_proposal(format: Kind, input: &mut &[u8]) -> Result<Proposal, ProposalError> {
     let (ty, from, at_bbs, to, bid, size_text) = (field, field, field, field, field, field)
         .parse_next(input)
         .map_err(|_| ProposalError::MissingField("expected 7 fields".into()))?;
@@ -270,26 +274,27 @@ fn message_proposal(format: Kind, input: &mut &str) -> Result<Proposal, Proposal
     }
     let header = Header {
         msg_type,
-        from: name(from, |from| message::Originator::parse(from).ok())?,
-        to: name(to, message::Recipient::new)?,
-        at_bbs: Some(name(at_bbs, message::At::new)?),
-        bid: name(bid, Bid::new)?,
+        from: name(from, message::Originator::parse(from).ok())?,
+        to: name(to, message::Recipient::new(to))?,
+        at_bbs: Some(name(at_bbs, message::At::new(at_bbs))?),
+        bid: name(bid, Bid::new(bid))?,
     };
     Ok(Proposal::Message(Message { format, header, size }))
 }
 
-fn encapsulated_proposal(input: &mut &str) -> Result<Proposal, ProposalError> {
+fn encapsulated_proposal(input: &mut &[u8]) -> Result<Proposal, ProposalError> {
     let (em, bid, size_text, compressed_text, _zero) = (field, field, field, field, field)
         .parse_next(input)
         .map_err(|_| ProposalError::MissingField("FC proposal: expected 6 fields".into()))?;
-    if em != "EM" {
+    if em != b"EM" {
         return Err(ProposalError::MissingField(format!(
-            "FC proposal: expected 'EM' in field 2, got '{em}'"
+            "FC proposal: expected \"EM\" in field 2, got {:?}",
+            BStr::new(em)
         )));
     }
     let size = size(size_text, "uncompressed_size")?;
     let compressed_size = self::size(compressed_text, "compressed_size")?;
-    let bid = name(bid, Bid::new)?;
+    let bid = name(bid, Bid::new(bid))?;
     Ok(Proposal::Encapsulated { bid, size, compressed_size })
 }
 
@@ -297,36 +302,39 @@ fn encapsulated_proposal(input: &mut &str) -> Result<Proposal, ProposalError> {
 ///
 /// FA/FB: `FB P F6FBB NOAM N7LEM 12345_F6FBB 1234`
 /// FC:    `FC EM 12345_F6FBB 1234 567 0`
-pub fn encode_proposal_line(p: &Proposal) -> String {
+pub fn encode_proposal_line(p: &Proposal) -> BString {
     match p {
         Proposal::Encapsulated { bid, size, compressed_size } => {
             encode_fc_proposal(bid, *size, *compressed_size)
         }
-        Proposal::Message(m) => format!(
-            "{} {} {} {} {} {} {}",
-            m.format.as_str(),
-            m.header.msg_type.as_char(),
-            proposed_from(&m.header.from),
-            m.header.at_bbs.as_deref().unwrap_or(""),
-            m.header.to,
-            m.header.bid,
-            m.size,
-        ),
+        Proposal::Message(Message { format, header, size }) => {
+            let kind = format!("{} {}", format.as_str(), header.msg_type);
+            let size = size.to_string();
+            let fields: [&[u8]; 6] = [
+                kind.as_bytes(),
+                proposed_from(&header.from),
+                header.at_bbs.as_deref().unwrap_or_default(),
+                &header.to,
+                &header.bid,
+                size.as_bytes(),
+            ];
+            fields.join(&b' ').into()
+        }
     }
 }
 
-fn proposed_from(from: &message::Originator) -> &str {
+fn proposed_from(from: &message::Originator) -> &[u8] {
     match from {
-        message::Originator::Station(sender) => sender.as_str(),
-        message::Originator::Email(_) => "SMTP:",
+        message::Originator::Station(sender) => sender,
+        message::Originator::Email(_) => b"SMTP:",
     }
 }
 
 /// Encode an FC (B2/encapsulated) proposal line.
 ///
 /// Returns: `FC EM <bid> <uncompressed_size> <compressed_size> 0`
-pub(crate) fn encode_fc_proposal(bid: &str, uncompressed: usize, compressed: usize) -> String {
-    format!("FC EM {bid} {uncompressed} {compressed} 0")
+pub(crate) fn encode_fc_proposal(bid: &[u8], uncompressed: usize, compressed: usize) -> BString {
+    [b"FC EM ", bid, format!(" {uncompressed} {compressed} 0").as_bytes()].concat().into()
 }
 
 /// Parse an `FS` disposition response line.
@@ -338,22 +346,22 @@ pub(crate) fn encode_fc_proposal(bid: &str, uncompressed: usize, compressed: usi
 /// restart byte offset (e.g. `!1234` means restart from byte 1234).
 ///
 /// Returns `None` if the line does not start with `FS`.
-pub fn parse_fs_line(line: &str) -> Option<Vec<Disposition>> {
-    fs_line.parse(line.trim()).ok()
+pub fn parse_fs_line(line: impl AsRef<[u8]>) -> Option<Vec<Disposition>> {
+    fs_line.parse(line.as_ref().trim_ascii()).ok()
 }
 
-fn fs_line(input: &mut &str) -> ModalResult<Vec<Disposition>> {
+fn fs_line(input: &mut &[u8]) -> ModalResult<Vec<Disposition>> {
     preceded(("FS", multispace0), repeat(0.., terminated(disposition, multispace0)))
         .parse_next(input)
 }
 
-fn disposition(input: &mut &str) -> ModalResult<Disposition> {
+fn disposition(input: &mut &[u8]) -> ModalResult<Disposition> {
     alt((
         one_of(['+', 'Y', 'y', 'H', 'h']).value(Disposition::Accept),
         one_of(['-', 'N', 'n', 'R', 'r', 'E', 'e']).value(Disposition::Reject),
         one_of(['=', 'L', 'l']).value(Disposition::Defer),
         preceded(one_of(['!', 'A', 'a']), digit0)
-            .map(|digits: &str| Disposition::Restart(digits.parse().unwrap_or(0))),
+            .map(|digits: &[u8]| Disposition::Restart(octets::parse(digits).unwrap_or(0))),
     ))
     .parse_next(input)
 }
@@ -373,13 +381,13 @@ pub(crate) fn encode_fs_line(dispositions: &[Disposition]) -> String {
 ///
 /// Returns `(lines, checksum_line)` where `lines` contains one string per
 /// proposal and `checksum_line` is the `F> XX` checksum line.
-pub fn encode_proposals(proposals: &[Proposal]) -> (Vec<String>, String) {
-    let lines: Vec<String> = proposals.iter().map(encode_proposal_line).collect();
+pub fn encode_proposals(proposals: &[Proposal]) -> (Vec<BString>, BString) {
+    let lines: Vec<BString> = proposals.iter().map(encode_proposal_line).collect();
     let mut sum = Checksum::default();
     for line in &lines {
-        sum.add_line(line.as_bytes());
+        sum.add_line(line);
     }
-    (lines, sum.trailer())
+    (lines, sum.trailer().into())
 }
 
 #[cfg(test)]

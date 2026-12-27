@@ -7,7 +7,7 @@ use messagesd_client::message::{MessageContent, Requester, Scope};
 use messagesd_client::{Error, Refusal};
 use urf::station;
 use urf_mail::message;
-use urf_mail::{Delivery, prefixed};
+use urf_mail::{Delivery, octets, prefixed};
 use userd_client::profile;
 
 use super::BbsConfig;
@@ -98,7 +98,7 @@ impl Bbs {
     ) -> Result<(Composition, Option<Placed>), ServiceError> {
         let header = self.mail.messages.get_named(name, requester).await?;
         self.mark_read(name, requester).await;
-        let subject = prefixed(header.subject.as_str(), "Re:");
+        let subject = prefixed(&header.subject, "Re:").into();
         let (dst, placed) = self.placed(message::Type::Personal, (&header.from).into()).await?;
         let composition =
             Composition { kind: message::Type::Personal, dst, subject: Some(subject) };
@@ -139,11 +139,13 @@ impl Bbs {
         dst: message::Destination,
     ) -> Result<(message::Destination, Option<Placed>), userd_client::Error> {
         let message::Destination::Station { to, at: None } = &dst else { return Ok((dst, None)) };
-        let Some(call) = station::Callsign::of(to).ok().filter(|_| kind == message::Type::Personal)
-        else {
+        let addressee = octets::parse::<station::Id>(to);
+        let Some(station) = addressee.filter(|_| kind == message::Type::Personal) else {
             return Ok((dst, None));
         };
-        let Some(home) = self.mail.profiles.home_bbs(&call).await? else { return Ok((dst, None)) };
+        let Some(home) = self.mail.profiles.home_bbs(station.operator()).await? else {
+            return Ok((dst, None));
+        };
         let placed = Placed { at: home.value, from: home.source };
         let to = to.clone();
         Ok((message::Destination::Station { to, at: Some(placed.at.clone()) }, Some(placed)))
@@ -153,7 +155,7 @@ impl Bbs {
         &self,
         kind: message::Type,
         dst: message::Destination,
-        subject: &str,
+        subject: impl Into<message::Subject>,
         body: impl Into<Bytes>,
     ) -> Result<SendResult, Error> {
         self.submit(Delivery {
@@ -213,7 +215,7 @@ pub(super) enum ServiceError {
 pub(crate) struct Composition {
     pub(super) kind: message::Type,
     pub(super) dst: message::Destination,
-    pub(super) subject: Option<String>,
+    pub(super) subject: Option<message::Subject>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

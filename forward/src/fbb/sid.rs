@@ -16,6 +16,8 @@
 
 use super::bodies::Bodies;
 use std::time::Duration;
+
+use bstr::ByteSlice;
 use winnow::combinator::{delimited, separated};
 use winnow::error::{ContextError, ErrMode};
 use winnow::prelude::*;
@@ -112,21 +114,21 @@ impl SidFlags {
 /// Returns `None` for anything that is not a SID: the brackets or the
 /// `$` that ends the flags missing.  `Some` is proof that the line a
 /// peer sent was its SID.
-pub fn parse_sid(s: &str) -> Option<SidFlags> {
-    sid.parse(s.trim()).ok()
+pub fn parse_sid(s: impl AsRef<[u8]>) -> Option<SidFlags> {
+    sid.parse(s.as_ref().trim_ascii()).ok()
 }
 
-fn sid(input: &mut &str) -> ModalResult<SidFlags> {
-    let segments: Vec<&str> =
-        delimited('[', separated(1.., take_while(1.., |c| c != '-' && c != ']'), '-'), ']')
+fn sid(input: &mut &[u8]) -> ModalResult<SidFlags> {
+    let segments: Vec<&[u8]> =
+        delimited('[', separated(1.., take_while(1.., |c| c != b'-' && c != b']'), '-'), ']')
             .parse_next(input)?;
     let flags = segments
         .last()
-        .and_then(|last| last.strip_suffix('$'))
+        .and_then(|last| last.strip_suffix(b"$"))
         .ok_or_else(|| ErrMode::Backtrack(ContextError::new()))?;
     Ok(LETTERS
         .iter()
-        .filter(|(letter, _)| flags.contains(*letter))
+        .filter(|(letter, _)| flags.find_char(*letter).is_some())
         .map(|(_, flag)| *flag)
         .collect())
 }

@@ -4,12 +4,13 @@
 
 use std::fmt;
 
+use bstr::BString;
 use winnow::combinator::preceded;
 use winnow::error::{ContextError, ParseError};
 use winnow::prelude::*;
 use winnow::token::take_while;
 
-use crate::message::breaks_a_word;
+use crate::octets;
 
 #[derive(Debug, Clone)]
 pub struct Address {
@@ -18,6 +19,10 @@ pub struct Address {
 }
 
 impl Address {
+    pub fn parse(text: &[u8]) -> Result<Self, NotAnAddress> {
+        octets::parse(text).ok_or_else(|| NotAnAddress(text.into()))
+    }
+
     pub fn local(&self) -> &str {
         &self.local
     }
@@ -36,18 +41,18 @@ impl PartialEq for Address {
 impl Eq for Address {}
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-#[error("\"{0}\" is not an email address")]
-pub struct NotAnAddress(String);
+#[error("{0:?} is not an email address")]
+pub struct NotAnAddress(BString);
 
 impl std::str::FromStr for Address {
     type Err = NotAnAddress;
 
     fn from_str(text: &str) -> Result<Self, NotAnAddress> {
         let part =
-            || take_while::<_, &str, ContextError>(1.., |c: char| c != '@' && !breaks_a_word(c));
+            || take_while::<_, &str, ContextError>(1.., |c: char| c != '@' && c.is_ascii_graphic());
         let (local, domain) = (part(), preceded('@', part()))
             .parse(text)
-            .map_err(|_: ParseError<&str, ContextError>| NotAnAddress(text.to_owned()))?;
+            .map_err(|_: ParseError<&str, ContextError>| NotAnAddress(text.into()))?;
         Ok(Self { local: local.to_owned(), domain: domain.to_owned() })
     }
 }

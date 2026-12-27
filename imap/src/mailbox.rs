@@ -1,9 +1,13 @@
 // SPDX-License-Identifier: ISC
 
+use std::iter;
+
+use bstr::BStr;
 use messagesd_client::Error;
 use messagesd_client::message::Requester;
 use urf::station;
 use urf_mail::message::Area;
+use urf_mail::octets;
 
 const INBOX: &str = "INBOX";
 
@@ -38,7 +42,7 @@ impl Mailboxes {
         made: impl IntoIterator<Item = Area>,
         bulletin_areas: impl IntoIterator<Item = Area>,
     ) -> Self {
-        let made = made.into_iter().filter(|area| area.levels().nth(1) != Some(INBOX));
+        let made = made.into_iter().filter(|area| area.levels().nth(1) != Some(BStr::new(INBOX)));
         let own = [Area::of_user(&user), Area::sent_by(&user)].into_iter().chain(made).collect();
         let bulletin_areas = bulletin_areas.into_iter().filter(|area| !area.is_of(&user)).collect();
         Self { user, own, bulletin_areas }
@@ -75,7 +79,7 @@ fn name_of(area: &Area, user: &station::Callsign) -> String {
         return INBOX.to_owned();
     }
     if area.is_of(user) {
-        return area.levels().skip(1).collect::<Vec<_>>().join("/");
+        return octets::lossy(&bstr::join("/", area.levels().skip(1)));
     }
     format!("{BULLETINS}{area}")
 }
@@ -83,12 +87,12 @@ fn name_of(area: &Area, user: &station::Callsign) -> String {
 pub(crate) fn area_named(name: &str, user: &station::Callsign) -> Option<Area> {
     let path: Area = format!("/{name}").parse().ok()?;
     let mut levels = path.levels().peekable();
-    if levels.next_if(|top| top.eq_ignore_ascii_case(BULLETINS)).is_some() {
-        let area: Area = levels.collect::<Vec<_>>().join("/").parse().ok()?;
+    if levels.next_if(|top| top.eq_ignore_ascii_case(BULLETINS.as_bytes())).is_some() {
+        let area: Area = Area::parse(bstr::join("/", levels)).ok()?;
         return (!area.is_of(user)).then_some(area);
     }
-    let under = levels.skip_while(|level| *level == INBOX);
-    std::iter::once(user.as_str()).chain(under).collect::<Vec<_>>().join("/").parse().ok()
+    let under = levels.skip_while(|level| **level == INBOX);
+    Area::parse(bstr::join("/", iter::once(BStr::new(user.as_str())).chain(under))).ok()
 }
 
 fn matches(pattern: &str, name: &str) -> bool {

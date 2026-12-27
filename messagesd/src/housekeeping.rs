@@ -5,6 +5,7 @@
 //! This module is pure logic and does no I/O.  The caller owns the message
 //! store and passes in what was read from it.
 
+use bstr::BString;
 use jiff::{SignedDuration, Timestamp};
 use urf_config::{LifetimeOverride, Lifetimes};
 use urf_mail::message;
@@ -45,7 +46,7 @@ pub(crate) fn lifetimes(kept: &Lifetimes, now: Timestamp) -> message_store::Life
 
 pub(crate) struct Expiry {
     pub ids: Vec<message::Id>,
-    pub non_delivery_reports: Vec<(message::New, String)>,
+    pub non_delivery_reports: Vec<(message::New, BString)>,
 }
 
 pub(crate) fn expire(expired: &[message::Entry], now: Timestamp) -> Expiry {
@@ -55,7 +56,7 @@ pub(crate) fn expire(expired: &[message::Entry], now: Timestamp) -> Expiry {
         if header.msg_type == message::Type::Personal
             && header.read_at.is_none()
             && header.forwarded_at.is_none()
-            && !header.from.is(message::Sender::system().as_str())
+            && !header.from.is(message::Sender::system().as_bstr())
         {
             expiry.non_delivery_reports.push(non_delivery_report(name, header, now));
         }
@@ -67,21 +68,19 @@ fn non_delivery_report(
     name: &message::Name,
     h: &message::Header,
     now: Timestamp,
-) -> (message::New, String) {
-    let body = format!(
-        "Non-delivery report:\n\
-         Your message {name} to {} was not delivered.\n\
-         Subject: {}\n\
-         Date: {}\n\
-         The message has expired.\n",
-        h.dst, h.subject, h.created,
-    );
-    sysop::from_system(
-        (&h.from).into(),
-        format!("NDR: Message {name} to {} undelivered", h.dst),
-        body,
-        now,
-    )
+) -> (message::New, BString) {
+    let (name, dst) = (name.to_bstring(), h.dst.to_bstring());
+    let body = bstr::concat([
+        &b"Non-delivery report:\nYour message "[..],
+        &name,
+        b" to ",
+        &dst,
+        b" was not delivered.\nSubject: ",
+        &h.subject,
+        format!("\nDate: {}\nThe message has expired.\n", h.created).as_bytes(),
+    ]);
+    let subject = bstr::concat([&b"NDR: Message "[..], &name, b" to ", &dst, b" undelivered"]);
+    sysop::from_system((&h.from).into(), subject.into(), body.into(), now)
 }
 
 #[cfg(test)]

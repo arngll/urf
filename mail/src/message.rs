@@ -10,6 +10,7 @@
 //! - [`Header`] — full message metadata (without body).
 //! - [`Attachment`] — file attachment descriptor.
 
+use bstr::{BStr, BString, ByteSlice};
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use sha2_11::{Digest, Sha256};
@@ -22,6 +23,7 @@ use winnow::prelude::*;
 
 use crate::attachment;
 use crate::email;
+use crate::octets;
 
 mod area;
 mod subject;
@@ -93,20 +95,22 @@ impl Origin {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub struct Bid(String);
+pub struct Bid(BString);
 
 impl Bid {
     pub const MAX_LEN: usize = 12;
     const HASH_DIGITS: usize = 8;
     const DIGITS: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 
-    pub fn new(text: &str) -> Option<Self> {
-        one_word(text).filter(|word| word.len() <= Self::MAX_LEN).map(|word| Self(word.to_owned()))
+    pub fn new(text: impl AsRef<[u8]>) -> Option<Self> {
+        octets::word(text.as_ref())
+            .filter(|word| word.len() <= Self::MAX_LEN)
+            .map(|word| Self(word.into()))
     }
 
     pub fn assigned(id: Id, bbs: &station::Id) -> Self {
         let (id, bbs) = (id.to_string(), bbs.to_string());
-        Self::new(&format!("{id}_{bbs}"))
+        Self::new(format!("{id}_{bbs}"))
             .unwrap_or_else(|| Self::hashed(Origin::Bbs, &[id.as_bytes(), bbs.as_bytes()]))
     }
 
@@ -117,136 +121,114 @@ impl Bid {
             hash.update(part);
         }
         let hash = hash.finalize();
-        let digits = hash
-            .iter()
-            .take(Self::HASH_DIGITS)
-            .map(|byte| char::from(Self::DIGITS[usize::from(byte % 32)]));
-        Self(origin.prefix().chars().chain(digits).collect())
+        let digits =
+            hash.iter().take(Self::HASH_DIGITS).map(|byte| Self::DIGITS[usize::from(byte % 32)]);
+        Self(origin.prefix().bytes().chain(digits).collect::<Vec<u8>>().into())
     }
 
-    pub fn as_str(&self) -> &str {
-        &self.0
+    pub fn as_bstr(&self) -> &BStr {
+        self
     }
 }
 
 impl std::ops::Deref for Bid {
-    type Target = str;
+    type Target = BStr;
 
-    fn deref(&self) -> &str {
-        &self.0
-    }
-}
-
-impl fmt::Display for Bid {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.pad(&self.0)
+    fn deref(&self) -> &BStr {
+        self.0.as_ref()
     }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct At(String);
+pub struct At(BString);
 
 impl At {
-    pub fn new(text: &str) -> Option<Self> {
-        one_word(text).map(|word| Self(word.to_ascii_uppercase()))
+    pub fn new(text: impl AsRef<[u8]>) -> Option<Self> {
+        octets::word(text.as_ref()).map(|word| Self(word.to_ascii_uppercase().into()))
     }
 
-    pub fn from_wire(field: &str, text: &str) -> Result<Self, Malformed> {
+    pub fn from_wire(field: &str, text: impl AsRef<[u8]>) -> Result<Self, Malformed> {
+        let text = BStr::new(text.as_ref());
         Self::new(text).ok_or_else(|| Malformed::new(field, format!("{text:?} is not a BBS")))
     }
 
-    pub fn as_str(&self) -> &str {
-        &self.0
+    pub fn as_bstr(&self) -> &BStr {
+        self
     }
 
-    pub fn is_named(&self, name: &str) -> bool {
-        self.0.eq_ignore_ascii_case(name)
+    pub fn is_named(&self, name: impl AsRef<[u8]>) -> bool {
+        self.0.eq_ignore_ascii_case(name.as_ref())
     }
 
     pub fn is_at_bbs(&self, bbs: &station::Callsign) -> bool {
         self.0
-            .split('.')
+            .split(|octet| *octet == b'.')
             .next()
-            .and_then(|first| first.parse::<station::Id>().ok())
+            .and_then(octets::parse::<station::Id>)
             .is_some_and(|id| id.operator() == bbs)
     }
 }
 
 impl std::ops::Deref for At {
-    type Target = str;
+    type Target = BStr;
 
-    fn deref(&self) -> &str {
-        &self.0
+    fn deref(&self) -> &BStr {
+        self.0.as_ref()
     }
 }
 
 impl From<&station::Callsign> for At {
     fn from(call: &station::Callsign) -> Self {
-        Self(call.to_string())
-    }
-}
-
-impl fmt::Display for At {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.pad(&self.0)
+        Self(call.to_string().into())
     }
 }
 
 impl Word for At {
-    fn new(text: &str) -> Option<Self> {
+    fn new(text: &[u8]) -> Option<Self> {
         Self::new(text)
     }
 
-    fn as_str(&self) -> &str {
-        Self::as_str(self)
+    fn as_bstr(&self) -> &BStr {
+        Self::as_bstr(self)
     }
-}
-
-pub(crate) fn breaks_a_word(c: char) -> bool {
-    c.is_whitespace() || c.is_control()
-}
-
-fn one_word(text: &str) -> Option<&str> {
-    let text = text.trim();
-    (!text.is_empty() && !text.contains(breaks_a_word)).then_some(text)
 }
 
 macro_rules! written_word {
     ($name:ident) => {
         #[derive(Debug, Clone, PartialEq, Eq, Hash)]
-        pub struct $name(String);
+        pub struct $name(BString);
 
         impl $name {
-            pub fn new(text: &str) -> Option<Self> {
-                one_word(text).map(|word| Self(word.to_ascii_uppercase()))
+            pub fn new(text: impl AsRef<[u8]>) -> Option<Self> {
+                octets::word(text.as_ref()).map(|word| Self(word.to_ascii_uppercase().into()))
             }
 
-            pub fn as_str(&self) -> &str {
-                &self.0
+            pub fn as_bstr(&self) -> &BStr {
+                self
             }
 
-            pub fn is(&self, name: &str) -> bool {
-                self.0.eq_ignore_ascii_case(name)
+            pub fn is(&self, name: impl AsRef<[u8]>) -> bool {
+                self.0.eq_ignore_ascii_case(name.as_ref())
             }
         }
 
         impl From<&station::Id> for $name {
             fn from(id: &station::Id) -> Self {
-                Self(id.to_string())
+                Self(id.to_string().into())
             }
         }
 
         impl From<&station::Callsign> for $name {
             fn from(call: &station::Callsign) -> Self {
-                Self(call.to_string())
+                Self(call.to_string().into())
             }
         }
 
         impl std::ops::Deref for $name {
-            type Target = str;
+            type Target = BStr;
 
-            fn deref(&self) -> &str {
-                &self.0
+            fn deref(&self) -> &BStr {
+                self.0.as_ref()
             }
         }
 
@@ -261,12 +243,6 @@ macro_rules! written_word {
                 self.0 == *other
             }
         }
-
-        impl fmt::Display for $name {
-            fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-                f.pad(&self.0)
-            }
-        }
     };
 }
 
@@ -275,29 +251,29 @@ written_word!(Sender);
 
 impl Recipient {
     pub fn sysop() -> Self {
-        Self("SYSOP".to_owned())
+        Self("SYSOP".into())
     }
 }
 
 impl Sender {
     pub fn system() -> Self {
-        Self("SYSTEM".to_owned())
+        Self("SYSTEM".into())
     }
 }
 
 impl Word for Recipient {
-    fn new(text: &str) -> Option<Self> {
+    fn new(text: &[u8]) -> Option<Self> {
         Self::new(text)
     }
 
-    fn as_str(&self) -> &str {
-        Self::as_str(self)
+    fn as_bstr(&self) -> &BStr {
+        Self::as_bstr(self)
     }
 }
 
-fn after_smtp(text: &str) -> Option<&str> {
+fn after_smtp(text: &[u8]) -> Option<&[u8]> {
     let mut input = text;
-    let smtp: Result<&str, ContextError> = Caseless("SMTP:").parse_next(&mut input);
+    let smtp: Result<&[u8], ContextError> = Caseless("SMTP:").parse_next(&mut input);
     smtp.ok().map(|_| input)
 }
 
@@ -310,19 +286,27 @@ pub enum Originator {
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[error("{0:?} is not a sender")]
-pub struct NotAnOriginator(String);
+pub struct NotAnOriginator(BString);
 
 impl Originator {
-    pub fn parse(text: &str) -> Result<Self, NotAnOriginator> {
-        let email = after_smtp(text).and_then(|address| address.parse().ok());
+    pub fn parse(text: impl AsRef<[u8]>) -> Result<Self, NotAnOriginator> {
+        let text = text.as_ref();
+        let email = after_smtp(text).and_then(octets::parse);
         email
             .map(Self::Email)
             .or_else(|| Sender::new(text).map(Self::Station))
-            .ok_or_else(|| NotAnOriginator(text.to_owned()))
+            .ok_or_else(|| NotAnOriginator(text.into()))
     }
 
-    pub fn is(&self, station: &str) -> bool {
+    pub fn is(&self, station: impl AsRef<[u8]>) -> bool {
         matches!(self, Self::Station(sender) if sender.is(station))
+    }
+
+    pub fn to_bstring(&self) -> BString {
+        match self {
+            Self::Station(sender) => sender.0.clone(),
+            Self::Email(address) => format!("SMTP:{address}").into(),
+        }
     }
 }
 
@@ -330,7 +314,7 @@ impl TryFrom<String> for Originator {
     type Error = NotAnOriginator;
 
     fn try_from(text: String) -> Result<Self, NotAnOriginator> {
-        Self::parse(&text)
+        Self::parse(text)
     }
 }
 
@@ -348,16 +332,7 @@ impl From<&station::Callsign> for Originator {
 
 impl From<Originator> for String {
     fn from(originator: Originator) -> Self {
-        originator.to_string()
-    }
-}
-
-impl fmt::Display for Originator {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Station(sender) => fmt::Display::fmt(sender, f),
-            Self::Email(address) => f.pad(&format!("SMTP:{address}")),
-        }
+        octets::lossy(&originator.to_bstring())
     }
 }
 
@@ -379,8 +354,9 @@ impl From<&Sender> for Recipient {
 
 /// Parse the `@bbs` part from a "CALL@BBS" To field.
 /// Returns (call, at_bbs).
-pub fn parse_to_at(to: &str) -> Option<(Recipient, Option<At>)> {
-    let (call, at) = to.split_once('@').unwrap_or((to, ""));
+pub fn parse_to_at(to: impl AsRef<[u8]>) -> Option<(Recipient, Option<At>)> {
+    let to = to.as_ref();
+    let (call, at) = to.split_once_str("@").unwrap_or((to, b""));
     Some((Recipient::new(call)?, blank_or::parse(at).ok()?))
 }
 
@@ -395,53 +371,62 @@ pub enum NotADestination {
     #[error(transparent)]
     Email(#[from] email::NotAnAddress),
     #[error("{0:?} is not an addressee")]
-    Station(String),
+    Station(BString),
 }
 
 impl Destination {
-    pub fn parse(text: &str) -> Result<Self, NotADestination> {
+    pub fn parse(text: impl AsRef<[u8]>) -> Result<Self, NotADestination> {
+        let text = text.as_ref();
         if let Some(address) = after_smtp(text) {
-            return Ok(Self::Email(address.parse()?));
+            return Ok(Self::Email(email::Address::parse(address)?));
         }
-        let (to, at) =
-            parse_to_at(text).ok_or_else(|| NotADestination::Station(text.to_owned()))?;
+        let (to, at) = parse_to_at(text).ok_or_else(|| NotADestination::Station(text.into()))?;
         Ok(Self::Station { to, at })
     }
 
-    pub fn names(&self, station: &str) -> bool {
+    pub fn names(&self, station: impl AsRef<[u8]>) -> bool {
         matches!(self, Self::Station { to, .. } if to.is(station))
     }
 
     pub fn columns(&self) -> Columns {
         match self {
             Self::Station { to, at } => Columns {
-                to: to.to_string(),
-                at: at.as_ref().map_or_else(String::new, ToString::to_string),
+                to: to.0.clone(),
+                at: at.as_ref().map_or_else(BString::default, |at| at.0.clone()),
             },
-            Self::Email(address) => Columns { to: String::new(), at: address.to_string() },
+            Self::Email(address) => {
+                Columns { to: BString::default(), at: address.to_string().into() }
+            }
+        }
+    }
+
+    pub fn to_bstring(&self) -> BString {
+        match self {
+            Self::Station { to, .. } => to.0.clone(),
+            Self::Email(address) => format!("SMTP:{address}").into(),
         }
     }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Columns {
-    pub to: String,
-    pub at: String,
+    pub to: BString,
+    pub at: BString,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum DamagedColumns {
     #[error("{0:?} is not an addressee")]
-    To(String),
+    To(BString),
     #[error("{0:?} is not a BBS")]
-    At(String),
+    At(BString),
 }
 
 impl TryFrom<Columns> for Destination {
     type Error = DamagedColumns;
 
     fn try_from(Columns { to, at }: Columns) -> Result<Self, DamagedColumns> {
-        let address = |text: &str| text.parse::<email::Address>().ok();
+        let address = |text: &[u8]| octets::parse::<email::Address>(text);
         if let Some(address) = address(&at).or_else(|| address(&to)) {
             return Ok(Self::Email(address));
         }
@@ -451,74 +436,69 @@ impl TryFrom<Columns> for Destination {
     }
 }
 
-impl fmt::Display for Destination {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Station { to, .. } => fmt::Display::fmt(to, f),
-            Self::Email(address) => write!(f, "SMTP:{address}"),
-        }
-    }
-}
-
 pub trait Word: Sized {
-    fn new(text: &str) -> Option<Self>;
-    fn as_str(&self) -> &str;
+    fn new(text: &[u8]) -> Option<Self>;
+    fn as_bstr(&self) -> &BStr;
 }
 
 impl Word for Bid {
-    fn new(text: &str) -> Option<Self> {
+    fn new(text: &[u8]) -> Option<Self> {
         Self::new(text)
     }
 
-    fn as_str(&self) -> &str {
-        Self::as_str(self)
+    fn as_bstr(&self) -> &BStr {
+        Self::as_bstr(self)
     }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[error("{0:?} is not a word")]
-pub struct NotAWord(String);
+pub struct NotAWord(BString);
 
 pub mod blank_or {
     use super::{NotAWord, Word};
+    use crate::octets;
 
-    pub fn parse<W: Word>(text: &str) -> Result<Option<W>, NotAWord> {
-        if text.trim().is_empty() {
+    pub fn parse<W: Word>(text: impl AsRef<[u8]>) -> Result<Option<W>, NotAWord> {
+        let text = text.as_ref();
+        if text.trim_ascii().is_empty() {
             return Ok(None);
         }
-        W::new(text).map(Some).ok_or_else(|| NotAWord(text.to_owned()))
+        W::new(text).map(Some).ok_or_else(|| NotAWord(text.into()))
     }
 
     pub fn serialize<W: Word, S: serde::Serializer>(
         word: &Option<W>,
         serializer: S,
     ) -> Result<S::Ok, S::Error> {
-        serializer.serialize_str(word.as_ref().map_or("", W::as_str))
+        let text = word.as_ref().map(|word| octets::lossy(word.as_bstr()));
+        serializer.serialize_str(text.as_deref().unwrap_or_default())
     }
 
     pub fn deserialize<'de, W: Word, D: serde::Deserializer<'de>>(
         deserializer: D,
     ) -> Result<Option<W>, D::Error> {
         let text: String = serde::Deserialize::deserialize(deserializer)?;
-        parse(&text).map_err(serde::de::Error::custom)
+        parse(text).map_err(serde::de::Error::custom)
     }
 }
 
 pub mod word {
     use super::{NotAWord, Word};
+    use crate::octets;
 
     pub fn serialize<W: Word, S: serde::Serializer>(
         word: &W,
         serializer: S,
     ) -> Result<S::Ok, S::Error> {
-        serializer.serialize_str(word.as_str())
+        serializer.serialize_str(&octets::lossy(word.as_bstr()))
     }
 
     pub fn deserialize<'de, W: Word, D: serde::Deserializer<'de>>(
         deserializer: D,
     ) -> Result<W, D::Error> {
         let text: String = serde::Deserialize::deserialize(deserializer)?;
-        W::new(&text).ok_or_else(|| serde::de::Error::custom(NotAWord(text)))
+        W::new(text.as_bytes()).ok_or_else(|| serde::de::Error::custom(NotAWord(text.into())))
     }
 }
 
@@ -813,13 +793,15 @@ impl fmt::Display for Selection {
             Self::Numbered(areas) => area::write_numbered(f, areas),
             Self::Serial(id) => write!(f, "#{id}"),
             Self::Area(area) => write!(f, "[within {area}]"),
-            Self::From(call) => write!(f, "[from {call}]"),
-            Self::To(call) => write!(f, "[to {call}]"),
-            Self::At(bbs) => write!(f, "[at {bbs}]"),
+            Self::From(call) => write!(f, "[from {}]", octets::lossy(call)),
+            Self::To(call) => write!(f, "[to {}]", octets::lossy(call)),
+            Self::At(bbs) => write!(f, "[at {}]", octets::lossy(bbs)),
             Self::Kind(kind) => write!(f, "[kind {kind}]"),
             Self::Status(status) => write!(f, "[status {status}]"),
             Self::Bulletins(None) => f.write_str("[bulletins]"),
-            Self::Bulletins(Some(category)) => write!(f, "[bulletins {category}]"),
+            Self::Bulletins(Some(category)) => {
+                write!(f, "[bulletins {}]", octets::lossy(category))
+            }
             Self::OlderThan(days) => write!(f, "[older {days}]"),
             Self::Since(date) => write!(f, "[since {}]", date.strftime("%Y%m%d")),
             Self::Last(n, of) => write!(f, "[last {n} {of}]"),

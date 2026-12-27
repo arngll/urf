@@ -493,12 +493,12 @@ async fn store_all(
 ) -> &'static str {
     let mut answer = "250 OK Message accepted";
     for delivery in deliveries {
-        let recipient = delivery.dst.to_string();
+        let recipient = delivery.dst.to_bstring();
         match internet_utils::bid::stored(messages, delivery).await {
             Ok(()) => {}
             Err(e) if e.is_too_large() => return TOO_LARGE,
             Err(e) => {
-                log::error!("SMTP: failed to store the message to {recipient}: {e}");
+                log::error!("SMTP: failed to store the message to {recipient:?}: {e}");
                 answer = "451 Requested action aborted: local error in processing";
             }
         }

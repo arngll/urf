@@ -34,7 +34,7 @@ fn attached(attachments: Vec<Attachment>) -> Vec<v1::NewAttachment> {
     attachments
         .into_iter()
         .map(|Attachment { name, content_type, data }| v1::NewAttachment {
-            name: name.into(),
+            name: name.to_vec(),
             content_type,
             data: data.into(),
         })
@@ -51,10 +51,10 @@ fn read_attached(attachments: Vec<v1::NewAttachment>) -> Vec<Attachment> {
 pub fn delivery(delivery: Delivery) -> v1::Delivery {
     v1::Delivery {
         r#type: kind(delivery.msg_type).into(),
-        from: delivery.from.to_string(),
+        from: delivery.from.to_bstring().into(),
         dst: Some(destination(&delivery.dst)),
-        bid: delivery.bid.as_ref().map(ToString::to_string),
-        subject: delivery.subject.into(),
+        bid: delivery.bid.as_ref().map(|bid| bid.to_vec()),
+        subject: delivery.subject.to_vec(),
         body: delivery.body.into(),
         attachments: attached(delivery.attachments),
     }
@@ -89,7 +89,7 @@ pub fn rejected<E>(rejection: Rejection<E>) -> Result<v1::Verdict, E> {
     use v1::verdict::Verdict;
     let verdict = match rejection {
         Rejection::Filtered => Verdict::Filtered(v1::Filtered {}),
-        Rejection::DuplicateBid(bid) => Verdict::DuplicateBid(bid.to_string()),
+        Rejection::DuplicateBid(bid) => Verdict::DuplicateBid(bid.to_vec()),
         Rejection::NoGateway => Verdict::NoGateway(v1::NoGateway {}),
         Rejection::Store(e) => return Err(e),
     };
@@ -128,10 +128,10 @@ fn proposed(message: &proposal::Message) -> v1::ProposedMessage {
     v1::ProposedMessage {
         format: format(message.format).into(),
         r#type: kind(message.header.msg_type).into(),
-        from: message.header.from.to_string(),
-        to: message.header.to.to_string(),
-        at: message.header.at_bbs.as_ref().map(ToString::to_string).unwrap_or_default(),
-        bid: message.header.bid.to_string(),
+        from: message.header.from.to_bstring().into(),
+        to: message.header.to.to_vec(),
+        at: message.header.at_bbs.as_ref().map(|at| at.to_vec()).unwrap_or_default(),
+        bid: message.header.bid.to_vec(),
         size: count(message.size),
     }
 }
@@ -156,7 +156,7 @@ pub(crate) fn proposal(proposal: &Proposal) -> v1::Proposal {
         Proposal::Message(message) => Wire::Message(proposed(message)),
         Proposal::Encapsulated { bid, size, compressed_size } => {
             Wire::Encapsulated(v1::Encapsulated {
-                bid: bid.to_string(),
+                bid: bid.to_vec(),
                 size: count(*size),
                 compressed_size: count(*compressed_size),
             })
@@ -216,7 +216,7 @@ pub fn outgoing(entry: TxEntry) -> v1::OutgoingMessage {
         proposal: Some(proposed(&entry.proposal)),
         body: entry.body,
         created: Some(time::wire_timestamp(entry.created)),
-        subject: entry.subject.into(),
+        subject: entry.subject.to_vec(),
         attachments: attached(entry.attachments),
     }
 }

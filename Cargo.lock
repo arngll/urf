@@ -3484,6 +3484,7 @@ name = "messagesd"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bstr",
  "bytes",
  "futures-util",
  "hex",
@@ -3520,6 +3521,7 @@ dependencies = [
 name = "messagesd-client"
 version = "0.1.0"
 dependencies = [
+ "bstr",
  "bytes",
  "cobs",
  "jiff",
@@ -6329,6 +6331,7 @@ dependencies = [
  "anyhow",
  "argon2",
  "async-trait",
+ "bstr",
  "bytes",
  "chatd",
  "chatd-client",
@@ -7500,6 +7503,7 @@ name = "urf-forward"
 version = "0.1.0"
 dependencies = [
  "bitflags 2.13.2",
+ "bstr",
  "bytes",
  "cobs",
  "crc",
@@ -7554,6 +7558,7 @@ name = "urf-imap"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bstr",
  "imap-next",
  "internet-utils",
  "jiff",
@@ -7608,6 +7613,7 @@ dependencies = [
 name = "urf-mail"
 version = "0.1.0"
 dependencies = [
+ "bstr",
  "bytes",
  "jiff",
  "keshvar",

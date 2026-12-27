@@ -4,6 +4,7 @@
 //!
 //! Design: [mail-filters](/docs/messagesd/design/mail-filters.md)
 
+use bstr::{BStr, ByteSlice};
 use wildmatch::WildMatch;
 
 use urf::station;
@@ -11,23 +12,23 @@ use urf_config::FbbFilterConfig;
 use urf_config::FilterResult;
 use urf_config::MailFilterConfig;
 use urf_config::MailPatterns;
-use urf_mail::message;
+use urf_mail::{message, octets};
 
 #[derive(Debug, Clone, Copy)]
 pub struct Message<'a> {
     pub kind: message::Type,
     pub from: &'a message::Originator,
-    pub to: &'a str,
-    pub at: &'a str,
+    pub to: &'a BStr,
+    pub at: &'a BStr,
     pub bid: Option<&'a message::Bid>,
-    pub subject: &'a str,
-    pub body: &'a str,
+    pub subject: &'a BStr,
+    pub body: &'a BStr,
     pub length: usize,
 }
 
 impl Message<'_> {
     fn matches(&self, patterns: &MailPatterns) -> bool {
-        any(&patterns.from, &self.from.to_string())
+        any(&patterns.from, &self.from.to_bstring())
             || any(&patterns.to, self.to)
             || any(&patterns.at, self.at)
             || self.bid.is_some_and(|bid| any(&patterns.bid, bid))
@@ -35,42 +36,44 @@ impl Message<'_> {
 }
 
 fn matches(rule: &FbbFilterConfig, message: &Message<'_>) -> bool {
-    let named = |pattern: &Option<String>, text: &str| {
+    let named = |pattern: &Option<String>, text: &[u8]| {
         pattern.as_ref().is_none_or(|pattern| wildcard_match(pattern, text))
     };
     rule.msg_type.is_none_or(|kind| kind == message.kind)
-        && named(&rule.from, &message.from.to_string())
+        && named(&rule.from, &message.from.to_bstring())
         && named(&rule.to, message.to)
         && named(&rule.at, message.at)
-        && rule
-            .bid
-            .as_ref()
-            .is_none_or(|pattern| message.bid.is_some_and(|bid| wildcard_match(pattern, bid)))
+        && rule.bid.as_ref().is_none_or(|pattern| {
+            message.bid.is_some_and(|bid| wildcard_match(pattern, bid.as_bstr()))
+        })
         && rule.min_len.is_none_or(|least| message.length >= least)
 }
 
-fn wildcard_match(pattern: &str, text: &str) -> bool {
-    WildMatch::new(&pattern.to_ascii_uppercase()).matches(&text.to_ascii_uppercase())
+fn wildcard_match(pattern: &str, text: impl AsRef<[u8]>) -> bool {
+    WildMatch::new(&pattern.to_ascii_uppercase())
+        .matches(&octets::lossy(text.as_ref()).to_ascii_uppercase())
 }
 
-fn any(patterns: &[String], text: &str) -> bool {
+fn any(patterns: &[String], text: &[u8]) -> bool {
     patterns.iter().any(|pattern| wildcard_match(pattern, text))
 }
 
 fn says_a_bad_word(filters: &MailFilterConfig, message: &Message<'_>) -> bool {
-    let said = format!("{} {}", message.subject, message.body).to_ascii_uppercase();
-    filters.bad_words.iter().any(|word| said.contains(&word.to_ascii_uppercase()))
+    let said = bstr::concat([message.subject, " ".into(), message.body]).to_ascii_uppercase();
+    filters.bad_words.iter().any(|word| said.contains_str(word.to_ascii_uppercase()))
 }
 
 fn refuses(filters: &MailFilterConfig, message: &Message<'_>) -> bool {
     (filters.refuse_bulls && message.kind == message::Type::Bulletin)
-        || (filters.filter_wp_bulls && message.to.eq_ignore_ascii_case("WP"))
+        || (filters.filter_wp_bulls && message.to.eq_ignore_ascii_case(b"WP"))
         || (!filters.dont_check_from_call && names_no_callsign(message.from))
 }
 
 fn names_no_callsign(from: &message::Originator) -> bool {
     match from {
-        message::Originator::Station(sender) => sender.parse::<station::Callsign>().is_err(),
+        message::Originator::Station(sender) => {
+            octets::parse::<station::Callsign>(sender).is_none()
+        }
         message::Originator::Email(_) => false,
     }
 }

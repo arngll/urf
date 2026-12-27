@@ -4,10 +4,12 @@ use std::fmt;
 use std::num::{NonZeroU32, ParseIntError};
 use std::str::FromStr;
 
+use bstr::{BStr, BString, ByteSlice};
 use serde::{Deserialize, Serialize};
 use urf::station::Callsign;
 
 use super::{Destination, Header, NotAList, Originator, Recipient};
+use crate::octets;
 
 mod made;
 
@@ -126,24 +128,24 @@ fn write_spans(f: &mut fmt::Formatter<'_>, spans: &[Span]) -> fmt::Result {
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[error("{0:?} is not the name of an area")]
-pub struct NotAnArea(pub String);
+pub struct NotAnArea(pub BString);
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
-struct Level(String);
+struct Level(BString);
 
 impl Level {
-    fn new(text: &str) -> Option<Self> {
-        let text = text.trim();
-        let named = !text.is_empty() && !text.contains('/');
-        named.then(|| Self(text.to_ascii_uppercase()))
+    fn new(text: &[u8]) -> Option<Self> {
+        let text = text.trim_ascii();
+        let named = !text.is_empty() && !text.contains(&b'/');
+        named.then(|| Self(text.to_ascii_uppercase().into()))
     }
 
     fn of(user: &Callsign) -> Self {
-        Self(user.as_str().to_owned())
+        Self(user.as_str().into())
     }
 
     fn sent() -> Self {
-        Self(SENT.to_owned())
+        Self(SENT.into())
     }
 }
 
@@ -154,6 +156,23 @@ pub struct Area {
 }
 
 impl Area {
+    pub fn parse(text: impl AsRef<[u8]>) -> Result<Self, NotAnArea> {
+        let text = text.as_ref();
+        let path = text.trim_ascii();
+        let mut levels =
+            path.strip_prefix(b"/").unwrap_or(path).split(|octet| *octet == b'/').map(Level::new);
+        let top = levels.next().flatten();
+        let under = levels.collect::<Option<Vec<Level>>>();
+        match (top, under) {
+            (Some(top), Some(under)) => Ok(Self { top, under }),
+            _ => Err(NotAnArea(text.into())),
+        }
+    }
+
+    pub fn path(&self) -> BString {
+        self.levels().flat_map(|name| [&b"/"[..], &**name]).collect::<Vec<_>>().concat().into()
+    }
+
     pub fn of_user(user: &Callsign) -> Self {
         Self { top: Level::of(user), under: Vec::new() }
     }
@@ -166,16 +185,16 @@ impl Area {
         Some(Self { top: Level::new(to)?, under: Vec::new() })
     }
 
-    pub fn levels(&self) -> impl Iterator<Item = &str> {
-        std::iter::once(&self.top).chain(&self.under).map(|Level(name)| name.as_str())
+    pub fn levels(&self) -> impl Iterator<Item = &BStr> {
+        std::iter::once(&self.top).chain(&self.under).map(|Level(name)| name.as_bstr())
     }
 
-    pub fn owner(&self) -> Option<&str> {
-        (!self.under.is_empty()).then_some(self.top.0.as_str())
+    pub fn owner(&self) -> Option<&BStr> {
+        (!self.under.is_empty()).then_some(self.top.0.as_bstr())
     }
 
     pub fn user(&self) -> Option<Callsign> {
-        self.top.0.parse::<Callsign>().ok()
+        octets::parse(&self.top.0)
     }
 
     pub fn above(&self) -> Option<Self> {
@@ -189,7 +208,7 @@ impl Area {
 
     pub fn open_to(&self, user: Option<&Callsign>) -> bool {
         match self.owner() {
-            Some(owner) => user.is_some_and(|user| user.as_str() == owner),
+            Some(owner) => user.is_some_and(|user| owner == user.as_str()),
             None => true,
         }
     }
@@ -199,25 +218,13 @@ impl FromStr for Area {
     type Err = NotAnArea;
 
     fn from_str(text: &str) -> Result<Self, NotAnArea> {
-        let path = text.trim();
-        let mut levels = path.strip_prefix('/').unwrap_or(path).split('/').map(Level::new);
-        let top = levels.next().flatten();
-        let under = levels.collect::<Option<Vec<Level>>>();
-        match (top, under) {
-            (Some(top), Some(under)) => Ok(Self { top, under }),
-            _ => Err(NotAnArea(text.to_owned())),
-        }
+        Self::parse(text)
     }
 }
 
 impl fmt::Display for Area {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let mut path = String::new();
-        for name in self.levels() {
-            path.push('/');
-            path.push_str(name);
-        }
-        f.pad(&path)
+        f.pad(&octets::lossy(&self.path()))
     }
 }
 
@@ -226,7 +233,7 @@ pub fn areas_of(from: &Originator, dst: &Destination) -> Vec<Area> {
         Destination::Station { to, .. } => Area::addressed_to(to),
         Destination::Email(_) => None,
     };
-    let sent = Level::new(&from.to_string()).map(|top| Area { top, under: vec![Level::sent()] });
+    let sent = Level::new(&from.to_bstring()).map(|top| Area { top, under: vec![Level::sent()] });
     addressed.into_iter().chain(sent).collect()
 }
 
@@ -290,6 +297,12 @@ pub struct NotAName(pub String);
 pub struct Name {
     pub area: Area,
     pub number: Number,
+}
+
+impl Name {
+    pub fn to_bstring(&self) -> BString {
+        [&self.area.path()[..], b"/", self.number.to_string().as_bytes()].concat().into()
+    }
 }
 
 impl FromStr for Name {

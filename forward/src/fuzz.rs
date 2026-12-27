@@ -18,12 +18,12 @@ pub fn fbb_proposal(data: &[u8]) {
     let lines = data.split(|octet| matches!(octet, b'\r' | b'\n'));
     for received in lines.filter(|line| !line.is_empty()).map(Line::new) {
         let line = received.text();
-        if line.starts_with("F>") {
+        if line.starts_with(b"F>") {
             let _ = sum.verify(line);
             sum = proposal::Checksum::default();
-        } else if line.starts_with("FS") {
+        } else if line.starts_with(b"FS") {
             let _ = proposal::parse_fs_line(line);
-        } else if line.starts_with('[') {
+        } else if line.starts_with(b"[") {
             let _ = sid::parse_sid(line);
         } else {
             let _ = proposal::parse_proposal_line(line);
@@ -59,7 +59,7 @@ pub fn lzhuf(data: &[u8]) {
     for (bodies, proposal) in
         [(Bodies::B0, &message), (Bodies::B1, &message), (Bodies::B2, &encapsulated)]
     {
-        let _ = bodies.unpack(proposal, String::new().into(), data);
+        let _ = bodies.unpack(proposal, "".into(), data);
     }
 }
 

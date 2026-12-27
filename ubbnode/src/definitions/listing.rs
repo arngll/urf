@@ -2,6 +2,7 @@
 
 use unicode_width::UnicodeWidthChar;
 use urf_mail::message::{Destination, Entry};
+use urf_mail::octets;
 
 /// A list of message headers as the BBS shows it, or "No messages."
 pub(crate) fn message_list(entries: &[Entry]) -> String {
@@ -12,16 +13,16 @@ pub(crate) fn message_list(entries: &[Entry]) -> String {
     out.push_str(&listing_line("ID", "Typ", "Stat", "From", "To", "Subject"));
     for Entry { name, header } in entries {
         let to = match &header.dst {
-            Destination::Station { to, .. } => to.to_string(),
+            Destination::Station { to, .. } => octets::lossy(to),
             Destination::Email(address) => address.to_string(),
         };
         out.push_str(&listing_line(
             name.number,
             header.msg_type,
             header.status(),
-            cut(&header.from.to_string(), 10),
+            cut(&octets::lossy(&header.from.to_bstring()), 10),
             cut(&to, 10),
-            cut(header.subject.as_str(), 40),
+            cut(&octets::lossy(&header.subject), 40),
         ));
     }
     out

@@ -3,6 +3,7 @@
 use std::collections::HashMap;
 use std::time::Duration;
 
+use bstr::{ByteSlice, ByteVec};
 use messages_api::v1;
 use tonic::{Code, Status};
 use tonic_types::{ErrorDetails, StatusExt};
@@ -40,8 +41,8 @@ pub fn read_number(field: &str, number: u32) -> Result<message::Number, Malforme
     message::Number::new(number).ok_or_else(|| Malformed::absent(field))
 }
 
-pub fn read_area(field: &str, path: &str) -> Result<message::Area, Malformed> {
-    path.parse().map_err(|e: message::NotAnArea| Malformed::new(field, e.to_string()))
+pub fn read_area(field: &str, path: &[u8]) -> Result<message::Area, Malformed> {
+    message::Area::parse(path).map_err(|e| Malformed::new(field, e.to_string()))
 }
 
 pub fn read_partner(field: &str, text: &str) -> Result<station::Id, Malformed> {
@@ -49,27 +50,29 @@ pub fn read_partner(field: &str, text: &str) -> Result<station::Id, Malformed> {
         .map_err(|_| Malformed::new(field, format!("{text:?} is not an address")))
 }
 
-pub fn read_bid(text: &str) -> Result<message::Bid, Malformed> {
-    message::Bid::new(text).ok_or_else(|| Malformed::new("bid", format!("{text:?} is not a BID")))
+pub fn read_bid(bid: &[u8]) -> Result<message::Bid, Malformed> {
+    message::Bid::new(bid).ok_or_else(|| not_a("bid", bid, "BID"))
 }
 
-pub(crate) fn read_originator(field: &str, text: &str) -> Result<message::Originator, Malformed> {
+fn not_a(field: &str, octets: &[u8], what: &str) -> Malformed {
+    Malformed::new(field, format!("{:?} is not a {what}", octets.as_bstr()))
+}
+
+pub(crate) fn read_originator(field: &str, text: &[u8]) -> Result<message::Originator, Malformed> {
     message::Originator::parse(text).map_err(|e| Malformed::new(field, e.to_string()))
 }
 
-fn read_sender(field: &str, text: &str) -> Result<message::Sender, Malformed> {
-    message::Sender::new(text)
-        .ok_or_else(|| Malformed::new(field, format!("{text:?} is not a sender")))
+fn read_sender(field: &str, text: &[u8]) -> Result<message::Sender, Malformed> {
+    message::Sender::new(text).ok_or_else(|| not_a(field, text, "sender"))
 }
 
-pub(crate) fn read_addressee(field: &str, text: &str) -> Result<message::Recipient, Malformed> {
+pub(crate) fn read_addressee(field: &str, text: &[u8]) -> Result<message::Recipient, Malformed> {
     message::Recipient::new(text)
-        .ok_or_else(|| Malformed::new(field, format!("{text:?} is not an addressee")))
+        .ok_or_else(|| Malformed::new(field, format!("{:?} is not an addressee", text.as_bstr())))
 }
 
-pub(crate) fn read_bbs(field: &str, text: &str) -> Result<Option<message::At>, Malformed> {
-    message::blank_or::parse(text)
-        .map_err(|_| Malformed::new(field, format!("{text:?} is not a BBS")))
+pub(crate) fn read_bbs(field: &str, text: &[u8]) -> Result<Option<message::At>, Malformed> {
+    message::blank_or::parse(text).map_err(|_| not_a(field, text, "BBS"))
 }
 
 fn kind(kind: message::Type) -> v1::MessageType {
@@ -116,8 +119,8 @@ fn destination(dst: &message::Destination) -> v1::Destination {
     use v1::destination::Destination;
     let destination = match dst {
         message::Destination::Station { to, at } => Destination::Station(v1::StationDestination {
-            to: to.to_string(),
-            at: at.as_ref().map(ToString::to_string).unwrap_or_default(),
+            to: to.to_vec(),
+            at: at.as_ref().map(|at| at.to_vec()).unwrap_or_default(),
         }),
         message::Destination::Email(address) => Destination::Email(address.to_string()),
     };
@@ -145,10 +148,10 @@ pub fn header(header: &message::Header) -> v1::Header {
     v1::Header {
         id: header.id.0,
         r#type: kind(header.msg_type).into(),
-        from: header.from.to_string(),
+        from: header.from.to_bstring().into(),
         dst: Some(destination(&header.dst)),
-        bid: header.bid.to_string(),
-        subject: header.subject.to_string(),
+        bid: header.bid.to_vec(),
+        subject: header.subject.to_vec(),
         body_length: count(header.body_length),
         created: Some(time::wire_timestamp(header.created)),
         read: header.read_at.map(time::wire_timestamp),
@@ -162,7 +165,7 @@ pub fn header(header: &message::Header) -> v1::Header {
 
 fn descriptor(attachment: &message::Attachment) -> v1::AttachmentDescriptor {
     v1::AttachmentDescriptor {
-        name: attachment.name.to_string(),
+        name: attachment.name.to_vec(),
         content_type: attachment.content_type.clone(),
         size: count(attachment.size),
     }
@@ -200,7 +203,7 @@ pub fn read_header(header: v1::Header) -> Result<message::Header, Malformed> {
 }
 
 pub fn place(name: &message::Name) -> v1::Place {
-    v1::Place { area: name.area.to_string(), number: name.number.get() }
+    v1::Place { area: name.area.path().into(), number: name.number.get() }
 }
 
 pub fn read_place(place: &v1::Place) -> Result<message::Name, Malformed> {
@@ -282,7 +285,7 @@ pub(crate) fn numbers(numbered: &message::Numbered) -> v1::NumbersInArea {
         .iter()
         .map(|span| v1::Span { first: span.first().get(), last: span.last().get() })
         .collect();
-    v1::NumbersInArea { area: numbered.area.to_string(), spans }
+    v1::NumbersInArea { area: numbered.area.path().into(), spans }
 }
 
 fn read_span(span: v1::Span) -> Result<message::Span, Malformed> {
@@ -311,15 +314,15 @@ pub fn selection(which: &Selection) -> v1::Selection {
         Selection::Mine => Wire::Mine(v1::Mine {}),
         Selection::Numbered(areas) => Wire::Numbered(numbered(areas)),
         Selection::Serial(id) => Wire::Serial(id.0),
-        Selection::Area(area) => Wire::Area(area.to_string()),
+        Selection::Area(area) => Wire::Area(area.path().into()),
         Selection::Listed(entries) => Wire::Numbered(numbered(&message::numbers_of(entries))),
-        Selection::From(call) => Wire::From(call.to_string()),
-        Selection::To(call) => Wire::To(call.to_string()),
-        Selection::At(bbs) => Wire::At(bbs.to_string()),
+        Selection::From(call) => Wire::From(call.to_vec()),
+        Selection::To(call) => Wire::To(call.to_vec()),
+        Selection::At(bbs) => Wire::At(bbs.to_vec()),
         Selection::Kind(of) => Wire::Type(kind(*of).into()),
         Selection::Status(of) => Wire::Status(status(*of).into()),
         Selection::Bulletins(category) => {
-            Wire::Bulletins(v1::Bulletins { category: category.as_ref().map(ToString::to_string) })
+            Wire::Bulletins(v1::Bulletins { category: category.as_ref().map(|to| to.to_vec()) })
         }
         Selection::OlderThan(days) => Wire::OlderThanDays(*days),
         Selection::Since(since) => Wire::Since(date(*since)),
@@ -385,7 +388,7 @@ pub fn read_selection(which: v1::Selection) -> Result<Selection, Malformed> {
             Selection::Status(read_status(v1::MessageStatus::try_from(of).unwrap_or_default())?)
         }
         Wire::Bulletins(v1::Bulletins { category }) => {
-            let read = |category: &str| read_addressee("bulletins.category", category);
+            let read = |category: &[u8]| read_addressee("bulletins.category", category);
             Selection::Bulletins(category.as_deref().map(read).transpose()?)
         }
         Wire::OlderThanDays(days) => Selection::OlderThan(days),
@@ -449,7 +452,7 @@ pub fn read_sequence_mark(mark: v1::SequenceMark) -> Result<SequenceMark, Malfor
 
 pub fn sequence(sequence: &Sequence) -> v1::Sequence {
     v1::Sequence {
-        area: sequence.area.to_string(),
+        area: sequence.area.path().into(),
         name: sequence.name.to_string(),
         members: count(sequence.members),
     }
@@ -465,7 +468,7 @@ pub(crate) fn read_sequence(sequence: &v1::Sequence) -> Result<Sequence, Malform
 
 pub fn category(category: &Category) -> v1::Category {
     v1::Category {
-        name: category.name.to_string(),
+        name: category.name.to_vec(),
         count: count(category.count),
         low: category.low.get(),
         high: category.high.get(),
@@ -524,7 +527,7 @@ fn read_failed(failed: &v1::FailedOutcome) -> Result<Outcome, Malformed> {
 
 pub fn history(history: &DestinationHistory) -> v1::DestinationHistory {
     v1::DestinationHistory {
-        dst: history.dst.clone(),
+        dst: history.dst.to_vec(),
         partners: history.partners.iter().map(partner_stats).collect(),
         selected: history.selected_partner.as_ref().map(ToString::to_string),
     }
@@ -554,13 +557,17 @@ fn read_partner_stats(stats: &v1::PartnerStats) -> Result<PartnerStats, Malforme
 
 pub fn read_history(history: v1::DestinationHistory) -> Result<DestinationHistory, Malformed> {
     Ok(DestinationHistory {
-        dst: history.dst,
+        dst: history.dst.into(),
         partners: history.partners.iter().map(read_partner_stats).collect::<Result<_, _>>()?,
         selected_partner: history
             .selected
             .map(|partner| read_partner("selected", &partner))
             .transpose()?,
     })
+}
+
+fn escaped(octets: impl AsRef<[u8]>) -> String {
+    octets.as_ref().escape_bytes().to_string()
 }
 
 pub fn refusal(refusal: &Refusal) -> Status {
@@ -571,7 +578,7 @@ pub fn refusal(refusal: &Refusal) -> Status {
         Refusal::NoneAt(message::Name { area, number }) => (
             v1::ErrorReason::NoSuchMessage,
             Code::NotFound,
-            vec![("area", area.to_string()), ("number", number.to_string())],
+            vec![("area", escaped(area.path())), ("number", number.to_string())],
         ),
         Refusal::NotYours(id) => {
             (v1::ErrorReason::NotYours, Code::PermissionDenied, vec![("id", id.to_string())])
@@ -597,9 +604,11 @@ pub fn refusal(refusal: &Refusal) -> Status {
             Code::FailedPrecondition,
             vec![("wanted", wanted.to_string()), ("max", max.to_string())],
         ),
-        Refusal::DuplicateBid(bid) => {
-            (v1::ErrorReason::DuplicateBid, Code::AlreadyExists, vec![("bid", bid.to_string())])
-        }
+        Refusal::DuplicateBid(bid) => (
+            v1::ErrorReason::DuplicateBid,
+            Code::AlreadyExists,
+            vec![("bid", escaped(bid.as_bstr()))],
+        ),
         Refusal::TooLarge { size, limit } => (
             v1::ErrorReason::TooLarge,
             Code::ResourceExhausted,
@@ -608,31 +617,33 @@ pub fn refusal(refusal: &Refusal) -> Status {
         Refusal::AreaNotYours(area) => (
             v1::ErrorReason::AreaNotYours,
             Code::PermissionDenied,
-            vec![("area", area.to_string())],
+            vec![("area", escaped(area.path()))],
         ),
-        Refusal::NotMakeable(area) => {
-            (v1::ErrorReason::NotMakeable, Code::InvalidArgument, vec![("area", area.to_string())])
-        }
+        Refusal::NotMakeable(area) => (
+            v1::ErrorReason::NotMakeable,
+            Code::InvalidArgument,
+            vec![("area", escaped(area.path()))],
+        ),
         Refusal::AreaExists(area) => {
-            (v1::ErrorReason::AreaExists, Code::AlreadyExists, vec![("area", area.to_string())])
+            (v1::ErrorReason::AreaExists, Code::AlreadyExists, vec![("area", escaped(area.path()))])
         }
         Refusal::NoSuchArea(area) => {
-            (v1::ErrorReason::NoSuchArea, Code::NotFound, vec![("area", area.to_string())])
+            (v1::ErrorReason::NoSuchArea, Code::NotFound, vec![("area", escaped(area.path()))])
         }
         Refusal::AreaNotEmpty(area) => (
             v1::ErrorReason::AreaNotEmpty,
             Code::FailedPrecondition,
-            vec![("area", area.to_string())],
+            vec![("area", escaped(area.path()))],
         ),
         Refusal::NotFiledIn(area) => (
             v1::ErrorReason::NotFiledIn,
             Code::FailedPrecondition,
-            vec![("area", area.to_string())],
+            vec![("area", escaped(area.path()))],
         ),
         Refusal::LastPlace(message::Name { area, number }) => (
             v1::ErrorReason::LastPlace,
             Code::FailedPrecondition,
-            vec![("area", area.to_string()), ("number", number.to_string())],
+            vec![("area", escaped(area.path())), ("number", number.to_string())],
         ),
     };
     let details: HashMap<String, String> =
@@ -658,7 +669,7 @@ fn refused(status: &Status) -> Option<Refusal> {
     let said = |name: &str| info.metadata.get(name);
     let id = |name: &str| said(name)?.parse::<message::Id>().ok();
     let number = |name: &str| said(name)?.parse::<usize>().ok();
-    let area = || said("area")?.parse::<message::Area>().ok();
+    let area = || message::Area::parse(Vec::unescape_bytes(said("area")?)).ok();
     let place = || Some(message::Name { area: area()?, number: said("number")?.parse().ok()? });
     let radiogram = |why| Some(Refusal::Radiogram { id: id("id")?, why });
     match v1::ErrorReason::from_str_name(&info.reason)? {
@@ -686,7 +697,7 @@ fn refused(status: &Status) -> Option<Refusal> {
             Some(Refusal::NextIdTaken { wanted: id("wanted")?, max: id("max")? })
         }
         v1::ErrorReason::DuplicateBid => {
-            Some(Refusal::DuplicateBid(message::Bid::new(said("bid")?)?))
+            Some(Refusal::DuplicateBid(message::Bid::new(Vec::unescape_bytes(said("bid")?))?))
         }
         v1::ErrorReason::TooLarge => {
             Some(Refusal::TooLarge { size: number("size")?, limit: number("limit")? })

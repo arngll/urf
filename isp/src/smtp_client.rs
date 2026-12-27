@@ -15,7 +15,7 @@ use mail_builder::mime::MimePart;
 use urf_config::Security;
 use urf_config::SmtpAccount;
 use urf_mail::Attachment;
-use urf_mail::message;
+use urf_mail::{message, octets};
 
 /// SMTP client states.
 #[derive(Debug, Clone, PartialEq)]
@@ -192,11 +192,14 @@ impl Client {
             .date(email.date.as_second())
             .from(email.from.as_str())
             .to(email.to.as_str())
-            .subject(email.subject.as_str());
+            .subject(octets::lossy(&email.subject));
         message.text_body = Some(text_part(&email.body));
         for att in &email.attachments {
-            message =
-                message.attachment(att.content_type.as_str(), att.name.as_str(), att.data.as_ref());
+            message = message.attachment(
+                att.content_type.as_str(),
+                octets::lossy(&att.name),
+                att.data.as_ref(),
+            );
         }
         let body = message.write_to_string().expect("mail-builder writes UTF-8");
         internet_utils::wire::dot_stuffed(&body)

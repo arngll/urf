@@ -6,12 +6,14 @@ use async_trait::async_trait;
 use jiff::Timestamp;
 use messagesd_client::message::Requester;
 use messagesd_client::traffic::{
-    Act, Age, Backlog, Claims, Disposition, Handled, Kind, Period, Radiogram, Report, Step, Tally,
+    Act, Age, Backlog, Claims, Disposition, Handled, Kind, Line, Period, Radiogram, Report, Step,
+    Tally,
 };
 use messagesd_client::{Error, Refusal};
 use urf::station;
 use urf_mail::message;
 use urf_mail::message::Selection;
+use urf_mail::octets;
 
 use super::commands::{calendar, date, each_chosen, store_error};
 use super::format::{Command, refused};
@@ -72,7 +74,7 @@ fn record(bound: &Invocation<'_>, act: Act) -> Result<TrafficCommands, Diagnosti
 
 fn disposed(bound: &Invocation<'_>, kind: Kind) -> Result<TrafficCommands, Diagnostic> {
     let text = bound.text("line")?;
-    let line = text.parse().map_err(|_| Diagnostic::BadValue {
+    let line = Line::parse(&text).map_err(|_| Diagnostic::BadValue {
         verb: bound.verb.name.clone(),
         place: "line".to_owned(),
         expected: "one line of text".to_owned(),
@@ -195,7 +197,7 @@ fn format_queue(mut waiting: Vec<Radiogram>, user: &station::Callsign, now: Time
             claim.map_or("-".to_owned(), |claim| claim.by.to_string()),
             claim.map_or("-".to_owned(), |claim| Age::of(claim.since, now).to_string()),
             last.map_or("-".to_owned(), |last| last.to_string()),
-            cut(entry.header.subject.as_str(), 36),
+            cut(&octets::lossy(&entry.header.subject), 36),
         );
     }
     out
@@ -225,7 +227,9 @@ fn format_steps(steps: &[Step]) -> String {
             Act::Untagged => writeln!(out, "untagged"),
             Act::Claimed => writeln!(out, "claimed"),
             Act::Unclaimed => writeln!(out, "unclaimed"),
-            Act::Disposed(Disposition { kind, line }) => writeln!(out, "{kind}: {line}"),
+            Act::Disposed(Disposition { kind, line }) => {
+                writeln!(out, "{kind}: {}", octets::lossy(line.as_bstr()))
+            }
             Act::Done => writeln!(out, "done"),
         };
     }

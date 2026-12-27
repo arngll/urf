@@ -33,7 +33,7 @@ use urf_config::Pop3Account;
 use urf_config::Security;
 use urf_config::SmtpAccount;
 use urf_mail::email::Address;
-use urf_mail::message;
+use urf_mail::{message, octets};
 
 use super::pop3_client::{
     Action as Pop3Action, Client as Pop3Client, ReceivedEmail, ServerCopy, State as Pop3State,
@@ -299,7 +299,7 @@ async fn deliver_inbound(
         Ok(sender) => sender,
         Err(e) => {
             log::warn!(
-                "ISP: inbound message '{}' not stored, left on the POP3 server: its From {e}",
+                "ISP: inbound message {:?} not stored, left on the POP3 server: its From {e}",
                 email.subject,
             );
             return ServerCopy::Keep;
@@ -310,7 +310,7 @@ async fn deliver_inbound(
     for StationCopy { bid, routing } in station_copies(email, config, account) {
         let message::Columns { to, at } = routing.dst.columns();
         log::info!(
-            "ISP: delivering inbound from={sender} to={to} at={at} subject='{}' type={}",
+            "ISP: delivering inbound from={sender} to={to:?} at={at:?} subject={:?} type={}",
             email.subject,
             routing.msg_type,
         );
@@ -328,9 +328,11 @@ async fn deliver_inbound(
             Ok(msg_id) => log::info!("ISP: delivered inbound message #{msg_id}"),
             Err(
                 refusal @ (Rejection::Filtered | Rejection::NoGateway | Rejection::DuplicateBid(_)),
-            ) => log::warn!("ISP: inbound message to {to} rejected: {refusal}"),
+            ) => log::warn!("ISP: inbound message to {to:?} rejected: {refusal}"),
             Err(e) => {
-                log::warn!("ISP: inbound message to {to} not stored, left on the POP3 server: {e}");
+                log::warn!(
+                    "ISP: inbound message to {to:?} not stored, left on the POP3 server: {e}"
+                );
                 server_copy = ServerCopy::Keep;
             }
         }
@@ -348,7 +350,7 @@ fn station_copies(email: &ReceivedEmail, config: &IspConfig, account: &str) -> V
     let mut left_out = 0;
     for address in email.recipients.iter().filter(|address| is_ours(address, config, account)) {
         let Some(routing) = parse_email_routing(address, config.gmail_mode) else {
-            log::warn!("ISP: inbound message '{}': {address:?} is not an addressee", email.subject);
+            log::warn!("ISP: inbound message {:?}: {address:?} is not an addressee", email.subject);
             continue;
         };
         if copies.iter().any(|copy| copy.routing == routing) {
@@ -362,7 +364,7 @@ fn station_copies(email: &ReceivedEmail, config: &IspConfig, account: &str) -> V
     }
     if left_out > 0 {
         log::warn!(
-            "ISP: inbound message '{}' has more than {MOST_COPIES} addressees here, the most that \
+            "ISP: inbound message {:?} has more than {MOST_COPIES} addressees here, the most that \
              get a copy; addresses left out: {left_out}",
             email.subject,
         );
@@ -370,7 +372,7 @@ fn station_copies(email: &ReceivedEmail, config: &IspConfig, account: &str) -> V
     if copies.is_empty() {
         let sysop = message::Recipient::sysop();
         copies.push(StationCopy {
-            bid: isp_bid(email, &sysop),
+            bid: isp_bid(email, sysop.as_bstr()),
             routing: EmailRouting {
                 dst: message::Destination::Station { to: sysop, at: None },
                 msg_type: message::Type::Personal,
@@ -540,7 +542,9 @@ struct IspOutbound {
 
 fn from_email(from: &message::Originator, domain: &str) -> String {
     match from {
-        message::Originator::Station(sender) => format!("{}@{domain}", sender.to_ascii_lowercase()),
+        message::Originator::Station(sender) => {
+            format!("{}@{domain}", octets::lossy(sender).to_ascii_lowercase())
+        }
         message::Originator::Email(address) => address.to_string(),
     }
 }
@@ -552,9 +556,11 @@ fn resolve_outbound_email(
 ) -> Option<String> {
     match dst {
         message::Destination::Email(address) => Some(address.to_string()),
-        message::Destination::Station { to, at: Some(at) } => remote_email
-            .filter(|remote| *remote == at)
-            .map(|remote| format!("{to}@{remote}").to_ascii_lowercase()),
+        message::Destination::Station { to, at: Some(at) } => {
+            remote_email.filter(|remote| *remote == at).map(|remote| {
+                format!("{}@{}", octets::lossy(to), octets::lossy(remote)).to_ascii_lowercase()
+            })
+        }
         message::Destination::Station { at: None, .. } => None,
     }
 }
@@ -565,21 +571,17 @@ fn resolve_outbound_email(
 /// email, so that the same email always gets the same BID and a duplicate
 /// is recognized.
 /// The format is `ISP_XXXXXXXX`, where the X's are the hash in base 32.
-fn isp_bid(email: &ReceivedEmail, recipient: &str) -> message::Bid {
+fn isp_bid(email: &ReceivedEmail, recipient: impl AsRef<[u8]>) -> message::Bid {
     let mut parts: Vec<&[u8]> = vec![
         email.message_id.as_deref().unwrap_or_default().as_bytes(),
         email.date.as_deref().unwrap_or_default().as_bytes(),
         email.from.as_bytes(),
-        recipient.as_bytes(),
-        email.subject.as_str().as_bytes(),
+        recipient.as_ref(),
+        &email.subject,
         email.body.as_bytes(),
     ];
     for attachment in &email.attachments {
-        parts.extend([
-            attachment.name.as_str().as_bytes(),
-            attachment.content_type.as_bytes(),
-            &attachment.data[..],
-        ]);
+        parts.extend([&attachment.name, attachment.content_type.as_bytes(), &attachment.data[..]]);
     }
     message::Bid::hashed(message::Origin::Isp, &parts)
 }

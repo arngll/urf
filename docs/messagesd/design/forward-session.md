@@ -349,17 +349,16 @@ exchange between two BBSes in TLA+.
   checksum in the `F>` trailer must cancel the byte sum of the proposal
   lines with their CRs (`proposal::Checksum`, LinBPQ's rule).  The sum
   is over the octets that the partner sent, so an `fbb::Line` keeps those
-  beside the text that is read from them, in which an octet that is not
-  UTF-8 is U+FFFD and there is no space at either end.  If the sum does
-  not cancel, we send `*** the proposal checksum does not match` and end
+  as they came, and gives the fields' reader the same octets without the
+  space at either end.  If the sum does not cancel, we send `*** the proposal checksum does not match` and end
   the session.  A line that does not have the fields of a proposal, or
   has a size that is not a number, ends it too, after `*** the proposal
   is malformed`, because we cannot tell what the partner meant by it.  A
   line that has the fields but names a sender, an addressee, an `@BBS` or
-  a BID that is not one is a proposal that we refuse.  A name with an
-  octet that is not UTF-8 is such a name, because we cannot say it back as
-  the partner wrote it.  The line of a refused proposal counts in
-  the checksum like any other.  Ending the session for it would leave the
+  a BID that is not one is a proposal that we refuse.  The fields are
+  octets, and one that is not ASCII is part of a name like any other
+  ([octets](../../design/octets.md)).  The line of a refused proposal
+  counts in the checksum like any other.  Ending the session for it would leave the
   partner without an answer, and it would offer the same message first in
   every later session, so that nothing behind it ever arrived.
 - `Deciding`: the proposals are in, and the session runner calls
@@ -810,10 +809,10 @@ message that has it was to be stored last.  The messages already stored
 are known by their BIDs and are not stored twice.
 
 The B2 container's header lines are read as leniently as the title of
-the FBB transfer header.  They are taken as UTF-8, and an octet that is
-not, as in a Latin-1 subject, is replaced, so that the message still
-arrives.  The body and file attachments are treated as bytes, so binary
-data in them does not affect header decoding.  Each payload takes up to
+the FBB transfer header.  They are octets, and a subject in Latin-1 or a
+file's name in a DOS code page is stored as the partner wrote it.  The
+body and file attachments are taken by their lengths, so binary data in
+them does not affect header decoding.  Each payload takes up to
 its declared number of bytes from what remains of the container.  A
 short body or attachment keeps what arrived, and an attachment after the
 buffer is exhausted is empty.  This is needed because, as JNOS2's

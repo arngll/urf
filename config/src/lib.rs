@@ -396,7 +396,7 @@ impl std::str::FromStr for AtCall {
 impl std::fmt::Display for AtCall {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::Named(at) => write!(f, "{at}"),
+            Self::Named(at) => write!(f, "{}", at.as_bstr()),
             Self::Prefix(start) => write!(f, "{start}*"),
         }
     }
@@ -760,8 +760,8 @@ impl std::str::FromStr for WpAddress {
 impl std::fmt::Display for WpAddress {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match &self.at {
-            Some(at) => write!(f, "{}@{at}", self.to),
-            None => write!(f, "{}", self.to),
+            Some(at) => write!(f, "{}@{}", self.to.as_bstr(), at.as_bstr()),
+            None => write!(f, "{}", self.to.as_bstr()),
         }
     }
 }

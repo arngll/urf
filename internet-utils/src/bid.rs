@@ -20,9 +20,9 @@ pub fn of(
         origin,
         &[
             node.to_string().as_bytes(),
-            from.to_string().as_bytes(),
-            to.as_bytes(),
-            at.as_bytes(),
+            &from.to_bstring(),
+            &to,
+            &at,
             message_id_or_arrival.as_bytes(),
         ],
     )

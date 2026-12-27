@@ -13,10 +13,11 @@ use std::sync::Arc;
 
 use tokio_util::sync::CancellationToken;
 
+use bstr::ByteSlice;
 use messagesd_client::message as message_store;
 use urf::station;
 use urf_config::MailBeaconConfig;
-use urf_mail::message;
+use urf_mail::{message, octets};
 
 use super::beacon::{Outcome, Ui};
 
@@ -99,18 +100,18 @@ fn header_line(hdr: &message::Header) -> String {
         hdr.id.0,
         hdr.msg_type.as_char(),
         hdr.body_length,
-        hdr.dst.columns().to,
+        octets::lossy(&hdr.dst.columns().to),
         at_bbs(&hdr.dst),
-        hdr.from,
+        octets::lossy(&hdr.from.to_bstring()),
         urf::time::utc(hdr.created, "%y%m%d"),
-        hdr.subject,
+        octets::lossy(&hdr.subject),
     )
 }
 
 fn at_bbs(dst: &message::Destination) -> String {
     match dst {
         message::Destination::Station { at: Some(at), .. } => {
-            format!("@{}", at.split('.').next().unwrap_or(at.as_str()))
+            format!("@{}", octets::lossy(at.split_str(".").next().unwrap_or_default()))
         }
         message::Destination::Station { at: None, .. } | message::Destination::Email(_) => {
             String::new()
@@ -127,7 +128,7 @@ fn at_bbs(dst: &message::Destination) -> String {
 fn format_mail_for_beacon(callsigns: &[message::Recipient], largest_frame: usize) -> Vec<String> {
     let mut lists: Vec<String> = Vec::new();
     for call in callsigns {
-        let name = format!(" {call}");
+        let name = format!(" {}", octets::lossy(call));
         match lists.last_mut() {
             Some(list) if list.len() + name.len() + "\r".len() <= largest_frame => {
                 list.push_str(&name);

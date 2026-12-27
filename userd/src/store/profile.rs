@@ -20,9 +20,9 @@ use urf::station;
 use urf_store::error::StoreError;
 use urf_store::parse_db_timestamp;
 
-use crate::store::read_homebbs;
 use crate::store::schema;
 use crate::store::wp::do_update;
+use crate::store::{read_homebbs, written_homebbs};
 use urf_store::actor::{DbActor, Syncs};
 
 /// Handle to the SQLite profile store.
@@ -191,7 +191,7 @@ fn upsert_profile(conn: &Transaction<'_>, p: &profile::Profile) -> Result<(), St
     .execute(params![
         p.call.as_str(),
         p.name,
-        p.homebbs.as_deref().unwrap_or_default(),
+        written_homebbs(p.homebbs.as_ref()),
         p.qth,
         p.zip,
         p.expert,
@@ -210,7 +210,7 @@ fn do_change(
     now: Timestamp,
 ) -> Result<(), StoreError> {
     let profile::Change { name, homebbs, qth, zip, page_len, expert } = change;
-    let qth = qth.map(|qth| urf_mail::one_line(&qth));
+    let qth = qth.map(|qth| urf_mail::octets::one_line(&qth).to_string());
     let anything_offered = name.is_some() || homebbs.is_some() || qth.is_some() || zip.is_some();
     let offered = wp::UpdateInfo {
         name: name.clone(),
@@ -266,8 +266,10 @@ fn do_known(
 fn do_known_by(conn: &Reader<'_>, query: &Query) -> Result<Vec<profile::Known>, StoreError> {
     const HOME_BBS: &str = r"(homebbs = ?1 COLLATE NOCASE OR homebbs LIKE ?2 ESCAPE '\')";
     let (matches, values) = match query {
-        Query::HomeBbs(call) => {
-            (HOME_BBS, vec![call.to_string(), format!("{}.%", like_literal(call))])
+        Query::HomeBbs(at) => {
+            let at = written_homebbs(Some(at));
+            let under = format!("{}.%", like_literal(&at));
+            (HOME_BBS, vec![at, under])
         }
         Query::Area(area) => (HOME_BBS, vec![area.clone(), format!("%.{}", like_literal(area))]),
         Query::Zip(code) => ("zip = ?1 COLLATE NOCASE", vec![code.clone()]),

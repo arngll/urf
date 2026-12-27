@@ -38,6 +38,7 @@ use tokio_util::either::Either;
 use urf::silence::unless_silent;
 use urf::station;
 use urf_mail::message::{self, Area};
+use urf_mail::octets;
 
 use internet_utils::serve;
 use messagesd_client::Refusal;
@@ -988,7 +989,7 @@ fn build_body_item(
 fn structure(
     header: &message::Header,
     body: &str,
-    extension: impl Fn(&rfc822::Part<'_>) -> Option<SinglePartExtensionData<'static>>,
+    extension: impl Fn(&rfc822::Part) -> Option<SinglePartExtensionData<'static>>,
 ) -> BodyStructure<'static> {
     let parts = rfc822::parts(header, body);
     let mut bodies: Vec<BodyStructure<'static>> =
@@ -1004,7 +1005,7 @@ fn structure(
 }
 
 fn part_structure(
-    part: &rfc822::Part<'_>,
+    part: &rfc822::Part,
     extension_data: Option<SinglePartExtensionData<'static>>,
 ) -> BodyStructure<'static> {
     let upper = |text: &str| istring(&text.to_ascii_uppercase());
@@ -1032,8 +1033,8 @@ fn part_structure(
     }
 }
 
-fn disposition(part: &rfc822::Part<'_>) -> Option<SinglePartExtensionData<'static>> {
-    let name = part.file_name?;
+fn disposition(part: &rfc822::Part) -> Option<SinglePartExtensionData<'static>> {
+    let name = part.file_name.as_deref()?;
     let file_name = if name.is_ascii() {
         (istring("FILENAME"), istring(name))
     } else {
@@ -1197,7 +1198,8 @@ fn build_envelope(msg: &MailboxMessage, node_id: &station::Id) -> MessageDataIte
     let from_addr = envelope_from(&msg.header.from, node_id);
     let to_addr = envelope_to(&msg.header.dst, node_id);
     let date = string_to_nstring(&rfc822::date(msg.header.created));
-    let subject = rfc822::field_value(&rfc822::subject(msg.header.subject.as_str()), "Subject");
+    let subject =
+        rfc822::field_value(&rfc822::subject(&octets::lossy(&msg.header.subject)), "Subject");
     let subject = string_to_nstring(&subject);
     let message_id = string_to_nstring(&rfc822::message_id(msg.header.id, node_id));
 
@@ -1226,14 +1228,14 @@ fn build_internal_date(msg: &MailboxMessage) -> Option<MessageDataItem<'static>>
 
 fn envelope_from(from: &message::Originator, node_id: &station::Id) -> Address<'static> {
     match from {
-        message::Originator::Station(sender) => make_address(sender, node_id),
+        message::Originator::Station(sender) => make_address(&octets::lossy(sender), node_id),
         message::Originator::Email(address) => mailbox(address.local(), address.domain()),
     }
 }
 
 fn envelope_to(dst: &message::Destination, node_id: &station::Id) -> Address<'static> {
     match dst {
-        message::Destination::Station { to, .. } => make_address(to, node_id),
+        message::Destination::Station { to, .. } => make_address(&octets::lossy(to), node_id),
         message::Destination::Email(address) => mailbox(address.local(), address.domain()),
     }
 }

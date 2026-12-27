@@ -6,7 +6,7 @@
 //! [`Html`] value.  The pages are maud templates, which escape what is put
 //! into them.
 
-use urf_mail::message;
+use urf_mail::{message, octets};
 use userd_client::{WriteError, wp};
 
 use std::time::Duration;
@@ -176,9 +176,9 @@ pub(crate) fn page_msg_list(
                         td { a href=(format!("/mail-admin/msg/{}", m.id)) { (name) } }
                         td { (m.msg_type) }
                         td { (m.status()) }
-                        td { (m.from) }
-                        td { (m.dst) }
-                        td { (m.subject) }
+                        td { (octets::lossy(&m.from.to_bstring())) }
+                        td { (octets::lossy(&m.dst.to_bstring())) }
+                        td { (octets::lossy(&m.subject)) }
                         td { (m.body_length) }
                         td { (urf::time::shown(m.created)) }
                     }
@@ -204,12 +204,12 @@ pub(crate) fn page_msg_detail(
             tr { td { "ID" } td { (shown.join(", ")) } }
             tr { td { "Type" } td { (msg.msg_type) } }
             tr { td { "Status" } td { (msg.status()) } }
-            tr { td { "From" } td { (msg.from) } }
+            tr { td { "From" } td { (octets::lossy(&msg.from.to_bstring())) } }
             @let columns = msg.dst.columns();
-            tr { td { "To" } td { (columns.to) } }
-            tr { td { "@" } td { (columns.at) } }
-            tr { td { "BID" } td { (msg.bid) } }
-            tr { td { "Subject" } td { (msg.subject) } }
+            tr { td { "To" } td { (octets::lossy(&columns.to)) } }
+            tr { td { "@" } td { (octets::lossy(&columns.at)) } }
+            tr { td { "BID" } td { (octets::lossy(&msg.bid)) } }
+            tr { td { "Subject" } td { (octets::lossy(&msg.subject)) } }
             tr { td { "Size" } td { (msg.body_length) } }
             tr { td { "Created" } td { (urf::time::shown(msg.created)) } }
         }
@@ -222,7 +222,7 @@ pub(crate) fn page_msg_detail(
             ul {
                 @for (idx, attachment) in msg.attachments.iter().enumerate() {
                     li {
-                        a href=(format!("/mail-admin/msg/{}/attachment/{}", msg.id, idx)) { (attachment.name) }
+                        a href=(format!("/mail-admin/msg/{}/attachment/{}", msg.id, idx)) { (octets::lossy(&attachment.name)) }
                         " (" (attachment.size) " bytes)"
                     }
                 }
@@ -275,7 +275,7 @@ pub(crate) fn page_user_list(bbs_id: &station::Id, users: &[UserListEntry]) -> H
                     tr {
                         td { a href=(format!("/mail-admin/user/{}", u.call)) { (u.call) } }
                         td { (u.name) }
-                        td { (u.homebbs.as_deref().unwrap_or_default()) }
+                        td { (octets::lossy(u.homebbs.as_deref().unwrap_or_default())) }
                         td { (date_or_never(u.last_connected)) }
                     }
                 }
@@ -472,7 +472,7 @@ pub(crate) fn page_wp_list(bbs_id: &station::Id, records: &[WpListEntry]) -> Htm
                     tr {
                         td { a href=(format!("/mail-admin/wp/{}", r.call)) { (r.call) } }
                         td { (<&str>::from(r.wp_type)) }
-                        td { (r.homebbs.as_deref().unwrap_or_default()) }
+                        td { (octets::lossy(r.homebbs.as_deref().unwrap_or_default())) }
                         td { (r.name) }
                         td { (r.qth) }
                         td { (r.seen_count) }
@@ -508,8 +508,8 @@ pub(crate) fn page_wp_detail(bbs_id: &station::Id, wp: &WpDetail) -> Html {
             tr { td { "Callsign" } td { (wp.call) } }
             tr { td { "Type" } td { (<&str>::from(wp.wp_type)) } }
             tr { td { "Name" } td { (wp.name) } }
-            tr { td { "Primary HomeBBS" } td { (wp.first_homebbs.as_deref().unwrap_or_default()) } }
-            tr { td { "Secondary HomeBBS" } td { (wp.second_homebbs.as_deref().unwrap_or_default()) } }
+            tr { td { "Primary HomeBBS" } td { (octets::lossy(wp.first_homebbs.as_deref().unwrap_or_default())) } }
+            tr { td { "Secondary HomeBBS" } td { (octets::lossy(wp.second_homebbs.as_deref().unwrap_or_default())) } }
             tr { td { "Primary QTH" } td { (wp.first_qth) } }
             tr { td { "Secondary QTH" } td { (wp.second_qth) } }
             tr { td { "Primary ZIP" } td { (wp.first_zip) } }

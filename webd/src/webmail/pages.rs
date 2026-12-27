@@ -6,7 +6,7 @@
 //! Uses maud compile-time templates with automatic escaping.
 
 use messagesd_client::message::MessageContent;
-use urf_mail::message;
+use urf_mail::{message, octets};
 
 use maud::{Html, html};
 use urf::station;
@@ -21,7 +21,7 @@ fn message_link(page: &str, name: &message::Name) -> String {
     let mut link = format!("/webmail/{page}");
     for level in name.area.levels() {
         link.push('/');
-        link.extend(percent_encoding::utf8_percent_encode(level, KEPT));
+        link.extend(percent_encoding::percent_encode(level, KEPT));
     }
     format!("{link}/{}", name.number)
 }
@@ -263,9 +263,9 @@ pub(crate) fn list_content(listing: &Listing<'_>) -> Html {
                         td { a href=(message_link("read", name)) { (name) } }
                         td { (h.msg_type) }
                         td { (h.status()) }
-                        td { (h.from) }
-                        td { (h.dst) }
-                        td { a href=(message_link("read", name)) { (h.subject) } }
+                        td { (octets::lossy(&h.from.to_bstring())) }
+                        td { (octets::lossy(&h.dst.to_bstring())) }
+                        td { a href=(message_link("read", name)) { (octets::lossy(&h.subject)) } }
                         td { (date(h.created)) }
                         td {
                             button hx-post=(message_link("delete", name))
@@ -314,9 +314,9 @@ pub(crate) fn page_read(
     let content = html! {
         h2 { "Message " (name) }
         table {
-            tr { td { strong { "From" } } td { (header.from) } }
-            tr { td { strong { "To" } } td { (header.dst) } }
-            tr { td { strong { "Subject" } } td { (header.subject) } }
+            tr { td { strong { "From" } } td { (octets::lossy(&header.from.to_bstring())) } }
+            tr { td { strong { "To" } } td { (octets::lossy(&header.dst.to_bstring())) } }
+            tr { td { strong { "Subject" } } td { (octets::lossy(&header.subject)) } }
             tr { td { strong { "Type" } } td { (header.msg_type) } }
             tr { td { strong { "Status" } } td { (header.status()) } }
             tr { td { strong { "Date" } } td { (date(header.created)) } }

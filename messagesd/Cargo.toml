@@ -14,6 +14,7 @@ test-util = ["urf/test-util", "urf-mail/test-util"]
 
 [dependencies]
 anyhow.workspace = true
+bstr.workspace = true
 bytes.workspace = true
 futures-util.workspace = true
 hex.workspace = true

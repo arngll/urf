@@ -19,7 +19,7 @@ use winnow::prelude::*;
 use winnow::token::take_while;
 
 use urf::station;
-use urf_mail::message;
+use urf_mail::{message, octets};
 
 pub(crate) fn address(call: &str, node_id: &station::Id) -> String {
     format!("{}@{}", call.to_ascii_lowercase(), node_id.to_string().to_ascii_lowercase())
@@ -135,7 +135,7 @@ pub fn subject(text: &str) -> String {
 
 pub fn sender_address(from: &message::Originator, node_id: &station::Id) -> String {
     match from {
-        message::Originator::Station(sender) => address(sender, node_id),
+        message::Originator::Station(sender) => address(&octets::lossy(sender), node_id),
         message::Originator::Email(address) => address.to_string(),
     }
 }
@@ -146,7 +146,7 @@ pub fn from(originator: &message::Originator, node_id: &station::Id) -> String {
 
 pub fn recipient_address(dst: &message::Destination, node_id: &station::Id) -> String {
     match dst {
-        message::Destination::Station { to, .. } => address(to, node_id),
+        message::Destination::Station { to, .. } => address(&octets::lossy(to), node_id),
         message::Destination::Email(address) => address.to_string(),
     }
 }
@@ -160,17 +160,17 @@ pub fn date(at: Timestamp) -> String {
 }
 
 #[derive(Debug, PartialEq, Eq)]
-pub struct Part<'a> {
+pub struct Part {
     pub media_type: String,
     pub subtype: String,
     pub charset: Option<&'static str>,
-    pub file_name: Option<&'a str>,
+    pub file_name: Option<String>,
     pub transfer_encoding: &'static str,
     pub size: usize,
     pub lines: usize,
 }
 
-impl<'a> Part<'a> {
+impl Part {
     fn text(body: &str) -> Self {
         let (charset, transfer_encoding) =
             if body.is_ascii() { ("us-ascii", "7bit") } else { ("utf-8", "8bit") };
@@ -185,14 +185,14 @@ impl<'a> Part<'a> {
         }
     }
 
-    fn file(file: &'a message::Attachment) -> Self {
+    fn file(file: &message::Attachment) -> Self {
         const OCTETS_PER_LINE: usize = 57;
         let (media_type, subtype) = media_type(&file.content_type);
         Self {
             media_type,
             subtype,
             charset: None,
-            file_name: Some(file.name.as_str()),
+            file_name: Some(octets::lossy(&file.name)),
             transfer_encoding: "base64",
             size: MIME.encoded_len(file.size),
             lines: file.size.div_ceil(OCTETS_PER_LINE),
@@ -202,7 +202,7 @@ impl<'a> Part<'a> {
     pub fn fields(&self) -> String {
         let Self { media_type, subtype, transfer_encoding, .. } = self;
         let charset = self.charset.map(|name| format!("; charset={name}")).unwrap_or_default();
-        let disposition = self.file_name.map(|name| {
+        let disposition = self.file_name.as_deref().map(|name| {
             let attachment = ContentType::new("attachment").attribute("filename", name);
             field("Content-Disposition", &attachment)
         });
@@ -231,7 +231,7 @@ pub fn extended_value(text: &str) -> String {
     format!("UTF-8''{}", PERCENT.encode(text))
 }
 
-pub fn parts<'a>(header: &'a message::Header, body: &str) -> Vec<Part<'a>> {
+pub fn parts(header: &message::Header, body: &str) -> Vec<Part> {
     std::iter::once(Part::text(body)).chain(header.attachments.iter().map(Part::file)).collect()
 }
 
@@ -262,7 +262,7 @@ pub fn headers(header: &message::Header, body: &str, node_id: &station::Id) -> S
     [
         from(&header.from, node_id),
         to(&header.dst, node_id),
-        subject(header.subject.as_str()),
+        subject(&octets::lossy(&header.subject)),
         field("Date", &Date::new(header.created.as_second())),
         field("Message-ID", &MessageId::new(message_id_atom(header.id, node_id))),
         content_fields(header, body, node_id),

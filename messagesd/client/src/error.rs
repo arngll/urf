@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: ISC
 
+use bstr::ByteSlice;
 use urf::calls;
 use urf::packet::wire::Malformed;
 use urf_mail::message;
@@ -33,7 +34,7 @@ pub enum Refusal {
     NextIdTaken { wanted: message::Id, max: message::Id },
 
     /// A message with this BID is already known.
-    #[error("duplicate BID: {0}")]
+    #[error("duplicate BID: {}", .0.escape_bytes())]
     DuplicateBid(message::Bid),
 
     #[error("a message of {size} bytes is larger than the {limit} a message may be")]

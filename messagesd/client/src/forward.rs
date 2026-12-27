@@ -8,6 +8,7 @@ pub mod session;
 
 use std::time::Duration;
 
+use bstr::ByteSlice;
 use bytes::Bytes;
 
 use messages_api::v1;
@@ -42,7 +43,7 @@ pub fn internet_gateway() -> station::Id {
 pub enum Rejection<E = Error> {
     #[error("rejected by filter")]
     Filtered,
-    #[error("duplicate BID: {0}")]
+    #[error("duplicate BID: {}", .0.escape_bytes())]
     DuplicateBid(message::Bid),
     #[error("the station has no gateway to Internet mail")]
     NoGateway,
@@ -219,7 +220,7 @@ impl Handle {
         let (from, dst) = (delivery.from.clone(), delivery.dst.clone());
         match self.receive_message(delivery).await {
             Ok(msg_id) => {
-                log::info!("Forward[{remote}]: stored message #{msg_id} from {from} to {dst}");
+                log::info!("Forward[{remote}]: stored message #{msg_id} from {from:?} to {dst:?}");
                 Ok(())
             }
             Err(refusal @ (Rejection::Filtered | Rejection::DuplicateBid(_))) => {

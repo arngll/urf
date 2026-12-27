@@ -78,7 +78,7 @@ pub(crate) fn decode(payload: &[u8]) -> Result<Delivery, Error> {
     let attachments = files
         .into_iter()
         .map(|file| {
-            let content_type = urf_mail::one_line(&file.content_type);
+            let content_type = urf_mail::octets::one_line(&file.content_type).to_string();
             Attachment::new(file.name, content_type, octets.split_to(file.length))
         })
         .collect();

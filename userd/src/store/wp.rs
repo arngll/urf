@@ -20,7 +20,7 @@ use userd_client::wp;
 use urf_store::error::StoreError;
 use urf_store::error::corrupt;
 
-use crate::store::read_homebbs;
+use crate::store::{read_homebbs, written_homebbs};
 use urf_store::actor::DbActor;
 
 /// Handle to the SQLite WP store.
@@ -181,8 +181,8 @@ fn do_write(conn: &Transaction<'_>, record: &wp::Record) -> Result<(), StoreErro
         record.seen_count,
         record.last_modified.map_or(0, jiff::Timestamp::as_second),
         record.last_seen.map_or(0, jiff::Timestamp::as_second),
-        record.first_homebbs.as_deref().unwrap_or_default(),
-        record.second_homebbs.as_deref().unwrap_or_default(),
+        written_homebbs(record.first_homebbs.as_ref()),
+        written_homebbs(record.second_homebbs.as_ref()),
         record.first_zip,
         record.second_zip,
         record.first_qth,

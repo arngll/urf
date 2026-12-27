@@ -18,7 +18,7 @@ use urf::packetd::ProtocolError;
 use urf::station;
 use urf::stationd::heard::Entry;
 use urf::transport::Status;
-use urf_mail::message;
+use urf_mail::{message, octets};
 use userd_client::sessions::Session;
 use userd_client::{profile, wp};
 
@@ -159,9 +159,9 @@ pub(crate) fn page_mail(node_id: &station::Id, messages: &[&message::Header]) ->
                     tr {
                         td { (m.id) }
                         td { (m.msg_type) }
-                        td { (m.from) }
-                        td { (m.dst) }
-                        td { (m.subject) }
+                        td { (octets::lossy(&m.from.to_bstring())) }
+                        td { (octets::lossy(&m.dst.to_bstring())) }
+                        td { (octets::lossy(&m.subject)) }
                         td { (m.status()) }
                     }
                 }
@@ -184,7 +184,7 @@ pub(crate) fn page_wp(node_id: &station::Id, records: &[wp::Record]) -> Html {
                     tr {
                         td { (rec.callsign) }
                         td { (rec.wp_type) }
-                        td { (rec.first_homebbs.as_deref().unwrap_or_default()) }
+                        td { (octets::lossy(rec.first_homebbs.as_deref().unwrap_or_default())) }
                         td { (rec.name) }
                         td { (rec.first_qth) }
                         td { (rec.seen_count) }
@@ -209,7 +209,7 @@ pub(crate) fn page_profiles(node_id: &station::Id, profiles: &[profile::Profile]
                     tr {
                         td { (p.call) }
                         td { (p.name) }
-                        td { (p.homebbs.as_deref().unwrap_or_default()) }
+                        td { (octets::lossy(p.homebbs.as_deref().unwrap_or_default())) }
                         td { (p.qth) }
                         td { (p.zip) }
                     }

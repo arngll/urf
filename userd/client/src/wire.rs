@@ -4,7 +4,7 @@ use jiff::Timestamp;
 use urf::packet::wire::{Malformed, moment, optional_moment};
 use urf::station;
 use urf::time;
-use urf_mail::message;
+use urf_mail::{message, octets};
 use user_api::v1;
 
 use crate::auth::{Challenge, Code, Flags, Keyed, Login, Proven, Refused, Role, Roles, Token};
@@ -22,7 +22,7 @@ fn read_u16(field: &str, n: u32) -> Result<u16, Malformed> {
 }
 
 fn at(at: Option<&message::At>) -> String {
-    at.map(ToString::to_string).unwrap_or_default()
+    at.map(|at| octets::lossy(at)).unwrap_or_default()
 }
 
 fn read_home(text: &str) -> Result<Option<message::At>, Malformed> {
@@ -184,7 +184,7 @@ pub fn read_change(request: v1::ChangeProfileRequest) -> Result<Change, Malforme
 pub(crate) fn query(query: &Query) -> v1::known_by_request::Query {
     use v1::known_by_request::Query as Asked;
     match query {
-        Query::HomeBbs(at) => Asked::Homebbs(at.to_string()),
+        Query::HomeBbs(at) => Asked::Homebbs(octets::lossy(at)),
         Query::Area(area) => Asked::Area(area.clone()),
         Query::Zip(zip) => Asked::Zip(zip.clone()),
     }
@@ -275,7 +275,7 @@ pub(crate) fn update(
         authority: authority(by).into(),
         at: Some(time::wire_timestamp(at)),
         name: info.name.clone(),
-        homebbs: info.homebbs.as_ref().map(ToString::to_string),
+        homebbs: info.homebbs.as_ref().map(|at| octets::lossy(at)),
         qth: info.qth.clone(),
         zip: info.zip.clone(),
     }

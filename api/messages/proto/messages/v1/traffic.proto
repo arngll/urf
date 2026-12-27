@@ -33,7 +33,7 @@ message Unclaimed {}
 
 message Disposed {
   DispositionKind kind = 1;
-  string line = 2;
+  bytes line = 2;
 }
 
 message Done {}

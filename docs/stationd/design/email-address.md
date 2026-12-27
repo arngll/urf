@@ -16,8 +16,8 @@ case-sensitive, and only the domain is compared in any case.  Kept in a
 
 `email::Address` keeps the local part and the domain as they were
 written.  Two addresses are equal when their local parts are equal and
-their domains are equal in any case.  Neither part can have white space
-or a control character in it.
+their domains are equal in any case.  Neither part can have white
+space, a control character or an octet outside ASCII in it.
 
 ## How one is written
 

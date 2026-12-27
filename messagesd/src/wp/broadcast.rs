@@ -4,6 +4,7 @@
 //!
 //! Design: [white-pages](/docs/userd/design/white-pages.md)
 
+use bstr::BString;
 use jiff::{SignedDuration, Timestamp};
 
 use urf::station;
@@ -75,7 +76,7 @@ pub fn broadcast_message(
     to: &urf_config::WpAddress,
     body: &str,
     now: Timestamp,
-) -> (message::New, String) {
+) -> (message::New, BString) {
     let header = message::New {
         msg_type: message::Type::Bulletin,
         from: from.into(),
@@ -86,7 +87,7 @@ pub fn broadcast_message(
         attachments: Vec::new(),
         held: false,
     };
-    (header, body.to_owned())
+    (header, body.into())
 }
 
 #[cfg(test)]

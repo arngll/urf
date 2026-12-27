@@ -2,6 +2,7 @@
 
 use urf::station;
 use urf_mail::message::{Destination, Header, Status, Type};
+use urf_mail::octets;
 
 const COLUMNS: usize = 80;
 const CUT: &str = "...";
@@ -18,8 +19,12 @@ impl Notice {
             return None;
         }
         let Destination::Station { to, .. } = &header.dst else { return None };
-        let user = to.parse::<station::Callsign>().ok()?;
-        let said = format!("*** {bbs}: new message from {}: {}", header.from, header.subject);
+        let user = octets::parse::<station::Callsign>(to)?;
+        let said = format!(
+            "*** {bbs}: new message from {}: {}",
+            octets::lossy(&header.from.to_bstring()),
+            octets::lossy(&header.subject)
+        );
         Some(Self { user, text: format!("\n{}\n", cut(said)) })
     }
 }

@@ -31,7 +31,7 @@ pub(super) struct Messages {
 
 enum Listing {
     PersonalTo { callsign: station::Callsign, after: message::Id, limit: usize },
-    BulletinsTo { category: String, after: message::Id, limit: usize },
+    BulletinsTo { category: Vec<u8>, after: message::Id, limit: usize },
     SentBy { callsign: station::Callsign, after: message::Id, limit: usize },
     Selected(Selection, Scope),
 }
@@ -125,7 +125,7 @@ fn if_there(found: Result<Header, Error>) -> Result<Option<Header>, Error> {
     }
 }
 
-fn read_made(area: &str) -> Result<message::MadeArea, Status> {
+fn read_made(area: &[u8]) -> Result<message::MadeArea, Status> {
     let area = well_formed(wire::read_area("area", area))?;
     message::MadeArea::try_from(area)
         .map_err(|message::NotMakeable(area)| wire::refusal(&Refusal::NotMakeable(area)))
@@ -323,7 +323,7 @@ impl v1::messages_server::Messages for Messages {
         _: Request<v1::ListUnreadRecipientsRequest>,
     ) -> Result<Response<v1::ListUnreadRecipientsReply>, Status> {
         let recipients = asked(&self.store, Handle::who_has_unread).await?;
-        let recipients = recipients.iter().map(ToString::to_string).collect();
+        let recipients = recipients.iter().map(|to| to.to_vec()).collect();
         Ok(Response::new(v1::ListUnreadRecipientsReply { recipients }))
     }
 

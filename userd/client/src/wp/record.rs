@@ -11,7 +11,7 @@
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 
-use urf_mail::message;
+use urf_mail::{message, octets};
 
 use urf::station;
 
@@ -63,8 +63,8 @@ const RESERVED: &[&str] = &[
     "SYSOP", "SYSTEM", "WINLINK",
 ];
 
-pub fn callsign(text: &str) -> Option<station::Callsign> {
-    let call = station::Callsign::of(text).ok()?;
+pub fn callsign(text: impl AsRef<[u8]>) -> Option<station::Callsign> {
+    let call = *octets::parse::<station::Id>(text.as_ref())?.operator();
     let a_station = call.len() >= 3
         && call.chars().any(|ch| ch.is_ascii_alphabetic())
         && call.chars().any(|ch| ch.is_ascii_digit())

@@ -4,6 +4,8 @@
 //!
 //! Design: [mail-routing](/docs/messagesd/design/mail-routing.md)
 
+use bstr::{BStr, BString, ByteSlice};
+
 pub(crate) mod tables;
 
 const WORLD: &str = "WW";
@@ -18,7 +20,7 @@ pub enum Continents {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Address {
-    elements: Vec<String>,
+    elements: Vec<BString>,
     local: bool,
 }
 
@@ -29,7 +31,8 @@ enum Names {
     List,
 }
 
-fn names(area: &str, continents: Continents) -> Names {
+fn names(area: &BStr, continents: Continents) -> Names {
+    let Ok(area) = area.to_str() else { return Names::List };
     if area == WORLD || area == "WWW" {
         return Names::World;
     }
@@ -54,58 +57,58 @@ fn continent_named(area: &str, continents: Continents) -> Option<String> {
     )
 }
 
-fn areas(text: &str) -> Vec<String> {
-    text.split('.')
-        .map(|area| area.trim().to_ascii_uppercase())
+fn areas(text: &[u8]) -> Vec<BString> {
+    text.split_str(".")
+        .map(|area| BString::from(area.trim_ascii().to_ascii_uppercase()))
         .filter(|area| !area.is_empty())
         .collect()
 }
 
 impl Address {
     pub fn world() -> Self {
-        Self { elements: vec![WORLD.to_owned()], local: false }
+        Self { elements: vec![WORLD.into()], local: false }
     }
 
-    pub fn of_message(at: &str, continents: Continents) -> Option<Self> {
-        let mut said = areas(at);
+    pub fn of_message(at: impl AsRef<[u8]>, continents: Continents) -> Option<Self> {
+        let mut said = areas(at.as_ref());
         let last = said.pop()?;
-        let (widest, local) = match names(&last, continents) {
+        let (widest, local) = match names(last.as_bstr(), continents) {
             Names::World => (Vec::new(), false),
-            Names::Continent(continent) => (vec![continent], false),
-            Names::Country(continent) => (vec![continent, last], false),
+            Names::Continent(continent) => (vec![continent.into()], false),
+            Names::Country(continent) => (vec![continent.into(), last], false),
             Names::List => (vec![last], true),
         };
         Some(Self::of(said, widest, local))
     }
 
-    pub fn of_route(text: &str, continents: Continents) -> Option<Self> {
-        let mut said = areas(text);
+    pub fn of_route(text: impl AsRef<[u8]>, continents: Continents) -> Option<Self> {
+        let mut said = areas(text.as_ref());
         let last = said.pop()?;
-        let widest = match names(&last, continents) {
+        let widest = match names(last.as_bstr(), continents) {
             Names::World => Vec::new(),
-            Names::Continent(continent) => vec![continent],
-            Names::Country(continent) => vec![continent, last],
+            Names::Continent(continent) => vec![continent.into()],
+            Names::Country(continent) => vec![continent.into(), last],
             Names::List => vec![last],
         };
         Some(Self::of(said, widest, false))
     }
 
-    fn of(said: Vec<String>, widest: Vec<String>, local: bool) -> Self {
+    fn of(said: Vec<BString>, widest: Vec<BString>, local: bool) -> Self {
         let mut elements = Vec::with_capacity(said.len() + widest.len() + 1);
         if !local {
-            elements.push(WORLD.to_owned());
+            elements.push(WORLD.into());
         }
         elements.extend(widest);
         elements.extend(said.into_iter().rev());
         Self { elements, local }
     }
 
-    pub fn elements(&self) -> &[String] {
+    pub fn elements(&self) -> &[BString] {
         &self.elements
     }
 
-    pub fn at_bbs(&self) -> &str {
-        self.elements.last().map_or("", String::as_str)
+    pub fn at_bbs(&self) -> &BStr {
+        self.elements.last().map(|bbs| bbs.as_bstr()).unwrap_or_default()
     }
 
     pub fn is_local(&self) -> bool {
@@ -125,7 +128,7 @@ impl std::fmt::Display for Address {
             if n > 0 {
                 f.write_str(".")?;
             }
-            f.write_str(area)?;
+            write!(f, "{area}")?;
         }
         Ok(())
     }

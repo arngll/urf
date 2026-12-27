@@ -5,7 +5,7 @@
 use internet_utils::rfc822;
 use internet_utils::wire;
 use urf::station;
-use urf_mail::message;
+use urf_mail::{message, octets};
 
 pub(crate) struct Article<'a> {
     header: &'a message::Header,
@@ -42,7 +42,7 @@ impl<'a> Article<'a> {
              {}",
             rfc822::from(&header.from, node_id),
             group_name,
-            rfc822::subject(header.subject.as_str()),
+            rfc822::subject(&octets::lossy(&header.subject)),
             rfc822::date(header.created),
             rfc822::message_id(header.id, node_id),
             self.lines(),

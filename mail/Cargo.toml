@@ -13,6 +13,7 @@ workspace = true
 test-util = ["urf/test-util"]
 
 [dependencies]
+bstr.workspace = true
 bytes.workspace = true
 jiff.workspace = true
 keshvar.workspace = true

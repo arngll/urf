@@ -6,7 +6,8 @@ use urf::time;
 
 use super::{count, read_callsign, read_count, read_date};
 use crate::traffic::{
-    Act, Backlog, Claim, Claims, Disposition, Handled, Kind, Period, Radiogram, Report, Step, Tally,
+    Act, Backlog, Claim, Claims, Disposition, Handled, Kind, Line, Period, Radiogram, Report, Step,
+    Tally,
 };
 
 fn kind(kind: Kind) -> v1::DispositionKind {
@@ -36,7 +37,7 @@ pub fn act(act: &Act) -> v1::Act {
         Act::Claimed => Wire::Claimed(v1::Claimed {}),
         Act::Unclaimed => Wire::Unclaimed(v1::Unclaimed {}),
         Act::Disposed(Disposition { kind: of, line }) => {
-            Wire::Disposed(v1::Disposed { kind: kind(*of).into(), line: line.to_string() })
+            Wire::Disposed(v1::Disposed { kind: kind(*of).into(), line: line.as_bstr().to_vec() })
         }
         Act::Done => Wire::Done(v1::Done {}),
     };
@@ -52,9 +53,7 @@ pub fn read_act(act: Option<v1::Act>) -> Result<Act, Malformed> {
         Wire::Unclaimed(v1::Unclaimed {}) => Act::Unclaimed,
         Wire::Disposed(disposed) => Act::Disposed(Disposition {
             kind: read_kind(disposed.kind()).map_err(|e| e.within("act.disposed"))?,
-            line: disposed
-                .line
-                .parse()
+            line: Line::parse(&disposed.line)
                 .map_err(|_| Malformed::new("act.disposed.line", "is not a line of text"))?,
         }),
         Wire::Done(v1::Done {}) => Act::Done,

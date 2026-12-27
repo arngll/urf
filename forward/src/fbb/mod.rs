@@ -9,6 +9,8 @@
 //! 2. **Proposal/disposition** — `FA`/`FB` proposal lines and `FS` responses.
 //! 3. **Binary transfer** — framed message data with checksums.
 
+use bstr::{BStr, BString, ByteSlice};
+
 pub mod b2;
 pub mod bodies;
 pub mod lzhuf;
@@ -20,24 +22,19 @@ pub const BBS_IDLE_TIME: std::time::Duration = std::time::Duration::from_secs(90
 pub const HANGUP_WAIT: std::time::Duration = std::time::Duration::from_secs(30);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Line {
-    octets: Vec<u8>,
-    text: String,
-}
+pub struct Line(BString);
 
 impl Line {
     pub fn new(octets: impl Into<Vec<u8>>) -> Self {
-        let octets = octets.into();
-        let text = String::from_utf8_lossy(&octets).trim().to_owned();
-        Self { octets, text }
+        Self(octets.into().into())
     }
 
     pub fn octets(&self) -> &[u8] {
-        &self.octets
+        &self.0
     }
 
-    pub fn text(&self) -> &str {
-        &self.text
+    pub fn text(&self) -> &BStr {
+        self.0.trim_ascii().as_bstr()
     }
 }
 

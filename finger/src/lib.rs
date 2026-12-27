@@ -25,6 +25,7 @@ use tokio_util::codec::{Framed, LinesCodec};
 
 use urf::silence::unless_silent;
 use urf::station;
+use urf_mail::octets;
 use userd_client::profile;
 use userd_client::sessions::Sessions;
 
@@ -84,7 +85,7 @@ fn format_user_response(node_id: &station::Id, found: Option<(&profile::Profile,
         let _ = writeln!(out, "QTH:      {}", profile.qth);
     }
     if let Some(homebbs) = &profile.homebbs {
-        let _ = writeln!(out, "Home BBS: {homebbs}");
+        let _ = writeln!(out, "Home BBS: {}", octets::lossy(homebbs));
     }
     let _ = writeln!(out, "Last on:  {last_on}");
     let _ = writeln!(out, "Status:   {status}");

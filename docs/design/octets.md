@@ -1,6 +1,6 @@
 # Text from the air is octets
 
-**Status: a draft for the owner to edit.  Nothing here is built.**
+**Status: approved on 2026-12-27.  Step 1 of the order below is built.**
 
 ## The problem
 
@@ -58,23 +58,27 @@ and so is the content of an attachment.  What changes is the text beside
 them:
 
 - `message::Subject` holds one line of octets.  "One line" keeps its
-  meaning: no CR, no LF, and the other control characters that
-  `urf_mail::one_line` removes today.
+  meaning: a space stands in place of CR, LF and each other ASCII control
+  character, which `urf_mail::octets::one_line` puts there.
 - The words of an address, `message::Sender`, `Recipient`, `At` and
   `Bid`, hold a word of octets: not empty, no white space, no control
-  character.  Their ASCII letters fold to uppercase, as now; an octet
-  above 0x7F is kept as it is and compared as it is.  A word that is a
-  callsign is still parsed as one where the code asks for a callsign.
-- `attachment::Name` holds the name's octets, less the path separators
-  and control characters it refuses now.
+  character.  `urf_mail::octets::word` reads all four.  The ASCII letters
+  of the first three fold to uppercase, and those of a BID do not, as
+  now; an octet above 0x7F is kept as it is and compared as it is.  A
+  word that is a callsign is still parsed as one where the code asks for
+  a callsign.
+- `attachment::Name` holds the name's octets as one line, by the same
+  rule as a subject.
 - A White Pages line's name and QTH, which are learned from messages,
   are one line of octets each.
 
 ### The message store
 
 The columns that hold these values (`from_call`, `to_call`, `at_bbs`,
-`bid`, `subject`, an attachment's `name`, the traffic steps' `line`)
-become BLOB columns, written and compared as octets.  The folding of
+`bid`, `subject`, an attachment's `name`, the traffic steps' `line`, and
+the names of areas and of the destinations in the forwarding history,
+which are made from the words of an address) are BLOB columns, written
+and compared as octets.  The folding of
 ASCII letters is done when the value is parsed, so the store compares
 octets and needs no collation.  userd's columns for a name and a QTH
 change in the same way.  There are no stores to convert: the schema is
@@ -95,8 +99,9 @@ only the edge knows about it.
 A protobuf `string` must be UTF-8, and the library refuses a message in
 which one is not, so a field that carries station text cannot be a
 `string`.  In the messages interface the fields for a sender, a
-recipient, an at-BBS, a BID, a subject and an attachment's name become
-`bytes`; in the chat interface the text of a message, a name, a QTH and
+recipient, an at-BBS, a BID, a subject, an attachment's name, an area's
+name, a destination of the forwarding history and the line of a traffic
+step are `bytes`; in the chat interface the text of a message, a name, a QTH and
 a topic; in the user interface the name, the QTH and the text of a
 profile line.  Fields for callsigns, addresses, areas' kinds and the
 like stay strings.  (`api/messages`, `api/chat` and `api/user` have the
@@ -105,8 +110,8 @@ definitions.)
 ### What is read from a partner or a caller
 
 - **FBB.**  A proposal's fields and a B2 container's header lines are
-  read as octets.  The proposal's check for U+FFFD goes, and so does the
-  lossy conversion of the B2 header.  A proposal is refused for what
+  read as octets, with no check for U+FFFD and no conversion.  A proposal
+  is refused for what
   FBB's own grammar refuses: a field that is missing, empty or too long.
 - **The mail payload over ABTP.**  ABTP is the transport and does not
   look at what it carries.  The mail envelope it carries is ours: a JSON
@@ -188,8 +193,7 @@ working:
 ## Examples
 
 A partner proposes a bulletin whose subject is `Tr\xE8s bien` in
-ISO 8859-1 (the octet `E8` is "è").  Today the store holds
-`Tr\xEF\xBF\xBDs bien` and forwards that.  With this design the store
+ISO 8859-1 (the octet `E8` is "è").  The store
 holds `Tr\xE8s bien`; a caller who lists bulletins over the air is sent
 those nine octets; the next BBS is proposed the same subject; an IMAP
 client is sent `Subject: =?iso-8859-1?Q?Tr=E8s_bien?=`; and the web page

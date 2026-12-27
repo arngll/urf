@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: ISC
 
+use bstr::BString;
 use bytes::Bytes;
 use jiff::Timestamp;
 
@@ -51,7 +52,7 @@ impl Bodies {
                     from,
                     to: vec![to],
                     subject: title.clone(),
-                    mbo: String::new(),
+                    mbo: BString::default(),
                     body: body.to_vec(),
                     files: attachments
                         .into_iter()
@@ -115,18 +116,18 @@ fn deliveries(em: b2::Em, proposed: &message::Bid) -> Vec<Delivery> {
 
 fn copy_bid(bid: &message::Bid, dst: &message::Destination) -> message::Bid {
     let message::Columns { to, at } = dst.columns();
-    message::Bid::hashed(message::Origin::Fbb, &[bid.as_bytes(), to.as_bytes(), at.as_bytes()])
+    message::Bid::hashed(message::Origin::Fbb, &[bid, &to, &at])
 }
 
 fn unreadable(bid: &message::Bid, why: &b2::Error, container: &[u8]) -> Delivery {
-    let mut body = format!("The B2 message {bid} cannot be read: {why}\r\n\r\n").into_bytes();
-    body.extend_from_slice(container);
+    let why = format!(" cannot be read: {why}\r\n\r\n");
+    let body = [&b"The B2 message "[..], bid, why.as_bytes(), container].concat();
     Delivery {
         msg_type: message::Type::Personal,
         from: message::Originator::Station(message::Sender::system()),
         dst: message::Destination::Station { to: message::Recipient::sysop(), at: None },
         bid: Some(bid.clone()),
-        subject: format!("Unreadable message {bid}").into(),
+        subject: [&b"Unreadable message "[..], bid].concat().into(),
         body: Bytes::from(body),
         attachments: Vec::new(),
     }

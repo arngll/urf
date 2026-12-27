@@ -26,10 +26,10 @@
 //! <body bytes>
 //! ```
 
+use bstr::{BString, ByteSlice};
 use jiff::Timestamp;
-use std::borrow::Cow;
-use std::fmt::Write as _;
-use urf_mail::{attachment, message};
+use std::io::Write as _;
+use urf_mail::{attachment, message, octets};
 use winnow::ascii::line_ending;
 use winnow::combinator::{alt, eof, repeat, terminated};
 use winnow::error::ContextError;
@@ -59,7 +59,7 @@ pub struct Em {
     /// Message subject.
     pub subject: message::Subject,
     /// Origin BBS callsign.
-    pub mbo: String,
+    pub mbo: BString,
     pub body: Vec<u8>,
     /// File attachments (empty for plain messages).
     pub files: Vec<File>,
@@ -76,35 +76,36 @@ pub enum Error {
     #[error("missing To header")]
     MissingTo,
     #[error("bad Date header {0:?}")]
-    BadDate(String),
+    BadDate(BString),
     #[error("unknown Type {0:?}")]
-    UnknownType(String),
+    UnknownType(BString),
     #[error("bad Body header {0:?}")]
-    BadBody(String),
+    BadBody(BString),
     #[error("bad From header {0:?}")]
-    BadFrom(String),
+    BadFrom(BString),
     #[error("bad To header {0:?}")]
-    BadTo(String),
+    BadTo(BString),
     #[error("bad File header {0:?}")]
-    BadFile(String),
+    BadFile(BString),
 }
 
-fn written(dst: &message::Destination) -> String {
+fn written(dst: &message::Destination) -> BString {
     match dst {
-        message::Destination::Station { to, at: Some(at) } => format!("{to}@{at}"),
-        message::Destination::Station { to, at: None } => to.to_string(),
-        message::Destination::Email(address) => format!("SMTP:{address}"),
+        message::Destination::Station { to, at: Some(at) } => [&***to, b"@", at].concat().into(),
+        message::Destination::Station { at: None, .. } | message::Destination::Email(_) => {
+            dst.to_bstring()
+        }
     }
 }
 
 const DATE_LAYOUT: &str = "%Y/%m/%d %H:%M";
 
-fn parse_date(text: &str) -> Option<Timestamp> {
+fn parse_date(text: &[u8]) -> Option<Timestamp> {
     let civil = jiff::civil::DateTime::strptime(DATE_LAYOUT, text).ok()?;
     Some(civil.to_zoned_datetime(jiff::tz::TimeZone::UTC).ok()?.timestamp())
 }
 
-fn headers(data: &[u8]) -> (Vec<Cow<'_, str>>, &[u8]) {
+fn headers(data: &[u8]) -> (Vec<&[u8]>, &[u8]) {
     let mut input = data;
     let lines: Vec<&[u8]> = repeat(
         0..,
@@ -113,13 +114,19 @@ fn headers(data: &[u8]) -> (Vec<Cow<'_, str>>, &[u8]) {
     .parse_next(&mut input)
     .unwrap_or_default();
     let _ = line_ending::<_, ContextError>.parse_next(&mut input);
-    (lines.into_iter().map(String::from_utf8_lossy).collect(), input)
+    (lines, input)
 }
 
 fn payload(input: &mut &[u8], size: usize) -> Vec<u8> {
     let (taken, rest) = input.split_at(size.min(input.len()));
     *input = rest;
     taken.to_vec()
+}
+
+fn push_header(out: &mut Vec<u8>, name: &str, value: &[u8]) {
+    for part in [name.as_bytes(), b": ", value, b"\r\n"] {
+        out.extend_from_slice(part);
+    }
 }
 
 struct Entry {
@@ -140,43 +147,43 @@ impl Em {
         let mut from = None;
         let mut to = Vec::new();
         let mut subject = message::Subject::default();
-        let mut mbo = String::new();
+        let mut mbo = BString::default();
         let mut body_size: usize = 0;
         let mut entries = Vec::new();
-        for (name, value) in headers.iter().filter_map(|line| line.split_once(": ")) {
-            let value = value.trim();
+        for (name, value) in headers.iter().filter_map(|line| line.split_once_str(": ")) {
+            let value = value.trim_ascii();
             match name {
-                "MID" => mid = message::Bid::new(value),
-                "Date" => {
-                    date = Some(parse_date(value).ok_or_else(|| Error::BadDate(value.to_owned()))?)
+                b"MID" => mid = message::Bid::new(value),
+                b"Date" => {
+                    date = Some(parse_date(value).ok_or_else(|| Error::BadDate(value.into()))?)
                 }
-                "Type" => {
+                b"Type" => {
                     msg_type =
-                        Some(value.parse().map_err(|_| Error::UnknownType(value.to_owned()))?);
+                        Some(octets::parse(value).ok_or_else(|| Error::UnknownType(value.into()))?);
                 }
-                "From" => {
+                b"From" => {
                     from = Some(
                         message::Originator::parse(value)
-                            .map_err(|_| Error::BadFrom(value.to_owned()))?,
+                            .map_err(|_| Error::BadFrom(value.into()))?,
                     );
                 }
-                "To" | "Cc" => {
+                b"To" | b"Cc" => {
                     let dst = message::Destination::parse(value)
-                        .map_err(|_| Error::BadTo(value.to_owned()))?;
+                        .map_err(|_| Error::BadTo(value.into()))?;
                     if !to.contains(&dst) {
                         to.push(dst);
                     }
                 }
-                "Subject" => subject = value.into(),
-                "Mbo" => mbo = value.to_owned(),
-                "Body" => {
-                    body_size = value.parse().map_err(|_| Error::BadBody(value.to_owned()))?;
+                b"Subject" => subject = value.into(),
+                b"Mbo" => mbo = value.into(),
+                b"Body" => {
+                    body_size = octets::parse(value).ok_or_else(|| Error::BadBody(value.into()))?;
                 }
-                "File" => {
+                b"File" => {
                     let (size, name) =
-                        value.split_once(' ').ok_or_else(|| Error::BadFile(value.to_owned()))?;
-                    let size = size.parse().map_err(|_| Error::BadFile(value.to_owned()))?;
-                    entries.push(Entry { size, name: name.trim().into() });
+                        value.split_once_str(" ").ok_or_else(|| Error::BadFile(value.into()))?;
+                    let size = octets::parse(size).ok_or_else(|| Error::BadFile(value.into()))?;
+                    entries.push(Entry { size, name: name.trim_ascii().into() });
                 }
                 _ => {}
             }
@@ -218,30 +225,30 @@ impl Em {
     /// Uses `\r\n` line endings and includes `Content-Type: text/plain` and
     /// `Content-Transfer-Encoding: 8bit` headers per the wire format.
     pub fn encode(&self) -> Vec<u8> {
-        let mut out = String::new();
-        let _ = write!(out, "MID: {}\r\n", self.mid.as_deref().unwrap_or(""));
+        let mut out = Vec::new();
+        push_header(&mut out, "MID", self.mid.as_deref().unwrap_or_default());
         let _ = write!(out, "Date: {}\r\n", urf::time::utc(self.date, DATE_LAYOUT));
         let _ = write!(out, "Type: {}\r\n", <&str>::from(self.msg_type));
-        let _ = write!(out, "From: {}\r\n", self.from);
+        push_header(&mut out, "From", &self.from.to_bstring());
         for to in &self.to {
-            let _ = write!(out, "To: {}\r\n", written(to));
+            push_header(&mut out, "To", &written(to));
         }
-        let _ = write!(out, "Subject: {}\r\n", self.subject);
-        let _ = write!(out, "Mbo: {}\r\n", self.mbo);
-        out.push_str("Content-Type: text/plain\r\n");
-        out.push_str("Content-Transfer-Encoding: 8bit\r\n");
+        push_header(&mut out, "Subject", &self.subject);
+        push_header(&mut out, "Mbo", &self.mbo);
+        push_header(&mut out, "Content-Type", b"text/plain");
+        push_header(&mut out, "Content-Transfer-Encoding", b"8bit");
         let _ = write!(out, "Body: {}\r\n", self.body.len());
         for file in &self.files {
-            let _ = write!(out, "File: {} {}\r\n", file.data.len(), file.name);
+            let size = file.data.len().to_string();
+            push_header(&mut out, "File", &[size.as_bytes(), b" ", &file.name].concat());
         }
-        out.push_str("\r\n");
+        out.extend_from_slice(b"\r\n");
 
-        let mut result = out.into_bytes();
-        result.extend_from_slice(&self.body);
+        out.extend_from_slice(&self.body);
         for file in &self.files {
-            result.extend_from_slice(&file.data);
+            out.extend_from_slice(&file.data);
         }
-        result
+        out
     }
 }
 

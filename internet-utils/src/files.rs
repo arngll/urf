@@ -6,6 +6,7 @@ use messagesd_client::message::{self, LIST_LIMIT, Requester, Scope};
 use messagesd_client::{Error, Refusal};
 use urf::station;
 use urf_mail::message::{self as types, Area, Header, Id, Name, Recipient, Selection, Type};
+use urf_mail::octets;
 
 use crate::rfc822;
 
@@ -135,7 +136,8 @@ pub struct Entry {
 
 impl Entry {
     fn dir(area: &Area) -> Self {
-        Self { name: area.levels().last().unwrap_or_default().to_owned(), kind: Kind::Dir }
+        let name = area.levels().last().map(|level| octets::lossy(level)).unwrap_or_default();
+        Self { name, kind: Kind::Dir }
     }
 }
 
@@ -188,7 +190,7 @@ pub async fn list(
         Directory::SentBy(user) => (Vec::new(), messages.list_sent(user, Id(0), LIST_LIMIT).await?),
         Directory::Made { user, area } => list_made(messages, user, &area).await?,
         Directory::Bulletins(category) => {
-            (Vec::new(), messages.list_bulletins(category.as_str(), Id(0), LIST_LIMIT).await?)
+            (Vec::new(), messages.list_bulletins(category.as_bstr(), Id(0), LIST_LIMIT).await?)
         }
     };
     for types::Entry { name, header } in &filed {

@@ -9,10 +9,13 @@
 use std::fmt;
 use std::path::Path;
 
+use bstr::{BString, ByteSlice};
 use bytes::Bytes;
 use jiff::{SignedDuration, Timestamp};
 use rusqlite::types::{Null, Value};
-use rusqlite::{Connection, OptionalExtension, Row, ToSql, Transaction, params, params_from_iter};
+use rusqlite::{
+    Connection, OptionalExtension, Row, RowIndex, ToSql, Transaction, params, params_from_iter,
+};
 
 use crate::store::Error;
 use crate::store::message::permission;
@@ -164,7 +167,7 @@ impl Handle {
 
     pub fn create_messages(
         &self,
-        messages: Vec<(message::New, String)>,
+        messages: Vec<(message::New, BString)>,
     ) -> Result<Vec<message::Id>, Error> {
         let bbs = self.bbs;
         self.db.write(move |tx| do_create_messages(tx, &bbs, &messages))
@@ -213,14 +216,15 @@ impl Handle {
                 "INSERT OR IGNORE INTO sequences (operator, name, area, msg_id) \
                  SELECT ?1, ?2, area, msg_id FROM places \
                  JOIN message_headers ON id = msg_id \
-                 WHERE msg_id = ?3 AND from_call = ?1 COLLATE NOCASE AND killed = 0 \
+                 WHERE msg_id = ?3 AND from_call = ?5 AND killed = 0 \
                  AND area <> ?4",
             )?
             .execute(params![
                 sender.as_str(),
                 sequence::Name::seen().as_str(),
                 i64::from(id.0),
-                message::Area::of_user(&sender).to_string(),
+                Vec::from(message::Area::of_user(&sender).path()),
+                sender.as_bytes(),
             ])?;
             Ok(())
         })
@@ -249,7 +253,7 @@ impl Handle {
     pub fn kill_and_report(
         &self,
         ids: Vec<message::Id>,
-        reports: Vec<(message::New, String)>,
+        reports: Vec<(message::New, BString)>,
     ) -> Result<(), Error> {
         let bbs = self.bbs;
         self.db.write(move |tx| {
@@ -340,20 +344,22 @@ impl Handle {
         since_id: message::Id,
         limit: usize,
     ) -> Result<Vec<message::Entry>, StoreError> {
-        let call = operator.to_string();
+        let call = *operator;
         let personal = message::Type::Personal;
         let reader = Requester::User(*operator);
-        self.db.read(move |conn| do_list_addressed(conn, &call, personal, &reader, since_id, limit))
+        self.db.read(move |conn| {
+            do_list_addressed(conn, call.as_bytes(), personal, &reader, since_id, limit)
+        })
     }
 
     /// List bulletins in a category, starting after `since_id`, up to `limit`.
     pub fn list_bulletins(
         &self,
-        category: &str,
+        category: impl AsRef<[u8]>,
         since_id: message::Id,
         limit: usize,
     ) -> Result<Vec<message::Entry>, StoreError> {
-        let category = category.to_string();
+        let category = category.as_ref().to_vec();
         let bulletin = message::Type::Bulletin;
         let reader = Requester::Anonymous;
         self.db.read(move |conn| {
@@ -367,7 +373,7 @@ impl Handle {
         since_id: message::Id,
         limit: usize,
     ) -> Result<Vec<message::Entry>, StoreError> {
-        let area = message::Area::sent_by(sender).to_string();
+        let area = message::Area::sent_by(sender);
         self.db.read(move |conn| do_list_sent(conn, &area, since_id, limit))
     }
 
@@ -406,7 +412,7 @@ impl Handle {
 
     /// Check whether a BID already exists.
     pub fn has_bid(&self, bid: &message::Bid) -> Result<bool, StoreError> {
-        let bid = bid.to_string();
+        let bid = bid.clone();
         self.db.read(move |conn| Ok(do_has_bid(conn, &bid)?))
     }
 
@@ -438,7 +444,7 @@ impl Handle {
                  WHERE msg_type = 'P' AND read_at IS NULL AND killed = 0 \
                  AND readable_at IS NOT NULL AND NOT {EMAIL_DST} GROUP BY to_call ORDER BY to_call"
             ))?;
-            let rows = stmt.query_map([], |row| stored_addressee(row.get(1)?, row.get(0)?))?;
+            let rows = stmt.query_map([], |row| stored_addressee(row.get(1)?, octets(row, 0)?))?;
             Ok(rows.collect::<Result<Vec<_>, _>>()?)
         })
     }
@@ -607,9 +613,8 @@ impl Handle {
     }
 
     pub fn get_named(&self, name: &message::Name) -> Result<Option<message::Header>, StoreError> {
-        let area = name.area.to_string();
-        let number = name.number.get();
-        self.db.read(move |conn| do_get_named(conn, &area, number))
+        let name = name.clone();
+        self.db.read(move |conn| do_get_named(conn, &name))
     }
 }
 
@@ -621,7 +626,11 @@ fn damaged(id: u32, column: &str, why: impl fmt::Display) -> rusqlite::Error {
     corrupt(format!("message {id}: {column}: {why}"))
 }
 
-fn stored_addressee(id: u32, to: String) -> rusqlite::Result<message::Recipient> {
+pub(super) fn octets(row: &Row<'_>, column: impl RowIndex) -> rusqlite::Result<BString> {
+    row.get::<_, Vec<u8>>(column).map(BString::from)
+}
+
+fn stored_addressee(id: u32, to: BString) -> rusqlite::Result<message::Recipient> {
     message::Recipient::new(&to)
         .ok_or_else(|| damaged(id, "to_call", message::DamagedColumns::To(to)))
 }
@@ -659,12 +668,12 @@ fn row_to_header(row: &rusqlite::Row<'_>) -> rusqlite::Result<message::Header> {
             damaged(id, "msg_type", format!("{msg_type_str:?} is not a message type"))
         })?;
 
-    let bid_str: String = row.get("bid")?;
-    let bid = message::Bid::new(&bid_str)
-        .ok_or_else(|| damaged(id, "bid", format!("{bid_str:?} is not a BID")))?;
-    let from = message::Originator::parse(&row.get::<_, String>("from_call")?)
+    let bid_column = octets(row, "bid")?;
+    let bid = message::Bid::new(&bid_column)
+        .ok_or_else(|| damaged(id, "bid", format!("{bid_column:?} is not a BID")))?;
+    let from = message::Originator::parse(octets(row, "from_call")?)
         .map_err(|why| damaged(id, "from_call", why))?;
-    let columns = message::Columns { to: row.get("to_call")?, at: row.get("at_bbs")? };
+    let columns = message::Columns { to: octets(row, "to_call")?, at: octets(row, "at_bbs")? };
 
     Ok(message::Header {
         id: message::Id(id),
@@ -672,7 +681,7 @@ fn row_to_header(row: &rusqlite::Row<'_>) -> rusqlite::Result<message::Header> {
         from,
         dst: stored_destination(id, columns)?,
         bid,
-        subject: row.get::<_, String>("subject")?.into(),
+        subject: octets(row, "subject")?.into(),
         body_length,
         created: parse_db_timestamp(&created_str)?,
         read_at: read_at_str.as_deref().map(parse_db_timestamp).transpose()?,
@@ -689,14 +698,11 @@ fn row_to_entry(row: &rusqlite::Row<'_>) -> rusqlite::Result<message::Entry> {
 }
 
 fn row_to_name(row: &rusqlite::Row<'_>) -> rusqlite::Result<message::Name> {
-    Ok(message::Name {
-        area: area(&row.get::<_, String>("area")?)?,
-        number: number(row.get("number")?)?,
-    })
+    Ok(message::Name { area: area(row, "area")?, number: number(row.get("number")?)? })
 }
 
-fn area(path: &str) -> rusqlite::Result<message::Area> {
-    path.parse().map_err(|e: message::NotAnArea| corrupt(e.to_string()))
+fn area(row: &Row<'_>, column: impl RowIndex) -> rusqlite::Result<message::Area> {
+    message::Area::parse(octets(row, column)?).map_err(|e| corrupt(e.to_string()))
 }
 
 fn number(number: u32) -> rusqlite::Result<message::Number> {
@@ -714,7 +720,7 @@ fn load_attachments(
 
     let rows = stmt.query_map(params![i64::from(msg_id.0)], |row| {
         Ok(message::Attachment {
-            name: row.get::<_, String>(0)?.into(),
+            name: octets(row, 0)?.into(),
             content_type: row.get(1)?,
             size: column_usize(row.get(2)?)?,
         })
@@ -755,7 +761,7 @@ fn highest_id(conn: &Reader<'_>) -> Result<u32, StoreError> {
 
 // -- Transactional write operations -----------------------------------------
 
-fn next_number(tx: &Transaction<'_>, area: &str) -> Result<message::Number, StoreError> {
+fn next_number(tx: &Transaction<'_>, area: &[u8]) -> Result<message::Number, StoreError> {
     let given = tx
         .prepare_cached(
             "INSERT INTO areas (name, next_number) VALUES (?1, 2) \
@@ -771,7 +777,7 @@ fn add_place(
     area: &message::Area,
     id: message::Id,
 ) -> Result<message::Number, StoreError> {
-    let area = area.to_string();
+    let area = Vec::from(area.path());
     let number = next_number(tx, &area)?;
     tx.prepare_cached("INSERT INTO places (area, number, msg_id) VALUES (?1, ?2, ?3)")?
         .execute(params![area, number.get(), id.0])?;
@@ -797,9 +803,9 @@ fn do_create_message(
 fn do_create_messages(
     tx: &Transaction<'_>,
     bbs: &station::Id,
-    messages: &[(message::New, String)],
+    messages: &[(message::New, BString)],
 ) -> Result<Vec<message::Id>, Error> {
-    messages.iter().map(|(new, text)| do_create_message(tx, bbs, new, text.as_bytes())).collect()
+    messages.iter().map(|(new, text)| do_create_message(tx, bbs, new, text)).collect()
 }
 
 fn first_unused_bid(
@@ -818,7 +824,9 @@ fn first_unused_bid(
 
 fn record_bid(tx: &Transaction<'_>, bid: &message::Bid, created: Timestamp) -> Result<(), Error> {
     tx.prepare_cached("INSERT INTO msg_bids (bid, created) VALUES (?1, ?2)")
-        .and_then(|mut stmt| stmt.execute(params![bid.as_str(), urf_store::db_timestamp(created)]))
+        .and_then(|mut stmt| {
+            stmt.execute(params![bid.as_bytes(), urf_store::db_timestamp(created)])
+        })
         .map(drop)
         .map_err(|e| match e {
             rusqlite::Error::SqliteFailure(f, _)
@@ -839,7 +847,7 @@ fn insert_message(
 ) -> Result<(), StoreError> {
     let id_val = i64::from(id.0);
     let msg_type = new.msg_type.as_char().to_string();
-    let from = new.from.to_string();
+    let from = new.from.to_bstring();
     let dst = new.dst.columns();
     let created = urf_store::db_timestamp(new.created);
     let readable_at = (!new.held).then_some(&created);
@@ -853,11 +861,11 @@ fn insert_message(
     .execute(params![
         id_val,
         msg_type,
-        from,
-        dst.to,
-        dst.at,
-        bid.as_str(),
-        new.subject.as_str(),
+        from.as_bytes(),
+        dst.to.as_bytes(),
+        dst.at.as_bytes(),
+        bid.as_bytes(),
+        new.subject.as_bytes(),
         param_usize(body.len()),
         created,
         readable_at,
@@ -877,7 +885,7 @@ fn insert_message(
         .execute(params![
             id_val,
             param_usize(idx),
-            att.name.as_str(),
+            att.name.as_bytes(),
             att.content_type,
             param_usize(att.data.len())
         ])?;
@@ -971,7 +979,7 @@ fn do_expire_bids(
     delete_bids(conn, &expired)
 }
 
-fn bids_created_before(conn: &Connection, cutoff: Timestamp) -> Result<Vec<String>, StoreError> {
+fn bids_created_before(conn: &Connection, cutoff: Timestamp) -> Result<Vec<Vec<u8>>, StoreError> {
     Ok(bids_created(conn)?
         .into_iter()
         .filter(|(_, created)| *created < cutoff)
@@ -979,18 +987,18 @@ fn bids_created_before(conn: &Connection, cutoff: Timestamp) -> Result<Vec<Strin
         .collect())
 }
 
-fn delete_bids(conn: &Transaction<'_>, bids: &[String]) -> Result<usize, StoreError> {
+fn delete_bids(conn: &Transaction<'_>, bids: &[Vec<u8>]) -> Result<usize, StoreError> {
     for bid in bids {
         conn.prepare_cached("DELETE FROM msg_bids WHERE bid = ?1")?.execute(params![bid])?;
     }
     Ok(bids.len())
 }
 
-fn bids_created(conn: &Connection) -> rusqlite::Result<Vec<(String, Timestamp)>> {
+fn bids_created(conn: &Connection) -> rusqlite::Result<Vec<(Vec<u8>, Timestamp)>> {
     let mut stmt = conn.prepare_cached("SELECT bid, created FROM msg_bids")?;
     let rows = stmt.query_map([], |row| {
         let created: String = row.get(1)?;
-        Ok((row.get::<_, String>(0)?, parse_db_timestamp(&created)?))
+        Ok((row.get(0)?, parse_db_timestamp(&created)?))
     })?;
     rows.collect()
 }
@@ -1044,7 +1052,7 @@ pub(super) fn found(
         Reference::Id(id) => Ok(do_get_header(conn, *id)?.ok_or(Refusal::NotFound(*id))?),
         Reference::Name(name) => {
             let header = if permission::may_open(requester, &name.area) {
-                do_get_named(conn, &name.area.to_string(), name.number.get())?
+                do_get_named(conn, name)?
             } else {
                 None
             };
@@ -1075,7 +1083,7 @@ fn do_numbered(
     )?;
     let mut numbers = std::collections::BTreeSet::new();
     for span in spans {
-        let within = params![area.to_string(), span.first().get(), span.last().get()];
+        let within = params![Vec::from(area.path()), span.first().get(), span.last().get()];
         for found in stmt.query_map(within, |row| row.get("number").and_then(number))? {
             numbers.insert(found?);
         }
@@ -1085,15 +1093,14 @@ fn do_numbered(
 
 fn do_get_named(
     conn: &Reader<'_>,
-    area: &str,
-    number: u32,
+    name: &message::Name,
 ) -> Result<Option<message::Header>, StoreError> {
     let row = conn
         .prepare_cached(
             "SELECT headers.* FROM places JOIN headers ON id = msg_id \
              WHERE area = ?1 AND number = ?2",
         )?
-        .query_row(params![area, number], row_to_header)
+        .query_row(params![Vec::from(name.area.path()), name.number.get()], row_to_header)
         .optional()?;
     row.map(|header| with_attachments(conn, header)).transpose()
 }
@@ -1101,7 +1108,7 @@ fn do_get_named(
 fn do_places(conn: &Reader<'_>, id: message::Id) -> Result<Vec<message::Name>, StoreError> {
     let mut stmt = conn.prepare_cached(
         "SELECT area, number FROM places JOIN message_headers ON id = msg_id \
-         WHERE msg_id = ?1 ORDER BY area = '/' || to_call DESC, places.rowid",
+         WHERE msg_id = ?1 ORDER BY area = CAST('/' || to_call AS BLOB) DESC, places.rowid",
     )?;
     let rows = stmt.query_map(params![i64::from(id.0)], row_to_name)?;
     Ok(rows.collect::<Result<Vec<_>, _>>()?)
@@ -1143,7 +1150,7 @@ fn do_read_attachment(
 
 fn do_list_addressed(
     conn: &Reader<'_>,
-    to: &str,
+    to: &[u8],
     msg_type: message::Type,
     reader: &Requester,
     since_id: message::Id,
@@ -1152,16 +1159,13 @@ fn do_list_addressed(
     let readable = selection::readable_by(reader);
     let sql = format!(
         "SELECT headers.*, area, number FROM headers \
-             JOIN places ON msg_id = id AND area = '/' || to_call \
+             JOIN places ON msg_id = id AND area = CAST('/' || to_call AS BLOB) \
              WHERE to_call = ? AND msg_type = ? AND killed = 0 AND id > ? AND {} \
              ORDER BY id ASC LIMIT ?",
         readable.sql
     );
-    let mut params = vec![
-        Value::Text(to.to_owned()),
-        Value::Text(msg_type.to_string()),
-        Value::from(since_id.0),
-    ];
+    let mut params =
+        vec![Value::Blob(to.to_vec()), Value::Text(msg_type.to_string()), Value::from(since_id.0)];
     params.extend(readable.params);
     params.push(Value::from(param_usize(limit)));
     entries(conn, &sql, params)
@@ -1169,7 +1173,7 @@ fn do_list_addressed(
 
 fn do_list_sent(
     conn: &Reader<'_>,
-    area: &str,
+    area: &message::Area,
     since_id: message::Id,
     limit: usize,
 ) -> Result<Vec<message::Entry>, StoreError> {
@@ -1178,7 +1182,7 @@ fn do_list_sent(
              WHERE area = ?1 AND msg_type <> 'T' AND killed = 0 AND id > ?2 \
              ORDER BY id ASC LIMIT ?3";
     let params = vec![
-        Value::Text(area.to_owned()),
+        Value::Blob(area.path().into()),
         Value::from(since_id.0),
         Value::from(param_usize(limit)),
     ];
@@ -1202,15 +1206,15 @@ fn do_count_new_for(conn: &Reader<'_>, call: &station::Callsign) -> rusqlite::Re
          WHERE to_call = ? AND msg_type = 'P' AND read_at IS NULL AND killed = 0 AND {}",
         readable.sql
     );
-    let mut params = vec![Value::Text(call.to_string())];
+    let mut params = vec![Value::Blob(call.as_bytes().to_vec())];
     params.extend(readable.params);
     conn.prepare_cached(&sql)?
         .query_row(params_from_iter(params), |row| row.get::<_, i64>(0).and_then(column_usize))
 }
 
-fn do_has_bid(conn: &Reader<'_>, bid: &str) -> rusqlite::Result<bool> {
+fn do_has_bid(conn: &Reader<'_>, bid: &message::Bid) -> rusqlite::Result<bool> {
     conn.prepare_cached("SELECT 1 FROM msg_bids WHERE bid = ?1")?
-        .query_row(params![bid], |_| Ok(()))
+        .query_row(params![bid.as_bytes()], |_| Ok(()))
         .optional()
         .map(|opt| opt.is_some())
 }
@@ -1408,7 +1412,7 @@ fn do_sequences(
     let rows = stmt.query_map(params![operator.as_str()], |row| {
         let name: String = row.get(1)?;
         Ok(Sequence {
-            area: area(&row.get::<_, String>(0)?)?,
+            area: area(row, 0)?,
             name: name.parse().map_err(|e: sequence::NotAName| corrupt(e.to_string()))?,
             members: column_usize(row.get(2)?)?,
         })
@@ -1424,7 +1428,7 @@ fn do_categories(
         "SELECT to_call, COUNT(*), MIN(number), MAX(number), COUNT(*) - COUNT(sequences.msg_id), \
          MIN(id) \
          FROM message_headers \
-         JOIN places ON places.msg_id = id AND places.area = '/' || to_call \
+         JOIN places ON places.msg_id = id AND places.area = CAST('/' || to_call AS BLOB) \
          LEFT JOIN sequences ON operator = ?1 AND sequences.area = places.area \
          AND name = ?2 AND sequences.msg_id = id \
          WHERE killed = 0 AND {READABLE_BY_ANYONE} AND NOT {EMAIL_DST} \
@@ -1435,7 +1439,7 @@ fn do_categories(
     let seen = sequence::Name::seen();
     let rows = stmt.query_map(params![operator, seen.as_str()], |row| {
         Ok(Category {
-            name: stored_addressee(row.get(5)?, row.get(0)?)?,
+            name: stored_addressee(row.get(5)?, octets(row, 0)?)?,
             count: column_usize(row.get(1)?)?,
             low: row.get(2).and_then(number)?,
             high: row.get(3).and_then(number)?,

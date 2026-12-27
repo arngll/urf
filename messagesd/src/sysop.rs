@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: ISC
 
+use bstr::{BString, ByteSlice};
 use jiff::Timestamp;
 
 use urf::station;
@@ -17,11 +18,16 @@ impl Address {
         if mail.sys_messages_to_sysop { Self::Operator(*local.operator()) } else { Self::Mailbox }
     }
 
-    pub fn housekeeping(&self, said: &str, now: Timestamp) -> (message::New, String) {
-        self.notice("Housekeeping".to_owned(), said.to_owned(), now)
+    pub fn housekeeping(&self, said: &str, now: Timestamp) -> (message::New, BString) {
+        self.notice("Housekeeping".into(), said.into(), now)
     }
 
-    fn notice(&self, subject: String, body: String, now: Timestamp) -> (message::New, String) {
+    fn notice(
+        &self,
+        subject: message::Subject,
+        body: BString,
+        now: Timestamp,
+    ) -> (message::New, BString) {
         let to = match self {
             Self::Mailbox => message::Recipient::sysop(),
             Self::Operator(operator) => operator.into(),
@@ -32,16 +38,16 @@ impl Address {
 
 pub fn from_system(
     dst: message::Destination,
-    subject: String,
-    body: String,
+    subject: message::Subject,
+    body: BString,
     now: Timestamp,
-) -> (message::New, String) {
+) -> (message::New, BString) {
     let header = message::New {
         msg_type: message::Type::Personal,
         from: message::Originator::Station(message::Sender::system()),
         dst,
         bid: None,
-        subject: subject.into(),
+        subject,
         created: now,
         attachments: Vec::new(),
         held: false,
@@ -56,12 +62,19 @@ impl Address {
         held: &message::Header,
         why: Hold,
         now: Timestamp,
-    ) -> (message::New, String) {
-        let body = format!(
-            "Held message {name}: {why}\nFrom {} to {}: {}\n",
-            held.from, held.dst, held.subject
-        );
-        self.notice(format!("Held message {name}"), body, now)
+    ) -> (message::New, BString) {
+        let title = [b"Held message ", name.to_bstring().as_bytes()].concat();
+        let body = bstr::concat([
+            &title[..],
+            format!(": {why}\nFrom ").as_bytes(),
+            &held.from.to_bstring(),
+            b" to ",
+            &held.dst.to_bstring(),
+            b": ",
+            &held.subject,
+            b"\n",
+        ]);
+        self.notice(title.into(), body.into(), now)
     }
 }
 

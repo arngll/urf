@@ -7,6 +7,7 @@ use imap_next::imap_types::datetime::NaiveDate;
 use imap_next::imap_types::search::SearchKey;
 use imap_next::imap_types::sequence::SequenceSet;
 use urf::station;
+use urf_mail::octets;
 
 use super::server::sequence_set_to_ranges;
 use super::session::MailboxMessage;
@@ -122,7 +123,7 @@ impl Candidate<'_> {
         match name.to_ascii_lowercase().as_str() {
             "from" => Some(rfc822::sender_address(&header.from, self.node_id)),
             "to" => Some(rfc822::recipient_address(&header.dst, self.node_id)),
-            "subject" => Some(header.subject.to_string()),
+            "subject" => Some(octets::lossy(&header.subject)),
             "date" => Some(rfc822::date(header.created)),
             "message-id" => Some(rfc822::message_id(header.id, self.node_id)),
             _ => None,
@@ -131,7 +132,7 @@ impl Candidate<'_> {
 
     fn text_contains(&self, text: &AString<'_>) -> bool {
         let header = &self.message.header;
-        contains(header.subject.as_str(), text)
+        contains(&octets::lossy(&header.subject), text)
             || contains(&rfc822::headers(header, self.body, self.node_id), text)
             || contains(self.body, text)
     }

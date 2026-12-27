@@ -18,7 +18,7 @@ macro_rules! address {
             $column,
             " NOT GLOB '*@*@*' AND ",
             $column,
-            " NOT GLOB '*[\t\n\u{b}\u{c}\r \u{85}\u{a0}\u{1680}\u{2000}-\u{200a}\u{2028}\u{2029}\u{202f}\u{205f}\u{3000}]*')"
+            " NOT GLOB '*[^!-~]*')"
         )
     };
 }
@@ -31,7 +31,7 @@ macro_rules! email_dst {
 
 macro_rules! to_station {
     () => {
-        concat!("(NOT ", email_dst!(), " AND to_call = ? COLLATE NOCASE)")
+        concat!("(NOT ", email_dst!(), " AND to_call = ?)")
     };
 }
 
@@ -40,7 +40,7 @@ macro_rules! from_station {
         concat!(
             "(NOT (from_call LIKE 'SMTP:%' AND ",
             address!("substr(from_call, 6)"),
-            ") AND from_call = ? COLLATE NOCASE)"
+            ") AND from_call = ?)"
         )
     };
 }
@@ -51,7 +51,7 @@ const TO_STATION: &str = to_station!();
 
 const FROM_STATION: &str = from_station!();
 
-const AT_STATION: &str = concat!("(NOT ", email_dst!(), " AND at_bbs = ? COLLATE NOCASE)");
+const AT_STATION: &str = concat!("(NOT ", email_dst!(), " AND at_bbs = ?)");
 
 pub(super) const READABLE_BY_ANYONE: &str = "(msg_type = 'B' AND readable_at IS NOT NULL)";
 
@@ -80,7 +80,7 @@ macro_rules! entries {
             $open,
             " ORDER BY ",
             $first,
-            "place.area = '/' || message_headers.to_call DESC, place.rowid LIMIT 1)"
+            "place.area = CAST('/' || message_headers.to_call AS BLOB) DESC, place.rowid LIMIT 1)"
         )
     };
 }
@@ -88,7 +88,7 @@ macro_rules! entries {
 macro_rules! named_first {
     () => {
         "EXISTS (SELECT 1 FROM json_each(?) AS span \
-         WHERE place.area = json_extract(span.value, '$[0]') \
+         WHERE place.area = unhex(json_extract(span.value, '$[0]')) \
          AND place.number BETWEEN json_extract(span.value, '$[1]') \
          AND json_extract(span.value, '$[2]')) DESC, "
     };
@@ -108,7 +108,7 @@ const NOT_A_MEMBER: &str =
     "(area, id) NOT IN (SELECT area, msg_id FROM sequences WHERE operator = ? AND name = ?)";
 
 const NAMED: &str = "id IN (SELECT places.msg_id FROM json_each(?) AS span \
-     JOIN places ON places.area = json_extract(span.value, '$[0]') \
+     JOIN places ON places.area = unhex(json_extract(span.value, '$[0]')) \
      AND places.number BETWEEN json_extract(span.value, '$[1]') \
      AND json_extract(span.value, '$[2]'))";
 
@@ -234,7 +234,7 @@ fn numbered(areas: &[message::Numbered], scope: &Scope) -> Vec<serde_json::Value
 
 fn span(area: &message::Area, first: u32, last: u32, scope: &Scope) -> Vec<serde_json::Value> {
     if permission::may_open(&scope.requester, area) {
-        vec![serde_json::json!([area.to_string(), first, last])]
+        vec![serde_json::json!([hex::encode(area.path()), first, last])]
     } else {
         Vec::new()
     }
@@ -259,7 +259,7 @@ pub(super) fn readable_by(requester: &Requester) -> Filter {
 }
 
 fn own_or_open(readable: &str, operator: &station::Callsign) -> Filter {
-    let operator = text(operator.as_str());
+    let operator = octets(operator.as_str());
     Filter::new(readable, vec![operator.clone(), operator])
 }
 
@@ -325,16 +325,16 @@ fn filter(which: &Selection, scope: &Scope, now: Timestamp) -> Filter {
 fn by_header(which: &Selection, scope: &Scope, now: Timestamp) -> Filter {
     match which {
         Selection::Mine => scope.requester.callsign().map_or_else(Filter::never, |operator| {
-            Filter::new(TO_STATION, vec![text(operator.as_str())])
+            Filter::new(TO_STATION, vec![octets(operator.as_str())])
         }),
-        Selection::To(call) => Filter::new(TO_STATION, vec![text(call)]),
-        Selection::From(call) => Filter::new(FROM_STATION, vec![text(call)]),
-        Selection::At(bbs) => Filter::new(AT_STATION, vec![text(bbs)]),
+        Selection::To(call) => Filter::new(TO_STATION, vec![octets(call.as_bstr())]),
+        Selection::From(call) => Filter::new(FROM_STATION, vec![octets(call.as_bstr())]),
+        Selection::At(bbs) => Filter::new(AT_STATION, vec![octets(bbs.as_bstr())]),
         Selection::Bulletins(None) => Filter::new("msg_type = 'B'", Vec::new()),
         Selection::Bulletins(Some(category)) => Filter::joined(
             Filter::new("msg_type = 'B'", Vec::new()),
             "AND",
-            Filter::new(TO_STATION, vec![text(category)]),
+            Filter::new(TO_STATION, vec![octets(category.as_bstr())]),
         ),
         Selection::Kind(kind) => Filter::new("msg_type = ?", vec![text(&kind.to_string())]),
         Selection::Status(status) => Filter::new(status_sql(*status), Vec::new()),
@@ -375,6 +375,10 @@ fn since(date: jiff::civil::Date) -> Filter {
         }
         Err(_) => Filter::never(),
     }
+}
+
+fn octets(word: impl AsRef<[u8]>) -> Value {
+    Value::Blob(word.as_ref().to_vec())
 }
 
 fn text(word: &str) -> Value {

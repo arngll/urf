@@ -661,6 +661,9 @@
     "round_trip": "urf-forward fbb::b2::tests::properties::container_round_trip",
     "never_panics": "urf-forward fbb::b2::tests::properties::arbitrary_input"
   },
+  "forward/src/fbb/b2.rs::parse_date": {
+    "covered_by": "forward/src/fbb/b2.rs::Em"
+  },
   "forward/src/fbb/lzhuf.rs::compress": {
     "round_trip": "urf-forward fbb::lzhuf::tests::what_is_compressed_comes_back_as_it_was",
     "never_panics": "urf-forward fbb::lzhuf::tests::properties::arbitrary_input"
@@ -685,6 +688,16 @@
   "forward/src/fbb/proposal.rs::encode_proposals": {
     "round_trip": "urf-forward fbb::proposal::properties::checksum_round_trip",
     "never_panics": "urf-forward fbb::proposal::properties::checksum_arbitrary_input"
+  },
+  "forward/src/fbb/proposal.rs::parse_fs_line": {
+    "covered_by": "forward/src/fbb/proposal.rs::Disposition"
+  },
+  "forward/src/fbb/proposal.rs::parse_proposal_line": {
+    "covered_by": "forward/src/fbb/proposal.rs::encode_proposal_line"
+  },
+  "forward/src/fbb/sid.rs::parse_sid": {
+    "round_trip": "urf-forward fbb::sid::tests::properties::capabilities_round_trip",
+    "never_panics": "urf-forward fbb::sid::tests::properties::arbitrary_input"
   },
   "forward/src/fbb/transfer.rs::decode": {
     "round_trip": "urf-forward fbb::transfer::properties::transfer_round_trip",
@@ -838,6 +851,14 @@
     "round_trip": "urf-mail abtp::tests::password_serde_agrees_with_construction",
     "never_panics": "urf-mail abtp::tests::password_serde_agrees_with_construction"
   },
+  "mail/src/attachment.rs::Name": {
+    "round_trip": "urf-mail attachment::tests::text_without_a_control_character_is_the_name_unchanged",
+    "never_panics": "urf-mail attachment::tests::no_name_has_a_control_character"
+  },
+  "mail/src/email.rs::Address": {
+    "round_trip": "urf-mail email::tests::an_address_reads_back_as_it_is_written",
+    "never_panics": "urf-mail email::tests::any_octets_are_an_address_or_are_refused"
+  },
   "aprsd/client/src/lib.rs::Path": {
     "round_trip": "aprsd-client tests::properties::a_tnc2_line_round_trips",
     "never_panics": "aprsd-client tests::properties::any_text_is_a_tnc2_line_or_is_refused"
@@ -893,9 +914,33 @@
     "round_trip": "urf-mail message::properties::a_type_and_a_status_serialize_back",
     "never_panics": "urf-mail message::properties::any_json_is_a_type_and_a_status_or_is_refused"
   },
+  "mail/src/message.rs::parse": {
+    "covered_by": "mail/src/message.rs::At"
+  },
+  "mail/src/message.rs::parse_to_at": {
+    "covered_by": "mail/src/message.rs::Destination"
+  },
+  "mail/src/message/area.rs::Area": {
+    "round_trip": "urf-mail message::area::tests::an_areas_path_of_any_octets_reads_back",
+    "never_panics": "urf-mail message::area::tests::no_text_panics_the_parser"
+  },
   "mail/src/message/area/made.rs::MadeArea": {
     "round_trip": "urf-mail message::area::tests::a_made_area_reads_back_as_it_is_written",
     "never_panics": "urf-mail message::area::tests::any_area_is_one_a_user_makes_or_is_given_back_refused"
+  },
+  "mail/src/message/subject.rs::Subject": {
+    "round_trip": "urf-mail message::subject::tests::text_without_a_control_character_is_the_subject_unchanged",
+    "never_panics": "urf-mail message::subject::tests::no_subject_has_a_control_character"
+  },
+  "mail/src/message/testing.rs::header": {
+    "not_a_codec": "header makes the header of a message for a test out of its fields; it reads no bytes"
+  },
+  "mail/src/octets.rs::parse": {
+    "not_a_codec": "parse hands octets that are UTF-8 to the FromStr of the type asked for, which is the codec"
+  },
+  "messagesd/client/src/traffic.rs::Line": {
+    "round_trip": "messagesd-client wire::traffic::tests::every_step_reads_back_as_it_was",
+    "never_panics": "messagesd-client wire::traffic::tests::no_bytes_that_decode_panic_a_reader"
   },
   "urf/src/netrom/alias.rs::Alias": {
     "round_trip": "urf netrom::alias::tests::properties::an_alias_parses_back",

@@ -13,21 +13,20 @@ pub mod email;
 pub mod file;
 pub mod ha;
 pub mod message;
+pub mod octets;
+
+use bstr::BString;
 
 pub use caller::Caller;
 pub use delivery::Attachment;
 pub use delivery::Delivery;
 
-pub fn one_line(text: &str) -> String {
-    text.chars().map(|c| if c.is_control() { ' ' } else { c }).collect()
-}
-
 /// `subject` under `tag` (`Re:` or `FW:`), unless it already is.
-pub fn prefixed(subject: &str, tag: &str) -> String {
-    if subject.get(..tag.len()).is_some_and(|head| head.eq_ignore_ascii_case(tag)) {
-        subject.to_owned()
+pub fn prefixed(subject: &[u8], tag: &str) -> BString {
+    if subject.get(..tag.len()).is_some_and(|head| head.eq_ignore_ascii_case(tag.as_bytes())) {
+        subject.into()
     } else {
-        format!("{tag} {subject}")
+        [tag.as_bytes(), b" ", subject].concat().into()
     }
 }
 

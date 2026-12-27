@@ -8,6 +8,7 @@
 
 use crate::command;
 use std::fmt::Write as _;
+use urf_mail::octets;
 
 /// Render a structured command response as plain text.
 pub(crate) trait ResponseFormat {
@@ -181,7 +182,7 @@ impl ResponseFormat for command::WpResult {
                     let _ = writeln!(out, "  Name: {}", rec.name);
                 }
                 if let Some(homebbs) = &rec.homebbs {
-                    let _ = writeln!(out, "  Home BBS: {homebbs}");
+                    let _ = writeln!(out, "  Home BBS: {}", octets::lossy(homebbs));
                 }
                 if !rec.qth.is_empty() {
                     let _ = writeln!(out, "  QTH: {}", rec.qth);
@@ -341,7 +342,7 @@ impl ResponseFormat for command::FwdStatData {
 
         out.push('\n');
         for dst in &self.destinations {
-            let _ = write!(out, "Dest: {}", dst.dst);
+            let _ = write!(out, "Dest: {}", octets::lossy(&dst.dst));
             if let Some(ref sp) = dst.selected_partner {
                 let _ = write!(out, "  (selected: {sp})");
             }

@@ -10,7 +10,7 @@ use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt};
 use internet_utils::rfc822;
 use internet_utils::wire;
 use urf::station;
-use urf_mail::message;
+use urf_mail::{message, octets};
 
 use internet_utils::serve::Error;
 use internet_utils::serve::Lines;
@@ -157,7 +157,11 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Connection<'_, S> {
         log::debug!("NNTP: GROUP {}", group.name);
         let listed = self
             .messages
-            .list_bulletins(&group.category, message::Id(0), messagesd_client::message::LIST_LIMIT)
+            .list_bulletins(
+                group.category.as_bstr(),
+                message::Id(0),
+                messagesd_client::message::LIST_LIMIT,
+            )
             .await;
         let Some(entries) = self.loaded(listed).await? else { return Ok(()) };
         let selected = self.selected(&group.name, &entries);
@@ -318,7 +322,11 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Connection<'_, S> {
     ) -> Result<(), Error> {
         let listed = self
             .messages
-            .list_bulletins(&group.category, message::Id(0), messagesd_client::message::LIST_LIMIT)
+            .list_bulletins(
+                group.category.as_bstr(),
+                message::Id(0),
+                messagesd_client::message::LIST_LIMIT,
+            )
             .await;
         let Some(entries) = self.loaded(listed).await? else { return Ok(()) };
         let status = self.listing_status(listing, &group.name, &entries);
@@ -340,7 +348,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Connection<'_, S> {
 
     async fn post(&mut self, posting: Posting) -> Result<(), Error> {
         let Posting { categories, message_id, subject, body, attachments, from } = posting;
-        log::debug!("NNTP: POST to {categories:?} from {from} subject={subject:?}");
+        log::debug!("NNTP: POST to {categories:?} from {from:?} subject={subject:?}");
         let posted_at = self.clock.now();
         let body = bytes::Bytes::from(body);
         let mut answer = "240 Article posted successfully";
@@ -395,7 +403,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Connection<'_, S> {
             let line = match list {
                 GroupList::Active | GroupList::New => format!("{} {high} {low} y", group.name),
                 GroupList::Descriptions => {
-                    format!("{}\tBulletins to {}", group.name, group.category)
+                    format!("{}\tBulletins to {}", group.name, octets::lossy(&group.category))
                 }
             };
             self.line(&line).await?;

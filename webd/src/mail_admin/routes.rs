@@ -21,7 +21,7 @@ use userd_client::{Unanswered, WriteError, unless_answered};
 use crate::HttpState;
 use urf::station;
 use urf_config::ForwardRemoteConfig;
-use urf_mail::message;
+use urf_mail::{message, octets};
 use userd_client::auth::{Flags, Role, Roles};
 use userd_client::profile::{Change, Profile};
 
@@ -230,9 +230,9 @@ async fn handle_msg_download(
     let body = state.messagesd.messages.read_body(msg_id, sysop).await?;
     let text = format!(
         "From: {}\nTo: {}\nSubject: {}\nDate: {}\nType: {}\nStatus: {}\n\n{}",
-        header.from,
-        header.dst,
-        header.subject,
+        octets::lossy(&header.from.to_bstring()),
+        octets::lossy(&header.dst.to_bstring()),
+        octets::lossy(&header.subject),
         urf::time::shown(header.created),
         header.msg_type,
         header.status(),
@@ -267,7 +267,7 @@ async fn handle_msg_attachment(
         .header(header::CONTENT_TYPE, "application/octet-stream")
         .header(
             header::CONTENT_DISPOSITION,
-            crate::attachment_disposition(attachment.name.as_str()),
+            crate::attachment_disposition(&octets::lossy(&attachment.name)),
         )
         .body(axum::body::Body::from(data))
         .unwrap())
@@ -314,7 +314,7 @@ async fn handle_user_detail(
     let user = pages::UserDetail {
         call: p.call,
         name: p.name,
-        homebbs: p.homebbs.as_ref().map_or_else(String::new, ToString::to_string),
+        homebbs: octets::lossy(p.homebbs.as_deref().unwrap_or_default()),
         qth: p.qth,
         zip: p.zip,
         page_len: p.page_len,
@@ -501,7 +501,7 @@ async fn handle_fwd_detail(
     let cfg = configuration(&state, id).ok_or_else(not_found)?;
     let detail = pages::FwdPartnerDetail {
         id: remote,
-        to_calls: cfg.to_calls.iter().map(ToString::to_string).collect::<Vec<_>>().join(","),
+        to_calls: cfg.to_calls.iter().map(|to| octets::lossy(to)).collect::<Vec<_>>().join(","),
         at_calls: cfg.at_calls.iter().map(ToString::to_string).collect::<Vec<_>>().join(","),
         ha_patterns: cfg.ha_patterns.join(","),
         fwd_interval: cfg.fwd_interval,

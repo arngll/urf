@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: ISC
 
+use bstr::ByteSlice;
 use winnow::ascii::dec_uint;
 use winnow::combinator::{alt, eof, terminated};
 use winnow::error::ContextError;
 use winnow::prelude::*;
 
 /// Sanitize a subject line for use as a filename component.
-fn sanitized(s: &str) -> String {
+fn sanitized(s: &[u8]) -> String {
     s.chars()
         .map(
             |c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == '.' { c } else { '_' },
@@ -17,7 +18,7 @@ fn sanitized(s: &str) -> String {
 
 /// Build a virtual filename from a message's number and its header.
 pub fn name(number: crate::message::Number, hdr: &crate::message::Header) -> String {
-    let subj = sanitized(hdr.subject.as_str());
+    let subj = sanitized(&hdr.subject);
     format!("{number}_{}.txt", if subj.is_empty() { "untitled" } else { &subj })
 }
 

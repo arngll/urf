@@ -130,19 +130,19 @@ impl Handle {
 
 fn add_made(tx: &Transaction<'_>, made: &MadeArea) -> Result<(), StoreError> {
     tx.prepare_cached("INSERT OR IGNORE INTO made_areas (name) VALUES (?1)")?
-        .execute(params![made.to_string()])?;
+        .execute(params![Vec::from(made.as_ref().path())])?;
     Ok(())
 }
 
 fn delete_made(tx: &Transaction<'_>, made: &MadeArea) -> Result<(), StoreError> {
     tx.prepare_cached("DELETE FROM made_areas WHERE name = ?1")?
-        .execute(params![made.to_string()])?;
+        .execute(params![Vec::from(made.as_ref().path())])?;
     Ok(())
 }
 
 fn is_made(conn: &Reader<'_>, area: &Area) -> Result<bool, StoreError> {
     let mut stmt = conn.prepare_cached("SELECT 1 FROM made_areas WHERE name = ?1")?;
-    Ok(stmt.exists(params![area.to_string()])?)
+    Ok(stmt.exists(params![Vec::from(area.path())])?)
 }
 
 fn is_empty(conn: &Reader<'_>, area: &Area) -> Result<bool, StoreError> {
@@ -151,9 +151,9 @@ fn is_empty(conn: &Reader<'_>, area: &Area) -> Result<bool, StoreError> {
             "SELECT 1 FROM places JOIN message_headers ON id = msg_id \
              WHERE area = ?1 AND killed = 0 \
              UNION ALL SELECT 1 FROM made_areas \
-             WHERE substr(name, 1, length(?1) + 1) = ?1 || '/'",
+             WHERE substr(name, 1, length(?1) + 1) = CAST(?1 || '/' AS BLOB)",
         )?
-        .exists(params![area.to_string()])?;
+        .exists(params![Vec::from(area.path())])?;
     Ok(!holds_something)
 }
 
@@ -172,12 +172,12 @@ fn do_made_areas(
          WHERE made_areas.name LIKE ?1 || '/%' \
          GROUP BY made_areas.name ORDER BY made_areas.name",
     )?;
-    let path = Area::of_user(user).to_string();
+    let path = Vec::from(Area::of_user(user).path());
     let operator = requester.callsign().map(|call| call.to_string());
     let seen = sequence::Name::seen();
     let rows = stmt.query_map(params![path, operator, seen.as_str()], |row| {
         Ok(AreaCounts {
-            area: area(&row.get::<_, String>(0)?)?,
+            area: area(row, 0)?,
             count: column_usize(row.get(1)?)?,
             new: column_usize(row.get(2)?)?,
         })
@@ -188,7 +188,7 @@ fn do_made_areas(
 fn number_given_next(conn: &Reader<'_>, area: &Area) -> Result<message::Number, StoreError> {
     let next = conn
         .prepare_cached("SELECT next_number FROM areas WHERE name = ?1")?
-        .query_row(params![area.to_string()], |row| row.get(0).and_then(number))
+        .query_row(params![Vec::from(area.path())], |row| row.get(0).and_then(number))
         .optional()?;
     Ok(next.unwrap_or(message::Number::FIRST))
 }
@@ -200,7 +200,7 @@ fn number_in(
 ) -> Result<Option<message::Number>, StoreError> {
     let found = conn
         .prepare_cached("SELECT number FROM places WHERE area = ?1 AND msg_id = ?2")?
-        .query_row(params![area.to_string(), id.0], |row| row.get(0).and_then(number))
+        .query_row(params![Vec::from(area.path()), id.0], |row| row.get(0).and_then(number))
         .optional()?;
     Ok(found)
 }
@@ -277,7 +277,7 @@ fn copy_marks(
          SELECT operator, name, ?1, msg_id FROM sequences \
          WHERE operator = ?2 AND area = ?3 AND msg_id = ?4",
     )?
-    .execute(params![into.to_string(), user.as_str(), from.to_string(), id.0])?;
+    .execute(params![Vec::from(into.path()), user.as_str(), Vec::from(from.path()), id.0])?;
     Ok(())
 }
 
@@ -345,12 +345,12 @@ fn may_leave(
         "SELECT 1 FROM places WHERE msg_id = ?1 AND area <> ?2 \
          AND (area = ?3 OR area LIKE ?3 || '/%')",
     )?;
-    let own = Area::of_user(user).to_string();
-    Ok(stmt.exists(params![header.id.0, from.to_string(), own])?)
+    let own = Vec::from(Area::of_user(user).path());
+    Ok(stmt.exists(params![header.id.0, Vec::from(from.path()), own])?)
 }
 
 fn leave(tx: &Transaction<'_>, area: &Area, id: message::Id) -> Result<(), StoreError> {
-    let area = area.to_string();
+    let area = Vec::from(area.path());
     tx.prepare_cached("DELETE FROM sequences WHERE area = ?1 AND msg_id = ?2")?
         .execute(params![area, id.0])?;
     tx.prepare_cached("DELETE FROM places WHERE area = ?1 AND msg_id = ?2")?

@@ -16,6 +16,7 @@
 
 use std::collections::VecDeque;
 
+use bstr::{BStr, BString, ByteSlice};
 use jiff::Timestamp;
 
 use crate::fbb::Line;
@@ -39,7 +40,7 @@ use crate::didadit::session::DidaditSession;
 use crate::fbb::transfer;
 use urf_config::ForwardRemoteConfig;
 use urf_config::Forwarding;
-use urf_mail::message;
+use urf_mail::{message, octets};
 
 // ---------------------------------------------------------------------------
 // Actions & TX entry
@@ -70,8 +71,8 @@ pub enum FwdAction {
 pub enum Error {
     #[error("the partner's SID offers no compressed forwarding")]
     NoCompressedForwarding,
-    #[error("compressing {bid}: {reason}")]
-    Compress { bid: String, reason: lzhuf::Error },
+    #[error("compressing {bid:?}: {reason}")]
+    Compress { bid: BString, reason: lzhuf::Error },
     #[error("encoding a body: {0}")]
     Encode(transfer::TransferError),
     #[error("{0}")]
@@ -106,14 +107,14 @@ impl TxEntry {
     /// when the message has none.
     fn title(&self) -> message::Subject {
         if self.subject.is_empty() {
-            return self.proposal.header.bid.as_str().into();
+            return self.proposal.header.bid.as_bstr().into();
         }
-        let subject = self.subject.as_str();
-        let mut end = subject.len().min(transfer::MAX_TITLE_LEN);
-        while !subject.is_char_boundary(end) {
-            end -= 1;
-        }
-        subject[..end].into()
+        let longest = transfer::MAX_TITLE_LEN;
+        let end = match self.subject.to_str() {
+            Ok(subject) => subject.floor_char_boundary(longest),
+            Err(_) => self.subject.len().min(longest),
+        };
+        self.subject[..end].into()
     }
 }
 
@@ -368,8 +369,8 @@ pub struct SendingMbl {
 }
 
 impl SendingMbl {
-    fn process_line(mut self, line: &str) -> (Vec<FwdAction>, Transition) {
-        if !line.trim_end().ends_with('>') {
+    fn process_line(mut self, line: &BStr) -> (Vec<FwdAction>, Transition) {
+        if !line.trim_ascii_end().ends_with(b">") {
             return (Vec::new(), Transition::Line(LinePhase::SendingMbl(self)));
         }
         let mut actions: Vec<FwdAction> = self
@@ -389,15 +390,15 @@ impl SendingMbl {
 
     fn text(&self, entry: &TxEntry) -> Vec<u8> {
         let header = &entry.proposal.header;
-        let mut said = format!("S{} {}", header.msg_type, header.to);
+        let mut bytes = format!("S{} ", header.msg_type).into_bytes();
+        bytes.extend_from_slice(&header.to);
         if let Some(at) = &header.at_bbs {
-            said.push_str(" @ ");
-            said.push_str(at);
+            bytes.extend_from_slice(b" @ ");
+            bytes.extend_from_slice(at);
         }
-        said.push('\r');
-        said.push_str(entry.title().as_str());
-        said.push('\r');
-        let mut bytes = said.into_bytes();
+        bytes.push(b'\r');
+        bytes.extend_from_slice(&entry.title());
+        bytes.push(b'\r');
         bytes.extend_from_slice(&without_end_marks(&entry.body));
         if !bytes.ends_with(b"\r") && !bytes.ends_with(b"\n") {
             bytes.push(b'\r');
@@ -468,7 +469,7 @@ impl AwaitingSid {
         }
     }
 
-    fn process_line(mut self, line: &str) -> (Vec<FwdAction>, Transition) {
+    fn process_line(mut self, line: &BStr) -> (Vec<FwdAction>, Transition) {
         if let Some(flags) = sid::parse_sid(line) {
             let agreed = if let Some(transfer) = Transfer::agreed(self.our_sid, flags) {
                 Agreed::Transfer(transfer)
@@ -492,8 +493,8 @@ impl AwaitingSid {
 }
 
 impl AwaitingPrompt {
-    fn process_line(self, line: &str) -> (Vec<FwdAction>, Transition) {
-        if !line.trim_end().ends_with('>') {
+    fn process_line(self, line: &BStr) -> (Vec<FwdAction>, Transition) {
+        if !line.trim_ascii_end().ends_with(b">") {
             return (Vec::new(), Transition::Line(LinePhase::AwaitingPrompt(self)));
         }
         let mut actions = vec![FwdAction::Send(format!("{}\r", self.our_sid.line()).into_bytes())];
@@ -529,7 +530,7 @@ impl LinePhase {
 // ---------------------------------------------------------------------------
 
 impl AwaitingFs {
-    fn process_line(self, line: &str) -> (Vec<FwdAction>, Transition) {
+    fn process_line(self, line: &BStr) -> (Vec<FwdAction>, Transition) {
         let Some(mut disps) = proposal::parse_fs_line(line) else {
             // Not an FS line — ignore, stay in AwaitingFs.
             return (Vec::new(), Transition::Line(LinePhase::AwaitingFs(self)));
@@ -604,10 +605,10 @@ impl ReceivingProposals {
 
     fn process_line(mut self, line: &Line) -> (Vec<FwdAction>, Transition) {
         let text = line.text();
-        if text.eq_ignore_ascii_case("FQ") {
+        if text.eq_ignore_ascii_case(b"FQ") {
             return (self.confirmed(), Transition::Done(End::Disconnect));
         }
-        if text.eq_ignore_ascii_case("FF") {
+        if text.eq_ignore_ascii_case(b"FF") {
             let mut actions = self.confirmed();
             if self.tx_queue.is_empty() {
                 actions.push(FwdAction::Send(b"FQ\r".to_vec()));
@@ -618,7 +619,7 @@ impl ReceivingProposals {
             return (actions, next);
         }
 
-        if text.starts_with("F>") {
+        if text.starts_with(b"F>") {
             return match self.checksum.verify(text) {
                 Ok(()) => {
                     let actions = self.confirmed();
@@ -675,7 +676,7 @@ impl From<ReceivingProposals> for Transition {
 /// Start a DIDADIT sender for `entry` and begin its handshake.
 fn sender_for(entry: &Proposed) -> Result<DidaditSession, TooLarge> {
     let info = InfoFields::for_body(
-        entry.proposal.bid().to_string(),
+        octets::lossy(entry.proposal.bid()),
         &entry.wire,
         u64::try_from(entry.created.as_second()).ok(),
     )?;
@@ -866,13 +867,13 @@ impl ReceivingDidadit {
                     match &receiving.proposals[receiving.index] {
                         Proposal::Message(prop) => {
                             fwd.push(FwdAction::StoreMessage(prop.header.delivery(
-                                prop.header.bid.as_str().into(),
+                                prop.header.bid.as_bstr().into(),
                                 bytes::Bytes::from(body),
                             )));
                             session.stored();
                         }
                         Proposal::Encapsulated { bid, .. } => {
-                            session.not_stored(&format!("encapsulated {bid} is not supported"));
+                            session.not_stored(&format!("encapsulated {bid:?} is not supported"));
                         }
                     }
                     None
@@ -953,7 +954,7 @@ const BATCH: usize = 5;
 fn propose(transfer: Transfer, mut tx_queue: Queue) -> (Vec<FwdAction>, Transition) {
     let mut batch = Vec::new();
     for entry in tx_queue.next_batch() {
-        let bid = entry.proposal.header.bid.to_string();
+        let bid = entry.proposal.header.bid.as_bstr().to_owned();
         match transfer.propose(entry) {
             Ok(proposed) => batch.push(proposed),
             Err(reason) => {
@@ -967,13 +968,13 @@ fn propose(transfer: Transfer, mut tx_queue: Queue) -> (Vec<FwdAction>, Transiti
 
     let proposals: Vec<Proposal> = batch.iter().map(|e| e.proposal.clone()).collect();
     let (lines, checksum_line) = proposal::encode_proposals(&proposals);
-    let mut data = String::new();
+    let mut data = Vec::new();
     for line in lines.iter().chain([&checksum_line]) {
-        data.push_str(line);
-        data.push('\r');
+        data.extend_from_slice(line);
+        data.push(b'\r');
     }
 
-    let actions = vec![FwdAction::Send(data.into_bytes())];
+    let actions = vec![FwdAction::Send(data)];
     (
         actions,
         Transition::Line(LinePhase::AwaitingFs(AwaitingFs { transfer, batch, rest: tx_queue })),

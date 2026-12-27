@@ -7,6 +7,7 @@
 
 use messagesd_client::message::Category;
 use urf_mail::message::{self, Area, Recipient};
+use urf_mail::octets;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Group {
@@ -33,7 +34,7 @@ impl Group {
 }
 
 fn name_of(area: &Area) -> Option<String> {
-    let levels: Vec<&str> = area.levels().collect();
+    let levels: Vec<String> = area.levels().map(|level| octets::lossy(level)).collect();
     let reads_back = levels.iter().all(|level| !level.contains('.'));
     reads_back.then(|| format!("bbs.{}", levels.join(".").to_ascii_lowercase()))
 }

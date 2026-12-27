@@ -15,6 +15,7 @@ fuzz = []
 
 [dependencies]
 bitflags.workspace = true
+bstr.workspace = true
 bytes.workspace = true
 cobs.workspace = true
 crc.workspace = true

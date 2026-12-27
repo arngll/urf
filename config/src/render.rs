@@ -268,7 +268,8 @@ fn isp(isp: &IspConfig) -> KdlNode {
     children.push(value("gmail_mode", isp.gmail_mode));
     children.push(value("my_domain", isp.my_domain.as_str()));
     children.push(duration("poll_interval", isp.poll_interval));
-    children.extend(isp.remote_email.as_deref().map(|e| value("remote_email", e)));
+    children
+        .extend(isp.remote_email.as_ref().map(|e| value("remote_email", e.as_bstr().to_string())));
     block("isp", children)
 }
 

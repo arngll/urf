@@ -21,6 +21,7 @@ log.workspace = true
 tokio.workspace = true
 tokio-util.workspace = true
 urf.workspace = true
+urf-mail.workspace = true
 userd-client.workspace = true
 winnow.workspace = true
 
@@ -28,5 +29,4 @@ winnow.workspace = true
 jiff.workspace = true
 tokio = { workspace = true, features = ["test-util"] }
 urf = { workspace = true, features = ["test-util"] }
-urf-mail.workspace = true
 userd = { workspace = true, features = ["test-util"] }

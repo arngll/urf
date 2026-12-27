@@ -8,6 +8,7 @@
 
 use std::time::Duration;
 
+use bstr::BString;
 use urf::station;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -54,7 +55,7 @@ impl PartnerStats {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DestinationHistory {
     /// Destination identifier (callsign or hierarchical address).
-    pub dst: String,
+    pub dst: BString,
     /// Per-partner statistics.
     pub partners: Vec<PartnerStats>,
     /// Currently selected partner (from last HADR selection).

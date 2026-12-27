@@ -23,7 +23,7 @@ pub struct AreaListing {
 impl Handle {
     pub async fn make_area(&self, area: &Area, requester: Requester) -> Result<(), Error> {
         let request = v1::MakeAreaRequest {
-            area: area.to_string(),
+            area: area.path().into(),
             requester: Some(wire::requester(requester)),
         };
         self.messages
@@ -34,7 +34,7 @@ impl Handle {
 
     pub async fn remove_area(&self, area: &Area, requester: Requester) -> Result<(), Error> {
         let request = v1::RemoveAreaRequest {
-            area: area.to_string(),
+            area: area.path().into(),
             requester: Some(wire::requester(requester)),
         };
         self.messages
@@ -61,7 +61,7 @@ impl Handle {
 
     pub async fn list_area(&self, area: &Area, requester: Requester) -> Result<AreaListing, Error> {
         let request = v1::ListAreaRequest {
-            area: area.to_string(),
+            area: area.path().into(),
             requester: Some(wire::requester(requester)),
         };
         let reply =
@@ -77,7 +77,7 @@ impl Handle {
     ) -> Result<Vec<message::Name>, Error> {
         let request = v1::FileRequest {
             places: names.iter().map(wire::place).collect(),
-            into: into.to_string(),
+            into: into.path().into(),
             requester: Some(wire::requester(requester)),
         };
         let reply =
@@ -93,7 +93,7 @@ impl Handle {
     ) -> Result<Vec<message::Name>, Error> {
         let request = v1::MoveRequest {
             places: names.iter().map(wire::place).collect(),
-            into: into.to_string(),
+            into: into.path().into(),
             requester: Some(wire::requester(requester)),
         };
         let reply =
@@ -116,7 +116,7 @@ impl Handle {
         requester: Requester,
     ) -> Result<(), Error> {
         let request = v1::DiscardRequest {
-            area: area.to_string(),
+            area: area.path().into(),
             ids: wire::ids(ids),
             requester: Some(wire::requester(requester)),
         };

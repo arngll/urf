@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: ISC
 
+use bstr::{BStr, BString, ByteSlice};
 use jiff::civil::Date;
 use jiff::tz::TimeZone;
 use jiff::{SignedDuration, Timestamp};
@@ -26,33 +27,23 @@ pub enum Kind {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Line(String);
+pub struct Line(BString);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 #[error("a disposition has one line of text, which is not empty")]
 pub struct NotALine;
 
-impl std::str::FromStr for Line {
-    type Err = NotALine;
-
-    fn from_str(text: &str) -> Result<Self, Self::Err> {
-        let text = text.trim();
-        if text.is_empty() || text.contains(char::is_control) {
+impl Line {
+    pub fn parse(text: impl AsRef<[u8]>) -> Result<Self, NotALine> {
+        let text = text.as_ref().trim_ascii();
+        if text.is_empty() || text.iter().any(u8::is_ascii_control) {
             return Err(NotALine);
         }
-        Ok(Self(text.to_owned()))
+        Ok(Self(text.into()))
     }
-}
 
-impl Line {
-    pub fn as_str(&self) -> &str {
-        &self.0
-    }
-}
-
-impl std::fmt::Display for Line {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&self.0)
+    pub fn as_bstr(&self) -> &BStr {
+        self.0.as_bstr()
     }
 }
 

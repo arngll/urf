@@ -273,7 +273,7 @@ impl Handle {
         requester: Requester,
     ) -> Result<message::Header, Error> {
         let request = v1::FindHeaderRequest {
-            area: name.area.to_string(),
+            area: name.area.path().into(),
             number: name.number.get(),
             requester: Some(wire::requester(requester)),
         };
@@ -424,12 +424,12 @@ impl Handle {
 
     pub async fn list_bulletins(
         &self,
-        category: &str,
+        category: impl AsRef<[u8]>,
         since_id: message::Id,
         limit: usize,
     ) -> Result<Vec<message::Entry>, Error> {
         self.list(Which::BulletinsTo(v1::BulletinsTo {
-            category: category.to_owned(),
+            category: category.as_ref().to_vec(),
             after: since_id.0,
             limit: wire::count(limit),
         }))

@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: ISC
 
+use bstr::{BString, ByteSlice};
 use jiff::Timestamp;
 use messagesd_client::Refusal;
 use messagesd_client::message::{Reference, Requester};
-use messagesd_client::traffic::{Act, Disposition, Period, Radiogram, Report, Step};
+use messagesd_client::traffic::{Act, Disposition, Line, Period, Radiogram, Report, Step};
 use rusqlite::{Row, Transaction, params};
 use urf::station::Callsign;
 use urf_mail::message::{self, Type};
@@ -144,11 +145,14 @@ fn row_to_step(row: &Row<'_>) -> rusqlite::Result<Step> {
         handler: handler
             .parse::<Callsign>()
             .map_err(|_| corrupt(format!("a step by {handler:?}, which is not a callsign")))?,
-        act: read_act(&row.get::<_, String>("act")?, row.get("line")?)?,
+        act: read_act(
+            &row.get::<_, String>("act")?,
+            row.get::<_, Option<Vec<u8>>>("line")?.map(BString::from),
+        )?,
     })
 }
 
-fn read_act(act: &str, line: Option<String>) -> rusqlite::Result<Act> {
+fn read_act(act: &str, line: Option<BString>) -> rusqlite::Result<Act> {
     Ok(match (act, line) {
         ("tagged", None) => Act::Tagged,
         ("untagged", None) => Act::Untagged,
@@ -159,20 +163,25 @@ fn read_act(act: &str, line: Option<String>) -> rusqlite::Result<Act> {
             let malformed = || corrupt(format!("a step {kind:?} with the line {line:?}"));
             Act::Disposed(Disposition {
                 kind: kind.parse().map_err(|_| malformed())?,
-                line: line.as_deref().unwrap_or_default().parse().map_err(|_| malformed())?,
+                line: line
+                    .as_deref()
+                    .and_then(|line| Line::parse(line).ok())
+                    .ok_or_else(malformed)?,
             })
         }
     })
 }
 
-fn written(act: &Act) -> (String, Option<&str>) {
+fn written(act: &Act) -> (String, Option<&[u8]>) {
     match act {
         Act::Tagged => ("tagged".to_owned(), None),
         Act::Untagged => ("untagged".to_owned(), None),
         Act::Claimed => ("claimed".to_owned(), None),
         Act::Unclaimed => ("unclaimed".to_owned(), None),
         Act::Done => ("done".to_owned(), None),
-        Act::Disposed(Disposition { kind, line }) => (kind.to_string(), Some(line.as_str())),
+        Act::Disposed(Disposition { kind, line }) => {
+            (kind.to_string(), Some(line.as_bstr().as_bytes()))
+        }
     }
 }
 

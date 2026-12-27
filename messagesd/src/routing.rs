@@ -4,13 +4,14 @@
 //!
 //! Design: [mail-routing](/docs/messagesd/design/mail-routing.md)
 
+use bstr::{BStr, BString, ByteSlice};
 use messagesd_client::forward::internet_gateway;
 use urf::station;
 use urf_config::AtCall;
 use urf_config::ForwardRemoteConfig;
 use urf_config::MailConfig;
 use urf_mail::ha::{Address, Continents};
-use urf_mail::message;
+use urf_mail::{message, octets};
 use urf_store::StoreError;
 use userd_client::profile;
 
@@ -36,8 +37,8 @@ struct Partner {
 struct Addressed<'a> {
     to: &'a message::Recipient,
     area: Option<&'a Address>,
-    bbs: &'a str,
-    destination: &'a str,
+    bbs: &'a BStr,
+    destination: &'a BStr,
     kind: message::Type,
 }
 
@@ -101,9 +102,9 @@ impl Partner {
         self.calls.contains(message.to) || self.keeps(message.bbs)
     }
 
-    fn keeps(&self, bbs: &str) -> bool {
+    fn keeps(&self, bbs: &BStr) -> bool {
         !bbs.is_empty()
-            && (self.id.operator().as_str().eq_ignore_ascii_case(bbs)
+            && (bbs.eq_ignore_ascii_case(self.id.operator().as_str().as_bytes())
                 || self.bbss.iter().any(|at| at.is_named(bbs)))
     }
 
@@ -119,13 +120,13 @@ impl Partner {
             .max()
     }
 
-    fn starts_with(&self, bbs: &str) -> Option<usize> {
-        self.starts.iter().filter(|start| bbs.starts_with(start.as_str())).map(String::len).max()
+    fn starts_with(&self, bbs: &BStr) -> Option<usize> {
+        self.starts.iter().filter(|start| bbs.starts_with(start.as_bytes())).map(String::len).max()
     }
 }
 
 pub trait History: Sync {
-    fn best_partner(&self, dst: &str, among: &[station::Id]) -> Option<station::Id>;
+    fn best_partner(&self, dst: &BStr, among: &[station::Id]) -> Option<station::Id>;
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -183,20 +184,20 @@ impl Routes {
         }
         let message::Destination::Station { to, at } = &msg.dst else { return Ok(Vec::new()) };
         let destination = self.destination(to, at.as_ref());
-        let taken = self.decide(msg.msg_type, to, at.as_ref(), &destination, history);
+        let taken = self.decide(msg.msg_type, to, at.as_ref(), destination.as_bstr(), history);
         if !taken.is_empty() || at.is_some() || msg.msg_type == message::Type::Bulletin {
             return Ok(taken);
         }
-        let Ok(to_call) = station::Callsign::of(to) else { return Ok(taken) };
-        let Some(home) = profiles.home_bbs(&to_call).await? else { return Ok(taken) };
-        Ok(self.decide(msg.msg_type, to, Some(&home.value), &destination, history))
+        let Some(to_call) = octets::parse::<station::Id>(to) else { return Ok(taken) };
+        let Some(home) = profiles.home_bbs(to_call.operator()).await? else { return Ok(taken) };
+        Ok(self.decide(msg.msg_type, to, Some(&home.value), destination.as_bstr(), history))
     }
 
-    pub fn destination(&self, to: &message::Recipient, at: Option<&message::At>) -> String {
-        let area = at.and_then(|at| Address::of_message(at, self.continents));
+    pub fn destination(&self, to: &message::Recipient, at: Option<&message::At>) -> BString {
+        let area = at.and_then(|at| Address::of_message(at.as_bstr(), self.continents));
         match area.as_ref().map(Address::at_bbs) {
-            None | Some("") => to.to_string(),
-            Some(bbs) => bbs.to_owned(),
+            Some(bbs) if !bbs.is_empty() => bbs.to_owned(),
+            _ => to.as_bstr().to_owned(),
         }
     }
 
@@ -205,17 +206,17 @@ impl Routes {
         msg_type: message::Type,
         to: &message::Recipient,
         at: Option<&message::At>,
-        destination: &str,
+        destination: &BStr,
         history: Option<&dyn History>,
     ) -> Vec<station::Id> {
         if at.is_some_and(|at| at.is_at_bbs(self.local.operator())) {
             return Vec::new();
         }
-        let area = at.and_then(|at| Address::of_message(at, self.continents));
+        let area = at.and_then(|at| Address::of_message(at.as_bstr(), self.continents));
         let message = Addressed {
             to,
             area: area.as_ref(),
-            bbs: area.as_ref().map_or("", Address::at_bbs),
+            bbs: area.as_ref().map(Address::at_bbs).unwrap_or_default(),
             destination,
             kind: msg_type,
         };

@@ -27,7 +27,7 @@ use messagesd_client::forward::Rejection;
 use messagesd_client::message::{AttachmentContent, MessageContent, Requester, Scope};
 use urf::station;
 use urf_mail::message;
-use urf_mail::prefixed;
+use urf_mail::{octets, prefixed};
 use userd_client::{Unanswered, unless_answered};
 
 use super::pages;
@@ -387,8 +387,8 @@ async fn listed(
                 true
             } else {
                 let f = filter.to_ascii_uppercase();
-                h.from.to_string().to_ascii_uppercase().contains(&f)
-                    || h.dst.to_string().to_ascii_uppercase().contains(&f)
+                octets::lossy(&h.from.to_bstring()).to_ascii_uppercase().contains(&f)
+                    || octets::lossy(&h.dst.to_bstring()).to_ascii_uppercase().contains(&f)
             }
         })
         .collect();
@@ -431,7 +431,7 @@ async fn handle_read(
         Err(why) => return refused(call, why, "read"),
     };
     let att_names: Vec<String> =
-        content.header.attachments.iter().map(|a| a.name.to_string()).collect();
+        content.header.attachments.iter().map(|a| octets::lossy(&a.name)).collect();
 
     let area = &content.name.area;
     let beside = match area.owner() {
@@ -462,7 +462,8 @@ async fn handle_attachment(
         header::CONTENT_TYPE,
         content_type.parse().unwrap_or_else(|_| "application/octet-stream".parse().unwrap()),
     );
-    resp_headers.insert(header::CONTENT_DISPOSITION, crate::attachment_disposition(name.as_str()));
+    resp_headers
+        .insert(header::CONTENT_DISPOSITION, crate::attachment_disposition(&octets::lossy(&name)));
 
     Ok((resp_headers, Body::from(bytes)).into_response())
 }
@@ -631,8 +632,8 @@ fn guessed_kind(dst: &message::Destination) -> message::Type {
         // letters is a bulletin category.
         message::Destination::Station { to, .. }
             if to.len() <= 6
-                && to.chars().all(|c| c.is_ascii_uppercase())
-                && !to.contains(|c: char| c.is_ascii_digit() || c == '-') =>
+                && to.iter().all(u8::is_ascii_uppercase)
+                && !to.iter().any(|octet| octet.is_ascii_digit() || *octet == b'-') =>
         {
             message::Type::Bulletin
         }
@@ -694,15 +695,22 @@ async fn handle_reply(
     let quoted: String =
         content.text().lines().map(|line| format!("> {line}")).collect::<Vec<_>>().join("\n");
 
-    let reply_to = if header.from.is(&mailbox.caller) {
-        header.dst.to_string()
+    let reply_to = if header.from.is(mailbox.caller.as_str()) {
+        header.dst.to_bstring()
     } else {
-        header.from.to_string()
+        header.from.to_bstring()
     };
 
-    let subject = prefixed(header.subject.as_str(), "Re:");
+    let subject = prefixed(&header.subject, "Re:");
 
-    Ok(pages::page_compose(call, &reply_to, &subject, &quoted, message::Type::Personal, ""))
+    Ok(pages::page_compose(
+        call,
+        &octets::lossy(&reply_to),
+        &octets::lossy(&subject),
+        &quoted,
+        message::Type::Personal,
+        "",
+    ))
 }
 
 /// Forward a message — pre-fills compose with original body and "FW:" subject.
@@ -719,13 +727,13 @@ async fn handle_forward(
     let header = &content.header;
     let fwd_body = format!(
         "---- Forwarded message from {} ----\n{}\n---- End forwarded message ----",
-        header.from,
+        octets::lossy(&header.from.to_bstring()),
         content.text(),
     );
 
-    let subject = prefixed(header.subject.as_str(), "FW:");
+    let subject = prefixed(&header.subject, "FW:");
 
-    Ok(pages::page_compose(call, "", &subject, &fwd_body, header.msg_type, ""))
+    Ok(pages::page_compose(call, "", &octets::lossy(&subject), &fwd_body, header.msg_type, ""))
 }
 
 /// Display a message as raw text (no HTML formatting).
@@ -737,9 +745,9 @@ async fn handle_display_text(
     let header = &content.header;
     let text = format!(
         "From: {}\r\nTo: {}\r\nSubject: {}\r\nType: {}\r\nDate: {}\r\n\r\n{}",
-        header.from,
-        header.dst,
-        header.subject,
+        octets::lossy(&header.from.to_bstring()),
+        octets::lossy(&header.dst.to_bstring()),
+        octets::lossy(&header.subject),
         header.msg_type,
         pages::date(header.created),
         content.text(),

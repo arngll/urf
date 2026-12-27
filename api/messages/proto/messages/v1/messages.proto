@@ -123,18 +123,18 @@ message Destination {
 }
 
 message StationDestination {
-  string to = 1;
-  string at = 2;
+  bytes to = 1;
+  bytes at = 2;
 }
 
 message AttachmentDescriptor {
-  string name = 1;
+  bytes name = 1;
   string content_type = 2;
   uint64 size = 3;
 }
 
 message NewAttachment {
-  string name = 1;
+  bytes name = 1;
   string content_type = 2;
   bytes data = 3;
 }
@@ -142,10 +142,10 @@ message NewAttachment {
 message Header {
   uint32 id = 1;
   MessageType type = 2;
-  string from = 3;
+  bytes from = 3;
   Destination dst = 4;
-  string bid = 5;
-  string subject = 6;
+  bytes bid = 5;
+  bytes subject = 6;
   uint64 body_length = 7;
   google.protobuf.Timestamp created = 8;
   google.protobuf.Timestamp read = 9;
@@ -157,7 +157,7 @@ message Header {
 }
 
 message Place {
-  string area = 1;
+  bytes area = 1;
   uint32 number = 2;
 }
 
@@ -189,10 +189,10 @@ message Entry {
 
 message Delivery {
   MessageType type = 1;
-  string from = 2;
+  bytes from = 2;
   Destination dst = 3;
-  optional string bid = 4;
-  string subject = 5;
+  optional bytes bid = 4;
+  bytes subject = 5;
   bytes body = 6;
   repeated NewAttachment attachments = 7;
 }
@@ -202,7 +202,7 @@ message Verdict {
     uint32 stored = 1;
     uint32 held = 2;
     Filtered filtered = 3;
-    string duplicate_bid = 4;
+    bytes duplicate_bid = 4;
     NoGateway no_gateway = 5;
   }
 }
@@ -229,7 +229,7 @@ message GetHeaderReply {
 }
 
 message FindHeaderRequest {
-  string area = 1;
+  bytes area = 1;
   uint32 number = 2;
   Requester requester = 3;
 }
@@ -290,7 +290,7 @@ message PersonalTo {
 }
 
 message BulletinsTo {
-  string category = 1;
+  bytes category = 1;
   uint32 after = 2;
   uint64 limit = 3;
 }
@@ -322,9 +322,9 @@ message Selection {
     New new = 2;
     Mine mine = 3;
     Numbered numbered = 4;
-    string from = 5;
-    string to = 6;
-    string at = 7;
+    bytes from = 5;
+    bytes to = 6;
+    bytes at = 7;
     MessageType type = 8;
     MessageStatus status = 9;
     Bulletins bulletins = 10;
@@ -336,7 +336,7 @@ message Selection {
     Selection not = 16;
     Selection reversed = 17;
     string sequence = 18;
-    string area = 19;
+    bytes area = 19;
     uint32 serial = 20;
   }
 }
@@ -352,7 +352,7 @@ message Numbered {
 }
 
 message NumbersInArea {
-  string area = 1;
+  bytes area = 1;
   repeated Span spans = 2;
 }
 
@@ -362,7 +362,7 @@ message Span {
 }
 
 message Bulletins {
-  optional string category = 1;
+  optional bytes category = 1;
 }
 
 message Date {
@@ -441,7 +441,7 @@ message ListSequencesReply {
 }
 
 message Sequence {
-  string area = 1;
+  bytes area = 1;
   string name = 2;
   uint64 members = 3;
 }
@@ -457,7 +457,7 @@ message CountUnreadReply {
 message ListUnreadRecipientsRequest {}
 
 message ListUnreadRecipientsReply {
-  repeated string recipients = 1;
+  repeated bytes recipients = 1;
 }
 
 message ListCategoriesRequest {
@@ -469,7 +469,7 @@ message ListCategoriesReply {
 }
 
 message Category {
-  string name = 1;
+  bytes name = 1;
   uint64 count = 2;
   uint32 low = 3;
   uint32 high = 4;
@@ -530,15 +530,15 @@ message Proposal {
 message ProposedMessage {
   ProposalFormat format = 1;
   MessageType type = 2;
-  string from = 3;
-  string to = 4;
-  string at = 5;
-  string bid = 6;
+  bytes from = 3;
+  bytes to = 4;
+  bytes at = 5;
+  bytes bid = 6;
   uint64 size = 7;
 }
 
 message Encapsulated {
-  string bid = 1;
+  bytes bid = 1;
   uint64 size = 2;
   uint64 compressed_size = 3;
 }
@@ -638,7 +638,7 @@ message OutgoingMessage {
   ProposedMessage proposal = 2;
   bytes body = 3;
   google.protobuf.Timestamp created = 4;
-  string subject = 5;
+  bytes subject = 5;
   repeated NewAttachment attachments = 6;
 }
 
@@ -737,7 +737,7 @@ message FailedOutcome {
 }
 
 message SetHopsRequest {
-  string dst = 1;
+  bytes dst = 1;
   string partner = 2;
   uint32 hops = 3;
 }
@@ -751,7 +751,7 @@ message HistoryListReply {
 }
 
 message DestinationHistory {
-  string dst = 1;
+  bytes dst = 1;
   repeated PartnerStats partners = 2;
   optional string selected = 3;
 }
@@ -774,14 +774,14 @@ message QuiesceRequest {}
 message QuiesceReply {}
 
 message MakeAreaRequest {
-  string area = 1;
+  bytes area = 1;
   Requester requester = 2;
 }
 
 message MakeAreaReply {}
 
 message RemoveAreaRequest {
-  string area = 1;
+  bytes area = 1;
   Requester requester = 2;
 }
 
@@ -797,13 +797,13 @@ message ListMadeAreasReply {
 }
 
 message AreaCounts {
-  string area = 1;
+  bytes area = 1;
   uint64 count = 2;
   uint64 new = 3;
 }
 
 message ListAreaRequest {
-  string area = 1;
+  bytes area = 1;
   Requester requester = 2;
 }
 
@@ -814,7 +814,7 @@ message ListAreaReply {
 
 message FileRequest {
   repeated Place places = 1;
-  string into = 2;
+  bytes into = 2;
   Requester requester = 3;
 }
 
@@ -824,7 +824,7 @@ message FileReply {
 
 message MoveRequest {
   repeated Place places = 1;
-  string into = 2;
+  bytes into = 2;
   Requester requester = 3;
 }
 
@@ -840,7 +840,7 @@ message UnfileRequest {
 message UnfileReply {}
 
 message DiscardRequest {
-  string area = 1;
+  bytes area = 1;
   repeated uint32 ids = 2;
   Requester requester = 3;
 }

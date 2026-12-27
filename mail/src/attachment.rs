@@ -1,40 +1,42 @@
 // SPDX-License-Identifier: ISC
 
-use std::fmt;
+use bstr::{BStr, BString};
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
-use serde::{Deserialize, Serialize};
+use crate::octets;
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(from = "String", into = "String")]
-pub struct Name(String);
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Name(BString);
 
 impl Name {
-    pub fn as_str(&self) -> &str {
-        &self.0
+    pub fn as_bstr(&self) -> &BStr {
+        self
     }
 }
 
-impl From<&str> for Name {
-    fn from(text: &str) -> Self {
-        Self(crate::one_line(text))
+impl std::ops::Deref for Name {
+    type Target = BStr;
+
+    fn deref(&self) -> &BStr {
+        self.0.as_ref()
     }
 }
 
-impl From<String> for Name {
-    fn from(text: String) -> Self {
-        Self::from(text.as_str())
+impl<T: AsRef<[u8]>> From<T> for Name {
+    fn from(text: T) -> Self {
+        Self(octets::one_line(text))
     }
 }
 
-impl From<Name> for String {
-    fn from(name: Name) -> Self {
-        name.0
+impl Serialize for Name {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(&octets::lossy(self))
     }
 }
 
-impl fmt::Display for Name {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.pad(&self.0)
+impl<'de> Deserialize<'de> for Name {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        String::deserialize(deserializer).map(Self::from)
     }
 }
 

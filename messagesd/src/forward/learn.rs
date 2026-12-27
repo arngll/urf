@@ -19,7 +19,7 @@ pub(super) async fn update_wp_from_message(
     let taken = |hop: &r_line::Hop, ahead_days| {
         horizon.dated(hop.at, now, ahead_days) == r_line::Dated::Taken
     };
-    if let Some(sender) = wp::callsign(from) {
+    if let Some(sender) = wp::callsign(from.as_bstr()) {
         let (homebbs, at) = match r_line::origin(body) {
             Some(Ok(hop)) if taken(&hop, r_line::ORIGIN_AHEAD_DAYS) => (Some(hop.bbs), hop.at),
             _ => (None, now),

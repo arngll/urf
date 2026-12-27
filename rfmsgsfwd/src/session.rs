@@ -26,6 +26,7 @@ use urf_forward::fbb::BBS_IDLE_TIME;
 use urf_forward::fbb::take_line;
 use urf_forward::session::End;
 use urf_forward::session::TxEntry;
+use urf_mail::octets;
 
 use crate::script::Script;
 use crate::script::ScriptFlags;
@@ -144,8 +145,8 @@ async fn run_script_phase(
                     running = Running::AwaitingLine(waiting);
                     continue;
                 };
-                log::debug!("Forward[{remote}]: script rx: {}", line.text());
-                let (sends, next) = waiting.line(line.text());
+                log::debug!("Forward[{remote}]: script rx: {:?}", line.text());
+                let (sends, next) = waiting.line(&octets::lossy(line.text()));
                 send_all(l4, sends).await?;
                 next
             }

@@ -53,7 +53,9 @@ word in an Internet message and an ABTP envelope can all have a line
 break in them.  Each therefore has a type in `urf-mail`,
 `message::Subject` and `attachment::Name`, which puts a space in place
 of each control character of the text it is made from and changes
-nothing else.  A message has these types from where it enters the
+nothing else.  The text is octets, because a station that sends mail by
+radio does not say what character set it writes in
+([octets](../../design/octets.md)).  A message has these types from where it enters the
 station, and again when it is read from the store, so that a program
 that writes a subject or a name on a line of a protocol cannot write a
 second line with it.
@@ -68,7 +70,10 @@ lines.  A name is not changed to make it a word as a subject is made a
 line, because the result would be the name of somebody else.  It is
 refused where it enters the station, and the types `message::Recipient`,
 `message::Sender`, `message::At` and `message::Bid` can be made only of
-a word.  A message may have no `@BBS`, which is written as nothing at
+a word.  The ASCII letters of the first three fold to uppercase as the
+word is made, and any other octet stays as it is, so the store holds
+words in columns of octets and two words are the same when their octets
+are.  A message may have no `@BBS`, which is written as nothing at
 all.  An `@BBS` that is written and is not one is refused with the
 addressee it follows, because a message taken without it would go to
 somebody at this BBS and not to the one it names.  The web form and the
@@ -431,7 +436,7 @@ The bytes become text only when a program needs text.  The web pages, the
 BBS's `READ`, and the servers for IMAP, POP3, NNTP and files present a body
 as UTF-8 and show U+FFFD for what is not, and `MessageContent::text` does
 this for the programs that read a message whole.  The filters look for
-words in a text made in the same way, which is used for nothing else.
+their words in the octets.
 
 A body may have a NUL in it, and RFC 3501 allows none in what an IMAP
 server sends.  `imap` sends a space in its place, so the size that it gives

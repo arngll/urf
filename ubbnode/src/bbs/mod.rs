@@ -106,7 +106,7 @@ impl Bound for BbsUiCommands {
 
 pub(crate) struct Composer {
     composition: Composition,
-    subject: Option<String>,
+    subject: Option<message::Subject>,
     lines: Vec<String>,
     total: usize,
 }
@@ -256,7 +256,7 @@ impl TextUi {
     pub(crate) async fn store_message(
         &mut self,
         composition: &Composition,
-        subject: &str,
+        subject: impl Into<message::Subject>,
         body: &str,
     ) -> Vec<Response> {
         let body = body.to_owned();
@@ -321,7 +321,7 @@ impl LineUi for TextUi {
                     Response::Output("Subject:\n".into()),
                 ]);
             }
-            composer.subject = Some(subject.to_owned());
+            composer.subject = Some(subject.into());
             return Collected::Said(vec![Response::Output(BODY_PROMPT.into())]);
         };
         let trimmed = line.trim();
@@ -329,7 +329,7 @@ impl LineUi for TextUi {
         if upper == "/EX" || trimmed == "\x1A" {
             let body = composer.lines.join("\n");
             return Collected::Done(
-                self.store_message(&composer.composition, subject, &body).await,
+                self.store_message(&composer.composition, subject.clone(), &body).await,
             );
         }
         if upper == "/ABORT" {

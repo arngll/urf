@@ -23,12 +23,12 @@ impl Handle {
 
     pub async fn update_hops(
         &self,
-        dst: &str,
+        dst: impl AsRef<[u8]>,
         partner: &station::Id,
         hops: u8,
     ) -> Result<(), Error> {
         let request = v1::SetHopsRequest {
-            dst: dst.to_owned(),
+            dst: dst.as_ref().to_vec(),
             partner: partner.to_string(),
             hops: u32::from(hops),
         };

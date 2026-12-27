@@ -10,6 +10,7 @@ description = "The client of messagesd: the message store and the forwarding his
 workspace = true
 
 [dependencies]
+bstr.workspace = true
 bytes.workspace = true
 cobs.workspace = true
 jiff.workspace = true

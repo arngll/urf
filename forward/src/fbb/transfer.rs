@@ -135,7 +135,7 @@ pub fn encode(
 }
 
 fn header(title: &message::Subject, offset: usize) -> Result<Vec<u8>, TransferError> {
-    let title_bytes = title.as_str().as_bytes();
+    let title_bytes: &[u8] = title;
     if title_bytes.len() > MAX_TITLE_LEN {
         return Err(TransferError::TitleTooLong);
     }
@@ -206,8 +206,7 @@ pub fn decode(data: &[u8]) -> Result<(Body, usize), TransferError> {
             other => return Err(TransferError::InvalidMarker(other)),
         }
     }
-    let title = String::from_utf8_lossy(title).into_owned().into();
-    Ok((Body { title, body, restart }, data.len() - input.len()))
+    Ok((Body { title: title.into(), body, restart }, data.len() - input.len()))
 }
 
 #[cfg(test)]

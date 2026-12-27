@@ -44,7 +44,7 @@ use crate::envelope;
 use crate::session::TxEntry;
 use urf_mail::Delivery;
 use urf_mail::abtp::Key;
-use urf_mail::message;
+use urf_mail::{message, octets};
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum Error {
@@ -117,7 +117,7 @@ pub mod outbound {
             let payload = envelope::encode(&entry);
             let crc32 = crc32fast::hash(&payload);
             let transfer = Transfer {
-                filename: entry.proposal.header.bid.to_string(),
+                filename: octets::lossy(&entry.proposal.header.bid),
                 total_size: payload.len() as u64,
                 crc32,
             };

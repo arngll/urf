@@ -10,6 +10,7 @@
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
+use bstr::BString;
 use jiff::Timestamp;
 
 use urf_forward::fbb::proposal;
@@ -120,7 +121,7 @@ impl Forwarding {
         &self,
         msg_ids: &[message::Id],
         store: &message_store::Handle,
-    ) -> Result<BTreeSet<String>, StoreError> {
+    ) -> Result<BTreeSet<BString>, StoreError> {
         let mut destinations = BTreeSet::new();
         for &msg_id in msg_ids {
             let Some(header) = store.get_header(msg_id)? else { continue };
@@ -205,11 +206,16 @@ impl Forwarding {
                         let proposed = filters::Message {
                             kind: m.header.msg_type,
                             from: &m.header.from,
-                            to: m.header.to.as_str(),
-                            at: m.header.at_bbs.as_ref().map_or("", message::At::as_str),
+                            to: m.header.to.as_bstr(),
+                            at: m
+                                .header
+                                .at_bbs
+                                .as_ref()
+                                .map(message::At::as_bstr)
+                                .unwrap_or_default(),
                             bid: Some(&m.header.bid),
-                            subject: "",
-                            body: "",
+                            subject: Default::default(),
+                            body: Default::default(),
                             length: m.size,
                         };
                         self.rules.what_to_do(&proposed, &m.header.dst()) == FilterResult::Reject
@@ -224,7 +230,7 @@ impl Forwarding {
                     Ok(true) => Disposition::Reject,
                     Ok(false) => Disposition::Accept,
                     Err(e) => {
-                        log::warn!("BID check failed for {bid}: {e}; deferring");
+                        log::warn!("BID check failed for {:?}: {e}; deferring", bid.as_bstr());
                         Disposition::Defer
                     }
                 }

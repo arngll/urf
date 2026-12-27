@@ -9,7 +9,7 @@ use messagesd_client::message::{MessageContent, Sequence};
 use messagesd_client::{Error, Refusal};
 use std::fmt::{Display, Write as _};
 use urf::station;
-use urf_mail::message;
+use urf_mail::{message, octets};
 use userd_client::profile;
 
 use super::SendResult;
@@ -30,10 +30,14 @@ pub(crate) fn format_message(content: &MessageContent) -> String {
         "Message {name} {} {}\nFrom: {}\nTo: {}{}\nSubject: {}\n\n{}\n",
         header.msg_type,
         header.status(),
-        header.from,
-        columns.to,
-        if columns.at.is_empty() { String::new() } else { format!(" @ {}", columns.at) },
-        header.subject,
+        octets::lossy(&header.from.to_bstring()),
+        octets::lossy(&columns.to),
+        if columns.at.is_empty() {
+            String::new()
+        } else {
+            format!(" @ {}", octets::lossy(&columns.at))
+        },
+        octets::lossy(&header.subject),
         content.text(),
     );
 
@@ -44,7 +48,7 @@ pub(crate) fn format_message(content: &MessageContent) -> String {
                 out,
                 "  {}. {} ({}, {} bytes)",
                 i + 1,
-                att.name,
+                octets::lossy(&att.name),
                 att.content_type,
                 att.size,
             );
@@ -154,7 +158,7 @@ pub(crate) fn format_profile(p: &profile::Profile) -> String {
         "Call: {}\nName: {}\nHomeBBS: {}\nQTH: {}\nZIP: {}\n",
         p.call,
         if p.name.is_empty() { "(not set)" } else { &p.name },
-        p.homebbs.as_deref().unwrap_or("(not set)"),
+        p.homebbs.as_ref().map_or_else(|| "(not set)".to_owned(), |bbs| octets::lossy(bbs)),
         if p.qth.is_empty() { "(not set)" } else { &p.qth },
         if p.zip.is_empty() { "(not set)" } else { &p.zip },
     )
@@ -174,7 +178,10 @@ pub(crate) fn format_known(found: &[profile::Known]) -> String {
             "{:<10} {:<16} {:<16} {:<16} {}",
             known.call,
             said(&known.name),
-            known.homebbs.as_ref().map_or("-", |home| home.value.as_str()),
+            known
+                .homebbs
+                .as_ref()
+                .map_or_else(|| "-".to_owned(), |home| octets::lossy(&home.value)),
             said(&known.qth),
             said(&known.zip),
         );

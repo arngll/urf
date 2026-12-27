@@ -11,7 +11,7 @@ mod processes_tests;
 use std::path::Path;
 
 use urf::station;
-use urf_mail::message;
+use urf_mail::{message, octets};
 use urf_store::error::corrupt;
 use urf_store::{StoreError, db_path, opened};
 
@@ -40,6 +40,10 @@ impl Stores {
             Ok(Self { identity, wp: profiles.white_pages(), numbers: profiles.numbers(), profiles })
         })
     }
+}
+
+fn written_homebbs(at: Option<&message::At>) -> String {
+    at.map(|at| octets::lossy(at)).unwrap_or_default()
 }
 
 fn read_homebbs(

@@ -36,6 +36,7 @@ use messagesd_client::message::{AreaCounts, Category, Requester, Scope, Sequence
 use urf::station;
 use urf_mail::message;
 use urf_mail::message::{Selection, TypedArea, sequence};
+use urf_mail::octets;
 use userd_client::WriteError;
 use userd_client::profile;
 
@@ -489,7 +490,7 @@ fn placed_note(placed: &Placed) -> String {
         Source::Profile => "HomeBBS",
         Source::WhitePages => "WP",
     };
-    format!("Address @{} added from {from}\n", placed.at)
+    format!("Address @{} added from {from}\n", octets::lossy(&placed.at))
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -638,8 +639,8 @@ async fn reply(
             let said = format!(
                 "{}Reply to {} -- Subject: {}\n",
                 placed.as_ref().map(placed_note).unwrap_or_default(),
-                composition.dst,
-                composition.subject.as_deref().unwrap_or_default()
+                octets::lossy(&composition.dst.to_bstring()),
+                octets::lossy(composition.subject.as_deref().unwrap_or_default())
             );
             Ok(Evaluated {
                 value: Some(Value::Text(said)),
@@ -935,15 +936,10 @@ impl BbsCommands {
                     profile::Change { homebbs: Some(Some(home)), ..profile::Change::default() };
                 change_profile(bbs, &change, "HomeBBS updated.\n").await
             }
-            Self::HomeBbs(None) => Ok(current(
-                "HomeBBS",
-                bbs.profile()
-                    .await
-                    .map_err(|e| store_error(&e))?
-                    .homebbs
-                    .as_deref()
-                    .unwrap_or_default(),
-            )),
+            Self::HomeBbs(None) => {
+                let homebbs = bbs.profile().await.map_err(|e| store_error(&e))?.homebbs;
+                Ok(current("HomeBBS", &octets::lossy(homebbs.as_deref().unwrap_or_default())))
+            }
             Self::Qth(Some(qth)) => {
                 let change = profile::Change { qth: Some(qth), ..profile::Change::default() };
                 change_profile(bbs, &change, "QTH updated.\n").await

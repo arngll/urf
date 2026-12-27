@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: ISC
 
+use bstr::ByteSlice;
 use messagesd_client::Refusal;
 use messagesd_client::delivery::Accepted;
 use urf::station;
@@ -44,14 +45,20 @@ impl Rules {
         let from = message.from;
         if !message::is_deliverable(from, dst) {
             log::info!(
-                "Message from {from} to {dst} refused: a sender or an addressee has a name that \
-                 no area can have"
+                "Message from {:?} to {:?} refused: a sender or an addressee has a name that \
+                 no area can have",
+                from.to_bstring(),
+                dst.to_bstring()
             );
             return FilterResult::Reject;
         }
         let said = filters::what_to_do(&self.filters, message);
         if said == FilterResult::Reject {
-            log::info!("Message from {from} to {dst} rejected by filter");
+            log::info!(
+                "Message from {:?} to {:?} rejected by filter",
+                from.to_bstring(),
+                dst.to_bstring()
+            );
         }
         said
     }
@@ -63,16 +70,15 @@ impl Rules {
         also: Option<Hold>,
         now: jiff::Timestamp,
     ) -> Result<Accepted, Rejection> {
-        let text = String::from_utf8_lossy(&delivery.body);
         let columns = delivery.dst.columns();
         let message = filters::Message {
             kind: delivery.msg_type,
             from: &delivery.from,
-            to: &columns.to,
-            at: &columns.at,
+            to: columns.to.as_bstr(),
+            at: columns.at.as_bstr(),
             bid: delivery.bid.as_ref(),
-            subject: delivery.subject.as_str(),
-            body: &text,
+            subject: delivery.subject.as_bstr(),
+            body: delivery.body.as_bstr(),
             length: delivery.body.len(),
         };
         let hold = match self.what_to_do(&message, &delivery.dst) {
@@ -93,7 +99,7 @@ impl Rules {
         };
         let id = store.create_message(header, &delivery.body)?;
         let Some(why) = hold else { return Ok(Accepted::Stored(id)) };
-        log::info!("Message from {from} to {dst} held: {why}");
+        log::info!("Message from {:?} to {:?} held: {why}", from.to_bstring(), dst.to_bstring());
         if let Err(e) = self.report_held(store, id, why, now) {
             log::error!("Message {id} is held, but the notice to the sysop was not stored: {e}");
         }
