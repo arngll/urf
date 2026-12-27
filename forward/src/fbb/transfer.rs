@@ -24,12 +24,10 @@
 //! The end-of-transfer checksum is the two's-complement negation of the running
 //! sum of ALL data bytes across ALL blocks in the session.
 
-use urf_mail::message;
+use urf_mail::{message, octets};
 use winnow::binary::{length_take, u8 as byte};
-use winnow::combinator::terminated;
 use winnow::error::{ContextError, ErrMode};
 use winnow::prelude::*;
-use winnow::token::{take, take_till};
 
 /// Marker byte for the header frame.
 const MARKER_HEADER: u8 = 0x01;
@@ -176,11 +174,11 @@ pub fn decode(data: &[u8]) -> Result<(Body, usize), TransferError> {
     if marker != MARKER_HEADER {
         return Err(TransferError::InvalidMarker(marker));
     }
-    let mut header: &[u8] = length_take(byte).parse_next(&mut input).map_err(truncated)?;
-    let title: &[u8] =
-        terminated(take_till(0.., 0u8), 0u8).parse_next(&mut header).map_err(truncated)?;
-    let offset: &[u8] = take(7usize).parse_next(&mut header).map_err(truncated)?;
-    let restart = std::str::from_utf8(&offset[..6]).map_or(0, |s| s.trim().parse().unwrap_or(0));
+    let header: &[u8] = length_take(byte).parse_next(&mut input).map_err(truncated)?;
+    let mut fields = header.split(|&octet| octet == 0);
+    let title = fields.next().unwrap_or_default();
+    let offset = fields.next().unwrap_or_default();
+    let restart = octets::parse(offset.trim_ascii()).unwrap_or(0);
 
     let mut body = Vec::new();
     let mut sum: u8 = 0;

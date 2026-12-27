@@ -907,7 +907,9 @@ its checksum and discards them.  LinBPQ closes the link with
 offset of one to five would fall inside those six octets, so it is
 refused as an encoding error, as one past the end of the body is.  We
 never ask for a restart, and `transfer::decode` does not treat the first
-block of a restarted transfer differently from the others.
+block of a restarted transfer differently from the others.  It takes the
+header by the length that the header gives, so a partner may write the
+offset with fewer than six digits or leave it out.
 
 LZHUF decompression checks the expanded byte count against the declared
 size, because the compression library can return a short body after
