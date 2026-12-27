@@ -67,7 +67,7 @@ fn parse_line(line: &str) -> Option<WpUpdateEntry> {
     Some(WpUpdateEntry {
         callsign,
         wp_type,
-        homebbs: message::At::new(&stated(homebbs)),
+        homebbs: message::At::new(stated(homebbs)),
         zip: zip.map(stated).unwrap_or_default(),
         name: name.map(stated).unwrap_or_default(),
         qth: qth.map(stated).unwrap_or_default(),

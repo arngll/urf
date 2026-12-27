@@ -42,7 +42,7 @@ fn offers() -> impl Strategy<Value = Offers> {
 }
 
 fn bid(side: char, i: usize) -> message::Bid {
-    message::Bid::new(&format!("{side}{i}_MODEL")).unwrap()
+    message::Bid::new(format!("{side}{i}_MODEL")).unwrap()
 }
 
 fn queue(side: char, from: &str, to: &str, mails: &[Mail]) -> Vec<TxEntry> {

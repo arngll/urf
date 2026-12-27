@@ -542,7 +542,7 @@ mod tests {
             62,
         );
         assert_eq!(encode_proposal_line(&p), "FB P N7LEM VK2DOT-4 VK2DOT 1_N7LEM 62");
-        assert_eq!(parse_proposal_line(&encode_proposal_line(&p)).unwrap(), p);
+        assert_eq!(parse_proposal_line(encode_proposal_line(&p)).unwrap(), p);
         assert_eq!(Kind::Ascii.as_str(), "FA");
     }
 

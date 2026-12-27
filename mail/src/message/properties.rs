@@ -116,7 +116,7 @@ proptest! {
             })
         );
         prop_assert_eq!(
-            Destination::parse(&format!("SMTP:{address}")),
+            Destination::parse(format!("SMTP:{address}")),
             Ok(Destination::Email(address.parse().unwrap()))
         );
     }

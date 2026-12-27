@@ -10,7 +10,7 @@ proptest! {
     fn capabilities_round_trip(bits in any::<u8>(), version in (any::<u16>(), any::<u16>(), any::<u16>())) {
         let flags = SidFlags::from_bits_truncate(bits);
         let version = format!("{}.{}.{}", version.0, version.1, version.2);
-        prop_assert_eq!(parse_sid(&generate_sid(&version, flags)), Some(flags));
+        prop_assert_eq!(parse_sid(generate_sid(&version, flags)), Some(flags));
     }
 
     #[test]
@@ -20,6 +20,6 @@ proptest! {
 
     #[test]
     fn arbitrary_capability_text(input in any::<String>()) {
-        let _ = parse_sid(&format!("[ubb-1.0-{input}$]"));
+        let _ = parse_sid(format!("[ubb-1.0-{input}$]"));
     }
 }

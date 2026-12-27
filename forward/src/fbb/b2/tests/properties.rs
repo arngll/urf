@@ -12,7 +12,7 @@ fn text(longest: usize) -> impl Strategy<Value = Vec<u8>> {
         .prop_map(|text| text.trim_ascii().to_vec())
 }
 
-fn each_once(written: Vec<(Vec<u8>, Vec<u8>)>) -> Vec<message::Destination> {
+fn each_once(written: &[(Vec<u8>, Vec<u8>)]) -> Vec<message::Destination> {
     let mut recipients = Vec::new();
     for dst in written.iter().map(|(to, at)| station(to, at)) {
         if !recipients.contains(&dst) {
@@ -33,7 +33,7 @@ fn message() -> impl Strategy<Value = Em> {
         ]),
         word(6),
         prop::collection::vec((word(4), prop_oneof![Just(Vec::new()), word(16)]), 1..4)
-            .prop_map(each_once),
+            .prop_map(|written| each_once(&written)),
         text(60),
         text(6),
         prop::collection::vec(any::<u8>(), 0..1024),

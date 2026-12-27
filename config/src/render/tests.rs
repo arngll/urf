@@ -137,7 +137,7 @@ fn any_duration() -> impl Strategy<Value = Duration> {
 
 fn route(continents: ha::Continents) -> impl Strategy<Value = ha::Address> {
     vec("[A-Za-z0-9]{1,6}", 1..5)
-        .prop_map(move |areas| ha::Address::of_route(&areas.join("."), continents).unwrap())
+        .prop_map(move |areas| ha::Address::of_route(areas.join("."), continents).unwrap())
 }
 
 fn params() -> impl Strategy<Value = argon2::Params> {

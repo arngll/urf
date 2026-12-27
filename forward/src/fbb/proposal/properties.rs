@@ -68,7 +68,7 @@ proptest! {
 
     #[test]
     fn proposal_round_trip(value in proposal()) {
-        prop_assert_eq!(parse_proposal_line(&encode_proposal_line(&value)), Ok(value));
+        prop_assert_eq!(parse_proposal_line(encode_proposal_line(&value)), Ok(value));
     }
 
     #[test]
@@ -78,7 +78,7 @@ proptest! {
 
     #[test]
     fn dispositions_round_trip(values in prop::collection::vec(disposition(), 0..64)) {
-        prop_assert_eq!(parse_fs_line(&encode_fs_line(&values)), Some(values));
+        prop_assert_eq!(parse_fs_line(encode_fs_line(&values)), Some(values));
     }
 
     #[test]

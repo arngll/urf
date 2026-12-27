@@ -1073,7 +1073,7 @@ fn a_proposal_the_filters_would_refuse_is_refused_before_its_body_comes() {
                 from: originator(from),
                 to: recipient("ALL"),
                 at_bbs: urf_mail::message::At::new("NOAM"),
-                bid: urf_mail::message::Bid::new(&format!("{from}_{size}")).unwrap(),
+                bid: urf_mail::message::Bid::new(format!("{from}_{size}")).unwrap(),
             },
             size,
         })

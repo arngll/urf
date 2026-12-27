@@ -183,7 +183,7 @@ impl Model {
                 while self.bids.contains_key(&BString::from(format!("{id}_N7LEM"))) {
                     id += 1;
                 }
-                message::Bid::new(&format!("{id}_N7LEM")).unwrap()
+                message::Bid::new(format!("{id}_N7LEM")).unwrap()
             }
         };
         self.bids.insert(bid.as_bstr().to_owned(), new.created);
