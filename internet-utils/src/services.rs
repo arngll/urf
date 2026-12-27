@@ -6,18 +6,37 @@ use tokio::io::{AsyncWrite, AsyncWriteExt};
 
 use urf::stationd::lookup::{Lookup, Service};
 
+use crate::handler::Given;
+use crate::rfc822;
+
 const ANSWERS: Duration = Duration::from_secs(5);
+
+pub struct Mail {
+    pub home: rfc822::Station,
+    pub users: userd_client::Client,
+    pub messages: messagesd_client::message::Handle,
+}
 
 type Failure = Box<dyn std::error::Error + Send + Sync>;
 
 #[derive(Debug, thiserror::Error)]
 pub enum Away {
+    #[error("cannot read the configuration")]
+    Unconfigured { source: Failure },
     #[error("cannot find {service}")]
     NotFound { service: Service, source: urf::stationd::Error },
     #[error("{service} does not answer")]
     NoAnswer { service: Service, source: Failure },
     #[error("{service} has not answered in {} s", ANSWERS.as_secs())]
     Silent { service: Service },
+}
+
+pub async fn mail(given: &Given, lookup: &Lookup) -> Result<Mail, Away> {
+    let config = urf_config::load(&given.config)
+        .map_err(|error| Away::Unconfigured { source: error.into() })?;
+    let home = rfc822::Station { id: given.station, charset: config.mail_charset() };
+    let (users, messagesd) = tokio::try_join!(userd(lookup), messagesd(lookup))?;
+    Ok(Mail { home, users, messages: messagesd.messages })
 }
 
 pub async fn userd(lookup: &Lookup) -> Result<userd_client::Client, Away> {

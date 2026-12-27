@@ -18,6 +18,7 @@ path = "src/main.rs"
 
 [dependencies]
 anyhow.workspace = true
+bstr.workspace = true
 internet-utils.workspace = true
 log.workspace = true
 messagesd-client.workspace = true

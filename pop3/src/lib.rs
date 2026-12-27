@@ -92,7 +92,10 @@ impl Session {
     }
 
     /// Process one line of input from the client.
-    pub(crate) fn process_line(&mut self, line: &str) -> Vec<Response> {
+    pub(crate) fn process_line(&mut self, line: &(impl AsRef<[u8]> + ?Sized)) -> Vec<Response> {
+        let Ok(line) = str::from_utf8(line.as_ref()) else {
+            return vec![Response::Reply("-ERR A command is ASCII".into())];
+        };
         let (cmd, arg) = internet_utils::serve::command_and_args(line);
 
         match &self.state {
@@ -290,6 +293,7 @@ impl Session {
 use std::ops::ControlFlow;
 use std::time::Duration;
 
+use bstr::{BString, ByteSlice as _};
 use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt};
 
 use urf::station;
@@ -308,7 +312,7 @@ pub const UNAVAILABLE: &str = "-ERR [SYS/TEMP] Service not available";
 pub async fn serve<S>(
     stream: S,
     auth: &auth::AuthService,
-    node_id: &station::Id,
+    home: &rfc822::Station,
     messages: &messagesd_client::message::Handle,
 ) -> Result<(), Error>
 where
@@ -316,9 +320,9 @@ where
 {
     let mut conn = Connection {
         lines: Lines::new(stream, SILENCE),
-        session: Session::new(*node_id),
+        session: Session::new(home.id),
         password_login: PasswordLogin::new(auth.clone(), "POP3"),
-        node_id,
+        home,
         messages,
         requester: Requester::Anonymous,
     };
@@ -332,7 +336,7 @@ struct Connection<'a, S> {
     lines: Lines<S>,
     session: Session,
     password_login: PasswordLogin,
-    node_id: &'a station::Id,
+    home: &'a rfc822::Station,
     messages: &'a messagesd_client::message::Handle,
     requester: Requester,
 }
@@ -345,7 +349,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Connection<'_, S> {
     async fn converse(&mut self) -> Result<(), Error> {
         while let Some(result) = self.lines.next().await {
             let line = result?;
-            for action in self.session.process_line(&String::from_utf8_lossy(&line)) {
+            for action in self.session.process_line(&line) {
                 if self.respond(action).await?.is_break() {
                     return Ok(self.lines.flush().await?);
                 }
@@ -422,10 +426,10 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Connection<'_, S> {
                 Ok(body) => with_crlf(&body),
                 Err(e) => {
                     log::error!("POP3 store error for message #{}: {e}", header.id);
-                    String::new()
+                    Vec::new()
                 }
             };
-            let size = rfc822::size(header, &text, self.node_id);
+            let size = rfc822::size(header, &text, self.home);
             entries.push(MailboxEntry { seq, msg_id: header.id, size });
         }
         Ok(entries)
@@ -434,7 +438,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Connection<'_, S> {
     async fn found(
         &self,
         id: message::Id,
-    ) -> Result<(message::Header, String, Vec<Vec<u8>>), messagesd_client::Error> {
+    ) -> Result<(message::Header, Vec<u8>, Vec<Vec<u8>>), messagesd_client::Error> {
         let header = self.messages.get_header(id, self.requester).await?;
         let body = self.messages.read_body(id, self.requester).await?;
         let files = self.messages.read_attachments(&header, self.requester).await?;
@@ -460,18 +464,18 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Connection<'_, S> {
                 return stream.write_all(b"-ERR [SYS/TEMP] Server error\r\n").await;
             }
         };
-        let text: String = match top {
+        let text: BString = match top {
             None => {
-                let full = rfc822::render(&header, &body, &files, self.node_id);
+                let full = rfc822::render(&header, &body, &files, self.home);
                 stream.write_all(format!("+OK {} octets\r\n", full.len()).as_bytes()).await?;
                 full
             }
             Some(lines) => {
                 stream.write_all(b"+OK\r\n").await?;
-                let headers = rfc822::headers(&header, &body, self.node_id);
-                let text = rfc822::text(&header, &body, &files, self.node_id);
-                let top: Vec<&str> = text.lines().take(lines).collect();
-                format!("{headers}\r\n{}", top.join("\r\n"))
+                let headers = rfc822::headers(&header, &body, self.home);
+                let text = rfc822::text(&header, &body, &files, self.home);
+                let top = bstr::join("\r\n", text.lines().take(lines));
+                [headers.as_bytes(), b"\r\n", &top].concat().into()
             }
         };
         internet_utils::wire::write_dot_stuffed(stream, &text).await
@@ -496,8 +500,8 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Connection<'_, S> {
     }
 }
 
-fn with_crlf(body: &[u8]) -> String {
-    String::from_utf8_lossy(body).lines().flat_map(|line| [line, "\r\n"]).collect()
+fn with_crlf(body: &[u8]) -> Vec<u8> {
+    bstr::concat(body.lines().flat_map(|line| [line, b"\r\n"]))
 }
 
 #[cfg(test)]
@@ -505,8 +509,6 @@ mod model;
 
 #[cfg(test)]
 mod tests {
-    use bstr::ByteSlice as _;
-
     use super::*;
     use urf::station::testing::who;
     use urf_mail::message::testing::{area, name};
@@ -705,7 +707,7 @@ mod tests {
         let (station, id) = a_station_with_one_message_for_k1abc();
         station.users.auth.set_password(&who("K1ABC"), "hunter2").await.unwrap();
         let (near, mut far) = tokio::io::duplex(4096);
-        let server = serve(near, &station.users.auth, &station.my_id, &station.messagesd.messages);
+        let server = serve(near, &station.users.auth, &station.home, &station.messagesd.messages);
         let client = async move {
             far.write_all(b"USER K1ABC\r\nPASS hunter2\r\nDELE 1\r\nQUIT\r\n").await.unwrap();
             let mut heard = Vec::new();
@@ -739,7 +741,7 @@ mod tests {
 
         let (near, mut far) = tokio::io::duplex(4096);
         far.write_all(b"USER K1ABC\r\nPASS hunter2\r\nDELE 1\r\nQUIT\r\n").await.unwrap();
-        serve(near, &station.users.auth, &station.my_id, messages).await.unwrap();
+        serve(near, &station.users.auth, &station.home, messages).await.unwrap();
 
         assert_eq!(
             messages.places(id).await.unwrap(),
@@ -757,7 +759,7 @@ mod tests {
         let (near, mut client) = tokio::io::duplex(4096);
         client.write_all(b"USER G4KLX\r\nPASS hunter2\r\nQUIT\r\n").await.unwrap();
         let asked = tokio::time::Instant::now();
-        serve(near, &users.auth, &station.my_id, &station.messagesd.messages).await.unwrap();
+        serve(near, &users.auth, &station.home, &station.messagesd.messages).await.unwrap();
         assert_eq!(asked.elapsed(), std::time::Duration::from_secs(5));
         let mut said = String::new();
         tokio::io::AsyncReadExt::read_to_string(&mut client, &mut said).await.unwrap();
@@ -779,9 +781,7 @@ mod tests {
         let (near, mut client) = tokio::io::duplex(4096);
         client.write_all(typed.as_bytes()).await.unwrap();
         let start = tokio::time::Instant::now();
-        serve(near, &station.users.auth, &station.my_id, &station.messagesd.messages)
-            .await
-            .unwrap();
+        serve(near, &station.users.auth, &station.home, &station.messagesd.messages).await.unwrap();
         let mut said = String::new();
         tokio::io::AsyncReadExt::read_to_string(&mut client, &mut said).await.unwrap();
         (said, start.elapsed())
@@ -820,7 +820,7 @@ mod tests {
         let away = userd_client::Client::at(&nowhere).auth;
         let (near, mut client) = tokio::io::duplex(4096);
         client.write_all(b"USER K1ABC\r\nPASS hunter2\r\nQUIT\r\n").await.unwrap();
-        serve(near, &away, &station.my_id, &station.messagesd.messages).await.unwrap();
+        serve(near, &away, &station.home, &station.messagesd.messages).await.unwrap();
         let mut said = String::new();
         tokio::io::AsyncReadExt::read_to_string(&mut client, &mut said).await.unwrap();
         assert_eq!(
@@ -837,9 +837,7 @@ mod tests {
         let (near, mut far) = tokio::io::duplex(4096);
         far.write_all(b"QUIT\r\n").await.unwrap();
         let near = tokio::io::BufWriter::new(near);
-        serve(near, &station.users.auth, &station.my_id, &station.messagesd.messages)
-            .await
-            .unwrap();
+        serve(near, &station.users.auth, &station.home, &station.messagesd.messages).await.unwrap();
         let mut heard = String::new();
         tokio::io::AsyncReadExt::read_to_string(&mut far, &mut heard).await.unwrap();
         assert_eq!(heard, "+OK N7LEM ubb POP3 server ready\r\n+OK Goodbye\r\n");
@@ -850,7 +848,7 @@ mod tests {
         let (station, _id) = a_station_with_one_message_for_k1abc();
         station.users.auth.set_password(&who("K1ABC"), "hunter2").await.unwrap();
         let (near, mut far) = tokio::io::duplex(4096);
-        let server = serve(near, &station.users.auth, &station.my_id, &station.messagesd.messages);
+        let server = serve(near, &station.users.auth, &station.home, &station.messagesd.messages);
         let client = async move {
             far.write_all(b"USER K1ABC\r\nPASS hunter2\r\nLIST 1\r\nRETR 1\r\nQUIT\r\n")
                 .await
@@ -900,9 +898,7 @@ mod tests {
         far.write_all(b"USER K1ABC\r\nPASS hunter2\r\nTOP 1 5\r\nRETR 1\r\nQUIT\r\n")
             .await
             .unwrap();
-        serve(near, &station.users.auth, &station.my_id, &station.messagesd.messages)
-            .await
-            .unwrap();
+        serve(near, &station.users.auth, &station.home, &station.messagesd.messages).await.unwrap();
         let mut heard = String::new();
         tokio::io::AsyncReadExt::read_to_string(&mut far, &mut heard).await.unwrap();
         let top = "From: <n7lem@n7lem>\r\n\
@@ -1000,7 +996,7 @@ mod tests {
             lines: Lines::new(near, SILENCE),
             session: Session::new(station.my_id),
             password_login: PasswordLogin::new(station.users.auth.clone(), "POP3"),
-            node_id: &station.my_id,
+            home: &station.home,
             messages: &station.messagesd.messages,
             requester: Requester::User(who("W1AW")),
         };
@@ -1037,7 +1033,7 @@ mod tests {
             lines: Lines::new(near, SILENCE),
             session: auth_session(),
             password_login: PasswordLogin::new(station.users.auth.clone(), "POP3"),
-            node_id: &station.my_id,
+            home: &station.home,
             messages: &away,
             requester: Requester::User(who("N7LEM")),
         };
@@ -1055,7 +1051,7 @@ mod tests {
         let (station, _cancel) = testkit::messagesd::spawn_station();
         let (near, mut client) = tokio::io::duplex(4096);
         let start = tokio::time::Instant::now();
-        let served = serve(near, &station.users.auth, &station.my_id, &station.messagesd.messages);
+        let served = serve(near, &station.users.auth, &station.home, &station.messagesd.messages);
         let served = tokio::time::timeout(std::time::Duration::from_secs(3600), served)
             .await
             .expect("the server gives the client up");
@@ -1071,7 +1067,7 @@ mod tests {
         let (station, id) = a_station_with_one_message_for_k1abc();
         station.users.auth.set_password(&who("K1ABC"), "hunter2").await.unwrap();
         let (near, mut far) = tokio::io::duplex(4096);
-        let server = serve(near, &station.users.auth, &station.my_id, &station.messagesd.messages);
+        let server = serve(near, &station.users.auth, &station.home, &station.messagesd.messages);
         let client = async {
             far.write_all(b"USER K1ABC\r\nPASS hunter2\r\nDELE 1\r\n").await.unwrap();
             let mut heard = Vec::new();
@@ -1095,7 +1091,7 @@ mod tests {
         let (station, id) = a_station_with_one_message_for_k1abc();
         station.users.auth.set_password(&who("K1ABC"), "hunter2").await.unwrap();
         let (near, mut far) = tokio::io::duplex(4096);
-        let server = serve(near, &station.users.auth, &station.my_id, &station.messagesd.messages);
+        let server = serve(near, &station.users.auth, &station.home, &station.messagesd.messages);
         let client = async move {
             far.write_all(b"USER K1ABC\r\nPASS hunter2\r\nDELE 1\r\n").await.unwrap();
             let mut heard = Vec::new();

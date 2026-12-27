@@ -13,6 +13,7 @@ test-util = []
 workspace = true
 
 [dependencies]
+bstr.workspace = true
 bytes.workspace = true
 encodify.workspace = true
 futures-util.workspace = true

@@ -6,9 +6,11 @@ use internet_utils::files::{
     Entry, Kind, NotChanged, NotServed, contents, list, make_directory, move_file,
     remove_directory, stat,
 };
+use internet_utils::rfc822::Station;
 use messagesd_client::message::{self, Requester};
 use testkit::files::{filed, stored};
 use urf::station;
+use urf_mail::charset::Charset;
 use urf_mail::message::Type;
 use urf_mail::message::testing::{area, name};
 
@@ -16,8 +18,8 @@ fn user(call: &str) -> Requester {
     Requester::User(call.parse::<station::Callsign>().unwrap())
 }
 
-fn node() -> station::Id {
-    "N7LEM".parse().unwrap()
+fn home() -> Station {
+    Station { id: "N7LEM".parse().unwrap(), charset: Charset::default() }
 }
 
 fn dir(name: &str) -> Entry {
@@ -29,7 +31,7 @@ fn file(name: &str, size: u64) -> Entry {
 }
 
 async fn listed(store: &message::Handle, path: &str) -> Vec<Entry> {
-    list(store, Path::new(path), user("N7LEM"), &node()).await.unwrap()
+    list(store, Path::new(path), user("N7LEM"), &home()).await.unwrap()
 }
 
 async fn made(store: &message::Handle, path: &str) -> Result<(), String> {
@@ -54,8 +56,8 @@ async fn a_directory_made_under_the_users_own_is_listed_in_the_one_above_it() {
     assert_eq!(listed(&store, "/N7LEM/NETS/HF").await, []);
     assert_eq!(listed(&store, "/").await, [dir("N7LEM"), dir("WX")]);
     let saved = Path::new("/N7LEM/SAVED");
-    assert_eq!(stat(&store, saved, user("N7LEM"), &node()).await.unwrap(), Kind::Dir);
-    assert!(matches!(stat(&store, saved, user("KZ2X"), &node()).await, Err(NotServed::NoSuchFile)));
+    assert_eq!(stat(&store, saved, user("N7LEM"), &home()).await.unwrap(), Kind::Dir);
+    assert!(matches!(stat(&store, saved, user("KZ2X"), &home()).await, Err(NotServed::NoSuchFile)));
 }
 
 #[tokio::test]
@@ -107,7 +109,7 @@ async fn a_message_moved_to_another_directory_is_named_by_its_number_there() {
     assert_eq!(listed(&store, "/N7LEM/SAVED").await, [file("1_x.txt", 121), file("2_x.txt", 119)]);
     let path = Path::new("/N7LEM/SAVED/2_x.txt");
     assert_eq!(
-        String::from_utf8(contents(&store, path, user("N7LEM"), &node()).await.unwrap()).unwrap(),
+        String::from_utf8(contents(&store, path, user("N7LEM"), &home()).await.unwrap()).unwrap(),
         "From: <w1aw@n7lem>\r\n\
          To: <n7lem@n7lem>\r\n\
          Subject: x\r\n\
@@ -149,7 +151,7 @@ async fn a_bulletin_filed_in_a_directory_the_user_made_is_served_there_and_to_no
     store.file(&[name("/WX/1")], &area("/N7LEM/SAVED"), user("N7LEM")).await.unwrap();
     assert_eq!(listed(&store, "/N7LEM/SAVED").await, [file("1_x.txt", 118)]);
     let path = Path::new("/N7LEM/SAVED/1_x.txt");
-    assert!(matches!(stat(&store, path, user("KZ2X"), &node()).await, Err(NotServed::NoSuchFile)));
+    assert!(matches!(stat(&store, path, user("KZ2X"), &home()).await, Err(NotServed::NoSuchFile)));
 }
 
 #[tokio::test]

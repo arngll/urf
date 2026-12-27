@@ -41,6 +41,7 @@ use unftp_core::auth::{
 use unftp_core::storage::{self, Fileinfo, Metadata, Permissions, StorageBackend};
 
 use internet_utils::files;
+use internet_utils::rfc822;
 use internet_utils::serve::MOST_UNREAD;
 use internet_utils::services;
 use messagesd_client::message::{self, Requester};
@@ -202,7 +203,7 @@ impl Metadata for Meta {
 #[derive(Clone)]
 pub(crate) struct Storage {
     messages: message::Handle,
-    node_id: station::Id,
+    home: rfc822::Station,
     /// The authenticated user, or `Anonymous` before `enter()` is called.
     requester: Requester,
     opened: SystemTime,
@@ -212,7 +213,7 @@ pub(crate) struct Storage {
 impl Debug for Storage {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
         f.debug_struct("Storage")
-            .field("node_id", &self.node_id)
+            .field("home", &self.home)
             .field("requester", &self.requester)
             .finish_non_exhaustive()
     }
@@ -221,11 +222,11 @@ impl Debug for Storage {
 impl Storage {
     fn new(
         messages: message::Handle,
-        node_id: station::Id,
+        home: rfc822::Station,
         opened: SystemTime,
         transfer: TaskTrackerToken,
     ) -> Self {
-        Self { messages, node_id, requester: Requester::Anonymous, opened, _transfer: transfer }
+        Self { messages, home, requester: Requester::Anonymous, opened, _transfer: transfer }
     }
 }
 
@@ -280,7 +281,7 @@ impl StorageBackend<User> for Storage {
         _user: &User,
         path: P,
     ) -> storage::Result<Self::Metadata> {
-        let kind = files::stat(&self.messages, path.as_ref(), self.requester, &self.node_id).await;
+        let kind = files::stat(&self.messages, path.as_ref(), self.requester, &self.home).await;
         Ok(Meta::of(kind.map_err(refused)?, self.opened))
     }
 
@@ -289,8 +290,7 @@ impl StorageBackend<User> for Storage {
         _user: &User,
         path: P,
     ) -> storage::Result<Vec<Fileinfo<PathBuf, Self::Metadata>>> {
-        let entries =
-            files::list(&self.messages, path.as_ref(), self.requester, &self.node_id).await;
+        let entries = files::list(&self.messages, path.as_ref(), self.requester, &self.home).await;
         Ok(entries
             .map_err(refused)?
             .into_iter()
@@ -307,7 +307,7 @@ impl StorageBackend<User> for Storage {
         path: P,
         start_pos: u64,
     ) -> storage::Result<Box<dyn tokio::io::AsyncRead + Send + Sync + Unpin>> {
-        let bytes = files::contents(&self.messages, path.as_ref(), self.requester, &self.node_id)
+        let bytes = files::contents(&self.messages, path.as_ref(), self.requester, &self.home)
             .await
             .map_err(refused)?;
         let start = usize::try_from(start_pos).unwrap_or(usize::MAX);
@@ -372,7 +372,7 @@ impl StorageBackend<User> for Storage {
         _user: &User,
         path: P,
     ) -> storage::Result<()> {
-        match files::stat(&self.messages, path.as_ref(), self.requester, &self.node_id).await {
+        match files::stat(&self.messages, path.as_ref(), self.requester, &self.home).await {
             Ok(files::Kind::Dir) => Ok(()),
             Err(error @ files::NotServed::Store(_)) => Err(refused(error)),
             Ok(files::Kind::File { .. }) | Err(_) => Err(refused(files::NotServed::NotADirectory)),
@@ -390,7 +390,7 @@ pub async fn serve(
     tls: Option<&TlsState>,
     passive_ports: PortRange,
     auth: auth::AuthService,
-    node_id: station::Id,
+    home: rfc822::Station,
     messages: message::Handle,
 ) -> Result<(), io::Error> {
     let transfers = TaskTracker::new();
@@ -398,7 +398,7 @@ pub async fn serve(
     let client = duplicate(&stream)?;
     let password_login = Mutex::new(PasswordLogin::new(auth, "FTP"));
     let auth = Auth { password_login, farewell };
-    let server = server(messages, node_id, auth, passive_ports, tls, transfers.clone())?;
+    let server = server(messages, home, auth, passive_ports, tls, transfers.clone())?;
     let served = tokio::select! {
         served = server.service(stream) => served.map_err(|e| io::Error::other(e.to_string())),
         Some(farewell) = closing.recv() => return hang_up(client, tls, farewell).await,
@@ -423,7 +423,7 @@ async fn hang_up(mut client: TcpStream, tls: Option<&TlsState>, farewell: &str) 
 
 fn server(
     messages: message::Handle,
-    node_id: station::Id,
+    home: rfc822::Station,
     auth: Auth,
     passive_ports: PortRange,
     tls: Option<&TlsState>,
@@ -431,7 +431,7 @@ fn server(
 ) -> Result<Server<Storage, User>, io::Error> {
     let server = ServerBuilder::with_user_detail_provider(
         Box::new(move || {
-            Storage::new(messages.clone(), node_id, SystemTime::now(), transfers.token())
+            Storage::new(messages.clone(), home.clone(), SystemTime::now(), transfers.token())
         }),
         Arc::new(UserProvider),
     )
@@ -490,6 +490,13 @@ mod tests {
 
     use super::*;
 
+    fn home() -> rfc822::Station {
+        rfc822::Station {
+            id: "N7LEM".parse().unwrap(),
+            charset: urf_mail::charset::Charset::default(),
+        }
+    }
+
     async fn seeded() -> Storage {
         seeded_for("N7LEM").await
     }
@@ -500,12 +507,7 @@ mod tests {
 
     fn storage_over(messages: message::Handle, call: &str) -> Storage {
         let opened = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_700_000_000);
-        let mut storage = Storage::new(
-            messages,
-            "N7LEM".parse::<station::Id>().unwrap(),
-            opened,
-            TaskTracker::new().token(),
-        );
+        let mut storage = Storage::new(messages, home(), opened, TaskTracker::new().token());
         StorageBackend::<User>::enter(
             &mut storage,
             &User { call: call.parse::<station::Callsign>().unwrap() },
@@ -583,10 +585,9 @@ mod tests {
         let mut client = TcpStream::connect(listener.local_addr().unwrap()).await.unwrap();
         let (near, _) = listener.accept().await.unwrap();
         client.write_all(b"USER G4KLX\r\nPASS hunter2\r\n").await.unwrap();
-        let node_id = "N7LEM".parse::<station::Id>().unwrap();
         let ports = PortRange::new(NonZeroU16::MIN, NonZeroU16::MAX).unwrap();
         let served =
-            serve(near, None, ports, users.auth, node_id, testkit::files::filed().client.messages);
+            serve(near, None, ports, users.auth, home(), testkit::files::filed().client.messages);
         let reaches_userd = async {
             assert_eq!(logins.recv().await.as_deref(), Some("LogIn"));
             tokio::time::pause();
@@ -618,9 +619,8 @@ mod tests {
         let listener = tokio::net::TcpListener::bind((LOCALHOST, 0)).await.unwrap();
         let client = TcpStream::connect(listener.local_addr().unwrap()).await.unwrap();
         let (near, _) = listener.accept().await.unwrap();
-        let node_id = "N7LEM".parse::<station::Id>().unwrap();
         let ports = PortRange::new(NonZeroU16::MIN, NonZeroU16::MAX).unwrap();
-        let served = serve(near, None, ports, users.auth, node_id, messages);
+        let served = serve(near, None, ports, users.auth, home(), messages);
         let start = tokio::time::Instant::now();
         let client = async move {
             let (heard, mut typed) = client.into_split();
@@ -669,9 +669,8 @@ mod tests {
         let mut client = TcpStream::connect(listener.local_addr().unwrap()).await.unwrap();
         let (near, _) = listener.accept().await.unwrap();
         client.write_all(b"USER K1ABC\r\nPASS hunter2\r\n").await.unwrap();
-        let node_id = "N7LEM".parse::<station::Id>().unwrap();
         let ports = PortRange::new(NonZeroU16::MIN, NonZeroU16::MAX).unwrap();
-        let served = serve(near, None, ports, away, node_id, messages);
+        let served = serve(near, None, ports, away, home(), messages);
         tokio::time::timeout(std::time::Duration::from_secs(10), served)
             .await
             .expect("the server hangs up")

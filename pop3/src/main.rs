@@ -4,13 +4,13 @@ use anyhow::Context as _;
 
 use internet_utils::handler::{Given, Handler};
 use internet_utils::serve::Connection;
-use internet_utils::services;
+use internet_utils::services::{self, Mail};
 use urf::stationd::lookup::Lookup;
 
 async fn converse(client: Connection, given: Given, lookup: Lookup) -> anyhow::Result<()> {
-    match tokio::try_join!(services::userd(&lookup), services::messagesd(&lookup)) {
-        Ok((users, messagesd)) => {
-            urf_pop3::serve(client, &users.auth, &given.station, &messagesd.messages).await?;
+    match services::mail(&given, &lookup).await {
+        Ok(Mail { home, users, messages }) => {
+            urf_pop3::serve(client, &users.auth, &home, &messages).await?;
         }
         Err(why) => {
             log::error!("POP3 {}: turned away: {:#}", given.remote, anyhow::Error::from(why));

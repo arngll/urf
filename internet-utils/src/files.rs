@@ -148,10 +148,10 @@ async fn file(
     messages: &message::Handle,
     header: &Header,
     requester: Requester,
-    node_id: &station::Id,
+    home: &rfc822::Station,
 ) -> Result<Kind, NotServed> {
     let body = messages.read_body(header.id, requester).await?;
-    let size = rfc822::size(header, &String::from_utf8_lossy(&body), node_id);
+    let size = rfc822::size(header, &body, home);
     Ok(Kind::File { size: size as u64, created: header.created })
 }
 
@@ -159,7 +159,7 @@ pub async fn stat(
     messages: &message::Handle,
     path: &Path,
     requester: Requester,
-    node_id: &station::Id,
+    home: &rfc822::Station,
 ) -> Result<Kind, NotServed> {
     match classify_path(path) {
         VPath::Root => Ok(Kind::Dir),
@@ -169,7 +169,7 @@ pub async fn stat(
         },
         VPath::Message(name) => {
             let header = header_at(messages, &name, requester).await?;
-            file(messages, &header, requester, node_id).await
+            file(messages, &header, requester, home).await
         }
         VPath::NotFound => Err(NotServed::NoSuchFile),
     }
@@ -179,7 +179,7 @@ pub async fn list(
     messages: &message::Handle,
     path: &Path,
     requester: Requester,
-    node_id: &station::Id,
+    home: &rfc822::Station,
 ) -> Result<Vec<Entry>, NotServed> {
     let area = match classify_path(path) {
         VPath::Root => return list_root(messages, requester).await,
@@ -197,7 +197,7 @@ pub async fn list(
         }
     };
     for types::Entry { name, header } in &filed {
-        match file(messages, header, requester, node_id).await {
+        match file(messages, header, requester, home).await {
             Ok(kind) => {
                 entries.push(Entry { name: urf_mail::file::name(name.number, header), kind });
             }
@@ -258,7 +258,7 @@ pub async fn contents(
     messages: &message::Handle,
     path: &Path,
     requester: Requester,
-    node_id: &station::Id,
+    home: &rfc822::Station,
 ) -> Result<Vec<u8>, NotServed> {
     let VPath::Message(name) = classify_path(path) else {
         return Err(NotServed::NoSuchFile);
@@ -266,8 +266,7 @@ pub async fn contents(
     let hdr = header_at(messages, &name, requester).await?;
     let body = messages.read_body(hdr.id, requester).await?;
     let attached = messages.read_attachments(&hdr, requester).await?;
-    let text = String::from_utf8_lossy(&body);
-    Ok(rfc822::render(&hdr, &text, &attached, node_id).into_bytes())
+    Ok(rfc822::render(&hdr, &body, &attached, home).into())
 }
 
 #[cfg(test)]

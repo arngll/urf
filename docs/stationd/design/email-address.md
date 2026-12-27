@@ -187,10 +187,10 @@ and the gateway read that back, so a reply reaches the same addressee.  A
 `%` without two hexadecimal digits after it makes the address no addressee.
 
 A message that the SMTP server accepts is a `Delivery`, whose
-destination is the same `Destination` that a header holds.  The server
-keeps the lines of a message as octets until the message is complete,
-because the character set of a body is named in the message's own
-headers.  A line may be up to 1 MiB long, which is far more than the 1000
+destination is the same `Destination` that a header holds.  The subject
+and the body are stored as the octets the client sent, once the body's
+base64 or quoted-printable is undone, and an encoded word in the subject
+stays one.  Only a body in HTML is converted, to plain text in UTF-8.  A line may be up to 1 MiB long, which is far more than the 1000
 octets of RFC 5321, because mail programs that put a paragraph on one
 line do pass that limit.  A longer line ends the connection.
 
@@ -230,7 +230,7 @@ larger message is answered 552.  Once the lines of a message pass the
 limit, the server keeps none of them, reads on to the final `.` and answers
 552.  This is a permanent failure, so the client does not send the message
 again.  `messagesd` can still find a message too large that the server took,
-because text in another character set may grow when it is converted to
+because HTML in another character set may grow when it is converted to
 UTF-8, and that is answered 552 too.
 
 ## A stored message as an email
@@ -263,15 +263,21 @@ all.  Such a file is given as `application/octet-stream`, and so is one
 whose type is `message` or `multipart`, because RFC 2046 does not allow
 base64 for these.
 
+Text that is ASCII or UTF-8 is declared as that, and any other text as the
+character set that `services.bbs.charset` names, with its octets unchanged
+([octets](../../design/octets.md)).  A subject in that character set is
+written as encoded words (RFC 2047), and the name of a file as RFC 2231 has
+it.  `imap` searches the text as those character sets decode it, so that a
+word matches in whichever of them it was written.
+
 The length of a file in base64 follows from its size, which is in the
 message's header.  `rfc822::size` uses this to give the size of the text
 without the files themselves, so that a list of a mailbox with its sizes
 reads each body but no attachment.
 
 The body does have to be read.  Its stored length is not the length that is
-sent: a character that is not UTF-8 is sent as U+FFFD, the header declares
-a character set only for a body that is not ASCII, and IMAP and POP3 end
-each line with CR LF.  `ftp` and `sftp` therefore read the body of every
+sent: the header declares a character set only for a body that is not
+ASCII, and IMAP and POP3 end each line with CR LF.  `ftp` and `sftp` therefore read the body of every
 message in a directory that a client lists, as `pop3` does at a login, and
 the size in the listing is the number of octets that reading the file
 gives.  A message that is gone by the time its body is read is left out of

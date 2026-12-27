@@ -6,8 +6,6 @@ use imap_next::imap_types::core::{AString, Charset};
 use imap_next::imap_types::datetime::NaiveDate;
 use imap_next::imap_types::search::SearchKey;
 use imap_next::imap_types::sequence::SequenceSet;
-use urf::station;
-use urf_mail::octets;
 
 use super::server::sequence_set_to_ranges;
 use super::session::MailboxMessage;
@@ -38,8 +36,8 @@ pub(super) struct Candidate<'a> {
     pub last_seq: u32,
     pub last_uid: u32,
     pub message: &'a MailboxMessage,
-    pub body: &'a str,
-    pub node_id: &'a station::Id,
+    pub body: &'a [u8],
+    pub home: &'a rfc822::Station,
 }
 
 impl Candidate<'_> {
@@ -93,7 +91,7 @@ impl Candidate<'_> {
 
     fn sized(&self, key: &SearchKey<'_>) -> Option<bool> {
         let (SearchKey::Larger(limit) | SearchKey::Smaller(limit)) = key else { return None };
-        let size = rfc822::size(&self.message.header, self.body, self.node_id);
+        let size = rfc822::size(&self.message.header, self.body, self.home);
         let limit = usize::try_from(*limit).unwrap_or(usize::MAX);
         Some(if matches!(key, SearchKey::Larger(_)) { size > limit } else { size < limit })
     }
@@ -108,7 +106,9 @@ impl Candidate<'_> {
             SearchKey::Header(name, text) => {
                 Some(self.field_contains(&String::from_utf8_lossy(name.as_ref()), text))
             }
-            SearchKey::Body(text) => Some(contains(self.body, text)),
+            SearchKey::Body(text) => {
+                Some(contains(&rfc822::decoded(self.body, &self.home.charset), text))
+            }
             SearchKey::Text(text) => Some(self.text_contains(text)),
             _ => None,
         }
@@ -121,20 +121,19 @@ impl Candidate<'_> {
     fn field(&self, name: &str) -> Option<String> {
         let header = &self.message.header;
         match name.to_ascii_lowercase().as_str() {
-            "from" => Some(rfc822::sender_address(&header.from, self.node_id)),
-            "to" => Some(rfc822::recipient_address(&header.dst, self.node_id)),
-            "subject" => Some(octets::lossy(&header.subject)),
+            "from" => Some(rfc822::sender_address(&header.from, &self.home.id)),
+            "to" => Some(rfc822::recipient_address(&header.dst, &self.home.id)),
+            "subject" => Some(rfc822::decoded_field(&header.subject, &self.home.charset)),
             "date" => Some(rfc822::date(header.created)),
-            "message-id" => Some(rfc822::message_id(header.id, self.node_id)),
+            "message-id" => Some(rfc822::message_id(header.id, &self.home.id)),
             _ => None,
         }
     }
 
     fn text_contains(&self, text: &AString<'_>) -> bool {
-        let header = &self.message.header;
-        contains(&octets::lossy(&header.subject), text)
-            || contains(&rfc822::headers(header, self.body, self.node_id), text)
-            || contains(self.body, text)
+        self.field_contains("Subject", text)
+            || contains(&rfc822::headers(&self.message.header, self.body, self.home), text)
+            || contains(&rfc822::decoded(self.body, &self.home.charset), text)
     }
 }
 
@@ -149,6 +148,6 @@ fn date(day: &NaiveDate) -> Option<jiff::civil::Date> {
 }
 
 fn contains(text: &str, wanted: &AString<'_>) -> bool {
-    let wanted = String::from_utf8_lossy(wanted.as_ref()).to_lowercase();
-    text.to_lowercase().contains(&wanted)
+    str::from_utf8(wanted.as_ref())
+        .is_ok_and(|wanted| text.to_lowercase().contains(&wanted.to_lowercase()))
 }

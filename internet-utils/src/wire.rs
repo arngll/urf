@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: ISC
 
+use bstr::ByteSlice as _;
 use tokio::io::{AsyncWrite, AsyncWriteExt};
 
 /// Write `text` as a dot-stuffed multi-line reply: each line
@@ -7,27 +8,27 @@ use tokio::io::{AsyncWrite, AsyncWriteExt};
 /// (RFC 5321 section 4.5.2, RFC 1939 section 3, RFC 3977 section 3.1.1).
 pub async fn write_dot_stuffed<W: AsyncWrite + Unpin>(
     w: &mut W,
-    text: &str,
+    text: &[u8],
 ) -> Result<(), std::io::Error> {
-    w.write_all(dot_stuffed(text).as_bytes()).await
+    w.write_all(&dot_stuffed(text)).await
 }
 
 /// `text` as a dot-stuffed multi-line reply, terminator included.
-pub fn dot_stuffed(text: &str) -> String {
-    let mut out = String::with_capacity(text.len() + 8);
+pub fn dot_stuffed(text: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(text.len() + 8);
     for line in text.lines() {
-        if line.starts_with('.') {
-            out.push('.');
+        if line.starts_with(b".") {
+            out.push(b'.');
         }
-        out.push_str(line);
-        out.push_str("\r\n");
+        out.extend_from_slice(line);
+        out.extend_from_slice(b"\r\n");
     }
-    out.push_str(".\r\n");
+    out.extend_from_slice(b".\r\n");
     out
 }
 
-pub fn crlf(text: &str) -> String {
-    text.replace("\r\n", "\n").replace('\n', "\r\n")
+pub fn crlf(text: &[u8]) -> Vec<u8> {
+    text.replace("\r\n", "\n").replace("\n", "\r\n")
 }
 
 #[derive(Debug, PartialEq, Eq, thiserror::Error)]
@@ -72,8 +73,8 @@ mod tests {
 
     #[test]
     fn a_leading_dot_is_doubled_and_a_lone_dot_ends_the_reply() {
-        assert_eq!(dot_stuffed("hello\r\n.hidden\nplain"), "hello\r\n..hidden\r\nplain\r\n.\r\n");
-        assert_eq!(dot_stuffed(""), ".\r\n");
+        assert_eq!(dot_stuffed(b"hello\r\n.hidden\nplain"), b"hello\r\n..hidden\r\nplain\r\n.\r\n");
+        assert_eq!(dot_stuffed(b""), b".\r\n");
     }
 
     #[test]

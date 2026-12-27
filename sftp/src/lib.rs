@@ -29,6 +29,7 @@ use messagesd_client::message::{self, Requester};
 use urf::station;
 
 use internet_utils::files;
+use internet_utils::rfc822;
 
 /// State for an open SFTP handle.
 enum OpenHandle {
@@ -41,7 +42,7 @@ enum OpenHandle {
 /// SFTP session handler backed by the BBS message store.
 pub struct SftpSession {
     messages: message::Handle,
-    node_id: station::Id,
+    home: rfc822::Station,
     /// Authenticated user.
     requester: Requester,
     /// Open handles, keyed by handle string.
@@ -76,12 +77,12 @@ impl SftpSession {
     /// Create a new SFTP session for the given authenticated user.
     pub fn new(
         messages: message::Handle,
-        node_id: station::Id,
+        home: rfc822::Station,
         operator: station::Callsign,
     ) -> Self {
         Self {
             messages,
-            node_id,
+            home,
             requester: Requester::User(operator),
             handles: HashMap::new(),
             next_handle: 0,
@@ -134,7 +135,7 @@ impl SftpSession {
     }
 
     async fn build_dir_entries(&self, path: &Path) -> Result<Vec<File>, StatusCode> {
-        let listed = files::list(&self.messages, path, self.requester, &self.node_id)
+        let listed = files::list(&self.messages, path, self.requester, &self.home)
             .await
             .map_err(|e| refused(&e))?;
         let here = [File::new(".", Self::dir_attrs()), File::new("..", Self::dir_attrs())];
@@ -145,7 +146,7 @@ impl SftpSession {
     }
 
     async fn path_attrs(&self, path: &Path) -> Result<FileAttributes, StatusCode> {
-        files::stat(&self.messages, path, self.requester, &self.node_id)
+        files::stat(&self.messages, path, self.requester, &self.home)
             .await
             .map(Self::attrs)
             .map_err(|e| refused(&e))
@@ -271,7 +272,7 @@ impl russh_sftp::server::Handler for SftpSession {
         }
 
         let data =
-            files::contents(&self.messages, Path::new(&filename), self.requester, &self.node_id)
+            files::contents(&self.messages, Path::new(&filename), self.requester, &self.home)
                 .await
                 .map_err(|e| refused(&e))?;
 
@@ -402,10 +403,17 @@ mod tests {
         assert_eq!((attrs.mtime, attrs.atime), (Some(1_700_000_000), Some(1_700_000_000)));
     }
 
+    fn home() -> rfc822::Station {
+        rfc822::Station {
+            id: "N7LEM".parse().unwrap(),
+            charset: urf_mail::charset::Charset::default(),
+        }
+    }
+
     async fn seeded() -> SftpSession {
         SftpSession::new(
             testkit::files::filed().client.messages,
-            "N7LEM".parse::<station::Id>().unwrap(),
+            home(),
             "N7LEM".parse::<station::Callsign>().unwrap(),
         )
     }
@@ -436,10 +444,8 @@ mod tests {
     #[tokio::test]
     async fn a_user_makes_and_removes_directories_and_moves_messages_and_deletes_none() {
         use russh_sftp::server::Handler;
-        let node_id = "N7LEM".parse::<station::Id>().unwrap();
         let sender = "W1AW".parse::<station::Callsign>().unwrap();
-        let mut session =
-            SftpSession::new(testkit::files::filed().client.messages, node_id, sender);
+        let mut session = SftpSession::new(testkit::files::filed().client.messages, home(), sender);
         for (path, answered) in [
             ("/W1AW/Saved", Ok(StatusCode::Ok)),
             ("/W1AW/Saved", Err(StatusCode::Failure)),
@@ -470,10 +476,9 @@ mod tests {
     #[tokio::test]
     async fn the_sent_directory_has_what_the_user_sent() {
         let messages = testkit::files::filed().client.messages;
-        let node_id = "N7LEM".parse::<station::Id>().unwrap();
         let mut sender = SftpSession::new(
             messages.clone(),
-            node_id,
+            home(),
             "W1AW".parse::<station::Callsign>().unwrap(),
         );
         let names = async |session: &SftpSession, path: &str| -> Vec<String> {
@@ -485,7 +490,7 @@ mod tests {
         assert_eq!(names(&sender, "/W1AW/SENT").await, [".", "..", "1_x.txt", "2_x.txt"]);
         assert_eq!(opened(&mut sender, "/W1AW/SENT/1_x.txt").await, Ok(()));
         let mut other =
-            SftpSession::new(messages, node_id, "N7LEM".parse::<station::Callsign>().unwrap());
+            SftpSession::new(messages, home(), "N7LEM".parse::<station::Callsign>().unwrap());
         assert_eq!(names(&other, "/N7LEM/SENT").await, [".", ".."]);
         assert_eq!(opened(&mut other, "/N7LEM/SENT/1_x.txt").await, Err(StatusCode::NoSuchFile));
     }
@@ -495,7 +500,7 @@ mod tests {
         use russh_sftp::server::Handler;
         let mut session = SftpSession::new(
             testkit::files::filed_with_an_attachment().client.messages,
-            "N7LEM".parse::<station::Id>().unwrap(),
+            home(),
             "N7LEM".parse::<station::Callsign>().unwrap(),
         );
         for (path, size) in [("/WX/1_x.txt", 118), ("/WX/2_x.txt", 480)] {

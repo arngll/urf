@@ -5,6 +5,7 @@
 use std::ops::ControlFlow;
 use std::time::Duration;
 
+use bstr::BString;
 use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt};
 
 use internet_utils::wire;
@@ -33,7 +34,7 @@ const TOO_MANY_FAILED: &str = "400 Too many failed logins";
 pub async fn serve<S>(
     stream: S,
     auth: &auth::AuthService,
-    node_id: &station::Id,
+    home: &rfc822::Station,
     messages: &messagesd_client::message::Handle,
 ) -> Result<(), Error>
 where
@@ -42,9 +43,9 @@ where
     let mut conn = Connection {
         clock: urf::time::Clock::system(),
         lines: Lines::new(stream, SILENCE),
-        session: Session::new(*node_id),
+        session: Session::new(home.id),
         password_login: PasswordLogin::new(auth.clone(), "NNTP"),
-        node_id,
+        home,
         messages,
         requester: Requester::Anonymous,
     };
@@ -67,7 +68,7 @@ struct Connection<'a, S> {
     lines: Lines<S>,
     session: Session,
     password_login: PasswordLogin,
-    node_id: &'a station::Id,
+    home: &'a rfc822::Station,
     messages: &'a messagesd_client::message::Handle,
     requester: Requester,
 }
@@ -196,13 +197,13 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Connection<'_, S> {
         group: &'a str,
     ) -> Result<Option<article::Article<'a>>, messagesd_client::Error> {
         let found = unless_absent(self.messages.read_body(header.id, self.requester).await)?;
-        Ok(found.map(|body| article::Article::new(header, group, self.node_id, &body)))
+        Ok(found.map(|body| article::Article::new(header, group, self.home, &body)))
     }
 
     async fn article(
         &self,
         id: message::Id,
-    ) -> Result<Option<(String, String)>, messagesd_client::Error> {
+    ) -> Result<Option<(String, BString)>, messagesd_client::Error> {
         let Some((header, group)) = self.header(id).await? else { return Ok(None) };
         let Some(article) = self.read_article(&header, &group).await? else { return Ok(None) };
         let files = self.messages.read_attachments(&header, self.requester).await?;
@@ -262,7 +263,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Connection<'_, S> {
             ArticleParts::Body => (222, "article"),
             ArticleParts::Status => (223, "article exists"),
         };
-        let msg_id_str = rfc822::message_id(id, self.node_id);
+        let msg_id_str = rfc822::message_id(id, &self.home.id);
         self.line(&format!("{status_code} {article_num} {msg_id_str} {text}")).await?;
         match parts {
             ArticleParts::Full => {
@@ -286,7 +287,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Connection<'_, S> {
             return Ok(self.line("430 No such article").await?);
         };
         let number = match listing {
-            Listing::Xhdr(_) => rfc822::message_id(id, self.node_id),
+            Listing::Xhdr(_) => rfc822::message_id(id, &self.home.id),
             _ => "0".to_owned(),
         };
         let line = self.listing_line(&number, &header, &group, listing).await;
@@ -350,14 +351,14 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Connection<'_, S> {
         let Posting { categories, message_id, subject, body, attachments, from } = posting;
         log::debug!("NNTP: POST to {categories:?} from {from:?} subject={subject:?}");
         let posted_at = self.clock.now();
-        let body = bytes::Bytes::from(body);
+        let body = bytes::Bytes::from(Vec::from(body));
         let mut answer = "240 Article posted successfully";
         let from = message::Originator::Station(from);
         for category in categories {
             let dst = message::Destination::Station { to: category, at: None };
             let bid = internet_utils::bid::of(
                 message::Origin::Nntp,
-                self.node_id,
+                &self.home.id,
                 &from,
                 &dst,
                 posted_at,
@@ -420,7 +421,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Connection<'_, S> {
         for hdr in headers {
             let Some(group) = groups::category(&hdr).and_then(Group::of) else { continue };
             if wildmat.matches(&group.name) {
-                self.line(&rfc822::message_id(hdr.id, self.node_id)).await?;
+                self.line(&rfc822::message_id(hdr.id, &self.home.id)).await?;
             }
         }
         Ok(self.dot().await?)
@@ -457,7 +458,7 @@ async fn fault<S: AsyncWrite + Unpin>(
 
 #[cfg(test)]
 mod tests {
-    use bstr::{BString, ByteSlice as _};
+    use bstr::ByteSlice as _;
 
     use super::*;
     use urf_mail::message::testing::{recipient, sender};
@@ -472,7 +473,7 @@ mod tests {
             session: Session::new(ts.my_id),
             requester: Requester::Anonymous,
             password_login: PasswordLogin::new(ts.users.auth.clone(), "NNTP"),
-            node_id: &ts.my_id,
+            home: &ts.home,
             messages: &ts.messagesd.messages,
         };
         conn.post(Posting {
@@ -501,7 +502,7 @@ mod tests {
             session: Session::new(ts.my_id),
             requester: Requester::Anonymous,
             password_login: PasswordLogin::new(ts.users.auth.clone(), "NNTP"),
-            node_id: &ts.my_id,
+            home: &ts.home,
             messages: &ts.messagesd.messages,
         };
         for second in [1_700_000_000, 1_700_000_060] {
@@ -544,14 +545,14 @@ mod tests {
             session: Session::new(ts.my_id),
             requester: Requester::Anonymous,
             password_login: PasswordLogin::new(ts.users.auth.clone(), "NNTP"),
-            node_id: &ts.my_id,
+            home: &ts.home,
             messages: &ts.messagesd.messages,
         };
         conn.post(Posting {
             categories: vec![recipient("WX")],
             message_id: None,
             subject: "Large".into(),
-            body: "a".repeat(67_108_865),
+            body: "a".repeat(67_108_865).into(),
             attachments: Vec::new(),
             from: sender("SYSOP"),
         })
@@ -582,7 +583,7 @@ mod tests {
             .write_all(b"GROUP bbs.wx\r\nARTICLE 1\r\nHEAD 1\r\nBODY 1\r\nQUIT\r\n")
             .await
             .unwrap();
-        serve(near, &ts.users.auth, &ts.my_id, &ts.messagesd.messages).await.unwrap();
+        serve(near, &ts.users.auth, &ts.home, &ts.messagesd.messages).await.unwrap();
         let mut said = String::new();
         tokio::io::AsyncReadExt::read_to_string(&mut client, &mut said).await.unwrap();
         let head = "From: <n7lem@n7lem>\r\n\
@@ -690,7 +691,7 @@ mod tests {
         let (near, mut client) = tokio::io::duplex(4096);
         client.write_all(b"QUIT\r\n").await.unwrap();
         let near = tokio::io::BufWriter::new(near);
-        serve(near, &ts.users.auth, &ts.my_id, &ts.messagesd.messages).await.unwrap();
+        serve(near, &ts.users.auth, &ts.home, &ts.messagesd.messages).await.unwrap();
         let mut said = String::new();
         tokio::io::AsyncReadExt::read_to_string(&mut client, &mut said).await.unwrap();
         assert_eq!(said, "200 N7LEM ubb NNTP server ready (posting ok)\r\n205 Goodbye\r\n");
@@ -701,7 +702,7 @@ mod tests {
         let (ts, _cancel) = testkit::messagesd::spawn_station();
         let (near, mut client) = tokio::io::duplex(4096);
         let start = tokio::time::Instant::now();
-        let served = serve(near, &ts.users.auth, &ts.my_id, &ts.messagesd.messages);
+        let served = serve(near, &ts.users.auth, &ts.home, &ts.messagesd.messages);
         let served = tokio::time::timeout(std::time::Duration::from_secs(3600), served)
             .await
             .expect("the server gives the client up");
@@ -724,7 +725,7 @@ mod tests {
             .await
             .unwrap();
         let asked = tokio::time::Instant::now();
-        serve(near, &users.auth, &ts.my_id, &ts.messagesd.messages).await.unwrap();
+        serve(near, &users.auth, &ts.home, &ts.messagesd.messages).await.unwrap();
         assert_eq!(asked.elapsed(), std::time::Duration::from_secs(5));
         let mut said = String::new();
         tokio::io::AsyncReadExt::read_to_string(&mut client, &mut said).await.unwrap();
@@ -747,7 +748,7 @@ mod tests {
         let (near, mut client) = tokio::io::duplex(4096);
         client.write_all(typed.as_bytes()).await.unwrap();
         let start = tokio::time::Instant::now();
-        serve(near, &ts.users.auth, &ts.my_id, &ts.messagesd.messages).await.unwrap();
+        serve(near, &ts.users.auth, &ts.home, &ts.messagesd.messages).await.unwrap();
         let mut said = String::new();
         tokio::io::AsyncReadExt::read_to_string(&mut client, &mut said).await.unwrap();
         (said, start.elapsed())
@@ -800,7 +801,7 @@ mod tests {
         let (near, mut client) = tokio::io::duplex(4096);
         let commands = b"AUTHINFO USER K1ABC\r\nAUTHINFO PASS hunter2\r\nQUIT\r\n";
         client.write_all(commands).await.unwrap();
-        serve(near, &away, &ts.my_id, &ts.messagesd.messages).await.unwrap();
+        serve(near, &away, &ts.home, &ts.messagesd.messages).await.unwrap();
         let mut said = String::new();
         tokio::io::AsyncReadExt::read_to_string(&mut client, &mut said).await.unwrap();
         assert_eq!(
@@ -828,7 +829,7 @@ mod tests {
         .concat();
         let (near, mut client) = tokio::io::duplex(4096);
         let messages = &ts.messagesd.messages;
-        let server = serve(near, &ts.users.auth, &ts.my_id, messages);
+        let server = serve(near, &ts.users.auth, &ts.home, messages);
         let client = async move {
             client.write_all(&commands).await.unwrap();
             let mut said = String::new();
@@ -1377,7 +1378,7 @@ mod tests {
         );
         ts.store.messages.create_message(personal, "Secret").unwrap();
         let (near, mut far) = tokio::io::duplex(4096);
-        let server = serve(near, &ts.users.auth, &ts.my_id, &ts.messagesd.messages);
+        let server = serve(near, &ts.users.auth, &ts.home, &ts.messagesd.messages);
         let client = async move {
             let commands = "STAT <1@n7lem>\r\nHEAD <1@n7lem>\r\nBODY <1@n7lem>\r\n\
                             ARTICLE <1@n7lem>\r\nXHDR Subject <1@n7lem>\r\nQUIT\r\n";

@@ -3,7 +3,7 @@
 use anyhow::Context as _;
 
 use internet_utils::handler::{Given, Handler, Opened};
-use internet_utils::services;
+use internet_utils::services::{self, Mail};
 use urf::stationd::lookup::Lookup;
 use urf_config::FtpConfig;
 
@@ -16,11 +16,10 @@ async fn converse(
     let Opened::Plain { stream, upgrade } = opened else {
         anyhow::bail!("an FTP client asks for TLS with AUTH TLS");
     };
-    match tokio::try_join!(services::userd(&lookup), services::messagesd(&lookup)) {
-        Ok((users, messagesd)) => {
+    match services::mail(&given, &lookup).await {
+        Ok(Mail { home, users, messages }) => {
             let ports = settings.passive_ports;
-            let (auth, messages) = (users.auth, messagesd.messages);
-            urf_ftp::serve(stream, upgrade.as_ref(), ports, auth, given.station, messages).await?;
+            urf_ftp::serve(stream, upgrade.as_ref(), ports, users.auth, home, messages).await?;
         }
         Err(why) => {
             log::error!("FTP {}: turned away: {:#}", given.remote, anyhow::Error::from(why));

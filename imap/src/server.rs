@@ -33,12 +33,11 @@ use imap_next::imap_types::sequence::{SeqOrUid, Sequence, SequenceSet};
 use imap_next::imap_types::status::{StatusDataItem, StatusDataItemName};
 use imap_next::server::{self, Event, Options, ResponseHandle, Server};
 use imap_next::stream::{self, Stream};
-use internet_utils::rfc822;
+use internet_utils::rfc822::{self, FileName};
 use tokio_util::either::Either;
 use urf::silence::unless_silent;
 use urf::station;
 use urf_mail::message::{self, Area};
-use urf_mail::octets;
 
 use internet_utils::serve;
 use messagesd_client::Refusal;
@@ -80,20 +79,20 @@ fn options() -> Options {
 pub async fn serve(
     connection: serve::Connection,
     auth: &auth::AuthService,
-    node_id: &station::Id,
+    home: &rfc822::Station,
     messages: &messagesd_client::message::Handle,
 ) -> Result<(), Error> {
     let mut stream = match connection {
         Either::Left(tcp) => Stream::insecure(tcp),
         Either::Right(secured) => Stream::tls(tokio_rustls::TlsStream::Server(secured)),
     };
-    let greeting = Greeting::ok(None, &format!("{node_id} IMAP4rev1 ready"))?.into_static();
+    let greeting = Greeting::ok(None, &format!("{} IMAP4rev1 ready", home.id))?.into_static();
     let mut conn = Connection {
         clock: urf::time::Clock::system(),
         server: Server::new(options(), greeting),
         session: Session::new(),
         password_login: PasswordLogin::new(auth.clone(), "IMAP"),
-        node_id,
+        home,
         messages,
     };
 
@@ -166,14 +165,14 @@ struct Connection<'a> {
     server: Server,
     session: Session,
     password_login: PasswordLogin,
-    node_id: &'a station::Id,
+    home: &'a rfc822::Station,
     messages: &'a messagesd_client::message::Handle,
 }
 
 type Tag = imap_next::imap_types::core::Tag<'static>;
 
 struct Content {
-    body: String,
+    body: Vec<u8>,
     files: Vec<Vec<u8>>,
 }
 
@@ -498,7 +497,7 @@ impl Connection<'_> {
                 false
             });
         let msg = &self.session.messages()[idx];
-        let mut items = build_fetch_response(msg, content.as_ref(), item_names, uid, self.node_id);
+        let mut items = build_fetch_response(msg, content.as_ref(), item_names, uid, self.home);
         if newly_seen && !item_names.contains(&FetchItem::Flags) {
             items.push(MessageDataItem::Flags(current_flags(msg)));
         }
@@ -525,11 +524,11 @@ impl Connection<'_> {
         Ok(Some(Content { body, files }))
     }
 
-    async fn body(&self, id: message::Id) -> Result<String, messagesd_client::Error> {
+    async fn body(&self, id: message::Id) -> Result<Vec<u8>, messagesd_client::Error> {
         self.messages
             .read_body(id, self.session.requester())
             .await
-            .map(|body| internet_utils::wire::crlf(&String::from_utf8_lossy(&body)))
+            .map(|body| internet_utils::wire::crlf(&body))
     }
 
     async fn search(
@@ -570,7 +569,7 @@ impl Connection<'_> {
         let needs_body = criteria.iter().any(search::needs_body);
         let mut ids = Vec::new();
         for (idx, message) in self.session.messages().iter().enumerate() {
-            let body = if needs_body { self.body(message.header.id).await? } else { String::new() };
+            let body = if needs_body { self.body(message.header.id).await? } else { Vec::new() };
             let seq = session::seq(idx);
             let candidate = search::Candidate {
                 seq,
@@ -578,7 +577,7 @@ impl Connection<'_> {
                 last_uid: self.session.max_value(true),
                 message,
                 body: &body,
-                node_id: self.node_id,
+                home: self.home,
             };
             if criteria.iter().all(|key| candidate.matches(key)) {
                 ids.push(if uid { message.uid } else { seq });
@@ -608,7 +607,7 @@ impl Connection<'_> {
                 unstored = true;
             }
             let msg = &self.session.messages()[idx];
-            let items = build_fetch_response(msg, None, &[FetchItem::Flags], uid, self.node_id);
+            let items = build_fetch_response(msg, None, &[FetchItem::Flags], uid, self.home);
             if response == StoreResponse::Answer
                 && let Ok(items) = Vec1::try_from(items)
             {
@@ -954,28 +953,28 @@ fn build_body_item(
     item: &BodyItem,
     header: &message::Header,
     content: &Content,
-    node_id: &station::Id,
+    home: &rfc822::Station,
 ) -> MessageDataItem<'static> {
     let Content { body, files } = content;
     match item {
-        BodyItem::Structure => MessageDataItem::Body(structure(header, body, |_| None)),
+        BodyItem::Structure => MessageDataItem::Body(structure(header, body, home, |_| None)),
         BodyItem::ExtensibleStructure => {
-            MessageDataItem::BodyStructure(structure(header, body, disposition))
+            MessageDataItem::BodyStructure(structure(header, body, home, disposition))
         }
         BodyItem::Rfc822Header => {
-            let headers = format!("{}\r\n", rfc822::headers(header, body, node_id));
+            let headers = format!("{}\r\n", rfc822::headers(header, body, home));
             MessageDataItem::Rfc822Header(string_to_nstring(&headers))
         }
         BodyItem::Rfc822 => {
-            let message = rfc822::render(header, body, files, node_id);
-            MessageDataItem::Rfc822(string_to_nstring(&message))
+            let message = rfc822::render(header, body, files, home);
+            MessageDataItem::Rfc822(octets_to_nstring(message.into()))
         }
         BodyItem::Rfc822Text => {
-            let text = rfc822::text(header, body, files, node_id);
-            MessageDataItem::Rfc822Text(string_to_nstring(&text))
+            let text = rfc822::text(header, body, files, home);
+            MessageDataItem::Rfc822Text(octets_to_nstring(text.into()))
         }
         BodyItem::Section { section, partial, .. } => {
-            let data = section_text(section.as_ref(), header, content, node_id)
+            let data = section_text(section.as_ref(), header, content, home)
                 .map(|text| literal(octets(text, *partial)));
             MessageDataItem::BodyExt {
                 section: section.clone(),
@@ -988,10 +987,11 @@ fn build_body_item(
 
 fn structure(
     header: &message::Header,
-    body: &str,
+    body: &[u8],
+    home: &rfc822::Station,
     extension: impl Fn(&rfc822::Part) -> Option<SinglePartExtensionData<'static>>,
 ) -> BodyStructure<'static> {
-    let parts = rfc822::parts(header, body);
+    let parts = rfc822::parts(header, body, home);
     let mut bodies: Vec<BodyStructure<'static>> =
         parts.iter().map(|part| part_structure(part, extension(part))).collect();
     if header.attachments.is_empty() {
@@ -1009,7 +1009,7 @@ fn part_structure(
     extension_data: Option<SinglePartExtensionData<'static>>,
 ) -> BodyStructure<'static> {
     let upper = |text: &str| istring(&text.to_ascii_uppercase());
-    let charset = part.charset.map(|name| (istring("CHARSET"), upper(name)));
+    let charset = part.charset.as_ref().map(|name| (istring("CHARSET"), upper(name)));
     let specific = if part.media_type == "text" {
         SpecificFields::Text {
             subtype: upper(&part.subtype),
@@ -1034,11 +1034,10 @@ fn part_structure(
 }
 
 fn disposition(part: &rfc822::Part) -> Option<SinglePartExtensionData<'static>> {
-    let name = part.file_name.as_deref()?;
-    let file_name = if name.is_ascii() {
-        (istring("FILENAME"), istring(name))
-    } else {
-        (istring("FILENAME*"), istring(&rfc822::extended_value(name)))
+    let file_name = match part.file_name.as_ref()? {
+        FileName::Text(name) if name.is_ascii() => (istring("FILENAME"), istring(name)),
+        FileName::Text(name) => (istring("FILENAME*"), istring(&rfc822::extended_value(name))),
+        FileName::Extended(value) => (istring("FILENAME*"), istring(value)),
     };
     let disposition = Some((istring("ATTACHMENT"), vec![file_name]));
     let tail = Some(Disposition { disposition, tail: None });
@@ -1049,26 +1048,26 @@ fn section_text(
     section: Option<&Section<'_>>,
     header: &message::Header,
     content: &Content,
-    node_id: &station::Id,
-) -> Option<String> {
+    home: &rfc822::Station,
+) -> Option<Vec<u8>> {
     let Content { body, files } = content;
-    let headers = &rfc822::headers(header, body, node_id);
+    let headers = &rfc822::headers(header, body, home);
     match section {
-        None => Some(rfc822::render(header, body, files, node_id)),
-        Some(Section::Header(None)) => Some(format!("{headers}\r\n")),
+        None => Some(rfc822::render(header, body, files, home).into()),
+        Some(Section::Header(None)) => Some(format!("{headers}\r\n").into()),
         Some(Section::HeaderFields(None, names)) => {
-            Some(header_fields(headers, |name| names_field(names, name)))
+            Some(header_fields(headers, |name| names_field(names, name)).into())
         }
         Some(Section::HeaderFieldsNot(None, names)) => {
-            Some(header_fields(headers, |name| !names_field(names, name)))
+            Some(header_fields(headers, |name| !names_field(names, name)).into())
         }
-        Some(Section::Text(None)) => Some(rfc822::text(header, body, files, node_id)),
+        Some(Section::Text(None)) => Some(rfc822::text(header, body, files, home).into()),
         Some(Section::Part(part)) => {
             rfc822::contents(body, files).nth(part_index(part)?).map(Cow::into_owned)
         }
         Some(Section::Mime(part)) if !header.attachments.is_empty() => {
-            let parts = rfc822::parts(header, body);
-            Some(format!("{}\r\n", parts.get(part_index(part)?)?.fields()))
+            let parts = rfc822::parts(header, body, home);
+            Some(format!("{}\r\n", parts.get(part_index(part)?)?.fields()).into())
         }
         Some(_) => None,
     }
@@ -1098,12 +1097,11 @@ fn header_fields(headers: &str, wanted: impl Fn(&str) -> bool) -> String {
     kept
 }
 
-fn octets(text: String, partial: Option<(u32, NonZeroU32)>) -> Vec<u8> {
-    let bytes = text.into_bytes();
-    let Some((origin, count)) = partial else { return bytes };
+fn octets(text: Vec<u8>, partial: Option<(u32, NonZeroU32)>) -> Vec<u8> {
+    let Some((origin, count)) = partial else { return text };
     let origin = usize::try_from(origin).unwrap_or(usize::MAX);
     let count = usize::try_from(count.get()).unwrap_or(usize::MAX);
-    bytes.into_iter().skip(origin).take(count).collect()
+    text.into_iter().skip(origin).take(count).collect()
 }
 
 fn build_fetch_response(
@@ -1111,7 +1109,7 @@ fn build_fetch_response(
     content: Option<&Content>,
     items: &[FetchItem],
     uid_mode: bool,
-    node_id: &station::Id,
+    home: &rfc822::Station,
 ) -> Vec<MessageDataItem<'static>> {
     let mut result = Vec::new();
 
@@ -1124,20 +1122,20 @@ fn build_fetch_response(
                 result.push(MessageDataItem::Flags(current_flags(msg)));
             }
             FetchItem::Envelope => {
-                result.push(build_envelope(msg, node_id));
+                result.push(build_envelope(msg, home));
             }
             FetchItem::InternalDate => {
                 result.extend(build_internal_date(msg));
             }
             FetchItem::Rfc822Size => {
                 result.extend(content.map(|content| {
-                    let size = rfc822::size(&msg.header, &content.body, node_id);
+                    let size = rfc822::size(&msg.header, &content.body, home);
                     MessageDataItem::Rfc822Size(u32::try_from(size).unwrap_or(u32::MAX))
                 }));
             }
             FetchItem::Body(item) => {
                 result.extend(
-                    content.map(|content| build_body_item(item, &msg.header, content, node_id)),
+                    content.map(|content| build_body_item(item, &msg.header, content, home)),
                 );
             }
         }
@@ -1194,14 +1192,13 @@ fn current_flags(msg: &MailboxMessage) -> Vec<FlagFetch<'static>> {
     flags
 }
 
-fn build_envelope(msg: &MailboxMessage, node_id: &station::Id) -> MessageDataItem<'static> {
-    let from_addr = envelope_from(&msg.header.from, node_id);
-    let to_addr = envelope_to(&msg.header.dst, node_id);
+fn build_envelope(msg: &MailboxMessage, home: &rfc822::Station) -> MessageDataItem<'static> {
+    let from_addr = envelope_from(&msg.header.from, &home.id);
+    let to_addr = envelope_to(&msg.header.dst, &home.id);
     let date = string_to_nstring(&rfc822::date(msg.header.created));
-    let subject =
-        rfc822::field_value(&rfc822::subject(&octets::lossy(&msg.header.subject)), "Subject");
-    let subject = string_to_nstring(&subject);
-    let message_id = string_to_nstring(&rfc822::message_id(msg.header.id, node_id));
+    let subject = rfc822::subject(&msg.header.subject, &home.charset);
+    let subject = string_to_nstring(&rfc822::field_value(&subject, "Subject"));
+    let message_id = string_to_nstring(&rfc822::message_id(msg.header.id, &home.id));
 
     MessageDataItem::Envelope(Envelope {
         date,
@@ -1258,6 +1255,11 @@ fn string_to_nstring(s: &str) -> NString<'static> {
     NString(Some(istring(s)))
 }
 
+fn octets_to_nstring(octets: Vec<u8>) -> NString<'static> {
+    let text = String::from_utf8(octets);
+    NString(Some(text.map_or_else(|e| literal(e.into_bytes()), |text| istring(&text))))
+}
+
 fn istring(text: &str) -> IString<'static> {
     IString::try_from(text.to_owned()).unwrap_or_else(|_| {
         // Fall back to literal for strings that can't be quoted.
@@ -1303,7 +1305,7 @@ mod tests {
             server: Server::new(options(), Greeting::ok(None, "ready").unwrap()),
             session: Session::new(),
             password_login: PasswordLogin::new(ts.users.auth.clone(), "IMAP"),
-            node_id: &ts.my_id,
+            home: &ts.home,
             messages: &ts.messagesd.messages,
         };
         conn.session.authenticate(urf::station::testing::who(call), login);
@@ -1387,7 +1389,7 @@ mod tests {
         let mut client = tokio::net::TcpStream::connect(at).await.unwrap();
         let (near, _) = listener.accept().await.unwrap();
         client.write_all(b"a LOGIN G4KLX hunter2\r\n").await.unwrap();
-        let served = serve(Either::Left(near), &users.auth, &ts.my_id, &ts.messagesd.messages);
+        let served = serve(Either::Left(near), &users.auth, &ts.home, &ts.messagesd.messages);
         let reaches_userd = async {
             assert_eq!(logins.recv().await.as_deref(), Some("LogIn"));
             tokio::time::pause();
@@ -1415,7 +1417,7 @@ mod tests {
         let mut client = tokio::net::TcpStream::connect(at).await.unwrap();
         let (near, _) = listener.accept().await.unwrap();
         let start = tokio::time::Instant::now();
-        let served = serve(Either::Left(near), &ts.users.auth, &ts.my_id, &ts.messagesd.messages);
+        let served = serve(Either::Left(near), &ts.users.auth, &ts.home, &ts.messagesd.messages);
         let falls_silent = async {
             let mut greeting = [0u8; READY.len()];
             client.read_exact(&mut greeting).await.unwrap();
@@ -1445,7 +1447,7 @@ mod tests {
         let typed = "a LOGIN K1ABC wrong\r\n".repeat(count) + then;
         client.write_all(typed.as_bytes()).await.unwrap();
         let start = tokio::time::Instant::now();
-        serve(Either::Left(near), &ts.users.auth, &ts.my_id, &ts.messagesd.messages).await.unwrap();
+        serve(Either::Left(near), &ts.users.auth, &ts.home, &ts.messagesd.messages).await.unwrap();
         let mut said = String::new();
         client.read_to_string(&mut said).await.unwrap();
         (said, start.elapsed())
@@ -1487,7 +1489,7 @@ mod tests {
         let mut client = tokio::net::TcpStream::connect(at).await.unwrap();
         let (near, _) = listener.accept().await.unwrap();
         client.write_all(b"a LOGIN K1ABC hunter2\r\n").await.unwrap();
-        let served = serve(Either::Left(near), &away, &ts.my_id, &ts.messagesd.messages);
+        let served = serve(Either::Left(near), &away, &ts.home, &ts.messagesd.messages);
         tokio::time::timeout(std::time::Duration::from_secs(10), served)
             .await
             .expect("the server hangs up")
@@ -1877,7 +1879,7 @@ mod tests {
         let at = listener.local_addr().unwrap();
         let mut client = tokio::net::TcpStream::connect(at).await.unwrap();
         let (near, _) = listener.accept().await.unwrap();
-        let served = serve(Either::Left(near), &ts.users.auth, &ts.my_id, &ts.messagesd.messages);
+        let served = serve(Either::Left(near), &ts.users.auth, &ts.home, &ts.messagesd.messages);
         let client = async move {
             client.write_all(typed).await.unwrap();
             let mut said = String::new();
@@ -2153,8 +2155,11 @@ mod tests {
         )
     }
 
-    fn node() -> station::Id {
-        "N7LEM".parse().unwrap()
+    fn home() -> rfc822::Station {
+        rfc822::Station {
+            id: "N7LEM".parse().unwrap(),
+            charset: urf_mail::charset::Charset::default(),
+        }
     }
 
     fn test_msg(id: u32) -> MailboxMessage {
@@ -2318,14 +2323,14 @@ mod tests {
     #[test]
     fn build_fetch_uid_only() {
         let msg = test_msg(42);
-        let items = build_fetch_response(&msg, None, &[FetchItem::Uid], false, &node());
+        let items = build_fetch_response(&msg, None, &[FetchItem::Uid], false, &home());
         assert_eq!(items, vec![MessageDataItem::Uid(NonZeroU32::new(42).unwrap())]);
     }
 
     #[test]
     fn build_fetch_flags() {
         let msg = test_msg(10);
-        let items = build_fetch_response(&msg, None, &[FetchItem::Flags], false, &node());
+        let items = build_fetch_response(&msg, None, &[FetchItem::Flags], false, &home());
         assert_eq!(items, vec![MessageDataItem::Flags(vec![])]);
     }
 
@@ -2335,7 +2340,7 @@ mod tests {
             let mut msg = test_msg(10);
             msg.header.created = created.parse().unwrap();
             let items =
-                build_fetch_response(&msg, None, &[FetchItem::InternalDate], false, &node());
+                build_fetch_response(&msg, None, &[FetchItem::InternalDate], false, &home());
             format!("{items:?}")
         };
         assert_eq!(dated("2026-12-17T01:34:05.678Z"), "[InternalDate(2026-12-17T01:34:05+00:00)]");
@@ -2346,7 +2351,7 @@ mod tests {
     fn build_fetch_uid_mode_always_includes_uid() {
         let msg = test_msg(42);
         // Request only flags, but uid_mode=true should append UID.
-        let items = build_fetch_response(&msg, None, &[FetchItem::Flags], true, &node());
+        let items = build_fetch_response(&msg, None, &[FetchItem::Flags], true, &home());
         assert_eq!(
             items,
             vec![
@@ -2359,7 +2364,7 @@ mod tests {
     #[test]
     fn build_fetch_envelope_fields() {
         let msg = test_msg(10);
-        let items = build_fetch_response(&msg, None, &[FetchItem::Envelope], false, &node());
+        let items = build_fetch_response(&msg, None, &[FetchItem::Envelope], false, &home());
         let address = |mailbox| Address {
             name: NString(None),
             adl: NString(None),

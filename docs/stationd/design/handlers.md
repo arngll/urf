@@ -119,15 +119,17 @@ the station socket.
 | `telnet` | the node or the service that the port is for, whether SRP is offered, and whether a caller who proves nothing may transmit | what each service runs | `userd`, and TTY-Link |
 | `ssh` | the path of the host key, and the node or service that the port is for or the operator who may log in | what each service runs | `userd`, and TTY-Link |
 | `smtp` | the addresses | whether the station has an Internet mail gateway (`isp`) | `userd`, `messagesd` |
-| `pop3` | the addresses | nothing | `userd`, `messagesd` |
-| `nntp` | the addresses | nothing | `userd`, `messagesd` |
-| `imap` | the addresses | nothing | `userd`, `messagesd` |
-| `ftp` | the addresses, and the range of passive ports | nothing | `userd`, `messagesd` |
+| `pop3` | the addresses | the character set of mail from the air (`services.bbs.charset`) | `userd`, `messagesd` |
+| `nntp` | the addresses | the character set of mail from the air (`services.bbs.charset`) | `userd`, `messagesd` |
+| `imap` | the addresses | the character set of mail from the air (`services.bbs.charset`) | `userd`, `messagesd` |
+| `ftp` | the addresses, and the range of passive ports | the character set of mail from the air (`services.bbs.charset`) | `userd`, `messagesd` |
 | `relay` | the addresses | whether the station has a BBS, and the forwarding partners | `userd`, `messagesd` and packetd |
 | `finger` | the addresses | nothing | `userd` |
 
 `smtp` needs to know of the gateway because it accepts mail for an
-Internet address only if there is one to send it.  `relay` runs a
+Internet address only if there is one to send it.  `pop3`, `nntp`, `imap`
+and `ftp` give a message as an email, whose header has to name the
+character set of its text ([octets](../../design/octets.md)).  `relay` runs a
 forwarding session with the client, and the settings of that session are
 in the partner's `forward_remote` block.  `messagesd` knows the partners
 too, and routes what `smtp` and `nntp` hand it without being told of them.
@@ -237,8 +239,8 @@ stationd holds the socket of each service open while the service is down
 seconds, the handler sends its protocol's reply for a service that is not
 available, closes the connection, and logs the reason.  The replies are
 `421` in SMTP and FTP, `-ERR` in POP3, `* BYE` in IMAP and `400` in NNTP.
-`smtp` does the same if it cannot read the file that `URF_CONFIG` names,
-and `relay`, which has no such reply, hangs up.
+They do the same if they cannot read the file that `URF_CONFIG` names.
+`relay`, which has no such reply, hangs up.
 
 `relay` asks `userd` the question, and hangs up without a word if there
 is no answer.  If `messagesd` is away it hangs up once the client has

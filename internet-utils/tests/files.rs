@@ -3,10 +3,12 @@
 use std::path::Path;
 
 use internet_utils::files::{Entry, Kind, NotServed, contents, list, stat};
+use internet_utils::rfc822::Station;
 use messagesd::test_util::Served;
 use messagesd_client::message::{self, Requester};
 use testkit::files::{filed, stored};
 use urf::station;
+use urf_mail::charset::Charset;
 use urf_mail::message::{Id, Type};
 
 fn seeded() -> Served {
@@ -21,8 +23,8 @@ fn user(call: &str) -> Requester {
     Requester::User(call.parse::<station::Callsign>().unwrap())
 }
 
-fn node() -> station::Id {
-    "N7LEM".parse().unwrap()
+fn home() -> Station {
+    Station { id: "N7LEM".parse().unwrap(), charset: Charset::default() }
 }
 
 fn dir(name: &str) -> Entry {
@@ -34,7 +36,7 @@ fn file(name: &str, size: u64) -> Entry {
 }
 
 async fn listed(store: &message::Handle, path: &str, requester: Requester) -> Vec<Entry> {
-    list(store, Path::new(path), requester, &node()).await.unwrap()
+    list(store, Path::new(path), requester, &home()).await.unwrap()
 }
 
 #[tokio::test]
@@ -77,8 +79,8 @@ async fn a_bulletin_area_whose_bulletins_are_all_killed_is_no_directory() {
     store.kill_message(Id(2), Requester::Station).await.unwrap();
     assert_eq!(listed(&store, "/", ANYONE).await, []);
     let wx = Path::new("/WX");
-    assert!(matches!(list(&store, wx, ANYONE, &node()).await, Err(NotServed::NotADirectory)));
-    assert!(matches!(stat(&store, wx, ANYONE, &node()).await, Err(NotServed::NoSuchFile)));
+    assert!(matches!(list(&store, wx, ANYONE, &home()).await, Err(NotServed::NotADirectory)));
+    assert!(matches!(stat(&store, wx, ANYONE, &home()).await, Err(NotServed::NoSuchFile)));
 }
 
 #[tokio::test]
@@ -128,13 +130,13 @@ async fn another_users_sent_area_and_what_is_in_it_do_not_exist() {
     for requester in [ANYONE, user("N7LEM")] {
         let sent = Path::new("/W1AW/SENT");
         assert!(matches!(
-            list(&store, sent, requester, &node()).await,
+            list(&store, sent, requester, &home()).await,
             Err(NotServed::NotADirectory)
         ));
         for path in ["/W1AW/SENT", "/W1AW/SENT/1_x.txt", "/W1AW/SENT/2_x.txt"] {
             assert!(
                 matches!(
-                    stat(&store, Path::new(path), requester, &node()).await,
+                    stat(&store, Path::new(path), requester, &home()).await,
                     Err(NotServed::NoSuchFile)
                 ),
                 "{path}"
@@ -148,7 +150,7 @@ async fn a_sent_file_is_served_to_its_sender() {
     let store = seeded().client.messages;
     let path = Path::new("/W1AW/SENT/3_x.txt");
     assert_eq!(
-        String::from_utf8(contents(&store, path, user("W1AW"), &node()).await.unwrap()).unwrap(),
+        String::from_utf8(contents(&store, path, user("W1AW"), &home()).await.unwrap()).unwrap(),
         "From: <w1aw@n7lem>\r\n\
          To: <n7lem@n7lem>\r\n\
          Subject: x\r\n\
@@ -158,7 +160,7 @@ async fn a_sent_file_is_served_to_its_sender() {
          hello"
     );
     assert_eq!(
-        stat(&store, path, user("W1AW"), &node()).await.unwrap(),
+        stat(&store, path, user("W1AW"), &home()).await.unwrap(),
         Kind::File { size: 119, created: jiff::Timestamp::UNIX_EPOCH }
     );
 }
@@ -169,7 +171,7 @@ async fn a_message_or_an_unknown_path_is_not_a_directory() {
     for path in ["/WX/1_x.txt", "/nonexistent", "/K1ABC", "/N7LEM", "/WX/NE", "/WX/x.txt"] {
         assert!(
             matches!(
-                list(&store, Path::new(path), ANYONE, &node()).await,
+                list(&store, Path::new(path), ANYONE, &home()).await,
                 Err(NotServed::NotADirectory)
             ),
             "{path}"
@@ -182,19 +184,19 @@ async fn stat_says_a_directory_a_message_file_or_no_such_file() {
     let store = seeded().client.messages;
     for path in ["/", "/WX", "/wx", "/N7LEM", "/N7LEM/SENT"] {
         assert_eq!(
-            stat(&store, Path::new(path), user("N7LEM"), &node()).await.unwrap(),
+            stat(&store, Path::new(path), user("N7LEM"), &home()).await.unwrap(),
             Kind::Dir,
             "{path}"
         );
     }
     assert_eq!(
-        stat(&store, Path::new("/WX/1_x.txt"), ANYONE, &node()).await.unwrap(),
+        stat(&store, Path::new("/WX/1_x.txt"), ANYONE, &home()).await.unwrap(),
         Kind::File { size: 118, created: jiff::Timestamp::UNIX_EPOCH }
     );
     for path in ["/nonexistent", "/N7LEM", "/K1ABC", "/SENT", "/WX/NE"] {
         assert!(
             matches!(
-                stat(&store, Path::new(path), ANYONE, &node()).await,
+                stat(&store, Path::new(path), ANYONE, &home()).await,
                 Err(NotServed::NoSuchFile)
             ),
             "{path}"
@@ -203,7 +205,7 @@ async fn stat_says_a_directory_a_message_file_or_no_such_file() {
 }
 
 async fn refusal_of(path: &str, requester: Requester) -> String {
-    contents(&seeded().client.messages, Path::new(path), requester, &node())
+    contents(&seeded().client.messages, Path::new(path), requester, &home())
         .await
         .unwrap_err()
         .to_string()
@@ -230,7 +232,7 @@ async fn contents_are_the_message_rendered_for_the_station() {
     let store = seeded().client.messages;
     let bulletin = Path::new("/WX/1_x.txt");
     assert_eq!(
-        String::from_utf8(contents(&store, bulletin, ANYONE, &node()).await.unwrap()).unwrap(),
+        String::from_utf8(contents(&store, bulletin, ANYONE, &home()).await.unwrap()).unwrap(),
         "From: <w1aw@n7lem>\r\n\
          To: <wx@n7lem>\r\n\
          Subject: x\r\n\
@@ -240,7 +242,7 @@ async fn contents_are_the_message_rendered_for_the_station() {
          weather"
     );
     assert!(matches!(
-        contents(&store, Path::new("/WX"), ANYONE, &node()).await,
+        contents(&store, Path::new("/WX"), ANYONE, &home()).await,
         Err(NotServed::NoSuchFile)
     ));
 }

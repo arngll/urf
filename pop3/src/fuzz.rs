@@ -14,6 +14,6 @@ pub fn pop3(data: &[u8]) {
     let mut session = crate::Session::new(node());
     let _ = session.on_connect();
     for line in lines(data) {
-        let _ = session.process_line(&String::from_utf8_lossy(line));
+        let _ = session.process_line(line);
     }
 }

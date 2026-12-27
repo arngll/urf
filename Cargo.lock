@@ -2727,6 +2727,7 @@ name = "internet-utils"
 version = "0.1.0"
 dependencies = [
  "async-trait",
+ "bstr",
  "bytes",
  "encodify",
  "futures-util",
@@ -7583,6 +7584,7 @@ name = "urf-isp"
 version = "0.1.0"
 dependencies = [
  "base64 0.23.1",
+ "bstr",
  "bytes",
  "futures-util",
  "internet-utils",
@@ -7633,6 +7635,7 @@ name = "urf-nntp"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bstr",
  "bytes",
  "internet-utils",
  "jiff",
@@ -7656,6 +7659,7 @@ name = "urf-pop3"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bstr",
  "internet-utils",
  "jiff",
  "log",
@@ -7740,6 +7744,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "base64 0.23.1",
+ "bstr",
  "bytes",
  "internet-utils",
  "jiff",

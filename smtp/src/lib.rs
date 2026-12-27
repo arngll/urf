@@ -45,7 +45,7 @@ pub(crate) enum Response {
         to: Vec<message::Destination>,
         message_id: Option<String>,
         subject: message::Subject,
-        body: String,
+        body: BString,
         attachments: Vec<urf_mail::Attachment>,
     },
     /// Close the connection.
@@ -87,8 +87,7 @@ impl Session {
 
     /// Process one line of input from the client.
     pub(crate) fn process_line(&mut self, line: &(impl AsRef<[u8]> + ?Sized)) -> Vec<Response> {
-        let octets = line.as_ref();
-        let line = &String::from_utf8_lossy(octets);
+        let line = line.as_ref();
         match std::mem::replace(&mut self.state, State::Ready) {
             state @ (State::Init | State::Ready | State::MailFrom(_) | State::RcptTo { .. }) => {
                 self.state = state;
@@ -96,15 +95,18 @@ impl Session {
             }
             State::AuthUser => self.handle_auth_user(line),
             State::AuthPass(username) => Self::handle_auth_pass(&username, line),
-            State::Data { from, to, message } => self.handle_data_line(from, to, message, octets),
+            State::Data { from, to, message } => self.handle_data_line(from, to, message, line),
         }
     }
 
-    fn command(&mut self, line: &str) -> Vec<Response> {
+    fn command(&mut self, line: &[u8]) -> Vec<Response> {
         use smtp_proto::Error;
         let mut receiver = smtp_proto::request::receiver::RequestReceiver::default();
-        let bytes = format!("{line}\r\n");
-        match receiver.ingest(&mut bytes.as_bytes().iter()) {
+        if !line.is_utf8() {
+            return vec![Response::Reply("501 Syntax error in parameters or arguments".into())];
+        }
+        let bytes = [line, b"\r\n"].concat();
+        match receiver.ingest(&mut bytes.iter()) {
             Ok(request) => self.on_request(request),
             Err(Error::NeedsMoreData { .. }) => Vec::new(),
             Err(Error::UnknownCommand) => vec![Response::Reply("500 Unknown command".into())],
@@ -146,7 +148,7 @@ impl Session {
                 vec![Response::Reply("503 Bad sequence of commands".into())]
             }
             Request::Auth { mechanism: _, initial_response } if !initial_response.is_empty() => {
-                self.handle_auth_user(&initial_response)
+                self.handle_auth_user(initial_response.as_bytes())
             }
             Request::Auth { .. } => {
                 self.state = State::AuthUser;
@@ -235,10 +237,10 @@ impl Session {
         }
     }
 
-    fn handle_auth_user(&mut self, line: &str) -> Vec<Response> {
+    fn handle_auth_user(&mut self, line: &[u8]) -> Vec<Response> {
         use base64::Engine;
         let Some(decoded) = base64::engine::general_purpose::STANDARD
-            .decode(line.trim())
+            .decode(line.trim_ascii())
             .ok()
             .and_then(|b| String::from_utf8(b).ok())
         else {
@@ -250,10 +252,10 @@ impl Session {
         vec![Response::Reply("334 UGFzc3dvcmQ6".into())]
     }
 
-    fn handle_auth_pass(username: &str, line: &str) -> Vec<Response> {
+    fn handle_auth_pass(username: &str, line: &[u8]) -> Vec<Response> {
         use base64::Engine;
         let Some(password) = base64::engine::general_purpose::STANDARD
-            .decode(line.trim())
+            .decode(line.trim_ascii())
             .ok()
             .and_then(|b| String::from_utf8(b).ok())
         else {
@@ -348,6 +350,7 @@ use std::borrow::Cow;
 use std::ops::ControlFlow;
 use std::time::Duration;
 
+use bstr::{BString, ByteSlice as _};
 use tokio::io::{AsyncRead, AsyncWrite};
 use winnow::ascii::Caseless;
 use winnow::error::ContextError;
@@ -454,7 +457,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Connection<'_, S> {
                 Response::StoreMessage { from, to, message_id, subject, body, attachments } => {
                     log::debug!("SMTP: message from {from} to {to:?} subject={subject:?}");
                     let received_at = self.clock.now();
-                    let body = bytes::Bytes::copy_from_slice(body.as_bytes());
+                    let body = bytes::Bytes::copy_from_slice(body);
                     let from = message::Originator::from(from);
                     let deliveries = to.iter().map(|recipient| {
                         let bid = internet_utils::bid::of(
@@ -909,7 +912,7 @@ mod tests {
                 to: vec![urf_mail::message::testing::station("W1AW", "")],
                 message_id: None,
                 subject: "Large".into(),
-                body: "a".repeat(67_108_865),
+                body: "a".repeat(67_108_865).into(),
                 attachments: Vec::new(),
             }])
             .await

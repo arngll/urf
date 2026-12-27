@@ -321,7 +321,7 @@ async fn deliver_inbound(
             dst: routing.dst,
             bid: Some(bid),
             subject: email.subject.clone(),
-            body: bytes::Bytes::copy_from_slice(email.body.as_bytes()),
+            body: bytes::Bytes::copy_from_slice(&email.body),
             attachments: email.attachments.clone(),
         };
         match forward.receive_from_internet(delivery).await {
@@ -579,7 +579,7 @@ fn isp_bid(email: &ReceivedEmail, recipient: impl AsRef<[u8]>) -> message::Bid {
         email.from.as_bytes(),
         recipient.as_ref(),
         &email.subject,
-        email.body.as_bytes(),
+        &email.body,
     ];
     for attachment in &email.attachments {
         parts.extend([&attachment.name, attachment.content_type.as_bytes(), &attachment.data[..]]);
@@ -932,8 +932,8 @@ mod tests {
         assert_eq!(
             delivered,
             [urf_mail::Delivery {
-                bid: message::Bid::new("ISP_DQVRFZSA"),
-                body: bytes::Bytes::from(format!("café\n{}", "a".repeat(5000))),
+                bid: message::Bid::new("ISP_WEPC5K6P"),
+                body: bytes::Bytes::from([b"caf\xe9\n".as_slice(), &[b'a'; 5000]].concat()),
                 ..over_tls()
             }]
         );

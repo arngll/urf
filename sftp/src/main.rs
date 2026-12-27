@@ -5,6 +5,7 @@ use std::path::PathBuf;
 use anyhow::Context as _;
 use tokio::net::UnixStream;
 
+use internet_utils::rfc822;
 use urf::station;
 use urf::stationd::Socket;
 use urf::stationd::lookup::Service;
@@ -31,8 +32,9 @@ async fn main() -> anyhow::Result<()> {
     let messagesd =
         station.lookup().find(Service::Messagesd).await.context("cannot find messagesd")?;
     let messages = messagesd_client::Client::at(&messagesd).messages;
+    let home = rfc822::Station { id: config.station.id, charset: config.mail_charset() };
     log::info!("SFTP for {user}");
-    let sftp = SftpSession::new(messages, config.station.id, *user.operator());
+    let sftp = SftpSession::new(messages, home, *user.operator());
     urf_sftp::serve(sftp, channel).await?;
     Ok(())
 }

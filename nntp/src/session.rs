@@ -11,6 +11,7 @@
 //! XOVER, HDR, XHDR, NEWNEWS, NEWGROUPS, DATE, POST, AUTHINFO USER/PASS,
 //! CAPABILITIES, HELP, MODE READER, QUIT.
 
+use bstr::BString;
 use internet_utils::MOST_COPIES;
 use internet_utils::wire::{IncomingMessage, TooLarge};
 use jiff::Timestamp;
@@ -64,7 +65,7 @@ pub(crate) struct Posting {
     pub categories: Vec<message::Recipient>,
     pub message_id: Option<String>,
     pub subject: message::Subject,
-    pub body: String,
+    pub body: BString,
     pub attachments: Vec<urf_mail::Attachment>,
     pub from: message::Sender,
 }
@@ -246,8 +247,10 @@ impl Session {
             return Vec::new();
         }
 
-        let line = String::from_utf8_lossy(line);
-        let (cmd, rest) = internet_utils::serve::command_and_args(&line);
+        let Ok(line) = str::from_utf8(line) else {
+            return vec![Response::Reply("501 Syntax error: a command is ASCII".into())];
+        };
+        let (cmd, rest) = internet_utils::serve::command_and_args(line);
         let (arg1, arg2) = rest.split_once(' ').unwrap_or((rest, ""));
 
         self.session_command(&cmd, arg1, arg2, now)

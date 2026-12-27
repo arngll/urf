@@ -2,36 +2,36 @@
 
 //! NNTP article formatting — converts BBS messages to RFC 3977 articles.
 
+use bstr::BString;
 use internet_utils::rfc822;
 use internet_utils::wire;
-use urf::station;
-use urf_mail::{message, octets};
+use urf_mail::message;
 
 pub(crate) struct Article<'a> {
     header: &'a message::Header,
     group_name: &'a str,
-    node_id: &'a station::Id,
-    body: String,
+    home: &'a rfc822::Station,
+    body: Vec<u8>,
 }
 
 impl<'a> Article<'a> {
     pub(crate) fn new(
         header: &'a message::Header,
         group_name: &'a str,
-        node_id: &'a station::Id,
+        home: &'a rfc822::Station,
         stored_body: &[u8],
     ) -> Self {
-        let mut body = wire::crlf(&String::from_utf8_lossy(stored_body));
+        let mut body = wire::crlf(stored_body);
         let ends_the_article = header.attachments.is_empty();
-        if ends_the_article && !body.is_empty() && !body.ends_with("\r\n") {
-            body.push_str("\r\n");
+        if ends_the_article && !body.is_empty() && !body.ends_with(b"\r\n") {
+            body.extend_from_slice(b"\r\n");
         }
-        Self { header, group_name, node_id, body }
+        Self { header, group_name, home, body }
     }
 
     /// Format article headers only.
     pub(crate) fn headers(&self) -> String {
-        let Self { header, group_name, node_id, body } = self;
+        let Self { header, group_name, home, body } = self;
         format!(
             "{}\
              Newsgroups: {}\r\n\
@@ -40,18 +40,18 @@ impl<'a> Article<'a> {
              Message-ID: {}\r\n\
              Lines: {}\r\n\
              {}",
-            rfc822::from(&header.from, node_id),
+            rfc822::from(&header.from, &home.id),
             group_name,
-            rfc822::subject(&octets::lossy(&header.subject)),
+            rfc822::subject(&header.subject, &home.charset),
             rfc822::date(header.created),
-            rfc822::message_id(header.id, node_id),
+            rfc822::message_id(header.id, &home.id),
             self.lines(),
-            rfc822::content_fields(header, body, node_id),
+            rfc822::content_fields(header, body, home),
         )
     }
 
-    pub(crate) fn text(&self, files: &[Vec<u8>]) -> String {
-        rfc822::text(self.header, &self.body, files, self.node_id)
+    pub(crate) fn text(&self, files: &[Vec<u8>]) -> BString {
+        rfc822::text(self.header, &self.body, files, self.home)
     }
 
     /// Format an XOVER line for a message.
@@ -73,11 +73,11 @@ impl<'a> Article<'a> {
     }
 
     fn size(&self) -> usize {
-        rfc822::size_with_fields(&self.headers(), self.header, &self.body, self.node_id)
+        rfc822::size_with_fields(&self.headers(), self.header, &self.body, self.home)
     }
 
     fn lines(&self) -> usize {
-        rfc822::lines(self.header, &self.body, self.node_id)
+        rfc822::lines(self.header, &self.body, self.home)
     }
 }
 
@@ -85,8 +85,11 @@ impl<'a> Article<'a> {
 mod tests {
     use super::*;
 
-    fn node(call: &str) -> station::Id {
-        call.parse().unwrap()
+    fn home() -> rfc822::Station {
+        rfc822::Station {
+            id: "N7LEM".parse().unwrap(),
+            charset: urf_mail::charset::Charset::default(),
+        }
     }
 
     fn make_header(id: message::Id, category: &str) -> message::Header {
@@ -104,7 +107,7 @@ mod tests {
     fn an_article_names_its_group_and_its_message_id() {
         let header = make_header(message::Id(42), "WX");
         assert_eq!(
-            Article::new(&header, "bbs.wx", &node("N7LEM"), b"Rain\nWind").headers(),
+            Article::new(&header, "bbs.wx", &home(), b"Rain\nWind").headers(),
             "From: <n7lem@n7lem>\r\n\
              Newsgroups: bbs.wx\r\n\
              Subject: Weather Report\r\n\
@@ -118,7 +121,7 @@ mod tests {
     fn an_overview_line_is_tab_separated() {
         let header = make_header(message::Id(42), "WX");
         assert_eq!(
-            Article::new(&header, "bbs.wx", &node("N7LEM"), b"Rain\nWind").overview_line("42"),
+            Article::new(&header, "bbs.wx", &home(), b"Rain\nWind").overview_line("42"),
             "42\tWeather Report\t<n7lem@n7lem>\tTue, 14 Nov 2023 22:13:20 +0000\t\
              <42@n7lem>\t\t153\t2"
         );
@@ -128,7 +131,7 @@ mod tests {
     fn an_article_counts_the_line_break_after_its_last_line_whether_it_was_stored_or_not() {
         let header = make_header(message::Id(42), "WX");
         let bytes =
-            |stored: &[u8]| Article::new(&header, "bbs.wx", &node("N7LEM"), stored).field(":bytes");
+            |stored: &[u8]| Article::new(&header, "bbs.wx", &home(), stored).field(":bytes");
         assert_eq!(bytes(b"Rain\nWind"), "153");
         assert_eq!(bytes(b"Rain\nWind\n"), "153");
         assert_eq!(bytes(b""), "141");

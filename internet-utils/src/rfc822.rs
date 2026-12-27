@@ -2,26 +2,40 @@
 
 use std::borrow::Cow;
 
+use bstr::{BString, ByteSlice as _};
 use encodify::base64::MIME;
 use encodify::hex::PERCENT;
+use encodify::qp::Q_TEXT;
+use encodify::rfc2047;
 use jiff::Timestamp;
-use mail_builder::headers::Header;
 use mail_builder::headers::address::Address;
 use mail_builder::headers::content_type::ContentType;
 use mail_builder::headers::date::Date;
 use mail_builder::headers::message_id::MessageId;
+use mail_builder::headers::raw::Raw;
 use mail_builder::headers::text::Text;
-use mail_parser::MessageParser;
+use mail_builder::headers::{Header, HeaderType};
+use mail_parser::decoders::charsets;
+use mail_parser::decoders::html::html_to_text;
+use mail_parser::{HeaderName, MessageParser, MessagePart, PartKind};
 use mime_guess::Mime;
-use winnow::combinator::terminated;
+use winnow::ascii::multispace0;
+use winnow::combinator::{alt, delimited, preceded, repeat, separated_pair, terminated};
 use winnow::error::ContextError;
 use winnow::prelude::*;
-use winnow::token::take_while;
+use winnow::token::{self, none_of, take_till, take_while};
 
 use urf::station;
-use urf_mail::{message, octets};
+use urf_mail::charset::Charset;
+use urf_mail::message;
 
 use crate::percent;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Station {
+    pub id: station::Id,
+    pub charset: Charset,
+}
 
 fn address(word: impl AsRef<[u8]>, node_id: &station::Id) -> String {
     format!("{}@{}", local_part_for(word), node_id.to_string().to_ascii_lowercase())
@@ -49,7 +63,7 @@ pub fn local_part(addr: &str) -> &str {
 pub struct Content {
     pub message_id: Option<String>,
     pub subject: message::Subject,
-    pub body: String,
+    pub body: BString,
     pub attachments: Vec<urf_mail::Attachment>,
 }
 
@@ -69,7 +83,7 @@ impl Content {
         Self {
             message_id: None,
             subject: message::Subject::default(),
-            body: String::from_utf8_lossy(raw.as_ref()).replace("\r\n", "\n"),
+            body: raw.as_ref().replace("\r\n", "\n").into(),
             attachments: Vec::new(),
         }
     }
@@ -77,12 +91,12 @@ impl Content {
     pub fn of(message: &mail_parser::Message<'_>) -> Self {
         Self {
             message_id: message.message_id().map(str::to_owned),
-            subject: message.subject().unwrap_or_default().into(),
-            body: message
-                .text_bodies()
-                .map(|text| text.replace("\r\n", "\n"))
-                .collect::<Vec<_>>()
-                .join("\n"),
+            subject: message
+                .headers()
+                .get(HeaderName::Subject)
+                .map(|field| unfolded(field.raw_value()).trim_ascii().into())
+                .unwrap_or_default(),
+            body: bstr::join("\n", message.text_body().filter_map(text_of)).into(),
             attachments: message
                 .root()
                 .parts()
@@ -94,13 +108,64 @@ impl Content {
     }
 }
 
-fn attachment(index: usize, part: mail_parser::MessagePart<'_>) -> urf_mail::Attachment {
-    let name = part.attachment_name().map_or_else(|| format!("attachment_{index}"), str::to_owned);
+fn unfolded(value: &[u8]) -> Vec<u8> {
+    value.replace("\r\n", "").replace("\n", "")
+}
+
+fn text_of(part: MessagePart<'_>) -> Option<Vec<u8>> {
+    let text = match part.kind() {
+        PartKind::Text => part.decoded(),
+        PartKind::Html => html_to_text(&part.text()?).into_bytes().into(),
+        _ => return None,
+    };
+    Some(text.replace("\r\n", "\n"))
+}
+
+fn attachment(index: usize, part: MessagePart<'_>) -> urf_mail::Attachment {
+    let name = file_name(part).unwrap_or_else(|| format!("attachment_{index}").into_bytes());
     let content_type = match part.content_type().and_then(|ct| Some((ct.ctype(), ct.subtype()?))) {
         Some((kind, sub)) => format!("{kind}/{sub}"),
-        None => mime_guess::from_path(&name).first_or_octet_stream().to_string(),
+        None => mime_guess::from_path(name.to_path_lossy()).first_or_octet_stream().to_string(),
     };
     urf_mail::Attachment::new(name.into(), content_type, part.decoded().into_owned())
+}
+
+fn file_name(part: MessagePart<'_>) -> Option<Vec<u8>> {
+    let disposition = part.content_disposition().and_then(|field| field.attribute("filename"));
+    let content_type = part.content_type().and_then(|field| field.attribute("name"));
+    octets_of_parameter(part, HeaderName::ContentDisposition, "filename")
+        .or_else(|| disposition.map(|name| name.as_bytes().to_vec()))
+        .or_else(|| octets_of_parameter(part, HeaderName::ContentType, "name"))
+        .or_else(|| content_type.map(|name| name.as_bytes().to_vec()))
+}
+
+fn octets_of_parameter(
+    part: MessagePart<'_>,
+    field: HeaderName<'_>,
+    wanted: &str,
+) -> Option<Vec<u8>> {
+    let value = part.headers().get(field)?.raw_value();
+    if value.is_utf8() {
+        return None;
+    }
+    let mut input = value;
+    let parameters: winnow::Result<Vec<(&[u8], Vec<u8>)>> =
+        preceded(take_till(0.., b';'), repeat(0.., parameter)).parse_next(&mut input);
+    let mut parameters = parameters.ok()?.into_iter();
+    parameters
+        .find(|(name, _)| name.eq_ignore_ascii_case(wanted.as_bytes()))
+        .map(|(_, value)| value)
+}
+
+fn parameter<'a>(input: &mut &'a [u8]) -> winnow::Result<(&'a [u8], Vec<u8>)> {
+    let name = take_while(1.., |octet: u8| octet.is_ascii_graphic() && !b"=;".contains(&octet));
+    let quoted =
+        delimited(b'"', repeat(0.., alt((preceded(b'\\', token::any), none_of(b'"')))), b'"');
+    let bare = take_till(1.., |octet: u8| octet == b';' || octet.is_ascii_whitespace());
+    let value = alt((quoted, bare.map(<[u8]>::to_vec)));
+    let equals = (multispace0, b'=', multispace0);
+    preceded((multispace0, b';', multispace0), separated_pair(name, equals, value))
+        .parse_next(input)
 }
 
 /// The operator that an address names, if its local part is a callsign.
@@ -141,8 +206,40 @@ fn one_line(text: &str) -> String {
     text.replace(['\r', '\n', '\t'], " ")
 }
 
-pub fn subject(text: &str) -> String {
-    field("Subject", &Text::new(text))
+pub fn decoded<'a>(text: &'a [u8], charset: &Charset) -> Cow<'a, str> {
+    charsets::decode(charset.label(text).as_bytes(), text)
+}
+
+pub fn decoded_field(value: &[u8], charset: &Charset) -> String {
+    let text = decoded(value, charset);
+    rfc2047::decode_text(text.as_bytes(), charsets::decode_append).into_owned()
+}
+
+pub fn subject(text: &[u8], charset: &Charset) -> String {
+    field("Subject", &subject_value(text, charset))
+}
+
+pub fn subject_value<'a>(text: &'a [u8], charset: &Charset) -> HeaderType<'a> {
+    match text.to_str() {
+        Ok(text) => Text::new(text).into(),
+        Err(_) => Raw::new(encoded_words(text, charset)).into(),
+    }
+}
+
+fn encoded_words(text: &[u8], charset: &Charset) -> String {
+    const LONGEST: usize = 76 - "Subject: ".len();
+    let room = LONGEST - "=?".len() - charset.as_str().len() - "?Q??=".len();
+    let mut words = Vec::new();
+    let mut word = String::new();
+    for encoded in text.iter().map(|octet| Q_TEXT.encode_byte(*octet)) {
+        if word.len() + encoded.len() > room {
+            words.push(std::mem::take(&mut word));
+        }
+        word.push_str(encoded);
+    }
+    words.push(word);
+    let words = words.iter().map(|word| format!("=?{charset}?Q?{word}?="));
+    words.collect::<Vec<_>>().join(" ")
 }
 
 pub fn sender_address(from: &message::Originator, node_id: &station::Id) -> String {
@@ -172,39 +269,61 @@ pub fn date(at: Timestamp) -> String {
 }
 
 #[derive(Debug, PartialEq, Eq)]
+pub enum FileName {
+    Text(String),
+    Extended(String),
+}
+
+impl FileName {
+    pub fn new(name: &[u8], charset: &Charset) -> Self {
+        match name.to_str() {
+            Ok(name) => Self::Text(name.to_owned()),
+            Err(_) => Self::Extended(format!("{charset}''{}", PERCENT.encode(name))),
+        }
+    }
+
+    pub fn disposition(&self) -> HeaderType<'_> {
+        match self {
+            Self::Text(name) => {
+                ContentType::new("attachment").attribute("filename", name.as_str()).into()
+            }
+            Self::Extended(value) => Raw::new(format!("attachment; filename*={value}")).into(),
+        }
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
 pub struct Part {
     pub media_type: String,
     pub subtype: String,
-    pub charset: Option<&'static str>,
-    pub file_name: Option<String>,
+    pub charset: Option<String>,
+    pub file_name: Option<FileName>,
     pub transfer_encoding: &'static str,
     pub size: usize,
     pub lines: usize,
 }
 
 impl Part {
-    fn text(body: &str) -> Self {
-        let (charset, transfer_encoding) =
-            if body.is_ascii() { ("us-ascii", "7bit") } else { ("utf-8", "8bit") };
+    fn text(body: &[u8], charset: &Charset) -> Self {
         Self {
             media_type: "text".to_owned(),
             subtype: "plain".to_owned(),
-            charset: Some(charset),
+            charset: Some(charset.label(body).to_owned()),
             file_name: None,
-            transfer_encoding,
+            transfer_encoding: if body.is_ascii() { "7bit" } else { "8bit" },
             size: body.len(),
             lines: body.lines().count(),
         }
     }
 
-    fn file(file: &message::Attachment) -> Self {
+    fn file(file: &message::Attachment, charset: &Charset) -> Self {
         const OCTETS_PER_LINE: usize = 57;
         let (media_type, subtype) = media_type(&file.content_type);
         Self {
             media_type,
             subtype,
             charset: None,
-            file_name: Some(octets::lossy(&file.name)),
+            file_name: Some(FileName::new(&file.name, charset)),
             transfer_encoding: "base64",
             size: MIME.encoded_len(file.size),
             lines: file.size.div_ceil(OCTETS_PER_LINE),
@@ -213,11 +332,10 @@ impl Part {
 
     pub fn fields(&self) -> String {
         let Self { media_type, subtype, transfer_encoding, .. } = self;
-        let charset = self.charset.map(|name| format!("; charset={name}")).unwrap_or_default();
-        let disposition = self.file_name.as_deref().map(|name| {
-            let attachment = ContentType::new("attachment").attribute("filename", name);
-            field("Content-Disposition", &attachment)
-        });
+        let charset =
+            self.charset.as_ref().map(|name| format!("; charset={name}")).unwrap_or_default();
+        let disposition =
+            self.file_name.as_ref().map(|name| field("Content-Disposition", &name.disposition()));
         format!(
             "Content-Type: {media_type}/{subtype}{charset}\r\n\
              {}\
@@ -243,24 +361,25 @@ pub fn extended_value(text: &str) -> String {
     format!("UTF-8''{}", PERCENT.encode(text))
 }
 
-pub fn parts(header: &message::Header, body: &str) -> Vec<Part> {
-    std::iter::once(Part::text(body)).chain(header.attachments.iter().map(Part::file)).collect()
+pub fn parts(header: &message::Header, body: &[u8], home: &Station) -> Vec<Part> {
+    std::iter::once(Part::text(body, &home.charset)).chain(files(header, home)).collect()
 }
 
-pub fn contents<'a>(body: &'a str, files: &'a [Vec<u8>]) -> impl Iterator<Item = Cow<'a, str>> {
-    std::iter::once(Cow::from(body)).chain(files.iter().map(|file| MIME.encode(file).into()))
+pub fn contents<'a>(body: &'a [u8], files: &'a [Vec<u8>]) -> impl Iterator<Item = Cow<'a, [u8]>> {
+    let files = files.iter().map(|file| MIME.encode(file).into_bytes().into());
+    std::iter::once(Cow::from(body)).chain(files)
 }
 
 fn boundary(id: message::Id, node_id: &station::Id) -> String {
     format!("=_{id}_{}", node_id.to_string().to_ascii_lowercase())
 }
 
-pub fn content_fields(header: &message::Header, body: &str, node_id: &station::Id) -> String {
+pub fn content_fields(header: &message::Header, body: &[u8], home: &Station) -> String {
     const VERSION: &str = "MIME-Version: 1.0\r\n";
-    let text = Part::text(body);
+    let text = Part::text(body, &home.charset);
     if !header.attachments.is_empty() {
-        let mixed =
-            ContentType::new("multipart/mixed").attribute("boundary", boundary(header.id, node_id));
+        let mixed = ContentType::new("multipart/mixed")
+            .attribute("boundary", boundary(header.id, &home.id));
         return format!(
             "{VERSION}{}Content-Transfer-Encoding: {}\r\n",
             field("Content-Type", &mixed),
@@ -270,66 +389,64 @@ pub fn content_fields(header: &message::Header, body: &str, node_id: &station::I
     if body.is_ascii() { String::new() } else { format!("{VERSION}{}", text.fields()) }
 }
 
-pub fn headers(header: &message::Header, body: &str, node_id: &station::Id) -> String {
+pub fn headers(header: &message::Header, body: &[u8], home: &Station) -> String {
     [
-        from(&header.from, node_id),
-        to(&header.dst, node_id),
-        subject(&octets::lossy(&header.subject)),
+        from(&header.from, &home.id),
+        to(&header.dst, &home.id),
+        subject(&header.subject, &home.charset),
         field("Date", &Date::new(header.created.as_second())),
-        field("Message-ID", &MessageId::new(message_id_atom(header.id, node_id))),
-        content_fields(header, body, node_id),
+        field("Message-ID", &MessageId::new(message_id_atom(header.id, &home.id))),
+        content_fields(header, body, home),
     ]
     .concat()
 }
 
-pub fn text(
-    header: &message::Header,
-    body: &str,
-    files: &[Vec<u8>],
-    node_id: &station::Id,
-) -> String {
+pub fn text(header: &message::Header, body: &[u8], files: &[Vec<u8>], home: &Station) -> BString {
     if header.attachments.is_empty() {
-        return body.to_owned();
+        return body.into();
     }
-    let boundary = boundary(header.id, node_id);
-    let mut text = String::new();
-    for (part, content) in parts(header, body).iter().zip(contents(body, files)) {
-        text += &format!("--{boundary}\r\n{}\r\n{content}\r\n", part.fields());
+    let boundary = boundary(header.id, &home.id);
+    let mut text = Vec::new();
+    for (part, content) in parts(header, body, home).iter().zip(contents(body, files)) {
+        text.extend_from_slice(format!("--{boundary}\r\n{}\r\n", part.fields()).as_bytes());
+        text.extend_from_slice(&content);
+        text.extend_from_slice(b"\r\n");
     }
-    text + &format!("--{boundary}--\r\n")
+    text.extend_from_slice(format!("--{boundary}--\r\n").as_bytes());
+    text.into()
 }
 
-pub fn render(
-    header: &message::Header,
-    body: &str,
-    files: &[Vec<u8>],
-    node_id: &station::Id,
-) -> String {
-    format!("{}\r\n{}", headers(header, body, node_id), text(header, body, files, node_id))
+pub fn render(header: &message::Header, body: &[u8], files: &[Vec<u8>], home: &Station) -> BString {
+    let headers = headers(header, body, home);
+    [headers.as_bytes(), b"\r\n", &text(header, body, files, home)].concat().into()
 }
 
-pub fn size(header: &message::Header, body: &str, node_id: &station::Id) -> usize {
-    size_with_fields(&headers(header, body, node_id), header, body, node_id)
+pub fn size(header: &message::Header, body: &[u8], home: &Station) -> usize {
+    size_with_fields(&headers(header, body, home), header, body, home)
 }
 
 pub fn size_with_fields(
     fields: &str,
     header: &message::Header,
-    body: &str,
-    node_id: &station::Id,
+    body: &[u8],
+    home: &Station,
 ) -> usize {
-    let encoded: usize = header.attachments.iter().map(|file| Part::file(file).size).sum();
-    let text = text_with_empty_files(header, body, node_id);
+    let encoded: usize = files(header, home).map(|file| file.size).sum();
+    let text = text_with_empty_files(header, body, home);
     fields.len() + "\r\n".len() + text.len() + encoded
 }
 
-pub fn lines(header: &message::Header, body: &str, node_id: &station::Id) -> usize {
-    let encoded: usize = header.attachments.iter().map(|file| Part::file(file).lines).sum();
-    text_with_empty_files(header, body, node_id).lines().count() + encoded
+pub fn lines(header: &message::Header, body: &[u8], home: &Station) -> usize {
+    let encoded: usize = files(header, home).map(|file| file.lines).sum();
+    text_with_empty_files(header, body, home).lines().count() + encoded
 }
 
-fn text_with_empty_files(header: &message::Header, body: &str, node_id: &station::Id) -> String {
-    text(header, body, &vec![Vec::new(); header.attachments.len()], node_id)
+fn files(header: &message::Header, home: &Station) -> impl Iterator<Item = Part> {
+    header.attachments.iter().map(|file| Part::file(file, &home.charset))
+}
+
+fn text_with_empty_files(header: &message::Header, body: &[u8], home: &Station) -> BString {
+    text(header, body, &vec![Vec::new(); header.attachments.len()], home)
 }
 
 #[cfg(test)]
@@ -392,7 +509,7 @@ mod tests {
     fn a_message_with_an_attachment_renders_as_its_text_and_then_the_file() {
         let header = with_files(&[("map.bin", "application/octet-stream", 2)]);
         assert_eq!(
-            render(&header, "Hello world", &[vec![1, 2]], &node()),
+            render(&header, b"Hello world", &[vec![1, 2]], &home()),
             "From: <vk2dot@n7lem-1>\r\n\
              To: <w1aw@n7lem-1>\r\n\
              Subject: Test subject\r\n\
@@ -422,13 +539,13 @@ mod tests {
     fn a_body_beyond_ascii_beside_an_attachment_is_declared_in_its_part_and_in_the_header() {
         let header = with_files(&[("map.bin", "application/octet-stream", 2)]);
         assert_eq!(
-            content_fields(&header, "Grüße", &node()),
+            content_fields(&header, "Grüße".as_bytes(), &home()),
             "MIME-Version: 1.0\r\n\
              Content-Type: multipart/mixed; boundary=\"=_42_n7lem-1\"\r\n\
              Content-Transfer-Encoding: 8bit\r\n"
         );
         assert_eq!(
-            parts(&header, "Grüße")[0].fields(),
+            parts(&header, "Grüße".as_bytes(), &home())[0].fields(),
             "Content-Type: text/plain; charset=utf-8\r\n\
              Content-Transfer-Encoding: 8bit\r\n"
         );
@@ -438,7 +555,7 @@ mod tests {
     fn a_file_name_beyond_ascii_is_written_as_rfc_2231_has_it() {
         let header = with_files(&[("Grüße, 1.txt", "text/plain", 2)]);
         assert_eq!(
-            parts(&header, "")[1].fields(),
+            parts(&header, b"", &home())[1].fields(),
             "Content-Type: text/plain\r\n\
              Content-Disposition: attachment; filename*=UTF-8''Gr%C3%BC%C3%9Fe%2C%201.txt\r\n\
              Content-Transfer-Encoding: base64\r\n"
@@ -448,7 +565,7 @@ mod tests {
 
     fn served_type(content_type: &str) -> String {
         let header = with_files(&[("a", content_type, 0)]);
-        let part = &parts(&header, "")[1];
+        let part = &parts(&header, b"", &home())[1];
         format!("{}/{}", part.media_type, part.subtype)
     }
 
@@ -474,25 +591,27 @@ mod tests {
     #[test]
     fn a_part_has_the_size_and_the_lines_of_its_content() {
         let header = with_files(&[("a.txt", "text/plain", 58), ("b.txt", "text/plain", 0)]);
-        let sizes: Vec<(usize, usize)> =
-            parts(&header, "one\r\ntwo").iter().map(|part| (part.size, part.lines)).collect();
+        let sizes: Vec<(usize, usize)> = parts(&header, b"one\r\ntwo", &home())
+            .iter()
+            .map(|part| (part.size, part.lines))
+            .collect();
         assert_eq!(sizes, [(8, 2), (84, 2), (0, 0)]);
     }
 
     #[test]
     fn the_size_under_other_fields_counts_them_and_the_blank_line_in_place_of_the_header() {
         let fields = "Lines: 13\r\n";
-        assert_eq!(size_with_fields(fields, &header(), "Hello world", &node()), 24);
+        assert_eq!(size_with_fields(fields, &header(), b"Hello world", &home()), 24);
         let with_a_file = with_files(&[("map.bin", "application/octet-stream", 2)]);
-        assert_eq!(size_with_fields(fields, &with_a_file, "Hello world", &node()), 293);
+        assert_eq!(size_with_fields(fields, &with_a_file, b"Hello world", &home()), 293);
     }
 
     #[test]
     fn the_lines_of_a_message_are_those_of_its_body_or_of_all_its_parts() {
-        assert_eq!(lines(&header(), "", &node()), 0);
-        assert_eq!(lines(&header(), "one\r\ntwo", &node()), 2);
+        assert_eq!(lines(&header(), b"", &home()), 0);
+        assert_eq!(lines(&header(), b"one\r\ntwo", &home()), 2);
         let with_two_files = with_files(&[("a.txt", "text/plain", 58), ("b.txt", "text/plain", 0)]);
-        assert_eq!(lines(&with_two_files, "one\r\ntwo", &node()), 21);
+        assert_eq!(lines(&with_two_files, b"one\r\ntwo", &home()), 21);
     }
 
     #[test]
@@ -538,7 +657,7 @@ mod tests {
     #[test]
     fn a_message_renders_as_headers_a_blank_line_and_the_body() {
         assert_eq!(
-            render(&header(), "Hello world", &[], &node()),
+            render(&header(), b"Hello world", &[], &home()),
             "From: <vk2dot@n7lem-1>\r\n\
              To: <w1aw@n7lem-1>\r\n\
              Subject: Test subject\r\n\
@@ -552,7 +671,7 @@ mod tests {
     #[test]
     fn a_body_beyond_ascii_is_declared_to_be_utf_8() {
         assert_eq!(
-            render(&header(), "Grüße", &[], &node()),
+            render(&header(), "Grüße".as_bytes(), &[], &home()),
             "From: <vk2dot@n7lem-1>\r\n\
              To: <w1aw@n7lem-1>\r\n\
              Subject: Test subject\r\n\
@@ -571,7 +690,7 @@ mod tests {
         let mut header = header();
         header.subject = "Hi\r\nX-Injected: yes".into();
         assert_eq!(
-            headers(&header, "", &node()),
+            headers(&header, b"", &home()),
             "From: <vk2dot@n7lem-1>\r\n\
              To: <w1aw@n7lem-1>\r\n\
              Subject: Hi  X-Injected: yes\r\n\
@@ -585,7 +704,7 @@ mod tests {
         let mut header = header();
         header.subject = "Übung".into();
         assert_eq!(
-            headers(&header, "", &node()).lines().nth(2),
+            headers(&header, b"", &home()).lines().nth(2),
             Some("Subject: =?utf-8?B?w5xidW5n?=")
         );
     }
@@ -753,8 +872,8 @@ mod tests {
     fn a_message_without_headers_is_all_body() {
         let content = Content::parse("Just text\r\nmore");
         assert_eq!(
-            (content.subject, content.body.as_str(), content.attachments.len()),
-            ("".into(), "Just text\nmore", 0)
+            (content.subject, content.body, content.attachments.len()),
+            ("".into(), "Just text\nmore".into(), 0)
         );
     }
 
@@ -854,8 +973,8 @@ mod tests {
             ) {
                 let (header, data) = message_of(&files);
                 prop_assert_eq!(
-                    size(&header, &body, &node()),
-                    render(&header, &body, &data, &node()).len()
+                    size(&header, body.as_bytes(), &home()),
+                    render(&header, body.as_bytes(), &data, &home()).len()
                 );
             }
 
@@ -866,8 +985,8 @@ mod tests {
             ) {
                 let (header, data) = message_of(&files);
                 prop_assert_eq!(
-                    lines(&header, &body, &node()),
-                    text(&header, &body, &data, &node()).lines().count()
+                    lines(&header, body.as_bytes(), &home()),
+                    text(&header, body.as_bytes(), &data, &home()).lines().count()
                 );
             }
 
@@ -877,7 +996,7 @@ mod tests {
                 files in proptest::collection::vec(file(), 0..4),
             ) {
                 let (header, data) = message_of(&files);
-                let content = Content::parse(&render(&header, &body, &data, &node()));
+                let content = Content::parse(&render(&header, body.as_bytes(), &data, &home()));
                 prop_assert_eq!(content.body, body.replace("\r\n", "\n"));
                 prop_assert_eq!(content.attachments, files);
             }

@@ -48,7 +48,7 @@ pub(crate) struct ReceivedEmail {
     pub from: String,
     pub recipients: Vec<String>,
     pub subject: message::Subject,
-    pub body: String,
+    pub body: bstr::BString,
     pub attachments: Vec<urf_mail::Attachment>,
 }
 

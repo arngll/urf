@@ -202,7 +202,8 @@ impl Client {
             );
         }
         let body = message.write_to_string().expect("mail-builder writes UTF-8");
-        internet_utils::wire::dot_stuffed(&body)
+        let stuffed = internet_utils::wire::dot_stuffed(body.as_bytes());
+        String::from_utf8(stuffed).expect("the dots are ASCII")
     }
 }
 
