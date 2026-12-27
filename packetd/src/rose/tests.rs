@@ -637,7 +637,7 @@ fn a_channel_a_call_was_refused_on_is_not_reused_until_confirmed() {
             },
         },
     );
-    assert_eq!(r.heard(), vec![cleared_here(lci(1), Cause::InvalidFacility, 76, &here())]);
+    assert_eq!(r.heard(), vec![cleared_here(lci(1), Cause::LocalProcedure, 38, &here())]);
 
     let first = call_request(lci(7), "2080123456", "N7LEM");
     l.sends(&mut rose, &first);
@@ -967,7 +967,7 @@ fn is_refused_on_channel_1(rose: &mut super::Rose, r: &Neighbor) {
         facilities: bytes::Bytes::from_static(&[0x01]),
     };
     r.sends(rose, &on(lci(1), call));
-    assert_eq!(r.heard(), vec![cleared_here(lci(1), Cause::InvalidFacility, 76, &here())]);
+    assert_eq!(r.heard(), vec![cleared_here(lci(1), Cause::LocalProcedure, 38, &here())]);
 }
 
 fn is_switched_onto(
@@ -1531,7 +1531,7 @@ fn a_neighbors_restart_clears_its_switched_calls_and_frees_its_channels() {
             },
         },
     );
-    assert_eq!(r.heard(), vec![cleared_here(lci(2), Cause::InvalidFacility, 76, &here())]);
+    assert_eq!(r.heard(), vec![cleared_here(lci(2), Cause::LocalProcedure, 38, &here())]);
 
     r.sends(&mut rose, &restart_request());
     assert_eq!(r.heard(), vec![restart_confirmation()]);
@@ -5207,29 +5207,96 @@ fn a_switched_call_come_back_on_another_channel_is_cleared_with_diagnostic_120()
     assert_eq!(l.heard_octets(), Vec::<Vec<u8>>::new());
 }
 
-fn a_call_with_facilities_is_cleared_as_invalid(dest: &str, facilities: &'static [u8]) {
+fn a_call_with_facilities_is_cleared(
+    dest: &str,
+    facilities: &'static [u8],
+    (cause, diagnostic): (u8, u8),
+) {
     let (mut rose, l, r) = switching();
     let facilities = bytes::Bytes::from_static(facilities);
     let call =
         PacketBody::CallRequest { dest: address(dest), src: address("2080123456"), facilities };
     l.sends(&mut rose, &on(lci(7), call));
-    assert_eq!(l.heard_octets(), vec![refused_at_this_node(7, 0x03, 76)]);
+    assert_eq!(l.heard_octets(), vec![refused_at_this_node(7, cause, diagnostic)]);
     assert_eq!(r.heard_octets(), Vec::<Vec<u8>>::new());
 }
 
 #[test]
 fn a_switched_call_whose_facilities_do_not_decode_is_cleared_with_diagnostic_76() {
-    a_call_with_facilities_is_cleared_as_invalid(THERE, &[0x05, 0x00, 0x0F, 0xC9, 0x10, 0x1E]);
+    let nsap_of_nine_octets = &[0x05, 0x00, 0x0F, 0xC9, 0x09, 0x1E];
+    a_call_with_facilities_is_cleared(THERE, nsap_of_nine_octets, (0x03, 76));
+}
+
+#[test]
+fn a_call_with_a_facility_longer_than_its_facilities_is_cleared_with_diagnostic_69() {
+    let nsap_of_sixteen_octets_cut_to_one = &[0x05, 0x00, 0x0F, 0xC9, 0x10, 0x1E];
+    a_call_with_facilities_is_cleared(THERE, nsap_of_sixteen_octets_cut_to_one, (0x13, 69));
+}
+
+#[test]
+fn a_call_with_facilities_longer_than_the_rest_of_the_packet_is_cleared_with_diagnostic_38() {
+    a_call_with_facilities_is_cleared(THERE, &[0x06, 0x00, 0x00, 0x7F, 0xC0, 0x02], (0x13, 38));
+}
+
+fn a_call_request_is_cleared_with(diagnostic: u8, after_the_type: &[u8]) {
+    let (mut rose, _l, r) = switching();
+    r.sends_octets(&mut rose, &[&[0x10, 0x09, 0x0B], after_the_type].concat());
+    assert_eq!(r.heard_octets(), vec![refused_at_this_node(9, 0x13, diagnostic)]);
+    assert_eq!(rose.pairings(), 1, "the channel waits for the confirmation");
+    r.sends_octets(&mut rose, &[0x10, 0x09, 0x17]);
+    assert_eq!(r.heard_octets(), Vec::<Vec<u8>>::new());
+    assert_eq!(rose.pairings(), 0);
+}
+
+#[test]
+fn a_call_request_that_ends_inside_its_addresses_is_cleared_with_diagnostic_38() {
+    a_call_request_is_cleared_with(38, &[]);
+    a_call_request_is_cleared_with(38, &[0xAA, 0x20]);
+}
+
+#[test]
+fn a_call_request_with_a_digit_above_nine_in_an_address_is_cleared_with_diagnostic_67_or_68() {
+    let called = [0xAA, 0x20, 0x8F, 0x93, 0x12, 0x14, 0x20, 0x80, 0x12, 0x34, 0x56];
+    a_call_request_is_cleared_with(67, &called);
+    let calling = [0xAA, 0x20, 0x80, 0x93, 0x12, 0x14, 0x20, 0x8F, 0x12, 0x34, 0x56];
+    a_call_request_is_cleared_with(68, &calling);
+}
+
+#[test]
+fn a_call_request_whose_addresses_are_not_of_ten_digits_is_cleared_with_diagnostic_67_or_68() {
+    let called_of_nine = [0xA9, 0x20, 0x80, 0x93, 0x12, 0x14, 0x20, 0x80, 0x12, 0x34, 0x56];
+    a_call_request_is_cleared_with(67, &called_of_nine);
+    let calling_of_nine = [0x9A, 0x20, 0x80, 0x93, 0x12, 0x14, 0x20, 0x80, 0x12, 0x34, 0x56];
+    a_call_request_is_cleared_with(68, &calling_of_nine);
+}
+
+#[test]
+fn a_call_request_cut_short_on_the_channel_of_a_call_up_clears_it_with_diagnostic_23() {
+    let (mut rose, r, _reader) = call_accepted_through_n0r_with(NeighborOptions::default());
+    r.sends_octets(&mut rose, &[0x10, 0x01, 0x0B, 0xAA, 0x20]);
+    assert_eq!(r.heard_octets(), vec![refused_at_this_node(1, 0x13, 23)]);
+}
+
+#[test]
+fn a_call_request_cut_short_on_the_channel_of_a_call_not_accepted_clears_it_with_diagnostic_38() {
+    use crate::session::{Closed, Received};
+    let (mut rose, _l, r) = switching();
+    let (mut reader, _writer) = place_call(&mut rose);
+    let _ = r.heard();
+    r.sends_octets(&mut rose, &[0x10, 0x01, 0x0B, 0xAA, 0x20]);
+    assert_eq!(r.heard_octets(), vec![refused_at_this_node(1, 0x13, 38)]);
+    let fault = Clear { cause: Cause::RemoteProcedure, diagnostic: 38 };
+    assert_eq!(told(&mut reader).last(), Some(&Received::Closed(Closed::from(fault))));
 }
 
 #[test]
 fn a_switched_call_without_its_address_facilities_is_cleared_with_diagnostic_76() {
-    a_call_with_facilities_is_cleared_as_invalid(THERE, &[0x05, 0x00, 0x00, 0x7F, 0xC0, 0x02]);
+    a_call_with_facilities_is_cleared(THERE, &[0x05, 0x00, 0x00, 0x7F, 0xC0, 0x02], (0x03, 76));
 }
 
 #[test]
 fn a_call_for_this_node_without_its_address_facilities_is_cleared_with_diagnostic_76() {
-    a_call_with_facilities_is_cleared_as_invalid(HERE, &[0x05, 0x00, 0x00, 0x7F, 0xC0, 0x02]);
+    a_call_with_facilities_is_cleared(HERE, &[0x05, 0x00, 0x00, 0x7F, 0xC0, 0x02], (0x03, 76));
 }
 
 #[test]

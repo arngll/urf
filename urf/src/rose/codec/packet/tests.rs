@@ -50,7 +50,10 @@ fn what_rose_does_not_do_is_refused_by_name() {
     assert_eq!(parsed(&call), Err(Error::AddressLengths(0xBB)));
     call[3] = 0xAA;
     call[5] = 0x8F;
-    assert_eq!(parsed(&call), Err(Error::BadAddress));
+    assert_eq!(parsed(&call), Err(Error::BadCalledAddress));
+    call[5] = 0x80;
+    call[10] = 0x8F;
+    assert_eq!(parsed(&call), Err(Error::BadCallingAddress));
 }
 
 #[test]
