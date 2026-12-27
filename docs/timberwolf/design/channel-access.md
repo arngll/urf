@@ -85,6 +85,28 @@ design](qpsk-iq-modem.md)).  For IEEE 802.15.4 it is the zero octet,
 which is that standard's preamble symbol (IEEE Std 802.15.4-2003
 6.3.1.1).
 
+## The times a channel may set
+
+timberwolf refuses to start with a time that could not work, and the
+error names the channel, the key and the bound.
+
+`slot-time` may be from 10 ms to 2550 ms, the range that the one octet of
+KISS's SlotTime can express apart from zero.  A slot of no length would
+make the TX thread draw again without waiting, so that the persistence
+would no longer matter and the thread would run without a pause while the
+channel is busy.  The upper bound also matters when timberwolf stops,
+because the thread notices the request to stop only between two slots.
+
+`tx-delay` may be at most 1500 ms and `tx-tail` at most 500 ms.  Both count
+toward the 4.5 s that a burst may last (`LONGEST_BURST`, described under
+LimitReached below), and a frame that does not fit in what they leave is
+refused each time it is sent.  At these bounds 2.5 s are left, or 3000 bits
+at 1200 baud.  An HDLC frame with two addresses and 255 octets of
+information needs at most 2637 of them, however many bits are stuffed.  The
+largest FX.25 block needs 2104, and the same frame in IL2P at most 2600.
+
+`dcd-hold` has no bound.
+
 ## Model
 
 In the TLA+ model, time passes in slots.  At each slot boundary, a

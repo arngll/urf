@@ -30,7 +30,6 @@ dns-lookup.workspace = true
 fastrand.workspace = true
 futures.workspace = true
 bytes.workspace = true
-humantime.workspace = true
 kdl.workspace = true
 
 [dev-dependencies]

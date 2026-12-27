@@ -5,15 +5,23 @@
 //! daemon receives only valid configurations.
 
 use std::collections::HashSet;
+use std::ops::RangeInclusive;
 use std::path::PathBuf;
+use std::time::Duration;
 
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use kdl::KdlDocument;
 use twaudio::backend::{Channels, StreamConfig};
 use twaudio::iq_adapter::IqMode;
 use twmodem::psk::coding::Code;
+use urf::kdl::{Invalid, duration_of, invalid, kdl_integer, kdl_str, number_of, ranged};
 
-use crate::channel_access::{Access, Duplex, Persistence};
+use crate::channel_access::{Access, Duplex, Persistence, SlotTime};
+
+pub const LOWEST_SAMPLE_RATE: u32 = 7200;
+pub const LONGEST_TX_DELAY: Duration = Duration::from_millis(1500);
+pub const LONGEST_TX_TAIL: Duration = Duration::from_millis(500);
+pub const WINDOWS: RangeInclusive<f32> = 0.5..=2.0;
 
 /// Top-level daemon configuration.
 #[derive(Debug, Clone)]
@@ -78,14 +86,14 @@ pub struct ChannelConfig {
     pub ptt: PttConfig,
     /// DCD deassert hold time.  If `None`, it is chosen at channel startup
     /// as the shortest of the default times for the channel's modulations.
-    pub dcd_hold: Option<std::time::Duration>,
+    pub dcd_hold: Option<Duration>,
     /// How long to key up before the frame.  The time is filled with the
     /// framing's idle octets.  If `None`, 32 of them are sent, or none for
     /// IEEE 802.15.4, because its frames have a preamble of their own.
-    pub tx_delay: Option<std::time::Duration>,
+    pub tx_delay: Option<Duration>,
     /// How long to stay keyed after the frame.  If `None`, 4 idle octets
     /// are sent, or none for IEEE 802.15.4.
-    pub tx_tail: Option<std::time::Duration>,
+    pub tx_tail: Option<Duration>,
     /// How the channel shares the frequency with other stations.
     pub access: Access,
 }
@@ -316,72 +324,12 @@ fn parse_channels(doc: &KdlDocument) -> Result<Vec<ChannelConfig>> {
             .context("'channel' requires a name argument")?
             .to_string();
 
-        let children =
-            node.children().with_context(|| format!("channel '{}' must have a body", id))?;
-
-        let device = children
-            .get_arg("device")
-            .and_then(|v| v.as_string())
-            .with_context(|| format!("channel '{}': missing 'device'", id))?
-            .to_string();
-
-        let sample_rate = children
-            .get_arg("sample-rate")
-            .and_then(|v| v.as_integer())
-            .with_context(|| format!("channel '{}': missing 'sample-rate'", id))?;
-        let sample_rate = u32::try_from(sample_rate)
-            .with_context(|| format!("channel '{}': sample-rate out of range", id))?;
-
-        let modulations =
-            parse_modulations(children).with_context(|| format!("channel '{}'", id))?;
-
-        ensure!(!modulations.is_empty(), "channel '{}': at least one modulation required", id);
-
-        let framings = children
-            .iter_args("framing")
-            .map(|v| {
-                let s = v.as_string().context("framing must be a string")?;
-                s.parse().map_err(|_| anyhow!("unknown framing: '{}'", s))
-            })
-            .collect::<Result<Vec<_>>>()
-            .with_context(|| format!("channel '{}'", id))?;
-
-        ensure!(!framings.is_empty(), "channel '{}': at least one framing required", id);
-
-        ensure!(
-            !mixes_il2p_crc(&framings),
-            "channel '{}': framings 'il2p' and 'il2pc' exclude each other",
-            id
-        );
-
-        let il2p_fec_level_bit = parse_il2p_fec_level_bit(children, &id, &framings)?;
-
-        // 802.15.4 requires O-QPSK (it uses DSSS at the PHY layer).
-        if framings.contains(&Framing::Ieee802154) {
-            let has_oqpsk = modulations.iter().any(|m| matches!(m, ModulationConfig::Oqpsk(_)));
-            ensure!(has_oqpsk, "channel '{}': 802.15.4 framing requires O-QPSK modulation", id);
-        }
-
-        let ptt = parse_ptt(children)?;
-
-        let dcd_hold = duration(children, &id, "dcd-hold")?;
-        let tx_delay = duration(children, &id, "tx-delay")?;
-        let tx_tail = duration(children, &id, "tx-tail")?;
-        let access = parse_access(children, &id)?;
-
-        channels.push(ChannelConfig {
-            id,
-            device,
-            sample_rate,
-            modulations,
-            framings,
-            il2p_fec_level_bit,
-            ptt,
-            dcd_hold,
-            tx_delay,
-            tx_tail,
-            access,
-        });
+        let channel = node
+            .children()
+            .context("must have a body")
+            .and_then(|children| parse_channel(&id, children))
+            .with_context(|| format!("channel '{id}'"))?;
+        channels.push(channel);
     }
 
     refuse_repeated("name", channels.iter().map(|channel| channel.id.as_str()))?;
@@ -399,6 +347,69 @@ fn refuse_repeated<'a>(key: &str, values: impl Iterator<Item = &'a str>) -> Resu
         );
     }
     Ok(())
+}
+
+fn parse_channel(id: &str, children: &KdlDocument) -> Result<ChannelConfig> {
+    let device = children
+        .get_arg("device")
+        .and_then(|v| v.as_string())
+        .context("missing 'device'")?
+        .to_string();
+
+    let sample_rate = kdl_integer(children, "sample-rate")?.context("missing 'sample-rate'")?;
+    let sample_rate =
+        ranged("sample-rate", sample_rate, LOWEST_SAMPLE_RATE.into(), u32::MAX.into())?;
+
+    let modulations = parse_modulations(children)?;
+
+    ensure!(!modulations.is_empty(), "at least one modulation required");
+
+    let framings = children
+        .iter_args("framing")
+        .map(|v| {
+            let s = v.as_string().context("framing must be a string")?;
+            s.parse().map_err(|_| anyhow!("unknown framing: '{}'", s))
+        })
+        .collect::<Result<Vec<_>>>()?;
+
+    ensure!(!framings.is_empty(), "at least one framing required");
+
+    ensure!(!mixes_il2p_crc(&framings), "framings 'il2p' and 'il2pc' exclude each other");
+
+    let il2p_fec_level_bit = parse_il2p_fec_level_bit(children, &framings)?;
+
+    // 802.15.4 requires O-QPSK (it uses DSSS at the PHY layer).
+    if framings.contains(&Framing::Ieee802154) {
+        let has_oqpsk = modulations.iter().any(|m| matches!(m, ModulationConfig::Oqpsk(_)));
+        ensure!(has_oqpsk, "802.15.4 framing requires O-QPSK modulation");
+    }
+
+    let ptt = parse_ptt(children)?;
+
+    let dcd_hold = duration(children, "dcd-hold")?;
+    let tx_delay =
+        bounded_duration(children, "tx-delay", "a duration of at most 1500ms", |tx_delay| {
+            (tx_delay <= LONGEST_TX_DELAY).then_some(tx_delay)
+        })?;
+    let tx_tail =
+        bounded_duration(children, "tx-tail", "a duration of at most 500ms", |tx_tail| {
+            (tx_tail <= LONGEST_TX_TAIL).then_some(tx_tail)
+        })?;
+    let access = parse_access(children)?;
+
+    Ok(ChannelConfig {
+        id: id.to_owned(),
+        device,
+        sample_rate,
+        modulations,
+        framings,
+        il2p_fec_level_bit,
+        ptt,
+        dcd_hold,
+        tx_delay,
+        tx_tail,
+        access,
+    })
 }
 
 /// Parse the `modulation { ... }` block.
@@ -433,8 +444,22 @@ fn parse_modulations(channel_children: &KdlDocument) -> Result<Vec<ModulationCon
     Ok(mods)
 }
 
-fn number(value: Option<&kdl::KdlValue>, key: &str) -> Result<Option<f32>, urf::kdl::Invalid> {
-    value.map(|v| urf::kdl::number_of(key, v).map(|n| n as f32)).transpose()
+fn number(value: Option<&kdl::KdlValue>, key: &str) -> Result<Option<f32>, Invalid> {
+    value.map(|v| number_of(key, v).map(|n| n as f32)).transpose()
+}
+
+fn number_within(
+    value: Option<&kdl::KdlValue>,
+    key: &str,
+    range: RangeInclusive<f32>,
+) -> Result<Option<f32>, Invalid> {
+    match number(value, key)? {
+        Some(n) if !range.contains(&n) => {
+            let reason = format!("expected a number from {} to {}", range.start(), range.end());
+            Err(invalid(key, n, reason))
+        }
+        within => Ok(within),
+    }
 }
 
 fn parse_psk_config(node: &kdl::KdlNode) -> Result<PskConfig> {
@@ -483,7 +508,10 @@ fn parse_afsk_paths(node: &kdl::KdlNode) -> Result<Vec<AfskPathConfig>> {
     let mut paths = Vec::new();
     for child in children.nodes() {
         match child.name().value() {
-            "path" => paths.push(parse_one_afsk_path(child)?),
+            "path" => {
+                let path = parse_one_afsk_path(child).map_err(|e| e.under("afsk1200 path"))?;
+                paths.push(path);
+            }
             other => bail!("afsk1200: unknown node '{}', expected 'path'", other),
         }
     }
@@ -493,45 +521,39 @@ fn parse_afsk_paths(node: &kdl::KdlNode) -> Result<Vec<AfskPathConfig>> {
     Ok(paths)
 }
 
-fn parse_one_afsk_path(node: &kdl::KdlNode) -> Result<AfskPathConfig> {
+fn parse_one_afsk_path(node: &kdl::KdlNode) -> Result<AfskPathConfig, Invalid> {
     let pre_emphasis = node.get("pre-emphasis").and_then(|v| v.as_bool()).unwrap_or(false);
 
     let dc_block = node.get("dc-block").and_then(|v| v.as_bool()).unwrap_or(false);
 
     let agc = node.get("agc").and_then(|v| v.as_bool()).unwrap_or(false);
 
-    let window = number(node.get("window"), "window")?.unwrap_or(1.0);
+    let window = number_within(node.get("window"), "window", WINDOWS)?.unwrap_or(1.0);
 
-    ensure!(window > 0.0, "afsk1200 path: 'window' must be positive, got {window}");
-
-    let phase_correction = number(node.get("phase-correction"), "phase-correction")?
-        .unwrap_or(DEFAULT_PHASE_CORRECTION);
-
-    ensure!(
-        (0.0..=1.0).contains(&phase_correction),
-        "afsk1200 path: 'phase-correction' must be in 0.0..=1.0, got {phase_correction}"
-    );
+    let phase_correction =
+        number_within(node.get("phase-correction"), "phase-correction", 0.0..=1.0)?
+            .unwrap_or(DEFAULT_PHASE_CORRECTION);
 
     Ok(AfskPathConfig { pre_emphasis, dc_block, agc, window, phase_correction })
 }
 
-fn duration(
-    channel_children: &KdlDocument,
-    id: &str,
+fn duration(doc: &KdlDocument, key: &str) -> Result<Option<Duration>, Invalid> {
+    kdl_str(doc, key)?.map(|text| duration_of(key, &text)).transpose()
+}
+
+fn bounded_duration<T>(
+    doc: &KdlDocument,
     key: &str,
-) -> Result<Option<std::time::Duration>> {
-    let Some(v) = channel_children.get_arg(key) else {
-        return Ok(None);
-    };
-    let s = v.as_string().with_context(|| format!("channel '{}': {} must be a string", id, key))?;
-    let dur = humantime::parse_duration(s)
-        .with_context(|| format!("channel '{}': invalid {} '{}'", id, key, s))?;
-    Ok(Some(dur))
+    range: &str,
+    convert: impl FnOnce(Duration) -> Option<T>,
+) -> Result<Option<T>, Invalid> {
+    let Some(text) = kdl_str(doc, key)? else { return Ok(None) };
+    let duration = duration_of(key, &text)?;
+    convert(duration).map(Some).ok_or_else(|| invalid(key, text, format!("expected {range}")))
 }
 
 fn parse_il2p_fec_level_bit(
     channel_children: &KdlDocument,
-    id: &str,
     framings: &[Framing],
 ) -> Result<FecLevelBit> {
     let Some(v) = channel_children.get_arg("il2p-max-fec-bit") else {
@@ -539,36 +561,37 @@ fn parse_il2p_fec_level_bit(
     };
     ensure!(
         framings.iter().any(|framing| matches!(framing, Framing::Il2p(_))),
-        "channel '{}': il2p-max-fec-bit requires framing 'il2p' or 'il2pc'",
-        id
+        "il2p-max-fec-bit requires framing 'il2p' or 'il2pc'"
     );
     match v.as_bool() {
         Some(true) => Ok(FecLevelBit::Set),
         Some(false) => Ok(FecLevelBit::Clear),
-        None => bail!("channel '{}': il2p-max-fec-bit must be #true or #false", id),
+        None => bail!("il2p-max-fec-bit must be #true or #false"),
     }
 }
 
-fn parse_access(channel_children: &KdlDocument, id: &str) -> Result<Access> {
+fn parse_access(channel_children: &KdlDocument) -> Result<Access> {
     let default = Access::default();
     let persistence = match channel_children.get_arg("persist") {
         Some(v) => {
-            let p = v
-                .as_integer()
-                .with_context(|| format!("channel '{}': persist must be an integer", id))?;
-            let p = u8::try_from(p).map_err(|_| {
-                anyhow::anyhow!("channel '{}': persist must be 0 to 255, not {}", id, p)
-            })?;
+            let p = v.as_integer().context("persist must be an integer")?;
+            let p = u8::try_from(p).map_err(|_| anyhow!("persist must be 0 to 255, not {}", p))?;
             Persistence(p)
         }
         None => default.persistence,
     };
-    let slot_time = duration(channel_children, id, "slot-time")?.unwrap_or(default.slot_time);
+    let slot_time = bounded_duration(
+        channel_children,
+        "slot-time",
+        "a duration from 10ms to 2550ms",
+        SlotTime::new,
+    )?
+    .unwrap_or(default.slot_time);
     let duplex = match channel_children.get_arg("full-duplex") {
         Some(v) => match v.as_bool() {
             Some(true) => Duplex::Full,
             Some(false) => Duplex::Half,
-            None => bail!("channel '{}': full-duplex must be #true or #false", id),
+            None => bail!("full-duplex must be #true or #false"),
         },
         None => default.duplex,
     };
@@ -625,8 +648,6 @@ mod summary;
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    use std::time::Duration;
 
     #[test]
     fn kz2x_is_a_configuration() {
@@ -1673,8 +1694,8 @@ channel "vhf" {
 }
 "#;
         let ch = &DaemonConfig::parse(input).unwrap().channels[0];
-        assert_eq!(ch.tx_delay, Some(std::time::Duration::from_millis(120)));
-        assert_eq!(ch.tx_tail, Some(std::time::Duration::from_millis(30)));
+        assert_eq!(ch.tx_delay, Some(Duration::from_millis(120)));
+        assert_eq!(ch.tx_tail, Some(Duration::from_millis(30)));
 
         let quiet = &DaemonConfig::parse(MINIMAL).unwrap().channels[0];
         assert_eq!(quiet.tx_delay, None, "a channel that says nothing keeps the old flags");
@@ -1723,7 +1744,7 @@ channel "vhf" {
         let cfg = DaemonConfig::parse(input).unwrap();
         let ch = &cfg.channels[0];
         let hold = ch.dcd_hold.unwrap();
-        assert_eq!(hold, std::time::Duration::from_millis(50));
+        assert_eq!(hold, Duration::from_millis(50));
     }
 
     #[test]

@@ -201,7 +201,7 @@ impl Transmitter {
         let started = self.clock.now();
         let mut reported = false;
         while self.slot() == Slot::Defer {
-            self.clock.sleep(self.access.slot_time);
+            self.clock.sleep(self.access.slot_time.duration());
             if self.is_out_of_time() {
                 return Turn::Stopped;
             }
@@ -226,7 +226,7 @@ impl Transmitter {
     }
 
     fn listen_for_a_slot(&mut self) {
-        self.clock.sleep(self.access.slot_time);
+        self.clock.sleep(self.access.slot_time.duration());
     }
 
     /// Key the radio, play `samples`, and unkey once they have played.

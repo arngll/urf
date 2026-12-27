@@ -22,21 +22,39 @@ pub enum Duplex {
     Full,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SlotTime(Duration);
+
+impl SlotTime {
+    const SHORTEST: Duration = Duration::from_millis(10);
+    const LONGEST: Duration = Duration::from_millis(2550);
+
+    pub fn new(duration: Duration) -> Option<Self> {
+        (Self::SHORTEST..=Self::LONGEST).contains(&duration).then_some(Self(duration))
+    }
+
+    pub fn duration(self) -> Duration {
+        self.0
+    }
+}
+
+impl Default for SlotTime {
+    fn default() -> Self {
+        Self(Duration::from_millis(100))
+    }
+}
+
 /// The parameters for channel access: KISS P, SlotTime and FullDuplex.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Access {
     pub persistence: Persistence,
-    pub slot_time: Duration,
+    pub slot_time: SlotTime,
     pub duplex: Duplex,
 }
 
 impl Default for Access {
     fn default() -> Self {
-        Self {
-            persistence: Persistence(63),
-            slot_time: Duration::from_millis(100),
-            duplex: Duplex::Half,
-        }
+        Self { persistence: Persistence(63), slot_time: SlotTime::default(), duplex: Duplex::Half }
     }
 }
 
