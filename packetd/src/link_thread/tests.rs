@@ -1964,6 +1964,7 @@ fn a_quiet_link_its_network_layer_has_finished_with_is_reaped() {
     let up_at = lt.timing.last_data.expect("the link came up");
     rose.disconnect().unwrap();
     stepped(&mut lt, Instant::now());
+    assert_eq!(rest(&mut rose), vec![Received::Closed(Closed::Local)]);
 
     lt.reap_if_idle_at(up_at + KILL_TIMEOUT - Duration::from_secs(1));
     assert_eq!(controls(&port_rx), vec![]);
@@ -1972,7 +1973,6 @@ fn a_quiet_link_its_network_layer_has_finished_with_is_reaped() {
     let ua = Frame::response_u(id("NJ7P"), id("N7LEM"), Unnumbered::Ua, Final::Final);
     deliver(&mut lt, &frame_tx, &ua);
     assert_eq!(text.try_recv(), Some(Received::Closed(Closed::Idle)));
-    assert_eq!(rose.try_recv(), Some(Received::Closed(Closed::Idle)));
 }
 
 #[test]
@@ -2680,7 +2680,7 @@ fn a_call_given_up_in_the_wake_its_frame_lifetime_runs_out_still_waits_two_lifet
 }
 
 #[test]
-fn a_link_let_go_after_a_frmr_and_asked_for_again_is_a_new_one_to_layer_3() {
+fn a_link_let_go_after_a_frmr_and_asked_for_again_is_a_reset_to_layer_3() {
     let mut link = Layer3::beside_text();
     link.writes(Owner::Rose, &Bytes::from_static(b"plp"));
     assert_eq!(link.sent().len(), 1);
@@ -2689,7 +2689,8 @@ fn a_link_let_go_after_a_frmr_and_asked_for_again_is_a_new_one_to_layer_3() {
     link.hears_response(Unnumbered::Ua);
     assert!(link.lt.is_up());
     assert_eq!(link.sent(), vec![]);
-    assert_eq!((link.netrom.try_recv(), link.rose.try_recv()), (Some(up()), Some(up())));
+    let reset = [Received::Reset(Reset::FrameReject)];
+    assert_eq!([rest(&mut link.netrom), rest(&mut link.rose)], [reset.clone(), reset]);
 }
 
 #[test]
@@ -2742,6 +2743,44 @@ fn a_pid_circuit_with_no_room_is_told_of_a_reset_before_the_next_frame_or_the_cl
         let told = [Received::Dropped { count: 2 }, Received::Reset(Reset::FrameReject), last];
         assert_eq!(rest(&mut circuit), told);
     }
+}
+
+fn reset_with_two_frames_dropped() -> (LinkThread, FrameTx, session::Session) {
+    let (mut lt, frame_tx, _port_rx, circuit) = link_with_a_pid_circuit();
+    for n in 1..=UP_CAPACITY + 2 {
+        deliver(&mut lt, &frame_tx, &i_frame_with((n % 8) as u8, Pid::from(0xCC), b"ip"));
+    }
+    for answer in [Unnumbered::Frmr, Unnumbered::Ua, Unnumbered::Ua] {
+        answers(&mut lt, &frame_tx, answer);
+    }
+    (lt, frame_tx, circuit)
+}
+
+#[test]
+fn a_pid_circuit_is_told_of_what_was_dropped_before_and_after_a_reset_in_that_order() {
+    let (mut lt, frame_tx, mut circuit) = reset_with_two_frames_dropped();
+    deliver(&mut lt, &frame_tx, &i_frame_with(0, Pid::from(0xCC), b"ip"));
+    assert_eq!(rest(&mut circuit), vec![ip_data(b"ip"); UP_CAPACITY]);
+
+    deliver(&mut lt, &frame_tx, &i_frame_with(1, Pid::from(0xCC), b"next"));
+    let told = [
+        Received::Dropped { count: 2 },
+        Received::Reset(Reset::FrameReject),
+        Received::Dropped { count: 1 },
+        ip_data(b"next"),
+    ];
+    assert_eq!(rest(&mut circuit), told);
+}
+
+#[test]
+fn a_pid_circuit_that_reads_again_is_told_of_a_reset_though_the_peer_sends_nothing_more() {
+    let (mut lt, _frame_tx, mut circuit) = reset_with_two_frames_dropped();
+    assert_eq!(rest(&mut circuit), vec![ip_data(b"ip"); UP_CAPACITY]);
+    let now = Instant::now();
+    assert_eq!(lt.deadline(), Some(lt.timing.now + ROOM_RETRY));
+    assert!(lt.step(Woke::Timeout, now));
+    let told = [Received::Dropped { count: 2 }, Received::Reset(Reset::FrameReject)];
+    assert_eq!(rest(&mut circuit), told);
 }
 
 #[test]
@@ -4753,17 +4792,59 @@ fn a_text_circuit_that_goes_from_a_link_layer3_uses_leaves_it_up() {
 }
 
 #[test]
-fn a_link_layer3_has_finished_with_stays_up_for_its_text_circuit_and_ends_with_it() {
+fn a_network_layer_that_has_finished_is_closed_and_the_link_stays_up_for_its_text_circuit() {
     let (mut lt, _frame_tx, port_rx, mut session, mut router) = shared_link();
     router.disconnect().unwrap();
     stepped(&mut lt, Instant::now());
     assert_eq!(controls(&port_rx), vec![]);
+    assert_eq!(rest(&mut router), vec![Received::Closed(Closed::Local)]);
     assert_eq!(session.try_recv(), None, "the text circuit is untouched");
-    assert_eq!(router.try_recv(), None);
 
     session.disconnect().unwrap();
     stepped(&mut lt, Instant::now());
     assert_eq!(controls(&port_rx), vec![disc()]);
+}
+
+#[test]
+fn a_network_layer_that_has_finished_is_closed_once_the_peer_has_what_it_wrote() {
+    let (mut lt, frame_tx, port_rx, mut text, mut router) = shared_link();
+    router.send(Pid::NetRom, Bytes::from_static(b"last")).unwrap();
+    router.disconnect().unwrap();
+    stepped(&mut lt, Instant::now());
+    assert_eq!(i_frame_info(&port_rx), b"last");
+    assert_eq!(rest(&mut router), vec![]);
+
+    deliver(&mut lt, &frame_tx, &peer_says(SupervisoryKind::Rr, 1));
+    assert_eq!(rest(&mut router), vec![Received::Closed(Closed::Local)]);
+    assert_eq!(rest(&mut text), vec![]);
+    assert_not_released(&lt, &port_rx);
+}
+
+#[test]
+fn a_network_layer_that_leaves_a_link_text_uses_is_given_up_after_n2_polls_of_a_busy_peer() {
+    let (mut lt, frame_tx, port_rx, mut text, mut router) = shared_link();
+    deliver(&mut lt, &frame_tx, &peer_says(SupervisoryKind::Rnr, 0));
+    router.send(Pid::NetRom, Bytes::from_static(b"last")).unwrap();
+    router.disconnect().unwrap();
+    step_now(&mut lt);
+    stays_busy_for(&mut lt, &frame_tx, 10);
+    assert_eq!(rest(&mut router), vec![]);
+
+    t1_runs_out(&mut lt);
+    assert_eq!(rest(&mut router), vec![Received::Closed(Closed::Timeout)]);
+    assert_eq!(rest(&mut text), vec![]);
+    assert_not_released(&lt, &port_rx);
+}
+
+#[test]
+fn a_network_layer_given_a_link_that_is_not_yet_up_keeps_it() {
+    let (mut lt, frame_tx, port_rx, _mgmt_rx) = test_link_thread();
+    let (attachment, mut router) = session::attach();
+    let served = Woke::Attach(Ok(switch::Served::Router(attachment)));
+    assert!(lt.step(served, Instant::now()), "its SABM is still to be read");
+    deliver(&mut lt, &frame_tx, &sabm_frame());
+    port_rx.try_recv().expect("UA for the SABM");
+    assert_eq!(rest(&mut router), vec![up()]);
 }
 
 #[test]
@@ -4876,14 +4957,10 @@ fn a_link_one_network_layer_has_finished_with_stays_up_for_the_other() {
     assert_eq!(controls(&port_rx), vec![disc()]);
 }
 
-fn router_goes_from_a_link_rose_has_finished_with()
--> (LinkThread, FrameTx, crossbeam_channel::Receiver<crate::port::Leaving>, session::Session) {
+#[test]
+fn a_link_its_last_network_layer_goes_from_waits_for_the_answer_to_its_disc() {
     let (mut lt, frame_tx, port_rx, session, router) = shared_link();
-    let (attachment, mut rose) = session::attach();
-    lt.attach_owner(Owner::Rose, attachment);
-    assert_eq!(rest(&mut rose), vec![up()]);
     drop(session);
-    rose.disconnect().unwrap();
     stepped(&mut lt, Instant::now());
     let _ = controls(&port_rx);
 
@@ -4892,13 +4969,34 @@ fn router_goes_from_a_link_rose_has_finished_with()
     assert!(matches!(woke, Woke::Asked(Writer::Layer3(Owner::Netrom), Err(_))));
     assert!(lt.step(woke, Instant::now()), "the link waits for the answer to its DISC");
     assert_eq!(controls(&port_rx), vec![disc()]);
+    t1_runs_out(&mut lt);
+    assert_eq!(controls(&port_rx), vec![disc()]);
+
+    answers(&mut lt, &frame_tx, Unnumbered::Ua);
+    assert!(lt.finished());
+}
+
+fn rose_finishes_with_a_link_the_router_has_gone_from()
+-> (LinkThread, FrameTx, crossbeam_channel::Receiver<crate::port::Leaving>, session::Session) {
+    let (mut lt, frame_tx, port_rx, session, router) = shared_link();
+    let (attachment, mut rose) = session::attach();
+    lt.serve(switch::Served::Rose(attachment));
+    assert_eq!(rest(&mut rose), vec![up()]);
+    drop((session, router));
+    stepped(&mut lt, Instant::now());
+    assert_not_released(&lt, &port_rx);
+
+    rose.disconnect().unwrap();
+    stepped(&mut lt, Instant::now());
+    assert_eq!(controls(&port_rx), vec![disc()]);
     assert_eq!(rest(&mut rose), vec![]);
     (lt, frame_tx, port_rx, rose)
 }
 
 #[test]
-fn a_link_its_last_network_layer_goes_from_sends_disc_again_and_closes_the_other_at_the_ua() {
-    let (mut lt, frame_tx, port_rx, mut rose) = router_goes_from_a_link_rose_has_finished_with();
+fn a_link_its_last_network_layer_has_finished_with_sends_disc_again_and_closes_it_at_the_ua() {
+    let (mut lt, frame_tx, port_rx, mut rose) =
+        rose_finishes_with_a_link_the_router_has_gone_from();
     t1_runs_out(&mut lt);
     assert_eq!(controls(&port_rx), vec![disc()]);
     assert_eq!(rest(&mut rose), vec![]);
@@ -4909,8 +5007,9 @@ fn a_link_its_last_network_layer_goes_from_sends_disc_again_and_closes_the_other
 }
 
 #[test]
-fn a_link_its_last_network_layer_goes_from_is_given_up_after_n2_more_discs() {
-    let (mut lt, _frame_tx, port_rx, mut rose) = router_goes_from_a_link_rose_has_finished_with();
+fn a_link_its_last_network_layer_has_finished_with_is_given_up_after_n2_more_discs() {
+    let (mut lt, _frame_tx, port_rx, mut rose) =
+        rose_finishes_with_a_link_the_router_has_gone_from();
     for _ in 0..10 {
         t1_runs_out(&mut lt);
         assert_eq!(controls(&port_rx), vec![disc()]);
@@ -5935,10 +6034,11 @@ fn a_text_session_that_has_gone_with_writes_waiting_holds_up_nobody_else_on_its_
 }
 
 #[test]
-fn an_abort_of_the_text_circuit_leaves_a_network_layer_that_has_finished_to_hear_the_link_end() {
-    let (mut lt, frame_tx, port_rx, text, mut router) = shared_link();
+fn an_abort_of_the_text_circuit_a_network_layer_has_left_alone_has_disc_sent_at_once() {
+    let (mut lt, _frame_tx, port_rx, text, mut router) = shared_link();
     router.disconnect().unwrap();
     stepped(&mut lt, Instant::now());
+    assert_eq!(rest(&mut router), vec![Received::Closed(Closed::Local)]);
     let _ = controls(&port_rx);
 
     let (mut reader, writer) = text.split();
@@ -5946,10 +6046,6 @@ fn an_abort_of_the_text_circuit_leaves_a_network_layer_that_has_finished_to_hear
     step_now(&mut lt);
     assert_eq!(controls(&port_rx), vec![disc()]);
     assert_eq!(reader.try_recv(), Ok(Some(Received::Closed(Closed::Local))));
-    assert_eq!(rest(&mut router), vec![]);
-
-    answers(&mut lt, &frame_tx, Unnumbered::Ua);
-    assert_eq!(rest(&mut router), vec![Received::Closed(Closed::Local)]);
 }
 
 #[test]
@@ -5984,20 +6080,35 @@ fn a_network_layer_that_aborts_a_link_text_uses_leaves_it_up() {
 #[test]
 fn a_text_circuit_that_is_last_to_disconnect_is_closed_when_the_far_end_answers_the_disc() {
     let (mut lt, frame_tx, port_rx, mut text, router) = shared_link();
+    router.disconnect().unwrap();
+    stepped(&mut lt, Instant::now());
+    text.disconnect().unwrap();
+    stepped(&mut lt, Instant::now());
+    assert_eq!(controls(&port_rx), vec![disc()]);
+    assert_eq!(rest(&mut text), vec![]);
+    answers(&mut lt, &frame_tx, Unnumbered::Ua);
+    assert_eq!(rest(&mut text), vec![Received::Closed(Closed::Local)]);
+}
+
+#[test]
+fn a_text_circuit_owed_nothing_closes_at_once_while_a_network_layer_waits_for_its_last_write() {
+    let (mut lt, frame_tx, port_rx, mut text, mut router) = shared_link();
     router.send(Pid::NetRom, Bytes::from_static(b"last")).unwrap();
     router.disconnect().unwrap();
     stepped(&mut lt, Instant::now());
     text.disconnect().unwrap();
     stepped(&mut lt, Instant::now());
     assert_eq!(i_frame_info(&port_rx), b"last");
-    assert_eq!(rest(&mut text), vec![]);
+    assert_eq!(rest(&mut text), vec![Received::Closed(Closed::Local)]);
+    assert_eq!(rest(&mut router), vec![]);
+    assert_not_released(&lt, &port_rx);
 
     frame_tx.send(&peer_says(SupervisoryKind::Rr, 1)).unwrap();
     stepped(&mut lt, Instant::now());
     assert_eq!(controls(&port_rx), vec![disc()]);
-    assert_eq!(rest(&mut text), vec![]);
+    assert_eq!(rest(&mut router), vec![]);
     answers(&mut lt, &frame_tx, Unnumbered::Ua);
-    assert_eq!(rest(&mut text), vec![Received::Closed(Closed::Local)]);
+    assert_eq!(rest(&mut router), vec![Received::Closed(Closed::Local)]);
 }
 
 #[test]
@@ -6658,6 +6769,61 @@ fn a_text_circuit_that_follows_another_on_a_link_counts_its_writes_from_none() {
     later.send(Pid::NoLayer3, Bytes::from_static(b"two")).unwrap();
     stepped(&mut lt, Instant::now());
     assert_eq!(later.figures().taken, 1);
+}
+
+struct Followed {
+    lt: LinkThread,
+    frame_tx: FrameTx,
+    port_rx: crossbeam_channel::Receiver<crate::port::Leaving>,
+    follower: session::Session,
+    _stays: session::Session,
+}
+
+fn followed_after_an_abort(pid: Pid) -> Followed {
+    let (mut lt, frame_tx, port_rx, [text, circuit]) = beside_a_pid_circuit();
+    let is_text = pid == Pid::NoLayer3;
+    let (goes, stays) = if is_text { (text, circuit) } else { (circuit, text) };
+    goes.send(pid, Bytes::from_static(b"old")).unwrap();
+    stepped(&mut lt, Instant::now());
+    let (_reader, writer) = goes.split();
+    writer.abort(None);
+    stepped(&mut lt, Instant::now());
+
+    let (attachment, mut follower) = session::attach();
+    lt.serve(if is_text {
+        switch::Served::Session(attachment, None)
+    } else {
+        switch::Served::Circuit(ip(), attachment, None)
+    });
+    assert_eq!(rest(&mut follower), vec![up()]);
+    follower.send(pid, Bytes::from_static(b"new")).unwrap();
+    stepped(&mut lt, Instant::now());
+    let old_and_new = [&b"old"[..], b"new"].map(|write| (pid, Bytes::from_static(write)));
+    assert_eq!(i_frames(&port_rx, Modulus::Mod8), old_and_new);
+    Followed { lt, frame_tx, port_rx, follower, _stays: stays }
+}
+
+#[test]
+fn a_circuit_that_follows_an_aborted_one_is_not_credited_with_its_acknowledgments() {
+    for pid in [Pid::NoLayer3, ip().into()] {
+        let Followed { mut lt, frame_tx, follower, .. } = followed_after_an_abort(pid);
+        for (nr, acknowledged) in [(1, 0), (2, 1)] {
+            frame_tx.send(&peer_says(SupervisoryKind::Rr, nr)).unwrap();
+            stepped(&mut lt, Instant::now());
+            let figures = follower.figures();
+            assert_eq!((figures.taken, figures.acknowledged), (1, acknowledged), "{pid:?}");
+        }
+    }
+}
+
+#[test]
+fn what_an_aborted_circuit_wrote_does_not_go_again_for_the_one_that_follows_it() {
+    let followed = followed_after_an_abort(ip().into());
+    let Followed { mut lt, frame_tx, port_rx, mut follower, .. } = followed;
+    deliver(&mut lt, &frame_tx, &sabm_frame());
+    let new = [(ip().into(), Bytes::from_static(b"new"))];
+    assert_eq!(i_frames_of(&port_rx), new);
+    assert_eq!(rest(&mut follower), vec![]);
 }
 
 fn asked_by(lt: &mut LinkThread, by: Writer, ask: Ask<Setting>) -> Option<Setting> {

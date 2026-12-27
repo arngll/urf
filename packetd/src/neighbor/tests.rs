@@ -194,18 +194,26 @@ fn a_link_the_neighbor_places_while_ours_is_placed_is_ours_up_with_what_was_queu
 }
 
 #[test]
-fn polling_passes_over_data_resets_and_losses() {
+fn polling_passes_over_data_and_losses() {
     let mut links: Links<u8> = Links::new(Owner::Netrom, us());
     let (attachment, session) = session::attach();
     adopt(&mut links, via(), session);
     for received in [
         Received::Data { pid: urf_protocol::ax25::Pid::NetRom, data: Bytes::from_static(b"heard") },
-        Received::Reset(Reset::Remote),
         Received::Lost(Loss::Decompression),
     ] {
         attachment.room().expect("the link is there").expect("room").send(received);
     }
     assert_eq!(links.poll(), Polled::default());
+    assert!(links.is_up(via()));
+}
+
+#[test]
+fn a_link_that_says_it_was_reset_is_up_again() {
+    let (mut links, attachment) = carrying();
+    let reset = Received::Reset(Reset::FrameReject);
+    attachment.room().expect("the link is there").expect("room").send(reset);
+    assert_eq!(links.poll(), Polled { up: vec![via()], lost: vec![], ended: vec![] });
     assert!(links.is_up(via()));
 }
 
