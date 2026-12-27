@@ -2877,3 +2877,111 @@ fn a_router_that_quiesces_places_no_circuit_and_refuses_one_asked_of_it() {
         )]
     );
 }
+
+struct Inp3Router {
+    router: Router,
+    _frames: crossbeam_channel::Receiver<crate::port::Leaving>,
+    _listening: (crate::listener::Id, crate::listener::Arrivals),
+}
+
+fn inp3_router(max_destinations: u16) -> Inp3Router {
+    let (router, _small, _large, frames) = test_router_with(|config, _| {
+        config.inp3 = Some(Inp3Config::default());
+        config.max_destinations =
+            std::num::NonZeroU16::new(max_destinations).expect("room for one");
+    });
+    let listening = router.switch.listeners().open(
+        crate::listener::Kind::Netrom,
+        crate::listener::Address::Station(id("NJ7P-1")),
+        crate::listener::Ports::Every,
+    );
+    Inp3Router { router, _frames: frames, _listening: listening }
+}
+
+fn hears(
+    router: &mut Router,
+    via: Via<port::Num>,
+    data: Vec<u8>,
+    session: Option<session::Session>,
+) {
+    let tapped = Tapped { key: link_to(via), data: Bytes::from(data), session };
+    let now = router.now;
+    assert!(router.step(Picked::Tap(FromLink::Frame(tapped)), now));
+}
+
+fn asks_for_inp3(router: &mut Router, node: &str, flags: &str) -> (Via<port::Num>, Attachment) {
+    let via = Via { id: id(node), port: port::num(2) };
+    let text = format!(
+        "L3RTT:        100          0          0          7 RAZOR  LEVEL3_V2.1 BPQ32004 {flags}"
+    );
+    let rtt = Frame::new(
+        NetworkHeader::new(via.id.into(), inp3::l3rtt().into(), inp3::RTT_TTL),
+        &TransportHeader::new(0, 0, 0, 0, Opcode::Information),
+        format!("{text:<236}").as_bytes(),
+    );
+    let (link, session) = session::attach();
+    hears(router, via, rtt.encode(), Some(session));
+    (via, link)
+}
+
+fn way_to_w1aw(hops: u8, ticks: u64) -> Rif {
+    let metric = Metric::new(Duration::from_millis(10 * ticks), hops);
+    Rif { rips: vec![protocol::netrom::inp3::Rip { node: id("W1AW"), metric, options: vec![] }] }
+}
+
+fn told_within_10_s(router: &mut Router, link: &Attachment) -> Vec<Rif> {
+    let now = router.now + Duration::from_secs(10);
+    assert!(router.step(Picked::Nothing, now));
+    rifs_in(&netrom_frames(link))
+}
+
+fn goes_by(router: &mut Router, node: &str, link: &Attachment) -> bool {
+    let from = Via { id: id("VK2AAA"), port: port::num(1) };
+    let _ = netrom_frames(link);
+    let frame = |ttl| {
+        let network = NetworkHeader::new(from.id.into(), id(node).into(), ttl);
+        Frame::new(network, &TransportHeader::new(5, 9, 0, 0, Opcode::Information), b"73").encode()
+    };
+    hears(router, from, frame(7), None);
+    netrom_frames(link) == [Bytes::from(frame(6))]
+}
+
+#[test]
+fn a_neighbor_that_says_a_node_is_past_our_limits_is_sent_no_more_frames_for_it() {
+    for (hops, ticks) in [(5, 100), (1, 9_000)] {
+        let Inp3Router { mut router, _frames, _listening } = inp3_router(400);
+        let (a, to_a) = asks_for_inp3(&mut router, "K1ABC", "$N");
+        let (_b, to_b) = asks_for_inp3(&mut router, "K7ABC", "$N");
+        hears(&mut router, a, way_to_w1aw(1, 100).encode(), None);
+        assert_eq!(told_within_10_s(&mut router, &to_b), [way_to_w1aw(2, 101)]);
+        assert!(goes_by(&mut router, "W1AW", &to_a));
+        hears(&mut router, a, way_to_w1aw(hops, ticks).encode(), None);
+        assert!(!goes_by(&mut router, "W1AW", &to_a));
+        assert_eq!(told_within_10_s(&mut router, &to_b), [way_to_w1aw(31, 60_000)]);
+    }
+}
+
+#[test]
+fn a_neighbor_that_gives_us_a_faster_way_than_we_gave_it_is_told_ours_has_gone() {
+    let Inp3Router { mut router, _frames, _listening } = inp3_router(400);
+    let (a, _to_a) = asks_for_inp3(&mut router, "K1ABC", "$N");
+    let (b, to_b) = asks_for_inp3(&mut router, "K7ABC", "$N");
+    hears(&mut router, a, way_to_w1aw(1, 100).encode(), None);
+    assert_eq!(told_within_10_s(&mut router, &to_b), [way_to_w1aw(2, 101)]);
+    hears(&mut router, b, way_to_w1aw(1, 50).encode(), None);
+    assert!(goes_by(&mut router, "W1AW", &to_b));
+    assert_eq!(told_within_10_s(&mut router, &to_b), [way_to_w1aw(31, 60_000)]);
+    assert_eq!(told_within_10_s(&mut router, &to_b), []);
+}
+
+#[test]
+fn a_neighbor_is_told_a_way_we_gave_it_has_gone_once_it_is_past_the_hops_it_takes() {
+    let Inp3Router { mut router, _frames, _listening } = inp3_router(400);
+    let (a, _to_a) = asks_for_inp3(&mut router, "K1ABC", "$N");
+    let (_b, to_b) = asks_for_inp3(&mut router, "K7ABC", "$N $H2");
+    hears(&mut router, a, way_to_w1aw(1, 100).encode(), None);
+    assert_eq!(told_within_10_s(&mut router, &to_b), [way_to_w1aw(2, 101)]);
+    hears(&mut router, a, way_to_w1aw(2, 100).encode(), None);
+    assert_eq!(told_within_10_s(&mut router, &to_b), [way_to_w1aw(31, 60_000)]);
+    assert_eq!(told_within_10_s(&mut router, &to_b), []);
+}
