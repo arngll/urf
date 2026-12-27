@@ -90,6 +90,14 @@ mod tests {
     use super::*;
     use urf_mail::message::testing::originator;
 
+    #[test]
+    fn a_traffic_report_says_that_the_counts_are_not_known_when_they_cannot_be_read() {
+        assert_eq!(
+            generate_traffic_report(&Err(StoreError::Gone)),
+            "Traffic Report:\n  not known: the store's thread is gone\n"
+        );
+    }
+
     fn ts(secs: i64) -> Timestamp {
         Timestamp::from_second(secs).unwrap()
     }

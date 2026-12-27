@@ -334,10 +334,18 @@ fn what_is_asked_and_told_of_the_partners_and_their_queues_round_trips() {
     round_trip(&v1::RoutePendingReply { routed: 4 });
     round_trip(&v1::RerouteReply { routed: 5 });
     round_trip(&v1::RunHousekeepingReply {
-        expired: 1,
-        purged: 2,
-        bids_removed: 3,
-        non_delivery_reports: 4,
+        expiry: Some(v1::run_housekeeping_reply::Expiry::Expired(v1::Expired {
+            messages: 1,
+            non_delivery_reports: 2,
+        })),
+        removal: Some(v1::run_housekeeping_reply::Removal::Removed(v1::Removed {
+            messages: 3,
+            bids: 4,
+        })),
+    });
+    round_trip(&v1::RunHousekeepingReply {
+        expiry: Some(v1::run_housekeeping_reply::Expiry::NotExpired("disk full".to_owned())),
+        removal: Some(v1::run_housekeeping_reply::Removal::NotRemoved("disk full".to_owned())),
     });
     let listed = v1::Partner { partner: partner(), queued: 2 };
     round_trip(&v1::ListPartnersReply { partners: vec![listed.clone()] });

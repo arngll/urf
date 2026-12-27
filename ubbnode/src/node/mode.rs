@@ -445,7 +445,7 @@ mod tests {
             io.take_output().await,
             [
                 "N7LEM > ",
-                "Housekeeping complete: expired=0, purged=0, bids_removed=0, ndr=0\n",
+                "Housekeeping complete: expired=0, ndr=0, purged=0, bids_removed=0\n",
                 "N7LEM > ",
                 "73 de N7LEM\n"
             ]

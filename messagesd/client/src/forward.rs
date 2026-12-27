@@ -420,6 +420,32 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_housekeeping_run_says_what_each_step_did_or_why_it_failed() {
+        let expired = Expired { messages: 3, non_delivery_reports: 1 };
+        let removed = Removed { messages: 2, bids: 40 };
+        let done = HousekeepingResult { expired: Ok(expired), removed: Ok(removed) };
+        assert_eq!(done.to_string(), "expired=3, ndr=1, purged=2, bids_removed=40");
+        assert!(done.is_complete());
+        let why = "database: disk I/O error".to_owned();
+        let not_expired = HousekeepingResult { expired: Err(why.clone()), removed: Ok(removed) };
+        assert_eq!(
+            not_expired.to_string(),
+            "expired messages not killed (database: disk I/O error), purged=2, bids_removed=40"
+        );
+        assert!(!not_expired.is_complete());
+        let not_removed = HousekeepingResult { expired: Ok(expired), removed: Err(why) };
+        assert_eq!(
+            not_removed.to_string(),
+            "expired=3, ndr=1, killed messages and old BIDs not removed (database: disk I/O error)"
+        );
+        assert!(!not_removed.is_complete());
+        for result in [done, not_expired, not_removed] {
+            let reply = codec::housekept(result.clone());
+            assert_eq!(codec::read_housekept(reply).unwrap(), result);
+        }
+    }
+
+    #[test]
     fn what_a_circuit_says_is_data_nothing_or_the_reason_it_is_gone() {
         use urf::circuit::{Close, Loss, Received, Reset, ResetReason};
         let reset = Reset { reason: ResetReason::Remote, detail: "SABM".to_owned() };
