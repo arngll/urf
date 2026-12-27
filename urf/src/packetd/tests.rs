@@ -699,6 +699,17 @@ async fn a_flush_of_a_handed_calls_circuit_is_answered_and_fails_once_it_has_hun
 }
 
 #[tokio::test]
+async fn a_handed_calls_circuit_asks_packetd_for_a_reset_and_goes_on() {
+    let (double, packetd) = Double::recording();
+    let taken = took(handed_ax25(ax25_caller()), &packetd, double).await;
+    let sender = taken.circuit.sender();
+    sender.reset().await.unwrap();
+    sender.send(Bytes::from_static(b"73")).await.unwrap();
+    until(|| packetd.written(0).len() == 1).await;
+    assert_eq!(packetd.resets_asked(0).len(), 1);
+}
+
+#[tokio::test]
 async fn a_handed_call_says_how_much_of_what_was_sent_packetd_has_and_the_far_end_has_not() {
     let (double, packetd) = Double::recording();
     let taken = took(handed_ax25(ax25_caller()), &packetd, double).await;

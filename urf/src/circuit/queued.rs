@@ -36,7 +36,7 @@ mod tests {
     use bytes::Bytes;
 
     use super::Queued;
-    use crate::circuit::{Received, pair};
+    use crate::circuit::{Received, Sender, Sent, pair};
 
     #[tokio::test(start_paused = true)]
     async fn a_send_given_up_for_want_of_room_goes_on_later_with_nothing_lost_or_repeated() {
@@ -55,6 +55,21 @@ mod tests {
             assert_eq!(theirs.recv().await, Received::Data(Bytes::from_static(b"two")));
         };
         tokio::join!(queued.send(&sender), reads);
+        assert!(queued.is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_reset_goes_in_its_place_among_the_data() {
+        let (put, mut sent) = tokio::sync::mpsc::channel(3);
+        let sender = Sender::new(put, tokio_util::sync::CancellationToken::new());
+        let mut queued = Queued::default();
+        queued.push(Bytes::from_static(b"one"));
+        queued.push_reset();
+        queued.push(Bytes::from_static(b"two"));
+        queued.send(&sender).await;
+        assert!(matches!(sent.recv().await, Some(Sent::Data(data)) if data == "one"));
+        assert!(matches!(sent.recv().await, Some(Sent::Reset)));
+        assert!(matches!(sent.recv().await, Some(Sent::Data(data)) if data == "two"));
         assert!(queued.is_empty());
     }
 

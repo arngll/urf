@@ -109,7 +109,7 @@ mod tests {
     use std::time::Duration;
 
     use bytes::Bytes;
-    use tokio::sync::{broadcast, mpsc};
+    use tokio::sync::{broadcast, mpsc, watch};
     use tokio::time::Instant;
     use tokio_util::sync::CancellationToken;
 
@@ -119,10 +119,10 @@ mod tests {
     use crate::session::mock_io::MockIo;
     use crate::test_util::{test_state, within_an_hour};
     use urf::circuit::Circuit;
-    use urf::circuit::Sender;
     use urf::circuit::pair;
     use urf::circuit::testing::{Script, Scripted};
-    use urf::circuit::{Loss, Reset, ResetReason};
+    use urf::circuit::{Loss, ResetReason};
+    use urf::circuit::{Sender, Sent};
     use urf::packet::Handle;
     use urf::packet::calls::Figures;
     use urf::packet::double::example::{netrom_established, node_identity};
@@ -344,6 +344,75 @@ mod tests {
                 "Disconnected by remote\n"
             ]
         );
+    }
+
+    struct Caller {
+        state: State,
+        sent: mpsc::Receiver<Sent>,
+        resets: watch::Sender<u64>,
+    }
+
+    fn caller_on_a_circuit(room: usize) -> Caller {
+        let (to_caller, sent) = mpsc::channel(room);
+        let (resets, heard) = watch::channel(0);
+        let sender = Sender::new(to_caller, CancellationToken::new());
+        let circuit = Some(CallersCircuit::new(sender, heard));
+        Caller { state: test_state().on_circuit(circuit), sent, resets }
+    }
+
+    #[tokio::test]
+    async fn a_reset_of_the_call_starts_the_callers_link_over_before_the_caller_is_told() {
+        let (mut mode, _far, script, _collected) = scripted();
+        let Caller { state, mut sent, resets: _resets } = caller_on_a_circuit(1);
+        let mut io = MockIo::new();
+        let _user = io.feed();
+        let written = io.output_handle();
+        let circuit = state.callers_circuit().unwrap();
+        circuit.reset().await;
+        let running = tokio::spawn(async move {
+            let mut state = state;
+            mode.run(io.tty(), &mut state).await
+        });
+        let reset = Reset { reason: ResetReason::Remote, detail: String::new() };
+        script.send(Received::Reset(reset)).await.unwrap();
+        after(50).await;
+        assert_eq!(written.lock().unwrap().concat(), b"Connected\n");
+
+        assert!(matches!(sent.recv().await, Some(Sent::Reset)));
+        assert!(matches!(sent.recv().await, Some(Sent::Reset)));
+        script.send(Received::Closed(Close::normal())).await.unwrap();
+        assert_eq!(running.await.unwrap(), Some(Leave::Back));
+        assert_eq!(
+            written.lock().unwrap().concat(),
+            b"Connected\n*** Reset (by remote); text may be missing.\nDisconnected by remote\n"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_reset_of_the_callers_link_resets_the_call_after_what_the_caller_had_typed() {
+        let (put, mut to_call) = mpsc::channel(16);
+        let (script, received) = mpsc::channel(16);
+        let far =
+            Circuit::new(Sender::new(put, CancellationToken::new()), Box::new(Scripted(received)));
+        let mut mode = GatewayMode::new(Placed::from(far));
+        let Caller { state, sent: _sent, resets } = caller_on_a_circuit(1);
+        resets.send_modify(|heard| *heard += 1);
+        let mut io = MockIo::new();
+        let user = io.feed();
+        let running = tokio::spawn(async move {
+            let mut state = state;
+            mode.run(io.tty(), &mut state).await
+        });
+        user.send(Bytes::from("before\r")).await.unwrap();
+        assert!(matches!(to_call.recv().await, Some(Sent::Data(data)) if data == "before\r"));
+        resets.send_modify(|heard| *heard += 1);
+        assert!(matches!(to_call.recv().await, Some(Sent::Reset)));
+        user.send(Bytes::from("after\r")).await.unwrap();
+        assert!(matches!(to_call.recv().await, Some(Sent::Data(data)) if data == "after\r"));
+
+        script.send(Received::Closed(Close::normal())).await.unwrap();
+        drop(to_call);
+        assert_eq!(running.await.unwrap(), Some(Leave::Back));
     }
 
     #[tokio::test]

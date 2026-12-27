@@ -167,6 +167,17 @@ async fn a_caller_is_told_of_a_reset_and_of_a_loss_and_the_session_goes_on() {
 }
 
 #[tokio::test]
+async fn whoever_has_the_terminal_hears_of_each_reset_and_of_no_loss() {
+    let (mut attachment, script, _written) = scripted();
+    script.send(Received::Lost(Loss::Reassembly)).await.unwrap();
+    for heard in [1, 2] {
+        script.send(reset()).await.unwrap();
+        attachment.resets.changed().await.unwrap();
+        assert_eq!(*attachment.resets.borrow_and_update(), heard);
+    }
+}
+
+#[tokio::test]
 async fn a_caller_on_a_raw_terminal_is_sent_no_line_for_a_reset() {
     let (mut attachment, script, mut written) = scripted();
     attachment.writer.apply(Change::Mode(Mode::Raw)).await.unwrap();
