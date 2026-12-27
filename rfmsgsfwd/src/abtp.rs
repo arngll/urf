@@ -5,7 +5,7 @@ use tokio::time::{Duration, Instant};
 use messagesd_client::forward::Gone;
 use messagesd_client::forward::abtp::Frames;
 use messagesd_client::forward::abtp::framed;
-use messagesd_client::forward::session::{CircuitLink, Ledger, Link, Unconfirmed};
+use messagesd_client::forward::session::{CircuitLink, Ledger, Link};
 use urf::circuit::Idle;
 use urf::station;
 use urf_forward::abtp::Outbound;
@@ -101,7 +101,7 @@ async fn perform(
             Step::MarkForwarded(msg_id) => {
                 log::info!("ABTP[{remote}]: message #{msg_id} acknowledged");
                 ledger.taken(msg_id);
-                ledger.confirm(fwd, remote).await?;
+                ledger.confirm(fwd, remote).await;
             }
             Step::Refused { msg_id, reason } => {
                 log::warn!("ABTP[{remote}]: message #{msg_id} refused: {reason}");
@@ -124,8 +124,6 @@ pub(crate) enum Error {
     Outbound(#[from] urf_forward::abtp::Error),
     #[error(transparent)]
     Gone(#[from] Gone),
-    #[error(transparent)]
-    Unconfirmed(#[from] Unconfirmed),
 }
 
 #[cfg(test)]

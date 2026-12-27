@@ -38,13 +38,9 @@ pub enum Error {
 }
 
 #[derive(Debug, thiserror::Error)]
-#[error("{0} message(s) are not confirmed")]
-pub struct Unconfirmed(usize);
-
-#[derive(Debug, thiserror::Error)]
 pub enum Untold {
-    #[error(transparent)]
-    Receipts(#[from] Unconfirmed),
+    #[error("{0} message(s) are not confirmed")]
+    Receipts(usize),
     #[error(transparent)]
     Outcome(#[from] crate::Error),
 }
@@ -88,11 +84,7 @@ impl Ledger {
         self.sizes.remove(&msg_id);
     }
 
-    pub async fn confirm(
-        &mut self,
-        fwd: &ForwardHandle,
-        remote: &station::Id,
-    ) -> Result<(), Unconfirmed> {
+    pub async fn confirm(&mut self, fwd: &ForwardHandle, remote: &station::Id) {
         for msg_id in self.unconfirmed.clone() {
             match fwd.confirm_sent(msg_id, *remote).await {
                 Ok(()) => self.unconfirmed.retain(|&unconfirmed| unconfirmed != msg_id),
@@ -101,7 +93,6 @@ impl Ledger {
                 }
             }
         }
-        if self.unconfirmed.is_empty() { Ok(()) } else { Err(Unconfirmed(self.unconfirmed.len())) }
     }
 
     pub async fn close(
@@ -111,17 +102,19 @@ impl Ledger {
         completion: Completion,
     ) -> Result<(), Untold> {
         let rtt = self.started.elapsed();
-        let confirmed = self.confirm(fwd, remote).await;
-        if self.sizes.is_empty() {
-            return confirmed.map_err(Untold::Receipts);
+        self.confirm(fwd, remote).await;
+        if !self.sizes.is_empty() {
+            let outcome = match completion {
+                Completion::Complete => Outcome::Delivered { rtt, bytes: self.delivered },
+                Completion::Incomplete => Outcome::Failed { rtt },
+            };
+            let messages = self.sizes.into_keys().collect();
+            fwd.session_ended(remote, messages, outcome).await?;
         }
-        let outcome = match completion {
-            Completion::Complete => Outcome::Delivered { rtt, bytes: self.delivered },
-            Completion::Incomplete => Outcome::Failed { rtt },
-        };
-        let messages = self.sizes.into_keys().collect();
-        fwd.session_ended(remote, messages, outcome).await?;
-        confirmed.map_err(Untold::Receipts)
+        match self.unconfirmed.len() {
+            0 => Ok(()),
+            missing => Err(Untold::Receipts(missing)),
+        }
     }
 }
 
@@ -330,8 +323,8 @@ async fn dispatch_fwd_actions<L: Link>(
             FwdAction::Send(_) | FwdAction::StoreMessage(_) | FwdAction::Error(_) => {}
         }
     }
-    if receipts && let Err(e) = ledger.confirm(fwd, remote).await {
-        log::debug!("Forward[{remote}]: {e}; messagesd is asked again later");
+    if receipts {
+        ledger.confirm(fwd, remote).await;
     }
     for action in actions {
         match action {

@@ -72,8 +72,11 @@ An ABTP forward has the same steps as an FBB one:
    block.
 2. Build `urf_forward::abtp::Outbound` from the transmit queue with the
    session key.
-3. Perform its steps: send frames to the circuit, pass each
-   `MarkForwarded` to `Handle::confirm_sent`, and log each refusal.
+3. Perform its steps: send frames to the circuit, enter the message of
+   each `MarkForwarded` in the `Ledger` and have it confirmed, and log
+   each refusal.  If `messagesd` cannot confirm a message, the session
+   goes on, as an FBB one does
+   ([forward-session](../../messagesd/design/forward-session.md)).
 4. Read the circuit, decode the COBS framing, call `outbound.on_frame()`
    and perform the steps, until `Done`.  Each time the partner has been
    silent for `RETRANSMIT_WAIT` (one minute), `outbound.on_timeout()`
