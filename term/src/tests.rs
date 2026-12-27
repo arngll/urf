@@ -1,10 +1,14 @@
 // SPDX-License-Identifier: ISC
 
+use std::os::unix::process::ExitStatusExt as _;
+
 use tokio::io::{AsyncWriteExt, DuplexStream};
 use urf::circuit::testing::OnePacketEvery;
 use urf::circuit::{Circuit, Close, Received, pair, pump};
 
 use super::*;
+
+const SIGTERM: i32 = 15;
 
 struct Called {
     caller: Caller,
@@ -104,6 +108,11 @@ async fn a_program_that_goes_on_after_its_input_has_ended_is_terminated_though_t
     let Called { caller, program: _program, far, over } = called(4, packets(0, 60));
     let mut child = Command::new("sleep").arg("600").kill_on_drop(true).spawn().unwrap();
     drop(far);
+    tokio::spawn(async {
+        tokio::time::sleep(GRACE).await;
+        tokio::time::resume();
+    });
     within_an_hour(caller.until_exit(&mut child)).await.unwrap();
+    assert_eq!(child.wait().await.unwrap().signal(), Some(SIGTERM));
     assert!(!over.is_cancelled());
 }
