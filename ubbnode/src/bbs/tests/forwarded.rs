@@ -1,0 +1,146 @@
+// SPDX-License-Identifier: ISC
+
+use urf_mail::message::testing::{new_message, originator, station};
+
+use super::*;
+use crate::command::line::LineMode;
+use crate::session::mock_io::MockIo;
+use crate::session::mode::Mode as _;
+
+const WELCOME: &str = "[ubb-0.1.0-H$]\nWelcome to the BBS, W1AW.\n0 messages, 0 new for you.\n";
+const PROMPT: &str = "W1AW BBS>\n";
+const GOODBYE: &str = "73 de N7LEM\n";
+
+fn a_bbs_that_refuses_mail_to_spam() -> TestBbs {
+    let mut mail = mail_with_w1aw();
+    mail.filters.reject.to = vec!["SPAM".into()];
+    let station = messagesd::Station {
+        mail,
+        ..messagesd::test_util::station(&urf::station::testing::id("N7LEM"))
+    };
+    TestBbs::over(served_as(stores(), station))
+}
+
+fn text_offer() -> Offer {
+    Offer { sid: sid::parse_sid("[ubb-0.1.0-H$]").unwrap(), ..Offer::to(None) }
+}
+
+async fn answers(t: &TestBbs, partner: Option<Offer>, lines: Vec<&str>) -> Vec<String> {
+    let mut mode = LineMode::new(t.ui_for("W1AW", partner));
+    let mut io = MockIo::with_input(lines);
+    let mut state = State::new(
+        urf::station::testing::id("W1AW"),
+        Proven::Nothing,
+        urf::station::testing::id("N7LEM"),
+        userd::test_util::sessions(),
+    )
+    .called_over(Protocol::Ax25);
+    mode.run(io.tty(), &mut state).await;
+    io.take_output().await
+}
+
+async fn stored(t: &TestBbs, id: u32) -> message::Header {
+    t.messages.get_header(message::Id(id), Requester::Station).await.unwrap()
+}
+
+#[tokio::test]
+async fn a_partner_that_sends_text_is_answered_ok_and_its_message_keeps_its_sender_and_bid() {
+    let t = a_bbs_that_refuses_mail_to_spam();
+    let said = answers(
+        &t,
+        Some(text_offer()),
+        vec![
+            "[BPQ-6.0.25.39-H$]",
+            "SB WX @ NOAM < K1ABC $7_W1AW",
+            "Rain",
+            "R:231114/2200Z 7@W1AW LinBPQ6.0.25",
+            "",
+            "/ABORT",
+            "It will rain.",
+            "/ex",
+        ],
+    )
+    .await;
+    assert_eq!(said, [WELCOME, PROMPT, PROMPT, "OK\n", PROMPT]);
+
+    let header = stored(&t, 1).await;
+    assert_eq!(header.from, originator("K1ABC"));
+    assert_eq!(header.dst, station("WX", "NOAM"));
+    assert_eq!(header.msg_type, message::Type::Bulletin);
+    assert_eq!(header.bid.as_bstr(), "7_W1AW");
+    assert_eq!(header.subject, "Rain".into());
+    let body = t.stores.messages.read_body(message::Id(1)).unwrap();
+    assert_eq!(body.as_bstr(), "R:231114/2200Z 7@W1AW LinBPQ6.0.25\n\n/ABORT\nIt will rain.");
+}
+
+#[tokio::test]
+async fn a_partner_is_told_no_for_a_bid_we_have_and_for_what_the_filters_refuse() {
+    let t = a_bbs_that_refuses_mail_to_spam();
+    let known = message::New {
+        bid: message::Bid::new("7_W1AW"),
+        ..new_message(
+            message::Type::Personal,
+            "K1ABC",
+            "VK2DOT",
+            "Known",
+            urf_mail::message::testing::NOW,
+        )
+    };
+    t.stores.messages.create_message(known, "Hello").unwrap();
+    let said = answers(
+        &t,
+        Some(text_offer()),
+        vec![
+            "SP VK2DOT @ N7LEM < K1ABC $7_W1AW",
+            "SP SPAM @ N7LEM < K1ABC $8_W1AW",
+            "SP VK2DOT @ N7LEM < K1ABC $9_W1AW",
+            "New",
+            "Hello again",
+            "/EX",
+        ],
+    )
+    .await;
+    assert_eq!(
+        said[1..],
+        [PROMPT, "NO - BID\n", PROMPT, "NO - REJECTED\n", PROMPT, "OK\n", PROMPT]
+    );
+    assert_eq!(stored(&t, 2).await.bid.as_bstr(), "9_W1AW");
+}
+
+#[tokio::test]
+async fn a_caller_who_is_no_partner_cannot_name_another_sender() {
+    let t = a_bbs_that_refuses_mail_to_spam();
+    let said = answers(&t, None, vec!["SP VK2DOT @ N7LEM < K1ABC $7_W1AW"]).await;
+    assert_eq!(
+        said[1..],
+        ["W1AW BBS> ", "*** SEND: \"@ N7LEM < K1ABC $7_W1AW\" does not name a BBS\n", "W1AW BBS> "]
+    );
+    assert_eq!(t.messages.message_count().await.unwrap(), 0);
+}
+
+#[tokio::test]
+async fn a_partner_that_asks_for_our_mail_as_text_is_disconnected() {
+    let t = a_bbs_that_refuses_mail_to_spam();
+    let said = answers(&t, Some(text_offer()), vec!["[BPQ-6.0.25.39-H$]", "F>"]).await;
+    assert_eq!(said, [WELCOME, PROMPT, PROMPT, GOODBYE]);
+}
+
+#[tokio::test]
+async fn a_partner_whose_message_is_too_large_is_disconnected_and_not_prompted() {
+    let t = a_bbs_that_refuses_mail_to_spam();
+    let mut ui = t.ui_for("W1AW", Some(text_offer()));
+    let mut state = session_of("W1AW", Proven::Nothing);
+    say_in(&mut ui, &mut state, "SP VK2DOT @ N7LEM < K1ABC $7_W1AW").await;
+    let mut composer = ui.to_collect().unwrap();
+    assert_eq!(ui.begin(&composer), said("OK\n"));
+    ui.collected(&mut composer, "Long".into(), &mut state).await;
+
+    let line = "x".repeat(MAX_BODY_BYTES);
+    let Collected::Done(answer) =
+        ui.collected(&mut composer, line.as_str().into(), &mut state).await
+    else {
+        panic!("a message that is too large was not ended");
+    };
+    assert_eq!(answer, [Response::Disconnect]);
+    assert_eq!(t.messages.message_count().await.unwrap(), 0);
+}

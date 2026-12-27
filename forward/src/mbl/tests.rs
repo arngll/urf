@@ -1,0 +1,92 @@
+// SPDX-License-Identifier: ISC
+
+use super::*;
+use proptest::prelude::*;
+use urf_mail::message::testing::{originator, recipient};
+
+fn wanted() -> proposal::Header {
+    proposal::Header {
+        msg_type: message::Type::Bulletin,
+        from: originator("W8AAA"),
+        to: recipient("WANT"),
+        at_bbs: message::At::new("USA"),
+        bid: message::Bid::new("1029_N0XYZ").unwrap(),
+    }
+}
+
+#[test]
+fn a_send_line_names_the_sender_and_the_bid_of_what_is_sent() {
+    assert_eq!(parse_send_line("SB WANT @ USA < W8AAA $1029_N0XYZ"), Some(wanted()));
+}
+
+#[test]
+fn a_send_line_may_have_its_marks_joined_to_the_names_and_be_in_lowercase() {
+    assert_eq!(parse_send_line("sb want @usa <w8aaa $1029_N0XYZ"), Some(wanted()));
+}
+
+#[test]
+fn a_send_line_without_a_bbs_is_for_a_message_at_no_bbs() {
+    let header = proposal::Header { at_bbs: None, ..wanted() };
+    assert_eq!(parse_send_line("SB WANT < W8AAA $1029_N0XYZ"), Some(header));
+}
+
+#[test]
+fn a_send_line_without_a_type_is_for_a_personal_message_and_st_for_traffic() {
+    let sent = |command: &str| {
+        let line = format!("{command} WANT @ USA < W8AAA $1029_N0XYZ");
+        parse_send_line(line).map(|header| header.msg_type)
+    };
+    assert_eq!(sent("S"), Some(message::Type::Personal));
+    assert_eq!(sent("SP"), Some(message::Type::Personal));
+    assert_eq!(sent("ST"), Some(message::Type::Traffic));
+    assert_eq!(sent("SR"), None);
+}
+
+#[test]
+fn a_line_that_lacks_the_sender_or_the_bid_forwards_nothing() {
+    assert_eq!(parse_send_line("SB WANT @ USA"), None);
+    assert_eq!(parse_send_line("SB WANT @ USA $1029_N0XYZ"), None);
+    assert_eq!(parse_send_line("SB WANT @ USA < W8AAA"), None);
+    assert_eq!(parse_send_line("SB WANT @ USA < W8AAA $"), None);
+}
+
+#[test]
+fn a_line_with_a_word_that_nothing_marks_forwards_nothing() {
+    assert_eq!(parse_send_line("SB WANT @ USA < W8AAA $1029_N0XYZ more"), None);
+}
+
+fn word(longest: usize) -> impl Strategy<Value = Vec<u8>> {
+    prop::collection::vec(prop_oneof![0x21u8..0x7f, 0x80u8..], 1..=longest)
+}
+
+fn header() -> impl Strategy<Value = proposal::Header> {
+    let kinds = vec![message::Type::Personal, message::Type::Bulletin, message::Type::Traffic];
+    (
+        prop::sample::select(kinds),
+        word(6),
+        word(6),
+        prop::option::of(word(40)),
+        word(message::Bid::MAX_LEN),
+    )
+        .prop_map(|(msg_type, from, to, at, bid)| proposal::Header {
+            msg_type,
+            from: originator(from),
+            to: recipient(to),
+            at_bbs: at.map(|at| message::At::new(at).unwrap()),
+            bid: message::Bid::new(bid).unwrap(),
+        })
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(1024))]
+
+    #[test]
+    fn a_send_line_written_reads_back(header in header()) {
+        prop_assert_eq!(parse_send_line(send_line(&header)), Some(header));
+    }
+
+    #[test]
+    fn any_octets_are_a_send_line_or_are_not(line in prop::collection::vec(any::<u8>(), 0..4096)) {
+        let _ = parse_send_line(&line);
+    }
+}

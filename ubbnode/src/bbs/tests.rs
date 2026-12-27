@@ -16,6 +16,7 @@ use userd_client::auth::{Role, Roles};
 
 mod areas;
 mod filing;
+mod forwarded;
 mod octets;
 mod refusals;
 mod session;
@@ -141,8 +142,8 @@ fn said(text: impl Into<BString>) -> Vec<Response> {
 
 fn left_to_compose(ui: &mut TextUi) -> Composition {
     match ui.to_collect() {
-        Some(composer) => composer.composition,
-        None => panic!("the command left no message to collect"),
+        Some(Composer { message: Incoming::Composed(composition), .. }) => composition,
+        _ => panic!("the command left no message to collect"),
     }
 }
 
