@@ -151,6 +151,10 @@ impl Served {
         }
     }
 
+    pub(crate) fn drop_partial(&mut self) {
+        self.assembly = Assembly::default();
+    }
+
     /// Data the circuit delivered: to the session while it has room,
     /// and kept while it has none.
     ///

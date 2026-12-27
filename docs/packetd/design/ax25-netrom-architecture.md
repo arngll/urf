@@ -1422,6 +1422,13 @@ asked before.  C4.5a leaves the link in Timer Recovery after the SABM(E),
 where C4.4a has it await the connection; the link awaits the connection
 in both.  The model has the transition as `SessionAsksAgain`.
 
+A session asks with `Request::Reset` (`LinkThread::start_over`).  What it
+wrote before the request and the peer has not acknowledged is dropped,
+waiting or sent, and so is a unit the peer had sent only part of.  What
+it writes after the request goes on the new link.  It is not told that
+the link started over, since it asked.  The router's, ROSE's and the
+other circuits' writes on the link go again as after any other reset.
+
 The link thread turns either reset -- error F, or the link
 confirmed a second time under a session -- into
 `Received::Reset(Reset::Remote)` for the session (`reset_session`),
@@ -4605,7 +4612,10 @@ a held call is accepted only while the link to its user is up, where a
 splice that accepts it early (`rose_splice_accepts_early.cfg`) is found;
 the call is cleared for the user's link only once all the user wrote
 has gone into it; a user whose call is refused before it is up is told
-why before the link is disconnected; data goes each way in order; and
+why before the link is disconnected; data goes each way in order; a side
+that data was lost to is told of a reset before the data that follows
+the loss, where a splice that says nothing of a reset
+(`rose_splice_reset_untold.cfg`) is found; and
 once either side has ended the other does, where a splice that leaves
 the link up (`rose_splice_leaves_link.cfg`) is found.
 
@@ -4640,6 +4650,32 @@ of time, its link lost with no alternative left or with no route at
 all, first tells the user one line naming the station called and why,
 `*** Failure with VE7APU: number busy`, as LinBPQ tells a connect that
 failed (`*** Failure with`), and then the link is let go.
+
+A reset of one side is a reset of the other.  X.25 has the higher layer
+told whenever an error recovery may have lost data (4.6.1), and to the
+far end of the call the user's link is part of the call.  So when the
+user's TNC starts its link over with a SABM(E), the call is reset with
+the cause DTE originated, which is what a reset by the user is.  When the
+link starts over after an FRMR, or loses a unit it could not put
+together, the call is reset with the cause Remote Procedure Error.  The
+diagnostic is 0, no additional information, in each case.  The other
+way, a reset of the call starts the user's link over.  A link has no
+other way to say that data was lost: a line of text would be taken for
+the far user's, and a disconnect would end a call that goes on.  The
+user's TNC discards what it had not sent, and tells its user what it
+tells of any link that is reset.
+
+The splice asks each side with the same request (`Request::Reset`), and
+the request goes in order behind what was said before it.  The side that
+is asked says nothing of the reset to the splice, so a reset crosses a
+splice once, and two switches with a user each do not answer each other's
+resets for ever.  A reset is heard by the side that lost data when it
+happens, and that side may still be sent some of what was written before
+it, ahead of the gap.  A call not yet accepted cannot be reset (X.25
+4.4.3).  What the user wrote into it before the reset is dropped, and the
+far end gets what the user writes after.  A session of a client has no
+such request, so the far end of a call that a client joins to another is
+not told.
 
 A call between two users is transparent to the PID of their frames, so
 that two NET/ROM nodes or two IP stations can use one as they would a

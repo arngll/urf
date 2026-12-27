@@ -1203,7 +1203,8 @@ fn carry(
             | Request::Ax25(_)
             | Request::Netrom(_)
             | Request::Rose(_)
-            | Request::Interrupt(_)) => panic!("not for an AX.25 link's data: {request:?}"),
+            | Request::Interrupt(_)
+            | Request::Reset { .. }) => panic!("not for an AX.25 link's data: {request:?}"),
             Request::Disconnect(_) => {
                 from.link_gone();
                 to.link_gone();

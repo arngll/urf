@@ -183,6 +183,7 @@ pub(crate) struct LinkThread {
     circuits: BTreeMap<ClientPid, Circuit>,
     when_vacant: WhenVacant,
     let_go: bool,
+    reset_asked: bool,
     queued: Queued,
     /// Reassembly of PID 0x08 segments from the peer, and the
     /// segmenting of what the session writes.
@@ -537,6 +538,7 @@ impl LinkThread {
             circuits: BTreeMap::new(),
             when_vacant,
             let_go: false,
+            reset_asked: false,
             queued: Queued::default(),
             segments: SegmentSession::new(),
             reassembles: false,
@@ -1212,10 +1214,12 @@ impl LinkThread {
         match request {
             session::Request::Data { pid, data } => self.take_data(pid, data, by),
             session::Request::Ax25(tuning) => self.tune(tuning, by),
+            session::Request::Reset { .. } if by == Writer::Text => self.start_over(),
             session::Request::Qualified(_)
             | session::Request::Netrom(_)
             | session::Request::Rose(_)
-            | session::Request::Interrupt(_) => debug!(
+            | session::Request::Interrupt(_)
+            | session::Request::Reset { .. } => debug!(
                 port = %self.port_name, remote = %self.key.remote, local = %self.key.local,
                 ?request, "not AX.25's; dropped"
             ),
@@ -1227,6 +1231,17 @@ impl LinkThread {
                 self.set_leaving(by);
             }
         }
+    }
+
+    fn start_over(&mut self) {
+        self.queued.drop_from(Writer::Text);
+        if !self.is_up() {
+            return;
+        }
+        self.reset_asked = true;
+        self.handle_event(Event::ConnectRequest);
+        self.segments.reset();
+        self.compression.reset();
     }
 
     fn tune(&mut self, tuning: session::Tuning<Setting>, by: Writer) {
@@ -2293,11 +2308,12 @@ impl LinkThread {
 
     /// Tell the session the link is up: Connected the first time, and
     /// a reset after that, since a link that comes up under a session
-    /// already on it is one started over.
+    /// already on it is one started over, unless the session asked for it.
     fn came_up(&mut self, again: session::Reset) {
+        let asked = std::mem::take(&mut self.reset_asked);
         let started_over = self.text_told_up();
         self.tell_up();
-        if started_over {
+        if started_over && !asked {
             self.reset_session(again);
         }
     }

@@ -723,27 +723,7 @@ impl served::Thread for Rose {
                 return false;
             }
             Picked::Command(command) => self.on_command(command),
-            Picked::Session(key, Ok(Request::Data { data, .. })) => {
-                self.served_mut(key).into_iter().for_each(served::Served::took);
-                self.fit_to_link(key);
-                self.drive(key, |c| c.send(data, false));
-            }
-            Picked::Session(key, Ok(Request::Rose(tuning))) => self.tune(key, tuning),
-            Picked::Session(key, Ok(Request::Interrupt(interrupting))) => {
-                self.interrupt(key, interrupting);
-            }
-            Picked::Session(key, Ok(request @ (Request::Ax25(_) | Request::Netrom(_)))) => {
-                debug!(via = %key.0.id, lci = %key.1, ?request, "not ROSE's; dropped");
-            }
-            Picked::Session(key, Ok(Request::Qualified(data))) => {
-                self.served_mut(key).into_iter().for_each(served::Served::took);
-                self.fit_to_link(key);
-                self.drive(key, |c| c.send(data, true));
-            }
-            Picked::Session(key, Ok(Request::Disconnect(clear))) => {
-                let Clear { cause, diagnostic } = clear.unwrap_or(GOODBYE);
-                self.drive(key, |c| c.goodbye(cause, diagnostic));
-            }
+            Picked::Session(key, Ok(request)) => self.on_request(key, request),
             Picked::Session(key, Err(session::Gone)) => self.session_gone(key),
             Picked::Aborted(key, clear) => self.aborted(key, clear),
             Picked::Tap(FromLink::Nodes { .. }) | Picked::Nothing => {}
@@ -755,6 +735,32 @@ impl served::Thread for Rose {
 }
 
 impl Rose {
+    fn on_request(&mut self, key: CallKey, request: Request) {
+        match request {
+            Request::Data { data, .. } => self.on_written(key, data, false),
+            Request::Qualified(data) => self.on_written(key, data, true),
+            Request::Rose(tuning) => self.tune(key, tuning),
+            Request::Interrupt(interrupting) => self.interrupt(key, interrupting),
+            Request::Reset { cause, diagnostic } => {
+                self.served_mut(key).into_iter().for_each(served::Served::drop_partial);
+                self.drive(key, |c| c.reset_with_partner(cause, diagnostic));
+            }
+            Request::Disconnect(clear) => {
+                let Clear { cause, diagnostic } = clear.unwrap_or(GOODBYE);
+                self.drive(key, |c| c.goodbye(cause, diagnostic));
+            }
+            Request::Ax25(_) | Request::Netrom(_) => {
+                debug!(via = %key.0.id, lci = %key.1, ?request, "not ROSE's; dropped");
+            }
+        }
+    }
+
+    fn on_written(&mut self, key: CallKey, data: Bytes, qualified: bool) {
+        self.served_mut(key).into_iter().for_each(served::Served::took);
+        self.fit_to_link(key);
+        self.drive(key, |c| c.send(data, qualified));
+    }
+
     fn on_command(&mut self, command: Command) {
         match command {
             Command::Connect { from, dial, session } => self.connect(from, *dial, session),

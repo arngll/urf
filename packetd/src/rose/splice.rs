@@ -18,7 +18,7 @@
 use bytes::Bytes;
 use protocol::rose::qualified::{Carried, Qualified};
 use tracing::debug;
-use urf::rose::codec::packet::Cause;
+use urf::rose::codec::packet::{Cause, ResetCause};
 use urf::station;
 use urf_protocol::ax25::Pid;
 
@@ -55,19 +55,13 @@ impl End {
 
     fn hears(&mut self, said: Received) {
         match said {
-            Received::Data { pid, data } => self.held = Some(across(pid, data)),
-            Received::Qualified(data) => self.held = carried(data),
             Received::Connected(_) => self.up = true,
-            Received::Progress(_)
-            | Received::Interrupt(_)
-            | Received::Reset(_)
-            | Received::Lost(_)
-            | Received::Dropped { .. } => {}
             Received::Closed(why) => {
                 self.ended = Some(why);
                 let unplaced = self.placed_to.filter(|_| !self.up);
                 self.held = unplaced.zip(reason(why)).map(|(called, why)| failure(called, why));
             }
+            said => self.held = asked_of_the_other(said),
         }
     }
 }
@@ -138,6 +132,33 @@ impl Splice {
         };
         self.holding.take().map(|unanswered| (unanswered, answer))
     }
+}
+
+fn asked_of_the_other(said: Received) -> Option<Request> {
+    match said {
+        Received::Data { pid, data } => Some(across(pid, data)),
+        Received::Qualified(data) => carried(data),
+        Received::Reset(why) => Some(reset(why)),
+        Received::Lost(_) | Received::Dropped { .. } => Some(reset_for_a_loss()),
+        Received::Progress(_)
+        | Received::Interrupt(_)
+        | Received::Connected(_)
+        | Received::Closed(_) => None,
+    }
+}
+
+fn reset(why: session::Reset) -> Request {
+    match why {
+        session::Reset::Rose { cause, diagnostic } => Request::Reset { cause, diagnostic },
+        session::Reset::Remote => {
+            Request::Reset { cause: ResetCause::DteOriginated, diagnostic: 0 }
+        }
+        session::Reset::FrameReject => reset_for_a_loss(),
+    }
+}
+
+fn reset_for_a_loss() -> Request {
+    Request::Reset { cause: ResetCause::RemoteProcedure, diagnostic: 0 }
 }
 
 fn across(pid: Pid, data: Bytes) -> Request {

@@ -75,6 +75,10 @@ pub(crate) enum Request {
     Netrom(Tuning<netrom::wire::Setting>),
     Rose(Tuning<rose::wire::Setting>),
     Interrupt(Interrupting),
+    Reset {
+        cause: ResetCause,
+        diagnostic: u8,
+    },
     /// Take the link down.
     Disconnect(Option<Clear>),
 }

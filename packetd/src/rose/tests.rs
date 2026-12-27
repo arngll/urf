@@ -2259,18 +2259,16 @@ fn a_call_that_is_reset_resets_the_link_to_its_user_in_order_and_the_call_only_o
     settle(&mut rose);
     assert_eq!(
         asked_of_the_link(&link),
-        vec![
-            text("before"),
-            crate::session::Request::Reset { cause, diagnostic },
-            text("after")
-        ]
+        vec![text("before"), crate::session::Request::Reset { cause, diagnostic }, text("after")]
     );
-    let resets = r.heard().into_iter().filter(|sent| matches!(sent.body, PacketBody::ResetRequest { .. }));
+    let resets =
+        r.heard().into_iter().filter(|sent| matches!(sent.body, PacketBody::ResetRequest { .. }));
     assert_eq!(resets.count(), 0);
 }
 
 #[test]
-fn a_users_link_that_starts_over_before_the_call_is_accepted_leaves_what_it_wrote_out_of_the_call() {
+fn a_users_link_that_starts_over_before_the_call_is_accepted_leaves_what_it_wrote_out_of_the_call()
+{
     let (mut rose, _l, r) = switching();
     let link = user_calls(&mut rose, &["651002"]);
     link.say(link_up());

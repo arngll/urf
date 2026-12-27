@@ -216,6 +216,10 @@ window's worth unsent tells its neighbor RNR, and RR when the partner
 has sent it.  Nothing is combined: a half never joins two packets into
 one.
 
+A call whose user is an AX.25 link follows the same rule for a reset:
+one of the call starts the link over, and a link that starts over resets
+the call (ax25-netrom-architecture.md, "User access").
+
 A reset discards what each half had sent and not seen acknowledged,
 as X.25 4.4.3 has it.  What a half takes after its own reset is
 complete is kept by its partner and goes when the partner's reset is
@@ -286,7 +290,7 @@ the two calls.  `rose_transit_data.tla` is the same two calls once both
 are up: data, an interrupt, resets, RNR and the clear that follows what
 is still held.  Neither module needs the state of the other, and one
 module for both would have to explore every combination of the two.  `rose_splice.tla` is the splice of a call to a user's
-AX.25 link and does not change.
+AX.25 link, and has the resets of either side.
 
 ## Order of work
 

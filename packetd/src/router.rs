@@ -679,7 +679,8 @@ impl served::Thread for Router {
                     request @ (Request::Qualified(_)
                     | Request::Ax25(_)
                     | Request::Rose(_)
-                    | Request::Interrupt(_)),
+                    | Request::Interrupt(_)
+                    | Request::Reset { .. }),
                 ),
             ) => {
                 debug!(circuit = %id, ?request, "not NET/ROM's; dropped");

@@ -254,6 +254,9 @@ fn ring<S>(ours: &Attachment, decided: &crossbeam_channel::Receiver<Decision<S>>
                 Ok(Request::Interrupt(interrupting)) => {
                     interrupting.answer(Err(urf::rose::wire::InterruptRefused::NotReady));
                 }
+                Ok(Request::Reset { cause, diagnostic }) => {
+                    written.push(Received::Reset(session::Reset::Rose { cause, diagnostic }));
+                }
                 Ok(Request::Ax25(_) | Request::Netrom(_) | Request::Rose(_)) => {}
                 Ok(Request::Disconnect(clear)) => return Rung::GivenUp(clear),
                 Err(crossbeam_channel::RecvError) => return Rung::GivenUp(None),
@@ -323,6 +326,9 @@ impl End {
                 let data = interrupting.data.clone();
                 interrupting.answer(Ok(()));
                 to.take(Received::Interrupt(data));
+            }
+            Request::Reset { cause, diagnostic } => {
+                to.take(Received::Reset(session::Reset::Rose { cause, diagnostic }));
             }
             Request::Ax25(tuning) => self.tune(tuning),
             Request::Netrom(tuning) => self.tune(tuning),

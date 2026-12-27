@@ -13,35 +13,49 @@
 \* The far end may accept or clear the call at any time the call allows,
 \* and the user's link may end at any time, the user hanging up or the
 \* link failing.  Data goes both ways, each piece a number, and the
-\* splice forwards it in order.  The ROSE call's own window and resets
-\* are rose_call.tla's; here the call is up or not, and what goes over
-\* it arrives.
+\* splice forwards it in order.  The ROSE call's own window is
+\* rose_call.tla's; here the call is up or not, and what goes over it
+\* arrives unless a reset loses it.
+\*
+\* Either side may be reset, the user's link by the user's SABM or an
+\* FRMR, the call by its neighbor.  A reset may lose the piece that was
+\* on its way each way, and the side that hears of it asks the other
+\* side to reset, behind what it said before.  A side reset because it
+\* was asked says nothing of it, so a reset crosses the splice once.
+\* What was written into a call not yet accepted is dropped, since a
+\* call has nothing to reset before then (X.25 4.4.3).  A reset is the
+\* number 0 among the pieces.
 \*
 \* What is checked is safety: a held call is accepted only while its
 \* user's link is up; what the user wrote before its link ended has all
-\* gone into the call when the splice clears it; and a user whose call
-\* was refused before it was up is told why before its link is
-\* disconnected.  And liveness: once either side has ended, the other
-\* does, given that the splice, the far end and the user's link each
-\* go on doing what they can.  Fault seeds one bug for each of the first
-\* and the last: a call accepted before its link is up
-\* (rose_splice_accepts_early.cfg), and a cleared call that leaves its
-\* link up (rose_splice_leaves_link.cfg).
+\* gone into the call when the splice clears it; a side that got a piece
+\* and then one that is not the next was told of a reset for that gap
+\* before the second; and a user whose call was refused before it was up
+\* is told why before its link is disconnected.  And liveness: once
+\* either side has ended, the other does, given that the splice, the far
+\* end and the user's link each go on doing what they can.  Fault seeds bugs: a call accepted before
+\* its link is up (rose_splice_accepts_early.cfg), a cleared call that
+\* leaves its link up (rose_splice_leaves_link.cfg), and a splice that
+\* does not tell one side of the other's reset
+\* (rose_splice_reset_untold.cfg).
 \*
 \* To check:
 \*   tlc -deadlock -config rose_splice_uplink.cfg rose_splice
 \*   tlc -deadlock -config rose_splice_downlink.cfg rose_splice
 
-EXTENDS Integers, Sequences
+EXTENDS Integers, Sequences, FiniteSets
 
 CONSTANTS
     Uplink,     \* the user called out (TRUE), or is being called (FALSE)
     Pieces,     \* how many pieces each side writes
+    Resets,     \* how many times a side is reset
     Fault       \* the seeded bug, or "None"
 
 ASSUME Uplink \in BOOLEAN
 ASSUME Pieces \in Nat
-ASSUME Fault \in {"None", "AcceptsEarly", "LeavesLink", "DropsKept"}
+ASSUME Resets \in Nat
+ASSUME Fault \in {"None", "AcceptsEarly", "LeavesLink", "DropsKept",
+                  "ResetUntold"}
 
 LinkStates == {"placing", "up", "closing", "gone"}
 CallStates == {"calling", "held", "up", "clearing", "gone"}
@@ -56,13 +70,25 @@ VARIABLES
     toCall,     \* what the user wrote, waiting to go into the call
     toUser,     \* what the far end wrote, waiting to go to the user
     farGot,     \* what has gone over the call to the far end
-    userGot     \* what has reached the user
+    userGot,    \* what has reached the user
+    resets      \* resets so far
 
 vars == <<link, call, wasUp, told, userWrote, farWrote, toCall, toUser,
-          farGot, userGot>>
+          farGot, userGot, resets>>
 
-\* The pieces 1..n, in order.
-Seq1(n) == [i \in 1..n |-> i]
+Reset == 0
+
+\* What a side has written once a reset has lost the next `lost` pieces.
+AfterLoss(wrote, lost) == IF wrote + lost > Pieces THEN Pieces ELSE wrote + lost
+
+\* q with the reset the splice asks for behind it.
+Asked(q) == IF Fault = "ResetUntold" THEN q ELSE Append(q, Reset)
+
+\* What is left of q after the last reset in it.
+AfterReset(q) ==
+    LET last == CHOOSE i \in DOMAIN q :
+                    q[i] = Reset /\ \A j \in DOMAIN q : q[j] = Reset => j <= i
+    IN SubSeq(q, last + 1, Len(q))
 
 Live(s) == s \notin {"closing", "gone"}
 CallLive == call \in {"calling", "held", "up"}
@@ -74,6 +100,7 @@ TypeOK ==
     /\ told \in BOOLEAN
     /\ userWrote \in 0..Pieces
     /\ farWrote \in 0..Pieces
+    /\ resets \in 0..Resets
 
 Init ==
     /\ link = IF Uplink THEN "up" ELSE "placing"
@@ -86,6 +113,7 @@ Init ==
     /\ toUser = <<>>
     /\ farGot = <<>>
     /\ userGot = <<>>
+    /\ resets = 0
 
 \* --- the user's link -------------------------------------------------
 
@@ -94,7 +122,7 @@ LinkUp ==
     /\ link = "placing"
     /\ link' = "up"
     /\ UNCHANGED <<call, wasUp, told, userWrote, farWrote, toCall, toUser,
-                   farGot, userGot>>
+                   farGot, userGot, resets>>
 
 \* The user hangs up, or the link fails, or a link being placed or
 \* disconnected comes to its end.
@@ -102,14 +130,24 @@ LinkEnds ==
     /\ link # "gone"
     /\ link' = "gone"
     /\ UNCHANGED <<call, wasUp, told, userWrote, farWrote, toCall, toUser,
-                   farGot, userGot>>
+                   farGot, userGot, resets>>
 
 UserWrites ==
     /\ link = "up"
     /\ userWrote < Pieces
     /\ userWrote' = userWrote + 1
     /\ toCall' = Append(toCall, userWrote + 1)
-    /\ UNCHANGED <<link, call, wasUp, told, farWrote, toUser, farGot, userGot>>
+    /\ UNCHANGED <<link, call, wasUp, told, farWrote, toUser, farGot, userGot, resets>>
+
+\* The user starts its link over, or an FRMR does, and the user knows.
+LinkResets ==
+    /\ link = "up"
+    /\ resets < Resets
+    /\ resets' = resets + 1
+    /\ \E lost \in 0..1 : userWrote' = AfterLoss(userWrote, lost)
+    /\ toCall' = Asked(toCall)
+    /\ userGot' = Append(userGot, Reset)
+    /\ UNCHANGED <<link, call, wasUp, told, farWrote, toUser, farGot>>
 
 \* --- the far end ------------------------------------------------------
 
@@ -119,21 +157,31 @@ FarAccepts ==
     /\ call' = "up"
     /\ wasUp' = TRUE
     /\ UNCHANGED <<link, told, userWrote, farWrote, toCall, toUser, farGot,
-                   userGot>>
+                   userGot, resets>>
 
 \* The far end clears the call, or refuses it; either is confirmed.
 FarClears ==
     /\ CallLive
     /\ call' = "gone"
     /\ UNCHANGED <<link, wasUp, told, userWrote, farWrote, toCall, toUser,
-                   farGot, userGot>>
+                   farGot, userGot, resets>>
 
 FarWrites ==
     /\ call = "up"
     /\ farWrote < Pieces
     /\ farWrote' = farWrote + 1
     /\ toUser' = Append(toUser, farWrote + 1)
-    /\ UNCHANGED <<link, call, wasUp, told, userWrote, toCall, farGot, userGot>>
+    /\ UNCHANGED <<link, call, wasUp, told, userWrote, toCall, farGot, userGot, resets>>
+
+\* The call is reset by its neighbor, and the far end knows.
+CallResets ==
+    /\ call = "up"
+    /\ resets < Resets
+    /\ resets' = resets + 1
+    /\ \E lost \in 0..1 : farWrote' = AfterLoss(farWrote, lost)
+    /\ toUser' = Asked(toUser)
+    /\ farGot' = Append(farGot, Reset)
+    /\ UNCHANGED <<link, call, wasUp, told, userWrote, toCall, userGot>>
 
 \* --- the splice -------------------------------------------------------
 
@@ -144,25 +192,38 @@ Accept ==
     /\ call' = "up"
     /\ wasUp' = TRUE
     /\ UNCHANGED <<link, told, userWrote, farWrote, toCall, toUser, farGot,
-                   userGot>>
+                   userGot, resets>>
 
-\* What the user wrote goes into the call once it is up.
+\* What the user wrote goes into the call once it is up.  A reset there
+\* may lose what the far end had on its way.
 ToCall ==
     /\ call = "up"
     /\ toCall # <<>>
     /\ farGot' = Append(farGot, Head(toCall))
     /\ toCall' = Tail(toCall)
-    /\ UNCHANGED <<link, call, wasUp, told, userWrote, farWrote, toUser,
-                   userGot>>
+    /\ \E lost \in IF Head(toCall) = Reset THEN 0..1 ELSE {0} :
+           farWrote' = AfterLoss(farWrote, lost)
+    /\ UNCHANGED <<link, call, wasUp, told, userWrote, toUser, userGot, resets>>
 
-\* What the far end wrote goes to the user while the link is up.
+\* A reset that reaches a call not yet accepted drops what was written
+\* before it.
+DropUnaccepted ==
+    /\ call = "calling"
+    /\ \E i \in DOMAIN toCall : toCall[i] = Reset
+    /\ toCall' = AfterReset(toCall)
+    /\ UNCHANGED <<link, call, wasUp, told, userWrote, farWrote, toUser,
+                   farGot, userGot, resets>>
+
+\* What the far end wrote goes to the user while the link is up.  A reset
+\* there may lose what the user had on its way.
 ToUser ==
     /\ link = "up"
     /\ toUser # <<>>
     /\ userGot' = Append(userGot, Head(toUser))
     /\ toUser' = Tail(toUser)
-    /\ UNCHANGED <<link, call, wasUp, told, userWrote, farWrote, toCall,
-                   farGot>>
+    /\ \E lost \in IF Head(toUser) = Reset THEN 0..1 ELSE {0} :
+           userWrote' = AfterLoss(userWrote, lost)
+    /\ UNCHANGED <<link, call, wasUp, told, farWrote, toCall, farGot, resets>>
 
 \* The user's link is gone: the call is cleared, once what the user
 \* wrote has gone into it (the session's goodbye).  A call not yet
@@ -174,7 +235,7 @@ Clear ==
     /\ call \in {"calling", "up"} => toCall = <<>>
     /\ call' = "clearing"
     /\ UNCHANGED <<link, wasUp, told, userWrote, farWrote, toCall, toUser,
-                   farGot, userGot>>
+                   farGot, userGot, resets>>
 
 \* T1 runs out on the CALL REQUEST: the call is cleared, and what the
 \* user wrote for it is dropped with it.
@@ -182,14 +243,14 @@ CallTimesOut ==
     /\ call = "calling"
     /\ call' = "clearing"
     /\ UNCHANGED <<link, wasUp, told, userWrote, farWrote, toCall, toUser,
-                   farGot, userGot>>
+                   farGot, userGot, resets>>
 
 \* The far end confirms the clear.
 Confirmed ==
     /\ call = "clearing"
     /\ call' = "gone"
     /\ UNCHANGED <<link, wasUp, told, userWrote, farWrote, toCall, toUser,
-                   farGot, userGot>>
+                   farGot, userGot, resets>>
 
 \* The call is gone: a user whose call was refused before it was up
 \* is told why, and then the link is disconnected once what the far
@@ -200,7 +261,7 @@ Tell ==
     /\ link = "up"
     /\ told' = TRUE
     /\ UNCHANGED <<link, call, wasUp, userWrote, farWrote, toCall, toUser,
-                   farGot, userGot>>
+                   farGot, userGot, resets>>
 
 Disconnect ==
     /\ call = "gone"
@@ -210,13 +271,13 @@ Disconnect ==
     /\ Uplink /\ ~wasUp /\ link = "up" => told
     /\ link' = "closing"
     /\ UNCHANGED <<call, wasUp, told, userWrote, farWrote, toCall, toUser,
-                   farGot, userGot>>
+                   farGot, userGot, resets>>
 
-Splice == Accept \/ ToCall \/ ToUser \/ Clear \/ Confirmed \/ Tell \/ Disconnect
+Splice == Accept \/ ToCall \/ DropUnaccepted \/ ToUser \/ Clear \/ Confirmed \/ Tell \/ Disconnect
 
 Next ==
-    \/ LinkUp \/ LinkEnds \/ UserWrites
-    \/ FarAccepts \/ FarClears \/ FarWrites \/ CallTimesOut
+    \/ LinkUp \/ LinkEnds \/ UserWrites \/ LinkResets
+    \/ FarAccepts \/ FarClears \/ FarWrites \/ CallResets \/ CallTimesOut
     \/ Splice
 
 \* The splice does what it can; the far end answers a clear and the
@@ -239,21 +300,39 @@ AcceptedOnlyWithALink ==
 \* The call is cleared for the user's link only once everything the
 \* user wrote before its link ended has gone into it, when it was up.
 ClearedAfterWhatTheUserWrote ==
-    [][call = "up" /\ call' = "clearing" => Len(farGot) = userWrote]_vars
+    [][call = "up" /\ call' = "clearing" => toCall = <<>>]_vars
 
 \* A user whose call was refused before it was up is told so before
 \* its link is disconnected.
 RefusalIsTold ==
     [][link = "up" /\ link' = "closing" /\ Uplink /\ ~wasUp => told]_vars
 
-\* What each side got is what the other wrote, in order, as far as it
-\* got.
-InOrder ==
-    /\ farGot = SubSeq(Seq1(userWrote), 1, Len(farGot))
-    /\ userGot = SubSeq(Seq1(farWrote), 1, Len(userGot))
+\* What a side got is what the other wrote, in order, and nothing twice.
+Ordered(got, wrote) ==
+    \A i, j \in DOMAIN got :
+        i < j /\ got[i] # Reset /\ got[j] # Reset
+            => got[i] < got[j] /\ got[j] <= wrote
+
+InOrder == Ordered(farGot, userWrote) /\ Ordered(userGot, farWrote)
+
+\* A side is told of a reset for each piece missing from between two it
+\* got, and before the piece after the gap.  A reset is heard where the
+\* side that lost data heard of it, ahead of what it lost at the latest.
+Gaps(got) ==
+    {i \in DOMAIN got :
+        /\ got[i] # Reset
+        /\ \E k \in 1..(i - 1) : got[k] # Reset
+        /\ \A k \in 1..(i - 1) : got[k] # got[i] - 1}
+
+Told(got) ==
+    \A i \in Gaps(got) :
+        Cardinality({g \in Gaps(got) : g <= i})
+            <= Cardinality({k \in 1..(i - 1) : got[k] = Reset})
+
+LossIsTold == Told(farGot) /\ Told(userGot)
 
 LinkClosedAfterWhatTheFarEndWrote ==
-    [][link = "up" /\ link' = "closing" => Len(userGot) = farWrote]_vars
+    [][link = "up" /\ link' = "closing" => toUser = <<>>]_vars
 
 \* Once either side has ended, the other does.
 CallEndsTheLink == (call = "gone") ~> (link = "gone")
