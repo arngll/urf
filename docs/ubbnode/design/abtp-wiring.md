@@ -74,7 +74,7 @@ An ABTP forward has the same steps as an FBB one:
    session key.
 3. Perform its steps: send frames to the circuit, enter the message of
    each `MarkForwarded` in the `Ledger` and have it confirmed, and log
-   each refusal.  If `messagesd` cannot confirm a message, the session
+   each refusal, which the `Ledger` notes as the partner's answer.  If `messagesd` cannot confirm a message, the session
    goes on, as an FBB one does
    ([forward-session](../../messagesd/design/forward-session.md)).
 4. Read the circuit, decode the COBS framing, call `outbound.on_frame()`

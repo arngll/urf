@@ -186,9 +186,14 @@ message for only one of them.  When `services.bbs.autofwd` is enabled,
 that one is chosen from the history of forwarding, which is kept in the
 HADR (Historical Adaptive Dynamic Routing) store.
 
-Every forwarding session reports which messages it had for the partner
-and how it ended, and the outcome is recorded once for each destination
-among those messages.  The destination is the BBS the message is addressed
+Every forwarding session reports how it ended and for which messages, and
+the outcome is recorded once for each destination among those messages.
+A session that the protocol ended counts for the messages that the partner
+answered for, whether it accepted, refused or deferred them.  Others may
+have been queued for the partner and never offered to it, and the session
+says nothing about them.  A session that failed counts for every message
+that it would have offered, because what failed is the way to the
+partner.  The destination is the BBS the message is addressed
 at, or the callsign when the message names no BBS.  A hierarchical address
 counts by its first element, so `@W1AW.CT.USA.NA` and `@W1AW` are the same
 destination, and a home BBS that routing had to look up does not change

@@ -62,6 +62,9 @@ pub enum FwdAction {
     MarkRefused {
         msg_id: message::Id,
     },
+    Deferred {
+        msg_id: message::Id,
+    },
     LeaveQueued {
         msg_id: message::Id,
     },
@@ -580,8 +583,11 @@ impl AwaitingFs {
             .batch
             .iter()
             .zip(&disps)
-            .filter(|(_, disp)| matches!(disp, Disposition::Reject))
-            .map(|(entry, _)| FwdAction::MarkRefused { msg_id: entry.msg_id })
+            .filter_map(|(entry, disp)| match disp {
+                Disposition::Reject => Some(FwdAction::MarkRefused { msg_id: entry.msg_id }),
+                Disposition::Defer => Some(FwdAction::Deferred { msg_id: entry.msg_id }),
+                Disposition::Accept | Disposition::Restart(_) => None,
+            })
             .collect();
         let (mut sent, next) = match self.transfer {
             // DIDADIT: start the block transfer session.

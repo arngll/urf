@@ -86,6 +86,7 @@ enum Ended {
 pub struct Ledger {
     started: tokio::time::Instant,
     sizes: std::collections::HashMap<message::Id, u64>,
+    answered: std::collections::HashSet<message::Id>,
     delivered: u64,
     unconfirmed: Vec<message::Id>,
     ended: Option<Ended>,
@@ -99,18 +100,25 @@ impl Ledger {
                 .iter()
                 .map(|entry| (entry.msg_id, entry.proposal.size as u64))
                 .collect(),
+            answered: std::collections::HashSet::new(),
             delivered: 0,
             unconfirmed: Vec::new(),
             ended: None,
         }
     }
 
+    pub fn answered(&mut self, msg_id: message::Id) {
+        self.answered.insert(msg_id);
+    }
+
     pub fn taken(&mut self, msg_id: message::Id) {
+        self.answered(msg_id);
         self.delivered += self.sizes.get(&msg_id).copied().unwrap_or(0);
         self.unconfirmed.push(msg_id);
     }
 
     fn refused(&mut self, msg_id: message::Id) {
+        self.answered(msg_id);
         self.unconfirmed.push(msg_id);
     }
 
@@ -142,14 +150,16 @@ impl Ledger {
     pub async fn close(mut self, fwd: &ForwardHandle, remote: &station::Id) -> Result<(), Untold> {
         let rtt = self.started.elapsed();
         self.confirm(fwd, remote).await;
-        if let Some(ended) = self.ended
-            && !self.sizes.is_empty()
+        let reported: Option<(Vec<message::Id>, Outcome)> = self.ended.map(|ended| match ended {
+            Ended::Completed => {
+                let delivered = Outcome::Delivered { rtt, bytes: self.delivered };
+                (self.answered.into_iter().collect(), delivered)
+            }
+            Ended::Failed => (self.sizes.into_keys().collect(), Outcome::Failed { rtt }),
+        });
+        if let Some((messages, outcome)) = reported
+            && !messages.is_empty()
         {
-            let outcome = match ended {
-                Ended::Completed => Outcome::Delivered { rtt, bytes: self.delivered },
-                Ended::Failed => Outcome::Failed { rtt },
-            };
-            let messages = self.sizes.into_keys().collect();
             fwd.session_ended(remote, messages, outcome).await?;
         }
         match self.unconfirmed.len() {
@@ -373,6 +383,7 @@ async fn dispatch_fwd_actions<L: Link>(
                 ledger.refused(*msg_id);
                 receipts = true;
             }
+            FwdAction::Deferred { msg_id } => ledger.answered(*msg_id),
             FwdAction::LeaveQueued { msg_id } => ledger.left_queued(*msg_id),
             FwdAction::Send(_) | FwdAction::StoreMessage(_) | FwdAction::Error(_) => {}
         }
@@ -386,7 +397,9 @@ async fn dispatch_fwd_actions<L: Link>(
                 l4.send(Bytes::from(data)).await?;
             }
             FwdAction::StoreMessage(delivery) => fwd.store(delivery, remote).await?,
-            FwdAction::MarkForwarded { .. } | FwdAction::MarkRefused { .. } => {}
+            FwdAction::MarkForwarded { .. }
+            | FwdAction::MarkRefused { .. }
+            | FwdAction::Deferred { .. } => {}
             FwdAction::LeaveQueued { msg_id } => {
                 log::warn!(
                     "Forward[{remote}]: message #{msg_id} stays queued: \

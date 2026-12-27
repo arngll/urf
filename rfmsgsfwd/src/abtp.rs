@@ -105,6 +105,7 @@ async fn perform(
             }
             Step::Refused { msg_id, reason } => {
                 log::warn!("ABTP[{remote}]: message #{msg_id} refused: {reason}");
+                ledger.answered(msg_id);
             }
             Step::Done => return Ok(true),
         }

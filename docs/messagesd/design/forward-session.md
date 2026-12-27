@@ -606,6 +606,7 @@ pub enum FwdAction {
     StoreMessage(Delivery),
     MarkForwarded { msg_id },
     MarkRefused { msg_id },
+    Deferred { msg_id },
     LeaveQueued { msg_id },
     Error(session::Error),
 }
@@ -667,10 +668,12 @@ Confirming a message a second time changes nothing.
 
 Only `Transition::Done` without an error is the end of the protocol: one
 side said `FQ`, or an MBL session said `B`.  The `Ledger` then
-reports to `messagesd` that the forward was delivered.  A session that
-the partner or the way to it cut off is reported as failed, even if the
-partner had taken some of the messages, because the history from which
-`autofwd` chooses partners must not favor a partner that hangs up
+reports to `messagesd` that the forward was delivered, for the messages
+that the partner accepted, refused or deferred, and reports nothing if
+there were none.  A session that the partner or the way to it cut off is
+reported as failed for all that were queued, even if the partner had
+taken some of the messages, because the history from which `autofwd`
+chooses partners must not favor a partner that hangs up
 ([mail-routing](mail-routing.md)).  The messages it did take were
 confirmed one by one and are not sent again.  The program's log says
 what cut the session off.
@@ -686,6 +689,8 @@ The runner carries out each action through a handle:
   (`fwd.confirm_sent(msg_id, remote)`).
 - `MarkRefused` does so too, but is not counted in the session's delivered
   bytes.
+- `Deferred` changes nothing in the queue.  The `Ledger` notes that the
+  partner has answered for the message.
 - `LeaveQueued` logs a warning, and the message is left out of what the
   session reports (see "Messages with Files").
 - `Error` becomes the runner's own `Error`, and the session ends.
