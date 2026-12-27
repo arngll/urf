@@ -232,8 +232,8 @@ mod tests {
     fn il2p_with_the_crc_sends_it() {
         let payload = b"\x82\xa0\xa4\xa6\x40\x40\x60\x9c\x60\x86\x82\x98\x98\x61\x03\xf0";
         assert_eq!(
-            encode(payload, Framing::Il2p(TrailingCrc::Present), FecLevelBit::Clear),
-            Ok(il2p_encode(payload, TrailingCrc::Present, FecLevelBit::Clear).unwrap())
+            frame(payload, Framing::Il2p(TrailingCrc::Present), FecLevelBit::Clear),
+            Ok(msb_first(&il2p_encode(payload, TrailingCrc::Present, FecLevelBit::Clear).unwrap()))
         );
     }
 
@@ -241,12 +241,41 @@ mod tests {
     fn il2p_sends_the_fec_level_bit_it_is_given() {
         let payload = b"\x86\xa2\x40\x40\x40\x40\x60\x96\x96\x68\x90\x8a\x94\xff\x03\xf0";
         assert_eq!(
-            encode(payload, Framing::Il2p(TrailingCrc::Present), FecLevelBit::Set),
-            Ok(vec![
+            frame(payload, Framing::Il2p(TrailingCrc::Present), FecLevelBit::Set),
+            Ok(msb_first(&[
                 0xf1, 0x5e, 0x48, 0xe2, 0x22, 0x76, 0x1a, 0xe3, 0x45, 0x90, 0xed, 0xfd, 0x06, 0xca,
                 0xe1, 0x69, 0x84, 0x4a, 0x47, 0x6c, 0x54, 0x54,
-            ])
+            ]))
         );
+    }
+
+    fn packet(information: usize) -> Vec<u8> {
+        let header = b"\x82\xa0\xa4\xa6\x40\x40\x60\x9c\x60\x86\x82\x98\x98\x61\x03\xf0";
+        [&header[..], &vec![b'x'; information]].concat()
+    }
+
+    fn unstuffed_hdlc(payload: &[u8], fcs: [u8; 2]) -> Vec<bool> {
+        let octets = [&[0x7e][..], payload, &fcs, &[0x7e]].concat();
+        twl2::bits::lsb_first(&octets).collect()
+    }
+
+    #[test]
+    fn a_frame_of_239_hdlc_octets_fills_the_largest_fx25_block() {
+        let payload = packet(219);
+        let block = frame(&payload, Framing::Fx25, FecLevelBit::Clear).unwrap();
+        assert_eq!(block.len(), 8 * (8 + 255));
+        let tag: Vec<bool> =
+            twl2::bits::lsb_first(&0xb74d_b7df_8a53_2f3e_u64.to_le_bytes()).collect();
+        assert_eq!(block[..64], tag);
+        assert_eq!(block[64..64 + 8 * 239], unstuffed_hdlc(&payload, [0x14, 0xab]));
+    }
+
+    #[test]
+    fn a_frame_one_octet_too_long_for_the_largest_fx25_block_is_sent_as_hdlc() {
+        let payload = packet(220);
+        let sent = frame(&payload, Framing::Fx25, FecLevelBit::Clear).unwrap();
+        assert_eq!(sent, unstuffed_hdlc(&payload, [0xb9, 0x59]));
+        assert_eq!(Ok(sent), frame(&payload, Framing::Hdlc, FecLevelBit::Clear));
     }
 
     #[test]

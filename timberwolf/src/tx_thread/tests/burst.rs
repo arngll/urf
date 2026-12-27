@@ -163,6 +163,42 @@ fn a_frame_longer_than_the_transmission_limit_is_refused_unsent() {
     assert_eq!(sent.audio, Vec::<f32>::new());
 }
 
+fn full_packet(digipeaters: usize) -> Vec<u8> {
+    let digipeated = b"\x9c\x60\x86\x82\x98\x98\x60".repeat(digipeaters);
+    [&FIRST[..7], &digipeated, &FIRST[7..16], &[b'x'; 255]].concat()
+}
+
+fn is_sent_as_hdlc_when_queued_as_fx25(packet: &[u8]) {
+    let sent = transmit(config::FecLevelBit::Clear, &[(packet, config::Framing::Fx25)]);
+    assert_eq!(sent.replies, vec![TxResult::Accepted]);
+    let hdlc = config::Framing::Hdlc;
+    let bits = twmodem::framing::burst(
+        &twmodem::framing::preamble(hdlc, twmodem::channel::Modulation::Afsk1200, None),
+        &[twmodem::framing::frame(packet, hdlc, config::FecLevelBit::Clear).unwrap()],
+        &twmodem::framing::tail(hdlc, twmodem::channel::Modulation::Afsk1200, None),
+    );
+    assert_eq!(sent.audio, afsk().burst(&bits, hdlc));
+}
+
+#[test]
+fn a_full_packet_queued_as_fx25_is_sent_as_hdlc() {
+    is_sent_as_hdlc_when_queued_as_fx25(&full_packet(0));
+}
+
+#[test]
+fn a_full_packet_through_eight_digipeaters_queued_as_fx25_is_sent_as_hdlc() {
+    is_sent_as_hdlc_when_queued_as_fx25(&full_packet(8));
+}
+
+#[test]
+fn two_full_packets_queued_as_fx25_share_a_keying_and_a_third_waits_for_the_next() {
+    let packet = full_packet(0);
+    let sent =
+        transmit(config::FecLevelBit::Clear, &[(packet.as_slice(), config::Framing::Fx25); 3]);
+    assert_eq!(sent.ptt, vec![Ptt::Keyed, Ptt::Unkeyed, Ptt::Keyed, Ptt::Unkeyed]);
+    assert_eq!(sent.replies, vec![TxResult::Accepted; 3]);
+}
+
 const UI: &[u8] = b"\x86\xa2\x40\x40\x40\x40\x60\x96\x96\x68\x90\x8a\x94\xff\x03\xf0";
 
 fn sends_ui_as(il2p_fec_level_bit: config::FecLevelBit, frame: &[u8]) {

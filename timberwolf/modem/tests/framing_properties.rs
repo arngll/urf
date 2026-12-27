@@ -9,12 +9,15 @@ use twl2::fx25::Fx25Decoder;
 use twl2::hdlc::HdlcDecoder;
 use twl2::ieee802154::Ieee802154Decoder;
 use twl2::il2p::{FecLevelBit, Il2pDecoder, TrailingCrc};
-use twmodem::framing::{Framing, encode, frame};
+use twmodem::framing::{Framing, frame};
+use twmodem::psk::dsss::despread_byte_hard;
 
 /// The payload lengths that every framing can carry.  The minimum is the
 /// shortest frame that the HDLC decoder returns, without its FCS, and the
 /// maximum is what fits in an 802.15.4 PHY frame.
 const CARRIED: std::ops::RangeInclusive<usize> = 13..=125;
+
+const LARGEST_BLOCK: usize = 239;
 
 fn framing() -> impl Strategy<Value = Framing> {
     prop::sample::select(vec![
@@ -64,9 +67,12 @@ fn received(payload: &[u8], framing: Framing, fec_level_bit: FecLevelBit) -> Vec
         }
         Framing::Ieee802154 => {
             let mut decoder = Ieee802154Decoder::new();
-            encode(payload, framing, fec_level_bit)
+            frame(payload, framing, fec_level_bit)
                 .unwrap()
-                .into_iter()
+                .as_chunks::<64>()
+                .0
+                .iter()
+                .map(|chips| despread_byte_hard(chips).0)
                 .filter_map(|byte| decoder.push_byte(byte, &mut buf).ok().flatten())
                 .map(|frame| frame.to_vec())
                 .collect()
@@ -92,10 +98,22 @@ proptest! {
         framing in framing(),
         fec_level_bit in fec_level_bit(),
     ) {
-        match (encode(&payload, framing, fec_level_bit), frame(&payload, framing, fec_level_bit)) {
-            (Ok(bytes), Ok(bits)) => prop_assert!(!bytes.is_empty() && !bits.is_empty()),
-            (Err(encoding), Err(framing)) => prop_assert!(!encoding.is_empty() && !framing.is_empty()),
-            (encoded, framed) => prop_assert!(false, "encode {encoded:?} but frame {framed:?}"),
+        match frame(&payload, framing, fec_level_bit) {
+            Ok(bits) => prop_assert!(!bits.is_empty()),
+            Err(reason) => prop_assert!(!reason.is_empty()),
+        }
+    }
+
+    #[test]
+    fn fx25_sends_a_block_if_one_holds_the_hdlc_frame_and_else_the_hdlc_frame(
+        payload in prop::collection::vec(any::<u8>(), 200..=400),
+    ) {
+        let hdlc = frame(&payload, Framing::Hdlc, FecLevelBit::Clear).unwrap();
+        let fx25 = frame(&payload, Framing::Fx25, FecLevelBit::Clear).unwrap();
+        if hdlc.len().div_ceil(8) <= LARGEST_BLOCK {
+            prop_assert_eq!(fx25.len(), 8 * (8 + 255));
+        } else {
+            prop_assert_eq!(fx25, hdlc);
         }
     }
 }

@@ -232,6 +232,20 @@ fn an_fx25_transmission_sent_twice_is_reported_twice() {
     assert_eq!(heard(Modulation::Afsk1200, &HDLC_AND_FX25, &signal), [UA.to_vec(), UA.to_vec()]);
 }
 
+#[test]
+fn a_frame_too_long_for_a_block_is_reported_between_two_fx25_blocks_of_one_burst() {
+    let long = [&FRAME[..16], &[b'x'; 255][..]].concat();
+    let frames = [UA, &long, RECEIVE_READY]
+        .map(|frame| framing::frame(frame, Framing::Fx25, FecLevelBit::Clear).unwrap());
+    let mut air = Air::new(Modulation::Afsk1200, SAMPLE_RATE);
+    air.key(Framing::Fx25, &frames, None);
+    air.silence(SAMPLE_RATE as usize);
+    assert_eq!(
+        heard(Modulation::Afsk1200, &HDLC_AND_FX25, &air.signal),
+        [UA.to_vec(), long, RECEIVE_READY.to_vec()]
+    );
+}
+
 fn assert_a_repeat_is_reported(modulation: Modulation, framing: Framing, sample_rate: f32) {
     let mut air = Air::new(modulation, sample_rate);
     for frame in [UA, RECEIVE_READY, RECEIVE_READY, UA] {

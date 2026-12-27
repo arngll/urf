@@ -461,6 +461,13 @@ mod tests {
 
     const MONO: StreamConfig = StreamConfig { sample_rate: 48000, channels: Channels::Mono };
 
+    fn hdlc_octets(frame: &[u8]) -> Vec<u8> {
+        let mut octets = vec![0; 1024];
+        let len = twl2::hdlc_encode::hdlc_encode(frame, &mut octets).unwrap();
+        octets.truncate(len);
+        octets
+    }
+
     fn received(
         modulation: &config::ModulationConfig,
         framings: &[config::Framing],
