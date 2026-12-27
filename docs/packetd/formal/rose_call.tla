@@ -308,19 +308,19 @@ PeerData ==
         /\ va' = nr
         /\ rejects' = (IF nr > va THEN 0 ELSE rejects)
         /\ goodbye_timer' = GoodbyeTimerAt(nr)
-    /\ peer_busy' = FALSE
     \* The window full since V(L) is acknowledged now; else data that
     \* goes in the same step (the tail's kick) says it, and failing
     \* both, it waits on the hold-back.
     /\ LET full == vr' - vl = Window IN
        LET room == Window - (vs - va') IN
-       LET n == IF outbox < room THEN outbox ELSE room IN
+       LET n == IF peer_busy THEN 0
+                ELSE IF outbox < room THEN outbox ELSE room IN
        /\ ack_pending' = (~full /\ n = 0)
        /\ timer' = (~full /\ n = 0)
        /\ vs' = vs + n
        /\ outbox' = outbox - n
        /\ vl' = IF full \/ n > 0 THEN vr' ELSE vl
-    /\ UNCHANGED <<state, own_busy, goodbye>>
+    /\ UNCHANGED <<state, peer_busy, own_busy, goodbye>>
     /\ UNCHANGED idle
 
 \* An N(R) that acknowledges nothing: our reset, T2.

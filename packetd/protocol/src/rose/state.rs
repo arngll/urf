@@ -763,7 +763,6 @@ impl Call {
 
     fn on_data(&mut self, packet: DataPacket<'_>, out: &mut Effects) {
         let DataPacket { ns, nr, q, more, data } = packet;
-        self.peer_busy = false;
         if data.len() > self.longest_taken.get() && !self.params.has(Workarounds::LONG_DATA_PACKETS)
         {
             self.reset_for_error(PACKET_TOO_LONG, out);

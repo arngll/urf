@@ -2990,7 +2990,9 @@ REQUEST out on T2), and Deferred Call Acceptance (5, a call to us
 the session has not yet taken).  `request` places a call;
 `incoming` takes one at once with CALL ACCEPTED or holds it until
 `accept` or `clear`; `send` queues data and sends while the window
-(1 to 7, modulo 8) has room and the far end has not said RNR;
+(1 to 7, modulo 8) has room and the far end has not said RNR, which
+holds until it says RR or REJ or the call is reset, whatever DATA it
+sends meanwhile;
 `room` says RNR or RR for the session; `on_packet` is the SDL; the
 state's one timer (T1, T2, T3 or the 5 s acknowledgment hold-back)
 and the optional idle timer are `timer_expired` and
