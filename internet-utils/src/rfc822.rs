@@ -847,6 +847,8 @@ mod tests {
         assert_eq!(decoded(b"Tr\xE8s bien", &latin_1), "Très bien");
         assert_eq!(decoded(b"\xC3\xA9", &latin_1), "é");
         assert_eq!(decoded(b"\xF0\xD2", &"koi8-r".parse().unwrap()), "Пр");
+        let shift_jis = "shift_jis".parse().unwrap();
+        assert_eq!(decoded(b"\x83\x65\x83\x58\x83\x67", &shift_jis), "テスト");
         assert_eq!(decoded_field(b"Tr\xE8s bien", &latin_1), "Très bien");
         assert_eq!(decoded_field(b"=?koi8-r?Q?=F0=D2?= x", &latin_1), "Пр x");
     }
