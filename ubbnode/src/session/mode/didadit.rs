@@ -277,7 +277,13 @@ mod tests {
         upload_announced(messagesd, info).await
     }
 
-    async fn upload_announced(messagesd: Served, info: InfoFields) -> Uploaded {
+    struct Uploading {
+        feed: mpsc::Sender<Bytes>,
+        wire: mpsc::UnboundedReceiver<Vec<u8>>,
+        receiving: tokio::task::JoinHandle<Option<Leave>>,
+    }
+
+    fn uploading(messagesd: &Served) -> Uploading {
         let users = userd::test_util::served().client;
         let clock = jiff::Timestamp::constant(1_700_000_000, 123_000_000);
         let mail = MailHandles {
@@ -287,11 +293,16 @@ mod tests {
             forward: messagesd.client.forward(),
             auth: users.auth.clone(),
         };
-        let (mut tty, feed, mut wire) = wired();
+        let (mut tty, feed, wire) = wired();
         let mut state =
             State::new(id("VK2DOT-7"), Proven::Nothing, id("N7LEM"), userd::test_util::sessions());
         let mut mode = DidaditMode::new(mail, Transfer::Upload);
         let receiving = tokio::spawn(async move { mode.run(&mut tty, &mut state).await });
+        Uploading { feed, wire, receiving }
+    }
+
+    async fn upload_announced(messagesd: Served, info: InfoFields) -> Uploaded {
+        let Uploading { feed, mut wire, receiving } = uploading(&messagesd);
 
         let mut sender = DidaditSession::new_sender(info, b"notes".to_vec());
         sender.on_connected();
@@ -387,10 +398,7 @@ mod tests {
         ]
         .concat();
         assert_eq!(upload.answer, refusal);
-        assert_eq!(
-            upload.told,
-            Action::Error("remote error: duplicate BID: DIDAF4EGJ5QK".to_owned())
-        );
+        assert_eq!(upload.told, Action::Error("remote error: duplicate BID: DIDAF4EGJ5QK".into()));
         assert_eq!(upload.said, "*** DIDADIT failed: duplicate BID: DIDAF4EGJ5QK");
         assert_eq!(upload.messagesd.client.messages.message_count().await.unwrap(), 1);
     }
@@ -408,8 +416,35 @@ mod tests {
         ]
         .concat();
         assert_eq!(upload.answer, refusal);
-        assert_eq!(upload.told, Action::Error(format!("remote error: {why}")));
+        assert_eq!(upload.told, Action::Error(format!("remote error: {why}").into()));
         assert_eq!(upload.said, format!("*** DIDADIT failed: {why}"));
+    }
+
+    const DISK_FULL_ERR: &[u8] =
+        b"\xc0\x03\x0e\x00\x23\x64\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0disque plein \xE9\xc0";
+    const DISK_FULL_SAID: &[u8] = b"*** DIDADIT failed: remote error: disque plein \xE9";
+
+    #[tokio::test]
+    async fn an_uploader_is_shown_the_octets_of_the_err_that_ended_the_upload() {
+        let messagesd = served();
+        let Uploading { feed, mut wire, receiving } = uploading(&messagesd);
+
+        feed.send(Bytes::from_static(b"\n#DIDADIT#\n")).await.unwrap();
+        assert_eq!(next_write(&mut wire).await, b"\n#OK#\n");
+        feed.send(Bytes::from_static(DISK_FULL_ERR)).await.unwrap();
+        assert_eq!(next_write(&mut wire).await, DISK_FULL_SAID);
+        assert_eq!(receiving.await.unwrap(), Some(Leave::Back));
+    }
+
+    #[tokio::test]
+    async fn a_downloader_is_shown_the_octets_of_the_err_that_ended_the_download() {
+        let mut download = downloading().await;
+        assert_eq!(next_write(&mut download.wire).await, b"\n#DIDADIT#\n");
+        download.feed.send(Bytes::from_static(b"\n#OK#\n")).await.unwrap();
+        next_write(&mut download.wire).await;
+        download.feed.send(Bytes::from_static(DISK_FULL_ERR)).await.unwrap();
+        assert_eq!(next_write(&mut download.wire).await, DISK_FULL_SAID);
+        assert_eq!(download.sending.await.unwrap().0, Some(Leave::Back));
     }
 
     #[tokio::test]

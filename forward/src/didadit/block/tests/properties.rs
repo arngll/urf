@@ -103,7 +103,7 @@ proptest! {
 
     #[test]
     fn err_arbitrary_input(input in prop::collection::vec(any::<u8>(), 0..4096)) {
-        let _ = decode_err(&input);
+        prop_assert_eq!(decode_err(&input), input);
     }
 
     #[test]

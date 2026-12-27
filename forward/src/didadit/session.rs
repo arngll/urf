@@ -709,7 +709,7 @@ mod tests {
                 Action::Send(urf::kiss::fended(
                     &block::encode_err("bad INFO: missing required field: FILESIZE").encode()
                 )),
-                Action::Error("bad INFO block: missing required field: FILESIZE".to_owned()),
+                Action::Error("bad INFO block: missing required field: FILESIZE".into()),
             ]
         );
         assert_eq!(receiver.state(), State::Failed);
@@ -743,7 +743,7 @@ mod tests {
             answer_to_info(11, 10),
             vec![
                 Action::Send(refusal),
-                Action::Error("FILESIZE 11 is over the limit of 10 bytes".to_owned()),
+                Action::Error("FILESIZE 11 is over the limit of 10 bytes".into()),
             ]
         );
     }
@@ -773,7 +773,7 @@ mod tests {
                 Action::Send(urf::kiss::fended(
                     &block::encode_err("bad START: invalid value for field: OFFSET").encode()
                 )),
-                Action::Error("bad START block: invalid value for field: OFFSET".to_owned()),
+                Action::Error("bad START block: invalid value for field: OFFSET".into()),
             ]
         );
         assert_eq!(sender.state(), State::Failed);
@@ -797,7 +797,7 @@ mod tests {
             sender.drain_actions(),
             vec![
                 Action::Send(refusal),
-                Action::Error("START at 11 is past the 10 bytes announced".to_owned()),
+                Action::Error("START at 11 is past the 10 bytes announced".into()),
             ]
         );
         assert_eq!(sender.state(), State::Failed);
@@ -988,6 +988,23 @@ mod tests {
         );
     }
 
+    #[test]
+    fn the_text_of_an_err_block_is_passed_on_as_the_octets_that_came() {
+        let mut sender = DidaditSession::new_sender(test_info(), b"0123456789".to_vec());
+        let mut receiver = DidaditSession::new_receiver(LARGEST);
+        sender.on_connected();
+        step(&mut sender, &mut receiver);
+        step(&mut receiver, &mut sender);
+        sender.drain_actions();
+
+        let err = Block { block_type: BlockType::Err, payload: b"disque plein \xE9".to_vec() };
+        sender.receive_bytes(&urf::kiss::fended(&err.encode()));
+        assert_eq!(
+            sender.drain_actions(),
+            [Action::Error(BString::from(&b"remote error: disque plein \xE9"[..]))]
+        );
+    }
+
     // -- MD5 mismatch --
 
     #[test]
@@ -1018,7 +1035,7 @@ mod tests {
         assert_eq!(sender.state(), State::Failed);
         assert_eq!(
             sender.drain_actions(),
-            vec![Action::Error(format!("remote error: {mismatch}"))]
+            vec![Action::Error(format!("remote error: {mismatch}").into())]
         );
     }
 
@@ -1163,7 +1180,7 @@ mod tests {
                 .concat();
         assert_eq!(
             receiver.drain_actions(),
-            vec![Action::Send(refusal), Action::Error("the disk is full".to_owned())]
+            vec![Action::Send(refusal), Action::Error("the disk is full".into())]
         );
         assert_eq!(receiver.state(), State::Failed);
     }
@@ -1237,7 +1254,7 @@ mod tests {
             receiver.drain_actions(),
             vec![
                 Action::Send(refusal),
-                Action::Error("a frame is longer than 131118 octets".to_owned()),
+                Action::Error("a frame is longer than 131118 octets".into()),
             ]
         );
         assert_eq!(receiver.state(), State::Failed);

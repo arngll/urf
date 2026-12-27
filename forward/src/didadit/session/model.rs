@@ -60,14 +60,14 @@ fn data_span(frame: &[u8]) -> Option<(u32, u32)> {
 struct Sender {
     blocks: Vec<(u32, u32)>,
     sent: usize,
-    errors: Vec<String>,
+    errors: Vec<BString>,
 }
 
 #[derive(Debug, Default)]
 struct Receiver {
     stored: Vec<(BString, Vec<u8>)>,
     completed: usize,
-    errors: Vec<String>,
+    errors: Vec<BString>,
 }
 
 struct Link {
@@ -214,8 +214,8 @@ fn transfer(file: Vec<u8>, block_size: NonZeroU16, fates: Vec<Fate>) -> Transfer
 fn assert_model(t: &Transfer) {
     let size = u32::try_from(t.file.len()).unwrap();
     assert!(t.rounds < 100_000, "the transfer never settled");
-    assert_eq!(t.sender.errors, Vec::<String>::new());
-    assert_eq!(t.receiver.errors, Vec::<String>::new());
+    assert_eq!(t.sender.errors, Vec::<BString>::new());
+    assert_eq!(t.receiver.errors, Vec::<BString>::new());
     for &(offset, length) in &t.sender.blocks {
         assert!(length > 0 && length <= u32::from(t.block_size), "sent {offset}+{length}");
         assert!(offset.checked_add(length).is_some_and(|end| end <= size), "sent {offset}");

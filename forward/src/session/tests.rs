@@ -1548,7 +1548,7 @@ fn a_body_over_didadit_may_be_as_large_as_one_that_is_compressed() {
         last_heard_over_didadit("FB P VK2DOT N7LEM NOAM DBID1 100 0", info),
         [
             FwdAction::Send(refusal),
-            FwdAction::Error(Error::Didadit { side: "recv", reason: reason.to_owned() }),
+            FwdAction::Error(Error::Didadit { side: "recv", reason: reason.into() }),
         ]
     );
 }
@@ -1561,8 +1561,17 @@ fn an_encapsulated_message_over_didadit_is_answered_with_an_err() {
         last_heard_over_didadit("FC EM DBID1 100 50 0", hello_over_didadit()),
         [
             FwdAction::Send(refusal),
-            FwdAction::Error(Error::Didadit { side: "recv", reason: reason.to_owned() }),
+            FwdAction::Error(Error::Didadit { side: "recv", reason: reason.into() }),
         ]
+    );
+}
+
+#[test]
+fn a_didadit_error_shows_the_octets_of_an_err_block_that_are_not_utf_8() {
+    let reason = b"remote error: disque plein \xE9".into();
+    assert_eq!(
+        Error::Didadit { side: "send", reason }.to_string(),
+        r#"DIDADIT send: "remote error: disque plein \xE9""#
     );
 }
 
