@@ -727,6 +727,27 @@ fn a_wrong_proposal_checksum_ends_the_session() {
 }
 
 #[test]
+fn a_wrong_checksum_on_the_partners_first_line_ends_the_session_after_the_receipt() {
+    let entry = crate::test_util::tx_entry(42, "BID123", "VK2DOT", b"Hello world");
+    let (_, next) = after_fs(vec![entry], "FS +");
+
+    let (actions, next) = step_line(expect_line(next), "F> 01");
+
+    assert_eq!(
+        actions,
+        vec![
+            FwdAction::MarkForwarded { msg_id: message::Id(42) },
+            FwdAction::Send(b"*** the proposal checksum does not match\r".to_vec()),
+            FwdAction::Error(Error::Proposal(proposal::ProposalError::ChecksumMismatch {
+                sum: 0x00,
+                trailer: 0x01
+            })),
+        ]
+    );
+    expect_done(&next, End::Disconnect);
+}
+
+#[test]
 fn a_proposal_short_of_its_bid_ends_the_session() {
     let entry = crate::test_util::tx_entry(42, "BID123", "VK2DOT", b"Hello world");
     let (_, next) = after_fs(vec![entry], "FS +");
