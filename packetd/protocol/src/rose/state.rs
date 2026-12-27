@@ -360,6 +360,35 @@ impl From<CallRequest> for PacketBody {
     }
 }
 
+#[derive(Debug, Default)]
+struct Outbox {
+    messages: VecDeque<Piece>,
+    mid_message: bool,
+}
+
+impl Outbox {
+    fn next_piece(&mut self, params: &Params) -> Option<Piece> {
+        let message = self.messages.front_mut()?;
+        let length = message.data.len();
+        let data = message.data.split_to(length.min(params.longest_piece(length).get()));
+        let cut = !message.data.is_empty();
+        let piece = Piece { data, qualified: message.qualified, more: cut || message.more };
+        if !cut {
+            self.messages.pop_front();
+        }
+        self.mid_message = piece.more;
+        Some(piece)
+    }
+
+    fn drop_rest_of_message(&mut self) {
+        while std::mem::take(&mut self.mid_message)
+            && let Some(rest) = self.messages.pop_front()
+        {
+            self.mid_message = rest.more;
+        }
+    }
+}
+
 /// A virtual call.
 ///
 /// The three booleans are independent flags, each set and cleared by
@@ -384,8 +413,7 @@ pub struct Call {
     /// REJ-driven resends in a row with nothing acknowledged since.
     rejects: u8,
     /// Data the window has not yet taken.
-    outbox: VecDeque<Piece>,
-    mid_message: bool,
+    outbox: Outbox,
     interrupts: Interrupts,
     interrupt_in: InterruptIn,
     again: VecDeque<Piece>,
@@ -461,8 +489,7 @@ impl Call {
             peer_busy: false,
             own_busy: false,
             kept_without_room: None,
-            outbox: VecDeque::new(),
-            mid_message: false,
+            outbox: Outbox::default(),
             interrupts: Interrupts::NoneOut,
             interrupt_in: InterruptIn::NoneIn,
             again: VecDeque::new(),
@@ -518,12 +545,12 @@ impl Call {
 
     /// Pieces waiting for the window.
     pub fn queued(&self) -> usize {
-        let unsent = self.outbox.iter().map(|message| self.params.packets_for(message));
+        let unsent = self.outbox.messages.iter().map(|message| self.params.packets_for(message));
         self.again.len() + unsent.sum::<usize>()
     }
 
     pub fn unsent(&self) -> usize {
-        self.outbox.iter().filter(|message| !message.more).count()
+        self.outbox.messages.iter().filter(|message| !message.more).count()
     }
 
     pub fn outstanding(&self) -> usize {
@@ -589,7 +616,7 @@ impl Call {
 
     /// What the far end has yet to acknowledge, queued and sent alike.
     fn owed(&self) -> usize {
-        self.outbox.len() + self.outstanding() + self.interrupts.unconfirmed()
+        self.outbox.messages.len() + self.outstanding() + self.interrupts.unconfirmed()
     }
 
     /// Refuse a deferred call, or clear one, for `cause`: CLEAR
@@ -653,7 +680,7 @@ impl Call {
         {
             return out;
         }
-        self.outbox.push_back(piece);
+        self.outbox.messages.push_back(piece);
         self.kick(&mut out);
         out
     }
@@ -1042,16 +1069,7 @@ impl Call {
             self.sent_again += 1;
             return Some(piece);
         }
-        let message = self.outbox.front_mut()?;
-        let length = message.data.len();
-        let data = message.data.split_to(length.min(self.params.longest_piece(length).get()));
-        let cut = !message.data.is_empty();
-        let piece = Piece { data, qualified: message.qualified, more: cut || message.more };
-        if !cut {
-            self.outbox.pop_front();
-        }
-        self.mid_message = piece.more;
-        Some(piece)
+        self.outbox.next_piece(&self.params)
     }
 
     /// RR, or RNR while we have no room, at V(R) (rose_enquiry_response).
@@ -1077,11 +1095,7 @@ impl Call {
     fn discard(&mut self) {
         self.window.restart();
         self.again.clear();
-        while std::mem::take(&mut self.mid_message)
-            && let Some(rest) = self.outbox.pop_front()
-        {
-            self.mid_message = rest.more;
-        }
+        self.outbox.drop_rest_of_message();
     }
 
     /// What was sent and not acknowledged goes again from V(A)
@@ -1132,8 +1146,7 @@ impl Call {
     /// Nothing waiting, nothing out, and so no goodbye waiting on
     /// either (rose_clear_queues).
     fn clear_queues(&mut self, out: &mut Effects) {
-        self.outbox.clear();
-        self.mid_message = false;
+        self.outbox = Outbox::default();
         self.again.clear();
         self.interrupts = Interrupts::NoneOut;
         self.interrupt_in = InterruptIn::NoneIn;
