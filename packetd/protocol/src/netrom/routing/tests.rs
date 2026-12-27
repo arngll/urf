@@ -1367,6 +1367,21 @@ fn a_neighbor_told_of_a_route_is_told_it_has_gone_once_it_is_past_the_neighbors_
 }
 
 #[test]
+fn the_next_inp3_route_is_the_way_there_while_the_loss_of_the_best_waits_to_be_told() {
+    let mut t = table();
+    let (a, b) = (via("N0X", 1), via("N1X", 1));
+    t.interlink(a, peer(10), PORT);
+    t.interlink(b, peer(10), PORT);
+    t.heard_nodes(a, port_at(200), &nodes(vec![entry("W1AW", "K1A", 192)]));
+    t.heard_rif(a, &rif(vec![rip("W1AW", 1, 100)]));
+    t.heard_rif(b, &rif(vec![rip("W1AW", 1, 200)]));
+    assert!(t.interlink_lost(a));
+    assert_eq!(inp3(&t, "W1AW"), [(a, 31, 60_000), (b, 1, 210)]);
+    let metric = Metric::new(ticks(210), 1);
+    assert_eq!(t.hop(id("W1AW")), Some(Hop::Inp3(Inp3Route { via: b, metric })));
+}
+
+#[test]
 fn new_nodes_are_told_once_and_changes_past_the_thresholds() {
     let mut t = table();
     let a = via("N0X", 1);
