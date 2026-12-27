@@ -687,9 +687,19 @@ async fn a_command_takes_the_messages_of_a_listing_in_the_order_the_listing_show
         ("R [LR]", &newest_first),
         ("R [LIST /LAST=2 /REVERSE]", &newest_first),
         ("R [LIST [LR]]", &newest_first),
+        ("R [LAST 2 [LR]]", &newest_first),
+        ("R [LAST 1 [LR]]", &rain),
+        ("R [LIST [LR] /LAST=1]", &rain),
+        ("R [LIST [LR] /REVERSE]", &oldest_first),
+        ("R [AND [LR] [BULLETINS]]", &newest_first),
+        ("R [AND [BULLETINS] [LR]]", &newest_first),
+        ("R [AND [LAST 1 [LR]] [ALL]]", &rain),
+        ("R [AND [LR] [NOT [LAST 1 [LR]]]]", &snow),
     ] {
         assert_eq!(read(&mut ui, line).await, shown.as_bstr(), "{line}");
     }
+    assert_eq!(say(&mut ui, "MARK TODO [LAST 1 [LR]]").await, said("1 added to todo.\n"));
+    assert_eq!(read(&mut ui, "R [SEQUENCE TODO]").await, rain);
     let listed = say(&mut ui, "LR").await;
     assert_eq!(say(&mut ui, "L [LR]").await, listed);
     assert_eq!(
