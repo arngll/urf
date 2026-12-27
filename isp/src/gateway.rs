@@ -429,7 +429,7 @@ async fn collect_queued_outbound(
                 }
             };
 
-            let attachments = match attachments(messages, &header).await {
+            let attachments = match messages.attachments(&header, Requester::Station).await {
                 Ok(attachments) => attachments,
                 Err(e) => {
                     log::error!(
@@ -468,17 +468,6 @@ async fn collect_queued_outbound(
             Vec::new()
         }
     }
-}
-
-async fn attachments(
-    messages: &messagesd_client::message::Handle,
-    header: &message::Header,
-) -> Result<Vec<urf_mail::Attachment>, messagesd_client::Error> {
-    let files = messages.read_attachments(header, Requester::Station).await?;
-    let attachments = header.attachments.iter().zip(files).map(|(described, data)| {
-        urf_mail::Attachment::new(described.name.clone(), described.content_type.clone(), data)
-    });
-    Ok(attachments.collect())
 }
 
 /// Confirm successful SMTP delivery via the send queue.

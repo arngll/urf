@@ -7,7 +7,7 @@ use messagesd_client::message::{MessageContent, Requester, Scope};
 use messagesd_client::{Error, Refusal};
 use urf::station;
 use urf_mail::message;
-use urf_mail::{Attachment, Delivery, prefixed};
+use urf_mail::{Delivery, prefixed};
 use userd_client::profile;
 
 use super::BbsConfig;
@@ -112,14 +112,8 @@ impl Bbs {
         requester: Requester,
     ) -> Result<SendResult, Error> {
         let MessageContent { header, body, .. } = self.mail.messages.read(name, requester).await?;
-        let files = self.mail.messages.read_attachments(&header, requester).await?;
+        let attachments = self.mail.messages.attachments(&header, requester).await?;
         self.mark_read(name, requester).await;
-        let attachments = header
-            .attachments
-            .into_iter()
-            .zip(files)
-            .map(|(described, data)| Attachment::new(described.name, described.content_type, data))
-            .collect();
         self.submit(Delivery {
             msg_type: message::Type::Personal,
             from: (&self.user).into(),

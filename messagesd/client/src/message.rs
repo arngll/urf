@@ -15,8 +15,8 @@ use tonic::{Status, Streaming};
 use urf::calls::{Calls, Service};
 use urf::station;
 use urf::time;
-use urf_mail::Delivery;
 use urf_mail::message;
+use urf_mail::{Attachment, Delivery};
 use userd_client::auth::{Role, Roles};
 
 use crate::delivery::Accepted;
@@ -352,6 +352,18 @@ impl Handle {
             files.push(self.read_attachment(header.id, index, requester).await?);
         }
         Ok(files)
+    }
+
+    pub async fn attachments(
+        &self,
+        header: &message::Header,
+        requester: Requester,
+    ) -> Result<Vec<Attachment>, Error> {
+        let files = self.read_attachments(header, requester).await?;
+        let attachments = header.attachments.iter().zip(files).map(|(described, data)| {
+            Attachment::new(described.name.clone(), described.content_type.clone(), data)
+        });
+        Ok(attachments.collect())
     }
 
     pub async fn read(
