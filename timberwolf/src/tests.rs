@@ -103,3 +103,45 @@ fn psk_on_a_carrier_opens_a_mono_output_and_input() {
     let opened = opened_for("qpsk {\n symbol-rate 1200\n baseband \"carrier\" 1700\n }");
     assert_eq!(opened, both_opened_as(Channels::Mono));
 }
+
+fn server_with_missing_certificates(client_ca: Option<&str>) -> config::ServerConfig {
+    config::ServerConfig {
+        listen: vec![tcp(), unix()],
+        tls: Some(TlsConfig {
+            cert: "/nonexistent/server.crt".into(),
+            key: "/nonexistent/server.key".into(),
+            client_ca: client_ca.map(Into::into),
+        }),
+        telemetry: false,
+    }
+}
+
+fn tcp() -> ListenAddr {
+    ListenAddr::Tcp { host: "127.0.0.1".to_owned(), port: Port::Number(8001) }
+}
+
+fn unix() -> ListenAddr {
+    ListenAddr::Unix("/run/timberwolf/modem.sock".into())
+}
+
+fn router_for(server: &config::ServerConfig, address: &ListenAddr) -> Result<(), String> {
+    let (frame_tx, _) = broadcast::channel(1);
+    build_router(frame_tx, Arc::new(ChannelMap::new()), server.tls_for(address))
+        .map(drop)
+        .map_err(|e| format!("{e:#}"))
+}
+
+#[test]
+fn a_tls_block_applies_to_a_tcp_listener() {
+    assert_eq!(
+        router_for(&server_with_missing_certificates(None), &tcp()),
+        Err("reading TLS cert: /nonexistent/server.crt: No such file or directory (os error 2)"
+            .to_owned())
+    );
+}
+
+#[test]
+fn a_unix_listener_beside_a_tls_block_is_served_without_tls() {
+    let server = server_with_missing_certificates(Some("/nonexistent/ca.crt"));
+    assert_eq!(router_for(&server, &unix()), Ok(()));
+}
