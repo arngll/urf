@@ -234,9 +234,9 @@ messages of up to 3,000 bytes in the first twenty minutes), whether a
 call is answered, and what becomes of each piece. In stationd's
 simulation the seed also picks the protocol both stations forward by:
 FBB with LZHUF bodies (B0), B1 or B2. In ubbnode's it is always ABTP.
-DIDADIT is not among them: each station's block for the other says
-`allow_didadit #false`, because two of our stations that both offer
-DIDADIT use it whatever else they offer. The ABTP caller's ephemeral is
+DIDADIT is not among them, and neither station offers it to the other,
+because two of our stations that both offer DIDADIT use it whatever else
+they offer. The ABTP caller's ephemeral is
 drawn from the generator of what places the calls and the answering station's
 challenge from `userd`'s. Both generators are seeded from the
 run, so a handshake's bytes are the same each time too.

@@ -1024,12 +1024,11 @@ fn parse_reverse_forwarding(
 fn parse_forwarding(doc: &KdlDocument) -> Result<crate::Forwarding, ConfigError> {
     let allow_b1 = kdl_bool(doc, "allow_b1")?.unwrap_or(false);
     let allow_b2 = kdl_bool(doc, "allow_b2")?.unwrap_or(false);
-    let allow_didadit = kdl_bool(doc, "allow_didadit")?;
+    let allow_didadit = kdl_bool(doc, "allow_didadit")?.unwrap_or(false);
     let Some(node) = kdl_node(doc, "mbl") else {
-        let allow_didadit = allow_didadit.unwrap_or(true);
         return Ok(crate::Forwarding::Fbb { allow_b1, allow_b2, allow_didadit });
     };
-    if allow_b1 || allow_b2 || allow_didadit == Some(true) {
+    if allow_b1 || allow_b2 || allow_didadit {
         return Err(ConfigError::InvalidValue {
             key: "forward_remote > mbl".to_owned(),
             value: "mbl".to_owned(),

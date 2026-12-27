@@ -448,7 +448,7 @@ impl ForwardRemoteConfig {
         Self {
             id,
             via: ForwardVia::default(),
-            forwarding: Forwarding::Fbb { allow_b1: false, allow_b2: false, allow_didadit: true },
+            forwarding: Forwarding::Fbb { allow_b1: false, allow_b2: false, allow_didadit: false },
             abtp: None,
             enabled: true,
             to_calls: Vec::new(),
