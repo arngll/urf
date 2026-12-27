@@ -159,7 +159,8 @@ one did not answer in time.  So may one
 whose body the partner has and has not yet acknowledged.  The next session
 offers such a message again, the partner refuses it because it has the
 BID, and the refusal takes it out of the queue.  A partner that is sent
-plain text (MBL) is told no BID, so it can receive one message twice.
+plain text (MBL) is told the BID on the send line and can refuse the
+message there.  One that does not compare BIDs receives the message twice.
 
 ## One at a time, and for how long
 

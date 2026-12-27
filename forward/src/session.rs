@@ -365,39 +365,48 @@ pub enum LinePhase {
 pub struct SendingMbl {
     ctrl_z: bool,
     tx_queue: VecDeque<TxEntry>,
-    sent: Option<message::Id>,
+    awaiting: Awaiting,
+}
+
+#[derive(Debug)]
+enum Awaiting {
+    Prompt,
+    Answer { msg_id: message::Id, text: Vec<u8> },
+    Receipt { msg_id: message::Id },
 }
 
 impl SendingMbl {
-    fn process_line(mut self, line: &BStr) -> (Vec<FwdAction>, Transition) {
-        if !line.trim_ascii_end().ends_with(b">") {
-            return (Vec::new(), Transition::Line(LinePhase::SendingMbl(self)));
+    fn process_line(self, line: &BStr) -> (Vec<FwdAction>, Transition) {
+        let prompted = line.trim_ascii_end().ends_with(b">");
+        match self.awaiting {
+            Awaiting::Answer { msg_id, text } => {
+                let (action, awaiting) = if refuses(line) {
+                    (FwdAction::MarkRefused { msg_id }, Awaiting::Prompt)
+                } else {
+                    (FwdAction::Send(text), Awaiting::Receipt { msg_id })
+                };
+                (vec![action], Self { awaiting, ..self }.into())
+            }
+            Awaiting::Prompt if prompted => self.send_next(Vec::new()),
+            Awaiting::Receipt { msg_id } if prompted => {
+                self.send_next(vec![FwdAction::MarkForwarded { msg_id }])
+            }
+            Awaiting::Prompt | Awaiting::Receipt { .. } => (Vec::new(), self.into()),
         }
-        let mut actions: Vec<FwdAction> = self
-            .sent
-            .take()
-            .map(|msg_id| FwdAction::MarkForwarded { msg_id })
-            .into_iter()
-            .collect();
+    }
+
+    fn send_next(mut self, mut actions: Vec<FwdAction>) -> (Vec<FwdAction>, Transition) {
         let Some(entry) = self.tx_queue.pop_front() else {
             actions.push(FwdAction::Send(b"B\r".to_vec()));
             return (actions, Transition::Done(End::Disconnect));
         };
-        actions.push(FwdAction::Send(self.text(&entry)));
-        self.sent = Some(entry.msg_id);
-        (actions, Transition::Line(LinePhase::SendingMbl(self)))
+        actions.push(FwdAction::Send(send_line(&entry.proposal.header)));
+        self.awaiting = Awaiting::Answer { msg_id: entry.msg_id, text: self.text(&entry) };
+        (actions, self.into())
     }
 
     fn text(&self, entry: &TxEntry) -> Vec<u8> {
-        let header = &entry.proposal.header;
-        let mut bytes = format!("S{} ", header.msg_type).into_bytes();
-        bytes.extend_from_slice(&header.to);
-        if let Some(at) = &header.at_bbs {
-            bytes.extend_from_slice(b" @ ");
-            bytes.extend_from_slice(at);
-        }
-        bytes.push(b'\r');
-        bytes.extend_from_slice(&entry.title());
+        let mut bytes = entry.title().to_vec();
         bytes.push(b'\r');
         bytes.extend_from_slice(&without_end_marks(&entry.body));
         if !bytes.ends_with(b"\r") && !bytes.ends_with(b"\n") {
@@ -411,6 +420,31 @@ impl SendingMbl {
         }
         bytes
     }
+}
+
+impl From<SendingMbl> for Transition {
+    fn from(phase: SendingMbl) -> Self {
+        Self::Line(LinePhase::SendingMbl(phase))
+    }
+}
+
+fn send_line(header: &proposal::Header) -> Vec<u8> {
+    let mut line = format!("S{} ", header.msg_type).into_bytes();
+    line.extend_from_slice(&header.to);
+    if let Some(at) = &header.at_bbs {
+        line.extend_from_slice(b" @ ");
+        line.extend_from_slice(at);
+    }
+    line.extend_from_slice(b" < ");
+    line.extend_from_slice(proposal::proposed_from(&header.from));
+    line.extend_from_slice(b" $");
+    line.extend_from_slice(&header.bid);
+    line.push(b'\r');
+    line
+}
+
+fn refuses(answer: &BStr) -> bool {
+    answer.get(..2).is_some_and(|start| start.eq_ignore_ascii_case(b"NO"))
 }
 
 const CTRL_Z: u8 = 0x1a;
@@ -501,9 +535,12 @@ impl AwaitingPrompt {
         let (mut turn, next) = match self.agreed {
             Agreed::Transfer(transfer) => our_turn(transfer, self.tx_queue),
             Agreed::Mbl { ctrl_z } => {
-                let sending =
-                    SendingMbl { ctrl_z, tx_queue: self.tx_queue.entries.into(), sent: None };
-                sending.process_line(line)
+                let sending = SendingMbl {
+                    ctrl_z,
+                    tx_queue: self.tx_queue.entries.into(),
+                    awaiting: Awaiting::Prompt,
+                };
+                sending.send_next(Vec::new())
             }
         };
         actions.append(&mut turn);

@@ -323,7 +323,7 @@ pub fn encode_proposal_line(p: &Proposal) -> BString {
     }
 }
 
-fn proposed_from(from: &message::Originator) -> &[u8] {
+pub(crate) fn proposed_from(from: &message::Originator) -> &[u8] {
     match from {
         message::Originator::Station(sender) => sender,
         message::Originator::Email(_) => b"SMTP:",

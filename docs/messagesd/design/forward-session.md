@@ -383,20 +383,39 @@ exchange between two BBSes in TLA+.
   bodies, and its next line is the receipt.  Bytes left unread after the
   last block go back to the line phase.
 - `SendingMbl`: we send our messages to an MBL partner as text, one at
-  each prompt.  Each is the `S` command, the title and the body, ended
-  by `/EX` or a Ctrl-Z as the partner's configuration says.  The title
-  is the one that the FBB transfer header has, which is the subject, or
-  the BID when the message has no subject.  A partner takes the end mark
-  only on a line of its own, so a body that does not end with a line end
-  is given one.  An end mark in the body itself would end the message
-  early, and the partner would run the rest as commands from this
-  station.  A line of the body that is `/EX` alone, in any case and with
-  or without spaces around it, is therefore sent with a `>` in front, and
-  a Ctrl-Z in the body is left out.  A space in front would not do: a
-  station that trims a line before it compares it, as our own BBS does,
-  would still take it for the end mark.  Both are done whichever
-  end mark the partner uses.  At the prompt after the last message we
-  say `B` and disconnect.
+  each prompt.  We begin with the send line, for example
+  `SB WANT @ USA < W8AAA $1029_N0XYZ`, which names the sender after `<`,
+  as an `FB` proposal names it, and the BID after `$`.  Without the
+  sender the partner would take the message as written by our station,
+  and without the BID it could not refuse a message that it already has.
+  We then wait for the partner's answer, because after a refusal it is
+  back at its prompt and would run a title and a body as commands.  An
+  answer that begins with `NO`, in any case, is a refusal.  LinBPQ says
+  `NO - BID` when it has the BID and `NO - REJECTED` when a filter
+  refuses the message, and either settles the message as a `-` in an
+  `FS` line does (`MarkRefused`).  The next message then waits for the
+  prompt that follows the refusal.  Any other line, whether `OK` or a
+  request for the title, is leave to go on, and we send the title, the
+  body and the end mark together.  The body does not wait for another
+  line, because the partner has nothing left to refuse, and one that
+  does not ask for the body would otherwise hold the session until the
+  idle time ran out.  A line in which a partner does ask for the body is
+  passed over, and the first line after the text that ends with `>` is
+  its prompt and the receipt.
+
+  The end mark is `/EX` or a Ctrl-Z, as the partner's configuration
+  says.  The title is the one that the FBB transfer header has, which is
+  the subject, or the BID when the message has no subject.  A partner
+  takes the end mark only on a line of its own, so a body that does not
+  end with a line end is given one.  An end mark in the body itself would
+  end the message early, and the partner would run the rest as commands
+  from this station.  A line of the body that is `/EX` alone, in any case
+  and with or without spaces around it, is therefore sent with a `>` in
+  front, and a Ctrl-Z in the body is left out.  A space in front would
+  not do: a station that trims a line before it compares it, as our own
+  BBS does, would still take it for the end mark.  Both are done
+  whichever end mark the partner uses.  At the prompt after the last
+  message we say `B` and disconnect.
 
 The two DIDADIT phases share one driver, which turns what the DIDADIT
 session sends and how it fails into the session's actions, and hands
@@ -615,6 +634,8 @@ messages the partner had not acknowledged stay queued.
 
 In MBL text mode the receipt for a message is the partner's next prompt
 after it, and the message is marked forwarded then, not when it is sent.
+A message whose send line the partner answers with `NO` is settled by that
+answer, with `MarkRefused`.
 
 ## Connect Script Support
 
