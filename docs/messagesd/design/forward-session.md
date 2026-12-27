@@ -340,7 +340,7 @@ exchange between two BBSes in TLA+.
   therefore goes alone.  Accepted bodies are encoded inline (FBB binary)
   or handed to `SendingDidadit` (DIDADIT).  The rest of the queue waits
   here for our next turn.  An `FS` line that we cannot read, or a command
-  other than `FS`, ends the session (see "Input That Cannot Be Read").
+  other than `FS`, ends the session (see "A Session That Fails").
 - `ReceivingProposals`: the partner's turn, in which it sends
   `FA`/`FB`/`FC` lines and then `F>`, or else `FF` or `FQ`.  The first of
   these is the receipt for the bodies we sent (`MarkForwarded`).  The
@@ -426,14 +426,19 @@ batch.  If not, we send `FF` after bodies and `FQ` after the partner's
 `FF`.  When the partner sends `FQ`, what is still queued waits for
 another session.
 
-### Input That Cannot Be Read
+### A Session That Fails
 
-One rule holds in every phase after the SIDs.  When the partner sends
-something that the phase cannot read, we no longer know what it takes the
-state of the session to be, so the session ends at once.  We do not wait
-for the partner to say it again, because it does not know that we could
-not read it, and both sides would then wait until the idle time.
-`session::unreadable` is the one place that does this.  It sends the
+A session that fails ends at once, and the partner is told why.  It fails
+when the partner sends something that the phase cannot read, because we
+then no longer know what the partner takes the state of the session to be.
+We do not wait for the partner to say it again, because it does not know
+that we could not read it, and both sides would then wait until the idle
+time.  It also fails when we cannot go on ourselves: the two SIDs agree on
+no way to send a body, a body does not compress, or the partner asks for a
+body from an offset that the body does not have.
+
+`session::failed` is the one place that ends a session in this way, from
+the partner's SID on and whether we called or answered.  It sends the
 partner a line that begins with `***` and gives the reason, reports the
 same error to the runner, and disconnects.  DIDADIT has a notice of its
 own, the ERR block, which its session sends in place of that line.

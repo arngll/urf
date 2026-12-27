@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: ISC
 
+use std::ops::ControlFlow;
+
 use bytes::Bytes;
 use tokio::time::{Duration, Instant};
 
@@ -23,7 +25,7 @@ use urf_forward::session::FwdAction;
 use urf_forward::session::LinePhase;
 use urf_forward::session::Transition;
 use urf_forward::session::TxEntry;
-use urf_forward::session::unreadable;
+use urf_forward::session::failed;
 use urf_mail::Caller;
 use urf_mail::message;
 
@@ -248,12 +250,8 @@ pub async fn answer<L: Link>(
     };
     let ours = offer.unwrap_or_else(|| Offer::to(None));
     let mut ledger = Ledger::open(&tx_queue);
-    let outcome = async {
-        let (actions, phase) = LinePhase::answering(ours, *theirs, tx_queue)?;
-        dispatch_fwd_actions(fwd, actions, remote, caller, l4, &mut ledger).await?;
-        run_phases(fwd, phase, remote, caller, l4, &mut ledger, Vec::new()).await
-    }
-    .await;
+    let first = LinePhase::answering(ours, *theirs, tx_queue);
+    let outcome = run_phases(fwd, first, remote, caller, l4, &mut ledger, Vec::new()).await;
     let outcome = finish(l4, &mut ledger, outcome).await;
     if let Err(e) = ledger.close(fwd, remote).await {
         log::warn!("Forward[{remote}]: telling messagesd how the session ended: {e}");
@@ -271,7 +269,8 @@ pub async fn call<L: Link>(
 ) -> Result<End, Error> {
     // Create and start the forward session state machine.
     let phase = LinePhase::AwaitingSid(AwaitingSid::new_outgoing(partner, tx_queue));
-    run_phases(fwd, phase, &partner.id, Caller::OverTheAir, l4, ledger, heard).await
+    let first = (Vec::new(), Transition::Line(phase));
+    run_phases(fwd, first, &partner.id, Caller::OverTheAir, l4, ledger, heard).await
 }
 
 pub async fn finish<L: Link, E: Failure>(
@@ -308,26 +307,29 @@ enum Phase {
 
 async fn run_phases<L: Link>(
     fwd: &ForwardHandle,
-    phase: LinePhase,
+    first: (Vec<FwdAction>, Transition),
     remote: &station::Id,
     caller: Caller,
     l4: &mut L,
     ledger: &mut Ledger,
     mut buf: Vec<u8>,
 ) -> Result<End, Error> {
-    let mut phase = Phase::Line(phase);
+    let mut phase = match carry_out(fwd, first, remote, caller, l4, ledger).await? {
+        ControlFlow::Continue(phase) => phase,
+        ControlFlow::Break(end) => return Ok(end),
+    };
 
     loop {
         loop {
             let binary = matches!(phase, Phase::Binary(_));
-            let (mut actions, mut next) = match phase {
+            let step = match phase {
                 Phase::Line(lp) => match take_line(&mut buf) {
                     Ok(Some(line)) => lp.process_line(&line),
                     Ok(None) => {
                         phase = Phase::Line(lp);
                         break;
                     }
-                    Err(too_long) => unreadable(Vec::new(), too_long.into()),
+                    Err(too_long) => failed(Vec::new(), too_long.into()),
                 },
                 Phase::Binary(bp) => {
                     if buf.is_empty() {
@@ -337,19 +339,9 @@ async fn run_phases<L: Link>(
                     bp.process_data(&mut buf)
                 }
             };
-            phase = loop {
-                dispatch_fwd_actions(fwd, actions, remote, caller, l4, ledger).await?;
-                match next {
-                    Transition::Line(lp) => break Phase::Line(lp),
-                    Transition::Binary(bp) => break Phase::Binary(bp),
-                    Transition::Decide(deciding) => {
-                        let proposals = deciding.proposals().cloned().collect();
-                        let decisions = fwd.decide(caller, proposals).await?;
-                        let dispositions = decisions.into_iter().map(Disposition::from).collect();
-                        (actions, next) = deciding.decide(dispositions);
-                    }
-                    Transition::Done(end) => return Ok(end),
-                }
+            phase = match carry_out(fwd, step, remote, caller, l4, ledger).await? {
+                ControlFlow::Continue(phase) => phase,
+                ControlFlow::Break(end) => return Ok(end),
             };
             if binary && matches!(phase, Phase::Binary(_)) {
                 break;
@@ -357,6 +349,30 @@ async fn run_phases<L: Link>(
         }
 
         buf.extend_from_slice(&next_data(l4).await?);
+    }
+}
+
+async fn carry_out<L: Link>(
+    fwd: &ForwardHandle,
+    (mut actions, mut next): (Vec<FwdAction>, Transition),
+    remote: &station::Id,
+    caller: Caller,
+    l4: &mut L,
+    ledger: &mut Ledger,
+) -> Result<ControlFlow<End, Phase>, Error> {
+    loop {
+        dispatch_fwd_actions(fwd, actions, remote, caller, l4, ledger).await?;
+        match next {
+            Transition::Line(lp) => return Ok(ControlFlow::Continue(Phase::Line(lp))),
+            Transition::Binary(bp) => return Ok(ControlFlow::Continue(Phase::Binary(bp))),
+            Transition::Decide(deciding) => {
+                let proposals = deciding.proposals().cloned().collect();
+                let decisions = fwd.decide(caller, proposals).await?;
+                let dispositions = decisions.into_iter().map(Disposition::from).collect();
+                (actions, next) = deciding.decide(dispositions);
+            }
+            Transition::Done(end) => return Ok(ControlFlow::Break(end)),
+        }
     }
 }
 
@@ -585,7 +601,7 @@ mod tests {
             Duration::from_secs(60),
             run_phases(
                 &fwd,
-                phase,
+                (Vec::new(), Transition::Line(phase)),
                 &remote,
                 Caller::OverTheAir,
                 &mut ours,
@@ -807,7 +823,7 @@ mod tests {
 
         let end = run_phases(
             &fwd,
-            phase,
+            (Vec::new(), Transition::Line(phase)),
             &remote,
             Caller::OverTheAir,
             &mut ours,

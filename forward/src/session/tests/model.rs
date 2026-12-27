@@ -207,8 +207,8 @@ fn exchange(
     let theirs =
         sid::parse_sid(crate::fbb::take_line(&mut to_answerer).unwrap().unwrap().text()).unwrap();
     let (_, answering) =
-        LinePhase::answering(answer_offer, theirs, queue('B', "VK2DOT", "N7LEM", incoming))
-            .expect("both offer compressed bodies");
+        LinePhase::answering(answer_offer, theirs, queue('B', "VK2DOT", "N7LEM", incoming));
+    let answering = expect_line(answering);
     let mut answerer = Peer::new(Phase::Line(answering), decisions('A', outgoing));
     answerer.inbox = to_answerer;
     let mut rounds = 0;

@@ -36,7 +36,6 @@ use urf_mail::Attachment;
 use urf_mail::Delivery;
 
 use crate::didadit::block::InfoFields;
-use crate::didadit::block::TooLarge;
 use crate::didadit::session::Action as DidaditAction;
 use crate::didadit::session::DidaditSession;
 use crate::fbb::transfer;
@@ -509,10 +508,7 @@ impl AwaitingSid {
             } else if let Forwarding::Mbl { ctrl_z } = self.forwarding {
                 Agreed::Mbl { ctrl_z }
             } else {
-                return (
-                    vec![FwdAction::Error(Error::NoCompressedForwarding)],
-                    Transition::Done(End::Disconnect),
-                );
+                return failed(Vec::new(), Error::NoCompressedForwarding);
             };
             let left = self.tx_queue.leave_what_cannot_go_by(&agreed);
             let awaiting =
@@ -552,12 +548,13 @@ impl LinePhase {
         ours: Offer,
         theirs: SidFlags,
         tx_queue: Vec<TxEntry>,
-    ) -> Result<(Vec<FwdAction>, Self), Error> {
-        let transfer = Transfer::agreed(ours.sid, theirs).ok_or(Error::NoCompressedForwarding)?;
+    ) -> (Vec<FwdAction>, Transition) {
+        let Some(transfer) = Transfer::agreed(ours.sid, theirs) else {
+            return failed(Vec::new(), Error::NoCompressedForwarding);
+        };
         let mut queue = Queue { entries: tx_queue, max_block: ours.max_block_size };
         let left = queue.leave_what_cannot_go_by(&Agreed::Transfer(transfer));
-        let phase = ReceivingProposals::new(transfer, Vec::new(), queue);
-        Ok((left, Self::ReceivingProposals(phase)))
+        (left, ReceivingProposals::new(transfer, Vec::new(), queue).into())
     }
 }
 
@@ -570,11 +567,11 @@ impl AwaitingFs {
         match Command::of(line) {
             None => return (Vec::new(), Transition::Line(LinePhase::AwaitingFs(self))),
             Some(Command::Answers) => {}
-            Some(_) => return unreadable(Vec::new(), Error::OutOfTurn(line[..2].into())),
+            Some(_) => return failed(Vec::new(), Error::OutOfTurn(line[..2].into())),
         }
         let Some(mut disps) = proposal::parse_fs_line(line) else {
             let why = ProposalError::Answers(line.to_owned());
-            return unreadable(Vec::new(), Error::Proposal(why));
+            return failed(Vec::new(), Error::Proposal(why));
         };
         // A malformed FS response may hold more dispositions than
         // proposals we sent; only the ones for proposals count.
@@ -622,9 +619,7 @@ impl AwaitingFs {
                     actions.push(FwdAction::Send(encoded));
                     sent.push(entry.msg_id);
                 }
-                Err(e) => {
-                    actions.push(FwdAction::Error(Error::Encode(e)));
-                }
+                Err(e) => return failed(actions, Error::Encode(e)),
             }
         }
         (actions, self.partners_turn(sent))
@@ -657,7 +652,7 @@ impl ReceivingProposals {
             _ => self.confirmed(),
         };
         match command {
-            Command::Answers => unreadable(actions, Error::OutOfTurn(text[..2].into())),
+            Command::Answers => failed(actions, Error::OutOfTurn(text[..2].into())),
             Command::Quit => (actions, Transition::Done(End::Disconnect)),
             Command::Finished if self.tx_queue.is_empty() => {
                 actions.push(FwdAction::Send(b"FQ\r".to_vec()));
@@ -677,13 +672,13 @@ impl ReceivingProposals {
                     };
                     (actions, Transition::Decide(deciding))
                 }
-                Err(e) => unreadable(actions, Error::Proposal(e)),
+                Err(e) => failed(actions, Error::Proposal(e)),
             },
             Command::Proposal => {
                 let wanted = match proposal::parse_proposal_line(text) {
                     Ok(proposal) => Some(proposal).filter(|p| p.size() <= bodies::LIMIT),
                     Err(ProposalError::Name(_)) => None,
-                    Err(e) => return unreadable(actions, Error::Proposal(e)),
+                    Err(e) => return failed(actions, Error::Proposal(e)),
                 };
                 self.checksum.add_line(line.octets());
                 self.rx_proposals.push(wanted);
@@ -709,12 +704,13 @@ impl From<ReceivingProposals> for Transition {
 // ---------------------------------------------------------------------------
 
 /// Start a DIDADIT sender for `entry` and begin its handshake.
-fn sender_for(entry: &Proposed) -> Result<DidaditSession, TooLarge> {
+fn sender_for(entry: &Proposed) -> Result<DidaditSession, Error> {
     let info = InfoFields::for_body(
         entry.proposal.bid().as_bstr().to_owned(),
         &entry.wire,
         u64::try_from(entry.created.as_second()).ok(),
-    )?;
+    )
+    .map_err(|e| Error::Didadit { side: "send", reason: e.to_string().into() })?;
     let mut session = DidaditSession::new_sender(info, entry.wire.clone());
     session.on_connected();
     Ok(session)
@@ -726,10 +722,11 @@ enum Own {
     Complete,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug)]
 enum Leave {
     Finished,
-    Failed,
+    Failed(Error),
+    DidaditFailed(Error),
 }
 
 /// Drain a `DidaditSession`'s pending actions and translate to `FwdAction`.
@@ -750,9 +747,8 @@ fn drive(
                     fwd.push(FwdAction::Send(bytes));
                     continue;
                 }
-                DidaditAction::Error(e) => {
-                    fwd.push(FwdAction::Error(Error::Didadit { side, reason: e }));
-                    return Some(Leave::Failed);
+                DidaditAction::Error(reason) => {
+                    return Some(Leave::DidaditFailed(Error::Didadit { side, reason }));
                 }
                 DidaditAction::Store { body, .. } => Own::Store(body),
                 DidaditAction::Complete => Own::Complete,
@@ -776,13 +772,7 @@ impl SendingDidadit {
     ) -> (Vec<FwdAction>, Transition) {
         let didadit = match sender_for(&tx_queue[first]) {
             Ok(didadit) => didadit,
-            Err(e) => {
-                let reason = e.to_string().into();
-                return (
-                    vec![FwdAction::Error(Error::Didadit { side: "send", reason })],
-                    Transition::Done(End::Disconnect),
-                );
-            }
+            Err(why) => return failed(Vec::new(), why),
         };
         let sending = Self {
             transfer,
@@ -800,7 +790,7 @@ impl SendingDidadit {
         self.didadit.receive_bytes(&std::mem::take(buf));
         let mut fwd = Vec::new();
         let Self { didadit, tx_queue, dispositions, didadit_tx_idx, sent, .. } = &mut self;
-        let left = drive(didadit, "send", &mut fwd, |own, session, fwd| match own {
+        let left = drive(didadit, "send", &mut fwd, |own, session, _| match own {
             Own::Complete => {
                 sent.push(tx_queue[*didadit_tx_idx].msg_id);
                 // Advance to next accepted message.
@@ -812,24 +802,18 @@ impl SendingDidadit {
                                 *session = next;
                                 None
                             }
-                            Err(e) => {
-                                let reason = e.to_string().into();
-                                fwd.push(FwdAction::Error(Error::Didadit { side: "send", reason }));
-                                Some(Leave::Failed)
-                            }
+                            Err(why) => Some(Leave::Failed(why)),
                         }
                     }
                     None => Some(Leave::Finished),
                 }
             }
-            Own::Store(_) => {
-                fwd.push(FwdAction::Error(Error::SenderGivenData));
-                Some(Leave::Failed)
-            }
+            Own::Store(_) => Some(Leave::Failed(Error::SenderGivenData)),
         });
         match left {
             None => (fwd, Transition::Binary(BinaryPhase::SendingDidadit(Box::new(self)))),
-            Some(Leave::Failed) => (fwd, Transition::Done(End::Disconnect)),
+            Some(Leave::Failed(why)) => failed(fwd, why),
+            Some(Leave::DidaditFailed(why)) => ended(fwd, why),
             Some(Leave::Finished) => {
                 buf.extend_from_slice(&self.didadit.unread());
                 (fwd, ReceivingProposals::new(self.transfer, self.sent, self.rest).into())
@@ -860,7 +844,7 @@ impl ReceivingBlocks {
                 Err(transfer::TransferError::TruncatedFrame) => {
                     return (actions, Transition::Binary(BinaryPhase::ReceivingBlocks(self)));
                 }
-                Err(e) => return unreadable(actions, Error::Transfer(e)),
+                Err(e) => return failed(actions, Error::Transfer(e)),
             };
             buf.drain(..consumed);
 
@@ -872,7 +856,7 @@ impl ReceivingBlocks {
                 Ok(deliveries) => {
                     actions.extend(deliveries.into_iter().map(FwdAction::StoreMessage));
                 }
-                Err(e) => return unreadable(actions, e),
+                Err(e) => return failed(actions, e),
             }
 
             self.receiving.index += 1;
@@ -919,7 +903,8 @@ impl ReceivingDidadit {
             });
         match left {
             None => (fwd, Transition::Binary(BinaryPhase::ReceivingDidadit(Box::new(self)))),
-            Some(Leave::Failed) => (fwd, Transition::Done(End::Disconnect)),
+            Some(Leave::Failed(why)) => failed(fwd, why),
+            Some(Leave::DidaditFailed(why)) => ended(fwd, why),
             Some(Leave::Finished) => {
                 let (mut more, next) = self.receiving.our_turn(Transfer::Didadit);
                 fwd.append(&mut more);
@@ -974,8 +959,12 @@ impl BinaryPhase {
 // Free helper functions
 // ---------------------------------------------------------------------------
 
-pub fn unreadable(mut actions: Vec<FwdAction>, why: Error) -> (Vec<FwdAction>, Transition) {
+pub fn failed(mut actions: Vec<FwdAction>, why: Error) -> (Vec<FwdAction>, Transition) {
     actions.push(FwdAction::Send(format!("*** {why}\r").into_bytes()));
+    ended(actions, why)
+}
+
+fn ended(mut actions: Vec<FwdAction>, why: Error) -> (Vec<FwdAction>, Transition) {
     actions.push(FwdAction::Error(why));
     (actions, Transition::Done(End::Disconnect))
 }
@@ -992,12 +981,7 @@ fn propose(transfer: Transfer, mut tx_queue: Queue) -> (Vec<FwdAction>, Transiti
         let bid = entry.proposal.header.bid.as_bstr().to_owned();
         match transfer.propose(entry) {
             Ok(proposed) => batch.push(proposed),
-            Err(reason) => {
-                return (
-                    vec![FwdAction::Error(Error::Compress { bid, reason })],
-                    Transition::Done(End::Disconnect),
-                );
-            }
+            Err(reason) => return failed(Vec::new(), Error::Compress { bid, reason }),
         }
     }
 

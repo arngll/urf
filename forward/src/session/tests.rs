@@ -15,9 +15,9 @@ fn fbb() -> SidFlags {
 
 fn answering(tx_queue: Vec<TxEntry>) -> LinePhase {
     let ours = Offer::to(Some(&partner()));
-    let (left, phase) = LinePhase::answering(ours, fbb(), tx_queue).unwrap();
+    let (left, next) = LinePhase::answering(ours, fbb(), tx_queue);
     assert_eq!(left, vec![]);
-    phase
+    expect_line(next)
 }
 
 fn their_proposal(bid: &str, size: usize) -> Vec<BString> {
@@ -91,8 +91,10 @@ fn a_partner_with_nothing_to_propose_hears_our_proposals_or_fq() {
 #[test]
 fn a_caller_whose_sid_offers_no_compression_is_refused_before_it_proposes() {
     let theirs = sid::parse_sid("[OLD-1.0-FH$]").unwrap();
-    let refused = LinePhase::answering(Offer::to(None), theirs, vec![]);
-    assert_eq!(refused.unwrap_err(), Error::NoCompressedForwarding);
+    let (actions, next) = LinePhase::answering(Offer::to(None), theirs, vec![]);
+    let notice = "*** the partner's SID offers no compressed forwarding";
+    assert_eq!(actions, ends_saying(notice, Error::NoCompressedForwarding));
+    expect_done(&next, End::Disconnect);
 }
 
 /// Drive a `LinePhase` with a single line, returning (actions, transition).
@@ -1218,9 +1220,9 @@ fn a_batch_ends_with_the_message_that_takes_it_past_the_block_size() {
 fn an_answerers_batch_ends_with_the_message_that_takes_it_past_the_block_size_of_the_offer() {
     let all = sized(&[6, 6, 6]);
     let ours = Offer { max_block_size: 10, ..Offer::to(Some(&partner())) };
-    let (_, phase) = LinePhase::answering(ours, fbb(), sized(&[6, 6, 6])).unwrap();
+    let (_, next) = LinePhase::answering(ours, fbb(), sized(&[6, 6, 6]));
 
-    let (actions, _) = step_line(phase, "FF");
+    let (actions, _) = step_line(expect_line(next), "FF");
 
     assert_eq!(actions, vec![proposed(&all[..2])]);
 }
@@ -2502,10 +2504,10 @@ fn a_caller_with_nothing_but_a_message_with_a_file_for_a_b0_partner_says_ff() {
 fn a_b0_caller_is_not_offered_a_message_with_a_file() {
     let ours = Offer::to(Some(&partner()));
     let queue = a_message_with_a_file_and_one_without();
-    let (actions, phase) = LinePhase::answering(ours, fbb(), queue).unwrap();
+    let (actions, next) = LinePhase::answering(ours, fbb(), queue);
     assert_eq!(actions, [left_queued(1)]);
 
-    let (actions, _) = step_line(phase, "FF");
+    let (actions, _) = step_line(expect_line(next), "FF");
     let without = crate::test_util::tx_entry(2, "2_N7LEM", "VK2DOT", b"second\r");
     assert_eq!(actions, [proposed(&[without])]);
 }
@@ -2515,10 +2517,10 @@ fn a_b2_caller_is_offered_a_message_with_a_file() {
     let ours = Offer::to(Some(&partner()));
     let theirs = sid::parse_sid("[WL2K-4.0-B2FH$]").unwrap();
     let queue = a_message_with_a_file_and_one_without();
-    let (actions, phase) = LinePhase::answering(ours, theirs, queue).unwrap();
+    let (actions, next) = LinePhase::answering(ours, theirs, queue);
     assert_eq!(actions, []);
 
-    let (_, next) = step_line(phase, "FF");
+    let (_, next) = step_line(expect_line(next), "FF");
     let offered: Vec<message::Id> =
         awaiting_fs(next).batch.iter().map(|proposed| proposed.msg_id).collect();
     assert_eq!(offered, [message::Id(1), message::Id(2)]);
@@ -2537,10 +2539,10 @@ fn a_partner_with_didadit_off_agrees_on_b2_and_is_offered_a_message_with_a_file(
     let ours = Offer::to(Some(&partner));
     let theirs = sid::parse_sid("[ubb-0.1.0-FHB2D$]").unwrap();
     let queue = a_message_with_a_file_and_one_without();
-    let (actions, phase) = LinePhase::answering(ours, theirs, queue).unwrap();
+    let (actions, next) = LinePhase::answering(ours, theirs, queue);
     assert_eq!(actions, []);
 
-    let (_, next) = step_line(phase, "FF");
+    let (_, next) = step_line(expect_line(next), "FF");
     let awaiting = awaiting_fs(next);
     assert_eq!(awaiting.transfer, Transfer::Blocks(Bodies::B2));
     let offered: Vec<message::Id> = awaiting.batch.iter().map(|proposed| proposed.msg_id).collect();
