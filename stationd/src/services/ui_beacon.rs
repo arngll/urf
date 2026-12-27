@@ -20,6 +20,14 @@ use urf_mail::message;
 
 use super::beacon::{Outcome, Ui};
 
+const FIRST_BEACON_FRAMES: usize = 4;
+
+#[derive(Clone, Copy)]
+enum Bulletins<'a> {
+    OnHand(&'a [message::Header]),
+    New(&'a [message::Header]),
+}
+
 struct HeaderBeacon<'a> {
     frames: Vec<HeaderFrame<'a>>,
     too_long: Vec<&'a message::Header>,
@@ -57,6 +65,17 @@ fn format_header_beacon(headers: &[message::Header], largest_frame: usize) -> He
         add_line(&mut frames, &format!("{:<6} !!\r", newest.id.0), newest, largest_frame);
     }
     HeaderBeacon { frames, too_long }
+}
+
+fn newest_that_fit(bulletins: &[message::Header], largest_frame: usize) -> &[message::Header] {
+    (0..bulletins.len())
+        .rev()
+        .map(|first| &bulletins[first..])
+        .take_while(|newest| {
+            format_header_beacon(newest, largest_frame).frames.len() <= FIRST_BEACON_FRAMES
+        })
+        .last()
+        .unwrap_or_default()
 }
 
 fn add_line<'a>(
@@ -124,10 +143,9 @@ pub fn spawn(
     packet: Arc<urf::packetd::Protocol>,
     station: station::Id,
     messages: message_store::Handle,
-    started: jiff::Timestamp,
     cancel: CancellationToken,
 ) {
-    tokio::spawn(run(config.clone(), station, packet, messages, started, cancel));
+    tokio::spawn(run(config.clone(), station, packet, messages, cancel));
 }
 
 async fn run(
@@ -135,7 +153,6 @@ async fn run(
     src: station::Id,
     packet: Arc<urf::packetd::Protocol>,
     messages: message_store::Handle,
-    started: jiff::Timestamp,
     cancel: CancellationToken,
 ) {
     let to = |dst: &str| Ui {
@@ -147,15 +164,20 @@ async fn run(
         ports: &config.ports,
     };
     let (fbb, mail) = (to("FBB"), to("MAIL"));
-    let mut last = (started, message::Id(0));
+    let mut last = None;
     let mut ticks = super::periodic::Ticks::every(config.every, cancel);
     while ticks.next().await {
         if config.headers {
-            let (since, after) = last;
+            let (since, after) = last.unwrap_or((jiff::Timestamp::UNIX_EPOCH, message::Id(0)));
             match messages.bulletins_since(since, after).await {
-                Ok(bulletins) => {
-                    if let Some(newest) = announce_bulletins(&fbb, &bulletins).await {
-                        last = (newest.readable_at.unwrap_or(since), newest.id);
+                Ok(listed) if listed.is_empty() => {}
+                Ok(listed) => {
+                    let bulletins = match last {
+                        None => Bulletins::OnHand(&listed),
+                        Some(_) => Bulletins::New(&listed),
+                    };
+                    if let Some(newest) = announce_bulletins(&fbb, bulletins).await {
+                        last = Some((newest.readable_at.unwrap_or(since), newest.id));
                     }
                 }
                 Err(e) => log::warn!("mail beacon: reading the bulletins: {e}"),
@@ -172,15 +194,16 @@ async fn run(
 
 async fn announce_bulletins<'a>(
     ui: &Ui<'_>,
-    bulletins: &'a [message::Header],
+    bulletins: Bulletins<'a>,
 ) -> Option<&'a message::Header> {
-    if bulletins.is_empty() {
-        return None;
-    }
     let mut announced = Vec::new();
     for port in ui.offered_ports() {
         let Some(largest_frame) = ui.largest_frame(&port).await else { continue };
-        let beacon = format_header_beacon(bulletins, largest_frame);
+        let headers = match bulletins {
+            Bulletins::OnHand(on_hand) => newest_that_fit(on_hand, largest_frame),
+            Bulletins::New(new) => new,
+        };
+        let beacon = format_header_beacon(headers, largest_frame);
         for bulletin in beacon.too_long {
             log::warn!(
                 "{} leaves out bulletin {} on port {port}: \
