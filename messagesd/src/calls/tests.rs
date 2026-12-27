@@ -22,6 +22,10 @@ fn id(text: &str) -> station::Id {
     text.parse().unwrap()
 }
 
+fn stopping() -> Called {
+    Called::Failed("the station is shutting down".to_owned())
+}
+
 fn script(dir: &Path, body: &str) -> PathBuf {
     let path = dir.join("rfmsgsfwd");
     std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
@@ -213,7 +217,8 @@ async fn a_program_that_outlives_its_bound_is_ended_and_is_a_failed_call() {
 #[tokio::test]
 async fn a_program_that_cannot_be_started_is_a_failed_call() {
     let mut station = Station::with("/no/such/program".into(), LONGEST);
-    assert_eq!(station.call("W1AW-3").await, Called::Failed);
+    let why = "cannot run /no/such/program: No such file or directory (os error 2)";
+    assert_eq!(station.call("W1AW-3").await, Called::Failed(why.to_owned()));
     assert_eq!(station.told_failed().await, id("W1AW-3"));
     station.stop().await;
 }
@@ -245,7 +250,7 @@ async fn once_no_more_programs_are_started_the_one_that_runs_goes_on_until_it_is
     text_of(&dir.path().join("started")).await;
 
     station.forward.stop_forwarding().await.unwrap();
-    assert_eq!(station.call("VK2DOT").await, Called::Failed);
+    assert_eq!(station.call("VK2DOT").await, stopping());
     std::fs::write(dir.path().join("ask"), "").unwrap();
     text_of(&dir.path().join("answered")).await;
     assert!(!dir.path().join("stopped").exists());
@@ -273,6 +278,6 @@ async fn a_messagesd_that_is_told_to_stop_ends_its_programs_and_records_no_failu
 
     tokio::time::timeout(WITHIN, programs.end()).await.unwrap();
     assert_eq!(std::fs::read_to_string(dir.path().join("stopped")).unwrap(), "\n");
-    assert_eq!(station.call("VK2DOT").await, Called::Failed);
+    assert_eq!(station.call("VK2DOT").await, stopping());
     assert!(station.is_told_of_no_failure().await);
 }

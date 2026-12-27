@@ -1233,10 +1233,16 @@ async fn a_sysop_starts_forwarding_to_a_partner_now_as_linbpq_answers() {
         program: started.clone(),
         ..messagesd::test_util::station(&urf::station::testing::id("N7LEM"))
     };
-    let mut ui = TestBbs::over(served_as(stores(), station)).ui("N7LEM");
+    let t = TestBbs::over(served_as(stores(), station));
+    let mut ui = t.ui("N7LEM");
     assert_eq!(say_as_sysop(&mut ui, "N7LEM", "FWD W1AW NOW").await, said("Forwarding Started\n"));
     assert_eq!(say_as_sysop(&mut ui, "N7LEM", "FWD W1AW NOW").await, said("Already Connected\n"));
     assert_eq!(started.partners(), [w1aw().id]);
+    t.forward.stop_forwarding().await.unwrap();
+    assert_eq!(
+        say_as_sysop(&mut ui, "N7LEM", "FWD W1AW NOW").await,
+        said("Start Forwarding failed: the station is shutting down\n")
+    );
     assert_eq!(
         say_as_sysop(&mut ui, "N7LEM", "fwd k1abc now").await,
         said("BBS K1ABC not found\n")

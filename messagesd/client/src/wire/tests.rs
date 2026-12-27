@@ -13,7 +13,7 @@ use urf_mail::message::testing::{self, entry, name, selected};
 use urf_mail::message::{self, Selection};
 
 use super::*;
-use crate::forward::{Queued, Queuing, Unsendable};
+use crate::forward::{Called, Queued, Queuing, Unsendable};
 use crate::fwd_history::{DestinationHistory, Outcome, PartnerStats};
 use crate::message::AreaListing;
 use crate::traffic::Refused;
@@ -491,6 +491,17 @@ fn a_message_waiting_for_a_partner_reads_back_as_it_was() {
         vec![Attachment::new("map.gif".into(), "image/gif".into(), &b"GIF89a\x00\xff"[..])];
     let read = forward::read_outgoing(over_the_wire(&forward::outgoing(sent.clone())));
     assert_eq!(read, Ok(sent));
+}
+
+#[test]
+fn what_became_of_a_call_to_a_partner_reads_back_as_it_was() {
+    let failed = Called::Failed("cannot run rfmsgsfwd".to_owned());
+    for called in [Called::Started, Called::AlreadyForwarding, Called::NotAPartner, failed] {
+        let read = forward::read_called(over_the_wire(&forward::called(called.clone())));
+        assert_eq!(read.unwrap(), called);
+    }
+    let reply = v1::ForwardNowReply { outcome: None };
+    assert_eq!(forward::read_called(reply).unwrap_err().to_string(), "outcome: is absent");
 }
 
 #[test]

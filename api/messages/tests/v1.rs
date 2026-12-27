@@ -289,6 +289,7 @@ fn what_a_session_sends_and_how_it_ended_round_trip() {
 
 #[test]
 fn what_is_asked_and_told_of_the_partners_and_their_queues_round_trips() {
+    use v1::forward_now_reply::Outcome as Called;
     use v1::queue_for_reply::Outcome;
     let partner = || "W1AW-1".to_owned();
     round_trip(&v1::RoutePendingReply { routed: 4 });
@@ -328,10 +329,15 @@ fn what_is_asked_and_told_of_the_partners_and_their_queues_round_trips() {
         round_trip(&v1::QueueForReply { outcome: Some(outcome) });
     }
     round_trip(&v1::ForwardNowRequest { partner: partner() });
-    round_trip(&v1::ForwardNowReply { outcome: v1::CallOutcome::AlreadyForwarding.into() });
+    for outcome in [
+        Called::Started(v1::CallStarted {}),
+        Called::AlreadyForwarding(v1::AlreadyForwarding {}),
+        Called::NotAPartner(v1::NotAPartner {}),
+        Called::Failed(v1::CallFailed { why: "cannot run rfmsgsfwd".to_owned() }),
+    ] {
+        round_trip(&v1::ForwardNowReply { outcome: Some(outcome) });
+    }
     round_trip(&v1::RunQueueRequest { partner: partner() });
-    round_trip(&v1::CallToPlace { partner: partner() });
-    round_trip(&v1::PlacedCall { outcome: v1::CallOutcome::Started.into() });
 }
 
 #[test]

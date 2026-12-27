@@ -540,7 +540,10 @@ async fn once_told_to_start_no_new_forward_no_partner_is_called_and_a_session_go
     forward.stop_forwarding().await.unwrap();
 
     forward.run_queue(&id("W1AW")).await.unwrap();
-    assert_eq!(forward.forward_now(&id("W1AW")).await.unwrap(), Called::Failed);
+    assert_eq!(
+        forward.forward_now(&id("W1AW")).await.unwrap(),
+        Called::Failed("the station is shutting down".to_owned())
+    );
 
     let waiting = forward.tx_queue(&id("W1AW")).await.unwrap();
     assert_eq!(waiting.iter().map(|entry| entry.msg_id).collect::<Vec<_>>(), [sent]);

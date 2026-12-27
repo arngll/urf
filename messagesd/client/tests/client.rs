@@ -64,7 +64,6 @@ async fn forwarding_with_nothing_at_the_socket_or_nothing_answering_is_an_error_
     let asked = Instant::now();
     let error = forward.route_pending().await.unwrap_err().to_string();
     assert!(error.starts_with("messagesd: "), "{error}");
-    assert!(forward.place_calls().await.is_err());
 
     let _silent = UnixListener::bind(&path).unwrap();
     let client = Client::at_within(&Address::Unix(path), within);
