@@ -1964,6 +1964,20 @@ fn an_mbl_partner_may_refuse_a_message_in_lower_case() {
 }
 
 #[test]
+fn an_mbl_partner_may_refuse_a_message_with_no_alone() {
+    the_first_is_refused_and_the_second_sent("NO");
+}
+
+#[test]
+fn an_mbl_answer_that_only_begins_with_the_letters_of_no_is_leave_to_send_the_text() {
+    for answer in ["Now enter the title", "Not yet full; go ahead", "NOAM BBS ready"] {
+        let (_, phase) = first_mbl_turn(false, two_messages());
+        let (actions, _) = step_line(phase, answer);
+        assert_eq!(actions, [sent(b"1_N7LEM\rfirst\r/EX\r")], "{answer}");
+    }
+}
+
+#[test]
 fn an_mbl_session_whose_last_message_is_refused_says_b_at_the_prompt() {
     let queue = vec![crate::test_util::tx_entry(1, "1_N7LEM", "K1ABC", b"only\r")];
     let (_, phase) = first_mbl_turn(false, queue);
