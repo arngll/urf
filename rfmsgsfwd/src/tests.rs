@@ -86,7 +86,7 @@ async fn refused_first_call(line: &str) -> String {
         now: Timestamp::UNIX_EPOCH,
         rng: StdRng::seed_from_u64(0),
     };
-    match forward.run().await {
+    match forward.run(CancellationToken::new()).await {
         Err(Error::FirstCall { call, .. }) => call,
         other => panic!("the first call was not refused: {other:?}"),
     }

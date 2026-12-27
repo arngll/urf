@@ -203,6 +203,7 @@ mod tests {
     use rand::SeedableRng;
     use rand::rngs::StdRng;
     use tokio::sync::{broadcast, mpsc};
+    use tokio_util::sync::CancellationToken;
 
     use messagesd::test_util::Served;
     use urf::circuit::pair;
@@ -236,7 +237,9 @@ mod tests {
         let (calls_tx, mut calls) = mpsc::channel(1);
         let remote = "VK2DOT".parse::<station::Id>().unwrap();
         let started = Instant::now();
-        let session = tokio::spawn(forwarding(ForwardRemoteConfig::new(remote), calls_tx).run());
+        let session = tokio::spawn(
+            forwarding(ForwardRemoteConfig::new(remote), calls_tx).run(CancellationToken::new()),
+        );
         let (_, mut partner) = calls.recv().await.unwrap();
         partner.send(Bytes::from_static(b"[FBB-7.0.10-FHB$]\rN7LEM BBS> ")).await.unwrap();
 
@@ -270,7 +273,7 @@ mod tests {
         let remote = "W1AW".parse::<station::Id>().unwrap();
         let mut config = ForwardRemoteConfig::new(remote);
         config.connect_script = vec!["C RELAY".to_owned(), last_line.to_owned()];
-        let session = tokio::spawn(forwarding(config, calls_tx).run());
+        let session = tokio::spawn(forwarding(config, calls_tx).run(CancellationToken::new()));
         let (_, mut partner) = calls.recv().await.unwrap();
         assert_eq!(partner.recv().await, Received::Data(format!("{last_line}\r").into()));
         partner.send(Bytes::from_static(said)).await.unwrap();
@@ -302,7 +305,7 @@ mod tests {
         config.connect_script = vec!["C RELAY".to_owned(), "C W1AW".to_owned()];
         let mut forward = forwarding(config, calls_tx);
         forward.messages = messagesd.client.forward();
-        let session = tokio::spawn(forward.run());
+        let session = tokio::spawn(forward.run(CancellationToken::new()));
         let (_, partner) = calls.recv().await.unwrap();
         partner.disconnect();
 
@@ -342,7 +345,7 @@ mod tests {
                 now: Timestamp::UNIX_EPOCH,
                 rng: StdRng::seed_from_u64(0),
             };
-            let session = tokio::spawn(forward.run());
+            let session = tokio::spawn(forward.run(CancellationToken::new()));
             sleep(Duration::from_secs(1)).await;
             assert_eq!(packetd.netrom_connects().len(), 1);
             Self { packetd, messagesd, session }

@@ -20,6 +20,7 @@ messagesd-client.workspace = true
 rand.workspace = true
 thiserror.workspace = true
 tokio.workspace = true
+tokio-util.workspace = true
 urf.workspace = true
 urf-config.workspace = true
 urf-forward.workspace = true

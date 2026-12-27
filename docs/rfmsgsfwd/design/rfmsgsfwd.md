@@ -90,6 +90,13 @@ the session's idle time, the program aborts the circuit and exits
 ([forward-session](../../messagesd/design/forward-session.md), "When a
 Partner Is Quiet").
 
+SIGTERM stops the program before the forward is over.  It leaves the
+session where it is, disconnects from the partner, and exits once packetd
+says that the circuit is closed.  The partner then sees a disconnect and
+not a link that has died.  A call that is still being placed is given up.
+The program tells `messagesd` nothing about such a forward and exits with
+status 1.
+
 ## How the outcome reaches `messagesd`
 
 The program tells `messagesd` itself, through `messagesd-client`: that the
@@ -102,7 +109,8 @@ The program exits with status 0 when it has carried the forward to its end
 and reported it.  That includes a partner that did not answer, which is an
 outcome like any other.  Any other end means that `messagesd` may not have
 heard how the forward went: the program could not read what it was given,
-could not reach `messagesd`, was killed, or never started.  stationd then
+could not reach `messagesd`, was told to stop, was killed, or never
+started.  stationd then
 asks `messagesd` what is still queued for the partner and records a failed
 session for it.  If nothing is queued there is nothing to record.
 

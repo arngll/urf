@@ -9,6 +9,7 @@ use std::sync::Arc;
 
 use jiff::Timestamp;
 use rand::rngs::StdRng;
+use tokio_util::sync::CancellationToken;
 
 use messagesd_client::forward::Handle;
 use messagesd_client::forward::session::CircuitLink;
@@ -30,6 +31,8 @@ pub enum Error {
     Queue(#[from] messagesd_client::Error),
     #[error("the connect script calls {call:?}: {why}")]
     FirstCall { call: String, why: station::Error },
+    #[error("asked to stop before the forward was over")]
+    Stopped,
 }
 
 pub struct Forward {
@@ -42,7 +45,7 @@ pub struct Forward {
 }
 
 impl Forward {
-    pub async fn run(self) -> Result<(), Error> {
+    pub async fn run(self, stopping: CancellationToken) -> Result<(), Error> {
         let Self { station, partner, packet, messages, now, mut rng } = self;
         let remote = &partner.id;
         let dst = match &partner.abtp {
@@ -54,7 +57,8 @@ impl Forward {
         let tx_queue = messages.tx_queue(remote).await?;
         let mut ledger = Ledger::open(&tx_queue);
         log::info!("Forward[{remote}]: connecting to {dst} ({} messages queued)", tx_queue.len());
-        let circuit = match packet.connect(endpoint).await {
+        let connecting = stopping.run_until_cancelled(packet.connect(endpoint));
+        let circuit = match connecting.await.ok_or(Error::Stopped)? {
             Ok(established) => established.circuit,
             Err(e) => {
                 log::warn!("Forward[{remote}]: connect to {dst} failed: {e}");
@@ -66,24 +70,31 @@ impl Forward {
 
         let idle = if partner.abtp.is_some() { abtp::ANSWER_WAIT } else { BBS_IDLE_TIME };
         let mut link = CircuitLink::new(circuit, idle);
-        let outcome = match &partner.abtp {
-            Some(abtp) => {
-                let caller = Caller::new(&mut rng, &station, abtp.password.as_str());
-                abtp::session(&messages, remote, caller, tx_queue, &mut link, &mut ledger)
-                    .await
-                    .map_err(anyhow::Error::from)
+        let session = async {
+            match &partner.abtp {
+                Some(abtp) => {
+                    let caller = Caller::new(&mut rng, &station, abtp.password.as_str());
+                    abtp::session(&messages, remote, caller, tx_queue, &mut link, &mut ledger)
+                        .await
+                        .map_err(anyhow::Error::from)
+                }
+                None => session::session(
+                    &messages,
+                    &partner,
+                    tx_queue,
+                    &mut link,
+                    &mut ledger,
+                    &packet,
+                    now,
+                )
+                .await
+                .map_err(anyhow::Error::from),
             }
-            None => session::session(
-                &messages,
-                &partner,
-                tx_queue,
-                &mut link,
-                &mut ledger,
-                &packet,
-                now,
-            )
-            .await
-            .map_err(anyhow::Error::from),
+        };
+        let Some(outcome) = stopping.run_until_cancelled(session).await else {
+            log::info!("Forward[{remote}]: asked to stop, disconnecting from {dst}");
+            link.hang_up().await;
+            return Err(Error::Stopped);
         };
         match finish(&messages, remote, &mut link, ledger, outcome).await {
             Ok(_) => log::info!("Forward[{remote}]: session with {dst} complete"),

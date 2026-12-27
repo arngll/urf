@@ -5,6 +5,7 @@ use std::time::Duration;
 
 use rand::SeedableRng;
 use rand::rngs::StdRng;
+use tokio_util::sync::CancellationToken;
 
 use messagesd_client::forward::Handle;
 use messagesd_client::forward::session::{CircuitLink, Link};
@@ -42,7 +43,7 @@ async fn call_partners(station: Simulated) {
                 now: clock.now(),
                 rng: StdRng::from_rng(&mut rng),
             };
-            call.run().await.unwrap();
+            call.run(CancellationToken::new()).await.unwrap();
         }
     }
 }

@@ -3,10 +3,12 @@
 use std::sync::Arc;
 
 use anyhow::Context as _;
+use tokio_util::sync::CancellationToken;
 
 use rfmsgsfwd::Forward;
 use rfmsgsfwd::given::Given;
 use urf::packetd::Protocol;
+use urf::shutdown::Signals;
 use urf::stationd::Socket;
 use urf::stationd::lookup::Service;
 use urf::telemetry::TelemetryConfig;
@@ -16,6 +18,7 @@ async fn main() -> anyhow::Result<()> {
     let given = Given::read(std::env::args().skip(1), |name| std::env::var(name).ok())
         .context("rfmsgsfwd forwards to one partner, as stationd starts it")?;
     let _telemetry = urf::telemetry::init_to_stderr("rfmsgsfwd", &TelemetryConfig::default())?;
+    let stopping = stopping().context("installing the signal handlers")?;
     let Given { station, client, partner } = given;
     let lookup = Socket::inherited().await.context("cannot reach stationd")?.lookup();
     let messagesd = lookup.find(Service::Messagesd).await.context("cannot find messagesd")?;
@@ -35,5 +38,16 @@ async fn main() -> anyhow::Result<()> {
         now: jiff::Timestamp::now(),
         rng: rand::make_rng(),
     };
-    Ok(forward.run().await?)
+    Ok(forward.run(stopping).await?)
+}
+
+fn stopping() -> std::io::Result<CancellationToken> {
+    let signals = Signals::register()?;
+    let stopping = CancellationToken::new();
+    let asked = stopping.clone();
+    tokio::spawn(async move {
+        signals.received().await;
+        asked.cancel();
+    });
+    Ok(stopping)
 }

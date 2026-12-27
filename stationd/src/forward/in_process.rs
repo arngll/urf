@@ -43,9 +43,9 @@ impl Program for InProcess {
             rng: StdRng::from_rng(&mut *rng),
         };
         let running = async move {
-            match stopping.run_until_cancelled(forward.run()).await {
-                Some(Ok(())) => Ended::OutcomeTold,
-                Some(Err(_)) | None => Ended::OutcomeUntold,
+            match forward.run(stopping).await {
+                Ok(()) => Ended::OutcomeTold,
+                Err(_) => Ended::OutcomeUntold,
             }
         };
         Ok(running.boxed())
