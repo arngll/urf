@@ -1897,6 +1897,61 @@ fn a_write_longer_than_paclen_goes_in_pieces_marked_m_but_for_the_last() {
 }
 
 #[test]
+fn a_message_marked_as_not_the_last_of_its_sequence_keeps_m_on_every_piece() {
+    let params = Params { paclen: NonZeroUsize::new(4).unwrap(), ..Params::default() };
+    let piece = |data: &'static [u8], more| (Bytes::from_static(data), false, more);
+    let (mut a, _b) = connected_with(params);
+    let part = |data: &'static [u8], more| Piece {
+        data: Bytes::from_static(data),
+        qualified: false,
+        more,
+    };
+    let sent = a.send_piece(part(b"CQ CQ", true));
+    assert_eq!(data_sent(&sent), vec![piece(b"CQ C", true), piece(b"Q", true)]);
+    let sent = a.send_piece(part(b" DE N7LEM", false));
+    assert_eq!(
+        data_sent(&sent),
+        vec![piece(b" DE ", true), piece(b"N7LE", true), piece(b"M", false)]
+    );
+}
+
+#[test]
+fn what_was_written_before_a_call_moved_to_an_alternative_is_cut_for_the_new_neighbor() {
+    let paclen = NonZeroUsize::new(4).unwrap();
+    let whole =
+        Params { paclen, workarounds: Workarounds::MESSAGE_PER_PACKET, ..Params::default() };
+    let (mut call, _) = Call::request(lci(1), facilities(), Bytes::new(), whole);
+    let _ = call.send(Bytes::from_static(b"CQ DE N7LEM"), false);
+    assert_eq!(call.queued(), 1);
+    call.run_as(Params { paclen, ..Params::default() });
+    let _ = call.redirect(lci(4));
+    assert_eq!(call.queued(), 3);
+    let up = call.on_packet(&Packet { lci: lci(4), body: PacketBody::CallAccepted });
+    let piece = |data: &'static [u8], more| (Bytes::from_static(data), false, more);
+    assert_eq!(
+        data_sent(&up),
+        vec![piece(b"CQ D", true), piece(b"E N7", true), piece(b"LEM", false)]
+    );
+}
+
+#[test]
+fn a_message_partly_sent_is_cut_at_the_paclen_in_force_when_the_rest_of_it_goes() {
+    let params = Params {
+        window: Window::new(1).unwrap(),
+        paclen: NonZeroUsize::new(4).unwrap(),
+        ..Params::default()
+    };
+    let (mut a, _b) = connected_with(params);
+    let sent = a.send(Bytes::from_static(b"CQ DE N7LEM"), false);
+    assert_eq!(sent.transmit, vec![data_of_bytes(0, true, b"CQ D")]);
+    let _ = a.retune(Params { paclen: NonZeroUsize::new(5).unwrap(), ..params });
+    let next = a.on_packet(&Packet { lci: lci(1), body: PacketBody::Rr { nr: seq(1) } });
+    assert_eq!(next.transmit, vec![data_of_bytes(1, true, b"E N7L")]);
+    let last = a.on_packet(&Packet { lci: lci(1), body: PacketBody::Rr { nr: seq(2) } });
+    assert_eq!(last.transmit, vec![data_of_bytes(2, false, b"EM")]);
+}
+
+#[test]
 fn a_goodbye_that_waits_goes_with_its_own_cause() {
     let (mut a, mut b) = connected();
     let sent = a.send(Bytes::from_static(b"73"), false);

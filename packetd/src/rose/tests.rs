@@ -4466,6 +4466,26 @@ fn a_placed_call_sent_to_the_next_alternative_keeps_the_options_of_its_far_end()
 }
 
 #[test]
+fn data_written_before_a_call_goes_to_its_next_alternative_is_cut_for_the_neighbor_it_goes_to() {
+    let options = call_option(Workaround::MessagePerPacket);
+    let (mut rose, l, r) = switching_through_n0r_with(options);
+    let _session = place_call(&mut rose);
+    let _ = r.heard();
+    writes(&mut rose, &r, counted(300));
+    r.sends(&mut rose, &on(lci(1), clear_request(Cause::NotObtainable)));
+    let _ = l.heard();
+    l.sends(&mut rose, &on(lci(1), PacketBody::CallAccepted));
+    let message = counted(300);
+    assert_eq!(
+        l.heard(),
+        vec![
+            on(lci(1), data_of(0, true, message.slice(..253))),
+            on(lci(1), data_of(1, false, message.slice(253..))),
+        ]
+    );
+}
+
+#[test]
 fn a_call_held_and_answered_through_a_neighbor_with_message_per_packet_sends_one_data_packet() {
     let (neighbored, session) =
         answered_through_vk2dot_with(call_option(Workaround::MessagePerPacket));
