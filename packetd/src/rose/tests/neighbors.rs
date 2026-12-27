@@ -231,42 +231,30 @@ fn a_neighbor_that_takes_none_of_the_diagnostics_it_causes_is_out_of_order_once_
 }
 
 #[test]
-fn a_neighbor_that_takes_none_of_the_rrs_of_a_switched_call_is_out_of_order_once_1025_wait() {
-    let (mut rose, l, r) = switching();
-    accepted_from_l_to_r(&mut rose, &l, &r);
-    let now = rose.now;
-    for _ in 0..TAKEN_BY_THE_LINK + KEPT_FOR_A_LINK {
-        l.sends_octets(&mut rose, &[0x10, 0x07, 0x01]);
-    }
-    step_at(&mut rose, now);
-    assert!(!r.link.gone());
-
-    l.sends_octets(&mut rose, &[0x10, 0x07, 0x01]);
-    step_at(&mut rose, now);
-    assert!(r.link.gone());
-    assert!(!l.link.gone());
-    assert_eq!(l.heard(), vec![cleared_here(lci(7), Cause::OutOfOrder, 0, &here())]);
-}
-
-#[test]
 fn what_waits_for_a_neighbors_link_to_come_up_and_restart_is_held_to_the_same_limit() {
     let (mut rose, mgmt_rx) = with_routes_through(&[]);
     let l = Neighbor::linked(&mut rose, "N0L");
     rose.routes.add(address(THERE).prefix(10), named("N0R"));
-    l.sends(&mut rose, &call_request(lci(7), "2080123456", "N7LEM"));
+    let call_on =
+        |channel: u16| call_request(lci(channel), &format!("208012{channel:04}"), "N7LEM");
+    l.sends(&mut rose, &call_on(1));
     let r = link_placed(&mgmt_rx).expect("a link placed for the call");
     let now = rose.now;
-    let restart_and_call_requests = 2;
-    for _ in 0..KEPT_FOR_A_LINK - restart_and_call_requests {
-        l.sends_octets(&mut rose, &[0x10, 0x07, 0x23, 0x01]);
+    let calls_beside_the_restart = 1023;
+    for channel in 2..=calls_beside_the_restart {
+        l.sends(&mut rose, &call_on(channel));
     }
     step_at(&mut rose, now);
     assert!(!r.link.gone());
     assert_eq!(l.heard(), vec![]);
 
-    l.sends_octets(&mut rose, &[0x10, 0x07, 0x23, 0x01]);
+    l.sends(&mut rose, &call_on(calls_beside_the_restart + 1));
     step_at(&mut rose, now);
     assert!(r.link.gone());
     assert_eq!(state_of(&rose, r.via), Some(given_up(&rose)));
-    assert_eq!(l.heard(), vec![cleared_here(lci(7), Cause::OutOfOrder, 0, &here())]);
+    let heard = l.heard();
+    assert_eq!(heard.len(), TAKEN_BY_THE_LINK);
+    for clear in heard {
+        assert_eq!(clear, cleared_here(clear.lci, Cause::OutOfOrder, 0, &here()));
+    }
 }

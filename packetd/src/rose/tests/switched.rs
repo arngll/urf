@@ -37,7 +37,7 @@ fn a_switched_call_is_reported_from_its_request_through_its_acceptance_until_its
     assert_eq!(rose.switched_calls(), [both]);
 
     l.sends(&mut rose, &on(lci(7), clear_request(Cause::DteOriginated)));
-    assert_eq!(rose.switched_calls(), [both]);
+    assert_eq!(rose.switched_calls(), [call(None, Some(vk2dot_on_1(&r)))]);
 
     r.sends(&mut rose, &on(lci(1), PacketBody::ClearConfirmation));
     assert_eq!(rose.switched_calls(), []);
