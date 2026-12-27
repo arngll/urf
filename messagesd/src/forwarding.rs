@@ -241,7 +241,7 @@ impl Forwarding {
         if !self.routes.has_gateway() && matches!(delivery.dst, message::Destination::Email(_)) {
             return Err(Rejection::NoGateway);
         }
-        self.rules.accept(store, delivery, None, now)
+        self.accept(delivery, None, store, now)
     }
 
     /// Receive a message from a forward partner and create it in the store.
@@ -253,8 +253,7 @@ impl Forwarding {
         store: &message_store::Handle,
         now: Timestamp,
     ) -> Result<Accepted, Rejection> {
-        let traveled = self.traveled(&delivery.body, now);
-        self.rules.accept(store, delivery, traveled, now)
+        self.accept(delivery, None, store, now)
     }
 
     pub(crate) fn receive_from_internet(
@@ -262,10 +261,19 @@ impl Forwarding {
         delivery: &Delivery,
         store: &message_store::Handle,
         now: Timestamp,
-    ) -> Result<message::Id, Rejection> {
-        let hold =
-            self.traveled(&delivery.body, now).or_else(|| Hold::from_internet(delivery.msg_type));
-        self.rules.accept(store, delivery, hold, now).map(Accepted::id)
+    ) -> Result<Accepted, Rejection> {
+        self.accept(delivery, Hold::from_internet(delivery.msg_type), store, now)
+    }
+
+    fn accept(
+        &self,
+        delivery: &Delivery,
+        also: Option<Hold>,
+        store: &message_store::Handle,
+        now: Timestamp,
+    ) -> Result<Accepted, Rejection> {
+        let hold = self.traveled(&delivery.body, now).or(also);
+        self.rules.accept(store, delivery, hold, now)
     }
 
     fn traveled(&self, body: &[u8], now: Timestamp) -> Option<Hold> {

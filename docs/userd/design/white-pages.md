@@ -119,8 +119,9 @@ White Pages: whether it sends the broadcast to the addresses in
 send to `WP`.
 
 The station keeps White Pages of its own whatever that setting says.  It
-records the sender of a received message as seen, and learns from the R:
-lines where the sender and the BBSs the message passed are
+records the sender of a message as seen, whether a partner sent the message
+or a user submitted it, and learns from the R: lines where the sender and
+the BBSs the message passed are
 ([r-lines](../../messagesd/design/r-lines.md)).  It learns nothing from a
 message that is held until the sysop releases it.  It records a user's own name, home BBS, QTH
 and postal code when the user or the sysop changes them in the user's

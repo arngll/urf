@@ -687,7 +687,7 @@ its listeners.  The BBS runs if this block is present.
 | `services.bbs.bulletin_lifetime_days` | integer | `30` | How long a bulletin is kept. |
 | `services.bbs.traffic_lifetime_days` | integer | `30` | How long an NTS message is kept. |
 | `services.bbs.bid_lifetime_days` | integer | `60` | How long a BID is remembered. |
-| `services.bbs.max_age_days` | integer | `30` | The oldest a received message may be, by the date on its first R: line, or by the BID lifetime if that is shorter; an older one is held. |
+| `services.bbs.max_age_days` | integer | `30` | The oldest a message may be when it is received or submitted, by the date on its first R: line, or by the BID lifetime if that is shorter; an older one is held. |
 | `services.bbs.maint` | block | none | If present, the station expires messages past their lifetime, purges what it killed, and forgets old BIDs.  If absent, it does none of that. |
 | `services.bbs.maint.interval` | duration | `"24h"` | How often maintenance runs.  Zero is refused: to run none, leave the `maint` block out. |
 | `services.bbs.maint.interval.secs` | integer | `0` | The block spelling of a duration: seconds. |

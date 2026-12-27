@@ -555,7 +555,7 @@ fn a_bulletin_from_the_internet_is_held() {
     let from = "SMTP:ann@example.org";
     let bulletin = delivery(message::Type::Bulletin, from, "WX", "", "ISP_1", "Snow", b"deep");
 
-    let id = forwarding.receive_from_internet(&bulletin, &store, ts(100_000)).unwrap();
+    let id = forwarding.receive_from_internet(&bulletin, &store, ts(100_000)).unwrap().id();
 
     assert!(store.get_header(id).unwrap().unwrap().held());
 }

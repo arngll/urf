@@ -279,10 +279,10 @@ impl ForwardTask {
     }
 
     async fn submit(&self, delivery: &Delivery) -> Result<Accepted, Rejection> {
-        let accepted = self.forwarding.submit(delivery, &self.messages, self.clock.now())?;
-        let msg_id = accepted.id();
-        self.mark_sent(msg_id, &delivery.from);
-        self.route_or_leave(msg_id).await;
+        let now = self.clock.now();
+        let accepted = self.forwarding.submit(delivery, &self.messages, now)?;
+        self.mark_sent(accepted.id(), &delivery.from);
+        self.learn_and_route(&accepted, delivery, now).await;
         Ok(accepted)
     }
 
@@ -297,12 +297,8 @@ impl ForwardTask {
     async fn receive(&mut self, delivery: &Delivery) -> Result<message::Id, Rejection> {
         let now = self.clock.now();
         let accepted = self.forwarding.receive_message(delivery, &self.messages, now)?;
-        let msg_id = accepted.id();
-        if let Accepted::Stored(_) = accepted {
-            self.learn(msg_id, &delivery.from, &delivery.dst, &delivery.body, now).await;
-        }
-        self.route_or_leave(msg_id).await;
-        Ok(msg_id)
+        self.learn_and_route(&accepted, delivery, now).await;
+        Ok(accepted.id())
     }
 
     async fn receive_from_internet(
@@ -310,9 +306,16 @@ impl ForwardTask {
         delivery: &Delivery,
     ) -> Result<message::Id, Rejection> {
         let now = self.clock.now();
-        let msg_id = self.forwarding.receive_from_internet(delivery, &self.messages, now)?;
-        self.route_or_leave(msg_id).await;
-        Ok(msg_id)
+        let accepted = self.forwarding.receive_from_internet(delivery, &self.messages, now)?;
+        self.learn_and_route(&accepted, delivery, now).await;
+        Ok(accepted.id())
+    }
+
+    async fn learn_and_route(&self, accepted: &Accepted, delivery: &Delivery, now: Timestamp) {
+        if let Accepted::Stored(msg_id) = accepted {
+            self.learn(*msg_id, &delivery.from, &delivery.dst, &delivery.body, now).await;
+        }
+        self.route_or_leave(accepted.id()).await;
     }
 
     async fn released(&self, msg_id: message::Id) -> Result<(), store::Error> {

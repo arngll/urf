@@ -86,8 +86,8 @@ read by itself.
 A message entered here or received from a partner passes the operator's
 filters, which accept it, hold it for the sysop or refuse it
 ([mail-filters](mail-filters.md)).  One that is held is stored with a
-notice to the sysop that says why.  A message from a partner is also held
-when its R: lines show that it is looping or is dated implausibly
+notice to the sysop that says why.  A message is also held when its R:
+lines show that it is looping or is dated implausibly
 ([r-lines](r-lines.md)).  An email that the gateway to an Internet
 provider fetched is held in the same way when it is addressed to a
 bulletin category (`bull/...`) or as traffic (`nts/...`).  Anybody on the
@@ -182,23 +182,21 @@ wanted it routed fails with an error that names `userd`, and the message
 is tried again at the next request.  Other messages are routed meanwhile,
 but a request stops once five seconds have been spent without an answer.
 A message that a partner sends or a user submits is stored whether or not
-`userd` answers.  What the White Pages would have learned from a partner's
-message is then lost, and the log says so.
+`userd` answers.  What the White Pages would have learned from the message
+is then lost, and the log says so.
 
-The White Pages learn from a message that came from a partner when it
-becomes readable.  A filter holds a message because the sysop may not want
-what is in it, so nothing is learned from it while it is held.  If the
-sysop releases it, the White Pages learn from it then, and what they learn
-is dated as if it had been learned when the message arrived.
+The White Pages learn from a message when it becomes readable.  A filter
+holds a message because the sysop may not want what is in it, so nothing
+is learned from it while it is held.  If the sysop releases it, the White
+Pages learn from it then, and what they learn is dated as if it had been
+learned when the message arrived.
 
-They learn nothing from a message that a user submits.  The stations that
-a message passed wrote its R: lines, and a message written here has passed
-none, so a line in it that begins with `R:` is the user's own text.
-`userd` already has what this station's users say of themselves.  For the
-same reason such a message is not held for looping or for the dates of its
-R: lines.  The exception is a user's message that a filter held: the store
-does not record whether a message came from a partner, so the White Pages
-learn from any message that the sysop releases.
+`messagesd` examines the R: lines of every message in the same way,
+whether a partner sent it, the gateway fetched it or a user of this station
+submitted it.  A user's message that begins with R: lines can therefore
+teach the White Pages where a station is, and can be held for looping or
+for its dates.  The White Pages learn nothing from a message whose sender
+or addressee is an Internet address.
 
 ## Telling the addressee
 
