@@ -20,7 +20,7 @@ fn answering(tx_queue: Vec<TxEntry>) -> LinePhase {
     phase
 }
 
-fn their_proposal(bid: &str, size: usize) -> Vec<String> {
+fn their_proposal(bid: &str, size: usize) -> Vec<BString> {
     let proposal = Proposal::Message(proposal::Message {
         format: Kind::Binary,
         header: proposal::Header {
@@ -108,8 +108,8 @@ fn greeted(session: AwaitingSid, sid: &str) -> (Vec<FwdAction>, Transition) {
     (actions, next)
 }
 
-fn step_line(phase: LinePhase, line: &str) -> (Vec<FwdAction>, Transition) {
-    phase.process_line(&Line::new(line))
+fn step_line(phase: LinePhase, line: impl AsRef<[u8]>) -> (Vec<FwdAction>, Transition) {
+    phase.process_line(&Line::new(line.as_ref()))
 }
 
 /// Accept every proposal the partner made.
@@ -433,7 +433,7 @@ fn b2_fc_proposal_has_compressed_size() {
             assert!(matches!(
                 &af.batch[0].proposal,
                 Proposal::Encapsulated { bid, compressed_size, .. }
-                    if bid.as_str() == "BID1" && *compressed_size == af.batch[0].wire.len()
+                    if bid.as_bstr() == "BID1" && *compressed_size == af.batch[0].wire.len()
             ));
         }
         _ => panic!("expected AwaitingFs"),
@@ -514,10 +514,10 @@ fn b2_receive_decompress_and_extract() {
     match &actions[0] {
         FwdAction::StoreMessage(Delivery { msg_type, from, dst, bid, subject, body, .. }) => {
             assert_eq!(*msg_type, message::Type::Personal);
-            assert_eq!(from.to_string(), "W1AW");
-            assert_eq!(dst.to_string(), "N7LEM");
-            assert_eq!(bid.as_deref(), Some("BID_RX"));
-            assert_eq!(subject.as_str(), "Test B2 Message");
+            assert_eq!(from.to_bstring(), "W1AW");
+            assert_eq!(dst.to_bstring(), "N7LEM");
+            assert_eq!(bid.as_deref(), Some("BID_RX".into()));
+            assert_eq!(subject.as_bstr(), "Test B2 Message");
             assert_eq!(body, "Hello");
         }
         other => panic!("expected StoreMessage, got {other:?}"),
@@ -661,7 +661,7 @@ fn the_partners_proposals_are_decided_by_the_shell() {
     assert!(actions.is_empty());
     let deciding = expect_decide(next);
     assert_eq!(
-        deciding.proposals().map(|p| p.bid().as_str()).collect::<Vec<_>>(),
+        deciding.proposals().map(|p| p.bid().as_bstr()).collect::<Vec<_>>(),
         ["BID1", "BID2"]
     );
 
@@ -778,7 +778,7 @@ fn after_the_block(lines: &[&str]) -> Deciding {
 
 fn the_second_is_refused_and_the_others_are_received(block: &[&str]) {
     let deciding = after_the_block(block);
-    let asked: Vec<&str> = deciding.proposals().map(|p| p.bid().as_str()).collect();
+    let asked: Vec<&BStr> = deciding.proposals().map(|p| p.bid().as_bstr()).collect();
     assert_eq!(asked, ["BID1", "BID3"]);
 
     let (actions, next) = deciding.decide(vec![Disposition::Accept, Disposition::Accept]);
@@ -854,7 +854,7 @@ fn after_the_octets(mut block: Vec<u8>) -> Deciding {
 }
 
 #[test]
-fn a_name_with_an_octet_that_is_not_utf_8_is_refused_and_the_checksum_is_over_what_came() {
+fn a_name_with_an_octet_that_is_not_utf_8_is_accepted_and_the_checksum_is_over_what_came() {
     let deciding = after_the_octets(
         b"FB P VK2DOT NOAM N7LEM BID1 3\r\
           FB P N7L\xe9M NOAM N7LEM BID2 3\r\
@@ -862,19 +862,23 @@ fn a_name_with_an_octet_that_is_not_utf_8_is_refused_and_the_checksum_is_over_wh
           F> 50\r"
             .to_vec(),
     );
-    let asked: Vec<&str> = deciding.proposals().map(|p| p.bid().as_str()).collect();
-    assert_eq!(asked, ["BID1", "BID3"]);
+    let asked: Vec<&BStr> = deciding.proposals().map(|p| p.bid().as_bstr()).collect();
+    assert_eq!(asked, ["BID1", "BID2", "BID3"]);
+    let Some(Proposal::Message(second)) = deciding.proposals().nth(1) else {
+        panic!("{deciding:?}")
+    };
+    assert_eq!(second.header.from, originator(b"N7L\xe9M"));
 
-    let (actions, next) = deciding.decide(vec![Disposition::Accept, Disposition::Accept]);
+    let (actions, next) = deciding.decide(vec![Disposition::Accept; 3]);
 
-    assert_eq!(actions, vec![FwdAction::Send(b"FS +-+\r".to_vec())]);
+    assert_eq!(actions, vec![FwdAction::Send(b"FS +++\r".to_vec())]);
     assert!(matches!(next, Transition::Binary(BinaryPhase::ReceivingBlocks(_))), "{next:?}");
 }
 
 #[test]
 fn a_space_at_the_end_of_a_proposal_line_counts_in_the_checksum() {
     let deciding = after_the_octets(b"FB P VK2DOT NOAM N7LEM BID1 3 \rF> C0\r".to_vec());
-    let asked: Vec<&str> = deciding.proposals().map(|p| p.bid().as_str()).collect();
+    let asked: Vec<&BStr> = deciding.proposals().map(|p| p.bid().as_bstr()).collect();
     assert_eq!(asked, ["BID1"]);
 }
 
@@ -1007,12 +1011,12 @@ fn proposals_of(batch: &[Proposed]) -> FwdAction {
 
 fn proposal_lines(proposals: &[Proposal]) -> FwdAction {
     let (lines, trailer) = proposal::encode_proposals(proposals);
-    let mut data = String::new();
+    let mut data = Vec::new();
     for line in lines.iter().chain([&trailer]) {
-        data.push_str(line);
-        data.push('\r');
+        data.extend_from_slice(line);
+        data.push(b'\r');
     }
-    FwdAction::Send(data.into_bytes())
+    FwdAction::Send(data)
 }
 
 fn marked(ids: std::ops::RangeInclusive<u32>) -> Vec<FwdAction> {
@@ -1149,7 +1153,7 @@ fn the_transfer_title_is_the_subject() {
         panic!("expected Send, got {:?}", actions[0]);
     };
     let (transfer::Body { title, body, .. }, _) = transfer::decode(frame).unwrap();
-    assert_eq!(title.as_str(), "Fifth try");
+    assert_eq!(title.as_bstr(), "Fifth try");
     assert_eq!(lzhuf::decompress(&body, lzhuf::Framing::B0, 64).unwrap(), b"body");
 }
 
@@ -1181,7 +1185,14 @@ fn a_long_subject_is_cut_to_the_title_limit_on_a_character_boundary() {
         panic!("expected Send, got {:?}", actions[0]);
     };
     let (transfer::Body { title, .. }, _) = transfer::decode(frame).unwrap();
-    assert_eq!(title.as_str(), "é".repeat(123));
+    assert_eq!(title.as_bstr(), "é".repeat(123));
+}
+
+#[test]
+fn a_long_subject_that_is_not_utf_8_is_cut_to_the_title_limit() {
+    let mut entry = crate::test_util::tx_entry(5, "5_N7LEM", "VK2DOT", b"body");
+    entry.subject = b"\xE8".repeat(300).into();
+    assert_eq!(entry.title().as_bstr(), b"\xE8".repeat(247));
 }
 
 #[test]
@@ -1196,7 +1207,7 @@ fn a_message_without_a_subject_is_titled_by_its_bid() {
         panic!("expected Send, got {:?}", actions[0]);
     };
     let (transfer::Body { title, .. }, _) = transfer::decode(frame).unwrap();
-    assert_eq!(title.as_str(), "5_N7LEM");
+    assert_eq!(title.as_bstr(), "5_N7LEM");
 }
 
 #[test]
@@ -1452,7 +1463,7 @@ fn didadit_receive_small_message() {
                 for fa in &fwd {
                     if let FwdAction::StoreMessage(delivery) = fa {
                         stored.push((
-                            delivery.bid.as_ref().map_or_else(String::new, ToString::to_string),
+                            delivery.bid.as_ref().map_or_else(String::new, |bid| bid.to_string()),
                             delivery.body.to_vec(),
                         ));
                     }
@@ -1626,7 +1637,7 @@ fn didadit_end_to_end_send_receive() {
         for a in &fwd {
             if let FwdAction::StoreMessage(delivery) = a {
                 stored.push((
-                    delivery.bid.as_ref().map_or_else(String::new, ToString::to_string),
+                    delivery.bid.as_ref().map_or_else(String::new, |bid| bid.to_string()),
                     delivery.body.to_vec(),
                 ));
             }
@@ -1749,7 +1760,7 @@ fn didadit_receiver(inbox: VecDeque<Vec<u8>>) -> Peer {
 
 fn stored_bids(actions: &[FwdAction]) -> impl Iterator<Item = String> + '_ {
     actions.iter().filter_map(|action| match action {
-        FwdAction::StoreMessage(delivery) => delivery.bid.as_ref().map(ToString::to_string),
+        FwdAction::StoreMessage(delivery) => delivery.bid.as_ref().map(|bid| bid.to_string()),
         _ => None,
     })
 }
@@ -1907,7 +1918,7 @@ fn an_mbl_message_is_marked_forwarded_on_the_prompt_after_it() {
     expect_done(&done, End::Disconnect);
 }
 
-fn sent_as_text(ctrl_z: bool, subject: &str, body: &[u8]) -> FwdAction {
+fn sent_as_text(ctrl_z: bool, subject: impl AsRef<[u8]>, body: &[u8]) -> FwdAction {
     let mut entry = crate::test_util::tx_entry(1, "1_N7LEM", "K1ABC", body);
     entry.subject = subject.into();
     let phase = AwaitingSid::new_outgoing(&mbl_partner(ctrl_z), vec![entry]);
@@ -1939,6 +1950,14 @@ fn an_mbl_message_without_a_subject_is_titled_by_its_bid() {
         FwdAction::Send(
             b"SP K1ABC @ NOAM\r1_N7LEM\rR:241226/1200Z 1@N7LEM ubb\r\nHello\r\n/EX\r".to_vec()
         )
+    );
+}
+
+#[test]
+fn an_mbl_message_is_sent_with_the_octets_of_its_words_and_its_subject() {
+    assert_eq!(
+        sent_as_text(false, b"Tr\xE8s bien", b"Hello"),
+        FwdAction::Send(b"SP K1ABC @ NOAM\rTr\xE8s bien\rHello\r/EX\r".to_vec())
     );
 }
 
@@ -1990,7 +2009,7 @@ fn after_the_container(container: &[u8]) -> (Vec<FwdAction>, Transition) {
 }
 
 #[test]
-fn a_b2_message_with_a_latin_1_subject_is_stored_with_the_subject_read_lossily() {
+fn a_b2_message_with_a_latin_1_subject_is_stored_with_the_octets_that_arrived() {
     let (actions, next) = after_the_container(
         b"MID: BID_RX\r\nDate: 2024/01/15 14:30\r\nType: Private\r\nFrom: W1AW\r\nTo: N7LEM\r\n\
           Subject: Gr\xfcsse\r\nBody: 5\r\n\r\nHello",
@@ -2003,7 +2022,7 @@ fn a_b2_message_with_a_latin_1_subject_is_stored_with_the_subject_read_lossily()
                 from: originator("W1AW"),
                 dst: urf_mail::message::testing::station("N7LEM", ""),
                 bid: message::Bid::new("BID_RX"),
-                subject: "Gr\u{fffd}sse".into(),
+                subject: b"Gr\xfcsse".into(),
                 body: bytes::Bytes::from_static(b"Hello"),
                 attachments: Vec::new(),
             }),
@@ -2074,7 +2093,7 @@ fn a_b2_message_that_gives_no_bid_is_stored_under_the_proposals() {
         b"Date: 2024/01/15 14:30\r\nType: Private\r\nTo: KZ2X\r\nBody: 5\r\n\r\nHello",
     );
     let FwdAction::StoreMessage(delivery) = &actions[0] else { panic!("{actions:?}") };
-    assert_eq!(delivery.bid.as_deref(), Some("BID_RX"));
+    assert_eq!(delivery.bid.as_deref(), Some("BID_RX".into()));
 }
 
 #[test]

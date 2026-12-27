@@ -417,7 +417,36 @@ mod tests {
             parse_proposal_line("FC EM 1234567_N7LEM 5000 1234 0"),
             not_a_name("1234567_N7LEM")
         );
-        assert_eq!(NotAName("N7\u{1b}LEM".into()).to_string(), r#""N7\u{1b}LEM" is not a name"#);
+        assert_eq!(NotAName("N7\u{1b}LEM".into()).to_string(), r#""N7\x1bLEM" is not a name"#);
+    }
+
+    #[test]
+    fn a_proposals_names_are_the_octets_that_the_partner_wrote() {
+        let line = b"FB B M\xDCLLER M\xDCNCHEN J\xD6RG 1_M\xDCLLER 4";
+        let proposal = Proposal::Message(Message {
+            format: Kind::Binary,
+            header: Header {
+                msg_type: message::Type::Bulletin,
+                from: originator(b"M\xDCLLER"),
+                to: recipient(b"J\xD6RG"),
+                at_bbs: message::At::new(b"M\xDCNCHEN"),
+                bid: Bid::new(b"1_M\xDCLLER").unwrap(),
+            },
+            size: 4,
+        });
+        assert_eq!(parse_proposal_line(line).as_ref(), Ok(&proposal));
+        assert_eq!(encode_proposal_line(&proposal), line);
+        let encapsulated = b"FC EM 1_M\xDCLLER 5000 1234 0";
+        let read = parse_proposal_line(encapsulated).unwrap();
+        assert_eq!(read.bid().as_bstr(), b"1_M\xDCLLER");
+        assert_eq!(encode_proposal_line(&read), encapsulated);
+    }
+
+    #[test]
+    fn u_fffd_is_three_octets_like_any_others() {
+        let proposal = parse_proposal_line("FB P N7\u{fffd}LEM NOAM VK2DOT 1_N7LEM 4").unwrap();
+        let Proposal::Message(Message { header, .. }) = proposal else { panic!("{proposal:?}") };
+        assert_eq!(header.from.to_bstring(), b"N7\xEF\xBF\xBDLEM");
     }
 
     #[test]
@@ -551,8 +580,8 @@ mod tests {
         };
         assert_eq!(encode_proposal_line(&p), "FC EM 12345_N7LEM 5000 1234 0");
         assert_eq!(parse_proposal_line("FC EM 12345_N7LEM 5000 1234 0").unwrap(), p);
-        assert_eq!(p.bid().as_str(), "12345_N7LEM");
-        assert_eq!(encode_fc_proposal("BID_W1AW", 2000, 800), "FC EM BID_W1AW 2000 800 0");
+        assert_eq!(p.bid().as_bstr(), "12345_N7LEM");
+        assert_eq!(encode_fc_proposal(b"BID_W1AW", 2000, 800), "FC EM BID_W1AW 2000 800 0");
     }
 
     #[test]
@@ -577,7 +606,7 @@ mod tests {
         );
         let mut sum = Checksum::default();
         for line in &lines {
-            sum.add_line(line.as_bytes());
+            sum.add_line(line);
         }
         assert_eq!(trailer, sum.trailer());
         assert_eq!(sum.verify(&trailer), Ok(()));
@@ -788,7 +817,7 @@ mod tests {
         assert_eq!(
             parse_proposal_line("FC XX BID 100 50 0"),
             Err(ProposalError::MissingField(
-                "FC proposal: expected 'EM' in field 2, got 'XX'".into()
+                "FC proposal: expected \"EM\" in field 2, got \"XX\"".into()
             ))
         );
     }

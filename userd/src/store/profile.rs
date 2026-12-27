@@ -587,7 +587,7 @@ mod tests {
             .unwrap();
         assert_eq!(
             store.lookup_homebbs(&who("N7LEM")).unwrap().as_deref(),
-            Some("W1AW.CT.USA.NOAM")
+            Some("W1AW.CT.USA.NOAM".into())
         );
         store.change(&who("N7LEM"), homed(None), now()).unwrap();
         let stored: String = store

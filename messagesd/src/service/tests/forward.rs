@@ -5,6 +5,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
+use bstr::BString;
 use bytes::Bytes;
 use messages_api::v1;
 use messagesd_client::Client;
@@ -75,7 +76,7 @@ async fn a_session_reaches_the_schedule_through_the_socket_of_messagesd() {
 
     let received = forward.receive_message(delivery("1_VK2DOT")).await.unwrap();
     let header = messages.get_header(received).unwrap().unwrap();
-    assert_eq!(header.bid.as_str(), "1_VK2DOT");
+    assert_eq!(header.bid.as_bstr(), "1_VK2DOT");
     assert_eq!(header.dst, urf_mail::message::testing::station("N7LEM", "WW"));
     let refused = forward.receive_message(delivery("1_VK2DOT")).await.unwrap_err();
     assert_eq!(refused.to_string(), "duplicate BID: 1_VK2DOT");
@@ -92,7 +93,7 @@ async fn a_session_reaches_the_schedule_through_the_socket_of_messagesd() {
             bid: message::Bid::new("7_N7LEM").unwrap(),
         }
     );
-    assert_eq!((entry.msg_id, entry.subject.as_str()), (rain, "Rain"));
+    assert_eq!((entry.msg_id, &entry.subject), (rain, &"Rain".into()));
     assert!(entry.body.ends_with(b"rain"), "{entry:?}");
 
     let proposals = vec![
@@ -116,7 +117,7 @@ async fn a_session_reaches_the_schedule_through_the_socket_of_messagesd() {
     assert_eq!(
         client.hadr.destinations().await.unwrap(),
         [DestinationHistory {
-            dst: "WW".to_owned(),
+            dst: "WW".into(),
             partners: vec![PartnerStats {
                 id: vk2dot,
                 avg_rtt: Duration::from_secs(2),
@@ -192,7 +193,7 @@ async fn a_session_counts_once_for_each_destination_it_carried_mail_for() {
     ];
     let outcome = Outcome::Failed { rtt: Duration::from_secs(2) };
     forward.session_ended(&id("W1AW"), sent, outcome).await.unwrap();
-    let recorded: Vec<(String, u32)> = served
+    let recorded: Vec<(BString, u32)> = served
         .client
         .hadr
         .destinations()
@@ -201,7 +202,7 @@ async fn a_session_counts_once_for_each_destination_it_carried_mail_for() {
         .into_iter()
         .map(|history| (history.dst, history.partners[0].fail_count))
         .collect();
-    assert_eq!(recorded, [("GB7XYZ".to_owned(), 1), ("KZ2X".to_owned(), 1)]);
+    assert_eq!(recorded, [("GB7XYZ".into(), 1), ("KZ2X".into(), 1)]);
 }
 
 fn w1aw_1() -> ForwardRemoteConfig {
@@ -453,7 +454,7 @@ fn a_malformed_message_to_submit_is_refused_with_the_field_at_fault() {
     let two_lines = v1::Destination {
         destination: Some(v1::destination::Destination::Station(v1::StationDestination {
             to: "ALL\rK 1".into(),
-            at: String::new(),
+            at: Vec::new(),
         })),
     };
     let cases = [

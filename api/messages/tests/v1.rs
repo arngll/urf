@@ -161,7 +161,7 @@ fn the_requests_about_a_users_sequences_keep_every_field() {
 
 #[test]
 fn the_requests_about_the_areas_a_user_makes_and_what_is_filed_in_them_keep_every_field() {
-    let saved = || "/KZ2X/SAVED".to_owned();
+    let saved = || b"/KZ2X/SAVED".to_vec();
     let place = |area: &str, number| v1::Place { area: area.into(), number };
     let requester = Some(kz2x());
     round_trip(&v1::MakeAreaRequest { area: saved(), requester: requester.clone() });

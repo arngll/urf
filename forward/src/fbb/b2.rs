@@ -314,6 +314,30 @@ mod tests {
     }
 
     #[test]
+    fn a_headers_text_is_the_octets_that_the_partner_wrote() {
+        let container = b"MID: 1_M\xDCLLER\r\nDate: 2024/01/15 14:30\r\nType: Private\r\n\
+            From: M\xDCLLER\r\nTo: J\xD6RG@M\xDCNCHEN\r\nSubject: Tr\xE8s bien\r\nMbo: K\xD6LN\r\n\
+            Content-Type: text/plain\r\nContent-Transfer-Encoding: 8bit\r\nBody: 4\r\n\
+            File: 2 Stra\xE1e.txt\r\n\r\nbodyAB";
+        let em = Em::parse(container).unwrap();
+        assert_eq!(
+            em,
+            Em {
+                mid: message::Bid::new(b"1_M\xDCLLER"),
+                date: at(2024, 1, 15, 14, 30),
+                msg_type: message::Type::Personal,
+                from: originator(b"M\xDCLLER"),
+                to: vec![station(b"J\xD6RG", b"M\xDCNCHEN")],
+                subject: b"Tr\xE8s bien".into(),
+                mbo: b"K\xD6LN".into(),
+                body: b"body".to_vec(),
+                files: vec![File { name: b"Stra\xE1e.txt".into(), data: b"AB".to_vec() }],
+            }
+        );
+        assert_eq!(em.encode().as_bstr(), container);
+    }
+
+    #[test]
     fn each_to_and_cc_names_a_recipient_once() {
         assert_eq!(
             recipients("To: KZ2X\r\nTo: N7LEM@W1AW\r\nCc: VK2DOT\r\nCc: kz2x\r\n"),
@@ -476,7 +500,7 @@ mod tests {
         // Legacy LF-only format should still parse
         let data = b"MID: BID123 \nDate: 2024/01/01 00:00 \nType: Private\nFrom: A\nTo: B\nSubject: Test\nMbo: C\nBody: 3\n\nfoo";
         let em = Em::parse(data).unwrap();
-        assert_eq!(em.mid.as_deref(), Some("BID123"));
+        assert_eq!(em.mid.as_deref(), Some("BID123".into()));
         assert_eq!(em.date, at(2024, 1, 1, 0, 0));
         assert_eq!(em.body, b"foo");
     }
@@ -486,7 +510,7 @@ mod tests {
         // CRLF format (the wire format) should parse correctly
         let data = b"MID: BID456\r\nDate: 2024/01/01 00:00\r\nType: Private\r\nFrom: A\r\nTo: B\r\nSubject: Test\r\nMbo: C\r\nContent-Type: text/plain\r\nContent-Transfer-Encoding: 8bit\r\nBody: 3\r\n\r\nfoo";
         let em = Em::parse(data).unwrap();
-        assert_eq!(em.mid.as_deref(), Some("BID456"));
+        assert_eq!(em.mid.as_deref(), Some("BID456".into()));
         assert_eq!(em.body, b"foo");
     }
 
@@ -511,7 +535,7 @@ mod tests {
         // Old-style EM without File: headers and LF line endings should parse fine
         let data = b"MID: OLD\nDate: 2024/01/01 00:00\nType: Private\nFrom: A\nTo: B\nSubject: Old\nMbo: C\nBody: 2\n\nhi";
         let em = Em::parse(data).unwrap();
-        assert_eq!(em.mid.as_deref(), Some("OLD"));
+        assert_eq!(em.mid.as_deref(), Some("OLD".into()));
         assert_eq!(em.body, b"hi");
         assert!(em.files.is_empty());
     }
@@ -521,7 +545,7 @@ mod tests {
         // Old-style EM without File: headers but with CRLF line endings
         let data = b"MID: OLD\r\nDate: 2024/01/01 00:00\r\nType: Private\r\nFrom: A\r\nTo: B\r\nSubject: Old\r\nMbo: C\r\nBody: 2\r\n\r\nhi";
         let em = Em::parse(data).unwrap();
-        assert_eq!(em.mid.as_deref(), Some("OLD"));
+        assert_eq!(em.mid.as_deref(), Some("OLD".into()));
         assert_eq!(em.body, b"hi");
         assert!(em.files.is_empty());
     }
@@ -554,7 +578,7 @@ mod tests {
     fn an_smtp_sender_keeps_the_address_as_written_both_ways() {
         let c_output = b"MID: XR88I1J160EB\r\nDate: 2009/07/25 18:17\r\nType: Private\r\nFrom: SMTP:john.wiseman@ntlworld.com\r\nTo: G8BPQ\r\nSubject: RE: RMS Test Message\r\nMbo: SMTP\r\nContent-Type: text/plain\r\nContent-Transfer-Encoding: 8bit\r\nBody: 13\r\n\r\nHello, World!";
         let em = Em::parse(c_output).unwrap();
-        assert_eq!(em.from.to_string(), "SMTP:john.wiseman@ntlworld.com");
+        assert_eq!(em.from.to_bstring(), "SMTP:john.wiseman@ntlworld.com");
         assert_eq!(String::from_utf8_lossy(&em.encode()), String::from_utf8_lossy(c_output));
     }
 

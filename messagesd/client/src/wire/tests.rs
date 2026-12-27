@@ -2,6 +2,7 @@
 
 use std::time::Duration;
 
+use bstr::BString;
 use jiff::Timestamp;
 use messages_api::v1;
 use proptest::prelude::*;
@@ -219,7 +220,7 @@ proptest! {
 
     #[test]
     fn every_history_reads_back_as_it_was(
-        dst in "[A-Z0-9.]{0,8}",
+        dst in prop::collection::vec(any::<u8>(), 0..8).prop_map(BString::from),
         partners in prop::collection::vec(stats(), 0..4),
         selected_partner in prop::option::of(partner()),
     ) {
@@ -273,7 +274,7 @@ fn an_entry_without_a_place_or_a_header_is_refused() {
 fn a_header_from_or_to_what_is_not_a_name_is_refused() {
     let from = v1::Header { from: "KZ2X\rK 1".into(), ..header(&lunch()) };
     assert_eq!(read_header(from).unwrap_err().to_string(), r#"from: "KZ2X\rK 1" is not a sender"#);
-    let to = v1::StationDestination { to: "ALL\rK 1".into(), at: String::new() };
+    let to = v1::StationDestination { to: "ALL\rK 1".into(), at: Vec::new() };
     let dst = v1::Destination { destination: Some(v1::destination::Destination::Station(to)) };
     let to = v1::Header { dst: Some(dst), ..header(&lunch()) };
     assert_eq!(
@@ -292,7 +293,7 @@ fn a_destination_at_what_is_not_a_bbs_is_refused_and_a_blank_one_is_none() {
     assert_eq!(at(""), Ok(testing::station("K1ABC", "")));
     assert_eq!(
         at("W1\u{1b}AW").unwrap_err().to_string(),
-        r#"dst.station.at: "W1\u{1b}AW" is not a BBS"#
+        r#"dst.station.at: "W1\x1bAW" is not a BBS"#
     );
 }
 
@@ -305,7 +306,7 @@ fn a_proposal_at_what_is_not_a_bbs_is_refused() {
     message.at = "W1\u{1b}AW".into();
     assert_eq!(
         forward::read_proposals(vec![sent]).unwrap_err().to_string(),
-        r#"proposals[0].at: "W1\u{1b}AW" is not a BBS"#
+        r#"proposals[0].at: "W1\x1bAW" is not a BBS"#
     );
 }
 
@@ -317,7 +318,7 @@ fn a_selection_of_what_is_not_a_name_is_refused() {
     assert_eq!(refused(Wire::From("K 1".into())), r#"from: "K 1" is not a sender"#);
     assert_eq!(refused(Wire::To("K 1".into())), r#"to: "K 1" is not an addressee"#);
     assert_eq!(
-        refused(Wire::Bulletins(v1::Bulletins { category: Some(String::new()) })),
+        refused(Wire::Bulletins(v1::Bulletins { category: Some(Vec::new()) })),
         r#"bulletins.category: "" is not an addressee"#
     );
 }
@@ -397,7 +398,7 @@ fn an_area_that_is_no_path_is_refused_wherever_it_comes() {
     );
 
     let kept = Sequence { area: testing::area("/WX"), name: "todo".parse().unwrap(), members: 2 };
-    let nowhere = v1::Sequence { area: String::new(), ..sequence(&kept) };
+    let nowhere = v1::Sequence { area: Vec::new(), ..sequence(&kept) };
     assert_eq!(
         read_sequence(&nowhere).unwrap_err().to_string(),
         "sequences.area: \"\" is not the name of an area"
@@ -538,8 +539,8 @@ fn a_line_break_in_a_delivery_is_read_as_a_space() {
         ..Default::default()
     }))
     .unwrap();
-    assert_eq!(read.subject.as_str(), "x /EX K 1");
-    assert_eq!(read.attachments[0].name.as_str(), "a b");
+    assert_eq!(read.subject.as_bstr(), "x /EX K 1");
+    assert_eq!(read.attachments[0].name.as_bstr(), "a b");
 }
 
 #[test]

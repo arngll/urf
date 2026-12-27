@@ -15,7 +15,7 @@ proptest! {
 
     #[test]
     fn arbitrary_input(input in prop::collection::vec(any::<u8>(), 0..4096)) {
-        let _ = parse_sid(&String::from_utf8_lossy(&input));
+        let _ = parse_sid(&input);
     }
 
     #[test]

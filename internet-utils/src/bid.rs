@@ -65,7 +65,7 @@ mod tests {
                 received_at,
                 Some("one@client.example"),
             );
-            assert_eq!(bid.as_str(), "SMTP2CC49Q33");
+            assert_eq!(bid.as_bstr(), "SMTP2CC49Q33");
         }
     }
 
@@ -74,8 +74,8 @@ mod tests {
         let from = originator("K1ABC");
         let dst = to("W1AW", "W1AW.NOAM");
         let bid = |received_at| of(Origin::Smtp, &node(), &from, &dst, received_at, None);
-        assert_eq!(bid(ARRIVED).as_str(), "SMTP52SA1N5X");
-        assert_eq!(bid(A_MILLISECOND_LATER).as_str(), "SMTP3DFKWJ8H");
+        assert_eq!(bid(ARRIVED).as_bstr(), "SMTP52SA1N5X");
+        assert_eq!(bid(A_MILLISECOND_LATER).as_bstr(), "SMTP3DFKWJ8H");
     }
 
     #[test]
@@ -85,7 +85,7 @@ mod tests {
             let message_id = Some("one@client.example");
             of(Origin::Nntp, &node(), &from, &to(category, ""), ARRIVED, message_id)
         };
-        assert_eq!(bid("WX").as_str(), "NNTPA33VP9Z9");
-        assert_eq!(bid("ALL").as_str(), "NNTPQTY1V731");
+        assert_eq!(bid("WX").as_bstr(), "NNTPA33VP9Z9");
+        assert_eq!(bid("ALL").as_bstr(), "NNTPQTY1V731");
     }
 }

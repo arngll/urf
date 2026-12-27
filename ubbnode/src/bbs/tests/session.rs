@@ -91,8 +91,8 @@ async fn a_held_message_is_noticed_to(noticed: &str, sys_messages_to_sysop: bool
     assert_eq!(new_in(&bbs, "KZ2X/SENT").await, [] as [String; 0]);
     let notice = t.messages.get_header(message::Id(2), Requester::Station).await.unwrap();
     assert_eq!(
-        (notice.from, notice.dst, notice.subject.as_str()),
-        (testing::originator("SYSTEM"), to(noticed, ""), "Held message /VK2DOT/1")
+        (notice.from, notice.dst, notice.subject),
+        (testing::originator("SYSTEM"), to(noticed, ""), "Held message /VK2DOT/1".into())
     );
     assert_eq!(
         t.messages.read_body(message::Id(2), Requester::Station).await.unwrap(),
@@ -281,7 +281,7 @@ async fn a_message_is_read_by_its_name() {
     let t = TestBbs::new();
     seed(&t.stores, Personal, "W1AW", "N7LEM", "Hello", "body text");
     let content = read(&t.bbs("N7LEM"), "N7LEM/1").await;
-    assert_eq!(content.header.subject.as_str(), "Hello");
+    assert_eq!(content.header.subject.as_bstr(), "Hello");
     assert_eq!(content.body, "body text");
 }
 
@@ -483,7 +483,7 @@ async fn a_reply_goes_back_to_whoever_sent_it_under_the_same_subject() {
     let answer = Composition {
         kind: Personal,
         dst: to("K1ABC", ""),
-        subject: Some("Re: a question".to_owned()),
+        subject: Some("Re: a question".into()),
     };
     bbs.store(Personal, to("K1ABC", ""), "a question", "body").await.unwrap();
     let nowhere: Option<Placed> = None;
@@ -523,7 +523,7 @@ async fn reply_returns_the_message_it_begins_and_says_whom_it_answers() {
     let begun = Composition {
         kind: Personal,
         dst: to("VK2DOT", ""),
-        subject: Some("Re: a question".to_owned()),
+        subject: Some("Re: a question".into()),
     };
     let said = "Reply to VK2DOT -- Subject: Re: a question\n";
     assert_eq!(
@@ -543,7 +543,7 @@ async fn a_reply_to_an_email_sender_goes_to_the_address_as_written() {
     let (composing, placed) =
         t.bbs("K1ABC").reply_to(&name("K1ABC/1"), user("K1ABC")).await.unwrap();
     assert_eq!(placed, None);
-    assert_eq!(composing.dst.to_string(), "SMTP:john.wiseman@ntlworld.com");
+    assert_eq!(composing.dst.to_bstring(), "SMTP:john.wiseman@ntlworld.com");
 }
 
 #[tokio::test]
@@ -559,8 +559,8 @@ async fn a_copy_goes_to_another_station_word_for_word() {
     let all = selected(&bbs, &Selection::All).await;
     assert_eq!(all.len(), 2);
     assert_eq!(all[1].header.dst, to("VK2DOT", ""));
-    assert_eq!(all[1].header.subject.as_str(), "a notice");
-    assert_eq!(all[1].header.from.to_string(), "K1ABC", "a copy is sent by whoever copied it");
+    assert_eq!(all[1].header.subject.as_bstr(), "a notice");
+    assert_eq!(all[1].header.from.to_bstring(), "K1ABC", "a copy is sent by whoever copied it");
     assert_eq!(all[1].name, name("VK2DOT/1"));
     assert_eq!(read(&bbs, "VK2DOT/1").await.body, "the body\nof it");
 }

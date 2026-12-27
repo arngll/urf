@@ -169,7 +169,7 @@ async fn a_partners_hops_are_learned_from_the_route_table_once_a_session_has_end
 
 fn housekeeping_reports(stores: &Stores) -> usize {
     let stored = stores.messages.all_headers().unwrap();
-    stored.iter().filter(|header| header.subject.as_str() == "Housekeeping").count()
+    stored.iter().filter(|header| header.subject.as_bstr() == "Housekeeping").count()
 }
 
 #[tokio::test(start_paused = true)]

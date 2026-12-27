@@ -2,11 +2,13 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use bstr::BString;
 use jiff::{SignedDuration, Timestamp};
 use proptest::prelude::*;
 use proptest::test_runner::TestCaseError;
 use urf::station;
 use urf_mail::message::{self, testing};
+use urf_mail::octets;
 use urf_store::error::StoreError;
 
 use super::super::Handle;
@@ -14,9 +16,9 @@ use crate::store::Error;
 use messagesd_client::Refusal;
 use messagesd_client::message::{LIST_LIMIT, Requester};
 
-const TOS: [&str; 4] = ["N7LEM", "VK2DOT", "WX", "ALL"];
-const ATS: [&str; 2] = ["", "N0ARY.CA.USA"];
-const BIDS: [&str; 4] = ["2_N7LEM", "3_N7LEM", "W1AW-B", "X1"];
+const TOS: [&[u8]; 5] = [b"N7LEM", b"VK2DOT", b"WX", b"ALL", b"M\xDCLLER"];
+const ATS: [&[u8]; 3] = [b"", b"N0ARY.CA.USA", b"M\xDCNCHEN.DEU"];
+const BIDS: [&[u8]; 5] = [b"2_N7LEM", b"3_N7LEM", b"W1AW-B", b"X1", b"X\xFF"];
 const REMOTES: [&str; 3] = ["N0ARY", "W1AW-2", "VK2DOT"];
 const IDS: u32 = 12;
 
@@ -43,7 +45,7 @@ enum Op {
 #[derive(Debug, PartialEq, Eq)]
 enum Outcome<T> {
     Done(T),
-    DuplicateBid(String),
+    DuplicateBid(message::Bid),
     NotFound(u32),
     NextIdTaken { wanted: u32, max: u32 },
     Refused,
@@ -52,9 +54,7 @@ enum Outcome<T> {
 fn outcome<T>(result: Result<T, impl Into<Error>>) -> Outcome<T> {
     match result.map_err(Into::into) {
         Ok(value) => Outcome::Done(value),
-        Err(Error::Refused(Refusal::DuplicateBid(bid))) => {
-            Outcome::DuplicateBid(bid.as_str().to_owned())
-        }
+        Err(Error::Refused(Refusal::DuplicateBid(bid))) => Outcome::DuplicateBid(bid),
         Err(Error::Refused(Refusal::NotFound(id))) => Outcome::NotFound(id.0),
         Err(Error::Refused(Refusal::NextIdTaken { wanted, max })) => {
             Outcome::NextIdTaken { wanted: wanted.0, max: max.0 }
@@ -78,7 +78,7 @@ fn new_message() -> impl Strategy<Value = message::New> {
         0..TOS.len(),
         0..ATS.len(),
         proptest::option::of(0..BIDS.len()),
-        ".{0,12}",
+        proptest::collection::vec(any::<u8>(), 0..12),
         timestamp(),
         any::<bool>(),
     )
@@ -136,8 +136,8 @@ struct Message {
 #[derive(Debug, Default)]
 struct Model {
     messages: BTreeMap<u32, Message>,
-    numbers: BTreeMap<String, u32>,
-    bids: BTreeMap<String, Timestamp>,
+    numbers: BTreeMap<BString, u32>,
+    bids: BTreeMap<BString, Timestamp>,
     next: Option<u32>,
     queue: BTreeSet<(String, u32)>,
     past: u32,
@@ -175,22 +175,22 @@ impl Model {
     fn create(&mut self, new: &message::New, body: &str) -> Outcome<u32> {
         let mut id = self.next_id();
         let bid = match &new.bid {
-            Some(bid) if self.bids.contains_key(bid.as_str()) => {
-                return Outcome::DuplicateBid(bid.as_str().to_owned());
+            Some(bid) if self.bids.contains_key(bid.as_bstr()) => {
+                return Outcome::DuplicateBid(bid.clone());
             }
             Some(bid) => bid.clone(),
             None => {
-                while self.bids.contains_key(&format!("{id}_N7LEM")) {
+                while self.bids.contains_key(&BString::from(format!("{id}_N7LEM"))) {
                     id += 1;
                 }
                 message::Bid::new(&format!("{id}_N7LEM")).unwrap()
             }
         };
-        self.bids.insert(bid.as_str().to_owned(), new.created);
+        self.bids.insert(bid.as_bstr().to_owned(), new.created);
         let places = message::areas_of(&new.from, &new.dst)
             .into_iter()
             .map(|area| {
-                let number = self.numbers.entry(area.to_string()).or_default();
+                let number = self.numbers.entry(area.path()).or_default();
                 *number += 1;
                 message::Name { area, number: message::Number::new(*number).unwrap() }
             })
@@ -428,7 +428,7 @@ fn agree(model: &Model, store: &Handle) -> Result<(), TestCaseError> {
         store.message_count().unwrap(),
         model.messages.values().filter(|m| !m.header.killed).count()
     );
-    for bid in BIDS.iter().copied().map(str::to_owned).chain(model.bids.keys().cloned()) {
+    for bid in BIDS.iter().copied().map(BString::from).chain(model.bids.keys().cloned()) {
         prop_assert_eq!(
             store.has_bid(&message::Bid::new(&bid).unwrap()).unwrap(),
             model.bids.contains_key(&bid),
@@ -478,7 +478,7 @@ fn views(model: &Model, store: &Handle) -> Result<(), TestCaseError> {
             m.map_or(Outcome::NotFound(n), |m| Outcome::Done(m.body.clone().into()))
         );
     }
-    let live = |t: message::Type, to: &'static str| {
+    let live = |t: message::Type, to: &'static [u8]| {
         move |h: &message::Header| {
             h.msg_type == t && !h.killed && !h.held() && h.dst.columns().to == to
         }
@@ -486,7 +486,7 @@ fn views(model: &Model, store: &Handle) -> Result<(), TestCaseError> {
     for to in TOS {
         let entries = |kind| model.entries(live(kind, to));
         let personal = entries(message::Type::Personal);
-        if let Ok(call) = station::Callsign::of(to) {
+        if let Some(call) = octets::parse::<station::Callsign>(to) {
             prop_assert_eq!(
                 store.list_for_user(&call, since, LIST_LIMIT).unwrap(),
                 personal.clone()
@@ -514,7 +514,7 @@ fn views(model: &Model, store: &Handle) -> Result<(), TestCaseError> {
         let later = store.bulletins_since(h.readable_at.unwrap(), h.id).unwrap();
         prop_assert_eq!(later.as_slice(), &bulletins[n + 1..]);
     }
-    let unread: BTreeSet<String> = model
+    let unread: BTreeSet<BString> = model
         .messages
         .values()
         .map(|m| &m.header)

@@ -125,9 +125,9 @@ fn a_message_forwarded_by_an_fbb_peer_is_read_by_its_user_over_telnet() {
         });
         let (lines, checksum) = proposal::encode_proposals(std::slice::from_ref(&proposal));
         for line in &lines {
-            peer.say(line);
+            peer.say(std::str::from_utf8(line).unwrap());
         }
-        peer.say(&checksum);
+        peer.say(std::str::from_utf8(&checksum).unwrap());
         let answer = peer.hears("FS ")? + &peer.hears("\r")?;
         if !answer.contains("FS +") {
             return Err(format!("the proposal is accepted: {answer:?}"));

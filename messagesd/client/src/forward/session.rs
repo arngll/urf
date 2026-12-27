@@ -360,6 +360,75 @@ mod tests {
         }
     }
 
+    async fn read_until(partner: &mut Circuit, end: &[u8]) -> Vec<u8> {
+        let mut got = Vec::new();
+        while !got.ends_with(end) {
+            match partner.recv().await {
+                Received::Data(d) => got.extend_from_slice(&d),
+                other => panic!("unexpected {other:?}"),
+            }
+        }
+        got
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_message_goes_to_the_next_partner_octet_for_octet_as_it_came_from_the_last() {
+        let messagesd = served();
+        let messages = messagesd.stores.messages.clone();
+        let theirs = sid::parse_sid("[FBB-7.0.10-FHB$]").unwrap();
+        let title = b"\x01\x11Tr\xE8s bien\x00";
+
+        let (mut ours, mut partner) = linked(8);
+        let fwd = messagesd.client.forward();
+        let from = "VK2DOT".parse::<station::Id>().unwrap();
+        let receiving = tokio::spawn(async move {
+            answer(&fwd, &from, &mut ours, Some(Offer::to(None)), &theirs).await
+        });
+        let proposed = b"FB P M\xDCLLER M\xDCNCHEN J\xD6RG 1_M\xDCLLER 4\rF> 99\r";
+        partner.send(Bytes::from_static(proposed)).await.unwrap();
+        assert_eq!(read_until(&mut partner, b"\r").await, b"FS +\r");
+        let body = lzhuf::compress(b"body", lzhuf::Framing::B0).unwrap();
+        let sum = body.iter().fold(0u8, |sum, octet| sum.wrapping_add(*octet));
+        let length = u8::try_from(body.len()).unwrap();
+        let sent = [
+            &title[..],
+            b"000000\x00",
+            &[0x02, length],
+            &body,
+            &[0x04, sum.wrapping_neg()],
+            b"FQ\r",
+        ];
+        partner.send(Bytes::from(sent.concat())).await.unwrap();
+        receiving.await.unwrap().unwrap();
+
+        let headers = messages.all_headers().unwrap();
+        let [header] = &headers[..] else { panic!("{headers:?}") };
+        assert_eq!(header.from.to_bstring(), b"M\xDCLLER");
+        let message::Columns { to, at } = header.dst.columns();
+        assert_eq!((to, at), (b"J\xD6RG".into(), b"M\xDCNCHEN".into()));
+        assert_eq!(header.bid.as_bstr(), b"1_M\xDCLLER");
+        assert_eq!(header.subject.as_bstr(), b"Tr\xE8s bien");
+
+        let next = "K1ABC".parse::<station::Id>().unwrap();
+        messages.enqueue_for_remotes(header.id, vec![next], NOW).unwrap();
+        let (mut ours, mut partner) = linked(8);
+        let fwd = messagesd.client.forward();
+        let sending = tokio::spawn(async move {
+            answer(&fwd, &next, &mut ours, Some(Offer::to(None)), &theirs).await
+        });
+        partner.send(Bytes::from_static(b"FF\r")).await.unwrap();
+        let proposal = read_until(&mut partner, b"\r").await;
+        assert!(
+            proposal.starts_with(b"FB P M\xDCLLER M\xDCNCHEN J\xD6RG 1_M\xDCLLER "),
+            "{}",
+            proposal.escape_ascii()
+        );
+        partner.send(Bytes::from_static(b"FS +\rFQ\r")).await.unwrap();
+        let transfer = read_to_close(&mut partner).await;
+        assert!(transfer.starts_with(title), "{}", transfer.escape_ascii());
+        sending.await.unwrap().unwrap();
+    }
+
     #[tokio::test(start_paused = true)]
     async fn the_partners_ff_in_the_same_chunk_as_the_last_body_is_heard() {
         let (mut ours, mut partner) = linked(8);
@@ -722,7 +791,7 @@ mod tests {
                 message::Destination::Station { to: header.to.clone(), at: header.at_bbs.clone() };
             let new = message::New {
                 dst,
-                ..new_message(header.msg_type, "K1ABC", &header.to, "Hello", NOW)
+                ..new_message(header.msg_type, "K1ABC", "K1ABC", "Hello", NOW)
             };
             assert_eq!(stores.messages.create_message(new, "").unwrap(), entry.msg_id);
         }
@@ -751,11 +820,7 @@ mod tests {
     }
 
     fn gb7xyz_through(partner: PartnerStats) -> DestinationHistory {
-        DestinationHistory {
-            dst: "GB7XYZ".to_owned(),
-            partners: vec![partner],
-            selected_partner: None,
-        }
+        DestinationHistory { dst: "GB7XYZ".into(), partners: vec![partner], selected_partner: None }
     }
 
     fn greeting() -> Received {

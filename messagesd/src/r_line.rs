@@ -218,6 +218,17 @@ mod tests {
     }
 
     #[test]
+    fn a_line_with_an_octet_that_is_not_utf_8_names_its_bbs_in_octets() {
+        assert_eq!(
+            read(b"R:260925/0900Z 3@M\xDCNCHEN.DEU.EU [Gr\xFC\xDFe] FBB7.00i\r\n\r\nHi"),
+            [Hop {
+                at: at("2026-09-25T09:00:00Z"),
+                bbs: message::At::new(b"M\xDCNCHEN.DEU.EU").unwrap()
+            }]
+        );
+    }
+
+    #[test]
     fn a_line_that_says_nothing_readable_gives_nothing() {
         assert_eq!(
             read(b"R:2609/0900Z 3@AB8PC\r\nR:260925/0900Z no address\r\nR:260925/0900Z 3@AB8PB\r\n\r\nHi"),

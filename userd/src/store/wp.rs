@@ -290,7 +290,7 @@ mod tests {
                 rec.first_qth.as_str(),
                 rec.first_zip.as_str()
             ),
-            ("W1AW", "CT", "06117")
+            ("W1AW".into(), "CT", "06117")
         );
         assert_eq!(
             (
@@ -298,7 +298,7 @@ mod tests {
                 rec.second_qth.as_str(),
                 rec.second_zip.as_str()
             ),
-            ("W1AW", "CT", "06117")
+            ("W1AW".into(), "CT", "06117")
         );
     }
 
@@ -311,11 +311,11 @@ mod tests {
         let rec = store.lookup(&call("N7LEM")).unwrap().unwrap();
         assert_eq!(
             (rec.second_homebbs.as_deref().unwrap_or_default(), rec.second_qth.as_str()),
-            ("VK2DOT", "NSW")
+            ("VK2DOT".into(), "NSW")
         );
         assert_eq!(
             (rec.first_homebbs.as_deref().unwrap_or_default(), rec.first_qth.as_str()),
-            ("VK2DOT", "NSW")
+            ("VK2DOT".into(), "NSW")
         );
     }
 
@@ -351,7 +351,7 @@ mod tests {
                 rec.first_homebbs.as_deref().unwrap_or_default(),
                 rec.second_homebbs.as_deref().unwrap_or_default()
             ),
-            ("Dan", wp::Type::User, "W1AW", "VK2DOT")
+            ("Dan", wp::Type::User, "W1AW".into(), "VK2DOT".into())
         );
     }
 
@@ -368,7 +368,7 @@ mod tests {
         let rec = store.lookup(&call("N7LEM")).unwrap().unwrap();
         assert_eq!(
             (rec.name.as_str(), rec.first_homebbs.as_deref().unwrap_or_default()),
-            ("Dan", "W1AW")
+            ("Dan", "W1AW".into())
         );
         assert_eq!((rec.seen_count, rec.last_seen), (2, Some(at(2000))));
     }
@@ -442,7 +442,7 @@ mod tests {
         store
             .housekeeping(at(2000) + logic::PROMOTE_THRESHOLD - SignedDuration::from_secs(1))
             .unwrap();
-        assert_eq!(store.lookup_homebbs(&call("N7LEM")).unwrap().as_deref(), Some("W1AW"));
+        assert_eq!(store.lookup_homebbs(&call("N7LEM")).unwrap().as_deref(), Some("W1AW".into()));
         store.housekeeping(at(2000) + logic::PROMOTE_THRESHOLD).unwrap();
         let rec = store.lookup(&call("N7LEM")).unwrap().unwrap();
         assert_eq!(
@@ -451,7 +451,7 @@ mod tests {
                 rec.first_qth.as_str(),
                 rec.first_zip.as_str()
             ),
-            ("VK2DOT", "NSW", "2000")
+            ("VK2DOT".into(), "NSW", "2000")
         );
     }
 

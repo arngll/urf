@@ -142,6 +142,16 @@ mod tests {
     }
 
     #[test]
+    fn a_header_field_with_an_octet_that_is_not_utf_8_goes_with_u_fffd_in_its_place() {
+        let mut sent = entry(b"");
+        sent.subject = b"Tr\xE8s bien".into();
+        sent.proposal.header.to = message::Recipient::new(b"J\xD6RG").unwrap();
+        let received = decode(&encode(&sent)).unwrap();
+        assert_eq!(received.subject, "Tr\u{fffd}s bien".into());
+        assert_eq!(received.dst, station("J\u{fffd}RG", "NOAM"));
+    }
+
+    #[test]
     fn an_empty_body_decodes_as_empty() {
         assert_eq!(decode(&encode(&entry(b""))), Ok(delivery(b"")));
     }
@@ -189,8 +199,8 @@ mod tests {
     fn a_subject_a_file_name_and_a_content_type_with_line_breaks_are_read_as_one_line() {
         let header = r#"{"msg_type":"P","from":"N7LEM","to":"VK2DOT","at":"","bid":"1_N7LEM","subject":"x\r/EX\rK 1","length":0,"files":[{"name":"a\nb","content_type":"text/plain\r\nX: y","length":0}]}"#;
         let delivery = received(header, b"").unwrap();
-        assert_eq!(delivery.subject.as_str(), "x /EX K 1");
-        assert_eq!(delivery.attachments[0].name.as_str(), "a b");
+        assert_eq!(delivery.subject.as_bstr(), "x /EX K 1");
+        assert_eq!(delivery.attachments[0].name.as_bstr(), "a b");
         assert_eq!(delivery.attachments[0].content_type, "text/plain  X: y");
     }
 
@@ -218,7 +228,7 @@ mod tests {
         let header = r#"{"msg_type":"P","from":"N7LEM","to":"ALL","at":"W1\u001bAW","bid":"1_N7LEM","subject":"Hi","length":0,"files":[]}"#;
         assert_eq!(
             received(header, b""),
-            Err(Error::Header(r#""W1\u{1b}AW" is not a word at line 1 column 113"#.into()))
+            Err(Error::Header(r#""W1\x1bAW" is not a word at line 1 column 113"#.into()))
         );
     }
 
@@ -270,7 +280,7 @@ mod tests {
                     msg_type,
                     from,
                     to,
-                    at_bbs: at.as_deref().and_then(message::At::new),
+                    at_bbs: at.and_then(message::At::new),
                     bid,
                 })
         }

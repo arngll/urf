@@ -9,27 +9,27 @@ use super::{
 
 pub const NOW: Timestamp = Timestamp::constant(1_700_000_000, 0);
 
-pub fn recipient(text: &str) -> Recipient {
+pub fn recipient(text: impl AsRef<[u8]>) -> Recipient {
     Recipient::new(text).expect("an addressee")
 }
 
-pub fn sender(text: &str) -> Sender {
+pub fn sender(text: impl AsRef<[u8]>) -> Sender {
     Sender::new(text).expect("a sender")
 }
 
-pub fn originator(text: &str) -> Originator {
+pub fn originator(text: impl AsRef<[u8]>) -> Originator {
     Originator::parse(text).expect("a sender or an address after SMTP:")
 }
 
-pub fn station(to: &str, at: &str) -> Destination {
+pub fn station(to: impl AsRef<[u8]>, at: impl AsRef<[u8]>) -> Destination {
     Destination::Station { to: recipient(to), at: At::new(at) }
 }
 
 pub fn header(
     id: u32,
     msg_type: Type,
-    from: &str,
-    to: &str,
+    from: impl AsRef<[u8]>,
+    to: impl AsRef<[u8]>,
     subject: &str,
     created: Timestamp,
 ) -> Header {

@@ -37,11 +37,13 @@ mod tests {
 
     #[test]
     fn a_subject_is_prefixed_once_whatever_the_case() {
-        assert_eq!(prefixed("Hello", "Re:"), "Re: Hello");
-        assert_eq!(prefixed("re: Hello", "Re:"), "re: Hello");
-        assert_eq!(prefixed("RE:", "Re:"), "RE:");
-        assert_eq!(prefixed("Re", "Re:"), "Re: Re");
-        assert_eq!(prefixed("Fw: Hello", "FW:"), "Fw: Hello");
-        assert_eq!(prefixed("Re: Hello", "FW:"), "FW: Re: Hello");
+        assert_eq!(prefixed(b"Hello", "Re:"), "Re: Hello");
+        assert_eq!(prefixed(b"re: Hello", "Re:"), "re: Hello");
+        assert_eq!(prefixed(b"RE:", "Re:"), "RE:");
+        assert_eq!(prefixed(b"Re", "Re:"), "Re: Re");
+        assert_eq!(prefixed(b"Fw: Hello", "FW:"), "Fw: Hello");
+        assert_eq!(prefixed(b"Re: Hello", "FW:"), "FW: Re: Hello");
+        assert_eq!(prefixed(b"Tr\xE8s bien", "Re:"), b"Re: Tr\xE8s bien");
+        assert_eq!(prefixed(b"\xE8", "Re:"), b"Re: \xE8");
     }
 }

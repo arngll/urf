@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: ISC
 
+use bstr::BString;
 use messagesd_client::message::{Category, Scope, Sequence, SequenceMark};
 use urf_config::{MailConfig, MailFilterConfig};
 use urf_mail::message::testing::{self, NOW as STATION_NOW};
@@ -52,8 +53,9 @@ impl Reader {
         self.messages.select(which, &scope).await.unwrap()
     }
 
-    async fn subjects(&self, which: &Selection) -> Vec<String> {
-        self.select(which).await.into_iter().map(|entry| entry.header.subject.into()).collect()
+    async fn subjects(&self, which: &Selection) -> Vec<BString> {
+        let entries = self.select(which).await;
+        entries.iter().map(|entry| entry.header.subject.as_bstr().to_owned()).collect()
     }
 }
 
@@ -287,7 +289,8 @@ async fn a_listing_by_sender_has_what_that_sender_sent() {
     reader.seed(message::Type::Personal, "W1AW", "N7LEM", "From W1AW");
     reader.seed(message::Type::Personal, "K1ABC", "N7LEM", "From K1ABC");
     let entries = reader.select(&Selection::From(testing::sender("W1AW"))).await;
-    let senders: Vec<String> = entries.iter().map(|entry| entry.header.from.to_string()).collect();
+    let senders: Vec<BString> =
+        entries.iter().map(|entry| entry.header.from.to_bstring()).collect();
     assert_eq!(senders, ["W1AW"]);
 }
 

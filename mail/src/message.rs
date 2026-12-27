@@ -995,38 +995,45 @@ mod selection_tests {
     }
     #[test]
     fn a_bid_is_the_partners_word_trimmed_or_nothing() {
-        assert_eq!(Bid::new(" 12345_N7LEM ").as_deref(), Some("12345_N7LEM"));
+        assert_eq!(Bid::new(" 12345_N7LEM ").as_deref(), Some("12345_N7LEM".into()));
         assert_eq!(Bid::new(""), None);
         assert_eq!(Bid::new("   "), None);
         assert_eq!(Bid::new("12 345"), None);
-        assert_eq!(Bid::new("12345_N7LEM").unwrap().to_string(), "12345_N7LEM");
+        assert_eq!(Bid::new("12345_N7LEM").unwrap().as_bstr(), "12345_N7LEM");
     }
     #[test]
     fn a_bid_is_at_most_twelve_octets() {
-        assert_eq!(Bid::new("123456_N7LEM").as_deref(), Some("123456_N7LEM"));
+        assert_eq!(Bid::new("123456_N7LEM").as_deref(), Some("123456_N7LEM".into()));
         assert_eq!(Bid::new("1234567_N7LEM"), None);
-        assert_eq!(Bid::new("ÅÅÅÅÅÅ").as_deref(), Some("ÅÅÅÅÅÅ"));
+        assert_eq!(Bid::new("ÅÅÅÅÅÅ").as_deref(), Some("ÅÅÅÅÅÅ".into()));
         assert_eq!(Bid::new("ÅÅÅÅÅÅ1"), None);
     }
     #[test]
     fn an_assigned_bid_is_the_number_and_the_bbs_or_a_hash_of_them_when_that_is_too_long() {
         let bbs = |text: &str| text.parse::<station::Id>().unwrap();
-        assert_eq!(Bid::assigned(Id(1234), &bbs("N7LEM-1")).as_str(), "1234_N7LEM-1");
-        assert_eq!(Bid::assigned(Id(12345), &bbs("N7LEM-1")).as_str(), "BBS_ENFG8KVZ");
-        assert_eq!(Bid::assigned(Id(u32::MAX), &bbs("N7LEM")).as_str(), "BBS_2TD6Y0AS");
+        assert_eq!(Bid::assigned(Id(1234), &bbs("N7LEM-1")).as_bstr(), "1234_N7LEM-1");
+        assert_eq!(Bid::assigned(Id(12345), &bbs("N7LEM-1")).as_bstr(), "BBS_ENFG8KVZ");
+        assert_eq!(Bid::assigned(Id(u32::MAX), &bbs("N7LEM")).as_bstr(), "BBS_2TD6Y0AS");
     }
     #[test]
     fn a_hashed_bid_is_twelve_characters_that_depend_on_where_each_part_ends() {
-        assert_eq!(Bid::hashed(Origin::Smtp, &[b"ab", b"c"]).as_str(), "SMTP0XMP2CYC");
-        assert_eq!(Bid::hashed(Origin::Nntp, &[b"a", b"bc"]).as_str(), "NNTPZF1FFS71");
-        assert_eq!(Bid::hashed(Origin::Isp, &[]).as_str(), "ISP_3G42RWWM");
+        assert_eq!(Bid::hashed(Origin::Smtp, &[b"ab", b"c"]).as_bstr(), "SMTP0XMP2CYC");
+        assert_eq!(Bid::hashed(Origin::Nntp, &[b"a", b"bc"]).as_bstr(), "NNTPZF1FFS71");
+        assert_eq!(Bid::hashed(Origin::Isp, &[]).as_bstr(), "ISP_3G42RWWM");
     }
     #[test]
     fn an_at_is_the_bbs_named_after_the_sign_or_nothing() {
-        assert_eq!(At::new(" VK2RZA.#SYD.NSW.AUS.OC ").as_deref(), Some("VK2RZA.#SYD.NSW.AUS.OC"));
+        assert_eq!(
+            At::new(" VK2RZA.#SYD.NSW.AUS.OC ").as_deref(),
+            Some("VK2RZA.#SYD.NSW.AUS.OC".into())
+        );
         assert_eq!(At::new(""), None);
         assert_eq!(At::new("a b"), None);
-        assert_eq!(At::new("vk2rza").as_deref(), Some("VK2RZA"), "upper case, as the wire has it");
+        assert_eq!(
+            At::new("vk2rza").as_deref(),
+            Some("VK2RZA".into()),
+            "upper case, as the wire has it"
+        );
         assert!(At::new("vk2rza").unwrap().is_named("VK2RZA"));
     }
     #[test]
@@ -1035,7 +1042,7 @@ mod selection_tests {
         assert_eq!(to, "VK2DOT");
         assert!(to.is("vk2dot"));
         assert!(!to.is("VK2DO"));
-        assert_eq!(to.to_string(), "VK2DOT");
+        assert_eq!(to.as_bstr(), "VK2DOT");
     }
     #[test]
     fn text_with_whitespace_or_a_control_character_in_it_is_no_word_of_any_kind() {
@@ -1055,6 +1062,32 @@ mod selection_tests {
             assert_eq!(At::new(text), None, "{text:?}");
             assert_eq!(Bid::new(text), None, "{text:?}");
         }
+    }
+    #[test]
+    fn a_word_keeps_an_octet_that_is_not_ascii_and_folds_only_ascii_letters() {
+        assert_eq!(recipient(b"m\xFCller").as_bstr(), b"M\xFCLLER");
+        assert_eq!(sender(b"m\xFCller").as_bstr(), b"M\xFCLLER");
+        assert_eq!(At::new(b"m\xFCnchen").unwrap().as_bstr(), b"M\xFCNCHEN");
+        assert_eq!(Bid::new(b"1_m\xFCller").unwrap().as_bstr(), b"1_m\xFCller");
+        assert!(recipient(b"M\xFCLLER").is(b"m\xFCller"));
+        assert!(!recipient(b"M\xFCLLER").is(b"M\xDCLLER"));
+        assert_ne!(recipient(b"M\xFCLLER"), recipient(b"M\xDCLLER"));
+        assert_eq!(recipient(b"\x85\xA0").as_bstr(), b"\x85\xA0");
+    }
+    #[test]
+    fn a_destination_and_its_columns_keep_the_octets_of_their_words() {
+        let dst = Destination::parse(b"m\xFCller@m\xFCnchen").unwrap();
+        assert_eq!(dst, testing::station(b"M\xFCLLER", b"M\xFCNCHEN"));
+        let columns = dst.columns();
+        assert_eq!(columns, Columns { to: b"M\xFCLLER".into(), at: b"M\xFCNCHEN".into() });
+        assert_eq!(Destination::try_from(columns), Ok(dst));
+    }
+    #[test]
+    fn an_octet_that_is_not_utf8_is_shown_as_its_hexadecimal_digits_in_an_error() {
+        assert_eq!(
+            Originator::parse(b"M\xFCLLER 1").unwrap_err().to_string(),
+            r#""M\xfcLLER 1" is not a sender"#
+        );
     }
     #[test]
     fn a_sender_that_is_not_one_is_refused_and_not_repaired() {
@@ -1080,20 +1113,15 @@ mod selection_tests {
         ] {
             assert_eq!(
                 Destination::parse(text).unwrap_err().to_string(),
-                format!("{text:?} is not an addressee")
+                format!("{:?} is not an addressee", BStr::new(text))
             );
         }
     }
     #[test]
-    fn a_written_word_keeps_the_width_a_column_gives_it() {
-        assert_eq!(format!("{:<6}|", recipient("WX")), "WX    |");
-        assert_eq!(format!("{:<6}|", At::new("WW").unwrap()), "WW    |");
-    }
-    #[test]
     fn a_sender_is_the_word_written_in_upper_case_and_answers_to_any_case() {
         let from = sender("n7lem");
+        assert_eq!(from, "N7LEM");
         assert!(from.is("n7lem"));
-        assert_eq!(format!("{from:<6}|"), "N7LEM |");
     }
 
     #[test]
@@ -1119,16 +1147,16 @@ mod selection_tests {
         let at = |text: &str| At::new(text);
         let parsed = |text: &str| {
             let (call, at) = parse_to_at(text)?;
-            Some((call.to_string(), at))
+            Some((call, at))
         };
-        assert_eq!(parsed("VK2DOT"), Some(("VK2DOT".to_owned(), None)));
+        assert_eq!(parsed("VK2DOT"), Some((recipient("VK2DOT"), None)));
         assert_eq!(
             parsed("VK2DOT@VK2RZA.#SYD.NSW.AUS.OC"),
-            Some(("VK2DOT".to_owned(), at("VK2RZA.#SYD.NSW.AUS.OC")))
+            Some((recipient("VK2DOT"), at("VK2RZA.#SYD.NSW.AUS.OC")))
         );
         assert_eq!(
             parsed("n7lem@w1aw"),
-            Some(("N7LEM".to_owned(), at("W1AW"))),
+            Some((recipient("N7LEM"), at("W1AW"))),
             "upper case, as the words are"
         );
         assert_eq!(parsed(""), None);
@@ -1180,7 +1208,7 @@ mod selection_tests {
     #[test]
     fn an_at_is_named_by_its_bbs_in_any_case_and_by_no_other() {
         let at = At::new("vk2rza").unwrap();
-        assert_eq!(at.as_str(), "VK2RZA");
+        assert_eq!(at.as_bstr(), "VK2RZA");
         assert!(at.is_named("vk2rza"));
         assert!(!at.is_named("W1AW"));
     }
@@ -1232,11 +1260,11 @@ mod selection_tests {
     fn an_originator_is_written_as_a_station_or_as_smtp_and_an_address() {
         let station = Originator::from(&"N7LEM-1".parse::<station::Id>().unwrap());
         assert_eq!(station, Originator::Station(sender("N7LEM-1")));
-        assert_eq!(station.to_string(), "N7LEM-1");
+        assert_eq!(station.to_bstring(), "N7LEM-1");
         assert_eq!(serde_json::to_string(&station).unwrap(), "\"N7LEM-1\"");
         let email: Originator = serde_json::from_str("\"smtp:John.Doe@Example.com\"").unwrap();
         assert_eq!(email, Originator::Email("John.Doe@Example.com".parse().unwrap()));
-        assert_eq!(email.to_string(), "SMTP:John.Doe@Example.com");
+        assert_eq!(email.to_bstring(), "SMTP:John.Doe@Example.com");
         assert_eq!(serde_json::to_string(&email).unwrap(), "\"SMTP:John.Doe@Example.com\"");
     }
 
@@ -1252,8 +1280,8 @@ mod selection_tests {
 
     #[test]
     fn a_destination_is_written_as_its_station_or_as_smtp_and_an_address() {
-        assert_eq!(testing::station("WX", "ALLUS").to_string(), "WX");
-        assert_eq!(Destination::parse("SMTP:a@b").unwrap().to_string(), "SMTP:a@b");
+        assert_eq!(testing::station("WX", "ALLUS").to_bstring(), "WX");
+        assert_eq!(Destination::parse("SMTP:a@b").unwrap().to_bstring(), "SMTP:a@b");
     }
 
     #[test]
@@ -1276,9 +1304,9 @@ mod selection_tests {
         assert_eq!(to.to_string(), r#""ALL\rK 1" is not an addressee"#);
         let at = damaged("K1ABC", "W1\u{1b}AW");
         assert_eq!(at, DamagedColumns::At("W1\u{1b}AW".into()));
-        assert_eq!(at.to_string(), r#""W1\u{1b}AW" is not a BBS"#);
+        assert_eq!(at.to_string(), r#""W1\x1bAW" is not a BBS"#);
         assert_eq!(damaged("", "a\u{1b}@b"), DamagedColumns::At("a\u{1b}@b".into()));
-        assert_eq!(damaged("", ""), DamagedColumns::To(String::new()));
+        assert_eq!(damaged("", ""), DamagedColumns::To(BString::default()));
     }
 
     #[test]
@@ -1288,7 +1316,7 @@ mod selection_tests {
         assert_eq!(blank_or::parse("W1AW"), Ok(Some(At::new("W1AW").unwrap())));
         assert_eq!(
             blank_or::parse::<At>("W1\u{1b}AW").unwrap_err().to_string(),
-            r#""W1\u{1b}AW" is not a word"#
+            r#""W1\x1bAW" is not a word"#
         );
     }
 
@@ -1319,11 +1347,11 @@ mod selection_tests {
         );
         assert_eq!(
             Destination::parse("K1ABC").unwrap().columns(),
-            Columns { to: "K1ABC".into(), at: String::new() }
+            Columns { to: "K1ABC".into(), at: BString::default() }
         );
         assert_eq!(
             Destination::parse("SMTP:a@b").unwrap().columns(),
-            Columns { to: String::new(), at: "a@b".into() }
+            Columns { to: BString::default(), at: "a@b".into() }
         );
     }
 
@@ -1336,7 +1364,7 @@ mod selection_tests {
         assert_eq!(&*from, "W1AW");
         assert!(from == *"W1AW");
         let call = "N7LEM".parse::<station::Callsign>().unwrap();
-        assert_eq!(At::from(&call).as_str(), "N7LEM");
+        assert_eq!(At::from(&call).as_bstr(), "N7LEM");
     }
 
     #[test]

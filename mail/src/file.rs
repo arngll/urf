@@ -53,8 +53,9 @@ mod tests {
 
     #[test]
     fn sanitize_strips_special() {
-        assert_eq!(sanitized("Hello World!"), "Hello_World_");
-        assert_eq!(sanitized("test/path"), "test_path");
+        assert_eq!(sanitized(b"Hello World!"), "Hello_World_");
+        assert_eq!(sanitized(b"test/path"), "test_path");
+        assert_eq!(sanitized(b"Tr\xE8s bien"), "Tr_s_bien");
     }
 
     #[test]

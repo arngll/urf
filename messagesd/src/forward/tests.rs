@@ -558,7 +558,7 @@ async fn housekeeping_sends_the_white_pages_to_each_configured_address() {
     let headers = messages.all_headers().unwrap();
     let sent: Vec<_> = headers
         .iter()
-        .map(|h| (h.msg_type, h.from.clone(), h.dst.clone(), h.subject.as_str()))
+        .map(|h| (h.msg_type, h.from.clone(), h.dst.clone(), h.subject.as_bstr()))
         .collect();
     assert_eq!(
         sent,
@@ -567,19 +567,19 @@ async fn housekeeping_sends_the_white_pages_to_each_configured_address() {
                 message::Type::Personal,
                 originator("SYSTEM"),
                 urf_mail::message::testing::station("SYSOP", ""),
-                "Housekeeping"
+                "Housekeeping".into()
             ),
             (
                 message::Type::Bulletin,
                 originator("N7LEM"),
                 urf_mail::message::testing::station("WP", "W1AW"),
-                "WP Update"
+                "WP Update".into()
             ),
             (
                 message::Type::Bulletin,
                 originator("N7LEM"),
                 urf_mail::message::testing::station("WP", "VK2DOT"),
-                "WP Update"
+                "WP Update".into()
             ),
         ],
         "the report to the sysop, then one bulletin per address"
@@ -594,7 +594,7 @@ async fn housekeeping_sends_the_white_pages_to_each_configured_address() {
         .all_headers()
         .unwrap()
         .iter()
-        .filter(|h| h.subject.as_str() == "WP Update")
+        .filter(|h| h.subject.as_bstr() == "WP Update")
         .count();
     assert_eq!(broadcasts, 2, "nothing changed since, so nothing more is sent");
 }
@@ -638,7 +638,7 @@ async fn white_pages_changes_past_the_limit_of_one_broadcast_are_said_in_the_nex
     handle.run_housekeeping().await.unwrap();
     assert_eq!(still_changed().await, Vec::<String>::new());
     let headers = messages.all_headers().unwrap();
-    let last = headers.iter().rfind(|h| h.subject.as_str() == "WP Update").unwrap();
+    let last = headers.iter().rfind(|h| h.subject.as_bstr() == "WP Update").unwrap();
     assert_eq!(
         messages.read_body(last.id).unwrap(),
         "On 231114 VK2DOT/U @ W1AW zip 98101 Dan Seattle\r\n"
@@ -648,8 +648,8 @@ async fn white_pages_changes_past_the_limit_of_one_broadcast_are_said_in_the_nex
 #[tokio::test]
 async fn housekeeping_sends_no_white_pages_while_the_station_does_not_take_part() {
     let Scheduled { messages, .. } = housekeeping_with_white_pages(false).await;
-    let subjects: Vec<String> =
-        messages.all_headers().unwrap().into_iter().map(|h| h.subject.into()).collect();
+    let headers = messages.all_headers().unwrap();
+    let subjects: Vec<&BStr> = headers.iter().map(|h| h.subject.as_bstr()).collect();
     assert_eq!(subjects, ["Housekeeping"]);
 }
 

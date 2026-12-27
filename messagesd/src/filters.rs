@@ -112,11 +112,11 @@ mod tests {
         Message {
             kind: Personal,
             from: &N7LEM,
-            to: "W1AW",
-            at: "W1AW.CT.USA.NA",
+            to: "W1AW".into(),
+            at: "W1AW.CT.USA.NA".into(),
             bid: Some(&BID),
-            subject: "Hello",
-            body: "Nothing to see",
+            subject: "Hello".into(),
+            body: "Nothing to see".into(),
             length: 14,
         }
     }
@@ -162,7 +162,7 @@ mod tests {
         for from in ["N7LEM@W1AW", "JOHN.DOE", "TOOLONGCALL"] {
             let from = originator(from);
             let message = Message { from: &from, ..message() };
-            assert_eq!(what_to_do(&checking, &message), FilterResult::Reject, "{from}");
+            assert_eq!(what_to_do(&checking, &message), FilterResult::Reject, "{from:?}");
         }
         let sysop = originator("SYSOP");
         assert_eq!(
@@ -201,9 +201,9 @@ mod tests {
     fn a_bad_word_in_the_subject_or_the_body_holds_the_message() {
         let config =
             MailFilterConfig { bad_words: vec!["SPAM".into()], ..MailFilterConfig::default() };
-        let subject = Message { subject: "Cheap spam here", ..message() };
+        let subject = Message { subject: "Cheap spam here".into(), ..message() };
         assert_eq!(what_to_do(&config, &subject), FilterResult::Hold);
-        let body = Message { body: "buy SPAM now", ..message() };
+        let body = Message { body: "buy SPAM now".into(), ..message() };
         assert_eq!(what_to_do(&config, &body), FilterResult::Hold);
         assert_eq!(what_to_do(&config, &message()), FilterResult::Accept);
         let none = MailFilterConfig::default();
@@ -288,7 +288,7 @@ mod tests {
         assert_eq!(what_to_do(&bulletins, &traffic), FilterResult::Accept);
 
         let wp = MailFilterConfig { filter_wp_bulls: true, ..MailFilterConfig::default() };
-        let to_wp = Message { to: "WP", ..message() };
+        let to_wp = Message { to: "WP".into(), ..message() };
         assert_eq!(what_to_do(&wp, &to_wp), FilterResult::Reject);
         assert_eq!(what_to_do(&wp, &message()), FilterResult::Accept);
 

@@ -322,7 +322,7 @@ mod tests {
             expiry
                 .non_delivery_reports
                 .iter()
-                .map(|(report, _)| report.subject.as_str())
+                .map(|(report, _)| report.subject.as_bstr())
                 .collect::<Vec<_>>(),
             ["NDR: Message /VK2DOT/2 to VK2DOT undelivered"]
         );

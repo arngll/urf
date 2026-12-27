@@ -157,7 +157,7 @@ impl Model {
         self.selections
             .iter()
             .map(|(dst, (selected, _))| DestinationHistory {
-                dst: dst.clone(),
+                dst: dst.as_str().into(),
                 partners: self
                     .partners
                     .iter()

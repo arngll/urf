@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: ISC
 
 use jiff::civil::date;
-use messagesd_client::traffic::Disposition;
+use messagesd_client::traffic::{Disposition, Line};
 use urf::station::testing::who;
 use urf_mail::message::testing::{entry, header};
 
@@ -16,7 +16,7 @@ fn step(at: &str, handler: &str, act: Act) -> Step {
 }
 
 fn noted(kind: Kind) -> Act {
-    Act::Disposed(Disposition { kind, line: "by telephone".parse().unwrap() })
+    Act::Disposed(Disposition { kind, line: Line::parse("by telephone").unwrap() })
 }
 
 fn handler(callsign: &str) -> Handler {

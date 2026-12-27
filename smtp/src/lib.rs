@@ -753,7 +753,7 @@ mod tests {
         assert_eq!(flow, ControlFlow::Continue(()));
         let headers = ts.store.messages.all_headers().unwrap();
         assert_eq!(headers.len(), 1);
-        assert_eq!(headers[0].bid.as_str(), "SMTP4ZJEJ5QJ");
+        assert_eq!(headers[0].bid.as_bstr(), "SMTP4ZJEJ5QJ");
     }
 
     async fn submit(

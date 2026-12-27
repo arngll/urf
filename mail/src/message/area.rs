@@ -488,7 +488,7 @@ mod tests {
     #[test]
     fn an_area_has_at_least_one_level_and_none_that_is_empty() {
         for bad in ["", " ", "/", "//", "//WX", "WX/", "/WX/", "N7LEM//SENT", "N7LEM/ /SENT"] {
-            assert_eq!(bad.parse::<Area>(), Err(NotAnArea(bad.to_owned())), "{bad:?}");
+            assert_eq!(bad.parse::<Area>(), Err(NotAnArea(bad.into())), "{bad:?}");
         }
         let refused = "WX/".parse::<Area>().unwrap_err();
         assert_eq!(refused.to_string(), "\"WX/\" is not the name of an area");
@@ -496,7 +496,7 @@ mod tests {
 
     #[test]
     fn an_areas_levels_are_the_names_in_its_path_from_the_root_down() {
-        let levels = |name: &str| area(name).levels().map(str::to_owned).collect::<Vec<_>>();
+        let levels = |name: &str| area(name).levels().map(BStr::to_owned).collect::<Vec<_>>();
         assert_eq!(levels("/wx"), ["WX"]);
         assert_eq!(levels("/N7LEM/SENT"), ["N7LEM", "SENT"]);
         assert_eq!(levels("/WX/NE/MA"), ["WX", "NE", "MA"]);
@@ -518,6 +518,17 @@ mod tests {
     }
 
     #[test]
+    fn an_area_keeps_an_octet_that_is_not_ascii_and_folds_only_ascii_letters() {
+        let area = Area::addressed_to(&recipient(b"m\xFCller")).unwrap();
+        assert_eq!(area.path(), b"/M\xFCLLER");
+        assert_eq!(Area::parse(b"m\xFCller"), Ok(area.clone()));
+        assert_ne!(Area::parse(b"m\xDCller"), Ok(area.clone()));
+        assert_eq!(area.levels().collect::<Vec<_>>(), [BStr::new(b"M\xFCLLER")]);
+        assert_eq!(area.user(), None);
+        assert_eq!(area.to_string(), "/M\u{fffd}LLER");
+    }
+
+    #[test]
     fn sent_alone_is_the_typing_users_sent_area_and_any_other_name_is_from_the_root() {
         for (text, path) in [
             ("sent", "/N7LEM/SENT"),
@@ -532,15 +543,15 @@ mod tests {
             let typed: TypedArea = text.parse().unwrap();
             assert_eq!(typed.of(&who("N7LEM")).to_string(), path, "{text}");
         }
-        assert_eq!("WX/".parse::<TypedArea>(), Err(NotAnArea("WX/".to_owned())));
+        assert_eq!("WX/".parse::<TypedArea>(), Err(NotAnArea("WX/".into())));
     }
 
     #[test]
     fn an_area_of_more_than_one_level_belongs_to_the_user_its_first_level_names() {
         assert_eq!(area("/N7LEM").owner(), None);
         assert_eq!(area("/WX").owner(), None);
-        assert_eq!(area("/N7LEM/SENT").owner(), Some("N7LEM"));
-        assert_eq!(area("/N7LEM/SAVED/2026").owner(), Some("N7LEM"));
+        assert_eq!(area("/N7LEM/SENT").owner(), Some("N7LEM".into()));
+        assert_eq!(area("/N7LEM/SAVED/2026").owner(), Some("N7LEM".into()));
     }
 
     #[test]
@@ -733,13 +744,32 @@ mod tests {
         }
 
         #[test]
+        fn an_areas_path_of_any_octets_reads_back(
+            levels in prop::collection::vec(
+                prop::collection::vec(prop_oneof![0x21u8..0x2f, 0x30u8..0x7f, 0x80u8..], 1..8),
+                1..4,
+            ),
+        ) {
+            let written = Area::parse(levels.join(&b'/')).unwrap();
+            prop_assert_eq!(
+                written.levels().collect::<Vec<_>>(),
+                levels.iter().map(|level| level.to_ascii_uppercase()).collect::<Vec<_>>()
+            );
+            prop_assert_eq!(Area::parse(written.path()), Ok(written));
+        }
+
+        #[test]
         fn a_name_reads_back_as_it_is_written(path in PATH, n in 1u32..) {
             let written = Name { area: area(&path), number: number(n) };
             prop_assert_eq!(written.to_string().parse::<Name>(), Ok(written));
         }
 
         #[test]
-        fn no_text_panics_the_parser(text in "\\PC{0,24}") {
+        fn no_text_panics_the_parser(
+            text in "\\PC{0,24}",
+            octets in prop::collection::vec(any::<u8>(), 0..24),
+        ) {
+            let _ = Area::parse(&octets);
             let _ = text.parse::<Area>();
             let _ = text.parse::<Name>();
             let _ = text.parse::<Numbers>();

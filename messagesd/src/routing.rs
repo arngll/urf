@@ -369,11 +369,11 @@ mod tests {
 
     struct Prefers {
         partner: station::Id,
-        asked: std::sync::Mutex<Vec<String>>,
+        asked: std::sync::Mutex<Vec<BString>>,
     }
 
     impl History for Prefers {
-        fn best_partner(&self, dst: &str, _among: &[station::Id]) -> Option<station::Id> {
+        fn best_partner(&self, dst: &BStr, _among: &[station::Id]) -> Option<station::Id> {
             self.asked.lock().unwrap().push(dst.to_owned());
             Some(self.partner)
         }
@@ -1164,7 +1164,7 @@ mod tests {
         struct Picks;
 
         impl History for Picks {
-            fn best_partner(&self, dst: &str, among: &[station::Id]) -> Option<station::Id> {
+            fn best_partner(&self, dst: &BStr, among: &[station::Id]) -> Option<station::Id> {
                 among.get(dst.len() % among.len().max(1)).cloned()
             }
         }

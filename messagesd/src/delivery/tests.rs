@@ -149,11 +149,11 @@ fn the_rules_refuse_a_message_for_its_names_as_they_do_for_a_filter() {
     let message = filters::Message {
         kind: message::Type::Personal,
         from: &n7lem,
-        to: "VK2DOT",
-        at: "",
+        to: "VK2DOT".into(),
+        at: "".into(),
         bid: None,
-        subject: "Offer",
-        body: "cheap spam here",
+        subject: "Offer".into(),
+        body: "cheap spam here".into(),
         length: 15,
     };
     let to = |call: &str| urf_mail::message::testing::station(call, "");
@@ -162,7 +162,7 @@ fn the_rules_refuse_a_message_for_its_names_as_they_do_for_a_filter() {
 
     assert_eq!(rules().what_to_do(&message, &to("VK2DOT")), FilterResult::Accept);
     assert_eq!(holding.what_to_do(&message, &to("VK2DOT")), FilterResult::Hold);
-    let to_sent = filters::Message { to: "SENT", ..message };
+    let to_sent = filters::Message { to: "SENT".into(), ..message };
     assert_eq!(rules().what_to_do(&to_sent, &to("SENT")), FilterResult::Reject);
     assert_eq!(holding.what_to_do(&to_sent, &to("SENT")), FilterResult::Reject);
 }

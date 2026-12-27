@@ -380,11 +380,11 @@ fn a_message_whose_r_lines_name_us_twice_is_held_as_looping() {
     assert!(header.held());
     let (notice, text) = notice.expect("a notice");
     assert_eq!(
-        (notice.from, notice.dst, notice.subject.as_str()),
+        (notice.from, notice.dst, notice.subject),
         (
             originator("SYSTEM"),
             urf_mail::message::testing::station("SYSOP", ""),
-            "Held message /KD8QQQ/1"
+            "Held message /KD8QQQ/1".into()
         )
     );
     assert_eq!(text, "Held message /KD8QQQ/1: it may be looping\nFrom KD8XYZ to KD8QQQ: Round\n");
@@ -523,11 +523,11 @@ fn a_forwarded_message_held_is_noticed_to_the_station_callsign_when_configured()
 
     let notice = store.get_header(message::Id(id.0 + 1)).unwrap().expect("a notice");
     assert_eq!(
-        (notice.from, notice.dst, notice.subject.as_str()),
+        (notice.from, notice.dst, notice.subject),
         (
             originator("SYSTEM"),
             urf_mail::message::testing::station("N7LEM", ""),
-            "Held message /KZ2X/1"
+            "Held message /KZ2X/1".into()
         )
     );
     assert_eq!(
@@ -584,9 +584,9 @@ fn receive_message_creates_in_store() {
         .id();
 
     let hdr = store.get_header(id).unwrap().unwrap();
-    assert_eq!(hdr.from.to_string(), "VK2DOT");
+    assert_eq!(hdr.from.to_bstring(), "VK2DOT");
     assert_eq!(hdr.dst, urf_mail::message::testing::station("N7LEM", "NOAM"));
-    assert_eq!(hdr.bid.as_str(), "BID123");
+    assert_eq!(hdr.bid.as_bstr(), "BID123");
     assert!(store.has_bid(&message::Bid::new("BID123").unwrap()).unwrap());
 }
 
@@ -702,7 +702,7 @@ fn receive_message_bid_dedup() {
         ts(100_000),
     );
     match result {
-        Err(Rejection::DuplicateBid(bid)) => assert_eq!(bid.as_str(), "BID123"),
+        Err(Rejection::DuplicateBid(bid)) => assert_eq!(bid.as_bstr(), "BID123"),
         other => panic!("{other:?}"),
     }
 }
@@ -880,9 +880,10 @@ fn an_expired_message_that_cannot_be_killed_is_reported_once_and_only_when_it_is
         let result = forwarding.run_housekeeping(&store, ts(at));
         (result.expired, result.non_delivery_reports)
     };
-    let reports = || -> Vec<String> {
+    let reports = || -> Vec<BString> {
         let headers = store.all_headers().unwrap();
-        headers.into_iter().filter(|h| h.dst.names("N7LEM")).map(|h| h.subject.into()).collect()
+        let to_n7lem = headers.iter().filter(|h| h.dst.names("N7LEM"));
+        to_n7lem.map(|h| h.subject.as_bstr().to_owned()).collect()
     };
     let other = rusqlite::Connection::open(&path).unwrap();
     other
@@ -986,7 +987,7 @@ fn run_housekeeping_mixed_types() {
     let left = store.all_headers().unwrap();
     assert!(left.iter().any(|h| h.msg_type == message::Type::Personal && h.dst.names("VK2DOT")));
     assert!(
-        left.iter().any(|h| h.dst.names("SYSOP") && h.subject.as_str() == "Housekeeping"),
+        left.iter().any(|h| h.dst.names("SYSOP") && h.subject.as_bstr() == "Housekeeping"),
         "a run says what it did"
     );
 }
@@ -1112,8 +1113,8 @@ fn a_housekeeping_run_reports_to_the_sysop_and_to_whoever_was_not_delivered_to()
     let all = store.all_headers().unwrap();
     let ndr =
         all.iter().find(|h| h.dst.names("K1ABC")).expect("its sender is told it was not delivered");
-    assert_eq!(ndr.from.to_string(), "SYSTEM");
-    assert_eq!(ndr.subject.as_str(), "NDR: Message /VK2DOT/1 to VK2DOT undelivered");
+    assert_eq!(ndr.from.to_bstring(), "SYSTEM");
+    assert_eq!(ndr.subject.as_bstr(), "NDR: Message /VK2DOT/1 to VK2DOT undelivered");
     assert_eq!(
         store.read_body(ndr.id).unwrap(),
         "Non-delivery report:\nYour message /VK2DOT/1 to VK2DOT was not delivered.\n\
@@ -1125,7 +1126,7 @@ fn a_housekeeping_run_reports_to_the_sysop_and_to_whoever_was_not_delivered_to()
         .filter(|h| h.dst.names("SYSOP"))
         .max_by_key(|h| h.id.0)
         .expect("the sysop is told what the run did");
-    assert_eq!(report.subject.as_str(), "Housekeeping");
+    assert_eq!(report.subject.as_bstr(), "Housekeeping");
     assert_eq!(
         store.read_body(report.id).unwrap(),
         "expired=1, purged=1, bids_removed=0, ndr=1\n\n\

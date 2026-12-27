@@ -3,6 +3,7 @@
 use std::path::Path;
 use std::time::Duration;
 
+use bstr::BString;
 use messagesd_client::fwd_history::Outcome;
 use urf::station;
 use urf_mail::message;
@@ -69,11 +70,12 @@ fn two_processes_writing_one_set_of_stores_lose_nothing() {
     let ids: Vec<u32> = stores.messages.all_headers().unwrap().iter().map(|h| h.id.0).collect();
     assert_eq!(ids, (1..=u32::try_from(total).unwrap()).collect::<Vec<_>>());
     assert_eq!(stores.messages.next_id().unwrap(), message::Id(u32::try_from(total).unwrap() + 1));
-    let mut subjects: Vec<String> =
-        stores.messages.all_headers().unwrap().into_iter().map(|h| h.subject.into()).collect();
+    let headers = stores.messages.all_headers().unwrap();
+    let mut subjects: Vec<BString> =
+        headers.iter().map(|h| h.subject.as_bstr().to_owned()).collect();
     subjects.sort();
-    let mut expected: Vec<String> = (0..WRITERS)
-        .flat_map(|writer| (0..rounds()).map(move |round| format!("{writer} {round}")))
+    let mut expected: Vec<BString> = (0..WRITERS)
+        .flat_map(|writer| (0..rounds()).map(move |round| format!("{writer} {round}").into()))
         .collect();
     expected.sort();
     assert_eq!(subjects, expected);

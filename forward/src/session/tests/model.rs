@@ -51,7 +51,7 @@ fn queue(side: char, from: &str, to: &str, mails: &[Mail]) -> Vec<TxEntry> {
         .enumerate()
         .map(|(i, m)| {
             let id = u32::try_from(i + 1).unwrap();
-            let mut entry = crate::test_util::tx_entry(id, bid(side, i).as_str(), to, &m.body);
+            let mut entry = crate::test_util::tx_entry(id, &bid(side, i).to_string(), to, &m.body);
             entry.proposal.header.from = originator(from);
             entry.subject = m.subject.as_str().into();
             entry
@@ -239,8 +239,8 @@ fn expect(peer: &Peer, from: &Peer, side: char, sent: &[Mail], dst: &str, origin
         .iter()
         .map(|d| {
             (
-                d.bid.as_ref().map(ToString::to_string).unwrap_or_default(),
-                d.from.to_string(),
+                d.bid.as_ref().map(|bid| bid.to_string()).unwrap_or_default(),
+                d.from.to_bstring().to_string(),
                 d.dst.clone(),
                 d.body.to_vec(),
             )

@@ -3,6 +3,10 @@
 use super::*;
 use proptest::prelude::*;
 
+fn word(longest: usize) -> impl Strategy<Value = Vec<u8>> {
+    prop::collection::vec(prop_oneof![0x21u8..0x7f, 0x80u8..], 1..=longest)
+}
+
 fn proposal() -> impl Strategy<Value = Proposal> {
     let message = (
         any::<bool>(),
@@ -11,10 +15,10 @@ fn proposal() -> impl Strategy<Value = Proposal> {
             message::Type::Bulletin,
             message::Type::Traffic,
         ]),
-        "[A-Z0-9]{1,6}",
-        "[A-Z0-9.]{1,40}",
-        "[A-Z0-9]{1,6}",
-        "[A-Za-z0-9_]{1,12}",
+        word(6),
+        word(40),
+        word(6),
+        word(Bid::MAX_LEN),
         any::<usize>(),
     )
         .prop_map(|(binary, msg_type, from, at, to, bid, size)| {
@@ -30,7 +34,7 @@ fn proposal() -> impl Strategy<Value = Proposal> {
                 size,
             })
         });
-    let encapsulated = ("[A-Za-z0-9_]{1,12}", any::<usize>(), any::<usize>()).prop_map(
+    let encapsulated = (word(Bid::MAX_LEN), any::<usize>(), any::<usize>()).prop_map(
         |(bid, size, compressed_size)| Proposal::Encapsulated {
             bid: Bid::new(&bid).unwrap(),
             size,
@@ -49,14 +53,14 @@ fn disposition() -> impl Strategy<Value = Disposition> {
     ]
 }
 
-fn line_sum(start: u8, line: &str) -> u32 {
+fn line_sum(start: u8, line: &[u8]) -> u32 {
     let mut sum = Checksum(start);
-    sum.add_line(line.as_bytes());
+    sum.add_line(line);
     u32::from(sum.0)
 }
 
-fn expected_line_sum(start: u8, line: &str) -> u32 {
-    (line.bytes().map(u32::from).sum::<u32>() + u32::from(start) + 13) % 256
+fn expected_line_sum(start: u8, line: &[u8]) -> u32 {
+    (line.iter().copied().map(u32::from).sum::<u32>() + u32::from(start) + 13) % 256
 }
 
 proptest! {
@@ -69,7 +73,7 @@ proptest! {
 
     #[test]
     fn proposal_arbitrary_input(input in prop::collection::vec(any::<u8>(), 0..4096)) {
-        let _ = parse_proposal_line(&String::from_utf8_lossy(&input));
+        let _ = parse_proposal_line(&input);
     }
 
     #[test]
@@ -79,7 +83,7 @@ proptest! {
 
     #[test]
     fn dispositions_arbitrary_input(input in prop::collection::vec(any::<u8>(), 0..4096)) {
-        let _ = parse_fs_line(&String::from_utf8_lossy(&input));
+        let _ = parse_fs_line(&input);
     }
 
     #[test]
@@ -90,27 +94,27 @@ proptest! {
         for (line, value) in lines.iter().zip(&values) {
             let decoded = parse_proposal_line(line);
             prop_assert_eq!(decoded.as_ref(), Ok(value));
-            for byte in line.bytes().chain(*b"\r") {
+            for byte in line.iter().copied().chain(*b"\r") {
                 expected = expected.wrapping_sub(byte);
             }
-            checksum.add_line(line.as_bytes());
+            checksum.add_line(line);
         }
-        prop_assert_eq!(trailer.as_str(), format!("F> {expected:02X}"));
+        prop_assert_eq!(&trailer, &format!("F> {expected:02X}"));
         prop_assert_eq!(checksum.verify(&trailer), Ok(()));
     }
 
     #[test]
     fn an_ascii_line_adds_each_byte_and_its_cr_to_the_sum(
         start in any::<u8>(),
-        line in "[\\x00-\\x7f]{0,64}",
+        line in prop::collection::vec(0u8..0x80, 0..64),
     ) {
         prop_assert_eq!(line_sum(start, &line), expected_line_sum(start, &line));
     }
 
     #[test]
-    fn a_line_of_any_characters_adds_each_byte_and_its_cr_to_the_sum(
+    fn a_line_of_any_octets_adds_each_byte_and_its_cr_to_the_sum(
         start in any::<u8>(),
-        line in any::<String>(),
+        line in prop::collection::vec(any::<u8>(), 0..64),
     ) {
         prop_assert_eq!(line_sum(start, &line), expected_line_sum(start, &line));
     }
@@ -120,6 +124,6 @@ proptest! {
         sum in any::<u8>(),
         input in prop::collection::vec(any::<u8>(), 0..4096),
     ) {
-        let _ = Checksum(sum).verify(&String::from_utf8_lossy(&input));
+        let _ = Checksum(sum).verify(&input);
     }
 }

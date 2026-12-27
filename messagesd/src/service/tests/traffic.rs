@@ -2,7 +2,8 @@
 
 use jiff::civil::date;
 use messagesd_client::traffic::{
-    Act, Backlog, Claim, Claims, Disposition, Handled, Kind, Period, Radiogram, Report, Step, Tally,
+    Act, Backlog, Claim, Claims, Disposition, Handled, Kind, Line, Period, Radiogram, Report, Step,
+    Tally,
 };
 use urf_config::{ForwardRemoteConfig, MailConfig};
 use urf_mail::message::Type;
@@ -26,7 +27,7 @@ fn sysop() -> Requester {
 }
 
 fn noted(kind: Kind, line: &str) -> Act {
-    Act::Disposed(Disposition { kind, line: line.parse().unwrap() })
+    Act::Disposed(Disposition { kind, line: Line::parse(line).unwrap() })
 }
 
 struct Board {

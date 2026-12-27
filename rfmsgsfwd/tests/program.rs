@@ -203,7 +203,7 @@ impl Running {
 
     fn outcomes(&self) -> Vec<(String, station::Id, u32, u32)> {
         let told = |history: messagesd_client::fwd_history::DestinationHistory| {
-            let dst = history.dst;
+            let dst = history.dst.to_string();
             history
                 .partners
                 .into_iter()

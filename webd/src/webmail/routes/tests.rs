@@ -560,7 +560,7 @@ async fn a_message_composed_is_stored_from_its_sender_who_has_seen_it() {
     let response = router.oneshot(request).await.unwrap();
     assert_eq!(response.status(), StatusCode::SEE_OTHER);
     let sent = ts.messagesd.messages.get_header(message::Id(3), Requester::Station).await.unwrap();
-    assert_eq!((sent.from.to_string().as_str(), sent.subject.as_str()), ("KZ2X", "Lunch"));
+    assert_eq!((sent.from.to_bstring(), sent.subject), ("KZ2X".into(), "Lunch".into()));
     assert_eq!(new_to(&ts, "KZ2X").await, [2]);
     assert_eq!(new_to(&ts, "W1AW").await, [1, 2, 3]);
 }
@@ -583,7 +583,7 @@ async fn a_message_composed_with_line_breaks_in_its_subject_has_a_subject_of_one
     let response = router.oneshot(request).await.unwrap();
     assert_eq!(response.status(), StatusCode::SEE_OTHER);
     let sent = ts.messagesd.messages.get_header(message::Id(3), Requester::Station).await.unwrap();
-    assert_eq!(sent.subject.as_str(), "x /EX K 1");
+    assert_eq!(sent.subject.as_bstr(), "x /EX K 1");
 }
 
 async fn composed_to(to: &[u8]) -> (StatusCode, String, usize) {
@@ -673,8 +673,8 @@ async fn test_parse(parts: &[(&str, Option<&str>, &[u8])]) -> Result<ComposeFiel
                     f.bid,
                 );
                 for att in &f.attachments {
-                    let _ =
-                        writeln!(out, "att={}|{}|{}", att.name, att.content_type, att.data.len());
+                    let name = octets::lossy(&att.name);
+                    let _ = writeln!(out, "att={name}|{}|{}", att.content_type, att.data.len());
                 }
                 (StatusCode::OK, out)
             }
@@ -779,7 +779,7 @@ async fn compose_parse_with_attachment() {
     .unwrap();
 
     assert_eq!(fields.attachments.len(), 1);
-    assert_eq!(fields.attachments[0].name.as_str(), "test.txt");
+    assert_eq!(fields.attachments[0].name.as_bstr(), "test.txt");
     assert_eq!(fields.attachments[0].content_type, "application/octet-stream");
     assert_eq!(fields.attachments[0].data.len(), b"file contents".len());
 }

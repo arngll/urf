@@ -566,16 +566,16 @@ mod tests {
              73\r\n\
              --B--\r\n",
         );
-        assert_eq!(content.subject.as_str(), "x /EX K 1");
-        assert_eq!(content.attachments[0].name.as_str(), "a  b.pdf");
+        assert_eq!(content.subject.as_bstr(), "x /EX K 1");
+        assert_eq!(content.attachments[0].name.as_bstr(), "a  b.pdf");
     }
 
     #[test]
     fn a_message_without_headers_is_all_body() {
         let content = Content::parse("Just text\r\nmore");
         assert_eq!(
-            (content.subject.as_str(), content.body.as_str(), content.attachments.len()),
-            ("", "Just text\nmore", 0)
+            (content.subject, content.body.as_str(), content.attachments.len()),
+            ("".into(), "Just text\nmore", 0)
         );
     }
 
@@ -636,11 +636,16 @@ mod tests {
         }
 
         fn message_of(files: &[urf_mail::Attachment]) -> (message::Header, Vec<Vec<u8>>) {
-            let described: Vec<(&str, &str, usize)> = files
+            let mut header = header();
+            header.attachments = files
                 .iter()
-                .map(|file| (file.name.as_str(), file.content_type.as_str(), file.data.len()))
+                .map(|file| message::Attachment {
+                    name: file.name.clone(),
+                    content_type: file.content_type.clone(),
+                    size: file.data.len(),
+                })
                 .collect();
-            (with_files(&described), files.iter().map(|file| file.data.to_vec()).collect())
+            (header, files.iter().map(|file| file.data.to_vec()).collect())
         }
 
         proptest! {

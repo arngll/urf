@@ -519,7 +519,7 @@ fn seen(store: &Handle) -> BTreeSet<(String, u32)> {
         .read(|conn| {
             let rows = conn
                 .prepare_cached("SELECT area, msg_id FROM sequences WHERE operator = 'KZ2X'")?
-                .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
+                .query_map([], |row| Ok((super::super::area(row, 0)?.to_string(), row.get(1)?)))?
                 .collect::<rusqlite::Result<_>>()?;
             Ok::<_, StoreError>(rows)
         })

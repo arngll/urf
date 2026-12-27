@@ -46,7 +46,9 @@ fn a_second_message_with_the_same_bid_is_refused_and_nothing_is_written() {
     let err = store.create_message(header, "second").unwrap_err();
 
     assert_eq!(err.to_string(), "duplicate BID: 1_N7LEM");
-    assert!(matches!(err, Error::Refused(Refusal::DuplicateBid(bid)) if bid.as_str() == "1_N7LEM"));
+    assert!(
+        matches!(err, Error::Refused(Refusal::DuplicateBid(bid)) if bid.as_bstr() == "1_N7LEM")
+    );
     assert_eq!(store.message_count().unwrap(), 1);
     let mut again = make_message("WX", message::Type::Bulletin);
     again.bid = urf_mail::message::Bid::new("2_N7LEM");
@@ -264,7 +266,7 @@ fn a_store_of_another_schema_version_is_refused() {
     assert_eq!(
         refused.to_string(),
         format!(
-            "{}: the database has schema version 1, and this program needs version 3",
+            "{}: the database has schema version 1, and this program needs version 4",
             path.display()
         )
     );
@@ -564,12 +566,12 @@ fn an_email_destination_is_stored_with_no_to_and_the_address_at() {
     let id = store.create_message(header.clone(), "hi").unwrap();
 
     let db = Connection::open(&path).unwrap();
-    let columns: (String, String) = db
+    let columns: (Vec<u8>, Vec<u8>) = db
         .query_row("SELECT to_call, at_bbs FROM message_headers", [], |row| {
             Ok((row.get(0)?, row.get(1)?))
         })
         .unwrap();
-    assert_eq!(columns, (String::new(), "John.Doe@Example.com".to_owned()));
+    assert_eq!(columns, (Vec::new(), b"John.Doe@Example.com".to_vec()));
     assert_eq!(store.get_header(id).unwrap().unwrap().dst, header.dst);
 }
 
@@ -582,13 +584,13 @@ fn a_row_with_an_address_in_to_or_at_reads_as_an_email_destination() {
         .unwrap()
         .execute_batch(
             "INSERT INTO message_headers (id, msg_type, from_call, to_call, at_bbs, bid, created) VALUES \
-                 (1, 'P', 'W1AW', 'USER@EXAMPLE.COM', '', '1_N7LEM', '2023-11-14T22:13:20Z'), \
-                 (2, 'P', 'W1AW', 'N7LEM', 'OPERATOR@EXAMPLE.NET', '2_N7LEM', '2023-11-14T22:13:20Z'), \
-                 (3, 'P', 'W1AW', 'N7LEM', 'NOAM', '3_N7LEM', '2023-11-14T22:13:20Z');",
+                 (1, 'P', CAST('W1AW' AS BLOB), CAST('USER@EXAMPLE.COM' AS BLOB), x'', CAST('1_N7LEM' AS BLOB), '2023-11-14T22:13:20Z'), \
+                 (2, 'P', CAST('W1AW' AS BLOB), CAST('N7LEM' AS BLOB), CAST('OPERATOR@EXAMPLE.NET' AS BLOB), CAST('2_N7LEM' AS BLOB), '2023-11-14T22:13:20Z'), \
+                 (3, 'P', CAST('W1AW' AS BLOB), CAST('N7LEM' AS BLOB), CAST('NOAM' AS BLOB), CAST('3_N7LEM' AS BLOB), '2023-11-14T22:13:20Z');",
         )
         .unwrap();
 
-    let dst = |id| store.get_header(message::Id(id)).unwrap().unwrap().dst.to_string();
+    let dst = |id| store.get_header(message::Id(id)).unwrap().unwrap().dst.to_bstring();
     assert_eq!(
         [dst(1), dst(2), dst(3)],
         ["SMTP:USER@EXAMPLE.COM", "SMTP:OPERATOR@EXAMPLE.NET", "N7LEM"]
@@ -599,6 +601,56 @@ fn a_row_with_an_address_in_to_or_at_reads_as_an_email_destination() {
     );
 }
 
+#[test]
+fn a_message_is_kept_and_found_by_the_octets_of_its_fields_that_are_not_utf8() {
+    let store = test_store();
+    let new = message::New {
+        msg_type: message::Type::Personal,
+        from: urf_mail::message::testing::originator(b"M\xDCLLER"),
+        dst: urf_mail::message::testing::station(b"J\xD6RG", b"M\xDCNCHEN.DEU.EU"),
+        bid: message::Bid::new(b"1_M\xDCLLER"),
+        subject: b"Tr\xE8s bien".into(),
+        attachments: vec![urf_mail::Attachment::octet_stream(b"\xE9t\xE9.txt".into(), &b"73"[..])],
+        ..make_message("K1ABC", message::Type::Personal)
+    };
+    let id = store.create_message(new, "one").unwrap();
+    let like_it = message::New {
+        dst: urf_mail::message::testing::station(b"J\xF6RG", ""),
+        ..make_message("K1ABC", message::Type::Personal)
+    };
+    store.create_message(like_it, "two").unwrap();
+
+    let header = store.get_header(id).unwrap().unwrap();
+    assert_eq!(header.from.to_bstring(), b"M\xDCLLER");
+    assert_eq!(
+        header.dst.columns(),
+        message::Columns { to: b"J\xD6RG".into(), at: b"M\xDCNCHEN.DEU.EU".into() }
+    );
+    assert_eq!(header.bid.as_bstr(), b"1_M\xDCLLER");
+    assert_eq!(header.subject.as_bstr(), b"Tr\xE8s bien");
+    assert_eq!(header.attachments[0].name.as_bstr(), b"\xE9t\xE9.txt");
+
+    assert!(store.has_bid(&message::Bid::new(b"1_M\xDCLLER").unwrap()).unwrap());
+    assert!(!store.has_bid(&message::Bid::new("1_M\u{fffd}LLER").unwrap()).unwrap());
+
+    let jorg = message::Area::parse(b"/J\xD6RG").unwrap();
+    let sent = message::Area::parse(b"/M\xDCLLER/SENT").unwrap();
+    assert_eq!(
+        store.places(id).unwrap(),
+        [jorg.clone(), sent].map(|area| message::Name { area, number: message::Number::FIRST })
+    );
+    let scope = Scope { requester: Requester::Station, killed: false };
+    for which in [
+        message::Selection::From(urf_mail::message::testing::sender(b"m\xDCller")),
+        message::Selection::To(urf_mail::message::testing::recipient(b"j\xD6rg")),
+        message::Selection::At(message::At::new(b"m\xDCnchen.deu.eu").unwrap()),
+        message::Selection::Area(jorg),
+    ] {
+        let found = store.select(&which, &scope, at(1_700_000_000)).unwrap();
+        assert_eq!(found.iter().map(|entry| entry.header.id).collect::<Vec<_>>(), [id], "{which}");
+    }
+}
+
 fn stored_behind_its_back(column: &str, text: &str) -> (tempfile::TempDir, Handle) {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("messages.db");
@@ -607,7 +659,10 @@ fn stored_behind_its_back(column: &str, text: &str) -> (tempfile::TempDir, Handl
     store.create_message(make_message("W1AW", message::Type::Personal), "two").unwrap();
     Connection::open(&path)
         .unwrap()
-        .execute(&format!("UPDATE message_headers SET {column} = ?1 WHERE id = 1"), [text])
+        .execute(
+            &format!("UPDATE message_headers SET {column} = ?1 WHERE id = 1"),
+            [text.as_bytes()],
+        )
         .unwrap();
     (dir, store)
 }
@@ -618,7 +673,7 @@ fn assert_the_first_row_is_damaged(column: &str, text: &str, why: &str) {
         format!("database: Conversion error from type Text at index: 0, message 1: {why}");
     assert_eq!(store.get_header(message::Id(1)).unwrap_err().to_string(), expected);
     assert_eq!(store.all_headers().unwrap_err().to_string(), expected);
-    assert_eq!(store.get_header(message::Id(2)).unwrap().unwrap().dst.to_string(), "W1AW");
+    assert_eq!(store.get_header(message::Id(2)).unwrap().unwrap().dst.to_bstring(), "W1AW");
 }
 
 #[test]
@@ -641,12 +696,12 @@ fn a_row_whose_sender_is_not_one_is_an_error_that_names_the_row_and_the_column()
 
 #[test]
 fn a_row_whose_at_is_not_a_bbs_is_an_error_that_names_the_row_and_the_column() {
-    assert_the_first_row_is_damaged("at_bbs", "W1\u{1b}AW", r#"at_bbs: "W1\u{1b}AW" is not a BBS"#);
+    assert_the_first_row_is_damaged("at_bbs", "W1\u{1b}AW", r#"at_bbs: "W1\x1bAW" is not a BBS"#);
 }
 
 #[test]
 fn a_row_whose_bid_is_not_one_is_an_error_that_names_the_row_and_the_column() {
-    assert_the_first_row_is_damaged("bid", "1_\u{7}N7LEM", r#"bid: "1_\u{7}N7LEM" is not a BID"#);
+    assert_the_first_row_is_damaged("bid", "1_\u{7}N7LEM", r#"bid: "1_\x07N7LEM" is not a BID"#);
 }
 
 #[test]
@@ -663,8 +718,9 @@ fn a_damaged_addressee_is_named_when_the_addressees_alone_are_read() {
     Connection::open(&path)
         .unwrap()
         .execute_batch(
-            "UPDATE message_headers SET to_call = 'ALL' || char(13) || 'K 1'; \
-             UPDATE places SET area = '/ALL' || char(13) || 'K 1' WHERE area = '/ALL';",
+            "UPDATE message_headers SET to_call = CAST('ALL' || char(13) || 'K 1' AS BLOB); \
+             UPDATE places SET area = CAST('/ALL' || char(13) || 'K 1' AS BLOB) \
+             WHERE area = CAST('/ALL' AS BLOB);",
         )
         .unwrap();
     assert_eq!(store.categories(None).unwrap_err().to_string(), expected);
@@ -684,7 +740,7 @@ fn an_unread_message_to_an_email_address_is_unread_by_no_station() {
 fn a_message_stored_without_a_bid_is_given_its_number_and_our_call_and_the_bid_is_known() {
     let store = test_store();
     let id = store.create_message(make_message("VK2DOT", message::Type::Personal), "a").unwrap();
-    assert_eq!(store.get_header(id).unwrap().unwrap().bid.as_str(), "1_N7LEM");
+    assert_eq!(store.get_header(id).unwrap().unwrap().bid.as_bstr(), "1_N7LEM");
     assert!(store.has_bid(&message::Bid::new("1_N7LEM").unwrap()).unwrap());
 }
 
@@ -695,7 +751,7 @@ fn a_message_without_a_bid_passes_over_the_numbers_whose_bids_are_known() {
         let mut new = make_message("VK2DOT", message::Type::Personal);
         new.bid = bid.and_then(message::Bid::new);
         let id = store.create_message(new, "a").unwrap();
-        (id.0, store.get_header(id).unwrap().unwrap().bid.as_str().to_owned())
+        (id.0, store.get_header(id).unwrap().unwrap().bid.to_string())
     };
     assert_eq!(stored(Some("3_N7LEM")), (1, "3_N7LEM".to_owned()));
     assert_eq!(stored(Some("4_N7LEM")), (2, "4_N7LEM".to_owned()));
@@ -706,7 +762,7 @@ fn a_message_without_a_bid_passes_over_the_numbers_whose_bids_are_known() {
 #[test]
 fn messages_stored_together_are_all_stored() {
     let store = test_store();
-    let new = |to| (make_message(to, message::Type::Bulletin), format!("to {to}"));
+    let new = |to| (make_message(to, message::Type::Bulletin), format!("to {to}").into());
 
     let ids = store.create_messages(vec![new("WP"), new("WX")]).unwrap();
 
@@ -724,7 +780,7 @@ fn messages_stored_together_keep_their_attachments() {
         urf_mail::Attachment::new("log.txt".into(), "text/plain".into(), &b"73"[..]),
     ];
 
-    let ids = store.create_messages(vec![(new, "rain".to_owned())]).unwrap();
+    let ids = store.create_messages(vec![(new, "rain".into())]).unwrap();
 
     assert_eq!(ids, [message::Id(1)]);
     assert_eq!(
@@ -752,7 +808,7 @@ fn a_listed_message_has_its_attachments_as_one_looked_up_has() {
     let mut new = make_message("WX", message::Type::Bulletin);
     new.attachments =
         vec![urf_mail::Attachment::new("map.gif".into(), "image/gif".into(), &b"GIF89a"[..])];
-    store.create_messages(vec![(new, "rain".to_owned())]).unwrap();
+    store.create_messages(vec![(new, "rain".into())]).unwrap();
     let map =
         [message::Attachment { name: "map.gif".into(), content_type: "image/gif".into(), size: 6 }];
 
@@ -769,7 +825,7 @@ fn of_messages_stored_together_none_is_stored_when_one_is_refused() {
     let new = |bid| {
         let mut new = make_message("WP", message::Type::Bulletin);
         new.bid = message::Bid::new(bid);
-        (new, "a".to_owned())
+        (new, "a".into())
     };
 
     let refused = store.create_messages(vec![new("ONE"), new("TWO"), new("ONE")]).unwrap_err();
@@ -787,11 +843,11 @@ fn expired_messages_are_killed_and_reported_though_the_next_numbers_bid_is_known
     let expired = store.create_message(partners, "a").unwrap();
     let report = make_message("VK2DOT", message::Type::Personal);
 
-    store.kill_and_report(vec![expired], vec![(report, "not delivered".to_owned())]).unwrap();
+    store.kill_and_report(vec![expired], vec![(report, "not delivered".into())]).unwrap();
 
     assert!(store.get_header(expired).unwrap().unwrap().killed);
     let reported = store.get_header(message::Id(3)).unwrap().unwrap();
-    assert_eq!(reported.bid.as_str(), "3_N7LEM");
+    assert_eq!(reported.bid.as_bstr(), "3_N7LEM");
     assert_eq!(store.read_body(reported.id).unwrap(), "not delivered");
 }
 
@@ -803,7 +859,7 @@ fn a_stored_row_whose_bid_is_blank_is_refused_as_corrupt() {
     let id = store.create_message(make_message("VK2DOT", message::Type::Personal), "a").unwrap();
     Connection::open(&db_path)
         .unwrap()
-        .execute_batch("UPDATE message_headers SET bid = '' WHERE id = 1")
+        .execute_batch("UPDATE message_headers SET bid = x'' WHERE id = 1")
         .unwrap();
 
     let err = store.get_header(id).unwrap_err();
@@ -825,15 +881,15 @@ fn a_stored_row_whose_subject_or_attachments_name_has_a_line_break_is_read_as_on
     Connection::open(&db_path)
         .unwrap()
         .execute_batch(
-            "UPDATE message_headers SET subject = 'x' || char(13) || 'K 1'; \
-             UPDATE attachments SET name = 'a' || char(10) || 'b';",
+            "UPDATE message_headers SET subject = CAST('x' || char(13) || 'K 1' AS BLOB); \
+             UPDATE attachments SET name = CAST('a' || char(10) || 'b' AS BLOB);",
         )
         .unwrap();
 
     let header = store.get_header(id).unwrap().unwrap();
 
-    assert_eq!(header.subject.as_str(), "x K 1");
-    assert_eq!(header.attachments[0].name.as_str(), "a b");
+    assert_eq!(header.subject.as_bstr(), "x K 1");
+    assert_eq!(header.attachments[0].name.as_bstr(), "a b");
 }
 
 #[test]

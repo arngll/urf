@@ -359,7 +359,7 @@ fn no_category_of_bulletins_is_a_sent_area() {
     let store = n7lems_mail();
     let categories = store.categories(None).unwrap();
     assert_eq!(categories.len(), 1);
-    assert_eq!((categories[0].name.as_str(), categories[0].count), ("WX", 2));
+    assert_eq!((categories[0].name.as_bstr(), categories[0].count), ("WX".into(), 2));
     let listed = store.list_bulletins("N7LEM/SENT", message::Id(0), 100).unwrap();
     assert_eq!(listed, []);
 }

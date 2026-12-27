@@ -104,7 +104,7 @@ impl Station {
                     && let [partner] = &continent.partners[..]
                     && partner.fail_count == self.failures
                 {
-                    assert_eq!((continent.dst.as_str(), partner.success_count), ("NA", 0));
+                    assert_eq!((&continent.dst, partner.success_count), (&"NA".into(), 0));
                     return partner.id;
                 }
                 tokio::time::sleep(Duration::from_millis(20)).await;

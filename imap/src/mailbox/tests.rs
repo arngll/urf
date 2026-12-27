@@ -183,7 +183,7 @@ proptest! {
         bulletins in prop::collection::hash_set(a_bulletin_area(), 0..5),
     ) {
         let user = who("N7LEM");
-        let is_mailbox = |area: &&Area| area.levels().nth(1) != Some("INBOX");
+        let is_mailbox = |area: &&Area| area.levels().nth(1) != Some("INBOX".into());
         let expected = 2
             + made.iter().filter(is_mailbox).count()
             + bulletins.iter().filter(|area| !area.is_of(&user)).count();

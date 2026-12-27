@@ -34,7 +34,7 @@ fn acts() -> impl Strategy<Value = Act> {
         Just(Act::Claimed),
         Just(Act::Unclaimed),
         (kinds(), "[!-~]([ -~]{0,30}[!-~])?").prop_map(|(kind, line)| {
-            Act::Disposed(Disposition { kind, line: line.parse().unwrap() })
+            Act::Disposed(Disposition { kind, line: Line::parse(line).unwrap() })
         }),
         Just(Act::Done),
     ]
@@ -129,7 +129,7 @@ proptest! {
 fn an_act_that_is_absent_or_has_no_kind_or_line_is_refused_with_the_field_at_fault() {
     let refused = |act| read_act(act).unwrap_err().to_string();
     let disposed = |kind, line: &str| {
-        let disposed = v1::Disposed { kind, line: line.to_owned() };
+        let disposed = v1::Disposed { kind, line: line.into() };
         Some(v1::Act { act: Some(v1::act::Act::Disposed(disposed)) })
     };
     assert_eq!(refused(None), "act: is absent");

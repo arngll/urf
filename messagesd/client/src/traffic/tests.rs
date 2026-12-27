@@ -19,10 +19,10 @@ fn a_disposition_is_named_in_lower_case_and_read_back() {
 
 #[test]
 fn a_line_is_what_the_handler_wrote_without_the_space_around_it() {
-    assert_eq!("  by telephone ".parse::<Line>().unwrap().as_str(), "by telephone");
-    assert_eq!("".parse::<Line>(), Err(NotALine));
-    assert_eq!("  ".parse::<Line>(), Err(NotALine));
-    assert_eq!("two\nlines".parse::<Line>(), Err(NotALine));
+    assert_eq!(Line::parse("  by telephone ").unwrap().as_bstr(), "by telephone");
+    assert_eq!(Line::parse(""), Err(NotALine));
+    assert_eq!(Line::parse("  "), Err(NotALine));
+    assert_eq!(Line::parse("two\nlines"), Err(NotALine));
 }
 
 #[test]

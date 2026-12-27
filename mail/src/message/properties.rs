@@ -19,6 +19,20 @@ fn status() -> impl Strategy<Value = Status> {
     ]
 }
 
+fn octets() -> impl Strategy<Value = Vec<u8>> {
+    prop_oneof![
+        proptest::collection::vec(any::<u8>(), 0..12),
+        proptest::collection::vec(prop_oneof![0x1fu8..0x41, 0x61u8..0x64, 0x7eu8..0xa1], 0..12),
+    ]
+}
+
+fn as_a_word(text: &[u8]) -> Option<Vec<u8>> {
+    let trimmed = text.trim_ascii();
+    let breaks = |octet: &u8| matches!(octet, 0..=0x20 | 0x7f);
+    let word = !trimmed.is_empty() && !trimmed.iter().any(breaks);
+    word.then(|| trimmed.to_ascii_uppercase())
+}
+
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(1024))]
 
@@ -45,66 +59,60 @@ proptest! {
     }
 
     #[test]
-    fn any_text_is_a_destination_or_is_refused(text in any::<String>()) {
+    fn any_text_is_a_destination_or_is_refused(text in octets()) {
         if let Ok(Destination::Station { to, at }) = Destination::parse(&text) {
-            prop_assert_eq!(Recipient::new(&to), Some(to));
-            prop_assert!(at.is_none_or(|at| !at.as_str().is_empty()));
+            prop_assert_eq!(Recipient::new(to.as_bstr()), Some(to));
+            prop_assert!(at.is_none_or(|at| !at.is_empty()));
         }
     }
 
     #[test]
     fn an_originator_reads_back_as_it_is_written(
-        text in any::<String>(),
+        text in octets(),
         address in "[a-z0-9]{1,8}@[a-z0-9]{1,8}\\.[a-z]{2,3}",
     ) {
         if let Ok(from) = Originator::parse(&text) {
-            prop_assert_eq!(Originator::parse(&from.to_string()), Ok(from));
+            prop_assert_eq!(Originator::parse(from.to_bstring()), Ok(from));
         }
         let email = Originator::Email(address.parse().unwrap());
-        prop_assert_eq!(Originator::parse(&format!("SMTP:{address}")), Ok(email.clone()));
-        prop_assert_eq!(Originator::parse(&email.to_string()), Ok(email));
+        prop_assert_eq!(Originator::parse(format!("SMTP:{address}")), Ok(email.clone()));
+        prop_assert_eq!(Originator::parse(email.to_bstring()), Ok(email));
     }
 
     #[test]
-    fn any_text_is_an_addressee_and_a_sender_or_is_refused(text in r"[\x00-\x20a-zé\x7f-\xa0]{0,12}") {
-        let trimmed = text.trim();
-        let word = !trimmed.is_empty()
-            && !trimmed.contains(|c: char| c.is_whitespace() || c.is_control());
-        let expected = word.then(|| trimmed.to_ascii_uppercase());
-        prop_assert_eq!(Recipient::new(&text).map(|to| to.to_string()), expected.clone());
-        prop_assert_eq!(Sender::new(&text).map(|from| from.to_string()), expected);
+    fn any_text_is_an_addressee_and_a_sender_or_is_refused(text in octets()) {
+        let expected = as_a_word(&text);
+        prop_assert_eq!(Recipient::new(&text).map(|to| to.to_vec()), expected.clone());
+        prop_assert_eq!(Sender::new(&text).map(|from| from.to_vec()), expected);
     }
 
     #[test]
-    fn any_text_of_a_message_is_a_bbs_or_is_refused(text in any::<String>()) {
-        let trimmed = text.trim();
-        let a_bbs = !trimmed.is_empty()
-            && !trimmed.contains(|c: char| c.is_whitespace() || c.is_control());
-        match At::from_wire("at", &text) {
-            Ok(at) => {
-                prop_assert!(a_bbs);
-                prop_assert_eq!(at.as_str(), trimmed.to_ascii_uppercase());
-                prop_assert_eq!(At::from_wire("at", at.as_str()).ok(), Some(at));
-            }
-            Err(_) => prop_assert!(!a_bbs),
+    fn any_text_of_a_message_is_a_bbs_or_is_refused(text in octets()) {
+        let read = At::from_wire("at", &text).ok();
+        prop_assert_eq!(read.as_ref().map(|at| at.to_vec()), as_a_word(&text));
+        if let Some(at) = read {
+            prop_assert_eq!(At::from_wire("at", at.as_bstr()), Ok(at));
         }
     }
 
     #[test]
     fn a_destination_typed_as_to_at_reads_back(
-        to in "[^@\\s\\pC]+",
-        at in proptest::option::of("[^\\s\\pC]+"),
+        to in proptest::collection::vec(prop_oneof![0x21u8..0x40, 0x41u8..0x7f, 0x80u8..], 1..12),
+        at in proptest::option::of(
+            proptest::collection::vec(prop_oneof![0x21u8..0x7f, 0x80u8..], 1..12),
+        ),
         address in "[a-z0-9]{1,8}@[a-z0-9]{1,8}\\.[a-z]{2,3}",
     ) {
         let typed = match &at {
-            Some(at) => format!("{to}@{at}"),
+            Some(at) => [&to[..], b"@", at].concat(),
             None => to.clone(),
         };
+        prop_assume!(!typed.to_ascii_uppercase().starts_with(b"SMTP:"));
         prop_assert_eq!(
             Destination::parse(&typed),
             Ok(Destination::Station {
                 to: Recipient::new(&to).unwrap(),
-                at: at.as_deref().and_then(At::new),
+                at: at.and_then(At::new),
             })
         );
         prop_assert_eq!(

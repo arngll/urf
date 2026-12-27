@@ -135,7 +135,7 @@ impl std::fmt::Display for Address {
 mod tests {
     use super::*;
 
-    fn elements(at: &str, continents: Continents) -> Vec<String> {
+    fn elements(at: &str, continents: Continents) -> Vec<BString> {
         Address::of_message(at, continents).unwrap().elements().to_vec()
     }
 
@@ -197,6 +197,17 @@ mod tests {
         let known = Address::of_message("VK2DOT.NSW.AUS", Continents::TwoLetter).unwrap();
         assert_eq!(known.at_bbs(), "VK2DOT");
         assert!(!known.is_local());
+    }
+
+    #[test]
+    fn an_area_in_octets_that_are_not_utf_8_is_under_the_areas_beside_it() {
+        let munich = Address::of_message(b"m\xDCnchen.DEU.EU", Continents::TwoLetter).unwrap();
+        assert_eq!(munich.elements(), [&b"WW"[..], b"EU", b"DEU", b"M\xDCNCHEN"]);
+        assert_eq!(munich.at_bbs(), b"M\xDCNCHEN");
+        assert!(route("DEU.EU").covers(&munich));
+
+        let list = Address::of_message(b"#\xD6STERREICH", Continents::TwoLetter).unwrap();
+        assert!(list.is_local());
     }
 
     #[test]
@@ -270,8 +281,12 @@ mod tests {
 
         fn address() -> impl Strategy<Value = Address> {
             (text(), continents(), any::<bool>()).prop_map(|(text, continents, route)| {
-                let read = if route { Address::of_route } else { Address::of_message };
-                read(&text, continents).expect("a nonempty area is an address")
+                if route {
+                    Address::of_route(text, continents)
+                } else {
+                    Address::of_message(text, continents)
+                }
+                .expect("a nonempty area is an address")
             })
         }
 

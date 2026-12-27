@@ -1162,7 +1162,7 @@ async fn a_telnet_caller_who_proves_the_callsign_in_the_session_may_send_to_an_e
     let mut state = session_over(Protocol::Telnet, "N7LEM", Proven::Nothing);
     state.proven = Proven::Callsign(Roles::default());
     assert!(say_in(&mut ui, &mut state, "SP SMTP:ann@example.org").await.is_empty());
-    assert_eq!(left_to_compose(&mut ui).dst.to_string(), "SMTP:ann@example.org");
+    assert_eq!(left_to_compose(&mut ui).dst.to_bstring(), "SMTP:ann@example.org");
 }
 
 #[tokio::test]
@@ -1322,7 +1322,7 @@ async fn a_message_sent_from_the_bbs_is_in_messagesd_and_is_listed_read_and_kill
     compose(&mut ui, "/N7LEM/SENT/1", "VK2DOT", "Net tonight", "1900 local").await;
 
     let sent = messages.get_header(message::Id(1), Requester::Station).await.unwrap();
-    assert_eq!((sent.subject.as_str(), sent.killed), ("Net tonight", false));
+    assert_eq!((sent.subject, sent.killed), ("Net tonight".into(), false));
     assert_eq!(sent.dst, urf_mail::message::testing::station("VK2DOT", ""));
     assert_eq!(messages.read_body(message::Id(1), Requester::Station).await.unwrap(), "1900 local");
 
@@ -1381,5 +1381,5 @@ async fn a_stored_message_is_said_to_be_stored_when_its_places_cannot_be_read() 
 
     assert_eq!(answer, said("Message saved.\n"));
     let stored = stores.messages.get_header(message::Id(1)).unwrap().unwrap();
-    assert_eq!(stored.subject.as_str(), "Hi");
+    assert_eq!(stored.subject.as_bstr(), "Hi");
 }

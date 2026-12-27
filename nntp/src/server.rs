@@ -475,7 +475,7 @@ mod tests {
         .unwrap();
         let headers = ts.store.messages.all_headers().unwrap();
         assert_eq!(headers.len(), 1);
-        assert_eq!(headers[0].bid.as_str(), "NNTPYSQM01TS");
+        assert_eq!(headers[0].bid.as_bstr(), "NNTPYSQM01TS");
     }
 
     #[tokio::test]

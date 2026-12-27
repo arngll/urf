@@ -2,7 +2,7 @@
 
 use jiff::{SignedDuration, Timestamp};
 use messagesd_client::message::Requester;
-use messagesd_client::traffic::{Act, Disposition, Kind};
+use messagesd_client::traffic::{Act, Disposition, Kind, Line};
 use urf_mail::message::testing::new_message;
 
 use super::*;
@@ -37,7 +37,8 @@ async fn the_traffic_page_reports_this_month_so_far_to_anyone_who_has_logged_in(
     let first = arrives(&ts, "PHILADELPHIA 215 555", 49).await;
     arrives(&ts, "PITTSBURGH 412 555", 5).await;
     let traffic = &ts.messagesd.traffic;
-    let returned = Disposition { kind: Kind::Returned, line: "no such street".parse().unwrap() };
+    let returned =
+        Disposition { kind: Kind::Returned, line: Line::parse("no such street").unwrap() };
     for act in [Act::Claimed, Act::Disposed(returned), Act::Done] {
         traffic.record(first, &act, w1aw()).await.unwrap();
     }

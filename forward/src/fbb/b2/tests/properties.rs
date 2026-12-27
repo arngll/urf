@@ -3,25 +3,45 @@
 use super::*;
 use proptest::prelude::*;
 
+fn word(longest: usize) -> impl Strategy<Value = Vec<u8>> {
+    prop::collection::vec(prop_oneof![0x21u8..0x40, 0x41u8..0x7f, 0x80u8..], 1..=longest)
+}
+
+fn text(longest: usize) -> impl Strategy<Value = Vec<u8>> {
+    prop::collection::vec(prop_oneof![0x20u8..0x7f, 0x80u8..], 0..=longest)
+        .prop_map(|text| text.trim_ascii().to_vec())
+}
+
+fn each_once(written: Vec<(Vec<u8>, Vec<u8>)>) -> Vec<message::Destination> {
+    let mut recipients = Vec::new();
+    for dst in written.iter().map(|(to, at)| station(to, at)) {
+        if !recipients.contains(&dst) {
+            recipients.push(dst);
+        }
+    }
+    recipients
+}
+
 fn message() -> impl Strategy<Value = Em> {
     (
-        prop::option::of("[A-Z0-9_]{1,12}"),
+        prop::option::of(word(message::Bid::MAX_LEN)),
         0i64..30_000_000,
         prop::sample::select(vec![
             message::Type::Personal,
             message::Type::Bulletin,
             message::Type::Traffic,
         ]),
-        "[A-Z0-9]{1,6}",
-        prop::collection::btree_set(
-            ("[A-Z0-9]{1,6}", "([A-Z0-9]{1,6}(\\.[A-Z#]{2,4}){0,2})?"),
-            1..4,
-        ),
-        "[A-Za-z0-9]{0,60}",
-        "[A-Z0-9]{0,6}",
+        word(6),
+        prop::collection::vec((word(4), prop_oneof![Just(Vec::new()), word(16)]), 1..4)
+            .prop_map(each_once),
+        text(60),
+        text(6),
         prop::collection::vec(any::<u8>(), 0..1024),
         prop::collection::vec(
-            ("[a-z0-9.]{1,20}", prop::collection::vec(any::<u8>(), 0..512)),
+            (
+                text(20).prop_filter("a file has a name", |name| !name.is_empty()),
+                prop::collection::vec(any::<u8>(), 0..512),
+            ),
             0..5,
         ),
     )
@@ -30,9 +50,9 @@ fn message() -> impl Strategy<Value = Em> {
             date: Timestamp::from_second(minute * 60).unwrap(),
             msg_type,
             from: originator(&from),
-            to: to.iter().map(|(to, at)| station(to, at)).collect(),
+            to,
             subject: subject.into(),
-            mbo,
+            mbo: mbo.into(),
             body,
             files: files.into_iter().map(|(name, data)| File { name: name.into(), data }).collect(),
         })

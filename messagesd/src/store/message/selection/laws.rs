@@ -2,6 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use bstr::BString;
 use jiff::Timestamp;
 use messagesd_client::message::{Requester, Scope, SequenceMark};
 use urf::station;
@@ -18,12 +19,12 @@ use userd_client::auth::{Role, Roles};
 
 const NOW: Timestamp = urf_mail::message::testing::NOW;
 
-const CALLS: &[&str] = &["N7LEM", "W1AW", "VK2DOT", "WX", "ALL"];
-const BBSS: &[&str] = &["GB7XYZ", "W1AW", "VK2DOT"];
+const CALLS: &[&[u8]] = &[b"N7LEM", b"W1AW", b"VK2DOT", b"WX", b"ALL", b"M\xDCLLER"];
+const BBSS: &[&[u8]] = &[b"GB7XYZ", b"W1AW", b"VK2DOT", b"M\xDCNCHEN"];
 
 fn header() -> impl Strategy<Value = message::Header> {
     let station = (prop::sample::select(CALLS), prop::option::of(prop::sample::select(BBSS)))
-        .prop_map(|(to, at)| urf_mail::message::testing::station(to, at.unwrap_or("")));
+        .prop_map(|(to, at)| urf_mail::message::testing::station(to, at.unwrap_or_default()));
     let email = Just(message::Destination::Email("user@example.com".parse().unwrap()));
     let moment = (-90i64..90).prop_map(|days| {
         NOW + jiff::SignedDuration::from_hours(24 * days) - jiff::SignedDuration::from_mins(1)
@@ -62,7 +63,7 @@ struct Stored {
 
 fn messages() -> impl Strategy<Value = Vec<Stored>> {
     prop::collection::vec(header(), 0..24).prop_map(|headers| {
-        let mut given: BTreeMap<String, u32> = BTreeMap::new();
+        let mut given: BTreeMap<BString, u32> = BTreeMap::new();
         headers
             .into_iter()
             .enumerate()
@@ -70,7 +71,7 @@ fn messages() -> impl Strategy<Value = Vec<Stored>> {
                 let places = message::areas_of(&h.from, &h.dst)
                     .into_iter()
                     .map(|area| {
-                        let number = given.entry(area.to_string()).or_insert(0);
+                        let number = given.entry(area.path()).or_insert(0);
                         *number += 1;
                         message::Name { area, number: message::Number::new(*number).unwrap() }
                     })
@@ -125,15 +126,15 @@ fn number() -> impl Strategy<Value = message::Number> {
     (1u32..10).prop_map(|n| message::Number::new(n).unwrap())
 }
 
-fn area(calls: &'static [&'static str]) -> impl Strategy<Value = message::Area> {
+fn area(calls: &'static [&'static [u8]]) -> impl Strategy<Value = message::Area> {
     let sent_or_not = prop::sample::select(vec!["", "/SENT"]);
     (prop::sample::select(calls), sent_or_not)
         .prop_filter_map("no area has that name", |(call, under)| {
-            format!("/{call}{under}").parse().ok()
+            message::Area::parse([b"/", call, under.as_bytes()].concat()).ok()
         })
 }
 
-fn numbered(calls: &'static [&'static str]) -> impl Strategy<Value = Vec<message::Numbered>> {
+fn numbered(calls: &'static [&'static [u8]]) -> impl Strategy<Value = Vec<message::Numbered>> {
     let span =
         (number(), number()).prop_map(|(a, b)| message::Span::new(a.min(b), a.max(b)).unwrap());
     let numbers = (area(calls), prop::collection::vec(span, 0..4))
@@ -173,7 +174,7 @@ impl From<&message::Area> for Marked {
     fn from(area: &message::Area) -> Self {
         match area.levels().nth(1) {
             None => Self::ToAddressee,
-            Some("SENT") => Self::Sent,
+            Some(level) if level == "SENT" => Self::Sent,
             Some(_) => Self::Filed,
         }
     }
@@ -402,17 +403,17 @@ impl Case {
             Selection::Area(area) => m.places.iter().any(|p| p.area == *area),
             Selection::Serial(id) => h.id == *id,
             Selection::Listed(listed) => listed.iter().any(|entry| m.places.contains(&entry.name)),
-            Selection::From(call) => h.from.is(call),
-            Selection::To(call) => h.dst.names(call),
+            Selection::From(call) => h.from.is(call.as_bstr()),
+            Selection::To(call) => h.dst.names(call.as_bstr()),
             Selection::At(bbs) => matches!(
                 &h.dst,
-                message::Destination::Station { at: Some(at), .. } if at.is_named(bbs)
+                message::Destination::Station { at: Some(at), .. } if at.is_named(bbs.as_bstr())
             ),
             Selection::Kind(kind) => h.msg_type == *kind,
             Selection::Status(status) => h.status() == *status,
             Selection::Bulletins(category) => {
                 h.msg_type == message::Type::Bulletin
-                    && category.as_ref().is_none_or(|c| h.dst.names(c))
+                    && category.as_ref().is_none_or(|c| h.dst.names(c.as_bstr()))
             }
             Selection::OlderThan(days) => {
                 h.created < now - jiff::SignedDuration::from_hours(24 * i64::from(*days))
@@ -561,15 +562,25 @@ fn reversing_twice_and_negating_twice_change_nothing_but_order() {
         .unwrap();
 }
 
-const ODD_CALLS: &[&str] =
-    &["N7LEM", "W1AW", "WX", "A@B", "SMTP:X@Y", "SMTP:nobody", "@B", "W1AW/4"];
-const ODD_BBSS: &[&str] = &["GB7XYZ", "X@Y", "W1AW"];
+const ODD_CALLS: &[&[u8]] = &[
+    b"N7LEM",
+    b"W1AW",
+    b"WX",
+    b"A@B",
+    b"SMTP:X@Y",
+    b"SMTP:nobody",
+    b"@B",
+    b"W1AW/4",
+    b"\xDC@B",
+    b"\xFF",
+];
+const ODD_BBSS: &[&[u8]] = &[b"GB7XYZ", b"X@Y", b"W1AW", b"X@\xDC"];
 const OPERATORS: &[&str] = &["N7LEM", "W1AW", "VK2DOT"];
 
 fn odd_header() -> impl Strategy<Value = message::New> {
     let station =
         (prop::sample::select(ODD_CALLS), prop::option::of(prop::sample::select(ODD_BBSS)))
-            .prop_map(|(to, at)| urf_mail::message::testing::station(to, at.unwrap_or("")));
+            .prop_map(|(to, at)| urf_mail::message::testing::station(to, at.unwrap_or_default()));
     let email = Just(message::Destination::Email("user@example.com".parse().unwrap()));
     let from = prop_oneof![
         prop::sample::select(ODD_CALLS).prop_map(originator),
@@ -697,16 +708,16 @@ fn evaluate(reader: &Reader, which: &Selection, all: &[Shown]) -> Vec<Shown> {
         }
         Selection::Area(area) => keep_shown(&|m| m.places.iter().any(|p| p.area == *area)),
         Selection::Serial(id) => keep(&|h| h.id == *id),
-        Selection::From(call) => keep(&|h| h.from.is(call)),
-        Selection::To(call) => keep(&|h| h.dst.names(call)),
+        Selection::From(call) => keep(&|h| h.from.is(call.as_bstr())),
+        Selection::To(call) => keep(&|h| h.dst.names(call.as_bstr())),
         Selection::At(bbs) => keep(
-            &|h| matches!(&h.dst, message::Destination::Station { at: Some(at), .. } if at.is_named(bbs)),
+            &|h| matches!(&h.dst, message::Destination::Station { at: Some(at), .. } if at.is_named(bbs.as_bstr())),
         ),
         Selection::Kind(kind) => keep(&|h| h.msg_type == *kind),
         Selection::Status(status) => keep(&|h| h.status() == *status),
         Selection::Bulletins(category) => keep(&|h| {
             h.msg_type == message::Type::Bulletin
-                && category.as_ref().is_none_or(|category| h.dst.names(category))
+                && category.as_ref().is_none_or(|category| h.dst.names(category.as_bstr()))
         }),
         Selection::OlderThan(days) => {
             let before = now - jiff::SignedDuration::from_hours(24 * i64::from(*days));

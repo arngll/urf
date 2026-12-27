@@ -54,9 +54,9 @@ mod tests {
         store.update(&n7lem, wp::Type::Inferred, &info("VK2DOT"), heard).await.unwrap();
 
         run_housekeeping(&store, heard + PROMOTE_THRESHOLD - SignedDuration::from_secs(1)).await;
-        assert_eq!(store.lookup_homebbs(&n7lem).await.unwrap().as_deref(), Some("W1AW"));
+        assert_eq!(store.lookup_homebbs(&n7lem).await.unwrap().as_deref(), Some("W1AW".into()));
 
         run_housekeeping(&store, heard + PROMOTE_THRESHOLD).await;
-        assert_eq!(store.lookup_homebbs(&n7lem).await.unwrap().as_deref(), Some("VK2DOT"));
+        assert_eq!(store.lookup_homebbs(&n7lem).await.unwrap().as_deref(), Some("VK2DOT".into()));
     }
 }

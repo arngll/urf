@@ -1372,10 +1372,10 @@ mod tests {
         let email = received("John.Doe@Example.com", "Hello", "hello");
         assert_eq!(deliver_inbound(&forward, &email, &config(), "user").await, ServerCopy::Delete);
         let stored = stored(&messagesd.stores);
-        let senders: Vec<String> = stored.iter().map(|d| d.from.to_string()).collect();
+        let senders: Vec<_> = stored.iter().map(|d| d.from.to_bstring()).collect();
         assert_eq!(senders, ["SMTP:John.Doe@Example.com"]);
         let reply = message::Destination::from(&stored[0].from);
-        assert_eq!(reply.to_string(), "SMTP:John.Doe@Example.com");
+        assert_eq!(reply.to_bstring(), "SMTP:John.Doe@Example.com");
     }
 
     #[tokio::test]

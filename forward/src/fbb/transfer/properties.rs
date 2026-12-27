@@ -17,7 +17,7 @@ proptest! {
 
     #[test]
     fn transfer_round_trip(
-        title in "[ -~]{0,247}",
+        title in prop::collection::vec(prop_oneof![0x20u8..0x7f, 0x80u8..], 0..=247),
         body in prop::collection::vec(any::<u8>(), 0..4096),
         position in any::<usize>(),
     ) {

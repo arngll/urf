@@ -60,6 +60,8 @@ impl fmt::Display for Address {
 
 #[cfg(test)]
 mod tests {
+    use proptest::prelude::*;
+
     use super::*;
 
     fn address(text: &str) -> Address {
@@ -96,8 +98,39 @@ mod tests {
             "a\u{1b}@x",
             "a@x\u{7}",
             "a@x\u{7f}y",
+            "jos\u{e9}@x",
         ] {
-            assert_eq!(text.parse::<Address>(), Err(NotAnAddress(text.to_owned())), "{text:?}");
+            assert_eq!(text.parse::<Address>(), Err(NotAnAddress(text.into())), "{text:?}");
+        }
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(1024))]
+
+        #[test]
+        fn an_address_reads_back_as_it_is_written(
+            local in "[!-?A-~]{1,12}",
+            domain in "[!-?A-~]{1,12}",
+        ) {
+            let written = format!("{local}@{domain}");
+            let read = Address::parse(written.as_bytes()).unwrap();
+            prop_assert_eq!((read.local(), read.domain()), (&*local, &*domain));
+            prop_assert_eq!(read.to_string(), written);
+        }
+
+        #[test]
+        fn any_octets_are_an_address_or_are_refused(
+            text in prop_oneof![
+                prop::collection::vec(any::<u8>(), 0..12),
+                prop::collection::vec(prop_oneof![0x3eu8..0x43, 0x20u8..0x22, 0x7eu8..0x81], 0..6),
+            ],
+        ) {
+            let parts: Vec<&[u8]> = text.split(|octet| *octet == b'@').collect();
+            let is_an_address = parts.len() == 2
+                && parts.iter().all(|part| {
+                    !part.is_empty() && part.iter().all(|octet| matches!(octet, 0x21..=0x7e))
+                });
+            prop_assert_eq!(Address::parse(&text).is_ok(), is_an_address);
         }
     }
 }

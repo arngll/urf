@@ -399,7 +399,7 @@ mod tests {
         drop(Handle::open(&path).unwrap());
         rusqlite::Connection::open(&path)
             .unwrap()
-            .execute_batch("PRAGMA user_version = 2;")
+            .execute_batch("PRAGMA user_version = 1;")
             .unwrap();
 
         let refused = Handle::open(&path).map(drop).unwrap_err();
@@ -407,7 +407,7 @@ mod tests {
         assert_eq!(
             refused.to_string(),
             format!(
-                "{}: the database has schema version 2, and this program needs version 1",
+                "{}: the database has schema version 1, and this program needs version 2",
                 path.display()
             )
         );

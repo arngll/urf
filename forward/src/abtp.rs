@@ -359,7 +359,7 @@ mod tests {
         assert_eq!(sends(&first).len(), 2, "INIT and one data frame: {first:?}");
         let (kept, back) = receive(&mut inbound, &sends(&first), &Ok(()));
         assert_eq!(kept.len(), 1);
-        assert_eq!(kept[0].bid.as_deref(), Some("1_N7LEM"));
+        assert_eq!(kept[0].bid.as_deref(), Some("1_N7LEM".into()));
         assert_eq!(kept[0].body, &b"first"[..]);
 
         let second = reply(&mut outbound, &back);
