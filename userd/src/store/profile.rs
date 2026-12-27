@@ -450,6 +450,53 @@ mod tests {
         assert_eq!(record.name, "Dan  Cross");
     }
 
+    fn types(store: &Handle, sql: &'static str) -> Vec<String> {
+        store
+            .db
+            .read(move |conn| {
+                Ok::<_, StoreError>(conn.query_row(sql, [], |row| {
+                    (0..row.as_ref().column_count()).map(|column| row.get(column)).collect()
+                })?)
+            })
+            .unwrap()
+    }
+
+    #[test]
+    fn what_a_user_said_is_kept_as_text_in_the_profile_and_in_the_white_pages() {
+        let store = open_memory();
+        let home = message::At::new(b"M\xDCLLER.BY.DEU.EU").unwrap();
+        let said = profile::Change {
+            name: Some(b"Ren\xE9".into()),
+            homebbs: Some(Some(home.clone())),
+            qth: Some(b"M\xFCnchen".into()),
+            zip: Some(b"\xFC8".into()),
+            ..profile::Change::default()
+        };
+        store.change(&who("N7LEM"), said, now()).unwrap();
+
+        let profile = store.get(&who("N7LEM")).unwrap().unwrap();
+        assert_eq!(
+            (profile.name, profile.homebbs, profile.qth, profile.zip),
+            (b"Ren\xE9".into(), Some(home), b"M\xFCnchen".into(), b"\xFC8".into())
+        );
+        assert_eq!(
+            types(
+                &store,
+                "SELECT typeof(name), typeof(homebbs), typeof(qth), typeof(zip) FROM profiles"
+            ),
+            ["text"; 4]
+        );
+        assert_eq!(
+            types(
+                &store,
+                "SELECT typeof(name), typeof(first_homebbs), typeof(second_homebbs), \
+                 typeof(first_qth), typeof(second_qth), typeof(first_zip), typeof(second_zip) \
+                 FROM wp_records"
+            ),
+            ["text"; 7]
+        );
+    }
+
     #[test]
     fn a_profile_is_not_changed_when_the_white_pages_cannot_be() {
         let store = open_memory();
@@ -590,10 +637,9 @@ mod tests {
         store
             .db
             .write(|conn| {
-                Ok::<_, StoreError>(conn.execute(
-                    "UPDATE profiles SET homebbs = CAST('w1aw.ct.usa.noam' AS BLOB)",
-                    [],
-                )?)
+                Ok::<_, StoreError>(
+                    conn.execute("UPDATE profiles SET homebbs = 'w1aw.ct.usa.noam'", [])?,
+                )
             })
             .unwrap();
         assert_eq!(
@@ -601,7 +647,7 @@ mod tests {
             Some("W1AW.CT.USA.NOAM".into())
         );
         store.change(&who("N7LEM"), homed(None), now()).unwrap();
-        let stored: Vec<u8> = store
+        let stored: String = store
             .db
             .read(|conn| {
                 Ok::<_, StoreError>(
@@ -609,7 +655,7 @@ mod tests {
                 )
             })
             .unwrap();
-        assert_eq!(stored, b"");
+        assert_eq!(stored, "");
         assert_eq!(store.lookup_homebbs(&who("N7LEM")).unwrap(), None);
     }
 
@@ -623,7 +669,7 @@ mod tests {
                                N7LEM: homebbs: \"W1 AW\" is not a BBS";
         let store = open_memory();
         store.change(&who("N7LEM"), homed(message::At::new("W1AW")), now()).unwrap();
-        damage(&store, "UPDATE profiles SET homebbs = CAST('W1 AW' AS BLOB)");
+        damage(&store, "UPDATE profiles SET homebbs = 'W1 AW'");
 
         let n7lem = who("N7LEM");
         assert_eq!(store.get(&n7lem).unwrap_err().to_string(), DAMAGED);
@@ -636,7 +682,7 @@ mod tests {
     fn what_is_known_from_a_white_pages_record_whose_home_bbs_is_not_one_is_an_error() {
         let store = open_memory();
         heard(&store, "K1ABC", "Ann", "W1AW");
-        damage(&store, "UPDATE wp_records SET first_homebbs = CAST('W1 AW' AS BLOB)");
+        damage(&store, "UPDATE wp_records SET first_homebbs = 'W1 AW'");
 
         assert_eq!(
             store.known(&who("K1ABC")).unwrap_err().to_string(),

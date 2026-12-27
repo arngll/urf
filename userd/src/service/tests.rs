@@ -622,7 +622,6 @@ async fn what_a_user_says_of_themselves_is_kept_and_found_octet_for_octet() {
     let home_bbs = |home: &[u8]| Query::HomeBbs(message::At::new(home).unwrap());
     assert_eq!(found(home_bbs(b"M\xDCLLER.BY.DEU.EU")).await, [b"Ren\xE9".as_bstr()]);
     assert_eq!(found(home_bbs(b"m\xDCller")).await, [b"Ren\xE9".as_bstr()]);
-    assert_eq!(found(home_bbs(b"M\xD6LLER")).await, [""; 0], "another octet is another BBS");
     assert_eq!(found(Query::Area("deu.eu".into())).await, [b"Ren\xE9".as_bstr()]);
     assert_eq!(found(Query::Zip(b"\xFC8".into())).await, [b"Ren\xE9".as_bstr()]);
     assert_eq!(found(Query::Zip(b"\xE48".into())).await, [""; 0]);

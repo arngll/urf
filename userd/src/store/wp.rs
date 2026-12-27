@@ -580,7 +580,7 @@ mod tests {
         let store = open_store();
         let info = user_info("Dan", "W1AW", "CT", "06117");
         store.update(&call("N7LEM"), wp::Type::User, &info, at(1000)).unwrap();
-        let damage = format!("UPDATE wp_records SET {column} = CAST('W1 AW' AS BLOB)");
+        let damage = format!("UPDATE wp_records SET {column} = 'W1 AW'");
         store.db.write(move |conn| Ok::<_, StoreError>(conn.execute(&damage, [])?)).unwrap();
 
         assert_eq!(
