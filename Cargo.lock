@@ -2773,6 +2773,7 @@ dependencies = [
  "internet-utils",
  "jiff",
  "libc",
+ "messagesd-client",
  "modem-api",
  "packet-api",
  "prost-types",
