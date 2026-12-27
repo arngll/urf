@@ -342,6 +342,19 @@ fn a_smaller_mtu_announced_leaves_room_for_the_header_and_a_larger_one_changes_n
 }
 
 #[test]
+fn the_largest_frame_in_a_mode_leaves_room_for_the_header_in_what_its_framing_carries() {
+    let mac = port_with(PortArngll::default());
+    let largest = |modulation, framing| mac.link(Some(mode(modulation, framing))).largest_frame;
+    assert_eq!(largest(Modulation::Oqpsk, Framing::Ieee802154), 97);
+    assert_eq!(largest(Modulation::Oqpsk, Framing::Il2p), 256);
+    assert_eq!(largest(Modulation::Afsk1200, Framing::Fx25), 256);
+    let (info, says) = beacon_from("N7LEM", Some(200));
+    let _ = mac.hear_beacon(&info, &says, Instant::now());
+    assert_eq!(largest(Modulation::Oqpsk, Framing::Ieee802154), 97);
+    assert_eq!(largest(Modulation::Oqpsk, Framing::Il2p), 172);
+}
+
+#[test]
 fn a_secured_port_believes_only_a_secured_beacon_and_leaves_room_for_security_fields() {
     use protocol::arngll::{KeyId, MicLen, Security};
     let dir = tempfile::tempdir().unwrap();

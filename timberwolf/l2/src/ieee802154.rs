@@ -303,16 +303,13 @@ mod tests {
         let payload = [0u8; 126]; // 126 + 2 = 128 > 127
         let mut wire = [0u8; 256];
         let result = Ieee802154Encoder::encode(&payload, &mut wire);
-        assert!(
-            matches!(result, Err(Ieee802154Error::InvalidLength { len: 128 })),
-            "expected InvalidLength for oversized payload, got {result:?}"
-        );
+        assert_eq!(result, Err(Ieee802154Error::PayloadTooLarge(126)));
     }
 
     #[test]
-    fn encoding_254_bytes_reports_a_length_of_256() {
+    fn encoding_254_bytes_says_how_long_the_payload_is_and_may_be() {
         let error = Ieee802154Encoder::encode(&[0u8; 254], &mut [0u8; 512]).unwrap_err();
-        assert_eq!(error.to_string(), "invalid 802.15.4 length field: 256");
+        assert_eq!(error.to_string(), "payload too large: 254 bytes (max 125)");
     }
 
     #[test]

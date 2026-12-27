@@ -71,7 +71,6 @@ impl Setup {
 
     pub fn over_audio(mut self, mode: Mode) -> Self {
         self.medium = Medium::Audio(mode);
-        self.port_lines = "max-frame-size 178";
         self
     }
 

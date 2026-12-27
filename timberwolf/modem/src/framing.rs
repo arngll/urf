@@ -260,6 +260,22 @@ mod tests {
     }
 
     #[test]
+    fn a_frame_too_long_for_il2p_or_802154_is_refused_with_its_length_and_the_most_they_carry() {
+        let refused =
+            |octets: usize, framing| frame(&vec![0xff; octets], framing, FecLevelBit::Clear);
+        assert!(refused(1023, Framing::Il2p(TrailingCrc::Present)).is_ok());
+        assert_eq!(
+            refused(1024, Framing::Il2p(TrailingCrc::Present)),
+            Err("IL2P encode: payload too large: 1024 bytes (max 1023)".to_owned())
+        );
+        assert!(refused(125, Framing::Ieee802154).is_ok());
+        assert_eq!(
+            refused(126, Framing::Ieee802154),
+            Err("802.15.4 encode: payload too large: 126 bytes (max 125)".to_owned())
+        );
+    }
+
+    #[test]
     fn a_frame_one_octet_too_long_for_the_largest_fx25_block_is_sent_as_hdlc() {
         let payload = packet(220);
         let sent = frame(&payload, Framing::Fx25, FecLevelBit::Clear).unwrap();

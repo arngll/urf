@@ -48,8 +48,12 @@ proptest! {
         let mut wire = vec![0; room];
         match Ieee802154Encoder::encode(&payload, &mut wire) {
             Ok(len) => prop_assert_eq!(len, payload.len() + OVERHEAD),
-            Err(Ieee802154Error::InvalidLength { .. }) => {
-                prop_assert!(payload.is_empty() || payload.len() > LONGEST);
+            Err(Ieee802154Error::InvalidLength { len }) => {
+                prop_assert_eq!((payload.len(), len), (0, 2));
+            }
+            Err(Ieee802154Error::PayloadTooLarge(length)) => {
+                prop_assert_eq!(length, payload.len());
+                prop_assert!(length > LONGEST);
             }
             Err(Ieee802154Error::BufferTooSmall { needed, available }) => {
                 prop_assert_eq!((needed, available), (payload.len() + OVERHEAD, room));

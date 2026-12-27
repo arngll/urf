@@ -534,7 +534,7 @@ fn a_station_with_no_clients_names_no_sessions_socket() {
             "control: unix /run/packetd-control/control.sock",
             "sessions: not served",
             "modem tw: http://127.0.0.1:50051",
-            "port 1 vhf: modem tw channel 2m, AFSK1200 HDLC",
+            "port 1 vhf: modem tw channel 2m, AFSK1200 HDLC, max-frame-size 256",
         ]
     );
 }
@@ -1127,25 +1127,78 @@ fn error_max_frame_size_zero() {
     );
 }
 
+fn max_info_len(modulation: Modulation, framing: Framing, line: &str) -> Result<u16, String> {
+    let radio = format!("modulation \"{modulation}\"\n    framing \"{framing}\"");
+    let written =
+        config_with_ax25(line).replace("modulation \"AFSK1200\"\n    framing \"HDLC\"", &radio);
+    Config::parse(&written)
+        .map(|cfg| cfg.ports["vhf"].ax25.link.max_info_len.get())
+        .map_err(|err| err.to_string())
+}
+
 #[test]
-fn a_port_with_fx25_framing_is_refused_a_max_frame_size_that_may_not_fit_a_block() {
-    let max_info_len = |framing: &str, line: &str| {
-        let framed = format!("framing \"{framing}\"");
-        Config::parse(&config_with_ax25(line).replace("framing \"HDLC\"", &framed))
-            .map(|cfg| cfg.ports["vhf"].ax25.link.max_info_len.get())
-            .map_err(|err| err.to_string())
-    };
-    let refused = |size: u16| {
-        Err(format!(
-            "port \"vhf\" max-frame-size = \"{size}\": an FX.25 block is sure to hold at most 178; set max-frame-size to 178 or less, or a framing other than \"FX25\""
-        ))
-    };
-    assert_eq!(max_info_len("FX25", "max-frame-size 178"), Ok(178));
-    assert_eq!(max_info_len("FX25", "max-frame-size 179"), refused(179));
-    assert_eq!(max_info_len("FX25", ""), refused(256));
-    for framing in ["HDLC", "IL2P", "IL2PC"] {
-        assert_eq!(max_info_len(framing, ""), Ok(256), "{framing}");
+fn a_max_frame_size_that_a_ports_framing_is_not_sure_to_carry_is_refused() {
+    let cases = [
+        (
+            Modulation::Afsk1200,
+            Framing::Fx25,
+            178,
+            "port \"vhf\" max-frame-size = \"179\": FX25 framing is sure to carry at most 178 octets of information",
+        ),
+        (
+            Modulation::Afsk1200,
+            Framing::Il2p,
+            1006,
+            "port \"vhf\" max-frame-size = \"1007\": IL2P framing is sure to carry at most 1006 octets of information",
+        ),
+        (
+            Modulation::Afsk1200,
+            Framing::Il2pc,
+            1006,
+            "port \"vhf\" max-frame-size = \"1007\": IL2PC framing is sure to carry at most 1006 octets of information",
+        ),
+        (
+            Modulation::Oqpsk,
+            Framing::Ieee802154,
+            108,
+            "port \"vhf\" max-frame-size = \"109\": IEEE802154 framing is sure to carry at most 108 octets of information",
+        ),
+    ];
+    for (modulation, framing, most, refusal) in cases {
+        let sized =
+            |size: u16| max_info_len(modulation, framing, &format!("max-frame-size {size}"));
+        assert_eq!(sized(most), Ok(most));
+        assert_eq!(sized(most + 1), Err(refusal.to_owned()));
     }
+    let longest = "max-frame-size 65535";
+    assert_eq!(max_info_len(Modulation::Afsk1200, Framing::Hdlc, longest), Ok(65_535));
+}
+
+#[test]
+fn a_port_with_no_max_frame_size_has_256_or_the_most_its_framing_is_sure_to_carry() {
+    let unset = |modulation, framing| max_info_len(modulation, framing, "");
+    assert_eq!(unset(Modulation::Afsk1200, Framing::Hdlc), Ok(256));
+    assert_eq!(unset(Modulation::Afsk1200, Framing::Fx25), Ok(178));
+    assert_eq!(unset(Modulation::Afsk1200, Framing::Il2p), Ok(256));
+    assert_eq!(unset(Modulation::Afsk1200, Framing::Il2pc), Ok(256));
+    assert_eq!(unset(Modulation::Oqpsk, Framing::Ieee802154), Ok(108));
+}
+
+#[test]
+fn a_port_on_a_wire_has_any_max_frame_size_and_256_with_none() {
+    let on_a_wire = |line: &str| {
+        let wire = config_with_ax25(line)
+            .replace("modulation \"AFSK1200\"\n    framing \"HDLC\"", "rate 64000");
+        Config::parse(&wire).unwrap().summary().pop().unwrap()
+    };
+    assert_eq!(
+        on_a_wire(""),
+        "port 1 vhf: modem tw channel 2m, wire at 64000 bit/s, max-frame-size 256"
+    );
+    assert_eq!(
+        on_a_wire("max-frame-size 65535"),
+        "port 1 vhf: modem tw channel 2m, wire at 64000 bit/s, max-frame-size 65535"
+    );
 }
 
 #[test]

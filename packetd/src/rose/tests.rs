@@ -5063,6 +5063,21 @@ fn a_call_over_a_link_not_yet_heard_from_is_held_to_one_frame_unless_the_neighbo
     assert_eq!(told(&mut reader).last(), Some(&up));
 }
 
+#[test]
+fn a_call_over_a_link_not_yet_up_is_held_to_what_the_framing_of_its_neighbors_mode_carries() {
+    use urf::packet::link::{Framing, Mode, Modulation};
+    let (mut rose, r) = over_vhf_not_yet_reported();
+    let ieee802154 = Mode { modulation: Modulation::Oqpsk, framing: Framing::Ieee802154 };
+    let neighbor = crate::port::Neighbor::sent_to_in(ieee802154);
+    let mac = rose.switch.mac(crate::port::num(1)).unwrap();
+    mac.neighbors_are(std::collections::BTreeMap::from([(r.via.id, neighbor)]));
+    let expected = AcceptedOverVhf {
+        told: connected_with_largest_packet(&r, 105),
+        paclen_in_force: paclen(105),
+    };
+    assert_eq!(accepted_over_vhf(&mut rose, &r, 1000), expected);
+}
+
 fn switched_and_accepted(options: &NeighborOptions) -> (super::Rose, Neighbor, Neighbor) {
     let (mut rose, l, r) = switching_between_with(options);
     l.sends(&mut rose, &call_request(lci(7), "2080123456", "N7LEM"));

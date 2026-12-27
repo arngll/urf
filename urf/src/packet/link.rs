@@ -277,3 +277,39 @@ impl From<Attempt> for v1::Attempt {
         Self { number: attempt.number, of: attempt.of }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sure(framing: Framing, digipeaters: usize) -> [Option<u16>; 2] {
+        [Modulus::Mod8, Modulus::Mod128]
+            .map(|modulus| framing.largest_sure_info(modulus, digipeaters).map(NonZeroU16::get))
+    }
+
+    #[test]
+    fn a_framing_is_sure_to_carry_what_its_header_and_worst_stuffing_leave() {
+        assert_eq!(sure(Framing::Hdlc, 0), [None, None]);
+        assert_eq!(sure(Framing::Fx25, 0), [Some(179), Some(178)]);
+        assert_eq!(sure(Framing::Il2p, 0), [Some(1007), Some(1006)]);
+        assert_eq!(sure(Framing::Il2pc, 0), [Some(1007), Some(1006)]);
+        assert_eq!(sure(Framing::Ieee802154, 0), [Some(109), Some(108)]);
+    }
+
+    #[test]
+    fn each_digipeater_takes_seven_octets_of_the_information() {
+        assert_eq!(sure(Framing::Hdlc, 8), [None, None]);
+        assert_eq!(sure(Framing::Fx25, 1), [Some(172), Some(171)]);
+        assert_eq!(sure(Framing::Il2pc, 2), [Some(993), Some(992)]);
+        assert_eq!(sure(Framing::Ieee802154, 8), [Some(53), Some(52)]);
+    }
+
+    #[test]
+    fn a_frame_too_long_for_fx25_goes_as_hdlc_and_il2p_and_802154_carry_no_longer_one() {
+        assert_eq!(Framing::Hdlc.longest_frame(), None);
+        assert_eq!(Framing::Fx25.longest_frame(), None);
+        assert_eq!(Framing::Il2p.longest_frame(), Some(1023));
+        assert_eq!(Framing::Il2pc.longest_frame(), Some(1023));
+        assert_eq!(Framing::Ieee802154.longest_frame(), Some(125));
+    }
+}

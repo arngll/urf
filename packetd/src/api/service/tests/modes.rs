@@ -168,6 +168,25 @@ async fn what_a_port_comes_to_offer_may_be_named_by_a_call_and_by_a_packet() {
 }
 
 #[tokio::test]
+async fn a_packet_longer_than_the_framing_of_its_mode_carries_is_refused() {
+    let station = station();
+    let client = station.registered().await;
+    let ieee802154 = Mode { modulation: Modulation::Oqpsk, framing: Framing::Ieee802154 };
+    station.switch.modem_lists(VHF, vec![ieee802154]);
+    let _bound = station.bind_ax25(&client, ax25("KZ2X-9")).await.unwrap();
+    let of = |octets: usize, mode| ax25::wire::Send {
+        info: Bytes::from(vec![0; octets]),
+        mode,
+        ..packets::packet("KZ2X-9", "QST", b"")
+    };
+    let refused = station.sends_ui(&client, of(98, Some(ieee802154))).await.unwrap_err();
+    let why = "ax25.info: 98 bytes is more than the 97 of a frame on vhf";
+    assert_eq!((reason(&refused), refused.message()), (ErrorReason::Malformed, why));
+    station.sends_ui(&client, of(97, Some(ieee802154))).await.unwrap();
+    station.sends_ui(&client, of(256, None)).await.unwrap();
+}
+
+#[tokio::test]
 async fn a_beacon_announcing_a_smaller_mtu_is_told_of_and_bounds_what_is_sent() {
     use protocol::arngll::beacon::{Beacon, Param};
     let station = station();

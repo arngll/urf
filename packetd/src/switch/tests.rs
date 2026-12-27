@@ -3277,6 +3277,23 @@ fn a_link_placed_takes_its_first_hops_mode_and_reckons_t1_from_its_rate() {
 }
 
 #[test]
+fn a_link_in_a_mode_of_its_own_asks_for_no_longer_an_i_field_than_that_framing_carries() {
+    let (handle, mgmt_rx, _port_rx) = test_handle_with_digipeat("NJ7P", &[]);
+    let n1 = |local: &str, via: &[&str], given: Mode| {
+        let via = via.iter().map(|hop| id(hop)).collect();
+        let key = LinkKey::between(VHF, "W1AW", local);
+        let _session = handle.dial(key, via, Some(given), &[], IfLinked::Ride).unwrap();
+        born(&mgmt_rx).link_params.params.max_info_len()
+    };
+    let ieee802154 = Mode { modulation: Modulation::Oqpsk, framing: Framing::Ieee802154 };
+    assert_eq!(n1("KZ2X-1", &[], ieee802154), 108);
+    assert_eq!(n1("KZ2X-2", &["K1ABC"], ieee802154), 101);
+    assert_eq!(n1("KZ2X-3", &["K1ABC", "RELAY"], ieee802154), 94);
+    assert_eq!(n1("KZ2X-4", &["K1ABC"], IL2P), 256);
+    assert_eq!(n1("KZ2X-5", &[], FX25), 256);
+}
+
+#[test]
 fn the_monitor_reads_a_links_frames_by_the_modulus_it_numbers_them_by_each_way() {
     use urf::monitor::wire::Frame as Seen;
     let (handle, _mgmt_rx, _port_rx) = test_handle_with_digipeat("NJ7P", &[]);
