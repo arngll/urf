@@ -2525,7 +2525,8 @@ fn what_layer_3_wrote_and_the_peer_had_not_acknowledged_goes_again_when_the_link
     link.hears(&sabm_frame());
     assert_eq!(link.sent(), again);
     assert_eq!(link.text.try_recv(), Some(Received::Reset(Reset::Remote)));
-    assert_eq!((link.netrom.try_recv(), link.rose.try_recv()), (None, None));
+    assert_eq!(rest(&mut link.netrom), [Received::Reset(Reset::Remote)]);
+    assert_eq!(rest(&mut link.rose), [Received::Reset(Reset::Remote)]);
     link.hears(&peer_says(SupervisoryKind::Rr, 2));
     link.hears(&sabm_frame());
     assert_eq!(link.sent(), vec![], "acknowledged on the new link");
@@ -2535,7 +2536,8 @@ fn what_layer_3_wrote_and_the_peer_had_not_acknowledged_goes_again_when_the_link
     assert_eq!(link.sent(), vec![]);
     link.hears_response(Unnumbered::Ua);
     assert_eq!(link.sent(), again);
-    assert_eq!((link.netrom.try_recv(), link.rose.try_recv()), (None, None));
+    assert_eq!(rest(&mut link.netrom), [Received::Reset(Reset::FrameReject)]);
+    assert_eq!(rest(&mut link.rose), [Received::Reset(Reset::FrameReject)]);
 }
 
 fn segment(header: &[u8], data: &[u8]) -> (Pid, Bytes) {
