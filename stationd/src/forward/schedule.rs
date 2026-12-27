@@ -45,7 +45,7 @@ pub(crate) fn spawn(setup: Setup, cancel: &CancellationToken) {
 async fn housekeep(forward: Handle, mut ticks: Ticks) {
     while ticks.next().await {
         match forward.run_housekeeping().await {
-            Ok(HousekeepingResult { expired: 0, purged: 0, bids_removed: 0, .. }) => {}
+            Ok(result) if result == HousekeepingResult::default() => {}
             Ok(result) => log::info!("Housekeeping: {result}"),
             Err(e) => log::error!("Housekeeping: {e}"),
         }

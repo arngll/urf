@@ -110,7 +110,10 @@ impl Commands for SysopCommands {
             }
             Self::Maintenance => {
                 Ok(Evaluated::text(match context.forward.run_housekeeping().await {
-                    Ok(stats) => format!("Housekeeping complete: {stats}\n"),
+                    Ok(stats) if stats.is_complete() => {
+                        format!("Housekeeping complete: {stats}\n")
+                    }
+                    Ok(stats) => format!("Housekeeping incomplete: {stats}\n"),
                     Err(e) => format!("Housekeeping error: {e}\n"),
                 }))
             }

@@ -25,7 +25,7 @@ use crate::routing;
 use crate::store::{self, message as message_store};
 use crate::sysop::Hold;
 use messagesd_client::delivery::{Accepted, Unsent};
-use messagesd_client::forward::{Decision, HousekeepingResult, Partner};
+use messagesd_client::forward::{Decision, Expired, HousekeepingResult, Partner, Removed};
 use urf::station;
 use urf_config::FilterResult;
 use urf_config::ForwardRemoteConfig;
@@ -292,45 +292,38 @@ impl Forwarding {
         store: &message_store::Handle,
         now: Timestamp,
     ) -> HousekeepingResult {
-        let mut result = HousekeepingResult::default();
+        let result = HousekeepingResult {
+            // 1. Find and kill expired messages
+            expired: done("killing the expired messages", self.expire(store, now)),
+            // 2. Purge killed messages (removes headers + body files + send_queue entries)
+            // 3. Expire old BIDs
+            removed: done("purge and expiry", self.remove(store, now)),
+        };
 
-        // 1. Find and kill expired messages
-        match store.expired(&housekeeping::lifetimes(&self.lifetimes, now)) {
-            Ok(expired) => {
-                let Expiry { ids, non_delivery_reports } = housekeeping::expire(&expired, now);
-                let killed = ids.len();
-                let reported = non_delivery_reports.len();
-                match store.kill_and_report(ids, non_delivery_reports) {
-                    Ok(()) => {
-                        result.expired = killed;
-                        result.non_delivery_reports = reported;
-                    }
-                    Err(e) => log::warn!("Housekeeping: killing {killed} expired messages: {e}"),
-                }
-            }
-            Err(e) => {
-                log::warn!("Housekeeping: reading the expired messages: {e}");
-            }
-        }
-
-        // 2. Purge killed messages (removes headers + body files + send_queue entries)
-        // 3. Expire old BIDs
-        match store.run_housekeeping(housekeeping::days(self.lifetimes.bid), now) {
-            Ok((purged, expired)) => {
-                result.purged = purged.len();
-                result.bids_removed = expired;
-            }
-            Err(e) => log::warn!("Housekeeping: purge and expiry failed: {e}"),
-        }
-
-        let left = store.traffic().unwrap_or_default();
-        let said = format!("{result}\n\n{}", housekeeping::generate_traffic_report(&left));
-        let (notice, text) = self.rules.sysop.housekeeping(&said, now);
+        let left = housekeeping::generate_traffic_report(&store.traffic());
+        let (notice, text) = self.rules.sysop.housekeeping(&format!("{result}\n\n{left}"), now);
         if let Err(e) = store.create_message(notice, &text) {
             log::warn!("Housekeeping: report to the sysop: {e}");
         }
 
         result
+    }
+
+    fn expire(
+        &self,
+        store: &message_store::Handle,
+        now: Timestamp,
+    ) -> Result<Expired, store::Error> {
+        let expired = store.expired(&housekeeping::lifetimes(&self.lifetimes, now))?;
+        let Expiry { ids, non_delivery_reports } = housekeeping::expire(&expired, now);
+        let did = Expired { messages: ids.len(), non_delivery_reports: non_delivery_reports.len() };
+        store.kill_and_report(ids, non_delivery_reports)?;
+        Ok(did)
+    }
+
+    fn remove(&self, store: &message_store::Handle, now: Timestamp) -> Result<Removed, StoreError> {
+        let (purged, bids) = store.run_housekeeping(housekeeping::days(self.lifetimes.bid), now)?;
+        Ok(Removed { messages: purged.len(), bids })
     }
 
     // --- Display commands (FWD QUEUE / FWD SHOW) ---
@@ -373,6 +366,13 @@ impl Forwarding {
     pub(crate) fn remote_config(&self, remote: &station::Id) -> Option<&Arc<ForwardRemoteConfig>> {
         self.find(remote).map(|partner| &partner.config)
     }
+}
+
+fn done<T, E: std::fmt::Display>(step: &str, result: Result<T, E>) -> Result<T, String> {
+    result.map_err(|e| {
+        log::warn!("Housekeeping: {step}: {e}");
+        e.to_string()
+    })
 }
 
 fn proposed(message: &proposal::Message) -> filters::Message<'_> {

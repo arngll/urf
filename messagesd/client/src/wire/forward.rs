@@ -20,7 +20,8 @@ use super::{
 };
 use crate::delivery::{Accepted, Addressed, Unsent};
 use crate::forward::{
-    Called, Decision, HousekeepingResult, Partner, Queued, Queuing, Rejection, Unsendable,
+    Called, Decision, Expired, HousekeepingResult, Partner, Queued, Queuing, Rejection, Removed,
+    Unsendable,
 };
 use crate::fwd_history::Outcome;
 use crate::{LARGEST, Refusal};
@@ -367,24 +368,43 @@ pub fn read_session_ended(request: v1::EndSessionRequest) -> Result<Ended, Malfo
     })
 }
 
-pub fn housekept(result: &HousekeepingResult) -> v1::RunHousekeepingReply {
-    v1::RunHousekeepingReply {
-        expired: count(result.expired),
-        purged: count(result.purged),
-        bids_removed: count(result.bids_removed),
-        non_delivery_reports: count(result.non_delivery_reports),
-    }
+pub fn housekept(result: HousekeepingResult) -> v1::RunHousekeepingReply {
+    use v1::run_housekeeping_reply::{Expiry, Removal};
+    let expiry = match result.expired {
+        Ok(Expired { messages, non_delivery_reports }) => Expiry::Expired(v1::Expired {
+            messages: count(messages),
+            non_delivery_reports: count(non_delivery_reports),
+        }),
+        Err(why) => Expiry::NotExpired(why),
+    };
+    let removal = match result.removed {
+        Ok(Removed { messages, bids }) => {
+            Removal::Removed(v1::Removed { messages: count(messages), bids: count(bids) })
+        }
+        Err(why) => Removal::NotRemoved(why),
+    };
+    v1::RunHousekeepingReply { expiry: Some(expiry), removal: Some(removal) }
 }
 
 pub(crate) fn read_housekept(
-    reply: &v1::RunHousekeepingReply,
+    reply: v1::RunHousekeepingReply,
 ) -> Result<HousekeepingResult, Malformed> {
-    Ok(HousekeepingResult {
-        expired: read_count("expired", reply.expired)?,
-        purged: read_count("purged", reply.purged)?,
-        bids_removed: read_count("bids_removed", reply.bids_removed)?,
-        non_delivery_reports: read_count("non_delivery_reports", reply.non_delivery_reports)?,
-    })
+    use v1::run_housekeeping_reply::{Expiry, Removal};
+    let expired = match reply.expiry.ok_or_else(|| Malformed::absent("expiry"))? {
+        Expiry::Expired(v1::Expired { messages, non_delivery_reports }) => Ok(Expired {
+            messages: read_count("expired.messages", messages)?,
+            non_delivery_reports: read_count("expired.non_delivery_reports", non_delivery_reports)?,
+        }),
+        Expiry::NotExpired(why) => Err(why),
+    };
+    let removed = match reply.removal.ok_or_else(|| Malformed::absent("removal"))? {
+        Removal::Removed(v1::Removed { messages, bids }) => Ok(Removed {
+            messages: read_count("removed.messages", messages)?,
+            bids: read_count("removed.bids", bids)?,
+        }),
+        Removal::NotRemoved(why) => Err(why),
+    };
+    Ok(HousekeepingResult { expired, removed })
 }
 
 pub fn called(called: Called) -> v1::ForwardNowReply {

@@ -5,7 +5,6 @@ use crate::test_util::{forwarding_to, stores_at};
 use bytes::Bytes;
 use jiff::SignedDuration;
 use messagesd_client::Refusal;
-use messagesd_client::forward::{Expired, Removed};
 use std::time::Duration;
 use tempfile::TempDir;
 use urf::station;

@@ -73,6 +73,12 @@ messages are killed and the reports stored in one transaction.  If it
 fails, no message is killed and no report is sent, and the next run
 starts over with the same messages.
 
+A run has two steps, killing what has expired and removing what was killed
+together with the old BIDs, and the second is done even if the first fails.
+The sysop's report and the answer to `MAINT` say of each step what it did, or
+that it was not done and why.  A step that failed is never given as a count
+of zero.
+
 A message's age counts from times that the station itself recorded, never
 from a date its sender gave.  A message that is newer than the present
 time therefore means that the station's clock has gone back, as it does

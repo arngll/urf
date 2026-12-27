@@ -7,14 +7,20 @@
 
 use bstr::BString;
 use jiff::{SignedDuration, Timestamp};
+use messagesd_client::message::Traffic;
 use urf_config::{LifetimeOverride, Lifetimes};
 use urf_mail::message;
+use urf_store::StoreError;
 
 use crate::store::message as message_store;
 use crate::sysop;
 
 /// Generate a traffic report showing per-type message counts.
-pub(crate) fn generate_traffic_report(traffic: &messagesd_client::message::Traffic) -> String {
+pub(crate) fn generate_traffic_report(traffic: &Result<Traffic, StoreError>) -> String {
+    let traffic = match traffic {
+        Ok(traffic) => traffic,
+        Err(e) => return format!("Traffic Report:\n  not known: {e}\n"),
+    };
     format!(
         "Traffic Report:\n  Personal: {}\n  Bulletins: {}\n  Traffic: {}\n  Held: {}\n  Killed: {}\n  Total: {}\n",
         traffic.personal,

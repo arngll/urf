@@ -634,10 +634,24 @@ message RerouteReply {
 message RunHousekeepingRequest {}
 
 message RunHousekeepingReply {
-  uint64 expired = 1;
-  uint64 purged = 2;
-  uint64 bids_removed = 3;
-  uint64 non_delivery_reports = 4;
+  oneof expiry {
+    Expired expired = 1;
+    string not_expired = 2;
+  }
+  oneof removal {
+    Removed removed = 3;
+    string not_removed = 4;
+  }
+}
+
+message Expired {
+  uint64 messages = 1;
+  uint64 non_delivery_reports = 2;
+}
+
+message Removed {
+  uint64 messages = 1;
+  uint64 bids = 2;
 }
 
 message ListPartnersRequest {}

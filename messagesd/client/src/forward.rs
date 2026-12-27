@@ -133,21 +133,48 @@ impl From<Error> for Rejection {
 }
 
 /// Results of a housekeeping run.
-#[derive(Debug, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HousekeepingResult {
-    pub expired: usize,
-    pub purged: usize,
-    pub bids_removed: usize,
+    pub expired: Result<Expired, String>,
+    pub removed: Result<Removed, String>,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Expired {
+    pub messages: usize,
     pub non_delivery_reports: usize,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Removed {
+    pub messages: usize,
+    pub bids: usize,
+}
+
+impl HousekeepingResult {
+    pub fn is_complete(&self) -> bool {
+        self.expired.is_ok() && self.removed.is_ok()
+    }
+}
+
+impl Default for HousekeepingResult {
+    fn default() -> Self {
+        Self { expired: Ok(Expired::default()), removed: Ok(Removed::default()) }
+    }
 }
 
 impl std::fmt::Display for HousekeepingResult {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(
-            f,
-            "expired={}, purged={}, bids_removed={}, ndr={}",
-            self.expired, self.purged, self.bids_removed, self.non_delivery_reports,
-        )
+        match &self.expired {
+            Ok(Expired { messages, non_delivery_reports }) => {
+                write!(f, "expired={messages}, ndr={non_delivery_reports}, ")?;
+            }
+            Err(why) => write!(f, "expired messages not killed ({why}), ")?,
+        }
+        match &self.removed {
+            Ok(Removed { messages, bids }) => write!(f, "purged={messages}, bids_removed={bids}"),
+            Err(why) => write!(f, "killed messages and old BIDs not removed ({why})"),
+        }
     }
 }
 
@@ -311,7 +338,7 @@ impl Handle {
         let asked =
             self.calls.ask_without_limit(async move { client.run_housekeeping(request).await });
         let reply = asked.await.map_err(wire::failed)?;
-        wire::replied(codec::read_housekept(reply.get_ref()))
+        wire::replied(codec::read_housekept(reply.into_inner()))
     }
 
     pub async fn partners(&self) -> Result<Vec<Partner>, Error> {

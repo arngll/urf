@@ -95,7 +95,7 @@ impl v1::forward_server::Forward for Forward {
         _: Request<v1::RunHousekeepingRequest>,
     ) -> Result<Response<v1::RunHousekeepingReply>, Status> {
         let result = self.handle.run_housekeeping().await.map_err(|e| refused(&e))?;
-        Ok(Response::new(codec::housekept(&result)))
+        Ok(Response::new(codec::housekept(result)))
     }
 
     async fn list_partners(
