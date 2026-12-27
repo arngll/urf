@@ -36,6 +36,7 @@ pub(super) struct TestBbs {
     forward: messagesd_client::forward::Handle,
     users: userd_client::Client,
     config: BbsConfig,
+    now: jiff::Timestamp,
 }
 
 impl TestBbs {
@@ -61,7 +62,12 @@ impl TestBbs {
             traffic: client.traffic,
             users,
             config: BbsConfig::default(),
+            now: urf_mail::message::testing::NOW,
         }
+    }
+
+    fn on(day: &str) -> Self {
+        Self { now: format!("{day}T12:00:00Z").parse().unwrap(), ..Self::new() }
     }
 
     fn configured(config: BbsConfig) -> Self {
@@ -70,7 +76,7 @@ impl TestBbs {
 
     fn mail(&self) -> MailHandles {
         MailHandles {
-            clock: urf::time::Clock::fixed(urf_mail::message::testing::NOW),
+            clock: urf::time::Clock::fixed(self.now),
             messages: self.messages.clone(),
             profiles: self.users.profiles.clone(),
             forward: self.forward.clone(),
@@ -553,17 +559,25 @@ async fn date_is_today_or_so_many_days_from_it_and_a_selection_takes_it() {
 }
 
 #[tokio::test]
-async fn since_without_a_year_uses_the_bbs_clock() {
-    let mut ui = make_text_ui();
-    compose(&mut ui, "/N7LEM/SENT/1", "VK2DOT", "Test", "body").await;
-    assert_eq!(
-        say(&mut ui, "l [since 0101]").await,
-        said(concat!(
-            "   ID Typ Stat From       To         Subject\n",
-            "    1 P   N    N7LEM      VK2DOT     Test\n",
-        ))
-    );
-    assert_eq!(say(&mut ui, "l [since 1231]").await, said("No messages.\n"));
+async fn since_christmas_lists_in_january_the_messages_since_last_christmas() {
+    let t = TestBbs::on("2024-01-10");
+    for (subject, created) in [
+        ("Advent", "2023-12-24T12:00:00Z"),
+        ("Christmas", "2023-12-25T12:00:00Z"),
+        ("New Year", "2024-01-01T12:00:00Z"),
+    ] {
+        let created = created.parse().unwrap();
+        let new =
+            message::testing::new_message(message::Type::Bulletin, "W1AW", "ALL", subject, created);
+        t.stores.messages.create_message(new, "body").unwrap();
+    }
+    let mut ui = t.ui("N7LEM");
+    let header = "   ID Typ Stat From       To         Subject\n";
+    let christmas = "    2 B   N    W1AW       ALL        Christmas\n";
+    let new_year = "    3 B   N    W1AW       ALL        New Year\n";
+    assert_eq!(say(&mut ui, "L [SINCE 1225]").await, said([header, christmas, new_year].concat()));
+    assert_eq!(say(&mut ui, "L [SINCE 0101]").await, said([header, new_year].concat()));
+    assert_eq!(say(&mut ui, "L [SINCE 20241225]").await, said("No messages.\n"));
 }
 
 #[tokio::test]

@@ -288,10 +288,30 @@ async fn a_report_covers_the_month_so_far_or_the_days_that_are_named() {
     n7lem
         .says("REPORT 20231001 1031", &[october, waiting, &received(1), nothing_done].concat())
         .await;
-    n7lem.says("REPORT 1115", "The first day is after the last.\n").await;
+    n7lem.says("REPORT 20231115", "The first day is after the last.\n").await;
+    n7lem.says("REPORT 1101 1115", "The first day is after the last.\n").await;
     n7lem
         .says("REPORT 1131", "*** REPORT: first takes a date, MMDD or YYYYMMDD, not \"1131\"\n")
         .await;
+}
+
+#[tokio::test]
+async fn a_day_without_a_year_is_the_latest_such_day_not_after_today() {
+    for (today, typed, first) in [
+        ("2024-01-10", "1225", "2023-12-25"),
+        ("2024-01-10", "0110", "2024-01-10"),
+        ("2024-01-10", "0111", "2023-01-11"),
+        ("2024-01-10", "0101", "2024-01-01"),
+        ("2024-02-29", "0229", "2024-02-29"),
+        ("2026-12-27", "0229", "2024-02-29"),
+        ("2104-02-28", "0229", "2096-02-29"),
+    ] {
+        let t = TestBbs::on(today);
+        let report = say(&mut t.ui("N7LEM"), format!("REPORT {typed}")).await;
+        let [Response::Output(report)] = &report[..] else { panic!("{report:?}") };
+        let heading = report.lines().next().unwrap().as_bstr();
+        assert_eq!(heading, format!("Traffic from {first} to {today} UTC"));
+    }
 }
 
 #[tokio::test]
