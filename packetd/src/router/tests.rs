@@ -3083,3 +3083,19 @@ fn a_circuit_answered_with_a_t1_of_two_seconds_sends_again_after_two_seconds() {
     assert!(router.step(Picked::Nothing, start + Duration::from_secs(2)));
     assert_eq!(opcodes_sent(&link), [Opcode::Information]);
 }
+
+#[test]
+fn a_node_that_a_slower_round_trip_puts_past_our_time_limit_is_sent_no_more_frames() {
+    let Inp3Router { mut router, _frames, _listening } = inp3_router(400);
+    let (a, to_a) = asks_for_inp3(&mut router, "K1ABC", "$N");
+    let (_b, to_b) = asks_for_inp3(&mut router, "K7ABC", "$N");
+    let sent = netrom_frames(&to_a);
+    let ours = sent.iter().find(|data| reflection_of_its_own_rtt(id("NJ7P-1"), data));
+    let ours = ours.expect("our RTT message").to_vec();
+    hears(&mut router, a, way_to_w1aw(1, 8_990).encode(), None);
+    assert!(goes_by(&mut router, "W1AW", &to_a));
+    assert_eq!(told_within_10_s(&mut router, &to_b), [way_to_w1aw(2, 8_991)]);
+    hears(&mut router, a, ours, None);
+    assert!(!goes_by(&mut router, "W1AW", &to_a));
+    assert_eq!(told_within_10_s(&mut router, &to_b), [way_to_w1aw(31, 60_000)]);
+}
