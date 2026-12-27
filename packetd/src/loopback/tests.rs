@@ -251,6 +251,24 @@ fn one_end_hanging_up_takes_the_other_down() {
 }
 
 #[test]
+fn an_end_that_asked_to_disconnect_is_told_whether_the_other_left_something_it_wrote() {
+    let end = || {
+        let (attachment, session) = session::attach();
+        (End::new::<urf::ax25::wire::Setting>(attachment, &[]), session)
+    };
+    for (writes, closed) in [(true, Closed::Unacknowledged), (false, Closed::Normal)] {
+        let ((mut a, caller), (mut b, callee)) = (end(), end());
+        if writes {
+            caller.send(Pid::NoLayer3, Bytes::from_static(b"73")).unwrap();
+        }
+        caller.disconnect().unwrap();
+        callee.disconnect().unwrap();
+        let goodbye = b.attachment.requests().recv();
+        assert_eq!(carry(goodbye, &mut b, &mut a), Some(closed));
+    }
+}
+
+#[test]
 fn an_end_that_goes_without_hanging_up_takes_the_other_down() {
     let ((mut caller, _to_callee), callee) = connected();
 

@@ -3844,6 +3844,27 @@ fn a_peer_with_no_link_to_us_resets_a_session_whose_text_never_went_out() {
 }
 
 #[test]
+fn a_peer_with_no_link_to_us_resets_a_session_whose_text_the_link_had_not_taken() {
+    let (mut lt, frame_tx, _port_rx, mut session) = connected_with_session();
+    session.send(Pid::NoLayer3, Bytes::from_static(b"greeting")).unwrap();
+    answers(&mut lt, &frame_tx, Unnumbered::Dm);
+    assert_eq!(rest(&mut session), [up(), Received::Closed(Closed::Reset)]);
+}
+
+#[test]
+fn a_peer_with_no_link_to_us_resets_only_the_circuit_it_owes_an_acknowledgment() {
+    for says in [SupervisoryKind::Rr, SupervisoryKind::Rnr] {
+        let (mut lt, frame_tx, _port_rx, [mut text, mut circuit]) = beside_a_pid_circuit();
+        deliver(&mut lt, &frame_tx, &peer_says(says, 0));
+        text.send(Pid::NoLayer3, Bytes::from_static(b"greeting")).unwrap();
+        stepped(&mut lt, Instant::now());
+        answers(&mut lt, &frame_tx, Unnumbered::Dm);
+        assert_eq!(rest(&mut text), [Received::Closed(Closed::Reset)]);
+        assert_eq!(rest(&mut circuit), [Received::Closed(Closed::DmAllAcknowledged)]);
+    }
+}
+
+#[test]
 fn a_call_through_a_digipeater_is_addressed_through_it() {
     let key: LinkKey = LinkKey::between(port::num(1), "N7LEM", "NJ7P");
     let (attachment, mut session) = session::attach();
