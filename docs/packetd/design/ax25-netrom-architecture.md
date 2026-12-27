@@ -1058,6 +1058,15 @@ wrote that the send window had not taken, because the far end was busy
 or the window was full: that never went out at all.  A DM says nothing
 of what the far end had left to send, and neither does a DISC.
 
+A DISC from the far end discards what this end had sent and it had not
+acknowledged.  A circuit that had not asked to disconnect is told that
+the far end did, whatever was owed.  A circuit that had asked is waiting
+to learn whether the far end took what it wrote, so it is told
+`Unacknowledged` if any of its writes was unacknowledged, unsent, or
+still in its queue, and `Normal` if none was (urf-knn.68.493).  Each
+circuit on the link is answered for its own writes.  NET/ROM has the
+same rule, and both take it from `session::Attachment::hung_up_on`.
+
 Because the retry count starts over only when everything is
 acknowledged, a link can be given up on although nothing was lost.  A
 sender that keeps writing during recovery may have a new I frame cross
@@ -4118,9 +4127,10 @@ why: `Timeout`, `Idle` and `Reset` as such, `CutOff` as `LinkFailure`, the
 rest as `Normal`, except while packetd is stopping (see Shutdown, below).
 A session that has asked to disconnect, and whose circuit the far end
 ends before it has acknowledged all of the session's data, hears
-`Unacknowledged`, and the client is told `DISCONNECTED`.  So `SHUTDOWN`
-says that the far end acknowledged everything, whichever end hung up
-first (urf-knn.68.464).  The router takes a
+`Unacknowledged` by the rule an AX.25 link follows at a DISC, and the
+client is told `DISCONNECTED`.  So `SHUTDOWN` says that the far end
+acknowledged everything, whichever end hung up first
+(urf-knn.68.464).  The router takes a
 circuit's session's writes only while the circuit has fewer than 8
 pieces waiting for its window.
 
@@ -5735,6 +5745,8 @@ call's queue, so if it waited for a place there it would wait forever.
 
 `Closed` says which way the link went where the far end can tell them
 apart: `Normal` for its DISC, or for a call it refused with DM;
+`Unacknowledged` for its DISC or DISCONNECT REQUEST when the session had
+asked to disconnect and was still owed an acknowledgment;
 `DmAllAcknowledged` for a DM on a link that was up with everything the
 session wrote sent and acknowledged; `Reset` for a DM with something
 unacknowledged or not yet sent, a SABME this end does not speak, or a

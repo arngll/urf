@@ -414,6 +414,10 @@ pub(crate) struct Slot {
 }
 
 impl Asked {
+    fn is_data(&self) -> bool {
+        matches!(self.request, Request::Data { .. })
+    }
+
     pub(crate) fn text(&self) -> Option<&Bytes> {
         match &self.request {
             Request::Data { pid: Pid::NoLayer3, data } => Some(data),
@@ -574,6 +578,14 @@ impl Attachment {
 
     pub(crate) fn leaving(&self) -> bool {
         self.leaving.asked() || self.gone()
+    }
+
+    pub(crate) fn hung_up_on(&self, unacknowledged: bool) -> Closed {
+        if self.leaving() && (unacknowledged || self.take_waiting().iter().any(Asked::is_data)) {
+            Closed::Unacknowledged
+        } else {
+            Closed::Normal
+        }
     }
 
     /// Tell the session the link is gone.

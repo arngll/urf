@@ -2491,7 +2491,7 @@ impl LinkThread {
             }
             Indication::Disconnect { remote: ref r } => {
                 info!(port = %self.port_name, %r, %local, "link disconnected");
-                self.close_session(session::Closed::Normal);
+                self.close_each(|session, unacknowledged| session.hung_up_on(unacknowledged));
             }
             Indication::ConnectRefused => {
                 info!(
@@ -2596,6 +2596,11 @@ impl LinkThread {
     /// Tell the session, and the router, the link is down, once: the
     /// session after what it has not yet read.
     fn close_session(&mut self, why: session::Closed) {
+        self.close_each(|_, _| why);
+    }
+
+    fn close_each(&mut self, why: impl Fn(&session::Attachment, bool) -> session::Closed) {
+        let why = |by, user: &User, queued: &Queued| why(&user.end, queued.any_from(by));
         self.report_figures();
         self.figures = session::Figures::default();
         self.cut_short();
@@ -2603,12 +2608,17 @@ impl LinkThread {
         let text = self.session.take();
         self.leave_if_finished();
         if let Some(text) = text {
+            let why = why(Writer::Text, &text, &self.queued);
             text.end.finish(unread.into(), why);
         }
-        for owner in self.owners.iter_mut().filter_map(Option::take) {
-            owner.end.send_closed(why);
+        for owner in Owner::ALL {
+            if let Some(user) = self.owners[owner as usize].take() {
+                let why = why(Writer::Layer3(owner), &user, &self.queued);
+                user.end.send_closed(why);
+            }
         }
-        for circuit in std::mem::take(&mut self.circuits).into_values() {
+        for (pid, circuit) in std::mem::take(&mut self.circuits) {
+            let why = why(Writer::Client(pid), &circuit.user, &self.queued);
             circuit.close(why);
         }
         // Nothing left to send it to.

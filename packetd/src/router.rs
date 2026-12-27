@@ -1409,14 +1409,12 @@ impl Router {
                         transport::Closed::Timeout => session::Closed::Timeout,
                         transport::Closed::Idle => session::Closed::Idle,
                         transport::Closed::Reset => session::Closed::Reset,
-                        transport::Closed::Unacknowledged if self.is_leaving(id) => {
-                            session::Closed::Unacknowledged
-                        }
+                        transport::Closed::Peer => self.hung_up_on(id, false),
+                        transport::Closed::Unacknowledged => self.hung_up_on(id, true),
                         transport::Closed::CutOff => session::Closed::LinkFailure,
-                        transport::Closed::Refused
-                        | transport::Closed::Peer
-                        | transport::Closed::Unacknowledged
-                        | transport::Closed::Local => session::Closed::Normal,
+                        transport::Closed::Refused | transport::Closed::Local => {
+                            session::Closed::Normal
+                        }
                     };
                     self.holding.abandon(id, why);
                     self.session_closed(id, why);
@@ -1426,9 +1424,9 @@ impl Router {
         self.settle(id);
     }
 
-    fn is_leaving(&self, id: CircuitId) -> bool {
+    fn hung_up_on(&self, id: CircuitId, unacknowledged: bool) -> session::Closed {
         let attachment = self.served.get(&id).and_then(Served::attachment);
-        attachment.is_some_and(session::Attachment::leaving)
+        attachment.map_or(session::Closed::Normal, |session| session.hung_up_on(unacknowledged))
     }
 
     fn report_figures(&mut self, id: CircuitId, effects: &Effects) {
