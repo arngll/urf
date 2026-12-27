@@ -1112,7 +1112,7 @@ fn a_circuit_a_late_copy_of_our_request_made_is_ended_when_it_acknowledges_the_r
     let ends_it = TransportHeader::new(second.index, second.id, 0, 0, Opcode::DisconnectRequest);
     assert_eq!(
         at_the_caller(&mut calling, &accepted.transmit[0]),
-        Demuxed::Unknown { named: ours, answer: Some(ends_it) }
+        Demuxed::Unknown { named: ours, answer: Some(ends_it.clone()) }
     );
     let _ = at_the_called(&mut called, &Outgoing { header: ends_it, info: Bytes::new() });
     assert!(called.is_empty());
