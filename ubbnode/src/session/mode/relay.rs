@@ -69,16 +69,10 @@ impl Attached {
         &mut self.seated
     }
 
-    pub(super) fn told<T: Default>(&self, told: Result<T, chatd_client::Error>) -> T {
-        told.unwrap_or_else(|e| {
-            log::info!("{} {}: {e}", self.kind, self.caller);
-            T::default()
-        })
-    }
-
     pub(super) async fn leave(&mut self, topic: &Topic) {
-        let left = self.seated.leave(topic).await;
-        self.told(left);
+        if let Err(e) = self.seated.leave(topic).await {
+            log::info!("{} {}: leaving: {e}", self.kind, self.caller);
+        }
         self.joined = false;
     }
 
@@ -96,7 +90,7 @@ pub(super) trait Relay: Send {
 
     async fn rejoin(&mut self) -> Result<Option<BString>, chatd_client::Error>;
 
-    async fn typed(&mut self, line: &BStr) -> Then;
+    async fn typed(&mut self, line: &BStr) -> Result<Then, chatd_client::Error>;
 
     fn heard(&mut self, down: &Down) -> Option<BString>;
 }
@@ -135,7 +129,9 @@ impl<M: Relay> FarEnd for M {
     }
 
     async fn typed(&mut self, line: &BStr) -> Then {
-        Relay::typed(self, line).await
+        let kind = self.attached().kind;
+        let typed = Relay::typed(self, line).await;
+        typed.unwrap_or_else(|e| Then::Show(Some(unavailable(kind)(e).into())))
     }
 }
 
@@ -237,8 +233,8 @@ mod tests {
             Ok(None)
         }
 
-        async fn typed(&mut self, _line: &BStr) -> Then {
-            Then::Show(None)
+        async fn typed(&mut self, _line: &BStr) -> Result<Then, chatd_client::Error> {
+            Ok(Then::Show(None))
         }
 
         fn heard(&mut self, _down: &Down) -> Option<BString> {

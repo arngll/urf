@@ -91,7 +91,7 @@ async fn what_is_typed_and_what_is_heard_are_octets() {
     asked(&mut fake).await;
     let french = Topic::Chat(chatd_client::chat::Topic::new(b"Fran\xE7ais"));
 
-    mode.typed(b" Tr\xE8s bien\x85".into()).await;
+    mode.typed(b" Tr\xE8s bien\x85".into()).await.unwrap();
     let text = b"Tr\xE8s bien\x85".into();
     let said_here = Asked::Say { topic: general(), kind: Kind::Line, text, to: None };
     assert_eq!(asked(&mut fake).await, said_here);
@@ -118,7 +118,7 @@ async fn what_is_typed_and_what_is_heard_are_octets() {
 
 async fn typed(mode: &mut ChatMode, line: &[u8]) -> BString {
     match mode.typed(line.into()).await {
-        Then::Show(Some(shown)) => shown,
+        Ok(Then::Show(Some(shown))) => shown,
         _ => panic!("{:?} shows something", line.as_bstr()),
     }
 }

@@ -156,7 +156,7 @@ async fn a_line_said_here_crosses_the_chat_link_and_a_line_from_the_peer_is_hear
     let first = w1aw.said().await;
     let second = w1aw.said().await;
     assert_eq!(said(second.clone()), heard);
-    assert_eq!(chat.service().history(general()).await, [first, second]);
+    assert_eq!(chat.service().history(general()).await.unwrap(), [first, second]);
     cancel.cancel();
 }
 

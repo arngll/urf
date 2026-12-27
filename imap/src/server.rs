@@ -730,7 +730,7 @@ impl Connection<'_> {
             Ok(mailbox) => mailbox,
             Err(e) => {
                 log::error!("IMAP STATUS load error: {e}");
-                enqueue_no(&mut self.server, tag, "No such mailbox");
+                enqueue_no(&mut self.server, tag, "STATUS failed");
                 return;
             }
         };

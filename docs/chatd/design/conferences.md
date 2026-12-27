@@ -122,8 +122,10 @@ rather than a person, and stationd uses it for a call that is ringing.
 
 A request that cannot be read is refused, and the refusal says what is
 wrong with it.  A request for a conference that the station does not run
-is refused as unavailable.  A line said from a seat that is not on the
-topic is dropped, as it was already too late when it arrived.
+is refused as unavailable, and so is one for a conference that has ended,
+because a list of nobody would be taken for the truth.  A line said from a
+seat that is not on the topic is dropped, as it was already too late when it
+arrived.
 
 `chatd` does not check that the program may speak for the caller it
 names.  A client is any program that can open `chatd`'s socket, and the

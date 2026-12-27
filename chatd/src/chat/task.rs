@@ -101,16 +101,16 @@ impl Handle {
         Ok(())
     }
 
-    pub async fn users(&self) -> Vec<User> {
-        ask(&self.cmd_tx, |reply| Command::Users { reply }).await.unwrap_or_default()
+    pub async fn users(&self) -> Option<Vec<User>> {
+        ask(&self.cmd_tx, |reply| Command::Users { reply }).await
     }
 
-    pub async fn known_nodes(&self) -> Vec<KnownNode> {
-        ask(&self.cmd_tx, |reply| Command::KnownNodes { reply }).await.unwrap_or_default()
+    pub async fn known_nodes(&self) -> Option<Vec<KnownNode>> {
+        ask(&self.cmd_tx, |reply| Command::KnownNodes { reply }).await
     }
 
-    pub async fn circuits(&self) -> Vec<ChatLink> {
-        ask(&self.cmd_tx, |reply| Command::Circuits { reply }).await.unwrap_or_default()
+    pub async fn circuits(&self) -> Option<Vec<ChatLink>> {
+        ask(&self.cmd_tx, |reply| Command::Circuits { reply }).await
     }
 
     pub fn relink(&self) {

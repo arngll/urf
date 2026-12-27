@@ -225,6 +225,14 @@ called station ever says no to that: while its circuit has no room, the
 gateway keeps the user's last line and reads no more, and still shows what the
 station sends.
 
+A command asks a service (`userd`, `messagesd`, `chatd`, packetd), and the
+service may not answer.  The user is then told so, and never shown an empty
+list, a zero or a word of success in its place.  In chat and CONVERS the loop
+does this for every line: what the mode returns for a line is an error if
+`chatd` did not answer, and the loop says that chat is not available.  The
+mode changes the user's name, topic or channel only after `chatd` has taken
+the change.
+
 ### Session State
 
 `State` belongs to the session, not to a mode, and holds the metadata

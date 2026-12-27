@@ -94,7 +94,10 @@ impl Commands for WpCommands {
         _state: &mut State,
     ) -> Result<Evaluated, Diagnostic> {
         let Self::Lookup { call } = self;
-        Ok(Evaluated::text(commands::cmd_wp(&context.wp, call.as_ref()).await.format()))
+        Ok(Evaluated::text(match commands::cmd_wp(&context.wp, call.as_ref()).await {
+            Ok(found) => found.format(),
+            Err(e) => format!("*** WP: {e}\n").into(),
+        }))
     }
 }
 
@@ -595,13 +598,14 @@ mod tests {
             stack.dispatch("flmsg", &mut state).await,
             vec![Response::Output("FLMSG: not configured\n".into())]
         );
-        let summary = crate::commands::cmd_wp(&shared.users.wp, None).await.format();
+        let summary = crate::commands::cmd_wp(&shared.users.wp, None).await.unwrap().format();
         assert_eq!(stack.dispatch("wp", &mut state).await, vec![Response::Output(summary)]);
         let looked_up = crate::commands::cmd_wp(
             &shared.users.wp,
             Some(&station::Callsign::of("K1ABC").unwrap()),
         )
         .await
+        .unwrap()
         .format();
         assert_eq!(stack.dispatch("wp k1abc", &mut state).await, vec![Response::Output(looked_up)]);
     }

@@ -7,6 +7,7 @@
 use std::fmt::Write as _;
 
 use bstr::{BStr, BString, ByteSlice, ByteVec};
+use chatd_client::Error;
 use chatd_client::chat::Topic as Room;
 use chatd_client::conference::{
     Attributes, ChatLink, Conference, Down, Event, Kind, KnownNode, Member, Node, Topic,
@@ -204,38 +205,33 @@ impl ChatMode {
         Topic::Chat(self.room.clone())
     }
 
-    async fn update(&mut self) {
-        let (topic, attributes) = (self.topic(), self.attributes.clone());
-        let updated = self.attached.seated().update(&topic, &attributes).await;
-        self.attached.told(updated);
-    }
-
-    async fn users(&mut self) -> BString {
+    async fn update(&mut self, attributes: Attributes) -> Result<(), Error> {
         let topic = self.topic();
-        let members = self.attached.conferences().members(&topic).await;
-        let members = self.attached.told(members);
-        users_in(&self.room, &members)
+        self.attached.seated().update(&topic, &attributes).await?;
+        self.attributes = attributes;
+        Ok(())
     }
 
-    async fn moved(&mut self, new: BString) -> BString {
+    async fn users(&mut self) -> Result<BString, Error> {
+        let members = self.attached.conferences().members(&self.topic()).await?;
+        Ok(users_in(&self.room, &members))
+    }
+
+    async fn moved(&mut self, new: BString) -> Result<BString, Error> {
         let room = Room::new(new);
         if room == self.room {
-            return octets::between("Topic changed to: ", self.room.as_bstr(), "\n");
+            return Ok(octets::between("Topic changed to: ", self.room.as_bstr(), "\n"));
         }
+        let members = self.attached.enter(&Topic::Chat(room.clone()), &self.attributes).await?;
         self.room = room;
-        let (topic, attributes) = (self.topic(), self.attributes.clone());
-        let members = self.attached.enter(&topic, &attributes).await;
-        let members = self.attached.told(members);
         let changed = octets::between("Topic changed to: ", self.room.as_bstr(), "\n");
-        [changed, users_in(&self.room, &members)].concat().into()
+        Ok([changed, users_in(&self.room, &members)].concat().into())
     }
 
-    async fn history(&mut self, minutes: u32) -> BString {
+    async fn history(&mut self, minutes: u32) -> Result<BString, Error> {
         let since =
             jiff::Timestamp::now() - jiff::SignedDuration::from_secs(i64::from(minutes) * 60);
-        let topic = self.topic();
-        let said = self.attached.conferences().history(&topic).await;
-        let said = self.attached.told(said);
+        let said = self.attached.conferences().history(&self.topic()).await?;
         let mut shown = BString::from(format!("History (last {minutes} min):\n"));
         for down in said.iter().filter(|down| down.at >= since) {
             if let Event::Said { from, kind, text, to, .. } = &down.event {
@@ -245,39 +241,37 @@ impl ChatMode {
                 }
             }
         }
-        shown
+        Ok(shown)
     }
 
-    async fn command(&mut self, command: ChatCommands) -> Then {
+    async fn command(&mut self, command: ChatCommands) -> Result<Then, Error> {
         let shown = match command {
             ChatCommands::Topic(new) if new.is_empty() => {
-                let topics = self.attached.conferences().topics(Conference::Chat).await;
-                active_topics(&self.attached.told(topics))
+                active_topics(&self.attached.conferences().topics(Conference::Chat).await?)
             }
-            ChatCommands::Topic(new) => self.moved(new).await,
-            ChatCommands::Users => self.users().await,
+            ChatCommands::Topic(new) => self.moved(new).await?,
+            ChatCommands::Users => self.users().await?,
             ChatCommands::Send(to, text) => {
                 let (to, topic) = (to.to_string(), self.topic());
                 let addressee = Some(to.as_bytes().as_bstr());
                 let seated = self.attached.seated();
-                let said = seated.say(&topic, Kind::Line, text.as_ref(), addressee).await;
-                self.attached.told(said);
+                seated.say(&topic, Kind::Line, text.as_ref(), addressee).await?;
                 octets::between(&format!("Private to {to}: "), text, "\n")
             }
             ChatCommands::Name(name) if name.is_empty() => {
                 octets::between("Name: ", &self.attributes.name, "\n")
             }
             ChatCommands::Name(name) => {
-                self.attributes.name.clone_from(&name);
-                self.update().await;
+                let attributes = Attributes { name: name.clone(), ..self.attributes.clone() };
+                self.update(attributes).await?;
                 octets::between("Name set to: ", name, "\n")
             }
             ChatCommands::Qth(qth) if qth.is_empty() => {
                 octets::between("QTH: ", &self.attributes.qth, "\n")
             }
             ChatCommands::Qth(qth) => {
-                self.attributes.qth.clone_from(&qth);
-                self.update().await;
+                let attributes = Attributes { qth: qth.clone(), ..self.attributes.clone() };
+                self.update(attributes).await?;
                 octets::between("QTH set to: ", qth, "\n")
             }
             ChatCommands::Echo => toggle(&mut self.display, Display::ECHO, "Echo").into(),
@@ -286,29 +280,22 @@ impl ChatMode {
                 toggle(&mut self.display, Display::NAMES, "Show Names").into()
             }
             ChatCommands::Time => toggle(&mut self.display, Display::TIMES, "Show Time").into(),
-            ChatCommands::Known => {
-                let nodes = self.attached.conferences().nodes().await;
-                known_nodes(&self.attached.told(nodes))
-            }
-            ChatCommands::Ports => {
-                let links = self.attached.conferences().links().await;
-                ports(&self.attached.told(links)).into()
-            }
-            ChatCommands::History(minutes) => self.history(minutes).await,
+            ChatCommands::Known => known_nodes(&self.attached.conferences().nodes().await?),
+            ChatCommands::Ports => ports(&self.attached.conferences().links().await?).into(),
+            ChatCommands::History(minutes) => self.history(minutes).await?,
             ChatCommands::Force => {
-                let relinked = self.attached.conferences().relink().await;
-                self.attached.told(relinked);
+                self.attached.conferences().relink().await?;
                 "Link reconnect forced\n".into()
             }
             ChatCommands::Help => help().into(),
             ChatCommands::Bye => {
                 let topic = self.topic();
                 self.attached.leave(&topic).await;
-                return Then::Leave(Some(Leave::Back));
+                return Ok(Then::Leave(Some(Leave::Back)));
             }
-            ChatCommands::Quit => return Then::Leave(None),
+            ChatCommands::Quit => return Ok(Then::Leave(None)),
         };
-        Then::Show(Some(shown))
+        Ok(Then::Show(Some(shown)))
     }
 
     fn line(&self, down: &Down, from: &Member, text: &BStr) -> BString {
@@ -361,24 +348,23 @@ impl Relay for ChatMode {
         Ok(Some(users_in(&self.room, &members)))
     }
 
-    async fn typed(&mut self, line: &BStr) -> Then {
+    async fn typed(&mut self, line: &BStr) -> Result<Then, Error> {
         let line = line.trim_ascii();
         if line.is_empty() {
-            return Then::Show(None);
+            return Ok(Then::Show(None));
         }
         let Some(command) = line.strip_prefix(b"/") else {
             let topic = self.topic();
-            let said = self.attached.seated().say(&topic, Kind::Line, line.as_bstr(), None).await;
-            self.attached.told(said);
-            return Then::Show(None);
+            self.attached.seated().say(&topic, Kind::Line, line.as_bstr(), None).await?;
+            return Ok(Then::Show(None));
         };
         let bound = match definitions().resolve(command) {
             Ok(bound) => bound,
-            Err(shown) => return Then::Show(Some(shown.line())),
+            Err(shown) => return Ok(Then::Show(Some(shown.line()))),
         };
         match ChatCommands::bind(&bound.verb.bind, &bound) {
             Ok(command) => self.command(command).await,
-            Err(shown) => Then::Show(Some(shown.line())),
+            Err(shown) => Ok(Then::Show(Some(shown.line()))),
         }
     }
 

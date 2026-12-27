@@ -480,8 +480,8 @@ impl Service {
         self.requests.closed().await;
     }
 
-    pub async fn send(&self, request: Request) {
-        let _ = self.requests.send(request).await;
+    pub async fn send(&self, request: Request) -> Option<()> {
+        self.requests.send(request).await.ok()
     }
 
     pub fn unseat(&self, client: ClientId) {
@@ -502,16 +502,16 @@ impl Service {
         self.ask(|reply| Request::Join { client, topic, attributes, reply }).await.flatten()
     }
 
-    pub async fn members(&self, topic: Topic) -> Vec<Member> {
-        self.ask(|reply| Request::Members { topic, reply }).await.unwrap_or_default()
+    pub async fn members(&self, topic: Topic) -> Option<Vec<Member>> {
+        self.ask(|reply| Request::Members { topic, reply }).await
     }
 
-    pub async fn topics(&self) -> Vec<(Topic, Vec<Member>)> {
-        self.ask(|reply| Request::Topics { reply }).await.unwrap_or_default()
+    pub async fn topics(&self) -> Option<Vec<(Topic, Vec<Member>)>> {
+        self.ask(|reply| Request::Topics { reply }).await
     }
 
-    pub async fn history(&self, topic: Topic) -> Vec<Down> {
-        self.ask(|reply| Request::History { topic, reply }).await.unwrap_or_default()
+    pub async fn history(&self, topic: Topic) -> Option<Vec<Down>> {
+        self.ask(|reply| Request::History { topic, reply }).await
     }
 }
 

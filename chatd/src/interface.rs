@@ -64,7 +64,8 @@ impl Conferences {
         conference: Conference,
         request: Asked,
     ) -> Result<Response<v1::Done>, Status> {
-        self.serving(conference)?.send(request).await;
+        let sent = self.serving(conference)?.send(request).await;
+        sent.ok_or_else(|| unavailable(conference))?;
         Ok(Response::new(v1::Done {}))
     }
 }
@@ -177,7 +178,9 @@ impl v1::conferences_server::Conferences for Conferences {
         request: Request<v1::MembersRequest>,
     ) -> Result<Response<v1::Joined>, Status> {
         let topic = topic(request.into_inner().topic)?;
-        let members = self.serving(topic.conference())?.members(topic.clone()).await;
+        let conference = topic.conference();
+        let members = self.serving(conference)?.members(topic.clone()).await;
+        let members = members.ok_or_else(|| unavailable(conference))?;
         Ok(Response::new(joined(&topic, &members)))
     }
 
@@ -186,7 +189,9 @@ impl v1::conferences_server::Conferences for Conferences {
         request: Request<v1::HistoryRequest>,
     ) -> Result<Response<v1::HistoryReply>, Status> {
         let topic = topic(request.into_inner().topic)?;
-        let said = self.serving(topic.conference())?.history(topic).await;
+        let conference = topic.conference();
+        let said = self.serving(conference)?.history(topic).await;
+        let said = said.ok_or_else(|| unavailable(conference))?;
         Ok(Response::new(v1::HistoryReply { said: said.iter().map(Into::into).collect() }))
     }
 
@@ -197,17 +202,20 @@ impl v1::conferences_server::Conferences for Conferences {
         let request = request.into_inner();
         let conference = request.conference().try_into().map_err(malformed)?;
         let topics = self.serving(conference)?.topics().await;
+        let topics = topics.ok_or_else(|| unavailable(conference))?;
         let topics = topics.iter().map(|(topic, members)| joined(topic, members)).collect();
         Ok(Response::new(v1::TopicList { conference: request.conference, topics }))
     }
 
     async fn nodes(&self, _: Request<v1::NodesRequest>) -> Result<Response<v1::NodeList>, Status> {
         let nodes = self.chatting()?.known_nodes().await;
+        let nodes = nodes.ok_or_else(|| unavailable(Conference::Chat))?;
         Ok(Response::new(v1::NodeList { nodes: nodes.iter().map(Into::into).collect() }))
     }
 
     async fn links(&self, _: Request<v1::LinksRequest>) -> Result<Response<v1::LinkList>, Status> {
         let links = self.chatting()?.circuits().await;
+        let links = links.ok_or_else(|| unavailable(Conference::Chat))?;
         Ok(Response::new(v1::LinkList { links: links.iter().map(Into::into).collect() }))
     }
 
@@ -218,6 +226,7 @@ impl v1::conferences_server::Conferences for Conferences {
 
     async fn users(&self, _: Request<v1::UsersRequest>) -> Result<Response<v1::UserList>, Status> {
         let users = self.chatting()?.users().await;
+        let users = users.ok_or_else(|| unavailable(Conference::Chat))?;
         Ok(Response::new(v1::UserList { users: users.iter().map(Into::into).collect() }))
     }
 

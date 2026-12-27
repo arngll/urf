@@ -66,22 +66,14 @@ pub(crate) async fn cmd_mheard_ext(
 pub(crate) async fn cmd_wp(
     wp: &userd_client::wp::Handle,
     call: Option<&station::Callsign>,
-) -> WpResult {
+) -> Result<WpResult, userd_client::Error> {
     let Some(call) = call else {
-        let record_count = wp.record_count().await.unwrap_or_else(|e| {
-            log::error!("WP record_count error: {e}");
-            0
-        });
-        return WpResult::Summary { record_count };
+        return Ok(WpResult::Summary { record_count: wp.record_count().await? });
     };
-    let found = wp.lookup(call).await.unwrap_or_else(|e| {
-        log::error!("WP lookup error: {e}");
-        None
-    });
-    let Some(rec) = found else {
-        return WpResult::NotFound { call: *call };
+    let Some(rec) = wp.lookup(call).await? else {
+        return Ok(WpResult::NotFound { call: *call });
     };
-    WpResult::Found(WpRecord {
+    Ok(WpResult::Found(WpRecord {
         id: rec.callsign.into(),
         wp_type: rec.wp_type,
         name: rec.name.clone(),
@@ -89,7 +81,7 @@ pub(crate) async fn cmd_wp(
         qth: rec.first_qth.clone(),
         zip: rec.first_zip.clone(),
         seen_count: u32::from(rec.seen_count),
-    })
+    }))
 }
 
 pub(crate) fn cmd_stats(
@@ -227,14 +219,11 @@ pub(crate) fn cmd_ctext(cfg: &urf_config::Config) -> NodeCtext {
 pub(crate) async fn cmd_fwdstat(
     cfg: &urf_config::Config,
     hadr: &messagesd_client::hadr::Handle,
-) -> FwdStatData {
-    let mut destinations = hadr.destinations().await.unwrap_or_else(|e| {
-        log::error!("HADR destinations error: {e}");
-        Vec::new()
-    });
+) -> Result<FwdStatData, messagesd_client::Error> {
+    let mut destinations = hadr.destinations().await?;
     destinations.sort_by(|a, b| a.dst.cmp(&b.dst));
     let enabled = cfg.mail().is_some_and(|m| m.autofwd.enabled);
-    FwdStatData { enabled, destinations }
+    Ok(FwdStatData { enabled, destinations })
 }
 
 #[cfg(test)]
@@ -244,7 +233,7 @@ mod tests {
     #[tokio::test]
     async fn the_white_pages_answer_while_they_are_not_broadcast() {
         let wp = userd::test_util::served().client.wp;
-        assert_eq!(cmd_wp(&wp, None).await, WpResult::Summary { record_count: 0 });
+        assert_eq!(cmd_wp(&wp, None).await.unwrap(), WpResult::Summary { record_count: 0 });
     }
 
     fn session(number: u64, caller: &str, protocol: urf::transport::Protocol) -> Session {

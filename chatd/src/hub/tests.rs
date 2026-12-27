@@ -281,3 +281,13 @@ fn a_post_from_a_caller_not_in_chat_is_kept_and_leaves_no_empty_topic() {
     assert_eq!(hub.history(&dx()), [said]);
     assert_eq!(hub.topics(), []);
 }
+
+#[tokio::test]
+async fn a_conference_that_has_ended_does_not_answer_that_it_is_empty() {
+    let (requests, _) = mpsc::channel(1);
+    let ended = Service::new(requests);
+    assert_eq!(ended.members(general()).await, None);
+    assert_eq!(ended.topics().await, None);
+    assert_eq!(ended.history(general()).await, None);
+    assert_eq!(ended.send(Request::Leave { client: ClientId(1), topic: general() }).await, None);
+}

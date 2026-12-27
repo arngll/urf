@@ -115,7 +115,10 @@ impl Commands for SysopCommands {
                 }))
             }
             Self::ForwardStats => Ok(Evaluated::text(if context.config.mail().is_some() {
-                crate::commands::cmd_fwdstat(&context.config, &context.hadr).await.format()
+                match crate::commands::cmd_fwdstat(&context.config, &context.hadr).await {
+                    Ok(stats) => stats.format(),
+                    Err(e) => format!("*** FWDSTAT: {e}\n").into(),
+                }
             } else {
                 format!("{}\n", crate::command::error::MailDisabled).into()
             })),

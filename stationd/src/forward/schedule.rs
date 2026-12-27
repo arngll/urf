@@ -8,7 +8,7 @@ use tokio_util::sync::CancellationToken;
 use messagesd_client::forward::{Handle, HousekeepingResult};
 use messagesd_client::hadr;
 use urf::netrom::routing::{Tables, Word};
-use urf::packetd::Protocol;
+use urf::packetd::{Protocol, ProtocolError};
 use urf::station;
 use urf::time::Clock;
 use urf_config::ForwardRemoteConfig;
@@ -64,7 +64,11 @@ async fn run_queues(forward: &Handle, due: &[station::Id]) {
 }
 
 async fn learn_hops(packet: &Protocol, hadr: &hadr::Handle) {
-    let Ok(tables) = packet.routes().await else { return };
+    let tables = match packet.routes().await {
+        Ok(tables) => tables,
+        Err(ProtocolError::NotConfigured) => return,
+        Err(e) => return log::warn!("the hops to the partners are not known now: {e}"),
+    };
     if let Err(e) = record_hops(&tables, hadr).await {
         log::error!("recording the hops to the partners: {e}");
     }

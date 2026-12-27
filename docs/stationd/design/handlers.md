@@ -268,6 +268,12 @@ were none to make.  Otherwise it answers `-ERR Some deleted messages not
 removed`, as RFC 1939 section 6 says, and logs the reason, so that the
 client does not take messages for deleted that are still there.
 
+At a login `pop3` reads each message, because the client is told its size.  A
+message whose text cannot be read is listed with the size of its header alone,
+and the reason is logged.  One damaged message would otherwise keep the user
+from all the others, and the client learns of it when it asks for that message
+and gets an error.
+
 `telnet` and `ssh` have nothing to ask before they greet a caller, since
 logging in asks `userd` itself.  `telnet` waits up to five seconds each
 time it asks, and if there is no answer it tells the caller that the

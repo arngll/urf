@@ -9,6 +9,7 @@ use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
 use bstr::{BStr, BString, ByteSlice, ByteVec};
+use chatd_client::Error;
 use chatd_client::conference::{
     Attributes, Conference as Which, Conferences, Down, Event, Kind, Member, Node, Topic,
 };
@@ -249,64 +250,58 @@ impl ConversMode {
         self.attached.answers_to(who, &self.attributes)
     }
 
-    async fn move_to(&mut self, which: Option<&BStr>) -> BString {
+    async fn move_to(&mut self, which: Option<&BStr>) -> Result<BString, Error> {
         let Some(which) = which else {
-            return format!("*** You are on channel {}.\n", self.channel).into();
+            return Ok(format!("*** You are on channel {}.\n", self.channel).into());
         };
         let name = which.to_ascii_lowercase();
         let named = name.to_str().ok().and_then(|name| self.conference.names.get(name)).copied();
         let Some(to) = named.or_else(|| octets::parse(which)) else {
-            return octets::between("*** ", which, " is no channel here.\n");
+            return Ok(octets::between("*** ", which, " is no channel here.\n"));
         };
         if to == self.channel {
-            return format!("*** Already on channel {to}.\n").into();
+            return Ok(format!("*** Already on channel {to}.\n").into());
         }
+        let members = self.attached.enter(&Topic::Convers(to), &self.attributes).await?;
         self.channel = to;
-        let (topic, attributes) = (self.topic(), self.attributes.clone());
-        let entered = self.attached.enter(&topic, &attributes).await;
-        self.names = names(&self.attached.told(entered));
-        format!("*** Now on channel {to}.\n").into()
+        self.names = names(&members);
+        Ok(format!("*** Now on channel {to}.\n").into())
     }
 
-    async fn rename(&mut self, name: &Name) -> BString {
+    async fn rename(&mut self, name: &Name) -> Result<BString, Error> {
         let name = name.as_bstr();
-        let topics = self.attached.conferences().topics(Which::Convers).await;
-        let topics = self.attached.told(topics);
+        let topics = self.attached.conferences().topics(Which::Convers).await?;
         if answering(&topics, name).any(|member| !self.attached.mine(member)) {
-            return taken(name);
+            return Ok(taken(name));
         }
+        self.attached.seated().rename(name).await?;
         self.attributes.name = name.into();
-        let renamed = self.attached.seated().rename(name).await;
-        self.attached.told(renamed);
-        octets::between("*** You are ", name, &format!(" on channel {}.\n", self.channel))
+        Ok(octets::between("*** You are ", name, &format!(" on channel {}.\n", self.channel)))
     }
 
-    async fn speak(&mut self, line: &BStr) -> Then {
+    async fn speak(&mut self, line: &BStr) -> Result<Then, Error> {
         if self.attributes.name.is_empty() {
-            return Then::Show(Some("*** Tell me who you are first: /name <yours>.\n".into()));
+            return Ok(Then::Show(Some("*** Tell me who you are first: /name <yours>.\n".into())));
         }
         if !line.is_empty() {
             let topic = self.topic();
-            let said = self.attached.seated().say(&topic, Kind::Line, line, None).await;
-            self.attached.told(said);
+            self.attached.seated().say(&topic, Kind::Line, line, None).await?;
         }
-        Then::Show(None)
+        Ok(Then::Show(None))
     }
 
-    async fn obey(&mut self, command: ConversCommands) -> Then {
+    async fn obey(&mut self, command: ConversCommands) -> Result<Then, Error> {
         let shown = match command {
             ConversCommands::Name(None) => "*** /name <yours>.\n".into(),
-            ConversCommands::Name(Some(name)) => self.rename(&name).await,
+            ConversCommands::Name(Some(name)) => self.rename(&name).await?,
             ConversCommands::Help => help().into(),
             ConversCommands::Bye => {
                 let topic = self.topic();
                 self.attached.leave(&topic).await;
-                return Then::Leave(Some(Leave::Back));
+                return Ok(Then::Leave(Some(Leave::Back)));
             }
             ConversCommands::Who => {
-                let topic = self.topic();
-                let members = self.attached.conferences().members(&topic).await;
-                let members = self.attached.told(members);
+                let members = self.attached.conferences().members(&self.topic()).await?;
                 self.who(&members)
             }
             ConversCommands::Version => {
@@ -314,31 +309,28 @@ impl ConversMode {
                 octets::between("*** ", host, &format!(" running convers {REVISION}.\n"))
             }
             ConversCommands::Channel(which) => {
-                self.move_to(which.as_ref().map(AsRef::as_ref)).await
+                self.move_to(which.as_ref().map(AsRef::as_ref)).await?
             }
             ConversCommands::Personal(text) => {
-                self.attributes.personal = text;
-                let (topic, attributes) = (self.topic(), self.attributes.clone());
-                let updated = self.attached.seated().update(&topic, &attributes).await;
-                self.attached.told(updated);
+                let attributes = Attributes { personal: text, ..self.attributes.clone() };
+                let topic = self.topic();
+                self.attached.seated().update(&topic, &attributes).await?;
+                self.attributes = attributes;
                 "*** Noted.\n".into()
             }
             ConversCommands::Message { who, text } => {
                 let topic = self.topic();
                 let to = Some(who.as_bstr());
-                let said = self.attached.seated().say(&topic, Kind::Line, text.as_ref(), to).await;
-                self.attached.told(said);
+                self.attached.seated().say(&topic, Kind::Line, text.as_ref(), to).await?;
                 relay::of_two("*** To ", who.as_bstr(), ": ", text.as_ref())
             }
             ConversCommands::Invite { who, channel } => {
                 let channel = channel.unwrap_or(self.channel);
-                let invited =
-                    self.attached.seated().invite(who.as_bstr(), &Topic::Convers(channel)).await;
-                self.attached.told(invited);
+                self.attached.seated().invite(who.as_bstr(), &Topic::Convers(channel)).await?;
                 octets::between("*** Invited ", who.as_bstr(), &format!(" to channel {channel}.\n"))
             }
         };
-        Then::Show(Some(shown))
+        Ok(Then::Show(Some(shown)))
     }
 
     fn host_of(&self, member: &Member) -> String {
@@ -392,14 +384,14 @@ impl Relay for ConversMode {
         Ok(Some(self.who(&members)))
     }
 
-    async fn typed(&mut self, line: &BStr) -> Then {
+    async fn typed(&mut self, line: &BStr) -> Result<Then, Error> {
         let line = line.trim_end_with(|c| matches!(c, '\r' | '\n'));
         let Some(typed) = line.strip_prefix(b"/") else {
             return self.speak(line.as_bstr()).await;
         };
         let command = match command(typed) {
             Ok(command) => command,
-            Err(shown) => return Then::Show(Some(shown.line())),
+            Err(shown) => return Ok(Then::Show(Some(shown.line()))),
         };
         let named = !self.attributes.name.is_empty();
         if !named
@@ -408,7 +400,7 @@ impl Relay for ConversMode {
                 ConversCommands::Name(_) | ConversCommands::Help | ConversCommands::Bye
             )
         {
-            return Then::Show(Some("*** Tell me who you are first: /name <yours>.\n".into()));
+            return Ok(Then::Show(Some("*** Tell me who you are first: /name <yours>.\n".into())));
         }
         self.obey(command).await
     }
