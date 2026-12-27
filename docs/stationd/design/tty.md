@@ -263,7 +263,9 @@ SSH ends in CRLF, as the session's own output does.
 
 Per-character echo is suppressed.  When CR or LF completes a line, the
 TTY writes the line, and then the configured line ending, to the
-network *before* returning the line to the session.
+network *before* returning the line to the session.  A line that is read
+in parts is echoed one part at a time, with the line ending after the
+last.
 
 ## Session Interface
 
@@ -280,8 +282,8 @@ bytes through.
 pub enum Read {
     /// Complete line, extracted in cooked mode (without terminator).
     Line(Bytes),
-    /// The start of a line longer than the read's `max_size`.
-    TooLong(Bytes),
+    /// The next `max_size` bytes of a line that goes on after them.
+    Part(Bytes),
     /// Raw bytes, returned in raw mode.
     Raw(Bytes),
 }
@@ -295,8 +297,8 @@ impl TtyReader {
     ///
     /// In cooked mode, pends until CR or LF completes a line; returns
     /// `Read::Line` with the line content (without terminator).
-    /// The `max_size` parameter caps the maximum line length; if
-    /// exceeded, returns `Read::TooLong` once the line has ended.
+    /// A line longer than `max_size` comes in `Read::Part`s of
+    /// that length, and then a `Read::Line` with the rest.
     ///
     /// In raw mode, pends until at least one byte is available;
     /// returns `Read::Raw` with up to `max_size` bytes.
@@ -368,23 +370,32 @@ calls while a read is pending, and the inline command handling path
 
 ### A Line That Is Too Long
 
-A line longer than the read's `max_size` is not an error, because the
-caller is still there and the TTY can go on.  Nor may a part of it be
-taken for the whole: the end of a pasted paragraph could be a command.
-The TTY therefore keeps the first `max_size` + 1 bytes, discards the rest
-as far as the CR or LF, and returns what it kept as `Read::TooLong`.
+How long a line may be depends on what it is for.  A command of 5000
+bytes is a mistake, but a paragraph of that length in a message is not,
+and only the session knows which of the two it is reading.  The TTY
+therefore discards nothing.  When the line it is editing holds `max_size`
+bytes and another arrives, it returns those bytes as `Read::Part` and
+goes on with the rest, and the CR or LF ends the line with a
+`Read::Line`.  The TTY never holds more than `max_size` bytes of a line,
+whatever its length.  The bytes in a part are no longer the TTY's, so
+backspace, ^W and ^U act only on what was typed after them.
 
-`Tty::read_line`, which allows 4096 bytes, returns `Typed::Line` or
-`Typed::TooLong`, so a session cannot take a line that is too long for a
-caller who has gone.  It tells the caller, with the text in
+The session's `Tty` puts the parts together and applies the limit.
+`Tty::read_line` allows `MAX_LINE`, 4096 bytes, and
+`Tty::read_line_within` allows what its caller says.  Both return
+`Typed::Line` or `Typed::TooLong`.  A line that is too long is not an
+error, because the caller is still there and the TTY can go on.  Nor is a
+part of it taken for the whole, because the end of a pasted paragraph
+could be a command.  `Tty` keeps no more of a line than the limit and
+one byte, and returns `Typed::TooLong` once the line has ended.  A
+session that reads a command tells the caller, with the text in
 `LINE_TOO_LONG`, that the line was not taken, and reads the next one.
 
-The program that runs the TTY for a spawned program passes the start of
-the line on, as if it were a line.  It is one byte longer than the limit,
-so the spawned program's own `read_line` finds it too long and tells the
-caller, and the line is refused once.  A spawned program that reads its
-standard input itself gets a line that has been cut short, as it would
-from a Unix terminal.
+The program that runs the TTY for a spawned program cannot know what the
+spawned program is reading, so it has no limit.  It writes each part to
+the spawned program as it is, and a line with its line feed.  The spawned
+program's own `Tty` applies the limit, and a spawned program that reads
+its standard input itself gets the whole line.
 
 ## Network Interface
 
@@ -423,10 +434,9 @@ every program that runs one calls it.
       unprocessed.  Send the echo for the bytes taken (character
       mode).  If a line completed, return it (echoing it in line
       mode).
-   b. Once `line_buf` exceeds `max_size`, discard each further byte of
-      the line without echoing it, except the CR or LF that ends the
-      line, and ^U, which kills it.  At the CR or LF, return
-      `Read::TooLong` (§ A Line That Is Too Long).
+   b. Before a byte would make `line_buf` longer than `max_size`, leave
+      it in `input` and return the bytes of `line_buf` as `Read::Part`
+      (§ A Line That Is Too Long).
    c. If `input` is empty and the line is not complete, `select!` on
       the command channel (biased first) and the network channel:
       - **Session command** (checked first, because it is rare

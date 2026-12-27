@@ -525,6 +525,8 @@ that came in blocks, with the partner's sender and BID.
 The partner takes the next prompt as our receipt.  If the message was not
 stored, or if `messagesd` could not say whether we have the BID, the BBS
 therefore disconnects without a prompt, and the partner keeps the message.
+It does the same when the title is longer than 4096 bytes or the body is
+larger than 1 MiB.  A line of the body may be as long as the body.
 
 LinBPQ says `F>` at the prompt when it has nothing more to send, which
 asks for our messages in turn.  We send our mail as text only when we

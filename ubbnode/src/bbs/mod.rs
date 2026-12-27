@@ -60,6 +60,7 @@ use urf_forward::fbb::sid::Offer;
 use urf_forward::mbl;
 use urf_forward::session::can_transfer;
 use urf_mail::message;
+use urf_term::{LINE_TOO_LONG, MAX_LINE};
 
 /// Maximum total body size for user-composed messages (1 MiB).
 pub(crate) const MAX_BODY_BYTES: usize = 1024 * 1024;
@@ -415,16 +416,29 @@ impl LineUi for TextUi {
         }
         composer.total += line.len() + 1;
         if composer.total > MAX_BODY_BYTES {
-            if forwarded {
-                log::warn!("BBS {}: a forwarded message is too large", state.id);
-                return Collected::Done(vec![Response::Disconnect]);
-            }
-            return Collected::Done(vec![Response::Output(
-                "Message too large — aborted.\n".into(),
-            )]);
+            return self.too_long(composer, state);
         }
         composer.lines.push(line.to_owned());
         Collected::More
+    }
+
+    fn longest_line(&self, composer: &Composer) -> usize {
+        if composer.subject.is_some() { MAX_BODY_BYTES } else { MAX_LINE }
+    }
+
+    fn too_long(&self, composer: &Composer, state: &State) -> Collected {
+        match (&composer.message, &composer.subject) {
+            (Incoming::Forwarded(_), _) => {
+                log::warn!("BBS {}: a forwarded message is too large", state.id);
+                Collected::Done(vec![Response::Disconnect])
+            }
+            (Incoming::Composed(_), None) => {
+                Collected::Said(vec![Response::Output(LINE_TOO_LONG.into())])
+            }
+            (Incoming::Composed(_), Some(_)) => {
+                Collected::Done(vec![Response::Output("Message too large — aborted.\n".into())])
+            }
+        }
     }
 
     async fn aside(&mut self, state: &State) -> Aside {

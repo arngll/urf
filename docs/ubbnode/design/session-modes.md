@@ -494,10 +494,13 @@ kill), `^U` (line kill), and line accumulation until CR/LF.  This is
 the mode complete lines.  The modes do not implement any of it
 themselves.
 
-A line of more than 4096 bytes is not taken
+A command of more than 4096 bytes is not taken
 ([tty](../../stationd/design/tty.md), "A Line That Is Too Long").  The
-mode tells the user so in one line and goes on as it was: a message being
-composed keeps the lines it has, and a call stays up.
+mode tells the user so in one line and goes on as it was, and a call stays
+up.  The subject of a message has the same limit.  A line of a message's
+body does not, because the text of a message is not a command.  Only the
+size of the whole body is limited, to 1 MiB, and the BBS aborts a message
+that is larger.
 
 The gateway reads its user's lines with `read_line` too, because it has
 to see `/B`, and sends each one on with a CR.  Data from the far end is

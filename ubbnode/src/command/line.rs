@@ -7,7 +7,7 @@ use crate::command::stack::CommandStack;
 use crate::session::mode::{Leave, Mode, Next};
 use crate::session::{Delivered, State};
 use urf_mail::message;
-use urf_term::{LINE_TOO_LONG, Tty, Typed};
+use urf_term::{LINE_TOO_LONG, MAX_LINE, Tty, Typed};
 
 /// Responses produced by a text UI for the caller to handle.
 #[derive(Debug, PartialEq)]
@@ -59,6 +59,16 @@ pub(crate) trait LineUi: Send {
         line: &BStr,
         state: &mut State,
     ) -> Collected;
+
+    fn longest_line(&self, collect: &Self::Collect) -> usize {
+        let _ = collect;
+        MAX_LINE
+    }
+
+    fn too_long(&self, collect: &Self::Collect, state: &State) -> Collected {
+        let _ = (collect, state);
+        Collected::Said(vec![Response::Output(LINE_TOO_LONG.into())])
+    }
 
     async fn aside(&mut self, state: &State) -> Aside;
 }
@@ -127,12 +137,13 @@ impl<U: LineUi> LineMode<U> {
         &mut self,
         tty: &mut Tty,
         state: &mut State,
-    ) -> Result<BString, Option<Leave>> {
+        longest: usize,
+    ) -> Result<Typed, Option<Leave>> {
         let mut output = state.output(tty);
         loop {
             let deadline = state.idle_deadline();
             let got = tokio::select! {
-                typed = tty.read_line() => match typed {
+                typed = tty.read_line_within(longest) => match typed {
                     Ok(typed) => Got::Typed(typed),
                     Err(e) => {
                         log::debug!("line mode: {e}");
@@ -144,14 +155,9 @@ impl<U: LineUi> LineMode<U> {
                 () = tokio::time::sleep_until(deadline) => Got::Idle,
             };
             match got {
-                Got::Typed(Typed::Line(line)) => {
+                Got::Typed(typed) => {
                     state.touch();
-                    return Ok(BString::from(&line[..]));
-                }
-                Got::Typed(Typed::TooLong) => {
-                    state.touch();
-                    tell(state, tty, LINE_TOO_LONG).await?;
-                    output = state.output(tty);
+                    return Ok(typed);
                 }
                 Got::Gone | Got::Aside(Aside::Hangup) => return Err(None),
                 Got::Aside(Aside::Say(text)) => {
@@ -181,15 +187,26 @@ impl<U: LineUi> LineMode<U> {
                 let prompt = self.ui.prompt(state);
                 tell(state, tty, prompt).await?;
             }
-            let line = self.next_line(tty, state).await?;
-            let said = self.ui.process_line(line.as_ref(), state).await;
+            let line = loop {
+                match self.next_line(tty, state, MAX_LINE).await? {
+                    Typed::Line(line) => break line,
+                    Typed::TooLong => tell(state, tty, LINE_TOO_LONG).await?,
+                }
+            };
+            let said = self.ui.process_line(line[..].into(), state).await;
             self.say(tty, state, said).await?;
             if let Some(mut collect) = self.ui.to_collect() {
                 let said = self.ui.begin(&collect);
                 self.say(tty, state, said).await?;
                 loop {
-                    let line = self.next_line(tty, state).await?;
-                    match self.ui.collected(&mut collect, line.as_ref(), state).await {
+                    let longest = self.ui.longest_line(&collect);
+                    let collected = match self.next_line(tty, state, longest).await? {
+                        Typed::Line(line) => {
+                            self.ui.collected(&mut collect, line[..].into(), state).await
+                        }
+                        Typed::TooLong => self.ui.too_long(&collect, state),
+                    };
+                    match collected {
                         Collected::More => {}
                         Collected::Said(said) => self.say(tty, state, said).await?,
                         Collected::Done(said) => {
