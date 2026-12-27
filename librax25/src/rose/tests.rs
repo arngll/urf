@@ -13,13 +13,21 @@ fn an_address_is_ten_digits_two_to_an_octet() {
 }
 
 #[test]
+fn hyphens_between_the_digits_are_skipped() {
+    for text in ["3100-123456", "310-0123-456"] {
+        let address = Address::parse(text.as_bytes()).unwrap();
+        assert_eq!(address.to_string(), "3100123456", "{text}");
+    }
+}
+
+#[test]
 fn octets_that_are_no_digits_are_written_in_hexadecimal_capitals() {
     assert_eq!(Address([0x31, 0x00, 0xab, 0xcd, 0xef]).to_string(), "3100ABCDEF");
 }
 
 #[test]
 fn anything_but_ten_digits_is_refused() {
-    for text in ["", "310012345", "31001234567", "310012345x", "3100ABCDEF", "3100,12345"] {
+    for text in ["", "310012345", "31001234567", "310012345x", "3100ABCDEF", "3100,12345", "3100-12345"] {
         assert_eq!(Address::parse(text.as_bytes()), Err(NotAnAddress), "{text}");
     }
 }
@@ -45,10 +53,11 @@ proptest! {
 
     #[test]
     fn any_octets_are_refused_or_are_an_address_written_as_them(
-        text in prop_oneof![vec(any::<u8>(), 0..16), "[0-9a-f]{9,11}".prop_map(String::into_bytes)]
+        text in prop_oneof![vec(any::<u8>(), 0..16), "[0-9a-f-]{9,12}".prop_map(String::into_bytes)]
     ) {
         if let Ok(address) = Address::parse(&text) {
-            prop_assert_eq!(address.to_string().into_bytes(), text);
+            let digits: Vec<u8> = text.into_iter().filter(|&octet| octet != b'-').collect();
+            prop_assert_eq!(address.to_string().into_bytes(), digits);
         }
     }
 }

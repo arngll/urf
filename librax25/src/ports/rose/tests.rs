@@ -23,6 +23,12 @@ fn a_line_is_a_name_an_address_and_a_description() {
 }
 
 #[test]
+fn a_port_whose_address_is_written_with_a_hyphen_has_the_address_without_it() {
+    let port = Entry::<Rose>::parse(b"rose 3100-123456 ROSE on VHF").unwrap();
+    assert_eq!(port.address_text.as_c_str(), c"3100123456");
+}
+
+#[test]
 fn a_line_that_is_no_rose_port_is_refused_with_the_reason() {
     let text = b"rose 3100123456\nshort 310012345 ROSE\nletters 31001234AB ROSE";
     let (table, refused) = Table::<Rose>::read(text, &[]);

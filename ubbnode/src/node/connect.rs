@@ -205,6 +205,13 @@ mod tests {
             }
         );
         assert_eq!(
+            Target::parse("2043-651001 N0CALL").unwrap(),
+            Target::Rose {
+                dst: rose::Address::parse("2043651001").unwrap(),
+                called: Some(id("N0CALL"))
+            }
+        );
+        assert_eq!(
             Target::parse("2043651001 VIA N1CALL").unwrap_err().to_bstring(),
             format!("*** Usage: {USAGE}")
         );

@@ -341,7 +341,6 @@ mod tests {
     #[test]
     fn an_address_is_digits_and_nothing_else() {
         assert_eq!(Address::parse("N7LEM"), Err(Error::NotNumeric('N')));
-        assert_eq!(Address::parse("2043-651001"), Err(Error::NotNumeric('-')));
         assert_eq!(Address::parse("2043 651001"), Err(Error::NotNumeric(' ')));
     }
 

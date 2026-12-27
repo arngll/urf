@@ -309,6 +309,13 @@ mod tests {
     }
 
     #[test]
+    fn an_x121_number_is_read_with_or_without_hyphens() {
+        for text in ["2043651001", "2043-651001"] {
+            assert_eq!(text.parse::<Address>(), Ok(Address::X121(number())), "{text}");
+        }
+    }
+
+    #[test]
     fn a_call_reads_back_as_the_operator_dialled_it() {
         assert_eq!(
             Endpoint {

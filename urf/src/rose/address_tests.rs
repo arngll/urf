@@ -106,6 +106,15 @@ fn an_address_is_five_bcd_bytes_and_serializes_as_its_digits() {
     assert_eq!(serde_json::to_string(&addr).unwrap(), "\"2080931214\"");
 }
 
+#[test]
+fn hyphens_between_the_digits_are_skipped_in_a_stored_address_too() {
+    for text in ["2080-931214", "208-0931-214", "2080931214"] {
+        let stored = serde_json::to_string(text).unwrap();
+        let read = serde_json::from_str::<Address>(&stored).unwrap();
+        assert_eq!(read, Address([0x20, 0x80, 0x93, 0x12, 0x14]), "{text}");
+    }
+}
+
 /// A digit is zero to nine, and a nibble above nine is none.
 #[test]
 fn a_digit_is_zero_to_nine() {
