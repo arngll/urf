@@ -444,7 +444,8 @@ fn send_line(header: &proposal::Header) -> Vec<u8> {
 }
 
 fn refuses(answer: &BStr) -> bool {
-    answer.get(..2).is_some_and(|start| start.eq_ignore_ascii_case(b"NO"))
+    let first_word = answer.split(|octet| !octet.is_ascii_alphanumeric()).next();
+    first_word.is_some_and(|word| word.eq_ignore_ascii_case(b"NO"))
 }
 
 const CTRL_Z: u8 = 0x1a;

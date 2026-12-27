@@ -390,7 +390,7 @@ exchange between two BBSes in TLA+.
   and without the BID it could not refuse a message that it already has.
   We then wait for the partner's answer, because after a refusal it is
   back at its prompt and would run a title and a body as commands.  An
-  answer that begins with `NO`, in any case, is a refusal.  LinBPQ says
+  answer whose first word is `NO`, in any case, is a refusal.  LinBPQ says
   `NO - BID` when it has the BID and `NO - REJECTED` when a filter
   refuses the message, and either settles the message as a `-` in an
   `FS` line does (`MarkRefused`).  The next message then waits for the
