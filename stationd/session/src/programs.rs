@@ -21,11 +21,27 @@ pub fn command(program: &Path) -> Command {
 
 #[cfg(test)]
 mod tests {
+    use rustix::process::{Resource, Rlimit, getrlimit, setrlimit};
+
     use super::*;
+    use crate::open_files;
 
     #[test]
     fn the_stations_programs_are_beside_the_one_that_is_running() {
         let me = std::env::current_exe().unwrap();
         assert_eq!(directory().unwrap().join(me.file_name().unwrap()), me);
+    }
+
+    #[tokio::test]
+    async fn a_program_starts_with_the_limit_on_open_files_that_we_had_before_we_raised_ours() {
+        let maximum = getrlimit(Resource::Nofile).maximum;
+        setrlimit(Resource::Nofile, Rlimit { current: Some(512), maximum }).unwrap();
+        open_files::raise_limit();
+        assert_eq!(getrlimit(Resource::Nofile), Rlimit { current: maximum, maximum });
+
+        let mut shell = command(Path::new("/bin/sh"));
+        let output = shell.args(["-c", "ulimit -Sn"]).output().await.unwrap();
+        assert_eq!(output.stdout, b"512\n");
+        assert_eq!(getrlimit(Resource::Nofile), Rlimit { current: maximum, maximum });
     }
 }
