@@ -134,7 +134,7 @@ mod tests {
 
     use std::sync::Arc;
 
-    use messagesd::test_util::Served;
+    use messagesd::test_util::{Served, fail_to_confirm, served_in};
     use urf::circuit::Circuit;
     use urf::circuit::Received;
     use urf::circuit::pair;
@@ -166,7 +166,10 @@ mod tests {
     }
 
     fn messagesd_holding(count: usize) -> Served {
-        let served = messagesd::test_util::served();
+        holding(messagesd::test_util::served(), count)
+    }
+
+    fn holding(served: Served, count: usize) -> Served {
         for _ in 0..count {
             let new = new_message(message::Type::Personal, "N7LEM", "VK2DOT", "Hi", NOW);
             let queued = served.stores.messages.create_message(new, "body").unwrap();
@@ -292,6 +295,33 @@ mod tests {
 
         assert_eq!(partner.await.unwrap(), vec![b"first".to_vec(), b"second".to_vec()]);
         assert_eq!(unconfirmed(&messagesd), []);
+    }
+
+    #[tokio::test]
+    async fn a_message_that_messagesd_cannot_confirm_does_not_end_the_session() {
+        let (mut near, far) = linked(pair(8));
+        let partner = partner(far, "s3cret", Ok(()));
+        let storage = tempfile::tempdir().unwrap();
+        let messagesd = holding(served_in(storage.path(), &id("N7LEM")), 3);
+        fail_to_confirm(storage.path(), message::Id(2));
+        let fwd = messagesd.client.forward();
+        let queue = vec![entry(1, b"first"), entry(2, b"second"), entry(3, b"third")];
+
+        session(
+            &fwd,
+            &id("VK2DOT"),
+            n7lem_with("s3cret"),
+            queue,
+            &mut near,
+            &mut Ledger::open(&[]),
+        )
+        .await
+        .unwrap();
+        near.close().await;
+
+        let bodies = [&b"first"[..], b"second", b"third"];
+        assert_eq!(partner.await.unwrap(), bodies);
+        assert_eq!(unconfirmed(&messagesd), [message::Id(2)]);
     }
 
     #[tokio::test]
