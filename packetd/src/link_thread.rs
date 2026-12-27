@@ -179,8 +179,7 @@ pub(crate) struct LinkThread {
     /// frames reach it by the tap.
     owners: [Option<User>; 2],
     circuits: BTreeMap<ClientPid, Circuit>,
-    kept_for_layer3: bool,
-    vacated: bool,
+    when_vacant: WhenVacant,
     let_go: bool,
     queued: Queued,
     /// Reassembly of PID 0x08 segments from the peer, and the
@@ -245,6 +244,13 @@ struct Held {
     batch: Batch,
     offered: bool,
     pieces: VecDeque<(Pid, Bytes)>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum WhenVacant {
+    StaysForLayer3,
+    AwaitsFirstUser,
+    Disconnects,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -505,6 +511,10 @@ impl LinkThread {
     pub(crate) fn build(born: switch::Born, switch: switch::Handle, now: Instant) -> Self {
         let carrier = switch.carrier(born.key.port, now);
         let switch::Origin { route, opened } = born.origin;
+        let when_vacant = match opened {
+            Opened::Inbound(Admitted::NetworkLayer) => WhenVacant::StaysForLayer3,
+            _ => WhenVacant::AwaitsFirstUser,
+        };
         let mut lt = Self {
             registered: Some(*born.registered),
             key: born.key,
@@ -529,8 +539,7 @@ impl LinkThread {
             session: None,
             owners: [None, None],
             circuits: BTreeMap::new(),
-            kept_for_layer3: opened == Opened::Inbound(Admitted::NetworkLayer),
-            vacated: false,
+            when_vacant,
             let_go: false,
             queued: Queued::default(),
             segments: SegmentSession::new(),
@@ -592,7 +601,7 @@ impl LinkThread {
     }
 
     fn has_been_used(&self) -> bool {
-        self.vacated || self.users().next().is_some()
+        self.when_vacant != WhenVacant::AwaitsFirstUser || self.users().next().is_some()
     }
 
     fn unused(&self) -> bool {
@@ -998,7 +1007,9 @@ impl LinkThread {
 
     fn goes(&mut self, by: Writer) {
         self.set_leaving(by);
-        self.kept_for_layer3 &= by.is_client();
+        if !by.is_client() {
+            self.when_vacant = WhenVacant::Disconnects;
+        }
     }
 
     /// Act on what woke the link.  False when the link is finished
@@ -1589,7 +1600,9 @@ impl LinkThread {
     }
 
     fn close_user(&mut self, by: Writer, why: session::Closed) {
-        self.vacated = true;
+        if self.when_vacant == WhenVacant::AwaitsFirstUser {
+            self.when_vacant = WhenVacant::Disconnects;
+        }
         let why = self.ended_here(why);
         match by {
             Writer::Text => self.close_text(why),
@@ -2110,7 +2123,7 @@ impl LinkThread {
     }
 
     fn layer3_uses(&self) -> bool {
-        self.kept_for_layer3 || self.an_owner_uses()
+        self.when_vacant == WhenVacant::StaysForLayer3 || self.an_owner_uses()
     }
 
     fn an_owner_uses(&self) -> bool {
