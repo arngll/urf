@@ -111,6 +111,13 @@ ROSE does not carry, with the cause Incompatible Destination and
 diagnostic 40.  An INTERRUPT with no user data or more than 32 octets
 is a packet too short or too long and resets with 38 or 39.
 
+A CALL REQUEST that is cut short, or whose address lengths or digits are
+not valid, is a CALL REQUEST to the table.  On a free channel it is
+refused with the cause Local Procedure Error and the diagnostic Table
+C.3's list a gives the fault: 38, 67 or 68.  In Awaiting Call Accepted it
+is no call to collide with, and clears the call with that diagnostic.
+Everywhere else the table's own answer stands.
+
 On a free channel "Clear n" has no call to end.  The CLEAR REQUEST
 goes, and the channel is a call in Awaiting Clear Confirmation with no
 user until the neighbor confirms or T3 runs out.
@@ -261,7 +268,10 @@ anything.  Its actions follow the table, and it is checked both with
 collision, and without.  `rose_transit.tla` is two such channels with
 this node between them, and the routing of a call among alternatives;
 its properties about alternatives, loops and lost links are stated over
-the two calls.  `rose_splice.tla` is the splice of a call to a user's
+the two calls.  `rose_transit_data.tla` is the same two calls once both
+are up: data, an interrupt, resets, RNR and the clear that follows what
+is still held.  Neither module needs the state of the other, and one
+module for both would have to explore every combination of the two.  `rose_splice.tla` is the splice of a call to a user's
 AX.25 link and does not change.
 
 ## Order of work

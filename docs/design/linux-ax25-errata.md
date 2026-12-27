@@ -148,7 +148,7 @@ rose {
 |---|---|---|---|
 | `long-info-fields` | neighbor | R1 | packetd accepts information fields of up to 260 octets from the neighbor |
 | `segment-unnegotiated` | neighbor | R2 | packetd segments layer 3 packets longer than N1 and reassembles segments, although neither was negotiated |
-| `long-data-packets` | neighbor or prefix | R3 | packetd accepts a ROSE DATA packet of any length, both on calls of its own clients and on calls it switches |
+| `long-data-packets` | neighbor or prefix | R3 | packetd accepts a ROSE DATA packet of any length, on calls of its own clients and on calls it switches |
 | `message-per-packet` | neighbor or prefix | R3, R4 | packetd sends each message of a call as one DATA packet with the M bit clear |
 | `nointerrupts` | neighbor or prefix | R5 | packetd originates no INTERRUPT packet on a call, and refuses a client's request to send one |
 | `resend-after-reset` | neighbor or prefix | R12 | after a call is reset, packetd retransmits the DATA packets that were unacknowledged, unless the far end reset the call because it refused the packet itself |
@@ -191,9 +191,9 @@ neighbor and the address at its own end.  If the operator changes the
 ROSE options, calls already in progress keep the ones they began with.
 A change to either AX.25 option takes effect at once, on a link that is
 already up as well as on later ones.
-`message-per-packet`, `nointerrupts` and `resend-after-reset` apply only
-to the calls of packetd's own clients, and have no effect on calls that
-packetd switches for other stations.
+`nointerrupts` applies only to interrupts that packetd's own clients ask
+for.  An INTERRUPT that passes through on a call that packetd switches is
+sent on whatever the option.
 
 lsockemud's options are for errata in the kernel's socket interface that
 a program, or the station it talks to, has come to depend on.  They go
@@ -255,7 +255,7 @@ it is reproduced here.
 | R2 | AX.25 segments without negotiating, and for ROSE into pieces longer than N1 | AX.25 6.6, C6 | packetd segments and reassembles only where an XID exchange agreed to it, or on links to a neighbor with `segment-unnegotiated` |
 | R3 | ROSE sends each write as one DATA packet of any length and never sets the M bit | X.25 4.3.2, 4.3.4 | packetd resets a call, whether its own or one it switches, for a DATA packet longer than the paclen, unless `long-data-packets` is set for the neighbor it came from or for the address of the station that sent it; it sends each message as one packet if `message-per-packet` is set for the call's neighbor or far end |
 | R4 | ROSE ignores the M bit on packets it receives | X.25 4.3.4, 4.3.5 | As R3 |
-| R5 | ROSE neither confirms nor sends INTERRUPT packets | X.25 4.3.7 | packetd confirms and delivers those it receives, sends a client's one at a time, and forwards those on switched calls; it sends none if `nointerrupts` is set for the call's neighbor or far end |
+| R5 | ROSE neither confirms nor sends INTERRUPT packets | X.25 4.3.7 | packetd confirms and delivers those it receives, sends a client's one at a time, and passes on those on switched calls; it sends none for a client if `nointerrupts` is set for the call's neighbor or far end |
 | R6 | IP over the `rose0` device cannot work | its own purpose | ipgated carries IP over ROSE by RFC 1356 |
 | R7 | `SIOCRSGFACILITIES` is defined and not implemented | its own header | lsockemud answers it with the facilities of the socket's call and, once the call has been cleared, the node where it failed |
 | R8 | ROSE does not answer a CLEAR REQUEST or a CLEAR CONFIRMATION on a channel that has no call | X.25 table C.3 | packetd confirms the CLEAR REQUEST, and answers the CLEAR CONFIRMATION with a clear, diagnostic 20 |
@@ -517,21 +517,22 @@ packets as long as the call's longest paclen are still delivered.  If
 the call's neighbor or far end has the `long-data-packets` option,
 packetd accepts a DATA packet of any length and delivers it whole.
 
-A call that packetd switches between two neighbors is limited to the
-`rose` block's paclen once it has been accepted.  A longer DATA packet from
-either side is not forwarded, and packetd resets both halves of the call
-with diagnostic 39.  The cause is local procedure error on the half that
-the packet came from, and remote procedure error on the other.  The
-option is applied to each half separately: if `long-data-packets` is set
-for the neighbor on one half, or for the address of the station at that
-half's far end, a DATA packet of any length that arrives from that half
-is forwarded unchanged.
+Each half of a call that packetd switches between two neighbors is
+limited to the `rose` block's paclen in the same way.  A longer DATA
+packet from either side is not passed on, and packetd resets both halves
+of the call with diagnostic 39.  The cause is local procedure error on
+the half that the packet came from, and remote procedure error on the
+other.  The option is applied to each half separately: if
+`long-data-packets` is set for the neighbor on one half, or for the
+address of the station at that half's far end, packetd accepts a DATA
+packet of any length from that half.  The other half sends it as it
+sends any data, in several packets unless it has `message-per-packet`.
 
 When sending, packetd follows X.25 by default: it splits a message into
 packets of the call's paclen, with the M bit set on all but the last.
 The paclen is 253 octets unless the `rose` block or the call says
 otherwise.  A Linux program would read those packets as separate
-messages (R4).  If the neighbor or far end of a client's call has the
+messages (R4).  If the neighbor or far end of a call has the
 `message-per-packet` option, packetd sends each message as one DATA
 packet with the M bit clear, whatever its length.  Such a call reports
 as its largest packet the most that one DATA packet can carry on the
@@ -642,16 +643,17 @@ for one.  If a client disconnects while its interrupt is unconfirmed,
 packetd holds the CLEAR REQUEST until the confirmation arrives, for up to
 180 seconds.  A Linux program confirms none, so without `nointerrupts` a
 disconnect after an INTERRUPT to one takes the whole 180 seconds.  A
-client that aborts the call instead has it cleared at once.  On a call that it switches between two other stations, packetd
-always forwards both packet types and leaves them to the stations at the
-ends.
+client that aborts the call instead has it cleared at once.  On a call
+that it switches between two other stations, packetd sends an INTERRUPT
+on, and confirms it to the neighbor it came from when the next neighbor
+has confirmed it.
 
 With the `nointerrupts` option set for a call's neighbor or far end,
 packetd originates no INTERRUPT on the call.  It refuses the client's
 interrupt, since no confirmation would come back.  The option changes
 nothing else: an INTERRUPT that arrives for one of packetd's clients is
 still confirmed and delivered, and one on a switched call is still
-forwarded.  lsockemud never asks to send an interrupt, since Linux's
+sent on.  lsockemud never asks to send an interrupt, since Linux's
 ROSE sockets have none, and drops one that packetd delivers to it.
 
 **To reproduce.**  Send an INTERRUPT packet (type 0x23) on an
@@ -934,7 +936,7 @@ On a call that Linux switches, the packet is forwarded to the next node
 whatever its type.
 
 **packetd.**  packetd answers as the tables say.  A packet of a type it
-does not know resets one of packetd's own calls that is in data
+does not know resets a call that is in data
 transfer, with local procedure error and diagnostic 33.  In the other
 states of such a call, and on a channel with no call, packetd sends a
 clear with the same diagnostic.  A packet that names a channel and has
@@ -942,10 +944,10 @@ no type is handled in the same way, with diagnostic 38.  A DATA packet
 with the D bit set resets a call in data transfer with the cause
 incompatible destination and diagnostic 40 (table C.4, item g).
 
-On a call that packetd switches, it does as Linux does.  A packet of an
-unknown type, or a DATA packet with the D bit set, is forwarded to the
-next node as it arrived, because the two ends of the call may understand
-it even though packetd does not.  A packet without a type is dropped.
+Each half of a call that packetd switches is handled in the same way, and
+the other half is reset or cleared with the same diagnostic and the cause
+remote procedure error, or, for the D bit, incompatible destination.  The
+packet itself is not passed on.
 
 packetd sends a DIAGNOSTIC packet, with diagnostic 38, 40 or 33, in
 answer to a packet too short to name a channel, one with an invalid
@@ -1009,8 +1011,9 @@ With the `resend-after-reset` option set for the call's neighbor or far
 end, packetd sends the unacknowledged DATA packets again from P(S) 0 as
 Linux does.  The exception is a reset from the far end with diagnostic
 39, 38 or 33, which means that the packet itself was refused; Linux
-makes no such exception.  On a call that packetd only switches, it holds
-no DATA of its own, so the option changes nothing there.
+makes no such exception.  On a call that packetd switches, the option
+also keeps what a half holds and has not yet sent when the call is
+reset.
 
 **To reproduce.**  Hold a call with a Linux program.  While the program
 has one DATA packet unacknowledged, send it a DATA packet that

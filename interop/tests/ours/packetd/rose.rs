@@ -365,11 +365,9 @@ fn a_rose_call_through_a_transit_node_reaches_the_far_end() {
         "B did not switch the call:\n{}",
         logs()
     );
-    // The pairing ends when C's CLEAR CONFIRMATION crosses B, which
-    // is after the caller has gone.
     assert!(
         log_says(&dir.join("b.log"), "ROSE: switched call over", Duration::from_secs(10)),
-        "B did not end the pairing when the call cleared:\n{}",
+        "B did not end the switched call when the call cleared:\n{}",
         logs()
     );
     let c_log = plain(&std::fs::read_to_string(dir.join("c.log")).unwrap());
@@ -494,7 +492,7 @@ fn a_switched_call_is_cleared_when_the_far_link_is_lost() {
     );
     assert!(
         !log_of("b.log").contains("ROSE: switched call over"),
-        "B ended the pairing as a clear crossing, not as a lost link:\n{}",
+        "B ended the switched call as a clear crossing, not as a lost link:\n{}",
         logs()
     );
 }
@@ -529,12 +527,12 @@ fn a_call_that_loops_back_to_a_transit_node_is_refused() {
         "A was not told the call failed at B:\n{}",
         three.logs()
     );
-    // The clear crosses every pairing on its way back, and each ends.
+    // The clear crosses every switched call on its way back, and each ends.
     for name in ["a", "b", "c"] {
         three.wait_for_log(
             name,
             "ROSE: switched call over",
-            &format!("{name} did not end its pairing when the clear crossed"),
+            &format!("{name} did not end its switched call when the clear crossed"),
         );
     }
 }

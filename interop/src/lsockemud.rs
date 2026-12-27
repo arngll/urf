@@ -29,7 +29,7 @@ use urf::packet::wire::Settings;
 use urf::packet::{
     Arrival, Calls, Circuit, Closed, Control, Endpoint, Handle, Monitor, NotConnected, Received,
 };
-use urf::rose::codec::packet::{Kind, Unread};
+use urf::rose::codec::packet::{Packet, PacketBody};
 use urf::service::testing::Stationd;
 use urf::station;
 use urf::station::wire::{Neighbor, NeighborOptions};
@@ -1057,8 +1057,8 @@ impl Heard {
         let mut lengths = Vec::new();
         while lengths.iter().sum::<usize>() < octets {
             let packet = self.frame().await.info;
-            if let Some(Unread { kind: Kind::Data { length }, .. }) = Unread::parse(packet) {
-                lengths.push(length);
+            if let Ok(Packet { body: PacketBody::Data { data, .. }, .. }) = Packet::parse(&packet) {
+                lengths.push(data.len());
             }
         }
         lengths

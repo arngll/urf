@@ -2963,14 +2963,6 @@ error, and the first three octets of the packet, or as many as came,
 which name its channel (`Refused::lci`) when there are two and which
 are the explanation of a DIAGNOSTIC packet answering it.
 
-A packet this node only switches is read no further than it has to be.
-`Unread` holds a packet's octets as they arrived, the channel its header
-names, and a `Kind` taken from the type octet with the little the switch
-acts on: the cause of a CLEAR REQUEST and the length of a DATA packet's
-user data.  Any packet long enough to have a type octet is one, whatever
-its format identifier or type.  `Unread::on` gives the same octets with
-another channel in the header.
-
 ##### `rose::facility`
 
 The facilities block of a CALL REQUEST, as Linux writes and reads it
@@ -3139,7 +3131,9 @@ session's goodbye, and on
 a call with the `nointerrupts` option
 (`Workarounds::NO_INTERRUPTS`, set by `Rose::params_through`); an INTERRUPT
 that arrives on such a call is handed over and confirmed as on any
-other.
+other.  One that is passing through a switched call is sent on whatever
+the option (`Call::pass_interrupt`), and one that arrives while the call
+awaits the confirmation of a reset waits for that.
 REJ, which Linux does not send, is taken as RR plus a resend, and a
 far end that rejects as many times in a row as the modulus has
 numbers with nothing acknowledged since is not following the
@@ -3188,12 +3182,9 @@ limit with it, but lowering paclen leaves the limit where it was
 may have packets of the longer size in flight.  On a call with the `long-data-packets` option
 (`Workarounds::LONG_DATA_PACKETS`), a DATA packet of any length
 is taken.  The pieces of one marked M are put back together, up to the
-largest packet, 32,639 bytes.  A call this node only switches is held
-to the `rose` block's paclen in the same way, unless the half the packet
-came from has the `long-data-packets` option
-(`Rose::too_long_to_switch`): a
-longer DATA packet resets both halves of the call, as described with
-the switch below.
+largest packet, 32,639 bytes.  Each half of a switched call is
+held to the `rose` block's paclen in the same way, unless that half has
+the `long-data-packets` option.
 
 These five options work around the ROSE implementation at the far end
 of a call, and an operator sets them on a neighbor or on a prefix of the
@@ -3224,10 +3215,9 @@ one prefix does not lose the calls that are up.
 Each half of a switched call has its own options, found the same way
 from the neighbor on that half and the address at its far end, as the
 CALL REQUEST's address block gives them: the source address for the
-caller's half and the destination address for the onward half.  They are
-kept in the half's `Transit` from when the call is switched
-(`switch_call`), and the onward half's are found again when the call
-goes to another neighbor (`move_to_next`).
+caller's half and the destination address for the onward half.  The
+onward half's are found again when the call goes to another neighbor
+(`redirect_to_next`).
 
 A DATA packet can be no longer than the link to the neighbor carries,
 and its data three bytes less than that.  On a link that segments, its
@@ -3246,8 +3236,8 @@ packet, and cuts what is longer at paclen.  A paclen set later goes no
 higher than what the link carries, and a call whose link comes to carry
 less, because its neighbor lost the `segment-unnegotiated` option, has
 its paclen brought down before it takes its next message
-(`Rose::fit_paclen_to_link`).  A call switched through passes on
-the packets it takes as they came.
+(`Rose::fit_paclen_to_link`).  Each half of a
+switched call cuts what it is given to send in the same way.
 
 The session's goodbye is `goodbye`, not `clear`, and it waits: the
 CLEAR REQUEST goes when the far end has acknowledged everything the
@@ -3364,15 +3354,20 @@ try them; `neighbors_for` gives the neighbors longest mask first
 (`rose_route.c`, `rose_get_neigh`).
 
 A call for another node is switched, as `rose_route.c` switches it
-(`rose_route_frame`).  The ROSE thread keeps a transit table beside
-its calls: a CALL REQUEST whose called address is not ours is checked
-against the table for a call looping back (the same calling address,
-callsigns and call id, the keys W2VY's ROSE switch checks, cleared
-not obtainable), given a fresh channel on the first neighbor the
-routes name for the address, other than the one it came from, that
-can take it (`next_leg`: not marked out of order, a link up or
-placed, and a free channel), sent on with that channel, and the two
-(neighbor, channel) keys are paired both ways.  None can: not
+(`rose_route_frame`), but as two calls, the one this node answers from
+the caller's neighbor and the one it places to the next
+([rose-x25-interfaces.md](rose-x25-interfaces.md), A switched call).
+Both are in `Rose::calls` with the calls that have a session, and the
+user of each is the other (`User::Half`).  A CALL REQUEST whose called
+address is not ours is checked against the calls placed for others for
+one looping back (the same calling address, callsigns and call id, the
+keys W2VY's ROSE switch checks, cleared not obtainable).  It is then held
+unanswered, and a call is placed for it on a free channel of the first
+neighbor the routes name for the address, other than the one it came
+from, that can take it (`next_leg`: not marked out of order, a link up or
+placed, and a free channel).  The CALL REQUEST sent there has the
+addresses, the facilities and the user data as they came.  When the
+placed call is accepted the held one is.  None can: not
 obtainable when the routes name none, else the cause the last gave,
 out of order for one marked or with no link to be had and network
 congestion for no free channel, with the diagnostics in the table
@@ -3383,8 +3378,7 @@ REQUEST from the neighbor the call was sent to, before CALL ACCEPTED,
 for a network-level cause -- "No Path", which is not obtainable, the
 cause a loop and a missing route are cleared with, or out of order
 -- is confirmed there, and the call is sent to the next alternative
-that can take it, the caller's pairing moved to the new channel
-(`cause_to_pass_on`, `ask_next`).  Only when none is left does the
+that can take it (`cause_to_pass_on`, `ask_next`).  Only when none is left does the
 refusal cross to the caller, and then out of order, as W2VY has it ("If
 it runs out of alternatives the call will be cleared with a cause of 'Out of
 Order'"), with the facility that says where it failed kept; a call
@@ -3400,7 +3394,7 @@ interface, before it accepts a call has not established network-level
 communications with this node, which W2VY's switch takes as the
 neighbor out of order, and the call goes to the next alternative the
 same way, switched or placed here, with nothing said to that neighbor
-(`transit_lost`, `call_lost`); Linux clears it back as out of order
+(`call_lost`); Linux clears it back as out of order
 (`rose_link_failed`, `rose_del_route_by_neigh`,
 `net/rose/rose_route.c`), leaving the trying to the switch before it.
 Whether the neighbor is also marked out of order follows the link, as
@@ -3455,94 +3449,62 @@ linux-ax25-errata.md R13 says so:
 | the next switch cleared the call for any other cause, or after accepting it | as it came | specification 7.4 |
 
 When neighbors could not take the call for different reasons, the clear
-gives the last one's.  A call that comes back on its own paired channel
-is refused there with the loop's pair, and so is its caller once no
-alternative is left.  A client whose call no neighbor could be asked to
+gives the last one's.  A client whose call no neighbor could be asked to
 take is told no route for 0x0D and busy for 0x05.  For 0x09 it is told
 that this node cleared the call, with that cause, because the port is up
 and it is the neighbor that is out of order (`closed_for`).
 
-A packet on a paired key is not a call of ours.  The pairing is found
-from the packet's header (`packet::Unread`, above) before the rest is
-parsed, and the packet goes to the other side with every octet it
-arrived with except the channel (`Rose::forward`), as the switches in
-the descriptive specification send it (section 7.4).  It is handed to
-that neighbor's restart machine, which keeps octets and not parsed
-packets, so it waits as any packet does until the link is restarted.
-What this node does not implement therefore reaches the stations at the
-ends, and they deal with it: a packet of an unknown type, one with the D
-bit, one numbered modulo 128, and INTERRUPT and INTERRUPT CONFIRMATION
-whatever options either neighbor has.  X.25 would have the node reset
-the call for the first two (table C.4), but a switch that refuses what
-it does not know stops two stations from using what they both do.  The
-switch acts on a CLEAR REQUEST, a CLEAR CONFIRMATION, a CALL ACCEPTED,
-a CALL REQUEST, a DATA packet that is too long, a packet whose P(S) or
-P(R) is not valid and the packets of a reset, each described here, and
-drops a packet too short to have a type.
+Each half of a switched call runs its own call with its own neighbor, so
+a packet that does not fit the state of its channel, or is wrong in
+itself, is answered on that half as on any other call, and no packet is
+forwarded.  What a half is told in the course of it is done to the other
+half in the same step (`Rose::tell_partner`).
 
-The ends number the packets of a switched call, and the switch passes
-the numbers on as they came.  It checks them as X.25 has the network
-check them (table C.4, item d; section 7.6 of the descriptive
-specification), and for that each half of the pairing holds what its
-neighbor has sent and the other has not acknowledged
-(`Transit::unacknowledged`).  A P(S) is valid when it is the one after
-the last DATA packet that neighbor sent and fewer than seven are
-unacknowledged.  Seven is the most any window can be modulo 8, and the
-window the two ends keep is not known here, so one that is smaller and
-is exceeded is left to them.  A P(R) is valid when it is no earlier than
-that neighbor's last and no later than the P(S) that follows the last
-DATA packet sent to it.  A REJ takes the numbering back to its P(R),
-since the packets from there are sent again.  A packet numbered modulo
-128 is not checked.
+DATA that one half takes is sent by the other, with its Q bit, in
+packets no longer than the other's neighbor and link take.  A packet that
+is cut has the M bit on every piece but the last, which keeps the M bit
+the packet came with, and two packets are never joined into one.  The
+windows and the numbers are each half's own, so what a neighbor sends is
+acknowledged by this node and not by the far end.  A half is told to say
+RNR when the other holds a window's worth it has not sent, and RR when it
+holds nothing (`Rose::tell_neighbors_of_room`).  A neighbor may have a
+window on the way when it is told, so what is held stays within about two
+windows.  One that goes on sending after RNR is cleared with network
+congestion, as on any call, once 127 packets have been kept.  An
+INTERRUPT is sent on outside the window, and the half it came in on
+confirms it when the other half's neighbor has.
 
-A reset that one end asks for crosses the pairing, and so does its
-answer, a RESET CONFIRMATION or a RESET REQUEST that crossed it.  Until
-the answer comes, packets sent before the reset may still arrive with
-the old numbers, so nothing is checked, and with the answer both halves
-are numbered from 0 again (`Rose::follow_reset`).  The switch also
-resets a call itself, once it has been accepted and while no clear or
-end's reset is out on either half (`Rose::reset_switched`): for a DATA
-packet longer than the paclen in force with diagnostic 39, for a P(S)
-that is not valid with 1 and for a P(R) that is not with 2.  It sends
-RESET REQUEST on both halves.  The cause is local procedure error toward
-the neighbor that sent the packet and remote procedure error toward the
-other.  Each half is then marked as resetting (`Transit::resetting`)
-until its neighbor sends RESET CONFIRMATION, or a RESET REQUEST that
-crossed this node's and counts as one, and neither is forwarded.  While
-either half is resetting, DATA, RR, RNR, REJ and the two interrupt
-packets from both neighbors are discarded, because P(S) starts again
-from 0 on both halves together.  A RESET REQUEST from the half that has
-finished is confirmed by the switch, since the other half is being
-reset already.  A clear crosses as at any other time.  The switch runs
-no timer on its own reset: a neighbor that never confirms it leaves
-the call passing nothing until an end clears it or a link goes.
+A reset of one half, whether its neighbor asked for it or this node made
+it for a fault, resets the other (`Call::reset_with_partner`), with the
+neighbor's cause and diagnostic for the first, and remote procedure error
+and the diagnostic of the fault for the second (for a DATA packet with
+the D bit, incompatible destination).  What either half held
+and had not sent is discarded with what was not acknowledged.  Each half
+then waits for its own neighbor's confirmation and for nothing else.
+DATA that arrives on the half that has finished is kept by the other, and
+goes when the other's reset is complete, so that nothing sent after a
+reset is delivered before the reset is (X.25 4.5).  If a neighbor does
+not confirm, T2 clears its half, as it clears any call.
 
-A CLEAR CONFIRMATION crossing ends the pairing;
-a CALL REQUEST on a paired channel that is the very call switched
-there is a loop, refused not obtainable with the pairing kept, as
-Linux checks `rose_same_call` first, so that a later copy is caught
-too.  The neighbor's CLEAR CONFIRMATION of that refusal is not
-forwarded, the partner having asked for no clear; once it comes, or T3
-runs out without it, the leg is dead, and the partner is handled as for a lost link
-(`Rose::dead_leg`): a call not yet accepted on that leg goes to the
-next alternative, as W2VY has the preceding switch try one after a
-loop is cleared, and otherwise the partner is cleared not obtainable
-and its channel held (ukza-831.96.92).  Linux forwards that
-confirmation and orphans the caller.  Any other CALL REQUEST on a
-paired channel is discarded, and the pairing cleared as X.25 clears a
-call on which a CALL REQUEST arrives (table C.3): the neighbor that
-sent it is sent CLEAR REQUEST, local procedure error, and the other
-side, unless a clear is out there already, remote procedure error,
-each saying the call failed here, both channels held for their
-confirmations.  The diagnostic is the table's for the state: 23 once
-the call is accepted, 21 on the caller's channel before, and 25 on a
-channel whose neighbor's own clear has not yet been confirmed.  On the
-channel a call was sent on to, before it is accepted, the request is a
-call collision instead (state p3), and the old pairing ends as F6FBB's
-kernel patch ends it, its leg on that channel dead as if its link were
-lost: the partner's call is moved to an alternative or the partner is
-told with a clear (ukza-831.96.92), and the new call is placed.  A
-call of this node's own does with a CALL REQUEST what its state has it
+A clear of one half ends the other.  The half the CLEAR REQUEST came in
+on confirms it at once, and the other sends its own when its neighbor has
+acknowledged what the half still holds, as a session's goodbye does and
+within the same 180 seconds (`Call::goodbye_with`).  It has the cause and
+the diagnostic of the one that came and the facility that says where the
+call failed; no other facility of a CLEAR REQUEST or of a CALL ACCEPTED
+is passed on.  A half that ends for a fault clears the other at once with
+remote procedure error and the diagnostic of the fault, and one that ends
+because a timer ran out does so with diagnostic 48, "Time expired"
+(X.25 annex E).  For a half that is lost with its link, or whose neighbor
+restarted, the other is cleared as out of order, saying that the call
+failed here, but for a call not yet accepted with an alternative left.
+Two halves of one call may be over at different times, and each is an
+ordinary call in Awaiting Clear Confirmation, with nobody for its user,
+until its own clear is confirmed or T3 runs out.  Neither waits for the
+other.
+
+A
+call does with a CALL REQUEST on its channel what its state has it
 do (`rose::annex_c`).  One awaiting CALL ACCEPTED has collided with the
 neighbor's call, which happens when the two RESTART REQUESTs crossed and
 both ends number their channels from the same end.  The two addresses of
@@ -3552,25 +3514,22 @@ lower, its call keeps the channel and the neighbor's CALL REQUEST is
 dropped.  If it sorts higher, its call is placed again on another channel
 to the same neighbor, or failing that to the next alternative, and the
 neighbor's is taken.  With neither to go to, its session is told that the
-network is congested.  A neighbor's link going
-down, or the neighbor restarting its interface, clears the other side
-of every pairing on it as out of order, saying the call failed here,
-but for a call not yet accepted with an alternative left.
+network is congested, or, for the placed half of a switched call, the
+caller is cleared so.  A call that has looped and comes back on the
+channel it was placed on is such a collision; if it is taken, it is then
+refused as a loop.
 A channel this node has sent a CLEAR REQUEST on is not free until the
 neighbor confirms it or T3 runs out, since the
 confirmation would end whatever call was placed on the channel in the
-meantime.  A paired channel a clear has gone to is clearing.  One with a
-clear out and no pairing has a call in Awaiting Clear Confirmation whose
-user is nobody (`User::Nobody`): a call this node refused, a channel it
-cleared for a packet that did not belong there, the other side of a
-pairing that ended while its clear was out, and a call whose session was
-told at once that it ended for a fault.  That call is in `Rose::calls`
-with those that have a session, and does with each packet what
-`rose::annex_c` says for its state, so while the clear is out everything
-but a CLEAR CONFIRMATION and a CLEAR REQUEST is discarded.  A clearing
-channel also drops a CALL REQUEST and a second CLEAR REQUEST.  No channel
-has two clears out at once, and losing a neighbor's calls sends none to a
-partner with one out already.
+meantime.  A channel with a clear out and nobody left to tell has a
+call in Awaiting Clear Confirmation whose user is nobody
+(`User::Nobody`): a call this node refused, a channel it cleared for a
+packet that did not belong there, a half of a switched call that was
+cleared because the other ended, and a call whose session was told at
+once that it ended for a fault.  That call is in `Rose::calls` with the
+rest, and does with each packet what `rose::annex_c` says for its state,
+so while the clear is out everything but a CLEAR CONFIRMATION and a CLEAR
+REQUEST is discarded.  No channel has two clears out at once.
 
 A CLEAR REQUEST that crosses this node's own ends the call, and no
 confirmation is sent.  The channel is free, and a CLEAR CONFIRMATION
@@ -3586,47 +3545,26 @@ free.
 
 A neighbor may never confirm a clear: Linux drops one for a call it no
 longer has (`rose_unknown_lci`).  Every CLEAR REQUEST this node has out
-is therefore timed by T3, on a clearing channel as in Awaiting Clear
-Confirmation, with the `rose` block's `t3`.  When T3 runs out the channel is free, and the
+is therefore timed by T3, with the `rose` block's `t3`.  When T3 runs out the channel is free, and the
 CLEAR REQUEST is not sent again: the descriptive specification has T3
 free the call (section 8), and Linux sends no second CLEAR REQUEST for
-its own calls (section 7.8).  T3 starts when the clear is sent.  It keeps
-running when the pairing ends before the clear is confirmed,
-and a CLEAR REQUEST from the neighbor that crosses this
+its own calls (section 7.8).  T3 starts when the clear is sent, and a CLEAR REQUEST from the neighbor that crosses this
 node's does not start it again.  A confirmation, a call the neighbor
 places after the clears crossed, and the loss or restart of the link each
 stop it.
 
-When T3 runs out on a clearing channel the pairing is over
-(`Rose::never_confirmed`).  A clear that was forwarded there came from
-the other side, which is sent its CLEAR CONFIRMATION then, as it would
-have been had the neighbor answered.  The specification does not say what
-the side that cleared is told.  The confirmation says what is now true at
-this node, that the call is gone and the channel can be used again, and
-without it that side would wait for its own T3.  If that side has a clear
-out as well, because the two crossed, its channel is held until that
-clear is confirmed or its own T3 runs out.  A clear that refused a loop
-was asked for by nobody, so its leg is dead and the call goes on as
-described above.
-
 A confirmation may still come after T3 has run out.  On a free channel it
 is answered like any packet for a call this node does not have (below).
-If a switched call has been sent on that channel since, the confirmation
-is dropped until the neighbor accepts or refuses the call
-(`Rose::confirms_an_earlier_clear`).  It can only be for the earlier
-clear, because a link delivers in order and the neighbor has been sent no
-other.  A call of this node's own in the same state is cleared for it with
-diagnostic 22 (`rose::annex_c`).
+If a call has been placed on that channel since, it is cleared for the
+confirmation with diagnostic 22 (`rose::annex_c`).
 
-What a packet does to a clearing
-channel is decided in the ROSE thread with the rest of the pairing,
-because it depends on both halves and most packets cross unread.  A call that
+A call that
 rings an endpoint nobody listens on yet is not answered.  It stays in
 Deferred Call Acceptance with nobody for its user and no timer until the
 neighbor clears it, a packet that does not fit that state clears it, or
 packetd stops and clears it with the rest.
 
-Each half of a switched call, paired or with its clear out, carries a record of the
+Each half of a switched call, joined to the other or with its clear out, carries a record of the
 call (`Switched`): the call's number in the order calls were switched,
 which side the half is, the station at that end, and when the call was
 switched.  The record goes with the half to the next alternative, and
@@ -3648,13 +3586,11 @@ too little or too much user data, is cleared on a free channel as any
 other of its type is.  A CALL REQUEST the codec refuses is a call that
 this node refuses, with the diagnostic in the table above, and on the
 channel of a call it is answered as any CALL REQUEST is there, except
-that it clears a call awaiting CALL ACCEPTED.  None of this applies to a
-switched call, whose
-packets are forwarded unread.  A DIAGNOSTIC packet from a neighbor is
+that it clears a call awaiting CALL ACCEPTED.  A DIAGNOSTIC packet from a neighbor is
 logged with its code and explanation, and not answered.  A neighbor with
 the `nodiagnostics` option is sent none (`Rose::send_diagnostic`).
 
-A packet on a channel with no call, pairing or clear means the
+A packet on a channel with no call means the
 neighbor holds a call this node does not.  It is answered as X.25
 answers a packet on a channel in the ready state (table C.3, state
 p1): a CLEAR REQUEST is confirmed, and anything else but a CALL
@@ -3675,43 +3611,55 @@ until another packet comes on the channel or a call is placed on it
 always answered, because it sends the CLEAR REQUEST of a call once and,
 if the confirmation is late, once more (annex D, R23).
 
-A pairing with no CLEAR REQUEST out has no timer of its own, as Linux has
-none: the ends' timers and the links and restarts bound it.  Linux has no
-timer for a pairing that a CLEAR REQUEST has crossed either.  Here such a
-pairing lasts until the neighbor the clear went to confirms it, T3 runs
-out, the neighbor that sent it places another call on its channel, or the
-link to either goes or is restarted.
+A half of a switched call has T1, T2 and T3 as any call has, and no idle
+timer, since the ends of the call decide how long it lives.  With no
+packet of its own unanswered it has no timer, as Linux has none.
 
 A far end's clear reaches the session with its cause and diagnostic,
 unless it is DTE originated with diagnostic 0, which is the far end
 hanging up.
 
-The pairing is modeled in `docs/packetd/formal/rose_transit.tla`, checked
-with TLC: neighbors that may send anything on any channel, links
-that go down and come back, and neighbors that restart, two of them
-with two channels each (`rose_transit.cfg`) and three with one each,
-so a call has an alternative (`rose_transit_alternatives.cfg`).  A
-pairing is symmetric, joins two different neighbors and never doubles
-a channel; a call not yet accepted is paired and its alternatives
-name neither end; every CLEAR REQUEST not yet answered is on a
-channel clearing or held, so none is paired again before its
-confirmation or the end of T3, and no channel has two out; a channel
-whose clears crossed is sent no confirmation of the neighbor's, and is taken again only by the
-neighbor's own call until our clear is answered or T3 runs out; a
-neighbor whose calls are lost, its link gone or its interface restarted, is left no pairing,
-and the partner of each has a clear out by the end of the step or its
-call sent to an alternative; a pairing ends only when a CLEAR
-CONFIRMATION crosses it or is sent on it, a CALL REQUEST lands on it,
-its calls are lost, or T3 runs out on the refusal of a loop; no CLEAR
-CONFIRMATION reaches the caller of a call not yet accepted while no clear
-is out for it; a network-level refusal reaches the caller only
-when no alternative is left that could take the call, where with the
-retry taken out (`rose_transit_unretried.cfg`) TLC finds one that
-does; a loss before CALL ACCEPTED reaches it only then too, where with
-that retry taken out (`rose_transit_lost_unretried.cfg`) TLC finds one
-that does; and once a CLEAR REQUEST is out on a paired channel the
-pairing ends, and a held channel is freed, whether the neighbor answers
-or not, because T3 runs.
+A switched call is modeled in two modules, checked with TLC.
+`docs/packetd/formal/rose_transit.tla` has how the two calls are set up,
+routed, cleared and lost, with neighbors that may send anything on any
+channel, links that go down and come back, and neighbors that restart.
+`rose_transit_data.tla` has what passes between the two calls once both
+are up, with ends that keep to X.25.  They are apart because neither
+needs the state of the other, and one model of both would have to
+explore the product.
+
+The first is checked with two neighbors of two channels each
+(`rose_transit.cfg`) and with three of one each, so that a call has an
+alternative (`rose_transit_alternatives.cfg`).  Two halves name each
+other, are with different neighbors, and are either both joined or both
+alone; a call not yet accepted has alternatives that name neither end; no
+channel has two clears out, and a CLEAR CONFIRMATION is sent only for a
+CLEAR REQUEST; the two are accepted in one step; a fault on one clears
+both; a collision keeps this node's call or moves it, or clears its
+caller; and every call placed is answered in the end and every clear
+ends, because T1 and T3 run.  Four properties are shown to be able to
+fail.  A network-level refusal reaches the caller only when no
+alternative could take the call, and TLC finds one that does with the
+retry taken out (`rose_transit_unretried.cfg`).  The same holds for a
+loss before CALL ACCEPTED (`rose_transit_lost_unretried.cfg`).  A call is
+placed once, which fails when a loop is not refused
+(`rose_transit_loop_unrefused.cfg`).  No half is left joined to one that
+is over, which fails when the partner is not told
+(`rose_transit_partner_untold.cfg`).
+
+The second has one end that sends messages and an interrupt and may
+clear, one that takes them, and resets from either
+(`rose_transit_data.cfg`, and `rose_transit_data_held.cfg` for more
+messages and no reset).  Messages arrive in order and once, and none is
+missing but those a reset excuses; nothing sent after a half's reset is
+complete is delivered before its partner's is; a half holds at most two
+windows; an interrupt is confirmed to its sender only after the far end
+has confirmed it; and a clear comes after what was sent before it.  TLC
+finds the second of these violated when a reset leaves what was held
+unsent (`rose_transit_data_unsent_kept.cfg`), the third when a half
+never says RNR (`rose_transit_data_no_rnr.cfg`), and the fourth when this
+node confirms the interrupt itself
+(`rose_transit_data_confirmed_here.cfg`).
 
 The virtual call is modeled in `docs/packetd/formal/rose_call.tla`, checked
 with TLC: the window holds; a piece waits only when the window is
@@ -4419,9 +4367,7 @@ growing a queue.
 That holds back only what this node's own calls write.  A neighbor whose
 AX.25 receiver stays busy can go on sending packets that are answered,
 such as an INTERRUPT, a RESET REQUEST or a packet with an invalid
-general format identifier, and the far side of a switched call can go on
-sending RR, RNR and INTERRUPT, which are passed to a neighbor that is
-not taking them.  So at most 1024 packets may wait for a link, counting
+general format identifier.  So at most 1024 packets may wait for a link, counting
 those that wait for its restart (`LINK_LIMIT`).  That is a full window
 for each of 146 calls, and 1024 packets of 256 octets take half an hour
 at 1200 baud.  A neighbor with more waiting is out of order, and its
@@ -4496,7 +4442,7 @@ one, `--to-call` naming the callsign called there.
 `t1`, `t2`, `t3`, `hold-back`, `idle` (0 for none) and `window` (1 to
 7), Linux's defaults when unset; `paclen`, the paclen of a call whose
 client sets none, placed, answered or made for a user through the
-switch, and the longest DATA packet a switched call passes on (1 to
+switch, and the longest DATA packet a half of a switched call takes (1 to
 32,639, 253 when unset; a node whose neighbors are Linux
 nodes sets it as long as the messages its calls carry, so each goes as
 one packet);
