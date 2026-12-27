@@ -5787,7 +5787,7 @@ fn a_far_ends_disc_ends_every_circuit_on_the_link() {
 
 fn far_end_hangs_up(lt: &mut LinkThread) {
     let disc = Addressed::parse(&disc_frame().encode()).unwrap();
-    assert!(lt.step(Woke::Frame(Ok(disc)), Instant::now()));
+    assert!(!lt.step(Woke::Frame(Ok(disc)), Instant::now()), "the link is finished");
 }
 
 #[test]
