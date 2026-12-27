@@ -315,6 +315,22 @@ async fn a_personal_message_shown_to_its_sender_is_not_marked_read() {
 }
 
 #[tokio::test]
+async fn a_message_that_is_copied_or_replied_to_before_it_is_read_is_still_listed_as_unread() {
+    let t = TestBbs::new();
+    let mut w1aw = t.ui("W1AW");
+    compose(&mut w1aw, "/W1AW/SENT/1", "N7LEM", "Hello", "body").await;
+    compose(&mut w1aw, "/W1AW/SENT/2", "N7LEM", "Notice", "body").await;
+
+    let mut ui = t.ui("N7LEM");
+    assert_eq!(say(&mut ui, "SC 1 VK2DOT").await, said("Message /N7LEM/SENT/1 saved.\n"));
+    assert_eq!(say(&mut ui, "SR 2").await, said("Reply to W1AW -- Subject: Re: Notice\n"));
+
+    let hello = "    1 P   N    W1AW       N7LEM      Hello\n";
+    let notice = "    2 P   N    W1AW       N7LEM      Notice\n";
+    assert_eq!(say(&mut ui, "LM").await, areas::listing(&[hello, notice]));
+}
+
+#[tokio::test]
 async fn a_message_that_no_filter_matches_is_saved() {
     let bbs = TestBbs::new().bbs("N7LEM");
     let sent = bbs.store(Personal, to("W1AW", ""), "Hello", "body text").await.unwrap();
