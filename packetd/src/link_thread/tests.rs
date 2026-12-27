@@ -1409,6 +1409,15 @@ fn i_frames(
 
 /// The peer's I-frames, numbered from `first`, one per piece.
 fn peer_i_frames(pieces: &[(Pid, Bytes)], first: usize, modulus: Modulus) -> Vec<Frame> {
+    peer_i_frames_taking(Seq::zero(modulus), pieces, first, modulus)
+}
+
+fn peer_i_frames_taking(
+    nr: Seq,
+    pieces: &[(Pid, Bytes)],
+    first: usize,
+    modulus: Modulus,
+) -> Vec<Frame> {
     pieces
         .iter()
         .enumerate()
@@ -1417,7 +1426,7 @@ fn peer_i_frames(pieces: &[(Pid, Bytes)], first: usize, modulus: Modulus) -> Vec
                 id("NJ7P"),
                 id("N7LEM"),
                 Seq::new(((first + n) % usize::from(modulus.value())) as u8, modulus).unwrap(),
-                Seq::zero(modulus),
+                nr,
                 Poll::NoPoll,
                 *pid,
                 data.clone(),
@@ -2433,16 +2442,19 @@ fn peer_of_a_rose_user(carries: Carries) -> Peer {
 
     peer.session.send(Pid::NoLayer3, Bytes::from_static(b"taken")).unwrap();
     peer.lt.process_requests();
-    let one = Seq::new(1, Modulus::Mod128).unwrap();
     let taken =
-        Frame::response_s(id("NJ7P"), id("N7LEM"), SupervisoryKind::Rr, one, Final::NotFinal);
+        Frame::response_s(id("NJ7P"), id("N7LEM"), SupervisoryKind::Rr, one(), Final::NotFinal);
     deliver(&mut peer.lt, &peer.frame_tx, &taken);
     while peer.port_rx.try_recv().is_ok() {}
     peer
 }
 
+fn one() -> Seq {
+    Seq::new(1, Modulus::Mod128).unwrap()
+}
+
 fn held_in_the_window(peer: &mut Peer, pieces: &[(Pid, Bytes)]) {
-    for frame in peer_i_frames(pieces, peer.ns, Modulus::Mod128) {
+    for frame in peer_i_frames_taking(one(), pieces, peer.ns, Modulus::Mod128) {
         peer.lt.handle_frame(Addressed::parse(&frame.encode()).unwrap());
     }
     peer.ns += pieces.len();
@@ -2478,8 +2490,8 @@ fn a_rose_users_link_that_loses_a_unit_starts_over_and_says_so_once() {
     assert_eq!(controls(&peer.port_rx), vec![]);
 
     peer.ns = 0;
-    let (data, pieces) = segments_of(b'x');
-    assert_eq!(peer.sends(&pieces), vec![Received::Data { pid: Pid::NoLayer3, data }]);
+    let (pid, data) = (Pid::NoLayer3, Bytes::from_static(b"again"));
+    assert_eq!(peer.sends(&[(pid, data.clone())]), vec![Received::Data { pid, data }]);
 }
 
 #[test]
@@ -7118,6 +7130,8 @@ fn a_message_in_segments_the_old_link_took_is_put_together_though_a_sabm_ends_se
 #[test]
 fn a_write_the_new_link_cannot_send_is_dropped_and_the_one_behind_it_goes_at_once() {
     let (mut lt, frame_tx, port_rx, _session) = connected_at(Modulus::Mod128, false);
+    let (attachment, _rose) = session::attach();
+    lt.serve(switch::Served::Rose(attachment));
     rose_writes(&mut lt, 700);
     rose_writes(&mut lt, 200);
     let lengths = |frames: Vec<(Pid, Bytes)>| -> Vec<usize> {
