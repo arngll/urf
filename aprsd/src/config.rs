@@ -78,360 +78,6 @@ impl Default for SmartBeaconConfig {
 mod schema;
 mod summary;
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn kz2x_is_a_configuration() {
-        let daemon =
-            Daemon::parse(include_str!("../../docs/stationd/stations/kz2x/aprsd.kdl")).unwrap();
-        assert_eq!(daemon.packetd, urf::dial::Address::Unix("/run/packetd/sessions.sock".into()));
-        assert_eq!(daemon.serve, Listen::Unix("/run/aprsd/aprs.sock".into()));
-        let aprs = daemon.aprs;
-        assert_eq!(
-            (aprs.id.as_str(), aprs.ports),
-            ("KZ2X-5", vec!["vhf1".parse::<urf::port::Name>().unwrap()])
-        );
-        let beacon = aprs.beacon.unwrap();
-        assert_eq!(
-            (beacon.interval, beacon.status.as_str()),
-            (std::time::Duration::from_secs(600), "Cambridge MA USA")
-        );
-        let igate = aprs.igate.unwrap();
-        assert_eq!((igate.host.as_str(), igate.port), ("noam.aprs2.net", 14580));
-    }
-
-    #[test]
-    fn passcode_known() {
-        assert_eq!(u16::from(compute_passcode("N0CALL")), 13023);
-        assert_eq!(u16::from(compute_passcode("n0call-7")), 13023, "SSID and case do not count");
-    }
-
-    #[test]
-    fn passcode_deterministic() {
-        let pc1 = compute_passcode("VK2DOT");
-        let pc2 = compute_passcode("VK2DOT");
-        assert_eq!(pc1, pc2);
-    }
-
-    #[test]
-    fn passcode_validates_call() {
-        let pc = compute_passcode("W1AW");
-        assert!(validate_passcode("W1AW", pc));
-    }
-
-    fn refused(mismatch: &str) -> Error {
-        Error::Schema(urf::kdl::schema::Mismatches(vec![mismatch.to_owned()]))
-    }
-
-    fn aprs(block: &str) -> Result<AprsConfig, Error> {
-        Daemon::parse(&format!(
-            "daemon {{ address unix \"/run/packetd/sessions.sock\" }}\n\
-             serve {{ address unix \"/run/aprsd/aprs.sock\" }}\n\
-             aprs {{\n    id \"N7LEM-9\"\n{block}\n}}\n"
-        ))
-        .map(|daemon| daemon.aprs)
-    }
-
-    #[test]
-    fn a_digipeat_block_is_refused_as_packetds() {
-        assert_eq!(
-            aprs(r#"digipeat { trace "WIDE" hops=7 }"#).unwrap_err().to_string(),
-            "configuration does not match the schema:\n  line 5: unknown key \"digipeat\" in aprs \
-             (digipeating is packetd's; name the aliases on its port with digipeat-trace and \
-             digipeat-flood)"
-        );
-    }
-
-    #[test]
-    fn killed_objects_are_kept_in_the_file_named() {
-        assert_eq!(
-            aprs(r#"killed_objects "/var/lib/aprsd/killed""#).unwrap().killed_objects,
-            Some(std::path::PathBuf::from("/var/lib/aprsd/killed"))
-        );
-        assert_eq!(aprs("").unwrap().killed_objects, None);
-    }
-
-    #[test]
-    fn objects_are_configured() {
-        let a = aprs(
-            r#"object "LEMFEST" {
-                position 47.6 -122.3
-                symbol "/" "E"
-                comment "Hamfest"
-                interval "10m"
-            }
-            object "W1AW net" {
-                position 41.7 -72.7
-                symbol "\\" "n"
-            }"#,
-        )
-        .unwrap();
-        assert_eq!(
-            a.objects,
-            [
-                AprsObject {
-                    name: crate::types::ObjectName::parse("LEMFEST").unwrap(),
-                    position: Position::new(47.6, -122.3),
-                    symbol: Symbol::try_from(*b"/E").unwrap(),
-                    comment: "Hamfest".into(),
-                    interval: std::time::Duration::from_secs(600),
-                },
-                AprsObject {
-                    name: crate::types::ObjectName::parse("W1AW net").unwrap(),
-                    position: Position::new(41.7, -72.7),
-                    symbol: Symbol::try_from(*b"\\n").unwrap(),
-                    comment: String::new(),
-                    interval: std::time::Duration::from_secs(1800),
-                },
-            ]
-        );
-    }
-
-    #[test]
-    fn a_port_that_is_no_port_name_is_refused() {
-        assert_eq!(
-            aprs(r#"ports "vhf" "2 m""#),
-            Err(Error::Invalid(urf::kdl::Invalid {
-                key: "ports".into(),
-                value: "2 m".into(),
-                reason: "a port name has a character outside A-Z, a-z, 0-9, - and _: ' '".into(),
-            }))
-        );
-    }
-
-    #[test]
-    fn a_path_that_is_not_station_ids_or_is_over_eight_hops_is_refused() {
-        assert_eq!(
-            aprs(r#"position 47.6 -122.3; beacon { path "WIDE1-1" "WIDE2-99" }"#),
-            Err(Error::Invalid(urf::kdl::Invalid {
-                key: "beacon path".into(),
-                value: "WIDE2-99".into(),
-                reason: "SSID out of range (0-15): 99".into(),
-            }))
-        );
-        assert_eq!(
-            aprs(
-                r#"igate {
-                    address tcp "noam.aprs2.net" 14580
-                    path "A1" "A2" "A3" "A4" "A5" "A6" "A7" "A8" "A9"
-                }"#
-            ),
-            Err(Error::Invalid(urf::kdl::Invalid {
-                key: "igate path".into(),
-                value: "A1 A2 A3 A4 A5 A6 A7 A8 A9".into(),
-                reason: "expected at most 8 digipeaters".into(),
-            }))
-        );
-    }
-
-    #[test]
-    fn a_symbol_that_is_not_one_is_refused() {
-        assert_eq!(
-            aprs(r#"object "LEMFEST" { position 47.6 -122.3; symbol "a" "E" }"#),
-            Err(Error::Invalid(urf::kdl::Invalid {
-                key: "symbol".into(),
-                value: "aE".into(),
-                reason: "symbol table 97 is not /, \\, 0-9 or A-Z".into(),
-            }))
-        );
-        assert_eq!(
-            aprs(r#"position 47.6 -122.3; beacon { symbol "/" " " }"#),
-            Err(Error::Invalid(urf::kdl::Invalid {
-                key: "symbol".into(),
-                value: "/ ".into(),
-                reason: "symbol code 32 is not printable ASCII".into(),
-            }))
-        );
-    }
-
-    #[test]
-    fn a_bad_object_is_refused() {
-        let body = r#"position 47.6 -122.3; symbol "/" "E""#;
-        assert_eq!(
-            aprs(&format!(r#"object "TOOLONGNAME" {{ {body} }}"#)),
-            Err(Error::Invalid(urf::kdl::Invalid {
-                key: "object".into(),
-                value: "TOOLONGNAME".into(),
-                reason: "expected a name of 1 to 9 printable characters".into(),
-            }))
-        );
-        assert_eq!(
-            aprs(r#"object "LEMFEST" { symbol "/" "E" }"#),
-            Err(Error::Missing("aprs.object \"LEMFEST\" position".into()))
-        );
-        assert_eq!(
-            aprs(r#"object "LEMFEST" { position 47.6 -122.3 }"#),
-            Err(Error::Missing("aprs.object \"LEMFEST\" symbol".into()))
-        );
-        assert_eq!(
-            aprs(&format!(r#"object "LEMFEST" {{ {body}; interval 0 }}"#)),
-            Err(Error::Invalid(urf::kdl::Invalid {
-                key: "object interval".into(),
-                value: "0".into(),
-                reason: "an interval of zero never comes round: leave the object out to send none"
-                    .into(),
-            }))
-        );
-        assert_eq!(
-            aprs(&format!(r#"object "LEMFEST" {{ {body} }}; object "LEMFEST" {{ {body} }}"#)),
-            Err(Error::Invalid(urf::kdl::Invalid {
-                key: "object".into(),
-                value: "LEMFEST".into(),
-                reason: "an object is named once".into(),
-            }))
-        );
-    }
-
-    #[test]
-    fn an_object_name_is_one_to_nine_printable_characters() {
-        use crate::types::{BadObjectName, ObjectName};
-        assert_eq!(
-            ObjectName::parse("LEMFEST").map(|n| n.as_str().to_owned()),
-            Ok("LEMFEST".into())
-        );
-        assert_eq!(
-            ObjectName::parse("W1AW net!").map(|n| n.as_str().to_owned()),
-            Ok("W1AW net!".into())
-        );
-        for bad in ["", "TENLETTERS", "TRAILING ", "TAB\tNAME", "NAMÉ"] {
-            assert_eq!(ObjectName::parse(bad), Err(BadObjectName), "{bad:?}");
-        }
-    }
-
-    #[test]
-    fn the_weather_server_is_configured() {
-        assert_eq!(
-            aprs(r#"weather { address url "http://wx.example.net:50071"; interval "10m" }"#)
-                .map(|a| a.weather),
-            Ok(Some(AprsWeather {
-                address: "http://wx.example.net:50071".parse().unwrap(),
-                interval: std::time::Duration::from_secs(600),
-            }))
-        );
-        assert_eq!(
-            aprs(r#"weather { address unix "/run/weather.sock" }"#).map(|a| a.weather),
-            Ok(Some(AprsWeather {
-                address: urf::dial::Address::Unix("/run/weather.sock".into()),
-                interval: std::time::Duration::from_secs(1800),
-            }))
-        );
-        assert_eq!(aprs("").map(|a| a.weather), Ok(None));
-    }
-
-    #[test]
-    fn a_weather_block_with_no_server_is_refused() {
-        assert_eq!(
-            aprs(r#"weather { interval "10m" }"#),
-            Err(Error::Missing("aprs.weather.address".into()))
-        );
-        assert_eq!(aprs("weather"), Err(refused("line 5: \"weather\" in aprs takes a block")));
-        assert_eq!(
-            aprs(r#"weather { address tcp "127.0.0.1" 50071 }"#),
-            Err(refused(
-                "line 5: unknown address kind \"tcp\" in aprs > weather; a weather address is unix \
-                 or url"
-            ))
-        );
-        assert_eq!(
-            aprs(r#"weather { address unix "/run/weather.sock"; interval 0 }"#),
-            Err(Error::Invalid(urf::kdl::Invalid {
-                key: "weather interval".into(),
-                value: "0".into(),
-                reason: "an interval of zero never comes round: leave the weather block out to send no weather"
-                    .into(),
-            }))
-        );
-    }
-
-    #[test]
-    fn the_gps_feed_is_configured() {
-        assert_eq!(
-            aprs(r#"gps { address tcp "127.0.0.1" 2947 }"#).map(|a| a.gps),
-            Ok(Some(AprsGps {
-                host: "127.0.0.1".into(),
-                port: 2947,
-                smart: SmartBeaconConfig::default(),
-            }))
-        );
-        assert_eq!(
-            aprs(
-                r#"gps {
-                    address tcp "gps.local" 10110
-                    fast_rate "90s"
-                    fast_speed 50
-                    slow_rate "20m"
-                    slow_speed 3.5
-                    turn_min 25
-                    turn_slope 200
-                    turn_time "20s"
-                }"#
-            )
-            .map(|a| a.gps),
-            Ok(Some(AprsGps {
-                host: "gps.local".into(),
-                port: 10110,
-                smart: SmartBeaconConfig {
-                    fast_rate: 90,
-                    fast_speed: 50.0,
-                    slow_rate: 1200,
-                    slow_speed: 3.5,
-                    turn_min: 25.0,
-                    turn_slope: 200.0,
-                    turn_time: 20,
-                },
-            }))
-        );
-    }
-
-    #[test]
-    fn a_bad_gps_block_is_refused() {
-        assert_eq!(aprs("gps"), Err(refused("line 5: \"gps\" in aprs takes a block")));
-        assert_eq!(
-            aprs(r#"gps { address tcp "127.0.0.1" 2947; fast_rate 0 }"#),
-            Err(Error::Invalid(urf::kdl::Invalid {
-                key: "gps fast_rate".into(),
-                value: "0".into(),
-                reason: "expected a rate above zero".into(),
-            }))
-        );
-        assert_eq!(
-            aprs(r#"gps { address tcp "127.0.0.1" 2947; slow_speed 60; fast_speed 60 }"#),
-            Err(Error::Invalid(urf::kdl::Invalid {
-                key: "gps slow_speed".into(),
-                value: "60".into(),
-                reason: "expected less than fast_speed".into(),
-            }))
-        );
-    }
-
-    #[test]
-    fn a_beacon_needs_a_position_or_a_gps_feed() {
-        assert_eq!(aprs("beacon {}"), Err(Error::Missing("aprs.position".into())));
-        assert!(aprs(r#"beacon {}; gps { address tcp "127.0.0.1" 2947 }"#).is_ok());
-    }
-
-    #[test]
-    fn the_readme_example_is_a_configuration() {
-        let readme = include_str!("../README.md");
-        let example = readme.split("```kdl\n").nth(1).and_then(|r| r.split("```").next()).unwrap();
-        let aprs = Daemon::parse(example).unwrap().aprs;
-        assert_eq!(
-            (aprs.id.as_str(), aprs.objects.len(), aprs.weather.is_some(), aprs.gps.is_some()),
-            ("N7LEM-9", 1, true, true)
-        );
-    }
-
-    #[test]
-    fn test_default_config() {
-        let c = AprsConfig::default();
-        assert_eq!(c.max_stations, 5000);
-        assert!(c.beacon.is_none());
-        assert_eq!(c.dest, "APBPQR");
-    }
-}
-
 /// The `aprs` block of the configuration file.
 #[derive(Debug, Clone, PartialEq)]
 pub struct AprsConfig {
@@ -858,5 +504,359 @@ impl Daemon {
             .and_then(|n| n.children())
             .ok_or_else(|| Error::Missing("aprs".into()))?;
         Ok(Self { packetd, serve: listen_address(serve, "serve")?, aprs: AprsConfig::parse(aprs)? })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn kz2x_is_a_configuration() {
+        let daemon =
+            Daemon::parse(include_str!("../../docs/stationd/stations/kz2x/aprsd.kdl")).unwrap();
+        assert_eq!(daemon.packetd, urf::dial::Address::Unix("/run/packetd/sessions.sock".into()));
+        assert_eq!(daemon.serve, Listen::Unix("/run/aprsd/aprs.sock".into()));
+        let aprs = daemon.aprs;
+        assert_eq!(
+            (aprs.id.as_str(), aprs.ports),
+            ("KZ2X-5", vec!["vhf1".parse::<urf::port::Name>().unwrap()])
+        );
+        let beacon = aprs.beacon.unwrap();
+        assert_eq!(
+            (beacon.interval, beacon.status.as_str()),
+            (std::time::Duration::from_secs(600), "Cambridge MA USA")
+        );
+        let igate = aprs.igate.unwrap();
+        assert_eq!((igate.host.as_str(), igate.port), ("noam.aprs2.net", 14580));
+    }
+
+    #[test]
+    fn passcode_known() {
+        assert_eq!(u16::from(compute_passcode("N0CALL")), 13023);
+        assert_eq!(u16::from(compute_passcode("n0call-7")), 13023, "SSID and case do not count");
+    }
+
+    #[test]
+    fn passcode_deterministic() {
+        let pc1 = compute_passcode("VK2DOT");
+        let pc2 = compute_passcode("VK2DOT");
+        assert_eq!(pc1, pc2);
+    }
+
+    #[test]
+    fn passcode_validates_call() {
+        let pc = compute_passcode("W1AW");
+        assert!(validate_passcode("W1AW", pc));
+    }
+
+    fn refused(mismatch: &str) -> Error {
+        Error::Schema(urf::kdl::schema::Mismatches(vec![mismatch.to_owned()]))
+    }
+
+    fn aprs(block: &str) -> Result<AprsConfig, Error> {
+        Daemon::parse(&format!(
+            "daemon {{ address unix \"/run/packetd/sessions.sock\" }}\n\
+             serve {{ address unix \"/run/aprsd/aprs.sock\" }}\n\
+             aprs {{\n    id \"N7LEM-9\"\n{block}\n}}\n"
+        ))
+        .map(|daemon| daemon.aprs)
+    }
+
+    #[test]
+    fn a_digipeat_block_is_refused_as_packetds() {
+        assert_eq!(
+            aprs(r#"digipeat { trace "WIDE" hops=7 }"#).unwrap_err().to_string(),
+            "configuration does not match the schema:\n  line 5: unknown key \"digipeat\" in aprs \
+             (digipeating is packetd's; name the aliases on its port with digipeat-trace and \
+             digipeat-flood)"
+        );
+    }
+
+    #[test]
+    fn killed_objects_are_kept_in_the_file_named() {
+        assert_eq!(
+            aprs(r#"killed_objects "/var/lib/aprsd/killed""#).unwrap().killed_objects,
+            Some(std::path::PathBuf::from("/var/lib/aprsd/killed"))
+        );
+        assert_eq!(aprs("").unwrap().killed_objects, None);
+    }
+
+    #[test]
+    fn objects_are_configured() {
+        let a = aprs(
+            r#"object "LEMFEST" {
+                position 47.6 -122.3
+                symbol "/" "E"
+                comment "Hamfest"
+                interval "10m"
+            }
+            object "W1AW net" {
+                position 41.7 -72.7
+                symbol "\\" "n"
+            }"#,
+        )
+        .unwrap();
+        assert_eq!(
+            a.objects,
+            [
+                AprsObject {
+                    name: crate::types::ObjectName::parse("LEMFEST").unwrap(),
+                    position: Position::new(47.6, -122.3),
+                    symbol: Symbol::try_from(*b"/E").unwrap(),
+                    comment: "Hamfest".into(),
+                    interval: std::time::Duration::from_secs(600),
+                },
+                AprsObject {
+                    name: crate::types::ObjectName::parse("W1AW net").unwrap(),
+                    position: Position::new(41.7, -72.7),
+                    symbol: Symbol::try_from(*b"\\n").unwrap(),
+                    comment: String::new(),
+                    interval: std::time::Duration::from_secs(1800),
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn a_port_that_is_no_port_name_is_refused() {
+        assert_eq!(
+            aprs(r#"ports "vhf" "2 m""#),
+            Err(Error::Invalid(urf::kdl::Invalid {
+                key: "ports".into(),
+                value: "2 m".into(),
+                reason: "a port name has a character outside A-Z, a-z, 0-9, - and _: ' '".into(),
+            }))
+        );
+    }
+
+    #[test]
+    fn a_path_that_is_not_station_ids_or_is_over_eight_hops_is_refused() {
+        assert_eq!(
+            aprs(r#"position 47.6 -122.3; beacon { path "WIDE1-1" "WIDE2-99" }"#),
+            Err(Error::Invalid(urf::kdl::Invalid {
+                key: "beacon path".into(),
+                value: "WIDE2-99".into(),
+                reason: "SSID out of range (0-15): 99".into(),
+            }))
+        );
+        assert_eq!(
+            aprs(
+                r#"igate {
+                    address tcp "noam.aprs2.net" 14580
+                    path "A1" "A2" "A3" "A4" "A5" "A6" "A7" "A8" "A9"
+                }"#
+            ),
+            Err(Error::Invalid(urf::kdl::Invalid {
+                key: "igate path".into(),
+                value: "A1 A2 A3 A4 A5 A6 A7 A8 A9".into(),
+                reason: "expected at most 8 digipeaters".into(),
+            }))
+        );
+    }
+
+    #[test]
+    fn a_symbol_that_is_not_one_is_refused() {
+        assert_eq!(
+            aprs(r#"object "LEMFEST" { position 47.6 -122.3; symbol "a" "E" }"#),
+            Err(Error::Invalid(urf::kdl::Invalid {
+                key: "symbol".into(),
+                value: "aE".into(),
+                reason: "symbol table 97 is not /, \\, 0-9 or A-Z".into(),
+            }))
+        );
+        assert_eq!(
+            aprs(r#"position 47.6 -122.3; beacon { symbol "/" " " }"#),
+            Err(Error::Invalid(urf::kdl::Invalid {
+                key: "symbol".into(),
+                value: "/ ".into(),
+                reason: "symbol code 32 is not printable ASCII".into(),
+            }))
+        );
+    }
+
+    #[test]
+    fn a_bad_object_is_refused() {
+        let body = r#"position 47.6 -122.3; symbol "/" "E""#;
+        assert_eq!(
+            aprs(&format!(r#"object "TOOLONGNAME" {{ {body} }}"#)),
+            Err(Error::Invalid(urf::kdl::Invalid {
+                key: "object".into(),
+                value: "TOOLONGNAME".into(),
+                reason: "expected a name of 1 to 9 printable characters".into(),
+            }))
+        );
+        assert_eq!(
+            aprs(r#"object "LEMFEST" { symbol "/" "E" }"#),
+            Err(Error::Missing("aprs.object \"LEMFEST\" position".into()))
+        );
+        assert_eq!(
+            aprs(r#"object "LEMFEST" { position 47.6 -122.3 }"#),
+            Err(Error::Missing("aprs.object \"LEMFEST\" symbol".into()))
+        );
+        assert_eq!(
+            aprs(&format!(r#"object "LEMFEST" {{ {body}; interval 0 }}"#)),
+            Err(Error::Invalid(urf::kdl::Invalid {
+                key: "object interval".into(),
+                value: "0".into(),
+                reason: "an interval of zero never comes round: leave the object out to send none"
+                    .into(),
+            }))
+        );
+        assert_eq!(
+            aprs(&format!(r#"object "LEMFEST" {{ {body} }}; object "LEMFEST" {{ {body} }}"#)),
+            Err(Error::Invalid(urf::kdl::Invalid {
+                key: "object".into(),
+                value: "LEMFEST".into(),
+                reason: "an object is named once".into(),
+            }))
+        );
+    }
+
+    #[test]
+    fn an_object_name_is_one_to_nine_printable_characters() {
+        use crate::types::{BadObjectName, ObjectName};
+        assert_eq!(
+            ObjectName::parse("LEMFEST").map(|n| n.as_str().to_owned()),
+            Ok("LEMFEST".into())
+        );
+        assert_eq!(
+            ObjectName::parse("W1AW net!").map(|n| n.as_str().to_owned()),
+            Ok("W1AW net!".into())
+        );
+        for bad in ["", "TENLETTERS", "TRAILING ", "TAB\tNAME", "NAMÉ"] {
+            assert_eq!(ObjectName::parse(bad), Err(BadObjectName), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn the_weather_server_is_configured() {
+        assert_eq!(
+            aprs(r#"weather { address url "http://wx.example.net:50071"; interval "10m" }"#)
+                .map(|a| a.weather),
+            Ok(Some(AprsWeather {
+                address: "http://wx.example.net:50071".parse().unwrap(),
+                interval: std::time::Duration::from_secs(600),
+            }))
+        );
+        assert_eq!(
+            aprs(r#"weather { address unix "/run/weather.sock" }"#).map(|a| a.weather),
+            Ok(Some(AprsWeather {
+                address: urf::dial::Address::Unix("/run/weather.sock".into()),
+                interval: std::time::Duration::from_secs(1800),
+            }))
+        );
+        assert_eq!(aprs("").map(|a| a.weather), Ok(None));
+    }
+
+    #[test]
+    fn a_weather_block_with_no_server_is_refused() {
+        assert_eq!(
+            aprs(r#"weather { interval "10m" }"#),
+            Err(Error::Missing("aprs.weather.address".into()))
+        );
+        assert_eq!(aprs("weather"), Err(refused("line 5: \"weather\" in aprs takes a block")));
+        assert_eq!(
+            aprs(r#"weather { address tcp "127.0.0.1" 50071 }"#),
+            Err(refused(
+                "line 5: unknown address kind \"tcp\" in aprs > weather; a weather address is unix \
+                 or url"
+            ))
+        );
+        assert_eq!(
+            aprs(r#"weather { address unix "/run/weather.sock"; interval 0 }"#),
+            Err(Error::Invalid(urf::kdl::Invalid {
+                key: "weather interval".into(),
+                value: "0".into(),
+                reason: "an interval of zero never comes round: leave the weather block out to send no weather"
+                    .into(),
+            }))
+        );
+    }
+
+    #[test]
+    fn the_gps_feed_is_configured() {
+        assert_eq!(
+            aprs(r#"gps { address tcp "127.0.0.1" 2947 }"#).map(|a| a.gps),
+            Ok(Some(AprsGps {
+                host: "127.0.0.1".into(),
+                port: 2947,
+                smart: SmartBeaconConfig::default(),
+            }))
+        );
+        assert_eq!(
+            aprs(
+                r#"gps {
+                    address tcp "gps.local" 10110
+                    fast_rate "90s"
+                    fast_speed 50
+                    slow_rate "20m"
+                    slow_speed 3.5
+                    turn_min 25
+                    turn_slope 200
+                    turn_time "20s"
+                }"#
+            )
+            .map(|a| a.gps),
+            Ok(Some(AprsGps {
+                host: "gps.local".into(),
+                port: 10110,
+                smart: SmartBeaconConfig {
+                    fast_rate: 90,
+                    fast_speed: 50.0,
+                    slow_rate: 1200,
+                    slow_speed: 3.5,
+                    turn_min: 25.0,
+                    turn_slope: 200.0,
+                    turn_time: 20,
+                },
+            }))
+        );
+    }
+
+    #[test]
+    fn a_bad_gps_block_is_refused() {
+        assert_eq!(aprs("gps"), Err(refused("line 5: \"gps\" in aprs takes a block")));
+        assert_eq!(
+            aprs(r#"gps { address tcp "127.0.0.1" 2947; fast_rate 0 }"#),
+            Err(Error::Invalid(urf::kdl::Invalid {
+                key: "gps fast_rate".into(),
+                value: "0".into(),
+                reason: "expected a rate above zero".into(),
+            }))
+        );
+        assert_eq!(
+            aprs(r#"gps { address tcp "127.0.0.1" 2947; slow_speed 60; fast_speed 60 }"#),
+            Err(Error::Invalid(urf::kdl::Invalid {
+                key: "gps slow_speed".into(),
+                value: "60".into(),
+                reason: "expected less than fast_speed".into(),
+            }))
+        );
+    }
+
+    #[test]
+    fn a_beacon_needs_a_position_or_a_gps_feed() {
+        assert_eq!(aprs("beacon {}"), Err(Error::Missing("aprs.position".into())));
+        assert!(aprs(r#"beacon {}; gps { address tcp "127.0.0.1" 2947 }"#).is_ok());
+    }
+
+    #[test]
+    fn the_readme_example_is_a_configuration() {
+        let readme = include_str!("../README.md");
+        let example = readme.split("```kdl\n").nth(1).and_then(|r| r.split("```").next()).unwrap();
+        let aprs = Daemon::parse(example).unwrap().aprs;
+        assert_eq!(
+            (aprs.id.as_str(), aprs.objects.len(), aprs.weather.is_some(), aprs.gps.is_some()),
+            ("N7LEM-9", 1, true, true)
+        );
+    }
+
+    #[test]
+    fn test_default_config() {
+        let c = AprsConfig::default();
+        assert_eq!(c.max_stations, 5000);
+        assert!(c.beacon.is_none());
+        assert_eq!(c.dest, "APBPQR");
     }
 }

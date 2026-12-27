@@ -616,14 +616,12 @@ impl Rings for Netrom {
     }
 
     fn ended(why: session::Closed) -> Cause<netrom::wire::Ended> {
-        local(why).map_or_else(
-            || {
-                Cause::Protocol(match why {
-                    session::Closed::Timeout => netrom::wire::Ended::TimedOut,
-                    session::Closed::Reset => netrom::wire::Ended::Reset,
-                    _ => netrom::wire::Ended::Disconnected,
-                })
-            },
+        local(why).map_or(
+            Cause::Protocol(match why {
+                session::Closed::Timeout => netrom::wire::Ended::TimedOut,
+                session::Closed::Reset => netrom::wire::Ended::Reset,
+                _ => netrom::wire::Ended::Disconnected,
+            }),
             Cause::Local,
         )
     }

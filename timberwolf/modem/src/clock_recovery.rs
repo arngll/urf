@@ -51,7 +51,7 @@ impl ClockRecovery {
         let previous = self.last_sample;
         let crossed = (previous >= 0.0) != (sample >= 0.0);
         self.last_sample = sample;
-        self.transitions.push(crossed.then(|| previous / (previous - sample)));
+        self.transitions.push(crossed.then_some(previous / (previous - sample)));
 
         if crossed {
             // The loop samples when the phase wraps, so transitions should
