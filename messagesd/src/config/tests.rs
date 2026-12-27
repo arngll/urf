@@ -63,7 +63,7 @@ fn a_station_with_a_bbs_gives_its_rules() {
                   filters {\n        rej_to {\n            - \"SPAM\"\n        }\n    }\n    \
                   forward_remote {\n        id \"W1AW\"\n    }\n}\n";
     let mail = parsed(stanza).unwrap().mail;
-    assert_eq!(mail.filters.rej_to, ["SPAM"]);
+    assert_eq!(mail.filters.reject.to, ["SPAM"]);
     let partners: Vec<String> = mail.forward_remotes.iter().map(|r| r.id.to_string()).collect();
     assert_eq!(partners, ["W1AW"]);
 }

@@ -139,3 +139,27 @@ fn a_message_addressed_to_what_names_no_addressees_area_is_refused() {
         assert_eq!(store.get_header(message::Id(1)).unwrap(), None);
     }
 }
+
+#[test]
+fn the_rules_refuse_a_message_for_its_names_as_they_do_for_a_filter() {
+    let n7lem = urf_mail::message::testing::originator("N7LEM");
+    let message = filters::Message {
+        kind: message::Type::Personal,
+        from: &n7lem,
+        to: "VK2DOT",
+        at: "",
+        bid: None,
+        subject: "Offer",
+        body: "cheap spam here",
+        length: 15,
+    };
+    let to = |call: &str| urf_mail::message::testing::station(call, "");
+    let filters = MailFilterConfig { bad_words: vec!["spam".into()], ..Default::default() };
+    let holding = Rules { filters, sysop: sysop::Address::Mailbox };
+
+    assert_eq!(rules().what_to_do(&message, &to("VK2DOT")), FilterResult::Accept);
+    assert_eq!(holding.what_to_do(&message, &to("VK2DOT")), FilterResult::Hold);
+    let to_sent = filters::Message { to: "SENT", ..message };
+    assert_eq!(rules().what_to_do(&to_sent, &to("SENT")), FilterResult::Reject);
+    assert_eq!(holding.what_to_do(&to_sent, &to("SENT")), FilterResult::Reject);
+}

@@ -2537,3 +2537,28 @@ fn a_program_with_an_empty_path_is_refused() {
         "programs.modem = \"\": a program path must not be empty"
     );
 }
+
+#[test]
+fn the_patterns_that_refuse_a_message_and_those_that_hold_it_are_each_kept_together() {
+    let stanza = r#"
+filters {
+    rej_from { - "N7*"; }
+    rej_to { - "SPAM"; }
+    rej_at { - "*.USA.*"; }
+    rej_bid { - "1234*"; }
+    hold_from { - "VK2DOT"; }
+    hold_to { - "SYSOP"; }
+    hold_at { - "WW"; }
+    hold_bid { - "*_VK2DOT"; }
+}
+"#;
+    let filters = MailConfig::parse(&stanza.parse().unwrap()).unwrap().filters;
+    let patterns = |from: &str, to: &str, at: &str, bid: &str| crate::MailPatterns {
+        from: vec![from.into()],
+        to: vec![to.into()],
+        at: vec![at.into()],
+        bid: vec![bid.into()],
+    };
+    assert_eq!(filters.reject, patterns("N7*", "SPAM", "*.USA.*", "1234*"));
+    assert_eq!(filters.hold, patterns("VK2DOT", "SYSOP", "WW", "*_VK2DOT"));
+}
