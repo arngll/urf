@@ -14,7 +14,10 @@ use kdl::KdlDocument;
 use twaudio::backend::{Channels, StreamConfig};
 use twaudio::iq_adapter::IqMode;
 use twmodem::psk::coding::Code;
-use urf::kdl::{Invalid, duration_of, invalid, kdl_integer, kdl_str, number_of, ranged};
+use urf::kdl::{
+    Invalid, duration_of, invalid, kdl_bool, kdl_bounded, kdl_integer, kdl_str, number_of, ranged,
+    shown,
+};
 
 use crate::channel_access::{Access, Duplex, Persistence, SlotTime};
 
@@ -284,7 +287,7 @@ fn parse_server(doc: &KdlDocument) -> Result<ServerConfig> {
 
     let tls = parse_tls(children)?;
 
-    let telemetry = children.get_arg("telemetry").and_then(|v| v.as_bool()).unwrap_or(false);
+    let telemetry = kdl_bool(children, "telemetry")?.unwrap_or(false);
 
     Ok(ServerConfig { listen, tls, telemetry })
 }
@@ -295,17 +298,13 @@ fn parse_tls(server_children: &KdlDocument) -> Result<Option<TlsConfig>> {
     };
     let children = node.children().context("'tls' must have a body")?;
 
-    let cert = children
-        .get_arg("cert")
-        .and_then(|v| v.as_string())
-        .context("'tls' requires 'cert' (path to server certificate)")?;
+    let path = |key| kdl_str(children, key).map_err(|e| e.under("tls"));
 
-    let key = children
-        .get_arg("key")
-        .and_then(|v| v.as_string())
-        .context("'tls' requires 'key' (path to server private key)")?;
+    let cert = path("cert")?.context("'tls' requires 'cert' (path to server certificate)")?;
 
-    let client_ca = children.get_arg("client-ca").and_then(|v| v.as_string()).map(PathBuf::from);
+    let key = path("key")?.context("'tls' requires 'key' (path to server private key)")?;
+
+    let client_ca = path("client-ca")?.map(PathBuf::from);
 
     Ok(Some(TlsConfig { cert: PathBuf::from(cert), key: PathBuf::from(key), client_ca }))
 }
@@ -350,11 +349,7 @@ fn refuse_repeated<'a>(key: &str, values: impl Iterator<Item = &'a str>) -> Resu
 }
 
 fn parse_channel(id: &str, children: &KdlDocument) -> Result<ChannelConfig> {
-    let device = children
-        .get_arg("device")
-        .and_then(|v| v.as_string())
-        .context("missing 'device'")?
-        .to_string();
+    let device = kdl_str(children, "device")?.context("missing 'device'")?;
 
     let sample_rate = kdl_integer(children, "sample-rate")?.context("missing 'sample-rate'")?;
     let sample_rate =
@@ -444,6 +439,12 @@ fn parse_modulations(channel_children: &KdlDocument) -> Result<Vec<ModulationCon
     Ok(mods)
 }
 
+fn boolean(value: Option<&kdl::KdlValue>, key: &str) -> Result<Option<bool>, Invalid> {
+    value
+        .map(|v| v.as_bool().ok_or_else(|| invalid(key, shown(v), "expected #true or #false")))
+        .transpose()
+}
+
 fn number(value: Option<&kdl::KdlValue>, key: &str) -> Result<Option<f32>, Invalid> {
     value.map(|v| number_of(key, v).map(|n| n as f32)).transpose()
 }
@@ -470,7 +471,7 @@ fn parse_psk_config(node: &kdl::KdlNode) -> Result<PskConfig> {
 
     let rrc_alpha = number(children.get_arg("rrc-alpha"), "rrc-alpha")?.unwrap_or(0.25);
 
-    let fec = match children.get_arg("fec").and_then(|v| v.as_string()) {
+    let fec = match kdl_str(children, "fec")? {
         None => Code::None,
         Some(name) => name.parse().map_err(|_| anyhow!("unknown FEC type: '{}'", name))?,
     };
@@ -522,11 +523,11 @@ fn parse_afsk_paths(node: &kdl::KdlNode) -> Result<Vec<AfskPathConfig>> {
 }
 
 fn parse_one_afsk_path(node: &kdl::KdlNode) -> Result<AfskPathConfig, Invalid> {
-    let pre_emphasis = node.get("pre-emphasis").and_then(|v| v.as_bool()).unwrap_or(false);
+    let pre_emphasis = boolean(node.get("pre-emphasis"), "pre-emphasis")?.unwrap_or(false);
 
-    let dc_block = node.get("dc-block").and_then(|v| v.as_bool()).unwrap_or(false);
+    let dc_block = boolean(node.get("dc-block"), "dc-block")?.unwrap_or(false);
 
-    let agc = node.get("agc").and_then(|v| v.as_bool()).unwrap_or(false);
+    let agc = boolean(node.get("agc"), "agc")?.unwrap_or(false);
 
     let window = number_within(node.get("window"), "window", WINDOWS)?.unwrap_or(1.0);
 
@@ -556,30 +557,22 @@ fn parse_il2p_fec_level_bit(
     channel_children: &KdlDocument,
     framings: &[Framing],
 ) -> Result<FecLevelBit> {
-    let Some(v) = channel_children.get_arg("il2p-max-fec-bit") else {
+    let Some(set) = kdl_bool(channel_children, "il2p-max-fec-bit")? else {
         return Ok(FecLevelBit::Clear);
     };
     ensure!(
         framings.iter().any(|framing| matches!(framing, Framing::Il2p(_))),
         "il2p-max-fec-bit requires framing 'il2p' or 'il2pc'"
     );
-    match v.as_bool() {
-        Some(true) => Ok(FecLevelBit::Set),
-        Some(false) => Ok(FecLevelBit::Clear),
-        None => bail!("il2p-max-fec-bit must be #true or #false"),
-    }
+    Ok(if set { FecLevelBit::Set } else { FecLevelBit::Clear })
 }
 
-fn parse_access(channel_children: &KdlDocument) -> Result<Access> {
+fn parse_access(channel_children: &KdlDocument) -> Result<Access, Invalid> {
     let default = Access::default();
-    let persistence = match channel_children.get_arg("persist") {
-        Some(v) => {
-            let p = v.as_integer().context("persist must be an integer")?;
-            let p = u8::try_from(p).map_err(|_| anyhow!("persist must be 0 to 255, not {}", p))?;
-            Persistence(p)
-        }
-        None => default.persistence,
-    };
+    let persistence = kdl_bounded(channel_children, "persist", "an integer from 0 to 255", |p| {
+        u8::try_from(p).ok().map(Persistence)
+    })?
+    .unwrap_or(default.persistence);
     let slot_time = bounded_duration(
         channel_children,
         "slot-time",
@@ -587,12 +580,9 @@ fn parse_access(channel_children: &KdlDocument) -> Result<Access> {
         SlotTime::new,
     )?
     .unwrap_or(default.slot_time);
-    let duplex = match channel_children.get_arg("full-duplex") {
-        Some(v) => match v.as_bool() {
-            Some(true) => Duplex::Full,
-            Some(false) => Duplex::Half,
-            None => bail!("full-duplex must be #true or #false"),
-        },
+    let duplex = match kdl_bool(channel_children, "full-duplex")? {
+        Some(true) => Duplex::Full,
+        Some(false) => Duplex::Half,
         None => default.duplex,
     };
     Ok(Access { persistence, slot_time, duplex })
@@ -604,7 +594,15 @@ fn parse_ptt(channel_children: &KdlDocument) -> Result<PttConfig> {
     };
     let children = node.children().context("'ptt' must have a body")?;
 
-    let child = children.nodes().first().context("'ptt' block must specify a type")?;
+    let child = match children.nodes() {
+        [] => bail!("'ptt' block must specify a type"),
+        [child] => child,
+        several => {
+            let named: Vec<&str> = several.iter().map(|line| line.name().value()).collect();
+            let expected = "expected one of noop, serial-rts, serial-dtr or gpio";
+            return Err(invalid("ptt", named.join(", "), expected).into());
+        }
+    };
 
     match child.name().value() {
         "noop" => Ok(PttConfig::NoOp),
