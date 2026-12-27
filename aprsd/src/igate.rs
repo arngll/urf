@@ -400,7 +400,7 @@ impl Igate {
         let Beaconed { object, .. } = self.objects.remove(at);
         let mut actions = Vec::new();
         if !self.config.rx_only {
-            self.announce(&mut actions, &object_report(&object, ObjState::Killed, now));
+            self.announce(&mut actions, object_report(&object, ObjState::Killed, now));
         }
         Some(actions)
     }

@@ -644,7 +644,7 @@ fn an_answered_link_that_sends_rtl_is_linked_and_told_the_state() {
             framed(protocol::frame_keepalive(
                 &id("N7LEM"),
                 &id("VK2DOT"),
-                &format!("unode-{}", env!("CARGO_PKG_VERSION"))
+                format!("unode-{}", env!("CARGO_PKG_VERSION"))
             )),
         ]
     );

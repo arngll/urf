@@ -635,7 +635,7 @@ fn listens_and_is_not_shown_the_frames_between(call: HandedCall, local: &str, re
     ubbnode.packetd.observes(observed(local, remote));
     ubbnode.packetd.observes(observed("G4KLX", "CQ"));
     let shown = "12:34:56 rx vhf  G4KLX>CQ  UI pid=F0 len=5\r    hello\r";
-    ubbnode.sends(0, &format!("{LISTENING}{shown}"));
+    ubbnode.sends(0, format!("{LISTENING}{shown}"));
 }
 
 #[test]
@@ -665,7 +665,7 @@ fn a_handed_netrom_session_that_listens_is_not_shown_the_link_its_circuit_moves_
     ubbnode.packetd.observes(observed("KZ2X", "N0CALL"));
     let shown = "12:34:56 rx vhf  N0CALL>KZ2X  UI pid=F0 len=5\r    hello\r\
                  12:34:56 rx vhf  KZ2X>N0CALL  UI pid=F0 len=5\r    hello\r";
-    ubbnode.sends(0, &format!("{again}{shown}"));
+    ubbnode.sends(0, format!("{again}{shown}"));
 }
 
 #[test]
