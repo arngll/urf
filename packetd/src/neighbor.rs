@@ -36,11 +36,28 @@ struct Link<T> {
     writer: session::Writer,
     /// The link is up: what is queued may go.
     up: bool,
-    queued: VecDeque<Bytes>,
+    queued: VecDeque<Queued>,
     quiet_since: Option<Instant>,
     let_go: bool,
     largest_unit: Option<usize>,
     own: T,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum Queued {
+    Frame(Bytes),
+    Turn,
+}
+
+pub(crate) struct Turn {
+    room: session::Room,
+    pid: Pid,
+}
+
+impl Turn {
+    pub(crate) fn send(self, data: Bytes) {
+        let _ = self.room.ask(session::Request::Data { pid: self.pid, data });
+    }
 }
 
 impl<T: Default> Link<T> {
@@ -155,18 +172,26 @@ pub(crate) trait Linked<T: Default> {
     /// What waits for any link that is up goes down it while it takes
     /// it.
     fn flush_all(&mut self) {
-        for via in self.links().flush_all() {
-            self.link_lost(via);
+        for via in self.links().waiting() {
+            self.flush(via);
         }
     }
 
     /// What is queued for a neighbor goes down its link while the link
     /// takes it.
     fn flush(&mut self, via: Via<port::Num>) {
-        if self.links().flush(via) {
-            self.link_lost(via);
+        loop {
+            if self.links().flush(via) {
+                return self.link_lost(via);
+            }
+            let Some(turn) = self.links().take_turn(via) else {
+                return;
+            };
+            self.turn(via, turn);
         }
     }
+
+    fn turn(&mut self, _via: Via<port::Num>, _turn: Turn) {}
 
     /// What the neighbor links have said: up, or gone.
     fn poll_links(&mut self) {
@@ -309,11 +334,37 @@ impl<T: Default> Links<T> {
         match self.links.get_mut(&via) {
             Some(link) => {
                 link.quiet_since = None;
-                link.queued.push_back(bytes);
+                link.queued.push_back(Queued::Frame(bytes));
                 true
             }
             None => false,
         }
+    }
+
+    pub(crate) fn turn_in_order(&mut self, via: Via<port::Num>) {
+        if let Some(link) = self.links.get_mut(&via)
+            && !link.queued.contains(&Queued::Turn)
+        {
+            link.quiet_since = None;
+            link.queued.push_back(Queued::Turn);
+        }
+    }
+
+    pub(crate) fn turn_first(&mut self, via: Via<port::Num>) {
+        if let Some(link) = self.links.get_mut(&via) {
+            link.quiet_since = None;
+            link.queued.retain(|queued| *queued != Queued::Turn);
+            link.queued.push_front(Queued::Turn);
+        }
+    }
+
+    pub(crate) fn take_turn(&mut self, via: Via<port::Num>) -> Option<Turn> {
+        let pid = self.owner.pid();
+        let link = self.links.get_mut(&via).filter(|link| link.up)?;
+        link.queued.front().filter(|first| **first == Queued::Turn)?;
+        let room = link.writer.try_room()?;
+        link.queued.pop_front();
+        Some(Turn { room, pid })
     }
 
     pub(crate) fn heard(&mut self, via: Via<port::Num>) {
@@ -369,11 +420,13 @@ impl<T: Default> Links<T> {
         if !link.up {
             return false;
         }
-        while let Some(bytes) = link.queued.pop_front() {
+        while let Some(Queued::Frame(bytes)) =
+            link.queued.pop_front_if(|first| matches!(first, Queued::Frame(_)))
+        {
             match link.writer.try_send(self.owner.pid(), bytes) {
                 Ok(()) => {}
                 Err(NotTaken::Full(bytes)) => {
-                    link.queued.push_front(bytes);
+                    link.queued.push_front(Queued::Frame(bytes));
                     return false;
                 }
                 Err(NotTaken::Gone) => return true,
@@ -382,17 +435,12 @@ impl<T: Default> Links<T> {
         false
     }
 
-    /// What waits for any link that is up goes down it while it takes
-    /// it: a link that had no room gets another try each turn.  The
-    /// links found gone.
-    pub(crate) fn flush_all(&mut self) -> Vec<Via<port::Num>> {
-        let waiting: Vec<Via<port::Num>> = self
-            .links
+    pub(crate) fn waiting(&self) -> Vec<Via<port::Num>> {
+        self.links
             .iter()
             .filter(|(_, link)| link.up && !link.queued.is_empty())
             .map(|(via, _)| *via)
-            .collect();
-        waiting.into_iter().filter(|via| self.flush(*via)).collect()
+            .collect()
     }
 
     /// What the links have said: up, or gone.

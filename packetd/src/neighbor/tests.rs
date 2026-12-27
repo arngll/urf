@@ -358,7 +358,7 @@ fn the_links_with_something_to_take_are_those_up_with_a_queue() {
     assert!(links.queue(via(), Bytes::from_static(b"one")));
     assert!(links.queue(gone, Bytes::from_static(b"two")));
 
-    assert_eq!(links.waiting(), vec![gone, via()]);
+    assert_eq!(links.waiting(), vec![via(), gone]);
     assert!(links.flush(gone));
     assert!(!links.flush(via()));
     assert!(matches!(

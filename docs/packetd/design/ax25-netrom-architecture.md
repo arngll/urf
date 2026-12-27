@@ -2629,8 +2629,8 @@ told the slower time, and not first that the node cannot be reached.  The
 specification counts a slower target time as negative information just as
 it does a loss, and lets a node offer the best route it has.
 
-`next_rif(to, news, paclen)` makes one RIF of the difference, and records
-what that RIF says, and nothing else, as told.  Worse news goes in first,
+`next_rif(to, news, scope, paclen)` makes one RIF of the difference, and
+records what that RIF says, and nothing else, as told.  Worse news goes in first,
 then new, then better, and then whatever a refresh has still to repeat.
 The record is kept by alias as well as by node, so a node with more names
 than one RIF holds has the rest of them left as a difference.  When there
@@ -2652,7 +2652,9 @@ time, and never more than 254 less the hops).
 
 `docs/packetd/formal/netrom_routing.tla` models what two nodes tell each
 other of a few destinations, by NODES and by RIFs, over a link that is
-lost and made again and whose queue holds less than there is to tell.  It
+lost and made again and whose queue holds less than there is to tell.  With
+two nodes it does not cover the sequence of resets by way of a third that
+is described under "INP3" below.  It
 checks that the route in use is one the neighbor's latest word supports,
 that the record of what a neighbor was told is what it has heard or is
 about to hear, and that in the end each node knows what the other has.
@@ -4159,11 +4161,11 @@ no link to has one placed (`Handle::place_trying`, no text
 session) and waits, queued up to 64 frames, until the link says it
 is up.  Writes never wait: a link that has all it can hold has the
 frame queued.  A frame for a link with 64 waiting is dropped, and
-NET/ROM's own retransmission covers it.  Two kinds of frame are queued
-whatever is waiting, because nothing would send a RIF again and a dropped
-RTT request would count against a neighbor that never saw it: our RIFs, of
-which one waits at a time, and our RTT requests, of which there are at
-most three before the neighbor is lost (see "INP3", below).
+NET/ROM's own retransmission covers it.  Our RTT requests are queued
+whatever is waiting, because a dropped one would count against a neighbor
+that never saw it; there are at most three before the neighbor is lost.
+A place for the next RIF, of which there is one at a time, is not subject
+to the bound either (see "INP3", below).
 A link that closes derates its routes (`Table::link_lost`), unless the
 router had let it go for being quiet.  A circuit that went by the link
 carries on over another neighbor's route if the table has one.  A
@@ -4255,31 +4257,66 @@ neighbor at once; and the timers make worse and new news due every
 `rif-interval`.  Better news is told with whatever worse and new news
 there is by then.  News stays due until `next_rif` has none left of it.
 
-The router asks for the next RIF when the link is up and no earlier RIF
-still waits in its queue.  It asks when news becomes
-due and each time the queue moves.  So a table of any size goes out as
-fast as the link takes it, one RIF at a time, each made from what is true
-when it is made: a route that is lost while a long telling is under way
-goes in the next RIF, and one that came and went meanwhile is never
-mentioned.  A RIF takes its place in the queue behind the frames that wait
-there, and the frames that come after it wait behind it, so neither the
-circuits nor the routing can keep the other from the link.
+While a neighbor has news due, one place in its link's queue is kept for
+the next RIF.  The RIF itself is made only when that place has come to the
+front and the link has room for a frame, so it says what is true as it
+goes, and what is down as told has been handed to the link.  If there is
+more to tell after it, another place is taken.  A table of any size thus
+goes out as fast as the link takes it: a route that is lost while a long
+telling is under way goes in the next RIF, and one that came and went
+meanwhile is never mentioned.  The place is taken behind the frames that
+wait there, and the frames that come after it wait behind it, so neither
+the circuits nor the routing can keep the other from the link.  Worse news
+is the exception.  As soon as some is due, the place moves to the front of
+the queue, ahead of the circuits' frames.
 
-A full queue says that the link is slower than what we have for it, and
-not that it has failed.  Whether it has failed is judged by whether it
-still carries anything.  AX.25 gives up a link whose peer acknowledges
-nothing, after N2 tries.  A peer that keeps answering that it is busy
-passes that test for good, but the RTT request waits on the same link, so
-it goes unanswered, and after `rtt-timeout` and its retries the neighbor
-is lost.  With the defaults that is 180 s, which is the specification's
-own limit for the answer.  The specification also asks that negative
-information reach the neighbor within about 10 s, or that the interlink be
-made again.  This node does not do that to a slow link that is working,
-because a link that is made again must be told everything, which is more
-to send than what it was already slow to take, and it would start over
-again and again (urf-knn.68.503).  A neighbor that takes nothing is
-instead noticed at the first RTT request that goes unanswered, at most
-`rtt-interval` and 180 s after it stopped.
+INP3 gives negative information a limit, about 10 s, in which it has to
+reach the neighbor, and has the interlink made again if the link is too
+busy for that.  packetd does the same.  The limit runs from when the place
+for a RIF with worse news is taken until the link takes that RIF, and
+begins anew for the next one.  A link that has taken nothing by then is
+dropped, and a neighbor that a route names is called again after 30 s like
+any other.  The reset delivers the news by itself, since the neighbor
+drops every route it had through this node, and what it is told on the
+new interlink is all new.
+
+The limit does not run from the loss of the route until the neighbor has
+the news, which would be the plainer reading.  Up to eight frames in the
+session's queue and a window of them in the link are ahead of any RIF, and
+at 1200 bps they alone take longer than 10 s.  With that reading, one loss
+can keep two slow links resetting each other for good (urf-knn.68.503).
+Suppose this node has slow interlinks to B and C and tells each the routes
+it has through the other:
+
+1. B's link fails once.
+2. The routes through B are gone, which is worse news for C.  C's link is
+   carrying frames, the news waits longer than the limit, and C's link is
+   reset.
+3. B is up again by then and has been told of some routes through C.
+   Those are gone now, which is worse news for B.  It waits behind what B
+   is being told and behind the circuits, and B's link is reset.
+4. C is up again and has been told of some routes through B, and the
+   sequence goes on from step 2.
+
+A simulation of these two links, with frames of 256 octets at 1200 bps
+and at a faster rate, went on in this way for as long as it ran when the
+limit was counted from the loss.  It did so too when the limit was counted
+from when the RIF was made, but the RIF waited behind the circuits'
+frames.  With the limit as it is here it stopped in every case, because
+the wait then depends neither on the size of the table nor on the
+circuits.  It lasts only until the link next has room.
+
+A link has room when the neighbor acknowledges, which can be a window at a
+time.  At 1200 bps a window of 4 such frames, the default, takes about
+9.8 s, just inside the limit.  A window of 7 takes about 16 s, and in the
+simulation it cost one or two more resets before it stopped.  Frames sent
+again and a channel shared with other stations, which were not simulated,
+make the wait longer.
+
+News other than worse has no limit.  A link that takes none of it is
+noticed at the first RTT request that goes unanswered: the request waits
+on the same link, and after `rtt-timeout` and its retries, 180 s with the
+defaults, the neighbor is lost.
 
 A neighbor lost because its RTT went unanswered also has its link
 taken down (`Links::close`), as LinBPQ does (BPQINP3.c, "No Response

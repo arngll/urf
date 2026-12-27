@@ -253,6 +253,10 @@ impl Rip {
         7 + 1 + 2 + self.options.iter().map(|o| OPTION_HDR_LEN + o.len()).sum::<usize>() + 1
     }
 
+    pub(super) fn fits(&self, paclen: usize) -> bool {
+        1 + self.encoded_len() <= paclen
+    }
+
     fn encode(&self, out: &mut Vec<u8>) {
         out.extend_from_slice(&NodeAddress::from(self.node).encode());
         let (hops, ticks) = match self.metric {
@@ -384,28 +388,17 @@ impl Rif {
         out
     }
 
-    /// RIFs of at most `paclen` bytes each, RIPs whole; one RIP too
-    /// big for any frame is left out.
-    pub fn framed(rips: impl IntoIterator<Item = Rip>, paclen: usize) -> Vec<Self> {
-        let mut frames = Vec::new();
-        let mut current = Self::default();
+    pub fn filled(rips: impl IntoIterator<Item = Rip>, paclen: usize) -> Option<Self> {
+        let mut rif = Self::default();
         let mut len = 1;
-        for rip in rips {
-            let need = rip.encoded_len();
-            if 1 + need > paclen {
-                continue;
+        for rip in rips.into_iter().filter(|rip| rip.fits(paclen)) {
+            len += rip.encoded_len();
+            if len > paclen {
+                break;
             }
-            if len + need > paclen {
-                frames.push(std::mem::take(&mut current));
-                len = 1;
-            }
-            len += need;
-            current.rips.push(rip);
+            rif.rips.push(rip);
         }
-        if !current.rips.is_empty() {
-            frames.push(current);
-        }
-        frames
+        (!rif.rips.is_empty()).then_some(rif)
     }
 }
 

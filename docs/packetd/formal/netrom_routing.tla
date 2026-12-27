@@ -95,11 +95,18 @@
 \*   - A node tells the other nothing until its own RTT message has come
 \*     back, but takes what it hears from the time it is taken for an INP3
 \*     neighbor.  The INP3 specification has it do neither.
-\*   - Bad news waits as long as the link takes nothing, and the link then
-\*     goes for want of an answer to an RTT message, which GivesUp stands
-\*     for.  The INP3 specification has the link go after about 10 s.
+\*   - Bad news goes ahead of the frames that wait for the link, and the
+\*     link is made again if it has not taken a RIF that carries some
+\*     within a limit.  GivesUp stands for this too.
 \*   - A change of time alone is told without a name here.  The code
 \*     repeats the destination's first alias with it.
+\*
+\* With two nodes the model cannot show a reset of one link that causes
+\* the reset of another: the routes lost with the link to one neighbor are
+\* bad news for a second, whose link may be reset for want of taking it in
+\* time, which is bad news for the first.  How the limit is counted keeps
+\* this from going on; docs/packetd/design/ax25-netrom-architecture.md,
+\* "INP3", says how.
 \*
 \* Left out: options, and more than one name for a destination, both of
 \* which are told as a changed name is; the other neighbors a node tells,

@@ -3,7 +3,9 @@
 //! The routing table's worked examples and theorems: NODES and RIFs heard, routes chosen, aged and told.
 
 use super::aliases::ALIASES_PER_DESTINATION;
+use super::telling::{LEAST_CHANGE_TOLD, alias_option};
 use super::*;
+use crate::netrom::inp3::Rip;
 use urf::netrom::codec::header::{NetworkHeader, NodeAddress, TransportHeader};
 use urf::netrom::testing::alias;
 use urf::station::testing::id;

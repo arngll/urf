@@ -1595,7 +1595,7 @@ fn answers(
         panic!("a NET/ROM call is offered held");
     };
     let mut answered = held.answer();
-    assert!(router.step(Picked::Nothing, now));
+    assert!(router.step(Picked::Nothing, router.now));
     let mut session = answered.try_recv().expect("answered").expect("accepted");
     assert!(matches!(session.try_recv(), Some(Received::Connected(_))));
     (user, session)
@@ -1766,7 +1766,7 @@ fn a_circuit_asked_of_us_at_an_application_callsign_is_answered_from_it() {
         panic!("a NET/ROM call is offered held");
     };
     let mut answered = held.answer();
-    assert!(router.step(Picked::Nothing, now));
+    assert!(router.step(Picked::Nothing, router.now));
     let mut session = answered.try_recv().expect("answered").expect("accepted");
     assert_eq!(
         session.try_recv(),
@@ -2153,7 +2153,7 @@ fn a_circuit_is_answered_as_its_answer_asks() {
     assert_eq!(window, 100, "as proposed");
     let mut accepting = Box::pin(held.accept(asked_for()));
     assert!(accepting.as_mut().now_or_never().is_none());
-    assert!(router.step(Picked::Nothing, now));
+    assert!(router.step(Picked::Nothing, router.now));
     let mut session = accepting.now_or_never().expect("answered").expect("accepted");
     let window = std::num::NonZeroU8::new(3).expect("a window");
     let up = Received::Connected(Established::Netrom { window, through: Some(link_to(via)) });
@@ -2228,15 +2228,15 @@ fn a_session_is_told_the_link_its_circuit_is_on_when_its_route_changes_and_keeps
     let ack = TransportHeader::new(circuit.index, circuit.id, 5, 9, Opcode::ConnectAck);
     let network = NetworkHeader::new(id("W1AW").into(), id("NJ7P-1").into(), 7);
     router.on_local(a, &Frame::new(network, &ack, &[2]));
-    assert!(router.step(Picked::Nothing, now));
+    assert!(router.step(Picked::Nothing, router.now));
     assert_eq!(caller.figures().through, Some(link_to(a)));
 
     hears_nodes(&mut router, a, &[("W1AW", "BBS", 0)]);
-    assert!(router.step(Picked::Nothing, now));
+    assert!(router.step(Picked::Nothing, router.now));
     assert_eq!(caller.figures().through, Some(link_to(b)));
 
     hears_nodes(&mut router, b, &[("W1AW", "BBS", 0)]);
-    assert!(router.step(Picked::Nothing, now));
+    assert!(router.step(Picked::Nothing, router.now));
     assert_eq!(router.hop(circuit, id("W1AW")), None);
     assert_eq!(caller.figures().through, Some(link_to(b)));
 }
@@ -2248,13 +2248,13 @@ fn a_session_is_told_the_link_its_circuit_is_on_when_the_neighbor_links_to_anoth
     let (_first, link) = session::attach();
     router.links.adopt(link_to(via), link);
     let (_, caller) = places(&mut router, calling(via.id, id("N7LEM")));
-    assert!(router.step(Picked::Nothing, now));
+    assert!(router.step(Picked::Nothing, router.now));
     assert_eq!(caller.figures().through, Some(link_to(via)));
 
     let at_the_other = LinkKey { local: id("NJ7P-6"), ..link_to(via) };
     let (_second, link) = session::attach();
     router.links.adopt(at_the_other, link);
-    assert!(router.step(Picked::Nothing, now));
+    assert!(router.step(Picked::Nothing, router.now));
     assert_eq!(caller.figures().through, Some(at_the_other));
 }
 
@@ -2631,7 +2631,7 @@ fn a_datagram_from_a_node_with_a_circuit_up_leaves_the_circuit_alone() {
         panic!("a NET/ROM call");
     };
     let mut answered = held.answer();
-    assert!(router.step(Picked::Nothing, now));
+    assert!(router.step(Picked::Nothing, router.now));
     let mut circuit = answered.try_recv().expect("answered").expect("accepted");
     let _ = std::iter::from_fn(|| circuit.try_recv()).count();
     let _ = netrom_frames_sent(&attachment);
@@ -2792,7 +2792,7 @@ fn quiescing_with_text_out(
     let last = Request::Data { pid: Pid::NoLayer3, data: Bytes::from_static(b"73") };
     assert!(router.step(Picked::Session(circuit, Ok(last)), router.now));
     let _down = quiesced(router);
-    assert!(router.step(Picked::Nothing, now));
+    assert!(router.step(Picked::Nothing, router.now));
     assert_eq!(opcodes_sent(&link), [Opcode::Information]);
     let _ = told(&mut caller);
     (circuit, link, caller)

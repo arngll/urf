@@ -35,17 +35,16 @@
 //! to three by target time and hops, learned from RIFs off neighbors
 //! whose interlink is measured, the receiver adding its own transport
 //! time to what it hears (as LinBPQ from BPQ32003 on and XRouter do).
-//! An INP3 route beats a NET/ROM route to the same node.  A route at
-//! the horizon or at 31 hops is negative: kept until the other
-//! neighbors have been told, then dropped.  A route is never told to
-//! the neighbor it came from (LinBPQ's split horizon; the spec allows
-//! it in place of poison reverse), nor to a neighbor whose own limits
-//! it exceeds.
+//! An INP3 route beats a NET/ROM route to the same node.  A route is
+//! never told to the neighbor it came from (LinBPQ's split horizon;
+//! the spec allows it in place of poison reverse), nor to a neighbor
+//! whose own limits it exceeds.
 //!
 //! The table is sans-IO and generic over the daemon's port key, `P`:
 //! it needs to tell one port from another, and nothing more.
 
 mod aliases;
+mod telling;
 
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
@@ -59,15 +58,15 @@ use urf::netrom::routing::{Obsolescence, Quality};
 use urf::netrom::{Addresses, Alias};
 use urf::station;
 
-use super::inp3::{Metric, Rif, Rip, RipOption};
+use super::inp3::{Metric, Rif, RipOption};
 use aliases::{Aliases, Heard};
+use telling::Told;
+pub use telling::{News, Scope};
 
 /// Routes kept per destination, NET/ROM and INP3 each.
 pub(crate) const ROUTES_PER_DESTINATION: usize = 3;
 
 const LEAST_TRANSPORT: Duration = Duration::from_millis(10);
-
-const LEAST_CHANGE_TOLD: Duration = Duration::from_millis(30);
 
 // ---------------------------------------------------------------------------
 // Neighbors, routes, destinations
@@ -96,8 +95,19 @@ pub struct Neighbor<P> {
     /// What the other end thinks its link to us is worth, for
     /// normalizing what it advertises.
     pub other_end: OtherEnd,
-    /// The INP3 interlink to it, once measured.
-    pub inp3: Option<Peer>,
+    pub inp3: Option<Interlink>,
+}
+
+impl<P> Neighbor<P> {
+    pub fn peer(&self) -> Option<Peer> {
+        self.inp3.as_ref().map(|interlink| interlink.peer)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Interlink {
+    peer: Peer,
+    told: Option<Told>,
 }
 
 /// What the other end of a neighbor's link thinks it is worth.
@@ -175,13 +185,6 @@ pub struct Inp3Route<P> {
     pub metric: Metric,
 }
 
-impl<P> Inp3Route<P> {
-    /// At the horizon: not a way there any more, kept until told.
-    pub fn is_negative(&self) -> bool {
-        self.metric == Metric::Unreachable
-    }
-}
-
 /// The NET/ROM quality an INP3 route is worth, for a NODES broadcast
 /// and for those who think in quality: LinBPQ's inp3_tt2qual.
 pub fn inp3_quality(metric: Metric) -> Option<Quality> {
@@ -251,12 +254,6 @@ pub struct Destination<P> {
     routes: Vec<Route<P>>,
     /// INP3 routes, fastest first, at most [`ROUTES_PER_DESTINATION`].
     inp3: Vec<Inp3Route<P>>,
-    /// The target time the neighbors were last told, for the change
-    /// thresholds; none until told.
-    told: BTreeMap<Via<P>, Duration>,
-    /// Learned from a RIF, or newly named, and not yet told to the
-    /// other neighbors.
-    new: bool,
     /// The primary route's optional fields, kept as received for
     /// propagation.
     options: Vec<RipOption>,
@@ -267,10 +264,6 @@ impl<P: Copy + Ord + fmt::Debug> Destination<P> {
     /// reaches it, a circuit is up to it, or the operator locked it.
     fn is_kept(&self) -> bool {
         !self.routes.is_empty() || !self.inp3.is_empty() || self.active || self.locked
-    }
-
-    fn id_if_told(&self) -> Option<station::Id> {
-        (!self.told.is_empty()).then_some(self.id)
     }
 
     fn keep_only_what_is_configured(&mut self) {
@@ -289,8 +282,6 @@ impl<P: Copy + Ord + fmt::Debug> Destination<P> {
             active: false,
             routes: Vec::new(),
             inp3: Vec::new(),
-            told: BTreeMap::new(),
-            new: false,
             options: Vec::new(),
         }
     }
@@ -308,7 +299,7 @@ impl<P: Copy + Ord + fmt::Debug> Destination<P> {
     }
 
     fn called(&mut self, alias: Alias, heard: Heard) {
-        self.new |= self.aliases.hear(alias, heard);
+        self.aliases.hear(alias, heard);
     }
 
     /// The routes, best first.
@@ -326,9 +317,9 @@ impl<P: Copy + Ord + fmt::Debug> Destination<P> {
         netrom.chain(self.inp3.iter().map(|r| r.via))
     }
 
-    /// The fastest INP3 route that is a way there.
+    /// The fastest INP3 route.
     pub fn best_inp3(&self) -> Option<&Inp3Route<P>> {
-        self.inp3.iter().find(|r| !r.is_negative())
+        self.inp3.first()
     }
 
     /// The way there: INP3's word before NET/ROM's.
@@ -337,7 +328,7 @@ impl<P: Copy + Ord + fmt::Debug> Destination<P> {
     }
 
     fn hop_through(&self, via: Via<P>) -> Option<Hop<P>> {
-        let inp3 = self.inp3.iter().find(|r| r.via == via && !r.is_negative());
+        let inp3 = self.inp3.iter().find(|r| r.via == via);
         let netrom = self.routes.iter().find(|r| r.via == via);
         inp3.map(|r| Hop::Inp3(*r)).or_else(|| netrom.map(|r| Hop::Netrom(*r)))
     }
@@ -366,21 +357,8 @@ impl<P: Copy + Ord + fmt::Debug> Destination<P> {
         self.inp3.sort_by_key(|r| r.metric);
     }
 
-    /// The route through `via` is gone: the best is kept at the
-    /// horizon so the other neighbors can be told, any other simply
-    /// goes.  Returns whether it was the best.
-    fn lose_inp3(&mut self, via: Via<P>) -> bool {
-        match self.inp3.iter().position(|r| r.via == via) {
-            Some(0) => {
-                self.inp3[0].metric = Metric::Unreachable;
-                true
-            }
-            Some(at) => {
-                self.inp3.remove(at);
-                false
-            }
-            None => false,
-        }
+    fn lose_inp3(&mut self, via: Via<P>) {
+        self.inp3.retain(|r| r.via != via);
     }
 
     /// The best route.
@@ -487,25 +465,6 @@ impl Default for Inp3Params {
     }
 }
 
-/// What to tell a neighbor in a RIF.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Telling {
-    /// Our own node and applications, and every best route: for a
-    /// neighbor whose interlink just came up, and the periodic
-    /// refresh.
-    Everything,
-    /// Nodes just learned of.
-    New,
-    /// Routes that got worse, or went, by more than the threshold;
-    /// `always` tells every one that changed at all.
-    Negative {
-        /// Tell every route that changed at all.
-        always: bool,
-    },
-    /// Routes that got better by more than the threshold.
-    Positive,
-}
-
 /// A port's NET/ROM policy.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Port {
@@ -544,10 +503,6 @@ pub struct Table<P> {
     /// the quality each is advertised at.
     applications: BTreeMap<(station::Id, Alias), Quality>,
     addresses: Addresses,
-    gone: BTreeSet<station::Id>,
-    /// This node's own entry, or an application's, has changed since
-    /// the neighbors were last told what is new.
-    own_new: bool,
 }
 
 impl<P: Copy + Ord + fmt::Debug> Table<P> {
@@ -560,13 +515,11 @@ impl<P: Copy + Ord + fmt::Debug> Table<P> {
             destinations: BTreeMap::new(),
             applications: BTreeMap::new(),
             addresses,
-            gone: BTreeSet::new(),
-            own_new: false,
         }
     }
 
     pub fn advertise(&mut self, address: station::Id, alias: Alias, quality: Quality) {
-        self.own_new |= self.applications.insert((address, alias), quality) != Some(quality);
+        self.applications.insert((address, alias), quality);
     }
 
     pub fn addresses_are(&mut self, addresses: BTreeSet<station::Id>) {
@@ -581,23 +534,13 @@ impl<P: Copy + Ord + fmt::Debug> Table<P> {
             if !self.forget(id)
                 && let Some(configured) = self.destinations.get_mut(&id)
             {
-                self.gone.extend(configured.id_if_told());
                 configured.keep_only_what_is_configured();
             }
         }
     }
 
-    /// What was new has been told to every neighbor.
-    pub fn forget_new(&mut self) {
-        self.own_new = false;
-        for d in self.destinations.values_mut() {
-            d.new = false;
-        }
-    }
-
     pub fn withdraw(&mut self, address: station::Id, alias: Alias) {
-        let withdrawn = self.applications.remove(&(address, alias));
-        self.gone.extend(withdrawn.map(|_| address));
+        self.applications.remove(&(address, alias));
     }
 
     fn aliases_of(&self, address: station::Id) -> impl Iterator<Item = Alias> + '_ {
@@ -628,7 +571,7 @@ impl<P: Copy + Ord + fmt::Debug> Table<P> {
         if self.is_our_own(id) {
             return None;
         }
-        reach(&mut self.destinations, id, self.params.max_destinations, &mut self.gone)
+        reach(&mut self.destinations, id, self.params.max_destinations)
     }
 
     /// What the node is.
@@ -709,7 +652,7 @@ impl<P: Copy + Ord + fmt::Debug> Table<P> {
             d.routes.retain(|r| !(r.is_locked() && r.via == via));
             d.locked = d.routes.iter().any(Route::is_locked);
         }
-        self.destinations.retain(|_, d| d.is_kept());
+        self.drop_unkept();
         true
     }
 
@@ -717,9 +660,7 @@ impl<P: Copy + Ord + fmt::Debug> Table<P> {
         if self.destinations.get(&destination).is_none_or(|d| d.locked) {
             return false;
         }
-        let removed = self.destinations.remove(&destination);
-        self.gone.extend(removed.and_then(|d| d.id_if_told()));
-        true
+        self.destinations.remove(&destination).is_some()
     }
 
     /// A frame from `node` came in through `via`, so that is a way
@@ -780,14 +721,10 @@ impl<P: Copy + Ord + fmt::Debug> Table<P> {
             }
             return None;
         }
-        let known = self.destinations.contains_key(&node);
         let d = self.make_destination(node)?;
         // A lock is the NET/ROM route's (LinBPQ locks by
         // obsolescence count); the INP3 way to a configured
         // neighbor is learned like any other.
-        if !known {
-            d.new = true;
-        }
         d.offer_inp3(Inp3Route { via, metric });
         Some(d)
     }
@@ -966,13 +903,13 @@ impl<P: Copy + Ord + fmt::Debug> Table<P> {
 
     // --- INP3 ---
 
-    /// The interlink to `via` is measured: it is an INP3 neighbor
-    /// with this transport time and these limits, made one if new.
     pub fn interlink(&mut self, via: Via<P>, peer: Peer, port: Port) {
         let Some(neighbor) = self.neighbor(via, port) else {
             return;
         };
-        let before = neighbor.inp3.replace(peer);
+        let before = neighbor.peer();
+        let told = neighbor.inp3.take().and_then(|interlink| interlink.told);
+        neighbor.inp3 = Some(Interlink { peer, told });
         // Made again at another transport time, what was learned at
         // the old one moves to the new.
         if let Some(before) = before {
@@ -980,11 +917,22 @@ impl<P: Copy + Ord + fmt::Debug> Table<P> {
         }
     }
 
+    pub fn measured(&mut self, via: Via<P>, peer: Peer, port: Port) {
+        self.interlink(via, peer, port);
+        if let Some(interlink) = self.interlink_to(via) {
+            interlink.told = Some(Told::default());
+        }
+    }
+
+    fn interlink_to(&mut self, via: Via<P>) -> Option<&mut Interlink> {
+        self.neighbors.get_mut(&via)?.inp3.as_mut()
+    }
+
     /// The transport time to `via` is now `transport`, never under
     /// 10 ms: every INP3 route through it moves as far as it did
     /// (LinBPQ's UpdateTTforRoute).
     pub fn transport_changed(&mut self, via: Via<P>, transport: Duration) {
-        let Some(peer) = self.neighbors.get_mut(&via).and_then(|n| n.inp3.as_mut()) else {
+        let Some(Interlink { peer, .. }) = self.interlink_to(via) else {
             return;
         };
         let before = peer.transport;
@@ -1009,21 +957,21 @@ impl<P: Copy + Ord + fmt::Debug> Table<P> {
         for (node, metric) in moved {
             self.hear_inp3(node, via, metric);
         }
+        self.drop_unkept();
     }
 
-    /// The interlink to `via` is gone: its INP3 routes go, the best of
-    /// each kept at the horizon so the other neighbors can be told.
-    /// Returns whether any best route was lost.
-    pub fn interlink_lost(&mut self, via: Via<P>) -> bool {
+    fn drop_unkept(&mut self) {
+        self.destinations.retain(|_, d| d.is_kept());
+    }
+
+    pub fn interlink_lost(&mut self, via: Via<P>) {
         if let Some(n) = self.neighbors.get_mut(&via) {
             n.inp3 = None;
         }
-        let mut lost_best = false;
         for d in self.destinations.values_mut() {
-            lost_best |= d.lose_inp3(via);
-            d.told.remove(&via);
+            d.lose_inp3(via);
         }
-        lost_best
+        self.drop_unkept();
     }
 
     /// A RIF heard from `from`, an INP3 neighbor: each RIP a route
@@ -1032,7 +980,7 @@ impl<P: Copy + Ord + fmt::Debug> Table<P> {
     /// the node, so every unlocked route through it goes, the NET/ROM
     /// one included.
     pub fn heard_rif(&mut self, from: Via<P>, rif: &Rif) {
-        let Some(peer) = self.neighbors.get(&from).and_then(|n| n.inp3) else {
+        let Some(peer) = self.neighbors.get(&from).and_then(Neighbor::peer) else {
             return;
         };
         for rip in &rif.rips {
@@ -1042,8 +990,9 @@ impl<P: Copy + Ord + fmt::Debug> Table<P> {
             let Some(d) = self.hear_inp3(rip.node, from, rip.metric.plus(peer.transport)) else {
                 continue;
             };
-            if !rip.options.is_empty() {
-                d.options = rip.options.clone();
+            let options = telling::besides_alias(&rip.options);
+            if !options.is_empty() && d.best_inp3().is_some_and(|best| best.via == from) {
+                d.options = options;
             }
             let the_nodes_own =
                 matches!(rip.metric, Metric::Reachable { hops, .. } if hops.get() == 1);
@@ -1051,105 +1000,7 @@ impl<P: Copy + Ord + fmt::Debug> Table<P> {
                 d.called(rip.alias().unwrap_or(Alias::BLANK), Heard::Rif);
             }
         }
-    }
-
-    /// What to tell the neighbor `to`, as RIFs of at most `paclen`
-    /// bytes.  Nothing goes back the way it came, nothing about the
-    /// neighbor itself, and nothing past the neighbor's limits; a
-    /// negative route is sent at the horizon with 31 hops.  What is
-    /// told is remembered, for the thresholds.
-    pub fn rifs_for(&mut self, to: Via<P>, telling: Telling, paclen: usize) -> Vec<Rif> {
-        let Some(inp3) = self.params.inp3 else {
-            return Vec::new();
-        };
-        let Some(peer) = self.neighbors.get(&to).and_then(|n| n.inp3) else {
-            return Vec::new();
-        };
-        let mut rips = self.rips_beside_routes(to.id, telling);
-        for d in self.destinations.values_mut() {
-            if d.id == to.id || self.applications.keys().any(|(address, _)| *address == d.id) {
-                continue;
-            }
-            let Some(best) = d.inp3.first().copied() else {
-                continue;
-            };
-            let offered = best.metric.a_hop_further();
-            let withheld = best.via == to || !within(peer, offered);
-            let last = d.told.get(&to).copied();
-            let has_our_route = last.is_some_and(|told| told < Metric::Unreachable.target_time());
-            if withheld && !has_our_route {
-                continue;
-            }
-            let metric = if withheld { Metric::Unreachable } else { offered };
-            let time = metric.target_time();
-            if !wanted(d.new, last, telling, time, inp3) {
-                continue;
-            }
-            d.told.insert(to, time);
-            rips.extend(rips_for(d, telling, metric));
-        }
-        Rif::framed(rips, paclen)
-    }
-
-    pub fn own_rifs_for(&self, to: Via<P>, telling: Telling, paclen: usize) -> Vec<Rif> {
-        if self.neighbors.get(&to).is_none_or(|n| n.inp3.is_none()) {
-            return Vec::new();
-        }
-        let rips = self.rips_beside_routes(to.id, telling);
-        Rif::framed(rips.into_iter().filter(|rip| self.is_our_own(rip.node)), paclen)
-    }
-
-    fn rips_beside_routes(&self, to: station::Id, telling: Telling) -> Vec<Rip> {
-        match telling {
-            Telling::Everything => self.own_rips(),
-            Telling::New if self.own_new => self.own_rips(),
-            Telling::Negative { .. } => self.gone_rips(to),
-            Telling::New | Telling::Positive => Vec::new(),
-        }
-    }
-
-    /// This node and its applications, each one hop away.
-    fn own_rips(&self) -> Vec<Rip> {
-        let own = Rip {
-            node: self.params.node,
-            metric: Metric::OWN,
-            options: alias_option(self.alias()),
-        };
-        std::iter::once(own)
-            .chain(self.names().map(|(node, alias, _)| Rip {
-                node,
-                metric: Metric::OWN,
-                options: alias_option(alias),
-            }))
-            .collect()
-    }
-
-    fn gone_rips(&self, to: station::Id) -> Vec<Rip> {
-        let reached = |node: station::Id| {
-            self.destinations.get(&node).is_some_and(|d| d.best_inp3().is_some())
-        };
-        let ours =
-            |node: station::Id| node == self.params.node || self.aliases_of(node).next().is_some();
-        self.gone
-            .iter()
-            .copied()
-            .filter(|&node| node != to && !reached(node) && !ours(node))
-            .map(|node| Rip { node, metric: Metric::Unreachable, options: Vec::new() })
-            .collect()
-    }
-
-    /// The negative routes have been told: they go, the next best
-    /// takes their place, and a destination with no way left at all
-    /// goes unless it is active.
-    pub fn forget_negative(&mut self) {
-        self.gone.clear();
-        for d in self.destinations.values_mut() {
-            d.inp3.retain(|r| !r.is_negative());
-            if d.inp3.is_empty() {
-                d.told.clear();
-            }
-        }
-        self.destinations.retain(|_, d| d.is_kept());
+        self.drop_unkept();
     }
 
     /// A broadcast interval has passed: every unlocked route is a step
@@ -1166,7 +1017,7 @@ impl<P: Copy + Ord + fmt::Debug> Table<P> {
                 None => false,
             });
         }
-        self.destinations.retain(|_, d| d.is_kept());
+        self.drop_unkept();
     }
 
     pub fn forget_unused_neighbors(&mut self, has_link: impl Fn(Via<P>) -> bool) {
@@ -1210,11 +1061,6 @@ impl<P: Copy> Neighbor<P> {
     }
 }
 
-/// A RIP's alias option, when there is an alias.
-fn alias_option(alias: Alias) -> Vec<RipOption> {
-    if alias.is_blank() { Vec::new() } else { vec![RipOption::Alias(alias)] }
-}
-
 /// The destination for `id`, making one when there is room, or room
 /// can be made: the worst unlocked, inactive destination goes, one
 /// with no routes before any with.
@@ -1222,7 +1068,6 @@ fn reach<'a, P: Copy + Ord + fmt::Debug>(
     destinations: &'a mut BTreeMap<station::Id, Destination<P>>,
     id: station::Id,
     max_destinations: NonZeroUsize,
-    gone: &mut BTreeSet<station::Id>,
 ) -> Option<&'a mut Destination<P>> {
     if !destinations.contains_key(&id) {
         if destinations.len() >= max_destinations.get() {
@@ -1231,73 +1076,11 @@ fn reach<'a, P: Copy + Ord + fmt::Debug>(
                 .filter(|d| !d.locked && !d.active)
                 .min_by_key(|d| d.hop().map(|hop| Reverse(hop.rank())))?
                 .id;
-            let evicted = destinations.remove(&victim);
-            gone.extend(evicted.and_then(|d| d.id_if_told()));
+            destinations.remove(&victim);
         }
         destinations.insert(id, Destination::new(id));
     }
     destinations.get_mut(&id)
-}
-
-/// Whether a destination is told now: everything, only what is new,
-/// or a route that got worse or better by the thresholds since it
-/// was last told.
-fn wanted(
-    new: bool,
-    told: Option<Duration>,
-    telling: Telling,
-    time: Duration,
-    inp3: Inp3Params,
-) -> bool {
-    match telling {
-        Telling::Everything => true,
-        Telling::New => new,
-        Telling::Negative { always } => match told {
-            None => true,
-            Some(told) => {
-                time > told
-                    && (always
-                        || (time - told >= LEAST_CHANGE_TOLD
-                            && time * 100 >= told * u32::from(inp3.negative_percent)))
-            }
-        },
-        Telling::Positive => match told {
-            None => true,
-            Some(told) => {
-                told.saturating_sub(time) >= LEAST_CHANGE_TOLD
-                    && time * 100 <= told * u32::from(inp3.positive_percent)
-            }
-        },
-    }
-}
-
-/// Whether a route is within the neighbor's limits; a negative route
-/// always is, since it withdraws rather than offers.
-fn within(peer: Peer, metric: Metric) -> bool {
-    let Metric::Reachable { time, hops } = metric else {
-        return true;
-    };
-    peer.max_hops.is_none_or(|max| hops.get() <= max)
-        && peer.max_time.is_none_or(|max| time.duration() <= max)
-}
-
-/// The RIPs for a destination: its alias, and when everything or what
-/// is new is told, each of its aliases and the options learned with it.
-fn rips_for<P>(
-    d: &Destination<P>,
-    telling: Telling,
-    metric: Metric,
-) -> impl Iterator<Item = Rip> + '_ {
-    let (named, with_options) = match telling {
-        Telling::Everything | Telling::New => (usize::MAX, true),
-        Telling::Negative { .. } | Telling::Positive => (1, false),
-    };
-    d.aliases.or_blank().take(named).map(move |alias| {
-        let learned =
-            d.options.iter().filter(|o| with_options && !matches!(o, RipOption::Alias(_)));
-        let options = alias_option(alias).into_iter().chain(learned.cloned()).collect();
-        Rip { node: d.id, metric, options }
-    })
 }
 
 #[cfg(test)]

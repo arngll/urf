@@ -56,19 +56,16 @@ impl Aliases {
         self.0.is_empty()
     }
 
-    pub(super) fn hear(&mut self, alias: Alias, heard: Heard) -> bool {
+    pub(super) fn hear(&mut self, alias: Alias, heard: Heard) {
         if alias.is_blank() {
-            return false;
+            return;
         }
-        let known = self.0.iter_mut().find(|known| known.alias == alias);
-        let new = known.is_none();
-        match known {
+        match self.0.iter_mut().find(|known| known.alias == alias) {
             Some(known) => known.refresh(heard),
             None => self.0.push(Known::new(alias, heard)),
         }
         self.settle();
         self.0.truncate(ALIASES_PER_DESTINATION);
-        new && self.iter().any(|kept| kept == alias)
     }
 
     pub(super) fn age(&mut self) {
