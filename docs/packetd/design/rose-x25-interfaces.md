@@ -188,9 +188,11 @@ next neighbor on the route.  The placed call carries what the caller
 sent: both addresses, the callsigns and digipeaters, the random number
 by which a loop is recognized, and the call user data, unchanged.
 When the placed call is accepted the held one is accepted.  When it is
-refused for a cause of the network (Out of Order, Network Congestion,
-Not Obtainable) it goes to the next alternative, the same way a call
-of this node's own does.  When no alternative is left, or the far end
+refused for a cause of the network (Out of Order or Not Obtainable) it
+goes to the next alternative, the same way a call of this node's own
+does.  Network Congestion is not among them, because it is what every
+switch answers with when nobody listens at the called address, and
+another route would lead to the same station.  When no alternative is left, or the far end
 itself refused, the held call is cleared with the cause, the
 diagnostic and the facility that says where the call failed.
 
