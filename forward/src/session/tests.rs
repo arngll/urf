@@ -876,6 +876,21 @@ fn a_name_with_an_octet_that_is_not_utf_8_is_accepted_and_the_checksum_is_over_w
 }
 
 #[test]
+fn a_body_whose_header_has_an_offset_of_one_digit_is_stored() {
+    let deciding = after_the_octets(b"FB P VK2DOT NOAM N7LEM THEIRS 4\rF>\r".to_vec());
+    let (_, next) = deciding.decide(vec![Disposition::Accept]);
+    let Transition::Binary(receiving) = next else { panic!("{next:?}") };
+
+    let wire = lzhuf::compress(b"body", lzhuf::Framing::B0).unwrap();
+    let encoded = transfer::encode(&"Hi".into(), &wire, 0).unwrap();
+    let blocks = encoded.strip_prefix(b"\x01\x0aHi\x00000000\x00").unwrap();
+    let mut body = [b"\x01\x05Hi\x000\x00", blocks].concat();
+    let (actions, _) = receiving.process_data(&mut body);
+
+    assert_eq!(actions, vec![stored("THEIRS", "Hi", b"body"), FwdAction::Send(b"FF\r".to_vec())]);
+}
+
+#[test]
 fn a_space_at_the_end_of_a_proposal_line_counts_in_the_checksum() {
     let deciding = after_the_octets(b"FB P VK2DOT NOAM N7LEM BID1 3 \rF> C0\r".to_vec());
     let asked: Vec<&BStr> = deciding.proposals().map(|p| p.bid().as_bstr()).collect();

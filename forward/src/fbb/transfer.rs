@@ -358,6 +358,25 @@ mod tests {
         frame
     }
 
+    fn hello_after(header: &[u8]) -> Vec<u8> {
+        [header, &[MARKER_DATA, 5], b"Hello", &[MARKER_END, 0x0C]].concat()
+    }
+
+    #[test]
+    fn a_header_may_have_an_offset_of_fewer_than_six_digits() {
+        let restart_at_0 = Body { title: "Hi".into(), body: b"Hello".to_vec(), restart: 0 };
+        assert_eq!(decoded(&hello_after(b"\x01\x05Hi\x000\x00")), restart_at_0);
+        let restart_at_42 = Body { restart: 42, ..restart_at_0 };
+        assert_eq!(decoded(&hello_after(b"\x01\x06Hi\x0042\x00")), restart_at_42);
+    }
+
+    #[test]
+    fn a_header_that_ends_at_its_title_has_no_restart() {
+        let hello = Body { title: "Hi".into(), body: b"Hello".to_vec(), restart: 0 };
+        assert_eq!(decoded(&hello_after(b"\x01\x03Hi\x00")), hello);
+        assert_eq!(decoded(&hello_after(b"\x01\x02Hi")), hello);
+    }
+
     #[test]
     fn truncated_data_block() {
         // Build a valid header, then a data block that claims 100 bytes but has fewer.
