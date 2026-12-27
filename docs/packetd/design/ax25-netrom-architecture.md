@@ -2604,6 +2604,12 @@ unreachable, as one heard past them is.  A NODES broadcast says an
 INP3-only destination at `inp3_quality` (LinBPQ's inp3_tt2qual: 254 less a twentieth of the
 time, and never more than 254 less the hops).
 
+`docs/packetd/formal/netrom_routing.tla` models what two nodes tell each
+other of one destination, by NODES and by RIFs, over a link that is lost
+and made again.  It checks that the route in use is one the neighbor's
+latest word supports, and that in the end each node knows what the other
+has.
+
 #### `netrom::inp3`
 
 INP3 (DB7KG), NET/ROM routing by measured time.  The wire formats are
