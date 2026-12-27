@@ -168,7 +168,7 @@ async fn a_message_to_a_name_that_no_area_can_have_is_refused_before_it_is_typed
         ("S SENT", "SENT"),
         ("SP w1aw/4", "W1AW/4"),
         ("S W1AW/4 @ W1AW", "W1AW/4"),
-        ("SB WX/NE", "WX/NE"),
+        ("SB \"WX/NE\"", "WX/NE"),
         ("SB SENT", "SENT"),
     ] {
         let refused =

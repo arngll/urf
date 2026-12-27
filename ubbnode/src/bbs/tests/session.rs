@@ -570,7 +570,7 @@ async fn reply_returns_the_message_it_begins_and_says_whom_it_answers() {
 
 #[tokio::test]
 async fn a_reply_to_an_email_sender_goes_to_the_address_as_written() {
-    let t = TestBbs::new();
+    let t = with_isp_gateway();
     let from = "SMTP:john.wiseman@ntlworld.com";
     seed(&t.stores, Personal, from, "K1ABC", "hello", "body");
     let (composing, placed) =
