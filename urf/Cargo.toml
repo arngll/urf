@@ -21,7 +21,15 @@ telemetry = [
 ]
 shutdown = ["dep:tokio"]
 tcp = ["dep:rustix"]
-dial = ["dep:tokio", "dep:tonic", "dep:tower", "dep:hyper-util", "dep:http"]
+dial = [
+    "dep:tokio",
+    "dep:tokio-util",
+    "dep:tonic",
+    "dep:tower",
+    "dep:hyper",
+    "dep:hyper-util",
+    "dep:http",
+]
 listen = ["dep:tokio", "dep:tonic", "dep:tokio-stream"]
 port-file = ["dep:camino", "dep:port-file", "dep:serde_json"]
 packet-api = [
@@ -90,6 +98,7 @@ bytes.workspace = true
 camino = { workspace = true, optional = true }
 futures-util = { workspace = true, optional = true }
 http = { workspace = true, optional = true }
+hyper = { workspace = true, optional = true }
 hyper-util = { workspace = true, optional = true }
 jiff = { workspace = true, optional = true }
 kdl = { workspace = true, optional = true }

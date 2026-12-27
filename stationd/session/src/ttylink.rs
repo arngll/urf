@@ -4,6 +4,7 @@ use bytes::Bytes;
 use futures_util::stream::BoxStream;
 use futures_util::{FutureExt as _, StreamExt as _};
 use station_api::v1;
+use tokio_util::sync::{CancellationToken, DropGuard};
 use tonic::{Status, Streaming};
 
 use urf::circuit::{Circuit, Reader, Received, Sender, Terminal};
@@ -55,6 +56,7 @@ impl TryFrom<v1::Party> for Party {
 pub struct Attached {
     shown: Streaming<v1::AttachReply>,
     sender: Sender,
+    connection: DropGuard,
 }
 
 fn saying(party: Party, reader: Box<dyn Reader>) -> BoxStream<'static, v1::AttachRequest> {
@@ -67,9 +69,12 @@ fn saying(party: Party, reader: Box<dyn Reader>) -> BoxStream<'static, v1::Attac
 
 pub async fn attach(address: &Address, party: Party, circuit: Circuit) -> Result<Attached, Status> {
     let (sender, reader) = circuit.split();
-    let mut client = v1::tty_link_client::TtyLinkClient::new(urf::dial::dial_lazy(address));
+    let over = CancellationToken::new();
+    let connection = over.clone().drop_guard();
+    let channel = urf::dial::dial_lazy_until(address, over);
+    let mut client = v1::tty_link_client::TtyLinkClient::new(channel);
     let shown = client.attach(saying(party, reader)).boxed().await?.into_inner();
-    Ok(Attached { shown, sender })
+    Ok(Attached { shown, sender, connection })
 }
 
 async fn typed(mut reader: Box<dyn Reader>) -> Option<(v1::attach_request::Said, Box<dyn Reader>)> {
@@ -88,13 +93,14 @@ async fn typed(mut reader: Box<dyn Reader>) -> Option<(v1::attach_request::Said,
 
 impl Attached {
     pub async fn carry(self) {
-        let Self { mut shown, sender } = self;
+        let Self { mut shown, sender, connection } = self;
         let showing = async {
             while let Ok(Some(v1::AttachReply { data })) = shown.message().await {
                 let _ = sender.send(Bytes::from(data)).await;
             }
         };
         sender.unless_given_up(showing).await;
+        drop(connection);
         sender.disconnect();
     }
 }

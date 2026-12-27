@@ -13,6 +13,7 @@ use std::time::Duration;
 use hyper_util::rt::TokioIo;
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::UnixStream;
+use tokio_util::sync::CancellationToken;
 use tonic::transport::{Channel, Endpoint, Error, Uri};
 
 pub const REPLY: Duration = Duration::from_secs(5);
@@ -171,6 +172,14 @@ pub(crate) fn once<S: AsyncRead + AsyncWrite + Send + Unpin + 'static>(
     })
 }
 
+struct Until(CancellationToken);
+
+impl<F: Future<Output = ()> + Send + 'static> hyper::rt::Executor<F> for Until {
+    fn execute(&self, task: F) {
+        tokio::spawn(self.0.clone().run_until_cancelled_owned(task));
+    }
+}
+
 pub fn over(stream: impl AsyncRead + AsyncWrite + Send + Unpin + 'static) -> Channel {
     Endpoint::from_static(UNIX_URI).connect_with_connector_lazy(once(stream))
 }
@@ -190,6 +199,10 @@ pub fn dial_lazy(address: &Address) -> Channel {
 
 pub fn dial_lazy_within(address: &Address, within: Duration) -> Channel {
     connect_lazy(address, &address.endpoint().timeout(within))
+}
+
+pub fn dial_lazy_until(address: &Address, over: CancellationToken) -> Channel {
+    connect_lazy(address, &address.endpoint().executor(Until(over)))
 }
 
 pub fn connect_lazy(address: &Address, endpoint: &Endpoint) -> Channel {

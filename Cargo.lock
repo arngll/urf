@@ -7419,6 +7419,7 @@ dependencies = [
  "camino",
  "futures-util",
  "http",
+ "hyper",
  "hyper-util",
  "jiff",
  "kdl",

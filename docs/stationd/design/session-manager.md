@@ -834,11 +834,15 @@ socket can, because it has the party's connection.  When the party hangs
 up, the program ends its stream and goes on taking what stationd sends,
 which nobody reads any more, so that stationd has time to read what the
 party typed last.  If stationd has not ended the talk a minute later, the
-program drops the call.  stationd learns of that at once, however much of
-the party's typing is still unread.  It allows the terminal another minute
-to take what is queued, as it does when a caller over the air hangs up,
-and then ends the conversation.  The slot is therefore free about two
-minutes after the party hangs up.
+program drops the call.  Each party has a connection of its own to the
+socket, and dropping the call closes it.  Dropping the reply stream alone
+would not be enough: while a request message waits for room in the HTTP/2
+window, hyper keeps the stream open and sends no reset, and an `ssh` that
+still serves another channel does not exit.  stationd therefore learns of
+the end at once, however much of the party's typing is still unread.  It
+allows the terminal another minute to take what is queued, as it does when a
+caller over the air hangs up, and then ends the conversation.  The slot is
+free about two minutes after the party hangs up.
 
 Once the stream to stationd, which holds about a megabyte, and the program's
 own queue are full, the program reads no more from the party either.  It
