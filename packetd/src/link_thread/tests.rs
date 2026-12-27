@@ -2606,6 +2606,81 @@ fn a_link_let_go_after_a_frmr_and_asked_for_again_is_a_new_one_to_layer_3() {
 }
 
 #[test]
+fn a_link_let_go_after_a_frmr_and_asked_for_again_is_a_reset_to_a_pid_circuit() {
+    let (mut lt, frame_tx, port_rx, mut circuit) = link_with_a_pid_circuit();
+    circuit.send(Pid::from(ip()), Bytes::from_static(b"lost")).unwrap();
+    stepped(&mut lt, Instant::now());
+    assert_eq!(i_frames_of(&port_rx), [(ip().into(), Bytes::from_static(b"lost"))]);
+
+    let sabm =
+        ControlField::U { kind: UnnumberedKind::Sabm, poll_final: PollFinal::Poll(Poll::Poll) };
+    let response = |kind| Frame::response_u(id("NJ7P"), id("N7LEM"), kind, Final::Final);
+    for (answer, sent) in [(Unnumbered::Frmr, disc()), (Unnumbered::Ua, sabm)] {
+        frame_tx.send(&response(answer)).unwrap();
+        stepped(&mut lt, Instant::now());
+        assert_eq!(controls(&port_rx), [sent]);
+        assert_eq!(rest(&mut circuit), []);
+        let figures = circuit.figures();
+        assert_eq!((figures.sending.unacknowledged, figures.resets), (1, 0));
+    }
+    frame_tx.send(&response(Unnumbered::Ua)).unwrap();
+    stepped(&mut lt, Instant::now());
+    assert_eq!(controls(&port_rx), []);
+    assert_eq!(rest(&mut circuit), [Received::Reset(Reset::FrameReject)]);
+    let figures = circuit.figures();
+    assert_eq!((figures.sending.unacknowledged, figures.resets), (0, 1));
+
+    circuit.send(Pid::from(ip()), Bytes::from_static(b"next")).unwrap();
+    stepped(&mut lt, Instant::now());
+    assert_eq!(i_frames_of(&port_rx), [(ip().into(), Bytes::from_static(b"next"))]);
+}
+
+#[test]
+fn a_pid_circuit_with_no_room_is_told_of_a_reset_before_the_next_frame_or_the_close() {
+    let next = i_frame_with(0, Pid::from(0xCC), b"next");
+    let endings =
+        [(next, ip_data(b"next")), (disc_frame(), Received::Closed(session::Closed::Normal))];
+    for (frame, last) in endings {
+        let (mut lt, frame_tx, _port_rx, mut circuit) = link_with_a_pid_circuit();
+        for n in 1..=UP_CAPACITY + 2 {
+            deliver(&mut lt, &frame_tx, &i_frame_with((n % 8) as u8, Pid::from(0xCC), b"ip"));
+        }
+        for answer in [Unnumbered::Frmr, Unnumbered::Ua, Unnumbered::Ua] {
+            answers(&mut lt, &frame_tx, answer);
+        }
+        assert!(lt.is_up());
+        assert_eq!(rest(&mut circuit), vec![ip_data(b"ip"); UP_CAPACITY]);
+
+        deliver(&mut lt, &frame_tx, &frame);
+        let told = [Received::Dropped { count: 2 }, Received::Reset(Reset::FrameReject), last];
+        assert_eq!(rest(&mut circuit), told);
+    }
+}
+
+#[test]
+fn what_a_pid_circuit_wrote_goes_again_when_the_link_starts_over_and_it_is_told_of_no_reset() {
+    let ua = Frame::response_u(id("NJ7P"), id("N7LEM"), Unnumbered::Ua, Final::Final);
+    let frmr = Frame::response_u(id("NJ7P"), id("N7LEM"), Unnumbered::Frmr, Final::Final);
+    for starts_over in [vec![sabm_frame()], vec![frmr, ua]] {
+        let (mut lt, frame_tx, port_rx, mut circuit) = link_with_a_pid_circuit();
+        for write in [&b"taken"[..], b"again"] {
+            circuit.send(Pid::from(ip()), Bytes::from_static(write)).unwrap();
+        }
+        stepped(&mut lt, Instant::now());
+        assert_eq!(i_frames_of(&port_rx).len(), 2);
+        deliver(&mut lt, &frame_tx, &peer_says(SupervisoryKind::Rr, 1));
+
+        for frame in &starts_over {
+            frame_tx.send(frame).unwrap();
+            stepped(&mut lt, Instant::now());
+        }
+        assert_eq!(i_frames_of(&port_rx), [(ip().into(), Bytes::from_static(b"again"))]);
+        assert_eq!(rest(&mut circuit), []);
+        assert_eq!(circuit.figures().resets, 0);
+    }
+}
+
+#[test]
 fn a_layer_3_write_waiting_for_the_window_outlasts_the_text_circuit() {
     let mut link = Layer3::beside_text();
     link.hears(&peer_says(SupervisoryKind::Rnr, 0));
