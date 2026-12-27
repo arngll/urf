@@ -1451,6 +1451,9 @@
     "round_trip": "chatd-client conference::properties::a_conference_and_a_kind_come_back",
     "never_panics": "chatd-client conference::properties::only_an_unspecified_conference_or_kind_is_refused"
   },
+  "chatd/client/src/conference.rs::Address": {
+    "not_a_codec": "frame writes the prefix the hub publishes under and a subscriber asks for; nothing reads it back"
+  },
   "urf/src/stationd/lookup.rs::Service": {
     "round_trip": "urf stationd::properties::a_service_comes_back",
     "never_panics": "urf stationd::properties::only_an_unspecified_service_is_refused"
