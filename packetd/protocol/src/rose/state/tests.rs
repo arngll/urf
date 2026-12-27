@@ -1537,6 +1537,23 @@ fn data_out_of_sequence_is_acknowledged_and_resets_the_call() {
 }
 
 #[test]
+fn data_from_a_far_end_that_said_rnr_does_not_end_its_rnr() {
+    let (mut a, _b) = connected();
+    let _ = a.on_packet(&Packet { lci: lci(1), body: PacketBody::Rnr { nr: seq(0) } });
+    assert_eq!(a.send(Bytes::from_static(b"one"), false).transmit, vec![]);
+    let data = a.on_packet(&data_packet(0, 0));
+    assert_eq!(data.transmit, vec![], "the far end has no room yet");
+    assert_eq!(data.timers.timer, Some(TimerChange::Start(Duration::from_secs(5))));
+    assert_eq!(
+        data.indications,
+        vec![Indication::Data { data: Bytes::from_static(b"x"), qualified: false, more: false }]
+    );
+    let room = a.on_packet(&Packet { lci: lci(1), body: PacketBody::Rr { nr: seq(0) } });
+    let sent: Vec<_> = room.transmit.iter().map(Packet::encode).collect();
+    assert_eq!(sent, vec![vec![0x10, 0x01, 0x20, b'o', b'n', b'e']]);
+}
+
+#[test]
 fn data_out_of_sequence_while_the_session_has_no_room_is_answered_rnr() {
     let (_a, mut b) = connected();
     let _ = b.on_packet(&data_packet(0, 0));
