@@ -204,8 +204,16 @@ may want its output gathered into packets or its terminal resized.  A program
 that has closed its input goes on with its output, so a write that fails ends
 nothing there.
 
-`relay` and `pump` say nothing of a reset or a loss when the other side is a
-program, because a stream of bytes has no place to say it.
+When packetd says that the circuit was reset or lost data, the session ends.
+A stream of bytes has no place to say that something is missing from it, and
+a program that went on would take what came before and after the gap for one
+text.  The program reads what came before it and then the end of its input,
+as if the caller had hung up, and nothing is written into the stream.  The
+circuit is disconnected in order: the station at the far end is sent what is
+already in the circuit's queue, and then sees an ordinary disconnect, which
+does not say why.  The task that writes to the stream decides this, and it is the
+same for `carry` and `pump`, so it holds for every connection above and for
+every program that is started on a circuit.
 
 The gateway of the node is not a relay to a connection.  It reads lines from a
 person's terminal, looks for `/B`, tells the user of resets and losses, and

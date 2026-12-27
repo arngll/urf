@@ -146,7 +146,10 @@ When **the caller disconnects or the circuit fails**, `term` closes its
 end of the terminal or socket.  On a terminal the kernel sends the program
 `SIGHUP`.  On a socket the program reads the end of its input.  A program
 still running five seconds later is sent `SIGTERM`, and five seconds after
-that it is killed.  `term` exits when the program is gone.
+that it is killed.  `term` exits when the program is gone.  It does the same
+when the circuit was reset or lost data, which ends the session because the
+program would otherwise read a stream with a gap in it
+([session-wiring](../../stationd/design/session-wiring.md)).
 
 ## What the program is told
 

@@ -466,13 +466,15 @@ async fn pump_outbound(
     loop {
         let shown = match reader.recv().await {
             Received::Closed(_) => break,
+            Received::Reset(_) | Received::Lost(_) => {
+                circuit.disconnect();
+                break;
+            }
             Received::Data(data) if taking => circuit.unless_given_up(to.show(data)).await,
             Received::Terminal(terminal) if taking => {
                 circuit.unless_given_up(to.set_terminal(terminal)).await
             }
-            Received::Data(_) | Received::Terminal(_) | Received::Reset(_) | Received::Lost(_) => {
-                continue;
-            }
+            Received::Data(_) | Received::Terminal(_) => continue,
         };
         taking = matches!(shown, Some(Ok(())));
         if !taking {

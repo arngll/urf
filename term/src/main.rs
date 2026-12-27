@@ -99,8 +99,14 @@ impl Caller {
     }
 
     async fn gone(&self) {
-        self.over.cancelled().await;
-        let _ = tokio::time::timeout(GRACE, self.pumped.hung_up.cancelled()).await;
+        let over = async {
+            self.over.cancelled().await;
+            tokio::time::sleep(GRACE).await;
+        };
+        tokio::select! {
+            () = self.pumped.hung_up.cancelled() => {}
+            () = over => {}
+        }
     }
 
     async fn hang_up(mut self) -> Result<(), Idle> {
