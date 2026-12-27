@@ -3689,8 +3689,13 @@ with TLC: the window holds; a piece waits only when the window is
 full or the far end is busy; the state's timer runs exactly in the
 states that have one, and the hold-back exactly while an
 acknowledgment is owed, and the idle timer exactly in Data Transfer
-when one is set; data goes only in Data Transfer; a closed
-call has no timer and nothing queued; everything the session wrote is
+when one is set; data goes only in Data Transfer, and interrupts are
+unconfirmed only there; a closed call has nothing queued, and no timer
+but T3 after two clears crossed; one confirmation is discarded after a
+crossing, a CLEAR CONFIRMATION only on a free channel and a RESET
+CONFIRMATION only in Data Transfer; a call has a user until the user is
+told that it is over, which is before the CLEAR CONFIRMATION when the
+clear was for a fault of the far end's; everything the session wrote is
 acknowledged, out, queued or discarded by a reset; by default a reset
 discards what was out (`rose_call.cfg`), so that TLC finds one that
 loses data (`rose_call_unrequeued.cfg`), and with `resend-after-reset`

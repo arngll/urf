@@ -3,29 +3,48 @@
 \* anything a far end can, and timers that may run out.
 \*
 \* Matches protocol/src/rose/state.rs: request, incoming, accept,
-\* clear, goodbye, send, room, on_packet, timer_expired, idle_expired,
-\* goodbye_expired, redirect.
+\* clear, goodbye, send, interrupt, room, on_packet, on_unreadable,
+\* timer_expired, idle_expired, goodbye_expired, redirect, with
+\* protocol/src/rose/annex_c.rs, the table of X.25's Annex C that
+\* on_packet asks what a packet does in the call's state.
 \* The states are Linux's six.  Sequence numbers are naturals
 \* here and go on the wire mod 8; the far end's frames are in order and
-\* its acknowledgments name something we sent or the next number,
-\* since what does not is answered with a reset, each modeled
-\* as an event of its own.
+\* its acknowledgments name something we sent or the next number.
+\* Every packet the table answers with a reset is BadNr, and every one
+\* it answers with a clear is Unfit, whatever the packet and the
+\* diagnostic.  A packet the table discards is no step, except where it
+\* is the confirmation that comes after two clears or two resets
+\* crossed.
+\*
+\* Two clears that cross end the call with nothing sent, and two resets
+\* that cross are one reset with nothing sent.  Linux confirms both all
+\* the same, so one confirmation is discarded after each (`crossed`):
+\* a CLEAR CONFIRMATION until T3, which goes on running, runs out
+\* (LateClearConfirm), and a RESET CONFIRMATION only if it is the first
+\* packet to arrive since (LateResetConfirm).
+\*
+\* A call cleared for a fault of the far end's has told its user at once
+\* that it is over, and waits for the CLEAR CONFIRMATION with nobody
+\* left to tell (`user`).  Ready is a free channel, and a packet that
+\* does not belong there clears it in the same way.
 \*
 \* What is checked is safety: the window holds; a piece waits
 \* only when the window is full or the far end said stop; the
 \* state's timer runs exactly in the states that have one, and
 \* the hold-back exactly while an acknowledgment is owed; the idle
 \* timer runs exactly in Data Transfer when the operator set one;
-\* data goes only in Data Transfer; a closed call has no timer
-\* and nothing queued; what the session wrote is acknowledged, out,
+\* data goes only in Data Transfer; a closed call has nothing queued,
+\* and no timer but T3 after two clears crossed; interrupts wait for
+\* confirmation only in Data Transfer; a call has a user until it is
+\* told that the call is over, and a free channel has none; what the session wrote is acknowledged, out,
 \* queued or discarded by a reset; and what the session wrote
 \* before its goodbye is never added to: what the CLEAR REQUEST the
-\* goodbye waits on waits for never grows.  A far end that stays RNR or
+\* goodbye waits on waits for, data and interrupts, never grows.  A far end that stays RNR or
 \* says nothing acknowledges none of it, so the goodbye has a timer of
 \* its own, which runs exactly while the goodbye waits and clears the
 \* call when it runs out.  The model has no clock, so a timer started
-\* again looks like one left running: PeerAccept, and an acknowledgment
-\* of something, start it again (GoodbyeTimerAt), and how long it runs,
+\* again looks like one left running: PeerAccept, an acknowledgment
+\* of something (GoodbyeTimerAt) and InterruptConfirmed start it again, and how long it runs,
 \* 180 seconds, is checked by the code's tests alone.  Requeue is the call's
 \* resend-after-reset option (urf-ln5.24.21).  Without it, as X.25
 \* 4.4.3 has it and rose_call.cfg checks, a reset discards everything
@@ -68,12 +87,14 @@ EXTENDS Integers, FiniteSets
 CONSTANTS
     Window,     \* frames unacknowledged at once, 1 to 7
     MaxEvents,  \* bound on total events
+    MaxInterrupts, \* bound on the session's interrupts unconfirmed at once
     MaxRejects, \* REJs in a row with nothing acknowledged before a reset
     Requeue,    \* resend-after-reset: whether a reset sends again what was unacknowledged
     IdleTimeout \* whether the operator set an idle timeout
 
 ASSUME Window >= 1 /\ Window <= 7
 ASSUME MaxEvents >= 1
+ASSUME MaxInterrupts >= 1
 ASSUME MaxRejects >= 1
 ASSUME Requeue \in BOOLEAN
 ASSUME IdleTimeout \in BOOLEAN
@@ -97,22 +118,29 @@ VARIABLES
     vl,             \* V(L): the last N(R) we sent
     written,        \* pieces the session has written, a ghost
     idle,           \* the idle timer runs
+    interrupts,     \* the session's interrupts out or waiting, unconfirmed
+    crossed,        \* what crossed, whose confirmation may yet arrive
+    user,           \* somebody is still to be told that the call is over
     lost,           \* pieces resets discarded, a ghost
     refused,        \* of those, pieces far-end resets refusing the packet discarded
     resets,         \* resets so far, a ghost
     events
 
 vars == <<state, vs, va, outbox, peer_busy, own_busy, ack_pending, timer,
-          rejects, goodbye, goodbye_timer, vr, vl, written, idle, lost, refused, resets, events>>
+          rejects, goodbye, goodbye_timer, vr, vl, written, idle,
+          interrupts, crossed, user, lost, refused, resets, events>>
 
 Hold == vs - va
-
 
 \* Where a goodbye waits on what the session wrote.
 WaitingStates ==
     {"AwaitingCallAccepted", "DataTransfer", "AwaitingResetConfirmation"}
 \* What the far end has yet to acknowledge, queued and sent alike.
-Owed == outbox + Hold
+Unacknowledged == outbox + Hold
+
+\* What a goodbye waits on: that, and the interrupts it has yet to
+\* confirm.
+Owed == Unacknowledged + interrupts
 
 \* The goodbye's timer once the far end has acknowledged up to `nr`:
 \* started again when that acknowledges something and a goodbye waits,
@@ -123,9 +151,22 @@ GoodbyeTimerAt(nr) == IF nr > va THEN goodbye ELSE goodbye_timer
 \* Requeue FALSE none.
 Requeued(n) == IF Requeue THEN n ELSE 0
 
+\* A reset, whichever end's, removes the interrupts, and whatever
+\* arrives in Data Transfer ends the wait for a late RESET CONFIRMATION.
+InterruptsGo ==
+    /\ interrupts' = 0
+    /\ crossed' = "none"
+    /\ UNCHANGED user
+
+\* A packet that leaves the interrupts alone.
+InterruptsStay ==
+    /\ crossed' = "none"
+    /\ UNCHANGED <<interrupts, user>>
+
 \* A reset of ours, or one for a REJ past the bound, with `n`
 \* unacknowledged: what it puts back is not lost.
 OurReset(n) ==
+    /\ InterruptsGo
     /\ lost' = lost + n - Requeued(n)
     /\ resets' = resets + 1
     /\ UNCHANGED refused
@@ -140,29 +181,40 @@ Init ==
     /\ vr = 0 /\ vl = 0
     /\ written = 0
     /\ idle = (IdleTimeout /\ state = "DataTransfer")
+    /\ interrupts = 0 /\ crossed = "none" /\ user = TRUE
     /\ lost = 0 /\ refused = 0 /\ resets = 0
     /\ events = 0
 
 Tick == events' = events + 1 /\ events < MaxEvents
 
-\* The call is over: nothing queued or out, no timer (end); the flags
-\* are left as they were.
-End ==
+\* The call is over, its user told: nothing queued or out, and no timer
+\* (end) but T3 where our clear and the far end's crossed; the flags are
+\* left as they were.
+EndAfter(crossing) ==
     /\ state' = "Ready"
     /\ outbox' = 0 /\ vs' = va
-    /\ timer' = FALSE
+    /\ interrupts' = 0 /\ user' = FALSE
+    /\ crossed' = crossing
+    /\ timer' = (crossing = "clears")
     /\ goodbye' = FALSE /\ goodbye_timer' = FALSE
     /\ UNCHANGED <<ack_pending, peer_busy, own_busy>>
     /\ idle' = FALSE
 
+End == EndAfter("none")
+
 \* CLEAR REQUEST goes, T3 runs, and what is queued is dropped
-\* (clear_now); the flags are left as they were.
-Clearing ==
+\* (request_clear); the flags are left as they were.  `somebody` is
+\* whether the user is still to be told.
+ClearingFor(somebody) ==
     /\ state' = "AwaitingClearConfirmation"
     /\ outbox' = 0 /\ vs' = va
+    /\ interrupts' = 0 /\ crossed' = "none"
+    /\ user' = somebody
     /\ timer' = TRUE
     /\ goodbye' = FALSE /\ goodbye_timer' = FALSE
     /\ UNCHANGED <<va, peer_busy, own_busy, ack_pending, vr, vl>>
+
+Clearing == ClearingFor(user)
 
 \* Send from the outbox while the window has room (kick), in state
 \* `st` with the far end busy or not as `pb`, from `queued` pieces
@@ -188,7 +240,8 @@ Accept ==
     /\ Tick
     /\ state' = "DataTransfer"
     /\ KickIn("DataTransfer", peer_busy, outbox, Hold)
-    /\ UNCHANGED <<va, peer_busy, own_busy, goodbye, goodbye_timer, vr>>
+    /\ UNCHANGED <<va, peer_busy, own_busy, goodbye, goodbye_timer, vr,
+                   interrupts, crossed, user>>
     /\ UNCHANGED rejects
     /\ idle' = IdleTimeout
 
@@ -211,13 +264,13 @@ Goodbye ==
     /\ IF state \in WaitingStates /\ Owed > 0
        THEN /\ goodbye' = TRUE /\ goodbye_timer' = TRUE
             /\ UNCHANGED <<state, vs, va, outbox, peer_busy, own_busy,
-                           ack_pending, timer, vr, vl, idle>>
+                           ack_pending, timer, vr, vl, idle,
+                           interrupts, crossed, user>>
        ELSE Clearing /\ idle' = FALSE
     /\ UNCHANGED rejects
 
-\* The far end has acknowledged what the goodbye waited on.  In
-\* Awaiting Reset Confirmation only with Requeue FALSE: a requeue keeps
-\* something owed there throughout.
+\* The far end has acknowledged and confirmed what the goodbye waited
+\* on, or a reset has discarded it.
 GoodbyeClears ==
     /\ goodbye
     /\ state \in {"DataTransfer", "AwaitingResetConfirmation"}
@@ -233,9 +286,22 @@ SessionSend ==
     /\ Tick
     /\ KickIn(state, peer_busy, outbox + 1, Hold)
     /\ written' = written + 1
-    /\ UNCHANGED <<state, va, peer_busy, own_busy, goodbye, goodbye_timer, vr>>
+    /\ UNCHANGED <<state, va, peer_busy, own_busy, goodbye, goodbye_timer, vr,
+                   interrupts, crossed, user>>
     /\ UNCHANGED rejects
     /\ UNCHANGED idle
+
+\* The session's interrupt goes at once, or waits for the confirmation
+\* of the last.
+Interrupt ==
+    /\ state = "DataTransfer"
+    /\ ~goodbye
+    /\ interrupts < MaxInterrupts
+    /\ Tick
+    /\ interrupts' = interrupts + 1
+    /\ UNCHANGED <<state, vs, va, outbox, peer_busy, own_busy, ack_pending,
+                   timer, rejects, goodbye, goodbye_timer, vr, vl, idle,
+                   crossed, user>>
 
 Room ==
     /\ state = "DataTransfer"
@@ -246,7 +312,8 @@ Room ==
     /\ ack_pending' = FALSE
     /\ timer' = FALSE
     /\ vl' = vr
-    /\ UNCHANGED <<state, vs, va, outbox, peer_busy, goodbye, goodbye_timer, vr>>
+    /\ UNCHANGED <<state, vs, va, outbox, peer_busy, goodbye, goodbye_timer, vr,
+                   interrupts, crossed, user>>
     /\ UNCHANGED rejects
     /\ UNCHANGED idle
 
@@ -259,15 +326,18 @@ PeerAccept ==
     /\ Tick
     /\ state' = "DataTransfer"
     /\ KickIn("DataTransfer", peer_busy, outbox, Hold)
-    /\ UNCHANGED <<va, peer_busy, own_busy, goodbye, vr>>
+    /\ UNCHANGED <<va, peer_busy, own_busy, goodbye, vr, interrupts, crossed, user>>
     /\ goodbye_timer' = goodbye
     /\ UNCHANGED rejects
     /\ idle' = IdleTimeout
 
+\* The far end's CLEAR REQUEST: confirmed, or, crossing ours, taken as
+\* the end of the call with nothing sent and T3 left running.  On a free
+\* channel it is confirmed and changes nothing, which is no step.
 PeerClear ==
     /\ state # "Ready"
     /\ Tick
-    /\ End
+    /\ EndAfter(IF state = "AwaitingClearConfirmation" THEN "clears" ELSE "none")
     /\ UNCHANGED <<va, vr, vl>>
     /\ UNCHANGED rejects
 
@@ -277,6 +347,36 @@ PeerClearConfirm ==
     /\ End
     /\ UNCHANGED <<va, vr, vl>>
     /\ UNCHANGED rejects
+
+\* The CLEAR CONFIRMATION of a clear that crossed ours, discarded; or a
+\* call the far end places on the channel, which ends the wait too.
+LateClearConfirm ==
+    /\ state = "Ready" /\ crossed = "clears"
+    /\ Tick
+    /\ crossed' = "none" /\ timer' = FALSE
+    /\ UNCHANGED <<state, vs, va, outbox, peer_busy, own_busy, ack_pending,
+                   rejects, goodbye, goodbye_timer, vr, vl, idle,
+                   interrupts, user>>
+
+\* A packet that the table answers with a clear in this state, a CLEAR
+\* CONFIRMATION nothing asked for among them: the user is told at once.
+Unfit ==
+    /\ state # "AwaitingClearConfirmation"
+    /\ Tick
+    /\ ClearingFor(FALSE)
+    /\ idle' = FALSE
+    /\ UNCHANGED rejects
+
+\* An INTERRUPT CONFIRMATION for the interrupt that is out: the next
+\* goes, if one waits.
+InterruptConfirmed ==
+    /\ state = "DataTransfer" /\ interrupts > 0
+    /\ Tick
+    /\ interrupts' = interrupts - 1
+    /\ goodbye_timer' = goodbye
+    /\ crossed' = "none"
+    /\ UNCHANGED <<state, vs, va, outbox, peer_busy, own_busy, ack_pending,
+                   timer, rejects, goodbye, vr, vl, idle, user>>
 
 \* RR or RNR naming something we sent, or the next number.
 PeerAck ==
@@ -296,6 +396,7 @@ PeerAck ==
                 /\ timer' = (ack_pending /\ n = 0)
                 /\ vl' = IF n > 0 THEN vr ELSE vl
            ELSE UNCHANGED <<vs, outbox, ack_pending, timer, vl>>
+    /\ InterruptsStay
     /\ UNCHANGED <<state, own_busy, goodbye, vr>>
     /\ UNCHANGED idle
 
@@ -320,10 +421,12 @@ PeerData ==
        /\ vs' = vs + n
        /\ outbox' = outbox - n
        /\ vl' = IF full \/ n > 0 THEN vr' ELSE vl
+    /\ InterruptsStay
     /\ UNCHANGED <<state, peer_busy, own_busy, goodbye>>
     /\ UNCHANGED idle
 
-\* An N(R) that acknowledges nothing: our reset, T2.
+\* An N(R) that acknowledges nothing, or any other packet the table or
+\* its notes answer with a reset: our reset, T2.
 BadNr ==
     /\ state = "DataTransfer"
     /\ Tick
@@ -381,6 +484,7 @@ PeerRej ==
                 /\ ack_pending' = (ack_pending /\ n = 0)
                 /\ timer' = (ack_pending /\ n = 0)
                 /\ vl' = IF n > 0 THEN vr ELSE vl
+                /\ InterruptsStay
                 /\ UNCHANGED <<state, own_busy, idle, lost, refused, resets>>
     /\ UNCHANGED <<goodbye, vr>>
 
@@ -400,6 +504,7 @@ PeerReset ==
        /\ lost' = lost + Hold - back
        /\ refused' = refused + (IF refusing THEN Hold ELSE 0)
        /\ resets' = resets + 1
+    /\ InterruptsGo
     /\ ack_pending' = FALSE /\ peer_busy' = FALSE /\ own_busy' = FALSE
     /\ timer' = FALSE
     /\ rejects' = 0
@@ -407,12 +512,14 @@ PeerReset ==
     /\ UNCHANGED <<state, va, goodbye, goodbye_timer, vr>>
     /\ idle' = IdleTimeout
 
-\* Our reset is confirmed, or the far end resets too: Data Transfer,
-\* and what waited goes.
+\* Our reset is confirmed, or the far end's crosses it and nothing is
+\* sent: Data Transfer, and what waited goes.
 PeerResetConfirm ==
     /\ state = "AwaitingResetConfirmation"
     /\ Tick
     /\ state' = "DataTransfer"
+    /\ crossed' \in {"none", "resets"}
+    /\ UNCHANGED <<interrupts, user>>
     /\ LET n == IF outbox < Window THEN outbox ELSE Window IN
        /\ vs' = va + n
        /\ outbox' = outbox - n
@@ -423,11 +530,21 @@ PeerResetConfirm ==
     /\ UNCHANGED <<va, goodbye, goodbye_timer, vr>>
     /\ idle' = IdleTimeout
 
+\* The RESET CONFIRMATION of a reset that crossed ours, before anything
+\* else has arrived: discarded.
+LateResetConfirm ==
+    /\ state = "DataTransfer" /\ crossed = "resets"
+    /\ Tick
+    /\ crossed' = "none"
+    /\ UNCHANGED <<state, vs, va, outbox, peer_busy, own_busy, ack_pending,
+                   timer, rejects, goodbye, goodbye_timer, vr, vl, idle,
+                   interrupts, user>>
+
 \* The link under the call went, or the neighbor restarted its
 \* interface: the call is over as a link failure and nothing is sent
 \* on it.  src/rose.rs calls_lost drops the call, unless it is not yet
 \* accepted and an alternative is left, which redirects it (see the
-\* header); Lost takes it to Ready, where nothing more happens to it.
+\* header); Lost takes it to Ready, a free channel.
 Lost ==
     /\ state # "Ready"
     /\ Tick
@@ -437,7 +554,9 @@ Lost ==
 
 \* --- the timers ---
 
-\* T1 or T2: cleared.  T3: gone.  The hold-back: the acknowledgment goes.
+\* T1 or T2: cleared.  T3: gone, or, after two clears crossed, the end
+\* of the wait for a CLEAR CONFIRMATION.  The hold-back: the
+\* acknowledgment goes.
 TimerExpired ==
     /\ timer
     /\ Tick
@@ -451,7 +570,12 @@ TimerExpired ==
             /\ timer' = FALSE
             /\ vl' = vr
             /\ UNCHANGED <<state, vs, va, outbox, peer_busy, own_busy, goodbye,
-                           goodbye_timer, vr, idle>>
+                           goodbye_timer, vr, idle, interrupts, crossed, user>>
+         [] state = "Ready" ->
+            /\ crossed' = "none"
+            /\ timer' = FALSE
+            /\ UNCHANGED <<state, vs, va, outbox, peer_busy, own_busy, ack_pending,
+                           goodbye, goodbye_timer, vr, vl, idle, interrupts, user>>
     /\ UNCHANGED rejects
 
 \* The idle timer ran out, in Data Transfer as it runs only there: the
@@ -483,14 +607,19 @@ Next ==
           \/ Clear
           \/ Goodbye
           \/ GoodbyeClears
+          \/ Interrupt
           \/ Room
           \/ PeerAccept
           \/ PeerClear
           \/ PeerClearConfirm
+          \/ LateClearConfirm
+          \/ Unfit
+          \/ InterruptConfirmed
           \/ Lost
           \/ PeerAck
           \/ PeerData
           \/ PeerResetConfirm
+          \/ LateResetConfirm
           \/ TimerExpired
           \/ IdleExpired
           \/ GoodbyeExpired
@@ -511,6 +640,9 @@ TypeOK ==
     /\ rejects \in Nat
     /\ written \in Nat
     /\ idle \in BOOLEAN
+    /\ interrupts \in 0..MaxInterrupts
+    /\ crossed \in {"none", "clears", "resets"}
+    /\ user \in BOOLEAN
     /\ lost \in Nat /\ refused \in Nat /\ refused <= lost
     /\ resets \in Nat
 
@@ -523,16 +655,33 @@ DataOnlyInTransfer == state # "DataTransfer" => Hold = 0
 QueueOnlyWhenBlocked ==
     (state = "DataTransfer" /\ outbox > 0) => (Hold = Window \/ peer_busy)
 
-\* The state's timer runs in the waiting states, never in Ready or
-\* Deferred, and in Data Transfer exactly while an acknowledgment is owed.
+\* The state's timer runs in the waiting states, never in Deferred, in
+\* Ready exactly while the confirmation of a clear that crossed ours may
+\* yet arrive, and in Data Transfer exactly while an acknowledgment is
+\* owed.
 TimerFitsState ==
     /\ state \in {"AwaitingCallAccepted", "AwaitingClearConfirmation", "AwaitingResetConfirmation"} => timer
-    /\ state \in {"Ready", "DeferredCallAcceptance"} => ~timer
+    /\ state = "DeferredCallAcceptance" => ~timer
+    /\ state = "Ready" => (timer = (crossed = "clears"))
     /\ state = "DataTransfer" => (timer = ack_pending)
 
 \* What End leaves, restated: a closed call holds nothing.
 ClosedIsFinal ==
-    state = "Ready" => (outbox = 0 /\ Hold = 0 /\ ~timer /\ ~goodbye_timer)
+    state = "Ready" => (outbox = 0 /\ Hold = 0 /\ interrupts = 0 /\ ~goodbye_timer)
+
+\* Interrupts are unconfirmed only in Data Transfer.
+InterruptsOnlyInTransfer == interrupts > 0 => state = "DataTransfer"
+
+\* A confirmation is discarded only where a crossing left the call.
+CrossedFitsState ==
+    /\ crossed = "clears" => state = "Ready"
+    /\ crossed = "resets" => state = "DataTransfer"
+
+\* A call in progress has a user, and a channel that is free has none.
+\* A call that is being cleared has one until it is told.
+UserFitsState ==
+    /\ state = "Ready" => ~user
+    /\ state \notin {"Ready", "AwaitingClearConfirmation"} => user
 
 \* The idle timer runs exactly in Data Transfer, when there is one.
 IdleFitsState == idle = (IdleTimeout /\ state = "DataTransfer")
@@ -552,12 +701,12 @@ GoodbyeTimerFitsGoodbye == goodbye_timer = goodbye
 \* clear waits on never grows.  SessionSend's guard says as much; a
 \* requeue keeps the total owed.
 NothingIsTakenAfterAGoodbye ==
-    [][goodbye => outbox' + (vs' - va') <= Owed]_vars
+    [][goodbye => outbox' + (vs' - va') + interrupts' <= Owed]_vars
 
 \* What the session wrote is acknowledged, out, queued, or discarded
 \* by a reset, while the call is up.
 ResetAccounted ==
-    state \in {"DataTransfer", "AwaitingResetConfirmation"} => va + Owed + lost = written
+    state \in {"DataTransfer", "AwaitingResetConfirmation"} => va + Unacknowledged + lost = written
 
 \* A reset loses nothing but what a far end's reset refusing the packet
 \* discards: with Requeue.
@@ -578,6 +727,9 @@ SafetyInvariant ==
     /\ QueueOnlyWhenBlocked
     /\ TimerFitsState
     /\ ClosedIsFinal
+    /\ InterruptsOnlyInTransfer
+    /\ CrossedFitsState
+    /\ UserFitsState
     /\ ResetAccounted
     /\ IdleFitsState
 
