@@ -281,6 +281,12 @@ enum InterruptIn {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Crossed {
+    Clears,
+    Resets,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Unreadable {
     Unidentifiable,
     NoType,
@@ -359,6 +365,7 @@ pub struct Call {
     /// `Local`, `Timeout` when T1, T2 or `GOODBYE_WAIT` running out
     /// sent it, or `Idle` when the idle timer did.
     clearing: Option<Closed>,
+    crossed: Option<Crossed>,
 }
 
 impl Call {
@@ -430,6 +437,7 @@ impl Call {
             sent_again: 0,
             goodbye: None,
             clearing: None,
+            crossed: None,
         }
     }
 
@@ -471,6 +479,10 @@ impl Call {
     /// Whether the call is over.
     pub fn is_closed(&self) -> bool {
         self.state == State::Ready
+    }
+
+    pub fn may_be_confirmed_late(&self) -> bool {
+        self.crossed == Some(Crossed::Clears)
     }
 
     /// Pieces waiting for the window.
@@ -694,6 +706,9 @@ impl Call {
     }
 
     fn fits_state(&mut self, received: Received, out: &mut Effects) -> bool {
+        if self.confirms_what_crossed(received, out) {
+            return false;
+        }
         match annex_c::action(self.state, received) {
             Action::Take => return true,
             Action::Discard => {}
@@ -701,6 +716,21 @@ impl Call {
             Action::Reset { diagnostic } => self.reset_for_error(diagnostic, out),
         }
         false
+    }
+
+    fn confirms_what_crossed(&mut self, received: Received, out: &mut Effects) -> bool {
+        match (self.state, self.crossed) {
+            (State::Ready, Some(Crossed::Clears)) if received == Received::ClearConfirmation => {
+                self.crossed = None;
+                out.timers.timer = Some(TimerChange::Stop);
+                true
+            }
+            (State::DataTransfer, Some(Crossed::Resets)) => {
+                self.crossed = None;
+                received == Received::ResetConfirmation
+            }
+            _ => false,
+        }
     }
 
     fn take(&mut self, body: &PacketBody, out: &mut Effects) {
@@ -717,8 +747,8 @@ impl Call {
             }
             PacketBody::ClearConfirmation => self.end(out, self.clearing),
             PacketBody::ResetRequest { .. } if self.state == State::AwaitingResetConfirmation => {
-                out.transmit.push(self.packet(PacketBody::ResetConfirmation));
                 self.reset_done(out);
+                self.crossed = Some(Crossed::Resets);
             }
             PacketBody::ResetRequest { cause, diagnostic } => {
                 self.on_reset_request(*cause, *diagnostic, out);
@@ -744,16 +774,24 @@ impl Call {
         failed: Option<Failed>,
         out: &mut Effects,
     ) {
-        out.transmit.push(self.packet(PacketBody::ClearConfirmation));
         let why = match self.state {
-            State::Ready => return,
+            State::Ready => None,
+            State::AwaitingClearConfirmation => return self.clears_crossed(out),
             State::AwaitingCallAccepted => Some(Closed::Refused { cause, diagnostic, failed }),
-            State::AwaitingClearConfirmation => self.clearing,
             State::DataTransfer
             | State::AwaitingResetConfirmation
             | State::DeferredCallAcceptance => Some(Closed::Peer { cause, diagnostic, failed }),
         };
-        self.end(out, why);
+        out.transmit.push(self.packet(PacketBody::ClearConfirmation));
+        if self.state != State::Ready {
+            self.end(out, why);
+        }
+    }
+
+    fn clears_crossed(&mut self, out: &mut Effects) {
+        self.end(out, self.clearing);
+        self.crossed = Some(Crossed::Clears);
+        out.timers.timer = None;
     }
 
     fn on_reset_request(&mut self, cause: ResetCause, diagnostic: u8, out: &mut Effects) {
@@ -903,7 +941,8 @@ impl Call {
                     self.enquiry_response(&mut out);
                 }
             }
-            State::Ready | State::DeferredCallAcceptance => {}
+            State::Ready => self.crossed = None,
+            State::DeferredCallAcceptance => {}
         }
         out
     }
@@ -1043,6 +1082,7 @@ impl Call {
         self.again = 0;
         self.interrupt_in = InterruptIn::NoneIn;
         self.window.restart();
+        self.crossed = None;
         if self.goodbye.take().is_some() {
             out.timers.goodbye = Some(TimerChange::Stop);
         }

@@ -3078,7 +3078,11 @@ DATA packet too long and 43 for an INTERRUPT CONFIRMATION that
 confirms nothing, and the session is told remote procedure error with
 the same diagnostic, as X.25 tells the distant DTE.  The reset after a
 reject for every resend goes as DTE originated, diagnostic 0.  Two
-that cross are one reset.
+that cross are one reset: the far end's completes ours, and no
+confirmation is sent (4.4.3.3).  Linux does send one (R16 of
+linux-ax25-errata.md), and it arrives in Data Transfer, where the table
+answers it with a reset.  So after resets that crossed the call discards
+one RESET CONFIRMATION, provided nothing else has arrived first.
 An INTERRUPT that arrives in Data Transfer is handed to the session
 (`Indication::Interrupt`), and confirmed when the session has taken it
 (`Call::confirm_interrupt`): at once when the session has room, and
@@ -3134,7 +3138,8 @@ T2 and a goodbye's 180 seconds running out clear the call, to end as
 `Closed::Timeout`; T3
 running out ends it as what it was cleared for; the far end's CLEAR
 REQUEST is confirmed and ends it as `Refused` (in state 1) or `Peer`,
-and its confirmation of ours, or its CLEAR REQUEST crossing ours, as `Local`, or as
+unless it crosses ours, when it ends the call with nothing sent (4.1.9);
+its confirmation of ours, or its CLEAR REQUEST crossing ours, ends it as `Local`, or as
 `Timeout` when ours went because one of those ran out, so that a user
 whose call through the switch was never accepted is told it timed
 out.  A call the idle timer clears ends as `Closed::Idle`.  Defaults are
@@ -3532,7 +3537,11 @@ but a CALL REQUEST from the neighbor is taken there, because a link
 delivers in order and a neighbor that calls on the channel has done
 with the clear.
 A call of this node's own that ends because the two clears crossed
-leaves its channel held in the same way.
+sends no confirmation, and leaves its channel held in the same way: a
+Linux neighbor confirms the clear it was sent even so (R15 of
+linux-ax25-errata.md).  One CLEAR CONFIRMATION is discarded there
+(`Call::may_be_confirmed_late`), and T3 goes on running from when the
+clear was sent.
 
 A neighbor may never confirm a clear: Linux drops one for a call it no
 longer has (`rose_unknown_lci`).  Every CLEAR REQUEST this node has out
@@ -3566,7 +3575,8 @@ If a switched call has been sent on that channel since, the confirmation
 is dropped until the neighbor accepts or refuses the call
 (`Rose::confirms_an_earlier_clear`).  It can only be for the earlier
 clear, because a link delivers in order and the neighbor has been sent no
-other.  This node's own calls ignore it in the same state.
+other.  A call of this node's own in the same state is cleared for it with
+diagnostic 22 (`rose::annex_c`).
 
 Which holds run T3, and what each packet does to a held channel, is
 decided in `rose::held` (`HeldFor`), beside the machine for calls; the

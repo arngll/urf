@@ -1291,12 +1291,7 @@ impl Rose {
             };
             *cause = passed_on;
         }
-        let crossed = matches!(packet.body, PacketBody::ClearRequest { .. })
-            && self.is_in(key, state::State::AwaitingClearConfirmation);
         self.drive(key, |c| c.on_packet(&packet));
-        if crossed {
-            self.hold(key, HeldFor::Crossed.into());
-        }
     }
 
     fn is_in(&self, key: CallKey, state: state::State) -> bool {
@@ -2215,10 +2210,12 @@ impl Rose {
                 session::Closed::Cleared { cause, diagnostic, failed_at: None, local: true }
             }
         };
-        let clearing = self.is_in(key, state::State::AwaitingClearConfirmation);
+        let held = self.calls.get(&key).and_then(|served| unconfirmed(&served.call));
+        let t3 = self.timers.deadline(Timer::Call(key));
         self.end_call(key, to_session);
-        if clearing {
-            self.hold(key, HeldFor::Clearing.into());
+        if let (Some(why), Some(at)) = (held, t3) {
+            self.held.insert(key, why.into());
+            self.timers.set(Timer::Clear(key), at);
         }
     }
 
@@ -2434,6 +2431,14 @@ fn log_a_diagnostic(via: Via<port::Num>, body: &PacketBody) {
     if let PacketBody::Diagnostic { code, explanation } = body {
         warn!(neighbor = %via.id, port = %via.port, code, ?explanation,
             "ROSE: the neighbor sent a DIAGNOSTIC packet");
+    }
+}
+
+fn unconfirmed(call: &Call) -> Option<HeldFor> {
+    match call.state() {
+        state::State::AwaitingClearConfirmation => Some(HeldFor::Clearing),
+        state::State::Ready if call.may_be_confirmed_late() => Some(HeldFor::Crossed),
+        _ => None,
     }
 }
 

@@ -35,7 +35,7 @@ which of those behaviors are defects unless someone identifies them, and
 doing so is the second purpose of this list.
 
 The kernel entries were found by reading the kernel source alongside the
-standards.  For each R entry and A1, the steps under "To reproduce" were
+standards.  For each R entry except R15 and R16, and for A1, the steps under "To reproduce" were
 then run on a kernel by the tests in
 `interop/tests/linux/packetd/errata.rs`, which run the out-of-tree
 modules, at the commit named under Sources, in a virtual machine.  Where
@@ -246,6 +246,8 @@ it is reproduced here.
 | R12 | After a reset ROSE retransmits every DATA packet that was unacknowledged, whatever the reset's diagnostic | X.25 4.4.3 | packetd discards them; if `resend-after-reset` is set for the call's neighbor or far end, it retransmits them unless the far end's reset refused the packet |
 | R13 | Two refusals of a call do not give the reason: one for a call without its address facilities, and one for a call whose possible neighbors all have their links down | X.25 annex E; W2VY 1989 | packetd clears the first with cause 0x03 and diagnostic 76, and the second with cause 0x09 and diagnostic 0 |
 | R14 | A CALL REQUEST with six digipeaters counts six in its facilities and holds five | the facility's own length octet | packetd refuses the block, and clears the call with cause 0x03 and diagnostic 76 |
+| R15 | A socket that has sent a CLEAR REQUEST answers one that crosses it with a CLEAR CONFIRMATION | X.25 4.1.9 | packetd sends no confirmation after a clear collision, and discards the one that Linux sends |
+| R16 | A socket that has sent a RESET REQUEST answers one that crosses it with a RESET CONFIRMATION | X.25 4.4.3.3 | packetd sends no confirmation after a reset collision, and discards one that arrives before anything else |
 | A1 | An AX.25 datagram socket loses the first octet of each frame's information | its own interface | lsockemud delivers the whole field, except that it drops the first octet of a frame from a neighbor with `drop-first-datagram-octet` |
 | L1 | libax25's `read_proc_ax25_route` reads a count and a time that `/proc/net/ax25_route` does not have | the kernel's format | lsockemud writes the file as the kernel did |
 | L2 | libax25's `rs_config_get_paclen` returns 128 for any name | its own header | Nothing: the function uses nothing that lsockemud provides |
@@ -1080,6 +1082,70 @@ the octet after EF is 23, 35 octets of addresses follow it, and packetd
 offers the call to its listener, as
 `r14_with_five_digipeaters_the_count_and_the_addresses_agree_and_packetd_offers_the_call`
 shows.
+
+## R15. A clear that crosses Linux's own is confirmed
+
+**Where.**  `net/rose/rose_in.c`, where a socket awaits a CLEAR
+CONFIRMATION.
+
+**The standard.**  When the two ends of a channel each send a CLEAR
+REQUEST before they receive the other's, there is a clear collision.
+Each end takes the other's request as the end of the call, the channel
+is ready at once, and neither end sends a CLEAR CONFIRMATION (4.1.9).
+
+**Linux.**  A socket that has sent a CLEAR REQUEST and then receives one
+answers it with a CLEAR CONFIRMATION, and its call ends.
+
+**On the air.**  The confirmation reaches a neighbor for which the
+channel is already ready.  In that state table C.3 makes it an error,
+which the neighbor answers with a CLEAR REQUEST, diagnostic 20.  If the
+neighbor has placed another call on the channel by then, the
+confirmation arrives in that call and clears it.
+
+**packetd.**  After a clear collision packetd sends nothing, as the
+standard specifies, and discards one CLEAR CONFIRMATION on the channel.
+It places no call of its own there until that confirmation arrives, the
+neighbor places a call on the channel, or T3 runs out.  It does this for
+every neighbor, so there is no option.  A neighbor that follows the
+standard sends no confirmation, and the cost with such a neighbor is one
+channel that packetd does not use for up to T3, 180 seconds by default.
+
+**To reproduce.**  With a call up to a Linux program, close the
+program's socket, and when its CLEAR REQUEST arrives answer it with a
+CLEAR REQUEST instead of a CLEAR CONFIRMATION.  This was not run on a
+kernel.
+
+## R16. A reset that crosses Linux's own is confirmed
+
+**Where.**  `net/rose/rose_in.c`, where a socket awaits a RESET
+CONFIRMATION.
+
+**The standard.**  When the two ends of a call each send a RESET REQUEST
+before they receive the other's, there is a reset collision.  The reset
+is complete at both ends, and neither sends a RESET CONFIRMATION
+(4.4.3.3).  A RESET CONFIRMATION received in data transfer is an error,
+answered with a reset, diagnostic 27 (table C.4).
+
+**Linux.**  A socket that has sent a RESET REQUEST and then receives one
+answers it with a RESET CONFIRMATION and returns to data transfer.  In
+data transfer it ignores a RESET CONFIRMATION, so two Linux nodes do not
+notice the extra packet.
+
+**On the air.**  A neighbor that follows table C.4 has returned to data
+transfer when the confirmation arrives, and resets the call a second
+time.  Data sent since the first reset can be lost.
+
+**packetd.**  After a reset collision packetd sends nothing, as the
+standard specifies.  If the next packet on the channel is a RESET
+CONFIRMATION, packetd discards it.  Any other packet shows that no
+confirmation is coming, because a link delivers in order, and a RESET
+CONFIRMATION after that is answered with diagnostic 27.  There is no
+option, because the rule has no effect with a neighbor that follows the
+standard.
+
+**To reproduce.**  With a call up to a Linux program, send a DATA packet
+whose P(S) is out of sequence, and when the RESET REQUEST arrives answer
+it with a RESET REQUEST.  This was not run on a kernel.
 
 ## A1. An AX.25 datagram socket loses the first octet of each frame
 
