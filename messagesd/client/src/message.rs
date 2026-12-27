@@ -1,7 +1,5 @@
 // SPDX-License-Identifier: ISC
 
-use std::borrow::Cow;
-
 use bytes::Bytes;
 use jiff::Timestamp;
 use messages_api::v1;
@@ -138,12 +136,6 @@ pub struct MessageContent {
     pub name: message::Name,
     pub header: message::Header,
     pub body: Bytes,
-}
-
-impl MessageContent {
-    pub fn text(&self) -> Cow<'_, str> {
-        String::from_utf8_lossy(&self.body)
-    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

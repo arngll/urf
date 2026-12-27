@@ -272,16 +272,24 @@ impl TypedArea {
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[error("{0:?} is not the name of a message")]
-pub struct NotAName(pub String);
+pub struct NotAName(pub BString);
 
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Deserialize)]
-#[serde(try_from = "String")]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Name {
     pub area: Area,
     pub number: Number,
 }
 
 impl Name {
+    pub fn parse(text: impl AsRef<[u8]>) -> Result<Self, NotAName> {
+        let text = text.as_ref();
+        let read = || {
+            let (area, number) = text.rsplit_once_str(b"/")?;
+            Some(Self { area: Area::parse(area).ok()?, number: octets::parse(number)? })
+        };
+        read().ok_or_else(|| NotAName(text.into()))
+    }
+
     pub fn to_bstring(&self) -> BString {
         [&self.area.path()[..], b"/", self.number.to_string().as_bytes()].concat().into()
     }
@@ -291,19 +299,7 @@ impl FromStr for Name {
     type Err = NotAName;
 
     fn from_str(text: &str) -> Result<Self, NotAName> {
-        let read = || {
-            let (area, number) = text.rsplit_once('/')?;
-            Some(Self { area: area.parse().ok()?, number: number.parse().ok()? })
-        };
-        read().ok_or_else(|| NotAName(text.to_owned()))
-    }
-}
-
-impl TryFrom<String> for Name {
-    type Error = NotAName;
-
-    fn try_from(text: String) -> Result<Self, NotAName> {
-        text.parse()
+        Self::parse(text)
     }
 }
 

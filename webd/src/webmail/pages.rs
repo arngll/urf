@@ -5,8 +5,11 @@
 //! All functions are pure: they take data and return `Html`.
 //! Uses maud compile-time templates with automatic escaping.
 
+use internet_utils::percent;
+use internet_utils::rfc822::decoded;
 use messagesd_client::message::MessageContent;
-use urf_mail::{message, octets};
+use urf_mail::charset::Charset;
+use urf_mail::message;
 
 use maud::{Html, html};
 use urf::station;
@@ -21,9 +24,24 @@ fn message_link(page: &str, name: &message::Name) -> String {
     let mut link = format!("/webmail/{page}");
     for level in name.area.levels() {
         link.push('/');
-        link.extend(percent_encoding::percent_encode(level, KEPT));
+        let level = percent::encode(level, |octet| octet.is_ascii_graphic());
+        link.extend(percent_encoding::utf8_percent_encode(&level, KEPT));
     }
     format!("{link}/{}", name.number)
+}
+
+#[derive(Debug, serde::Deserialize)]
+#[serde(try_from = "String")]
+pub(crate) struct Linked(pub(crate) message::Name);
+
+impl TryFrom<String> for Linked {
+    type Error = message::NotAName;
+
+    fn try_from(text: String) -> Result<Self, message::NotAName> {
+        let name =
+            percent::decode(text.as_bytes()).and_then(|name| message::Name::parse(name).ok());
+        name.map(Self).ok_or_else(|| message::NotAName(text.into()))
+    }
 }
 
 /// The date a message was created, or dashes if the store has none.
@@ -122,6 +140,7 @@ pub(crate) struct Listing<'a> {
     pub pages: u32,
     pub filter: &'a str,
     pub kind: ListFilter,
+    pub charset: &'a Charset,
 }
 
 /// Module-specific CSS rules for WebMail pages.
@@ -221,7 +240,7 @@ pub(crate) fn page_list(node_id: &station::Id, listing: &Listing<'_>) -> Html {
 /// The first load gets it inside the full page.  Later htmx requests get it
 /// alone, and swap it into `#message-list`.
 pub(crate) fn list_content(listing: &Listing<'_>) -> Html {
-    let &Listing { place, entries, page: page_num, pages, filter, kind: chosen } = listing;
+    let &Listing { place, entries, page: page_num, pages, filter, kind: chosen, charset } = listing;
     let path = place.path();
     let tab = |kind: ListFilter| link(path, &[("type", kind.into()), ("filter", filter)]);
     let page = |n: u32| {
@@ -259,19 +278,20 @@ pub(crate) fn list_content(listing: &Listing<'_>) -> Html {
                 tr { td colspan="8" { "(no messages)" } }
             } @else {
                 @for message::Entry { name, header: h } in entries {
+                    @let shown_name = decoded(&name.to_bstring(), charset).into_owned();
                     tr id=(format!("msg-{}", h.id)) {
-                        td { a href=(message_link("read", name)) { (name) } }
+                        td { a href=(message_link("read", name)) { (shown_name) } }
                         td { (h.msg_type) }
                         td { (h.status()) }
-                        td { (octets::lossy(&h.from.to_bstring())) }
-                        td { (octets::lossy(&h.dst.to_bstring())) }
-                        td { a href=(message_link("read", name)) { (octets::lossy(&h.subject)) } }
+                        td { (decoded(&h.from.to_bstring(), charset)) }
+                        td { (decoded(&h.dst.to_bstring(), charset)) }
+                        td { a href=(message_link("read", name)) { (decoded(&h.subject, charset)) } }
                         td { (date(h.created)) }
                         td {
                             button hx-post=(message_link("delete", name))
                                 hx-target=(format!("#msg-{}", h.id))
                                 hx-swap="outerHTML"
-                                hx-confirm=(format!("Delete message {name}?"))
+                                hx-confirm=(format!("Delete message {shown_name}?"))
                                 style="font-size:12px;cursor:pointer;" { "Del" }
                         }
                     }
@@ -305,23 +325,25 @@ pub(crate) fn list_content(listing: &Listing<'_>) -> Html {
 /// Message reading page with prev/next navigation links.
 pub(crate) fn page_read(
     node_id: &station::Id,
+    charset: &Charset,
     message: &MessageContent,
     attachments: &[String],
     prev: Option<&message::Name>,
     next: Option<&message::Name>,
 ) -> Html {
-    let MessageContent { name, header, .. } = message;
+    let MessageContent { name, header, body } = message;
+    let shown_name = decoded(&name.to_bstring(), charset).into_owned();
     let content = html! {
-        h2 { "Message " (name) }
+        h2 { "Message " (shown_name) }
         table {
-            tr { td { strong { "From" } } td { (octets::lossy(&header.from.to_bstring())) } }
-            tr { td { strong { "To" } } td { (octets::lossy(&header.dst.to_bstring())) } }
-            tr { td { strong { "Subject" } } td { (octets::lossy(&header.subject)) } }
+            tr { td { strong { "From" } } td { (decoded(&header.from.to_bstring(), charset)) } }
+            tr { td { strong { "To" } } td { (decoded(&header.dst.to_bstring(), charset)) } }
+            tr { td { strong { "Subject" } } td { (decoded(&header.subject, charset)) } }
             tr { td { strong { "Type" } } td { (header.msg_type) } }
             tr { td { strong { "Status" } } td { (header.status()) } }
             tr { td { strong { "Date" } } td { (date(header.created)) } }
         }
-        div.msg-body { (message.text()) }
+        div.msg-body { (decoded(body, charset)) }
         @if !attachments.is_empty() {
             div.attachments {
                 h3 { "Attachments" }
@@ -344,7 +366,7 @@ pub(crate) fn page_read(
         " | "
         form method="POST" action=(message_link("delete", name)) style="display:inline" {
             input type="submit" value="Delete"
-                data-confirm=(format!("Delete message {name}?"))
+                data-confirm=(format!("Delete message {shown_name}?"))
                 onclick="return confirm(this.dataset.confirm)";
         }
         " | "

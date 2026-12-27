@@ -432,12 +432,11 @@ program that sends a message on without showing it, such as a DIDADIT
 download or a copy that a user makes for another station, therefore uses
 the bytes as they are.
 
-The bytes become text only when a program needs text.  The web pages
-present a body as UTF-8 and show U+FFFD for what is not, and
-`MessageContent::text` does this for the programs that read a message
-whole.  The BBS's `READ` and the servers for IMAP, POP3, NNTP and files send
-the bytes, and those servers name the character set beside them
-([octets](../../design/octets.md)).  The filters look for their words in
+The bytes become text only when a program needs text.  The web pages are
+in UTF-8, and show a body in the character set that the servers for IMAP,
+POP3, NNTP and files name beside it
+([octets](../../design/octets.md)).  Those servers and the BBS's `READ`
+send the bytes.  The filters look for their words in
 the octets.
 
 A body may have a NUL in it, and RFC 3501 allows none in what an IMAP

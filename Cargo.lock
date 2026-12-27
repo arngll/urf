@@ -8123,6 +8123,7 @@ dependencies = [
  "aprsd-client",
  "axum",
  "axum-extra",
+ "bstr",
  "bytes",
  "chatd",
  "chatd-client",

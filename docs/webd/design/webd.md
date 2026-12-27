@@ -217,6 +217,26 @@ A session does not end when the user's password is changed.  An operator who
 wants to shut out someone who has learned a password disables the user, which
 ends every session the user has when it is next used.
 
+## The text of mail
+
+A page is in UTF-8, and a message from the air can be in any character set
+([octets](../../design/octets.md)).  `webd` shows each subject, body,
+address, area and name of a file in the character set that the Internet's
+servers would label it with (`internet_utils::rfc822::decoded`): as UTF-8 if
+it is that, and otherwise as `services.bbs.charset` decodes it.  A message
+that is shown or downloaded as plain text is written in the same way, and so
+is the name under which a browser saves a file.
+
+What a form sends is stored as the octets the browser sent, which are UTF-8.
+A reply therefore quotes in UTF-8 what may have arrived in another character
+set.
+
+The link to a message has the name of its area in it.  An octet of the name
+that is not printing ASCII, and a percent sign, is `%XX` there, as in the name
+of a directory over FTP, and the percent sign is then written `%25` as any is
+in an address.  The link to message 3 in the area `M\xDCLLER` ends in
+`M%25DCLLER/3`.
+
 ## Who may see what
 
 Anyone who can reach the web server sees the pages about the station:

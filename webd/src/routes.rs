@@ -138,7 +138,7 @@ async fn handle_mail(State(state): State<HttpState>) -> Result<Html, StatusCode>
         crate::messages_unread(&e)
     })?;
     let messages: Vec<&message::Header> = entries.iter().rev().map(|entry| &entry.header).collect();
-    Ok(pages::page_mail(call, &messages))
+    Ok(pages::page_mail(call, &state.station.config.mail_charset(), &messages))
 }
 
 async fn handle_wp(State(state): State<HttpState>) -> Result<Html, StatusCode> {
@@ -147,7 +147,7 @@ async fn handle_wp(State(state): State<HttpState>) -> Result<Html, StatusCode> {
         crate::users_unread(&e)
     })?;
     records.sort_by_key(|a| a.callsign);
-    Ok(pages::page_wp(&state.station.my_id, &records))
+    Ok(pages::page_wp(&state.station.my_id, &state.station.config.mail_charset(), &records))
 }
 
 async fn handle_profiles(
@@ -160,7 +160,7 @@ async fn handle_profiles(
         crate::users_unread(&e)
     })?;
     all_profiles.sort_by_key(|a| a.call);
-    Ok(pages::page_profiles(call, &all_profiles))
+    Ok(pages::page_profiles(call, &state.station.config.mail_charset(), &all_profiles))
 }
 
 async fn handle_aprs(State(state): State<HttpState>) -> Result<Html, StatusCode> {

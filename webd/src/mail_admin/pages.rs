@@ -6,7 +6,9 @@
 //! [`Html`] value.  The pages are maud templates, which escape what is put
 //! into them.
 
-use urf_mail::{message, octets};
+use internet_utils::rfc822::decoded;
+use urf_mail::charset::Charset;
+use urf_mail::message;
 use userd_client::{WriteError, wp};
 
 use std::time::Duration;
@@ -149,6 +151,7 @@ fn pager(page_num: usize, total_pages: usize, filter: &str) -> Html {
 /// Message list page.
 pub(crate) fn page_msg_list(
     bbs_id: &station::Id,
+    charset: &Charset,
     messages: &[&message::Entry],
     total: usize,
     page_num: usize,
@@ -173,12 +176,12 @@ pub(crate) fn page_msg_list(
                 @for message::Entry { name, header: m } in messages {
                     @let class = if m.killed { "msg-killed" } else if m.held() { "msg-held" } else { "" };
                     tr class=(class) {
-                        td { a href=(format!("/mail-admin/msg/{}", m.id)) { (name) } }
+                        td { a href=(format!("/mail-admin/msg/{}", m.id)) { (decoded(&name.to_bstring(), charset)) } }
                         td { (m.msg_type) }
                         td { (m.status()) }
-                        td { (octets::lossy(&m.from.to_bstring())) }
-                        td { (octets::lossy(&m.dst.to_bstring())) }
-                        td { (octets::lossy(&m.subject)) }
+                        td { (decoded(&m.from.to_bstring(), charset)) }
+                        td { (decoded(&m.dst.to_bstring(), charset)) }
+                        td { (decoded(&m.subject, charset)) }
                         td { (m.body_length) }
                         td { (urf::time::shown(m.created)) }
                     }
@@ -193,36 +196,38 @@ pub(crate) fn page_msg_list(
 /// Message detail page.
 pub(crate) fn page_msg_detail(
     bbs_id: &station::Id,
+    charset: &Charset,
     names: &[message::Name],
     msg: &message::Header,
-    body: &str,
+    body: &[u8],
 ) -> Html {
-    let shown: Vec<String> = names.iter().map(ToString::to_string).collect();
+    let shown: Vec<String> =
+        names.iter().map(|name| decoded(&name.to_bstring(), charset).into_owned()).collect();
     let body = html! {
         h2 { "Message " (shown.first().map_or("", String::as_str)) }
         table {
             tr { td { "ID" } td { (shown.join(", ")) } }
             tr { td { "Type" } td { (msg.msg_type) } }
             tr { td { "Status" } td { (msg.status()) } }
-            tr { td { "From" } td { (octets::lossy(&msg.from.to_bstring())) } }
+            tr { td { "From" } td { (decoded(&msg.from.to_bstring(), charset)) } }
             @let columns = msg.dst.columns();
-            tr { td { "To" } td { (octets::lossy(&columns.to)) } }
-            tr { td { "@" } td { (octets::lossy(&columns.at)) } }
-            tr { td { "BID" } td { (octets::lossy(&msg.bid)) } }
-            tr { td { "Subject" } td { (octets::lossy(&msg.subject)) } }
+            tr { td { "To" } td { (decoded(&columns.to, charset)) } }
+            tr { td { "@" } td { (decoded(&columns.at, charset)) } }
+            tr { td { "BID" } td { (decoded(&msg.bid, charset)) } }
+            tr { td { "Subject" } td { (decoded(&msg.subject, charset)) } }
             tr { td { "Size" } td { (msg.body_length) } }
             tr { td { "Created" } td { (urf::time::shown(msg.created)) } }
         }
         div.section {
             h3 { "Body" }
-            pre { (body) }
+            pre { (decoded(body, charset)) }
         }
         @if !msg.attachments.is_empty() {
             h3 { "Attachments" }
             ul {
                 @for (idx, attachment) in msg.attachments.iter().enumerate() {
                     li {
-                        a href=(format!("/mail-admin/msg/{}/attachment/{}", msg.id, idx)) { (octets::lossy(&attachment.name)) }
+                        a href=(format!("/mail-admin/msg/{}/attachment/{}", msg.id, idx)) { (decoded(&attachment.name, charset)) }
                         " (" (attachment.size) " bytes)"
                     }
                 }
@@ -258,7 +263,11 @@ pub(crate) struct UserListEntry {
 }
 
 /// User list page.
-pub(crate) fn page_user_list(bbs_id: &station::Id, users: &[UserListEntry]) -> Html {
+pub(crate) fn page_user_list(
+    bbs_id: &station::Id,
+    charset: &Charset,
+    users: &[UserListEntry],
+) -> Html {
     let body = html! {
         h2 { "Users (" (users.len()) ")" }
         form method="get" action="/mail-admin/user" {
@@ -275,7 +284,7 @@ pub(crate) fn page_user_list(bbs_id: &station::Id, users: &[UserListEntry]) -> H
                     tr {
                         td { a href=(format!("/mail-admin/user/{}", u.call)) { (u.call) } }
                         td { (u.name) }
-                        td { (octets::lossy(u.homebbs.as_deref().unwrap_or_default())) }
+                        td { (decoded(u.homebbs.as_deref().unwrap_or_default(), charset)) }
                         td { (date_or_never(u.last_connected)) }
                     }
                 }
@@ -460,7 +469,11 @@ pub(crate) struct WpListEntry {
 }
 
 /// White Pages management page.
-pub(crate) fn page_wp_list(bbs_id: &station::Id, records: &[WpListEntry]) -> Html {
+pub(crate) fn page_wp_list(
+    bbs_id: &station::Id,
+    charset: &Charset,
+    records: &[WpListEntry],
+) -> Html {
     let body = html! {
         h2 { "White Pages (" (records.len()) ")" }
         table {
@@ -472,7 +485,7 @@ pub(crate) fn page_wp_list(bbs_id: &station::Id, records: &[WpListEntry]) -> Htm
                     tr {
                         td { a href=(format!("/mail-admin/wp/{}", r.call)) { (r.call) } }
                         td { (<&str>::from(r.wp_type)) }
-                        td { (octets::lossy(r.homebbs.as_deref().unwrap_or_default())) }
+                        td { (decoded(r.homebbs.as_deref().unwrap_or_default(), charset)) }
                         td { (r.name) }
                         td { (r.qth) }
                         td { (r.seen_count) }
@@ -501,15 +514,15 @@ pub(crate) struct WpDetail {
 }
 
 /// WP detail page.
-pub(crate) fn page_wp_detail(bbs_id: &station::Id, wp: &WpDetail) -> Html {
+pub(crate) fn page_wp_detail(bbs_id: &station::Id, charset: &Charset, wp: &WpDetail) -> Html {
     let body = html! {
         h2 { "WP: " (wp.call) }
         table {
             tr { td { "Callsign" } td { (wp.call) } }
             tr { td { "Type" } td { (<&str>::from(wp.wp_type)) } }
             tr { td { "Name" } td { (wp.name) } }
-            tr { td { "Primary HomeBBS" } td { (octets::lossy(wp.first_homebbs.as_deref().unwrap_or_default())) } }
-            tr { td { "Secondary HomeBBS" } td { (octets::lossy(wp.second_homebbs.as_deref().unwrap_or_default())) } }
+            tr { td { "Primary HomeBBS" } td { (decoded(wp.first_homebbs.as_deref().unwrap_or_default(), charset)) } }
+            tr { td { "Secondary HomeBBS" } td { (decoded(wp.second_homebbs.as_deref().unwrap_or_default(), charset)) } }
             tr { td { "Primary QTH" } td { (wp.first_qth) } }
             tr { td { "Secondary QTH" } td { (wp.second_qth) } }
             tr { td { "Primary ZIP" } td { (wp.first_zip) } }

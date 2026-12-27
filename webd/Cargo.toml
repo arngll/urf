@@ -14,6 +14,7 @@ anyhow.workspace = true
 aprsd-client.workspace = true
 axum = { workspace = true, features = ["http2", "ws", "multipart"] }
 axum-extra = { workspace = true, features = ["cookie", "typed-header"] }
+bstr.workspace = true
 bytes.workspace = true
 chatd-client.workspace = true
 form_urlencoded.workspace = true

@@ -16,21 +16,24 @@ use axum::response::{IntoResponse, Redirect};
 use axum::routing::get;
 use axum_extra::extract::CookieJar;
 use axum_extra::extract::cookie::{Cookie, SameSite};
+use bstr::BString;
+use bytes::Bytes;
 use maud::Html;
 use rand::rngs::StdRng;
 use tower_http::services::ServeDir;
 use tower_http::set_header::SetResponseHeaderLayer;
 
+use internet_utils::rfc822::decoded;
 use messagesd_client::Refusal;
 use messagesd_client::delivery::Accepted;
 use messagesd_client::forward::Rejection;
 use messagesd_client::message::{AttachmentContent, MessageContent, Requester, Scope};
 use urf::station;
-use urf_mail::message;
-use urf_mail::{octets, prefixed};
+use urf_mail::charset::Charset;
+use urf_mail::{message, prefixed};
 use userd_client::{Unanswered, unless_answered};
 
-use super::pages;
+use super::pages::{self, Linked};
 use super::session::{Access, SessionStore};
 use crate::connections::Arrived;
 use crate::sync::Mutex;
@@ -82,6 +85,7 @@ fn refused(call: &station::Id, why: messagesd_client::Error, doing: &str) -> Res
 struct WebMailState {
     clock: urf::time::Clock,
     node_id: station::Id,
+    charset: Charset,
     data_dir: std::path::PathBuf,
     messages: Option<messagesd_client::message::Handle>,
     traffic: messagesd_client::traffic::Handle,
@@ -107,6 +111,7 @@ pub(crate) fn router(http_state: crate::HttpState) -> Router {
     routes(WebMailState {
         clock: http_state.clock,
         node_id: http_state.station.my_id,
+        charset: http_state.station.config.mail_charset(),
         data_dir: http_state.station.config.storage.data_dir.clone(),
         messages,
         traffic: http_state.messagesd.traffic,
@@ -253,7 +258,8 @@ impl Mailbox {
     async fn read(&self, name: &message::Name) -> Result<MessageContent, messagesd_client::Error> {
         let read = self.messages.read(name, self.requester).await?;
         if let Err(e) = self.messages.mark_shown(name, self.clock.now(), self.requester).await {
-            log::warn!("webmail: marking message {name} read by {}: {e}", self.caller);
+            let name = name.to_bstring();
+            log::warn!("webmail: marking message {name:?} read by {}: {e}", self.caller);
         }
         Ok(read)
     }
@@ -376,6 +382,7 @@ async fn listed(
         pages::Place::Messages => message::Selection::All,
         pages::Place::Sent => message::Selection::Area(message::Area::sent_by(caller)),
     };
+    let charset = &state.charset;
     let all = mailbox.select(&which).await?;
 
     let visible: Vec<&message::Entry> = all
@@ -387,8 +394,8 @@ async fn listed(
                 true
             } else {
                 let f = filter.to_ascii_uppercase();
-                octets::lossy(&h.from.to_bstring()).to_ascii_uppercase().contains(&f)
-                    || octets::lossy(&h.dst.to_bstring()).to_ascii_uppercase().contains(&f)
+                decoded(&h.from.to_bstring(), charset).to_ascii_uppercase().contains(&f)
+                    || decoded(&h.dst.to_bstring(), charset).to_ascii_uppercase().contains(&f)
             }
         })
         .collect();
@@ -412,6 +419,7 @@ async fn listed(
         pages: total_pages,
         filter: &filter,
         kind,
+        charset,
     };
     Ok(if is_htmx(headers) {
         pages::list_content(&listing)
@@ -423,15 +431,17 @@ async fn listed(
 async fn handle_read(
     State(state): State<WebMailState>,
     mailbox: Mailbox,
-    Path(name): Path<message::Name>,
+    Path(Linked(name)): Path<Linked>,
 ) -> Result<Html, Error> {
     let call = &state.node_id;
     let content = match mailbox.read(&name).await {
         Ok(content) => content,
         Err(why) => return refused(call, why, "read"),
     };
+    let charset = &state.charset;
+    let files = content.header.attachments.iter();
     let att_names: Vec<String> =
-        content.header.attachments.iter().map(|a| octets::lossy(&a.name)).collect();
+        files.map(|file| decoded(&file.name, charset).into_owned()).collect();
 
     let area = &content.name.area;
     let beside = match area.owner() {
@@ -444,26 +454,26 @@ async fn handle_read(
     let prev = pos.and_then(|p| visible.get(p.checked_sub(1)?));
     let next = pos.and_then(|p| visible.get(p + 1));
 
-    Ok(pages::page_read(call, &content, &att_names, prev, next))
+    Ok(pages::page_read(call, charset, &content, &att_names, prev, next))
 }
 
 /// Serve attachment file downloads.
 async fn handle_attachment(
+    State(state): State<WebMailState>,
     mailbox: Mailbox,
-    Path((idx, name)): Path<(usize, message::Name)>,
+    Path((idx, Linked(name))): Path<(usize, Linked)>,
 ) -> Result<impl IntoResponse, Error> {
     let AttachmentContent { descriptor, bytes } =
         mailbox.messages.attachment(&name, idx, mailbox.requester).await?;
     let content_type = descriptor.content_type;
-    let name = descriptor.name;
+    let name = decoded(&descriptor.name, &state.charset);
 
     let mut resp_headers = HeaderMap::new();
     resp_headers.insert(
         header::CONTENT_TYPE,
         content_type.parse().unwrap_or_else(|_| "application/octet-stream".parse().unwrap()),
     );
-    resp_headers
-        .insert(header::CONTENT_DISPOSITION, crate::attachment_disposition(&octets::lossy(&name)));
+    resp_headers.insert(header::CONTENT_DISPOSITION, crate::attachment_disposition(&name));
 
     Ok((resp_headers, Body::from(bytes)).into_response())
 }
@@ -487,11 +497,11 @@ const MAX_ATTACHMENT_COUNT: usize = 10;
 /// Parsed multipart compose form fields.
 #[derive(Debug)]
 struct ComposeFields {
-    to: String,
-    subject: String,
-    body: String,
+    to: Bytes,
+    subject: Bytes,
+    body: Bytes,
     msg_type: Option<message::Type>,
-    bid: String,
+    bid: Bytes,
     attachments: Vec<urf_mail::Attachment>,
 }
 
@@ -510,7 +520,7 @@ enum ComposeError {
     #[error("Total attachment size exceeds maximum of {} bytes", MAX_TOTAL_ATTACHMENT_SIZE)]
     AttachmentsTooLarge,
     #[error("Message type {0:?} is not B, P or T")]
-    MessageType(String),
+    MessageType(BString),
 }
 
 /// Parse a multipart form submission into [`ComposeFields`].
@@ -519,11 +529,11 @@ enum ComposeError {
 /// is corrupt, or if attachment limits are exceeded.
 async fn parse_compose_multipart(mut multipart: Multipart) -> Result<ComposeFields, ComposeError> {
     let mut fields = ComposeFields {
-        to: String::new(),
-        subject: String::new(),
-        body: String::new(),
+        to: Bytes::new(),
+        subject: Bytes::new(),
+        body: Bytes::new(),
         msg_type: None,
-        bid: String::new(),
+        bid: Bytes::new(),
         attachments: Vec::new(),
     };
 
@@ -541,23 +551,13 @@ async fn parse_compose_multipart(mut multipart: Multipart) -> Result<ComposeFiel
 
         let name = field.name().unwrap_or("").to_string();
         match name.as_str() {
-            "to" => fields.to = text_of(field, "to").await?,
-            "subject" => fields.subject = text_of(field, "subject").await?,
-            "body" => fields.body = text_of(field, "body").await?,
+            "to" => fields.to = octets_of(field, "to").await?,
+            "subject" => fields.subject = octets_of(field, "subject").await?,
+            "body" => fields.body = octets_of(field, "body").await?,
             "msg_type" => {
-                let given = text_of(field, "msg_type").await?;
-                fields.msg_type = match given.trim() {
-                    "" => None,
-                    letter => {
-                        let mut chars = letter.chars();
-                        match (chars.next().and_then(message::Type::from_char), chars.next()) {
-                            (Some(kind), None) => Some(kind),
-                            _ => return Err(ComposeError::MessageType(given)),
-                        }
-                    }
-                };
+                fields.msg_type = given_type(&octets_of(field, "msg_type").await?)?;
             }
-            "bid" => fields.bid = text_of(field, "bid").await?,
+            "bid" => fields.bid = octets_of(field, "bid").await?,
             // LinBPQ's form uses myFile[] for multiple files; we accept
             // both "attachment" and "attachment[]".
             "attachment" | "attachment[]" => {
@@ -601,15 +601,24 @@ async fn parse_compose_multipart(mut multipart: Multipart) -> Result<ComposeFiel
     Ok(fields)
 }
 
-async fn text_of(
-    field: axum::extract::multipart::Field<'_>,
-    name: &'static str,
-) -> Result<String, ComposeError> {
-    field.text().await.map_err(|source| ComposeError::Field { name, source })
+fn given_type(text: &[u8]) -> Result<Option<message::Type>, ComposeError> {
+    let kind = match text.trim_ascii() {
+        b"" => return Ok(None),
+        [letter] => message::Type::from_char(char::from(*letter)),
+        _ => None,
+    };
+    kind.map(Some).ok_or_else(|| ComposeError::MessageType(text.into()))
 }
 
-fn addressed(to: &str) -> Result<message::Destination, String> {
-    if to.trim().is_empty() {
+async fn octets_of(
+    field: axum::extract::multipart::Field<'_>,
+    name: &'static str,
+) -> Result<Bytes, ComposeError> {
+    field.bytes().await.map_err(|source| ComposeError::Field { name, source })
+}
+
+fn addressed(to: &[u8]) -> Result<message::Destination, String> {
+    if to.trim_ascii().is_empty() {
         return Err("Recipient (To) is required".to_owned());
     }
     let dst = message::Destination::parse(to).map_err(|e| e.to_string())?;
@@ -617,8 +626,8 @@ fn addressed(to: &str) -> Result<message::Destination, String> {
     Ok(dst)
 }
 
-fn given_bid(text: &str) -> Result<Option<message::Bid>, String> {
-    if text.trim().is_empty() {
+fn given_bid(text: &[u8]) -> Result<Option<message::Bid>, String> {
+    if text.trim_ascii().is_empty() {
         return Ok(None);
     }
     message::Bid::new(text)
@@ -667,7 +676,7 @@ async fn handle_compose_submit(
         dst,
         bid,
         subject: fields.subject.into(),
-        body: fields.body.into(),
+        body: fields.body,
         attachments: fields.attachments,
     };
     let why = match mailbox.messages.submit(delivery).await {
@@ -684,7 +693,7 @@ async fn handle_compose_submit(
 async fn handle_reply(
     State(state): State<WebMailState>,
     mailbox: Mailbox,
-    Path(name): Path<message::Name>,
+    Path(Linked(name)): Path<Linked>,
 ) -> Result<Html, Error> {
     let call = &state.node_id;
     let content = match mailbox.read(&name).await {
@@ -692,8 +701,12 @@ async fn handle_reply(
         Err(why) => return refused(call, why, "read"),
     };
     let header = &content.header;
-    let quoted: String =
-        content.text().lines().map(|line| format!("> {line}")).collect::<Vec<_>>().join("\n");
+    let charset = &state.charset;
+    let quoted: String = decoded(&content.body, charset)
+        .lines()
+        .map(|line| format!("> {line}"))
+        .collect::<Vec<_>>()
+        .join("\n");
 
     let reply_to = if header.from.is(mailbox.caller.as_str()) {
         header.dst.to_bstring()
@@ -705,8 +718,8 @@ async fn handle_reply(
 
     Ok(pages::page_compose(
         call,
-        &octets::lossy(&reply_to),
-        &octets::lossy(&subject),
+        &decoded(&reply_to, charset),
+        &decoded(&subject, charset),
         &quoted,
         message::Type::Personal,
         "",
@@ -717,7 +730,7 @@ async fn handle_reply(
 async fn handle_forward(
     State(state): State<WebMailState>,
     mailbox: Mailbox,
-    Path(name): Path<message::Name>,
+    Path(Linked(name)): Path<Linked>,
 ) -> Result<Html, Error> {
     let call = &state.node_id;
     let content = match mailbox.read(&name).await {
@@ -725,32 +738,35 @@ async fn handle_forward(
         Err(why) => return refused(call, why, "read"),
     };
     let header = &content.header;
+    let charset = &state.charset;
     let fwd_body = format!(
         "---- Forwarded message from {} ----\n{}\n---- End forwarded message ----",
-        octets::lossy(&header.from.to_bstring()),
-        content.text(),
+        decoded(&header.from.to_bstring(), charset),
+        decoded(&content.body, charset),
     );
 
     let subject = prefixed(&header.subject, "FW:");
 
-    Ok(pages::page_compose(call, "", &octets::lossy(&subject), &fwd_body, header.msg_type, ""))
+    Ok(pages::page_compose(call, "", &decoded(&subject, charset), &fwd_body, header.msg_type, ""))
 }
 
 /// Display a message as raw text (no HTML formatting).
 async fn handle_display_text(
+    State(state): State<WebMailState>,
     mailbox: Mailbox,
-    Path(name): Path<message::Name>,
+    Path(Linked(name)): Path<Linked>,
 ) -> Result<impl IntoResponse, Error> {
     let content = mailbox.read(&name).await?;
     let header = &content.header;
+    let charset = &state.charset;
     let text = format!(
         "From: {}\r\nTo: {}\r\nSubject: {}\r\nType: {}\r\nDate: {}\r\n\r\n{}",
-        octets::lossy(&header.from.to_bstring()),
-        octets::lossy(&header.dst.to_bstring()),
-        octets::lossy(&header.subject),
+        decoded(&header.from.to_bstring(), charset),
+        decoded(&header.dst.to_bstring(), charset),
+        decoded(&header.subject, charset),
         header.msg_type,
         pages::date(header.created),
-        content.text(),
+        decoded(&content.body, charset),
     );
 
     let mut resp_headers = HeaderMap::new();
@@ -762,7 +778,7 @@ async fn handle_delete(
     State(state): State<WebMailState>,
     mailbox: Mailbox,
     headers: HeaderMap,
-    Path(name): Path<message::Name>,
+    Path(Linked(name)): Path<Linked>,
 ) -> Result<impl IntoResponse, Error> {
     let htmx = is_htmx(&headers);
     let call = &state.node_id;

@@ -12,13 +12,15 @@ use maud::{Html, html};
 use aprsd_client::Station;
 use chatd_client::chat::Topic;
 use chatd_client::conference::{Down, Event};
+use internet_utils::rfc822::decoded;
 use urf::monitor::DecodedFrame;
 use urf::monitor::wire::Direction;
 use urf::packetd::ProtocolError;
 use urf::station;
 use urf::stationd::heard::Entry;
 use urf::transport::Status;
-use urf_mail::{message, octets};
+use urf_mail::charset::Charset;
+use urf_mail::message;
 use userd_client::sessions::Session;
 use userd_client::{profile, wp};
 
@@ -147,7 +149,11 @@ pub(crate) fn page_streams(call: &station::Id, sessions: &[Session], now: Timest
     layout::page("Streams", call, &body)
 }
 
-pub(crate) fn page_mail(node_id: &station::Id, messages: &[&message::Header]) -> Html {
+pub(crate) fn page_mail(
+    node_id: &station::Id,
+    charset: &Charset,
+    messages: &[&message::Header],
+) -> Html {
     let body = html! {
         h2 { "Mail" }
         table {
@@ -159,9 +165,9 @@ pub(crate) fn page_mail(node_id: &station::Id, messages: &[&message::Header]) ->
                     tr {
                         td { (m.id) }
                         td { (m.msg_type) }
-                        td { (octets::lossy(&m.from.to_bstring())) }
-                        td { (octets::lossy(&m.dst.to_bstring())) }
-                        td { (octets::lossy(&m.subject)) }
+                        td { (decoded(&m.from.to_bstring(), charset)) }
+                        td { (decoded(&m.dst.to_bstring(), charset)) }
+                        td { (decoded(&m.subject, charset)) }
                         td { (m.status()) }
                     }
                 }
@@ -171,7 +177,7 @@ pub(crate) fn page_mail(node_id: &station::Id, messages: &[&message::Header]) ->
     layout::page("Mail", node_id, &body)
 }
 
-pub(crate) fn page_wp(node_id: &station::Id, records: &[wp::Record]) -> Html {
+pub(crate) fn page_wp(node_id: &station::Id, charset: &Charset, records: &[wp::Record]) -> Html {
     let body = html! {
         h2 { "White Pages" }
         p { (records.len()) " records" }
@@ -184,7 +190,7 @@ pub(crate) fn page_wp(node_id: &station::Id, records: &[wp::Record]) -> Html {
                     tr {
                         td { (rec.callsign) }
                         td { (rec.wp_type) }
-                        td { (octets::lossy(rec.first_homebbs.as_deref().unwrap_or_default())) }
+                        td { (decoded(rec.first_homebbs.as_deref().unwrap_or_default(), charset)) }
                         td { (rec.name) }
                         td { (rec.first_qth) }
                         td { (rec.seen_count) }
@@ -196,7 +202,11 @@ pub(crate) fn page_wp(node_id: &station::Id, records: &[wp::Record]) -> Html {
     layout::page("WP", node_id, &body)
 }
 
-pub(crate) fn page_profiles(node_id: &station::Id, profiles: &[profile::Profile]) -> Html {
+pub(crate) fn page_profiles(
+    node_id: &station::Id,
+    charset: &Charset,
+    profiles: &[profile::Profile],
+) -> Html {
     let body = html! {
         h2 { "User Profiles" }
         p { (profiles.len()) " profiles" }
@@ -209,7 +219,7 @@ pub(crate) fn page_profiles(node_id: &station::Id, profiles: &[profile::Profile]
                     tr {
                         td { (p.call) }
                         td { (p.name) }
-                        td { (octets::lossy(p.homebbs.as_deref().unwrap_or_default())) }
+                        td { (decoded(p.homebbs.as_deref().unwrap_or_default(), charset)) }
                         td { (p.qth) }
                         td { (p.zip) }
                     }

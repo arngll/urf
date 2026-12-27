@@ -19,9 +19,10 @@ use messagesd_client::message::Requester;
 use userd_client::{Unanswered, WriteError, unless_answered};
 
 use crate::HttpState;
+use internet_utils::rfc822::decoded;
 use urf::station;
 use urf_config::ForwardRemoteConfig;
-use urf_mail::{message, octets};
+use urf_mail::message;
 use userd_client::auth::{Flags, Role, Roles};
 use userd_client::profile::{Change, Profile};
 
@@ -156,6 +157,7 @@ async fn handle_msg_list(
     let entries: Vec<&message::Entry> = found.entries.iter().collect();
     Ok(pages::page_msg_list(
         state.station.bbs_id(),
+        &state.station.config.mail_charset(),
         &entries,
         found.total,
         page_num,
@@ -170,9 +172,10 @@ async fn msg_detail(state: &HttpState, msg_id: message::Id, sysop: Requester) ->
     let body = state.messagesd.messages.read_body(msg_id, sysop).await?;
     Ok(pages::page_msg_detail(
         state.station.bbs_id(),
+        &state.station.config.mail_charset(),
         &names,
         &header,
-        &String::from_utf8_lossy(&body),
+        &body,
     ))
 }
 
@@ -228,15 +231,16 @@ async fn handle_msg_download(
     let sysop = Requester::Sysop(operator);
     let header = state.messagesd.messages.get_header(msg_id, sysop).await?;
     let body = state.messagesd.messages.read_body(msg_id, sysop).await?;
+    let charset = &state.station.config.mail_charset();
     let text = format!(
         "From: {}\nTo: {}\nSubject: {}\nDate: {}\nType: {}\nStatus: {}\n\n{}",
-        octets::lossy(&header.from.to_bstring()),
-        octets::lossy(&header.dst.to_bstring()),
-        octets::lossy(&header.subject),
+        decoded(&header.from.to_bstring(), charset),
+        decoded(&header.dst.to_bstring(), charset),
+        decoded(&header.subject, charset),
         urf::time::shown(header.created),
         header.msg_type,
         header.status(),
-        String::from_utf8_lossy(&body),
+        decoded(&body, charset),
     );
     Ok(Response::builder()
         .header(header::CONTENT_TYPE, "text/plain; charset=utf-8")
@@ -263,12 +267,10 @@ async fn handle_msg_attachment(
         ));
     };
     let data = state.messagesd.messages.read_attachment(msg_id, idx, sysop).await?;
+    let name = decoded(&attachment.name, &state.station.config.mail_charset());
     Ok(Response::builder()
         .header(header::CONTENT_TYPE, "application/octet-stream")
-        .header(
-            header::CONTENT_DISPOSITION,
-            crate::attachment_disposition(&octets::lossy(&attachment.name)),
-        )
+        .header(header::CONTENT_DISPOSITION, crate::attachment_disposition(&name))
         .body(axum::body::Body::from(data))
         .unwrap())
 }
@@ -285,7 +287,7 @@ async fn handle_user_list(_auth: SysopAuth, State(state): State<HttpState>) -> P
         })
         .collect();
     users.sort_by_key(|a| a.call);
-    Ok(pages::page_user_list(state.station.bbs_id(), &users))
+    Ok(pages::page_user_list(state.station.bbs_id(), &state.station.config.mail_charset(), &users))
 }
 
 #[derive(Deserialize)]
@@ -311,10 +313,11 @@ async fn handle_user_detail(
         .get(&operator)
         .await?
         .unwrap_or_else(|| Profile::new(&operator, state.clock.now()));
+    let charset = &state.station.config.mail_charset();
     let user = pages::UserDetail {
         call: p.call,
         name: p.name,
-        homebbs: octets::lossy(p.homebbs.as_deref().unwrap_or_default()),
+        homebbs: decoded(p.homebbs.as_deref().unwrap_or_default(), charset).into_owned(),
         qth: p.qth,
         zip: p.zip,
         page_len: p.page_len,
@@ -499,9 +502,10 @@ async fn handle_fwd_detail(
     let not_found = || Error::not_found(format!("Forward remote {remote}"), "/mail-admin/fwd");
     let Partner { id, queued } = state.forward.partner(&remote).await?.ok_or_else(not_found)?;
     let cfg = configuration(&state, id).ok_or_else(not_found)?;
+    let charset = &state.station.config.mail_charset();
     let detail = pages::FwdPartnerDetail {
         id: remote,
-        to_calls: cfg.to_calls.iter().map(|to| octets::lossy(to)).collect::<Vec<_>>().join(","),
+        to_calls: cfg.to_calls.iter().map(|to| decoded(to, charset)).collect::<Vec<_>>().join(","),
         at_calls: cfg.at_calls.iter().map(ToString::to_string).collect::<Vec<_>>().join(","),
         ha_patterns: cfg.ha_patterns.join(","),
         fwd_interval: cfg.fwd_interval,
@@ -530,7 +534,7 @@ async fn handle_wp_list(_auth: SysopAuth, State(state): State<HttpState>) -> Pag
         })
         .collect();
     records.sort_by_key(|a| a.call);
-    Ok(pages::page_wp_list(state.station.bbs_id(), &records))
+    Ok(pages::page_wp_list(state.station.bbs_id(), &state.station.config.mail_charset(), &records))
 }
 
 async fn handle_wp_detail(
@@ -556,7 +560,7 @@ async fn handle_wp_detail(
         last_modified: r.last_modified,
         last_seen: r.last_seen,
     };
-    Ok(pages::page_wp_detail(state.station.bbs_id(), &wp))
+    Ok(pages::page_wp_detail(state.station.bbs_id(), &state.station.config.mail_charset(), &wp))
 }
 
 async fn handle_housekeeping(_auth: SysopAuth, State(state): State<HttpState>) -> Html {
