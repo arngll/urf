@@ -899,7 +899,17 @@ fn r5_linux_does_not_confirm_an_interrupt_and_packetd_confirms_it_and_gives_its_
     );
 }
 
-fn interrupts_and_then_writes(linux: &mut GuestAndPacketd) -> (String, String, Vec<String>) {
+async fn abort_once_the_line_is_acknowledged(call: Taken<Rose>) {
+    while call.circuit.status().await.unwrap().figures.sequence.acknowledged != 1 {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    call.circuit.abort(None).await;
+}
+
+fn interrupts_and_then_writes(
+    linux: &mut GuestAndPacketd,
+    end: impl AsyncFnOnce(Taken<Rose>),
+) -> (String, String, Vec<String>) {
     let listener = linux.guest.spawn(
         "listener",
         "sock",
@@ -911,7 +921,7 @@ fn interrupts_and_then_writes(linux: &mut GuestAndPacketd) -> (String, String, V
         let data = InterruptData::new(Bytes::from_static(b"U")).unwrap();
         let told = call.circuit.writer().interrupt(data).await;
         call.say("after the interrupt").await;
-        call.hang_up().await;
+        end(call).await;
         format!("{told:?}")
     });
     let read = listener.exited(Duration::from_secs(30));
@@ -921,7 +931,7 @@ fn interrupts_and_then_writes(linux: &mut GuestAndPacketd) -> (String, String, V
 
 fn assert_the_interrupt_is_refused_and_only_the_data_is_sent(mut linux: GuestAndPacketd) {
     assert_eq!(
-        interrupts_and_then_writes(&mut linux),
+        interrupts_and_then_writes(&mut linux, Taken::hang_up),
         (
             "Ok(Err(NoInterrupts))".to_owned(),
             "listening\naccepted from K1URF-5 at 2080175502\nread 20 \"after the interrupt\\r\"\nread: ENOTCONN\nclosed\n"
@@ -958,7 +968,7 @@ fn r5_with_nointerrupts_on_a_prefix_alone_packetd_refuses_an_interrupt_and_sends
 fn r5_without_nointerrupts_packetd_sends_an_interrupt_that_linux_does_not_confirm() {
     let mut linux = routed(&without("nointerrupts"));
     assert_eq!(
-        interrupts_and_then_writes(&mut linux),
+        interrupts_and_then_writes(&mut linux, abort_once_the_line_is_acknowledged),
         (
             "Ok(Ok(()))".to_owned(),
             "listening\naccepted from K1URF-5 at 2080175502\nread 20 \"after the interrupt\\r\"\nread: ENOTCONN\nclosed\n"

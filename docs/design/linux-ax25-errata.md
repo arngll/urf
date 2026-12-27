@@ -619,10 +619,11 @@ data resets it with diagnostic 38, and one with more than 32 octets with
 outstanding interrupt and any that are waiting, and while packetd waits
 for the confirmation of its own reset it discards both packet types.
 Annex D sets no time limit for an interrupt, so packetd runs no timer
-for one.  A client that disconnects while an interrupt is unconfirmed has
-its CLEAR REQUEST held until the confirmation arrives, for up to 180
-seconds; toward a Linux program, which confirms none, that is the full
-time.  On a call that it switches between two other stations, packetd
+for one.  If a client disconnects while its interrupt is unconfirmed,
+packetd holds the CLEAR REQUEST until the confirmation arrives, for up to
+180 seconds.  A Linux program confirms none, so without `nointerrupts` a
+disconnect after an INTERRUPT to one takes the whole 180 seconds.  A
+client that aborts the call instead has it cleared at once.  On a call that it switches between two other stations, packetd
 always forwards both packet types and leaves them to the stations at the
 ends.
 
@@ -646,6 +647,8 @@ Three more tests have a client of packetd ask for an interrupt on a call
 to a Linux program and then write a line.  In
 `r5_without_nointerrupts_packetd_sends_an_interrupt_that_linux_does_not_confirm`
 the INTERRUPT went out, and all that came back was the RR for the line.
+The client then aborted the call, so as not to wait for the
+confirmation.
 With the option set on the Linux neighbor
 (`r5_with_nointerrupts_on_the_neighbor_packetd_refuses_an_interrupt_and_sends_none`),
 or only on a prefix that covers the program's address
