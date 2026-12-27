@@ -97,6 +97,7 @@ impl Peer {
                 FwdAction::StoreMessage(delivery) => self.stored.push(delivery),
                 FwdAction::MarkForwarded { msg_id } => self.forwarded.push(msg_id),
                 FwdAction::MarkRefused { msg_id } => self.refused.push(msg_id),
+                FwdAction::Deferred { .. } => {}
                 FwdAction::LeaveQueued { msg_id } => panic!("#{msg_id} has no files"),
                 FwdAction::Error(e) => self.errors.push(e),
             }

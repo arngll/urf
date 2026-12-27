@@ -160,6 +160,7 @@ async fn assert_the_second_partner_is_chosen_once_it_has_carried_two(at: &str) {
     for _ in 0..2 {
         let queue = forward.tx_queue(&n7lem).await.unwrap();
         let mut ledger = Ledger::open(&queue);
+        ledger.answered(first);
         ledger.completed();
         ledger.close(&forward, &n7lem).await.unwrap();
     }

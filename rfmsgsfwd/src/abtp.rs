@@ -381,6 +381,29 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_session_counts_for_a_message_that_the_partner_refused() {
+        let (mut near, far) = linked(pair(8));
+        let partner = partner(far, "s3cret", Err("no room".into()));
+        let messagesd = messagesd_holding(1);
+        let fwd = messagesd.client.forward();
+        let queue = vec![entry(1, b"first")];
+        let mut ledger = Ledger::open(&queue);
+
+        session(&fwd, &id("VK2DOT"), n7lem_with("s3cret"), queue, &mut near, &mut ledger)
+            .await
+            .unwrap();
+        near.close().await;
+        partner.await.unwrap();
+        ledger.completed();
+        ledger.close(&fwd, &id("VK2DOT")).await.unwrap();
+
+        let history = messagesd.client.hadr.destinations().await.unwrap();
+        let [destination] = &history[..] else { panic!("{history:?}") };
+        let [partner] = &destination.partners[..] else { panic!("{history:?}") };
+        assert_eq!((partner.success_count, partner.fail_count), (1, 0));
+    }
+
+    #[tokio::test]
     async fn a_partner_that_hangs_up_during_the_handshake_ends_the_session() {
         let (mut near, mut far) = linked(pair(8));
         let messagesd = messagesd_holding(1);

@@ -1168,6 +1168,25 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
+    async fn a_completed_session_counts_only_for_the_messages_that_the_partner_answered_for() {
+        for (answers, counted) in [
+            ("FS +\rFQ\r", Some(100)),
+            ("FS -\rFQ\r", Some(0)),
+            ("FS =\rFQ\r", Some(0)),
+            ("FS\rFQ\r", None),
+        ] {
+            let queue = vec![queued(1, "N7LEM", "GB7XYZ", 100), queued(2, "N7LEM", "GB7ABC", 100)];
+            let heard = vec![greeting(), Received::Data(Bytes::from(answers))];
+            let Called { end, history, .. } = called(queue, heard, false, BBS_IDLE_TIME).await;
+            assert!(matches!(end, Ok(End::Disconnect)), "{end:?}");
+            let delivered = counted.map(|total_bytes| {
+                gb7xyz_through(PartnerStats { success_count: 1, total_bytes, ..never_tried() })
+            });
+            assert_eq!(history, Vec::from_iter(delivered), "{answers:?}");
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
     async fn a_partner_whose_answers_cannot_be_read_is_told_so_and_let_go_at_once() {
         let started = Instant::now();
         let queue = vec![queued(1, "N7LEM", "GB7XYZ", 100)];

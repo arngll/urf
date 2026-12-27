@@ -363,7 +363,7 @@ fn a_refused_message_is_settled_and_not_sent() {
 fn a_deferred_message_is_neither_sent_nor_settled() {
     let entry = crate::test_util::tx_entry(42, "BID123", "VK2DOT", b"Hello");
     let (actions, next) = after_fs(vec![entry], "FS =");
-    assert_eq!(actions, vec![]);
+    assert_eq!(actions, vec![FwdAction::Deferred { msg_id: message::Id(42) }]);
 
     let (actions, next) = step_line(expect_line(next), "FF");
     assert_eq!(actions, vec![fq()]);
