@@ -650,6 +650,43 @@ mod tests {
         assert_eq!(asked_of(&state, message::Id(7), Action::Hold).await, StatusCode::NOT_FOUND);
     }
 
+    #[tokio::test]
+    async fn a_message_that_is_not_utf_8_is_downloaded_as_utf_8_from_the_configured_character_set()
+    {
+        let (ts, _cancel) = testkit::messagesd::spawn_station();
+        let state = crate::test_util::state_for(&ts);
+        let mut new = message::testing::new_message(
+            message::Type::Bulletin,
+            "W1AW",
+            "ALL",
+            "",
+            message::testing::NOW,
+        );
+        new.subject = b"Tr\xE8s bien".into();
+        new.attachments =
+            vec![urf_mail::Attachment::octet_stream(b"\xE9t\xE9.bin".into(), vec![1, 2])];
+        let id = ts.store.messages.create_message(new, b"\xC7a va ?").unwrap();
+        let sysop = || SysopAuth {
+            node_id: state.station.my_id,
+            operator: urf::station::testing::who("KZ2X"),
+        };
+
+        let text = handle_msg_download(sysop(), State(state.clone()), Path(id)).await.unwrap();
+        assert_eq!(text.headers()[header::CONTENT_TYPE], "text/plain; charset=utf-8");
+        let text = axum::body::to_bytes(text.into_body(), 1024).await.unwrap();
+        assert_eq!(
+            std::str::from_utf8(&text).unwrap(),
+            "From: W1AW\nTo: ALL\nSubject: Très bien\nDate: 2023-11-14 22:13\nType: B\n\
+             Status: N\n\nÇa va ?"
+        );
+
+        let file = handle_msg_attachment(sysop(), State(state.clone()), Path((id, 0)));
+        assert_eq!(
+            file.await.unwrap().headers()[header::CONTENT_DISPOSITION],
+            "attachment; filename=\"t.bin\"; filename*=UTF-8''%C3%A9t%C3%A9.bin"
+        );
+    }
+
     fn forwarding_to(partner: ForwardRemoteConfig) -> (SysopAuth, HttpState) {
         let mut config = urf_config::testing::config_with_bbs();
         let mail = config.services.as_mut().and_then(|services| services.bbs.as_mut()).unwrap();

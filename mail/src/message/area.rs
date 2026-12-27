@@ -632,10 +632,11 @@ mod tests {
     #[test]
     fn what_is_not_an_area_and_a_number_is_no_messages_name() {
         for bad in ["", "3", "/3", "WX", "WX/", "WX/0", "WX/x", "WX/1-3", "WX//3", "/N7LEM/SENT"] {
-            assert_eq!(bad.parse::<Name>(), Err(NotAName(bad.to_owned())), "{bad:?}");
+            assert_eq!(bad.parse::<Name>(), Err(NotAName(bad.into())), "{bad:?}");
         }
-        let refused = "WX/0".parse::<Name>().unwrap_err();
-        assert_eq!(refused.to_string(), "\"WX/0\" is not the name of a message");
+        assert_eq!(Name::parse(b"m\xDCller/3"), Ok(name(b"/M\xDCLLER/3")));
+        let refused = Name::parse(b"M\xDCLLER/0").unwrap_err();
+        assert_eq!(refused.to_string(), "\"M\\xdcLLER/0\" is not the name of a message");
     }
 
     #[test]

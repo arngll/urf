@@ -409,9 +409,13 @@ pub(crate) fn page_error(node_id: &station::Id, msg: &str) -> Html {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::LazyLock;
+
     use super::*;
     use urf::station::testing::id;
     use urf_mail::message::testing::{entry, header, name};
+
+    static LATIN_1: LazyLock<Charset> = LazyLock::new(Charset::default);
 
     const ON: jiff::Timestamp = jiff::Timestamp::constant(1_705_276_800, 0);
 
@@ -422,7 +426,7 @@ mod tests {
         filter: &'a str,
         kind: ListFilter,
     ) -> Listing<'a> {
-        Listing { place: Place::Messages, entries, page, pages, filter, kind }
+        Listing { place: Place::Messages, entries, page, pages, filter, kind, charset: &LATIN_1 }
     }
 
     fn read(listed_as: &str, header: message::Header, body: &str) -> MessageContent {
@@ -490,6 +494,44 @@ mod tests {
     }
 
     #[test]
+    fn a_message_that_is_not_utf_8_is_listed_in_the_configured_character_set() {
+        let mut french = header(8, message::Type::Bulletin, "N7LEM", b"M\xDCLLER", "", ON);
+        french.subject = b"Tr\xE8s bien".into();
+        let french = entry(b"M\xDCLLER/3", french);
+        let html = list_content(&listing(&[&french], 1, 1, "", ListFilter::All)).into_string();
+        for expected in [
+            "<a href=\"/webmail/read/M%25DCLLER/3\">/MÜLLER/3</a>",
+            "<td>MÜLLER</td>",
+            "<a href=\"/webmail/read/M%25DCLLER/3\">Très bien</a>",
+            "hx-confirm=\"Delete message /MÜLLER/3?\"",
+        ] {
+            assert!(html.contains(expected), "{expected}\n{html}");
+        }
+    }
+
+    #[test]
+    fn a_link_to_a_message_reads_back_as_its_name() {
+        for (listed_as, link) in [
+            (&b"WX/5"[..], "WX/5"),
+            (b"A?B/3", "A?B/3"),
+            (b"50%/1", "50%25/1"),
+            (b"M\xDCLLER/1", "M%DCLLER/1"),
+            ("MÜLLER/1".as_bytes(), "M%C3%9CLLER/1"),
+        ] {
+            let name = name(listed_as);
+            let linked: Linked = serde_json::from_value(serde_json::json!(link)).unwrap();
+            assert_eq!(linked.0, name, "{link}");
+            assert_eq!(
+                message_link("read", &name),
+                format!("/webmail/read/{}", link.replace('%', "%25").replace('?', "%3F"))
+            );
+        }
+        for bad in ["WX", "WX/0", "50%/1", "WX//1"] {
+            assert!(serde_json::from_value::<Linked>(serde_json::json!(bad)).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
     fn list_page_pagination() {
         let html = page_list(&id("N7LEM"), &listing(&[], 2, 5, "", ListFilter::All)).into_string();
         assert!(html.contains("Page 2 of 5"));
@@ -514,9 +556,15 @@ mod tests {
     #[test]
     fn read_page_shows_header() {
         let sent = header(42, message::Type::Personal, "N7LEM", "VK2DOT", "Test Subject", ON);
-        let html =
-            page_read(&id("N7LEM"), &read("VK2DOT/42", sent, "Hello, world!"), &[], None, None)
-                .into_string();
+        let html = page_read(
+            &id("N7LEM"),
+            &LATIN_1,
+            &read("VK2DOT/42", sent, "Hello, world!"),
+            &[],
+            None,
+            None,
+        )
+        .into_string();
         assert!(html.contains("<h2>Message /VK2DOT/42</h2>"));
         assert!(html.contains("Test Subject"));
         assert!(html.contains("Hello, world!"));
@@ -529,6 +577,7 @@ mod tests {
         let attachments = vec!["document.pdf".to_string(), "photo.jpg".to_string()];
         let html = page_read(
             &id("N7LEM"),
+            &LATIN_1,
             &read("VK2DOT/10", sent, "body text"),
             &attachments,
             None,
@@ -601,6 +650,7 @@ mod tests {
         let sent = header(42, message::Type::Personal, "N7LEM", "VK2DOT", "Test", ON);
         let html = page_read(
             &id("N7LEM"),
+            &LATIN_1,
             &read("VK2DOT/42", sent, "body"),
             &[],
             Some(&name("WX/1041")),
@@ -618,6 +668,7 @@ mod tests {
         let sent = header(1, message::Type::Personal, "N7LEM", "VK2DOT", "First", ON);
         let html = page_read(
             &id("N7LEM"),
+            &LATIN_1,
             &read("VK2DOT/1", sent, "body"),
             &[],
             None,
@@ -631,8 +682,9 @@ mod tests {
     #[test]
     fn read_page_delete_confirm() {
         let sent = header(99, message::Type::Personal, "N7LEM", "VK2DOT", "Del test", ON);
-        let html = page_read(&id("N7LEM"), &read("VK2DOT/99", sent, "body"), &[], None, None)
-            .into_string();
+        let html =
+            page_read(&id("N7LEM"), &LATIN_1, &read("VK2DOT/99", sent, "body"), &[], None, None)
+                .into_string();
         assert!(
             html.contains(
                 "data-confirm=\"Delete message /VK2DOT/99?\" \
@@ -652,8 +704,9 @@ mod tests {
             "Test\"subject",
             ON,
         );
-        let html = page_read(&id("N7LEM"), &read("A&B/1", odd, "<b>bold</b>"), &[], None, None)
-            .into_string();
+        let html =
+            page_read(&id("N7LEM"), &LATIN_1, &read("A&B/1", odd, "<b>bold</b>"), &[], None, None)
+                .into_string();
         assert!(html.contains("&lt;SCRIPT&gt;"), "{html}");
         assert!(html.contains("A&amp;B"));
         assert!(html.contains("Test&quot;subject"));
@@ -706,8 +759,9 @@ mod tests {
     #[test]
     fn read_page_has_forward_link() {
         let sent = header(42, message::Type::Personal, "N7LEM", "VK2DOT", "Test", ON);
-        let html = page_read(&id("N7LEM"), &read("VK2DOT/42", sent, "body"), &[], None, None)
-            .into_string();
+        let html =
+            page_read(&id("N7LEM"), &LATIN_1, &read("VK2DOT/42", sent, "body"), &[], None, None)
+                .into_string();
         assert!(html.contains("/webmail/forward/VK2DOT/42"));
         assert!(html.contains("Forward"));
     }
@@ -715,8 +769,9 @@ mod tests {
     #[test]
     fn read_page_has_display_text_link() {
         let sent = header(42, message::Type::Personal, "N7LEM", "VK2DOT", "Test", ON);
-        let html = page_read(&id("N7LEM"), &read("VK2DOT/42", sent, "body"), &[], None, None)
-            .into_string();
+        let html =
+            page_read(&id("N7LEM"), &LATIN_1, &read("VK2DOT/42", sent, "body"), &[], None, None)
+                .into_string();
         assert!(html.contains("/webmail/display-text/VK2DOT/42"));
         assert!(html.contains("Display as Text"));
     }

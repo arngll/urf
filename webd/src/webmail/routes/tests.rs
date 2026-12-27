@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: ISC
 
 use super::*;
+use axum::extract::FromRequest as _;
 use messagesd_client::message::{Requester, Scope};
-use std::fmt::Write as _;
 use tower::ServiceExt;
 use urf::station::testing::who;
 use userd_client::auth::{Flags, Role, Roles};
@@ -65,6 +65,7 @@ fn webmail_state(
     WebMailState {
         clock: urf::time::Clock::fixed(jiff::Timestamp::constant(1_700_000_000, 0)),
         node_id: urf::station::testing::id("N7LEM"),
+        charset: Charset::default(),
         data_dir: std::path::PathBuf::new(),
         messages: None,
         traffic: ts.messagesd.traffic.clone(),
@@ -565,6 +566,124 @@ async fn a_message_composed_is_stored_from_its_sender_who_has_seen_it() {
     assert_eq!(new_to(&ts, "W1AW").await, [1, 2, 3]);
 }
 
+async fn compose(router: &Router, cookie: &str, parts: &[(&str, Option<&str>, &[u8])]) {
+    let (content_type, body) = build_multipart_body(parts);
+    let request = axum::http::Request::builder()
+        .method("POST")
+        .uri("/compose")
+        .header("cookie", cookie)
+        .header("content-type", content_type)
+        .body(Body::from(body))
+        .unwrap();
+    let response = router.clone().oneshot(request).await.unwrap();
+    assert_eq!(response.status(), StatusCode::SEE_OTHER);
+}
+
+#[tokio::test]
+async fn what_a_form_sends_is_stored_as_its_octets() {
+    let (ts, router, cookie) = webmail_station("KZ2X", Roles::default()).await;
+    let bulletin: [(&[u8], &[u8], &[u8]); 2] = [
+        (b"M\xC3\x9CLLER", b"\xC3\x89t\xC3\xA9", b"\xC3\x87a va ?"),
+        (b"M\xDCLLER", b"\xC9t\xE9", b"\xC7a va ?"),
+    ];
+    for (id, (to, subject, body)) in (3..).map(message::Id).zip(bulletin) {
+        compose(
+            &router,
+            &cookie,
+            &[
+                ("to", None, to),
+                ("subject", None, subject),
+                ("body", None, body),
+                ("msg_type", None, b"B"),
+            ],
+        )
+        .await;
+        let messages = &ts.messagesd.messages;
+        let sent = messages.get_header(id, Requester::Station).await.unwrap();
+        assert_eq!(sent.dst, message::testing::station(to, ""));
+        assert_eq!(sent.subject, subject.into());
+        assert_eq!(messages.read_body(id, Requester::Station).await.unwrap(), body);
+    }
+}
+
+async fn station_with_a_bulletin_in_latin_1() -> (testkit::messagesd::TestStation, Router, String) {
+    let (ts, router, cookie) = webmail_station("VK2DOT", Roles::default()).await;
+    let mut new = message::testing::new_message(
+        message::Type::Bulletin,
+        "N7LEM",
+        "ALL",
+        "",
+        jiff::Timestamp::UNIX_EPOCH,
+    );
+    new.dst = message::testing::station(b"M\xDCLLER", "");
+    new.subject = b"Tr\xE8s bien".into();
+    new.attachments = vec![urf_mail::Attachment::octet_stream(b"\xE9t\xE9.bin".into(), vec![1, 2])];
+    ts.store.messages.create_message(new, b"\xC7a va ?").unwrap();
+    (ts, router, cookie)
+}
+
+#[tokio::test]
+async fn a_message_that_is_not_utf_8_is_shown_in_the_configured_character_set() {
+    let (_ts, webmail, cookie) = station_with_a_bulletin_in_latin_1().await;
+    for (uri, shown) in [
+        (
+            "/read/M%25DCLLER/1",
+            &[
+                "<h2>Message /MÜLLER/1</h2>",
+                "<td>MÜLLER</td>",
+                "<td>Très bien</td>",
+                "<div class=\"msg-body\">Ça va ?</div>",
+                "<a href=\"/webmail/attachment/0/M%25DCLLER/1\">été.bin</a>",
+            ][..],
+        ),
+        ("/reply/M%25DCLLER/1", &["value=\"Re: Très bien\"", "&gt; Ça va ?</textarea>"]),
+        (
+            "/forward/M%25DCLLER/1",
+            &[
+                "value=\"FW: Très bien\"",
+                "---- Forwarded message from N7LEM ----\nÇa va ?\n---- End forwarded message ----",
+            ],
+        ),
+    ] {
+        let (status, page) = request(&webmail, "GET", uri, &cookie).await;
+        assert_eq!(status, StatusCode::OK, "{uri}");
+        for expected in shown {
+            assert!(page.contains(expected), "{uri}: {expected}\n{page}");
+        }
+    }
+    let (status, text) = request(&webmail, "GET", "/display-text/M%25DCLLER/1", &cookie).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        text,
+        "From: N7LEM\r\nTo: MÜLLER\r\nSubject: Très bien\r\nType: B\r\nDate: ---\r\n\r\nÇa va ?"
+    );
+}
+
+#[tokio::test]
+async fn a_file_whose_name_is_not_utf_8_is_downloaded_under_the_name_that_is_shown() {
+    let (_ts, webmail, cookie) = station_with_a_bulletin_in_latin_1().await;
+    let request = axum::http::Request::builder()
+        .uri("/attachment/0/M%25DCLLER/1")
+        .header("cookie", cookie)
+        .body(Body::empty())
+        .unwrap();
+    let response = webmail.oneshot(request).await.unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(
+        response.headers()["content-disposition"],
+        "attachment; filename=\"t.bin\"; filename*=UTF-8''%C3%A9t%C3%A9.bin"
+    );
+}
+
+#[tokio::test]
+async fn a_list_is_filtered_by_the_addresses_as_they_are_shown() {
+    let (_ts, webmail, cookie) = station_with_a_bulletin_in_latin_1().await;
+    let (status, page) = request(&webmail, "GET", "/list?filter=%C3%9Cller", &cookie).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(page.contains("Très bien"), "{page}");
+    assert!(!page.contains("For everyone"), "{page}");
+}
+
 #[tokio::test]
 async fn a_message_composed_with_line_breaks_in_its_subject_has_a_subject_of_one_line() {
     let (ts, router, cookie) = webmail_station("KZ2X", Roles::default()).await;
@@ -652,91 +771,17 @@ fn build_multipart_body(parts: &[(&str, Option<&str>, &[u8])]) -> (String, Vec<u
     (content_type, body)
 }
 
-/// Parse a multipart form body through a real axum router with a generous
-/// body limit, so application-level size checks are exercised.
 async fn test_parse(parts: &[(&str, Option<&str>, &[u8])]) -> Result<ComposeFields, String> {
-    use axum::response::IntoResponse;
-    use tower::ServiceExt;
-
-    // Handler that exercises parse_compose_multipart and returns the
-    // result as a simple text protocol: "OK" or "ERR:<message>".
-    async fn handler(multipart: Multipart) -> impl IntoResponse {
-        match parse_compose_multipart(multipart).await {
-            Ok(f) => {
-                // Encode fields as simple text lines for assertions.
-                let mut out = format!(
-                    "OK\nto={}\nsubject={}\nbody={}\nmsg_type={}\nbid={}\n",
-                    f.to,
-                    f.subject,
-                    f.body,
-                    f.msg_type.map_or(String::new(), |kind| kind.to_string()),
-                    f.bid,
-                );
-                for att in &f.attachments {
-                    let name = octets::lossy(&att.name);
-                    let _ = writeln!(out, "att={name}|{}|{}", att.content_type, att.data.len());
-                }
-                (StatusCode::OK, out)
-            }
-            Err(e) => (StatusCode::BAD_REQUEST, format!("ERR:{e}")),
-        }
-    }
-
-    let app = axum::Router::new()
-        .route("/test", axum::routing::post(handler))
-        .layer(axum::extract::DefaultBodyLimit::max(64 * 1024 * 1024));
-
     let (content_type, body) = build_multipart_body(parts);
-    let request = axum::http::Request::builder()
+    let mut request = axum::http::Request::builder()
         .method("POST")
-        .uri("/test")
+        .uri("/compose")
         .header("content-type", content_type)
         .body(Body::from(body))
         .unwrap();
-
-    let response = app.oneshot(request).await.unwrap();
-    let status = response.status();
-    let body_bytes = axum::body::to_bytes(response.into_body(), 64 * 1024 * 1024).await.unwrap();
-    let text = String::from_utf8_lossy(&body_bytes);
-
-    if status == StatusCode::OK {
-        // Parse the text protocol back into ComposeFields.
-        let mut fields = ComposeFields {
-            to: String::new(),
-            subject: String::new(),
-            body: String::new(),
-            msg_type: None,
-            bid: String::new(),
-            attachments: Vec::new(),
-        };
-        for line in text.lines().skip(1) {
-            if let Some(val) = line.strip_prefix("to=") {
-                fields.to = val.to_string();
-            } else if let Some(val) = line.strip_prefix("subject=") {
-                fields.subject = val.to_string();
-            } else if let Some(val) = line.strip_prefix("body=") {
-                fields.body = val.to_string();
-            } else if let Some(val) = line.strip_prefix("msg_type=") {
-                fields.msg_type = val.chars().next().and_then(message::Type::from_char);
-            } else if let Some(val) = line.strip_prefix("bid=") {
-                fields.bid = val.to_string();
-            } else if let Some(val) = line.strip_prefix("att=") {
-                let parts: Vec<&str> = val.splitn(3, '|').collect();
-                if parts.len() == 3 {
-                    let size: usize = parts[2].parse().unwrap_or(0);
-                    fields.attachments.push(urf_mail::Attachment::new(
-                        parts[0].into(),
-                        parts[1].to_string(),
-                        vec![0u8; size],
-                    ));
-                }
-            }
-        }
-        Ok(fields)
-    } else {
-        let msg = text.strip_prefix("ERR:").unwrap_or(&text);
-        Err(msg.to_string())
-    }
+    axum::extract::DefaultBodyLimit::max(64 * 1024 * 1024).apply(&mut request);
+    let multipart = Multipart::from_request(request, &()).await.unwrap();
+    parse_compose_multipart(multipart).await.map_err(|e| e.to_string())
 }
 
 #[tokio::test]

@@ -349,12 +349,16 @@ pub(crate) fn page_404(call: &station::Id) -> Html {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::LazyLock;
+
     use super::*;
     use urf::geo::Position;
     use urf::station::Id;
     use urf::station::testing::{id, who};
     use urf::stationd::testing::heard::entry;
     use userd_client::sessions::Number;
+
+    static LATIN_1: LazyLock<Charset> = LazyLock::new(Charset::default);
 
     fn n7lem() -> urf::station::Id {
         "N7LEM".parse().unwrap()
@@ -455,7 +459,7 @@ mod tests {
 
     #[test]
     fn mail_page_empty() {
-        let body = page_mail(&id("N7LEM"), &[]).into_string();
+        let body = page_mail(&id("N7LEM"), &LATIN_1, &[]).into_string();
         assert!(body.contains("(no messages)"));
     }
 
@@ -464,7 +468,7 @@ mod tests {
         let personal = header(42, message::Type::Personal, "N7LEM", "W1AW", "Test");
         let mut bulletin = header(99, message::Type::Bulletin, "N7LEM", "ALL", "DX Bulletin");
         bulletin.forwarded_at = Some(Timestamp::constant(1_700_000_000, 0));
-        let body = page_mail(&id("N7LEM"), &[&personal, &bulletin]).into_string();
+        let body = page_mail(&id("N7LEM"), &LATIN_1, &[&personal, &bulletin]).into_string();
         assert!(
             body.contains(
                 "<tr><td>42</td><td>P</td><td>N7LEM</td><td>W1AW</td><td>Test</td><td>N</td></tr>"
@@ -478,16 +482,43 @@ mod tests {
     }
 
     #[test]
+    fn a_subject_that_is_not_utf_8_is_shown_in_the_configured_character_set() {
+        let mut french = header(7, message::Type::Bulletin, "N7LEM", "ALL", "");
+        french.subject = b"Tr\xE8s bien".into();
+        let page = |charset| page_mail(&id("N7LEM"), charset, &[&french]).into_string();
+        let latin_1 = page(&LATIN_1);
+        assert!(latin_1.contains("<td>Très bien</td>"), "{latin_1}");
+        let koi8_r = page(&"koi8-r".parse().unwrap());
+        assert!(koi8_r.contains("<td>TrХs bien</td>"), "{koi8_r}");
+        french.subject = "Très bien".into();
+        let utf_8 = page_mail(&id("N7LEM"), &LATIN_1, &[&french]).into_string();
+        assert!(utf_8.contains("<td>Très bien</td>"), "{utf_8}");
+    }
+
+    #[test]
+    fn a_home_bbs_that_is_not_utf_8_is_shown_in_the_configured_character_set() {
+        let mut record = wp::Record::new(wp::callsign("W1AW").unwrap());
+        record.first_homebbs = message::At::new(b"M\xDCLLER");
+        let page = page_wp(&id("N7LEM"), &LATIN_1, &[record]).into_string();
+        assert!(page.contains("<td>MÜLLER</td>"), "{page}");
+        let mut profile =
+            profile::Profile::new(&who("N7LEM"), Timestamp::constant(1_700_000_000, 0));
+        profile.homebbs = message::At::new(b"M\xDCLLER");
+        let page = page_profiles(&id("N7LEM"), &LATIN_1, &[profile]).into_string();
+        assert!(page.contains("<td>MÜLLER</td>"), "{page}");
+    }
+
+    #[test]
     fn mail_page_escapes_html() {
         let hostile = header(1, message::Type::Personal, "<script>", "W1AW", "Normal");
-        let body = page_mail(&id("N7LEM"), &[&hostile]).into_string();
+        let body = page_mail(&id("N7LEM"), &LATIN_1, &[&hostile]).into_string();
         assert!(body.contains("<td>&lt;SCRIPT&gt;</td>"), "{body}");
         assert!(!body.contains("<script>"));
     }
 
     #[test]
     fn profiles_page_empty() {
-        let body = page_profiles(&id("N7LEM"), &[]).into_string();
+        let body = page_profiles(&id("N7LEM"), &LATIN_1, &[]).into_string();
         assert!(body.contains("(no profiles)"));
     }
 
@@ -603,7 +634,7 @@ mod tests {
         record.name = "ARRL HQ".into();
         record.first_qth = "Newington".into();
         record.seen_count = 42;
-        let body = page_wp(&id("N7LEM"), &[record]).into_string();
+        let body = page_wp(&id("N7LEM"), &LATIN_1, &[record]).into_string();
         assert!(body.contains("1 records"), "{body}");
         assert!(
             body.contains("<tr><td>W1AW</td><td>U</td><td>W1AW-5</td><td>ARRL HQ</td><td>Newington</td><td>42</td></tr>"),
@@ -619,7 +650,7 @@ mod tests {
         profile.homebbs = message::At::new("N7LEM-5");
         profile.qth = "Portland".into();
         profile.zip = "97201".into();
-        let body = page_profiles(&id("N7LEM"), &[profile]).into_string();
+        let body = page_profiles(&id("N7LEM"), &LATIN_1, &[profile]).into_string();
         assert!(body.contains("1 profiles"), "{body}");
         assert!(
             body.contains(

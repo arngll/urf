@@ -597,9 +597,13 @@ pub(crate) fn page_refused(bbs_id: &station::Id, why: &str) -> Html {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::LazyLock;
+
     use super::*;
     use urf::station::testing::id;
     use urf_mail::message::testing::{entry, header, name};
+
+    static LATIN_1: LazyLock<Charset> = LazyLock::new(Charset::default);
 
     const AT: jiff::Timestamp = jiff::Timestamp::constant(1_704_067_200, 0);
 
@@ -621,7 +625,7 @@ mod tests {
 
     #[test]
     fn msg_list_page_empty() {
-        let html = page_msg_list(&id("N7LEM"), &[], 0, 1, 50, "").into_string();
+        let html = page_msg_list(&id("N7LEM"), &LATIN_1, &[], 0, 1, 50, "").into_string();
         assert!(html.contains("(no messages)"));
     }
 
@@ -630,7 +634,7 @@ mod tests {
         let mut listed = header(123, message::Type::Personal, "N7LEM", "W1AW", "Test subject", AT);
         listed.body_length = 256;
         let listed = entry("W1AW/3", listed);
-        let html = page_msg_list(&id("N7LEM"), &[&listed], 1, 1, 50, "").into_string();
+        let html = page_msg_list(&id("N7LEM"), &LATIN_1, &[&listed], 1, 1, 50, "").into_string();
         assert!(
             html.contains(
                 "<tr class=\"\"><td><a href=\"/mail-admin/msg/123\">/W1AW/3</a></td><td>P</td><td>N</td>\
@@ -646,7 +650,8 @@ mod tests {
         msg.dst = urf_mail::message::testing::station("W1AW", "NOAM");
         msg.body_length = 100;
         let names = [name("W1AW/3"), name("N7LEM/SENT/7")];
-        let html = page_msg_detail(&id("N7LEM"), &names, &msg, "Message body here").into_string();
+        let html = page_msg_detail(&id("N7LEM"), &LATIN_1, &names, &msg, b"Message body here")
+            .into_string();
         for action in ["kill", "hold", "unhold"] {
             assert!(
                 html.contains(&format!(
@@ -662,6 +667,34 @@ mod tests {
     }
 
     #[test]
+    fn a_message_that_is_not_utf_8_is_shown_in_the_configured_character_set() {
+        let mut msg = header(42, message::Type::Bulletin, "N7LEM", b"M\xDCLLER", "", AT);
+        msg.dst = urf_mail::message::testing::station(b"M\xDCLLER", b"D\xDCREN");
+        msg.subject = b"Tr\xE8s bien".into();
+        msg.attachments = vec![message::Attachment {
+            name: b"\xE9t\xE9.txt".into(),
+            content_type: "text/plain".into(),
+            size: 4,
+        }];
+        let names = [name(b"M\xDCLLER/3")];
+        let html = page_msg_detail(&id("N7LEM"), &LATIN_1, &names, &msg, b"\xC7a va ?");
+        let html = html.into_string();
+        for expected in [
+            "<h2>Message /MÜLLER/3</h2>",
+            "<tr><td>To</td><td>MÜLLER</td></tr><tr><td>@</td><td>DÜREN</td></tr>",
+            "<tr><td>Subject</td><td>Très bien</td></tr>",
+            "<pre>Ça va ?</pre>",
+            "<a href=\"/mail-admin/msg/42/attachment/0\">été.txt</a>",
+        ] {
+            assert!(html.contains(expected), "{expected}\n{html}");
+        }
+        let listed = entry(b"M\xDCLLER/3", msg);
+        let html = page_msg_list(&id("N7LEM"), &LATIN_1, &[&listed], 1, 1, 50, "").into_string();
+        assert!(html.contains("<a href=\"/mail-admin/msg/42\">/MÜLLER/3</a>"), "{html}");
+        assert!(html.contains("<td>MÜLLER@DÜREN</td><td>Très bien</td>"), "{html}");
+    }
+
+    #[test]
     fn user_list_page() {
         let users = vec![UserListEntry {
             call: urf::station::testing::who("W1AW"),
@@ -669,7 +702,7 @@ mod tests {
             homebbs: message::At::new("W1AW.CT.USA.NOAM"),
             last_connected: Some(jiff::Timestamp::constant(1_704_067_200, 0)),
         }];
-        let html = page_user_list(&id("N7LEM"), &users).into_string();
+        let html = page_user_list(&id("N7LEM"), &LATIN_1, &users).into_string();
         assert!(
             html.contains(
                 "<tr><td><a href=\"/mail-admin/user/W1AW\">W1AW</a></td><td>ARRL HQ</td>\
@@ -794,7 +827,7 @@ mod tests {
             qth: "Sydney".into(),
             seen_count: 3,
         }];
-        let html = page_wp_list(&id("N7LEM"), &records).into_string();
+        let html = page_wp_list(&id("N7LEM"), &LATIN_1, &records).into_string();
         assert!(
             html.contains(
                 "<tr><td><a href=\"/mail-admin/wp/VK2DOT\">VK2DOT</a></td><td>User</td>\
@@ -814,7 +847,8 @@ mod tests {
             size: 1024,
         }];
         let html =
-            page_msg_detail(&id("N7LEM"), &[name("W1AW/1")], &msg, "See attached").into_string();
+            page_msg_detail(&id("N7LEM"), &LATIN_1, &[name("W1AW/1")], &msg, b"See attached")
+                .into_string();
         assert!(
             html.contains(
                 "<li><a href=\"/mail-admin/msg/10/attachment/0\">doc.txt</a> (1024 bytes)</li>"
@@ -837,8 +871,9 @@ mod tests {
     #[test]
     fn xss_protection() {
         let msg = header(1, message::Type::Personal, "N7LEM", "W1AW", "Hi", AT);
-        let body = "<script>alert(1)</script>";
-        let html = page_msg_detail(&id("N7LEM"), &[name("W1AW/1")], &msg, body).into_string();
+        let body = b"<script>alert(1)</script>";
+        let html =
+            page_msg_detail(&id("N7LEM"), &LATIN_1, &[name("W1AW/1")], &msg, body).into_string();
         assert!(html.contains("&lt;script&gt;alert(1)&lt;/script&gt;"), "{html}");
         assert!(!html.contains("<script>"));
     }

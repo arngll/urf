@@ -527,6 +527,26 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn mail_is_shown_in_the_character_set_of_the_configuration() {
+        let mut config = urf_config::testing::config_with_bbs();
+        let mail = config.services.as_mut().and_then(|services| services.bbs.as_mut()).unwrap();
+        mail.charset = "koi8-r".parse().unwrap();
+        let (ts, _cancel) = testkit::messagesd::spawn_station_with_config(config);
+        let mut new = message::testing::new_message(
+            message::Type::Bulletin,
+            "N7LEM",
+            "ALL",
+            "",
+            message::testing::NOW,
+        );
+        new.subject = b"\xF0\xD2\xC9\xD7\xC5\xD4".into();
+        ts.store.messages.create_message(new, "").unwrap();
+        let (status, body, _) = get_from(&app_for(&ts), "/mail").await;
+        assert_eq!(status, StatusCode::OK);
+        assert!(body.contains("<td>Привет</td>"), "{body}");
+    }
+
+    #[tokio::test]
     async fn uptime_is_elapsed_time_at_the_http_clock() {
         let (ts, _cancel) = testkit::messagesd::spawn_station();
         let mut state = state_for(&ts);
