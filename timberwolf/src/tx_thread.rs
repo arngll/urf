@@ -570,6 +570,7 @@ mod loom_models;
 
 #[cfg(test)]
 mod tests {
+    mod blocked;
     mod burst;
     mod drain;
     mod dsss;

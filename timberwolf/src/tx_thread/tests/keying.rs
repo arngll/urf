@@ -319,6 +319,31 @@ fn a_radio_that_fails_to_unkey_keeps_carrier_detect_muted() {
     assert!(transmitter.dcd_muted.load(Ordering::Relaxed));
 }
 
+struct JammedAndStuck;
+
+impl crate::ptt::Ptt for JammedAndStuck {
+    fn key(&mut self) -> anyhow::Result<()> {
+        Err(anyhow::anyhow!("the relay is jammed"))
+    }
+
+    fn unkey(&mut self) -> anyhow::Result<()> {
+        Err(anyhow::anyhow!("the relay is stuck"))
+    }
+}
+
+#[test]
+fn a_radio_that_fails_to_key_and_then_to_unkey_is_reported_keyed_and_stays_muted() {
+    let (output, _input) = twaudio::backend::loopback_pair(16);
+    let mut transmitter = on_a_clear_channel(output);
+    transmitter.ptt = Box::new(JammedAndStuck);
+    assert_eq!(
+        transmitter.play(&[0.0; 4], "keying-test"),
+        TxResult::Error("PTT key: the relay is jammed".into())
+    );
+    assert!(transmitter.ptt_active.load(Ordering::Relaxed));
+    assert!(transmitter.dcd_muted.load(Ordering::Relaxed));
+}
+
 struct UnpluggedWhilePlaying(Option<Interface>);
 
 impl AudioOutput for UnpluggedWhilePlaying {
