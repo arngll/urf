@@ -5,7 +5,7 @@ use messages_api::v1;
 use urf::packet::wire::{Malformed, length, moment, span};
 use urf::station;
 use urf::time;
-use urf_forward::fbb::proposal::{self, Disposition, Kind, Proposal};
+use urf_forward::fbb::proposal::{self, Kind, Proposal};
 use urf_forward::fbb::sid::{Offer, SidFlags};
 use urf_forward::session::TxEntry;
 use urf_mail::message;
@@ -17,7 +17,9 @@ use super::{
     read_originator, read_partner,
 };
 use crate::delivery::Accepted;
-use crate::forward::{Called, HousekeepingResult, Partner, Queued, Queuing, Rejection, Unsendable};
+use crate::forward::{
+    Called, Decision, HousekeepingResult, Partner, Queued, Queuing, Rejection, Unsendable,
+};
 use crate::fwd_history::Outcome;
 use crate::{LARGEST, Refusal};
 
@@ -189,24 +191,24 @@ pub fn read_proposals(proposals: Vec<v1::Proposal>) -> Result<Vec<Proposal>, Mal
         .collect()
 }
 
-pub fn disposition(disposition: &Disposition) -> v1::Disposition {
-    use v1::disposition::Disposition as Wire;
-    let disposition = match disposition {
-        Disposition::Accept => Wire::Accept(v1::Accept {}),
-        Disposition::Reject => Wire::Reject(v1::Reject {}),
-        Disposition::Defer => Wire::Defer(v1::Defer {}),
-        Disposition::Restart(offset) => Wire::Restart(count(*offset)),
+pub fn decision(decision: Decision) -> v1::Decision {
+    use v1::decision::Decision as Wire;
+    let decision = match decision {
+        Decision::Accept => Wire::Accept(v1::Accept {}),
+        Decision::KnownBid => Wire::KnownBid(v1::KnownBid {}),
+        Decision::Filtered => Wire::Filtered(v1::Filtered {}),
+        Decision::Defer => Wire::Defer(v1::Defer {}),
     };
-    v1::Disposition { disposition: Some(disposition) }
+    v1::Decision { decision: Some(decision) }
 }
 
-pub(crate) fn read_disposition(disposition: v1::Disposition) -> Result<Disposition, Malformed> {
-    use v1::disposition::Disposition as Wire;
-    Ok(match disposition.disposition.ok_or_else(|| Malformed::absent("disposition"))? {
-        Wire::Accept(v1::Accept {}) => Disposition::Accept,
-        Wire::Reject(v1::Reject {}) => Disposition::Reject,
-        Wire::Defer(v1::Defer {}) => Disposition::Defer,
-        Wire::Restart(offset) => Disposition::Restart(read_count("restart", offset)?),
+pub(crate) fn read_decision(decision: v1::Decision) -> Result<Decision, Malformed> {
+    use v1::decision::Decision as Wire;
+    Ok(match decision.decision.ok_or_else(|| Malformed::absent("decision"))? {
+        Wire::Accept(v1::Accept {}) => Decision::Accept,
+        Wire::KnownBid(v1::KnownBid {}) => Decision::KnownBid,
+        Wire::Filtered(v1::Filtered {}) => Decision::Filtered,
+        Wire::Defer(v1::Defer {}) => Decision::Defer,
     })
 }
 

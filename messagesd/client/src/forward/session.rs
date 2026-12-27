@@ -13,6 +13,7 @@ use urf::circuit::Received;
 use urf::station;
 use urf_config::ForwardRemoteConfig;
 use urf_forward::fbb::HANGUP_WAIT;
+use urf_forward::fbb::proposal::Disposition;
 use urf_forward::fbb::sid::{Offer, SidFlags};
 use urf_forward::fbb::take_line;
 use urf_forward::session::AwaitingSid;
@@ -283,7 +284,8 @@ async fn run_phases<L: Link>(
                     Transition::Binary(bp) => break Phase::Binary(bp),
                     Transition::Decide(deciding) => {
                         let proposals = deciding.proposals().cloned().collect();
-                        let dispositions = fwd.dispositions(proposals).await?;
+                        let decisions = fwd.decide(proposals).await?;
+                        let dispositions = decisions.into_iter().map(Disposition::from).collect();
                         (actions, next) = deciding.decide(dispositions);
                     }
                     Transition::Done(end) => return Ok(end),

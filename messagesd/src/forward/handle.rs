@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: ISC
 
 use messagesd_client::delivery::Accepted;
-use messagesd_client::forward::{Called, HousekeepingResult, Partner, Queuing};
+use messagesd_client::forward::{Called, Decision, HousekeepingResult, Partner, Queuing};
 use messagesd_client::fwd_history::Outcome;
 use tokio::sync::{mpsc, oneshot};
 use tokio_util::task::TaskTracker;
 use urf::station;
-use urf_forward::fbb::proposal::{Disposition, Proposal};
+use urf_forward::fbb::proposal::Proposal;
 use urf_forward::fbb::sid::Offer;
 use urf_forward::session::TxEntry;
 use urf_mail::Delivery;
@@ -40,9 +40,9 @@ pub(super) enum Command {
         reply: Reply<()>,
     },
     /// Decide which of a partner's proposals to accept.
-    Dispositions {
+    Decide {
         proposals: Vec<Proposal>,
-        reply: oneshot::Sender<Vec<Disposition>>,
+        reply: oneshot::Sender<Vec<Decision>>,
     },
     /// Route every message that has not yet been considered.
     RoutePending {
@@ -173,11 +173,8 @@ impl Handle {
         Ok(self.ask(|reply| Command::Released { msg_id, reply }).await??)
     }
 
-    pub(crate) async fn dispositions(
-        &self,
-        proposals: Vec<Proposal>,
-    ) -> Result<Vec<Disposition>, Error> {
-        self.ask(|reply| Command::Dispositions { proposals, reply }).await
+    pub(crate) async fn decide(&self, proposals: Vec<Proposal>) -> Result<Vec<Decision>, Error> {
+        self.ask(|reply| Command::Decide { proposals, reply }).await
     }
 
     pub(crate) async fn route_pending(&self) -> Result<usize, Error> {

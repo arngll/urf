@@ -15,8 +15,6 @@ use jiff::Timestamp;
 
 use urf_forward::fbb::proposal;
 
-use urf_forward::fbb::proposal::Disposition;
-
 use urf_forward::fbb::proposal::Kind;
 
 use crate::Gateway;
@@ -28,7 +26,7 @@ use crate::routing;
 use crate::store::{self, message as message_store};
 use crate::sysop::Hold;
 use messagesd_client::delivery::Accepted;
-use messagesd_client::forward::{HousekeepingResult, Partner};
+use messagesd_client::forward::{Decision, HousekeepingResult, Partner};
 use urf::station;
 use urf_config::FilterResult;
 use urf_config::ForwardRemoteConfig;
@@ -193,11 +191,11 @@ impl Forwarding {
     /// Decide which of a partner's proposals to accept.  A proposal is
     /// declined if `Rules::accept` would throw the message away or the store
     /// already knows its BID, and deferred if the store cannot be read.
-    pub(crate) fn dispositions(
+    pub(crate) fn decide(
         &self,
         proposals: &[Proposal],
         store: &message_store::Handle,
-    ) -> Vec<Disposition> {
+    ) -> Vec<Decision> {
         proposals
             .iter()
             .map(|prop| {
@@ -223,15 +221,15 @@ impl Forwarding {
                     Proposal::Encapsulated { .. } => false,
                 };
                 if would_throw_away {
-                    return Disposition::Reject;
+                    return Decision::Filtered;
                 }
                 let bid = prop.bid();
                 match store.has_bid(bid) {
-                    Ok(true) => Disposition::Reject,
-                    Ok(false) => Disposition::Accept,
+                    Ok(true) => Decision::KnownBid,
+                    Ok(false) => Decision::Accept,
                     Err(e) => {
                         log::warn!("BID check failed for {:?}: {e}; deferring", bid.as_bstr());
-                        Disposition::Defer
+                        Decision::Defer
                     }
                 }
             })

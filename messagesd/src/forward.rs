@@ -242,8 +242,8 @@ impl ForwardTask {
                 let _ = reply.send(self.receive_from_internet(&delivery).await);
             }
             Command::Released { msg_id, reply } => answer(reply, self.released(msg_id).await),
-            Command::Dispositions { proposals, reply } => {
-                let _ = reply.send(self.forwarding.dispositions(&proposals, &self.messages));
+            Command::Decide { proposals, reply } => {
+                let _ = reply.send(self.forwarding.decide(&proposals, &self.messages));
             }
             Command::RoutePending { reply } => {
                 let _ = reply.send(self.route_pending().await);

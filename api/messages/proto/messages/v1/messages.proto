@@ -547,23 +547,23 @@ message DecideRequest {
   repeated Proposal proposals = 1;
 }
 
-message Disposition {
-  oneof disposition {
+message Decision {
+  oneof decision {
     Accept accept = 1;
-    Reject reject = 2;
-    Defer defer = 3;
-    uint64 restart = 4;
+    KnownBid known_bid = 2;
+    Filtered filtered = 3;
+    Defer defer = 4;
   }
 }
 
 message Accept {}
 
-message Reject {}
+message KnownBid {}
 
 message Defer {}
 
 message DecideReply {
-  repeated Disposition dispositions = 1;
+  repeated Decision decisions = 1;
 }
 
 message RoutePendingRequest {}

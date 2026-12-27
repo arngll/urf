@@ -87,7 +87,7 @@ of these requests is a method of the handle by which a program asks
 ([ForwardHandle Interface](#forwardhandle-interface)):
 
 - `receive_message`: store an inbound forwarded message.
-- `dispositions`: decide which of a partner's proposals to accept.
+- `decide`: decide which of a partner's proposals to accept.
 - `route_pending`: route the messages not yet considered.
 - `confirm_sent`: mark a message as delivered to a partner.
 - `run_housekeeping`: run housekeeping now.
@@ -308,12 +308,15 @@ messages, outcome)` and `offer(remote)` do what is said of them above.
 A station is a partner (`is_partner(remote)`) if it has an offer.  Of the
 rest:
 
-- `dispositions(proposals)`: a BID the store knows is declined, and one
-  it cannot check is deferred (`Forwarding::dispositions`).  An `FA` or
+- `decide(proposals)`: a BID the store knows is declined, and one
+  it cannot check is deferred (`Forwarding::decide`).  An `FA` or
   `FB` proposal that the mail filters would reject is declined too
   ([mail-filters](mail-filters.md)), and so is one whose sender or
   addressee has a name that a message may not have
-  ([messages](messages.md)).
+  ([messages](messages.md)).  The answer to each proposal is a
+  `Decision`, which says whether the BID or the filters declined it.  An
+  `FS` line has a `-` for both, but a BBS that answers a send line says
+  which it was.
 - `forward_now(remote)`: started, already forwarding, not a partner, or
   failed and why.
 - `queue_for(remote, msg_ids)`: a result per message, or that there is
@@ -542,7 +545,7 @@ circuit and dispatches to the current phase:
   the session and so whether our output is still going out (see "When a
   Partner Is Quiet").
 - On `Transition::Decide(deciding)` the runner calls
-  `fwd.dispositions(...)`, then `deciding.decide(...)`, before it reads
+  `fwd.decide(...)`, then `deciding.decide(...)`, before it reads
   more.
 - On `Transition::Done(end)` it returns `end`, which says how the session
   is to be hung up.

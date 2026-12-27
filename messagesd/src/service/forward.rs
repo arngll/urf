@@ -64,9 +64,9 @@ impl v1::forward_server::Forward for Forward {
         request: Request<v1::DecideRequest>,
     ) -> Result<Response<v1::DecideReply>, Status> {
         let proposals = well_formed(codec::read_proposals(request.into_inner().proposals))?;
-        let decided = self.handle.dispositions(proposals).await.map_err(|e| refused(&e))?;
-        let dispositions = decided.iter().map(codec::disposition).collect();
-        Ok(Response::new(v1::DecideReply { dispositions }))
+        let decided = self.handle.decide(proposals).await.map_err(|e| refused(&e))?;
+        let decisions = decided.into_iter().map(codec::decision).collect();
+        Ok(Response::new(v1::DecideReply { decisions }))
     }
 
     async fn route_pending(

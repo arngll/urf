@@ -51,6 +51,24 @@ pub enum Rejection<E = Error> {
     Store(E),
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Decision {
+    Accept,
+    KnownBid,
+    Filtered,
+    Defer,
+}
+
+impl From<Decision> for Disposition {
+    fn from(decision: Decision) -> Self {
+        match decision {
+            Decision::Accept => Self::Accept,
+            Decision::KnownBid | Decision::Filtered => Self::Reject,
+            Decision::Defer => Self::Defer,
+        }
+    }
+}
+
 impl Rejection {
     pub fn is_too_large(&self) -> bool {
         matches!(self, Self::Store(Error::Refused(crate::Refusal::TooLarge { .. })))
@@ -233,12 +251,12 @@ impl Handle {
 
     /// Decide which of a partner's proposals to accept: a known BID
     /// is declined.
-    pub async fn dispositions(&self, proposals: Vec<Proposal>) -> Result<Vec<Disposition>, Error> {
+    pub async fn decide(&self, proposals: Vec<Proposal>) -> Result<Vec<Decision>, Error> {
         let request =
             v1::DecideRequest { proposals: proposals.iter().map(codec::proposal).collect() };
         let reply =
             self.forward.ask(|mut client| async move { client.decide(request).await }).await?;
-        wire::replied(reply.dispositions.into_iter().map(codec::read_disposition).collect())
+        wire::replied(reply.decisions.into_iter().map(codec::read_decision).collect())
     }
 
     /// Confirm successful delivery of a message to a remote.
