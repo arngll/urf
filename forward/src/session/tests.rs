@@ -2135,12 +2135,10 @@ fn an_mbl_message_is_marked_forwarded_on_the_prompt_after_it() {
 }
 
 #[test]
-fn an_mbl_partner_that_prompts_for_the_title_and_the_body_is_sent_them_once() {
+fn a_line_from_an_mbl_partner_before_the_prompt_after_a_message_is_not_the_receipt() {
     let (_, phase) = first_mbl_turn(false, two_messages());
-    let (actions, next) = step_line(phase, "Enter Title (only):");
-    assert_eq!(actions, [sent(b"1_N7LEM\rfirst\r/EX\r")]);
-
-    let (actions, next) = step_line(expect_line(next), "Enter Message Text");
+    let (_, next) = step_line(phase, "OK");
+    let (actions, next) = step_line(expect_line(next), "Message: 1 Bid:  1_N7LEM Size: 6");
     assert_eq!(actions, []);
 
     let (actions, _) = step_line(expect_line(next), "W1AW >");
@@ -2183,11 +2181,32 @@ fn an_mbl_partner_may_refuse_a_message_with_no_alone() {
 }
 
 #[test]
-fn an_mbl_answer_that_only_begins_with_the_letters_of_no_is_leave_to_send_the_text() {
-    for answer in ["Now enter the title", "Not yet full; go ahead", "NOAM BBS ready"] {
+fn an_mbl_partner_that_takes_no_bulletins_is_sent_no_title_or_body_and_then_the_next_message() {
+    the_first_is_refused_and_the_second_sent("NO - BULLS NOT ACCEPTED");
+}
+
+#[test]
+fn an_mbl_partner_may_take_a_message_in_lower_case() {
+    let (_, phase) = first_mbl_turn(false, two_messages());
+    let (actions, _) = step_line(phase, "ok");
+    assert_eq!(actions, [sent(b"1_N7LEM\rfirst\r/EX\r")]);
+}
+
+#[test]
+fn an_mbl_answer_that_is_neither_ok_nor_no_ends_the_session_and_no_text_is_sent() {
+    for (answer, quoted) in [
+        ("*** Error: The 'TO' callsign is missing", r"*** Error: The \'TO\' callsign is missing"),
+        ("Enter Title (only):", "Enter Title (only):"),
+        ("Not yet full; go ahead", "Not yet full; go ahead"),
+        ("NOAM BBS ready", "NOAM BBS ready"),
+        ("OKAY", "OKAY"),
+        ("W1AW >", "W1AW >"),
+    ] {
         let (_, phase) = first_mbl_turn(false, two_messages());
-        let (actions, _) = step_line(phase, answer);
-        assert_eq!(actions, [sent(b"1_N7LEM\rfirst\r/EX\r")], "{answer}");
+        let (actions, next) = step_line(phase, answer);
+        assert_eq!(said(&actions), format!("*** \"{quoted}\" is no answer to a send line\r"));
+        assert!(!actions.iter().any(|a| matches!(a, FwdAction::MarkRefused { .. })), "{actions:?}");
+        expect_done(&next, End::Disconnect);
     }
 }
 
