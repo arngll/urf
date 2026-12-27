@@ -10,7 +10,6 @@
 pub mod access;
 pub mod annex_c;
 pub mod far_end;
-pub mod held;
 pub mod neighbor;
 #[cfg(test)]
 mod property_tests;

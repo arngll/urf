@@ -41,9 +41,8 @@ use jiff::Timestamp;
 use protocol::ax25::segment::SegmentSession;
 use protocol::netrom::routing::Via;
 use protocol::rose::access;
-use protocol::rose::annex_c::{self, Action, PACKET_TOO_SHORT, UNIDENTIFIABLE};
+use protocol::rose::annex_c::{PACKET_TOO_SHORT, UNIDENTIFIABLE};
 use protocol::rose::far_end;
-use protocol::rose::held::{Heard, HeldFor};
 use protocol::rose::neighbor::Neighbor;
 use protocol::rose::route::Routes;
 use protocol::rose::state::{self, Call, CallRequest, Closed, Indication, Unreadable};
@@ -313,12 +312,17 @@ pub(crate) fn build(setup: Setup, now: Instant) -> (Handle, Rose) {
 // The thread
 // ---------------------------------------------------------------------------
 
-/// A call and the session it serves.
+/// A call and the user it serves.
 struct Served {
     call: Call,
-    /// The session the call is for, and what it has not taken yet.
-    session: served::Served,
+    user: User,
     placed: Option<Placed>,
+}
+
+enum User {
+    /// The session the call is for, and what it has not taken yet.
+    Session(served::Served),
+    Nobody(Option<Switched>),
 }
 
 struct Placed {
@@ -336,6 +340,49 @@ impl Placed {
 }
 
 impl Served {
+    fn for_nobody(call: Call, switched: Option<Switched>) -> Self {
+        Self { call, user: User::Nobody(switched), placed: None }
+    }
+
+    fn session(&self) -> Option<&served::Served> {
+        match &self.user {
+            User::Session(session) => Some(session),
+            User::Nobody(_) => None,
+        }
+    }
+
+    fn session_mut(&mut self) -> Option<&mut served::Served> {
+        match &mut self.user {
+            User::Session(session) => Some(session),
+            User::Nobody(_) => None,
+        }
+    }
+
+    fn take_session(&mut self) -> Option<served::Served> {
+        match std::mem::replace(&mut self.user, User::Nobody(None)) {
+            User::Session(session) => Some(session),
+            nobody @ User::Nobody(_) => {
+                self.user = nobody;
+                None
+            }
+        }
+    }
+
+    fn switched(&self) -> Option<Switched> {
+        match self.user {
+            User::Session(_) => None,
+            User::Nobody(switched) => switched,
+        }
+    }
+
+    fn shut_down(&mut self) -> Vec<Packet> {
+        if let Some(session) = self.session_mut() {
+            session.finish(session::Closed::DaemonShutdown);
+        }
+        let Clear { cause, diagnostic } = GOODBYE;
+        self.call.clear(cause, diagnostic).transmit
+    }
+
     fn asking(&self) -> bool {
         self.call.state() == state::State::AwaitingCallAccepted
     }
@@ -429,18 +476,6 @@ impl Clearing {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct Held {
-    why: HeldFor,
-    switched: Option<Switched>,
-}
-
-impl From<HeldFor> for Held {
-    fn from(why: HeldFor) -> Self {
-        Self { why, switched: None }
-    }
-}
-
 /// A switched call not yet accepted: where it is for, the facilities
 /// its CALL REQUEST said, and the neighbors left to try, in order.
 #[derive(Debug, Clone)]
@@ -475,15 +510,15 @@ enum Timer {
 
 impl Serving<CallKey> for Rose {
     fn served_mut(&mut self, key: CallKey) -> Option<&mut served::Served> {
-        self.calls.get_mut(&key).map(|s| &mut s.session)
+        self.calls.get_mut(&key).and_then(Served::session_mut)
     }
 
     fn served_all(&self) -> impl Iterator<Item = (CallKey, &served::Served)> {
-        self.calls.iter().map(|(key, s)| (*key, &s.session))
+        self.calls.iter().filter_map(|(key, s)| s.session().map(|session| (*key, session)))
     }
 
     fn served_remove(&mut self, key: CallKey) -> Option<served::Served> {
-        self.calls.remove(&key).map(|s| s.session)
+        self.calls.get_mut(&key).and_then(Served::take_session)
     }
 
     fn room(&mut self, key: CallKey, has_room: bool) {
@@ -494,13 +529,13 @@ impl Serving<CallKey> for Rose {
     /// delivered and acknowledged before the far end is told, as for
     /// a goodbye, and what was waiting for it is dropped.
     fn session_gone(&mut self, key: CallKey) {
-        let Some(served) = self.calls.get_mut(&key) else {
+        let Some(session) = self.served_mut(key) else {
             return;
         };
-        if served.session.waiting() {
+        if session.waiting() {
             debug!(lci = %key.1, "ROSE: session let go; clearing once what it wrote is acknowledged");
         }
-        served.session.let_go();
+        session.let_go();
         let Clear { cause, diagnostic } = GOODBYE;
         self.drive(key, |c| c.goodbye(cause, diagnostic));
     }
@@ -534,12 +569,6 @@ pub(crate) struct Rose {
     links: Links<Neighbor>,
     calls: BTreeMap<CallKey, Served>,
     transits: BTreeMap<CallKey, Transit>,
-    /// The channels with a CLEAR REQUEST out and no call or pairing of
-    /// their own, a refusal or the side of a pairing ended while a
-    /// clear was out on it, held until the neighbor confirms it, as
-    /// Linux holds the half route, or T3 runs out: the confirmation
-    /// would end a call placed on the channel since.
-    held: BTreeMap<CallKey, Held>,
     clears_confirmed: BTreeMap<CallKey, u8>,
     /// How many calls this node has placed, modulo 256: the high half
     /// of the next call id.
@@ -579,7 +608,6 @@ impl Rose {
             links,
             calls: BTreeMap::new(),
             transits: BTreeMap::new(),
-            held: BTreeMap::new(),
             clears_confirmed: BTreeMap::new(),
             placed: 0,
             random: setup.random,
@@ -630,7 +658,7 @@ impl Rose {
         let done: Vec<CallKey> = self
             .calls
             .iter()
-            .filter(|(_, served)| !served.session.has_asked())
+            .filter(|(_, served)| !served.session().is_some_and(served::Served::has_asked))
             .map(|(key, _)| *key)
             .collect();
         let Clear { cause, diagnostic } = GOODBYE;
@@ -639,8 +667,8 @@ impl Rose {
         }
         for key in self.transits.keys().copied().collect::<Vec<_>>() {
             if let Some(switched) = self.forget_side(key) {
-                self.send_on(key.0, &clear(key.1, GOODBYE));
-                self.hold(key, Held { why: HeldFor::Clearing, switched: Some(switched) });
+                self.calls.insert(key, self.unanswered(key, Some(switched)));
+                self.drive(key, |c| c.clear(cause, diagnostic));
             }
         }
         if self.is_quiet() {
@@ -649,11 +677,7 @@ impl Rose {
     }
 
     fn is_quiet(&self) -> bool {
-        let unanswered = |held: &Held| held.why == HeldFor::Unanswered;
-        self.calls.is_empty()
-            && self.transits.is_empty()
-            && self.held.values().all(unanswered)
-            && !self.links.have_more_to_send()
+        self.calls.is_empty() && self.transits.is_empty() && !self.links.have_more_to_send()
     }
 
     fn poll_answers(&mut self) {
@@ -850,23 +874,29 @@ impl Rose {
         let Some(packet) = self.through_transit(key, packet) else {
             return;
         };
-        let Some(packet) = self.for_call(key, packet) else {
+        if self.repeats_a_clear(key, &packet.body) {
+            debug!(neighbor = %key.0.id, lci = %key.1,
+                "ROSE: the neighbor answers each clear confirmation with a clear; dropped");
             return;
-        };
-        self.for_no_call(key, packet);
+        }
+        self.for_call(key, packet);
     }
 
     fn discarded_before_restart(&mut self, via: Via<port::Num>, octets: &Bytes) -> bool {
         let Some(packet) = Unread::parse(octets.clone()) else {
             return false;
         };
-        if packet.lci == Lci::ZERO || self.links.own(via).is_some_and(Neighbor::is_restarted) {
+        if packet.lci == Lci::ZERO || self.is_restarted(via) {
             return false;
         }
         debug!(from = %via.id, lci = %packet.lci, kind = ?packet.kind,
             "ROSE: a packet for a call before the link is restarted; dropped");
         self.restart(via);
         true
+    }
+
+    fn is_restarted(&self, via: Via<port::Num>) -> bool {
+        self.links.own(via).is_some_and(Neighbor::is_restarted)
     }
 
     fn switched_through(&mut self, via: Via<port::Num>, octets: &Bytes) -> bool {
@@ -903,13 +933,13 @@ impl Rose {
     }
 
     fn unreadable_on(&mut self, key: CallKey, unreadable: Unreadable) {
-        if self.transits.contains_key(&key) {
+        if !self.is_restarted(key.0) {
+            self.restart(key.0);
+        } else if self.transits.contains_key(&key) {
             debug!(neighbor = %key.0.id, lci = %key.1, ?unreadable,
                 "ROSE: a packet on a switched channel with no type; dropped");
-        } else if self.calls.contains_key(&key) {
-            self.drive(key, |c| c.on_unreadable(unreadable));
-        } else if !self.held.contains_key(&key) {
-            self.clear_free_channel(key, unreadable.received());
+        } else {
+            self.drive_channel(key, |c| c.on_unreadable(unreadable));
         }
     }
 
@@ -1229,7 +1259,7 @@ impl Rose {
             return;
         };
         let clear = Clear { cause: Cause::LocalProcedure, diagnostic };
-        self.refuse_switched(key, transit.switched, clear);
+        self.refuse_as(key, clear, Some(transit.switched));
         self.clear_side(transit.other, Clear { cause: Cause::RemoteProcedure, diagnostic });
     }
 
@@ -1272,21 +1302,35 @@ impl Rose {
     }
 
     /// A packet on a channel a call of ours is on drives that call.  A
-    /// new call on it ends the old one, as Linux takes it, and is
-    /// given back to be placed.
-    fn for_call(&mut self, key: CallKey, packet: Packet) -> Option<Packet> {
-        if !self.calls.contains_key(&key) {
-            return Some(packet);
+    /// new call on it ends the old one, as Linux takes it.
+    fn for_call(&mut self, key: CallKey, packet: Packet) {
+        match packet.body {
+            PacketBody::CallRequest { dest, src, facilities } if self.takes_a_call(key) => {
+                self.end_call(key, session::Closed::Normal);
+                self.on_call_request(key, dest, src, facilities);
+            }
+            _ => self.on_call_packet(key, packet),
         }
-        if matches!(packet.body, PacketBody::CallRequest { .. })
-            && self.is_in(key, state::State::AwaitingCallAccepted)
-        {
-            info!(neighbor = %key.0.id, lci = %key.1, "ROSE: a call on a busy channel");
-            self.end_call(key, session::Closed::Normal);
-            return Some(packet);
+    }
+
+    fn takes_a_call(&self, key: CallKey) -> bool {
+        matches!(self.state_on(key), state::State::Ready | state::State::AwaitingCallAccepted)
+    }
+
+    fn repeats_a_clear(&mut self, key: CallKey, body: &PacketBody) -> bool {
+        if !matches!(body, PacketBody::ClearRequest { .. }) {
+            self.clears_confirmed.remove(&key);
+            return false;
         }
-        self.on_call_packet(key, packet);
-        None
+        if self.state_on(key) != state::State::Ready {
+            return false;
+        }
+        let confirmed = self.clears_confirmed.entry(key).or_default();
+        if *confirmed == CLEARS_CONFIRMED_IN_A_ROW {
+            return true;
+        }
+        *confirmed += 1;
+        false
     }
 
     /// A packet for a call of ours: a network-level refusal of a call
@@ -1307,11 +1351,11 @@ impl Rose {
             PacketBody::CallAccepted => self.fit_what_waits_to_link(key),
             _ => {}
         }
-        self.drive(key, |c| c.on_packet(&packet));
+        self.drive_channel(key, |c| c.on_packet(&packet));
     }
 
-    fn is_in(&self, key: CallKey, state: state::State) -> bool {
-        self.calls.get(&key).is_some_and(|served| served.call.state() == state)
+    fn state_on(&self, key: CallKey) -> state::State {
+        self.calls.get(&key).map_or(state::State::Ready, |served| served.call.state())
     }
 
     /// A call this node placed on `key`, not yet accepted, asked again
@@ -1342,104 +1386,9 @@ impl Rose {
         Some(next)
     }
 
-    /// A packet on a channel with no call: held for a clear
-    /// confirmation, or free.
-    fn for_no_call(&mut self, key: CallKey, packet: Packet) {
-        let Some(packet) = self.on_held(key, packet) else {
-            return;
-        };
-        self.for_free_channel(key, packet);
-    }
-
-    fn on_held(&mut self, key: CallKey, packet: Packet) -> Option<Packet> {
-        let Some(held) = self.held.get_mut(&key) else {
-            return Some(packet);
-        };
-        match held.why.on_packet(&packet.body) {
-            Heard::Confirmation => {
-                debug!(neighbor = %key.0.id, lci = %key.1, "ROSE: a held channel's clear confirmed");
-                self.release(key);
-                None
-            }
-            Heard::CrossingClear => {
-                debug!(neighbor = %key.0.id, lci = %key.1, ?held, "ROSE: a clear on a held channel; confirmed");
-                held.why = HeldFor::Crossed;
-                self.send_on(key.0, &confirmation(key.1));
-                None
-            }
-            Heard::Clear => {
-                debug!(neighbor = %key.0.id, lci = %key.1, ?held, "ROSE: a clear on a held channel; confirmed");
-                self.release(key);
-                self.send_on(key.0, &confirmation(key.1));
-                None
-            }
-            Heard::Call => {
-                self.release(key);
-                Some(packet)
-            }
-            Heard::Other => {
-                debug!(neighbor = %key.0.id, lci = %key.1, body = ?packet.body,
-                    "ROSE: a packet on a channel held for a clear confirmation; dropped");
-                None
-            }
-        }
-    }
-
     fn start_t3(&mut self, key: CallKey) {
         let t3 = TimerChange::Start(self.params.t3);
         self.timers.change(Timer::Clear(key), Some(t3), self.now);
-    }
-
-    fn hold(&mut self, key: CallKey, held: Held) {
-        let t3 = held.why.timer(self.params.t3);
-        self.timers.change(Timer::Clear(key), Some(t3), self.now);
-        self.held.insert(key, held);
-    }
-
-    fn release(&mut self, key: CallKey) {
-        self.timers.cancel(Timer::Clear(key));
-        self.held.remove(&key);
-    }
-
-    fn for_free_channel(&mut self, key: CallKey, packet: Packet) {
-        if !matches!(packet.body, PacketBody::ClearRequest { .. }) {
-            self.clears_confirmed.remove(&key);
-        }
-        match packet.body {
-            PacketBody::CallRequest { dest, src, facilities } => {
-                self.on_call_request(key, dest, src, facilities)
-            }
-            PacketBody::ClearRequest { .. } => self.confirm_on_free_channel(key),
-            body => {
-                debug!(neighbor = %key.0.id, lci = %key.1, ?body, "ROSE: packet for no call");
-                self.clear_free_channel(key, annex_c::Received::from(&body));
-            }
-        }
-    }
-
-    fn confirm_on_free_channel(&mut self, key: CallKey) {
-        let confirmed = self.clears_confirmed.entry(key).or_default();
-        if *confirmed == CLEARS_CONFIRMED_IN_A_ROW {
-            debug!(neighbor = %key.0.id, lci = %key.1,
-                "ROSE: the neighbor answers each clear confirmation with a clear; dropped");
-            return;
-        }
-        *confirmed += 1;
-        debug!(neighbor = %key.0.id, lci = %key.1, "ROSE: a clear for no call; confirmed");
-        self.send_on(key.0, &confirmation(key.1));
-    }
-
-    fn clear_free_channel(&mut self, key: CallKey, arrived: annex_c::Received) {
-        let Action::Clear { diagnostic } = annex_c::action(state::State::Ready, arrived) else {
-            return;
-        };
-        if self.links.own(key.0).is_some_and(Neighbor::is_restarted) {
-            let cause = Cause::LocalProcedure;
-            self.send_on(key.0, &clear(key.1, Clear { cause, diagnostic }));
-            self.hold(key, HeldFor::Clearing.into());
-        } else {
-            self.restart(key.0);
-        }
     }
 
     /// A CLEAR REQUEST that says the call failed here, this node
@@ -1452,17 +1401,18 @@ impl Rose {
     /// Refuse the call on `key`, and hold the channel until the
     /// neighbor confirms.
     fn refuse(&mut self, key: CallKey, clear: Clear) {
-        self.clear_and_hold(key, clear, HeldFor::Clearing.into());
+        self.refuse_as(key, clear, None);
     }
 
-    fn refuse_switched(&mut self, key: CallKey, switched: Switched, clear: Clear) {
-        let held = Held { why: HeldFor::Clearing, switched: Some(switched) };
-        self.clear_and_hold(key, clear, held);
+    fn refuse_as(&mut self, key: CallKey, clear: Clear, switched: Option<Switched>) {
+        let Clear { cause, diagnostic } = clear;
+        let (call, effects) = Call::refused(key.1, cause, diagnostic, self.params);
+        self.calls.insert(key, Served::for_nobody(call, switched));
+        self.apply(key, effects);
     }
 
-    fn clear_and_hold(&mut self, key: CallKey, clear: Clear, held: Held) {
-        self.send_on(key.0, &self.refusal(key.1, clear));
-        self.hold(key, held);
+    fn unanswered(&self, key: CallKey, switched: Option<Switched>) -> Served {
+        Served::for_nobody(Call::incoming(key.1, self.params), switched)
     }
 
     /// A CALL REQUEST on a free channel: for us, offered to the
@@ -1523,7 +1473,7 @@ impl Rose {
         match why {
             NotTaken::Refused => self.nobody_listens(key, facilities),
             NotTaken::Dropped => {
-                self.hold(key, HeldFor::Unanswered.into());
+                self.calls.insert(key, self.unanswered(key, None));
             }
         }
     }
@@ -1550,8 +1500,8 @@ impl Rose {
     fn take_call(&mut self, key: CallKey, calling: &Address, attachment: Attachment) {
         let params = self.params_through(key.0, calling, self.params);
         let call = Call::incoming(key.1, params);
-        let session = served::Served::new(attachment);
-        self.calls.insert(key, Served { call, session, placed: None });
+        let user = User::Session(served::Served::new(attachment));
+        self.calls.insert(key, Served { call, user, placed: None });
     }
 
     /// A call for this switch that no listener took, put through to the
@@ -1763,9 +1713,9 @@ impl Rose {
 
     fn switched_calls(&self) -> Vec<SwitchedCall> {
         let paired = self.transits.iter().map(|(key, transit)| (key, transit.switched));
-        let held = self.held.iter().filter_map(|(key, held)| Some((key, held.switched?)));
+        let cleared = self.calls.iter().filter_map(|(key, served)| Some((key, served.switched()?)));
         let mut calls = BTreeMap::new();
-        for (&(via, lci), switched) in paired.chain(held) {
+        for (&(via, lci), switched) in paired.chain(cleared) {
             let nobody = SwitchedCall { calling: None, called: None, since: switched.since };
             let call = calls.entry(switched.call).or_insert(nobody);
             let side = match switched.side {
@@ -1778,7 +1728,7 @@ impl Rose {
     }
 
     fn channels_in_use(&self) -> impl Iterator<Item = &CallKey> {
-        self.calls.keys().chain(self.transits.keys()).chain(self.held.keys())
+        self.calls.keys().chain(self.transits.keys())
     }
 
     /// A free channel on the link to `via` for a new call: not one of
@@ -1786,9 +1736,7 @@ impl Rose {
     fn new_lci(&self, via: Via<port::Num>) -> Option<Lci> {
         let in_use = |lci: Lci| {
             let key = (via, lci);
-            self.calls.contains_key(&key)
-                || self.transits.contains_key(&key)
-                || self.held.contains_key(&key)
+            self.calls.contains_key(&key) || self.transits.contains_key(&key)
         };
         self.links.own(via).and_then(|n| n.new_lci(self.max_calls_with(via), in_use))
     }
@@ -1812,11 +1760,20 @@ impl Rose {
     fn forget_side(&mut self, key: CallKey) -> Option<Switched> {
         let Transit { clearing, switched, .. } = self.transits.remove(&key)?;
         if clearing.out() {
-            let held = Held { why: HeldFor::Clearing, switched: Some(switched) };
-            self.held.insert(key, held);
+            self.await_clear_confirmation(key, switched);
             return None;
         }
         Some(switched)
+    }
+
+    fn await_clear_confirmation(&mut self, key: CallKey, switched: Switched) {
+        let Clear { cause, diagnostic } = GOODBYE;
+        let (call, _already_sent) = Call::refused(key.1, cause, diagnostic, self.params);
+        self.calls.insert(key, Served::for_nobody(call, Some(switched)));
+        if let Some(at) = self.timers.deadline(Timer::Clear(key)) {
+            self.timers.cancel(Timer::Clear(key));
+            self.timers.set(Timer::Call(key), at);
+        }
     }
 
     /// The link under one side of a pairing, `key`, is gone: a call
@@ -1864,7 +1821,7 @@ impl Rose {
         let Some(switched) = self.forget_side(key) else {
             return false;
         };
-        self.refuse_switched(key, switched, clear);
+        self.refuse_as(key, clear, Some(switched));
         true
     }
 
@@ -1982,8 +1939,8 @@ impl Rose {
         let placed = Placed { facilities, user_data: placing.user_data, alternatives };
         let (call, effects) = Call::request(lci, placed.request(), params);
         let key = (via, lci);
-        let session = served::Served::new(attachment);
-        self.calls.insert(key, Served { call, session, placed: Some(placed) });
+        let user = User::Session(served::Served::new(attachment));
+        self.calls.insert(key, Served { call, user, placed: Some(placed) });
         self.report_requested(key);
         self.apply(key, effects);
     }
@@ -2052,6 +2009,12 @@ impl Rose {
 
     // --- calls ---
 
+    fn drive_channel(&mut self, key: CallKey, act: impl FnOnce(&mut Call) -> state::Effects) {
+        let free = || Served::for_nobody(Call::free(key.1, self.params), None);
+        self.calls.entry(key).or_insert_with(free);
+        self.drive(key, act);
+    }
+
     fn drive(&mut self, key: CallKey, act: impl FnOnce(&mut Call) -> state::Effects) {
         let Some(served) = self.calls.get_mut(&key) else {
             return;
@@ -2072,6 +2035,13 @@ impl Rose {
         }
         for indication in effects.indications {
             self.indicated(key, indication);
+        }
+        self.let_go_of_a_free_channel(key);
+    }
+
+    fn let_go_of_a_free_channel(&mut self, key: CallKey) {
+        if self.calls.get(&key).is_some_and(|served| !served.call.holds_its_channel()) {
+            self.calls.remove(&key);
         }
     }
 
@@ -2101,7 +2071,10 @@ impl Rose {
         let taken: Vec<CallKey> = self
             .calls
             .iter()
-            .filter(|(_, s)| s.call.interrupt_unconfirmed() && !s.session.interrupt_waits())
+            .filter(|(_, s)| {
+                s.call.interrupt_unconfirmed()
+                    && !s.session().is_some_and(served::Served::interrupt_waits)
+            })
             .map(|(key, _)| *key)
             .collect();
         for key in taken {
@@ -2110,7 +2083,8 @@ impl Rose {
     }
 
     fn report_figures(&mut self, key: CallKey, effects: &state::Effects) {
-        let Some(Served { call, session, .. }) = self.calls.get_mut(&key) else {
+        let Some(Served { call, user: User::Session(session), .. }) = self.calls.get_mut(&key)
+        else {
             return;
         };
         for packet in &effects.transmit {
@@ -2124,13 +2098,14 @@ impl Rose {
     }
 
     fn report_requested(&self, key: CallKey) {
-        let Some(served) = self.calls.get(&key) else { return };
+        let placed_for = |served| Some((served, Served::session(served)?));
+        let Some((served, session)) = self.calls.get(&key).and_then(placed_for) else { return };
         let (via, lci) = key;
         let through = self.links.key(via);
         let random_number = served.placed.as_ref().and_then(|placed| placed.facilities.rand);
-        served.session.progress(Progress::Requested { through, lci, random_number });
+        session.progress(Progress::Requested { through, lci, random_number });
         if self.links.is_up(via) {
-            served.session.progress(Progress::Linked(through));
+            session.progress(Progress::Linked(through));
         }
     }
 
@@ -2230,13 +2205,12 @@ impl Rose {
                 session::Closed::Cleared { cause, diagnostic, failed_at: None, local: true }
             }
         };
-        let held = self.calls.get(&key).and_then(|served| unconfirmed(&served.call));
-        let t3 = self.timers.deadline(Timer::Call(key));
-        self.end_call(key, to_session);
-        if let (Some(why), Some(at)) = (held, t3) {
-            self.held.insert(key, why.into());
-            self.timers.set(Timer::Clear(key), at);
-        }
+        self.tell_closed(key, to_session);
+    }
+
+    fn tell_closed(&mut self, key: CallKey, why: session::Closed) {
+        self.holding.abandon(key, why);
+        self.session_closed(key, why);
     }
 
     /// The call at `key` is over, `why`: its timers stop and its
@@ -2245,8 +2219,8 @@ impl Rose {
         self.timers.cancel(Timer::Call(key));
         self.timers.cancel(Timer::Idle(key));
         self.timers.cancel(Timer::Goodbye(key));
-        self.holding.abandon(key, why);
-        self.session_closed(key, why);
+        self.tell_closed(key, why);
+        self.calls.remove(&key);
     }
 
     // --- links ---
@@ -2343,10 +2317,6 @@ impl Rose {
     /// switched across it is held, refused unless a clear is out on it
     /// already.
     fn calls_lost(&mut self, via: Via<port::Num>) {
-        let held: Vec<CallKey> = self.held.keys().filter(|k| k.0 == via).copied().collect();
-        for key in held {
-            self.release(key);
-        }
         self.clears_confirmed.retain(|key, _| key.0 != via);
         let switched: Vec<CallKey> = self.transits.keys().filter(|k| k.0 == via).copied().collect();
         for key in switched {
@@ -2388,7 +2358,6 @@ impl Rose {
         info!(neighbor = %key.0.id, lci = %key.1,
             "ROSE: the neighbor did not confirm a clear before T3 ran out; channel freed");
         let Some(&Transit { other, clearing, .. }) = self.transits.get(&key) else {
-            self.release(key);
             return;
         };
         match clearing {
@@ -2410,8 +2379,9 @@ impl Rose {
 
     fn shutdown(&mut self) {
         for (key, mut served) in std::mem::take(&mut self.calls) {
-            served.session.finish(session::Closed::DaemonShutdown);
-            self.send_on(key.0, &clear(key.1, GOODBYE));
+            for packet in served.shut_down() {
+                self.send_on(key.0, &packet);
+            }
         }
         for (key, transit) in std::mem::take(&mut self.transits) {
             if key < transit.other {
@@ -2451,14 +2421,6 @@ fn log_a_diagnostic(via: Via<port::Num>, body: &PacketBody) {
     if let PacketBody::Diagnostic { code, explanation } = body {
         warn!(neighbor = %via.id, port = %via.port, code, ?explanation,
             "ROSE: the neighbor sent a DIAGNOSTIC packet");
-    }
-}
-
-fn unconfirmed(call: &Call) -> Option<HeldFor> {
-    match call.state() {
-        state::State::AwaitingClearConfirmation => Some(HeldFor::Clearing),
-        state::State::Ready if call.may_be_confirmed_late() => Some(HeldFor::Crossed),
-        _ => None,
     }
 }
 
@@ -2640,7 +2602,8 @@ impl Linked<Neighbor> for Rose {
         self.calls
             .iter()
             .filter(|((asked, _), served)| *asked == via && served.asking())
-            .for_each(|(_, served)| served.session.progress(linked));
+            .filter_map(|(_, served)| served.session())
+            .for_each(|session| session.progress(linked));
         self.out_of_order.remove(&via);
         self.restart(via);
         self.flush(via);
@@ -2662,7 +2625,8 @@ impl Linked<Neighbor> for Rose {
     }
 
     fn uses(&self, via: Via<port::Num>) -> bool {
-        self.calls.keys().chain(self.transits.keys()).any(|key| key.0 == via)
+        let with_a_session = self.served_all().map(|(key, _)| key);
+        with_a_session.chain(self.transits.keys().copied()).any(|key| key.0 == via)
     }
 }
 

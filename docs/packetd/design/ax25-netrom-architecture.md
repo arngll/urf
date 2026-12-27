@@ -3116,7 +3116,11 @@ ended (`Closed::Fault`), remote procedure error with the same
 diagnostic, and the call waits for the confirmation with nobody left to
 tell.  A packet the table answers with a reset is one more error of the
 far end's.  On a call that is over the channel is free, and a packet that
-does not fit is answered with the clear alone.  `on_unreadable` takes a
+does not fit is answered with the clear alone.  `Call::free` makes a call
+in that state for a packet that arrives on a free channel, and
+`Call::refused` makes one in Awaiting Clear Confirmation, whose CLEAR
+REQUEST says that the call failed at this node.  `Call::holds_its_channel`
+says when a call has no more use for its channel.  `on_unreadable` takes a
 packet that names the call's channel and cannot be read (`Unreadable`):
 one of an unknown type and one with no type have rows of their own in the
 table, and a DATA packet with the D bit is DATA to it, which in Data
@@ -3309,7 +3313,7 @@ restarted clears every call on it, as X.25 and the descriptive
 specification (section 3.2) have a restart do and as Linux does
 (`rose_link_rx_restart`): the node ends its calls on that neighbor as a
 link failure, the calls switched across it as a lost link ends them, and
-frees the channels held on it (`Rose::apply_channel_zero`).  One that
+ends those that waited for a confirmation (`Rose::apply_channel_zero`).  One that
 answers or crosses ours comes before any call could be up.  The side
 that asked is the DTE and takes new channels from the top of the
 neighbor's range down (`new_lci`), the side that answered a DTE-originated
@@ -3537,42 +3541,40 @@ but for a call not yet accepted with an alternative left.
 A channel this node has sent a CLEAR REQUEST on is not free until the
 neighbor confirms it or T3 runs out, since the
 confirmation would end whatever call was placed on the channel in the
-meantime: a paired channel a clear has gone to is clearing, and one with a clear out and no pairing, a refusal
-or the other side of a pairing that ended while its clear was out,
-is held, as Linux holds the half route of a pairing whose link went.
-X.25 has a DCE awaiting a clear confirmation drop what else arrives,
-and so does this node on a held channel, and for a CALL REQUEST
-or a second CLEAR REQUEST on a clearing one: no channel has two
-clears out at once, and losing a neighbor's calls sends none to a
-partner with one out already.  The exception is a CLEAR REQUEST that
-crosses this node's own on a held channel.  Either clear may be all
-the neighbor will say of it, since a Linux switch drops a clear that
-reaches the half route it is itself clearing, so the crossing clear
-is confirmed, once.  The channel is still not given to a call this
-node places, for the neighbor may yet confirm the clear it was sent;
-but a CALL REQUEST from the neighbor is taken there, because a link
-delivers in order and a neighbor that calls on the channel has done
-with the clear.
-A call of this node's own that ends because the two clears crossed
-sends no confirmation, and leaves its channel held in the same way: a
-Linux neighbor confirms the clear it was sent even so (R15 of
-linux-ax25-errata.md).  One CLEAR CONFIRMATION is discarded there
-(`Call::may_be_confirmed_late`), and T3 goes on running from when the
-clear was sent.
+meantime.  A paired channel a clear has gone to is clearing.  One with a
+clear out and no pairing has a call in Awaiting Clear Confirmation whose
+user is nobody (`User::Nobody`): a call this node refused, a channel it
+cleared for a packet that did not belong there, the other side of a
+pairing that ended while its clear was out, and a call whose session was
+told at once that it ended for a fault.  That call is in `Rose::calls`
+with those that have a session, and does with each packet what
+`rose::annex_c` says for its state, so while the clear is out everything
+but a CLEAR CONFIRMATION and a CLEAR REQUEST is discarded.  A clearing
+channel also drops a CALL REQUEST and a second CLEAR REQUEST.  No channel
+has two clears out at once, and losing a neighbor's calls sends none to a
+partner with one out already.
+
+A CLEAR REQUEST that crosses this node's own ends the call, and no
+confirmation is sent.  The channel is not given to a call this node
+places yet, because a Linux neighbor confirms the clear it was sent even
+so (R15 of linux-ax25-errata.md).  One CLEAR CONFIRMATION is discarded
+there, and T3 goes on running from when the clear was sent.  A CALL
+REQUEST from the neighbor is taken there, because a link delivers in
+order and a neighbor that calls on the channel has done with the clear.
+Any other packet finds the channel free.
 
 A neighbor may never confirm a clear: Linux drops one for a call it no
 longer has (`rose_unknown_lci`).  Every CLEAR REQUEST this node has out
-on a clearing or held channel is therefore timed by T3, as one of this
-node's own calls is in Awaiting Clear Confirmation, with
-the `rose` block's `t3`.  When T3 runs out the channel is free, and the
+is therefore timed by T3, on a clearing channel as in Awaiting Clear
+Confirmation, with the `rose` block's `t3`.  When T3 runs out the channel is free, and the
 CLEAR REQUEST is not sent again: the descriptive specification has T3
 free the call (section 8), and Linux sends no second CLEAR REQUEST for
 its own calls (section 7.8).  T3 starts when the clear is sent.  It keeps
-running when the pairing ends and the channel is held for the same clear,
+running when the pairing ends before the clear is confirmed,
 and a CLEAR REQUEST from the neighbor that crosses this
 node's does not start it again.  A confirmation, a call the neighbor
-places on a held channel, and the loss or restart of the link each stop
-it.
+places after the clears crossed, and the loss or restart of the link each
+stop it.
 
 When T3 runs out on a clearing channel the pairing is over
 (`Rose::never_confirmed`).  A clear that was forwarded there came from
@@ -3595,24 +3597,22 @@ clear, because a link delivers in order and the neighbor has been sent no
 other.  A call of this node's own in the same state is cleared for it with
 diagnostic 22 (`rose::annex_c`).
 
-Which holds run T3, and what each packet does to a held channel, is
-decided in `rose::held` (`HeldFor`), beside the machine for calls; the
-ROSE thread sets and cancels the timer.  What a packet does to a clearing
+What a packet does to a clearing
 channel is decided in the ROSE thread with the rest of the pairing,
 because it depends on both halves and most packets cross unread.  A call that
-rings an endpoint nobody listens on yet is not answered, and its channel
-is held without T3, because T3 times a CLEAR REQUEST and none has been
-sent; the channel is freed when the neighbor clears the call or places it
-again.
+rings an endpoint nobody listens on yet is not answered.  It stays in
+Deferred Call Acceptance with nobody for its user and no timer until the
+neighbor clears it, a packet that does not fit that state clears it, or
+packetd stops and clears it with the rest.
 
-Each half of a switched call, paired or held, carries a record of the
+Each half of a switched call, paired or with its clear out, carries a record of the
 call (`Switched`): the call's number in the order calls were switched,
 which side the half is, the station at that end, and when the call was
-switched.  The record goes with the half to the next alternative and to
-a held channel.  `Rose::switched_calls` puts the halves of one number
+switched.  The record goes with the half to the next alternative, and
+stays with it until its clear is confirmed.  `Rose::switched_calls` puts the halves of one number
 together, so a call one of whose halves is gone is reported with the
-other alone.  A channel held for a call that was refused without being
-switched has no record.
+other alone.  A call that was refused without being switched has no
+record.
 
 A packet the codec refuses is answered as tables C.1 to C.4 say.  One
 too short to name a channel, one whose general format identifier is
@@ -3620,8 +3620,8 @@ invalid, and one on channel zero of an unknown type or none are
 answered with a DIAGNOSTIC packet on channel zero, diagnostic 38, 40 or
 33, its explanation the first three octets received.  One of an
 unknown type, or with no type, that names a channel is given to the
-call there (`Call::on_unreadable`), clears a free channel with diagnostic
-33 or 38, and is dropped on a channel held for a clear.  A DATA packet
+call there (`Call::on_unreadable`), and clears a free channel with diagnostic
+33 or 38.  A DATA packet
 with the D bit, and an INTERRUPT with too little or too much user data,
 is cleared on a free channel as any other of its type is.  None of
 this applies to a switched call, whose packets are forwarded unread.  A DIAGNOSTIC packet from a neighbor is logged with
@@ -3633,17 +3633,18 @@ answers a packet on a channel in the ready state (table C.3, state
 p1): a CLEAR REQUEST is confirmed, and anything else but a CALL
 REQUEST, a CLEAR CONFIRMATION included, is answered with CLEAR
 REQUEST, local procedure error, diagnostic 20, or 41 for a restart
-packet, the channel held for
-the confirmation like any other this node clears.  On a link not yet
+packet, and the channel has a call in Awaiting Clear Confirmation until
+the neighbor confirms it or T3 runs out.  On a link not yet
 restarted the answer is the RESTART REQUEST, which clears every such
 call at once.  A Linux neighbor that does not route, before
 mod-orphan's 7d6fb7e, answers any packet on a channel it does not know
-with a CLEAR REQUEST, a confirmation included.  Two rules end the
-exchange with such a neighbor.  A clear on a channel this node holds is
-confirmed once and the next dropped.  On a free channel two CLEAR
+with a CLEAR REQUEST, a confirmation included.  A clear of this node's
+ends the exchange with such a neighbor, because the CLEAR REQUEST that
+answers it crosses it and is not confirmed.  A confirmation would not end
+it, so on a free channel two CLEAR
 REQUESTs in a row are confirmed, and the ones after them are dropped
 until another packet comes on the channel or a call is placed on it
-(`Rose::confirm_on_free_channel`).  A neighbor that keeps to X.25 is
+(`Rose::repeats_a_clear`).  A neighbor that keeps to X.25 is
 always answered, because it sends the CLEAR REQUEST of a call once and,
 if the confirmation is late, once more (annex D, R23).
 
@@ -3668,7 +3669,7 @@ a channel; a call not yet accepted is paired and its alternatives
 name neither end; every CLEAR REQUEST not yet answered is on a
 channel clearing or held, so none is paired again before its
 confirmation or the end of T3, and no channel has two out; a channel
-whose clears crossed is confirmed once, and taken again only by the
+whose clears crossed is sent no confirmation of the neighbor's, and is taken again only by the
 neighbor's own call until our clear is answered or T3 runs out; a
 neighbor whose calls are lost, its link gone or its interface restarted, is left no pairing,
 and the partner of each has a clear out by the end of the step or its
@@ -6458,8 +6459,9 @@ a call means depends on how it came:
 - A NET/ROM CONNECT REQUEST is forgotten with the circuit it made, so the
   next one is offered afresh.
 - A ROSE CALL REQUEST leaves its channel in use at the neighbor that sent
-  it.  The channel is held (`Held::Unanswered`) until the neighbor clears
-  it, which is confirmed, or calls on it again, which is a new call.
+  it.  The call stays in Deferred Call Acceptance with nobody to answer it
+  until the neighbor clears it, which is confirmed.  A second CALL REQUEST
+  on the channel does not fit that state, and clears the call.
 - A call over the loopback has nobody to send it again, so its caller is
   told at once that it timed out, as a caller off the air would be in the
   end.

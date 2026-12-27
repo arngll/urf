@@ -843,7 +843,7 @@ fn a_call_of_ours_whose_clears_cross_leaves_its_channel_until_the_neighbor_confi
     assert_eq!(r.heard(), vec![on(first, clear_request(Cause::DteOriginated))]);
     r.sends(&mut rose, &on(first, clear_request(Cause::NumberBusy)));
     assert_eq!(r.heard(), vec![]);
-    assert!(rose.calls.is_empty());
+    assert_eq!(rose.pairings(), 1, "nobody is left on the channel");
 
     let (second, _call) = channel_called(&mut rose);
     assert_eq!(second, lci(2), "R may yet confirm our clear");
@@ -1098,7 +1098,7 @@ fn a_switched_call_whose_clears_cross_frees_each_channel_when_its_own_t3_runs_ou
     step_at(&mut rose, cleared + T3);
     assert_eq!(l.heard(), vec![on(lci(7), PacketBody::ClearConfirmation)]);
     assert_eq!(rose.transits.len(), 0);
-    assert_eq!(rose.held.len(), 1);
+    assert_eq!(rose.calls.len(), 1);
     assert_eq!(rose.deadline(), Some(crossed + T3));
 
     step_at(&mut rose, crossed + T3);
@@ -2590,7 +2590,8 @@ impl super::Rose {
     /// Calls switched through this node, and channels held for a
     /// clear's confirmation.
     pub(crate) fn pairings(&self) -> usize {
-        self.transits.len() + self.held.len()
+        let with_nobody = self.calls.values().filter(|served| served.session().is_none());
+        self.transits.len() + with_nobody.count()
     }
 }
 
@@ -3106,7 +3107,12 @@ fn a_call_given_up_is_cleared_with_the_cause_its_session_gives() {
     let _ = r.heard();
     writer.clear(crate::session::Clear { cause: Cause::RemoteProcedure, diagnostic: 3 }).unwrap();
     let (key, now) = ((r.via, lci(1)), rose.now);
-    let asked = rose.calls[&key].session.attachment().expect("served").asked().unwrap();
+    let asked = rose.calls[&key]
+        .session()
+        .and_then(crate::served::Served::attachment)
+        .expect("served")
+        .asked()
+        .unwrap();
     assert!(rose.step(Picked::Session(key, Ok(asked)), now));
     let cause = Cause::RemoteProcedure;
     let clear = PacketBody::ClearRequest { cause, diagnostic: 3, facilities: bytes::Bytes::new() };
@@ -3175,7 +3181,12 @@ fn a_call_this_end_clears_says_so_with_the_cause_it_gave() {
     let _ = told(&mut reader);
     writer.clear(crate::session::Clear { cause: Cause::RemoteProcedure, diagnostic: 3 }).unwrap();
     let (key, now) = ((r.via, lci(1)), rose.now);
-    let asked = rose.calls[&key].session.attachment().expect("served").asked().unwrap();
+    let asked = rose.calls[&key]
+        .session()
+        .and_then(crate::served::Served::attachment)
+        .expect("served")
+        .asked()
+        .unwrap();
     assert!(rose.step(Picked::Session(key, Ok(asked)), now));
     r.sends(&mut rose, &on(lci(1), PacketBody::ClearConfirmation));
     let closed = crate::session::Closed::Cleared {
@@ -3343,12 +3354,12 @@ fn the_end_of_a_link_let_go_frees_the_channels_whose_clears_were_never_confirmed
             },
         ),
     );
-    assert_eq!(rose.held.len(), 1, "the refusal's clear is out");
+    assert_eq!(rose.calls.len(), 1, "the refusal's clear is out");
     assert!(rose.step(Picked::Nothing, start));
     assert!(rose.step(Picked::Nothing, start + Duration::from_secs(300)));
     l.link.send_closed(crate::session::Closed::Normal);
     assert!(rose.step(Picked::Nothing, start + Duration::from_secs(300)));
-    assert!(rose.held.is_empty());
+    assert!(rose.calls.is_empty());
 }
 
 fn call_on_with_user_data(channel: u16, user_data: &[u8]) -> Packet {

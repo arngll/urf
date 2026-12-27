@@ -57,9 +57,13 @@
 \* has a DCE awaiting a clear confirmation drop the rest, and this
 \* node drops everything else that arrives on either, a CALL REQUEST
 \* included, and sends no second clear on a channel that has one out;
-\* but a CLEAR REQUEST crossing this node's on a held channel is
-\* confirmed once, and the channel is crossed: the neighbor may never
-\* confirm the clear it was sent, and its CALL REQUEST there is taken.
+\* but a CLEAR REQUEST crossing this node's on a held channel ends the
+\* call there, nothing being sent, and the channel is crossed: the
+\* neighbor may never confirm the clear it was sent, and its CALL REQUEST
+\* there is taken.  Another CLEAR REQUEST on a crossed channel is
+\* confirmed as on a free one.  Anything else but a CLEAR CONFIRMATION
+\* clears a crossed channel again, which is rose_call.tla's Unfit and is
+\* taken for dropped here.
 \* A neighbor may drop the clear on any channel, clearing or held, crossed
 \* or not, as a Linux node drops one for a call it no longer has; the
 \* channel is then unconfirmed, and stays so if its pairing ends and it is
@@ -242,7 +246,7 @@ Switch(s, ch, t, ch2) ==
 \* A CALL REQUEST on a free channel, refused: no route, a call
 \* looping back, no link to be had, or no free channel; or a packet
 \* for no call, a CLEAR CONFIRMATION included, cleared as not valid on a
-\* free channel (clear_free_channel).  The channel is held until the
+\* free channel (drive_channel).  The channel is held until the
 \* refusal is confirmed.
 Refuse(s, ch) ==
     /\ ch \in Free(s)
@@ -380,7 +384,7 @@ NetRefusal(s, ch) ==
 \* stays free; or it is dropped, which the code does with one that
 \* follows two it has confirmed there, so that a neighbor that answers
 \* each confirmation with a clear is not answered for ever
-\* (confirm_on_free_channel).  The model does not count them.
+\* (repeats_a_clear).  The model does not count them.
 ClearOnFree(s, ch) ==
     /\ ch \in Free(s)
     /\ Sent(s, ch, "ClearConfirmation") \/ UNCHANGED out
@@ -389,8 +393,14 @@ ClearOnFree(s, ch) ==
 Crosses(s, ch) ==
     LET k == KeyOf(s, ch) IN
     /\ k \in held \ crossed
-    /\ Sent(s, ch, "ClearConfirmation")
     /\ crossed' = crossed \cup {k}
+    /\ UNCHANGED <<pair, up, out, clearing, held, trying, alts, looped>>
+
+\* Another CLEAR REQUEST where the clears crossed is confirmed; one that
+\* is dropped, as on a free channel, is Ignored.
+ClearOnCrossed(s, ch) ==
+    /\ KeyOf(s, ch) \in crossed
+    /\ Sent(s, ch, "ClearConfirmation")
     /\ UNCHANGED <<pair, up, clearing, held, trying, alts, looped>>
 
 CallOnCrossed(s, ch) ==
@@ -624,6 +634,7 @@ Starts ==
                                  \/ LoopOnPaired(s, ch)
                                  \/ \E kind \in Kinds: Forward(s, ch, kind)
                                  \/ ClearOnFree(s, ch)
+                                 \/ ClearOnCrossed(s, ch)
                                  \/ \E kind \in Kinds: Ignored(s, ch, kind)
              \/ \E s \in Sides: LinkUp(s) /\ refused' = NoKey /\ landed' = NoKey /\ crossing' = "None"
              \/ \E s \in Sides: Unmark(s) /\ refused' = NoKey /\ landed' = NoKey /\ crossing' = "None"

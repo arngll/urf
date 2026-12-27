@@ -434,6 +434,17 @@ impl Call {
         Self::new(lci, params, State::DeferredCallAcceptance)
     }
 
+    pub fn refused(lci: Lci, cause: Cause, diagnostic: u8, params: Params) -> (Self, Effects) {
+        let mut call = Self::incoming(lci, params);
+        let mut out = Effects::default();
+        call.request_clear(cause, diagnostic, call.failed_here(), &mut out);
+        (call, out)
+    }
+
+    pub fn free(lci: Lci, params: Params) -> Self {
+        Self::new(lci, params, State::Ready)
+    }
+
     fn new(lci: Lci, params: Params, state: State) -> Self {
         let window =
             Unacknowledged::new(Mod8, params.window.into()).expect("a window is one to seven");
@@ -497,7 +508,11 @@ impl Call {
         self.state == State::Ready
     }
 
-    pub fn may_be_confirmed_late(&self) -> bool {
+    pub fn holds_its_channel(&self) -> bool {
+        self.state != State::Ready || self.may_be_confirmed_late()
+    }
+
+    fn may_be_confirmed_late(&self) -> bool {
         self.crossed == Some(Crossed::Clears)
     }
 
@@ -598,10 +613,14 @@ impl Call {
         let mut facilities = Bytes::new();
         if self.state != State::Ready {
             out.tell(Indication::Closed(Closed::Fault { diagnostic }));
-            facilities = self.params.cleared_at.map(|at| at.encode().into()).unwrap_or_default();
+            facilities = self.failed_here();
         }
         self.clearing = None;
         self.request_clear(Cause::LocalProcedure, diagnostic, facilities, out);
+    }
+
+    fn failed_here(&self) -> Bytes {
+        self.params.cleared_at.map(|at| at.encode().into()).unwrap_or_default()
     }
 
     fn request_clear(
