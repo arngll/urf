@@ -27,7 +27,6 @@ messagesd-client.workspace = true
 smtp-proto.workspace = true
 tokio.workspace = true
 urf.workspace = true
-urf-config.workspace = true
 urf-mail.workspace = true
 userd-client.workspace = true
 winnow.workspace = true
@@ -40,5 +39,6 @@ strum.workspace = true
 testkit = { workspace = true, features = ["services"] }
 tokio = { workspace = true, features = ["test-util"] }
 urf = { workspace = true, features = ["test-util"] }
+urf-config.workspace = true
 urf-mail = { workspace = true, features = ["test-util"] }
 userd = { workspace = true, features = ["test-util"] }

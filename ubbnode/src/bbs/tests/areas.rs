@@ -43,8 +43,7 @@ pub(super) fn station_with_mail() -> Served {
 }
 
 pub(super) fn ui_of(messagesd: &Served, call: &str) -> TextUi {
-    let config = BbsConfig { gateway: Some(Gateway { bbs: None }), ..BbsConfig::default() };
-    TestBbs { config, ..TestBbs::over(messagesd.clone()) }.ui(call)
+    TestBbs::over(messagesd.clone()).ui(call)
 }
 
 #[tokio::test]

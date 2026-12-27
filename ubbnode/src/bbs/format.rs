@@ -107,7 +107,6 @@ pub(super) fn unread(why: &ServiceError, command: Command<'_>) -> Result<BString
         ServiceError::Killed(name) => Ok(said_of(name, "has been killed.")),
         ServiceError::Unsent(why) => Ok(unsent(why)),
         ServiceError::Messagesd(why) => refused(why, command),
-        ServiceError::Userd(e) => Err(store_error(e)),
     }
 }
 

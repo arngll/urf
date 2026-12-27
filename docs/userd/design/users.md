@@ -576,16 +576,18 @@ whose home BBS the gateway carries is held to the rule too, however the caller
 sends it.  If `userd` does not answer when the home BBS is needed, a caller
 who has proved nothing cannot send the message then: a proposal is deferred,
 and a message is refused with that reason.
-The BBS asks it as soon as the address is known, before it takes the body,
-and gives the caller the reason if the answer is no.  Nothing is stored.
-The BBS has filled in the addressee's home BBS by then, so mail to somebody
-whose home BBS the gateway carries is held to the rule too, and so is a file
-that the caller sends to their own area with `DDU`.
+
+The BBS asks `messagesd` with `Address` as soon as the address is known,
+before it takes the body, and gives the caller the reason if the answer is no.
+Nothing is stored.  A file that the caller sends to their own area with `DDU`
+is held to the rule as a message is.
+
 In `ubbnode` the answer can change during a session, because a telnet
 caller who proves the callsign with `PASSWORD` at the node may send to the
 Internet from then on.  SMTP and the web's mail form take messages only
-from a caller who has logged in, so they have nothing to ask.  A news
-article cannot be addressed to the Internet at all.
+from a caller who has logged in, so every message of theirs is from a caller
+who has proved the callsign.  A news article cannot be addressed to the
+Internet at all.
 
 A forwarding partner is not held to this rule.  What a partner forwards
 was entered at another station, and it is routed whatever its address.  A

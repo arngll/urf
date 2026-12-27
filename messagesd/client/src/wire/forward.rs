@@ -11,13 +11,14 @@ use urf_forward::session::TxEntry;
 use urf_mail::caller::NotProved;
 use urf_mail::message::{self, NotSendable};
 use urf_mail::{Attachment, Caller, Delivery};
+use userd_client::profile::Source;
 
 use super::{
     count, delivered, destination, failed_after, ids, kind, read_addressee, read_bbs, read_bid,
     read_count, read_delivered, read_destination, read_failed, read_ids, read_kind,
     read_originator, read_partner,
 };
-use crate::delivery::{Accepted, Unsent};
+use crate::delivery::{Accepted, Addressed, Unsent};
 use crate::forward::{
     Called, Decision, HousekeepingResult, Partner, Queued, Queuing, Rejection, Unsendable,
 };
@@ -134,6 +135,58 @@ fn read_unsent(unsent: v1::Unsent) -> Result<Unsent, Malformed> {
         Why::NoArea(to) => NotSendable::NoArea(read_addressee("no_area", &to)?).into(),
         Why::NotProved(v1::NotProved {}) => NotProved.into(),
         Why::Unanswered(v1::Unanswered {}) => Unsent::Unanswered,
+    })
+}
+
+pub(crate) fn address(
+    asker: Caller,
+    msg_type: message::Type,
+    dst: &message::Destination,
+) -> v1::AddressRequest {
+    v1::AddressRequest {
+        caller: caller(asker).into(),
+        r#type: kind(msg_type).into(),
+        dst: Some(destination(dst)),
+    }
+}
+
+pub fn read_address(
+    request: v1::AddressRequest,
+) -> Result<(Caller, message::Type, message::Destination), Malformed> {
+    let caller = read_caller(request.caller())?;
+    Ok((caller, read_kind(request.r#type())?, read_destination(request.dst)?))
+}
+
+pub fn addressed(answer: Result<Addressed, Unsent>) -> v1::AddressReply {
+    use v1::address_reply::Answer;
+    let answer = match answer {
+        Ok(Addressed { dst, home }) => {
+            let home = home.map(|home| match home {
+                Source::Profile => v1::HomeSource::Profile.into(),
+                Source::WhitePages => v1::HomeSource::WhitePages.into(),
+            });
+            Answer::Addressed(v1::Addressed { dst: Some(destination(&dst)), home })
+        }
+        Err(why) => Answer::Unsent(unsent(&why)),
+    };
+    v1::AddressReply { answer: Some(answer) }
+}
+
+pub(crate) fn read_addressed(
+    reply: v1::AddressReply,
+) -> Result<Result<Addressed, Unsent>, Malformed> {
+    use v1::address_reply::Answer;
+    Ok(match reply.answer.ok_or_else(|| Malformed::absent("answer"))? {
+        Answer::Addressed(addressed) => {
+            let home = match addressed.home.map(|_| addressed.home()) {
+                None => None,
+                Some(v1::HomeSource::Unspecified) => return Err(Malformed::absent("home")),
+                Some(v1::HomeSource::Profile) => Some(Source::Profile),
+                Some(v1::HomeSource::WhitePages) => Some(Source::WhitePages),
+            };
+            Ok(Addressed { dst: read_destination(addressed.dst)?, home })
+        }
+        Answer::Unsent(why) => Err(read_unsent(why)?),
     })
 }
 

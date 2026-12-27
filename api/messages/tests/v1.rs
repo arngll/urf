@@ -221,6 +221,28 @@ fn a_proposal() -> v1::ProposedMessage {
 }
 
 #[test]
+fn a_question_about_an_address_and_its_answer_round_trip() {
+    use v1::address_reply::Answer;
+    let dst = || a_delivery().dst;
+    round_trip(&v1::AddressRequest {
+        caller: v1::Caller::Unproved.into(),
+        r#type: v1::MessageType::Personal.into(),
+        dst: dst(),
+    });
+    let unsent = v1::Unsent { why: Some(v1::unsent::Why::NotProved(v1::NotProved {})) };
+    for answer in [
+        Answer::Addressed(v1::Addressed { dst: dst(), home: None }),
+        Answer::Addressed(v1::Addressed {
+            dst: dst(),
+            home: Some(v1::HomeSource::WhitePages.into()),
+        }),
+        Answer::Unsent(unsent),
+    ] {
+        round_trip(&v1::AddressReply { answer: Some(answer) });
+    }
+}
+
+#[test]
 fn a_message_submitted_or_received_is_answered_with_what_became_of_it() {
     use v1::unsent::Why;
     use v1::verdict::Verdict;

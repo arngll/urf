@@ -164,8 +164,9 @@ came with.
 
 The BBS fills in the `@BBS` when the message is begun, as LinBPQ's
 `DecodeSendParams` does.  When SEND, SR or SC names a personal recipient
-with no `@`, the BBS asks `userd` the same question, uses the home BBS in
-the answer, and tells the sender where the answer came from:
+with no `@`, the BBS asks `messagesd` with `Address`, which looks up the home
+BBS by the same function as routing does.  The BBS uses the home BBS in the
+answer, and tells the sender where the answer came from:
 "Address @X added from HomeBBS" or "from WP".  The message then travels
 with its home BBS, so every BBS on the way routes it the same way.  If
 no home BBS is known here, the message is proposed to a partner with the

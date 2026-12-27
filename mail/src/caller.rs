@@ -18,10 +18,6 @@ impl Caller {
             Self::Unproved => false,
         }
     }
-
-    pub fn may_send_to_the_internet(self) -> Result<(), NotProved> {
-        if self.is_believed() { Ok(()) } else { Err(NotProved) }
-    }
 }
 
 #[cfg(test)]

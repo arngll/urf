@@ -288,10 +288,13 @@ The sender of a message composed here is told why it is refused, where a
 partner gets the answer of a filter.  Mail is kept by callsign, so
 `messagesd` also refuses a personal message that was composed here to an
 address with an SSID, such as `K1ABC-7`.  It would be filed in an area of
-that name, which K1ABC never sees.  `Destination::may_be_sent` decides both
-for a message composed here.  The BBS and the SMTP server ask it as well, as
+that name, which K1ABC never sees.  `Address` gives the same answers when there
+is no message yet.  The request has the caller, the kind of message and the
+address, and the reply has the address with the home BBS filled in, or the
+reason why the message cannot be sent.  The BBS and the SMTP server ask it as
 soon as they have the address, so that the sender is told before typing the
-message or sending its text.  A message that a partner forwards, or that
+message or sending its text.  `Routes::addressed` decides both requests, and no
+program decides any of this itself.  A message that a partner forwards, or that
 comes through the gateway, is taken whatever its addressee, because its
 sender is at another station and cannot be asked for another one.
 

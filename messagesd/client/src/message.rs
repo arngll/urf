@@ -17,7 +17,7 @@ use urf_mail::message;
 use urf_mail::{Attachment, Caller, Delivery};
 use userd_client::auth::{Role, Roles};
 
-use crate::delivery::Accepted;
+use crate::delivery::{Accepted, Addressed, Unsent};
 use crate::forward::Rejection;
 use crate::wire;
 use crate::{Error, Refusal};
@@ -160,6 +160,18 @@ impl Handle {
             queue: Service::new(calls.clone(), queue, wire::failed),
             calls,
         }
+    }
+
+    pub async fn address(
+        &self,
+        caller: Caller,
+        kind: message::Type,
+        dst: &message::Destination,
+    ) -> Result<Result<Addressed, Unsent>, Error> {
+        let request = wire::forward::address(caller, kind, dst);
+        let reply =
+            self.messages.ask(|mut client| async move { client.address(request).await }).await?;
+        wire::replied(wire::forward::read_addressed(reply))
     }
 
     pub async fn submit(&self, caller: Caller, delivery: Delivery) -> Result<Accepted, Rejection> {

@@ -213,6 +213,10 @@ impl ForwardTask {
 
     async fn process(&mut self, cmd: Command) {
         match cmd {
+            Command::Address { caller, kind, dst, reply } => {
+                let routes = self.forwarding.routes();
+                let _ = reply.send(routes.addressed(caller, kind, dst, &self.profiles).await);
+            }
             Command::Submit { caller, delivery, reply } => {
                 let _ = reply.send(self.submit(caller, delivery).await);
             }

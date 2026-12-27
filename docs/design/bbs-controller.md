@@ -166,8 +166,8 @@ for everything else, and "older than ten days" should not depend on the
 clock of the program that asked.
 
 `Submit` refuses a message to an Internet address when the station has
-no gateway, with a reason of its own.  The SMTP server also refuses such
-a recipient itself, at `RCPT TO`, before there is a message to submit.
+no gateway, with a reason of its own.  `Address` gives the same answer before
+there is a message to submit, and the SMTP server asks it at `RCPT TO`.
 
 ### userd: a user's change is one request
 

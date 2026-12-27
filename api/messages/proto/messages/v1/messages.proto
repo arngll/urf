@@ -9,6 +9,7 @@ import "google/protobuf/duration.proto";
 import "google/protobuf/timestamp.proto";
 
 service Messages {
+  rpc Address(AddressRequest) returns (AddressReply);
   rpc Submit(SubmitRequest) returns (SubmitReply);
   rpc GetHeader(GetHeaderRequest) returns (GetHeaderReply);
   rpc FindHeader(FindHeaderRequest) returns (FindHeaderReply);
@@ -230,6 +231,30 @@ enum Caller {
   CALLER_OVER_THE_AIR = 1;
   CALLER_PROVED = 2;
   CALLER_UNPROVED = 3;
+}
+
+message AddressRequest {
+  Caller caller = 1;
+  MessageType type = 2;
+  Destination dst = 3;
+}
+
+message AddressReply {
+  oneof answer {
+    Addressed addressed = 1;
+    Unsent unsent = 2;
+  }
+}
+
+message Addressed {
+  Destination dst = 1;
+  optional HomeSource home = 2;
+}
+
+enum HomeSource {
+  HOME_SOURCE_UNSPECIFIED = 0;
+  HOME_SOURCE_PROFILE = 1;
+  HOME_SOURCE_WHITE_PAGES = 2;
 }
 
 message SubmitRequest {

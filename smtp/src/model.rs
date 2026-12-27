@@ -133,7 +133,7 @@ impl Model {
             Op::Rcpt(i) => match &mut self.transaction {
                 Some((_, to)) => {
                     to.push(destination(*i));
-                    vec![reply("250 OK")]
+                    vec![Response::AskRecipient(destination(*i)), reply("250 OK")]
                 }
                 None => vec![reply("503 Bad sequence of commands")],
             },
@@ -257,7 +257,7 @@ impl Model {
 
 fn run(ops: &[(Op, bool)]) -> Result<(), TestCaseError> {
     let node = "N7LEM".parse::<station::Id>().unwrap();
-    let mut session = Session::new(node, false);
+    let mut session = Session::new(node);
     let mut model = Model { mode: Mode::Command, transaction: None, login: None };
     prop_assert_eq!(session.on_connect(), "220 N7LEM ubb SMTP Service Ready");
     for (op, proves) in ops {
@@ -265,6 +265,10 @@ fn run(ops: &[(Op, bool)]) -> Result<(), TestCaseError> {
         if let Some(Response::VerifyAuth { operator, .. }) = said.last() {
             let operator = *operator;
             said.push(reply(session.confirm_auth(proves.then_some(&operator))));
+        }
+        if let Some(Response::AskRecipient(dst)) = said.last() {
+            let dst = dst.clone();
+            said.push(reply(&session.answer_recipient(dst, Ok(()))));
         }
         let expected = model.step(op, *proves);
         prop_assert_eq!(&said, &expected, "after {:?}", op);

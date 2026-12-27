@@ -39,6 +39,7 @@ pub(crate) enum Response {
         password: String,
     },
     RefuseAuth,
+    AskRecipient(message::Destination),
     /// Store a complete message.
     StoreMessage {
         from: station::Callsign,
@@ -59,12 +60,11 @@ pub(crate) struct Session {
     node_id: station::Id,
     /// Authenticated callsign (None until AUTH succeeds).
     authenticated_call: Option<station::Callsign>,
-    isp_gateway: bool,
 }
 
 impl Session {
-    pub(crate) fn new(node_id: station::Id, isp_gateway: bool) -> Self {
-        Self { state: State::Init, node_id, authenticated_call: None, isp_gateway }
+    pub(crate) fn new(node_id: station::Id) -> Self {
+        Self { state: State::Init, node_id, authenticated_call: None }
     }
 
     /// Get the current state.
@@ -211,30 +211,40 @@ impl Session {
         }
     }
 
-    fn rcpt(&mut self, address: &str) -> Vec<Response> {
-        let dst = match recipient(address, &self.node_id, self.isp_gateway) {
-            Ok(dst) => dst,
-            Err(refused) => return vec![Response::Reply(refused)],
-        };
-        match std::mem::replace(&mut self.state, State::Ready) {
-            State::MailFrom(from) => {
-                self.state = State::RcptTo { from, to: vec![dst] };
-                vec![Response::Reply("250 OK".into())]
-            }
-            State::RcptTo { from, to } if to.len() == MOST_COPIES => {
-                self.state = State::RcptTo { from, to };
+    fn rcpt(&self, address: &str) -> Vec<Response> {
+        match &self.state {
+            State::RcptTo { to, .. } if to.len() == MOST_COPIES => {
                 vec![Response::Reply("452 Too many recipients".into())]
             }
+            State::MailFrom(_) | State::RcptTo { .. } => match recipient(address, &self.node_id) {
+                Ok(dst) => vec![Response::AskRecipient(dst)],
+                Err(refused) => vec![Response::Reply(refused)],
+            },
+            State::Init
+            | State::Ready
+            | State::AuthUser
+            | State::AuthPass(_)
+            | State::Data { .. } => vec![Response::Reply("503 Bad sequence of commands".into())],
+        }
+    }
+
+    pub(crate) fn answer_recipient(
+        &mut self,
+        dst: message::Destination,
+        answer: Result<(), String>,
+    ) -> String {
+        if let Err(refused) = answer {
+            return refused;
+        }
+        self.state = match std::mem::replace(&mut self.state, State::Ready) {
+            State::MailFrom(from) => State::RcptTo { from, to: vec![dst] },
             State::RcptTo { from, mut to } => {
                 to.push(dst);
-                self.state = State::RcptTo { from, to };
-                vec![Response::Reply("250 OK".into())]
+                State::RcptTo { from, to }
             }
-            other => {
-                self.state = other;
-                vec![Response::Reply("503 Bad sequence of commands".into())]
-            }
-        }
+            other => other,
+        };
+        "250 OK".to_owned()
     }
 
     fn handle_auth_user(&mut self, line: &[u8]) -> Vec<Response> {
@@ -308,11 +318,7 @@ impl Session {
     }
 }
 
-fn recipient(
-    address: &str,
-    node_id: &station::Id,
-    isp_gateway: bool,
-) -> Result<message::Destination, String> {
+fn recipient(address: &str, node_id: &station::Id) -> Result<message::Destination, String> {
     let mut input = address;
     let slash: Result<&str, ContextError> = Caseless("smtp/").parse_next(&mut input);
     let dst = match slash {
@@ -329,16 +335,21 @@ fn recipient(
         }
         email @ message::Destination::Email(_) => email,
     };
-    dst.may_be_sent(message::Type::Personal).map_err(|e| format!("553 {e}"))?;
-    match dst {
-        message::Destination::Email(_) if !isp_gateway => {
-            Err("550 Internet mail is not configured on this BBS".to_owned())
-        }
+    Ok(match dst {
         message::Destination::Station { to, at: Some(at) } if at.is_at_bbs(node_id.operator()) => {
-            Ok(message::Destination::Station { to, at: None })
+            message::Destination::Station { to, at: None }
         }
-        dst => Ok(dst),
-    }
+        dst => dst,
+    })
+}
+
+fn refusal(why: &Unsent) -> String {
+    let code = match why {
+        Unsent::NotSendable(_) => 553,
+        Unsent::NoGateway | Unsent::NotProved(_) => 550,
+        Unsent::Unanswered => 451,
+    };
+    format!("{code} {why}")
 }
 
 // --- Server wiring ---
@@ -357,17 +368,19 @@ use winnow::error::ContextError;
 use winnow::prelude::*;
 
 use urf::station;
-use urf_mail::message;
+use urf_mail::{Caller, message};
 
 use internet_utils::MOST_COPIES;
 use internet_utils::serve::Error;
 use internet_utils::serve::Lines;
 use internet_utils::wire::IncomingMessage;
 use messagesd_client::LARGEST;
+use messagesd_client::delivery::Unsent;
 use userd_client::{Checked, PasswordLogin, auth};
 
 const SILENCE: Duration = Duration::from_secs(300);
 const TOO_LARGE: &str = "552 Message exceeds maximum size";
+const NOT_DONE: &str = "451 Requested action aborted: local error in processing";
 
 pub fn unavailable(node_id: &station::Id) -> String {
     format!("421 {node_id} Service not available, closing transmission channel")
@@ -387,14 +400,13 @@ pub async fn serve<S>(
     auth: &auth::AuthService,
     node_id: &station::Id,
     messages: &messagesd_client::message::Handle,
-    isp_gateway: bool,
 ) -> Result<(), Error>
 where
     S: AsyncRead + AsyncWrite + Unpin,
 {
     let mut conn = Connection {
         lines: Lines::new(stream, SILENCE),
-        session: Session::new(*node_id, isp_gateway),
+        session: Session::new(*node_id),
         password_login: PasswordLogin::new(auth.clone(), "SMTP"),
         node_id,
         messages,
@@ -453,6 +465,11 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Connection<'_, S> {
                     let next = self.password_login.refuse().await;
                     return self.refuse_login(next).await;
                 }
+                Response::AskRecipient(dst) => {
+                    let answer = self.may_be_sent_to(dst).await;
+                    let answer = self.session.answer_recipient(dst.clone(), answer);
+                    self.lines.line(&answer).await?;
+                }
                 Response::StoreMessage { from, to, message_id, subject, body, attachments } => {
                     log::debug!("SMTP: message from {from} to {to:?} subject={subject:?}");
                     let received_at = self.clock.now();
@@ -488,6 +505,17 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Connection<'_, S> {
         Ok(ControlFlow::Continue(()))
     }
 
+    async fn may_be_sent_to(&self, dst: &message::Destination) -> Result<(), String> {
+        match self.messages.address(Caller::Proved, message::Type::Personal, dst).await {
+            Ok(Ok(_)) => Ok(()),
+            Ok(Err(why)) => Err(refusal(&why)),
+            Err(e) => {
+                log::error!("SMTP: asking about the recipient {:?}: {e}", dst.to_bstring());
+                Err(NOT_DONE.to_owned())
+            }
+        }
+    }
+
     async fn refuse_login(&mut self, next: ControlFlow<()>) -> Result<ControlFlow<()>, Error> {
         if next.is_break() {
             self.lines.line(&too_many_failed(self.node_id)).await?;
@@ -510,7 +538,7 @@ async fn store_all(
             Err(e) if e.is_too_large() => return TOO_LARGE,
             Err(e) => {
                 log::error!("SMTP: failed to store the message to {recipient:?}: {e}");
-                answer = "451 Requested action aborted: local error in processing";
+                answer = NOT_DONE;
             }
         }
     }
@@ -533,7 +561,7 @@ mod tests {
         let (server, mut client) = tokio::io::duplex(4096);
         let node_id = "N7LEM".parse::<station::Id>().unwrap();
         let served = tokio::spawn(async move {
-            serve(server, &ts.users.auth, &node_id, &ts.messagesd.messages, false).await.is_ok()
+            serve(server, &ts.users.auth, &node_id, &ts.messagesd.messages).await.is_ok()
         });
         client.write_all(b"QUIT\r\n").await.unwrap();
         let mut said = String::new();
@@ -552,7 +580,7 @@ mod tests {
         let (near, mut client) = tokio::io::duplex(4096);
         client.write_all(b"QUIT\r\n").await.unwrap();
         let near = tokio::io::BufWriter::new(near);
-        serve(near, &ts.users.auth, &ts.my_id, &ts.messagesd.messages, false).await.unwrap();
+        serve(near, &ts.users.auth, &ts.my_id, &ts.messagesd.messages).await.unwrap();
         let mut said = String::new();
         client.read_to_string(&mut said).await.unwrap();
         assert_eq!(said, "220 N7LEM ubb SMTP Service Ready\r\n221 N7LEM closing connection\r\n");
@@ -564,7 +592,7 @@ mod tests {
         let (near, mut client) = tokio::io::duplex(4096);
         client.write_all(commands.as_bytes()).await.unwrap();
         let start = tokio::time::Instant::now();
-        let served = serve(near, &ts.users.auth, &ts.my_id, &ts.messagesd.messages, false);
+        let served = serve(near, &ts.users.auth, &ts.my_id, &ts.messagesd.messages);
         tokio::time::timeout(std::time::Duration::from_secs(3600), served)
             .await
             .expect("the server gives the client up")
@@ -596,9 +624,7 @@ mod tests {
         client.write_all(b"AUTH LOGIN\r\nRzRLTFg=\r\naHVudGVyMg==\r\nNOOP\r\n").await.unwrap();
         let asked = tokio::time::Instant::now();
         let messages = messagesd::test_util::served().client.messages;
-        serve(near, &users.auth, &urf::station::testing::id("N7LEM"), &messages, false)
-            .await
-            .unwrap();
+        serve(near, &users.auth, &urf::station::testing::id("N7LEM"), &messages).await.unwrap();
         assert_eq!(asked.elapsed(), std::time::Duration::from_secs(5));
         let mut said = String::new();
         tokio::io::AsyncReadExt::read_to_string(&mut client, &mut said).await.unwrap();
@@ -624,7 +650,7 @@ mod tests {
         let login = format!("AUTH LOGIN {}\r\n{}\r\n", b64(name.as_bytes()), b64(b"wrong"));
         client.write_all((login.repeat(count) + then).as_bytes()).await.unwrap();
         let start = tokio::time::Instant::now();
-        serve(near, &ts.users.auth, &ts.my_id, &ts.messagesd.messages, false).await.unwrap();
+        serve(near, &ts.users.auth, &ts.my_id, &ts.messagesd.messages).await.unwrap();
         let mut said = String::new();
         client.read_to_string(&mut said).await.unwrap();
         (said, start.elapsed())
@@ -678,7 +704,7 @@ mod tests {
         let (near, mut client) = tokio::io::duplex(4096);
         client.write_all(b"AUTH LOGIN\r\nSzFBQkM=\r\naHVudGVyMg==\r\nNOOP\r\n").await.unwrap();
         let messages = messagesd::test_util::served().client.messages;
-        serve(near, &away, &urf::station::testing::id("N7LEM"), &messages, false).await.unwrap();
+        serve(near, &away, &urf::station::testing::id("N7LEM"), &messages).await.unwrap();
         let mut said = String::new();
         client.read_to_string(&mut said).await.unwrap();
         assert_eq!(
@@ -707,7 +733,7 @@ mod tests {
         ]
         .concat();
         let (near, mut client) = tokio::io::duplex(4096);
-        let server = serve(near, &ts.users.auth, &ts.my_id, &ts.messagesd.messages, false);
+        let server = serve(near, &ts.users.auth, &ts.my_id, &ts.messagesd.messages);
         let client = async move {
             client.write_all(&commands).await.unwrap();
             let mut said = String::new();
@@ -747,7 +773,7 @@ mod tests {
         ] {
             let mut session = authenticated();
             for line in ["MAIL FROM:<sysop@n7lem>", "RCPT TO:<w1aw@n7lem>", "DATA"] {
-                session.process_line(line);
+                rcpt(&mut session, line);
             }
             session.process_line(&[b"Subject: ", written].concat());
             session.process_line("");
@@ -778,7 +804,7 @@ mod tests {
         let (stream, _peer) = tokio::io::duplex(4096);
         let mut conn = Connection {
             lines: Lines::new(stream, SILENCE),
-            session: Session::new(ts.my_id, false),
+            session: Session::new(ts.my_id),
             password_login: PasswordLogin::new(ts.users.auth.clone(), "SMTP"),
             node_id: &ts.my_id,
             messages: &ts.messagesd.messages,
@@ -929,7 +955,7 @@ mod tests {
     fn a_dot_among_blanks_is_text_and_does_not_end_the_message() {
         let mut session = authenticated();
         for line in ["MAIL FROM:<sysop@n7lem>", "RCPT TO:<w1aw@n7lem>", "DATA"] {
-            session.process_line(line);
+            rcpt(&mut session, line);
         }
         for line in ["Subject: Dots", "", "Above", " .", "Below"] {
             assert_eq!(session.process_line(line), Vec::new(), "{line:?}");
@@ -978,7 +1004,7 @@ mod tests {
             clock: urf::time::Clock::fixed(jiff::Timestamp::constant(1_700_000_000, 0)),
         };
         for line in ["MAIL FROM:<sysop@n7lem>", "RCPT TO:<w1aw@n7lem>", "RCPT TO:<W1AW@n7lem>"] {
-            assert_eq!(conn.session.process_line(line), reply("250 OK"), "{line}");
+            assert_eq!(rcpt(&mut conn.session, line), reply("250 OK"), "{line}");
         }
         for line in ["DATA", "Subject: Once", "", "A message", "."] {
             let actions = conn.session.process_line(line);
@@ -1000,7 +1026,7 @@ mod tests {
     }
 
     fn connected() -> Session {
-        let mut session = Session::new("N7LEM".parse::<station::Id>().unwrap(), false);
+        let mut session = Session::new("N7LEM".parse::<station::Id>().unwrap());
         session.on_connect();
         session.process_line("EHLO test");
         session
@@ -1018,16 +1044,22 @@ mod tests {
         session
     }
 
+    fn rcpt(session: &mut Session, line: &str) -> Vec<Response> {
+        let said = session.process_line(line);
+        let [Response::AskRecipient(dst)] = said.as_slice() else { return said };
+        reply(&session.answer_recipient(dst.clone(), Ok(())))
+    }
+
     #[test]
     fn the_greeting_names_the_node() {
-        let mut session = Session::new("N7LEM".parse::<station::Id>().unwrap(), false);
+        let mut session = Session::new("N7LEM".parse::<station::Id>().unwrap());
         assert_eq!(session.on_connect(), "220 N7LEM ubb SMTP Service Ready");
     }
 
     #[test]
     fn ehlo_gives_the_largest_size_and_offers_auth_login_in_any_case() {
         for hello in ["EHLO client.local", "ehlo client.local", "HELO client.local"] {
-            let mut session = Session::new("N7LEM".parse::<station::Id>().unwrap(), false);
+            let mut session = Session::new("N7LEM".parse::<station::Id>().unwrap());
             session.on_connect();
             assert_eq!(
                 session.process_line(hello),
@@ -1129,7 +1161,7 @@ mod tests {
             reply("553 N7LEM is not your callsign")
         );
         assert_eq!(session.process_line("MAIL FROM:<Sysop@n7lem>"), reply("250 OK"));
-        session.process_line("RCPT TO:<vk2dot@n7lem>");
+        rcpt(&mut session, "RCPT TO:<vk2dot@n7lem>");
         session.process_line("DATA");
         session.process_line("Subject: Test");
         session.process_line("");
@@ -1163,8 +1195,8 @@ mod tests {
     fn recipients_accumulate_until_data() {
         let mut session = authenticated();
         assert_eq!(session.process_line("MAIL FROM:<sysop@n7lem>"), reply("250 OK"));
-        assert_eq!(session.process_line("RCPT TO:<vk2dot@n7lem>"), reply("250 OK"));
-        assert_eq!(session.process_line("RCPT TO:<w1aw@n7lem>"), reply("250 OK"));
+        assert_eq!(rcpt(&mut session, "RCPT TO:<vk2dot@n7lem>"), reply("250 OK"));
+        assert_eq!(rcpt(&mut session, "RCPT TO:<w1aw@n7lem>"), reply("250 OK"));
         assert_eq!(
             session.state,
             State::RcptTo {
@@ -1183,9 +1215,9 @@ mod tests {
         session.process_line("MAIL FROM:<sysop@n7lem>");
         for number in 0..100 {
             let recipient = format!("RCPT TO:<k{number}@n7lem>");
-            assert_eq!(session.process_line(&recipient), reply("250 OK"), "{recipient}");
+            assert_eq!(rcpt(&mut session, &recipient), reply("250 OK"), "{recipient}");
         }
-        assert_eq!(session.process_line("RCPT TO:<w1aw@n7lem>"), reply("452 Too many recipients"));
+        assert_eq!(rcpt(&mut session, "RCPT TO:<w1aw@n7lem>"), reply("452 Too many recipients"));
         session.process_line("DATA");
         let stored = session.process_line(".");
         let [Response::StoreMessage { to, .. }] = stored.as_slice() else { panic!("{stored:?}") };
@@ -1197,13 +1229,13 @@ mod tests {
     fn a_message_one_octet_over_the_largest_size_is_552_and_the_next_is_accepted() {
         let mut session = authenticated();
         for line in ["MAIL FROM:<sysop@n7lem>", "RCPT TO:<w1aw@n7lem>", "DATA"] {
-            session.process_line(line);
+            rcpt(&mut session, line);
         }
         assert_eq!(session.process_line(&vec![b'a'; 67_108_863]), Vec::new());
         assert_eq!(session.process_line("more"), Vec::new());
         assert_eq!(session.process_line("."), reply("552 Message exceeds maximum size"));
         for line in ["MAIL FROM:<sysop@n7lem>", "RCPT TO:<w1aw@n7lem>", "DATA", "", "Short"] {
-            session.process_line(line);
+            rcpt(&mut session, line);
         }
         assert_eq!(
             session.process_line("."),
@@ -1234,15 +1266,15 @@ mod tests {
         let node = "N7LEM".parse::<station::Id>().unwrap();
         let email = |text: &str| message::Destination::Email(text.parse().unwrap());
         let station = urf_mail::message::testing::station;
-        assert_eq!(recipient("vk2dot@n7lem", &node, false), Ok(station("VK2DOT", "")));
-        assert_eq!(recipient("vk2dot@n7lem.ampr.org", &node, false), Ok(station("VK2DOT", "")));
-        assert_eq!(recipient("w1aw@w1aw.noam", &node, false), Ok(station("W1AW", "W1AW.NOAM")));
+        assert_eq!(recipient("vk2dot@n7lem", &node), Ok(station("VK2DOT", "")));
+        assert_eq!(recipient("vk2dot@n7lem.ampr.org", &node), Ok(station("VK2DOT", "")));
+        assert_eq!(recipient("w1aw@w1aw.noam", &node), Ok(station("W1AW", "W1AW.NOAM")));
         assert_eq!(
-            recipient("smtp/John.Doe@Example.com", &node, true),
+            recipient("smtp/John.Doe@Example.com", &node),
             Ok(email("John.Doe@Example.com"))
         );
         assert_eq!(
-            recipient("smtp/nobody", &node, true),
+            recipient("smtp/nobody", &node),
             Err("553 \"nobody\" is not an email address".to_owned())
         );
     }
@@ -1251,16 +1283,13 @@ mod tests {
     fn a_recipient_with_octets_in_hex_is_the_word_of_those_octets() {
         let node = "N7LEM".parse::<station::Id>().unwrap();
         let station = urf_mail::message::testing::station;
+        assert_eq!(recipient("m%DCller@n7lem", &node), Ok(station(b"M\xDCLLER".as_slice(), "")));
         assert_eq!(
-            recipient("m%DCller@n7lem", &node, false),
-            Ok(station(b"M\xDCLLER".as_slice(), ""))
-        );
-        assert_eq!(
-            recipient("m%c3%bcller@w1aw.noam", &node, false),
+            recipient("m%c3%bcller@w1aw.noam", &node),
             Ok(station("MüLLER".as_bytes(), "W1AW.NOAM"))
         );
         assert_eq!(
-            recipient("m%zz@n7lem", &node, false),
+            recipient("m%zz@n7lem", &node),
             Err(r#"553 "m%zz@n7lem" is not an addressee"#.to_owned())
         );
     }
@@ -1269,12 +1298,12 @@ mod tests {
     fn a_recipient_that_is_not_one_word_is_553() {
         let node = "N7LEM".parse::<station::Id>().unwrap();
         assert_eq!(
-            recipient("all\rk 1@n7lem", &node, false),
+            recipient("all\rk 1@n7lem", &node),
             Err(r#"553 "all\rk 1@n7lem" is not an addressee"#.to_owned())
         );
-        assert_eq!(recipient("", &node, false), Err(r#"553 "" is not an addressee"#.to_owned()));
+        assert_eq!(recipient("", &node), Err(r#"553 "" is not an addressee"#.to_owned()));
         assert_eq!(
-            recipient("k1abc@w1\u{1b}aw", &node, false),
+            recipient("k1abc@w1\u{1b}aw", &node),
             Err(r#"553 "k1abc@w1\x1baw" is not an addressee"#.to_owned())
         );
     }
@@ -1283,38 +1312,50 @@ mod tests {
     fn a_bbs_named_by_this_stations_callsign_is_this_one_whatever_the_ssid() {
         let node = "N7LEM-1".parse::<station::Id>().unwrap();
         let station = urf_mail::message::testing::station;
-        assert_eq!(recipient("vk2dot@n7lem", &node, false), Ok(station("VK2DOT", "")));
-        assert_eq!(recipient("vk2dot@n7lem-1", &node, false), Ok(station("VK2DOT", "")));
-        assert_eq!(recipient("vk2dot@n7lem.ampr.org", &node, false), Ok(station("VK2DOT", "")));
-        assert_eq!(recipient("w1aw@w1aw-1", &node, false), Ok(station("W1AW", "W1AW-1")));
+        assert_eq!(recipient("vk2dot@n7lem", &node), Ok(station("VK2DOT", "")));
+        assert_eq!(recipient("vk2dot@n7lem-1", &node), Ok(station("VK2DOT", "")));
+        assert_eq!(recipient("vk2dot@n7lem.ampr.org", &node), Ok(station("VK2DOT", "")));
+        assert_eq!(recipient("w1aw@w1aw-1", &node), Ok(station("W1AW", "W1AW-1")));
     }
 
-    #[test]
-    fn a_recipient_with_an_ssid_is_553() {
-        let node = "N7LEM-1".parse::<station::Id>().unwrap();
-        let refused = Err(r#"553 Mail goes to a callsign, and "K1ABC-7" has an SSID"#.to_owned());
-        for address in ["k1abc-7@n7lem", "K1ABC-7", "k1abc-7@w1aw"] {
-            assert_eq!(recipient(address, &node, false), refused, "{address}");
+    #[tokio::test]
+    async fn a_recipient_that_messagesd_refuses_is_refused_with_its_reason() {
+        use tokio::io::AsyncReadExt;
+        let (ts, _cancel) = testkit::messagesd::spawn_station();
+        let (stream, mut client) = tokio::io::duplex(4096);
+        let mut conn = Connection {
+            lines: Lines::new(stream, SILENCE),
+            session: authenticated(),
+            password_login: PasswordLogin::new(ts.users.auth.clone(), "SMTP"),
+            node_id: &ts.my_id,
+            messages: &ts.messagesd.messages,
+            clock: urf::time::Clock::system(),
+        };
+        for line in [
+            "MAIL FROM:<sysop@n7lem>",
+            "RCPT TO:<k1abc-7@n7lem>",
+            "RCPT TO:<k1abc-7@w1aw>",
+            "RCPT TO:<sent@n7lem>",
+            "RCPT TO:<w1aw/4@n7lem>",
+            "RCPT TO:<smtp/John.Doe@Example.com>",
+            "DATA",
+        ] {
+            let actions = conn.session.process_line(line);
+            assert_eq!(conn.execute(&actions).await.unwrap(), ControlFlow::Continue(()));
         }
-    }
+        drop(conn);
 
-    #[test]
-    fn a_recipient_that_no_area_can_be_named_for_is_553() {
-        let node = "N7LEM-1".parse::<station::Id>().unwrap();
-        for (address, name) in [("sent@n7lem", "SENT"), ("w1aw/4@n7lem", "W1AW/4")] {
-            let refused =
-                format!("553 Mail cannot go to \"{name}\", because no area can have that name");
-            assert_eq!(recipient(address, &node, false), Err(refused), "{address}");
-        }
-    }
-
-    #[test]
-    fn an_email_recipient_needs_the_isp_gateway() {
-        let mut session = authenticated();
-        session.process_line("MAIL FROM:<sysop@n7lem>");
+        let mut said = String::new();
+        client.read_to_string(&mut said).await.unwrap();
         assert_eq!(
-            session.process_line("RCPT TO:<smtp/John.Doe@Example.com>"),
-            reply("550 Internet mail is not configured on this BBS")
+            said,
+            "250 OK\r\n\
+             553 Mail goes to a callsign, and \"K1ABC-7\" has an SSID\r\n\
+             553 Mail goes to a callsign, and \"K1ABC-7\" has an SSID\r\n\
+             553 Mail cannot go to \"SENT\", because no area can have that name\r\n\
+             553 Mail cannot go to \"W1AW/4\", because no area can have that name\r\n\
+             550 Internet mail is not configured on this BBS\r\n\
+             503 Bad sequence of commands\r\n"
         );
     }
 
@@ -1322,7 +1363,7 @@ mod tests {
     fn rcpt_and_data_out_of_order_are_503() {
         let mut session = authenticated();
         assert_eq!(
-            session.process_line("RCPT TO:<vk2dot@n7lem>"),
+            rcpt(&mut session, "RCPT TO:<vk2dot@n7lem>"),
             reply("503 Bad sequence of commands")
         );
         assert_eq!(session.process_line("DATA"), reply("503 Bad sequence of commands"));
@@ -1332,7 +1373,7 @@ mod tests {
     fn the_body_is_collected_silently_and_stored_at_the_dot() {
         let mut session = authenticated();
         session.process_line("MAIL FROM:<sysop@n7lem>");
-        session.process_line("RCPT TO:<vk2dot@n7lem>");
+        rcpt(&mut session, "RCPT TO:<vk2dot@n7lem>");
         assert_eq!(
             session.process_line("DATA"),
             reply("354 Start mail input; end with <CRLF>.<CRLF>")
@@ -1358,7 +1399,7 @@ mod tests {
     fn a_mime_message_stores_its_text_part() {
         let mut session = authenticated();
         session.process_line("MAIL FROM:<sysop@n7lem>");
-        session.process_line("RCPT TO:<vk2dot@n7lem>");
+        rcpt(&mut session, "RCPT TO:<vk2dot@n7lem>");
         session.process_line("DATA");
         for line in [
             "Subject: Report",
@@ -1417,7 +1458,7 @@ mod tests {
     fn a_leading_double_dot_is_one_dot() {
         let mut session = authenticated();
         session.process_line("MAIL FROM:<sysop@n7lem>");
-        session.process_line("RCPT TO:<dst@n7lem>");
+        rcpt(&mut session, "RCPT TO:<dst@n7lem>");
         session.process_line("DATA");
         session.process_line("Subject: Dots");
         session.process_line("");

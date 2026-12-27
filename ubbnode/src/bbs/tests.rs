@@ -41,9 +41,14 @@ pub(super) struct TestBbs {
 
 impl TestBbs {
     pub(super) fn new() -> Self {
+        Self::beside(None)
+    }
+
+    fn beside(gateway: Option<Gateway>) -> Self {
         let users = userd::test_util::served().client;
         let station = messagesd::Station {
             mail: mail_with_w1aw(),
+            gateway,
             users: users.clone(),
             ..messagesd::test_util::station(&urf::station::testing::id("N7LEM"))
         };
@@ -1156,7 +1161,7 @@ async fn the_sid_a_forward_session_announces_is_one_we_recognize() {
 #[tokio::test]
 async fn operator_calls_the_talk_service_and_names_no_port() {
     let talk = urf::station::testing::id("N7LEM-6");
-    let config = BbsConfig { operator: Some(talk), ..BbsConfig::default() };
+    let config = BbsConfig { operator: Some(talk) };
     let t = TestBbs::configured(config);
     let mut ui = t.ui("N7LEM");
     assert_eq!(
@@ -1206,8 +1211,7 @@ const NOT_PROVED: &str =
     "*** You have not proved who you are, so you may not send mail to the Internet\n";
 
 fn with_isp_gateway() -> TestBbs {
-    let gateway = Gateway { bbs: message::At::new("ampr.org") };
-    TestBbs::configured(BbsConfig { gateway: Some(gateway), ..BbsConfig::default() })
+    TestBbs::beside(Some(Gateway { bbs: message::At::new("ampr.org") }))
 }
 
 #[tokio::test]

@@ -136,6 +136,15 @@ impl v1::messages_server::Messages for Messages {
     type ListStream = Pin<Box<dyn Stream<Item = Result<v1::Entry, Status>> + Send>>;
     type ListBulletinsStream = Pin<Box<dyn Stream<Item = Result<v1::Header, Status>> + Send>>;
 
+    async fn address(
+        &self,
+        request: Request<v1::AddressRequest>,
+    ) -> Result<Response<v1::AddressReply>, Status> {
+        let (caller, kind, dst) = well_formed(wire::forward::read_address(request.into_inner()))?;
+        let answer = self.forward.address(caller, kind, dst).await.map_err(|e| refused(&e))?;
+        Ok(Response::new(wire::forward::addressed(answer)))
+    }
+
     async fn submit(
         &self,
         request: Request<v1::SubmitRequest>,

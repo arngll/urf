@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: ISC
 
 use bytes::Bytes;
-use messagesd_client::delivery::{Accepted, Unsent};
+use messagesd_client::delivery::{Accepted, Addressed, Unsent};
 use messagesd_client::forward::{Decision, Rejection};
 use messagesd_client::message::{MessageContent, Requester, Scope};
 use messagesd_client::{Error, Refusal};
 use urf::station;
 use urf_forward::fbb::proposal::{self, Proposal};
 use urf_mail::message::{self, Selection};
-use urf_mail::{Caller, Delivery, octets, prefixed};
+use urf_mail::{Caller, Delivery, prefixed};
 use userd_client::profile;
 
 use super::BbsConfig;
@@ -204,34 +204,13 @@ impl Bbs {
         kind: message::Type,
         dst: message::Destination,
     ) -> Result<(message::Destination, Option<Placed>), ServiceError> {
-        let (dst, placed) = self.placed(kind, dst).await?;
-        dst.may_be_sent(kind).map_err(Unsent::from)?;
-        match &self.config.gateway {
-            Some(gateway) => gateway.admits(caller, &dst).map_err(Unsent::from)?,
-            None if matches!(dst, message::Destination::Email(_)) => {
-                return Err(Unsent::NoGateway.into());
-            }
-            None => {}
-        }
+        let Addressed { dst, home } = self.mail.messages.address(caller, kind, &dst).await??;
+        let at = match &dst {
+            message::Destination::Station { at, .. } => at.clone(),
+            message::Destination::Email(_) => None,
+        };
+        let placed = home.zip(at).map(|(from, at)| Placed { at, from });
         Ok((dst, placed))
-    }
-
-    async fn placed(
-        &self,
-        kind: message::Type,
-        dst: message::Destination,
-    ) -> Result<(message::Destination, Option<Placed>), userd_client::Error> {
-        let message::Destination::Station { to, at: None } = &dst else { return Ok((dst, None)) };
-        let addressee = octets::parse::<station::Id>(to);
-        let Some(station) = addressee.filter(|_| kind == message::Type::Personal) else {
-            return Ok((dst, None));
-        };
-        let Some(home) = self.mail.profiles.home_bbs(station.operator()).await? else {
-            return Ok((dst, None));
-        };
-        let placed = Placed { at: home.value, from: home.source };
-        let to = to.clone();
-        Ok((message::Destination::Station { to, at: Some(placed.at.clone()) }, Some(placed)))
     }
 
     pub(super) async fn store(
@@ -309,8 +288,6 @@ pub(super) enum ServiceError {
     Unsent(#[from] Unsent),
     #[error(transparent)]
     Messagesd(#[from] Error),
-    #[error(transparent)]
-    Userd(#[from] userd_client::Error),
 }
 
 /// A message being composed, as SEND began it.

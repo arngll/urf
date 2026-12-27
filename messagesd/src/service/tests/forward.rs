@@ -10,7 +10,7 @@ use bytes::Bytes;
 use futures_util::future::{BoxFuture, FutureExt};
 use messages_api::v1;
 use messagesd_client::Client;
-use messagesd_client::delivery::Accepted;
+use messagesd_client::delivery::{Accepted, Addressed};
 use messagesd_client::forward::session::Ledger;
 use messagesd_client::forward::{
     Called, Decision, Handle, Partner, Queued, Queuing, Rejection, internet_gateway,
@@ -506,6 +506,50 @@ async fn a_message_submitted_is_stored_with_the_home_bbs_of_its_addressee() {
     assert_eq!(kept.dst, urf_mail::message::testing::station("K1ABC", "AMPR.ORG"));
     let waiting = client.messages.pending_for_remote(&internet_gateway()).await.unwrap();
     assert_eq!(waiting, [message::Id(1)]);
+}
+
+#[tokio::test]
+async fn whether_a_caller_may_send_is_answered_before_there_is_a_message() {
+    let Served { client, .. } = with_a_user_at_the_gateways_bbs().await;
+    let station = urf_mail::message::testing::station;
+    let personal = message::Type::Personal;
+    let address = async |caller, dst: message::Destination| {
+        client.messages.address(caller, personal, &dst).await.unwrap()
+    };
+
+    let from = Some(userd_client::profile::Source::WhitePages);
+    let home = Addressed { dst: station("K1ABC", "AMPR.ORG"), home: from };
+    assert_eq!(address(Caller::Proved, station("K1ABC", "")).await, Ok(home));
+    let as_written = Addressed { dst: station("K1ABC", "GB7XYZ"), home: None };
+    assert_eq!(address(Caller::Unproved, as_written.dst.clone()).await, Ok(as_written));
+
+    for (dst, why) in [
+        (station("K1ABC", ""), NOT_PROVED),
+        (station("VK2DOT", "AMPR.ORG"), NOT_PROVED),
+        (station("K1ABC-7", ""), "Mail goes to a callsign, and \"K1ABC-7\" has an SSID"),
+        (station("SENT", ""), "Mail cannot go to \"SENT\", because no area can have that name"),
+    ] {
+        assert_eq!(address(Caller::Unproved, dst).await.unwrap_err().to_string(), why);
+    }
+    assert_eq!(client.messages.message_count().await.unwrap(), 0);
+}
+
+#[test]
+fn a_malformed_question_about_an_address_is_refused_with_the_field_at_fault() {
+    let Raw { runtime, channel } = raw(socket());
+    let mut messages = v1::messages_client::MessagesClient::new(channel);
+    let whole = || v1::AddressRequest {
+        caller: v1::Caller::Proved.into(),
+        r#type: v1::MessageType::Personal.into(),
+        dst: None,
+    };
+    for (malformed, why) in [
+        (v1::AddressRequest { caller: 0, ..whole() }, "caller: is absent"),
+        (v1::AddressRequest { r#type: 0, ..whole() }, "type: is absent"),
+        (whole(), "dst: is absent"),
+    ] {
+        assert_eq!(refused(runtime.block_on(messages.address(Request::new(malformed)))), why);
+    }
 }
 
 #[tokio::test]
