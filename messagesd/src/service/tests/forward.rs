@@ -158,7 +158,7 @@ async fn assert_the_second_partner_is_chosen_once_it_has_carried_two(at: &str) {
     messages.enqueue_for_remotes(first, vec![n7lem], super::NOW).unwrap();
     for _ in 0..2 {
         let queue = forward.tx_queue(&n7lem).await.unwrap();
-        Ledger::open(&queue).close(&forward, &n7lem, Completion::Complete).await;
+        Ledger::open(&queue).close(&forward, &n7lem, Completion::Complete).await.unwrap();
     }
 
     let next = stored("Next");

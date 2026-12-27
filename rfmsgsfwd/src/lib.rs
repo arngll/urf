@@ -6,6 +6,7 @@ mod script;
 mod session;
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use jiff::Timestamp;
 use rand::rngs::StdRng;
@@ -15,6 +16,7 @@ use messagesd_client::forward::Handle;
 use messagesd_client::forward::session::CircuitLink;
 use messagesd_client::forward::session::Completion;
 use messagesd_client::forward::session::Ledger;
+use messagesd_client::forward::session::Link;
 use messagesd_client::forward::session::finish;
 use urf::packetd::Protocol;
 use urf::station;
@@ -25,13 +27,15 @@ use urf_forward::fbb::BBS_IDLE_TIME;
 
 use script::{Script, parse_script};
 
+const TELL_WITHIN: Duration = Duration::from_secs(2);
+
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
     #[error("asking messagesd what to send: {0}")]
     Queue(#[from] messagesd_client::Error),
     #[error("the connect script calls {call:?}: {why}")]
     FirstCall { call: String, why: station::Error },
-    #[error("stopped before the forward was over")]
+    #[error("stopped before the forward was over, and messagesd could not be told")]
     Stopped,
 }
 
@@ -58,11 +62,17 @@ impl Forward {
         let mut ledger = Ledger::open(&tx_queue);
         log::info!("Forward[{remote}]: connecting to {dst} ({} messages queued)", tx_queue.len());
         let connecting = stopping.run_until_cancelled(packet.connect(endpoint));
-        let circuit = match connecting.await.ok_or(Error::Stopped)? {
+        let Some(connected) = connecting.await else {
+            log::info!("Forward[{remote}]: stopping; no longer connecting to {dst}");
+            return tell_stopped(&messages, remote, ledger).await;
+        };
+        let circuit = match connected {
             Ok(established) => established.circuit,
             Err(e) => {
                 log::warn!("Forward[{remote}]: connect to {dst} failed: {e}");
-                ledger.close(&messages, remote, Completion::Incomplete).await;
+                if let Err(e) = ledger.close(&messages, remote, Completion::Incomplete).await {
+                    log::warn!("Forward[{remote}]: telling messagesd that it failed: {e}");
+                }
                 return Ok(());
             }
         };
@@ -93,8 +103,10 @@ impl Forward {
         };
         let Some(outcome) = stopping.run_until_cancelled(session).await else {
             log::info!("Forward[{remote}]: stopping; disconnecting from {dst}");
+            link.close().await;
+            let told = tell_stopped(&messages, remote, ledger).await;
             link.hang_up().await;
-            return Err(Error::Stopped);
+            return told;
         };
         match finish(&messages, remote, &mut link, ledger, outcome).await {
             Ok(_) => log::info!("Forward[{remote}]: session with {dst} complete"),
@@ -103,6 +115,20 @@ impl Forward {
         link.hang_up().await;
         Ok(())
     }
+}
+
+async fn tell_stopped(
+    messages: &Handle,
+    remote: &station::Id,
+    ledger: Ledger,
+) -> Result<(), Error> {
+    let telling = ledger.close(messages, remote, Completion::Incomplete);
+    match tokio::time::timeout(TELL_WITHIN, telling).await {
+        Ok(Ok(())) => return Ok(()),
+        Ok(Err(e)) => log::warn!("Forward[{remote}]: telling messagesd that it stopped: {e}"),
+        Err(_) => log::warn!("Forward[{remote}]: messagesd did not answer in {TELL_WITHIN:?}"),
+    }
+    Err(Error::Stopped)
 }
 
 fn first_call(partner: &ForwardRemoteConfig) -> Result<station::Id, Error> {

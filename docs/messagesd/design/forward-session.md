@@ -194,8 +194,10 @@ before, so a program that asks for something while it is being ended is
 refused.  Told to stop without having been quiesced, it answers requests
 until the programs are gone.  Each gets SIGTERM,
 on which it disconnects from its partner in order, and is killed if it is
-still there five seconds later.  No failure is recorded for them, since
-the station's stopping says nothing about the partner.  When `messagesd`
+still there five seconds later.  `messagesd` records no failure for them
+itself, since the station's stopping says nothing about the partner.  A
+program whose requests are still answered confirms the messages whose
+receipts it has, and reports its forward as failed.  When `messagesd`
 is killed or crashes, the station sockets of its programs close, and each
 program stops by itself in the same way
 ([rfmsgsfwd](../../rfmsgsfwd/design/rfmsgsfwd.md)).
@@ -526,6 +528,17 @@ no compressed forwarding.  It calls `hang_up`, which disconnects, after
 waiting up to `HANGUP_WAIT` for the partner to close if `end` is
 `PartnerDisconnects`.  Then it closes the session's `Ledger`.
 
+The `Ledger` has the messages that the partner has answered for and
+`messagesd` has not yet confirmed.  The runner enters every receipt in it
+as soon as it has read the partner's line, before it sends or asks
+anything, and a message leaves it when `messagesd` has answered.  Closing
+the `Ledger` first asks again for the confirmations that are missing, and
+then reports how the session ended.  `rfmsgsfwd` closes it in the same way
+when the call fails and when it is told to stop
+([rfmsgsfwd](../../rfmsgsfwd/design/rfmsgsfwd.md)), so a receipt is not
+lost because the session ended while `messagesd` was being asked.
+Confirming a message a second time changes nothing.
+
 Only `Transition::Done` without an error is the end of the protocol: one
 side said `FQ`, or an MBL session said `B`.  The `Ledger` then
 reports to `messagesd` that the forward was delivered.  A session that
@@ -543,9 +556,10 @@ It carries out each action through a handle:
   too.  The session goes on if the message was stored, if the store
   already holds its BID, or if the filters refuse it, because each
   settles the message.  It ends if the store fails.
-- `MarkForwarded` calls `fwd.confirm_sent(msg_id, remote)`.
-- `MarkRefused` calls `fwd.confirm_sent(msg_id, remote)` too, but is not
-  counted in the session's delivered bytes.
+- `MarkForwarded` has the `Ledger` confirm the message
+  (`fwd.confirm_sent(msg_id, remote)`).
+- `MarkRefused` does so too, but is not counted in the session's delivered
+  bytes.
 - `LeaveQueued` logs a warning, and the message is left out of what the
   session reports (see "Messages with Files").
 - `Error` becomes the runner's own `Error`, and the session ends.
@@ -587,7 +601,8 @@ messages the partner had not acknowledged stay queued.
 2. The partner's next line (its proposals, `FF` or `FQ`) is the receipt,
    and the state machine emits `FwdAction::MarkForwarded { msg_id }` for
    each body sent.
-3. The session runner calls `fwd.confirm_sent(msg_id, remote)`.
+3. The session runner enters the message in the `Ledger`, which calls
+   `fwd.confirm_sent(msg_id, remote)`.
 4. The forward task is asked to confirm the message, and calls
    `messages.confirm_sent(msg_id, &remote, now)`, which updates the
    store.

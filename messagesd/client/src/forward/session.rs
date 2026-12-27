@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: ISC
 
+use std::collections::VecDeque;
+
 use bytes::Bytes;
 use tokio::time::{Duration, Instant};
 
@@ -46,6 +48,7 @@ pub struct Ledger {
     started: tokio::time::Instant,
     sizes: std::collections::HashMap<message::Id, u64>,
     delivered: u64,
+    unconfirmed: VecDeque<message::Id>,
 }
 
 impl Ledger {
@@ -57,30 +60,52 @@ impl Ledger {
                 .map(|entry| (entry.msg_id, entry.proposal.size as u64))
                 .collect(),
             delivered: 0,
+            unconfirmed: VecDeque::new(),
         }
     }
 
     pub fn taken(&mut self, msg_id: message::Id) {
         self.delivered += self.sizes.get(&msg_id).copied().unwrap_or(0);
+        self.unconfirmed.push_back(msg_id);
+    }
+
+    fn refused(&mut self, msg_id: message::Id) {
+        self.unconfirmed.push_back(msg_id);
     }
 
     fn left_queued(&mut self, msg_id: message::Id) {
         self.sizes.remove(&msg_id);
     }
 
-    pub async fn close(self, fwd: &ForwardHandle, remote: &station::Id, completion: Completion) {
-        if self.sizes.is_empty() {
-            return;
+    pub async fn confirm(
+        &mut self,
+        fwd: &ForwardHandle,
+        remote: &station::Id,
+    ) -> Result<(), crate::Error> {
+        while let Some(&msg_id) = self.unconfirmed.front() {
+            fwd.confirm_sent(msg_id, *remote).await?;
+            self.unconfirmed.pop_front();
         }
+        Ok(())
+    }
+
+    pub async fn close(
+        mut self,
+        fwd: &ForwardHandle,
+        remote: &station::Id,
+        completion: Completion,
+    ) -> Result<(), crate::Error> {
         let rtt = self.started.elapsed();
+        self.confirm(fwd, remote).await?;
+        if self.sizes.is_empty() {
+            return Ok(());
+        }
         let outcome = match completion {
             Completion::Complete => Outcome::Delivered { rtt, bytes: self.delivered },
             Completion::Incomplete => Outcome::Failed { rtt },
         };
         let messages = self.sizes.into_keys().collect();
-        if let Err(e) = fwd.session_ended(remote, messages, outcome).await {
-            log::warn!("Forward[{remote}]: telling the forward task how the session ended: {e}");
-        }
+        fwd.session_ended(remote, messages, outcome).await
     }
 }
 
@@ -187,7 +212,9 @@ pub async fn finish<L: Link, E>(
         Err(_) => (End::Disconnect, Completion::Incomplete),
     };
     hang_up(l4, end).await;
-    ledger.close(fwd, remote, completion).await;
+    if let Err(e) = ledger.close(fwd, remote, completion).await {
+        log::warn!("Forward[{remote}]: telling messagesd how the session ended: {e}");
+    }
     outcome
 }
 
@@ -264,12 +291,6 @@ async fn next_data<L: Link>(l4: &mut L) -> Result<Bytes, Gone> {
     }
 }
 
-async fn confirm(fwd: &ForwardHandle, remote: &station::Id, msg_id: message::Id) {
-    if let Err(e) = fwd.confirm_sent(msg_id, *remote).await {
-        log::warn!("Forward[{remote}]: confirming that #{msg_id} was sent: {e}");
-    }
-}
-
 async fn dispatch_fwd_actions<L: Link>(
     fwd: &ForwardHandle,
     actions: Vec<FwdAction>,
@@ -277,25 +298,30 @@ async fn dispatch_fwd_actions<L: Link>(
     l4: &mut L,
     ledger: &mut Ledger,
 ) -> Result<(), Error> {
+    for action in &actions {
+        match action {
+            FwdAction::MarkForwarded { msg_id } => ledger.taken(*msg_id),
+            FwdAction::MarkRefused { msg_id } => ledger.refused(*msg_id),
+            FwdAction::LeaveQueued { msg_id } => ledger.left_queued(*msg_id),
+            FwdAction::Send(_) | FwdAction::StoreMessage(_) | FwdAction::Error(_) => {}
+        }
+    }
     for action in actions {
         match action {
             FwdAction::Send(data) => {
                 l4.send(Bytes::from(data)).await?;
             }
             FwdAction::StoreMessage(delivery) => fwd.store(delivery, remote).await?,
-            FwdAction::MarkForwarded { msg_id } => {
-                ledger.taken(msg_id);
-                confirm(fwd, remote, msg_id).await;
-            }
-            FwdAction::MarkRefused { msg_id } => {
-                confirm(fwd, remote, msg_id).await;
+            FwdAction::MarkForwarded { msg_id } | FwdAction::MarkRefused { msg_id } => {
+                if let Err(e) = ledger.confirm(fwd, remote).await {
+                    log::warn!("Forward[{remote}]: confirming that #{msg_id} was sent: {e}");
+                }
             }
             FwdAction::LeaveQueued { msg_id } => {
                 log::warn!(
                     "Forward[{remote}]: message #{msg_id} stays queued: \
                      its files cannot go in this session"
                 );
-                ledger.left_queued(msg_id);
             }
             FwdAction::Error(e) => return Err(e.into()),
         }
