@@ -673,7 +673,7 @@ mod tests {
         let mut input = vec![0u8; 255 - PAYLOAD_NROOTS];
         let pad = input.len() - data.len();
         input[pad..].copy_from_slice(&block);
-        block.extend(RsCodec::new(PAYLOAD_NROOTS, 0, 1).encode(&input));
+        block.extend(RsCodec::new(PAYLOAD_NROOTS, 0).encode(&input));
         block
     }
 
@@ -686,7 +686,7 @@ mod tests {
             extra in prop::collection::vec(any::<u8>(), 0..8),
             last in 1..=u8::MAX,
         ) {
-            let rs = RsCodec::new(PAYLOAD_NROOTS, 0, 1);
+            let rs = RsCodec::new(PAYLOAD_NROOTS, 0);
             let mut block = payload_block(&data);
             block.extend(&extra);
             block.push(last);
@@ -702,7 +702,7 @@ mod tests {
             data in prop::collection::vec(any::<u8>(), 1..MAX_BLOCK_DATA),
             error in 1..=u8::MAX,
         ) {
-            let rs = RsCodec::new(PAYLOAD_NROOTS, 0, 1);
+            let rs = RsCodec::new(PAYLOAD_NROOTS, 0);
             let mut block = payload_block(&data);
             let sent_zero = block.last() == Some(&0);
             *block.last_mut().unwrap() ^= error;
@@ -724,7 +724,7 @@ mod tests {
             damage in prop::collection::vec((any::<prop::sample::Index>(), any::<u8>()), 0..=16),
             crc in prop_oneof![Just(TrailingCrc::Absent), Just(TrailingCrc::Present)],
         ) {
-            let rs = RsCodec::new(PAYLOAD_NROOTS, 0, 1);
+            let rs = RsCodec::new(PAYLOAD_NROOTS, 0);
             let mut wire = payload_block(&data);
             for (at, error) in damage {
                 let at = at.index(wire.len());

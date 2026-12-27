@@ -45,7 +45,7 @@ impl Code {
     }
 
     fn rs(self) -> RsCodec {
-        RsCodec::new(self.check_symbols, self.first_root, 1)
+        RsCodec::new(self.check_symbols, self.first_root)
     }
 
     fn decode(self, block: &mut [u8; 255]) -> Option<usize> {
@@ -176,7 +176,7 @@ proptest! {
     ) {
         let received: [u8; 255] = received.try_into().unwrap();
         let mut block = received;
-        if let Ok(corrected) = RsCodec::new(check_symbols, first_root, 1).decode(&mut block, fill.clone()) {
+        if let Ok(corrected) = RsCodec::new(check_symbols, first_root).decode(&mut block, fill.clone()) {
             prop_assert!(corrected <= check_symbols / 2);
             prop_assert_eq!(differences(&block, &received), corrected);
             prop_assert!(fill.clone().all(|position| block[position] == received[position]));

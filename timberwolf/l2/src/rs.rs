@@ -310,7 +310,7 @@ mod tests {
     /// the i-th root to the power 254 - p, which is that symbol's term of
     /// the block's polynomial evaluated at the root.
     fn a_lone_symbol_has_the_syndromes_of_its_place((check_symbols, first_root): (usize, u8)) {
-        let rs = RsCodec::new(check_symbols, first_root, 1);
+        let rs = RsCodec::new(check_symbols, first_root);
         for place in 0..255 {
             let symbol = place as u8 + 1;
             let mut block = [0; 255];
@@ -343,7 +343,7 @@ mod tests {
     /// Checks that the generator polynomial has zero syndromes, because the
     /// syndromes are its values at its own roots.
     fn the_generator_has_no_syndrome((check_symbols, first_root): (usize, u8)) {
-        let rs = RsCodec::new(check_symbols, first_root, 1);
+        let rs = RsCodec::new(check_symbols, first_root);
         // generator_polynomial[0] is the constant term, but a block starts
         // with the highest-degree term.
         let generator: Vec<u8> =
@@ -387,7 +387,7 @@ mod tests {
 
         #[test]
         fn every_encoded_block_has_no_syndrome(((check_symbols, first_root), data) in code_and_data()) {
-            let rs = RsCodec::new(check_symbols, first_root, 1);
+            let rs = RsCodec::new(check_symbols, first_root);
             let mut block = [0u8; 255];
             block[..data.len()].copy_from_slice(&data);
             block[255 - check_symbols..].copy_from_slice(&rs.encode(&data));
@@ -396,7 +396,7 @@ mod tests {
     }
 
     fn codewords_are_zero_at_the_generators_roots((check_symbols, first_root): (usize, u8)) {
-        let rs = RsCodec::new(check_symbols, first_root, 1);
+        let rs = RsCodec::new(check_symbols, first_root);
         let k = 255 - check_symbols;
         let full: Vec<u8> = (0..k).map(|i| (i * 7 + 1) as u8).collect();
         let shortened = &full[..13];
@@ -555,7 +555,7 @@ mod tests {
 
     #[test]
     fn a_code_whose_first_root_is_past_alpha_corrects_errors() {
-        let rs = RsCodec::new(16, 2, 1);
+        let rs = RsCodec::new(16, 2);
         let data = [0x3c_u8; 239];
         let mut block = [0u8; 255];
         block[..239].copy_from_slice(&data);
@@ -576,7 +576,7 @@ mod tests {
 
         // The generator polynomial should evaluate to zero at each root.
         for i in 0..16u32 {
-            let root = gf256::GENERATOR.pow(1 + i as u8); // first_root=1, root_step=1
+            let root = gf256::GENERATOR.pow(1 + i as u8); // first_root=1
             let mut val = gf256::new(0);
             for (j, &coeff) in rs.generator_polynomial.iter().enumerate() {
                 val += coeff * root.pow(j as u8);
