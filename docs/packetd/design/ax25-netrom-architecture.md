@@ -2757,7 +2757,10 @@ indications), and the router owns the timers.  Model:
   count, since only one can wait (`rose::state`, below).
 - **T1.**  From a Jacobson/Karels estimate of the round trip
   (`ax25::timer::JacobsonKarels`), never under `min_rto` (a measured
-  round trip of nothing must not make T1 a millisecond), doubled on
+  round trip of nothing must not make T1 a millisecond).  Until a round
+trip is measured T1 is the one the far end's connect request gave, if it
+gave one, and never under `min_rto`, which is the T1 option and so may
+change while the circuit is up.  T1 is doubled on
   each expiry up to 2^4 and `max_rto` (600 s), and reset when a
   round trip is measured again (Karn).  Expiry sends everything unacknowledged again; a
   retransmitted frame's round trip is not measured (Karn).  After N2

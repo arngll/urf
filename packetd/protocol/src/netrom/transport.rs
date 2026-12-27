@@ -360,10 +360,9 @@ pub struct Circuit {
     /// The frame whose round trip is being measured, and since when.
     measuring: Option<(Seq<Mod256>, Instant)>,
     rtt: JacobsonKarels,
-    /// T1 until a round trip is measured: our floor, or the far end's
-    /// T1 where its connect request said one (LinBPQ's, within our
-    /// floor and cap).
-    unmeasured_rto: Duration,
+    /// T1 until a round trip is measured, within our floor and cap: the
+    /// far end's T1 where its connect request said one (LinBPQ's).
+    far_t1: Option<Duration>,
     /// T1 expiries in a row with nothing acknowledged, against N2.
     retries: u8,
     /// T1 expiries since a round trip was last measured: T1 doubles
@@ -408,7 +407,6 @@ impl Circuit {
         params: Params,
     ) -> Self {
         let rtt = JacobsonKarels::new(params.max_rto);
-        let unmeasured_rto = params.min_rto;
         Self {
             local,
             local_node,
@@ -425,7 +423,7 @@ impl Circuit {
             peer_choked: false,
             measuring: None,
             rtt,
-            unmeasured_rto,
+            far_t1: None,
             retries: 0,
             backoff: 0,
             naks: 0,
@@ -473,7 +471,6 @@ impl Circuit {
     ) -> (Self, Asked) {
         let proposed = Window::new(request.window).unwrap_or(params.window);
         let remote = CircuitId::new(header.circuit_index(), header.circuit_id());
-        let unmeasured_rto = far_ends_t1(request).unwrap_or(params.min_rto);
         let mut circuit = Self::new(
             local,
             dialled,
@@ -481,7 +478,7 @@ impl Circuit {
             State::AwaitingAccept { remote, proposed },
             params,
         );
-        circuit.unmeasured_rto = unmeasured_rto;
+        circuit.far_t1 = far_ends_t1(request);
         circuit.may_ask_again = Some(request.user);
         let asked = Asked { node: request.node, user: request.user, window: proposed };
         (circuit, asked)
@@ -1186,7 +1183,8 @@ impl Circuit {
     /// expiry since a round trip was last measured, up to 2^4, and
     /// never over the cap.
     fn rto(&self) -> Duration {
-        let measured = self.rtt.rto().unwrap_or(self.unmeasured_rto).max(self.params.min_rto);
+        let least = self.params.min_rto;
+        let measured = self.rtt.rto().or(self.far_t1).map_or(least, |t1| t1.max(least));
         let doubled = measured * (1u32 << self.backoff.min(4));
         doubled.min(self.params.max_rto)
     }
