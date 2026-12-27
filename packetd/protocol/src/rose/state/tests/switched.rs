@@ -97,6 +97,21 @@ fn a_partner_reset_again_during_a_reset_of_ours_discards_what_is_held_and_sends_
 }
 
 #[test]
+fn a_call_may_be_reset_while_it_carries_data_or_is_resetting_and_not_once_it_is_being_cleared() {
+    let (mut a, _b) = connected();
+    assert!(a.may_be_reset());
+    let _ = a.reset_with_partner(ResetCause::DteOriginated, 0);
+    assert!(a.may_be_reset());
+    let _ = a.on_packet(&reset_confirmation());
+    let _ = a.send_piece(piece(HELD, false));
+    let _ = a.goodbye(Cause::DteOriginated, 0);
+    assert_eq!(a.state(), State::DataTransfer);
+    assert!(!a.may_be_reset());
+    let _ = a.clear(Cause::DteOriginated, 0);
+    assert!(!a.may_be_reset());
+}
+
+#[test]
 fn a_call_whose_unsent_data_is_discarded_sends_none_of_it_when_the_far_end_resets() {
     let (mut a, _b) = connected_with(one_packet_at_a_time());
     let _ = a.send_piece(piece(Bytes::from_static(b"out"), false));

@@ -1016,6 +1016,22 @@ mod rose_calls {
     }
 
     #[tokio::test]
+    async fn a_rose_circuit_asks_for_a_reset_and_is_answered() {
+        let (double, recorder) = Double::recording();
+        recorder.identity_as(identity());
+        let client = client(double).await;
+        let endpoint = bound(&recorder, &client).await;
+        let circuit = endpoint.dial(dial()).await.unwrap().connected().await.unwrap();
+        let writer = circuit.writer();
+        for why in [None, Some(rose::wire::Cause { cause: 0, diagnostic: 9 })] {
+            let answered = async { writer.reset(why).await.unwrap().await.unwrap() };
+            assert_eq!(tokio::time::timeout(WAIT, answered).await, Ok(Ok(())));
+        }
+        let asked = |cause, diagnostic| v1::rose::ResetRequest { cause, diagnostic };
+        assert_eq!(recorder.resets_asked(0), [asked(None, None), asked(Some(0), Some(9))]);
+    }
+
+    #[tokio::test]
     async fn a_rose_call_with_no_circuit_set_is_cleared_with_the_cause_the_test_gives() {
         let (double, recorder) = Double::recording();
         recorder.identity_as(identity());
@@ -1078,6 +1094,28 @@ mod rose_calls {
         let received = tokio::time::timeout(WAIT, circuit.recv()).await.unwrap();
         assert_eq!(received, Received::Reset(rose::wire::Cause { cause: 0x07, diagnostic: 0x01 }));
         let writer = circuit.writer();
+        let writing = writer.write(Bytes::from(vec![0x55; 200]), u32::MAX);
+        assert_eq!(tokio::time::timeout(WAIT, writing).await.unwrap(), Ok(()));
+        let written = until(|| Some(recorder.written(0)).filter(|sent| sent.len() >= 2)).await;
+        assert_eq!(written.iter().map(Bytes::len).collect::<Vec<_>>(), [128, 72]);
+    }
+
+    #[tokio::test]
+    async fn after_a_reset_it_asked_for_a_client_cuts_at_the_largest_packet_the_circuit_takes_now()
+    {
+        let (double, recorder) = Double::recording();
+        recorder.identity_as(identity());
+        recorder.figures_as(Some(Figures::default()));
+        let client = client(double).await;
+        let endpoint = bound(&recorder, &client).await;
+        let circuit = endpoint.dial(dial()).await.unwrap().connected().await.unwrap();
+        recorder.rose_circuits_as(Some(rose::wire::Established {
+            largest_packet: 128,
+            ..established()
+        }));
+        let writer = circuit.writer();
+        let answered = async { writer.reset(None).await.unwrap().await.unwrap() };
+        assert_eq!(tokio::time::timeout(WAIT, answered).await, Ok(Ok(())));
         let writing = writer.write(Bytes::from(vec![0x55; 200]), u32::MAX);
         assert_eq!(tokio::time::timeout(WAIT, writing).await.unwrap(), Ok(()));
         let written = until(|| Some(recorder.written(0)).filter(|sent| sent.len() >= 2)).await;

@@ -177,6 +177,24 @@ fn only_rose_carries_interrupts() {
 }
 
 #[test]
+fn a_circuit_of_any_protocol_may_ask_for_a_reset_and_only_roses_has_a_cause() {
+    let asked = rose::ResetRequest { cause: Some(0), diagnostic: Some(9) };
+    let control = rose::Control { request: Some(rose::control::Request::Reset(asked)) };
+    assert_eq!(control.encode_to_vec(), [0x2A, 4, 0x08, 0, 0x10, 9]);
+    let control =
+        ax25::Control { request: Some(ax25::control::Request::Reset(ax25::ResetRequest {})) };
+    assert_eq!(control.encode_to_vec(), [0x2A, 0]);
+    let resetting = netrom::control_response::Response::Resetting(v1::Resetting {});
+    let answer = netrom::ControlResponse { response: Some(resetting) };
+    assert_eq!(answer.encode_to_vec(), [0x32, 0]);
+    let refused = v1::ResetRefused { reason: v1::reset_refused::Reason::NoReset.into() };
+    let answer = netrom::ControlResponse {
+        response: Some(netrom::control_response::Response::ResetRefused(refused)),
+    };
+    assert_eq!(answer.encode_to_vec(), [0x3A, 2, 0x08, 1]);
+}
+
+#[test]
 fn only_a_netrom_circuit_says_that_the_link_beneath_it_changed() {
     let through = ax25::NeighborLinked::default();
     let told = netrom::AttachEvent { event: Some(netrom::attach_event::Event::Through(through)) };

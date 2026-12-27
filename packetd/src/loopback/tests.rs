@@ -252,18 +252,34 @@ fn a_reset_asked_at_one_end_reaches_the_other_in_order() {
         serve(&listeners, (id("NJ7P"), id("NJ7P-1")), Settings::default()).split();
     let held = ringing(&calls);
     let writes = |octets| to_callee.send(Pid::NoLayer3, Bytes::from_static(octets)).unwrap();
-    let resets = || to_callee.try_ask(Request::Reset { cause, diagnostic }).unwrap();
+    let resets = || to_callee.try_ask(Request::reset(cause, diagnostic)).unwrap();
     writes(b"one");
     resets();
     writes(b"two");
     let (mut callee, _to_caller) = accepted(held).expect("the call is still there").split();
     resets();
     writes(b"three");
-    let reset = Received::Reset(session::Reset::Rose { cause, diagnostic });
+    let reset = Received::Reset(session::Reset::Remote);
     let up = Received::Connected(Established::Loopback);
     for expected in [up, data(b"one"), reset.clone(), data(b"two"), reset, data(b"three")] {
         assert_eq!(told(&mut callee), Some(expected));
     }
+}
+
+#[test]
+fn a_reset_is_answered_and_the_far_end_of_a_rose_call_is_told_its_cause() {
+    use urf::rose::codec::packet::ResetCause;
+    let end = || {
+        let (attachment, session) = session::attach();
+        (End::new::<rose::wire::Setting>(attachment, &[]), session)
+    };
+    let ((mut a, _caller), (mut b, _callee)) = (end(), end());
+    let (cause, diagnostic) = (ResetCause::DteOriginated, 7);
+    let (resetting, mut answer) = session::Resetting::new(cause, diagnostic);
+    assert_eq!(a.passes(&mut b, Request::Reset(resetting)), None);
+    assert_eq!(answer.try_recv(), Ok(Ok(())));
+    let reset = Received::Reset(session::Reset::Rose { cause, diagnostic });
+    assert_eq!(b.unread, [Received::Connected(Established::Loopback), reset]);
 }
 
 #[test]

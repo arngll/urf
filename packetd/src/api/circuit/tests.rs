@@ -782,6 +782,52 @@ async fn a_rose_circuit_carries_interrupts_both_ways_and_answers_each_the_client
     assert_eq!(client.reads().await, AttachEvent::Interrupt(interrupt_data(b"\x03")));
 }
 
+#[tokio::test(start_paused = true)]
+async fn a_circuit_asks_for_a_reset_and_nothing_written_after_it_goes_before_it_is_answered() {
+    let up = rose_up();
+    let mut client = up.attach().await;
+    let why = rose::wire::Cause { cause: 0x80, diagnostic: 9 };
+    client.controls(Control::Reset(Some(why)));
+    client.writes(write("after"));
+    let Request::Reset(asked) = up.asked().await else { panic!("not a reset") };
+    assert_eq!((asked.cause, asked.diagnostic), (ResetCause::Other(0x80), 9));
+    tokio::time::sleep(Duration::from_millis(10)).await;
+    assert!(up.link.requests().is_empty(), "the next waits for the answer");
+    asked.answer(Ok(()));
+    assert_eq!(client.reads().await, AttachEvent::Response(Response::Reset(Ok(()))));
+    assert_eq!(up.asked().await, sent(0xF0, "after"));
+
+    client.controls(Control::Reset(None));
+    let Request::Reset(asked) = up.asked().await else { panic!("not a reset") };
+    assert_eq!((asked.cause, asked.diagnostic), (ResetCause::DteOriginated, 0));
+    asked.answer(Err(ResetRefused::NotReady));
+    let refused = Response::Reset(Err(ResetRefused::NotReady));
+    assert_eq!(client.reads().await, AttachEvent::Response(refused));
+}
+
+async fn is_refused_a_reset<P: Rings>(up: Up<P>) {
+    let mut client = up.attach().await;
+    client.controls(Control::Reset(None));
+    let refused = Response::Reset(Err(ResetRefused::NoReset));
+    assert_eq!(client.reads().await, AttachEvent::Response(refused));
+    assert!(up.link.requests().is_empty());
+}
+
+#[tokio::test]
+async fn a_netrom_circuit_and_an_ax25_one_under_a_pid_have_no_reset_to_ask_for() {
+    is_refused_a_reset::<Netrom>(up(&over_netrom())).await;
+    is_refused_a_reset::<Ax25>(up(&over_ax25(0xCC))).await;
+}
+
+#[tokio::test]
+async fn an_ax25_circuit_that_owns_its_link_asks_the_link_for_a_reset() {
+    for up in [ax25_up(), every_pid_up()] {
+        let client = up.attach().await;
+        client.controls(Control::Reset(None));
+        assert_eq!(up.asked().await, Request::reset(ResetCause::DteOriginated, 0));
+    }
+}
+
 #[tokio::test]
 async fn an_abort_of_a_rose_circuit_gives_the_cause_of_its_clear() {
     let up = rose_up();

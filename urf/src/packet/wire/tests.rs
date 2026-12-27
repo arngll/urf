@@ -481,6 +481,24 @@ fn a_live_option_out_of_range_is_told_apart_from_a_malformed_request() {
     );
 }
 
+#[test]
+fn a_reset_asked_of_a_rose_circuit_has_a_cause_and_a_diagnostic_of_one_octet_each_or_neither() {
+    let asked = |cause, diagnostic| {
+        let request =
+            v1::rose::control::Request::Reset(v1::rose::ResetRequest { cause, diagnostic });
+        Control::<Rose>::try_from(v1::rose::Control { request: Some(request) })
+    };
+    let reset =
+        |cause, diagnostic| Ok(Control::Reset(Some(rose::wire::Cause { cause, diagnostic })));
+    assert_eq!(asked(None, None), Ok(Control::Reset(None)));
+    assert_eq!(asked(Some(0x80), Some(9)), reset(0x80, 9));
+    assert_eq!(asked(Some(0x80), None), reset(0x80, 0));
+    assert_eq!(asked(None, Some(9)), reset(0, 9));
+    let too_large = |field| Err(Unfit::Malformed(Malformed::new(field, "256 is not 0 to 255")));
+    assert_eq!(asked(Some(256), None), too_large("reset.cause"));
+    assert_eq!(asked(None, Some(256)), too_large("reset.diagnostic"));
+}
+
 fn x121() -> v1::rose::Address {
     v1::rose::Address { dnic: "2403".to_owned(), number: "110100".to_owned() }
 }

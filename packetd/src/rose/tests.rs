@@ -2281,7 +2281,7 @@ fn a_call_that_is_reset_resets_the_link_to_its_user_in_order_and_the_call_only_o
     settle(&mut rose);
     assert_eq!(
         asked_of_the_link(&link),
-        vec![text("before"), crate::session::Request::Reset { cause, diagnostic }, text("after")]
+        vec![text("before"), crate::session::Request::reset(cause, diagnostic), text("after")]
     );
     let resets =
         r.heard().into_iter().filter(|sent| matches!(sent.body, PacketBody::ResetRequest { .. }));
@@ -2355,13 +2355,13 @@ fn a_reset_crosses_a_call_from_this_node_to_the_user_on_the_user_port_either_way
     let started_over = Reset::Rose { cause: ResetCause::DteOriginated, diagnostic: 0 };
     assert_eq!(says(&mut rose, &mut caller), Some(Received::Reset(started_over)));
 
-    let asked = Request::Reset { cause: ResetCause::NetworkCongestion, diagnostic: 9 };
-    caller.try_ask(Request::Reset { cause: ResetCause::NetworkCongestion, diagnostic: 9 }).unwrap();
+    let asked = || Request::reset(ResetCause::NetworkCongestion, 9);
+    caller.try_ask(asked()).unwrap();
     let heard = testkit::polled(HEARD_WITHIN, || {
         settle(&mut rose);
         link.requests().try_recv().ok().map(Request::from)
     });
-    assert_eq!(heard, Some(asked));
+    assert_eq!(heard, Some(asked()));
 }
 
 #[test]
@@ -2375,7 +2375,7 @@ fn with_user_link_resets_off_a_reset_of_a_call_to_the_user_port_is_not_passed_to
     assert_eq!(says(&mut rose, &mut caller), Some(link_up()));
 
     let (cause, diagnostic) = (ResetCause::NetworkCongestion, 9);
-    caller.try_ask(Request::Reset { cause, diagnostic }).unwrap();
+    caller.try_ask(Request::reset(cause, diagnostic)).unwrap();
     caller.try_ask(text("after")).unwrap();
     let heard = testkit::polled(HEARD_WITHIN, || {
         settle(&mut rose);
@@ -4480,6 +4480,66 @@ fn a_sessions_interrupt_before_its_call_is_accepted_is_refused_and_not_sent() {
     let refused = Err(urf::rose::wire::InterruptRefused::NotReady);
     assert_eq!(interrupts(&mut rose, &r, b"\x41"), refused);
     assert_eq!(r.heard_octets(), Vec::<Vec<u8>>::new());
+}
+
+fn asks_for_a_reset(
+    rose: &mut super::Rose,
+    r: &Neighbor,
+    diagnostic: u8,
+) -> Result<(), urf::packet::wire::ResetRefused> {
+    let (resetting, mut answer) =
+        crate::session::Resetting::new(ResetCause::DteOriginated, diagnostic);
+    let request = crate::session::Request::Reset(resetting);
+    let now = rose.now;
+    assert!(rose.step(Picked::Session((r.via, lci(1)), Ok(request)), now));
+    answer.try_recv().expect("answered at once")
+}
+
+fn reset_request(diagnostic: u8) -> PacketBody {
+    PacketBody::ResetRequest { cause: ResetCause::DteOriginated, diagnostic }
+}
+
+#[test]
+fn a_session_that_asks_for_a_reset_is_answered_and_is_told_of_none_when_it_is_confirmed() {
+    let (mut rose, r, mut reader) = call_accepted_through_n0r_with(NeighborOptions::default());
+    assert_eq!(asks_for_a_reset(&mut rose, &r, 9), Ok(()));
+    assert_eq!(r.heard(), vec![on(lci(1), reset_request(9))]);
+    r.sends(&mut rose, &on(lci(1), PacketBody::ResetConfirmation));
+    assert_eq!(told(&mut reader), vec![]);
+}
+
+#[test]
+fn a_reset_a_session_asks_for_that_crosses_the_far_ends_is_one_reset_and_the_session_hears_of_none()
+{
+    let (mut rose, r, mut reader) = call_accepted_through_n0r_with(NeighborOptions::default());
+    assert_eq!(asks_for_a_reset(&mut rose, &r, 9), Ok(()));
+    let _ = r.heard();
+    r.sends(&mut rose, &on(lci(1), reset_request(5)));
+    assert_eq!(r.heard(), vec![]);
+    assert_eq!(told(&mut reader), vec![]);
+    assert_eq!(asks_for_a_reset(&mut rose, &r, 7), Ok(()));
+    assert_eq!(r.heard(), vec![on(lci(1), reset_request(7))]);
+}
+
+#[test]
+fn a_reset_asked_for_while_another_is_under_way_is_part_of_it() {
+    let (mut rose, r, _reader) = call_accepted_through_n0r_with(NeighborOptions::default());
+    assert_eq!(asks_for_a_reset(&mut rose, &r, 9), Ok(()));
+    let _ = r.heard();
+    assert_eq!(asks_for_a_reset(&mut rose, &r, 7), Ok(()));
+    assert_eq!(r.heard(), vec![]);
+}
+
+#[test]
+fn a_reset_asked_for_on_a_call_being_cleared_is_refused_and_not_sent() {
+    let (mut rose, r, _reader) = call_accepted_through_n0r_with(NeighborOptions::default());
+    let now = rose.now;
+    let goodbye = crate::session::Request::Disconnect(None);
+    assert!(rose.step(Picked::Session((r.via, lci(1)), Ok(goodbye)), now));
+    let _ = r.heard();
+    let refused = Err(urf::packet::wire::ResetRefused::NotReady);
+    assert_eq!(asks_for_a_reset(&mut rose, &r, 9), refused);
+    assert_eq!(r.heard(), vec![]);
 }
 
 fn an_interrupt_arriving_is_confirmed_and_told_to_the_session(options: NeighborOptions) {

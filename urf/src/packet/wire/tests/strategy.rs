@@ -25,7 +25,9 @@ use crate::packet::calls::{
 use crate::packet::link::{
     Attempt, Framing, Link, Medium, Mode, Modulation, Offers, Port, Reception,
 };
-use crate::packet::wire::{Bounded, Local, OptionRefused, Setting, Settings, State, Via};
+use crate::packet::wire::{
+    Bounded, Local, OptionRefused, ResetRefused, Setting, Settings, State, Via,
+};
 use crate::rose::codec::packet::{InterruptData, Lci};
 use crate::rose::testing::max_calls;
 use crate::station;
@@ -839,6 +841,7 @@ pub(super) fn any_attach_request<P: Sample>() -> impl Strategy<Value = AttachReq
         P::setting().prop_map(Control::Set).boxed(),
         P::setting().prop_map(|setting| Control::Get(setting.name())).boxed(),
         P::clear().prop_map(Control::Disconnect).boxed(),
+        P::clear().prop_map(Control::Reset).boxed(),
     ];
     controls.extend(P::interrupts().into_iter().map(|i| i.prop_map(Control::Interrupt).boxed()));
     let control = Union::new(controls);
@@ -857,6 +860,9 @@ pub(super) fn any_attach_event<P: Sample>() -> impl Strategy<Value = AttachEvent
         P::setting().prop_map(Response::Option).boxed(),
         one_of::<OptionRefused>().prop_map(Response::Refused).boxed(),
         Just(Response::Disconnecting).boxed(),
+        prop_oneof![Just(Ok(())), one_of::<ResetRefused>().prop_map(Err)]
+            .prop_map(Response::Reset)
+            .boxed(),
     ];
     responses
         .extend(P::interrupted().into_iter().map(|i| i.prop_map(Response::Interrupted).boxed()));

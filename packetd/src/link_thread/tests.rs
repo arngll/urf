@@ -2140,7 +2140,7 @@ fn a_link_started_over_after_a_frmr_says_so() {
 
 fn reset_request() -> session::Request {
     let cause = urf::rose::codec::packet::ResetCause::DteOriginated;
-    session::Request::Reset { cause, diagnostic: 0 }
+    session::Request::reset(cause, 0)
 }
 
 #[test]
