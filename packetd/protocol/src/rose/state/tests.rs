@@ -929,9 +929,7 @@ fn an_idle_call_is_cleared_when_asked_for() {
     assert_eq!(cleared.timers.idle, Some(TimerChange::Stop));
 }
 
-/// A clear crossing ours is confirmed, and the call ends as ours.
-#[test]
-fn a_clear_crossing_ours_is_confirmed_and_ends_the_call() {
+fn call_whose_clears_crossed() -> (Call, Effects) {
     let (mut a, _b) = connected();
     let _ = a.clear(Cause::DteOriginated, 0);
     let crossed = a.on_packet(&Packet {
@@ -942,20 +940,41 @@ fn a_clear_crossing_ours_is_confirmed_and_ends_the_call() {
             facilities: Bytes::new(),
         },
     });
+    (a, crossed)
+}
+
+#[test]
+fn a_clear_crossing_ours_ends_the_call_with_nothing_sent_and_t3_still_running() {
+    let (a, crossed) = call_whose_clears_crossed();
     assert_eq!(
         crossed,
         Effects {
-            transmit: vec![Packet { lci: lci(1), body: PacketBody::ClearConfirmation }],
-            timers: Timers {
-                timer: Some(TimerChange::Stop),
-                idle: Some(TimerChange::Stop),
-                goodbye: None
-            },
+            transmit: vec![],
+            timers: Timers { timer: None, idle: Some(TimerChange::Stop), goodbye: None },
             indications: vec![Indication::Closed(CLEARED)],
         }
     );
-    assert_eq!(crossed.transmit[0].encode(), [0x10, 0x01, 0x17]);
     assert!(a.is_closed());
+    assert!(a.may_be_confirmed_late());
+}
+
+#[test]
+fn one_clear_confirmation_after_clears_that_crossed_is_discarded() {
+    let confirmation = Packet { lci: lci(1), body: PacketBody::ClearConfirmation };
+    let (mut a, _) = call_whose_clears_crossed();
+    let timers = Timers { timer: Some(TimerChange::Stop), ..Timers::default() };
+    assert_eq!(a.on_packet(&confirmation), Effects { timers, ..Effects::default() });
+    assert!(!a.may_be_confirmed_late());
+
+    let answered = a.on_packet(&confirmation);
+    assert_eq!(answered.transmit[0].encode(), [0x10, 0x01, 0x13, 0x13, 0x14]);
+}
+
+#[test]
+fn t3_ends_the_wait_for_a_confirmation_after_clears_that_crossed() {
+    let (mut a, _) = call_whose_clears_crossed();
+    assert_eq!(a.timer_expired(), Effects::default());
+    assert!(!a.may_be_confirmed_late());
 }
 
 /// The far end's clear while our reset waits is confirmed and ends
@@ -993,22 +1012,17 @@ fn the_far_ends_clear_during_our_reset_ends_the_call() {
     assert!(a.is_closed());
 }
 
-/// A reset crossing ours is confirmed, and both are back in Data
-/// Transfer.
 #[test]
-fn a_reset_crossing_ours_is_confirmed_into_data_transfer() {
+fn a_reset_crossing_ours_completes_it_with_nothing_sent() {
     let (mut a, _b) =
         connected_with(Params { idle: Some(Duration::from_secs(60)), ..Params::default() });
     let _ = a.on_packet(&Packet { lci: lci(1), body: PacketBody::Rr { nr: seq(5) } });
     assert_eq!(a.state(), State::AwaitingResetConfirmation);
-    let crossed = a.on_packet(&Packet {
-        lci: lci(1),
-        body: PacketBody::ResetRequest { cause: ResetCause::DteOriginated, diagnostic: 0 },
-    });
+    let crossed = a.on_packet(&far_end_reset(ResetCause::DteOriginated, 0));
     assert_eq!(
         crossed,
         Effects {
-            transmit: vec![Packet { lci: lci(1), body: PacketBody::ResetConfirmation }],
+            transmit: vec![],
             timers: Timers {
                 timer: Some(TimerChange::Stop),
                 idle: Some(TimerChange::Start(Duration::from_secs(60))),
@@ -1017,8 +1031,30 @@ fn a_reset_crossing_ours_is_confirmed_into_data_transfer() {
             indications: vec![],
         }
     );
-    assert_eq!(crossed.transmit[0].encode(), [0x10, 0x01, 0x1F]);
     assert_eq!(a.state(), State::DataTransfer);
+}
+
+fn call_whose_resets_crossed() -> Call {
+    let mut call = awaiting_reset_confirmation();
+    let _ = call.on_packet(&far_end_reset(ResetCause::DteOriginated, 0));
+    call
+}
+
+#[test]
+fn one_reset_confirmation_after_resets_that_crossed_is_discarded() {
+    let mut call = call_whose_resets_crossed();
+    let confirmation = on_channel_1(PacketBody::ResetConfirmation);
+    assert_eq!(call.on_packet(&confirmation), Effects::default());
+    assert_eq!(call.state(), State::DataTransfer);
+    assert_eq!(call.on_packet(&confirmation), reset_for_fault(27));
+}
+
+#[test]
+fn a_reset_confirmation_after_anything_else_since_resets_crossed_resets_the_call() {
+    let mut call = call_whose_resets_crossed();
+    assert_eq!(call.on_packet(&data_packet(0, 0)).indications.len(), 1);
+    let confirmation = on_channel_1(PacketBody::ResetConfirmation);
+    assert_eq!(call.on_packet(&confirmation), reset_for_fault(27));
 }
 
 /// A call already clearing, or gone, is not cleared again.

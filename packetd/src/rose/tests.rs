@@ -842,7 +842,7 @@ fn a_call_of_ours_whose_clears_cross_leaves_its_channel_until_the_neighbor_confi
     settle(&mut rose);
     assert_eq!(r.heard(), vec![on(first, clear_request(Cause::DteOriginated))]);
     r.sends(&mut rose, &on(first, clear_request(Cause::NumberBusy)));
-    assert_eq!(r.heard(), vec![on(first, PacketBody::ClearConfirmation)]);
+    assert_eq!(r.heard(), vec![]);
     assert!(rose.calls.is_empty());
 
     let (second, _call) = channel_called(&mut rose);
@@ -980,7 +980,7 @@ fn a_call_of_ours_whose_clears_cross_leaves_its_channel_until_t3_runs_out() {
     assert_eq!(r.heard(), vec![on(lci(1), clear_request(Cause::DteOriginated))]);
     let crossed = rose.now;
     r.sends(&mut rose, &on(lci(1), clear_request(Cause::NumberBusy)));
-    assert_eq!(r.heard(), vec![on(lci(1), PacketBody::ClearConfirmation)]);
+    assert_eq!(r.heard(), vec![]);
 
     step_at(&mut rose, crossed + T3 - MOMENT);
     is_switched_onto(&mut rose, &l, &r, "N7LEM", 7, 2);
