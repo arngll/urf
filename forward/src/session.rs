@@ -541,7 +541,7 @@ impl AwaitingPrompt {
                     tx_queue: self.tx_queue.entries.into(),
                     awaiting: Awaiting::Prompt,
                 };
-                sending.send_next(Vec::new())
+                (Vec::new(), sending.into())
             }
         };
         actions.append(&mut turn);

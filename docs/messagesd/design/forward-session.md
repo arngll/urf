@@ -341,7 +341,8 @@ exchange between two BBSes in TLA+.
   and we wait for its prompt, a line that ends with `>`.  We answer the
   prompt with our SID and our first turn, as LinBPQ's caller
   (`ProcessBBSConnectScript`, BBSUtilities.c) and JNOS2's (`ISPROMPT`,
-  forward.c) do.  A SID sent on connecting would reach a BBS before its
+  forward.c) do.  To an MBL partner we send the SID alone, and our turn
+  begins at the prompt that answers it (`SendingMbl`).  A SID sent on connecting would reach a BBS before its
   greeting, and LinBPQ 6.0.25.39 faults on it in `ProcessLine`
   (BBSUtilities.c).
 - `AwaitingFs`: we wait for the partner's `FS` line for a batch.  A
@@ -383,7 +384,13 @@ exchange between two BBSes in TLA+.
   bodies, and its next line is the receipt.  Bytes left unread after the
   last block go back to the line phase.
 - `SendingMbl`: we send our messages to an MBL partner as text, one at
-  each prompt.  We begin with the send line, for example
+  each prompt.  The first of these prompts is the one that the partner
+  sends after our SID.  LinBPQ answers a SID without `F` with a line that
+  is `>` alone, and only then reads commands.  If we sent a send line
+  with the SID, we would take that `>` for the answer to the send line,
+  and the title and the body would be on their way before the partner
+  could refuse the message.  At a prompt we begin with the send line, for
+  example
   `SB WANT @ USA < W8AAA $1029_N0XYZ`, which names the sender after `<`,
   as an `FB` proposal names it, and the BID after `$`.  Without the
   sender the partner would take the message as written by our station,
