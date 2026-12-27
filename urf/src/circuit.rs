@@ -3,6 +3,8 @@
 use bytes::Bytes;
 
 #[cfg(feature = "circuit")]
+mod far_end;
+#[cfg(feature = "circuit")]
 mod gathering;
 #[cfg(feature = "circuit")]
 mod output;
@@ -14,6 +16,8 @@ pub mod testing;
 mod transport;
 
 #[cfg(feature = "circuit")]
+pub use far_end::{Input, Sink, Source};
+#[cfg(feature = "circuit")]
 pub use gathering::Gathering;
 #[cfg(feature = "circuit")]
 pub use output::{Delivered, Idle, Output};
@@ -23,8 +27,8 @@ pub use queued::Queued;
 pub(crate) use transport::Ending;
 #[cfg(feature = "circuit")]
 pub use transport::{
-    Circuit, Error, Outbound, Outgoing, Pumped, Reader, Sender, line, lines, pair, pump,
-    pump_resized, relay, unless_long_gone,
+    Circuit, Error, Outbound, Outgoing, Pumped, Reader, Sender, carry, line, lines, pair, pump,
+    pump_resized, relay,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]

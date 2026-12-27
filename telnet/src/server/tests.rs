@@ -40,8 +40,7 @@ async fn bridged_with_room(room: usize, typed: &[u8]) -> (DuplexStream, Circuit,
     let (mut caller, station) = tokio::io::duplex(room);
     let (ours, theirs) = pair(8);
     caller.write_all(typed).await.unwrap();
-    let broke: &'static std::sync::OnceLock<String> = Box::leak(Box::default());
-    let bridge = tokio::spawn(bridge(TelnetStream::new(station), ours, broke, pending()));
+    let bridge = tokio::spawn(bridge(TelnetStream::new(station), ours, pending()));
     (caller, theirs, bridge)
 }
 
@@ -171,10 +170,9 @@ async fn typed_ahead_of_a_program_that_reads_nothing() -> TypedAhead {
     let (station, _) = listener.accept().await.unwrap();
     let watch = Watch::of(&station).unwrap();
     let (ours, circuit) = pair(1);
-    let broke: &'static std::sync::OnceLock<String> = Box::leak(Box::default());
     caller.write_all(&[b'a', IAC, DONT, ECHO, b'b', IAC, DO, ECHO]).await.unwrap();
     let hung_up = async move { watch.hung_up().await };
-    let bridge = tokio::spawn(bridge(TelnetStream::new(station), ours, broke, hung_up));
+    let bridge = tokio::spawn(bridge(TelnetStream::new(station), ours, hung_up));
     tokio::time::sleep(Duration::from_secs(600)).await;
     assert!(!bridge.is_finished());
     TypedAhead { caller, circuit, bridge }
@@ -242,8 +240,7 @@ async fn output_queued_when_the_circuit_closes_reaches_a_caller_who_goes_on_typi
         theirs.send(Bytes::from_static(b"line ")).await.unwrap();
     }
     drop(theirs);
-    let broke = std::sync::OnceLock::new();
-    let bridged = bridge(TelnetStream::new(station), ours, &broke, pending());
+    let bridged = bridge(TelnetStream::new(station), ours, pending());
     let caller = async {
         caller.write_all(b"BYE\r").await.unwrap();
         let mut heard = String::new();
@@ -332,7 +329,7 @@ impl AsyncWrite for Unwritable {
 async fn ends_as_a_broken_link_after_a_minute(caller: Unwritable, ours: Circuit, theirs: Circuit) {
     let mut theirs = theirs;
     let began = Instant::now();
-    bridge(TelnetStream::new(caller), ours, &std::sync::OnceLock::new(), pending()).await;
+    bridge(TelnetStream::new(caller), ours, pending()).await;
     assert_eq!(began.elapsed().as_secs(), 60);
     let broken = Close { reason: Reason::LinkFailure, detail: "broken pipe".to_owned() };
     assert_eq!(theirs.recv().await, Received::Closed(broken));
@@ -361,7 +358,7 @@ async fn binary_the_caller_cannot_be_asked_for_ends_its_circuit() {
 async fn a_negotiation_the_caller_cannot_be_answered_ends_its_circuit() {
     let (ours, mut theirs) = pair(8);
     let caller = Unwritable { typed: vec![b'a', IAC, WILL, SGA, b'b'] };
-    bridge(TelnetStream::new(caller), ours, &std::sync::OnceLock::new(), pending()).await;
+    bridge(TelnetStream::new(caller), ours, pending()).await;
     assert_eq!(theirs.recv().await, data(b"a"));
     assert_eq!(theirs.recv().await, data(b"b"));
     let broken = Close { reason: Reason::LinkFailure, detail: "broken pipe".to_owned() };

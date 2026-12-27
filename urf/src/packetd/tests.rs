@@ -814,7 +814,7 @@ async fn a_relay_ends_a_minute_after_the_called_station_goes_while_its_caller_ta
     let (packetd, circuit, _protocol) = called_in_memory().await;
     let (near, _far) = tokio::io::duplex(1);
     packetd.send_on(0, Bytes::from_static(b"73"));
-    let relaying = tokio::spawn(crate::circuit::relay(circuit, near));
+    let relaying = tokio::spawn(crate::circuit::relay(circuit, near, std::future::pending()));
     tokio::time::sleep(Duration::from_secs(600)).await;
     assert!(!relaying.is_finished());
 

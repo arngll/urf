@@ -7,20 +7,22 @@
 //! [`TelnetEvent::Character`] for each character read, and
 //! `nectar::TelnetCodec` encodes what is written.  Line assembly, echo,
 //! and backspace are handled locally.
-//!
-//! Fields are `pub` to allow disjoint borrowing in `tokio::select!` blocks.
 
 use std::ops::ControlFlow;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
-use bytes::{Buf, BytesMut};
+use bytes::{Buf, Bytes, BytesMut};
 use futures_util::StreamExt;
 use futures_util::sink::SinkExt;
 use nectar::constants::{DO, DONT, IAC, NAWS, SB, SE, WILL, WONT};
 use nectar::event::TelnetEvent;
 use nectar::option::TelnetOption;
 use nectar::subnegotiation::SubnegotiationType;
-use tokio::io::{AsyncRead, AsyncWrite};
+use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt, WriteHalf};
+use tokio::sync::Mutex;
 use tokio_util::codec::{FramedRead, FramedWrite};
+use urf::circuit::{Sink, Terminal};
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -40,7 +42,7 @@ const LONGEST_KEPT: usize = 6;
 #[derive(Debug, Default)]
 pub struct Decode {
     window: bool,
-    binary_asked: bool,
+    binary_asked: Arc<AtomicBool>,
     reading: Reading,
     subnegotiation: Option<Vec<u8>>,
 }
@@ -136,7 +138,9 @@ impl Decode {
             }
             WILL => {
                 let will = negotiation(buf, TelnetEvent::Will);
-                if will == Some(TelnetEvent::Will(TelnetOption::Binary)) && self.binary_asked {
+                if will == Some(TelnetEvent::Will(TelnetOption::Binary))
+                    && self.binary_asked.load(Ordering::Relaxed)
+                {
                     self.reads_binary(true);
                 }
                 ControlFlow::Break(will)
@@ -201,15 +205,75 @@ fn negotiation(buf: &mut BytesMut, event: fn(TelnetOption) -> TelnetEvent) -> Op
     Some(event(TelnetOption::from(option)))
 }
 
+pub struct Screen<S> {
+    writer: Arc<Mutex<FramedWrite<WriteHalf<S>, nectar::TelnetCodec>>>,
+    binary_asked: Arc<AtomicBool>,
+}
+
+impl<S> Clone for Screen<S> {
+    fn clone(&self) -> Self {
+        Self { writer: self.writer.clone(), binary_asked: self.binary_asked.clone() }
+    }
+}
+
+impl<S: AsyncRead + AsyncWrite + Unpin> Screen<S> {
+    async fn say(&self, events: impl IntoIterator<Item = TelnetEvent>) -> Result<(), Error> {
+        let mut writer = self.writer.lock().await;
+        for event in events {
+            writer.send(event).await?;
+        }
+        Ok(())
+    }
+
+    async fn write_raw(&self, data: &[u8]) -> Result<(), Error> {
+        let mut escaped = Vec::with_capacity(data.len());
+        for &byte in data {
+            escaped.push(byte);
+            if byte == 0xFF {
+                escaped.push(0xFF);
+            }
+        }
+        let mut writer = self.writer.lock().await;
+        writer.flush().await?;
+        writer.get_mut().write_all(&escaped).await?;
+        writer.get_mut().flush().await?;
+        Ok(())
+    }
+
+    async fn set_binary(&self, binary: bool) -> Result<(), Error> {
+        if self.binary_asked.swap(binary, Ordering::Relaxed) == binary {
+            return Ok(());
+        }
+        let ours = if binary { TelnetEvent::Will } else { TelnetEvent::Wont };
+        let theirs = if binary { TelnetEvent::Do } else { TelnetEvent::Dont };
+        self.say([ours(TelnetOption::Binary), theirs(TelnetOption::Binary)]).await
+    }
+}
+
+impl<S: AsyncRead + AsyncWrite + Unpin + Send> Sink for Screen<S> {
+    async fn show(&mut self, data: Bytes) -> Result<(), String> {
+        self.write_raw(&data).await.map_err(|e| e.to_string())
+    }
+
+    async fn set_terminal(&mut self, terminal: Terminal) -> Result<(), String> {
+        match terminal {
+            Terminal::Binary(binary) => self.set_binary(binary).await.map_err(|e| e.to_string()),
+            Terminal::LocalEcho(_) | Terminal::Size(_) => Ok(()),
+        }
+    }
+
+    async fn finish(&mut self) -> Result<(), String> {
+        self.writer.lock().await.get_mut().shutdown().await.map_err(|e| e.to_string())
+    }
+}
+
 /// Telnet stream wrapper — manages IAC negotiation, echo, and line input.
 ///
-/// Splits the underlying stream into independent read/write halves for
-/// use in concurrent `select!` loops.
+/// Splits the underlying stream into independent read/write halves.
 pub struct TelnetStream<S: AsyncRead + AsyncWrite + Unpin> {
     /// Framed reader decoding telnet events from the client.
     pub reader: FramedRead<tokio::io::ReadHalf<S>, Decode>,
-    /// Framed writer encoding telnet events to the client.
-    pub writer: FramedWrite<tokio::io::WriteHalf<S>, nectar::TelnetCodec>,
+    pub screen: Screen<S>,
     /// Whether the server is responsible for echoing input back.
     pub echo: bool,
     /// Accumulates characters until a CR or LF completes the line.
@@ -227,10 +291,13 @@ impl<S: AsyncRead + AsyncWrite + Unpin> TelnetStream<S> {
 
         let mut write_codec = nectar::TelnetCodec::new(MAX_LINE_LENGTH);
         write_codec.message_mode = false;
+        let writer = Arc::new(Mutex::new(FramedWrite::new(write_half, write_codec)));
+        let decode = Decode::default();
+        let binary_asked = decode.binary_asked.clone();
 
         Self {
-            reader: FramedRead::new(read_half, Decode::default()),
-            writer: FramedWrite::new(write_half, write_codec),
+            reader: FramedRead::new(read_half, decode),
+            screen: Screen { writer, binary_asked },
             echo: true,
             line_buf: Vec::with_capacity(256),
         }
@@ -238,15 +305,17 @@ impl<S: AsyncRead + AsyncWrite + Unpin> TelnetStream<S> {
 
     /// Send initial telnet negotiation: WILL ECHO + WILL SGA.
     pub async fn negotiate(&mut self) -> Result<(), Error> {
-        self.writer.send(TelnetEvent::Will(TelnetOption::Echo)).await?;
-        self.writer.send(TelnetEvent::Will(TelnetOption::SuppressGoAhead)).await?;
-        Ok(())
+        self.screen
+            .say([
+                TelnetEvent::Will(TelnetOption::Echo),
+                TelnetEvent::Will(TelnetOption::SuppressGoAhead),
+            ])
+            .await
     }
 
     pub async fn ask_for_window(&mut self) -> Result<(), Error> {
         self.reader.decoder_mut().window = true;
-        self.writer.send(TelnetEvent::Do(TelnetOption::NAWS)).await?;
-        Ok(())
+        self.screen.say([TelnetEvent::Do(TelnetOption::NAWS)]).await
     }
 
     /// Handle a telnet negotiation event.
@@ -258,8 +327,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> TelnetStream<S> {
         let Some(refusal) = self.reply(event) else {
             return Ok(());
         };
-        self.writer.send(refusal).await?;
-        Ok(())
+        self.screen.say([refusal]).await
     }
 
     fn reply(&mut self, event: &TelnetEvent) -> Option<TelnetEvent> {
@@ -274,7 +342,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> TelnetStream<S> {
             }
             TelnetEvent::Do(TelnetOption::SuppressGoAhead) => None,
             TelnetEvent::Do(TelnetOption::Binary) | TelnetEvent::Will(TelnetOption::Binary)
-                if self.reader.decoder().binary_asked =>
+                if self.reader.decoder().binary_asked.load(Ordering::Relaxed) =>
             {
                 None
             }
@@ -283,22 +351,6 @@ impl<S: AsyncRead + AsyncWrite + Unpin> TelnetStream<S> {
             TelnetEvent::Will(opt) => Some(TelnetEvent::Dont(*opt)),
             _ => None,
         }
-    }
-
-    pub async fn set_binary(&mut self, binary: bool) -> Result<(), Error> {
-        let decoder = self.reader.decoder_mut();
-        if binary == decoder.binary_asked {
-            return Ok(());
-        }
-        decoder.binary_asked = binary;
-        if binary {
-            self.writer.send(TelnetEvent::Will(TelnetOption::Binary)).await?;
-            self.writer.send(TelnetEvent::Do(TelnetOption::Binary)).await?;
-        } else {
-            self.writer.send(TelnetEvent::Wont(TelnetOption::Binary)).await?;
-            self.writer.send(TelnetEvent::Dont(TelnetOption::Binary)).await?;
-        }
-        Ok(())
     }
 
     /// Read a single line from the telnet client (CR- or LF-terminated).
@@ -342,18 +394,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> TelnetStream<S> {
 
     /// Write raw bytes to the client without CR/LF conversion.
     pub async fn write_raw(&mut self, data: &[u8]) -> Result<(), Error> {
-        use tokio::io::AsyncWriteExt;
-        let mut escaped = Vec::with_capacity(data.len());
-        for &byte in data {
-            escaped.push(byte);
-            if byte == 0xFF {
-                escaped.push(0xFF);
-            }
-        }
-        self.writer.flush().await?;
-        self.writer.get_mut().write_all(&escaped).await?;
-        self.writer.get_mut().flush().await?;
-        Ok(())
+        self.screen.write_raw(data).await
     }
 
     /// Process a single telnet character: accumulate, echo, handle editing.
@@ -579,7 +620,7 @@ mod tests {
     }
 
     fn typed_when_asked_for_binary(chunks: &[&[u8]]) -> Vec<u8> {
-        octets(Decode { binary_asked: true, ..Decode::default() }, chunks)
+        octets(Decode { binary_asked: Arc::new(true.into()), ..Decode::default() }, chunks)
     }
 
     #[test]
@@ -921,7 +962,11 @@ mod tests {
                 stream in stream(),
                 at in any::<Index>(),
             ) {
-                let asked = || Decode { window: true, binary_asked: true, ..Decode::default() };
+                let asked = || Decode {
+                    window: true,
+                    binary_asked: Arc::new(true.into()),
+                    ..Decode::default()
+                };
                 let (first, rest) = stream.split_at(at.index(stream.len() + 1));
                 prop_assert_eq!(
                     events_from(asked(), &[first, rest]),

@@ -69,8 +69,8 @@ still reaches a browser whose input the program is not reading.
 
 The session ends when either side does.  When the browser closes the
 WebSocket the program sees its input end, and is sent a signal if it has
-not exited after five seconds.  When the program exits the WebSocket is
-closed and the page says that it is disconnected.
+not exited after five seconds.  When the program exits `webd` sends a Close
+frame, and the page says that it is disconnected.
 
 A browser may go while the program is not reading and the circuit is full of
 what was typed.  `webd` watches the connection for this, and the program has a

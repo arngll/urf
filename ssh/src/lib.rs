@@ -14,7 +14,7 @@ use tokio_util::task::TaskTracker;
 
 use internet_utils::handler::Given;
 use stationd_session::answering::{Answering, Visitor};
-use urf::circuit::{Circuit, Sender, Size, Terminal, pair, relay, unless_long_gone};
+use urf::circuit::{Circuit, Sender, Size, Terminal, pair, relay};
 use urf::station;
 use urf::transport::Protocol;
 use urf_config::listener::Serves;
@@ -148,7 +148,7 @@ async fn resize(mut size: watch::Receiver<Option<Size>>, circuit: Sender) {
 }
 
 async fn carry(circuit: Circuit, channel: Channel<Msg>, closed: CancellationToken) {
-    unless_long_gone(closed.cancelled(), relay(circuit, channel.into_stream())).await;
+    relay(circuit, channel.into_stream(), closed.cancelled()).await;
 }
 
 impl Caller {

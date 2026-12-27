@@ -116,15 +116,13 @@ other end of what they read, and a circuit from packetd has no flush for its
 reader to answer.
 
 A relay that can no longer write has not kept the promise for what it could
-not write, and must see that no later flush succeeds.  `webd` stops reading
-the circuit when a write fails, which drops the reader and with it every
-flush still in the queue.  `pump`, `relay` and `telnet` have to go on
-reading.  They learn from the circuit when to hang up, and a program that is
-still to read what its caller typed may first have to be rid of its output.
-They call `Reader::refuse_flushes` before they ask for the next item.  From then on the
-reader drops each flush it comes to, which its asker sees as a failure, and
-still returns everything else.  A flush also fails if either end closes the
-circuit before the reader comes to it.
+not write, and must see that no later flush succeeds.  It has to go on
+reading, because it learns from the circuit when to hang up, and a program
+that is still to read what its caller typed may first have to be rid of its
+output.  It calls `Reader::refuse_flushes` before it asks for the next item.
+From then on the reader drops each flush it comes to, which its asker sees as
+a failure, and still returns everything else.  A flush also fails if either
+end closes the circuit before the reader comes to it.
 
 TTY-Link's socket keeps less than the whole promise.  Its reader feeds a
 gRPC stream, which asks for the next message when it has encoded the last,
@@ -143,8 +141,8 @@ the air is what `Outbound` is for.
 
 ### Joining a circuit to a connection
 
-A program that has a circuit on one side and a byte stream on the other
-carries each direction to the other side, and three things have to hold.
+A program that has a circuit on one side and a caller's connection on the
+other carries each direction to the other side, and three things have to hold.
 
 Neither direction may stop the other.  A program that waits for its flush
 reads no input, so if a relay waited for room in the circuit before it went
@@ -152,33 +150,52 @@ on with output, neither would ever go on.  What was sent before the circuit
 closed is still written to the caller, even if the caller goes on typing.
 And when one side ends, so does the other.
 
-`urf::circuit::relay` does this for a stream of bytes, and returns when both
-directions are over and the circuit has been cleared.  `ssh` uses it for
-each channel, and the relay port for a caller who has asked for a station.
+`urf::circuit::carry` does this for every kind of connection, and returns
+when both directions are over and the circuit has been cleared.  What differs
+between connections is only how one message is read and how one is written,
+and the two halves of a connection say that.  A `Source` gives the next input,
+which is data or a change of the caller's terminal, or the end, or why the
+connection broke.  A `Sink` shows data, changes the terminal, and finishes the
+connection once the circuit has closed.  When to stop writing, what becomes of
+a flush, how long to wait and with what reason the circuit closes is decided
+in `carry` alone.
+
+There are three kinds of halves.  For a stream of bytes `relay` splits the
+stream and calls `carry`; `ssh` uses it for each channel, and the relay port
+for a caller who has asked for a station.  `telnet` answers negotiation on the
+connection it reads from, so its source and its sink share the writer, and
+whichever writes holds it until the message is out.  A caller who takes no
+output can therefore still type, but an option that needs an answer waits
+behind the output.  `webd` reads and writes WebSocket messages, and its sink
+finishes with a Close frame, which tells the page that the session has ended.
+
 `pump` is the same two directions as tasks, for a program that stationd or
 `term` has started: whoever started it has the process to watch as well, and
-may want its output gathered into packets or its terminal resized.
+may want its output gathered into packets or its terminal resized.  A program
+that has closed its input goes on with its output, so a write that fails ends
+nothing there.
 
-Others need more than bytes carried.  `telnet` answers negotiation on the
-connection it reads from, and the gateway of the node reads lines, looks for
-`/B` and tells the user of resets and losses.  Both keep what the circuit
-had no room for in a `Queued`, read no more from the caller until the
-circuit has taken it, and go on with output meanwhile, so one read is the
-most they hold.  If the circuit takes no more, `Queued` drops what is left,
-and the relay goes on until the circuit's reader says that it is closed.
-`webd` sends and receives WebSocket messages rather than bytes, and runs its
-two directions side by side.
+`relay` and `pump` say nothing of a reset or a loss when the other side is a
+program, because a stream of bytes has no place to say it.
 
-A caller who stays connected and reads nothing would keep `relay`, `pump`,
-`telnet` and `webd` waiting to write after the circuit has closed.  Once it
-has closed they give up on a write that is not taken within a minute, drop
-what is left, and end.  Before it closes there is no limit, because the
-program at the other end decides how long it waits for its caller.  All four
-make their writes to the caller through `Sender::unless_given_up`, which
-waits for the write and for that minute, and says which came first.  The
-minute begins when the circuit's token is canceled, so a write that is
-waiting when a station called through packetd disconnects is given up too,
-although nothing reads the circuit meanwhile.
+The gateway of the node is not a relay to a connection.  It reads lines from a
+person's terminal, looks for `/B`, tells the user of resets and losses, and
+has the session's idle limit.  It keeps what the circuit had no room for in a
+`Queued`, reads no more from the user until the circuit has taken it, and goes
+on with output meanwhile, so one line is the most it holds.  If the circuit
+takes no more, `Queued` drops what is left, and the gateway goes on until the
+circuit's reader says that it is closed.
+
+A caller who stays connected and reads nothing would keep `carry` and `pump`
+waiting to write after the circuit has closed.  Once it has closed they give
+up on a write that is not taken within a minute, drop what is left, and end.
+Before it closes there is no limit, because the program at the other end
+decides how long it waits for its caller.  Both make their writes to the
+caller through `Sender::unless_given_up`, which waits for the write and for
+that minute, and says which came first.  The minute begins when the circuit's
+token is canceled, so a write that is waiting when a station called through
+packetd disconnects is given up too, although nothing reads the circuit
+meanwhile.
 
 If the station's data has filled the circuit's queue, the task that reads
 from packetd is itself waiting for room and has not reached the `Closed`
@@ -206,9 +223,9 @@ has a minute from the hangup to take what the caller typed.  If it does, the
 relay comes to the end and closes the circuit as usual.  If it does not, the
 relay is dropped, which closes the circuit, and what is left is discarded.
 The minute covers all that is left and does not begin again with each write.
-Each of the four wraps its relay in `urf::circuit::unless_long_gone`, and
-`Sender::unless_given_up` is the same function with the circuit's token as
-the hangup.
+Each of the four gives `carry` its way of learning of the hangup, and
+`Sender::unless_given_up` is the same wait with the circuit's token as the
+hangup.
 
 The two limits follow one another.  The session that runs the program
 learns of the hangup when the relay's minute is over and the circuit
@@ -233,16 +250,21 @@ kernel's receive buffer holds as well, TCP can't deliver the end of the
 connection behind it, and the watch sees the hangup only when the connection
 is reset or a keepalive probe finds that nobody has it any more.
 
-A program often writes when it reads, if only to echo, and a write to a
-caller who has gone fails.  `telnet`, `webd` and the relay port therefore go
-on after a failed write with what the caller typed before, and discard the
-program's output.  They hang up when they have passed on everything that had
-arrived.
+A program often writes when it reads, if only to echo, and a write to a caller
+who has gone fails.  `carry` therefore goes on after a failed write with what
+the caller typed before, and discards the program's output.  It takes the
+failed write for a hangup, so the program has the same minute, and it closes
+the circuit sooner if it comes to the end of what had arrived.
+
+The circuit's `Close` says how the connection ended.  It is normal if the
+caller ended it in order or was given up, and a link failure if a read or a
+write failed, with the text of the first error.  A WebSocket whose connection
+ends without a Close frame has failed in this sense.
 
 `webd` makes the watch when it takes the connection from stationd, before
 HTTP begins, and each request finds it beside the connection's addresses.  A
-WebSocket can also end while its connection stays open, and `webd` then takes
-a failed write for the hangup
+WebSocket can also end while its connection stays open, and the failed write
+is then the only sign of the hangup
 ([http-terminal](../../webd/design/http-terminal.md), "How a session runs").
 
 The relay port's circuit is a call that packetd carries, and the program exits

@@ -12,75 +12,56 @@ use axum::extract::ws::{Message, Utf8Bytes, WebSocket};
 use bytes::Bytes;
 use futures_util::stream::{SplitSink, SplitStream};
 use futures_util::{SinkExt, StreamExt};
-use tokio_util::sync::CancellationToken;
-
-use urf::circuit::{Circuit, Reader, Received, Sender, unless_long_gone};
+use urf::circuit::{Circuit, Input, Sink, Source, Terminal, carry};
 
 pub(crate) async fn ws_bridge(ws: WebSocket, circuit: Circuit, hung_up: impl Future<Output = ()>) {
-    let (ws_writer, ws_reader) = ws.split();
-    let (sender, reader) = circuit.split();
-    let unwritable = CancellationToken::new();
-    let gone = async {
-        tokio::select! {
-            () = hung_up => {}
-            () = unwritable.cancelled() => {}
-        }
-    };
-    let carrying = async {
-        tokio::select! {
-            () = send_output(reader, ws_writer, &sender, &unwritable) => {}
-            () = send_input(ws_reader, &sender) => {}
-        }
-    };
-    unless_long_gone(gone, carrying).await;
-    sender.disconnect();
+    let (to, from) = ws.split();
+    let typing = Typing { from, line_ends: LineEnds::default() };
+    carry(circuit, typing, Page(to), hung_up).await;
 }
 
-async fn send_output(
-    mut reader: Box<dyn Reader>,
-    mut ws_writer: SplitSink<WebSocket, Message>,
-    circuit: &Sender,
-    unwritable: &CancellationToken,
-) {
-    loop {
-        let data = match reader.recv().await {
-            Received::Data(data) if !unwritable.is_cancelled() => data,
-            Received::Data(_) | Received::Terminal(_) | Received::Reset(_) | Received::Lost(_) => {
-                continue;
-            }
-            Received::Closed(_) => return,
-        };
-        let write = ws_writer.send(Message::Binary(data));
-        if !matches!(circuit.unless_given_up(write).await, Some(Ok(()))) {
-            unwritable.cancel();
-            reader.refuse_flushes();
+struct Typing {
+    from: SplitStream<WebSocket>,
+    line_ends: LineEnds,
+}
+
+impl Source for Typing {
+    async fn next(&mut self) -> Result<Option<Input>, String> {
+        while let Some(message) = self.from.next().await {
+            let data = match message.map_err(|e| e.to_string())? {
+                Message::Text(text) => self.line_ends.text(text),
+                Message::Binary(data) => self.line_ends.binary(data),
+                Message::Close(_) => break,
+                Message::Ping(_) | Message::Pong(_) => continue,
+            };
+            return Ok(Some(Input::Data(data)));
         }
+        Ok(None)
     }
 }
 
-async fn send_input(mut ws_reader: SplitStream<WebSocket>, sender: &Sender) {
-    let mut input = Input::default();
-    loop {
-        let data = match ws_reader.next().await {
-            Some(Ok(Message::Text(text))) => input.text(text),
-            Some(Ok(Message::Binary(data))) => input.binary(data),
-            Some(Ok(Message::Close(_))) | None => return,
-            Some(Ok(_)) => continue,
-            Some(Err(e)) => {
-                log::debug!("WebSocket recv error: {e}");
-                return;
-            }
-        };
-        let _ = sender.send(data).await;
+struct Page(SplitSink<WebSocket, Message>);
+
+impl Sink for Page {
+    async fn show(&mut self, data: Bytes) -> Result<(), String> {
+        self.0.send(Message::Binary(data)).await.map_err(|e| e.to_string())
+    }
+
+    async fn set_terminal(&mut self, _terminal: Terminal) -> Result<(), String> {
+        Ok(())
+    }
+
+    async fn finish(&mut self) -> Result<(), String> {
+        self.0.close().await.map_err(|e| e.to_string())
     }
 }
 
 #[derive(Debug, Default)]
-struct Input {
+struct LineEnds {
     ends_in_added_cr: bool,
 }
 
-impl Input {
+impl LineEnds {
     fn text(&mut self, text: Utf8Bytes) -> Bytes {
         let rest = if self.ends_in_added_cr { text.trim_start_matches('\n') } else { &text };
         let leading_lfs = text.len() - rest.len();
@@ -120,7 +101,8 @@ mod tests {
     use tokio::sync::oneshot;
     use tokio::time::Instant;
     use tokio_tungstenite::tungstenite::Message as Sent;
-    use urf::circuit::{Close, Reason};
+    use tokio_util::sync::CancellationToken;
+    use urf::circuit::{Close, Reason, Received};
 
     use super::*;
 
@@ -305,28 +287,28 @@ mod tests {
 
     #[test]
     fn a_text_message_with_no_line_end_is_a_line() {
-        assert_eq!(Input::default().text("NODES".into()), "NODES\r");
-        assert_eq!(Input::default().text("".into()), "\r");
-        assert_eq!(Input::default().text("a\nb".into()), "a\nb\r");
+        assert_eq!(LineEnds::default().text("NODES".into()), "NODES\r");
+        assert_eq!(LineEnds::default().text("".into()), "\r");
+        assert_eq!(LineEnds::default().text("a\nb".into()), "a\nb\r");
     }
 
     #[test]
     fn a_text_message_that_ends_in_cr_is_passed_as_it_is() {
-        assert_eq!(Input::default().text("a\r".into()), "a\r");
-        assert_eq!(Input::default().text("a\r\nb\r".into()), "a\r\nb\r");
+        assert_eq!(LineEnds::default().text("a\r".into()), "a\r");
+        assert_eq!(LineEnds::default().text("a\r\nb\r".into()), "a\r\nb\r");
     }
 
     #[test]
     fn a_text_message_that_ends_in_lf_is_passed_as_it_is() {
-        assert_eq!(Input::default().text("a\n".into()), "a\n");
-        assert_eq!(Input::default().text("a\r\n".into()), "a\r\n");
-        assert_eq!(Input::default().text("a\n\n".into()), "a\n\n");
-        assert_eq!(Input::default().text("\n".into()), "\n");
+        assert_eq!(LineEnds::default().text("a\n".into()), "a\n");
+        assert_eq!(LineEnds::default().text("a\r\n".into()), "a\r\n");
+        assert_eq!(LineEnds::default().text("a\n\n".into()), "a\n\n");
+        assert_eq!(LineEnds::default().text("\n".into()), "\n");
     }
 
     #[test]
     fn each_lf_straight_after_a_cr_the_bridge_added_is_passed_on_as_cr() {
-        let mut input = Input::default();
+        let mut input = LineEnds::default();
         assert_eq!(input.text("a".into()), "a\r");
         assert_eq!(input.text("\n".into()), "\r");
         assert_eq!(input.text("\n\n".into()), "\r\r");
@@ -337,14 +319,14 @@ mod tests {
 
     #[test]
     fn an_lf_straight_after_a_cr_the_client_sent_is_passed_as_it_is() {
-        let mut input = Input::default();
+        let mut input = LineEnds::default();
         assert_eq!(input.text("a\r".into()), "a\r");
         assert_eq!(input.text("\nb".into()), "\nb\r");
     }
 
     #[test]
     fn a_binary_message_is_passed_as_it_is_and_an_lf_after_it_is_too() {
-        let mut input = Input::default();
+        let mut input = LineEnds::default();
         assert_eq!(input.text("a".into()), "a\r");
         assert_eq!(input.binary("\nb".into()), "\nb");
         assert_eq!(input.text("\n".into()), "\n");
@@ -352,7 +334,7 @@ mod tests {
 
     #[test]
     fn an_empty_binary_message_does_not_come_between_an_added_cr_and_an_lf() {
-        let mut input = Input::default();
+        let mut input = LineEnds::default();
         assert_eq!(input.text("a".into()), "a\r");
         assert_eq!(input.binary("".into()), "");
         assert_eq!(input.text("\n".into()), "\r");

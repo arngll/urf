@@ -1,23 +1,19 @@
 // SPDX-License-Identifier: ISC
 
-use std::pin::Pin;
-use std::sync::OnceLock;
-use std::task::{Context, Poll};
 use std::time::Duration;
 
 use bytes::Bytes;
 use futures_util::{FutureExt, StreamExt};
+use nectar::error::TelnetError;
 use nectar::event::TelnetEvent;
 use nectar::subnegotiation::SubnegotiationType;
-use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
+use tokio::io::{AsyncRead, AsyncWrite};
 use tokio_util::sync::CancellationToken;
 
 use crate::codec::{self, TelnetStream};
 use internet_utils::handler::Given;
 use stationd_session::answering::{Answering, Visitor};
-use urf::circuit::{
-    Circuit, Close, Queued, Reason, Received, Sender, Size, Terminal, pair, unless_long_gone,
-};
+use urf::circuit::{Circuit, Input, Size, Source, Terminal, carry, pair};
 use urf::station;
 use urf::transport::Protocol;
 use urf_config::listener;
@@ -39,10 +35,9 @@ pub async fn serve<S>(
     stop: &CancellationToken,
 ) -> Result<(), codec::Error>
 where
-    S: AsyncRead + AsyncWrite + Unpin,
+    S: AsyncRead + AsyncWrite + Unpin + Send,
 {
-    let broke = OnceLock::new();
-    let mut telnet = TelnetStream::new(Watched { io: stream, broke: &broke });
+    let mut telnet = TelnetStream::new(stream);
     let arriving = arrives(&mut telnet, answering.auth(), settings.srp);
     let Some(arrived) = stop.run_until_cancelled(arriving).await else { return Ok(()) };
     let Some((user, authenticated)) = arrived? else { return Ok(()) };
@@ -61,7 +56,7 @@ where
     let (ours, theirs) = pair(CIRCUIT_QUEUE);
     tokio::join!(
         answering.answer(&settings.destination, visitor, theirs),
-        bridge(telnet, ours, &broke, hung_up)
+        bridge(telnet, ours, hung_up)
     );
     Ok(())
 }
@@ -98,59 +93,6 @@ where
         }
         Err(NotLoggedIn::TooManyFailed) => Ok(None),
         Err(NotLoggedIn::Telnet(e)) => Err(e),
-    }
-}
-
-struct Watched<'a, S> {
-    io: S,
-    broke: &'a OnceLock<String>,
-}
-
-impl<S> Watched<'_, S> {
-    fn noted<T>(&self, polled: Poll<std::io::Result<T>>) -> Poll<std::io::Result<T>> {
-        if let Poll::Ready(Err(e)) = &polled {
-            let _ = self.broke.set(e.to_string());
-        }
-        polled
-    }
-}
-
-impl<S: AsyncRead + Unpin> AsyncRead for Watched<'_, S> {
-    fn poll_read(
-        mut self: Pin<&mut Self>,
-        cx: &mut Context<'_>,
-        buf: &mut ReadBuf<'_>,
-    ) -> Poll<std::io::Result<()>> {
-        let polled = Pin::new(&mut self.io).poll_read(cx, buf);
-        self.noted(polled)
-    }
-}
-
-impl<S: AsyncWrite + Unpin> AsyncWrite for Watched<'_, S> {
-    fn poll_write(
-        mut self: Pin<&mut Self>,
-        cx: &mut Context<'_>,
-        buf: &[u8],
-    ) -> Poll<std::io::Result<usize>> {
-        let polled = Pin::new(&mut self.io).poll_write(cx, buf);
-        self.noted(polled)
-    }
-
-    fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
-        let polled = Pin::new(&mut self.io).poll_flush(cx);
-        self.noted(polled)
-    }
-
-    fn poll_shutdown(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
-        let polled = Pin::new(&mut self.io).poll_shutdown(cx);
-        self.noted(polled)
-    }
-}
-
-fn hang_up(circuit: &Sender, broke: &OnceLock<String>) {
-    match broke.get() {
-        Some(why) => circuit.close(Close { reason: Reason::LinkFailure, detail: why.clone() }),
-        None => circuit.disconnect(),
     }
 }
 
@@ -254,149 +196,72 @@ where
     }
 }
 
-async fn bridge<S>(
+async fn bridge<S>(telnet: TelnetStream<S>, circuit: Circuit, hung_up: impl Future<Output = ()>)
+where
+    S: AsyncRead + AsyncWrite + Unpin + Send,
+{
+    let screen = telnet.screen.clone();
+    let typing = Typing { telnet, ahead: None, unanswered: None };
+    carry(circuit, typing, screen, hung_up).await;
+}
+
+struct Typing<S: AsyncRead + AsyncWrite + Unpin> {
     telnet: TelnetStream<S>,
-    circuit: Circuit,
-    broke: &OnceLock<String>,
-    hung_up: impl Future<Output = ()>,
-) where
-    S: AsyncRead + AsyncWrite + Unpin,
-{
-    unless_long_gone(hung_up, carry(telnet, circuit, broke)).await;
+    ahead: Option<Result<TelnetEvent, TelnetError>>,
+    unanswered: Option<String>,
 }
 
-async fn carry<S>(mut telnet: TelnetStream<S>, circuit: Circuit, broke: &OnceLock<String>)
-where
-    S: AsyncRead + AsyncWrite + Unpin,
-{
-    enum Got {
-        Received(Received),
-        Sent,
-        Event(Option<Result<TelnetEvent, nectar::error::TelnetError>>),
+impl<S: AsyncRead + AsyncWrite + Unpin + Send> Source for Typing<S> {
+    async fn next(&mut self) -> Result<Option<Input>, String> {
+        while let Some(event) = self.event().await? {
+            if let TelnetEvent::Character(first) = event {
+                return Ok(Some(Input::Data(self.characters(first))));
+            }
+            if let Some(terminal) = self.negotiated(&event).await {
+                return Ok(Some(Input::Terminal(terminal)));
+            }
+        }
+        Ok(None)
     }
-    let (sender, mut reader) = circuit.split();
-    let mut typed = Queued::default();
-    let mut writable = true;
-    loop {
-        let all_sent = typed.is_empty();
-        let got = tokio::select! {
-            received = reader.recv() => Got::Received(received),
-            () = typed.send(&sender), if !all_sent => Got::Sent,
-            event = next_event(&mut telnet, writable), if all_sent => Got::Event(event),
+}
+
+impl<S: AsyncRead + AsyncWrite + Unpin> Typing<S> {
+    async fn event(&mut self) -> Result<Option<TelnetEvent>, String> {
+        let next = match self.ahead.take() {
+            Some(ahead) => Some(ahead),
+            None => match &self.unanswered {
+                None => self.telnet.reader.next().await,
+                Some(why) => {
+                    let arrived = self.telnet.reader.next().now_or_never().flatten();
+                    Some(arrived.ok_or_else(|| why.clone())?)
+                }
+            },
         };
-        let bridging = async {
-            match got {
-                Got::Received(Received::Data(_) | Received::Terminal(_)) if !writable => Ok(()),
-                Got::Received(received) => deliver(&mut telnet, received).await,
-                Got::Sent => Ok(()),
-                Got::Event(event) => relay(&mut telnet, &mut typed, event).await,
-            }
-        };
-        match sender.unless_given_up(bridging).await {
-            Some(Ok(())) => {}
-            Some(Err(Ended::Unwritable)) => {
-                writable = false;
-                reader.refuse_flushes();
-            }
-            Some(Err(Ended::Unreadable)) => {
-                hang_up(&sender, broke);
-                return;
-            }
-            Some(Err(Ended::Closed)) | None => return,
-        }
+        next.transpose().map_err(|e| e.to_string())
     }
-}
 
-enum Ended {
-    Unwritable,
-    Unreadable,
-    Closed,
-}
-
-async fn next_event<S>(
-    telnet: &mut TelnetStream<S>,
-    writable: bool,
-) -> Option<Result<TelnetEvent, nectar::error::TelnetError>>
-where
-    S: AsyncRead + AsyncWrite + Unpin,
-{
-    let next = telnet.reader.next();
-    if writable { next.await } else { next.now_or_never().flatten() }
-}
-
-async fn deliver<S>(telnet: &mut TelnetStream<S>, received: Received) -> Result<(), Ended>
-where
-    S: AsyncRead + AsyncWrite + Unpin,
-{
-    match received {
-        Received::Data(data) => telnet.write_raw(&data).await.map_err(|_| Ended::Unwritable),
-        Received::Terminal(Terminal::Binary(binary)) => {
-            telnet.set_binary(binary).await.map_err(|_| Ended::Unwritable)
+    fn characters(&mut self, first: u8) -> Bytes {
+        let mut batch = vec![first];
+        while let Some(Some(event)) = self.telnet.reader.next().now_or_never() {
+            let Ok(TelnetEvent::Character(ch)) = event else {
+                self.ahead = Some(event);
+                break;
+            };
+            batch.push(ch);
         }
-        Received::Reset(_)
-        | Received::Lost(_)
-        | Received::Terminal(Terminal::LocalEcho(_) | Terminal::Size(_)) => Ok(()),
-        Received::Closed(_) => Err(Ended::Closed),
+        batch.into()
     }
-}
 
-async fn relay<S>(
-    telnet: &mut TelnetStream<S>,
-    typed: &mut Queued,
-    event: Option<Result<TelnetEvent, nectar::error::TelnetError>>,
-) -> Result<(), Ended>
-where
-    S: AsyncRead + AsyncWrite + Unpin,
-{
-    let Some(Ok(event)) = event else {
-        return Err(Ended::Unreadable);
-    };
-    let after = match event {
-        TelnetEvent::Character(ch) => {
-            let (batch, after) = characters(telnet, ch);
-            typed.push(Bytes::from(batch));
-            after
+    async fn negotiated(&mut self, event: &TelnetEvent) -> Option<Terminal> {
+        if let &TelnetEvent::Subnegotiate(SubnegotiationType::WindowSize(columns, rows)) = event {
+            return Some(Terminal::Size(Size { columns, rows }));
         }
-        other => Some(other),
-    };
-    match after {
-        Some(TelnetEvent::Subnegotiate(SubnegotiationType::WindowSize(columns, rows))) => {
-            typed.set_terminal(Terminal::Size(Size { columns, rows }));
-            Ok(())
+        let echoed = self.telnet.echo;
+        if let Err(e) = self.telnet.answer(event).await {
+            self.unanswered.get_or_insert(e.to_string());
         }
-        Some(other) => answer(telnet, typed, &other).await,
-        None => Ok(()),
+        (self.telnet.echo != echoed).then_some(Terminal::LocalEcho(!self.telnet.echo))
     }
-}
-
-fn characters<S>(telnet: &mut TelnetStream<S>, first: u8) -> (Vec<u8>, Option<TelnetEvent>)
-where
-    S: AsyncRead + AsyncWrite + Unpin,
-{
-    let mut batch = vec![first];
-    loop {
-        match telnet.reader.next().now_or_never() {
-            Some(Some(Ok(TelnetEvent::Character(ch)))) => batch.push(ch),
-            Some(Some(Ok(other))) => return (batch, Some(other)),
-            _ => return (batch, None),
-        }
-    }
-}
-
-async fn answer<S>(
-    telnet: &mut TelnetStream<S>,
-    typed: &mut Queued,
-    event: &TelnetEvent,
-) -> Result<(), Ended>
-where
-    S: AsyncRead + AsyncWrite + Unpin,
-{
-    let echoed = telnet.echo;
-    telnet.answer(event).await.map_err(|_| Ended::Unwritable)?;
-    if telnet.echo != echoed {
-        typed.set_terminal(Terminal::LocalEcho(!telnet.echo));
-    }
-    Ok(())
 }
 
 #[cfg(test)]

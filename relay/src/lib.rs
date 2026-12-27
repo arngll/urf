@@ -41,7 +41,7 @@ use messagesd_client::forward::session as forward;
 
 use messagesd_client::forward::session::Link;
 use urf::circuit;
-use urf::circuit::{Circuit, Close, Reason, Received, unless_long_gone};
+use urf::circuit::{Circuit, Close, Reason, Received};
 use urf::packetd::ProtocolError;
 use urf::transport::{NoSuchPort, endpoint_for};
 use userd_client::auth::{AuthService, Refused};
@@ -275,7 +275,7 @@ pub async fn serve<S: AsyncRead + AsyncWrite + Unpin + Send>(
         Ok(Admitted::Pat { remote, circuit }) => {
             send_line(framed.get_mut(), &format!("Connected to {remote}")).await?;
             let client = Wire::after_login(framed);
-            unless_long_gone(hung_up, circuit::relay(circuit, client)).await;
+            circuit::relay(circuit, client, hung_up).await;
             return Ok(());
         }
         Err(refusal) => return send_line(framed.get_mut(), &refusal.to_string()).await,

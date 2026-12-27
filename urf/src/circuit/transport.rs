@@ -27,6 +27,7 @@ use tokio::sync::{mpsc, oneshot};
 use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 
+use super::far_end::{Input, Octets, Sink, Source, Stream};
 use super::gathering::{Gathering, Held};
 use super::{Idle, Output};
 use crate::circuit::{Close, Reason, Received, Sent, Size, Terminal};
@@ -276,7 +277,7 @@ impl Circuit {
 const QUIET: Duration = Duration::from_secs(5);
 const STALLED: Duration = Duration::from_secs(60);
 
-pub async fn unless_long_gone<T>(
+async fn unless_long_gone<T>(
     gone: impl Future<Output = ()>,
     carrying: impl Future<Output = T>,
 ) -> Option<T> {
@@ -325,27 +326,72 @@ where
     let (sender, reader) = circuit.split();
     let hung_up = CancellationToken::new();
     let exited = CancellationToken::new();
-    let outbound =
-        tokio::spawn(pump_outbound(reader, to_io, resize, sender.clone(), hung_up.clone()))
-            .abort_handle();
+    let to = Stream { to: to_io, resize };
+    let outbound = pump_outbound(reader, to, sender.clone(), hung_up.clone(), Broken::default());
+    let outbound = tokio::spawn(outbound).abort_handle();
+    let from = Octets::new(from_io);
     let held = Held::new(gathering);
-    let done = tokio::spawn(pump_inbound(from_io, sender, held, hung_up.clone(), exited.clone()));
-    Pumped { hung_up, exited, done, outbound }
+    let broken = Broken::default();
+    let inbound = pump_inbound(from, sender, held, hung_up.clone(), exited.clone(), broken);
+    Pumped { hung_up, exited, done: tokio::spawn(inbound), outbound }
 }
 
-pub async fn relay<IO>(circuit: Circuit, io: IO)
+pub async fn relay<IO>(circuit: Circuit, io: IO, hung_up: impl Future<Output = ()>)
 where
-    IO: tokio::io::AsyncRead + tokio::io::AsyncWrite,
+    IO: tokio::io::AsyncRead + tokio::io::AsyncWrite + Send,
 {
-    let (from_io, to_io) = tokio::io::split(io);
+    let (from, to) = tokio::io::split(io);
+    carry(circuit, Octets::new(from), Stream { to, resize: |_| {} }, hung_up).await;
+}
+
+pub async fn carry(
+    circuit: Circuit,
+    from: impl Source,
+    to: impl Sink,
+    hung_up: impl Future<Output = ()>,
+) {
     let (sender, reader) = circuit.split();
-    let hung_up = CancellationToken::new();
-    let exited = CancellationToken::new();
-    let outbound = pump_outbound(reader, to_io, |_| {}, sender.clone(), hung_up.clone());
-    let inbound = pump_inbound(from_io, sender.clone(), Held::new(None), hung_up, exited);
-    let (mut reader, ()) = tokio::join!(outbound, inbound);
-    sender.disconnect();
-    reader.closed().await;
+    let broken = Broken::default();
+    let over = CancellationToken::new();
+    let runs_on = CancellationToken::new();
+    let held = Held::new(None);
+    let outbound = pump_outbound(reader, to, sender.clone(), over.clone(), broken.clone());
+    let inbound = pump_inbound(from, sender.clone(), held, over, runs_on, broken.clone());
+    let carrying = async {
+        let (mut reader, ()) = tokio::join!(outbound, inbound);
+        sender.disconnect();
+        reader.closed().await;
+    };
+    let gone = async {
+        tokio::select! {
+            () = hung_up => {}
+            () = broken.noted.cancelled() => {}
+        }
+    };
+    let mut carrying = pin!(carrying);
+    if unless_long_gone(gone, &mut carrying).await.is_none() {
+        sender.close(broken.close());
+    }
+}
+
+#[derive(Clone, Default)]
+struct Broken {
+    why: Arc<OnceLock<String>>,
+    noted: CancellationToken,
+}
+
+impl Broken {
+    fn note(&self, why: String) {
+        let _ = self.why.set(why);
+        self.noted.cancel();
+    }
+
+    fn close(&self) -> Close {
+        match self.why.get() {
+            Some(why) => Close { reason: Reason::LinkFailure, detail: why.clone() },
+            None => Close::normal(),
+        }
+    }
 }
 
 async fn quiet_after(exited: &CancellationToken) {
@@ -354,38 +400,47 @@ async fn quiet_after(exited: &CancellationToken) {
 }
 
 async fn pump_inbound(
-    mut from_io: impl tokio::io::AsyncRead + Unpin,
+    mut from: impl Source,
     inbound: Sender,
     mut held: Held,
     hung_up: CancellationToken,
     exited: CancellationToken,
+    broken: Broken,
 ) {
-    use tokio::io::AsyncReadExt;
-    let mut chunk = vec![0u8; 16 * 1024];
-    let close = loop {
-        let read = tokio::select! {
+    loop {
+        let next = tokio::select! {
             biased;
             () = hung_up.cancelled() => return,
-            read = from_io.read(&mut chunk) => read,
+            next = from.next() => next,
             () = held.delay_over() => {
                 if send_all(&inbound, held.rest()).await.is_err() {
                     return;
                 }
                 continue;
             }
-            () = quiet_after(&exited) => break Close::normal(),
+            () = quiet_after(&exited) => break,
         };
-        match read {
-            Ok(0) => break Close::normal(),
-            Err(e) => break Close { reason: Reason::LinkFailure, detail: e.to_string() },
-            Ok(n) => held.push(&chunk[..n]),
-        }
-        if send_all(&inbound, std::iter::from_fn(|| held.ready())).await.is_err() {
+        let sent = match next {
+            Ok(Some(Input::Data(data))) => {
+                held.push(&data);
+                send_all(&inbound, std::iter::from_fn(|| held.ready())).await
+            }
+            Ok(Some(Input::Terminal(terminal))) => {
+                let sent = send_all(&inbound, held.rest()).await;
+                sent.and(inbound.set_terminal(terminal).await)
+            }
+            Ok(None) => break,
+            Err(why) => {
+                broken.note(why);
+                break;
+            }
+        };
+        if sent.is_err() {
             return;
         }
-    };
+    }
     if send_all(&inbound, held.rest()).await.is_ok() {
-        inbound.close(close);
+        inbound.close(broken.close());
     }
 }
 
@@ -398,32 +453,34 @@ async fn send_all(inbound: &Sender, packets: impl IntoIterator<Item = Bytes>) ->
 
 async fn pump_outbound(
     mut reader: Box<dyn Reader>,
-    mut to_io: impl tokio::io::AsyncWrite + Unpin,
-    resize: impl Fn(Size),
+    mut to: impl Sink,
     circuit: Sender,
     hung_up: CancellationToken,
+    broken: Broken,
 ) -> Box<dyn Reader> {
-    use tokio::io::AsyncWriteExt;
     let mut taking = true;
     loop {
-        match reader.recv().await {
-            Received::Data(data) if taking => {
-                let write = async {
-                    to_io.write_all(&data).await?;
-                    to_io.flush().await
-                };
-                taking = matches!(circuit.unless_given_up(write).await, Some(Ok(())));
-                if !taking {
-                    reader.refuse_flushes();
-                }
-            }
-            Received::Data(_) => {}
-            Received::Terminal(Terminal::Size(size)) => resize(size),
-            Received::Reset(_) | Received::Lost(_) | Received::Terminal(_) => {}
+        let shown = match reader.recv().await {
             Received::Closed(_) => break,
+            Received::Data(data) if taking => circuit.unless_given_up(to.show(data)).await,
+            Received::Terminal(terminal) if taking => {
+                circuit.unless_given_up(to.set_terminal(terminal)).await
+            }
+            Received::Data(_) | Received::Terminal(_) | Received::Reset(_) | Received::Lost(_) => {
+                continue;
+            }
+        };
+        taking = matches!(shown, Some(Ok(())));
+        if !taking {
+            reader.refuse_flushes();
+        }
+        if let Some(Err(why)) = shown {
+            broken.note(why);
         }
     }
-    let _ = tokio::time::timeout(STALLED, to_io.shutdown()).await;
+    if taking {
+        let _ = tokio::time::timeout(STALLED, to.finish()).await;
+    }
     hung_up.cancel();
     reader
 }
@@ -510,6 +567,7 @@ pub fn line(held: &mut Vec<u8>, ends: &[u8]) -> Option<Vec<u8>> {
 
 #[cfg(test)]
 mod channel_adapter_tests {
+    use std::future::pending;
     use std::time::Duration;
 
     use super::*;
@@ -530,7 +588,7 @@ mod channel_adapter_tests {
     async fn what_is_not_finished_a_minute_after_the_caller_has_gone_is_given_up() {
         let began = Instant::now();
         let gone = tokio::time::sleep(Duration::from_secs(600));
-        assert_eq!(unless_long_gone(gone, std::future::pending::<()>()).await, None);
+        assert_eq!(unless_long_gone(gone, pending::<()>()).await, None);
         assert_eq!(began.elapsed().as_secs(), 660);
     }
 
@@ -865,7 +923,7 @@ mod channel_adapter_tests {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
         let (ours, mut theirs) = pair(1);
         let (near, far) = tokio::io::duplex(1);
-        tokio::spawn(relay(ours, near));
+        tokio::spawn(relay(ours, near, pending()));
         let (mut hears, mut types) = tokio::io::split(far);
         let typing = tokio::spawn(async move { types.write_all(b"typed ahead").await });
         tokio::time::sleep(Duration::from_secs(1)).await;
@@ -891,7 +949,7 @@ mod channel_adapter_tests {
         use tokio::io::AsyncReadExt;
         let (ours, theirs) = pair(8);
         let (near, mut far) = tokio::io::duplex(1);
-        let relaying = tokio::spawn(relay(ours, near));
+        let relaying = tokio::spawn(relay(ours, near, pending()));
         for sent in [b"one ", b"two ", b"end."] {
             theirs.send(Bytes::from_static(sent)).await.unwrap();
         }
@@ -916,7 +974,7 @@ mod channel_adapter_tests {
         let gone = tokio::io::join(tokio::io::empty(), near);
         theirs.send(Bytes::from_static(b"73")).await.unwrap();
         let began = tokio::time::Instant::now();
-        relay(ours, gone).await;
+        relay(ours, gone, pending()).await;
         assert_eq!(began.elapsed().as_secs(), 60);
         assert_eq!(theirs.recv().await, Received::Closed(Close::normal()));
     }
@@ -927,7 +985,7 @@ mod channel_adapter_tests {
         let (ours, mut theirs) = pair(4);
         let (near, mut far) = tokio::io::duplex(64);
         theirs.send(Bytes::from_static(b"lost")).await.unwrap();
-        let relaying = tokio::spawn(relay(ours, tokio::io::join(near, Shut)));
+        let relaying = tokio::spawn(relay(ours, tokio::io::join(near, Shut), pending()));
         let began = tokio::time::Instant::now();
         tokio::time::sleep(Duration::from_secs(1)).await;
         far.write_all(b"73").await.unwrap();
@@ -1004,7 +1062,7 @@ mod channel_adapter_tests {
         let (sent, _to_send) = mpsc::channel(1);
         let closed = CancellationToken::new();
         let circuit = Circuit::new(Sender::new(sent, closed.clone()), Box::new(Clearing(clearing)));
-        let relaying = tokio::spawn(relay(circuit, tokio::io::duplex(1).0));
+        let relaying = tokio::spawn(relay(circuit, tokio::io::duplex(1).0, pending()));
         tokio::time::sleep(Duration::from_secs(1)).await;
         assert!(closed.is_cancelled());
         assert!(!relaying.is_finished());
