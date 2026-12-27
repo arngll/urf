@@ -18,6 +18,7 @@ fn noop_ptt_does_nothing() {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Call {
     Opened,
+    LinesCleared,
     Raised,
     Lowered,
     Claimed(PortSettings),
@@ -105,6 +106,13 @@ impl Ptt for FakePort {
 }
 
 impl SerialPort for FakePort {
+    fn clear_lines(&mut self) -> Result<()> {
+        let mut usb = self.call(Call::LinesCleared)?;
+        anyhow::ensure!(!usb.refuses_to_lower, "the device does not answer");
+        usb.keyed = false;
+        Ok(())
+    }
+
     fn claim(&mut self, settings: PortSettings) -> Result<()> {
         self.call(Call::Claimed(settings))?.settings = Some(settings);
         Ok(())
@@ -193,7 +201,62 @@ fn a_port_that_does_not_lower_its_lines_on_close_is_refused_and_left_unkeyed() {
     assert_eq!(
         opened.err().unwrap().to_string(),
         "the serial port did not take the settings that PTT needs: it has PortSettings { \
-         lowers_lines_on_close: false, ignores_modem_lines: true, hardware_flow_control: false }"
+         input_baud: 0, output_baud: 0, lowers_lines_on_close: false, ignores_modem_lines: true, hardware_flow_control: false }"
+    );
+    assert!(!interface.is_keyed());
+}
+
+const LINES_KEPT_DOWN: PortSettings =
+PortSettings {
+    input_baud: 0,
+    output_baud: 0,
+    lowers_lines_on_close: true,
+    ignores_modem_lines: true,
+    hardware_flow_control: false,
+};
+
+const OPENED_UNKEYED: [Call; 4] =
+    [Call::Opened, Call::LinesCleared, Call::Claimed(LINES_KEPT_DOWN), Call::ReadBack];
+
+#[test]
+fn opening_a_port_clears_its_lines_before_anything_else() {
+    let interface = Interface::default();
+    let _ptt = interface.ptt();
+    assert_eq!(interface.usb().calls, OPENED_UNKEYED);
+}
+
+#[test]
+fn opening_a_port_that_is_at_baud_0_already_clears_its_lines_all_the_same() {
+    let interface = Interface::default();
+    interface.usb().settings = Some(LINES_KEPT_DOWN);
+    let _ptt = interface.ptt();
+    assert_eq!(interface.usb().calls, OPENED_UNKEYED);
+}
+
+#[test]
+fn a_port_opened_again_is_opened_as_the_first_time_and_then_keyed() {
+    let interface = Interface::default();
+    let mut ptt = interface.ptt();
+    interface.unplug();
+    interface.plug_in();
+    ptt.key().unwrap_err();
+    interface.usb().calls.clear();
+    ptt.key().unwrap();
+    let [opened, cleared, claimed, read_back] = OPENED_UNKEYED;
+    assert_eq!(interface.usb().calls, [opened, cleared, claimed, read_back, Call::Raised]);
+}
+
+#[test]
+fn a_port_that_does_not_stay_at_baud_0_is_refused_and_left_unkeyed() {
+    let interface = Interface::default();
+    interface.usb().reads_back = Some(PortSettings { output_baud: 9600, ..LINES_KEPT_DOWN });
+    let opened_by = interface.clone();
+    let opened = SerialPtt::open("vhf", Path::new("/dev/ttyVHF0"), move |path| opened_by.open(path));
+    assert_eq!(
+        opened.err().unwrap().to_string(),
+        "the serial port did not take the settings that PTT needs: it has PortSettings { \
+         input_baud: 0, output_baud: 9600, lowers_lines_on_close: true, \
+         ignores_modem_lines: true, hardware_flow_control: false }"
     );
     assert!(!interface.is_keyed());
 }
