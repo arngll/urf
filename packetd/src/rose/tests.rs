@@ -737,7 +737,7 @@ fn a_neighbor_that_answers_every_packet_with_a_clear_is_answered_once() {
             r.sends(&mut rose, &on(lci(9), clear_request(Cause::NotObtainable)));
         }
     }
-    assert_eq!(answers, 2, "the clear, and one confirmation of the neighbor's");
+    assert_eq!(answers, 1, "the clear, which the neighbor's crossed");
 }
 
 #[test]
@@ -804,7 +804,7 @@ fn a_call_before_the_link_is_restarted_is_discarded_and_taken_once_it_is() {
 }
 
 #[test]
-fn a_clear_crossing_ours_on_a_held_channel_is_confirmed_once() {
+fn a_clear_crossing_ours_on_a_channel_no_call_is_left_on_is_not_confirmed() {
     let (mut rose, l, r) = switching();
     let first = call_request(lci(7), "2080123456", "N7LEM");
     l.sends(&mut rose, &first);
@@ -813,9 +813,9 @@ fn a_clear_crossing_ours_on_a_held_channel_is_confirmed_once() {
     assert_eq!(r.heard(), vec![refused_here(lci(1), Cause::OutOfOrder, &here())]);
 
     r.sends(&mut rose, &on(lci(1), clear_request(Cause::DteOriginated)));
-    assert_eq!(r.heard(), vec![on(lci(1), PacketBody::ClearConfirmation)]);
-    r.sends(&mut rose, &on(lci(1), clear_request(Cause::DteOriginated)));
     assert_eq!(r.heard(), vec![]);
+    r.sends(&mut rose, &on(lci(1), clear_request(Cause::DteOriginated)));
+    assert_eq!(r.heard(), vec![on(lci(1), PacketBody::ClearConfirmation)]);
 
     let l = Neighbor::linked(&mut rose, "N0L");
     let second = call_request(lci(7), "2080123456", "KE7XO");
@@ -853,13 +853,23 @@ fn a_call_of_ours_whose_clears_cross_leaves_its_channel_until_the_neighbor_confi
 }
 
 #[test]
+fn data_on_a_channel_whose_clears_crossed_is_cleared_as_invalid_for_state_p1() {
+    let (mut rose, _l, r) = switching();
+    is_refused_on_channel_1(&mut rose, &r);
+    r.sends(&mut rose, &on(lci(1), clear_request(Cause::DteOriginated)));
+    assert_eq!(r.heard(), vec![]);
+    r.sends(&mut rose, &on(lci(1), data(0, 0, b"73")));
+    assert_eq!(r.heard(), vec![on(lci(1), invalid_for_state_p1())]);
+}
+
+#[test]
 fn a_call_on_a_channel_whose_clears_crossed_is_taken() {
     let (mut rose, l, r) = switching();
     rose.routes.add(address("2080123456").prefix(10), l.via);
     r.sends(&mut rose, &on(lci(9), data(0, 0, b"73")));
     assert_eq!(r.heard(), vec![on(lci(9), invalid_for_state_p1())]);
     r.sends(&mut rose, &on(lci(9), clear_request(Cause::DteOriginated)));
-    assert_eq!(r.heard(), vec![on(lci(9), PacketBody::ClearConfirmation)]);
+    assert_eq!(r.heard(), vec![]);
 
     let PacketBody::CallRequest { facilities, .. } = call_request(lci(9), THERE, "VK2DOT").body
     else {
@@ -959,7 +969,7 @@ fn a_clear_crossing_ours_on_a_held_channel_leaves_t3_running() {
     is_refused_on_channel_1(&mut rose, &r);
     step_at(&mut rose, cleared + Duration::from_secs(60));
     r.sends(&mut rose, &on(lci(1), clear_request(Cause::DteOriginated)));
-    assert_eq!(r.heard(), vec![on(lci(1), PacketBody::ClearConfirmation)]);
+    assert_eq!(r.heard(), vec![]);
 
     step_at(&mut rose, cleared + T3 - MOMENT);
     is_switched_onto(&mut rose, &l, &r, "N7LEM", 7, 2);
@@ -2539,10 +2549,41 @@ fn a_call_to_an_address_nobody_listens_on_yet_is_dropped_and_its_channel_freed_b
     assert_eq!(r.heard(), vec![on(lci(1), PacketBody::ClearConfirmation)]);
     assert_eq!(rose.pairings(), 0);
 
-    r.sends(&mut rose, &call_for_a_user(THERE, HERE));
     let calls = rose.switch.listeners().listen(bound).expect("nobody listens on it yet");
     r.sends(&mut rose, &call_for_a_user(THERE, HERE));
     assert!(calls.try_take().is_some(), "the call made again is offered");
+}
+
+fn unanswered_from_r() -> (super::Rose, Neighbor) {
+    let (mut rose, r, _mgmt_rx) = user_port_switch();
+    rose.switch.listeners().bind(
+        crate::listener::Kind::Rose,
+        crate::listener::Address::Rose { address: address(HERE), ax25: Some(id("W1AW")) },
+        crate::listener::Ports::Every,
+        crate::listener::Takes::Rest,
+    );
+    r.sends(&mut rose, &call_for_a_user(THERE, HERE));
+    assert_eq!(r.heard(), vec![]);
+    (rose, r)
+}
+
+#[test]
+fn a_call_request_on_the_channel_of_a_call_nobody_listens_for_yet_clears_it_with_diagnostic_21() {
+    let (mut rose, r) = unanswered_from_r();
+    r.sends(&mut rose, &call_for_a_user(THERE, HERE));
+    assert_eq!(r.heard(), vec![cleared_here(lci(1), Cause::LocalProcedure, 21, &here())]);
+}
+
+#[test]
+fn a_rose_switch_that_quiesces_clears_a_call_nobody_listens_for_yet() {
+    let (mut rose, r) = unanswered_from_r();
+    let down = quiesced(&mut rose);
+    settle(&mut rose);
+    assert_eq!(r.heard(), vec![on(lci(1), clear_request(Cause::DteOriginated))]);
+    assert_eq!(down.try_recv(), Err(crossbeam_channel::TryRecvError::Empty));
+    r.sends(&mut rose, &on(lci(1), PacketBody::ClearConfirmation));
+    settle(&mut rose);
+    assert_eq!(down.try_recv(), Ok(()));
 }
 
 impl super::Rose {

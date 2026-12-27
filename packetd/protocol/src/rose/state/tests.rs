@@ -977,6 +977,58 @@ fn t3_ends_the_wait_for_a_confirmation_after_clears_that_crossed() {
     assert!(!a.may_be_confirmed_late());
 }
 
+#[test]
+fn a_refused_call_says_where_it_failed_and_has_nobody_to_tell_when_its_clear_is_confirmed() {
+    let here = Failed { call: id("NJ7P-3"), address: "3100123456".parse::<Address>().unwrap() };
+    let params = Params { cleared_at: Some(here), ..Params::default() };
+    let (mut call, refused) = Call::refused(lci(5), Cause::NotObtainable, 120, params);
+    let clear = PacketBody::ClearRequest {
+        cause: Cause::NotObtainable,
+        diagnostic: 120,
+        facilities: here.encode().into(),
+    };
+    let t3 = Some(TimerChange::Start(Duration::from_secs(180)));
+    let idle = Some(TimerChange::Stop);
+    assert_eq!(
+        refused,
+        Effects {
+            transmit: vec![Packet { lci: lci(5), body: clear }],
+            timers: Timers { timer: t3, idle, goodbye: None },
+            indications: vec![],
+        }
+    );
+    assert_eq!(call.state(), State::AwaitingClearConfirmation);
+    assert!(call.holds_its_channel());
+
+    let confirmed = call.on_packet(&Packet { lci: lci(5), body: PacketBody::ClearConfirmation });
+    let timers = Timers { timer: Some(TimerChange::Stop), idle, goodbye: None };
+    assert_eq!(confirmed, Effects { timers, ..Effects::default() });
+    assert!(!call.holds_its_channel());
+}
+
+#[test]
+fn a_free_channel_confirms_a_clear_and_stays_free() {
+    let mut channel = Call::free(lci(9), Params::default());
+    assert!(!channel.holds_its_channel());
+    let clear = PacketBody::ClearRequest {
+        cause: Cause::DteOriginated,
+        diagnostic: 0,
+        facilities: Bytes::new(),
+    };
+    let confirmed = channel.on_packet(&Packet { lci: lci(9), body: clear });
+    let transmit = vec![Packet { lci: lci(9), body: PacketBody::ClearConfirmation }];
+    assert_eq!(confirmed, Effects { transmit, ..Effects::default() });
+    assert!(!channel.holds_its_channel());
+}
+
+#[test]
+fn a_call_whose_clears_crossed_holds_its_channel_until_t3_runs_out() {
+    let (mut a, _) = call_whose_clears_crossed();
+    assert!(a.holds_its_channel());
+    let _ = a.timer_expired();
+    assert!(!a.holds_its_channel());
+}
+
 /// The far end's clear while our reset waits is confirmed and ends
 /// the call with its cause.
 #[test]
