@@ -3103,7 +3103,9 @@ not the window is full or the far end busy, since X.25 keeps the
 interrupt out of the flow control of data (4.3.7), and while one is
 unconfirmed the session's next waits for the confirmation.  An
 INTERRUPT CONFIRMATION that confirms nothing sent resets the call,
-local procedure error and diagnostic 43 (table C.4, item e).
+local procedure error and diagnostic 43 (table C.4, item e).  One that
+confirms an interrupt is told to the call's user
+(`Indication::InterruptConfirmed`); a session is told nothing of it.
 What a packet does in the call's state is `annex_c::action`'s to say,
 and the call does it (`Call::fits_state`).  A packet that the table
 answers with a clear is discarded, and the CLEAR REQUEST goes with local
@@ -3126,7 +3128,8 @@ either way discards the interrupt out and those waiting, and Awaiting
 Reset Confirmation discards both packet types, as a DCE in X.25's
 state d3 does.  X.25's annex D gives the interrupt no timer, and the
 call runs none.  The session's interrupt is refused
-(`InterruptRefused`), and nothing sent, outside Data Transfer, and on
+(`InterruptRefused`), and nothing sent, outside Data Transfer, after the
+session's goodbye, and on
 a call with the `nointerrupts` option
 (`Workarounds::NO_INTERRUPTS`, set by `Rose::params_through`); an INTERRUPT
 that arrives on such a call is handed over and confirmed as on any
@@ -3242,7 +3245,8 @@ the packets it takes as they came.
 
 The session's goodbye is `goodbye`, not `clear`, and it waits: the
 CLEAR REQUEST goes when the far end has acknowledged everything the
-session wrote, queued and sent alike, a reset awaiting confirmation
+session wrote, queued and sent alike, and has confirmed every interrupt
+the session asked for, a reset awaiting confirmation
 no different from Data Transfer, a call not yet accepted waiting
 first for CALL ACCEPTED, and nothing the session writes after it is
 taken, or the clear would wait for ever.  It carries the cause and
@@ -3263,11 +3267,13 @@ nothing (`GOODBYE_WAIT`), and the call is then cleared with whatever is
 left unacknowledged.  PLP does not retransmit data, and the ROSE
 specification gives it no timer for data and an idle timer that is off
 unless the operator sets one, so without this bound a call would stay up
-for good when its last DATA packet was lost, when the far end had lost
+for good when its last DATA packet was lost, when the far end never
+confirmed an interrupt, as Linux does not (R5 of linux-ax25-errata.md), when the far end had lost
 the call, when the far end stayed RNR, or when a switch on the way said
 nothing.  The time is a constant and not a setting.  It starts with the
 goodbye and starts again whenever the far end acknowledges something,
-CALL ACCEPTED counting as the acknowledgment of the CALL REQUEST, so a
+CALL ACCEPTED counting as the acknowledgment of the CALL REQUEST and
+INTERRUPT CONFIRMATION as that of the INTERRUPT, so a
 far end that is slow but takes what it is sent is given all the time it
 needs.  Nothing else starts it again: not an RR or RNR that acknowledges
 nothing, not a reset, not a second goodbye, and not a refusal that sends

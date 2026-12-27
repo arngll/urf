@@ -255,6 +255,7 @@ pub enum Indication {
         diagnostic: u8,
     },
     Interrupt(InterruptData),
+    InterruptConfirmed,
     /// The call is gone.
     Closed(Closed),
 }
@@ -263,6 +264,15 @@ pub enum Indication {
 enum Interrupts {
     NoneOut,
     Out { waiting: VecDeque<InterruptData> },
+}
+
+impl Interrupts {
+    fn unconfirmed(&self) -> usize {
+        match self {
+            Self::NoneOut => 0,
+            Self::Out { waiting } => 1 + waiting.len(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -555,7 +565,7 @@ impl Call {
 
     /// What the far end has yet to acknowledge, queued and sent alike.
     fn owed(&self) -> usize {
-        self.outbox.len() + self.outstanding()
+        self.outbox.len() + self.outstanding() + self.interrupts.unconfirmed()
     }
 
     /// Refuse a deferred call, or clear one, for `cause`: CLEAR
@@ -624,7 +634,7 @@ impl Call {
         if self.params.has(Workarounds::NO_INTERRUPTS) {
             return Err(InterruptRefused::NoInterrupts);
         }
-        if self.state != State::DataTransfer {
+        if self.state != State::DataTransfer || self.goodbye.is_some() {
             return Err(InterruptRefused::NotReady);
         }
         let mut out = Effects::default();
@@ -835,6 +845,8 @@ impl Call {
                 self.reset_for_error(UNAUTHORIZED_INTERRUPT_CONFIRMATION, out);
             }
             Interrupts::Out { mut waiting } => {
+                out.tell(Indication::InterruptConfirmed);
+                out.timers.goodbye = self.goodbye_start();
                 if let Some(next) = waiting.pop_front() {
                     self.send_interrupt(next, waiting, out);
                 }
@@ -1095,6 +1107,7 @@ impl Call {
         self.outbox.clear();
         self.mid_message = false;
         self.again.clear();
+        self.interrupts = Interrupts::NoneOut;
         self.interrupt_in = InterruptIn::NoneIn;
         self.window.restart();
         self.crossed = None;

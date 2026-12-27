@@ -619,7 +619,10 @@ data resets it with diagnostic 38, and one with more than 32 octets with
 outstanding interrupt and any that are waiting, and while packetd waits
 for the confirmation of its own reset it discards both packet types.
 Annex D sets no time limit for an interrupt, so packetd runs no timer
-for one.  On a call that it switches between two other stations, packetd
+for one.  A client that disconnects while an interrupt is unconfirmed has
+its CLEAR REQUEST held until the confirmation arrives, for up to 180
+seconds; toward a Linux program, which confirms none, that is the full
+time.  On a call that it switches between two other stations, packetd
 always forwards both packet types and leaves them to the stations at the
 ends.
 

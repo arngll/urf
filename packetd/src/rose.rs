@@ -2079,6 +2079,7 @@ impl Rose {
                 self.hand(key, |served| served.deliver(Received::Interrupt(data)));
                 self.confirm_interrupts();
             }
+            Indication::InterruptConfirmed => {}
             Indication::Closed(why) => {
                 let (via, lci) = key;
                 info!(neighbor = %via.id, %lci, %why, "ROSE: call closed");
