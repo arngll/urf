@@ -27,6 +27,8 @@ pub(crate) use config::BbsConfig;
 pub(crate) use session::Composition;
 use session::{Bbs, SendResult};
 
+use std::collections::VecDeque;
+
 use crate::definitions::Binding;
 use crate::definitions::parsed_once;
 
@@ -154,7 +156,7 @@ pub(crate) struct TextUi {
     own: Definitions,
     stack: CommandStack,
     has_sysop_commands: bool,
-    collect: Option<Composer>,
+    collect: VecDeque<Composer>,
     partner: Option<Offer>,
     stage: Stage,
 }
@@ -169,7 +171,7 @@ impl TextUi {
             own: own_definitions().clone(),
             stack: CommandStack::new(vec![Box::new(parser), Box::new(traffic)]),
             has_sysop_commands: false,
-            collect: None,
+            collect: VecDeque::new(),
             partner,
             stage: Stage::Greeting,
         }
@@ -271,7 +273,7 @@ impl TextUi {
                 let steps = self.stack.run(line, session).await;
                 for evaluated in steps.iter().flatten() {
                     if let Control::Compose(composition) = &evaluated.control {
-                        self.collect = Some(Composer::new(Composition::clone(composition)));
+                        self.collect.push_back(Composer::new(Composition::clone(composition)));
                     }
                 }
                 steps.into_iter().flat_map(crate::command::stack::print).collect()
@@ -293,7 +295,7 @@ impl TextUi {
     ) -> Vec<Response> {
         match self.bbs.decide(session.caller(), &header).await {
             Ok(Decision::Accept) => {
-                self.collect = Some(Composer::forwarded(header));
+                self.collect.push_back(Composer::forwarded(header));
                 Vec::new()
             }
             Ok(Decision::KnownBid) => vec![Response::Output("NO - BID\n".into())],
@@ -371,7 +373,7 @@ impl LineUi for TextUi {
     }
 
     fn to_collect(&mut self) -> Option<Composer> {
-        self.collect.take()
+        self.collect.pop_front()
     }
 
     fn begin(&self, composer: &Composer) -> Vec<Response> {

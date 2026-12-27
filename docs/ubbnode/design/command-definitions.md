@@ -575,6 +575,10 @@ the body runs.  If `TIDY` has a parameter `kill` and calls `CLEAN`, a
 
 At the prompt, each line of the body is evaluated and printed as if
 typed, with one prompt at the end, stopping where a line exits or fails.
+When SEND or REPLY begins a message in the body, the subject and the text
+are asked for once every line of the body has run.  If the body begins
+several messages, each is asked for and filed before the next, in the order
+in which they were begun.
 In argument position, the macro returns the value of its last line, so
 `[sweep]` fits wherever that type does, and a message that SEND or REPLY
 began in the body is not collected.  One typed line can run at most
@@ -605,7 +609,7 @@ In the `ubbnode` crate:
   `Macros`, and `Expansion`'s scope.
 - `command::stack::CommandStack`: `dispatch` reads, evaluates and prints
   a line.  `run` reads and evaluates it without printing, for the BBS,
-  which takes the message that SEND or REPLY began from the results before
+  which takes the messages that SEND or REPLY began from the results before
   it prints them.  The stack owns the session's macros, which are looked
   up after the scope of the body that is running and before the parsers.
   A body's scope is pushed while it runs and popped after.  A step that

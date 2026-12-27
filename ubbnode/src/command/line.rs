@@ -195,7 +195,7 @@ impl<U: LineUi> LineMode<U> {
             };
             let said = self.ui.process_line(line[..].into(), state).await;
             self.say(tty, state, said).await?;
-            if let Some(mut collect) = self.ui.to_collect() {
+            while let Some(mut collect) = self.ui.to_collect() {
                 let said = self.ui.begin(&collect);
                 self.say(tty, state, said).await?;
                 loop {
