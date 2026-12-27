@@ -7,7 +7,7 @@ use urf::arngll;
 use urf::ax25::wire::Path;
 use urf::netrom::Alias;
 use urf::netrom::routing::Quality;
-use urf::netrom::wire::NeighborSettings;
+use urf::netrom::wire::{Inp3Settings, NeighborSettings};
 use urf::packet::link::Mode;
 use urf::packet::wire::Bounded;
 use urf::rose::wire::FarEnds;
@@ -146,7 +146,7 @@ pub(crate) struct StaticRoute {
     pub(crate) neighbor: station::Id,
     pub(crate) port: port::Num,
     pub(crate) quality: Option<Quality>,
-    pub(crate) inp3: bool,
+    pub(crate) inp3: Option<Inp3Settings>,
 }
 
 impl StaticRoute {

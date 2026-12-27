@@ -154,7 +154,10 @@ fn a_packetctl_file_is_where_packetd_is_and_the_identity_neighbors_and_routes_it
             neighbors: vec![
                 neighbor(
                     "W2XYZ",
-                    Some(NeighborSettings { quality: Quality::new(192), inp3: Some(Default::default()) })
+                    Some(NeighborSettings {
+                        quality: Quality::new(192),
+                        inp3: Some(Default::default())
+                    })
                 ),
                 neighbor("K2ABC-7", None),
             ],
@@ -784,7 +787,9 @@ fn what_is_not_an_identity_is_refused_naming_it() {
         "invalid value for netrom route: '300' (a quality is 1 to 255)"
     );
     assert_eq!(
-        refused("netrom {\n    id \"KZ2X\"\n    route \"W2XYZ\" port=\"vhf\" quality=192 negative-limit=\"30s\"\n}\n"),
+        refused(
+            "netrom {\n    id \"KZ2X\"\n    route \"W2XYZ\" port=\"vhf\" quality=192 negative-limit=\"30s\"\n}\n"
+        ),
         "invalid value for netrom route: '30s' (negative-limit is for a neighbor with inp3=#true)"
     );
     assert_eq!(
@@ -858,7 +863,8 @@ fn an_inp3_neighbor_has_ten_seconds_for_word_of_a_lost_route_unless_the_file_say
 
 #[test]
 fn a_negative_limit_that_is_zero_or_not_a_time_is_refused() {
-    for (given, shown) in [("\"0s\"", "0s"), ("\"-5s\"", "-5s"), ("\"soon\"", "soon"), ("30", "30")] {
+    for (given, shown) in [("\"0s\"", "0s"), ("\"-5s\"", "-5s"), ("\"soon\"", "soon"), ("30", "30")]
+    {
         assert_eq!(
             negative_limit(&format!("negative-limit={given}")),
             Err(format!(

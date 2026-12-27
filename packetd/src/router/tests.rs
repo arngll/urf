@@ -1437,7 +1437,12 @@ fn a_neighbor_made_an_inp3_one_while_its_link_is_up_is_measured_at_once() {
     let via = Via { id: id("N0L"), port: port::num(2) };
     let (n0l, session) = session::attach();
     c.router.links.adopt(c.key(via.id), session);
-    let route = StaticRoute { neighbor: via.id, port: via.port, quality: None, inp3: Some(Default::default()) };
+    let route = StaticRoute {
+        neighbor: via.id,
+        port: via.port,
+        quality: None,
+        inp3: Some(Default::default()),
+    };
     let (told, _switch_told) = crossbeam_channel::bounded(1);
     c.router.on_command(Command::Route(RouteCommand::Lock { route, told }));
     let asked: Vec<station::Id> =
@@ -1456,7 +1461,12 @@ fn a_neighbor_a_route_names_as_its_quiet_link_ends_is_called_at_once() {
     let quiet = start + Duration::from_secs(300);
     assert!(c.router.step(Picked::Nothing, quiet));
     assert_eq!(n0l.all_asked(), [Request::Disconnect(None)]);
-    let route = StaticRoute { neighbor: via.id, port: via.port, quality: None, inp3: Some(Default::default()) };
+    let route = StaticRoute {
+        neighbor: via.id,
+        port: via.port,
+        quality: None,
+        inp3: Some(Default::default()),
+    };
     let (told, _switch_told) = crossbeam_channel::bounded(1);
     n0l.send_closed(session::Closed::Normal);
     c.router.on_command(Command::Route(RouteCommand::Lock { route, told }));

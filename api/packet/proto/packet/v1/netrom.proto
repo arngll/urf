@@ -178,8 +178,17 @@ message Inp3Route {
 
 message NeighborSettings {
   optional uint32 quality = 1;  // 1-255
-  bool inp3 = 2;                // measure the link with INP3
+  optional Inp3Settings inp3 = 2;  // measure the link with INP3
 }
+
+message Inp3Settings {
+  oneof negative_limit {
+    google.protobuf.Duration within = 1;
+    NoLimit none = 2;
+  }
+}
+
+message NoLimit {}
 
 service Netrom {
   rpc Listen (ListenRequest) returns (stream ListenEvent);

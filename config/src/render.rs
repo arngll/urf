@@ -80,8 +80,11 @@ fn netrom_route(r: &identity::NetromRoute) -> KdlNode {
             prop("quality", KdlValue::Integer(i128::from(r.quality.get()))),
         ],
     );
-    if r.inp3 {
+    if let Some(inp3) = r.inp3 {
         route.push(prop("inp3", true));
+        if let Some(limit) = inp3.negative_limit.unless_default() {
+            route.push(prop("negative-limit", limit.to_string()));
+        }
     }
     route
 }

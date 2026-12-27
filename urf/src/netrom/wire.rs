@@ -659,7 +659,64 @@ reasons! {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct NeighborSettings {
     pub quality: Option<Quality>,
-    pub inp3: bool,
+    pub inp3: Option<Inp3Settings>,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Inp3Settings {
+    pub negative_limit: NegativeLimit,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct NegativeLimit(Option<Duration>);
+
+impl NegativeLimit {
+    pub const NONE: Self = Self(None);
+
+    pub fn after(limit: Duration) -> Option<Self> {
+        (!limit.is_zero()).then_some(Self(Some(limit)))
+    }
+
+    pub fn get(self) -> Option<Duration> {
+        self.0
+    }
+
+    pub fn unless_default(self) -> Option<Self> {
+        (self != Self::default()).then_some(self)
+    }
+}
+
+impl Default for NegativeLimit {
+    fn default() -> Self {
+        Self(Some(Duration::from_secs(10)))
+    }
+}
+
+impl TryFrom<v1::netrom::Inp3Settings> for Inp3Settings {
+    type Error = Malformed;
+
+    fn try_from(settings: v1::netrom::Inp3Settings) -> Result<Self, Malformed> {
+        use v1::netrom::inp3_settings::NegativeLimit as Limit;
+        const FIELD: &str = "inp3.negative_limit";
+        let negative_limit = match settings.negative_limit {
+            None => NegativeLimit::default(),
+            Some(Limit::None(v1::netrom::NoLimit {})) => NegativeLimit::NONE,
+            Some(Limit::Within(limit)) => NegativeLimit::after(length(FIELD, Some(limit))?)
+                .ok_or_else(|| Malformed::new(FIELD, "a time more than zero is expected"))?,
+        };
+        Ok(Self { negative_limit })
+    }
+}
+
+impl From<Inp3Settings> for v1::netrom::Inp3Settings {
+    fn from(settings: Inp3Settings) -> Self {
+        use v1::netrom::inp3_settings::NegativeLimit as Limit;
+        let limit = match settings.negative_limit.get() {
+            None => Limit::None(v1::netrom::NoLimit {}),
+            Some(limit) => Limit::Within(span(limit)),
+        };
+        Self { negative_limit: Some(limit) }
+    }
 }
 
 impl TryFrom<v1::netrom::NeighborSettings> for NeighborSettings {
@@ -668,14 +725,17 @@ impl TryFrom<v1::netrom::NeighborSettings> for NeighborSettings {
     fn try_from(settings: v1::netrom::NeighborSettings) -> Result<Self, Malformed> {
         Ok(Self {
             quality: settings.quality.map(|n| quality("quality", n)).transpose()?,
-            inp3: settings.inp3,
+            inp3: settings.inp3.map(Inp3Settings::try_from).transpose()?,
         })
     }
 }
 
 impl From<NeighborSettings> for v1::netrom::NeighborSettings {
     fn from(settings: NeighborSettings) -> Self {
-        Self { quality: settings.quality.map(|worth| u32::from(worth.get())), inp3: settings.inp3 }
+        Self {
+            quality: settings.quality.map(|worth| u32::from(worth.get())),
+            inp3: settings.inp3.map(Into::into),
+        }
     }
 }
 

@@ -2679,8 +2679,8 @@ LinBPQ's (BPQINP3.c), which is what the network runs.
   the hops, the target time, options and EOP (0x00).  An option's
   length byte counts itself and the type; the alias (0x00) and IPv4
   address with prefix length (0x01, an `ipnet::Ipv4Net`) are read,
-  anything else is kept as received for propagation.  `Rif::framed` packs RIPs whole into
-  frames no longer than paclen.
+  anything else is kept as received for propagation.  `Rif::filled` takes RIPs
+  whole, in order, for one frame no longer than paclen.
 - **`RttMessage`**: LinBPQ's 236-byte `_RTTMSG` text: `L3RTT:`, four
   stamps right-aligned in ten columns (sent, SRTT, last RTT, id, all
   in 10 ms), the alias, `LEVEL3_V2.1 `, nine bytes of software, and
@@ -4313,6 +4313,18 @@ simulation it cost one or two more resets before it stopped.  Frames sent
 again and a channel shared with other stations, which were not simulated,
 make the wait longer.
 
+So the limit is a setting of the neighbor, `negative-limit`
+(`urf::netrom::wire::NegativeLimit`), kept with the rest of what a static
+route says of INP3.  It is 10 s unless given, and 10 s for a neighbor that
+no route names and that started INP3 itself.  A slow link with a large
+window can be given more.  With `none` there is no limit, and packetd then
+does as LinBPQ does, which does not make an interlink again because
+negative news is late.  Worse news still goes ahead of everything else, but
+the neighbor may go on using a lost route for as long as its link is slow,
+and one that takes nothing at all is found by the RTT request, as below.
+The limit is part of the INP3 settings and not beside them, so there is no
+way to write one for a neighbor whose link is not measured.
+
 News other than worse has no limit.  A link that takes none of it is
 noticed at the first RTT request that goes unanswered: the request waits
 on the same link, and after `rtt-timeout` and its retries, 180 s with the
@@ -4409,7 +4421,8 @@ address however many ports it hears the node on.  The `netrom` block holds `qual
 `max-destinations`, `obsolescence-init` (1 to 255), `window-size` (1 to 127),
 optional `paclen` (236), `n2` (5) and `ack-delay` (1000 ms).  Its
 configured neighbors, locked, are static routes (`NeighborAdd`,
-packet-api.md, "Neighbors").  Its `inp3` block: `max-hops` (4),
+packet-api.md, "Neighbors"), each with its own `negative-limit` if INP3
+measures it.  Its `inp3` block: `max-hops` (4),
 `max-rtt` (90 s), `rtt-interval` (240 s), `rtt-timeout` (60 s),
 `rtt-retries` (2), `negative-delay` (10 s), `positive-delay` (300 s)
 and `rif-interval` (3600 s), the seconds as LinBPQ counts them.

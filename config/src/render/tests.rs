@@ -836,7 +836,8 @@ fn negative_limit() -> impl Strategy<Value = NegativeLimit> {
 }
 
 fn identity() -> BoxedStrategy<Identity> {
-    let inp3 = option::of(negative_limit().prop_map(|negative_limit| Inp3Settings { negative_limit }));
+    let inp3 =
+        option::of(negative_limit().prop_map(|negative_limit| Inp3Settings { negative_limit }));
     let netrom_route = (any::<station::Id>(), port_name(), 1u8..=255, inp3).prop_map(
         |(neighbor, port, quality, inp3)| identity::NetromRoute {
             neighbor,

@@ -44,7 +44,10 @@ fn w2xyz() -> Neighbor {
         address: id("W2XYZ"),
         via: Path::new(vec![id("RELAY"), id("WIDE1-1")]).unwrap(),
         mode: Some(Mode { modulation: Modulation::G3ruh9600, framing: Framing::Il2p }),
-        netrom: Some(NeighborSettings { quality: Some(quality(192)), inp3: Some(Default::default()) }),
+        netrom: Some(NeighborSettings {
+            quality: Some(quality(192)),
+            inp3: Some(Default::default()),
+        }),
         max_calls: None,
         options: NeighborOptions::default(),
     }
@@ -446,9 +449,8 @@ fn an_inp3_neighbor_is_added_with_a_limit_or_none_and_shown_with_it() {
         let Ok(Change::NeighborAdd(neighbor)) = changed(&format!("{add}{given}")) else {
             panic!("a neighbor is added with {given:?}");
         };
-        let line = format!(
-            "neighbor W2XYZ port vhf netrom inp3{shown} configured sent 4 received 5\n"
-        );
+        let line =
+            format!("neighbor W2XYZ port vhf netrom inp3{shown} configured sent 4 received 5\n");
         assert_eq!(plan::neighbors(&[status(neighbor, true)]), line);
     }
     let zero = "neighbor add W2XYZ vhf --netrom --inp3 --negative-limit 0s";

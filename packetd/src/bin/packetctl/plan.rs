@@ -93,7 +93,12 @@ fn netrom_settings(netrom: netrom::wire::NeighborSettings) -> String {
     if let Some(quality) = netrom.quality {
         let _ = write!(out, " quality {}", quality.get());
     }
-    out.push_str(if netrom.inp3 { " inp3" } else { "" });
+    if let Some(inp3) = netrom.inp3 {
+        out.push_str(" inp3");
+        if let Some(limit) = inp3.negative_limit.unless_default() {
+            let _ = write!(out, " negative-limit {limit}");
+        }
+    }
     out
 }
 

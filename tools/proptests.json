@@ -1259,6 +1259,10 @@
     "round_trip": "urf packet::wire::tests::properties::netrom_connect_request::comes_back",
     "never_panics": "urf packet::wire::tests::properties::netrom_connect_request::altered_parses_or_is_refused"
   },
+  "urf/src/netrom/wire.rs::Inp3Settings": {
+    "round_trip": "urf packet::wire::tests::properties::neighbor::comes_back",
+    "never_panics": "urf packet::wire::tests::properties::neighbor::altered_parses_or_is_refused"
+  },
   "urf/src/netrom/wire.rs::Name": {
     "round_trip": "urf packet::wire::tests::properties::netrom_bind::comes_back",
     "never_panics": "urf packet::wire::tests::properties::netrom_bind::altered_parses_or_is_refused"

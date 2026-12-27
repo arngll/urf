@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: ISC
 
 use std::collections::BTreeSet;
+use std::fmt;
+use std::str::FromStr;
 
+use jiff::SignedDuration;
 use kdl::{KdlDocument, KdlNode, KdlValue};
 
 use super::{
@@ -12,9 +15,12 @@ use crate::kdl::schema::{
     Args, Key, Kind, Positional, SOCKET_ADDRESS, Section, Type, key, kind, refused, some_values,
     values, with,
 };
-use crate::kdl::{kdl_children, kdl_node, kdl_str, named_options, nodes_named};
+use crate::kdl::{
+    duration_text, kdl_children, kdl_node, kdl_str, named_options, nodes_named, shown,
+};
 use crate::netrom::Alias;
 use crate::netrom::routing::Quality;
+use crate::netrom::wire::{Inp3Settings, NegativeLimit};
 use crate::packet::link::Mode;
 use crate::packet::wire::Bounded;
 use crate::rose::{Address, MaxCalls};
@@ -25,7 +31,10 @@ use crate::{arngll, port, rose};
 const NETROM_ROUTE: Key = with(
     "route",
     Type::Values,
-    Args { positional: Positional::Exactly(1), properties: &["port", "quality", "inp3"] },
+    Args {
+        positional: Positional::Exactly(1),
+        properties: &["port", "quality", "inp3", "negative-limit"],
+    },
 );
 
 pub static ROSE: Section = Section {
@@ -194,8 +203,47 @@ fn netrom_route(node: &KdlNode) -> Result<NetromRoute, Refused> {
         .and_then(|q| u8::try_from(q).ok())
         .and_then(Quality::new)
         .ok_or_else(|| invalid(KEY, quality, "a quality is 1 to 255"))?;
-    let inp3 = flag(node, KEY, "inp3")?;
+    let inp3 = inp3(node, KEY)?;
     Ok(NetromRoute { neighbor, port, quality, inp3 })
+}
+
+fn inp3(node: &KdlNode, key: &str) -> Result<Option<Inp3Settings>, Refused> {
+    let measured = flag(node, key, "inp3")?;
+    let Some(value) = node.get("negative-limit") else {
+        return Ok(measured.then(Inp3Settings::default));
+    };
+    if !measured {
+        let why = "negative-limit is for a neighbor with inp3=#true";
+        return Err(invalid(key, shown(value), why));
+    }
+    let limit = value.as_string().ok_or(NotANegativeLimit).and_then(str::parse);
+    let negative_limit = limit.map_err(|e| invalid(key, shown(value), e.to_string()))?;
+    Ok(Some(Inp3Settings { negative_limit }))
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[error("a negative-limit is a time more than zero, such as \"30s\", or \"none\"")]
+pub struct NotANegativeLimit;
+
+impl FromStr for NegativeLimit {
+    type Err = NotANegativeLimit;
+
+    fn from_str(text: &str) -> Result<Self, NotANegativeLimit> {
+        if text == "none" {
+            return Ok(Self::NONE);
+        }
+        duration_text(text).and_then(Self::after).ok_or(NotANegativeLimit)
+    }
+}
+
+impl fmt::Display for NegativeLimit {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let Some(limit) = self.get() else {
+            return f.write_str("none");
+        };
+        let limit = SignedDuration::try_from(limit).unwrap_or(SignedDuration::MAX);
+        write!(f, "{limit:#}")
+    }
 }
 
 pub fn rose(doc: &KdlDocument) -> Result<Rose, Refused> {

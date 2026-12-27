@@ -6,7 +6,7 @@ use std::collections::BTreeSet;
 
 use crate::ax25::wire::Path;
 use crate::netrom::routing::Quality;
-use crate::netrom::wire::NeighborSettings;
+use crate::netrom::wire::{Inp3Settings, NeighborSettings};
 use crate::netrom::{self, Alias};
 use crate::packet::link::Mode;
 use crate::packet::{Control, Error};
@@ -22,7 +22,7 @@ pub struct NetromRoute {
     pub neighbor: Id,
     pub port: port::Name,
     pub quality: Quality,
-    pub inp3: bool,
+    pub inp3: Option<Inp3Settings>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

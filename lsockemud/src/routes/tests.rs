@@ -157,8 +157,7 @@ async fn a_netrom_neighbor_packetd_lacks_is_added_with_its_quality_and_digipeate
         quality: Quality::new(192).unwrap(),
     };
     assert_eq!(change.make(&packetd.control).await, Ok(()));
-    let expected =
-        Neighbor { netrom: Some(netrom(192, None)), ..neighbor("N0CALL-7", &["G4KLX"]) };
+    let expected = Neighbor { netrom: Some(netrom(192, None)), ..neighbor("N0CALL-7", &["G4KLX"]) };
     assert_eq!(recorder.neighbors_added(), [added(expected)]);
 }
 

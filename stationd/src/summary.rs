@@ -109,8 +109,14 @@ fn netrom_line(netrom: &Netrom) -> String {
 
 fn netrom_route(route: &NetromRoute) -> String {
     let NetromRoute { neighbor, port, quality, inp3 } = route;
-    let inp3 = if *inp3 { ", inp3" } else { "" };
-    format!("netrom route {neighbor}: on port {port}, quality {}{inp3}", quality.get())
+    let mut line = format!("netrom route {neighbor}: on port {port}, quality {}", quality.get());
+    if let Some(inp3) = inp3 {
+        line.push_str(", inp3");
+        if let Some(limit) = inp3.negative_limit.unless_default() {
+            line.push_str(&format!(", negative-limit {limit}"));
+        }
+    }
+    line
 }
 
 fn rose_line(node: &rose::wire::Node, held: &BTreeSet<urf::rose::Address>) -> String {

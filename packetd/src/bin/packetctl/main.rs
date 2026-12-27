@@ -8,7 +8,7 @@ use packet_api::v1::ErrorReason;
 use urf::ax25::wire::Path;
 use urf::dial::SocketPath;
 use urf::netrom::routing::Quality;
-use urf::netrom::wire::NeighborSettings;
+use urf::netrom::wire::{Inp3Settings, NegativeLimit, NeighborSettings};
 use urf::packet::identity::{File, Identity};
 use urf::packet::link::Mode;
 use urf::packet::wire::Bounded;
@@ -81,6 +81,8 @@ struct Settings {
     quality: Option<std::num::NonZeroU8>,
     #[arg(long, requires = "netrom")]
     inp3: bool,
+    #[arg(long, requires = "inp3", value_name = "TIME|none")]
+    negative_limit: Option<NegativeLimit>,
     #[arg(long, value_name = "CALLS")]
     max_calls: Option<u32>,
     #[arg(long = "option", value_name = "NAME")]
@@ -138,14 +140,19 @@ impl Named {
 
 impl Settings {
     fn parse(&self) -> anyhow::Result<Neighbor> {
-        let Self { neighbor, via, mode: named, netrom, quality, inp3, max_calls, options } = self;
+        let Self { neighbor, via, mode: named, max_calls, options, .. } = self;
         let (address, port) = neighbor.parse()?;
-        let quality = quality.and_then(|quality| Quality::new(quality.get()));
-        let netrom = netrom.then_some(NeighborSettings { quality, inp3: *inp3 });
+        let netrom = self.netrom.then(|| self.netrom_settings());
         let (via, mode) = (path(via)?, mode(named)?);
         let max_calls = max_calls.map(MaxCalls::try_from).transpose()?;
         let options = neighbor_options(options)?;
         Ok(Neighbor { port, address, via, mode, netrom, max_calls, options })
+    }
+
+    fn netrom_settings(&self) -> NeighborSettings {
+        let quality = self.quality.and_then(|quality| Quality::new(quality.get()));
+        let negative_limit = self.negative_limit.unwrap_or_default();
+        NeighborSettings { quality, inp3: self.inp3.then_some(Inp3Settings { negative_limit }) }
     }
 }
 

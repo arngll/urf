@@ -88,6 +88,23 @@ LinBPQ tests pass without that tolerance.  If a TNC that needs it turns
 up, the tolerance belongs in the TNC's entry under `peers` and not in
 the default; the architecture gives the reasons.
 
+### INP3 without a limit for negative news
+
+INP3 has a node tell its neighbors within about 10 s that a destination is
+lost or has become slower.  If the interlink is too busy to carry the news
+in that time, the interlink is to be reset, so that the neighbor drops the
+routes it had through the node.  LinBPQ does not reset an interlink for
+this.  Its neighbor gets the news when the link comes to it.
+
+packetd follows INP3 by default, and counts the 10 s from when the news is
+next to go on the link.  `negative-limit` on the neighbor's route sets
+another time.  `negative-limit="none"` is a departure from INP3: packetd
+then never resets a link for being slow, as LinBPQ does not.  The news still
+goes ahead of the other frames that wait, and a neighbor that accepts
+nothing is given up when it does not answer the RTT request.  The option is
+for a link so slow that it would be reset often.  Its cost is that the
+neighbor may send frames toward a lost destination until it has the news.
+
 ## Comparison
 
 packetd's column is as of 2026-12-21.  The others are as the March 2026

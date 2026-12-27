@@ -101,7 +101,7 @@ async fn add_ax25(control: &Control, given: Neighbor) -> Result<(), Errno> {
 }
 
 fn with_quality(neighbor: Neighbor, quality: Quality) -> Neighbor {
-    let inp3 = neighbor.netrom.is_some_and(|settings| settings.inp3);
+    let inp3 = neighbor.netrom.and_then(|settings| settings.inp3);
     Neighbor { netrom: Some(NeighborSettings { quality: Some(quality), inp3 }), ..neighbor }
 }
 

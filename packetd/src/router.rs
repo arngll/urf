@@ -57,7 +57,7 @@ use urf::netrom::codec::frame::Frame;
 use urf::netrom::codec::header::{self, NetworkHeader, TransportHeader};
 use urf::netrom::codec::nodes::Nodes;
 use urf::netrom::routing::{Obsolescence, Quality};
-use urf::netrom::wire::{OptionName, Setting};
+use urf::netrom::wire::{Inp3Settings, NegativeLimit, OptionName, Setting};
 use urf::netrom::{self, Alias};
 use urf::packet::wire::{Bounded, Settings};
 use urf::station;
@@ -76,8 +76,6 @@ use crate::timers::Timers;
 
 /// The most frames held for a neighbor whose link is not ready.
 const LINK_QUEUE: usize = 64;
-
-const NEGATIVE_LIMIT: Duration = Duration::from_secs(10);
 
 /// Pieces a circuit may have waiting for its window before the router
 /// stops taking the session's writes.
@@ -472,8 +470,8 @@ struct Inp3Link {
 }
 
 impl Inp3Link {
-    fn gives_up_at(&self) -> Option<Instant> {
-        self.worse_since.map(|since| since + NEGATIVE_LIMIT)
+    fn gives_up_at(&self, limit: NegativeLimit) -> Option<Instant> {
+        self.worse_since?.checked_add(limit.get()?)
     }
 }
 
@@ -490,7 +488,7 @@ pub(crate) struct Router {
     table: Table<port::Num>,
     circuits: Circuits,
     links: Links<Inp3Link>,
-    measured: BTreeSet<Via<port::Num>>,
+    measured: BTreeMap<Via<port::Num>, Inp3Settings>,
     served: BTreeMap<CircuitId, Served>,
     first_hops: BTreeMap<CircuitId, Via<port::Num>>,
     holding: served::Holding<CircuitId, (), Setting>,
@@ -522,13 +520,13 @@ impl Router {
         });
         table.addresses_are(setup.addresses);
         let mut links = Links::new(Owner::Netrom, setup.node);
-        let mut measured = BTreeSet::new();
+        let mut measured = BTreeMap::new();
         for route in &setup.routes {
             let via = route.via();
             table.lock(via, worth(route, &setup.ports, config.quality));
             links.keep(via);
-            if route.inp3 && config.inp3.is_some() {
-                measured.insert(via);
+            if let (Some(settings), Some(_)) = (route.inp3, &config.inp3) {
+                measured.insert(via, settings);
             }
         }
         let mut timers = Timers::default();
@@ -661,8 +659,11 @@ impl served::Thread for Router {
         let probes = self
             .links
             .owns()
-            .flat_map(|(_, inp3)| {
-                [inp3.probe.as_ref().map(Probe::next_deadline), inp3.gives_up_at()]
+            .flat_map(|(via, inp3)| {
+                [
+                    inp3.probe.as_ref().map(Probe::next_deadline),
+                    inp3.gives_up_at(self.negative_limit(via)),
+                ]
             })
             .flatten()
             .min();
@@ -746,7 +747,7 @@ impl Router {
         if let Some(session) = tapped.session {
             self.links.adopt(tapped.key, session);
             self.flush(via);
-            if self.measured.contains(&via) {
+            if self.measured.contains_key(&via) {
                 self.start_probe(via);
             }
         }
@@ -1008,12 +1009,18 @@ impl Router {
         }
     }
 
+    fn negative_limit(&self, via: Via<port::Num>) -> NegativeLimit {
+        self.measured.get(&via).copied().unwrap_or_default().negative_limit
+    }
+
     fn give_up_slow_links(&mut self) {
         let now = self.now;
         let late: Vec<Via<port::Num>> = self
             .links
             .owns()
-            .filter(|(_, inp3)| inp3.gives_up_at().is_some_and(|at| at <= now))
+            .filter(|(via, inp3)| {
+                inp3.gives_up_at(self.negative_limit(*via)).is_some_and(|at| at <= now)
+            })
             .map(|(via, _)| via)
             .collect();
         for via in late {
@@ -1310,10 +1317,11 @@ impl Router {
                 if !self.links.is_kept(via) {
                     self.keep_up(via);
                 }
-                if route.inp3 && self.inp3.is_some() {
-                    self.measure(via);
-                } else {
-                    self.measured.remove(&via);
+                match (route.inp3, &self.inp3) {
+                    (Some(settings), Some(_)) => self.measure(via, settings),
+                    _ => {
+                        self.measured.remove(&via);
+                    }
                 }
                 self.tell_switch_neighbors();
                 let _ = told.send(());
@@ -1330,8 +1338,8 @@ impl Router {
         }
     }
 
-    fn measure(&mut self, via: Via<port::Num>) {
-        self.measured.insert(via);
+    fn measure(&mut self, via: Via<port::Num>, settings: Inp3Settings) {
+        self.measured.insert(via, settings);
         if self.links.is_up(via) {
             self.start_probe(via);
         }
@@ -1377,7 +1385,7 @@ impl Router {
                     port: n.via.port,
                     quality: n.quality,
                     locked: n.locked,
-                    inp3: self.measured.contains(&n.via),
+                    inp3: self.measured.contains_key(&n.via),
                 })
                 .collect(),
         }
@@ -1806,7 +1814,7 @@ impl Linked<Inp3Link> for Router {
         let linked = Progress::Linked(self.links.key(via));
         self.asking(via).for_each(|served| served.progress(linked));
         self.flush(via);
-        if self.measured.contains(&via) {
+        if self.measured.contains_key(&via) {
             self.start_probe(via);
         }
     }
