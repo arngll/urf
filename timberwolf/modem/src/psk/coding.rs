@@ -13,14 +13,20 @@ pub enum Code {
 }
 
 impl Code {
-    pub(crate) fn encode(self, bits: &[bool]) -> Vec<bool> {
+    pub fn encoder(self) -> Encoder {
         match self {
-            Self::None => bits.to_vec(),
-            Self::LdpcTc512 => stream::encode_bits(bits),
-            Self::ViterbiK7 => {
-                viterbi::encode(bits).into_iter().flat_map(|(a, b)| [a, b]).collect()
-            }
+            Self::None => Encoder::None,
+            Self::ViterbiK7 => Encoder::Viterbi(viterbi::Encoder::default()),
+            Self::LdpcTc512 => Encoder::Ldpc(stream::Encoder::default()),
         }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn encode(self, bits: &[bool]) -> Vec<bool> {
+        let mut encoder = self.encoder();
+        let mut sent = encoder.encode(bits);
+        sent.extend(encoder.finish());
+        sent
     }
 
     /// Returns the period of a preamble's pattern, in QPSK symbols.
@@ -31,8 +37,8 @@ impl Code {
         }
     }
 
-    /// Returns the number of channel bits that `encode` produces for `bits`
-    /// data bits.
+    /// Returns the number of channel bits that an encoder produces for
+    /// `bits` data bits.
     pub(crate) fn coded_len(self, bits: usize) -> usize {
         match self {
             Self::None => bits,
@@ -67,6 +73,39 @@ impl Code {
             _ => vec![self.decoder()],
         }
     }
+}
+
+pub enum Encoder {
+    None,
+    Viterbi(viterbi::Encoder),
+    Ldpc(stream::Encoder),
+}
+
+impl Encoder {
+    pub fn encode(&mut self, bits: &[bool]) -> Vec<bool> {
+        match self {
+            Self::None => bits.to_vec(),
+            Self::Viterbi(encoder) => coded_pairs(encoder, bits),
+            Self::Ldpc(encoder) => encoder.encode(bits),
+        }
+    }
+
+    pub fn finish(&mut self) -> Vec<bool> {
+        match self {
+            Self::None => Vec::new(),
+            Self::Viterbi(encoder) => coded_pairs(encoder, &[false; TAIL]),
+            Self::Ldpc(encoder) => encoder.finish(),
+        }
+    }
+}
+
+fn coded_pairs(encoder: &mut viterbi::Encoder, bits: &[bool]) -> Vec<bool> {
+    bits.iter()
+        .flat_map(|&bit| {
+            let (first, second) = encoder.push(bit);
+            [first, second]
+        })
+        .collect()
 }
 
 pub enum Decoder {

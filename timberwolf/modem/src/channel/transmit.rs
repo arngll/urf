@@ -117,15 +117,15 @@ impl Tx {
     }
 
     pub fn burst(&mut self, bits: &[bool], framing: Framing) -> Signal {
-        match &mut self.encoder {
-            Encoder::Psk(psk) => {
-                let mut samples = psk.modulate(bits);
-                samples.extend_from_slice(psk.tx.finish());
+        match (self.modulate(bits, framing), self.finish()) {
+            (Signal::Iq(mut samples), Signal::Iq(rest)) => {
+                samples.extend(rest);
                 Signal::Iq(samples)
             }
-            _ => self.modulate(bits, framing),
+            (signal, _) => signal,
         }
     }
+
     pub fn modulate(&mut self, bits: &[bool], framing: Framing) -> Signal {
         match (&mut self.encoder, framing) {
             (Encoder::Afsk(tx), Framing::Il2p(_)) => Signal::Real(tx.encode_symbols(bits)),
@@ -133,6 +133,13 @@ impl Tx {
             (Encoder::G3ruh(tx), Framing::Il2p(_)) => Signal::Real(tx.encode_symbols(bits)),
             (Encoder::G3ruh(tx), _) => Signal::Real(tx.encode_bits(bits)),
             (Encoder::Psk(psk), _) => Signal::Iq(psk.modulate(bits)),
+        }
+    }
+
+    pub fn finish(&mut self) -> Signal {
+        match &mut self.encoder {
+            Encoder::Afsk(_) | Encoder::G3ruh(_) => Signal::Real(Vec::new()),
+            Encoder::Psk(psk) => Signal::Iq(psk.tx.finish().to_vec()),
         }
     }
 }

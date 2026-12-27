@@ -4,7 +4,7 @@
 //! constellation points, and shapes the points with an RRC filter.  The
 //! output is complex baseband I/Q samples for the audio adapter.
 
-use super::coding::Code;
+use super::coding::{Code, Encoder};
 use super::constellation::Constellation;
 use super::{Mode, delay::Delay};
 use crate::filter::{Fir, rrc};
@@ -16,7 +16,7 @@ pub struct Tx {
     rrc_i: Fir,
     rrc_q: Fir,
     samples_per_symbol: usize,
-    coding: Code,
+    encoder: Encoder,
     output_buf: Vec<Iq>,
     q_delay: Delay,
     filter_tail: usize,
@@ -39,7 +39,7 @@ impl Tx {
             rrc_i: Fir::new(&rrc(rrc_alpha, symbol_rate, sample_rate, rrc_taps)),
             rrc_q: Fir::new(&rrc(rrc_alpha, symbol_rate, sample_rate, rrc_taps)),
             samples_per_symbol: sps,
-            coding,
+            encoder: coding.encoder(),
             output_buf: Vec::new(),
             q_delay: Delay::new(0.0),
             filter_tail: rrc_taps.saturating_sub(1),
@@ -59,6 +59,8 @@ impl Tx {
     pub fn finish(&mut self) -> &[Iq] {
         self.output_buf.clear();
         if std::mem::take(&mut self.pending) {
+            let channel_bits = self.encoder.finish();
+            self.shape(&channel_bits);
             let stagger = self.mode.delay(self.samples_per_symbol as f32).ceil() as usize;
             for _ in 0..self.filter_tail + stagger {
                 let i = self.rrc_i.process(0.0);
@@ -75,9 +77,14 @@ impl Tx {
     pub fn modulate(&mut self, data_bits: &[bool]) -> &[Iq] {
         self.output_buf.clear();
 
-        let channel_bits = self.coding.encode(data_bits);
-        self.pending |= !channel_bits.is_empty();
+        self.pending |= !data_bits.is_empty();
+        let channel_bits = self.encoder.encode(data_bits);
+        self.shape(&channel_bits);
 
+        &self.output_buf
+    }
+
+    fn shape(&mut self, channel_bits: &[bool]) {
         // Map each group of bits to a symbol.
         let bits_per_sym = self.constellation.bits_per_symbol() as usize;
         for chunk in channel_bits.chunks(bits_per_sym) {
@@ -101,8 +108,6 @@ impl Tx {
                 self.output_buf.push(iq(si, self.q_delay.push(sq)));
             }
         }
-
-        &self.output_buf
     }
 }
 
@@ -141,7 +146,7 @@ mod tests {
         let mut tx_fec = Tx::new(1600.0, 48000.0, 0.25, 65, crate::psk::coding::Code::ViterbiK7);
         let fec_len = tx_fec.modulate(&bits).len();
 
-        // The rate-1/2 code doubles the number of bits and adds a tail.
+        // The rate-1/2 code doubles the number of bits.
         assert!(
             fec_len > no_fec_len,
             "FEC should produce more samples: {} vs {}",

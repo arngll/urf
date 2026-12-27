@@ -4,9 +4,9 @@
 //! configured modulations, and plays through the output of the channel's
 //! sound card, which the reader replaces when it reopens the card.  It
 //! receives TxRequests, encodes their frames and waits for a clear channel.
-//! Requests that can be sent together are gathered into one burst, which
-//! the thread modulates and plays with PTT keyed.  It then replies to the
-//! requests.
+//! Requests that can be sent together are gathered into one burst while its
+//! preamble plays, and the thread modulates and plays the burst with PTT
+//! keyed.  It then replies to the requests.
 //!
 //! Design: [channel-access](/docs/timberwolf/design/channel-access.md)
 
@@ -79,15 +79,38 @@ impl TxEncoder {
         }
     }
 
-    fn burst(&mut self, bits: &[bool], framing: config::Framing) -> Vec<f32> {
-        let signal = self.modulator.burst(bits, framing);
+    fn modulate(&mut self, bits: &[bool], framing: config::Framing) -> Vec<f32> {
+        let signal = self.modulator.modulate(bits, framing);
         self.audio(signal)
+    }
+
+    fn finish(&mut self) -> Vec<f32> {
+        let signal = self.modulator.finish();
+        self.audio(signal)
+    }
+
+    fn send(
+        &mut self,
+        bits: &[bool],
+        framing: config::Framing,
+        keyed: &mut Keyed,
+    ) -> Result<(), CutOff> {
+        for bits in bits.chunks(BITS_PER_WRITE) {
+            keyed.queue(&self.modulate(bits, framing))?;
+        }
+        Ok(())
+    }
+
+    #[cfg(test)]
+    fn burst(&mut self, bits: &[bool], framing: config::Framing) -> Vec<f32> {
+        let mut samples = self.modulate(bits, framing);
+        samples.extend(self.finish());
+        samples
     }
 
     #[cfg(test)]
     fn encode(&mut self, bits: &[bool]) -> Vec<f32> {
-        let signal = self.modulator.modulate(bits, config::Framing::Hdlc);
-        self.audio(signal)
+        self.modulate(bits, config::Framing::Hdlc)
     }
 }
 
@@ -132,6 +155,9 @@ const ANTI_HOGGING_LIMIT: Duration = Duration::from_secs(5);
 
 const LATENCY_ALLOWANCE: Duration = Duration::from_millis(500);
 const LONGEST_BURST: Duration = ANTI_HOGGING_LIMIT.saturating_sub(LATENCY_ALLOWANCE);
+
+const WRITE_AHEAD: Duration = Duration::from_millis(50);
+const BITS_PER_WRITE: usize = 256;
 
 const LONG_WAIT: Duration = Duration::from_secs(60);
 
@@ -230,7 +256,16 @@ impl Transmitter {
     }
 
     /// Key the radio, play `samples`, and unkey once they have played.
+    #[cfg(test)]
     fn play(&mut self, samples: &[f32], channel_id: &str) -> TxResult {
+        self.transmit(channel_id, |keyed| keyed.queue(samples))
+    }
+
+    fn transmit(
+        &mut self,
+        channel_id: &str,
+        send: impl FnOnce(&mut Keyed) -> Result<(), CutOff>,
+    ) -> TxResult {
         let mut output = self.output.lock();
         let Some(open) = output.as_mut() else {
             return TxResult::Error("the sound card is not open".into());
@@ -251,9 +286,8 @@ impl Transmitter {
         };
 
         let deadline = self.clock.now() + ANTI_HOGGING_LIMIT;
-        let audio = open.stream.as_mut();
-        let played = write(audio, self.clock.as_mut(), samples, deadline)
-            .and_then(|()| wait_until_played(audio, self.clock.as_mut(), deadline));
+        let mut keyed = Keyed { audio: open.stream.as_mut(), clock: self.clock.as_mut(), deadline };
+        let played = send(&mut keyed).and_then(|()| keyed.wait_until_played());
         drop(guard);
         match played {
             Ok(()) => {
@@ -282,58 +316,65 @@ enum CutOff {
     LimitReached,
 }
 
-fn write(
-    audio: &mut dyn AudioOutput,
-    clock: &mut dyn Clock,
-    samples: &[f32],
+struct Keyed<'a> {
+    audio: &'a mut dyn AudioOutput,
+    clock: &'a mut dyn Clock,
     deadline: Instant,
-) -> Result<(), CutOff> {
-    let mut offset = 0;
-    let mut taken_at = clock.now();
-    while offset < samples.len() {
-        let now = clock.now();
-        if now > deadline {
-            return Err(CutOff::LimitReached);
-        }
-        let written = audio.write(&samples[offset..]);
-        if written > 0 {
-            offset += written;
-            taken_at = now;
-        } else if now.saturating_duration_since(taken_at) >= STALL_LIMIT {
-            return Err(CutOff::CardStopped);
-        } else {
-            clock.sleep(Duration::from_millis(1));
-        }
-    }
-    Ok(())
 }
 
-fn wait_until_played(
-    audio: &dyn AudioOutput,
-    clock: &mut dyn Clock,
-    deadline: Instant,
-) -> Result<(), CutOff> {
-    let mut last_left = audio.unplayed();
-    let mut fell_at = clock.now();
-    loop {
-        let left = audio.unplayed();
-        if left.is_zero() {
-            return Ok(());
+impl Keyed<'_> {
+    fn queue(&mut self, samples: &[f32]) -> Result<(), CutOff> {
+        let mut offset = 0;
+        let mut taken_at = self.clock.now();
+        while offset < samples.len() {
+            let now = self.clock.now();
+            if now > self.deadline {
+                return Err(CutOff::LimitReached);
+            }
+            let written = self.audio.write(&samples[offset..]);
+            if written > 0 {
+                offset += written;
+                taken_at = now;
+            } else if now.saturating_duration_since(taken_at) >= STALL_LIMIT {
+                return Err(CutOff::CardStopped);
+            } else {
+                self.clock.sleep(Duration::from_millis(1));
+            }
         }
-        let now = clock.now();
-        if left < last_left {
-            fell_at = now;
+        Ok(())
+    }
+
+    fn wait_until_almost_dry(&mut self) -> Result<(), CutOff> {
+        self.wait_out(|audio| audio.runs_dry_in().saturating_sub(WRITE_AHEAD))
+    }
+
+    fn wait_until_played(&mut self) -> Result<(), CutOff> {
+        self.wait_out(|audio| audio.unplayed())
+    }
+
+    fn wait_out(&mut self, time_left: impl Fn(&dyn AudioOutput) -> Duration) -> Result<(), CutOff> {
+        let mut last_left = time_left(self.audio);
+        let mut fell_at = self.clock.now();
+        loop {
+            let left = time_left(self.audio);
+            if left.is_zero() {
+                return Ok(());
+            }
+            let now = self.clock.now();
+            if left < last_left {
+                fell_at = now;
+            }
+            last_left = left;
+            let remaining = self.deadline.saturating_duration_since(now);
+            if remaining.is_zero() {
+                return Err(CutOff::LimitReached);
+            }
+            let until_stalled = STALL_LIMIT.saturating_sub(now.saturating_duration_since(fell_at));
+            if until_stalled.is_zero() {
+                return Err(CutOff::CardStopped);
+            }
+            self.clock.sleep(left.min(remaining).min(until_stalled));
         }
-        last_left = left;
-        let remaining = deadline.saturating_duration_since(now);
-        if remaining.is_zero() {
-            return Err(CutOff::LimitReached);
-        }
-        let until_stalled = STALL_LIMIT.saturating_sub(now.saturating_duration_since(fell_at));
-        if until_stalled.is_zero() {
-            return Err(CutOff::CardStopped);
-        }
-        clock.sleep(left.min(remaining).min(until_stalled));
     }
 }
 
@@ -433,9 +474,19 @@ impl<'a> Burst<'a> {
         self.encoder.air.airtime(bits.next_multiple_of(8)) <= LONGEST_BURST
     }
 
-    fn audio(&mut self) -> Vec<f32> {
-        let bits = framing::burst(&self.preamble, &self.frames, &self.tail);
-        self.encoder.burst(&bits, self.framing)
+    fn send_preamble(&mut self, keyed: &mut Keyed) -> Result<(), CutOff> {
+        self.encoder.send(&self.preamble, self.framing, keyed)?;
+        keyed.wait_until_almost_dry()
+    }
+
+    fn send_frames(&mut self, keyed: &mut Keyed) -> Result<(), CutOff> {
+        let bits = framing::burst(&[], &self.frames, &self.tail);
+        self.encoder.send(&bits, self.framing, keyed)?;
+        keyed.queue(&self.encoder.finish())
+    }
+
+    fn discard_unsent(&mut self) {
+        self.encoder.finish();
     }
 
     fn answer(self, result: &TxResult) {
@@ -479,9 +530,15 @@ pub fn run_tx(
             burst.answer(&TxResult::Error(error.into()));
             break;
         }
-        next = burst.gather(rx);
-        let samples = burst.audio();
-        burst.answer(&transmitter.play(&samples, &channel.channel_id));
+        let result = transmitter.transmit(&channel.channel_id, |keyed| {
+            burst.send_preamble(keyed)?;
+            next = burst.gather(rx);
+            burst.send_frames(keyed)
+        });
+        if result != TxResult::Accepted {
+            burst.discard_unsent();
+        }
+        burst.answer(&result);
         transmitter.listen_for_a_slot();
     }
 

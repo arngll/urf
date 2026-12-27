@@ -32,19 +32,25 @@ fn outputs(state: u8, input: bool) -> (bool, bool) {
     (g1, g2)
 }
 
+#[derive(Default)]
+pub struct Encoder {
+    state: u8,
+}
+
+impl Encoder {
+    pub fn push(&mut self, bit: bool) -> (bool, bool) {
+        let output = outputs(self.state, bit);
+        self.state = (self.state >> 1) | (u8::from(bit) << 5);
+        output
+    }
+}
+
 /// Rate-1/2 K=7 convolutional encoder.
 ///
 /// Encodes data bits into channel bits using G1=171₈, G2=133₈.
 pub fn encode(bits: &[bool]) -> Vec<(bool, bool)> {
-    let mut state = 0;
-    bits.iter()
-        .chain(&[false; TAIL])
-        .map(|&bit| {
-            let output = outputs(state, bit);
-            state = (state >> 1) | (u8::from(bit) << 5);
-            output
-        })
-        .collect()
+    let mut encoder = Encoder::default();
+    bits.iter().chain(&[false; TAIL]).map(|&bit| encoder.push(bit)).collect()
 }
 
 /// One trellis transition: predecessor state and expected encoder output.

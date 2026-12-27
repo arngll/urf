@@ -83,11 +83,9 @@ impl IqAdapter {
                 // NCO down-conversion: multiply by e^{-j * 2π * fc * t}.
                 let n = real.len().min(out.len());
                 for k in 0..n {
-                    let (sin, cos) = self.nco_phase.sin_cos();
+                    let (sin, cos) = self.next_carrier();
                     out[k] = iq(real[k] * cos, -real[k] * sin);
-                    self.nco_phase += self.nco_inc;
                 }
-                self.nco_phase %= 2.0 * std::f32::consts::PI;
                 n
             }
         }
@@ -113,14 +111,18 @@ impl IqAdapter {
                 // NCO up-conversion: real = I*cos(ωt) - Q*sin(ωt).
                 let n = samples.len().min(real.len());
                 for k in 0..n {
-                    let (sin, cos) = self.nco_phase.sin_cos();
+                    let (sin, cos) = self.next_carrier();
                     real[k] = samples[k].re * cos - samples[k].im * sin;
-                    self.nco_phase += self.nco_inc;
                 }
-                self.nco_phase %= 2.0 * std::f32::consts::PI;
                 n
             }
         }
+    }
+
+    fn next_carrier(&mut self) -> (f32, f32) {
+        let carrier = self.nco_phase.sin_cos();
+        self.nco_phase = (self.nco_phase + self.nco_inc) % (2.0 * std::f32::consts::PI);
+        carrier
     }
 
     /// The sample rate this adapter was configured for.

@@ -97,10 +97,34 @@ answers come in the order of the frames, so neither needs a number.  A
 refused frame, such as one for a channel that does not exist or one that is
 too long, is answered in its place, and the stream goes on.
 
-The frames of a window arrive one after another.  When the channel is
-already clear and the TX thread wins its first draw, it may modulate the
-burst before the second frame has arrived.  The first frame then goes out
-alone, and the others wait for the next burst.
+The frames of a window arrive one after another, so when the channel is
+already clear and the TX thread wins its first draw, it may key before the
+second frame has arrived.  The TX thread therefore keys with only the first
+frame in hand and plays the preamble.  It takes the other frames from the
+queue when the preamble has nearly played, so the frames that have arrived by
+then go out in the same burst, up to its limit.  A frame that arrives later
+waits for the next burst, even if the frames before it are still being sent.
+
+The frames must follow the preamble without a gap, so the TX thread cannot
+wait for the preamble's last sample.  The sound card takes audio one period
+at a time, and plays silence if less than a period is queued when it asks.
+`AudioOutput::runs_dry_in` says how long the queued audio lasts before that
+happens, and the TX thread takes the frames when 50 ms of that time are left
+(`WRITE_AHEAD` in `timberwolf/src/tx_thread.rs`).  On a card with a period of
+20 ms, that is about 70 ms, plus the card's own latency, before the preamble
+ends on the air.  If TXDELAY is shorter than this, the frames are taken as
+soon as the preamble has been handed to the card.
+
+The modulator keeps its state from one part of a burst to the next, so the
+audio is the same however the burst is divided.  Only the end of the burst
+sends what a channel code or a pulse filter still holds: the tail of the K=7
+code, a partial LDPC block, and the end of the last pulse.  When a keying is
+cut off, the TX thread ends the burst in the modulator and discards that
+audio, so that the next burst starts clean.
+
+If the radio does not key, or the card stops during the preamble, only the
+first frame is refused, because the others have not been taken from the
+queue.
 
 timberwolf reads no more of a stream while 256 of its frames are unanswered
 (`QUEUED_PER_STREAM` in `timberwolf/src/service.rs`), so that a client that
@@ -228,10 +252,10 @@ counts them on receive, after they have happened.
 | Tick (DCD latch and hold) | `dcd.rs` `DcdTracker::update`, `signal_meter.rs` `process_with_dcd`, `rx_thread.rs` reader thread | Yes; hold_samples is DcdHold |
 | Defer, Key | `channel_access.rs` `contend`.  `tx_thread.rs` `Transmitter::wait_for_clear_channel` senses DCD once a slot, in KISS order.  The channel configuration sets `persist`, `slot-time` and `full-duplex`. | Yes, as `channel_access.cfg`; `channel_access_ignores_dcd.cfg` shows a transmitter that ignores DCD |
 | StartFrame | The audio write loop in `tx_thread.rs`.  TXDELAY is sent as idle octets by `timberwolf/modem/src/framing.rs`: flags for HDLC and FX.25, 0x55 for IL2P (0x1b on uncoded and LDPC-coded coherent QPSK and O-QPSK, 0xdd on K=7-coded PSK, 0x00 on differential PSK), and for IEEE 802.15.4 zero octets, its preamble symbol (IEEE Std 802.15.4-2003 6.3.1.1: the preamble field "shall be composed of 32 binary zeros") | Yes, as `channel_access.cfg`; `channel_access_no_tx_delay.cfg` shows a transmitter without TXDELAY |
-| EnterTail | `tx_thread.rs` `Burst::gather`.  Once the channel clears, every queued frame with the same modulation and framing as the first is added to the burst, as long as the burst's airtime stays within `LONGEST_BURST` (MaxBurst).  TXTAIL follows the last frame (`timberwolf/modem/src/framing.rs` `burst`).  A frame that is queued after the burst has been modulated waits for the next one. | Yes, as `channel_access.cfg`; `channel_access_one_frame_per_key.cfg` shows a transmitter that keys once per frame |
-| Unkey | `PttGuard` is dropped in `tx_thread.rs` `Transmitter::play`, after `wait_until_played` finds that `AudioOutput::unplayed` is zero.  The cpal output includes both its queue and the device's playback latency in that value.  `Transmitter::listen_for_a_slot` follows. | Yes, as `channel_access.cfg`; `channel_access_unkeys_on_handoff.cfg` shows a transmitter that unkeys once the output has the audio |
+| EnterTail | `tx_thread.rs` `Burst::gather`.  When the preamble has nearly played, every queued frame with the same modulation and framing as the first is added to the burst, as long as the burst's airtime stays within `LONGEST_BURST` (MaxBurst).  TXTAIL follows the last frame (`timberwolf/modem/src/framing.rs` `burst`).  A frame that is queued after that waits for the next burst. | Not entirely.  The model also sends a frame that is queued while an earlier frame of the burst plays, and the code leaves it for the next burst.  Otherwise yes, as `channel_access.cfg`; `channel_access_one_frame_per_key.cfg` shows a transmitter that keys once per frame |
+| Unkey | `PttGuard` is dropped in `tx_thread.rs` `Transmitter::transmit`, after `wait_until_played` finds that `AudioOutput::unplayed` is zero.  The cpal output includes both its queue and the device's playback latency in that value.  `Transmitter::listen_for_a_slot` follows. | Yes, as `channel_access.cfg`; `channel_access_unkeys_on_handoff.cfg` shows a transmitter that unkeys once the output has the audio |
 | LimitReached | `ANTI_HOGGING_LIMIT` (T107) is 5 s from key-up.  In `tx_thread.rs` it bounds both the audio write and the wait for the audio to play, and a frame that it cuts off is reported as failed.  The airtime of a burst, with its preamble and tail, is at most `LONGEST_BURST` (4.5 s), because the sound card begins to play a burst only after the audio it has already buffered, and that delay counts toward the limit too.  A frame that would exceed `LONGEST_BURST` by itself is refused without being sent.  This matches the model's assumption that every frame fits: TxDelay + MaxBurst * FrameSlots + TxTail <= KeyLimit | Yes |
-| Stall, StallFound | A burst whose sound card stops playing is cut off as it is at the transmission limit, but sooner, when no audio has been taken for `STALL_LIMIT` (1 s, in `timberwolf/src/stall.rs`).  In `tx_thread.rs`, `write` and `wait_until_played` find this.  The model does not say how long it takes. | Yes; `channel_access_no_key_limit.cfg` shows that a stall which is not found in time needs the transmission limit |
+| Stall, StallFound | A burst whose sound card stops playing is cut off as it is at the transmission limit, but sooner, when no audio has been taken for `STALL_LIMIT` (1 s, in `timberwolf/src/stall.rs`).  In `tx_thread.rs`, `Keyed::queue` and `Keyed::wait_out` find this.  The model does not say how long it takes. | Yes; `channel_access_no_key_limit.cfg` shows that a stall which is not found in time needs the transmission limit |
 | Queue order | One `std::sync::mpsc` channel per TX thread.  A request that cannot join the current burst is held and begins the next one. | Yes |
 
 Carrier detect in timberwolf is an energy squelch together with a detector

@@ -19,20 +19,47 @@ pub fn coded_len(bits: usize) -> usize {
     bits.div_ceil(BLOCK_DATA_BITS) * BLOCK_CHANNEL_BITS + 64
 }
 
-pub fn encode_bits(bits: &[bool]) -> Vec<bool> {
-    let mut wire = Vec::new();
-    for chunk in bits.chunks(BLOCK_DATA_BITS) {
-        let mut data = [0u8; 32];
-        for (index, bit) in chunk.iter().enumerate() {
-            data[index / 8] |= u8::from(*bit) << (7 - index % 8);
+#[derive(Default)]
+pub struct Encoder {
+    partial_block: Vec<bool>,
+    has_sent: bool,
+}
+
+impl Encoder {
+    pub fn encode(&mut self, bits: &[bool]) -> Vec<bool> {
+        self.partial_block.extend(bits);
+        let (blocks, rest) = self.partial_block.as_chunks::<BLOCK_DATA_BITS>();
+        let wire: Vec<bool> = blocks.iter().flat_map(|block| coded_block(block)).collect();
+        self.partial_block = rest.to_vec();
+        self.has_sent |= !wire.is_empty();
+        wire
+    }
+
+    pub fn finish(&mut self) -> Vec<bool> {
+        let last = std::mem::take(&mut self.partial_block);
+        let mut wire = if last.is_empty() { Vec::new() } else { coded_block(&last) };
+        if std::mem::take(&mut self.has_sent) || !wire.is_empty() {
+            wire.extend([false; 64]);
         }
-        wire.extend(MARKER.to_be_bytes());
-        wire.extend(encode(LDPCCode::TC512, &data));
+        wire
     }
-    if !bits.is_empty() {
-        wire.extend([0; 8]);
+}
+
+fn coded_block(bits: &[bool]) -> Vec<bool> {
+    let mut data = [0u8; BLOCK_DATA_BITS / 8];
+    for (index, bit) in bits.iter().enumerate() {
+        data[index / 8] |= u8::from(*bit) << (7 - index % 8);
     }
+    let mut wire = MARKER.to_be_bytes().to_vec();
+    wire.extend(encode(LDPCCode::TC512, &data));
     twl2::bits::msb_first(&wire).collect()
+}
+
+pub fn encode_bits(bits: &[bool]) -> Vec<bool> {
+    let mut encoder = Encoder::default();
+    let mut wire = encoder.encode(bits);
+    wire.extend(encoder.finish());
+    wire
 }
 
 enum State {

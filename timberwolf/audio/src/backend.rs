@@ -68,6 +68,10 @@ pub trait AudioOutput: Send + 'static {
     /// Returns how long the samples already written will take to finish
     /// playing.
     fn unplayed(&self) -> Duration;
+
+    fn runs_dry_in(&self) -> Duration {
+        self.unplayed()
+    }
 }
 
 /// Opens audio inputs and outputs, and lists the devices they can use.

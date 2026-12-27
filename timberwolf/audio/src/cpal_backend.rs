@@ -107,7 +107,8 @@ fn input_from<D: DeviceTrait>(
         )
         .map_err(|e| BackendError::Other(e.to_string()))?;
 
-    let (prod, cons) = ring_for(&stream, name, DeviceDirection::Input, config)?.split();
+    let period = period_of(&stream)?;
+    let (prod, cons) = ring_for(period, name, DeviceDirection::Input, config)?.split();
     // The producer lives in the cpal callback (real-time thread).
     ring_tx.send(prod).map_err(|e| BackendError::Other(e.to_string()))?;
     stream.play().map_err(|e| BackendError::Other(e.to_string()))?;
@@ -147,12 +148,14 @@ fn output_to<D: DeviceTrait>(
         )
         .map_err(|e| BackendError::Other(e.to_string()))?;
 
-    let (prod, cons) = ring_for(&stream, name, DeviceDirection::Output, config)?.split();
+    let period = period_of(&stream)?;
+    let (prod, cons) = ring_for(period, name, DeviceDirection::Output, config)?.split();
     // The consumer lives in the cpal callback (real-time thread).
     ring_tx.send(cons).map_err(|e| BackendError::Other(e.to_string()))?;
     stream.play().map_err(|e| BackendError::Other(e.to_string()))?;
 
-    Ok(CpalOutput { prod, sounding, _stream: stream })
+    let samples_per_period = period as usize * usize::from(config.channels.count());
+    Ok(CpalOutput { prod, sounding, samples_per_period, _stream: stream })
 }
 
 fn stream_config(config: &StreamConfig) -> cpal::StreamConfig {
@@ -163,13 +166,16 @@ fn stream_config(config: &StreamConfig) -> cpal::StreamConfig {
     }
 }
 
+fn period_of(stream: &impl StreamTrait) -> Result<cpal::FrameCount, BackendError> {
+    stream.buffer_size().map_err(|e| BackendError::Other(e.to_string()))
+}
+
 fn ring_for(
-    stream: &impl StreamTrait,
+    period: cpal::FrameCount,
     card: &str,
     direction: DeviceDirection,
     config: &StreamConfig,
 ) -> Result<ringbuf::HeapRb<f32>, BackendError> {
-    let period = stream.buffer_size().map_err(|e| BackendError::Other(e.to_string()))?;
     let frames =
         ring_frames(period, config.sample_rate).ok_or_else(|| BackendError::PeriodTooLong {
             card: card.to_owned(),
@@ -233,6 +239,7 @@ impl<S: Send + 'static> AudioInput for CpalInput<S> {
 struct CpalOutput<S> {
     prod: ringbuf::HeapProd<f32>,
     sounding: Arc<Sounding>,
+    samples_per_period: usize,
     _stream: S,
 }
 
@@ -243,6 +250,11 @@ impl<S: Send + 'static> AudioOutput for CpalOutput<S> {
 
     fn unplayed(&self) -> Duration {
         remaining(&self.prod, &self.sounding, self.sounding.started.elapsed())
+    }
+
+    fn runs_dry_in(&self) -> Duration {
+        let ahead = self.prod.queued().saturating_sub(self.samples_per_period);
+        Duration::from_secs_f64(ahead as f64 / self.sounding.samples_per_sec)
     }
 }
 

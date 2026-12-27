@@ -545,6 +545,9 @@
   "timberwolf/modem/src/fec/ldpc.rs::encode": {
     "covered_by": "timberwolf/modem/src/fec/ldpc.rs::decode"
   },
+  "timberwolf/modem/src/fec/ldpc/stream.rs::Encoder": {
+    "covered_by": "timberwolf/modem/src/fec/ldpc/stream.rs::encode_bits"
+  },
   "timberwolf/modem/src/fec/ldpc/stream.rs::encode_bits": {
     "round_trip": "twmodem::ldpc_properties the_marked_stream_carries_any_bits_padded_to_whole_codewords",
     "never_panics": "twmodem::ldpc_properties any_bits_after_a_marker_decode_to_whole_data_blocks_or_to_nothing"
@@ -586,6 +589,9 @@
   "timberwolf/modem/src/psk/coding.rs::Decoder": {
     "round_trip": "twmodem psk::coding::tests::a_clean_channel_decodes_to_the_bits_each_code_sent",
     "never_panics": "twmodem psk::coding::tests::any_soft_symbols_decode_or_wait_for_more"
+  },
+  "timberwolf/modem/src/psk/coding.rs::Encoder": {
+    "covered_by": "timberwolf/modem/src/psk/coding.rs::Decoder"
   },
   "timberwolf/modem/src/psk/differential.rs::Decoder": {
     "round_trip": "twmodem psk::differential::tests::the_changes_decode_to_the_bits_sent_from_any_starting_rotation",
