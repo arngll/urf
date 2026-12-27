@@ -7388,6 +7388,15 @@ The invariants are these:
 Each negative configuration changes one thing and must violate what its
 manifest names.
 
+#### The end-cause specification
+
+[end_cause.tla](/docs/packetd/formal/end_cause.tla) specifies the cause a
+client is told when its circuit ends (urf-knn.68.496).  Its commentary
+lists the events beneath the circuit and the properties, which are taken
+from [packet-api.md](packet-api.md).  It covers a text circuit, a circuit
+under a PID of its own and a network layer on one AX.25 link, a NET/ROM
+circuit, and a call over the loopback.
+
 ### PID Multiplexing and Head-of-Line Blocking
 
 AX.25 PID is per-frame, not per-link.  A single connected-mode link
