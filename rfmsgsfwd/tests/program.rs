@@ -92,7 +92,13 @@ fn queue(
     queued
 }
 
-fn started(answers: bool) -> Running {
+enum Packetd {
+    Connects,
+    TimesOut,
+    IsNotThere,
+}
+
+fn started(with: Packetd) -> Running {
     let runtime = tokio::runtime::Runtime::new().unwrap();
     let sockets = tempfile::tempdir().unwrap();
     let path = sockets.path().join("messagesd.sock");
@@ -114,15 +120,18 @@ fn started(answers: bool) -> Running {
 
     let (double, packetd) = Double::recording();
     packetd.identity_as(node_identity());
+    let answers = matches!(with, Packetd::Connects);
     packetd.netrom_circuits_as(answers.then(netrom_established));
-    let packetd_at = runtime.block_on(double::serve_at(double));
+    let packetd_at = match with {
+        Packetd::Connects | Packetd::TimesOut => runtime.block_on(double::serve_at(double)),
+        Packetd::IsNotThere => Address::Unix(sockets.path().join("packetd.sock")),
+    };
 
     let mail = mail();
     let mut command = Command::new(env!("CARGO_BIN_EXE_rfmsgsfwd"));
     command
         .arg("W1AW")
         .env("URF_STATION", "N7LEM")
-        .env("URF_PACKETD_CLIENT", "01")
         .env("URF_STANZA", mail.rfmsgsfwd_stanza(&mail.forward_remotes[0]))
         .stdin(Stdio::null());
     let (ours, theirs) = UnixStream::pair().unwrap();
@@ -216,7 +225,7 @@ impl Running {
 
 #[test]
 fn the_partner_named_is_called_from_the_station_and_offered_what_is_queued() {
-    let running = started(true);
+    let running = started(Packetd::Connects);
     running.is_called();
     let dial = running.packetd.netrom_connects().remove(0).dial.unwrap();
     let address = |callsign: &str| Callsign { callsign: callsign.to_owned(), ssid: 0 };
@@ -228,7 +237,7 @@ fn the_partner_named_is_called_from_the_station_and_offered_what_is_queued() {
 
 #[test]
 fn a_message_the_partner_takes_is_marked_sent_and_messagesd_learns_of_the_delivery() {
-    let mut running = started(true);
+    let mut running = started(Packetd::Connects);
     running.is_called();
     running.hears(GREETING);
     running.says("F> ");
@@ -246,7 +255,7 @@ fn a_message_the_partner_takes_is_marked_sent_and_messagesd_learns_of_the_delive
 
 #[test]
 fn a_partner_that_does_not_answer_is_a_failed_call_and_the_message_stays_queued() {
-    let mut running = started(false);
+    let mut running = started(Packetd::TimesOut);
     assert!(running.ended().success());
     assert_eq!(running.packetd.netrom_connects().len(), 1);
     assert!(running.still_queued());
@@ -254,8 +263,23 @@ fn a_partner_that_does_not_answer_is_a_failed_call_and_the_message_stays_queued(
 }
 
 #[test]
+fn the_program_calls_with_a_packetd_client_of_its_own() {
+    let running = started(Packetd::Connects);
+    running.is_called();
+    assert_eq!(running.packetd.steps(), ["register", "bind"]);
+}
+
+#[test]
+fn a_packetd_that_is_not_there_is_no_failure_of_the_partners_and_the_message_stays_queued() {
+    let mut running = started(Packetd::IsNotThere);
+    assert!(running.ended().success());
+    assert!(running.still_queued());
+    assert_eq!(running.outcomes(), []);
+}
+
+#[test]
 fn a_program_killed_during_a_forward_leaves_the_message_queued() {
-    let mut running = started(true);
+    let mut running = started(Packetd::Connects);
     running.is_called();
     running.hears(GREETING);
     running.says("F> ");
@@ -268,7 +292,7 @@ fn a_program_killed_during_a_forward_leaves_the_message_queued() {
 }
 
 fn assert_a_forward_is_left_in_order_after(stop: impl FnOnce(&Running)) {
-    let mut running = started(true);
+    let mut running = started(Packetd::Connects);
     running.is_called();
     running.hears(GREETING);
     running.says("F> ");

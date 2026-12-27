@@ -16,7 +16,6 @@ use urf::packet::Handle as Packetd;
 use urf::packet::double::example::node_identity;
 use urf::packet::double::{self, channel};
 use urf::packetd::testing::Double;
-use urf::station::wire::Client;
 use urf_config::MailConfig;
 use urf_mail::message;
 use urf_mail::message::testing::{NOW, new_message};
@@ -52,13 +51,11 @@ fn read(arguments: &[&str], variables: &[(&str, &str)]) -> Result<Given, String>
 }
 
 #[test]
-fn the_program_is_given_the_station_its_client_and_the_partner_it_calls() {
+fn the_program_is_given_the_station_and_the_partner_it_calls() {
     let stanza = stanza();
-    let variables =
-        [("URF_STATION", "n7lem"), ("URF_PACKETD_CLIENT", "0ab1"), ("URF_STANZA", &stanza)];
-    let client = Client::made([0x0A, 0xB1]);
+    let variables = [("URF_STATION", "n7lem"), ("URF_STANZA", &stanza)];
     let partner = mail().forward_remotes.remove(0);
-    assert_eq!(read(&["w1aw-3"], &variables), Ok(Given { station: id("N7LEM"), client, partner }));
+    assert_eq!(read(&["w1aw-3"], &variables), Ok(Given { station: id("N7LEM"), partner }));
 }
 
 #[test]
@@ -72,17 +69,11 @@ fn one_partner_is_named_and_no_more() {
 fn what_is_missing_or_wrong_is_named() {
     let stanza = stanza();
     let station = ("URF_STATION", "N7LEM");
-    let client = ("URF_PACKETD_CLIENT", "0ab1");
     let refused = |partner, variables: &[(&str, &str)]| read(&[partner], variables).unwrap_err();
     assert_eq!(refused("W1AW-3", &[]), "URF_STATION is not set");
-    assert_eq!(refused("W1AW-3", &[station]), "URF_PACKETD_CLIENT is not set");
-    assert_eq!(refused("W1AW-3", &[station, client]), "URF_STANZA is not set");
+    assert_eq!(refused("W1AW-3", &[station]), "URF_STANZA is not set");
     assert_eq!(
-        refused("W1AW-3", &[station, ("URF_PACKETD_CLIENT", "xyz")]),
-        "URF_PACKETD_CLIENT is not a client's descriptor in hexadecimal"
-    );
-    assert_eq!(
-        refused("VK2DOT", &[station, client, ("URF_STANZA", &stanza)]),
+        refused("VK2DOT", &[station, ("URF_STANZA", &stanza)]),
         "URF_STANZA does not describe VK2DOT"
     );
 }

@@ -140,7 +140,7 @@ async fn a_call_starts_the_program_with_the_partner_the_station_socket_and_its_s
     assert_eq!(station.call("W1AW-3").await, Called::Started);
     assert_eq!(
         text_of(&dir.path().join("given")).await,
-        "W1AW-3\nstation\nURF_PACKETD_CLIENT=0ab1\nURF_STANZA=rfmsgsfwd {\nURF_STATION=N7LEM\n"
+        "W1AW-3\nstation\nURF_STANZA=rfmsgsfwd {\nURF_STATION=N7LEM\n"
     );
     station.stop().await;
 }
