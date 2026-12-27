@@ -1,9 +1,12 @@
 // SPDX-License-Identifier: ISC
 
+use bstr::BString;
 use jiff::{SignedDuration, Timestamp};
 use messagesd_client::message::{Requester, Scope, SequenceMark};
-use rusqlite::types::Value;
+use rusqlite::ToSql;
+use rusqlite::types::{Assign, Null};
 use urf::station;
+use urf_store::Octets;
 
 use crate::store::message::permission;
 use urf_mail::message::sequence::Name;
@@ -80,7 +83,7 @@ macro_rules! entries {
             $open,
             " ORDER BY ",
             $first,
-            "place.area = CAST('/' || message_headers.to_call AS BLOB) DESC, place.rowid LIMIT 1)"
+            "place.area = '/' || message_headers.to_call DESC, place.rowid LIMIT 1)"
         )
     };
 }
@@ -88,7 +91,7 @@ macro_rules! entries {
 macro_rules! named_first {
     () => {
         "EXISTS (SELECT 1 FROM json_each(?) AS span \
-         WHERE place.area = unhex(json_extract(span.value, '$[0]')) \
+         WHERE place.area = CAST(unhex(json_extract(span.value, '$[0]')) AS TEXT) \
          AND place.number BETWEEN json_extract(span.value, '$[1]') \
          AND json_extract(span.value, '$[2]')) DESC, "
     };
@@ -108,18 +111,41 @@ const NOT_A_MEMBER: &str =
     "(area, id) NOT IN (SELECT area, msg_id FROM sequences WHERE operator = ? AND name = ?)";
 
 const NAMED: &str = "id IN (SELECT places.msg_id FROM json_each(?) AS span \
-     JOIN places ON places.area = unhex(json_extract(span.value, '$[0]')) \
+     JOIN places ON places.area = CAST(unhex(json_extract(span.value, '$[0]')) AS TEXT) \
      AND places.number BETWEEN json_extract(span.value, '$[1]') \
      AND json_extract(span.value, '$[2]'))";
 
 #[derive(Debug, Clone)]
+pub(super) enum Param {
+    Null,
+    Integer(i64),
+    Text(Octets<BString>),
+}
+
+impl Param {
+    pub fn text(text: impl AsRef<[u8]>) -> Self {
+        Self::Text(Octets(text.as_ref().into()))
+    }
+}
+
+impl ToSql for Param {
+    fn to_sql(&self, parameter: Assign) -> rusqlite::Result<()> {
+        match self {
+            Self::Null => Null.to_sql(parameter),
+            Self::Integer(number) => number.to_sql(parameter),
+            Self::Text(text) => text.to_sql(parameter),
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
 pub(super) struct Filter {
     pub sql: String,
-    pub params: Vec<Value>,
+    pub params: Vec<Param>,
 }
 
 impl Filter {
-    fn new(sql: &str, params: Vec<Value>) -> Self {
+    fn new(sql: &str, params: Vec<Param>) -> Self {
         Self { sql: sql.to_owned(), params }
     }
 
@@ -176,9 +202,10 @@ pub(super) fn mark(
     Filter { sql, params: [listed.params, owned(name, scope), params].concat() }
 }
 
-fn owned(name: &Name, scope: &Scope) -> Vec<Value> {
-    let operator = scope.requester.callsign().map_or(Value::Null, |call| text(call.as_str()));
-    vec![operator, text(name.as_str())]
+fn owned(name: &Name, scope: &Scope) -> Vec<Param> {
+    let operator =
+        scope.requester.callsign().map_or(Param::Null, |call| Param::text(call.as_str()));
+    vec![operator, Param::text(name.as_str())]
 }
 
 fn listed(which: &Selection, scope: &Scope) -> Filter {
@@ -193,9 +220,9 @@ fn entries_open_to(requester: &Requester) -> Filter {
     match requester {
         Requester::Sysop(_) | Requester::Station => Filter::new(ENTRIES_NAMED_FIRST, Vec::new()),
         Requester::User(operator) | Requester::Handler(operator) => {
-            Filter::new(OPEN_ENTRIES_NAMED_FIRST, vec![text(operator.as_str())])
+            Filter::new(OPEN_ENTRIES_NAMED_FIRST, vec![Param::text(operator.as_str())])
         }
-        Requester::Anonymous => Filter::new(OPEN_ENTRIES_NAMED_FIRST, vec![Value::Null]),
+        Requester::Anonymous => Filter::new(OPEN_ENTRIES_NAMED_FIRST, vec![Param::Null]),
     }
 }
 
@@ -240,12 +267,12 @@ fn span(area: &message::Area, first: u32, last: u32, scope: &Scope) -> Vec<serde
     }
 }
 
-fn json(spans: Vec<serde_json::Value>) -> Value {
-    Value::Text(serde_json::Value::from(spans).to_string())
+fn json(spans: Vec<serde_json::Value>) -> Param {
+    Param::text(serde_json::Value::from(spans).to_string())
 }
 
 fn base(scope: &Scope) -> Filter {
-    let killed = Filter::new("killed = ?", vec![Value::from(scope.killed)]);
+    let killed = Filter::new("killed = ?", vec![Param::Integer(scope.killed.into())]);
     Filter::joined(killed, "AND", readable_by(&scope.requester))
 }
 
@@ -259,7 +286,7 @@ pub(super) fn readable_by(requester: &Requester) -> Filter {
 }
 
 fn own_or_open(readable: &str, operator: &station::Callsign) -> Filter {
-    let operator = octets(operator.as_str());
+    let operator = Param::text(operator.as_str());
     Filter::new(readable, vec![operator.clone(), operator])
 }
 
@@ -292,7 +319,7 @@ fn last(n: usize, of: Clause) -> Clause {
     let Clause { filter: Filter { sql, mut params }, descending } = of;
     let order = if descending { "ASC" } else { "DESC" };
     let sql = format!("id IN (SELECT id FROM listed WHERE {sql} ORDER BY id {order} LIMIT ?)");
-    params.push(Value::from(urf_store::param_usize(n)));
+    params.push(Param::Integer(urf_store::param_usize(n)));
     Clause { filter: Filter { sql, params }, descending }
 }
 
@@ -304,7 +331,7 @@ fn filter(which: &Selection, scope: &Scope, now: Timestamp) -> Filter {
         Selection::Numbered(_) | Selection::Area(_) | Selection::Listed(_) => {
             Filter::new(NAMED, vec![json(named(which, scope))])
         }
-        Selection::Serial(id) => Filter::new("id = ?", vec![Value::from(id.0)]),
+        Selection::Serial(id) => Filter::new("id = ?", vec![Param::Integer(id.0.into())]),
         Selection::OlderThan(days) => older_than(*days, now),
         Selection::Since(date) => since(*date),
         Selection::Mine
@@ -325,18 +352,18 @@ fn filter(which: &Selection, scope: &Scope, now: Timestamp) -> Filter {
 fn by_header(which: &Selection, scope: &Scope, now: Timestamp) -> Filter {
     match which {
         Selection::Mine => scope.requester.callsign().map_or_else(Filter::never, |operator| {
-            Filter::new(TO_STATION, vec![octets(operator.as_str())])
+            Filter::new(TO_STATION, vec![Param::text(operator.as_str())])
         }),
-        Selection::To(call) => Filter::new(TO_STATION, vec![octets(call.as_bstr())]),
-        Selection::From(call) => Filter::new(FROM_STATION, vec![octets(call.as_bstr())]),
-        Selection::At(bbs) => Filter::new(AT_STATION, vec![octets(bbs.as_bstr())]),
+        Selection::To(call) => Filter::new(TO_STATION, vec![Param::text(call.as_bstr())]),
+        Selection::From(call) => Filter::new(FROM_STATION, vec![Param::text(call.as_bstr())]),
+        Selection::At(bbs) => Filter::new(AT_STATION, vec![Param::text(bbs.as_bstr())]),
         Selection::Bulletins(None) => Filter::new("msg_type = 'B'", Vec::new()),
         Selection::Bulletins(Some(category)) => Filter::joined(
             Filter::new("msg_type = 'B'", Vec::new()),
             "AND",
-            Filter::new(TO_STATION, vec![octets(category.as_bstr())]),
+            Filter::new(TO_STATION, vec![Param::text(category.as_bstr())]),
         ),
-        Selection::Kind(kind) => Filter::new("msg_type = ?", vec![text(&kind.to_string())]),
+        Selection::Kind(kind) => Filter::new("msg_type = ?", vec![Param::text(kind.to_string())]),
         Selection::Status(status) => Filter::new(status_sql(*status), Vec::new()),
         other => filter(other, scope, now),
     }
@@ -363,26 +390,21 @@ fn status_sql(status: message::Status) -> &'static str {
 
 fn older_than(days: u32, now: Timestamp) -> Filter {
     match now.checked_sub(SignedDuration::from_hours(24 * i64::from(days))) {
-        Ok(before) => Filter::new("created < ?", vec![text(&urf_store::db_timestamp(before))]),
+        Ok(before) => {
+            Filter::new("created < ?", vec![Param::text(urf_store::db_timestamp(before))])
+        }
         Err(_) => Filter::never(),
     }
 }
 
 fn since(date: jiff::civil::Date) -> Filter {
     match date.to_zoned_datetime(jiff::tz::TimeZone::UTC) {
-        Ok(midnight) => {
-            Filter::new("created >= ?", vec![text(&urf_store::db_timestamp(midnight.timestamp()))])
-        }
+        Ok(midnight) => Filter::new(
+            "created >= ?",
+            vec![Param::text(urf_store::db_timestamp(midnight.timestamp()))],
+        ),
         Err(_) => Filter::never(),
     }
-}
-
-fn octets(word: impl AsRef<[u8]>) -> Value {
-    Value::Blob(word.as_ref().to_vec())
-}
-
-fn text(word: &str) -> Value {
-    Value::Text(word.to_owned())
 }
 
 #[cfg(test)]

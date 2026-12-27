@@ -7,16 +7,16 @@ use std::num::NonZeroI32;
 use urf_store::actor::Schema;
 
 pub const MESSAGE_SCHEMA: Schema = Schema {
-    version: NonZeroI32::new(4).unwrap(),
+    version: NonZeroI32::new(5).unwrap(),
     sql: "
 CREATE TABLE IF NOT EXISTS message_headers (
     id              INTEGER PRIMARY KEY,
     msg_type        TEXT    NOT NULL,
-    from_call       BLOB    NOT NULL,
-    to_call         BLOB    NOT NULL,
-    at_bbs          BLOB    NOT NULL DEFAULT x'',
-    bid             BLOB    NOT NULL DEFAULT x'',
-    subject         BLOB    NOT NULL DEFAULT x'',
+    from_call       TEXT    NOT NULL,
+    to_call         TEXT    NOT NULL,
+    at_bbs          TEXT    NOT NULL DEFAULT '',
+    bid             TEXT    NOT NULL DEFAULT '',
+    subject         TEXT    NOT NULL DEFAULT '',
     body_length     INTEGER NOT NULL DEFAULT 0,
     created         TEXT    NOT NULL,
     read_at         TEXT,
@@ -27,19 +27,19 @@ CREATE TABLE IF NOT EXISTS message_headers (
 );
 
 CREATE TABLE IF NOT EXISTS places (
-    area    BLOB    NOT NULL,
+    area    TEXT    NOT NULL,
     number  INTEGER NOT NULL,
     msg_id  INTEGER NOT NULL REFERENCES message_headers(id),
     PRIMARY KEY (area, number)
 );
 
 CREATE TABLE IF NOT EXISTS areas (
-    name        BLOB    PRIMARY KEY,
+    name        TEXT    PRIMARY KEY,
     next_number INTEGER NOT NULL
 );
 
 CREATE TABLE IF NOT EXISTS made_areas (
-    name BLOB PRIMARY KEY
+    name TEXT PRIMARY KEY
 );
 
 CREATE TABLE IF NOT EXISTS message_bodies (
@@ -50,7 +50,7 @@ CREATE TABLE IF NOT EXISTS message_bodies (
 CREATE TABLE IF NOT EXISTS attachments (
     msg_id       INTEGER NOT NULL REFERENCES message_headers(id),
     idx          INTEGER NOT NULL,
-    name         BLOB    NOT NULL,
+    name         TEXT    NOT NULL,
     content_type TEXT    NOT NULL,
     size         INTEGER NOT NULL,
     PRIMARY KEY (msg_id, idx)
@@ -65,7 +65,7 @@ CREATE TABLE IF NOT EXISTS attachment_data (
 );
 
 CREATE TABLE IF NOT EXISTS msg_bids (
-    bid     BLOB    PRIMARY KEY,
+    bid     TEXT    PRIMARY KEY,
     created TEXT    NOT NULL
 );
 
@@ -83,7 +83,7 @@ CREATE TABLE IF NOT EXISTS send_queue (
 
 CREATE TABLE IF NOT EXISTS sequences (
     operator TEXT    NOT NULL,
-    area     BLOB    NOT NULL,
+    area     TEXT    NOT NULL,
     name     TEXT    NOT NULL,
     msg_id   INTEGER NOT NULL REFERENCES message_headers(id),
     PRIMARY KEY (operator, area, name, msg_id)
@@ -95,7 +95,7 @@ CREATE TABLE IF NOT EXISTS traffic_steps (
     at      TEXT    NOT NULL,
     handler TEXT    NOT NULL,
     act     TEXT    NOT NULL,
-    line    BLOB,
+    line    TEXT,
     was     TEXT    NOT NULL
 );
 
@@ -128,10 +128,10 @@ CREATE INDEX IF NOT EXISTS message_headers_unrouted ON message_headers(id) WHERE
 };
 
 pub const HADR_SCHEMA: Schema = Schema {
-    version: NonZeroI32::new(2).unwrap(),
+    version: NonZeroI32::new(3).unwrap(),
     sql: "
 CREATE TABLE IF NOT EXISTS partner_stats (
-    dst           BLOB    NOT NULL,
+    dst           TEXT    NOT NULL,
     partner_call  TEXT    NOT NULL,
     last_rtt_ms   INTEGER NOT NULL DEFAULT 0,
     avg_rtt_ms    INTEGER NOT NULL DEFAULT 0,
@@ -145,7 +145,7 @@ CREATE TABLE IF NOT EXISTS partner_stats (
 );
 
 CREATE TABLE IF NOT EXISTS destination_meta (
-    dst              BLOB PRIMARY KEY,
+    dst              TEXT PRIMARY KEY,
     selected_partner TEXT,
     last_auto_select INTEGER NOT NULL DEFAULT 0
 );

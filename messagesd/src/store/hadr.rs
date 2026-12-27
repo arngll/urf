@@ -20,6 +20,7 @@ use jiff::{SignedDuration, Timestamp};
 use rusqlite::{OptionalExtension, Transaction, params};
 use urf::station;
 
+use urf_store::Octets;
 use urf_store::error::StoreError;
 
 use crate::store::schema;
@@ -55,7 +56,7 @@ impl Handle {
         outcome: Outcome,
         now: Timestamp,
     ) -> Result<(), StoreError> {
-        let dst = dst.as_ref().to_vec();
+        let dst = Octets(dst.as_ref().to_vec());
         let partner = partner.to_string();
         let now_ts = now.as_second();
         self.db.write(move |conn| do_record_fwd(conn, &dst, &partner, outcome, now_ts))
@@ -68,7 +69,7 @@ impl Handle {
         partner: &station::Id,
         hops: u8,
     ) -> Result<(), StoreError> {
-        let dst = dst.as_ref().to_vec();
+        let dst = Octets(dst.as_ref().to_vec());
         let partner = partner.to_string();
         self.db.write(move |conn| {
             conn.prepare_cached(
@@ -93,7 +94,7 @@ impl Handle {
         now: Timestamp,
         reselect: Duration,
     ) -> Result<Option<station::Id>, StoreError> {
-        let dst = dst.as_ref().to_vec();
+        let dst = Octets(dst.as_ref().to_vec());
         let now_ts = now.as_second();
         let reselect_secs = i64::try_from(reselect.as_secs()).unwrap_or(i64::MAX);
         self.db.write(move |conn| do_select_partner(conn, &dst, now_ts, reselect_secs))
@@ -115,9 +116,9 @@ impl Handle {
             conn.prepare_cached(
                 "INSERT INTO destination_meta (dst, selected_partner) VALUES (?1, ?2)",
             )?
-            .execute(params![dst.as_bytes(), selected])?;
+            .execute(params![dst, selected])?;
             conn.prepare_cached("INSERT INTO partner_stats (dst, partner_call) VALUES (?1, ?2)")?
-                .execute(params![dst.as_bytes(), partner])?;
+                .execute(params![dst, partner])?;
             Ok(())
         })
     }
@@ -129,7 +130,7 @@ impl Handle {
 
 fn do_record_fwd(
     conn: &Transaction<'_>,
-    dst: &[u8],
+    dst: &Octets<Vec<u8>>,
     partner: &str,
     outcome: Outcome,
     now: i64,
@@ -215,7 +216,7 @@ fn do_discard_stale(conn: &Transaction<'_>, now: i64, stale_secs: i64) -> Result
 
 fn do_select_partner(
     conn: &Transaction<'_>,
-    dst: &[u8],
+    dst: &Octets<Vec<u8>>,
     now: i64,
     reselect_secs: i64,
 ) -> Result<Option<station::Id>, StoreError> {
@@ -333,7 +334,7 @@ fn do_destinations(conn: &Reader<'_>) -> Result<Vec<DestinationHistory>, StoreEr
                 }),
             };
             Ok(Row {
-                dst: row.get::<_, Vec<u8>>(0)?.into(),
+                dst: row.get(0).map(|Octets(dst)| dst)?,
                 selected_partner: selected
                     .map(|selected| id_column("destination_meta.selected_partner", &selected))
                     .transpose()?,

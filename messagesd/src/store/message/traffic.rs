@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: ISC
 
-use bstr::{BString, ByteSlice};
+use bstr::{BStr, BString};
 use jiff::Timestamp;
 use messagesd_client::Refusal;
 use messagesd_client::message::{Reference, Requester};
@@ -10,7 +10,7 @@ use urf::station::Callsign;
 use urf_mail::message::{self, Type};
 use urf_store::actor::Reader;
 use urf_store::error::{StoreError, corrupt};
-use urf_store::parse_db_timestamp;
+use urf_store::{Octets, parse_db_timestamp};
 
 use super::handle::filing::place_by_header;
 use super::handle::{Handle, entries, readable};
@@ -96,7 +96,7 @@ fn is_waiting(conn: &Reader<'_>, id: message::Id) -> Result<bool, StoreError> {
 
 fn do_waiting(conn: &Reader<'_>) -> Result<Vec<Radiogram>, StoreError> {
     let sql = format!("{ENTRIES} WHERE {WAITING} AND NOT {EMAIL_DST} ORDER BY created, id");
-    entries(conn, &sql, Vec::new())?
+    entries(conn, &sql, [])?
         .into_iter()
         .map(|entry| {
             let State { claim, last, .. } = State::after(&steps_of(conn, entry.header.id)?);
@@ -147,7 +147,7 @@ fn row_to_step(row: &Row<'_>) -> rusqlite::Result<Step> {
             .map_err(|_| corrupt(format!("a step by {handler:?}, which is not a callsign")))?,
         act: read_act(
             &row.get::<_, String>("act")?,
-            row.get::<_, Option<Vec<u8>>>("line")?.map(BString::from),
+            row.get::<_, Option<Octets<BString>>>("line")?.map(|Octets(line)| line),
         )?,
     })
 }
@@ -172,7 +172,7 @@ fn read_act(act: &str, line: Option<BString>) -> rusqlite::Result<Act> {
     })
 }
 
-fn written(act: &Act) -> (String, Option<&[u8]>) {
+fn written(act: &Act) -> (String, Option<Octets<&BStr>>) {
     match act {
         Act::Tagged => ("tagged".to_owned(), None),
         Act::Untagged => ("untagged".to_owned(), None),
@@ -180,7 +180,7 @@ fn written(act: &Act) -> (String, Option<&[u8]>) {
         Act::Unclaimed => ("unclaimed".to_owned(), None),
         Act::Done => ("done".to_owned(), None),
         Act::Disposed(Disposition { kind, line }) => {
-            (kind.to_string(), Some(line.as_bstr().as_bytes()))
+            (kind.to_string(), Some(Octets(line.as_bstr())))
         }
     }
 }

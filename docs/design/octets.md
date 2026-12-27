@@ -81,21 +81,22 @@ them:
 
 ### The message store
 
-The columns that hold these values (`from_call`, `to_call`, `at_bbs`,
+Only a message's body and the data of an attached file are BLOB columns.
+The columns that hold the values above (`from_call`, `to_call`, `at_bbs`,
 `bid`, `subject`, an attachment's `name`, the traffic steps' `line`, and
 the names of areas and of the destinations in the forwarding history,
-which are made from the words of an address) are BLOB columns, written
-and compared as octets.  The folding of
-ASCII letters is done when the value is parsed, so the store compares
-octets and needs no collation.  There are no stores
-to convert: the schema is replaced, as it has been before.
-
-userd's columns for a name, a QTH, a postal code and a home BBS are TEXT
-columns.  They hold the octets as they were sent, and SQLite compares
-them as text.  SQLite does not check that the text it is given is UTF-8,
-and `urf_store::Octets` passes a value to a TEXT column and reads it back
+which are made from the words of an address) are TEXT columns, and so are
+userd's columns for a name, a QTH, a postal code and a home BBS.  They
+hold the octets as they were sent, and SQLite compares them as text.
+SQLite does not check that the text it is given is UTF-8, and
+`urf_store::Octets` passes a value to a TEXT column and reads it back
 without checking either.  A BLOB in such a column is an error when the
 row is read.
+
+The folding of ASCII letters in the words of an address is done when the
+value is parsed, so the message store needs no collation for them.  A
+store of an earlier schema version is refused when it is opened, and is
+not converted.
 
 ### Areas
 

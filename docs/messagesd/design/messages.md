@@ -71,8 +71,8 @@ line, because the result would be the name of somebody else.  It is
 refused where it enters the station, and the types `message::Recipient`,
 `message::Sender`, `message::At` and `message::Bid` can be made only of
 a word.  The ASCII letters of the first three fold to uppercase as the
-word is made, and any other octet stays as it is, so the store holds
-words in columns of octets and two words are the same when their octets
+word is made, and any other octet stays as it is.  The store holds the
+words in TEXT columns, and two words are the same when their octets
 are.  A message may have no `@BBS`, which is written as nothing at
 all.  An `@BBS` that is written and is not one is refused with the
 addressee it follows, because a message taken without it would go to
