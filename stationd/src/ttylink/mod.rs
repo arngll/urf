@@ -167,4 +167,4 @@ impl Port {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

@@ -18,6 +18,7 @@ use super::{Packetd, Shutdown, Within};
 use crate::sockets::Locked;
 use crate::station_socket::Station;
 use crate::supervisor::{Program, ServiceProgram, Services, Supervisor};
+use crate::ttylink::tests as talk;
 use urf::packetd::{Protocol, ProtocolError, Scripted};
 use urf::station;
 use urf::stationd::lookup::Service;
@@ -168,6 +169,7 @@ impl Running {
             forward: messagesd.forward(),
             messagesd,
             packetd: Some(Packetd { protocol: packetd(journal.clone()), started_here: true }),
+            ttylink: None,
             arriving: arriving.clone(),
         };
         Self { dir, journal, sessions, arriving, shutdown, supervisor }
@@ -250,6 +252,46 @@ async fn a_station_with_no_session_does_not_wait() {
 async fn a_session_that_does_not_end_is_waited_for_until_the_period_is_over() {
     let running = Running::new(Duration::from_millis(600)).await;
     let _caller = calls(&running.sessions, "KZ2X").await.unwrap();
+    let began = tokio::time::Instant::now();
+    let (log, _dir) = running.shut_down(std::future::pending()).await;
+    assert!(began.elapsed() >= Duration::from_millis(600));
+    assert_eq!(log, [&[NO_MORE][..], &STOPPED].concat());
+}
+
+#[tokio::test]
+async fn both_ends_of_a_tty_link_conversation_are_told_and_waited_for() {
+    let mut running = Running::new(HOUR).await;
+    let port = talk::port(2);
+    let mut operator = talk::operator(&port).await;
+    let mut call = talk::answered(&port, &mut operator, "N0CALL").await;
+    running.shutdown.ttylink = Some(port.clone());
+    let journal = running.journal.clone();
+    let talking = tokio::spawn(async move {
+        call.hears(b"\r*** N7LEM: the station is shutting down in 1h\r").await;
+        operator.hears(b"\r\n*** N7LEM: the station is shutting down in 1h\r\n").await;
+        journal.has(NO_MORE).await;
+        let mut late = talk::calls(&port, "W1AW");
+        late.hears(b"The station is shutting down.\r").await;
+        late.is_hung_up().await;
+        operator.types("73\r").await;
+        operator.hears(b"73\r\n").await;
+        call.hears(b"73\r").await;
+        journal.write("they part");
+        call.circuit.disconnect();
+        operator.hears(b"*** N0CALL disconnected\r\n").await;
+    });
+    let (log, _dir) = running.shut_down(std::future::pending()).await;
+    talking.await.unwrap();
+    assert_eq!(log, [&[NO_MORE, "they part"][..], &STOPPED].concat());
+}
+
+#[tokio::test]
+async fn a_conversation_that_goes_on_is_waited_for_until_the_period_is_over() {
+    let mut running = Running::new(Duration::from_millis(600)).await;
+    let port = talk::port(1);
+    let mut operator = talk::operator(&port).await;
+    let _call = talk::answered(&port, &mut operator, "N0CALL").await;
+    running.shutdown.ttylink = Some(port);
     let began = tokio::time::Instant::now();
     let (log, _dir) = running.shut_down(std::future::pending()).await;
     assert!(began.elapsed() >= Duration::from_millis(600));

@@ -16,11 +16,11 @@ use super::{Call, Port};
 use stationd_session::tty::{Terminal, attach};
 use urf_term::TtyWriter;
 
-pub(super) fn id(text: &str) -> station::Id {
+pub(crate) fn id(text: &str) -> station::Id {
     text.parse().unwrap()
 }
 
-pub(super) fn port(slots: usize) -> Port {
+pub(crate) fn port(slots: usize) -> Port {
     let config = TtyLink {
         addresses: vec![Address::Ax25 { id: id("KZ2X-4"), ports: Ports::Every }],
         operator: Operator {
@@ -39,13 +39,13 @@ fn radio() -> Terminal {
     Terminal::radio(Duration::from_millis(20))
 }
 
-pub(super) struct End {
-    pub(super) circuit: Circuit,
-    pub(super) heard: Vec<u8>,
+pub(crate) struct End {
+    pub(crate) circuit: Circuit,
+    pub(crate) heard: Vec<u8>,
 }
 
 impl End {
-    pub(super) async fn hears(&mut self, expected: &[u8]) {
+    pub(crate) async fn hears(&mut self, expected: &[u8]) {
         let waited = tokio::time::timeout(Duration::from_secs(5), async {
             while self.heard.len() < expected.len() {
                 match self.circuit.recv().await {
@@ -61,7 +61,7 @@ impl End {
         assert_eq!(String::from_utf8_lossy(&heard), String::from_utf8_lossy(expected));
     }
 
-    pub(super) async fn is_hung_up(&mut self) {
+    pub(crate) async fn is_hung_up(&mut self) {
         let closed = tokio::time::timeout(Duration::from_secs(5), async {
             loop {
                 match self.circuit.recv().await {
@@ -76,12 +76,12 @@ impl End {
         assert_eq!(String::from_utf8_lossy(&self.heard), "");
     }
 
-    pub(super) async fn types(&self, text: &str) {
+    pub(crate) async fn types(&self, text: &str) {
         self.circuit.send(Bytes::copy_from_slice(text.as_bytes())).await.unwrap();
     }
 }
 
-async fn operator(port: &Port) -> End {
+pub(crate) async fn operator(port: &Port) -> End {
     let (ours, theirs) = pair(32);
     if let Some(operator) = port.open(theirs).await {
         tokio::spawn(operator.operate());
@@ -89,7 +89,7 @@ async fn operator(port: &Port) -> End {
     End { circuit: ours, heard: Vec::new() }
 }
 
-fn calls(port: &Port, caller: &str) -> End {
+pub(crate) fn calls(port: &Port, caller: &str) -> End {
     let (ours, theirs) = pair(32);
     let port = port.clone();
     let call = Call { caller: id(caller), protocol: Protocol::Ax25 };
@@ -97,7 +97,7 @@ fn calls(port: &Port, caller: &str) -> End {
     End { circuit: ours, heard: Vec::new() }
 }
 
-async fn answered(port: &Port, operator: &mut End, caller: &str) -> End {
+pub(crate) async fn answered(port: &Port, operator: &mut End, caller: &str) -> End {
     let mut call = calls(port, caller);
     call.hears(b"Welcome to TTY-Link at KZ2X\r").await;
     let notice = format!("\x07*** TTY-Link call from {caller} by AX.25 at 2026-10-16 18:05Z\r\n");
@@ -124,7 +124,7 @@ async fn conversation(port: &Port) -> Conversation {
     Conversation { operator, to_operator, call, to_caller }
 }
 
-pub(super) async fn write_until_full(writer: &TtyWriter) -> String {
+pub(crate) async fn write_until_full(writer: &TtyWriter) -> String {
     let line = format!("{}\n", "x".repeat(4096));
     let mut written = String::new();
     while tokio::time::timeout(Duration::from_secs(1), writer.write_str(&line)).await.is_ok() {
@@ -315,4 +315,53 @@ async fn an_operator_who_reads_again_is_told_of_a_call_that_came_and_went_meanwh
          \x07*** TTY-Link call from K1ABC by AX.25 at 2026-10-16 18:05Z\n"
     );
     first.operator.hears(heard.replace('\n', "\r\n").as_bytes()).await;
+}
+
+const DOWN: &str = "\n*** N7LEM: the station is shutting down in 1m\n";
+
+#[tokio::test]
+async fn both_ends_of_every_conversation_are_told_a_line_and_a_free_slot_is_not() {
+    let port = port(3);
+    let mut one = operator(&port).await;
+    let mut first = answered(&port, &mut one, "N0CALL").await;
+    let mut two = operator(&port).await;
+    let mut second = answered(&port, &mut two, "W1AW").await;
+    let mut free = operator(&port).await;
+    assert_eq!(port.tell(DOWN).await, 2);
+    for call in [&mut first, &mut second] {
+        call.hears(b"\r*** N7LEM: the station is shutting down in 1m\r").await;
+    }
+    for operator in [&mut one, &mut two] {
+        operator.hears(b"\r\n*** N7LEM: the station is shutting down in 1m\r\n").await;
+    }
+    free.circuit.disconnect();
+    free.is_hung_up().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_caller_who_reads_nothing_does_not_keep_the_operator_from_being_told() {
+    let port = port(1);
+    let mut talk = conversation(&port).await;
+    let unread = write_until_full(&talk.to_caller).await;
+    assert_eq!(port.tell(DOWN).await, 1);
+    talk.operator.hears(DOWN.replace('\n', "\r\n").as_bytes()).await;
+    talk.call.hears(format!("{unread}{DOWN}").replace('\n', "\r").as_bytes()).await;
+}
+
+#[tokio::test]
+async fn a_port_that_takes_no_more_calls_says_when_its_last_conversation_is_over() {
+    let port = port(2);
+    let mut operator = operator(&port).await;
+    let mut call = answered(&port, &mut operator, "N0CALL").await;
+    assert_eq!(port.take_no_more().await, 1);
+    let mut late = calls(&port, "W1AW");
+    late.hears(b"The station is shutting down.\r").await;
+    late.is_hung_up().await;
+    let over = port.last_is_over();
+    tokio::pin!(over);
+    assert!(futures_util::poll!(&mut over).is_pending());
+    operator.types("73\r").await;
+    call.hears(b"73\r").await;
+    call.circuit.disconnect();
+    tokio::time::timeout(Duration::from_secs(5), over).await.expect("the conversation is over");
 }
