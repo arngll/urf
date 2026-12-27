@@ -117,6 +117,7 @@ fn workaround(option: Workaround) -> state::Workarounds {
         Workaround::NoInterrupts => state::Workarounds::NO_INTERRUPTS,
         Workaround::ResendAfterReset => state::Workarounds::RESEND_AFTER_RESET,
         Workaround::ConfirmsCollisions => state::Workarounds::CONFIRMS_COLLISIONS,
+        Workaround::NoDiagnostics => state::Workarounds::empty(),
     }
 }
 
@@ -894,6 +895,10 @@ impl Rose {
     }
 
     fn send_diagnostic(&mut self, via: Via<port::Num>, code: u8, octets: &Bytes) {
+        if self.call_options(via).contains(&Workaround::NoDiagnostics) {
+            debug!(from = %via.id, code, "ROSE: a packet that the neighbor's nodiagnostics leaves unanswered");
+            return;
+        }
         debug!(from = %via.id, code, "ROSE: a packet answered with a DIAGNOSTIC packet");
         let explanation = octets.slice(..octets.len().min(EXPLANATION));
         let body = PacketBody::Diagnostic { code, explanation };
@@ -2196,8 +2201,12 @@ impl Rose {
     }
 
     fn neighbor_workarounds(&self, via: Via<port::Num>) -> state::Workarounds {
+        workarounds(&self.call_options(via))
+    }
+
+    fn call_options(&self, via: Via<port::Num>) -> BTreeSet<Workaround> {
         let options = self.switch.mac(via.port).map(|mac| mac.call_options(via.id));
-        workarounds(&options.unwrap_or_default())
+        options.unwrap_or_default()
     }
 
     fn paclen_link_carries(&self, via: Via<port::Num>) -> NonZeroUsize {

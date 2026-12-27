@@ -3632,7 +3632,8 @@ diagnostic 33 or 38.  A DATA packet with the D bit, and an INTERRUPT with
 too little or too much user data, is cleared on a free channel as any
 other of its type is.  None of this applies to a switched call, whose
 packets are forwarded unread.  A DIAGNOSTIC packet from a neighbor is
-logged with its code and explanation, and not answered.
+logged with its code and explanation, and not answered.  A neighbor with
+the `nodiagnostics` option is sent none (`Rose::send_diagnostic`).
 
 A packet on a channel with no call, pairing or clear means the
 neighbor holds a call this node does not.  It is answered as X.25

@@ -99,7 +99,9 @@ the options can be set only on a neighbor.  `long-data-packets`,
 `confirms-collisions` are for errata in ROSE.  These affect a call, and
 depend on the station at the far end of it, which may be the neighbor or
 may be several nodes beyond it.  The ROSE options can therefore be set
-either on a neighbor or on a prefix of the far end's address.
+either on a neighbor or on a prefix of the far end's address.  The
+exception is `nodiagnostics`, which is about the neighbor's own handling
+of a packet that belongs to no call, and can be set only on a neighbor.
 
 A neighbor's options go in an `options` block under the neighbor's line,
 inside the block for its port in the identity file.  That file is read
@@ -117,6 +119,7 @@ port "vhf" {
             nointerrupts
             resend-after-reset
             confirms-collisions
+            nodiagnostics
         }
     }
 }
@@ -125,7 +128,8 @@ port "vhf" {
 Options for a range of ROSE addresses go in a `prefix` block inside the
 `rose` block.  They apply to every call whose far end has an address
 that begins with the digits of the prefix.  The `options` block has the
-same form as a neighbor's, but the two AX.25 options are refused in it.
+same form as a neighbor's, but the two AX.25 options and `nodiagnostics`
+are refused in it.
 The prefix is 1 to 10 digits, and `mask=`, as on a route, limits the
 comparison to that many leading digits:
 
@@ -149,6 +153,7 @@ rose {
 | `nointerrupts` | neighbor or prefix | R5 | packetd originates no INTERRUPT packet on a call, and refuses a client's request to send one |
 | `resend-after-reset` | neighbor or prefix | R12 | after a call is reset, packetd retransmits the DATA packets that were unacknowledged, unless the far end reset the call because it refused the packet itself |
 | `confirms-collisions` | neighbor or prefix | R15, R16 | packetd discards one CLEAR CONFIRMATION after a clear collision, and one RESET CONFIRMATION after a reset collision if it is the next packet to arrive |
+| `nodiagnostics` | neighbor | R11 | packetd sends the neighbor no DIAGNOSTIC packet, and drops the packets it would answer with one |
 
 If the neighbor is itself a Linux node, the operator sets the ROSE
 options on the neighbor, and they apply to every call that goes through
@@ -901,7 +906,8 @@ node that never sends one has not departed from X.25 by that alone.
 **Linux.**  `rose_decode` returns its "illegal" type for anything it
 does not recognize, and every state's function ignores that type.  The
 case that matters most is INTERRUPT (R5).  Linux never sends a
-DIAGNOSTIC packet.  It accepts one on channel 0 and logs it.
+DIAGNOSTIC packet.  It accepts one on channel 0, and logs it if it has
+seven octets or more.
 
 **On the air.**  A station that sends a type Linux does not implement,
 on a channel whose call ends at a Linux program or on channel 0, gets no
@@ -932,9 +938,12 @@ type or has none.  With diagnostic 36 it answers a packet on channel zero
 that belongs to a call, and a packet on a channel above the neighbor's
 `max-calls`.  Its explanation field is the first three octets
 received.  A DIAGNOSTIC packet that arrives is logged with its code and
-explanation and not answered.  There is no option, since Linux sends no
-packet type that packetd would then reject, and a DIAGNOSTIC packet does
-it no harm.
+explanation and not answered.
+
+A Linux neighbor needs no option for this.  It logs a DIAGNOSTIC packet
+of seven octets or more, ignores a shorter one, and answers neither.  For
+a neighbor that has no DIAGNOSTIC packet there is the `nodiagnostics`
+option, with which packetd sends that neighbor none.
 
 **To reproduce.**  As for R5, with any undefined packet type.  The test
 `r11_linux_ignores_a_packet_of_an_undefined_type_and_packetd_resets_the_call_with_diagnostic_33`

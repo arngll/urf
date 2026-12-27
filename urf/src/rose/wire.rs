@@ -307,7 +307,7 @@ impl TryFrom<v1::rose::FarEnd> for FarEnd {
         let digits: Bounded<0, 10> = Bounded::parse("digits", far_end.digits)?;
         Ok(Self {
             prefix: address.prefix(digits.get()),
-            options: options("options", &far_end.options, Workaround::known)?,
+            options: options("options", &far_end.options, Workaround::known_for_a_far_end)?,
         })
     }
 }
@@ -590,6 +590,8 @@ pub enum Workaround {
     NoInterrupts,
     ResendAfterReset,
     ConfirmsCollisions,
+    #[strum(serialize = "nodiagnostics")]
+    NoDiagnostics,
 }
 
 impl Workaround {
@@ -601,7 +603,12 @@ impl Workaround {
             v1::rose::Workaround::NoInterrupts => Some(Self::NoInterrupts),
             v1::rose::Workaround::ResendAfterReset => Some(Self::ResendAfterReset),
             v1::rose::Workaround::ConfirmsCollisions => Some(Self::ConfirmsCollisions),
+            v1::rose::Workaround::NoDiagnostics => Some(Self::NoDiagnostics),
         }
+    }
+
+    fn known_for_a_far_end(n: i32) -> Option<Self> {
+        Self::known(n).filter(|option| *option != Self::NoDiagnostics)
     }
 }
 
@@ -613,6 +620,7 @@ impl From<Workaround> for i32 {
             Workaround::NoInterrupts => v1::rose::Workaround::NoInterrupts,
             Workaround::ResendAfterReset => v1::rose::Workaround::ResendAfterReset,
             Workaround::ConfirmsCollisions => v1::rose::Workaround::ConfirmsCollisions,
+            Workaround::NoDiagnostics => v1::rose::Workaround::NoDiagnostics,
         };
         wire.into()
     }
@@ -628,10 +636,14 @@ pub enum NotForAFarEnd {
 
 impl Workaround {
     pub fn for_a_far_end(name: &str) -> Result<Self, NotForAFarEnd> {
-        name.parse().map_err(|_| match name.parse::<crate::ax25::wire::Workaround>() {
-            Ok(_) => NotForAFarEnd::Neighbors,
-            Err(_) => NotForAFarEnd::Unknown,
-        })
+        match name.parse() {
+            Ok(Self::NoDiagnostics) => Err(NotForAFarEnd::Neighbors),
+            Ok(option) => Ok(option),
+            Err(_) if name.parse::<crate::ax25::wire::Workaround>().is_ok() => {
+                Err(NotForAFarEnd::Neighbors)
+            }
+            Err(_) => Err(NotForAFarEnd::Unknown),
+        }
     }
 }
 

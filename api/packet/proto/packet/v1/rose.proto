@@ -81,6 +81,7 @@ enum Workaround {
   WORKAROUND_NO_INTERRUPTS = 3;
   WORKAROUND_RESEND_AFTER_RESET = 4;
   WORKAROUND_CONFIRMS_COLLISIONS = 5;
+  WORKAROUND_NO_DIAGNOSTICS = 6;
 }
 
 // The calling or called station: the X.121 address and the AX.25 one,
