@@ -829,8 +829,12 @@ There are two exceptions.  If packetd is already clearing the call on
 the channel, it only discards the CALL REQUEST, as table C.3 specifies
 for state p7.  If packetd's own CALL REQUEST on the channel is still
 awaiting an answer, the result is a call collision (state p3, which the
-table takes as normal), and packetd gives up its own call there and
-takes the neighbor's.  There is no option, because a Linux program whose
+table takes as normal).  If packetd's address on the link sorts lower
+than the neighbor's, its call keeps the channel and the CALL REQUEST is
+discarded.  Otherwise packetd takes the neighbor's call and places its
+own again on another channel.  Linux always gives up its own call for the
+one that arrives, so one call survives in either order.  There is no
+option, because a Linux program whose
 call is cleared calls again, and by then the channel is free.
 
 **To reproduce.**  With a call up between a Linux program and a station

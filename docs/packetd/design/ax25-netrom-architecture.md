@@ -3536,8 +3536,16 @@ kernel patch ends it, its leg on that channel dead as if its link were
 lost: the partner's call is moved to an alternative or the partner is
 told with a clear (ukza-831.96.92), and the new call is placed.  A
 call of this node's own does with a CALL REQUEST what its state has it
-do (`rose::annex_c`), except that one awaiting CALL ACCEPTED gives way to
-the neighbor's call.  A neighbor's link going
+do (`rose::annex_c`).  One awaiting CALL ACCEPTED has collided with the
+neighbor's call, which happens when the two RESTART REQUESTs crossed and
+both ends number their channels from the same end.  The two addresses of
+the link decide it (`Rose::on_call_collision`), so that the two ends
+decide alike and both calls are placed.  If this node's address sorts
+lower, its call keeps the channel and the neighbor's CALL REQUEST is
+dropped.  If it sorts higher, its call is placed again on another channel
+to the same neighbor, or failing that to the next alternative, and the
+neighbor's is taken.  With neither to go to, its session is told that the
+network is congested.  A neighbor's link going
 down, or the neighbor restarting its interface, clears the other side
 of every pairing on it as out of order, saying the call failed here,
 but for a call not yet accepted with an alternative left.

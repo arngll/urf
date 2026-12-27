@@ -1340,20 +1340,34 @@ impl Rose {
         }
     }
 
-    /// A packet on a channel a call of ours is on drives that call.  A
-    /// new call on it ends the old one, as Linux takes it.
+    /// A packet on a channel a call of ours is on drives that call.
     fn for_call(&mut self, key: CallKey, packet: Packet) {
-        match packet.body {
-            PacketBody::CallRequest { dest, src, facilities } if self.takes_a_call(key) => {
+        match (packet.body, self.state_on(key)) {
+            (PacketBody::CallRequest { dest, src, facilities }, state::State::Ready) => {
                 self.end_call(key, session::Closed::Normal);
                 self.on_call_request(key, dest, src, facilities);
             }
-            _ => self.on_call_packet(key, packet),
+            (
+                PacketBody::CallRequest { dest, src, facilities },
+                state::State::AwaitingCallAccepted,
+            ) => self.on_call_collision(key, dest, src, facilities),
+            (body, _) => self.on_call_packet(key, Packet { lci: key.1, body }),
         }
     }
 
-    fn takes_a_call(&self, key: CallKey) -> bool {
-        matches!(self.state_on(key), state::State::Ready | state::State::AwaitingCallAccepted)
+    fn on_call_collision(&mut self, key: CallKey, dest: Address, src: Address, raw: Bytes) {
+        let (via, lci) = key;
+        if self.node < via.id {
+            info!(neighbor = %via.id, %lci, "ROSE: a call on the channel of one placed here; dropped");
+            return;
+        }
+        if let Some(placed) = self.calls.get_mut(&key).and_then(|served| served.placed.as_mut()) {
+            placed.alternatives.push_front(via);
+        }
+        if !self.ask_next(key, "the neighbor called on its channel") {
+            self.end_call(key, closed_for(NO_CHANNEL.cause));
+        }
+        self.on_call_request(key, dest, src, raw);
     }
 
     fn repeats_a_clear(&mut self, key: CallKey, body: &PacketBody) -> bool {
@@ -1401,16 +1415,12 @@ impl Rose {
     /// of the next alternative that can take it, its session and what
     /// it wrote going with it: the channel, if one could.
     fn redirect_to_next(&mut self, key: CallKey) -> Option<CallKey> {
+        let placed = self.calls.get_mut(&key).filter(|served| served.asking())?.placed.as_mut()?;
+        let (remote, request) = (placed.facilities.called.address, placed.request());
+        let mut alternatives = std::mem::take(&mut placed.alternatives);
+        let next = self.next_leg(&mut alternatives).ok()?;
         let mut served = self.calls.remove(&key)?;
-        let asking = served.asking();
-        let next = served.placed.as_mut().filter(|_| asking).and_then(|placed| {
-            let next = self.next_leg(&mut placed.alternatives).ok()?;
-            Some((next, placed.facilities.called.address, placed.request()))
-        });
-        let Some((next, remote, request)) = next else {
-            self.calls.insert(key, served);
-            return None;
-        };
+        served.placed = served.placed.map(|placed| Placed { alternatives, ..placed });
         self.timers.cancel(Timer::Call(key));
         self.timers.cancel(Timer::Idle(key));
         if let Some(at) = self.timers.deadline(Timer::Goodbye(key)) {
