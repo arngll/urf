@@ -22,6 +22,7 @@ use urf_protocol::ax25::{ControlField, Final, Modulus, Poll, PollFinal, Seq, Sup
 
 use super::*;
 use crate::api::rings;
+use crate::busy::Report;
 use crate::neighbor::tests::{logged, logged_at};
 use crate::pids::Carries;
 use crate::port;
@@ -120,7 +121,11 @@ impl LinkThread {
     }
 
     fn carrier(&self, detected: bool, at: Instant) {
-        self.switch.mac(self.key.port).unwrap().set_dcd(detected, at);
+        self.port_hears(Report::Carrier(detected), at);
+    }
+
+    fn port_hears(&self, report: Report, at: Instant) {
+        self.switch.mac(self.key.port).unwrap().hears_of_channel(report, at);
     }
 
     fn fire_expired_timers_at(&mut self, now: Instant) {
@@ -649,6 +654,33 @@ fn carrier_does_not_shift_t3() {
 
     assert_eq!(lt.timing.timers.at(TimerId::T1), Some(now + ms(400)));
     assert_eq!(lt.timing.timers.at(TimerId::T3), Some(now + ms(500)));
+}
+
+#[test]
+fn t1_runs_in_full_after_a_window_that_takes_longer_than_t1_to_send() {
+    let ms = Duration::from_millis;
+    let (mut lt, _frame_tx, port_rx, session) = connected_with_session();
+    for n in 0..4u8 {
+        session.send(Pid::NoLayer3, Bytes::from(vec![b'0' + n; 256])).unwrap();
+    }
+    lt.process_requests();
+    assert_eq!(i_frames(&port_rx, Modulus::Mod8).len(), 4);
+    let (began, t1) = (lt.timing.now, lt.ctx.t1());
+    assert!(t1 < ms(7400), "T1 is {t1:?}");
+
+    lt.port_hears(Report::Sending(true), began);
+    for at in [t1, ms(7399)] {
+        assert!(lt.step(Woke::Timeout, began + at));
+        assert!(port_rx.try_recv().is_err(), "the window is still being sent after {at:?}");
+    }
+    lt.port_hears(Report::Sending(false), began + ms(7400));
+    assert!(lt.step(Woke::Timeout, began + ms(7400)));
+    assert_eq!(lt.timing.timers.at(TimerId::T1), Some(began + ms(7400) + t1));
+
+    assert!(lt.step(Woke::Timeout, began + ms(7399) + t1));
+    assert!(port_rx.try_recv().is_err(), "T1 has a millisecond left");
+    assert!(lt.step(Woke::Timeout, began + ms(7400) + t1));
+    port_rx.try_recv().expect("T1's enquiry");
 }
 
 #[test]

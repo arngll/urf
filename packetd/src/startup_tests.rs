@@ -43,7 +43,7 @@ fn started_with(rose: &str, digipeat: config::Digipeat) -> Started {
         handle: modem_adapter::PortHandle {
             rx: crossbeam_channel::never(),
             tx: tokio::sync::mpsc::channel(1).0,
-            dcd_rx: crossbeam_channel::never(),
+            channel_rx: crossbeam_channel::never(),
             modes_rx: crossbeam_channel::never(),
         },
     };

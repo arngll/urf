@@ -8,6 +8,7 @@ use urf::arngll::HamAddr;
 use urf::arngll::testing::ham;
 use urf::ax25::codec::Unnumbered;
 
+use crate::busy::Report;
 use crate::config::{Medium, PortConfig};
 use crate::port::{Description, num};
 
@@ -48,7 +49,7 @@ impl Running {
             PortHandle {
                 rx: in_rx,
                 tx: out_tx,
-                dcd_rx: crossbeam_channel::bounded(1).1,
+                channel_rx: crossbeam_channel::bounded(1).1,
                 modes_rx: crossbeam_channel::never(),
             },
             Arc::clone(&shutdown),
@@ -198,7 +199,7 @@ fn port_handle(
     PortHandle {
         rx,
         tx,
-        dcd_rx: crossbeam_channel::bounded(1).1,
+        channel_rx: crossbeam_channel::bounded(1).1,
         modes_rx: crossbeam_channel::never(),
     }
 }
@@ -285,39 +286,48 @@ fn sent(out_rx: &mut tokio::sync::mpsc::Receiver<TransmitRequest>) -> (i32, i32)
 }
 
 #[test]
-fn a_port_says_carrier_is_detected_as_its_modem_last_said() {
+fn a_port_says_its_channel_is_busy_as_its_modem_last_said() {
     let (_in_tx, in_rx) = crossbeam_channel::bounded(1);
     let (out_tx, _out_rx) = tokio::sync::mpsc::channel(1);
-    let (dcd_tx, dcd_rx) = crossbeam_channel::bounded(1);
-    let handle = PortHandle { rx: in_rx, tx: out_tx, dcd_rx, modes_rx: crossbeam_channel::never() };
+    let (channel_tx, channel_rx) = crossbeam_channel::bounded(1);
+    let modes_rx = crossbeam_channel::never();
+    let handle = PortHandle { rx: in_rx, tx: out_tx, channel_rx, modes_rx };
     let (mut port, _switch, _mgmt_rx) = port_on_switch(&PortConfig::for_tests("vhf"), handle);
     port.shutdown.store(true, Ordering::Relaxed);
-    let mut detected = Vec::new();
-    for active in [true, false] {
-        dcd_tx.send(active).unwrap();
+    let mut busy = Vec::new();
+    for report in [Report::Carrier(true), Report::Carrier(false), Report::Sending(true)] {
+        channel_tx.send(report).unwrap();
         port.run();
-        detected.push(port.mac.carrier(Instant::now()).detected);
+        busy.push(port.mac.busy(Instant::now()).busy);
     }
-    assert_eq!(detected, [true, false]);
+    assert_eq!(busy, [true, false, true]);
 }
 
 #[test]
-fn a_port_wakes_its_links_when_carrier_drops_and_not_when_it_rises() {
+fn a_port_wakes_its_links_when_its_channel_becomes_clear_and_not_before() {
     let (_in_tx, in_rx) = crossbeam_channel::bounded(1);
     let (out_tx, _out_rx) = tokio::sync::mpsc::channel(1);
-    let (dcd_tx, dcd_rx) = crossbeam_channel::bounded(1);
-    let handle = PortHandle { rx: in_rx, tx: out_tx, dcd_rx, modes_rx: crossbeam_channel::never() };
+    let (channel_tx, channel_rx) = crossbeam_channel::bounded(1);
+    let modes_rx = crossbeam_channel::never();
+    let handle = PortHandle { rx: in_rx, tx: out_tx, channel_rx, modes_rx };
     let (mut port, switch, _mgmt_rx) = port_on_switch(&PortConfig::for_tests("vhf"), handle);
     port.shutdown.store(true, Ordering::Relaxed);
     let (entry, inbox) = switch::LinkEntry::new();
     switch.insert_link(switch::LinkKey::between(num(1), "N7LEM", "VK3XX"), entry);
     let mut woken = Vec::new();
-    for active in [true, false] {
-        dcd_tx.send(active).unwrap();
+    for report in [
+        Report::Carrier(true),
+        Report::Carrier(false),
+        Report::Sending(true),
+        Report::Carrier(true),
+        Report::Sending(false),
+        Report::Carrier(false),
+    ] {
+        channel_tx.send(report).unwrap();
         port.run();
         woken.push(inbox.clear.try_iter().count());
     }
-    assert_eq!(woken, [0, 1]);
+    assert_eq!(woken, [0, 1, 0, 0, 0, 1]);
 }
 
 #[test]
@@ -336,7 +346,7 @@ fn a_port_offers_the_modes_its_modem_last_listed() {
     let (_in_tx, in_rx) = crossbeam_channel::bounded(1);
     let (out_tx, _out_rx) = tokio::sync::mpsc::channel(1);
     let (modes_tx, modes_rx) = crossbeam_channel::bounded(1);
-    let handle = PortHandle { rx: in_rx, tx: out_tx, dcd_rx: crossbeam_channel::never(), modes_rx };
+    let handle = PortHandle { rx: in_rx, tx: out_tx, channel_rx: crossbeam_channel::never(), modes_rx };
     let (mut port, _switch, _mgmt_rx) = port_on_switch(&PortConfig::for_tests("vhf"), handle);
     port.shutdown.store(true, Ordering::Relaxed);
     let il2p = Mode { modulation: Modulation::Afsk1200, framing: Framing::Il2p };
@@ -350,8 +360,8 @@ fn an_mtu_announced_an_hour_ago_lapses_though_nothing_more_is_heard() {
     use protocol::arngll::beacon::{Beacon, Param};
     let (_in_tx, in_rx) = crossbeam_channel::bounded(1);
     let (out_tx, _out_rx) = tokio::sync::mpsc::channel(1);
-    let (dcd_rx, modes_rx) = (crossbeam_channel::never(), crossbeam_channel::never());
-    let handle = PortHandle { rx: in_rx, tx: out_tx, dcd_rx, modes_rx };
+    let (channel_rx, modes_rx) = (crossbeam_channel::never(), crossbeam_channel::never());
+    let handle = PortHandle { rx: in_rx, tx: out_tx, channel_rx, modes_rx };
     let (mut port, _switch, _mgmt_rx) = port_on_switch(&PortConfig::for_tests("vhf"), handle);
     let says = Beacon { protocol: 1, params: vec![Param::PhyMtu(200)], nonce: None }.encode();
     let to_all = urf::arngll::HamAddr::BROADCAST;

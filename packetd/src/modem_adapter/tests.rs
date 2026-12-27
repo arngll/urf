@@ -356,7 +356,7 @@ async fn each_time_a_modem_connects_it_is_asked_what_its_channels_can_do() {
 
 async fn hears_carrier(port: &PortHandle, detected: bool) {
     let heard = tokio::time::timeout(Duration::from_secs(10), async {
-        while port.dcd_rx.try_recv() != Ok(detected) {
+        while port.channel_rx.try_recv() != Ok(Report::Carrier(detected)) {
             tokio::time::sleep(Duration::from_millis(5)).await;
         }
     });
@@ -391,6 +391,7 @@ const PATIENCE: Duration = Duration::from_secs(10);
 
 struct Transmitting {
     port: tokio::sync::mpsc::Sender<TransmitRequest>,
+    reports: crossbeam_channel::Receiver<Report>,
     transmissions: tokio::sync::mpsc::UnboundedReceiver<Transmission>,
     _list: tokio::sync::watch::Sender<Vec<modem_api::ChannelInfo>>,
     _carrier: tokio::sync::watch::Sender<CarrierReport>,
@@ -404,7 +405,7 @@ impl Transmitting {
         let mut handle =
             connected_to(Listing { channels, carrier: reports, transmissions: opened }).await;
         let vhf = handle.ports.remove(&crate::port::name("vhf")).unwrap();
-        Self { port: vhf.tx, transmissions, _list: list, _carrier: carrier }
+        Self { port: vhf.tx, reports: vhf.channel_rx, transmissions, _list: list, _carrier: carrier }
     }
 
     fn transmit(&self, payload: &'static [u8]) {
@@ -414,6 +415,22 @@ impl Transmitting {
             payload: Bytes::from_static(payload),
         };
         self.port.try_send(request).unwrap();
+    }
+
+    async fn sending(&self) -> bool {
+        let heard = tokio::time::timeout(PATIENCE, async {
+            loop {
+                if let Ok(Report::Sending(sending)) = self.reports.try_recv() {
+                    return sending;
+                }
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        });
+        heard.await.expect("the port is told whether its frames are unanswered")
+    }
+
+    fn says_nothing_more_of_sending(&self) -> bool {
+        !self.reports.try_iter().any(|report| matches!(report, Report::Sending(_)))
     }
 
     async fn opened(&mut self) -> Transmission {
@@ -507,4 +524,40 @@ async fn the_frames_a_port_leaves_when_it_closes_are_handed_over_before_the_stre
     assert_eq!(modem.frame().await, on_2m(b"last"));
     let end = tokio::time::timeout(PATIENCE, modem.frames.message()).await;
     assert_eq!(end.expect("the stream ends").unwrap(), None);
+}
+
+#[tokio::test]
+async fn a_port_is_sending_from_its_first_frame_until_the_modem_has_answered_every_one() {
+    let mut transmitting = Transmitting::start().await;
+    transmitting.transmit(b"first");
+    transmitting.transmit(b"second");
+    let mut modem = transmitting.opened().await;
+    modem.frame().await;
+    modem.frame().await;
+    assert!(transmitting.sending().await);
+    modem.answer(true, "");
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert!(transmitting.says_nothing_more_of_sending(), "the second frame is unanswered");
+    modem.answer(false, "the frame is too long");
+    assert!(!transmitting.sending().await);
+}
+
+#[tokio::test]
+async fn a_port_is_not_sending_once_the_stream_with_its_frames_has_ended() {
+    let mut transmitting = Transmitting::start().await;
+    transmitting.transmit(b"unanswered");
+    let mut modem = transmitting.opened().await;
+    modem.frame().await;
+    assert!(transmitting.sending().await);
+    drop(modem);
+    assert!(!transmitting.sending().await);
+}
+
+#[tokio::test]
+async fn a_frame_for_a_modem_that_is_not_there_does_not_make_the_port_sending() {
+    let mut transmitting = Transmitting::start().await;
+    transmitting.transmissions.close();
+    transmitting.transmit(b"for nobody");
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert!(transmitting.says_nothing_more_of_sending());
 }
