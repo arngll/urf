@@ -913,7 +913,7 @@ fn the_inp3_neighbors_are_told_at_once_of_a_destination_that_packetd_drops() {
     let policy = PortPolicy { quality: quality(200), normalize: false };
     for via in [a, b] {
         let peer = Peer::new(Duration::from_millis(100), None, None);
-        router.table.interlink(via, peer, policy);
+        router.table.measured(via, peer, policy);
     }
     let rip = |node: &str, hops, ticks: u64| Rip {
         node: id(node),
@@ -923,7 +923,7 @@ fn the_inp3_neighbors_are_told_at_once_of_a_destination_that_packetd_drops() {
     let rips = ["W1AW", "NJ7P-5"].map(|node| rip(node, 1, 100)).to_vec();
     router.table.heard_rif(a, &Rif { rips });
     router.table.advertise(id("NJ7P-3"), Alias::new("BBS").expect("an alias"), Quality::MAX);
-    router.tell_all_rifs(Telling::New);
+    router.owe_all(News::New);
     assert!(!rifs_in(&netrom_frames(&to_b)).is_empty());
 
     let gone = |node| vec![Rif { rips: vec![rip(node, 31, 60_000)] }];
@@ -958,13 +958,13 @@ fn an_inp3_neighbor_on_a_port_that_broadcasts_its_own_is_told_no_learned_route()
     router.links.adopt(link_to(b), link);
     let policy = PortPolicy { quality: quality(200), normalize: false };
     for via in [a, b] {
-        router.table.interlink(via, Peer::new(Duration::from_millis(100), None, None), policy);
+        router.table.measured(via, Peer::new(Duration::from_millis(100), None, None), policy);
     }
     let w1aw =
         Rip { node: id("W1AW"), metric: Metric::new(Duration::from_secs(1), 1), options: vec![] };
     router.table.heard_rif(a, &Rif { rips: vec![w1aw] });
 
-    router.tell_rifs(b, Telling::Everything);
+    router.owe(b, News::New);
     let node = Rip { node: id("NJ7P-1"), metric: Metric::OWN, options: vec![] };
     let bbs = Rip {
         node: id("NJ7P-6"),
@@ -1052,7 +1052,7 @@ fn a_node_and_its_inp3_neighbor_say_their_90_second_limits_in_units_of_10_ms() {
     let limits: Vec<_> = router
         .table
         .neighbors()
-        .filter_map(|n| n.inp3.map(|peer| (n.via, peer.max_hops, peer.max_time)))
+        .filter_map(|n| n.peer().map(|peer| (n.via, peer.max_hops, peer.max_time)))
         .collect();
     assert_eq!(limits, [(via, Some(30), Some(Duration::from_secs(90)))]);
 }
@@ -1595,7 +1595,7 @@ fn answers(
         panic!("a NET/ROM call is offered held");
     };
     let mut answered = held.answer();
-    assert!(router.step(Picked::Nothing, router.now));
+    assert!(router.step(Picked::Nothing, now));
     let mut session = answered.try_recv().expect("answered").expect("accepted");
     assert!(matches!(session.try_recv(), Some(Received::Connected(_))));
     (user, session)
@@ -1766,7 +1766,7 @@ fn a_circuit_asked_of_us_at_an_application_callsign_is_answered_from_it() {
         panic!("a NET/ROM call is offered held");
     };
     let mut answered = held.answer();
-    assert!(router.step(Picked::Nothing, router.now));
+    assert!(router.step(Picked::Nothing, now));
     let mut session = answered.try_recv().expect("answered").expect("accepted");
     assert_eq!(
         session.try_recv(),
@@ -2153,7 +2153,7 @@ fn a_circuit_is_answered_as_its_answer_asks() {
     assert_eq!(window, 100, "as proposed");
     let mut accepting = Box::pin(held.accept(asked_for()));
     assert!(accepting.as_mut().now_or_never().is_none());
-    assert!(router.step(Picked::Nothing, router.now));
+    assert!(router.step(Picked::Nothing, now));
     let mut session = accepting.now_or_never().expect("answered").expect("accepted");
     let window = std::num::NonZeroU8::new(3).expect("a window");
     let up = Received::Connected(Established::Netrom { window, through: Some(link_to(via)) });
@@ -2228,15 +2228,15 @@ fn a_session_is_told_the_link_its_circuit_is_on_when_its_route_changes_and_keeps
     let ack = TransportHeader::new(circuit.index, circuit.id, 5, 9, Opcode::ConnectAck);
     let network = NetworkHeader::new(id("W1AW").into(), id("NJ7P-1").into(), 7);
     router.on_local(a, &Frame::new(network, &ack, &[2]));
-    assert!(router.step(Picked::Nothing, router.now));
+    assert!(router.step(Picked::Nothing, now));
     assert_eq!(caller.figures().through, Some(link_to(a)));
 
     hears_nodes(&mut router, a, &[("W1AW", "BBS", 0)]);
-    assert!(router.step(Picked::Nothing, router.now));
+    assert!(router.step(Picked::Nothing, now));
     assert_eq!(caller.figures().through, Some(link_to(b)));
 
     hears_nodes(&mut router, b, &[("W1AW", "BBS", 0)]);
-    assert!(router.step(Picked::Nothing, router.now));
+    assert!(router.step(Picked::Nothing, now));
     assert_eq!(router.hop(circuit, id("W1AW")), None);
     assert_eq!(caller.figures().through, Some(link_to(b)));
 }
@@ -2248,13 +2248,13 @@ fn a_session_is_told_the_link_its_circuit_is_on_when_the_neighbor_links_to_anoth
     let (_first, link) = session::attach();
     router.links.adopt(link_to(via), link);
     let (_, caller) = places(&mut router, calling(via.id, id("N7LEM")));
-    assert!(router.step(Picked::Nothing, router.now));
+    assert!(router.step(Picked::Nothing, now));
     assert_eq!(caller.figures().through, Some(link_to(via)));
 
     let at_the_other = LinkKey { local: id("NJ7P-6"), ..link_to(via) };
     let (_second, link) = session::attach();
     router.links.adopt(at_the_other, link);
-    assert!(router.step(Picked::Nothing, router.now));
+    assert!(router.step(Picked::Nothing, now));
     assert_eq!(caller.figures().through, Some(at_the_other));
 }
 
@@ -2631,7 +2631,7 @@ fn a_datagram_from_a_node_with_a_circuit_up_leaves_the_circuit_alone() {
         panic!("a NET/ROM call");
     };
     let mut answered = held.answer();
-    assert!(router.step(Picked::Nothing, router.now));
+    assert!(router.step(Picked::Nothing, now));
     let mut circuit = answered.try_recv().expect("answered").expect("accepted");
     let _ = std::iter::from_fn(|| circuit.try_recv()).count();
     let _ = netrom_frames_sent(&attachment);
@@ -2792,7 +2792,7 @@ fn quiescing_with_text_out(
     let last = Request::Data { pid: Pid::NoLayer3, data: Bytes::from_static(b"73") };
     assert!(router.step(Picked::Session(circuit, Ok(last)), router.now));
     let _down = quiesced(router);
-    assert!(router.step(Picked::Nothing, router.now));
+    assert!(router.step(Picked::Nothing, now));
     assert_eq!(opcodes_sent(&link), [Opcode::Information]);
     let _ = told(&mut caller);
     (circuit, link, caller)
@@ -2945,6 +2945,23 @@ fn asks_for_inp3(router: &mut Router, node: &str, flags: &str) -> (Via<port::Num
     (via, link)
 }
 
+fn reflects(router: &mut Router, via: Via<port::Num>, link: &Attachment) {
+    let sent = netrom_frames(link);
+    let ours = sent.iter().find(|data| reflection_of_its_own_rtt(id("NJ7P-1"), data));
+    hears(router, via, ours.expect("our RTT message").to_vec(), None);
+}
+
+fn interlinked(router: &mut Router, node: &str, flags: &str) -> (Via<port::Num>, Attachment) {
+    let (via, link) = asks_for_inp3(router, node, flags);
+    reflects(router, via, &link);
+    assert_eq!(rifs_in(&netrom_frames(&link)), [Rif { rips: vec![our_node()] }]);
+    (via, link)
+}
+
+fn our_node() -> protocol::netrom::inp3::Rip {
+    protocol::netrom::inp3::Rip { node: id("NJ7P-1"), metric: Metric::OWN, options: vec![] }
+}
+
 fn way_to_w1aw(hops: u8, ticks: u64) -> Rif {
     let metric = Metric::new(Duration::from_millis(10 * ticks), hops);
     Rif { rips: vec![protocol::netrom::inp3::Rip { node: id("W1AW"), metric, options: vec![] }] }
@@ -2971,8 +2988,8 @@ fn goes_by(router: &mut Router, node: &str, link: &Attachment) -> bool {
 fn a_neighbor_that_says_a_node_is_past_our_limits_is_sent_no_more_frames_for_it() {
     for (hops, ticks) in [(5, 100), (1, 9_000)] {
         let Inp3Router { mut router, _frames, _listening } = inp3_router(400);
-        let (a, to_a) = asks_for_inp3(&mut router, "K1ABC", "$N");
-        let (_b, to_b) = asks_for_inp3(&mut router, "K7ABC", "$N");
+        let (a, to_a) = interlinked(&mut router, "K1ABC", "$N");
+        let (_b, to_b) = interlinked(&mut router, "K7ABC", "$N");
         hears(&mut router, a, way_to_w1aw(1, 100).encode(), None);
         assert_eq!(told_within_10_s(&mut router, &to_b), [way_to_w1aw(2, 101)]);
         assert!(goes_by(&mut router, "W1AW", &to_a));
@@ -2985,8 +3002,8 @@ fn a_neighbor_that_says_a_node_is_past_our_limits_is_sent_no_more_frames_for_it(
 #[test]
 fn a_neighbor_that_gives_us_a_faster_way_than_we_gave_it_is_told_ours_has_gone() {
     let Inp3Router { mut router, _frames, _listening } = inp3_router(400);
-    let (a, _to_a) = asks_for_inp3(&mut router, "K1ABC", "$N");
-    let (b, to_b) = asks_for_inp3(&mut router, "K7ABC", "$N");
+    let (a, _to_a) = interlinked(&mut router, "K1ABC", "$N");
+    let (b, to_b) = interlinked(&mut router, "K7ABC", "$N");
     hears(&mut router, a, way_to_w1aw(1, 100).encode(), None);
     assert_eq!(told_within_10_s(&mut router, &to_b), [way_to_w1aw(2, 101)]);
     hears(&mut router, b, way_to_w1aw(1, 50).encode(), None);
@@ -2998,8 +3015,8 @@ fn a_neighbor_that_gives_us_a_faster_way_than_we_gave_it_is_told_ours_has_gone()
 #[test]
 fn a_neighbor_is_told_a_way_we_gave_it_has_gone_once_it_is_past_the_hops_it_takes() {
     let Inp3Router { mut router, _frames, _listening } = inp3_router(400);
-    let (a, _to_a) = asks_for_inp3(&mut router, "K1ABC", "$N");
-    let (_b, to_b) = asks_for_inp3(&mut router, "K7ABC", "$N $H2");
+    let (a, _to_a) = interlinked(&mut router, "K1ABC", "$N");
+    let (_b, to_b) = interlinked(&mut router, "K7ABC", "$N $H2");
     hears(&mut router, a, way_to_w1aw(1, 100).encode(), None);
     assert_eq!(told_within_10_s(&mut router, &to_b), [way_to_w1aw(2, 101)]);
     hears(&mut router, a, way_to_w1aw(2, 100).encode(), None);
@@ -3010,8 +3027,8 @@ fn a_neighbor_is_told_a_way_we_gave_it_has_gone_once_it_is_past_the_hops_it_take
 #[test]
 fn what_an_inp3_neighbor_said_is_forgotten_when_its_link_starts_over_and_it_is_measured_again() {
     let Inp3Router { mut router, _frames, _listening } = inp3_router(400);
-    let (a, to_a) = asks_for_inp3(&mut router, "K1ABC", "$N");
-    let (_b, to_b) = asks_for_inp3(&mut router, "K7ABC", "$N");
+    let (a, to_a) = interlinked(&mut router, "K1ABC", "$N");
+    let (_b, to_b) = interlinked(&mut router, "K7ABC", "$N");
     hears(&mut router, a, way_to_w1aw(1, 100).encode(), None);
     assert_eq!(told_within_10_s(&mut router, &to_b), [way_to_w1aw(2, 101)]);
     assert!(goes_by(&mut router, "W1AW", &to_a));
@@ -3027,21 +3044,23 @@ fn what_an_inp3_neighbor_said_is_forgotten_when_its_link_starts_over_and_it_is_m
 #[test]
 fn an_inp3_neighbor_that_asks_after_its_link_started_over_is_told_again_what_it_was_told() {
     let Inp3Router { mut router, _frames, _listening } = inp3_router(400);
-    let (a, to_a) = asks_for_inp3(&mut router, "K1ABC", "$N");
-    let (b, _to_b) = asks_for_inp3(&mut router, "K7ABC", "$N");
+    let (a, to_a) = interlinked(&mut router, "K1ABC", "$N");
+    let (b, _to_b) = interlinked(&mut router, "K7ABC", "$N");
     hears(&mut router, b, way_to_w1aw(1, 100).encode(), None);
     assert_eq!(told_within_10_s(&mut router, &to_a), [way_to_w1aw(2, 101)]);
 
     comes_up(&mut router, a);
     hears(&mut router, a, rtt_from(a, "$N"), None);
-    assert_eq!(told_within_10_s(&mut router, &to_a), [way_to_w1aw(2, 101)]);
+    reflects(&mut router, a, &to_a);
+    let everything = [vec![our_node()], way_to_w1aw(2, 101).rips].concat();
+    assert_eq!(rifs_in(&netrom_frames(&to_a)), [Rif { rips: everything }]);
 }
 
 #[test]
 fn a_frame_goes_by_the_next_inp3_neighbor_as_soon_as_the_fastest_says_the_node_is_gone() {
     let Inp3Router { mut router, _frames, _listening } = inp3_router(400);
-    let (a, to_a) = asks_for_inp3(&mut router, "K1ABC", "$N");
-    let (b, to_b) = asks_for_inp3(&mut router, "K7ABC", "$N");
+    let (a, to_a) = interlinked(&mut router, "K1ABC", "$N");
+    let (b, to_b) = interlinked(&mut router, "K7ABC", "$N");
     hears(&mut router, a, way_to_w1aw(1, 100).encode(), None);
     hears(&mut router, b, way_to_w1aw(1, 200).encode(), None);
     assert!(goes_by(&mut router, "W1AW", &to_a));
@@ -3087,7 +3106,7 @@ fn a_neighbor_still_configured_on_one_port_after_the_other_is_removed_is_reached
 #[test]
 fn a_node_reached_by_inp3_stays_in_a_full_table_that_has_a_netrom_route_to_give_up() {
     let Inp3Router { mut router, _frames, _listening } = inp3_router(6);
-    let (a, to_a) = asks_for_inp3(&mut router, "K1ABC", "$N");
+    let (a, to_a) = interlinked(&mut router, "K1ABC", "$N");
     hears(&mut router, a, way_to_w1aw(1, 100).encode(), None);
     let from = Via { id: id("VK2CCC"), port: port::num(1) };
     hears_a_broadcast(&mut router, from, &[("VK3XX", 100)]);
@@ -3139,7 +3158,7 @@ fn a_circuit_answered_with_a_t1_of_two_seconds_sends_again_after_two_seconds() {
 fn a_node_that_a_slower_round_trip_puts_past_our_time_limit_is_sent_no_more_frames() {
     let Inp3Router { mut router, _frames, _listening } = inp3_router(400);
     let (a, to_a) = asks_for_inp3(&mut router, "K1ABC", "$N");
-    let (_b, to_b) = asks_for_inp3(&mut router, "K7ABC", "$N");
+    let (_b, to_b) = interlinked(&mut router, "K7ABC", "$N");
     let sent = netrom_frames(&to_a);
     let ours = sent.iter().find(|data| reflection_of_its_own_rtt(id("NJ7P-1"), data));
     let ours = ours.expect("our RTT message").to_vec();
@@ -3338,27 +3357,162 @@ fn a_call_still_being_placed_outlives_the_link_it_was_asked_on() {
     assert_eq!(router.circuits.len(), 1);
 }
 
+fn passed_on_to(router: &mut Router, via: Via<port::Num>, frames: usize) -> Bytes {
+    let from = Via { id: id("VK2AAA"), port: port::num(1) };
+    let header = TransportHeader::new(5, 9, 0, 0, Opcode::Information);
+    let frame = |ttl| {
+        let network = NetworkHeader::new(from.id.into(), via.id.into(), ttl);
+        Frame::new(network, &header, b"73").encode()
+    };
+    hears_a_broadcast(router, via, &[]);
+    for _ in 0..frames {
+        hears(router, from, frame(7), None);
+    }
+    Bytes::from(frame(6))
+}
+
+fn passes(router: &mut Router, seconds: u64) {
+    let now = router.now + Duration::from_secs(seconds);
+    assert!(router.step(Picked::Nothing, now));
+}
+
 #[test]
-fn an_interlink_too_full_to_take_word_of_a_lost_node_is_taken_down_to_start_over() {
+fn word_of_a_lost_node_goes_ahead_of_the_frames_that_wait_for_a_full_link() {
     let Inp3Router { mut router, _frames, _listening } = inp3_router(400);
-    let (a, _to_a) = asks_for_inp3(&mut router, "K1ABC", "$N");
-    let (b, to_b) = asks_for_inp3(&mut router, "K7ABC", "$N");
-    hears_a_broadcast(&mut router, b, &[]);
+    let (a, _to_a) = interlinked(&mut router, "K1ABC", "$N");
+    let (b, to_b) = interlinked(&mut router, "K7ABC", "$N");
     hears(&mut router, a, way_to_w1aw(1, 100).encode(), None);
     assert_eq!(told_within_10_s(&mut router, &to_b), [way_to_w1aw(2, 101)]);
-
-    let from = Via { id: id("VK2AAA"), port: port::num(1) };
-    let network = NetworkHeader::new(from.id.into(), b.id.into(), 7);
-    let header = TransportHeader::new(5, 9, 0, 0, Opcode::Information);
-    let passed_on = Frame::new(network, &header, b"73").encode();
-    for _ in 0..80 {
-        hears(&mut router, from, passed_on.clone(), None);
-    }
+    let frame = passed_on_to(&mut router, b, 80);
     assert_eq!(router.links.queued(b), 64);
 
     hears(&mut router, a, way_to_w1aw(31, 60_000).encode(), None);
-    let now = router.now + Duration::from_secs(10);
-    assert!(router.step(Picked::Nothing, now));
+    passes(&mut router, 10);
+    assert_eq!(netrom_frames(&to_b), vec![frame.clone(); 8]);
+    passes(&mut router, 1);
+    let gone = Bytes::from(way_to_w1aw(31, 60_000).encode());
+    assert_eq!(netrom_frames(&to_b), [vec![gone], vec![frame; 7]].concat());
+}
+
+#[test]
+fn an_interlink_that_takes_no_word_of_a_lost_node_for_ten_seconds_is_taken_down() {
+    let Inp3Router { mut router, _frames, _listening } = inp3_router(400);
+    let (a, _to_a) = interlinked(&mut router, "K1ABC", "$N");
+    let (b, to_b) = interlinked(&mut router, "K7ABC", "$N");
+    hears(&mut router, a, way_to_w1aw(1, 100).encode(), None);
+    assert_eq!(told_within_10_s(&mut router, &to_b), [way_to_w1aw(2, 101)]);
+    let _ = passed_on_to(&mut router, b, 8);
+
+    hears(&mut router, a, way_to_w1aw(31, 60_000).encode(), None);
+    passes(&mut router, 10);
+    assert_eq!(served::Thread::deadline(&router), Some(router.now + Duration::from_secs(10)));
+    passes(&mut router, 9);
+    assert!(router.links.is_up(b));
+    passes(&mut router, 1);
     assert!(!router.links.is_up(b));
     assert_eq!(to_b.aborts().try_recv(), Ok(None));
+}
+
+#[test]
+fn the_limit_runs_anew_for_each_rif_with_worse_news() {
+    let Inp3Router { mut router, _frames, _listening } = inp3_router(400);
+    let (a, _to_a) = interlinked(&mut router, "K1ABC", "$N");
+    let (b, to_b) = interlinked(&mut router, "K7ABC", "$N");
+    let nodes = |ticks| Rif { rips: many_nodes(200, ticks) };
+    hears(&mut router, a, nodes(100).encode(), None);
+    passes(&mut router, 10);
+    while !netrom_frames(&to_b).is_empty() {
+        passes(&mut router, 0);
+    }
+    let _ = passed_on_to(&mut router, b, 8);
+    hears(&mut router, a, nodes(60_000).encode(), None);
+    passes(&mut router, 10);
+    for _ in 0..12 {
+        passes(&mut router, 9);
+        assert!(to_b.asked().is_ok(), "the link takes one frame every 9 s");
+        let now = router.now;
+        assert!(router.step(Picked::Nothing, now));
+        assert!(router.links.is_up(b));
+    }
+}
+
+#[test]
+fn news_of_a_new_node_waits_behind_the_frames_there_and_ahead_of_those_that_follow() {
+    let Inp3Router { mut router, _frames, _listening } = inp3_router(400);
+    let (a, _to_a) = interlinked(&mut router, "K1ABC", "$N");
+    let (b, to_b) = interlinked(&mut router, "K7ABC", "$N");
+    let frame = passed_on_to(&mut router, b, 10);
+    hears(&mut router, a, way_to_w1aw(1, 100).encode(), None);
+    passes(&mut router, 10);
+    let _ = passed_on_to(&mut router, b, 1);
+    passes(&mut router, 100);
+    assert!(router.links.is_up(b), "only worse news has a limit");
+
+    assert_eq!(netrom_frames(&to_b), vec![frame.clone(); 8]);
+    passes(&mut router, 1);
+    let news = Bytes::from(way_to_w1aw(2, 101).encode());
+    assert_eq!(netrom_frames(&to_b), [frame.clone(), frame.clone(), news, frame]);
+}
+
+#[test]
+fn a_node_lost_before_its_news_has_gone_is_never_mentioned() {
+    let Inp3Router { mut router, _frames, _listening } = inp3_router(400);
+    let (a, _to_a) = interlinked(&mut router, "K1ABC", "$N");
+    let (b, to_b) = interlinked(&mut router, "K7ABC", "$N");
+    let frame = passed_on_to(&mut router, b, 8);
+    hears(&mut router, a, way_to_w1aw(1, 100).encode(), None);
+    passes(&mut router, 10);
+    hears(&mut router, a, way_to_w1aw(31, 60_000).encode(), None);
+    passes(&mut router, 10);
+    assert_eq!(netrom_frames(&to_b), vec![frame; 8]);
+    passes(&mut router, 1);
+    assert_eq!(netrom_frames(&to_b), Vec::<Bytes>::new());
+}
+
+fn many_nodes(count: u16, ticks: u64) -> Vec<protocol::netrom::inp3::Rip> {
+    let letter = |n: u16| char::from(b'A' + u8::try_from(n % 26).expect("a letter"));
+    let nodes = (0..count).map(|n| format!("K1{}{}{}", letter(n / 676), letter(n / 26), letter(n)));
+    nodes
+        .map(|node| protocol::netrom::inp3::Rip {
+            node: id(&node),
+            metric: Metric::new(Duration::from_millis(10 * ticks), 1),
+            options: vec![],
+        })
+        .collect()
+}
+
+#[test]
+fn a_table_far_larger_than_the_links_queue_is_told_to_a_neighbor_whose_link_stays_up() {
+    let Inp3Router { mut router, _frames, _listening } = inp3_router(3_000);
+    let (a, _to_a) = interlinked(&mut router, "K1ABC", "$N");
+    let nodes = many_nodes(2_000, 100);
+    for rips in nodes.chunks(20) {
+        hears(&mut router, a, Rif { rips: rips.to_vec() }.encode(), None);
+    }
+    let (b, to_b) = asks_for_inp3(&mut router, "K7ABC", "$N");
+    reflects(&mut router, b, &to_b);
+    let mut told = Vec::new();
+    loop {
+        let rifs = rifs_in(&netrom_frames(&to_b));
+        if rifs.is_empty() {
+            break;
+        }
+        assert!(rifs.len() <= session::DOWN_CAPACITY);
+        told.extend(rifs.into_iter().flat_map(|rif| rif.rips));
+        passes(&mut router, 0);
+    }
+    assert!(router.links.is_up(b));
+    let mut expected: Vec<station::Id> = nodes.iter().map(|rip| rip.node).collect();
+    expected.push(id("NJ7P-1"));
+    assert_eq!(told.iter().map(|rip| rip.node).collect::<Vec<_>>(), expected);
+}
+
+#[test]
+fn an_rtt_message_waits_for_a_link_whose_queue_is_full_instead_of_being_dropped() {
+    let Inp3Router { mut router, _frames, _listening } = inp3_router(400);
+    let (b, _to_b) = interlinked(&mut router, "K7ABC", "$N");
+    let _ = passed_on_to(&mut router, b, 80);
+    assert_eq!(router.links.queued(b), 64);
+    passes(&mut router, 240);
+    assert_eq!(router.links.queued(b), 65);
 }

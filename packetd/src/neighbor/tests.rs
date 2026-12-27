@@ -304,7 +304,47 @@ fn a_link_with_no_room_keeps_the_rest_of_its_queue_for_the_next_flush() {
 }
 
 #[test]
-fn flushing_every_link_finds_those_gone() {
+fn a_turn_comes_when_the_link_has_room_and_what_was_queued_before_it_has_gone() {
+    let mut links: Links<u8> = Links::new(Owner::Netrom, us());
+    let (attachment, session) = session::attach();
+    adopt(&mut links, via(), session);
+    for n in 1..=session::DOWN_CAPACITY {
+        assert!(links.queue(via(), Bytes::from(vec![n as u8])));
+    }
+    links.turn_in_order(via());
+    links.turn_in_order(via());
+    assert!(links.queue(via(), Bytes::from_static(b"after")));
+    assert!(!links.flush(via()));
+    assert!(links.take_turn(via()).is_none(), "no room");
+    assert_eq!(links.queued(via()), 2, "one turn, and the frame after it");
+    assert_eq!(attachment.all_asked().len(), session::DOWN_CAPACITY);
+    assert!(!links.flush(via()));
+    assert_eq!(attachment.all_asked(), [], "the turn holds back what follows it");
+    links.take_turn(via()).expect("a turn").send(Bytes::from_static(b"now"));
+    assert!(links.take_turn(via()).is_none());
+    assert!(!links.flush(via()));
+    let data =
+        |data: &'static [u8]| Request::Data { pid: Pid::NetRom, data: Bytes::from_static(data) };
+    assert_eq!(attachment.all_asked(), [data(b"now"), data(b"after")]);
+}
+
+#[test]
+fn a_first_turn_goes_ahead_of_what_waits_and_takes_the_place_of_the_one_there() {
+    let mut links: Links<u8> = Links::new(Owner::Netrom, us());
+    let (attachment, session) = session::attach();
+    adopt(&mut links, via(), session);
+    assert!(links.queue(via(), Bytes::from_static(b"one")));
+    links.turn_in_order(via());
+    links.turn_first(via());
+    assert_eq!(links.queued(via()), 2);
+    links.take_turn(via()).expect("a turn").send(Bytes::from_static(b"now"));
+    assert!(!links.flush(via()));
+    assert_eq!(attachment.all_asked().len(), 2);
+    assert_eq!(links.queued(via()), 0);
+}
+
+#[test]
+fn the_links_with_something_to_take_are_those_up_with_a_queue() {
     let mut links: Links<u8> = Links::new(Owner::Rose, us());
     let gone = Via { id: id("W1AW"), ..via() };
     let idle = Via { id: id("K7ABC"), ..via() };
@@ -318,7 +358,9 @@ fn flushing_every_link_finds_those_gone() {
     assert!(links.queue(via(), Bytes::from_static(b"one")));
     assert!(links.queue(gone, Bytes::from_static(b"two")));
 
-    assert_eq!(links.flush_all(), vec![gone]);
+    assert_eq!(links.waiting(), vec![gone, via()]);
+    assert!(links.flush(gone));
+    assert!(!links.flush(via()));
     assert!(matches!(
         attachment.asked(),
         Ok(Request::Data { data, .. }) if &data[..] == b"one"

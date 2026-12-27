@@ -133,20 +133,21 @@ fn a_rif_that_is_not_one_says_why() {
 }
 
 #[test]
-fn rips_are_framed_whole_within_paclen() {
+fn a_rif_is_filled_with_whole_rips_within_paclen() {
     let rip = |n: usize| Rip {
         node: id(&format!("K{n}AA")),
         metric: Metric::new(of_ticks(100), 1),
         options: vec![RipOption::Alias(alias("NODE"))],
     };
     // Each is 17 bytes; four fit in 70 with the signature (1 + 68).
-    let frames = Rif::framed((1..=9).map(rip), 70);
-    assert_eq!(frames.iter().map(|f| f.rips.len()).collect::<Vec<_>>(), vec![4, 4, 1]);
-    assert!(frames.iter().all(|f| f.encode().len() <= 70));
+    let filled = Rif::filled((1..=9).map(rip), 70).expect("a RIF");
+    assert_eq!(filled, Rif { rips: (1..=4).map(rip).collect() });
+    assert_eq!(filled.encode().len(), 69);
     // One too big for any frame is left out.
-    let frames = Rif::framed(vec![rip(1), rip(2)], 17);
-    assert!(frames.is_empty());
-    assert!(Rif::framed(vec![], 236).is_empty());
+    assert_eq!(Rif::filled([rip(1), rip(2)], 17), None);
+    let small = Rip { options: vec![], ..rip(3) };
+    assert_eq!(Rif::filled([rip(1), small.clone()], 17), Some(Rif { rips: vec![small] }));
+    assert_eq!(Rif::filled([], 236), None);
 }
 
 // --- RTT message ---
@@ -503,13 +504,11 @@ fn ip_and_unknown_options_include_their_length_and_type_octets() {
 }
 
 #[test]
-fn rips_that_exactly_fill_paclen_stay_in_one_nonempty_frame() {
+fn rips_that_exactly_fill_paclen_are_all_in_the_rif() {
     let rip = Rip { node: id("N7LEM"), metric: Metric::new(of_ticks(150), 1), options: vec![] };
-    assert_eq!(Rif::framed(vec![rip.clone()], 12), vec![Rif { rips: vec![rip.clone()] }]);
-    assert_eq!(
-        Rif::framed(vec![rip.clone(), rip.clone()], 23),
-        vec![Rif { rips: vec![rip.clone(), rip] }]
-    );
+    assert_eq!(Rif::filled([rip.clone()], 12), Some(Rif { rips: vec![rip.clone()] }));
+    let two = vec![rip.clone(), rip];
+    assert_eq!(Rif::filled(two.clone(), 23), Some(Rif { rips: two }));
 }
 
 #[test]
