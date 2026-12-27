@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: ISC
 
-use twl2::fx25_encode::fx25_encode;
+use twl2::fx25_encode::{Fx25EncodeError, fx25_encode};
 use twl2::hdlc_encode::{hdlc_encode, hdlc_encode_bits};
 use twl2::ieee802154::Ieee802154Encoder;
 use twl2::il2p::{FecLevelBit, TrailingCrc};
@@ -64,36 +64,6 @@ impl Framing {
         match self {
             Framing::Il2p(crc) => Some(crc),
             _ => None,
-        }
-    }
-}
-
-pub fn encode(
-    payload: &[u8],
-    framing: Framing,
-    il2p_fec_level_bit: FecLevelBit,
-) -> Result<Vec<u8>, String> {
-    match framing {
-        Framing::Hdlc => {
-            let mut buf = [0u8; 8192];
-            hdlc_encode(payload, &mut buf)
-                .map(|len| buf[..len].to_vec())
-                .map_err(|e| format!("HDLC encode: {}", e))
-        }
-        Framing::Fx25 => {
-            let mut hdlc_buf = [0u8; 8192];
-            let hdlc_len = hdlc_encode(payload, &mut hdlc_buf)
-                .map_err(|e| format!("HDLC encode for FX.25: {}", e))?;
-            fx25_encode(&hdlc_buf[..hdlc_len]).map_err(|e| format!("FX.25 encode: {}", e))
-        }
-        Framing::Il2p(crc) => {
-            il2p_encode(payload, crc, il2p_fec_level_bit).map_err(|e| format!("IL2P encode: {}", e))
-        }
-        Framing::Ieee802154 => {
-            let mut buf = [0u8; 256];
-            Ieee802154Encoder::encode(payload, &mut buf)
-                .map(|len| buf[..len].to_vec())
-                .map_err(|e| format!("802.15.4 encode: {}", e))
         }
     }
 }
@@ -185,15 +155,34 @@ pub fn frame(
     framing: Framing,
     il2p_fec_level_bit: FecLevelBit,
 ) -> Result<Vec<bool>, String> {
-    if framing == Framing::Hdlc {
-        let mut buf = [0u8; 8192];
-        let len = hdlc_encode_bits(payload, &mut buf).map_err(|e| format!("HDLC encode: {}", e))?;
-        return Ok(buf.iter().flat_map(|&octet| framing.octet_bits(octet)).take(len).collect());
-    }
-    Ok(encode(payload, framing, il2p_fec_level_bit)?
-        .into_iter()
-        .flat_map(|octet| framing.octet_bits(octet))
-        .collect())
+    let octets = match framing {
+        Framing::Hdlc => {
+            let mut buf = [0u8; 8192];
+            let len =
+                hdlc_encode_bits(payload, &mut buf).map_err(|e| format!("HDLC encode: {}", e))?;
+            return Ok(buf.iter().flat_map(|&octet| framing.octet_bits(octet)).take(len).collect());
+        }
+        Framing::Fx25 => {
+            let mut buf = [0u8; 8192];
+            let len = hdlc_encode(payload, &mut buf)
+                .map_err(|e| format!("HDLC encode for FX.25: {}", e))?;
+            match fx25_encode(&buf[..len]) {
+                Ok(block) => block,
+                Err(Fx25EncodeError::FrameTooLarge(_)) => {
+                    return frame(payload, Framing::Hdlc, il2p_fec_level_bit);
+                }
+            }
+        }
+        Framing::Il2p(crc) => il2p_encode(payload, crc, il2p_fec_level_bit)
+            .map_err(|e| format!("IL2P encode: {}", e))?,
+        Framing::Ieee802154 => {
+            let mut buf = [0u8; 256];
+            let len = Ieee802154Encoder::encode(payload, &mut buf)
+                .map_err(|e| format!("802.15.4 encode: {}", e))?;
+            buf[..len].to_vec()
+        }
+    };
+    Ok(octets.into_iter().flat_map(|octet| framing.octet_bits(octet)).collect())
 }
 
 /// Returns the bits of one burst: the preamble, the frames back to back,

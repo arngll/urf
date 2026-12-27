@@ -17,6 +17,29 @@ correlation tag, data and parity. Configured transmitters serialize
 these octets least significant bit first. The other codecs keep their
 own packing.
 
+The largest FX.25 block holds 239 octets of data. The whole HDLC frame
+has to fit in them: two flags, the AX.25 header, the information, the FCS
+and the stuffed bits. With two addresses, a one-octet control field and a
+PID, that leaves room for at most 219 octets of information, and for fewer
+once bits are stuffed or digipeaters are added, so an I frame with
+255 octets never fits. A frame that fits no block is sent as the
+plain HDLC frame. FX.25 is meant to share a channel with stations that
+know only HDLC, and an FX.25 station reads HDLC frames too, so the frame
+still arrives and loses only its error correction. The alternatives were to
+refuse the frame, which ends a connection once the retries are used up,
+and to limit the length in packetd, which cannot know the limit because it
+depends on the stuffing.
+
+`frame`, in `timberwolf/modem/src/framing.rs`, makes this choice when it
+encodes the frame. It is the only function that turns a payload into the
+bits that are sent, so the transmitter computes the airtime of a burst from
+the frame that goes out. One burst may contain FX.25 blocks and plain HDLC
+frames, because both have the flag as their idle octet and the modulators
+treat their bits alike. The transmitter keeps no count of the frames it sends by
+framing. A receiver reads the plain frame with its HDLC decoder and reports
+it as HDLC, so a channel that receives FX.25 should have `hdlc` in its
+`framing` as well as `fx25`.
+
 A shortened RS block is the data, an implicit zero fill, and the parity.
 Because the fill is not sent, the RS decoder never corrects it: a block
 whose nearest codeword differs from zero there is uncorrectable. The

@@ -566,10 +566,6 @@
   "timberwolf/modem/src/fec/turbo.rs::turbo_encode": {
     "covered_by": "timberwolf/modem/src/fec/turbo.rs::turbo_decode"
   },
-  "timberwolf/modem/src/framing.rs::encode": {
-    "round_trip": "twmodem::framing_properties a_payload_every_framing_carries_decodes_to_itself",
-    "never_panics": "twmodem::framing_properties any_payload_is_framed_or_refused_with_a_reason"
-  },
   "timberwolf/modem/src/g3ruh/descrambler.rs::G3ruhDescrambler": {
     "round_trip": "twmodem::line_code_properties g3ruh_descrambles_what_it_scrambles",
     "never_panics": "twmodem::line_code_properties a_descrambler_joining_late_on_any_bits_locks_within_its_register"
@@ -613,7 +609,7 @@
     "never_panics": "timberwolf config::tests::properties::any_text_is_a_configuration_with_a_channel_or_is_refused"
   },
   "timberwolf/src/tx_thread.rs::TxEncoder": {
-    "not_a_codec": "modulates framed bits to audio samples; the modem's decode and channel gates hold what it sends, and framing.rs::encode its bits"
+    "not_a_codec": "modulates framed bits to audio samples; the modem's decode and channel gates hold what it sends, and framing.rs::frame its bits"
   },
   "chatd/src/chat/message.rs::Message": {
     "round_trip": "chatd chat::message::tests::properties::a_message_parses_back_from_its_frame",
