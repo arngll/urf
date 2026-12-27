@@ -1,5 +1,26 @@
 // SPDX-License-Identifier: ISC
 
+use rusqlite::ToSql;
+use rusqlite::types::{Assign, FromSql, FromSqlError, FromSqlResult, ValueRef};
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Octets<T>(pub T);
+
+impl<T: AsRef<[u8]>> ToSql for Octets<T> {
+    fn to_sql(&self, parameter: Assign) -> rusqlite::Result<()> {
+        ValueRef::Text(self.0.as_ref()).to_sql(parameter)
+    }
+}
+
+impl<T: From<Vec<u8>>> FromSql for Octets<T> {
+    fn column_result(value: ValueRef<'_>) -> FromSqlResult<Self> {
+        match value {
+            ValueRef::Text(octets) => Ok(Self(octets.to_vec().into())),
+            _ => Err(FromSqlError::InvalidType),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
